@@ -118,6 +118,26 @@
         "normalized_density_span": 2.75,
         "shared_luma_weights_bt601": [0.299, 0.587, 0.114]
       }
+    },
+    {
+      "id": "a3_negative_scan_spectral_cineon",
+      "location": "lutools/src/analog/{analog_engine.h,analog_provider.cpp,cpu/film_cpu.cpp,gpu/*analog*}",
+      "classification": "calibrated",
+      "provenance": "Calibrated in A3: physical LED scanner nominal 650/545/450nm FWHM 40nm on 380..780nm 10nm grid, canonical printing density D_PRINT_MID=1.15 / D_PRINT_SPAN=2.40, row-normalized spectral dye demix beta=0.25 (0 for reversal/B&W), smooth dual-slope Kodak Cineon per-channel base+fog subtraction (smoothstep [-0.06,+0.06]), Rec.709-luma-neutral CMY filtration (-0.20 log10/unit), highlight soft shoulder (0.55 / 1.45), and decoupled smaller_cast auto-WB with vegetation & night low-luma guards",
+      "value": {
+        "nominal_rgb_nm": [650.0, 545.0, 450.0],
+        "nominal_fwhm_nm": 40.0,
+        "spectral_grid_nm": [380.0, 780.0, 10.0],
+        "d_print_mid": 1.15,
+        "d_print_span": 2.40,
+        "color_neg_demix_beta": 0.25,
+        "dual_gamma_smoothstep_half_width": 0.06,
+        "cmy_log10_scale": -0.20,
+        "highlight_shoulder_knee": 0.55,
+        "highlight_shoulder_rolloff": 1.45,
+        "auto_wb_gain_clamp": [0.92, 1.09],
+        "auto_wb_night_bright_frac_range": [0.15, 0.30]
+      }
     }
   ]
 }

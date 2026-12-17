@@ -47,8 +47,16 @@ class EngineConstantsTests(unittest.TestCase):
         self.assertIn("halation_psf_neutral_placeholders", by_id)
         self.assertIn("kHalationRedSigmas", analog_h)
         self.assertIn("diffusionSigmaFactor", analog_h)
-        for cid in ("diffusion_clip_start", "diffusion_sigma_factor", "diffusion_scatter_knees", "grain_neutral_iso_ref"):
+        for cid in (
+            "diffusion_clip_start",
+            "diffusion_sigma_factor",
+            "diffusion_scatter_knees",
+            "grain_neutral_iso_ref",
+            "a3_negative_scan_spectral_cineon",
+        ):
             self.assertEqual(by_id[cid]["classification"], "calibrated")
+        self.assertEqual(by_id["a3_negative_scan_spectral_cineon"]["value"]["nominal_rgb_nm"], [650.0, 545.0, 450.0])
+        self.assertEqual(by_id["a3_negative_scan_spectral_cineon"]["value"]["d_print_span"], 2.40)
         self.assertIn("0.94f", analog_h)
         self.assertIn("0.36f", analog_h)
         self.assertEqual(by_id["diffusion_clip_start"]["value"], 0.94)

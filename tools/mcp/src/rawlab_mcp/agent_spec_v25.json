@@ -401,6 +401,8 @@
           "grain",
           "halation",
           "lab",
+          "negative_scan",
+          "output_mode",
           "print_profile",
           "stock",
           "strength"
@@ -555,6 +557,82 @@
               "min": 0.0,
               "max": 1.0,
               "default": 0.25
+            }
+          },
+          "output_mode": {
+            "value_type": "string",
+            "allowed_values": [
+              "print",
+              "negative_scan"
+            ],
+            "default": "print"
+          },
+          "negative_scan": {
+            "value_type": "object",
+            "optional_keys": [
+              "auto_wb",
+              "bandwidth_nm",
+              "blue_nm",
+              "contrast",
+              "cyan",
+              "exposure_ev",
+              "green_nm",
+              "magenta",
+              "red_nm",
+              "yellow"
+            ],
+            "red_nm": {
+              "min": 590.0,
+              "max": 700.0,
+              "default": 650.0
+            },
+            "green_nm": {
+              "min": 500.0,
+              "max": 590.0,
+              "default": 545.0
+            },
+            "blue_nm": {
+              "min": 410.0,
+              "max": 495.0,
+              "default": 450.0
+            },
+            "bandwidth_nm": {
+              "min": 10.0,
+              "max": 100.0,
+              "default": 40.0
+            },
+            "auto_wb": {
+              "value_type": "string",
+              "allowed_values": [
+                "off",
+                "smaller_cast"
+              ],
+              "default": "off"
+            },
+            "exposure_ev": {
+              "min": -4.0,
+              "max": 4.0,
+              "default": 0.0
+            },
+            "contrast": {
+              "min": 0.5,
+              "max": 2.0,
+              "default": 1.0
+            },
+            "cyan": {
+              "min": -1.0,
+              "max": 1.0,
+              "default": 0.0
+            },
+            "magenta": {
+              "min": -1.0,
+              "max": 1.0,
+              "default": 0.0
+            },
+            "yellow": {
+              "min": -1.0,
+              "max": 1.0,
+              "default": 0.0
             }
           }
         }

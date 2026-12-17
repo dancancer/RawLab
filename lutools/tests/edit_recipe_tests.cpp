@@ -606,10 +606,10 @@ void v20SdrContractsAndStubs() {
 }
 
 void v22LocalMasksAndSpotHealContracts() {
-    // 1. Unsupported schema_version (26; 25 adds WP4 input_profile) and v22 fields under schema_version 21 are rejected without mutating destination.
+    // 1. Unsupported schema_version (27; 26 adds A3 negative_scan) and v22 fields under schema_version 21 are rejected without mutating destination.
     {
-        const std::string doc26 = R"({
-            "schema_version": 26,
+        const std::string doc27 = R"({
+            "schema_version": 27,
             "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
             "input": {"path": "photo.ARW", "type": "raw"},
             "edits": {"exposure": {"mode": "preview", "ev": 0}},
@@ -618,10 +618,10 @@ void v22LocalMasksAndSpotHealContracts() {
         sony2fuji::EditRecipe r;
         r.exposureEv = 1.25f;
         std::string err;
-        check(!sony2fuji::parseEditRecipe(doc26, r, err) &&
-              err.find("Unsupported schema_version: 26") != std::string::npos &&
+        check(!sony2fuji::parseEditRecipe(doc27, r, err) &&
+              err.find("Unsupported schema_version: 27") != std::string::npos &&
               r.exposureEv == 1.25f,
-              "unsupported schema_version 26 is rejected without mutating destination");
+              "unsupported schema_version 27 is rejected without mutating destination");
 
         const std::string doc21WithMasks = R"({
             "schema_version": 21,
@@ -890,6 +890,46 @@ void v22LocalMasksAndSpotHealContracts() {
               valid2 == 1 &&
               std::abs(ox - 0.42) < 1e-4 && std::abs(oy - 0.61) < 1e-4,
               "single-source C ABI output <-> source normalized coordinate round-trip stays within 1e-4");
+    }
+
+    // 8. v26 negative_scan round-trip & v25 strict rejection.
+    {
+        const std::string doc26 = R"({
+            "schema_version": 26,
+            "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
+            "input": {"path": "scan.ARW", "type": "raw"},
+            "edits": {
+                "exposure": {"mode": "scene", "ev": 0.0, "brightness": 1.0},
+                "white_balance": {"mode": "camera"},
+                "film_emulsion": {
+                    "enabled": true,
+                    "stock": "Portra 400",
+                    "output_mode": "negative_scan",
+                    "negative_scan": {
+                        "red_nm": 655.0, "green_nm": 545.0, "blue_nm": 445.0,
+                        "bandwidth_nm": 35.0, "auto_wb": "smaller_cast",
+                        "exposure_ev": 0.5, "contrast": 1.2,
+                        "cyan": 0.1, "magenta": -0.1, "yellow": 0.2
+                    }
+                }
+            },
+            "output": {"path": "out.jpg", "format": "jpeg"}
+        })";
+        sony2fuji::EditRecipe r26;
+        std::string err;
+        check(sony2fuji::parseEditRecipe(doc26, r26, err) && r26.schemaVersion == 26u &&
+              r26.analog.filmEnabled && r26.analog.filmJson.find("negative_scan") != std::string::npos,
+              "v26 negative_scan recipe parses cleanly");
+        const std::string ser26 = sony2fuji::serializeEditRecipe(r26);
+        sony2fuji::EditRecipe r26rt;
+        check(sony2fuji::parseEditRecipe(ser26, r26rt, err) && r26rt.schemaVersion == 26u &&
+              r26rt.analog.filmJson.find("smaller_cast") != std::string::npos,
+              "v26 negative_scan round-trips cleanly");
+        std::string doc25Bad = doc26;
+        doc25Bad.replace(doc25Bad.find("26"), 2, "25");
+        sony2fuji::EditRecipe r25;
+        check(!sony2fuji::parseEditRecipe(doc25Bad, r25, err),
+              "v25 strictly rejects v26 negative_scan keys");
     }
 }
 

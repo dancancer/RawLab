@@ -22,6 +22,9 @@ inline constexpr uint32_t kFilmPackFlagPrintLinearSrgb = 1u << 0;
 inline constexpr uint32_t kFilmPackFlagExtSpatialGrain = 1u << 1;
 
 inline constexpr float kGrainPhysicalAnchor48um = 0.00705f;
+inline constexpr float kScanGridMinNm = 380.0f;
+inline constexpr float kScanGridStepNm = 10.0f;
+inline constexpr int kScanGridCount = 41;
 
 struct Vec3 {
     float r = 0.0f;
@@ -94,7 +97,7 @@ struct StockExtData {
     std::array<float, 41> dyeM41{};
     std::array<float, 41> dyeC41{};
     std::array<float, 3> scanGrayDyesRgb{0.0f, 0.0f, 0.0f};
-    std::array<float, 3> scanDyeSlopeRgb{0.0f, 0.0f, 0.0f};
+    std::array<float, 3> scanGammaShRgb{0.0f, 0.0f, 0.0f};
     std::array<float, 3> scanGammaRgb{0.0f, 0.0f, 0.0f};
     std::array<float, 3> scanGrayNormD{0.0f, 0.0f, 0.0f};
     std::array<float, 3> scanBlackNormD{0.0f, 0.0f, 0.0f};
@@ -151,6 +154,29 @@ struct ParsedDiffusionParams {
     float clipStart = 0.94f;
 };
 
+enum class FilmOutputMode : uint8_t {
+    Print = 0,
+    NegativeScan = 1
+};
+
+enum class ScanAutoWbMode : uint8_t {
+    Off = 0,
+    SmallerCast = 1
+};
+
+struct ParsedNegativeScanParams {
+    float redNm = 650.0f;
+    float greenNm = 545.0f;
+    float blueNm = 450.0f;
+    float bandwidthNm = 40.0f;
+    ScanAutoWbMode autoWb = ScanAutoWbMode::Off;
+    float exposureEv = 0.0f;
+    float contrast = 1.0f;
+    float cyan = 0.0f;
+    float magenta = 0.0f;
+    float yellow = 0.0f;
+};
+
 struct ParsedFilmParams {
     bool enabled = false;
     std::string stockName = "Portra 160";
@@ -181,11 +207,37 @@ struct ParsedFilmParams {
     float acutanceRadius = 1.5f;
     float acutanceRinging = 0.25f;
 
+    FilmOutputMode outputMode = FilmOutputMode::Print;
+    ParsedNegativeScanParams negativeScan{};
+
     bool usesProAdvanced() const noexcept {
         return std::abs(labVibrance) > 1e-4f || std::abs(labDensity) > 1e-4f ||
                std::abs(labSeparation) > 1e-4f || (acutanceEnabled && acutanceAmount > 1e-4f);
     }
 };
+
+struct NegativeScanKernelParams {
+    float scanRow0[4]{1.0f, 0.0f, 0.0f, 1.15f / 2.40f}; // [M00, M01, M02, cMidR]
+    float scanRow1[4]{0.0f, 1.0f, 0.0f, 1.15f / 2.40f}; // [M10, M11, M12, cMidG]
+    float scanRow2[4]{0.0f, 0.0f, 1.0f, 1.15f / 2.40f}; // [M20, M21, M22, cMidB]
+    float invGammaHiContrast[3]{1.0f, 1.0f, 1.0f};
+    float invGammaShContrast[3]{1.0f, 1.0f, 1.0f};
+    float blackFloorRgb[3]{0.008f, 0.008f, 0.008f};
+    // Decoupled gain for Pass 4.5 Auto-WB sampling (includes blackNormGain + wavelength dShift, excludes user Exp/CMY).
+    float autoWbScanGainRgb[3]{1.0f, 1.0f, 1.0f};
+    // Full gain for Pass 5 Finish (includes blackNormGain + user exposureEv + luma-neutral CMY + wavelength dShift).
+    float scanGainRgb[3]{1.0f, 1.0f, 1.0f};
+    bool isMonochrome = false;
+    bool autoWbSmallerCast = false;
+};
+
+NegativeScanKernelParams buildNegativeScanKernelParams(
+    const StockEntry& stock,
+    const StockExtData* ext,
+    const Lut3DData* stockLut,
+    const Lut3DData* cctToCineon,
+    const ParsedNegativeScanParams& scan
+) noexcept;
 
 bool parseDiffusionParams(const rawlab_analog_diffusion_exec_v1& exec, ParsedDiffusionParams& out);
 bool parseFilmParams(const rawlab_analog_film_exec_v1& exec, ParsedFilmParams& out);
@@ -304,6 +356,147 @@ inline float sampleGrainCurve16(const float curve[16], float d) noexcept {
 inline float smoothstep01(float e0, float e1, float x) noexcept {
     const float t = std::clamp((x - e0) / std::max(e1 - e0, 1e-6f), 0.0f, 1.0f);
     return t * t * (3.0f - 2.0f * t);
+}
+
+inline Vec3 evalNegativeScanNormalizedDensity(
+    Vec3 c,
+    const NegativeScanKernelParams& sp,
+    Vec3 autoGain = {1.0f, 1.0f, 1.0f},
+    bool forAutoWb = false
+) noexcept {
+    const float dr = c.r - sp.scanRow0[3];
+    const float dg = c.g - sp.scanRow1[3];
+    const float db = c.b - sp.scanRow2[3];
+    const float dR = sp.scanRow0[0] * dr + sp.scanRow0[1] * dg + sp.scanRow0[2] * db;
+    const float dG = sp.scanRow1[0] * dr + sp.scanRow1[1] * dg + sp.scanRow1[2] * db;
+    const float dB = sp.scanRow2[0] * dr + sp.scanRow2[1] * dg + sp.scanRow2[2] * db;
+
+    const float wR = smoothstep01(-0.06f, 0.06f, dR);
+    const float wG = smoothstep01(-0.06f, 0.06f, dG);
+    const float wB = smoothstep01(-0.06f, 0.06f, dB);
+    const float gR = sp.invGammaShContrast[0] + (sp.invGammaHiContrast[0] - sp.invGammaShContrast[0]) * wR;
+    const float gG = sp.invGammaShContrast[1] + (sp.invGammaHiContrast[1] - sp.invGammaShContrast[1]) * wG;
+    const float gB = sp.invGammaShContrast[2] + (sp.invGammaHiContrast[2] - sp.invGammaShContrast[2]) * wB;
+
+    const float r0 = 0.18f * std::pow(10.0f, std::clamp(dR * gR, -4.0f, 3.0f));
+    const float g0 = 0.18f * std::pow(10.0f, std::clamp(dG * gG, -4.0f, 3.0f));
+    const float b0 = 0.18f * std::pow(10.0f, std::clamp(dB * gB, -4.0f, 3.0f));
+
+    const float* gainVec = forAutoWb ? sp.autoWbScanGainRgb : sp.scanGainRgb;
+    const float eR = std::max(0.0f, r0 - sp.blackFloorRgb[0]) * gainVec[0] * autoGain.r;
+    const float eG = std::max(0.0f, g0 - sp.blackFloorRgb[1]) * gainVec[1] * autoGain.g;
+    const float eB = std::max(0.0f, b0 - sp.blackFloorRgb[2]) * gainVec[2] * autoGain.b;
+
+    auto tone = [](float u) noexcept -> float {
+        if (u <= 0.55f) return std::max(0.0f, u);
+        const float ex = u - 0.55f;
+        return std::min(1.0f, 0.55f + ex / (1.0f + ex * 1.45f));
+    };
+    if (sp.isMonochrome) {
+        const float y = tone(0.2126f * eR + 0.7152f * eG + 0.0722f * eB);
+        return {y, y, y};
+    }
+    return {tone(eR), tone(eG), tone(eB)};
+}
+
+inline Vec3 solveSmallerCastAutoWbFromSamples(
+    const Vec3* densitySamples,
+    int count,
+    const NegativeScanKernelParams& sp
+) noexcept {
+    if (!sp.autoWbSmallerCast || sp.isMonochrome || !densitySamples || count <= 0) {
+        return {1.0f, 1.0f, 1.0f};
+    }
+    double nearR = 0.0, nearG = 0.0, nearB = 0.0;
+    int nearCount = 0;
+    double hiR = 0.0, hiG = 0.0, hiB = 0.0;
+    int hiCount = 0;
+    int vegCount = 0;
+    int brightCount = 0;
+    for (int i = 0; i < count; ++i) {
+        // Decoupled sampling: excludes user exposure_ev & CMY trims while keeping scanner wavelength dShift.
+        const Vec3 s = evalNegativeScanNormalizedDensity(densitySamples[i], sp, {1.0f, 1.0f, 1.0f}, true);
+        const float mn = std::min({s.r, s.g, s.b});
+        const float mx = std::max({s.r, s.g, s.b});
+        const float y = 0.2126f * s.r + 0.7152f * s.g + 0.0722f * s.b;
+        const float ratio = mx / std::max(mn, 1e-4f);
+        if (y >= 0.08f) {
+            ++brightCount;
+        }
+        const bool isDeepGreen = (s.g > s.r * 1.14f) && (s.g > s.b * 1.12f) && (y >= 0.03f);
+        const bool isSunlitGrass = (s.g >= s.r * 0.95f) && (s.g > s.b * 1.24f) &&
+                                   (s.r > s.b * 1.14f) && (y >= 0.04f);
+        const bool isVeg = isDeepGreen || isSunlitGrass;
+        if (isVeg) {
+            ++vegCount;
+            continue;
+        }
+        if (y >= 0.08f && y <= 0.85f && ratio < 1.20f) {
+            nearR += s.r; nearG += s.g; nearB += s.b;
+            ++nearCount;
+        }
+        if (y >= 0.45f && y <= 0.95f && ratio < 1.22f) {
+            hiR += s.r; hiG += s.g; hiB += s.b;
+            ++hiCount;
+        }
+    }
+    const float invCount = 1.0f / static_cast<float>(count);
+    const float vegFrac = static_cast<float>(vegCount) * invCount;
+    const float brightFrac = static_cast<float>(brightCount) * invCount;
+    if (brightFrac < 0.15f) {
+        return {1.0f, 1.0f, 1.0f};
+    }
+
+    const int minSamples = std::max(8, count / 24);
+    auto calcGain = [&](double r, double g, double b, int n, float& outCast, bool& outValid) noexcept -> Vec3 {
+        const double inv = 1.0 / static_cast<double>(std::max(1, n));
+        const double mr = std::max(r * inv, 1e-4);
+        const double mg = std::max(g * inv, 1e-4);
+        const double mb = std::max(b * inv, 1e-4);
+        if (vegFrac > 0.10f && mg > std::min(mr, mb) * 1.03 && mg >= mr * 0.99) {
+            outValid = false;
+            outCast = 1e9f;
+            return {1.0f, 1.0f, 1.0f};
+        }
+        const double y = 0.2126 * mr + 0.7152 * mg + 0.0722 * mb;
+        const float gr = std::clamp(static_cast<float>(y / mr), 0.92f, 1.09f);
+        const float gg = std::clamp(static_cast<float>(y / mg), 0.92f, 1.09f);
+        const float gb = std::clamp(static_cast<float>(y / mb), 0.92f, 1.09f);
+        if (vegFrac > 0.10f && gg < std::max(gr, gb) * 0.98f) {
+            outValid = false;
+            outCast = 1e9f;
+            return {1.0f, 1.0f, 1.0f};
+        }
+        outValid = true;
+        outCast = std::abs(std::log(std::max(gr / std::max(gg, 1e-4f), 1e-4f))) +
+                  std::abs(std::log(std::max(gb / std::max(gg, 1e-4f), 1e-4f)));
+        return {gr, gg, gb};
+    };
+
+    Vec3 best{1.0f, 1.0f, 1.0f};
+    float bestCast = 1e9f;
+    if (nearCount >= minSamples) {
+        float cNear = 1e9f;
+        bool okNear = false;
+        const Vec3 gNear = calcGain(nearR, nearG, nearB, nearCount, cNear, okNear);
+        if (okNear) {
+            best = gNear;
+            bestCast = cNear;
+        }
+    }
+    if (hiCount >= minSamples) {
+        float cHi = 1e9f;
+        bool okHi = false;
+        const Vec3 gHi = calcGain(hiR, hiG, hiB, hiCount, cHi, okHi);
+        if (okHi && cHi < bestCast) best = gHi;
+    }
+    if (brightFrac < 0.30f) {
+        const float wLuma = (brightFrac - 0.15f) / 0.15f;
+        best.r = 1.0f + (best.r - 1.0f) * wLuma;
+        best.g = 1.0f + (best.g - 1.0f) * wLuma;
+        best.b = 1.0f + (best.b - 1.0f) * wLuma;
+    }
+    return best;
 }
 
 struct FilmGrainParams {

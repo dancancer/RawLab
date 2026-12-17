@@ -1743,8 +1743,8 @@ std::string EditStoreSqlite::createEditSnapshotJson(const std::string& requestJs
 
     int64_t schemaVersion = 0;
     if (req.contains("schema_version") && !req.at("schema_version").is_null()) {
-        if (!isStrictIntJson(req.at("schema_version"), schemaVersion) || schemaVersion < 1 || schemaVersion > 25) {
-            throw StoreError(2, "invalid_argument", "Snapshot schema_version must be an integer in 1..25");
+        if (!isStrictIntJson(req.at("schema_version"), schemaVersion) || schemaVersion < 1 || schemaVersion > 26) {
+            throw StoreError(2, "invalid_argument", "Snapshot schema_version must be an integer in 1..26");
         }
     } else if (canonicalPayload.at("settings").contains("schemaVersion")) {
         schemaVersion = canonicalPayload.at("settings").at("schemaVersion").get<int64_t>();

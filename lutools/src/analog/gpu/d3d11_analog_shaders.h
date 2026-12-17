@@ -674,12 +674,178 @@ void main(uint3 dtid : SV_DispatchThreadID) {
     outTex[dtid.xy] = float4(saturate(base + hi * f0.x), 1.0f);
 }
 #endif
+)HLSL";
+
+// Split Finish & Negative Scan into a dedicated HLSL chunk so every raw string literal stays well below MSVC's 16KB C2026 limit.
+inline constexpr const char* kD3D11AnalogShaderFilmFinish = R"HLSL(
+float negScanTone(float u) {
+    if (u <= 0.55f) return max(0.0f, u);
+    float ex = u - 0.55f;
+    return min(1.0f, 0.55f + ex / (1.0f + ex * 1.45f));
+}
+
+float3 evalNegScanLinear(
+    float3 c,
+    float4 row0,
+    float4 row1,
+    float4 row2,
+    float4 invGHi_pad,
+    float4 invGSh_pad,
+    float4 blkFloor_pad,
+    float4 scanGain_pad,
+    uint isMono,
+    float3 autoGain
+) {
+    float3 dc = float3(c.r - row0.w, c.g - row1.w, c.b - row2.w);
+    float3 d = float3(dot(row0.xyz, dc), dot(row1.xyz, dc), dot(row2.xyz, dc));
+    float3 w = float3(
+        analogSmoothstep(-0.06f, 0.06f, d.r),
+        analogSmoothstep(-0.06f, 0.06f, d.g),
+        analogSmoothstep(-0.06f, 0.06f, d.b)
+    );
+    float3 g = lerp(invGSh_pad.xyz, invGHi_pad.xyz, w);
+    float3 r0 = 0.18f * pow(float3(10.0f, 10.0f, 10.0f), clamp(d * g, -4.0f, 3.0f));
+    float3 e = max(float3(0.0f, 0.0f, 0.0f), r0 - blkFloor_pad.xyz) * scanGain_pad.xyz * autoGain;
+    if (isMono != 0u) {
+        float y = negScanTone(0.2126f * e.r + 0.7152f * e.g + 0.0722f * e.b);
+        return float3(y, y, y);
+    }
+    return float3(negScanTone(e.r), negScanTone(e.g), negScanTone(e.b));
+}
+
+#ifdef KERNEL_SCAN_AUTOWB
+cbuffer ScanAutoWbCB : register(b0) {
+    uint4 u0; // width, height, isV4, isMono
+    float4 scanRow0;
+    float4 scanRow1;
+    float4 scanRow2;
+    float4 invGammaHi_pad;
+    float4 invGammaSh_pad;
+    float4 blackFloor_pad;
+    float4 scanGain_pad;
+    float4 labParams;
+};
+Texture2D<float4> densityTex : register(t0);
+RWStructuredBuffer<float4> outAutoGain : register(u0);
+
+groupshared float4 sNear[64];
+groupshared float4 sHi[64];
+groupshared float2 sStats[64]; // (vegCnt, brightCnt)
+
+[numthreads(8, 8, 1)]
+void main(uint3 gtid : SV_GroupThreadID) {
+    uint tid1d = gtid.y * 8u + gtid.x;
+    float3 nrSum = float3(0.0f, 0.0f, 0.0f);
+    float nrCnt = 0.0f;
+    float3 hiSum = float3(0.0f, 0.0f, 0.0f);
+    float hiCnt = 0.0f;
+    float vegCnt = 0.0f;
+    float brightCnt = 0.0f;
+    uint w = u0.x;
+    uint h = u0.y;
+    for (uint sy = 0u; sy < 2u; ++sy) {
+        uint gy = gtid.y * 2u + sy;
+        uint py = min(h - 1u, (gy * 2u + 1u) * h / 32u);
+        for (uint sx = 0u; sx < 2u; ++sx) {
+            uint gx = gtid.x * 2u + sx;
+            uint px = min(w - 1u, (gx * 2u + 1u) * w / 32u);
+            float3 c = densityTex.Load(int3(int(px), int(py), 0)).rgb;
+            if (u0.z != 0u) {
+                c = applyParametricLab(c, labParams.x, labParams.y, labParams.z);
+            }
+            float3 s = evalNegScanLinear(c, scanRow0, scanRow1, scanRow2,
+                                         invGammaHi_pad, invGammaSh_pad,
+                                         blackFloor_pad, scanGain_pad, u0.w, float3(1.0f, 1.0f, 1.0f));
+            float mn = min(s.r, min(s.g, s.b));
+            float mx = max(s.r, max(s.g, s.b));
+            float y = 0.2126f * s.r + 0.7152f * s.g + 0.0722f * s.b;
+            float ratio = mx / max(mn, 1e-4f);
+            if (y >= 0.08f) {
+                brightCnt += 1.0f;
+            }
+            bool isDeepGreen = (s.g > s.r * 1.14f) && (s.g > s.b * 1.12f) && (y >= 0.03f);
+            bool isSunlitGrass = (s.g >= s.r * 0.95f) && (s.g > s.b * 1.24f) &&
+                                 (s.r > s.b * 1.14f) && (y >= 0.04f);
+            if (isDeepGreen || isSunlitGrass) {
+                vegCnt += 1.0f;
+                continue;
+            }
+            if (y >= 0.08f && y <= 0.85f && ratio < 1.20f) {
+                nrSum += s;
+                nrCnt += 1.0f;
+            }
+            if (y >= 0.45f && y <= 0.95f && ratio < 1.22f) {
+                hiSum += s;
+                hiCnt += 1.0f;
+            }
+        }
+    }
+    sNear[tid1d] = float4(nrSum, nrCnt);
+    sHi[tid1d] = float4(hiSum, hiCnt);
+    sStats[tid1d] = float2(vegCnt, brightCnt);
+    GroupMemoryBarrierWithGroupSync();
+    if (tid1d == 0u) {
+        float4 totNear = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        float4 totHi = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        float2 totStats = float2(0.0f, 0.0f);
+        for (uint i = 0u; i < 64u; ++i) {
+            totNear += sNear[i];
+            totHi += sHi[i];
+            totStats += sStats[i];
+        }
+        float vegFrac = totStats.x / 256.0f;
+        float brightFrac = totStats.y / 256.0f;
+        float3 best = float3(1.0f, 1.0f, 1.0f);
+        if (brightFrac >= 0.15f && u0.w == 0u) {
+            float bestCast = 1e9f;
+            if (totNear.w >= 10.0f) {
+                float3 m = max(totNear.rgb / totNear.w, float3(1e-4f, 1e-4f, 1e-4f));
+                if (!(vegFrac > 0.10f && m.g > min(m.r, m.b) * 1.03f && m.g >= m.r * 0.99f)) {
+                    float yl = 0.2126f * m.r + 0.7152f * m.g + 0.0722f * m.b;
+                    float3 gN = clamp(yl / m, 0.92f, 1.09f);
+                    if (!(vegFrac > 0.10f && gN.g < max(gN.r, gN.b) * 0.98f)) {
+                        float cN = abs(log(max(gN.r / max(gN.g, 1e-4f), 1e-4f))) +
+                                   abs(log(max(gN.b / max(gN.g, 1e-4f), 1e-4f)));
+                        best = gN;
+                        bestCast = cN;
+                    }
+                }
+            }
+            if (totHi.w >= 10.0f) {
+                float3 m = max(totHi.rgb / totHi.w, float3(1e-4f, 1e-4f, 1e-4f));
+                if (!(vegFrac > 0.10f && m.g > min(m.r, m.b) * 1.03f && m.g >= m.r * 0.99f)) {
+                    float yl = 0.2126f * m.r + 0.7152f * m.g + 0.0722f * m.b;
+                    float3 gH = clamp(yl / m, 0.92f, 1.09f);
+                    if (!(vegFrac > 0.10f && gH.g < max(gH.r, gH.b) * 0.98f)) {
+                        float cH = abs(log(max(gH.r / max(gH.g, 1e-4f), 1e-4f))) +
+                                   abs(log(max(gH.b / max(gH.g, 1e-4f), 1e-4f)));
+                        if (cH < bestCast) best = gH;
+                    }
+                }
+            }
+            if (brightFrac < 0.30f) {
+                float wLuma = (brightFrac - 0.15f) / 0.15f;
+                best = lerp(float3(1.0f, 1.0f, 1.0f), best, wLuma);
+            }
+        }
+        outAutoGain[0] = float4(best, 1.0f);
+    }
+}
+#endif
 
 #ifdef KERNEL_FILM_FINISH
 cbuffer FilmFinishCB : register(b0) {
     uint4 u0; // width, height, hasVib, hasDen
-    uint4 u1; // hasSep, hasPrint, displayInput, 0
+    uint4 u1; // hasSep, hasPrint, displayInput, outputMode
+    uint4 u2; // useAutoWb, isMonochrome, 0, 0
     float4 f0; // absVib, absDen, absSep, strength
+    float4 scanRow0;
+    float4 scanRow1;
+    float4 scanRow2;
+    float4 invGammaHi_pad;
+    float4 invGammaSh_pad;
+    float4 blackFloor_pad;
+    float4 scanGain_pad;
 };
 StructuredBuffer<float3> rawLinIn : register(t0);
 Texture2D<float4> densityTex : register(t1);
@@ -688,6 +854,7 @@ Texture3D<float4> denLut : register(t3);
 Texture3D<float4> sepLut : register(t4);
 Texture3D<float4> printLut : register(t5);
 Texture3D<float4> rec709Lut : register(t6);
+StructuredBuffer<float4> autoGainBuf : register(t7);
 RWStructuredBuffer<float3> displayOut : register(u0);
 
 [numthreads(16, 16, 1)]
@@ -715,7 +882,13 @@ void main(uint3 dtid : SV_DispatchThreadID) {
     }
 
     float3 filmDisplay;
-    if (u1.y != 0u) {
+    if (u1.w != 0u) {
+        float3 autoGain = (u2.x != 0u) ? autoGainBuf[0].rgb : float3(1.0f, 1.0f, 1.0f);
+        float3 linScan = evalNegScanLinear(c, scanRow0, scanRow1, scanRow2,
+                                           invGammaHi_pad, invGammaSh_pad,
+                                           blackFloor_pad, scanGain_pad, u2.y, autoGain);
+        filmDisplay = float3(srgbEncode(linScan.r), srgbEncode(linScan.g), srgbEncode(linScan.b));
+    } else if (u1.y != 0u) {
         float3 printOut = sampleLut3DTetrahedral(printLut, c);
         if (isV4) {
             float3 linSrgb = printIsLinSrgb ? printOut : rec2020ToLinearSrgb(printOut);
@@ -742,12 +915,14 @@ void main(uint3 dtid : SV_DispatchThreadID) {
 
 inline std::string buildD3D11AnalogShaderSource() {
     std::string s;
-    s.reserve(24576);
+    s.reserve(32768);
     s += kD3D11AnalogShaderCommon;
     s += '\n';
     s += kD3D11AnalogShaderDiffusion;
     s += '\n';
     s += kD3D11AnalogShaderFilm;
+    s += '\n';
+    s += kD3D11AnalogShaderFilmFinish;
     return s;
 }
 

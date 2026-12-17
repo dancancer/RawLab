@@ -247,7 +247,7 @@ public static class AdjustmentFieldSpec
         public static readonly AdjustmentFieldDefinition LooksFilmEmulsion = new(
             "looks.film_emulsion",
             "looks",
-            new AdjustmentProtocolSpec(true, AdjustmentProtocolValueType.Object, AdjustmentWirePrecision.Object, true, null, null, false, false, [], [], ["enabled"], ["acutance", "exposure_ev", "format", "grain", "halation", "lab", "print_profile", "stock", "strength"], false, false, false),
+            new AdjustmentProtocolSpec(true, AdjustmentProtocolValueType.Object, AdjustmentWirePrecision.Object, true, null, null, false, false, [], [], ["enabled"], ["acutance", "exposure_ev", "format", "grain", "halation", "lab", "negative_scan", "output_mode", "print_profile", "stock", "strength"], false, false, false),
             new AdjustmentFieldModelSpec(true, ["sdr"], "object", true, null, null, AdjustmentModelDefault.None, "p", AdjustmentModelQuantization.Continuous, null, null, null, null));
         public static readonly AdjustmentFieldDefinition LightExposure = new(
             "light.exposure",

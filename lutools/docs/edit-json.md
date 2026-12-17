@@ -820,4 +820,8 @@ Schema v25 ([edit-json-v25.schema.json](edit-json-v25.schema.json)) adds optiona
 - Rejected on `processing.version != 4`, `input.type == "raster"`, or `x3f_mode == "normal-v1"`.
 - `RFB1` TLV carries tags `0x000E..0x0014` (SDR-only). No new `sony2fuji_session_set_*` C ABI setters are added; read-only inspection is exposed via `sony2fuji_probe_camera_input_profile` and `sony2fuji_list_dng_embedded_profiles` (CLI: `--probe-input-profile`, `--list-dng-profiles`; MCP: `probe_camera_input_profile`, `list_dng_embedded_profiles`).
 
+## v26: Analog Negative Scan Output Mode (A3)
+
+Schema v26 ([edit-json-v26.schema.json](edit-json-v26.schema.json)) extends `edits.film_emulsion` with optional `"output_mode"` (`"print"` default | `"negative_scan"`) and `"negative_scan"` (`red_nm` `590..700`, `green_nm` `500..590`, `blue_nm` `410..495`, `bandwidth_nm` `10..100`, `auto_wb` `"off"|"smaller_cast"`, `exposure_ev` `-4..4`, `contrast` `0.5..2`, `cyan`/`magenta`/`yellow` `-1..1`). Default `"print"` recipes omit both keys and remain compatible with v21–v25.
+
 

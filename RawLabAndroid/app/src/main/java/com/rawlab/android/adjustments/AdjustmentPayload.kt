@@ -455,13 +455,19 @@ private val ANALOG_DIFFUSION_EDGE_MODES = setOf("mirrored", "repeated", "vignett
 
 private val ANALOG_FILM_KEYS = setOf(
     "enabled", "stock", "print_profile", "format", "strength",
-    "exposure_ev", "halation", "grain", "lab", "acutance",
+    "exposure_ev", "halation", "grain", "lab", "acutance", "output_mode", "negative_scan",
 )
 private val ANALOG_FILM_FORMATS = setOf("8mm", "16mm", "35mm", "135", "120", "645", "65mm", "6x7", "4x5")
+private val ANALOG_OUTPUT_MODES = setOf("print", "negative_scan")
+private val ANALOG_SCAN_AUTOWB_MODES = setOf("off", "smaller_cast")
 private val ANALOG_HALATION_KEYS = setOf("enabled", "amount", "threshold_ev", "radius_scale", "amber_ratio")
 private val ANALOG_GRAIN_KEYS = setOf("enabled", "amount", "iso", "chroma_coupling", "exposure_coupling", "seed")
 private val ANALOG_LAB_KEYS = setOf("vibrance", "density", "separation")
 private val ANALOG_ACUTANCE_KEYS = setOf("enabled", "amount", "radius", "ringing")
+private val ANALOG_NEG_SCAN_KEYS = setOf(
+    "red_nm", "green_nm", "blue_nm", "bandwidth_nm",
+    "auto_wb", "exposure_ev", "contrast", "cyan", "magenta", "yellow",
+)
 
 private fun Map<String, AdjustmentValue>.validOptNum(key: String, min: Double, max: Double, allowNull: Boolean = false): Boolean {
     val v = this[key] ?: return true
@@ -548,6 +554,21 @@ internal fun AdjustmentValue.isValidFilmEmulsion(): Boolean {
         if (!a.validOptNum("amount", 0.0, 1.5)) return false
         if (!a.validOptNum("radius", 0.4, 6.0)) return false
         if (!a.validOptNum("ringing", 0.0, 1.0)) return false
+    }
+    obj["output_mode"]?.let { if (it.text !in ANALOG_OUTPUT_MODES) return false }
+    obj["negative_scan"]?.let { nsVal ->
+        val ns = nsVal.objectValue ?: return false
+        if (!ANALOG_NEG_SCAN_KEYS.containsAll(ns.keys)) return false
+        if (!ns.validOptNum("red_nm", 590.0, 700.0)) return false
+        if (!ns.validOptNum("green_nm", 500.0, 590.0)) return false
+        if (!ns.validOptNum("blue_nm", 410.0, 495.0)) return false
+        if (!ns.validOptNum("bandwidth_nm", 10.0, 100.0)) return false
+        ns["auto_wb"]?.let { if (it.text !in ANALOG_SCAN_AUTOWB_MODES) return false }
+        if (!ns.validOptNum("exposure_ev", -4.0, 4.0)) return false
+        if (!ns.validOptNum("contrast", 0.5, 2.0)) return false
+        if (!ns.validOptNum("cyan", -1.0, 1.0)) return false
+        if (!ns.validOptNum("magenta", -1.0, 1.0)) return false
+        if (!ns.validOptNum("yellow", -1.0, 1.0)) return false
     }
     return true
 }

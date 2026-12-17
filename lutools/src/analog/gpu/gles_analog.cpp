@@ -117,6 +117,7 @@ struct GlesScopeUnbind {
             glBindTexture(GL_TEXTURE_2D, 0);
             glBindTexture(GL_TEXTURE_3D, 0);
         }
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, 0);
         glActiveTexture(GL_TEXTURE0);
         glUseProgram(0);
     }
@@ -138,7 +139,11 @@ struct GlesUniformLocs {
     GLint stockGrainF4 = -1, stockGrainF5 = -1, stockGrainCurves = -1;
     GLint acutanceSubDims = -1;
     GLint acutanceApplyDims = -1, acutanceApplyCfg = -1;
-    GLint filmFinishU0 = -1, filmFinishU1 = -1, filmFinishF0 = -1;
+    GLint scanAutoWbU0 = -1, scanAutoWbRow0 = -1, scanAutoWbRow1 = -1, scanAutoWbRow2 = -1;
+    GLint scanAutoWbInvHi = -1, scanAutoWbInvSh = -1, scanAutoWbBlkFloor = -1, scanAutoWbGain = -1, scanAutoWbLab = -1;
+    GLint filmFinishU0 = -1, filmFinishU1 = -1, filmFinishU2 = -1, filmFinishF0 = -1;
+    GLint filmFinishRow0 = -1, filmFinishRow1 = -1, filmFinishRow2 = -1;
+    GLint filmFinishInvHi = -1, filmFinishInvSh = -1, filmFinishBlkFloor = -1, filmFinishGain = -1;
 };
 
 struct GlesContextResources {
@@ -157,7 +162,9 @@ struct GlesContextResources {
     GLuint stockGrainProg = 0;
     GLuint acutanceSubProg = 0;
     GLuint acutanceApplyProg = 0;
+    GLuint scanAutoWbProg = 0;
     GLuint filmFinishProg = 0;
+    GLuint autoGainSsbo = 0;
     GLuint dummyTex2D = 0;
     GLuint dummyTex3D = 0;
     std::unordered_map<const Lut3DData*, GLuint> lutCache;
@@ -166,12 +173,13 @@ struct GlesContextResources {
         lutCache.clear();
         dummyTex2D = 0;
         dummyTex3D = 0;
+        autoGainSsbo = 0;
         maxTexture2D = 0;
         locs = {};
         scatterProg = downsampleHProg = downsampleVProg = 0;
         blurHProg = blurVProg = diffCompProg = copy32FProg = 0;
         filmPrepProg = halCompProg = stockGrainProg = 0;
-        acutanceSubProg = acutanceApplyProg = filmFinishProg = 0;
+        acutanceSubProg = acutanceApplyProg = scanAutoWbProg = filmFinishProg = 0;
         pendingTrim = false;
     }
 
@@ -186,9 +194,10 @@ struct GlesContextResources {
         clearLutsOnCurrentContext();
         if (dummyTex2D) glDeleteTextures(1, &dummyTex2D);
         if (dummyTex3D) glDeleteTextures(1, &dummyTex3D);
+        if (autoGainSsbo) glDeleteBuffers(1, &autoGainSsbo);
         const GLuint progs[] = {
             scatterProg, downsampleHProg, downsampleVProg, blurHProg, blurVProg, diffCompProg, copy32FProg,
-            filmPrepProg, halCompProg, stockGrainProg, acutanceSubProg, acutanceApplyProg, filmFinishProg
+            filmPrepProg, halCompProg, stockGrainProg, acutanceSubProg, acutanceApplyProg, scanAutoWbProg, filmFinishProg
         };
         for (GLuint p : progs) {
             if (p) glDeleteProgram(p);
@@ -215,10 +224,11 @@ struct GlesContextResources {
         stockGrainProg = compileComputeProgram(kGlesKernelStockGrain);
         acutanceSubProg = compileComputeProgram(kGlesKernelAcutanceSub);
         acutanceApplyProg = compileComputeProgram(kGlesKernelAcutanceApply);
+        scanAutoWbProg = compileComputeProgram(kGlesKernelScanAutoWb);
         filmFinishProg = compileComputeProgram(kGlesKernelFilmFinish);
 
         if (!scatterProg || !downsampleHProg || !downsampleVProg || !blurHProg || !blurVProg || !diffCompProg || !copy32FProg ||
-            !filmPrepProg || !halCompProg || !stockGrainProg || !acutanceSubProg || !acutanceApplyProg || !filmFinishProg) {
+            !filmPrepProg || !halCompProg || !stockGrainProg || !acutanceSubProg || !acutanceApplyProg || !scanAutoWbProg || !filmFinishProg) {
             destroyAllOnCurrentContext();
             return false;
         }
@@ -260,9 +270,32 @@ struct GlesContextResources {
         locs.acutanceSubDims = glGetUniformLocation(acutanceSubProg, "dims");
         locs.acutanceApplyDims = glGetUniformLocation(acutanceApplyProg, "dims");
         locs.acutanceApplyCfg = glGetUniformLocation(acutanceApplyProg, "cfg");
+        locs.scanAutoWbU0 = glGetUniformLocation(scanAutoWbProg, "u0");
+        locs.scanAutoWbRow0 = glGetUniformLocation(scanAutoWbProg, "scanRow0");
+        locs.scanAutoWbRow1 = glGetUniformLocation(scanAutoWbProg, "scanRow1");
+        locs.scanAutoWbRow2 = glGetUniformLocation(scanAutoWbProg, "scanRow2");
+        locs.scanAutoWbInvHi = glGetUniformLocation(scanAutoWbProg, "invGammaHi_pad");
+        locs.scanAutoWbInvSh = glGetUniformLocation(scanAutoWbProg, "invGammaSh_pad");
+        locs.scanAutoWbBlkFloor = glGetUniformLocation(scanAutoWbProg, "blackFloor_pad");
+        locs.scanAutoWbGain = glGetUniformLocation(scanAutoWbProg, "scanGain_pad");
+        locs.scanAutoWbLab = glGetUniformLocation(scanAutoWbProg, "labParams");
         locs.filmFinishU0 = glGetUniformLocation(filmFinishProg, "u0");
         locs.filmFinishU1 = glGetUniformLocation(filmFinishProg, "u1");
+        locs.filmFinishU2 = glGetUniformLocation(filmFinishProg, "u2");
         locs.filmFinishF0 = glGetUniformLocation(filmFinishProg, "f0");
+        locs.filmFinishRow0 = glGetUniformLocation(filmFinishProg, "scanRow0");
+        locs.filmFinishRow1 = glGetUniformLocation(filmFinishProg, "scanRow1");
+        locs.filmFinishRow2 = glGetUniformLocation(filmFinishProg, "scanRow2");
+        locs.filmFinishInvHi = glGetUniformLocation(filmFinishProg, "invGammaHi_pad");
+        locs.filmFinishInvSh = glGetUniformLocation(filmFinishProg, "invGammaSh_pad");
+        locs.filmFinishBlkFloor = glGetUniformLocation(filmFinishProg, "blackFloor_pad");
+        locs.filmFinishGain = glGetUniformLocation(filmFinishProg, "scanGain_pad");
+
+        const float initGain[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+        glGenBuffers(1, &autoGainSsbo);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, autoGainSsbo);
+        glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(initGain), initGain, GL_DYNAMIC_COPY);
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
 
         const uint16_t zeroHalf4[4] = {0, 0, 0, 0x3C00u};
         glGenTextures(1, &dummyTex2D);
@@ -704,8 +737,10 @@ int32_t runFilmGlesImpl(
         bindTex2D(1, res.dummyTex2D);
         for (GLuint unit = 2; unit <= 6; ++unit) bindTex3D(unit, res.dummyTex3D);
         glBindImageTexture(0, view->output_tex, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA32F);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, res.autoGainSsbo);
         glUniform4ui(res.locs.filmFinishU0, static_cast<GLuint>(view->width), static_cast<GLuint>(view->height), 0u, 0u);
         glUniform4ui(res.locs.filmFinishU1, 0u, 0u, exec->is_display_input ? 1u : 0u, 0u);
+        glUniform4ui(res.locs.filmFinishU2, 0u, 0u, 0u, 0u);
         glUniform4f(res.locs.filmFinishF0, 0.0f, 0.0f, 0.0f, 0.0f);
         dispatch2D(view->width, view->height);
         glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
@@ -719,8 +754,9 @@ int32_t runFilmGlesImpl(
     if (gate != RAWLAB_ANALOG_OK) return gate;
 
     const Lut3DData& stockLut = store->stockLuts[stock->lutIndex];
+    const bool useNegScan = (p.outputMode == FilmOutputMode::NegativeScan);
     const Lut3DData* printLut = nullptr;
-    if (p.printName != "none") {
+    if (!useNegScan && p.printName != "none") {
         const std::string resolvedPrint = (p.printName == "auto" || p.printName.empty())
             ? stock->defaultPrint : p.printName;
         printLut = store->findPrint(resolvedPrint);
@@ -925,7 +961,36 @@ int32_t runFilmGlesImpl(
         finalDensityTexId = outDens.id;
     }
 
-    // Pass 5: Lab + Print + Rec.709 + Neutral strength blend -> output_tex
+    // Pass 4.5: optional Negative Scan smaller_cast Auto-WB (16x16 grid reduction, decoupled from Exp/CMY)
+    NegativeScanKernelParams scanKernel{};
+    if (useNegScan) {
+        scanKernel = buildNegativeScanKernelParams(*stock, stockExt, &stockLut, &store->cctToCineon, p.negativeScan);
+        if (scanKernel.autoWbSmallerCast && !scanKernel.isMonochrome) {
+            glUseProgram(res.scanAutoWbProg);
+            bindTex2D(0, finalDensityTexId);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, res.autoGainSsbo);
+            glUniform4ui(res.locs.scanAutoWbU0,
+                static_cast<GLuint>(w), static_cast<GLuint>(h),
+                isV4 ? 1u : 0u, scanKernel.isMonochrome ? 1u : 0u);
+            glUniform4fv(res.locs.scanAutoWbRow0, 1, scanKernel.scanRow0);
+            glUniform4fv(res.locs.scanAutoWbRow1, 1, scanKernel.scanRow1);
+            glUniform4fv(res.locs.scanAutoWbRow2, 1, scanKernel.scanRow2);
+            glUniform4f(res.locs.scanAutoWbInvHi,
+                scanKernel.invGammaHiContrast[0], scanKernel.invGammaHiContrast[1], scanKernel.invGammaHiContrast[2], 0.0f);
+            glUniform4f(res.locs.scanAutoWbInvSh,
+                scanKernel.invGammaShContrast[0], scanKernel.invGammaShContrast[1], scanKernel.invGammaShContrast[2], 0.0f);
+            glUniform4f(res.locs.scanAutoWbBlkFloor,
+                scanKernel.blackFloorRgb[0], scanKernel.blackFloorRgb[1], scanKernel.blackFloorRgb[2], 0.0f);
+            glUniform4f(res.locs.scanAutoWbGain,
+                scanKernel.autoWbScanGainRgb[0], scanKernel.autoWbScanGainRgb[1], scanKernel.autoWbScanGainRgb[2], 0.0f);
+            glUniform4f(res.locs.scanAutoWbLab,
+                isV4 ? p.labVibrance : 0.0f, isV4 ? p.labDensity : 0.0f, isV4 ? p.labSeparation : 0.0f, 0.0f);
+            glDispatchCompute(1u, 1u, 1u);
+            glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+        }
+    }
+
+    // Pass 5: Lab + Print/NegativeScan + Rec.709 + Neutral strength blend -> output_tex
     glUseProgram(res.filmFinishProg);
     bindTex2D(0, view->linear_in_tex);
     bindTex2D(1, finalDensityTexId);
@@ -934,18 +999,34 @@ int32_t runFilmGlesImpl(
     bindTex3D(4, sepTex);
     bindTex3D(5, printTex);
     bindTex3D(6, rec709Tex);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, res.autoGainSsbo);
     glBindImageTexture(0, view->output_tex, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA32F);
     glUniform4ui(res.locs.filmFinishU0,
         static_cast<GLuint>(w), static_cast<GLuint>(h), vibLut ? 1u : 0u, denLut ? 1u : 0u);
     glUniform4ui(res.locs.filmFinishU1,
         sepLut ? 1u : 0u, printLut ? 1u : 0u,
         (exec->is_display_input ? 1u : 0u) | (isV4 ? 2u : 0u) |
-        ((isV4 && (store->filmPackFlags & 1u) != 0u) ? 4u : 0u), 0u);
+        ((isV4 && (store->filmPackFlags & 1u) != 0u) ? 4u : 0u),
+        useNegScan ? 1u : 0u);
+    glUniform4ui(res.locs.filmFinishU2,
+        (useNegScan && scanKernel.autoWbSmallerCast && !scanKernel.isMonochrome) ? 1u : 0u,
+        scanKernel.isMonochrome ? 1u : 0u, 0u, 0u);
     glUniform4f(res.locs.filmFinishF0,
         isV4 ? p.labVibrance : std::abs(p.labVibrance),
         isV4 ? p.labDensity : std::abs(p.labDensity),
         isV4 ? p.labSeparation : std::abs(p.labSeparation),
         p.strength);
+    glUniform4fv(res.locs.filmFinishRow0, 1, scanKernel.scanRow0);
+    glUniform4fv(res.locs.filmFinishRow1, 1, scanKernel.scanRow1);
+    glUniform4fv(res.locs.filmFinishRow2, 1, scanKernel.scanRow2);
+    glUniform4f(res.locs.filmFinishInvHi,
+        scanKernel.invGammaHiContrast[0], scanKernel.invGammaHiContrast[1], scanKernel.invGammaHiContrast[2], 0.0f);
+    glUniform4f(res.locs.filmFinishInvSh,
+        scanKernel.invGammaShContrast[0], scanKernel.invGammaShContrast[1], scanKernel.invGammaShContrast[2], 0.0f);
+    glUniform4f(res.locs.filmFinishBlkFloor,
+        scanKernel.blackFloorRgb[0], scanKernel.blackFloorRgb[1], scanKernel.blackFloorRgb[2], 0.0f);
+    glUniform4f(res.locs.filmFinishGain,
+        scanKernel.scanGainRgb[0], scanKernel.scanGainRgb[1], scanKernel.scanGainRgb[2], 0.0f);
     dispatch2D(w, h);
     glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT | GL_SHADER_STORAGE_BARRIER_BIT);
     return (glGetError() == GL_NO_ERROR) ? RAWLAB_ANALOG_OK : RAWLAB_ANALOG_PROCESSING_ERROR;

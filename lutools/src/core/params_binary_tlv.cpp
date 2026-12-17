@@ -136,7 +136,7 @@ bool isLowerHex64(const std::string& value) noexcept {
 
 bool isValidSdrSchemaVersion(uint32_t v) noexcept {
     return (v >= 1u && v <= 5u) || v == 7u || v == 17u || v == 18u ||
-           v == 20u || v == 21u || v == 22u || v == 23u || v == 24u || v == 25u;
+           v == 20u || v == 21u || v == 22u || v == 23u || v == 24u || v == 25u || v == 26u;
 }
 
 inline constexpr uint32_t kLocalMasksBlobVersion = 1u;

@@ -277,7 +277,7 @@ bool loadFilmPackV4(const std::filesystem::path& path, AssetStore& store) {
             for (int k = 0; k < 41; ++k) ext.dyeM41[k] = f[159 + k];
             for (int k = 0; k < 41; ++k) ext.dyeC41[k] = f[200 + k];
             ext.scanGrayDyesRgb = {f[241], f[242], f[243]};
-            ext.scanDyeSlopeRgb = {f[244], f[245], f[246]};
+            ext.scanGammaShRgb = {f[244], f[245], f[246]};
             ext.scanGammaRgb = {f[247], f[248], f[249]};
             ext.scanGrayNormD = {f[250], f[251], f[252]};
             ext.scanBlackNormD = {f[253], f[254], f[255]};
@@ -520,6 +520,26 @@ bool parseFilmParams(const rawlab_analog_film_exec_v1& exec, ParsedFilmParams& o
             out.acutanceRadius = std::clamp(a.value("radius", 1.5f), 0.4f, 6.0f);
             out.acutanceRinging = std::clamp(a.value("ringing", 0.25f), 0.0f, 1.0f);
         }
+        const std::string modeStr = j.value("output_mode", std::string("print"));
+        out.outputMode = (modeStr == "negative_scan")
+            ? FilmOutputMode::NegativeScan
+            : FilmOutputMode::Print;
+        if (j.contains("negative_scan") && j["negative_scan"].is_object()) {
+            const auto& ns = j["negative_scan"];
+            out.negativeScan.redNm = std::clamp(ns.value("red_nm", 650.0f), 590.0f, 700.0f);
+            out.negativeScan.greenNm = std::clamp(ns.value("green_nm", 545.0f), 500.0f, 590.0f);
+            out.negativeScan.blueNm = std::clamp(ns.value("blue_nm", 450.0f), 410.0f, 495.0f);
+            out.negativeScan.bandwidthNm = std::clamp(ns.value("bandwidth_nm", 40.0f), 10.0f, 100.0f);
+            const std::string awbStr = ns.value("auto_wb", std::string("off"));
+            out.negativeScan.autoWb = (awbStr == "smaller_cast")
+                ? ScanAutoWbMode::SmallerCast
+                : ScanAutoWbMode::Off;
+            out.negativeScan.exposureEv = std::clamp(ns.value("exposure_ev", 0.0f), -4.0f, 4.0f);
+            out.negativeScan.contrast = std::clamp(ns.value("contrast", 1.0f), 0.5f, 2.0f);
+            out.negativeScan.cyan = std::clamp(ns.value("cyan", 0.0f), -1.0f, 1.0f);
+            out.negativeScan.magenta = std::clamp(ns.value("magenta", 0.0f), -1.0f, 1.0f);
+            out.negativeScan.yellow = std::clamp(ns.value("yellow", 0.0f), -1.0f, 1.0f);
+        }
         return true;
     } catch (...) {
         return false;
@@ -621,6 +641,328 @@ const StockExtData* AssetStore::findStockExt(const StockEntry& stock) const noex
         return &stockExts[idx];
     }
     return nullptr;
+}
+
+namespace {
+
+inline float linearToAcescctScanFallback(float x) noexcept {
+    const float v = std::max(0.0f, x);
+    if (v <= 0.0078125f) {
+        return std::clamp(10.5402377416545f * v + 0.0729055341958355f, 0.0f, 1.0f);
+    }
+    return std::clamp((std::log2(v) + 9.72f) * (1.0f / 17.52f), 0.0f, 1.0f);
+}
+
+inline void rowNormalizeOrIdentity(double m[3][3]) noexcept {
+    for (int r = 0; r < 3; ++r) {
+        const double rs = m[r][0] + m[r][1] + m[r][2];
+        if (std::isfinite(rs) && rs > 1e-4) {
+            const double inv = 1.0 / rs;
+            m[r][0] *= inv;
+            m[r][1] *= inv;
+            m[r][2] *= inv;
+        } else {
+            m[r][0] = (r == 0) ? 1.0 : 0.0;
+            m[r][1] = (r == 1) ? 1.0 : 0.0;
+            m[r][2] = (r == 2) ? 1.0 : 0.0;
+        }
+    }
+}
+
+} // namespace
+
+NegativeScanKernelParams buildNegativeScanKernelParams(
+    const StockEntry& stock,
+    const StockExtData* ext,
+    const Lut3DData* stockLut,
+    const Lut3DData* cctToCineon,
+    const ParsedNegativeScanParams& scan
+) noexcept {
+    NegativeScanKernelParams out{};
+    out.isMonochrome = stock.isMonochrome;
+    out.autoWbSmallerCast = (scan.autoWb == ScanAutoWbMode::SmallerCast);
+
+    // Resolve 41-band film spectra and calibrated Smooth Dual-Slope Cineon anchors.
+    std::array<float, kScanGridCount> dMin{}, dyeY{}, dyeM{}, dyeC{};
+    std::array<float, 3> grayDyesRgb{
+        stock.isMonochrome ? 0.55f : 0.85f,
+        stock.isMonochrome ? 0.55f : 0.85f,
+        stock.isMonochrome ? 0.55f : 0.85f
+    };
+    std::array<float, 3> gammaShRgb{
+        stock.isMonochrome ? 0.85f : 0.65f,
+        stock.isMonochrome ? 0.85f : 0.65f,
+        stock.isMonochrome ? 0.85f : 0.65f
+    };
+    std::array<float, 3> gammaHiRgb = gammaShRgb;
+    std::array<float, 3> grayNormD{1.15f / 2.40f, 1.15f / 2.40f, 1.15f / 2.40f};
+    std::array<float, 3> blackNormD{
+        stock.isMonochrome ? 0.08f : 0.18f,
+        stock.isMonochrome ? 0.08f : 0.12f,
+        stock.isMonochrome ? 0.08f : 0.16f
+    };
+
+    const bool hasExtScan = (ext != nullptr && ext->valid &&
+                             std::isfinite(ext->scanGammaRgb[1]) && ext->scanGammaRgb[1] > 0.05f &&
+                             std::isfinite(ext->scanGrayNormD[1]) && ext->scanGrayNormD[1] > 0.05f);
+    if (hasExtScan) {
+        dMin = ext->dMin41;
+        dyeY = ext->dyeY41;
+        dyeM = ext->dyeM41;
+        dyeC = ext->dyeC41;
+        grayDyesRgb = ext->scanGrayDyesRgb;
+        gammaHiRgb = ext->scanGammaRgb;
+        const bool hasExtGammaSh = std::isfinite(ext->scanGammaShRgb[1]) &&
+                                   ext->scanGammaShRgb[1] > 0.05f &&
+                                   ext->scanGammaShRgb[1] <= 2.50f;
+        gammaShRgb = hasExtGammaSh ? ext->scanGammaShRgb : ext->scanGammaRgb;
+        grayNormD = ext->scanGrayNormD;
+        blackNormD = ext->scanBlackNormD;
+    } else {
+        for (int i = 0; i < kScanGridCount; ++i) {
+            const float lam = kScanGridMinNm + kScanGridStepNm * static_cast<float>(i);
+            if (stock.isMonochrome) {
+                dMin[i] = 0.14f;
+                dyeY[i] = dyeM[i] = dyeC[i] = 1.0f;
+            } else {
+                dMin[i] = 0.20f + 0.55f * std::exp(-0.5f * ((lam - 455.0f) / 45.0f) * ((lam - 455.0f) / 45.0f));
+                dyeY[i] = 0.95f * std::exp(-0.5f * ((lam - 445.0f) / 36.0f) * ((lam - 445.0f) / 36.0f));
+                dyeM[i] = 0.95f * std::exp(-0.5f * ((lam - 545.0f) / 34.0f) * ((lam - 545.0f) / 34.0f));
+                dyeC[i] = 0.95f * std::exp(-0.5f * ((lam - 655.0f) / 40.0f) * ((lam - 655.0f) / 40.0f));
+            }
+        }
+        // On-the-fly fallback for legacy v3 or A4-only packs without f[77..255] populated.
+        const bool lutOk = (stockLut != nullptr && stockLut->size >= 2 &&
+                            stockLut->rgb.size() >= static_cast<size_t>(stockLut->size) *
+                                static_cast<size_t>(stockLut->size) * static_cast<size_t>(stockLut->size) * 3u);
+        if (lutOk) {
+            const float expS = std::exp2(stock.baseEv);
+            const bool c2cLutOk = (cctToCineon != nullptr && cctToCineon->size >= 2 &&
+                                   cctToCineon->rgb.size() >= static_cast<size_t>(cctToCineon->size) *
+                                       static_cast<size_t>(cctToCineon->size) * static_cast<size_t>(cctToCineon->size) * 3u);
+            auto atNeutral = [&](float x) noexcept -> std::array<float, 3> {
+                const float u = linearToAcescctScanFallback(std::max(0.0f, x) * expS);
+                Vec3 d = sampleLut3DTetrahedral(*stockLut, u, u, u);
+                if (stock.useCctToCineon) {
+                    if (c2cLutOk) {
+                        d = sampleLut3DTetrahedral(*cctToCineon, d.r, d.g, d.b);
+                    } else {
+                        d = {acescctToCineonNormalized(d.r), acescctToCineonNormalized(d.g), acescctToCineonNormalized(d.b)};
+                    }
+                }
+                return {d.r, d.g, d.b};
+            };
+            const auto cMid = atNeutral(0.18f);
+            const auto c000 = atNeutral(0.0f);
+            const auto c001 = atNeutral(0.001f);
+            const auto c002 = atNeutral(0.002f);
+            const auto c005 = atNeutral(0.005f);
+            const auto c020 = atNeutral(0.020f);
+            const auto c040 = atNeutral(0.040f);
+            const auto c090 = atNeutral(0.090f);
+            const auto c360 = atNeutral(0.360f);
+            const auto c590 = atNeutral(0.590f);
+            const auto c900 = atNeutral(0.900f);
+
+            const double uSh[2] = {std::log10(0.04 / 0.18), std::log10(0.09 / 0.18)};
+            const double wSh[2] = {1.0, 1.4};
+            const double denSh = wSh[0] * uSh[0] * uSh[0] + wSh[1] * uSh[1] * uSh[1];
+
+            const double uHi[3] = {std::log10(0.36 / 0.18), std::log10(0.59 / 0.18), std::log10(0.90 / 0.18)};
+            const double wHi[3] = {1.2, 1.3, 1.0};
+            const double denHi = wHi[0] * uHi[0] * uHi[0] + wHi[1] * uHi[1] * uHi[1] + wHi[2] * uHi[2] * uHi[2];
+
+            for (int k = 0; k < 3; ++k) {
+                grayNormD[k] = cMid[k];
+                const float rawBlk = std::max({c000[k], c001[k], c002[k], c005[k]});
+                blackNormD[k] = stock.isMonochrome ? rawBlk : std::min(rawBlk, std::max(c000[k], c020[k] - 0.025f));
+                const double slopeSh = (wSh[0] * uSh[0] * (c040[k] - cMid[k]) +
+                                        wSh[1] * uSh[1] * (c090[k] - cMid[k])) / denSh;
+                const double slopeHi = (wHi[0] * uHi[0] * (c360[k] - cMid[k]) +
+                                        wHi[1] * uHi[1] * (c590[k] - cMid[k]) +
+                                        wHi[2] * uHi[2] * (c900[k] - cMid[k])) / denHi;
+                gammaShRgb[k] = static_cast<float>(std::clamp(slopeSh * 2.40, 0.25, 2.20));
+                gammaHiRgb[k] = static_cast<float>(std::clamp(slopeHi * 2.40, 0.25, 2.20));
+            }
+        }
+    }
+
+    auto makeWeights = [](float centerNm, float fwhmNm) noexcept {
+        std::array<float, kScanGridCount> w{};
+        const float sigma = std::max(fwhmNm, 10.0f) / 2.354820045f;
+        float sum = 0.0f;
+        for (int i = 0; i < kScanGridCount; ++i) {
+            const float lam = kScanGridMinNm + kScanGridStepNm * static_cast<float>(i);
+            const float z = (lam - centerNm) / sigma;
+            w[i] = std::exp(-0.5f * z * z);
+            sum += w[i];
+        }
+        const float inv = 1.0f / std::max(sum, 1e-8f);
+        for (int i = 0; i < kScanGridCount; ++i) w[i] *= inv;
+        return w;
+    };
+
+    auto evalBandDensity = [&](const std::array<float, kScanGridCount>& w, float aC, float aM, float aY) noexcept {
+        double trans = 0.0;
+        for (int i = 0; i < kScanGridCount; ++i) {
+            const double d = static_cast<double>(dMin[i]) +
+                static_cast<double>(aY) * dyeY[i] +
+                static_cast<double>(aM) * dyeM[i] +
+                static_cast<double>(aC) * dyeC[i];
+            trans += static_cast<double>(w[i]) * std::pow(10.0, -std::clamp(d, 0.0, 10.0));
+        }
+        return static_cast<float>(-std::log10(std::max(trans, 1e-10)));
+    };
+
+    const std::array<std::array<float, kScanGridCount>, 3> nomW = {
+        makeWeights(650.0f, 40.0f),
+        makeWeights(545.0f, 40.0f),
+        makeWeights(450.0f, 40.0f),
+    };
+    const std::array<std::array<float, kScanGridCount>, 3> curW = {
+        makeWeights(scan.redNm, scan.bandwidthNm),
+        makeWeights(scan.greenNm, scan.bandwidthNm),
+        makeWeights(scan.blueNm, scan.bandwidthNm),
+    };
+
+    const float gC = grayDyesRgb[0];
+    const float gM = grayDyesRgb[1];
+    const float gY = grayDyesRgb[2];
+    const float eps = 0.04f;
+
+    double M[3][3] = {
+        {1.0, 0.0, 0.0},
+        {0.0, 1.0, 0.0},
+        {0.0, 0.0, 1.0},
+    };
+    float dShift[3]{0.0f, 0.0f, 0.0f};
+
+    if (!stock.isMonochrome) {
+        double jNom[3][3]{};
+        double jCur[3][3]{};
+        for (int k = 0; k < 3; ++k) {
+            const float dNom0 = evalBandDensity(nomW[k], gC, gM, gY);
+            const float dCur0 = evalBandDensity(curW[k], gC, gM, gY);
+            dShift[k] = (dCur0 - dNom0) * (stock.isReversal ? -0.12f : 0.12f);
+
+            jNom[k][0] = (evalBandDensity(nomW[k], gC + eps, gM, gY) - evalBandDensity(nomW[k], gC - eps, gM, gY)) / (2.0 * eps);
+            jNom[k][1] = (evalBandDensity(nomW[k], gC, gM + eps, gY) - evalBandDensity(nomW[k], gC, gM - eps, gY)) / (2.0 * eps);
+            jNom[k][2] = (evalBandDensity(nomW[k], gC, gM, gY + eps) - evalBandDensity(nomW[k], gC, gM, gY - eps)) / (2.0 * eps);
+
+            jCur[k][0] = (evalBandDensity(curW[k], gC + eps, gM, gY) - evalBandDensity(curW[k], gC - eps, gM, gY)) / (2.0 * eps);
+            jCur[k][1] = (evalBandDensity(curW[k], gC, gM + eps, gY) - evalBandDensity(curW[k], gC, gM - eps, gY)) / (2.0 * eps);
+            jCur[k][2] = (evalBandDensity(curW[k], gC, gM, gY + eps) - evalBandDensity(curW[k], gC, gM, gY - eps)) / (2.0 * eps);
+        }
+        // Luminance-neutral wavelength balance shift so narrow/broad FWHM preserves 18% mid-gray brightness.
+        const float dShiftLuma = 0.2126f * dShift[0] + 0.7152f * dShift[1] + 0.0722f * dShift[2];
+        for (int k = 0; k < 3; ++k) dShift[k] -= dShiftLuma;
+
+        double cof[3][3]{};
+        cof[0][0] = jNom[1][1] * jNom[2][2] - jNom[1][2] * jNom[2][1];
+        cof[0][1] = -(jNom[1][0] * jNom[2][2] - jNom[1][2] * jNom[2][0]);
+        cof[0][2] = jNom[1][0] * jNom[2][1] - jNom[1][1] * jNom[2][0];
+        cof[1][0] = -(jNom[0][1] * jNom[2][2] - jNom[0][2] * jNom[2][1]);
+        cof[1][1] = jNom[0][0] * jNom[2][2] - jNom[0][2] * jNom[2][0];
+        cof[1][2] = -(jNom[0][0] * jNom[2][1] - jNom[0][1] * jNom[2][0]);
+        cof[2][0] = jNom[0][1] * jNom[1][2] - jNom[0][2] * jNom[1][1];
+        cof[2][1] = -(jNom[0][0] * jNom[1][2] - jNom[0][2] * jNom[1][0]);
+        cof[2][2] = jNom[0][0] * jNom[1][1] - jNom[0][1] * jNom[1][0];
+        const double det = jNom[0][0] * cof[0][0] + jNom[0][1] * cof[0][1] + jNom[0][2] * cof[0][2];
+        if (std::isfinite(det) && std::abs(det) > 1e-4) {
+            const double invDet = 1.0 / det;
+            double jInv[3][3]{};
+            for (int r = 0; r < 3; ++r) {
+                for (int c = 0; c < 3; ++c) {
+                    jInv[r][c] = cof[c][r] * invDet;
+                }
+            }
+            double T[3][3]{};
+            for (int r = 0; r < 3; ++r) {
+                for (int c = 0; c < 3; ++c) {
+                    double s = 0.0;
+                    for (int t = 0; t < 3; ++t) s += jCur[r][t] * jInv[t][c];
+                    T[r][c] = s;
+                }
+            }
+            rowNormalizeOrIdentity(T);
+            if (stock.isReversal) {
+                std::memcpy(M, T, sizeof(M));
+            } else {
+                bool invValid = true;
+                for (int r = 0; r < 3; ++r) {
+                    const double rs = jInv[r][0] + jInv[r][1] + jInv[r][2];
+                    if (!std::isfinite(jInv[r][r]) || jInv[r][r] <= 0.0 || !std::isfinite(rs) || rs <= 1e-4) {
+                        invValid = false;
+                        break;
+                    }
+                }
+                if (invValid) {
+                    double U[3][3]{};
+                    std::memcpy(U, jInv, sizeof(U));
+                    rowNormalizeOrIdentity(U);
+                    constexpr double kDemixBeta = 0.25;
+                    double mDemix[3][3]{};
+                    for (int r = 0; r < 3; ++r) {
+                        for (int c = 0; c < 3; ++c) {
+                            mDemix[r][c] = (1.0 - kDemixBeta) * ((r == c) ? 1.0 : 0.0) + kDemixBeta * U[r][c];
+                        }
+                    }
+                    for (int r = 0; r < 3; ++r) {
+                        for (int c = 0; c < 3; ++c) {
+                            double s = 0.0;
+                            for (int t = 0; t < 3; ++t) s += T[r][t] * mDemix[t][c];
+                            M[r][c] = s;
+                        }
+                    }
+                    rowNormalizeOrIdentity(M);
+                } else {
+                    std::memcpy(M, T, sizeof(M));
+                }
+            }
+        }
+    }
+
+    for (int j = 0; j < 3; ++j) {
+        out.scanRow0[j] = static_cast<float>(M[0][j]);
+        out.scanRow1[j] = static_cast<float>(M[1][j]);
+        out.scanRow2[j] = static_cast<float>(M[2][j]);
+    }
+    out.scanRow0[3] = grayNormD[0];
+    out.scanRow1[3] = grayNormD[1];
+    out.scanRow2[3] = grayNormD[2];
+
+    const float contrast = std::clamp(scan.contrast, 0.5f, 2.0f);
+    for (int k = 0; k < 3; ++k) {
+        out.invGammaHiContrast[k] = contrast * (2.40f / std::max(0.08f, gammaHiRgb[k]));
+        out.invGammaShContrast[k] = contrast * (2.40f / std::max(0.08f, gammaShRgb[k]));
+    }
+
+    const float dcBlk[3] = {
+        blackNormD[0] - grayNormD[0],
+        blackNormD[1] - grayNormD[1],
+        blackNormD[2] - grayNormD[2],
+    };
+    const float rawCmy[3] = {
+        -0.20f * scan.cyan,
+        -0.20f * scan.magenta,
+        -0.20f * scan.yellow,
+    };
+    const float cmyLuma = 0.2126f * rawCmy[0] + 0.7152f * rawCmy[1] + 0.0722f * rawCmy[2];
+    const float expShift = scan.exposureEv * 0.30102999566f;
+
+    for (int k = 0; k < 3; ++k) {
+        const float dBlk = static_cast<float>(M[k][0] * dcBlk[0] + M[k][1] * dcBlk[1] + M[k][2] * dcBlk[2]);
+        const float wBlk = smoothstep01(-0.06f, 0.06f, dBlk);
+        const float gBlk = out.invGammaShContrast[k] + (out.invGammaHiContrast[k] - out.invGammaShContrast[k]) * wBlk;
+        const float blkFloor = std::min(0.18f * std::pow(10.0f, std::clamp(dBlk * gBlk, -4.0f, -0.05f)), 0.12f);
+        const float blkNormGain = 0.18f / std::max(0.06f, 0.18f - blkFloor);
+        const float gMid = 0.5f * (out.invGammaShContrast[k] + out.invGammaHiContrast[k]);
+        const float cmyShift = rawCmy[k] - cmyLuma;
+        out.blackFloorRgb[k] = blkFloor;
+        out.autoWbScanGainRgb[k] = blkNormGain * std::pow(10.0f, std::clamp(dShift[k] * gMid, -4.0f, 3.0f));
+        out.scanGainRgb[k] = blkNormGain * std::pow(10.0f, std::clamp(expShift + cmyShift + dShift[k] * gMid, -4.0f, 3.0f));
+    }
+    return out;
 }
 
 const Lut3DData* AssetStore::findLab(const std::string& name) const noexcept {

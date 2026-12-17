@@ -55,10 +55,33 @@ inline float srgbEncode(float x) noexcept {
     return x <= 0.0031308f ? (12.92f * x) : (1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f);
 }
 
+inline float linearToAcescctSynth(float x) noexcept {
+    const float v = std::max(0.0f, x);
+    if (v <= 0.0078125f) {
+        return std::clamp(10.5402377416545f * v + 0.0729055341958355f, 0.0f, 1.0f);
+    }
+    return std::clamp((std::log2(v) + 9.72f) * (1.0f / 17.52f), 0.0f, 1.0f);
+}
+
+inline std::array<float, 3> sampleLut3DSynthNeutral(const std::vector<float>& lut, int n, float u) noexcept {
+    const float f = std::clamp(u, 0.0f, 1.0f) * static_cast<float>(n - 1);
+    const int i0 = std::min(static_cast<int>(f), n - 1);
+    const int i1 = std::min(i0 + 1, n - 1);
+    const float t = f - static_cast<float>(i0);
+    auto at = [&](int idx) -> std::array<float, 3> {
+        const size_t off = (static_cast<size_t>(idx) * n * n + static_cast<size_t>(idx) * n + static_cast<size_t>(idx)) * 3u;
+        return {lut[off + 0], lut[off + 1], lut[off + 2]};
+    };
+    const auto a = at(i0);
+    const auto b = at(i1);
+    return {a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t};
+}
+
 template <typename Fn>
-inline void writeAnalyticLut3D(std::ofstream& out, int n, Fn&& fn) {
+inline std::vector<float> writeAnalyticLut3D(std::ofstream& out, int n, Fn&& fn) {
     const float inv = 1.0f / static_cast<float>(n - 1);
     std::vector<uint16_t> data(static_cast<size_t>(n) * n * n * 3u);
+    std::vector<float> fdata(static_cast<size_t>(n) * n * n * 3u);
     size_t idx = 0;
     for (int bi = 0; bi < n; ++bi) {
         const float b = static_cast<float>(bi) * inv;
@@ -68,13 +91,21 @@ inline void writeAnalyticLut3D(std::ofstream& out, int n, Fn&& fn) {
                 const float r = static_cast<float>(ri) * inv;
                 float orv = r, ogv = g, obv = b;
                 fn(r, g, b, orv, ogv, obv);
-                data[idx++] = floatToHalf(std::clamp(orv, 0.0f, 1.0f));
-                data[idx++] = floatToHalf(std::clamp(ogv, 0.0f, 1.0f));
-                data[idx++] = floatToHalf(std::clamp(obv, 0.0f, 1.0f));
+                const float cr = std::clamp(orv, 0.0f, 1.0f);
+                const float cg = std::clamp(ogv, 0.0f, 1.0f);
+                const float cb = std::clamp(obv, 0.0f, 1.0f);
+                fdata[idx + 0] = cr;
+                fdata[idx + 1] = cg;
+                fdata[idx + 2] = cb;
+                data[idx + 0] = floatToHalf(cr);
+                data[idx + 1] = floatToHalf(cg);
+                data[idx + 2] = floatToHalf(cb);
+                idx += 3;
             }
         }
     }
     writeBytes(out, data.data(), data.size() * sizeof(uint16_t));
+    return fdata;
 }
 
 inline uint32_t packDiffusionFlags(bool isFree, uint32_t sinceMajor) noexcept {
@@ -180,10 +211,11 @@ inline bool writeSyntheticFilmPack(const std::filesystem::path& path) {
         {"Synthetic BW 400",    "Synthetic BW 400",     "B&W",  "Synthetic Print", 2u, false, true,  false, true,  false, 1u, 0.0f, 400.0f,  1.05f, 0.50f, 0.00f},
         {"Synthetic BW 1600",   "Synthetic BW 1600",    "B&W",  "Synthetic Print", 2u, false, true,  false, true,  false, 1u, 0.0f, 1600.0f, 1.35f, 0.50f, 0.00f},
         {"Synthetic Slide 100", "Synthetic Slide 100",  "E-6",  "Synthetic Print", 3u, false, false, true,  true,  false, 1u, 0.0f, 100.0f,  0.80f, 0.65f, 0.26f},
+        {"Synthetic RealDye 400", "Synthetic RealDye 400", "C-41", "Synthetic Print", 4u, false, false, false, true, false, 1u, 0.0f, 400.0f, 1.00f, 0.65f, 0.26f},
     };
 
     constexpr uint32_t kLutSize = 9u;
-    constexpr uint32_t kUniqueStockLuts = 4u;
+    constexpr uint32_t kUniqueStockLuts = 5u;
     constexpr uint32_t kPrintCount = 2u;
     constexpr uint32_t kPackFlagsLinearSrgb = 1u | 2u; // PrintLinearSrgb | ExtSpatialGrain
 
@@ -210,28 +242,29 @@ inline bool writeSyntheticFilmPack(const std::filesystem::path& path) {
         writePod<float>(out, s.halDefaultAmber);
     }
 
+    std::vector<std::vector<float>> stockLuts(kUniqueStockLuts);
     // Stock LUT 0: analytic warm negative S-curve
-    writeAnalyticLut3D(out, static_cast<int>(kLutSize), [](float r, float g, float b, float& orv, float& ogv, float& obv) {
+    stockLuts[0] = writeAnalyticLut3D(out, static_cast<int>(kLutSize), [](float r, float g, float b, float& orv, float& ogv, float& obv) {
         auto sc = [](float x) { return x * x * (3.0f - 2.0f * x); };
         orv = std::clamp(sc(r) * 0.96f + 0.03f, 0.0f, 1.0f);
         ogv = std::clamp(sc(g) * 0.94f + 0.02f, 0.0f, 1.0f);
         obv = std::clamp(sc(b) * 0.90f + 0.01f, 0.0f, 1.0f);
     });
     // Stock LUT 1: analytic cool negative S-curve
-    writeAnalyticLut3D(out, static_cast<int>(kLutSize), [](float r, float g, float b, float& orv, float& ogv, float& obv) {
+    stockLuts[1] = writeAnalyticLut3D(out, static_cast<int>(kLutSize), [](float r, float g, float b, float& orv, float& ogv, float& obv) {
         auto sc = [](float x) { return x * x * (3.0f - 2.0f * x); };
         orv = std::clamp(sc(r) * 0.90f + 0.01f, 0.0f, 1.0f);
         ogv = std::clamp(sc(g) * 0.95f + 0.02f, 0.0f, 1.0f);
         obv = std::clamp(sc(b) * 0.97f + 0.03f, 0.0f, 1.0f);
     });
     // Stock LUT 2: analytic monochrome luma curve (strictly achromatic R == G == B)
-    writeAnalyticLut3D(out, static_cast<int>(kLutSize), [](float r, float g, float b, float& orv, float& ogv, float& obv) {
+    stockLuts[2] = writeAnalyticLut3D(out, static_cast<int>(kLutSize), [](float r, float g, float b, float& orv, float& ogv, float& obv) {
         const float y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
         const float c = y * y * (3.0f - 2.0f * y);
         orv = ogv = obv = c;
     });
     // Stock LUT 3: analytic high-contrast reversal curve
-    writeAnalyticLut3D(out, static_cast<int>(kLutSize), [](float r, float g, float b, float& orv, float& ogv, float& obv) {
+    stockLuts[3] = writeAnalyticLut3D(out, static_cast<int>(kLutSize), [](float r, float g, float b, float& orv, float& ogv, float& obv) {
         auto rc = [](float x) {
             const float s = x * x * (3.0f - 2.0f * x);
             return s * s * (3.0f - 2.0f * s);
@@ -239,6 +272,40 @@ inline bool writeSyntheticFilmPack(const std::filesystem::path& path) {
         orv = rc(r);
         ogv = rc(g);
         obv = rc(b);
+    });
+    // Stock LUT 4: realistic asymmetric D_min + off-diagonal dye crosstalk + dual-slope H&D curve
+    // (mirrors real C-41 stocks with asymmetric R/G/B D_min, non-0.479 cMid, and inter-channel dye coupling)
+    stockLuts[4] = writeAnalyticLut3D(out, static_cast<int>(kLutSize), [](float r, float g, float b, float& orv, float& ogv, float& obv) {
+        auto acctToLogE = [](float u) noexcept -> float {
+            float lin = 0.0f;
+            if (u <= 0.155251141552511f) {
+                lin = std::max(0.0f, (u - 0.0729055341958355f) / 10.5402377416545f);
+            } else {
+                lin = std::exp2(u * 17.52f - 9.72f);
+            }
+            return std::log10(std::max(lin, 1e-5f) / 0.18f);
+        };
+        auto hd = [](float le, float dMin, float dMid, float gSh, float gHi) noexcept -> float {
+            const float t = std::clamp((le + 0.5f) / 1.0f, 0.0f, 1.0f);
+            const float w = t * t * (3.0f - 2.0f * t);
+            const float g = gSh + (gHi - gSh) * w;
+            // Soft toe above dMin + soft shoulder near 0.96
+            const float raw = dMid + (g / 2.40f) * le;
+            const float toe = dMin + std::log1p(std::exp(18.0f * (raw - dMin))) / 18.0f;
+            return std::clamp(toe - 0.08f * std::max(0.0f, toe - 0.86f), dMin, 0.97f);
+        };
+        const float leR = acctToLogE(r);
+        const float leG = acctToLogE(g);
+        const float leB = acctToLogE(b);
+        // Raw coupler-modulated density channels (asymmetric D_min & non-0.479 cMid)
+        const float dr0 = hd(leR, 0.194f, 0.525f, 0.62f, 0.78f);
+        const float dg0 = hd(leG, 0.090f, 0.445f, 0.66f, 0.82f);
+        const float db0 = hd(leB, 0.167f, 0.505f, 0.64f, 0.80f);
+        // Subtle inter-channel dye/coupler crosstalk preserving exact neutral gray
+        const float mean0 = (dr0 + dg0 + db0) * (1.0f / 3.0f);
+        orv = std::clamp(dr0 + 0.07f * (dg0 - mean0) - 0.03f * (db0 - mean0), 0.0f, 1.0f);
+        ogv = std::clamp(dg0 - 0.04f * (dr0 - mean0) + 0.05f * (db0 - mean0), 0.0f, 1.0f);
+        obv = std::clamp(db0 + 0.03f * (dr0 - mean0) + 0.06f * (dg0 - mean0), 0.0f, 1.0f);
     });
 
     // 2 Print LUTs (linear sRGB output; neutral per-channel monotonic curves so monochrome remains strictly achromatic)
@@ -298,6 +365,68 @@ inline bool writeSyntheticFilmPack(const std::filesystem::path& path) {
                                     0.34f * std::pow(std::clamp((d - 0.52f) / 0.48f, 0.0f, 1.0f), 1.15f);
                     f[26 + c * 16 + k] = std::clamp(e, 0.45f, 1.50f);
                 }
+            }
+        }
+        // A3 negative-scan spectra & dual-slope Cineon calibration in f[77..255].
+        // Deliberately leave "Synthetic Neg 160" (useC2C=true) zeroed so tests cover the A4-only !hasExtScan fallback!
+        if (std::string(s.name) != "Synthetic Neg 160") {
+            for (int i = 0; i < 41; ++i) {
+                const float lam = 380.0f + 10.0f * static_cast<float>(i);
+                if (s.isBw) {
+                    f[77 + i] = 0.14f;
+                    f[118 + i] = 1.0f;
+                    f[159 + i] = 1.0f;
+                    f[200 + i] = 1.0f;
+                } else {
+                    // Realistic non-diagonal Kodak-like dye spectra with secondary absorption tails
+                    const auto gauss = [](float x, float mu, float sig) noexcept {
+                        const float z = (x - mu) / sig;
+                        return std::exp(-0.5f * z * z);
+                    };
+                    f[77 + i] = 0.22f + 0.56f * gauss(lam, 450.0f, 46.0f) + 0.16f * gauss(lam, 525.0f, 38.0f);
+                    f[118 + i] = 0.96f * gauss(lam, 445.0f, 34.0f) + 0.14f * gauss(lam, 515.0f, 32.0f);
+                    f[159 + i] = 0.96f * gauss(lam, 545.0f, 34.0f) + 0.24f * gauss(lam, 440.0f, 36.0f) + 0.08f * gauss(lam, 625.0f, 30.0f);
+                    f[200 + i] = 0.95f * gauss(lam, 655.0f, 38.0f) + 0.22f * gauss(lam, 540.0f, 40.0f) + 0.12f * gauss(lam, 445.0f, 35.0f);
+                }
+            }
+            const float gDye = s.isBw ? 0.55f : 0.85f;
+            f[241] = gDye; f[242] = gDye; f[243] = gDye;
+
+            const auto& lut = stockLuts[s.lutIndex];
+            auto atNeutral = [&](float x) {
+                return sampleLut3DSynthNeutral(lut, static_cast<int>(kLutSize), linearToAcescctSynth(x));
+            };
+            const auto cMid = atNeutral(0.18f);
+            const auto c000 = atNeutral(0.0f);
+            const auto c001 = atNeutral(0.001f);
+            const auto c002 = atNeutral(0.002f);
+            const auto c005 = atNeutral(0.005f);
+            const auto c020 = atNeutral(0.020f);
+            const auto c040 = atNeutral(0.040f);
+            const auto c090 = atNeutral(0.090f);
+            const auto c360 = atNeutral(0.360f);
+            const auto c590 = atNeutral(0.590f);
+            const auto c900 = atNeutral(0.900f);
+
+            const double uSh[2] = {std::log10(0.04 / 0.18), std::log10(0.09 / 0.18)};
+            const double wSh[2] = {1.0, 1.4};
+            const double denSh = wSh[0] * uSh[0] * uSh[0] + wSh[1] * uSh[1] * uSh[1];
+            const double uHi[3] = {std::log10(0.36 / 0.18), std::log10(0.59 / 0.18), std::log10(0.90 / 0.18)};
+            const double wHi[3] = {1.2, 1.3, 1.0};
+            const double denHi = wHi[0] * uHi[0] * uHi[0] + wHi[1] * uHi[1] * uHi[1] + wHi[2] * uHi[2] * uHi[2];
+
+            for (int k = 0; k < 3; ++k) {
+                const float rawBlk = std::max({c000[k], c001[k], c002[k], c005[k]});
+                const float blk = s.isBw ? rawBlk : std::min(rawBlk, std::max(c000[k], c020[k] - 0.025f));
+                const double slopeSh = (wSh[0] * uSh[0] * (c040[k] - cMid[k]) +
+                                        wSh[1] * uSh[1] * (c090[k] - cMid[k])) / denSh;
+                const double slopeHi = (wHi[0] * uHi[0] * (c360[k] - cMid[k]) +
+                                        wHi[1] * uHi[1] * (c590[k] - cMid[k]) +
+                                        wHi[2] * uHi[2] * (c900[k] - cMid[k])) / denHi;
+                f[244 + k] = static_cast<float>(std::clamp(slopeSh * 2.40, 0.25, 2.20));
+                f[247 + k] = static_cast<float>(std::clamp(slopeHi * 2.40, 0.25, 2.20));
+                f[250 + k] = cMid[k];
+                f[253 + k] = blk;
             }
         }
         writeBytes(out, f.data(), f.size() * sizeof(float));
