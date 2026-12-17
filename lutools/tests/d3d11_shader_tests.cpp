@@ -3,193 +3,287 @@
 #include "gpu/compute_denoise.h"
 #include "gpu/compute_denoise_shader.h"
 #include "gpu/photo_film_optics_shader.h"
+#include "gpu/d3d11_eaw_shader.h"
+#include "gpu/d3d11_filter_shader.h"
+#include "gpu/d3d11_hdr_shader.h"
+#include "analog/gpu/d3d11_analog_shaders.h"
 #include <d3dcompiler.h>
 #include <d3d11shader.h>
 #include <wrl/client.h>
 #include <chrono>
-#include <cstring>
+#include <cstddef>
 #include <iostream>
+#include <map>
 #include <string>
-#include <utility>
 #include <vector>
 
-int main() {
-    using Microsoft::WRL::ComPtr;
-    ComPtr<ID3DBlob> code, errors;
-    const auto compileStart = std::chrono::steady_clock::now();
-    const auto status = D3DCompile(sony2fuji::kD3DPhotoShader.data(), sony2fuji::kD3DPhotoShader.size(),
-        "RawLab photo shader", nullptr, nullptr, "main", "cs_5_0",
-        D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, 0, &code, &errors);
-    const auto compileMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now() - compileStart).count();
+namespace {
+using Microsoft::WRL::ComPtr;
+using namespace sony2fuji;
+
+constexpr size_t KiB = 1024;
+// 与生产代码每个 D3DCompile 调用点一致的编译标志。
+constexpr UINT kProductionFlags = D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS;
+
+struct ShaderCeiling {
+    const char* name;           // 生产代码传给 D3DCompile 的源名
+    const std::string* source;
+    const char* entry;
+    const char* target;
+    const char* kernelMacro;    // Analog 用宏选择内核（同 d3d11_analog.cpp），其余为 nullptr
+    size_t maxDxbcBytes;
+    long long maxCompileMs;
+};
+
+struct CompiledShader {
+    ComPtr<ID3DBlob> code;
+    size_t bytes = 0;
+    long long ms = 0;
+};
+
+struct CbufferLayout {
+    const std::string* source;
+    const char* cbName;
+    size_t hostBytes;
+};
+
+std::string shaderKey(const ShaderCeiling& shader) {
+    std::string key = std::string(shader.name) + ':' + shader.entry;
+    if (shader.kernelMacro) key += std::string(":") + shader.kernelMacro;
+    return key;
+}
+
+// 直接调用 D3DCompile，不走 compileD3D11Shader()：RawLab 着色器缓存会把慢编译变成读盘，
+// 而上限要约束的是用户首次启动时遇到的冷编译。
+bool compileCold(const ShaderCeiling& shader, CompiledShader& out) {
+    const D3D_SHADER_MACRO macros[] = {{shader.kernelMacro, "1"}, {nullptr, nullptr}};
+    ComPtr<ID3DBlob> errors;
+    const auto start = std::chrono::steady_clock::now();
+    const HRESULT status = D3DCompile(shader.source->data(), shader.source->size(), shader.name,
+        shader.kernelMacro ? macros : nullptr, nullptr, shader.entry, shader.target, kProductionFlags, 0,
+        &out.code, &errors);
+    out.ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
     if (FAILED(status)) {
+        std::cerr << "FAIL: " << shaderKey(shader) << " does not compile\n";
         if (errors) std::cerr << static_cast<const char*>(errors->GetBufferPointer());
-        return 1;
+        return false;
     }
-    const size_t photoDxbcBytes = code->GetBufferSize();
-    std::cout << "kD3DPhotoShader DXBC = " << photoDxbcBytes << " bytes in " << compileMs << " ms\n";
-    constexpr size_t kMaxPhotoDxbcBytes = 256u * 1024u;
-    constexpr long long kMaxPhotoCompileMs = 60000;
-    if (photoDxbcBytes > kMaxPhotoDxbcBytes) {
-        std::cerr << "FAIL: kD3DPhotoShader DXBC size " << photoDxbcBytes
-                  << " bytes exceeds " << kMaxPhotoDxbcBytes << " byte ceiling (FXC inlining regression)\n";
-        return 1;
-    }
-    if (compileMs > kMaxPhotoCompileMs) {
-        std::cerr << "FAIL: kD3DPhotoShader D3DCompile took " << compileMs
-                  << " ms (exceeds " << kMaxPhotoCompileMs << " ms ceiling)\n";
-        return 1;
-    }
+    out.bytes = out.code->GetBufferSize();
+    return true;
+}
+
+bool cbufferMatches(ID3DBlob* code, const std::string& label, const char* cbName, size_t hostBytes) {
     ComPtr<ID3D11ShaderReflection> reflection;
-    if (FAILED(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&reflection)))) return 1;
+    if (FAILED(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&reflection)))) return false;
+    auto* buffer = reflection->GetConstantBufferByName(cbName);
+    D3D11_SHADER_BUFFER_DESC desc{};
+    if (FAILED(buffer->GetDesc(&desc)) || desc.Size != hostBytes) {
+        std::cerr << "FAIL: " << label << " cbuffer " << cbName << " is " << desc.Size
+                  << " B, host struct is " << hostBytes << " B\n";
+        return false;
+    }
+    return true;
+}
+
+bool variableAt(ID3D11ShaderReflectionConstantBuffer* buffer, const char* name, UINT offset, UINT size) {
+    D3D11_SHADER_VARIABLE_DESC variable{};
+    return SUCCEEDED(buffer->GetVariableByName(name)->GetDesc(&variable)) &&
+        variable.StartOffset == offset && variable.Size == size;
+}
+
+bool photoParamsLayoutMatches(ID3DBlob* code) {
+    ComPtr<ID3D11ShaderReflection> reflection;
+    if (FAILED(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&reflection)))) return false;
     auto* buffer = reflection->GetConstantBufferByName("Params");
     D3D11_SHADER_BUFFER_DESC description{};
-    if (FAILED(buffer->GetDesc(&description)) || description.Size != 4624) return 1;
-    const char* names[] = {"hslHue", "hslSaturation", "hslLightness"};
-    for (unsigned index = 0; index < 3; ++index) {
-        D3D11_SHADER_VARIABLE_DESC variable{};
-        if (FAILED(buffer->GetVariableByName(names[index])->GetDesc(&variable)) ||
-            variable.StartOffset != 224 + index * 32 || variable.Size != 32) return 1;
+    if (FAILED(buffer->GetDesc(&description)) || description.Size != 4624) return false;
+    const char* hsl[] = {"hslHue", "hslSaturation", "hslLightness"};
+    for (UINT index = 0; index < 3; ++index) {
+        if (!variableAt(buffer, hsl[index], 224 + index * 32, 32)) return false;
     }
-    D3D11_SHADER_VARIABLE_DESC tone{};
-    if (FAILED(buffer->GetVariableByName("toneControls")->GetDesc(&tone)) ||
-        tone.StartOffset!=320 || tone.Size!=16) return 1;
-    D3D11_SHADER_VARIABLE_DESC grading{};
-    if (FAILED(buffer->GetVariableByName("colorGrading")->GetDesc(&grading)) ||
-        grading.StartOffset!=336 || grading.Size!=48) return 1;
-    D3D11_SHADER_VARIABLE_DESC ranges{}, tangents{};
-    if (FAILED(buffer->GetVariableByName("curveRanges")->GetDesc(&ranges)) ||
-        ranges.StartOffset != 384 || ranges.Size != 2048) return 1;
-    if (FAILED(buffer->GetVariableByName("curveTangents")->GetDesc(&tangents)) ||
-        tangents.StartOffset != 2432 || tangents.Size != 2048) return 1;
-    D3D11_SHADER_VARIABLE_DESC curveCounts{}, curveFlags{}, parametricAmps{}, parametricSplits{};
-    if (FAILED(buffer->GetVariableByName("curveCounts")->GetDesc(&curveCounts)) ||
-        curveCounts.StartOffset != 4480 || curveCounts.Size != 16) return 1;
-    if (FAILED(buffer->GetVariableByName("curveFlags")->GetDesc(&curveFlags)) ||
-        curveFlags.StartOffset != 4496 || curveFlags.Size != 16) return 1;
-    if (FAILED(buffer->GetVariableByName("parametricAmps")->GetDesc(&parametricAmps)) ||
-        parametricAmps.StartOffset != 4512 || parametricAmps.Size != 16) return 1;
-    if (FAILED(buffer->GetVariableByName("parametricSplits")->GetDesc(&parametricSplits)) ||
-        parametricSplits.StartOffset != 4528 || parametricSplits.Size != 16) return 1;
-    D3D11_SHADER_VARIABLE_DESC gradingGlobal{}, gradingMix{};
-    if (FAILED(buffer->GetVariableByName("colorGradingGlobal")->GetDesc(&gradingGlobal)) ||
-        gradingGlobal.StartOffset != 4544 || gradingGlobal.Size != 16) return 1;
-    if (FAILED(buffer->GetVariableByName("colorGradingMix")->GetDesc(&gradingMix)) ||
-        gradingMix.StartOffset != 4560 || gradingMix.Size != 16) return 1;
-    D3D11_SHADER_VARIABLE_DESC band{}, basicV3{}, basicTone{};
-    if (FAILED(buffer->GetVariableByName("band")->GetDesc(&band)) || band.StartOffset != 4576 || band.Size != 16) return 1;
-    if (FAILED(buffer->GetVariableByName("basicV3")->GetDesc(&basicV3)) || basicV3.StartOffset != 4592 || basicV3.Size != 16) return 1;
-    if (FAILED(buffer->GetVariableByName("basicTone")->GetDesc(&basicTone)) || basicTone.StartOffset != 4608 || basicTone.Size != 16) return 1;
+    return variableAt(buffer, "toneControls", 320, 16) && variableAt(buffer, "colorGrading", 336, 48) &&
+        variableAt(buffer, "curveRanges", 384, 2048) && variableAt(buffer, "curveTangents", 2432, 2048) &&
+        variableAt(buffer, "curveCounts", 4480, 16) && variableAt(buffer, "curveFlags", 4496, 16) &&
+        variableAt(buffer, "parametricAmps", 4512, 16) && variableAt(buffer, "parametricSplits", 4528, 16) &&
+        variableAt(buffer, "colorGradingGlobal", 4544, 16) && variableAt(buffer, "colorGradingMix", 4560, 16) &&
+        variableAt(buffer, "band", 4576, 16) && variableAt(buffer, "basicV3", 4592, 16) &&
+        variableAt(buffer, "basicTone", 4608, 16);
+}
+} // namespace
 
-    ComPtr<ID3DBlob> spatialCode, spatialErrors;
-    const auto spatialStatus = D3DCompile(sony2fuji::kD3DSpatialShader.data(), sony2fuji::kD3DSpatialShader.size(),
-        "RawLab spatial shader", nullptr, nullptr, "main", "cs_5_0",
-        D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, 0, &spatialCode, &spatialErrors);
-    if (FAILED(spatialStatus)) {
-        if (spatialErrors) std::cerr << static_cast<const char*>(spatialErrors->GetBufferPointer());
+int main() {
+    const std::string filterTail = std::string(kFilmOpticsSharedShaderBody) + filterShaderBody() +
+        "\n[numthreads(128,1,1)] void main(uint3 id : SV_DispatchThreadID) { filterPixel(baseIndex + id.x); }\n";
+    const std::string filterRgb = std::string(d3d11FilterRgbShaderPrefix()) + filterTail;
+    const std::string filterProxy = std::string(d3d11FilterProxyShaderPrefix()) + filterTail;
+    const std::string filterFloat = std::string(d3d11FilterFloatShaderPrefix()) + filterTail;
+    const std::string surface = kD3DSurfaceShaderSource;
+    const std::string eaw = d3d11EawShaderSource();
+    const std::string& hdrShader = hdr::d3d11HdrShaderSource();
+    const std::string& hdrSurface = hdr::d3d11HdrDisplaySurfaceShaderSource();
+    const std::string analog = rawlab::analog::buildD3D11AnalogShaderSource();
+
+    // 上限表：生产代码运行时编译的全部入口（d3d11_photo.cpp、d3d11_denoise.cpp、d3d11_hdr.cpp、
+    // d3d11_analog.cpp），新增入口必须在这里加一行。按最慢的托管 windows-2022 校准，
+    // 实测数据见引入本表的提交说明：
+    // - DXBC 尺寸只取决于编译器版本，不随机器抖动：取当前尺寸的 2 倍并向上取整到 4 KiB，最低 8 KiB。
+    //   FXC 内联失控会让尺寸成倍膨胀；照片着色器沿用 0.17.1 的 256 KiB（当前 136.5 KiB）。
+    // - 冷编译耗时会受 ctest 并行干扰：不低于托管估计值（RTX 4090 PC 实测 × 2.2）的 3 倍，最低 10 s；
+    //   照片着色器沿用 60 s（托管实测 12.4–18.7 s）。卡死的编译由 ctest TIMEOUT 120 s 兜底。
+    constexpr size_t kFloorBytes = 8 * KiB;
+    constexpr long long kFloorMs = 10000;
+    const std::vector<ShaderCeiling> shaders = {
+        {"RawLab photo shader", &kD3DPhotoShader, "main", "cs_5_0", nullptr, 256 * KiB, 60000},
+        {"RawLab spatial shader", &kD3DSpatialShader, "main", "cs_5_0", nullptr, 84 * KiB, kFloorMs},
+        {"RawLab photo rgb filters", &filterRgb, "main", "cs_5_0", nullptr, 112 * KiB, kFloorMs},
+        {"RawLab photo proxy filters", &filterProxy, "main", "cs_5_0", nullptr, 100 * KiB, kFloorMs},
+        {"RawLab filters", &filterFloat, "main", "cs_5_0", nullptr, 88 * KiB, kFloorMs},
+        {"RawLab basic field shader", &kD3DBasicFieldShader, "main", "cs_5_0", nullptr, 12 * KiB, kFloorMs},
+        {"RawLab geometry shader", &kD3DGeometryShader, "main", "cs_5_0", nullptr, 20 * KiB, kFloorMs},
+        {"RawLab output post shader", &kD3DOutputPostShader, "outputSharpen3x3", "cs_5_0", nullptr, 16 * KiB, kFloorMs},
+        {"RawLab output post shader", &kD3DOutputPostShader, "quantizeTpdfUint8", "cs_5_0", nullptr, 36 * KiB, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoAnalysisImage", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoMinH", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoMinV", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoDarkHistogram", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoFindAirlightThreshold", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoSumAirlightPartials", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoFinalizeAirlight", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoDehazeNormDark", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoDehazeTransmission", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoBoxMean4H", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoBoxMean4VCoeff", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoBoxMean4HVec", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoBoxMean4VPackDehaze", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoBoxMean1H", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoBoxMean1V", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoSelfGuidedCoeff", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoSelfGuidedVCoeff", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab atmo shader", &kD3DAtmoShader, "atmoPackClarityField", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab chroma shader", &kD3DChromaShader, "chromaRgbToLab", "cs_5_0", nullptr, 12 * KiB, kFloorMs},
+        {"RawLab chroma shader", &kD3DChromaShader, "chromaLabToRgb", "cs_5_0", nullptr, 12 * KiB, kFloorMs},
+        {"RawLab chroma shader", &kD3DChromaShader, "chromaEstimatePatch", "cs_5_0", nullptr, 60 * KiB, 15000},
+        {"RawLab chroma shader", &kD3DChromaShader, "chromaBuildProfile", "cs_5_0", nullptr, 44 * KiB, kFloorMs},
+        {"RawLab chroma shader", &kD3DChromaShader, "chromaExtractAndBlurGuideH", "cs_5_0", nullptr, 12 * KiB, kFloorMs},
+        {"RawLab chroma shader", &kD3DChromaShader, "chromaBlurGuideH", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab chroma shader", &kD3DChromaShader, "chromaBlurGuideV", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab chroma shader", &kD3DChromaShader, "chromaGuideProducts", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab chroma shader", &kD3DChromaShader, "chromaGuideMeanRows", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab chroma shader", &kD3DChromaShader, "chromaGuideMeanCols", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab chroma shader", &kD3DChromaShader, "chromaGuideCoefficients", "cs_5_0", nullptr, 16 * KiB, kFloorMs},
+        {"RawLab chroma shader", &kD3DChromaShader, "chromaGuideReconstructDelta", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab chroma shader", &kD3DChromaShader, "chromaGaussBlur2H", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab chroma shader", &kD3DChromaShader, "chromaGaussBlur2VSub", "cs_5_0", nullptr, 12 * KiB, kFloorMs},
+        {"RawLab chroma shader", &kD3DChromaShader, "chromaHighPassPowerAndSmoothLH", "cs_5_0", nullptr, 12 * KiB, kFloorMs},
+        {"RawLab chroma shader", &kD3DChromaShader, "chromaApplyFineUpdate", "cs_5_0", nullptr, 16 * KiB, kFloorMs},
+        {"RawLab chroma shader", &kD3DChromaShader, "chromaCoarseDownsampleArea", "cs_5_0", nullptr, 12 * KiB, kFloorMs},
+        {"RawLab chroma shader", &kD3DChromaShader, "chromaCoarseUpsampleAdd", "cs_5_0", nullptr, 12 * KiB, kFloorMs},
+        {"RawLab chroma shader", &kD3DChromaShader, "chromaCoarseFinalize", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab spot heal shader", &kD3DSpotHealShader, "main", "cs_5_0", nullptr, 92 * KiB, kFloorMs},
+        {"RawLab local masks shader", &kD3DLocalMaskShader, "localMasksExecute", "cs_5_0", nullptr, 148 * KiB, kFloorMs},
+        {"RawLab local masks anchor shader", &kD3DLocalMaskShader, "localMasksSampleAnchors", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab surface vs", &surface, "surfaceVs", "vs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab surface ps", &surface, "surfacePs", "ps_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab surface stats cs", &surface, "surfaceStatsCs", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab eaw", &eaw, "eawNormalizeOpponent", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab eaw", &eaw, "eawFilterScale", "cs_5_0", nullptr, 40 * KiB, kFloorMs},
+        {"RawLab eaw", &eaw, "eawEnergyReduce1", "cs_5_0", nullptr, 12 * KiB, kFloorMs},
+        {"RawLab eaw", &eaw, "eawEnergyReduce2", "cs_5_0", nullptr, 12 * KiB, kFloorMs},
+        {"RawLab eaw", &eaw, "eawExtractPatch", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab eaw", &eaw, "eawInvOpponentAndDiff", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab eaw", &eaw, "eawGaussianBlurH", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab eaw", &eaw, "eawGaussianBlurV", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab eaw", &eaw, "eawRestoreCenter", "cs_5_0", nullptr, 12 * KiB, kFloorMs},
+        {"RawLab HDR shader", &hdrShader, "hdr_edit_main", "cs_5_0", nullptr, 100 * KiB, kFloorMs},
+        {"RawLab HDR shader", &hdrShader, "hdr_geometry_main", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab HDR shader", &hdrShader, "hdr_resample_h_main", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab HDR shader", &hdrShader, "hdr_resample_v_main", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab HDR shader", &hdrShader, "hdr_detail_stops_main", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab HDR shader", &hdrShader, "hdr_detail_veil_sample_main", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab HDR shader", &hdrShader, "hdr_detail_apply_main", "cs_5_0", nullptr, 16 * KiB, kFloorMs},
+        {"RawLab HDR shader", &hdrShader, "hdr_effects_main", "cs_5_0", nullptr, 24 * KiB, kFloorMs},
+        {"RawLab HDR shader", &hdrShader, "hdr_output_sharpen_main", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab HDR shader", &hdrShader, "hdr_analyze_luminance_main", "cs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab HDR shader", &hdrShader, "hdr_map_display_main", "cs_5_0", nullptr, 16 * KiB, kFloorMs},
+        {"RawLab HDR surface vs", &hdrSurface, "hdr_map_display_surface_vs", "vs_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"RawLab HDR surface ps", &hdrSurface, "hdr_map_display_surface_ps", "ps_5_0", nullptr, kFloorBytes, kFloorMs},
+        {"KERNEL_SCATTER", &analog, "main", "cs_5_0", "KERNEL_SCATTER", 20 * KiB, kFloorMs},
+        {"KERNEL_DOWNSAMPLE_H", &analog, "main", "cs_5_0", "KERNEL_DOWNSAMPLE_H", 12 * KiB, kFloorMs},
+        {"KERNEL_DOWNSAMPLE_V", &analog, "main", "cs_5_0", "KERNEL_DOWNSAMPLE_V", 12 * KiB, kFloorMs},
+        {"KERNEL_BLUR_H", &analog, "main", "cs_5_0", "KERNEL_BLUR_H", kFloorBytes, kFloorMs},
+        {"KERNEL_BLUR_V", &analog, "main", "cs_5_0", "KERNEL_BLUR_V", kFloorBytes, kFloorMs},
+        {"KERNEL_DIFF_COMPOSITE", &analog, "main", "cs_5_0", "KERNEL_DIFF_COMPOSITE", kFloorBytes, kFloorMs},
+        {"KERNEL_FILM_PREP", &analog, "main", "cs_5_0", "KERNEL_FILM_PREP", kFloorBytes, kFloorMs},
+        {"KERNEL_HALATION_COMP", &analog, "main", "cs_5_0", "KERNEL_HALATION_COMP", kFloorBytes, kFloorMs},
+        {"KERNEL_STOCK_GRAIN", &analog, "main", "cs_5_0", "KERNEL_STOCK_GRAIN", 60 * KiB, kFloorMs},
+        {"KERNEL_ACUTANCE_SUB", &analog, "main", "cs_5_0", "KERNEL_ACUTANCE_SUB", kFloorBytes, kFloorMs},
+        {"KERNEL_ACUTANCE_APPLY", &analog, "main", "cs_5_0", "KERNEL_ACUTANCE_APPLY", kFloorBytes, kFloorMs},
+        {"KERNEL_FILM_FINISH", &analog, "main", "cs_5_0", "KERNEL_FILM_FINISH", 32 * KiB, kFloorMs},
+    };
+    const std::vector<CbufferLayout> cbufferLayouts = {
+        {&kD3DSpatialShader, "SpatialParamsBuffer", sizeof(SpatialGpuParams)},
+        {&filterRgb, "Parameters", sizeof(FilterParams)},
+        {&filterProxy, "Parameters", sizeof(FilterParams)},
+        {&filterFloat, "Parameters", sizeof(FilterParams)},
+        {&kD3DBasicFieldShader, "BasicFieldCb", sizeof(D3DBasicFieldGpuParams)},
+        {&kD3DGeometryShader, "GeometryCb", sizeof(D3DGeometryGpuParams)},
+        {&kD3DOutputPostShader, "OutputPostCb", sizeof(D3DOutputPostGpuParams)},
+        {&kD3DAtmoShader, "AtmoCb", sizeof(D3DAtmoFieldGpuParams)},
+        {&kD3DChromaShader, "ChromaCb", sizeof(D3DChromaGpuParams)},
+        {&kD3DSpotHealShader, "SpotHealCb", sizeof(D3DSpotHealGpuParams)},
+        {&kD3DLocalMaskShader, "LocalMaskCb", sizeof(D3DLocalMaskGpuParams)},
+    };
+
+    std::map<std::string, CompiledShader> compiled;
+    int failures = 0;
+    long long totalMs = 0;
+    for (const auto& shader : shaders) {
+        // 编译前先单独打印一整行入口名：ctest 超时杀进程时会丢掉没有换行的半行输出，
+        // 这样被 TIMEOUT 打断时输出的最后一行就是卡住的那一项。
+        std::cout << shaderKey(shader) << std::endl;
+        CompiledShader result;
+        if (!compileCold(shader, result)) {
+            ++failures;
+            continue;
+        }
+        totalMs += result.ms;
+        std::cout << "  DXBC " << result.bytes << " B (max " << shader.maxDxbcBytes << "), "
+                  << result.ms << " ms (max " << shader.maxCompileMs << ")" << std::endl;
+        if (result.bytes > shader.maxDxbcBytes) {
+            std::cerr << "FAIL: " << shaderKey(shader) << " DXBC " << result.bytes << " B exceeds its "
+                      << shader.maxDxbcBytes << " B ceiling (FXC inlining regression?)\n";
+            ++failures;
+        }
+        if (result.ms > shader.maxCompileMs) {
+            std::cerr << "FAIL: " << shaderKey(shader) << " cold compile took " << result.ms
+                      << " ms, ceiling " << shader.maxCompileMs << " ms\n";
+            ++failures;
+        }
+        compiled.emplace(shaderKey(shader), std::move(result));
+    }
+    std::cout << shaders.size() << " D3D11 entry points, " << totalMs << " ms of cold FXC compile" << std::endl;
+    if (failures != 0) {
+        std::cerr << "FAIL: " << failures << " D3D11 shader compile or ceiling failure(s)\n";
         return 1;
     }
-    ComPtr<ID3D11ShaderReflection> spatialReflection;
-    if (FAILED(D3DReflect(spatialCode->GetBufferPointer(), spatialCode->GetBufferSize(), IID_PPV_ARGS(&spatialReflection)))) return 1;
-    auto* spatialBuffer = spatialReflection->GetConstantBufferByName("SpatialParamsBuffer");
-    D3D11_SHADER_BUFFER_DESC spatialDesc{};
-    if (FAILED(spatialBuffer->GetDesc(&spatialDesc)) || spatialDesc.Size != sizeof(sony2fuji::SpatialGpuParams)) return 1;
 
-    const std::string filterTail = std::string(sony2fuji::kFilmOpticsSharedShaderBody) + filterShaderBody() +
-        "\n[numthreads(128,1,1)] void main(uint3 id : SV_DispatchThreadID) { filterPixel(baseIndex + id.x); }\n";
-    for (const auto& entry : {
-             std::pair<const char*, std::string>{"RawLab photo rgb filters", std::string(sony2fuji::d3d11FilterRgbShaderPrefix()) + filterTail},
-             std::pair<const char*, std::string>{"RawLab photo proxy filters", std::string(sony2fuji::d3d11FilterProxyShaderPrefix()) + filterTail}}) {
-        ComPtr<ID3DBlob> filterCode, filterErrors;
-        const auto filterStatus = D3DCompile(entry.second.data(), entry.second.size(),
-            entry.first, nullptr, nullptr, "main", "cs_5_0",
-            D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, 0, &filterCode, &filterErrors);
-        if (FAILED(filterStatus)) {
-            if (filterErrors) std::cerr << entry.first << ": " << static_cast<const char*>(filterErrors->GetBufferPointer());
-            return 1;
-        }
-        ComPtr<ID3D11ShaderReflection> filterReflection;
-        if (FAILED(D3DReflect(filterCode->GetBufferPointer(), filterCode->GetBufferSize(), IID_PPV_ARGS(&filterReflection)))) return 1;
-        auto* filterBuffer = filterReflection->GetConstantBufferByName("Parameters");
-        D3D11_SHADER_BUFFER_DESC filterDesc{};
-        if (FAILED(filterBuffer->GetDesc(&filterDesc)) || filterDesc.Size != sizeof(sony2fuji::FilterParams)) return 1;
+    if (!photoParamsLayoutMatches(compiled.at("RawLab photo shader:main").code.Get())) {
+        std::cerr << "FAIL: RawLab photo shader Params layout differs from the host struct\n";
+        return 1;
     }
-
-    struct Wave3bCheck {
-        const char* name;
-        const std::string* src;
-        const char* entry;
-        const char* cbName;
-        size_t expectedCbBytes;
-    };
-    const std::vector<Wave3bCheck> wave3bChecks = {
-        {"RawLab basic field shader", &sony2fuji::kD3DBasicFieldShader, "main", "BasicFieldCb", sizeof(sony2fuji::D3DBasicFieldGpuParams)},
-        {"RawLab geometry shader", &sony2fuji::kD3DGeometryShader, "main", "GeometryCb", sizeof(sony2fuji::D3DGeometryGpuParams)},
-        {"RawLab output sharpen shader", &sony2fuji::kD3DOutputPostShader, "outputSharpen3x3", "OutputPostCb", sizeof(sony2fuji::D3DOutputPostGpuParams)},
-        {"RawLab quantize TPDF shader", &sony2fuji::kD3DOutputPostShader, "quantizeTpdfUint8", "OutputPostCb", sizeof(sony2fuji::D3DOutputPostGpuParams)},
-        {"RawLab atmo analysis", &sony2fuji::kD3DAtmoShader, "atmoAnalysisImage", "AtmoCb", sizeof(sony2fuji::D3DAtmoFieldGpuParams)},
-        {"RawLab atmo minH", &sony2fuji::kD3DAtmoShader, "atmoMinH", "AtmoCb", sizeof(sony2fuji::D3DAtmoFieldGpuParams)},
-        {"RawLab atmo minV", &sony2fuji::kD3DAtmoShader, "atmoMinV", "AtmoCb", sizeof(sony2fuji::D3DAtmoFieldGpuParams)},
-        {"RawLab atmo darkHist", &sony2fuji::kD3DAtmoShader, "atmoDarkHistogram", "AtmoCb", sizeof(sony2fuji::D3DAtmoFieldGpuParams)},
-        {"RawLab atmo findThresh", &sony2fuji::kD3DAtmoShader, "atmoFindAirlightThreshold", "AtmoCb", sizeof(sony2fuji::D3DAtmoFieldGpuParams)},
-        {"RawLab atmo sumPartials", &sony2fuji::kD3DAtmoShader, "atmoSumAirlightPartials", "AtmoCb", sizeof(sony2fuji::D3DAtmoFieldGpuParams)},
-        {"RawLab atmo finalizeAir", &sony2fuji::kD3DAtmoShader, "atmoFinalizeAirlight", "AtmoCb", sizeof(sony2fuji::D3DAtmoFieldGpuParams)},
-        {"RawLab atmo normDark", &sony2fuji::kD3DAtmoShader, "atmoDehazeNormDark", "AtmoCb", sizeof(sony2fuji::D3DAtmoFieldGpuParams)},
-        {"RawLab atmo trans", &sony2fuji::kD3DAtmoShader, "atmoDehazeTransmission", "AtmoCb", sizeof(sony2fuji::D3DAtmoFieldGpuParams)},
-        {"RawLab atmo box4H", &sony2fuji::kD3DAtmoShader, "atmoBoxMean4H", "AtmoCb", sizeof(sony2fuji::D3DAtmoFieldGpuParams)},
-        {"RawLab atmo box4V", &sony2fuji::kD3DAtmoShader, "atmoBoxMean4VCoeff", "AtmoCb", sizeof(sony2fuji::D3DAtmoFieldGpuParams)},
-        {"RawLab atmo box4HVec", &sony2fuji::kD3DAtmoShader, "atmoBoxMean4HVec", "AtmoCb", sizeof(sony2fuji::D3DAtmoFieldGpuParams)},
-        {"RawLab atmo box4VPack", &sony2fuji::kD3DAtmoShader, "atmoBoxMean4VPackDehaze", "AtmoCb", sizeof(sony2fuji::D3DAtmoFieldGpuParams)},
-        {"RawLab atmo box1H", &sony2fuji::kD3DAtmoShader, "atmoBoxMean1H", "AtmoCb", sizeof(sony2fuji::D3DAtmoFieldGpuParams)},
-        {"RawLab atmo box1V", &sony2fuji::kD3DAtmoShader, "atmoBoxMean1V", "AtmoCb", sizeof(sony2fuji::D3DAtmoFieldGpuParams)},
-        {"RawLab atmo selfCoeff", &sony2fuji::kD3DAtmoShader, "atmoSelfGuidedCoeff", "AtmoCb", sizeof(sony2fuji::D3DAtmoFieldGpuParams)},
-        {"RawLab atmo selfVCoeff", &sony2fuji::kD3DAtmoShader, "atmoSelfGuidedVCoeff", "AtmoCb", sizeof(sony2fuji::D3DAtmoFieldGpuParams)},
-        {"RawLab atmo packClarity", &sony2fuji::kD3DAtmoShader, "atmoPackClarityField", "AtmoCb", sizeof(sony2fuji::D3DAtmoFieldGpuParams)},
-        {"RawLab chroma rgbToLab", &sony2fuji::kD3DChromaShader, "chromaRgbToLab", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
-        {"RawLab chroma labToRgb", &sony2fuji::kD3DChromaShader, "chromaLabToRgb", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
-        {"RawLab chroma estPatch", &sony2fuji::kD3DChromaShader, "chromaEstimatePatch", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
-        {"RawLab chroma buildProf", &sony2fuji::kD3DChromaShader, "chromaBuildProfile", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
-        {"RawLab chroma extBlurH", &sony2fuji::kD3DChromaShader, "chromaExtractAndBlurGuideH", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
-        {"RawLab chroma blurH", &sony2fuji::kD3DChromaShader, "chromaBlurGuideH", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
-        {"RawLab chroma blurV", &sony2fuji::kD3DChromaShader, "chromaBlurGuideV", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
-        {"RawLab chroma guideProd", &sony2fuji::kD3DChromaShader, "chromaGuideProducts", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
-        {"RawLab chroma guideMR", &sony2fuji::kD3DChromaShader, "chromaGuideMeanRows", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
-        {"RawLab chroma guideMC", &sony2fuji::kD3DChromaShader, "chromaGuideMeanCols", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
-        {"RawLab chroma guideCoeff", &sony2fuji::kD3DChromaShader, "chromaGuideCoefficients", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
-        {"RawLab chroma guideRec", &sony2fuji::kD3DChromaShader, "chromaGuideReconstructDelta", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
-        {"RawLab chroma gaussH", &sony2fuji::kD3DChromaShader, "chromaGaussBlur2H", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
-        {"RawLab chroma gaussV", &sony2fuji::kD3DChromaShader, "chromaGaussBlur2VSub", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
-        {"RawLab chroma highPass", &sony2fuji::kD3DChromaShader, "chromaHighPassPowerAndSmoothLH", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
-        {"RawLab chroma fineUp", &sony2fuji::kD3DChromaShader, "chromaApplyFineUpdate", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
-        {"RawLab chroma coarseDS", &sony2fuji::kD3DChromaShader, "chromaCoarseDownsampleArea", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
-        {"RawLab chroma coarseUS", &sony2fuji::kD3DChromaShader, "chromaCoarseUpsampleAdd", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
-        {"RawLab chroma coarseFin", &sony2fuji::kD3DChromaShader, "chromaCoarseFinalize", "ChromaCb", sizeof(sony2fuji::D3DChromaGpuParams)},
-        {"RawLab spot heal shader", &sony2fuji::kD3DSpotHealShader, "main", "SpotHealCb", sizeof(sony2fuji::D3DSpotHealGpuParams)},
-        {"RawLab local masks execute", &sony2fuji::kD3DLocalMaskShader, "localMasksExecute", "LocalMaskCb", sizeof(sony2fuji::D3DLocalMaskGpuParams)},
-        {"RawLab local masks sample anchors", &sony2fuji::kD3DLocalMaskShader, "localMasksSampleAnchors", "LocalMaskCb", sizeof(sony2fuji::D3DLocalMaskGpuParams)},
-    };
-    for (const auto& chk : wave3bChecks) {
-        ComPtr<ID3DBlob> cCode, cErr;
-        const auto cStat = D3DCompile(chk.src->data(), chk.src->size(), chk.name, nullptr, nullptr, chk.entry, "cs_5_0",
-            D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, 0, &cCode, &cErr);
-        if (FAILED(cStat)) {
-            std::cerr << chk.name << " (" << chk.entry << ") failed:\n";
-            if (cErr) std::cerr << static_cast<const char*>(cErr->GetBufferPointer());
-            return 1;
-        }
-        ComPtr<ID3D11ShaderReflection> refl;
-        if (FAILED(D3DReflect(cCode->GetBufferPointer(), cCode->GetBufferSize(), IID_PPV_ARGS(&refl)))) return 1;
-        auto* cb = refl->GetConstantBufferByName(chk.cbName);
-        D3D11_SHADER_BUFFER_DESC cbDesc{};
-        if (FAILED(cb->GetDesc(&cbDesc)) || cbDesc.Size != chk.expectedCbBytes) {
-            std::cerr << chk.name << " (" << chk.entry << ") cbuffer " << chk.cbName
-                      << " size mismatch: got " << cbDesc.Size << ", expected " << chk.expectedCbBytes << "\n";
-            return 1;
+    for (const auto& shader : shaders) {
+        for (const auto& layout : cbufferLayouts) {
+            if (layout.source == shader.source &&
+                !cbufferMatches(compiled.at(shaderKey(shader)).code.Get(), shaderKey(shader), layout.cbName,
+                                layout.hostBytes)) {
+                return 1;
+            }
         }
     }
 
-    std::cout << "PASS: cs_5_0 color, spatial, resident filter & Wave3B shaders compile; reflected constants match host layouts ("
-              << description.Size << "B, " << spatialDesc.Size << "B, " << sizeof(sony2fuji::FilterParams) << "B)\n";
+    std::cout << "PASS: " << shaders.size() << " D3D11 entry points compile cold within their DXBC size and "
+              << "compile-time ceilings; reflected constants match host layouts (4624B, "
+              << sizeof(SpatialGpuParams) << "B, " << sizeof(FilterParams) << "B)\n";
     std::cout << "Shader compilation/reflection does not establish hardware GPU execution\n";
     return 0;
 }
