@@ -8,12 +8,15 @@
 #include "core/hdr_look.h"
 #include "core/hdr_rendering.h"
 #include "core/hdr_types.h"
+#include "core/processing_cancellation.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <string>
@@ -434,12 +437,118 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
               << "), gles_analyze, gles_display, ssbo_limit\n";
 }
 
+// 取消只能以 ProcessingCancelled 向上抛出、由调用方丢弃结果，不能记成 GPU 失败。
+// 回调从第 2 次轮询起返回取消，即首个条带完成之后的执行中途。
+struct CancelOnPoll {
+    int cancelAt = 2;
+    std::atomic<int> polls{0};
+    static int32_t poll(void* opaque) {
+        auto* self = static_cast<CancelOnPoll*>(opaque);
+        return self->polls.fetch_add(1, std::memory_order_relaxed) + 1 >= self->cancelAt ? 1 : 0;
+    }
+};
+
+std::string describeGpuReturn(bool ok, const HdrGpuOutcome& outcome) {
+    return "returned ok=" + std::to_string(ok) + " executed=" + std::to_string(outcome.executed) +
+        " supported=" + std::to_string(outcome.supported) + " message=\"" + outcome.message + "\"";
+}
+
+void expectCancelled(std::vector<std::string>& failures, const std::string& label,
+                     const std::function<std::string()>& run) {
+    CancelOnPoll probe;
+    std::string observed;
+    try {
+        const ProcessingCancellationScope scope(ProcessingCancellation{&CancelOnPoll::poll, &probe});
+        observed = run();
+    } catch (const ProcessingCancelled&) {
+        std::cout << "  " << label << ": ProcessingCancelled at poll " << probe.polls.load() << '\n';
+        return;
+    } catch (const std::exception& e) {
+        observed = std::string("threw non-cancellation exception: ") + e.what();
+    }
+    failures.push_back(label + ": expected ProcessingCancelled, " + observed +
+        " (cancellation polls=" + std::to_string(probe.polls.load()) + ")");
+}
+
+// 表面入口只在 Android 上有实现（AHardwareBuffer），SPIR-V 虚拟机覆盖不到，由真机验证。
+void testCancellationPropagates() {
+    rawlabtest::glesVmConfig().maxSsboBytes = 12288;
+    const HDRImagePair src = makePatternPair(72, 56);
+    const int wInt = src.hdr.width;
+    const int hInt = src.hdr.height;
+    const uint32_t w = static_cast<uint32_t>(wInt);
+    const uint32_t h = static_cast<uint32_t>(hInt);
+    std::vector<std::string> failures;
+
+    HDRRenderOptions o;
+    o.processingVersion = kHdrProcessingEffectsVersion;
+    o.exposureEV = 0.2f;
+    o.detail.sharpening = 25.0f;
+    o.detail.clarity = 15.0f;
+    const HdrGpuRenderPlan hdrPlan = buildHdrGpuRenderPlan(src.hdr.width, src.hdr.height, o, true);
+    const HdrGpuRenderPlan sdrPlan = buildHdrGpuRenderPlan(src.sdr.width, src.sdr.height, o, false);
+    expectCancelled(failures, "gles_render_pair", [&] {
+        HDRImagePair out;
+        HdrGpuOutcome outcome;
+        const bool ok = detail::glesHdrRenderPair(src, nullptr, o, hdrPlan, sdrPlan, out, outcome);
+        return describeGpuReturn(ok, outcome);
+    });
+
+    HDRDetailOptions detailOpts;
+    detailOpts.sharpening = 1.1f;
+    detailOpts.clarity = 0.45f;
+    const HDRDetailPlan plan = planHDRDetail(wInt, hInt, detailOpts, 4.0,
+        [&](int x, int y) { return src.hdr.pixels[static_cast<size_t>(y) * wInt + x]; });
+    std::vector<RGB> scratch(src.hdr.pixels.size());
+    expectCancelled(failures, "gles_render_detail", [&] {
+        HdrGpuOutcome outcome;
+        const bool ok = detail::glesHdrRenderDetail(plan, src.hdr.pixels.data(), scratch.data(), outcome);
+        return describeGpuReturn(ok, outcome);
+    });
+    expectCancelled(failures, "gles_output_sharpening", [&] {
+        HdrGpuOutcome outcome;
+        const bool ok = detail::glesHdrRenderOutputSharpening(OutputSharpening::High, wInt, hInt, 4.0,
+            src.hdr.pixels.data(), scratch.data(), outcome);
+        return describeGpuReturn(ok, outcome);
+    });
+    expectCancelled(failures, "gles_analyze_luminance", [&] {
+        LuminanceStatistics stats;
+        HdrGpuOutcome outcome;
+        const bool ok = detail::glesHdrAnalyzeLuminance(
+            reinterpret_cast<const float*>(src.hdr.pixels.data()), w, h, stats, outcome);
+        return describeGpuReturn(ok, outcome);
+    });
+    std::vector<uint8_t> dst(static_cast<size_t>(w) * h * 8u);
+    expectCancelled(failures, "gles_map_display", [&] {
+        DisplayResult result = DisplayResult::Ok;
+        HdrGpuOutcome outcome;
+        const bool ok = detail::glesHdrMapDisplay(src.hdr.pixels.data(), src.sdr.pixels.data(), w, h,
+            dst.data(), w * 8u, 4.0f, 4.0f, 0u, result, outcome);
+        return describeGpuReturn(ok, outcome);
+    });
+
+    {
+        // 取消不是设备故障，之后同一后端必须照常可用。
+        LuminanceStatistics stats;
+        HdrGpuOutcome outcome;
+        const bool ok = detail::glesHdrAnalyzeLuminance(
+            reinterpret_cast<const float*>(src.hdr.pixels.data()), w, h, stats, outcome);
+        require(ok && outcome.executed, "GLES HDR stays usable after cancellation: " + describeGpuReturn(ok, outcome));
+    }
+    rawlabtest::glesVmConfig().maxSsboBytes = 0;
+
+    for (const auto& f : failures) std::cerr << "  FAIL " << f << '\n';
+    require(failures.empty(), std::to_string(failures.size()) + " GLES HDR entries did not propagate cancellation");
+    std::cout << "  PASS gles cancellation propagates through every entry\n";
+}
+
 } // namespace
 
 int main() {
     std::cout << "Running GLES HDR SPIR-V VM tests...\n";
     testAllStagesParity();
     testDetailOutputSharpenAnalyzeAndDisplay();
+    testCancellationPropagates();
     std::cout << "PASS gpu_gles_hdr\n";
     return 0;
 }
