@@ -1,4 +1,8 @@
 #pragma once
+#include <array>
+#include <cstdint>
+#include <string>
+
 #include "dcp_look_shader.h"
 #include "photo_log_shader.h"
 #include "photo_spatial_shader.h"
@@ -1191,7 +1195,12 @@ void main() {
 }
 )glsl";
 
-inline const char* kPhotoChromaShader = R"glsl(#version 310 es
+// Chroma denoise: one compute program per stage, mirroring the D3D11/Metal per-stage entry points.
+// One shared main() with every stage let drivers inline wgQuantileBuf2 at ~23 call sites (~197 KB
+// optimised SPIR-V), the same shape as the 0.17.0 D3D11 cold-compile blow-up (#904). Each program
+// below gets only the helpers its stage calls; stage bodies, constants and order are unchanged.
+namespace gles_chroma_detail {
+inline constexpr const char* kChromaPrelude = R"glsl(#version 310 es
 precision highp float;
 precision highp int;
 layout(local_size_x = 128) in;
@@ -1205,26 +1214,17 @@ layout(std140, binding = 0) uniform ChromaParams {
     uvec4 cDims;     // width, height, pCols, pRows
     uvec4 cTile;     // tx0, ty0, tw, th
     uvec4 cBand;     // bx0, by0, bw, bh
-    uvec4 cMisc;     // stage, batchOffset, batchCount, coarseScale
+    uvec4 cMisc;     // stage (host bookkeeping only), batchOffset, batchCount, coarseScale
     vec4 cCfg;       // eps, radius, profileConf, profileSigma
     uvec4 cExtra;    // cw, ch, hasPriorCorr, pad
 };
+)glsl";
 
-shared uint gsLt[128];
-shared uint gsEq[128];
-shared float gsRedA[128];
-shared float gsRedB[128];
-
+inline constexpr const char* kChromaToLabFns = R"glsl(
 float cdSrgbDecode(float c) {
     float a = abs(c);
     float lin = a <= 0.04045 ? a / 12.92 : pow((a + 0.055) / 1.055, 2.4);
     return c < 0.0 ? -lin : lin;
-}
-
-float cdSrgbEncode(float x) {
-    float a = abs(x);
-    float enc = a <= 0.0031308 ? a * 12.92 : (1.055 * pow(a, 1.0 / 2.4) - 0.055);
-    return x < 0.0 ? -enc : enc;
 }
 
 vec3 cdTargetToSrgbLin(float r, float g, float b, uint targetGamut) {
@@ -1248,6 +1248,14 @@ vec3 cdTargetToSrgbLin(float r, float g, float b, uint targetGamut) {
     }
     return vec3(r, g, b);
 }
+)glsl";
+
+inline constexpr const char* kChromaFromLabFns = R"glsl(
+float cdSrgbEncode(float x) {
+    float a = abs(x);
+    float enc = a <= 0.0031308 ? a * 12.92 : (1.055 * pow(a, 1.0 / 2.4) - 0.055);
+    return x < 0.0 ? -enc : enc;
+}
 
 vec3 cdSrgbLinToTarget(float r, float g, float b, uint targetGamut) {
     if (targetGamut == 1u) {
@@ -1270,7 +1278,9 @@ vec3 cdSrgbLinToTarget(float r, float g, float b, uint targetGamut) {
     }
     return vec3(r, g, b);
 }
+)glsl";
 
+inline constexpr const char* kChromaReflectFns = R"glsl(
 int cdReflect101(int index, int length) {
     if (length <= 1) return 0;
     int period = 2 * (length - 1);
@@ -1284,6 +1294,13 @@ int cdReflect100(int index, int length) {
     int r = index < 0 ? (period - 1 - ((-index - 1) % period)) : (index % period);
     return r < length ? r : (period - r - 1);
 }
+)glsl";
+
+inline constexpr const char* kChromaQuantileFns = R"glsl(
+shared uint gsLt[128];
+shared uint gsEq[128];
+shared float gsRedA[128];
+shared float gsRedB[128];
 
 float wgQuantileBuf2(uint lid, uint base, uint count, float fraction) {
     if (count == 0u) return 0.0;
@@ -1402,7 +1419,9 @@ float wgMadBuf2(uint lid, uint base, uint srcBase, uint count) {
     barrier();
     return wgQuantileBuf2(lid, base, count, 0.5) / 0.67448975;
 }
+)glsl";
 
+inline constexpr const char* kChromaProfileSigmaFn = R"glsl(
 float localProfileSigma(float lightness) {
     uint profBase = 1152u;
     float baseSigma = cBuf3[profBase + 1u];
@@ -1423,7 +1442,9 @@ float localProfileSigma(float lightness) {
     }
     return cBuf3[profBase + 4u + (levelCount - 1u) * 2u + 1u];
 }
+)glsl";
 
+inline constexpr const char* kChromaSolveSym3Fn = R"glsl(
 vec3 solveSym3(float s00, float s01, float s02, float s11, float s12, float s22, vec3 rhs) {
     float c00 = s11 * s22 - s12 * s12;
     float c01 = s02 * s12 - s01 * s22;
@@ -1439,919 +1460,968 @@ vec3 solveSym3(float s00, float s01, float s02, float s11, float s12, float s22,
         (c02 * rhs.x + c12 * rhs.y + c22 * rhs.z) * invDet
     );
 }
+)glsl";
 
+inline constexpr const char* kChromaMainHead = R"glsl(
 void main() {
     uint gid = gl_GlobalInvocationID.x;
     uint lid = gl_LocalInvocationID.x;
-    uint stage = cMisc.x;
     uint w = cDims.x;
     uint h = cDims.y;
     uint totalPx = w * h;
+)glsl";
 
-    // Stage 0: rgb (buf0) -> LabL (buf1) + LabAB (buf2) + copy LabAB -> buf3
-    if (stage == 0u) {
-        if (gid >= totalPx) return;
-        uint off = gid * 3u;
-        uint chGamut = cExtra.w & 0xFFu;
-        bool chUnbounded = (cExtra.w & 0x100u) != 0u;
-        float pR = cBuf0[off];
-        float pG = cBuf0[off + 1u];
-        float pB = cBuf0[off + 2u];
-        if (!chUnbounded && chGamut == 0u) {
-            pR = clamp(pR, 0.0, 1.0);
-            pG = clamp(pG, 0.0, 1.0);
-            pB = clamp(pB, 0.0, 1.0);
+inline constexpr const char* kChromaBandHead = R"glsl(    uint bw = cBand.z;
+    uint bh = cBand.w;
+    uint bandPx = bw * bh;
+)glsl";
+
+// Stage 0: rgb (buf0) -> LabL (buf1) + LabAB (buf2) + copy LabAB -> buf3
+inline constexpr const char* kChromaStageRgbToLab = R"glsl(    if (gid >= totalPx) return;
+    uint off = gid * 3u;
+    uint chGamut = cExtra.w & 0xFFu;
+    bool chUnbounded = (cExtra.w & 0x100u) != 0u;
+    float pR = cBuf0[off];
+    float pG = cBuf0[off + 1u];
+    float pB = cBuf0[off + 2u];
+    if (!chUnbounded && chGamut == 0u) {
+        pR = clamp(pR, 0.0, 1.0);
+        pG = clamp(pG, 0.0, 1.0);
+        pB = clamp(pB, 0.0, 1.0);
+    }
+    float r = cdSrgbDecode(pR);
+    float g = cdSrgbDecode(pG);
+    float b = cdSrgbDecode(pB);
+    vec3 sl = cdTargetToSrgbLin(r, g, b, chGamut);
+    float X = (0.412453 * sl.x + 0.357580 * sl.y + 0.180423 * sl.z) / 0.950456;
+    float Y = (0.212671 * sl.x + 0.715160 * sl.y + 0.072169 * sl.z);
+    float Z = (0.019334 * sl.x + 0.119193 * sl.y + 0.950227 * sl.z) / 1.088754;
+    float fX = X > 0.008856 ? pow(X, 1.0 / 3.0) : (7.787 * X + 16.0 / 116.0);
+    float fY = Y > 0.008856 ? pow(Y, 1.0 / 3.0) : (7.787 * Y + 16.0 / 116.0);
+    float fZ = Z > 0.008856 ? pow(Z, 1.0 / 3.0) : (7.787 * Z + 16.0 / 116.0);
+    float L = Y > 0.008856 ? (116.0 * fY - 16.0) : (903.3 * Y);
+    float A = 500.0 * (fX - fY);
+    float B = 200.0 * (fY - fZ);
+    cBuf1[gid] = L;
+    cBuf2[gid * 2u] = A;
+    cBuf2[gid * 2u + 1u] = B;
+    cBuf3[gid * 2u] = A;
+    cBuf3[gid * 2u + 1u] = B;
+    return;
+}
+)glsl";
+
+// Stage 1: estimate flat-patch noise (1 workgroup per patch in batch)
+inline constexpr const char* kChromaStageEstimatePatch = R"glsl(    uint batchIdx = gl_WorkGroupID.x;
+    if (batchIdx >= cMisc.z) return;
+    uint pIdx = cMisc.y + batchIdx;
+    uint pCols = max(1u, cDims.z);
+    uint pRows = max(1u, cDims.w);
+    uint pxTile = pIdx % pCols;
+    uint pyTile = pIdx / pCols;
+    uint x0 = (pCols == 1u) ? 0u : uint(float(pxTile) * float(max(0, int(w) - 64)) / float(pCols - 1u));
+    uint y0 = (pRows == 1u) ? 0u : uint(float(pyTile) * float(max(0, int(h) - 64)) / float(pRows - 1u));
+    uint pw = min(64u, w - x0);
+    uint ph = min(64u, h - y0);
+    uint nPix = pw * ph;
+    uint wBase = batchIdx * 4096u * 9u;
+    uint outBase = pIdx * 8u;
+    if (min(pw, ph) < 16u) {
+        if (lid == 0u) {
+            for (uint k = 0u; k < 8u; ++k) cBuf3[outBase + k] = 0.0;
         }
-        float r = cdSrgbDecode(pR);
-        float g = cdSrgbDecode(pG);
-        float b = cdSrgbDecode(pB);
-        vec3 sl = cdTargetToSrgbLin(r, g, b, chGamut);
-        float X = (0.412453 * sl.x + 0.357580 * sl.y + 0.180423 * sl.z) / 0.950456;
-        float Y = (0.212671 * sl.x + 0.715160 * sl.y + 0.072169 * sl.z);
-        float Z = (0.019334 * sl.x + 0.119193 * sl.y + 0.950227 * sl.z) / 1.088754;
-        float fX = X > 0.008856 ? pow(X, 1.0 / 3.0) : (7.787 * X + 16.0 / 116.0);
-        float fY = Y > 0.008856 ? pow(Y, 1.0 / 3.0) : (7.787 * Y + 16.0 / 116.0);
-        float fZ = Z > 0.008856 ? pow(Z, 1.0 / 3.0) : (7.787 * Z + 16.0 / 116.0);
-        float L = Y > 0.008856 ? (116.0 * fY - 16.0) : (903.3 * Y);
-        float A = 500.0 * (fX - fY);
-        float B = 200.0 * (fY - fZ);
-        cBuf1[gid] = L;
-        cBuf2[gid * 2u] = A;
-        cBuf2[gid * 2u + 1u] = B;
-        cBuf3[gid * 2u] = A;
-        cBuf3[gid * 2u + 1u] = B;
         return;
     }
+    for (uint i = lid; i < nPix; i += 128u) {
+        uint lx = i % pw;
+        uint ly = i / pw;
+        uint gIdx = (y0 + ly) * w + (x0 + lx);
+        cBuf2[wBase + i] = cBuf0[gIdx];
+        cBuf2[wBase + 4096u + i] = cBuf1[gIdx * 2u];
+        cBuf2[wBase + 8192u + i] = cBuf1[gIdx * 2u + 1u];
+    }
+    memoryBarrierBuffer();
+    barrier();
 
-    // Stage 1: estimate flat-patch noise (1 workgroup per patch in batch)
-    if (stage == 1u) {
-        uint batchIdx = gl_WorkGroupID.x;
-        if (batchIdx >= cMisc.z) return;
-        uint pIdx = cMisc.y + batchIdx;
-        uint pCols = max(1u, cDims.z);
-        uint pRows = max(1u, cDims.w);
-        uint pxTile = pIdx % pCols;
-        uint pyTile = pIdx / pCols;
-        uint x0 = (pCols == 1u) ? 0u : uint(float(pxTile) * float(max(0, int(w) - 64)) / float(pCols - 1u));
-        uint y0 = (pRows == 1u) ? 0u : uint(float(pyTile) * float(max(0, int(h) - 64)) / float(pRows - 1u));
-        uint pw = min(64u, w - x0);
-        uint ph = min(64u, h - y0);
-        uint nPix = pw * ph;
-        uint wBase = batchIdx * 4096u * 9u;
-        uint outBase = pIdx * 8u;
-        if (min(pw, ph) < 16u) {
-            if (lid == 0u) {
-                for (uint k = 0u; k < 8u; ++k) cBuf3[outBase + k] = 0.0;
-            }
-            return;
-        }
-        for (uint i = lid; i < nPix; i += 128u) {
-            uint lx = i % pw;
-            uint ly = i / pw;
-            uint gIdx = (y0 + ly) * w + (x0 + lx);
-            cBuf2[wBase + i] = cBuf0[gIdx];
-            cBuf2[wBase + 4096u + i] = cBuf1[gIdx * 2u];
-            cBuf2[wBase + 8192u + i] = cBuf1[gIdx * 2u + 1u];
-        }
-        memoryBarrierBuffer();
-        barrier();
-
-        uint scratch = wBase + 3u * 4096u;
-        uint scratchMad = wBase + 4u * 4096u;
-        float invSqrt6 = 1.0 / sqrt(6.0);
-        int dxOff[4] = int[4](1, 0, 1, -1);
-        int dyOff[4] = int[4](0, 1, 1, 1);
-        float sigmas[3];
-        for (uint c = 0u; c < 3u; ++c) {
-            uint planeBase = wBase + c * 4096u;
-            float bestSig = 1e30;
-            uint diffW = pw - 2u;
-            uint diffH = ph - 2u;
-            uint diffN = diffW * diffH;
-            for (int d = 0; d < 4; ++d) {
-                int ox = dxOff[d];
-                int oy = dyOff[d];
-                for (uint i = lid; i < diffN; i += 128u) {
-                    int lx = int(i % diffW) + 1;
-                    int ly = int(i / diffW) + 1;
-                    float v0 = cBuf2[planeBase + uint(ly - oy) * pw + uint(lx - ox)];
-                    float v1 = cBuf2[planeBase + uint(ly) * pw + uint(lx)];
-                    float v2 = cBuf2[planeBase + uint(ly + oy) * pw + uint(lx + ox)];
-                    cBuf2[scratch + i] = (v0 - 2.0 * v1 + v2) * invSqrt6;
-                }
-                memoryBarrierBuffer();
-                barrier();
-                bestSig = min(bestSig, wgMadBuf2(lid, scratchMad, scratch, diffN));
-            }
-            uint hw = pw / 2u;
-            uint hh = ph / 2u;
-            uint hn = hw * hh;
-            for (uint i = lid; i < hn; i += 128u) {
-                uint lx = (i % hw) * 2u;
-                uint ly = (i / hw) * 2u;
-                float a00 = cBuf2[planeBase + ly * pw + lx];
-                float a10 = cBuf2[planeBase + (ly + 1u) * pw + lx];
-                float a01 = cBuf2[planeBase + ly * pw + lx + 1u];
-                float a11 = cBuf2[planeBase + (ly + 1u) * pw + lx + 1u];
-                cBuf2[scratch + i] = (a00 - a10 - a01 + a11) * 0.5;
+    uint scratch = wBase + 3u * 4096u;
+    uint scratchMad = wBase + 4u * 4096u;
+    float invSqrt6 = 1.0 / sqrt(6.0);
+    int dxOff[4] = int[4](1, 0, 1, -1);
+    int dyOff[4] = int[4](0, 1, 1, 1);
+    float sigmas[3];
+    for (uint c = 0u; c < 3u; ++c) {
+        uint planeBase = wBase + c * 4096u;
+        float bestSig = 1e30;
+        uint diffW = pw - 2u;
+        uint diffH = ph - 2u;
+        uint diffN = diffW * diffH;
+        for (int d = 0; d < 4; ++d) {
+            int ox = dxOff[d];
+            int oy = dyOff[d];
+            for (uint i = lid; i < diffN; i += 128u) {
+                int lx = int(i % diffW) + 1;
+                int ly = int(i / diffW) + 1;
+                float v0 = cBuf2[planeBase + uint(ly - oy) * pw + uint(lx - ox)];
+                float v1 = cBuf2[planeBase + uint(ly) * pw + uint(lx)];
+                float v2 = cBuf2[planeBase + uint(ly + oy) * pw + uint(lx + ox)];
+                cBuf2[scratch + i] = (v0 - 2.0 * v1 + v2) * invSqrt6;
             }
             memoryBarrierBuffer();
             barrier();
-            bestSig = min(bestSig, wgMadBuf2(lid, scratchMad, scratch, hn));
-            sigmas[c] = bestSig;
+            bestSig = min(bestSig, wgMadBuf2(lid, scratchMad, scratch, diffN));
         }
+        uint hw = pw / 2u;
+        uint hh = ph / 2u;
+        uint hn = hw * hh;
+        for (uint i = lid; i < hn; i += 128u) {
+            uint lx = (i % hw) * 2u;
+            uint ly = (i / hw) * 2u;
+            float a00 = cBuf2[planeBase + ly * pw + lx];
+            float a10 = cBuf2[planeBase + (ly + 1u) * pw + lx];
+            float a01 = cBuf2[planeBase + ly * pw + lx + 1u];
+            float a11 = cBuf2[planeBase + (ly + 1u) * pw + lx + 1u];
+            cBuf2[scratch + i] = (a00 - a10 - a01 + a11) * 0.5;
+        }
+        memoryBarrierBuffer();
+        barrier();
+        bestSig = min(bestSig, wgMadBuf2(lid, scratchMad, scratch, hn));
+        sigmas[c] = bestSig;
+    }
 
-        uint resABase = wBase + 5u * 4096u;
-        uint resBBase = wBase + 6u * 4096u;
+    uint resABase = wBase + 5u * 4096u;
+    uint resBBase = wBase + 6u * 4096u;
+    for (uint i = lid; i < nPix; i += 128u) {
+        int lx = int(i % pw);
+        int ly = int(i / pw);
+        float sumA = 0.0;
+        float sumB = 0.0;
+        float cnt = 0.0;
+        for (int ky = max(0, ly - 2); ky <= min(int(ph) - 1, ly + 2); ++ky) {
+            for (int kx = max(0, lx - 2); kx <= min(int(pw) - 1, lx + 2); ++kx) {
+                uint idx = uint(ky) * pw + uint(kx);
+                sumA += cBuf2[wBase + 4096u + idx];
+                sumB += cBuf2[wBase + 8192u + idx];
+                cnt += 1.0;
+            }
+        }
+        cBuf2[resABase + i] = cBuf2[wBase + 4096u + i] - sumA / cnt;
+        cBuf2[resBBase + i] = cBuf2[wBase + 8192u + i] - sumB / cnt;
+    }
+    memoryBarrierBuffer();
+    barrier();
+
+    uint dftCols = pw / 2u + 1u;
+    uint dftN = ph * dftCols;
+    uint tmpRe = wBase + 3u * 4096u;
+    uint tmpIm = wBase + 4u * 4096u;
+    uint powBase = wBase + 7u * 4096u;
+    for (uint i = lid; i < dftN; i += 128u) cBuf2[powBase + i] = 0.0;
+    memoryBarrierBuffer();
+    barrier();
+    float twoPi = 6.28318530718;
+    for (uint ch = 0u; ch < 2u; ++ch) {
+        uint resP = ch == 0u ? resABase : resBBase;
+        for (uint idx = lid; idx < ph * dftCols; idx += 128u) {
+            uint y = idx / dftCols;
+            uint k = idx % dftCols;
+            float wy = 0.5 - 0.5 * cos(twoPi * float(y) / float(ph - 1u));
+            float re = 0.0;
+            float im = 0.0;
+            for (uint x = 0u; x < pw; ++x) {
+                float wx = 0.5 - 0.5 * cos(twoPi * float(x) / float(pw - 1u));
+                float val = wy * wx * cBuf2[resP + y * pw + x];
+                float ang = -twoPi * float(k * x) / float(pw);
+                re += val * cos(ang);
+                im += val * sin(ang);
+            }
+            cBuf2[tmpRe + idx] = re;
+            cBuf2[tmpIm + idx] = im;
+        }
+        memoryBarrierBuffer();
+        barrier();
+        for (uint idx = lid; idx < ph * dftCols; idx += 128u) {
+            uint v = idx / dftCols;
+            uint k = idx % dftCols;
+            float re = 0.0;
+            float im = 0.0;
+            for (uint y = 0u; y < ph; ++y) {
+                float inRe = cBuf2[tmpRe + y * dftCols + k];
+                float inIm = cBuf2[tmpIm + y * dftCols + k];
+                float ang = -twoPi * float(v * y) / float(ph);
+                float ca = cos(ang);
+                float sa = sin(ang);
+                re += inRe * ca - inIm * sa;
+                im += inRe * sa + inIm * ca;
+            }
+            cBuf2[powBase + idx] += re * re + im * im;
+        }
+        memoryBarrierBuffer();
+        barrier();
+    }
+    float localTot = 0.0;
+    for (uint i = lid; i < dftN; i += 128u) localTot += cBuf2[powBase + i];
+    gsRedA[lid] = localTot;
+    barrier();
+    for (uint s = 64u; s > 0u; s >>= 1u) {
+        if (lid < s) gsRedA[lid] += gsRedA[lid + s];
+        barrier();
+    }
+    float totalPow = gsRedA[0];
+    barrier();
+    uint topK = max(1u, dftN / 100u);
+    float threshFrac = float(dftN - topK) / float(max(1u, dftN - 1u));
+    float pThresh = wgQuantileBuf2(lid, powBase, dftN, threshFrac);
+    float localPeak = 0.0;
+    uint localCnt = 0u;
+    for (uint i = lid; i < dftN; i += 128u) {
+        float pv = cBuf2[powBase + i];
+        if (pv > pThresh) { localPeak += pv; ++localCnt; }
+    }
+    gsRedA[lid] = localPeak;
+    gsLt[lid] = localCnt;
+    barrier();
+    for (uint s = 64u; s > 0u; s >>= 1u) {
+        if (lid < s) { gsRedA[lid] += gsRedA[lid + s]; gsLt[lid] += gsLt[lid + s]; }
+        barrier();
+    }
+    float peakPow = gsRedA[0];
+    uint gtCnt = gsLt[0];
+    barrier();
+    if (gtCnt < topK) peakPow += float(topK - gtCnt) * pThresh;
+    if (peakPow / max(totalPow, 1e-12) > 0.35) {
+        if (lid == 0u) {
+            for (uint k = 0u; k < 8u; ++k) cBuf3[outBase + k] = 0.0;
+        }
+        return;
+    }
+
+    float gWeights[25];
+    float wSum = 0.0;
+    for (int k = -12; k <= 12; ++k) {
+        float gw = exp(-float(k * k) / 18.0);
+        gWeights[k + 12] = gw;
+        wSum += gw;
+    }
+    for (int k = 0; k < 25; ++k) gWeights[k] /= wSum;
+
+    bool isFlat = true;
+    uint gradW = pw - 1u;
+    uint gradH = ph - 1u;
+    uint gradN = gradW * gradH;
+    for (uint c = 0u; c < 3u; ++c) {
+        uint planeBase = wBase + c * 4096u;
         for (uint i = lid; i < nPix; i += 128u) {
             int lx = int(i % pw);
             int ly = int(i / pw);
-            float sumA = 0.0;
-            float sumB = 0.0;
-            float cnt = 0.0;
-            for (int ky = max(0, ly - 2); ky <= min(int(ph) - 1, ly + 2); ++ky) {
-                for (int kx = max(0, lx - 2); kx <= min(int(pw) - 1, lx + 2); ++kx) {
-                    uint idx = uint(ky) * pw + uint(kx);
-                    sumA += cBuf2[wBase + 4096u + idx];
-                    sumB += cBuf2[wBase + 8192u + idx];
-                    cnt += 1.0;
-                }
+            float acc = 0.0;
+            for (int k = -12; k <= 12; ++k) {
+                int sx = clamp(lx + k, 0, int(pw) - 1);
+                acc += cBuf2[planeBase + uint(ly) * pw + uint(sx)] * gWeights[k + 12];
             }
-            cBuf2[resABase + i] = cBuf2[wBase + 4096u + i] - sumA / cnt;
-            cBuf2[resBBase + i] = cBuf2[wBase + 8192u + i] - sumB / cnt;
+            cBuf2[tmpRe + i] = acc;
         }
         memoryBarrierBuffer();
         barrier();
-
-        uint dftCols = pw / 2u + 1u;
-        uint dftN = ph * dftCols;
-        uint tmpRe = wBase + 3u * 4096u;
-        uint tmpIm = wBase + 4u * 4096u;
-        uint powBase = wBase + 7u * 4096u;
-        for (uint i = lid; i < dftN; i += 128u) cBuf2[powBase + i] = 0.0;
+        for (uint i = lid; i < nPix; i += 128u) {
+            int lx = int(i % pw);
+            int ly = int(i / pw);
+            float acc = 0.0;
+            for (int k = -12; k <= 12; ++k) {
+                int sy = clamp(ly + k, 0, int(ph) - 1);
+                acc += cBuf2[tmpRe + uint(sy) * pw + uint(lx)] * gWeights[k + 12];
+            }
+            cBuf2[tmpIm + i] = acc;
+        }
         memoryBarrierBuffer();
         barrier();
-        float twoPi = 6.28318530718;
-        for (uint ch = 0u; ch < 2u; ++ch) {
-            uint resP = ch == 0u ? resABase : resBBase;
-            for (uint idx = lid; idx < ph * dftCols; idx += 128u) {
-                uint y = idx / dftCols;
-                uint k = idx % dftCols;
-                float wy = 0.5 - 0.5 * cos(twoPi * float(y) / float(ph - 1u));
-                float re = 0.0;
-                float im = 0.0;
-                for (uint x = 0u; x < pw; ++x) {
-                    float wx = 0.5 - 0.5 * cos(twoPi * float(x) / float(pw - 1u));
-                    float val = wy * wx * cBuf2[resP + y * pw + x];
-                    float ang = -twoPi * float(k * x) / float(pw);
-                    re += val * cos(ang);
-                    im += val * sin(ang);
-                }
-                cBuf2[tmpRe + idx] = re;
-                cBuf2[tmpIm + idx] = im;
-            }
-            memoryBarrierBuffer();
-            barrier();
-            for (uint idx = lid; idx < ph * dftCols; idx += 128u) {
-                uint v = idx / dftCols;
-                uint k = idx % dftCols;
-                float re = 0.0;
-                float im = 0.0;
-                for (uint y = 0u; y < ph; ++y) {
-                    float inRe = cBuf2[tmpRe + y * dftCols + k];
-                    float inIm = cBuf2[tmpIm + y * dftCols + k];
-                    float ang = -twoPi * float(v * y) / float(ph);
-                    float ca = cos(ang);
-                    float sa = sin(ang);
-                    re += inRe * ca - inIm * sa;
-                    im += inRe * sa + inIm * ca;
-                }
-                cBuf2[powBase + idx] += re * re + im * im;
-            }
-            memoryBarrierBuffer();
-            barrier();
+        for (uint i = lid; i < gradN; i += 128u) {
+            uint lx = (i % gradW) + 1u;
+            uint ly = (i / gradW) + 1u;
+            float val = cBuf2[tmpIm + ly * pw + lx];
+            float gx = abs(val - cBuf2[tmpIm + ly * pw + lx - 1u]);
+            float gy = abs(val - cBuf2[tmpIm + (ly - 1u) * pw + lx]);
+            cBuf2[powBase + i] = max(gx, gy);
         }
-        float localTot = 0.0;
-        for (uint i = lid; i < dftN; i += 128u) localTot += cBuf2[powBase + i];
-        gsRedA[lid] = localTot;
+        memoryBarrierBuffer();
         barrier();
-        for (uint s = 64u; s > 0u; s >>= 1u) {
-            if (lid < s) gsRedA[lid] += gsRedA[lid + s];
-            barrier();
-        }
-        float totalPow = gsRedA[0];
-        barrier();
-        uint topK = max(1u, dftN / 100u);
-        float threshFrac = float(dftN - topK) / float(max(1u, dftN - 1u));
-        float pThresh = wgQuantileBuf2(lid, powBase, dftN, threshFrac);
-        float localPeak = 0.0;
-        uint localCnt = 0u;
-        for (uint i = lid; i < dftN; i += 128u) {
-            float pv = cBuf2[powBase + i];
-            if (pv > pThresh) { localPeak += pv; ++localCnt; }
-        }
-        gsRedA[lid] = localPeak;
-        gsLt[lid] = localCnt;
-        barrier();
-        for (uint s = 64u; s > 0u; s >>= 1u) {
-            if (lid < s) { gsRedA[lid] += gsRedA[lid + s]; gsLt[lid] += gsLt[lid + s]; }
-            barrier();
-        }
-        float peakPow = gsRedA[0];
-        uint gtCnt = gsLt[0];
-        barrier();
-        if (gtCnt < topK) peakPow += float(topK - gtCnt) * pThresh;
-        if (peakPow / max(totalPow, 1e-12) > 0.35) {
-            if (lid == 0u) {
-                for (uint k = 0u; k < 8u; ++k) cBuf3[outBase + k] = 0.0;
-            }
-            return;
-        }
-
-        float gWeights[25];
-        float wSum = 0.0;
-        for (int k = -12; k <= 12; ++k) {
-            float gw = exp(-float(k * k) / 18.0);
-            gWeights[k + 12] = gw;
-            wSum += gw;
-        }
-        for (int k = 0; k < 25; ++k) gWeights[k] /= wSum;
-
-        bool isFlat = true;
-        uint gradW = pw - 1u;
-        uint gradH = ph - 1u;
-        uint gradN = gradW * gradH;
-        for (uint c = 0u; c < 3u; ++c) {
-            uint planeBase = wBase + c * 4096u;
-            for (uint i = lid; i < nPix; i += 128u) {
-                int lx = int(i % pw);
-                int ly = int(i / pw);
-                float acc = 0.0;
-                for (int k = -12; k <= 12; ++k) {
-                    int sx = clamp(lx + k, 0, int(pw) - 1);
-                    acc += cBuf2[planeBase + uint(ly) * pw + uint(sx)] * gWeights[k + 12];
-                }
-                cBuf2[tmpRe + i] = acc;
-            }
-            memoryBarrierBuffer();
-            barrier();
-            for (uint i = lid; i < nPix; i += 128u) {
-                int lx = int(i % pw);
-                int ly = int(i / pw);
-                float acc = 0.0;
-                for (int k = -12; k <= 12; ++k) {
-                    int sy = clamp(ly + k, 0, int(ph) - 1);
-                    acc += cBuf2[tmpRe + uint(sy) * pw + uint(lx)] * gWeights[k + 12];
-                }
-                cBuf2[tmpIm + i] = acc;
-            }
-            memoryBarrierBuffer();
-            barrier();
-            for (uint i = lid; i < gradN; i += 128u) {
-                uint lx = (i % gradW) + 1u;
-                uint ly = (i / gradW) + 1u;
-                float val = cBuf2[tmpIm + ly * pw + lx];
-                float gx = abs(val - cBuf2[tmpIm + ly * pw + lx - 1u]);
-                float gy = abs(val - cBuf2[tmpIm + (ly - 1u) * pw + lx]);
-                cBuf2[powBase + i] = max(gx, gy);
-            }
-            memoryBarrierBuffer();
-            barrier();
-            float q90 = wgQuantileBuf2(lid, powBase, gradN, 0.9);
-            if (q90 >= max(0.3, sigmas[c] * 0.5)) isFlat = false;
-        }
-        if (!isFlat) {
-            if (lid == 0u) {
-                for (uint k = 0u; k < 8u; ++k) cBuf3[outBase + k] = 0.0;
-            }
-            return;
-        }
-
-        float madA = wgMadBuf2(lid, scratchMad, resABase, nPix);
-        float madB = wgMadBuf2(lid, scratchMad, resBBase, nPix);
-        float powerSigma = sqrt((madA * madA + madB * madB) / (2.0 * 0.96));
-        float sumL = 0.0;
-        for (uint i = lid; i < nPix; i += 128u) sumL += cBuf2[wBase + i];
-        gsRedA[lid] = sumL;
-        barrier();
-        for (uint s = 64u; s > 0u; s >>= 1u) {
-            if (lid < s) gsRedA[lid] += gsRedA[lid + s];
-            barrier();
-        }
+        float q90 = wgQuantileBuf2(lid, powBase, gradN, 0.9);
+        if (q90 >= max(0.3, sigmas[c] * 0.5)) isFlat = false;
+    }
+    if (!isFlat) {
         if (lid == 0u) {
-            cBuf3[outBase] = sigmas[0];
-            cBuf3[outBase + 1u] = sigmas[1];
-            cBuf3[outBase + 2u] = sigmas[2];
-            cBuf3[outBase + 3u] = gsRedA[0] / float(nPix);
-            cBuf3[outBase + 4u] = powerSigma;
-            cBuf3[outBase + 5u] = 1.0;
-            cBuf3[outBase + 6u] = 0.0;
-            cBuf3[outBase + 7u] = 0.0;
+            for (uint k = 0u; k < 8u; ++k) cBuf3[outBase + k] = 0.0;
         }
         return;
     }
 
-    // Stage 2: single workgroup builds NoiseProfile -> cBuf3[1152..]
-    if (stage == 2u) {
-        if (gl_WorkGroupID.x > 0u) return;
-        uint pCount = max(1u, cDims.z * cDims.w);
-        uint profBase = 1152u;
-        uint nValid = 0u;
-        for (uint i = 0u; i < pCount; ++i) {
-            if (cBuf3[i * 8u + 5u] > 0.5) ++nValid;
-        }
-        if (lid == 0u) {
-            for (uint k = 0u; k < 64u; ++k) cBuf3[profBase + k] = 0.0;
-            cBuf3[profBase + 3u] = float(nValid);
-        }
+    float madA = wgMadBuf2(lid, scratchMad, resABase, nPix);
+    float madB = wgMadBuf2(lid, scratchMad, resBBase, nPix);
+    float powerSigma = sqrt((madA * madA + madB * madB) / (2.0 * 0.96));
+    float sumL = 0.0;
+    for (uint i = lid; i < nPix; i += 128u) sumL += cBuf2[wBase + i];
+    gsRedA[lid] = sumL;
+    barrier();
+    for (uint s = 64u; s > 0u; s >>= 1u) {
+        if (lid < s) gsRedA[lid] += gsRedA[lid + s];
         barrier();
-        if (nValid < 8u || float(nValid) < float(pCount) * 0.05) {
-            return;
+    }
+    if (lid == 0u) {
+        cBuf3[outBase] = sigmas[0];
+        cBuf3[outBase + 1u] = sigmas[1];
+        cBuf3[outBase + 2u] = sigmas[2];
+        cBuf3[outBase + 3u] = gsRedA[0] / float(nPix);
+        cBuf3[outBase + 4u] = powerSigma;
+        cBuf3[outBase + 5u] = 1.0;
+        cBuf3[outBase + 6u] = 0.0;
+        cBuf3[outBase + 7u] = 0.0;
+    }
+    return;
+}
+)glsl";
+
+// Stage 2: single workgroup builds NoiseProfile -> cBuf3[1152..]
+inline constexpr const char* kChromaStageBuildProfile = R"glsl(    if (gl_WorkGroupID.x > 0u) return;
+    uint pCount = max(1u, cDims.z * cDims.w);
+    uint profBase = 1152u;
+    uint nValid = 0u;
+    for (uint i = 0u; i < pCount; ++i) {
+        if (cBuf3[i * 8u + 5u] > 0.5) ++nValid;
+    }
+    if (lid == 0u) {
+        for (uint k = 0u; k < 64u; ++k) cBuf3[profBase + k] = 0.0;
+        cBuf3[profBase + 3u] = float(nValid);
+    }
+    barrier();
+    if (nValid < 8u || float(nValid) < float(pCount) * 0.05) {
+        return;
+    }
+    uint bPow = 0u;
+    uint bA = 256u;
+    uint bB = 512u;
+    if (lid == 0u) {
+        uint k = 0u;
+        for (uint i = 0u; i < pCount; ++i) {
+            if (cBuf3[i * 8u + 5u] > 0.5) {
+                cBuf2[bPow + k] = cBuf3[i * 8u + 4u];
+                cBuf2[bA + k] = cBuf3[i * 8u + 1u];
+                cBuf2[bB + k] = cBuf3[i * 8u + 2u];
+                ++k;
+            }
         }
-        uint bPow = 0u;
-        uint bA = 256u;
-        uint bB = 512u;
+    }
+    memoryBarrierBuffer();
+    barrier();
+    float sigma = wgQuantileBuf2(lid, bPow, nValid, 0.5);
+    float medA = wgQuantileBuf2(lid, bA, nValid, 0.5);
+    float medB = wgQuantileBuf2(lid, bB, nValid, 0.5);
+    if (lid == 0u) {
+        cBuf3[profBase + 1u] = sigma;
+    }
+    if (sqrt(0.5 * (medA * medA + medB * medB)) <= 0.15) {
+        return;
+    }
+    uint levelCnt = 0u;
+    uint bLgt = 1024u;
+    uint bLvl = 1280u;
+    uint bGA = 1536u;
+    uint bGB = 1792u;
+    for (int grp = -2; grp <= 10; ++grp) {
+        uint gc = 0u;
         if (lid == 0u) {
-            uint k = 0u;
             for (uint i = 0u; i < pCount; ++i) {
                 if (cBuf3[i * 8u + 5u] > 0.5) {
-                    cBuf2[bPow + k] = cBuf3[i * 8u + 4u];
-                    cBuf2[bA + k] = cBuf3[i * 8u + 1u];
-                    cBuf2[bB + k] = cBuf3[i * 8u + 2u];
-                    ++k;
+                    int key = int(cBuf3[i * 8u + 3u] / 20.0);
+                    if (key == grp) {
+                        cBuf2[bLgt + gc] = cBuf3[i * 8u + 3u];
+                        cBuf2[bLvl + gc] = cBuf3[i * 8u + 4u];
+                        cBuf2[bGA + gc] = cBuf3[i * 8u + 1u];
+                        cBuf2[bGB + gc] = cBuf3[i * 8u + 2u];
+                        ++gc;
+                    }
                 }
             }
+            gsLt[0] = gc;
         }
         memoryBarrierBuffer();
         barrier();
-        float sigma = wgQuantileBuf2(lid, bPow, nValid, 0.5);
-        float medA = wgQuantileBuf2(lid, bA, nValid, 0.5);
-        float medB = wgQuantileBuf2(lid, bB, nValid, 0.5);
+        gc = gsLt[0];
+        barrier();
+        if (gc < 3u) continue;
+        float qL = wgQuantileBuf2(lid, bLgt, gc, 0.5);
+        float qP = wgQuantileBuf2(lid, bLvl, gc, 0.5);
+        float cA = wgQuantileBuf2(lid, bGA, gc, 0.5);
+        float cB = wgQuantileBuf2(lid, bGB, gc, 0.5);
+        for (uint i = lid; i < gc; i += 128u) {
+            cBuf2[bGA + i] = abs(cBuf2[bGA + i] - cA);
+            cBuf2[bGB + i] = abs(cBuf2[bGB + i] - cB);
+        }
+        memoryBarrierBuffer();
+        barrier();
+        float spA = wgQuantileBuf2(lid, bGA, gc, 0.5) / max(cA, 0.15);
+        float spB = wgQuantileBuf2(lid, bGB, gc, 0.5) / max(cB, 0.15);
+        if (lid == 0u && levelCnt < 24u) {
+            cBuf3[profBase + 4u + levelCnt * 2u] = qL;
+            cBuf3[profBase + 5u + levelCnt * 2u] = qP;
+            cBuf2[2048u + levelCnt] = spA;
+            cBuf2[2176u + levelCnt] = spB;
+        }
+        ++levelCnt;
+        memoryBarrierBuffer();
+        barrier();
+    }
+    uint spCnt = levelCnt;
+    if (spCnt == 0u) {
+        for (uint i = lid; i < nValid; i += 128u) {
+            cBuf2[bA + i] = abs(cBuf2[bA + i] - medA);
+            cBuf2[bB + i] = abs(cBuf2[bB + i] - medB);
+        }
+        memoryBarrierBuffer();
+        barrier();
+        float spA = wgQuantileBuf2(lid, bA, nValid, 0.5) / max(medA, 0.15);
+        float spB = wgQuantileBuf2(lid, bB, nValid, 0.5) / max(medB, 0.15);
         if (lid == 0u) {
-            cBuf3[profBase + 1u] = sigma;
+            cBuf2[2048u] = spA;
+            cBuf2[2176u] = spB;
         }
-        if (sqrt(0.5 * (medA * medA + medB * medB)) <= 0.15) {
-            return;
-        }
-        uint levelCnt = 0u;
-        uint bLgt = 1024u;
-        uint bLvl = 1280u;
-        uint bGA = 1536u;
-        uint bGB = 1792u;
-        for (int grp = -2; grp <= 10; ++grp) {
-            uint gc = 0u;
-            if (lid == 0u) {
-                for (uint i = 0u; i < pCount; ++i) {
-                    if (cBuf3[i * 8u + 5u] > 0.5) {
-                        int key = int(cBuf3[i * 8u + 3u] / 20.0);
-                        if (key == grp) {
-                            cBuf2[bLgt + gc] = cBuf3[i * 8u + 3u];
-                            cBuf2[bLvl + gc] = cBuf3[i * 8u + 4u];
-                            cBuf2[bGA + gc] = cBuf3[i * 8u + 1u];
-                            cBuf2[bGB + gc] = cBuf3[i * 8u + 2u];
-                            ++gc;
-                        }
-                    }
-                }
-                gsLt[0] = gc;
-            }
-            memoryBarrierBuffer();
-            barrier();
-            gc = gsLt[0];
-            barrier();
-            if (gc < 3u) continue;
-            float qL = wgQuantileBuf2(lid, bLgt, gc, 0.5);
-            float qP = wgQuantileBuf2(lid, bLvl, gc, 0.5);
-            float cA = wgQuantileBuf2(lid, bGA, gc, 0.5);
-            float cB = wgQuantileBuf2(lid, bGB, gc, 0.5);
-            for (uint i = lid; i < gc; i += 128u) {
-                cBuf2[bGA + i] = abs(cBuf2[bGA + i] - cA);
-                cBuf2[bGB + i] = abs(cBuf2[bGB + i] - cB);
-            }
-            memoryBarrierBuffer();
-            barrier();
-            float spA = wgQuantileBuf2(lid, bGA, gc, 0.5) / max(cA, 0.15);
-            float spB = wgQuantileBuf2(lid, bGB, gc, 0.5) / max(cB, 0.15);
-            if (lid == 0u && levelCnt < 24u) {
-                cBuf3[profBase + 4u + levelCnt * 2u] = qL;
-                cBuf3[profBase + 5u + levelCnt * 2u] = qP;
-                cBuf2[2048u + levelCnt] = spA;
-                cBuf2[2176u + levelCnt] = spB;
-            }
-            ++levelCnt;
-            memoryBarrierBuffer();
-            barrier();
-        }
-        uint spCnt = levelCnt;
-        if (spCnt == 0u) {
-            for (uint i = lid; i < nValid; i += 128u) {
-                cBuf2[bA + i] = abs(cBuf2[bA + i] - medA);
-                cBuf2[bB + i] = abs(cBuf2[bB + i] - medB);
-            }
-            memoryBarrierBuffer();
-            barrier();
-            float spA = wgQuantileBuf2(lid, bA, nValid, 0.5) / max(medA, 0.15);
-            float spB = wgQuantileBuf2(lid, bB, nValid, 0.5) / max(medB, 0.15);
-            if (lid == 0u) {
-                cBuf2[2048u] = spA;
-                cBuf2[2176u] = spB;
-            }
-            spCnt = 1u;
-            memoryBarrierBuffer();
-            barrier();
-        }
-        float qSpA = wgQuantileBuf2(lid, 2048u, spCnt, 0.5);
-        float qSpB = wgQuantileBuf2(lid, 2176u, spCnt, 0.5);
-        if (lid == 0u) {
-            float conf = clamp(1.0 - max(qSpA, qSpB), 0.0, 1.0);
-            if (conf < 0.25) conf = 0.0;
-            cBuf3[profBase] = conf;
-            cBuf3[profBase + 1u] = sigma;
-            cBuf3[profBase + 2u] = float(levelCnt);
-        }
-        return;
+        spCnt = 1u;
+        memoryBarrierBuffer();
+        barrier();
     }
-
-    uint bw = cBand.z;
-    uint bh = cBand.w;
-    uint bandPx = bw * bh;
-
-    // Stage 3: extract and horizontal Gaussian blur (sigma = 0.7, r = 3) on band Lab
-    if (stage == 3u) {
-        if (gid >= bandPx) return;
-        uint lx = gid % bw;
-        uint ly = gid / bw;
-        int gx0 = int(cBand.x);
-        int gy = cdReflect101(int(cBand.y) + int(ly), int(h));
-        float w3[7] = float[7](0.000059, 0.009619, 0.205400, 0.569846, 0.205400, 0.009619, 0.000059);
-        vec3 acc = vec3(0.0);
-        for (int k = -3; k <= 3; ++k) {
-            int sx = cdReflect101(gx0 + int(lx) + k, int(w));
-            uint idx = uint(gy) * w + uint(sx);
-            acc += vec3(cBuf0[idx], cBuf1[idx * 2u], cBuf1[idx * 2u + 1u]) * w3[k + 3];
-        }
-        uint outOff = gid * 4u;
-        cBuf2[outOff] = acc.x;
-        cBuf2[outOff + 1u] = acc.y;
-        cBuf2[outOff + 2u] = acc.z;
-        cBuf2[outOff + 3u] = 0.0;
-        return;
+    float qSpA = wgQuantileBuf2(lid, 2048u, spCnt, 0.5);
+    float qSpB = wgQuantileBuf2(lid, 2176u, spCnt, 0.5);
+    if (lid == 0u) {
+        float conf = clamp(1.0 - max(qSpA, qSpB), 0.0, 1.0);
+        if (conf < 0.25) conf = 0.0;
+        cBuf3[profBase] = conf;
+        cBuf3[profBase + 1u] = sigma;
+        cBuf3[profBase + 2u] = float(levelCnt);
     }
+    return;
+}
+)glsl";
 
-    // Stage 4: vertical Gaussian blur (sigma = 0.7, r = 3) -> BandGuide (buf2 -> buf3 vec4)
-    if (stage == 4u) {
-        if (gid >= bandPx) return;
-        uint lx = gid % bw;
-        uint ly = gid / bw;
-        float w3[7] = float[7](0.000059, 0.009619, 0.205400, 0.569846, 0.205400, 0.009619, 0.000059);
-        vec3 acc = vec3(0.0);
-        for (int k = -3; k <= 3; ++k) {
-            int gy = cdReflect101(int(cBand.y) + int(ly) + k, int(h));
-            int sy = clamp(gy - int(cBand.y), 0, int(bh) - 1);
-            uint off = (uint(sy) * bw + lx) * 4u;
-            acc += vec3(cBuf2[off], cBuf2[off + 1u], cBuf2[off + 2u]) * w3[k + 3];
-        }
-        uint outOff = gid * 4u;
-        cBuf3[outOff] = acc.x;
-        cBuf3[outOff + 1u] = acc.y;
-        cBuf3[outOff + 2u] = acc.z;
-        cBuf3[outOff + 3u] = 0.0;
-        return;
+// Stage 3: extract and horizontal Gaussian blur (sigma = 0.7, r = 3) on band Lab
+inline constexpr const char* kChromaStageExtractBlurGuideH = R"glsl(    if (gid >= bandPx) return;
+    uint lx = gid % bw;
+    uint ly = gid / bw;
+    int gx0 = int(cBand.x);
+    int gy = cdReflect101(int(cBand.y) + int(ly), int(h));
+    float w3[7] = float[7](0.000059, 0.009619, 0.205400, 0.569846, 0.205400, 0.009619, 0.000059);
+    vec3 acc = vec3(0.0);
+    for (int k = -3; k <= 3; ++k) {
+        int sx = cdReflect101(gx0 + int(lx) + k, int(w));
+        uint idx = uint(gy) * w + uint(sx);
+        acc += vec3(cBuf0[idx], cBuf1[idx * 2u], cBuf1[idx * 2u + 1u]) * w3[k + 3];
     }
+    uint outOff = gid * 4u;
+    cBuf2[outOff] = acc.x;
+    cBuf2[outOff + 1u] = acc.y;
+    cBuf2[outOff + 2u] = acc.z;
+    cBuf2[outOff + 3u] = 0.0;
+    return;
+}
+)glsl";
 
-    // Stage 5: 3->2 Guided BoxH over BandGuide (buf0) & LabAB (buf1) -> StatsTmp (buf2, 17 floats/px)
-    if (stage == 5u) {
-        if (gid >= bandPx) return;
-        uint lx = gid % bw;
-        uint ly = gid / bw;
-        int r = int(cCfg.y + 0.5);
-        int startX = int(lx) - r;
-        int endX = int(lx) + r;
-        float s[17];
-        for (int k = 0; k < 17; ++k) s[k] = 0.0;
-        for (int ix = startX; ix <= endX; ++ix) {
-            int gx = (cExtra.z != 0u) ? cdReflect100(ix, int(bw)) : cdReflect100(int(cBand.x) + ix, int(w));
-            int bx = (cExtra.z != 0u) ? gx : clamp(gx - int(cBand.x), 0, int(bw) - 1);
-            uint bIdx = ly * bw + uint(bx);
-            uint go = bIdx * 4u;
-            float gL = cBuf0[go];
-            float gA = cBuf0[go + 1u];
-            float gB = cBuf0[go + 2u];
-            float pA, pB;
-            if (cExtra.z != 0u) {
-                pA = cBuf1[bIdx * 2u];
-                pB = cBuf1[bIdx * 2u + 1u];
-            } else {
-                uint gy = uint(clamp(int(cBand.y + ly), 0, int(h) - 1));
-                uint gi = gy * w + uint(gx);
-                pA = cBuf1[gi * 2u];
-                pB = cBuf1[gi * 2u + 1u];
-            }
-            s[0] += gL; s[1] += gA; s[2] += gB;
-            s[3] += gL * gL; s[4] += gL * gA; s[5] += gL * gB;
-            s[6] += gA * gA; s[7] += gA * gB; s[8] += gB * gB;
-            s[9] += pA; s[10] += pB;
-            s[11] += gL * pA; s[12] += gA * pA; s[13] += gB * pA;
-            s[14] += gL * pB; s[15] += gA * pB; s[16] += gB * pB;
-        }
-        float inv = 1.0 / float(2 * r + 1);
-        uint outBase = gid * 17u;
-        for (int k = 0; k < 17; ++k) cBuf2[outBase + uint(k)] = s[k] * inv;
-        if (gid == 0u) {
-            cBuf2[bandPx * 17u] = cBuf3[1153u];
-            cBuf2[bandPx * 17u + 1u] = cBuf3[1152u];
-        }
-        return;
+// Stage 4: vertical Gaussian blur (sigma = 0.7, r = 3) -> BandGuide (buf2 -> buf3 vec4)
+inline constexpr const char* kChromaStageBlurGuideV = R"glsl(    if (gid >= bandPx) return;
+    uint lx = gid % bw;
+    uint ly = gid / bw;
+    float w3[7] = float[7](0.000059, 0.009619, 0.205400, 0.569846, 0.205400, 0.009619, 0.000059);
+    vec3 acc = vec3(0.0);
+    for (int k = -3; k <= 3; ++k) {
+        int gy = cdReflect101(int(cBand.y) + int(ly) + k, int(h));
+        int sy = clamp(gy - int(cBand.y), 0, int(bh) - 1);
+        uint off = (uint(sy) * bw + lx) * 4u;
+        acc += vec3(cBuf2[off], cBuf2[off + 1u], cBuf2[off + 2u]) * w3[k + 3];
     }
+    uint outOff = gid * 4u;
+    cBuf3[outOff] = acc.x;
+    cBuf3[outOff + 1u] = acc.y;
+    cBuf3[outOff + 2u] = acc.z;
+    cBuf3[outOff + 3u] = 0.0;
+    return;
+}
+)glsl";
 
-    // Stage 6: Guided BoxV + 3x3 Solve -> AB_Coeff (buf3, 8 floats/px)
-    if (stage == 6u) {
-        if (gid >= bandPx) return;
-        float conf = cBuf2[bandPx * 17u + 1u];
-        if (conf <= 0.0) {
-            uint outBase = gid * 8u;
-            for (uint k = 0u; k < 8u; ++k) cBuf3[outBase + k] = 0.0;
-            return;
-        }
-        uint lx = gid % bw;
-        uint ly = gid / bw;
-        int r = int(cCfg.y + 0.5);
-        int startY = int(ly) - r;
-        int endY = int(ly) + r;
-        float s[17];
-        for (int k = 0; k < 17; ++k) s[k] = 0.0;
-        for (int iy = startY; iy <= endY; ++iy) {
-            int by = (cExtra.z != 0u)
-                ? cdReflect100(iy, int(bh))
-                : clamp(cdReflect100(int(cBand.y) + iy, int(h)) - int(cBand.y), 0, int(bh) - 1);
-            uint inBase = (uint(by) * bw + lx) * 17u;
-            for (int k = 0; k < 17; ++k) s[k] += cBuf2[inBase + uint(k)];
-        }
-        float inv = 1.0 / float(2 * r + 1);
-        for (int k = 0; k < 17; ++k) s[k] *= inv;
-        float sigma = cBuf2[bandPx * 17u];
-        float eps = max(0.05, cCfg.x * sigma * sigma);
-        vec3 mI = vec3(s[0], s[1], s[2]);
-        float s00 = max(0.0, s[3] - mI.x * mI.x) + eps;
-        float s01 = s[4] - mI.x * mI.y;
-        float s02 = s[5] - mI.x * mI.z;
-        float s11 = max(0.0, s[6] - mI.y * mI.y) + eps;
-        float s12 = s[7] - mI.y * mI.z;
-        float s22 = max(0.0, s[8] - mI.z * mI.z) + eps;
-        vec3 rhsA = vec3(s[11], s[12], s[13]) - mI * s[9];
-        vec3 rhsB = vec3(s[14], s[15], s[16]) - mI * s[10];
-        vec3 a0 = solveSym3(s00, s01, s02, s11, s12, s22, rhsA);
-        vec3 a1 = solveSym3(s00, s01, s02, s11, s12, s22, rhsB);
-        float b0 = s[9] - dot(a0, mI);
-        float b1 = s[10] - dot(a1, mI);
-        uint outBase = gid * 8u;
-        cBuf3[outBase + 0u] = a0.x; cBuf3[outBase + 1u] = a0.y; cBuf3[outBase + 2u] = a0.z; cBuf3[outBase + 3u] = b0;
-        cBuf3[outBase + 4u] = a1.x; cBuf3[outBase + 5u] = a1.y; cBuf3[outBase + 6u] = a1.z; cBuf3[outBase + 7u] = b1;
-        return;
-    }
-
-    // Stage 7: Guided MeanAB_H -> buf2 (8 floats/px)
-    if (stage == 7u) {
-        if (gid >= bandPx) return;
-        uint lx = gid % bw;
-        uint ly = gid / bw;
-        int r = int(cCfg.y + 0.5);
-        int startX = int(lx) - r;
-        int endX = int(lx) + r;
-        vec4 sum0 = vec4(0.0);
-        vec4 sum1 = vec4(0.0);
-        for (int ix = startX; ix <= endX; ++ix) {
-            int bx = (cExtra.z != 0u)
-                ? cdReflect100(ix, int(bw))
-                : clamp(cdReflect100(int(cBand.x) + ix, int(w)) - int(cBand.x), 0, int(bw) - 1);
-            uint inBase = (ly * bw + uint(bx)) * 8u;
-            sum0 += vec4(cBuf3[inBase], cBuf3[inBase + 1u], cBuf3[inBase + 2u], cBuf3[inBase + 3u]);
-            sum1 += vec4(cBuf3[inBase + 4u], cBuf3[inBase + 5u], cBuf3[inBase + 6u], cBuf3[inBase + 7u]);
-        }
-        float inv = 1.0 / float(2 * r + 1);
-        uint outBase = gid * 8u;
-        vec4 m0 = sum0 * inv;
-        vec4 m1 = sum1 * inv;
-        cBuf2[outBase + 0u] = m0.x; cBuf2[outBase + 1u] = m0.y; cBuf2[outBase + 2u] = m0.z; cBuf2[outBase + 3u] = m0.w;
-        cBuf2[outBase + 4u] = m1.x; cBuf2[outBase + 5u] = m1.y; cBuf2[outBase + 6u] = m1.z; cBuf2[outBase + 7u] = m1.w;
-        return;
-    }
-
-    // Stage 8: Guided MeanAB_V + Delta -> delta vec2 in buf3
-    if (stage == 8u) {
-        if (gid >= bandPx) return;
-        uint lx = gid % bw;
-        uint ly = gid / bw;
-        int r = int(cCfg.y + 0.5);
-        int startY = int(ly) - r;
-        int endY = int(ly) + r;
-        vec4 sum0 = vec4(0.0);
-        vec4 sum1 = vec4(0.0);
-        for (int iy = startY; iy <= endY; ++iy) {
-            int by = (cExtra.z != 0u)
-                ? cdReflect100(iy, int(bh))
-                : clamp(cdReflect100(int(cBand.y) + iy, int(h)) - int(cBand.y), 0, int(bh) - 1);
-            uint inBase = (uint(by) * bw + lx) * 8u;
-            sum0 += vec4(cBuf2[inBase], cBuf2[inBase + 1u], cBuf2[inBase + 2u], cBuf2[inBase + 3u]);
-            sum1 += vec4(cBuf2[inBase + 4u], cBuf2[inBase + 5u], cBuf2[inBase + 6u], cBuf2[inBase + 7u]);
-        }
-        float inv = 1.0 / float(2 * r + 1);
-        vec4 m0 = sum0 * inv;
-        vec4 m1 = sum1 * inv;
-        vec3 g = vec3(cBuf0[gid * 4u], cBuf0[gid * 4u + 1u], cBuf0[gid * 4u + 2u]);
-        float qA = dot(m0.xyz, g) + m0.w;
-        float qB = dot(m1.xyz, g) + m1.w;
+// Stage 5: 3->2 Guided BoxH over BandGuide (buf0) & LabAB (buf1) -> StatsTmp (buf2, 17 floats/px)
+inline constexpr const char* kChromaStageGuideBoxH = R"glsl(    if (gid >= bandPx) return;
+    uint lx = gid % bw;
+    uint ly = gid / bw;
+    int r = int(cCfg.y + 0.5);
+    int startX = int(lx) - r;
+    int endX = int(lx) + r;
+    float s[17];
+    for (int k = 0; k < 17; ++k) s[k] = 0.0;
+    for (int ix = startX; ix <= endX; ++ix) {
+        int gx = (cExtra.z != 0u) ? cdReflect100(ix, int(bw)) : cdReflect100(int(cBand.x) + ix, int(w));
+        int bx = (cExtra.z != 0u) ? gx : clamp(gx - int(cBand.x), 0, int(bw) - 1);
+        uint bIdx = ly * bw + uint(bx);
+        uint go = bIdx * 4u;
+        float gL = cBuf0[go];
+        float gA = cBuf0[go + 1u];
+        float gB = cBuf0[go + 2u];
         float pA, pB;
         if (cExtra.z != 0u) {
-            pA = cBuf1[gid * 2u];
-            pB = cBuf1[gid * 2u + 1u];
+            pA = cBuf1[bIdx * 2u];
+            pB = cBuf1[bIdx * 2u + 1u];
         } else {
-            uint gx = uint(clamp(int(cBand.x + lx), 0, int(w) - 1));
             uint gy = uint(clamp(int(cBand.y + ly), 0, int(h) - 1));
-            uint gi = gy * w + gx;
+            uint gi = gy * w + uint(gx);
             pA = cBuf1[gi * 2u];
             pB = cBuf1[gi * 2u + 1u];
         }
-        cBuf3[gid * 2u] = qA - pA;
-        cBuf3[gid * 2u + 1u] = qB - pB;
-        return;
+        s[0] += gL; s[1] += gA; s[2] += gB;
+        s[3] += gL * gL; s[4] += gL * gA; s[5] += gL * gB;
+        s[6] += gA * gA; s[7] += gA * gB; s[8] += gB * gB;
+        s[9] += pA; s[10] += pB;
+        s[11] += gL * pA; s[12] += gA * pA; s[13] += gB * pA;
+        s[14] += gL * pB; s[15] += gA * pB; s[16] += gB * pB;
     }
-
-    // Stage 9: GaussBlurH(sigma=6, r=24) of Delta (buf0) + box5H/power + smoothLH(sigma=3, r=12) -> buf2
-    if (stage == 9u) {
-        if (gid >= bandPx) return;
-        uint lx = gid % bw;
-        uint ly = gid / bw;
-        vec2 sumD = vec2(0.0);
-        float wD = 0.0;
-        for (int k = -24; k <= 24; ++k) {
-            int gx = cdReflect101(int(cBand.x) + int(lx) + k, int(w));
-            int sx = clamp(gx - int(cBand.x), 0, int(bw) - 1);
-            float wt = exp(-float(k * k) / 72.0);
-            uint di = (ly * bw + uint(sx)) * 2u;
-            sumD += vec2(cBuf0[di], cBuf0[di + 1u]) * wt;
-            wD += wt;
-        }
-        vec2 lowH = sumD / wD;
-        float sumL = 0.0;
-        float wL = 0.0;
-        uint gy = uint(clamp(int(cBand.y + ly), 0, int(h) - 1));
-        for (int k = -12; k <= 12; ++k) {
-            int gx = cdReflect101(int(cBand.x) + int(lx) + k, int(w));
-            float wt = exp(-float(k * k) / 18.0);
-            sumL += cBuf1[gy * w + uint(gx)] * wt;
-            wL += wt;
-        }
-        float smLH = sumL / wL;
-        vec2 sumAB = vec2(0.0);
-        for (int ky = -2; ky <= 2; ++ky) {
-            int gsy = cdReflect101(int(cBand.y) + int(ly) + ky, int(h));
-            for (int kx = -2; kx <= 2; ++kx) {
-                int gsx = cdReflect101(int(cBand.x) + int(lx) + kx, int(w));
-                uint gi = (uint(gsy) * w + uint(gsx)) * 2u;
-                sumAB += vec2(cBuf3[gi], cBuf3[gi + 1u]);
-            }
-        }
-        uint cgi = (gy * w + uint(clamp(int(cBand.x + lx), 0, int(w) - 1))) * 2u;
-        vec2 ab = vec2(cBuf3[cgi], cBuf3[cgi + 1u]);
-        vec2 high = ab - sumAB / 25.0;
-        float pwr = 0.5 * dot(high, high);
-        uint outOff = gid * 4u;
-        cBuf2[outOff] = lowH.x;
-        cBuf2[outOff + 1u] = lowH.y;
-        cBuf2[outOff + 2u] = pwr;
-        cBuf2[outOff + 3u] = smLH;
-        return;
+    float inv = 1.0 / float(2 * r + 1);
+    uint outBase = gid * 17u;
+    for (int k = 0; k < 17; ++k) cBuf2[outBase + uint(k)] = s[k] * inv;
+    if (gid == 0u) {
+        cBuf2[bandPx * 17u] = cBuf3[1153u];
+        cBuf2[bandPx * 17u + 1u] = cBuf3[1152u];
     }
-
-    // Stage 10: Finalize fine update inside tile interior [tx0..tx0+tw) x [ty0..ty0+th)
-    if (stage == 10u) {
-        uint tw = cTile.z;
-        uint th = cTile.w;
-        if (gid >= tw * th) return;
-        float conf = cBuf3[1152u];
-        if (conf <= 0.0) return;
-        uint tx = cTile.x + (gid % tw);
-        uint ty = cTile.y + (gid / tw);
-        int lx = int(tx) - int(cBand.x);
-        int ly = int(ty) - int(cBand.y);
-        vec2 sumD = vec2(0.0);
-        float wD = 0.0;
-        for (int k = -24; k <= 24; ++k) {
-            int gy = cdReflect101(int(ty) + k, int(h));
-            int sy = clamp(gy - int(cBand.y), 0, int(bh) - 1);
-            float wt = exp(-float(k * k) / 72.0);
-            uint off = (uint(sy) * bw + uint(lx)) * 4u;
-            sumD += vec2(cBuf1[off], cBuf1[off + 1u]) * wt;
-            wD += wt;
-        }
-        vec2 lowD = sumD / wD;
-        vec2 rawD = vec2(cBuf0[(uint(ly) * bw + uint(lx)) * 2u], cBuf0[(uint(ly) * bw + uint(lx)) * 2u + 1u]);
-        vec2 hpD = rawD - lowD;
-        float sumL = 0.0;
-        float wL = 0.0;
-        for (int k = -12; k <= 12; ++k) {
-            int gy = cdReflect101(int(ty) + k, int(h));
-            int sy = clamp(gy - int(cBand.y), 0, int(bh) - 1);
-            float wt = exp(-float(k * k) / 18.0);
-            sumL += cBuf1[(uint(sy) * bw + uint(lx)) * 4u + 3u] * wt;
-            wL += wt;
-        }
-        float smL = sumL / wL;
-        float sumP = 0.0;
-        for (int ky = -2; ky <= 2; ++ky) {
-            int gy = cdReflect101(int(ty) + ky, int(h));
-            int sy = clamp(gy - int(cBand.y), 0, int(bh) - 1);
-            for (int kx = -2; kx <= 2; ++kx) {
-                int gx = cdReflect101(int(tx) + kx, int(w));
-                int sx = clamp(gx - int(cBand.x), 0, int(bw) - 1);
-                sumP += cBuf1[(uint(sy) * bw + uint(sx)) * 4u + 2u];
-            }
-        }
-        float avgPow = sumP / 25.0;
-        float sig = localProfileSigma(smL);
-        float var = max(0.0001, sig * sig * 0.96);
-        float prot = clamp((avgPow - 1.5 * var) / (2.0 * var), 0.0, 1.0);
-        uint outIdx = (ty * w + tx) * 2u;
-        float scale = conf * (1.0 - prot);
-        cBuf2[outIdx] += hpD.x * scale;
-        cBuf2[outIdx + 1u] += hpD.y * scale;
-        return;
-    }
-
-    // Stage 11: Coarse downsample (INTER_AREA) of Lab -> CoarseGuide (buf2, vec4)
-    if (stage == 11u) {
-        uint cw = cExtra.x;
-        uint ch = cExtra.y;
-        if (gid >= cw * ch) return;
-        uint cx = gid % cw;
-        uint cy = gid / cw;
-        float sx = float(w) / float(cw);
-        float sy = float(h) / float(ch);
-        float left = float(cx) * sx;
-        float right = float(cx + 1u) * sx;
-        float top = float(cy) * sy;
-        float bottom = float(cy + 1u) * sy;
-        float invArea = 1.0 / (sx * sy);
-        vec3 acc = vec3(0.0);
-        for (int iy = int(floor(top)); iy < min(int(h), int(ceil(bottom))); ++iy) {
-            float wy = min(bottom, float(iy + 1)) - max(top, float(iy));
-            for (int ix = int(floor(left)); ix < min(int(w), int(ceil(right))); ++ix) {
-                float wx = min(right, float(ix + 1)) - max(left, float(ix));
-                uint gi = uint(iy) * w + uint(ix);
-                acc += vec3(cBuf0[gi], cBuf1[gi * 2u], cBuf1[gi * 2u + 1u]) * (wx * wy);
-            }
-        }
-        acc *= invArea;
-        cBuf2[gid * 4u] = acc.x;
-        cBuf2[gid * 4u + 1u] = acc.y;
-        cBuf2[gid * 4u + 2u] = acc.z;
-        cBuf2[gid * 4u + 3u] = 0.0;
-        return;
-    }
-
-    // Stage 12: Coarse downsample OutAB (buf0) + optional priorCorr (buf1) -> CoarseSrc (buf2, vec2)
-    if (stage == 12u) {
-        uint cw = cExtra.x;
-        uint ch = cExtra.y;
-        if (gid >= cw * ch) return;
-        uint cx = gid % cw;
-        uint cy = gid / cw;
-        float sx = float(w) / float(cw);
-        float sy = float(h) / float(ch);
-        float left = float(cx) * sx;
-        float right = float(cx + 1u) * sx;
-        float top = float(cy) * sy;
-        float bottom = float(cy + 1u) * sy;
-        float invArea = 1.0 / (sx * sy);
-        vec2 acc = vec2(0.0);
-        uint pw = cTile.x;
-        uint ph = cTile.y;
-        for (int iy = int(floor(top)); iy < min(int(h), int(ceil(bottom))); ++iy) {
-            float wy = min(bottom, float(iy + 1)) - max(top, float(iy));
-            for (int ix = int(floor(left)); ix < min(int(w), int(ceil(right))); ++ix) {
-                float wx = min(right, float(ix + 1)) - max(left, float(ix));
-                uint gi = (uint(iy) * w + uint(ix)) * 2u;
-                vec2 s = vec2(cBuf0[gi], cBuf0[gi + 1u]);
-                if (cExtra.z != 0u) {
-                    float px = (float(ix) + 0.5) * float(pw) / float(w) - 0.5;
-                    float py = (float(iy) + 0.5) * float(ph) / float(h) - 0.5;
-                    int x0 = int(floor(px));
-                    float tx = px - float(x0);
-                    if (x0 < 0) { x0 = 0; tx = 0.0; }
-                    if (x0 >= int(pw) - 1) { x0 = int(pw) - 1; tx = 0.0; }
-                    int x1 = min(int(pw) - 1, x0 + 1);
-                    int y0 = int(floor(py));
-                    float ty = py - float(y0);
-                    if (y0 < 0) { y0 = 0; ty = 0.0; }
-                    if (y0 >= int(ph) - 1) { y0 = int(ph) - 1; ty = 0.0; }
-                    int y1 = min(int(ph) - 1, y0 + 1);
-                    uint i00 = (uint(y0) * pw + uint(x0)) * 2u;
-                    uint i10 = (uint(y0) * pw + uint(x1)) * 2u;
-                    uint i01 = (uint(y1) * pw + uint(x0)) * 2u;
-                    uint i11 = (uint(y1) * pw + uint(x1)) * 2u;
-                    vec2 t0 = mix(vec2(cBuf1[i00], cBuf1[i00 + 1u]), vec2(cBuf1[i10], cBuf1[i10 + 1u]), tx);
-                    vec2 t1 = mix(vec2(cBuf1[i01], cBuf1[i01 + 1u]), vec2(cBuf1[i11], cBuf1[i11 + 1u]), tx);
-                    s += mix(t0, t1, ty);
-                }
-                acc += s * (wx * wy);
-            }
-        }
-        acc *= invArea;
-        cBuf2[gid * 2u] = acc.x;
-        cBuf2[gid * 2u + 1u] = acc.y;
-        return;
-    }
-
-    // Stage 13: Coarse finalize (mode 2)
-    if (stage == 13u) {
-        if (gid >= totalPx) return;
-        float conf = cBuf3[1152u];
-        float sig = cBuf3[1153u];
-        if (conf <= 0.0) return;
-        uint x = gid % w;
-        uint y = gid / w;
-        vec2 corr = vec2(0.0);
-        {
-            uint pw = cTile.x; uint ph = cTile.y;
-            float px = (float(x) + 0.5) * float(pw) / float(w) - 0.5;
-            float py = (float(y) + 0.5) * float(ph) / float(h) - 0.5;
-            int x0 = int(floor(px)); float tx = px - float(x0);
-            if (x0 < 0) { x0 = 0; tx = 0.0; } if (x0 >= int(pw) - 1) { x0 = int(pw) - 1; tx = 0.0; }
-            int x1 = min(int(pw) - 1, x0 + 1);
-            int y0 = int(floor(py)); float ty = py - float(y0);
-            if (y0 < 0) { y0 = 0; ty = 0.0; } if (y0 >= int(ph) - 1) { y0 = int(ph) - 1; ty = 0.0; }
-            int y1 = min(int(ph) - 1, y0 + 1);
-            uint i00 = (uint(y0) * pw + uint(x0)) * 2u; uint i10 = (uint(y0) * pw + uint(x1)) * 2u;
-            uint i01 = (uint(y1) * pw + uint(x0)) * 2u; uint i11 = (uint(y1) * pw + uint(x1)) * 2u;
-            vec2 t0 = mix(vec2(cBuf1[i00], cBuf1[i00 + 1u]), vec2(cBuf1[i10], cBuf1[i10 + 1u]), tx);
-            vec2 t1 = mix(vec2(cBuf1[i01], cBuf1[i01 + 1u]), vec2(cBuf1[i11], cBuf1[i11 + 1u]), tx);
-            corr += mix(t0, t1, ty);
-        }
-        {
-            uint pw = cBand.x; uint ph = cBand.y;
-            float px = (float(x) + 0.5) * float(pw) / float(w) - 0.5;
-            float py = (float(y) + 0.5) * float(ph) / float(h) - 0.5;
-            int x0 = int(floor(px)); float tx = px - float(x0);
-            if (x0 < 0) { x0 = 0; tx = 0.0; } if (x0 >= int(pw) - 1) { x0 = int(pw) - 1; tx = 0.0; }
-            int x1 = min(int(pw) - 1, x0 + 1);
-            int y0 = int(floor(py)); float ty = py - float(y0);
-            if (y0 < 0) { y0 = 0; ty = 0.0; } if (y0 >= int(ph) - 1) { y0 = int(ph) - 1; ty = 0.0; }
-            int y1 = min(int(ph) - 1, y0 + 1);
-            uint i00 = (uint(y0) * pw + uint(x0)) * 2u; uint i10 = (uint(y0) * pw + uint(x1)) * 2u;
-            uint i01 = (uint(y1) * pw + uint(x0)) * 2u; uint i11 = (uint(y1) * pw + uint(x1)) * 2u;
-            vec2 t0 = mix(vec2(cBuf2[i00], cBuf2[i00 + 1u]), vec2(cBuf2[i10], cBuf2[i10 + 1u]), tx);
-            vec2 t1 = mix(vec2(cBuf2[i01], cBuf2[i01 + 1u]), vec2(cBuf2[i11], cBuf2[i11 + 1u]), tx);
-            corr += mix(t0, t1, ty);
-        }
-        float limit = 0.5 * sig * 0.35 * conf;
-        float norm = sqrt(dot(corr, corr));
-        float sc = min(1.0, limit / max(norm, 1e-8));
-        cBuf0[gid * 2u] += corr.x * sc;
-        cBuf0[gid * 2u + 1u] += corr.y * sc;
-        return;
-    }
-
-    // Stage 14: Lab -> RGB (buf0=LabL, buf1=OutAB, buf2=RGB_out, buf3=Profile)
-    if (stage == 14u) {
-        if (gid >= totalPx) return;
-        float conf = cBuf3[1152u];
-        if (conf <= 0.0) return;
-        float li = cBuf0[gid];
-        float ai = cBuf1[gid * 2u];
-        float bi = cBuf1[gid * 2u + 1u];
-        float y, fy;
-        if (li <= 8.0) {
-            y = li / 903.3;
-            fy = 7.787 * y + 16.0 / 116.0;
-        } else {
-            fy = (li + 16.0) / 116.0;
-            y = fy * fy * fy;
-        }
-        float fx = ai / 500.0 + fy;
-        float fz = fy - bi / 200.0;
-        float fThresh = 6.0 / 29.0;
-        float x = fx <= fThresh ? ((fx - 16.0 / 116.0) / 7.787) : (fx * fx * fx);
-        float z = fz <= fThresh ? ((fz - 16.0 / 116.0) / 7.787) : (fz * fz * fz);
-        x *= 0.950456;
-        z *= 1.088754;
-        float rLin =  3.240479 * x - 1.537150 * y - 0.498535 * z;
-        float gLin = -0.969256 * x + 1.875992 * y + 0.041556 * z;
-        float bLin =  0.055648 * x - 0.204043 * y + 1.057311 * z;
-        uint chGamut = cExtra.w & 0xFFu;
-        bool chUnbounded = (cExtra.w & 0x100u) != 0u;
-        vec3 tgt = cdSrgbLinToTarget(rLin, gLin, bLin, chGamut);
-        if (!chUnbounded && chGamut == 0u) {
-            tgt = clamp(tgt, 0.0, 1.0);
-        }
-        uint off = gid * 3u;
-        cBuf2[off] = cdSrgbEncode(tgt.x);
-        cBuf2[off + 1u] = cdSrgbEncode(tgt.y);
-        cBuf2[off + 2u] = cdSrgbEncode(tgt.z);
-        return;
-    }
+    return;
 }
 )glsl";
+
+// Stage 6: Guided BoxV + 3x3 Solve -> AB_Coeff (buf3, 8 floats/px)
+inline constexpr const char* kChromaStageGuideBoxVSolve = R"glsl(    if (gid >= bandPx) return;
+    float conf = cBuf2[bandPx * 17u + 1u];
+    if (conf <= 0.0) {
+        uint outBase = gid * 8u;
+        for (uint k = 0u; k < 8u; ++k) cBuf3[outBase + k] = 0.0;
+        return;
+    }
+    uint lx = gid % bw;
+    uint ly = gid / bw;
+    int r = int(cCfg.y + 0.5);
+    int startY = int(ly) - r;
+    int endY = int(ly) + r;
+    float s[17];
+    for (int k = 0; k < 17; ++k) s[k] = 0.0;
+    for (int iy = startY; iy <= endY; ++iy) {
+        int by = (cExtra.z != 0u)
+            ? cdReflect100(iy, int(bh))
+            : clamp(cdReflect100(int(cBand.y) + iy, int(h)) - int(cBand.y), 0, int(bh) - 1);
+        uint inBase = (uint(by) * bw + lx) * 17u;
+        for (int k = 0; k < 17; ++k) s[k] += cBuf2[inBase + uint(k)];
+    }
+    float inv = 1.0 / float(2 * r + 1);
+    for (int k = 0; k < 17; ++k) s[k] *= inv;
+    float sigma = cBuf2[bandPx * 17u];
+    float eps = max(0.05, cCfg.x * sigma * sigma);
+    vec3 mI = vec3(s[0], s[1], s[2]);
+    float s00 = max(0.0, s[3] - mI.x * mI.x) + eps;
+    float s01 = s[4] - mI.x * mI.y;
+    float s02 = s[5] - mI.x * mI.z;
+    float s11 = max(0.0, s[6] - mI.y * mI.y) + eps;
+    float s12 = s[7] - mI.y * mI.z;
+    float s22 = max(0.0, s[8] - mI.z * mI.z) + eps;
+    vec3 rhsA = vec3(s[11], s[12], s[13]) - mI * s[9];
+    vec3 rhsB = vec3(s[14], s[15], s[16]) - mI * s[10];
+    vec3 a0 = solveSym3(s00, s01, s02, s11, s12, s22, rhsA);
+    vec3 a1 = solveSym3(s00, s01, s02, s11, s12, s22, rhsB);
+    float b0 = s[9] - dot(a0, mI);
+    float b1 = s[10] - dot(a1, mI);
+    uint outBase = gid * 8u;
+    cBuf3[outBase + 0u] = a0.x; cBuf3[outBase + 1u] = a0.y; cBuf3[outBase + 2u] = a0.z; cBuf3[outBase + 3u] = b0;
+    cBuf3[outBase + 4u] = a1.x; cBuf3[outBase + 5u] = a1.y; cBuf3[outBase + 6u] = a1.z; cBuf3[outBase + 7u] = b1;
+    return;
+}
+)glsl";
+
+// Stage 7: Guided MeanAB_H -> buf2 (8 floats/px)
+inline constexpr const char* kChromaStageGuideMeanH = R"glsl(    if (gid >= bandPx) return;
+    uint lx = gid % bw;
+    uint ly = gid / bw;
+    int r = int(cCfg.y + 0.5);
+    int startX = int(lx) - r;
+    int endX = int(lx) + r;
+    vec4 sum0 = vec4(0.0);
+    vec4 sum1 = vec4(0.0);
+    for (int ix = startX; ix <= endX; ++ix) {
+        int bx = (cExtra.z != 0u)
+            ? cdReflect100(ix, int(bw))
+            : clamp(cdReflect100(int(cBand.x) + ix, int(w)) - int(cBand.x), 0, int(bw) - 1);
+        uint inBase = (ly * bw + uint(bx)) * 8u;
+        sum0 += vec4(cBuf3[inBase], cBuf3[inBase + 1u], cBuf3[inBase + 2u], cBuf3[inBase + 3u]);
+        sum1 += vec4(cBuf3[inBase + 4u], cBuf3[inBase + 5u], cBuf3[inBase + 6u], cBuf3[inBase + 7u]);
+    }
+    float inv = 1.0 / float(2 * r + 1);
+    uint outBase = gid * 8u;
+    vec4 m0 = sum0 * inv;
+    vec4 m1 = sum1 * inv;
+    cBuf2[outBase + 0u] = m0.x; cBuf2[outBase + 1u] = m0.y; cBuf2[outBase + 2u] = m0.z; cBuf2[outBase + 3u] = m0.w;
+    cBuf2[outBase + 4u] = m1.x; cBuf2[outBase + 5u] = m1.y; cBuf2[outBase + 6u] = m1.z; cBuf2[outBase + 7u] = m1.w;
+    return;
+}
+)glsl";
+
+// Stage 8: Guided MeanAB_V + Delta -> delta vec2 in buf3
+inline constexpr const char* kChromaStageGuideMeanVDelta = R"glsl(    if (gid >= bandPx) return;
+    uint lx = gid % bw;
+    uint ly = gid / bw;
+    int r = int(cCfg.y + 0.5);
+    int startY = int(ly) - r;
+    int endY = int(ly) + r;
+    vec4 sum0 = vec4(0.0);
+    vec4 sum1 = vec4(0.0);
+    for (int iy = startY; iy <= endY; ++iy) {
+        int by = (cExtra.z != 0u)
+            ? cdReflect100(iy, int(bh))
+            : clamp(cdReflect100(int(cBand.y) + iy, int(h)) - int(cBand.y), 0, int(bh) - 1);
+        uint inBase = (uint(by) * bw + lx) * 8u;
+        sum0 += vec4(cBuf2[inBase], cBuf2[inBase + 1u], cBuf2[inBase + 2u], cBuf2[inBase + 3u]);
+        sum1 += vec4(cBuf2[inBase + 4u], cBuf2[inBase + 5u], cBuf2[inBase + 6u], cBuf2[inBase + 7u]);
+    }
+    float inv = 1.0 / float(2 * r + 1);
+    vec4 m0 = sum0 * inv;
+    vec4 m1 = sum1 * inv;
+    vec3 g = vec3(cBuf0[gid * 4u], cBuf0[gid * 4u + 1u], cBuf0[gid * 4u + 2u]);
+    float qA = dot(m0.xyz, g) + m0.w;
+    float qB = dot(m1.xyz, g) + m1.w;
+    float pA, pB;
+    if (cExtra.z != 0u) {
+        pA = cBuf1[gid * 2u];
+        pB = cBuf1[gid * 2u + 1u];
+    } else {
+        uint gx = uint(clamp(int(cBand.x + lx), 0, int(w) - 1));
+        uint gy = uint(clamp(int(cBand.y + ly), 0, int(h) - 1));
+        uint gi = gy * w + gx;
+        pA = cBuf1[gi * 2u];
+        pB = cBuf1[gi * 2u + 1u];
+    }
+    cBuf3[gid * 2u] = qA - pA;
+    cBuf3[gid * 2u + 1u] = qB - pB;
+    return;
+}
+)glsl";
+
+// Stage 9: GaussBlurH(sigma=6, r=24) of Delta (buf0) + box5H/power + smoothLH(sigma=3, r=12) -> buf2
+inline constexpr const char* kChromaStageGaussPowerSmoothH = R"glsl(    if (gid >= bandPx) return;
+    uint lx = gid % bw;
+    uint ly = gid / bw;
+    vec2 sumD = vec2(0.0);
+    float wD = 0.0;
+    for (int k = -24; k <= 24; ++k) {
+        int gx = cdReflect101(int(cBand.x) + int(lx) + k, int(w));
+        int sx = clamp(gx - int(cBand.x), 0, int(bw) - 1);
+        float wt = exp(-float(k * k) / 72.0);
+        uint di = (ly * bw + uint(sx)) * 2u;
+        sumD += vec2(cBuf0[di], cBuf0[di + 1u]) * wt;
+        wD += wt;
+    }
+    vec2 lowH = sumD / wD;
+    float sumL = 0.0;
+    float wL = 0.0;
+    uint gy = uint(clamp(int(cBand.y + ly), 0, int(h) - 1));
+    for (int k = -12; k <= 12; ++k) {
+        int gx = cdReflect101(int(cBand.x) + int(lx) + k, int(w));
+        float wt = exp(-float(k * k) / 18.0);
+        sumL += cBuf1[gy * w + uint(gx)] * wt;
+        wL += wt;
+    }
+    float smLH = sumL / wL;
+    vec2 sumAB = vec2(0.0);
+    for (int ky = -2; ky <= 2; ++ky) {
+        int gsy = cdReflect101(int(cBand.y) + int(ly) + ky, int(h));
+        for (int kx = -2; kx <= 2; ++kx) {
+            int gsx = cdReflect101(int(cBand.x) + int(lx) + kx, int(w));
+            uint gi = (uint(gsy) * w + uint(gsx)) * 2u;
+            sumAB += vec2(cBuf3[gi], cBuf3[gi + 1u]);
+        }
+    }
+    uint cgi = (gy * w + uint(clamp(int(cBand.x + lx), 0, int(w) - 1))) * 2u;
+    vec2 ab = vec2(cBuf3[cgi], cBuf3[cgi + 1u]);
+    vec2 high = ab - sumAB / 25.0;
+    float pwr = 0.5 * dot(high, high);
+    uint outOff = gid * 4u;
+    cBuf2[outOff] = lowH.x;
+    cBuf2[outOff + 1u] = lowH.y;
+    cBuf2[outOff + 2u] = pwr;
+    cBuf2[outOff + 3u] = smLH;
+    return;
+}
+)glsl";
+
+// Stage 10: Finalize fine update inside tile interior [tx0..tx0+tw) x [ty0..ty0+th)
+inline constexpr const char* kChromaStageFineUpdate = R"glsl(    uint tw = cTile.z;
+    uint th = cTile.w;
+    if (gid >= tw * th) return;
+    float conf = cBuf3[1152u];
+    if (conf <= 0.0) return;
+    uint tx = cTile.x + (gid % tw);
+    uint ty = cTile.y + (gid / tw);
+    int lx = int(tx) - int(cBand.x);
+    int ly = int(ty) - int(cBand.y);
+    vec2 sumD = vec2(0.0);
+    float wD = 0.0;
+    for (int k = -24; k <= 24; ++k) {
+        int gy = cdReflect101(int(ty) + k, int(h));
+        int sy = clamp(gy - int(cBand.y), 0, int(bh) - 1);
+        float wt = exp(-float(k * k) / 72.0);
+        uint off = (uint(sy) * bw + uint(lx)) * 4u;
+        sumD += vec2(cBuf1[off], cBuf1[off + 1u]) * wt;
+        wD += wt;
+    }
+    vec2 lowD = sumD / wD;
+    vec2 rawD = vec2(cBuf0[(uint(ly) * bw + uint(lx)) * 2u], cBuf0[(uint(ly) * bw + uint(lx)) * 2u + 1u]);
+    vec2 hpD = rawD - lowD;
+    float sumL = 0.0;
+    float wL = 0.0;
+    for (int k = -12; k <= 12; ++k) {
+        int gy = cdReflect101(int(ty) + k, int(h));
+        int sy = clamp(gy - int(cBand.y), 0, int(bh) - 1);
+        float wt = exp(-float(k * k) / 18.0);
+        sumL += cBuf1[(uint(sy) * bw + uint(lx)) * 4u + 3u] * wt;
+        wL += wt;
+    }
+    float smL = sumL / wL;
+    float sumP = 0.0;
+    for (int ky = -2; ky <= 2; ++ky) {
+        int gy = cdReflect101(int(ty) + ky, int(h));
+        int sy = clamp(gy - int(cBand.y), 0, int(bh) - 1);
+        for (int kx = -2; kx <= 2; ++kx) {
+            int gx = cdReflect101(int(tx) + kx, int(w));
+            int sx = clamp(gx - int(cBand.x), 0, int(bw) - 1);
+            sumP += cBuf1[(uint(sy) * bw + uint(sx)) * 4u + 2u];
+        }
+    }
+    float avgPow = sumP / 25.0;
+    float sig = localProfileSigma(smL);
+    float var = max(0.0001, sig * sig * 0.96);
+    float prot = clamp((avgPow - 1.5 * var) / (2.0 * var), 0.0, 1.0);
+    uint outIdx = (ty * w + tx) * 2u;
+    float scale = conf * (1.0 - prot);
+    cBuf2[outIdx] += hpD.x * scale;
+    cBuf2[outIdx + 1u] += hpD.y * scale;
+    return;
+}
+)glsl";
+
+// Stage 11: Coarse downsample (INTER_AREA) of Lab -> CoarseGuide (buf2, vec4)
+inline constexpr const char* kChromaStageCoarseGuide = R"glsl(    uint cw = cExtra.x;
+    uint ch = cExtra.y;
+    if (gid >= cw * ch) return;
+    uint cx = gid % cw;
+    uint cy = gid / cw;
+    float sx = float(w) / float(cw);
+    float sy = float(h) / float(ch);
+    float left = float(cx) * sx;
+    float right = float(cx + 1u) * sx;
+    float top = float(cy) * sy;
+    float bottom = float(cy + 1u) * sy;
+    float invArea = 1.0 / (sx * sy);
+    vec3 acc = vec3(0.0);
+    for (int iy = int(floor(top)); iy < min(int(h), int(ceil(bottom))); ++iy) {
+        float wy = min(bottom, float(iy + 1)) - max(top, float(iy));
+        for (int ix = int(floor(left)); ix < min(int(w), int(ceil(right))); ++ix) {
+            float wx = min(right, float(ix + 1)) - max(left, float(ix));
+            uint gi = uint(iy) * w + uint(ix);
+            acc += vec3(cBuf0[gi], cBuf1[gi * 2u], cBuf1[gi * 2u + 1u]) * (wx * wy);
+        }
+    }
+    acc *= invArea;
+    cBuf2[gid * 4u] = acc.x;
+    cBuf2[gid * 4u + 1u] = acc.y;
+    cBuf2[gid * 4u + 2u] = acc.z;
+    cBuf2[gid * 4u + 3u] = 0.0;
+    return;
+}
+)glsl";
+
+// Stage 12: Coarse downsample OutAB (buf0) + optional priorCorr (buf1) -> CoarseSrc (buf2, vec2)
+inline constexpr const char* kChromaStageCoarseSource = R"glsl(    uint cw = cExtra.x;
+    uint ch = cExtra.y;
+    if (gid >= cw * ch) return;
+    uint cx = gid % cw;
+    uint cy = gid / cw;
+    float sx = float(w) / float(cw);
+    float sy = float(h) / float(ch);
+    float left = float(cx) * sx;
+    float right = float(cx + 1u) * sx;
+    float top = float(cy) * sy;
+    float bottom = float(cy + 1u) * sy;
+    float invArea = 1.0 / (sx * sy);
+    vec2 acc = vec2(0.0);
+    uint pw = cTile.x;
+    uint ph = cTile.y;
+    for (int iy = int(floor(top)); iy < min(int(h), int(ceil(bottom))); ++iy) {
+        float wy = min(bottom, float(iy + 1)) - max(top, float(iy));
+        for (int ix = int(floor(left)); ix < min(int(w), int(ceil(right))); ++ix) {
+            float wx = min(right, float(ix + 1)) - max(left, float(ix));
+            uint gi = (uint(iy) * w + uint(ix)) * 2u;
+            vec2 s = vec2(cBuf0[gi], cBuf0[gi + 1u]);
+            if (cExtra.z != 0u) {
+                float px = (float(ix) + 0.5) * float(pw) / float(w) - 0.5;
+                float py = (float(iy) + 0.5) * float(ph) / float(h) - 0.5;
+                int x0 = int(floor(px));
+                float tx = px - float(x0);
+                if (x0 < 0) { x0 = 0; tx = 0.0; }
+                if (x0 >= int(pw) - 1) { x0 = int(pw) - 1; tx = 0.0; }
+                int x1 = min(int(pw) - 1, x0 + 1);
+                int y0 = int(floor(py));
+                float ty = py - float(y0);
+                if (y0 < 0) { y0 = 0; ty = 0.0; }
+                if (y0 >= int(ph) - 1) { y0 = int(ph) - 1; ty = 0.0; }
+                int y1 = min(int(ph) - 1, y0 + 1);
+                uint i00 = (uint(y0) * pw + uint(x0)) * 2u;
+                uint i10 = (uint(y0) * pw + uint(x1)) * 2u;
+                uint i01 = (uint(y1) * pw + uint(x0)) * 2u;
+                uint i11 = (uint(y1) * pw + uint(x1)) * 2u;
+                vec2 t0 = mix(vec2(cBuf1[i00], cBuf1[i00 + 1u]), vec2(cBuf1[i10], cBuf1[i10 + 1u]), tx);
+                vec2 t1 = mix(vec2(cBuf1[i01], cBuf1[i01 + 1u]), vec2(cBuf1[i11], cBuf1[i11 + 1u]), tx);
+                s += mix(t0, t1, ty);
+            }
+            acc += s * (wx * wy);
+        }
+    }
+    acc *= invArea;
+    cBuf2[gid * 2u] = acc.x;
+    cBuf2[gid * 2u + 1u] = acc.y;
+    return;
+}
+)glsl";
+
+// Stage 13: Coarse finalize (mode 2)
+inline constexpr const char* kChromaStageCoarseFinalize = R"glsl(    if (gid >= totalPx) return;
+    float conf = cBuf3[1152u];
+    float sig = cBuf3[1153u];
+    if (conf <= 0.0) return;
+    uint x = gid % w;
+    uint y = gid / w;
+    vec2 corr = vec2(0.0);
+    {
+        uint pw = cTile.x; uint ph = cTile.y;
+        float px = (float(x) + 0.5) * float(pw) / float(w) - 0.5;
+        float py = (float(y) + 0.5) * float(ph) / float(h) - 0.5;
+        int x0 = int(floor(px)); float tx = px - float(x0);
+        if (x0 < 0) { x0 = 0; tx = 0.0; } if (x0 >= int(pw) - 1) { x0 = int(pw) - 1; tx = 0.0; }
+        int x1 = min(int(pw) - 1, x0 + 1);
+        int y0 = int(floor(py)); float ty = py - float(y0);
+        if (y0 < 0) { y0 = 0; ty = 0.0; } if (y0 >= int(ph) - 1) { y0 = int(ph) - 1; ty = 0.0; }
+        int y1 = min(int(ph) - 1, y0 + 1);
+        uint i00 = (uint(y0) * pw + uint(x0)) * 2u; uint i10 = (uint(y0) * pw + uint(x1)) * 2u;
+        uint i01 = (uint(y1) * pw + uint(x0)) * 2u; uint i11 = (uint(y1) * pw + uint(x1)) * 2u;
+        vec2 t0 = mix(vec2(cBuf1[i00], cBuf1[i00 + 1u]), vec2(cBuf1[i10], cBuf1[i10 + 1u]), tx);
+        vec2 t1 = mix(vec2(cBuf1[i01], cBuf1[i01 + 1u]), vec2(cBuf1[i11], cBuf1[i11 + 1u]), tx);
+        corr += mix(t0, t1, ty);
+    }
+    {
+        uint pw = cBand.x; uint ph = cBand.y;
+        float px = (float(x) + 0.5) * float(pw) / float(w) - 0.5;
+        float py = (float(y) + 0.5) * float(ph) / float(h) - 0.5;
+        int x0 = int(floor(px)); float tx = px - float(x0);
+        if (x0 < 0) { x0 = 0; tx = 0.0; } if (x0 >= int(pw) - 1) { x0 = int(pw) - 1; tx = 0.0; }
+        int x1 = min(int(pw) - 1, x0 + 1);
+        int y0 = int(floor(py)); float ty = py - float(y0);
+        if (y0 < 0) { y0 = 0; ty = 0.0; } if (y0 >= int(ph) - 1) { y0 = int(ph) - 1; ty = 0.0; }
+        int y1 = min(int(ph) - 1, y0 + 1);
+        uint i00 = (uint(y0) * pw + uint(x0)) * 2u; uint i10 = (uint(y0) * pw + uint(x1)) * 2u;
+        uint i01 = (uint(y1) * pw + uint(x0)) * 2u; uint i11 = (uint(y1) * pw + uint(x1)) * 2u;
+        vec2 t0 = mix(vec2(cBuf2[i00], cBuf2[i00 + 1u]), vec2(cBuf2[i10], cBuf2[i10 + 1u]), tx);
+        vec2 t1 = mix(vec2(cBuf2[i01], cBuf2[i01 + 1u]), vec2(cBuf2[i11], cBuf2[i11 + 1u]), tx);
+        corr += mix(t0, t1, ty);
+    }
+    float limit = 0.5 * sig * 0.35 * conf;
+    float norm = sqrt(dot(corr, corr));
+    float sc = min(1.0, limit / max(norm, 1e-8));
+    cBuf0[gid * 2u] += corr.x * sc;
+    cBuf0[gid * 2u + 1u] += corr.y * sc;
+    return;
+}
+)glsl";
+
+// Stage 14: Lab -> RGB (buf0=LabL, buf1=OutAB, buf2=RGB_out, buf3=Profile)
+inline constexpr const char* kChromaStageLabToRgb = R"glsl(    if (gid >= totalPx) return;
+    float conf = cBuf3[1152u];
+    if (conf <= 0.0) return;
+    float li = cBuf0[gid];
+    float ai = cBuf1[gid * 2u];
+    float bi = cBuf1[gid * 2u + 1u];
+    float y, fy;
+    if (li <= 8.0) {
+        y = li / 903.3;
+        fy = 7.787 * y + 16.0 / 116.0;
+    } else {
+        fy = (li + 16.0) / 116.0;
+        y = fy * fy * fy;
+    }
+    float fx = ai / 500.0 + fy;
+    float fz = fy - bi / 200.0;
+    float fThresh = 6.0 / 29.0;
+    float x = fx <= fThresh ? ((fx - 16.0 / 116.0) / 7.787) : (fx * fx * fx);
+    float z = fz <= fThresh ? ((fz - 16.0 / 116.0) / 7.787) : (fz * fz * fz);
+    x *= 0.950456;
+    z *= 1.088754;
+    float rLin =  3.240479 * x - 1.537150 * y - 0.498535 * z;
+    float gLin = -0.969256 * x + 1.875992 * y + 0.041556 * z;
+    float bLin =  0.055648 * x - 0.204043 * y + 1.057311 * z;
+    uint chGamut = cExtra.w & 0xFFu;
+    bool chUnbounded = (cExtra.w & 0x100u) != 0u;
+    vec3 tgt = cdSrgbLinToTarget(rLin, gLin, bLin, chGamut);
+    if (!chUnbounded && chGamut == 0u) {
+        tgt = clamp(tgt, 0.0, 1.0);
+    }
+    uint off = gid * 3u;
+    cBuf2[off] = cdSrgbEncode(tgt.x);
+    cBuf2[off + 1u] = cdSrgbEncode(tgt.y);
+    cBuf2[off + 2u] = cdSrgbEncode(tgt.z);
+    return;
+}
+)glsl";
+
+inline std::string chromaStageSource(const std::string& helpers, bool bandVars, const char* body) {
+    return std::string(kChromaPrelude) + helpers + kChromaMainHead + (bandVars ? kChromaBandHead : "") + body;
+}
+} // namespace gles_chroma_detail
+
+inline constexpr uint32_t kPhotoChromaStageCount = 15u;
+
+// Indexed by the stage number the host dispatches; also the program-cache labels.
+inline constexpr const char* kPhotoChromaStageNames[kPhotoChromaStageCount] = {
+    "photo_chroma_rgb_to_lab",
+    "photo_chroma_estimate_patch",
+    "photo_chroma_build_profile",
+    "photo_chroma_extract_blur_guide_h",
+    "photo_chroma_blur_guide_v",
+    "photo_chroma_guide_box_h",
+    "photo_chroma_guide_box_v_solve",
+    "photo_chroma_guide_mean_h",
+    "photo_chroma_guide_mean_v_delta",
+    "photo_chroma_gauss_power_smooth_h",
+    "photo_chroma_fine_update",
+    "photo_chroma_coarse_guide",
+    "photo_chroma_coarse_source",
+    "photo_chroma_coarse_finalize",
+    "photo_chroma_lab_to_rgb",
+};
+
+inline const std::string& photoChromaStageShader(uint32_t stage) {
+    using namespace gles_chroma_detail;
+    static const std::array<std::string, kPhotoChromaStageCount> sources = {
+        chromaStageSource(kChromaToLabFns, false, kChromaStageRgbToLab),
+        chromaStageSource(kChromaQuantileFns, false, kChromaStageEstimatePatch),
+        chromaStageSource(kChromaQuantileFns, false, kChromaStageBuildProfile),
+        chromaStageSource(kChromaReflectFns, true, kChromaStageExtractBlurGuideH),
+        chromaStageSource(kChromaReflectFns, true, kChromaStageBlurGuideV),
+        chromaStageSource(kChromaReflectFns, true, kChromaStageGuideBoxH),
+        chromaStageSource(std::string(kChromaReflectFns) + kChromaSolveSym3Fn, true, kChromaStageGuideBoxVSolve),
+        chromaStageSource(kChromaReflectFns, true, kChromaStageGuideMeanH),
+        chromaStageSource(kChromaReflectFns, true, kChromaStageGuideMeanVDelta),
+        chromaStageSource(kChromaReflectFns, true, kChromaStageGaussPowerSmoothH),
+        chromaStageSource(std::string(kChromaReflectFns) + kChromaProfileSigmaFn, true, kChromaStageFineUpdate),
+        chromaStageSource("", false, kChromaStageCoarseGuide),
+        chromaStageSource("", false, kChromaStageCoarseSource),
+        chromaStageSource("", false, kChromaStageCoarseFinalize),
+        chromaStageSource(kChromaFromLabFns, false, kChromaStageLabToRgb),
+    };
+    return sources.at(stage);
+}
 
 inline const char* kPhotoGeometryShader = R"glsl(#version 310 es
 precision highp float;
