@@ -1315,6 +1315,11 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.draft != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # The summary reads this attempt's jobs and their annotations.
+      actions: read
+      checks: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -1324,3 +1329,9 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: python3 scripts/ci/affected_platforms.py verify
+      # Runs after verify fails too and always exits 0: it explains the verdict, never changes it.
+      - name: Separate jobs not acquired by a runner from failures
+        if: ${{ !cancelled() }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/runner_acquisition.py summary
