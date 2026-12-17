@@ -23,7 +23,7 @@ if(NOT COMMAND _rawlab_add_test)
         cmake_language(EVAL CODE "_rawlab_add_test(${_rawlab_fwd})")
 
         set(_rawlab_options)
-        set(_rawlab_one_value NAME TARGET SKIP_RETURN_CODE)
+        set(_rawlab_one_value NAME TARGET SKIP_RETURN_CODE TIMEOUT)
         set(_rawlab_multi_value
             SOURCES COMMAND ARGS INCLUDES INCLUDES_BEFORE
             LIBRARIES DEFINES COMPILE_OPTIONS LINK_OPTIONS
@@ -1577,6 +1577,11 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         COMPILE_OPTIONS ${pipeline_ai_rollback_opts}
         LABELS ai core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    # 着色器编译类测试必须带 TIMEOUT：ctest 默认 1500 s，0.17.0 的照片着色器在托管 windows-2022 上
+    # 冷编译 1339 s 仍判为通过（#900）。d3d11_shader 取 120 s：整个测试在 RTX 4090 PC 上约 17 s、
+    # 托管机上约 25–37 s，留 3 倍以上余量；逐入口的尺寸/耗时上限在测试源码的上限表里。
+    # 其余着色器编译检查用下面的默认值：托管 macOS 上实测 1.5–3.5 s，给后续新增的检查留足余量。
+    set(RAWLAB_SHADER_COMPILE_TEST_TIMEOUT 300)
     if(WIN32)
         rawlab_add_test(
             NAME d3d11_shader
@@ -1584,6 +1589,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/src"
             LIBRARIES d3dcompiler
             LABELS gpu d3d11 ci_windows
+            TIMEOUT 120
         )
     endif()
     find_program(RAWLAB_GLSLANG NAMES glslangValidator glslang)
@@ -1599,6 +1605,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             COMMAND "${RAWLAB_SHADER_PYTHON}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_gles_shader.py" --validator "${RAWLAB_GLSLANG}"
             LABELS gpu gles_shader ci_macos_arm64 ci_macos_x86_64
+            TIMEOUT ${RAWLAB_SHADER_COMPILE_TEST_TIMEOUT}
         )
     elseif(RAWLAB_SHADER_PYTHON)
         rawlab_add_test(
@@ -2735,6 +2742,7 @@ if(BUILD_TESTING)
                 --lutools-root "${CMAKE_CURRENT_SOURCE_DIR}"
                 --glslang "${RAWLAB_GLSLANG}"
             LABELS gpu gles_shader analog ci_macos_arm64 ci_macos_x86_64
+            TIMEOUT ${RAWLAB_SHADER_COMPILE_TEST_TIMEOUT}
         )
     elseif(RAWLAB_SHADER_PYTHON)
         rawlab_add_test(

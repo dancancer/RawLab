@@ -27,6 +27,13 @@ FORBIDDEN_ON_CI: dict[str, set[str]] = {
     "ci_windows": {"hw_gpu", "external_raw", "gles_shader", "ai_model"},
 }
 
+# Shader-compile CTests must carry a TIMEOUT no longer than this (seconds). Under ctest's 1500 s
+# default, 0.17.0's photo shader passed d3d11_shader after a 1339 s cold FXC compile on hosted
+# windows-2022 (#900).
+TIMEOUT_CEILINGS: dict[str, float] = {
+    "d3d11_shader": 120.0,
+}
+
 MACOS_COREML_HW_AI_TESTS: tuple[str, ...] = (
     "ai_session_memory",
 )
@@ -183,6 +190,13 @@ def test_environment(entry: dict) -> list[str]:
     return []
 
 
+def test_timeout(entry: dict) -> float | None:
+    for prop in entry.get("properties", []):
+        if prop.get("name") == "TIMEOUT":
+            return float(prop.get("value"))
+    return None
+
+
 def test_executable_stem(entry: dict) -> str | None:
     cmd = entry.get("command") or []
     if not cmd:
@@ -225,6 +239,14 @@ def validate_ctest_inventory(
                 errors.append(
                     f"CTest {name} has semicolon-packed ENVIRONMENT entry {env_entry!r}; "
                     "pass each KEY=VALUE as a separate argument"
+                )
+        timeout_ceiling = TIMEOUT_CEILINGS.get(name)
+        if timeout_ceiling is not None:
+            timeout = test_timeout(entry)
+            if timeout is None or not 0 < timeout <= timeout_ceiling:
+                errors.append(
+                    f"CTest {name} must set TIMEOUT to at most {timeout_ceiling:g} s (got {timeout}); "
+                    "ctest's 1500 s default let a 1339 s shader compile pass"
                 )
         stem = test_executable_stem(entry)
         if stem:

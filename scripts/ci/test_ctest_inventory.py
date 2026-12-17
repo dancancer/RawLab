@@ -290,6 +290,20 @@ class CTestInventoryTests(unittest.TestCase):
         )
         self.assertEqual(cci.validate_ctest_inventory({"tests": [split]}, ci_label="ci_macos_arm64"), [])
 
+    def test_inventory_requires_bounded_timeout_on_d3d11_shader(self) -> None:
+        def d3d11_shader(timeout: float | None) -> dict:
+            entry = _make_entry("d3d11_shader", ["gpu", "d3d11", "ci_windows"], "d3d11_shader_tests")
+            if timeout is not None:
+                entry["properties"].append({"name": "TIMEOUT", "value": timeout})
+            return entry
+
+        self.assertEqual(cci.validate_ctest_inventory({"tests": [d3d11_shader(120.0)]}, ci_label="ci_windows"), [])
+        # None is ctest's 1500 s default, the value that let 0.17.0's 1339 s compile pass.
+        for timeout in (None, 0.0, 1500.0):
+            errors = cci.validate_ctest_inventory({"tests": [d3d11_shader(timeout)]}, ci_label="ci_windows")
+            self.assertEqual(len(errors), 1, (timeout, errors))
+            self.assertIn("d3d11_shader must set TIMEOUT to at most 120 s", errors[0])
+
     @unittest.skipUnless(shutil.which("cmake") and shutil.which("ctest"), "cmake and ctest are required")
     def test_rawlab_add_test_environment_guard_and_lutools_invocations(self) -> None:
         rawlab_add_test_cmake = (ROOT / "lutools/cmake/rawlab_add_test.cmake").as_posix()
