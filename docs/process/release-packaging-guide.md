@@ -85,7 +85,7 @@
 2. **构建 `arm64`**（独立 `RAWLAB_BUILD_DIR`）：
    - 设置 `RAWLAB_RELEASE=1 RAWLAB_ARCH=arm64 RAWLAB_DUALDN=1 RAWLAB_ONNXRUNTIME_ROOT=... RAWLAB_RELEASE_ZIP="$DIST/RawLab-Mac-$VERSION-arm64.zip"`，执行 `bash RawLabMac/build.sh`（不再要求 `RAWLAB_DUALDN_MODEL_DIR` / `RAWLAB_DUALDN_MANIFEST_SHA256`；若 `release-env.sh` 仍导出了 `RAWLAB_DUALDN_MODEL_DIR`，仅做构建期 `dualdn_probe --validate` 校验，不向应用包复制任何模型文件，且打包前会硬性校验 `Contents/Resources/AI/DualDn` 不存在、`Contents/Resources/ai-model-catalog.json` 存在）。
    - 打包脚本不接收外部引擎路径，并硬性断言产物内不含 `AnalogAssets` 与任何独立 `librawlab_analog.dylib`。
-   - `RAWLAB_RELEASE=1` 会打开 `SONY2FUJI_REQUIRE_EMBEDDED_METAL`：预编译 Metal 库没能全部生成时构建直接失败，不再静默退回到用户机器上现场编译（#903）。`build.sh` 默认用 CommandLineTools 编译 C++/Swift，而 CommandLineTools 没有 `metal`，生成步骤会自动改用 `xcode-select -p` 选中的完整 Xcode。
+   - `RAWLAB_RELEASE=1` 会打开 `SONY2FUJI_REQUIRE_EMBEDDED_METAL`：核心的 11 个预编译 Metal 库没能全部生成，或应用包里的 `Contents/Resources/HDRCanvas.metallib` 编不出来时，构建直接失败，不再静默退回到用户机器上现场编译（#903）。`build.sh` 默认用 CommandLineTools 编译 C++/Swift，而 CommandLineTools 没有 `metal`，这两步都通过 `lutools/cmake/generate_metal_libraries.py` 自动改用 `xcode-select -p` 选中的完整 Xcode。
    - 运行 `python3 scripts/release/macos_appcast.py` 生成 `$DIST/appcast-arm64.xml`，随后用 `swift scripts/release/verify-sparkle.swift "$RAWLAB_SPARKLE_PUBLIC_KEY" "$DIST/appcast-arm64.xml" feed` 验签。
 3. **构建 `x86_64`**（独立 `RAWLAB_BUILD_DIR`，**必须显式清除 AI 环境变量**）：
    - 使用 `env -u RAWLAB_DUALDN_MODEL_DIR -u RAWLAB_DUALDN_MANIFEST_SHA256 -u RAWLAB_ONNXRUNTIME_ROOT RAWLAB_RELEASE=1 RAWLAB_ARCH=x86_64 RAWLAB_DUALDN=0` 执行 `bash RawLabMac/build.sh`。

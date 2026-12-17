@@ -151,6 +151,45 @@ class MetalGeneratorTests(unittest.TestCase):
         present = subprocess.run(probe, env=self.env, capture_output=True, text=True)
         self.assertEqual(present.returncode, 0, present.stdout + present.stderr)
 
+    def compile_swift(self, swift_text, *extra, **env):
+        swift = self.root / "HDRCanvas.swift"
+        swift.write_text(swift_text)
+        metallib = self.root / "app/Resources/HDRCanvas.metallib"
+        result = subprocess.run(
+            [sys.executable, str(GENERATOR), "--swift-metal-source", str(swift), "--output-metallib", str(metallib),
+             "--sdk", "macosx", "--deployment-target", "14.0", *extra],
+            env={**self.env, **env}, capture_output=True, text=True)
+        return result, metallib
+
+    def test_swift_metal_source_uses_the_same_toolchain_resolution(self):
+        # HDRCanvas.metallib（RawLabMac/build.sh）与核心库共用 CLT -> xcode-select 的回退，且只取 metalSource 字面量。
+        clt = "/fake/CommandLineTools"
+        swift = ('final class HDRCanvasRenderer {\n    private static let metalSource = """\n'
+                 '    kernel void hdr_tonemap() {}\n    """\n}\n')
+        result, metallib = self.compile_swift(swift, "--require", DEVELOPER_DIR=clt, FAKE_CLT_DIR=clt)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Compiled HDRCanvas.metallib", result.stdout)
+        self.assertTrue(metallib.read_bytes().startswith(b"MTLB"))
+
+    def test_swift_metal_source_failures_follow_the_release_switch(self):
+        swift = 'final class HDRCanvasRenderer {\n    private static let metalSource = """\n    x\n    """\n}\n'
+        metallib = self.root / "app/Resources/HDRCanvas.metallib"
+        metallib.parent.mkdir(parents=True)
+        metallib.write_bytes(b"stale")
+        result, _ = self.compile_swift(swift, "--require", FAKE_METAL_MISSING="1")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("error: release builds require HDRCanvas.metallib (RAWLAB_RELEASE=1)", result.stderr)
+        self.assertIn(INSTALL_COMMAND, result.stderr)
+        self.assertFalse(metallib.exists(), "a stale metallib must not survive a failed release build")
+        dev, _ = self.compile_swift(swift, FAKE_METAL_MISSING="1")
+        self.assertEqual(dev.returncode, 0, dev.stdout + dev.stderr)
+        self.assertIn("warning: HDRCanvas.metallib was NOT generated", dev.stderr)
+        self.assertFalse(metallib.exists())
+        # 着色器字面量改名或格式变化时不能静默产出空包。
+        broken, _ = self.compile_swift("final class HDRCanvasRenderer {}\n", "--require")
+        self.assertNotEqual(broken.returncode, 0, broken.stdout + broken.stderr)
+        self.assertIn("no `private static let metalSource` literal", broken.stderr)
+
 
 class IosFrameworkReleaseSwitchTests(unittest.TestCase):
     """lutools/platform/ios/build-framework.sh turns the CMake requirement on only for RAWLAB_RELEASE=1."""

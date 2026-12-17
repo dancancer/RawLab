@@ -3,12 +3,15 @@
 or emit a clean fallback stub (`embeddedMetalLibraryData` -> nullptr) when absent.
 
 `--require` (release builds) turns every fallback into a build failure; `--probe` only checks
-that the Metal Toolchain can compile for the SDK (used by scripts/release/preflight.sh)."""
+that the Metal Toolchain can compile for the SDK (used by scripts/release/preflight.sh).
+`--swift-metal-source` precompiles the `metalSource` literal of a Swift file (HDRCanvas) into a
+standalone `.metallib` for the app bundle, with the same toolchain resolution and `--require` rules."""
 
 from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -28,6 +31,11 @@ LIBRARY_NAMES = [
     "stats",
     "hdr_pipeline",
 ]
+
+CORE_REQUIRE_SWITCH = "SONY2FUJI_REQUIRE_EMBEDDED_METAL=ON"
+SWIFT_REQUIRE_SWITCH = "RAWLAB_RELEASE=1"
+# 与 Shared/Native/HDRCanvas.swift 的写法对应：运行时 makeLibrary(source:) 编译的就是这段字面量。
+SWIFT_METAL_LITERAL = re.compile(r'private static let metalSource = """\n(.*?)\n\s*"""', re.S)
 
 INSTALL_HINT = (
     "install the Metal Toolchain with `xcodebuild -downloadComponent MetalToolchain` "
@@ -237,14 +245,17 @@ def write_library_cpp(output_cpp: Path, sdk: str, compiled_blobs: dict[str, byte
     write_generated(output_cpp, "\n".join(lines))
 
 
-def report_required_failure(output_cpp: Path | None, reason: str, details: list[str]) -> int:
+def report_required_failure(
+    output: Path | None,
+    reason: str,
+    details: list[str],
+    subject: str = "embedded Metal libraries",
+    switch: str = CORE_REQUIRE_SWITCH,
+) -> int:
     # 删除旧的生成结果：否则下一次增量构建会把之前开发构建留下的桩当成最新产物直接链接进发布包。
-    if output_cpp is not None:
-        output_cpp.unlink(missing_ok=True)
-    sys.stderr.write(
-        "error: release builds require embedded Metal libraries "
-        f"(SONY2FUJI_REQUIRE_EMBEDDED_METAL=ON), but {reason}.\n"
-    )
+    if output is not None:
+        output.unlink(missing_ok=True)
+    sys.stderr.write(f"error: release builds require {subject} ({switch}), but {reason}.\n")
     for detail in details:
         if detail.strip():
             sys.stderr.write(f"error: {detail.strip()}\n")
@@ -252,19 +263,25 @@ def report_required_failure(output_cpp: Path | None, reason: str, details: list[
     return 1
 
 
-def warn_fallback(reason: str, details: list[str]) -> None:
+def warn_fallback(
+    reason: str,
+    details: list[str],
+    subject: str = "embedded Metal libraries were",
+    runtime: str = "every Metal library",
+    switch: str = CORE_REQUIRE_SWITCH,
+) -> None:
     sys.stderr.write(
-        f"warning: embedded Metal libraries were NOT generated ({reason}); RawLab will compile every "
-        "Metal library from source at first launch and after each OS update.\n"
+        f"warning: {subject} NOT generated ({reason}); RawLab will compile {runtime} "
+        "from source at first launch and after each OS update.\n"
     )
     for detail in details:
         if detail.strip():
             sys.stderr.write(f"warning: {detail.strip()}\n")
     sys.stderr.write(
-        f"warning: {INSTALL_HINT}; release builds (SONY2FUJI_REQUIRE_EMBEDDED_METAL=ON) fail here instead.\n"
+        f"warning: {INSTALL_HINT}; release builds ({switch}) fail here instead.\n"
     )
     if os.environ.get("GITHUB_ACTIONS") == "true":
-        sys.stderr.write(f"::warning title=Embedded Metal libraries missing::{reason}\n")
+        sys.stderr.write(f"::warning title=Precompiled Metal library missing::{subject} NOT generated ({reason})\n")
 
 
 def build_embedded_cpp(
@@ -298,6 +315,54 @@ def build_embedded_cpp(
     return 0
 
 
+def compile_swift_metallib(
+    swift_source: Path,
+    output: Path,
+    sdk: str,
+    deployment_target: str | None,
+    require: bool = False,
+) -> int:
+    """Precompile the `metalSource` literal of `swift_source` into the standalone library `output`."""
+    try:
+        try:
+            match = SWIFT_METAL_LITERAL.search(swift_source.read_text(encoding="utf-8"))
+            if not match:
+                raise MetalUnavailable(f"no `private static let metalSource` literal in {swift_source.name}")
+            env = metal_environment()
+            probe_metal_toolchain(sdk, deployment_target, env)
+            with tempfile.TemporaryDirectory() as tmp:
+                source = Path(tmp) / f"{output.stem}.metal"
+                air = Path(tmp) / f"{output.stem}.air"
+                library = Path(tmp) / output.name
+                source.write_text(match.group(1) + "\n", encoding="utf-8")
+                for cmd in (
+                    metal_compile_command(sdk, deployment_target, source, air),
+                    ["xcrun", "--sdk", sdk, "metallib", str(air), "-o", str(library)],
+                ):
+                    res = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                    if res.returncode != 0:
+                        raise MetalUnavailable(f"{source.name} failed to compile", f"`{' '.join(cmd[:4])}` failed: {res.stderr}")
+                if not library.is_file() or library.stat().st_size == 0:
+                    raise MetalUnavailable(f"xcrun metallib produced no {output.name}")
+                output.parent.mkdir(parents=True, exist_ok=True)
+                temporary = output.with_name(f"{output.name}.{os.getpid()}.tmp")
+                temporary.write_bytes(library.read_bytes())
+                os.replace(temporary, output)
+        except OSError as error:
+            raise MetalUnavailable(f"could not build {output.name}", str(error)) from error
+    except MetalUnavailable as unavailable:
+        # 旧产物对应的是旧的着色器源码，不能留在包里冒充新的。
+        output.unlink(missing_ok=True)
+        if require:
+            return report_required_failure(None, unavailable.reason, [unavailable.detail],
+                                           subject=output.name, switch=SWIFT_REQUIRE_SWITCH)
+        warn_fallback(unavailable.reason, [unavailable.detail], subject=f"{output.name} was",
+                      runtime=f"the {output.stem} shaders", switch=SWIFT_REQUIRE_SWITCH)
+        return 0
+    print(f"Compiled {output.name}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source-dir")
@@ -308,6 +373,9 @@ def main() -> int:
                         help="fail instead of writing the runtime-compile stub (release builds)")
     parser.add_argument("--probe", action="store_true",
                         help="only check that the Metal Toolchain compiles for --sdk")
+    parser.add_argument("--swift-metal-source",
+                        help="Swift file whose `metalSource` literal is compiled into --output-metallib")
+    parser.add_argument("--output-metallib")
     args = parser.parse_args()
     deployment_target = args.deployment_target or None
     if args.probe:
@@ -318,6 +386,12 @@ def main() -> int:
             return 1
         print(f"PASS: Metal Toolchain compiles and links a kernel for sdk={args.sdk}")
         return 0
+    if args.swift_metal_source or args.output_metallib:
+        if not args.swift_metal_source or not args.output_metallib:
+            parser.error("--swift-metal-source and --output-metallib must be given together")
+        return compile_swift_metallib(
+            Path(args.swift_metal_source), Path(args.output_metallib), args.sdk, deployment_target, args.require
+        )
     if not args.source_dir or not args.output_cpp:
         parser.error("--source-dir and --output-cpp are required unless --probe is given")
     return build_embedded_cpp(

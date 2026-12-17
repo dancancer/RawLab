@@ -12,6 +12,48 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 
+# build.sh 用 lutools/cmake/generate_metal_libraries.py 把 HDRCanvas 的 metalSource 预编译进包（#903）。
+# 假 xcrun：FAKE_METAL_MISSING=1 时表现为没有 Metal Toolchain；否则把源码原样包进 "metallib"，便于检查取到的内容。
+FAKE_METAL_XCRUN = r'''
+import os, sys
+from pathlib import Path
+args = sys.argv[1:]
+missing = os.environ.get("FAKE_METAL_MISSING") == "1"
+if args[:2] == ["-f", "metal"]:
+    sys.exit(72 if missing else 0)
+if args and args[0] == "--sdk":
+    args = args[2:]
+if not args or args[0] not in ("metal", "metallib"):
+    sys.stderr.write("unexpected fake xcrun call: %s\n" % sys.argv[1:])
+    sys.exit(99)
+if missing:
+    sys.stderr.write('xcrun: error: unable to find utility "%s", not a developer tool or in PATH\n' % args[0])
+    sys.exit(72)
+out = Path(args[args.index("-o") + 1])
+if args[0] == "metal":
+    out.write_bytes(b"AIR:" + Path(args[args.index("-c") + 1]).read_bytes())
+else:
+    out.write_bytes(b"MTLB" + Path(args[1]).read_bytes())
+'''
+HDR_CANVAS_FIXTURE = (
+    "final class HDRCanvasRenderer {\n"
+    '    private static let metalSource = """\n'
+    "    kernel void hdr_tonemap() {}\n"
+    '    """\n'
+    "}\n"
+)
+
+
+def install_fake_metal_toolchain(root: Path, tools: Path) -> None:
+    (root / "lutools/cmake").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "lutools/cmake/generate_metal_libraries.py", root / "lutools/cmake/generate_metal_libraries.py")
+    swift = root / "Shared/Native/HDRCanvas.swift"
+    swift.parent.mkdir(parents=True, exist_ok=True)
+    swift.write_text(HDR_CANVAS_FIXTURE)
+    xcrun = tools / "xcrun"
+    xcrun.write_text(f"#!{sys.executable}\n{FAKE_METAL_XCRUN}")
+    xcrun.chmod(0o755)
+
 
 class BuildEnvironmentTests(unittest.TestCase):
     @unittest.skipUnless(Path("/usr/libexec/PlistBuddy").exists(), "macOS plist tooling is required")
@@ -570,6 +612,7 @@ class BuildEnvironmentTests(unittest.TestCase):
                 p = tools / name
                 p.write_text(content)
                 p.chmod(0o755)
+            install_fake_metal_toolchain(root, tools)
 
             app = root / "build/RawLab Mac.app"
             stale_paths = [
@@ -766,6 +809,7 @@ class BuildEnvironmentTests(unittest.TestCase):
             p = tools / name
             p.write_text(content)
             p.chmod(0o755)
+        install_fake_metal_toolchain(root, tools)
 
         env = {key: value for key, value in os.environ.items()
                if not key.startswith("RAWLAB_") and key != "MACOSX_DEPLOYMENT_TARGET"}
@@ -892,6 +936,53 @@ class BuildEnvironmentTests(unittest.TestCase):
                 configure = cmake_log.read_text().splitlines()[0].split()
                 self.assertIn(f"-DSONY2FUJI_REQUIRE_EMBEDDED_METAL={expected}", configure)
 
+    @unittest.skipUnless(Path("/usr/libexec/PlistBuddy").exists(), "macOS plist tooling is required")
+    def test_hdr_canvas_metallib_is_required_for_release_and_warned_for_dev(self):
+        """#903：HDRCanvas.metallib 编不出来时正式构建失败并提示安装命令，开发构建打印警告后跳过。"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scripts, ort_root, _model, _cmake_log, _probe, base_env = self._prepare_fake_mac_build_workspace(root)
+            rel_env = {
+                **base_env,
+                "RAWLAB_RELEASE": "1",
+                "RAWLAB_CODESIGN_IDENTITY": "fake-release-cert",
+                "RAWLAB_SPARKLE_PUBLIC_KEY": base64.b64encode(bytes(32)).decode(),
+                "RAWLAB_UPDATE_CERTIFICATE_SHA256": "a" * 64,
+                "RAWLAB_ONNXRUNTIME_ROOT": str(ort_root),
+            }
+
+            def build(name, env, missing):
+                app = root / name / "RawLab Mac.app"
+                archive = root / name / "out.zip"
+                res = subprocess.run(
+                    ["bash", str(scripts / "build.sh")], cwd=root,
+                    env={**env, "RAWLAB_APP_PATH": str(app), "RAWLAB_RELEASE_ZIP": str(archive),
+                         "FAKE_METAL_MISSING": "1" if missing else "0"},
+                    capture_output=True, text=True,
+                )
+                return res, app / "Contents/Resources/HDRCanvas.metallib", archive
+
+            res, metallib, archive = build("release-missing", rel_env, missing=True)
+            self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("error: release builds require HDRCanvas.metallib (RAWLAB_RELEASE=1)", res.stderr)
+            self.assertIn("xcodebuild -downloadComponent MetalToolchain", res.stderr)
+            self.assertFalse(metallib.exists())
+            self.assertFalse(archive.exists(), "refused release build must not produce a zip")
+
+            res, metallib, _archive = build("dev-missing", base_env, missing=True)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("warning: HDRCanvas.metallib was NOT generated", res.stderr)
+            self.assertIn("xcodebuild -downloadComponent MetalToolchain", res.stderr)
+            self.assertFalse(metallib.exists())
+
+            res, metallib, archive = build("release-ok", rel_env, missing=False)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("Compiled HDRCanvas.metallib", res.stdout)
+            self.assertTrue(archive.is_file())
+            # 编进包的是 HDRCanvas.swift 里 metalSource 字面量的内容。
+            self.assertIn(b"kernel void hdr_tonemap() {}", metallib.read_bytes())
+
+    @unittest.skipUnless(Path("/usr/libexec/PlistBuddy").exists(), "macOS plist tooling is required")
     def test_release_arm64_omits_models_and_rejects_bundled_model_artifact(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -915,6 +1006,7 @@ class BuildEnvironmentTests(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertTrue(zip_no_model.is_file())
+            self.assertTrue((app_no_model / "Contents/Resources/HDRCanvas.metallib").is_file())
             self.assertFalse((app_no_model / "Contents/Resources/AI/DualDn").exists())
             self.assertTrue((app_no_model / "Contents/Resources/ai-model-catalog.json").is_file())
             self.assertTrue((app_no_model / "Contents/Resources/Licenses/DualDn/ONNX-Runtime-LICENSE").is_file())
