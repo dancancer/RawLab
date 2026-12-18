@@ -864,11 +864,61 @@ void testGlesC5EawWavelet() {
 
 } // namespace
 
+// #936：去噪优先的粗尺度 guided 把每像素 8 个系数写进 BandA，而 BandA 只按细尺度分块（含 halo）分配。
+// 16x3200 的 1/4 粗网格是 4x800=3200 像素，大于分块 16x192=3072 像素。VM 越界读回 0、越界写丢弃，
+// 表现为图底部粗尺度修正偏离 CPU（真机上是未定义行为）。
+void testFusedChromaCoarseGridFitsBandScratch() {
+    rawlabtest::resetGlesVmState();
+    ScopedTempDir cacheDir("wave3c_chroma_coarse_cache_tmp");
+    ScopedEnvVar envGuard("RAWLAB_GLES_SHADER_CACHE_DIR", cacheDir.dir.string().c_str());
+    constexpr int kWidth = 16;
+    constexpr int kHeight = 3200;
+    sony2fuji::ImageData noisy(kWidth, kHeight);
+    uint32_t rng = 1234567u;
+    for (int y = 0; y < kHeight; ++y) {
+        for (int x = 0; x < kWidth; ++x) {
+            rng = rng * 1664525u + 1013904223u;
+            const float nR = ((static_cast<float>(rng & 0xFFFFu) / 65535.0f) - 0.5f) * 0.3f;
+            rng = rng * 1664525u + 1013904223u;
+            const float nB = ((static_cast<float>(rng & 0xFFFFu) / 65535.0f) - 0.5f) * 0.3f;
+            noisy.at(x, y) = sony2fuji::RGB(0.45f + nR, 0.45f, 0.45f + nB);
+        }
+    }
+    sony2fuji::GlesPhotoRenderer renderer;
+    sony2fuji::RenderParams base{};
+    base.intent = sony2fuji::RenderIntent::Preview;
+    sony2fuji::ImageData pre;
+    require(renderer.renderWithOutcome(
+        sony2fuji::GpuSourceSpan::fromImageData(noisy), sony2fuji::ColorSpace::sRGB,
+        base, kWidth, kHeight, 710, pre).succeeded(), "GLES tall chroma base succeeded");
+    sony2fuji::RenderParams p2 = base;
+    p2.chromaDenoise = 2;
+    sony2fuji::ImageData out;
+    require(renderer.renderWithOutcome(
+        sony2fuji::GpuSourceSpan::fromImageData(noisy), sony2fuji::ColorSpace::sRGB,
+        p2, kWidth, kHeight, 711, out).succeeded(), "GLES tall chromaDenoise=2 succeeded");
+    if (!sony2fuji::chromaDenoiseAvailable()) {
+        std::cout << "PASS testFusedChromaCoarseGridFitsBandScratch (no CPU chroma reference in this build)\n";
+        return;
+    }
+    sony2fuji::ImageData cpuRef = pre;
+    sony2fuji::ChromaDenoiseDiagnostics diagnostics{};
+    require(sony2fuji::applyChromaDenoiseWorking(cpuRef, 2, &diagnostics, sony2fuji::GpuMode::Off) ==
+        sony2fuji::ErrorCode::Success && diagnostics.applied, "CPU chroma reference applied on the tall image");
+    const float chDiff = maxRgbDiff(out, cpuRef);
+    std::cout << "testFusedChromaCoarseGridFitsBandScratch cpuDiff=" << chDiff << '\n';
+    // 整幅一致时与 CPU 的差约 1.7e-3；BandA 越界时图底部约 6.7e-3（同一图实测）。
+    require(chDiff <= 3e-3f, ("GPU chromaDenoise=2 tracks CPU on a coarse grid larger than one band (got " +
+        std::to_string(chDiff) + ")").c_str());
+    std::cout << "PASS testFusedChromaCoarseGridFitsBandScratch\n";
+}
+
 int main() {
     testProgramBinaryDiskCache();
     testUnifiedEglContextAndLutConcurrency();
     testGpuGuidanceFieldsAndExposureCache();
     testFusedChromaDenoiseZeroReadback();
+    testFusedChromaCoarseGridFitsBandScratch();
     testGeometryOutputSharpenAndTpdfReadback();
     testGlesC5EawWavelet();
     return 0;
