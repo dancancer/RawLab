@@ -156,7 +156,7 @@ runner config at a time.
   because a slot's work folder persists between jobs; a 6.5-hour backstop stops a stuck runner; when
   a runner exits, the rest of its process group is killed and its slot folder emptied. The folder
   path stays the same for every runner of a slot because macOS approves the removable-volume access
-  of `Runner.Listener` per executable path (see "Pool host on an external volume"); the
+  of `Runner.Listener` per executable path (see "Pool Host on an External Volume"); the
   registration name and label still change per runner, and each run keeps its own log. On the Mac mini it
   runs from the LaunchAgent `com.rawlab.jit-launcher.plist` in the CI account's login session,
   which iOS simulators need; it writes `/Volumes/RawLabCI/jit/logs/launcher.log`, opened by itself
@@ -181,6 +181,43 @@ runner config at a time.
   `mapfile`/`readarray`, `${var,,}`, `${var^^}`, `|&`, `;&`) can pass hosted and fail locally;
   keep scripts that macOS or iOS jobs run within bash 3.2. Windows local jobs get
   PowerShell 7 the same way, which is what hosted Windows uses for `pwsh`.
+
+## Pool Host on an External Volume
+
+The Mac mini keeps the runner archive, the slot folders, work folders, caches and the venv on the
+external volume `/Volumes/RawLabCI`. It is mounted `noowners`: macOS ignores file ownership on it,
+so `rawlab-ci` can change anything there whoever created it. That is why the launcher, guard, hook
+wrapper and hook shell folder are installed root-owned on the system volume; the volume holds only
+what `rawlab-ci` controls anyway (see "Residual Risks").
+
+macOS privacy rules treat the volume as removable and apply them to processes launchd starts (the
+LaunchAgent and everything below it), not to ssh sessions, so a check over ssh can pass while the
+agent fails:
+
+- **Full Disk Access for the launcher's interpreter.** Without it the launcher gets `EPERM`
+  (`Operation not permitted`) on every path under `/Volumes/RawLabCI`. The owner adds both
+  `/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app`
+  and `.../Versions/3.9/bin/python3.9` in System Settings > Privacy & Security > Full Disk Access,
+  by dragging each from a Finder window (Go to Folder) into the list: the + picker greys out
+  command-line tools. Do not point the agent at an interpreter on the volume instead; launchd
+  blocks executing binaries from it the same way as below.
+- **One approval per slot for `Runner.Listener`.** When a runner starts from a slot folder for the
+  first time, macOS asks in `rawlab-ci`'s GUI session: "Runner.Listener would like to access files
+  on a removable volume". Until someone clicks Allow there (Screen Sharing as `rawlab-ci`), the
+  listener stays blocked while loading. macOS remembers the answer per executable path and code
+  signature (the runner is ad-hoc signed, so its hash), which is why each slot keeps the folder
+  `runners_root/slot<N>`; `Runner.Worker` and the job steps then run without further prompts. The
+  question comes again for each slot after every update of the runner archive.
+- **Recognising the stall.** A runner waiting for that approval shows `Runner.Listener` at 0% CPU,
+  its registration stays offline on GitHub, its slot folder has no `_diag` folder, and
+  `UserNotificationCenter` runs in `rawlab-ci`'s session
+  (`ps -U rawlab-ci -o pid,%cpu,command | grep -E 'Runner.Listener|UserNotificationCenter'`).
+  Answer the dialog; the runner continues.
+- **After repeated failures** (for example the launcher exiting on `EPERM` before Full Disk Access
+  was granted), launchd restarts the agent only after its throttle delay. Start it at once with
+  `launchctl kickstart -p gui/<uid>/com.rawlab.jit-launcher` (`<uid>`: `id -u rawlab-ci`; add `-k`
+  to replace a copy that is still running), which prints the process id, then check
+  `launchctl print gui/<uid>/com.rawlab.jit-launcher` and the launcher log.
 
 ## Installed Files and Accounts
 
