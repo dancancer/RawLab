@@ -123,7 +123,10 @@ while read -r member target mode; do
     say "would install $member -> $target (root:wheel $mode, $state)"
     continue
   fi
-  /usr/bin/install -o root -g wheel -m "$mode" "$source" "$target"
+  # -S: never a moment without the file (older macOS install unlinks the target first; newer ones
+  # always copy to a temporary file and rename it, and -S adds a flush). A runner's hook may start
+  # while this runs.
+  /usr/bin/install -S -o root -g wheel -m "$mode" "$source" "$target"
   say "$state $target"
 done <<< "$FILES"
 if [ "$(/usr/bin/readlink "$SHELL_LINK" 2>/dev/null || true)" = /bin/bash ]; then state=unchanged; else state=changed; fi
@@ -134,13 +137,20 @@ if [ "$dry_run" = 1 ]; then
 fi
 /usr/bin/install -d -o root -g wheel -m 755 "$LIBEXEC/shell"
 if [ "$state" = changed ]; then
-  /bin/rm -f "$SHELL_LINK"
-  /bin/ln -s /bin/bash "$SHELL_LINK"
+  # Replaced by a rename, never removed first: while the link is missing, a hook would take the
+  # next bash on its PATH, from a folder the CI account owns.
+  "$PYTHON" -I -c 'import os, sys
+link = sys.argv[1]
+new = link + ".new"
+if os.path.lexists(new):
+    os.unlink(new)
+os.symlink("/bin/bash", new)
+os.replace(new, link)' "$SHELL_LINK" || die "cannot link $SHELL_LINK"
 fi
 /usr/sbin/chown -h root:wheel "$SHELL_LINK"
 say "$state $SHELL_LINK -> /bin/bash"
 printf '%s\n' "$commit" > "$stage/commit"
-/usr/bin/install -o root -g wheel -m 644 "$stage/commit" "$LIBEXEC/installed-commit"
+/usr/bin/install -S -o root -g wheel -m 644 "$stage/commit" "$LIBEXEC/installed-commit"
 
 say "== verify"
 index=0

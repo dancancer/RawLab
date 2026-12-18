@@ -110,7 +110,9 @@ while read -r member target mode; do
   if [ "$dry_run" = 1 ]; then
     say "would install $member -> $target (root:root $mode, $state)"
   else
-    install -o root -g root -m "$mode" "$source" "$target"
+    # GNU install unlinks the target before copying; a rename leaves no moment without the file.
+    install -o root -g root -m "$mode" "$source" "$target.new"
+    mv -fT "$target.new" "$target"
     say "$state $target"
   fi
 done <<< "$FILES"

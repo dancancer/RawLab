@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import stat
 import subprocess
 import sys
@@ -925,12 +926,31 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn("\nSHELL_LINK=$LIBEXEC/shell/bash\n", mini)
         self.assertEqual(jit_launcher.installed_shell_directory(False, here=libexec) + "/bash",
                          f"{libexec}/shell/bash")
-        self.assertIn('/bin/ln -s /bin/bash "$SHELL_LINK"', mini)
+        self.assertIn('os.symlink("/bin/bash", new)\nos.replace(new, link)\' "$SHELL_LINK"', mini)
         self.assertIn('[ "$(/usr/bin/readlink "$SHELL_LINK")" = /bin/bash ] || die', mini)
         self.assertIn('"$LIBEXEC/shell" "$SHELL_LINK" /Library/LaunchAgents "$AGENT"; do', mini)
         installer = (self.JIT / "install-jit-launcher.ps1").read_text()
         self.assertIn(f"$pwsh = '{jit_launcher.WINDOWS_SHELL_DIRECTORY}\\pwsh.exe'", installer)
         self.assertIn("foreach ($path in @($python, $Config, $pwsh))", installer)
+
+    def test_reinstalls_replace_files_without_a_moment_in_which_they_are_missing(self):
+        # Round-3 review hint 4: a hook that starts during a reinstall must find the wrapper, the
+        # guard and the hook shell. Older macOS install unlinks the target first unless -S is given;
+        # GNU install always does, so the container script installs next to the target and renames.
+        mini = (self.JIT / "install-mini-owner.sh").read_text()
+        code = "\n".join(line for line in mini.splitlines() if not line.lstrip().startswith("#"))
+        installs = re.findall(r"/usr/bin/install (?!-d)[^\n]*", code)
+        self.assertTrue(installs)
+        for line in installs:
+            self.assertTrue(line.startswith("/usr/bin/install -S "), line)
+        self.assertNotRegex(code, r"rm -f \"\$SHELL_LINK\"")
+        self.assertNotRegex(code, r"\bln -s")
+        lxc = (self.JIT / "install-lxc-dispatcher.sh").read_text()
+        code = "\n".join(line for line in lxc.splitlines() if not line.lstrip().startswith("#"))
+        self.assertIn('    install -o root -g root -m "$mode" "$source" "$target.new"\n'
+                      '    mv -fT "$target.new" "$target"\n', code)
+        self.assertEqual(re.findall(r'install -o root -g root -m "\$mode" [^\n]*', code),
+                         ['install -o root -g root -m "$mode" "$source" "$target.new"'])
 
     def run_script(self, script, archive, commit=COMMIT):
         return subprocess.run(["/bin/bash", str(self.JIT / script), "--commit", commit, "--archive", str(archive),
