@@ -8,6 +8,7 @@
 #include "core/pipeline_viewport_cache.h"
 #include "gpu/compute_denoise.h"
 #include "gpu/denoise.h"
+#include "gpu/filter_render_scope.h"
 #include "gpu/photo_gpu.h"
 #include "sony2fuji/sony2fuji.h"
 
@@ -145,6 +146,7 @@ RenderStatus PipelineRenderEngine::run() {
     }
 #endif
     ScopedFilterContext filterScope(runtime ? runtime->filterContext.get() : nullptr);
+    const FilterRenderScope filterRender(runtime ? runtime->filterContext.get() : nullptr);
 
     RenderStatus status = preflightAndResolveSource();
     if (status != RenderStatus::Ok) return status;

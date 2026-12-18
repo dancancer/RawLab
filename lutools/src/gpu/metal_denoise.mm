@@ -210,6 +210,10 @@ public:
         if (mtl) std::memcpy(output, mtl.contents, count * sizeof(float));
     }
 
+    void releaseIdleBuffers() override {
+        pool_.releaseIdle();
+    }
+
     void trimPool() override {
         pool_.trimIdleToBudget();
     }
@@ -483,6 +487,10 @@ public:
         if (!pipes_.device) return 0;
         const uint64_t cap = std::min<uint64_t>(pipes_.device.maxBufferLength / sizeof(float), UINT32_MAX / 4u);
         return static_cast<size_t>(cap);
+    }
+
+    void releaseIdleBuffers() override {
+        pool_.releaseIdle();
     }
 
     void trimPool() override {
@@ -847,6 +855,15 @@ bool metalGuidedFilter(const float* guide, const float* input, int width, int he
         }
     } @catch (NSException*) {
         return false;
+    }
+}
+
+void metalReleaseIdleStandaloneBuffers() noexcept {
+    try {
+        auto& st = standaloneState();
+        std::lock_guard<std::mutex> lock(st.mutex);
+        if (st.device) st.device->releaseIdleBuffers();
+    } catch (...) {
     }
 }
 

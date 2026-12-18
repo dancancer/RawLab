@@ -1,5 +1,6 @@
 #pragma once
 
+#include "denoise_tiling.h"
 #include <opencv2/core.hpp>
 #include <vector>
 
@@ -7,8 +8,8 @@ namespace sony2fuji {
 
 inline cv::Mat waveletTilePlane(const cv::Mat& image,const cv::Rect& center,
                                int radius,int alignment,int channel) {
-    const int width=(center.width+alignment-1)/alignment*alignment+2*radius;
-    const int height=(center.height+alignment-1)/alignment*alignment+2*radius;
+    const int width=denoise_tiling::waveletTileExtent(center.width,radius,alignment);
+    const int height=denoise_tiling::waveletTileExtent(center.height,radius,alignment);
     cv::Mat plane(height,width,CV_32F);
     std::vector<int> columns(width);
     for (int x=0;x<width;++x)

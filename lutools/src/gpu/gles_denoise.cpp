@@ -188,6 +188,7 @@ public:
             [](void* ctx) { static_cast<FilterBufferPool*>(ctx)->trimIdleToBudget(); },
             &pool);
     }
+    void releaseIdleBuffers() override { pool.releaseIdle(); }
     void trimPool() override { pool.trimIdleToBudget(); }
     FilterBufferPtr allocate(size_t count, const float* input = nullptr) override {
         if (!count || count > blockLimit / sizeof(float)) throw GpuCapabilityLimitError("GLES filter buffer exceeds device limit");
@@ -448,6 +449,7 @@ public:
     }
 
     size_t maxBufferFloats() const override { return blockLimit / sizeof(float); }
+    void releaseIdleBuffers() override { pool.releaseIdle(); }
     void trimPool() override { pool.trimIdleToBudget(); }
 
     FilterBufferPtr allocate(size_t count, const float* input = nullptr) override {

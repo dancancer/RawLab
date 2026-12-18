@@ -1,4 +1,5 @@
 #include "chroma_denoise.h"
+#include "core/denoise_tiling.h"
 #include "core/photo_gamut.h"
 #include "gpu/denoise.h"
 
@@ -241,7 +242,7 @@ NoiseProfile estimate(const cv::Mat& lab, bool rgbInput = false,
 cv::Mat guided(const cv::Mat& lab, const cv::Mat& source, int radius, double epsilon,
                sony2fuji::GpuMode gpuMode, bool& gpuUsed) {
     cv::Mat result(source.size(),source.type());
-    constexpr int tile = 768, halo = 32;
+    constexpr int tile = sony2fuji::denoise_tiling::kChromaGuidedTile, halo = sony2fuji::denoise_tiling::kChromaGuidedHalo;
     for (int y = 0; y < source.rows; y += tile) for (int x = 0; x < source.cols; x += tile) {
         // tile 之间互不相交（各写各的 result 矩形）且循环在调用线程上，tile 顶就是安全边界；
         // 公开入口在 filter 完整结束后才把 Lab 转回 RGB，取消中途图像保持原像素。
@@ -415,6 +416,7 @@ ErrorCode applyChromaDenoise(ImageData& image, int mode, ChromaDenoiseDiagnostic
     const auto noise = estimate(lab);
     if (diagnostics) { diagnostics->flatTiles = noise.tiles; diagnostics->confidence = noise.confidence; }
     if (noise.confidence == 0) return ErrorCode::Success;
+    const FilterStageRelease stageRelease;
     bool gpuUsed = false;
     try { filter(lab,noise,mode == 2,gpuMode,gpuUsed); }
     catch (const ChromaGpuFailure& failure) {
@@ -456,6 +458,8 @@ ErrorCode applyChromaDenoiseWorking(ImageData& image, int mode, ChromaDenoiseDia
     const auto noise = estimate(pixels, true, gamut, useOpenCvSrgb);
     if (diagnostics) { diagnostics->flatTiles = noise.tiles; diagnostics->confidence = noise.confidence; }
     if (noise.confidence == 0) return ErrorCode::Success;
+    // 逐带 guided 在阶段内复用缓冲池的工作集，整个阶段结束后再收回。
+    const FilterStageRelease stageRelease;
     try {
         const auto convertRows = [&](bool toLab) {
             for (int y = 0; y < pixels.rows; y += 64) {
@@ -482,7 +486,8 @@ ErrorCode applyChromaDenoiseWorking(ImageData& image, int mode, ChromaDenoiseDia
         }
         // guided 的两次半径 8 滤波、sigma .7 预平滑及 sigma 6 高通总支持小于 64。
         // 先保存原 halo，再写回中心；后续分带永远不读取已降噪的邻域。
-        constexpr int rowsPerBand = 128, halo = 64;
+        constexpr int rowsPerBand = sony2fuji::denoise_tiling::kChromaRowsPerBand;
+        constexpr int halo = sony2fuji::denoise_tiling::kChromaBandHalo;
         cv::Mat previous;
         int previousFirst = 0, previousEnd = 0;
         bool gpuUsed = false;

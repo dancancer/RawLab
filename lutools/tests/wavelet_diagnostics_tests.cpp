@@ -23,6 +23,8 @@ bool sony2fuji::gpuEawFilter(const float*, int, int, const EawGpuModel&, const f
     lastGpuFilterOutcome() = {GpuFailureKind::Unsupported, GpuBackendFault::GpuDisabled, "Test stubbed GPU failure"};
     return false;
 }
+void sony2fuji::releaseIdleFilterBuffersAfterStage() noexcept {}
+void sony2fuji::releaseIdleEawBuffersAfterStage() noexcept {}
 
 int main() {
     WaveletDenoiseDiagnostics info;

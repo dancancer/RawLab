@@ -144,6 +144,21 @@ class PlanTests(unittest.TestCase):
                 plan = self.plan([run()], {RUN: [job(labels)]})
                 self.assertEqual(len(plan.dispatch), wanted)
 
+    def test_a_run_of_hosted_jobs_only_is_neither_served_nor_a_reason_to_pause(self):
+        # A development push that reuses a tested tree (affected_platforms mode "reuse") runs only
+        # hosted jobs: selection, contracts, CI result; a pull_request run adds the tested-tree upload.
+        reused = run(run_id=RUN - 1, created="2026-12-18T00:59:00Z")
+        hosted = [job(["ubuntu-24.04"], status=status, job_id=index)
+                  for index, status in enumerate(("completed", "in_progress", "queued", "waiting"), start=11)]
+        for name, pool, label in (("apple", apple_pool(), APPLE), ("windows", windows_pool(), f"rawlab-windows-{RUN}")):
+            with self.subTest(pool=name):
+                alone = self.plan([reused], {RUN - 1: hosted}, pool=pool, name=name)
+                self.assertEqual((alone.dispatch, alone.delete, alone.notes), ([], [], []))
+                # It neither pauses the pool nor blocks a routed run queued after it.
+                both = self.plan([reused, run()], {RUN - 1: hosted, RUN: [job([label], job_id=1)]}, pool=pool, name=name)
+                self.assertEqual([(item.run["id"], item.label) for item in both.dispatch], [(RUN, label)])
+                self.assertEqual(both.notes, [])
+
     def test_untrusted_runs_never_dispatch(self):
         fork = run(run_id=FORK, event="pull_request", head="contributor/RawLab")
         plan = self.plan([fork], {FORK: [job([f"rawlab-apple-{FORK}"])]})

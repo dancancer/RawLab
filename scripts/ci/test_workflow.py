@@ -15,8 +15,8 @@ import yaml
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from affected_platforms import (EDIT_JOB, IOS_HOSTED_RUNNER, LOCAL_LABEL, PLATFORMS, SELECT_JOB, macos_matrix,
-                                windows_runner)
+from affected_platforms import (CACHE_KEY_INPUTS, EDIT_JOB, IOS_HOSTED_RUNNER, LOCAL_LABEL, PLATFORMS, SELECT_JOB,
+                                SUB_CHECKS, TREE_ARTIFACT_PREFIX, TREE_RECORD_FILE, macos_matrix, windows_runner)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,6 +40,8 @@ SELF_HOSTED_BRANCHES = (
     '"$CI_RUNNER_ENVIRONMENT" == self-hosted',
     "$env:CI_RUNNER_ENVIRONMENT -eq 'self-hosted'",
 )
+TESTED_TREE_JOB = "tested-tree"
+TESTED_TREE_ARTIFACT = TREE_ARTIFACT_PREFIX + "${{ needs.changes.outputs.tree }}"
 ALLOWED_ARTIFACT_EXTENSIONS = (".log", ".json", ".jsonl", ".xml")
 NATIVE_BUILD_MARKERS = (
     "native_cache.py",
@@ -470,7 +472,8 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_all_platforms_are_selected_bounded_and_gated(self):
         jobs = self.workflow["jobs"]
-        self.assertEqual(set(jobs), {"changes", "contracts", *PLATFORMS, "windows-batch-selection", "result"})
+        self.assertEqual(set(jobs), {"changes", "contracts", *PLATFORMS, "windows-batch-selection", TESTED_TREE_JOB,
+                                     "result"})
         for name, job in jobs.items():
             with self.subTest(job=name):
                 timeout = int(job["timeout-minutes"])
@@ -501,7 +504,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("self-hosted", windows_runner("pull_request", False, "full"))
 
         result = jobs["result"]
-        self.assertEqual(_needs_set(result), set(jobs) - {"result"})
+        # The tested-tree upload only enables a later push's reuse; it never decides this run's result.
+        self.assertEqual(_needs_set(result), set(jobs) - {"result", TESTED_TREE_JOB})
         result_if = _strip_expr(result["if"])
         self.assertIn("!cancelled()", result_if)
         self.assertIn("needs.changes.outputs.draft != 'true'", result_if)
@@ -532,9 +536,15 @@ class WorkflowContractTests(unittest.TestCase):
                         self.assertNotIn("..", path.split("/"))
                         self.assertTrue(path.endswith(ALLOWED_ARTIFACT_EXTENSIONS),
                                         f"{name}: non-log/report artifact path {path}")
+            names = [step["with"]["name"] for step in uploads]
+            if name == TESTED_TREE_JOB:
+                self.assertEqual(names, [TESTED_TREE_ARTIFACT])
+            else:
+                # Only the tested-tree job may publish a record a development push would trust.
+                self.assertFalse([upload for upload in names if upload.startswith(TREE_ARTIFACT_PREFIX)], name)
             if name in ("changes", "result"):
                 self.assertEqual(uploads, [], name)
-            else:
+            elif name != TESTED_TREE_JOB:
                 self.assertGreaterEqual(len(uploads), 1, name)
 
     def test_actionlint_declares_custom_hosted_labels_without_legacy_self_hosted(self):
@@ -1138,6 +1148,91 @@ class WorkflowContractTests(unittest.TestCase):
             "_cancelled": False,
             "needs": {"changes": {"result": "success", "outputs": {"draft": "false"}}},
         })))
+
+    def test_only_ready_internal_pull_request_selections_publish_their_tested_tree(self):
+        jobs = self.workflow["jobs"]
+        job = jobs[TESTED_TREE_JOB]
+        # The record upload is never routed: it stays on a pinned hosted label even when this run's
+        # platform jobs ran on local runners, so the dispatcher never sees a request from it.
+        self.assertEqual(job["runs-on"], "ubuntu-24.04")
+        self.assertNotIn(TESTED_TREE_JOB, SELECTOR_RUNS_ON)
+        self.assertEqual(_needs_set(job), {"changes"})
+        self.assertNotIn("permissions", job)
+        self.assertNotIn(TESTED_TREE_JOB, _needs_set(jobs["result"]))
+        self.assertEqual(jobs["changes"]["outputs"]["tree"], "${{ steps.select.outputs.tree }}")
+        self.assertEqual(jobs["changes"]["outputs"]["record"], "${{ steps.select.outputs.record }}")
+        self.assertEqual([step.get("uses", "").split("@")[0] for step in job["steps"]], ["", "actions/upload-artifact"])
+        write, upload = job["steps"]
+        self.assertEqual(write["env"], {"RECORD": "${{ needs.changes.outputs.record }}"})
+        self.assertIn('test -n "$RECORD"', write["run"])
+        self.assertIn(f'"$RECORD" > build/ci/{TREE_RECORD_FILE}', write["run"])
+        self.assertEqual(upload["with"], {"name": TESTED_TREE_ARTIFACT, "path": f"build/ci/{TREE_RECORD_FILE}",
+                                          "if-no-files-found": "error", "retention-days": "7", "overwrite": "true"})
+        for step in job["steps"]:
+            self.assertNotIn("continue-on-error", step)
+
+        condition = _strip_expr(job["if"])
+
+        def context(event_name="pull_request", head="dancancer/RawLab", draft=False, mode="automatic", tree="1" * 40):
+            pull = {"head": {"repo": None if head is None else {"full_name": head}}, "draft": draft}
+            return {"github": {"repository": "dancancer/RawLab", "event_name": event_name,
+                               "event": {"pull_request": pull} if event_name == "pull_request" else {}},
+                    "needs": {"changes": {"result": "success", "outputs": {"mode": mode, "tree": tree}}}}
+
+        self.assertTrue(_gha_truthy(_eval_gha_expr(condition, context())))
+        for label, ctx in (("fork", context(head="contributor/RawLab")), ("deleted fork", context(head=None)),
+                           ("draft", context(draft=True)), ("title/body edit", context(mode="edit")),
+                           ("no record", context(tree="")), ("push", context(event_name="push")),
+                           ("reused push", context(event_name="push", mode="reuse")),
+                           ("manual", context(event_name="workflow_dispatch", mode="manual"))):
+            with self.subTest(label):
+                self.assertFalse(_gha_truthy(_eval_gha_expr(condition, ctx)))
+
+    def test_a_reused_push_runs_contracts_and_the_ci_result_only(self):
+        jobs = self.workflow["jobs"]
+        outputs = {**{flag: "false" for flag in (*PLATFORMS, *SUB_CHECKS)}, "contracts": "true", "mode": "reuse",
+                   "checks": "models", "draft": "false", "reference": "77", "tree": "1" * 40}
+        needs = {"_cancelled": False, "needs": {"changes": {"result": "success", "outputs": outputs}}}
+        for name, job in jobs.items():
+            if name in ("changes", "result"):
+                continue
+            with self.subTest(job=name):
+                self.assertEqual(_gha_truthy(_eval_gha_expr(_strip_expr(job["if"]), needs)), name == "contracts")
+        self.assertTrue(_gha_truthy(_eval_gha_expr(_strip_expr(jobs["result"]["if"]), needs)))
+        # verify reads the reference and tree from the selection outputs and the event from the runner.
+        self.assertEqual(jobs["changes"]["outputs"]["reference"], "${{ steps.select.outputs.reference }}")
+        verify = next(step for step in jobs["result"]["steps"] if "affected_platforms.py verify" in step.get("run", ""))
+        self.assertNotIn("GITHUB_EVENT_NAME", verify.get("env", {}))
+        # The push-side lookup lists artifacts and reads runs with the selection job's read-only token.
+        select = next(step for step in jobs["changes"]["steps"] if step.get("id") == "select")
+        self.assertEqual(select["env"]["GITHUB_TOKEN"], "${{ github.token }}")
+        self.assertEqual(jobs["changes"]["permissions"], {"contents": "read", "actions": "read"})
+
+    def test_pushes_that_change_exact_cache_key_inputs_never_reuse_a_tested_tree(self):
+        import native_cache
+        import affected_platforms
+
+        # native_cache keys hash its inputs, each platform job of this workflow and the macOS matrix.
+        required = {".github/workflows/ci.yml", "scripts/ci/affected_platforms.py", *native_cache.COMMON_INPUTS,
+                    *(pattern for patterns in native_cache.PLATFORM_INPUTS.values() for pattern in patterns)}
+        self.assertIs(native_cache.macos_matrix, affected_platforms.macos_matrix)
+        exact = 0
+        for job_name, job in self.workflow["jobs"].items():
+            for step in job["steps"]:
+                if not step.get("uses", "").startswith("actions/cache/restore@") or "restore-keys" in step["with"]:
+                    continue
+                exact += 1
+                key = step["with"]["key"]
+                with self.subTest(job=job_name, key=key):
+                    if key == "${{ steps.native-key.outputs.key }}":
+                        native = next(item for item in job["steps"] if item.get("id") == "native-key")
+                        self.assertIn("native_cache.py key", native["run"])
+                        continue
+                    patterns = re.findall(r"'([^']+)'", " ".join(re.findall(r"hashFiles\(([^)]*)\)", key)))
+                    self.assertTrue(patterns, f"exact cache key {key} has no file inputs the reuse guard can track")
+                    required.update(patterns)
+        self.assertGreater(exact, 0)
+        self.assertEqual(sorted(required - set(CACHE_KEY_INPUTS)), [])
 
     def test_windows_ci_drops_legacy_self_hosted_and_batch_selection_builds_tests(self):
         # "self-hosted" appears only in runner-environment branches, never as a runs-on label, and no

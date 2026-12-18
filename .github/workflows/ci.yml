@@ -42,7 +42,8 @@ jobs:
     timeout-minutes: 180
     permissions:
       contents: read
-      # Pushes compare with the last successful push run; title/body edits read the head's automatic run.
+      # Pushes compare with the last successful push run and look up the pull_request run that
+      # verified their tree; title/body edits read the head's automatic run.
       actions: read
     outputs:
       macos: ${{ steps.select.outputs.macos }}
@@ -65,6 +66,8 @@ jobs:
       d3d11_build: ${{ steps.select.outputs.d3d11_build }}
       d3d11_shader: ${{ steps.select.outputs.d3d11_shader }}
       reference: ${{ steps.select.outputs.reference }}
+      tree: ${{ steps.select.outputs.tree }}
+      record: ${{ steps.select.outputs.record }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -78,6 +81,39 @@ jobs:
           # The selector routes only trusted automatic models runs (docs/process/ci.md).
           RAWLAB_LOCAL_RUNNERS: ${{ vars.RAWLAB_LOCAL_RUNNERS }}
         run: python3 scripts/ci/affected_platforms.py select
+
+  tested-tree:
+    # The development push that merges this pull request head with exactly this tree reuses the
+    # run's platform checks once the run passes (affected_platforms.github_tree_reference checks the
+    # verdict through the run API). Only ready same-repository pull requests publish; other events
+    # have no pull_request head. CI result does not need this job: a failed upload fails the run,
+    # which only means no push reuses it, and never skips or fails a check.
+    name: Publish the tested tree
+    needs: changes
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft &&
+      needs.changes.outputs.mode == 'automatic' &&
+      needs.changes.outputs.tree != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Write the record the selection made
+        env:
+          RECORD: ${{ needs.changes.outputs.record }}
+        run: |
+          test -n "$RECORD"
+          mkdir -p build/ci
+          printf '%s\n' "$RECORD" > build/ci/tested-tree.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: ci-tested-tree-${{ needs.changes.outputs.tree }}
+          path: build/ci/tested-tree.json
+          if-no-files-found: error
+          retention-days: 7
+          # A rerun of this job tests the same merge commit, so it may replace its own record.
+          overwrite: true
 
   contracts:
     name: Contracts and CI policy

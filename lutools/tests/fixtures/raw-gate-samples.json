@@ -1,0 +1,151 @@
+{
+  "schema_version": 1,
+  "purpose": "Release gate: rare-format and very large RAW samples opened on desktop (ctest -L raw_gate) and on a physical Android GPU device. The RAW files are never committed.",
+  "source": "https://raw.pixls.us",
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "license_evidence": "Checked 2026-12-17 against https://raw.pixls.us/json/getrepository.php?set=all (the data behind the site's repository table): the per-file License column of every id below reads 'Creative Commons 0 - Public Domain' and links to the CC0 1.0 dedication, and the site's SHA-256 for each id equals the sha256 below.",
+  "not_covered": [
+    {
+      "camera": "Leica M11",
+      "reason": "Not on raw.pixls.us as of 2026-12-17 (newest Leica M body listed: M10-R). Move it into samples once a CC0 sample exists."
+    }
+  ],
+  "samples": [
+    {
+      "id": 974,
+      "role": "monochrome-dng",
+      "camera": "Leica M Monochrom",
+      "mode": "16bit (3:2)",
+      "megapixels": 18.11,
+      "file": "974-Leica_-_M_Monochrom_-_16bit_3_2_.DNG",
+      "bytes": 36433408,
+      "sha256": "149d5b3fbd5cd40d51c1f56d5e392a81870d129e047a6c8a596447590e7a0e4f",
+      "url": "https://raw.pixls.us/getfile.php/974/nice/Leica%20-%20M%20Monochrom%20-%2016bit%20%283%3A2%29.DNG"
+    },
+    {
+      "id": 1824,
+      "role": "pentax-kp-dng",
+      "camera": "Pentax KP",
+      "mode": "14bit (3:2)",
+      "megapixels": 24.81,
+      "file": "1824-Pentax_-_KP_-_14bit_3_2_.DNG",
+      "bytes": 32655447,
+      "sha256": "16b09cb3032003989877659ae03cbb6985e3d7e84f1402863ccae8af10033c1c",
+      "url": "https://raw.pixls.us/getfile.php/1824/nice/Pentax%20-%20KP%20-%2014bit%20%283%3A2%29.DNG"
+    },
+    {
+      "id": 2471,
+      "role": "pentax-pixel-shift-pef",
+      "camera": "Pentax K-1",
+      "mode": "14bit (3:2)",
+      "megapixels": 36.59,
+      "file": "2471-Pentax_-_K-1_-_14bit_3_2_.PEF",
+      "bytes": 175828391,
+      "sha256": "aea857a6bd9f2cdf02b3370b0a597f89dd31f567af84b7bc0a770f547d0a0d85",
+      "url": "https://raw.pixls.us/getfile.php/2471/nice/Pentax%20-%20K-1%20-%2014bit%20%283%3A2%29.PEF",
+      "known_issues": [925]
+    },
+    {
+      "id": 2584,
+      "role": "g9-high-res-80mp",
+      "camera": "Panasonic DC-G9",
+      "mode": "4:3",
+      "megapixels": 80.87,
+      "file": "2584-Panasonic_-_DC-G9_-_4_3.RW2",
+      "bytes": 131372032,
+      "sha256": "7c24fefb1f73ad45c42a0be0078e15b7e91deab1d623efceebfc3c4d0d06135c",
+      "url": "https://raw.pixls.us/getfile.php/2584/nice/Panasonic%20-%20DC-G9%20-%204%3A3.RW2"
+    },
+    {
+      "id": 3900,
+      "role": "phaseone-150mp-iiq",
+      "camera": "Phase One IQ4 150MP",
+      "mode": "IIQ L (4:3)",
+      "megapixels": 151.3,
+      "file": "3900-Phase_One_-_IQ4_150MP_-_IIQ_L_4_3_.iiq",
+      "bytes": 168398848,
+      "sha256": "c8c94e41b39416ef2535280e1022d040fb9a60bd4fba804cc3db36cc7082b855",
+      "url": "https://raw.pixls.us/getfile.php/3900/nice/Phase%20One%20-%20IQ4%20150MP%20-%20IIQ%20L%20%284%3A3%29.iiq",
+      "known_issues": [925]
+    },
+    {
+      "id": 4495,
+      "role": "gfx-100mp-raf",
+      "camera": "Fujifilm GFX100S",
+      "mode": "16bit 16bit lossless compressed (4:3)",
+      "megapixels": 103.37,
+      "file": "Fujifilm-GFX100S.RAF",
+      "bytes": 135619152,
+      "sha256": "a7bf8f061b603f7ef5fd29276eb6b2ac57355ca2f589a340117bfff0d03c065c",
+      "url": "https://raw.pixls.us/getfile.php/4495/nice/Fujifilm%20-%20GFX100S%20-%2016bit%2016bit%20lossless%20compressed%20%284%3A3%29.RAF"
+    },
+    {
+      "id": 6235,
+      "role": "sony-61mp-arw",
+      "camera": "Sony ILCE-7RM5",
+      "mode": "14bit 14bit compressed (3:2)",
+      "megapixels": 61.21,
+      "file": "6235-Sony_-_ILCE-7RM5_-_14bit_14bit_compressed_3_2_.ARW",
+      "bytes": 72286208,
+      "sha256": "92d962578abe59f686ae57016e87d5f81e03f17404bd1959aa9628bd5a52ca91",
+      "url": "https://raw.pixls.us/getfile.php/6235/nice/Sony%20-%20ILCE-7RM5%20-%2014bit%2014bit%20compressed%20%283%3A2%29.ARW"
+    },
+    {
+      "id": 6565,
+      "role": "hasselblad-100mp-3fr",
+      "camera": "Hasselblad X2D 100C",
+      "mode": "16bit (4:3)",
+      "megapixels": 105.26,
+      "file": "Hasselblad-X2D-100C.3FR",
+      "bytes": 213311488,
+      "sha256": "dcc5a4abe3498e6f25e89bb491995fd12c3b669d9277c71b45b49210d3e56280",
+      "url": "https://raw.pixls.us/getfile.php/6565/nice/Hasselblad%20-%20X2D%20100C%20-%2016bit%20%284%3A3%29.3FR"
+    },
+    {
+      "id": 6617,
+      "role": "nikon-z8-compressed-nef",
+      "camera": "Nikon Z 8",
+      "mode": "8bit 8bit compressed (3:2)",
+      "megapixels": 45.71,
+      "file": "6617-Nikon_-_Z_8_-_8bit_8bit_compressed_3_2_.NEF",
+      "bytes": 60842580,
+      "sha256": "c13a8675294456b9c979e6c1e556951654f35377b2870af2874bfb556f21ce40",
+      "url": "https://raw.pixls.us/getfile.php/6617/nice/Nikon%20-%20Z%208%20-%208bit%208bit%20compressed%20%283%3A2%29.NEF"
+    },
+    {
+      "id": 7000,
+      "role": "g9m2-high-res-100mp",
+      "camera": "Panasonic DC-G9M2",
+      "mode": "4:3",
+      "megapixels": 100.26,
+      "file": "7000-Panasonic_-_DC-G9M2_-_4_3.RW2",
+      "bytes": 146310656,
+      "sha256": "c74090966c8411c16219adef73a6f8059527411c9fba6059e3df5cef4f24053f",
+      "url": "https://raw.pixls.us/getfile.php/7000/nice/Panasonic%20-%20DC-G9M2%20-%204%3A3.RW2"
+    },
+    {
+      "id": 7081,
+      "role": "monochrome-dng",
+      "camera": "Pentax K-3 Mark III Monochrome",
+      "mode": "14bit (3:2)",
+      "megapixels": 26.63,
+      "file": "7081-Pentax_-_K-3_Mark_III_Monochrome_-_14bit_3_2_.DNG",
+      "bytes": 37669430,
+      "sha256": "1afc1071451a3a3737c29ae319e1411551b6893d0e6a34db29903318266b0066",
+      "url": "https://raw.pixls.us/getfile.php/7081/nice/Pentax%20-%20K-3%20Mark%20III%20Monochrome%20-%2014bit%20%283%3A2%29.DNG"
+    },
+    {
+      "id": 7724,
+      "role": "s1rm2-high-res-177mp",
+      "camera": "Panasonic DC-S1RM2",
+      "mode": "3:2",
+      "megapixels": 176.8,
+      "file": "7724-Panasonic_-_DC-S1RM2_-_3_2.RW2",
+      "bytes": 200118272,
+      "sha256": "d569bafb6730ea9f23669377cfc17a3865ab1b43edc488092ceaa4638fe547a2",
+      "url": "https://raw.pixls.us/getfile.php/7724/nice/Panasonic%20-%20DC-S1RM2%20-%203%3A2.RW2",
+      "known_issues": [924]
+    }
+  ]
+}

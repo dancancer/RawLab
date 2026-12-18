@@ -704,6 +704,26 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         SKIP_RETURN_CODE 77
         LABELS raw external_raw ci_macos_arm64 ci_macos_x86_64
     )
+    # 发布门禁样片（scripts/release/raw_gate.py）：每个样片一个测试，进程隔离，单个样片崩溃不掩盖其余结果。
+    set(SONY2FUJI_TEST_RAW_GATE_DIRECTORY "" CACHE PATH "External raw.pixls.us release-gate samples (never bundled)")
+    set(RAWLAB_RAW_GATE_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/raw-gate-samples.json")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RAWLAB_RAW_GATE_MANIFEST}")
+    add_executable(raw_gate_tests tests/raw_gate_tests.cpp)
+    target_include_directories(raw_gate_tests PRIVATE src third_party)
+    target_link_libraries(raw_gate_tests sony2fuji_core)
+    file(READ "${RAWLAB_RAW_GATE_MANIFEST}" rawlab_raw_gate_json)
+    string(JSON rawlab_raw_gate_count LENGTH "${rawlab_raw_gate_json}" samples)
+    math(EXPR rawlab_raw_gate_last "${rawlab_raw_gate_count} - 1")
+    foreach(rawlab_raw_gate_index RANGE ${rawlab_raw_gate_last})
+        string(JSON rawlab_raw_gate_id GET "${rawlab_raw_gate_json}" samples ${rawlab_raw_gate_index} id)
+        string(JSON rawlab_raw_gate_file GET "${rawlab_raw_gate_json}" samples ${rawlab_raw_gate_index} file)
+        rawlab_add_test(
+            NAME raw_gate_${rawlab_raw_gate_id}
+            COMMAND raw_gate_tests "${RAWLAB_RAW_GATE_MANIFEST}" "${SONY2FUJI_TEST_RAW_GATE_DIRECTORY}" "${rawlab_raw_gate_file}"
+            SKIP_RETURN_CODE 77
+            LABELS raw external_raw raw_gate ci_macos_arm64 ci_macos_x86_64
+        )
+    endforeach()
     # ARW6 是 RawLab 对 LibRaw 的回移植：本树构建的 LibRaw，或带补丁指纹的依赖前缀才具备；
     # 未打补丁的系统 LibRaw 只跳过这些测试，其余验证照常进行。
     if((SONY2FUJI_LIBRAW_TARGET AND TARGET ${SONY2FUJI_LIBRAW_TARGET})
@@ -2213,6 +2233,11 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
                 ARGS "${SONY2FUJI_TEST_LENS_WAVELET_RAW}"
                 SKIP_RETURN_CODE 77
                 LABELS denoise external_raw ci_macos_arm64 ci_macos_x86_64
+            )
+            rawlab_add_test(
+                NAME render_filter_release
+                COMMAND wavelet_fallback_tests --release-wiring
+                LABELS denoise ci_macos_arm64 ci_macos_x86_64 ci_windows
             )
         endif()
         rawlab_add_test(

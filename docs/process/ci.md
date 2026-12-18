@@ -15,7 +15,7 @@ and their tests.
 | macOS Intel rows | `macos-26-intel` | none | never |
 | iOS | `xcode-27` | `apple` | the run may route locally |
 | Windows and Windows batch selection | `windows-2022` (or the selector's hosted choice) | `windows` | the run may route locally |
-| Android, contracts, selection, CI result | `ubuntu-24.04` | none | never (phase 1) |
+| Android, contracts, selection, tested-tree upload, CI result | `ubuntu-24.04` | none | never (phase 1) |
 
 Phase 1 enables only the `apple` pool (the Mac mini). The `windows` routing exists, but stays off
 until a Windows host has a launcher.
@@ -32,6 +32,11 @@ A run may route locally only when all of these hold:
 A routed job asks for exactly one label, `rawlab-<pool>-<run id>`, unique to its run. No job ever
 asks for `self-hosted` or another generic label. The checks a run selects never depend on where it
 runs: only the runner labels differ, and the CI result job rejects a local label outside these rules.
+
+A development push that reuses the tree a pull_request run already tested (selection mode `reuse`,
+see `integration-workflow.md`) runs no platform job, so it routes nothing and the dispatcher has
+nothing to serve or wait for; the CI result job rejects a local label in a reused result. The
+reused pull_request run may itself have run locally: the checks are the same either way.
 
 ## Switching On and Off
 

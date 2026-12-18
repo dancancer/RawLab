@@ -7,4 +7,7 @@ namespace sony2fuji {
 bool metalNoiseAwareSharpen(const float* rgb, const float* luma, const float* residual,
     const float* noiseVariance, int width, int height, float amount, float* output);
 
+// 见 releaseIdleStandaloneFilterBuffers：锐化缓冲池在锁内收回空闲缓冲；还没跑过锐化时什么也不做。
+void metalReleaseIdleSharpenBuffers() noexcept;
+
 }

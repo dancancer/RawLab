@@ -13,6 +13,7 @@
 
 #if defined(SONY2FUJI_ENABLE_WAVELET_DENOISE)
 #include "wavelet_tile.h"
+#include "denoise_tiling.h"
 #include "noise_model.h"
 #include "processing_cancellation.h"
 #include "core/parallel_pixels.h"
@@ -32,8 +33,10 @@ struct WaveletGpuFailure {
     sony2fuji::GpuBackendFault fault = sony2fuji::GpuBackendFault::FilterError;
     std::string message;
 };
-constexpr int levels = 4, halo = 96, tileSize = 512;
-constexpr int coarseLevels = 6, coarseHalo = 256;
+namespace tiling = sony2fuji::denoise_tiling;
+constexpr int levels = tiling::kSwtLevels, halo = tiling::kSwtHalo, tileSize = tiling::kSwtTile;
+constexpr int coarseLevels = tiling::kSwtCoarseLevels, coarseHalo = tiling::kSwtCoarseHalo;
+constexpr int coarseTileSize = tiling::kSwtCoarseTile;
 using Bands = std::array<std::array<float,3>,levels>;
 using Sample = sony2fuji::noise_model::FlatSample;
 struct NoiseModel : sony2fuji::noise_model::ChannelNoiseFit {
@@ -390,11 +393,13 @@ cv::Mat filterPlane(const cv::Mat& plane,const NoiseModel& model,const sony2fuji
 
 cv::Mat filter(const cv::Mat& transformed,const NoiseModel& model,const sony2fuji::WaveletDenoiseOptions& options,
                 sony2fuji::GpuMode gpuMode,std::atomic<bool>& gpuUsed) {
+    // 各 tile 在阶段内复用缓冲池的工作集；工作线程全部结束后再收回。
+    const sony2fuji::FilterStageRelease stageRelease;
     const int height=transformed.rows,width=transformed.cols;
     const bool coarseChroma=options.chroma>0 && options.coarse>0;
     const bool coarseLuma=options.processingVersion!=sony2fuji::ProcessingVersion::Legacy && options.luma>0;
     const bool coarse=coarseLuma || coarseChroma;
-    const int centerSize=coarse ? 1024 : tileSize;
+    const int centerSize=coarse ? coarseTileSize : tileSize;
     cv::Mat output(transformed.size(),CV_32FC3);
     const int columns=(width+centerSize-1)/centerSize, rows=(height+centerSize-1)/centerSize;
     int stripes=coarse ? 4 : 8;
@@ -420,10 +425,11 @@ cv::Mat filter(const cv::Mat& transformed,const NoiseModel& model,const sony2fuj
 void filterWorking(cv::Mat& transformed,const sony2fuji::ImageData& source,sony2fuji::ColorSpace space,
                    const NoiseModel& model,const sony2fuji::WaveletDenoiseOptions& options,
                    sony2fuji::GpuMode gpuMode,std::atomic<bool>& gpuUsed) {
+    const sony2fuji::FilterStageRelease stageRelease;
     const bool coarseChroma=options.chroma>0 && options.coarse>0;
     const bool coarseLuma=options.processingVersion!=sony2fuji::ProcessingVersion::Legacy && options.luma>0;
     const bool coarse=coarseLuma || coarseChroma;
-    const int centerSize=coarse ? 1024 : tileSize;
+    const int centerSize=coarse ? coarseTileSize : tileSize;
     const int margin=coarse ? coarseHalo : halo,alignment=1<<(coarse ? coarseLevels : levels);
     const int columns=(transformed.cols+centerSize-1)/centerSize;
     const int rows=(transformed.rows+centerSize-1)/centerSize;
@@ -687,6 +693,7 @@ ErrorCode applyWaveletDenoise(ImageData& image, const WaveletDenoiseOptions& opt
                 return finish(WaveletDenoiseOutcome::LowNoise, ErrorCode::Success);
             }
             if (gpuMode != GpuMode::Off) {
+                const EawStageRelease stageRelease;
                 eaw::Analysis gpuAnalysis;
                 bool analysisOk = state->eawReady;
                 if (analysisOk) {
@@ -1381,6 +1388,7 @@ ErrorCode applyWaveletDenoiseRoi(
                 return finish(WaveletDenoiseOutcome::ProcessingFailure, ErrorCode::ProcessingError);
             }
             if (gpuMode != GpuMode::Off) {
+                const EawStageRelease stageRelease;
                 cv::Mat gpuFiltered;
                 if (eaw::filterGpu(rgb, state.model, state.eawAnalysis, options, strengthScale, gpuFiltered)) {
                     gpuFiltered.copyTo(rgb);
