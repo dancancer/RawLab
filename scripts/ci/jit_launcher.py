@@ -4,20 +4,22 @@ Runs as the CI account on a pool host and never holds the dispatcher's token. It
 documents from the central dispatcher (scripts/ci/jit_dispatch.py): one single-use runner config,
 the run id it was registered for, a slot and that slot's persistent work folder.
 
-  serve    Watch the spool directory. Each job file is read and deleted at once, checked against
-           this host's configuration, and started in a fresh runner directory unpacked from a
-           SHA-256-pinned runner archive. The runner's .env points the job-started hook at
-           runner_job_guard.py with the expected run id, so a runner that is handed any other job
-           fails it before a step runs. One runner per slot at a time; a slot's next runner waits
-           until the previous one has exited, because they share the slot's work folder.
-  receive  The ssh forced command for hosts the dispatcher reaches over ssh: read one job document
-           from stdin, check it and drop it into the spool.
+  receive  The ssh forced command of the dispatcher's delivery key: read one job document from
+           stdin, check it against this host's configuration and drop it into the spool.
+  serve    Watch the spool. Each job file is read and deleted at once, checked again, and started
+           in a fresh runner directory unpacked from a SHA-256-pinned runner archive. The runner's
+           .env points the job-started hook at the wrapper installed next to this file
+           (job-started.sh or job-started.ps1) and at this runner's expectation, so a runner that
+           is handed any other job is stopped before its next step (runner_job_guard.py). One
+           runner per slot at a time; a slot's next runner waits until the previous one has
+           exited, because they share the slot's work folder.
 
-On the Mac mini the dispatcher writes the spool itself, and this account may only read and delete
-there (docs/process/ci.md, "Spool permissions"). The config travels to the runner in
-ACTIONS_RUNNER_INPUT_JITCONFIG, which the runner reads and removes from its environment, so it is
-never on a command line, in a step's environment or on disk after the job file is deleted.
-Self-contained on purpose: the pool host gets this file and runner_job_guard.py, nothing else.
+The hook comes from this file's own directory, never from the configuration: the install puts this
+file, the guard and the wrapper in a directory the CI account cannot write (docs/process/ci.md,
+"Installed files"), and `serve` refuses to start otherwise. The runner config travels to the runner
+in ACTIONS_RUNNER_INPUT_JITCONFIG, which the runner reads and removes from its environment, so it
+is never on a command line, in a step's environment or on disk after the job file is deleted.
+Self-contained and compatible with Python 3.9 (the root-owned Command Line Tools interpreter).
 """
 import argparse
 import hashlib
@@ -57,8 +59,8 @@ ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # and no token of any kind belongs on a local runner.
 FORBIDDEN_ENV_PREFIXES = ("RAWLAB_JIT_", "ACTIONS_RUNNER_", "GITHUB_", "RUNNER_")
 FORBIDDEN_ENV_WORDS = ("TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
-GUARD_VARIABLES = ("GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH",
-                   "GITHUB_WORKFLOW_REF")
+HOOK_WRAPPERS = {"windows": "job-started.ps1", "posix": "job-started.sh"}
+GUARD_SCRIPT = "runner_job_guard.py"
 
 
 def _fold(value):
@@ -97,9 +99,7 @@ def load_config(path):
         "runner_archive": str(raw.get("runner_archive") or ""),
         "runner_archive_sha256": str(raw.get("runner_archive_sha256") or "").lower(),
         "runner_env": raw.get("runner_env") or {}, "runner_path": raw.get("runner_path") or [],
-        "slot_dirs": raw.get("slot_dirs") or [], "hook_python": str(raw.get("hook_python") or ""),
-        "guard_script": str(raw.get("guard_script") or os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                                                     "runner_job_guard.py")),
+        "slot_dirs": raw.get("slot_dirs") or [],
         "job_timeout": int(raw.get("job_timeout", DEFAULT_JOB_TIMEOUT)),
         "max_age": int(raw.get("max_age", DEFAULT_MAX_AGE)), "poll": float(raw.get("poll", 2)),
     }
@@ -109,11 +109,14 @@ def load_config(path):
         raise ValueError("host must be 1-12 lowercase letters or digits (the dispatcher's host name)")
     if not isinstance(config["slots"], int) or not 1 <= config["slots"] <= MAX_SLOTS:
         raise ValueError(f"slots must be 1..{MAX_SLOTS}")
-    for key in ("spool", "runners_root", "work_root", "runner_archive", "hook_python", "guard_script"):
+    for key in ("spool", "runners_root", "work_root", "runner_archive"):
         if not _absolute(config[key], windows):
             raise ValueError(f"{key} must be an absolute path")
         if any(quote in config[key] for quote in "'\"\n\r"):
             raise ValueError(f"{key} must not contain quotes or line breaks")
+    retired = sorted({"hook_python", "guard_script"} & set(raw))
+    if retired:
+        raise ValueError(f"{', '.join(retired)} no longer configurable: the hook is installed next to the launcher")
     if not re.match(r"^[0-9a-f]{64}$", config["runner_archive_sha256"]):
         raise ValueError("runner_archive_sha256 must be the archive's SHA-256")
     if not isinstance(config["runner_env"], dict):
@@ -181,6 +184,30 @@ def verify_archive(path, sha256):
         raise RuntimeError(f"runner archive {path} does not match its pinned SHA-256")
 
 
+def _leaves(name):
+    parts = name.replace("\\", "/").split("/")
+    return name.startswith(("/", "\\")) or ".." in parts or bool(re.match(r"^[A-Za-z]:", name))
+
+
+def _checked_members(archive):
+    """Python 3.9.6 (the Command Line Tools interpreter) has no tarfile data filter: accept only
+    plain files, directories and links that stay inside the runner directory, without set-id bits."""
+    members = []
+    for member in archive.getmembers():
+        if _leaves(member.name):
+            raise RuntimeError(f"runner archive member {member.name!r} leaves the runner directory")
+        if member.issym() or member.islnk():
+            base = posixpath.dirname(member.name) if member.issym() else ""
+            target = posixpath.normpath(posixpath.join(base, member.linkname))
+            if member.linkname.startswith("/") or target == ".." or target.startswith("../"):
+                raise RuntimeError(f"runner archive link {member.name!r} points outside the runner directory")
+        elif not (member.isfile() or member.isdir()):
+            raise RuntimeError(f"runner archive member {member.name!r} is not a file, directory or link")
+        member.mode &= 0o755
+        members.append(member)
+    return members
+
+
 def extract_runner(path, sha256, target):
     """Unpack the pinned runner archive into a new directory, refusing paths that leave it."""
     verify_archive(path, sha256)
@@ -188,59 +215,58 @@ def extract_runner(path, sha256, target):
     if path.lower().endswith(".zip"):
         with zipfile.ZipFile(path) as archive:
             for member in archive.namelist():
-                parts = member.replace("\\", "/").split("/")
-                if member.startswith(("/", "\\")) or ".." in parts or re.match(r"^[A-Za-z]:", member):
+                if _leaves(member):
                     raise RuntimeError(f"runner archive member {member!r} leaves the runner directory")
             archive.extractall(target)
         return
-    if not hasattr(tarfile, "data_filter"):
-        raise RuntimeError("this Python lacks tarfile's data filter; use Python 3.10.12, 3.11.4, 3.12 or newer")
     with tarfile.open(path) as archive:
-        archive.extractall(target, filter="data")
+        if hasattr(tarfile, "data_filter"):
+            archive.extractall(target, filter="data")
+        else:
+            archive.extractall(target, members=_checked_members(archive))
 
 
-def hook_files(config, document, hook_dir):
-    """Return {file name: text} for the job-started hook: expectation plus a cleared-env wrapper."""
-    paths = _paths(config)
-    expected = paths.join(hook_dir, "expected.json")
-    files = {"expected.json": json.dumps({"repository": config["repository"], "run_id": document["run_id"],
-                                          "pool": config["pool"], "label": document["label"],
-                                          "runner_name": document["runner_name"]}, sort_keys=True) + "\n"}
-    if _windows(config):
-        # ASCII only: Windows PowerShell 5.1 reads BOM-less files in the system code page.
-        names = ",".join(f"'{name}'" for name in ("SystemRoot", *GUARD_VARIABLES))
-        files["job-started.ps1"] = "\r\n".join([
-            "# Written by jit_launcher.py: run the job guard with a cleared environment.",
-            "$ErrorActionPreference = 'Stop'",
-            "$info = New-Object System.Diagnostics.ProcessStartInfo",
-            f"$info.FileName = '{config['hook_python']}'",
-            f"$info.Arguments = '-I -E \"{config['guard_script']}\" \"{expected}\"'",
-            "$info.UseShellExecute = $false",
-            "$info.EnvironmentVariables.Clear()",
-            f"foreach ($name in @({names})) {{",
-            "  $value = [Environment]::GetEnvironmentVariable($name)",
-            "  if ($null -ne $value) { $info.EnvironmentVariables[$name] = $value }",
-            "}",
-            "$process = [System.Diagnostics.Process]::Start($info)",
-            "$process.WaitForExit()",
-            "exit $process.ExitCode",
-            ""])
-    else:
-        passed = " ".join(f'{name}="${{{name}-}}"' for name in GUARD_VARIABLES)
-        files["job-started.sh"] = "\n".join([
-            "#!/bin/bash",
-            "# Written by jit_launcher.py: run the job guard with a cleared environment.",
-            f"exec /usr/bin/env -i PATH=/usr/bin:/bin {passed} \\",
-            f"  '{config['hook_python']}' -I -E '{config['guard_script']}' '{expected}'",
-            ""])
-    return files
+def installed_hook(windows, here=None):
+    """The job-started wrapper installed next to this launcher (never taken from the config)."""
+    here = here or os.path.dirname(os.path.abspath(__file__))
+    return (ntpath if windows else posixpath).join(here, HOOK_WRAPPERS["windows" if windows else "posix"])
 
 
-def runner_files(config, document, hook_path):
+def check_installed(paths, uid=None):
+    """Refuse to serve when this account could change the launcher, the guard or the hook wrapper:
+    a job of this account must not be able to rewrite what checks the next job (POSIX only; the
+    Windows install relies on an admin-owned directory, docs/process/ci.md)."""
+    if os.name == "nt":
+        return []
+    uid = os.getuid() if uid is None else uid
+    problems = []
+    for path in paths:
+        try:
+            info = os.lstat(path)
+        except OSError:
+            problems.append(f"{path} is missing")
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            problems.append(f"{path} is not a regular file")
+        directory = os.path.dirname(path)
+        for item, item_info in ((path, info), (directory, os.stat(directory))):
+            if item_info.st_uid == uid or os.access(item, os.W_OK) or item_info.st_mode & 0o022:
+                problems.append(f"{item} is writable or owned by this account")
+    return problems
+
+
+def expectation_text(config, document):
+    """What runner_job_guard.py accepts for this runner: this repository's run, nothing else."""
+    return json.dumps({"repository": config["repository"], "run_id": document["run_id"], "pool": config["pool"],
+                       "label": document["label"], "runner_name": document["runner_name"]}, sort_keys=True) + "\n"
+
+
+def runner_files(config, document, hook_wrapper, expectation):
     """Return {file name: text} for the runner's .env (and .path when configured)."""
     slot, work_folder = document["slot"], document["work_folder"]
     lines = [f"{name}={render(value, slot, work_folder)}" for name, value in sorted(config["runner_env"].items())]
-    lines.append(f"ACTIONS_RUNNER_HOOK_JOB_STARTED={hook_path}")
+    lines.append(f"ACTIONS_RUNNER_HOOK_JOB_STARTED={hook_wrapper}")
+    lines.append(f"RAWLAB_JIT_EXPECTATION={expectation}")
     files = {".env": "\n".join(lines) + "\n"}
     if config["runner_path"]:
         separator = ";" if _windows(config) else ":"
@@ -277,8 +303,9 @@ def _windows_in_use(path):
 
 class Launcher:
     def __init__(self, config, clock=time.time, popen=subprocess.Popen, run=subprocess.run, log=None,
-                 environ=None):
+                 environ=None, hook_wrapper=None):
         self.config = config
+        self.hook_wrapper = hook_wrapper or installed_hook(_windows(config))
         self.clock = clock
         self._popen = popen
         self._run = run
@@ -348,11 +375,9 @@ class Launcher:
                 raise RuntimeError(f"cannot clear {path}")
         extract_runner(config["runner_archive"], config["runner_archive_sha256"], runner_dir)
         os.makedirs(hook_dir, mode=0o700)
-        hooks = hook_files(config, document, hook_dir)
-        for file_name, text in hooks.items():
-            _write(_paths(config).join(hook_dir, file_name), text, 0o700 if file_name.startswith("job-") else 0o600)
-        hook_path = _paths(config).join(hook_dir, next(name for name in hooks if name.startswith("job-")))
-        for file_name, text in runner_files(config, document, hook_path).items():
+        expectation = _paths(config).join(hook_dir, "expected.json")
+        _write(expectation, expectation_text(config, document))
+        for file_name, text in runner_files(config, document, self.hook_wrapper, expectation).items():
             _write(_paths(config).join(runner_dir, file_name), text, exclusive=False)
         os.makedirs(document["work_folder"], exist_ok=True)
         for template in config["slot_dirs"]:
@@ -370,9 +395,15 @@ class Launcher:
                 command = [_paths(config).join(runner_dir, "run.sh")]
                 process = self._popen(command, cwd=runner_dir, env=env, stdin=subprocess.DEVNULL, stdout=output,
                                       stderr=subprocess.STDOUT, start_new_session=True)
-        _write(_paths(config).join(hook_dir, "pid"), f"{process.pid}\n")
-        self.running[slot] = {"name": name, "process": process, "pid": process.pid,
-                              "deadline": self.clock() + config["job_timeout"], "killed": None}
+        record = {"name": name, "process": process, "pid": process.pid,
+                  "deadline": self.clock() + config["job_timeout"], "killed": None}
+        try:
+            # The guard finds the runner's process tree through this file.
+            _write(_paths(config).join(hook_dir, "pid"), f"{process.pid}\n")
+        except BaseException:
+            self._kill(record, force=True)
+            raise
+        self.running[slot] = record
         self.log(f"started {name} for run {document['run_id']} in slot {slot}")
 
     def _alive(self, record):
@@ -478,7 +509,14 @@ class Launcher:
                 _remove_tree(self.hook_dir(document["runner_name"]))
 
     def serve(self):
+        here = os.path.dirname(self.hook_wrapper)
+        problems = check_installed([os.path.abspath(__file__), self.hook_wrapper,
+                                    _paths(self.config).join(here, GUARD_SCRIPT)])
+        if problems:
+            raise RuntimeError("install the launcher, guard and hook read-only for this account first: "
+                               + "; ".join(problems))
         verify_archive(self.config["runner_archive"], self.config["runner_archive_sha256"])
+        os.makedirs(self.config["spool"], mode=0o700, exist_ok=True)
         self.adopt_leftovers()
         while True:
             self.step()
@@ -512,7 +550,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Start single-use RawLab runners from dispatcher job files.")
     parser.add_argument("command", choices=("serve", "receive"))
     parser.add_argument("--config", required=True)
+    parser.add_argument("--account", help="serve only as this account; any other login session exits quietly")
     args = parser.parse_args(argv)
+    if args.account and os.name != "nt":
+        import pwd
+        if pwd.getpwuid(os.getuid()).pw_name != args.account:
+            # The LaunchAgent is installed for every login session; only the CI account's runs it.
+            print(f"not {args.account}; nothing to do in this session", file=sys.stderr)
+            return 0
     try:
         config = load_config(args.config)
     except (OSError, ValueError) as error:
@@ -527,7 +572,11 @@ def main(argv=None):
             print(f"refused: {error}", file=sys.stderr)
             return 1
         return 0
-    Launcher(config).serve()
+    try:
+        Launcher(config).serve()
+    except RuntimeError as error:
+        print(f"cannot serve: {error}", file=sys.stderr)
+        return 2
     return 0
 
 

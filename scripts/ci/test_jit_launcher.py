@@ -9,12 +9,12 @@ import tarfile
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import jit_launcher as launcher  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-GUARD = Path(__file__).resolve().parent / "runner_job_guard.py"
 REPO = "dancancer/RawLab"
 RUN = "43556316863"
 CONFIG_VALUE = "ZmFrZS1qaXQtY29uZmlnLWZvci10ZXN0cw=="
@@ -24,6 +24,10 @@ FAKE_RUNNER = """#!/bin/bash
   [ -n "${ACTIONS_RUNNER_INPUT_JITCONFIG:-}" ] && echo "jit=yes" || echo "jit=no"
   [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}${RAWLAB_JIT_TOKEN:-}" ] && echo "token=yes" || echo "token=no"
   cat .env
+  expectation="$(sed -n 's/^RAWLAB_JIT_EXPECTATION=//p' .env)"
+  echo "expectation=$(cat "$expectation")"
+  sleep 0.2  # the launcher writes the pid file right after starting this process
+  [ "$(cat "${expectation%/*}/pid")" = "$$" ] && echo "pid=root" || echo "pid=other"
 } > "$REPORT_DIR/$(basename "$PWD").report"
 sleep "${FAKE_SLEEP:-0}"
 """
@@ -54,7 +58,6 @@ class Host:
                "runners_root": str(self.root / "runners"), "work_root": str(self.root / "work"),
                "runner_archive": str(archive),
                "runner_archive_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
-               "hook_python": sys.executable, "guard_script": str(GUARD),
                "runner_env": {"TMPDIR": str(self.root / "tmp" / "slot{slot}"), "RAWLAB_CI_JOBS": "6"},
                "runner_path": ["/usr/bin", "/bin"], "slot_dirs": [str(self.root / "tmp" / "slot{slot}")],
                "max_age": 600, "job_timeout": 3600}
@@ -64,10 +67,11 @@ class Host:
         self.config = launcher.load_config(str(path))
         self.logs = []
         self.now = [time.time()]
+        self.hook_wrapper = str(self.root / "libexec" / "job-started.sh")
         self.launcher = launcher.Launcher(
             self.config, clock=lambda: self.now[0], log=self.logs.append,
             environ={"PATH": "/usr/bin:/bin", "REPORT_DIR": str(self.reports), "GH_TOKEN": "leak",
-                     "RAWLAB_JIT_TOKEN": "leak", "FAKE_SLEEP": "0"})
+                     "RAWLAB_JIT_TOKEN": "leak", "FAKE_SLEEP": "0"}, hook_wrapper=self.hook_wrapper)
 
     def document(self, slot=1, **changes):
         runner = changes.pop("runner_name", name(slot))
@@ -150,7 +154,20 @@ class DocumentTests(unittest.TestCase):
 
     def test_paths_with_quotes_are_refused(self):
         with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(ValueError, "quotes"):
-            Host(directory, hook_python="/usr/bin/python3' -c 'import os")
+            Host(directory, runners_root=f"{directory}/runners' -c 'x")
+
+    def test_the_hook_is_not_configurable(self):
+        # A config the CI account can edit must not be able to point the hook somewhere else.
+        for key in ("hook_python", "guard_script"):
+            with tempfile.TemporaryDirectory() as directory, self.subTest(key=key):
+                with self.assertRaisesRegex(ValueError, "no longer configurable"):
+                    Host(directory, **{key: "/usr/bin/true"})
+        self.assertEqual(launcher.installed_hook(False, here="/usr/local/libexec/rawlab-jit"),
+                         "/usr/local/libexec/rawlab-jit/job-started.sh")
+        self.assertEqual(launcher.installed_hook(True, here="C:\\Program Files\\RawLab\\jit"),
+                         "C:\\Program Files\\RawLab\\jit\\job-started.ps1")
+        self.assertEqual(launcher.Launcher({"pool": "apple"}).hook_wrapper,
+                         str(Path(launcher.__file__).resolve().parent / "job-started.sh"))
 
 
 class LauncherTests(unittest.TestCase):
@@ -168,8 +185,12 @@ class LauncherTests(unittest.TestCase):
             self.assertIn("jit=yes", report)
             self.assertIn("token=no", report)
             self.assertIn(f"TMPDIR={host.root / 'tmp' / 'slot1'}", report)
-            hook = host.root / "runners" / f"{name()}.hook" / "job-started.sh"
-            self.assertIn(f"ACTIONS_RUNNER_HOOK_JOB_STARTED={hook}", report)
+            self.assertIn(f"ACTIONS_RUNNER_HOOK_JOB_STARTED={host.hook_wrapper}\n", report)
+            expectation = host.root / "runners" / f"{name()}.hook" / "expected.json"
+            self.assertIn(f"RAWLAB_JIT_EXPECTATION={expectation}\n", report)
+            expected = json.loads(report.split("expectation=", 1)[1].splitlines()[0])
+            self.assertEqual((expected["repository"], expected["run_id"]), (REPO, RUN))
+            self.assertIn("pid=root", report)  # the guard finds the runner's process tree through it
             self.assertNotIn(1, host.launcher.running)
             self.assertEqual(sorted(path.name for path in (host.root / "runners").iterdir()), ["logs"])
             self.assertTrue((host.root / "work" / "slot1").is_dir(), "the slot's work folder persists")
@@ -253,6 +274,118 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(restarted.running, {})
 
 
+class PidFileTests(unittest.TestCase):
+    def test_a_runner_whose_pid_file_cannot_be_written_is_stopped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            host = Host(directory)
+            host.launcher.environ["FAKE_SLEEP"] = "30"
+            started = []
+            real_popen = host.launcher._popen
+
+            def popen(*args, **kwargs):
+                started.append(real_popen(*args, **kwargs))
+                return started[-1]
+
+            real_write = launcher._write
+
+            def write(path, text, *args, **kwargs):
+                if os.path.basename(path) == "pid":
+                    raise OSError("disk full")
+                return real_write(path, text, *args, **kwargs)
+
+            host.launcher._popen = popen
+            with mock.patch.object(launcher, "_write", write), self.assertRaisesRegex(OSError, "disk full"):
+                host.launcher.start(host.document())
+            self.assertEqual(host.launcher.running, {})
+            self.assertIsNotNone(started[0].wait(timeout=10), "the runner was left running")
+
+
+class InstallTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "POSIX permissions of a non-root account")
+    def test_serve_refuses_files_this_account_could_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            libexec = Path(directory, "libexec")
+            libexec.mkdir()
+            files = [libexec / name for name in ("jit_launcher.py", "job-started.sh", "runner_job_guard.py")]
+            for path in files:
+                path.write_text("x")
+            paths = [str(path) for path in files]
+            self.assertTrue(launcher.check_installed(paths))  # owned and writable by this account
+            other = os.getuid() + 1
+            self.assertTrue(launcher.check_installed(paths, uid=other))  # still writable
+            for path in files:
+                path.chmod(0o444)
+            libexec.chmod(0o555)
+            try:
+                self.assertEqual(launcher.check_installed(paths, uid=other), [])
+                self.assertTrue(launcher.check_installed(paths))  # owned by this account
+                self.assertTrue(launcher.check_installed(paths + [str(libexec / "missing")], uid=other))
+            finally:
+                libexec.chmod(0o755)
+
+    def test_serve_runs_only_in_the_ci_accounts_session(self):
+        import getpass
+        # The LaunchAgent loads in every login session; another account's copy exits before
+        # reading anything (the config path does not even exist here).
+        self.assertEqual(launcher.main(["serve", "--config", "/nonexistent", "--account", "no-such-account"]),
+                         0 if os.name != "nt" else 2)
+        self.assertEqual(launcher.main(["serve", "--config", "/nonexistent", "--account", getpass.getuser()]), 2)
+
+
+class ArchiveTests(unittest.TestCase):
+    def archive(self, directory, members):
+        path = Path(directory, "runner.tar.gz")
+        with tarfile.open(path, "w:gz") as stream:
+            for member_name, kind, value, mode in members:
+                info = tarfile.TarInfo(member_name)
+                info.mode = mode
+                if kind == "file":
+                    data = value.encode()
+                    info.size = len(data)
+                    stream.addfile(info, io.BytesIO(data))
+                else:
+                    info.type, info.linkname = (tarfile.SYMTYPE if kind == "symlink" else tarfile.LNKTYPE), value
+                    stream.addfile(info)
+        import hashlib
+        return str(path), hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def test_python_without_the_data_filter_still_refuses_escapes(self):
+        # The Command Line Tools interpreter (3.9.6) has no tarfile.data_filter.
+        saved = getattr(tarfile, "data_filter", None)
+        if saved is not None:
+            del tarfile.data_filter
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                good = [("bin/run.sh", "file", "x", 0o4755), ("bin/link", "symlink", "run.sh", 0o777),
+                        ("bin/hard", "hardlink", "bin/run.sh", 0o4755)]
+                path, digest = self.archive(directory, good)
+                launcher.extract_runner(path, digest, str(Path(directory, "ok")))
+                self.assertEqual(Path(directory, "ok/bin/run.sh").stat().st_mode & 0o7777, 0o755)
+                self.assertEqual(Path(directory, "ok/bin/link").resolve(), Path(directory, "ok/bin/run.sh").resolve())
+                for index, bad in enumerate((("../escaped", "file", "x", 0o644), ("/abs", "file", "x", 0o644),
+                                             ("bin/out", "symlink", "../../out", 0o777),
+                                             ("bin/abs", "symlink", "/etc/passwd", 0o777),
+                                             ("bin/hard", "hardlink", "../x", 0o644),
+                                             ("dev", "fifo", "", 0o644))):
+                    with self.subTest(member=bad[0]):
+                        members = [bad] if bad[1] != "fifo" else []
+                        path, digest = self.archive(directory, members) if members else self.fifo(directory)
+                        with self.assertRaises(RuntimeError):
+                            launcher.extract_runner(path, digest, str(Path(directory, f"bad{index}")))
+        finally:
+            if saved is not None:
+                tarfile.data_filter = saved
+
+    def fifo(self, directory):
+        path = Path(directory, "fifo.tar.gz")
+        with tarfile.open(path, "w:gz") as stream:
+            info = tarfile.TarInfo("pipe")
+            info.type = tarfile.FIFOTYPE
+            stream.addfile(info)
+        import hashlib
+        return str(path), hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 class ReceiveTests(unittest.TestCase):
     def test_receive_accepts_one_valid_document(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -268,59 +401,6 @@ class ReceiveTests(unittest.TestCase):
                          json.dumps(host.document(label="self-hosted", runner_name=name(suffix="111111"))).encode()):
                 self.assertIsNotNone(launcher.receive(host.config, io.BytesIO(data)))
             self.assertEqual(sorted(path.name for path in host.spool.iterdir()), [f"{name()}.job"])
-
-
-class HookTests(unittest.TestCase):
-    def hook(self, directory, hook_python=sys.executable):
-        host = Host(directory, hook_python=hook_python)
-        hook_dir = Path(directory, "hook")
-        hook_dir.mkdir()
-        for file_name, text in launcher.hook_files(host.config, host.document(), str(hook_dir)).items():
-            Path(hook_dir, file_name).write_text(text)
-        return hook_dir / "job-started.sh"
-
-    def run_hook(self, hook, **env):
-        base = {"PATH": "/usr/bin:/bin", "GITHUB_REPOSITORY": REPO, "GITHUB_RUN_ID": RUN, "GITHUB_EVENT_NAME": "push",
-                "GITHUB_WORKFLOW_REF": f"{REPO}/.github/workflows/ci.yml@refs/heads/development",
-                "SECRET_FROM_THE_RUNNER": "leak"}
-        base.update(env)
-        return subprocess.run(["/bin/bash", str(hook)], env=base, capture_output=True, text=True)
-
-    def test_the_hook_runs_the_guard_with_a_cleared_environment(self):
-        with tempfile.TemporaryDirectory() as directory:
-            dump = Path(directory, "env.txt")
-            fake = Path(directory, "fake-python")
-            fake.write_text(f"#!/bin/bash\nenv > '{dump}'\necho \"$@\" >> '{dump}'\n")
-            fake.chmod(0o755)
-            self.assertEqual(self.run_hook(self.hook(directory, hook_python=str(fake))).returncode, 0)
-            seen = dict(line.split("=", 1) for line in dump.read_text().splitlines() if "=" in line)
-            self.assertNotIn("SECRET_FROM_THE_RUNNER", seen)
-            self.assertLessEqual(set(seen), {"PATH", "PWD", "SHLVL", "_", *launcher.GUARD_VARIABLES})
-            self.assertIn("-I -E", dump.read_text())
-
-    def test_the_guard_accepts_only_the_expected_run(self):
-        with tempfile.TemporaryDirectory() as directory:
-            hook = self.hook(directory)
-            event = Path(directory, "event.json")
-            event.write_text(json.dumps({"repository": {"full_name": REPO}}))
-            accepted = self.run_hook(hook, GITHUB_EVENT_PATH=str(event))
-            self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
-            refused = self.run_hook(hook, GITHUB_EVENT_PATH=str(event), GITHUB_RUN_ID="43556316999")
-            self.assertEqual(refused.returncode, 1)
-            self.assertIn("::error::Local runner guard refused this job", refused.stdout)
-
-    def test_the_windows_hook_clears_its_environment_and_stays_ascii(self):
-        with tempfile.TemporaryDirectory() as directory:
-            config = launcher.load_config(str(ROOT / "scripts/ci/jit/launcher-windows.example.json"))
-            document = {"run_id": RUN, "label": f"rawlab-windows-{RUN}",
-                        "runner_name": f"rawlab-jit-windows-ws125-s1-{RUN}-abcdef"}
-            files = launcher.hook_files(config, document, "C:\\RawLabCI\\jit\\runners\\x.hook")
-            script = files["job-started.ps1"]
-            script.encode("ascii")
-            self.assertIn("$info.EnvironmentVariables.Clear()", script)
-            self.assertIn(f"$info.FileName = '{config['hook_python']}'", script)
-            self.assertIn("-I -E", script)
-            self.assertEqual(json.loads(files["expected.json"])["run_id"], RUN)
 
 
 if __name__ == "__main__":

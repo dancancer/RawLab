@@ -2,13 +2,19 @@
 import json
 import os
 from pathlib import Path
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_job_guard as guard  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+WRAPPER = HERE / "jit" / "job-started.sh"
 
 REPO = "dancancer/RawLab"
 RUN = "43556316863"
@@ -62,28 +68,217 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(guard.check({"repository": REPO, "run_id": ""}, env(GITHUB_RUN_ID=""), PUSH))
         self.assertTrue(guard.check({"run_id": RUN}, env(GITHUB_REPOSITORY=""), PUSH))
 
-    def test_exit_codes(self):
+    def test_stays_python_39_compatible(self):
+        # The hook runs on the Command Line Tools python3 (3.9): no match statements, no 3.10+ syntax.
+        for path in (Path(guard.__file__), HERE / "jit_launcher.py"):
+            source = path.read_text()
+            compile(source, str(path), "exec", flags=0, dont_inherit=True, _feature_version=9)
+        self.assertEqual(os.path.basename(guard.__file__), "runner_job_guard.py")
+
+
+class TerminationTests(unittest.TestCase):
+    """A refusal must stop the runner: a failed hook alone lets `if: always()` steps and action
+    `pre:` scripts run (runner v2.339.1, JobExtension.cs / StepsRunner.cs)."""
+
+    def main(self, argv, environment=None):
+        calls = []
+        saved = dict(os.environ)
+        os.environ.clear()
+        os.environ.update(environment or {})
+        try:
+            code = guard.main(argv, terminate=calls.append)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+        return code, calls
+
+    def test_every_refusal_path_terminates_and_only_acceptance_does_not(self):
         with tempfile.TemporaryDirectory() as directory:
             expected, event = Path(directory, "expected.json"), Path(directory, "event.json")
             expected.write_text(json.dumps(EXPECTED))
             event.write_text(json.dumps(PUSH))
-            script = str(Path(guard.__file__))
-            base = {"PATH": "/usr/bin:/bin", **env(), "GITHUB_EVENT_PATH": str(event)}
-            run = lambda args, **changes: subprocess.run([sys.executable, "-I", "-E", script, *args],
-                                                         env={**base, **changes}, capture_output=True, text=True)
-            self.assertEqual(run([str(expected)]).returncode, 0)
-            refused = run([str(expected)], GITHUB_RUN_ID="1")
-            self.assertEqual(refused.returncode, 1)
-            self.assertIn("::error::", refused.stdout)
-            self.assertEqual(run([str(Path(directory, "missing.json"))]).returncode, 2)
-            self.assertEqual(run([]).returncode, 2)
+            good = {**env(), "GITHUB_EVENT_PATH": str(event)}
+            self.assertEqual(self.main([str(expected)], good), (0, []))
+            not_object = Path(directory, "list.json")
+            not_object.write_text("[]")
+            for reason, argv, environment in (
+                    ("another run", [str(expected)], {**good, "GITHUB_RUN_ID": "1"}),
+                    ("no argument", [], good),
+                    ("two arguments", [str(expected), str(expected)], good),
+                    ("empty argument", [""], good),
+                    ("missing expectation", [str(Path(directory, "missing.json"))], good),
+                    ("expectation not an object", [str(not_object)], good),
+                    ("no event payload", [str(expected)], env())):
+                with self.subTest(reason=reason):
+                    code, calls = self.main(argv, environment)
+                    self.assertEqual(code, 1)
+                    self.assertEqual(calls, [argv[0] if len(argv) == 1 else ""])
 
-    def test_stays_python_39_compatible(self):
-        # The hook may run on macOS's /usr/bin/python3 (3.9): no match statements, no 3.10+ syntax.
-        source = Path(guard.__file__).read_text()
-        compile(source, guard.__file__, "exec", flags=0, dont_inherit=True, _feature_version=9)
-        self.assertNotIn("match ", source.replace("matches", ""))
-        self.assertEqual(os.path.basename(guard.__file__), "runner_job_guard.py")
+    def test_an_unexpected_failure_still_terminates(self):
+        calls = []
+        original = guard.evaluate
+        guard.evaluate = lambda argv, env: 1 / 0
+        try:
+            self.assertEqual(guard.main(["x"], terminate=calls.append), 1)
+        finally:
+            guard.evaluate = original
+        self.assertEqual(calls, ["x"])
+
+    def test_targets_are_the_runner_chain_farthest_first(self):
+        # pid: (parent, command). 50 is the launcher's process (pid file), the root of the runner.
+        table = {1: (0, "launchd"), 40: (1, "jit_launcher.py"), 50: (40, "bash"), 60: (50, "bash"),
+                 70: (60, "/Volumes/RawLabCI/jit/runners/x/bin/Runner.Listener"),
+                 80: (70, "/Volumes/RawLabCI/jit/runners/x/bin/Runner.Worker"), 90: (80, "bash"), 100: (90, "python3")}
+        self.assertEqual(guard.runner_targets(table, 100, 50), [80, 50, 60, 70, 90])
+        # Without a usable pid file: the Runner.* ancestors, never the launcher or init.
+        self.assertEqual(guard.runner_targets(table, 100, None), [80, 70])
+        self.assertEqual(guard.runner_targets(table, 100, 4242), [80, 4242, 70])
+        windows = {4: (0, "System"), 500: (4, "cmd.exe"), 600: (500, "Runner.Listener.exe"),
+                   700: (600, "Runner.Worker.exe"), 800: (700, "pwsh.exe"), 900: (800, "python.exe")}
+        self.assertEqual(guard.runner_targets(windows, 900, 500), [700, 500, 600, 800])
+        self.assertEqual(guard.runner_targets(windows, 900, None), [700, 600])
+        self.assertEqual(guard.runner_targets({}, 100, 50), [50])
+        self.assertEqual(guard.runner_targets({}, 100, None), [])
+        looped = {100: (90, "python3"), 90: (80, "bash"), 80: (90, "Runner.Worker")}
+        self.assertEqual(guard.runner_targets(looped, 100, None), [80])
+
+    def test_the_pid_file_sits_next_to_the_expectation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            expectation = str(Path(directory, "expected.json"))
+            self.assertIsNone(guard.read_runner_pid(expectation))
+            for text, pid in (("1234\n", 1234), ("1\n", None), ("x", None), ("", None)):
+                Path(directory, "pid").write_text(text)
+                self.assertEqual(guard.read_runner_pid(expectation), pid)
+            self.assertIsNone(guard.read_runner_pid(""))
+
+
+@unittest.skipIf(os.name == "nt", "POSIX process tree")
+class FakeRunnerTreeTests(unittest.TestCase):
+    """A fake runner, root first: launcher's process (session leader, pid file) -> Runner.Worker
+    (a copy of bash under that name) -> hook. The worker runs the hook like the runner
+    (`bash -e <hook>`), then an `if: always()` step that leaves a marker. Each tree is its own
+    session, so nothing outside it can be hit.
+    """
+
+    WORKER = """
+bash -e "$HOOK"
+echo "$?" > "$OUT/hook-exit"
+echo ran > "$OUT/always-step"
+"""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory, True)
+        self.libexec = self.directory / "libexec"
+        self.libexec.mkdir()
+        shutil.copy(WRAPPER, self.libexec / "job-started.sh")
+        shutil.copy(guard.__file__, self.libexec / "runner_job_guard.py")
+        self.hook_dir = self.directory / "runner.hook"
+        self.hook_dir.mkdir()
+        (self.hook_dir / "expected.json").write_text(json.dumps(EXPECTED))
+        self.out = self.directory / "out"
+        self.out.mkdir()
+        self.event = self.directory / "event.json"
+        self.event.write_text(json.dumps(PUSH))
+        (self.directory / "worker.sh").write_text(self.WORKER)
+        self.worker = self.directory / "bin" / "Runner.Worker"
+        self.worker.parent.mkdir()
+        shutil.copy("/bin/bash", self.worker)
+
+    def run_tree(self, **changes):
+        environment = {"PATH": "/usr/bin:/bin", **env(), "GITHUB_EVENT_PATH": str(self.event),
+                       "HOOK": str(self.libexec / "job-started.sh"), "OUT": str(self.out),
+                       "RAWLAB_JIT_EXPECTATION": str(self.hook_dir / "expected.json"),
+                       "ACTIONS_RUNTIME_TOKEN": "runner-secret"}
+        environment.update(changes)
+        environment = {key: value for key, value in environment.items() if value is not None}
+        root = subprocess.Popen(
+            ["/bin/bash", "-c", 'echo $$ > "$1/pid"; "$2" "$3"; echo done > "$4/root-continued"', "root",
+             str(self.hook_dir), str(self.worker), str(self.directory / "worker.sh"), str(self.out)],
+            env=environment, start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            output, _ = root.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            os.killpg(root.pid, signal.SIGKILL)
+            raise
+        self.group = root.pid
+        return root.returncode, output.decode(errors="replace")
+
+    def ran(self, marker):
+        return (self.out / marker).exists()
+
+    def assert_tree_gone(self, output):
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            try:
+                os.killpg(self.group, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.05)
+        self.fail(f"processes of the runner's group survived: {output}")
+
+    def test_the_expected_run_continues(self):
+        code, output = self.run_tree()
+        self.assertEqual(code, 0, output)
+        self.assertTrue(self.ran("always-step"), output)
+        self.assertEqual((self.out / "hook-exit").read_text().strip(), "0")
+        self.assertIn("accepted", output)
+
+    def test_a_refused_job_runs_no_later_step(self):
+        for reason, changes in (("another run", {"GITHUB_RUN_ID": "43556316999"}),
+                                ("fork pull request", {"GITHUB_EVENT_NAME": "pull_request"}),
+                                ("no expectation", {"RAWLAB_JIT_EXPECTATION": None})):
+            with self.subTest(reason=reason):
+                for marker in ("always-step", "hook-exit", "root-continued"):
+                    (self.out / marker).unlink(missing_ok=True)
+                code, output = self.run_tree(**changes)
+                self.assertIn("::error::Local runner guard", output)
+                for marker in ("always-step", "hook-exit"):
+                    self.assertFalse(self.ran(marker), f"{marker} ran after a refusal: {output}")
+                if changes.get("RAWLAB_JIT_EXPECTATION", "") is not None:
+                    self.assertEqual(code, -signal.SIGKILL, output)  # the pid file names the whole tree
+                self.assert_tree_gone(output)
+
+    def test_the_wrapper_stops_the_runner_when_the_guard_does_not(self):
+        for reason, guard_source in (("guard exits without stopping", "import sys\nsys.exit(1)\n"),
+                                     ("guard crashes", "raise SystemExit(\"broken\")\n"),
+                                     ("guard missing", None)):
+            with self.subTest(reason=reason):
+                for marker in ("always-step", "hook-exit", "root-continued"):
+                    (self.out / marker).unlink(missing_ok=True)
+                target = self.libexec / "runner_job_guard.py"
+                target.unlink(missing_ok=True)
+                if guard_source is not None:
+                    target.write_text(guard_source)
+                code, output = self.run_tree()
+                self.assertEqual(code, -signal.SIGKILL, output)
+                for marker in ("always-step", "hook-exit", "root-continued"):
+                    self.assertFalse(self.ran(marker), f"{marker} ran: {output}")
+                self.assert_tree_gone(output)
+
+    def test_the_guard_sees_only_the_passed_variables(self):
+        dump = self.out / "env.json"
+        (self.libexec / "runner_job_guard.py").write_text(
+            f"import json, os, sys\njson.dump(dict(os.environ), open({str(dump)!r}, 'w'))\n"
+            f"json.dump(sys.flags.isolated, open({str(dump) + '.isolated'!r}, 'w'))\n")
+        code, output = self.run_tree()
+        self.assertEqual(code, 0, output)
+        seen = json.loads(dump.read_text())
+        self.assertNotIn("ACTIONS_RUNTIME_TOKEN", seen)
+        self.assertLessEqual(set(seen), {"PATH", *guard.PASSED_VARIABLES, "LC_CTYPE", "__CF_USER_TEXT_ENCODING"})
+        self.assertEqual(seen["PATH"], "/usr/bin:/bin")
+        self.assertEqual(json.loads(Path(str(dump) + ".isolated").read_text()), 1)
+
+    def test_the_windows_wrapper_clears_its_environment_and_stops_the_runner(self):
+        script = (HERE / "jit" / "job-started.ps1").read_bytes()
+        script.decode("ascii")  # Windows PowerShell 5.1 reads BOM-less files in the system code page
+        text = script.decode()
+        self.assertIn("$info.EnvironmentVariables.Clear()", text)
+        self.assertIn("Join-Path $PSScriptRoot 'runner_job_guard.py'", text)
+        self.assertIn("if ($status -eq 0) { exit 0 }", text)
+        self.assertIn("taskkill.exe", text)
+        for name in guard.PASSED_VARIABLES:
+            self.assertIn(f"'{name}'", text)
 
 
 if __name__ == "__main__":

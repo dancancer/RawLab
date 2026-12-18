@@ -3,13 +3,11 @@
   "pool": "apple",
   "host": "mini",
   "slots": 2,
-  "spool": "/opt/rawlab-jit/spool/apple",
+  "spool": "/Volumes/RawLabCI/jit/spool",
   "runners_root": "/Volumes/RawLabCI/jit/runners",
   "work_root": "/Volumes/RawLabCI/work",
   "runner_archive": "/Volumes/RawLabCI/jit/actions-runner-osx-arm64.tar.gz",
   "runner_archive_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-  "hook_python": "/Volumes/RawLabCI/venv/bin/python3",
-  "guard_script": "/Volumes/RawLabCI/jit/bin/runner_job_guard.py",
   "runner_env": {
     "DEVELOPER_DIR": "/Volumes/RawLabCI/tools/Xcode.app/Contents/Developer",
     "CARGO_HOME": "/Volumes/RawLabCI/rust/cargo",
@@ -30,5 +28,7 @@
     "/usr/sbin",
     "/sbin"
   ],
-  "slot_dirs": ["/Volumes/RawLabCI/tmp/slot{slot}"]
+  "slot_dirs": [
+    "/Volumes/RawLabCI/tmp/slot{slot}"
+  ]
 }
