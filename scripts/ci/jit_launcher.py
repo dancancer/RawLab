@@ -7,7 +7,8 @@ the run id it was registered for, a slot and that slot's persistent work folder.
   receive  The ssh forced command of the dispatcher's delivery key: read one job document from
            stdin, check it against this host's configuration and drop it into the spool.
   serve    Watch the spool. Each job file is read and deleted at once, checked again, and started
-           in a fresh runner directory unpacked from a SHA-256-pinned runner archive. The runner's
+           in the slot's runner directory (runners_root/slot<N>), emptied and unpacked afresh from
+           a SHA-256-pinned runner archive for every runner. The runner's
            .env points the job-started hook at the wrapper installed next to this file
            (job-started.sh or job-started.ps1) and at this runner's expectation, so a runner that
            is handed any other job is stopped before its next step (runner_job_guard.py). The
@@ -60,6 +61,12 @@ DEFAULT_MAX_AGE = 600
 # GitHub stops a job after 6 hours; the backstop adds time for checkout, hooks and log upload.
 DEFAULT_JOB_TIMEOUT = 6 * 3600 + 1800
 KILL_GRACE = 60
+# A slot's runner directory: runners_root/slot<N>. Stable per slot, because macOS asks once per
+# executable path (and code signature) whether Runner.Listener may open files on a removable volume
+# (TCC). A new path for every runner raised that dialog again for every job, and the runner stalled
+# until someone answered it in the CI account's session. The registration name stays per runner.
+SLOT_DIRECTORY = re.compile(r"^slot([1-9][0-9]?)$")
+STALE_STOP_TRIES = 10
 LOG_KEEP_SECONDS = 7 * 86400
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # Never forwarded to a runner or written to its .env: the hook and JIT input are the launcher's,
@@ -463,6 +470,7 @@ def _windows_in_use(path):
     it, so it cannot be renamed. A directory that can be renamed is removed."""
     if not os.path.lexists(path):
         return False
+    _remove_tree(path + ".gone")  # a leftover from an earlier removal would block the rename
     try:
         os.rename(path, path + ".gone")
     except OSError:
@@ -487,11 +495,13 @@ class Launcher:
         self.unreadable = set()
 
     # Paths -----------------------------------------------------------------------------------
-    def runner_dir(self, name):
-        return _paths(self.config).join(self.config["runners_root"], name)
+    def runner_dir(self, slot):
+        """The slot's runner directory, the same for every runner of the slot (SLOT_DIRECTORY)."""
+        return _paths(self.config).join(self.config["runners_root"], f"slot{int(slot)}")
 
-    def hook_dir(self, name):
-        return self.runner_dir(name) + ".hook"
+    def hook_dir(self, slot):
+        """The slot's expectation and pid file, outside the runner directory."""
+        return self.runner_dir(slot) + ".hook"
 
     def log_path(self, name):
         return _paths(self.config).join(self.config["runners_root"], "logs", f"{name}.log")
@@ -559,14 +569,58 @@ class Launcher:
         env["ACTIONS_RUNNER_INPUT_JITCONFIG"] = document["encoded_jit_config"]
         return env
 
-    def start(self, document):
-        config, name, slot = self.config, document["runner_name"], document["slot"]
-        runner_dir, hook_dir = self.runner_dir(name), self.hook_dir(name)
-        jobs_path = self.job_path(document)
-        env = self.runner_environment(document)
+    def _own_processes(self):
+        """(pid, command line) of this account's processes."""
+        result = self._run(["/bin/ps", "-U", str(os.getuid()), "-o", "pid=,command="], capture_output=True, text=True)
+        processes = []
+        for line in result.stdout.splitlines():
+            pid, _, command = line.strip().partition(" ")
+            if pid.isdigit():
+                processes.append((int(pid), command))
+        return processes
+
+    def _stop_processes_in(self, directory):
+        """Kill this account's processes that run something from `directory` (a previous runner of
+        the slot that has not fully exited: its listener, worker or an action's node), and make sure
+        they are gone before the directory is replaced."""
+        needle = directory.rstrip("/") + "/"  # slot1/ must not match slot10/
+        for attempt in range(STALE_STOP_TRIES):
+            pids = [pid for pid, command in self._own_processes() if needle in command and pid != os.getpid()]
+            if not pids:
+                return
+            if attempt == 0:
+                self.log(f"stopping leftover processes of {directory}: {', '.join(map(str, pids))}")
+            for pid in pids:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            time.sleep(0.2)
+        raise RuntimeError(f"processes still run from {directory}")
+
+    def clear_slot(self, slot, directories=None):
+        """Remove a slot's runner and hook directories, after stopping whatever still runs from the
+        runner directory. RuntimeError when that is not possible: a slot's next runner always starts
+        from a fresh copy of the pinned archive, and nothing of the previous one survives."""
+        runner_dir, hook_dir = directories or (self.runner_dir(slot), self.hook_dir(slot))
+        for path in (runner_dir, hook_dir):
+            if os.path.islink(path):
+                raise RuntimeError(f"{path} is a symbolic link; remove it by hand")
+        if _windows(self.config):
+            if _windows_in_use(runner_dir):
+                raise RuntimeError(f"{runner_dir} is still in use")
+        elif os.path.lexists(runner_dir):
+            self._stop_processes_in(runner_dir)
         for path in (runner_dir, hook_dir):
             if not _remove_tree(path):
                 raise RuntimeError(f"cannot clear {path}")
+
+    def start(self, document):
+        config, name, slot = self.config, document["runner_name"], document["slot"]
+        runner_dir, hook_dir = self.runner_dir(slot), self.hook_dir(slot)
+        jobs_path = self.job_path(document)
+        env = self.runner_environment(document)
+        self.clear_slot(slot)
         extract_runner(config["runner_archive"], config["runner_archive_sha256"], runner_dir)
         os.makedirs(hook_dir, mode=0o700)
         expectation = _paths(config).join(hook_dir, "expected.json")
@@ -587,8 +641,8 @@ class Launcher:
                 command = [_paths(config).join(runner_dir, "run.sh")]
                 process = self._popen(command, cwd=runner_dir, env=env, stdin=subprocess.DEVNULL, stdout=output,
                                       stderr=subprocess.STDOUT, start_new_session=True)
-        record = {"name": name, "process": process, "pid": process.pid,
-                  "deadline": self.clock() + config["job_timeout"], "killed": None}
+        record = {"name": name, "slot": slot, "dir": runner_dir, "hook": hook_dir, "process": process,
+                  "pid": process.pid, "deadline": self.clock() + config["job_timeout"], "killed": None}
         try:
             # The guard finds the runner's process tree through this file.
             _write(_paths(config).join(hook_dir, "pid"), f"{process.pid}\n")
@@ -602,13 +656,13 @@ class Launcher:
         if record["process"] is not None:
             return record["process"].poll() is None
         if _windows(self.config):
-            return _windows_in_use(self.runner_dir(record["name"]))
+            return _windows_in_use(record["dir"])
         try:
             os.kill(record["pid"], 0)
         except (ProcessLookupError, PermissionError):
             return False
         result = self._run(["/bin/ps", "-o", "command=", "-p", str(record["pid"])], capture_output=True, text=True)
-        return self.runner_dir(record["name"]) in result.stdout
+        return record["dir"].rstrip("/") + "/" in result.stdout
 
     def _kill(self, record, force):
         if _windows(self.config):
@@ -632,40 +686,61 @@ class Launcher:
                 continue
             code = record["process"].returncode if record["process"] is not None else None
             self.log(f"{record['name']} exited ({code if code is not None else 'adopted'}); slot {slot} free")
-            _remove_tree(self.runner_dir(record["name"]))
-            _remove_tree(self.hook_dir(record["name"]))
+            if record["process"] is not None and not _windows(self.config):
+                try:  # what the job left in the runner's process group (started as its own session)
+                    os.killpg(record["pid"], signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            try:
+                self.clear_slot(slot, (record["dir"], record["hook"]))
+            except (OSError, RuntimeError) as error:
+                self.log(f"could not clear slot {slot} yet: {error}; its next runner clears it first")
             del self.running[slot]
 
     def adopt_leftovers(self):
-        """After a launcher restart: runners still running keep their slot; the rest are removed."""
+        """After a launcher restart: runners still running keep their slot; the rest are removed.
+
+        Also handles runner directories named after their registration (the layout before
+        SLOT_DIRECTORY), so a launcher update does not strand a runner that is still running.
+        """
         root = self.config["runners_root"]
         if not os.path.isdir(root):
             os.makedirs(root, exist_ok=True)
             return
+        found = {}
         for entry in os.scandir(root):
             if entry.name.endswith(".gone"):
                 _remove_tree(entry.path)
                 continue
-            name = entry.name[:-5] if entry.name.endswith(".hook") else entry.name
-            match = RUNNER_NAME.match(name)
-            if not match:
-                continue
-            slot = int(match.group(3))
-            if slot in self.running or match.group(2) != self.config["host"]:
-                continue
-            try:
-                with open(_paths(self.config).join(self.hook_dir(name), "pid"), encoding="utf-8") as stream:
-                    pid = int(stream.read().strip())
-            except (OSError, ValueError):
-                pid = None
-            record = {"name": name, "process": None, "pid": pid, "killed": None,
-                      "deadline": self.clock() + self.config["job_timeout"]}
-            if pid is not None and self._alive(record):
-                self.running[slot] = record
-                self.log(f"adopted running {name} in slot {slot}")
+            base = entry.name[:-5] if entry.name.endswith(".hook") else entry.name
+            match, old = SLOT_DIRECTORY.match(base), RUNNER_NAME.match(base)
+            if match:
+                slot = int(match.group(1))
+            elif old and old.group(2) == self.config["host"]:
+                slot = int(old.group(3))
             else:
-                _remove_tree(self.runner_dir(name))
-                _remove_tree(self.hook_dir(name))
+                continue
+            found.setdefault(slot, set()).add(base)
+        paths = _paths(self.config)
+        for slot in sorted(found):
+            for base in sorted(found[slot]):
+                runner_dir = paths.join(root, base)
+                hook_dir = runner_dir + ".hook"
+                try:
+                    with open(paths.join(hook_dir, "pid"), encoding="utf-8") as stream:
+                        pid = int(stream.read().strip())
+                except (OSError, ValueError):
+                    pid = None
+                record = {"name": base, "slot": slot, "dir": runner_dir, "hook": hook_dir, "process": None,
+                          "pid": pid, "killed": None, "deadline": self.clock() + self.config["job_timeout"]}
+                if slot not in self.running and pid is not None and self._alive(record):
+                    self.running[slot] = record
+                    self.log(f"adopted running {base} in slot {slot}")
+                    continue
+                try:
+                    self.clear_slot(slot, (runner_dir, hook_dir))
+                except (OSError, RuntimeError) as error:
+                    self.log(f"could not clear {runner_dir}: {error}")
 
     def prune_logs(self):
         directory = _paths(self.config).join(self.config["runners_root"], "logs")
@@ -697,8 +772,10 @@ class Launcher:
                 self.start(document)
             except (OSError, RuntimeError, ValueError, tarfile.TarError, zipfile.BadZipFile) as error:
                 self.log(f"could not start {document['runner_name']}: {error}")
-                _remove_tree(self.runner_dir(document["runner_name"]))
-                _remove_tree(self.hook_dir(document["runner_name"]))
+                try:
+                    self.clear_slot(slot)
+                except (OSError, RuntimeError) as failure:
+                    self.log(f"could not clear slot {slot}: {failure}")
 
     def serve(self):
         here = os.path.dirname(self.hook_wrapper)

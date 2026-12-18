@@ -137,8 +137,10 @@ runner config at a time.
   that holds. The token never reaches a pool host. Phase 1: the Mac mini, as `rawlab-ci`.
 - **Launcher** (`jit_launcher.py serve`, one per host, as the CI account): reads and deletes each job
   file at once, checks it against its own config (repository, pool, host, slot, label bound to the
-  run id, work folder, and the same runner config check as `receive`), unpacks the SHA-256-pinned runner archive into a fresh directory, writes
-  `.env` and the expectation, starts `run.sh` / `run.cmd` as its own process group, and records that
+  run id, work folder, and the same runner config check as `receive`), empties the slot's runner
+  folder `runners_root/slot<N>` (refusing a symlink, after killing any process of the CI account
+  that still runs something from it) and unpacks the SHA-256-pinned runner archive there afresh,
+  writes `.env` and the expectation (`slot<N>.hook`), starts `run.sh` / `run.cmd` as its own process group, and records that
   process in a pid file for the guard (a runner whose pid file cannot be written is killed).
   `run.sh` and `run-helper.sh` call `dirname`, `readlink`, `cp` and `rm` by name before the listener
   reads `.env`, so the runner starts with only the hook shell folder and system folders on `PATH`
@@ -148,8 +150,11 @@ runner config at a time.
   the worker and the hook inherit (`run.sh`, `run.cmd` and the listener never read a `.path` file;
   only the service wrapper `runsvc.sh` does). The runner config travels in
   `ACTIONS_RUNNER_INPUT_JITCONFIG` (the runner reads and clears it). One runner per slot at a time,
-  because a slot's work folder persists between jobs; a 6.5-hour backstop stops a stuck runner; the
-  runner directory is deleted when it exits. On the Mac mini it
+  because a slot's work folder persists between jobs; a 6.5-hour backstop stops a stuck runner; when
+  a runner exits, the rest of its process group is killed and its slot folder emptied. The folder
+  path stays the same for every runner of a slot because macOS approves the removable-volume access
+  of `Runner.Listener` per executable path (see "Pool host on an external volume"); the
+  registration name and label still change per runner, and each run keeps its own log. On the Mac mini it
   runs from the LaunchAgent `com.rawlab.jit-launcher.plist` in the CI account's login session,
   which iOS simulators need; it writes `/Volumes/RawLabCI/jit/logs/launcher.log`, opened by itself
   after the account check (no symlink, only a regular file; the agent has no `StandardOutPath`); it

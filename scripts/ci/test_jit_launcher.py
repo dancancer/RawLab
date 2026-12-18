@@ -52,7 +52,17 @@ cp -f "$here/run.sh" "$here/run-helper.sh"
   echo "expectation=$(cat "$expectation")"
   sleep 0.2  # the launcher writes the pid file right after starting this process
   [ "$(cat "${expectation%/*}/pid")" = "$$" ] && echo "pid=root" || echo "pid=other"
+  [ -e previous-run ] && echo "previous=$(cat previous-run)" || echo "previous=none"
 } > "$REPORT_DIR/$(basename "$PWD").report"
+echo "$(basename "$PWD")" > previous-run
+if [ -n "${FAKE_STRAY:-}" ]; then
+  # Something that outlives the runner in its own session, running from the runner directory.
+  "$FAKE_PYTHON" -c 'import os, time; os.setsid(); time.sleep(60)' "$PWD/bin/Runner.Worker" &
+  echo $! >> "$REPORT_DIR/stray.pids"
+  # And a job leftover in the runner's own process group, with nothing of the directory in its name.
+  /bin/sleep 61 &
+  echo $! >> "$REPORT_DIR/stray.pids"
+fi
 sleep "${FAKE_SLEEP:-0}"
 """
 
@@ -293,7 +303,7 @@ class LauncherTests(unittest.TestCase):
             self.assertIn(1, host.launcher.running)
             self.assertEqual(host.files_containing(document["encoded_jit_config"]), [])
             host.wait()
-            report = (host.reports / f"{name()}.report").read_text()
+            report = (host.reports / "slot1.report").read_text()
             self.assertIn("jit=yes", report)
             self.assertIn("token=no", report)
             self.assertIn(f"TMPDIR={host.root / 'tmp' / 'slot1'}", report)
@@ -308,7 +318,7 @@ class LauncherTests(unittest.TestCase):
             self.assertIn("dotpath=no", report)
             self.assertIn("shellvars=\n", report)
             self.assertIn(f"ACTIONS_RUNNER_HOOK_JOB_STARTED={host.hook_wrapper}\n", report)
-            expectation = host.root / "runners" / f"{name()}.hook" / "expected.json"
+            expectation = host.root / "runners" / "slot1.hook" / "expected.json"
             self.assertIn(f"RAWLAB_JIT_EXPECTATION={expectation}\n", report)
             expected = json.loads(report.split("expectation=", 1)[1].splitlines()[0])
             self.assertEqual((expected["repository"], expected["run_id"]), (REPO, RUN))
@@ -376,7 +386,7 @@ class LauncherTests(unittest.TestCase):
             host.launcher.step()
             self.assertEqual(host.launcher.running, {})
             self.assertFalse((host.root / "runners" / "escaped").exists())
-            self.assertFalse(Path(host.config["runners_root"], name()).exists())
+            self.assertFalse(Path(host.config["runners_root"], "slot1").exists())
 
     def test_a_restarted_launcher_adopts_running_runners_and_clears_the_rest(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -385,18 +395,119 @@ class LauncherTests(unittest.TestCase):
             host.drop(host.document())
             host.launcher.step()
             process = host.launcher.running[1]["process"]
-            stale = Path(host.config["runners_root"], name(2, "fedcba"))
-            stale.mkdir()
+            # Leftovers of slot 2 in both layouts: named after the registration (before stable slot
+            # folders) and the slot folder itself.
+            stale = [Path(host.config["runners_root"], name(2, "fedcba")), Path(host.config["runners_root"], "slot2"),
+                     Path(host.config["runners_root"], "slot2.hook")]
+            for path in stale:
+                path.mkdir()
             restarted = launcher.Launcher(host.config, log=host.logs.append)
             restarted.adopt_leftovers()
             self.assertEqual(set(restarted.running), {1})
-            self.assertFalse(stale.exists())
+            self.assertEqual(restarted.running[1]["dir"], str(Path(host.config["runners_root"], "slot1")))
+            self.assertEqual([path for path in stale if path.exists()], [])
             process.wait(timeout=10)
             restarted.reap()
             self.assertEqual(restarted.running, {})
 
 
 NO_POSIX_PERMISSIONS = os.name == "nt" or os.geteuid() == 0
+
+
+class SlotDirectoryTests(unittest.TestCase):
+    """Go-live: macOS asks once per executable path whether Runner.Listener may use a removable
+    volume (TCC), so each slot keeps one runner directory; every runner still starts from a fresh
+    copy, and nothing the previous runner of the slot left running from it survives."""
+
+    def stray_pids(self, host):
+        path = host.reports / "stray.pids"
+        return [int(line) for line in path.read_text().split()] if path.exists() else []
+
+    def assert_gone(self, pid):
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.05)
+        self.fail(f"process {pid} still runs from a replaced runner directory")
+
+    @unittest.skipIf(os.name == "nt", "POSIX processes")
+    def test_a_slot_keeps_its_runner_directory_and_nothing_of_the_previous_runner_survives(self):
+        with tempfile.TemporaryDirectory() as directory:
+            host = Host(directory)
+            host.launcher.environ.update(FAKE_STRAY="1", FAKE_PYTHON=sys.executable)
+            folders = []
+            for suffix in ("abcdef", "123456"):
+                host.drop(host.document(runner_name=name(suffix=suffix)))
+                host.launcher.step()
+                folders.append(host.launcher.running[1]["dir"])
+                host.wait()
+                self.assertNotIn(1, host.launcher.running)
+                report = (host.reports / "slot1.report").read_text()
+                self.assertIn("previous=none\n", report)  # a fresh copy, nothing of the previous runner
+                self.assertIn(f"RAWLAB_JIT_EXPECTATION={host.root / 'runners' / 'slot1.hook' / 'expected.json'}\n",
+                              report)
+                for pid in self.stray_pids(host):
+                    self.assert_gone(pid)
+            self.assertEqual(folders, [str(host.root / "runners" / "slot1")] * 2)
+            # Each run keeps its own log, named after its registration.
+            self.assertEqual(sorted(path.name for path in (host.root / "runners" / "logs").iterdir()),
+                             sorted(f"{name(suffix=suffix)}.log" for suffix in ("abcdef", "123456")))
+            self.assertEqual(sorted(path.name for path in (host.root / "runners").iterdir()), ["logs"])
+            # Another slot has its own directory.
+            host.launcher.environ.pop("FAKE_STRAY")
+            host.drop(host.document(slot=2, runner_name=name(2), work_folder=str(host.root / "work" / "slot2")))
+            host.launcher.step()
+            self.assertEqual(host.launcher.running[2]["dir"], str(host.root / "runners" / "slot2"))
+            host.wait(slot=2)
+
+    @unittest.skipIf(os.name == "nt", "POSIX processes")
+    def test_whatever_still_runs_from_a_slot_directory_is_stopped_before_it_is_replaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            host = Host(directory)
+            slot_dir = host.root / "runners" / "slot1"
+            (slot_dir / "bin").mkdir(parents=True)
+            (slot_dir / "previous-run").write_text("left behind")
+            # A launcher restart in between: nothing in memory knows about this process.
+            stray = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)",
+                                      str(slot_dir / "bin" / "Runner.Listener")], start_new_session=True)
+            neighbour = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)",
+                                          str(host.root / "runners" / "slot10" / "bin" / "Runner.Listener")],
+                                         start_new_session=True)
+            try:
+                host.drop(host.document())
+                host.launcher.step()
+                self.assertIsNotNone(stray.wait(timeout=10))
+                self.assertIsNone(neighbour.poll(), "slot1 must not match slot10")
+                self.assertIn(1, host.launcher.running, host.logs)
+                host.wait()
+                self.assertIn("previous=none\n", (host.reports / "slot1.report").read_text())
+                self.assertTrue(any(line.startswith(f"stopping leftover processes of {slot_dir}") for line in host.logs),
+                                host.logs)
+            finally:
+                for process in (stray, neighbour):
+                    if process.poll() is None:
+                        process.kill()
+                    process.wait(timeout=10)
+
+    def test_a_slot_directory_that_is_a_symbolic_link_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            host = Host(directory)
+            elsewhere = host.root / "elsewhere"
+            elsewhere.mkdir()
+            (elsewhere / "keep").write_text("x")
+            (host.root / "runners").mkdir()
+            for link in ("slot1", "slot1.hook"):
+                with self.subTest(link=link):
+                    (host.root / "runners" / link).symlink_to(elsewhere)
+                    host.drop(host.document())
+                    host.launcher.step()
+                    self.assertEqual(host.launcher.running, {})
+                    self.assertTrue(any("symbolic link" in line for line in host.logs), host.logs)
+                    self.assertEqual([path.name for path in elsewhere.iterdir()], ["keep"])
+                    (host.root / "runners" / link).unlink()
 
 
 class HookShellTests(unittest.TestCase):
@@ -476,7 +587,7 @@ class HookShellTests(unittest.TestCase):
             host.launcher.step()
             self.assertIn(1, host.launcher.running, host.logs)
             host.wait()
-            self.assertIn(f"listener_path=/bin:{planted}:/usr/bin:/bin\n", (host.reports / f"{name()}.report").read_text())
+            self.assertIn(f"listener_path=/bin:{planted}:/usr/bin:/bin\n", (host.reports / "slot1.report").read_text())
 
     def test_tools_planted_in_the_jobs_path_never_run_while_the_runner_starts(self):
         # Review L-1 (round 3): a job can drop `cp` or `dirname` into cargo/bin or the venv; run.sh
@@ -494,7 +605,7 @@ class HookShellTests(unittest.TestCase):
             host.launcher.step()
             self.assertIn(1, host.launcher.running, host.logs)
             host.wait()
-            report = (host.reports / f"{name()}.report").read_text()
+            report = (host.reports / "slot1.report").read_text()
             self.assertFalse(marker.exists(), marker.read_text() if marker.exists() else "")
             self.assertIn(f"ACTIONS_RUNNER_HOOK_JOB_STARTED={host.hook_wrapper}\n", report)
             # The jobs still get the configured folders, behind the hook shell folder.
