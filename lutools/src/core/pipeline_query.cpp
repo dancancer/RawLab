@@ -5,6 +5,7 @@
 #include "core/pipeline_field_caches.h"
 #include "core/pipeline_runtime.h"
 #include "core/pipeline_viewport_cache.h"
+#include "core/photo_gpu_stages.h"
 #include "sony2fuji/dcp_look.h"
 #include "sony2fuji/sony2fuji.h"
 
@@ -14,6 +15,59 @@
 #include <utility>
 
 namespace sony2fuji {
+namespace {
+
+// 与 PipelineRenderEngine 给 local_ 赋值的规则一致：基础色调场只在 v3 控件下生效，几何在 GPU 上做，
+// Analog 先换成渲染时实际使用的选项。
+void finishPhotoGpuQueryParams(RenderParams& params, ProcessingVersion processingVersion) {
+    params.basicV3 = usesBasicV3Controls(processingVersion);
+    params.basicTone = params.basicV3 ? BasicToneV3{-params.highlights, params.shadows} : BasicToneV3{};
+    params.applyGeometryOnGpu = params.geometry.active();
+    params.analog = analogOptionsForRender(params.analog);
+}
+
+} // namespace
+
+RenderParams photoGpuQueryParams(const PipelineEditState& state) {
+    RenderParams params;
+    if (state.hasCommittedEditState) {
+        // 锐化与高光/阴影随每次渲染的参数传入，会话里只有提交过的编辑状态记着它们。
+        params.sharpening = state.committedEditState.sharpening;
+        params.highlights = state.committedEditState.highlights;
+        params.shadows = state.committedEditState.shadows;
+    }
+    params.chromaDenoise = state.chromaDenoise;
+    params.effects = state.photoEffects;
+    params.filmOptics = state.filmOptics;
+    params.analog = state.analog;
+    params.atmosphere = state.atmosphere;
+    params.sharpenV2 = state.sharpenV2;
+    params.defringe = state.defringe;
+    params.localMasks = state.localMasks;
+    params.spotHeal = state.spotHeal;
+    params.geometry = state.geometry;
+    finishPhotoGpuQueryParams(params, state.processingVersion);
+    return params;
+}
+
+RenderParams photoGpuQueryParams(const CanonicalEditState& edit, const GeometryOptions& geometry) {
+    RenderParams params;
+    params.sharpening = edit.sharpening;
+    params.highlights = edit.highlights;
+    params.shadows = edit.shadows;
+    params.chromaDenoise = edit.chromaDenoise;
+    params.effects = edit.effects;
+    params.filmOptics = edit.filmOptics;
+    params.analog = edit.analog;
+    params.atmosphere = edit.atmosphere;
+    params.sharpenV2 = edit.sharpenV2;
+    params.defringe = edit.defringe;
+    params.localMasks = edit.localMasks;
+    params.spotHeal = edit.spotHeal;
+    params.geometry = geometry;
+    finishPhotoGpuQueryParams(params, edit.processingVersion);
+    return params;
+}
 
 ProcessingVersion Pipeline::processingVersion() const noexcept {
     return state_->processingVersion;
@@ -376,6 +430,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     bool channelCurvesGpuSupported = true;
     bool localMasksCurveGpuSupported = true;
     bool hasPreLookLinearStages = false;
+    RenderParams stageParams;
     bool spatialActive = false;
     std::string lookPath;
     float lookStrength = 1.0f;
@@ -390,6 +445,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
         filmOptics = state_->filmOptics;
         analog = state_->analog;
         hasPreLookLinearStages = state_->spotHeal.active() || state_->localMasks.active();
+        stageParams = photoGpuQueryParams(*state_);
         spatialActive = hasPreLookLinearStages || state_->defringe.active() ||
             state_->atmosphere.active() || state_->chromaDenoise != 0 ||
             (state_->hasCommittedEditState && state_->committedEditState.sharpening > 0.0f &&
@@ -432,6 +488,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
             filmOptics = parsed.filmOptics;
             analog = parsed.analog;
             hasPreLookLinearStages = parsed.spotHeal.active() || parsed.localMasks.active();
+            stageParams = photoGpuQueryParams(parsed, validated.geometry);
             spatialActive = hasPreLookLinearStages || parsed.defringe.active() ||
                 parsed.atmosphere.active() || parsed.chromaDenoise != 0 ||
                 (parsed.sharpening > 0.0f && parsed.sharpenV2.luminanceV2);
@@ -595,9 +652,11 @@ RenderStatus Pipeline::supportsFastFullResGpu(
         return RenderStatus::Ok;
     }
     if (hasPreLookLinearStages) {
+        // 与渲染器同一个阶段推导（photo_gpu_stages.h），整幅尺寸，不含缩放。
+        const GpuStageSet stages = photoGpuStages(stageParams, false);
         const bool fitsResident = (runtime_ && runtime_->d3dRenderer)
-            ? runtime_->d3dRenderer->fitsResidentBudget(gpuCheckW, gpuCheckH)
-            : D3D11PhotoRenderer::fitsDefaultResidentBudget(gpuCheckW, gpuCheckH);
+            ? runtime_->d3dRenderer->fitsResidentBudget(gpuCheckW, gpuCheckH, stages)
+            : D3D11PhotoRenderer::fitsDefaultResidentBudget(gpuCheckW, gpuCheckH, stages);
         if (!fitsResident) {
             return RenderStatus::Ok;
         }

@@ -3,6 +3,7 @@
 #include "gpu/hdr_gpu.h"
 #include "gpu/hdr_gpu_bands.h"
 #include "gpu/d3d11_hdr_shader.h"
+#include "gpu/d3d11_allocator.h"
 #include "gpu/d3d11_recovery.h"
 #include "gpu/d3d11_shader_cache.h"
 #include "gpu/device_retry.h"
@@ -221,7 +222,7 @@ struct D3D11HdrContext {
                 desc.ByteWidth = size;
                 desc.Usage = D3D11_USAGE_DEFAULT;
                 desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-                checked(device->CreateBuffer(&desc, nullptr, &cb));
+                checked(d3d11CreateBuffer(device.Get(), &desc, nullptr, &cb));
             };
             makeCb(sizeof(HdrEditGpuParams), cbEdit);
             makeCb(sizeof(HdrCurveGpuParams), cbCurve);
@@ -267,7 +268,7 @@ D3D11Buffer allocStructured(ID3D11Device* dev, size_t count, size_t stride, bool
     if (initial && count > 0u) {
         initData.pSysMem = initial;
     }
-    checked(dev->CreateBuffer(&desc, (initial && count > 0u) ? &initData : nullptr, &out.buf));
+    checked(d3d11CreateBuffer(dev, &desc, (initial && count > 0u) ? &initData : nullptr, &out.buf));
     checked(dev->CreateShaderResourceView(out.buf.Get(), nullptr, &out.srv));
     if (writable) {
         checked(dev->CreateUnorderedAccessView(out.buf.Get(), nullptr, &out.uav));
@@ -290,7 +291,7 @@ D3D11Buffer allocRawBytes(ID3D11Device* dev, size_t totalBytes) {
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
     desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
-    checked(dev->CreateBuffer(&desc, nullptr, &out.buf));
+    checked(d3d11CreateBuffer(dev, &desc, nullptr, &out.buf));
     D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
     uavDesc.Format = DXGI_FORMAT_R32_TYPELESS;
     uavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
@@ -314,7 +315,7 @@ void readbackBufferReuse(
         desc.ByteWidth = static_cast<UINT>(copyBytes);
         desc.Usage = D3D11_USAGE_STAGING;
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        checked(dev->CreateBuffer(&desc, nullptr, &staging));
+        checked(d3d11CreateBuffer(dev, &desc, nullptr, &staging));
         stagingBytes = copyBytes;
     }
     D3D11_BOX box{};
@@ -1586,7 +1587,7 @@ bool d3d11HdrMapDisplaySurface(
             rtDesc.SampleDesc.Count = 1u;
             rtDesc.Usage = D3D11_USAGE_DEFAULT;
             rtDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
-            checked(ctx.device->CreateTexture2D(&rtDesc, nullptr, &drawTex));
+            checked(d3d11CreateTexture2D(ctx.device.Get(), &rtDesc, nullptr, &drawTex));
             needCopyToShared = true;
         }
 

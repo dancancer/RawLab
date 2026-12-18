@@ -41,6 +41,10 @@ struct ActiveFeatures {
     }
 };
 
+// 新增开关会改变大小：同时检查 core/photo_gpu_stages.cpp 的 photoGpuStages 是否要为它登记显存占用阶段
+// （#933；渲染器与“能否走 GPU”查询都按那里的推导做计划）。
+static_assert(sizeof(ActiveFeatures) == 22 * sizeof(bool), "check photoGpuStages for the new ActiveFeatures flag");
+
 // GPU 准入需要的全部事实；不读取 Pipeline 成员，便于单测穷举。
 struct GpuAdmissionFacts {
     GpuMode gpuMode = GpuMode::Off;     // 会话配置，不因 CPU 分析渲染改写

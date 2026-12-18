@@ -1,6 +1,7 @@
 #pragma once
 #include "gpu/photo_gpu.h"
 #include "gpu/device_retry.h"
+#include "core/gpu_execution_plan.h"
 #include <string>
 
 namespace sony2fuji {
@@ -93,8 +94,11 @@ public:
         const RenderParams& params, uint32_t width, uint32_t height,
         uint64_t decodeRevision, ImageData& output);
     bool isReadyForQuery() const noexcept;
-    bool fitsResidentBudget(uint32_t width, uint32_t height) const noexcept;
-    static bool fitsDefaultResidentBudget(uint32_t width, uint32_t height) noexcept;
+    // 按执行计划判断给定阶段能否整幅常驻；stages 默认只含基础阶段（上传、调色、读回）。
+    bool fitsResidentBudget(uint32_t width, uint32_t height,
+        GpuStageSet stages = GpuStageSet::core()) const noexcept;
+    static bool fitsDefaultResidentBudget(uint32_t width, uint32_t height,
+        GpuStageSet stages = GpuStageSet::core()) noexcept;
     void releaseSourceCache() noexcept;
     void releaseWorkspace() noexcept;
     uint64_t sourceUploadCount() const noexcept;
@@ -102,8 +106,17 @@ public:
     bool lastRenderResident() const noexcept;
     size_t sourceCacheBytes() const noexcept;
     size_t workspaceBytes() const noexcept;
-    // Full-frame resident limit sized from the adapter at first render; 0 before a device exists.
+    // 整幅常驻时全部缓冲之和的上限：(DXGI 额度 - 本进程账本之外的占用) 的 80%，最近一次渲染时读取；
+    // 设备建好前为 0。
     size_t residentBudgetBytes() const noexcept;
+    // 最近一次渲染（或建设备）时读取的显存预算（DXGI 额度，已套用模拟开关）；设备建好前为默认预算。
+    GpuMemoryBudget memoryBudget() const noexcept;
+    // 最近一次渲染的执行计划（按 memoryBudget() 计算）。
+    GpuExecutionPlan lastExecutionPlan() const noexcept;
+    // 设备账本：经 d3d11_allocator 创建、尚未释放的本地显存字节，以及自 resetDeviceMemoryPeak() 起的峰值。
+    uint64_t deviceMemoryLiveBytes() const noexcept;
+    uint64_t deviceMemoryPeakBytes() const noexcept;
+    void resetDeviceMemoryPeak() noexcept;
     void* d3d11DeviceHandle() const noexcept;
     void* d3d11ContextHandle() const noexcept;
     bool adapterLuid(uint32_t& outLow, int32_t& outHigh) const noexcept;
