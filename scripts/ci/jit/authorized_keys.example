@@ -1,10 +1,14 @@
-# The dispatcher's delivery key on an ssh-delivered pool host (docs/process/ci.md, "Local runner pools").
-# One line per host in the CI account's authorized_keys. `restrict` turns off forwarding, ptys and
-# user rc files; `command=` makes the key run the launcher's receive step and nothing else, whatever
-# command the client asks for; `from=` accepts it only from the Mac mini's addresses.
+# The dispatcher's delivery key on a pool host (docs/process/ci.md, "Local runner pools"): one line
+# in the CI account's authorized_keys. `restrict` turns off forwarding, ptys and user rc files;
+# `command=` runs the launcher's receive step with exactly this interpreter, launcher and config,
+# whatever command the client asks for; `from=` accepts the key only from the dispatcher container
+# (keep its DHCP reservation). The key grants nothing beyond what the CI account already has.
 #
-# Windows pool host (%USERPROFILE%\.ssh\authorized_keys of the CI account; Windows OpenSSH on port 2222):
-restrict,from="192.168.88.170,192.168.88.179",command="C:\RawLabCI\python\python.exe -I C:\RawLabCI\jit\bin\jit_launcher.py receive --config C:\RawLabCI\jit\launcher.json" ssh-ed25519 REPLACE_WITH_DISPATCHER_PUBLIC_KEY rawlab-jit-dispatcher
+# Mac mini, Apple pool (phase 1; the CI account's ~/.ssh/authorized_keys):
+restrict,from="192.168.88.248",command="/Library/Developer/CommandLineTools/usr/bin/python3 -I /usr/local/libexec/rawlab-jit/jit_launcher.py receive --config /Volumes/RawLabCI/jit/launcher.json" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFfWKqCVGtKmiaPjWmV1fH6yGkJW++TDrH9FOrMrip/N rawlab-jit-deliver-apple
 #
-# Linux pool host (~/.ssh/authorized_keys of the CI account):
-restrict,from="192.168.88.170,192.168.88.179",command="/usr/bin/python3 -I /opt/rawlab-jit/bin/jit_launcher.py receive --config /opt/rawlab-jit/launcher.json" ssh-ed25519 REPLACE_WITH_DISPATCHER_PUBLIC_KEY rawlab-jit-dispatcher
+# Later pools, with their own delivery keys:
+# Windows host (%USERPROFILE%\.ssh\authorized_keys of the CI account; Windows OpenSSH on port 2222):
+restrict,from="192.168.88.248",command="C:\RawLabJIT\python\python.exe -I C:\RawLabJIT\jit_launcher.py receive --config C:\RawLabCI\jit\launcher.json" ssh-ed25519 REPLACE_WITH_DELIVERY_PUBLIC_KEY rawlab-jit-deliver-windows
+# Linux host (~/.ssh/authorized_keys of the CI account):
+restrict,from="192.168.88.248",command="/usr/bin/python3 -I /usr/local/libexec/rawlab-jit/jit_launcher.py receive --config /srv/rawlab-ci/jit/launcher.json" ssh-ed25519 REPLACE_WITH_DELIVERY_PUBLIC_KEY rawlab-jit-deliver-linux

@@ -533,6 +533,12 @@ def make_delivery(host_config):
     for path in (ssh.identity_file, ssh.known_hosts, ssh.ssh):
         if not os.path.isfile(path):
             raise RuntimeError(f"{path} is missing")
+    if os.name == "posix":
+        # The delivery key stays private; the pinned host keys must not be replaceable by others.
+        for path, mask in ((ssh.identity_file, 0o077), (ssh.known_hosts, 0o022)):
+            info = os.stat(path)
+            if stat.S_IMODE(info.st_mode) & mask or info.st_uid != os.getuid():
+                raise RuntimeError(f"{path} must be this account's own, mode {oct(0o666 & ~mask)} or stricter")
     return ssh
 
 

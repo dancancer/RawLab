@@ -2,9 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   LaunchAgent for the Apple pool's launcher (docs/process/ci.md, "Local runner pools").
-  Install as ~rawlab-ci/Library/LaunchAgents/com.rawlab.jit-launcher.plist. It runs in the CI
-  account's login session (Aqua), which iOS simulators need. It never sees the dispatcher token:
-  it only reads and deletes job files the dispatcher drops into the spool.
+  install-mini-owner.sh installs it root-owned as /Library/LaunchAgents/com.rawlab.jit-launcher.plist,
+  so the CI account cannot change what it starts: the root-owned Command Line Tools python3 and
+  the launcher in /usr/local/libexec/rawlab-jit. It runs in the CI account's login session (Aqua),
+  which iOS simulators need. Agents in /Library/LaunchAgents load in every login session; the
+  account argument makes every other session's copy exit at once, and KeepAlive restarts only
+  unsuccessful exits. The launcher never sees the dispatcher token: job documents arrive through
+  the ssh forced command (authorized_keys.example).
 -->
 <plist version="1.0">
 <dict>
@@ -14,12 +18,14 @@
   <string>Aqua</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Volumes/RawLabCI/venv/bin/python3</string>
+    <string>/Library/Developer/CommandLineTools/usr/bin/python3</string>
     <string>-I</string>
-    <string>/Volumes/RawLabCI/jit/bin/jit_launcher.py</string>
+    <string>/usr/local/libexec/rawlab-jit/jit_launcher.py</string>
     <string>serve</string>
     <string>--config</string>
     <string>/Volumes/RawLabCI/jit/launcher.json</string>
+    <string>--account</string>
+    <string>rawlab-ci</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
@@ -35,7 +41,10 @@
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
-  <true/>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
   <key>ThrottleInterval</key>
   <integer>30</integer>
   <key>StandardOutPath</key>

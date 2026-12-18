@@ -1,11 +1,11 @@
 # Job-started hook of RawLab's local JIT runners on Windows (docs/process/ci.md). Installed
-# admin-owned next to runner_job_guard.py; the launcher points ACTIONS_RUNNER_HOOK_JOB_STARTED
-# here and RAWLAB_JIT_EXPECTATION at this runner's expectation. The guard runs with a cleared
-# environment and stops the runner itself when it refuses the job; if it cannot run or returns
-# without stopping the runner, this script stops it, because a failed hook alone does not stop
-# later `if: always()` steps. ASCII only: Windows PowerShell 5.1 reads BOM-less files in the
-# system code page.
-$python = 'C:\Program Files\Python312\python.exe'
+# admin-owned next to runner_job_guard.py and its interpreter (install-jit-launcher.ps1); the
+# launcher points ACTIONS_RUNNER_HOOK_JOB_STARTED here and RAWLAB_JIT_EXPECTATION at this runner's
+# expectation. The guard runs with a cleared environment and stops the runner itself when it
+# refuses the job; if it cannot run or returns without stopping the runner, this script stops it,
+# because a failed hook alone does not stop later `if: always()` steps. ASCII only: Windows
+# PowerShell 5.1 reads BOM-less files in the system code page.
+$python = Join-Path $PSScriptRoot 'python\python.exe'
 $guard = Join-Path $PSScriptRoot 'runner_job_guard.py'
 $expectation = [string]$env:RAWLAB_JIT_EXPECTATION
 $status = 1

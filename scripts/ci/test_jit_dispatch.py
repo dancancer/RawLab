@@ -559,6 +559,25 @@ class TokenAndConfigTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     dispatch.load_config(stream.name)
 
+    @unittest.skipIf(os.name != "posix", "POSIX file modes")
+    def test_ssh_files_must_exist_and_be_private(self):
+        with tempfile.TemporaryDirectory() as directory:
+            key, hosts = Path(directory, "deliver_apple"), Path(directory, "known_hosts_apple")
+            host = {"name": "mini", "delivery": {"host": "h", "user": "u", "identity_file": str(key),
+                                                 "known_hosts": str(hosts), "ssh": "/bin/sh"}}
+            with self.assertRaisesRegex(RuntimeError, "missing"):
+                dispatch.make_delivery(host)
+            key.write_text("k")
+            hosts.write_text("h")
+            key.chmod(0o600)
+            hosts.chmod(0o644)
+            self.assertIsInstance(dispatch.make_delivery(host), dispatch.SshDelivery)
+            for path, mode in ((key, 0o640), (hosts, 0o664)):
+                path.chmod(mode)
+                with self.subTest(path=path.name), self.assertRaisesRegex(RuntimeError, "stricter"):
+                    dispatch.make_delivery(host)
+                path.chmod(0o600)
+
     def test_refuses_to_run_inside_a_ci_job(self):
         for variable in ("GITHUB_ACTIONS", "RUNNER_NAME"):
             os.environ[variable] = "true"
@@ -572,57 +591,148 @@ class TokenAndConfigTests(unittest.TestCase):
 
 
 class ServiceFileTests(unittest.TestCase):
-    """The service wrappers start the right program as the right account and carry no secret."""
+    """The service files start the right program as the right account and carry no secret."""
 
     JIT = ROOT / "scripts/ci/jit"
+    CLT_PYTHON = "/Library/Developer/CommandLineTools/usr/bin/python3"
+    LIBEXEC = "/usr/local/libexec/rawlab-jit"
+    MINI_CONFIG = "/Volumes/RawLabCI/jit/launcher.json"
 
     def plist(self, name):
         with open(self.JIT / name, "rb") as stream:
             return plistlib.load(stream)
+
+    def unit(self, name):
+        lines = [line for line in (self.JIT / name).read_text().splitlines() if line and not line.startswith("#")]
+        return {key: value for key, _, value in (line.partition("=") for line in lines if "=" in line)}, lines
 
     def test_no_service_file_or_example_carries_a_token(self):
         for path in sorted(self.JIT.iterdir()):
             text = path.read_text()
             with self.subTest(path=path.name):
                 self.assertNotRegex(text, r"(?i)github_pat_|ghp_[A-Za-z0-9]|RAWLAB_JIT_TOKEN=|GH_TOKEN|GITHUB_TOKEN")
-        for name in ("com.rawlab.jit-dispatcher.plist", "com.rawlab.jit-launcher.plist"):
-            environment = self.plist(name).get("EnvironmentVariables", {})
-            self.assertFalse([key for key in environment if dispatch_env_secret(key)], name)
+        environment = self.plist("com.rawlab.jit-launcher.plist").get("EnvironmentVariables", {})
+        self.assertFalse([key for key in environment if dispatch_env_secret(key)])
 
-    def test_the_dispatcher_runs_isolated_as_the_admin_account(self):
-        daemon = self.plist("com.rawlab.jit-dispatcher.plist")
-        self.assertEqual(daemon["UserName"], "xupeng")
-        self.assertNotIn("rawlab-ci", json.dumps(daemon))
-        arguments = daemon["ProgramArguments"]
-        self.assertEqual(arguments[:2], ["/usr/bin/python3", "-I"])
-        # Neither the interpreter nor the script may live where the CI account can write.
-        self.assertTrue(arguments[2].startswith("/usr/local/libexec/"), arguments)
-        self.assertNotIn("/Volumes/RawLabCI", json.dumps(daemon))
-        self.assertEqual(daemon["EnvironmentVariables"]["DEVELOPER_DIR"], "/Library/Developer/CommandLineTools")
-        self.assertNotIn("HOME", daemon["EnvironmentVariables"])  # the account database decides
-        self.assertEqual(daemon["Umask"], 0o077)
+    def test_the_dispatcher_runs_sandboxed_as_its_own_account(self):
+        # Phase 1: a container that never runs CI; the old LaunchDaemon on the Mac mini is gone.
+        self.assertFalse((self.JIT / "com.rawlab.jit-dispatcher.plist").exists())
+        unit, lines = self.unit("rawlab-jit-dispatcher.service")
+        self.assertEqual(unit["User"], "rawlab-jit")
+        self.assertEqual(unit["ExecStart"], f"/usr/bin/python3 -I {self.LIBEXEC}/jit_dispatch.py")
+        for key, value in (("NoNewPrivileges", "yes"), ("ProtectSystem", "strict"), ("ProtectHome", "yes"),
+                           ("PrivateTmp", "yes"), ("UMask", "0077"), ("CapabilityBoundingSet", "")):
+            self.assertEqual(unit.get(key), value, key)
+        self.assertNotIn("ReadWritePaths", unit)  # state in memory, log in the journal
+        self.assertFalse([line for line in lines if line.startswith("Environment=")
+                          and (dispatch_env_secret(line) or "HOME=" in line)], lines)
+        self.assertNotIn("rawlab-ci", "\n".join(lines))
 
-    def test_launchers_run_as_the_ci_account_in_its_session(self):
+    def test_the_mini_launcher_runs_root_owned_code_in_the_ci_accounts_session(self):
         agent = self.plist("com.rawlab.jit-launcher.plist")
         self.assertEqual(agent["LimitLoadToSessionType"], "Aqua")
         self.assertNotIn("UserName", agent)
-        self.assertEqual(agent["ProgramArguments"][1:4], ["-I", "/Volumes/RawLabCI/jit/bin/jit_launcher.py", "serve"])
-        unit = (self.JIT / "rawlab-jit-launcher.service").read_text()
-        self.assertIn("\nUser=rawlab-ci\n", unit)
-        self.assertIn("jit_launcher.py serve", unit)
+        self.assertEqual(agent["ProgramArguments"],
+                         [self.CLT_PYTHON, "-I", f"{self.LIBEXEC}/jit_launcher.py", "serve", "--config", self.MINI_CONFIG,
+                          "--account", "rawlab-ci"])
+        self.assertEqual(agent["KeepAlive"], {"SuccessfulExit": False})  # other sessions exit 0 and stay down
+        launcher_config = json.loads((self.JIT / "launcher-apple.example.json").read_text())
+        self.assertEqual(launcher_config["spool"], "/Volumes/RawLabCI/jit/spool")
+        unit, _lines = self.unit("rawlab-jit-launcher.service")
+        self.assertEqual(unit["User"], "rawlab-ci")
+        self.assertTrue(unit["ExecStart"].startswith(f"/usr/bin/python3 -I {self.LIBEXEC}/jit_launcher.py serve"))
         installer = (self.JIT / "install-jit-launcher.ps1").read_bytes()
         installer.decode("ascii")  # Windows PowerShell 5.1 reads BOM-less files in the system code page
         self.assertIn(b"-RunLevel Limited", installer)
         self.assertIn(b"$Account = 'rawlab-ci'", installer)
+        self.assertIn(b"(OI)(CI)RX", installer)
 
-    def test_delivery_keys_are_forced_to_the_receive_command(self):
+    def test_delivery_keys_are_forced_to_the_installed_receive_command(self):
         lines = [line for line in (self.JIT / "authorized_keys.example").read_text().splitlines()
                  if line and not line.startswith("#")]
-        self.assertEqual(len(lines), 2)
+        self.assertEqual(len(lines), 3)
         for line in lines:
             options = line.split(" ssh-ed25519 ")[0]
-            self.assertTrue(options.startswith("restrict,from="), line)
+            self.assertTrue(options.startswith('restrict,from="192.168.88.248",command="'), line)
             self.assertIn("jit_launcher.py receive --config", options)
+        # The Mac mini's forced command pins the same interpreter, launcher and config as the agent.
+        self.assertIn(f'command="{self.CLT_PYTHON} -I {self.LIBEXEC}/jit_launcher.py receive --config '
+                      f'{self.MINI_CONFIG}" ssh-ed25519 ', lines[0])
+        self.assertTrue(lines[0].endswith(" rawlab-jit-deliver-apple"))
+        example = json.loads((self.JIT / "dispatcher.example.json").read_text())
+        delivery = example["pools"]["apple"]["hosts"][0]["delivery"]
+        self.assertEqual((delivery["user"], delivery["host"]), ("rawlab-ci", "192.168.88.179"))
+        self.assertEqual(set(example["pools"]), {"apple"})  # phase 1: the Mac mini only
+
+
+class InstallScriptTests(unittest.TestCase):
+    """The owner and container install scripts accept only an archive of the named commit."""
+
+    JIT = ROOT / "scripts/ci/jit"
+    COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+    def archive(self, directory, members, commit=COMMIT):
+        path = Path(directory, "archive.tar")
+        import tarfile
+        with tarfile.open(path, "w", format=tarfile.PAX_FORMAT, pax_headers={"comment": commit}) as stream:
+            for member in members:
+                data = (ROOT / member).read_bytes()
+                info = tarfile.TarInfo(member)
+                info.size = len(data)
+                stream.addfile(info, io.BytesIO(data))
+        return path
+
+    def members(self, script):
+        text = (self.JIT / script).read_text()
+        archive_command = text.split("git archive --format=tar", 1)[1].split("\n#\n", 1)[0]
+        return [word for word in archive_command.replace("\\", " ").replace("#", " ").split()
+                if word.startswith("scripts/")]
+
+    def test_the_documented_archives_hold_what_the_scripts_install(self):
+        for script, installed in (("install-mini-owner.sh", {"scripts/ci/jit_launcher.py", "scripts/ci/runner_job_guard.py",
+                                                             "scripts/ci/jit/job-started.sh",
+                                                             "scripts/ci/jit/com.rawlab.jit-launcher.plist"}),
+                                  ("install-lxc-dispatcher.sh", {"scripts/ci/jit_dispatch.py",
+                                                                 "scripts/ci/jit/rawlab-jit-dispatcher.service",
+                                                                 "scripts/ci/jit/dispatcher.example.json"})):
+            with self.subTest(script=script):
+                members = self.members(script)
+                self.assertLessEqual(installed, set(members))
+                self.assertIn(f"scripts/ci/jit/{script}", members)
+                for member in members:
+                    self.assertTrue((ROOT / member).is_file(), member)
+                text = (self.JIT / script).read_text()
+                self.assertIn("set -euo pipefail", text)
+                self.assertNotIn("/Users/", text)
+
+    def run_script(self, script, archive, commit=COMMIT):
+        return subprocess.run(["/bin/bash", str(self.JIT / script), "--commit", commit, "--archive", str(archive),
+                               "--dry-run"], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
+
+    def test_dry_runs_check_the_commit_and_the_members(self):
+        scripts = [("install-lxc-dispatcher.sh", "/usr/bin/python3"),
+                   ("install-mini-owner.sh", "/Library/Developer/CommandLineTools/usr/bin/python3")]
+        ran = 0
+        for script, python in scripts:
+            if not os.access(python, os.X_OK):
+                continue
+            ran += 1
+            members = self.members(script)
+            with self.subTest(script=script), tempfile.TemporaryDirectory() as directory:
+                good = self.run_script(script, self.archive(directory, members))
+                self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
+                self.assertIn("dry run: nothing changed", good.stdout)
+                self.assertIn("(commit 0123456789ab)", good.stdout)
+                other = self.run_script(script, self.archive(directory, members, commit="f" * 40))
+                self.assertNotEqual(other.returncode, 0)
+                self.assertIn("not " + self.COMMIT, other.stderr)
+                missing = self.run_script(script, self.archive(directory, members[1:]))
+                self.assertNotEqual(missing.returncode, 0)
+                self.assertIn("has no", missing.stderr)
+                short = self.run_script(script, self.archive(directory, members), commit="0123456")
+                self.assertNotEqual(short.returncode, 0)
+        if not ran:
+            self.skipTest("no interpreter the install scripts use is present")
 
 
 def dispatch_env_secret(name):
