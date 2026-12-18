@@ -10,7 +10,7 @@
           "name": "mini",
           "slots": 2,
           "work_root": "/Volumes/RawLabCI/work",
-          "delivery": {"type": "spool", "directory": "/Users/Shared/rawlab-jit/apple", "max_age": 600}
+          "delivery": {"type": "spool", "directory": "/opt/rawlab-jit/spool/apple", "max_age": 600}
         }
       ]
     },

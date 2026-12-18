@@ -387,6 +387,20 @@ class TokenAndConfigTests(unittest.TestCase):
         self.assertEqual(seen[0].unredirected_hdrs.get("Authorization"), "Bearer secret-value")
         self.assertNotIn("Authorization", seen[0].headers)
 
+    def test_home_comes_from_the_account_database_not_the_environment(self):
+        import pwd
+        home = pwd.getpwuid(os.getuid()).pw_dir
+        saved = os.environ.get("HOME")
+        os.environ["HOME"] = "/tmp/elsewhere"
+        try:
+            self.assertEqual(dispatch.expand_home("~/.config/rawlab/jit-token"), home + "/.config/rawlab/jit-token")
+            self.assertEqual(dispatch.expand_home("/etc/x"), "/etc/x")
+        finally:
+            if saved is None:
+                del os.environ["HOME"]
+            else:
+                os.environ["HOME"] = saved
+
     def test_api_errors_and_pagination_fail_closed(self):
         def forbidden(method, path, payload):
             raise urllib.error.HTTPError(path, 403, "Forbidden", {}, io.BytesIO(b""))
@@ -467,6 +481,7 @@ class ServiceFileTests(unittest.TestCase):
         self.assertTrue(arguments[2].startswith("/usr/local/libexec/"), arguments)
         self.assertNotIn("/Volumes/RawLabCI", json.dumps(daemon))
         self.assertEqual(daemon["EnvironmentVariables"]["DEVELOPER_DIR"], "/Library/Developer/CommandLineTools")
+        self.assertNotIn("HOME", daemon["EnvironmentVariables"])  # the account database decides
         self.assertEqual(daemon["Umask"], 0o077)
 
     def test_launchers_run_as_the_ci_account_in_its_session(self):

@@ -83,7 +83,7 @@ account (`rawlab-ci`) and only ever receive one single-use runner config at a ti
   the registered runners are the slot state: nothing is read back from a host. Adding a host, a slot
   or moving a pool to another machine is a config change on the dispatcher and that host.
 - **Delivery to the Apple pool** (same Mac): the dispatcher writes `<runner name>.job` into
-  `/Users/Shared/rawlab-jit/apple`, which only it can add files to (see below), and never reads it
+  `/opt/rawlab-jit/spool/apple`, which only it can add files to (see below), and never reads it
   back.
 - **Delivery to Windows and Linux pools**: ssh with a dedicated key, pinned host keys, no agent and
   no user ssh config. The host's `authorized_keys` forces the key to run `jit_launcher.py receive`,
@@ -106,22 +106,21 @@ account (`rawlab-ci`) and only ever receive one single-use runner config at a ti
 
 ## Spool Permissions (Apple Pool)
 
-Created by the admin account; no `sudo` needed because it owns the directories:
+Created by the admin account (`sudo` only for the directory under the root-owned `/opt`):
 
 ```bash
-mkdir -p /Users/Shared/rawlab-jit/apple
-chmod 755 /Users/Shared/rawlab-jit
-chmod 700 /Users/Shared/rawlab-jit/apple
-chmod +a "user:rawlab-ci allow list,search,readattr,readextattr,readsecurity,delete_child" /Users/Shared/rawlab-jit/apple
-chmod +a "user:rawlab-ci allow read,readattr,readextattr,readsecurity,delete,file_inherit,only_inherit" /Users/Shared/rawlab-jit/apple
-ls -led /Users/Shared/rawlab-jit /Users/Shared/rawlab-jit/apple
+sudo install -d -o "$(id -un)" -g staff -m 755 /opt/rawlab-jit /opt/rawlab-jit/spool /opt/rawlab-jit/logs
+install -d -m 700 /opt/rawlab-jit/spool/apple
+chmod +a "user:rawlab-ci allow list,search,readattr,readextattr,readsecurity,delete_child" /opt/rawlab-jit/spool/apple
+chmod +a "user:rawlab-ci allow read,readattr,readextattr,readsecurity,delete,file_inherit,only_inherit" /opt/rawlab-jit/spool/apple
+ls -led /opt/rawlab-jit /opt/rawlab-jit/spool /opt/rawlab-jit/spool/apple
 ```
 
 The CI account may list the spool, read job files and delete them. It has no `add_file` or
 `add_subdirectory` right, so it cannot create, rename or link a file into the spool, and job files
-are `0600` files of the admin account, so it cannot rewrite one. `/Users/Shared` is sticky, so it
-cannot replace `rawlab-jit`, which is the admin's `0755` directory. The dispatcher refuses a spool or
-parent that is not its own or is group/other-writable.
+are `0600` files of the admin account, so it cannot rewrite one. Every parent is owned by root or
+the admin account and not writable by others, so it cannot replace the spool either. The dispatcher
+refuses a spool or parent that is not its own or is group/other-writable.
 
 On ssh-delivered hosts the forced command runs as the CI account, which therefore can write its own
 spool. It cannot mint a runner config without the token, so a forged file gives that account
@@ -143,7 +142,7 @@ Run once after enabling a pool, and again after changing the dispatcher, launche
    `blocked by a foreign request` and the trusted run waiting. Cancel the fork run.
 4. On a trusted local job, the log shows the job-started hook and
    `Local runner guard: run <id> of dancancer/RawLab accepted`.
-5. As the CI account on the Mac mini: `touch /Users/Shared/rawlab-jit/apple/x.job` and
+5. As the CI account on the Mac mini: `touch /opt/rawlab-jit/spool/apple/x.job` and
    `cat ~xupeng/.config/rawlab/jit-token` both fail with "Permission denied".
 6. Switch the variable off and push: every job runs on its hosted label and the selection summary has
    no "local runners" line.

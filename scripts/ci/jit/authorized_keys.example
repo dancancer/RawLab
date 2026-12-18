@@ -3,8 +3,8 @@
 # user rc files; `command=` makes the key run the launcher's receive step and nothing else, whatever
 # command the client asks for; `from=` accepts it only from the Mac mini's addresses.
 #
-# Windows pool host (C:\Users\rawlab-ci\.ssh\authorized_keys, Windows OpenSSH on port 2222):
+# Windows pool host (%USERPROFILE%\.ssh\authorized_keys of the CI account; Windows OpenSSH on port 2222):
 restrict,from="192.168.88.170,192.168.88.179",command="C:\RawLabCI\python\python.exe -I C:\RawLabCI\jit\bin\jit_launcher.py receive --config C:\RawLabCI\jit\launcher.json" ssh-ed25519 REPLACE_WITH_DISPATCHER_PUBLIC_KEY rawlab-jit-dispatcher
 #
-# Linux pool host (/home/rawlab-ci/.ssh/authorized_keys):
+# Linux pool host (~/.ssh/authorized_keys of the CI account):
 restrict,from="192.168.88.170,192.168.88.179",command="/usr/bin/python3 -I /opt/rawlab-jit/bin/jit_launcher.py receive --config /opt/rawlab-jit/launcher.json" ssh-ed25519 REPLACE_WITH_DISPATCHER_PUBLIC_KEY rawlab-jit-dispatcher

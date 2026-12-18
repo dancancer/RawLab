@@ -3,7 +3,7 @@
   "pool": "apple",
   "host": "mini",
   "slots": 2,
-  "spool": "/Users/Shared/rawlab-jit/apple",
+  "spool": "/opt/rawlab-jit/spool/apple",
   "runners_root": "/Volumes/RawLabCI/jit/runners",
   "work_root": "/Volumes/RawLabCI/work",
   "runner_archive": "/Volumes/RawLabCI/jit/actions-runner-osx-arm64.tar.gz",

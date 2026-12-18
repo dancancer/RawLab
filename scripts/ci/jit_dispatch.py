@@ -38,6 +38,10 @@ import ntpath
 import os
 import posixpath
 import re
+try:
+    import pwd
+except ImportError:  # Windows: the dispatcher runs on macOS or Linux, tests may not
+    pwd = None
 import secrets
 import stat
 import subprocess
@@ -306,8 +310,8 @@ class SshDelivery:
     def __init__(self, host, user, identity_file, known_hosts, port=22, ssh="/usr/bin/ssh", timeout=60,
                  run=subprocess.run):
         self.host, self.user, self.port, self.ssh, self.timeout = host, user, int(port), ssh, timeout
-        self.identity_file = os.path.expanduser(identity_file)
-        self.known_hosts = os.path.expanduser(known_hosts)
+        self.identity_file = expand_home(identity_file)
+        self.known_hosts = expand_home(known_hosts)
         self._run = run
 
     def command(self):
@@ -318,7 +322,7 @@ class SshDelivery:
                 f"{self.user}@{self.host}", "rawlab-jit-receive"]
 
     def deliver(self, document):
-        env = {"PATH": "/usr/bin:/bin", "HOME": os.path.expanduser("~")}
+        env = {"PATH": "/usr/bin:/bin", "HOME": expand_home("~")}
         result = self._run(self.command(), input=json.dumps(document, sort_keys=True).encode(),
                            capture_output=True, timeout=self.timeout, env=env)
         if result.returncode != 0:
@@ -432,9 +436,18 @@ def dispatch_one(api, delivery, repo, pool, host_config, item, now, log, token=N
     return name
 
 
+def expand_home(path):
+    """Expand a leading `~` to this account's home from the account database, not from $HOME, so
+    the daemon's environment cannot point the token or config somewhere else."""
+    path = str(path)
+    if pwd is None or not (path == "~" or path.startswith("~/")):
+        return os.path.expanduser(path)
+    return pwd.getpwuid(os.getuid()).pw_dir + path[1:]
+
+
 def load_token(path):
     """Read the PAT from a 0600 file owned by this account; `RAWLAB_JIT_TOKEN=` or a bare token."""
-    expanded = os.path.expanduser(path)
+    expanded = expand_home(path)
     info = os.stat(expanded)
     if os.name == "posix":
         mode = stat.S_IMODE(info.st_mode)
@@ -486,7 +499,7 @@ def _host_config(pool, entry, seen_spools):
 
 def load_config(path):
     """Validate the dispatcher configuration (scripts/ci/jit/dispatcher.example.json)."""
-    with open(os.path.expanduser(path), encoding="utf-8") as stream:
+    with open(expand_home(path), encoding="utf-8") as stream:
         raw = json.load(stream)
     repo = raw.get("repository") or DEFAULT_REPO
     if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
