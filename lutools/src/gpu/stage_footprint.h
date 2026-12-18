@@ -21,7 +21,7 @@ enum class GpuFootprintScale : uint8_t {
     Analysis,       // 去雾 / 清晰度分析图：按源图长边缩到 <= 1024
     ToneField,      // 基础色调场：按源图长边缩到 <= 768，且不超过源图
     FilmProxy,      // 胶片光学代理图：按处理尺寸长边缩到 <= 1024
-    ChromaGuided,   // 色度降噪 guided 条带：每个缓冲 min(68 B x 处理像素, 16 MiB)
+    ChromaGuided,   // 色度降噪 guided 条带：每个缓冲按 chroma_gpu::guidedScratchBytes（约 16 MiB，宽图更多）
     ChromaPatches   // 色度降噪噪声估计块：min(12, w/64) x min(12, h/64) 块，每块 4096 x 9 个 float
 };
 

@@ -1,12 +1,12 @@
 #include "core/gpu_execution_plan.h"
 
+#include "gpu/chroma_guided_strips.h"
+
 #include <algorithm>
 
 namespace sony2fuji {
 namespace {
 
-constexpr uint64_t kChromaGuidedCapBytes = 16u * kFootprintMiB;   // runChromaDenoiseGpu 的 kGuidedMaxBytes
-constexpr uint64_t kChromaGuidedRowBytesPerPixel = 17u * sizeof(float);
 constexpr uint64_t kChromaPatchBytes = 4096u * 9u * sizeof(float);
 constexpr uint64_t kChromaPatchSideMax = 12u;
 constexpr uint64_t kChromaPatchExtrasBytes = 64u * 1024u;          // chromaTileNoise + chromaProfile
@@ -64,10 +64,10 @@ GpuGroupBytes gpuBufferGroupBytes(GpuBufferGroup group, const GpuPlanSize& planS
         break;
     case GpuFootprintScale::FilmProxy: count = scaledPixels(s.workW, s.workH, 1024u); break;
     case GpuFootprintScale::ChromaGuided: {
-        const uint64_t rowBytes = uint64_t(s.workW) * kChromaGuidedRowBytesPerPixel;
-        if (rowBytes == 0) return {};
-        const uint64_t stripRows = std::max<uint64_t>(1u, kChromaGuidedCapBytes / rowBytes);
-        const uint64_t perBuffer = std::min<uint64_t>(s.workH, stripRows) * rowBytes;
+        // 与 runChromaDenoiseGpu 分配 chromaGuidedA/B 用同一个函数。那里的目标是 min(预算, 16 MiB)，
+        // 这里取 16 MiB 并计入粗尺度遍历，得到上界；宽图至少装下 4 x 半径 + 32 行，可超过 16 MiB。
+        const uint64_t perBuffer = chroma_gpu::guidedScratchBytes(
+            s.workW, s.workH, true, chroma_gpu::kGuidedTargetBytes);
         return {perBuffer * 2u, perBuffer};
     }
     case GpuFootprintScale::ChromaPatches: {

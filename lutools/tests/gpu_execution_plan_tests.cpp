@@ -288,9 +288,13 @@ void groupBytes() {
     const auto chroma = gpuBufferGroupBytes(GpuBufferGroup::ChromaWork, GpuPlanSize::uniform(1000, 1000));
     RAWLAB_CHECK(chroma.totalBytes == 56u * 1000000u && chroma.largestBytes == 12u * 1000000u,
         "chroma work is 56 B/px with 12 B/px buffers");
+    // 9504 宽的一行 646,272 B，16 MiB 只装 25 行，不够细尺度 4 x 8 + 32 = 64 行的最小条带。
     const auto guided = gpuBufferGroupBytes(GpuBufferGroup::ChromaGuided, kA7RM5);
-    RAWLAB_CHECK(guided.largestBytes <= 16 * kMiB && guided.totalBytes == 2 * guided.largestBytes,
-        "guided strips are capped at 16 MiB each");
+    RAWLAB_CHECK(guided.largestBytes == 64u * 9504u * 68u && guided.totalBytes == 2 * guided.largestBytes,
+        "wide guided strips keep 64 rows per buffer: " + std::to_string(guided.largestBytes));
+    const auto narrowGuided = gpuBufferGroupBytes(GpuBufferGroup::ChromaGuided, GpuPlanSize::uniform(1000, 1000));
+    RAWLAB_CHECK(narrowGuided.largestBytes == 246u * 1000u * 68u,
+        "narrow guided strips stay within 16 MiB: " + std::to_string(narrowGuided.largestBytes));
     const auto patches = gpuBufferGroupBytes(GpuBufferGroup::ChromaPatches, kA7RM5);
     RAWLAB_CHECK(patches.largestBytes == 144u * 4096u * 9u * 4u, "large images use the 12 x 12 patch grid");
     const auto smallPatches = gpuBufferGroupBytes(GpuBufferGroup::ChromaPatches, GpuPlanSize::uniform(96, 64));
