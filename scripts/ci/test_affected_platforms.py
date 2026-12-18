@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -250,6 +251,10 @@ class SelectionTests(unittest.TestCase):
             rows = selection.macos_matrix(checks)
             self.assertEqual(rows[0], {"runner": "macos-26", "arch": "arm64", "jobs": "2", "suite": "all"})
             for row in rows[1:]:
+                if row["suite"] == "ctest":
+                    # The full gate's CTest row is the arm64 app row's twin: same runner, jobs and cache.
+                    self.assertEqual(row, {**rows[0], "suite": "ctest"})
+                    continue
                 self.assertEqual(row["runner"], "macos-26-intel")
                 self.assertEqual(row["arch"], "x86_64")
                 self.assertEqual(row["jobs"], "4")
@@ -259,9 +264,10 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual([(r["arch"], r["suite"]) for r in selection.macos_matrix("build")], [("arm64", "all"), ("x86_64", "build")])
         self.assertEqual([(r["arch"], r["suite"]) for r in selection.macos_matrix("native")],
             [("arm64", "all"), ("x86_64", "core"), ("x86_64", "agent"), ("x86_64", "render")])
-        # The cold full gate builds x86_64 once; one job runs every Intel suite.
+        # The cold full gate builds x86_64 once; one job runs every Intel suite. arm64 CTest runs in its
+        # own core-only row in parallel with the app row.
         self.assertEqual([(r["arch"], r["suite"]) for r in selection.macos_matrix("full")],
-            [("arm64", "all"), ("x86_64", "intel")])
+            [("arm64", "all"), ("arm64", "ctest"), ("x86_64", "intel")])
 
 
 class WindowsSchedulingTests(unittest.TestCase):
@@ -732,8 +738,11 @@ class CoreCtestSelectionTests(unittest.TestCase):
 
     def test_the_row_only_exists_in_the_models_matrix(self):
         self.assertEqual(selection.macos_matrix("models", core_ctest=True), [self.ARM, self.CTEST])
-        for checks in ("contracts", "models", "build", "native", "full"):
+        for checks in ("contracts", "models", "build", "native"):
             self.assertNotIn("ctest", [row["suite"] for row in selection.macos_matrix(checks)])
+        # The full gate always carries exactly the same row (not tied to a core change) next to its app row.
+        self.assertEqual(selection.macos_matrix("full")[:2], [self.ARM, self.CTEST])
+        self.assertEqual([row for row in selection.macos_matrix("full") if row["suite"] == "ctest"], [self.CTEST])
         for checks in ("build", "native", "full"):
             with self.assertRaises(ValueError):
                 selection.macos_matrix(checks, core_ctest=True)
@@ -758,6 +767,28 @@ class CoreCtestSelectionTests(unittest.TestCase):
         unplanned = selection.verify(self.needs(core_ctest="false"))
         self.assertTrue(any("without a core change" in error for error in unplanned), unplanned)
         self.assertTrue(selection.verify(self.needs(core_ctest="maybe")))
+
+    def test_ci_result_requires_the_row_in_every_full_gate_and_nowhere_else(self):
+        def ctest_errors(rows, checks="full", macos="true", core_ctest="false"):
+            needs = self.needs(core_ctest=core_ctest, rows=rows, checks=checks)
+            needs["changes"]["outputs"]["macos"] = macos
+            return [error for error in selection.verify(needs) if "CTest" in error]
+
+        full = selection.macos_matrix("full")
+        ctest = [row for row in full if row["suite"] == "ctest"]
+        without = [row for row in full if row["suite"] != "ctest"]
+        self.assertEqual(ctest_errors(full), [])
+        for label, rows in (("missing", without), ("twice", full + ctest),
+                            ("other runner settings", [full[0], {**ctest[0], "jobs": "3"}, full[2]])):
+            with self.subTest(label):
+                self.assertEqual(ctest_errors(rows), ["The full gate's macOS matrix must carry exactly its arm64 CTest row"])
+        # A full gate that does not run macOS has no row to require.
+        self.assertEqual(ctest_errors(without, macos="false"), [])
+        for checks in ("contracts", "build", "native"):
+            with self.subTest(checks=checks):
+                self.assertEqual(ctest_errors(selection.macos_matrix(checks) + ctest, checks=checks),
+                                 ["A core CTest row was scheduled without a core change"])
+        self.assertIn("Core CTest belongs to automatic models runs", ctest_errors(full, core_ctest="true"))
 
 
 class VerifyTests(unittest.TestCase):
@@ -831,9 +862,14 @@ class VerifyTests(unittest.TestCase):
 
     def test_automatic_full_release_gate_reuses_exact_cache_and_rejects_cold_flag(self):
         needs = self.needs(EVERY, dict.fromkeys(selection.PLATFORMS, "success"))
-        needs["changes"]["outputs"].update(mode="automatic", scope="affected", checks="full", build="true", native="true", cold="false")
+        needs["changes"]["outputs"].update(mode="automatic", scope="affected", checks="full", build="true", native="true", cold="false",
+                                           macos_matrix=json.dumps(selection.macos_matrix("full")))
         needs["windows-batch-selection"]["result"] = "skipped"
         self.assertEqual(selection.verify(needs), [])
+        no_ctest_row = json.loads(json.dumps(needs))
+        no_ctest_row["changes"]["outputs"]["macos_matrix"] = json.dumps(
+            [row for row in selection.macos_matrix("full") if row["suite"] != "ctest"])
+        self.assertIn("The full gate's macOS matrix must carry exactly its arm64 CTest row", selection.verify(no_ctest_row))
         for field, value in (("contracts", "false"), ("cold", "true"), ("windows", "false")):
             changed = json.loads(json.dumps(needs))
             changed["changes"]["outputs"][field] = value
@@ -843,9 +879,14 @@ class VerifyTests(unittest.TestCase):
 
     def test_manual_all_full_requires_contracts_cold_and_every_platform(self):
         needs = self.needs(EVERY, dict.fromkeys(selection.PLATFORMS, "success"))
-        needs["changes"]["outputs"].update(mode="manual", scope="all", checks="full", build="true", native="true", cold="true")
+        needs["changes"]["outputs"].update(mode="manual", scope="all", checks="full", build="true", native="true", cold="true",
+                                           macos_matrix=json.dumps(selection.macos_matrix("full")))
         needs["windows-batch-selection"]["result"] = "skipped"
         self.assertEqual(selection.verify(needs), [])
+        no_ctest_row = json.loads(json.dumps(needs))
+        no_ctest_row["changes"]["outputs"]["macos_matrix"] = json.dumps(
+            [row for row in selection.macos_matrix("full") if row["suite"] != "ctest"])
+        self.assertIn("The full gate's macOS matrix must carry exactly its arm64 CTest row", selection.verify(no_ctest_row))
         for field, value in (("contracts", "false"), ("cold", "false"), ("windows", "false")):
             changed = json.loads(json.dumps(needs))
             changed["changes"]["outputs"][field] = value
@@ -937,6 +978,122 @@ class D3D11BuildSelectionTests(unittest.TestCase):
         draft = self.outputs("pull_request", pull(action="synchronize", draft=True),
                              changed=["lutools/src/gpu/d3d11_photo.cpp"])
         self.assertEqual(draft["d3d11_build"], "false")
+
+
+
+class D3D11ShaderSelectionTests(unittest.TestCase):
+    outputs = D3D11BuildSelectionTests.outputs
+
+    def test_shader_sources_add_the_d3d11_shader_ctest_to_automatic_runs(self):
+        inputs = {
+            "lutools/src/gpu/d3d11_photo_shader.h": True,
+            "lutools/src/gpu/photo_gamut_shader.h": True,
+            "lutools/src/gpu/compute_denoise_shader.h": True,
+            "lutools/src/gpu/gles_photo_shader.h": True,
+            "lutools/src/analog/gpu/d3d11_analog_shaders.h": True,
+            "lutools/tests/d3d11_shader_tests.cpp": True,
+            # 名字不含 shader，但被测试编译：HLSL 前缀和 cbuffer 反射核对的 FilterParams 在这里。
+            "lutools/src/gpu/d3d11_photo.h": True,
+            "lutools/src/gpu/compute_denoise.h": True,
+            # 其余只认 CODEOWNERS 同款 `*shader*` 直属文件：引擎源码、子目录和说明文件都不加这一项。
+            "lutools/src/gpu/d3d11_photo.cpp": False,
+            "lutools/src/analog/gpu/d3d11_analog.cpp": False,
+            "lutools/src/gpu/nested/extra_shader.h": False,
+            "lutools/src/gpu/AGENTS.md": False,
+            "lutools/src/core/photo_effects.cpp": False,
+            "lutools/docs/shader-notes.md": False,
+            "RawLabWindows/native/CMakeLists.txt": False,
+            "docs/process/shader.md": False,
+        }
+        for event_name, event in (("pull_request", pull(action="synchronize")), ("push", {})):
+            for path, expected in inputs.items():
+                with self.subTest(event=event_name, path=path):
+                    values = self.outputs(event_name, event, changed=["docs/process/ci.md", path])
+                    self.assertEqual(values["d3d11_shader"], str(expected).lower())
+                    if expected:
+                        self.assertEqual((values["windows"], values["checks"], values["mode"]),
+                                         ("true", "models", "automatic"))
+
+    # Quoted includes the d3d11_shader target finds outside the checked-in lutools sources: headers of
+    # dependencies fetched at build time (lutools/cmake). An unresolved name must match one of these.
+    BUILD_TIME_DEPENDENCY_HEADERS = {"Adobe DNG SDK": re.compile(r"dng_[A-Za-z0-9_]+\.h")}
+
+    def test_every_lutools_header_the_shader_test_compiles_selects_it(self):
+        # Resolved independently of the rule, the way the compiler searches for the d3d11_shader target:
+        # the including file's directory, then lutools/include and lutools/src (lutools/CMakeLists.txt).
+        root = Path(__file__).resolve().parents[2]
+        lutools = root / "lutools"
+        third_party = lutools / "third_party"
+        search = (lutools / "include", lutools / "src")
+        test = lutools / "tests/d3d11_shader_tests.cpp"
+        pending, compiled, unexplained = [test], set(), []
+        while pending:
+            source = pending.pop()
+            for name in re.findall(r'(?m)^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', source.read_text(encoding="utf-8")):
+                header = next((base / name for base in (source.parent, *search) if (base / name).is_file()), None)
+                if header is None:
+                    # Pinned third-party headers (nlohmann, sqlite3, pugixml) come from lutools/third_party.
+                    pinned = any(path.as_posix().endswith(f"/{name}") for path in third_party.rglob(Path(name).name))
+                    fetched = any(pattern.fullmatch(name) for pattern in self.BUILD_TIME_DEPENDENCY_HEADERS.values())
+                    if not (pinned or fetched):
+                        unexplained.append(f"{source.relative_to(root)}: {name}")
+                    continue
+                header = header.resolve()
+                # Third-party code and files outside lutools are not lutools source a change edits.
+                if lutools not in header.parents or third_party in header.parents:
+                    continue
+                if header not in compiled:
+                    compiled.add(header)
+                    pending.append(header)
+        # Angle-bracket includes are system/SDK headers and are not followed. A quoted include the search
+        # does not find must be shown to be third-party or a build-time dependency, never skipped silently.
+        self.assertEqual(unexplained, [], "quoted includes of the d3d11_shader test that resolve nowhere")
+        headers = sorted(path.relative_to(root).as_posix() for path in compiled)
+        self.assertIn("lutools/src/gpu/d3d11_photo.h", headers)
+        self.assertIn("lutools/src/gpu/compute_denoise.h", headers)
+        self.assertTrue(any(path.startswith("lutools/include/") for path in headers), headers)
+        self.assertEqual([path for path in headers if not selection.is_d3d11_shader_input(path)], [],
+                         "the d3d11_shader test compiles these lutools headers, but changing them does not select it")
+
+    def test_unavailable_diff_runs_it_and_other_events_keep_their_own_coverage(self):
+        automatic = self.outputs("pull_request", pull(action="synchronize"),
+                                 diff_error=subprocess.CalledProcessError(1, "git"))
+        self.assertEqual((automatic["d3d11_shader"], automatic["windows"]), ("true", "true"))
+        shader = ["lutools/src/gpu/d3d11_photo_shader.h"]
+        # 发布与热修复的完整门禁本就在 Windows native CTest 里跑 d3d11_shader；手动分组按请求执行。
+        release = self.outputs("pull_request", pull("main", "release/0.18.0"), changed=shader)
+        self.assertEqual((release["d3d11_shader"], release["checks"], release["windows"]), ("false", "full", "true"))
+        for checks in ("models", "native", "full"):
+            with self.subTest(checks=checks):
+                manual = self.outputs("workflow_dispatch", {"inputs": {"platform": "windows", "checks": checks}})
+                self.assertEqual(manual["d3d11_shader"], "false")
+        draft = self.outputs("pull_request", pull(action="synchronize", draft=True), changed=shader)
+        self.assertEqual(draft["d3d11_shader"], "false")
+
+    def needs(self, batch_result="success", flag="true", mode="automatic", checks="models", windows="true"):
+        outputs = {platform: "false" for platform in selection.PLATFORMS}
+        outputs.update(windows=windows, mode=mode, scope="affected", checks=checks, contracts="true",
+                       models="true", build="false", native="false", cold="false",
+                       macos_matrix=json.dumps(selection.macos_matrix("models")), d3d11_shader=flag)
+        results = {platform: {"result": "skipped"} for platform in selection.PLATFORMS}
+        results["windows"] = {"result": "success" if windows == "true" else "skipped"}
+        return {"changes": {"result": "success", "outputs": outputs}, "contracts": {"result": "success"},
+                "windows-batch-selection": {"result": batch_result}, **results}
+
+    def test_ci_result_requires_the_shader_ctest_to_pass(self):
+        self.assertEqual(selection.verify(self.needs()), [])
+        self.assertEqual(selection.verify(self.needs(flag="false")), [])
+        for result in ("failure", "cancelled", "skipped", None):
+            with self.subTest(result=result):
+                errors = selection.verify(self.needs(batch_result=result))
+                self.assertTrue(any("d3d11_shader job finished as" in error for error in errors), errors)
+        unselected = selection.verify(self.needs(windows="false", batch_result="skipped"))
+        self.assertTrue(any("d3d11_shader job finished as" in error for error in unselected), unselected)
+        self.assertTrue(any("Invalid d3d11_shader flag" in error for error in selection.verify(self.needs(flag="maybe"))))
+        manual = self.needs(mode="manual")
+        manual["changes"]["outputs"].update(scope="windows", contracts="false")
+        manual["contracts"]["result"] = "skipped"
+        self.assertTrue(any("belongs to automatic models runs" in error for error in selection.verify(manual)))
 
 
 if __name__ == "__main__":

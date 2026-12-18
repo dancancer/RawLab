@@ -210,7 +210,9 @@ class NativeCacheTests(unittest.TestCase):
             path.parent.mkdir(parents=True)
             path.write_text(yaml.safe_dump(workflow))
             before = {arch: self.cache.workflow_identity(root, 'macos', arch) for arch in ('arm64', 'x86_64')}
-            workflow['jobs']['macos']['strategy']['matrix']['include'][0]['jobs'] = '4'
+            for row in workflow['jobs']['macos']['strategy']['matrix']['include']:
+                if row['arch'] == 'arm64':
+                    row['jobs'] = '4'
             path.write_text(yaml.safe_dump(workflow))
             self.assertNotEqual(before['arm64'], self.cache.workflow_identity(root, 'macos', 'arm64'))
             self.assertEqual(before['x86_64'], self.cache.workflow_identity(root, 'macos', 'x86_64'))
@@ -223,7 +225,9 @@ class NativeCacheTests(unittest.TestCase):
     def test_dynamic_mac_matrix_hashes_resolved_architecture_configuration(self):
         before = self.cache.workflow_identity(ROOT, 'macos', 'arm64')
         rows = self.cache.macos_matrix('full')
-        rows[0]['jobs'] = '3'
+        for row in rows:
+            if row['arch'] == 'arm64':
+                row['jobs'] = '3'
         with mock.patch.object(self.cache, 'macos_matrix', return_value=rows):
             self.assertNotEqual(before, self.cache.workflow_identity(ROOT, 'macos', 'arm64'))
 

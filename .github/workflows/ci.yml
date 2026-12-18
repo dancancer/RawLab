@@ -62,6 +62,7 @@ jobs:
       macos_matrix: ${{ steps.select.outputs.macos_matrix }}
       core_ctest: ${{ steps.select.outputs.core_ctest }}
       d3d11_build: ${{ steps.select.outputs.d3d11_build }}
+      d3d11_shader: ${{ steps.select.outputs.d3d11_shader }}
       reference: ${{ steps.select.outputs.reference }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -298,7 +299,8 @@ jobs:
           if in_suite core; then
             python scripts/ci/test_native_cache_xcode.py
           fi
-          # The core CTest row of an automatic models run needs the core and its tests, not the app.
+          # The core CTest row (models runs with a core change, and every full gate) needs the core
+          # and its tests, not the app.
           if [[ "$RAWLAB_MAC_SUITE" == ctest ]]; then
             ci_timed core-build env RAWLAB_CORE_ONLY=1 bash RawLabMac/build.sh
           else
@@ -314,7 +316,8 @@ jobs:
             ci_timed look-library bash RawLabMac/tests/look-library.sh
             ci_timed look-import-model bash RawLabMac/tests/look-import-model.sh
           fi
-          if in_suite core || [[ "$RAWLAB_MAC_SUITE" == ctest ]]; then
+          # The full gate runs arm64 CTest in its own "ctest" row; its "all" row skips CTest.
+          if { in_suite core && ! [[ "${RAWLAB_CI_CHECKS:-}" == full && "$RAWLAB_MAC_SUITE" == all ]]; } || [[ "$RAWLAB_MAC_SUITE" == ctest ]]; then
             inv_ai_args=()
             if [[ "${RAWLAB_CI_CHECKS:-}" == full && "$RAWLAB_ARCH" == arm64 ]]; then
               inv_ai_args=(--ai-enabled --ai-package-enabled --notice-log "$PWD/build/ci/macos-ai-hardware-gate.log" --write-step-summary)
@@ -863,6 +866,14 @@ jobs:
             Invoke-Checked python @('scripts/ci/native_cache.py', 'inventory', '--platform', 'windows', '--arch', 'x86_64')
           }
           finally { Stop-Transcript }
+      # Shader changes otherwise reach hosted Windows CTest only in release/hotfix full gates (#900).
+      # The build step above already compiled d3d11_shader_tests; run that one test and nothing else.
+      - name: Run the D3D11 shader compile guard for shader changes
+        if: needs.changes.outputs.d3d11_shader == 'true'
+        shell: pwsh
+        run: |
+          ctest --test-dir build/windows-native -C Release -R '^d3d11_shader$' --output-on-failure --no-tests=error --output-junit "$PWD/build/ci/d3d11-shader-ctest.xml"
+          if ($LASTEXITCODE -ne 0) { throw "d3d11_shader failed: $LASTEXITCODE" }
       - name: Run only the batch-selection v08 suite
         shell: pwsh
         run: |
@@ -919,6 +930,7 @@ jobs:
           path: |
             build/ci/*.log
             build/ci/*.json
+            build/ci/*.xml
           retention-days: 7
 
   android:
@@ -1225,6 +1237,8 @@ jobs:
           RAWLAB_SOURCE_ARCHIVE_CACHE: ${{ github.workspace }}/.cache/ci/rawlab-deps
           # Overlap the three slices' serial Xcode configure (~8 min each); see build-framework.sh.
           RAWLAB_IOS_PARALLEL_SLICES: '1'
+          # Same SwiftPM directory the models step pre-built (apple-models.sh appends /deps).
+          RAWLAB_CI_SWIFTPM_CACHE: .cache/ci/swiftpm
           RAWLAB_CI_NATIVE: ${{ needs.changes.outputs.native }}
           RAWLAB_CI_CACHE_HIT: ${{ needs.changes.outputs.cold != 'true' && steps.native-cache.outputs.cache-hit == 'true' }}
         run: |
@@ -1244,7 +1258,9 @@ jobs:
             CODE_SIGNING_ALLOWED=NO build-for-testing
           python scripts/ci/test_ios_bundle_hygiene.py --app build/ci-ios/Build/Products/Debug-iphonesimulator/RawLab.app
           if [[ "$RAWLAB_CI_NATIVE" == true ]]; then
-            bash RawLab/tests/look-import.sh
+            # In full checks the models step above already built RawLabKit/RawLabNative for the simulator
+            # here; reusing it saves look-import a 7-8 min from-scratch SwiftPM build (native starts empty).
+            env RAWLAB_SWIFTPM_CACHE="$PWD/$RAWLAB_CI_SWIFTPM_CACHE/deps" bash RawLab/tests/look-import.sh
           fi
           python scripts/ci/native_cache.py inventory --platform ios --arch arm64-x86_64
       - name: Save successful native dependencies
@@ -1301,6 +1317,11 @@ jobs:
     if: ${{ !cancelled() && needs.changes.result != 'skipped' && needs.changes.outputs.draft != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # The summary reads this attempt's jobs and their annotations.
+      actions: read
+      checks: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -1310,3 +1331,9 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: python3 scripts/ci/affected_platforms.py verify
+      # Runs after verify fails too and always exits 0: it explains the verdict, never changes it.
+      - name: Separate jobs not acquired by a runner from failures
+        if: ${{ !cancelled() }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/runner_acquisition.py summary

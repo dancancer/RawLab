@@ -7,6 +7,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 import yaml
@@ -20,6 +21,7 @@ from affected_platforms import EDIT_JOB, PLATFORMS, SELECT_JOB, macos_matrix, wi
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
 CLEANUP = ROOT / ".github/workflows/pr-cache-cleanup.yml"
+RETRY = ROOT / ".github/workflows/ci-retry.yml"
 ACTIONLINT = ROOT / ".github/actionlint.yaml"
 APPLE_MODELS = ROOT / "scripts/ci/apple-models.sh"
 WINDOWS_MODELS = ROOT / "scripts/ci/windows-models.ps1"
@@ -405,6 +407,39 @@ class WorkflowContractTests(unittest.TestCase):
                     # Only cache restore steps may soft-fail and fall back to source download.
                     self.assertTrue(step.get("uses", "").startswith("actions/cache/restore@"))
 
+    def test_jobs_not_acquired_by_a_runner_are_reported_and_retried_without_changing_the_verdict(self):
+        steps = self.workflow["jobs"]["result"]["steps"]
+        verify = next(i for i, step in enumerate(steps) if "affected_platforms.py verify" in step.get("run", ""))
+        summary = [i for i, step in enumerate(steps) if "runner_acquisition.py" in step.get("run", "")]
+        self.assertEqual(summary, [verify + 1], "the summary explains verify's verdict, so it runs right after it")
+        self.assertNotIn("if", steps[verify], "verify must always decide the result job's conclusion")
+        self.assertEqual(_strip_expr(steps[verify + 1]["if"]), "!cancelled()", "explain failed runs too")
+        self.assertEqual(steps[verify + 1]["run"].strip(), "python3 scripts/ci/runner_acquisition.py summary")
+        self.assertEqual(steps[verify + 1]["env"], {"GITHUB_TOKEN": "${{ github.token }}"})
+        for step in steps:
+            self.assertNotIn("continue-on-error", step)
+
+        retry = yaml.load(RETRY.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        self.assertEqual(retry["on"], {"workflow_run": {"workflows": [self.workflow["name"]], "types": ["completed"]}})
+        self.assertEqual(retry["permissions"], {"contents": "read", "actions": "write", "checks": "read"})
+        # Serialized, so two runs finishing together cannot each start a macOS full job.
+        self.assertEqual(retry["concurrency"], {"group": "ci-retry", "cancel-in-progress": "false"})
+        self.assertEqual(set(retry["jobs"]), {"retry"})
+        job = retry["jobs"]["retry"]
+        self.assertEqual(_norm(job["if"]),
+                         "github.event.workflow_run.conclusion == 'failure' && "
+                         "github.event.workflow_run.head_repository.full_name == github.repository")
+        self.assertNotIn("permissions", job)
+        self.assertNotIn("self-hosted", str(job["runs-on"]))
+        self.assertLessEqual(int(job["timeout-minutes"]), 10)
+        checkout, run = job["steps"]
+        self.assertRegex(checkout["uses"], r"^actions/checkout@[0-9a-f]{40}$")
+        # No ref: workflow_run checks out the default branch, never the code of the run it judges.
+        self.assertEqual(checkout["with"], {"persist-credentials": "false", "sparse-checkout": "scripts/ci"})
+        self.assertEqual(run["run"].strip(), "python3 scripts/ci/runner_acquisition.py retry")
+        self.assertEqual(run["env"], {"GITHUB_TOKEN": "${{ github.token }}"})
+        self.assertNotIn("if", run)
+
     def test_pr_cache_cleanup_only_deletes_its_own_merge_ref(self):
         cleanup = yaml.load(CLEANUP.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
         self.assertEqual(cleanup["on"], {"pull_request": {"types": ["closed"]}})
@@ -429,6 +464,9 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertLessEqual(timeout, 180)
                 if name == "changes":
                     self.assertEqual(job["permissions"], {"contents": "read", "actions": "read"})
+                elif name == "result":
+                    # Read-only: the runner-acquisition summary lists this attempt's jobs and annotations.
+                    self.assertEqual(job["permissions"], {"contents": "read", "actions": "read", "checks": "read"})
                 else:
                     self.assertNotIn("permissions", job)
                 self.assertNotIn("self-hosted", str(job["runs-on"]))
@@ -644,6 +682,32 @@ class WorkflowContractTests(unittest.TestCase):
         for step in steps:
             if step is not automatic and "check-mutations.ps1" not in step.get("run", ""):
                 self.assertNotIn("d3d11-warp", step.get("run", ""), step.get("name"))
+
+    def test_shader_changes_run_only_the_d3d11_shader_ctest_after_the_batch_selection_build(self):
+        self.assertEqual(self.workflow["jobs"]["changes"]["outputs"]["d3d11_shader"],
+                         "${{ steps.select.outputs.d3d11_shader }}")
+        steps = self.workflow["jobs"]["windows-batch-selection"]["steps"]
+        guards = [step for step in steps if "d3d11_shader" in step.get("if", "")]
+        self.assertEqual(len(guards), 1)
+        guard = guards[0]
+        self.assertEqual(_strip_expr(guard["if"]), "needs.changes.outputs.d3d11_shader == 'true'")
+        self.assertNotIn("continue-on-error", guard)
+        invocations = _ctest_invocations(guard["run"])
+        self.assertEqual(len(invocations), 1)
+        args = invocations[0]
+        self.assertRegex(args, r"--test-dir\s+build/windows-native")
+        self.assertRegex(args, r"-C\s+Release")
+        self.assertRegex(args, r"-R\s+'\^d3d11_shader\$'", "exactly the one shader test, not the native label set")
+        self.assertNotRegex(args, r"\s-L\s")
+        self.assertIn("--no-tests=error", args)
+        self.assertIn("$LASTEXITCODE", guard["run"])
+        # 只复用本 job 已构建的测试程序：构建步骤必须在前面并且包含 d3d11_shader_tests 目标。
+        build = next(step for step in steps if "RawLabWindows/native" in step.get("run", ""))
+        self.assertIn("'d3d11_shader_tests'", build["run"])
+        self.assertLess(steps.index(build), steps.index(guard))
+        self.assertNotIn("build.ps1", guard["run"])
+        for step in self.workflow["jobs"]["windows"]["steps"]:
+            self.assertNotIn("d3d11_shader", step.get("if", ""), "the Windows native job is not started for shader changes")
 
     def test_gpu_ai_inputs_are_gated_to_arm64_full_checks(self):
         mac_steps = [step for step in self.workflow["jobs"]["macos"]["steps"]
@@ -1142,6 +1206,62 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertEqual(model_steps[0].get("env", {}).get("RAWLAB_CI_SWIFTPM_CACHE"), ".cache/ci/swiftpm")
                 self.assertLess(steps.index(restore), steps.index(model_steps[0]))
 
+    def test_ios_look_import_reuses_the_swiftpm_directory_the_models_step_prebuilt(self):
+        steps = self.workflow["jobs"]["ios"]["steps"]
+        models = next(s for s in steps if "apple-models.sh" in s.get("run", ""))
+        build = next(s for s in steps if "build-framework.sh" in s.get("run", ""))
+        self.assertLess(steps.index(models), steps.index(build))
+        self.assertEqual(build["env"]["RAWLAB_CI_SWIFTPM_CACHE"], models["env"]["RAWLAB_CI_SWIFTPM_CACHE"])
+        # apple-models.sh 把 RAWLAB_SWIFTPM_CACHE 设为 <RAWLAB_CI_SWIFTPM_CACHE>/deps 后预热模拟器的 SwiftPM 构建。
+        self.assertIn('export RAWLAB_SWIFTPM_CACHE="$_ci_swiftpm_cache/deps"', APPLE_MODELS.read_text(encoding="utf-8"))
+        look_import = [line.strip() for line in build["run"].splitlines() if "look-import.sh" in line]
+        self.assertEqual(look_import,
+                         ['env RAWLAB_SWIFTPM_CACHE="$PWD/$RAWLAB_CI_SWIFTPM_CACHE/deps" bash RawLab/tests/look-import.sh'])
+        self.assertIn('rawlabnative_flags link "$OUT/swiftpm" iphonesimulator 0 all',
+                      (ROOT / "RawLab/tests/look-import.sh").read_text(encoding="utf-8"))
+        # 实际执行：models 预热（rawlabkit_flags）与 look-import（rawlabnative_flags，按工作流这一行的环境）
+        # 必须落到同一个 SwiftPM 构建目录，增量构建才能复用。
+        # swift 由 `env -u SDKROOT swift ...` 调用，必须是 PATH 上的可执行桩，不能用 shell 函数。
+        swift_stub = textwrap.dedent("""\
+            #!/bin/bash
+            previous="" scratch=""
+            for arg in "$@"; do
+                if [ "$previous" = --scratch-path ]; then scratch="$arg"; fi
+                previous="$arg"
+            done
+            if [ "${@: -1}" = --show-bin-path ]; then
+                mkdir -p "$scratch/bin"
+                for t in RawLabKit RawLabNativeTypes RawLabNative; do
+                    touch "$scratch/bin/$t.swiftmodule" "$scratch/bin/lib$t.a"
+                done
+                echo "$scratch/bin"
+            else
+                echo "$scratch" >> "$CALLS"
+            fi
+            """)
+        script = textwrap.dedent("""\
+            source "$ROOT/scripts/ci/swiftpm-rawlabkit.sh"
+            (
+                export RAWLAB_SWIFTPM_CACHE="$PWD/$RAWLAB_CI_SWIFTPM_CACHE/deps"
+                rawlabkit_flags link "$RAWLAB_SWIFTPM_CACHE" iphonesimulator 0
+            )
+            OUT="$PWD/look-import-tmp"
+            look_import() { rawlabnative_flags link "$OUT/swiftpm" iphonesimulator 0 all; }
+            """) + look_import[0].replace("env ", "export ", 1).replace(" bash RawLab/tests/look-import.sh", "; look_import") + "\n"
+        with tempfile.TemporaryDirectory() as directory:
+            calls, stubs = Path(directory, "calls"), Path(directory, "stubs")
+            stubs.mkdir()
+            Path(stubs, "swift").write_text(swift_stub, encoding="utf-8")
+            Path(stubs, "swift").chmod(0o755)
+            subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script], cwd=directory,
+                           check=True, capture_output=True, text=True,
+                           env={**os.environ, "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+                                "ROOT": str(ROOT), "CALLS": str(calls), "SIM_SDK": "/sdk/iPhoneSimulator.sdk",
+                                "RAWLAB_ARCH": "arm64", "RAWLAB_CI_SWIFTPM_CACHE": build["env"]["RAWLAB_CI_SWIFTPM_CACHE"]})
+            scratches = set(calls.read_text().split())
+            self.assertEqual(len(scratches), 1, scratches)
+            self.assertTrue(os.path.realpath(scratches.pop()).startswith(os.path.realpath(Path(directory, ".cache/ci/swiftpm/deps"))))
+
     def test_apple_swiftpm_cache_is_never_saved_when_unpopulated(self):
         base_github = {
             "repository": "dancancer/RawLab",
@@ -1269,6 +1389,16 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, "build-only runs must not enter native suites")
         self.assertEqual(len([r for r in macos_matrix("full") if r["arch"] == "x86_64"]), 1,
                          "the cold full gate must build x86_64 once")
+
+    def test_native_and_full_gates_run_ctest_exactly_once_per_architecture(self):
+        # Execute the workflow's build step for every row, so a CTest row and its app row cannot both run CTest.
+        for checks in ("native", "full"):
+            for arch in ("arm64", "x86_64"):
+                with self.subTest(checks=checks, arch=arch):
+                    runs = [call for row in macos_matrix(checks) if row["arch"] == arch
+                            for call in self._run_mac_build(row["suite"], "true", arch, checks=checks)
+                            if call.startswith("ctest ")]
+                    self.assertEqual(len(runs), 1, runs)
 
     def _models_ctx(self, row, event_name="pull_request"):
         outputs = {"checks": "models", "models": "true", "build": "false", "native": "false", "cold": "false"}
@@ -1497,7 +1627,12 @@ class WorkflowContractTests(unittest.TestCase):
             _strip_expr(mac_build["env"]["RAWLAB_CI_CHECKS"]),
             "needs.changes.outputs.checks",
         )
-        full_arm_calls = self._run_mac_build("all", "true", "arm64", checks="full")
+        # The full gate runs arm64 CTest in its own "ctest" row; the app row runs no CTest or inventory.
+        full_app_calls = self._run_mac_build("all", "true", "arm64", checks="full")
+        self.assertEqual([c for c in full_app_calls if c.startswith("ctest ") or "check_ctest_inventory.py" in c], [])
+        full_arm_calls = self._run_mac_build("ctest", "true", "arm64", checks="full")
+        self.assertIn("env RAWLAB_CORE_ONLY=1 bash RawLabMac/build.sh", full_arm_calls)
+        self.assertEqual(len([c for c in full_arm_calls if c.startswith("ctest ")]), 1)
         full_inv = next(c for c in full_arm_calls if "check_ctest_inventory.py" in c)
         self.assertIn("--ai-enabled", full_inv)
         self.assertIn("--ai-package-enabled", full_inv)

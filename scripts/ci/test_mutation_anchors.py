@@ -12,6 +12,10 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT / "scripts/ci") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts/ci"))
+
+from affected_platforms import D3D11_SHADER_TEST, d3d11_shader_test_headers  # noqa: E402
 
 
 def _copy_files(dst_root: Path, rel_paths: tuple[str, ...] | list[str]) -> None:
@@ -92,6 +96,10 @@ class MutationAnchorTests(unittest.TestCase):
         files = (
             "scripts/ci/affected_platforms.py",
             "scripts/ci/test_affected_platforms.py",
+            # The d3d11_shader selection follows that test's includes, so the sandbox needs the test
+            # and the lutools headers it compiles for the baseline to pass.
+            D3D11_SHADER_TEST,
+            *sorted(d3d11_shader_test_headers()),
         )
         with tempfile.TemporaryDirectory(prefix="rawlab-mut-affected-") as tmp:
             root = Path(tmp)
