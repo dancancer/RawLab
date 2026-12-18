@@ -57,7 +57,7 @@ struct GpuGroupBytes {
 };
 GpuGroupBytes gpuBufferGroupBytes(GpuBufferGroup group, const GpuPlanSize& size) noexcept;
 
-// 纯函数：只看阶段、尺寸和预算。预算字段为 0 表示该项不检查。选择规则（#933 G2）：
+// 纯函数：只看阶段、尺寸和预算。预算字段为 0 表示未知，该项规则不放行。选择规则（#933 G2）：
 // - 旧规则下本来就常驻（每个缓冲 <= legacyResidentBufferBytes）：T0；
 // - 否则含不能分带的阶段（局部蒙版、污点修复、共享纹理输出），且总量 <= 常驻预算、
 //   每个缓冲 <= 单资源上限：T0；

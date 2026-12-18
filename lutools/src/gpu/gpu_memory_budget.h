@@ -10,8 +10,8 @@ struct IDXGIAdapter;
 
 namespace sony2fuji {
 
-// 计划器（core/gpu_admission.h 的 planGpuExecution）读取的显存额度。各后端用一个小适配器填写；
-// 0 表示未知或不检查。#933 G1 只接 D3D11，Metal、GLES 和移动端预算在后续步骤。
+// 计划器（core/gpu_execution_plan.h 的 planGpuExecution）读取的显存额度。各后端用一个小适配器填写；
+// 0 表示未知，计划器不据此放行常驻。#933 G1 只接 D3D11，Metal、GLES 和移动端预算在后续步骤。
 enum class GpuBudgetSource : uint8_t {
     Unknown = 0,
     DxgiBudget = 1,     // IDXGIAdapter3::QueryVideoMemoryInfo 的本地段 Budget

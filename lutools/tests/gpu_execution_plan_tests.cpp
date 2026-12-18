@@ -46,6 +46,8 @@ const GpuMemoryBudget kCard4 = d3d11MemoryBudget(adapter(4 * kGiB, 16 * kGiB, 35
 const GpuMemoryBudget kIgpu = d3d11MemoryBudget(adapter(128 * kMiB, 16 * kGiB, 8 * kGiB), 0, 16 * kMiB);
 // 8 GB 卡但被其他程序占去大半：DXGI 只给 2 GiB。
 const GpuMemoryBudget kBusy8 = d3d11MemoryBudget(adapter(8 * kGiB, 16 * kGiB, 2 * kGiB), 0, 16 * kMiB);
+// 适配器报告显存为 0，也拿不到 QueryVideoMemoryInfo：只剩旧规则（单缓冲 <= 一个分带）。
+const GpuMemoryBudget kUnknown = d3d11MemoryBudget(adapter(0, 0, 0), 0, 16 * kMiB);
 const GpuMemoryBudget kDefault = defaultD3D11MemoryBudget(16 * kMiB);
 
 using S = GpuStage;
@@ -72,6 +74,8 @@ void budgetAdapter() {
     RAWLAB_CHECK(kIgpu.maxBufferBytes == 128 * kMiB && kIgpu.residentBudgetBytes == 8 * kGiB * 80 / 100,
         "iGPU: 128 MiB resource floor, total from the shared-segment budget");
     RAWLAB_CHECK(d3d11MaxResourceBytes(0) == 128 * kMiB, "unknown adapter keeps the 128 MiB floor");
+    RAWLAB_CHECK(kUnknown.source == GpuBudgetSource::Unknown && kUnknown.residentBudgetBytes == 0 &&
+        kUnknown.legacyResidentBufferBytes == 16 * kMiB, "unknown adapter: no total budget, 16 MiB per buffer");
 
     const auto noInfo = d3d11MemoryBudget(adapter(6 * kGiB, 0, 0), 0, 16 * kMiB);
     RAWLAB_CHECK(noInfo.source == GpuBudgetSource::AdapterMemory && noInfo.deviceBudgetBytes == 6 * kGiB,
@@ -151,6 +155,13 @@ void tierTable() {
             GpuExecutionTier::Unsupported, GpuPlanLimit::ResidentTotal},
         {"2000x1500 surface, default", kPhoto.with(S::SurfaceOutput), GpuPlanSize::uniform(2000, 1500), &kDefault,
             GpuExecutionTier::Unsupported, GpuPlanLimit::BufferSize},
+        // 预算未知：只按旧规则放行。6 MP 污点修复每个缓冲 72 MB，在 128 MiB 资源下限内，但总量规则不放行。
+        {"1024x768 heal, unknown budget", kHeal, GpuPlanSize::uniform(1024, 768), &kUnknown,
+            GpuExecutionTier::Resident, GpuPlanLimit::None},
+        {"6 MP heal, unknown budget", kHeal, GpuPlanSize::uniform(3000, 2000), &kUnknown,
+            GpuExecutionTier::Unsupported, GpuPlanLimit::ResidentTotal},
+        {"6 MP photo, unknown budget", kPhoto, GpuPlanSize::uniform(3000, 2000), &kUnknown,
+            GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
     };
     for (const auto& row : rows) {
         const auto plan = planGpuExecution(row.stages, row.size, *row.budget);
@@ -179,9 +190,12 @@ void tierTable() {
         "banded plan peak is the band working set plus fixed fields");
     RAWLAB_CHECK(banded.haloRows == 32 && banded.globalPrecompute, "halo and global precompute follow the stages");
 
-    const GpuMemoryBudget unchecked{};
-    RAWLAB_CHECK(planGpuExecution(kMask, kIQ4, unchecked).tier == GpuExecutionTier::Resident,
-        "zero budget fields are not checked");
+    // 预算为 0 表示未知：任何一条常驻规则都不放行，能分带的分带，不能分带的不支持。
+    const GpuMemoryBudget unknown{};
+    RAWLAB_CHECK(planGpuExecution(kMask, kK1, unknown).tier == GpuExecutionTier::Unsupported,
+        "an unknown budget admits no pre-look recipe");
+    RAWLAB_CHECK(planGpuExecution(kPhoto, kK1, unknown).tier == GpuExecutionTier::Banded,
+        "an unknown budget keeps bandable recipes banded");
     RAWLAB_CHECK(planGpuExecution(GpuStageSet{}, kK1, kSim8).residentDeviceBytes ==
         planGpuExecution(kPhoto, kK1, kSim8).residentDeviceBytes, "the core stage is always planned");
 }

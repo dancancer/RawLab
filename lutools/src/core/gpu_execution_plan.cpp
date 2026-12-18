@@ -119,10 +119,11 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
     // 旧规则（749ff5301 的 fullResident）逐项比较源图、处理、几何、输出、8 位直出和色度噪声估计块，
     // 各 <= clamp(显存 / 16, 一个分带, 1 GiB)。登记表里其余缓冲都不超过 16 MiB（一个分带），
     // 所以按最大缓冲比较与原逐项比较等价。
-    const bool legacyResident = budget.legacyResidentBufferBytes == 0 ||
+    // 预算为 0 表示未知（例如 DXGI 报告显存为 0 且 QueryVideoMemoryInfo 不可用），未知的一项不据此放行。
+    const bool legacyResident = budget.legacyResidentBufferBytes > 0 &&
         plan.residentLargestBufferBytes <= budget.legacyResidentBufferBytes;
-    const bool fitsTotal = budget.residentBudgetBytes == 0 || plan.residentDeviceBytes <= budget.residentBudgetBytes;
-    const bool fitsBuffer = budget.maxBufferBytes == 0 || plan.residentLargestBufferBytes <= budget.maxBufferBytes;
+    const bool fitsTotal = budget.residentBudgetBytes > 0 && plan.residentDeviceBytes <= budget.residentBudgetBytes;
+    const bool fitsBuffer = budget.maxBufferBytes > 0 && plan.residentLargestBufferBytes <= budget.maxBufferBytes;
     if (legacyResident || (!plan.bandable && fitsTotal && fitsBuffer)) {
         plan.tier = GpuExecutionTier::Resident;
         plan.plannedPeakBytes = plan.residentDeviceBytes;
