@@ -15,8 +15,10 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <iostream>
 #include <memory>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -266,6 +268,53 @@ void testD3D11FusedChromaDenoise() {
     }
 }
 
+// #936：宽于约 7476 px 的图，guided 暂存按 16 MiB 只放得下不足 2×halo 行，分条却按带 halo 的行数读写。
+// D3D11 越界读回 0、越界写被丢弃，结果可重复但偏离 CPU；用高噪声宽图同时核对重复一致和 CPU 对照。
+void testD3D11FusedChromaDenoiseWideImage() {
+    constexpr int kWidth = 8192;
+    constexpr int kHeight = 160;
+    ImageData input(kWidth, kHeight);
+    std::mt19937 rng(936);
+    std::normal_distribution<float> noise(0.0f, 0.025f);
+    for (auto& p : input.pixels) p = {0.45f + noise(rng), 0.45f + noise(rng), 0.45f + noise(rng)};
+
+    D3D11PhotoRenderer renderer;
+    RenderParams bypass;
+    bypass.inputType = RenderInputType::Buffer;
+    bypass.intent = RenderIntent::Final;
+    bypass.preserveSourceResolution = true;
+    ImageData srgbBase;
+    require(renderer.renderWithOutcome(input, ColorSpace::sRGB, bypass, kWidth, kHeight, 0, srgbBase).succeeded(),
+        "Wide chroma base sRGB render succeeded");
+
+    for (int mode : {1, 2}) {
+        RenderParams rp = bypass;
+        rp.chromaDenoise = mode;
+        ImageData first, second;
+        const auto firstOutcome = renderer.renderWithOutcome(input, ColorSpace::sRGB, rp, kWidth, kHeight, 0, first);
+        require(firstOutcome.succeeded(), "Wide fused D3D11 chroma render succeeded (mode=" + std::to_string(mode) +
+            "): " + firstOutcome.message);
+        require(renderer.lastRenderResident(), "Wide fused D3D11 chroma render stays GPU-resident");
+        require(renderer.renderWithOutcome(input, ColorSpace::sRGB, rp, kWidth, kHeight, 0, second).succeeded(),
+            "Second wide fused D3D11 chroma render succeeded (mode=" + std::to_string(mode) + ")");
+        require(first.pixels.size() == second.pixels.size() &&
+            std::memcmp(first.pixels.data(), second.pixels.data(), first.pixels.size() * sizeof(RGB)) == 0,
+            "Wide fused D3D11 chroma denoise repeats byte for byte (mode=" + std::to_string(mode) + ")");
+
+        ImageData cpuOut = srgbBase;
+        ChromaDenoiseDiagnostics diagnostics;
+        require(applyChromaDenoiseWorking(cpuOut, mode, &diagnostics, GpuMode::Off) == ErrorCode::Success &&
+            diagnostics.applied, "CPU chroma denoise reference applied on the wide noisy image");
+        require(maxImageFloatDiff(cpuOut, srgbBase) > 1e-2f, "Wide noisy image is strong enough to be denoised");
+        const float maxDiff = maxImageFloatDiff(first, cpuOut);
+        std::cout << "Wave3B Fused D3D11 ChromaDenoise wide " << kWidth << "x" << kHeight << " mode=" << mode
+                  << " float maxDiff=" << maxDiff << '\n';
+        // 滤波真正生效时 GPU 与 OpenCV guided 的浮点差约 3e-3（Metal 窄图实测，与本缺陷无关），沿用 GLES 色度对照的 5e-3。
+        require(maxDiff <= 5e-3f, "Wide fused D3D11 chroma denoise float parity <= 5e-3 (got " +
+            std::to_string(maxDiff) + ")");
+    }
+}
+
 void testD3D11GeometrySharpenAndDirectReadback() {
     D3D11PhotoRenderer renderer;
     ImageData input = makeTestFloatImage(120, 90);
@@ -379,6 +428,7 @@ int main() {
         testUnifiedDeviceAndOver16MiBResidency();
         testD3D11BasicToneFieldAndAtmosphereGpuZeroReadback();
         testD3D11FusedChromaDenoise();
+        testD3D11FusedChromaDenoiseWideImage();
         testD3D11GeometrySharpenAndDirectReadback();
         std::cout << "PASS: Wave 3B D3D11 unified device, >16 MiB residency, GPU guidance fields, fused chroma denoise, geometry, output sharpening & TPDF uint8 readback\n";
         return 0;

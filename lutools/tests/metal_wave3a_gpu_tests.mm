@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -288,6 +289,52 @@ void testFusedMetalChromaDenoise() {
     }
 }
 
+// #936：宽于约 7476 px 的图，guided 暂存按 16 MiB 只放得下不足 2×halo 行，分条却按带 halo 的行数读写，
+// 越过缓冲末尾后同一输入每次结果都不同。用高噪声宽图确认两次结果逐字节一致且与 CPU 一致。
+void testFusedMetalChromaDenoiseWideImageIsDeterministic() {
+    constexpr int kWidth = 8192;
+    constexpr int kHeight = 160;
+    ImageData input(kWidth, kHeight);
+    std::mt19937 rng(936);
+    std::normal_distribution<float> noise(0.0f, 0.025f);
+    for (auto& p : input.pixels) p = {0.45f + noise(rng), 0.45f + noise(rng), 0.45f + noise(rng)};
+
+    MetalPhotoRenderer renderer;
+    RenderParams bypass;
+    bypass.inputType = RenderInputType::Buffer;
+    bypass.intent = RenderIntent::Final;
+    bypass.preserveSourceResolution = true;
+    ImageData srgbBase;
+    require(renderer.renderWithOutcome(input, ColorSpace::sRGB, bypass, kWidth, kHeight, 0, srgbBase).succeeded(),
+        "Wide chroma base sRGB render succeeded");
+
+    for (int mode : {1, 2}) {
+        RenderParams rp = bypass;
+        rp.chromaDenoise = mode;
+        ImageData first, second;
+        const auto firstOutcome = renderer.renderWithOutcome(input, ColorSpace::sRGB, rp, kWidth, kHeight, 0, first);
+        require(firstOutcome.succeeded(), "Wide fused Metal chroma render succeeded (mode=" + std::to_string(mode) +
+            "): " + firstOutcome.message);
+        require(renderer.renderWithOutcome(input, ColorSpace::sRGB, rp, kWidth, kHeight, 0, second).succeeded(),
+            "Second wide fused Metal chroma render succeeded (mode=" + std::to_string(mode) + ")");
+        require(first.pixels.size() == second.pixels.size() &&
+            std::memcmp(first.pixels.data(), second.pixels.data(), first.pixels.size() * sizeof(RGB)) == 0,
+            "Wide fused Metal chroma denoise repeats byte for byte (mode=" + std::to_string(mode) + ")");
+
+        ImageData cpuOut = srgbBase;
+        ChromaDenoiseDiagnostics diagnostics;
+        require(applyChromaDenoiseWorking(cpuOut, mode, &diagnostics, GpuMode::Off) == ErrorCode::Success &&
+            diagnostics.applied, "CPU chroma denoise reference applied on the wide noisy image");
+        require(maxImageFloatDiff(cpuOut, srgbBase) > 1e-2f, "Wide noisy image is strong enough to be denoised");
+        const float maxDiff = maxImageFloatDiff(first, cpuOut);
+        std::cout << "Wave3A Fused Metal ChromaDenoise wide " << kWidth << "x" << kHeight << " mode=" << mode
+                  << " float maxDiff=" << maxDiff << '\n';
+        // 滤波真正生效时 GPU 与 OpenCV guided 的浮点差约 3e-3（窄图同样如此，与本缺陷无关），沿用 GLES 色度对照的 5e-3。
+        require(maxDiff <= 5e-3f, "Wide fused Metal chroma denoise float parity <= 5e-3 (got " +
+            std::to_string(maxDiff) + ")");
+    }
+}
+
 void testMetalGeometrySharpenAndDirectReadback() {
     ImageData input = makeTestFloatImage(120, 90);
     MetalPhotoRenderer renderer;
@@ -476,6 +523,7 @@ int main() {
         const std::string rawPath = std::string(TEST_FIXTURE_DIR) + "/bayer-demosaic.dng";
         testZeroCopyRawCacheAndGpuFields(rawPath);
         testFusedMetalChromaDenoise();
+        testFusedMetalChromaDenoiseWideImageIsDeterministic();
         testMetalGeometrySharpenAndDirectReadback();
         testPersistentBinaryArchiveAndConcurrentFilters();
         std::cout << "PASS: All Wave 3A Metal GPU routing/caches/F10/F11/F12 tests passed\n";

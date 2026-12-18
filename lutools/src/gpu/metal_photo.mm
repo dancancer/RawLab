@@ -1,4 +1,5 @@
 #include "gpu/photo_gpu.h"
+#include "gpu/chroma_guided_strips.h"
 #include "gpu/denoise.h"
 #include "gpu/image_stats.h"
 #include "gpu/metal_library_loader.h"
@@ -2775,15 +2776,8 @@ bool renderPhotoMetalImpl(
             const size_t patchWorkBytes = static_cast<size_t>(pCount) * 4096u * 9u * sizeof(float);
             const size_t tileNoiseBytes = static_cast<size_t>(pCount) * sizeof(ChromaTileNoiseGpu);
             const size_t profileBytes = sizeof(ChromaNoiseProfileGpu);
-            constexpr size_t kGuidedMaxBytes = 16u * 1024u * 1024u;
-            const size_t guidedCapBytes = std::min(budget, kGuidedMaxBytes);
-            const size_t guidedRowBytes17 = static_cast<size_t>(cw) * 17u * sizeof(float);
-            const uint32_t maxStripHeight = guidedRowBytes17 > 0
-                ? static_cast<uint32_t>(std::max<size_t>(1u, guidedCapBytes / guidedRowBytes17))
-                : 1u;
-            const size_t guidedBufBytes = std::min<size_t>(
-                static_cast<size_t>(ch) * guidedRowBytes17,
-                static_cast<size_t>(maxStripHeight) * guidedRowBytes17);
+            const size_t guidedBufBytes = sony2fuji::chroma_gpu::guidedScratchBytes(
+                cw, ch, renderParams.chromaDenoise == 2, budget);
 
             id<MTLBuffer> labBuf = session
                 ? acquireMetalBuffer(context.device, session->chromaLabBuf, workBytes, budget)
@@ -2863,25 +2857,21 @@ bool renderPhotoMetalImpl(
             }
             id<MTLBuffer> guideBuf = next;
 
+            // 分条必须装进 guided 暂存：宽图上 16 MiB 不足一条带 halo 的分条时，原来会越过缓冲末尾读写 (#936)。
             auto encodeChromaGuidedStrips = [&](id<MTLBuffer> gBuf, id<MTLBuffer> inAb, id<MTLBuffer> outDelta,
                                                 uint32_t gW, uint32_t gH, uint32_t radius, uint32_t isCoarse) -> bool {
-                const size_t stripRowBytes = static_cast<size_t>(gW) * 17u * sizeof(float);
-                const uint32_t maxBufH = static_cast<uint32_t>(std::max<size_t>(1u, guidedBufBytes / stripRowBytes));
-                const uint32_t halo = 2u * radius;
-                const uint32_t stepRows = (maxBufH > 2u * halo) ? (maxBufH - 2u * halo) : maxBufH;
-                for (uint32_t y0 = 0; y0 < gH; y0 += stepRows) {
-                    const uint32_t tRows = std::min(stepRows, gH - y0);
-                    const uint32_t srcY0 = (y0 > halo) ? (y0 - halo) : 0u;
-                    const uint32_t srcY1 = std::min(gH, y0 + tRows + halo);
-                    const uint32_t bH = srcY1 - srcY0;
+                return sony2fuji::chroma_gpu::forEachGuidedStrip(guidedBufBytes, gW, gH, radius,
+                    [&](const sony2fuji::chroma_gpu::GuidedStrip& strip) -> bool {
+                    const uint32_t tRows = strip.outRows;
+                    const uint32_t bH = strip.srcRows;
                     ChromaGpuParams gp = cp;
                     gp.width = gW;
                     gp.height = gH;
                     gp.bufWidth = gW;
                     gp.bufHeight = bH;
-                    gp.tileOffsetY = y0;
+                    gp.tileOffsetY = strip.outY0;
                     gp.tileRows = tRows;
-                    gp.srcOffsetY = srcY0;
+                    gp.srcOffsetY = strip.srcY0;
                     gp.radius = radius;
                     gp.coarse = isCoarse;
                     const size_t bufPx = static_cast<size_t>(gW) * static_cast<size_t>(bH);
@@ -2901,11 +2891,11 @@ bool renderPhotoMetalImpl(
                             {guidedABuf, profileBuf, guidedBBuf}, bufPx * 8u) ||
                         !dispatch1D(activeEnc, context.chromaGuideReconstructDeltaPipeline, gp,
                             {gBuf, inAb, guidedBBuf, profileBuf, outDelta}, static_cast<size_t>(gW) * tRows)) return false;
-                }
-                return true;
+                    return true;
+                });
             };
 
-            if (!encodeChromaGuidedStrips(guideBuf, abBuf, deltaBuf, cw, ch, 8u, 0u)) {
+            if (!encodeChromaGuidedStrips(guideBuf, abBuf, deltaBuf, cw, ch, sony2fuji::chroma_gpu::kFineRadius, 0u)) {
                 return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                     sony2fuji::GpuBackendFault::DeviceError,
                     "Failed to encode Metal GPU chroma fine guided filter");
@@ -2950,9 +2940,9 @@ bool renderPhotoMetalImpl(
                         sony2fuji::GpuBackendFault::DeviceError,
                         "Failed to initialize Metal chroma coarse candidate buffer");
                 }
-                for (uint32_t scaleDiv : {4u, 16u}) {
-                    const uint32_t dw = std::max<uint32_t>(4u, cw / scaleDiv);
-                    const uint32_t dh = std::max<uint32_t>(4u, ch / scaleDiv);
+                for (uint32_t scaleDiv : sony2fuji::chroma_gpu::kCoarseScales) {
+                    const uint32_t dw = sony2fuji::chroma_gpu::coarseExtent(cw, scaleDiv);
+                    const uint32_t dh = sony2fuji::chroma_gpu::coarseExtent(ch, scaleDiv);
                     const size_t dCount = static_cast<size_t>(dw) * static_cast<size_t>(dh);
                     ChromaGpuParams dp = cp;
                     dp.width = cw;
@@ -2974,7 +2964,8 @@ bool renderPhotoMetalImpl(
                             {tmp3Buf, profileBuf, next}, dCount) ||
                         !dispatch1D(activeEnc, context.chromaBlurGuideVPipeline, bp,
                             {next, profileBuf, tmp3Buf}, dCount) ||
-                        !encodeChromaGuidedStrips(tmp3Buf, tmp2Buf, deltaBuf, dw, dh, 4u, 1u) ||
+                        !encodeChromaGuidedStrips(tmp3Buf, tmp2Buf, deltaBuf, dw, dh,
+                            sony2fuji::chroma_gpu::kCoarseRadius, 1u) ||
                         !dispatch1D(activeEnc, context.chromaCoarseUpsampleAddPipeline, dp,
                             {deltaBuf, profileBuf, candBuf}, processingCount)) {
                         return failWith(sony2fuji::GpuFailureKind::ProcessingError,
