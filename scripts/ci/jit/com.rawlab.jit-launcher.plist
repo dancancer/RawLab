@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchAgent for the Apple pool's launcher (docs/process/ci.md, "Local runner pools").
+  Install as ~rawlab-ci/Library/LaunchAgents/com.rawlab.jit-launcher.plist. It runs in the CI
+  account's login session (Aqua), which iOS simulators need. It never sees the dispatcher token:
+  it only reads and deletes job files the dispatcher drops into the spool.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.rawlab.jit-launcher</string>
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Volumes/RawLabCI/venv/bin/python3</string>
+    <string>-I</string>
+    <string>/Volumes/RawLabCI/jit/bin/jit_launcher.py</string>
+    <string>serve</string>
+    <string>--config</string>
+    <string>/Volumes/RawLabCI/jit/launcher.json</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>TMPDIR</key>
+    <string>/Volumes/RawLabCI/tmp/</string>
+    <key>LANG</key>
+    <string>en_US.UTF-8</string>
+  </dict>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+  <key>StandardOutPath</key>
+  <string>/Volumes/RawLabCI/jit/logs/launcher.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Volumes/RawLabCI/jit/logs/launcher.log</string>
+</dict>
+</plist>

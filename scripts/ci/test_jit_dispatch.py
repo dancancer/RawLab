@@ -1,0 +1,500 @@
+"""Contracts for the central JIT dispatcher (docs/process/ci.md, "Local runner pools")."""
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import plistlib
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+import urllib.error
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import affected_platforms  # noqa: E402
+import jit_dispatch as dispatch  # noqa: E402
+import jit_launcher  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+REPO = "dancancer/RawLab"
+RUN = 43556316863
+FORK = 43556316999
+APPLE = f"rawlab-apple-{RUN}"
+CONFIG_VALUE = "ZmFrZS1qaXQtY29uZmlnLWZvci10ZXN0cw=="
+
+
+def run(run_id=RUN, event="push", head=REPO, repository=REPO, path=".github/workflows/ci.yml",
+        pulls=None, created="2026-12-18T01:00:00Z"):
+    return {"id": run_id, "event": event, "path": path, "created_at": created,
+            "repository": {"full_name": repository},
+            "head_repository": {"full_name": head} if head is not None else None,
+            "pull_requests": pulls or []}
+
+
+def job(labels, status="queued", job_id=1):
+    return {"id": job_id, "status": status, "labels": labels}
+
+
+def apple_pool(hosts=(("mini", 2),), idle_timeout=900):
+    return {"idle_timeout": idle_timeout,
+            "hosts": [{"name": name, "slots": slots, "work_root": f"/Volumes/RawLabCI/work-{name}",
+                       "delivery": {"type": "spool", "directory": f"/spool/{name}"}} for name, slots in hosts]}
+
+
+def windows_pool():
+    return {"idle_timeout": 900, "hosts": [{"name": "ws125", "slots": 1, "work_root": "E:\\RawLabCI\\work",
+                                            "delivery": {"type": "ssh"}}]}
+
+
+class FakeAPI:
+    def __init__(self, runs=(), jobs=None, runners=(), config=CONFIG_VALUE):
+        self.runs, self.job_map, self.runner_list = list(runs), dict(jobs or {}), list(runners)
+        self.posts, self.deleted, self.config, self.next_id = [], [], config, 900
+
+    def active_runs(self):
+        return list(self.runs)
+
+    def jobs(self, run_id):
+        return list(self.job_map.get(run_id, []))
+
+    def runners(self):
+        return list(self.runner_list)
+
+    def delete_runner(self, runner_id):
+        self.deleted.append(runner_id)
+
+    def generate_jitconfig(self, payload):
+        # The request schema the 2026-11-14 probe pinned; anything else is a contract change.
+        assert set(payload) == {"name", "runner_group_id", "labels", "work_folder"}, payload
+        assert payload["runner_group_id"] == 1 and isinstance(payload["labels"], list) and len(payload["labels"]) == 1
+        self.posts.append(payload)
+        self.next_id += 1
+        return {"runner": {"id": self.next_id, "name": payload["name"]}, "encoded_jit_config": self.config}
+
+
+class FakeDelivery:
+    def __init__(self, fail=False):
+        self.documents, self.fail, self.pruned = [], fail, 0
+
+    def deliver(self, document):
+        if self.fail:
+            raise OSError("host unreachable")
+        self.documents.append(document)
+
+    def prune(self, now):
+        self.pruned += 1
+
+
+class TrustTests(unittest.TestCase):
+    def test_trusted_runs(self):
+        pull = {"head": {"repo": {"url": f"https://api.github.com/repos/{REPO}"}},
+                "base": {"repo": {"url": "https://api.github.com/repos/DanCancer/rawlab"}}}
+        for case in (run(), run(event="pull_request", pulls=[pull]), run(event="workflow_dispatch"),
+                     run(event="schedule"), run(path=".github/workflows/ci.yml@refs/heads/development"),
+                     run(head="DanCancer/rawlab")):
+            with self.subTest(case=case):
+                self.assertTrue(dispatch.run_trust(case, REPO).ok, dispatch.run_trust(case, REPO))
+
+    def test_untrusted_runs(self):
+        fork_pull = {"head": {"repo": {"url": "https://api.github.com/repos/contributor/RawLab"}},
+                     "base": {"repo": {"url": f"https://api.github.com/repos/{REPO}"}}}
+        for reason, case in (
+                ("fork pull request", run(event="pull_request", head="contributor/RawLab")),
+                ("deleted fork", run(event="pull_request", head=None)),
+                ("look-alike fork", run(event="pull_request", head="dancancer/RawLab-fork")),
+                ("foreign pull request entry", run(event="pull_request", pulls=[fork_pull])),
+                ("other workflow", run(path=".github/workflows/release.yml")),
+                ("workflow prefix", run(path=".github/workflows/ci.yml.evil")),
+                ("other repository", run(repository="contributor/RawLab", head="contributor/RawLab")),
+                *[(event, run(event=event)) for event in ("pull_request_target", "workflow_run", "issue_comment",
+                                                          "merge_group", "dynamic", "release", "")]):
+            with self.subTest(reason=reason):
+                self.assertFalse(dispatch.run_trust(case, REPO).ok)
+
+
+class PlanTests(unittest.TestCase):
+    def plan(self, runs, jobs, runners=(), pool=None, now=1000.0, first_seen=None, name="apple"):
+        trust = {item["id"]: dispatch.run_trust(item, REPO) for item in runs}
+        return dispatch.plan_pool(name, pool or apple_pool(), runs, jobs, trust, list(runners), now,
+                                  {} if first_seen is None else first_seen)
+
+    def test_claimable_means_queued_with_exactly_this_one_label(self):
+        for labels, status, expected in (([APPLE], "queued", True), ([APPLE.upper()], "pending", True),
+                                         ([APPLE], "requested", True), ([APPLE], "in_progress", False),
+                                         ([APPLE], "waiting", False), ([APPLE], "completed", False),
+                                         ([APPLE, "self-hosted"], "queued", False), (["self-hosted", APPLE], "queued", False),
+                                         ([APPLE, APPLE], "queued", False), ([], "queued", False)):
+            with self.subTest(labels=labels, status=status):
+                self.assertEqual(dispatch.claimable(job(labels, status=status), APPLE), expected)
+
+    def test_claims_only_the_exact_single_label(self):
+        for labels, wanted in (([APPLE], 1), ([APPLE.upper()], 1), ([APPLE, "self-hosted"], 0), (["self-hosted"], 0),
+                               ([f"rawlab-apple-{RUN + 1}"], 0), (["rawlab-apple"], 0), (["macos-26"], 0)):
+            with self.subTest(labels=labels):
+                plan = self.plan([run()], {RUN: [job(labels)]})
+                self.assertEqual(len(plan.dispatch), wanted)
+
+    def test_untrusted_runs_never_dispatch(self):
+        fork = run(run_id=FORK, event="pull_request", head="contributor/RawLab")
+        plan = self.plan([fork], {FORK: [job([f"rawlab-apple-{FORK}"])]})
+        self.assertEqual(plan.dispatch, [])
+
+    def test_a_foreign_request_for_a_trusted_label_blocks_it(self):
+        fork = run(run_id=FORK, event="pull_request", head="contributor/RawLab")
+        plan = self.plan([run(), fork], {RUN: [job([APPLE])], FORK: [job([APPLE], job_id=2)]})
+        self.assertEqual(plan.dispatch, [])
+        self.assertTrue(any("blocked" in note for note in plan.notes), plan.notes)
+        # The same request from another trusted run blocks too: only a run's own label is served.
+        other = run(run_id=RUN + 1)
+        plan = self.plan([run(), other], {RUN: [job([APPLE])], RUN + 1: [job([APPLE], job_id=3)]})
+        self.assertEqual(plan.dispatch, [])
+
+    def test_a_foreign_generic_request_pauses_only_the_pools_it_could_reach(self):
+        fork = run(run_id=FORK, event="pull_request", head="contributor/RawLab")
+        for labels, apple_paused, windows_paused in ((["self-hosted"], True, True), (["self-hosted", "macos"], True, False),
+                                                     (["self-hosted", "windows", "x64"], False, True),
+                                                     (["arm64"], True, True), (["ubuntu-24.04"], False, False),
+                                                     (["self-hosted", "gpu"], False, False)):
+            jobs = {RUN: [job([APPLE]), job([f"rawlab-windows-{RUN}"], job_id=5)], FORK: [job(labels, job_id=2)]}
+            with self.subTest(labels=labels):
+                self.assertEqual(not self.plan([run(), fork], jobs).dispatch, apple_paused)
+                windows = self.plan([run(), fork], jobs, pool=windows_pool(), name="windows")
+                self.assertEqual(not windows.dispatch, windows_paused)
+
+    def test_finished_foreign_jobs_do_not_block(self):
+        fork = run(run_id=FORK, event="pull_request", head="contributor/RawLab")
+        jobs = {RUN: [job([APPLE])], FORK: [job(["self-hosted"], status="completed", job_id=2),
+                                            job([APPLE], status="in_progress", job_id=3)]}
+        self.assertEqual(len(self.plan([run(), fork], jobs).dispatch), 1)
+
+    def test_slots_follow_registered_runners_and_spread_over_hosts(self):
+        pool = apple_pool(hosts=(("mini", 2), ("vm2", 2)))
+        jobs = {RUN: [job([APPLE], job_id=index) for index in range(5)]}
+        plan = self.plan([run()], jobs, pool=pool)
+        self.assertEqual([(item.host, item.slot) for item in plan.dispatch],
+                         [("mini", 1), ("vm2", 1), ("mini", 2), ("vm2", 2)])
+        busy = {"id": 7, "name": f"rawlab-jit-apple-mini-s1-{RUN - 5}-abcdef", "busy": True,
+                "labels": [{"name": f"rawlab-apple-{RUN - 5}"}]}
+        plan = self.plan([run()], jobs, runners=[busy], pool=pool)
+        self.assertNotIn(("mini", 1), [(item.host, item.slot) for item in plan.dispatch])
+        self.assertEqual(len(plan.dispatch), 3)
+
+    def test_idle_registrations_count_as_supply_then_expire(self):
+        idle = {"id": 8, "name": f"rawlab-jit-apple-mini-s1-{RUN}-abcdef", "busy": False, "status": "offline",
+                "labels": [{"name": "self-hosted"}, {"name": APPLE}]}
+        first_seen = {}
+        plan = self.plan([run()], {RUN: [job([APPLE])]}, runners=[idle], now=1000, first_seen=first_seen)
+        self.assertEqual((plan.dispatch, plan.delete), ([], []))
+        plan = self.plan([run()], {RUN: [job([APPLE])]}, runners=[idle], now=1000 + 900, first_seen=first_seen)
+        self.assertEqual(plan.delete, [idle])
+        self.assertEqual([(item.host, item.slot) for item in plan.dispatch], [("mini", 2)])
+
+    def test_busy_registrations_are_never_deleted(self):
+        busy = {"id": 9, "name": f"rawlab-jit-apple-mini-s1-{RUN}-abcdef", "busy": True, "labels": [{"name": APPLE}]}
+        plan = self.plan([run()], {}, runners=[busy], now=10 ** 9, first_seen={busy["name"]: 0})
+        self.assertEqual(plan.delete, [])
+
+    def test_older_runs_are_served_first(self):
+        newer = run(run_id=RUN + 1, created="2026-12-18T02:00:00Z")
+        jobs = {RUN: [job([APPLE])], RUN + 1: [job([f"rawlab-apple-{RUN + 1}"], job_id=2)]}
+        plan = self.plan([newer, run()], jobs, pool=apple_pool(hosts=(("mini", 1),)))
+        self.assertEqual([item.run["id"] for item in plan.dispatch], [RUN])
+
+
+class DispatchTests(unittest.TestCase):
+    def item(self, host="mini", slot=1):
+        return dispatch.Dispatch(run(), APPLE, host, slot)
+
+    def host(self):
+        return apple_pool()["hosts"][0]
+
+    def test_registers_one_label_with_an_absolute_slot_folder_and_hands_off_no_token(self):
+        api, delivery, logs = FakeAPI(jobs={RUN: [job([APPLE])]}), FakeDelivery(), []
+        name = dispatch.dispatch_one(api, delivery, REPO, "apple", self.host(), self.item(slot=2), 1234.0, logs.append,
+                                     token="abc123")
+        self.assertEqual(name, f"rawlab-jit-apple-mini-s2-{RUN}-abc123")
+        self.assertEqual(api.posts, [{"name": name, "runner_group_id": 1, "labels": [APPLE],
+                                      "work_folder": "/Volumes/RawLabCI/work-mini/slot2"}])
+        document = delivery.documents[0]
+        self.assertEqual(set(document), jit_launcher.JOB_DOCUMENT_KEYS)
+        self.assertEqual((document["run_id"], document["label"], document["slot"], document["host"]),
+                         (str(RUN), APPLE, 2, "mini"))
+        self.assertNotIn(CONFIG_VALUE, "\n".join(logs))
+
+    def test_windows_slot_folders_use_windows_paths(self):
+        host = windows_pool()["hosts"][0]
+        self.assertEqual(dispatch.slot_work_folder("windows", host, 1), "E:\\RawLabCI\\work\\slot1")
+
+    def test_a_job_taken_meanwhile_spends_no_registration(self):
+        api = FakeAPI(jobs={RUN: [job([APPLE], status="in_progress")]})
+        self.assertIsNone(dispatch.dispatch_one(api, FakeDelivery(), REPO, "apple", self.host(), self.item(), 0, print))
+        self.assertEqual(api.posts, [])
+
+    def test_failed_hand_off_or_empty_config_deletes_the_registration(self):
+        api = FakeAPI(jobs={RUN: [job([APPLE])]})
+        with self.assertRaises(OSError):
+            dispatch.dispatch_one(api, FakeDelivery(fail=True), REPO, "apple", self.host(), self.item(), 0, print)
+        self.assertEqual(api.deleted, [901])
+        api = FakeAPI(jobs={RUN: [job([APPLE])]}, config="")
+        with self.assertRaises(RuntimeError):
+            dispatch.dispatch_one(api, FakeDelivery(), REPO, "apple", self.host(), self.item(), 0, print)
+        self.assertEqual(api.deleted, [901])
+
+    def test_runner_names_fit_and_parse(self):
+        name = dispatch.runner_name("windows", "abcdefghijkl", 16, "9" * 20)
+        self.assertLessEqual(len(name), 64)
+        self.assertEqual(dispatch.parse_runner_name(name)[:3], ("windows", "abcdefghijkl", 16))
+        with self.assertRaises(ValueError):
+            dispatch.runner_name("apple", "Mini", 1, RUN)
+
+    def test_dispatcher_launcher_and_selector_agree_on_names_and_labels(self):
+        self.assertEqual(dispatch.RUNNER_NAME.pattern, jit_launcher.RUNNER_NAME.pattern)
+        self.assertEqual(dispatch.LOCAL_LABEL.pattern, jit_launcher.LOCAL_LABEL.pattern)
+        self.assertEqual(dispatch.LOCAL_LABEL.pattern, affected_platforms.LOCAL_LABEL.pattern)
+        self.assertEqual(dispatch.HOST_NAME.pattern, jit_launcher.HOST_NAME.pattern)
+        self.assertEqual(dispatch.POOL_OS, jit_launcher.POOL_OS)
+        self.assertEqual(dispatch.JOB_DOCUMENT_VERSION, jit_launcher.JOB_DOCUMENT_VERSION)
+        self.assertEqual(set(dispatch.TRUSTED_EVENTS), set(affected_platforms.LOCAL_TRUSTED_EVENTS))
+        self.assertLessEqual(set(affected_platforms.LOCAL_POOLS), set(dispatch.POOL_OS))
+
+
+class QueuePassTests(unittest.TestCase):
+    CONFIG = {"repository": REPO, "interval": 30, "pools": {"apple": apple_pool()}}
+
+    def test_trusted_jobs_dispatch_once_and_forks_never(self):
+        fork = run(run_id=FORK, event="pull_request", head="contributor/RawLab")
+        api = FakeAPI(runs=[run(), fork], jobs={RUN: [job([APPLE]), job([APPLE], job_id=2)],
+                                               FORK: [job([f"rawlab-apple-{FORK}"], job_id=3)]})
+        delivery, state = FakeDelivery(), {}
+        dispatch.queue_pass(api, self.CONFIG, {("apple", "mini"): delivery}, state, print, 1000.0)
+        self.assertEqual([post["labels"] for post in api.posts], [[APPLE], [APPLE]])
+        # The next pass sees the registrations as pending supply even before GitHub lists them.
+        dispatch.queue_pass(api, self.CONFIG, {("apple", "mini"): delivery}, state, print, 1010.0)
+        self.assertEqual(len(api.posts), 2)
+        self.assertEqual(len(delivery.documents), 2)
+
+    def test_dry_run_registers_nothing(self):
+        api = FakeAPI(runs=[run()], jobs={RUN: [job([APPLE])]})
+        delivery, logs = FakeDelivery(), []
+        dispatch.queue_pass(api, self.CONFIG, {("apple", "mini"): delivery}, {}, logs.append, 0, dry_run=True)
+        self.assertEqual((api.posts, delivery.documents), ([], []))
+        self.assertTrue(any("would start" in line for line in logs))
+
+
+class DeliveryTests(unittest.TestCase):
+    def document(self, name=f"rawlab-jit-apple-mini-s1-{RUN}-abcdef"):
+        return dispatch.job_document(REPO, "apple", "mini", RUN, APPLE, name, 1, "/w/slot1", CONFIG_VALUE, 5)
+
+    def test_spool_files_are_private_atomic_and_pruned_without_reading(self):
+        with tempfile.TemporaryDirectory() as directory:
+            spool = dispatch.SpoolDelivery(directory, max_age=60)
+            spool.deliver(self.document())
+            path = Path(directory, f"rawlab-jit-apple-mini-s1-{RUN}-abcdef.job")
+            self.assertEqual(sorted(os.listdir(directory)), [path.name])
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(json.loads(path.read_text())["encoded_jit_config"], CONFIG_VALUE)
+            Path(directory, "unrelated.job").write_text("x")
+            path.chmod(0)  # prune must work by name and age alone
+            os.utime(path, (0, 0))
+            spool.prune(now=30)
+            self.assertTrue(path.exists())
+            spool.prune(now=1000)
+            self.assertEqual(os.listdir(directory), ["unrelated.job"])
+
+    def test_spool_directory_must_be_private_to_the_dispatcher(self):
+        with tempfile.TemporaryDirectory() as parent:
+            os.chmod(parent, 0o755)
+            spool = Path(parent, "apple")
+            spool.mkdir(mode=0o700)
+            dispatch.check_spool_directory(str(spool))
+            spool.chmod(0o770)
+            with self.assertRaisesRegex(RuntimeError, "writable"):
+                dispatch.check_spool_directory(str(spool))
+            spool.chmod(0o700)
+            os.chmod(parent, 0o777)
+            with self.assertRaisesRegex(RuntimeError, "writable"):
+                dispatch.check_spool_directory(str(spool))
+            os.chmod(parent, 0o755)
+
+    def test_ssh_delivery_pins_keys_uses_no_agent_and_passes_no_token(self):
+        calls = []
+
+        def fake_run(command, **kwargs):
+            calls.append((command, kwargs))
+            return subprocess.CompletedProcess(command, 0, b"", b"")
+
+        os.environ["GH_TOKEN"] = "leak"
+        try:
+            ssh = dispatch.SshDelivery("192.168.88.125", "rawlab-ci", "~/.ssh/jit", "~/.config/rawlab/hosts",
+                                       port=2222, run=fake_run)
+            ssh.deliver(self.document())
+        finally:
+            del os.environ["GH_TOKEN"]
+        command, kwargs = calls[0]
+        for option in ("BatchMode=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "StrictHostKeyChecking=yes"):
+            self.assertIn(option, command)
+        self.assertEqual(command[1:3], ["-F", os.devnull])
+        self.assertEqual(set(kwargs["env"]), {"PATH", "HOME"})
+        self.assertEqual(json.loads(kwargs["input"])["label"], APPLE)
+
+        def failing(command, **kwargs):
+            return subprocess.CompletedProcess(command, 1, b"", b"refused: label")
+
+        with self.assertRaisesRegex(RuntimeError, "exited 1"):
+            dispatch.SshDelivery("h", "u", "k", "kh", run=failing).deliver(self.document())
+
+
+class TokenAndConfigTests(unittest.TestCase):
+    def test_token_file_must_be_private(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "jit-token")
+            for text in ("RAWLAB_JIT_TOKEN=github_pat_x\n", "export RAWLAB_JIT_TOKEN='github_pat_x'\n",
+                         "# comment\ngithub_pat_x\n"):
+                path.write_text(text)
+                path.chmod(0o600)
+                self.assertEqual(dispatch.load_token(str(path)), "github_pat_x")
+            path.chmod(0o640)
+            with self.assertRaisesRegex(RuntimeError, "0600"):
+                dispatch.load_token(str(path))
+            path.write_text("OTHER=1\n")
+            path.chmod(0o600)
+            with self.assertRaisesRegex(RuntimeError, "RAWLAB_JIT_TOKEN"):
+                dispatch.load_token(str(path))
+        self.assertNotIn("secret-value", repr(dispatch.ActionsAPI("secret-value")))
+
+    def test_the_token_is_never_forwarded_to_a_redirect(self):
+        seen = []
+
+        class Response(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(request, timeout):
+            seen.append(request)
+            return Response(b"")
+
+        original = dispatch.urllib.request.urlopen
+        dispatch.urllib.request.urlopen = fake_urlopen
+        try:
+            dispatch.ActionsAPI("secret-value").delete_runner(5)
+        finally:
+            dispatch.urllib.request.urlopen = original
+        self.assertEqual(seen[0].unredirected_hdrs.get("Authorization"), "Bearer secret-value")
+        self.assertNotIn("Authorization", seen[0].headers)
+
+    def test_api_errors_and_pagination_fail_closed(self):
+        def forbidden(method, path, payload):
+            raise urllib.error.HTTPError(path, 403, "Forbidden", {}, io.BytesIO(b""))
+
+        with self.assertRaisesRegex(RuntimeError, "Administration"):
+            dispatch.ActionsAPI("t", request=forbidden).generate_jitconfig({})
+
+        def endless(method, path, payload):
+            return {"workflow_runs": [{"id": index} for index in range(dispatch.DEFAULT_PAGE_SIZE)]}
+
+        with self.assertRaisesRegex(RuntimeError, "truncated"):
+            dispatch.ActionsAPI("t", request=endless).active_runs()
+
+        def missing(method, path, payload):
+            raise urllib.error.HTTPError(path, 404, "Not Found", {}, io.BytesIO(b""))
+
+        dispatch.ActionsAPI("t", request=missing).delete_runner(5)  # already gone is fine
+
+    def test_example_and_invalid_configurations(self):
+        config = dispatch.load_config(str(ROOT / "scripts/ci/jit/dispatcher.example.json"))
+        self.assertEqual(config["repository"], REPO)
+        self.assertNotIn("token", json.dumps(config["pools"]).lower())
+        base = json.loads((ROOT / "scripts/ci/jit/dispatcher.example.json").read_text())
+        for change, message in (
+                (lambda raw: raw["pools"].update(gpu=raw["pools"]["apple"]), "unknown pool"),
+                (lambda raw: raw["pools"]["apple"]["hosts"][0].update(name="Mac-Mini"), "host name"),
+                (lambda raw: raw["pools"]["apple"]["hosts"][0].update(work_root="work"), "absolute"),
+                (lambda raw: raw["pools"]["windows"]["hosts"][0].update(work_root="/c/work"), "absolute"),
+                (lambda raw: raw["pools"]["apple"]["hosts"][0].update(slots=0), "slots"),
+                (lambda raw: raw["pools"]["apple"]["hosts"].append(dict(raw["pools"]["apple"]["hosts"][0])), "twice"),
+                (lambda raw: raw["pools"]["windows"]["hosts"][0]["delivery"].pop("known_hosts"), "known_hosts"),
+                (lambda raw: raw["pools"]["apple"]["hosts"][0].update(delivery={"type": "http"}), "spool or ssh")):
+            raw = json.loads(json.dumps(base))
+            change(raw)
+            with self.subTest(message=message), tempfile.NamedTemporaryFile("w", suffix=".json") as stream:
+                json.dump(raw, stream)
+                stream.flush()
+                with self.assertRaisesRegex(ValueError, message):
+                    dispatch.load_config(stream.name)
+
+    def test_refuses_to_run_inside_a_ci_job(self):
+        for variable in ("GITHUB_ACTIONS", "RUNNER_NAME"):
+            os.environ[variable] = "true"
+            stderr = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(stderr):
+                    self.assertEqual(dispatch.main(["--config", "/nonexistent", "--once"]), 2)
+            finally:
+                del os.environ[variable]
+            self.assertIn("refusing to run inside a CI job", stderr.getvalue())
+
+
+class ServiceFileTests(unittest.TestCase):
+    """The service wrappers start the right program as the right account and carry no secret."""
+
+    JIT = ROOT / "scripts/ci/jit"
+
+    def plist(self, name):
+        with open(self.JIT / name, "rb") as stream:
+            return plistlib.load(stream)
+
+    def test_no_service_file_or_example_carries_a_token(self):
+        for path in sorted(self.JIT.iterdir()):
+            text = path.read_text()
+            with self.subTest(path=path.name):
+                self.assertNotRegex(text, r"(?i)github_pat_|ghp_[A-Za-z0-9]|RAWLAB_JIT_TOKEN=|GH_TOKEN|GITHUB_TOKEN")
+        for name in ("com.rawlab.jit-dispatcher.plist", "com.rawlab.jit-launcher.plist"):
+            environment = self.plist(name).get("EnvironmentVariables", {})
+            self.assertFalse([key for key in environment if dispatch_env_secret(key)], name)
+
+    def test_the_dispatcher_runs_isolated_as_the_admin_account(self):
+        daemon = self.plist("com.rawlab.jit-dispatcher.plist")
+        self.assertEqual(daemon["UserName"], "xupeng")
+        self.assertNotIn("rawlab-ci", json.dumps(daemon))
+        arguments = daemon["ProgramArguments"]
+        self.assertEqual(arguments[:2], ["/usr/bin/python3", "-I"])
+        # Neither the interpreter nor the script may live where the CI account can write.
+        self.assertTrue(arguments[2].startswith("/usr/local/libexec/"), arguments)
+        self.assertNotIn("/Volumes/RawLabCI", json.dumps(daemon))
+        self.assertEqual(daemon["EnvironmentVariables"]["DEVELOPER_DIR"], "/Library/Developer/CommandLineTools")
+        self.assertEqual(daemon["Umask"], 0o077)
+
+    def test_launchers_run_as_the_ci_account_in_its_session(self):
+        agent = self.plist("com.rawlab.jit-launcher.plist")
+        self.assertEqual(agent["LimitLoadToSessionType"], "Aqua")
+        self.assertNotIn("UserName", agent)
+        self.assertEqual(agent["ProgramArguments"][1:4], ["-I", "/Volumes/RawLabCI/jit/bin/jit_launcher.py", "serve"])
+        unit = (self.JIT / "rawlab-jit-launcher.service").read_text()
+        self.assertIn("\nUser=rawlab-ci\n", unit)
+        self.assertIn("jit_launcher.py serve", unit)
+        installer = (self.JIT / "install-jit-launcher.ps1").read_bytes()
+        installer.decode("ascii")  # Windows PowerShell 5.1 reads BOM-less files in the system code page
+        self.assertIn(b"-RunLevel Limited", installer)
+        self.assertIn(b"$Account = 'rawlab-ci'", installer)
+
+    def test_delivery_keys_are_forced_to_the_receive_command(self):
+        lines = [line for line in (self.JIT / "authorized_keys.example").read_text().splitlines()
+                 if line and not line.startswith("#")]
+        self.assertEqual(len(lines), 2)
+        for line in lines:
+            options = line.split(" ssh-ed25519 ")[0]
+            self.assertTrue(options.startswith("restrict,from="), line)
+            self.assertIn("jit_launcher.py receive --config", options)
+
+
+def dispatch_env_secret(name):
+    return any(word in name.upper() for word in ("TOKEN", "SECRET", "PASSWORD", "CREDENTIAL"))
+
+
+if __name__ == "__main__":
+    unittest.main()

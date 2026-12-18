@@ -1,0 +1,612 @@
+"""Central JIT dispatcher for RawLab's local runner pools (docs/process/ci.md, "Local runner pools").
+
+The dispatcher runs on one machine under an account that never executes CI jobs (the Mac mini's
+admin account) and holds the only copy of the fine-grained PAT. It reads GitHub's server-side
+metadata only -- run repository, workflow path, event, head repository, job labels and status --
+never workflow content, because a fork pull request ships its own workflow YAML.
+
+A queued job may start a local runner only when its labels are exactly [rawlab-<pool>-<run id>]
+and run <run id> is a trusted run of .github/workflows/ci.yml in this repository (a push, a
+same-repository pull request, a manual or scheduled run). For each such job the dispatcher asks
+generate-jitconfig for a single-use runner registered with that one label and hands only the
+encoded JIT config, the run id, the slot and its persistent work folder to the pool host's
+low-privilege launcher (scripts/ci/jit_launcher.py): through a spool directory the launcher can
+read but not write, or over ssh to a forced command. Nothing is read back from a launcher.
+
+Pools, hosts and slots are configuration (scripts/ci/jit/dispatcher.example.json): a pool gains a
+host or slots, or moves to another machine, without a code change. Pool names are label names the
+selector (affected_platforms.py) emits, so adding a pool name is a selector change too.
+
+Queue-wide pre-scan: an open job of any other kind that names a pool label blocks that label, and
+one that asks only for generic labels a JIT runner may carry (self-hosted, OS, architecture)
+pauses the pool, until it leaves the queue. Such runs are logged, not cancelled, so the token
+needs no Actions write permission.
+
+Live contract (REST API 2022-11-28; request schema pinned by the 2026-11-14 probe): the POST needs
+name, runner_group_id (Default group: 1) and labels, accepts work_folder (documented as relative
+to the runner directory; the runner joins it with Path.Combine, so an absolute path is used as
+is, which the probe confirmed), creates the registration at once and answers
+{"runner": {...}, "encoded_jit_config": "..."}. A failed hand-off deletes that registration.
+Fine-grained PAT for this repository only: Administration read/write (generate-jitconfig, list
+and delete runners) plus Actions read (queue polling).
+"""
+import argparse
+from collections import Counter, namedtuple
+import http.client
+import json
+import ntpath
+import os
+import posixpath
+import re
+import secrets
+import stat
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+API_VERSION = "2022-11-28"
+DEFAULT_REPO = "dancancer/RawLab"
+WORKFLOW_PATH = ".github/workflows/ci.yml"
+TRUSTED_EVENTS = ("push", "pull_request", "workflow_dispatch", "schedule")
+POOL_OS = {"apple": "macos", "windows": "windows", "linux": "linux"}
+DEFAULT_RUNNER_GROUP_ID = 1
+# Runs that can hold open jobs, so every open request is pre-scanned.
+RUN_STATUSES = ("queued", "in_progress", "waiting", "pending", "requested")
+# Jobs still waiting for a runner. A `waiting` job sits behind an environment gate: not yet
+# claimable, but pre-scanned as an open request.
+CLAIMABLE_JOB_STATUSES = ("queued", "pending", "requested")
+OPEN_JOB_STATUSES = CLAIMABLE_JOB_STATUSES + ("waiting",)
+# Labels a JIT runner carries besides its custom label (GitHub adds self-hosted, OS, architecture).
+OS_LABELS = frozenset({"macos", "linux", "windows"})
+GENERIC_LABELS = OS_LABELS | {"self-hosted", "x64", "x86", "arm64", "arm"}
+LOCAL_LABEL = re.compile(r"^rawlab-(apple|windows|linux)-([1-9][0-9]{0,19})$")
+HOST_NAME = re.compile(r"^[a-z0-9]{1,12}$")
+# At most 11 + 7 + 1 + 12 + 4 + 21 + 7 = 63 characters, inside GitHub's 64.
+RUNNER_NAME = re.compile(
+    r"^rawlab-jit-(apple|windows|linux)-([a-z0-9]{1,12})-s([1-9][0-9]?)-([1-9][0-9]{0,19})-[0-9a-f]{6}$")
+JOB_DOCUMENT_VERSION = 1
+MAX_SLOTS = 16
+DEFAULT_INTERVAL = 30
+# A registration that has not taken a job by then is deleted: its job was cancelled, or its
+# launcher refused or never started it. A JIT runner deregisters itself after its one job.
+DEFAULT_IDLE_TIMEOUT = 900
+# A registration just made may be missing from GitHub's runner list for a moment; count it anyway.
+PENDING_GRACE = 120
+# Job files nobody consumed are removed after this long; launchers refuse older ones anyway.
+DEFAULT_SPOOL_MAX_AGE = 600
+DEFAULT_PAGE_SIZE = 100
+MAX_PAGES = 10
+STRIPPED_ENV_VARS = ("RAWLAB_JIT_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")
+PERMISSIONS_HINT = ("fine-grained PAT for this repository only: Administration read/write plus "
+                    "Actions read")
+
+Decision = namedtuple("Decision", ("ok", "reason"))
+Dispatch = namedtuple("Dispatch", ("run", "label", "host", "slot"))
+Plan = namedtuple("Plan", ("dispatch", "delete", "notes"))
+RunnerName = namedtuple("RunnerName", ("pool", "host", "slot", "run_id"))
+
+
+def _fold(value):
+    return str(value or "").casefold()
+
+
+def pool_label(pool, run_id):
+    return f"rawlab-{pool}-{run_id}"
+
+
+def workflow_path(run):
+    """The run's workflow file; some API answers append `@<ref>`."""
+    return str(run.get("path") or "").split("@", 1)[0]
+
+
+def run_trust(run, repo=DEFAULT_REPO):
+    """Trust from GitHub's server-side run fields only; nothing the workflow YAML can set."""
+    own = _fold(repo)
+    repository = _fold((run.get("repository") or {}).get("full_name"))
+    if repository != own:
+        return Decision(False, f"other repository ({repository or 'none'})")
+    if workflow_path(run) != WORKFLOW_PATH:
+        return Decision(False, f"workflow {workflow_path(run) or 'none'}")
+    event = str(run.get("event") or "")
+    if event not in TRUSTED_EVENTS:
+        return Decision(False, f"event {event or 'none'}")
+    head = (run.get("head_repository") or {}).get("full_name") or ""
+    if _fold(head) != own:
+        # Fork pull requests (and deleted forks, whose head repository is null) end here.
+        return Decision(False, f"head repository {head or 'none'}")
+    # GitHub lists only same-repository pull requests here (empty for forks); anything else is odd.
+    for pull in run.get("pull_requests") or []:
+        for side in ("head", "base"):
+            url = _fold((((pull or {}).get(side) or {}).get("repo") or {}).get("url"))
+            if not url.endswith("/repos/" + own):
+                return Decision(False, f"pull request {side} repository {url or 'none'}")
+    return Decision(True, f"trusted {event} of {WORKFLOW_PATH}")
+
+
+def job_labels(job):
+    return [_fold(label) for label in job.get("labels") or []]
+
+
+def claimable(job, label):
+    """A job this label's runner may take: still queued and asking for exactly that one label."""
+    return job.get("status") in CLAIMABLE_JOB_STATUSES and job_labels(job) == [label]
+
+
+def prescan(pool, runs, jobs_by_run, trust):
+    """Return (blocked labels, pause reason or None, notes) for one pool.
+
+    Every open job other than a trusted run's own [rawlab-<pool>-<run id>] request is foreign.
+    Each label of this pool it names is blocked; one asking only for generic labels this pool's
+    runners carry pauses the pool, because a runner started for a trusted job could be handed to
+    it instead.
+    """
+    prefix = f"rawlab-{pool}-"
+    blocked, pause, notes = set(), None, []
+    for run in runs:
+        run_id = run.get("id")
+        own = pool_label(pool, run_id)
+        for job in jobs_by_run.get(run_id, []):
+            if job.get("status") not in OPEN_JOB_STATUSES:
+                continue
+            labels = job_labels(job)
+            if trust[run_id].ok and labels == [own]:
+                continue
+            named = {label for label in labels if label.startswith(prefix)}
+            if named:
+                blocked |= named
+                notes.append(f"run {run_id} job {job.get('id')} ({trust[run_id].reason}) asks for "
+                             f"{sorted(set(labels))}: not serving {sorted(named)}")
+            elif (labels and set(labels) <= GENERIC_LABELS and set(labels) & OS_LABELS <= {POOL_OS[pool]}
+                  and pause is None):
+                pause = (f"run {run_id} job {job.get('id')} ({trust[run_id].reason}) asks only for generic "
+                         f"labels {sorted(set(labels))}")
+    return blocked, pause, notes
+
+
+def parse_runner_name(name):
+    match = RUNNER_NAME.match(str(name or ""))
+    return RunnerName(match.group(1), match.group(2), int(match.group(3)), match.group(4)) if match else None
+
+
+def runner_name(pool, host, slot, run_id, token=None):
+    name = f"rawlab-jit-{pool}-{host}-s{slot}-{run_id}-{token or secrets.token_hex(3)}"
+    if not RUNNER_NAME.match(name):
+        raise ValueError(f"cannot form a runner name for {pool}/{host}/s{slot}/{run_id}")
+    return name
+
+
+def slot_work_folder(pool, host_config, slot):
+    paths = ntpath if POOL_OS[pool] == "windows" else posixpath
+    return paths.join(host_config["work_root"], f"slot{slot}")
+
+
+def plan_pool(pool, pool_config, runs, jobs_by_run, trust, runners, now, first_seen):
+    """Decide one pass for one pool: registrations to delete and runners to dispatch.
+
+    Slots in use are the (host, slot) pairs of this pool's registered JIT runners: GitHub's
+    runner list is the state, and nothing is read back from launchers. A registered runner that
+    is not busy counts as supply for its label until idle_timeout, then it is deleted. Free slots
+    are handed out round-robin over the pool's hosts.
+    """
+    delete, idle, used = [], Counter(), set()
+    for runner in runners:
+        parsed = parse_runner_name(runner.get("name"))
+        if not parsed or parsed.pool != pool:
+            continue
+        used.add((parsed.host, parsed.slot))
+        first = first_seen.setdefault(runner["name"], now)
+        if runner.get("busy"):
+            continue
+        if now - first >= pool_config["idle_timeout"]:
+            if runner.get("id") is not None:
+                delete.append(runner)
+            continue
+        for label in runner.get("labels") or []:
+            name = _fold(label.get("name") if isinstance(label, dict) else label)
+            if LOCAL_LABEL.match(name):
+                idle[name] += 1
+    blocked, pause, notes = prescan(pool, runs, jobs_by_run, trust)
+    if pause:
+        return Plan([], delete, notes + [f"pool {pool} paused: {pause}"])
+    order = {host["name"]: index for index, host in enumerate(pool_config["hosts"])}
+    free = sorted(((host["name"], slot) for host in pool_config["hosts"] for slot in range(1, host["slots"] + 1)
+                   if (host["name"], slot) not in used), key=lambda pair: (pair[1], order[pair[0]]))
+    dispatch = []
+    for run in sorted((run for run in runs if trust[run.get("id")].ok),
+                      key=lambda run: (run.get("created_at") or "", run.get("id") or 0)):
+        label = pool_label(pool, run["id"])
+        wanted = sum(1 for job in jobs_by_run.get(run["id"], []) if claimable(job, label))
+        if not wanted:
+            continue
+        if label in blocked:
+            notes.append(f"run {run['id']}: {label} blocked by a foreign request")
+            continue
+        for _ in range(wanted - idle[label]):
+            if not free:
+                return Plan(dispatch, delete, notes)
+            host, slot = free.pop(0)
+            dispatch.append(Dispatch(run, label, host, slot))
+    return Plan(dispatch, delete, notes)
+
+
+def job_document(repo, pool, host, run_id, label, name, slot, work_folder, config, now):
+    """What a launcher receives: one single-use runner config and where to run it. No token."""
+    return {"version": JOB_DOCUMENT_VERSION, "repository": repo, "pool": pool, "host": host,
+            "run_id": str(run_id), "label": label, "runner_name": name, "slot": slot,
+            "work_folder": work_folder, "encoded_jit_config": config, "created_at": int(now)}
+
+
+def check_spool_directory(directory):
+    """The spool must be this account's own directory that nobody else can add files to.
+
+    POSIX modes only; the launcher's read/delete ACL is checked by the setup checklist.
+    """
+    for path in (directory, os.path.dirname(directory.rstrip("/"))):
+        info = os.lstat(path)
+        if not stat.S_ISDIR(info.st_mode):
+            raise RuntimeError(f"spool path '{path}' is not a directory")
+        if info.st_uid != os.getuid():
+            raise RuntimeError(f"spool path '{path}' is not owned by this account")
+        if stat.S_IMODE(info.st_mode) & 0o022:
+            raise RuntimeError(f"spool path '{path}' is writable by group or others")
+
+
+class SpoolDelivery:
+    """Drop the job file into a directory only this account can add files to (docs/process/ci.md).
+
+    The launcher may read and delete entries but not create them. The dispatcher only creates
+    and, after max_age, deletes its own files by name and age: it never opens one for reading.
+    """
+
+    def __init__(self, directory, max_age=DEFAULT_SPOOL_MAX_AGE):
+        self.directory = directory
+        self.max_age = max_age
+
+    def deliver(self, document):
+        name = document["runner_name"]
+        temporary = os.path.join(self.directory, f".{name}.tmp")
+        final = os.path.join(self.directory, f"{name}.job")
+        data = json.dumps(document, sort_keys=True).encode()
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, final)
+        except BaseException:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
+
+    def prune(self, now):
+        for entry in os.scandir(self.directory):
+            stem = entry.name.lstrip(".").rsplit(".", 1)[0]
+            if entry.name.endswith((".job", ".tmp")) and RUNNER_NAME.match(stem):
+                try:
+                    if now - entry.stat(follow_symlinks=False).st_mtime > self.max_age:
+                        os.unlink(entry.path)
+                except FileNotFoundError:
+                    pass  # the launcher consumed it meanwhile
+
+
+class SshDelivery:
+    """Send the job document on stdin to a forced command on the pool host.
+
+    The authorized key on the target is restricted to `jit_launcher.py receive`, so this key can
+    do nothing else there; host keys are pinned and no user ssh configuration or agent is used.
+    """
+
+    def __init__(self, host, user, identity_file, known_hosts, port=22, ssh="/usr/bin/ssh", timeout=60,
+                 run=subprocess.run):
+        self.host, self.user, self.port, self.ssh, self.timeout = host, user, int(port), ssh, timeout
+        self.identity_file = os.path.expanduser(identity_file)
+        self.known_hosts = os.path.expanduser(known_hosts)
+        self._run = run
+
+    def command(self):
+        return [self.ssh, "-F", os.devnull, "-T", "-p", str(self.port), "-i", self.identity_file,
+                "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
+                "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={self.known_hosts}",
+                "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10", "-o", "ClearAllForwardings=yes",
+                f"{self.user}@{self.host}", "rawlab-jit-receive"]
+
+    def deliver(self, document):
+        env = {"PATH": "/usr/bin:/bin", "HOME": os.path.expanduser("~")}
+        result = self._run(self.command(), input=json.dumps(document, sort_keys=True).encode(),
+                           capture_output=True, timeout=self.timeout, env=env)
+        if result.returncode != 0:
+            detail = result.stderr.decode(errors="replace").strip()[-300:]
+            raise RuntimeError(f"ssh delivery to {self.host} exited {result.returncode}: {detail}")
+
+    def prune(self, now):
+        pass  # the remote launcher drops stale job files itself
+
+
+class ActionsAPI:
+    """Thin GitHub REST wrapper; tests inject `request` and never touch the network."""
+
+    def __init__(self, token, repo=DEFAULT_REPO, root=None, request=None):
+        self._token = token
+        self.repo = repo
+        self.root = root or "https://api.github.com"
+        self._request = request or self._urllib
+
+    def __repr__(self):
+        return f"ActionsAPI(repo={self.repo!r})"  # never the token
+
+    def _urllib(self, method, path, payload):
+        data = json.dumps(payload).encode() if payload is not None else None
+        request = urllib.request.Request(self.root + path, data=data, method=method, headers={
+            "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": API_VERSION,
+            "User-Agent": "rawlab-jit-dispatcher"})
+        # Never forwarded to a redirect target.
+        request.add_unredirected_header("Authorization", f"Bearer {self._token}")
+        with urllib.request.urlopen(request, timeout=30) as response:
+            body = response.read()  # DELETE answers 204 with an empty body (drill 2026-11-14)
+            return json.loads(body) if body else {}
+
+    def _get_paginated(self, path, params, key):
+        """Fetch every page up to MAX_PAGES; fail closed rather than judging a truncated queue."""
+        items = []
+        for page in range(1, MAX_PAGES + 1):
+            query = dict(params, per_page=DEFAULT_PAGE_SIZE)
+            if page > 1:
+                query["page"] = page
+            batch = self._request("GET", f"{path}?{urllib.parse.urlencode(query)}", None)[key]
+            items.extend(batch)
+            if len(batch) < DEFAULT_PAGE_SIZE:
+                return items
+        raise RuntimeError(f"{path} exceeded {MAX_PAGES} pages; refusing a truncated queue")
+
+    def active_runs(self):
+        runs = {}
+        for status in RUN_STATUSES:
+            for run in self._get_paginated(f"/repos/{self.repo}/actions/runs", {"status": status}, "workflow_runs"):
+                runs[run["id"]] = run
+        return list(runs.values())
+
+    def jobs(self, run_id):
+        return self._get_paginated(f"/repos/{self.repo}/actions/runs/{int(run_id)}/jobs", {}, "jobs")
+
+    def runners(self):
+        return self._get_paginated(f"/repos/{self.repo}/actions/runners", {}, "runners")
+
+    def delete_runner(self, runner_id):
+        try:
+            self._request("DELETE", f"/repos/{self.repo}/actions/runners/{int(runner_id)}", None)
+        except urllib.error.HTTPError as error:
+            if error.code != 404:  # a JIT runner deregisters itself after its job
+                raise
+
+    def generate_jitconfig(self, payload):
+        try:
+            return self._request("POST", f"/repos/{self.repo}/actions/runners/generate-jitconfig", payload)
+        except urllib.error.HTTPError as error:
+            if error.code in (401, 403, 422):
+                raise RuntimeError(f"generate-jitconfig failed with HTTP {error.code} ({PERMISSIONS_HINT})") from error
+            raise
+
+
+def dispatch_one(api, delivery, repo, pool, host_config, item, now, log, token=None):
+    """Register one single-use runner for item.label and hand its config to the host's launcher.
+
+    The job list is re-read first: if another runner took the job meanwhile, no registration is
+    spent. A registration whose config cannot be handed off is deleted again.
+    """
+    run_id = item.run["id"]
+    if not any(claimable(job, item.label) for job in api.jobs(run_id)):
+        log(f"run {run_id}: {item.label} no longer queued; no registration spent")
+        return None
+    name = runner_name(pool, item.host, item.slot, run_id, token)
+    work_folder = slot_work_folder(pool, host_config, item.slot)
+    response = api.generate_jitconfig({"name": name, "runner_group_id": DEFAULT_RUNNER_GROUP_ID,
+                                       "labels": [item.label], "work_folder": work_folder})
+    runner_id = (response.get("runner") or {}).get("id")
+    config = response.get("encoded_jit_config") or ""
+
+    def cleanup():
+        if runner_id is None:
+            return
+        try:
+            api.delete_runner(runner_id)
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            log(f"could not delete registration {name} ({runner_id}): {error}; remove it under Settings > Runners")
+
+    if not config:
+        cleanup()
+        raise RuntimeError(f"generate-jitconfig returned no encoded_jit_config for run {run_id}")
+    try:
+        delivery.deliver(job_document(repo, pool, item.host, run_id, item.label, name, item.slot, work_folder,
+                                      config, now))
+    except BaseException:
+        cleanup()
+        raise
+    log(f"run {run_id}: {item.label} -> {name} ({work_folder})")
+    return name
+
+
+def load_token(path):
+    """Read the PAT from a 0600 file owned by this account; `RAWLAB_JIT_TOKEN=` or a bare token."""
+    expanded = os.path.expanduser(path)
+    info = os.stat(expanded)
+    if os.name == "posix":
+        mode = stat.S_IMODE(info.st_mode)
+        if mode & 0o077:
+            raise RuntimeError(f"token file '{expanded}' has mode {oct(mode)}; expected 0600 (chmod 600 {expanded})")
+        if info.st_uid != os.getuid():
+            raise RuntimeError(f"token file '{expanded}' is not owned by this account")
+    with open(expanded, encoding="utf-8") as stream:
+        lines = [line.strip() for line in stream if line.strip() and not line.lstrip().startswith("#")]
+    for line in lines:
+        if line.startswith(("RAWLAB_JIT_TOKEN=", "export RAWLAB_JIT_TOKEN=")):
+            value = line.split("=", 1)[1].strip()
+            return value[1:-1] if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"" else value
+    if len(lines) == 1 and "=" not in lines[0] and " " not in lines[0]:
+        return lines[0]
+    raise RuntimeError(f"token file '{expanded}' holds no RAWLAB_JIT_TOKEN ({PERMISSIONS_HINT})")
+
+
+def _absolute(path, windows):
+    return bool(re.match(r"^[A-Za-z]:\\", path)) if windows else path.startswith("/")
+
+
+def _host_config(pool, entry, seen_spools):
+    name = str(entry.get("name") or "")
+    if not HOST_NAME.match(name):
+        raise ValueError(f"pool {pool}: host name {name!r} must be 1-12 lowercase letters or digits")
+    slots = entry.get("slots", 1)
+    if not isinstance(slots, int) or not 1 <= slots <= MAX_SLOTS:
+        raise ValueError(f"pool {pool} host {name}: slots must be 1..{MAX_SLOTS}")
+    work_root = str(entry.get("work_root") or "")
+    if not _absolute(work_root, POOL_OS[pool] == "windows"):
+        raise ValueError(f"pool {pool} host {name}: work_root must be an absolute path on that host")
+    delivery = dict(entry.get("delivery") or {})
+    if delivery.get("type") == "spool":
+        directory = str(delivery.get("directory") or "")
+        if not os.path.isabs(directory):
+            raise ValueError(f"pool {pool} host {name}: spool directory must be absolute")
+        if directory in seen_spools:
+            raise ValueError(f"pool {pool} host {name}: spool directory {directory} is used twice")
+        seen_spools.add(directory)
+    elif delivery.get("type") == "ssh":
+        for key in ("host", "user", "identity_file", "known_hosts"):
+            if not delivery.get(key):
+                raise ValueError(f"pool {pool} host {name}: ssh delivery needs {key}")
+    else:
+        raise ValueError(f"pool {pool} host {name}: delivery type must be spool or ssh")
+    return {"name": name, "slots": slots, "work_root": work_root, "delivery": delivery}
+
+
+def load_config(path):
+    """Validate the dispatcher configuration (scripts/ci/jit/dispatcher.example.json)."""
+    with open(os.path.expanduser(path), encoding="utf-8") as stream:
+        raw = json.load(stream)
+    repo = raw.get("repository") or DEFAULT_REPO
+    if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
+        raise ValueError(f"invalid repository {repo!r}")
+    pools, seen_spools = {}, set()
+    for pool, entry in (raw.get("pools") or {}).items():
+        if pool not in POOL_OS:
+            raise ValueError(f"unknown pool {pool!r}; expected one of {', '.join(POOL_OS)}")
+        hosts = [_host_config(pool, host, seen_spools) for host in entry.get("hosts") or []]
+        if not hosts:
+            raise ValueError(f"pool {pool}: no hosts")
+        if len({host["name"] for host in hosts}) != len(hosts):
+            raise ValueError(f"pool {pool}: host names must be unique")
+        pools[pool] = {"hosts": hosts, "idle_timeout": int(entry.get("idle_timeout", DEFAULT_IDLE_TIMEOUT))}
+    if not pools:
+        raise ValueError("no pools configured")
+    return {"repository": repo, "token_file": raw.get("token_file") or "~/.config/rawlab/jit-token",
+            "interval": max(int(raw.get("interval", DEFAULT_INTERVAL)), 10), "pools": pools}
+
+
+def make_delivery(host_config):
+    delivery = host_config["delivery"]
+    if delivery["type"] == "spool":
+        check_spool_directory(delivery["directory"])
+        return SpoolDelivery(delivery["directory"], int(delivery.get("max_age", DEFAULT_SPOOL_MAX_AGE)))
+    return SshDelivery(delivery["host"], delivery["user"], delivery["identity_file"], delivery["known_hosts"],
+                       delivery.get("port", 22), delivery.get("ssh", "/usr/bin/ssh"))
+
+
+def queue_pass(api, config, deliveries, state, log, now, dry_run=False):
+    """One poll: every decision uses this pass's snapshot of GitHub's queue and runner list.
+
+    `state` keeps `first_seen` (registration name -> first time listed, for the idle timeout)
+    and `pending` (name -> (time, label) of registrations made but not yet listed).
+    """
+    repo = config["repository"]
+    first_seen, pending = state.setdefault("first_seen", {}), state.setdefault("pending", {})
+    runs = api.active_runs()
+    jobs_by_run = {run["id"]: api.jobs(run["id"]) for run in runs}
+    trust = {run["id"]: run_trust(run, repo) for run in runs}
+    runners = api.runners()
+    listed = {runner.get("name") for runner in runners}
+    for name in [name for name, (made, _label) in pending.items() if name in listed or now - made > PENDING_GRACE]:
+        del pending[name]
+    runners = runners + [{"name": name, "id": None, "busy": False, "labels": [label]}
+                         for name, (_made, label) in pending.items()]
+    for pool, pool_config in config["pools"].items():
+        plan = plan_pool(pool, pool_config, runs, jobs_by_run, trust, runners, now, first_seen)
+        for note in plan.notes:
+            log(note)
+        for runner in plan.delete:
+            log(f"deleting idle registration {runner.get('name')} ({runner.get('id')})")
+            if not dry_run:
+                api.delete_runner(runner["id"])
+                first_seen.pop(runner.get("name"), None)
+        hosts = {host["name"]: host for host in pool_config["hosts"]}
+        for item in plan.dispatch:
+            if dry_run:
+                log(f"run {item.run['id']}: would start {item.label} on {pool}/{item.host} slot {item.slot}")
+                continue
+            try:
+                name = dispatch_one(api, deliveries[(pool, item.host)], repo, pool, hosts[item.host], item, now, log)
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, http.client.HTTPException) as error:
+                log(f"run {item.run['id']}: dispatch to {pool}/{item.host} failed: {error}")
+                continue
+            if name:
+                pending[name] = (now, item.label)
+        if not dry_run:
+            for host in pool_config["hosts"]:
+                deliveries[(pool, host["name"])].prune(now)
+    for name in [name for name in first_seen if name not in listed]:
+        del first_seen[name]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Start single-use local runners for trusted RawLab CI jobs.")
+    parser.add_argument("--config", default="~/.config/rawlab/jit-dispatcher.json")
+    parser.add_argument("--once", action="store_true", help="one queue pass, then exit")
+    parser.add_argument("--dry-run", action="store_true", help="decide and log without registering runners")
+    args = parser.parse_args(argv)
+    if os.environ.get("GITHUB_ACTIONS") or os.environ.get("RUNNER_NAME"):
+        print("refusing to run inside a CI job: the dispatcher token must stay out of job accounts", file=sys.stderr)
+        return 2
+    for name in STRIPPED_ENV_VARS:
+        os.environ.pop(name, None)  # the token comes from the file only; children never see one
+    try:
+        config = load_config(args.config)
+        token = load_token(config["token_file"])
+        deliveries = {(pool, host["name"]): make_delivery(host)
+                      for pool, pool_config in config["pools"].items() for host in pool_config["hosts"]}
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"configuration error: {error}", file=sys.stderr)
+        return 2
+    api = ActionsAPI(token, repo=config["repository"])
+    del token
+    state, logged, failures = {}, set(), 0
+
+    def log(message):
+        # One line per distinct message: the queue is polled every few seconds.
+        if len(logged) > 10000:
+            logged.clear()
+        if message not in logged:
+            logged.add(message)
+            print(time.strftime("%Y-%m-%dT%H:%M:%S ") + message, flush=True)
+
+    while True:
+        try:
+            queue_pass(api, config, deliveries, state, log, time.time(), dry_run=args.dry_run)
+            failures = 0
+        except (OSError, ValueError, RuntimeError, KeyError, http.client.HTTPException,
+                subprocess.SubprocessError) as error:
+            failures += 1
+            print(time.strftime("%Y-%m-%dT%H:%M:%S ") + f"queue pass failed: {error}", file=sys.stderr, flush=True)
+            if args.once:
+                return 1
+        if args.once:
+            return 0
+        # Back off on repeated failures (rate limits, network) up to five minutes.
+        time.sleep(min(config["interval"] * 2 ** min(failures, 4), 300))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

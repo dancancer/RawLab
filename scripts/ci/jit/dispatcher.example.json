@@ -1,0 +1,36 @@
+{
+  "repository": "dancancer/RawLab",
+  "token_file": "~/.config/rawlab/jit-token",
+  "interval": 30,
+  "pools": {
+    "apple": {
+      "idle_timeout": 900,
+      "hosts": [
+        {
+          "name": "mini",
+          "slots": 2,
+          "work_root": "/Volumes/RawLabCI/work",
+          "delivery": {"type": "spool", "directory": "/Users/Shared/rawlab-jit/apple", "max_age": 600}
+        }
+      ]
+    },
+    "windows": {
+      "idle_timeout": 900,
+      "hosts": [
+        {
+          "name": "ws125",
+          "slots": 2,
+          "work_root": "C:\\RawLabCI\\work",
+          "delivery": {
+            "type": "ssh",
+            "host": "192.168.88.125",
+            "port": 2222,
+            "user": "rawlab-ci",
+            "identity_file": "~/.ssh/rawlab-jit-dispatcher",
+            "known_hosts": "~/.config/rawlab/jit-known-hosts"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,22 @@
+# systemd unit for a Linux pool host's launcher (docs/process/ci.md, "Local runner pools").
+# Install as /etc/systemd/system/rawlab-jit-launcher.service, then
+# `systemctl daemon-reload && systemctl enable --now rawlab-jit-launcher`. It runs as the CI
+# account and never sees the dispatcher token: job files arrive through the ssh forced command.
+[Unit]
+Description=RawLab JIT runner launcher
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rawlab-ci
+ExecStart=/usr/bin/python3 -I /opt/rawlab-jit/bin/jit_launcher.py serve --config /opt/rawlab-jit/launcher.json
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=LANG=C.UTF-8
+UMask=0077
+Restart=always
+RestartSec=30
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target
