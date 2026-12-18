@@ -191,6 +191,12 @@ class DocumentTests(unittest.TestCase):
                     ("names differing only in case", jit_config(runner, folder, runner_text=(
                         '{"agentname": "other", "AgentName": "%s", "GitHubUrl": "https://github.com/%s", '
                         '"WorkFolder": "%s"}' % (runner, REPO, folder)))),
+                    # Review round 3: casefold() maps the Kelvin sign onto k and the long s onto s;
+                    # .NET's OrdinalIgnoreCase does not, so the runner would ignore this key and use _work.
+                    ("Kelvin sign in a lone WorkFolder key", jit_config(runner, folder, runner_text=(
+                        '{"AgentName": "%s", "GitHubUrl": "https://github.com/%s", "Wor\u212aFolder": "%s"}'
+                        % (runner, REPO, folder)))),
+                    ("long s in the URL", jit_config(runner, folder, GitHubUrl=f"http\u017f://github.com/{REPO}")),
                     ("not JSON inside", b64(json.dumps({".runner": b64("not json")}))),
                     ("not base64 JSON", b64("fake-jit-config-for-tests"))):
                 with self.subTest(refused=reason):

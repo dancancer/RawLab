@@ -95,7 +95,12 @@ RUNNER_START_PATH = {"posix": ("/usr/bin", "/bin", "/usr/sbin", "/sbin"),
 
 
 def _fold(value):
-    return str(value or "").casefold()
+    """ASCII case folding: what .NET's OrdinalIgnoreCase does to the ASCII names compared here.
+    str.casefold() is wider (the Kelvin sign U+212A folds to k, the long s U+017F to s), so text
+    the runner reads differently could pass for a name here. Non-ASCII text is left as it is and
+    never equals an ASCII name."""
+    text = str(value or "")
+    return text.lower() if text.isascii() else text
 
 
 def _windows(config):
@@ -172,13 +177,16 @@ def render(template, slot, work_folder):
 
 
 def _unique_keys(pairs):
-    """A JSON object whose keys differ only in case is refused: the runner reads .runner with
-    case-insensitive names, so such a pair could show this check one value and the runner another."""
+    """Keys are ASCII and unique ignoring ASCII case: the runner reads .runner with case-insensitive
+    names, so keys that differ only in case, or a non-ASCII key that some folding maps onto a
+    setting's name, could show this check one value and the runner another."""
     result = {}
     for key, value in pairs:
-        if _fold(key) in result:
+        if not key.isascii():
+            raise ValueError(f"non-ASCII key {key!r}")
+        if key.lower() in result:
             raise ValueError(f"duplicate key {key!r}")
-        result[_fold(key)] = value
+        result[key.lower()] = value
     return result
 
 
@@ -192,6 +200,10 @@ def jit_config_problems(value, config, document):
     A job document's fields are only what the dispatcher says; the config decides what the runner
     does. Its .runner must name this repository, this document's runner name and this slot's work
     folder, so a config for another repository, runner or folder never starts here.
+
+    This catches misdelivery (a config meant for another runner, slot or repository), not forgery:
+    whoever can write a job document can also write a .runner that passes. The credentials decide
+    which registration the runner gets jobs for, and the job-started guard is the real check.
     """
     try:
         files = _decode_json(value)

@@ -123,8 +123,11 @@ runner config at a time.
   `<interpreter> -I <libexec>/jit_launcher.py receive --config <config>` from the container's address
   (`scripts/ci/jit/authorized_keys.example`); `receive` checks the document and the runner config it
   carries (its `.runner` must name `https://github.com/dancancer/RawLab`, the document's runner name
-  and the slot's work folder; only `.runner` and the credential files) and drops it into the CI
-  account's own spool. The token never reaches a pool host. Phase 1: the Mac mini, as `rawlab-ci`.
+  and the slot's work folder; only `.runner` and the credential files; ASCII key names, compared
+  ignoring ASCII case as the runner does) and drops it into the CI account's own spool. That check
+  catches a config delivered to the wrong runner, slot or repository, not a forged one: the
+  credentials decide which registration the runner serves, and the job-started guard is the check
+  that holds. The token never reaches a pool host. Phase 1: the Mac mini, as `rawlab-ci`.
 - **Launcher** (`jit_launcher.py serve`, one per host, as the CI account): reads and deletes each job
   file at once, checks it against its own config (repository, pool, host, slot, label bound to the
   run id, work folder, and the same runner config check as `receive`), unpacks the SHA-256-pinned runner archive into a fresh directory, writes
