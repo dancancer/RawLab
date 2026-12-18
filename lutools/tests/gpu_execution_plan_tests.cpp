@@ -28,13 +28,17 @@ constexpr GpuPlanSize kG9M2 = GpuPlanSize::uniform(11552, 8672);    // 100.2 MP
 constexpr GpuPlanSize kK1 = GpuPlanSize::uniform(7392, 4950);       // 36.6 MP
 constexpr GpuPlanSize kIQ4 = GpuPlanSize::uniform(14204, 10652);    // 151.3 MP
 
-D3D11AdapterMemory adapter(uint64_t dedicated, uint64_t shared, uint64_t localBudget) {
+// otherUsage：本进程在本地段上不属于照片渲染器账本的占用（HDR/AI 设备、交换链、驱动开销）；
+// ledger：账本上照片渲染器自己的缓冲。两者之和是 DXGI 报告的 CurrentUsage。
+D3D11AdapterMemory adapter(uint64_t dedicated, uint64_t shared, uint64_t localBudget, uint64_t otherUsage = 0,
+    uint64_t ledger = 0) {
     D3D11AdapterMemory a;
     a.dedicatedVideoMemory = dedicated;
     a.sharedSystemMemory = shared;
     a.hasVideoMemoryInfo = localBudget > 0;
     a.localBudget = localBudget;
-    a.localCurrentUsage = 300 * kMiB;
+    a.localCurrentUsage = otherUsage + ledger;
+    a.ledgerLiveBytes = ledger;
     return a;
 }
 
@@ -46,6 +50,16 @@ const GpuMemoryBudget kCard4 = d3d11MemoryBudget(adapter(4 * kGiB, 16 * kGiB, 35
 const GpuMemoryBudget kIgpu = d3d11MemoryBudget(adapter(128 * kMiB, 16 * kGiB, 8 * kGiB), 0, 16 * kMiB);
 // 8 GB 卡但被其他程序占去大半：DXGI 只给 2 GiB。
 const GpuMemoryBudget kBusy8 = d3d11MemoryBudget(adapter(8 * kGiB, 16 * kGiB, 2 * kGiB), 0, 16 * kMiB);
+// 8 GB 卡（DXGI 额度 7.5 GiB）建设备之后，同进程的 HDR、DirectML 等又占去 2.5 GiB：
+// 可用 5 GiB，常驻上限 4 GiB。账本上照片渲染器自己的缓冲不算其他占用。
+const GpuMemoryBudget kIdle8 = d3d11MemoryBudget(adapter(8 * kGiB, 16 * kGiB, 7680 * kMiB), 0, 16 * kMiB);
+const GpuMemoryBudget kUsed8 = d3d11MemoryBudget(
+    adapter(8 * kGiB, 16 * kGiB, 7680 * kMiB, 2560 * kMiB, 512 * kMiB), 0, 16 * kMiB);
+const GpuMemoryBudget kOwnLive8 = d3d11MemoryBudget(
+    adapter(8 * kGiB, 16 * kGiB, 7680 * kMiB, 0, 4200 * kMiB), 0, 16 * kMiB);
+// 模拟开关先截断额度再扣占用：48 GB 卡模拟成 8 GiB，同进程其他占用 4 GiB，常驻上限 3.2 GiB。
+const GpuMemoryBudget kSim8Used = d3d11MemoryBudget(adapter(48 * kGiB, 64 * kGiB, 46 * kGiB, 4 * kGiB), 8 * kGiB,
+    16 * kMiB);
 // 适配器报告显存为 0，也拿不到 QueryVideoMemoryInfo：只剩旧规则（单缓冲 <= 一个分带）。
 const GpuMemoryBudget kUnknown = d3d11MemoryBudget(adapter(0, 0, 0), 0, 16 * kMiB);
 const GpuMemoryBudget kDefault = defaultD3D11MemoryBudget(16 * kMiB);
@@ -74,6 +88,14 @@ void budgetAdapter() {
     RAWLAB_CHECK(kIgpu.maxBufferBytes == 128 * kMiB && kIgpu.residentBudgetBytes == 8 * kGiB * 80 / 100,
         "iGPU: 128 MiB resource floor, total from the shared-segment budget");
     RAWLAB_CHECK(d3d11MaxResourceBytes(0) == 128 * kMiB, "unknown adapter keeps the 128 MiB floor");
+    RAWLAB_CHECK(kUsed8.otherUsageBytes == 2560 * kMiB && kUsed8.residentBudgetBytes == 4096 * kMiB,
+        "other in-process usage is taken off the DXGI budget before the 80% rule");
+    RAWLAB_CHECK(kOwnLive8.otherUsageBytes == 0 && kOwnLive8.residentBudgetBytes == kIdle8.residentBudgetBytes,
+        "the renderer's own ledger bytes are not other usage");
+    RAWLAB_CHECK(kSim8Used.deviceBudgetBytes == 8 * kGiB && kSim8Used.residentBudgetBytes == 4 * kGiB * 80 / 100,
+        "the 8 GiB switch caps the budget before other usage is taken off");
+    RAWLAB_CHECK(d3d11MemoryBudget(adapter(8 * kGiB, 0, 2 * kGiB, 3 * kGiB), 0, 16 * kMiB).residentBudgetBytes == 0,
+        "usage above the budget leaves nothing for the total rule");
     RAWLAB_CHECK(kUnknown.source == GpuBudgetSource::Unknown && kUnknown.residentBudgetBytes == 0 &&
         kUnknown.legacyResidentBufferBytes == 16 * kMiB, "unknown adapter: no total budget, 16 MiB per buffer");
 
@@ -129,6 +151,17 @@ void tierTable() {
         // 旧规则下本来就常驻的仍常驻（不比改动前更严）：DXGI 只给 2 GiB 时 K-1 蒙版总量 2.5 GiB 超出，
         // 但每个缓冲 416 MiB <= 512 MiB。
         {"K-1 mask, 8 GB card with 2 GiB DXGI budget", kMask, kK1, &kBusy8, GpuExecutionTier::Resident,
+            GpuPlanLimit::None},
+        // 卡已被同进程其他设备占去一部分：A7RM5 蒙版 4.05 GiB 在空闲的 8 GB 卡上（上限 6 GiB）常驻，
+        // 占去 2.5 GiB 后（上限 4 GiB）不再放行；账本上自己上一次留下的 4.1 GiB 缓冲不挡下一次渲染。
+        {"A7RM5 mask, idle 8 GB card", kMask, kA7RM5, &kIdle8, GpuExecutionTier::Resident, GpuPlanLimit::None},
+        {"A7RM5 mask, 8 GB card partly used", kMask, kA7RM5, &kUsed8, GpuExecutionTier::Unsupported,
+            GpuPlanLimit::ResidentTotal},
+        {"A7RM5 mask, 8 GB card holding its own buffers", kMask, kA7RM5, &kOwnLive8, GpuExecutionTier::Resident,
+            GpuPlanLimit::None},
+        {"A7RM5 mask, 8 GiB switch partly used", kMask, kA7RM5, &kSim8Used, GpuExecutionTier::Unsupported,
+            GpuPlanLimit::ResidentTotal},
+        {"A7RM5 heal, 8 GiB switch partly used", kHeal, kA7RM5, &kSim8Used, GpuExecutionTier::Resident,
             GpuPlanLimit::None},
         // 4 GB 卡：A7RM5 蒙版 4.0 GiB 超过 2.8 GiB。
         {"A7RM5 mask, 4 GB", kMask, kA7RM5, &kCard4, GpuExecutionTier::Unsupported, GpuPlanLimit::ResidentTotal},
@@ -416,6 +449,32 @@ void renderAndAccount(const HwRecipe& recipe, int w, int h, GpuExecutionTier exp
         std::string(recipe.name) + ": ledger saw less than half of the planned buffers (allocation bypassed it?)");
 }
 
+// 建设备之后才出现的同进程占用也要算进预算：A 先建好设备，B（另一台设备，账本各自独立）随后把
+// 60 MP 蒙版整幅常驻占去约 4 GiB；A 再渲染同一张图必须拒绝（原因 14），不能按建设备时的额度放行。
+void laterUsageShrinksTheBudget() {
+    D3D11PhotoRenderer a;
+    ImageData out;
+    const ImageData small = syntheticInput(64, 48);
+    RAWLAB_REQUIRE(a.renderWithOutcome(small, ColorSpace::sRGB, baseParams(), 64, 48, 1, out).succeeded() &&
+        a.isHardwareAdapter(), "renderer A starts on the hardware adapter");
+    RenderParams params = baseParams();
+    applyMask(params);
+    const ImageData input = syntheticInput(9504, 6336);
+    D3D11PhotoRenderer b;
+    const auto held = b.renderWithOutcome(input, ColorSpace::sRGB, params, 9504, 6336, 1, out);
+    RAWLAB_REQUIRE(held.succeeded() && b.lastRenderResident(), "renderer B holds a resident 60 MP mask: " + held.message);
+    const auto outcome = a.renderWithOutcome(input, ColorSpace::sRGB, params, 9504, 6336, 2, out);
+    const auto budget = a.memoryBudget();
+    const auto plan = a.lastExecutionPlan();
+    std::cout << "A after B: ok=" << outcome.succeeded() << " plan=" << gpuExecutionTierName(plan.tier)
+              << " planned=" << (plan.residentDeviceBytes >> 20) << " MiB other=" << (budget.otherUsageBytes >> 20)
+              << " MiB B ledger=" << (b.deviceMemoryLiveBytes() >> 20) << " MiB residentBudget="
+              << (budget.residentBudgetBytes >> 20) << " MiB message=" << outcome.message << std::endl;
+    RAWLAB_REQUIRE(budget.otherUsageBytes >= b.deviceMemoryLiveBytes(), "A counts B's buffers as other usage");
+    RAWLAB_REQUIRE(!outcome.succeeded() && plan.tier == GpuExecutionTier::Unsupported,
+        "A rejects the 60 MP mask once B holds its buffers");
+}
+
 int testD3d11(uint64_t cap) {
     RAWLAB_REQUIRE(parseSimulatedVramBytes(std::getenv(kSimulatedVramEnv)) == cap,
         "ctest must set the switch to the value passed on the command line");
@@ -434,6 +493,8 @@ int testD3d11(uint64_t cap) {
         // 能分带的重配方保持改动前的分带选择。
         renderAndAccount(HwRecipe{"heavy", applyHeavy}, 9504, 6336, GpuExecutionTier::Banded);
         std::cout << "PASS 60 MP heavy photo keeps the banded path under the 8 GiB switch" << std::endl;
+        laterUsageShrinksTheBudget();
+        std::cout << "PASS usage that appears after device creation shrinks the resident budget" << std::endl;
     }
     return 0;
 }

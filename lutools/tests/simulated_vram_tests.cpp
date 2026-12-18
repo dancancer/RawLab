@@ -142,7 +142,8 @@ int testHardware(uint64_t cap) {
     const size_t hdrBudget = hdr::detail::d3d11HdrResidentBudget();
     std::cout << "adapter dedicated=" << (dedicated >> 20) << " MiB, cap=" << (cap >> 20) << " MiB, photo device budget="
               << (photoBudget.deviceBudgetBytes >> 20) << " MiB (source " << int(photoBudget.source)
-              << "), photo resident=" << (photo >> 20) << " MiB, max buffer=" << (photoBudget.maxBufferBytes >> 20)
+              << "), other usage=" << (photoBudget.otherUsageBytes >> 20)
+              << " MiB, photo resident=" << (photo >> 20) << " MiB, max buffer=" << (photoBudget.maxBufferBytes >> 20)
               << " MiB, legacy per-buffer=" << (photoBudget.legacyResidentBufferBytes >> 20)
               << " MiB, HDR budget=" << (hdrBudget >> 20) << " MiB" << std::endl;
     // Every call site is checked before failing, so one red run names each one that ignores the switch.
@@ -152,10 +153,13 @@ int testHardware(uint64_t cap) {
     };
     check(cap == 0 || (photoBudget.deviceBudgetBytes > 0 && photoBudget.deviceBudgetBytes <= cap),
         "photo renderer device budget ignores the switch: " + std::to_string(photoBudget.deviceBudgetBytes));
+    // 常驻上限 = (额度 - 本进程账本之外的占用) 的 80%，每次渲染前重读。
+    const uint64_t available = photoBudget.deviceBudgetBytes > photoBudget.otherUsageBytes
+        ? photoBudget.deviceBudgetBytes - photoBudget.otherUsageBytes : 0u;
     check(photo == photoBudget.residentBudgetBytes &&
-            photoBudget.residentBudgetBytes == photoBudget.deviceBudgetBytes / 100u * kResidentBudgetPercent +
-                photoBudget.deviceBudgetBytes % 100u * kResidentBudgetPercent / 100u,
-        "photo renderer resident budget is not 80% of the device budget: " + std::to_string(photo));
+            photoBudget.residentBudgetBytes == available / 100u * kResidentBudgetPercent +
+                available % 100u * kResidentBudgetPercent / 100u,
+        "photo renderer resident budget is not 80% of the available budget: " + std::to_string(photo));
     check(photoBudget.maxBufferBytes == d3d11MaxResourceBytes(sizedFrom),
         "photo renderer single-buffer limit ignores the switch: " + std::to_string(photoBudget.maxBufferBytes));
     check(photoBudget.legacyResidentBufferBytes == expectedLegacy,

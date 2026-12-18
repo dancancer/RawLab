@@ -37,15 +37,20 @@ GpuMemoryBudget d3d11MemoryBudget(const D3D11AdapterMemory& adapter, uint64_t si
         adapter.dedicatedVideoMemory > 0 ? adapter.dedicatedVideoMemory : adapter.sharedSystemMemory,
         simulatedVramBytes);
     if (adapter.hasVideoMemoryInfo && adapter.localBudget > 0) {
+        // 模拟开关先截断额度，再扣其他占用：等于“同样的进程跑在一块小卡上”，门禁才测得到。
         budget.deviceBudgetBytes = capVramBytes(adapter.localBudget, simulatedVramBytes);
         budget.deviceUsageBytes = adapter.localCurrentUsage;
+        budget.otherUsageBytes = adapter.localCurrentUsage > adapter.ledgerLiveBytes
+            ? adapter.localCurrentUsage - adapter.ledgerLiveBytes : 0u;
         budget.source = GpuBudgetSource::DxgiBudget;
     } else {
         budget.deviceBudgetBytes = adapterBytes;
         budget.source = adapterBytes > 0 ? GpuBudgetSource::AdapterMemory : GpuBudgetSource::Unknown;
     }
-    budget.residentBudgetBytes = budget.deviceBudgetBytes / 100u * kResidentBudgetPercent +
-        budget.deviceBudgetBytes % 100u * kResidentBudgetPercent / 100u;
+    const uint64_t available = budget.deviceBudgetBytes > budget.otherUsageBytes
+        ? budget.deviceBudgetBytes - budget.otherUsageBytes : 0u;
+    budget.residentBudgetBytes = available / 100u * kResidentBudgetPercent +
+        available % 100u * kResidentBudgetPercent / 100u;
     budget.bandBudgetBytes = bandBytes;
     budget.maxBufferBytes = d3d11MaxResourceBytes(adapterBytes);
     // 与 simulated_vram.h 的 d3d11ResidentBudget 同一公式（那边在函数内读环境变量，这里显式传入模拟值）。

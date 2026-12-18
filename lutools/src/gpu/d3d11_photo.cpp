@@ -270,6 +270,16 @@ struct D3D11PhotoRenderer::Impl {
     GpuMemoryBudget budget = defaultD3D11MemoryBudget(kPhotoTileBytes);
     GpuExecutionPlan lastPlan{};
     GpuMemoryLedger* ledger = nullptr;
+    ComPtr<IDXGIAdapter1> budgetAdapter;  // 建设备用的硬件适配器；WARP 测试构建为空，沿用默认预算
+
+    // 每次渲染和查询前重读 DXGI 额度：同进程的 HDR、DirectML 设备、交换链和其他程序可能在建设备之后
+    // 才占用显存，WDDM 超额时静默换页而不报错，只在建设备时读一次会把放不下的配方放成整幅常驻。
+    GpuMemoryBudget currentBudget() const noexcept {
+        if (!budgetAdapter) return budget;
+        D3D11AdapterMemory memory = queryD3D11AdapterMemory(budgetAdapter.Get());
+        memory.ledgerLiveBytes = ledger ? ledger->liveDeviceBytes() : 0u;
+        return d3d11MemoryBudget(memory, kPhotoTileBytes);
+    }
     uint64_t sourceUploads = 0, readbacks = 0;
     bool lastResident = false;
     std::shared_ptr<LUT3D> cachedLut;
@@ -314,13 +324,14 @@ struct D3D11PhotoRenderer::Impl {
             // Hardware adapters only. WARP is never reported as GPU acceleration.
             if (SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 1, D3D11_SDK_VERSION, &device, nullptr, &context))) {
-                budget = d3d11MemoryBudget(queryD3D11AdapterMemory(adapter.Get()), kPhotoTileBytes);
+                budgetAdapter = adapter;
                 break;
             }
         }
         if (!device) throw GpuUnavailableError("No Direct3D 11 hardware adapter");
 #endif
         ledger = d3d11DeviceLedger(device.Get());
+        budget = currentBudget();
         adapterLuid = {};
         hasAdapterLuid = false;
         isSoftwareAdapter = false;
@@ -2219,7 +2230,7 @@ bool D3D11PhotoRenderer::fitsResidentBudget(uint32_t width, uint32_t height, Gpu
     if (width == 0u || height == 0u || width > 65535u || height > 65535u) {
         return false;
     }
-    const GpuMemoryBudget budget = impl_ ? impl_->budget : defaultD3D11MemoryBudget(kPhotoTileBytes);
+    const GpuMemoryBudget budget = impl_ ? impl_->currentBudget() : defaultD3D11MemoryBudget(kPhotoTileBytes);
     return planGpuExecution(stages, GpuPlanSize::uniform(width, height), budget).tier == GpuExecutionTier::Resident;
 }
 
@@ -2529,6 +2540,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 ? static_cast<uint32_t>(params.atmosphereSourceWidth) : inputW;
             planSize.analysisHeight = params.atmosphereSourceHeight > 0
                 ? static_cast<uint32_t>(params.atmosphereSourceHeight) : inputH;
+            c.budget = c.currentBudget();
             c.lastPlan = planGpuExecution(
                 d3d11PhotoStages(params, analogActive, doGeom, geomW != width || geomH != height), planSize,
                 c.budget);

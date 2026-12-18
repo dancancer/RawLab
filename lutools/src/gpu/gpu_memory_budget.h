@@ -21,7 +21,8 @@ enum class GpuBudgetSource : uint8_t {
 
 struct GpuMemoryBudget {
     uint64_t deviceBudgetBytes = 0;      // 设备给本进程的额度（已套用 SONY2FUJI_SIMULATED_VRAM_BYTES）
-    uint64_t deviceUsageBytes = 0;       // 查询时本进程已用（DXGI CurrentUsage），只作诊断
+    uint64_t deviceUsageBytes = 0;       // 查询时本进程在本地段的全部占用（DXGI CurrentUsage）
+    uint64_t otherUsageBytes = 0;        // 其中不在本渲染器账本里的部分（同进程其他设备、驱动开销）
     uint64_t residentBudgetBytes = 0;    // 整幅常驻时全部显存缓冲之和的上限
     uint64_t bandBudgetBytes = 0;        // 分带路径单带缓冲上限
     uint64_t maxBufferBytes = 0;         // 单个资源的硬上限
@@ -32,17 +33,21 @@ struct GpuMemoryBudget {
     GpuBudgetSource source = GpuBudgetSource::Unknown;
 };
 
-// 维护者 2026-12-18 的默认值（#933）：常驻总量不超过 DXGI 报告额度的 80%，余量留给桌面、
-// 同进程的 HDR/AI 设备和驱动开销。
+// 维护者 2026-12-18 的默认值（#933）：常驻总量不超过可用额度的 80%，余量留给桌面和驱动开销。
+// 可用额度 = DXGI 额度 - 本进程里不在本渲染器账本上的占用（HDR/AI 设备、交换链等）；
+// 其他进程的占用由系统体现在 DXGI 额度变小上。
 inline constexpr uint64_t kResidentBudgetPercent = 80;
 
-// D3D11 适配器在建设备时报告的显存事实。
+// D3D11 适配器在查询时报告的显存事实（每次渲染前重读）。
 struct D3D11AdapterMemory {
     uint64_t dedicatedVideoMemory = 0;   // DXGI_ADAPTER_DESC1
     uint64_t sharedSystemMemory = 0;
     bool hasVideoMemoryInfo = false;     // QueryVideoMemoryInfo(LOCAL) 成功
     uint64_t localBudget = 0;
     uint64_t localCurrentUsage = 0;
+    // 调用方账本上本渲染器已分配的本地显存，已包含在 localCurrentUsage 里；不算作其他占用，
+    // 否则上一次渲染留下的常驻缓冲会挡住下一次同样大小的渲染。
+    uint64_t ledgerLiveBytes = 0;
 };
 
 // D3D11 单个资源上限：min(max(128 MiB, 显存 / 4), 2048 MiB)，即

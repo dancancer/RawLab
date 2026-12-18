@@ -106,10 +106,10 @@ public:
     bool lastRenderResident() const noexcept;
     size_t sourceCacheBytes() const noexcept;
     size_t workspaceBytes() const noexcept;
-    // Full-frame resident limit: total of all resident buffers, 80% of the DXGI budget at first render;
-    // 0 before a device exists.
+    // 整幅常驻时全部缓冲之和的上限：(DXGI 额度 - 本进程账本之外的占用) 的 80%，最近一次渲染时读取；
+    // 设备建好前为 0。
     size_t residentBudgetBytes() const noexcept;
-    // 设备建好后的显存预算（DXGI 额度，已套用模拟开关）；之前为默认预算。
+    // 最近一次渲染（或建设备）时读取的显存预算（DXGI 额度，已套用模拟开关）；设备建好前为默认预算。
     GpuMemoryBudget memoryBudget() const noexcept;
     // 最近一次渲染的执行计划（按 memoryBudget() 计算）。
     GpuExecutionPlan lastExecutionPlan() const noexcept;
