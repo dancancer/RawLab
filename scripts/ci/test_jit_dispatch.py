@@ -958,15 +958,19 @@ class InstallScriptTests(unittest.TestCase):
 
     def test_the_mini_gets_the_hook_shell_the_launcher_puts_first_on_path(self):
         # Review L-2: the launcher refuses to start a runner unless the hook's bash is this link.
+        # Round-4 low-1: the same for the tar the worker unpacks the job's actions with.
         mini = (self.JIT / "install-mini-owner.sh").read_text()
         libexec = mini.split("\nLIBEXEC=", 1)[1].split("\n", 1)[0]
         self.assertEqual(libexec, "/usr/local/libexec/rawlab-jit")
-        self.assertIn("\nSHELL_LINK=$LIBEXEC/shell/bash\n", mini)
-        self.assertEqual(jit_launcher.installed_shell_directory(False, here=libexec) + "/bash",
-                         f"{libexec}/shell/bash")
-        self.assertIn('os.symlink("/bin/bash", new)\nos.replace(new, link)\' "$SHELL_LINK"', mini)
-        self.assertIn('[ "$(/usr/bin/readlink "$SHELL_LINK")" = /bin/bash ] || die', mini)
-        self.assertIn('"$LIBEXEC/shell" "$SHELL_LINK" /Library/LaunchAgents "$AGENT"; do', mini)
+        self.assertIn("\nSHELL_DIR=$LIBEXEC/shell\n", mini)
+        self.assertEqual(jit_launcher.installed_shell_directory(False, here=libexec), f"{libexec}/shell")
+        shims = mini.split('\nSHIMS="', 1)[1].split('"\n', 1)[0]
+        self.assertEqual(shims, "bash /bin/bash\ntar /usr/bin/tar")
+        self.assertEqual([line.split()[0] for line in shims.splitlines()], list(jit_launcher.POSIX_RUNNER_TOOLS))
+        self.assertIn('os.symlink(target, new)\nos.replace(new, link)\' "$link" "$target"', mini)
+        self.assertEqual(mini.count('done <<< "$SHIMS"'), 2, "created and verified")
+        self.assertIn('[ "$(/usr/bin/readlink "$link")" = "$target" ] || die', mini)
+        self.assertIn('"$SHELL_DIR" "$SHELL_DIR/bash" "$SHELL_DIR/tar" /Library/LaunchAgents "$AGENT"; do', mini)
         installer = (self.JIT / "install-jit-launcher.ps1").read_text()
         self.assertIn(f"$pwsh = '{jit_launcher.WINDOWS_SHELL_DIRECTORY}\\pwsh.exe'", installer)
         self.assertIn("foreach ($path in @($python, $Config, $pwsh))", installer)
@@ -981,7 +985,7 @@ class InstallScriptTests(unittest.TestCase):
         self.assertTrue(installs)
         for line in installs:
             self.assertTrue(line.startswith("/usr/bin/install -S "), line)
-        self.assertNotRegex(code, r"rm -f \"\$SHELL_LINK\"")
+        self.assertNotRegex(code, r"rm -f \"\$link\"")
         self.assertNotRegex(code, r"\bln -s")
         lxc = (self.JIT / "install-lxc-dispatcher.sh").read_text()
         code = "\n".join(line for line in lxc.splitlines() if not line.lstrip().startswith("#"))
@@ -1009,6 +1013,7 @@ class InstallScriptTests(unittest.TestCase):
                 self.assertIn("dry run: nothing changed", good.stdout)
                 if script == "install-mini-owner.sh":
                     self.assertIn("would link /usr/local/libexec/rawlab-jit/shell/bash -> /bin/bash", good.stdout)
+                    self.assertIn("would link /usr/local/libexec/rawlab-jit/shell/tar -> /usr/bin/tar", good.stdout)
                 self.assertIn("(commit 0123456789ab)", good.stdout)
                 other = self.run_script(script, self.archive(directory, members, commit="f" * 40))
                 self.assertNotEqual(other.returncode, 0)

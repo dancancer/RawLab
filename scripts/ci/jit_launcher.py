@@ -90,6 +90,11 @@ GUARD_SCRIPT = "runner_job_guard.py"
 SHELL_DIRECTORY = "shell"
 WINDOWS_SHELL_DIRECTORY = "C:\\Program Files\\PowerShell\\7"
 WINDOWS_SHELL = "c:\\program files\\powershell\\7\\pwsh.exe"
+# What the runner itself looks up on the jobs' PATH before the job-started hook has run: the hook's
+# shell, and tar, with which the worker unpacks the job's actions during "Set up job". Each must be
+# the root-owned link of that name in the shell folder (install-mini-owner.sh: shell/bash ->
+# /bin/bash, shell/tar -> /usr/bin/tar), never a planted copy further down PATH.
+POSIX_RUNNER_TOOLS = ("bash", "tar")
 # WhichUtil's list when PATHEXT is unset; the launcher never passes PATHEXT to a runner.
 RUNNER_PATHEXT = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"
 # run.sh and run-helper.sh call dirname, readlink, cp and rm by name before the listener has read
@@ -337,10 +342,11 @@ def installed_shell_directory(windows, here=None):
     return posixpath.join(here or os.path.dirname(os.path.abspath(__file__)), SHELL_DIRECTORY)
 
 
-def hook_shell(path_value, windows, exists=os.path.lexists, isdir=os.path.isdir):
+def hook_shell(path_value, windows, exists=os.path.lexists, isdir=os.path.isdir, tool="bash"):
     """The file the runner would run the job-started hook with, found as its WhichUtil does: the
     first `bash` on PATH; on Windows the first `pwsh` with a PATHEXT extension anywhere on PATH, and
-    only without one the first `powershell`. Empty PATH entries are skipped, as there."""
+    only without one the first `powershell`. Empty PATH entries are skipped, as there. On POSIX,
+    `tool` looks up another of POSIX_RUNNER_TOOLS the same way."""
     paths = ntpath if windows else posixpath
     entries = [entry for entry in path_value.split(";" if windows else ":") if entry]
     if windows:
@@ -348,7 +354,7 @@ def hook_shell(path_value, windows, exists=os.path.lexists, isdir=os.path.isdir)
         lookups = [[f"pwsh{extension}" for extension in extensions],
                    [f"powershell{extension}" for extension in extensions]]
     else:
-        lookups = [["bash"]]
+        lookups = [[tool]]
     for names in lookups:
         for entry in entries:
             for name in names:
@@ -358,20 +364,21 @@ def hook_shell(path_value, windows, exists=os.path.lexists, isdir=os.path.isdir)
     return None
 
 
-def shell_problems(path, windows, shell_directory, uid=None):
-    """Why the hook's shell `path` could be one the CI account controls; empty when it cannot.
+def shell_problems(path, windows, shell_directory, uid=None, tool="bash"):
+    """Why the hook's shell `path` (or another of POSIX_RUNNER_TOOLS, `tool`) could be one the CI
+    account controls; empty when it cannot.
 
-    It must be the shell in `shell_directory` (the first PATH entry), and that link, its directory,
+    It must be the one in `shell_directory` (the first PATH entry), and that link, its directory,
     the file it resolves to and that file's directory must not be owned or writable by this account.
     """
     if path is None:
-        return ["no shell for the job-started hook on the runner PATH"]
+        return [f"no {tool} for the runner on the jobs' PATH"]
     if windows:
         if ntpath.normcase(path) != WINDOWS_SHELL:
             return [f"the job-started hook would run with {path}, not {WINDOWS_SHELL_DIRECTORY}\\pwsh.exe"]
         return []
     if posixpath.dirname(path) != shell_directory:
-        return [f"the job-started hook would run with {path}, not the shell in {shell_directory}"]
+        return [f"the runner would run {path}, not the {tool} in {shell_directory}"]
     uid = os.getuid() if uid is None else uid
     target = os.path.realpath(path)
     problems = []
@@ -388,6 +395,14 @@ def shell_problems(path, windows, shell_directory, uid=None):
     if not problems and not (os.path.isfile(target) and os.access(target, os.X_OK)):
         problems.append(f"{target} is not an executable file")
     return problems
+
+
+def runner_tool_problems(path_value, windows, shell_directory, uid=None):
+    """shell_problems for every tool the runner looks up on `path_value` before the hook runs."""
+    if windows:
+        return shell_problems(hook_shell(path_value, True), True, shell_directory, uid, "pwsh")
+    return [problem for tool in POSIX_RUNNER_TOOLS
+            for problem in shell_problems(hook_shell(path_value, False, tool=tool), False, shell_directory, uid, tool)]
 
 
 def check_installed(paths, uid=None):
@@ -481,8 +496,9 @@ def _windows_in_use(path):
 
 class Launcher:
     def __init__(self, config, clock=time.time, popen=subprocess.Popen, run=subprocess.run, log=None,
-                 environ=None, hook_wrapper=None, shell_directory=None):
+                 environ=None, hook_wrapper=None, shell_directory=None, uid=None):
         self.config = config
+        self.uid = uid  # the CI account's uid for the ownership checks; None: this process's
         self.hook_wrapper = hook_wrapper or installed_hook(_windows(config))
         self.shell_directory = shell_directory or installed_shell_directory(_windows(config))
         self.clock = clock
@@ -555,7 +571,7 @@ class Launcher:
         windows = _windows(self.config)
         inherited = next((value for key, value in self.environ.items() if key.upper() == "PATH"), "")
         path = (";" if windows else ":").join([self.shell_directory, runner_path(self.config, document, inherited)])
-        problems = shell_problems(hook_shell(path, windows), windows, self.shell_directory)
+        problems = runner_tool_problems(path, windows, self.shell_directory, self.uid)
         if problems:
             raise RuntimeError(f"refusing to start {document['runner_name']}: {'; '.join(problems)}")
         return path
@@ -782,9 +798,9 @@ class Launcher:
         problems = check_installed([os.path.abspath(__file__), self.hook_wrapper,
                                     _paths(self.config).join(here, GUARD_SCRIPT)])
         windows = _windows(self.config)
-        problems += shell_problems(hook_shell(self.shell_directory, windows), windows, self.shell_directory)
+        problems += runner_tool_problems(self.shell_directory, windows, self.shell_directory, self.uid)
         if problems:
-            raise RuntimeError("install the launcher, guard, hook and hook shell read-only for this account first: "
+            raise RuntimeError("install the launcher, guard, hook and hook shell links read-only for this account first: "
                                + "; ".join(problems))
         verify_archive(self.config["runner_archive"], self.config["runner_archive_sha256"])
         os.makedirs(self.config["spool"], mode=0o700, exist_ok=True)

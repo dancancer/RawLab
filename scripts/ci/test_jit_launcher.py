@@ -1,4 +1,5 @@
 """Contracts for the pool-host launcher and its job-started hook (docs/process/ci.md, "Local runner pools")."""
+import atexit
 import base64
 import io
 import json
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import shutil
 import time
 import unittest
 from unittest import mock
@@ -67,15 +69,45 @@ sleep "${FAKE_SLEEP:-0}"
 """
 
 
+SHELL_LINKS = {"bash": "/bin/bash", "tar": "/usr/bin/tar"}
+_shell_folders = {}
+
+
+def shell_folder(tools=("bash", "tar")):
+    """A copy of the installed shell folder: links to the system bash and tar in a folder this
+    account cannot write. It lives outside the tests' temporary folders, which Python 3.9 cannot
+    remove when they hold a read-only folder, and goes at exit."""
+    tools = tuple(tools)
+    if tools not in _shell_folders:
+        folder = Path(tempfile.mkdtemp(prefix="rawlab-shell-"))
+        for tool in tools:
+            (folder / tool).symlink_to(SHELL_LINKS[tool])
+        folder.chmod(0o555)
+
+        def remove(folder=folder):
+            folder.chmod(0o755)
+            shutil.rmtree(folder, ignore_errors=True)
+
+        atexit.register(remove)
+        _shell_folders[tools] = folder
+    return _shell_folders[tools]
+
+
 def name(slot=1, suffix="abcdef", run_id=RUN, host="mini"):
     return f"rawlab-jit-apple-{host}-s{slot}-{run_id}-{suffix}"
 
 
 class Host:
-    """A temporary Apple pool host: spool, runner archive and launcher configuration."""
+    """A temporary Apple pool host: spool, runner archive and launcher configuration.
 
-    def __init__(self, directory, archive_members=None, shell_directory="/bin", **overrides):
+    Without `shell_directory` it uses shell_folder(), which the launcher checks as if another
+    account owned it (`uid`), as root owns the installed one."""
+
+    def __init__(self, directory, archive_members=None, shell_directory=None, uid=None, **overrides):
         self.root = Path(directory)
+        if shell_directory is None and os.name != "nt":
+            shell_directory, uid = str(shell_folder()), os.getuid() + 1
+        self.shell = Path(shell_directory or "/bin")
         self.spool = self.root / "spool"
         self.spool.mkdir()
         self.reports = self.root / "reports"
@@ -108,7 +140,7 @@ class Host:
             environ={"PATH": "/bin:/usr/bin:/launcher-only", "REPORT_DIR": str(self.reports), "GH_TOKEN": "leak",
                      "RAWLAB_JIT_TOKEN": "leak", "FAKE_SLEEP": "0", "BASH_ENV": "/tmp/x", "SHELLOPTS": "xtrace",
                      "DYLD_INSERT_LIBRARIES": "/tmp/x.dylib"},
-            hook_wrapper=self.hook_wrapper, shell_directory=shell_directory)
+            hook_wrapper=self.hook_wrapper, shell_directory=shell_directory, uid=uid)
 
     def document(self, slot=1, **changes):
         runner = changes.pop("runner_name", name(slot))
@@ -310,11 +342,11 @@ class LauncherTests(unittest.TestCase):
             # Review M-1: run.sh and the listener never read a .path file. Review L-1 (round 3): run.sh
             # starts with the hook shell folder and system folders only; the jobs' PATH is the one
             # PATH line of .env, which the listener loads.
-            self.assertIn("path=/bin:/usr/bin:/bin:/usr/sbin:/sbin\n", report)
-            self.assertIn(f"listener_path=/bin:{host.root / 'tools' / 'slot1'}:/usr/bin:/bin\n", report)
+            self.assertIn(f"path={host.shell}:/usr/bin:/bin:/usr/sbin:/sbin\n", report)
+            self.assertIn(f"listener_path={host.shell}:{host.root / 'tools' / 'slot1'}:/usr/bin:/bin\n", report)
             env_file = report.split("shellvars=", 1)[1]
             self.assertEqual([line for line in env_file.splitlines() if line.startswith("PATH=")],
-                             [f"PATH=/bin:{host.root / 'tools' / 'slot1'}:/usr/bin:/bin"])
+                             [f"PATH={host.shell}:{host.root / 'tools' / 'slot1'}:/usr/bin:/bin"])
             self.assertIn("dotpath=no", report)
             self.assertIn("shellvars=\n", report)
             self.assertIn(f"ACTIONS_RUNNER_HOOK_JOB_STARTED={host.hook_wrapper}\n", report)
@@ -552,6 +584,7 @@ class HookShellTests(unittest.TestCase):
         # Root-owned and safe, but not the shell folder's own: something earlier on PATH could win.
         self.assertTrue(launcher.shell_problems("/bin/bash", False, "/usr/bin"))
         self.assertTrue(launcher.shell_problems(None, False, "/bin"))
+        self.assertEqual(launcher.shell_problems("/usr/bin/tar", False, "/usr/bin", tool="tar"), [])
         with tempfile.TemporaryDirectory() as directory:
             planted = Path(directory, "bash")
             planted.write_text("#!/bin/sh\nexit 0\n")
@@ -587,7 +620,39 @@ class HookShellTests(unittest.TestCase):
             host.launcher.step()
             self.assertIn(1, host.launcher.running, host.logs)
             host.wait()
-            self.assertIn(f"listener_path=/bin:{planted}:/usr/bin:/bin\n", (host.reports / "slot1.report").read_text())
+            self.assertIn(f"listener_path={host.shell}:{planted}:/usr/bin:/bin\n",
+                          (host.reports / "slot1.report").read_text())
+
+    @unittest.skipIf(NO_POSIX_PERMISSIONS, "POSIX permissions of a non-root account")
+    def test_the_runner_unpacks_actions_only_with_the_tar_in_the_shell_folder(self):
+        # Round-4 low-1: the worker runs `tar` from the jobs' PATH to unpack the job's actions during
+        # "Set up job", before the job-started hook. A tar planted in cargo/bin by an earlier job must
+        # never be the one it finds, so the shell folder must hold the root-owned tar link too.
+        with tempfile.TemporaryDirectory() as directory:
+            planted = Path(directory, "cargo-bin")
+            planted.mkdir()
+            (planted / "tar").write_text("#!/bin/sh\nexit 0\n")
+            (planted / "tar").chmod(0o755)
+            path = [str(planted), "/usr/bin", "/bin"]
+            host = Host(tempfile.mkdtemp(dir=directory), runner_path=path)
+            self.assertEqual(launcher.hook_shell(host.launcher.job_path(host.document()), False, tool="tar"),
+                             str(host.shell / "tar"))
+            # A shell folder without the tar link: the planted one would be used, so nothing starts.
+            host = Host(tempfile.mkdtemp(dir=directory), runner_path=path,
+                        shell_directory=str(shell_folder(["bash"])), uid=os.getuid() + 1)
+            host.drop(host.document())
+            host.launcher.step()
+            self.assertEqual(host.launcher.running, {})
+            self.assertTrue(any("refusing to start" in line and f"{planted}/tar" in line for line in host.logs),
+                            host.logs)
+
+            class Served(Exception):
+                pass
+
+            with mock.patch.object(launcher, "check_installed", return_value=[]), \
+                    mock.patch.object(launcher.time, "sleep", side_effect=Served), \
+                    self.assertRaisesRegex(RuntimeError, "no tar for the runner"):
+                host.launcher.serve()
 
     def test_tools_planted_in_the_jobs_path_never_run_while_the_runner_starts(self):
         # Review L-1 (round 3): a job can drop `cp` or `dirname` into cargo/bin or the venv; run.sh
@@ -609,7 +674,7 @@ class HookShellTests(unittest.TestCase):
             self.assertFalse(marker.exists(), marker.read_text() if marker.exists() else "")
             self.assertIn(f"ACTIONS_RUNNER_HOOK_JOB_STARTED={host.hook_wrapper}\n", report)
             # The jobs still get the configured folders, behind the hook shell folder.
-            self.assertIn(f"listener_path=/bin:{planted}:/usr/bin:/bin\n", report)
+            self.assertIn(f"listener_path={host.shell}:{planted}:/usr/bin:/bin\n", report)
 
     def test_serve_refuses_without_the_hook_shell(self):
         with tempfile.TemporaryDirectory() as directory:

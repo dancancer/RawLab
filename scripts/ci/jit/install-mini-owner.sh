@@ -18,9 +18,10 @@
 # a checkout you trust.
 # It checks that the archive was made from that commit (git archive records the commit id),
 # installs the launcher, the job-started guard and its wrapper root-owned in
-# /usr/local/libexec/rawlab-jit, links shell/bash there to /bin/bash (the launcher puts that folder
-# first on every runner's PATH, so the hook never runs with a bash the CI account planted further
-# down PATH), and the LaunchAgent root-owned in /Library/LaunchAgents (the CI
+# /usr/local/libexec/rawlab-jit, links shell/bash there to /bin/bash and shell/tar to /usr/bin/tar
+# (the launcher puts that folder first on every runner's PATH, so neither the hook nor the runner
+# unpacking the job's actions runs a bash or tar the CI account planted further down PATH), and the
+# LaunchAgent root-owned in /Library/LaunchAgents (the CI
 # account can read and run them but not change them), verifies every installed file against the
 # archive by SHA-256 and that the CI account cannot write it, then (re)loads the agent in the CI
 # account's login session. Every action is printed; running it again is harmless.
@@ -30,7 +31,11 @@ umask 022
 
 ACCOUNT=rawlab-ci
 LIBEXEC=/usr/local/libexec/rawlab-jit
-SHELL_LINK=$LIBEXEC/shell/bash
+SHELL_DIR=$LIBEXEC/shell
+# root-owned links in SHELL_DIR: name and target. The launcher refuses to start a runner unless the
+# runner's PATH resolves each name to its link here (jit_launcher.py POSIX_RUNNER_TOOLS).
+SHIMS="bash /bin/bash
+tar /usr/bin/tar"
 AGENT=/Library/LaunchAgents/com.rawlab.jit-launcher.plist
 LABEL=com.rawlab.jit-launcher
 CONFIG=/Volumes/RawLabCI/jit/launcher.json
@@ -129,26 +134,32 @@ while read -r member target mode; do
   /usr/bin/install -S -o root -g wheel -m "$mode" "$source" "$target"
   say "$state $target"
 done <<< "$FILES"
-if [ "$(/usr/bin/readlink "$SHELL_LINK" 2>/dev/null || true)" = /bin/bash ]; then state=unchanged; else state=changed; fi
-if [ "$dry_run" = 1 ]; then
-  say "would link $SHELL_LINK -> /bin/bash (root:wheel, $state)"
-  say "dry run: nothing changed"
-  exit 0
-fi
-/usr/bin/install -d -o root -g wheel -m 755 "$LIBEXEC/shell"
-if [ "$state" = changed ]; then
-  # Replaced by a rename, never removed first: while the link is missing, a hook would take the
-  # next bash on its PATH, from a folder the CI account owns.
-  "$PYTHON" -I -c 'import os, sys
-link = sys.argv[1]
+[ "$dry_run" = 1 ] || /usr/bin/install -d -o root -g wheel -m 755 "$SHELL_DIR"
+while read -r tool target; do
+  link=$SHELL_DIR/$tool
+  if [ "$(/usr/bin/readlink "$link" 2>/dev/null || true)" = "$target" ]; then state=unchanged; else state=changed; fi
+  if [ "$dry_run" = 1 ]; then
+    say "would link $link -> $target (root:wheel, $state)"
+    continue
+  fi
+  if [ "$state" = changed ]; then
+    # Replaced by a rename, never removed first: while the link is missing, the runner would take
+    # the next one on its PATH, from a folder the CI account owns.
+    "$PYTHON" -I -c 'import os, sys
+link, target = sys.argv[1], sys.argv[2]
 new = link + ".new"
 if os.path.lexists(new):
     os.unlink(new)
-os.symlink("/bin/bash", new)
-os.replace(new, link)' "$SHELL_LINK" || die "cannot link $SHELL_LINK"
+os.symlink(target, new)
+os.replace(new, link)' "$link" "$target" < /dev/null || die "cannot link $link"
+  fi
+  /usr/sbin/chown -h root:wheel "$link"
+  say "$state $link -> $target"
+done <<< "$SHIMS"
+if [ "$dry_run" = 1 ]; then
+  say "dry run: nothing changed"
+  exit 0
 fi
-/usr/sbin/chown -h root:wheel "$SHELL_LINK"
-say "$state $SHELL_LINK -> /bin/bash"
 printf '%s\n' "$commit" > "$stage/commit"
 /usr/bin/install -S -o root -g wheel -m 644 "$stage/commit" "$LIBEXEC/installed-commit"
 
@@ -163,15 +174,18 @@ while read -r member target mode; do
   [ "$owner" = "root:wheel $mode" ] || die "$target is $owner, expected root:wheel $mode"
   say "$got  $target ($owner)"
 done <<< "$FILES"
-[ "$(/usr/bin/readlink "$SHELL_LINK")" = /bin/bash ] || die "$SHELL_LINK does not point at /bin/bash"
-for path in "$LIBEXEC/shell" "$SHELL_LINK"; do
-  owner="$(/usr/bin/stat -f '%Su:%Sg' "$path")"
-  [ "$owner" = root:wheel ] || die "$path is $owner, expected root:wheel"
-done
-say "$SHELL_LINK -> /bin/bash (root:wheel)"
+owner="$(/usr/bin/stat -f '%Su:%Sg' "$SHELL_DIR")"
+[ "$owner" = root:wheel ] || die "$SHELL_DIR is $owner, expected root:wheel"
+while read -r tool target; do
+  link=$SHELL_DIR/$tool
+  [ "$(/usr/bin/readlink "$link")" = "$target" ] || die "$link does not point at $target"
+  owner="$(/usr/bin/stat -f '%Su:%Sg' "$link")"
+  [ "$owner" = root:wheel ] || die "$link is $owner, expected root:wheel"
+  say "$link -> $target (root:wheel)"
+done <<< "$SHIMS"
 id "$ACCOUNT" >/dev/null 2>&1 || die "there is no account $ACCOUNT"
 for path in /usr/local /usr/local/libexec "$LIBEXEC" "$LIBEXEC/jit_launcher.py" "$LIBEXEC/runner_job_guard.py" \
-            "$LIBEXEC/job-started.sh" "$LIBEXEC/shell" "$SHELL_LINK" /Library/LaunchAgents "$AGENT"; do
+            "$LIBEXEC/job-started.sh" "$SHELL_DIR" "$SHELL_DIR/bash" "$SHELL_DIR/tar" /Library/LaunchAgents "$AGENT"; do
   if /usr/bin/sudo -u "$ACCOUNT" /bin/test -w "$path"; then
     die "$ACCOUNT can write $path; it must not be able to change the launcher or its hook"
   fi

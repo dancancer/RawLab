@@ -83,8 +83,11 @@ so neither decides whether code runs on a local machine. Four layers do:
    and the wrapper does the same if the guard cannot run. No step of that job runs. The runner
    finds the hook's shell on `PATH` (`bash` for `.sh`; `pwsh`, then `powershell` for `.ps1`), and
    CI-owned folders such as `cargo/bin` and the venv are on that `PATH`, so the launcher puts a
-   root-owned `shell/bash -> /bin/bash` (Windows: the PowerShell 7 folder) first on every runner's
-   `PATH`, refuses to start a runner whose hook shell would be anything else, and never passes
+   root-owned hook shell folder (`shell/bash -> /bin/bash`; Windows: the PowerShell 7 folder) first
+   on every runner's `PATH` and refuses to start a runner whose hook shell would be anything else.
+   On macOS and Linux that folder also holds `shell/tar -> /usr/bin/tar`, and the launcher checks it
+   the same way: the worker unpacks the job's actions with the first `tar` on the jobs' `PATH`
+   during "Set up job", before the hook runs. The launcher never passes
    `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `BASH_FUNC_*`, `DYLD_*` or `LD_*` to a
    runner or writes them into its `.env`.
 4. **Job contents**. Jobs that can run locally have read-only permissions, use no secrets, never
@@ -172,7 +175,8 @@ runner config at a time.
   (incremental fetch), not build trees.
 - **`bash` on the Mac mini is 3.2**: the hook shell folder (`shell/bash -> /bin/bash`) is first on
   every local job's `PATH`, so `shell: bash` steps and scripts started as `bash ...` get macOS's
-  `/bin/bash` 3.2, whatever newer bash the runner's `PATH` holds further down; on a hosted macOS
+  `/bin/bash` 3.2, whatever newer bash the runner's `PATH` holds further down (and `tar` is
+  `/usr/bin/tar`, bsdtar, as on hosted macOS); on a hosted macOS
   image `bash` may resolve to a newer Homebrew bash. Bash-4-only syntax (`declare -A`,
   `mapfile`/`readarray`, `${var,,}`, `${var^^}`, `|&`, `;&`) can pass hosted and fail locally;
   keep scripts that macOS or iOS jobs run within bash 3.2. Windows local jobs get
@@ -185,7 +189,7 @@ runner config at a time.
 | Token, dispatcher config, delivery key, pinned host key | container: `/var/lib/rawlab-jit` (0700) | `rawlab-jit` | container root |
 | `jit_dispatch.py`, `jit_launcher.py` (for `--probe-jit-config` only), systemd unit | container: `/usr/local/libexec/rawlab-jit`, `/etc/systemd/system` | root | container root (`install-lxc-dispatcher.sh`) |
 | `jit_launcher.py`, `runner_job_guard.py`, `job-started.sh` | mini: `/usr/local/libexec/rawlab-jit` | root:wheel | admin (`install-mini-owner.sh`) |
-| Hook shell, first on every runner's `PATH` | mini: `/usr/local/libexec/rawlab-jit/shell/bash -> /bin/bash` | root:wheel | admin (`install-mini-owner.sh`) |
+| Hook shell folder, first on every runner's `PATH` | mini: `/usr/local/libexec/rawlab-jit/shell/bash -> /bin/bash`, `shell/tar -> /usr/bin/tar` | root:wheel | admin (`install-mini-owner.sh`) |
 | LaunchAgent | mini: `/Library/LaunchAgents/com.rawlab.jit-launcher.plist` | root:wheel | admin |
 | Interpreter for launcher and guard | mini: `/Library/Developer/CommandLineTools/usr/bin/python3` (3.9.6) | root | admin |
 | Launcher config, spool, runner archive, runner directories, work folders, logs | mini: `/Volumes/RawLabCI/jit`, `/Volumes/RawLabCI/work` | `rawlab-ci` | `rawlab-ci` (set up over ssh) |
@@ -198,7 +202,7 @@ again safely. `install-mini-owner.sh` runs from the archive itself
 a symlinked archive or one that `rawlab-ci` could replace (the file or any folder above it), copies
 it into a fresh root-owned folder and reads only that copy; it also checks that `rawlab-ci` can read
 but not write the installed files and loads the agent into `rawlab-ci`'s login session. `serve` refuses to start
-while the launcher, guard, wrapper or hook shell is owned or writable by its own account, and the
+while the launcher, guard, wrapper or a link in the hook shell folder is owned or writable by its own account, and the
 hook path and shell folder come from the launcher's install directory, never from the config.
 
 What this does not fix: the launcher and every runner still run as `rawlab-ci`, which owns the
@@ -206,8 +210,9 @@ launcher config, the spool, the runner directories and its own `authorized_keys`
 that turns malicious can still change what future runners on that host do (the config's
 `runner_path`, or a runner's `.env` in the moment between the launcher writing it and the listener
 reading it) and the tools that later jobs find in the CI-owned `PATH` folders (`cargo/bin`, the
-venv), even though it cannot change the installed code, the hook's shell or the tools the runner's
-own start scripts use. The delivery key
+venv), even though it cannot change the installed code or what the runner itself runs before the
+hook: the hook's shell and the `tar` that unpacks the job's actions (root-owned links first on the
+jobs' `PATH`) and the tools `run.sh` and `run-helper.sh` call (found in system folders only). The delivery key
 grants nothing beyond what `rawlab-ci` already has. Only ephemeral runner machines (a fresh VM per
 job) close this; they are future work.
 
@@ -310,8 +315,8 @@ Run once after enabling a pool, and again after changing the dispatcher, launche
   Git bash, which reads no startup files when non-interactive, or ephemeral runner machines), and
   attack drill step 5 has passed on the Windows host.
 - Android moves to a `linux` pool (Proxmox VMs), once its CMake FetchContent downloads work through
-  the LAN. Its install must also provide `/usr/local/libexec/rawlab-jit/shell/bash -> /bin/bash`
-  root-owned, or the launcher refuses to serve.
+  the LAN. Its install must also provide `/usr/local/libexec/rawlab-jit/shell/bash -> /bin/bash` and
+  `shell/tar -> /usr/bin/tar` root-owned, or the launcher refuses to serve.
 - More hosts and slots (Proxmox VMs on the EPYC server, the Windows workstation) are config changes,
   each with its own delivery key and forced command.
 - Ephemeral runner machines (a fresh VM per job) to remove the shared CI account's persistent state.
