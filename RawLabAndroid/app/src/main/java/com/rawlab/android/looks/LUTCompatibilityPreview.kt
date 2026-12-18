@@ -82,7 +82,7 @@ internal class LUTCompatibilityPreview(private val context: Context, private val
     // 删除权限只限对话框自有目录内的文件；被只读引用的编辑器原片即便被 SDR 替换也不归本对话框删除。
     private fun owned(file: File): Boolean = file.parentFile == directory
     private fun sdrPreviewSource(file: File, name: String): File {
-        if (!HDRSourceInfo.mayContainGainMap(name, null)) return file
+        if (!HDRSourceInfo.mayContainGainMap(name, null) && !HDRSourceInfo.mayContainGainMap(file)) return file
         val info = NativeHDRBridge.probe(file) ?: return file
         val image = NativeHDRBridge.decode(file, info, 512)
         val output = File(directory, "${UUID.randomUUID()}.jpg")
@@ -107,8 +107,7 @@ internal class LUTCompatibilityPreview(private val context: Context, private val
         val mime = context.contentResolver.getType(uri)
         val copied = copyURI(uri, name, 1024L * 1024 * 1024)
         val kind = try {
-            val prefix = copied.inputStream().use { PhotoFiles.readPrefix(it, PhotoFiles.SNIFF_TIFF_DNG_MAX_BYTES) }
-            requireNotNull(PhotoFiles.sniffContentKind(prefix, name, mime) ?: PhotoFiles.kind(name, mime))
+            requireNotNull(PhotoFiles.classifyFile(copied, name, mime))
         } catch (error: Throwable) {
             copied.delete()
             throw error
@@ -196,10 +195,17 @@ internal class LUTCompatibilityPreview(private val context: Context, private val
         scope.launch {
             try {
                 val (name, image) = withContext(dispatcher) {
-                    val name = name(uri); require(PhotoFiles.kind(name, context.contentResolver.getType(uri)) == PhotoInputKind.RASTER)
+                    val name = name(uri)
+                    val mime = context.contentResolver.getType(uri)
                     val file = copyURI(uri, name, 256L * 1024 * 1024)
-                    try { name to NativeProcessor(NativeProcessor.CPU).use { LUTPreviewImage(it.previewCompatibility(file, PhotoInputKind.RASTER, null, null)) } }
-                    finally { file.delete() }
+                    try {
+                        require(PhotoFiles.classifyFile(file, name, mime) == PhotoInputKind.RASTER)
+                        name to NativeProcessor(NativeProcessor.CPU).use {
+                            LUTPreviewImage(it.previewCompatibility(file, PhotoInputKind.RASTER, null, null))
+                        }
+                    } finally {
+                        file.delete()
+                    }
                 }
                 if (referenceGeneration.get() == generation) state = state.copy(reference = image, referenceName = name)
             } catch (error: CancellationException) { throw error

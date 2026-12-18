@@ -63,7 +63,7 @@ data class HDRSourceInfo(
         const val CONTAINER_PRORAW = 4
         const val PRORAW_DECODE_VERSION = 2
         private const val FINGERPRINT_BYTES = 32
-        private val extensions = setOf("jpg", "jpeg", "heic", "heif")
+        private val extensions = setOf("jpg", "jpeg", "heic", "heif", "hif")
         private val mimes = setOf("image/jpeg", "image/heic", "image/heif", "image/heif-sequence")
 
         fun mayContainGainMap(name: String, mime: String?): Boolean =
