@@ -345,18 +345,29 @@ struct HwRecipe {
     void (*apply)(RenderParams&);
 };
 
-// 返回 77 表示没有硬件适配器。
-int renderAndAccount(const HwRecipe& recipe, int w, int h, GpuExecutionTier expected) {
+// 只在这里决定跳过：没有硬件适配器（或 D3D11 被环境变量关闭）返回 77。之后每个配方都必须在硬件上
+// 成功，设备丢失、被移除等失败一律算失败，不能被当成“没有适配器”跳过。
+int probeHardwareAdapter() {
+    D3D11PhotoRenderer renderer;
+    const ImageData input = syntheticInput(64, 48);
+    ImageData out;
+    const auto outcome = renderer.renderWithOutcome(input, ColorSpace::sRGB, baseParams(), 64, 48, 1, out);
+    if (outcome.fault == GpuBackendFault::NoAdapter || outcome.fault == GpuBackendFault::GpuDisabled ||
+        (outcome.succeeded() && !renderer.isHardwareAdapter())) {
+        std::cout << "SKIP no hardware D3D11 adapter: " << outcome.message << std::endl;
+        return 77;
+    }
+    RAWLAB_REQUIRE(outcome.succeeded(), "probe render on the hardware adapter: " + outcome.message);
+    return 0;
+}
+
+void renderAndAccount(const HwRecipe& recipe, int w, int h, GpuExecutionTier expected) {
     D3D11PhotoRenderer renderer;
     RenderParams params = baseParams();
     if (recipe.apply) recipe.apply(params);
     const ImageData input = syntheticInput(w, h);
     ImageData out;
     const auto outcome = renderer.renderWithOutcome(input, ColorSpace::sRGB, params, uint32_t(w), uint32_t(h), 1, out);
-    if (!renderer.isHardwareAdapter()) {
-        std::cout << "SKIP no hardware D3D11 adapter: " << outcome.message << std::endl;
-        return 77;
-    }
     const auto plan = renderer.lastExecutionPlan();
     const auto budget = renderer.memoryBudget();
     const uint64_t peak = renderer.deviceMemoryPeakBytes();
@@ -365,12 +376,13 @@ int renderAndAccount(const HwRecipe& recipe, int w, int h, GpuExecutionTier expe
               << " planned=" << (plan.residentDeviceBytes >> 20) << " MiB ledgerPeak=" << (peak >> 20)
               << " MiB residentBudget=" << (budget.residentBudgetBytes >> 20) << " MiB maxBuffer="
               << (budget.maxBufferBytes >> 20) << " MiB message=" << outcome.message << std::endl;
-    RAWLAB_REQUIRE(outcome.succeeded(), std::string(recipe.name) + " renders on Direct3D 11: " + outcome.message);
+    RAWLAB_REQUIRE(outcome.succeeded() && renderer.isHardwareAdapter(),
+        std::string(recipe.name) + " renders on the hardware Direct3D 11 adapter: " + outcome.message);
     if (expected == GpuExecutionTier::Banded) {
         // 分带峰值未经核对（G4），这里只确认走的是分带。
         RAWLAB_REQUIRE(!renderer.lastRenderResident() && plan.tier == GpuExecutionTier::Banded,
             std::string(recipe.name) + " keeps the banded path");
-        return 0;
+        return;
     }
     RAWLAB_REQUIRE(renderer.lastRenderResident() && plan.tier == GpuExecutionTier::Resident,
         std::string(recipe.name) + " runs fully resident");
@@ -379,27 +391,25 @@ int renderAndAccount(const HwRecipe& recipe, int w, int h, GpuExecutionTier expe
     RAWLAB_REQUIRE(peak <= 7 * kGiB, std::string(recipe.name) + ": ledger peak above the 7.0 GiB gate limit");
     RAWLAB_REQUIRE(peak * 2u >= plan.residentDeviceBytes,
         std::string(recipe.name) + ": ledger saw less than half of the planned buffers (allocation bypassed it?)");
-    return 0;
 }
 
 int testD3d11(uint64_t cap) {
     RAWLAB_REQUIRE(parseSimulatedVramBytes(std::getenv(kSimulatedVramEnv)) == cap,
         "ctest must set the switch to the value passed on the command line");
+    if (probeHardwareAdapter() == 77) return 77;
     const HwRecipe recipes[] = {
         {"photo", nullptr}, {"heavy", applyHeavy}, {"mask", applyMask}, {"heal", applyHeal}};
-    for (const auto& recipe : recipes) {
-        if (renderAndAccount(recipe, 6000, 4000, GpuExecutionTier::Resident) == 77) return 77;
-    }
+    for (const auto& recipe : recipes) renderAndAccount(recipe, 6000, 4000, GpuExecutionTier::Resident);
     std::cout << "PASS ledger peak within 1.1x of the T0 plan at 6000x4000" << std::endl;
     if (cap == 8 * kGiB) {
         // G2：模拟 8 GiB 下 A7RM5 尺寸（60 MP）的蒙版（含空间操作）和污点修复按总量放得下，改为整幅常驻；
         // 旧的“每个缓冲 <= 显存 / 16 = 512 MiB”规则会以回退原因 14 拒绝。
         for (const auto& recipe : {HwRecipe{"mask", applyMask}, HwRecipe{"heal", applyHeal}}) {
-            if (renderAndAccount(recipe, 9504, 6336, GpuExecutionTier::Resident) == 77) return 77;
+            renderAndAccount(recipe, 9504, 6336, GpuExecutionTier::Resident);
         }
         std::cout << "PASS 60 MP mask and heal stay resident under the 8 GiB switch" << std::endl;
         // 能分带的重配方保持改动前的分带选择。
-        if (renderAndAccount(HwRecipe{"heavy", applyHeavy}, 9504, 6336, GpuExecutionTier::Banded) == 77) return 77;
+        renderAndAccount(HwRecipe{"heavy", applyHeavy}, 9504, 6336, GpuExecutionTier::Banded);
         std::cout << "PASS 60 MP heavy photo keeps the banded path under the 8 GiB switch" << std::endl;
     }
     return 0;
