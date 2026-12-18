@@ -20,6 +20,9 @@ HARDCODED_TARGET_PATTERN = re.compile(r"macosx(?:26\.0|15\.0|14\.0)\b")
 BARE_SWIFTC_PATTERN = re.compile(r"(?:^|\s)(?:xcrun\s+(?:--sdk\s+\S+\s+)?)?swiftc\b", re.MULTILINE)
 RAW_MKTEMP_PATTERN = re.compile(r"\bmktemp\b")
 UNSAFE_RM_PATTERN = re.compile(r"trap\s+['\"][^'\"]*\brm\s+-r\s")
+# The keychain search list and default keychain belong to the whole account: on the Mac mini, jobs
+# of several runner slots share it and run at once. Tests pass their own keychain explicitly.
+KEYCHAIN_LIST_PATTERN = re.compile(r"\b(?:list-keychains|default-keychain|login-keychain)\b[^\n]*\s-s\b")
 RG_FILES_PATTERN = re.compile(r"\brg\s+--files\b")
 
 
@@ -38,6 +41,9 @@ def lint_apple_test_script(rel_path: str, text: str) -> list[str]:
         errors.append(f"{rel_path}: raw mktemp outside helper library (use rawlab_*_make_temp_dir)")
     if UNSAFE_RM_PATTERN.search(text):
         errors.append(f"{rel_path}: trap uses rm -r without -f")
+    if KEYCHAIN_LIST_PATTERN.search(text):
+        errors.append(f"{rel_path}: changes the account's keychain search list or default keychain "
+                      "(pass the test keychain with --keychain / -k instead)")
 
     if rel_path.startswith("RawLabMac/tests/") or rel_path.startswith("Shared/tests/"):
         if BARE_SWIFTC_PATTERN.search(text):
@@ -105,6 +111,8 @@ class AppleShellHygieneTests(unittest.TestCase):
             ("RawLab/tests/bad.sh", 'xcrun --sdk iphonesimulator swiftc foo.swift\n'),
             ("RawLab/tests/bad.sh", 'clang++ -c "$ROOT/RawLab/RawLab/Support/RawMetadataBridge.mm"\n'),
             ("Shared/tests/bad.sh", '-target "$(uname -m)-apple-macosx15.0"\n'),
+            ("RawLabMac/tests/bad.sh", 'security list-keychains -d user -s "$KEYCHAIN" "${PREV[@]}"\n'),
+            ("RawLabMac/tests/bad.sh", 'security default-keychain -d user -s "$KEYCHAIN"\n'),
         )
         for rel, snippet in cases:
             with self.subTest(rel=rel, snippet=snippet.strip()):

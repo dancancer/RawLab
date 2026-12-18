@@ -9,19 +9,9 @@ STAGE="$(cd "$_STAGE_RAW" && pwd -P)"
 # 钥匙串只有 create-keychain 能成功，之后读写设置、解锁都返回 UNIX[Invalid argument]；同一任务里系统盘上的正常。
 rawlab_mac_make_temp_dir _KEYCHAIN_DIR_RAW rawlab-trust-keychain "$(getconf DARWIN_USER_TEMP_DIR)"
 KEYCHAIN="$(cd "$_KEYCHAIN_DIR_RAW" && pwd -P)/test.keychain-db"
-PREV_KEYCHAINS=()
-while IFS= read -r kc; do
-    kc="${kc#"${kc%%[![:space:]]*}"}"
-    kc="${kc%\"}"
-    kc="${kc#\"}"
-    [ -n "$kc" ] && PREV_KEYCHAINS+=("$kc")
-done < <(security list-keychains -d user)
+# 不改用户的钥匙串搜索列表：它是整个账户共用的，mini 上同一账户的多个任务会同时跑。
+# find-identity 和 codesign（含 sign-bundle.sh）都显式指定这个钥匙串，不需要它在搜索列表里。
 cleanup() {
-    if [ "${#PREV_KEYCHAINS[@]}" -gt 0 ]; then
-        security list-keychains -d user -s "${PREV_KEYCHAINS[@]}" >/dev/null 2>&1 || true
-    else
-        security list-keychains -d user -s >/dev/null 2>&1 || true
-    fi
     security delete-keychain "$KEYCHAIN" >/dev/null 2>&1 || true
     rawlab_mac_cleanup_temp_dirs
 }
@@ -35,7 +25,6 @@ openssl pkcs12 -export ${PKCS12_FLAGS[@]+"${PKCS12_FLAGS[@]}"} -macalg sha1 -ink
 security create-keychain -p rawlab-isolated-test "$KEYCHAIN" >/dev/null
 security set-keychain-settings -lut 21600 "$KEYCHAIN"
 security unlock-keychain -p rawlab-isolated-test "$KEYCHAIN"
-security list-keychains -d user -s "$KEYCHAIN" ${PREV_KEYCHAINS[@]+"${PREV_KEYCHAINS[@]}"}
 security import "$STAGE/identity.p12" -k "$KEYCHAIN" -P rawlab -T /usr/bin/codesign >/dev/null
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k rawlab-isolated-test "$KEYCHAIN" >/dev/null
 IDENTITY=$(openssl x509 -in "$STAGE/cert.pem" -fingerprint -sha1 -noout | cut -d= -f2 | tr -d :)
