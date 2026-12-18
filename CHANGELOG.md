@@ -3,6 +3,27 @@
 Release history is kept here rather than in the project READMEs. Detailed
 release notes include assets, installation requirements and validation limits.
 
+## [0.17.2]
+
+### Fixed
+
+- **GPU Chroma Noise Reduction Artifacts on High-ISO Photos (`#936`)**: GPU
+  chroma noise reduction could produce coloured blocks, streaks and white
+  rectangles in exports and previews of high-ISO photos; on macOS the same
+  edit could also render differently from run to run. Affected
+  `0.15.0`–`0.17.1` on macOS and Windows for photos at least `7,477 px` wide
+  when chroma noise is detected and the image is processed on the GPU in one
+  piece, and on Android chroma noise reduction mode `2` previews larger than
+  about `830×830` and exports up to about `5.6 MP`. The
+  Metal and D3D11 guided-filter strip plan read and wrote past its scratch
+  buffer; Metal and D3D11 now share one strip planner
+  (`lutools/src/gpu/chroma_guided_strips.h`) that sizes the scratch for at
+  least one strip plus its halo and refuses instead of overrunning (GPU
+  `Auto` falls back to CPU, `Force` reports an error). On Android the GLES
+  coarse-grid coefficients overflowed a band buffer, which is now sized for
+  the coarse grids. On macOS and Windows, photos narrower than `7,477 px`
+  render exactly as before.
+
 ## [0.17.1]
 
 ### Fixed
