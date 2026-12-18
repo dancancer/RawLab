@@ -6,7 +6,7 @@ using System.Windows.Media;
 
 namespace RawLab.Windows;
 
-public sealed class AnalogDarkroomPanel : UserControl
+public sealed partial class AnalogDarkroomPanel : UserControl
 {
     private sealed record TaggedItem(string Tag, string Label)
     {
@@ -51,6 +51,8 @@ public sealed class AnalogDarkroomPanel : UserControl
     private readonly ComboBox filmStockBox = new() { MinHeight = 28 };
     private readonly TextBlock filmFormatLabel = new() { Margin = new Thickness(0, 6, 0, 2) };
     private readonly ComboBox filmFormatBox = new() { MinHeight = 28 };
+    private readonly TextBlock filmOutputModeLabel = new() { Margin = new Thickness(0, 6, 0, 2) };
+    private readonly ComboBox filmOutputModeBox = new() { MinHeight = 28 };
     private readonly ParameterRow filmStrengthRow = new();
     private readonly ParameterRow filmExposureRow = new();
     private readonly Expander filmAdvancedExpander = new() { Margin = new Thickness(0, 4, 0, 0) };
@@ -85,6 +87,7 @@ public sealed class AnalogDarkroomPanel : UserControl
         AutomationProperties.SetAutomationId(filmEnabledCheck, "analog.film.enabled");
         AutomationProperties.SetAutomationId(filmStockBox, "analog.film.stock");
         AutomationProperties.SetAutomationId(filmFormatBox, "analog.film.format");
+        AutomationProperties.SetAutomationId(filmOutputModeBox, "analog.film.outputMode");
 
         var container = new Border
         {
@@ -158,6 +161,8 @@ public sealed class AnalogDarkroomPanel : UserControl
         filmStockLabel.SetResourceReference(ForegroundProperty, "Muted");
         filmFormatLabel.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
         filmFormatLabel.SetResourceReference(ForegroundProperty, "Muted");
+        filmOutputModeLabel.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+        filmOutputModeLabel.SetResourceReference(ForegroundProperty, "Muted");
         filmPrintLabel.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
         filmPrintLabel.SetResourceReference(ForegroundProperty, "Muted");
         grainIsoHint.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
@@ -167,6 +172,9 @@ public sealed class AnalogDarkroomPanel : UserControl
         filmBody.Children.Add(filmStockBox);
         filmBody.Children.Add(filmFormatLabel);
         filmBody.Children.Add(filmFormatBox);
+        filmBody.Children.Add(filmOutputModeLabel);
+        filmBody.Children.Add(filmOutputModeBox);
+        InitNegativeScanControls(filmBody);
         filmBody.Children.Add(filmStrengthRow);
         filmBody.Children.Add(filmExposureRow);
 
@@ -268,12 +276,28 @@ public sealed class AnalogDarkroomPanel : UserControl
         filmStockBox.SelectionChanged += (_, _) =>
         {
             if (syncing || !IsEnabled || filmStockBox.SelectedItem is not TaggedItem item) return;
-            PublishFilm(film with { Stock = item.Tag }, false);
+            var catalog = AnalogBridge.Catalog();
+            var oldStock = catalog?.FindStock(film.Stock);
+            var newStock = catalog?.FindStock(item.Tag);
+            var oldAmount = oldStock?.HalationDefaultAmount ?? 0.65;
+            var oldAmber = oldStock?.HalationDefaultAmber ?? 0.26;
+            var hal = film.EffectiveHalation;
+            if (newStock != null)
+            {
+                if (Math.Abs(hal.Amount - oldAmount) < 1e-4) hal = hal with { Amount = newStock.HalationDefaultAmount };
+                if (Math.Abs(hal.AmberRatio - oldAmber) < 1e-4) hal = hal with { AmberRatio = newStock.HalationDefaultAmber };
+            }
+            PublishFilm(film with { Stock = item.Tag, Halation = hal }, false);
         };
         filmFormatBox.SelectionChanged += (_, _) =>
         {
             if (syncing || !IsEnabled || filmFormatBox.SelectedItem is not TaggedItem item) return;
             PublishFilm(film with { Format = item.Tag }, false);
+        };
+        filmOutputModeBox.SelectionChanged += (_, _) =>
+        {
+            if (syncing || !IsEnabled || filmOutputModeBox.SelectedItem is not TaggedItem item) return;
+            PublishFilm(film with { OutputMode = item.Tag }, false);
         };
         filmStrengthRow.Changed += (v, drag) =>
         {
@@ -560,11 +584,20 @@ public sealed class AnalogDarkroomPanel : UserControl
 
                 filmStockLabel.Text = Loc.Text("胶片乳剂");
                 var stocks = catalog?.Stocks ?? [];
-                PopulateCombo(filmStockBox, stocks.Select(s => new TaggedItem(s.Name, s.Name)), film.Stock);
+                PopulateCombo(filmStockBox, stocks.Select(s => new TaggedItem(s.Name, s.EffectiveDisplayName)), film.Stock);
 
                 filmFormatLabel.Text = Loc.Text("片幅");
                 var formats = (catalog?.Formats is { Count: > 0 } f ? f : FilmEmulsionSettings.StandardFormats);
                 PopulateCombo(filmFormatBox, formats.Select(fmt => new TaggedItem(fmt, fmt)), film.Format);
+
+                filmOutputModeLabel.Text = Loc.Text("输出模式");
+                PopulateCombo(filmOutputModeBox, [
+                    new TaggedItem("print", Loc.Text("暗房印片")),
+                    new TaggedItem("negative_scan", Loc.Text("负片扫描"))
+                ], film.OutputMode);
+
+                var isNegScan = string.Equals(film.OutputMode, "negative_scan", StringComparison.Ordinal);
+                filmPrintLabel.Visibility = filmPrintBox.Visibility = isNegScan ? Visibility.Collapsed : Visibility.Visible;
 
                 filmAdvancedExpander.Header = Loc.Text("高级胶片参数");
                 filmPrintLabel.Text = Loc.Text("印片纸 / 扩印");
@@ -592,7 +625,9 @@ public sealed class AnalogDarkroomPanel : UserControl
                 halAmountRow.Visibility = halThresholdRow.Visibility = halRadiusRow.Visibility =
                     hal.Enabled ? Visibility.Visible : Visibility.Collapsed;
             }
-            halAmountRow.Refresh(Loc.Text("光晕强度"), new(0, 250), Math.Round(hal.Amount * 100.0, 1), 65, "%", hal.Enabled);
+            RefreshNegativeScanUi(draggingOnly);
+            var halDefaultPct = Math.Round((activeStock?.HalationDefaultAmount ?? 0.65) * 100.0, 1);
+            halAmountRow.Refresh(Loc.Text("光晕强度"), new(0, 250), Math.Round(hal.Amount * 100.0, 1), halDefaultPct, "%", hal.Enabled);
             halThresholdRow.Refresh(Loc.Text("触发阈值"), new(-1, 5, Grid: 0.05, Wheel: 0.1, FineWheel: 0.05, FixedDecimals: 2),
                 Math.Round(hal.ThresholdEv, 2), 1.6, "EV", hal.Enabled);
             halRadiusRow.Refresh(Loc.Text("扩散半径"), new(25, 400), Math.Round(hal.RadiusScale * 100.0, 1), 100, "%", hal.Enabled);

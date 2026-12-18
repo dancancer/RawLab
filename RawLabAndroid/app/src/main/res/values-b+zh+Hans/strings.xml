@@ -589,6 +589,7 @@
     <string name="tether_unknown">"拍摄结果尚未确认。请检查相机，重新连接只恢复原件接收。"</string>
     <string name="tether_unsupported">"此相机或固件尚不支持联机拍摄。"</string>
     <string name="tether_waiting">"等待相机保存"</string>
+    <string name="third_party_notices">"第三方开源声明"</string>
     <string name="tiff">"16 位 TIFF"</string>
     <string name="tint">"色调"</string>
     <string name="tone_curve">"S 曲线"</string>

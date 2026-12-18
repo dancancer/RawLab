@@ -1,6 +1,9 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace RawLab.Windows;
 
@@ -48,6 +51,45 @@ public partial class AboutWindow : Window
     }
 
     private void CloseClicked(object sender, RoutedEventArgs e) => Close();
+
+    private void NoticesClicked(object sender, RoutedEventArgs e)
+    {
+        var window = BuildNoticesWindow(this);
+        window.ShowDialog();
+    }
+
+    internal static Window BuildNoticesWindow(Window? owner = null)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "ThirdPartyNotices.md");
+        var text = File.Exists(path) ? File.ReadAllText(path) : "";
+        var dialog = new Window
+        {
+            Title = Loc.Text("第三方开源声明"),
+            Width = 640,
+            Height = 520,
+            WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
+            Owner = owner,
+        };
+        dialog.SetResourceReference(StyleProperty, typeof(Window));
+        var root = new DockPanel { Margin = new Thickness(16) };
+        var close = new Button { Content = Loc.Text("关闭"), IsCancel = true, MinWidth = 80, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+        close.Click += (_, _) => dialog.Close();
+        DockPanel.SetDock(close, Dock.Bottom);
+        root.Children.Add(close);
+        var box = new TextBox
+        {
+            Text = text,
+            IsReadOnly = true,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 11.5,
+            Padding = new Thickness(10),
+        };
+        root.Children.Add(box);
+        dialog.Content = root;
+        return dialog;
+    }
 
     private void OpenLink(string url)
     {

@@ -14,15 +14,29 @@ test -r "$PASSWORD"
 python3 "$ROOT/tests/test_rum_jni_class_check.py"
 "$ROOT/gradlew" -p "$ROOT" -PrawlabRumRelease="$RUM" :app:assembleRelease
 UNSIGNED="$ROOT/app/build/outputs/apk/release/app-release-unsigned.apk"
-# 干净的 Analog 资源到位前，APK 里不得带 Analog 资源；引擎也不作为单独的 .so 分发。
-python3 - "$UNSIGNED" <<'PY'
-import sys, zipfile
+# A6: APK must bundle clean Shared/AnalogAssets v4/v3 files only and never a separate .so engine.
+python3 - "$UNSIGNED" "$ROOT/.." <<'PY'
+import hashlib, sys, zipfile
+from pathlib import Path
+repo = Path(sys.argv[2])
+expected = {
+    "assets/AnalogAssets/film_pack_v4.rfilm": hashlib.sha256((repo / "Shared/AnalogAssets/film_pack_v4.rfilm").read_bytes()).hexdigest(),
+    "assets/AnalogAssets/diffusion_catalog.roptics": hashlib.sha256((repo / "Shared/AnalogAssets/diffusion_catalog.roptics").read_bytes()).hexdigest(),
+}
+banned_hashes = {
+    "df105f0033e2e98c4200430f3dbe6b751e8dafefb3858514bdf32f33e4c09e63",
+    "7e7f4279d1494d73960916e4c50cae182aa8da0e4e1a44a9221d4319afdb0f2c",
+}
 with zipfile.ZipFile(sys.argv[1], "r") as zf:
     names = zf.namelist()
-analog_entries = [name for name in names if name.startswith("assets/AnalogAssets/")]
+    analog_entries = sorted(name for name in names if name.startswith("assets/AnalogAssets/"))
+    if analog_entries != sorted(expected):
+        sys.exit(f"Release APK AnalogAssets mismatch: got {analog_entries}, expected {sorted(expected)}")
+    for entry, exp_sha in expected.items():
+        actual_sha = hashlib.sha256(zf.read(entry)).hexdigest()
+        if actual_sha in banned_hashes or actual_sha != exp_sha:
+            sys.exit(f"Release APK {entry} SHA-256 mismatch: {actual_sha} != {exp_sha}")
 engine_entries = [name for name in names if name.endswith("/librawlab_analog.so")]
-if analog_entries:
-    sys.exit(f"Release APK must not contain AnalogAssets entries: {analog_entries}")
 if engine_entries:
     sys.exit(f"Release APK must not contain a separate Analog engine: {engine_entries}")
 PY

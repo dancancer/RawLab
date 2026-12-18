@@ -209,4 +209,65 @@ final class AnalogSettingsTests: XCTestCase {
         let prepared = try MacAdjustmentTransfer.prepare(payload: transferPayload, target: PhotoEditState(settings: Adjustments()), context: ctx)
         XCTAssertEqual(prepared.settings.filmEmulsion, scanFilm)
     }
+
+    func testNegativeScanEightPresetsAndCustomFallback() {
+        XCTAssertEqual(AnalogNegativeScanPreset.allCases.count, 8)
+        for preset in AnalogNegativeScanPreset.allCases {
+            XCTAssertEqual(AnalogNegativeScanPreset.matching(preset.settings), preset)
+            XCTAssertEqual(AnalogNegativeScanPreset.selectionID(for: preset.settings), preset.id)
+        }
+        // Within 1e-4 tolerance matches preset
+        var within = AnalogNegativeScanPreset.exposurePlus07.settings
+        within.exposureEV += 5e-5
+        XCTAssertEqual(AnalogNegativeScanPreset.matching(within), .exposurePlus07)
+        // Beyond 1e-4 falls back to Custom
+        var custom = AnalogNegativeScanPreset.exposurePlus07.settings
+        custom.exposureEV += 2e-4
+        XCTAssertNil(AnalogNegativeScanPreset.matching(custom))
+        XCTAssertEqual(AnalogNegativeScanPreset.selectionID(for: custom), AnalogNegativeScanPreset.customID)
+    }
+
+    func testStockCatalogDecodesDisplayNameAndHalationDefaults() throws {
+        let json = """
+        [
+          {
+            "name": "CineStill 800T",
+            "display_name": "800T Halation-Free",
+            "system": "PhotoColor",
+            "default_print": "photocolor_std",
+            "monochrome": false,
+            "reversal": false,
+            "unbacked_halation": true,
+            "halation_default_amount": 1.35,
+            "halation_default_amber": 0.22,
+            "native_iso": 800,
+            "grain_factor": 1.06,
+            "tier": "pro"
+          },
+          {
+            "name": "Portra 160",
+            "system": "PhotoColor",
+            "default_print": "photocolor_std",
+            "monochrome": false,
+            "reversal": false,
+            "native_iso": 160,
+            "grain_factor": 0.87,
+            "tier": "free"
+          }
+        ]
+        """
+        let items = try JSONDecoder().decode([AnalogStockCatalogItem].self, from: Data(json.utf8))
+        XCTAssertEqual(items.count, 2)
+        XCTAssertEqual(items[0].name, "CineStill 800T")
+        XCTAssertEqual(items[0].displayName, "800T Halation-Free")
+        XCTAssertTrue(items[0].unbackedHalation)
+        XCTAssertEqual(items[0].halationDefaultAmount, 1.35, accuracy: 1e-6)
+        XCTAssertEqual(items[0].halationDefaultAmber, 0.22, accuracy: 1e-6)
+
+        XCTAssertEqual(items[1].name, "Portra 160")
+        XCTAssertEqual(items[1].displayName, "Portra 160")
+        XCTAssertFalse(items[1].unbackedHalation)
+        XCTAssertEqual(items[1].halationDefaultAmount, 0.65, accuracy: 1e-6)
+        XCTAssertEqual(items[1].halationDefaultAmber, 0.26, accuracy: 1e-6)
+    }
 }

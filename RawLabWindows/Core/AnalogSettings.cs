@@ -538,9 +538,14 @@ public sealed record AnalogStockCatalogItem(
     bool Reversal,
     double NativeIso,
     double GrainFactor,
-    string Tier)
+    string Tier,
+    string DisplayName = "",
+    bool UnbackedHalation = false,
+    double HalationDefaultAmount = 0.65,
+    double HalationDefaultAmber = 0.26)
 {
     public bool IsFree => string.Equals(Tier, "free", StringComparison.OrdinalIgnoreCase);
+    public string EffectiveDisplayName => string.IsNullOrEmpty(DisplayName) ? Name : DisplayName;
 }
 
 public sealed record AnalogCatalog(

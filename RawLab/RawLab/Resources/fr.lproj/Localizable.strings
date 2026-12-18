@@ -246,6 +246,8 @@
 "光晕强度" = "Intensité de la halation";
 "光晕色相" = "Teinte du halo";
 "光晕阈值" = "Seuil du halo";
+"光源光谱参数" = "Spectre du scanner";
+"光源带宽" = "Largeur de bande";
 "光线" = "Lumière";
 "全局" = "Global";
 "全选" = "Tout sélectionner";
@@ -330,6 +332,7 @@
 "参考白以上 %@" = "Au-dessus du blanc de référence %@";
 "参考输出为 sRGB，或已按正确配置转换为 sRGB" = "La sortie de référence est en sRGB ou a été convertie en sRGB avec la configuration correcte";
 "双击名称或轨道恢复默认值。" = "Touchez deux fois le nom ou la piste pour rétablir la valeur par défaut.";
+"反差 1.25" = "Contraste 1,25";
 "反相" = "Inverser";
 "发现 %@ 个损坏快照，已隔离" = "%@ instantanés endommagés isolés";
 "取景已暂停" = "Visée en direct en pause";
@@ -360,6 +363,7 @@
 "启用黑白" = "Activer N&B";
 "吸管取样" = "Échantillon pipette";
 "命名白平衡预设无法直接换算为色温/色调，已忽略。" = "Les préréglages de balance des blancs nommés ne peuvent pas être convertis directement en Kelvin/Teinte et ont été ignorés.";
+"品红滤色" = "Filtre magenta";
 "四分之一灵敏度" = "Sensibilité divisée par quatre";
 "四面体" = "Tétraédrique";
 "回到迁移前" = "Restaurer les réglages d’origine";
@@ -416,6 +420,7 @@
 "完整范围" = "Plage complète";
 "实时取景" = "Visée en direct";
 "实时取景、调整参数并拍摄" = "Afficher la visée en direct, régler les paramètres et prendre des photos";
+"宽带 80nm" = "Large bande 80 nm";
 "宽度" = "Largeur";
 "密码" = "Mot de passe";
 "密码已复制，仅本机可用，2 分钟后自动清除。" = "Mot de passe copié (appareil local uniquement ; effacé dans 2 minutes).";
@@ -638,7 +643,11 @@
 "打开系统设置" = "Ouvrir les réglages système";
 "打开编辑" = "Ouvrir dans l’éditeur";
 "打开设置…" = "Ouvrir les réglages…";
+"扫描反差" = "Contraste du scan";
+"扫描曝光" = "Exposition du scan";
 "扫描相机二维码" = "Scanner le QR code de l’appareil";
+"扫描自动白平衡" = "BDB auto du scan";
+"扫描预设" = "Préréglage de scan";
 "批量导出" = "Exportation par lots";
 "批量编辑" = "Retouche par lot";
 "找不到 HDR 相机配置，请重新导入。" = "Le profil de caméra HDR est introuvable. Importez-le à nouveau.";
@@ -809,6 +818,7 @@
 "暂无编辑历史。" = "Aucun historique de modification.";
 "暖调日系 · 漫射金光" = "Style japonais chaud · lumière dorée diffuse";
 "暖金光影 · 质感人像" = "Lumière dorée chaude · portrait texturé";
+"暗房印片" = "Tirage labo";
 "暗角" = "Vignettage";
 "暗角中点" = "Point médian du vignettage";
 "暗角圆度" = "Rondeur du vignettage";
@@ -821,6 +831,7 @@
 "暗部羽化" = "Contour progressif bas";
 "暮色黄昏 · 相邻色过渡" = "Crépuscule · transition de couleurs voisines";
 "曝光" = "Exposition";
+"曝光 +0.7 EV" = "Exposition +0,7 EV";
 "曝光基准" = "Référence d'exposition";
 "曝光模式" = "Mode d’exposition";
 "曝光联动强度" = "Couplage d'exposition";
@@ -880,6 +891,7 @@
 "查看调整前" = "Afficher avant";
 "查看调整范围" = "Voir les réglages sélectionnés";
 "标准" = "Standard";
+"标准中性直扫" = "Scan direct neutre";
 "标准显影" = "Développement standard";
 "标准灵敏度" = "Sensibilité standard";
 "核对 DNG 文件" = "Vérifier les fichiers DNG";
@@ -1111,6 +1123,7 @@
 "童话油画 · 梦幻微光" = "Peinture à l'huile féerique · lueur onirique";
 "童话绘本油画感，深邃沉静暗部，暖金柔光包裹与漫反射微光" = "Peinture à l'huile de livre de contes, ombres profondes et calmes, lumière dorée enveloppante et lueur diffuse";
 "端点固定" = "Les extrémités sont fixes";
+"第三方开源声明" = "Mentions de tiers";
 "等待导出" = "En attente d’exportation";
 "等待相机保存" = "En attente de l’enregistrement par l’appareil";
 "等效焦距：%.0fmm（手动）" = "Focale éq. 35 mm : %.0fmm (Manuel)";
@@ -1130,6 +1143,8 @@
 "紫边数量" = "Quantité franges violettes";
 "紫边色相" = "Teinte franges violettes";
 "红" = "Rouge";
+"红光 670nm" = "Rouge 670 nm";
+"红光波长" = "Longueur d'onde rouge";
 "红原色" = "Primaire rouge";
 "红原色色相" = "Teinte primaire rouge";
 "红原色饱和度" = "Saturation primaire rouge";
@@ -1152,6 +1167,7 @@
 "继续未完成的 %@ 张" = "Reprendre les photos restantes (%@)";
 "继续编辑" = "Continuer à modifier";
 "绿" = "Vert";
+"绿光波长" = "Longueur d'onde verte";
 "绿原色" = "Primaire vert";
 "绿原色色相" = "Teinte primaire vert";
 "绿原色饱和度" = "Saturation primaire vert";
@@ -1181,6 +1197,7 @@
 "自动 HDR" = "HDR automatique";
 "自动匹配" = "Correspondance automatique";
 "自动源" = "Source auto";
+"自动白平衡直扫" = "Scan direct BDB auto";
 "自动蒙版" = "Masque automatique";
 "自动裁切" = "Recadrage automatique";
 "自动裁边" = "Recadrage automatique";
@@ -1217,6 +1234,7 @@
 "蒙版名称" = "Nom du masque";
 "蒙版强度" = "Quantité du masque";
 "蓝" = "Bleu";
+"蓝光波长" = "Longueur d'onde bleue";
 "蓝原色" = "Primaire bleu";
 "蓝原色色相" = "Teinte primaire bleu";
 "蓝原色饱和度" = "Saturation primaire bleu";
@@ -1307,6 +1325,7 @@
 "调整记录暂不可用，请稍后重试。" = "Les réglages enregistrés sont temporairement indisponibles. Réessayez plus tard.";
 "调整轴" = "Axe de réglage";
 "调色快照" = "Instantanés de retouche";
+"负片扫描" = "Scan négatif";
 "负片非对称" = "Négatif asymétrique";
 "赛博朋克 · 极致反差" = "Cyberpunk · contraste extrême";
 "跟随系统" = "Suivre le système";
@@ -1324,6 +1343,7 @@
 "输出" = "Sortie";
 "输出参考" = "Référence en sortie";
 "输出坐标" = "Sortie";
+"输出模式" = "Mode de sortie";
 "输出范围" = "Plage en sortie";
 "输出锐化" = "Netteté de sortie";
 "输出颜色" = "Espace couleur en sortie";
@@ -1458,6 +1478,9 @@
 "青" = "Cyan";
 "青色" = "Cyans";
 "青色 (C)" = "Cyan (C)";
+"青色 +0.50（关自动白平衡）" = "Cyan +0,50 (BDB auto désact.)";
+"青色 +0.50（开自动白平衡）" = "Cyan +0,50 (BDB auto activé)";
+"青色滤色" = "Filtre cyan";
 "预估总计 ~%@" = "Total estimé ~%@";
 "预览" = "Aperçu";
 "预览不可用" = "Aperçu indisponible";
@@ -1510,6 +1533,7 @@
 "黄昏柔和微光，暖金高光与柔和青蓝暗部，低反差油画人像与相邻色呼应" = "Douce lueur du crépuscule, hautes lumières or chaud et ombres bleu cyan douces, portraits peints à l'huile à faible contraste et couleurs voisines";
 "黄色" = "Jaunes";
 "黄色 (Y)" = "Jaune (Y)";
+"黄色滤色" = "Filtre jaune";
 "黄金时刻质感大片，大光比下人物温润通透，深邃阴影与金黄发丝轮廓" = "Look de film haut de gamme à l'heure dorée, sujet lumineux en fort contraste, ombres profondes et contour doré des cheveux";
 "黑场" = "Point noir";
 "黑白" = "Noir et blanc";

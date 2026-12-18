@@ -107,3 +107,42 @@ The normal X3F renderer statically links x3fuse-core / x3f-tools at commit
 its locked Rust crates and the Rust standard library. Their notices are in
 X3F-Dependencies.txt (Apache-2.0 and upstream BSD notices) and x3f-rust/.
 Pins: lutools/x3f-bridge/Cargo.toml and Cargo.lock.
+
+## Analog Film & Optical Data Provenance
+
+`sony2fuji.framework` bundles clean, open-source Analog spectral film and optical diffusion
+assets (`AnalogAssets/film_pack_v4.rfilm` and `AnalogAssets/diffusion_catalog.roptics`)
+built by `tools/film-data/` without extracting or distributing proprietary/commercial
+LUT packs:
+
+- **Digitized Open Spectral & Characteristic Datasets (`GPL-3.0-only`)**: Film and
+  photographic paper spectral/characteristic curves digitized by RawLab from published
+  technical datasheets (`tools/film-data/data/`, indexed in `tools/film-data/sources.json`),
+  distributed under `GPL-3.0-only`.
+- **`rawtoaces-training-spectra-2017` (`Apache-2.0`)**: Academy Software Foundation
+  `rawtoaces-data` (`data/training/training_spectral.json`, commit
+  `e9b8503cf8a0641f40e5345d9757bde60c15f423`, 190-patch measured spectral reflectance
+  dataset), used to construct the `(u', v')` spectral reflectance prior table.
+- **CIE Standard Colorimetric & Illuminant Datasets (`CC BY-SA 4.0`)**: International
+  Commission on Illumination (CIE) datasets attributed under CC BY-SA 4.0
+  (https://creativecommons.org/licenses/by-sa/4.0/):
+  - CIE 1931 2° standard colorimetric observer (`CIE_xyz_1931_2deg.csv`, DOI `10.25039/CIE.DS.xvudnb9b`)
+  - CIE standard illuminant D65 (`CIE_std_illum_D65.csv`, DOI `10.25039/CIE.DS.hjfjmt59`)
+  - CIE standard illuminant A (`CIE_std_illum_A_1nm.csv`, DOI `10.25039/CIE.DS.8jsxjrsn`)
+  - Components S0, S1, S2 of daylight (`CIE_illum_Dxx_comp.csv`, DOI `10.25039/CIE.DS.w7zunnny`)
+- **`luce-develop` Status A / Status M Densitometry Spectral Weights (`MIT OR Apache-2.0`)**:
+  ISO 5-3 Status A (Table 3) and Status M (Table 4) log10 spectral products
+  (`src/densitometry.lucb`, commit `a7276fd348d8e3d65022a86fc3fd170d878ed250`),
+  Copyright (c) 2026 Dy Mokomi (`https://github.com/dymokomi/luce-develop`),
+  dual-licensed under MIT and Apache-2.0.
+- **Optical Diffusion Catalog**: Parametric energy-conserving multi-Gaussian physical
+  scatter presets across 5 descriptive families (`Shadow-Retaining Mist`, `Pure Veil Mist`,
+  `Sparkle Highlight Veil`, `Classic Soft Focus`, `Warm Edge Soft`).
+
+### Manufacturer Trademark & Non-Affiliation Disclaimer
+
+Descriptive film stock and optical diffusion names (such as `800T Halation-Free`,
+`400D Halation-Free`, and `Shadow-Retaining Mist`) describe photochemical and optical
+rendering characteristics only. RawLab is not affiliated with, sponsored by, or endorsed
+by any film, photographic paper, or optical filter manufacturer. All third-party product
+names and trademarks remain the property of their respective owners.

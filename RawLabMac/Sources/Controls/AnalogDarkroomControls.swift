@@ -92,7 +92,7 @@ struct MacAnalogDarkroomControls: View {
                     Text(L10n.text("滤镜系列"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                        .frame(width: 54, alignment: .leading)
+                        .frame(width: 72, alignment: .leading)
                     Picker(L10n.text("滤镜系列"), selection: Binding(
                         get: { diffusion.family },
                         set: { newFamily in
@@ -122,7 +122,7 @@ struct MacAnalogDarkroomControls: View {
                         Text(L10n.text("档位"))
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
-                            .frame(width: 54, alignment: .leading)
+                            .frame(width: 72, alignment: .leading)
                         Picker(L10n.text("档位"), selection: Binding(
                             get: { diffusion.preset },
                             set: { newPreset in

@@ -2191,6 +2191,22 @@
     "ja": "ハレーションしきい値",
     "zh-Hans": "光晕阈值"
   },
+  "光源光谱参数": {
+    "de": "Scanner-Spektrum",
+    "en": "Scanner Spectrum",
+    "es": "Espectro del escáner",
+    "fr": "Spectre du scanner",
+    "ja": "スキャナー光源",
+    "zh-Hans": "光源光谱参数"
+  },
+  "光源带宽": {
+    "de": "Lichtbandbreite",
+    "en": "Light Bandwidth",
+    "es": "Ancho de banda",
+    "fr": "Largeur de bande",
+    "ja": "光源帯域幅",
+    "zh-Hans": "光源带宽"
+  },
   "光线": {
     "de": "Licht",
     "en": "Light",
@@ -2943,6 +2959,14 @@
     "ja": "名前またはトラックをダブルクリックすると、デフォルト値に戻ります。",
     "zh-Hans": "双击名称或轨道恢复默认值。"
   },
+  "反差 1.25": {
+    "de": "Kontrast 1,25",
+    "en": "Contrast 1.25",
+    "es": "Contraste 1,25",
+    "fr": "Contraste 1,25",
+    "ja": "コントラスト 1.25",
+    "zh-Hans": "反差 1.25"
+  },
   "反相": {
     "de": "Invertieren",
     "en": "Invert",
@@ -3198,6 +3222,14 @@
     "fr": "Les préréglages de balance des blancs nommés ne peuvent pas être convertis directement en Kelvin/Teinte et ont été ignorés.",
     "ja": "名前付きホワイトバランス設定は色温度／色かぶりに直接換算できないためスキップされました。",
     "zh-Hans": "命名白平衡预设无法直接换算为色温/色调，已忽略。"
+  },
+  "品红滤色": {
+    "de": "Magenta-Filter",
+    "en": "Magenta Filter",
+    "es": "Filtro magenta",
+    "fr": "Filtre magenta",
+    "ja": "マゼンタフィルター",
+    "zh-Hans": "品红滤色"
   },
   "四面体": {
     "de": "Tetraedrisch",
@@ -3694,6 +3726,14 @@
     "fr": "Photos à exporter : {0}",
     "ja": "書き出し対象 {0}枚",
     "zh-Hans": "实际导出 {0} 张"
+  },
+  "宽带 80nm": {
+    "de": "Breitband 80 nm",
+    "en": "Wideband 80nm",
+    "es": "Banda ancha 80 nm",
+    "fr": "Large bande 80 nm",
+    "ja": "広帯域 80nm",
+    "zh-Hans": "宽带 80nm"
   },
   "宽度": {
     "de": "Breite",
@@ -5591,6 +5631,22 @@
     "ja": "拡散半径",
     "zh-Hans": "扩散半径"
   },
+  "扫描反差": {
+    "de": "Scan-Kontrast",
+    "en": "Scan Contrast",
+    "es": "Contraste de escaneo",
+    "fr": "Contraste du scan",
+    "ja": "スキャンコントラスト",
+    "zh-Hans": "扫描反差"
+  },
+  "扫描曝光": {
+    "de": "Scan-Belichtung",
+    "en": "Scan Exposure",
+    "es": "Exposición de escaneo",
+    "fr": "Exposition du scan",
+    "ja": "スキャン露出",
+    "zh-Hans": "扫描曝光"
+  },
   "扫描相机二维码": {
     "de": "Kamera-QR-Code scannen",
     "en": "Scan camera QR code",
@@ -5598,6 +5654,22 @@
     "fr": "Scanner le QR code de l’appareil",
     "ja": "カメラの QR コードをスキャン",
     "zh-Hans": "扫描相机二维码"
+  },
+  "扫描自动白平衡": {
+    "de": "Scan-Auto-WB",
+    "en": "Scan Auto WB",
+    "es": "WB auto de escaneo",
+    "fr": "BDB auto du scan",
+    "ja": "スキャン自動WB",
+    "zh-Hans": "扫描自动白平衡"
+  },
+  "扫描预设": {
+    "de": "Scan-Vorgabe",
+    "en": "Scan Preset",
+    "es": "Preajuste de escaneo",
+    "fr": "Préréglage de scan",
+    "ja": "スキャンプリセット",
+    "zh-Hans": "扫描预设"
   },
   "批量任务记录尚未安全保存": {
     "de": "Der Batch-Aufgabenverlauf wurde noch nicht sicher gespeichert",
@@ -7103,6 +7175,14 @@
     "ja": "アシスタントプリセット",
     "zh-Hans": "暗房助手预设"
   },
+  "暗房印片": {
+    "de": "Dunkelkammer-Abzug",
+    "en": "Darkroom Print",
+    "es": "Copia de laboratorio",
+    "fr": "Tirage labo",
+    "ja": "暗室プリント",
+    "zh-Hans": "暗房印片"
+  },
   "暗角": {
     "de": "Vignettierung",
     "en": "Vignette",
@@ -7198,6 +7278,14 @@
     "fr": "Exposition",
     "ja": "露出",
     "zh-Hans": "曝光"
+  },
+  "曝光 +0.7 EV": {
+    "de": "Belichtung +0,7 EV",
+    "en": "Exposure +0.7 EV",
+    "es": "Exposición +0,7 EV",
+    "fr": "Exposition +0,7 EV",
+    "ja": "露出 +0.7 EV",
+    "zh-Hans": "曝光 +0.7 EV"
   },
   "曝光基准": {
     "de": "Belichtungsreferenz",
@@ -7806,6 +7894,14 @@
     "fr": "Standard",
     "ja": "標準",
     "zh-Hans": "标准"
+  },
+  "标准中性直扫": {
+    "de": "Neutraler Direktscan",
+    "en": "Neutral Direct Scan",
+    "es": "Escaneo directo neutro",
+    "fr": "Scan direct neutre",
+    "ja": "標準ニュートラルスキャン",
+    "zh-Hans": "标准中性直扫"
   },
   "标准显影": {
     "de": "Standardentwicklung",
@@ -9855,6 +9951,14 @@
     "ja": "端点は固定されています",
     "zh-Hans": "端点固定"
   },
+  "第三方开源声明": {
+    "de": "Hinweise zu Drittanbietern",
+    "en": "Third-Party Notices",
+    "es": "Avisos de terceros",
+    "fr": "Mentions de tiers",
+    "ja": "サードパーティ通知",
+    "zh-Hans": "第三方开源声明"
+  },
   "等待导出": {
     "de": "Warten auf Export",
     "en": "Waiting to Export",
@@ -10014,6 +10118,22 @@
     "fr": "Rouge",
     "ja": "赤",
     "zh-Hans": "红"
+  },
+  "红光 670nm": {
+    "de": "Rot 670 nm",
+    "en": "Red 670nm",
+    "es": "Rojo 670 nm",
+    "fr": "Rouge 670 nm",
+    "ja": "赤 670nm",
+    "zh-Hans": "红光 670nm"
+  },
+  "红光波长": {
+    "de": "Rot-Wellenlänge",
+    "en": "Red Wavelength",
+    "es": "Longitud de onda roja",
+    "fr": "Longueur d'onde rouge",
+    "ja": "赤波長",
+    "zh-Hans": "红光波长"
   },
   "红原色": {
     "de": "Rot-Primärfarbe",
@@ -10214,6 +10334,14 @@
     "fr": "Vert",
     "ja": "緑",
     "zh-Hans": "绿"
+  },
+  "绿光波长": {
+    "de": "Grün-Wellenlänge",
+    "en": "Green Wavelength",
+    "es": "Longitud de onda verde",
+    "fr": "Longueur d'onde verte",
+    "ja": "緑波長",
+    "zh-Hans": "绿光波长"
   },
   "绿原色": {
     "de": "Grün-Primärfarbe",
@@ -10486,6 +10614,14 @@
     "fr": "Source auto",
     "ja": "自動ソース",
     "zh-Hans": "自动源"
+  },
+  "自动白平衡直扫": {
+    "de": "Auto-WB-Direktscan",
+    "en": "Auto WB Direct Scan",
+    "es": "Escaneo directo WB auto",
+    "fr": "Scan direct BDB auto",
+    "ja": "オートWBスキャン",
+    "zh-Hans": "自动白平衡直扫"
   },
   "自动蒙版": {
     "de": "Automatisch maskieren",
@@ -10798,6 +10934,14 @@
     "fr": "Bleu",
     "ja": "青",
     "zh-Hans": "蓝"
+  },
+  "蓝光波长": {
+    "de": "Blau-Wellenlänge",
+    "en": "Blue Wavelength",
+    "es": "Longitud de onda azul",
+    "fr": "Longueur d'onde bleue",
+    "ja": "青波長",
+    "zh-Hans": "蓝光波长"
   },
   "蓝原色": {
     "de": "Blau-Primärfarbe",
@@ -11471,6 +11615,14 @@
     "ja": "編集スナップショット",
     "zh-Hans": "调色快照"
   },
+  "负片扫描": {
+    "de": "Negativ-Scan",
+    "en": "Negative Scan",
+    "es": "Escaneo de negativo",
+    "fr": "Scan négatif",
+    "ja": "ネガスキャン",
+    "zh-Hans": "负片扫描"
+  },
   "负片非对称": {
     "de": "Negativ asymmetrisch",
     "en": "Negative Asymmetric",
@@ -11622,6 +11774,14 @@
     "fr": "Sortie",
     "ja": "出力",
     "zh-Hans": "输出坐标"
+  },
+  "输出模式": {
+    "de": "Ausgabemodus",
+    "en": "Output Mode",
+    "es": "Modo de salida",
+    "fr": "Mode de sortie",
+    "ja": "出力モード",
+    "zh-Hans": "输出模式"
   },
   "输出范围": {
     "de": "Ausgangsbereich",
@@ -12783,6 +12943,30 @@
     "ja": "シアン (C)",
     "zh-Hans": "青色 (C)"
   },
+  "青色 +0.50（关自动白平衡）": {
+    "de": "Cyan +0,50 (Auto-WB Aus)",
+    "en": "Cyan +0.50 (Auto WB Off)",
+    "es": "Cian +0,50 (WB auto desact.)",
+    "fr": "Cyan +0,50 (BDB auto désact.)",
+    "ja": "シアン +0.50（自動WBオフ）",
+    "zh-Hans": "青色 +0.50（关自动白平衡）"
+  },
+  "青色 +0.50（开自动白平衡）": {
+    "de": "Cyan +0,50 (Auto-WB Ein)",
+    "en": "Cyan +0.50 (Auto WB On)",
+    "es": "Cian +0,50 (WB auto activ.)",
+    "fr": "Cyan +0,50 (BDB auto activé)",
+    "ja": "シアン +0.50（自動WBオン）",
+    "zh-Hans": "青色 +0.50（开自动白平衡）"
+  },
+  "青色滤色": {
+    "de": "Cyan-Filter",
+    "en": "Cyan Filter",
+    "es": "Filtro cian",
+    "fr": "Filtre cyan",
+    "ja": "シアンフィルター",
+    "zh-Hans": "青色滤色"
+  },
   "面板展开模式": {
     "de": "Erweiterungsmodus der Bedienfelder",
     "en": "Panel Expansion Mode",
@@ -13246,6 +13430,14 @@
     "fr": "Jaune (Y)",
     "ja": "イエロー (Y)",
     "zh-Hans": "黄色 (Y)"
+  },
+  "黄色滤色": {
+    "de": "Gelb-Filter",
+    "en": "Yellow Filter",
+    "es": "Filtro amarillo",
+    "fr": "Filtre jaune",
+    "ja": "イエローフィルター",
+    "zh-Hans": "黄色滤色"
   },
   "黄金时刻质感大片，大光比下人物温润通透，深邃阴影与金黄发丝轮廓": {
     "de": "Hochwertiger Look zur goldenen Stunde, leuchtende Motive bei hohem Kontrast, tiefe Schatten und goldenes Haar-Kantenlicht",

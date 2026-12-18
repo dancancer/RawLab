@@ -80,7 +80,7 @@ public static class AnalogBridge
         }
     }
 
-    private static AnalogCatalog ParseCatalog(string json)
+    internal static AnalogCatalog ParseCatalog(string json)
     {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
@@ -101,15 +101,21 @@ public static class AnalogBridge
         {
             foreach (var item in sa.EnumerateArray())
             {
+                var stockName = item.TryGetProperty("name", out var n) ? (n.GetString() ?? "") : "";
+                var rawDisplay = item.TryGetProperty("display_name", out var dn) ? (dn.GetString() ?? "") : "";
                 stocks.Add(new AnalogStockCatalogItem(
-                    Name: item.TryGetProperty("name", out var n) ? (n.GetString() ?? "") : "",
+                    Name: stockName,
                     System: item.TryGetProperty("system", out var sys) ? (sys.GetString() ?? "") : "",
                     DefaultPrint: item.TryGetProperty("default_print", out var dp) ? (dp.GetString() ?? "auto") : "auto",
                     Monochrome: item.TryGetProperty("monochrome", out var m) && m.ValueKind == JsonValueKind.True,
                     Reversal: item.TryGetProperty("reversal", out var r) && r.ValueKind == JsonValueKind.True,
                     NativeIso: item.TryGetProperty("native_iso", out var iso) && iso.ValueKind == JsonValueKind.Number ? iso.GetDouble() : 400.0,
                     GrainFactor: item.TryGetProperty("grain_factor", out var gf) && gf.ValueKind == JsonValueKind.Number ? gf.GetDouble() : 1.0,
-                    Tier: item.TryGetProperty("tier", out var t) ? (t.GetString() ?? "pro") : "pro"));
+                    Tier: item.TryGetProperty("tier", out var t) ? (t.GetString() ?? "pro") : "pro",
+                    DisplayName: string.IsNullOrEmpty(rawDisplay) ? stockName : rawDisplay,
+                    UnbackedHalation: item.TryGetProperty("unbacked_halation", out var uh) && uh.ValueKind == JsonValueKind.True,
+                    HalationDefaultAmount: item.TryGetProperty("halation_default_amount", out var ha) && ha.ValueKind == JsonValueKind.Number ? ha.GetDouble() : 0.65,
+                    HalationDefaultAmber: item.TryGetProperty("halation_default_amber", out var hb) && hb.ValueKind == JsonValueKind.Number ? hb.GetDouble() : 0.26));
             }
         }
         var prints = new List<string>();

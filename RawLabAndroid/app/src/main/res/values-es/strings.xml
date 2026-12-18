@@ -589,6 +589,7 @@
     <string name="tether_unknown">"El resultado de la toma aún no se ha confirmado. Comprueba la cámara; volver a conectar solo reanudará la recepción de los originales."</string>
     <string name="tether_unsupported">"Esta cámara o firmware no admite el disparo conectado."</string>
     <string name="tether_waiting">"Esperando a que la cámara guarde"</string>
+    <string name="third_party_notices">"Avisos de terceros"</string>
     <string name="tiff">"TIFF de 16 bits"</string>
     <string name="tint">"Matiz"</string>
     <string name="tone_curve">"Curva S"</string>

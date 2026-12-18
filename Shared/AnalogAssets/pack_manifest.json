@@ -1,0 +1,1065 @@
+{
+  "bytes": 25238312,
+  "format": "RFLM",
+  "grain_physical_anchor_48um": 0.00705,
+  "lut_size": 33,
+  "pack_flags": 7,
+  "previous_v3_bytes": 8196912,
+  "print_count": 10,
+  "print_lut_size": 65,
+  "prints": [
+    {
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "flat_dmin_base_density"
+      ],
+      "print_id": "photocolor_std",
+      "source_material": "kodak-endura-premier"
+    },
+    {
+      "inferred_rules": [
+        "crystal_archive_characteristic_inferred_from_endura_premier",
+        "gaussian_tail_extrapolation",
+        "characteristic_curve_inferred_from:kodak-endura-premier",
+        "flat_dmin_base_density"
+      ],
+      "print_id": "photocolor_ext",
+      "source_material": "fujifilm-crystal-archive"
+    },
+    {
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "flat_dmin_base_density"
+      ],
+      "print_id": "vv83_v3_std",
+      "source_material": "kodak-vision-2383"
+    },
+    {
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "flat_dmin_base_density"
+      ],
+      "print_id": "vv83_v3_ext",
+      "source_material": "kodak-vision-premier-2393"
+    },
+    {
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "flat_dmin_base_density"
+      ],
+      "print_id": "vv83_v3_neutral",
+      "source_material": "kodak-vision-2383"
+    },
+    {
+      "inferred_rules": [
+        "reversal_d50_lightbox_view",
+        "clear_film_white_adaptation"
+      ],
+      "print_id": "reversal_velvia50",
+      "source_material": "fujifilm-velvia-50"
+    },
+    {
+      "inferred_rules": [
+        "reversal_d50_lightbox_view",
+        "clear_film_white_adaptation"
+      ],
+      "print_id": "reversal_velvia100",
+      "source_material": "fujifilm-velvia-100"
+    },
+    {
+      "inferred_rules": [
+        "reversal_d50_lightbox_view",
+        "clear_film_white_adaptation"
+      ],
+      "print_id": "reversal_provia100f",
+      "source_material": "fujifilm-provia-100f"
+    },
+    {
+      "inferred_rules": [
+        "reversal_d50_lightbox_view",
+        "clear_film_white_adaptation"
+      ],
+      "print_id": "reversal_ektachrome",
+      "source_material": "kodak-ektachrome-e100"
+    },
+    {
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "bw_achromatic_silver_density",
+        "bw_grade2_achromatic_print"
+      ],
+      "print_id": "photobw_std",
+      "source_material": "ilford-multigrade-fb-classic"
+    }
+  ],
+  "size_ratio_vs_v3": 3.079,
+  "stock_count": 20,
+  "stocks": [
+    {
+      "cct_mired_slope": [
+        0.20332,
+        0.0,
+        0.081305
+      ],
+      "dir_strength": 0.1391347,
+      "display_name": "Portra 160",
+      "grain_rms_48um": 7.2,
+      "hal_blue_leak": 0.409892,
+      "hal_g_over_r": 0.302742,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "decompose_midscale_neutral_to_ymc_dyes"
+      ],
+      "mtf_sigma_mm": [
+        0.004420970641441538,
+        0.0027921919840683397,
+        0.002411438531695384
+      ],
+      "scan_black_norm_d": [
+        0.19421606145841253,
+        0.12674012149975128,
+        0.153472500348665
+      ],
+      "scan_gamma_rgb": [
+        0.5517910782064458,
+        0.5655414509931475,
+        0.48374617683091575
+      ],
+      "scan_gamma_sh_rgb": [
+        0.5921770077091018,
+        0.6338695605679011,
+        0.599779879416283
+      ],
+      "scan_gray_dyes_rgb": [
+        0.965544803100668,
+        0.6648406498890661,
+        0.7740807033184239
+      ],
+      "scan_gray_norm_d": [
+        0.4729916573769392,
+        0.4800271258925275,
+        0.47893450129713117
+      ],
+      "source_material": "kodak-portra-160",
+      "stock": "Portra 160"
+    },
+    {
+      "cct_mired_slope": [
+        0.237367,
+        0.0,
+        0.030956
+      ],
+      "dir_strength": 0.1325543,
+      "display_name": "Portra 400",
+      "grain_rms_48um": 9.6,
+      "hal_blue_leak": 0.310451,
+      "hal_g_over_r": 0.306902,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "decompose_midscale_neutral_to_ymc_dyes"
+      ],
+      "mtf_sigma_mm": [
+        0.0039788735772973835,
+        0.0026090974277359893,
+        0.0021802046998889773
+      ],
+      "scan_black_norm_d": [
+        0.1941275295536832,
+        0.09039602237743011,
+        0.1668309800890242
+      ],
+      "scan_gamma_rgb": [
+        0.5091233895172411,
+        0.5178427944491131,
+        0.44104662965719416
+      ],
+      "scan_gamma_sh_rgb": [
+        0.588448508702228,
+        0.6367575589620117,
+        0.5866860172316911
+      ],
+      "scan_gray_dyes_rgb": [
+        0.9052806312578121,
+        0.7119655169719895,
+        0.8507173412841854
+      ],
+      "scan_gray_norm_d": [
+        0.47105573870527895,
+        0.477950393289768,
+        0.47620954979507485
+      ],
+      "source_material": "kodak-portra-400",
+      "stock": "Portra 400"
+    },
+    {
+      "cct_mired_slope": [
+        0.236456,
+        0.0,
+        0.007122
+      ],
+      "dir_strength": 0.16111609999999998,
+      "display_name": "Portra 800",
+      "grain_rms_48um": 13.5,
+      "hal_blue_leak": 0.302163,
+      "hal_g_over_r": 0.384324,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "decompose_midscale_neutral_to_ymc_dyes"
+      ],
+      "mtf_sigma_mm": [
+        0.004681027737996921,
+        0.0028937262380344607,
+        0.0021802046998889773
+      ],
+      "scan_black_norm_d": [
+        0.2556203854666369,
+        0.15460641206214057,
+        0.2464472981111066
+      ],
+      "scan_gamma_rgb": [
+        0.4974439045514525,
+        0.5003647519682765,
+        0.44247643169031
+      ],
+      "scan_gamma_sh_rgb": [
+        0.6082485728692645,
+        0.6768185517767747,
+        0.5543396741912155
+      ],
+      "scan_gray_dyes_rgb": [
+        0.8208875114873462,
+        0.7068765095120487,
+        0.7148368984676413
+      ],
+      "scan_gray_norm_d": [
+        0.47696434379839464,
+        0.48226734246491587,
+        0.477227227756729
+      ],
+      "source_material": "kodak-portra-800",
+      "stock": "Portra 800"
+    },
+    {
+      "cct_mired_slope": [
+        0.279363,
+        0.0,
+        0.070167
+      ],
+      "dir_strength": 0.2,
+      "display_name": "Gold 200",
+      "grain_rms_48um": 11.0,
+      "hal_blue_leak": 0.324667,
+      "hal_g_over_r": 0.336844,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "decompose_midscale_neutral_to_ymc_dyes"
+      ],
+      "mtf_sigma_mm": [
+        0.0038818278802901307,
+        0.0031830988618379067,
+        0.002767912053772093
+      ],
+      "scan_black_norm_d": [
+        0.17861192773965717,
+        0.165619815718658,
+        0.2122396236489513
+      ],
+      "scan_gamma_rgb": [
+        0.4670022289945153,
+        0.5201012830883569,
+        0.43676140740057845
+      ],
+      "scan_gamma_sh_rgb": [
+        0.6254410731211978,
+        0.700227301182453,
+        0.6090660501741605
+      ],
+      "scan_gray_dyes_rgb": [
+        1.0017595480563528,
+        0.8336085764736092,
+        0.9813234713107223
+      ],
+      "scan_gray_norm_d": [
+        0.4792426568331243,
+        0.48241307071384393,
+        0.47915648859467236
+      ],
+      "source_material": "kodak-gold-200",
+      "stock": "Gold 200"
+    },
+    {
+      "cct_mired_slope": [
+        0.277057,
+        0.0,
+        0.055718
+      ],
+      "dir_strength": 0.16190765000000001,
+      "display_name": "Ektar 100",
+      "grain_rms_48um": 5.2,
+      "hal_blue_leak": 0.272984,
+      "hal_g_over_r": 0.27708,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "decompose_midscale_neutral_to_ymc_dyes"
+      ],
+      "mtf_sigma_mm": [
+        0.004420970641441538,
+        0.003002923454564063,
+        0.0028420525552124167
+      ],
+      "scan_black_norm_d": [
+        0.21688294142069806,
+        0.007403681270953516,
+        0.06936242871751729
+      ],
+      "scan_gamma_rgb": [
+        0.5760555081580818,
+        0.6488974613486872,
+        0.5667991459685068
+      ],
+      "scan_gamma_sh_rgb": [
+        0.6925490474330102,
+        0.8297358288390008,
+        0.7552238352257354
+      ],
+      "scan_gray_dyes_rgb": [
+        1.0826632852311813,
+        0.9112874324831356,
+        1.0457036789864667
+      ],
+      "scan_gray_norm_d": [
+        0.4770806985921046,
+        0.48553868608467193,
+        0.4799354293963222
+      ],
+      "source_material": "kodak-ektar-100",
+      "stock": "Ektar 100"
+    },
+    {
+      "cct_mired_slope": [
+        0.279363,
+        0.0,
+        0.070167
+      ],
+      "dir_strength": 0.2,
+      "display_name": "ColorPlus 200",
+      "grain_rms_48um": 11.6,
+      "hal_blue_leak": 0.289674,
+      "hal_g_over_r": 0.337502,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "decompose_midscale_neutral_to_ymc_dyes",
+        "d2_option_a_derived_from_kodak_gold_200",
+        "colorplus_calibrated_interlayer_and_warm_highlight_print_balance"
+      ],
+      "mtf_sigma_mm": [
+        0.0038818278802901307,
+        0.0031830988618379067,
+        0.002767912053772093
+      ],
+      "scan_black_norm_d": [
+        0.41943121184052257,
+        0.18085457186281167,
+        0.2287556299650899
+      ],
+      "scan_gamma_rgb": [
+        0.5273467557830301,
+        0.5591139273370089,
+        0.4789129285190444
+      ],
+      "scan_gamma_sh_rgb": [
+        0.619945246520298,
+        0.6941958179466344,
+        0.5804236094802655
+      ],
+      "scan_gray_dyes_rgb": [
+        0.9215349072156995,
+        0.7662187635042986,
+        0.9157027664375673
+      ],
+      "scan_gray_norm_d": [
+        0.4774316559913223,
+        0.48473353109780776,
+        0.48203502186241265
+      ],
+      "source_material": "kodak-gold-200",
+      "stock": "ColorPlus 200"
+    },
+    {
+      "cct_mired_slope": [
+        0.199732,
+        0.0,
+        -0.014533
+      ],
+      "dir_strength": 0.11681970000000005,
+      "display_name": "800T Halation-Free",
+      "grain_rms_48um": 11.5,
+      "hal_blue_leak": 0.14305,
+      "hal_g_over_r": 0.314536,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "d1_derived_from_vision3_500t_5219_remjet_removed",
+        "d5_preserve_v21_stock_id_descriptive_display_name",
+        "unbacked_emulsion_enhanced_halation_default_1_35"
+      ],
+      "mtf_sigma_mm": [
+        0.004547284088339867,
+        0.003002923454564063,
+        0.0026090974277359893
+      ],
+      "scan_black_norm_d": [
+        0.2567787055448266,
+        0.10733445024657619,
+        0.13593269899863483
+      ],
+      "scan_gamma_rgb": [
+        0.5456688366275791,
+        0.5951819510261865,
+        0.45541428918482574
+      ],
+      "scan_gamma_sh_rgb": [
+        0.5610785015551099,
+        0.7188250924629815,
+        0.631052754750555
+      ],
+      "scan_gray_dyes_rgb": [
+        0.8629719004506212,
+        0.800604106129913,
+        0.9027173505296751
+      ],
+      "scan_gray_norm_d": [
+        0.47054147898913745,
+        0.4807422555294361,
+        0.4806825534469569
+      ],
+      "source_material": "kodak-vision3-500t-5219",
+      "stock": "CineStill 800T"
+    },
+    {
+      "cct_mired_slope": [
+        0.228708,
+        0.0,
+        -0.016334
+      ],
+      "dir_strength": 0.12980595,
+      "display_name": "400D Halation-Free",
+      "grain_rms_48um": 8.8,
+      "hal_blue_leak": 0.240532,
+      "hal_g_over_r": 0.316614,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "d1_derived_from_vision3_250d_5207_remjet_removed",
+        "d5_preserve_v21_stock_id_descriptive_display_name",
+        "unbacked_emulsion_enhanced_halation_default_1_30"
+      ],
+      "mtf_sigma_mm": [
+        0.004681027737996921,
+        0.003002923454564063,
+        0.0025262689379665928
+      ],
+      "scan_black_norm_d": [
+        0.22060761390950692,
+        0.06084510273221933,
+        0.17607673195775161
+      ],
+      "scan_gamma_rgb": [
+        0.5757217561682083,
+        0.6745162409554705,
+        0.5509311692081234
+      ],
+      "scan_gamma_sh_rgb": [
+        0.6504067089967767,
+        0.8306550572780799,
+        0.6612720846237942
+      ],
+      "scan_gray_dyes_rgb": [
+        0.7766134407946016,
+        0.8623749148004193,
+        0.8562891626307312
+      ],
+      "scan_gray_norm_d": [
+        0.47317628651283083,
+        0.4796184719183115,
+        0.4785276261634601
+      ],
+      "source_material": "kodak-vision3-250d-5207",
+      "stock": "CineStill 400D"
+    },
+    {
+      "cct_mired_slope": [
+        0.202584,
+        0.0,
+        -0.004391
+      ],
+      "dir_strength": 0.14618295,
+      "display_name": "50D",
+      "grain_rms_48um": 4.716666666666666,
+      "hal_blue_leak": 0.267327,
+      "hal_g_over_r": 0.265912,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation"
+      ],
+      "mtf_sigma_mm": [
+        0.004420970641441538,
+        0.004420970641441538,
+        0.0036171577975430765
+      ],
+      "scan_black_norm_d": [
+        0.18551247758088132,
+        0.13202652302446172,
+        0.1887643867156431
+      ],
+      "scan_gamma_rgb": [
+        0.5806707579771461,
+        0.6560366514280549,
+        0.599934201524764
+      ],
+      "scan_gamma_sh_rgb": [
+        0.543499357880976,
+        0.6026100419924358,
+        0.5127742987196376
+      ],
+      "scan_gray_dyes_rgb": [
+        0.7509584633898294,
+        0.7283964972503539,
+        0.7297221447853187
+      ],
+      "scan_gray_norm_d": [
+        0.4590400967037614,
+        0.455689447904826,
+        0.4528963839409601
+      ],
+      "source_material": "kodak-vision3-50d-5203",
+      "stock": "50D"
+    },
+    {
+      "cct_mired_slope": [
+        0.18498,
+        0.0,
+        -0.025654
+      ],
+      "dir_strength": 0.1112196,
+      "display_name": "200T",
+      "grain_rms_48um": 7.512173144053516,
+      "hal_blue_leak": 0.31451,
+      "hal_g_over_r": 0.303842,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation"
+      ],
+      "mtf_sigma_mm": [
+        0.004188287976102509,
+        0.0028420525552124167,
+        0.002411438531695384
+      ],
+      "scan_black_norm_d": [
+        0.20255443932804165,
+        0.13330627415230736,
+        0.18438093970975983
+      ],
+      "scan_gamma_rgb": [
+        0.5345992228698302,
+        0.6527123882824309,
+        0.5872160829473904
+      ],
+      "scan_gamma_sh_rgb": [
+        0.4820671315161556,
+        0.6181987330604681,
+        0.5327070042837253
+      ],
+      "scan_gray_dyes_rgb": [
+        0.8537953412502878,
+        0.8469280892139442,
+        0.836712043369174
+      ],
+      "scan_gray_norm_d": [
+        0.47180059407285757,
+        0.4592085955328342,
+        0.4575012475191569
+      ],
+      "source_material": "kodak-vision3-200t-5213",
+      "stock": "200T"
+    },
+    {
+      "cct_mired_slope": [
+        0.228708,
+        0.0,
+        -0.016334
+      ],
+      "dir_strength": 0.09155595,
+      "display_name": "250D",
+      "grain_rms_48um": 7.105658436214017,
+      "hal_blue_leak": 0.167384,
+      "hal_g_over_r": 0.29087,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation"
+      ],
+      "mtf_sigma_mm": [
+        0.004681027737996921,
+        0.003002923454564063,
+        0.0025262689379665928
+      ],
+      "scan_black_norm_d": [
+        0.17211853371066782,
+        0.11122898037239377,
+        0.19871304774807985
+      ],
+      "scan_gamma_rgb": [
+        0.5621219578887393,
+        0.6654159147224811,
+        0.6051029365031146
+      ],
+      "scan_gamma_sh_rgb": [
+        0.5325665983509746,
+        0.641674945733299,
+        0.5618358871749227
+      ],
+      "scan_gray_dyes_rgb": [
+        0.7705133022082993,
+        0.8559006626095765,
+        0.8501591743757786
+      ],
+      "scan_gray_norm_d": [
+        0.46965382722112153,
+        0.45723263082341253,
+        0.45713645689275145
+      ],
+      "source_material": "kodak-vision3-250d-5207",
+      "stock": "250D"
+    },
+    {
+      "cct_mired_slope": [
+        0.199732,
+        0.0,
+        -0.014533
+      ],
+      "dir_strength": 0.09476970000000005,
+      "display_name": "500T",
+      "grain_rms_48um": 8.640308641975315,
+      "hal_blue_leak": 0.286122,
+      "hal_g_over_r": 0.307836,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation"
+      ],
+      "mtf_sigma_mm": [
+        0.004547284088339867,
+        0.003002923454564063,
+        0.0026090974277359893
+      ],
+      "scan_black_norm_d": [
+        0.23882982663806315,
+        0.17850856567327703,
+        0.22561992903008907
+      ],
+      "scan_gamma_rgb": [
+        0.5149179285009524,
+        0.6510143244509636,
+        0.5718679999051133
+      ],
+      "scan_gamma_sh_rgb": [
+        0.5053614778365123,
+        0.6012355554345882,
+        0.5378819272987235
+      ],
+      "scan_gray_dyes_rgb": [
+        0.7638075141172882,
+        0.7032305640689216,
+        0.7955691699704128
+      ],
+      "scan_gray_norm_d": [
+        0.4716849433799703,
+        0.4536456279203111,
+        0.45076586879444414
+      ],
+      "source_material": "kodak-vision3-500t-5219",
+      "stock": "500T"
+    },
+    {
+      "cct_mired_slope": [
+        0.19918,
+        0.0,
+        -0.098571
+      ],
+      "dir_strength": 0.09590024999999999,
+      "display_name": "Velvia 50",
+      "grain_rms_48um": 9.0,
+      "hal_blue_leak": 0.208004,
+      "hal_g_over_r": 0.340938,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "flat_dmin_base_density"
+      ],
+      "max_dyes_rgb": [
+        3.3111419244368383,
+        2.9310944842376414,
+        2.927781674711275
+      ],
+      "mtf_sigma_mm": [
+        0.003983853394039933,
+        0.003386275384933943,
+        0.0029445872912469075
+      ],
+      "scan_black_norm_d": [
+        0.032727560090295,
+        0.1624372301509574,
+        0.06504097427326991
+      ],
+      "scan_gamma_rgb": [
+        0.7965011339810485,
+        0.6586911637063053,
+        0.7234227206979528
+      ],
+      "scan_gamma_sh_rgb": [
+        1.3314510636097177,
+        1.1984779447363185,
+        1.1597230920553296
+      ],
+      "scan_gray_dyes_rgb": [
+        0.7648746884961856,
+        0.5734973699638722,
+        0.6428081200633343
+      ],
+      "scan_gray_norm_d": [
+        0.7163371163565624,
+        0.7702402410011213,
+        0.7461006683450363
+      ],
+      "source_material": "fujifilm-velvia-50",
+      "stock": "Velvia 50"
+    },
+    {
+      "cct_mired_slope": [
+        0.14201,
+        0.0,
+        -0.030322
+      ],
+      "dir_strength": 0.06256775,
+      "display_name": "Velvia 100",
+      "grain_rms_48um": 8.0,
+      "hal_blue_leak": 0.148879,
+      "hal_g_over_r": 0.363371,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "flat_dmin_base_density"
+      ],
+      "max_dyes_rgb": [
+        3.682538167317982,
+        4.016761159146218,
+        3.4459078665592537
+      ],
+      "mtf_sigma_mm": [
+        0.004070458902606019,
+        0.0034598900672151165,
+        0.0030086000584479272
+      ],
+      "scan_black_norm_d": [
+        0.0754509522822259,
+        0.09317478157235805,
+        0.09172192052468826
+      ],
+      "scan_gamma_rgb": [
+        0.5694106173792496,
+        0.5657523986355474,
+        0.5793503080123001
+      ],
+      "scan_gamma_sh_rgb": [
+        1.1169758096971254,
+        1.19337935267992,
+        1.1112562379837247
+      ],
+      "scan_gray_dyes_rgb": [
+        0.6703123535842518,
+        0.6596018830985576,
+        0.6634797249563439
+      ],
+      "scan_gray_norm_d": [
+        0.7655891004791358,
+        0.7975653718668225,
+        0.7577481067168808
+      ],
+      "source_material": "fujifilm-velvia-100",
+      "stock": "Velvia 100"
+    },
+    {
+      "cct_mired_slope": [
+        0.156811,
+        0.0,
+        -0.050142
+      ],
+      "dir_strength": 0.07916375000000003,
+      "display_name": "Provia 100F",
+      "grain_rms_48um": 8.0,
+      "hal_blue_leak": 0.232026,
+      "hal_g_over_r": 0.369401,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "flat_dmin_base_density"
+      ],
+      "max_dyes_rgb": [
+        3.135538422788288,
+        2.7381299079057615,
+        2.2446621746343594
+      ],
+      "mtf_sigma_mm": [
+        0.004566856329753095,
+        0.0038818278802901307,
+        0.0033755025046001133
+      ],
+      "scan_black_norm_d": [
+        0.1219531949349366,
+        0.07986079912138726,
+        0.1282819271832102
+      ],
+      "scan_gamma_rgb": [
+        0.7134007472378735,
+        0.6481080074076249,
+        0.7009678532491894
+      ],
+      "scan_gamma_sh_rgb": [
+        1.2386506327489655,
+        1.1099574898156535,
+        1.0753368429466115
+      ],
+      "scan_gray_dyes_rgb": [
+        0.8004321740882417,
+        0.6940434800805138,
+        0.6379944488338846
+      ],
+      "scan_gray_norm_d": [
+        0.7400776121803159,
+        0.7467234922125985,
+        0.7155930228237517
+      ],
+      "source_material": "fujifilm-provia-100f",
+      "stock": "Provia 100F"
+    },
+    {
+      "cct_mired_slope": [
+        0.170594,
+        0.0,
+        -0.080649
+      ],
+      "dir_strength": 0.04,
+      "display_name": "Ektachrome 100",
+      "grain_rms_48um": 8.0,
+      "hal_blue_leak": 0.209214,
+      "hal_g_over_r": 0.36515,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "flat_dmin_base_density"
+      ],
+      "max_dyes_rgb": [
+        3.0329926742133866,
+        3.2481306847852345,
+        3.0763126045759255
+      ],
+      "mtf_sigma_mm": [
+        0.0054881014859274255,
+        0.004188287976102509,
+        0.0034598900672151165
+      ],
+      "scan_black_norm_d": [
+        0.12119250362873385,
+        0.19701827255424448,
+        0.1513138704978858
+      ],
+      "scan_gamma_rgb": [
+        0.7226187098992541,
+        0.6759844862553315,
+        0.6696133657317518
+      ],
+      "scan_gamma_sh_rgb": [
+        1.2627502194335904,
+        1.2379700879566558,
+        1.117725045989638
+      ],
+      "scan_gray_dyes_rgb": [
+        0.8567260629642014,
+        0.8479421821481756,
+        0.8377361382385256
+      ],
+      "scan_gray_norm_d": [
+        0.7398828344043771,
+        0.7650526203250118,
+        0.7670393574152179
+      ],
+      "source_material": "kodak-ektachrome-e100",
+      "stock": "Ektachrome 100"
+    },
+    {
+      "cct_mired_slope": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "dir_strength": 0.06750000000000002,
+      "display_name": "Delta 400",
+      "grain_rms_48um": 10.8,
+      "hal_blue_leak": 1.0,
+      "hal_g_over_r": 1.0,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "bw_achromatic_silver_density"
+      ],
+      "mtf_sigma_mm": [
+        0.003789403406949889,
+        0.003789403406949889,
+        0.003789403406949889
+      ],
+      "scan_black_norm_d": [
+        0.10366072495732667,
+        0.10366072495732667,
+        0.10366072495732667
+      ],
+      "scan_gamma_rgb": [
+        0.7403980953632504,
+        0.7403980953632504,
+        0.7403980953632504
+      ],
+      "scan_gamma_sh_rgb": [
+        0.7222606874201559,
+        0.7222606874201559,
+        0.7222606874201559
+      ],
+      "scan_gray_norm_d": [
+        0.42984516433713565,
+        0.42984516433713565,
+        0.42984516433713565
+      ],
+      "source_material": "ilford-delta-400",
+      "stock": "Delta 400"
+    },
+    {
+      "cct_mired_slope": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "dir_strength": 0.08917760000000001,
+      "display_name": "Tri-X 400",
+      "grain_rms_48um": 17.0,
+      "hal_blue_leak": 1.0,
+      "hal_g_over_r": 1.0,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "bw_achromatic_silver_density"
+      ],
+      "mtf_sigma_mm": [
+        0.003002923454564063,
+        0.003002923454564063,
+        0.003002923454564063
+      ],
+      "scan_black_norm_d": [
+        0.19639598033462974,
+        0.19639598033462974,
+        0.19639598033462974
+      ],
+      "scan_gamma_rgb": [
+        0.7144924836130345,
+        0.7144924836130345,
+        0.7144924836130345
+      ],
+      "scan_gamma_sh_rgb": [
+        0.7633359996632684,
+        0.7633359996632684,
+        0.7633359996632684
+      ],
+      "scan_gray_norm_d": [
+        0.43428274052413746,
+        0.43428274052413746,
+        0.43428274052413746
+      ],
+      "source_material": "kodak-tri-x-400",
+      "stock": "Tri-X 400"
+    },
+    {
+      "cct_mired_slope": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "dir_strength": 0.06750000000000002,
+      "display_name": "HP5 400",
+      "grain_rms_48um": 15.5,
+      "hal_blue_leak": 1.0,
+      "hal_g_over_r": 1.0,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "bw_achromatic_silver_density"
+      ],
+      "mtf_sigma_mm": [
+        0.003789403406949889,
+        0.003789403406949889,
+        0.003789403406949889
+      ],
+      "scan_black_norm_d": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scan_gamma_rgb": [
+        0.7330473753608514,
+        0.7330473753608514,
+        0.7330473753608514
+      ],
+      "scan_gamma_sh_rgb": [
+        0.8346698193029555,
+        0.8346698193029555,
+        0.8346698193029555
+      ],
+      "scan_gray_norm_d": [
+        0.4345271132828615,
+        0.4345271132828615,
+        0.4345271132828615
+      ],
+      "source_material": "ilford-hp5-plus",
+      "stock": "HP5 400"
+    },
+    {
+      "cct_mired_slope": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "dir_strength": 0.06750000000000002,
+      "display_name": "Acros 100II",
+      "grain_rms_48um": 7.0,
+      "hal_blue_leak": 1.0,
+      "hal_g_over_r": 1.0,
+      "inferred_rules": [
+        "gaussian_tail_extrapolation",
+        "bw_achromatic_silver_density"
+      ],
+      "mtf_sigma_mm": [
+        0.0031830988618379067,
+        0.0031830988618379067,
+        0.0031830988618379067
+      ],
+      "scan_black_norm_d": [
+        0.00398475815601921,
+        0.00398475815601921,
+        0.00398475815601921
+      ],
+      "scan_gamma_rgb": [
+        1.0060462310399938,
+        1.0060462310399938,
+        1.0060462310399938
+      ],
+      "scan_gamma_sh_rgb": [
+        0.8896466426954455,
+        0.8896466426954455,
+        0.8896466426954455
+      ],
+      "scan_gray_norm_d": [
+        0.435533016505551,
+        0.435533016505551,
+        0.435533016505551
+      ],
+      "source_material": "fujifilm-acros-100-ii",
+      "stock": "Acros 100II"
+    }
+  ],
+  "uv_grid_n": 192,
+  "uv_scale_max": 32.0,
+  "uv_table_count": 20,
+  "version": 4
+}

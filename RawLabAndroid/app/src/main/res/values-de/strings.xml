@@ -589,6 +589,7 @@
     <string name="tether_unknown">"Das Aufnahmeergebnis ist noch nicht bestätigt. Prüfen Sie die Kamera. Eine erneute Verbindung setzt nur den Empfang der Originale fort."</string>
     <string name="tether_unsupported">"Tether-Aufnahmen werden für diese Kamera oder Firmware nicht unterstützt."</string>
     <string name="tether_waiting">"Warten, bis die Kamera speichert"</string>
+    <string name="third_party_notices">"Hinweise zu Drittanbietern"</string>
     <string name="tiff">"16-Bit-TIFF"</string>
     <string name="tint">"Tönung"</string>
     <string name="tone_curve">"S-Kurve"</string>

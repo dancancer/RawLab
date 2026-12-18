@@ -81,18 +81,29 @@ try {
     Write-Output 'PASS build.ps1 enforces unbundled release AI output and catalog presence.'
 
     $cleanDir=Join-Path $tempRoot 'analog-clean'
-    New-Item -ItemType Directory -Force $cleanDir | Out-Null
+    New-Item -ItemType Directory -Force (Join-Path $cleanDir 'AnalogAssets') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $cleanDir 'AnalogAssets/film_pack_v4.rfilm'),'v4')
+    [IO.File]::WriteAllText((Join-Path $cleanDir 'AnalogAssets/diffusion_catalog.roptics'),'v3')
     Assert-ReleaseAnalogOutput $cleanDir
 
-    $assetsDir=Join-Path $tempRoot 'analog-assets'
-    New-Item -ItemType Directory -Force (Join-Path $assetsDir 'AnalogAssets') | Out-Null
-    Assert-Throws { Assert-ReleaseAnalogOutput $assetsDir } 'AnalogAssets' 'Assert-ReleaseAnalogOutput failed to reject AnalogAssets in a release directory.'
+    $missingAssetsDir=Join-Path $tempRoot 'analog-missing'
+    New-Item -ItemType Directory -Force $missingAssetsDir | Out-Null
+    Assert-Throws { Assert-ReleaseAnalogOutput $missingAssetsDir } 'AnalogAssets' 'Assert-ReleaseAnalogOutput failed to reject missing AnalogAssets in a release directory.'
+
+    $legacyV3Dir=Join-Path $tempRoot 'analog-v3'
+    New-Item -ItemType Directory -Force (Join-Path $legacyV3Dir 'AnalogAssets') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $legacyV3Dir 'AnalogAssets/film_pack_v4.rfilm'),'v4')
+    [IO.File]::WriteAllText((Join-Path $legacyV3Dir 'AnalogAssets/diffusion_catalog.roptics'),'v3')
+    [IO.File]::WriteAllText((Join-Path $legacyV3Dir 'AnalogAssets/film_pack_v3.rfilm'),'v3')
+    Assert-Throws { Assert-ReleaseAnalogOutput $legacyV3Dir } 'film_pack_v3.rfilm' 'Assert-ReleaseAnalogOutput failed to reject legacy film_pack_v3.rfilm in a release directory.'
 
     $engineDir=Join-Path $tempRoot 'analog-engine'
-    New-Item -ItemType Directory -Force $engineDir | Out-Null
+    New-Item -ItemType Directory -Force (Join-Path $engineDir 'AnalogAssets') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $engineDir 'AnalogAssets/film_pack_v4.rfilm'),'v4')
+    [IO.File]::WriteAllText((Join-Path $engineDir 'AnalogAssets/diffusion_catalog.roptics'),'v3')
     [IO.File]::WriteAllText((Join-Path $engineDir 'rawlab_analog.dll'),'engine')
     Assert-Throws { Assert-ReleaseAnalogOutput $engineDir } 'rawlab_analog.dll' 'Assert-ReleaseAnalogOutput failed to reject rawlab_analog.dll in a release directory.'
-    Write-Output 'PASS build.ps1 rejects AnalogAssets and rawlab_analog.dll in release output.'
+    Write-Output 'PASS build.ps1 enforces A6 AnalogAssets v4/v3 and rejects film_pack_v3.rfilm and rawlab_analog.dll in release output.'
 
     # Parse and verify smoke-windows-gpu.ps1 (ASCII-safe, external -ModelDir, rejects bundled AI\DualDn).
     $smokeTokens=$null; $smokeErrors=$null
