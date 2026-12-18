@@ -19,7 +19,7 @@ published packages, checksums and package provenance.
 - [Repository instructions: Gitflow, release authority and documentation policy](../AGENTS.md)
 - [Unified release packaging guide](process/release-packaging-guide.md), [desktop release packaging](process/desktop-release.md) and [website maintenance & deployment guide](process/website-release-guide.md)
 - [Multi-PR integration workflow](process/integration-workflow.md)
-- Hosted CI policy and coverage boundaries (`docs/process/ci.md` in git history `079a60a7b`; Apple shell registry in `scripts/ci/apple-shell-manifest.json`)
+- [CI local runner pools](process/ci.md): routing, trust model, switching on and off; the earlier hosted CI policy and coverage boundaries are in git history (`docs/process/ci.md` at `079a60a7b`; Apple shell registry in `scripts/ci/apple-shell-manifest.json`)
 - Localization (`docs/process/localization.md` in git history `079a60a7b`)
 
 ## Reference
