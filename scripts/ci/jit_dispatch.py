@@ -221,13 +221,14 @@ def runner_label(runner, pool):
 
 
 def plan_pool(pool, pool_config, runs, jobs_by_run, trust, runners, now, first_seen, unclaimed=None,
-              unavailable=frozenset()):
+              unavailable=frozenset(), finished=frozenset()):
     """Decide one pass for one pool: registrations to delete and runners to dispatch.
 
     Slots in use are the (host, slot) pairs of this pool's registered JIT runners: GitHub's
     runner list is the state, and nothing is read back from launchers. A runner that is not
     running a job is kept only as supply for its own trusted job: it is deleted at once when the
-    pool is paused, its label blocked or its run no longer active (completed or cancelled), after
+    pool is paused, its label blocked or its run finished (`finished`: run ids GitHub reports
+    completed; a run missing from this pass's run lists alone may be list lag), after
     UNCLAIMED_GRACE without a claimable job for its label, and after idle_timeout regardless. A deleted runner's slot is free again (its launcher
     holds the next runner until the old one has exited). Free slots are handed out round-robin
     over the pool's hosts, skipping hosts in `unavailable` (delivery backoff).
@@ -265,7 +266,10 @@ def plan_pool(pool, pool_config, runs, jobs_by_run, trust, runners, now, first_s
         elif label in blocked:
             reason = f"{label} blocked by a foreign request"
         elif label not in active:
-            reason = f"run {label.rsplit('-', 1)[1]} is no longer queued or running"
+            # Missing from the run lists alone is not enough: they can lag behind a run that just
+            # started this runner's job. Kept, with its slot, until GitHub reports the run completed.
+            if int(label.rsplit("-", 1)[1]) in finished:
+                reason = f"run {label.rsplit('-', 1)[1]} is no longer queued or running"
         elif idle[label] >= wanted[label]:
             # Older registrations serve the waiting jobs first; this one has nothing left to take.
             since = unclaimed.setdefault(name, now)
@@ -407,6 +411,9 @@ class ActionsAPI:
 
     def runners(self):
         return self._get_paginated(f"/repos/{self.repo}/actions/runners", {}, "runners")
+
+    def run_status(self, run_id):
+        return self._request("GET", f"/repos/{self.repo}/actions/runs/{int(run_id)}", None).get("status")
 
     def delete_runner(self, runner_id):
         try:
@@ -639,6 +646,37 @@ def make_delivery(host_config):
     return ssh
 
 
+def finished_runs(api, runs, runners, pools, log):
+    """Run ids of idle pool registrations whose run GitHub reports completed (or no longer has).
+
+    Only runs missing from this pass's active run lists are asked about, one GET each; a failed
+    lookup keeps the registration until the next pass.
+    """
+    active, finished, asked = {run.get("id") for run in runs}, set(), set()
+    for runner in runners:
+        parsed = parse_runner_name(runner.get("name"))
+        if not parsed or runner.get("busy") or parsed.pool not in pools:
+            continue
+        label = runner_label(runner, parsed.pool)
+        run_id = int(label.rsplit("-", 1)[1]) if label else None
+        if run_id is None or run_id in active or run_id in asked:
+            continue
+        asked.add(run_id)
+        try:
+            status = api.run_status(run_id)
+        except urllib.error.HTTPError as error:
+            if error.code != 404:  # a deleted run has no job left
+                log(f"ERROR could not read run {run_id}: HTTP {error.code}")
+                continue
+            status = "completed"
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            log(f"ERROR could not read run {run_id}: {error}")
+            continue
+        if status == "completed":
+            finished.add(run_id)
+    return finished
+
+
 def queue_pass(api, config, deliveries, state, log, now, dry_run=False):
     """One poll: every decision uses this pass's snapshot of GitHub's queue and runner list.
 
@@ -659,11 +697,12 @@ def queue_pass(api, config, deliveries, state, log, now, dry_run=False):
         del pending[name]
     runners = runners + [{"name": name, "id": runner_id, "busy": False, "labels": [label]}
                          for name, (_made, label, runner_id) in pending.items()]
+    finished = finished_runs(api, runs, runners, config["pools"], log)
     for pool, pool_config in config["pools"].items():
         unavailable = {host for (backoff_pool, host), (until, _delay) in backoff.items()
                        if backoff_pool == pool and now < until}
         plan = plan_pool(pool, pool_config, runs, jobs_by_run, trust, runners, now, first_seen, unclaimed,
-                         unavailable)
+                         unavailable, finished)
         for note in plan.notes:
             log(note)
         for removal in plan.delete:

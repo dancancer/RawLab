@@ -69,8 +69,10 @@ so neither decides whether code runs on a local machine. Four layers do:
    architecture), or an untrusted one whose labels are not known (`runs-on: {group: ...}`), pauses
    the pool until it leaves the queue. Such runs are logged, not cancelled, so the token needs no
    Actions write. A registration that is not running a job exists only while its own trusted job
-   waits for it: it is deleted at once when its label is blocked, the pool pauses or its run is no
-   longer active (completed or cancelled), and 60 s after no claimable job is left for its label.
+   waits for it: it is deleted at once when its label is blocked, the pool pauses or its run has
+   finished (completed or cancelled: missing from the active run lists and confirmed with
+   `GET /actions/runs/{id}`, because the lists can lag behind a run that just started its job), and
+   60 s after no claimable job is left for its label.
 3. **Job-started guard** (`runner_job_guard.py`). The launcher writes the expected repository and
    run id next to each runner and points `ACTIONS_RUNNER_HOOK_JOB_STARTED` at the root-owned
    wrapper `job-started.sh`, which runs the guard with a cleared environment and a root-owned

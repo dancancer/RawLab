@@ -57,9 +57,10 @@ def windows_pool():
 
 
 class FakeAPI:
-    def __init__(self, runs=(), jobs=None, runners=(), config=CONFIG_VALUE):
+    def __init__(self, runs=(), jobs=None, runners=(), config=CONFIG_VALUE, statuses=None):
         self.runs, self.job_map, self.runner_list = list(runs), dict(jobs or {}), list(runners)
         self.posts, self.deleted, self.config, self.next_id = [], [], config, 900
+        self.statuses, self.status_reads = dict(statuses or {}), []
 
     def active_runs(self):
         return list(self.runs)
@@ -69,6 +70,13 @@ class FakeAPI:
 
     def runners(self):
         return list(self.runner_list)
+
+    def run_status(self, run_id):
+        self.status_reads.append(run_id)
+        status = self.statuses.get(run_id, "completed")
+        if isinstance(status, Exception):
+            raise status
+        return status
 
     def delete_runner(self, runner_id):
         self.deleted.append(runner_id)
@@ -121,10 +129,10 @@ class TrustTests(unittest.TestCase):
 
 class PlanTests(unittest.TestCase):
     def plan(self, runs, jobs, runners=(), pool=None, now=1000.0, first_seen=None, name="apple", unclaimed=None,
-             unavailable=frozenset()):
+             unavailable=frozenset(), finished=frozenset()):
         trust = {item["id"]: dispatch.run_trust(item, REPO) for item in runs}
         return dispatch.plan_pool(name, pool or apple_pool(), runs, jobs, trust, list(runners), now,
-                                  {} if first_seen is None else first_seen, unclaimed, unavailable)
+                                  {} if first_seen is None else first_seen, unclaimed, unavailable, finished)
 
     @staticmethod
     def deleted(plan):
@@ -249,9 +257,17 @@ class PlanTests(unittest.TestCase):
             with self.subTest(active=[item["id"] for item in runs]):
                 unclaimed = {}
                 plan = self.plan(runs, jobs, runners=[idle], now=1000, first_seen={idle["name"]: 1000},
-                                 unclaimed=unclaimed)
+                                 unclaimed=unclaimed, finished={RUN})
                 self.assertEqual(self.deleted(plan), [(8, f"run {RUN} is no longer queued or running")])
                 self.assertEqual(unclaimed, {})
+                # Round-3 review hint 6: missing from the run lists alone may be list lag (the run
+                # just started this runner's job). The registration stays, and keeps its slot.
+                plan = self.plan(runs, jobs, runners=[idle], now=1000, first_seen={idle["name"]: 1000})
+                self.assertEqual(plan.delete, [])
+                self.assertNotIn(("mini", 1), [(item.host, item.slot) for item in plan.dispatch])
+                # It still goes after idle_timeout.
+                plan = self.plan(runs, jobs, runners=[idle], now=1000 + 900, first_seen={idle["name"]: 1000})
+                self.assertEqual(self.deleted(plan), [(8, "idle for 900 s")])
 
     def test_a_job_coming_back_resets_the_grace_and_surplus_goes_first(self):
         older, newer = registration(), registration(slot=2, runner_id=9, suffix="fedcba")
@@ -407,6 +423,28 @@ class QueuePassTests(unittest.TestCase):
         dispatch.queue_pass(api, self.CONFIG, {("apple", "mini"): delivery}, state, print, 1010.0)
         self.assertEqual(api.deleted, [901])
         self.assertEqual(state["pending"], {})
+
+    def test_a_run_missing_from_the_lists_is_confirmed_before_its_registration_goes(self):
+        # Round-3 review hint 6: the five run lists can lag; GET /actions/runs/{id} decides.
+        idle = registration()
+        for status, deleted in (("in_progress", []), ("queued", []), ("completed", [8]),
+                                (urllib.error.HTTPError("u", 404, "Not Found", None, None), [8]),
+                                (urllib.error.HTTPError("u", 502, "Bad Gateway", None, None), []),
+                                (OSError("network down"), [])):
+            with self.subTest(status=repr(status)):
+                api, logs = FakeAPI(runs=[], runners=[idle], statuses={RUN: status}), []
+                dispatch.queue_pass(api, self.CONFIG, {("apple", "mini"): FakeDelivery()},
+                                    {"first_seen": {idle["name"]: 1000}}, logs.append, 1000.0)
+                self.assertEqual(api.deleted, deleted)
+                self.assertEqual(api.status_reads, [RUN])
+                if isinstance(status, Exception) and deleted == []:
+                    self.assertTrue(any(line.startswith(f"ERROR could not read run {RUN}") for line in logs), logs)
+        # Runs in the lists, busy registrations and other pools' registrations cost no lookup.
+        busy = registration(busy=True, runner_id=9, slot=2, suffix="fedcba")
+        api = FakeAPI(runs=[run()], jobs={RUN: [job([APPLE])]}, runners=[idle, busy,
+                                                                         dict(registration(run_id=RUN + 7), busy=True)])
+        dispatch.queue_pass(api, self.CONFIG, {("apple", "mini"): FakeDelivery()}, {}, print, 1000.0)
+        self.assertEqual(api.status_reads, [])
 
     def test_a_failed_delivery_backs_off_that_host(self):
         api = FakeAPI(runs=[run()], jobs={RUN: [job([APPLE])]})
