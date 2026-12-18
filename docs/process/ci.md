@@ -229,6 +229,29 @@ agent fails:
   `launchctl kickstart -p gui/<uid>/com.rawlab.jit-launcher` (`<uid>`: `id -u rawlab-ci`; add `-k`
   to replace a copy that is still running), which prints the process id, then check
   `launchctl print gui/<uid>/com.rawlab.jit-launcher` and the launcher log.
+- **Answering a new slot's question in advance.** After adding a slot or updating the runner
+  archive, load a temporary LaunchAgent into `rawlab-ci`'s GUI session (`launchctl bootstrap
+  gui/<uid> <plist>`) whose only program is `runners_root/slot<N>/bin/Runner.Listener --version`,
+  click Allow while it waits, then `launchctl bootout gui/<uid>/<label>` and delete the plist. The
+  approval belongs to that executable, so the slot's first job starts without waiting.
+- **Processes started outside a runner ask for themselves.** macOS attributes a job's processes to
+  the approved `Runner.Listener`, so jobs run without prompts. A process started any other way
+  from launchd, for example a test LaunchAgent, is attributed to itself, and every binary it runs
+  from the volume (Python, cmake, a test executable) asks again. Check things inside a job or over
+  ssh, not from such an agent, unless a series of prompts is expected.
+- **Keychains stay on the system disk.** On the `noowners` volume `security create-keychain`
+  succeeds, but every later operation on that keychain fails with `UNIX[Invalid argument]`. Jobs
+  that need a temporary keychain create it under `$(getconf DARWIN_USER_TEMP_DIR)`, as
+  `RawLabMac/tests/update-trust.sh` does, even though `TMPDIR` points at the volume. They pass it
+  with `--keychain` / `-k` and leave the account's keychain search list and default keychain alone:
+  those are shared by every job of the account, and the slots run at the same time
+  (`scripts/ci/test_mac_shell_hygiene.py` rejects scripts that set them).
+- **The Metal Toolchain is installed system-wide.** Xcode downloads the Metal compiler as a
+  separate component (a MobileAsset shared by every account), not into the Xcode folder on the
+  volume. An admin installs it once with `xcodebuild -downloadComponent MetalToolchain`, run with
+  `DEVELOPER_DIR` set to the jobs' Xcode. Then `rawlab-ci` runs `xcrun --kill-cache` once: its
+  `xcrun` cache keeps reporting the toolchain as missing until it is cleared. Repeat both after an
+  Xcode update that asks for a newer toolchain.
 
 ## Installed Files and Accounts
 
