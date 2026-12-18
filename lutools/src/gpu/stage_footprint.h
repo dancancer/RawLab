@@ -95,7 +95,7 @@ inline constexpr std::array<GpuBufferFootprint, kGpuBufferGroupCount> kGpuBuffer
         true},
     // 色度降噪模式 2 的候选缓冲 chromaCand。
     {GpuBufferGroup::ChromaCandidate, "chromaCand", GpuFootprintScale::Work, 8, 8, 0, 0, true},
-    // chromaGuidedA/B：条带高度按 16 MiB / (宽 x 17 x 4 B) 截断，两块。
+    // chromaGuidedA/B：两块，各按 chroma_gpu::guidedScratchBytes（目标 16 MiB，宽图至少 4 x 半径 + 32 行）。
     {GpuBufferGroup::ChromaGuided, "chromaGuidedA/B", GpuFootprintScale::ChromaGuided, 0, 0, 0, 0, true},
     // chromaPatchWork + chromaTileNoise + chromaProfile。
     {GpuBufferGroup::ChromaPatches, "chromaPatchWork", GpuFootprintScale::ChromaPatches, 0, 0, 0, 0, true},

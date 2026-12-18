@@ -233,6 +233,12 @@ void tierTable() {
             GpuPlanLimit::LegacyBuffer},
         {"96x64 heavy, default", kHeavy, GpuPlanSize::uniform(96, 64), &kDefault, GpuExecutionTier::Resident,
             GpuPlanLimit::None},
+        // 上游 #936 宽图色度降噪测试的尺寸：guided 条带 64 行 x 8192 宽 = 35.7 MB，超过 16 MiB，
+        // 但旧规则从不比较它，其余缓冲都在 16 MiB 内，所以和改动前一样整幅常驻。
+        {"8192x160 chroma, default", kPhoto.with(S::ChromaDenoise), GpuPlanSize::uniform(8192, 160), &kDefault,
+            GpuExecutionTier::Resident, GpuPlanLimit::None},
+        {"8192x160 chroma, iGPU", kPhoto.with(S::ChromaDenoise), GpuPlanSize::uniform(8192, 160), &kIgpu,
+            GpuExecutionTier::Resident, GpuPlanLimit::None},
         {"8000x6000 surface, 8 GiB", kPhoto.with(S::SurfaceOutput), GpuPlanSize::uniform(8000, 6000), &kSim8,
             GpuExecutionTier::Resident, GpuPlanLimit::None},
         {"8000x6000 surface, default", kPhoto.with(S::SurfaceOutput), GpuPlanSize::uniform(8000, 6000), &kDefault,

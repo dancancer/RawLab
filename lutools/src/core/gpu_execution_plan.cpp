@@ -98,6 +98,8 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
         plan.globalPrecompute = plan.globalPrecompute || fp.globalPrecompute;
     }
     plan.residentGroups = residentGroups;
+    // 旧规则只比较的那些缓冲里最大的一个（见下方 legacyResident）。
+    uint64_t legacyLargestBufferBytes = 0;
     for (size_t i = 0; i < kGpuBufferGroupCount; ++i) {
         const auto group = static_cast<GpuBufferGroup>(i);
         const bool resident = (residentGroups & gpuGroupBit(group)) != 0;
@@ -108,6 +110,8 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
         if (resident) {
             (deviceLocal ? plan.residentDeviceBytes : plan.hostStagingBytes) += bytes.totalBytes;
             plan.residentLargestBufferBytes = std::max(plan.residentLargestBufferBytes, bytes.largestBytes);
+            if (group != GpuBufferGroup::ChromaGuided)
+                legacyLargestBufferBytes = std::max(legacyLargestBufferBytes, bytes.largestBytes);
         }
         if (banded && deviceLocal) plan.bandedDeviceBytes += bytes.totalBytes;
     }
@@ -118,10 +122,11 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
 
     // 旧规则（749ff5301 的 fullResident）逐项比较源图、处理、几何、输出、8 位直出和色度噪声估计块，
     // 各 <= clamp(显存 / 16, 一个分带, 1 GiB)。登记表里其余缓冲都不超过 16 MiB（一个分带），
-    // 所以按最大缓冲比较与原逐项比较等价。
+    // 所以按最大缓冲比较与原逐项比较等价。例外是 guided 条带：宽图至少保留 64 行，可超过 16 MiB，
+    // 而旧规则从不比较它，所以这里把它排除在外，能分带的配方才与改动前选得一样。总量和单资源上限仍计入它。
     // 预算为 0 表示未知（例如 DXGI 报告显存为 0 且 QueryVideoMemoryInfo 不可用），未知的一项不据此放行。
     const bool legacyResident = budget.legacyResidentBufferBytes > 0 &&
-        plan.residentLargestBufferBytes <= budget.legacyResidentBufferBytes;
+        legacyLargestBufferBytes <= budget.legacyResidentBufferBytes;
     const bool fitsTotal = budget.residentBudgetBytes > 0 && plan.residentDeviceBytes <= budget.residentBudgetBytes;
     const bool fitsBuffer = budget.maxBufferBytes > 0 && plan.residentLargestBufferBytes <= budget.maxBufferBytes;
     if (legacyResident || (!plan.bandable && fitsTotal && fitsBuffer)) {
