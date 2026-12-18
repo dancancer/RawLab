@@ -15,7 +15,8 @@ import yaml
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from affected_platforms import EDIT_JOB, PLATFORMS, SELECT_JOB, macos_matrix, windows_runner
+from affected_platforms import (EDIT_JOB, IOS_HOSTED_RUNNER, LOCAL_LABEL, PLATFORMS, SELECT_JOB, macos_matrix,
+                                windows_runner)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,6 +27,19 @@ ACTIONLINT = ROOT / ".github/actionlint.yaml"
 APPLE_MODELS = ROOT / "scripts/ci/apple-models.sh"
 WINDOWS_MODELS = ROOT / "scripts/ci/windows-models.ps1"
 STANDARD_HOSTED_PREFIXES = ("ubuntu-", "windows-", "macos-")
+# Jobs the selector may route to this run's local runner label; every other job is pinned hosted.
+SELECTOR_RUNS_ON = {
+    "macos": "${{ matrix.runner }}",
+    "windows": "${{ fromJSON(needs.changes.outputs.windows_runner) }}",
+    "windows-batch-selection": "${{ fromJSON(needs.changes.outputs.windows_runner) }}",
+    "ios": "${{ fromJSON(needs.changes.outputs.ios_runner) }}",
+}
+# The only spellings of "self-hosted" the workflow may contain: runner-environment branches.
+SELF_HOSTED_BRANCHES = (
+    "runner.environment == 'self-hosted'",
+    '"$CI_RUNNER_ENVIRONMENT" == self-hosted',
+    "$env:CI_RUNNER_ENVIRONMENT -eq 'self-hosted'",
+)
 ALLOWED_ARTIFACT_EXTENSIONS = (".log", ".json", ".jsonl", ".xml")
 NATIVE_BUILD_MARKERS = (
     "native_cache.py",
@@ -476,7 +490,7 @@ class WorkflowContractTests(unittest.TestCase):
 
         selection = jobs["changes"]
         self.assertTrue(
-            {*PLATFORMS, "cold", "draft", "windows_runner", "mode", "scope",
+            {*PLATFORMS, "cold", "draft", "windows_runner", "ios_runner", "mode", "scope",
              "checks", "contracts", "models", "build", "native", "macos_matrix"}.issubset(set(selection["outputs"]))
         )
         self.assertIn("affected_platforms.py select",
@@ -723,10 +737,11 @@ class WorkflowContractTests(unittest.TestCase):
         for step in win_steps:
             self.assertEqual(_strip_expr(step["if"]), "needs.changes.outputs.checks == 'full'")
 
-    def test_batch_selection_is_an_isolated_automatic_hosted_job(self):
+    def test_batch_selection_is_an_isolated_automatic_job_on_the_windows_route(self):
         job = self.workflow["jobs"]["windows-batch-selection"]
         self.assertIn("changes", _needs_set(job))
-        self.assertNotIn("self-hosted", str(job["runs-on"]))
+        # Hosted windows-2022 unless the selector gave this run a local Windows label.
+        self.assertEqual(job["runs-on"], SELECTOR_RUNS_ON["windows-batch-selection"])
         self.assertEqual(_strip_expr(job["if"]),
                          "needs.changes.outputs.windows == 'true' && "
                          "needs.changes.outputs.mode == 'automatic' && "
@@ -737,6 +752,129 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("if", suite)
         self.assertNotIn("continue-on-error", suite)
         self.assertRegex(suite["run"], r"-Only\s+['\"]batch-selection['\"]")
+
+    def test_every_job_runs_on_a_pinned_hosted_label_or_a_selector_output(self):
+        labels = set(yaml.load(ACTIONLINT.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["self-hosted-runner"]["labels"])
+        for name, job in self.workflow["jobs"].items():
+            with self.subTest(job=name):
+                runs_on = job["runs-on"]
+                if name in SELECTOR_RUNS_ON:
+                    self.assertEqual(runs_on, SELECTOR_RUNS_ON[name])
+                    self.assertIn("changes", _needs_set(job))
+                    continue
+                # A literal, single hosted label: no list, no expression, no self-hosted or rawlab- label.
+                self.assertIsInstance(runs_on, str)
+                self.assertTrue(runs_on.startswith(STANDARD_HOSTED_PREFIXES) or runs_on in labels, runs_on)
+                self.assertNotIn("${{", runs_on)
+        self.assertEqual(self.workflow["jobs"]["macos"]["strategy"]["matrix"]["include"],
+                         "${{ fromJSON(needs.changes.outputs.macos_matrix) }}")
+        # The hosted routes the selector falls back to are the pinned hosted labels.
+        self.assertEqual(IOS_HOSTED_RUNNER, "xcode-27")
+        self.assertIn(IOS_HOSTED_RUNNER, labels)
+        self.assertTrue(windows_runner("push", False, "models").startswith(STANDARD_HOSTED_PREFIXES))
+
+    def test_jobs_that_can_run_locally_are_read_only_and_secret_free(self):
+        self.assertEqual(self.workflow["permissions"], {"contents": "read"})
+        self.assertNotIn("pull_request_target", self.workflow["on"])
+        for name in SELECTOR_RUNS_ON:
+            with self.subTest(job=name):
+                job = self.workflow["jobs"][name]
+                # Inherits the workflow's contents: read; no job-level grant (id-token, write scopes).
+                self.assertNotIn("permissions", job)
+                self.assertNotIn("environment", job)
+                text = yaml.safe_dump(job)
+                self.assertNotIn("secrets.", text)
+                self.assertNotIn("github.token", text, "a local job gets no token beyond the runner's own")
+                self.assertNotIn("GITHUB_TOKEN", text)
+                for step in job["steps"]:
+                    if step.get("uses", "").startswith("actions/checkout@"):
+                        self.assertEqual(step["with"]["persist-credentials"], "false")
+        # The switch reaches only the selection step, as an input to the selector.
+        select = next(step for step in self.workflow["jobs"]["changes"]["steps"] if step.get("id") == "select")
+        self.assertEqual(select["env"]["RAWLAB_LOCAL_RUNNERS"], "${{ vars.RAWLAB_LOCAL_RUNNERS }}")
+        self.assertEqual(self.text.count("vars.RAWLAB_LOCAL_RUNNERS"), 1)
+        self.assertEqual(self.workflow["jobs"]["changes"]["outputs"]["ios_runner"], "${{ steps.select.outputs.ios_runner }}")
+
+    def test_local_runner_steps_never_install_with_sudo_or_homebrew(self):
+        for job in self.workflow["jobs"].values():
+            for step in job["steps"]:
+                self.assertNotRegex(_non_comment_text(step.get("run", "")), r"\bsudo\b")
+        for name in SELECTOR_RUNS_ON:
+            for step in self.workflow["jobs"][name]["steps"]:
+                with self.subTest(job=name, step=step.get("name") or step.get("uses")):
+                    if step.get("uses", "").startswith("actions/setup-python@"):
+                        # Local runners take Python 3.12 from the runner's .path.
+                        self.assertEqual(_strip_expr(step["if"]), "runner.environment == 'github-hosted'")
+                    run = step.get("run", "")
+                    if "brew install" not in run:
+                        continue
+                    # brew runs only in the hosted branch; the CI user does not own Homebrew.
+                    self.assertEqual(step["env"]["CI_RUNNER_ENVIRONMENT"], "${{ runner.environment }}")
+                    lines = run.splitlines()
+                    guard = next(i for i, line in enumerate(lines) if '"$CI_RUNNER_ENVIRONMENT" == self-hosted' in line)
+                    other = next(i for i, line in enumerate(lines) if line.strip() == "else")
+                    end = next(i for i, line in enumerate(lines) if line.strip() == "fi")
+                    self.assertTrue(all(guard < other < i < end for i, line in enumerate(lines) if "brew " in line))
+                    self.assertIn("scripts/ci/require-tools.sh", "\n".join(lines[guard:other]))
+
+    def test_ios_takes_xcode_from_the_runner_env_locally_and_pins_it_hosted(self):
+        job = self.workflow["jobs"]["ios"]
+        # A job-level DEVELOPER_DIR would override the CI Xcode a local runner sets in its .env.
+        self.assertNotIn("DEVELOPER_DIR", job.get("env", {}))
+        steps = job["steps"]
+        self.assertTrue(steps[0]["uses"].startswith("actions/checkout@"))
+        select = steps[1]
+        self.assertEqual(select["env"]["CI_RUNNER_ENVIRONMENT"], "${{ runner.environment }}")
+        self.assertNotIn("if", select)
+        script = select["run"]
+        hosted_branch = script.split("else", 1)[1]
+        self.assertIn('echo "DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer" >> "$GITHUB_ENV"', hosted_branch)
+        with tempfile.TemporaryDirectory() as directory:
+            for environment, developer_dir, expected in (
+                    ("github-hosted", "", "DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer\n"),
+                    ("self-hosted", directory, "JOBS=6\nCMAKE_BUILD_PARALLEL_LEVEL=6\n"),
+                    ("self-hosted", "", None),
+                    ("self-hosted", str(Path(directory, "missing")), None)):
+                with self.subTest(environment=environment, developer_dir=developer_dir):
+                    github_env = Path(directory, "github_env")
+                    github_env.write_text("")
+                    env = {"PATH": os.environ["PATH"], "GITHUB_ENV": str(github_env),
+                           "CI_RUNNER_ENVIRONMENT": environment}
+                    if developer_dir:
+                        env["DEVELOPER_DIR"] = developer_dir
+                    result = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
+                                            env=env, capture_output=True, text=True)
+                    if expected is None:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("::error::", result.stdout)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        self.assertEqual(github_env.read_text(), expected)
+
+    def test_caches_that_differ_by_machine_get_local_keys_and_hosted_keys_stay_unchanged(self):
+        hosted = {"runner": {"environment": "github-hosted", "os": "Windows"}}
+        local = {"runner": {"environment": "self-hosted", "os": "Windows"}}
+        steps = self.workflow["jobs"]["windows-batch-selection"]["steps"]
+        keys = [step["with"]["key"] for step in steps if "x3f-rust" in str(step.get("with", {}).get("key", ""))]
+        self.assertEqual(len(keys), 2, "restore and save")
+        for key in keys:
+            prefix = key.split("${{ hashFiles", 1)[0]
+            self.assertEqual(_eval_gha_template(prefix, hosted), "rawlab-x3f-rust-v1-Windows-1.99.1-")
+            self.assertEqual(_eval_gha_template(prefix, local), "rawlab-x3f-rust-v1-Windows-local-1.99.1-")
+
+    def test_windows_runner_limits_cover_hosted_and_local_runners_only(self):
+        step = next(s for s in self.workflow["jobs"]["windows"]["steps"] if s.get("id") == "windows-env")
+        self.assertEqual(step["env"]["CI_RUNNER_ENVIRONMENT"], "${{ runner.environment }}")
+        script = step["run"]
+        self.assertIn("if ($env:CI_RUNNER_ENVIRONMENT -eq 'self-hosted') {", script)
+        self.assertIn("elseif ($env:CI_RUNNER_ENVIRONMENT -eq 'github-hosted') {", script)
+        self.assertIn("throw 'Unknown Windows runner environment.'", script.split("else {", 1)[-1])
+        local = script.split("elseif", 1)[0]
+        self.assertIn("$ciRoot = $env:RAWLAB_CI_ROOT", local)
+        self.assertIn("throw 'Local Windows runners set RAWLAB_CI_ROOT in the runner .env.'", local)
+        hosted = script.split("elseif", 1)[1].split("else {", 1)[0]
+        for line in ('$ciRoot = "$env:RUNNER_TEMP\\rawlab-ci"', "$jobs = 4", "$compilerProcesses = 4"):
+            self.assertIn(line, hosted)
 
     def test_manual_concurrency_groups_isolate_platform_and_checks(self):
         group_tmpl = self.workflow["concurrency"]["group"]
@@ -939,7 +1077,11 @@ class WorkflowContractTests(unittest.TestCase):
         })))
 
     def test_windows_ci_drops_legacy_self_hosted_and_batch_selection_builds_tests(self):
-        self.assertNotIn("self-hosted", self.text)
+        # "self-hosted" appears only in runner-environment branches, never as a runs-on label, and no
+        # machine path is baked in: a local runner's CI root comes from its own .env.
+        mentions = len(re.findall(r"self-hosted", self.text))
+        branches = sum(self.text.count(branch) for branch in SELF_HOSTED_BRANCHES)
+        self.assertEqual(mentions, branches, "self-hosted outside a runner-environment branch")
         self.assertNotIn("RawLabCI", self.text)
 
         batch_job = self.workflow["jobs"]["windows-batch-selection"]
@@ -1191,16 +1333,25 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("sccache", self.text)
 
     def test_apple_jobs_wire_swiftpm_caches(self):
-        for job_name, expected_key_fragment in (
-            ("macos", "rawlab-swiftpm-v1-macos-${{ matrix.runner }}-${{ matrix.arch }}-"),
-            ("ios", "rawlab-swiftpm-v1-ios-xcode27-"),
+        hosted = {"runner": {"environment": "github-hosted"}, "matrix": macos_matrix("models")[0]}
+        local = {"runner": {"environment": "self-hosted"},
+                 "matrix": {**macos_matrix("models")[0], "runner": "rawlab-apple-1", "jobs": "6"}}
+        for job_name, hosted_prefix, local_prefix in (
+            ("macos", "rawlab-swiftpm-v1-macos-macos-26-arm64-", "rawlab-swiftpm-v1-macos-local-arm64-"),
+            ("ios", "rawlab-swiftpm-v1-ios-xcode27-", "rawlab-swiftpm-v1-ios-local-xcode27-"),
         ):
             with self.subTest(job=job_name):
                 steps = self.workflow["jobs"][job_name]["steps"]
                 restores = [s for s in steps if s.get("id") == "swiftpm-cache"]
                 self.assertEqual(len(restores), 1)
                 restore = restores[0]
-                self.assertIn(expected_key_fragment, restore["with"]["key"])
+                # Hosted keys are unchanged; local runners get their own keys, never a per-run label
+                # (one cache per run) nor a hosted cache built with another Xcode and workspace path.
+                prefix = restore["with"]["restore-keys"].strip()
+                self.assertTrue(restore["with"]["key"].startswith(prefix))
+                self.assertEqual(_eval_gha_template(prefix, hosted), hosted_prefix)
+                self.assertEqual(_eval_gha_template(prefix, local), local_prefix)
+                self.assertFalse(local_prefix.startswith(hosted_prefix) or hosted_prefix.startswith(local_prefix))
                 model_steps = [s for s in steps if "apple-models.sh" in s.get("run", "")]
                 self.assertEqual(len(model_steps), 1)
                 self.assertEqual(model_steps[0].get("env", {}).get("RAWLAB_CI_SWIFTPM_CACHE"), ".cache/ci/swiftpm")

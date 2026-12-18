@@ -52,6 +52,7 @@ jobs:
       cold: ${{ steps.select.outputs.cold }}
       draft: ${{ steps.select.outputs.draft }}
       windows_runner: ${{ steps.select.outputs.windows_runner }}
+      ios_runner: ${{ steps.select.outputs.ios_runner }}
       mode: ${{ steps.select.outputs.mode }}
       scope: ${{ steps.select.outputs.scope }}
       checks: ${{ steps.select.outputs.checks }}
@@ -73,6 +74,9 @@ jobs:
         id: select
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          # Comma list of local runner pools (apple, windows); unset keeps every job hosted.
+          # The selector routes only trusted automatic models runs (docs/process/ci.md).
+          RAWLAB_LOCAL_RUNNERS: ${{ vars.RAWLAB_LOCAL_RUNNERS }}
         run: python3 scripts/ci/affected_platforms.py select
 
   contracts:
@@ -167,7 +171,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      # Local runners bring Python 3.12 on the runner's .path; setup-python's macOS installer needs sudo.
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        if: runner.environment == 'github-hosted'
         with:
           python-version: '3.12'
       - name: Restore externalized asset cache
@@ -184,8 +190,15 @@ jobs:
         id: native-key
         if: needs.changes.outputs.build == 'true' || matrix.suite == 'ctest'
         shell: bash
+        env:
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install pkg-config autoconf automake libtool
+          if [[ "$CI_RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            # The CI user does not own Homebrew; the owner preinstalls these on local Macs.
+            bash scripts/ci/require-tools.sh pkg-config autoconf automake glibtoolize
+          else
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install pkg-config autoconf automake libtool
+          fi
           python -c 'import sys; assert sys.version_info[:2] == (3, 12)'
           python -m pip install -r scripts/ci/requirements.txt
           python scripts/ci/native_cache.py key --platform macos --arch "$RAWLAB_ARCH"
@@ -240,9 +253,9 @@ jobs:
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-swiftpm-v1-macos-${{ matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('Package.swift', 'Shared/RawLabKit/**', 'Shared/RawLabNativeTypes/**', 'Shared/RawLabNative/**', 'tests/RawLabKitTests/**', 'lutools/include/**') }}
+          key: rawlab-swiftpm-v1-macos-${{ runner.environment == 'self-hosted' && 'local' || matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('Package.swift', 'Shared/RawLabKit/**', 'Shared/RawLabNativeTypes/**', 'Shared/RawLabNative/**', 'tests/RawLabKitTests/**', 'lutools/include/**') }}
           restore-keys: |
-            rawlab-swiftpm-v1-macos-${{ matrix.runner }}-${{ matrix.arch }}-
+            rawlab-swiftpm-v1-macos-${{ runner.environment == 'self-hosted' && 'local' || matrix.runner }}-${{ matrix.arch }}-
           path: .cache/ci/swiftpm
       - name: Run standalone macOS models
         if: needs.changes.outputs.models == 'true' && matrix.arch == 'arm64' && matrix.suite != 'ctest'
@@ -261,7 +274,14 @@ jobs:
       - name: Install offline GLES shader validator
         if: matrix.arch == 'arm64' && (needs.changes.outputs.native == 'true' || matrix.suite == 'ctest')
         shell: bash
-        run: brew list glslang >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install glslang
+        env:
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          if [[ "$CI_RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            bash scripts/ci/require-tools.sh glslangValidator
+          else
+            brew list glslang >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install glslang
+          fi
       - name: Build default app and exercise selected native suites
         if: needs.changes.outputs.build == 'true' || matrix.suite == 'ctest'
         shell: bash
@@ -392,7 +412,7 @@ jobs:
         if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.changes.outputs.checks != 'build' && needs.changes.outputs.checks != 'contracts' && (matrix.suite == 'all' || matrix.suite == 'core' || matrix.suite == 'intel') && steps.swiftpm-cache.outcome == 'success' && steps.swiftpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-swiftpm-v1-macos-${{ matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('Package.swift', 'Shared/RawLabKit/**', 'Shared/RawLabNativeTypes/**', 'Shared/RawLabNative/**', 'tests/RawLabKitTests/**', 'lutools/include/**') }}
+          key: rawlab-swiftpm-v1-macos-${{ runner.environment == 'self-hosted' && 'local' || matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('Package.swift', 'Shared/RawLabKit/**', 'Shared/RawLabNativeTypes/**', 'Shared/RawLabNative/**', 'tests/RawLabKitTests/**', 'lutools/include/**') }}
           path: .cache/ci/swiftpm
       - name: Save Cargo registry and git cache
         if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.cargo-cache.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true'
@@ -446,13 +466,22 @@ jobs:
           CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:CI_RUNNER_ENVIRONMENT -ne 'github-hosted') {
+          if ($env:CI_RUNNER_ENVIRONMENT -eq 'self-hosted') {
+            # Local Windows pool: the runner's .env names a persistent CI root and the job count.
+            if (!$env:RAWLAB_CI_ROOT -or !(Test-Path $env:RAWLAB_CI_ROOT)) { throw 'Local Windows runners set RAWLAB_CI_ROOT in the runner .env.' }
+            $ciRoot = $env:RAWLAB_CI_ROOT
+            $jobs = if ($env:RAWLAB_CI_JOBS -match '^[1-9][0-9]*$') { [int]$env:RAWLAB_CI_JOBS } else { 8 }
+            $compilerProcesses = $jobs
+          }
+          elseif ($env:CI_RUNNER_ENVIRONMENT -eq 'github-hosted') {
+            if (!$env:RUNNER_TEMP) { throw 'Hosted Windows requires RUNNER_TEMP.' }
+            $ciRoot = "$env:RUNNER_TEMP\rawlab-ci"
+            $jobs = 4
+            $compilerProcesses = 4
+          }
+          else {
             throw 'Unknown Windows runner environment.'
           }
-          if (!$env:RUNNER_TEMP) { throw 'Hosted Windows requires RUNNER_TEMP.' }
-          $ciRoot = "$env:RUNNER_TEMP\rawlab-ci"
-          $jobs = 4
-          $compilerProcesses = 4
           @(
             "DOTNET_INSTALL_DIR=$ciRoot\dotnet"
             "RAWLAB_LENS_SOURCE_CACHE=$ciRoot\cache\lens-sources"
@@ -463,7 +492,9 @@ jobs:
             "CMAKE_BUILD_PARALLEL_LEVEL=$jobs"
             "CL_MPCount=$compilerProcesses"
           ) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      # Local runners bring Python 3.12 on the runner's .path, so no job installs an interpreter there.
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        if: runner.environment == 'github-hosted'
         with:
           python-version: '3.12'
       - name: Restore externalized asset cache
@@ -721,7 +752,8 @@ jobs:
       needs.changes.outputs.windows == 'true' &&
       needs.changes.outputs.mode == 'automatic' &&
       needs.changes.outputs.checks == 'models'
-    runs-on: windows-2022
+    # Shares the Windows job's route: hosted windows-2022, or this run's local Windows label.
+    runs-on: ${{ fromJSON(needs.changes.outputs.windows_runner) }}
     timeout-minutes: 90
     env:
       JOBS: '4'
@@ -734,7 +766,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      # Local runners bring Python 3.12 on the runner's .path, so no job installs an interpreter there.
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        if: runner.environment == 'github-hosted'
         with:
           python-version: '3.12'
       - name: Restore Python pip wheel cache
@@ -821,7 +855,7 @@ jobs:
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-x3f-rust-v1-${{ runner.os }}-1.99.1-${{ hashFiles('lutools/x3f-bridge/**') }}
+          key: rawlab-x3f-rust-v1-${{ runner.os }}-${{ runner.environment == 'self-hosted' && 'local-' || '' }}1.99.1-${{ hashFiles('lutools/x3f-bridge/**') }}
           path: build/windows-native/core/x3f-rust
       - name: Build current-source native prerequisites for batch-selection
         shell: pwsh
@@ -909,7 +943,7 @@ jobs:
         if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.x3f-rust-cache.outcome == 'success' && steps.x3f-rust-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-x3f-rust-v1-${{ runner.os }}-1.99.1-${{ hashFiles('lutools/x3f-bridge/**') }}
+          key: rawlab-x3f-rust-v1-${{ runner.os }}-${{ runner.environment == 'self-hosted' && 'local-' || '' }}1.99.1-${{ hashFiles('lutools/x3f-bridge/**') }}
           path: build/windows-native/core/x3f-rust
       - name: Save Python pip wheel cache
         if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.pip-cache.outcome == 'success' && steps.pip-cache.outputs.cache-hit != 'true'
@@ -1124,18 +1158,37 @@ jobs:
     name: iOS ${{ needs.changes.outputs.checks }}
     needs: changes
     if: needs.changes.outputs.ios == 'true'
-    # macos-26 carries Xcode 26; this hosted image supplies the required iOS 27.1 SDK.
-    runs-on: xcode-27
+    # Hosted: xcode-27 (macos-26 carries Xcode 26; this image supplies the iOS 27.1 SDK).
+    # Trusted automatic models runs may get this run's local Apple label instead (affected_platforms.py).
+    runs-on: ${{ fromJSON(needs.changes.outputs.ios_runner) }}
     timeout-minutes: 180
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       JOBS: '2'
       CMAKE_BUILD_PARALLEL_LEVEL: '2'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      # A job-level DEVELOPER_DIR would override the CI Xcode a local runner sets in its .env.
+      - name: Select Xcode 27.1 and job limits
+        shell: bash
+        env:
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          if [[ "$CI_RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            if [[ -z "${DEVELOPER_DIR:-}" || ! -d "$DEVELOPER_DIR" ]]; then
+              echo "::error::Local Apple runners set DEVELOPER_DIR to the CI Xcode 27.1 in the runner .env"
+              exit 1
+            fi
+            jobs="${RAWLAB_CI_JOBS:-6}"
+            [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Invalid RAWLAB_CI_JOBS: $jobs"; exit 1; }
+            printf 'JOBS=%s\nCMAKE_BUILD_PARALLEL_LEVEL=%s\n' "$jobs" "$jobs" >> "$GITHUB_ENV"
+          else
+            echo "DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer" >> "$GITHUB_ENV"
+          fi
+      # Local runners bring Python 3.12 on the runner's .path; setup-python's macOS installer needs sudo.
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        if: runner.environment == 'github-hosted'
         with:
           python-version: '3.12'
       - name: Restore externalized asset cache
@@ -1196,8 +1249,14 @@ jobs:
         id: native-key
         if: needs.changes.outputs.build == 'true'
         shell: bash
+        env:
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install pkg-config autoconf automake libtool
+          if [[ "$CI_RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            bash scripts/ci/require-tools.sh pkg-config autoconf automake glibtoolize
+          else
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install pkg-config autoconf automake libtool
+          fi
           python -c 'import sys; assert sys.version_info[:2] == (3, 12)'
           python -m pip install -r scripts/ci/requirements.txt
           python scripts/ci/native_cache.py key --platform ios --arch arm64-x86_64
@@ -1216,9 +1275,9 @@ jobs:
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-swiftpm-v1-ios-xcode27-${{ hashFiles('Package.swift', 'Shared/RawLabKit/**', 'Shared/RawLabNativeTypes/**', 'Shared/RawLabNative/**', 'tests/RawLabKitTests/**', 'lutools/include/**') }}
+          key: rawlab-swiftpm-v1-ios-${{ runner.environment == 'self-hosted' && 'local-' || '' }}xcode27-${{ hashFiles('Package.swift', 'Shared/RawLabKit/**', 'Shared/RawLabNativeTypes/**', 'Shared/RawLabNative/**', 'tests/RawLabKitTests/**', 'lutools/include/**') }}
           restore-keys: |
-            rawlab-swiftpm-v1-ios-xcode27-
+            rawlab-swiftpm-v1-ios-${{ runner.environment == 'self-hosted' && 'local-' || '' }}xcode27-
           path: .cache/ci/swiftpm
       - name: Run standalone iOS models
         if: needs.changes.outputs.models == 'true'
@@ -1279,7 +1338,7 @@ jobs:
         if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.changes.outputs.checks != 'build' && needs.changes.outputs.checks != 'native' && needs.changes.outputs.checks != 'contracts' && steps.swiftpm-cache.outcome == 'success' && steps.swiftpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-swiftpm-v1-ios-xcode27-${{ hashFiles('Package.swift', 'Shared/RawLabKit/**', 'Shared/RawLabNativeTypes/**', 'Shared/RawLabNative/**', 'tests/RawLabKitTests/**', 'lutools/include/**') }}
+          key: rawlab-swiftpm-v1-ios-${{ runner.environment == 'self-hosted' && 'local-' || '' }}xcode27-${{ hashFiles('Package.swift', 'Shared/RawLabKit/**', 'Shared/RawLabNativeTypes/**', 'Shared/RawLabNative/**', 'tests/RawLabKitTests/**', 'lutools/include/**') }}
           path: .cache/ci/swiftpm
       - name: Save Cargo registry and git cache
         if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.cargo-cache.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true'
