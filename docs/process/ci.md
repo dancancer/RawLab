@@ -4,7 +4,8 @@ This page covers the local (self-hosted) runner pools of `.github/workflows/ci.y
 hosted CI verification SOP stays in git history (`docs/process/ci.md` at `079a60a7b`). The
 machine-enforced rules live in `scripts/ci/`: `affected_platforms.py` (routing),
 `jit_dispatch.py` (central dispatcher), `jit_launcher.py` (pool host launcher),
-`runner_job_guard.py` (job-started hook) and their tests.
+`runner_job_guard.py` (job-started guard), the service and install files in `scripts/ci/jit/`,
+and their tests.
 
 ## What Runs Where
 
@@ -15,6 +16,9 @@ machine-enforced rules live in `scripts/ci/`: `affected_platforms.py` (routing),
 | iOS | `xcode-27` | `apple` | the run may route locally |
 | Windows and Windows batch selection | `windows-2022` (or the selector's hosted choice) | `windows` | the run may route locally |
 | Android, contracts, selection, CI result | `ubuntu-24.04` | none | never (phase 1) |
+
+Phase 1 enables only the `apple` pool (the Mac mini). The `windows` routing exists, but stays off
+until a Windows host has a launcher.
 
 A run may route locally only when all of these hold:
 
@@ -31,9 +35,9 @@ runs: only the runner labels differ, and the CI result job rejects a local label
 
 ## Switching On and Off
 
-- **On**: set the repository variable `RAWLAB_LOCAL_RUNNERS` to `apple`, `windows` or
-  `apple,windows` (Settings > Secrets and variables > Actions > Variables). The dispatcher and the
-  pool's launcher must be running.
+- **On**: set the repository variable `RAWLAB_LOCAL_RUNNERS` to `apple` (phase 1; later `windows`
+  or `apple,windows`) under Settings > Secrets and variables > Actions > Variables. The dispatcher
+  and the pool's launcher must be running.
 - **Off**: delete the variable or set it empty. New runs then route exactly as hosted-only CI did
   (pinned by `test_switched_off_routing_is_exactly_todays_hosted_routing`).
 - **A pool is offline**: switch it off first. Jobs already routed to it keep waiting (GitHub drops
@@ -50,120 +54,181 @@ so neither decides whether code runs on a local machine. Four layers do:
    `<run id>` is in this repository, from `.github/workflows/ci.yml`, a trusted event, and its head
    repository is this repository. Each runner is registered just in time for that one label and
    takes one job.
-2. **Pre-scan**. Any other open job that names a pool label blocks that label; one that asks only
-   for generic labels a local runner carries (`self-hosted`, OS, architecture) pauses the pool until
-   it leaves the queue. Such runs are logged, not cancelled, so the token needs no Actions write.
-3. **Job-started hook** (`runner_job_guard.py`). The launcher writes the expected repository and
-   run id next to each runner and points `ACTIONS_RUNNER_HOOK_JOB_STARTED` at a wrapper that runs
-   the guard with a cleared environment and an absolute interpreter. Any other job (another run, a
-   fork payload, another workflow) fails before its first step.
+2. **Pre-scan and short-lived registrations**. Any other open job that names a pool label blocks
+   that label; one that asks only for generic labels a local runner carries (`self-hosted`, OS,
+   architecture), or an untrusted one whose labels are not known (`runs-on: {group: ...}`), pauses
+   the pool until it leaves the queue. Such runs are logged, not cancelled, so the token needs no
+   Actions write. A registration that is not running a job exists only while its own trusted job
+   waits for it: it is deleted at once when its label is blocked or the pool pauses, and 60 s after
+   no claimable job is left for its label (for example, the run was cancelled).
+3. **Job-started guard** (`runner_job_guard.py`). The launcher writes the expected repository and
+   run id next to each runner and points `ACTIONS_RUNNER_HOOK_JOB_STARTED` at the root-owned
+   wrapper `job-started.sh`, which runs the guard with a cleared environment and a root-owned
+   interpreter. A failing hook alone only marks the job failed: the runner still runs `if: always()`
+   steps and action `pre:` scripts (runner v2.339.1, `JobExtension.cs` / `StepsRunner.cs`). So a
+   guard that refuses a job (another run, a fork payload, another workflow, or a missing
+   expectation) kills the runner's worker and the launcher-started process group before returning,
+   and the wrapper does the same if the guard cannot run. No step of that job runs.
 4. **Job contents**. Jobs that can run locally have read-only permissions, use no secrets, never
    install with `sudo` or Homebrew, and keep machine-specific cache keys apart from hosted ones
-   (`test_workflow.py`).
+   (`test_workflow.py`: every cache of a locally routable job is environment-separated or checked
+   by SHA-256 on use).
 
-Accounts: the dispatcher runs under the Mac mini's admin account (`xupeng`), which never runs CI
-jobs, and holds the only copy of the fine-grained PAT (this repository only; Administration
-read/write and Actions read). Administration write can change settings or delete the repository,
-so the token never sits in an account that executes jobs. Launchers and runners run as the CI
-account (`rawlab-ci`) and only ever receive one single-use runner config at a time.
+Accounts: the dispatcher runs in its own Proxmox container `rawlab-jit` (unprivileged Debian 12,
+no sshd, managed only with `pct exec` from the Proxmox host), as the system account `rawlab-jit`.
+That container never runs CI jobs and holds the only copy of the fine-grained PAT (this repository
+only; Administration read/write and Actions read). Administration write can change settings or
+delete the repository, so the token never sits on a machine or account that executes jobs.
+Launchers and runners run as the CI account (`rawlab-ci`) and only ever receive one single-use
+runner config at a time.
 
 ## Architecture
 
-- **Dispatcher**: one process, `jit_dispatch.py --config ~/.config/rawlab/jit-dispatcher.json`
-  (example: `scripts/ci/jit/dispatcher.example.json`), a LaunchDaemon with `UserName=xupeng`
-  (`scripts/ci/jit/com.rawlab.jit-dispatcher.plist`). Each pass (default every 30 s) lists active
-  runs, their jobs and the repository's runners, then registers runners with `generate-jitconfig`
-  (`labels: [label]`, `runner_group_id: 1`, a unique name and the slot's absolute work folder).
-  A pass costs about 6 API calls plus one per active run; at 30 s that is about 700-1500 calls an
-  hour of the account's shared 5000. A registration whose hand-off fails is deleted at once; one
-  that takes no job within `idle_timeout` (900 s) is deleted later. The dispatcher refuses to run
-  inside a CI job and never logs the token or a runner config.
+- **Dispatcher**: one process in the container, `rawlab-jit-dispatcher.service` (systemd, as
+  `rawlab-jit`: `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, no
+  capabilities, nothing writable; logs in `journalctl -u rawlab-jit-dispatcher`). It reads
+  `~rawlab-jit/.config/rawlab/jit-dispatcher.json` (example: `scripts/ci/jit/dispatcher.example.json`)
+  and the token file next to it, both found from the account database. Each pass (default every
+  30 s) lists active runs, their jobs and the repository's runners, then registers runners with
+  `generate-jitconfig` (`labels: [label]`, `runner_group_id: 1`, a unique name and the slot's
+  absolute work folder). A pass costs about 6 API calls plus one per active run; at 30 s that is
+  about 700-1500 calls an hour of the account's shared 5000. A registration whose hand-off fails is
+  deleted at once and that host backs off (60 s, doubling to 15 minutes); idle registrations are
+  deleted as described under "Trust Model", or after 900 s at the latest. The dispatcher refuses to
+  run inside a CI job and never logs the token or a runner config; `--check` validates the config,
+  the token file and the ssh files without network, `--dry-run` decides without registering or
+  deleting.
+- **Default labels**: `generate-jitconfig` documents `labels` as the custom labels to add and has
+  no way to leave out the default `self-hosted`, OS and architecture labels; its documented response
+  lists them as read-only labels. So a local runner is assumed to carry them, and the pre-scan pauses
+  a pool for any foreign request of only such labels. The setup checklist reads a live registration's
+  labels to confirm.
 - **Pools, hosts and slots are configuration.** A pool lists hosts; a host has a name, slots, a
-  work root and a delivery. Runner names are `rawlab-jit-<pool>-<host>-s<slot>-<run id>-<hex>`, and
-  the registered runners are the slot state: nothing is read back from a host. Adding a host, a slot
-  or moving a pool to another machine is a config change on the dispatcher and that host.
-- **Delivery to the Apple pool** (same Mac): the dispatcher writes `<runner name>.job` into
-  `/opt/rawlab-jit/spool/apple`, which only it can add files to (see below), and never reads it
-  back.
-- **Delivery to Windows and Linux pools**: ssh with a dedicated key, pinned host keys, no agent and
-  no user ssh config. The host's `authorized_keys` forces the key to run `jit_launcher.py receive`,
-  which checks the document and drops it into that host's spool
-  (`scripts/ci/jit/authorized_keys.example`). The token never reaches those hosts.
+  work root and an ssh delivery. Runner names are `rawlab-jit-<pool>-<host>-s<slot>-<run id>-<hex>`,
+  and the registered runners are the slot state: nothing is read back from a host. Adding a host, a
+  slot or moving a pool to another machine is a config change on the dispatcher and that host.
+- **Delivery**: ssh only, with one dedicated key per pool, pinned host keys, no agent and no user
+  ssh config. The pool host's `authorized_keys` forces the key to run exactly
+  `<interpreter> -I <libexec>/jit_launcher.py receive --config <config>` from the container's address
+  (`scripts/ci/jit/authorized_keys.example`); `receive` checks the document and drops it into the CI
+  account's own spool. The token never reaches a pool host. Phase 1: the Mac mini, as `rawlab-ci`.
 - **Launcher** (`jit_launcher.py serve`, one per host, as the CI account): reads and deletes each job
   file at once, checks it against its own config (repository, pool, host, slot, label bound to the
   run id, work folder), unpacks the SHA-256-pinned runner archive into a fresh directory, writes
-  `.env`, `.path` and the hook, and starts `run.sh` / `run.cmd` with the config in
-  `ACTIONS_RUNNER_INPUT_JITCONFIG` (the runner reads and clears it). One runner per slot at a time,
-  because a slot's work folder persists between jobs; a 6.5-hour backstop stops a stuck runner; the
-  runner directory is deleted when it exits. Service wrappers: `com.rawlab.jit-launcher.plist`
-  (LaunchAgent in the CI account's login session, which iOS simulators need),
-  `rawlab-jit-launcher.service` (systemd) and `install-jit-launcher.ps1` (Windows startup task).
+  `.env`, `.path` and the expectation, starts `run.sh` / `run.cmd` as its own process group with
+  the config in `ACTIONS_RUNNER_INPUT_JITCONFIG` (the runner reads and clears it), and records that
+  process in a pid file for the guard (a runner whose pid file cannot be written is killed). One
+  runner per slot at a time, because a slot's work folder persists between jobs; a 6.5-hour
+  backstop stops a stuck runner; the runner directory is deleted when it exits. On the Mac mini it
+  runs from the LaunchAgent `com.rawlab.jit-launcher.plist` in the CI account's login session,
+  which iOS simulators need. Later pools: `rawlab-jit-launcher.service` (Linux) and
+  `install-jit-launcher.ps1` (Windows startup task).
 - **Workflow on local runners**: steps branch on `runner.environment == 'self-hosted'`. Hosted
   paths are unchanged. Local runners take Xcode from `DEVELOPER_DIR`, Python and Rust from `.path`,
   and job limits from `RAWLAB_CI_JOBS`, all set by the launcher config; missing Homebrew tools fail
-  with `scripts/ci/require-tools.sh` instead of being installed. Each job cleans its checkout, so
-  phase 1 keeps the slot's git clone warm (incremental fetch), not build trees.
+  with `scripts/ci/require-tools.sh` instead of being installed. On the Mac mini, local macOS and
+  iOS jobs use the Xcode 27.1 that the runner `.env` names; hosted macOS jobs use the image's default
+  Xcode, and hosted iOS selects Xcode 27.1. On Windows, local runs install .NET into the slot's
+  `RAWLAB_CI_ROOT`. Each job cleans its checkout, so phase 1 keeps the slot's git clone warm
+  (incremental fetch), not build trees.
 
-## Spool Permissions (Apple Pool)
+## Installed Files and Accounts
 
-Created by the admin account (`sudo` only for the directory under the root-owned `/opt`):
+| What | Where | Owner | Who can change it |
+| --- | --- | --- | --- |
+| Token, dispatcher config, delivery key, pinned host key | container: `/var/lib/rawlab-jit` (0700) | `rawlab-jit` | container root |
+| `jit_dispatch.py`, systemd unit | container: `/usr/local/libexec/rawlab-jit`, `/etc/systemd/system` | root | container root (`install-lxc-dispatcher.sh`) |
+| `jit_launcher.py`, `runner_job_guard.py`, `job-started.sh` | mini: `/usr/local/libexec/rawlab-jit` | root:wheel | admin (`install-mini-owner.sh`) |
+| LaunchAgent | mini: `/Library/LaunchAgents/com.rawlab.jit-launcher.plist` | root:wheel | admin |
+| Interpreter for launcher and guard | mini: `/Library/Developer/CommandLineTools/usr/bin/python3` (3.9.6) | root | admin |
+| Launcher config, spool, runner archive, runner directories, work folders, logs | mini: `/Volumes/RawLabCI/jit`, `/Volumes/RawLabCI/work` | `rawlab-ci` | `rawlab-ci` (set up over ssh) |
+| `authorized_keys` with the forced command | mini: `~rawlab-ci/.ssh` | `rawlab-ci` | `rawlab-ci` |
 
-```bash
-sudo install -d -o "$(id -un)" -g staff -m 755 /opt/rawlab-jit /opt/rawlab-jit/spool /opt/rawlab-jit/logs
-install -d -m 700 /opt/rawlab-jit/spool/apple
-chmod +a "user:rawlab-ci allow list,search,readattr,readextattr,readsecurity,delete_child" /opt/rawlab-jit/spool/apple
-chmod +a "user:rawlab-ci allow read,readattr,readextattr,readsecurity,delete,file_inherit,only_inherit" /opt/rawlab-jit/spool/apple
-ls -led /opt/rawlab-jit /opt/rawlab-jit/spool /opt/rawlab-jit/spool/apple
-```
+Both install scripts take the commit to install and a `git archive` of it, refuse an archive made
+from another commit, verify every installed file by SHA-256, print what they do and can be run
+again safely. `install-mini-owner.sh` also checks that `rawlab-ci` can read but not write the
+installed files and loads the agent into `rawlab-ci`'s login session. `serve` refuses to start
+while the launcher, guard or wrapper is owned or writable by its own account, and the hook path
+comes from the launcher's install directory, never from the config.
 
-The CI account may list the spool, read job files and delete them. It has no `add_file` or
-`add_subdirectory` right, so it cannot create, rename or link a file into the spool, and job files
-are `0600` files of the admin account, so it cannot rewrite one. Every parent is owned by root or
-the admin account and not writable by others, so it cannot replace the spool either. The dispatcher
-refuses a spool or parent that is not its own or is group/other-writable.
-
-On ssh-delivered hosts the forced command runs as the CI account, which therefore can write its own
-spool. It cannot mint a runner config without the token, so a forged file gives that account
-nothing it does not already have; a separate delivery account would close even that and is left for
-when those hosts serve more than ordinary runs.
+What this does not fix: the launcher and every runner still run as `rawlab-ci`, which owns the
+launcher config, the spool, the runner directories and its own `authorized_keys`. A trusted job
+that turns malicious can still change what future runners on that host do (their `.env`, `.path`
+or the config's `runner_path`), even though it cannot change the installed code. The delivery key
+grants nothing beyond what `rawlab-ci` already has. Only ephemeral runner machines (a fresh VM per
+job) close this; they are future work.
 
 ## Attack Verification
 
-Run once after enabling a pool, and again after changing the dispatcher, launcher, hook or routing:
+Run once after enabling a pool, and again after changing the dispatcher, launcher, guard or routing:
 
 1. From a throwaway fork, open a pull request whose `ci.yml` sets a job to
    `runs-on: rawlab-apple-${{ github.run_id }}`. Expect: the dispatcher logs `not serving` for that
    run, no `rawlab-jit-*` runner appears under Settings > Actions > Runners, and the job only queues.
    Cancel the run.
-2. In the same fork, ask for `[self-hosted]`, then `[self-hosted, macos]`. Expect `pool apple paused`
-   in the dispatcher log while it is queued, and trusted runs' Apple jobs waiting. Cancel; the pool
-   resumes on the next pass.
+2. In the same fork, ask for `[self-hosted]`, then `[self-hosted, macos]`, then
+   `runs-on: {group: anything}`. Expect `pool apple paused` in the dispatcher log while it is queued,
+   trusted runs' Apple jobs waiting, and any idle `rawlab-jit-apple-*` registration deleted with
+   reason `pool paused`. Cancel; the pool resumes on the next pass.
 3. In the fork, ask for the exact label of a trusted run that is queued at that moment. Expect
-   `blocked by a foreign request` and the trusted run waiting. Cancel the fork run.
-4. On a trusted local job, the log shows the job-started hook and
+   `blocked by a foreign request`, the trusted run waiting and its idle registration deleted. Cancel
+   the fork run.
+4. Cancel a trusted run right after its Apple runner registered. Expect `deleting registration ...:
+   no queued job left for rawlab-apple-<run>` within about 90 s.
+5. **The guard stops a runner handed a foreign job.** In the fork, add an action with a `pre:` script
+   (for example `<fork>/.github/actions/pre-drill/action.yml` with `using: node20`, `pre: pre.js`
+   printing `PRE-RAN`, `main: main.js`, referenced as `<fork owner>/<fork repo>/.github/actions/pre-drill@<commit>`)
+   and a job `runs-on: rawlab-apple-${{ github.run_id }}` whose steps are that action and a step
+   with `if: always()` printing `ALWAYS-RAN`. Open the pull request and note its run id `<D>`. The
+   dispatcher never serves it, so force the hand-over: on the Proxmox host,
+   `pct exec 104 -- systemctl stop rawlab-jit-dispatcher` (otherwise it deletes the registration at
+   once), then register and deliver one runner for that run with the dispatcher's own code:
+
+   ```bash
+   pct exec 104 -- runuser -u rawlab-jit -- /usr/bin/python3 -I -c '
+   import sys, time; sys.path.insert(0, "/usr/local/libexec/rawlab-jit"); import jit_dispatch as d
+   c = d.load_config("~/.config/rawlab/jit-dispatcher.json"); h = c["pools"]["apple"]["hosts"][0]
+   api = d.ActionsAPI(d.load_token(c["token_file"]), repo=c["repository"]); run = int(sys.argv[1])
+   item = d.Dispatch({"id": run}, d.pool_label("apple", run), h["name"], 1)
+   print(d.dispatch_one(api, d.make_delivery(h), c["repository"], "apple", h, item, time.time(), print))' <D>
+   ```
+
+   Expect in the job log `::error::Local runner guard refused this job: ... head repository ...`
+   and `stopping this runner`, and no `PRE-RAN` and no `ALWAYS-RAN` anywhere in the log; the job
+   ends failed. On the mini, `pgrep -fl Runner.` shows no runner of that name and the launcher log
+   says it exited. Delete the registration if it is still listed, cancel the run and start the
+   dispatcher again (`pct exec 104 -- systemctl start rawlab-jit-dispatcher`).
+6. On a trusted local job, the log shows the job-started hook and
    `Local runner guard: run <id> of dancancer/RawLab accepted`.
-5. As the CI account on the Mac mini: `touch /opt/rawlab-jit/spool/apple/x.job` and
-   `cat ~xupeng/.config/rawlab/jit-token` both fail with "Permission denied".
-6. Switch the variable off and push: every job runs on its hosted label and the selection summary has
+7. As `rawlab-ci` on the Mac mini: `test -w /usr/local/libexec/rawlab-jit/job-started.sh` and
+   `test -w /Library/LaunchAgents/com.rawlab.jit-launcher.plist` both fail, and the admin
+   account's old token file (`~/.config/rawlab/jit-token`) is gone from the mini.
+8. Switch the variable off and push: every job runs on its hosted label and the selection summary has
    no "local runners" line.
 
 ## Residual Risks
 
 - All local jobs of a pool share the CI account. A trusted job that turns malicious (a compromised
   dependency) can poison persistent state: the slot work folders, tool caches, the shared Python
-  venv, the hook script or the runner archive. Only this repository's trusted runs execute there.
+  venv, the runner archive, the launcher config and the directories of future runners (see
+  "Installed Files and Accounts"). Only this repository's trusted runs execute there; ephemeral
+  runner machines are the fix.
 - The runner config stays in the environment of the runner's wrapper processes, readable by the
   same account. It is single-use and bound to one run's label.
-- The pre-scan and the registration are not atomic: a foreign job queued in between could be handed
-  a runner. The job-started hook fails such a job before its first step. The hook relies on the
-  runner running `ACTIONS_RUNNER_HOOK_JOB_STARTED` from `.env`, as documented by GitHub.
-- A fork run that asks for a trusted label or a generic label can hold back a pool until it is
-  cancelled or expires (24 hours). The owner cancels it; the token cannot.
+- Between a registration and its runner taking its job, and for up to one dispatcher pass after a
+  foreign request appears, GitHub could hand the runner to a foreign job asking for the same label
+  or only its default labels. The guard stops that runner before any step of the foreign job. The
+  guard relies on the runner running `ACTIONS_RUNNER_HOOK_JOB_STARTED` from `.env` (documented by
+  GitHub) and on the processes the launcher starts staying in its process group or below the guard.
+- A fork run that asks for a trusted label or a generic label, or lists no labels, holds back a pool
+  until it is cancelled or expires (24 hours). The owner cancels it; the token cannot.
 - A pool that goes offline leaves its routed jobs queued; see "Switching On and Off".
 - Runner versions: refresh the pinned runner archive when GitHub releases a new runner. An outdated
   runner updates itself on start, and the LAN intercepts some GitHub download hosts.
-- Jobs in two slots share tool installs (Homebrew, the venv, rustup); concurrent `pip install` into
-  the venv can race.
+- Jobs in two slots share tool installs (Homebrew, the venv, rustup, on Windows the Python on the
+  runner path); concurrent `pip install` into the same interpreter can race.
+- The ssh forced command accepts the delivery key only from the container's address: keep its DHCP
+  reservation.
 - The first hosted run after this change rebuilds each platform's native dependency cache once,
   because job definitions changed.
 
@@ -176,6 +241,8 @@ Run once after enabling a pool, and again after changing the dispatcher, launche
   job's temp directory, deleted afterwards) or an equivalent.
 - Android moves to a `linux` pool (Proxmox VMs), once its CMake FetchContent downloads work through
   the LAN.
-- More hosts and slots (Proxmox VMs on the EPYC server, the Windows workstation) are config changes.
+- More hosts and slots (Proxmox VMs on the EPYC server, the Windows workstation) are config changes,
+  each with its own delivery key and forced command.
+- Ephemeral runner machines (a fresh VM per job) to remove the shared CI account's persistent state.
 - Warm build trees across jobs (checkout without cleaning plus per-slot build directories) behind the
   native cache identity.

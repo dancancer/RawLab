@@ -16,9 +16,10 @@ the run id it was registered for, a slot and that slot's persistent work folder.
 
 The hook comes from this file's own directory, never from the configuration: the install puts this
 file, the guard and the wrapper in a directory the CI account cannot write (docs/process/ci.md,
-"Installed files"), and `serve` refuses to start otherwise. The runner config travels to the runner
-in ACTIONS_RUNNER_INPUT_JITCONFIG, which the runner reads and removes from its environment, so it
-is never on a command line, in a step's environment or on disk after the job file is deleted.
+"Installed Files and Accounts"), and `serve` refuses to start otherwise. The runner config travels
+to the runner in ACTIONS_RUNNER_INPUT_JITCONFIG, which the runner reads and removes from its
+environment, so it is never on a command line, in a step's environment or on disk after the job
+file is deleted.
 Self-contained and compatible with Python 3.9 (the root-owned Command Line Tools interpreter).
 """
 import argparse
