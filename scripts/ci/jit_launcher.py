@@ -10,9 +10,10 @@ the run id it was registered for, a slot and that slot's persistent work folder.
            in a fresh runner directory unpacked from a SHA-256-pinned runner archive. The runner's
            .env points the job-started hook at the wrapper installed next to this file
            (job-started.sh or job-started.ps1) and at this runner's expectation, so a runner that
-           is handed any other job is stopped before its next step (runner_job_guard.py). One
-           runner per slot at a time; a slot's next runner waits until the previous one has
-           exited, because they share the slot's work folder.
+           is handed any other job is stopped before its next step (runner_job_guard.py). The
+           runner process starts with the configured runner_path as PATH. One runner per slot at
+           a time; a slot's next runner waits until the previous one has exited, because they
+           share the slot's work folder.
 
 The hook comes from this file's own directory, never from the configuration: the install puts this
 file, the guard and the wrapper in a directory the CI account cannot write (docs/process/ci.md,
@@ -123,6 +124,8 @@ def load_config(path):
     if not isinstance(config["runner_env"], dict):
         raise ValueError("runner_env must be an object")
     for name, value in config["runner_env"].items():
+        if name.upper() == "PATH":
+            raise ValueError("runner_env may not set PATH: list it in runner_path")
         if not ENV_NAME.match(name) or forbidden_env_name(name):
             raise ValueError(f"runner_env may not set {name}")
         if not isinstance(value, str) or "\n" in value or "\r" in value:
@@ -263,16 +266,24 @@ def expectation_text(config, document):
 
 
 def runner_files(config, document, hook_wrapper, expectation):
-    """Return {file name: text} for the runner's .env (and .path when configured)."""
+    """Return {file name: text} for the runner directory: its .env (read by the runner listener)."""
     slot, work_folder = document["slot"], document["work_folder"]
     lines = [f"{name}={render(value, slot, work_folder)}" for name, value in sorted(config["runner_env"].items())]
     lines.append(f"ACTIONS_RUNNER_HOOK_JOB_STARTED={hook_wrapper}")
     lines.append(f"RAWLAB_JIT_EXPECTATION={expectation}")
-    files = {".env": "\n".join(lines) + "\n"}
-    if config["runner_path"]:
-        separator = ";" if _windows(config) else ":"
-        files[".path"] = separator.join(render(item, slot, work_folder) for item in config["runner_path"]) + "\n"
-    return files
+    return {".env": "\n".join(lines) + "\n"}
+
+
+def runner_path(config, document, inherited):
+    """PATH of the runner process: the configured runner_path, or the launcher's own PATH.
+
+    The runner's run.sh / run.cmd and its listener never read a .path file (only the service
+    wrapper runsvc.sh does), so PATH has to be in the environment the runner starts with.
+    """
+    if not config["runner_path"]:
+        return inherited
+    separator = ";" if _windows(config) else ":"
+    return separator.join(render(item, document["slot"], document["work_folder"]) for item in config["runner_path"])
 
 
 def _write(path, text, mode=0o600, exclusive=True):
@@ -385,6 +396,10 @@ class Launcher:
             os.makedirs(render(template, slot, document["work_folder"]), exist_ok=True)
         os.makedirs(_paths(config).dirname(self.log_path(name)), exist_ok=True)
         env = child_environment(self.environ)
+        inherited = next((value for key, value in env.items() if key.upper() == "PATH"), "")
+        for key in [key for key in env if key.upper() == "PATH"]:
+            del env[key]
+        env["PATH"] = runner_path(config, document, inherited)
         env["ACTIONS_RUNNER_INPUT_JITCONFIG"] = document["encoded_jit_config"]
         with open(self.log_path(name), "ab") as output:
             if _windows(config):

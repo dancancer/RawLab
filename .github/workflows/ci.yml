@@ -171,7 +171,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      # Local runners bring Python 3.12 on the runner's .path; setup-python's macOS installer needs sudo.
+      # Local runners bring Python 3.12 on the runner's PATH (launcher runner_path); setup-python's macOS installer needs sudo.
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         if: runner.environment == 'github-hosted'
         with:
@@ -492,7 +492,7 @@ jobs:
             "CMAKE_BUILD_PARALLEL_LEVEL=$jobs"
             "CL_MPCount=$compilerProcesses"
           ) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      # Local runners bring Python 3.12 on the runner's .path, so no job installs an interpreter there.
+      # Local runners bring Python 3.12 on the runner's PATH (launcher runner_path), so no job installs an interpreter there.
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         if: runner.environment == 'github-hosted'
         with:
@@ -766,7 +766,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      # Local runners bring Python 3.12 on the runner's .path, so no job installs an interpreter there.
+      # Local runners bring Python 3.12 on the runner's PATH (launcher runner_path), so no job installs an interpreter there.
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         if: runner.environment == 'github-hosted'
         with:
@@ -1194,7 +1194,7 @@ jobs:
           else
             echo "DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer" >> "$GITHUB_ENV"
           fi
-      # Local runners bring Python 3.12 on the runner's .path; setup-python's macOS installer needs sudo.
+      # Local runners bring Python 3.12 on the runner's PATH (launcher runner_path); setup-python's macOS installer needs sudo.
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         if: runner.environment == 'github-hosted'
         with:

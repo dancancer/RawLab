@@ -803,7 +803,7 @@ class WorkflowContractTests(unittest.TestCase):
             for step in self.workflow["jobs"][name]["steps"]:
                 with self.subTest(job=name, step=step.get("name") or step.get("uses")):
                     if step.get("uses", "").startswith("actions/setup-python@"):
-                        # Local runners take Python 3.12 from the runner's .path.
+                        # Local runners take Python 3.12 from the runner's PATH (launcher runner_path).
                         self.assertEqual(_strip_expr(step["if"]), "runner.environment == 'github-hosted'")
                     run = step.get("run", "")
                     if "brew install" not in run:

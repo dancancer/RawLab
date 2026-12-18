@@ -23,6 +23,8 @@ FAKE_RUNNER = """#!/bin/bash
 {
   [ -n "${ACTIONS_RUNNER_INPUT_JITCONFIG:-}" ] && echo "jit=yes" || echo "jit=no"
   [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}${RAWLAB_JIT_TOKEN:-}" ] && echo "token=yes" || echo "token=no"
+  echo "path=$PATH"
+  [ -e .path ] && echo "dotpath=yes" || echo "dotpath=no"
   cat .env
   expectation="$(sed -n 's/^RAWLAB_JIT_EXPECTATION=//p' .env)"
   echo "expectation=$(cat "$expectation")"
@@ -59,7 +61,8 @@ class Host:
                "runner_archive": str(archive),
                "runner_archive_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
                "runner_env": {"TMPDIR": str(self.root / "tmp" / "slot{slot}"), "RAWLAB_CI_JOBS": "6"},
-               "runner_path": ["/usr/bin", "/bin"], "slot_dirs": [str(self.root / "tmp" / "slot{slot}")],
+               "runner_path": [str(self.root / "tools" / "slot{slot}"), "/usr/bin", "/bin"],
+               "slot_dirs": [str(self.root / "tmp" / "slot{slot}")],
                "max_age": 600, "job_timeout": 3600}
         raw.update(overrides)
         path = self.root / "launcher.json"
@@ -70,7 +73,7 @@ class Host:
         self.hook_wrapper = str(self.root / "libexec" / "job-started.sh")
         self.launcher = launcher.Launcher(
             self.config, clock=lambda: self.now[0], log=self.logs.append,
-            environ={"PATH": "/usr/bin:/bin", "REPORT_DIR": str(self.reports), "GH_TOKEN": "leak",
+            environ={"PATH": "/bin:/usr/bin:/launcher-only", "REPORT_DIR": str(self.reports), "GH_TOKEN": "leak",
                      "RAWLAB_JIT_TOKEN": "leak", "FAKE_SLEEP": "0"}, hook_wrapper=self.hook_wrapper)
 
     def document(self, slot=1, **changes):
@@ -139,8 +142,8 @@ class DocumentTests(unittest.TestCase):
             with self.subTest(pool=pool):
                 config = launcher.load_config(str(ROOT / f"scripts/ci/jit/launcher-{pool}.example.json"))
                 self.assertEqual(config["pool"], pool)
-        # Review M1: on a local runner, setup-python is skipped and .path replaces PATH, so the
-        # Windows runner path brings Python 3.12 (with pip's Scripts) and rustup itself.
+        # Review M1: on a local runner, setup-python is skipped and runner_path becomes the runner's
+        # PATH, so the Windows runner path brings Python 3.12 (with pip's Scripts) and rustup itself.
         windows = launcher.load_config(str(ROOT / "scripts/ci/jit/launcher-windows.example.json"))
         path = [entry.lower() for entry in windows["runner_path"]]
         for entry in ("c:\\rawlabci\\python312", "c:\\rawlabci\\python312\\scripts",
@@ -152,13 +155,24 @@ class DocumentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             for key in ("GITHUB_TOKEN", "GH_TOKEN", "RAWLAB_JIT_TOKEN", "ACTIONS_RUNNER_HOOK_JOB_STARTED",
                         "ACTIONS_RUNNER_INPUT_JITCONFIG", "NPM_TOKEN", "AWS_SECRET_ACCESS_KEY", "RUNNER_TEMP",
-                        "my_password", "1BAD"):
+                        "my_password", "1BAD", "PATH", "Path"):
                 with self.subTest(key=key), self.assertRaisesRegex(ValueError, "runner_env"):
                     Host(directory if key == "GITHUB_TOKEN" else tempfile.mkdtemp(dir=directory),
                          runner_env={key: "x"})
             self.assertEqual(launcher.child_environment({"PATH": "/bin", "GH_TOKEN": "a", "RAWLAB_JIT_TOKEN": "b",
                                                          "ACTIONS_RUNNER_HOOK_JOB_STARTED": "c", "HOME": "/h"}),
                              {"PATH": "/bin", "HOME": "/h"})
+
+    def test_the_runner_path_is_runner_path_or_the_launchers_own(self):
+        with tempfile.TemporaryDirectory() as directory:
+            host = Host(directory)
+            self.assertEqual(launcher.runner_path(host.config, host.document(slot=2), "/launcher"),
+                             f"{host.root / 'tools' / 'slot2'}:/usr/bin:/bin")
+            self.assertEqual(launcher.runner_path({**host.config, "runner_path": []}, host.document(), "/launcher"),
+                             "/launcher")
+        windows = launcher.load_config(str(ROOT / "scripts/ci/jit/launcher-windows.example.json"))
+        document = {"slot": 1, "work_folder": "C:\\RawLabCI\\work\\slot1"}
+        self.assertTrue(launcher.runner_path(windows, document, "").startswith("C:\\RawLabCI\\python312;"))
 
     def test_paths_with_quotes_are_refused(self):
         with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(ValueError, "quotes"):
@@ -193,6 +207,10 @@ class LauncherTests(unittest.TestCase):
             self.assertIn("jit=yes", report)
             self.assertIn("token=no", report)
             self.assertIn(f"TMPDIR={host.root / 'tmp' / 'slot1'}", report)
+            # Review M-1: run.sh and the listener never read a .path file; PATH is what the runner
+            # process starts with, so the launcher passes runner_path in its environment.
+            self.assertIn(f"path={host.root / 'tools' / 'slot1'}:/usr/bin:/bin\n", report)
+            self.assertIn("dotpath=no", report)
             self.assertIn(f"ACTIONS_RUNNER_HOOK_JOB_STARTED={host.hook_wrapper}\n", report)
             expectation = host.root / "runners" / f"{name()}.hook" / "expected.json"
             self.assertIn(f"RAWLAB_JIT_EXPECTATION={expectation}\n", report)

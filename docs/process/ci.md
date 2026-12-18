@@ -115,16 +115,18 @@ runner config at a time.
 - **Launcher** (`jit_launcher.py serve`, one per host, as the CI account): reads and deletes each job
   file at once, checks it against its own config (repository, pool, host, slot, label bound to the
   run id, work folder), unpacks the SHA-256-pinned runner archive into a fresh directory, writes
-  `.env`, `.path` and the expectation, starts `run.sh` / `run.cmd` as its own process group with
-  the config in `ACTIONS_RUNNER_INPUT_JITCONFIG` (the runner reads and clears it), and records that
-  process in a pid file for the guard (a runner whose pid file cannot be written is killed). One
-  runner per slot at a time, because a slot's work folder persists between jobs; a 6.5-hour
-  backstop stops a stuck runner; the runner directory is deleted when it exits. On the Mac mini it
+  `.env` and the expectation, starts `run.sh` / `run.cmd` as its own process group, and records that
+  process in a pid file for the guard (a runner whose pid file cannot be written is killed). The
+  runner starts with the config's `runner_path` as `PATH` (`run.sh`, `run.cmd` and the listener
+  never read a `.path` file; only the service wrapper `runsvc.sh` does) and the runner config in
+  `ACTIONS_RUNNER_INPUT_JITCONFIG` (the runner reads and clears it). One runner per slot at a time,
+  because a slot's work folder persists between jobs; a 6.5-hour backstop stops a stuck runner; the
+  runner directory is deleted when it exits. On the Mac mini it
   runs from the LaunchAgent `com.rawlab.jit-launcher.plist` in the CI account's login session,
   which iOS simulators need. Later pools: `rawlab-jit-launcher.service` (Linux) and
   `install-jit-launcher.ps1` (Windows startup task).
 - **Workflow on local runners**: steps branch on `runner.environment == 'self-hosted'`. Hosted
-  paths are unchanged. Local runners take Xcode from `DEVELOPER_DIR`, Python and Rust from `.path`,
+  paths are unchanged. Local runners take Xcode from `DEVELOPER_DIR`, Python and Rust from `PATH`,
   and job limits from `RAWLAB_CI_JOBS`, all set by the launcher config; missing Homebrew tools fail
   with `scripts/ci/require-tools.sh` instead of being installed. On the Mac mini, local macOS and
   iOS jobs use the Xcode 27.1 that the runner `.env` names; hosted macOS jobs use the image's default
@@ -153,8 +155,8 @@ comes from the launcher's install directory, never from the config.
 
 What this does not fix: the launcher and every runner still run as `rawlab-ci`, which owns the
 launcher config, the spool, the runner directories and its own `authorized_keys`. A trusted job
-that turns malicious can still change what future runners on that host do (their `.env`, `.path`
-or the config's `runner_path`), even though it cannot change the installed code. The delivery key
+that turns malicious can still change what future runners on that host do (their `.env` or
+the config's `runner_path`), even though it cannot change the installed code. The delivery key
 grants nothing beyond what `rawlab-ci` already has. Only ephemeral runner machines (a fresh VM per
 job) close this; they are future work.
 
