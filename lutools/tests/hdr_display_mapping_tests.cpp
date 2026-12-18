@@ -119,10 +119,11 @@ void testStatisticsRejectsInvalidBuffers() {
     bad = base; bad.height = 3; bad.stride_bytes = std::numeric_limits<uint64_t>::max() / 2;
     bad.size_bytes = std::numeric_limits<uint64_t>::max();
     check(analyze(bad).status == SONY2FUJI_STATUS_INVALID_ARGUMENT, "overflowing stride arithmetic rejected");
-    // 128MP 上限在读像素之前拒绝；size_bytes 虚报也不会越界读取。
-    bad = base; bad.width = 16000; bad.height = 8001; bad.stride_bytes = 16000ull * 12;
+    // 2 亿像素上限在读像素之前拒绝；size_bytes 虚报也不会越界读取。3x66666667 正好多一个像素，
+    // C ABI 无法核实缓冲区真实大小，上限一旦放过它就会去读这块并不存在的 2.4 GB。
+    bad = base; bad.width = 3; bad.height = 66666667; bad.stride_bytes = 3ull * 12;
     bad.size_bytes = bad.stride_bytes * bad.height;
-    check(analyze(bad).status == SONY2FUJI_STATUS_INVALID_ARGUMENT, "more than 128,000,000 pixels rejected");
+    check(analyze(bad).status == SONY2FUJI_STATUS_INVALID_ARGUMENT, "200,000,001 pixels rejected");
     bad = base; bad.pixel_format = SONY2FUJI_HDR_RGB8_SRGB;
     check(analyze(bad).status == SONY2FUJI_STATUS_INVALID_ARGUMENT, "non-float pixel format rejected");
     bad = base; bad.color_encoding = SONY2FUJI_HDR_DISPLAY_SRGB;
@@ -281,10 +282,10 @@ void testDisplayRejectsInvalidInput() {
           "mismatched SDR dimensions rejected");
     auto bad = hdr; bad.width = 0;
     check(call(&bad, &sdr, 2, 4, 0, out.data(), 32, 16) == SONY2FUJI_STATUS_INVALID_ARGUMENT, "zero-size plane rejected");
-    bad = hdr; bad.width = 16000; bad.height = 8001; bad.stride_bytes = 16000ull * 12; bad.size_bytes = bad.stride_bytes * 8001;
+    bad = hdr; bad.width = 3; bad.height = 66666667; bad.stride_bytes = 3ull * 12; bad.size_bytes = bad.stride_bytes * bad.height;
     check(call(&bad, nullptr, 2, 4, SONY2FUJI_HDR_DISPLAY_FALSE_COLOR, out.data(), std::numeric_limits<uint64_t>::max(),
-               16000ull * 8) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
-          "more than 128,000,000 pixels rejected");
+               3ull * 8) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+          "200,000,001 pixels rejected");
 
     std::vector<float> nanSdr{0.5f, 0.5f, 0.5f, 0.5f, kNaN, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
     auto nanSdrPlane = plane(nanSdr, 2, 2);

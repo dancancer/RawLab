@@ -1,4 +1,5 @@
 #include "platform/hdr_heif.h"
+#include "sony2fuji/pixel_limits.h"
 #include "core/cpu_executor.h"
 #include "core/parallel_pixels.h"
 #include "platform/hdr_metadata.h"
@@ -49,7 +50,7 @@ Context contextFromMemory(const void* data,size_t size) {
     Context context(heif_context_alloc(),heif_context_free);
     if (!context) throw std::bad_alloc();
     auto* limits=heif_context_get_security_limits(context.get());
-    limits->max_image_size_pixels=128000000;
+    limits->max_image_size_pixels=kMaxSourcePixels;
     heif_context_set_max_decoding_threads(context.get(), CpuExecutor::subBudget());
     checked(heif_context_read_from_memory_without_copy(context.get(),data,size,nullptr));
     return context;
@@ -169,7 +170,7 @@ File open(const void* data,size_t size) {
     if (heif_context_get_number_of_top_level_images(file.context.get())!=1) unsupported(kHdrReasonUnsupportedProtocol,"HEIF requires one primary image");
     heif_image_handle* primary=nullptr; checked(heif_context_get_primary_image_handle(file.context.get(),&primary)); file.primary.reset(primary);
     const int width=heif_image_handle_get_ispe_width(primary),height=heif_image_handle_get_ispe_height(primary);
-    if (width<=0 || height<=0 || uint64_t(width)*height>128000000) invalid("HEIF exceeds source pixel budget");
+    if (width<=0 || height<=0 || uint64_t(width)*height>kMaxSourcePixels) invalid("HEIF exceeds source pixel budget");
     if (heif_image_handle_has_alpha_channel(primary)) unsupported(kHdrReasonUnsupportedColor,"HDR source must be opaque");
     file.info.width=width; file.info.height=height;
     file.info.container=kHdrContainerHeif; file.info.orientation=orientation(file.context.get(),primary);
@@ -193,7 +194,7 @@ File open(const void* data,size_t size) {
         unsupported(kHdrReasonNotHdr,"HEIF contains no HDR gain map");
     }
     const int mapWidth=heif_image_handle_get_ispe_width(file.gain.get()),mapHeight=heif_image_handle_get_ispe_height(file.gain.get());
-    if (mapWidth<=0 || mapHeight<=0 || uint64_t(mapWidth)*mapHeight>128000000) invalid("Invalid Apple gain-map dimensions");
+    if (mapWidth<=0 || mapHeight<=0 || uint64_t(mapWidth)*mapHeight>kMaxSourcePixels) invalid("Invalid Apple gain-map dimensions");
     file.exif=exif(primary);
     if (!iso) {
         const float xmpHeadroom=appleMetadata(file.gain.get());
@@ -270,7 +271,7 @@ DecodedSDRImage decodeSDR(const void* data,size_t size) {
     const int width=heif_image_handle_get_ispe_width(primary);
     const int height=heif_image_handle_get_ispe_height(primary);
     const uint64_t nativePixels=uint64_t(std::max(width,0))*std::max(height,0);
-    if (!nativePixels || nativePixels>128000000)
+    if (!nativePixels || nativePixels>kMaxSourcePixels)
         invalid("HEIF exceeds source pixel budget");
     // Reserve the decoder canvas and the RGBA8 output before HEVC allocates
     // its planes; the actual oriented canvas is bounded by the same pixels.

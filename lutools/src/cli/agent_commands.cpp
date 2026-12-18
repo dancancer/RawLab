@@ -1,4 +1,5 @@
 #include "agent_commands.h"
+#include "sony2fuji/pixel_limits.h"
 #include "bsh_cli_report.h"
 #include "ipc_takeover_client.h"
 #include "raw_info.h"
@@ -700,7 +701,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                 {"tiff_bits_per_component", {8, 16}},
                 {"white_balance_modes", {"none", "relative"}},
                 {"alpha", "opaque_only"}, {"dynamic_range", "sdr"}, {"color_space", "srgb"},
-                {"backend", "cpu"}, {"max_pixels", 128000000}};
+                {"backend", "cpu"}, {"max_pixels", kMaxSourcePixels}};
 #endif
             if (hdrAvailable()) {
                 inputs.push_back("hdr_raster");

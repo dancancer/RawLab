@@ -1,4 +1,5 @@
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
+#include "sony2fuji/pixel_limits.h"
 #include "ffi/hdr_session.h"
 #include "ffi/session_internal.h"
 #include "core/bsh_diagnostics.h"
@@ -623,14 +624,14 @@ sony2fuji_status encodeHdrDisplay8Buffer(
     }
 }
 
-// 显示统计与映射按 float 索引行，因此另需 4 字节对齐与 128MP 栅格上限。
+// 显示统计与映射按 float 索引行，因此另需 4 字节对齐与像素数上限（kMaxSourcePixels）。
 bool validateHdrDisplayPlane(const sony2fuji_hdr_buffer_v1* plane, sony2fuji_status& outError) noexcept {
     if (!plane) {
         outError = SONY2FUJI_STATUS_INVALID_ARGUMENT;
         return false;
     }
     if (!validateHdrFloatSourceFor8Bit(plane, outError)) return false;
-    if (uint64_t(plane->width) * plane->height > 128000000u || plane->stride_bytes % sizeof(float) != 0 ||
+    if (uint64_t(plane->width) * plane->height > kMaxSourcePixels || plane->stride_bytes % sizeof(float) != 0 ||
         reinterpret_cast<uintptr_t>(plane->data) % alignof(float) != 0) {
         outError = SONY2FUJI_STATUS_INVALID_ARGUMENT;
         return false;
@@ -660,7 +661,7 @@ sony2fuji_status sony2fuji_hdr_geometry_size(uint32_t nativeWidth, uint32_t nati
     return boundary(diagnostic, [&] {
         validateRequestVersion(request);
         if (!width || !height || width == height || !nativeWidth || !nativeHeight ||
-            uint64_t(nativeWidth) * nativeHeight > 128000000 || request->flip_horizontal > 1 || request->flip_vertical > 1)
+            uint64_t(nativeWidth) * nativeHeight > kMaxSourcePixels || request->flip_horizontal > 1 || request->flip_vertical > 1)
             fail(SONY2FUJI_HDR_REASON_INVALID_ARGUMENT, SONY2FUJI_HDR_FIELD_REQUEST, "Invalid HDR geometry dimensions");
         const GeometryOptions geo{request->crop_x, request->crop_y, request->crop_width, request->crop_height,
             request->quarter_turns, request->flip_horizontal != 0, request->flip_vertical != 0,
@@ -1469,7 +1470,7 @@ sony2fuji_status sony2fuji_hdr_geometry_size_json(
 ) {
     return boundary(diagnostic, [&] {
         if (!width || !height || width == height || !native_width || !native_height ||
-            uint64_t(native_width) * native_height > 128000000 ||
+            uint64_t(native_width) * native_height > kMaxSourcePixels ||
             (exec_options && (overlaps(exec_options, sizeof(*exec_options), width, sizeof(*width)) ||
                               overlaps(exec_options, sizeof(*exec_options), height, sizeof(*height))))) {
             fail(SONY2FUJI_HDR_REASON_INVALID_ARGUMENT, SONY2FUJI_HDR_FIELD_REQUEST, "Invalid HDR geometry dimensions");
@@ -2138,7 +2139,7 @@ sony2fuji_status sony2fuji_hdr_geometry_size_committed(
 ) {
     return boundary(diagnostic, [&] {
         if (!width || !height || width == height || !native_width || !native_height ||
-            uint64_t(native_width) * native_height > 128000000 ||
+            uint64_t(native_width) * native_height > kMaxSourcePixels ||
             (exec_options && (overlaps(exec_options, sizeof(*exec_options), width, sizeof(*width)) ||
                               overlaps(exec_options, sizeof(*exec_options), height, sizeof(*height))))) {
             fail(SONY2FUJI_HDR_REASON_INVALID_ARGUMENT, SONY2FUJI_HDR_FIELD_REQUEST, "Invalid HDR geometry dimensions");

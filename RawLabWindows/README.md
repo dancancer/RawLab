@@ -9,7 +9,7 @@
 
 Agent v08 接入了共享 v4 JSON/CLI、普通 JPEG/PNG/经典 TIFF 和默认单张预览。
 Windows 也可用随包 libheif 导入普通 SDR HEIF/HEIC。普通图像输入接受不透明的 8 位 SDR RGB 和 16 位整数 RGB PNG/经典 TIFF，
-源图上限为 1.28 亿像素。导入应用图像方向，并将带色彩标记的图像转为 sRGB。
+源图上限为 2 亿像素。导入应用图像方向，并将带色彩标记的图像转为 sRGB。
 带增益图的 HDR HEIF 使用下述 HDR 入口。
 新窗口、重新打开及历史恢复默认关闭对比；同图手动选择的并排/滑动会保留到切图。
 Windows 各轮实测源码快照、限制及物理项目见 Agent v08 验证记录 (`docs/archive/verification/windows/VERIFICATION-agent-v08.md` in git history `079a60a7b`)；历史源码验证不替代最终候选包验收。
@@ -82,7 +82,7 @@ Debug 构建不带 SDK。
 AI 降噪与 Mac 共用 float32 模型、640 分块、颜色桥接和缓存协议。普通 Bayer 使用
 DualDn，噪声参数来自匹配标定或当前 RAW 的通用估计；X-Trans、线性/Stage3 DNG 及
 不能可靠进入 DualDn 的输入使用 Restormer RGB 路径。支持范围依赖原生全尺寸解码，
-预算上限为 128 MP，不等于所有机型均完成画质认证。
+像素上限为 200 MP，不等于所有机型均完成画质认证；实际能否处理还取决于本机可用内存。
 开发构建默认不含 AI，可用 `-AIDenoise` 仅编译运行时（不内置模型），或用 `-DualDnModel` 随包复制模型做本地/CI 验证；正式发布包（`-ReleasePackage`）内置 DirectML 运行时与 `ai-model-catalog.json`、不打包模型权重（首次使用由用户在应用内按需下载，从早期内置模型版本升级也需下载一次），见[桌面发布流程](../docs/process/desktop-release.md)。本地 GPU 验证使用
 [模型导出工具](../lutools/tools/dualdn/README.md)生成基础 ONNX 包后构建：
 

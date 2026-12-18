@@ -1,4 +1,5 @@
 #include "test_harness.h"
+#include "platform/display_image.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 
@@ -225,6 +226,60 @@ bool insertPngChunk(const std::filesystem::path& path, const char* type,
     return output.good();
 }
 
+
+// 只有文件头、像素数据是填充字节的 PNG。ImageIO 只在压缩数据量与宽高相称时才报告宽高，
+// 所以按 deflate 约 1000:1 的极限压缩比填充 IDAT；内容不是合法的压缩流，不会真正解码出整图。
+void writePaddedPngHeader(const std::filesystem::path& path, uint32_t width, uint32_t height) {
+    std::vector<uint8_t> bytes = {137, 80, 78, 71, 13, 10, 26, 10};
+    const auto put32 = [&](uint32_t value) {
+        for (int shift = 24; shift >= 0; shift -= 8) bytes.push_back(static_cast<uint8_t>(value >> shift));
+    };
+    const auto appendChunk = [&](const char* type, const std::vector<uint8_t>& payload) {
+        put32(static_cast<uint32_t>(payload.size()));
+        const size_t start = bytes.size();
+        bytes.insert(bytes.end(), type, type + 4);
+        bytes.insert(bytes.end(), payload.begin(), payload.end());
+        put32(static_cast<uint32_t>(crc32(0, bytes.data() + start, bytes.size() - start)));
+    };
+    std::vector<uint8_t> header;
+    for (const uint32_t value : {width, height})
+        for (int shift = 24; shift >= 0; shift -= 8) header.push_back(static_cast<uint8_t>(value >> shift));
+    header.insert(header.end(), {8, 2, 0, 0, 0});
+    appendChunk("IHDR", header);
+    const uint64_t rawBytes = (uint64_t(width) * 3u + 1u) * height;
+    appendChunk("IDAT", std::vector<uint8_t>(static_cast<size_t>(rawBytes / 1000u + 1u), 0));
+    appendChunk("IEND", {});
+    std::ofstream output(path, std::ios::binary | std::ios::trunc);
+    output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+}
+
+// #933：Mac 显示图上限 2 亿像素的运行时边界。走有界缩略图解码，内存只有几十 MB；
+// 上限内的尺寸会调用一次 ImageIO，超过上限在调用 ImageIO 之前拒绝。
+// ImageIO 自己读不出百万级高度的 PNG，所以超上限不用 3x66666667，改用最接近上限的 14041x14244（多 4 个像素）。
+void checkPixelCapHeaders(const std::filesystem::path& root) {
+    struct HeaderCase { const char* name; uint32_t width, height; bool withinCap; };
+    for (const auto& header : {HeaderCase{"over-128m.png", 16001, 8000, true},
+                               HeaderCase{"exactly-200m.png", 20000, 10000, true},
+                               HeaderCase{"over-200m.png", 14041, 14244, false}}) {
+        const auto path = root / header.name;
+        writePaddedPngHeader(path, header.width, header.height);
+        sony2fuji::resetDisplayImageDecodeCount();
+        sony2fuji_buffer buffer{};
+        uint32_t sourceWidth = 0, sourceHeight = 0;
+        const auto status = sony2fuji_load_display_preview(path.u8string().c_str(), 256, &buffer,
+                                                           &sourceWidth, &sourceHeight);
+        const uint64_t decodes = sony2fuji::displayImageDecodeCount();
+        if (header.withinCap) {
+            checkPass(status == SONY2FUJI_STATUS_OK && decodes == 1 && buffer.width == 256 &&
+                      sourceWidth == header.width && sourceHeight == header.height,
+                      std::string(header.name) + " passes the Mac pixel check and reaches a bounded ImageIO decode");
+        } else {
+            checkPass(status == SONY2FUJI_STATUS_UNSUPPORTED && decodes == 0 && !buffer.data,
+                      std::string(header.name) + " is rejected before ImageIO decodes it");
+        }
+        sony2fuji_release_buffer(&buffer);
+    }
+}
 
 CFDictionaryRef orientationProperties(uint32_t orientation) {
     auto* number = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &orientation);
@@ -1087,6 +1142,7 @@ void runAppleTests() {
         sony2fuji_release_buffer(&buffer);
     }
 
+    checkPixelCapHeaders(root);
     CGColorSpaceRelease(sRGB);
 }
 
@@ -1095,6 +1151,12 @@ void runAppleTests() {
 } // namespace
 
 int main() {
+    // #933：iOS 显示图解码前没有内存准入，暂时保持移动端 128 MP；Mac 跟随 200 MP 源图上限。
+    // 两个分支都在这里核对，Mac 构建也能发现 iOS 分支被改掉。
+    checkPass(sony2fuji::displayImagePixelLimit(true) == 128'000'000ull,
+              "iOS display decode keeps the 128 MP mobile raster cap");
+    checkPass(sony2fuji::displayImagePixelLimit(false) == 200'000'000ull,
+              "Mac display decode follows the 200 MP source cap");
 #if defined(__APPLE__)
     runAppleTests();
 #else

@@ -313,9 +313,14 @@ PNG/TIFF, floating-point/HDR, multi-frame/page and CMYK inputs are rejected.
 Untagged grayscale/indexed images are not inferred to use
 a particular gray transfer function and are rejected.
 
-Raster import adapters accept up to 128,000,000 source pixels, including the
-roughly 102–105 MP dimensions of 100 MP medium-format cameras. Apple, Windows
-and Android's 8-bit adapters use the same budget; the CLI advertises it in `raster_input`.
+Raster import adapters on macOS and Windows accept up to 200,000,000 source
+pixels, the shared core limit (`kMaxSourcePixels` in `include/sony2fuji/pixel_limits.h`)
+that also bounds HDR, AI, X3F and ProRAW canvases. It covers 150 MP medium-format
+files such as the Phase One IQ4; the CLI advertises it in `raster_input`.
+iOS display-image decoding and Android's 8-bit Bitmap import keep 128,000,000
+pixels for now (`kMaxMobileRasterPixels`, #933): they have no memory admission
+before decoding, so an oversized image is more likely to get the app killed than
+to fail cleanly. Mobile HDR paths admit memory first and follow `kMaxSourcePixels`.
 Android integer PNG16 has a separate 32,000,000-pixel decode limit: its 8-byte
 output plus decoder/orientation buffers would otherwise exceed 2 GB near 128 MP.
 The check runs before pixel decoding and reports the PNG16-specific limit.

@@ -418,6 +418,11 @@ int main(int argc, char** argv) {
             nativeWidth==3000 && nativeHeight==8000,"invalid geometry query changed output bounds");
         require(sony2fuji_hdr_geometry_size(0,6000,&settings,&nativeWidth,&nativeHeight,&diagnostic)==SONY2FUJI_STATUS_INVALID_ARGUMENT,
             "native geometry query accepted zero dimensions");
+        // 像素上限边界（#933）：恰好 2 亿像素可用，多一个像素（3x66666667）即拒绝，且不改输出。
+        require(sony2fuji_hdr_geometry_size(20000,10000,&settings,&nativeWidth,&nativeHeight,&diagnostic)==SONY2FUJI_STATUS_OK &&
+            nativeWidth==20000 && nativeHeight==10000,"geometry query rejected a canvas of exactly 200,000,000 pixels");
+        require(sony2fuji_hdr_geometry_size(3,66666667,&settings,&nativeWidth,&nativeHeight,&diagnostic)==SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+            nativeWidth==20000 && nativeHeight==10000,"geometry query accepted 200,000,001 pixels");
         require(sony2fuji_hdr_geometry_size(8000,6000,&settings,nullptr,&nativeHeight,&diagnostic)==SONY2FUJI_STATUS_INVALID_ARGUMENT,
             "native geometry query accepted a null output");
         auto render = [&] { return sony2fuji_hdr_render(session, &source.pair, &settings, &output, &diagnostic); };

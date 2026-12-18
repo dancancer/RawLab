@@ -818,7 +818,7 @@ def test_t2_f09_03(cabi_driver, e2e_config, phase):
 @pytest.mark.feature("F09")
 @pytest.mark.parity_always
 def test_t2_f09_04(cli_driver, cabi_driver, e2e_config, e2e_tmp, phase):
-    """T2-F09-04: Huge long_edge=65535 and >128MP ceiling cleanly reject or clamp without abort/OOM."""
+    """T2-F09-04: Huge long_edge=65535 and >200MP ceiling cleanly reject or clamp without abort/OOM."""
     dng = e2e_config.fixture("linear-uncompressed.dng")
     rec_file = e2e_tmp / "huge_edge.json"
     rec_file.write_text(
@@ -836,7 +836,7 @@ def test_t2_f09_04(cli_driver, cabi_driver, e2e_config, e2e_tmp, phase):
     # limit_long_edge never enlarges beyond native 24x32
     assert res_prev.envelope["result"]["width"] == 24 and res_prev.envelope["result"]["height"] == 32
 
-    # >128MP ceiling in C ABI (16384x16384 = 268MP) must reject cleanly with INVALID_ARGUMENT
+    # >200MP ceiling in C ABI (16384x16384 = 268MP) must reject cleanly with INVALID_ARGUMENT
     hdr_res = cabi_driver.run_json_payload(
         "hdr-display",
         {"width": 16384, "height": 16384, "hdr": [1.0, 1.0, 1.0], "sdr": [0.5, 0.5, 0.5]},
@@ -844,7 +844,7 @@ def test_t2_f09_04(cli_driver, cabi_driver, e2e_config, e2e_tmp, phase):
     )
     assert hdr_res.returncode == 0 and not hdr_res.ok
     assert hdr_res.data["display_status"] == 1
-    phase.record_metrics(clamped_w=24, clamped_h=32, over_128mp_status=hdr_res.data["display_status"])
+    phase.record_metrics(clamped_w=24, clamped_h=32, over_cap_status=hdr_res.data["display_status"])
 
 
 @pytest.mark.tier2

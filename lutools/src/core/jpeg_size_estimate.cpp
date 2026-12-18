@@ -1,4 +1,5 @@
 #include "core/jpeg_size_estimate.h"
+#include "sony2fuji/pixel_limits.h"
 
 #include <algorithm>
 #include <cmath>
@@ -16,7 +17,6 @@
 namespace sony2fuji {
 namespace {
 
-constexpr uint32_t kMaxJpegDimension = 65500u;
 constexpr uint32_t kMaxSampleEdge = 512u;
 constexpr uint64_t kSampleHeaderBytes = 623u;
 constexpr double kMaxAspectMismatchRatio = 0.05;
@@ -180,11 +180,11 @@ bool computeJpegExportDimensions(
     uint32_t& outWidth,
     uint32_t& outHeight
 ) noexcept {
-    if (nativeWidth == 0 || nativeHeight == 0 || longEdge > kMaxJpegDimension) {
+    if (nativeWidth == 0 || nativeHeight == 0 || longEdge > kMaxJpegSide) {
         return false;
     }
     const uint32_t maxEdge = std::max(nativeWidth, nativeHeight);
-    if (longEdge == 0 && maxEdge > kMaxJpegDimension) {
+    if (longEdge == 0 && maxEdge > kMaxJpegSide) {
         return false;
     }
     uint32_t width = 0;
@@ -198,7 +198,7 @@ bool computeJpegExportDimensions(
             return false;
         }
     }
-    if (width == 0 || height == 0 || width > kMaxJpegDimension || height > kMaxJpegDimension) {
+    if (width == 0 || height == 0 || width > kMaxJpegSide || height > kMaxJpegSide) {
         return false;
     }
     outWidth = width;

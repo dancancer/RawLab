@@ -401,7 +401,7 @@ sony2fuji_status sony2fuji_hdr_encode_rgba8_into(
     uint64_t dst_stride_bytes
 );
 
-// HDR luminance histogram of a linear-sRGB RGB32F buffer (at most 128,000,000 pixels).
+// HDR luminance histogram of a linear-sRGB RGB32F buffer (at most 200,000,000 pixels).
 // Rec.709 luminance is evaluated in double precision and binned over [-8, +8] EV at
 // 16 bins per EV into the caller's SONY2FUJI_HDR_LUMINANCE_BINS counters; luminance <= 0
 // counts in bin 0. above_white counts luminance > 1 and peak_luminance is max(1, luminance)
@@ -433,7 +433,7 @@ typedef enum sony2fuji_hdr_display_flag {
     SONY2FUJI_HDR_DISPLAY_CLAMP_SDR = 8,    // clamp the shown SDR plane to [0, 1]
     SONY2FUJI_HDR_DISPLAY_BGRA8_SRGB = 16   // sRGB-encoded opaque BGRA8 instead of linear RGBA16F (alpha 1)
 } sony2fuji_hdr_display_flag;
-// Maps an HDR/SDR pair of equal size (linear-sRGB RGB32F, at most 128,000,000 pixels) into the
+// Maps an HDR/SDR pair of equal size (linear-sRGB RGB32F, at most 200,000,000 pixels) into the
 // caller's dst: 8 bytes per pixel for RGBA16F, 4 for BGRA8. content_headroom must be finite and
 // >= 1. Invalid arguments or non-finite samples return SONY2FUJI_STATUS_INVALID_ARGUMENT; an
 // RGBA16F channel beyond +-65504 returns SONY2FUJI_STATUS_PROCESSING_ERROR. dst is undefined

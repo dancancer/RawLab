@@ -1,4 +1,5 @@
 #include "dualdn_geometry.h"
+#include "sony2fuji/pixel_limits.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -7,7 +8,7 @@
 namespace sony2fuji::ai {
 namespace {
 size_t pixelCount(int width, int height) {
-    if (width < 1 || height < 1 || uint64_t(width) * height > 128000000)
+    if (width < 1 || height < 1 || uint64_t(width) * height > kMaxSourcePixels)
         throw std::invalid_argument("DualDn image exceeds the supported pixel budget");
     return size_t(width) * height;
 }
@@ -22,7 +23,7 @@ void validatePackedGeometry(const PackedBayer& packed) {
 }
 
 int reflectIndex(int position, int length) {
-    if (length < 1 || length > 128000000) throw std::invalid_argument("invalid reflection extent");
+    if (length < 1 || uint64_t(length) > kMaxSourcePixels) throw std::invalid_argument("invalid reflection extent");
     if (length == 1) return 0;
     const int64_t period = 2 * int64_t(length - 1);
     const int64_t folded = ((int64_t(position) % period) + period) % period;

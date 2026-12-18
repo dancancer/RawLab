@@ -1,4 +1,5 @@
 #include "platform/display_image.h"
+#include "sony2fuji/pixel_limits.h"
 #include "platform/hdr_heif.h"
 #include "core/jpeg_mpf.h"
 #include "core/tiff_ifd.h"
@@ -40,7 +41,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr uint64_t kMaxDisplayPixels = 128000000ull;
+constexpr uint64_t kMaxDisplayPixels = sony2fuji::kMaxSourcePixels;
 constexpr size_t kMetadataChunkLimit = 16u * 1024u * 1024u;
 constexpr size_t kAlphaTileBytes = 4u * 1024u * 1024u;
 constexpr uint64_t kMaxInMemoryRasterBytes = 32ull * 1024ull * 1024ull;

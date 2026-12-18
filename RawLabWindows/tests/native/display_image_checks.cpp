@@ -979,9 +979,16 @@ int main(int argc, char** argv) {
                     "A truncated Exif APP1 segment is rejected cleanly");
         }
 
-        const auto oversized = root / "over-128m.png";
-        writePngHeader(oversized, 16001, 8000);
-        reject(oversized, SONY2FUJI_STATUS_UNSUPPORTED);
+        // 像素上限 2 亿（#933）：只有文件头的 PNG 过了上限后才会因为缺像素数据失败，超过一个像素则在解码前拒绝。
+        struct HeaderCase { const char* name; uint32_t width, height; };
+        for (const auto& header : {HeaderCase{"over-128m.png", 16001, 8000}, HeaderCase{"exactly-200m.png", 20000, 10000}}) {
+            writePngHeader(root / header.name, header.width, header.height);
+            rejectEither(root / header.name, SONY2FUJI_STATUS_PROCESSING_ERROR, SONY2FUJI_STATUS_OUT_OF_MEMORY,
+                "A PNG header within the 200 MP cap passes the pixel check");
+        }
+        const auto oversized = root / "over-200m.png";
+        writePngHeader(oversized, 3, 66666667);
+        reject(oversized, SONY2FUJI_STATUS_UNSUPPORTED, "A PNG header one pixel over the 200 MP cap is rejected before decoding");
 
         write(root / "corrupt.png", {137,80,78,71}); reject(root / "corrupt.png", SONY2FUJI_STATUS_PROCESSING_ERROR);
         reject(root / "missing.jpg", SONY2FUJI_STATUS_IO_ERROR);

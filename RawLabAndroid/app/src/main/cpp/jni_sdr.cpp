@@ -201,6 +201,7 @@ BitmapPixels::BitmapPixels(JNIEnv* e, jobject bitmap, jint width, jint height, j
         return;
     }
     if (format == SONY2FUJI_PIXEL_RGBA16) {
+        // 移动端栅格上限（lutools 的 kMaxMobileRasterPixels，128 MP，#933），不跟随 200 MP 的源图上限。
         if (width <= 0 || height <= 0 || uint64_t(width) * height > 128000000) {
             throw std::invalid_argument("Invalid display buffer dimensions");
         }

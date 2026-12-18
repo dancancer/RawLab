@@ -1,4 +1,5 @@
 #include "platform/display_image.h"
+#include "sony2fuji/pixel_limits.h"
 #include "core/jpeg_mpf.h"
 
 #include <algorithm>
@@ -28,7 +29,13 @@
 
 namespace {
 
-constexpr uint64_t kMaxDisplayPixels = 128000000ull;
+// iOS 保持 128 MP 的原因见 kMaxMobileRasterPixels；移动端随 #933 的 G7 再评估。
+#if defined(__APPLE__) && TARGET_OS_IPHONE && !(defined(TARGET_OS_MACCATALYST) && TARGET_OS_MACCATALYST)
+constexpr bool kMobileRasterHost = true;
+#else
+constexpr bool kMobileRasterHost = false;
+#endif
+constexpr uint64_t kMaxDisplayPixels = sony2fuji::displayImagePixelLimit(kMobileRasterHost);
 
 std::string lowerExtension(const char* path) {
     if (!path) return {};

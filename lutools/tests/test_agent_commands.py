@@ -211,7 +211,7 @@ class AgentCommands(unittest.TestCase):
                     "gpu_force": expected_gpu_force, "preview": "complete_source",
                 })
                 if sys.platform in ("darwin", "win32"):
-                    self.assertEqual(result["result"]["raster_input"]["max_pixels"], 128_000_000)
+                    self.assertEqual(result["result"]["raster_input"]["max_pixels"], 200_000_000)
                     self.assertEqual(result["result"]["raster_input"]["bits_per_component"], [8, 16])
                     self.assertEqual(result["result"]["raster_input"]["tiff_bits_per_component"], [8, 16])
                     self.assertEqual(result["result"]["raster_input"]["white_balance_modes"], ["none", "relative"])

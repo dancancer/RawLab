@@ -3,6 +3,7 @@
 #include "gpu/denoise.h"
 #include "gpu/image_stats.h"
 #include "gpu/metal_library_loader.h"
+#include "gpu/metal_texture_limits.h"
 #include "gpu/photo_metal_shaders.h"
 #include "gpu/metal_dcp_shader.h"
 #include "gpu/metal_effects_shader.h"
@@ -1760,6 +1761,12 @@ bool renderPhotoMetalImpl(
             return failWith(sony2fuji::GpuFailureKind::Unsupported,
                 sony2fuji::GpuBackendFault::UnsupportedCapability,
                 "IOSurface dimensions or stride are incompatible with render target");
+        }
+        // 超限描述符会让 Metal 断言终止进程；报告不支持后调用方改走 CPU 缓冲区路径。
+        if (!sony2fuji::gpu::metalTex2DFits(context.device, targetWidth, targetHeight)) {
+            return failWith(sony2fuji::GpuFailureKind::Unsupported,
+                sony2fuji::GpuBackendFault::UnsupportedCapability,
+                "Target GPU surface exceeds the Metal 2D texture size limit");
         }
         MTLTextureDescriptor* desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:mtlFormat
                                                                                       width:targetWidth

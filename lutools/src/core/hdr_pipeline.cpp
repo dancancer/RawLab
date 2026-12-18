@@ -1,4 +1,5 @@
 #include "core/hdr_pipeline.h"
+#include "sony2fuji/pixel_limits.h"
 
 #include "core/hdr_look.h"
 #include "core/hdr_progress.h"
@@ -176,7 +177,7 @@ void validateBufferDescriptor(const BufferViewDescriptor& b, bool isHDR) {
     const bool srgb8 = !isHDR && b.isDisplaySrgb8;
     const uint64_t row = uint64_t(b.width) * (linear ? 12 : 3);
     if ((!linear && !srgb8) || !b.data || !b.width || !b.height ||
-        uint64_t(b.width) * b.height > 128000000 || b.strideBytes < row ||
+        uint64_t(b.width) * b.height > kMaxSourcePixels || b.strideBytes < row ||
         (b.height > 1 && b.strideBytes > (std::numeric_limits<uint64_t>::max() - row) / (b.height - 1))) {
         fail(kHdrReasonInvalidBuffer, field, "Invalid HDR pixels, dimensions, format or stride");
     }
@@ -243,7 +244,7 @@ void validatePairInputs(const BufferViewDescriptor& hdrBuffer, const BufferViewD
     validateHeadroomIdentity(identity.sourceHeadroom, identity.sourceHeadroomKind, kHdrFieldSource);
     if (hdrBuffer.width != sdrBuffer.width || hdrBuffer.height != sdrBuffer.height ||
         identity.orientationApplied != 1 || !identity.nativeWidth || !identity.nativeHeight ||
-        uint64_t(identity.nativeWidth) * identity.nativeHeight > 128000000 ||
+        uint64_t(identity.nativeWidth) * identity.nativeHeight > kMaxSourcePixels ||
         identity.sourceIntent > 1 || identity.renderIntent > 1 || identity.isProxy > 1) {
         fail(kHdrReasonInvalidBuffer, kHdrFieldSource, "Invalid HDR pair identity or canvases");
     }
@@ -1053,7 +1054,7 @@ HDRStreamResult exportRowStream(const StreamSourceSpec& source, const HDRRenderO
         fail(kHdrReasonPreviewSource, kHdrFieldSource, "Stream export requires a complete oriented FINAL source");
     }
     if (!source.nativeWidth || !source.nativeHeight ||
-        uint64_t(source.nativeWidth) * source.nativeHeight > 128000000 ||
+        uint64_t(source.nativeWidth) * source.nativeHeight > kMaxSourcePixels ||
         !source.decodeRevision || !source.decoderIdentifier || !*source.decoderIdentifier ||
         !source.rows.read || !source.rows.finish ||
         (config.metadataPolicy & kHdrMetadataPolicyMask) != kHdrMetadataIsoXmp ||

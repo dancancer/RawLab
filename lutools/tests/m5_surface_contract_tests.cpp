@@ -441,6 +441,98 @@ void testMetalHdrDisplaySurface() {
                   "hdr_display_surface returns UNSUPPORTED when HDR GPU mode is Off");
     }
 }
+
+// Metal 2D 纹理边长上限是 16384。超限描述符会让 Metal 在框架内部断言并终止进程，
+// 下面的用例真实调用 Metal：去掉尺寸检查后进程以 134 退出，走不到后面的断言。
+constexpr uint32_t kMetalTextureSide = 16384;
+
+sony2fuji_status hdrDisplaySurfaceStatus(uint32_t w) {
+    const uint32_t h = 8;
+    std::vector<float> hdrData(static_cast<size_t>(w) * h * 3u, 0.5f);
+    std::vector<float> sdrData(static_cast<size_t>(w) * h * 3u, 0.4f);
+    sony2fuji_hdr_buffer_v1 hdrPlane{};
+    hdrPlane.version = 1u;
+    hdrPlane.struct_size = sizeof(hdrPlane);
+    hdrPlane.data = hdrData.data();
+    hdrPlane.size_bytes = hdrData.size() * sizeof(float);
+    hdrPlane.width = w;
+    hdrPlane.height = h;
+    hdrPlane.stride_bytes = w * 3u * sizeof(float);
+    hdrPlane.pixel_format = SONY2FUJI_HDR_RGB32F_LINEAR;
+    hdrPlane.color_encoding = SONY2FUJI_HDR_LINEAR_SRGB;
+    sony2fuji_hdr_buffer_v1 sdrPlane = hdrPlane;
+    sdrPlane.data = sdrData.data();
+
+    IOSurfaceHolder surf;
+    surf.ref = createTestIOSurface(w, h, 8, 'RGhA');
+    checkPass(surf.ref != nullptr, "create wide RGBA16F IOSurface");
+    if (!surf.ref) return SONY2FUJI_STATUS_PROCESSING_ERROR;
+    sony2fuji_gpu_surface_desc_v1 desc{};
+    desc.version = SONY2FUJI_GPU_SURFACE_DESC_V1_VERSION;
+    desc.struct_size = sizeof(desc);
+    desc.surface_kind = SONY2FUJI_GPU_SURFACE_METAL_IOSURFACE;
+    desc.pixel_format = SONY2FUJI_PIXEL_RGBA16;
+    desc.width = w;
+    desc.height = h;
+    desc.stride_bytes = static_cast<uint32_t>(IOSurfaceGetBytesPerRow(surf.ref));
+    desc.native_handle = surf.ref;
+    return sony2fuji_hdr_display_surface(&hdrPlane, &sdrPlane, 4.0f, 4.0f, 0u, &desc);
+}
+
+sony2fuji_status renderSurfaceStatus(uint32_t w, sony2fuji_gpu_mode mode) {
+    const uint32_t h = 8;
+    std::vector<uint8_t> srcRgb(static_cast<size_t>(w) * h * 3u, 128);
+    sony2fuji_render_options_v1 opts{};
+    opts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+    opts.struct_size = sizeof(opts);
+    opts.input_type = SONY2FUJI_INPUT_BUFFER;
+    opts.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
+    opts.input_pixels = srcRgb.data();
+    opts.input_width = w;
+    opts.input_height = h;
+    opts.input_color_space = SONY2FUJI_COLOR_SRGB;
+    opts.intent = SONY2FUJI_INTENT_PREVIEW;
+    opts.size_mode = SONY2FUJI_SIZE_EXACT;
+    opts.target_width = w;
+    opts.target_height = h;
+    opts.output_target = SONY2FUJI_TARGET_GPU_SURFACE;
+    opts.output_format = SONY2FUJI_OUTPUT_RGBA8;
+
+    IOSurfaceHolder surf;
+    surf.ref = createTestIOSurface(w, h, 4, 'BGRA');
+    checkPass(surf.ref != nullptr, "create wide BGRA IOSurface");
+    if (!surf.ref) return SONY2FUJI_STATUS_PROCESSING_ERROR;
+    sony2fuji_gpu_surface_desc_v1 desc{};
+    desc.version = SONY2FUJI_GPU_SURFACE_DESC_V1_VERSION;
+    desc.struct_size = sizeof(desc);
+    desc.surface_kind = SONY2FUJI_GPU_SURFACE_METAL_IOSURFACE;
+    desc.pixel_format = SONY2FUJI_PIXEL_BGRA8;
+    desc.width = w;
+    desc.height = h;
+    desc.stride_bytes = static_cast<uint32_t>(IOSurfaceGetBytesPerRow(surf.ref));
+    desc.native_handle = surf.ref;
+    sony2fuji_session* session = createSessionWithGpu(mode);
+    checkPass(session != nullptr, "create session for wide surface render");
+    if (!session) return SONY2FUJI_STATUS_PROCESSING_ERROR;
+    const sony2fuji_status status = sony2fuji_session_render_surface(session, &opts, nullptr, &desc, nullptr, nullptr);
+    sony2fuji_session_destroy(session);
+    return status;
+}
+
+void testMetalSurfacesRespectTextureSizeLimit() {
+    checkPass(hdrDisplaySurfaceStatus(kMetalTextureSide) == SONY2FUJI_STATUS_OK,
+              "hdr_display_surface accepts a surface exactly at the Metal texture limit");
+    checkPass(hdrDisplaySurfaceStatus(kMetalTextureSide + 1u) == SONY2FUJI_STATUS_UNSUPPORTED,
+              "hdr_display_surface reports UNSUPPORTED one pixel over the Metal texture limit");
+    checkPass(hdrDisplaySurfaceStatus(17280u) == SONY2FUJI_STATUS_UNSUPPORTED,
+              "hdr_display_surface reports UNSUPPORTED for a 17280-wide (Sony pixel-shift) surface");
+    for (const auto mode : {SONY2FUJI_GPU_AUTO, SONY2FUJI_GPU_FORCE}) {
+        checkPass(renderSurfaceStatus(kMetalTextureSide, mode) == SONY2FUJI_STATUS_OK,
+                  "render_surface accepts a surface exactly at the Metal texture limit");
+        checkPass(renderSurfaceStatus(kMetalTextureSide + 1u, mode) == SONY2FUJI_STATUS_UNSUPPORTED,
+                  "render_surface reports UNSUPPORTED one pixel over the Metal texture limit");
+    }
+}
 #endif
 
 } // namespace
@@ -452,6 +544,7 @@ int main() {
 #if defined(__APPLE__) && defined(SONY2FUJI_ENABLE_METAL)
     testMetalIOSurfaceRenderAndStats();
     testMetalHdrDisplaySurface();
+    testMetalSurfacesRespectTextureSizeLimit();
 #endif
     return rawlab::test::failureCount() == 0 ? 0 : 1;
 }

@@ -1,4 +1,5 @@
 #include "ansel_runtime.h"
+#include "sony2fuji/pixel_limits.h"
 #include "ansel_math.h"
 #include "core/parallel_pixels.h"
 #include <algorithm>
@@ -19,7 +20,7 @@ void validateAnselInputs(const RAWBayerSource& source, const ModelPackage& packa
         throw std::invalid_argument("Invalid Ansel noise parameters");
     const int minDim = source.isXTrans() ? 6 : 2;
     if (source.width < minDim || source.height < minDim ||
-        uint64_t(source.width) * uint64_t(source.height) > 128000000 ||
+        uint64_t(source.width) * uint64_t(source.height) > kMaxSourcePixels ||
         source.pixels.size() != size_t(source.width) * size_t(source.height) ||
         !std::isfinite(source.white) || source.white > 65535.0f)
         throw std::invalid_argument("Invalid CFA source for Ansel denoising");
