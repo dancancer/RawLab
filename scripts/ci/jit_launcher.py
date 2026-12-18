@@ -605,8 +605,11 @@ class Launcher:
         return env
 
     def _own_processes(self):
-        """(pid, command line) of this account's processes."""
-        result = self._run(["/bin/ps", "-U", str(os.getuid()), "-o", "pid=,command="], capture_output=True, text=True)
+        """(pid, command line) of this account's processes. `-ww`: without it procps cuts each line to
+        80 columns whenever it finds no terminal width (as under pytest on a hosted runner), and a
+        slot path past that column would go unseen."""
+        result = self._run(["/bin/ps", "-ww", "-U", str(os.getuid()), "-o", "pid=,command="],
+                           capture_output=True, text=True)
         processes = []
         for line in result.stdout.splitlines():
             pid, _, command = line.strip().partition(" ")
@@ -696,7 +699,7 @@ class Launcher:
             os.kill(record["pid"], 0)
         except (ProcessLookupError, PermissionError):
             return False
-        result = self._run(["/bin/ps", "-o", "command=", "-p", str(record["pid"])], capture_output=True, text=True)
+        result = self._run(["/bin/ps", "-ww", "-o", "command=", "-p", str(record["pid"])], capture_output=True, text=True)
         return record["dir"].rstrip("/") + "/" in result.stdout
 
     def _kill(self, record, force):
