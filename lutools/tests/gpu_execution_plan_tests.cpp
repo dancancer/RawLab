@@ -1,16 +1,17 @@
 #include "test_harness.h"
-#include "core/gpu_admission.h"
+#include "core/edit_recipe_params.h"
 #include "core/gpu_execution_plan.h"
+#include "core/photo_gpu_stages.h"
+#include "core/pipeline_state.h"
+#include "core/render_params.h"
 #include "gpu/gpu_memory_budget.h"
 #include "gpu/stage_footprint.h"
 
 #include <algorithm>
-#include <cstring>
 #include <iostream>
 #include <string>
 
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
-#include "core/render_params.h"
 #include "gpu/d3d11_photo.h"
 #include "gpu/simulated_vram.h"
 #endif
@@ -72,6 +73,56 @@ const GpuStageSet kHeavy = kPhoto.with(S::ChromaDenoise).with(S::Atmosphere).wit
 // 门禁 mask 配方：线性渐变 + 局部去雾（空间操作）。
 const GpuStageSet kMask = kPhoto.with(S::LocalMasks).with(S::LocalMaskSpatial);
 const GpuStageSet kHeal = kPhoto.with(S::SpotHeal);
+
+RenderParams baseParams() {
+    RenderParams params;
+    params.inputType = RenderInputType::DisplayBuffer;
+    params.outputTarget = RenderOutputTarget::Buffer;
+    params.outputFormat = RenderOutputFormat::RGB8;
+    params.sizeMode = RenderSizeMode::Native;
+    params.intent = RenderIntent::Preview;
+    params.displayInput = true;
+    params.processingVersion = ProcessingVersion::C5V2;
+    return params;
+}
+
+// 与 scripts/release/gate-windows-vram.ps1 的配方对应。
+void applyHeavy(RenderParams& p) {
+    p.chromaDenoise = 1;
+    p.atmosphere.clarity = 0.3f;
+    p.atmosphere.dehaze = 0.2f;
+    p.atmosphere.texture = 0.2f;
+    p.effects.vignetteAmount = -0.3f;
+    p.effects.grainAmount = 20.0f;
+    p.sharpening = 0.6f;
+}
+
+void applyMask(RenderParams& p) {
+    LocalMaskLayer layer;
+    layer.id = "gate-mask";
+    MaskComponent linear;
+    linear.id = "lin";
+    linear.kind = MaskComponentKind::LinearGradient;
+    linear.linear = {{0.1f, 0.1f}, {0.9f, 0.9f}, 80.0f};
+    layer.components = {linear};
+    layer.adjustments.exposureEv = -0.4f;
+    layer.adjustments.dehaze = 0.2f;
+    p.localMasks.layers = {layer};
+}
+
+void applyHeal(RenderParams& p) {
+    SpotHealItem item;
+    item.id = "gate-heal";
+    item.mode = SpotHealMode::Heal;
+    item.shape = SpotHealShape::Circle;
+    item.sourceMode = SpotHealSourceMode::Manual;
+    item.radius = 0.03f;
+    item.feather = 45.0f;
+    item.opacity = 100.0f;
+    item.target = {0.50f, 0.50f};
+    item.source = {0.20f, 0.30f};
+    p.spotHeal.items = {item};
+}
 
 std::string gib(uint64_t bytes) {
     return std::to_string(double(bytes) / double(kGiB)).substr(0, 5) + " GiB";
@@ -257,32 +308,6 @@ void groupBytes() {
 }
 
 void registryComplete() {
-    // 每个 ActiveFeatures 标志都登记了占用阶段，且映射表里的成员指针各不相同、覆盖全部字段。
-    const ActiveFeatureStage* map = activeFeatureStages();
-    bool covered[kActiveFeatureCount] = {};
-    for (size_t i = 0; i < kActiveFeatureCount; ++i) {
-        const auto& entry = map[i];
-        RAWLAB_CHECK(entry.name != nullptr && entry.flag != nullptr, "entry " + std::to_string(i) + " is filled");
-        ActiveFeatures only;
-        only.*(entry.flag) = true;
-        bool raw[kActiveFeatureCount];
-        static_assert(sizeof(raw) == sizeof(ActiveFeatures), "ActiveFeatures is a plain bool array");
-        std::memcpy(raw, &only, sizeof(raw));
-        size_t set = 0, index = 0;
-        for (size_t k = 0; k < kActiveFeatureCount; ++k) {
-            if (raw[k]) { ++set; index = k; }
-        }
-        RAWLAB_CHECK(set == 1, std::string(entry.name) + " sets exactly one field");
-        RAWLAB_CHECK(!covered[index], std::string(entry.name) + " is mapped once");
-        covered[index] = true;
-        const auto stages = gpuStagesFor(only);
-        RAWLAB_CHECK((stages.bits & ~GpuStageSet::core().bits) != 0, std::string(entry.name) + " has a stage");
-        RAWLAB_CHECK((entry.stages.bits >> kGpuStageCount) == 0, std::string(entry.name) + " uses known stages");
-    }
-    for (size_t k = 0; k < kActiveFeatureCount; ++k) {
-        RAWLAB_CHECK(covered[k], "ActiveFeatures field #" + std::to_string(k) + " has a footprint");
-    }
-
     // 每个阶段的组都在登记表里，每个组都有尺度和名字；能放进 64 位掩码。
     for (size_t i = 0; i < kGpuStageCount; ++i) {
         const auto& stage = kGpuStageFootprints[i];
@@ -300,9 +325,82 @@ void registryComplete() {
     // 不能分带的阶段与 D3D11 原有的拒绝条件一致。
     RAWLAB_CHECK(!gpuStageFootprint(S::SpotHeal).bandable && !gpuStageFootprint(S::LocalMasks).bandable &&
         !gpuStageFootprint(S::SurfaceOutput).bandable, "pre-look stages and GPU surfaces need T0");
-    ActiveFeatures masks;
-    masks.localMasks = true;
-    RAWLAB_CHECK(gpuStagesFor(masks).has(S::LocalMaskSpatial), "the conservative map assumes spatial mask ops");
+}
+
+// 每个占显存的渲染参数各自带出它的阶段（photoGpuStages 是渲染器和查询共用的唯一推导）。
+void photoStages() {
+    struct Knob {
+        const char* name;
+        void (*apply)(RenderParams&);
+        GpuStageSet expected;
+    };
+    const Knob knobs[] = {
+        {"chroma mode 1", [](RenderParams& p) { p.chromaDenoise = 1; }, GpuStageSet{}.with(S::ChromaDenoise)},
+        {"chroma mode 2", [](RenderParams& p) { p.chromaDenoise = 2; },
+            GpuStageSet{}.with(S::ChromaDenoise).with(S::ChromaCandidate)},
+        {"classic sharpening", [](RenderParams& p) { p.sharpening = 0.5f; }, GpuStageSet{}.with(S::Detail)},
+        {"sharpen v2", [](RenderParams& p) { p.sharpening = 0.5f; p.sharpenV2.luminanceV2 = true; },
+            GpuStageSet{}.with(S::SharpenV2Luminance)},
+        {"dehaze", [](RenderParams& p) { p.atmosphere.dehaze = 0.2f; }, GpuStageSet{}.with(S::Atmosphere)},
+        {"texture", [](RenderParams& p) { p.atmosphere.texture = 0.2f; }, GpuStageSet{}.with(S::Texture)},
+        {"effects", [](RenderParams& p) { p.effects.grainAmount = 20.0f; }, GpuStageSet{}.with(S::Effects)},
+        {"basic tone", [](RenderParams& p) { p.basicV3 = true; p.basicTone = {0.3f, 0.0f}; },
+            GpuStageSet{}.with(S::BasicTone)},
+        {"geometry on GPU", [](RenderParams& p) { p.geometry.straighten_degrees = 2.0f; p.applyGeometryOnGpu = true; },
+            GpuStageSet{}.with(S::Geometry)},
+        {"heal", applyHeal, GpuStageSet{}.with(S::SpotHeal)},
+        {"spatial mask", applyMask, GpuStageSet{}.with(S::LocalMasks).with(S::LocalMaskSpatial)},
+    };
+    for (const auto& knob : knobs) {
+        RenderParams params = baseParams();
+        knob.apply(params);
+        const GpuStageSet stages = photoGpuStages(params, false);
+        RAWLAB_CHECK(stages.bits == GpuStageSet::core().with(knob.expected).bits,
+            std::string(knob.name) + " adds exactly its stages");
+    }
+    RenderParams plain = baseParams();
+    RAWLAB_CHECK(photoGpuStages(plain, false).bits == GpuStageSet::core().bits, "no edits: core only");
+    plain.geometry.straighten_degrees = 2.0f;
+    RAWLAB_CHECK(!photoGpuStages(plain, false).has(S::Geometry), "geometry left to the CPU has no GPU buffers");
+    RAWLAB_CHECK(photoGpuStages(plain, true).has(S::Resize), "resize adds the resize buffer");
+}
+
+// “能否走 GPU”查询与渲染器对同一组编辑得出同一计划。60 MP、模拟 8 GiB、蒙版 + 重配方：渲染器按
+// 约 8 GiB > 6.4 GiB 拒绝（原因 14）；查询原先只算基础 + 蒙版阶段（约 4 GiB）会放行，Force 到渲染时才失败。
+void queryMatchesRender() {
+    RenderParams render = baseParams();
+    applyHeavy(render);
+    applyMask(render);
+
+    PipelineEditState session;
+    session.processingVersion = render.processingVersion;
+    session.hasCommittedEditState = true;
+    session.committedEditState.sharpening = render.sharpening;
+    session.chromaDenoise = render.chromaDenoise;
+    session.atmosphere = render.atmosphere;
+    session.photoEffects = render.effects;
+    session.localMasks = render.localMasks;
+    CanonicalEditState edit;
+    edit.processingVersion = render.processingVersion;
+    edit.sharpening = render.sharpening;
+    edit.chromaDenoise = render.chromaDenoise;
+    edit.atmosphere = render.atmosphere;
+    edit.effects = render.effects;
+    edit.localMasks = render.localMasks;
+
+    const GpuStageSet renderStages = photoGpuStages(render, false);
+    const GpuStageSet sessionStages = photoGpuStages(photoGpuQueryParams(session), false);
+    const GpuStageSet editStages = photoGpuStages(photoGpuQueryParams(edit, GeometryOptions{}), false);
+    RAWLAB_CHECK(sessionStages.bits == renderStages.bits, "session query derives the render stages");
+    RAWLAB_CHECK(editStages.bits == renderStages.bits, "edit-state query derives the render stages");
+
+    const auto renderPlan = planGpuExecution(renderStages, kA7RM5, kSim8);
+    const auto queryPlan = planGpuExecution(sessionStages, kA7RM5, kSim8);
+    RAWLAB_CHECK(renderPlan.tier == GpuExecutionTier::Unsupported && renderPlan.limit == GpuPlanLimit::ResidentTotal &&
+        renderPlan.residentDeviceBytes > 7900 * kMiB,
+        "60 MP mask + heavy needs " + gib(renderPlan.residentDeviceBytes));
+    RAWLAB_CHECK(queryPlan.tier == renderPlan.tier && queryPlan.residentDeviceBytes == renderPlan.residentDeviceBytes,
+        "query plan " + gib(queryPlan.residentDeviceBytes) + " equals the render plan");
 }
 
 void ledger() {
@@ -335,56 +433,6 @@ ImageData syntheticInput(int w, int h) {
         }
     }
     return img;
-}
-
-RenderParams baseParams() {
-    RenderParams params;
-    params.inputType = RenderInputType::DisplayBuffer;
-    params.outputTarget = RenderOutputTarget::Buffer;
-    params.outputFormat = RenderOutputFormat::RGB8;
-    params.sizeMode = RenderSizeMode::Native;
-    params.intent = RenderIntent::Preview;
-    params.displayInput = true;
-    params.processingVersion = ProcessingVersion::C5V2;
-    return params;
-}
-
-// 与 scripts/release/gate-windows-vram.ps1 的配方对应。
-void applyHeavy(RenderParams& p) {
-    p.chromaDenoise = 1;
-    p.atmosphere.clarity = 0.3f;
-    p.atmosphere.dehaze = 0.2f;
-    p.atmosphere.texture = 0.2f;
-    p.effects.vignetteAmount = -0.3f;
-    p.effects.grainAmount = 20.0f;
-    p.sharpening = 0.6f;
-}
-
-void applyMask(RenderParams& p) {
-    LocalMaskLayer layer;
-    layer.id = "gate-mask";
-    MaskComponent linear;
-    linear.id = "lin";
-    linear.kind = MaskComponentKind::LinearGradient;
-    linear.linear = {{0.1f, 0.1f}, {0.9f, 0.9f}, 80.0f};
-    layer.components = {linear};
-    layer.adjustments.exposureEv = -0.4f;
-    layer.adjustments.dehaze = 0.2f;
-    p.localMasks.layers = {layer};
-}
-
-void applyHeal(RenderParams& p) {
-    SpotHealItem item;
-    item.id = "gate-heal";
-    item.mode = SpotHealMode::Heal;
-    item.shape = SpotHealShape::Circle;
-    item.sourceMode = SpotHealSourceMode::Manual;
-    item.radius = 0.03f;
-    item.feather = 45.0f;
-    item.opacity = 100.0f;
-    item.target = {0.50f, 0.50f};
-    item.source = {0.20f, 0.30f};
-    p.spotHeal.items = {item};
 }
 
 struct HwRecipe {
@@ -462,7 +510,8 @@ void laterUsageShrinksTheBudget() {
     const ImageData input = syntheticInput(9504, 6336);
     D3D11PhotoRenderer b;
     const auto held = b.renderWithOutcome(input, ColorSpace::sRGB, params, 9504, 6336, 1, out);
-    RAWLAB_REQUIRE(held.succeeded() && b.lastRenderResident(), "renderer B holds a resident 60 MP mask: " + held.message);
+    RAWLAB_REQUIRE(held.succeeded() && b.lastRenderResident(),
+        "renderer B holds a resident 60 MP mask: " + held.message);
     const auto outcome = a.renderWithOutcome(input, ColorSpace::sRGB, params, 9504, 6336, 2, out);
     const auto budget = a.memoryBudget();
     const auto plan = a.lastExecutionPlan();
@@ -516,6 +565,8 @@ int main(int argc, char** argv) {
         tierTable();
         groupBytes();
         registryComplete();
+        photoStages();
+        queryMatchesRender();
         ledger();
         return rawlab::test::exitCode();
     } catch (const std::exception& error) {

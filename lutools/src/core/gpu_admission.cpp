@@ -9,50 +9,7 @@ GpuAdmission rejectForceGpu(GpuAdmission admission) noexcept {
     return admission;
 }
 
-using S = GpuStage;
-constexpr GpuStageSet stagesOf(S a) noexcept { return GpuStageSet{}.with(a); }
-constexpr GpuStageSet stagesOf(S a, S b) noexcept { return GpuStageSet{}.with(a).with(b); }
-
-const ActiveFeatureStage kActiveFeatureStages[] = {
-    {&ActiveFeatures::wavelet, "wavelet", stagesOf(S::Wavelet)},
-    {&ActiveFeatures::chromaDenoise, "chromaDenoise", stagesOf(S::ChromaDenoise, S::ChromaCandidate)},
-    {&ActiveFeatures::effects, "effects", stagesOf(S::Effects)},
-    {&ActiveFeatures::filmOptics, "filmOptics", stagesOf(S::FilmOptics)},
-    {&ActiveFeatures::hsl, "hsl", stagesOf(S::Hsl)},
-    {&ActiveFeatures::toneControls, "toneControls", stagesOf(S::ToneControls)},
-    {&ActiveFeatures::atmosphere, "atmosphere", stagesOf(S::Atmosphere, S::Texture)},
-    {&ActiveFeatures::basicTone, "basicTone", stagesOf(S::BasicTone)},
-    {&ActiveFeatures::basicControls, "basicControls", stagesOf(S::BasicControls)},
-    {&ActiveFeatures::colorGrading, "colorGrading", stagesOf(S::ColorGrading)},
-    {&ActiveFeatures::calibration, "calibration", stagesOf(S::Calibration)},
-    {&ActiveFeatures::bwMixer, "bwMixer", stagesOf(S::BwMixer)},
-    {&ActiveFeatures::pointColor, "pointColor", stagesOf(S::PointColor)},
-    {&ActiveFeatures::selectiveColor, "selectiveColor", stagesOf(S::SelectiveColor)},
-    {&ActiveFeatures::geometry, "geometry", stagesOf(S::Geometry)},
-    {&ActiveFeatures::masterCurve, "masterCurve", stagesOf(S::MasterCurve)},
-    {&ActiveFeatures::channelCurves, "channelCurves", stagesOf(S::ChannelCurves)},
-    {&ActiveFeatures::defringe, "defringe", stagesOf(S::Defringe)},
-    {&ActiveFeatures::sharpenV2Luminance, "sharpenV2Luminance", stagesOf(S::SharpenV2Luminance)},
-    {&ActiveFeatures::analog, "analog", stagesOf(S::Analog)},
-    {&ActiveFeatures::spotHeal, "spotHeal", stagesOf(S::SpotHeal)},
-    {&ActiveFeatures::localMasks, "localMasks", stagesOf(S::LocalMasks, S::LocalMaskSpatial)},
-};
-static_assert(sizeof(kActiveFeatureStages) / sizeof(kActiveFeatureStages[0]) == kActiveFeatureCount,
-    "every ActiveFeatures flag needs a footprint stage");
-
 } // namespace
-
-const ActiveFeatureStage* activeFeatureStages() noexcept {
-    return kActiveFeatureStages;
-}
-
-GpuStageSet gpuStagesFor(const ActiveFeatures& features) noexcept {
-    GpuStageSet stages = GpuStageSet::core();
-    for (const auto& entry : kActiveFeatureStages) {
-        if (features.*(entry.flag)) stages = stages.with(entry.stages);
-    }
-    return stages;
-}
 
 GpuAdmission admitGpuBeforeLook(const GpuAdmissionFacts& facts) noexcept {
     const auto& f = facts.features;

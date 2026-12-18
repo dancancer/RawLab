@@ -31,7 +31,7 @@ endif()
 add_library(d3d11_test_backend STATIC
     "${core}/src/gpu/d3d11_photo.cpp" "${filter_source}"
     "${core}/src/gpu/d3d11_allocator.cpp" "${core}/src/gpu/gpu_memory_budget.cpp"
-    "${core}/src/core/gpu_execution_plan.cpp"
+    "${core}/src/core/gpu_execution_plan.cpp" "${core}/src/core/photo_gpu_stages.cpp"
     "${core}/src/gpu/denoise.cpp" "${core}/src/gpu/compute_denoise.cpp"
     "${core}/src/core/chroma_denoise.cpp" "${core}/src/core/color_converter.cpp"
     "${core}/src/core/lut_parser.cpp" "${core}/src/core/lut_compatibility.cpp" "${core}/src/core/photo_color.cpp"

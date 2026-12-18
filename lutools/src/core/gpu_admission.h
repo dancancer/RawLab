@@ -1,6 +1,5 @@
 #pragma once
 
-#include "core/gpu_execution_plan.h"
 #include "core/pipeline.h"
 #include "sony2fuji/gpu/lut_gpu.h"
 
@@ -42,18 +41,9 @@ struct ActiveFeatures {
     }
 };
 
-// 新增开关会改变大小：同时在 gpu_admission.cpp 的 kActiveFeatureStages 里登记它的显存占用阶段。
-static_assert(sizeof(ActiveFeatures) == 22 * sizeof(bool), "register the new ActiveFeatures flag in kActiveFeatureStages");
-
-// ActiveFeatures 标志到占用阶段的映射（保守：一个开关可能对应多个细分阶段时全部计入）。
-struct ActiveFeatureStage {
-    bool ActiveFeatures::*flag;
-    const char* name;
-    GpuStageSet stages;
-};
-inline constexpr size_t kActiveFeatureCount = sizeof(ActiveFeatures) / sizeof(bool);
-const ActiveFeatureStage* activeFeatureStages() noexcept;  // kActiveFeatureCount 项
-GpuStageSet gpuStagesFor(const ActiveFeatures& features) noexcept;
+// 新增开关会改变大小：同时检查 core/photo_gpu_stages.cpp 的 photoGpuStages 是否要为它登记显存占用阶段
+// （#933；渲染器与“能否走 GPU”查询都按那里的推导做计划）。
+static_assert(sizeof(ActiveFeatures) == 22 * sizeof(bool), "check photoGpuStages for the new ActiveFeatures flag");
 
 // GPU 准入需要的全部事实；不读取 Pipeline 成员，便于单测穷举。
 struct GpuAdmissionFacts {

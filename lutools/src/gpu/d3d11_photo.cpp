@@ -16,7 +16,7 @@
 #include "gpu/compute_denoise.h"
 #include "gpu/compute_denoise_shader.h"
 #include "gpu/denoise.h"
-#include "core/pre_look_stages.h"
+#include "core/photo_gpu_stages.h"
 #include "gpu/d3d11_allocator.h"
 #include "gpu/d3d11_recovery.h"
 #include "gpu/d3d11_shader_cache.h"
@@ -64,28 +64,6 @@ bool checkedPixelCount(uint32_t w, uint32_t h, size_t* outCount) noexcept {
     if (p > uint64_t(std::numeric_limits<uint32_t>::max())) return false;
     if (outCount) *outCount = static_cast<size_t>(p);
     return true;
-}
-// 本次渲染实际会走的阶段（比 ActiveFeatures 细：区分纹理、蒙版空间操作、色度模式 2、输出方式）。
-GpuStageSet d3d11PhotoStages(const RenderParams& params, bool analogActive, bool doGeom, bool resize) noexcept {
-    GpuStageSet stages = GpuStageSet::core();
-    auto addIf = [&stages](bool on, GpuStage stage) { if (on) stages.add(stage); };
-    const bool sharpenV2 = params.sharpening > 0.0f && params.sharpenV2.luminanceV2;
-    addIf(resize, GpuStage::Resize);
-    addIf(params.directOutBuffer != nullptr, GpuStage::DirectUint8Output);
-    addIf(params.gpuSurface != nullptr, GpuStage::SurfaceOutput);
-    addIf(params.noiseReduction > 0 || (params.sharpening > 0.0f && !sharpenV2), GpuStage::Detail);
-    addIf(params.chromaDenoise != 0, GpuStage::ChromaDenoise);
-    addIf(params.chromaDenoise == 2, GpuStage::ChromaCandidate);
-    addIf(params.effects.active(), GpuStage::Effects);
-    addIf(params.filmOptics.active(), GpuStage::FilmOptics);
-    addIf(params.atmosphere.dehaze != 0.0f || params.atmosphere.clarity != 0.0f, GpuStage::Atmosphere);
-    addIf(params.atmosphere.texture != 0.0f, GpuStage::Texture);
-    addIf(params.basicV3 && params.basicTone.active(), GpuStage::BasicTone);
-    addIf(doGeom, GpuStage::Geometry);
-    addIf(params.defringe.active(), GpuStage::Defringe);
-    addIf(sharpenV2, GpuStage::SharpenV2Luminance);
-    addIf(analogActive, GpuStage::Analog);
-    return stages.with(preLookGpuStages(params.spotHeal, params.localMasks));
 }
 inline uint64_t fnvHashAppend(uint64_t h, const void* data, size_t bytes) noexcept {
     const auto* p = static_cast<const uint8_t*>(data);
@@ -2541,8 +2519,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
             planSize.analysisHeight = params.atmosphereSourceHeight > 0
                 ? static_cast<uint32_t>(params.atmosphereSourceHeight) : inputH;
             c.budget = c.currentBudget();
-            c.lastPlan = planGpuExecution(
-                d3d11PhotoStages(params, analogActive, doGeom, geomW != width || geomH != height), planSize,
+            c.lastPlan = planGpuExecution(photoGpuStages(params, geomW != width || geomH != height), planSize,
                 c.budget);
         }
         const size_t srcBytes = inputCount * sizeof(RGB);

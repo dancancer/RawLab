@@ -172,6 +172,7 @@ set(CORE_SOURCES
     src/core/bsh_diagnostics.cpp
     src/core/gpu_admission.cpp
     src/core/gpu_execution_plan.cpp
+    src/core/photo_gpu_stages.cpp
     src/gpu/gpu_memory_budget.cpp
     src/core/pipeline.cpp
     src/core/pipeline_helpers.cpp
@@ -495,7 +496,7 @@ if(BUILD_TESTING AND NOT IOS)
     rawlab_add_test(
         NAME gpu_execution_plan
         SOURCES tests/gpu_execution_plan_tests.cpp
-        INCLUDES src
+        INCLUDES src third_party
         LIBRARIES sony2fuji_core
         LABELS core gpu ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
