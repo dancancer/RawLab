@@ -220,8 +220,8 @@ def plan_pool(pool, pool_config, runs, jobs_by_run, trust, runners, now, first_s
     Slots in use are the (host, slot) pairs of this pool's registered JIT runners: GitHub's
     runner list is the state, and nothing is read back from launchers. A runner that is not
     running a job is kept only as supply for its own trusted job: it is deleted at once when the
-    pool is paused or its label blocked, after UNCLAIMED_GRACE without a claimable job for its
-    label, and after idle_timeout regardless. A deleted runner's slot is free again (its launcher
+    pool is paused, its label blocked or its run no longer active (completed or cancelled), after
+    UNCLAIMED_GRACE without a claimable job for its label, and after idle_timeout regardless. A deleted runner's slot is free again (its launcher
     holds the next runner until the old one has exited). Free slots are handed out round-robin
     over the pool's hosts, skipping hosts in `unavailable` (delivery backoff).
     """
@@ -234,6 +234,8 @@ def plan_pool(pool, pool_config, runs, jobs_by_run, trust, runners, now, first_s
             wanted[label] += sum(1 for job in jobs_by_run.get(run["id"], []) if claimable(job, label))
     working = {job.get("runner_name") for jobs in jobs_by_run.values() for job in jobs
                if job.get("status") == "in_progress" and job.get("runner_name")}
+    # `runs` is every run in RUN_STATUSES; a label whose run is not among them has no job to come.
+    active = {pool_label(pool, run.get("id")) for run in runs}
     delete, idle, used = [], Counter(), set()
     waiting = []
     for runner in runners:
@@ -255,6 +257,8 @@ def plan_pool(pool, pool_config, runs, jobs_by_run, trust, runners, now, first_s
             reason = "no per-run label"
         elif label in blocked:
             reason = f"{label} blocked by a foreign request"
+        elif label not in active:
+            reason = f"run {label.rsplit('-', 1)[1]} is no longer queued or running"
         elif idle[label] >= wanted[label]:
             # Older registrations serve the waiting jobs first; this one has nothing left to take.
             since = unclaimed.setdefault(name, now)

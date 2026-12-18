@@ -222,9 +222,19 @@ class PlanTests(unittest.TestCase):
                                  first_seen=first_seen, unclaimed=unclaimed)
                 self.assertEqual(self.deleted(plan), deleted)
         self.assertEqual(unclaimed, {})
-        # The run is gone from the queue altogether: the same.
-        plan = self.plan([], {}, runners=[idle], now=5000, unclaimed={idle["name"]: 5000 - dispatch.UNCLAIMED_GRACE})
-        self.assertEqual(self.deleted(plan), [(8, f"no queued job left for {APPLE}")])
+
+    def test_a_registration_whose_run_has_finished_is_deleted_at_once(self):
+        # Review L-4: a completed or cancelled run is no longer listed among the active runs; its
+        # job will not come back, so its registration goes without waiting out the grace.
+        idle = registration()
+        other = run(run_id=RUN + 1)
+        for runs, jobs in (([], {}), ([other], {RUN + 1: [job([f"rawlab-apple-{RUN + 1}"])]})):
+            with self.subTest(active=[item["id"] for item in runs]):
+                unclaimed = {}
+                plan = self.plan(runs, jobs, runners=[idle], now=1000, first_seen={idle["name"]: 1000},
+                                 unclaimed=unclaimed)
+                self.assertEqual(self.deleted(plan), [(8, f"run {RUN} is no longer queued or running")])
+                self.assertEqual(unclaimed, {})
 
     def test_a_job_coming_back_resets_the_grace_and_surplus_goes_first(self):
         older, newer = registration(), registration(slot=2, runner_id=9, suffix="fedcba")

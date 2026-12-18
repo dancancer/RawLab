@@ -59,8 +59,8 @@ so neither decides whether code runs on a local machine. Four layers do:
    architecture), or an untrusted one whose labels are not known (`runs-on: {group: ...}`), pauses
    the pool until it leaves the queue. Such runs are logged, not cancelled, so the token needs no
    Actions write. A registration that is not running a job exists only while its own trusted job
-   waits for it: it is deleted at once when its label is blocked or the pool pauses, and 60 s after
-   no claimable job is left for its label (for example, the run was cancelled).
+   waits for it: it is deleted at once when its label is blocked, the pool pauses or its run is no
+   longer active (completed or cancelled), and 60 s after no claimable job is left for its label.
 3. **Job-started guard** (`runner_job_guard.py`). The launcher writes the expected repository and
    run id next to each runner and points `ACTIONS_RUNNER_HOOK_JOB_STARTED` at the root-owned
    wrapper `job-started.sh`, which runs the guard with a cleared environment and a root-owned
@@ -187,7 +187,8 @@ Run once after enabling a pool, and again after changing the dispatcher, launche
    `blocked by a foreign request`, the trusted run waiting and its idle registration deleted. Cancel
    the fork run.
 4. Cancel a trusted run right after its Apple runner registered. Expect `deleting registration ...:
-   no queued job left for rawlab-apple-<run>` within about 90 s.
+   run <run> is no longer queued or running` within a pass or two after GitHub marks the run
+   completed.
 5. **The guard stops a runner handed a foreign job.** In the fork, add an action with a `pre:` script
    (for example `<fork>/.github/actions/pre-drill/action.yml` with `using: node20`, `pre: pre.js`
    printing `PRE-RAN`, `main: main.js`, referenced as `<fork owner>/<fork repo>/.github/actions/pre-drill@<commit>`)
