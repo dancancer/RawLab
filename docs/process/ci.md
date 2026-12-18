@@ -152,8 +152,9 @@ runner config at a time.
   runner directory is deleted when it exits. On the Mac mini it
   runs from the LaunchAgent `com.rawlab.jit-launcher.plist` in the CI account's login session,
   which iOS simulators need; it writes `/Volumes/RawLabCI/jit/logs/launcher.log`, opened by itself
-  after the account check (no symlink, only a regular file; the agent has no `StandardOutPath`).
-  If it cannot open the log it exits with status 2, which `launchctl print gui/<uid>/com.rawlab.jit-launcher`
+  after the account check (no symlink, only a regular file; the agent has no `StandardOutPath`); it
+  creates a missing log folder (0700) and refuses one that is a symlink. If it cannot open the log
+  it exits with status 2, which `launchctl print gui/<uid>/com.rawlab.jit-launcher`
   shows as the last exit code. Later pools: `rawlab-jit-launcher.service` (Linux) and
   `install-jit-launcher.ps1` (Windows startup task).
 - **Workflow on local runners**: steps branch on `runner.environment == 'self-hosted'`. Hosted

@@ -746,8 +746,14 @@ def open_log(path):
     Opened here, by the launcher's own account after the account check, never through a symlink
     and only as a regular file. launchd would open a StandardOutPath itself, in every login session
     that loads the agent (the admin's included) and before the account check, following links on
-    the CI-writable volume.
+    the CI-writable volume. A missing log directory is created (0700); one that is a symbolic link
+    is refused. Without this the agent would exit 2 every time launchd restarts it, with nothing
+    in any log.
     """
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    if not stat.S_ISDIR(os.lstat(directory).st_mode):
+        raise OSError(f"{directory} is not a directory (symbolic links are refused)")
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     descriptor = os.open(path, flags, 0o600)
     try:

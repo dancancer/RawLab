@@ -596,6 +596,21 @@ class InstallTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 2)
                     self.assertIn("cannot open the log", result.stderr)
             self.assertEqual(victim.read_text(), "keep\n")
+            # Round-3 review hint 7: a missing log directory is created 0700 (only in the CI account's
+            # session); a log directory that is a symbolic link is refused.
+            fresh = Path(directory, "logs", "launcher.log")
+            self.assertEqual(launch(fresh, "no-such-account").returncode, 0)
+            self.assertFalse(fresh.parent.exists())
+            self.assertEqual(launch(fresh, getpass.getuser()).returncode, 2)
+            self.assertIn("configuration error", fresh.read_text())
+            self.assertEqual(fresh.parent.stat().st_mode & 0o777, 0o700)
+            elsewhere = Path(directory, "elsewhere")
+            elsewhere.mkdir()
+            Path(directory, "linked-logs").symlink_to(elsewhere)
+            result = launch(Path(directory, "linked-logs", "launcher.log"), getpass.getuser())
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("cannot open the log", result.stderr)
+            self.assertEqual(list(elsewhere.iterdir()), [])
 
     def test_serve_runs_only_in_the_ci_accounts_session(self):
         import getpass
