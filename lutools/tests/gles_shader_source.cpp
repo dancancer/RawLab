@@ -73,11 +73,17 @@ std::vector<Program> programs() {
     out.push_back(GLES_ANALOG_PROGRAM("analog_downsample_v", kGlesKernelDownsampleV));
     out.push_back(GLES_ANALOG_PROGRAM("analog_blur_h", kGlesKernelBlurH));
     out.push_back(GLES_ANALOG_PROGRAM("analog_blur_v", kGlesKernelBlurV));
+    out.push_back(GLES_ANALOG_PROGRAM("analog_blur32f_h", kGlesKernelBlur32FH));
+    out.push_back(GLES_ANALOG_PROGRAM("analog_blur32f_v", kGlesKernelBlur32FV));
     out.push_back(GLES_ANALOG_PROGRAM("analog_diff_comp", kGlesKernelDiffComp));
     out.push_back(GLES_ANALOG_PROGRAM("analog_copy32f", kGlesKernelCopy32F));
     out.push_back(GLES_ANALOG_PROGRAM("analog_film_prep", kGlesKernelFilmPrep));
+    out.push_back(GLES_ANALOG_PROGRAM("analog_mtf_blur_h", kGlesKernelMtfBlurH));
+    out.push_back(GLES_ANALOG_PROGRAM("analog_mtf_blur_v", kGlesKernelMtfBlurV));
+    out.push_back(GLES_ANALOG_PROGRAM("analog_film_pierce_canvas", kGlesKernelFilmPierceCanvas));
     out.push_back(GLES_ANALOG_PROGRAM("analog_halation_comp", kGlesKernelHalationComp));
     out.push_back(GLES_ANALOG_PROGRAM("analog_stock_grain", kGlesKernelStockGrain));
+    out.push_back(GLES_ANALOG_PROGRAM("analog_dir_step", kGlesKernelDirStep));
     out.push_back(GLES_ANALOG_PROGRAM("analog_acutance_sub", kGlesKernelAcutanceSub));
     out.push_back(GLES_ANALOG_PROGRAM("analog_acutance_apply", kGlesKernelAcutanceApply));
     out.push_back(GLES_ANALOG_PROGRAM("analog_scan_auto_wb", kGlesKernelScanAutoWb));
