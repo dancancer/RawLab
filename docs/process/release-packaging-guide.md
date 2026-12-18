@@ -159,7 +159,7 @@
    ```bash
    ./gradlew -I tests/raw-gate.gradle -Pandroid.injected.build.abi=arm64-v8a :app:assembleDebug :app:assembleDebugAndroidTest
    ```
-   APK 位于 `app/build/intermediates/apk/debug/app-debug.apk` 与 `app/build/intermediates/apk/androidTest/debug/app-debug-androidTest.apk`。脚本拒绝其他包名的 APK；只用 `adb -s <serial>`，只做 `install -r -t`，从不清数据；运行结束时（包括失败和超时）只卸载 `com.rawlab.android.rawgate` 与 `com.rawlab.android.rawgate.test` 两个隔离包，用户安装的 `com.rawlab.android` 与 `com.rawlab.android.test` 绝不卸载、清数据或覆盖安装；样片逐个推到 `/data/local/tmp/rawlab-raw-gate/`，测完即删。每个样片按 GPU 模式 Auto 与 Force 各起一次独立的插桩进程（`RawGateInstrumentedTest`），经应用的 `NativeProcessor` 取缩略图、渲染 1280 预览、原尺寸导出 JPEG（含元数据写回），并记录实际后端、耗时和进程 RSS 峰值。
+   APK 位于 `app/build/intermediates/apk/debug/app-debug.apk` 与 `app/build/intermediates/apk/androidTest/debug/app-debug-androidTest.apk`。脚本拒绝其他包名的 APK；只用 `adb -s <serial>`，只做 `install -r -t`，从不清数据；运行结束时（包括失败和超时）只卸载 `com.rawlab.android.rawgate` 与 `com.rawlab.android.rawgate.test` 两个隔离包，用户安装的 `com.rawlab.android` 与 `com.rawlab.android.test` 绝不卸载、清数据或覆盖安装；样片逐个推到 `/data/local/tmp/rawlab-raw-gate/`，测完即删。每个样片按 GPU 模式 Auto 与 Force 各起一次独立的插桩进程（`RawGateInstrumentedTest`），经应用的 `NativeProcessor` 取缩略图、渲染 1280 预览、原尺寸导出 JPEG（含元数据写回），并记录实际后端、耗时和进程 RSS 峰值。源文件元数据读不出时（#930 起导出照常完成、只丢拍摄信息），这一行仍判 `PASS`；拍摄信息丢失由 `known issues` 列指向的问题跟踪（如 #925），不进入判定。
 4. **一条命令跑完两端**（先确认平板上没有其他任务在跑）：
    ```bash
    python3 scripts/release/raw_gate.py --desktop-build "$RAWLAB_BUILD_DIR" \
