@@ -748,6 +748,45 @@ class WorkflowContractTests(unittest.TestCase):
         for step in win_steps:
             self.assertEqual(_strip_expr(step["if"]), "needs.changes.outputs.checks == 'full'")
 
+    @unittest.skipUnless(shutil.which("bash") and os.name != "nt", "POSIX bash")
+    def test_local_full_rows_keep_ai_inputs_in_their_slot_cache(self):
+        # Phase 2: both arm64 rows of a local full gate fetch the model package at once on different
+        # slots; a folder per slot on the pool volume keeps them apart and off the system disk.
+        step = next(s for s in self.workflow["jobs"]["macos"]["steps"] if "ai-inputs.py" in s.get("run", ""))
+        self.assertEqual(step["env"], {"CI_RUNNER_ENVIRONMENT": "${{ runner.environment }}"})
+        with tempfile.TemporaryDirectory() as directory:
+            bin_dir, seen = Path(directory, "bin"), Path(directory, "seen")
+            bin_dir.mkdir()
+            python = bin_dir / "python"
+            python.write_text('#!/bin/sh\nprintf "%s|%s\\n" "${RAWLAB_AI_SHARED_CACHE-unset}" "$*" >> "$SEEN"\n')
+            python.chmod(0o755)
+            slot = Path(directory, "cache", "slot2")
+            slot.mkdir(parents=True)
+            for environment, cache, expected in (
+                    ("github-hosted", None, "unset"),
+                    ("github-hosted", str(slot), "unset"),
+                    ("self-hosted", str(slot), f"{slot}/ai"),
+                    ("self-hosted", None, None),
+                    ("self-hosted", "cache/slot2", None),
+                    ("self-hosted", str(Path(directory, "missing")), None)):
+                with self.subTest(environment=environment, cache=cache):
+                    seen.write_text("")
+                    # Only what the step needs: nothing from this process's GitHub or runner environment.
+                    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "SEEN": str(seen), "RAWLAB_ARCH": "arm64",
+                           "CI_RUNNER_ENVIRONMENT": environment}
+                    if cache is not None:
+                        env["RAWLAB_LOCAL_CACHE"] = cache
+                    result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+                                            env=env, capture_output=True, text=True, timeout=30)
+                    if expected is None:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("::error::", result.stdout)
+                        self.assertEqual(seen.read_text(), "", "no download outside the slot cache")
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        self.assertEqual(seen.read_text(),
+                                         f"{expected}|scripts/ci/ai-inputs.py --platform macos --arch arm64\n")
+
     def test_batch_selection_is_an_isolated_automatic_job_on_the_windows_route(self):
         job = self.workflow["jobs"]["windows-batch-selection"]
         self.assertIn("changes", _needs_set(job))
@@ -1888,18 +1927,62 @@ class WorkflowContractTests(unittest.TestCase):
                          {k: v for k, v in macos_matrix("full")[0].items() if k != "suite"},
                          "the ctest row must share the arm64 native dependency key")
 
-    def _run_mac_build(self, suite, native, arch="arm64", checks=""):
+    def _run_mac_build(self, suite, native, arch="arm64", checks="", environment="github-hosted", files=None):
         step = next(s for s in self.workflow["jobs"]["macos"]["steps"] if "RawLabMac/build.sh" in s.get("run", ""))
         stubs = "".join(f'{name}() {{ printf "%s\\n" "{name} $*" >> "$CALLS"; }}\n'
-                        for name in ("git", "sw_vers", "xcodebuild", "sysctl", "python", "bash", "env", "swift", "ctest"))
+                        for name in ("git", "sw_vers", "xcodebuild", "sysctl", "python", "bash", "env", "swift", "ctest",
+                                     "vm_stat"))
         stubs += 'xcode-select() { echo /dev; }\nxcrun() { echo /sdk; }\n'
         with tempfile.TemporaryDirectory() as directory:
             calls = Path(directory, "calls")
             subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", stubs + step["run"]], cwd=directory,
                            check=True, capture_output=True, text=True,
                            env={**os.environ, "CALLS": str(calls), "RAWLAB_MAC_SUITE": suite,
-                                "RAWLAB_CI_NATIVE": native, "RAWLAB_ARCH": arch, "RAWLAB_CI_CHECKS": checks})
+                                "RAWLAB_CI_NATIVE": native, "RAWLAB_ARCH": arch, "RAWLAB_CI_CHECKS": checks,
+                                "CI_RUNNER_ENVIRONMENT": environment})
+            if files is not None:
+                files.update(path.relative_to(directory).as_posix() for path in Path(directory).rglob("*"))
             return calls.read_text().splitlines()
+
+    @unittest.skipUnless(shutil.which("bash") and os.name != "nt", "POSIX bash")
+    def test_local_mac_builds_log_host_memory_and_hosted_builds_do_not(self):
+        # Phase 2: up to three slots share the Mac mini's 16 GB; the log lets the local job count be
+        # tuned from real runs. The sampler belongs to the step and stops with it.
+        step = next(s for s in self.workflow["jobs"]["macos"]["steps"] if "RawLabMac/build.sh" in s.get("run", ""))
+        self.assertEqual(step["env"]["CI_RUNNER_ENVIRONMENT"], "${{ runner.environment }}")
+        for environment in ("self-hosted", "github-hosted"):
+            for suite, native in (("all", "true"), ("ctest", "false")):
+                with self.subTest(environment=environment, suite=suite):
+                    files = set()
+                    calls = self._run_mac_build(suite, native, checks="full", environment=environment, files=files)
+                    self.assertIn("python scripts/ci/native_cache.py inventory --platform macos --arch arm64", calls,
+                                  "the step still runs to its end")
+                    if environment == "github-hosted":
+                        self.assertEqual([c for c in calls if c.startswith("vm_stat")], [])
+                        self.assertNotIn("build/ci/macos-vmstat.log", files)
+        # The sampler block alone, waited for so the check does not race the background start.
+        block = re.search(r'\n( *if \[\[ "\$CI_RUNNER_ENVIRONMENT" == self-hosted \]\]; then\n(?:.*\n)*? *vm_stat 20 .*\n(?:.*\n)*? *fi\n)',
+                          step["run"]).group(1)
+        self.assertLess(step["run"].index(block), step["run"].index("git rev-parse HEAD"), "sampling starts before the build")
+        with tempfile.TemporaryDirectory() as directory:
+            bin_dir = Path(directory, "bin")
+            bin_dir.mkdir()
+            (bin_dir / "vm_stat").write_text('#!/bin/sh\necho "sample every $1 s"\n')
+            (bin_dir / "vm_stat").chmod(0o755)
+            script = 'mkdir -p build/ci\n' + textwrap.dedent(block) + 'wait "$memory_log"\ntrap -p EXIT\n'
+            for environment, log in (("self-hosted", "sample every 20 s\n"), ("github-hosted", None)):
+                with self.subTest(block=environment):
+                    result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script], cwd=directory,
+                                            env={"PATH": f"{bin_dir}:/usr/bin:/bin", "CI_RUNNER_ENVIRONMENT": environment},
+                                            capture_output=True, text=True, timeout=30)
+                    path = Path(directory, "build/ci/macos-vmstat.log")
+                    if log is None:
+                        self.assertFalse(path.exists())
+                        continue
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(path.read_text(), log)
+                    self.assertIn("""trap -- 'kill "$memory_log" 2>/dev/null || true' EXIT""", result.stdout)
+                    path.unlink()
 
     def test_offline_gles_shader_validator_runs_only_on_arm64(self):
         steps = self.workflow["jobs"]["macos"]["steps"]

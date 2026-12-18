@@ -11,23 +11,28 @@ and their tests.
 
 | Job | Hosted label | Local pool | Local when |
 | --- | --- | --- | --- |
-| macOS arm64 app row and core CTest row | `macos-26` | `apple` | the run may route locally (below) |
+| macOS arm64 app row and core CTest row of an ordinary run | `macos-26` | `apple` | the run may route locally (below) |
+| macOS arm64 app row and CTest row of a release/hotfix full gate | `macos-26` | `apple` | the run may route locally and the variable also lists `apple-full` |
 | macOS Intel rows | `macos-26-intel` | none | never |
-| iOS | `xcode-27` | `apple` | the run may route locally |
-| Windows and Windows batch selection | `windows-2022` (or the selector's hosted choice) | `windows` | the run may route locally |
-| Android, contracts, selection, tested-tree upload, CI result | `ubuntu-24.04` | none | never (phase 1) |
+| iOS | `xcode-27` | `apple` | an ordinary run that may route locally (never in a full gate) |
+| Windows and Windows batch selection | `windows-2022` (or the selector's hosted choice) | `windows` | an ordinary run that may route locally (never in a full gate) |
+| Android, contracts, selection, tested-tree upload, CI result | `ubuntu-24.04` | none | never |
 
 Phase 1 enables only the `apple` pool (the Mac mini). The `windows` routing exists, but stays off
-until a Windows host has a launcher.
+until a Windows host has a launcher. Phase 2 step 1 adds the full gate's two arm64 macOS rows behind
+their own switch word, `apple-full`.
 
 A run may route locally only when all of these hold:
 
 - the repository variable `RAWLAB_LOCAL_RUNNERS` lists the pool (comma list, e.g. `apple,windows`);
 - the event is a push to this repository, a non-draft pull request whose head is this repository,
   a manual run or a scheduled run;
-- the run's group is in `LOCAL_ROUTABLE_GROUPS` in `affected_platforms.py`. Phase 1 is the
-  ordinary automatic `models` run only; release/hotfix full gates, build/native/full and manual
-  groups stay hosted.
+- the run's group is in `LOCAL_ROUTED_JOBS` in `affected_platforms.py`, which also names the jobs
+  it may move. The ordinary automatic `models` run moves its arm64 macOS rows, iOS and Windows
+  (phase 1). The automatic `full` gate of a release or hotfix pull request (`cold=false`: it reuses
+  an exact native dependency cache) moves only its arm64 macOS app row and CTest row, and only when
+  the variable also lists the pool's switch word for it, `apple-full` (phase 2 step 1). Every manual
+  group stays hosted, among them the cold full gate the release guide dispatches.
 
 A routed job asks for exactly one label, `rawlab-<pool>-<run id>`, unique to its run. No job ever
 asks for `self-hosted` or another generic label. The checks a run selects never depend on where it
@@ -48,6 +53,11 @@ reused pull_request run may itself have run locally: the checks are the same eit
   (GitHub's default labels included), the config's file names and, from `.runner`, its key names
   and the `GitHubUrl`, `AgentName` and `WorkFolder` values, runs the launcher's runner config
   check on it and deletes the registration. It never prints a credential or the config.
+- **Full gate rows**: add `apple-full` next to `apple` (`apple,apple-full`). The word alone routes
+  nothing, and without it a release or hotfix full gate routes exactly as hosted-only CI did
+  (pinned by `test_the_full_gate_moves_only_its_arm64_rows_and_only_with_its_own_switch`).
+  Removing the word returns only the full gate rows to hosted runners; ordinary runs keep their
+  local routing.
 - **Off**: delete the variable or set it empty. New runs then route exactly as hosted-only CI did
   (pinned by `test_switched_off_routing_is_exactly_todays_hosted_routing`).
 - **A pool is offline**: switch it off first. Jobs already routed to it keep waiting (GitHub drops
@@ -183,7 +193,7 @@ runner config at a time.
   the two most recently used keys of the slot are kept, older ones removed. A local job without
   `RAWLAB_LOCAL_CACHE` fails rather than building in the cleaned checkout. Hosted runners restore
   and save through the GitHub cache service with unchanged keys. Cargo, pip and native dependency
-  caches are unchanged.
+  caches are unchanged (see "Caches of Local Full Gates").
 - **`bash` on the Mac mini is 3.2**: the hook shell folder (`shell/bash -> /bin/bash`) is first on
   every local job's `PATH`, so `shell: bash` steps and scripts started as `bash ...` get macOS's
   `/bin/bash` 3.2, whatever newer bash the runner's `PATH` holds further down (and `tar` is
@@ -192,6 +202,39 @@ runner config at a time.
   `mapfile`/`readarray`, `${var,,}`, `${var^^}`, `|&`, `;&`) can pass hosted and fail locally;
   keep scripts that macOS or iOS jobs run within bash 3.2. Windows local jobs get
   PowerShell 7 the same way, which is what hosted Windows uses for `pwsh`.
+
+## Caches of Local Full Gates
+
+What the arm64 macOS rows of a full gate keep where on a local runner, and why:
+
+- **Native dependencies stay on the GitHub cache service.** The key (`native_cache.py`) holds the
+  workspace path and `ImageOS=local`, so a local key never matches a hosted one, and each slot has
+  its own key (the install trees hold absolute paths, so slots cannot share them). The arm64
+  archive is small, about 15 MB compressed (55 MB in 981 files, hosted run 50281336356), so the
+  transfer costs a second or two. A per-slot folder like the SwiftPM one was considered and not
+  taken: the cache service scopes what a pull request saves to that pull request, so a release gate
+  restores only dependencies that `development` pushes, its base branch or its own earlier runs
+  saved, while a slot folder would hand it whatever any trusted job of that slot built last. The
+  cost: a slot finds its key only if a `development` push ran its core CTest row on that slot since
+  the inputs last changed, so a local full row usually builds the dependencies itself (on an M3 Max
+  at `JOBS=6`, dependencies plus the AI-enabled core took about 6 minutes).
+- **Source archives (about 250 MB) and assets (about 170 MB)** also come from the cache service;
+  the mini receives them at about 20 MB/s (12 s for the assets in run 50354815289). Every archive
+  and asset is checked by SHA-256 on use, so their keys are shared with hosted runs. Keeping them in
+  the slot cache, as the local Windows root does, would save that transfer; it is left for later.
+- **Cargo**: local runners have a persistent `CARGO_HOME` on the volume (the launcher's
+  `runner_env`), so the Cargo cache steps find nothing to restore, and the save step only warns
+  that its paths do not exist.
+- **AI inputs** (the Core ML model package and ONNX Runtime, about 165 MB for arm64, full gates only) go to
+  `$RAWLAB_LOCAL_CACHE/ai` instead of `~/.cache/rawlab-ci`: one download per slot and model version,
+  nothing on the host's small system disk, and no two slots unpacking into one folder at the same
+  time (`ai-inputs.py` renames a finished folder into place and fails if another job got there
+  first). On use it checks the manifest digest and the ONNX Runtime library hash. A local job
+  without `RAWLAB_LOCAL_CACHE` fails.
+- **Memory**: the build step of a local macOS job records `vm_stat 20` in
+  `build/ci/macos-vmstat.log`, uploaded with the job's results. The two full rows run 6 jobs each
+  on the mini's 12 cores and 16 GB, next to whatever the third slot runs; read the log (free pages,
+  compressor, swap-outs) before changing `LOCAL_MACOS_JOBS`.
 
 ## Pool Host on an External Volume
 
@@ -229,6 +272,29 @@ agent fails:
   `launchctl kickstart -p gui/<uid>/com.rawlab.jit-launcher` (`<uid>`: `id -u rawlab-ci`; add `-k`
   to replace a copy that is still running), which prints the process id, then check
   `launchctl print gui/<uid>/com.rawlab.jit-launcher` and the launcher log.
+- **Answering a new slot's question in advance.** After adding a slot or updating the runner
+  archive, load a temporary LaunchAgent into `rawlab-ci`'s GUI session (`launchctl bootstrap
+  gui/<uid> <plist>`) whose only program is `runners_root/slot<N>/bin/Runner.Listener --version`,
+  click Allow while it waits, then `launchctl bootout gui/<uid>/<label>` and delete the plist. The
+  approval belongs to that executable, so the slot's first job starts without waiting.
+- **Processes started outside a runner ask for themselves.** macOS attributes a job's processes to
+  the approved `Runner.Listener`, so jobs run without prompts. A process started any other way
+  from launchd, for example a test LaunchAgent, is attributed to itself, and every binary it runs
+  from the volume (Python, cmake, a test executable) asks again. Check things inside a job or over
+  ssh, not from such an agent, unless a series of prompts is expected.
+- **Keychains stay on the system disk.** On the `noowners` volume `security create-keychain`
+  succeeds, but every later operation on that keychain fails with `UNIX[Invalid argument]`. Jobs
+  that need a temporary keychain create it under `$(getconf DARWIN_USER_TEMP_DIR)`, as
+  `RawLabMac/tests/update-trust.sh` does, even though `TMPDIR` points at the volume. They pass it
+  with `--keychain` / `-k` and leave the account's keychain search list and default keychain alone:
+  those are shared by every job of the account, and the slots run at the same time
+  (`scripts/ci/test_mac_shell_hygiene.py` rejects scripts that set them).
+- **The Metal Toolchain is installed system-wide.** Xcode downloads the Metal compiler as a
+  separate component (a MobileAsset shared by every account), not into the Xcode folder on the
+  volume. An admin installs it once with `xcodebuild -downloadComponent MetalToolchain`, run with
+  `DEVELOPER_DIR` set to the jobs' Xcode. Then `rawlab-ci` runs `xcrun --kill-cache` once: its
+  `xcrun` cache keeps reporting the toolchain as missing until it is cleared. Repeat both after an
+  Xcode update that asks for a newer toolchain.
 
 ## Installed Files and Accounts
 
@@ -249,7 +315,9 @@ again safely. `install-mini-owner.sh` runs from the archive itself
 (`tar -xOf ~/rawlab-jit-mini.tar scripts/ci/jit/install-mini-owner.sh | sudo bash -s -- ...`), refuses
 a symlinked archive or one that `rawlab-ci` could replace (the file or any folder above it), copies
 it into a fresh root-owned folder and reads only that copy; it also checks that `rawlab-ci` can read
-but not write the installed files and loads the agent into `rawlab-ci`'s login session. `serve` refuses to start
+but not write the installed files and loads the agent into `rawlab-ci`'s login session (it waits until a
+booted-out copy is gone, retries the bootstrap and fails unless launchd shows `state = running`, printing
+the command `rawlab-ci` can run to load it). `serve` refuses to start
 while the launcher, guard, wrapper or a link in the hook shell folder is owned or writable by its own account, and the
 hook path and shell folder come from the launcher's install directory, never from the config.
 
@@ -347,21 +415,27 @@ Run once after enabling a pool, and again after changing the dispatcher, launche
   reservation.
 - The first hosted run after this change rebuilds each platform's native dependency cache once,
   because job definitions changed.
-- A slot's SwiftPM cache (`RAWLAB_LOCAL_CACHE`) is shared by every job of that slot, whatever its
-  ref: a same-repository pull request job can leave content there that a later `development` push
-  in the same slot reuses. GitHub's cache service scopes a pull request's caches to its merge ref;
-  this does not. Local pools only run this repository's trusted events, so this is the same trust
-  as the shared work folders. To start a slot clean, remove its cache as `rawlab-ci` while no job
-  runs in that slot (`rm -rf /Volumes/RawLabCI/cache/slot<N>/swiftpm`; the next job rebuilds, the
-  launcher recreates `slot<N>` itself if it is gone).
+- A slot's SwiftPM cache and AI inputs (`RAWLAB_LOCAL_CACHE`) are shared by every job of that
+  slot, whatever its ref: a same-repository pull request job can leave content there that a later
+  `development` push or release gate in the same slot reuses (the AI inputs are checked only by
+  their manifest digest and the ONNX Runtime library hash on use). GitHub's cache service scopes a
+  pull request's caches to its merge ref; this does not. Local pools only run this repository's
+  trusted events, so this is the same trust as the shared work folders. To start a slot clean,
+  remove its caches as `rawlab-ci` while no job runs in that slot
+  (`rm -rf /Volumes/RawLabCI/cache/slot<N>/swiftpm /Volumes/RawLabCI/cache/slot<N>/ai`; the next job
+  rebuilds or downloads again, and the launcher recreates `slot<N>` itself if it is gone).
 
-## Phase 2 (Decided, Not Implemented)
+## Phase 2
 
-- The full gates move to local runners too, except the Intel macOS rows: add the groups to
-  `LOCAL_ROUTABLE_GROUPS` and flip their rows in `group_table()` of `test_affected_platforms.py`.
-  Full and release gates promise cold native dependencies, so a local full run must not reuse a
-  slot's warm dependency cache: it needs a fresh dependency directory per run (for example under the
-  job's temp directory, deleted afterwards) or an equivalent.
+- **Step 1 (implemented): the full gate's arm64 macOS rows.** A trusted release or hotfix pull
+  request's `full` gate sends its arm64 app row and arm64 CTest row to the `apple` pool when the
+  variable lists `apple-full`; its Intel row, iOS, Windows and Android stay hosted, and so does every
+  manual group. Widening it again means changing `LOCAL_ROUTED_JOBS` and the rows of
+  `group_table()` in `test_affected_platforms.py`. The automatic full gate is not cold: like its
+  hosted twin it restores an exact native dependency key from the GitHub cache service (see
+  "Caches of Local Full Gates"). The cold full gate stays hosted. If it ever moves, the steps
+  already keep it cold: every job cleans its checkout (`git clean -ffdx` removes `build/`), and the
+  native restore only looks the key up when `cold` is set.
 - Before the Windows pool is enabled: the runner starts a `.ps1` job-started hook as
   `pwsh -command ". '<hook>'"` without `-NoProfile` (runner v2.339.1), so PowerShell first runs the
   CI account's own profile scripts (`Documents\PowerShell\*profile.ps1`, which that account can

@@ -77,8 +77,9 @@ jobs:
         id: select
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          # Comma list of local runner pools (apple, windows); unset keeps every job hosted.
-          # The selector routes only trusted automatic models runs (docs/process/ci.md).
+          # Comma list of local runner pools (apple, windows); unset keeps every job hosted. The selector
+          # routes only trusted automatic models runs, and with `apple-full` also the arm64 macOS rows of
+          # a trusted release/hotfix full gate (docs/process/ci.md).
           RAWLAB_LOCAL_RUNNERS: ${{ vars.RAWLAB_LOCAL_RUNNERS }}
         run: python3 scripts/ci/affected_platforms.py select
 
@@ -315,7 +316,19 @@ jobs:
       - name: Prepare GPU AI inputs for full checks
         if: needs.changes.outputs.checks == 'full' && matrix.arch == 'arm64'
         shell: bash
-        run: python scripts/ci/ai-inputs.py --platform macos --arch "$RAWLAB_ARCH"
+        env:
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          if [[ "$CI_RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            # The slot's persistent cache on the pool volume, as the local Windows root: one download per
+            # slot, nothing on the host's small system disk, and no two slots unpacking into one folder.
+            if [[ "${RAWLAB_LOCAL_CACHE:-}" != /* || ! -d "${RAWLAB_LOCAL_CACHE:-}" ]]; then
+              echo "::error::Local runners need RAWLAB_LOCAL_CACHE, an existing absolute folder per slot (docs/process/ci.md)."
+              exit 1
+            fi
+            export RAWLAB_AI_SHARED_CACHE="$RAWLAB_LOCAL_CACHE/ai"
+          fi
+          python scripts/ci/ai-inputs.py --platform macos --arch "$RAWLAB_ARCH"
       - name: Install offline GLES shader validator
         if: matrix.arch == 'arm64' && (needs.changes.outputs.native == 'true' || matrix.suite == 'ctest')
         shell: bash
@@ -336,9 +349,17 @@ jobs:
           RAWLAB_CI_NATIVE: ${{ needs.changes.outputs.native }}
           RAWLAB_CI_SWIFTPM_CACHE: ${{ steps.swiftpm-local.outputs.path || '.cache/ci/swiftpm' }}
           RAWLAB_CI_CACHE_HIT: ${{ needs.changes.outputs.cold != 'true' && steps.native-cache.outputs.cache-hit == 'true' }}
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           mkdir -p build/ci
           exec > >(tee build/ci/macos.log) 2>&1
+          if [[ "$CI_RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            # Local slots share the host's memory: record it every 20 s so the local job count can be
+            # tuned from real runs (uploaded with the results).
+            vm_stat 20 > build/ci/macos-vmstat.log 2>&1 &
+            memory_log=$!
+            trap 'kill "$memory_log" 2>/dev/null || true' EXIT
+          fi
           ci_timed() {
             local label="$1" started=$SECONDS status=0
             shift

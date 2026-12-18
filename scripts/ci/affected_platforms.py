@@ -115,12 +115,23 @@ LOCAL_LABEL = re.compile(r"^rawlab-(apple|windows|linux)-([1-9][0-9]{0,19})$")
 # Events whose workflow and code come from this repository. A pull request also needs a head in
 # this repository and must not be a draft; everything else keeps today's hosted routing.
 LOCAL_TRUSTED_EVENTS = ("push", "pull_request", "workflow_dispatch", "schedule")
-# The (mode, checks) groups that may use local pools: the one rule both the choice and the CI
-# result check read. Phase 1 is the ordinary automatic models run only; release/hotfix full gates,
-# build/native/full and manual groups stay hosted. Widening it (phase 2) also needs the cold
-# dependency handling those gates promise (docs/process/ci.md, "Phase 2").
-LOCAL_ROUTABLE_GROUPS = frozenset({("automatic", "models")})
-# The Mac mini has 12 cores shared by up to two runner slots.
+# The (mode, checks) groups that may use local pools, each with the jobs it may move there: the one
+# rule both the choice and the CI result check read. Phase 1: the ordinary automatic models run
+# moves its arm64 macOS rows, iOS and Windows. Phase 2 step 1: the automatic full gate (a trusted
+# release or hotfix pull request, which reuses an exact native dependency cache) moves only its two
+# arm64 macOS rows, the app row and the CTest row; its Intel row, iOS and Windows stay hosted. Every
+# manual group stays hosted, including the cold full gate (docs/process/ci.md, "Phase 2").
+LOCAL_ROUTED_JOBS = {
+    ("automatic", "models"): frozenset({"macos", "ios", "windows"}),
+    ("automatic", "full"): frozenset({"macos"}),
+}
+LOCAL_ROUTABLE_GROUPS = frozenset(LOCAL_ROUTED_JOBS)
+# Groups that also need their own word in RAWLAB_LOCAL_RUNNERS next to the pool, `<pool>-<word>`
+# (for example `apple,apple-full`), so the owner can switch them off alone.
+LOCAL_GROUP_SWITCHES = {("automatic", "full"): "full"}
+# The jobs each pool can serve; the macOS job sends only its arm64 rows.
+LOCAL_POOL_JOBS = {"apple": frozenset({"macos", "ios"}), "windows": frozenset({"windows"})}
+# The Mac mini has 12 cores shared by up to three runner slots.
 LOCAL_MACOS_JOBS = "6"
 # A development push may reuse the platform checks of a pull_request run that verified the same
 # git tree (tree_reference). Only that run knows the tree it tested (its merge commit is gone from
@@ -833,24 +844,34 @@ def may_route_locally(mode, checks):
     return (mode, checks) in LOCAL_ROUTABLE_GROUPS
 
 
+def requested_local_words(value):
+    """The names the repository variable lists, folded; unknown names are ignored by the callers."""
+    return {name.strip().lower() for name in (value or "").split(",")}
+
+
 def requested_local_pools(value):
-    """The phase 1 pools the repository variable switches on; unknown names are ignored."""
-    return {name.strip().lower() for name in (value or "").split(",")} & set(LOCAL_POOLS)
+    """The pools the repository variable switches on."""
+    return requested_local_words(value) & set(LOCAL_POOLS)
 
 
 def local_routing_pools(event_name, event, config, draft, repository, run_id, variable):
     """Return the pools this run may use; an empty set keeps today's hosted routing exactly.
 
-    Every condition must hold: the variable lists the pool, the event is trusted (a push or a
+    Every condition must hold: the variable lists the pool (and, for a group in
+    LOCAL_GROUP_SWITCHES, the pool's word for that group), the event is trusted (a push or a
     non-draft pull request whose head is this repository, a manual or scheduled run), the run's
-    group is in LOCAL_ROUTABLE_GROUPS, and the run id makes a valid label. The JIT dispatcher
-    re-checks trust from GitHub's server-side run metadata; this choice only keeps forks off local
-    labels.
+    group is in LOCAL_ROUTABLE_GROUPS and moves a job the pool serves, and the run id makes a valid
+    label. The JIT dispatcher re-checks trust from GitHub's server-side run metadata; this choice
+    only keeps forks off local labels.
     """
-    pools = requested_local_pools(variable)
+    words = requested_local_words(variable)
+    group = (config.get("mode"), config.get("checks"))
+    pools = {pool for pool in words & set(LOCAL_POOLS)
+             if LOCAL_POOL_JOBS[pool] & LOCAL_ROUTED_JOBS.get(group, frozenset())
+             and (group not in LOCAL_GROUP_SWITCHES or f"{pool}-{LOCAL_GROUP_SWITCHES[group]}" in words)}
     if not pools or event_name not in LOCAL_TRUSTED_EVENTS or draft:
         return set()
-    if not may_route_locally(config.get("mode"), config.get("checks")):
+    if not may_route_locally(*group):
         return set()
     if not repository or not LOCAL_LABEL.match(local_label("apple", run_id or "")):
         return set()
@@ -866,14 +887,16 @@ def local_routing_pools(event_name, event, config, draft, repository, run_id, va
     return pools
 
 
-def route_locally(pools, run_id, rows, windows, ios):
-    """Swap hosted labels for this run's local labels; Intel macOS rows always stay hosted."""
+def route_locally(pools, run_id, rows, windows, ios, jobs):
+    """Swap hosted labels for this run's local labels in `jobs`; Intel macOS rows always stay hosted."""
     if "apple" in pools:
         label = local_label("apple", run_id)
-        rows = [{**row, "runner": label, "jobs": LOCAL_MACOS_JOBS} if row.get("arch") == "arm64" else row
-                for row in rows]
-        ios = label
-    if "windows" in pools:
+        if "macos" in jobs:
+            rows = [{**row, "runner": label, "jobs": LOCAL_MACOS_JOBS} if row.get("arch") == "arm64" else row
+                    for row in rows]
+        if "ios" in jobs:
+            ios = label
+    if "windows" in pools and "windows" in jobs:
         windows = local_label("windows", run_id)
     return rows, windows, ios
 
@@ -895,18 +918,20 @@ def _verify_local_routes(outputs, mode, checks, run_id):
         ios = json.loads(outputs.get("ios_runner") or json.dumps(IOS_HOSTED_RUNNER))
     except ValueError:
         return ["Unreadable runner routing outputs"]
-    routes = [("macOS " + str(row.get("arch")), row.get("runner"), "apple", row.get("arch") == "arm64")
+    routes = [("macOS " + str(row.get("arch")), "macos", row.get("runner"), "apple", row.get("arch") == "arm64")
               for row in rows]
-    routes += [("Windows", windows, "windows", True), ("iOS", ios, "apple", True)]
+    routes += [("Windows", "windows", windows, "windows", True), ("iOS", "ios", ios, "apple", True)]
     errors = []
-    for job, runner, pool, allowed in routes:
+    for name, job, runner, pool, allowed in routes:
         if not isinstance(runner, str) or not runner.startswith("rawlab-"):
             continue
         match = LOCAL_LABEL.match(runner)
         if not match or match.group(1) != pool or (run_id and match.group(2) != str(run_id)) or not allowed:
-            errors.append(f"{job} asks for an invalid local runner label: {runner}")
+            errors.append(f"{name} asks for an invalid local runner label: {runner}")
         elif not may_route_locally(mode, checks):
-            errors.append(f"{job} routed to a local runner outside the locally routable groups ({mode}/{checks})")
+            errors.append(f"{name} routed to a local runner outside the locally routable groups ({mode}/{checks})")
+        elif job not in LOCAL_ROUTED_JOBS[(mode, checks)]:
+            errors.append(f"{name} routed to a local runner, but {mode}/{checks} keeps it hosted")
     return errors
 
 
@@ -919,7 +944,8 @@ def write_selection(platforms, cold, draft, reason, event_name, config, extra=()
              "core_ctest": core_ctest, "d3d11_build": d3d11_build, "d3d11_shader": d3d11_shader}
     rows, windows, ios = macos_matrix(checks, core_ctest), windows_runner(event_name, cold, checks), IOS_HOSTED_RUNNER
     if local_pools:
-        rows, windows, ios = route_locally(local_pools, run_id, rows, windows, ios)
+        rows, windows, ios = route_locally(local_pools, run_id, rows, windows, ios,
+                                           LOCAL_ROUTED_JOBS[(config["mode"], checks)])
     lines = [f"{name}={'true' if value else 'false'}" for name, value in flags.items()]
     lines.append("windows_runner=" + json.dumps(windows))
     lines.append("ios_runner=" + json.dumps(ios))
