@@ -11,23 +11,28 @@ and their tests.
 
 | Job | Hosted label | Local pool | Local when |
 | --- | --- | --- | --- |
-| macOS arm64 app row and core CTest row | `macos-26` | `apple` | the run may route locally (below) |
+| macOS arm64 app row and core CTest row of an ordinary run | `macos-26` | `apple` | the run may route locally (below) |
+| macOS arm64 app row and CTest row of a release/hotfix full gate | `macos-26` | `apple` | the run may route locally and the variable also lists `apple-full` |
 | macOS Intel rows | `macos-26-intel` | none | never |
-| iOS | `xcode-27` | `apple` | the run may route locally |
-| Windows and Windows batch selection | `windows-2022` (or the selector's hosted choice) | `windows` | the run may route locally |
-| Android, contracts, selection, tested-tree upload, CI result | `ubuntu-24.04` | none | never (phase 1) |
+| iOS | `xcode-27` | `apple` | an ordinary run that may route locally (never in a full gate) |
+| Windows and Windows batch selection | `windows-2022` (or the selector's hosted choice) | `windows` | an ordinary run that may route locally (never in a full gate) |
+| Android, contracts, selection, tested-tree upload, CI result | `ubuntu-24.04` | none | never |
 
 Phase 1 enables only the `apple` pool (the Mac mini). The `windows` routing exists, but stays off
-until a Windows host has a launcher.
+until a Windows host has a launcher. Phase 2 step 1 adds the full gate's two arm64 macOS rows behind
+their own switch word, `apple-full`.
 
 A run may route locally only when all of these hold:
 
 - the repository variable `RAWLAB_LOCAL_RUNNERS` lists the pool (comma list, e.g. `apple,windows`);
 - the event is a push to this repository, a non-draft pull request whose head is this repository,
   a manual run or a scheduled run;
-- the run's group is in `LOCAL_ROUTABLE_GROUPS` in `affected_platforms.py`. Phase 1 is the
-  ordinary automatic `models` run only; release/hotfix full gates, build/native/full and manual
-  groups stay hosted.
+- the run's group is in `LOCAL_ROUTED_JOBS` in `affected_platforms.py`, which also names the jobs
+  it may move. The ordinary automatic `models` run moves its arm64 macOS rows, iOS and Windows
+  (phase 1). The automatic `full` gate of a release or hotfix pull request (`cold=false`: it reuses
+  an exact native dependency cache) moves only its arm64 macOS app row and CTest row, and only when
+  the variable also lists the pool's switch word for it, `apple-full` (phase 2 step 1). Every manual
+  group stays hosted, among them the cold full gate the release guide dispatches.
 
 A routed job asks for exactly one label, `rawlab-<pool>-<run id>`, unique to its run. No job ever
 asks for `self-hosted` or another generic label. The checks a run selects never depend on where it
@@ -48,6 +53,11 @@ reused pull_request run may itself have run locally: the checks are the same eit
   (GitHub's default labels included), the config's file names and, from `.runner`, its key names
   and the `GitHubUrl`, `AgentName` and `WorkFolder` values, runs the launcher's runner config
   check on it and deletes the registration. It never prints a credential or the config.
+- **Full gate rows**: add `apple-full` next to `apple` (`apple,apple-full`). The word alone routes
+  nothing, and without it a release or hotfix full gate routes exactly as hosted-only CI did
+  (pinned by `test_the_full_gate_moves_only_its_arm64_rows_and_only_with_its_own_switch`).
+  Removing the word returns only the full gate rows to hosted runners; ordinary runs keep their
+  local routing.
 - **Off**: delete the variable or set it empty. New runs then route exactly as hosted-only CI did
   (pinned by `test_switched_off_routing_is_exactly_todays_hosted_routing`).
 - **A pool is offline**: switch it off first. Jobs already routed to it keep waiting (GitHub drops
@@ -415,13 +425,17 @@ Run once after enabling a pool, and again after changing the dispatcher, launche
   (`rm -rf /Volumes/RawLabCI/cache/slot<N>/swiftpm /Volumes/RawLabCI/cache/slot<N>/ai`; the next job
   rebuilds or downloads again, and the launcher recreates `slot<N>` itself if it is gone).
 
-## Phase 2 (Decided, Not Implemented)
+## Phase 2
 
-- The full gates move to local runners too, except the Intel macOS rows: add the groups to
-  `LOCAL_ROUTABLE_GROUPS` and flip their rows in `group_table()` of `test_affected_platforms.py`.
-  Full and release gates promise cold native dependencies, so a local full run must not reuse a
-  slot's warm dependency cache: it needs a fresh dependency directory per run (for example under the
-  job's temp directory, deleted afterwards) or an equivalent.
+- **Step 1 (implemented): the full gate's arm64 macOS rows.** A trusted release or hotfix pull
+  request's `full` gate sends its arm64 app row and arm64 CTest row to the `apple` pool when the
+  variable lists `apple-full`; its Intel row, iOS, Windows and Android stay hosted, and so does every
+  manual group. Widening it again means changing `LOCAL_ROUTED_JOBS` and the rows of
+  `group_table()` in `test_affected_platforms.py`. The automatic full gate is not cold: like its
+  hosted twin it restores an exact native dependency key from the GitHub cache service (see
+  "Caches of Local Full Gates"). The cold full gate stays hosted. If it ever moves, the steps
+  already keep it cold: every job cleans its checkout (`git clean -ffdx` removes `build/`), and the
+  native restore only looks the key up when `cold` is set.
 - Before the Windows pool is enabled: the runner starts a `.ps1` job-started hook as
   `pwsh -command ". '<hook>'"` without `-NoProfile` (runner v2.339.1), so PowerShell first runs the
   CI account's own profile scripts (`Documents\PowerShell\*profile.ps1`, which that account can

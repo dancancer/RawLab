@@ -1105,7 +1105,8 @@ class D3D11ShaderSelectionTests(unittest.TestCase):
 
 
 class LocalRunnerRoutingTests(unittest.TestCase):
-    """Local labels reach only trusted automatic models runs; everything else keeps hosted routing."""
+    """Local labels reach only trusted automatic models runs and, behind its own switch word, the
+    automatic full gate's arm64 macOS rows; everything else keeps hosted routing."""
 
     OWN = "dancancer/RawLab"
     RUN = "43556316863"
@@ -1191,7 +1192,8 @@ class LocalRunnerRoutingTests(unittest.TestCase):
         for event_name, event in self.cases():
             baseline = self.outputs(event_name, event)
             self.assert_hosted(baseline)
-            for variable in ("", " ", ",", "nope", "linux", "APPLES", "self-hosted", "rawlab-apple"):
+            for variable in ("", " ", ",", "nope", "linux", "APPLES", "self-hosted", "rawlab-apple",
+                             "apple-full", "windows-full,apple-full", "full"):
                 with self.subTest(event=event_name, payload=event, variable=variable):
                     self.assertEqual(self.outputs(event_name, event, variable=variable), baseline)
 
@@ -1246,39 +1248,101 @@ class LocalRunnerRoutingTests(unittest.TestCase):
         self.assertEqual((windows, ios), (self.WINDOWS, "xcode-27"))
         self.assertTrue(all(runner == "macos-26" for runner in rows))
 
-    def group_table(self):
-        """Every group the selector produces, and whether it may use local pools.
+    def full_gates(self):
+        return [("release", self.same_repo_pull(base="main", head="release/0.18.0")),
+                ("hotfix", self.same_repo_pull(head="hotfix/x"))]
 
-        Phase 2 widens LOCAL_ROUTABLE_GROUPS and flips the matching rows here; the trust tests
-        below do not depend on which groups are routable.
+    def test_the_full_gate_moves_only_its_arm64_rows_and_only_with_its_own_switch(self):
+        strip = lambda v: {k: x for k, x in v.items() if k not in ("macos_matrix", "windows_runner", "ios_runner")}
+        for case, event in self.full_gates():
+            hosted = self.outputs("pull_request", event)
+            self.assertEqual(hosted["checks"], "full")
+            # The pool alone keeps the release gate hosted, byte for byte, and so does the word alone.
+            for variable in ("apple", "apple,windows", "apple-full", "full", "apple full", "windows,windows-full",
+                             "apple-full,windows-full", "apple-fulls", "apple-models"):
+                with self.subTest(case=case, variable=variable):
+                    self.assertEqual(self.outputs("pull_request", event, variable=variable), hosted)
+            for variable in ("apple,apple-full", " Apple , APPLE-Full ", self.EVERYTHING):
+                with self.subTest(case=case, variable=variable):
+                    values = self.outputs("pull_request", event, variable=variable)
+                    self.assertEqual(strip(values), strip(hosted), "only runner labels differ")
+                    rows, windows, ios = self.labels(values)
+                    self.assertEqual((windows, ios), ("windows-2022", "xcode-27"), "iOS and Windows stay hosted")
+                    expected = [{**row, "runner": self.APPLE, "jobs": selection.LOCAL_MACOS_JOBS}
+                                if row["arch"] == "arm64" else row for row in json.loads(hosted["macos_matrix"])]
+                    self.assertEqual(json.loads(values["macos_matrix"]), expected)
+                    self.assertEqual([row["suite"] for row in expected if row["runner"] == self.APPLE], ["all", "ctest"])
+
+    def test_the_full_switch_word_leaves_ordinary_runs_alone(self):
+        for event_name, event in (("push", self.push()), ("pull_request", self.same_repo_pull())):
+            with self.subTest(event=event_name):
+                self.assertEqual(self.outputs(event_name, event, variable="apple,apple-full"),
+                                 self.outputs(event_name, event, variable="apple"))
+
+    def test_verify_accepts_a_routed_full_gate_and_rejects_jobs_it_keeps_hosted(self):
+        for case, event in self.full_gates():
+            values = self.outputs("pull_request", event, variable="apple,apple-full")
+            needs = {"changes": {"result": "success", "outputs": values}, "contracts": {"result": "success"},
+                     "windows-batch-selection": {"result": "skipped"},
+                     **{platform: {"result": "success"} for platform in selection.PLATFORMS}}
+            with self.subTest(case=case):
+                self.assertEqual(selection.verify(needs, "pull_request", run_id=self.RUN), [])
+            rows = json.loads(values["macos_matrix"])
+            intel = [{**row, "runner": self.APPLE} if row["arch"] == "x86_64" else row for row in rows]
+            ctest = [{**row, "jobs": "12"} if row["suite"] == "ctest" else row for row in rows]
+            for field, bad, error in (
+                    ("ios_runner", json.dumps(self.APPLE), "iOS routed to a local runner, but automatic/full keeps it hosted"),
+                    ("windows_runner", json.dumps(self.WINDOWS),
+                     "Windows routed to a local runner, but automatic/full keeps it hosted"),
+                    ("macos_matrix", json.dumps(intel), f"macOS x86_64 asks for an invalid local runner label: {self.APPLE}"),
+                    ("macos_matrix", json.dumps(ctest), "The full gate's macOS matrix must carry exactly its arm64 CTest row")):
+                with self.subTest(case=case, field=field, error=error):
+                    broken = {**needs, "changes": {"result": "success", "outputs": {**values, field: bad}}}
+                    self.assertIn(error, selection.verify(broken, "pull_request", run_id=self.RUN))
+
+    # Every pool and every group switch word: what the table says moves is all that can move.
+    EVERYTHING = "apple,windows,apple-full,windows-full"
+
+    def group_table(self):
+        """Every group the selector produces, and the jobs it moves to local pools when switched on.
+
+        Widening LOCAL_ROUTED_JOBS flips the matching rows here; the trust tests below do not depend
+        on which groups are routable.
         """
         release = self.same_repo_pull(base="main", head="release/0.18.0")
+        phase1 = {"macos", "ios", "windows"}
         return [
-            # (case, event name, payload, mode, checks, routes locally)
-            ("push", "push", self.push(), "automatic", "models", True),
-            ("same-repository pull request", "pull_request", self.same_repo_pull(), "automatic", "models", True),
-            ("release pull request", "pull_request", release, "automatic", "full", False),
-            ("hotfix pull request", "pull_request", self.same_repo_pull(head="hotfix/x"), "automatic", "full", False),
+            # (case, event name, payload, mode, checks, jobs that route locally)
+            ("push", "push", self.push(), "automatic", "models", phase1),
+            ("same-repository pull request", "pull_request", self.same_repo_pull(), "automatic", "models", phase1),
+            # Phase 2 step 1: only the full gate's arm64 macOS rows; Intel, iOS and Windows stay hosted.
+            ("release pull request", "pull_request", release, "automatic", "full", {"macos"}),
+            ("hotfix pull request", "pull_request", self.same_repo_pull(head="hotfix/x"), "automatic", "full", {"macos"}),
             *[(f"manual {checks}", "workflow_dispatch", {"inputs": {"platform": "all", "checks": checks}},
-               "manual", checks, False) for checks in selection.CHECK_GROUPS],
+               "manual", checks, set()) for checks in selection.CHECK_GROUPS],
         ]
 
     def test_the_group_table_decides_which_runs_route_locally(self):
         table = self.group_table()
-        routable = {(mode, checks) for *_, mode, checks, local in table if local}
+        routable = {(mode, checks) for *_, mode, checks, jobs in table if jobs}
         self.assertEqual(set(selection.LOCAL_ROUTABLE_GROUPS), routable)
+        self.assertEqual(selection.LOCAL_ROUTED_JOBS, {(mode, checks): jobs for *_, mode, checks, jobs in table if jobs})
         for mode in ("automatic", "manual"):
             for checks in selection.CHECK_GROUPS:
                 with self.subTest(mode=mode, checks=checks):
                     self.assertEqual(selection.may_route_locally(mode, checks), (mode, checks) in routable)
-        for case, event_name, event, mode, checks, local in table:
+        for case, event_name, event, mode, checks, jobs in table:
             with self.subTest(case=case):
-                values = self.outputs(event_name, event, variable="apple,windows")
+                values = self.outputs(event_name, event, variable=self.EVERYTHING)
                 self.assertEqual((values["mode"], values["checks"]), (mode, checks))
-                if local:
+                if jobs:
                     rows, windows, ios = self.labels(values)
-                    self.assertEqual((windows, ios), (self.WINDOWS, self.APPLE))
-                    self.assertIn(self.APPLE, rows)
+                    arm = [runner for row, runner in zip(json.loads(values["macos_matrix"]), rows) if row["arch"] == "arm64"]
+                    moved = {job for job, local in (("macos", set(arm) == {self.APPLE}), ("ios", ios == self.APPLE),
+                                                    ("windows", windows == self.WINDOWS)) if local}
+                    self.assertEqual(moved, jobs)
+                    self.assertTrue(all(row["runner"] == "macos-26-intel" for row in json.loads(values["macos_matrix"])
+                                        if row["arch"] == "x86_64"))
                     continue
                 self.assert_hosted(values)
                 # The CI result check refuses a local label smuggled into a group outside the table.
@@ -1292,10 +1356,15 @@ class LocalRunnerRoutingTests(unittest.TestCase):
                 ("pull_request", pull(external=True)),
                 ("pull_request", pull()),  # head repository unknown: not proven to be this repository
                 ("pull_request", self.same_repo_pull(draft=True)),
+                # Full gates: a fork's hotfix/* branch, a release head not proven to be this
+                # repository, and a draft release pull request.
+                ("pull_request", pull(head="hotfix/x", external=True)),
+                ("pull_request", pull(base="main", head="release/0.18.0")),
+                ("pull_request", self.same_repo_pull(base="main", head="release/0.18.0", draft=True)),
                 ("push", self.push("contributor/RawLab")),
                 ("push", {})):
             with self.subTest(event=event_name, payload=event):
-                self.assert_hosted(self.outputs(event_name, event, variable="apple,windows"))
+                self.assert_hosted(self.outputs(event_name, event, variable=self.EVERYTHING))
 
     def test_a_fork_cannot_pass_as_this_repository_by_case_or_prefix(self):
         for head in ("dancancer/RawLab-fork", "dancancer/RawLa", "contributor/dancancer/RawLab", ""):
@@ -1334,7 +1403,7 @@ class LocalRunnerRoutingTests(unittest.TestCase):
     def test_intel_rows_never_route_locally(self):
         for checks in selection.CHECK_GROUPS:
             rows, _, _ = selection.route_locally({"apple", "windows"}, self.RUN, selection.macos_matrix(checks),
-                                                 "windows-2022", "xcode-27")
+                                                 "windows-2022", "xcode-27", {"macos", "ios", "windows"})
             with self.subTest(checks=checks):
                 for row in rows:
                     if row["arch"] == "x86_64":

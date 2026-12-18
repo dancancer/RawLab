@@ -77,8 +77,9 @@ jobs:
         id: select
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          # Comma list of local runner pools (apple, windows); unset keeps every job hosted.
-          # The selector routes only trusted automatic models runs (docs/process/ci.md).
+          # Comma list of local runner pools (apple, windows); unset keeps every job hosted. The selector
+          # routes only trusted automatic models runs, and with `apple-full` also the arm64 macOS rows of
+          # a trusted release/hotfix full gate (docs/process/ci.md).
           RAWLAB_LOCAL_RUNNERS: ${{ vars.RAWLAB_LOCAL_RUNNERS }}
         run: python3 scripts/ci/affected_platforms.py select
 
