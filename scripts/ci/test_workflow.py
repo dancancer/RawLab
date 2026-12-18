@@ -27,7 +27,8 @@ ACTIONLINT = ROOT / ".github/actionlint.yaml"
 APPLE_MODELS = ROOT / "scripts/ci/apple-models.sh"
 WINDOWS_MODELS = ROOT / "scripts/ci/windows-models.ps1"
 STANDARD_HOSTED_PREFIXES = ("ubuntu-", "windows-", "macos-")
-TESTED_TREE_ARTIFACT = TREE_ARTIFACT_PREFIX + "${{ steps.select.outputs.tree }}"
+TESTED_TREE_JOB = "tested-tree"
+TESTED_TREE_ARTIFACT = TREE_ARTIFACT_PREFIX + "${{ needs.changes.outputs.tree }}"
 ALLOWED_ARTIFACT_EXTENSIONS = (".log", ".json", ".jsonl", ".xml")
 NATIVE_BUILD_MARKERS = (
     "native_cache.py",
@@ -458,7 +459,8 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_all_platforms_are_selected_bounded_and_gated(self):
         jobs = self.workflow["jobs"]
-        self.assertEqual(set(jobs), {"changes", "contracts", *PLATFORMS, "windows-batch-selection", "result"})
+        self.assertEqual(set(jobs), {"changes", "contracts", *PLATFORMS, "windows-batch-selection", TESTED_TREE_JOB,
+                                     "result"})
         for name, job in jobs.items():
             with self.subTest(job=name):
                 timeout = int(job["timeout-minutes"])
@@ -489,7 +491,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("self-hosted", windows_runner("pull_request", False, "full"))
 
         result = jobs["result"]
-        self.assertEqual(_needs_set(result), set(jobs) - {"result"})
+        # The tested-tree upload only enables a later push's reuse; it never decides this run's result.
+        self.assertEqual(_needs_set(result), set(jobs) - {"result", TESTED_TREE_JOB})
         result_if = _strip_expr(result["if"])
         self.assertIn("!cancelled()", result_if)
         self.assertIn("needs.changes.outputs.draft != 'true'", result_if)
@@ -509,10 +512,7 @@ class WorkflowContractTests(unittest.TestCase):
                     self.assertEqual(step["with"]["persist-credentials"], "false")
                 if uses.startswith("actions/upload-artifact@"):
                     uploads.append(step)
-                    # The tested-tree record has its own publishing condition, pinned by
-                    # test_only_ready_internal_pull_request_selections_publish_their_tested_tree.
-                    if step["with"]["name"] != TESTED_TREE_ARTIFACT:
-                        self.assertEqual(_strip_expr(step["if"]), "always()")
+                    self.assertEqual(_strip_expr(step["if"]), "always()")
                     retention = int(step["with"]["retention-days"])
                     self.assertGreaterEqual(retention, 1)
                     self.assertLessEqual(retention, 30)
@@ -523,12 +523,15 @@ class WorkflowContractTests(unittest.TestCase):
                         self.assertNotIn("..", path.split("/"))
                         self.assertTrue(path.endswith(ALLOWED_ARTIFACT_EXTENSIONS),
                                         f"{name}: non-log/report artifact path {path}")
-            if name == "result":
-                self.assertEqual(uploads, [], name)
-            elif name == "changes":
-                # The selection job uploads its tested-tree record and nothing else.
-                self.assertEqual([step["with"]["name"] for step in uploads], [TESTED_TREE_ARTIFACT], name)
+            names = [step["with"]["name"] for step in uploads]
+            if name == TESTED_TREE_JOB:
+                self.assertEqual(names, [TESTED_TREE_ARTIFACT])
             else:
+                # Only the tested-tree job may publish a record a development push would trust.
+                self.assertFalse([upload for upload in names if upload.startswith(TREE_ARTIFACT_PREFIX)], name)
+            if name in ("changes", "result"):
+                self.assertEqual(uploads, [], name)
+            elif name != TESTED_TREE_JOB:
                 self.assertGreaterEqual(len(uploads), 1, name)
 
     def test_actionlint_declares_custom_hosted_labels_without_legacy_self_hosted(self):
@@ -947,26 +950,30 @@ class WorkflowContractTests(unittest.TestCase):
         })))
 
     def test_only_ready_internal_pull_request_selections_publish_their_tested_tree(self):
-        changes = self.workflow["jobs"]["changes"]
-        steps = changes["steps"]
-        select = next(index for index, step in enumerate(steps) if step.get("id") == "select")
-        uploads = [index for index, step in enumerate(steps) if step.get("uses", "").startswith("actions/upload-artifact@")]
-        self.assertEqual(uploads, [select + 1], "the record is uploaded right after the selection writes it")
-        upload = steps[select + 1]
-        record = steps[select]["env"]["RAWLAB_TESTED_TREE_RECORD"]
-        self.assertEqual(record, f"build/ci/{TREE_RECORD_FILE}")
-        self.assertEqual(upload["with"], {"name": TESTED_TREE_ARTIFACT, "path": record, "if-no-files-found": "error",
-                                          "retention-days": "7", "overwrite": "true"})
-        self.assertNotIn("continue-on-error", upload)
-        self.assertEqual(changes["outputs"]["tree"], "${{ steps.select.outputs.tree }}")
+        jobs = self.workflow["jobs"]
+        job = jobs[TESTED_TREE_JOB]
+        self.assertEqual(_needs_set(job), {"changes"})
+        self.assertNotIn("permissions", job)
+        self.assertNotIn(TESTED_TREE_JOB, _needs_set(jobs["result"]))
+        self.assertEqual(jobs["changes"]["outputs"]["tree"], "${{ steps.select.outputs.tree }}")
+        self.assertEqual(jobs["changes"]["outputs"]["record"], "${{ steps.select.outputs.record }}")
+        self.assertEqual([step.get("uses", "").split("@")[0] for step in job["steps"]], ["", "actions/upload-artifact"])
+        write, upload = job["steps"]
+        self.assertEqual(write["env"], {"RECORD": "${{ needs.changes.outputs.record }}"})
+        self.assertIn('test -n "$RECORD"', write["run"])
+        self.assertIn(f'"$RECORD" > build/ci/{TREE_RECORD_FILE}', write["run"])
+        self.assertEqual(upload["with"], {"name": TESTED_TREE_ARTIFACT, "path": f"build/ci/{TREE_RECORD_FILE}",
+                                          "if-no-files-found": "error", "retention-days": "7", "overwrite": "true"})
+        for step in job["steps"]:
+            self.assertNotIn("continue-on-error", step)
 
-        condition = _strip_expr(upload["if"])
+        condition = _strip_expr(job["if"])
 
         def context(event_name="pull_request", head="dancancer/RawLab", draft=False, mode="automatic", tree="1" * 40):
             pull = {"head": {"repo": None if head is None else {"full_name": head}}, "draft": draft}
             return {"github": {"repository": "dancancer/RawLab", "event_name": event_name,
                                "event": {"pull_request": pull} if event_name == "pull_request" else {}},
-                    "steps": {"select": {"outputs": {"mode": mode, "tree": tree}}}}
+                    "needs": {"changes": {"result": "success", "outputs": {"mode": mode, "tree": tree}}}}
 
         self.assertTrue(_gha_truthy(_eval_gha_expr(condition, context())))
         for label, ctx in (("fork", context(head="contributor/RawLab")), ("deleted fork", context(head=None)),

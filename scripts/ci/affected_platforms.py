@@ -499,12 +499,14 @@ def selected_sub_checks(core_ctest, d3d11_build, d3d11_shader):
 def tested_tree_record(event_name, event, config, platforms, draft, sub_checks, revisions):
     """What a ready, same-repository pull_request run is about to test; None for any other run.
 
-    A run that selected no platform has nothing a push could reuse, so it publishes nothing.
+    Only automatic `models` selections that chose a platform publish: a development push reuses
+    nothing else (release and hotfix PRs run `full`, docs-only PRs select no platform).
 
     `revisions()` gives (tree, merge commit, base commit) of the checked-out merge commit. A fork
     or a deleted head repository never publishes: only a positive same-repository match counts.
     """
-    if event_name != "pull_request" or config["mode"] != "automatic" or draft or not platforms:
+    if (event_name != "pull_request" or config["mode"] != "automatic" or config["checks"] != "models"
+            or draft or not platforms):
         return None
     pull = event["pull_request"]
     head_repo = ((pull.get("head") or {}).get("repo") or {}).get("full_name")
@@ -539,12 +541,19 @@ def tree_reuse_blocker(event_name, ref, config, platforms, cold, draft, paths):
     return None
 
 
-def run_mismatch(run, workflow_id, repository):
-    """Why a workflow run, as the API reports it, cannot vouch for a tree; None when it can."""
+def run_mismatch(run, workflow_id, repository, merged_head):
+    """Why a workflow run, as the API reports it, cannot vouch for a tree; None when it can.
+
+    A pull_request run executes the workflow of its own merge commit under the same workflow id,
+    so an unmerged PR could pass trivially and claim any tree. Only the run of the head this push
+    actually merged (the merge commit's second parent) counts.
+    """
     if run.get("workflow_id") != workflow_id:
         return "another workflow"
     if run.get("event") != "pull_request":
         return f"event {run.get('event')}"
+    if run.get("head_sha") != merged_head:
+        return "not a run of the head this push merged"
     if ((run.get("head_repository") or {}).get("full_name")) != repository:
         return "head repository is not this repository"
     if run.get("status") != "completed":
@@ -585,12 +594,13 @@ def _read_tree_record(archive):
         return json.loads(bundle.read(info))
 
 
-def github_tree_reference(tree, platforms, sub_checks, workflow, repository=None, get=None, download=None):
+def github_tree_reference(tree, merged_head, platforms, sub_checks, workflow, repository=None, get=None,
+                          download=None):
     """Return (run id, note) of a pull_request run that verified `tree` with these checks, else (None, note).
 
-    Run identity and verdict come from the run API (this workflow, pull_request event, this
-    repository's head, completed, success); the artifact only says which tree and checks the run
-    selected. Lookup errors, missing fields and mismatches all mean "run the checks".
+    Run identity and verdict come from the run API (this workflow, pull_request event, the merged
+    head, this repository's head, completed, success); the artifact only says which tree and checks
+    the run selected. Lookup errors, missing fields and mismatches all mean "run the checks".
     """
     get, download = get or _github_get, download or _github_download
     name = TREE_ARTIFACT_PREFIX + tree
@@ -611,7 +621,7 @@ def github_tree_reference(tree, platforms, sub_checks, workflow, repository=None
         for artifact in candidates[:TREE_CANDIDATES]:
             run_id = artifact["workflow_run"]["id"]
             run = get(f"actions/runs/{run_id}")
-            why = run_mismatch(run, workflow_id, repository)
+            why = run_mismatch(run, workflow_id, repository, merged_head)
             if why is None:
                 if artifact.get("size_in_bytes", TREE_RECORD_BYTES + 1) > TREE_RECORD_BYTES:
                     why = "record artifact is too large"
@@ -621,8 +631,11 @@ def github_tree_reference(tree, platforms, sub_checks, workflow, repository=None
             if why is None:
                 return run_id, f"pull_request run {run_id} verified tree {tree}"
             rejected.append(f"run {run_id}: {why}")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, zipfile.BadZipFile) as error:
-        return None, f"tested-tree lookup failed ({type(error).__name__}: {error})"
+    # Reuse is only a shortcut: whatever goes wrong (transport, zip, JSON, a field), run the checks.
+    except Exception as error:
+        note = f"tested-tree lookup failed ({type(error).__name__}: {error})"
+        print(f"::warning::{note}; running this push's own checks", flush=True)
+        return None, note
     if not rejected:
         return None, f"no pull_request run published tree {tree}"
     return None, f"no pull_request run covers tree {tree}: {'; '.join(rejected)}"
@@ -812,40 +825,43 @@ def git_revisions():
     return tuple(output.split())
 
 
-def publish_tested_tree(event_name, event, config, platforms, draft, sub_checks, revisions=None):
-    """Write this pull_request run's tested-tree record for the workflow to upload; return its tree.
-
-    The workflow names the destination in RAWLAB_TESTED_TREE_RECORD; without it nothing is written.
-    """
-    destination = os.environ.get("RAWLAB_TESTED_TREE_RECORD")
+def tested_tree_outputs(event_name, event, config, platforms, draft, sub_checks, revisions=None):
+    """The `tree` and one-line `record` outputs the tested-tree job uploads; empty when none applies."""
     try:
-        record = destination and tested_tree_record(event_name, event, config, platforms, draft, sub_checks,
-                                                     revisions or git_revisions)
+        record = tested_tree_record(event_name, event, config, platforms, draft, sub_checks, revisions or git_revisions)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         # The record only saves a later push some work; never fail the selection over it.
         print(f"::warning::Tested tree not recorded: {error}", flush=True)
-        return None
+        return []
     if not record:
-        return None
-    Path(destination).parent.mkdir(parents=True, exist_ok=True)
-    Path(destination).write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
-    return record["tree"]
+        return []
+    return [("tree", record["tree"]), ("record", json.dumps(record, sort_keys=True, separators=(",", ":")))]
+
+
+def git_merge_revisions():
+    """(tree, second parent) of the checked-out commit; fails unless it is a merge commit."""
+    output = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}", "HEAD^2"], text=True,
+                                     stderr=subprocess.DEVNULL)
+    tree, merged_head = output.split()
+    return tree, merged_head
 
 
 def reuse_tested_tree(event_name, config, platforms, cold, draft, sub_checks, paths, revisions=None):
     """(run id, tree, note) of the pull_request run whose checks a development push reuses.
 
     The run id is None when the push runs its checks; the note then says why, if a lookup happened.
+    Only a merge commit can reuse: its second parent names the pull request head it merged, so a
+    squash or rebase merge or a direct push runs its own checks.
     """
     blocker = tree_reuse_blocker(event_name, os.environ.get("GITHUB_REF"), config, platforms, cold, draft, paths)
     if blocker:
         # A push that selected platforms says why it did not look for a tested tree.
         return None, None, f"no tree reuse: {blocker}" if event_name == "push" and platforms else None
     try:
-        tree, workflow = (revisions or git_revisions)()[0], _workflow_file()
-    except (OSError, ValueError, IndexError, KeyError, subprocess.CalledProcessError) as error:
-        return None, None, f"no tree reuse: tree or workflow unavailable ({error})"
-    reference, note = github_tree_reference(tree, platforms, sub_checks, workflow)
+        (tree, merged_head), workflow = (revisions or git_merge_revisions)(), _workflow_file()
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        return None, None, f"no tree reuse: not a merge commit, or the workflow is unknown ({error})"
+    reference, note = github_tree_reference(tree, merged_head, platforms, sub_checks, workflow)
     return reference, tree, note
 
 
@@ -907,8 +923,8 @@ def main():
                         event_name, {**config, "mode": "reuse"}, [("reference", reference), ("tree", tree)])
         return 0
     reason += f"; {note}" if note else ""
-    tree = publish_tested_tree(event_name, event, config, platforms, draft, sub_checks)
-    write_selection(platforms, cold, draft, reason, event_name, config, [("tree", tree)] if tree else (),
+    write_selection(platforms, cold, draft, reason, event_name, config,
+                    tested_tree_outputs(event_name, event, config, platforms, draft, sub_checks),
                     core_ctest=core_ctest, d3d11_build=d3d11_build, d3d11_shader=d3d11_shader)
     return 0
 
