@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 
 import yaml
@@ -1016,6 +1017,8 @@ class WorkflowContractTests(unittest.TestCase):
                     },
                     "steps": base_steps,
                     "matrix": base_matrix,
+                    # Fork runs are always hosted; SwiftPM saves are hosted-only (local slot cache).
+                    "runner": {"environment": "github-hosted"},
                 }
                 deleted_fork_ctx = {
                     **fork_ctx,
@@ -1516,9 +1519,39 @@ class WorkflowContractTests(unittest.TestCase):
                 # SwiftPM build directories hold absolute workspace paths: each slot keeps its own.
                 other_prefix = _eval_gha_template(prefix, other_slot)
                 self.assertFalse(other_prefix.startswith(local_prefix) or local_prefix.startswith(other_prefix))
+                saves = [s for s in steps if str(s.get("uses", "")).startswith("actions/cache/save@")
+                         and "rawlab-swiftpm-" in str(s["with"]["key"])]
+                self.assertEqual([s["with"]["key"] for s in saves], [restore["with"]["key"]])
+                self.assertEqual(saves[0]["with"]["path"], restore["with"]["path"])
+                self.assertEqual(restore["with"]["path"], ".cache/ci/swiftpm")
+                # Go-live: local runners keep the folder in their slot cache under the same key (a key
+                # change starts a new folder) instead of the GitHub cache service.
+                local_steps = [s for s in steps if s.get("id") == "swiftpm-local"]
+                self.assertEqual(len(local_steps), 1)
+                local_step = local_steps[0]
+                self.assertEqual(local_step["env"], {"SWIFTPM_KEY": restore["with"]["key"]})
+                self.assertEqual(local_step["run"], 'bash scripts/ci/local-swiftpm-cache.sh "$SWIFTPM_KEY"')
+                self.assertNotIn("continue-on-error", local_step)  # no RAWLAB_LOCAL_CACHE fails the job
+                condition = _strip_expr(restore["if"])
+                self.assertTrue(condition.startswith("runner.environment == 'github-hosted' && ("), condition)
+                self.assertEqual(_strip_expr(local_step["if"]), condition.replace("github-hosted", "self-hosted", 1))
+                self.assertTrue(_strip_expr(saves[0]["if"]).startswith("success() && runner.environment == 'github-hosted' && "))
+                users = [s for s in steps if "RAWLAB_CI_SWIFTPM_CACHE" in s.get("env", {})]
                 model_steps = [s for s in steps if "apple-models.sh" in s.get("run", "")]
                 self.assertEqual(len(model_steps), 1)
-                self.assertEqual(model_steps[0].get("env", {}).get("RAWLAB_CI_SWIFTPM_CACHE"), ".cache/ci/swiftpm")
+                self.assertIn(model_steps[0], users)
+                for step in users:
+                    value = step["env"]["RAWLAB_CI_SWIFTPM_CACHE"]
+                    self.assertEqual(value, "${{ steps.swiftpm-local.outputs.path || '.cache/ci/swiftpm' }}")
+                    self.assertLess(steps.index(local_step), steps.index(step))
+                    # Hosted: the local step is skipped and the folder is the one actions/cache restores.
+                    self.assertEqual(_eval_gha_template(value, {"steps": {"swiftpm-local": {"outputs": {}}}}),
+                                     restore["with"]["path"])
+                    self.assertEqual(_eval_gha_template(value, {"steps": {"swiftpm-local": {"outputs": {
+                        "path": "/Volumes/RawLabCI/cache/slot1/swiftpm/k"}}}}), "/Volumes/RawLabCI/cache/slot1/swiftpm/k")
+                    # Nothing hard-codes the workspace folder past the variable.
+                    self.assertNotIn(".cache/ci/swiftpm", step.get("run", ""))
+                self.assertLess(steps.index(local_step), steps.index(restore))
                 self.assertLess(steps.index(restore), steps.index(model_steps[0]))
 
     def test_ios_look_import_reuses_the_swiftpm_directory_the_models_step_prebuilt(self):
@@ -1529,9 +1562,14 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(build["env"]["RAWLAB_CI_SWIFTPM_CACHE"], models["env"]["RAWLAB_CI_SWIFTPM_CACHE"])
         # apple-models.sh 把 RAWLAB_SWIFTPM_CACHE 设为 <RAWLAB_CI_SWIFTPM_CACHE>/deps 后预热模拟器的 SwiftPM 构建。
         self.assertIn('export RAWLAB_SWIFTPM_CACHE="$_ci_swiftpm_cache/deps"', APPLE_MODELS.read_text(encoding="utf-8"))
-        look_import = [line.strip() for line in build["run"].splitlines() if "look-import.sh" in line]
+        run_lines = [line.strip() for line in build["run"].splitlines()]
+        index = next(i for i, line in enumerate(run_lines) if "look-import.sh" in line)
+        # The folder is relative on hosted runners and absolute in a local slot cache.
+        look_import = run_lines[index - 2:index + 1]
         self.assertEqual(look_import,
-                         ['env RAWLAB_SWIFTPM_CACHE="$PWD/$RAWLAB_CI_SWIFTPM_CACHE/deps" bash RawLab/tests/look-import.sh'])
+                         ['swiftpm_cache="$RAWLAB_CI_SWIFTPM_CACHE"',
+                          '[[ "$swiftpm_cache" == /* ]] || swiftpm_cache="$PWD/$swiftpm_cache"',
+                          'env RAWLAB_SWIFTPM_CACHE="$swiftpm_cache/deps" bash RawLab/tests/look-import.sh'])
         self.assertIn('rawlabnative_flags link "$OUT/swiftpm" iphonesimulator 0 all',
                       (ROOT / "RawLab/tests/look-import.sh").read_text(encoding="utf-8"))
         # 实际执行：models 预热（rawlabkit_flags）与 look-import（rawlabnative_flags，按工作流这一行的环境）
@@ -1554,28 +1592,40 @@ class WorkflowContractTests(unittest.TestCase):
                 echo "$scratch" >> "$CALLS"
             fi
             """)
+        # The models step as apple-models.sh does it: a relative folder is under the checkout.
         script = textwrap.dedent("""\
             source "$ROOT/scripts/ci/swiftpm-rawlabkit.sh"
             (
-                export RAWLAB_SWIFTPM_CACHE="$PWD/$RAWLAB_CI_SWIFTPM_CACHE/deps"
+                _ci_swiftpm_cache="$RAWLAB_CI_SWIFTPM_CACHE"
+                [[ "$_ci_swiftpm_cache" == /* ]] || _ci_swiftpm_cache="$PWD/$_ci_swiftpm_cache"
+                export RAWLAB_SWIFTPM_CACHE="$_ci_swiftpm_cache/deps"
                 rawlabkit_flags link "$RAWLAB_SWIFTPM_CACHE" iphonesimulator 0
             )
             OUT="$PWD/look-import-tmp"
             look_import() { rawlabnative_flags link "$OUT/swiftpm" iphonesimulator 0 all; }
-            """) + look_import[0].replace("env ", "export ", 1).replace(" bash RawLab/tests/look-import.sh", "; look_import") + "\n"
-        with tempfile.TemporaryDirectory() as directory:
-            calls, stubs = Path(directory, "calls"), Path(directory, "stubs")
-            stubs.mkdir()
-            Path(stubs, "swift").write_text(swift_stub, encoding="utf-8")
-            Path(stubs, "swift").chmod(0o755)
-            subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script], cwd=directory,
-                           check=True, capture_output=True, text=True,
-                           env={**os.environ, "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
-                                "ROOT": str(ROOT), "CALLS": str(calls), "SIM_SDK": "/sdk/iPhoneSimulator.sdk",
-                                "RAWLAB_ARCH": "arm64", "RAWLAB_CI_SWIFTPM_CACHE": build["env"]["RAWLAB_CI_SWIFTPM_CACHE"]})
-            scratches = set(calls.read_text().split())
-            self.assertEqual(len(scratches), 1, scratches)
-            self.assertTrue(os.path.realpath(scratches.pop()).startswith(os.path.realpath(Path(directory, ".cache/ci/swiftpm/deps"))))
+            """) + "\n".join(look_import[:2]) + "\n" + look_import[2].replace("env ", "export ", 1).replace(
+                " bash RawLab/tests/look-import.sh", "; look_import") + "\n"
+        self.assertIn('[[ "$_ci_swiftpm_cache" != /* ]]', APPLE_MODELS.read_text(encoding="utf-8"))
+        for runner, outputs in (("hosted", {}), ("local", {"path": "slot-cache/swiftpm/key"})):
+            with self.subTest(runner=runner), tempfile.TemporaryDirectory() as directory:
+                folder = _eval_gha_template(build["env"]["RAWLAB_CI_SWIFTPM_CACHE"],
+                                            {"steps": {"swiftpm-local": {"outputs": {
+                                                key: str(Path(directory, value)) for key, value in outputs.items()}}}})
+                expected = Path(directory, ".cache/ci/swiftpm/deps" if runner == "hosted" else "slot-cache/swiftpm/key/deps")
+                calls, stubs = Path(directory, "calls"), Path(directory, "stubs")
+                stubs.mkdir()
+                Path(stubs, "swift").write_text(swift_stub, encoding="utf-8")
+                Path(stubs, "swift").chmod(0o755)
+                subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script], cwd=directory,
+                               check=True, capture_output=True, text=True,
+                               env={**{name: value for name, value in os.environ.items()
+                                       if not name.startswith(("GITHUB_", "RUNNER_"))},
+                                    "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+                                    "ROOT": str(ROOT), "CALLS": str(calls), "SIM_SDK": "/sdk/iPhoneSimulator.sdk",
+                                    "RAWLAB_ARCH": "arm64", "RAWLAB_CI_SWIFTPM_CACHE": folder})
+                scratches = set(calls.read_text().split())
+                self.assertEqual(len(scratches), 1, scratches)
+                self.assertTrue(os.path.realpath(scratches.pop()).startswith(os.path.realpath(expected)))
 
     def test_apple_swiftpm_cache_is_never_saved_when_unpopulated(self):
         base_github = {
@@ -1604,12 +1654,14 @@ class WorkflowContractTests(unittest.TestCase):
                         "github": base_github,
                         "needs": {"changes": {"outputs": changes_outputs}},
                         "matrix": row,
+                        "runner": {"environment": "github-hosted"},
                     }
                     restore_runs = _gha_truthy(_eval_gha_expr(_strip_expr(restore["if"]), ctx))
                     expected = (checks == "models" and row["arch"] == "arm64") or (
                         checks in ("native", "full") and row["suite"] in ("all", "core", "intel")
                     )
                     self.assertEqual(restore_runs, expected)
+                    self.assert_local_runners_skip_the_swiftpm_cache_service(steps, restore, save, ctx, expected)
 
                     save_expr = _strip_expr(save["if"])
                     sim_ctx = {
@@ -1638,10 +1690,12 @@ class WorkflowContractTests(unittest.TestCase):
                     "_success": True,
                     "github": base_github,
                     "needs": {"changes": {"outputs": changes_outputs}},
+                    "runner": {"environment": "github-hosted"},
                 }
                 restore_runs = _gha_truthy(_eval_gha_expr(_strip_expr(restore["if"]), ctx))
                 expected = checks in ("models", "full")
                 self.assertEqual(restore_runs, expected)
+                self.assert_local_runners_skip_the_swiftpm_cache_service(steps, restore, save, ctx, expected)
 
                 save_expr = _strip_expr(save["if"])
                 sim_ctx = {
@@ -1664,8 +1718,72 @@ class WorkflowContractTests(unittest.TestCase):
         )
         run_lines = mac_build["run"].splitlines()
         core_idx = next(i for i, line in enumerate(run_lines) if "if in_suite core; then" in line)
-        mkdir_idx = next(i for i, line in enumerate(run_lines) if ".cache/ci/swiftpm/deps" in line)
+        mkdir_idx = next(i for i, line in enumerate(run_lines) if 'mkdir -p "$swiftpm_cache/deps"' in line)
         self.assertGreater(mkdir_idx, core_idx)
+
+    def assert_local_runners_skip_the_swiftpm_cache_service(self, steps, restore, save, hosted, expected):
+        """Go-live: on a local runner the SwiftPM restore and save never run, whatever the restore's
+        outcome; the slot-cache step runs exactly where a hosted runner restores."""
+        local_step = next(s for s in steps if s.get("id") == "swiftpm-local")
+        local = {**hosted, "runner": {"environment": "self-hosted"}}
+        self.assertEqual(_gha_truthy(_eval_gha_expr(_strip_expr(local_step["if"]), local)), expected)
+        self.assertFalse(_gha_truthy(_eval_gha_expr(_strip_expr(local_step["if"]), hosted)))
+        self.assertFalse(_gha_truthy(_eval_gha_expr(_strip_expr(restore["if"]), local)))
+        for outcome in ("success", "skipped"):
+            ctx = {**local, "steps": {"swiftpm-cache": {"outcome": outcome, "outputs": {"cache-hit": "false"}}}}
+            self.assertFalse(_gha_truthy(_eval_gha_expr(_strip_expr(save["if"]), ctx)))
+
+    @unittest.skipUnless(shutil.which("bash") and os.name != "nt", "POSIX bash")
+    def test_local_swiftpm_folders_live_in_the_slot_cache_one_per_key(self):
+        script = ROOT / "scripts/ci/local-swiftpm-cache.sh"
+        key = "rawlab-swiftpm-v1-macos-local-/Volumes/RawLabCI/work/slot1/RawLab/RawLab-arm64-0123abcd"
+
+        def run(directory, cache, run_key=key):
+            output = Path(directory, "github-output")
+            output.write_text("")
+            # Only what the script needs: nothing from the GitHub or runner environment of this process.
+            env = {"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": str(output)}
+            if cache is not None:
+                env["RAWLAB_LOCAL_CACHE"] = cache
+            result = subprocess.run(["bash", str(script), run_key], capture_output=True, text=True, env=env, timeout=30)
+            return result, output.read_text()
+
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory, "cache", "slot1")
+            cache.mkdir(parents=True)
+            result, output = run(directory, str(cache))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            folder = cache / "swiftpm" / key.replace("/", "_")
+            self.assertEqual(output, f"path={folder}\n")
+            self.assertTrue(folder.is_dir())
+            (folder / "deps").mkdir()
+            # The same key again reuses the folder and what it holds.
+            self.assertEqual(run(directory, str(cache))[1], f"path={folder}\n")
+            self.assertTrue((folder / "deps").is_dir())
+            # Older keys go, except the most recently used other one.
+            siblings = []
+            for age, name in ((300, "rawlab-swiftpm-v1-macos-local-old"), (200, "rawlab-swiftpm-v1-macos-local-older"),
+                              (100, "rawlab-swiftpm-v1-macos-local-previous")):
+                sibling = cache / "swiftpm" / name
+                (sibling / "deps").mkdir(parents=True)
+                os.utime(sibling, (time.time() - age * 1000, time.time() - age))
+                siblings.append(sibling)
+            new_key = key.replace("0123abcd", "4567ef01")
+            result, output = run(directory, str(cache), new_key)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            new_folder = cache / "swiftpm" / new_key.replace("/", "_")
+            self.assertEqual(output, f"path={new_folder}\n")
+            self.assertEqual(sorted(path.name for path in (cache / "swiftpm").iterdir()),
+                             sorted([new_folder.name, folder.name]))
+            # No usable RAWLAB_LOCAL_CACHE: the job fails instead of building in the checkout.
+            for case, value in (("unset", None), ("relative", "cache/slot1"), ("missing", str(Path(directory, "none")))):
+                with self.subTest(case=case):
+                    result, output = run(directory, value)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("::error::", result.stderr)
+                    self.assertIn("RAWLAB_LOCAL_CACHE", result.stderr)
+                    self.assertEqual(output, "")
+            self.assertFalse(Path(directory, "none").exists())
 
     def test_workflows_pass_actionlint(self):
         # Contracts runs the pinned actionlint and exports it as RAWLAB_ACTIONLINT; locally use the one
@@ -1715,11 +1833,12 @@ class WorkflowContractTests(unittest.TestCase):
                             if call.startswith("ctest ")]
                     self.assertEqual(len(runs), 1, runs)
 
-    def _models_ctx(self, row, event_name="pull_request"):
+    def _models_ctx(self, row, event_name="pull_request", environment="github-hosted"):
         outputs = {"checks": "models", "models": "true", "build": "false", "native": "false", "cold": "false"}
         github = {"repository": "dancancer/RawLab", "event_name": event_name,
                   "event": {"pull_request": {"head": {"repo": {"full_name": "dancancer/RawLab"}}}}}
-        return {"_success": True, "github": github, "needs": {"changes": {"outputs": outputs}}, "matrix": row}
+        return {"_success": True, "github": github, "needs": {"changes": {"outputs": outputs}}, "matrix": row,
+                "runner": {"environment": environment}}
 
     def _runs(self, step, ctx):
         return "if" not in step or _gha_truthy(_eval_gha_expr(_strip_expr(step["if"]), ctx))
@@ -1754,6 +1873,11 @@ class WorkflowContractTests(unittest.TestCase):
         for step in (models, swiftpm):
             self.assertTrue(self._runs(step, self._models_ctx(arm)))
             self.assertFalse(self._runs(step, self._models_ctx(ctest)), "the ctest row runs no models and no SwiftPM")
+        # A local runner takes the same rows from its slot cache instead.
+        local = next(step for step in steps if step.get("id") == "swiftpm-local")
+        for step in (models, local):
+            self.assertTrue(self._runs(step, self._models_ctx(arm, environment="self-hosted")))
+            self.assertFalse(self._runs(step, self._models_ctx(ctest, environment="self-hosted")))
         save = next(step for step in steps if step.get("uses", "").startswith("actions/cache/save@")
                     and step["with"]["key"] == "${{ steps.native-key.outputs.key }}")
         for event_name in ("push", "pull_request"):

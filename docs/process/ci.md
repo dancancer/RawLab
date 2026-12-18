@@ -173,6 +173,17 @@ runner config at a time.
   Xcode, and hosted iOS selects Xcode 27.1. On Windows, local runs install .NET into the slot's
   `RAWLAB_CI_ROOT`. Each job cleans its checkout, so phase 1 keeps the slot's git clone warm
   (incremental fetch), not build trees.
+- **SwiftPM builds on local runners stay on the host**: the launcher gives every runner a
+  persistent cache folder per slot, `RAWLAB_LOCAL_CACHE` (Mac mini:
+  `/Volumes/RawLabCI/cache/slot<N>`, set in `runner_env` and created like the other `slot_dirs`,
+  refusing a symlink; the config is refused unless it names `{slot}` and is listed in `slot_dirs`).
+  Local macOS and iOS jobs skip the SwiftPM `actions/cache` restore and save steps and build in
+  `$RAWLAB_LOCAL_CACHE/swiftpm/<key>` instead (`scripts/ci/local-swiftpm-cache.sh`), where `<key>`
+  is the key the hosted steps would use with `/` replaced, so a key change starts a new folder;
+  the two most recently used keys of the slot are kept, older ones removed. A local job without
+  `RAWLAB_LOCAL_CACHE` fails rather than building in the cleaned checkout. Hosted runners restore
+  and save through the GitHub cache service with unchanged keys. Cargo, pip and native dependency
+  caches are unchanged.
 - **`bash` on the Mac mini is 3.2**: the hook shell folder (`shell/bash -> /bin/bash`) is first on
   every local job's `PATH`, so `shell: bash` steps and scripts started as `bash ...` get macOS's
   `/bin/bash` 3.2, whatever newer bash the runner's `PATH` holds further down (and `tar` is
@@ -336,6 +347,13 @@ Run once after enabling a pool, and again after changing the dispatcher, launche
   reservation.
 - The first hosted run after this change rebuilds each platform's native dependency cache once,
   because job definitions changed.
+- A slot's SwiftPM cache (`RAWLAB_LOCAL_CACHE`) is shared by every job of that slot, whatever its
+  ref: a same-repository pull request job can leave content there that a later `development` push
+  in the same slot reuses. GitHub's cache service scopes a pull request's caches to its merge ref;
+  this does not. Local pools only run this repository's trusted events, so this is the same trust
+  as the shared work folders. To start a slot clean, remove its cache as `rawlab-ci` while no job
+  runs in that slot (`rm -rf /Volumes/RawLabCI/cache/slot<N>/swiftpm`; the next job rebuilds, the
+  launcher recreates `slot<N>` itself if it is gone).
 
 ## Phase 2 (Decided, Not Implemented)
 

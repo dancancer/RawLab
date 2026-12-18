@@ -17,6 +17,7 @@
     "TMPDIR": "/Volumes/RawLabCI/tmp/slot{slot}/",
     "RAWLAB_CI_JOBS": "6",
     "RAWLAB_SPARKLE_CACHE": "/Volumes/RawLabCI/cache/sparkle/2.10.0",
+    "RAWLAB_LOCAL_CACHE": "/Volumes/RawLabCI/cache/slot{slot}",
     "LANG": "en_US.UTF-8"
   },
   "runner_path": [
@@ -29,6 +30,7 @@
     "/sbin"
   ],
   "slot_dirs": [
-    "/Volumes/RawLabCI/tmp/slot{slot}"
+    "/Volumes/RawLabCI/tmp/slot{slot}",
+    "/Volumes/RawLabCI/cache/slot{slot}"
   ]
 }

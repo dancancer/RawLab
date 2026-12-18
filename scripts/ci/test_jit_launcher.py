@@ -446,6 +446,66 @@ class LauncherTests(unittest.TestCase):
 NO_POSIX_PERMISSIONS = os.name == "nt" or os.geteuid() == 0
 
 
+class LocalCacheTests(unittest.TestCase):
+    """Go-live: local macOS and iOS jobs keep SwiftPM builds in a persistent cache folder per slot
+    (RAWLAB_LOCAL_CACHE) instead of the GitHub cache service."""
+
+    def cache_host(self, directory, **overrides):
+        cache = str(Path(directory, "cache", "slot{slot}"))
+        settings = {"runner_env": {"TMPDIR": str(Path(directory, "tmp", "slot{slot}")), "RAWLAB_LOCAL_CACHE": cache},
+                    "slot_dirs": [str(Path(directory, "tmp", "slot{slot}")), cache]}
+        settings.update(overrides)
+        return Host(directory, **settings)
+
+    def test_each_slot_gets_its_own_cache_folder_that_outlives_its_runners(self):
+        with tempfile.TemporaryDirectory() as directory:
+            host = self.cache_host(directory)
+            for run in range(2):
+                for slot in (1, 2):
+                    host.drop(host.document(slot=slot, runner_name=name(slot, suffix=f"abcde{run}")))
+                host.launcher.step()
+                self.assertEqual(sorted(host.launcher.running), [1, 2], host.logs)
+                for record in list(host.launcher.running.values()):
+                    record["process"].wait(timeout=20)
+                host.launcher.step()
+                self.assertEqual(host.launcher.running, {})
+                for slot in (1, 2):
+                    folder = Path(directory, "cache", f"slot{slot}")
+                    self.assertIn(f"RAWLAB_LOCAL_CACHE={folder}\n", (host.reports / f"slot{slot}.report").read_text())
+                    if run == 0:
+                        (folder / "kept").write_text(str(slot))
+                    else:
+                        self.assertEqual((folder / "kept").read_text(), str(slot), "the cache outlives the runner")
+
+    def test_the_cache_folder_must_be_per_slot_and_created_by_the_launcher(self):
+        with tempfile.TemporaryDirectory() as directory:
+            shared = str(Path(directory, "cache"))
+            for case, overrides in (
+                    ("shared by both slots", {"runner_env": {"RAWLAB_LOCAL_CACHE": shared}, "slot_dirs": [shared]}),
+                    ("not in slot_dirs", {"slot_dirs": []}),
+                    ("relative", {"runner_env": {"RAWLAB_LOCAL_CACHE": "cache/slot{slot}"},
+                                  "slot_dirs": ["cache/slot{slot}"]})):
+                with self.subTest(case=case), self.assertRaisesRegex(ValueError, "RAWLAB_LOCAL_CACHE"):
+                    self.cache_host(tempfile.mkdtemp(dir=directory), **overrides)
+        config = launcher.load_config(str(ROOT / "scripts/ci/jit/launcher-apple.example.json"))
+        self.assertEqual(config["runner_env"]["RAWLAB_LOCAL_CACHE"], "/Volumes/RawLabCI/cache/slot{slot}")
+        self.assertIn("/Volumes/RawLabCI/cache/slot{slot}", config["slot_dirs"])
+
+    @unittest.skipIf(os.name == "nt", "POSIX links")
+    def test_a_slot_folder_that_is_a_symbolic_link_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            host = self.cache_host(directory)
+            elsewhere = Path(directory, "elsewhere")
+            elsewhere.mkdir()
+            Path(directory, "cache").mkdir()
+            Path(directory, "cache", "slot1").symlink_to(elsewhere)
+            host.drop(host.document())
+            host.launcher.step()
+            self.assertEqual(host.launcher.running, {})
+            self.assertTrue(any("could not start" in line and "symbolic link" in line for line in host.logs), host.logs)
+            self.assertEqual(list(elsewhere.iterdir()), [])
+
+
 class SlotDirectoryTests(unittest.TestCase):
     """Go-live: macOS asks once per executable path whether Runner.Listener may use a removable
     volume (TCC), so each slot keeps one runner directory; every runner still starts from a fresh

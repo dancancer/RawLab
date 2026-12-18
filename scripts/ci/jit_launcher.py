@@ -123,6 +123,11 @@ def _paths(config):
     return ntpath if _windows(config) else posixpath
 
 
+# The slot's persistent cache root (runner_env), which local jobs keep their SwiftPM builds in
+# (.github/workflows/ci.yml, "Use the slot's SwiftPM cache"); one per slot, created like slot_dirs.
+LOCAL_CACHE = "RAWLAB_LOCAL_CACHE"
+
+
 def _absolute(path, windows):
     return bool(re.match(r"^[A-Za-z]:\\", path)) if windows else path.startswith("/")
 
@@ -181,11 +186,25 @@ def load_config(path):
         if not isinstance(config[key], list) or not all(isinstance(item, str) and "\n" not in item and "\r" not in item
                                                          for item in config[key]):
             raise ValueError(f"{key} must be a list of one-line strings")
+    cache = config["runner_env"].get(LOCAL_CACHE)
+    if cache is not None and ("{slot}" not in cache or not _absolute(cache, windows)
+                              or cache.rstrip("/\\") not in [item.rstrip("/\\") for item in config["slot_dirs"]]):
+        # Two slots run at once; a shared cache folder would be written by both.
+        raise ValueError(f"runner_env {LOCAL_CACHE} must be an absolute folder per slot ({{slot}}) that "
+                         "slot_dirs also lists, so the launcher creates it")
     return config
 
 
 def render(template, slot, work_folder):
     return template.replace("{slot}", str(slot)).replace("{work_folder}", work_folder)
+
+
+def make_slot_directory(path):
+    """Create one of slot_dirs (the slot's TMPDIR, its RAWLAB_LOCAL_CACHE, ...). A symlink in its
+    place is refused, as for the slot's runner folder: the runner would write through it."""
+    if os.path.islink(path.rstrip("/\\") or path):
+        raise RuntimeError(f"{path} is a symbolic link; remove it by hand")
+    os.makedirs(path, exist_ok=True)
 
 
 def _unique_keys(pairs):
@@ -645,7 +664,7 @@ class Launcher:
             _write(_paths(config).join(runner_dir, file_name), text, exclusive=False)
         os.makedirs(document["work_folder"], exist_ok=True)
         for template in config["slot_dirs"]:
-            os.makedirs(render(template, slot, document["work_folder"]), exist_ok=True)
+            make_slot_directory(render(template, slot, document["work_folder"]))
         os.makedirs(_paths(config).dirname(self.log_path(name)), exist_ok=True)
         with open(self.log_path(name), "ab") as output:
             if _windows(config):
