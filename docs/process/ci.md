@@ -183,7 +183,7 @@ runner config at a time.
   the two most recently used keys of the slot are kept, older ones removed. A local job without
   `RAWLAB_LOCAL_CACHE` fails rather than building in the cleaned checkout. Hosted runners restore
   and save through the GitHub cache service with unchanged keys. Cargo, pip and native dependency
-  caches are unchanged.
+  caches are unchanged (see "Caches of Local Full Gates").
 - **`bash` on the Mac mini is 3.2**: the hook shell folder (`shell/bash -> /bin/bash`) is first on
   every local job's `PATH`, so `shell: bash` steps and scripts started as `bash ...` get macOS's
   `/bin/bash` 3.2, whatever newer bash the runner's `PATH` holds further down (and `tar` is
@@ -192,6 +192,39 @@ runner config at a time.
   `mapfile`/`readarray`, `${var,,}`, `${var^^}`, `|&`, `;&`) can pass hosted and fail locally;
   keep scripts that macOS or iOS jobs run within bash 3.2. Windows local jobs get
   PowerShell 7 the same way, which is what hosted Windows uses for `pwsh`.
+
+## Caches of Local Full Gates
+
+What the arm64 macOS rows of a full gate keep where on a local runner, and why:
+
+- **Native dependencies stay on the GitHub cache service.** The key (`native_cache.py`) holds the
+  workspace path and `ImageOS=local`, so a local key never matches a hosted one, and each slot has
+  its own key (the install trees hold absolute paths, so slots cannot share them). The arm64
+  archive is small, about 15 MB compressed (55 MB in 981 files, hosted run 50281336356), so the
+  transfer costs a second or two. A per-slot folder like the SwiftPM one was considered and not
+  taken: the cache service scopes what a pull request saves to that pull request, so a release gate
+  restores only dependencies that `development` pushes, its base branch or its own earlier runs
+  saved, while a slot folder would hand it whatever any trusted job of that slot built last. The
+  cost: a slot finds its key only if a `development` push ran its core CTest row on that slot since
+  the inputs last changed, so a local full row usually builds the dependencies itself (on an M3 Max
+  at `JOBS=6`, dependencies plus the AI-enabled core took about 6 minutes).
+- **Source archives (about 250 MB) and assets (about 170 MB)** also come from the cache service;
+  the mini receives them at about 20 MB/s (12 s for the assets in run 50354815289). Every archive
+  and asset is checked by SHA-256 on use, so their keys are shared with hosted runs. Keeping them in
+  the slot cache, as the local Windows root does, would save that transfer; it is left for later.
+- **Cargo**: local runners have a persistent `CARGO_HOME` on the volume (the launcher's
+  `runner_env`), so the Cargo cache steps find nothing to restore, and the save step only warns
+  that its paths do not exist.
+- **AI inputs** (the Core ML model package and ONNX Runtime, about 165 MB for arm64, full gates only) go to
+  `$RAWLAB_LOCAL_CACHE/ai` instead of `~/.cache/rawlab-ci`: one download per slot and model version,
+  nothing on the host's small system disk, and no two slots unpacking into one folder at the same
+  time (`ai-inputs.py` renames a finished folder into place and fails if another job got there
+  first). On use it checks the manifest digest and the ONNX Runtime library hash. A local job
+  without `RAWLAB_LOCAL_CACHE` fails.
+- **Memory**: the build step of a local macOS job records `vm_stat 20` in
+  `build/ci/macos-vmstat.log`, uploaded with the job's results. The two full rows run 6 jobs each
+  on the mini's 12 cores and 16 GB, next to whatever the third slot runs; read the log (free pages,
+  compressor, swap-outs) before changing `LOCAL_MACOS_JOBS`.
 
 ## Pool Host on an External Volume
 
@@ -372,13 +405,15 @@ Run once after enabling a pool, and again after changing the dispatcher, launche
   reservation.
 - The first hosted run after this change rebuilds each platform's native dependency cache once,
   because job definitions changed.
-- A slot's SwiftPM cache (`RAWLAB_LOCAL_CACHE`) is shared by every job of that slot, whatever its
-  ref: a same-repository pull request job can leave content there that a later `development` push
-  in the same slot reuses. GitHub's cache service scopes a pull request's caches to its merge ref;
-  this does not. Local pools only run this repository's trusted events, so this is the same trust
-  as the shared work folders. To start a slot clean, remove its cache as `rawlab-ci` while no job
-  runs in that slot (`rm -rf /Volumes/RawLabCI/cache/slot<N>/swiftpm`; the next job rebuilds, the
-  launcher recreates `slot<N>` itself if it is gone).
+- A slot's SwiftPM cache and AI inputs (`RAWLAB_LOCAL_CACHE`) are shared by every job of that
+  slot, whatever its ref: a same-repository pull request job can leave content there that a later
+  `development` push or release gate in the same slot reuses (the AI inputs are checked only by
+  their manifest digest and the ONNX Runtime library hash on use). GitHub's cache service scopes a
+  pull request's caches to its merge ref; this does not. Local pools only run this repository's
+  trusted events, so this is the same trust as the shared work folders. To start a slot clean,
+  remove its caches as `rawlab-ci` while no job runs in that slot
+  (`rm -rf /Volumes/RawLabCI/cache/slot<N>/swiftpm /Volumes/RawLabCI/cache/slot<N>/ai`; the next job
+  rebuilds or downloads again, and the launcher recreates `slot<N>` itself if it is gone).
 
 ## Phase 2 (Decided, Not Implemented)
 
