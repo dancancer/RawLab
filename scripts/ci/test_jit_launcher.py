@@ -139,6 +139,14 @@ class DocumentTests(unittest.TestCase):
             with self.subTest(pool=pool):
                 config = launcher.load_config(str(ROOT / f"scripts/ci/jit/launcher-{pool}.example.json"))
                 self.assertEqual(config["pool"], pool)
+        # Review M1: on a local runner, setup-python is skipped and .path replaces PATH, so the
+        # Windows runner path brings Python 3.12 (with pip's Scripts) and rustup itself.
+        windows = launcher.load_config(str(ROOT / "scripts/ci/jit/launcher-windows.example.json"))
+        path = [entry.lower() for entry in windows["runner_path"]]
+        for entry in ("c:\\rawlabci\\python312", "c:\\rawlabci\\python312\\scripts",
+                      windows["runner_env"]["CARGO_HOME"].lower() + "\\bin", "c:\\windows\\system32"):
+            self.assertIn(entry, path)
+        self.assertEqual(windows["runner_env"]["RAWLAB_CI_ROOT"], "C:\\RawLabCI\\slot{slot}")
 
     def test_runner_env_can_carry_no_token_hook_or_runner_input(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -215,10 +215,10 @@ jobs:
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-cargo-v1-${{ runner.os }}-${{ github.job }}-x3f-tools-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
+          key: rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-${{ github.job }}-x3f-tools-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
           restore-keys: |
-            rawlab-cargo-v1-${{ runner.os }}-${{ github.job }}-x3f-tools-
-            rawlab-cargo-v1-${{ runner.os }}-
+            rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-${{ github.job }}-x3f-tools-
+            rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-
           path: |
             ${{ runner.temp }}/rawlab-x3f-tools/cargo/registry/index
             ${{ runner.temp }}/rawlab-x3f-tools/cargo/registry/cache
@@ -253,9 +253,9 @@ jobs:
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-swiftpm-v1-macos-${{ runner.environment == 'self-hosted' && 'local' || matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('Package.swift', 'Shared/RawLabKit/**', 'Shared/RawLabNativeTypes/**', 'Shared/RawLabNative/**', 'tests/RawLabKitTests/**', 'lutools/include/**') }}
+          key: rawlab-swiftpm-v1-macos-${{ runner.environment == 'self-hosted' && format('local-{0}', github.workspace) || matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('Package.swift', 'Shared/RawLabKit/**', 'Shared/RawLabNativeTypes/**', 'Shared/RawLabNative/**', 'tests/RawLabKitTests/**', 'lutools/include/**') }}
           restore-keys: |
-            rawlab-swiftpm-v1-macos-${{ runner.environment == 'self-hosted' && 'local' || matrix.runner }}-${{ matrix.arch }}-
+            rawlab-swiftpm-v1-macos-${{ runner.environment == 'self-hosted' && format('local-{0}', github.workspace) || matrix.runner }}-${{ matrix.arch }}-
           path: .cache/ci/swiftpm
       - name: Run standalone macOS models
         if: needs.changes.outputs.models == 'true' && matrix.arch == 'arm64' && matrix.suite != 'ctest'
@@ -412,13 +412,13 @@ jobs:
         if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.changes.outputs.checks != 'build' && needs.changes.outputs.checks != 'contracts' && (matrix.suite == 'all' || matrix.suite == 'core' || matrix.suite == 'intel') && steps.swiftpm-cache.outcome == 'success' && steps.swiftpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-swiftpm-v1-macos-${{ runner.environment == 'self-hosted' && 'local' || matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('Package.swift', 'Shared/RawLabKit/**', 'Shared/RawLabNativeTypes/**', 'Shared/RawLabNative/**', 'tests/RawLabKitTests/**', 'lutools/include/**') }}
+          key: rawlab-swiftpm-v1-macos-${{ runner.environment == 'self-hosted' && format('local-{0}', github.workspace) || matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('Package.swift', 'Shared/RawLabKit/**', 'Shared/RawLabNativeTypes/**', 'Shared/RawLabNative/**', 'tests/RawLabKitTests/**', 'lutools/include/**') }}
           path: .cache/ci/swiftpm
       - name: Save Cargo registry and git cache
         if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.cargo-cache.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-cargo-v1-${{ runner.os }}-${{ github.job }}-x3f-tools-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
+          key: rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-${{ github.job }}-x3f-tools-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
           path: |
             ${{ runner.temp }}/rawlab-x3f-tools/cargo/registry/index
             ${{ runner.temp }}/rawlab-x3f-tools/cargo/registry/cache
@@ -559,10 +559,10 @@ jobs:
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-cargo-v1-${{ runner.os }}-${{ github.job }}-x3f-tools-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
+          key: rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-${{ github.job }}-x3f-tools-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
           restore-keys: |
-            rawlab-cargo-v1-${{ runner.os }}-${{ github.job }}-x3f-tools-
-            rawlab-cargo-v1-${{ runner.os }}-
+            rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-${{ github.job }}-x3f-tools-
+            rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-
           path: |
             ${{ runner.temp }}/rawlab-x3f-tools/cargo/registry/index
             ${{ runner.temp }}/rawlab-x3f-tools/cargo/registry/cache
@@ -720,7 +720,7 @@ jobs:
         if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.cargo-cache.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-cargo-v1-${{ runner.os }}-${{ github.job }}-x3f-tools-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
+          key: rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-${{ github.job }}-x3f-tools-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
           path: |
             ${{ runner.temp }}/rawlab-x3f-tools/cargo/registry/index
             ${{ runner.temp }}/rawlab-x3f-tools/cargo/registry/cache
@@ -776,9 +776,9 @@ jobs:
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-pip-v1-${{ runner.os }}-3.12-${{ hashFiles('scripts/ci/requirements.txt', 'lutools/requirements-lutprep.txt') }}-libclang-18.1.1
+          key: rawlab-pip-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-3.12-${{ hashFiles('scripts/ci/requirements.txt', 'lutools/requirements-lutprep.txt') }}-libclang-18.1.1
           restore-keys: |
-            rawlab-pip-v1-${{ runner.os }}-3.12-
+            rawlab-pip-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-3.12-
           path: ${{ runner.temp }}/rawlab-ci/cache/pip
       - name: Restore externalized asset cache
         id: assets-cache
@@ -792,6 +792,14 @@ jobs:
         run: |
           python scripts/assets/prepare.py --group all
           if ($LASTEXITCODE -ne 0) { throw "Asset preparation failed: $LASTEXITCODE" }
+      # setup-dotnet installs into DOTNET_INSTALL_DIR, by default under Program Files, which a local
+      # runner's account cannot write; local runs use the slot's CI root, as the windows job does.
+      - name: Install .NET into the slot's CI root on local runners
+        if: runner.environment == 'self-hosted'
+        shell: pwsh
+        run: |
+          if (!$env:RAWLAB_CI_ROOT -or !(Test-Path $env:RAWLAB_CI_ROOT)) { throw 'Local Windows runners set RAWLAB_CI_ROOT in the runner .env.' }
+          "DOTNET_INSTALL_DIR=$env:RAWLAB_CI_ROOT\dotnet" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '8.0.x'
@@ -843,9 +851,9 @@ jobs:
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-cargo-v1-${{ runner.os }}-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
+          key: rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
           restore-keys: |
-            rawlab-cargo-v1-${{ runner.os }}-
+            rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
@@ -934,7 +942,7 @@ jobs:
         if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.cargo-cache.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-cargo-v1-${{ runner.os }}-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
+          key: rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
@@ -949,7 +957,7 @@ jobs:
         if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.pip-cache.outcome == 'success' && steps.pip-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-pip-v1-${{ runner.os }}-3.12-${{ hashFiles('scripts/ci/requirements.txt', 'lutools/requirements-lutprep.txt') }}-libclang-18.1.1
+          key: rawlab-pip-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-3.12-${{ hashFiles('scripts/ci/requirements.txt', 'lutools/requirements-lutprep.txt') }}-libclang-18.1.1
           path: ${{ runner.temp }}/rawlab-ci/cache/pip
       - name: Save externalized asset cache
         if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.assets-cache.outcome == 'success' && steps.assets-cache.outputs.cache-hit != 'true'
@@ -1020,10 +1028,10 @@ jobs:
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-cargo-v1-${{ runner.os }}-${{ github.job }}-x3f-tools-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
+          key: rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-${{ github.job }}-x3f-tools-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
           restore-keys: |
-            rawlab-cargo-v1-${{ runner.os }}-${{ github.job }}-x3f-tools-
-            rawlab-cargo-v1-${{ runner.os }}-
+            rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-${{ github.job }}-x3f-tools-
+            rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-
           path: |
             ${{ runner.temp }}/rawlab-x3f-tools/cargo/registry/index
             ${{ runner.temp }}/rawlab-x3f-tools/cargo/registry/cache
@@ -1129,7 +1137,7 @@ jobs:
         if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.cargo-cache.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-cargo-v1-${{ runner.os }}-${{ github.job }}-x3f-tools-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
+          key: rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-${{ github.job }}-x3f-tools-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
           path: |
             ${{ runner.temp }}/rawlab-x3f-tools/cargo/registry/index
             ${{ runner.temp }}/rawlab-x3f-tools/cargo/registry/cache
@@ -1222,10 +1230,10 @@ jobs:
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-cargo-v1-${{ runner.os }}-${{ github.job }}-x3f-tools-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
+          key: rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-${{ github.job }}-x3f-tools-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
           restore-keys: |
-            rawlab-cargo-v1-${{ runner.os }}-${{ github.job }}-x3f-tools-
-            rawlab-cargo-v1-${{ runner.os }}-
+            rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-${{ github.job }}-x3f-tools-
+            rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-
           path: |
             ${{ runner.temp }}/rawlab-x3f-tools/cargo/registry/index
             ${{ runner.temp }}/rawlab-x3f-tools/cargo/registry/cache
@@ -1275,9 +1283,9 @@ jobs:
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-swiftpm-v1-ios-${{ runner.environment == 'self-hosted' && 'local-' || '' }}xcode27-${{ hashFiles('Package.swift', 'Shared/RawLabKit/**', 'Shared/RawLabNativeTypes/**', 'Shared/RawLabNative/**', 'tests/RawLabKitTests/**', 'lutools/include/**') }}
+          key: rawlab-swiftpm-v1-ios-${{ runner.environment == 'self-hosted' && format('local-{0}-', github.workspace) || '' }}xcode27-${{ hashFiles('Package.swift', 'Shared/RawLabKit/**', 'Shared/RawLabNativeTypes/**', 'Shared/RawLabNative/**', 'tests/RawLabKitTests/**', 'lutools/include/**') }}
           restore-keys: |
-            rawlab-swiftpm-v1-ios-${{ runner.environment == 'self-hosted' && 'local-' || '' }}xcode27-
+            rawlab-swiftpm-v1-ios-${{ runner.environment == 'self-hosted' && format('local-{0}-', github.workspace) || '' }}xcode27-
           path: .cache/ci/swiftpm
       - name: Run standalone iOS models
         if: needs.changes.outputs.models == 'true'
@@ -1338,13 +1346,13 @@ jobs:
         if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.changes.outputs.checks != 'build' && needs.changes.outputs.checks != 'native' && needs.changes.outputs.checks != 'contracts' && steps.swiftpm-cache.outcome == 'success' && steps.swiftpm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-swiftpm-v1-ios-${{ runner.environment == 'self-hosted' && 'local-' || '' }}xcode27-${{ hashFiles('Package.swift', 'Shared/RawLabKit/**', 'Shared/RawLabNativeTypes/**', 'Shared/RawLabNative/**', 'tests/RawLabKitTests/**', 'lutools/include/**') }}
+          key: rawlab-swiftpm-v1-ios-${{ runner.environment == 'self-hosted' && format('local-{0}-', github.workspace) || '' }}xcode27-${{ hashFiles('Package.swift', 'Shared/RawLabKit/**', 'Shared/RawLabNativeTypes/**', 'Shared/RawLabNative/**', 'tests/RawLabKitTests/**', 'lutools/include/**') }}
           path: .cache/ci/swiftpm
       - name: Save Cargo registry and git cache
         if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.cargo-cache.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-cargo-v1-${{ runner.os }}-${{ github.job }}-x3f-tools-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
+          key: rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-${{ github.job }}-x3f-tools-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
           path: |
             ${{ runner.temp }}/rawlab-x3f-tools/cargo/registry/index
             ${{ runner.temp }}/rawlab-x3f-tools/cargo/registry/cache
