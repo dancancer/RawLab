@@ -33,14 +33,20 @@ def run(run_id=RUN, event="push", head=REPO, repository=REPO, path=".github/work
             "pull_requests": pulls or []}
 
 
-def job(labels, status="queued", job_id=1):
-    return {"id": job_id, "status": status, "labels": labels}
+def job(labels, status="queued", job_id=1, runner_name=None):
+    return {"id": job_id, "status": status, "labels": labels, "runner_name": runner_name}
 
 
 def apple_pool(hosts=(("mini", 2),), idle_timeout=900):
     return {"idle_timeout": idle_timeout,
             "hosts": [{"name": name, "slots": slots, "work_root": f"/Volumes/RawLabCI/work-{name}",
-                       "delivery": {"type": "spool", "directory": f"/spool/{name}"}} for name, slots in hosts]}
+                       "delivery": {"type": "ssh", "host": f"{name}.lan", "user": "rawlab-ci",
+                                    "identity_file": "/k", "known_hosts": "/kh"}} for name, slots in hosts]}
+
+
+def registration(run_id=RUN, slot=1, busy=False, runner_id=8, host="mini", suffix="abcdef"):
+    return {"id": runner_id, "name": f"rawlab-jit-apple-{host}-s{slot}-{run_id}-{suffix}", "busy": busy,
+            "status": "online", "labels": [{"name": "self-hosted"}, {"name": f"rawlab-apple-{run_id}"}]}
 
 
 def windows_pool():
@@ -75,16 +81,13 @@ class FakeAPI:
 
 
 class FakeDelivery:
-    def __init__(self, fail=False):
-        self.documents, self.fail, self.pruned = [], fail, 0
+    def __init__(self, fail=None):
+        self.documents, self.fail = [], fail
 
     def deliver(self, document):
         if self.fail:
-            raise OSError("host unreachable")
+            raise self.fail
         self.documents.append(document)
-
-    def prune(self, now):
-        self.pruned += 1
 
 
 class TrustTests(unittest.TestCase):
@@ -115,10 +118,15 @@ class TrustTests(unittest.TestCase):
 
 
 class PlanTests(unittest.TestCase):
-    def plan(self, runs, jobs, runners=(), pool=None, now=1000.0, first_seen=None, name="apple"):
+    def plan(self, runs, jobs, runners=(), pool=None, now=1000.0, first_seen=None, name="apple", unclaimed=None,
+             unavailable=frozenset()):
         trust = {item["id"]: dispatch.run_trust(item, REPO) for item in runs}
         return dispatch.plan_pool(name, pool or apple_pool(), runs, jobs, trust, list(runners), now,
-                                  {} if first_seen is None else first_seen)
+                                  {} if first_seen is None else first_seen, unclaimed, unavailable)
+
+    @staticmethod
+    def deleted(plan):
+        return [(removal.runner["id"], removal.reason) for removal in plan.delete]
 
     def test_claimable_means_queued_with_exactly_this_one_label(self):
         for labels, status, expected in (([APPLE], "queued", True), ([APPLE.upper()], "pending", True),
@@ -163,6 +171,17 @@ class PlanTests(unittest.TestCase):
                 windows = self.plan([run(), fork], jobs, pool=windows_pool(), name="windows")
                 self.assertEqual(not windows.dispatch, windows_paused)
 
+    def test_an_untrusted_job_without_labels_pauses_the_pool(self):
+        # `runs-on: {group: ...}` lists no labels, so nothing tells which runners it could take.
+        fork = run(run_id=FORK, event="pull_request", head="contributor/RawLab")
+        jobs = {RUN: [job([APPLE])], FORK: [job([], job_id=2)]}
+        plan = self.plan([run(), fork], jobs)
+        self.assertEqual(plan.dispatch, [])
+        self.assertTrue(any("lists no labels" in note for note in plan.notes), plan.notes)
+        # A trusted run's job whose labels are not known yet is not foreign.
+        jobs = {RUN: [job([APPLE]), job([], job_id=3)]}
+        self.assertEqual(len(self.plan([run()], jobs).dispatch), 1)
+
     def test_finished_foreign_jobs_do_not_block(self):
         fork = run(run_id=FORK, event="pull_request", head="contributor/RawLab")
         jobs = {RUN: [job([APPLE])], FORK: [job(["self-hosted"], status="completed", job_id=2),
@@ -182,19 +201,80 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(len(plan.dispatch), 3)
 
     def test_idle_registrations_count_as_supply_then_expire(self):
-        idle = {"id": 8, "name": f"rawlab-jit-apple-mini-s1-{RUN}-abcdef", "busy": False, "status": "offline",
-                "labels": [{"name": "self-hosted"}, {"name": APPLE}]}
+        idle = registration()
         first_seen = {}
         plan = self.plan([run()], {RUN: [job([APPLE])]}, runners=[idle], now=1000, first_seen=first_seen)
         self.assertEqual((plan.dispatch, plan.delete), ([], []))
         plan = self.plan([run()], {RUN: [job([APPLE])]}, runners=[idle], now=1000 + 900, first_seen=first_seen)
-        self.assertEqual(plan.delete, [idle])
-        self.assertEqual([(item.host, item.slot) for item in plan.dispatch], [("mini", 2)])
+        self.assertEqual(self.deleted(plan), [(8, "idle for 900 s")])
+        # The deleted registration's slot is free again; the launcher holds the new runner until
+        # the old one has exited.
+        self.assertEqual([(item.host, item.slot) for item in plan.dispatch], [("mini", 1)])
 
-    def test_busy_registrations_are_never_deleted(self):
-        busy = {"id": 9, "name": f"rawlab-jit-apple-mini-s1-{RUN}-abcdef", "busy": True, "labels": [{"name": APPLE}]}
+    def test_an_idle_registration_without_a_queued_job_is_deleted_after_the_grace(self):
+        # A trusted run cancelled after its runner registered: nothing may be left listening on
+        # rawlab-apple-<run> (or on the generic labels) for a foreign job to take.
+        idle, first_seen, unclaimed = registration(), {}, {}
+        for now, deleted in ((1000, []), (1000 + dispatch.UNCLAIMED_GRACE - 1, []),
+                             (1000 + dispatch.UNCLAIMED_GRACE, [(8, f"no queued job left for {APPLE}")])):
+            with self.subTest(now=now):
+                plan = self.plan([run()], {RUN: [job([APPLE], status="completed")]}, runners=[idle], now=now,
+                                 first_seen=first_seen, unclaimed=unclaimed)
+                self.assertEqual(self.deleted(plan), deleted)
+        self.assertEqual(unclaimed, {})
+        # The run is gone from the queue altogether: the same.
+        plan = self.plan([], {}, runners=[idle], now=5000, unclaimed={idle["name"]: 5000 - dispatch.UNCLAIMED_GRACE})
+        self.assertEqual(self.deleted(plan), [(8, f"no queued job left for {APPLE}")])
+
+    def test_a_job_coming_back_resets_the_grace_and_surplus_goes_first(self):
+        older, newer = registration(), registration(slot=2, runner_id=9, suffix="fedcba")
+        first_seen, unclaimed = {older["name"]: 900, newer["name"]: 950}, {}
+        jobs = {RUN: [job([APPLE])]}
+        plan = self.plan([run()], jobs, runners=[newer, older], now=1000, first_seen=first_seen, unclaimed=unclaimed)
+        self.assertEqual(plan.delete, [])
+        self.assertEqual(set(unclaimed), {newer["name"]})  # one job, two runners: the newer one is surplus
+        plan = self.plan([run()], jobs, runners=[newer, older], now=1000 + dispatch.UNCLAIMED_GRACE,
+                         first_seen=first_seen, unclaimed=unclaimed)
+        self.assertEqual(self.deleted(plan), [(9, f"no queued job left for {APPLE}")])
+        self.assertEqual(plan.dispatch, [])
+        two = {RUN: [job([APPLE]), job([APPLE], job_id=2)]}
+        unclaimed = {newer["name"]: 0}
+        self.plan([run()], two, runners=[newer, older], now=1000, first_seen=first_seen, unclaimed=unclaimed)
+        self.assertEqual(unclaimed, {})
+
+    def test_a_paused_pool_or_blocked_label_deletes_idle_registrations_at_once(self):
+        fork = run(run_id=FORK, event="pull_request", head="contributor/RawLab")
+        for reason, foreign in (("pool paused", [job(["self-hosted", "macos"], job_id=2)]),
+                                (f"{APPLE} blocked by a foreign request", [job([APPLE], job_id=2)]),
+                                ("pool paused", [job([], job_id=2)])):
+            with self.subTest(reason=reason, labels=foreign[0]["labels"]):
+                plan = self.plan([run(), fork], {RUN: [job([APPLE])], FORK: foreign}, runners=[registration()],
+                                 first_seen={registration()["name"]: 1000}, now=1000)
+                self.assertEqual(self.deleted(plan), [(8, reason)])
+                self.assertEqual(plan.dispatch, [])
+
+    def test_a_registration_without_its_label_is_deleted(self):
+        bare = dict(registration(), labels=[{"name": "self-hosted"}, {"name": "macOS"}])
+        plan = self.plan([run()], {RUN: [job([APPLE])]}, runners=[bare])
+        self.assertEqual(self.deleted(plan), [(8, "no per-run label")])
+
+    def test_busy_or_working_registrations_are_never_deleted(self):
+        busy = registration(busy=True, runner_id=9)
         plan = self.plan([run()], {}, runners=[busy], now=10 ** 9, first_seen={busy["name"]: 0})
         self.assertEqual(plan.delete, [])
+        # The runner list may lag behind the job list: a runner named by an in-progress job is busy.
+        idle = registration()
+        jobs = {RUN: [job([APPLE], status="in_progress", runner_name=idle["name"])]}
+        fork = run(run_id=FORK, event="pull_request", head="contributor/RawLab")
+        plan = self.plan([run(), fork], {**jobs, FORK: [job(["self-hosted"], job_id=2)]}, runners=[idle],
+                         now=10 ** 9, first_seen={idle["name"]: 0})
+        self.assertEqual(plan.delete, [])
+
+    def test_hosts_in_backoff_get_no_runner(self):
+        pool = apple_pool(hosts=(("mini", 1), ("vm2", 1)))
+        jobs = {RUN: [job([APPLE], job_id=index) for index in range(2)]}
+        plan = self.plan([run()], jobs, pool=pool, unavailable={"mini"})
+        self.assertEqual([(item.host, item.slot) for item in plan.dispatch], [("vm2", 1)])
 
     def test_older_runs_are_served_first(self):
         newer = run(run_id=RUN + 1, created="2026-12-18T02:00:00Z")
@@ -212,9 +292,9 @@ class DispatchTests(unittest.TestCase):
 
     def test_registers_one_label_with_an_absolute_slot_folder_and_hands_off_no_token(self):
         api, delivery, logs = FakeAPI(jobs={RUN: [job([APPLE])]}), FakeDelivery(), []
-        name = dispatch.dispatch_one(api, delivery, REPO, "apple", self.host(), self.item(slot=2), 1234.0, logs.append,
-                                     token="abc123")
-        self.assertEqual(name, f"rawlab-jit-apple-mini-s2-{RUN}-abc123")
+        name, runner_id = dispatch.dispatch_one(api, delivery, REPO, "apple", self.host(), self.item(slot=2), 1234.0,
+                                                logs.append, token="abc123")
+        self.assertEqual((name, runner_id), (f"rawlab-jit-apple-mini-s2-{RUN}-abc123", 901))
         self.assertEqual(api.posts, [{"name": name, "runner_group_id": 1, "labels": [APPLE],
                                       "work_folder": "/Volumes/RawLabCI/work-mini/slot2"}])
         document = delivery.documents[0]
@@ -229,13 +309,15 @@ class DispatchTests(unittest.TestCase):
 
     def test_a_job_taken_meanwhile_spends_no_registration(self):
         api = FakeAPI(jobs={RUN: [job([APPLE], status="in_progress")]})
-        self.assertIsNone(dispatch.dispatch_one(api, FakeDelivery(), REPO, "apple", self.host(), self.item(), 0, print))
+        self.assertEqual(dispatch.dispatch_one(api, FakeDelivery(), REPO, "apple", self.host(), self.item(), 0, print),
+                         (None, None))
         self.assertEqual(api.posts, [])
 
     def test_failed_hand_off_or_empty_config_deletes_the_registration(self):
         api = FakeAPI(jobs={RUN: [job([APPLE])]})
-        with self.assertRaises(OSError):
-            dispatch.dispatch_one(api, FakeDelivery(fail=True), REPO, "apple", self.host(), self.item(), 0, print)
+        with self.assertRaises(dispatch.DeliveryError):
+            dispatch.dispatch_one(api, FakeDelivery(fail=dispatch.DeliveryError("unreachable")), REPO, "apple",
+                                  self.host(), self.item(), 0, print)
         self.assertEqual(api.deleted, [901])
         api = FakeAPI(jobs={RUN: [job([APPLE])]}, config="")
         with self.assertRaises(RuntimeError):
@@ -275,48 +357,78 @@ class QueuePassTests(unittest.TestCase):
         self.assertEqual(len(api.posts), 2)
         self.assertEqual(len(delivery.documents), 2)
 
-    def test_dry_run_registers_nothing(self):
+    def test_dry_run_registers_and_deletes_nothing(self):
         api = FakeAPI(runs=[run()], jobs={RUN: [job([APPLE])]})
         delivery, logs = FakeDelivery(), []
         dispatch.queue_pass(api, self.CONFIG, {("apple", "mini"): delivery}, {}, logs.append, 0, dry_run=True)
         self.assertEqual((api.posts, delivery.documents), ([], []))
         self.assertTrue(any("would start" in line for line in logs))
+        api = FakeAPI(runs=[], runners=[registration()])
+        dispatch.queue_pass(api, self.CONFIG, {("apple", "mini"): delivery}, {"unclaimed": {registration()["name"]: 0}},
+                            logs.append, 1000, dry_run=True)
+        self.assertEqual(api.deleted, [])
+        self.assertTrue(any("would delete" in line for line in logs))
+
+    def test_a_registration_not_yet_listed_is_deleted_when_the_pool_pauses(self):
+        api = FakeAPI(runs=[run()], jobs={RUN: [job([APPLE])]})
+        delivery, state = FakeDelivery(), {}
+        dispatch.queue_pass(api, self.CONFIG, {("apple", "mini"): delivery}, state, print, 1000.0)
+        self.assertEqual(api.deleted, [])
+        fork = run(run_id=FORK, event="pull_request", head="contributor/RawLab")
+        api.runs.append(fork)
+        api.job_map[FORK] = [job(["self-hosted"], job_id=2)]
+        dispatch.queue_pass(api, self.CONFIG, {("apple", "mini"): delivery}, state, print, 1010.0)
+        self.assertEqual(api.deleted, [901])
+        self.assertEqual(state["pending"], {})
+
+    def test_a_failed_delivery_backs_off_that_host(self):
+        api = FakeAPI(runs=[run()], jobs={RUN: [job([APPLE])]})
+        failing, logs, state = FakeDelivery(fail=dispatch.DeliveryError("exited 255: no route")), [], {}
+        deliveries = {("apple", "mini"): failing}
+        dispatch.queue_pass(api, self.CONFIG, deliveries, state, logs.append, 1000.0)
+        self.assertEqual(state["backoff"], {("apple", "mini"): (1000.0 + dispatch.HOST_BACKOFF, dispatch.HOST_BACKOFF)})
+        self.assertTrue(logs[-1].startswith("ERROR "), logs)
+        dispatch.queue_pass(api, self.CONFIG, deliveries, state, logs.append, 1030.0)
+        self.assertEqual(len(api.posts), 1)  # backing off: no registration spent
+        dispatch.queue_pass(api, self.CONFIG, deliveries, state, logs.append, 1000.0 + dispatch.HOST_BACKOFF)
+        self.assertEqual(len(api.posts), 2)
+        self.assertEqual(state["backoff"][("apple", "mini")][1], 2 * dispatch.HOST_BACKOFF)
+        failing.fail = None
+        dispatch.queue_pass(api, self.CONFIG, deliveries, state, logs.append, 10 ** 6)
+        self.assertEqual((len(failing.documents), state["backoff"]), (1, {}))
+
+
+class LogTests(unittest.TestCase):
+    def test_notes_repeat_after_a_while_and_errors_always_print(self):
+        clock, lines = [0.0], []
+        log = dispatch.make_log(clock=lambda: clock[0], write=lines.append)
+        for _ in range(3):
+            log("pool apple paused: x")
+            log("ERROR delivery failed")
+        self.assertEqual(sum("paused" in line for line in lines), 1)
+        self.assertEqual(sum("ERROR" in line for line in lines), 3)
+        clock[0] = dispatch.NOTE_REPEAT
+        log("pool apple paused: x")
+        self.assertEqual(sum("paused" in line for line in lines), 2)
+
+    def test_remote_output_cannot_forge_log_lines(self):
+        lines = []
+        dispatch.make_log(write=lines.append)("ERROR refused\n2026-12-18T00:00:00 run 1: fake\r")
+        self.assertEqual(len(lines), 1)
+        self.assertNotIn("\n", lines[0])
+        self.assertIn("\\n2026", lines[0])
+
+        def failing(command, **kwargs):
+            return subprocess.CompletedProcess(command, 1, b"", b"refused\nERROR forged line")
+
+        with self.assertRaises(dispatch.DeliveryError) as raised:
+            dispatch.SshDelivery("h", "u", "/k", "/kh", run=failing).deliver({"runner_name": "x"})
+        self.assertNotIn("\n", str(raised.exception))
 
 
 class DeliveryTests(unittest.TestCase):
     def document(self, name=f"rawlab-jit-apple-mini-s1-{RUN}-abcdef"):
         return dispatch.job_document(REPO, "apple", "mini", RUN, APPLE, name, 1, "/w/slot1", CONFIG_VALUE, 5)
-
-    def test_spool_files_are_private_atomic_and_pruned_without_reading(self):
-        with tempfile.TemporaryDirectory() as directory:
-            spool = dispatch.SpoolDelivery(directory, max_age=60)
-            spool.deliver(self.document())
-            path = Path(directory, f"rawlab-jit-apple-mini-s1-{RUN}-abcdef.job")
-            self.assertEqual(sorted(os.listdir(directory)), [path.name])
-            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-            self.assertEqual(json.loads(path.read_text())["encoded_jit_config"], CONFIG_VALUE)
-            Path(directory, "unrelated.job").write_text("x")
-            path.chmod(0)  # prune must work by name and age alone
-            os.utime(path, (0, 0))
-            spool.prune(now=30)
-            self.assertTrue(path.exists())
-            spool.prune(now=1000)
-            self.assertEqual(os.listdir(directory), ["unrelated.job"])
-
-    def test_spool_directory_must_be_private_to_the_dispatcher(self):
-        with tempfile.TemporaryDirectory() as parent:
-            os.chmod(parent, 0o755)
-            spool = Path(parent, "apple")
-            spool.mkdir(mode=0o700)
-            dispatch.check_spool_directory(str(spool))
-            spool.chmod(0o770)
-            with self.assertRaisesRegex(RuntimeError, "writable"):
-                dispatch.check_spool_directory(str(spool))
-            spool.chmod(0o700)
-            os.chmod(parent, 0o777)
-            with self.assertRaisesRegex(RuntimeError, "writable"):
-                dispatch.check_spool_directory(str(spool))
-            os.chmod(parent, 0o755)
 
     def test_ssh_delivery_pins_keys_uses_no_agent_and_passes_no_token(self):
         calls = []
@@ -342,7 +454,7 @@ class DeliveryTests(unittest.TestCase):
         def failing(command, **kwargs):
             return subprocess.CompletedProcess(command, 1, b"", b"refused: label")
 
-        with self.assertRaisesRegex(RuntimeError, "exited 1"):
+        with self.assertRaisesRegex(dispatch.DeliveryError, "exited 1"):
             dispatch.SshDelivery("h", "u", "k", "kh", run=failing).deliver(self.document())
 
 
@@ -428,11 +540,17 @@ class TokenAndConfigTests(unittest.TestCase):
                 (lambda raw: raw["pools"].update(gpu=raw["pools"]["apple"]), "unknown pool"),
                 (lambda raw: raw["pools"]["apple"]["hosts"][0].update(name="Mac-Mini"), "host name"),
                 (lambda raw: raw["pools"]["apple"]["hosts"][0].update(work_root="work"), "absolute"),
-                (lambda raw: raw["pools"]["windows"]["hosts"][0].update(work_root="/c/work"), "absolute"),
+                (lambda raw: raw["pools"].update(windows={"hosts": [dict(raw["pools"]["apple"]["hosts"][0],
+                                                                         work_root="/c/work")]}), "absolute"),
                 (lambda raw: raw["pools"]["apple"]["hosts"][0].update(slots=0), "slots"),
-                (lambda raw: raw["pools"]["apple"]["hosts"].append(dict(raw["pools"]["apple"]["hosts"][0])), "twice"),
-                (lambda raw: raw["pools"]["windows"]["hosts"][0]["delivery"].pop("known_hosts"), "known_hosts"),
-                (lambda raw: raw["pools"]["apple"]["hosts"][0].update(delivery={"type": "http"}), "spool or ssh")):
+                (lambda raw: raw["pools"]["apple"]["hosts"].append(dict(raw["pools"]["apple"]["hosts"][0], name="mini2")),
+                 "used twice"),
+                (lambda raw: raw["pools"]["apple"]["hosts"].append(dict(
+                    raw["pools"]["apple"]["hosts"][0], delivery=dict(raw["pools"]["apple"]["hosts"][0]["delivery"],
+                                                                     host="192.168.88.180"))), "unique"),
+                (lambda raw: raw["pools"]["apple"]["hosts"][0]["delivery"].pop("known_hosts"), "known_hosts"),
+                (lambda raw: raw["pools"]["apple"]["hosts"][0].update(delivery={"type": "spool", "directory": "/s"}),
+                 "must be ssh")):
             raw = json.loads(json.dumps(base))
             change(raw)
             with self.subTest(message=message), tempfile.NamedTemporaryFile("w", suffix=".json") as stream:

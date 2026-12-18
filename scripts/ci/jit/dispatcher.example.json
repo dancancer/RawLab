@@ -10,24 +10,13 @@
           "name": "mini",
           "slots": 2,
           "work_root": "/Volumes/RawLabCI/work",
-          "delivery": {"type": "spool", "directory": "/opt/rawlab-jit/spool/apple", "max_age": 600}
-        }
-      ]
-    },
-    "windows": {
-      "idle_timeout": 900,
-      "hosts": [
-        {
-          "name": "ws125",
-          "slots": 2,
-          "work_root": "C:\\RawLabCI\\work",
           "delivery": {
             "type": "ssh",
-            "host": "192.168.88.125",
-            "port": 2222,
+            "host": "192.168.88.179",
+            "port": 22,
             "user": "rawlab-ci",
-            "identity_file": "~/.ssh/rawlab-jit-dispatcher",
-            "known_hosts": "~/.config/rawlab/jit-known-hosts"
+            "identity_file": "~/.ssh/deliver_apple",
+            "known_hosts": "~/.ssh/known_hosts_apple"
           }
         }
       ]

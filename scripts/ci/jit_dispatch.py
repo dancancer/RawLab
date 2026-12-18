@@ -1,26 +1,32 @@
 """Central JIT dispatcher for RawLab's local runner pools (docs/process/ci.md, "Local runner pools").
 
-The dispatcher runs on one machine under an account that never executes CI jobs (the Mac mini's
-admin account) and holds the only copy of the fine-grained PAT. It reads GitHub's server-side
-metadata only -- run repository, workflow path, event, head repository, job labels and status --
-never workflow content, because a fork pull request ships its own workflow YAML.
+The dispatcher runs on a machine that never executes CI jobs (phase 1: the Proxmox container
+rawlab-jit, as the system account rawlab-jit under scripts/ci/jit/rawlab-jit-dispatcher.service)
+and holds the only copy of the fine-grained PAT. It reads GitHub's server-side metadata only --
+run repository, workflow path, event, head repository, job labels and status -- never workflow
+content, because a fork pull request ships its own workflow YAML.
 
 A queued job may start a local runner only when its labels are exactly [rawlab-<pool>-<run id>]
 and run <run id> is a trusted run of .github/workflows/ci.yml in this repository (a push, a
 same-repository pull request, a manual or scheduled run). For each such job the dispatcher asks
 generate-jitconfig for a single-use runner registered with that one label and hands only the
 encoded JIT config, the run id, the slot and its persistent work folder to the pool host's
-low-privilege launcher (scripts/ci/jit_launcher.py): through a spool directory the launcher can
-read but not write, or over ssh to a forced command. Nothing is read back from a launcher.
+low-privilege launcher (scripts/ci/jit_launcher.py) over ssh, where the delivery key is forced to
+`jit_launcher.py receive`. Nothing is read back from a launcher.
 
 Pools, hosts and slots are configuration (scripts/ci/jit/dispatcher.example.json): a pool gains a
 host or slots, or moves to another machine, without a code change. Pool names are label names the
 selector (affected_platforms.py) emits, so adding a pool name is a selector change too.
 
 Queue-wide pre-scan: an open job of any other kind that names a pool label blocks that label, and
-one that asks only for generic labels a JIT runner may carry (self-hosted, OS, architecture)
-pauses the pool, until it leaves the queue. Such runs are logged, not cancelled, so the token
-needs no Actions write permission.
+one that asks only for generic labels a JIT runner may carry (self-hosted, OS, architecture), or
+an untrusted one whose labels are not known (`runs-on: {group: ...}`), pauses the pool, until it
+leaves the queue. Such runs are logged, not cancelled, so the token needs no Actions write
+permission. A registration that is not running a job lives only while its own trusted job still
+waits for it: it is deleted at once when its label is blocked or the pool pauses, and after
+UNCLAIMED_GRACE when no claimable job is left for its label (a cancelled run), so an idle runner
+is never left for a foreign job to take. The job-started guard on the runner is the second gate
+for the moments in between (runner_job_guard.py).
 
 Live contract (REST API 2022-11-28; request schema pinned by the 2026-11-14 probe): the POST needs
 name, runner_group_id (Default group: 1) and labels, accepts work_folder (documented as relative
@@ -75,13 +81,18 @@ RUNNER_NAME = re.compile(
 JOB_DOCUMENT_VERSION = 1
 MAX_SLOTS = 16
 DEFAULT_INTERVAL = 30
-# A registration that has not taken a job by then is deleted: its job was cancelled, or its
-# launcher refused or never started it. A JIT runner deregisters itself after its one job.
+# A registration that has not taken a job by then is deleted even though its job still waits:
+# its launcher refused or never started it. A JIT runner deregisters itself after its one job.
 DEFAULT_IDLE_TIMEOUT = 900
+# How long a registration may wait without a claimable job for its label (the runner picking up
+# its job, the job list catching up) before it is deleted.
+UNCLAIMED_GRACE = 60
 # A registration just made may be missing from GitHub's runner list for a moment; count it anyway.
 PENDING_GRACE = 120
-# Job files nobody consumed are removed after this long; launchers refuse older ones anyway.
-DEFAULT_SPOOL_MAX_AGE = 600
+# A host whose delivery failed gets no new runner for this long, doubling up to the maximum.
+HOST_BACKOFF = 60
+HOST_BACKOFF_MAX = 900
+NOTE_REPEAT = 600
 DEFAULT_PAGE_SIZE = 100
 MAX_PAGES = 10
 STRIPPED_ENV_VARS = ("RAWLAB_JIT_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")
@@ -91,6 +102,7 @@ PERMISSIONS_HINT = ("fine-grained PAT for this repository only: Administration r
 Decision = namedtuple("Decision", ("ok", "reason"))
 Dispatch = namedtuple("Dispatch", ("run", "label", "host", "slot"))
 Plan = namedtuple("Plan", ("dispatch", "delete", "notes"))
+Removal = namedtuple("Removal", ("runner", "reason"))
 RunnerName = namedtuple("RunnerName", ("pool", "host", "slot", "run_id"))
 
 
@@ -164,8 +176,12 @@ def prescan(pool, runs, jobs_by_run, trust):
                 blocked |= named
                 notes.append(f"run {run_id} job {job.get('id')} ({trust[run_id].reason}) asks for "
                              f"{sorted(set(labels))}: not serving {sorted(named)}")
-            elif (labels and set(labels) <= GENERIC_LABELS and set(labels) & OS_LABELS <= {POOL_OS[pool]}
-                  and pause is None):
+            elif pause is not None:
+                continue
+            elif not labels and not trust[run_id].ok:
+                # A runner-group request lists no labels, so nothing says which runners it could take.
+                pause = f"run {run_id} job {job.get('id')} ({trust[run_id].reason}) lists no labels"
+            elif labels and set(labels) <= GENERIC_LABELS and set(labels) & OS_LABELS <= {POOL_OS[pool]}:
                 pause = (f"run {run_id} job {job.get('id')} ({trust[run_id].reason}) asks only for generic "
                          f"labels {sorted(set(labels))}")
     return blocked, pause, notes
@@ -188,48 +204,89 @@ def slot_work_folder(pool, host_config, slot):
     return paths.join(host_config["work_root"], f"slot{slot}")
 
 
-def plan_pool(pool, pool_config, runs, jobs_by_run, trust, runners, now, first_seen):
+def runner_label(runner, pool):
+    """The runner's per-run label of this pool, or None."""
+    for label in runner.get("labels") or []:
+        name = _fold(label.get("name") if isinstance(label, dict) else label)
+        if LOCAL_LABEL.match(name) and name.startswith(f"rawlab-{pool}-"):
+            return name
+    return None
+
+
+def plan_pool(pool, pool_config, runs, jobs_by_run, trust, runners, now, first_seen, unclaimed=None,
+              unavailable=frozenset()):
     """Decide one pass for one pool: registrations to delete and runners to dispatch.
 
     Slots in use are the (host, slot) pairs of this pool's registered JIT runners: GitHub's
-    runner list is the state, and nothing is read back from launchers. A registered runner that
-    is not busy counts as supply for its label until idle_timeout, then it is deleted. Free slots
-    are handed out round-robin over the pool's hosts.
+    runner list is the state, and nothing is read back from launchers. A runner that is not
+    running a job is kept only as supply for its own trusted job: it is deleted at once when the
+    pool is paused or its label blocked, after UNCLAIMED_GRACE without a claimable job for its
+    label, and after idle_timeout regardless. A deleted runner's slot is free again (its launcher
+    holds the next runner until the old one has exited). Free slots are handed out round-robin
+    over the pool's hosts, skipping hosts in `unavailable` (delivery backoff).
     """
+    unclaimed = {} if unclaimed is None else unclaimed
+    blocked, pause, notes = prescan(pool, runs, jobs_by_run, trust)
+    wanted = Counter()
+    for run in runs:
+        if trust[run.get("id")].ok:
+            label = pool_label(pool, run["id"])
+            wanted[label] += sum(1 for job in jobs_by_run.get(run["id"], []) if claimable(job, label))
+    working = {job.get("runner_name") for jobs in jobs_by_run.values() for job in jobs
+               if job.get("status") == "in_progress" and job.get("runner_name")}
     delete, idle, used = [], Counter(), set()
+    waiting = []
     for runner in runners:
         parsed = parse_runner_name(runner.get("name"))
         if not parsed or parsed.pool != pool:
             continue
-        used.add((parsed.host, parsed.slot))
         first = first_seen.setdefault(runner["name"], now)
-        if runner.get("busy"):
+        if runner.get("busy") or runner["name"] in working:
+            used.add((parsed.host, parsed.slot))
+            unclaimed.pop(runner["name"], None)
             continue
-        if now - first >= pool_config["idle_timeout"]:
-            if runner.get("id") is not None:
-                delete.append(runner)
+        waiting.append((first, runner["name"], runner, parsed))
+    for first, name, runner, parsed in sorted(waiting, key=lambda item: (item[0], item[1])):
+        label = runner_label(runner, pool)
+        reason = None
+        if pause:
+            reason = "pool paused"
+        elif label is None:
+            reason = "no per-run label"
+        elif label in blocked:
+            reason = f"{label} blocked by a foreign request"
+        elif idle[label] >= wanted[label]:
+            # Older registrations serve the waiting jobs first; this one has nothing left to take.
+            since = unclaimed.setdefault(name, now)
+            if now - since >= UNCLAIMED_GRACE:
+                reason = f"no queued job left for {label}"
+        else:
+            unclaimed.pop(name, None)
+        if reason is None and now - first >= pool_config["idle_timeout"]:
+            reason = f"idle for {pool_config['idle_timeout']} s"
+        if reason is not None and runner.get("id") is not None:
+            delete.append(Removal(runner, reason))
+            unclaimed.pop(name, None)
             continue
-        for label in runner.get("labels") or []:
-            name = _fold(label.get("name") if isinstance(label, dict) else label)
-            if LOCAL_LABEL.match(name):
-                idle[name] += 1
-    blocked, pause, notes = prescan(pool, runs, jobs_by_run, trust)
+        used.add((parsed.host, parsed.slot))
+        if reason is None:
+            idle[label] += 1
     if pause:
         return Plan([], delete, notes + [f"pool {pool} paused: {pause}"])
     order = {host["name"]: index for index, host in enumerate(pool_config["hosts"])}
     free = sorted(((host["name"], slot) for host in pool_config["hosts"] for slot in range(1, host["slots"] + 1)
-                   if (host["name"], slot) not in used), key=lambda pair: (pair[1], order[pair[0]]))
+                   if (host["name"], slot) not in used and host["name"] not in unavailable),
+                  key=lambda pair: (pair[1], order[pair[0]]))
     dispatch = []
     for run in sorted((run for run in runs if trust[run.get("id")].ok),
                       key=lambda run: (run.get("created_at") or "", run.get("id") or 0)):
         label = pool_label(pool, run["id"])
-        wanted = sum(1 for job in jobs_by_run.get(run["id"], []) if claimable(job, label))
-        if not wanted:
+        if not wanted[label]:
             continue
         if label in blocked:
             notes.append(f"run {run['id']}: {label} blocked by a foreign request")
             continue
-        for _ in range(wanted - idle[label]):
+        for _ in range(wanted[label] - idle[label]):
             if not free:
                 return Plan(dispatch, delete, notes)
             host, slot = free.pop(0)
@@ -244,67 +301,22 @@ def job_document(repo, pool, host, run_id, label, name, slot, work_folder, confi
             "work_folder": work_folder, "encoded_jit_config": config, "created_at": int(now)}
 
 
-def check_spool_directory(directory):
-    """The spool must be this account's own directory that nobody else can add files to.
-
-    POSIX modes only; the launcher's read/delete ACL is checked by the setup checklist.
-    """
-    for path in (directory, os.path.dirname(directory.rstrip("/"))):
-        info = os.lstat(path)
-        if not stat.S_ISDIR(info.st_mode):
-            raise RuntimeError(f"spool path '{path}' is not a directory")
-        if info.st_uid != os.getuid():
-            raise RuntimeError(f"spool path '{path}' is not owned by this account")
-        if stat.S_IMODE(info.st_mode) & 0o022:
-            raise RuntimeError(f"spool path '{path}' is writable by group or others")
+class DeliveryError(RuntimeError):
+    """The pool host did not take the job document; that host backs off (HOST_BACKOFF)."""
 
 
-class SpoolDelivery:
-    """Drop the job file into a directory only this account can add files to (docs/process/ci.md).
-
-    The launcher may read and delete entries but not create them. The dispatcher only creates
-    and, after max_age, deletes its own files by name and age: it never opens one for reading.
-    """
-
-    def __init__(self, directory, max_age=DEFAULT_SPOOL_MAX_AGE):
-        self.directory = directory
-        self.max_age = max_age
-
-    def deliver(self, document):
-        name = document["runner_name"]
-        temporary = os.path.join(self.directory, f".{name}.tmp")
-        final = os.path.join(self.directory, f"{name}.job")
-        data = json.dumps(document, sort_keys=True).encode()
-        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        try:
-            with os.fdopen(descriptor, "wb") as stream:
-                stream.write(data)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, final)
-        except BaseException:
-            try:
-                os.unlink(temporary)
-            except OSError:
-                pass
-            raise
-
-    def prune(self, now):
-        for entry in os.scandir(self.directory):
-            stem = entry.name.lstrip(".").rsplit(".", 1)[0]
-            if entry.name.endswith((".job", ".tmp")) and RUNNER_NAME.match(stem):
-                try:
-                    if now - entry.stat(follow_symlinks=False).st_mtime > self.max_age:
-                        os.unlink(entry.path)
-                except FileNotFoundError:
-                    pass  # the launcher consumed it meanwhile
+def _escape(text):
+    """One log line per event: remote output must not start lines of its own."""
+    return "".join(char if char.isprintable() else repr(char)[1:-1] for char in text)
 
 
 class SshDelivery:
     """Send the job document on stdin to a forced command on the pool host.
 
-    The authorized key on the target is restricted to `jit_launcher.py receive`, so this key can
-    do nothing else there; host keys are pinned and no user ssh configuration or agent is used.
+    The only delivery: the token stays on the dispatcher host, and the pool host's CI account
+    owns its spool. The authorized key on the target is restricted to `jit_launcher.py receive`,
+    so this key can do nothing else there; host keys are pinned and no user ssh configuration or
+    agent is used.
     """
 
     def __init__(self, host, user, identity_file, known_hosts, port=22, ssh="/usr/bin/ssh", timeout=60,
@@ -326,11 +338,8 @@ class SshDelivery:
         result = self._run(self.command(), input=json.dumps(document, sort_keys=True).encode(),
                            capture_output=True, timeout=self.timeout, env=env)
         if result.returncode != 0:
-            detail = result.stderr.decode(errors="replace").strip()[-300:]
-            raise RuntimeError(f"ssh delivery to {self.host} exited {result.returncode}: {detail}")
-
-    def prune(self, now):
-        pass  # the remote launcher drops stale job files itself
+            detail = _escape(result.stderr.decode(errors="replace").strip()[-300:])
+            raise DeliveryError(f"ssh delivery to {self.host} exited {result.returncode}: {detail}")
 
 
 class ActionsAPI:
@@ -407,7 +416,7 @@ def dispatch_one(api, delivery, repo, pool, host_config, item, now, log, token=N
     run_id = item.run["id"]
     if not any(claimable(job, item.label) for job in api.jobs(run_id)):
         log(f"run {run_id}: {item.label} no longer queued; no registration spent")
-        return None
+        return None, None
     name = runner_name(pool, item.host, item.slot, run_id, token)
     work_folder = slot_work_folder(pool, host_config, item.slot)
     response = api.generate_jitconfig({"name": name, "runner_group_id": DEFAULT_RUNNER_GROUP_ID,
@@ -433,7 +442,7 @@ def dispatch_one(api, delivery, repo, pool, host_config, item, now, log, token=N
         cleanup()
         raise
     log(f"run {run_id}: {item.label} -> {name} ({work_folder})")
-    return name
+    return name, runner_id
 
 
 def expand_home(path):
@@ -470,7 +479,7 @@ def _absolute(path, windows):
     return bool(re.match(r"^[A-Za-z]:\\", path)) if windows else path.startswith("/")
 
 
-def _host_config(pool, entry, seen_spools):
+def _host_config(pool, entry, seen_targets):
     name = str(entry.get("name") or "")
     if not HOST_NAME.match(name):
         raise ValueError(f"pool {pool}: host name {name!r} must be 1-12 lowercase letters or digits")
@@ -481,19 +490,16 @@ def _host_config(pool, entry, seen_spools):
     if not _absolute(work_root, POOL_OS[pool] == "windows"):
         raise ValueError(f"pool {pool} host {name}: work_root must be an absolute path on that host")
     delivery = dict(entry.get("delivery") or {})
-    if delivery.get("type") == "spool":
-        directory = str(delivery.get("directory") or "")
-        if not os.path.isabs(directory):
-            raise ValueError(f"pool {pool} host {name}: spool directory must be absolute")
-        if directory in seen_spools:
-            raise ValueError(f"pool {pool} host {name}: spool directory {directory} is used twice")
-        seen_spools.add(directory)
-    elif delivery.get("type") == "ssh":
-        for key in ("host", "user", "identity_file", "known_hosts"):
-            if not delivery.get(key):
-                raise ValueError(f"pool {pool} host {name}: ssh delivery needs {key}")
-    else:
-        raise ValueError(f"pool {pool} host {name}: delivery type must be spool or ssh")
+    if delivery.get("type") != "ssh":
+        # Spool delivery needed the dispatcher, and so the token, on the pool host; it was removed.
+        raise ValueError(f"pool {pool} host {name}: delivery type must be ssh")
+    for key in ("host", "user", "identity_file", "known_hosts"):
+        if not delivery.get(key):
+            raise ValueError(f"pool {pool} host {name}: ssh delivery needs {key}")
+    target = (str(delivery["user"]), str(delivery["host"]), int(delivery.get("port", 22)))
+    if target in seen_targets:
+        raise ValueError(f"pool {pool} host {name}: {target[0]}@{target[1]}:{target[2]} is used twice")
+    seen_targets.add(target)
     return {"name": name, "slots": slots, "work_root": work_root, "delivery": delivery}
 
 
@@ -504,11 +510,11 @@ def load_config(path):
     repo = raw.get("repository") or DEFAULT_REPO
     if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
         raise ValueError(f"invalid repository {repo!r}")
-    pools, seen_spools = {}, set()
+    pools, seen_targets = {}, set()
     for pool, entry in (raw.get("pools") or {}).items():
         if pool not in POOL_OS:
             raise ValueError(f"unknown pool {pool!r}; expected one of {', '.join(POOL_OS)}")
-        hosts = [_host_config(pool, host, seen_spools) for host in entry.get("hosts") or []]
+        hosts = [_host_config(pool, host, seen_targets) for host in entry.get("hosts") or []]
         if not hosts:
             raise ValueError(f"pool {pool}: no hosts")
         if len({host["name"] for host in hosts}) != len(hosts):
@@ -522,63 +528,105 @@ def load_config(path):
 
 def make_delivery(host_config):
     delivery = host_config["delivery"]
-    if delivery["type"] == "spool":
-        check_spool_directory(delivery["directory"])
-        return SpoolDelivery(delivery["directory"], int(delivery.get("max_age", DEFAULT_SPOOL_MAX_AGE)))
-    return SshDelivery(delivery["host"], delivery["user"], delivery["identity_file"], delivery["known_hosts"],
-                       delivery.get("port", 22), delivery.get("ssh", "/usr/bin/ssh"))
+    ssh = SshDelivery(delivery["host"], delivery["user"], delivery["identity_file"], delivery["known_hosts"],
+                      delivery.get("port", 22), delivery.get("ssh", "/usr/bin/ssh"))
+    for path in (ssh.identity_file, ssh.known_hosts, ssh.ssh):
+        if not os.path.isfile(path):
+            raise RuntimeError(f"{path} is missing")
+    return ssh
 
 
 def queue_pass(api, config, deliveries, state, log, now, dry_run=False):
     """One poll: every decision uses this pass's snapshot of GitHub's queue and runner list.
 
-    `state` keeps `first_seen` (registration name -> first time listed, for the idle timeout)
-    and `pending` (name -> (time, label) of registrations made but not yet listed).
+    `state` keeps `first_seen` (registration name -> first time listed, for the idle timeout),
+    `unclaimed` (name -> since when no claimable job was left for it), `pending` (name -> (time,
+    label, runner id) of registrations made but not yet listed) and `backoff` ((pool, host) ->
+    (until, delay) after a failed delivery).
     """
     repo = config["repository"]
     first_seen, pending = state.setdefault("first_seen", {}), state.setdefault("pending", {})
+    unclaimed, backoff = state.setdefault("unclaimed", {}), state.setdefault("backoff", {})
     runs = api.active_runs()
     jobs_by_run = {run["id"]: api.jobs(run["id"]) for run in runs}
     trust = {run["id"]: run_trust(run, repo) for run in runs}
     runners = api.runners()
     listed = {runner.get("name") for runner in runners}
-    for name in [name for name, (made, _label) in pending.items() if name in listed or now - made > PENDING_GRACE]:
+    for name in [name for name, (made, _label, _id) in pending.items() if name in listed or now - made > PENDING_GRACE]:
         del pending[name]
-    runners = runners + [{"name": name, "id": None, "busy": False, "labels": [label]}
-                         for name, (_made, label) in pending.items()]
+    runners = runners + [{"name": name, "id": runner_id, "busy": False, "labels": [label]}
+                         for name, (_made, label, runner_id) in pending.items()]
     for pool, pool_config in config["pools"].items():
-        plan = plan_pool(pool, pool_config, runs, jobs_by_run, trust, runners, now, first_seen)
+        unavailable = {host for (backoff_pool, host), (until, _delay) in backoff.items()
+                       if backoff_pool == pool and now < until}
+        plan = plan_pool(pool, pool_config, runs, jobs_by_run, trust, runners, now, first_seen, unclaimed,
+                         unavailable)
         for note in plan.notes:
             log(note)
-        for runner in plan.delete:
-            log(f"deleting idle registration {runner.get('name')} ({runner.get('id')})")
-            if not dry_run:
+        for removal in plan.delete:
+            runner = removal.runner
+            if dry_run:
+                log(f"would delete registration {runner.get('name')} ({runner.get('id')}): {removal.reason}")
+                continue
+            log(f"deleting registration {runner.get('name')} ({runner.get('id')}): {removal.reason}")
+            try:
                 api.delete_runner(runner["id"])
-                first_seen.pop(runner.get("name"), None)
+            except (OSError, ValueError, http.client.HTTPException) as error:
+                log(f"ERROR could not delete registration {runner.get('name')} ({runner.get('id')}): {error}")
+                continue
+            first_seen.pop(runner.get("name"), None)
+            pending.pop(runner.get("name"), None)
         hosts = {host["name"]: host for host in pool_config["hosts"]}
         for item in plan.dispatch:
             if dry_run:
                 log(f"run {item.run['id']}: would start {item.label} on {pool}/{item.host} slot {item.slot}")
                 continue
+            key = (pool, item.host)
             try:
-                name = dispatch_one(api, deliveries[(pool, item.host)], repo, pool, hosts[item.host], item, now, log)
-            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, http.client.HTTPException) as error:
-                log(f"run {item.run['id']}: dispatch to {pool}/{item.host} failed: {error}")
+                name, runner_id = dispatch_one(api, deliveries[key], repo, pool, hosts[item.host], item, now, log)
+            except DeliveryError as error:
+                delay = min(backoff.get(key, (0, HOST_BACKOFF // 2))[1] * 2, HOST_BACKOFF_MAX)
+                backoff[key] = (now + delay, delay)
+                log(f"ERROR run {item.run['id']}: delivery to {pool}/{item.host} failed, host paused {delay} s: {error}")
                 continue
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, http.client.HTTPException) as error:
+                log(f"ERROR run {item.run['id']}: dispatch to {pool}/{item.host} failed: {error}")
+                continue
+            backoff.pop(key, None)
             if name:
-                pending[name] = (now, item.label)
-        if not dry_run:
-            for host in pool_config["hosts"]:
-                deliveries[(pool, host["name"])].prune(now)
-    for name in [name for name in first_seen if name not in listed]:
+                pending[name] = (now, item.label, runner_id)
+    for name in [name for name in first_seen if name not in listed and name not in pending]:
         del first_seen[name]
+    for name in [name for name in unclaimed if name not in first_seen]:
+        del unclaimed[name]
+
+
+def make_log(clock=time.time, write=None):
+    """The queue is polled every few seconds: a repeated note is printed again only after
+    NOTE_REPEAT seconds, so the log stays readable. Errors (`ERROR ` lines) are printed every time."""
+    write = write or (lambda line: print(line, flush=True))
+    seen = {}
+
+    def log(message):
+        now = clock()
+        if not message.startswith("ERROR ") and now - seen.get(message, now - NOTE_REPEAT) < NOTE_REPEAT:
+            return
+        if len(seen) > 10000:
+            seen.clear()
+        seen[message] = now
+        write(time.strftime("%Y-%m-%dT%H:%M:%S ", time.localtime(now)) + _escape(message))
+
+    return log
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Start single-use local runners for trusted RawLab CI jobs.")
     parser.add_argument("--config", default="~/.config/rawlab/jit-dispatcher.json")
     parser.add_argument("--once", action="store_true", help="one queue pass, then exit")
-    parser.add_argument("--dry-run", action="store_true", help="decide and log without registering runners")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="decide and log without registering or deleting runners")
+    parser.add_argument("--check", action="store_true",
+                        help="validate the configuration, token file and ssh files, then exit (no network)")
     args = parser.parse_args(argv)
     if os.environ.get("GITHUB_ACTIONS") or os.environ.get("RUNNER_NAME"):
         print("refusing to run inside a CI job: the dispatcher token must stay out of job accounts", file=sys.stderr)
@@ -593,17 +641,14 @@ def main(argv=None):
     except (OSError, ValueError, RuntimeError) as error:
         print(f"configuration error: {error}", file=sys.stderr)
         return 2
+    if args.check:
+        hosts = ", ".join(f"{pool}/{name}" for pool, name in deliveries)
+        print(f"configuration of {config['repository']} is valid; pool hosts {hosts}")
+        return 0
     api = ActionsAPI(token, repo=config["repository"])
     del token
-    state, logged, failures = {}, set(), 0
-
-    def log(message):
-        # One line per distinct message: the queue is polled every few seconds.
-        if len(logged) > 10000:
-            logged.clear()
-        if message not in logged:
-            logged.add(message)
-            print(time.strftime("%Y-%m-%dT%H:%M:%S ") + message, flush=True)
+    state, failures = {}, 0
+    log = make_log()
 
     while True:
         try:
@@ -612,7 +657,8 @@ def main(argv=None):
         except (OSError, ValueError, RuntimeError, KeyError, http.client.HTTPException,
                 subprocess.SubprocessError) as error:
             failures += 1
-            print(time.strftime("%Y-%m-%dT%H:%M:%S ") + f"queue pass failed: {error}", file=sys.stderr, flush=True)
+            print(time.strftime("%Y-%m-%dT%H:%M:%S ") + f"ERROR queue pass failed: {_escape(str(error))}",
+                  file=sys.stderr, flush=True)
             if args.once:
                 return 1
         if args.once:
