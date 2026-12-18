@@ -445,6 +445,10 @@ data class AnalogStockCatalogItem(
     val nativeIso: Double,
     val grainFactor: Double,
     val tier: String,
+    val displayName: String = name,
+    val unbackedHalation: Boolean = false,
+    val halationDefaultAmount: Double = 0.65,
+    val halationDefaultAmber: Double = 0.26,
 ) {
     val isFree: Boolean get() = tier.equals("free", ignoreCase = true)
 }

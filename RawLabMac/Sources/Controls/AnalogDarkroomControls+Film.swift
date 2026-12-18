@@ -56,12 +56,22 @@ extension MacAnalogDarkroomControls {
                     Text(L10n.text("胶卷"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                        .frame(width: 54, alignment: .leading)
+                        .frame(width: 72, alignment: .leading)
                     Picker(L10n.text("胶卷"), selection: Binding(
                         get: { film.stock },
                         set: { newStock in
+                            let oldDefaultAmount = selectedStockItem?.halationDefaultAmount ?? 0.65
+                            let oldDefaultAmber = selectedStockItem?.halationDefaultAmber ?? 0.26
                             var next = film
                             next.stock = newStock
+                            if let target = catalog?.stockItem(named: newStock) {
+                                if abs(next.halation.amount - oldDefaultAmount) < 1e-4 {
+                                    next.halation.amount = target.halationDefaultAmount
+                                }
+                                if abs(next.halation.amberRatio - oldDefaultAmber) < 1e-4 {
+                                    next.halation.amberRatio = target.halationDefaultAmber
+                                }
+                            }
                             model.settings.filmEmulsionSettings = next
                         }
                     )) {
@@ -70,7 +80,7 @@ extension MacAnalogDarkroomControls {
                             if !groupStocks.isEmpty {
                                 Section(grp.title) {
                                     ForEach(groupStocks) { st in
-                                        Text("\(st.name) (ISO \(Int(st.nativeIso)))").tag(st.name)
+                                        Text("\(st.displayName) (ISO \(Int(st.nativeIso)))").tag(st.name)
                                     }
                                 }
                             }
@@ -79,7 +89,7 @@ extension MacAnalogDarkroomControls {
                         let extraStocks = stocks.filter { !knownSystems.contains($0.system) }
                         if !extraStocks.isEmpty {
                             ForEach(extraStocks) { st in
-                                Text("\(st.name) (ISO \(Int(st.nativeIso)))").tag(st.name)
+                                Text("\(st.displayName) (ISO \(Int(st.nativeIso)))").tag(st.name)
                             }
                         }
                         if !stocks.contains(where: { $0.name == film.stock }) {
@@ -99,7 +109,7 @@ extension MacAnalogDarkroomControls {
                     Text(L10n.text("画幅"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                        .frame(width: 54, alignment: .leading)
+                        .frame(width: 72, alignment: .leading)
                     Picker(L10n.text("画幅"), selection: Binding(
                         get: { film.format },
                         set: { fmt in
@@ -118,32 +128,59 @@ extension MacAnalogDarkroomControls {
                     .accessibilityIdentifier("analog.film.format")
                 }
 
-                // Print Profile
+                // Output Mode (Darkroom Print vs Negative Scan)
                 HStack(spacing: 6) {
-                    Text(L10n.text("印片纸"))
+                    Text(L10n.text("输出模式"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                        .frame(width: 54, alignment: .leading)
-                    Picker(L10n.text("印片纸"), selection: Binding(
-                        get: { film.printProfile },
-                        set: { pr in
+                        .frame(width: 72, alignment: .leading)
+                    Picker(L10n.text("输出模式"), selection: Binding(
+                        get: { film.outputMode },
+                        set: { mode in
                             var next = film
-                            next.printProfile = pr
+                            next.outputMode = mode
                             model.settings.filmEmulsionSettings = next
                         }
                     )) {
-                        Text(L10n.text("自动匹配原厂印片")).tag("auto")
-                        ForEach(prints, id: \.self) { pr in
-                            Text(printDisplayName(pr)).tag(pr)
-                        }
-                        if film.printProfile != "auto" && film.printProfile != "none" && !prints.contains(film.printProfile) {
-                            Text(printDisplayName(film.printProfile)).tag(film.printProfile)
-                        }
-                        Text(L10n.text("直出负片（无印片）")).tag("none")
+                        Text(L10n.text("暗房印片")).tag(AnalogFilmOutputMode.print)
+                        Text(L10n.text("负片扫描")).tag(AnalogFilmOutputMode.negativeScan)
                     }
+                    .pickerStyle(.segmented)
                     .labelsHidden()
                     .controlSize(.small)
-                    .accessibilityIdentifier("analog.film.print")
+                    .accessibilityIdentifier("analog.film.outputMode")
+                }
+
+                if film.outputMode == .print {
+                    // Print Profile
+                    HStack(spacing: 6) {
+                        Text(L10n.text("印片纸"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 72, alignment: .leading)
+                        Picker(L10n.text("印片纸"), selection: Binding(
+                            get: { film.printProfile },
+                            set: { pr in
+                                var next = film
+                                next.printProfile = pr
+                                model.settings.filmEmulsionSettings = next
+                            }
+                        )) {
+                            Text(L10n.text("自动匹配原厂印片")).tag("auto")
+                            ForEach(prints, id: \.self) { pr in
+                                Text(printDisplayName(pr)).tag(pr)
+                            }
+                            if film.printProfile != "auto" && film.printProfile != "none" && !prints.contains(film.printProfile) {
+                                Text(printDisplayName(film.printProfile)).tag(film.printProfile)
+                            }
+                            Text(L10n.text("直出负片（无印片）")).tag("none")
+                        }
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .accessibilityIdentifier("analog.film.print")
+                    }
+                } else {
+                    negativeScanSection
                 }
 
                 // Strength
@@ -174,7 +211,7 @@ extension MacAnalogDarkroomControls {
                         model.settings.filmEmulsionSettings = next
                     }
                 ))
-                .controlSize(.mini)
+                .controlSize(.small)
                 .accessibilityIdentifier("analog.film.halation.enabled")
 
                 if film.halation.enabled {
@@ -189,7 +226,7 @@ extension MacAnalogDarkroomControls {
                             }
                         ),
                         range: 0...250,
-                        defaultValue: 65,
+                        defaultValue: (selectedStockItem?.halationDefaultAmount ?? 0.65) * 100.0,
                         unit: "%",
                         identifier: "analog.film.halation.amount",
                         onEditingChanged: model.setInteracting,
@@ -206,7 +243,7 @@ extension MacAnalogDarkroomControls {
                         model.settings.filmEmulsionSettings = next
                     }
                 ))
-                .controlSize(.mini)
+                .controlSize(.small)
                 .accessibilityIdentifier("analog.film.grain.enabled")
 
                 if film.grain.enabled {

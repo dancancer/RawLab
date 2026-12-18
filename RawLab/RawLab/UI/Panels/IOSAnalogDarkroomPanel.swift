@@ -13,7 +13,8 @@ struct IOSAnalogDarkroomPanel: View {
     @State private var showDiffusionAdvanced = false
     @State private var showFilmAdvanced = false
 
-    private var catalog: AnalogCatalog? { AnalogBridge.catalog() }
+    var catalog: AnalogCatalog? { AnalogBridge.catalog() }
+    var selectedStockItem: AnalogStockCatalogItem? { catalog?.stockItem(named: film.stock) }
 
     var body: some View {
         ScrollView {
@@ -181,16 +182,34 @@ struct IOSAnalogDarkroomPanel: View {
                         .font(.caption2).foregroundStyle(.secondary)
                 }
 
-                HStack {
-                    Text(L10n.text("胶卷")).font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Picker(L10n.text("胶卷"), selection: $film.stock) {
+                HStack(spacing: 8) {
+                    Text(L10n.text("胶卷"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 8)
+                    Picker(L10n.text("胶卷"), selection: Binding(
+                        get: { film.stock },
+                        set: { newStock in
+                            let oldDefaultAmount = selectedStockItem?.halationDefaultAmount ?? 0.65
+                            let oldDefaultAmber = selectedStockItem?.halationDefaultAmber ?? 0.26
+                            film.stock = newStock
+                            if let target = catalog?.stockItem(named: newStock) {
+                                if abs(film.halation.amount - oldDefaultAmount) < 1e-4 {
+                                    film.halation.amount = target.halationDefaultAmount
+                                }
+                                if abs(film.halation.amberRatio - oldDefaultAmber) < 1e-4 {
+                                    film.halation.amberRatio = target.halationDefaultAmber
+                                }
+                            }
+                        }
+                    )) {
                         ForEach(groupedSystems, id: \.id) { grp in
                             let groupStocks = stocks.filter { $0.system == grp.id }
                             if !groupStocks.isEmpty {
                                 Section(grp.title) {
                                     ForEach(groupStocks) { st in
-                                        Text("\(st.name) (ISO \(Int(st.nativeIso)))").tag(st.name)
+                                        Text("\(st.displayName) (ISO \(Int(st.nativeIso)))").tag(st.name)
                                     }
                                 }
                             }
@@ -199,7 +218,7 @@ struct IOSAnalogDarkroomPanel: View {
                         let extraStocks = stocks.filter { !knownSystems.contains($0.system) }
                         if !extraStocks.isEmpty {
                             ForEach(extraStocks) { st in
-                                Text("\(st.name) (ISO \(Int(st.nativeIso)))").tag(st.name)
+                                Text("\(st.displayName) (ISO \(Int(st.nativeIso)))").tag(st.name)
                             }
                         }
                         if !stocks.contains(where: { $0.name == film.stock }) {
@@ -207,6 +226,7 @@ struct IOSAnalogDarkroomPanel: View {
                         }
                     }
                     .pickerStyle(.menu)
+                    .lineLimit(1)
                     .accessibilityIdentifier("analog.film.stock")
                 }
 
@@ -221,19 +241,34 @@ struct IOSAnalogDarkroomPanel: View {
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("analog.film.format")
 
-                HStack {
-                    Text(L10n.text("印片纸")).font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Picker(L10n.text("印片纸"), selection: $film.printProfile) {
-                        Text(L10n.text("自动匹配")).tag("auto")
-                        ForEach(prints, id: \.self) { pr in Text(pr).tag(pr) }
-                        if film.printProfile != "auto" && film.printProfile != "none" && !prints.contains(film.printProfile) {
-                            Text(film.printProfile).tag(film.printProfile)
+                Picker(L10n.text("输出模式"), selection: $film.outputMode) {
+                    Text(L10n.text("暗房印片")).tag(AnalogFilmOutputMode.print)
+                    Text(L10n.text("负片扫描")).tag(AnalogFilmOutputMode.negativeScan)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("analog.film.outputMode")
+
+                if film.outputMode == .print {
+                    HStack(spacing: 8) {
+                        Text(L10n.text("印片纸"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 8)
+                        Picker(L10n.text("印片纸"), selection: $film.printProfile) {
+                            Text(L10n.text("自动匹配")).tag("auto")
+                            ForEach(prints, id: \.self) { pr in Text(pr).tag(pr) }
+                            if film.printProfile != "auto" && film.printProfile != "none" && !prints.contains(film.printProfile) {
+                                Text(film.printProfile).tag(film.printProfile)
+                            }
+                            Text(L10n.text("无印片")).tag("none")
                         }
-                        Text(L10n.text("无印片")).tag("none")
+                        .pickerStyle(.menu)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("analog.film.print")
                     }
-                    .pickerStyle(.menu)
-                    .accessibilityIdentifier("analog.film.print")
+                } else {
+                    negativeScanSection
                 }
 
                 sliderRow(
@@ -335,14 +370,19 @@ struct IOSAnalogDarkroomPanel: View {
         }
     }
 
-    private func sliderRow(title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double, display: String) -> some View {
+    func sliderRow(title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double, display: String, identifier: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Text(title).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Text(display).font(.caption.monospacedDigit())
             }
-            Slider(value: value, in: range, step: step, onEditingChanged: onEditingChanged)
+            if let identifier {
+                Slider(value: value, in: range, step: step, onEditingChanged: onEditingChanged)
+                    .accessibilityIdentifier(identifier)
+            } else {
+                Slider(value: value, in: range, step: step, onEditingChanged: onEditingChanged)
+            }
         }
     }
 }

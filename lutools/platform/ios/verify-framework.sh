@@ -28,9 +28,11 @@ for slice in ios-arm64 ios-arm64_x86_64-simulator; do
     for symbol in session_set_x3f_mode session_x3f_error x3f_available analog_available; do
         nm -gU "$binary" | grep -F "_sony2fuji_$symbol" >/dev/null
     done
-    # 干净的 Analog 资源到位前，框架里不得带 Analog 资源。
-    if [ -e "$(dirname "$binary")/AnalogAssets" ]; then
-        echo "FAIL: $slice framework must not contain AnalogAssets" >&2
+    # A6: framework must carry verified Shared/AnalogAssets v4/v3 files and never legacy v3.
+    cmp "$ROOT/../Shared/AnalogAssets/film_pack_v4.rfilm" "$(dirname "$binary")/AnalogAssets/film_pack_v4.rfilm"
+    cmp "$ROOT/../Shared/AnalogAssets/diffusion_catalog.roptics" "$(dirname "$binary")/AnalogAssets/diffusion_catalog.roptics"
+    if [ -e "$(dirname "$binary")/AnalogAssets/film_pack_v3.rfilm" ]; then
+        echo "FAIL: $slice framework must not contain legacy film_pack_v3.rfilm" >&2
         exit 1
     fi
     dependencies="$(otool -L "$binary")"
@@ -48,6 +50,7 @@ for slice in ios-arm64 ios-arm64_x86_64-simulator; do
         test -f "$(dirname "$binary")/Licenses/$notice"
     done
     cmp "$ROOT/../LICENSE-ALIYUN-RUM-EXCEPTION" "$(dirname "$binary")/Licenses/RawLab-Aliyun-RUM-Exception.txt"
+    cmp "$ROOT/platform/ios/ThirdPartyNotices.md" "$(dirname "$binary")/Licenses/ThirdPartyNotices.md"
     cmp "$ROOT/third_party/nlohmann/LICENSE.MIT" "$(dirname "$binary")/Licenses/nlohmann-JSON-MIT.txt"
     cmp "$ROOT/third_party/pugixml/LICENSE.md" "$(dirname "$binary")/Licenses/pugixml/LICENSE.md"
     for name in README.md LICENSE.LGPL-2.1; do

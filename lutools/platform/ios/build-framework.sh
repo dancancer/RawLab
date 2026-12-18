@@ -111,8 +111,12 @@ build_slice() {
     cp "$core/licenses/libtiff/LICENSE.md" "$framework/Licenses/libtiff-LICENSE.md"
     test -d "$core/licenses/dng-sdk"
     cp -R "$core/licenses/dng-sdk" "$framework/Licenses/"
-    # 清掉增量构建里旧版私有构建留下的资源；verify-framework.sh 会检查框架内没有 Analog 资源。
+    # A6 clean Analog assets: copy only verified v4 film pack and v3 diffusion catalog.
     rm -rf "$framework/AnalogAssets"
+    mkdir -p "$framework/AnalogAssets"
+    cp "$ROOT/../Shared/AnalogAssets/film_pack_v4.rfilm" \
+       "$ROOT/../Shared/AnalogAssets/diffusion_catalog.roptics" \
+       "$framework/AnalogAssets/"
 }
 
 SLICES=(iphoneos-arm64 iphonesimulator-arm64 iphonesimulator-x86_64)

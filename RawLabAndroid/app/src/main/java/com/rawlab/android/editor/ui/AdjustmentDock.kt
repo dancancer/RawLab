@@ -364,7 +364,8 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                 UnreadableLookRows(state.unreadableLooks, state.operation == Operation.NONE && !state.committingAdjustments &&
                     (state.draft == null || state.draft.group == AdjustmentGroup.LOOK),
                     onDeleteUnreadableLook)
-                if (com.rawlab.android.engine.AnalogBridge.isAvailable() && !edits.isHDREditing) {
+                val analogAvailable by com.rawlab.android.engine.AnalogBridge.availableFlow.collectAsState()
+                if ((analogAvailable || com.rawlab.android.engine.AnalogBridge.isAvailable()) && !edits.isHDREditing) {
                     val exifFocal = edits.lens.focalLength?.takeIf { it > 0f }?.let { fl ->
                         val crop = edits.lens.cropFactor?.takeIf { it > 0.1f } ?: 1f
                         fl * crop

@@ -246,6 +246,8 @@
 "光晕强度" = "Halation Amount";
 "光晕色相" = "Halation Hue";
 "光晕阈值" = "Halation Threshold";
+"光源光谱参数" = "Scanner Spectrum";
+"光源带宽" = "Light Bandwidth";
 "光线" = "Light";
 "全局" = "Global";
 "全选" = "Select all";
@@ -330,6 +332,7 @@
 "参考白以上 %@" = "Above Reference White %@";
 "参考输出为 sRGB，或已按正确配置转换为 sRGB" = "Reference output is sRGB or was converted to sRGB with the correct settings";
 "双击名称或轨道恢复默认值。" = "Double-tap the name or track to restore the default.";
+"反差 1.25" = "Contrast 1.25";
 "反相" = "Invert";
 "发现 %@ 个损坏快照，已隔离" = "%@ damaged snapshots isolated";
 "取景已暂停" = "Live view paused";
@@ -360,6 +363,7 @@
 "启用黑白" = "Enable B&W";
 "吸管取样" = "Eyedropper Sample";
 "命名白平衡预设无法直接换算为色温/色调，已忽略。" = "Named white balance presets cannot be converted directly to Kelvin/Tint and were skipped.";
+"品红滤色" = "Magenta Filter";
 "四分之一灵敏度" = "Quarter Sensitivity";
 "四面体" = "Tetrahedral";
 "回到迁移前" = "Restore original settings";
@@ -416,6 +420,7 @@
 "完整范围" = "Full range";
 "实时取景" = "Live view";
 "实时取景、调整参数并拍摄" = "Use live view, adjust settings, and shoot";
+"宽带 80nm" = "Wideband 80nm";
 "宽度" = "Width";
 "密码" = "Password";
 "密码已复制，仅本机可用，2 分钟后自动清除。" = "Password copied (local device only; clears in 2 minutes).";
@@ -638,7 +643,11 @@
 "打开系统设置" = "Open System Settings";
 "打开编辑" = "Open in editor";
 "打开设置…" = "Open Settings…";
+"扫描反差" = "Scan Contrast";
+"扫描曝光" = "Scan Exposure";
 "扫描相机二维码" = "Scan camera QR code";
+"扫描自动白平衡" = "Scan Auto WB";
+"扫描预设" = "Scan Preset";
 "批量导出" = "Batch Export";
 "批量编辑" = "Batch editing";
 "找不到 HDR 相机配置，请重新导入。" = "The HDR camera profile is missing. Import it again.";
@@ -809,6 +818,7 @@
 "暂无编辑历史。" = "No edit history yet.";
 "暖调日系 · 漫射金光" = "Warm Japanese · diffused golden light";
 "暖金光影 · 质感人像" = "Warm golden light · textured portrait";
+"暗房印片" = "Darkroom Print";
 "暗角" = "Vignette";
 "暗角中点" = "Vignette Midpoint";
 "暗角圆度" = "Vignette Roundness";
@@ -821,6 +831,7 @@
 "暗部羽化" = "Low Feather";
 "暮色黄昏 · 相邻色过渡" = "Twilight dusk · adjacent-color transition";
 "曝光" = "Exposure";
+"曝光 +0.7 EV" = "Exposure +0.7 EV";
 "曝光基准" = "Exposure reference";
 "曝光模式" = "Exposure mode";
 "曝光联动强度" = "Exposure Coupling";
@@ -880,6 +891,7 @@
 "查看调整前" = "Show before";
 "查看调整范围" = "View Adjustment Scope";
 "标准" = "Standard";
+"标准中性直扫" = "Neutral Direct Scan";
 "标准显影" = "Standard development";
 "标准灵敏度" = "Standard Sensitivity";
 "核对 DNG 文件" = "Verify DNG Files";
@@ -1111,6 +1123,7 @@
 "童话油画 · 梦幻微光" = "Fairy-tale oil painting · dreamy glow";
 "童话绘本油画感，深邃沉静暗部，暖金柔光包裹与漫反射微光" = "Fairy-tale picture-book oil painting, deep quiet shadows, enveloping warm-gold light and diffuse glow";
 "端点固定" = "Endpoints are fixed";
+"第三方开源声明" = "Third-Party Notices";
 "等待导出" = "Waiting to Export";
 "等待相机保存" = "Waiting for camera to save";
 "等效焦距：%.0fmm（手动）" = "35mm Equiv. Focal: %.0fmm (Manual)";
@@ -1130,6 +1143,8 @@
 "紫边数量" = "Purple Defringe Amount";
 "紫边色相" = "Purple Defringe Hue";
 "红" = "Red";
+"红光 670nm" = "Red 670nm";
+"红光波长" = "Red Wavelength";
 "红原色" = "Red Primary";
 "红原色色相" = "Red Primary Hue";
 "红原色饱和度" = "Red Primary Saturation";
@@ -1152,6 +1167,7 @@
 "继续未完成的 %@ 张" = "Continue Unfinished Photos (%@)";
 "继续编辑" = "Keep Editing";
 "绿" = "Green";
+"绿光波长" = "Green Wavelength";
 "绿原色" = "Green Primary";
 "绿原色色相" = "Green Primary Hue";
 "绿原色饱和度" = "Green Primary Saturation";
@@ -1181,6 +1197,7 @@
 "自动 HDR" = "Automatic HDR";
 "自动匹配" = "Automatic Matching";
 "自动源" = "Auto Source";
+"自动白平衡直扫" = "Auto WB Direct Scan";
 "自动蒙版" = "Auto Mask";
 "自动裁切" = "Automatic crop";
 "自动裁边" = "Auto Crop";
@@ -1217,6 +1234,7 @@
 "蒙版名称" = "Mask Name";
 "蒙版强度" = "Mask Amount";
 "蓝" = "Blue";
+"蓝光波长" = "Blue Wavelength";
 "蓝原色" = "Blue Primary";
 "蓝原色色相" = "Blue Primary Hue";
 "蓝原色饱和度" = "Blue Primary Saturation";
@@ -1307,6 +1325,7 @@
 "调整记录暂不可用，请稍后重试。" = "Adjustment records are temporarily unavailable. Try again later.";
 "调整轴" = "Adjustment axis";
 "调色快照" = "Edit Snapshots";
+"负片扫描" = "Negative Scan";
 "负片非对称" = "Negative Asymmetric";
 "赛博朋克 · 极致反差" = "Cyberpunk · extreme contrast";
 "跟随系统" = "Follow system";
@@ -1324,6 +1343,7 @@
 "输出" = "Output";
 "输出参考" = "Output reference";
 "输出坐标" = "Output";
+"输出模式" = "Output Mode";
 "输出范围" = "Output range";
 "输出锐化" = "Output Sharpening";
 "输出颜色" = "Output color space";
@@ -1458,6 +1478,9 @@
 "青" = "Cyan";
 "青色" = "Cyans";
 "青色 (C)" = "Cyan (C)";
+"青色 +0.50（关自动白平衡）" = "Cyan +0.50 (Auto WB Off)";
+"青色 +0.50（开自动白平衡）" = "Cyan +0.50 (Auto WB On)";
+"青色滤色" = "Cyan Filter";
 "预估总计 ~%@" = "Estimated total ~%@";
 "预览" = "Preview";
 "预览不可用" = "Preview unavailable";
@@ -1510,6 +1533,7 @@
 "黄昏柔和微光，暖金高光与柔和青蓝暗部，低反差油画人像与相邻色呼应" = "Soft twilight glow, warm-gold highlights and gentle blue-cyan shadows, low-contrast oil-painted portraits with adjacent-color harmony";
 "黄色" = "Yellows";
 "黄色 (Y)" = "Yellow (Y)";
+"黄色滤色" = "Yellow Filter";
 "黄金时刻质感大片，大光比下人物温润通透，深邃阴影与金黄发丝轮廓" = "Golden-hour feature-film look, luminous subjects in high contrast, deep shadows and golden hair rim light";
 "黑场" = "Black point";
 "黑白" = "B&W";

@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct AboutView: View {
     @Environment(\.locale) private var localizationLocale
     let currentVersion: String
+    @State private var showingNotices = false
 
     var body: some View {
         let _ = localizationLocale
@@ -24,11 +25,15 @@ struct AboutView: View {
             Link(L10n.text("GitHub 仓库"), destination: URL(string: "https://github.com/dancancer/RawLab")!)
             Link(L10n.text("作者的小红书主页"), destination: URL(string: "https://www.xiaohongshu.com/user/profile/6474b1560000000010037c8e")!)
             Divider()
-            HStack {
+            HStack(spacing: 10) {
                 SettingsLink {
                     Text(L10n.text("打开设置…"))
                 }
                 .accessibilityIdentifier("about.openSettings")
+                Button(L10n.text("第三方开源声明")) {
+                    showingNotices = true
+                }
+                .accessibilityIdentifier("about.notices")
                 Spacer(minLength: 0)
             }
         }
@@ -37,6 +42,54 @@ struct AboutView: View {
         .fixedSize(horizontal: false, vertical: true)
         .background(Color(nsColor: .windowBackgroundColor))
         .navigationTitle(L10n.text("关于 RawLab"))
+        .sheet(isPresented: $showingNotices) {
+            MacThirdPartyNoticesSheet()
+        }
+    }
+}
+
+struct MacThirdPartyNoticesSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var noticesText = Self.loadNotices()
+
+    static func loadNotices() -> String {
+        let candidates: [URL?] = [
+            Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "md", subdirectory: "Licenses"),
+            Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "md"),
+        ]
+        for case let url? in candidates {
+            if let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty {
+                return text
+            }
+        }
+        return ""
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(L10n.text("第三方开源声明"))
+                    .font(.headline)
+                Spacer()
+                Button(L10n.text("关闭")) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("notices.close")
+            }
+            Divider()
+            ScrollView {
+                Text(noticesText)
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(minHeight: 360)
+            .padding(10)
+            .background(Color.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 6))
+        }
+        .padding(20)
+        .frame(width: 620, height: 500)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .accessibilityIdentifier("notices.sheet")
     }
 }
 

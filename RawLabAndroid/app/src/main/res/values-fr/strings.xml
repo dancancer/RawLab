@@ -589,6 +589,7 @@
     <string name="tether_unknown">"Le résultat de la prise de vue n’est pas encore confirmé. Vérifiez l’appareil ; la reconnexion ne reprend que la réception des originaux."</string>
     <string name="tether_unsupported">"La prise de vue connectée n’est pas prise en charge pour cet appareil ou ce micrologiciel."</string>
     <string name="tether_waiting">"En attente de l’enregistrement par l’appareil"</string>
+    <string name="third_party_notices">"Mentions de tiers"</string>
     <string name="tiff">"TIFF 16 bits"</string>
     <string name="tint">"Teinte"</string>
     <string name="tone_curve">"Courbe en S"</string>

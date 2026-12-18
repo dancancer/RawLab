@@ -286,6 +286,8 @@
 "光晕扩散半径" = "Halation Spread";
 "光晕色相" = "Halation Hue";
 "光晕阈值" = "Halation Threshold";
+"光源光谱参数" = "Scanner Spectrum";
+"光源带宽" = "Light Bandwidth";
 "光线" = "Light";
 "全不选" = "Select none";
 "全局" = "Global";
@@ -382,6 +384,7 @@
 "参考白以上 %@" = "Above Reference White %@";
 "参考输出为 sRGB，或已按正确配置转换为 sRGB" = "Reference output is sRGB or was converted to sRGB with the correct settings";
 "双击名称或轨道恢复默认值。" = "Double-click the name or track to restore the default.";
+"反差 1.25" = "Contrast 1.25";
 "反相" = "Invert";
 "反转组件" = "Invert Component";
 "反转蒙版" = "Invert Mask";
@@ -412,6 +415,7 @@
 "启用黑白" = "Enable B&W";
 "吸管取样" = "Eyedropper Sample";
 "命名白平衡预设无法直接换算为色温/色调，已忽略。" = "Named white balance presets cannot be converted directly to Kelvin/Tint and were skipped.";
+"品红滤色" = "Magenta Filter";
 "四面体" = "Tetrahedral";
 "回到迁移前" = "Restore original settings";
 "圆度" = "Roundness";
@@ -473,6 +477,7 @@
 "官方手动下载" = "Download manually from the official site";
 "实时执行步骤" = "Live Steps";
 "实际像素 · 100%" = "Actual pixels · 100%";
+"宽带 80nm" = "Wideband 80nm";
 "宽度" = "Width";
 "对比" = "Comparison";
 "对比与参考视图" = "Compare & Reference View";
@@ -707,6 +712,10 @@
 "打开照片后显示示波器" = "Open a photo to view scopes";
 "打开许可文件夹" = "Open Licenses Folder";
 "打开设置…" = "Open Settings…";
+"扫描反差" = "Scan Contrast";
+"扫描曝光" = "Scan Exposure";
+"扫描自动白平衡" = "Scan Auto WB";
+"扫描预设" = "Scan Preset";
 "批量任务记录尚未安全保存" = "The batch task record has not been saved safely yet";
 "批量导出" = "Batch Export";
 "批量编辑" = "Batch editing";
@@ -899,6 +908,7 @@
 "暗房助手仅发送当前预览缩放 JPEG 与直方图遥测数据，绝不会上传您的原始 RAW 文件。可在设置中随时重置授权或切换回本地离线模型。" = "Darkroom Assistant only sends a downscaled preview JPEG and scope telemetry — never your original RAW file. You can revoke consent or switch to a local offline model anytime in Settings.";
 "暗房助手模型配置" = "Darkroom Assistant Model";
 "暗房助手预设" = "Assistant Preset";
+"暗房印片" = "Darkroom Print";
 "暗角" = "Vignette";
 "暗角标定" = "Vignetting Calibration";
 "暗角标定不可用" = "Vignetting Calibration Unavailable";
@@ -907,6 +917,7 @@
 "暗部羽化" = "Low Feather";
 "暮色黄昏 · 相邻色过渡" = "Twilight dusk · adjacent-color transition";
 "曝光" = "Exposure";
+"曝光 +0.7 EV" = "Exposure +0.7 EV";
 "曝光基准" = "Exposure reference";
 "曝光模式" = "Exposure mode";
 "曝光联动强度" = "Exposure Coupling";
@@ -975,6 +986,7 @@
 "查看调整前" = "Show before";
 "查看调整范围" = "View Adjustment Scope";
 "标准" = "Standard";
+"标准中性直扫" = "Neutral Direct Scan";
 "标准显影" = "Standard development";
 "标准（极速）" = "Standard (Fast)";
 "校正后裁去空白边缘" = "Crop Blank Edges After Correction";
@@ -1225,6 +1237,7 @@
 "童话绘本油画感，深邃沉静暗部，暖金柔光包裹与漫反射微光" = "Fairy-tale picture-book oil painting, deep quiet shadows, enveloping warm-gold light and diffuse glow";
 "端点固定" = "Endpoints are fixed";
 "笔画：%d / %d" = "Strokes: %d / %d";
+"第三方开源声明" = "Third-Party Notices";
 "等待导出" = "Waiting to Export";
 "等待重新启动" = "Waiting for restart";
 "等效焦距：%.0fmm（手动覆盖）" = "35mm Equiv. Focal: %.0fmm (Manual)";
@@ -1243,6 +1256,8 @@
 "紫边数量" = "Purple Defringe Amount";
 "紫边色相" = "Purple Defringe Hue";
 "红" = "Red";
+"红光 670nm" = "Red 670nm";
+"红光波长" = "Red Wavelength";
 "红原色" = "Red Primary";
 "红原色色相" = "Red Primary Hue";
 "红原色饱和度" = "Red Primary Saturation";
@@ -1270,6 +1285,7 @@
 "继续查看上次任务，或保留已导出文件并新建任务。" = "Continue viewing the last task, or keep the exported file and create a new task.";
 "继续编辑" = "Keep Editing";
 "绿" = "Green";
+"绿光波长" = "Green Wavelength";
 "绿原色" = "Green Primary";
 "绿原色色相" = "Green Primary Hue";
 "绿原色饱和度" = "Green Primary Saturation";
@@ -1301,6 +1317,7 @@
 "自动检查更新" = "Automatically check for updates";
 "自动添加序号" = "Add sequence numbers automatically";
 "自动源" = "Auto Source";
+"自动白平衡直扫" = "Auto WB Direct Scan";
 "自动蒙版（边缘感知）" = "Auto Mask (Edge-Aware)";
 "自动裁切" = "Automatic crop";
 "自动裁边" = "Auto Crop";
@@ -1341,6 +1358,7 @@
 "蒙版数量" = "Amount";
 "蒙版组件" = "Mask Components";
 "蓝" = "Blue";
+"蓝光波长" = "Blue Wavelength";
 "蓝原色" = "Blue Primary";
 "蓝原色色相" = "Blue Primary Hue";
 "蓝原色饱和度" = "Blue Primary Saturation";
@@ -1423,6 +1441,7 @@
 "调整裁切边角" = "Adjust crop corner";
 "调整轴" = "Adjustment axis";
 "调色快照" = "Edit Snapshots";
+"负片扫描" = "Negative Scan";
 "负片欠曝增强" = "Negative Shadow Boost";
 "负片非对称" = "Negative Asymmetric";
 "赛博朋克 · 极致反差" = "Cyberpunk · extreme contrast";
@@ -1447,6 +1466,7 @@
 "输出" = "Output";
 "输出参考" = "Output reference";
 "输出坐标" = "Output";
+"输出模式" = "Output Mode";
 "输出范围" = "Output range";
 "输出锐化" = "Output Sharpening";
 "输出颜色" = "Output color space";
@@ -1581,6 +1601,9 @@
 "青" = "Cyan";
 "青色" = "Cyans";
 "青色 (C)" = "Cyan (C)";
+"青色 +0.50（关自动白平衡）" = "Cyan +0.50 (Auto WB Off)";
+"青色 +0.50（开自动白平衡）" = "Cyan +0.50 (Auto WB On)";
+"青色滤色" = "Cyan Filter";
 "面板展开模式" = "Panel Expansion Mode";
 "项目与作者" = "Project and Author";
 "预估总计 ~%@" = "Estimated total ~%@";
@@ -1635,6 +1658,7 @@
 "黄昏柔和微光，暖金高光与柔和青蓝暗部，低反差油画人像与相邻色呼应" = "Soft twilight glow, warm-gold highlights and gentle blue-cyan shadows, low-contrast oil-painted portraits with adjacent-color harmony";
 "黄色" = "Yellows";
 "黄色 (Y)" = "Yellow (Y)";
+"黄色滤色" = "Yellow Filter";
 "黄金时刻质感大片，大光比下人物温润通透，深邃阴影与金黄发丝轮廓" = "Golden-hour feature-film look, luminous subjects in high contrast, deep shadows and golden hair rim light";
 "黑位 %@" = "Black level %@";
 "黑场" = "Black point";

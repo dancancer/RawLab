@@ -115,9 +115,12 @@ if [ -n "${RAWLAB_RUM_EXPECTED:-}" ]; then
     test "$linked" = "$RAWLAB_RUM_EXPECTED" || { echo "FAIL: RUM SDK link state $linked, expected $RAWLAB_RUM_EXPECTED"; exit 1; }
     test -f "$APP/Contents/Resources/Licenses/libcurl-COPYING.txt"
 fi
-# 干净的 Analog 资源到位前，包里不得带 Analog 资源；引擎也不作为单独的动态库分发。
-if [ -e "$APP/Contents/Resources/AnalogAssets" ]; then
-    echo "FAIL: bundle must not contain AnalogAssets: $APP/Contents/Resources/AnalogAssets" >&2; exit 1
+cmp "$ROOT/RawLabMac/Resources/ThirdPartyNotices.md" "$APP/Contents/Resources/Licenses/ThirdPartyNotices.md"
+# A6: bundle must include exact Shared/AnalogAssets v4/v3 files and never legacy v3 or standalone engine dylib.
+cmp "$ROOT/Shared/AnalogAssets/film_pack_v4.rfilm" "$APP/Contents/Resources/AnalogAssets/film_pack_v4.rfilm"
+cmp "$ROOT/Shared/AnalogAssets/diffusion_catalog.roptics" "$APP/Contents/Resources/AnalogAssets/diffusion_catalog.roptics"
+if [ -e "$APP/Contents/Resources/AnalogAssets/film_pack_v3.rfilm" ]; then
+    echo "FAIL: bundle must not contain legacy film_pack_v3.rfilm: $APP/Contents/Resources/AnalogAssets/film_pack_v3.rfilm" >&2; exit 1
 fi
 if [ -e "$APP/Contents/Frameworks/librawlab_analog.dylib" ]; then
     echo "FAIL: bundle must not contain a separate Analog engine library" >&2; exit 1

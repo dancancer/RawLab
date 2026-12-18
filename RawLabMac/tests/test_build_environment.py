@@ -509,6 +509,8 @@ class BuildEnvironmentTests(unittest.TestCase):
                 "Shared/BundledLooks/look.cube",
                 "Shared/BundledLooks/HDR/hdr.cube",
                 "Shared/BundledLooks/Artwork/art.png",
+                "Shared/AnalogAssets/film_pack_v4.rfilm",
+                "Shared/AnalogAssets/diffusion_catalog.roptics",
             ):
                 target = root / p
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -575,6 +577,7 @@ class BuildEnvironmentTests(unittest.TestCase):
                 app / "Contents/Resources/FilmIcons/stale.png",
                 app / "Contents/Resources/FilmIcons/Thumbnails/stale@2x.png",
                 app / "Contents/Resources/MasterRecipes/stale.cube",
+                app / "Contents/Resources/AnalogAssets/film_pack_v3.rfilm",
                 app / "Contents/Resources/Licenses/stale.txt",
                 app / "Contents/Frameworks/Stale.framework/Stale",
             ]
@@ -672,6 +675,8 @@ class BuildEnvironmentTests(unittest.TestCase):
             "Shared/BundledLooks/look.cube",
             "Shared/BundledLooks/HDR/hdr.cube",
             "Shared/BundledLooks/Artwork/art.png",
+            "Shared/AnalogAssets/film_pack_v4.rfilm",
+            "Shared/AnalogAssets/diffusion_catalog.roptics",
         ):
             target = root / p
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -809,7 +814,13 @@ class BuildEnvironmentTests(unittest.TestCase):
                 cmake_calls = cmake_log.read_text().splitlines()
                 self.assertTrue(cmake_calls)
                 self.assertEqual([call for call in cmake_calls if "RAWLAB_ANALOG" in call], [])
-                self.assertFalse((app / "Contents/Resources/AnalogAssets").exists())
+                self.assertTrue((app / "Contents/Resources/AnalogAssets/film_pack_v4.rfilm").is_file())
+                self.assertTrue((app / "Contents/Resources/AnalogAssets/diffusion_catalog.roptics").is_file())
+                self.assertFalse((app / "Contents/Resources/AnalogAssets/film_pack_v3.rfilm").exists())
+                self.assertEqual(
+                    (app / "Contents/Resources/AnalogAssets/diffusion_catalog.roptics").read_text(),
+                    "fixture\n",
+                )
                 self.assertFalse((app / "Contents/Frameworks/librawlab_analog.dylib").exists())
 
     @unittest.skipUnless(Path("/usr/libexec/PlistBuddy").exists(), "macOS plist tooling is required")

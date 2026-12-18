@@ -39,6 +39,8 @@
         A01400000000000000000003 /* IOSSelectiveColorControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01400000000000000000013; };
         A01400000000000000000004 /* IOSBwMixerControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01400000000000000000014; };
         A02100000000000000000001 /* IOSAnalogDarkroomPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02100000000000000000011; };
+        A02100000000000000000002 /* IOSAnalogDarkroomPanel+NegativeScan.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02100000000000000000012; };
+        A02100000000000000000003 /* IOSAboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02100000000000000000013; };
 		9171D9624EE7BCB6F01BAA38 /* IOSAdjustmentScopeEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7CEB7450EE1B7A78EF0B590 /* IOSAdjustmentScopeEditor.swift */; };
 		909DE06A520C0C51F1C0B936 /* IOSAdjustmentPresetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8192A9B6A993925B76278A8E /* IOSAdjustmentPresetView.swift */; };
 		14F0A7B0ADEC409D4F0A11F0 /* RawEditorViewModel+AdjustmentPresets.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFB7F58510C1A1C611BA4923 /* RawEditorViewModel+AdjustmentPresets.swift */; };
@@ -278,6 +280,8 @@
         A01400000000000000000013 /* IOSSelectiveColorControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IOSSelectiveColorControls.swift; path = "RawLab/UI/Panels/IOSSelectiveColorControls.swift"; sourceTree = SOURCE_ROOT; };
         A01400000000000000000014 /* IOSBwMixerControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IOSBwMixerControls.swift; path = "RawLab/UI/Panels/IOSBwMixerControls.swift"; sourceTree = SOURCE_ROOT; };
         A02100000000000000000011 /* IOSAnalogDarkroomPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IOSAnalogDarkroomPanel.swift; path = "RawLab/UI/Panels/IOSAnalogDarkroomPanel.swift"; sourceTree = SOURCE_ROOT; };
+        A02100000000000000000012 /* IOSAnalogDarkroomPanel+NegativeScan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSAnalogDarkroomPanel+NegativeScan.swift"; path = "RawLab/UI/Panels/IOSAnalogDarkroomPanel+NegativeScan.swift"; sourceTree = SOURCE_ROOT; };
+        A02100000000000000000013 /* IOSAboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IOSAboutView.swift; path = "RawLab/UI/Editor/IOSAboutView.swift"; sourceTree = SOURCE_ROOT; };
 		D7CEB7450EE1B7A78EF0B590 /* IOSAdjustmentScopeEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSAdjustmentScopeEditor.swift"; path = "RawLab/UI/Editor/IOSAdjustmentScopeEditor.swift"; sourceTree = SOURCE_ROOT; };
 		8192A9B6A993925B76278A8E /* IOSAdjustmentPresetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSAdjustmentPresetView.swift"; path = "RawLab/UI/Editor/IOSAdjustmentPresetView.swift"; sourceTree = SOURCE_ROOT; };
 		A84500000000000000000011 /* IOSXmpLookImportViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSXmpLookImportViews.swift"; path = "RawLab/UI/Panels/IOSXmpLookImportViews.swift"; sourceTree = SOURCE_ROOT; };
@@ -777,6 +781,8 @@
 				A01400000000000000000013,
 				A01400000000000000000014,
 				A02100000000000000000011,
+				A02100000000000000000012,
+				A02100000000000000000013,
 				AB1900000000000000000012,
 				8F3A1B2C3D4E5F6789012346,
 				8F3A1B2C3D4E5F6789012350,
@@ -1498,6 +1504,8 @@
 				A01400000000000000000003,
 				A01400000000000000000004,
 				A02100000000000000000001,
+				A02100000000000000000002,
+				A02100000000000000000003,
 				D00300000000000000000002,
 				D12000000000000000000003,
 				D12000000000000000000004,

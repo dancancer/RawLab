@@ -115,6 +115,10 @@ val prepareAssets by tasks.registering(Sync::class) {
     from(repo.resolve("Shared/BundledLooks/catalog.json")) { rename { "bundled-looks.json" } }
     from(repo.resolve("Shared/BundledLooks/Artwork")) { into("artwork"); include("*.png") }
     from(repo.resolve("Shared/BundledLooks/NOTICE.md")) { into("licenses"); rename { "Bundled-Looks.md" } }
+    from(repo.resolve("Shared/AnalogAssets")) {
+        into("AnalogAssets")
+        include("film_pack_v4.rfilm", "diffusion_catalog.roptics")
+    }
     from(repo.resolve("Shared/master-recipes.json"))
     from(repo.resolve("RawLabMac/Resources/MasterRecipes")) { into("MasterRecipes"); include("*.cube") }
     from(repo.resolve("RawLabMac/Resources/MasterRecipeIcons")) { into("MasterRecipeIcons"); include("*.png") }

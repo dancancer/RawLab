@@ -573,21 +573,77 @@ public struct AnalogDiffusionCatalogItem: Codable, Equatable, Hashable, Identifi
 
 public struct AnalogStockCatalogItem: Codable, Equatable, Hashable, Identifiable, Sendable {
     public let name: String
+    public let displayName: String
     public let system: String
     public let defaultPrint: String
     public let monochrome: Bool
     public let reversal: Bool
+    public let unbackedHalation: Bool
+    public let halationDefaultAmount: Double
+    public let halationDefaultAmber: Double
     public let nativeIso: Double
     public let grainFactor: Double
     public let tier: AnalogTier
 
     public var id: String { name }
 
+    public init(
+        name: String,
+        displayName: String? = nil,
+        system: String,
+        defaultPrint: String,
+        monochrome: Bool,
+        reversal: Bool,
+        unbackedHalation: Bool = false,
+        halationDefaultAmount: Double = 0.65,
+        halationDefaultAmber: Double = 0.26,
+        nativeIso: Double,
+        grainFactor: Double,
+        tier: AnalogTier
+    ) {
+        self.name = name
+        self.displayName = (displayName?.isEmpty == false) ? displayName! : name
+        self.system = system
+        self.defaultPrint = defaultPrint
+        self.monochrome = monochrome
+        self.reversal = reversal
+        self.unbackedHalation = unbackedHalation
+        self.halationDefaultAmount = halationDefaultAmount
+        self.halationDefaultAmber = halationDefaultAmber
+        self.nativeIso = nativeIso
+        self.grainFactor = grainFactor
+        self.tier = tier
+    }
+
     enum CodingKeys: String, CodingKey {
         case name, system, monochrome, reversal, tier
+        case displayName = "display_name"
         case defaultPrint = "default_print"
+        case unbackedHalation = "unbacked_halation"
+        case halationDefaultAmount = "halation_default_amount"
+        case halationDefaultAmber = "halation_default_amber"
         case nativeIso = "native_iso"
         case grainFactor = "grain_factor"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let name = try c.decode(String.self, forKey: .name)
+        let rawDisplay = try c.decodeIfPresent(String.self, forKey: .displayName)
+        self.init(
+            name: name,
+            displayName: (rawDisplay?.isEmpty == false) ? rawDisplay! : name,
+            system: try c.decode(String.self, forKey: .system),
+            defaultPrint: try c.decode(String.self, forKey: .defaultPrint),
+            monochrome: try c.decode(Bool.self, forKey: .monochrome),
+            reversal: try c.decode(Bool.self, forKey: .reversal),
+            unbackedHalation: try c.decodeIfPresent(Bool.self, forKey: .unbackedHalation) ?? false,
+            halationDefaultAmount: try c.decodeIfPresent(Double.self, forKey: .halationDefaultAmount) ?? 0.65,
+            halationDefaultAmber: try c.decodeIfPresent(Double.self, forKey: .halationDefaultAmber) ?? 0.26,
+            nativeIso: try c.decode(Double.self, forKey: .nativeIso),
+            grainFactor: try c.decode(Double.self, forKey: .grainFactor),
+            tier: try c.decode(AnalogTier.self, forKey: .tier)
+        )
     }
 }
 

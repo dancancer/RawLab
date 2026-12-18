@@ -355,4 +355,19 @@ class AnalogSettingsTest {
         assertEquals("Quarter", legacy.preset)
         assertFalse(legacy.isDefault(legacyRaw))
     }
+
+    @Test
+    fun negativeScanEightPresetsAndCustomFallback() {
+        assertEquals(8, AnalogNegativeScanPreset.entries.size)
+        for (preset in AnalogNegativeScanPreset.entries) {
+            assertEquals(preset, AnalogNegativeScanPreset.matching(preset.settings))
+            assertEquals(preset.id, AnalogNegativeScanPreset.selectionId(preset.settings))
+        }
+        val within = AnalogNegativeScanPreset.EXPOSURE_PLUS_07.settings.copy(exposureEv = 0.7 + 5e-5)
+        assertEquals(AnalogNegativeScanPreset.EXPOSURE_PLUS_07, AnalogNegativeScanPreset.matching(within))
+
+        val custom = AnalogNegativeScanPreset.EXPOSURE_PLUS_07.settings.copy(exposureEv = 0.7 + 2e-4)
+        assertNull(AnalogNegativeScanPreset.matching(custom))
+        assertEquals(AnalogNegativeScanPreset.CUSTOM_ID, AnalogNegativeScanPreset.selectionId(custom))
+    }
 }

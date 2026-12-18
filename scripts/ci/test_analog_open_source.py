@@ -7,16 +7,18 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import shutil
+import sys
 import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-
-BANNED_ASSET_SHA256S: dict[str, str] = {
-    "df105f0033e2e98c4200430f3dbe6b751e8dafefb3858514bdf32f33e4c09e63": "legacy diffusion_catalog.roptics",
-    "7e7f4279d1494d73960916e4c50cae182aa8da0e4e1a44a9221d4319afdb0f2c": "legacy film_pack_v3.rfilm",
-    "65f8f54b17abdfdf46ec0d1b6bbb682a3a734ddc7a11678ba7cb4906ba311cf1": "legacy analog manifest.json",
-}
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_a6_license_audit import (  # noqa: E402
+    ALLOWED_ANALOG_ASSET_FILES,
+    BANNED_ASSET_SHA256S,
+    audit_a6_assets,
+)
 
 BANNED_BINARY_EXTENSIONS = {".rfilm", ".roptics"}
 
@@ -36,7 +38,7 @@ FORBIDDEN_TEXT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 # Files/prefixes intentionally excluded from text token scanning:
 # - Historical design records under docs/design/
-# - The open-source guard test itself and film-data provenance deny-list
+# - The open-source guard tests themselves and film-data provenance deny-list
 # - RawLabMac's regression test that feeds fake legacy env vars to confirm build.sh ignores them
 SKIP_DIR_PARTS = {
     ".git",
@@ -93,6 +95,7 @@ PACKAGING_FILES = (
 # Tokens explicitly permitted as negative-assertion constants/checks inside specific CI files
 EXEMPT_TEXT_PATHS = {
     "scripts/ci/test_analog_open_source.py",
+    "scripts/ci/test_a6_license_audit.py",
     "tools/film-data/film_data/provenance.py",
     "tools/film-data/tests/test_provenance.py",
     "tools/film-data/tests/test_engine_constants.py",
@@ -109,6 +112,10 @@ EXEMPT_LEGACY_ENV_PATHS = {
     "tools/film-data/README.md": {"fispec"},
 }
 
+ALLOWED_SHARED_ANALOG_PACK_REL = {
+    f"Shared/AnalogAssets/{name}" for name in ALLOWED_ANALOG_ASSET_FILES
+}
+
 
 def _should_skip_dir_name(name: str) -> bool:
     return (
@@ -119,21 +126,25 @@ def _should_skip_dir_name(name: str) -> bool:
     )
 
 
-def scan_analog_open_source(repo_root: Path) -> list[str]:
+def scan_analog_open_source(repo_root: Path, *, require_a6_audit: bool = True) -> list[str]:
     repo_root = Path(repo_root).resolve()
     errors: list[str] = []
 
+    has_shared_analog_assets = (repo_root / "Shared/AnalogAssets").is_dir()
+    if has_shared_analog_assets and require_a6_audit:
+        errors.extend(f"A6 audit failed: {err}" for err in audit_a6_assets(repo_root))
+
     for dirpath, dirnames, filenames in os.walk(repo_root):
         dir_rel = Path(dirpath).relative_to(repo_root)
-        # Check AnalogAssets before pruning
+        # Check AnalogAssets before pruning; only Shared/AnalogAssets is permitted (subject to A6 audit).
         for d in dirnames:
             if d == "AnalogAssets":
                 rel_d = (dir_rel / d).as_posix() if dir_rel != Path(".") else d
-                errors.append(f"Forbidden AnalogAssets directory present: {rel_d}")
+                if rel_d != "Shared/AnalogAssets":
+                    errors.append(f"Forbidden AnalogAssets directory present: {rel_d}")
         dirnames[:] = sorted(
             d for d in dirnames
             if not _should_skip_dir_name(d)
-            and not (dir_rel == Path(".") and d == "docs" and False)
         )
         # Skip historical docs/design/
         if dir_rel == Path("docs"):
@@ -143,10 +154,16 @@ def scan_analog_open_source(repo_root: Path) -> list[str]:
             path = Path(dirpath) / fname
             rel = path.relative_to(repo_root)
             rel_posix = rel.as_posix()
-            if "AnalogAssets" in rel.parts:
+            if "AnalogAssets" in rel.parts and rel_posix not in ALLOWED_SHARED_ANALOG_PACK_REL:
                 errors.append(f"Forbidden file inside AnalogAssets/: {rel_posix}")
-            if path.suffix.lower() in BANNED_BINARY_EXTENSIONS:
+            if path.suffix.lower() in BANNED_BINARY_EXTENSIONS and rel_posix not in {
+                "Shared/AnalogAssets/film_pack_v4.rfilm",
+                "Shared/AnalogAssets/diffusion_catalog.roptics",
+            }:
                 errors.append(f"Forbidden binary asset file committed: {rel_posix}")
+
+            if fname.startswith("librawlab_analog.") or fname == "rawlab_analog.dll":
+                errors.append(f"Forbidden standalone analog engine library committed: {rel_posix}")
 
             if path.stat().st_size <= 32 * 1024 * 1024:
                 digest = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -200,17 +217,33 @@ def test_scanner_catches_binary_assets_hashes_and_forbidden_symbols() -> None:
         (root / "lutools/CMakeLists.txt").write_text(
             "add_subdirectory(src/analog)\nRAWLAB_ANALOG_LINKED=1\n", encoding="utf-8"
         )
-        assert scan_analog_open_source(root) == []
+        assert scan_analog_open_source(root, require_a6_audit=False) == []
 
         (root / "bad.rfilm").write_bytes(b"RFLM")
         (root / "lutools/bad.cpp").write_text("int x = RAWLAB_ANALOG_CAP_PRO;\n", encoding="utf-8")
         (root / "RawLabMac").mkdir()
         (root / "RawLabMac/build.sh").write_text("echo $RAWLAB_ANALOG_ASSETS_DIR\n", encoding="utf-8")
+        (root / "Shared/AnalogAssets").mkdir(parents=True)
+        (root / "Shared/AnalogAssets/film_pack_v3.rfilm").write_bytes(b"RFLM")
+        (root / "librawlab_analog.dylib").write_bytes(b"macho")
 
-        errs = scan_analog_open_source(root)
+        errs = scan_analog_open_source(root, require_a6_audit=False)
         assert any("bad.rfilm" in e for e in errs), errs
+        assert any("film_pack_v3.rfilm" in e for e in errs), errs
+        assert any("librawlab_analog.dylib" in e for e in errs), errs
         assert any("RAWLAB_ANALOG_CAP_PRO" in e for e in errs), errs
         assert any("RAWLAB_ANALOG_ASSETS_DIR" in e for e in errs), errs
+
+    # Verify gated A6 provenance check rejects unverified Shared/AnalogAssets while accepting clean A6 tree
+    with tempfile.TemporaryDirectory() as tmp2:
+        root2 = Path(tmp2)
+        (root2 / "lutools").mkdir()
+        (root2 / "lutools/CMakeLists.txt").write_text(
+            "add_subdirectory(src/analog)\nRAWLAB_ANALOG_LINKED=1\n", encoding="utf-8"
+        )
+        shutil.copytree(ROOT / "Shared/AnalogAssets", root2 / "Shared/AnalogAssets")
+        errs_missing_prov = scan_analog_open_source(root2, require_a6_audit=True)
+        assert any("A6 audit failed" in e for e in errs_missing_prov), errs_missing_prov
 
 
 if __name__ == "__main__":

@@ -69,7 +69,7 @@ internal sealed interface AnalogAssetExtractResult {
 
 object AnalogBridge {
     private const val PACK_STAMP_NAME = ".pack-stamp"
-    private val ASSET_FILES = listOf("diffusion_catalog.roptics", "film_pack_v3.rfilm")
+    private val ASSET_FILES = listOf("diffusion_catalog.roptics", "film_pack_v4.rfilm")
 
     private val lock = Any()
     private val catalogLock = Any()
@@ -82,6 +82,9 @@ object AnalogBridge {
     @Volatile private var appContext: Context? = null
     @Volatile private var initializedOnce = false
     private var cachedCatalog: AnalogCatalog? = null
+
+    private val mutableAvailableFlow = MutableStateFlow(false)
+    val availableFlow: StateFlow<Boolean> = mutableAvailableFlow.asStateFlow()
 
     private val mutableCatalogFlow = MutableStateFlow<AnalogCatalog?>(null)
     val catalogFlow: StateFlow<AnalogCatalog?> = mutableCatalogFlow.asStateFlow()
@@ -113,6 +116,7 @@ object AnalogBridge {
             synchronized(catalogLock) {
                 cachedCatalog = null
             }
+            mutableAvailableFlow.value = false
             mutableCatalogFlow.value = null
             initializedOnce = false
             appContext = context
@@ -127,6 +131,7 @@ object AnalogBridge {
             if (initializedOnce) return
             val ctx = appContext ?: return
             if (!nativeOps.isLibraryLoaded()) {
+                mutableAvailableFlow.value = false
                 initializedOnce = true
                 return
             }
@@ -134,6 +139,7 @@ object AnalogBridge {
             when (val extracted = assetExtractor(ctx)) {
                 is AnalogAssetExtractResult.Failed -> return
                 is AnalogAssetExtractResult.Missing -> {
+                    mutableAvailableFlow.value = false
                     initializedOnce = true
                     return
                 }
@@ -142,7 +148,9 @@ object AnalogBridge {
                 }
             }
 
-            if (nativeOps.available()) {
+            val avail = nativeOps.available()
+            mutableAvailableFlow.value = avail
+            if (avail) {
                 loadCatalogLocked()?.let { mutableCatalogFlow.value = it }
             }
             initializedOnce = true
@@ -162,7 +170,9 @@ object AnalogBridge {
 
     fun catalog(): AnalogCatalog? {
         ensureInitializedLocked()
-        if (!isAvailable()) return null
+        val avail = isAvailable()
+        mutableAvailableFlow.value = avail
+        if (!avail) return null
         return loadCatalogLocked()?.also { mutableCatalogFlow.value = it }
     }
 
@@ -262,13 +272,19 @@ object AnalogBridge {
             if (arr != null) {
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
+                    val stockName = o.optString("name", "")
+                    val rawDisplay = o.optString("display_name", "")
                     add(
                         AnalogStockCatalogItem(
-                            name = o.optString("name", ""),
+                            name = stockName,
+                            displayName = rawDisplay.ifEmpty { stockName },
                             system = o.optString("system", ""),
                             defaultPrint = o.optString("default_print", "auto"),
                             monochrome = o.optBoolean("monochrome", false),
                             reversal = o.optBoolean("reversal", false),
+                            unbackedHalation = o.optBoolean("unbacked_halation", false),
+                            halationDefaultAmount = o.optDouble("halation_default_amount", 0.65),
+                            halationDefaultAmber = o.optDouble("halation_default_amber", 0.26),
                             nativeIso = o.optDouble("native_iso", 400.0),
                             grainFactor = o.optDouble("grain_factor", 1.0),
                             tier = o.optString("tier", "pro"),
