@@ -1,4 +1,5 @@
 #include "gpu/d3d11_photo.h"
+#include "gpu/chroma_guided_strips.h"
 #include "gpu/d3d11_photo_shader.h"
 #include "gpu/image_stats.h"
 #include "gpu/photo_color_science_shader.h"
@@ -1622,17 +1623,8 @@ struct D3D11PhotoRenderer::Impl {
         const uint32_t pCols = std::min<uint32_t>(12u, std::max<uint32_t>(1u, cw / 64u));
         const uint32_t pRows = std::min<uint32_t>(12u, std::max<uint32_t>(1u, ch / 64u));
         const uint32_t pCount = pCols * pRows;
-        constexpr size_t kGuidedMaxBytes = 16u * 1024u * 1024u;
-        const size_t guidedCapBytes = std::min(residentBudget, kGuidedMaxBytes);
-        const size_t guidedRowFloats17 = static_cast<size_t>(cw) * 17u;
-        const size_t guidedRowBytes17 = guidedRowFloats17 * sizeof(float);
-        const uint32_t maxStripHeight = guidedRowBytes17 > 0
-            ? static_cast<uint32_t>(std::max<size_t>(1u, guidedCapBytes / guidedRowBytes17))
-            : 1u;
-        const size_t guidedBufFloats = std::min<size_t>(
-            static_cast<size_t>(ch) * guidedRowFloats17,
-            static_cast<size_t>(maxStripHeight) * guidedRowFloats17);
-        const size_t guidedBufBytes = guidedBufFloats * sizeof(float);
+        const size_t guidedBufBytes = chroma_gpu::guidedScratchBytes(cw, ch, mode == 2, residentBudget);
+        const size_t guidedBufFloats = guidedBufBytes / sizeof(float);
 
         allocateTyped(chromaLab, pxCount, sizeof(RGB), true);
         allocateTyped(chromaAb, pxCount, sizeof(float) * 2u, true);
@@ -1668,20 +1660,16 @@ struct D3D11PhotoRenderer::Impl {
         { const Buffer* s[6]{&chromaTmp3, nullptr, nullptr, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{&scratchRgb};
           dispatchChroma(chromaBlurVShader.Get(), cp, s, u, total, false); }
 
+        // 分条必须装进 guided 暂存：宽图上 16 MiB 不足一条带 halo 的分条时，原来会越过缓冲末尾读写 (#936)。
         auto encodeGuidedStrips = [&](Buffer& gBuf, Buffer& inAb, Buffer& outDelta,
                                       uint32_t gW, uint32_t gH, uint32_t radius, uint32_t isCoarse) {
-            const size_t stripRowBytes = static_cast<size_t>(gW) * 17u * sizeof(float);
-            const uint32_t maxBufH = static_cast<uint32_t>(std::max<size_t>(1u, guidedBufBytes / stripRowBytes));
-            const uint32_t halo = 2u * radius;
-            const uint32_t stepRows = (maxBufH > 2u * halo) ? (maxBufH - 2u * halo) : maxBufH;
-            for (uint32_t y0 = 0; y0 < gH; y0 += stepRows) {
-                const uint32_t tRows = std::min(stepRows, gH - y0);
-                const uint32_t srcY0 = (y0 > halo) ? (y0 - halo) : 0u;
-                const uint32_t srcY1 = std::min(gH, y0 + tRows + halo);
-                const uint32_t bH = srcY1 - srcY0;
+            const bool planned = chroma_gpu::forEachGuidedStrip(guidedBufBytes, gW, gH, radius,
+                [&](const chroma_gpu::GuidedStrip& strip) {
+                const uint32_t tRows = strip.outRows;
+                const uint32_t bH = strip.srcRows;
                 D3DChromaGpuParams gp = cp;
                 gp.width = gW; gp.height = gH; gp.bufWidth = gW; gp.bufHeight = bH;
-                gp.tileOffsetY = y0; gp.tileRows = tRows; gp.srcOffsetY = srcY0;
+                gp.tileOffsetY = strip.outY0; gp.tileRows = tRows; gp.srcOffsetY = strip.srcY0;
                 gp.radius = radius; gp.coarse = isCoarse;
                 const uint32_t bufPx = gW * bH;
                 { const Buffer* s[6]{&gBuf, &inAb, nullptr, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{nullptr, nullptr, &chromaGuidedA};
@@ -1700,10 +1688,12 @@ struct D3D11PhotoRenderer::Impl {
                   dispatchChroma(chromaGuideMeanColsShader.Get(), gp, s, u, bufPx * 8u, false); }
                 { const Buffer* s[6]{&gBuf, &inAb, &chromaGuidedB, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{nullptr, &outDelta};
                   dispatchChroma(chromaGuideReconstructShader.Get(), gp, s, u, gW * tRows, false); }
-            }
+                return true;
+            });
+            if (!planned) throw GpuCapabilityLimitError("D3D11 chroma guided scratch cannot hold one strip");
         };
 
-        encodeGuidedStrips(scratchRgb, chromaAb, chromaDelta, cw, ch, 8u, 0u);
+        encodeGuidedStrips(scratchRgb, chromaAb, chromaDelta, cw, ch, chroma_gpu::kFineRadius, 0u);
         cp.radius = 24u;
         fillChromaGaussianHalfWeights(6.0f, 24, cp.weights);
         { const Buffer* s[6]{nullptr, &chromaDelta, nullptr, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{nullptr, &chromaTmp2};
@@ -1725,9 +1715,9 @@ struct D3D11PhotoRenderer::Impl {
             copyP.weights[0][0] = 1.0f;
             { const Buffer* s[6]{nullptr, &chromaAb, nullptr, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{nullptr, &chromaCand};
               dispatchChroma(chromaGaussHShader.Get(), copyP, s, u, total, false); }
-            for (uint32_t scaleDiv : {4u, 16u}) {
-                const uint32_t dw = std::max<uint32_t>(4u, cw / scaleDiv);
-                const uint32_t dh = std::max<uint32_t>(4u, ch / scaleDiv);
+            for (uint32_t scaleDiv : chroma_gpu::kCoarseScales) {
+                const uint32_t dw = chroma_gpu::coarseExtent(cw, scaleDiv);
+                const uint32_t dh = chroma_gpu::coarseExtent(ch, scaleDiv);
                 const uint32_t dCount = dw * dh;
                 D3DChromaGpuParams dp = cp;
                 dp.width = cw; dp.height = ch; dp.bufWidth = dw; dp.bufHeight = dh;
@@ -1740,7 +1730,7 @@ struct D3D11PhotoRenderer::Impl {
                   dispatchChroma(chromaBlurHShader.Get(), bp, s, u, dCount, false); }
                 { const Buffer* s[6]{&scratchRgb, nullptr, nullptr, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{&chromaTmp3};
                   dispatchChroma(chromaBlurVShader.Get(), bp, s, u, dCount, false); }
-                encodeGuidedStrips(chromaTmp3, chromaTmp2, chromaDelta, dw, dh, 4u, 1u);
+                encodeGuidedStrips(chromaTmp3, chromaTmp2, chromaDelta, dw, dh, chroma_gpu::kCoarseRadius, 1u);
                 { const Buffer* s[6]{nullptr, &chromaDelta, nullptr, nullptr, nullptr, &chromaProfile}; const Buffer* u[6]{nullptr, &chromaCand};
                   dispatchChroma(chromaCoarseUsShader.Get(), dp, s, u, total, false); }
             }

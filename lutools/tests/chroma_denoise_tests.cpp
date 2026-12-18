@@ -1,4 +1,5 @@
 #include "core/chroma_denoise.h"
+#include "gpu/chroma_guided_strips.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "native_gpu_test_support.h"
 #include <cassert>
@@ -8,6 +9,39 @@
 #include <random>
 #include <fstream>
 #include <vector>
+
+// #936：Metal/D3D11 融合色度降噪的 guided 分条在宽图上越过暂存缓冲末尾。分条规划是纯 CPU 计算，
+// 在没有 GPU 的 CI 上也逐条核对：每条（含上下 halo）都装得进暂存，且输出行恰好覆盖整图一次。
+void checkGuidedStripPlans() {
+    namespace cg = sony2fuji::chroma_gpu;
+    const uint32_t widths[] = {1, 2, 3, 15, 16, 17, 64, 1000, 3855, 3856, 6048, 7476, 7477, 7728, 8192, 9504, 11648, 16384, 24000};
+    const uint32_t heights[] = {1, 2, 3, 4, 5, 15, 16, 17, 31, 32, 33, 63, 64, 65, 160, 1000, 5464};
+    for (const size_t budget : {size_t(16) << 20, size_t(1) << 30}) for (uint32_t w : widths) for (uint32_t h : heights) {
+        for (const bool coarse : {false, true}) {
+            const size_t scratch = cg::guidedScratchBytes(w, h, coarse, budget);
+            auto checkPass = [&](uint32_t pw, uint32_t ph, uint32_t radius) {
+                const uint32_t halo = 2u * radius;
+                uint32_t next = 0;
+                const bool planned = cg::forEachGuidedStrip(scratch, pw, ph, radius, [&](const cg::GuidedStrip& strip) {
+                    assert(size_t(strip.srcRows) * cg::guidedRowBytes(pw) <= scratch);
+                    assert(strip.outY0 == next && strip.outRows > 0);
+                    assert(strip.srcY0 == (strip.outY0 > halo ? strip.outY0 - halo : 0u));
+                    assert(strip.srcY0 + strip.srcRows == std::min(ph, strip.outY0 + strip.outRows + halo));
+                    next = strip.outY0 + strip.outRows;
+                    return true;
+                });
+                if (!planned || next != ph) {
+                    std::cerr << "guided strip plan failed " << pw << 'x' << ph << " r=" << radius << " scratch=" << scratch << '\n';
+                    std::abort();
+                }
+            };
+            checkPass(w, h, cg::kFineRadius);
+            if (coarse) for (uint32_t scale : cg::kCoarseScales)
+                checkPass(cg::coarseExtent(w, scale), cg::coarseExtent(h, scale), cg::kCoarseRadius);
+        }
+    }
+    std::cout << "Chroma guided strip plans fit their scratch for all sizes\n";
+}
 
 int main(int argc, char** argv) {
     const bool nativeGpu = rawlabtest::nativeGpuAvailable();
@@ -30,6 +64,7 @@ int main(int argc, char** argv) {
         std::cout << diagnostics.flatTiles << ' ' << diagnostics.confidence << ' ' << diagnostics.applied << '\n';
         return 0;
     }
+    checkGuidedStripPlans();
     sony2fuji::ImageData image;
     image.width = image.height = 256;
     image.pixels.resize(256 * 256);
