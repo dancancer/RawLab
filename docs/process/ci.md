@@ -129,9 +129,14 @@ runner config at a time.
   file at once, checks it against its own config (repository, pool, host, slot, label bound to the
   run id, work folder, and the same runner config check as `receive`), unpacks the SHA-256-pinned runner archive into a fresh directory, writes
   `.env` and the expectation, starts `run.sh` / `run.cmd` as its own process group, and records that
-  process in a pid file for the guard (a runner whose pid file cannot be written is killed). The
-  runner starts with the config's `runner_path` as `PATH` (`run.sh`, `run.cmd` and the listener
-  never read a `.path` file; only the service wrapper `runsvc.sh` does) and the runner config in
+  process in a pid file for the guard (a runner whose pid file cannot be written is killed).
+  `run.sh` and `run-helper.sh` call `dirname`, `readlink`, `cp` and `rm` by name before the listener
+  reads `.env`, so the runner starts with only the hook shell folder and system folders on `PATH`
+  (`/usr/bin:/bin:/usr/sbin:/sbin`; Windows: `System32`, `Windows`, `Wbem`). Its jobs get the hook
+  shell folder followed by the config's `runner_path` through the one `PATH` line the launcher
+  writes into `.env`, which the listener loads into its own environment before anything else and
+  the worker and the hook inherit (`run.sh`, `run.cmd` and the listener never read a `.path` file;
+  only the service wrapper `runsvc.sh` does). The runner config travels in
   `ACTIONS_RUNNER_INPUT_JITCONFIG` (the runner reads and clears it). One runner per slot at a time,
   because a slot's work folder persists between jobs; a 6.5-hour backstop stops a stuck runner; the
   runner directory is deleted when it exits. On the Mac mini it
@@ -175,10 +180,11 @@ hook path and shell folder come from the launcher's install directory, never fro
 
 What this does not fix: the launcher and every runner still run as `rawlab-ci`, which owns the
 launcher config, the spool, the runner directories and its own `authorized_keys`. A trusted job
-that turns malicious can still change what future runners on that host do (their `.env` or
-the config's `runner_path`), and the tools that later jobs and the runner's own start scripts find
-in the CI-owned `PATH` folders (`cargo/bin`, the venv), even though it cannot change the installed
-code or the hook's shell. The delivery key
+that turns malicious can still change what future runners on that host do (the config's
+`runner_path`, or a runner's `.env` in the moment between the launcher writing it and the listener
+reading it) and the tools that later jobs find in the CI-owned `PATH` folders (`cargo/bin`, the
+venv), even though it cannot change the installed code, the hook's shell or the tools the runner's
+own start scripts use. The delivery key
 grants nothing beyond what `rawlab-ci` already has. Only ephemeral runner machines (a fresh VM per
 job) close this; they are future work.
 

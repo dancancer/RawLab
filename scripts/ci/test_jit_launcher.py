@@ -35,11 +35,16 @@ def jit_config(runner_name, work_folder, repository=REPO, runner_text=None, **se
              ".credentials": b64('{"Scheme": "OAuth"}'), ".credentials_rsaparams": b64("{}")}
     return b64(json.dumps(files))
 FAKE_RUNNER = """#!/bin/bash
-# Fake runner: report what it can see, then wait as long as the test asks.
+# Fake runner: report what it can see, then wait as long as the test asks. Like the real run.sh, it
+# calls dirname and cp by name before the listener reads .env.
+here="$(dirname "$0")"
+cp -f "$here/run.sh" "$here/run-helper.sh"
 {
   [ -n "${ACTIONS_RUNNER_INPUT_JITCONFIG:-}" ] && echo "jit=yes" || echo "jit=no"
   [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}${RAWLAB_JIT_TOKEN:-}" ] && echo "token=yes" || echo "token=no"
   echo "path=$PATH"
+  # What the listener's LoadAndSetEnv makes the jobs' PATH.
+  echo "listener_path=$(sed -n 's/^PATH=//p' .env)"
   echo "shellvars=$(env | grep -E '^(BASH_ENV|SHELLOPTS)=' | tr '\\n' ' ')"
   [ -e .path ] && echo "dotpath=yes" || echo "dotpath=no"
   cat .env
@@ -228,7 +233,18 @@ class DocumentTests(unittest.TestCase):
             for key in ("BASH_ENV", "SHELLOPTS", "DYLD_INSERT_LIBRARIES", "PATH"):
                 with self.subTest(env_file=key), self.assertRaisesRegex(ValueError, key):
                     launcher.runner_files({**host.config, "runner_env": {key: "/x"}}, host.document(),
-                                          host.hook_wrapper, "/x/expected.json")
+                                          host.hook_wrapper, "/x/expected.json", "/bin")
+            # The launcher's PATH line is the only one, and no value can add a line (the listener
+            # also splits at a bare carriage return).
+            text = launcher.runner_files(host.config, host.document(), host.hook_wrapper, "/x/expected.json",
+                                         "/shell:/usr/bin")[".env"]
+            self.assertEqual([line for line in text.splitlines() if line.upper().startswith("PATH=")],
+                             ["PATH=/shell:/usr/bin"])
+            for path in ("/shell\rACTIONS_RUNNER_HOOK_JOB_STARTED=", "/shell\nX=1"):
+                with self.subTest(path=path), self.assertRaisesRegex(ValueError, "spans lines"):
+                    launcher.runner_files(host.config, host.document(), host.hook_wrapper, "/x/expected.json", path)
+            with self.assertRaisesRegex(ValueError, "runner_path"):
+                Host(tempfile.mkdtemp(dir=directory), runner_path=["/usr/bin\rACTIONS_RUNNER_HOOK_JOB_STARTED="])
 
     def test_the_runner_path_is_runner_path_or_the_launchers_own(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -275,9 +291,14 @@ class LauncherTests(unittest.TestCase):
             self.assertIn("jit=yes", report)
             self.assertIn("token=no", report)
             self.assertIn(f"TMPDIR={host.root / 'tmp' / 'slot1'}", report)
-            # Review M-1: run.sh and the listener never read a .path file; PATH is what the runner
-            # process starts with, so the launcher passes runner_path in its environment.
-            self.assertIn(f"path=/bin:{host.root / 'tools' / 'slot1'}:/usr/bin:/bin\n", report)
+            # Review M-1: run.sh and the listener never read a .path file. Review L-1 (round 3): run.sh
+            # starts with the hook shell folder and system folders only; the jobs' PATH is the one
+            # PATH line of .env, which the listener loads.
+            self.assertIn("path=/bin:/usr/bin:/bin:/usr/sbin:/sbin\n", report)
+            self.assertIn(f"listener_path=/bin:{host.root / 'tools' / 'slot1'}:/usr/bin:/bin\n", report)
+            env_file = report.split("shellvars=", 1)[1]
+            self.assertEqual([line for line in env_file.splitlines() if line.startswith("PATH=")],
+                             [f"PATH=/bin:{host.root / 'tools' / 'slot1'}:/usr/bin:/bin"])
             self.assertIn("dotpath=no", report)
             self.assertIn("shellvars=\n", report)
             self.assertIn(f"ACTIONS_RUNNER_HOOK_JOB_STARTED={host.hook_wrapper}\n", report)
@@ -449,7 +470,29 @@ class HookShellTests(unittest.TestCase):
             host.launcher.step()
             self.assertIn(1, host.launcher.running, host.logs)
             host.wait()
-            self.assertIn(f"path=/bin:{planted}:/usr/bin:/bin\n", (host.reports / f"{name()}.report").read_text())
+            self.assertIn(f"listener_path=/bin:{planted}:/usr/bin:/bin\n", (host.reports / f"{name()}.report").read_text())
+
+    def test_tools_planted_in_the_jobs_path_never_run_while_the_runner_starts(self):
+        # Review L-1 (round 3): a job can drop `cp` or `dirname` into cargo/bin or the venv; run.sh
+        # and run-helper.sh call both by name before the listener reads .env, so such a `cp` could
+        # strip the job-started hook from it.
+        with tempfile.TemporaryDirectory() as directory:
+            planted = Path(directory, "cargo-bin")
+            planted.mkdir()
+            marker = Path(directory, "planted.log")
+            for tool in ("cp", "dirname", "sed", "cat"):
+                (planted / tool).write_text(f'#!/bin/sh\necho "PLANTED {tool} ran" >> "{marker}"\nexit 0\n')
+                (planted / tool).chmod(0o755)
+            host = Host(tempfile.mkdtemp(dir=directory), runner_path=[str(planted), "/usr/bin", "/bin"])
+            host.drop(host.document())
+            host.launcher.step()
+            self.assertIn(1, host.launcher.running, host.logs)
+            host.wait()
+            report = (host.reports / f"{name()}.report").read_text()
+            self.assertFalse(marker.exists(), marker.read_text() if marker.exists() else "")
+            self.assertIn(f"ACTIONS_RUNNER_HOOK_JOB_STARTED={host.hook_wrapper}\n", report)
+            # The jobs still get the configured folders, behind the hook shell folder.
+            self.assertIn(f"listener_path=/bin:{planted}:/usr/bin:/bin\n", report)
 
     def test_serve_refuses_without_the_hook_shell(self):
         with tempfile.TemporaryDirectory() as directory:

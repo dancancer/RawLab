@@ -11,9 +11,10 @@ the run id it was registered for, a slot and that slot's persistent work folder.
            .env points the job-started hook at the wrapper installed next to this file
            (job-started.sh or job-started.ps1) and at this runner's expectation, so a runner that
            is handed any other job is stopped before its next step (runner_job_guard.py). The
-           runner process starts with the configured runner_path as PATH. One runner per slot at
-           a time; a slot's next runner waits until the previous one has exited, because they
-           share the slot's work folder.
+           runner starts with only the hook shell folder and system folders on PATH; its jobs'
+           PATH (runner_path) reaches it through .env. One runner per slot at a time; a slot's
+           next runner waits until the previous one has exited, because they share the slot's
+           work folder.
 
 The hook comes from this file's own directory, never from the configuration: the install puts this
 file, the guard and the wrapper in a directory the CI account cannot write (docs/process/ci.md,
@@ -84,6 +85,13 @@ WINDOWS_SHELL_DIRECTORY = "C:\\Program Files\\PowerShell\\7"
 WINDOWS_SHELL = "c:\\program files\\powershell\\7\\pwsh.exe"
 # WhichUtil's list when PATHEXT is unset; the launcher never passes PATHEXT to a runner.
 RUNNER_PATHEXT = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"
+# run.sh and run-helper.sh call dirname, readlink, cp and rm by name before the listener has read
+# .env, and runner_path's CI-owned folders could hold planted copies that strip the hook from .env.
+# So run.sh (run.cmd alike) starts with the hook shell folder and these system folders only; the
+# listener then loads the jobs' PATH from .env into its own environment (Program.LoadAndSetEnv,
+# runner v2.339.1), and the worker and the job-started hook inherit it.
+RUNNER_START_PATH = {"posix": ("/usr/bin", "/bin", "/usr/sbin", "/sbin"),
+                     "windows": ("C:\\Windows\\System32", "C:\\Windows", "C:\\Windows\\System32\\Wbem")}
 
 
 def _fold(value):
@@ -153,7 +161,7 @@ def load_config(path):
         if not isinstance(value, str) or "\n" in value or "\r" in value:
             raise ValueError(f"runner_env {name} must be a one-line string")
     for key in ("runner_path", "slot_dirs"):
-        if not isinstance(config[key], list) or not all(isinstance(item, str) and "\n" not in item
+        if not isinstance(config[key], list) or not all(isinstance(item, str) and "\n" not in item and "\r" not in item
                                                          for item in config[key]):
             raise ValueError(f"{key} must be a list of one-line strings")
     return config
@@ -392,23 +400,31 @@ def expectation_text(config, document):
                        "label": document["label"], "runner_name": document["runner_name"]}, sort_keys=True) + "\n"
 
 
-def runner_files(config, document, hook_wrapper, expectation):
-    """Return {file name: text} for the runner directory: its .env (read by the runner listener)."""
+def runner_files(config, document, hook_wrapper, expectation, path):
+    """Return {file name: text} for the runner directory: its .env (read by the runner listener).
+
+    `path` is the jobs' PATH (job_path). It is the only PATH line: runner_env cannot set one, and
+    the launcher's own lines come last, where the listener's later assignment wins.
+    """
     slot, work_folder = document["slot"], document["work_folder"]
     refused = sorted(name for name in config["runner_env"] if forbidden_env_name(name))
     if refused:
         raise ValueError(f"runner_env may not set {', '.join(refused)}")
     lines = [f"{name}={render(value, slot, work_folder)}" for name, value in sorted(config["runner_env"].items())]
+    lines.append(f"PATH={path}")
     lines.append(f"ACTIONS_RUNNER_HOOK_JOB_STARTED={hook_wrapper}")
     lines.append(f"RAWLAB_JIT_EXPECTATION={expectation}")
+    # The listener splits .env at \r as well as \n: a break inside a value would add a line.
+    if any("\r" in line or "\n" in line for line in lines):
+        raise ValueError("a runner .env value spans lines")
     return {".env": "\n".join(lines) + "\n"}
 
 
 def runner_path(config, document, inherited):
-    """PATH of the runner process: the configured runner_path, or the launcher's own PATH.
+    """The configured runner_path, or the launcher's own PATH: what jobs find after the hook shell.
 
     The runner's run.sh / run.cmd and its listener never read a .path file (only the service
-    wrapper runsvc.sh does), so PATH has to be in the environment the runner starts with.
+    wrapper runsvc.sh does); the listener reads .env, so this goes there (job_path).
     """
     if not config["runner_path"]:
         return inherited
@@ -510,23 +526,31 @@ class Launcher:
             self.held.setdefault(document["slot"], []).append((document, now))
 
     # Runners ---------------------------------------------------------------------------------
-    def runner_environment(self, document):
-        """The runner's environment, or RuntimeError when its job-started hook could run with a shell
-        the CI account controls."""
+    def job_path(self, document):
+        """PATH of the runner's jobs and its job-started hook (written to .env): the hook shell
+        folder, then runner_path. RuntimeError when the hook could run with a shell the CI account
+        controls."""
         windows = _windows(self.config)
         inherited = next((value for key, value in self.environ.items() if key.upper() == "PATH"), "")
-        env = child_environment(self.environ)  # drops PATH, PATHEXT and the shell variables
-        env["PATH"] = (";" if windows else ":").join(
-            [self.shell_directory, runner_path(self.config, document, inherited)])
-        problems = shell_problems(hook_shell(env["PATH"], windows), windows, self.shell_directory)
+        path = (";" if windows else ":").join([self.shell_directory, runner_path(self.config, document, inherited)])
+        problems = shell_problems(hook_shell(path, windows), windows, self.shell_directory)
         if problems:
             raise RuntimeError(f"refusing to start {document['runner_name']}: {'; '.join(problems)}")
+        return path
+
+    def runner_environment(self, document):
+        """The environment run.sh / run.cmd start with: no PATH folder the CI account owns."""
+        windows = _windows(self.config)
+        env = child_environment(self.environ)  # drops PATH, PATHEXT and the shell variables
+        env["PATH"] = (";" if windows else ":").join(
+            [self.shell_directory, *RUNNER_START_PATH["windows" if windows else "posix"]])
         env["ACTIONS_RUNNER_INPUT_JITCONFIG"] = document["encoded_jit_config"]
         return env
 
     def start(self, document):
         config, name, slot = self.config, document["runner_name"], document["slot"]
         runner_dir, hook_dir = self.runner_dir(name), self.hook_dir(name)
+        jobs_path = self.job_path(document)
         env = self.runner_environment(document)
         for path in (runner_dir, hook_dir):
             if not _remove_tree(path):
@@ -535,7 +559,7 @@ class Launcher:
         os.makedirs(hook_dir, mode=0o700)
         expectation = _paths(config).join(hook_dir, "expected.json")
         _write(expectation, expectation_text(config, document))
-        for file_name, text in runner_files(config, document, self.hook_wrapper, expectation).items():
+        for file_name, text in runner_files(config, document, self.hook_wrapper, expectation, jobs_path).items():
             _write(_paths(config).join(runner_dir, file_name), text, exclusive=False)
         os.makedirs(document["work_folder"], exist_ok=True)
         for template in config["slot_dirs"]:
