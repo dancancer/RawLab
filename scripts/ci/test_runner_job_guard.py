@@ -293,6 +293,18 @@ echo ran > "$OUT/always-step"
         self.assertIn("if ($id -ne $PID -and -not $ordered.Contains($id))", text)
         for name in guard.PASSED_VARIABLES:
             self.assertIn(f"'{name}'", text)
+        # Round-3 review hint 5: without Get-CimInstance the table was empty and only the recorded
+        # pid was killed. The fallback fills the same table from Process.Parent before the chain walk.
+        cim = code.index("Get-CimInstance Win32_Process")
+        fallback = code.index("if ($table.Count -eq 0) {")
+        walk = code.index("while ($table.ContainsKey($current)")
+        self.assertLess(cim, fallback)
+        self.assertLess(fallback, walk)
+        block = code[fallback:walk]
+        self.assertIn("Get-Process -Id $id -ErrorAction Stop", block)
+        self.assertIn("$parentId = [int]$item.Parent.Id", block)
+        self.assertIn("$table[$id] = @($parentId, [string]$item.ProcessName)", block)
+        self.assertIn("if ($parentId -le 4 -or $table.ContainsKey($parentId)) { break }", block)
 
 
 if __name__ == "__main__":

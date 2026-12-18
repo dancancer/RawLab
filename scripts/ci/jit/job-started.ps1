@@ -42,6 +42,20 @@ try {
     $table[[int]$item.ProcessId] = @([int]$item.ParentProcessId, [string]$item.Name)
   }
 } catch {}
+if ($table.Count -eq 0) {
+  # Get-CimInstance can fail (WMI stopped or broken). Walk up from this script with PowerShell 7's
+  # Process.Parent instead, so the chain still reaches Runner.Worker and the launcher's process
+  # rather than only the recorded pid.
+  $id = $PID
+  while ($table.Count -lt 64) {
+    try { $item = Get-Process -Id $id -ErrorAction Stop } catch { break }
+    $parentId = 0
+    try { if ($null -ne $item.Parent) { $parentId = [int]$item.Parent.Id } } catch {}
+    $table[$id] = @($parentId, [string]$item.ProcessName)
+    if ($parentId -le 4 -or $table.ContainsKey($parentId)) { break }
+    $id = $parentId
+  }
+}
 $chain = New-Object 'System.Collections.Generic.List[int]'
 $current = $PID
 while ($table.ContainsKey($current) -and $chain.Count -lt 64) {
