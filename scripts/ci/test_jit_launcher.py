@@ -517,6 +517,37 @@ class InstallTests(unittest.TestCase):
             finally:
                 libexec.chmod(0o755)
 
+    @unittest.skipIf(os.name == "nt", "POSIX links and FIFOs")
+    def test_the_log_is_opened_after_the_account_check_and_never_through_a_link(self):
+        import getpass
+
+        def launch(log, account):
+            # A subprocess: the launcher points its own stdout and stderr at the log.
+            return subprocess.run([sys.executable, "-I", launcher.__file__, "serve", "--config", "/nonexistent",
+                                   "--account", account, "--log", str(log)], capture_output=True, text=True,
+                                  timeout=60)
+
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory, "launcher.log")
+            self.assertEqual(launch(log, "no-such-account").returncode, 0)
+            self.assertFalse(log.exists(), "another session's copy must not touch the log")
+            result = launch(log, getpass.getuser())
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("configuration error", log.read_text())
+            self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+            victim = Path(directory, "victim")
+            victim.write_text("keep\n")
+            link = Path(directory, "link.log")
+            link.symlink_to(victim)
+            fifo = Path(directory, "fifo.log")
+            os.mkfifo(fifo)
+            for target in (link, fifo, Path(directory), Path("/dev/null")):
+                with self.subTest(log=target.name):
+                    result = launch(target, getpass.getuser())
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("cannot open the log", result.stderr)
+            self.assertEqual(victim.read_text(), "keep\n")
+
     def test_serve_runs_only_in_the_ci_accounts_session(self):
         import getpass
         # The LaunchAgent loads in every login session; another account's copy exits before

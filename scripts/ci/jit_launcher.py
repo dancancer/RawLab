@@ -704,11 +704,33 @@ def receive(config, stream, clock=time.time):
     return None
 
 
+def open_log(path):
+    """Send this process's stdout and stderr to `path`, appending.
+
+    Opened here, by the launcher's own account after the account check, never through a symlink
+    and only as a regular file. launchd would open a StandardOutPath itself, in every login session
+    that loads the agent (the admin's included) and before the account check, following links on
+    the CI-writable volume.
+    """
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    descriptor = os.open(path, flags, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise OSError(f"{path} is not a regular file")
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.dup2(descriptor, 1)
+        os.dup2(descriptor, 2)
+    finally:
+        os.close(descriptor)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Start single-use RawLab runners from dispatcher job files.")
     parser.add_argument("command", choices=("serve", "receive"))
     parser.add_argument("--config", required=True)
     parser.add_argument("--account", help="serve only as this account; any other login session exits quietly")
+    parser.add_argument("--log", help="append stdout and stderr to this regular file (opened after --account)")
     args = parser.parse_args(argv)
     if args.account and os.name != "nt":
         import pwd
@@ -716,6 +738,12 @@ def main(argv=None):
             # The LaunchAgent is installed for every login session; only the CI account's runs it.
             print(f"not {args.account}; nothing to do in this session", file=sys.stderr)
             return 0
+    if args.log:
+        try:
+            open_log(args.log)
+        except OSError as error:
+            print(f"cannot open the log: {error}", file=sys.stderr)
+            return 2
     try:
         config = load_config(args.config)
     except (OSError, ValueError) as error:

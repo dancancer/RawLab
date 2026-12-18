@@ -644,7 +644,10 @@ class ServiceFileTests(unittest.TestCase):
         self.assertNotIn("UserName", agent)
         self.assertEqual(agent["ProgramArguments"],
                          [self.CLT_PYTHON, "-I", f"{self.LIBEXEC}/jit_launcher.py", "serve", "--config", self.MINI_CONFIG,
-                          "--account", "rawlab-ci"])
+                          "--account", "rawlab-ci", "--log", "/Volumes/RawLabCI/jit/logs/launcher.log"])
+        # Review L-5: launchd opens these in every login session before the account check, following
+        # links on the CI-writable volume; the launcher opens its own log instead.
+        self.assertFalse({"StandardOutPath", "StandardErrorPath", "StandardInPath"} & set(agent))
         self.assertEqual(agent["KeepAlive"], {"SuccessfulExit": False})  # other sessions exit 0 and stay down
         launcher_config = json.loads((self.JIT / "launcher-apple.example.json").read_text())
         self.assertEqual(launcher_config["spool"], "/Volumes/RawLabCI/jit/spool")

@@ -7,7 +7,9 @@
   the launcher in /usr/local/libexec/rawlab-jit. It runs in the CI account's login session (Aqua),
   which iOS simulators need. Agents in /Library/LaunchAgents load in every login session; the
   account argument makes every other session's copy exit at once, and KeepAlive restarts only
-  unsuccessful exits. The launcher never sees the dispatcher token: job documents arrive through
+  unsuccessful exits. There is no StandardOutPath: launchd would open it in every session, before
+  the account check, following links on the CI-writable volume; the launcher opens its own log
+  after that check. The launcher never sees the dispatcher token: job documents arrive through
   the ssh forced command (authorized_keys.example).
 -->
 <plist version="1.0">
@@ -26,6 +28,8 @@
     <string>/Volumes/RawLabCI/jit/launcher.json</string>
     <string>--account</string>
     <string>rawlab-ci</string>
+    <string>--log</string>
+    <string>/Volumes/RawLabCI/jit/logs/launcher.log</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
@@ -47,9 +51,5 @@
   </dict>
   <key>ThrottleInterval</key>
   <integer>30</integer>
-  <key>StandardOutPath</key>
-  <string>/Volumes/RawLabCI/jit/logs/launcher.log</string>
-  <key>StandardErrorPath</key>
-  <string>/Volumes/RawLabCI/jit/logs/launcher.log</string>
 </dict>
 </plist>
