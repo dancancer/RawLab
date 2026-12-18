@@ -111,6 +111,11 @@ LOCAL_LABEL = re.compile(r"^rawlab-(apple|windows|linux)-([1-9][0-9]{0,19})$")
 # Events whose workflow and code come from this repository. A pull request also needs a head in
 # this repository and must not be a draft; everything else keeps today's hosted routing.
 LOCAL_TRUSTED_EVENTS = ("push", "pull_request", "workflow_dispatch", "schedule")
+# The (mode, checks) groups that may use local pools: the one rule both the choice and the CI
+# result check read. Phase 1 is the ordinary automatic models run only; release/hotfix full gates,
+# build/native/full and manual groups stay hosted. Widening it (phase 2) also needs the cold
+# dependency handling those gates promise (docs/process/ci.md, "Phase 2").
+LOCAL_ROUTABLE_GROUPS = frozenset({("automatic", "models")})
 # The Mac mini has 12 cores shared by up to two runner slots.
 LOCAL_MACOS_JOBS = "6"
 
@@ -573,6 +578,10 @@ def local_label(pool, run_id):
     return f"rawlab-{pool}-{run_id}"
 
 
+def may_route_locally(mode, checks):
+    return (mode, checks) in LOCAL_ROUTABLE_GROUPS
+
+
 def requested_local_pools(value):
     """The phase 1 pools the repository variable switches on; unknown names are ignored."""
     return {name.strip().lower() for name in (value or "").split(",")} & set(LOCAL_POOLS)
@@ -582,15 +591,15 @@ def local_routing_pools(event_name, event, config, draft, repository, run_id, va
     """Return the pools this run may use; an empty set keeps today's hosted routing exactly.
 
     Every condition must hold: the variable lists the pool, the event is trusted (a push or a
-    non-draft pull request whose head is this repository, a manual or scheduled run), the run is
-    the ordinary automatic `models` group, and the run id makes a valid label. Release/hotfix
-    gates, build/native/full and manual groups stay hosted in phase 1. The JIT dispatcher re-checks
-    trust from GitHub's server-side run metadata; this choice only keeps forks off local labels.
+    non-draft pull request whose head is this repository, a manual or scheduled run), the run's
+    group is in LOCAL_ROUTABLE_GROUPS, and the run id makes a valid label. The JIT dispatcher
+    re-checks trust from GitHub's server-side run metadata; this choice only keeps forks off local
+    labels.
     """
     pools = requested_local_pools(variable)
     if not pools or event_name not in LOCAL_TRUSTED_EVENTS or draft:
         return set()
-    if config.get("mode") != "automatic" or config.get("checks") != "models":
+    if not may_route_locally(config.get("mode"), config.get("checks")):
         return set()
     if not repository or not LOCAL_LABEL.match(local_label("apple", run_id or "")):
         return set()
@@ -628,7 +637,7 @@ def hosted_row(row):
 
 
 def _verify_local_routes(outputs, mode, checks, run_id):
-    """Local labels appear only where the selector may put them: this run, its pool, arm64, models."""
+    """Local labels appear only where the selector may put them: this run, its pool, arm64, a routable group."""
     try:
         rows = json.loads(outputs.get("macos_matrix") or "[]")
         windows = json.loads(outputs.get("windows_runner") or json.dumps(windows_runner("", False)))
@@ -645,8 +654,8 @@ def _verify_local_routes(outputs, mode, checks, run_id):
         match = LOCAL_LABEL.match(runner)
         if not match or match.group(1) != pool or (run_id and match.group(2) != str(run_id)) or not allowed:
             errors.append(f"{job} asks for an invalid local runner label: {runner}")
-        elif mode != "automatic" or checks != "models":
-            errors.append(f"{job} routed to a local runner outside automatic models runs")
+        elif not may_route_locally(mode, checks):
+            errors.append(f"{job} routed to a local runner outside the locally routable groups ({mode}/{checks})")
     return errors
 
 

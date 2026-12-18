@@ -1197,17 +1197,54 @@ class LocalRunnerRoutingTests(unittest.TestCase):
         self.assertEqual((windows, ios), (self.WINDOWS, "xcode-27"))
         self.assertTrue(all(runner == "macos-26" for runner in rows))
 
-    def test_untrusted_or_non_models_runs_stay_hosted_with_the_switch_on(self):
+    def group_table(self):
+        """Every group the selector produces, and whether it may use local pools.
+
+        Phase 2 widens LOCAL_ROUTABLE_GROUPS and flips the matching rows here; the trust tests
+        below do not depend on which groups are routable.
+        """
+        release = self.same_repo_pull(base="main", head="release/0.18.0")
+        return [
+            # (case, event name, payload, mode, checks, routes locally)
+            ("push", "push", self.push(), "automatic", "models", True),
+            ("same-repository pull request", "pull_request", self.same_repo_pull(), "automatic", "models", True),
+            ("release pull request", "pull_request", release, "automatic", "full", False),
+            ("hotfix pull request", "pull_request", self.same_repo_pull(head="hotfix/x"), "automatic", "full", False),
+            *[(f"manual {checks}", "workflow_dispatch", {"inputs": {"platform": "all", "checks": checks}},
+               "manual", checks, False) for checks in selection.CHECK_GROUPS],
+        ]
+
+    def test_the_group_table_decides_which_runs_route_locally(self):
+        table = self.group_table()
+        routable = {(mode, checks) for *_, mode, checks, local in table if local}
+        self.assertEqual(set(selection.LOCAL_ROUTABLE_GROUPS), routable)
+        for mode in ("automatic", "manual"):
+            for checks in selection.CHECK_GROUPS:
+                with self.subTest(mode=mode, checks=checks):
+                    self.assertEqual(selection.may_route_locally(mode, checks), (mode, checks) in routable)
+        for case, event_name, event, mode, checks, local in table:
+            with self.subTest(case=case):
+                values = self.outputs(event_name, event, variable="apple,windows")
+                self.assertEqual((values["mode"], values["checks"]), (mode, checks))
+                if local:
+                    rows, windows, ios = self.labels(values)
+                    self.assertEqual((windows, ios), (self.WINDOWS, self.APPLE))
+                    self.assertIn(self.APPLE, rows)
+                    continue
+                self.assert_hosted(values)
+                # The CI result check refuses a local label smuggled into a group outside the table.
+                needs = self.verify_needs(self.outputs("push", self.push(), variable="apple,windows",
+                                                       changed=["docs/x.md"]), mode=mode, checks=checks)
+                self.assertTrue(any("outside the locally routable groups" in error
+                                    for error in selection.verify(needs, self.RUN)), case)
+
+    def test_untrusted_runs_stay_hosted_with_the_switch_on(self):
         for event_name, event in (
                 ("pull_request", pull(external=True)),
                 ("pull_request", pull()),  # head repository unknown: not proven to be this repository
                 ("pull_request", self.same_repo_pull(draft=True)),
-                ("pull_request", self.same_repo_pull(base="main", head="release/0.18.0")),
-                ("pull_request", self.same_repo_pull(head="hotfix/x")),
                 ("push", self.push("contributor/RawLab")),
-                ("push", {}),
-                *[("workflow_dispatch", {"inputs": {"platform": "all", "checks": checks}})
-                  for checks in selection.CHECK_GROUPS]):
+                ("push", {})):
             with self.subTest(event=event_name, payload=event):
                 self.assert_hosted(self.outputs(event_name, event, variable="apple,windows"))
 
@@ -1271,7 +1308,7 @@ class LocalRunnerRoutingTests(unittest.TestCase):
         self.assertEqual(selection.verify(self.verify_needs(routed), None), [])
         self.assertTrue(any("invalid local runner label" in e for e in selection.verify(self.verify_needs(routed), "999")))
         manual = selection.verify(self.verify_needs(routed, mode="manual"), self.RUN)
-        self.assertTrue(any("outside automatic models runs" in e for e in manual), manual)
+        self.assertTrue(any("outside the locally routable groups" in e for e in manual), manual)
         for field, bad in (("windows_runner", json.dumps(f"rawlab-apple-{self.RUN}")),
                            ("ios_runner", json.dumps(f"rawlab-windows-{self.RUN}")),
                            ("ios_runner", json.dumps("rawlab-apple")),
