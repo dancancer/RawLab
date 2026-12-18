@@ -1096,5 +1096,202 @@ class D3D11ShaderSelectionTests(unittest.TestCase):
         self.assertTrue(any("belongs to automatic models runs" in error for error in selection.verify(manual)))
 
 
+
+class LocalRunnerRoutingTests(unittest.TestCase):
+    """Local labels reach only trusted automatic models runs; everything else keeps hosted routing."""
+
+    OWN = "dancancer/RawLab"
+    RUN = "43556316863"
+    APPLE = f"rawlab-apple-{RUN}"
+    WINDOWS = f"rawlab-windows-{RUN}"
+    CHANGED = ["lutools/src/core/pipeline.cpp"]
+
+    def outputs(self, event_name, event, variable=None, run_id=RUN, repository=OWN, changed=None):
+        with tempfile.TemporaryDirectory() as directory:
+            event_path, output_path = Path(directory, "event.json"), Path(directory, "output")
+            event_path.write_text(json.dumps(event))
+            env = {"GITHUB_EVENT_NAME": event_name, "GITHUB_EVENT_PATH": str(event_path),
+                   "GITHUB_OUTPUT": str(output_path), "GITHUB_SHA": "m", "GITHUB_RUN_ID": run_id,
+                   "GITHUB_REPOSITORY": repository, "GITHUB_STEP_SUMMARY": ""}
+            saved = {name: getattr(selection, name) for name in ("git_changed_files", "github_last_success")}
+            saved_env = {k: os.environ.get(k) for k in (*env, selection.LOCAL_RUNNERS_VARIABLE)}
+            argv = sys.argv
+            selection.git_changed_files = lambda base: list(self.CHANGED if changed is None else changed)
+            selection.github_last_success = lambda event: "base"
+            sys.argv = ["affected_platforms.py", "select"]
+            os.environ.update(env)
+            os.environ.pop(selection.LOCAL_RUNNERS_VARIABLE, None)
+            if variable is not None:
+                os.environ[selection.LOCAL_RUNNERS_VARIABLE] = variable
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(selection.main(), 0)
+            finally:
+                for name, value in saved.items():
+                    setattr(selection, name, value)
+                sys.argv = argv
+                for key, value in saved_env.items():
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+            return dict(line.split("=", 1) for line in output_path.read_text().splitlines())
+
+    def same_repo_pull(self, **kwargs):
+        event = pull(**kwargs)
+        event["pull_request"]["base"]["repo"] = {"full_name": self.OWN}
+        event["pull_request"]["head"]["repo"] = {"full_name": self.OWN}
+        return event
+
+    def push(self, repository=OWN):
+        return {"repository": {"full_name": repository}}
+
+    def labels(self, values):
+        rows = json.loads(values["macos_matrix"])
+        return [row["runner"] for row in rows], json.loads(values["windows_runner"]), json.loads(values["ios_runner"])
+
+    def assert_hosted(self, values):
+        rows, windows, ios = self.labels(values)
+        self.assertEqual((windows, ios), ("windows-2022", "xcode-27"))
+        self.assertTrue(all(not runner.startswith("rawlab-") for runner in rows), rows)
+
+    def cases(self):
+        """Every event shape the workflow sees, including untrusted ones."""
+        return [
+            ("push", self.push()),
+            ("pull_request", self.same_repo_pull()),
+            ("pull_request", self.same_repo_pull(draft=True)),
+            ("pull_request", pull(external=True)),
+            ("pull_request", self.same_repo_pull(base="main", head="release/0.18.0")),
+            ("pull_request", self.same_repo_pull(head="hotfix/x")),
+            *[("workflow_dispatch", {"inputs": {"platform": "all", "checks": checks}})
+              for checks in selection.CHECK_GROUPS],
+        ]
+
+    def test_switched_off_routing_is_exactly_todays_hosted_routing(self):
+        for event_name, event in self.cases():
+            baseline = self.outputs(event_name, event)
+            self.assert_hosted(baseline)
+            for variable in ("", " ", ",", "nope", "linux", "APPLES", "self-hosted", "rawlab-apple"):
+                with self.subTest(event=event_name, payload=event, variable=variable):
+                    self.assertEqual(self.outputs(event_name, event, variable=variable), baseline)
+
+    def test_trusted_automatic_models_runs_ask_for_this_runs_labels(self):
+        for event_name, event in (("push", self.push()), ("pull_request", self.same_repo_pull())):
+            with self.subTest(event=event_name):
+                hosted = self.outputs(event_name, event)
+                values = self.outputs(event_name, event, variable="apple, Windows")
+                rows, windows, ios = self.labels(values)
+                self.assertEqual(rows, [self.APPLE, self.APPLE], "the arm64 app row and its core CTest row")
+                self.assertEqual((windows, ios), (self.WINDOWS, self.APPLE))
+                for row, hosted_row in zip(json.loads(values["macos_matrix"]), json.loads(hosted["macos_matrix"])):
+                    self.assertEqual(row, {**hosted_row, "runner": self.APPLE, "jobs": selection.LOCAL_MACOS_JOBS})
+                # Only the runner labels differ: the checks a run selects never depend on where it runs.
+                strip = lambda v: {k: x for k, x in v.items() if k not in ("macos_matrix", "windows_runner", "ios_runner")}
+                self.assertEqual(strip(values), strip(hosted))
+
+    def test_each_pool_switches_independently(self):
+        rows, windows, ios = self.labels(self.outputs("push", self.push(), variable="apple"))
+        self.assertEqual((rows, windows, ios), ([self.APPLE, self.APPLE], "windows-2022", self.APPLE))
+        rows, windows, ios = self.labels(self.outputs("push", self.push(), variable="windows"))
+        self.assertEqual((windows, ios), (self.WINDOWS, "xcode-27"))
+        self.assertTrue(all(runner == "macos-26" for runner in rows))
+
+    def test_untrusted_or_non_models_runs_stay_hosted_with_the_switch_on(self):
+        for event_name, event in (
+                ("pull_request", pull(external=True)),
+                ("pull_request", pull()),  # head repository unknown: not proven to be this repository
+                ("pull_request", self.same_repo_pull(draft=True)),
+                ("pull_request", self.same_repo_pull(base="main", head="release/0.18.0")),
+                ("pull_request", self.same_repo_pull(head="hotfix/x")),
+                ("push", self.push("contributor/RawLab")),
+                ("push", {}),
+                *[("workflow_dispatch", {"inputs": {"platform": "all", "checks": checks}})
+                  for checks in selection.CHECK_GROUPS]):
+            with self.subTest(event=event_name, payload=event):
+                self.assert_hosted(self.outputs(event_name, event, variable="apple,windows"))
+
+    def test_a_fork_cannot_pass_as_this_repository_by_case_or_prefix(self):
+        for head in ("dancancer/RawLab-fork", "dancancer/RawLa", "contributor/dancancer/RawLab", ""):
+            event = self.same_repo_pull()
+            event["pull_request"]["head"]["repo"] = {"full_name": head}
+            with self.subTest(head=head):
+                self.assert_hosted(self.outputs("pull_request", event, variable="apple,windows"))
+        event = self.same_repo_pull()
+        event["pull_request"]["head"]["repo"] = None
+        self.assert_hosted(self.outputs("pull_request", event, variable="apple,windows"))
+
+    def test_untrusted_event_names_never_route_locally(self):
+        config = {"mode": "automatic", "checks": "models"}
+        event = self.same_repo_pull()
+        for event_name in ("pull_request_target", "workflow_run", "issue_comment", "merge_group", "release", ""):
+            with self.subTest(event=event_name):
+                self.assertEqual(selection.local_routing_pools(event_name, event, config, False, self.OWN, self.RUN,
+                                                               "apple,windows"), set())
+        self.assertEqual(selection.local_routing_pools("pull_request", event, config, False, self.OWN, self.RUN,
+                                                       "apple,windows"), {"apple", "windows"})
+
+    def test_labels_are_single_and_bound_to_a_valid_run_id(self):
+        for run_id in ("", "0", "abc", "12a", "-5", "1" * 21, "12 34"):
+            with self.subTest(run_id=run_id):
+                self.assert_hosted(self.outputs("push", self.push(), variable="apple,windows", run_id=run_id))
+        self.assert_hosted(self.outputs("push", self.push(), variable="apple,windows", repository=""))
+        values = self.outputs("push", self.push(), variable="apple,windows")
+        rows, windows, ios = self.labels(values)
+        for label in (*rows, windows, ios):
+            self.assertIsInstance(label, str, "one label, never a list of generic labels")
+            match = selection.LOCAL_LABEL.match(label)
+            self.assertIsNotNone(match, label)
+            self.assertEqual(match.group(2), self.RUN)
+        self.assertEqual({*rows, windows, ios}, {self.APPLE, self.WINDOWS})
+
+    def test_intel_rows_never_route_locally(self):
+        for checks in selection.CHECK_GROUPS:
+            rows, _, _ = selection.route_locally({"apple", "windows"}, self.RUN, selection.macos_matrix(checks),
+                                                 "windows-2022", "xcode-27")
+            with self.subTest(checks=checks):
+                for row in rows:
+                    if row["arch"] == "x86_64":
+                        self.assertEqual(row["runner"], "macos-26-intel")
+                    else:
+                        self.assertEqual(row["runner"], self.APPLE)
+
+    def verify_needs(self, values, mode="automatic", checks="models"):
+        outputs = {key: values[key] for key in ("macos_matrix", "windows_runner", "ios_runner")}
+        outputs.update({platform: "false" for platform in selection.PLATFORMS}, mode=mode, scope="affected",
+                       checks=checks, contracts="true", models="true", build="false", native="false",
+                       cold="false", core_ctest="false")
+        return {"changes": {"result": "success", "outputs": outputs}, "contracts": {"result": "success"},
+                "windows-batch-selection": {"result": "skipped"},
+                **{platform: {"result": "skipped"} for platform in selection.PLATFORMS}}
+
+    def test_verify_accepts_routed_runs_and_rejects_labels_outside_the_rules(self):
+        routed = self.outputs("push", self.push(), variable="apple,windows", changed=["docs/x.md"])
+        self.assertEqual(selection.verify(self.verify_needs(routed), self.RUN), [])
+        self.assertEqual(selection.verify(self.verify_needs(routed), None), [])
+        self.assertTrue(any("invalid local runner label" in e for e in selection.verify(self.verify_needs(routed), "999")))
+        manual = selection.verify(self.verify_needs(routed, mode="manual"), self.RUN)
+        self.assertTrue(any("outside automatic models runs" in e for e in manual), manual)
+        for field, bad in (("windows_runner", json.dumps(f"rawlab-apple-{self.RUN}")),
+                           ("ios_runner", json.dumps(f"rawlab-windows-{self.RUN}")),
+                           ("ios_runner", json.dumps("rawlab-apple")),
+                           ("macos_matrix", json.dumps([{"runner": self.APPLE, "arch": "x86_64", "jobs": "4"}]))):
+            with self.subTest(field=field, bad=bad):
+                needs = self.verify_needs(routed)
+                needs["changes"]["outputs"][field] = bad
+                self.assertTrue(any("invalid local runner label" in e for e in selection.verify(needs, self.RUN)))
+
+    def test_verify_recognises_the_local_core_ctest_row(self):
+        values = self.outputs("push", self.push(), variable="apple")
+        needs = self.verify_needs(values)
+        needs["changes"]["outputs"].update(macos="true", core_ctest="true")
+        needs["macos"] = {"result": "success"}
+        self.assertEqual(selection.verify(needs, self.RUN), [])
+        rows = json.loads(values["macos_matrix"])
+        rows[1]["jobs"] = "12"
+        needs["changes"]["outputs"]["macos_matrix"] = json.dumps(rows)
+        self.assertIn("Core code changed but the macOS matrix has no core CTest row", selection.verify(needs, self.RUN))
+
+
 if __name__ == "__main__":
     unittest.main()

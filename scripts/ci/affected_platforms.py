@@ -95,6 +95,24 @@ ROOT = Path(__file__).resolve().parents[2]
 SELECT_JOB = "Select affected platforms"
 EDIT_JOB = "Reuse the CI result of this head"
 RESULT_JOB = "CI result"
+# The iOS job's hosted label; the selector emits it (or a local label) as `ios_runner`.
+IOS_HOSTED_RUNNER = "xcode-27"
+# Local (self-hosted) runner pools, switched on per pool by the repository variable
+# RAWLAB_LOCAL_RUNNERS (a comma list). A routed job asks for exactly one label that is unique to
+# this run, `rawlab-<pool>-<run id>`, and the JIT dispatcher (scripts/ci/jit_dispatch.py) registers
+# a single-job runner for that label only after GitHub's own run metadata shows a trusted run.
+# Generic labels (self-hosted, rawlab-apple, ...) are never requested. docs/process/ci.md.
+LOCAL_RUNNERS_VARIABLE = "RAWLAB_LOCAL_RUNNERS"
+# Phase 1 pools: apple serves the arm64 macOS rows and iOS, windows the Windows and batch-selection
+# jobs. Android (the linux pool) stays hosted: the LAN intercepts the TLS of the github.com
+# downloads its CMake 3.22 FetchContent needs, so it has no local route yet.
+LOCAL_POOLS = ("apple", "windows")
+LOCAL_LABEL = re.compile(r"^rawlab-(apple|windows|linux)-([1-9][0-9]{0,19})$")
+# Events whose workflow and code come from this repository. A pull request also needs a head in
+# this repository and must not be a draft; everything else keeps today's hosted routing.
+LOCAL_TRUSTED_EVENTS = ("push", "pull_request", "workflow_dispatch", "schedule")
+# The Mac mini has 12 cores shared by up to two runner slots.
+LOCAL_MACOS_JOBS = "6"
 
 
 def _is_lutools_doc(path):
@@ -424,7 +442,7 @@ def github_edit_reference(pull, own_id, workflow, get=None, clock=time.monotonic
         sleep(poll_seconds)
 
 
-def verify(needs):
+def verify(needs, run_id=None):
     """List every way the run differs from 'selected checks passed, unselected checks skipped'."""
     outputs = needs.get("changes", {}).get("outputs", {})
     mode = outputs.get("mode")
@@ -465,6 +483,7 @@ def verify(needs):
         if result != expected:
             errors.append(f"{platform} finished as {result}, expected {expected}")
     errors += _verify_core_ctest(needs, outputs, mode, checks)
+    errors += _verify_local_routes(outputs, mode, checks, run_id)
     errors += _verify_d3d11_build(needs, outputs, mode)
     errors += _verify_d3d11_shader(needs, outputs, mode, checks)
     batch_selection = mode == "automatic" and checks == "models" and outputs.get("windows") == "true"
@@ -485,7 +504,8 @@ def _verify_core_ctest(needs, outputs, mode, checks):
         rows = json.loads(outputs.get("macos_matrix") or "[]")
     except ValueError:
         return ["Unreadable macOS matrix"]
-    ctest_rows = [row for row in rows if row.get("suite") == "ctest"]
+    # A local arm64 row differs from its hosted twin only in runner label and job count.
+    ctest_rows = [hosted_row(row) for row in rows if row.get("suite") == "ctest"]
     if flag == "false" and checks == "full":
         # The full gate always runs arm64 CTest in its own row; the macOS job result covers it.
         if outputs.get("macos") == "true" and ctest_rows != macos_matrix("full")[1:2]:
@@ -549,17 +569,102 @@ def windows_runner(event_name, cold, checks="full"):
     return "windows-2022"
 
 
+def local_label(pool, run_id):
+    return f"rawlab-{pool}-{run_id}"
+
+
+def requested_local_pools(value):
+    """The phase 1 pools the repository variable switches on; unknown names are ignored."""
+    return {name.strip().lower() for name in (value or "").split(",")} & set(LOCAL_POOLS)
+
+
+def local_routing_pools(event_name, event, config, draft, repository, run_id, variable):
+    """Return the pools this run may use; an empty set keeps today's hosted routing exactly.
+
+    Every condition must hold: the variable lists the pool, the event is trusted (a push or a
+    non-draft pull request whose head is this repository, a manual or scheduled run), the run is
+    the ordinary automatic `models` group, and the run id makes a valid label. Release/hotfix
+    gates, build/native/full and manual groups stay hosted in phase 1. The JIT dispatcher re-checks
+    trust from GitHub's server-side run metadata; this choice only keeps forks off local labels.
+    """
+    pools = requested_local_pools(variable)
+    if not pools or event_name not in LOCAL_TRUSTED_EVENTS or draft:
+        return set()
+    if config.get("mode") != "automatic" or config.get("checks") != "models":
+        return set()
+    if not repository or not LOCAL_LABEL.match(local_label("apple", run_id or "")):
+        return set()
+    own = repository.casefold()
+    if event_name == "pull_request":
+        pull = event.get("pull_request") or {}
+        head = ((pull.get("head") or {}).get("repo") or {}).get("full_name") or ""
+        if pull.get("draft") or head.casefold() != own:
+            return set()
+    if event_name == "push":
+        if ((event.get("repository") or {}).get("full_name") or "").casefold() != own:
+            return set()
+    return pools
+
+
+def route_locally(pools, run_id, rows, windows, ios):
+    """Swap hosted labels for this run's local labels; Intel macOS rows always stay hosted."""
+    if "apple" in pools:
+        label = local_label("apple", run_id)
+        rows = [{**row, "runner": label, "jobs": LOCAL_MACOS_JOBS} if row.get("arch") == "arm64" else row
+                for row in rows]
+        ios = label
+    if "windows" in pools:
+        windows = local_label("windows", run_id)
+    return rows, windows, ios
+
+
+def hosted_row(row):
+    """Map a local arm64 macOS row back to the hosted row it replaced, for the matrix checks."""
+    match = LOCAL_LABEL.match(str(row.get("runner", "")))
+    if match and match.group(1) == "apple" and row.get("arch") == "arm64" and row.get("jobs") == LOCAL_MACOS_JOBS:
+        hosted = macos_matrix("models")[0]
+        return {**row, "runner": hosted["runner"], "jobs": hosted["jobs"]}
+    return row
+
+
+def _verify_local_routes(outputs, mode, checks, run_id):
+    """Local labels appear only where the selector may put them: this run, its pool, arm64, models."""
+    try:
+        rows = json.loads(outputs.get("macos_matrix") or "[]")
+        windows = json.loads(outputs.get("windows_runner") or json.dumps(windows_runner("", False)))
+        ios = json.loads(outputs.get("ios_runner") or json.dumps(IOS_HOSTED_RUNNER))
+    except ValueError:
+        return ["Unreadable runner routing outputs"]
+    routes = [("macOS " + str(row.get("arch")), row.get("runner"), "apple", row.get("arch") == "arm64")
+              for row in rows]
+    routes += [("Windows", windows, "windows", True), ("iOS", ios, "apple", True)]
+    errors = []
+    for job, runner, pool, allowed in routes:
+        if not isinstance(runner, str) or not runner.startswith("rawlab-"):
+            continue
+        match = LOCAL_LABEL.match(runner)
+        if not match or match.group(1) != pool or (run_id and match.group(2) != str(run_id)) or not allowed:
+            errors.append(f"{job} asks for an invalid local runner label: {runner}")
+        elif mode != "automatic" or checks != "models":
+            errors.append(f"{job} routed to a local runner outside automatic models runs")
+    return errors
+
+
 def write_selection(platforms, cold, draft, reason, event_name, config, extra=(), core_ctest=False,
-                    d3d11_build=False, d3d11_shader=False):
+                    d3d11_build=False, d3d11_shader=False, local_pools=frozenset(), run_id=None):
     checks = config["checks"]
     flags = {**{platform: platform in platforms for platform in PLATFORMS}, "cold": cold, "draft": draft,
              "contracts": config["contracts"], "models": checks in ("models", "full"),
              "build": checks in ("build", "native", "full"), "native": checks in ("native", "full"),
              "core_ctest": core_ctest, "d3d11_build": d3d11_build, "d3d11_shader": d3d11_shader}
+    rows, windows, ios = macos_matrix(checks, core_ctest), windows_runner(event_name, cold, checks), IOS_HOSTED_RUNNER
+    if local_pools:
+        rows, windows, ios = route_locally(local_pools, run_id, rows, windows, ios)
     lines = [f"{name}={'true' if value else 'false'}" for name, value in flags.items()]
-    lines.append("windows_runner=" + json.dumps(windows_runner(event_name, cold, checks)))
+    lines.append("windows_runner=" + json.dumps(windows))
+    lines.append("ios_runner=" + json.dumps(ios))
     lines += ["mode=" + config["mode"], "scope=" + config["platform"], "checks=" + checks,
-              "macos_matrix=" + json.dumps(macos_matrix(checks, core_ctest))]
+              "macos_matrix=" + json.dumps(rows)]
     lines += [f"{name}={value}" for name, value in extra]
     print(reason)
     print("\n".join(lines))
@@ -584,7 +689,7 @@ def main():
         print(f"selected: {','.join(p for p in PLATFORMS if p in affected(paths)) or 'none'}")
         return 0
     if args.mode == "verify":
-        errors = verify(json.loads(os.environ["NEEDS"]))
+        errors = verify(json.loads(os.environ["NEEDS"]), os.environ.get("GITHUB_RUN_ID"))
         for error in errors:
             print(f"::error::{error}")
         return 1 if errors else 0
@@ -616,8 +721,13 @@ def main():
         reason += "; D3D11 test project inputs changed: Windows configure/build added"
     if d3d11_shader:
         reason += "; shader sources changed: Windows d3d11_shader CTest added"
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    local_pools = local_routing_pools(event_name, event, config, draft, os.environ.get("GITHUB_REPOSITORY", ""),
+                                      run_id, os.environ.get(LOCAL_RUNNERS_VARIABLE, ""))
+    if local_pools:
+        reason += f"; local runners for this run: {', '.join(sorted(local_pools))}"
     write_selection(platforms, cold, draft, reason, event_name, config, core_ctest=core_ctest,
-                    d3d11_build=d3d11_build, d3d11_shader=d3d11_shader)
+                    d3d11_build=d3d11_build, d3d11_shader=d3d11_shader, local_pools=local_pools, run_id=run_id)
     return 0
 
 
