@@ -165,6 +165,13 @@ runner config at a time.
   Xcode, and hosted iOS selects Xcode 27.1. On Windows, local runs install .NET into the slot's
   `RAWLAB_CI_ROOT`. Each job cleans its checkout, so phase 1 keeps the slot's git clone warm
   (incremental fetch), not build trees.
+- **`bash` on the Mac mini is 3.2**: the hook shell folder (`shell/bash -> /bin/bash`) is first on
+  every local job's `PATH`, so `shell: bash` steps and scripts started as `bash ...` get macOS's
+  `/bin/bash` 3.2, whatever newer bash the runner's `PATH` holds further down; on a hosted macOS
+  image `bash` may resolve to a newer Homebrew bash. Bash-4-only syntax (`declare -A`,
+  `mapfile`/`readarray`, `${var,,}`, `${var^^}`, `|&`, `;&`) can pass hosted and fail locally;
+  keep scripts that macOS or iOS jobs run within bash 3.2. Windows local jobs get
+  PowerShell 7 the same way, which is what hosted Windows uses for `pwsh`.
 
 ## Installed Files and Accounts
 
