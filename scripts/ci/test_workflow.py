@@ -15,7 +15,8 @@ import yaml
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from affected_platforms import EDIT_JOB, PLATFORMS, SELECT_JOB, macos_matrix, windows_runner
+from affected_platforms import (CACHE_KEY_INPUTS, EDIT_JOB, PLATFORMS, SELECT_JOB, SUB_CHECKS, TREE_ARTIFACT_PREFIX,
+                                TREE_RECORD_FILE, macos_matrix, windows_runner)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,6 +27,7 @@ ACTIONLINT = ROOT / ".github/actionlint.yaml"
 APPLE_MODELS = ROOT / "scripts/ci/apple-models.sh"
 WINDOWS_MODELS = ROOT / "scripts/ci/windows-models.ps1"
 STANDARD_HOSTED_PREFIXES = ("ubuntu-", "windows-", "macos-")
+TESTED_TREE_ARTIFACT = TREE_ARTIFACT_PREFIX + "${{ steps.select.outputs.tree }}"
 ALLOWED_ARTIFACT_EXTENSIONS = (".log", ".json", ".jsonl", ".xml")
 NATIVE_BUILD_MARKERS = (
     "native_cache.py",
@@ -507,7 +509,10 @@ class WorkflowContractTests(unittest.TestCase):
                     self.assertEqual(step["with"]["persist-credentials"], "false")
                 if uses.startswith("actions/upload-artifact@"):
                     uploads.append(step)
-                    self.assertEqual(_strip_expr(step["if"]), "always()")
+                    # The tested-tree record has its own publishing condition, pinned by
+                    # test_only_ready_internal_pull_request_selections_publish_their_tested_tree.
+                    if step["with"]["name"] != TESTED_TREE_ARTIFACT:
+                        self.assertEqual(_strip_expr(step["if"]), "always()")
                     retention = int(step["with"]["retention-days"])
                     self.assertGreaterEqual(retention, 1)
                     self.assertLessEqual(retention, 30)
@@ -518,8 +523,11 @@ class WorkflowContractTests(unittest.TestCase):
                         self.assertNotIn("..", path.split("/"))
                         self.assertTrue(path.endswith(ALLOWED_ARTIFACT_EXTENSIONS),
                                         f"{name}: non-log/report artifact path {path}")
-            if name in ("changes", "result"):
+            if name == "result":
                 self.assertEqual(uploads, [], name)
+            elif name == "changes":
+                # The selection job uploads its tested-tree record and nothing else.
+                self.assertEqual([step["with"]["name"] for step in uploads], [TESTED_TREE_ARTIFACT], name)
             else:
                 self.assertGreaterEqual(len(uploads), 1, name)
 
@@ -937,6 +945,83 @@ class WorkflowContractTests(unittest.TestCase):
             "_cancelled": False,
             "needs": {"changes": {"result": "success", "outputs": {"draft": "false"}}},
         })))
+
+    def test_only_ready_internal_pull_request_selections_publish_their_tested_tree(self):
+        changes = self.workflow["jobs"]["changes"]
+        steps = changes["steps"]
+        select = next(index for index, step in enumerate(steps) if step.get("id") == "select")
+        uploads = [index for index, step in enumerate(steps) if step.get("uses", "").startswith("actions/upload-artifact@")]
+        self.assertEqual(uploads, [select + 1], "the record is uploaded right after the selection writes it")
+        upload = steps[select + 1]
+        record = steps[select]["env"]["RAWLAB_TESTED_TREE_RECORD"]
+        self.assertEqual(record, f"build/ci/{TREE_RECORD_FILE}")
+        self.assertEqual(upload["with"], {"name": TESTED_TREE_ARTIFACT, "path": record, "if-no-files-found": "error",
+                                          "retention-days": "7", "overwrite": "true"})
+        self.assertNotIn("continue-on-error", upload)
+        self.assertEqual(changes["outputs"]["tree"], "${{ steps.select.outputs.tree }}")
+
+        condition = _strip_expr(upload["if"])
+
+        def context(event_name="pull_request", head="dancancer/RawLab", draft=False, mode="automatic", tree="1" * 40):
+            pull = {"head": {"repo": None if head is None else {"full_name": head}}, "draft": draft}
+            return {"github": {"repository": "dancancer/RawLab", "event_name": event_name,
+                               "event": {"pull_request": pull} if event_name == "pull_request" else {}},
+                    "steps": {"select": {"outputs": {"mode": mode, "tree": tree}}}}
+
+        self.assertTrue(_gha_truthy(_eval_gha_expr(condition, context())))
+        for label, ctx in (("fork", context(head="contributor/RawLab")), ("deleted fork", context(head=None)),
+                           ("draft", context(draft=True)), ("title/body edit", context(mode="edit")),
+                           ("no record", context(tree="")), ("push", context(event_name="push")),
+                           ("reused push", context(event_name="push", mode="reuse")),
+                           ("manual", context(event_name="workflow_dispatch", mode="manual"))):
+            with self.subTest(label):
+                self.assertFalse(_gha_truthy(_eval_gha_expr(condition, ctx)))
+
+    def test_a_reused_push_runs_contracts_and_the_ci_result_only(self):
+        jobs = self.workflow["jobs"]
+        outputs = {**{flag: "false" for flag in (*PLATFORMS, *SUB_CHECKS)}, "contracts": "true", "mode": "reuse",
+                   "checks": "models", "draft": "false", "reference": "77", "tree": "1" * 40}
+        needs = {"_cancelled": False, "needs": {"changes": {"result": "success", "outputs": outputs}}}
+        for name, job in jobs.items():
+            if name in ("changes", "result"):
+                continue
+            with self.subTest(job=name):
+                self.assertEqual(_gha_truthy(_eval_gha_expr(_strip_expr(job["if"]), needs)), name == "contracts")
+        self.assertTrue(_gha_truthy(_eval_gha_expr(_strip_expr(jobs["result"]["if"]), needs)))
+        # verify reads the reference and tree from the selection outputs and the event from the runner.
+        self.assertEqual(jobs["changes"]["outputs"]["reference"], "${{ steps.select.outputs.reference }}")
+        verify = next(step for step in jobs["result"]["steps"] if "affected_platforms.py verify" in step.get("run", ""))
+        self.assertNotIn("GITHUB_EVENT_NAME", verify.get("env", {}))
+        # The push-side lookup lists artifacts and reads runs with the selection job's read-only token.
+        select = next(step for step in jobs["changes"]["steps"] if step.get("id") == "select")
+        self.assertEqual(select["env"]["GITHUB_TOKEN"], "${{ github.token }}")
+        self.assertEqual(jobs["changes"]["permissions"], {"contents": "read", "actions": "read"})
+
+    def test_pushes_that_change_exact_cache_key_inputs_never_reuse_a_tested_tree(self):
+        import native_cache
+        import affected_platforms
+
+        # native_cache keys hash its inputs, each platform job of this workflow and the macOS matrix.
+        required = {".github/workflows/ci.yml", "scripts/ci/affected_platforms.py", *native_cache.COMMON_INPUTS,
+                    *(pattern for patterns in native_cache.PLATFORM_INPUTS.values() for pattern in patterns)}
+        self.assertIs(native_cache.macos_matrix, affected_platforms.macos_matrix)
+        exact = 0
+        for job_name, job in self.workflow["jobs"].items():
+            for step in job["steps"]:
+                if not step.get("uses", "").startswith("actions/cache/restore@") or "restore-keys" in step["with"]:
+                    continue
+                exact += 1
+                key = step["with"]["key"]
+                with self.subTest(job=job_name, key=key):
+                    if key == "${{ steps.native-key.outputs.key }}":
+                        native = next(item for item in job["steps"] if item.get("id") == "native-key")
+                        self.assertIn("native_cache.py key", native["run"])
+                        continue
+                    patterns = re.findall(r"'([^']+)'", " ".join(re.findall(r"hashFiles\(([^)]*)\)", key)))
+                    self.assertTrue(patterns, f"exact cache key {key} has no file inputs the reuse guard can track")
+                    required.update(patterns)
+        self.assertGreater(exact, 0)
+        self.assertEqual(sorted(required - set(CACHE_KEY_INPUTS)), [])
 
     def test_windows_ci_drops_legacy_self_hosted_and_batch_selection_builds_tests(self):
         self.assertNotIn("self-hosted", self.text)

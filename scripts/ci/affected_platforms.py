@@ -1,6 +1,7 @@
 """Choose the platform checks a CI event runs, then require every chosen check to pass."""
 import argparse
 import functools
+import io
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 
 
 PLATFORMS = ("macos", "windows", "android", "ios")
@@ -95,6 +97,36 @@ ROOT = Path(__file__).resolve().parents[2]
 SELECT_JOB = "Select affected platforms"
 EDIT_JOB = "Reuse the CI result of this head"
 RESULT_JOB = "CI result"
+# A development push may reuse the platform checks of a pull_request run that verified the same
+# git tree (tree_reference). Only that run knows the tree it tested (its merge commit is gone from
+# the run API), so it publishes a record of it as an artifact named after the tree.
+TREE_ARTIFACT_PREFIX = "ci-tested-tree-"
+TREE_RECORD_FILE = "tested-tree.json"
+TREE_RECORD_VERSION = 1
+REUSE_REF = "refs/heads/development"
+SUB_CHECKS = ("core_ctest", "d3d11_build", "d3d11_shader")
+# Bounds of the push-side lookup: artifact pages listed, candidate runs examined, record size.
+TREE_ARTIFACT_PAGES = 2
+TREE_ARTIFACT_PAGE_SIZE = 20
+TREE_CANDIDATES = 5
+TREE_RECORD_BYTES = 64 * 1024
+# Inputs of the exact-key caches (no restore-keys). Pull request runs read caches that development
+# pushes saved, and a reused push saves none, so a push whose diff touches one runs in full. The
+# native dependency keys hash native_cache.py's inputs plus each platform job of ci.yml and the
+# macOS matrix; test_workflow.py keeps this list in step with ci.yml and native_cache.py.
+CACHE_KEY_INPUTS = (
+    ".github/workflows/ci.yml", "scripts/ci/affected_platforms.py",
+    "Shared/assets-manifest.json", "lutools/x3f-bridge/**",
+    "scripts/ci/native_cache.py", "scripts/ci/requirements.txt",
+    "lutools/cmake/**/*.cmake", "lutools/cmake/**/CMakeLists.txt", "lutools/cmake/**/*.py",
+    "lutools/cmake/**/*.json", "lutools/cmake/**/*.in", "lutools/cmake/**/*.inc",
+    "lutools/third_party/rawspeed-camera-calibration.inc", "lutools/third_party/lensfun/*.*",
+    "lutools/third_party/nikon_he/*", "lutools/third_party/libraw/*",
+    "RawLabMac/build*.sh", "RawLabWindows/build.ps1", "RawLabWindows/native/CMakeLists.txt",
+    "RawLabAndroid/app/src/main/cpp/CMakeLists.txt", "RawLabAndroid/*.gradle.kts",
+    "RawLabAndroid/app/build.gradle.kts", "RawLabAndroid/gradle.properties",
+    "RawLabAndroid/gradle/wrapper/gradle-wrapper.properties", "lutools/platform/ios/build-framework.sh",
+)
 
 
 def _is_lutools_doc(path):
@@ -337,6 +369,23 @@ def _github_get(path):
         return json.load(response)
 
 
+def _github_download(path):
+    """Fetch an artifact archive; the API answers with a redirect to signed storage.
+
+    The token is an unredirected header: urllib would otherwise forward it to the storage host,
+    which rejects the request (401) and should never see the token anyway.
+    """
+    url = f"{os.environ.get('GITHUB_API_URL', 'https://api.github.com')}/repos/{os.environ['GITHUB_REPOSITORY']}/{path}"
+    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
+                                                   "X-GitHub-Api-Version": "2022-11-28"})
+    request.add_unredirected_header("Authorization", f"Bearer {os.environ['GITHUB_TOKEN']}")
+    with urllib.request.urlopen(request, timeout=30) as response:
+        data = response.read(TREE_RECORD_BYTES + 1)
+    if len(data) > TREE_RECORD_BYTES:
+        raise ValueError("tested-tree artifact is too large")
+    return data
+
+
 def _workflow_file():
     return os.environ["GITHUB_WORKFLOW_REF"].split("@", 1)[0].rsplit("/", 1)[-1]
 
@@ -424,12 +473,169 @@ def github_edit_reference(pull, own_id, workflow, get=None, clock=time.monotonic
         sleep(poll_seconds)
 
 
-def verify(needs):
+def _glob_regex(pattern):
+    """A hashFiles/pathlib glob as a regex: `**` spans directories, `*` and `?` stay inside one."""
+    regex, index = "", 0
+    while index < len(pattern):
+        if pattern.startswith("**/", index):
+            regex, index = regex + "(?:.*/)?", index + 3
+        elif pattern.startswith("**", index):
+            regex, index = regex + ".*", index + 2
+        elif pattern[index] in "*?":
+            regex, index = regex + ("[^/]*" if pattern[index] == "*" else "[^/]"), index + 1
+        else:
+            regex, index = regex + re.escape(pattern[index]), index + 1
+    return re.compile(regex + r"\Z")
+
+
+def cache_key_input(path):
+    return any(_glob_regex(pattern).match(path) for pattern in CACHE_KEY_INPUTS)
+
+
+def selected_sub_checks(core_ctest, d3d11_build, d3d11_shader):
+    return {name for name, selected in zip(SUB_CHECKS, (core_ctest, d3d11_build, d3d11_shader)) if selected}
+
+
+def tested_tree_record(event_name, event, config, platforms, draft, sub_checks, revisions):
+    """What a ready, same-repository pull_request run is about to test; None for any other run.
+
+    A run that selected no platform has nothing a push could reuse, so it publishes nothing.
+
+    `revisions()` gives (tree, merge commit, base commit) of the checked-out merge commit. A fork
+    or a deleted head repository never publishes: only a positive same-repository match counts.
+    """
+    if event_name != "pull_request" or config["mode"] != "automatic" or draft or not platforms:
+        return None
+    pull = event["pull_request"]
+    head_repo = ((pull.get("head") or {}).get("repo") or {}).get("full_name")
+    base_repo = ((pull.get("base") or {}).get("repo") or {}).get("full_name")
+    if pull.get("draft") or not head_repo or head_repo != base_repo:
+        return None
+    tree, merge_sha, base_sha = revisions()
+    return {"version": TREE_RECORD_VERSION, "tree": tree, "merge_sha": merge_sha,
+            "head_sha": pull["head"]["sha"], "base_sha": base_sha, "event": event_name,
+            "pull_request": pull["number"], "draft": False, "mode": config["mode"], "checks": config["checks"],
+            "platforms": sorted(platforms), "sub_checks": sorted(sub_checks)}
+
+
+def tree_reuse_blocker(event_name, ref, config, platforms, cold, draft, paths):
+    """Why this run may not reuse another run's platform checks; None when it may look one up.
+
+    Only ordinary development pushes reuse: releases, hotfixes, full, cold, manual and edit runs
+    never do. A push with no platform selected has nothing to reuse, and an unavailable diff
+    selects every check instead.
+    """
+    if event_name != "push" or ref != REUSE_REF:
+        return "only development pushes reuse a tested tree"
+    if config["mode"] != "automatic" or config["checks"] != "models" or cold or draft:
+        return "only automatic models runs reuse a tested tree"
+    if not platforms:
+        return "no platform check selected"
+    if paths is None:
+        return "changed files unavailable"
+    changed = sorted(path for path in paths if cache_key_input(path))
+    if changed:
+        return f"exact cache key inputs changed ({', '.join(changed[:3])}): development caches need this run"
+    return None
+
+
+def run_mismatch(run, workflow_id, repository):
+    """Why a workflow run, as the API reports it, cannot vouch for a tree; None when it can."""
+    if run.get("workflow_id") != workflow_id:
+        return "another workflow"
+    if run.get("event") != "pull_request":
+        return f"event {run.get('event')}"
+    if ((run.get("head_repository") or {}).get("full_name")) != repository:
+        return "head repository is not this repository"
+    if run.get("status") != "completed":
+        return f"status {run.get('status')}"
+    if run.get("conclusion") != "success":
+        return f"conclusion {run.get('conclusion')}"
+    return None
+
+
+def record_mismatch(record, run, tree, platforms, sub_checks):
+    """Why a tested-tree record does not cover this push's selection; None when it does."""
+    if not isinstance(record, dict) or record.get("version") != TREE_RECORD_VERSION:
+        return "unknown record format"
+    if record.get("tree") != tree:
+        return "tested another tree"
+    if record.get("event") != "pull_request" or record.get("mode") != "automatic" or record.get("draft") is not False:
+        return "not a ready automatic pull_request selection"
+    # The record comes from the run's own files; the run API is what ties it to that run.
+    if record.get("head_sha") != run.get("head_sha"):
+        return "record head differs from the run head"
+    if record.get("checks") != "models":
+        return f"check group {record.get('checks')}"
+    tested = {}
+    for field in ("platforms", "sub_checks"):
+        values = record.get(field)
+        if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+            return f"unreadable {field}"
+        tested[field] = set(values)
+    missing = sorted((set(platforms) - tested["platforms"]) | (set(sub_checks) - tested["sub_checks"]))
+    return f"did not run {', '.join(missing)}" if missing else None
+
+
+def _read_tree_record(archive):
+    with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+        info = bundle.getinfo(TREE_RECORD_FILE)
+        if info.file_size > TREE_RECORD_BYTES:
+            raise ValueError("tested-tree record is too large")
+        return json.loads(bundle.read(info))
+
+
+def github_tree_reference(tree, platforms, sub_checks, workflow, repository=None, get=None, download=None):
+    """Return (run id, note) of a pull_request run that verified `tree` with these checks, else (None, note).
+
+    Run identity and verdict come from the run API (this workflow, pull_request event, this
+    repository's head, completed, success); the artifact only says which tree and checks the run
+    selected. Lookup errors, missing fields and mismatches all mean "run the checks".
+    """
+    get, download = get or _github_get, download or _github_download
+    name = TREE_ARTIFACT_PREFIX + tree
+    rejected = []
+    try:
+        repository = repository or os.environ["GITHUB_REPOSITORY"]
+        workflow_id = get(f"actions/workflows/{workflow}")["id"]
+        artifacts = []
+        for page in range(1, TREE_ARTIFACT_PAGES + 1):
+            query = urllib.parse.urlencode({"name": name, "per_page": TREE_ARTIFACT_PAGE_SIZE, "page": page})
+            found = get(f"actions/artifacts?{query}")["artifacts"]
+            artifacts += found
+            if len(found) < TREE_ARTIFACT_PAGE_SIZE:
+                break
+        candidates = [artifact for artifact in artifacts
+                      if artifact.get("name") == name and artifact.get("expired") is False
+                      and artifact["workflow_run"]["head_repository_id"] == artifact["workflow_run"]["repository_id"]]
+        for artifact in candidates[:TREE_CANDIDATES]:
+            run_id = artifact["workflow_run"]["id"]
+            run = get(f"actions/runs/{run_id}")
+            why = run_mismatch(run, workflow_id, repository)
+            if why is None:
+                if artifact.get("size_in_bytes", TREE_RECORD_BYTES + 1) > TREE_RECORD_BYTES:
+                    why = "record artifact is too large"
+                else:
+                    record = _read_tree_record(download(f"actions/artifacts/{artifact['id']}/zip"))
+                    why = record_mismatch(record, run, tree, platforms, sub_checks)
+            if why is None:
+                return run_id, f"pull_request run {run_id} verified tree {tree}"
+            rejected.append(f"run {run_id}: {why}")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, zipfile.BadZipFile) as error:
+        return None, f"tested-tree lookup failed ({type(error).__name__}: {error})"
+    if not rejected:
+        return None, f"no pull_request run published tree {tree}"
+    return None, f"no pull_request run covers tree {tree}: {'; '.join(rejected)}"
+
+
+def verify(needs, event_name=None):
     """List every way the run differs from 'selected checks passed, unselected checks skipped'."""
     outputs = needs.get("changes", {}).get("outputs", {})
     mode = outputs.get("mode")
     if mode == "edit":
         return _verify_edit(needs, outputs)
+    if mode == "reuse":
+        return _verify_reuse(needs, outputs, event_name)
     checks = outputs.get("checks")
     scope = outputs.get("scope")
     errors = [] if mode in ("automatic", "manual") else [f"Unknown verification mode: {mode}"]
@@ -544,6 +750,34 @@ def _verify_edit(needs, outputs):
     return errors
 
 
+def _verify_reuse(needs, outputs, event_name):
+    """A development push whose tree a pull_request run verified runs contracts and nothing else."""
+    errors = [] if event_name == "push" else [f"Only a push may reuse a tested tree, not {event_name}"]
+    if not re.fullmatch(r"[1-9][0-9]*", outputs.get("reference") or ""):
+        errors.append("A reused result must name the pull_request run that verified this tree")
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", outputs.get("tree") or ""):
+        errors.append(f"Invalid reused tree: {outputs.get('tree')}")
+    expected = {"scope": "affected", "checks": "models", "cold": "false", "draft": "false", "contracts": "true",
+                **{flag: "false" for flag in (*PLATFORMS, *SUB_CHECKS)}}
+    errors += [f"Invalid {name} for a reused tree: {outputs.get(name)}"
+               for name, value in expected.items() if outputs.get(name) != value]
+    jobs = {"changes": "success", "contracts": "success", "windows-batch-selection": "skipped",
+            **{platform: "skipped" for platform in PLATFORMS}}
+    errors += [f"{job} finished as {needs.get(job, {}).get('result')}, expected {result}"
+               for job, result in jobs.items() if needs.get(job, {}).get("result") != result]
+    return errors
+
+
+def reuse_summary(outputs):
+    """The CI result summary line of a reused run; empty for every other run."""
+    if outputs.get("mode") != "reuse":
+        return ""
+    server, repository = os.environ.get("GITHUB_SERVER_URL", "https://github.com"), os.environ.get("GITHUB_REPOSITORY", "")
+    run = f"[{outputs.get('reference')}]({server}/{repository}/actions/runs/{outputs.get('reference')})"
+    return (f"Platform checks reused: pull_request run {run} already passed them on tree "
+            f"`{outputs.get('tree')}`; this push ran contracts only.\n")
+
+
 def windows_runner(event_name, cold, checks="full"):
     """Run every Windows group on an isolated GitHub-hosted runner."""
     return "windows-2022"
@@ -572,6 +806,49 @@ def write_selection(platforms, cold, draft, reason, event_name, config, extra=()
             stream.write(f"Platforms: **{chosen}**; checks: **{checks}**; cold dependency build: **{cold}**\n\n{reason}\n")
 
 
+def git_revisions():
+    """(tree, commit, first parent) of the checked-out commit."""
+    output = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}", "HEAD", "HEAD^1"], text=True)
+    return tuple(output.split())
+
+
+def publish_tested_tree(event_name, event, config, platforms, draft, sub_checks, revisions=None):
+    """Write this pull_request run's tested-tree record for the workflow to upload; return its tree.
+
+    The workflow names the destination in RAWLAB_TESTED_TREE_RECORD; without it nothing is written.
+    """
+    destination = os.environ.get("RAWLAB_TESTED_TREE_RECORD")
+    try:
+        record = destination and tested_tree_record(event_name, event, config, platforms, draft, sub_checks,
+                                                     revisions or git_revisions)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        # The record only saves a later push some work; never fail the selection over it.
+        print(f"::warning::Tested tree not recorded: {error}", flush=True)
+        return None
+    if not record:
+        return None
+    Path(destination).parent.mkdir(parents=True, exist_ok=True)
+    Path(destination).write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+    return record["tree"]
+
+
+def reuse_tested_tree(event_name, config, platforms, cold, draft, sub_checks, paths, revisions=None):
+    """(run id, tree, note) of the pull_request run whose checks a development push reuses.
+
+    The run id is None when the push runs its checks; the note then says why, if a lookup happened.
+    """
+    blocker = tree_reuse_blocker(event_name, os.environ.get("GITHUB_REF"), config, platforms, cold, draft, paths)
+    if blocker:
+        # A push that selected platforms says why it did not look for a tested tree.
+        return None, None, f"no tree reuse: {blocker}" if event_name == "push" and platforms else None
+    try:
+        tree, workflow = (revisions or git_revisions)()[0], _workflow_file()
+    except (OSError, ValueError, IndexError, KeyError, subprocess.CalledProcessError) as error:
+        return None, None, f"no tree reuse: tree or workflow unavailable ({error})"
+    reference, note = github_tree_reference(tree, platforms, sub_checks, workflow)
+    return reference, tree, note
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("select", "verify", "classify"))
@@ -584,9 +861,14 @@ def main():
         print(f"selected: {','.join(p for p in PLATFORMS if p in affected(paths)) or 'none'}")
         return 0
     if args.mode == "verify":
-        errors = verify(json.loads(os.environ["NEEDS"]))
+        needs = json.loads(os.environ["NEEDS"])
+        errors = verify(needs, os.environ.get("GITHUB_EVENT_NAME"))
         for error in errors:
             print(f"::error::{error}")
+        summary = reuse_summary(needs.get("changes", {}).get("outputs", {}))
+        if summary and not errors and os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as stream:
+                stream.write(summary)
         return 1 if errors else 0
     event_name = os.environ["GITHUB_EVENT_NAME"]
     with open(os.environ["GITHUB_EVENT_PATH"]) as stream:
@@ -616,8 +898,18 @@ def main():
         reason += "; D3D11 test project inputs changed: Windows configure/build added"
     if d3d11_shader:
         reason += "; shader sources changed: Windows d3d11_shader CTest added"
-    write_selection(platforms, cold, draft, reason, event_name, config, core_ctest=core_ctest,
-                    d3d11_build=d3d11_build, d3d11_shader=d3d11_shader)
+    sub_checks = selected_sub_checks(core_ctest, d3d11_build, d3d11_shader)
+    reference, tree, note = reuse_tested_tree(event_name, config, platforms, cold, draft, sub_checks,
+                                              diffs[-1] if diffs else None)
+    if reference:
+        covered = ", ".join([*(platform for platform in PLATFORMS if platform in platforms), *sorted(sub_checks)])
+        write_selection(set(), False, False, f"{note} with {covered}: platform jobs skipped (without reuse: {reason})",
+                        event_name, {**config, "mode": "reuse"}, [("reference", reference), ("tree", tree)])
+        return 0
+    reason += f"; {note}" if note else ""
+    tree = publish_tested_tree(event_name, event, config, platforms, draft, sub_checks)
+    write_selection(platforms, cold, draft, reason, event_name, config, [("tree", tree)] if tree else (),
+                    core_ctest=core_ctest, d3d11_build=d3d11_build, d3d11_shader=d3d11_shader)
     return 0
 
 
