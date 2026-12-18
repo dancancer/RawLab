@@ -956,6 +956,92 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn("tar -xOf ~/rawlab-jit-mini.tar scripts/ci/jit/install-mini-owner.sh | \\\n"
                       "#     sudo bash -s -- --commit", mini)
 
+    FAKE_LAUNCHCTL = """#!/bin/bash
+# A launchd stand-in: a booted-out service stays visible for $state/linger more prints, and a
+# bootstrap fails while it does (as on the mini) or while $state/fail counts down.
+state="$FAKE_STATE"
+echo "$*" >> "$state/calls"
+count() { cat "$state/$1" 2>/dev/null || echo 0; }
+case "$1" in
+  bootout)
+    [ -e "$state/loaded" ] || exit 3
+    rm -f "$state/loaded"
+    echo "$LINGER" > "$state/linger" ;;
+  print)
+    if [ -e "$state/loaded" ]; then printf '\tstate = %s\n\tpid = 42\n' "$RUN_STATE"; exit 0; fi
+    left=$(count linger)
+    [ "$left" -gt 0 ] || exit 113
+    echo $((left - 1)) > "$state/linger"
+    printf '\tstate = running\n' ;;
+  bootstrap)
+    left=$(count linger) fails=$(count fail)
+    if [ "$left" -gt 0 ] || [ "$fails" -gt 0 ]; then
+      echo $((fails > 0 ? fails - 1 : 0)) > "$state/fail"
+      echo "Bootstrap failed: 5: Input/output error" >&2
+      exit 5
+    fi
+    touch "$state/loaded" ;;
+esac
+"""
+
+    def load_agent(self, directory, linger=0, fail=0, run_state="running", loaded=True):
+        """Run install-mini-owner.sh's load_agent against FAKE_LAUNCHCTL (sleep stubbed out)."""
+        text = (self.JIT / "install-mini-owner.sh").read_text()
+        function = "load_agent() {" + text.split("\nload_agent() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+        settings = "".join(line + "\n" for line in text.splitlines()
+                           if line.split("=", 1)[0] in ("ACCOUNT", "AGENT", "LABEL"))
+        state = Path(directory, "state")
+        state.mkdir()
+        if loaded:
+            (state / "loaded").write_text("")
+        (state / "fail").write_text(str(fail))
+        fake = Path(directory, "launchctl")
+        fake.write_text(self.FAKE_LAUNCHCTL)
+        fake.chmod(0o755)
+        script = (settings + f'LAUNCHCTL="{fake}"\n' + "say() { printf '%s\\n' \"$*\"; }\n"
+                  + 'sleep() { echo "sleep $*" >> "$FAKE_STATE/calls"; }\n' + function
+                  + 'set -euo pipefail\nload_agent 502 || exit 1\n')
+        result = subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, timeout=30,
+                                env={"PATH": "/usr/bin:/bin", "FAKE_STATE": str(state), "LINGER": str(linger),
+                                     "RUN_STATE": run_state})
+        calls = (state / "calls").read_text().splitlines()
+        return result, calls
+
+    @unittest.skipIf(os.name == "nt", "bash")
+    def test_the_agent_is_reloaded_only_after_the_old_one_is_gone_and_must_run(self):
+        # Go-live: a bootstrap right after bootout failed on the mini and left the agent unloaded.
+        label, agent = "com.rawlab.jit-launcher", "/Library/LaunchAgents/com.rawlab.jit-launcher.plist"
+        recovery = f"launchctl bootstrap gui/$(id -u) {agent}"
+        with tempfile.TemporaryDirectory() as directory:
+            result, calls = self.load_agent(directory, linger=3)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("state = running", result.stdout)
+            self.assertEqual([call for call in calls if call.startswith("bootstrap")], [f"bootstrap gui/502 {agent}"])
+            # It waited: the bootstrap comes after the last print that still showed the old service.
+            self.assertEqual(calls[:6], [f"bootout gui/502/{label}"] + [f"print gui/502/{label}", "sleep 1"] * 2
+                             + [f"print gui/502/{label}"])
+        for case, settings in (("no agent loaded before", {"loaded": False}),
+                               ("bootstrap fails twice, then works", {"fail": 2})):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                result, calls = self.load_agent(directory, **settings)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(sum(call.startswith("bootstrap") for call in calls), settings.get("fail", 0) + 1)
+        with tempfile.TemporaryDirectory() as directory:
+            result, calls = self.load_agent(directory, fail=99)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(sum(call.startswith("bootstrap") for call in calls), 5)
+            self.assertIn(recovery, result.stderr)
+            self.assertIn("As rawlab-ci, run:", result.stderr)
+        with tempfile.TemporaryDirectory() as directory:
+            result, calls = self.load_agent(directory, run_state="spawn scheduled")
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("loaded but not running", result.stderr)
+            self.assertIn("state = spawn scheduled", result.stderr)
+        mini = (self.JIT / "install-mini-owner.sh").read_text()
+        self.assertIn("\nLAUNCHCTL=/bin/launchctl\n", mini)  # set by the script, not taken from the environment
+        self.assertIn('  load_agent "$uid" || exit 1\n', mini)
+        self.assertNotIn("/bin/launchctl bootstrap", mini)
+
     def test_the_mini_gets_the_hook_shell_the_launcher_puts_first_on_path(self):
         # Review L-2: the launcher refuses to start a runner unless the hook's bash is this link.
         # Round-4 low-1: the same for the tar the worker unpacks the job's actions with.

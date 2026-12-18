@@ -38,6 +38,7 @@ SHIMS="bash /bin/bash
 tar /usr/bin/tar"
 AGENT=/Library/LaunchAgents/com.rawlab.jit-launcher.plist
 LABEL=com.rawlab.jit-launcher
+LAUNCHCTL=/bin/launchctl
 CONFIG=/Volumes/RawLabCI/jit/launcher.json
 PYTHON=/Library/Developer/CommandLineTools/usr/bin/python3
 # archive member -> installed path and mode
@@ -48,6 +49,39 @@ scripts/ci/jit/com.rawlab.jit-launcher.plist $AGENT 644"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'install-mini-owner: %s\n' "$*" >&2; exit 1; }
+
+# (Re)load the agent into gui/<uid>. launchd removes a booted-out service asynchronously, and a
+# bootstrap issued while the old one is still there fails ("Bootstrap failed: 5: Input/output
+# error"); on the mini that left the agent unloaded. So wait until the old service is gone, retry
+# the bootstrap, and only report success once launchd shows it running.
+load_agent() {
+  local domain="gui/$1" _wait _try _poll
+  "$LAUNCHCTL" bootout "$domain/$LABEL" 2>/dev/null && say "stopped the running agent"
+  for _wait in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    "$LAUNCHCTL" print "$domain/$LABEL" >/dev/null 2>&1 || break
+    sleep 1
+  done
+  for _try in 1 2 3 4 5; do
+    if "$LAUNCHCTL" bootstrap "$domain" "$AGENT"; then
+      for _poll in 1 2 3 4 5 6 7 8 9 10; do
+        # grep reads all of it (no -q): an early exit could SIGPIPE launchctl and, with pipefail,
+        # turn a match into a failure.
+        if "$LAUNCHCTL" print "$domain/$LABEL" 2>/dev/null | /usr/bin/grep -E '^[[:space:]]*state = running$' >/dev/null; then
+          say "loaded $LABEL into $ACCOUNT's login session ($domain): state = running"
+          return 0
+        fi
+        sleep 1
+      done
+      "$LAUNCHCTL" print "$domain/$LABEL" 2>/dev/null | /usr/bin/grep -E '^[[:space:]]*(state|pid|last exit code) =' >&2 || true
+      printf 'install-mini-owner: %s is loaded but not running; see /Volumes/RawLabCI/jit/logs/launcher.log\n' "$LABEL" >&2
+      return 1
+    fi
+    sleep 2
+  done
+  printf 'install-mini-owner: could not load %s into %s. As %s, run:\n  launchctl bootstrap gui/$(id -u) %s\n' \
+    "$LABEL" "$domain" "$ACCOUNT" "$AGENT" >&2
+  return 1
+}
 
 commit='' archive='' dry_run=0
 while [ $# -gt 0 ]; do
@@ -202,12 +236,8 @@ if [ -e "$home/Library/LaunchAgents/$LABEL.plist" ]; then
   die "remove $home/Library/LaunchAgents/$LABEL.plist first: that copy is $ACCOUNT's own and starts the launcher from a path $ACCOUNT can change"
 fi
 [ -f "$CONFIG" ] || say "warning: $CONFIG is missing; the launcher will exit until it exists"
-if /bin/launchctl print "gui/$uid" >/dev/null 2>&1; then
-  /bin/launchctl bootout "gui/$uid/$LABEL" 2>/dev/null && say "stopped the running agent" || true
-  /bin/launchctl bootstrap "gui/$uid" "$AGENT"
-  say "loaded $LABEL into $ACCOUNT's login session (gui/$uid)"
-  sleep 3
-  /bin/launchctl print "gui/$uid/$LABEL" | /usr/bin/grep -E '^[[:space:]]*(state|pid|last exit code) =' || true
+if "$LAUNCHCTL" print "gui/$uid" >/dev/null 2>&1; then
+  load_agent "$uid" || exit 1
 else
   say "$ACCOUNT has no login session now: log in as $ACCOUNT (or restart with automatic login) and the agent starts by itself"
 fi

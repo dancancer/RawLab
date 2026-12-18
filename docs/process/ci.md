@@ -249,7 +249,9 @@ again safely. `install-mini-owner.sh` runs from the archive itself
 (`tar -xOf ~/rawlab-jit-mini.tar scripts/ci/jit/install-mini-owner.sh | sudo bash -s -- ...`), refuses
 a symlinked archive or one that `rawlab-ci` could replace (the file or any folder above it), copies
 it into a fresh root-owned folder and reads only that copy; it also checks that `rawlab-ci` can read
-but not write the installed files and loads the agent into `rawlab-ci`'s login session. `serve` refuses to start
+but not write the installed files and loads the agent into `rawlab-ci`'s login session (it waits until a
+booted-out copy is gone, retries the bootstrap and fails unless launchd shows `state = running`, printing
+the command `rawlab-ci` can run to load it). `serve` refuses to start
 while the launcher, guard, wrapper or a link in the hook shell folder is owned or writable by its own account, and the
 hook path and shell folder come from the launcher's install directory, never from the config.
 
