@@ -704,6 +704,11 @@ class InstallScriptTests(unittest.TestCase):
                 text = (self.JIT / script).read_text()
                 self.assertIn("set -euo pipefail", text)
                 self.assertNotIn("/Users/", text)
+        # The commit id inside an archive is only a label: the owner script runs as root and must not
+        # take an archive the CI account could swap.
+        mini = (self.JIT / "install-mini-owner.sh").read_text()
+        self.assertIn('for path in "$archive" "$(dirname "$archive")"; do\n'
+                      '    if /usr/bin/sudo -u "$ACCOUNT" /bin/test -w "$path"; then', mini)
 
     def run_script(self, script, archive, commit=COMMIT):
         return subprocess.run(["/bin/bash", str(self.JIT / script), "--commit", commit, "--archive", str(archive),

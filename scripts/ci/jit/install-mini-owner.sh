@@ -10,6 +10,9 @@
 #     scripts/ci/runner_job_guard.py scripts/ci/jit/job-started.sh \
 #     scripts/ci/jit/com.rawlab.jit-launcher.plist scripts/ci/jit/install-mini-owner.sh
 #
+# Build it from your own checkout and keep it where the CI account cannot write; the script refuses
+# an archive or folder the CI account could change. It prints the SHA-256 of every file, to compare
+# with `git show <commit>:<path> | shasum -a 256` on a checkout you trust.
 # It checks that the archive was made from that commit (git archive records the commit id),
 # installs the launcher, the job-started guard and its wrapper root-owned in
 # /usr/local/libexec/rawlab-jit and the LaunchAgent root-owned in /Library/LaunchAgents (the CI
@@ -48,6 +51,15 @@ done
 [ -f "$archive" ] || die "--archive $archive is not a file"
 [ -x "$PYTHON" ] || die "$PYTHON is missing: install the Command Line Tools (xcode-select --install)"
 if [ "$dry_run" = 0 ] && [ "$(id -u)" != 0 ]; then die "run it with sudo"; fi
+# The commit id inside an archive is only a label: build the archive yourself and keep it where the
+# CI account cannot swap it.
+if [ "$dry_run" = 0 ] && id "$ACCOUNT" >/dev/null 2>&1; then
+  for path in "$archive" "$(dirname "$archive")"; do
+    if /usr/bin/sudo -u "$ACCOUNT" /bin/test -w "$path"; then
+      die "$ACCOUNT can write $path: build the archive in a folder only you can write, such as your home folder"
+    fi
+  done
+fi
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
