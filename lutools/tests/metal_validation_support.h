@@ -10,6 +10,7 @@
 #include <mach-o/dyld.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 #include <cstdint>
@@ -48,6 +49,25 @@ inline std::string metalDeviceName() {
 }
 #endif
 
+// 托管 macOS 虚拟机的 Metal 设备名（#695 诊断运行实测）：arm64 是 "Apple Paravirtual device"，
+// x86_64 是 "Apple Paravirtualized Graphics Device"。
+inline bool isParavirtualMetalDeviceName(const std::string& name) {
+    return name.find("Paravirtual") != std::string::npos;
+}
+
+// 内核检测到自己运行在虚拟机里时 kern.hv_vmm_present 为 1；查不到按 0 处理。
+inline bool hostHypervisorPresent() {
+    int value = 0;
+    size_t size = sizeof(value);
+    return sysctlbyname("kern.hv_vmm_present", &value, &size, nullptr, 0) == 0 && value != 0;
+}
+
+// 虚拟化显卡：设备名带 Paravirtual，或整台机器在虚拟机里。两个信号相互独立，
+// 设备改名时仍能靠后者识别。真实 Apple GPU 两者都不满足。
+inline bool isVirtualizedMetalDevice(const std::string& deviceName, bool hypervisorPresent) {
+    return isParavirtualMetalDeviceName(deviceName) || hypervisorPresent;
+}
+
 // 在 main 开头、任何其他 Metal 调用之前调用。
 inline void waiveShaderValidationOnParavirtualDevice(char** argv) {
     if (const char* waived = std::getenv("RAWLAB_SHADER_VALIDATION_WAIVED")) {
@@ -59,7 +79,7 @@ inline void waiveShaderValidationOnParavirtualDevice(char** argv) {
     }
     if (!std::getenv("MTL_SHADER_VALIDATION")) return;
     const std::string name = metalDeviceName();
-    if (name.find("Paravirtual") == std::string::npos) return;
+    if (!isParavirtualMetalDeviceName(name)) return;
     uint32_t size = 0;
     _NSGetExecutablePath(nullptr, &size);
     std::vector<char> path(size + 1, '\0');
