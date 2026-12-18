@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from unittest import mock
 import urllib.parse
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1094,6 +1095,586 @@ class D3D11ShaderSelectionTests(unittest.TestCase):
         manual["changes"]["outputs"].update(scope="windows", contracts="false")
         manual["contracts"]["result"] = "skipped"
         self.assertTrue(any("belongs to automatic models runs" in error for error in selection.verify(manual)))
+
+
+
+TREE = "1" * 40
+OTHER_TREE = "2" * 40
+
+
+def record_archive(record, name=None):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as bundle:
+        bundle.writestr(name or selection.TREE_RECORD_FILE, record if isinstance(record, (str, bytes)) else json.dumps(record))
+    return buffer.getvalue()
+
+
+class TreeReuseLookupTests(unittest.TestCase):
+    """github_tree_reference against a scripted API; no network."""
+
+    WORKFLOW_ID = 7
+    REPOSITORY = "o/r"
+
+    @staticmethod
+    def run_payload(run_id, **fields):
+        run = {"id": run_id, "workflow_id": TreeReuseLookupTests.WORKFLOW_ID, "event": "pull_request",
+               "head_repository": {"full_name": TreeReuseLookupTests.REPOSITORY}, "status": "completed",
+               "conclusion": "success", "head_sha": f"head{run_id}"}
+        run.update(fields)
+        return run
+
+    @staticmethod
+    def record(run_id, **fields):
+        record = {"version": selection.TREE_RECORD_VERSION, "tree": TREE, "merge_sha": "m", "head_sha": f"head{run_id}",
+                  "base_sha": "b", "event": "pull_request", "pull_request": 5, "draft": False, "mode": "automatic",
+                  "checks": "models", "platforms": ["android", "macos", "windows"], "sub_checks": ["core_ctest"]}
+        record.update(fields)
+        return record
+
+    @staticmethod
+    def artifact(artifact_id, run_id, **fields):
+        artifact = {"id": artifact_id, "name": selection.TREE_ARTIFACT_PREFIX + TREE, "expired": False, "size_in_bytes": 400,
+                    "workflow_run": {"id": run_id, "repository_id": 1, "head_repository_id": 1, "head_sha": f"head{run_id}"}}
+        artifact.update(fields)
+        return artifact
+
+    def lookup(self, artifacts, runs=None, records=None, platforms=("macos", "windows"), sub_checks=("core_ctest",),
+               get_error=None, download_error=None, merged_head="head3"):
+        """Run the lookup; `artifacts` is a list of pages or a callable returning one page per call.
+
+        The push merged `merged_head`; runs default to head `head<run id>`, so run 3 is that head's run.
+        """
+        calls, names = [], []
+        runs = runs or {}
+        records = records or {}
+        pages = artifacts if callable(artifacts) else (lambda page: artifacts[page - 1] if page <= len(artifacts) else [])
+
+        def get(path):
+            calls.append(path)
+            if get_error and get_error[0] in path:
+                raise get_error[1]
+            if path == "actions/workflows/ci.yml":
+                return {"id": self.WORKFLOW_ID}
+            if path.startswith("actions/artifacts?"):
+                query = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
+                names.append(query["name"])
+                return {"artifacts": pages(int(query["page"][0]))}
+            run_id = int(path.rsplit("/", 1)[1])
+            return runs.get(run_id) or self.run_payload(run_id)
+
+        def download(path):
+            calls.append(path)
+            if download_error:
+                raise download_error
+            artifact_id = int(path.split("/")[2])
+            payload = records.get(artifact_id)
+            return payload if isinstance(payload, bytes) else record_archive(payload or self.record(artifact_id // 10))
+
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            reference, note = selection.github_tree_reference(TREE, merged_head, set(platforms), set(sub_checks),
+                                                              "ci.yml", repository=self.REPOSITORY, get=get,
+                                                              download=download)
+        self.log = log.getvalue()
+        self.assertTrue(all(name == [selection.TREE_ARTIFACT_PREFIX + TREE] for name in names), names)
+        return reference, note, calls
+
+    def test_a_passing_same_repository_run_of_this_tree_is_reused(self):
+        reference, note, calls = self.lookup([[self.artifact(30, 3)]])
+        self.assertEqual(reference, 3)
+        self.assertIn(TREE, note)
+        self.assertEqual(calls, ["actions/workflows/ci.yml",
+                                 f"actions/artifacts?name={selection.TREE_ARTIFACT_PREFIX}{TREE}&per_page=20&page=1",
+                                 "actions/runs/3", "actions/artifacts/30/zip"])
+
+    def test_no_record_or_another_tree_is_not_reused(self):
+        self.assertEqual(self.lookup([[]])[:2], (None, f"no pull_request run published tree {TREE}"))
+        # The name filter is exact on GitHub; a listing that ignored it must still not match.
+        renamed = self.artifact(30, 3, name=selection.TREE_ARTIFACT_PREFIX + OTHER_TREE)
+        self.assertIsNone(self.lookup([[renamed]])[0])
+        reference, note, _ = self.lookup([[self.artifact(30, 3)]], records={30: record_archive(self.record(3, tree=OTHER_TREE))})
+        self.assertIsNone(reference)
+        self.assertIn("tested another tree", note)
+
+    def test_fork_runs_are_not_reused(self):
+        reference, note, calls = self.lookup([[self.artifact(30, 3)]],
+                                             runs={3: self.run_payload(3, head_repository={"full_name": "fork/r"})})
+        self.assertIsNone(reference)
+        self.assertIn("head repository is not this repository", note)
+        self.assertNotIn("actions/artifacts/30/zip", calls, "a fork's record is never read")
+        for head in (None, {}):
+            with self.subTest(head_repository=head):
+                self.assertIsNone(self.lookup([[self.artifact(30, 3)]], runs={3: self.run_payload(3, head_repository=head)})[0])
+        fork_artifact = self.artifact(30, 3, workflow_run={"id": 3, "repository_id": 1, "head_repository_id": 2})
+        reference, _, calls = self.lookup([[fork_artifact]])
+        self.assertIsNone(reference)
+        self.assertNotIn("actions/runs/3", calls)
+
+    def test_a_record_from_an_unmerged_pull_request_is_rejected(self):
+        # PR 9 is open in this repository, never merged; its run passed under the same workflow id
+        # (its own ci.yml) and published a record for the tree this push happens to have.
+        forged = self.artifact(90, 9)
+        reference, note, calls = self.lookup([[forged]], records={90: record_archive(
+            self.record(9, platforms=list(selection.PLATFORMS), sub_checks=list(selection.SUB_CHECKS)))})
+        self.assertIsNone(reference)
+        self.assertIn("not a run of the head this push merged", note)
+        self.assertNotIn("actions/artifacts/90/zip", calls, "the record of another head is never read")
+        # The run of the head the push merged still vouches for the tree.
+        self.assertEqual(self.lookup([[forged, self.artifact(30, 3)]])[0], 3)
+
+    def test_unfinished_runs_are_not_reused(self):
+        # A re-run attempt in progress may still carry the previous attempt's conclusion.
+        for status in ("queued", "in_progress", "waiting", None):
+            for conclusion in (None, "success"):
+                with self.subTest(status=status, conclusion=conclusion):
+                    run = self.run_payload(3, status=status, conclusion=conclusion)
+                    self.assertIsNone(self.lookup([[self.artifact(30, 3)]], runs={3: run})[0])
+
+    def test_failed_or_cancelled_runs_are_not_reused(self):
+        for conclusion in ("failure", "cancelled", "skipped", "timed_out", "action_required", "neutral", None):
+            with self.subTest(conclusion=conclusion):
+                run = self.run_payload(3, conclusion=conclusion)
+                reference, note, _ = self.lookup([[self.artifact(30, 3)]], runs={3: run})
+                self.assertIsNone(reference)
+                self.assertIn(f"conclusion {conclusion}", note)
+
+    def test_other_workflows_and_events_are_not_reused(self):
+        for fields in ({"workflow_id": 8}, {"workflow_id": None}, {"event": "push"}, {"event": "workflow_dispatch"}):
+            with self.subTest(**fields):
+                self.assertIsNone(self.lookup([[self.artifact(30, 3)]], runs={3: self.run_payload(3, **fields)})[0])
+
+    def test_draft_and_edit_records_are_not_reused(self):
+        for fields in ({"draft": True}, {"draft": None}, {"draft": "false"}, {"mode": "edit"}, {"mode": "manual"},
+                       {"event": "push"}):
+            with self.subTest(**fields):
+                records = {30: record_archive(self.record(3, **fields))}
+                self.assertIsNone(self.lookup([[self.artifact(30, 3)]], records=records)[0])
+
+    def test_another_check_group_is_not_reused(self):
+        for checks in ("full", "build", "native", "contracts", None):
+            with self.subTest(checks=checks):
+                reference, note, _ = self.lookup([[self.artifact(30, 3)]], records={30: record_archive(self.record(3, checks=checks))})
+                self.assertIsNone(reference)
+                self.assertIn(f"check group {checks}", note)
+
+    def test_records_that_skipped_a_selected_check_are_not_reused(self):
+        for fields, missing in (({"platforms": ["macos"]}, "windows"), ({"platforms": []}, "macos, windows"),
+                                ({"sub_checks": []}, "core_ctest"), ({"sub_checks": ["d3d11_shader"]}, "core_ctest")):
+            with self.subTest(**fields):
+                reference, note, _ = self.lookup([[self.artifact(30, 3)]], records={30: record_archive(self.record(3, **fields))})
+                self.assertIsNone(reference)
+                self.assertIn(f"did not run {missing}", note)
+        for fields in ({"platforms": "macos,windows"}, {"platforms": None}, {"sub_checks": [1]}):
+            with self.subTest(unreadable=fields):
+                self.assertIsNone(self.lookup([[self.artifact(30, 3)]], records={30: record_archive(self.record(3, **fields))})[0])
+        # A run that checked more than this push selects covers it.
+        self.assertEqual(self.lookup([[self.artifact(30, 3)]], platforms=("macos",), sub_checks=())[0], 3)
+
+    def test_the_record_must_belong_to_the_run_the_api_reports(self):
+        records = {30: record_archive(self.record(3, head_sha="someone-else"))}
+        reference, note, _ = self.lookup([[self.artifact(30, 3)]], records=records)
+        self.assertIsNone(reference)
+        self.assertIn("record head differs", note)
+        for fields in ({"version": 2}, {"version": None}):
+            with self.subTest(**fields):
+                self.assertIsNone(self.lookup([[self.artifact(30, 3)]], records={30: record_archive(self.record(3, **fields))})[0])
+
+    def test_a_later_candidate_can_vouch_for_the_tree(self):
+        # A reopened pull request runs the same head on the same base again: same tree, another run.
+        artifacts = [[self.artifact(40, 4), self.artifact(30, 3)]]
+        reference, _, calls = self.lookup(artifacts, runs={4: self.run_payload(4, conclusion="failure", head_sha="head3")})
+        self.assertEqual(reference, 3)
+        self.assertNotIn("actions/artifacts/40/zip", calls)
+
+    def test_expired_or_oversized_records_are_not_read(self):
+        for fields in ({"expired": True}, {"expired": None}, {"size_in_bytes": selection.TREE_RECORD_BYTES + 1},
+                       {"size_in_bytes": None}):
+            with self.subTest(**fields):
+                reference, _, calls = self.lookup([[self.artifact(30, 3, **fields)]])
+                self.assertIsNone(reference)
+                self.assertNotIn("actions/artifacts/30/zip", calls)
+
+    def test_lookup_errors_fail_closed(self):
+        import urllib.error
+        url = "https://api.github.com/repos/o/r/actions/artifacts"
+        for label, kwargs in (
+                ("transport", {"get_error": ("actions/artifacts?", urllib.error.URLError("unreachable"))}),
+                ("http 403", {"get_error": ("actions/runs/", urllib.error.HTTPError(url, 403, "rate limited", {}, None))}),
+                ("workflow", {"get_error": ("actions/workflows/", KeyError("id"))}),
+                ("download 410", {"download_error": urllib.error.HTTPError(url, 410, "Gone", {}, None)}),
+                ("download timeout", {"download_error": TimeoutError("timed out")}),
+                ("not a zip", {"records": {30: b"<html>error</html>"}}),
+                ("no record file", {"records": {30: record_archive(self.record(3), name="other.json")}}),
+                ("not json", {"records": {30: record_archive("{not json")}}),
+                ("not an object", {"records": {30: record_archive("[1, 2]")}})):
+            with self.subTest(label):
+                reference, note, _ = self.lookup([[self.artifact(30, 3)]], **kwargs)
+                self.assertIsNone(reference)
+        for label, artifact in (("no run", {"id": 30, "name": selection.TREE_ARTIFACT_PREFIX + TREE, "expired": False}),
+                                ("null run", self.artifact(30, 3, workflow_run=None))):
+            with self.subTest(label):
+                reference, note, _ = self.lookup([[artifact]])
+                self.assertIsNone(reference)
+                self.assertIn("lookup failed", note)
+
+    def test_any_other_failure_falls_back_to_the_push_checks_with_one_log_line(self):
+        import http.client
+        import zlib
+        nested = "[" * 100000 + "]" * 100000
+        for label, kwargs in (
+                ("truncated body", {"download_error": http.client.IncompleteRead(b"partial", 10)}),
+                ("corrupt deflate", {"download_error": zlib.error("invalid stored block lengths")}),
+                ("encrypted zip", {"download_error": RuntimeError("File is encrypted, password required")}),
+                ("unsupported compression", {"download_error": NotImplementedError("compression method")}),
+                ("deeply nested json", {"records": {30: record_archive(nested)}}),
+                ("listing", {"get_error": ("actions/artifacts?", RuntimeError("unexpected"))})):
+            with self.subTest(label):
+                reference, note, _ = self.lookup([[self.artifact(30, 3)]], **kwargs)
+                self.assertIsNone(reference)
+                self.assertIn("lookup failed", note)
+                warnings = [line for line in self.log.splitlines() if line.startswith("::warning::")]
+                self.assertEqual(len(warnings), 1, self.log)
+                self.assertIn("running this push's own checks", warnings[0])
+
+    def test_pagination_and_candidates_are_bounded(self):
+        pages = []
+        def endless(page):
+            pages.append(page)
+            return [self.artifact(page * 1000 + index * 10, page * 100 + index)
+                    for index in range(selection.TREE_ARTIFACT_PAGE_SIZE)]
+        failing = lambda run_id: self.run_payload(run_id, conclusion="failure")
+        runs = {page * 100 + index: failing(page * 100 + index)
+                for page in range(1, 5) for index in range(selection.TREE_ARTIFACT_PAGE_SIZE)}
+        reference, _, calls = self.lookup(endless, runs=runs)
+        self.assertIsNone(reference)
+        self.assertEqual(pages, list(range(1, selection.TREE_ARTIFACT_PAGES + 1)))
+        self.assertEqual(len([path for path in calls if path.startswith("actions/runs/")]), selection.TREE_CANDIDATES)
+        self.assertLessEqual(len(calls), 1 + selection.TREE_ARTIFACT_PAGES + 2 * selection.TREE_CANDIDATES)
+        # A short page ends the listing.
+        pages.clear()
+        self.lookup(lambda page: pages.append(page) or [self.artifact(30, 3)])
+        self.assertEqual(pages, [1])
+
+
+class TreeReuseDownloadTransportTests(unittest.TestCase):
+    """_github_download through urllib's real redirect handling, against a local server only."""
+
+    def test_the_token_reaches_the_api_but_not_the_storage_redirect(self):
+        import http.server
+        import threading
+        seen = {}
+        archive = record_archive({"tree": TREE})
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen[self.path.split("?")[0]] = self.headers.get("Authorization")
+                if self.path.startswith("/api/repos/o/r/actions/artifacts/30/zip"):
+                    self.send_response(302)
+                    self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/storage/blob?sig=x")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(archive)))
+                self.end_headers()
+                self.wfile.write(archive)
+
+            def log_message(self, *_):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        env = {"GITHUB_API_URL": f"http://127.0.0.1:{server.server_port}/api", "GITHUB_REPOSITORY": "o/r",
+               "GITHUB_TOKEN": "fake-token-for-tests"}
+        try:
+            with mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch.dict(os.environ, {"no_proxy": "*", "NO_PROXY": "*"}):
+                data = selection._github_download("actions/artifacts/30/zip")
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(data, archive)
+        self.assertEqual(seen, {"/api/repos/o/r/actions/artifacts/30/zip": "Bearer fake-token-for-tests",
+                                "/storage/blob": None})
+
+    def test_oversized_archives_are_refused(self):
+        class Response(io.BytesIO):
+            def __enter__(self):
+                return self
+        big = Response(b"x" * (selection.TREE_RECORD_BYTES + 1))
+        env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t"}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(selection.urllib.request, "urlopen", lambda request, timeout=None: big):
+            with self.assertRaises(ValueError):
+                selection._github_download("actions/artifacts/30/zip")
+
+
+class TreeReuseEligibilityTests(unittest.TestCase):
+    """Which runs may look up a tested tree at all, and what a pull_request run records."""
+
+    MODELS = {"mode": "automatic", "platform": "affected", "checks": "models", "contracts": True}
+
+    def blocker(self, event_name="push", ref=selection.REUSE_REF, config=None, platforms=("macos",), cold=False,
+                draft=False, paths=("RawLabMac/Sources/A.swift",)):
+        return selection.tree_reuse_blocker(event_name, ref, config or self.MODELS, set(platforms), cold, draft,
+                                            None if paths is None else list(paths))
+
+    def test_only_ordinary_development_pushes_may_reuse(self):
+        self.assertIsNone(self.blocker())
+        for label, kwargs in (("pull request", {"event_name": "pull_request", "ref": "refs/pull/1/merge"}),
+                              ("manual", {"event_name": "workflow_dispatch",
+                                          "config": {**self.MODELS, "mode": "manual", "platform": "all"}}),
+                              ("schedule", {"event_name": "schedule"}),
+                              ("main push", {"ref": "refs/heads/main"}),
+                              ("release push", {"ref": "refs/heads/release/0.18.0"}),
+                              ("hotfix push", {"ref": "refs/heads/hotfix/x"}),
+                              ("full group", {"config": {**self.MODELS, "checks": "full"}}),
+                              ("build group", {"config": {**self.MODELS, "checks": "build"}}),
+                              ("cold", {"cold": True}),
+                              ("draft", {"draft": True}),
+                              ("no platform", {"platforms": ()}),
+                              ("diff unavailable", {"paths": None})):
+            with self.subTest(label):
+                self.assertIsNotNone(self.blocker(**kwargs))
+
+    def test_exact_cache_key_inputs_make_the_push_run_in_full(self):
+        for path in (".github/workflows/ci.yml", "scripts/ci/affected_platforms.py", "scripts/ci/native_cache.py",
+                     "Shared/assets-manifest.json", "lutools/x3f-bridge/src/lib.rs", "lutools/x3f-bridge/Cargo.lock",
+                     "lutools/cmake/LibRawSources.cmake", "lutools/cmake/libraw/CMakeLists.txt",
+                     "lutools/third_party/lensfun/db.xml", "lutools/third_party/libraw/version.txt",
+                     "RawLabMac/build-dependencies.sh", "RawLabMac/build.sh", "RawLabWindows/build.ps1",
+                     "RawLabAndroid/settings.gradle.kts", "RawLabAndroid/app/build.gradle.kts",
+                     "lutools/platform/ios/build-framework.sh"):
+            with self.subTest(path=path):
+                self.assertTrue(selection.cache_key_input(path))
+                self.assertIn("exact cache key inputs changed", self.blocker(paths=("README.md", path)))
+        for path in ("lutools/src/core/pipeline.cpp", "RawLabMac/Sources/Editor/A.swift", "RawLabMac/tests/edit-model.sh",
+                     "lutools/third_party/lensfun/data/db/x.xml", "lutools/cmake/README", "RawLabAndroid/app/src/main/A.kt",
+                     "scripts/ci/test_workflow.py", ".github/workflows/ci-retry.yml", "Shared/assets-manifest.jsonx"):
+            with self.subTest(path=path):
+                self.assertFalse(selection.cache_key_input(path))
+
+    def pull_event(self, head="o/r", base="o/r", draft=False):
+        event = pull(draft=draft)
+        event["pull_request"].update(number=9)
+        event["pull_request"]["head"].update(sha="h", repo=None if head is None else {"full_name": head})
+        event["pull_request"]["base"]["repo"] = {"full_name": base}
+        return event
+
+    def record(self, event_name="pull_request", event=None, config=None, platforms=("macos", "android"), draft=False,
+               sub_checks=("core_ctest",)):
+        revisions = lambda: (TREE, "merge", "base")
+        return selection.tested_tree_record(event_name, event or self.pull_event(), config or self.MODELS,
+                                            set(platforms), draft, set(sub_checks), revisions)
+
+    def test_ready_internal_pull_requests_record_what_they_test(self):
+        self.assertEqual(self.record(), {
+            "version": selection.TREE_RECORD_VERSION, "tree": TREE, "merge_sha": "merge", "head_sha": "h",
+            "base_sha": "base", "event": "pull_request", "pull_request": 9, "draft": False, "mode": "automatic",
+            "checks": "models", "platforms": ["android", "macos"], "sub_checks": ["core_ctest"]})
+
+    def test_forks_drafts_and_other_events_record_nothing(self):
+        for label, kwargs in (("fork", {"event": self.pull_event(head="fork/r")}),
+                              ("deleted fork", {"event": self.pull_event(head=None)}),
+                              ("no repositories", {"event": pull()}),
+                              ("draft flag", {"draft": True}),
+                              ("draft payload", {"event": self.pull_event(draft=True)}),
+                              ("no platform", {"platforms": ()}),
+                              ("full release gate", {"config": {**self.MODELS, "checks": "full"}}),
+                              ("push", {"event_name": "push", "event": {}}),
+                              ("edit", {"config": {**self.MODELS, "mode": "edit"}}),
+                              ("manual", {"event_name": "workflow_dispatch", "config": {**self.MODELS, "mode": "manual"}})):
+            with self.subTest(label):
+                self.assertIsNone(self.record(**kwargs))
+
+    def test_the_record_leaves_the_selection_as_one_output_line(self):
+        revisions = lambda: (TREE, "merge", "base")
+        args = ("pull_request", self.pull_event(), self.MODELS, {"macos"}, False, set())
+        outputs = dict(selection.tested_tree_outputs(*args, revisions=revisions))
+        self.assertEqual(set(outputs), {"tree", "record"})
+        self.assertEqual(outputs["tree"], TREE)
+        self.assertNotIn("\n", outputs["record"])
+        self.assertEqual(json.loads(outputs["record"]), self.record(platforms=("macos",), sub_checks=()))
+        fork = ("pull_request", self.pull_event(head="fork/r"), self.MODELS, {"macos"}, False, set())
+        self.assertEqual(selection.tested_tree_outputs(*fork, revisions=revisions), [])
+        def broken():
+            raise subprocess.CalledProcessError(128, "git rev-parse")
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            self.assertEqual(selection.tested_tree_outputs(*args, revisions=broken), [])
+        self.assertIn("::warning::", log.getvalue())
+
+    def test_only_a_merge_commit_names_the_head_it_merged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def git(*args):
+                return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                                       "-c", "commit.gpgsign=false", *args], cwd=directory, check=True,
+                                      capture_output=True, text=True).stdout.strip()
+            git("init", "-q", "-b", "development")
+            Path(directory, "a").write_text("a")
+            git("add", "a")
+            git("commit", "-q", "-m", "base")
+            git("checkout", "-q", "-b", "feature")
+            Path(directory, "b").write_text("b")
+            git("add", "b")
+            git("commit", "-q", "-m", "feature")
+            head = git("rev-parse", "HEAD")
+            git("checkout", "-q", "development")
+            git("merge", "-q", "--no-ff", "-m", "merge", "feature")
+            with contextlib.chdir(directory):
+                self.assertEqual(selection.git_merge_revisions(), (git("rev-parse", "HEAD^{tree}"), head))
+                git("checkout", "-q", "feature")
+                with self.assertRaises(subprocess.CalledProcessError):
+                    selection.git_merge_revisions()
+
+
+class TreeReuseSelectionOutputTests(unittest.TestCase):
+    """The `select` CLI wiring on pushes and pull requests, with git and GitHub stubbed."""
+
+    def outputs(self, event_name, event, ref, files, lookup=None, merge=(TREE, "head3")):
+        with tempfile.TemporaryDirectory() as directory:
+            event_path, output_path = Path(directory, "event.json"), Path(directory, "output")
+            event_path.write_text(json.dumps(event))
+            env = {"GITHUB_EVENT_NAME": event_name, "GITHUB_EVENT_PATH": str(event_path), "GITHUB_OUTPUT": str(output_path),
+                   "GITHUB_SHA": "m", "GITHUB_REF": ref, "GITHUB_REPOSITORY": "o/r",
+                   "GITHUB_WORKFLOW_REF": f"o/r/.github/workflows/ci.yml@{ref}"}
+            calls = []
+            def tree_lookup(tree, merged_head, platforms, sub_checks, workflow):
+                calls.append((tree, merged_head, set(platforms), set(sub_checks), workflow))
+                return lookup(tree) if lookup else (None, "no pull_request run published tree")
+            def merge_revisions():
+                if merge is None:
+                    raise subprocess.CalledProcessError(128, "git rev-parse HEAD^2")
+                return merge
+            with mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch.object(sys, "argv", ["affected_platforms.py", "select"]), \
+                    mock.patch.object(selection, "git_changed_files", lambda base: list(files)), \
+                    mock.patch.object(selection, "github_last_success", lambda event: "verified"), \
+                    mock.patch.object(selection, "git_revisions", lambda: (TREE, "m", "base")), \
+                    mock.patch.object(selection, "git_merge_revisions", merge_revisions), \
+                    mock.patch.object(selection, "github_tree_reference", tree_lookup), \
+                    contextlib.redirect_stdout(io.StringIO()) as log:
+                self.assertEqual(selection.main(), 0)
+            values = dict(line.split("=", 1) for line in output_path.read_text().splitlines())
+            return values, calls, log.getvalue()
+
+    CORE_AND_WINDOWS = ("lutools/src/core/pipeline.cpp", "RawLabWindows/App.xaml.cs")
+
+    def test_a_development_push_reuses_a_run_that_covered_its_own_selection(self):
+        values, calls, log = self.outputs("push", {}, selection.REUSE_REF, self.CORE_AND_WINDOWS,
+                                             lookup=lambda tree: (77, f"pull_request run 77 verified tree {tree}"))
+        # The lookup asks for exactly what this push would have run.
+        self.assertEqual(calls, [(TREE, "head3", set(selection.PLATFORMS), {"core_ctest", "d3d11_build"}, "ci.yml")])
+        self.assertEqual({key: values[key] for key in (*selection.PLATFORMS, *selection.SUB_CHECKS)},
+                         dict.fromkeys((*selection.PLATFORMS, *selection.SUB_CHECKS), "false"))
+        self.assertEqual((values["mode"], values["reference"], values["tree"], values["contracts"], values["checks"]),
+                         ("reuse", "77", TREE, "true", "models"))
+        self.assertIn("pull_request run 77 verified tree", log)
+        needs = {"changes": {"result": "success", "outputs": values}, "contracts": {"result": "success"},
+                 "windows-batch-selection": {"result": "skipped"},
+                 **{platform: {"result": "skipped"} for platform in selection.PLATFORMS}}
+        self.assertEqual(selection.verify(needs, "push"), [])
+
+    def test_a_push_without_a_covering_run_selects_its_checks_as_before(self):
+        values, calls, log = self.outputs("push", {}, selection.REUSE_REF, ("RawLabAndroid/app/src/main/A.kt",))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual((values["mode"], values["android"], values["macos"]), ("automatic", "true", "false"))
+        self.assertNotIn("tree", values)
+        self.assertNotIn("reference", values)
+        self.assertIn("no pull_request run published tree", log)
+
+    def test_a_push_that_is_not_a_merge_commit_runs_its_own_checks(self):
+        values, calls, log = self.outputs("push", {}, selection.REUSE_REF, ("RawLabAndroid/app/src/main/A.kt",),
+                                          lookup=lambda tree: (77, "should not be asked"), merge=None)
+        self.assertEqual(calls, [])
+        self.assertEqual((values["mode"], values["android"]), ("automatic", "true"))
+        self.assertIn("no tree reuse: not a merge commit", log)
+
+    def test_pushes_that_may_not_reuse_never_look_up_a_tree(self):
+        for label, ref, files in (("cache key input", selection.REUSE_REF, (".github/workflows/ci.yml",)),
+                                  ("docs only", selection.REUSE_REF, ("docs/process/x.md",)),
+                                  ("another branch", "refs/heads/main", ("RawLabAndroid/app/src/main/A.kt",))):
+            with self.subTest(label):
+                values, calls, _ = self.outputs("push", {}, ref, files)
+                self.assertEqual(calls, [])
+                self.assertEqual(values["mode"], "automatic")
+
+    def internal_pull(self, **kwargs):
+        event = pull(**kwargs)
+        event["pull_request"].update(number=9)
+        event["pull_request"]["head"].update(sha="h", repo={"full_name": "o/r"})
+        event["pull_request"]["base"]["repo"] = {"full_name": "o/r"}
+        return event
+
+    def test_pull_requests_publish_their_tested_tree_and_never_look_one_up(self):
+        values, calls, _ = self.outputs("pull_request", self.internal_pull(), "refs/pull/9/merge",
+                                        ("RawLabAndroid/app/src/main/A.kt",))
+        self.assertEqual(calls, [])
+        self.assertEqual((values["mode"], values["tree"]), ("automatic", TREE))
+        record = json.loads(values["record"])
+        self.assertEqual((record["tree"], record["platforms"], record["sub_checks"], record["pull_request"]),
+                         (TREE, ["android"], [], 9))
+        fork = pull(external=True)
+        fork["pull_request"]["head"]["sha"] = "h"
+        release = self.internal_pull()
+        release["pull_request"]["head"]["ref"] = "release/0.18.0"
+        for label, event in (("fork", fork), ("draft", self.internal_pull(draft=True)), ("release", release)):
+            with self.subTest(label):
+                values, calls, _ = self.outputs("pull_request", event, "refs/pull/9/merge",
+                                                ("RawLabAndroid/app/src/main/A.kt",))
+                self.assertEqual(calls, [])
+                self.assertNotIn("tree", values)
+                self.assertNotIn("record", values)
+
+
+class TreeReuseVerifyTests(unittest.TestCase):
+    """CI result of a reused push: contracts ran, every platform job stayed skipped, the reference is named."""
+
+    def needs(self, **changes):
+        outputs = {**{flag: "false" for flag in (*selection.PLATFORMS, *selection.SUB_CHECKS)},
+                   "mode": "reuse", "scope": "affected", "checks": "models", "cold": "false", "draft": "false",
+                   "contracts": "true", "models": "true", "reference": "77", "tree": TREE}
+        results = {"changes": "success", "contracts": "success", "windows-batch-selection": "skipped",
+                   **{platform: "skipped" for platform in selection.PLATFORMS}}
+        for key, value in changes.items():
+            (results if key in results else outputs)[key.replace("_job", "")] = value
+        return {job: {"result": result, **({"outputs": outputs} if job == "changes" else {})}
+                for job, result in results.items()}
+
+    def test_a_reused_push_passes_only_with_its_reference(self):
+        self.assertEqual(selection.verify(self.needs(), "push"), [])
+        for label, kwargs, event in (
+                ("pull request", {}, "pull_request"), ("manual", {}, "workflow_dispatch"), ("no event", {}, None),
+                ("no reference", {"reference": ""}, "push"), ("edit verdict", {"reference": "success"}, "push"),
+                ("zero", {"reference": "0"}, "push"), ("no tree", {"tree": ""}, "push"),
+                ("short tree", {"tree": "abc"}, "push"),
+                ("platform selected", {"android": "true"}, "push"), ("sub-check", {"core_ctest": "true"}, "push"),
+                ("full", {"checks": "full"}, "push"), ("cold", {"cold": "true"}, "push"),
+                ("draft", {"draft": "true"}, "push"), ("no contracts", {"contracts": "false"}, "push"),
+                ("platform ran", {"macos": "success"}, "push"), ("platform failed", {"ios": "failure"}, "push"),
+                ("batch ran", {"windows-batch-selection": "success"}, "push"),
+                ("contracts failed", {"contracts": "failure"}, "push"),
+                ("contracts skipped", {"contracts": "skipped"}, "push"),
+                ("selection failed", {"changes": "failure"}, "push")):
+            with self.subTest(label):
+                self.assertTrue(selection.verify(self.needs(**kwargs), event))
+
+    def test_ci_result_summary_names_the_reused_run(self):
+        outputs = self.needs()["changes"]["outputs"]
+        with mock.patch.dict(os.environ, {"GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "o/r"}):
+            summary = selection.reuse_summary(outputs)
+        self.assertIn("https://github.com/o/r/actions/runs/77", summary)
+        self.assertIn(TREE, summary)
+        self.assertEqual(selection.reuse_summary({**outputs, "mode": "automatic"}), "")
+        with tempfile.TemporaryDirectory() as directory:
+            summary_path = Path(directory, "summary")
+            for needs, written in ((self.needs(), True), (self.needs(android="true"), False)):
+                summary_path.write_text("")
+                env = {"NEEDS": json.dumps(needs), "GITHUB_EVENT_NAME": "push", "GITHUB_STEP_SUMMARY": str(summary_path),
+                       "GITHUB_REPOSITORY": "o/r"}
+                with mock.patch.dict(os.environ, env, clear=True), \
+                        mock.patch.object(sys, "argv", ["affected_platforms.py", "verify"]), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(selection.main(), 0 if written else 1)
+                self.assertEqual("Platform checks reused" in summary_path.read_text(), written)
 
 
 if __name__ == "__main__":
