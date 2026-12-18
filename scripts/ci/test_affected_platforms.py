@@ -966,6 +966,12 @@ class D3D11BuildSelectionTests(unittest.TestCase):
                              changed=["lutools/src/core/AGENTS.md", "RawLabWindows/README.md"])
         self.assertEqual(mixed["d3d11_build"], "false")
 
+    def test_analog_d3d11_shader_header_alone_selects_the_standalone_d3d11_build(self):
+        # 独立 D3D11 工程编译的 d3d11_shader_tests.cpp 包含这个头文件，只改它的 PR 也要构建该工程。
+        values = self.outputs("pull_request", pull(action="synchronize"),
+                              changed=["lutools/src/analog/gpu/d3d11_analog_shaders.h"])
+        self.assertEqual((values["d3d11_build"], values["windows"]), ("true", "true"))
+
     def test_diff_failure_builds_conservatively_and_manual_dispatch_does_not_add_a_build(self):
         automatic = self.outputs("pull_request", pull(action="synchronize"),
                                  diff_error=subprocess.CalledProcessError(1, "git"))

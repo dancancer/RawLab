@@ -27,6 +27,16 @@ FORBIDDEN_ON_CI: dict[str, set[str]] = {
     "ci_windows": {"hw_gpu", "external_raw", "gles_shader", "ai_model"},
 }
 
+# Shader-compile CTests must carry a TIMEOUT no longer than this (seconds). Under ctest's 1500 s
+# default, 0.17.0's photo shader passed d3d11_shader after a 1339 s cold FXC compile on hosted
+# windows-2022 (#900). The glslang checks get lutools' RAWLAB_SHADER_COMPILE_TEST_TIMEOUT default;
+# their skip placeholders (see is_skip_placeholder) compile nothing and are exempt.
+TIMEOUT_CEILINGS: dict[str, float] = {
+    "d3d11_shader": 120.0,
+    "gles_shader": 300.0,
+    "analog_engine_shader_syntax": 300.0,
+}
+
 MACOS_COREML_HW_AI_TESTS: tuple[str, ...] = (
     "ai_session_memory",
 )
@@ -183,6 +193,33 @@ def test_environment(entry: dict) -> list[str]:
     return []
 
 
+def test_timeout(entry: dict) -> float | None:
+    for prop in entry.get("properties", []):
+        if prop.get("name") == "TIMEOUT":
+            return float(prop.get("value"))
+    return None
+
+
+def is_skip_placeholder(entry: dict) -> bool:
+    """Whether a CTest is lutools' inline placeholder for a check whose tool is missing.
+
+    When glslangValidator is missing, lutools/CMakeLists.txt registers under the real test's name exactly
+    `<python> -c "import sys; print('SKIP <name>: <reason>'); sys.exit(<code>)"` with SKIP_RETURN_CODE
+    <code>. It prints one line and exits. Anything else, such as running a script through runpy or exiting
+    with another code, is not a placeholder and needs a TIMEOUT.
+    """
+    command = entry.get("command") or []
+    skip_code = next(
+        (prop.get("value") for prop in entry.get("properties", []) if prop.get("name") == "SKIP_RETURN_CODE"),
+        None,
+    )
+    if skip_code is None or len(command) != 3 or command[1] != "-c":
+        return False
+    name = re.escape(entry.get("name", ""))
+    code = re.fullmatch(rf"import sys; print\('SKIP {name}: [^'\\\n]*'\); sys\.exit\((\d+)\)", command[2])
+    return bool(code) and int(code.group(1)) == int(skip_code)
+
+
 def test_executable_stem(entry: dict) -> str | None:
     cmd = entry.get("command") or []
     if not cmd:
@@ -225,6 +262,14 @@ def validate_ctest_inventory(
                 errors.append(
                     f"CTest {name} has semicolon-packed ENVIRONMENT entry {env_entry!r}; "
                     "pass each KEY=VALUE as a separate argument"
+                )
+        timeout_ceiling = TIMEOUT_CEILINGS.get(name)
+        if timeout_ceiling is not None and not is_skip_placeholder(entry):
+            timeout = test_timeout(entry)
+            if timeout is None or not 0 < timeout <= timeout_ceiling:
+                errors.append(
+                    f"CTest {name} must set TIMEOUT to at most {timeout_ceiling:g} s (got {timeout}); "
+                    "ctest's 1500 s default let a 1339 s shader compile pass"
                 )
         stem = test_executable_stem(entry)
         if stem:

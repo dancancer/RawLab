@@ -81,6 +81,8 @@ D3D11_BUILD_INPUT_PREFIXES = (
     "lutools/src/gpu/",
     "lutools/include/",
     "lutools/third_party/nlohmann/",
+    # d3d11_shader_tests.cpp cold-compiles the Analog kernels from analog/gpu/d3d11_analog_shaders.h.
+    "lutools/src/analog/gpu/",
 )
 D3D11_BUILD_INPUT_FILES = {"lutools/tests/d3d11_shader_tests.cpp"}
 # Shader sources whose D3D11 compile time and size the `d3d11_shader` CTest guards (#900). The

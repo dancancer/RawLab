@@ -1,6 +1,7 @@
 #include "compute_denoise.h"
 #include "compute_denoise_shader.h"
 #include "d3d11_eaw_shader.h"
+#include "d3d11_filter_shader.h"
 #include "eaw_gpu.h"
 #include "photo_film_optics_shader.h"
 #include "filter_buffer_pool.h"
@@ -30,27 +31,6 @@ struct Buffer final : FilterBuffer {
     ComPtr<ID3D11ShaderResourceView> srv;
     ComPtr<ID3D11UnorderedAccessView> uav;
 };
-const char* prefix = R"hlsl(
-#define V3 float3
-cbuffer Parameters : register(b0) {
-    uint width, height, step, level;
-    uint channels, radius, stage, count;
-    float sigma, strength, epsilon;
-    uint direction;
-    uint sourceRow, outputRow, baseIndex, firmThreshold;
-    float4 vignette, grain;
-    float4 roiRect;
-    uint4 roiFullSize;
-};
-StructuredBuffer<float> sourceA : register(t0);
-StructuredBuffer<float> sourceB : register(t1);
-RWStructuredBuffer<float> outputA : register(u0);
-RWStructuredBuffer<float> outputB : register(u1);
-float readA(uint i) { return sourceA[i]; }
-float readB(uint i) { return sourceB[i]; }
-void writeA(uint i, float value) { outputA[i] = value; }
-void writeB(uint i, float value) { outputB[i] = value; }
-)hlsl";
 class Device final : public FilterDevice {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
@@ -123,7 +103,7 @@ public:
             if (!device) throw GpuUnavailableError("No D3D11 hardware filter adapter");
 #endif
         }
-        const std::string source = std::string(prefix) + kFilmOpticsSharedShaderBody + filterShaderBody() +
+        const std::string source = std::string(d3d11FilterFloatShaderPrefix()) + kFilmOpticsSharedShaderBody + filterShaderBody() +
             "\n[numthreads(128,1,1)] void main(uint3 id : SV_DispatchThreadID) { filterPixel(baseIndex + id.x); }\n";
         const auto bytecode = compileD3D11Shader(
             "RawLab filters", source, "main", "cs_5_0",

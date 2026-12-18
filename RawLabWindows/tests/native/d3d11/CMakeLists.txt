@@ -67,4 +67,6 @@ add_test(NAME d3d11_first_filter_error_warp COMMAND d3d11_trio_tests first-filte
 add_test(NAME d3d11_diagnostics_warp COMMAND d3d11_trio_tests diagnostics)
 add_test(NAME d3d11_tiling_warp COMMAND d3d11_tiling_tests)
 add_test(NAME d3d11_shader_layout COMMAND d3d11_shader_tests)
+# 与 lutools 的 d3d11_shader 是同一个测试源码，沿用其 120 s 上限（见 lutools/CMakeLists.txt）。
+set_tests_properties(d3d11_shader_layout PROPERTIES TIMEOUT 120)
 add_test(NAME d3d11_reuse_warp COMMAND d3d11_reuse_tests)

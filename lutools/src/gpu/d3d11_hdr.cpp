@@ -1552,73 +1552,7 @@ bool d3d11HdrMapDisplaySurface(
         }
 
         if (!ctx.displaySurfaceVs || !ctx.displaySurfacePs || !ctx.displaySurfaceRasterizer) {
-            static const std::string surfShader = std::string(R"hlsl(
-#define HDR_F2 float2
-#define HDR_F3 float3
-#define HDR_F4 float4
-#define HDR_U2 uint2
-#define HDR_U3 uint3
-#define HDR_U4 uint4
-#define HDR_I2 int2
-#define HDR_F2_C(x, y) float2((x), (y))
-#define HDR_F3_C(x, y, z) float3((x), (y), (z))
-#define HDR_F4_C(x, y, z, w) float4((x), (y), (z), (w))
-#define HDR_U3_C(x, y, z) uint3((x), (y), (z))
-#define HDR_U4_C(x, y, z, w) uint4((x), (y), (z), (w))
-#define HDR_I2_C(x, y) int2((x), (y))
-#define HDR_MIX(a, b, t) lerp((a), (b), (t))
-#define HDR_MOD(x, y) fmod((x), (y))
-#define HDR_F2U(x) asuint(x)
-#define HDR_U2F(x) asfloat(x)
-#define HDR_CURVE_RANGES(idx) float4(0.0, 0.0, 0.0, 0.0)
-#define HDR_CURVE_TANGENTS(idx) float4(0.0, 0.0, 0.0, 0.0)
-#define HDR_CURVE_CTX_DECL
-#define HDR_CURVE_CTX_ARG
-#define HDR_LUT_SIZE 0u
-#define HDR_LUT_SAMPLE(idx) float3(0.0, 0.0, 0.0)
-#define HDR_LUT_CTX_DECL
-#define HDR_LUT_CTX_ARG
-#define HDR_SPATIAL_CTX_DECL
-#define HDR_SPATIAL_CTX_ARG
-cbuffer DisplayParamsCb : register(b0) {
-    uint4 dispDims;
-    uint4 dispStrides;
-    float4 dispHeadroom;
-};
-StructuredBuffer<float3> srcRgb : register(t0);
-StructuredBuffer<float3> auxRgb : register(t1);
-RWStructuredBuffer<uint> outFlags : register(u2);
-)hlsl") + hdrCommonMathShaderBody() + R"hlsl(
-void hdr_map_display_surface_vs(uint id : SV_VertexID, out float4 pos : SV_POSITION) {
-    float2 uv = float2((id << 1) & 2u, id & 2u);
-    pos = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
-}
-float4 hdr_map_display_surface_ps(float4 pos : SV_POSITION) : SV_TARGET {
-    uint w = dispDims.x;
-    uint h = dispDims.y;
-    uint x = min(uint(pos.x), w - 1u);
-    uint y = min(uint(pos.y), h - 1u);
-    uint gid = y * w + x;
-    float3 hdrPx = srcRgb[gid];
-    float3 sdrPx = auxRgb[gid];
-    if (!hdrIsFinite3(hdrPx) || !hdrIsFinite3(sdrPx)) {
-        InterlockedMin(outFlags[0], gid);
-        return float4(0.0, 0.0, 0.0, 1.0);
-    }
-    float3 c = hdrMapDisplayColor(hdrPx, sdrPx, dispDims.w, dispHeadroom.x, dispHeadroom.y, dispHeadroom.z);
-    if ((dispDims.w & 16u) != 0u) {
-        float r = float(hdrLinearToSrgbUint8(c.x)) / 255.0;
-        float g = float(hdrLinearToSrgbUint8(c.y)) / 255.0;
-        float b = float(hdrLinearToSrgbUint8(c.z)) / 255.0;
-        return float4(r, g, b, 1.0);
-    }
-    if (abs(c.x) > 65504.0 || abs(c.y) > 65504.0 || abs(c.z) > 65504.0) {
-        InterlockedMin(outFlags[1], gid);
-        return float4(0.0, 0.0, 0.0, 1.0);
-    }
-    return float4(c.x, c.y, c.z, 1.0);
-}
-)hlsl";
+            const std::string& surfShader = d3d11HdrDisplaySurfaceShaderSource();
             if (!ctx.displaySurfaceVs) {
                 const auto vsBc = compileD3D11Shader(
                     "RawLab HDR surface vs", surfShader, "hdr_map_display_surface_vs", "vs_5_0",
