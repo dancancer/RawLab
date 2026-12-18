@@ -124,6 +124,16 @@ internal object ExportMetadata {
         destination.setAttribute(TAG_COLOR_SPACE, exportColorSpace.exifColorSpaceTag)
         destination.setAttribute(TAG_SOFTWARE, "RawLab")
         destination.saveAttributes()
+        val lensSerial = if (includeSerialNumbers) {
+            source?.getAttribute(TAG_LENS_SERIAL_NUMBER)?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+        if (lensSerial != null) {
+            ExifLensSerialSupport.writeToImage(output, lensSerial)
+        } else {
+            ExifLensSerialSupport.stripFromImage(output)
+        }
     }
 
     // 调用时像素已经渲染完成，源文件的拍摄信息只是附加内容：读取失败（包括 OutOfMemoryError）

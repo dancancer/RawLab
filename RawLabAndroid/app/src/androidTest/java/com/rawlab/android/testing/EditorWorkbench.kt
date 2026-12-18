@@ -66,12 +66,12 @@ fun ComposeTestRule.openEditorMenu() {
 
 fun ComposeTestRule.toggleWorkbenchFine() {
     openWorkbenchMore()
-    onNodeWithTag("adjustment-fine").assertIsDisplayed().performClick()
+    onNodeWithTag("adjustment-fine").performScrollTo().assertIsDisplayed().performClick()
 }
 
 fun ComposeTestRule.assertWorkbenchFine(selected: Boolean) {
     openWorkbenchMore()
-    val item = onNodeWithTag("adjustment-fine").assertIsDisplayed().assertHasClickAction()
+    val item = onNodeWithTag("adjustment-fine").performScrollTo().assertIsDisplayed().assertHasClickAction()
     if (selected) item.assertIsSelected() else item.assertIsNotSelected()
     dismissWorkbenchMenu()
 }

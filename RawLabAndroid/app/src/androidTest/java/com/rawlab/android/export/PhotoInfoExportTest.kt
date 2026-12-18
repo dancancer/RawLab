@@ -24,6 +24,7 @@ import com.rawlab.android.batch.BatchRowStatus
 import com.rawlab.android.editor.Operation
 import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.format.SourceExif
 import com.rawlab.android.photo.PhotoInfoReader
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.EditStore
@@ -58,8 +59,19 @@ class PhotoInfoExportTest {
         try {
             val source = raw(root, "source.ARW")
             val info = PhotoInfoReader.read(source)
-            assertTrue(info.camera!!.contains("SONY", ignoreCase = true))
-            assertNotNull(info.lens); assertNotNull(info.captureTime); assertNotNull(info.shutter)
+            val sourceTags = SourceExif.readTags(source, "photoInfoTest")
+            val expectedMake = sourceTags.getAttribute(ExifInterface.TAG_MAKE)?.trim()?.takeIf { it.isNotEmpty() }
+            if (expectedMake != null) {
+                assertTrue(info.camera!!.contains(expectedMake, ignoreCase = true))
+            } else {
+                assertNotNull(info.camera)
+            }
+            if (sourceTags.getAttribute(ExifInterface.TAG_LENS_MAKE) != null ||
+                sourceTags.getAttribute(ExifInterface.TAG_LENS_MODEL) != null
+            ) {
+                assertNotNull(info.lens)
+            }
+            assertNotNull(info.captureTime); assertNotNull(info.shutter)
             assertTrue(info.originalWidth!! > 0 && info.originalHeight!! > 0)
             val raster = File(root, "empty.jpg")
             val bitmap = Bitmap.createBitmap(48, 24, Bitmap.Config.ARGB_8888)

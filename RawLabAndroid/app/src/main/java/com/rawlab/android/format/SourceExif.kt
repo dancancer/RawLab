@@ -28,7 +28,10 @@ internal object SourceExif {
 
     /** 只读标签。返回的 [SourceTags] 不能取缩略图，要缩略图用 [read]。 */
     fun readTags(file: File, purpose: String): SourceTags =
-        parse(file, purpose) { exif, truncated -> SourceTags(exif, truncated) }
+        parse(file, purpose) { exif, truncated ->
+            val lensSerial = runCatching { ExifLensSerialSupport.readFromFile(file, READ_LIMIT) }.getOrNull()
+            SourceTags(exif, truncated, lensSerial)
+        }
 
     /** 与 [readTags] 相同，但任何失败（包括 OutOfMemoryError）都当作“没有元数据”。 */
     fun readTagsOrNull(file: File, purpose: String): SourceTags? =
@@ -83,10 +86,19 @@ internal object SourceExif {
  * 返回时流已关闭，ExifInterface 再取缩略图会得到 null（getThumbnail）或抛 NullPointerException
  * （getThumbnailBitmap）。要缩略图用 [SourceExif.read]，在回调里取。
  */
-internal class SourceTags(private val exif: ExifInterface, val truncated: Boolean) {
+internal class SourceTags(
+    private val exif: ExifInterface,
+    val truncated: Boolean,
+    private val lensSerialNumber: String? = null,
+) {
     // truncated：读到上限就停了。上限之后的标签读不到；ExifInterface 也跳过了解析收尾（按尺寸挑出主图、
     // 改正尺寸），图像尺寸和方向可能取自小预览图，不能当作原图的值。
-    fun getAttribute(tag: String): String? = exif.getAttribute(tag)
+    fun getAttribute(tag: String): String? =
+        if (tag == ExifInterface.TAG_LENS_SERIAL_NUMBER) {
+            lensSerialNumber ?: exif.getAttribute(tag)
+        } else {
+            exif.getAttribute(tag)
+        }
     fun getAttributeInt(tag: String, defaultValue: Int): Int = exif.getAttributeInt(tag, defaultValue)
     fun getAttributeDouble(tag: String, defaultValue: Double): Double = exif.getAttributeDouble(tag, defaultValue)
     val rotationDegrees: Int get() = exif.rotationDegrees
