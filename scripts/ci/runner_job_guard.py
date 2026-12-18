@@ -9,8 +9,9 @@ A failing job-started hook only marks the job failed. The runner (v2.339.1: JobE
 the hook as a pre-step, StepsRunner.cs keeps evaluating later steps) still runs `if: always()`
 steps and action `pre:` scripts, whose `pre-if` defaults to always(). So a refusal stops the
 runner itself before returning: it kills the processes between this hook and the process tree the
-launcher started (its pid file sits next to the expectation), or failing that every
-Runner.Worker/Runner.Listener above this hook. Every path that does not accept the job, including
+launcher started (its pid file sits next to the expectation), or failing that the nearest
+Runner.Worker above this hook and the Runner.Listener that started it, never a runner further up.
+Every path that does not accept the job, including
 a missing or broken expectation and an unexpected exception, ends in that termination; the
 wrapper stops the runner again if this interpreter cannot run or returns without doing so.
 Stays compatible with Python 3.9 and the standard library only.
@@ -27,7 +28,8 @@ WORKFLOW_PATH = ".github/workflows/ci.yml"
 # Variables the wrapper passes through; everything else is dropped before this interpreter starts.
 PASSED_VARIABLES = ("GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH",
                     "GITHUB_WORKFLOW_REF")
-RUNNER_PROCESSES = frozenset({"runner.worker", "runner.listener", "runner.worker.exe", "runner.listener.exe"})
+WORKER_PROCESSES = frozenset({"runner.worker", "runner.worker.exe"})
+LISTENER_PROCESSES = frozenset({"runner.listener", "runner.listener.exe"})
 MAX_ANCESTORS = 64
 
 
@@ -158,8 +160,12 @@ def runner_targets(table, own_pid, runner_pid):
     then the rest from the launcher's process down.
 
     With the launcher's process (pid file) among this hook's ancestors, everything from it down to
-    this hook's parent is the runner. Without it, every Runner.Worker/Runner.Listener ancestor plus
-    the recorded pid. Never this process, init, or anything above the launcher's process.
+    this hook's parent is the runner. Without it, the walk ends at the nearest Runner.* ancestor:
+    a Runner.Worker together with its parent if that is a Runner.Listener (the listener starts its
+    worker directly), or a Runner.Listener alone; plus the recorded pid. Never this process, init,
+    anything above the launcher's process, or a runner further up: whatever runs above this
+    runner's listener belongs to someone else, such as the hosted runner of a CI job running these
+    tests.
     """
     chain, pid = [], own_pid
     while pid in table and len(chain) < MAX_ANCESTORS:
@@ -173,10 +179,21 @@ def runner_targets(table, own_pid, runner_pid):
     if runner_pid is not None and runner_pid in chain:
         targets = chain
     else:
-        targets = [pid for pid in chain if _name(table.get(pid, (0, ""))[1]) in RUNNER_PROCESSES]
+        targets = []
+        for index, pid in enumerate(chain):
+            name = _name(table.get(pid, (0, ""))[1])
+            if name in LISTENER_PROCESSES:
+                targets.append(pid)
+                break
+            if name in WORKER_PROCESSES:
+                targets.append(pid)
+                parent = chain[index + 1] if index + 1 < len(chain) else None
+                if parent is not None and _name(table.get(parent, (0, ""))[1]) in LISTENER_PROCESSES:
+                    targets.append(parent)
+                break
         if runner_pid is not None:
             targets.append(runner_pid)
-    workers = [pid for pid in targets if _name(table.get(pid, (0, ""))[1]).startswith("runner.worker")]
+    workers = [pid for pid in targets if _name(table.get(pid, (0, ""))[1]) in WORKER_PROCESSES]
     ordered = []
     for pid in workers + list(reversed(targets)):
         if pid not in ordered and pid > 1 and pid != own_pid:

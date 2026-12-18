@@ -69,9 +69,21 @@ $targets = New-Object 'System.Collections.Generic.List[int]'
 if ($runner -gt 4 -and $chain.Contains($runner)) {
   foreach ($id in $chain) { $targets.Add($id) }
 } else {
-  # Without a usable pid file: the Runner.* ancestors and the recorded pid, never anything above.
-  foreach ($id in $chain) {
-    if ($table.ContainsKey($id) -and $table[$id][1] -match '^Runner\.(Worker|Listener)') { $targets.Add($id) }
+  # Without a usable pid file: up to the nearest Runner.* ancestor only, a Runner.Worker with the
+  # Runner.Listener that started it (its parent) or a Runner.Listener alone, plus the recorded pid;
+  # never a runner further up, which belongs to someone else.
+  for ($index = 0; $index -lt $chain.Count; $index++) {
+    $id = $chain[$index]
+    if (-not $table.ContainsKey($id)) { continue }
+    if ($table[$id][1] -match '^Runner\.Listener') { $targets.Add($id); break }
+    if ($table[$id][1] -match '^Runner\.Worker') {
+      $targets.Add($id)
+      if ($index + 1 -lt $chain.Count) {
+        $above = $chain[$index + 1]
+        if ($table.ContainsKey($above) -and $table[$above][1] -match '^Runner\.Listener') { $targets.Add($above) }
+      }
+      break
+    }
   }
   if ($runner -gt 4) { $targets.Add($runner) }
 }

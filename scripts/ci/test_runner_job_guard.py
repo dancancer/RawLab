@@ -142,6 +142,30 @@ class TerminationTests(unittest.TestCase):
         looped = {100: (90, "python3"), 90: (80, "bash"), 80: (90, "Runner.Worker")}
         self.assertEqual(guard.runner_targets(looped, 100, None), [80])
 
+    def test_without_a_pid_file_no_runner_above_this_one_is_targeted(self):
+        # PR #952: on a hosted runner these tests run under its own Runner.Listener and Runner.Worker.
+        # A guard without a pid file must stop at its own runner's listener and never reach them.
+        nested = {1: (0, "launchd"), 10: (1, "Runner.Listener"), 20: (10, "Runner.Worker"), 30: (20, "bash"),
+                  40: (30, "python3"), 50: (40, "bash"), 60: (50, "bin/Runner.Listener"),
+                  70: (60, "bin/Runner.Worker"), 80: (70, "bash"), 90: (80, "python3")}
+        self.assertEqual(guard.runner_targets(nested, 90, None), [70, 60])
+        self.assertEqual(guard.runner_targets(nested, 90, 4242), [70, 4242, 60])
+        self.assertEqual(guard.runner_targets(nested, 90, 50), [70, 50, 60, 80])  # pid file: unchanged
+        # No listener right above the nearest worker: that worker alone. Walking on to the next
+        # listener would end at the outer runner's.
+        unlisted = {**nested, 70: (50, "bin/Runner.Worker")}
+        del unlisted[60]
+        self.assertEqual(guard.runner_targets(unlisted, 90, None), [70])
+        # A listener before any worker: that listener alone, not the outer pair above it.
+        no_worker = {**nested, 80: (60, "bash")}
+        del no_worker[70]
+        self.assertEqual(guard.runner_targets(no_worker, 90, None), [60])
+        self.assertEqual(guard.runner_targets({1: (0, "init"), 30: (1, "bash"), 90: (30, "python3")}, 90, None), [])
+        windows = {4: (0, "System"), 100: (4, "Runner.Listener.exe"), 200: (100, "Runner.Worker.exe"),
+                   300: (200, "pwsh.exe"), 400: (300, "python.exe"), 600: (400, "Runner.Listener.exe"),
+                   700: (600, "Runner.Worker.exe"), 800: (700, "pwsh.exe"), 900: (800, "python.exe")}
+        self.assertEqual(guard.runner_targets(windows, 900, None), [700, 600])
+
     def test_the_pid_file_sits_next_to_the_expectation(self):
         with tempfile.TemporaryDirectory() as directory:
             expectation = str(Path(directory, "expected.json"))
@@ -154,12 +178,17 @@ class TerminationTests(unittest.TestCase):
 
 @unittest.skipIf(os.name == "nt", "POSIX process tree")
 class FakeRunnerTreeTests(unittest.TestCase):
-    """A fake runner, root first: launcher's process (session leader, pid file) -> Runner.Worker
-    (a copy of bash under that name) -> hook. The worker runs the hook like the runner
-    (`bash -e <hook>`), then an `if: always()` step that leaves a marker. Each tree is its own
-    session, so nothing outside it can be hit.
+    """A fake runner, root first: launcher's process (session leader, pid file) -> Runner.Listener
+    -> Runner.Worker (copies of bash under those names) -> hook, the shape of a real runner. The
+    worker runs the hook like the runner (`bash -e <hook>`), then an `if: always()` step that leaves
+    a marker. Each tree is its own session; the guard and the wrapper must not reach anything above
+    it (NestedRunnerTests runs these under an outer runner-like pair).
     """
 
+    LISTENER = """
+"$WORKER" "$WORKER_SCRIPT"
+echo "$?" > "$OUT/worker-exit"
+"""
     WORKER = """
 bash -e "$HOOK"
 echo "$?" > "$OUT/hook-exit"
@@ -180,21 +209,25 @@ echo ran > "$OUT/always-step"
         self.out.mkdir()
         self.event = self.directory / "event.json"
         self.event.write_text(json.dumps(PUSH))
+        (self.directory / "listener.sh").write_text(self.LISTENER)
         (self.directory / "worker.sh").write_text(self.WORKER)
+        self.listener = self.directory / "bin" / "Runner.Listener"
         self.worker = self.directory / "bin" / "Runner.Worker"
         self.worker.parent.mkdir()
-        shutil.copy("/bin/bash", self.worker)
+        for binary in (self.listener, self.worker):
+            shutil.copy("/bin/bash", binary)
 
     def run_tree(self, **changes):
         environment = {"PATH": "/usr/bin:/bin", **env(), "GITHUB_EVENT_PATH": str(self.event),
                        "HOOK": str(self.libexec / "job-started.sh"), "OUT": str(self.out),
+                       "WORKER": str(self.worker), "WORKER_SCRIPT": str(self.directory / "worker.sh"),
                        "RAWLAB_JIT_EXPECTATION": str(self.hook_dir / "expected.json"),
                        "ACTIONS_RUNTIME_TOKEN": "runner-secret"}
         environment.update(changes)
         environment = {key: value for key, value in environment.items() if value is not None}
         root = subprocess.Popen(
             ["/bin/bash", "-c", 'echo $$ > "$1/pid"; "$2" "$3"; echo done > "$4/root-continued"', "root",
-             str(self.hook_dir), str(self.worker), str(self.directory / "worker.sh"), str(self.out)],
+             str(self.hook_dir), str(self.listener), str(self.directory / "listener.sh"), str(self.out)],
             env=environment, start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         try:
             output, _ = root.communicate(timeout=60)
@@ -229,7 +262,7 @@ echo ran > "$OUT/always-step"
                                 ("fork pull request", {"GITHUB_EVENT_NAME": "pull_request"}),
                                 ("no expectation", {"RAWLAB_JIT_EXPECTATION": None})):
             with self.subTest(reason=reason):
-                for marker in ("always-step", "hook-exit", "root-continued"):
+                for marker in ("always-step", "hook-exit", "root-continued", "worker-exit"):
                     (self.out / marker).unlink(missing_ok=True)
                 code, output = self.run_tree(**changes)
                 self.assertIn("::error::Local runner guard", output)
@@ -237,6 +270,11 @@ echo ran > "$OUT/always-step"
                     self.assertFalse(self.ran(marker), f"{marker} ran after a refusal: {output}")
                 if changes.get("RAWLAB_JIT_EXPECTATION", "") is not None:
                     self.assertEqual(code, -signal.SIGKILL, output)  # the pid file names the whole tree
+                else:
+                    # No pid file: the worker and its listener, not the launcher's process above them.
+                    self.assertFalse(self.ran("worker-exit"), output)
+                    self.assertEqual(code, 0, output)
+                    self.assertTrue(self.ran("root-continued"), output)
                 self.assert_tree_gone(output)
 
     def test_the_wrapper_stops_the_runner_when_the_guard_does_not(self):
@@ -290,6 +328,12 @@ echo ran > "$OUT/always-step"
         self.assertLess(workers, rest)
         self.assertLess(rest, kill)
         self.assertIn("if ($parent -eq $runner) { break }", text)
+        # PR #952: without a pid file, only the nearest runner processes, never an outer runner.
+        self.assertNotIn("'^Runner\\.(Worker|Listener)'", text)
+        self.assertIn("if ($table[$id][1] -match '^Runner\\.Listener') { $targets.Add($id); break }", text)
+        self.assertIn("$above = $chain[$index + 1]", text)
+        self.assertIn("if ($table.ContainsKey($above) -and $table[$above][1] -match '^Runner\\.Listener') "
+                      "{ $targets.Add($above) }", text)
         self.assertIn("if ($id -ne $PID -and -not $ordered.Contains($id))", text)
         for name in guard.PASSED_VARIABLES:
             self.assertIn(f"'{name}'", text)
@@ -305,6 +349,53 @@ echo ran > "$OUT/always-step"
         self.assertIn("$parentId = [int]$item.Parent.Id", block)
         self.assertIn("$table[$id] = @($parentId, [string]$item.ProcessName)", block)
         self.assertIn("if ($parentId -le 4 -or $table.ContainsKey($parentId)) { break }", block)
+
+
+
+@unittest.skipIf(os.name == "nt", "POSIX process tree")
+class NestedRunnerTests(unittest.TestCase):
+    """PR #952: hosted CI runs these tests under its own Runner.Listener and Runner.Worker. A guard
+    refusing a fake job without a pid file walked past the fake runner and killed them, so the
+    contracts job never reported and hit its timeout. Run the fake-runner scenarios under an outer
+    pair named like a runner (copies of bash) and require that pair to survive."""
+
+    LISTENER = """
+"$OUTER/Runner.Worker" "$OUTER/worker.sh"
+echo "$?" > "$OUT/outer-worker-exit"
+"""
+    WORKER = """
+"$PYTHON" -m unittest -v test_runner_job_guard.FakeRunnerTreeTests > "$OUT/inner.log" 2>&1
+echo "$?" > "$OUT/inner-exit"
+"""
+
+    def test_the_fake_runner_scenarios_leave_an_outer_runner_alone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            outer, out = Path(directory, "outer"), Path(directory, "out")
+            outer.mkdir()
+            out.mkdir()
+            for name in ("Runner.Listener", "Runner.Worker"):
+                shutil.copy("/bin/bash", outer / name)
+            (outer / "listener.sh").write_text(self.LISTENER)
+            (outer / "worker.sh").write_text(self.WORKER)
+            environment = {name: value for name, value in os.environ.items()
+                           if not name.startswith(("GITHUB_", "RUNNER_"))}
+            environment.update({"OUTER": str(outer), "OUT": str(out), "PYTHON": sys.executable})
+            listener = subprocess.Popen([str(outer / "Runner.Listener"), str(outer / "listener.sh")], cwd=str(HERE),
+                                        env=environment, stdin=subprocess.DEVNULL, start_new_session=True)
+            try:
+                code = listener.wait(timeout=180)
+            finally:
+                try:
+                    os.killpg(listener.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                listener.wait(timeout=10)
+            log = (out / "inner.log").read_text() if (out / "inner.log").exists() else "(no inner log)"
+            self.assertEqual(code, 0, f"the outer Runner.Listener was killed:\n{log}")
+            self.assertEqual((out / "outer-worker-exit").read_text().strip(), "0",
+                             f"the outer Runner.Worker was killed:\n{log}")
+            self.assertEqual((out / "inner-exit").read_text().strip(), "0", log)
+            self.assertIn("test_a_refused_job_runs_no_later_step", log)
 
 
 if __name__ == "__main__":
