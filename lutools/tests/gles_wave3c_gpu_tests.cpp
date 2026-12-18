@@ -866,7 +866,7 @@ void testGlesC5EawWavelet() {
 
 // #936：去噪优先的粗尺度 guided 把每像素 8 个系数写进 BandA，而 BandA 只按细尺度分块（含 halo）分配。
 // 16x3200 的 1/4 粗网格是 4x800=3200 像素，大于分块 16x192=3072 像素。VM 越界读回 0、越界写丢弃，
-// 表现为图底部粗尺度修正偏离 CPU（真机上是未定义行为）。
+// 表现为图底部粗尺度修正偏离 CPU（真机上是未定义行为）。底色不能是中性灰：读回 0 的系数把色度清零，灰底上看不出偏差。
 void testFusedChromaCoarseGridFitsBandScratch() {
     rawlabtest::resetGlesVmState();
     ScopedTempDir cacheDir("wave3c_chroma_coarse_cache_tmp");
@@ -881,7 +881,7 @@ void testFusedChromaCoarseGridFitsBandScratch() {
             const float nR = ((static_cast<float>(rng & 0xFFFFu) / 65535.0f) - 0.5f) * 0.3f;
             rng = rng * 1664525u + 1013904223u;
             const float nB = ((static_cast<float>(rng & 0xFFFFu) / 65535.0f) - 0.5f) * 0.3f;
-            noisy.at(x, y) = sony2fuji::RGB(0.45f + nR, 0.45f, 0.45f + nB);
+            noisy.at(x, y) = sony2fuji::RGB(0.55f + nR, 0.45f, 0.35f + nB);
         }
     }
     sony2fuji::GlesPhotoRenderer renderer;
@@ -907,7 +907,7 @@ void testFusedChromaCoarseGridFitsBandScratch() {
         sony2fuji::ErrorCode::Success && diagnostics.applied, "CPU chroma reference applied on the tall image");
     const float chDiff = maxRgbDiff(out, cpuRef);
     std::cout << "testFusedChromaCoarseGridFitsBandScratch cpuDiff=" << chDiff << '\n';
-    // 整幅一致时与 CPU 的差约 1.7e-3；BandA 越界时图底部约 6.7e-3（同一图实测）。
+    // 整幅一致时与 CPU 的差约 1.7e-3；BandA 越界时约 2.1e-2（同一图实测）。
     require(chDiff <= 3e-3f, ("GPU chromaDenoise=2 tracks CPU on a coarse grid larger than one band (got " +
         std::to_string(chDiff) + ")").c_str());
     std::cout << "PASS testFusedChromaCoarseGridFitsBandScratch\n";

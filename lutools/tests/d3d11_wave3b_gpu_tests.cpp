@@ -270,13 +270,14 @@ void testD3D11FusedChromaDenoise() {
 
 // #936：宽于约 7476 px 的图，guided 暂存按 16 MiB 只放得下不足 2×halo 行，分条却按带 halo 的行数读写。
 // D3D11 越界读回 0、越界写被丢弃，结果可重复但偏离 CPU；用高噪声宽图同时核对重复一致和 CPU 对照。
+// 底色不能是中性灰：读回 0 的系数会把色度清零，在灰底上恰好像“降噪干净”，对照就测不出来。
 void testD3D11FusedChromaDenoiseWideImage() {
     constexpr int kWidth = 8192;
     constexpr int kHeight = 160;
     ImageData input(kWidth, kHeight);
     std::mt19937 rng(936);
     std::normal_distribution<float> noise(0.0f, 0.025f);
-    for (auto& p : input.pixels) p = {0.45f + noise(rng), 0.45f + noise(rng), 0.45f + noise(rng)};
+    for (auto& p : input.pixels) p = {0.55f + noise(rng), 0.45f + noise(rng), 0.35f + noise(rng)};
 
     D3D11PhotoRenderer renderer;
     RenderParams bypass;

@@ -291,13 +291,14 @@ void testFusedMetalChromaDenoise() {
 
 // #936：宽于约 7476 px 的图，guided 暂存按 16 MiB 只放得下不足 2×halo 行，分条却按带 halo 的行数读写，
 // 越过缓冲末尾后同一输入每次结果都不同。用高噪声宽图确认两次结果逐字节一致且与 CPU 一致。
+// 底色不能是中性灰：越界读回 0 时（如开启 shader validation）色度被清零，在灰底上恰好像“降噪干净”。
 void testFusedMetalChromaDenoiseWideImageIsDeterministic() {
     constexpr int kWidth = 8192;
     constexpr int kHeight = 160;
     ImageData input(kWidth, kHeight);
     std::mt19937 rng(936);
     std::normal_distribution<float> noise(0.0f, 0.025f);
-    for (auto& p : input.pixels) p = {0.45f + noise(rng), 0.45f + noise(rng), 0.45f + noise(rng)};
+    for (auto& p : input.pixels) p = {0.55f + noise(rng), 0.45f + noise(rng), 0.35f + noise(rng)};
 
     MetalPhotoRenderer renderer;
     RenderParams bypass;
