@@ -2227,6 +2227,8 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
     const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output,
     GpuRenderOutcome& outcome) {
     outcome = {};
+    // 计划之前的早返回不能留下上一次渲染的计划，否则 lastExecutionPlan() 会描述别的图。
+    if (impl_) impl_->lastPlan = {};
     if (params.outputTarget == RenderOutputTarget::GpuSurface && params.gpuSurface == nullptr) {
         outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
             "Missing GPU surface descriptor"};

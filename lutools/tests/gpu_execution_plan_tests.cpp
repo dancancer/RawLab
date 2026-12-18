@@ -358,6 +358,15 @@ int probeHardwareAdapter() {
         return 77;
     }
     RAWLAB_REQUIRE(outcome.succeeded(), "probe render on the hardware adapter: " + outcome.message);
+    RAWLAB_REQUIRE(renderer.lastExecutionPlan().residentDeviceBytes > 0, "the probe render records its plan");
+    // 计划之前就返回的渲染（这里是缺少共享纹理描述）不能留下上一次的计划。
+    RenderParams early = baseParams();
+    early.outputTarget = RenderOutputTarget::GpuSurface;
+    const auto rejected = renderer.renderWithOutcome(input, ColorSpace::sRGB, early, 64, 48, 2, out);
+    const auto stale = renderer.lastExecutionPlan();
+    RAWLAB_REQUIRE(!rejected.succeeded() && stale.residentDeviceBytes == 0 &&
+            stale.tier == GpuExecutionPlan{}.tier,
+        "an early-returning render clears the previous plan");
     return 0;
 }
 
