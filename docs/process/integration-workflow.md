@@ -49,9 +49,10 @@
 UI 改动先完成本地受影响的界面回归，通过后再提交；普通 Windows PR/push 的 CI 仅例外执行
 `batch-selection` 子集，其余 UI 测试仍在本地运行。
 普通 PR 和 development push 默认只跑静态契约及受影响平台的快速模型。
-development push 的代码树若与一次已通过的同仓库、非草稿 PR 运行实测的合并树完全相同，且那次运行覆盖了
-push 自己会选的平台和子检查，push 只跑契约并在 `CI result` 里记下所复用的运行；改到精确缓存键输入
-（`ci.yml`、原生依赖脚本、`Shared/assets-manifest.json`、`lutools/x3f-bridge/` 等）的 push 照常全跑，以刷新 development 缓存。
+development push 若是合并某个 PR head 的合并提交，且该 head 一次已通过的同仓库、非草稿 PR 运行实测的合并树
+与 push 的代码树完全相同、覆盖了 push 自己会选的平台和子检查，push 只跑契约并在 `CI result` 里记下所复用的运行；
+squash/rebase 合并或直接推送不复用。改到精确缓存键输入（`ci.yml`、原生依赖脚本、`Shared/assets-manifest.json`、
+`lutools/x3f-bridge/` 等）的 push 照常跑它自己选中的平台检查，以刷新 development 缓存。
 平台完整构建、UI 测试目标编译、原生核心和 CLI 验证拆为按需选择的检查组；
 发版、热修复等重要门禁跑全量非 UI CI，并完成适用的本地 UI/设备验收。
 本地 UI 日志和截图留在任务证据目录，PR 记录对应源码版本、命令、结果及未覆盖平台，
