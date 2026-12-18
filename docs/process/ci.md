@@ -68,7 +68,13 @@ so neither decides whether code runs on a local machine. Four layers do:
    steps and action `pre:` scripts (runner v2.339.1, `JobExtension.cs` / `StepsRunner.cs`). So a
    guard that refuses a job (another run, a fork payload, another workflow, or a missing
    expectation) kills the runner's worker and the launcher-started process group before returning,
-   and the wrapper does the same if the guard cannot run. No step of that job runs.
+   and the wrapper does the same if the guard cannot run. No step of that job runs. The runner
+   finds the hook's shell on `PATH` (`bash` for `.sh`; `pwsh`, then `powershell` for `.ps1`), and
+   CI-owned folders such as `cargo/bin` and the venv are on that `PATH`, so the launcher puts a
+   root-owned `shell/bash -> /bin/bash` (Windows: the PowerShell 7 folder) first on every runner's
+   `PATH`, refuses to start a runner whose hook shell would be anything else, and never passes
+   `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `BASH_FUNC_*`, `DYLD_*` or `LD_*` to a
+   runner or writes them into its `.env`.
 4. **Job contents**. Jobs that can run locally have read-only permissions, use no secrets, never
    install with `sudo` or Homebrew, and keep machine-specific cache keys apart from hosted ones
    (`test_workflow.py`: every cache of a locally routable job is environment-separated or checked
@@ -141,6 +147,7 @@ runner config at a time.
 | Token, dispatcher config, delivery key, pinned host key | container: `/var/lib/rawlab-jit` (0700) | `rawlab-jit` | container root |
 | `jit_dispatch.py`, systemd unit | container: `/usr/local/libexec/rawlab-jit`, `/etc/systemd/system` | root | container root (`install-lxc-dispatcher.sh`) |
 | `jit_launcher.py`, `runner_job_guard.py`, `job-started.sh` | mini: `/usr/local/libexec/rawlab-jit` | root:wheel | admin (`install-mini-owner.sh`) |
+| Hook shell, first on every runner's `PATH` | mini: `/usr/local/libexec/rawlab-jit/shell/bash -> /bin/bash` | root:wheel | admin (`install-mini-owner.sh`) |
 | LaunchAgent | mini: `/Library/LaunchAgents/com.rawlab.jit-launcher.plist` | root:wheel | admin |
 | Interpreter for launcher and guard | mini: `/Library/Developer/CommandLineTools/usr/bin/python3` (3.9.6) | root | admin |
 | Launcher config, spool, runner archive, runner directories, work folders, logs | mini: `/Volumes/RawLabCI/jit`, `/Volumes/RawLabCI/work` | `rawlab-ci` | `rawlab-ci` (set up over ssh) |
@@ -150,13 +157,15 @@ Both install scripts take the commit to install and a `git archive` of it, refus
 from another commit, verify every installed file by SHA-256, print what they do and can be run
 again safely. `install-mini-owner.sh` also checks that `rawlab-ci` can read but not write the
 installed files and loads the agent into `rawlab-ci`'s login session. `serve` refuses to start
-while the launcher, guard or wrapper is owned or writable by its own account, and the hook path
-comes from the launcher's install directory, never from the config.
+while the launcher, guard, wrapper or hook shell is owned or writable by its own account, and the
+hook path and shell folder come from the launcher's install directory, never from the config.
 
 What this does not fix: the launcher and every runner still run as `rawlab-ci`, which owns the
 launcher config, the spool, the runner directories and its own `authorized_keys`. A trusted job
 that turns malicious can still change what future runners on that host do (their `.env` or
-the config's `runner_path`), even though it cannot change the installed code. The delivery key
+the config's `runner_path`), and the tools that later jobs and the runner's own start scripts find
+in the CI-owned `PATH` folders (`cargo/bin`, the venv), even though it cannot change the installed
+code or the hook's shell. The delivery key
 grants nothing beyond what `rawlab-ci` already has. Only ephemeral runner machines (a fresh VM per
 job) close this; they are future work.
 

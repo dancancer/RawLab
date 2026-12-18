@@ -4,7 +4,9 @@
 # scripts\ci\runner_job_guard.py, scripts\ci\jit\job-started.ps1). The files go to C:\RawLabJIT,
 # where Administrators and SYSTEM have full control and the CI account may only read and run, so
 # a job cannot change what checks the next job. The hook and the launcher run on a Python 3.12
-# installed for all users into C:\RawLabJIT\python beforehand. Prints the SHA-256 of every
+# installed for all users into C:\RawLabJIT\python beforehand, and PowerShell 7 must be installed
+# for all users (C:\Program Files\PowerShell\7): the launcher puts that folder first on every
+# runner's PATH, so the runner runs the hook with that pwsh. Prints the SHA-256 of every
 # installed file, then registers the launcher as a startup task of the CI account.
 # The launcher never sees the dispatcher token: job documents arrive through the ssh forced command.
 # ASCII only: Windows PowerShell 5.1 reads BOM-less files in the system code page.
@@ -16,12 +18,13 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $python = Join-Path $Root 'python\python.exe'
+$pwsh = 'C:\Program Files\PowerShell\7\pwsh.exe'
 $files = [ordered]@{
   'scripts\ci\jit_launcher.py' = 'jit_launcher.py'
   'scripts\ci\runner_job_guard.py' = 'runner_job_guard.py'
   'scripts\ci\jit\job-started.ps1' = 'job-started.ps1'
 }
-foreach ($path in @($python, $Config)) {
+foreach ($path in @($python, $Config, $pwsh)) {
   if (!(Test-Path -LiteralPath $path)) { throw "Missing $path" }
 }
 & icacls $Root /inheritance:r /grant:r 'Administrators:(OI)(CI)F' 'SYSTEM:(OI)(CI)F' "${Account}:(OI)(CI)RX" | Out-Null

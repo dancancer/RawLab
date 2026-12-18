@@ -24,6 +24,7 @@ FAKE_RUNNER = """#!/bin/bash
   [ -n "${ACTIONS_RUNNER_INPUT_JITCONFIG:-}" ] && echo "jit=yes" || echo "jit=no"
   [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}${RAWLAB_JIT_TOKEN:-}" ] && echo "token=yes" || echo "token=no"
   echo "path=$PATH"
+  echo "shellvars=$(env | grep -E '^(BASH_ENV|SHELLOPTS)=' | tr '\\n' ' ')"
   [ -e .path ] && echo "dotpath=yes" || echo "dotpath=no"
   cat .env
   expectation="$(sed -n 's/^RAWLAB_JIT_EXPECTATION=//p' .env)"
@@ -42,7 +43,7 @@ def name(slot=1, suffix="abcdef", run_id=RUN, host="mini"):
 class Host:
     """A temporary Apple pool host: spool, runner archive and launcher configuration."""
 
-    def __init__(self, directory, archive_members=None, **overrides):
+    def __init__(self, directory, archive_members=None, shell_directory="/bin", **overrides):
         self.root = Path(directory)
         self.spool = self.root / "spool"
         self.spool.mkdir()
@@ -74,7 +75,9 @@ class Host:
         self.launcher = launcher.Launcher(
             self.config, clock=lambda: self.now[0], log=self.logs.append,
             environ={"PATH": "/bin:/usr/bin:/launcher-only", "REPORT_DIR": str(self.reports), "GH_TOKEN": "leak",
-                     "RAWLAB_JIT_TOKEN": "leak", "FAKE_SLEEP": "0"}, hook_wrapper=self.hook_wrapper)
+                     "RAWLAB_JIT_TOKEN": "leak", "FAKE_SLEEP": "0", "BASH_ENV": "/tmp/x", "SHELLOPTS": "xtrace",
+                     "DYLD_INSERT_LIBRARIES": "/tmp/x.dylib"},
+            hook_wrapper=self.hook_wrapper, shell_directory=shell_directory)
 
     def document(self, slot=1, **changes):
         runner = changes.pop("runner_name", name(slot))
@@ -155,13 +158,23 @@ class DocumentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             for key in ("GITHUB_TOKEN", "GH_TOKEN", "RAWLAB_JIT_TOKEN", "ACTIONS_RUNNER_HOOK_JOB_STARTED",
                         "ACTIONS_RUNNER_INPUT_JITCONFIG", "NPM_TOKEN", "AWS_SECRET_ACCESS_KEY", "RUNNER_TEMP",
-                        "my_password", "1BAD", "PATH", "Path"):
+                        "my_password", "1BAD", "PATH", "Path", "PATHEXT", "BASH_ENV", "ENV", "SHELLOPTS",
+                        "BASHOPTS", "PS4", "IFS", "DYLD_INSERT_LIBRARIES", "LD_PRELOAD"):
                 with self.subTest(key=key), self.assertRaisesRegex(ValueError, "runner_env"):
                     Host(directory if key == "GITHUB_TOKEN" else tempfile.mkdtemp(dir=directory),
                          runner_env={key: "x"})
             self.assertEqual(launcher.child_environment({"PATH": "/bin", "GH_TOKEN": "a", "RAWLAB_JIT_TOKEN": "b",
-                                                         "ACTIONS_RUNNER_HOOK_JOB_STARTED": "c", "HOME": "/h"}),
-                             {"PATH": "/bin", "HOME": "/h"})
+                                                         "ACTIONS_RUNNER_HOOK_JOB_STARTED": "c", "HOME": "/h",
+                                                         "BASH_ENV": "/x", "ENV": "/x", "SHELLOPTS": "xtrace",
+                                                         "BASHOPTS": "x", "BASH_FUNC_echo%%": "() { :; }",
+                                                         "DYLD_LIBRARY_PATH": "/x", "LD_PRELOAD": "/x"}),
+                             {"HOME": "/h"})
+            # A config built without load_config cannot put them into the runner's .env either.
+            host = Host(tempfile.mkdtemp(dir=directory))
+            for key in ("BASH_ENV", "SHELLOPTS", "DYLD_INSERT_LIBRARIES", "PATH"):
+                with self.subTest(env_file=key), self.assertRaisesRegex(ValueError, key):
+                    launcher.runner_files({**host.config, "runner_env": {key: "/x"}}, host.document(),
+                                          host.hook_wrapper, "/x/expected.json")
 
     def test_the_runner_path_is_runner_path_or_the_launchers_own(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -209,8 +222,9 @@ class LauncherTests(unittest.TestCase):
             self.assertIn(f"TMPDIR={host.root / 'tmp' / 'slot1'}", report)
             # Review M-1: run.sh and the listener never read a .path file; PATH is what the runner
             # process starts with, so the launcher passes runner_path in its environment.
-            self.assertIn(f"path={host.root / 'tools' / 'slot1'}:/usr/bin:/bin\n", report)
+            self.assertIn(f"path=/bin:{host.root / 'tools' / 'slot1'}:/usr/bin:/bin\n", report)
             self.assertIn("dotpath=no", report)
+            self.assertIn("shellvars=\n", report)
             self.assertIn(f"ACTIONS_RUNNER_HOOK_JOB_STARTED={host.hook_wrapper}\n", report)
             expectation = host.root / "runners" / f"{name()}.hook" / "expected.json"
             self.assertIn(f"RAWLAB_JIT_EXPECTATION={expectation}\n", report)
@@ -300,6 +314,105 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(restarted.running, {})
 
 
+NO_POSIX_PERMISSIONS = os.name == "nt" or os.geteuid() == 0
+
+
+class HookShellTests(unittest.TestCase):
+    """Review L-2: the runner looks the hook's shell up on PATH, where the CI account owns entries."""
+
+    def test_the_shell_is_found_as_the_runner_finds_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            empty, first, second = (Path(directory, name) for name in ("empty", "first", "second"))
+            for folder in (empty, first, second):
+                folder.mkdir()
+            (empty / "bash").mkdir()  # a directory named bash is not a match
+            for folder in (first, second):
+                (folder / "bash").write_text("")
+            self.assertEqual(launcher.hook_shell(f"{empty}::{first}:{second}", False), str(first / "bash"))
+            self.assertIsNone(launcher.hook_shell(f"{empty}:", False))
+        ps7 = "C:\\Program Files\\PowerShell\\7"
+        legacy = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0"
+        files = {f"{ps7}\\pwsh.exe", f"{legacy}\\powershell.exe", "C:\\ci\\pwsh.cmd", "C:\\ci\\pwsh.exe"}
+
+        def shell(path, present=files):
+            return launcher.hook_shell(path, True, exists=lambda candidate: candidate in present, isdir=lambda _: False)
+
+        # pwsh anywhere on PATH wins over powershell earlier on PATH; PATHEXT order inside a folder.
+        self.assertEqual(shell(f"{legacy};C:\\ci;{ps7}"), "C:\\ci\\pwsh.exe")
+        self.assertEqual(shell(f"{ps7};C:\\ci"), f"{ps7}\\pwsh.exe")
+        self.assertEqual(shell(f"C:\\ci;{legacy}", {f"{legacy}\\powershell.exe", "C:\\ci\\pwsh.cmd"}),
+                         "C:\\ci\\pwsh.cmd")
+        self.assertEqual(shell(f"{legacy}", {f"{legacy}\\powershell.exe"}), f"{legacy}\\powershell.exe")
+
+    def test_only_powershell_7_from_its_own_folder_runs_a_windows_hook(self):
+        ps7 = launcher.WINDOWS_SHELL_DIRECTORY
+        self.assertEqual(launcher.shell_problems(f"{ps7}\\pwsh.exe", True, ps7), [])
+        self.assertEqual(launcher.shell_problems("c:/program files/powershell/7/PWSH.EXE", True, ps7), [])
+        for path in ("C:\\RawLabCI\\python312\\pwsh.exe", "C:\\RawLabCI\\rust\\cargo\\bin\\pwsh.cmd",
+                     "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", None):
+            with self.subTest(path=path):
+                self.assertTrue(launcher.shell_problems(path, True, ps7))
+
+    @unittest.skipIf(NO_POSIX_PERMISSIONS, "POSIX permissions of a non-root account")
+    def test_a_posix_hook_shell_must_be_the_root_owned_one_first_on_path(self):
+        self.assertEqual(launcher.shell_problems("/bin/bash", False, "/bin"), [])
+        # Root-owned and safe, but not the shell folder's own: something earlier on PATH could win.
+        self.assertTrue(launcher.shell_problems("/bin/bash", False, "/usr/bin"))
+        self.assertTrue(launcher.shell_problems(None, False, "/bin"))
+        with tempfile.TemporaryDirectory() as directory:
+            planted = Path(directory, "bash")
+            planted.write_text("#!/bin/sh\nexit 0\n")
+            planted.chmod(0o755)
+            self.assertTrue(launcher.shell_problems(str(planted), False, directory))
+            planted.unlink()
+            planted.symlink_to("/bin/bash")  # a link to the real shell, but in a folder this account owns
+            self.assertTrue(any("owned or writable" in problem
+                                for problem in launcher.shell_problems(str(planted), False, directory)))
+
+    @unittest.skipIf(NO_POSIX_PERMISSIONS, "POSIX permissions of a non-root account")
+    def test_a_runner_starts_only_behind_a_shell_this_account_cannot_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            planted = Path(directory, "cargo-bin")
+            planted.mkdir()
+            (planted / "bash").write_text("#!/bin/sh\nexit 0\n")  # a poisoned build.rs drops this
+            (planted / "bash").chmod(0o755)
+            shim = Path(directory, "shim")
+            shim.mkdir()
+            (shim / "bash").symlink_to("/bin/bash")
+            path = [str(planted), "/usr/bin", "/bin"]
+            for case, shell_directory in (("shell folder this account owns", str(shim)),
+                                          ("no shell in the shell folder", str(Path(directory, "missing")))):
+                with self.subTest(case=case):
+                    host = Host(tempfile.mkdtemp(dir=directory), shell_directory=shell_directory, runner_path=path)
+                    host.drop(host.document())
+                    host.launcher.step()
+                    self.assertEqual(host.launcher.running, {})
+                    self.assertTrue(any("refusing to start" in line for line in host.logs), host.logs)
+            # With the root-owned shell folder first, the planted bash further down PATH is never used.
+            host = Host(tempfile.mkdtemp(dir=directory), runner_path=path)
+            host.drop(host.document())
+            host.launcher.step()
+            self.assertIn(1, host.launcher.running, host.logs)
+            host.wait()
+            self.assertIn(f"path=/bin:{planted}:/usr/bin:/bin\n", (host.reports / f"{name()}.report").read_text())
+
+    def test_serve_refuses_without_the_hook_shell(self):
+        with tempfile.TemporaryDirectory() as directory:
+            host = Host(directory, shell_directory=str(Path(directory, "missing")))
+
+            class Served(Exception):
+                pass
+
+            # A serve loop that got past its checks ends at its first sleep instead of hanging the test.
+            with mock.patch.object(launcher, "check_installed", return_value=[]), \
+                    mock.patch.object(launcher.time, "sleep", side_effect=Served), \
+                    self.assertRaisesRegex(RuntimeError, "hook shell"):
+                host.launcher.serve()
+        self.assertEqual(launcher.installed_shell_directory(False, here="/usr/local/libexec/rawlab-jit"),
+                         "/usr/local/libexec/rawlab-jit/shell")
+        self.assertEqual(launcher.installed_shell_directory(True), "C:\\Program Files\\PowerShell\\7")
+
+
 class PidFileTests(unittest.TestCase):
     def test_a_runner_whose_pid_file_cannot_be_written_is_stopped(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -327,7 +440,7 @@ class PidFileTests(unittest.TestCase):
 
 
 class InstallTests(unittest.TestCase):
-    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "POSIX permissions of a non-root account")
+    @unittest.skipIf(NO_POSIX_PERMISSIONS, "POSIX permissions of a non-root account")
     def test_serve_refuses_files_this_account_could_change(self):
         with tempfile.TemporaryDirectory() as directory:
             libexec = Path(directory, "libexec")

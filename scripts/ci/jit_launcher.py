@@ -61,8 +61,25 @@ ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # and no token of any kind belongs on a local runner.
 FORBIDDEN_ENV_PREFIXES = ("RAWLAB_JIT_", "ACTIONS_RUNNER_", "GITHUB_", "RUNNER_")
 FORBIDDEN_ENV_WORDS = ("TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
+# Also never forwarded or written: what the job-started hook's shell or the dynamic loader acts on
+# before the wrapper's first line runs (startup files, imported options and functions, PS4 under
+# xtrace, preloaded libraries), and PATH/PATHEXT, which decide which shell runs the hook. The
+# launcher sets PATH itself.
+SHELL_ENV_NAMES = frozenset({"PATH", "PATHEXT", "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "IFS",
+                             "CDPATH", "GLOBIGNORE"})
+SHELL_ENV_PREFIXES = ("BASH_FUNC_", "DYLD_", "LD_")
 HOOK_WRAPPERS = {"windows": "job-started.ps1", "posix": "job-started.sh"}
 GUARD_SCRIPT = "runner_job_guard.py"
+# The runner looks up the hook's shell on PATH (HostContext.GetDefaultShellForScript: `bash` for
+# .sh; `pwsh`, and only without one `powershell`, for .ps1), and later PATH entries such as
+# cargo/bin and the venv belong to the CI account. So every runner's PATH starts with a directory
+# the CI account cannot change that holds that shell: <install dir>/shell/bash -> /bin/bash
+# (install-mini-owner.sh), on Windows the admin-owned PowerShell 7 directory.
+SHELL_DIRECTORY = "shell"
+WINDOWS_SHELL_DIRECTORY = "C:\\Program Files\\PowerShell\\7"
+WINDOWS_SHELL = "c:\\program files\\powershell\\7\\pwsh.exe"
+# WhichUtil's list when PATHEXT is unset; the launcher never passes PATHEXT to a runner.
+RUNNER_PATHEXT = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"
 
 
 def _fold(value):
@@ -83,7 +100,8 @@ def _absolute(path, windows):
 
 def forbidden_env_name(name):
     upper = name.upper()
-    return upper.startswith(FORBIDDEN_ENV_PREFIXES) or any(word in upper for word in FORBIDDEN_ENV_WORDS)
+    return (upper.startswith(FORBIDDEN_ENV_PREFIXES + SHELL_ENV_PREFIXES) or upper in SHELL_ENV_NAMES
+            or any(word in upper for word in FORBIDDEN_ENV_WORDS))
 
 
 def load_config(path):
@@ -236,6 +254,66 @@ def installed_hook(windows, here=None):
     return (ntpath if windows else posixpath).join(here, HOOK_WRAPPERS["windows" if windows else "posix"])
 
 
+def installed_shell_directory(windows, here=None):
+    """The directory that comes first on every runner's PATH (never taken from the config)."""
+    if windows:
+        return WINDOWS_SHELL_DIRECTORY
+    return posixpath.join(here or os.path.dirname(os.path.abspath(__file__)), SHELL_DIRECTORY)
+
+
+def hook_shell(path_value, windows, exists=os.path.lexists, isdir=os.path.isdir):
+    """The file the runner would run the job-started hook with, found as its WhichUtil does: the
+    first `bash` on PATH; on Windows the first `pwsh` with a PATHEXT extension anywhere on PATH, and
+    only without one the first `powershell`. Empty PATH entries are skipped, as there."""
+    paths = ntpath if windows else posixpath
+    entries = [entry for entry in path_value.split(";" if windows else ":") if entry]
+    if windows:
+        extensions = [extension.lower() for extension in RUNNER_PATHEXT.split(";")]
+        lookups = [[f"pwsh{extension}" for extension in extensions],
+                   [f"powershell{extension}" for extension in extensions]]
+    else:
+        lookups = [["bash"]]
+    for names in lookups:
+        for entry in entries:
+            for name in names:
+                candidate = paths.join(entry, name)
+                if exists(candidate) and not isdir(candidate):
+                    return candidate
+    return None
+
+
+def shell_problems(path, windows, shell_directory, uid=None):
+    """Why the hook's shell `path` could be one the CI account controls; empty when it cannot.
+
+    It must be the shell in `shell_directory` (the first PATH entry), and that link, its directory,
+    the file it resolves to and that file's directory must not be owned or writable by this account.
+    """
+    if path is None:
+        return ["no shell for the job-started hook on the runner PATH"]
+    if windows:
+        if ntpath.normcase(path) != WINDOWS_SHELL:
+            return [f"the job-started hook would run with {path}, not {WINDOWS_SHELL_DIRECTORY}\\pwsh.exe"]
+        return []
+    if posixpath.dirname(path) != shell_directory:
+        return [f"the job-started hook would run with {path}, not the shell in {shell_directory}"]
+    uid = os.getuid() if uid is None else uid
+    target = os.path.realpath(path)
+    problems = []
+    for item, follow in ((path, False), (shell_directory, True), (target, True), (os.path.dirname(target), True)):
+        try:
+            info = os.stat(item) if follow else os.lstat(item)
+        except OSError:
+            problems.append(f"{item} is missing")
+            continue
+        # A symlink's own mode bits mean nothing; its owner and directory do.
+        writable_bits = 0 if stat.S_ISLNK(info.st_mode) else info.st_mode & 0o022
+        if info.st_uid == uid or writable_bits or os.access(item, os.W_OK):
+            problems.append(f"{item} is owned or writable by this account")
+    if not problems and not (os.path.isfile(target) and os.access(target, os.X_OK)):
+        problems.append(f"{target} is not an executable file")
+    return problems
+
+
 def check_installed(paths, uid=None):
     """Refuse to serve when this account could change the launcher, the guard or the hook wrapper:
     a job of this account must not be able to rewrite what checks the next job (POSIX only; the
@@ -268,6 +346,9 @@ def expectation_text(config, document):
 def runner_files(config, document, hook_wrapper, expectation):
     """Return {file name: text} for the runner directory: its .env (read by the runner listener)."""
     slot, work_folder = document["slot"], document["work_folder"]
+    refused = sorted(name for name in config["runner_env"] if forbidden_env_name(name))
+    if refused:
+        raise ValueError(f"runner_env may not set {', '.join(refused)}")
     lines = [f"{name}={render(value, slot, work_folder)}" for name, value in sorted(config["runner_env"].items())]
     lines.append(f"ACTIONS_RUNNER_HOOK_JOB_STARTED={hook_wrapper}")
     lines.append(f"RAWLAB_JIT_EXPECTATION={expectation}")
@@ -315,9 +396,10 @@ def _windows_in_use(path):
 
 class Launcher:
     def __init__(self, config, clock=time.time, popen=subprocess.Popen, run=subprocess.run, log=None,
-                 environ=None, hook_wrapper=None):
+                 environ=None, hook_wrapper=None, shell_directory=None):
         self.config = config
         self.hook_wrapper = hook_wrapper or installed_hook(_windows(config))
+        self.shell_directory = shell_directory or installed_shell_directory(_windows(config))
         self.clock = clock
         self._popen = popen
         self._run = run
@@ -379,9 +461,24 @@ class Launcher:
             self.held.setdefault(document["slot"], []).append((document, now))
 
     # Runners ---------------------------------------------------------------------------------
+    def runner_environment(self, document):
+        """The runner's environment, or RuntimeError when its job-started hook could run with a shell
+        the CI account controls."""
+        windows = _windows(self.config)
+        inherited = next((value for key, value in self.environ.items() if key.upper() == "PATH"), "")
+        env = child_environment(self.environ)  # drops PATH, PATHEXT and the shell variables
+        env["PATH"] = (";" if windows else ":").join(
+            [self.shell_directory, runner_path(self.config, document, inherited)])
+        problems = shell_problems(hook_shell(env["PATH"], windows), windows, self.shell_directory)
+        if problems:
+            raise RuntimeError(f"refusing to start {document['runner_name']}: {'; '.join(problems)}")
+        env["ACTIONS_RUNNER_INPUT_JITCONFIG"] = document["encoded_jit_config"]
+        return env
+
     def start(self, document):
         config, name, slot = self.config, document["runner_name"], document["slot"]
         runner_dir, hook_dir = self.runner_dir(name), self.hook_dir(name)
+        env = self.runner_environment(document)
         for path in (runner_dir, hook_dir):
             if not _remove_tree(path):
                 raise RuntimeError(f"cannot clear {path}")
@@ -395,12 +492,6 @@ class Launcher:
         for template in config["slot_dirs"]:
             os.makedirs(render(template, slot, document["work_folder"]), exist_ok=True)
         os.makedirs(_paths(config).dirname(self.log_path(name)), exist_ok=True)
-        env = child_environment(self.environ)
-        inherited = next((value for key, value in env.items() if key.upper() == "PATH"), "")
-        for key in [key for key in env if key.upper() == "PATH"]:
-            del env[key]
-        env["PATH"] = runner_path(config, document, inherited)
-        env["ACTIONS_RUNNER_INPUT_JITCONFIG"] = document["encoded_jit_config"]
         with open(self.log_path(name), "ab") as output:
             if _windows(config):
                 command = ["cmd.exe", "/d", "/c", _paths(config).join(runner_dir, "run.cmd")]
@@ -528,8 +619,10 @@ class Launcher:
         here = os.path.dirname(self.hook_wrapper)
         problems = check_installed([os.path.abspath(__file__), self.hook_wrapper,
                                     _paths(self.config).join(here, GUARD_SCRIPT)])
+        windows = _windows(self.config)
+        problems += shell_problems(hook_shell(self.shell_directory, windows), windows, self.shell_directory)
         if problems:
-            raise RuntimeError("install the launcher, guard and hook read-only for this account first: "
+            raise RuntimeError("install the launcher, guard, hook and hook shell read-only for this account first: "
                                + "; ".join(problems))
         verify_archive(self.config["runner_archive"], self.config["runner_archive_sha256"])
         os.makedirs(self.config["spool"], mode=0o700, exist_ok=True)

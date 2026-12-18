@@ -710,6 +710,21 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn('for path in "$archive" "$(dirname "$archive")"; do\n'
                       '    if /usr/bin/sudo -u "$ACCOUNT" /bin/test -w "$path"; then', mini)
 
+    def test_the_mini_gets_the_hook_shell_the_launcher_puts_first_on_path(self):
+        # Review L-2: the launcher refuses to start a runner unless the hook's bash is this link.
+        mini = (self.JIT / "install-mini-owner.sh").read_text()
+        libexec = mini.split("\nLIBEXEC=", 1)[1].split("\n", 1)[0]
+        self.assertEqual(libexec, "/usr/local/libexec/rawlab-jit")
+        self.assertIn("\nSHELL_LINK=$LIBEXEC/shell/bash\n", mini)
+        self.assertEqual(jit_launcher.installed_shell_directory(False, here=libexec) + "/bash",
+                         f"{libexec}/shell/bash")
+        self.assertIn('/bin/ln -s /bin/bash "$SHELL_LINK"', mini)
+        self.assertIn('[ "$(/usr/bin/readlink "$SHELL_LINK")" = /bin/bash ] || die', mini)
+        self.assertIn('"$LIBEXEC/shell" "$SHELL_LINK" /Library/LaunchAgents "$AGENT"; do', mini)
+        installer = (self.JIT / "install-jit-launcher.ps1").read_text()
+        self.assertIn(f"$pwsh = '{jit_launcher.WINDOWS_SHELL_DIRECTORY}\\pwsh.exe'", installer)
+        self.assertIn("foreach ($path in @($python, $Config, $pwsh))", installer)
+
     def run_script(self, script, archive, commit=COMMIT):
         return subprocess.run(["/bin/bash", str(self.JIT / script), "--commit", commit, "--archive", str(archive),
                                "--dry-run"], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
@@ -727,6 +742,8 @@ class InstallScriptTests(unittest.TestCase):
                 good = self.run_script(script, self.archive(directory, members))
                 self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
                 self.assertIn("dry run: nothing changed", good.stdout)
+                if script == "install-mini-owner.sh":
+                    self.assertIn("would link /usr/local/libexec/rawlab-jit/shell/bash -> /bin/bash", good.stdout)
                 self.assertIn("(commit 0123456789ab)", good.stdout)
                 other = self.run_script(script, self.archive(directory, members, commit="f" * 40))
                 self.assertNotEqual(other.returncode, 0)
