@@ -1,0 +1,8 @@
+gradle.beforeProject { project ->
+    project.plugins.withId('com.android.application') {
+        project.androidComponents.finalizeDsl { android ->
+            // 发布前真机门禁使用独立包名，不覆盖平板上的用户安装与数据。
+            android.defaultConfig.applicationId = 'com.rawlab.android.rawgate'
+        }
+    }
+}
