@@ -5,6 +5,7 @@
 #include "metal_sharpen_shader.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -34,7 +35,11 @@ struct SharpenBuffer final : public sony2fuji::FilterBuffer {
     id<MTLBuffer> mtlBuffer = nil;
 };
 
+// context() 第一次调用会创建 Metal 设备并编译着色器；空闲回收只处理已经用过的上下文。
+std::atomic<bool> contextUsed{false};
+
 Context& context() {
+    contextUsed.store(true, std::memory_order_release);
     // Process-lifetime GPU singleton: skip __cxa_atexit teardown racing background queues.
     static auto* const valuePtr = new Context();
     Context& value = *valuePtr;
@@ -215,5 +220,17 @@ bool metalNoiseAwareSharpen(const float* rgb, const float* luma, const float* re
     const float* noise, int width, int height, float amount, float* output) {
     @try { @autoreleasepool { return filter(rgb, luma, residual, noise, width, height, amount, output); } }
     @catch (NSException*) { return false; }
+}
+
+void metalReleaseIdleSharpenBuffers() noexcept {
+    if (!contextUsed.load(std::memory_order_acquire)) return;
+    try {
+        @autoreleasepool {
+            auto& ctx = context();
+            std::lock_guard<std::mutex> lock(ctx.poolMutex);
+            ctx.pool.releaseIdle();
+        }
+    } catch (...) {
+    }
 }
 }

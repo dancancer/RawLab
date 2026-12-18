@@ -2214,6 +2214,11 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
                 SKIP_RETURN_CODE 77
                 LABELS denoise external_raw ci_macos_arm64 ci_macos_x86_64
             )
+            rawlab_add_test(
+                NAME render_filter_release
+                COMMAND wavelet_fallback_tests --release-wiring
+                LABELS denoise ci_macos_arm64 ci_macos_x86_64 ci_windows
+            )
         endif()
         rawlab_add_test(
             NAME wavelet_render

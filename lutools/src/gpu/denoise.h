@@ -45,4 +45,18 @@ bool gpuFilmOptics(ImageData& image, const FilmOpticsOptions& options,
                    const FilmOpticsField* precomputedField = nullptr,
                    const SubRectMap& roiMap = {}, bool unbounded = false);
 
+// 渲染结束时调用：工作线程使用的进程级滤波设备（Metal 另含锐化缓冲池）在锁内把空闲缓冲
+// 收回固定上限；还没创建的设备不会因此被创建。C5 小波的进程级设备见 releaseIdleStandaloneEawBuffers。
+void releaseIdleStandaloneFilterBuffers() noexcept;
+
+// 分块阶段（色度降噪、Legacy 小波）结束时调用：当前线程渲染自己的设备总是收回空闲缓冲，
+// 进程级设备只在没有别的渲染进行时收回。阶段内的复用不变，后续阶段不再背着这一阶段的工作集。
+void releaseIdleFilterBuffersAfterStage() noexcept;
+struct FilterStageRelease {
+    FilterStageRelease() = default;
+    FilterStageRelease(const FilterStageRelease&) = delete;
+    FilterStageRelease& operator=(const FilterStageRelease&) = delete;
+    ~FilterStageRelease() { releaseIdleFilterBuffersAfterStage(); }
+};
+
 } // namespace sony2fuji

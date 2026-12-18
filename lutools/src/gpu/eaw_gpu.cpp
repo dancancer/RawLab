@@ -690,6 +690,25 @@ bool runEawFilterDevice(
 
 } // namespace
 
+void releaseIdleStandaloneEawBuffers() noexcept {
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
+    try {
+        auto& context = standaloneEawContext();
+        std::lock_guard<std::mutex> lock(context.mutex);
+        if (context.device) {
+            auto scope = context.device->activate();
+            context.device->releaseIdleBuffers();
+        }
+    } catch (...) {
+    }
+#endif
+}
+
+void releaseIdleEawBuffersAfterStage() noexcept {
+    if (auto* context = ScopedFilterContext::current()) releaseIdleFilterBuffers(*context);
+    if (!otherFilterRendersActive()) releaseIdleStandaloneEawBuffers();
+}
+
 bool eawGpuAvailable() {
 #if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
     return executeEawOnGpu([](EawDevice& dev) {

@@ -1,7 +1,10 @@
 #pragma once
 
 #include "compute_denoise.h"
+#include <algorithm>
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -10,8 +13,19 @@ namespace sony2fuji {
 
 // Pools GPU FilterBuffers by float capacity so repeated and multi-band filter
 // passes reuse existing device allocations without buffer churn.
+//
+// 空闲预算取固定上限与最近 kRecentCalls 次调用中最大同时占用的较大者。分块滤波一次调用
+// 同时占用的缓冲可能远超固定上限（Legacy 小波粗尺度一次 24 个约 9 MiB），只按固定上限淘汰
+// 会让每个分块都重建这批缓冲（#929，D3D11 延迟销毁后形成约 4 GiB 的显存锯齿）。单次调用的
+// 需求不变，但池子的峰值占用可能上升：留下的大缓冲会按最合适容量接走较小的请求（Metal Legacy
+// 小波 207→271 MiB）。超出预算时先淘汰最久未用的，
+// 同样久的先淘汰小的。调用以「没有借出缓冲时的 trim」为界；分块阶段结束和渲染结束时
+// releaseIdle() 把空闲量收回固定上限。
 class FilterBufferPool {
 public:
+    // 要覆盖 x86 上 4 个线程交错提交的 Legacy 小波调用：亮度 4 层与色度 6 层的工作集交替出现。
+    static constexpr size_t kRecentCalls = 8;
+
     explicit FilterBufferPool(size_t maxIdleFloats = 16 * 1024 * 1024)
         : maxIdleFloats_(maxIdleFloats) {}
 
@@ -30,6 +44,7 @@ public:
             auto entry = entries_[bestIndex];
             if (input) write(*entry->backing, count, input);
             entry->inUse = true;
+            noteUse(*entry);
             trimIdleToBudget();
             return std::make_unique<Lease>(std::move(entry));
         }
@@ -40,19 +55,33 @@ public:
         entry->capacity = count;
         entry->inUse = true;
         entries_.push_back(entry);
+        noteUse(*entry);
         return std::make_unique<Lease>(entry);
     }
 
     void trimIdleToBudget(size_t incomingFloats = 0) {
-        const size_t keep = incomingFloats >= maxIdleFloats_ ? 0 : maxIdleFloats_ - incomingFloats;
-        size_t idle = idleFloats();
-        if (idle <= keep) return;
-        for (size_t i = entries_.size(); i > 0 && idle > keep; --i) {
-            if (!entries_[i - 1]->inUse) {
-                idle -= entries_[i - 1]->capacity;
-                entries_.erase(entries_.begin() + static_cast<ptrdiff_t>(i - 1));
-            }
+        if (callActive_ && inUseFloats() == 0) {
+            recentPeaks_[completedCalls_ % kRecentCalls] = callPeakFloats_;
+            ++completedCalls_;
+            callPeakFloats_ = 0;
+            callActive_ = false;
         }
+        const size_t budget = idleBudgetFloats();
+        evictIdleAbove(incomingFloats >= budget ? 0 : budget - incomingFloats);
+    }
+
+    // 分块阶段或渲染结束时调用：不再为最近的调用保留缓冲，空闲量回到固定上限。
+    void releaseIdle() {
+        recentPeaks_.fill(0);
+        callPeakFloats_ = 0;
+        callActive_ = false;
+        evictIdleAbove(maxIdleFloats_);
+    }
+
+    size_t idleBudgetFloats() const {
+        size_t budget = maxIdleFloats_;
+        for (size_t peak : recentPeaks_) budget = std::max(budget, peak);
+        return budget;
     }
 
     size_t idleFloats() const {
@@ -71,6 +100,7 @@ private:
     struct Entry {
         FilterBufferPtr backing;
         size_t capacity = 0;
+        uint64_t lastUse = 0;
         bool inUse = false;
     };
 
@@ -87,8 +117,46 @@ private:
         std::shared_ptr<Entry> entry_;
     };
 
+    size_t inUseFloats() const {
+        size_t total = 0;
+        for (const auto& entry : entries_) {
+            if (entry->inUse) total += entry->capacity;
+        }
+        return total;
+    }
+
+    void noteUse(Entry& entry) {
+        entry.lastUse = completedCalls_;
+        callActive_ = true;
+        callPeakFloats_ = std::max(callPeakFloats_, inUseFloats());
+    }
+
+    void evictIdleAbove(size_t keep) {
+        size_t idle = idleFloats();
+        while (idle > keep) {
+            size_t victim = entries_.size();
+            for (size_t i = entries_.size(); i > 0; --i) {
+                const auto& entry = *entries_[i - 1];
+                if (entry.inUse) continue;
+                if (victim == entries_.size()) { victim = i - 1; continue; }
+                const auto& current = *entries_[victim];
+                if (entry.lastUse < current.lastUse ||
+                    (entry.lastUse == current.lastUse && entry.capacity < current.capacity)) {
+                    victim = i - 1;
+                }
+            }
+            if (victim == entries_.size()) return;
+            idle -= entries_[victim]->capacity;
+            entries_.erase(entries_.begin() + static_cast<ptrdiff_t>(victim));
+        }
+    }
+
     size_t maxIdleFloats_;
     std::vector<std::shared_ptr<Entry>> entries_;
+    std::array<size_t, kRecentCalls> recentPeaks_{};
+    uint64_t completedCalls_ = 0;
+    size_t callPeakFloats_ = 0;
+    bool callActive_ = false;
 };
 
 } // namespace sony2fuji

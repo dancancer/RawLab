@@ -135,6 +135,7 @@ public:
     }
     std::unique_ptr<FilterContext> activate() override { return std::make_unique<TrimContext>(&pool); }
     bool deviceLost() const override { return device.Get() && FAILED(d3d11DeviceStatus(*device.Get())); }
+    void releaseIdleBuffers() override { pool.releaseIdle(); }
     void trimPool() override {
         pool.trimIdleToBudget();
         constexpr size_t kMaxIdleStagingBytes = 16 * 1024 * 1024;
@@ -372,6 +373,7 @@ public:
     size_t maxBufferFloats() const override { return 256ULL * 1024ULL * 1024ULL / sizeof(float); }
     bool deviceLost() const override { return device.Get() && FAILED(d3d11DeviceStatus(*device.Get())); }
 
+    void releaseIdleBuffers() override { eawPool.releaseIdle(); }
     void trimPool() override {
         eawPool.trimIdleToBudget();
         constexpr size_t kMaxIdleStagingBytes = 16 * 1024 * 1024;
