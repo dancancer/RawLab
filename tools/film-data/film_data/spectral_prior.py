@@ -19,7 +19,7 @@ M_REC2020_TO_XYZ = np.array(
 # CIE 1976 UCS (u', v') table bounds covering the entire spectral locus
 UV_MIN = 0.0
 UV_MAX = 0.65
-UV_GRID_N = 96
+UV_GRID_N = 192
 
 
 def xyz_to_uv(xyz: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -39,7 +39,7 @@ def uv_to_xyz(u: np.ndarray, v: np.ndarray, y_val: float = 0.5) -> np.ndarray:
 
 
 class ReflectancePriorTable:
-    """96x96 CIE (u', v') -> normalized 81-band reflectance prior (Y_D65 = 1)."""
+    """192x192 CIE (u', v') -> normalized 81-band reflectance prior (Y_D65 = 1)."""
 
     def __init__(self, tables: StandardTables, grid_n: int = UV_GRID_N):
         self.tables = tables
@@ -131,6 +131,17 @@ class ReflectancePriorTable:
         safe_y = np.maximum(y_vals, 1e-6)[:, None]
         r_norm = r / safe_y
         return r_norm.reshape(n, n, k)
+
+    def blended_uv_table(self) -> np.ndarray:
+        """Return (grid_n, grid_n, 81) normalized reflectance table anchored smoothly to flat 1.0 at D65 white."""
+        n = self.grid_n
+        coords = np.linspace(UV_MIN, UV_MAX, n, dtype=np.float64)
+        uu, vv = np.meshgrid(coords, coords, indexing="xy")
+        du = uu - self.d65_u
+        dv = vv - self.d65_v
+        dist2 = du * du + dv * dv
+        neutral_blend = np.exp(-dist2 / (0.0025**2))[..., None]
+        return (1.0 - neutral_blend) * self.table + neutral_blend * 1.0
 
     def reconstruct_rec2020(self, rgb_rec2020: np.ndarray) -> np.ndarray:
         """Reconstruct 81-band radiance-scaled reflectance for an array (..., 3) of linear Rec.2020 RGB."""

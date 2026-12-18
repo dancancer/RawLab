@@ -19,6 +19,11 @@ struct AnalogOptions {
     bool filmEnabled = false;
     std::string filmJson;
 
+    // Runtime-only read-only RAW shooting WB passed to the analog engine (not serialized into edits).
+    bool hasRawShootingWb = false;
+    float rawShootingTemp = 5500.0f;
+    float rawShootingTint = 0.0f;
+
     bool active() const noexcept { return diffusionEnabled || filmEnabled; }
     bool isDefault() const noexcept { return !diffusionPresent && !filmPresent; }
     bool valid() const noexcept {

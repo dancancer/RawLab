@@ -77,7 +77,17 @@ typedef struct rawlab_analog_film_exec_v1 {
     float strength_override;    // < 0 to use JSON strength; [0, 1] otherwise
     int32_t is_display_input;   // 1 if raster/display-referred input
     uint32_t seed;              // deterministic grain seed (0 -> provider default)
+    // Optional ABI extension appended after seed (check struct_size >= sizeof(rawlab_analog_film_exec_v1)):
+    // reserved0 explicitly occupies the former 64-bit tail padding slot so base offsets match on 32/64-bit.
+    // Read-only RAW shooting WB temperature (Kelvin) & tint when camera/as-shot RAW input is available.
+    uint32_t reserved0;
+    int32_t has_raw_shooting_wb;
+    float raw_shooting_temp;
+    float raw_shooting_tint;
+    uint32_t reserved1;
 } rawlab_analog_film_exec_v1;
+
+#define RAWLAB_ANALOG_FILM_EXEC_V1_BASE_SIZE ((uint32_t)offsetof(rawlab_analog_film_exec_v1, reserved0))
 
 // Native Metal buffer descriptor (void* avoids Objective-C/Metal headers in C ABI).
 // Each MTLBuffer holds tightly packed interleaved float32 RGB (3 * width * height floats).
