@@ -1,4 +1,5 @@
 """Contracts for the job-started guard on local JIT runners (docs/process/ci.md, "Local runner pools")."""
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -176,20 +177,63 @@ class TerminationTests(unittest.TestCase):
             self.assertIsNone(guard.read_runner_pid(""))
 
 
+# Starts argv detached from the test: the Popen child forks a watcher and exits at once, so the
+# watcher (in its own session) is reparented away from this process; the watcher forks the tree's
+# root as the leader of another session, as the launcher starts runners, waits for it and reports
+# "<root pid> <exit code>" through a file. Nothing of the test, and so nothing of a hosted runner
+# running the test, is ever an ancestor of the hook (review round 5, L-1).
+DETACH = r"""
+import os, sys
+status_path, output_path, argv = sys.argv[1], sys.argv[2], sys.argv[3:]
+if os.fork():
+    os._exit(0)
+os.setsid()
+output = os.open(output_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+pid = os.fork()
+if pid == 0:
+    os.setsid()
+    os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+    os.dup2(output, 1)
+    os.dup2(output, 2)
+    os.execv(argv[0], argv)
+_, status = os.waitpid(pid, 0)
+code = -os.WTERMSIG(status) if os.WIFSIGNALED(status) else os.WEXITSTATUS(status)
+with open(status_path + ".tmp", "w") as stream:
+    stream.write(f"{pid} {code}\n")
+os.replace(status_path + ".tmp", status_path)
+"""
+
+
 @unittest.skipIf(os.name == "nt", "POSIX process tree")
 class FakeRunnerTreeTests(unittest.TestCase):
     """A fake runner, root first: launcher's process (session leader, pid file) -> Runner.Listener
     -> Runner.Worker (copies of bash under those names) -> hook, the shape of a real runner. The
     worker runs the hook like the runner (`bash -e <hook>`), then an `if: always()` step that leaves
-    a marker. Each tree is its own session; the guard and the wrapper must not reach anything above
-    it (NestedRunnerTests runs these under an outer runner-like pair).
+    a marker. Each tree runs detached (DETACH) and reports through files. With `outer`, the tree
+    nests the runner under another runner-like pair, as a hosted runner running these tests would:
+    a refusal must stop only the inner runner.
     """
 
+    OUTER_LISTENER = """
+"$OUTER_WORKER" "$OUTER_WORKER_SCRIPT"
+echo "$?" > "$OUT/outer-worker-exit"
+"""
+    OUTER_WORKER = """
+"$LISTENER" "$LISTENER_SCRIPT"
+echo "$?" > "$OUT/inner-listener-exit"
+"""
     LISTENER = """
 "$WORKER" "$WORKER_SCRIPT"
 echo "$?" > "$OUT/worker-exit"
 """
     WORKER = """
+p=$$ ancestors=""
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
+  [ -n "$p" ] && [ "$p" -gt 1 ] || break
+  ancestors="$ancestors $p"
+  p=$(ps -o ppid= -p "$p" | tr -d ' ')
+done
+echo "$ancestors" > "$OUT/ancestors"
 bash -e "$HOOK"
 echo "$?" > "$OUT/hook-exit"
 echo ran > "$OUT/always-step"
@@ -209,33 +253,45 @@ echo ran > "$OUT/always-step"
         self.out.mkdir()
         self.event = self.directory / "event.json"
         self.event.write_text(json.dumps(PUSH))
-        (self.directory / "listener.sh").write_text(self.LISTENER)
-        (self.directory / "worker.sh").write_text(self.WORKER)
+        for name, text in (("listener.sh", self.LISTENER), ("worker.sh", self.WORKER),
+                           ("outer-listener.sh", self.OUTER_LISTENER), ("outer-worker.sh", self.OUTER_WORKER)):
+            (self.directory / name).write_text(text)
         self.listener = self.directory / "bin" / "Runner.Listener"
         self.worker = self.directory / "bin" / "Runner.Worker"
-        self.worker.parent.mkdir()
-        for binary in (self.listener, self.worker):
+        self.outer_listener = self.directory / "outer" / "Runner.Listener"
+        self.outer_worker = self.directory / "outer" / "Runner.Worker"
+        for binary in (self.listener, self.worker, self.outer_listener, self.outer_worker):
+            binary.parent.mkdir(exist_ok=True)
             shutil.copy("/bin/bash", binary)
 
-    def run_tree(self, **changes):
+    def run_tree(self, outer=False, **changes):
         environment = {"PATH": "/usr/bin:/bin", **env(), "GITHUB_EVENT_PATH": str(self.event),
                        "HOOK": str(self.libexec / "job-started.sh"), "OUT": str(self.out),
+                       "LISTENER": str(self.listener), "LISTENER_SCRIPT": str(self.directory / "listener.sh"),
                        "WORKER": str(self.worker), "WORKER_SCRIPT": str(self.directory / "worker.sh"),
+                       "OUTER_WORKER": str(self.outer_worker),
+                       "OUTER_WORKER_SCRIPT": str(self.directory / "outer-worker.sh"),
                        "RAWLAB_JIT_EXPECTATION": str(self.hook_dir / "expected.json"),
                        "ACTIONS_RUNTIME_TOKEN": "runner-secret"}
         environment.update(changes)
         environment = {key: value for key, value in environment.items() if value is not None}
-        root = subprocess.Popen(
-            ["/bin/bash", "-c", 'echo $$ > "$1/pid"; "$2" "$3"; echo done > "$4/root-continued"', "root",
-             str(self.hook_dir), str(self.listener), str(self.directory / "listener.sh"), str(self.out)],
-            env=environment, start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        try:
-            output, _ = root.communicate(timeout=60)
-        except subprocess.TimeoutExpired:
-            os.killpg(root.pid, signal.SIGKILL)
-            raise
-        self.group = root.pid
-        return root.returncode, output.decode(errors="replace")
+        first, script = ((self.outer_listener, "outer-listener.sh") if outer else (self.listener, "listener.sh"))
+        status, output = self.directory / "root.status", self.directory / "root.out"
+        status.unlink(missing_ok=True)
+        subprocess.run([sys.executable, "-c", DETACH, str(status), str(output), "/bin/bash", "-c",
+                        'echo $$ > "$1/pid"; "$2" "$3"; echo done > "$4/root-continued"', "root",
+                        str(self.hook_dir), str(first), str(self.directory / script), str(self.out)],
+                       env=environment, stdin=subprocess.DEVNULL, check=True, timeout=30)
+        deadline = time.time() + 60
+        while not status.exists():
+            if time.time() > deadline:
+                with contextlib.suppress(OSError, ValueError):
+                    os.killpg(int((self.hook_dir / "pid").read_text()), signal.SIGKILL)
+                self.fail(f"the fake runner did not finish: {output.read_text(errors='replace')}")
+            time.sleep(0.02)
+        pid, code = status.read_text().split()
+        self.group = int(pid)
+        return int(code), output.read_text(errors="replace")
 
     def ran(self, marker):
         return (self.out / marker).exists()
@@ -253,6 +309,9 @@ echo ran > "$OUT/always-step"
     def test_the_expected_run_continues(self):
         code, output = self.run_tree()
         self.assertEqual(code, 0, output)
+        ancestors = (self.out / "ancestors").read_text().split()
+        self.assertGreaterEqual(len(ancestors), 3, ancestors)  # worker, listener, root at least
+        self.assertNotIn(str(os.getpid()), ancestors, "the fake runner must run detached from the test")
         self.assertTrue(self.ran("always-step"), output)
         self.assertEqual((self.out / "hook-exit").read_text().strip(), "0")
         self.assertIn("accepted", output)
@@ -276,6 +335,19 @@ echo ran > "$OUT/always-step"
                     self.assertEqual(code, 0, output)
                     self.assertTrue(self.ran("root-continued"), output)
                 self.assert_tree_gone(output)
+
+    def test_a_refusal_without_a_pid_file_stops_only_its_own_runner(self):
+        # PR #952: the guard walked past the fake runner into the hosted runner running these tests.
+        code, output = self.run_tree(outer=True, RAWLAB_JIT_EXPECTATION=None)
+        self.assertIn("::error::Local runner guard", output)
+        for marker in ("always-step", "hook-exit", "worker-exit"):
+            self.assertFalse(self.ran(marker), f"{marker} ran after a refusal: {output}")
+        self.assertEqual((self.out / "inner-listener-exit").read_text().strip(), str(128 + signal.SIGKILL), output)
+        self.assertEqual((self.out / "outer-worker-exit").read_text().strip(), "0",
+                         f"the outer Runner.Worker or Runner.Listener was stopped: {output}")
+        self.assertTrue(self.ran("root-continued"), output)
+        self.assertEqual(code, 0, output)
+        self.assert_tree_gone(output)
 
     def test_the_wrapper_stops_the_runner_when_the_guard_does_not(self):
         for reason, guard_source in (("guard exits without stopping", "import sys\nsys.exit(1)\n"),
@@ -350,52 +422,6 @@ echo ran > "$OUT/always-step"
         self.assertIn("$table[$id] = @($parentId, [string]$item.ProcessName)", block)
         self.assertIn("if ($parentId -le 4 -or $table.ContainsKey($parentId)) { break }", block)
 
-
-
-@unittest.skipIf(os.name == "nt", "POSIX process tree")
-class NestedRunnerTests(unittest.TestCase):
-    """PR #952: hosted CI runs these tests under its own Runner.Listener and Runner.Worker. A guard
-    refusing a fake job without a pid file walked past the fake runner and killed them, so the
-    contracts job never reported and hit its timeout. Run the fake-runner scenarios under an outer
-    pair named like a runner (copies of bash) and require that pair to survive."""
-
-    LISTENER = """
-"$OUTER/Runner.Worker" "$OUTER/worker.sh"
-echo "$?" > "$OUT/outer-worker-exit"
-"""
-    WORKER = """
-"$PYTHON" -m unittest -v test_runner_job_guard.FakeRunnerTreeTests > "$OUT/inner.log" 2>&1
-echo "$?" > "$OUT/inner-exit"
-"""
-
-    def test_the_fake_runner_scenarios_leave_an_outer_runner_alone(self):
-        with tempfile.TemporaryDirectory() as directory:
-            outer, out = Path(directory, "outer"), Path(directory, "out")
-            outer.mkdir()
-            out.mkdir()
-            for name in ("Runner.Listener", "Runner.Worker"):
-                shutil.copy("/bin/bash", outer / name)
-            (outer / "listener.sh").write_text(self.LISTENER)
-            (outer / "worker.sh").write_text(self.WORKER)
-            environment = {name: value for name, value in os.environ.items()
-                           if not name.startswith(("GITHUB_", "RUNNER_"))}
-            environment.update({"OUTER": str(outer), "OUT": str(out), "PYTHON": sys.executable})
-            listener = subprocess.Popen([str(outer / "Runner.Listener"), str(outer / "listener.sh")], cwd=str(HERE),
-                                        env=environment, stdin=subprocess.DEVNULL, start_new_session=True)
-            try:
-                code = listener.wait(timeout=180)
-            finally:
-                try:
-                    os.killpg(listener.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
-                listener.wait(timeout=10)
-            log = (out / "inner.log").read_text() if (out / "inner.log").exists() else "(no inner log)"
-            self.assertEqual(code, 0, f"the outer Runner.Listener was killed:\n{log}")
-            self.assertEqual((out / "outer-worker-exit").read_text().strip(), "0",
-                             f"the outer Runner.Worker was killed:\n{log}")
-            self.assertEqual((out / "inner-exit").read_text().strip(), "0", log)
-            self.assertIn("test_a_refused_job_runs_no_later_step", log)
 
 
 if __name__ == "__main__":
