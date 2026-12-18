@@ -1082,9 +1082,10 @@ void testMultiProcessOpenCloseWalShmRace(const std::filesystem::path& exeDir) {
 }
 
 void testTrueO1ScalingCurve10kAnd30k() {
-    auto measureP50Ms = [](int totalRecords) -> double {
-        TempDirGuard guard("rawlab-sqlite-scale-" + std::to_string(totalRecords));
-        const auto dataDir = guard.dir / "data";
+    TempDirGuard guard("rawlab-sqlite-scale");
+    const char* recJson = R"({"identity":{"path":"/Scale/IMG_50.ARW","size":2048},"state":{"filmID":"builtin:astia","settings":{"settingsVersion":2,"exposure":0.5,"contrast":1.1}}})";
+    auto openSeededStore = [&](int totalRecords) -> sony2fuji_store* {
+        const auto dataDir = guard.dir / ("data-" + std::to_string(totalRecords));
         // Initialize schema first
         {
             auto initStore = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
@@ -1111,28 +1112,39 @@ void testTrueO1ScalingCurve10kAnd30k() {
 
         sony2fuji_store* store = nullptr;
         assert(sony2fuji_store_open(pathToUtf8(dataDir).c_str(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) == SONY2FUJI_STATUS_OK);
-
-        const char* recJson = R"({"identity":{"path":"/Scale/IMG_50.ARW","size":2048},"state":{"filmID":"builtin:astia","settings":{"settingsVersion":2,"exposure":0.5,"contrast":1.1}}})";
         // Warmup
         assert(sony2fuji_edits_upsert(store, "/Scale/IMG_50.ARW", recJson) == SONY2FUJI_STATUS_OK);
-
-        std::vector<double> samples;
-        samples.reserve(31);
-        for (int i = 0; i < 31; ++i) {
-            const std::string k = "/Scale/IMG_" + std::to_string(i % totalRecords) + ".ARW";
-            const auto t0 = std::chrono::steady_clock::now();
-            assert(sony2fuji_edits_upsert(store, k.c_str(), recJson) == SONY2FUJI_STATUS_OK);
-            const auto t1 = std::chrono::steady_clock::now();
-            samples.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
-        }
-        sony2fuji_store_close(store);
-        std::sort(samples.begin(), samples.end());
-        return samples[samples.size() / 2];
+        return store;
     };
 
-    const double p50_100 = measureP50Ms(100);
-    const double p50_10k = measureP50Ms(10000);
-    const double p50_30k = measureP50Ms(30000);
+    const int sizes[] = {100, 10000, 30000};
+    std::vector<sony2fuji_store*> stores;
+    for (int totalRecords : sizes) stores.push_back(openSeededStore(totalRecords));
+
+    // Interleave sizes within each round so CPU contention from parallel ctest
+    // jobs hits all of them alike; timing each size in its own window let one
+    // noisy window fail the ratio on hosted CI (#940).
+    constexpr int kRounds = 51;
+    std::vector<std::vector<double>> samples(stores.size());
+    for (int i = 0; i < kRounds; ++i) {
+        for (size_t s = 0; s < stores.size(); ++s) {
+            const std::string k = "/Scale/IMG_" + std::to_string(i % sizes[s]) + ".ARW";
+            const auto t0 = std::chrono::steady_clock::now();
+            assert(sony2fuji_edits_upsert(stores[s], k.c_str(), recJson) == SONY2FUJI_STATUS_OK);
+            const auto t1 = std::chrono::steady_clock::now();
+            samples[s].push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
+        }
+    }
+    std::vector<double> p50;
+    for (size_t s = 0; s < stores.size(); ++s) {
+        sony2fuji_store_close(stores[s]);
+        std::sort(samples[s].begin(), samples[s].end());
+        p50.push_back(samples[s][samples[s].size() / 2]);
+    }
+
+    const double p50_100 = p50[0];
+    const double p50_10k = p50[1];
+    const double p50_30k = p50[2];
     std::cout << "[BENCH O(1) p50_ms] N=100:" << p50_100
               << " N=10000:" << p50_10k
               << " N=30000:" << p50_30k << "\n";
