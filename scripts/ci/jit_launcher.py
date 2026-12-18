@@ -24,6 +24,8 @@ file is deleted.
 Self-contained and compatible with Python 3.9 (the root-owned Command Line Tools interpreter).
 """
 import argparse
+import base64
+import binascii
 import hashlib
 import json
 import ntpath
@@ -50,6 +52,8 @@ JOB_DOCUMENT_KEYS = frozenset({"version", "repository", "pool", "host", "run_id"
                                "work_folder", "encoded_jit_config", "created_at"})
 DOCUMENT_LIMIT = 64 * 1024
 JIT_CONFIG = re.compile(r"^[A-Za-z0-9+/=]{16,32768}$")
+# The files a runner config holds; the runner writes each one into its own directory under its key.
+JIT_CONFIG_FILES = frozenset({".runner", ".credentials", ".credentials_rsaparams"})
 MAX_SLOTS = 16
 DEFAULT_MAX_AGE = 600
 # GitHub stops a job after 6 hours; the backstop adds time for checkout, hooks and log upload.
@@ -159,6 +163,49 @@ def render(template, slot, work_folder):
     return template.replace("{slot}", str(slot)).replace("{work_folder}", work_folder)
 
 
+def _unique_keys(pairs):
+    """A JSON object whose keys differ only in case is refused: the runner reads .runner with
+    case-insensitive names, so such a pair could show this check one value and the runner another."""
+    result = {}
+    for key, value in pairs:
+        if _fold(key) in result:
+            raise ValueError(f"duplicate key {key!r}")
+        result[_fold(key)] = value
+    return result
+
+
+def _decode_json(text):
+    return json.loads(base64.b64decode(text, validate=True).decode("utf-8-sig"), object_pairs_hook=_unique_keys)
+
+
+def jit_config_problems(value, config, document):
+    """Why the runner config itself is not this document's runner; empty when it is.
+
+    A job document's fields are only what the dispatcher says; the config decides what the runner
+    does. Its .runner must name this repository, this document's runner name and this slot's work
+    folder, so a config for another repository, runner or folder never starts here.
+    """
+    try:
+        files = _decode_json(value)
+        if not isinstance(files, dict) or ".runner" not in files or not set(files) <= JIT_CONFIG_FILES \
+                or not all(isinstance(item, str) for item in files.values()):
+            return ["encoded_jit_config does not hold a runner's configuration files"]
+        runner = _decode_json(files[".runner"])
+    except (ValueError, TypeError, binascii.Error, UnicodeDecodeError) as error:
+        return [f"encoded_jit_config cannot be read: {error}"]
+    if not isinstance(runner, dict):
+        return ["encoded_jit_config has no runner settings"]
+    problems = []
+    url = runner.get("githuburl")
+    if not isinstance(url, str) or _fold(url.rstrip("/")) != _fold(f"https://github.com/{config['repository']}"):
+        problems.append(f"runner config is for {url!r}, not https://github.com/{config['repository']}")
+    if runner.get("agentname") != document["runner_name"]:
+        problems.append(f"runner config names {runner.get('agentname')!r}, not {document['runner_name']!r}")
+    if runner.get("workfolder") != document["work_folder"]:
+        problems.append(f"runner config works in {runner.get('workfolder')!r}, not {document['work_folder']!r}")
+    return problems
+
+
 def validate_document(document, config):
     """Return why this job document must not start a runner here; empty when it may."""
     if not isinstance(document, dict) or set(document) != JOB_DOCUMENT_KEYS:
@@ -187,6 +234,8 @@ def validate_document(document, config):
     config_value = document["encoded_jit_config"]
     if not isinstance(config_value, str) or not JIT_CONFIG.match(config_value):
         errors.append("encoded_jit_config is not a base64 runner config")
+    elif not errors:
+        errors.extend(jit_config_problems(config_value, config, document))
     if not isinstance(document["created_at"], int) or isinstance(document["created_at"], bool):
         errors.append("created_at is not a time")
     return errors

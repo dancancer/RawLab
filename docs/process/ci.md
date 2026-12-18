@@ -116,11 +116,13 @@ runner config at a time.
 - **Delivery**: ssh only, with one dedicated key per pool, pinned host keys, no agent and no user
   ssh config. The pool host's `authorized_keys` forces the key to run exactly
   `<interpreter> -I <libexec>/jit_launcher.py receive --config <config>` from the container's address
-  (`scripts/ci/jit/authorized_keys.example`); `receive` checks the document and drops it into the CI
+  (`scripts/ci/jit/authorized_keys.example`); `receive` checks the document and the runner config it
+  carries (its `.runner` must name `https://github.com/dancancer/RawLab`, the document's runner name
+  and the slot's work folder; only `.runner` and the credential files) and drops it into the CI
   account's own spool. The token never reaches a pool host. Phase 1: the Mac mini, as `rawlab-ci`.
 - **Launcher** (`jit_launcher.py serve`, one per host, as the CI account): reads and deletes each job
   file at once, checks it against its own config (repository, pool, host, slot, label bound to the
-  run id, work folder), unpacks the SHA-256-pinned runner archive into a fresh directory, writes
+  run id, work folder, and the same runner config check as `receive`), unpacks the SHA-256-pinned runner archive into a fresh directory, writes
   `.env` and the expectation, starts `run.sh` / `run.cmd` as its own process group, and records that
   process in a pid file for the guard (a runner whose pid file cannot be written is killed). The
   runner starts with the config's `runner_path` as `PATH` (`run.sh`, `run.cmd` and the listener

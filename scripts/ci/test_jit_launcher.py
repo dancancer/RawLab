@@ -1,4 +1,5 @@
 """Contracts for the pool-host launcher and its job-started hook (docs/process/ci.md, "Local runner pools")."""
+import base64
 import io
 import json
 import os
@@ -17,7 +18,22 @@ import jit_launcher as launcher  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "dancancer/RawLab"
 RUN = "43556316863"
-CONFIG_VALUE = "ZmFrZS1qaXQtY29uZmlnLWZvci10ZXN0cw=="
+
+
+def b64(text):
+    return base64.b64encode(text.encode()).decode()
+
+
+def jit_config(runner_name, work_folder, repository=REPO, runner_text=None, **settings):
+    """A runner config shaped like generate-jitconfig's encoded_jit_config: base64 JSON whose values
+    are the base64 contents of the files the runner writes (.runner, .credentials, ...)."""
+    runner = {"AgentId": 7, "AgentName": runner_name, "PoolId": 1, "PoolName": "Default", "Ephemeral": True,
+              "ServerUrl": "https://pipelines.actions.githubusercontent.com/abc", "DisableUpdate": False,
+              "GitHubUrl": f"https://github.com/{repository}", "WorkFolder": work_folder}
+    runner.update(settings)
+    files = {".runner": b64(runner_text if runner_text is not None else json.dumps(runner)),
+             ".credentials": b64('{"Scheme": "OAuth"}'), ".credentials_rsaparams": b64("{}")}
+    return b64(json.dumps(files))
 FAKE_RUNNER = """#!/bin/bash
 # Fake runner: report what it can see, then wait as long as the test asks.
 {
@@ -83,9 +99,9 @@ class Host:
         runner = changes.pop("runner_name", name(slot))
         document = {"version": 1, "repository": REPO, "pool": "apple", "host": "mini", "run_id": RUN,
                     "label": f"rawlab-apple-{RUN}", "runner_name": runner, "slot": slot,
-                    "work_folder": str(self.root / "work" / f"slot{slot}"), "encoded_jit_config": CONFIG_VALUE,
-                    "created_at": 1}
+                    "work_folder": str(self.root / "work" / f"slot{slot}"), "created_at": 1}
         document.update(changes)
+        document.setdefault("encoded_jit_config", jit_config(document["runner_name"], document["work_folder"]))
         return document
 
     def drop(self, document, age=0):
@@ -139,6 +155,44 @@ class DocumentTests(unittest.TestCase):
                     ("not an object", [])):
                 with self.subTest(reason=reason):
                     self.assertTrue(launcher.validate_document(document, host.config), reason)
+
+    def test_the_runner_config_itself_must_be_this_documents_runner(self):
+        # Review T-8: the document's fields are only the dispatcher's word; the config decides which
+        # repository the runner joins, its name and its work folder.
+        with tempfile.TemporaryDirectory() as directory:
+            host = Host(directory)
+            runner, folder = name(), str(host.root / "work" / "slot1")
+            self.assertEqual(launcher.validate_document(host.document(), host.config), [])
+            for reason, value in (
+                    ("repository in another case", jit_config(runner, folder, repository="DanCancer/rawlab")),
+                    ("trailing slash", jit_config(runner, folder, GitHubUrl=f"https://github.com/{REPO}/")),
+                    ("lower-case names", jit_config(runner, folder, runner_text=json.dumps(
+                        {"agentName": runner, "gitHubUrl": f"https://github.com/{REPO}", "workFolder": folder}))),
+                    ("byte order mark", jit_config(runner, folder, runner_text="\ufeff" + json.dumps(
+                        {"AgentName": runner, "GitHubUrl": f"https://github.com/{REPO}", "WorkFolder": folder})))):
+                with self.subTest(accepted=reason):
+                    self.assertEqual(launcher.validate_document(host.document(encoded_jit_config=value), host.config),
+                                     [])
+            for reason, value in (
+                    ("another repository", jit_config(runner, folder, repository="contributor/RawLab")),
+                    ("another host", jit_config(runner, folder, GitHubUrl=f"https://ghe.example.test/{REPO}")),
+                    ("another runner name", jit_config(name(suffix="123456"), folder)),
+                    ("another slot's folder", jit_config(runner, str(host.root / "work" / "slot2"))),
+                    ("default work folder", jit_config(runner, "_work")),
+                    ("no runner settings", b64(json.dumps({".credentials": b64("{}")}))),
+                    ("a file outside the runner directory",
+                     b64(json.dumps({".runner": json.loads(base64.b64decode(jit_config(runner, folder)))[".runner"],
+                                     "../.env": b64("ACTIONS_RUNNER_HOOK_JOB_STARTED=")}))),
+                    ("names differing only in case", jit_config(runner, folder, runner_text=(
+                        '{"agentname": "other", "AgentName": "%s", "GitHubUrl": "https://github.com/%s", '
+                        '"WorkFolder": "%s"}' % (runner, REPO, folder)))),
+                    ("not JSON inside", b64(json.dumps({".runner": b64("not json")}))),
+                    ("not base64 JSON", b64("fake-jit-config-for-tests"))):
+                with self.subTest(refused=reason):
+                    self.assertTrue(launcher.validate_document(host.document(encoded_jit_config=value), host.config))
+                    self.assertIsNotNone(launcher.receive(host.config, io.BytesIO(json.dumps(
+                        host.document(encoded_jit_config=value)).encode())))
+            self.assertEqual(list(host.spool.iterdir()), [])
 
     def test_example_configurations_validate(self):
         for pool in ("apple", "windows", "linux"):
@@ -210,11 +264,12 @@ class LauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             host = Host(directory)
             host.launcher.environ["FAKE_SLEEP"] = "1"
-            job_file = host.drop(host.document())
+            document = host.document()
+            job_file = host.drop(document)
             host.launcher.step()
             self.assertFalse(job_file.exists(), "the job file is deleted as soon as it is read")
             self.assertIn(1, host.launcher.running)
-            self.assertEqual(host.files_containing(CONFIG_VALUE), [])
+            self.assertEqual(host.files_containing(document["encoded_jit_config"]), [])
             host.wait()
             report = (host.reports / f"{name()}.report").read_text()
             self.assertIn("jit=yes", report)
