@@ -1,6 +1,7 @@
 #include "onnx_graph.h"
 #include "core/cpu_executor.h"
 #include "directml_device.h"
+#include "gpu/simulated_vram.h"
 #include <onnxruntime_cxx_api.h>
 #include <algorithm>
 #include <array>
@@ -89,7 +90,7 @@ bool queryAdapterVram(const std::string& hexLuid, uint64_t& budgetBytes, uint64_
     if (FAILED(factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(&adapter3))) || !adapter3) return false;
     DXGI_QUERY_VIDEO_MEMORY_INFO info{};
     if (FAILED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info))) return false;
-    budgetBytes = info.Budget;
+    budgetBytes = effectiveVramBudget(info.Budget);
     usageBytes = info.CurrentUsage;
     return true;
 }

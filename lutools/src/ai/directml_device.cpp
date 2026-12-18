@@ -1,5 +1,6 @@
 #include "directml_device.h"
 #include "model_package.h"
+#include "gpu/simulated_vram.h"
 #include <nlohmann/json.hpp>
 #include <array>
 #include <filesystem>
@@ -103,7 +104,7 @@ std::vector<DirectMLAdapter> enumerateDirectMLAdapters() {
         DXGI_QUERY_VIDEO_MEMORY_INFO memory{};
         if (SUCCEEDED(adapter.As(&memoryAdapter)) &&
             SUCCEEDED(memoryAdapter->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&memory))) {
-            value.memoryBudget = memory.Budget; value.memoryUsage = memory.CurrentUsage;
+            value.memoryBudget = effectiveVramBudget(memory.Budget); value.memoryUsage = memory.CurrentUsage;
         }
         value.identity = directMLAdapterIdentity(value);
         result.push_back(std::move(value));

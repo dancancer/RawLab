@@ -15,6 +15,7 @@
 #include <dxgi.h>
 #include <dxgi1_3.h>
 #include "gpu/dxgi_adapter_policy.h"
+#include "gpu/simulated_vram.h"
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -191,10 +192,8 @@ struct D3D11HdrContext {
                         hasAdapterLuid = true;
                         isSoftwareAdapter = isSoftwareDxgiAdapterDesc(adesc);
 #if !defined(RAWLAB_D3D11_TESTING)
-                        const size_t vram = adesc.DedicatedVideoMemory > 0
-                            ? static_cast<size_t>(adesc.DedicatedVideoMemory)
-                            : static_cast<size_t>(adesc.SharedSystemMemory);
-                        residentBudget = std::clamp<size_t>(vram / 16u, kHdrBandBytes, size_t(1024) * 1024 * 1024);
+                        residentBudget = d3d11ResidentBudget(adesc.DedicatedVideoMemory,
+                            adesc.SharedSystemMemory, kHdrBandBytes);
 #endif
                     }
                 }
@@ -1756,6 +1755,17 @@ void d3d11HdrTrimMemory() noexcept {
 
 uint64_t d3d11HdrBandedDispatchCount() noexcept {
     return sharedD3D11Context().bandedDispatches.load(std::memory_order_relaxed);
+}
+
+size_t d3d11HdrResidentBudget() noexcept {
+    try {
+        auto& ctx = sharedD3D11Context();
+        if (!ctx.ensureReady()) return 0u;
+        std::lock_guard<std::mutex> lock(ctx.mutex);
+        return ctx.residentBudget;
+    } catch (...) {
+        return 0u;
+    }
 }
 
 } // namespace sony2fuji::hdr::detail

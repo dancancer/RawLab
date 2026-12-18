@@ -225,6 +225,8 @@ bool d3d11HdrMapDisplaySurface(const RGB* packedHdr, const RGB* packedSdr, uint3
     const sony2fuji::GpuSurfaceDesc& surface, DisplayResult& outResult, HdrGpuOutcome& outcome);
 void d3d11HdrTrimMemory() noexcept;
 uint64_t d3d11HdrBandedDispatchCount() noexcept;
+// Resident budget the shared HDR context sized from its adapter; 0 when no device can be created.
+size_t d3d11HdrResidentBudget() noexcept;
 #endif
 
 #if defined(SONY2FUJI_ENABLE_GLES)

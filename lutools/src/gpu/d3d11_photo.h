@@ -102,6 +102,8 @@ public:
     bool lastRenderResident() const noexcept;
     size_t sourceCacheBytes() const noexcept;
     size_t workspaceBytes() const noexcept;
+    // Full-frame resident limit sized from the adapter at first render; 0 before a device exists.
+    size_t residentBudgetBytes() const noexcept;
     void* d3d11DeviceHandle() const noexcept;
     void* d3d11ContextHandle() const noexcept;
     bool adapterLuid(uint32_t& outLow, int32_t& outHigh) const noexcept;
