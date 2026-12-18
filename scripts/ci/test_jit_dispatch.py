@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import urllib.error
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -505,6 +506,8 @@ class TokenAndConfigTests(unittest.TestCase):
         seen = []
 
         class Response(io.BytesIO):
+            status = 204
+
             def __enter__(self):
                 return self
 
@@ -517,10 +520,12 @@ class TokenAndConfigTests(unittest.TestCase):
 
         original = dispatch.urllib.request.urlopen
         dispatch.urllib.request.urlopen = fake_urlopen
+        api = dispatch.ActionsAPI("secret-value")
         try:
-            dispatch.ActionsAPI("secret-value").delete_runner(5)
+            api.delete_runner(5)
         finally:
             dispatch.urllib.request.urlopen = original
+        self.assertEqual(api.last_status, 204)  # what --probe-jit-config prints
         self.assertEqual(seen[0].unredirected_hdrs.get("Authorization"), "Bearer secret-value")
         self.assertNotIn("Authorization", seen[0].headers)
 
@@ -613,6 +618,171 @@ class TokenAndConfigTests(unittest.TestCase):
             finally:
                 del os.environ[variable]
             self.assertIn("refusing to run inside a CI job", stderr.getvalue())
+
+
+CREDENTIAL_MARKER = "probe-private-key-material"
+
+
+def b64(text):
+    import base64
+    return base64.b64encode(text.encode()).decode()
+
+
+def encoded_config(payload, repository=REPO, **settings):
+    """A runner config shaped like generate-jitconfig's: base64 JSON of base64 file contents."""
+    runner = {"AgentId": 901, "AgentName": payload["name"], "PoolId": 1, "Ephemeral": True,
+              "GitHubUrl": f"https://github.com/{repository}", "WorkFolder": payload["work_folder"]}
+    runner.update(settings)
+    return b64(json.dumps({".runner": b64(json.dumps(runner)),
+                           ".credentials": b64(json.dumps({"Scheme": "OAuthAccessToken", "Data": {"token": CREDENTIAL_MARKER}})),
+                           ".credentials_rsaparams": b64(json.dumps({"d": CREDENTIAL_MARKER}))}))
+
+
+class ProbeAPI:
+    def __init__(self, make_config=encoded_config, runner_id=901, delete_error=None, generate_error=None):
+        self.make_config, self.runner_id = make_config, runner_id
+        self.delete_error, self.generate_error = delete_error, generate_error
+        self.posts, self.deleted, self.last_status, self.encoded = [], [], None, []
+
+    def generate_jitconfig(self, payload):
+        self.posts.append(payload)
+        if self.generate_error:
+            self.last_status = 422
+            raise self.generate_error
+        self.last_status = 201
+        self.encoded.append(self.make_config(payload))
+        runner = {"name": payload["name"], "os": "unknown", "status": "offline",
+                  "labels": [{"id": 1, "name": "self-hosted", "type": "read-only"},
+                             {"id": 2, "name": "macOS", "type": "read-only"},
+                             {"id": 3, "name": "ARM64", "type": "read-only"},
+                             {"id": 4, "name": payload["labels"][0], "type": "custom"}]}
+        if self.runner_id is not None:
+            runner["id"] = self.runner_id
+        return {"runner": runner, "encoded_jit_config": self.encoded[-1]}
+
+    def delete_runner(self, runner_id):
+        if self.delete_error:
+            self.last_status = 500
+            raise self.delete_error
+        self.deleted.append(runner_id)
+        self.last_status = 204
+
+
+class ProbeTests(unittest.TestCase):
+    """--probe-jit-config: see the real runner config's shape before go-live, without printing it."""
+    CONFIG = {"repository": REPO, "pools": {"apple": apple_pool()}}
+
+    def probe(self, api, **options):
+        lines = []
+        result = dispatch.probe_jit_config(api, self.CONFIG, "apple", write=lines.append, suffix="0a1b2c3d", **options)
+        return result, "\n".join(lines) + "\n"
+
+    def assert_no_secret(self, api, output):
+        self.assertNotIn(CREDENTIAL_MARKER, output)
+        for encoded in api.encoded:
+            self.assertNotIn(encoded, output)
+            try:
+                files = json.loads(__import__("base64").b64decode(encoded))
+            except ValueError:
+                continue
+            for name in (".credentials", ".credentials_rsaparams"):
+                if name in files:
+                    self.assertNotIn(files[name], output)
+
+    def test_a_config_the_launcher_accepts_is_reported_and_deleted(self):
+        api = ProbeAPI()
+        accepted, output = self.probe(api)
+        self.assertTrue(accepted, output)
+        payload = api.posts[0]
+        self.assertEqual(payload, {"name": "rawlab-probe-apple-0a1b2c3d", "runner_group_id": 1,
+                                   "labels": ["rawlab-probe-0a1b2c3d"],
+                                   "work_folder": "/Volumes/RawLabCI/work-mini/slot1"})
+        # No workflow asks for the label, and queue passes neither serve nor delete the registration.
+        self.assertIsNone(dispatch.LOCAL_LABEL.match(payload["labels"][0]))
+        self.assertIsNone(dispatch.parse_runner_name(payload["name"]))
+        for line in ("generate-jitconfig: HTTP 201",
+                     "runner: id 901, name rawlab-probe-apple-0a1b2c3d, labels self-hosted (read-only), "
+                     "macOS (read-only), ARM64 (read-only), rawlab-probe-0a1b2c3d (custom)",
+                     "encoded_jit_config keys: .credentials, .credentials_rsaparams, .runner",
+                     ".runner keys: AgentId, AgentName, Ephemeral, GitHubUrl, PoolId, WorkFolder",
+                     ".runner GitHubUrl: 'https://github.com/dancancer/RawLab'",
+                     ".runner AgentName: 'rawlab-probe-apple-0a1b2c3d'",
+                     ".runner WorkFolder: '/Volumes/RawLabCI/work-mini/slot1'",
+                     "launcher check: pass", "delete registration 901: HTTP 204"):
+            self.assertIn(line + "\n", output)
+        self.assertEqual(api.deleted, [901])
+        self.assert_no_secret(api, output)
+
+    def test_a_config_the_launcher_would_refuse_says_why_and_is_still_deleted(self):
+        for reason, make in (("default work folder", lambda payload: encoded_config(payload, WorkFolder="_work")),
+                             ("no work folder", lambda payload: b64(json.dumps({".runner": b64(json.dumps(
+                                 {"agentName": payload["name"], "gitHubUrl": f"https://github.com/{REPO}"}))}))),
+                             ("not a runner config", lambda payload: b64("opaque"))):
+            with self.subTest(reason=reason):
+                api = ProbeAPI(make)
+                accepted, output = self.probe(api)
+                self.assertFalse(accepted)
+                self.assertIn("launcher check: REFUSED: ", output)
+                self.assertEqual(api.deleted, [901])
+                self.assert_no_secret(api, output)
+
+    def test_a_registration_that_cannot_be_deleted_fails_the_probe(self):
+        api = ProbeAPI(delete_error=OSError("network down"))
+        accepted, output = self.probe(api)
+        self.assertFalse(accepted)
+        self.assertIn("remove rawlab-probe-apple-0a1b2c3d under Settings > Actions > Runners", output)
+        api = ProbeAPI(runner_id=None)
+        accepted, output = self.probe(api)
+        self.assertFalse(accepted)
+        self.assertIn("no runner id in the response", output)
+
+    def test_a_failed_registration_reports_its_status_and_deletes_nothing(self):
+        api = ProbeAPI(generate_error=RuntimeError("generate-jitconfig failed with HTTP 422"))
+        lines = []
+        with self.assertRaisesRegex(RuntimeError, "422"):
+            dispatch.probe_jit_config(api, self.CONFIG, "apple", write=lines.append)
+        self.assertIn("generate-jitconfig: HTTP 422", lines)
+        self.assertEqual(api.deleted, [])
+
+    def test_the_probe_uses_the_launcher_installed_next_to_it_and_registers_nothing_without_it(self):
+        self.assertEqual(Path(dispatch._launcher_module().__file__).resolve(),
+                         Path(dispatch.__file__).resolve().parent / "jit_launcher.py")
+        # The container gets it next to the dispatcher, root-owned like the dispatcher.
+        installer = (ROOT / "scripts/ci/jit/install-lxc-dispatcher.sh").read_text()
+        self.assertIn("\nscripts/ci/jit_launcher.py $LIBEXEC/jit_launcher.py 644\n", installer)
+        self.assertIn("\nLIBEXEC=/usr/local/libexec/rawlab-jit\n", installer)
+        api = ProbeAPI()
+        with mock.patch.object(dispatch, "_launcher_module", side_effect=FileNotFoundError("jit_launcher.py")), \
+                self.assertRaises(FileNotFoundError):
+            dispatch.probe_jit_config(api, self.CONFIG, "apple", write=lambda line: None)
+        self.assertEqual(api.posts, [])
+
+    def test_main_probes_without_delivery_files_and_prints_no_token(self):
+        with tempfile.TemporaryDirectory() as directory:
+            token = Path(directory, "jit-token")
+            token.write_text("github_pat_probe_secret\n")
+            token.chmod(0o600)
+            config = Path(directory, "dispatcher.json")
+            config.write_text(json.dumps({"repository": REPO, "token_file": str(token),
+                                          "pools": {"apple": apple_pool()}}))  # its ssh files do not exist
+            api = ProbeAPI()
+            made = []
+
+            def actions_api(value, repo):
+                made.append((value, repo))
+                return api
+
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with mock.patch.object(dispatch, "ActionsAPI", actions_api), contextlib.redirect_stdout(stdout), \
+                    contextlib.redirect_stderr(stderr):
+                self.assertEqual(dispatch.main(["--config", str(config), "--probe-jit-config", "apple"]), 0,
+                                 stderr.getvalue())
+                self.assertEqual(dispatch.main(["--config", str(config), "--probe-jit-config", "windows"]), 2)
+            self.assertEqual(made, [("github_pat_probe_secret", REPO)])
+            self.assertIn("launcher check: pass", stdout.getvalue())
+            self.assertIn("is not configured", stderr.getvalue())
+            self.assertNotIn("github_pat_probe_secret", stdout.getvalue() + stderr.getvalue())
+            self.assert_no_secret(api, stdout.getvalue())
 
 
 class ServiceFileTests(unittest.TestCase):
@@ -721,6 +891,7 @@ class InstallScriptTests(unittest.TestCase):
                                                              "scripts/ci/jit/job-started.sh",
                                                              "scripts/ci/jit/com.rawlab.jit-launcher.plist"}),
                                   ("install-lxc-dispatcher.sh", {"scripts/ci/jit_dispatch.py",
+                                                                 "scripts/ci/jit_launcher.py",
                                                                  "scripts/ci/jit/rawlab-jit-dispatcher.service",
                                                                  "scripts/ci/jit/dispatcher.example.json"})):
             with self.subTest(script=script):

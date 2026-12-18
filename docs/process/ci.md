@@ -42,7 +42,12 @@ reused pull_request run may itself have run locally: the checks are the same eit
 
 - **On**: set the repository variable `RAWLAB_LOCAL_RUNNERS` to `apple` (phase 1; later `windows`
   or `apple,windows`) under Settings > Secrets and variables > Actions > Variables. The dispatcher
-  and the pool's launcher must be running.
+  and the pool's launcher must be running, and `jit_dispatch.py --probe-jit-config <pool>` (as the
+  dispatcher account) must end with `launcher check: pass`: it registers one runner with a random
+  `rawlab-probe-` label no job asks for, prints the HTTP status, the runner's id, name and labels
+  (GitHub's default labels included), the config's file names and, from `.runner`, its key names
+  and the `GitHubUrl`, `AgentName` and `WorkFolder` values, runs the launcher's runner config
+  check on it and deletes the registration. It never prints a credential or the config.
 - **Off**: delete the variable or set it empty. New runs then route exactly as hosted-only CI did
   (pinned by `test_switched_off_routing_is_exactly_todays_hosted_routing`).
 - **A pool is offline**: switch it off first. Jobs already routed to it keep waiting (GitHub drops
@@ -163,7 +168,7 @@ runner config at a time.
 | What | Where | Owner | Who can change it |
 | --- | --- | --- | --- |
 | Token, dispatcher config, delivery key, pinned host key | container: `/var/lib/rawlab-jit` (0700) | `rawlab-jit` | container root |
-| `jit_dispatch.py`, systemd unit | container: `/usr/local/libexec/rawlab-jit`, `/etc/systemd/system` | root | container root (`install-lxc-dispatcher.sh`) |
+| `jit_dispatch.py`, `jit_launcher.py` (for `--probe-jit-config` only), systemd unit | container: `/usr/local/libexec/rawlab-jit`, `/etc/systemd/system` | root | container root (`install-lxc-dispatcher.sh`) |
 | `jit_launcher.py`, `runner_job_guard.py`, `job-started.sh` | mini: `/usr/local/libexec/rawlab-jit` | root:wheel | admin (`install-mini-owner.sh`) |
 | Hook shell, first on every runner's `PATH` | mini: `/usr/local/libexec/rawlab-jit/shell/bash -> /bin/bash` | root:wheel | admin (`install-mini-owner.sh`) |
 | LaunchAgent | mini: `/Library/LaunchAgents/com.rawlab.jit-launcher.plist` | root:wheel | admin |

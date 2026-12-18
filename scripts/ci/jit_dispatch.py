@@ -37,8 +37,11 @@ Fine-grained PAT for this repository only: Administration read/write (generate-j
 and delete runners) plus Actions read (queue polling).
 """
 import argparse
+import base64
+import binascii
 from collections import Counter, namedtuple
 import http.client
+import importlib.util
 import json
 import ntpath
 import os
@@ -98,6 +101,10 @@ MAX_PAGES = 10
 STRIPPED_ENV_VARS = ("RAWLAB_JIT_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")
 PERMISSIONS_HINT = ("fine-grained PAT for this repository only: Administration read/write plus "
                     "Actions read")
+# --probe-jit-config registers a runner with a random label of this form: no workflow asks for it,
+# and its name is not a pool runner name, so queue passes neither serve nor delete it.
+PROBE_LABEL_PREFIX = "rawlab-probe-"
+PROBE_SETTINGS = ("GitHubUrl", "AgentName", "WorkFolder")
 
 Decision = namedtuple("Decision", ("ok", "reason"))
 Dispatch = namedtuple("Dispatch", ("run", "label", "host", "slot"))
@@ -354,6 +361,7 @@ class ActionsAPI:
         self.repo = repo
         self.root = root or "https://api.github.com"
         self._request = request or self._urllib
+        self.last_status = None  # HTTP status of the last request (--probe-jit-config prints it)
 
     def __repr__(self):
         return f"ActionsAPI(repo={self.repo!r})"  # never the token
@@ -365,9 +373,14 @@ class ActionsAPI:
             "User-Agent": "rawlab-jit-dispatcher"})
         # Never forwarded to a redirect target.
         request.add_unredirected_header("Authorization", f"Bearer {self._token}")
-        with urllib.request.urlopen(request, timeout=30) as response:
-            body = response.read()  # DELETE answers 204 with an empty body (drill 2026-11-14)
-            return json.loads(body) if body else {}
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                self.last_status = response.status
+                body = response.read()  # DELETE answers 204 with an empty body (drill 2026-11-14)
+                return json.loads(body) if body else {}
+        except urllib.error.HTTPError as error:
+            self.last_status = error.code
+            raise
 
     def _get_paginated(self, path, params, key):
         """Fetch every page up to MAX_PAGES; fail closed rather than judging a truncated queue."""
@@ -447,6 +460,86 @@ def dispatch_one(api, delivery, repo, pool, host_config, item, now, log, token=N
         raise
     log(f"run {run_id}: {item.label} -> {name} ({work_folder})")
     return name, runner_id
+
+
+def _launcher_module():
+    """jit_launcher.py from this file's directory, where both are installed (python -I leaves that
+    directory off sys.path). The probe checks a real runner config with the launcher's own code."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jit_launcher.py")
+    spec = importlib.util.spec_from_file_location("rawlab_jit_launcher", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _decode_base64_json(text):
+    return json.loads(base64.b64decode(text, validate=True).decode("utf-8-sig"))
+
+
+def report_jit_config(launcher, encoded, repo, name, work_folder, write):
+    """Print the shape of a runner config, never a credential or the config itself, and whether the
+    launcher would accept it for this runner name and work folder. True when it would."""
+    try:
+        files = _decode_base64_json(encoded)
+    except (ValueError, TypeError, binascii.Error, UnicodeDecodeError) as error:
+        write(f"encoded_jit_config: not base64 JSON ({type(error).__name__})")
+        files = None
+    if isinstance(files, dict):
+        write(f"encoded_jit_config keys: {', '.join(_escape(str(key)) for key in sorted(files))}")
+        try:
+            settings = _decode_base64_json(files.get(".runner"))
+        except (ValueError, TypeError, binascii.Error, UnicodeDecodeError) as error:
+            write(f".runner: not base64 JSON ({type(error).__name__})")
+            settings = None
+        if isinstance(settings, dict):
+            write(f".runner keys: {', '.join(_escape(str(key)) for key in sorted(settings))}")
+            for setting in PROBE_SETTINGS:
+                values = [value for key, value in settings.items() if key.isascii() and key.lower() == setting.lower()]
+                shown = _escape(repr(values[0])) if len(values) == 1 else f"{len(values)} keys"
+                write(f".runner {setting}: {shown}")
+    problems = launcher.jit_config_problems(encoded, {"repository": repo}, {"runner_name": name,
+                                                                             "work_folder": work_folder})
+    write("launcher check: pass" if not problems else "launcher check: REFUSED: " + _escape("; ".join(problems)))
+    return not problems
+
+
+def probe_jit_config(api, config, pool, write=print, launcher=None, suffix=None):
+    """Register one throwaway JIT runner for `pool`'s first host and slot 1, report what GitHub sent,
+    check it as that host's launcher would, and delete the registration. True when the launcher
+    would accept the config and the registration is gone again."""
+    launcher = launcher or _launcher_module()  # before registering: a missing launcher spends nothing
+    host = config["pools"][pool]["hosts"][0]
+    work_folder = slot_work_folder(pool, host, 1)
+    suffix = suffix or secrets.token_hex(4)
+    label, name = PROBE_LABEL_PREFIX + suffix, f"rawlab-probe-{pool}-{suffix}"
+    write(f"probe: registering {name} with label {label}, work folder {work_folder}")
+    try:
+        response = api.generate_jitconfig({"name": name, "runner_group_id": DEFAULT_RUNNER_GROUP_ID,
+                                           "labels": [label], "work_folder": work_folder})
+    finally:
+        write(f"generate-jitconfig: HTTP {api.last_status}")
+    runner = response.get("runner") or {}
+    runner_id = runner.get("id")
+    accepted = False
+    try:
+        labels = [f"{item.get('name')} ({item.get('type')})" if isinstance(item, dict) else str(item)
+                  for item in runner.get("labels") or []]
+        write(f"runner: id {runner_id}, name {_escape(str(runner.get('name')))}, labels {_escape(', '.join(labels))}")
+        accepted = report_jit_config(launcher, response.get("encoded_jit_config") or "", config["repository"], name,
+                                     work_folder, write)
+    finally:
+        if runner_id is None:
+            accepted = False
+            write(f"no runner id in the response: look for {name} under Settings > Actions > Runners")
+        else:
+            try:
+                api.delete_runner(runner_id)
+                write(f"delete registration {runner_id}: HTTP {api.last_status}")
+            except (OSError, ValueError, http.client.HTTPException) as error:
+                accepted = False
+                write(f"delete registration {runner_id} failed ({type(error).__name__}): remove {name} under "
+                      "Settings > Actions > Runners")
+    return accepted
 
 
 def expand_home(path):
@@ -637,6 +730,9 @@ def main(argv=None):
                         help="decide and log without registering or deleting runners")
     parser.add_argument("--check", action="store_true",
                         help="validate the configuration, token file and ssh files, then exit (no network)")
+    parser.add_argument("--probe-jit-config", metavar="POOL",
+                        help="register one throwaway runner for POOL, print the shape of its config (no "
+                             "credentials), check it as the launcher would, delete it, then exit")
     args = parser.parse_args(argv)
     if os.environ.get("GITHUB_ACTIONS") or os.environ.get("RUNNER_NAME"):
         print("refusing to run inside a CI job: the dispatcher token must stay out of job accounts", file=sys.stderr)
@@ -646,11 +742,22 @@ def main(argv=None):
     try:
         config = load_config(args.config)
         token = load_token(config["token_file"])
-        deliveries = {(pool, host["name"]): make_delivery(host)
-                      for pool, pool_config in config["pools"].items() for host in pool_config["hosts"]}
+        if args.probe_jit_config is not None and args.probe_jit_config not in config["pools"]:
+            raise ValueError(f"pool {args.probe_jit_config!r} is not configured")
+        deliveries = {} if args.probe_jit_config else {
+            (pool, host["name"]): make_delivery(host)
+            for pool, pool_config in config["pools"].items() for host in pool_config["hosts"]}
     except (OSError, ValueError, RuntimeError) as error:
         print(f"configuration error: {error}", file=sys.stderr)
         return 2
+    if args.probe_jit_config:
+        api = ActionsAPI(token, repo=config["repository"])
+        del token
+        try:
+            return 0 if probe_jit_config(api, config, args.probe_jit_config) else 1
+        except (OSError, ValueError, RuntimeError, KeyError, http.client.HTTPException) as error:
+            print(f"probe failed: {_escape(str(error))}", file=sys.stderr)
+            return 1
     if args.check:
         hosts = ", ".join(f"{pool}/{name}" for pool, name in deliveries)
         print(f"configuration of {config['repository']} is valid; pool hosts {hosts}")

@@ -11,12 +11,13 @@
 # Build the archive from the commit to install (any checkout of this repository):
 #
 #   git archive --format=tar -o rawlab-jit-dispatcher.tar <commit> scripts/ci/jit_dispatch.py \
-#     scripts/ci/jit/rawlab-jit-dispatcher.service scripts/ci/jit/dispatcher.example.json \
-#     scripts/ci/jit/install-lxc-dispatcher.sh
+#     scripts/ci/jit_launcher.py scripts/ci/jit/rawlab-jit-dispatcher.service \
+#     scripts/ci/jit/dispatcher.example.json scripts/ci/jit/install-lxc-dispatcher.sh
 #
 # It checks that the archive was made from that commit (git archive records the commit id),
-# installs jit_dispatch.py root-owned in /usr/local/libexec/rawlab-jit and the unit in
-# /etc/systemd/system, verifies both against the archive by SHA-256, writes the example config as
+# installs jit_dispatch.py root-owned in /usr/local/libexec/rawlab-jit (with jit_launcher.py, whose
+# runner config check `jit_dispatch.py --probe-jit-config` runs; the service never loads it) and the
+# unit in /etc/systemd/system, verifies them against the archive by SHA-256, writes the example config as
 # ~rawlab-jit/.config/rawlab/jit-dispatcher.json only when there is none, validates the setup as
 # the service account without network (jit_dispatch.py --check: config, token file mode and owner,
 # ssh files; the token is never printed), then enables and restarts the service. Every action is
@@ -32,6 +33,7 @@ SERVICE=rawlab-jit-dispatcher
 PYTHON=/usr/bin/python3
 # archive member -> installed path and mode (root-owned)
 FILES="scripts/ci/jit_dispatch.py $LIBEXEC/jit_dispatch.py 644
+scripts/ci/jit_launcher.py $LIBEXEC/jit_launcher.py 644
 scripts/ci/jit/rawlab-jit-dispatcher.service $UNIT 644
 scripts/ci/jit/dispatcher.example.json - -"
 
