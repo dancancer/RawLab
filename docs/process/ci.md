@@ -243,7 +243,14 @@ Run once after enabling a pool, and again after changing the dispatcher, launche
   guard relies on the runner running `ACTIONS_RUNNER_HOOK_JOB_STARTED` from `.env` (documented by
   GitHub) and on the processes the launcher starts staying in its process group or below the guard.
 - A fork run that asks for a trusted label or a generic label, or lists no labels, holds back a pool
-  until it is cancelled or expires (24 hours). The owner cancels it; the token cannot.
+  until it is cancelled or expires (24 hours). In particular an approved fork pull request whose job
+  says `runs-on: self-hosted` keeps the whole pool paused, and every trusted local job waiting, until
+  that job leaves the queue. The owner has to cancel it; the token cannot (no Actions write).
+- Registrations are deleted with the REST runner delete, which removes a runner even while it runs
+  a job. GitHub's runner and job lists can lag a pass behind, so a registration that has just taken
+  its trusted job can still be deleted when that pass pauses the pool, blocks its label or reaches
+  the idle timeout; that job then fails and needs a re-run. This costs availability only, never
+  trust.
 - A pool that goes offline leaves its routed jobs queued; see "Switching On and Off".
 - Runner versions: refresh the pinned runner archive when GitHub releases a new runner. An outdated
   runner updates itself on start, and the LAN intercepts some GitHub download hosts.
@@ -261,8 +268,16 @@ Run once after enabling a pool, and again after changing the dispatcher, launche
   Full and release gates promise cold native dependencies, so a local full run must not reuse a
   slot's warm dependency cache: it needs a fresh dependency directory per run (for example under the
   job's temp directory, deleted afterwards) or an equivalent.
+- Before the Windows pool is enabled: the runner starts a `.ps1` job-started hook as
+  `pwsh -command ". '<hook>'"` without `-NoProfile` (runner v2.339.1), so PowerShell first runs the
+  CI account's own profile scripts (`Documents\PowerShell\*profile.ps1`, which that account can
+  write) and a poisoned profile could end the hook before the guard runs. The Windows pool stays off
+  until the hook cannot load a CI-writable profile (for example a `.sh` hook run by the admin-owned
+  Git bash, which reads no startup files when non-interactive, or ephemeral runner machines), and
+  attack drill step 5 has passed on the Windows host.
 - Android moves to a `linux` pool (Proxmox VMs), once its CMake FetchContent downloads work through
-  the LAN.
+  the LAN. Its install must also provide `/usr/local/libexec/rawlab-jit/shell/bash -> /bin/bash`
+  root-owned, or the launcher refuses to serve.
 - More hosts and slots (Proxmox VMs on the EPYC server, the Windows workstation) are config changes,
   each with its own delivery key and forced command.
 - Ephemeral runner machines (a fresh VM per job) to remove the shared CI account's persistent state.
