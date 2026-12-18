@@ -614,6 +614,14 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
             else { unsetenv("RAWLAB_METAL_ARCHIVE_DIR") }
         }
 
+        let sourceArchiveURL = HDRCanvasRenderer.archiveURL(for: device)
+        let precompiledArchiveURL = HDRCanvasRenderer.archiveURL(for: device, precompiledLibrary: Data([0x4d, 0x54, 0x4c, 0x42]))
+        let otherPrecompiledArchiveURL = HDRCanvasRenderer.archiveURL(for: device, precompiledLibrary: Data([0x4d, 0x54, 0x4c, 0x43]))
+        try check(sourceArchiveURL != nil && sourceArchiveURL == HDRCanvasRenderer.archiveURL(for: device),
+                  "archive URL is stable for the source-compiled library")
+        try check(sourceArchiveURL != precompiledArchiveURL && precompiledArchiveURL != otherPrecompiledArchiveURL,
+                  "archive URL differs by library origin and precompiled bytes, so 0.17.x source archives are not reused")
+
         let guardedSpies: [(String, ForwardingMTLDeviceSpy)] = [
             ("nil architecture", ForwardingMTLDeviceSpy(real: device, registryID: 0xDEAD_0001, architecture: nil)),
             ("Unknown architecture", ForwardingMTLDeviceSpy(real: device, registryID: 0xDEAD_0002, architecture: FakeMetalArch("Unknown"))),

@@ -27,6 +27,11 @@ inline MTLCompileOptions* createSafeMetalCompileOptions(bool strictMath) {
     }
     if (@available(macOS 15.0, iOS 18.0, *)) {
         options.mathMode = MTLMathModeSafe;
+        // The embedded libraries are built with -fno-fast-math, which also selects the precise
+        // pow/exp/log/rsqrt. mathMode alone keeps the fast fp32 functions, so the source fallback
+        // would differ from the precompiled path by up to a few DN. fastMathEnabled = NO below
+        // already implies precise functions.
+        options.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise;
     } else {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -36,7 +41,25 @@ inline MTLCompileOptions* createSafeMetalCompileOptions(bool strictMath) {
     return options;
 }
 
-inline std::string computeMetalArchiveKey(const char* libraryName, const char* sourceUtf8, id<MTLDevice> device) {
+// Compile options that change the library binary built from source. nil means Metal's defaults.
+inline std::string metalCompileOptionsTag(MTLCompileOptions* options) {
+    if (!options) return "default";
+    std::string tag = "lang=" + std::to_string(static_cast<unsigned long>(options.languageVersion));
+    if (@available(macOS 15.0, iOS 18.0, *)) {
+        tag += ";math=" + std::to_string(static_cast<long>(options.mathMode));
+        tag += ";fp32=" + std::to_string(static_cast<long>(options.mathFloatingPointFunctions));
+    } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        tag += options.fastMathEnabled ? ";fast=1" : ";fast=0";
+#pragma clang diagnostic pop
+    }
+    return tag;
+}
+
+inline std::string computeMetalArchiveKey(const char* libraryName, const char* sourceUtf8, id<MTLDevice> device,
+                                          const uint8_t* precompiledBytes, size_t precompiledSize,
+                                          MTLCompileOptions* compileOptions) {
     CC_SHA256_CTX ctx;
     CC_SHA256_Init(&ctx);
     if (libraryName) {
@@ -57,6 +80,18 @@ inline std::string computeMetalArchiveKey(const char* libraryName, const char* s
     const char* osVer = [[NSProcessInfo processInfo].operatingSystemVersionString UTF8String];
     if (osVer) {
         CC_SHA256_Update(&ctx, osVer, static_cast<CC_LONG>(std::strlen(osVer)));
+    }
+    CC_SHA256_Update(&ctx, "\n", 1);
+    // An archive only serves pipelines built from the same library binary, and an archive loaded
+    // from disk is never added to. Without the library origin and options in the key, an archive
+    // left by a runtime-compiled build (0.17.x) would be loaded and missed on every launch after
+    // switching to the precompiled libraries or to different compile options.
+    if (precompiledBytes && precompiledSize > 0) {
+        CC_SHA256_Update(&ctx, "precompiled\n", 12);
+        CC_SHA256_Update(&ctx, precompiledBytes, static_cast<CC_LONG>(precompiledSize));
+    } else {
+        const std::string tag = "source\n" + metalCompileOptionsTag(compileOptions);
+        CC_SHA256_Update(&ctx, tag.data(), static_cast<CC_LONG>(tag.size()));
     }
     uint8_t digest[CC_SHA256_DIGEST_LENGTH]{};
     CC_SHA256_Final(digest, &ctx);
@@ -230,7 +265,9 @@ inline MetalLibraryLoadResult loadMetalLibraryWithFallback(
     if (!shaderValidationActive && deviceSupportsArchive) {
         if (@available(macOS 11.0, iOS 14.0, *)) {
             const char* sourceUtf8 = fallbackSource ? [fallbackSource UTF8String] : "";
-            const std::string key = computeMetalArchiveKey(libraryName, sourceUtf8, device);
+            const std::string key = computeMetalArchiveKey(libraryName, sourceUtf8, device,
+                result.usedPrecompiled ? embeddedBytes : nullptr, result.usedPrecompiled ? embeddedSize : 0,
+                compileOptions);
             result.archiveURL = resolveMetalArchiveURL(libraryName, key);
             if (!result.archiveURL) {
                 recordMetalArchiveFailure(result, MetalArchiveStep::ResolveUrl, nil);

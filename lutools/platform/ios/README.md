@@ -51,9 +51,9 @@ bash lutools/build.sh ios
 bash lutools/platform/ios/verify-framework.sh
 ```
 
-脚本见 [build-framework.sh](build-framework.sh)。默认最低 iOS 18.0，与 RawLab 应用一致；可通过 `IOS_DEPLOYMENT_TARGET` 覆盖，但必须受所选 SDK 支持。`DEVELOPER_DIR` 可选择完整 Xcode，`JOBS` 默认 6。不再要求宿主机 Homebrew LibRaw，也不会混用旧版 0.21.5 依赖。若已有合规的 SDK 源码目录，可将 CMake cache 覆盖参数传给脚本：
+脚本见 [build-framework.sh](build-framework.sh)。默认最低 iOS 18.0，与 RawLab 应用一致；可通过 `IOS_DEPLOYMENT_TARGET` 覆盖，但必须受所选 SDK 支持。`DEVELOPER_DIR` 可选择完整 Xcode，`JOBS` 默认 6；`RAWLAB_RELEASE=1`（正式发布）要求内嵌预编译 Metal 库，Metal Toolchain 缺失时构建失败，开发构建只警告并写入运行时编译的桩。不再要求宿主机 Homebrew LibRaw，也不会混用旧版 0.21.5 依赖。若已有合规的 SDK 源码目录，可将 CMake cache 覆盖参数传给脚本：
 
-See [build-framework.sh](build-framework.sh). The default minimum is iOS 18.0, matching RawLab; `IOS_DEPLOYMENT_TARGET` may override it within the selected SDK's supported range. `DEVELOPER_DIR` selects full Xcode, and `JOBS` defaults to 6. Host Homebrew LibRaw is not required, and old 0.21.5 dependencies are not reused. If a compliant SDK source directory is already available, pass the CMake cache override through the script:
+See [build-framework.sh](build-framework.sh). The default minimum is iOS 18.0, matching RawLab; `IOS_DEPLOYMENT_TARGET` may override it within the selected SDK's supported range. `DEVELOPER_DIR` selects full Xcode, and `JOBS` defaults to 6. `RAWLAB_RELEASE=1` (release builds) requires the precompiled Metal libraries and fails without the Metal Toolchain; dev builds only warn and embed a runtime-compile stub. Host Homebrew LibRaw is not required, and old 0.21.5 dependencies are not reused. If a compliant SDK source directory is already available, pass the CMake cache override through the script:
 
 ```bash
 bash lutools/platform/ios/build-framework.sh \

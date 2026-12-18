@@ -219,7 +219,7 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
     }
     private static var _compiledPipelineBuildCount = 0
 
-    static func archiveURL(for device: MTLDevice) -> URL? {
+    static func archiveURL(for device: MTLDevice, precompiledLibrary: Data? = nil) -> URL? {
         let envDir = ProcessInfo.processInfo.environment["RAWLAB_METAL_ARCHIVE_DIR"]
         let baseDir: URL
         if let envDir, !envDir.isEmpty {
@@ -232,14 +232,23 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
             return nil
         }
         try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
-        let fingerprint = "hdr_canvas\n\(Self.metalSource)\n\(device.name)\n\(ProcessInfo.processInfo.operatingSystemVersionString)"
+        var fingerprint = Data("hdr_canvas\n\(Self.metalSource)\n\(device.name)\n\(ProcessInfo.processInfo.operatingSystemVersionString)\n".utf8)
+        // Same rule as computeMetalArchiveKey(): an archive only serves the library binary it was
+        // built from and is not added to once loaded, so key on the origin (0.17.x had no
+        // HDRCanvas.metallib and compiled from source) and on the precompiled bytes.
+        if let precompiledLibrary {
+            fingerprint.append(Data("precompiled\n".utf8))
+            fingerprint.append(precompiledLibrary)
+        } else {
+            fingerprint.append(Data("source".utf8))
+        }
         let key: String
         #if canImport(CryptoKit)
-        let digest = SHA256.hash(data: Data(fingerprint.utf8))
+        let digest = SHA256.hash(data: fingerprint)
         key = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
         #else
         var hash: UInt64 = 14695981039346656037
-        for byte in fingerprint.utf8 {
+        for byte in fingerprint {
             hash ^= UInt64(byte)
             hash = hash &* 1099511628211
         }
@@ -332,10 +341,12 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
 
         let allowPrecompiledAndArchive = Self.allowsPrecompiledAndArchive(for: device)
         var library: MTLLibrary?
+        var precompiledLibraryData: Data?
         if allowPrecompiledAndArchive,
            let libURL = HDRCanvasTesting.precompiledLibraryURLOverride
             ?? Bundle.main.url(forResource: "HDRCanvas", withExtension: "metallib") {
             library = try? device.makeLibrary(URL: libURL)
+            if library != nil { precompiledLibraryData = try? Data(contentsOf: libURL) }
         }
         let resolvedLibrary = try library ?? device.makeLibrary(source: Self.metalSource, options: nil)
         guard let computeFunction = resolvedLibrary.makeFunction(name: "hdr_tonemap"),
@@ -358,7 +369,7 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
         if allowPrecompiledAndArchive,
            !shaderValidation,
            #available(macOS 11.0, iOS 14.0, *),
-           let url = archiveURL(for: device) {
+           let url = archiveURL(for: device, precompiledLibrary: precompiledLibraryData) {
             archiveFileURL = url
             let desc = MTLBinaryArchiveDescriptor()
             if FileManager.default.fileExists(atPath: url.path) {

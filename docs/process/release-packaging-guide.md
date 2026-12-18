@@ -65,10 +65,10 @@
    - 准备 UTF-8 格式的发布说明文本（同时传给 `macos_appcast.py --notes`、Windows `update-manifest sign` 与 `scripts/release/upload-draft-release.sh --notes-file`）。
 3. **本机快检（切 `release/*` 前与打包 worktree 中各跑一次）**：
    ```bash
-   bash scripts/release/preflight.sh            # 版本/文档链接 + RawLabMac 全量类型检查 + macOS/iOS apple-models
-   bash scripts/release/preflight.sh --models none   # 只跑前三步，约 1 分钟
+   bash scripts/release/preflight.sh            # 版本/文档链接 + Metal Toolchain + RawLabMac 全量类型检查 + macOS/iOS apple-models
+   bash scripts/release/preflight.sh --models none   # 只跑前四步，约 1 分钟
    ```
-   - 依次执行：`generate.py --check` 与构建号单调/血统门禁（`scripts.ci.test_versioning`）、入库文档相对链接（`scripts.ci.test_doc_links`）、RawLabMac 主工程 `swiftc -typecheck`（与 `RawLabMac/build.sh` 同一组源文件，打开 `RAWLAB_RUM`，拦截只有完整应用编译才暴露的 SwiftUI 编译错误）、`scripts/ci/apple-models.sh macos|ios`。
+   - 依次执行：`generate.py --check` 与构建号单调/血统门禁（`scripts.ci.test_versioning`）、入库文档相对链接（`scripts.ci.test_doc_links`）、Metal Toolchain 检查（`lutools/cmake/generate_metal_libraries.py --probe` 为 `macosx` 与 `iphoneos` 各编译链接一个最小着色器；缺失时按提示运行 `xcodebuild -downloadComponent MetalToolchain`，否则下面的 Mac / iOS 正式构建会失败）、RawLabMac 主工程 `swiftc -typecheck`（与 `RawLabMac/build.sh` 同一组源文件，打开 `RAWLAB_RUM`，拦截只有完整应用编译才暴露的 SwiftUI 编译错误）、`scripts/ci/apple-models.sh macos|ios`。
    - 任一步失败立即停止，并在 stderr 打印失败步骤名与退出码；apple-models 并行失败时会额外汇总每个失败套件及其退出码。
    - SwiftPM 产物缓存在 `<worktree>/.cache/tmp/release-preflight`（可用 `RAWLAB_PREFLIGHT_CACHE` 改位置），与本 worktree 源码绑定；首次约 80 秒，增量约 40 秒；发布结束后随 worktree 一起清理。
 4. **CI 手动门禁错峰派发**：手动 `workflow_dispatch` 的 `checks=full` 按设计冷编原生依赖（`cold=true`，只查询不恢复缓存），并在 macOS full 的作业成功后保存原生依赖缓存：arm64 的 `(arm64, all)` 与 `(arm64, ctest)` 两行共用一个缓存键，先成功的那行保存，另一行因键已存在只给出警告；`(x86_64, intel)` 单独保存（full 的 Intel 部分只构建一次，在同一作业里依次跑 core、agent、render）；自动触发的 `release/*` / `hotfix/*` / `-> main` PR 同样执行四端 `checks=full`，但默认复用精确 content-hash 匹配的原生依赖缓存（`cold=false`，依赖定义变化时自动 cache miss 走冷编）；`checks=build` 也复用同一缓存键。
@@ -85,6 +85,7 @@
 2. **构建 `arm64`**（独立 `RAWLAB_BUILD_DIR`）：
    - 设置 `RAWLAB_RELEASE=1 RAWLAB_ARCH=arm64 RAWLAB_DUALDN=1 RAWLAB_ONNXRUNTIME_ROOT=... RAWLAB_RELEASE_ZIP="$DIST/RawLab-Mac-$VERSION-arm64.zip"`，执行 `bash RawLabMac/build.sh`（不再要求 `RAWLAB_DUALDN_MODEL_DIR` / `RAWLAB_DUALDN_MANIFEST_SHA256`；若 `release-env.sh` 仍导出了 `RAWLAB_DUALDN_MODEL_DIR`，仅做构建期 `dualdn_probe --validate` 校验，不向应用包复制任何模型文件，且打包前会硬性校验 `Contents/Resources/AI/DualDn` 不存在、`Contents/Resources/ai-model-catalog.json` 存在）。
    - 打包脚本不接收外部引擎路径，并硬性断言产物内不含 `AnalogAssets` 与任何独立 `librawlab_analog.dylib`。
+   - `RAWLAB_RELEASE=1` 会打开 `SONY2FUJI_REQUIRE_EMBEDDED_METAL`：核心的 11 个预编译 Metal 库没能全部生成，或应用包里的 `Contents/Resources/HDRCanvas.metallib` 编不出来时，构建直接失败，不再静默退回到用户机器上现场编译（#903）。`build.sh` 默认用 CommandLineTools 编译 C++/Swift，而 CommandLineTools 没有 `metal`，这两步都通过 `lutools/cmake/generate_metal_libraries.py` 自动改用 `xcode-select -p` 选中的完整 Xcode。
    - 运行 `python3 scripts/release/macos_appcast.py` 生成 `$DIST/appcast-arm64.xml`，随后用 `swift scripts/release/verify-sparkle.swift "$RAWLAB_SPARKLE_PUBLIC_KEY" "$DIST/appcast-arm64.xml" feed` 验签。
 3. **构建 `x86_64`**（独立 `RAWLAB_BUILD_DIR`，**必须显式清除 AI 环境变量**）：
    - 使用 `env -u RAWLAB_DUALDN_MODEL_DIR -u RAWLAB_DUALDN_MANIFEST_SHA256 -u RAWLAB_ONNXRUNTIME_ROOT RAWLAB_RELEASE=1 RAWLAB_ARCH=x86_64 RAWLAB_DUALDN=0` 执行 `bash RawLabMac/build.sh`。
@@ -173,7 +174,8 @@
 
 ### 4.4 iOS（未签名 `.ipa`）
 1. 导出 `DEVELOPER_DIR` 指向完整 Xcode（`iOS 27.1+ SDK`），运行 `bash scripts/ci/check-ios-sdk.sh` 与 `bash scripts/rum/prepare-ios.sh`。
-2. 构建并校验三切片 `sony2fuji.xcframework`：`bash lutools/platform/ios/build-framework.sh` + `bash lutools/platform/ios/verify-framework.sh`（需要时可传本地 `-DFETCHCONTENT_SOURCE_DIR_*`）。
+2. 构建并校验三切片 `sony2fuji.xcframework`：`RAWLAB_RELEASE=1 bash lutools/platform/ios/build-framework.sh` + `bash lutools/platform/ios/verify-framework.sh`（需要时可传本地 `-DFETCHCONTENT_SOURCE_DIR_*`）。
+   - `RAWLAB_RELEASE=1` 让每个切片在预编译 Metal 库没能全部生成时构建失败（#903）；不带它的开发构建只打印警告并写入运行时编译的桩。发布时必须用本步新构建的框架，不要沿用开发构建留下的 `lutools/build-ios/sony2fuji.xcframework`。
    - `build-framework.sh` 默认 `JOBS=6`，按 CI 托管机设定；本机发布时显式传 `JOBS="$(sysctl -n hw.ncpu)"` 缩短三切片串行编译。若同时在跑 Android 或 macOS 构建、出现内存换页，退回默认值。
 3. 使用 `xcodebuild -project RawLab/RawLab.xcodeproj -scheme RawLab -configuration Release -sdk iphoneos -jobs "$(sysctl -n hw.ncpu)" CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build` 构建未签名应用。
 4. 校验 `RawLab.app` 内 `Info.plist` 版本号、构建号、`MinimumOSVersion`、`arm64` 架构及内嵌 `Frameworks/{sony2fuji,AlibabaCloudRUMSDK}.framework`，放入 `Payload/RawLab.app` 后用 `ditto -c -k --keepParent Payload "$DIST/RawLab-iOS-$VERSION-unsigned.ipa"` 打包，并校验 `unzip -Z1` 顶层目录为 `Payload/RawLab.app/`。

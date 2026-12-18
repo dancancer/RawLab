@@ -8,6 +8,9 @@ SOURCES="${RAWLAB_IOS_SOURCE_CACHE:-$BASE/sources}"
 DEPLOYMENT_TARGET="${IOS_DEPLOYMENT_TARGET:-18.0}"
 JOBS="${JOBS:-6}"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
+# 发布构建（RAWLAB_RELEASE=1）缺少预编译 Metal 库时直接失败，开发构建写桩并警告（#903）。
+REQUIRE_EMBEDDED_METAL=OFF
+if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then REQUIRE_EMBEDDED_METAL=ON; fi
 # Forward optional cache overrides, for example a local extracted DNG SDK:
 #
 #   bash .../build-framework.sh \
@@ -57,6 +60,7 @@ build_slice() {
         -DBUILD_SHARED_LIBS=OFF -DENABLE_EXAMPLES=OFF -DENABLE_OPENMP=OFF
         -DENABLE_LCMS=OFF -DENABLE_JASPER=OFF
         -DSONY2FUJI_ENABLE_DNGSDK=ON
+        -DSONY2FUJI_REQUIRE_EMBEDDED_METAL="$REQUIRE_EMBEDDED_METAL"
         -DSONY2FUJI_LIBRAW_TARGET=raw_r
         -DSONY2FUJI_DNGSDK_TARGET=rawlab_dng_sdk)
     # LibRaw and the Adobe DNG SDK are built by the shared core wrapper so the

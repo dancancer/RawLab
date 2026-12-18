@@ -261,6 +261,13 @@ if(SONY2FUJI_ENABLE_GPU)
             endif()
         endif()
         set(SONY2FUJI_METAL_EMBEDDED_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/metal_embedded_libraries.cpp")
+        # 发布构建（RawLabMac/build.sh、lutools/platform/ios/build-framework.sh 在 RAWLAB_RELEASE=1 时打开）
+        # 缺少预编译 Metal 库时直接失败；开发构建仍写入运行时编译的桩，并打印警告。
+        option(SONY2FUJI_REQUIRE_EMBEDDED_METAL "Fail the build when precompiled Metal libraries cannot be embedded" OFF)
+        set(SONY2FUJI_METAL_GENERATOR_FLAGS)
+        if(SONY2FUJI_REQUIRE_EMBEDDED_METAL)
+            set(SONY2FUJI_METAL_GENERATOR_FLAGS --require)
+        endif()
         find_package(Python3 REQUIRED COMPONENTS Interpreter)
         add_custom_command(
             OUTPUT "${SONY2FUJI_METAL_EMBEDDED_CPP}"
@@ -269,6 +276,7 @@ if(SONY2FUJI_ENABLE_GPU)
                     --output-cpp "${SONY2FUJI_METAL_EMBEDDED_CPP}"
                     --sdk "${SONY2FUJI_METAL_SDK}"
                     --deployment-target "${CMAKE_OSX_DEPLOYMENT_TARGET}"
+                    ${SONY2FUJI_METAL_GENERATOR_FLAGS}
             DEPENDS
                 "${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate_metal_libraries.py"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/dump_metal_shaders.cpp"

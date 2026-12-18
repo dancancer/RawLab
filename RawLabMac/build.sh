@@ -94,7 +94,10 @@ fi
 RAWLAB_ARCH="$ARCH" MACOSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" PYTHON="$PYTHON_EXECUTABLE" bash "$ROOT/RawLabMac/build-lens-dependency.sh"
 pkg-config --exists "libraw_r >= $RAWLAB_LIBRAW_VERSION" 'rawlab-dng-sdk >= 1.7.1' 'opencv4 = 4.12.0' \
     'wavelib >= 1.0.0' 'lensfun >= 0.3.4' 'libtiff-4 >= 4.7.1'
-cmake -S "$ROOT/lutools" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="$ARCH" -DCMAKE_OSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" -DSONY2FUJI_ENABLE_GPU=ON -DSONY2FUJI_ENABLE_CHROMA_DENOISE=ON -DSONY2FUJI_ENABLE_OPENMP=OFF -DSONY2FUJI_ENABLE_LENSFUN=ON -DSONY2FUJI_ENABLE_DNGSDK=ON -DBUILD_SHARED_LIB=OFF -DBUILD_TESTING=ON "-DPython3_EXECUTABLE=$PYTHON_EXECUTABLE" "${AI_CMAKE_FLAGS[@]}"
+# 正式包必须内嵌预编译 Metal 库，否则每位用户首次启动和每次系统更新后都要现场编译全部着色器（#903）。
+REQUIRE_EMBEDDED_METAL=OFF
+if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then REQUIRE_EMBEDDED_METAL=ON; fi
+cmake -S "$ROOT/lutools" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="$ARCH" -DCMAKE_OSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" -DSONY2FUJI_ENABLE_GPU=ON -DSONY2FUJI_ENABLE_CHROMA_DENOISE=ON -DSONY2FUJI_ENABLE_OPENMP=OFF -DSONY2FUJI_ENABLE_LENSFUN=ON -DSONY2FUJI_ENABLE_DNGSDK=ON -DBUILD_SHARED_LIB=OFF -DBUILD_TESTING=ON "-DSONY2FUJI_REQUIRE_EMBEDDED_METAL=$REQUIRE_EMBEDDED_METAL" "-DPython3_EXECUTABLE=$PYTHON_EXECUTABLE" "${AI_CMAKE_FLAGS[@]}"
 cmake --build "$BUILD" -j "${JOBS:-$(sysctl -n hw.ncpu)}"
 X3F_LINK_FLAGS=()
 if grep -qs '^SONY2FUJI_ENABLE_X3F:BOOL=ON$' "$BUILD/CMakeCache.txt"; then
@@ -238,21 +241,14 @@ cp "$ROOT/RawLabMac/Info.plist" "$APP/Contents/Info.plist"
 if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then
     "$PYTHON_EXECUTABLE" "$ROOT/scripts/release/macos_config.py" configure "$APP/Contents/Info.plist" "$ARCH"
 fi
-if "$PYTHON_EXECUTABLE" - "$ROOT/Shared/Native/HDRCanvas.swift" "$BUILD/HDRCanvas.metal" <<'PYEOF'
-import re, sys
-from pathlib import Path
-src = Path(sys.argv[1]).read_text()
-m = re.search(r'private static let metalSource = """\n(.*?)\n\s*"""', src, re.S)
-if not m:
-    sys.exit(1)
-Path(sys.argv[2]).write_text(m.group(1) + "\n")
-PYEOF
-then
-    if xcrun --sdk macosx metal -c "$BUILD/HDRCanvas.metal" -mmacosx-version-min="$DEPLOYMENT_TARGET" -o "$BUILD/HDRCanvas.air" 2>/dev/null && \
-       xcrun --sdk macosx metallib "$BUILD/HDRCanvas.air" -o "$APP/Contents/Resources/HDRCanvas.metallib" 2>/dev/null; then
-        echo "Compiled HDRCanvas.metallib"
-    fi
-fi
+# HDRCanvas 的着色器写在 Swift 源码里，预编译成随包的 HDRCanvas.metallib；与核心 Metal 库共用同一套工具链
+# 解析（CommandLineTools 没有 metal 时改用 xcode-select 选中的 Xcode）。正式包编不出来就失败，开发构建警告后跳过（#903）。
+HDR_CANVAS_METAL_FLAGS=()
+if [ "$REQUIRE_EMBEDDED_METAL" = ON ]; then HDR_CANVAS_METAL_FLAGS=(--require); fi
+"$PYTHON_EXECUTABLE" "$ROOT/lutools/cmake/generate_metal_libraries.py" \
+    --swift-metal-source "$ROOT/Shared/Native/HDRCanvas.swift" \
+    --output-metallib "$APP/Contents/Resources/HDRCanvas.metallib" \
+    --sdk macosx --deployment-target "$DEPLOYMENT_TARGET" ${HDR_CANVAS_METAL_FLAGS[@]+"${HDR_CANVAS_METAL_FLAGS[@]}"}
 ditto "$SPARKLE_FRAMEWORK" "$APP/Contents/Frameworks/Sparkle.framework"
 cp "$(dirname "$(dirname "$(dirname "$SPARKLE_FRAMEWORK")")")/LICENSE" "$APP/Contents/Resources/Licenses/Sparkle-LICENSE.txt"
 cp "$ROOT/Shared/master-recipes.json" "$APP/Contents/Resources/master-recipes.json"

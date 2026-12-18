@@ -733,6 +733,44 @@ void noteVirtualArchiveOutcome(const std::string& deviceName, const ArchiveRound
     }
 }
 
+void testStrictCompileOptionsMatchPrecompiledLibraries() {
+    // generate_metal_libraries.py builds the strict libraries with -fno-fast-math, which selects the
+    // precise fp32 functions. The source fallback must ask for the same, or exports differ by a few DN.
+    if (@available(macOS 15.0, iOS 18.0, *)) {
+        MTLCompileOptions* strict = createSafeMetalCompileOptions(true);
+        require(strict.mathMode == MTLMathModeSafe, "Strict source fallback uses MTLMathModeSafe");
+        require(strict.mathFloatingPointFunctions == MTLMathFloatingPointFunctionsPrecise,
+            "Strict source fallback uses precise fp32 functions like the -fno-fast-math libraries");
+        MTLCompileOptions* relaxed = createSafeMetalCompileOptions(false);
+        require(relaxed.mathFloatingPointFunctions == MTLMathFloatingPointFunctionsFast,
+            "Non-strict source fallback keeps the default fast functions of its offline build");
+    }
+}
+
+void testArchiveKeyTracksLibraryOriginAndCompileOptions() {
+    // Archives loaded from disk are never added to, so a key that ignores where the library came
+    // from would keep reusing a 0.17.x runtime-compiled archive that misses on every launch.
+    const char* src = "kernel void probe() {}";
+    const uint8_t blobA[] = {1, 2, 3, 4};
+    const uint8_t blobB[] = {1, 2, 3, 5};
+    MTLCompileOptions* strict = createSafeMetalCompileOptions(true);
+    const std::string sourceKey = computeMetalArchiveKey("probe", src, nil, nullptr, 0, strict);
+    const std::string blobKey = computeMetalArchiveKey("probe", src, nil, blobA, sizeof(blobA), strict);
+    require(sourceKey == computeMetalArchiveKey("probe", src, nil, nullptr, 0, createSafeMetalCompileOptions(true)),
+        "Archive key is stable for the same library and options");
+    require(sourceKey != blobKey, "Precompiled and source-compiled libraries get different archive keys");
+    require(blobKey != computeMetalArchiveKey("probe", src, nil, blobB, sizeof(blobB), strict),
+        "Different precompiled bytes get different archive keys");
+    require(sourceKey != computeMetalArchiveKey("probe", src, nil, nullptr, 0, nil),
+        "Source libraries compiled with other options get different archive keys");
+    if (@available(macOS 15.0, iOS 18.0, *)) {
+        MTLCompileOptions* fastFunctions = createSafeMetalCompileOptions(true);
+        fastFunctions.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsFast;
+        require(sourceKey != computeMetalArchiveKey("probe", src, nil, nullptr, 0, fastFunctions),
+            "The 0.17.x fast fp32 options get a different archive key");
+    }
+}
+
 void testPersistentBinaryArchiveAndConcurrentFilters() {
     testVirtualizedMetalDeviceClassification();
 
@@ -809,6 +847,14 @@ void testPersistentBinaryArchiveAndConcurrentFilters() {
 } // namespace
 
 int main() {
+    // Option checks need no GPU, so they also run where the GPU tests below are skipped.
+    try {
+        testStrictCompileOptionsMatchPrecompiledLibraries();
+        testArchiveKeyTracksLibraryOriginAndCompileOptions();
+    } catch (const std::exception& err) {
+        std::cerr << "FAIL: " << err.what() << '\n';
+        return 1;
+    }
     if (!rawlabtest::nativeGpuAvailable()) {
         std::cout << "SKIP: No native Metal GPU device available\n";
         return 77;
