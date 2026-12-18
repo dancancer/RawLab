@@ -1,0 +1,402 @@
+"""Contracts for the job-started guard on local JIT runners (docs/process/ci.md, "Local runner pools")."""
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import runner_job_guard as guard  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+WRAPPER = HERE / "jit" / "job-started.sh"
+
+REPO = "dancancer/RawLab"
+RUN = "43556316863"
+EXPECTED = {"repository": REPO, "run_id": RUN}
+WORKFLOW_REF = f"{REPO}/.github/workflows/ci.yml@refs/heads/development"
+
+
+def env(**changes):
+    values = {"GITHUB_REPOSITORY": REPO, "GITHUB_RUN_ID": RUN, "GITHUB_EVENT_NAME": "push",
+              "GITHUB_WORKFLOW_REF": WORKFLOW_REF}
+    values.update(changes)
+    return {key: value for key, value in values.items() if value is not None}
+
+
+def pull(head=REPO, base=REPO):
+    return {"pull_request": {"head": {"repo": {"full_name": head}}, "base": {"repo": {"full_name": base}}},
+            "repository": {"full_name": REPO}}
+
+
+PUSH = {"repository": {"full_name": REPO}}
+
+
+class GuardTests(unittest.TestCase):
+    def test_the_expected_trusted_run_is_accepted(self):
+        for event_name, event in (("push", PUSH), ("pull_request", pull()), ("workflow_dispatch", PUSH),
+                                  ("schedule", PUSH), ("pull_request", pull(head="DanCancer/rawlab"))):
+            with self.subTest(event=event_name):
+                self.assertEqual(guard.check(EXPECTED, env(GITHUB_EVENT_NAME=event_name), event), [])
+
+    def test_any_other_job_is_refused(self):
+        for reason, environment, event in (
+                ("another run", env(GITHUB_RUN_ID="43556316999"), PUSH),
+                ("run id unset", env(GITHUB_RUN_ID=None), PUSH),
+                ("run id prefix", env(GITHUB_RUN_ID=RUN + "1"), PUSH),
+                ("another repository", env(GITHUB_REPOSITORY="contributor/RawLab"), PUSH),
+                ("repository unset", env(GITHUB_REPOSITORY=None), PUSH),
+                ("fork pull request", env(GITHUB_EVENT_NAME="pull_request"), pull(head="contributor/RawLab")),
+                ("look-alike fork", env(GITHUB_EVENT_NAME="pull_request"), pull(head="dancancer/RawLab-fork")),
+                ("pull request into another base", env(GITHUB_EVENT_NAME="pull_request"), pull(base="contributor/RawLab")),
+                ("pull_request_target", env(GITHUB_EVENT_NAME="pull_request_target"), pull()),
+                ("workflow_run", env(GITHUB_EVENT_NAME="workflow_run"), PUSH),
+                ("event unset", env(GITHUB_EVENT_NAME=None), PUSH),
+                ("other workflow", env(GITHUB_WORKFLOW_REF=f"{REPO}/.github/workflows/release.yml@refs/heads/x"), PUSH),
+                ("workflow of a fork", env(GITHUB_WORKFLOW_REF="contributor/RawLab/.github/workflows/ci.yml@x"), PUSH),
+                ("workflow prefix", env(GITHUB_WORKFLOW_REF=f"{REPO}/.github/workflows/ci.yml.evil@x"), PUSH),
+                ("workflow unset", env(GITHUB_WORKFLOW_REF=None), PUSH),
+                ("push payload of another repository", env(), {"repository": {"full_name": "contributor/RawLab"}}),
+                ("unreadable payload", env(), None)):
+            with self.subTest(reason=reason):
+                self.assertTrue(guard.check(EXPECTED, environment, event), reason)
+        self.assertTrue(guard.check({"repository": REPO, "run_id": ""}, env(GITHUB_RUN_ID=""), PUSH))
+        self.assertTrue(guard.check({"run_id": RUN}, env(GITHUB_REPOSITORY=""), PUSH))
+
+    def test_stays_python_39_compatible(self):
+        # The hook runs on the Command Line Tools python3 (3.9): no match statements, no 3.10+ syntax.
+        for path in (Path(guard.__file__), HERE / "jit_launcher.py"):
+            source = path.read_text()
+            compile(source, str(path), "exec", flags=0, dont_inherit=True, _feature_version=9)
+        self.assertEqual(os.path.basename(guard.__file__), "runner_job_guard.py")
+
+
+class TerminationTests(unittest.TestCase):
+    """A refusal must stop the runner: a failed hook alone lets `if: always()` steps and action
+    `pre:` scripts run (runner v2.339.1, JobExtension.cs / StepsRunner.cs)."""
+
+    def main(self, argv, environment=None):
+        calls = []
+        saved = dict(os.environ)
+        os.environ.clear()
+        os.environ.update(environment or {})
+        try:
+            code = guard.main(argv, terminate=calls.append)
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+        return code, calls
+
+    def test_every_refusal_path_terminates_and_only_acceptance_does_not(self):
+        with tempfile.TemporaryDirectory() as directory:
+            expected, event = Path(directory, "expected.json"), Path(directory, "event.json")
+            expected.write_text(json.dumps(EXPECTED))
+            event.write_text(json.dumps(PUSH))
+            good = {**env(), "GITHUB_EVENT_PATH": str(event)}
+            self.assertEqual(self.main([str(expected)], good), (0, []))
+            not_object = Path(directory, "list.json")
+            not_object.write_text("[]")
+            for reason, argv, environment in (
+                    ("another run", [str(expected)], {**good, "GITHUB_RUN_ID": "1"}),
+                    ("no argument", [], good),
+                    ("two arguments", [str(expected), str(expected)], good),
+                    ("empty argument", [""], good),
+                    ("missing expectation", [str(Path(directory, "missing.json"))], good),
+                    ("expectation not an object", [str(not_object)], good),
+                    ("no event payload", [str(expected)], env())):
+                with self.subTest(reason=reason):
+                    code, calls = self.main(argv, environment)
+                    self.assertEqual(code, 1)
+                    self.assertEqual(calls, [argv[0] if len(argv) == 1 else ""])
+
+    def test_an_unexpected_failure_still_terminates(self):
+        calls = []
+        original = guard.evaluate
+        guard.evaluate = lambda argv, env: 1 / 0
+        try:
+            self.assertEqual(guard.main(["x"], terminate=calls.append), 1)
+        finally:
+            guard.evaluate = original
+        self.assertEqual(calls, ["x"])
+
+    def test_targets_are_the_runner_chain_farthest_first(self):
+        # pid: (parent, command). 50 is the launcher's process (pid file), the root of the runner.
+        table = {1: (0, "launchd"), 40: (1, "jit_launcher.py"), 50: (40, "bash"), 60: (50, "bash"),
+                 70: (60, "/Volumes/RawLabCI/jit/runners/x/bin/Runner.Listener"),
+                 80: (70, "/Volumes/RawLabCI/jit/runners/x/bin/Runner.Worker"), 90: (80, "bash"), 100: (90, "python3")}
+        self.assertEqual(guard.runner_targets(table, 100, 50), [80, 50, 60, 70, 90])
+        # Without a usable pid file: the Runner.* ancestors, never the launcher or init.
+        self.assertEqual(guard.runner_targets(table, 100, None), [80, 70])
+        self.assertEqual(guard.runner_targets(table, 100, 4242), [80, 4242, 70])
+        windows = {4: (0, "System"), 500: (4, "cmd.exe"), 600: (500, "Runner.Listener.exe"),
+                   700: (600, "Runner.Worker.exe"), 800: (700, "pwsh.exe"), 900: (800, "python.exe")}
+        self.assertEqual(guard.runner_targets(windows, 900, 500), [700, 500, 600, 800])
+        self.assertEqual(guard.runner_targets(windows, 900, None), [700, 600])
+        self.assertEqual(guard.runner_targets({}, 100, 50), [50])
+        self.assertEqual(guard.runner_targets({}, 100, None), [])
+        looped = {100: (90, "python3"), 90: (80, "bash"), 80: (90, "Runner.Worker")}
+        self.assertEqual(guard.runner_targets(looped, 100, None), [80])
+
+    def test_without_a_pid_file_no_runner_above_this_one_is_targeted(self):
+        # PR #952: on a hosted runner these tests run under its own Runner.Listener and Runner.Worker.
+        # A guard without a pid file must stop at its own runner's listener and never reach them.
+        nested = {1: (0, "launchd"), 10: (1, "Runner.Listener"), 20: (10, "Runner.Worker"), 30: (20, "bash"),
+                  40: (30, "python3"), 50: (40, "bash"), 60: (50, "bin/Runner.Listener"),
+                  70: (60, "bin/Runner.Worker"), 80: (70, "bash"), 90: (80, "python3")}
+        self.assertEqual(guard.runner_targets(nested, 90, None), [70, 60])
+        self.assertEqual(guard.runner_targets(nested, 90, 4242), [70, 4242, 60])
+        self.assertEqual(guard.runner_targets(nested, 90, 50), [70, 50, 60, 80])  # pid file: unchanged
+        # No listener right above the nearest worker: that worker alone. Walking on to the next
+        # listener would end at the outer runner's.
+        unlisted = {**nested, 70: (50, "bin/Runner.Worker")}
+        del unlisted[60]
+        self.assertEqual(guard.runner_targets(unlisted, 90, None), [70])
+        # A listener before any worker: that listener alone, not the outer pair above it.
+        no_worker = {**nested, 80: (60, "bash")}
+        del no_worker[70]
+        self.assertEqual(guard.runner_targets(no_worker, 90, None), [60])
+        self.assertEqual(guard.runner_targets({1: (0, "init"), 30: (1, "bash"), 90: (30, "python3")}, 90, None), [])
+        windows = {4: (0, "System"), 100: (4, "Runner.Listener.exe"), 200: (100, "Runner.Worker.exe"),
+                   300: (200, "pwsh.exe"), 400: (300, "python.exe"), 600: (400, "Runner.Listener.exe"),
+                   700: (600, "Runner.Worker.exe"), 800: (700, "pwsh.exe"), 900: (800, "python.exe")}
+        self.assertEqual(guard.runner_targets(windows, 900, None), [700, 600])
+
+    def test_the_pid_file_sits_next_to_the_expectation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            expectation = str(Path(directory, "expected.json"))
+            self.assertIsNone(guard.read_runner_pid(expectation))
+            for text, pid in (("1234\n", 1234), ("1\n", None), ("x", None), ("", None)):
+                Path(directory, "pid").write_text(text)
+                self.assertEqual(guard.read_runner_pid(expectation), pid)
+            self.assertIsNone(guard.read_runner_pid(""))
+
+
+@unittest.skipIf(os.name == "nt", "POSIX process tree")
+class FakeRunnerTreeTests(unittest.TestCase):
+    """A fake runner, root first: launcher's process (session leader, pid file) -> Runner.Listener
+    -> Runner.Worker (copies of bash under those names) -> hook, the shape of a real runner. The
+    worker runs the hook like the runner (`bash -e <hook>`), then an `if: always()` step that leaves
+    a marker. Each tree is its own session; the guard and the wrapper must not reach anything above
+    it (NestedRunnerTests runs these under an outer runner-like pair).
+    """
+
+    LISTENER = """
+"$WORKER" "$WORKER_SCRIPT"
+echo "$?" > "$OUT/worker-exit"
+"""
+    WORKER = """
+bash -e "$HOOK"
+echo "$?" > "$OUT/hook-exit"
+echo ran > "$OUT/always-step"
+"""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory, True)
+        self.libexec = self.directory / "libexec"
+        self.libexec.mkdir()
+        shutil.copy(WRAPPER, self.libexec / "job-started.sh")
+        shutil.copy(guard.__file__, self.libexec / "runner_job_guard.py")
+        self.hook_dir = self.directory / "runner.hook"
+        self.hook_dir.mkdir()
+        (self.hook_dir / "expected.json").write_text(json.dumps(EXPECTED))
+        self.out = self.directory / "out"
+        self.out.mkdir()
+        self.event = self.directory / "event.json"
+        self.event.write_text(json.dumps(PUSH))
+        (self.directory / "listener.sh").write_text(self.LISTENER)
+        (self.directory / "worker.sh").write_text(self.WORKER)
+        self.listener = self.directory / "bin" / "Runner.Listener"
+        self.worker = self.directory / "bin" / "Runner.Worker"
+        self.worker.parent.mkdir()
+        for binary in (self.listener, self.worker):
+            shutil.copy("/bin/bash", binary)
+
+    def run_tree(self, **changes):
+        environment = {"PATH": "/usr/bin:/bin", **env(), "GITHUB_EVENT_PATH": str(self.event),
+                       "HOOK": str(self.libexec / "job-started.sh"), "OUT": str(self.out),
+                       "WORKER": str(self.worker), "WORKER_SCRIPT": str(self.directory / "worker.sh"),
+                       "RAWLAB_JIT_EXPECTATION": str(self.hook_dir / "expected.json"),
+                       "ACTIONS_RUNTIME_TOKEN": "runner-secret"}
+        environment.update(changes)
+        environment = {key: value for key, value in environment.items() if value is not None}
+        root = subprocess.Popen(
+            ["/bin/bash", "-c", 'echo $$ > "$1/pid"; "$2" "$3"; echo done > "$4/root-continued"', "root",
+             str(self.hook_dir), str(self.listener), str(self.directory / "listener.sh"), str(self.out)],
+            env=environment, start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            output, _ = root.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            os.killpg(root.pid, signal.SIGKILL)
+            raise
+        self.group = root.pid
+        return root.returncode, output.decode(errors="replace")
+
+    def ran(self, marker):
+        return (self.out / marker).exists()
+
+    def assert_tree_gone(self, output):
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            try:
+                os.killpg(self.group, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.05)
+        self.fail(f"processes of the runner's group survived: {output}")
+
+    def test_the_expected_run_continues(self):
+        code, output = self.run_tree()
+        self.assertEqual(code, 0, output)
+        self.assertTrue(self.ran("always-step"), output)
+        self.assertEqual((self.out / "hook-exit").read_text().strip(), "0")
+        self.assertIn("accepted", output)
+
+    def test_a_refused_job_runs_no_later_step(self):
+        for reason, changes in (("another run", {"GITHUB_RUN_ID": "43556316999"}),
+                                ("fork pull request", {"GITHUB_EVENT_NAME": "pull_request"}),
+                                ("no expectation", {"RAWLAB_JIT_EXPECTATION": None})):
+            with self.subTest(reason=reason):
+                for marker in ("always-step", "hook-exit", "root-continued", "worker-exit"):
+                    (self.out / marker).unlink(missing_ok=True)
+                code, output = self.run_tree(**changes)
+                self.assertIn("::error::Local runner guard", output)
+                for marker in ("always-step", "hook-exit"):
+                    self.assertFalse(self.ran(marker), f"{marker} ran after a refusal: {output}")
+                if changes.get("RAWLAB_JIT_EXPECTATION", "") is not None:
+                    self.assertEqual(code, -signal.SIGKILL, output)  # the pid file names the whole tree
+                else:
+                    # No pid file: the worker and its listener, not the launcher's process above them.
+                    self.assertFalse(self.ran("worker-exit"), output)
+                    self.assertEqual(code, 0, output)
+                    self.assertTrue(self.ran("root-continued"), output)
+                self.assert_tree_gone(output)
+
+    def test_the_wrapper_stops_the_runner_when_the_guard_does_not(self):
+        for reason, guard_source in (("guard exits without stopping", "import sys\nsys.exit(1)\n"),
+                                     ("guard crashes", "raise SystemExit(\"broken\")\n"),
+                                     ("guard missing", None)):
+            with self.subTest(reason=reason):
+                for marker in ("always-step", "hook-exit", "root-continued"):
+                    (self.out / marker).unlink(missing_ok=True)
+                target = self.libexec / "runner_job_guard.py"
+                target.unlink(missing_ok=True)
+                if guard_source is not None:
+                    target.write_text(guard_source)
+                code, output = self.run_tree()
+                self.assertEqual(code, -signal.SIGKILL, output)
+                for marker in ("always-step", "hook-exit", "root-continued"):
+                    self.assertFalse(self.ran(marker), f"{marker} ran: {output}")
+                self.assert_tree_gone(output)
+
+    def test_the_guard_sees_only_the_passed_variables(self):
+        dump = self.out / "env.json"
+        (self.libexec / "runner_job_guard.py").write_text(
+            f"import json, os, sys\njson.dump(dict(os.environ), open({str(dump)!r}, 'w'))\n"
+            f"json.dump(sys.flags.isolated, open({str(dump) + '.isolated'!r}, 'w'))\n")
+        code, output = self.run_tree()
+        self.assertEqual(code, 0, output)
+        seen = json.loads(dump.read_text())
+        self.assertNotIn("ACTIONS_RUNTIME_TOKEN", seen)
+        self.assertLessEqual(set(seen), {"PATH", *guard.PASSED_VARIABLES, "LC_CTYPE", "__CF_USER_TEXT_ENCODING"})
+        self.assertEqual(seen["PATH"], "/usr/bin:/bin")
+        self.assertEqual(json.loads(Path(str(dump) + ".isolated").read_text()), 1)
+
+    def test_the_windows_wrapper_clears_its_environment_and_stops_the_runner(self):
+        script = (HERE / "jit" / "job-started.ps1").read_bytes()
+        script.decode("ascii")  # Windows PowerShell 5.1 reads BOM-less files in the system code page
+        text = script.decode()
+        self.assertIn("$info.EnvironmentVariables.Clear()", text)
+        self.assertIn("Join-Path $PSScriptRoot 'runner_job_guard.py'", text)
+        self.assertIn("if ($status -eq 0) { exit 0 }", text)
+        self.assertIn("taskkill.exe", text)
+        # Review L-3: like the guard on Windows, one process per taskkill and no tree kill (a /T kill
+        # from inside the tree ends this script first), Runner.Worker first, then the chain from the
+        # launcher's process (pid file) down, never this script.
+        code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        self.assertNotRegex(code, r"(?i)taskkill[^\n]*/T\b")
+        self.assertIn("try { & $taskkill /F /PID $id | Out-Null } catch {}", text)
+        self.assertEqual(text.count("& $taskkill"), 1)
+        workers = text.index("$table[$id][1] -match '^Runner\\.Worker'")
+        rest = text.index("for ($index = $targets.Count - 1; $index -ge 0; $index--)")
+        kill = text.index("foreach ($id in $ordered)")
+        self.assertLess(workers, rest)
+        self.assertLess(rest, kill)
+        self.assertIn("if ($parent -eq $runner) { break }", text)
+        # PR #952: without a pid file, only the nearest runner processes, never an outer runner.
+        self.assertNotIn("'^Runner\\.(Worker|Listener)'", text)
+        self.assertIn("if ($table[$id][1] -match '^Runner\\.Listener') { $targets.Add($id); break }", text)
+        self.assertIn("$above = $chain[$index + 1]", text)
+        self.assertIn("if ($table.ContainsKey($above) -and $table[$above][1] -match '^Runner\\.Listener') "
+                      "{ $targets.Add($above) }", text)
+        self.assertIn("if ($id -ne $PID -and -not $ordered.Contains($id))", text)
+        for name in guard.PASSED_VARIABLES:
+            self.assertIn(f"'{name}'", text)
+        # Round-3 review hint 5: without Get-CimInstance the table was empty and only the recorded
+        # pid was killed. The fallback fills the same table from Process.Parent before the chain walk.
+        cim = code.index("Get-CimInstance Win32_Process")
+        fallback = code.index("if ($table.Count -eq 0) {")
+        walk = code.index("while ($table.ContainsKey($current)")
+        self.assertLess(cim, fallback)
+        self.assertLess(fallback, walk)
+        block = code[fallback:walk]
+        self.assertIn("Get-Process -Id $id -ErrorAction Stop", block)
+        self.assertIn("$parentId = [int]$item.Parent.Id", block)
+        self.assertIn("$table[$id] = @($parentId, [string]$item.ProcessName)", block)
+        self.assertIn("if ($parentId -le 4 -or $table.ContainsKey($parentId)) { break }", block)
+
+
+
+@unittest.skipIf(os.name == "nt", "POSIX process tree")
+class NestedRunnerTests(unittest.TestCase):
+    """PR #952: hosted CI runs these tests under its own Runner.Listener and Runner.Worker. A guard
+    refusing a fake job without a pid file walked past the fake runner and killed them, so the
+    contracts job never reported and hit its timeout. Run the fake-runner scenarios under an outer
+    pair named like a runner (copies of bash) and require that pair to survive."""
+
+    LISTENER = """
+"$OUTER/Runner.Worker" "$OUTER/worker.sh"
+echo "$?" > "$OUT/outer-worker-exit"
+"""
+    WORKER = """
+"$PYTHON" -m unittest -v test_runner_job_guard.FakeRunnerTreeTests > "$OUT/inner.log" 2>&1
+echo "$?" > "$OUT/inner-exit"
+"""
+
+    def test_the_fake_runner_scenarios_leave_an_outer_runner_alone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            outer, out = Path(directory, "outer"), Path(directory, "out")
+            outer.mkdir()
+            out.mkdir()
+            for name in ("Runner.Listener", "Runner.Worker"):
+                shutil.copy("/bin/bash", outer / name)
+            (outer / "listener.sh").write_text(self.LISTENER)
+            (outer / "worker.sh").write_text(self.WORKER)
+            environment = {name: value for name, value in os.environ.items()
+                           if not name.startswith(("GITHUB_", "RUNNER_"))}
+            environment.update({"OUTER": str(outer), "OUT": str(out), "PYTHON": sys.executable})
+            listener = subprocess.Popen([str(outer / "Runner.Listener"), str(outer / "listener.sh")], cwd=str(HERE),
+                                        env=environment, stdin=subprocess.DEVNULL, start_new_session=True)
+            try:
+                code = listener.wait(timeout=180)
+            finally:
+                try:
+                    os.killpg(listener.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                listener.wait(timeout=10)
+            log = (out / "inner.log").read_text() if (out / "inner.log").exists() else "(no inner log)"
+            self.assertEqual(code, 0, f"the outer Runner.Listener was killed:\n{log}")
+            self.assertEqual((out / "outer-worker-exit").read_text().strip(), "0",
+                             f"the outer Runner.Worker was killed:\n{log}")
+            self.assertEqual((out / "inner-exit").read_text().strip(), "0", log)
+            self.assertIn("test_a_refused_job_runs_no_later_step", log)
+
+
+if __name__ == "__main__":
+    unittest.main()

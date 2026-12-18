@@ -15,17 +15,19 @@ PWSH = os.environ.get("RAWLAB_TEST_PWSH") or shutil.which("pwsh")
 
 @unittest.skipUnless(PWSH, "PowerShell is needed to execute the Windows job setup")
 class WindowsJobEnvironmentTests(unittest.TestCase):
-    def configure(self, environment, directory):
+    def configure(self, environment, directory, **runner_env):
         workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
         steps = workflow["jobs"]["windows"]["steps"]
         configure = [step for step in steps if step.get("id") == "windows-env"]
         self.assertEqual(len(configure), 1, "Configure both Windows runner types before installing tools")
         output = directory / "github-env"
         output.write_text("EXISTING=kept\n")
+        # Only what the test passes: a local runner's .env sets these, the test machine must not.
+        inherited = {key: value for key, value in os.environ.items() if not key.startswith("RAWLAB_CI_")}
         result = subprocess.run(
             [PWSH, "-NoProfile", "-NonInteractive", "-Command", configure[0]["run"]],
-            env={**os.environ, "CI_RUNNER_ENVIRONMENT": environment,
-                 "RUNNER_TEMP": str(directory), "GITHUB_ENV": str(output)},
+            env={**inherited, "CI_RUNNER_ENVIRONMENT": environment,
+                 "RUNNER_TEMP": str(directory), "GITHUB_ENV": str(output), **runner_env},
             capture_output=True, text=True)
         values = dict(line.split("=", 1) for line in output.read_text().splitlines())
         return result, values
@@ -43,12 +45,31 @@ class WindowsJobEnvironmentTests(unittest.TestCase):
                 "JOBS": "4", "CMAKE_BUILD_PARALLEL_LEVEL": "4", "CL_MPCount": "4",
             })
 
-    def test_self_hosted_environment_is_rejected_without_changing_the_job(self):
+    def test_local_jobs_keep_paths_under_the_runner_ci_root_and_its_job_count(self):
+        with tempfile.TemporaryDirectory(prefix="rawlab windows ") as directory:
+            ci_root = Path(directory) / "ci root"
+            ci_root.mkdir()
+            result, values = self.configure("self-hosted", Path(directory),
+                                            RAWLAB_CI_ROOT=str(ci_root), RAWLAB_CI_JOBS="6")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            root = str(ci_root)
+            self.assertEqual(values, {
+                "EXISTING": "kept", "DOTNET_INSTALL_DIR": root + "\\dotnet",
+                "RAWLAB_LENS_SOURCE_CACHE": root + "\\cache\\lens-sources",
+                "RAWLAB_AI_SHARED_CACHE": root + "\\cache",
+                "RAWLAB_SOURCE_ARCHIVE_CACHE": root + "\\cache\\rawlab-deps",
+                "RAWLAB_HDR_SOURCE_CACHE": root + "\\cache",
+                "JOBS": "6", "CMAKE_BUILD_PARALLEL_LEVEL": "6", "CL_MPCount": "6",
+            })
+
+    def test_local_runner_without_a_ci_root_is_rejected_without_changing_the_job(self):
         with tempfile.TemporaryDirectory() as directory:
-            result, values = self.configure("self-hosted", Path(directory))
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("Unknown Windows runner environment.", result.stderr)
-            self.assertEqual(values, {"EXISTING": "kept"})
+            for runner_env in ({}, {"RAWLAB_CI_ROOT": str(Path(directory) / "missing")}):
+                with self.subTest(**runner_env):
+                    result, values = self.configure("self-hosted", Path(directory), **runner_env)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Local Windows runners set RAWLAB_CI_ROOT in the runner .env.", result.stderr)
+                    self.assertEqual(values, {"EXISTING": "kept"})
 
     def test_unknown_runner_environment_fails_without_changing_the_job(self):
         with tempfile.TemporaryDirectory() as directory:

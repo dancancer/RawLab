@@ -1,0 +1,35 @@
+{
+  "repository": "dancancer/RawLab",
+  "pool": "windows",
+  "host": "ws125",
+  "slots": 2,
+  "spool": "C:\\RawLabCI\\jit\\spool",
+  "runners_root": "C:\\RawLabCI\\jit\\runners",
+  "work_root": "C:\\RawLabCI\\work",
+  "runner_archive": "C:\\RawLabCI\\jit\\actions-runner-win-x64.zip",
+  "runner_archive_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "runner_env": {
+    "RAWLAB_CI_ROOT": "C:\\RawLabCI\\slot{slot}",
+    "RAWLAB_CI_JOBS": "12",
+    "TEMP": "C:\\RawLabCI\\tmp\\slot{slot}",
+    "TMP": "C:\\RawLabCI\\tmp\\slot{slot}",
+    "CARGO_HOME": "C:\\RawLabCI\\rust\\cargo",
+    "RUSTUP_HOME": "C:\\RawLabCI\\rust\\rustup"
+  },
+  "runner_path": [
+    "C:\\RawLabCI\\python312",
+    "C:\\RawLabCI\\python312\\Scripts",
+    "C:\\RawLabCI\\rust\\cargo\\bin",
+    "C:\\Program Files\\PowerShell\\7",
+    "C:\\Program Files\\Git\\cmd",
+    "C:\\Program Files\\CMake\\bin",
+    "C:\\Windows\\System32",
+    "C:\\Windows",
+    "C:\\Windows\\System32\\WindowsPowerShell\\v1.0",
+    "C:\\Windows\\System32\\OpenSSH"
+  ],
+  "slot_dirs": [
+    "C:\\RawLabCI\\slot{slot}",
+    "C:\\RawLabCI\\tmp\\slot{slot}"
+  ]
+}

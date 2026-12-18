@@ -5,7 +5,10 @@ source "$ROOT/RawLabMac/tests/lib/compile.sh"
 rawlab_mac_test_init
 rawlab_mac_make_temp_dir _STAGE_RAW rawlab-trust-integration
 STAGE="$(cd "$_STAGE_RAW" && pwd -P)"
-KEYCHAIN="$STAGE/test.keychain-db"
+# 钥匙串放在系统盘的用户临时目录：mini 本地执行机的 TMPDIR 在外置卷（noowners）上，任务里对那里的
+# 钥匙串只有 create-keychain 能成功，之后读写设置、解锁都返回 UNIX[Invalid argument]；同一任务里系统盘上的正常。
+rawlab_mac_make_temp_dir _KEYCHAIN_DIR_RAW rawlab-trust-keychain "$(getconf DARWIN_USER_TEMP_DIR)"
+KEYCHAIN="$(cd "$_KEYCHAIN_DIR_RAW" && pwd -P)/test.keychain-db"
 PREV_KEYCHAINS=()
 while IFS= read -r kc; do
     kc="${kc#"${kc%%[![:space:]]*}"}"
