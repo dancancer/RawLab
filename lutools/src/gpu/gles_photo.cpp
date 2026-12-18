@@ -559,7 +559,8 @@ struct GlesPhotoRenderer::Impl {
     EGLSurface surface = EGL_NO_SURFACE;
     GLuint program = 0, spatialProgram = 0, filterProgram = 0, spotHealProgram = 0;
     GLuint analogUploadProgram = 0, analogReadbackProgram = 0;
-    GLuint basicFieldProgram = 0, atmoProgram = 0, chromaProgram = 0, geometryProgram = 0, outputPostProgram = 0;
+    GLuint basicFieldProgram = 0, atmoProgram = 0, geometryProgram = 0, outputPostProgram = 0;
+    GLuint chromaPrograms[kPhotoChromaStageCount]{};
     GLuint lmMasksProgram = 0, lmBlurProgram = 0;
 #ifdef __ANDROID__
     GLuint surfaceStoreProgram = 0, surfaceStatsProgram = 0, surfaceBlitProgram = 0;
@@ -630,7 +631,9 @@ struct GlesPhotoRenderer::Impl {
                     if (spotHealProgram) glDeleteProgram(spotHealProgram);
                     if (basicFieldProgram) glDeleteProgram(basicFieldProgram);
                     if (atmoProgram) glDeleteProgram(atmoProgram);
-                    if (chromaProgram) glDeleteProgram(chromaProgram);
+                    for (GLuint chromaProgram : chromaPrograms) {
+                        if (chromaProgram) glDeleteProgram(chromaProgram);
+                    }
                     if (geometryProgram) glDeleteProgram(geometryProgram);
                     if (outputPostProgram) glDeleteProgram(outputPostProgram);
                     if (lmMasksProgram) glDeleteProgram(lmMasksProgram);
@@ -1541,24 +1544,31 @@ struct GlesPhotoRenderer::Impl {
             throw;
         }
     }
-    void ensureChromaProgram() {
-        if (chromaProgram) return;
+    void ensureChromaPrograms() {
+        if (chromaPrograms[0]) return;
         if (maxSharedMem < 2048) {
             throw GpuCapabilityLimitError("GLES compute shared memory insufficient for chroma denoise");
         }
-        const GLuint compiled = makeProgram("photo_chroma", kPhotoChromaShader, &programCacheStats);
+        // 全部阶段编译成功才保存，避免半套 program 在降噪中途才失败。
+        GLuint compiled[kPhotoChromaStageCount]{};
         try {
+            for (uint32_t stage = 0; stage < kPhotoChromaStageCount; ++stage) {
+                compiled[stage] = makeProgram(kPhotoChromaStageNames[stage], photoChromaStageShader(stage),
+                                              &programCacheStats);
+            }
             if (!chromaUbo) {
                 glGenBuffers(1, &chromaUbo);
                 glBindBuffer(GL_UNIFORM_BUFFER, chromaUbo);
                 glBufferData(GL_UNIFORM_BUFFER, sizeof(ChromaUbo), nullptr, GL_DYNAMIC_DRAW);
             }
             checkGL();
-            chromaProgram = compiled;
         } catch (...) {
-            glDeleteProgram(compiled);
+            for (GLuint stageProgram : compiled) {
+                if (stageProgram) glDeleteProgram(stageProgram);
+            }
             throw;
         }
+        std::copy(std::begin(compiled), std::end(compiled), std::begin(chromaPrograms));
     }
     void ensureGeometryProgram() {
         if (geometryProgram) return;
@@ -2006,7 +2016,7 @@ struct GlesPhotoRenderer::Impl {
         }
     }
     void runChromaDenoiseGpu(int srcIdx, int dstIdx, uint32_t w, uint32_t h, int mode, uint32_t targetGamut = 0u, bool allowUnbounded = false) {
-        ensureChromaProgram();
+        ensureChromaPrograms();
         const size_t totalPx = static_cast<size_t>(w) * h;
         const size_t maxResBytes = std::min(kCacheBytes, blockLimit);
         allocate(dstIdx, totalPx * sizeof(RGB));
@@ -2035,9 +2045,9 @@ struct GlesPhotoRenderer::Impl {
         ChromaUbo ubo{};
         ubo.dims[0] = w; ubo.dims[1] = h; ubo.dims[2] = pCols; ubo.dims[3] = pRows;
         ubo.extra[3] = (targetGamut & 0xFFu) | ((allowUnbounded || targetGamut != 0u) ? 0x100u : 0u);
-        glUseProgram(chromaProgram);
         auto runChromaStage = [&](uint32_t stage, GLuint groups, GLuint b0, GLuint b1, GLuint b2, GLuint b3) {
             checkProcessingCancellation();
+            glUseProgram(chromaPrograms[stage]);
             ubo.misc[0] = stage;
             glBindBuffer(GL_UNIFORM_BUFFER, chromaUbo);
             glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(ChromaUbo), &ubo);
