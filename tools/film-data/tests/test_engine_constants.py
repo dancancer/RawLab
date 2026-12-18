@@ -53,10 +53,21 @@ class EngineConstantsTests(unittest.TestCase):
             "diffusion_scatter_knees",
             "grain_neutral_iso_ref",
             "a3_negative_scan_spectral_cineon",
+            "a2_emulsion_halation_mm",
+            "a2_mtf_and_dir_spatial",
+            "a2_raw_shooting_wb_metamerism",
+            "a2_uv_chromaticity_and_print_lut",
         ):
             self.assertEqual(by_id[cid]["classification"], "calibrated")
         self.assertEqual(by_id["a3_negative_scan_spectral_cineon"]["value"]["nominal_rgb_nm"], [650.0, 545.0, 450.0])
         self.assertEqual(by_id["a3_negative_scan_spectral_cineon"]["value"]["d_print_span"], 2.40)
+        self.assertEqual(by_id["a2_emulsion_halation_mm"]["value"]["unified_spatial_canvas_px"], 2048)
+        self.assertEqual(by_id["a2_emulsion_halation_mm"]["value"]["sigma_mm_35mm"], [0.053333, 0.151111, 0.388889])
+        self.assertEqual(by_id["a2_raw_shooting_wb_metamerism"]["value"]["default_scene_illuminant"], "white_balanced")
+        self.assertNotIn("tint_coupling_rgb", by_id["a2_raw_shooting_wb_metamerism"]["value"])
+        self.assertAlmostEqual(by_id["a2_uv_chromaticity_and_print_lut"]["value"]["external_uv_dark_toe_rel_floor"], 0.0015, places=6)
+        self.assertIn("kUnifiedSpatialCanvasPx = 2048", analog_h)
+        self.assertIn("kFilmPackFlagPrintLut65", analog_h)
         self.assertIn("0.94f", analog_h)
         self.assertIn("0.36f", analog_h)
         self.assertEqual(by_id["diffusion_clip_start"]["value"], 0.94)

@@ -52,14 +52,24 @@ function Assert-ReleaseAIOutput([string]$PublishDir) {
     }
 }
 function Assert-ReleaseAnalogOutput([string]$PublishDir) {
-    # Until clean Analog assets exist, no package may carry them; the engine is never shipped as a separate DLL.
+    # A6: bundle clean v4/v3 AnalogAssets only; never ship legacy v3 or a separate rawlab_analog.dll.
     $analogDir = Join-Path $PublishDir 'AnalogAssets'
     $engine = Join-Path $PublishDir 'rawlab_analog.dll'
     if (Test-Path -LiteralPath $engine) {
         throw "Release output must not contain rawlab_analog.dll: $engine"
     }
-    if (Test-Path -LiteralPath $analogDir) {
-        throw "Release output must not contain AnalogAssets: $analogDir"
+    if (!(Test-Path -LiteralPath $analogDir -PathType Container)) {
+        throw "Release output is missing AnalogAssets: $analogDir"
+    }
+    $legacyV3 = Join-Path $analogDir 'film_pack_v3.rfilm'
+    if (Test-Path -LiteralPath $legacyV3) {
+        throw "Release output must not contain legacy film_pack_v3.rfilm: $legacyV3"
+    }
+    foreach ($req in @('film_pack_v4.rfilm', 'diffusion_catalog.roptics')) {
+        $fpath = Join-Path $analogDir $req
+        if (!(Test-Path -LiteralPath $fpath -PathType Leaf) -or (Get-Item -LiteralPath $fpath).Length -le 0) {
+            throw "Release output is missing clean Analog asset: $fpath"
+        }
     }
 }
 # ---------------------------------------------------------------------------
@@ -168,9 +178,12 @@ if ((Test-Path -LiteralPath "$output/alibabacloud_rum.dll") -eq [bool]$NoRumSdk)
 & "$PSScriptRoot/build-exiftool.ps1" -Output $output
 Copy-Item "$native/core/Release/sony2fuji.dll", "$native/cli/Release/sony2fuji.exe", "$native/Release/raw.dll" $output -Force
 Copy-Item "$native/hdr-display/Release/rawlab-hdr-display.dll" $output -Force
-# Remove Analog files an earlier private build left in this incremental output.
+# Sync clean A6 Analog assets and remove any legacy v3 pack or standalone engine DLL from incremental output.
 $analogDest = Join-Path $output 'AnalogAssets'
-if (Test-Path -LiteralPath $analogDest) { Remove-Item -LiteralPath $analogDest -Recurse -Force }
+New-Item -ItemType Directory -Force $analogDest | Out-Null
+$legacyAnalogV3 = Join-Path $analogDest 'film_pack_v3.rfilm'
+if (Test-Path -LiteralPath $legacyAnalogV3) { Remove-Item -LiteralPath $legacyAnalogV3 -Force }
+Copy-Item "$repo/Shared/AnalogAssets/film_pack_v4.rfilm", "$repo/Shared/AnalogAssets/diffusion_catalog.roptics" $analogDest -Force
 $analogEngine = Join-Path $output 'rawlab_analog.dll'
 if (Test-Path -LiteralPath $analogEngine) { Remove-Item -LiteralPath $analogEngine -Force }
 $aiDestination = Join-Path $output 'AI/DualDn'

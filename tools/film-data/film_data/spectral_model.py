@@ -12,7 +12,7 @@ from scipy.interpolate import PchipInterpolator
 from scipy.optimize import nnls
 
 from . import DATA_DIR
-from .spectral_prior import M_REC2020_TO_XYZ, ReflectancePriorTable
+from .spectral_prior import M_REC2020_TO_XYZ, UV_MAX, UV_MIN, ReflectancePriorTable
 from .standards import StandardTables, daylight_illuminant, planckian_illuminant
 
 
@@ -136,6 +136,7 @@ class FilmMaterialData:
     is_reversal: bool = False
     is_bw: bool = False
     inferred_rules: list[str] = field(default_factory=list)
+    mtf_curves: dict[str, tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)
     granularity_curves: dict[str, tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)
 
 
@@ -288,6 +289,7 @@ def load_color_material(
         is_reversal=is_rev,
         is_bw=False,
         inferred_rules=rules,
+        mtf_curves=_load_optional_chart_curves(doc, "mtf"),
         granularity_curves=_load_optional_chart_curves(doc, "granularity"),
     )
 
@@ -326,6 +328,7 @@ def load_bw_material(
         is_reversal=False,
         is_bw=True,
         inferred_rules=list(extra_rules) + ["gaussian_tail_extrapolation", "bw_achromatic_silver_density"],
+        mtf_curves=_load_optional_chart_curves(doc, "mtf"),
         granularity_curves=_load_optional_chart_curves(doc, "granularity"),
     )
 
@@ -537,8 +540,9 @@ def bake_color_negative_stock_lut(
     prior: ReflectancePriorTable,
     canonical_paper: FilmMaterialData,
     lut_size: int = 33,
+    use_external_uv_exposure: bool = False,
 ) -> tuple[np.ndarray, dict]:
-    """Bake 33^3 ACEScct(Rec.2020) -> normalized net printing density [0, 1]^3."""
+    """Bake 33^3 ACEScct(Rec.2020 or layer H) -> normalized net printing density [0, 1]^3."""
     grid_1d = np.linspace(0.0, 1.0, lut_size, dtype=np.float64)
     bb, gg, rr = np.meshgrid(grid_1d, grid_1d, grid_1d, indexing="ij")
     cct = np.stack([rr.ravel(), gg.ravel(), bb.ravel()], axis=-1)  # (N, 3)
@@ -563,10 +567,18 @@ def bake_color_negative_stock_lut(
     target_mid_log_h = sp + cfg.midgray_above_speed + cfg.exposure_offset_ev * np.log10(2.0)
     layer_gain = np.power(10.0, target_mid_log_h) / np.maximum(q_gray, 1e-12)
 
-    # Evaluate scene spectra -> layer exposures
-    refl = prior.reconstruct_rec2020(rgb2020)  # (N, 81)
-    radiance = refl * illum[None, :]
-    q_raw = np.maximum(radiance @ sens_eff, 1e-12) * layer_gain[None, :]
+    # Evaluate scene spectra -> layer exposures (or consume pre-computed 192x192 u'v' layer H)
+    if use_external_uv_exposure:
+        # Enforce physical dark-toe & broadband emulsion layer overlap floor (>=1e-4, >=0.15% of peak)
+        # so ACEScct zero-nodes (idx 0..2) never produce -12 logH spreads into log_h_matrix without lifting warm colors.
+        h_raw = np.maximum(rgb2020[:, [2, 1, 0]], 0.0)
+        h_max = np.max(h_raw, axis=1, keepdims=True)
+        h_bgr = np.maximum(h_raw, np.maximum(1.0e-4, 0.0015 * h_max))
+        q_raw = h_bgr * (np.power(10.0, target_mid_log_h) / 0.18)[None, :]
+    else:
+        refl = prior.reconstruct_rec2020(rgb2020)  # (N, 81)
+        radiance = refl * illum[None, :]
+        q_raw = np.maximum(radiance @ sens_eff, 1e-12) * layer_gain[None, :]
     log_h_raw = np.log10(q_raw)
 
     # Calibrated spectral interlayer / dye-crosstalk matrix around 18% neutral gray
@@ -654,8 +666,9 @@ def bake_reversal_stock_lut(
     tables: StandardTables,
     prior: ReflectancePriorTable,
     lut_size: int = 33,
+    use_external_uv_exposure: bool = False,
 ) -> tuple[np.ndarray, dict]:
-    """Bake 33^3 ACEScct(Rec.2020) -> normalized removed-dye/transmittance record [0, 1]^3."""
+    """Bake 33^3 ACEScct(Rec.2020 or layer H) -> normalized removed-dye/transmittance record [0, 1]^3."""
     grid_1d = np.linspace(0.0, 1.0, lut_size, dtype=np.float64)
     bb, gg, rr = np.meshgrid(grid_1d, grid_1d, grid_1d, indexing="ij")
     cct = np.stack([rr.ravel(), gg.ravel(), bb.ravel()], axis=-1)
@@ -699,8 +712,14 @@ def bake_reversal_stock_lut(
     q_gray = (0.18 * illum) @ sens_eff
     layer_gain = np.power(10.0, mid_log_h) / np.maximum(q_gray, 1e-12)
 
-    refl = prior.reconstruct_rec2020(rgb2020)
-    q_raw = np.maximum((refl * illum[None, :]) @ sens_eff, 1e-12) * layer_gain[None, :]
+    if use_external_uv_exposure:
+        h_raw = np.maximum(rgb2020[:, [2, 1, 0]], 0.0)
+        h_max = np.max(h_raw, axis=1, keepdims=True)
+        h_bgr = np.maximum(h_raw, np.maximum(1.0e-4, 0.0015 * h_max))
+        q_raw = h_bgr * (np.power(10.0, mid_log_h) / 0.18)[None, :]
+    else:
+        refl = prior.reconstruct_rec2020(rgb2020)
+        q_raw = np.maximum((refl * illum[None, :]) @ sens_eff, 1e-12) * layer_gain[None, :]
     log_h_raw = np.log10(q_raw)
     if abs(cfg.gamma_scale - 1.0) > 1e-4 or any(abs(g - 1.0) > 1e-4 for g in cfg.channel_gamma):
         cg = np.asarray(cfg.channel_gamma, dtype=np.float64)[None, :]
@@ -757,8 +776,9 @@ def bake_bw_stock_lut(
     tables: StandardTables,
     prior: ReflectancePriorTable,
     lut_size: int = 33,
+    use_external_uv_exposure: bool = False,
 ) -> tuple[np.ndarray, dict]:
-    """Bake strictly achromatic 33^3 ACEScct(Rec.2020) -> normalized silver density [0, 1]^3."""
+    """Bake strictly achromatic 33^3 ACEScct(Rec.2020 or layer H) -> normalized silver density [0, 1]^3."""
     grid_1d = np.linspace(0.0, 1.0, lut_size, dtype=np.float64)
     bb, gg, rr = np.meshgrid(grid_1d, grid_1d, grid_1d, indexing="ij")
     cct = np.stack([rr.ravel(), gg.ravel(), bb.ravel()], axis=-1)
@@ -771,15 +791,19 @@ def bake_bw_stock_lut(
     q_gray = float((0.18 * illum) @ mat.sens[:, 0])
     gain = (10.0**target_mid_log_h) / max(q_gray, 1e-12)
 
-    refl = prior.reconstruct_rec2020(rgb2020)
-    q_raw = np.maximum((refl * illum[None, :]) @ mat.sens, 1e-12) * gain  # (N, 1)
-    if cfg.bw_rgb_mix is not None:
-        alpha, wrgb = cfg.bw_rgb_mix
-        w_arr = np.asarray(wrgb, dtype=np.float64)
-        w_arr = w_arr / max(float(np.sum(w_arr)), 1e-9)
-        gray_scale = (10.0**target_mid_log_h) / 0.18
-        q_panchrom = np.maximum(rgb2020 @ w_arr[:, None], 1e-12) * gray_scale
-        q_raw = (1.0 - float(alpha)) * q_raw + float(alpha) * q_panchrom
+    if use_external_uv_exposure:
+        h_bw = np.maximum(np.mean(rgb2020, axis=-1, keepdims=True), 1e-12)
+        q_raw = h_bw * ((10.0**target_mid_log_h) / 0.18)
+    else:
+        refl = prior.reconstruct_rec2020(rgb2020)
+        q_raw = np.maximum((refl * illum[None, :]) @ mat.sens, 1e-12) * gain  # (N, 1)
+        if cfg.bw_rgb_mix is not None:
+            alpha, wrgb = cfg.bw_rgb_mix
+            w_arr = np.asarray(wrgb, dtype=np.float64)
+            w_arr = w_arr / max(float(np.sum(w_arr)), 1e-9)
+            gray_scale = (10.0**target_mid_log_h) / 0.18
+            q_panchrom = np.maximum(rgb2020 @ w_arr[:, None], 1e-12) * gray_scale
+            q_raw = (1.0 - float(alpha)) * q_raw + float(alpha) * q_panchrom
     log_h = np.log10(q_raw)
     if cfg.tone_knots_lh is not None:
         pchip = PchipInterpolator(TONE_LOG_H_KNOTS, np.asarray(cfg.tone_knots_lh, dtype=np.float64), extrapolate=True)
@@ -1005,6 +1029,7 @@ def bake_bw_print_lut(
 
 
 GRAIN_PHYSICAL_ANCHOR_48UM = 0.00705
+UV_TABLE_SCALE_MAX = 32.0
 
 DATASHEET_SCALAR_RMS_48UM: dict[str, float] = {
     "Portra 160": 7.2,
@@ -1028,6 +1053,153 @@ DATASHEET_SCALAR_RMS_48UM: dict[str, float] = {
     "HP5 400": 15.5,
     "Acros 100II": 7.0,
 }
+
+
+def bake_uv_exposure_table(
+    cfg: StockBakeConfig,
+    mat: FilmMaterialData,
+    tables: StandardTables,
+    prior: ReflectancePriorTable,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Bake (grid_n, grid_n, 3) CIE (u', v') -> per-unit-Y layer exposure [H_R, H_G, H_B] + CCT mired slope."""
+    # Start from smooth unblended FISTA prior (Y_D65 = 1) and apply smooth multiplicative local D65
+    # white-point calibration (sigma = 0.025, matching the 33^3 neutral tetrahedral lattice neighborhood)
+    # so neutral grays map to exact [1, 1, 1] with zero sub-Nyquist cliff while preserving 100% of
+    # near-neutral chromatic slope and saturated gamut spectra.
+    s_raw = prior.table  # (n, n, 81)
+    n = s_raw.shape[0]
+    flat_s = s_raw.reshape(-1, len(tables.wl))
+
+    illum = (
+        planckian_illuminant(tables, cfg.illuminant_cct)
+        if cfg.illuminant_cct < 4200.0
+        else daylight_illuminant(tables, cfg.illuminant_cct)
+    )
+    illum_cool = daylight_illuminant(tables, 6500.0)
+    illum_warm = planckian_illuminant(tables, 3200.0)
+
+    if mat.is_bw:
+        q_raw = np.maximum((flat_s * illum[None, :]) @ mat.sens[:, 0], 1e-12)
+        q_white = max(float(illum @ mat.sens[:, 0]), 1e-12)
+        q_rel = q_raw / q_white
+        if cfg.bw_rgb_mix is not None:
+            alpha, wrgb = cfg.bw_rgb_mix
+            w_arr = np.asarray(wrgb, dtype=np.float64)
+            w_arr = w_arr / max(float(np.sum(w_arr)), 1e-9)
+            a_d65 = (tables.cmf_xyz * tables.illum_d65[:, None]).T / 100.0
+            xyz_s = flat_s @ a_d65.T
+            m_xyz_to_2020 = np.linalg.inv(M_REC2020_TO_XYZ)
+            rgb2020 = np.maximum(xyz_s @ m_xyz_to_2020.T, 0.0)
+            q_pan = np.maximum(rgb2020 @ w_arr, 1e-12)
+            q_rel = (1.0 - float(alpha)) * q_rel + float(alpha) * q_pan
+        out = np.repeat(q_rel[:, None], 3, axis=1)
+        mired_slope = np.zeros(3, dtype=np.float32)
+    else:
+        sens_eff = mat.sens
+        if cfg.exposure_matrix is not None:
+            m_exp = np.asarray(cfg.exposure_matrix, dtype=np.float64)
+            m_exp = m_exp / np.maximum(np.sum(m_exp, axis=1, keepdims=True), 1e-9)
+            sens_eff = mat.sens @ m_exp.T
+        q_raw = np.maximum((flat_s * illum[None, :]) @ sens_eff, 1e-12)  # [B, G, R]
+        q_white = np.maximum(illum @ sens_eff, 1e-12)
+        q_rel = q_raw / q_white[None, :]
+        out = q_rel[:, [2, 1, 0]]  # [R, G, B]
+
+        # Physical emulsion-vs-Rec.2020-camera illuminant metamerism slope (EV per 100 mired, anchored at G=0).
+        # Uses unmixed physical emulsion spectral sensitivity mat.sens so D65 hue-calibration exposure_matrix
+        # does not distort tungsten/daylight illuminant response.
+        f_w = np.maximum((illum_warm @ mat.sens)[[2, 1, 0]], 1e-12)
+        f_c = np.maximum((illum_cool @ mat.sens)[[2, 1, 0]], 1e-12)
+        m_xyz_to_2020 = np.linalg.inv(M_REC2020_TO_XYZ)
+        xyz_w = np.sum(tables.cmf_xyz * illum_warm[:, None], axis=0) / 100.0
+        xyz_c = np.sum(tables.cmf_xyz * illum_cool[:, None], axis=0) / 100.0
+        c_w = np.maximum(xyz_w @ m_xyz_to_2020.T, 1e-12)
+        c_c = np.maximum(xyz_c @ m_xyz_to_2020.T, 1e-12)
+        diff_ev = np.log2((f_w / f_c) / (c_w / c_c))
+        diff_ev = diff_ev - diff_ev[1]
+        dmired_100 = (1.0e6 / 3200.0 - 1.0e6 / 6500.0) / 100.0
+        mired_slope = np.clip(diff_ev / dmired_100, -0.5, 0.5).astype(np.float32)
+
+    grid_rgb = out.reshape(n, n, 3)
+    scale_uv = (n - 1) / (UV_MAX - UV_MIN)
+    fx_d = float(np.clip((prior.d65_u - UV_MIN) * scale_uv, 0.0, n - 1.000001))
+    fy_d = float(np.clip((prior.d65_v - UV_MIN) * scale_uv, 0.0, n - 1.000001))
+    x0_d, y0_d = int(fx_d), int(fy_d)
+    x1_d, y1_d = min(x0_d + 1, n - 1), min(y0_d + 1, n - 1)
+    tx_d, ty_d = fx_d - x0_d, fy_d - y0_d
+    q_d65 = (
+        (1.0 - tx_d) * (1.0 - ty_d) * grid_rgb[y0_d, x0_d]
+        + tx_d * (1.0 - ty_d) * grid_rgb[y0_d, x1_d]
+        + (1.0 - tx_d) * ty_d * grid_rgb[y1_d, x0_d]
+        + tx_d * ty_d * grid_rgb[y1_d, x1_d]
+    )
+    coords = np.linspace(UV_MIN, UV_MAX, n, dtype=np.float64)
+    uu, vv = np.meshgrid(coords, coords, indexing="xy")
+    dist2 = (uu - prior.d65_u) ** 2 + (vv - prior.d65_v) ** 2
+    w_cal = np.exp(-dist2 / (0.025**2))[..., None]
+    cal_rgb = grid_rgb * np.power(np.maximum(q_d65, 1e-4)[None, None, :], -w_cal)
+
+    out_f16 = np.clip(cal_rgb, 0.0, UV_TABLE_SCALE_MAX).astype(np.float16)
+    return out_f16, mired_slope
+
+
+def compute_mtf_and_dir_from_material(cfg: StockBakeConfig, mat: FilmMaterialData) -> dict[str, Any]:
+    """Derive per-layer exponential PSF sigma_mm (1 / (2*pi*f50)) and spatial DIR inhibition from digitized MTF."""
+    def _f50_and_peak(x: np.ndarray, y: np.ndarray) -> tuple[float, float]:
+        pk = float(np.max(y))
+        scale = 100.0 if pk > 2.0 else 1.0
+        yn = y / scale
+        idx = np.where(yn <= 0.50)[0]
+        f50 = float(x[idx[0]]) if len(idx) else float(x[-1])
+        return max(f50, 18.0), float(np.clip(pk / scale, 0.95, 1.35))
+
+    if mat.mtf_curves:
+        if "red" in mat.mtf_curves and "green" in mat.mtf_curves and "blue" in mat.mtf_curves:
+            f_r, p_r = _f50_and_peak(*mat.mtf_curves["red"])
+            f_g, p_g = _f50_and_peak(*mat.mtf_curves["green"])
+            f_b, p_b = _f50_and_peak(*mat.mtf_curves["blue"])
+            # Enforce physical multi-layer optical ordering (top blue <= green <= bottom red scatter)
+            f_sorted = sorted([f_r, f_g, f_b])
+            f50_rgb = (f_sorted[0], f_sorted[1], f_sorted[2])
+            peak_adj = max(p_r, p_g, p_b)
+        else:
+            cv0 = next(iter(mat.mtf_curves.values()))
+            f_v, peak_adj = _f50_and_peak(*cv0)
+            f50_rgb = (f_v * 0.85, f_v, f_v * 1.15) if not mat.is_bw else (f_v, f_v, f_v)
+    else:
+        base_f = 42.0 if cfg.native_iso >= 400.0 else 50.0
+        f50_rgb = (base_f * 0.82, base_f, base_f * 1.15) if not mat.is_bw else (base_f, base_f, base_f)
+        peak_adj = 1.10 if not (mat.is_reversal or mat.is_bw) else 1.05
+
+    if mat.is_bw:
+        s_bw = float(np.clip(1.0 / (2.0 * np.pi * f50_rgb[1]), 0.0018, 0.0065))
+        sigma_mm = [s_bw, s_bw, s_bw]
+    else:
+        sigma_mm = [
+            float(np.clip(1.0 / (2.0 * np.pi * f50_rgb[0]), 0.0020, 0.0065)),
+            float(np.clip(1.0 / (2.0 * np.pi * f50_rgb[1]), 0.0018, 0.0052)),
+            float(np.clip(1.0 / (2.0 * np.pi * f50_rgb[2]), 0.0016, 0.0045)),
+        ]
+
+    # Spatial DIR adjacency inhibition strength from MTF low-freq overshoot + stock dir_strength
+    adj_boost = max(0.0, peak_adj - 1.0)
+    if mat.is_bw:
+        dir_str = float(np.clip(0.05 + 0.35 * adj_boost, 0.04, 0.14))
+        dir_inter = [1.0, 0.0, 0.0]
+    elif mat.is_reversal:
+        dir_str = float(np.clip(0.04 + 0.30 * cfg.dir_strength + 0.25 * adj_boost, 0.03, 0.12))
+        dir_inter = [0.80, 0.14, 0.06]
+    else:
+        dir_str = float(np.clip(0.07 + 0.45 * cfg.dir_strength + 0.35 * adj_boost, 0.06, 0.20))
+        dir_inter = [0.76, 0.16, 0.08]
+
+    return {
+        "mtf_sigma_mm": sigma_mm,
+        "mtf_strength": 0.32,
+        "dir_strength": dir_str,
+        "dir_radius_mm": 0.032,
+        "dir_interlayer": dir_inter,
+    }
 
 
 def compute_grain_ext_from_material(cfg: StockBakeConfig, mat: FilmMaterialData) -> dict[str, Any]:

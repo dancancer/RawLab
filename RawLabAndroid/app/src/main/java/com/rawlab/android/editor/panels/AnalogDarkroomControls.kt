@@ -20,6 +20,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import kotlin.math.abs
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -279,11 +280,47 @@ internal fun AnalogDarkroomControls(
                 AnalogDropdownRow(
                     label = stringResource(R.string.analog_film_stock),
                     selectedValue = film.stock,
-                    options = (catalog?.stocks.orEmpty()).map { s -> s.name to s.name },
+                    options = (catalog?.stocks.orEmpty()).map { s -> s.name to s.displayName },
                     enabled = enabled,
                     tag = "analog.film.stock",
-                    onSelect = { stock -> emitFilm(film.copy(stock = stock), false) },
+                    onSelect = { stock ->
+                        val oldAmount = activeStock?.halationDefaultAmount ?: 0.65
+                        val oldAmber = activeStock?.halationDefaultAmber ?: 0.26
+                        val nextStock = catalog?.findStock(stock)
+                        var nextHal = film.halation
+                        if (nextStock != null) {
+                            if (abs(nextHal.amount - oldAmount) < 1e-4) {
+                                nextHal = nextHal.copy(amount = nextStock.halationDefaultAmount)
+                            }
+                            if (abs(nextHal.amberRatio - oldAmber) < 1e-4) {
+                                nextHal = nextHal.copy(amberRatio = nextStock.halationDefaultAmber)
+                            }
+                        }
+                        emitFilm(film.copy(stock = stock, halation = nextHal), false)
+                    },
                 )
+
+                AnalogDropdownRow(
+                    label = stringResource(R.string.analog_output_mode),
+                    selectedValue = film.outputMode,
+                    options = listOf(
+                        "print" to stringResource(R.string.analog_output_mode_print),
+                        "negative_scan" to stringResource(R.string.analog_output_mode_negative_scan),
+                    ),
+                    enabled = enabled,
+                    tag = "analog.film.outputMode",
+                    onSelect = { mode -> emitFilm(film.copy(outputMode = mode), false) },
+                )
+
+                if (film.outputMode == "negative_scan") {
+                    AnalogNegativeScanControls(
+                        scan = film.negativeScan,
+                        enabled = enabled,
+                        onUpdate = { nextScan, dragging ->
+                            emitFilm(film.copy(negativeScan = nextScan), dragging)
+                        },
+                    )
+                }
 
                 val formats = catalog?.formats?.takeIf { it.isNotEmpty() } ?: FilmEmulsionSettings.STANDARD_FORMATS
                 AnalogDropdownRow(
@@ -323,19 +360,21 @@ internal fun AnalogDarkroomControls(
                     Text(stringResource(R.string.analog_film_advanced))
                 }
                 if (showFilmAdvanced) {
-                    val printOptions = buildList {
-                        add("auto" to stringResource(R.string.analog_print_auto))
-                        add("none" to stringResource(R.string.analog_print_none))
-                        catalog?.prints?.forEach { add(it to it) }
+                    if (film.outputMode != "negative_scan") {
+                        val printOptions = buildList {
+                            add("auto" to stringResource(R.string.analog_print_auto))
+                            add("none" to stringResource(R.string.analog_print_none))
+                            catalog?.prints?.forEach { add(it to it) }
+                        }
+                        AnalogDropdownRow(
+                            label = stringResource(R.string.analog_print_profile),
+                            selectedValue = film.printProfile,
+                            options = printOptions,
+                            enabled = enabled,
+                            tag = "analog.film.print",
+                            onSelect = { p -> emitFilm(film.copy(printProfile = p), false) },
+                        )
                     }
-                    AnalogDropdownRow(
-                        label = stringResource(R.string.analog_print_profile),
-                        selectedValue = film.printProfile,
-                        options = printOptions,
-                        enabled = enabled,
-                        tag = "analog.film.print",
-                        onSelect = { p -> emitFilm(film.copy(printProfile = p), false) },
-                    )
 
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.analog_halation_toggle), style = MaterialTheme.typography.bodyMedium)
@@ -346,16 +385,17 @@ internal fun AnalogDarkroomControls(
                         )
                     }
                     if (film.halation.enabled) {
+                        val halDefaultPct = ((activeStock?.halationDefaultAmount ?: 0.65) * 100.0).toFloat()
                         NumericControl(
                             label = R.string.analog_halation_amount,
                             value = (film.halation.amount * 100.0).toFloat(),
                             range = 0f..250f,
                             unit = "%",
                             enabled = enabled,
-                            defaultValue = 65f,
+                            defaultValue = halDefaultPct,
                             stepOverride = 1f,
                             onValue = { v, d -> emitFilm(film.copy(halation = film.halation.copy(amount = (v / 100.0).coerceIn(0.0, 2.5))), d) },
-                            onReset = { emitFilm(film.copy(halation = film.halation.copy(amount = 0.65)), false) },
+                            onReset = { emitFilm(film.copy(halation = film.halation.copy(amount = activeStock?.halationDefaultAmount ?: 0.65)), false) },
                         )
                         NumericControl(
                             label = R.string.analog_halation_threshold,
@@ -522,7 +562,7 @@ internal fun AnalogDarkroomControls(
 }
 
 @Composable
-private fun AnalogDropdownRow(
+internal fun AnalogDropdownRow(
     label: String,
     selectedValue: String,
     options: List<Pair<String, String>>,

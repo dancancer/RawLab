@@ -96,6 +96,17 @@ void positiveWhenSpatial() {
     const int32_t both = halo(diffusionJson(""), filmJson(R"(,"halation":{"enabled":true,"amount":0.7})"));
     check(both == diff + hal, "diffusion + film halo is the sum of the two stages (got " + std::to_string(both) +
                                   ", want " + std::to_string(diff + hal) + ")");
+
+    // A2 spatial EXT1 stocks (MTF + DIR + per-stock halation mm + 2048px canvas mip reach)
+    const std::string a2Neg400Base = R"({"enabled":true,"stock":"Synthetic Neg 400","format":"35mm","grain":{"enabled":true,"amount":1.0}})";
+    const std::string a2Neg400Hal = R"({"enabled":true,"stock":"Synthetic Neg 400","format":"35mm","halation":{"enabled":true,"amount":0.7}})";
+    const std::string a2Neg800Hal = R"({"enabled":true,"stock":"Synthetic Neg 800","format":"35mm","halation":{"enabled":true,"amount":0.7}})";
+    const int32_t a2BaseHalo = halo("", a2Neg400Base);
+    const int32_t a2Hal400 = halo("", a2Neg400Hal);
+    const int32_t a2Hal800 = halo("", a2Neg800Hal);
+    check(a2BaseHalo > 0, "A2 stock with MTF+DIR reports positive ROI halo even with halation/acutance off (got " + std::to_string(a2BaseHalo) + ")");
+    check(a2Hal400 > a2BaseHalo, "A2 halation adds spatial reach on top of MTF+DIR (" + std::to_string(a2Hal400) + " > " + std::to_string(a2BaseHalo) + ")");
+    check(a2Hal800 > a2Hal400, "A2 unbacked 800 stock with wider hal_sigma_mm reports larger ROI halo than 400 (" + std::to_string(a2Hal800) + " > " + std::to_string(a2Hal400) + ")");
 }
 
 void monotonicInRadii() {

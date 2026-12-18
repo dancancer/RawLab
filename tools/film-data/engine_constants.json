@@ -138,6 +138,67 @@
         "auto_wb_gain_clamp": [0.92, 1.09],
         "auto_wb_night_bright_frac_range": [0.15, 0.30]
       }
+    },
+    {
+      "id": "a2_emulsion_halation_mm",
+      "location": "lutools/src/analog/{analog_engine.h,roi_halo.cpp,cpu/film_cpu.cpp,gpu/*analog*} + tools/film-data/film_data/pack_v4.py",
+      "classification": "calibrated",
+      "provenance": "Calibrated in A2: 35mm physical emulsion halation radii aligned with approved W1-3 1080p/24mm scale ([2.4,6.8,17.5]/45 = [0.053333,0.151111,0.388889] mm, scaling physically by 24/gateMm without duplicate unbacked boost), linear-sRGB->Rec.2020->layer-H spectral coupling preserving W1-3 broadband red energy (~0.71) and per-stock green/blue emulsion co-exposure (W1-3 multi-scale weights [0.50,0.34,0.16]; B&W panchromatic symmetric), executed on a <=2048px unified spatial canvas",
+      "value": {
+        "sigma_mm_35mm": [0.053333, 0.151111, 0.388889],
+        "scale_weights": [0.50, 0.34, 0.16],
+        "green_sigma_mul": 1.58,
+        "g_over_r_bounds": [0.12, 0.72],
+        "blue_leak_bounds": [0.06, 0.45],
+        "unified_spatial_canvas_px": 2048
+      }
+    },
+    {
+      "id": "a2_mtf_and_dir_spatial",
+      "location": "lutools/src/analog/{analog_engine.h,cpu/film_cpu.cpp,gpu/*analog*} + tools/film-data/film_data/spectral_model.py",
+      "classification": "calibrated",
+      "provenance": "Calibrated in A2: per-layer exponential optical MTF PSF sigma_mm = 1/(2*pi*f50) derived from digitized manufacturer MTF charts (symmetric [0.0018,0.0065] mm clamp on B&W stocks) paired with 2-pass half-resolution Jacobi DIR adjacency inhibition (radius 0.032 mm)",
+      "value": {
+        "color_sigma_mm_bounds": {
+          "red": [0.0020, 0.0065],
+          "green": [0.0018, 0.0052],
+          "blue": [0.0016, 0.0045]
+        },
+        "bw_sigma_mm_bounds": [0.0018, 0.0065],
+        "mtf_strength": 0.32,
+        "dir_radius_mm": 0.032,
+        "dir_interlayer_color_neg": [0.76, 0.16, 0.08],
+        "dir_interlayer_reversal": [0.80, 0.14, 0.06],
+        "dir_interlayer_bw": [1.0, 0.0, 0.0]
+      }
+    },
+    {
+      "id": "a2_raw_shooting_wb_metamerism",
+      "location": "lutools/src/analog/{analog_engine.h,analog_provider.cpp} + tools/film-data/film_data/spectral_model.py::bake_uv_exposure_table",
+      "classification": "calibrated",
+      "provenance": "Calibrated in A2: physical emulsion-vs-ITU-R-BT.2020-camera illuminant mired sensitivity slope log2((f_3200/f_6500)/(c_3200/c_6500)) per 100 mired anchored at Green=0 (0 on monochrome stocks), opt-in via scene_illuminant='as_shot' (default 'white_balanced' yields exact [1,1,1] gain because RAW pipeline already white-balances camera input), pure mired coupling at 0.22x with +-0.45 EV clamp and zero synthetic tint shift",
+      "value": {
+        "default_scene_illuminant": "white_balanced",
+        "mired_reference_k": 5500.0,
+        "mired_coupling": 0.22,
+        "gain_clamp_ev": [-0.45, 0.45]
+      }
+    },
+    {
+      "id": "a2_uv_chromaticity_and_print_lut",
+      "location": "lutools/src/analog/{analog_provider.cpp,cpu/film_cpu.cpp,gpu/*analog*} + tools/film-data/film_data/{spectral_prior.py,spectral_model.py,pack_v4.py}",
+      "classification": "calibrated",
+      "provenance": "Calibrated in A2: 192x192 CIE 1976 (u',v') spectral layer-exposure table (u',v' in [0,0.65], uv_scale_max=32.0 with smooth multiplicative local D65 white-point calibration sigma=0.025 preserving chroma slope + runtime neutral anchor sigma=0.0025), external-u'v' dark-toe floor max(1e-4, 0.0015*h_max), paired with 65^3 print LUTs (PACK_FLAG_PRINT_LUT_65)",
+      "value": {
+        "uv_grid_n": 192,
+        "uv_bounds": [0.0, 0.65],
+        "uv_scale_max": 32.0,
+        "bake_d65_calibration_sigma": 0.025,
+        "d65_neutral_anchor_sigma": 0.0025,
+        "external_uv_dark_toe_abs_floor": 0.0001,
+        "external_uv_dark_toe_rel_floor": 0.0015,
+        "print_lut_size": 65
+      }
     }
   ]
 }

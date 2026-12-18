@@ -1,4 +1,5 @@
 import RawLabKit
+import RawLabNative
 import AppKit
 import Combine
 import ImageIO
@@ -59,6 +60,8 @@ struct MacUISmokeRunner {
                 try await runScopesReviewScreenshots(root: stateRoot.appendingPathComponent("scopes-review"), output: output)
             case "w2-2-review":
                 try await runW22ReviewScreenshots(root: stateRoot.appendingPathComponent("w2-2-review"), output: output)
+            case "w2-3-review":
+                try await runW23ReviewScreenshots(root: stateRoot.appendingPathComponent("w2-3-review"), output: output)
             default:
                 throw RenderError.failed("Unknown scenario: \(item)")
             }
@@ -457,6 +460,72 @@ struct MacUISmokeRunner {
             try shot5.write(to: output.appendingPathComponent("05-darkroom-assistant-\(suffix).png"))
             print("SAVED: 05-darkroom-assistant-\(suffix).png (\(shot5.count) bytes)")
         }
+    }
+
+    @MainActor
+    private static func runW23ReviewScreenshots(root: URL, output: URL) async throws {
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        try MacUITestRobot.check(AnalogBridge.isAvailable, "W2-3 Mac smoke requires AnalogBridge.isAvailable == true")
+        let catalog = AnalogBridge.catalog()
+        try MacUITestRobot.check(catalog?.stockItem(named: "CineStill 800T")?.displayName == "800T Halation-Free",
+                                 "W2-3 Mac catalog must expose 800T Halation-Free display_name")
+        try MacUITestRobot.check(!MacThirdPartyNoticesSheet.loadNotices().isEmpty,
+                                 "W2-3 Mac bundle must expose ThirdPartyNotices.md")
+
+        let photo = try makeRichSceneFixture(in: root)
+        let model = MacUITestRobot.isolatedModel(root: root.appendingPathComponent("model"))
+        model.open(photo)
+        try await MacUITestRobot.settle(model)
+
+        var film = FilmEmulsionSettings(
+            enabled: true,
+            stock: "CineStill 800T",
+            outputMode: .negativeScan,
+            negativeScan: AnalogNegativeScanPreset.cyan050AutoWbOn.settings
+        )
+        film.grain.amount = 0.25
+        model.settings.filmEmulsionSettings = film
+        try await MacUITestRobot.settle(model)
+
+        let previewImage = model.result?.image
+        let dockAndPreview = HStack(spacing: 0) {
+            ZStack {
+                Color(nsColor: .underPageBackgroundColor)
+                if let cgImage = previewImage {
+                    Image(decorative: cgImage, scale: 1.0)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .padding(20)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Divider()
+            ScrollView {
+                MacAnalogDarkroomControls(model: model)
+                    .padding(14)
+            }
+            .frame(width: 340)
+            .background(Color(nsColor: .windowBackgroundColor))
+        }
+        .preferredColorScheme(.dark)
+
+        let (eWin, eHost) = MacUITestRobot.window(dockAndPreview, width: 1080, height: 820, title: "RawLab · Analog Darkroom")
+        eWin.appearance = NSAppearance(named: .darkAqua)
+        defer { eWin.contentView = nil; eWin.close() }
+        try await Task.sleep(for: .milliseconds(160))
+        let analogPng = try MacUITestRobot.png(eHost)
+        try analogPng.write(to: output.appendingPathComponent("mac-analog-presets.png"))
+        print("SAVED: mac-analog-presets.png (\(analogPng.count) bytes)")
+
+        let noticesView = MacThirdPartyNoticesSheet()
+            .preferredColorScheme(.dark)
+        let (nWin, nHost) = MacUITestRobot.window(noticesView, width: 640, height: 520, title: "Third-Party Notices")
+        nWin.appearance = NSAppearance(named: .darkAqua)
+        defer { nWin.contentView = nil; nWin.close() }
+        try await Task.sleep(for: .milliseconds(120))
+        let noticesPng = try MacUITestRobot.png(nHost)
+        try noticesPng.write(to: output.appendingPathComponent("mac-notices.png"))
+        print("SAVED: mac-notices.png (\(noticesPng.count) bytes)")
     }
 
     private static func makeRichSceneFixture(in directory: URL) throws -> URL {

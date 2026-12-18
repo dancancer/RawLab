@@ -680,6 +680,15 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     local_.effects = state.photoEffects;
     local_.filmOptics = effectiveFilmOptics_;
     local_.analog = effectiveAnalog_;
+    if (local_.inputType == RenderInputType::Raw && !displayInput_ &&
+        rawCache.calibratedWb && std::isfinite(rawCache.asShotTemperature) &&
+        rawCache.asShotTemperature > 0.0f && std::isfinite(rawCache.asShotTint)) {
+        local_.analog.hasRawShootingWb = true;
+        local_.analog.rawShootingTemp = rawCache.asShotTemperature;
+        local_.analog.rawShootingTint = rawCache.asShotTint;
+    } else {
+        local_.analog.hasRawShootingWb = false;
+    }
     local_.exifFocal35mm = (local_.inputType == RenderInputType::Raw)
         ? rawCache.rawFocal35mm
         : state.displayFocal35mm();

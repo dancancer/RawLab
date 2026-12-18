@@ -115,6 +115,10 @@ val prepareAssets by tasks.registering(Sync::class) {
     from(repo.resolve("Shared/BundledLooks/catalog.json")) { rename { "bundled-looks.json" } }
     from(repo.resolve("Shared/BundledLooks/Artwork")) { into("artwork"); include("*.png") }
     from(repo.resolve("Shared/BundledLooks/NOTICE.md")) { into("licenses"); rename { "Bundled-Looks.md" } }
+    from(repo.resolve("Shared/AnalogAssets")) {
+        into("AnalogAssets")
+        include("film_pack_v4.rfilm", "diffusion_catalog.roptics")
+    }
     from(repo.resolve("Shared/master-recipes.json"))
     from(repo.resolve("RawLabMac/Resources/MasterRecipes")) { into("MasterRecipes"); include("*.cube") }
     from(repo.resolve("RawLabMac/Resources/MasterRecipeIcons")) { into("MasterRecipeIcons"); include("*.png") }
@@ -172,8 +176,8 @@ android {
         applicationId = "com.rawlab.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 33
-        versionName = "0.17.1"
+        versionCode = 34
+        versionName = "0.17.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         externalNativeBuild {

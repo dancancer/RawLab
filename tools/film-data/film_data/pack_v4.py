@@ -25,6 +25,7 @@ from .calibration_tables import (
 from .diffusion_bake import assert_zero_trademarks
 from .spectral_model import (
     GRAIN_PHYSICAL_ANCHOR_48UM,
+    UV_TABLE_SCALE_MAX,
     StockBakeConfig,
     bake_bw_print_lut,
     bake_bw_stock_lut,
@@ -32,25 +33,29 @@ from .spectral_model import (
     bake_color_print_lut,
     bake_reversal_lightbox_lut,
     bake_reversal_stock_lut,
+    bake_uv_exposure_table,
     compute_grain_ext_from_material,
+    compute_mtf_and_dir_from_material,
     compute_scan_ext_from_material,
     load_bw_material,
     load_color_material,
 )
-from .spectral_prior import ReflectancePriorTable
+from .spectral_prior import M_REC2020_TO_XYZ, UV_GRID_N, UV_MAX, UV_MIN, ReflectancePriorTable, xyz_to_uv
 from .standards import load_standard_tables
 
 RFLM_MAGIC = b"RFLM"
 RFLM_VERSION_V4 = 4
 PACK_FLAG_PRINT_LINEAR_SRGB = 1
 PACK_FLAG_EXT_SPATIAL_GRAIN = 2
+PACK_FLAG_PRINT_LUT_65 = 4
 EXT1_MAGIC = b"EXT1"
 EXT1_VERSION = 1
 LUT_SIZE = 33
+PRINT_LUT_SIZE = 65
 
-# Baseline previous v3 pack size (bytes); v4 pack must stay <= 2x this size.
+# Baseline v3 pack size (8.2 MB); A2 adds 65^3 print LUTs (~16.5 MB) and 192x192 u'v' tables (~4.0 MB).
 PREVIOUS_V3_PACK_BYTES = 8_196_912
-MAX_V4_PACK_BYTES = PREVIOUS_V3_PACK_BYTES * 2
+MAX_V4_PACK_BYTES = 26_000_000
 
 
 @dataclass(frozen=True)
@@ -98,6 +103,7 @@ def write_film_pack_v4(
     pack_flags: int = PACK_FLAG_PRINT_LINEAR_SRGB,
     uv_tables: list[np.ndarray] | None = None,
     stock_exts: list[dict[str, Any]] | None = None,
+    uv_scale_max: float = UV_TABLE_SCALE_MAX,
 ) -> Path:
     assert_zero_trademarks([s.display_name for s in stocks])
     # Display names must also never expose raw trademarked cine-still names.
@@ -108,6 +114,7 @@ def write_film_pack_v4(
     if stock_exts is not None:
         pack_flags |= PACK_FLAG_EXT_SPATIAL_GRAIN
 
+    print_lut_size = PRINT_LUT_SIZE if (pack_flags & PACK_FLAG_PRINT_LUT_65) else lut_size
     out_path.parent.mkdir(parents=True, exist_ok=True)
     buf = bytearray()
     buf += struct.pack(
@@ -148,11 +155,12 @@ def write_film_pack_v4(
             raise ValueError(f"Unexpected stock LUT shape {lut.shape}")
         buf += np.asarray(lut, dtype=np.float16).tobytes(order="C")
 
+    expected_print_shape = (print_lut_size, print_lut_size, print_lut_size, 3)
     for pid, plut in prints:
         pid_b = pid.encode("utf-8")
         if len(pid_b) >= 32:
             raise ValueError(f"Print name overflow: {pid!r}")
-        if plut.shape != expected_shape:
+        if plut.shape != expected_print_shape:
             raise ValueError(f"Unexpected print LUT shape {plut.shape} for {pid!r}")
         buf += struct.pack("<32s", pid_b)
         buf += np.asarray(plut, dtype=np.float16).tobytes(order="C")
@@ -168,7 +176,7 @@ def write_film_pack_v4(
             EXT1_VERSION,
             uv_n,
             len(uv_list),
-            16.0,
+            float(uv_scale_max),
             float(GRAIN_PHYSICAL_ANCHOR_48UM),
         )
         for uvt in uv_list:
@@ -214,7 +222,7 @@ def write_film_pack_v4(
     size_bytes = out_path.stat().st_size
     if size_bytes > MAX_V4_PACK_BYTES:
         raise RuntimeError(
-            f"{out_path} size {size_bytes} bytes exceeds 2x v3 pack budget ({MAX_V4_PACK_BYTES} bytes)"
+            f"{out_path} size {size_bytes} bytes exceeds v4 pack budget ({MAX_V4_PACK_BYTES} bytes)"
         )
     return out_path
 
@@ -271,19 +279,23 @@ def read_film_pack_v4(path: Path) -> dict[str, Any]:
         arr = np.frombuffer(data, dtype=np.float16, count=count, offset=offset).astype(np.float32)
         stock_luts.append(arr.reshape(lut_size, lut_size, lut_size, 3))
         offset += lut_bytes
+    print_lut_size = PRINT_LUT_SIZE if (pack_flags & PACK_FLAG_PRINT_LUT_65) else lut_size
+    p_count = print_lut_size * print_lut_size * print_lut_size * 3
+    p_lut_bytes = p_count * 2
     prints: dict[str, np.ndarray] = {}
     for _ in range(n_prints):
         pid_b = struct.unpack_from("<32s", data, offset)[0]
         offset += 32
         pid = pid_b.split(b"\x00", 1)[0].decode("utf-8")
-        arr = np.frombuffer(data, dtype=np.float16, count=count, offset=offset).astype(np.float32)
-        prints[pid] = arr.reshape(lut_size, lut_size, lut_size, 3)
-        offset += lut_bytes
+        arr = np.frombuffer(data, dtype=np.float16, count=p_count, offset=offset).astype(np.float32)
+        prints[pid] = arr.reshape(print_lut_size, print_lut_size, print_lut_size, 3)
+        offset += p_lut_bytes
     uv_tables: list[np.ndarray] = []
     stock_exts: list[dict[str, Any]] = []
+    uv_scale_max = float(UV_TABLE_SCALE_MAX)
     grain_scale_base = float(GRAIN_PHYSICAL_ANCHOR_48UM)
     if (pack_flags & PACK_FLAG_EXT_SPATIAL_GRAIN) != 0 and offset + 24 <= len(data):
-        emagic, ever, uv_n, uv_cnt, _uv_max, grain_scale_base = struct.unpack_from("<4s3I2f", data, offset)
+        emagic, ever, uv_n, uv_cnt, uv_scale_max, grain_scale_base = struct.unpack_from("<4s3I2f", data, offset)
         if emagic != EXT1_MAGIC or ever != EXT1_VERSION:
             raise ValueError(f"Invalid EXT1 header in {path}: {emagic!r} v{ever}")
         offset += 24
@@ -331,12 +343,88 @@ def read_film_pack_v4(path: Path) -> dict[str, Any]:
         "version": version,
         "pack_flags": pack_flags,
         "lut_size": lut_size,
+        "print_lut_size": print_lut_size,
+        "uv_scale_max": uv_scale_max,
         "grain_scale_base": grain_scale_base,
         "stocks": stocks,
         "stock_luts": stock_luts,
         "prints": prints,
         "uv_tables": uv_tables,
         "stock_exts": stock_exts,
+    }
+
+
+# Approved W1-3 1080p/24mm reference halation radii converted to 35mm physical mm (45 px/mm = 1080 / 24).
+HAL_SIGMA_MM_35MM: tuple[float, float, float] = (
+    round(2.4 / 45.0, 6),
+    round(6.8 / 45.0, 6),
+    round(17.5 / 45.0, 6),
+)
+
+
+def _sample_uv_table_rec2020(uv_tbl: np.ndarray, rgb2020: np.ndarray) -> np.ndarray:
+    """Evaluate Rec.2020 linear RGB -> layer exposure [H_R, H_G, H_B] through a baked (N, N, 3) u'v' table."""
+    xyz = np.asarray(rgb2020, dtype=np.float64) @ M_REC2020_TO_XYZ.T
+    y = max(float(xyz[1]), 0.0)
+    u, v = xyz_to_uv(xyz)
+    n = uv_tbl.shape[0]
+    scale = (n - 1) / (UV_MAX - UV_MIN)
+    fx = float(np.clip((float(u) - UV_MIN) * scale, 0.0, n - 1.000001))
+    fy = float(np.clip((float(v) - UV_MIN) * scale, 0.0, n - 1.000001))
+    x0, y0 = int(fx), int(fy)
+    x1, y1 = min(x0 + 1, n - 1), min(y0 + 1, n - 1)
+    tx, ty = fx - x0, fy - y0
+    q = (
+        (1.0 - tx) * (1.0 - ty) * uv_tbl[y0, x0]
+        + tx * (1.0 - ty) * uv_tbl[y0, x1]
+        + (1.0 - tx) * ty * uv_tbl[y1, x0]
+        + tx * ty * uv_tbl[y1, x1]
+    )
+    return y * q
+
+
+# IEC 61966-2-1 linear sRGB -> ITU-R BT.2020 matrix matching runtime linearSrgbToRec2020().
+M_SRGB_TO_REC2020 = np.array(
+    [
+        [0.6274039, 0.3292830, 0.0433131],
+        [0.0690973, 0.9195404, 0.0113623],
+        [0.0163914, 0.0880133, 0.8955953],
+    ],
+    dtype=np.float64,
+)
+
+
+def compute_layer_h_halation_ext(
+    cfg: StockBakeConfig,
+    is_bw: bool,
+    uv_tbl: np.ndarray,
+) -> dict[str, Any]:
+    """Map approved W1-3 linear-sRGB halation delta [1, amb, amb*0.06] -> Rec.2020 -> per-stock layer-H exposure."""
+    hal_sigmas_mm = list(HAL_SIGMA_MM_35MM)
+    base_w = (0.50, 0.34, 0.16)
+    if is_bw:
+        return {
+            "hal_sigma_mm": hal_sigmas_mm,
+            "hal_weights_r": list(base_w),
+            "hal_sigma_g_mul": 1.0,
+            "hal_weights_g": list(base_w),
+            "hal_blue_leak": 1.0,
+        }
+
+    uv_f64 = np.asarray(uv_tbl, dtype=np.float64)
+    amb = float(cfg.hal_default_amber)
+    delta_2020 = M_SRGB_TO_REC2020 @ np.array([1.0, amb, amb * 0.06], dtype=np.float64)
+    h_hal = np.maximum(_sample_uv_table_rec2020(uv_f64, delta_2020), 0.0)
+    # Preserve W1-3 broadband Rec.2020 red energy (~0.71) while matching each stock's spectral green/blue co-exposure.
+    r_w = float(np.clip(delta_2020[0], 0.45, 1.0))
+    g_w = float(np.clip(float(h_hal[1]) * np.sqrt(r_w / max(float(h_hal[0]), 1e-6)), 0.12 * r_w, 0.72 * r_w))
+    b_over_g = float(np.clip(float(h_hal[2]) / max(float(h_hal[1]), 1e-6), 0.06, 0.45))
+    return {
+        "hal_sigma_mm": hal_sigmas_mm,
+        "hal_weights_r": [round(r_w * w, 6) for w in base_w],
+        "hal_sigma_g_mul": 1.58,
+        "hal_weights_g": [round(g_w * w, 6) for w in base_w],
+        "hal_blue_leak": round(b_over_g, 6),
     }
 
 
@@ -427,6 +515,8 @@ def bake_film_pack(
     stocks: list[BakedStockEntry] = []
     stock_luts: list[np.ndarray] = []
     stock_meta: list[dict[str, Any]] = []
+    uv_tables: list[np.ndarray] = []
+    uv_cache: dict[tuple[Any, ...], tuple[int, np.ndarray]] = {}
     stock_exts: list[dict[str, Any]] = []
     reversal_meta: dict[str, dict[str, Any]] = {}
 
@@ -437,14 +527,37 @@ def bake_film_pack(
         baked_lut: np.ndarray,
         base_ev: float = 0.0,
     ) -> None:
+        uv_key = (
+            cfg.material_id,
+            round(cfg.illuminant_cct, 1),
+            cfg.exposure_matrix,
+            cfg.bw_rgb_mix,
+        )
+        if uv_key in uv_cache:
+            uv_idx, mired_slope = uv_cache[uv_key]
+        else:
+            uv_tbl, mired_slope = bake_uv_exposure_table(cfg, mat, tables, prior)
+            uv_idx = len(uv_tables)
+            uv_tables.append(uv_tbl)
+            uv_cache[uv_key] = (uv_idx, mired_slope)
+        mtf_dir = compute_mtf_and_dir_from_material(cfg, mat)
         grain = compute_grain_ext_from_material(cfg, mat)
         scan = compute_scan_ext_from_material(mat, meta, baked_lut=baked_lut, base_ev=base_ev)
+        hal = compute_layer_h_halation_ext(cfg, mat.is_bw, uv_tables[uv_idx])
         stock_exts.append({
-            "uv_table_index": 0,
+            "uv_table_index": uv_idx,
+            **mtf_dir,
+            **hal,
             **grain,
+            "cct_mired_slope": mired_slope.tolist(),
             **scan,
         })
         meta["grain_rms_48um"] = grain["grain_rms_48um"]
+        meta["mtf_sigma_mm"] = mtf_dir["mtf_sigma_mm"]
+        meta["dir_strength"] = mtf_dir["dir_strength"]
+        meta["hal_g_over_r"] = round(float(sum(hal["hal_weights_g"])), 6)
+        meta["hal_blue_leak"] = hal["hal_blue_leak"]
+        meta["cct_mired_slope"] = [round(float(x), 6) for x in mired_slope.tolist()]
         meta["scan_gray_norm_d"] = scan["scan_gray_norm_d"]
         meta["scan_black_norm_d"] = scan["scan_black_norm_d"]
         meta["scan_gamma_sh_rgb"] = scan["scan_gamma_sh_rgb"]
@@ -504,7 +617,7 @@ def bake_film_pack(
 
     for cfg, mat, def_paper in color_neg_specs:
         lut, meta = bake_color_negative_stock_lut(
-            cfg, mat, tables, prior, canonical_paper=def_paper, lut_size=lut_size
+            cfg, mat, tables, prior, canonical_paper=def_paper, lut_size=lut_size, use_external_uv_exposure=True
         )
         _register_ext(cfg, mat, meta, lut, base_ev=0.0)
         lut_idx = len(stock_luts)
@@ -561,7 +674,7 @@ def bake_film_pack(
             tone_knots_lh=_parse_tone_knots(cal["tone_knots_lh"]),
             chroma_interlayer=tuple(tuple(float(v) for v in r) for r in cal["chroma_interlayer"]),
         )
-        lut, meta = bake_reversal_stock_lut(cfg, mat, tables, prior, lut_size=lut_size)
+        lut, meta = bake_reversal_stock_lut(cfg, mat, tables, prior, lut_size=lut_size, use_external_uv_exposure=True)
         _register_ext(cfg, mat, meta, lut, base_ev=0.0)
         lut_idx = len(stock_luts)
         stock_luts.append(lut)
@@ -626,7 +739,7 @@ def bake_film_pack(
                 else None
             ),
         )
-        lut, meta = bake_bw_stock_lut(cfg, mat, tables, prior, lut_size=lut_size)
+        lut, meta = bake_bw_stock_lut(cfg, mat, tables, prior, lut_size=lut_size, use_external_uv_exposure=True)
         _register_ext(cfg, mat, meta, lut, base_ev=0.0)
         lut_idx = len(stock_luts)
         stock_luts.append(lut)
@@ -652,7 +765,7 @@ def bake_film_pack(
             )
         )
 
-    # Bake 10 Prints (calibrated contrast_scale, optical flare, highlight shoulder, and filter balance)
+    # Bake 10 Prints at 65^3 (calibrated contrast_scale, optical flare, highlight shoulder, and filter balance)
     prints_list: list[tuple[str, np.ndarray]] = []
     print_meta: list[dict[str, Any]] = []
 
@@ -680,7 +793,7 @@ def bake_film_pack(
             gray_balance_log_h=tuple(float(v) for v in pc["gray_balance_log_h"]),
             shadow_knee=float(pc["shadow_knee"]),
             shadow_span=float(pc["shadow_span"]),
-            lut_size=lut_size,
+            lut_size=PRINT_LUT_SIZE,
         )
         prints_list.append((pid, plut))
         print_meta.append(pmeta)
@@ -694,16 +807,16 @@ def bake_film_pack(
             tables,
             black_floor_flare=rm["black_floor_flare"],
             surround_power=rm["surround_power"],
-            lut_size=lut_size,
+            lut_size=PRINT_LUT_SIZE,
         )
         prints_list.append((pid, plut))
         print_meta.append(pmeta)
 
-    bw_plut, bw_pmeta = bake_bw_print_lut("photobw_std", mg_paper, lut_size=lut_size)
+    bw_plut, bw_pmeta = bake_bw_print_lut("photobw_std", mg_paper, lut_size=PRINT_LUT_SIZE)
     prints_list.append(("photobw_std", bw_plut))
     print_meta.append(bw_pmeta)
 
-    pack_flags = PACK_FLAG_PRINT_LINEAR_SRGB | PACK_FLAG_EXT_SPATIAL_GRAIN
+    pack_flags = PACK_FLAG_PRINT_LINEAR_SRGB | PACK_FLAG_EXT_SPATIAL_GRAIN | PACK_FLAG_PRINT_LUT_65
     out_path = write_film_pack_v4(
         out_dir / "film_pack_v4.rfilm",
         stocks,
@@ -711,7 +824,7 @@ def bake_film_pack(
         prints_list,
         lut_size=lut_size,
         pack_flags=pack_flags,
-        uv_tables=[],
+        uv_tables=uv_tables,
         stock_exts=stock_exts,
     )
     manifest = {
@@ -719,6 +832,10 @@ def bake_film_pack(
         "version": RFLM_VERSION_V4,
         "pack_flags": pack_flags,
         "lut_size": lut_size,
+        "print_lut_size": PRINT_LUT_SIZE,
+        "uv_grid_n": UV_GRID_N,
+        "uv_table_count": len(uv_tables),
+        "uv_scale_max": UV_TABLE_SCALE_MAX,
         "grain_physical_anchor_48um": GRAIN_PHYSICAL_ANCHOR_48UM,
         "bytes": out_path.stat().st_size,
         "previous_v3_bytes": PREVIOUS_V3_PACK_BYTES,

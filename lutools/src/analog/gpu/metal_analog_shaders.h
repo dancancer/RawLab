@@ -275,18 +275,46 @@ struct DiffCompositeParams {
 struct FilmPrepParams {
     uint width;
     uint height;
-    uint halEnabled;
+    uint hasUvTable;
+    uint uvGridN;
     float userExpScale;
+    float rawWbGainR;
+    float rawWbGainG;
+    float rawWbGainB;
+};
+
+struct FilmPierceCanvasParams {
+    uint srcWidth;
+    uint srcHeight;
+    uint dstWidth;
+    uint dstHeight;
+    uint canvasDiv;
+    uint pad0;
     float halThreshold;
     float halKnee;
+};
+
+struct MtfBlurParams {
+    uint width;
+    uint height;
+    int radius;
+    uint pad0;
+    float mtfStrength;
+    float pad1;
+    float pad2;
+    float pad3;
+    float4 weights[17];
 };
 
 struct HalationCompositeParams {
     uint width;
     uint height;
     float amount;
-    float wR0; float wR1; float wR2;
-    float wG0; float wG1; float wG2;
+    float blueLeak;
+    float wR0; float wR1; float wR2; float pad2;
+    float wG0; float wG1; float wG2; float pad3;
+    float4 uvR[3];
+    float4 uvG[3];
 };
 
 struct FilmStockGrainParams {
@@ -323,6 +351,17 @@ struct FilmStockGrainParams {
     float roiStepY;
     float roiDenomY;
     float grainCurves[48];
+};
+
+struct DirStepParams {
+    uint width;
+    uint height;
+    uint pad0;
+    uint pad1;
+    float dirStrength;
+    float w0;
+    float wCross;
+    float blendOrig;
 };
 
 struct AcutanceDiffParams {
@@ -554,29 +593,127 @@ kernel void analogDiffusionComposite(
 }
 
 // ============================================================================
-// Film Emulsion Kernels
+// Film Emulsion Kernels (A2 Spatial, A3 Negative Scan, A4 Coupled Grain)
 // ============================================================================
+inline float3 linearSrgbToXyz(float3 c) {
+    return float3(
+        0.4124564f * c.r + 0.3575761f * c.g + 0.1804375f * c.b,
+        0.2126729f * c.r + 0.7151522f * c.g + 0.0721750f * c.b,
+        0.0193339f * c.r + 0.1191920f * c.g + 0.9503041f * c.b
+    );
+}
+
 kernel void analogFilmPrepLinear(
     constant FilmPrepParams& p [[buffer(0)]],
     device const packed_float3* linIn [[buffer(1)]],
-    texture2d<float, access::write> linTex [[texture(0)]],
-    texture2d<float, access::write> pierceTex [[texture(1)]],
+    texture2d<float, access::read> uvTableTex [[texture(0)]],
+    texture2d<float, access::write> outExposure [[texture(1)]],
     uint2 gid [[thread_position_in_grid]]
 ) {
     if (gid.x >= p.width || gid.y >= p.height) return;
     uint idx = gid.y * p.width + gid.x;
-    float3 c = max(float3(linIn[idx]) * p.userExpScale, float3(0.0f));
-    c = min(c, float3(65000.0f));
-    linTex.write(float4(c, 1.0f), gid);
-
-    if (p.halEnabled != 0u) {
-        float lum = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
-        float maxCh = max(c.r, max(c.g, c.b));
-        float sig = max(lum, maxCh * 0.64f);
-        float soft = clamp(sig - p.halThreshold + p.halKnee, 0.0f, 2.0f * p.halKnee);
-        float ex = (soft * soft) / (4.0f * p.halKnee + 1e-5f) + max(0.0f, sig - p.halThreshold - p.halKnee);
-        pierceTex.write(float4(ex, ex, ex, 1.0f), gid);
+    float3 lin = max(float3(linIn[idx]) * p.userExpScale, float3(0.0f));
+    float3 H;
+    if (p.hasUvTable != 0u && p.uvGridN >= 8u) {
+        float3 xyz = linearSrgbToXyz(lin);
+        float y = max(0.0f, xyz.y);
+        float denom = xyz.x + 15.0f * xyz.y + 3.0f * xyz.z;
+        float u = (denom > 1e-8f) ? (4.0f * xyz.x / denom) : 0.19783001f;
+        float v = (denom > 1e-8f) ? (9.0f * xyz.y / denom) : 0.46831999f;
+        int n = int(p.uvGridN);
+        float scale = float(n - 1) / 0.65f;
+        float fx = clamp(u * scale, 0.0f, float(n - 1));
+        float fy = clamp(v * scale, 0.0f, float(n - 1));
+        int x0 = min(int(fx), n - 1);
+        int y0 = min(int(fy), n - 1);
+        int x1 = min(x0 + 1, n - 1);
+        int y1 = min(y0 + 1, n - 1);
+        float tx = fx - float(x0);
+        float ty = fy - float(y0);
+        float3 c00 = uvTableTex.read(uint2(x0, y0)).rgb;
+        float3 c10 = uvTableTex.read(uint2(x1, y0)).rgb;
+        float3 c01 = uvTableTex.read(uint2(x0, y1)).rgb;
+        float3 c11 = uvTableTex.read(uint2(x1, y1)).rgb;
+        float3 uvSample = mix(mix(c00, c10, tx), mix(c01, c11, tx), ty);
+        float du = u - 0.19783001f;
+        float dv = v - 0.46831999f;
+        float neutralBlend = exp(-(du * du + dv * dv) * (1.0f / (0.0025f * 0.0025f)));
+        uvSample = mix(uvSample, float3(1.0f), neutralBlend);
+        H = max(y * uvSample * float3(p.rawWbGainR, p.rawWbGainG, p.rawWbGainB), float3(0.0f));
+    } else {
+        H = linearSrgbToRec2020(lin);
     }
+    outExposure.write(float4(H, 1.0f), gid);
+}
+
+kernel void analogFilmMtfBlurH(
+    constant MtfBlurParams& p [[buffer(0)]],
+    texture2d<float, access::read> srcTex [[texture(0)]],
+    texture2d<float, access::write> dstTex [[texture(1)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    if (gid.x >= p.width || gid.y >= p.height) return;
+    int w = int(p.width);
+    int x = int(gid.x);
+    float3 sum = srcTex.read(gid).rgb * p.weights[0].rgb;
+    for (int d = 1; d <= p.radius; ++d) {
+        float3 wk = p.weights[d].rgb;
+        int sx1 = clamp(x - d, 0, w - 1);
+        int sx2 = clamp(x + d, 0, w - 1);
+        sum += (srcTex.read(uint2(sx1, gid.y)).rgb + srcTex.read(uint2(sx2, gid.y)).rgb) * wk;
+    }
+    dstTex.write(float4(sum, 1.0f), gid);
+}
+
+kernel void analogFilmMtfBlurV(
+    constant MtfBlurParams& p [[buffer(0)]],
+    texture2d<float, access::read> srcBlurH [[texture(0)]],
+    texture2d<float, access::read> origTex [[texture(1)]],
+    texture2d<float, access::write> dstTex [[texture(2)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    if (gid.x >= p.width || gid.y >= p.height) return;
+    int h = int(p.height);
+    int y = int(gid.y);
+    float3 sum = srcBlurH.read(gid).rgb * p.weights[0].rgb;
+    for (int d = 1; d <= p.radius; ++d) {
+        float3 wk = p.weights[d].rgb;
+        int sy1 = clamp(y - d, 0, h - 1);
+        int sy2 = clamp(y + d, 0, h - 1);
+        sum += (srcBlurH.read(uint2(gid.x, sy1)).rgb + srcBlurH.read(uint2(gid.x, sy2)).rgb) * wk;
+    }
+    float3 orig = origTex.read(gid).rgb;
+    float3 out = max(orig + (sum - orig) * p.mtfStrength, float3(0.0f));
+    dstTex.write(float4(out, 1.0f), gid);
+}
+
+kernel void analogFilmPierceToCanvas(
+    constant FilmPierceCanvasParams& p [[buffer(0)]],
+    texture2d<float, access::read> expTex [[texture(0)]],
+    texture2d<float, access::write> canvasTex [[texture(1)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    if (gid.x >= p.dstWidth || gid.y >= p.dstHeight) return;
+    uint x0 = gid.x * p.canvasDiv;
+    uint y0 = gid.y * p.canvasDiv;
+    uint x1 = min(p.srcWidth, x0 + p.canvasDiv);
+    uint y1 = min(p.srcHeight, y0 + p.canvasDiv);
+    float sum = 0.0f;
+    float cnt = 0.0f;
+    for (uint y = y0; y < y1; ++y) {
+        for (uint x = x0; x < x1; ++x) {
+            float3 c = max(expTex.read(uint2(x, y)).rgb, float3(0.0f));
+            float lum = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+            float maxCh = max(c.r, max(c.g, c.b));
+            float sig = max(lum, maxCh * 0.64f);
+            float soft = clamp(sig - p.halThreshold + p.halKnee, 0.0f, 2.0f * p.halKnee);
+            float ex = min(65000.0f, (soft * soft) / (4.0f * p.halKnee + 1e-5f) + max(0.0f, sig - p.halThreshold - p.halKnee));
+            sum += ex;
+            cnt += 1.0f;
+        }
+    }
+    float avg = sum / max(cnt, 1.0f);
+    canvasTex.write(float4(avg, avg, avg, 1.0f), gid);
 }
 
 kernel void analogFilmHalationComposite(
@@ -593,21 +730,21 @@ kernel void analogFilmHalationComposite(
 ) {
     if (gid.x >= p.width || gid.y >= p.height) return;
     constexpr sampler linSamp(coord::normalized, address::clamp_to_edge, filter::linear);
-    float2 uv = (float2(gid) + 0.5f) / float2(float(p.width), float(p.height));
+    float2 fxy = float2(gid) + 0.5f;
 
-    float hR = r0.sample(linSamp, uv).r * p.wR0 +
-               r1.sample(linSamp, uv).r * p.wR1 +
-               r2.sample(linSamp, uv).r * p.wR2;
-    float hG = g0.sample(linSamp, uv).r * p.wG0 +
-               g1.sample(linSamp, uv).r * p.wG1 +
-               g2.sample(linSamp, uv).r * p.wG2;
+    float hR = r0.sample(linSamp, fxy * p.uvR[0].xy + p.uvR[0].zw).r * p.wR0 +
+               r1.sample(linSamp, fxy * p.uvR[1].xy + p.uvR[1].zw).r * p.wR1 +
+               r2.sample(linSamp, fxy * p.uvR[2].xy + p.uvR[2].zw).r * p.wR2;
+    float hG = g0.sample(linSamp, fxy * p.uvG[0].xy + p.uvG[0].zw).r * p.wG0 +
+               g1.sample(linSamp, fxy * p.uvG[1].xy + p.uvG[1].zw).r * p.wG1 +
+               g2.sample(linSamp, fxy * p.uvG[2].xy + p.uvG[2].zw).r * p.wG2;
 
     float3 c = max(linInTex.read(gid).rgb, float3(0.0f));
     if (hR > 1e-6f || hG > 1e-6f) {
         float mask = 1.0f / (1.0f + 0.88f * max(c.r, c.g));
-        c.r = min(c.r + p.amount * mask * hR, 65000.0f);
-        c.g = min(c.g + p.amount * mask * hG, 65000.0f);
-        c.b = min(c.b + p.amount * mask * (hG * 0.06f), 65000.0f);
+        c.r += p.amount * mask * hR;
+        c.g += p.amount * mask * hG;
+        c.b += p.amount * mask * (hG * p.blueLeak);
     }
     linOutTex.write(float4(c, 1.0f), gid);
 }
@@ -632,7 +769,7 @@ kernel void analogFilmStockAndGrain(
     if (gid.x >= p.width || gid.y >= p.height) return;
     float3 lin = max(linTex.read(gid).rgb, float3(0.0f));
 
-    float3 r2020 = linearSrgbToRec2020(lin) * p.stockExpScale;
+    float3 r2020 = lin * p.stockExpScale;
     float3 cct = float3(
         linearToAcescct(r2020.r),
         linearToAcescct(r2020.g),
@@ -709,6 +846,29 @@ kernel void analogFilmStockAndGrain(
     densityTex.write(float4(d, 1.0f), gid);
 }
 
+kernel void analogFilmDirInhibitStep(
+    constant DirStepParams& p [[buffer(0)]],
+    texture2d<float, access::read> origTex [[texture(0)]],
+    texture2d<float, access::read> curTex [[texture(1)]],
+    texture2d<float, access::sample> blurHalf [[texture(2)]],
+    texture2d<float, access::write> outTex [[texture(3)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    if (gid.x >= p.width || gid.y >= p.height) return;
+    constexpr sampler linSamp(coord::normalized, address::clamp_to_edge, filter::linear);
+    float hw = float((p.width + 1u) / 2u);
+    float hh = float((p.height + 1u) / 2u);
+    float2 uv = float2((float(gid.x) * 0.5f + 0.5f) / hw, (float(gid.y) * 0.5f + 0.5f) / hh);
+    float3 b = blurHalf.sample(linSamp, uv).rgb;
+    float3 cur = curTex.read(gid).rgb;
+    float3 orig = origTex.read(gid).rgb;
+    float3 diff = cur - b;
+    float3 delta = p.w0 * diff - p.wCross * 0.5f * float3(diff.g + diff.b, diff.r + diff.b, diff.r + diff.g);
+    float3 base = mix(cur, orig, p.blendOrig);
+    float3 res = clamp(base + p.dirStrength * (1.0f - p.blendOrig) * delta, float3(0.0f), float3(1.0f));
+    outTex.write(float4(res, 1.0f), gid);
+}
+
 kernel void analogAcutanceSubtract(
     constant AcutanceDiffParams& p [[buffer(0)]],
     texture2d<float, access::read> aTex [[texture(0)]],
@@ -725,7 +885,7 @@ kernel void analogAcutanceApply(
     constant AcutanceDiffParams& p [[buffer(0)]],
     texture2d<float, access::read> baseTex [[texture(0)]],
     texture2d<float, access::read> hiTex [[texture(1)]],
-    texture2d<float, access::read> hiBlurTex [[texture(2)]],
+    texture2d<float, access::sample> hiBlurHalfTex [[texture(2)]],
     texture2d<float, access::write> outTex [[texture(3)]],
     uint2 gid [[thread_position_in_grid]]
 ) {
@@ -733,7 +893,11 @@ kernel void analogAcutanceApply(
     float3 base = baseTex.read(gid).rgb;
     float3 hi = hiTex.read(gid).rgb;
     if (p.ringing > 1e-4f) {
-        float3 hb = hiBlurTex.read(gid).rgb;
+        constexpr sampler linSamp(coord::normalized, address::clamp_to_edge, filter::linear);
+        float hw = float((p.width + 1u) / 2u);
+        float hh = float((p.height + 1u) / 2u);
+        float2 uv = float2((float(gid.x) * 0.5f + 0.5f) / hw, (float(gid.y) * 0.5f + 0.5f) / hh);
+        float3 hb = hiBlurHalfTex.sample(linSamp, uv).rgb;
         hi += p.ringing * (hi - hb);
     }
     float3 out = clamp(base + hi * p.amount, float3(0.0f), float3(1.0f));
@@ -941,6 +1105,9 @@ kernel void analogFilmLabPrintFinish(
         }
     } else {
         filmDisplay = float3(srgbEncode(c.r), srgbEncode(c.g), srgbEncode(c.b));
+    }
+    if (p.isMonochrome != 0u) {
+        filmDisplay = float3(filmDisplay.g);
     }
 
     if (p.strength >= 0.9999f) {

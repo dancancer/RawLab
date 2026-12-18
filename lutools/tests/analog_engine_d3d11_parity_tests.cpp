@@ -528,6 +528,86 @@ int main() {
                     false);
             }
 
+            // A2 Spatial Effects + <=3 full-res RGBA32F pool + <=2048px unified canvas + odd-dim + RAW WB + BASE_SIZE ABI
+            {
+                const auto oddScene = makeHighDrScene(257, 193);
+                runDirectParityImg("Direct D3D11 A2 Full Spatial Odd-Dim 257x193", oddScene,
+                    R"({"enabled":true,"stock":"Synthetic Neg 400","print_profile":"auto","format":"35mm","strength":1.0,"halation":{"enabled":true,"amount":0.8,"threshold_ev":1.0},"grain":{"enabled":true,"amount":1.0,"seed":1337},"acutance":{"enabled":true,"amount":0.4,"radius":1.5,"ringing":0.35}})",
+                    false);
+                const int fullTex = rawlab::analog::lastFilmFullResTexCountStorage().load(std::memory_order_relaxed);
+                check(fullTex >= 2 && fullTex <= 3, "D3D11 A2 full-res RGBA32F pool strictly <= 3");
+
+                const auto wideStrip = makeHighDrScene(2100, 128);
+                runDirectParityImg("Direct D3D11 A2 Unified Canvas 2100x128", wideStrip,
+                    R"({"enabled":true,"stock":"Synthetic Neg 800","print_profile":"auto","format":"35mm","strength":1.0,"halation":{"enabled":true,"amount":1.0,"threshold_ev":0.8}})",
+                    false);
+                const int canvasMax = rawlab::analog::lastHalationCanvasMaxDimStorage().load(std::memory_order_relaxed);
+                check(canvasMax == 1050 && canvasMax <= rawlab::analog::kUnifiedSpatialCanvasPx,
+                      "D3D11 A2 2100x128 halation canvas max dim == 1050 <= 2048");
+
+                // RAW WB gating & opt-in as_shot parity on D3D11
+                {
+                    auto runD3d11Wb = [&](const char* filmJson, uint32_t hasWb, float tempK, float tint,
+                                          std::vector<float>& outGpu, std::vector<float>& outCpu) {
+                        rawlab_analog_film_exec_v1 wx{};
+                        wx.struct_size = sizeof(wx);
+                        wx.purpose = RAWLAB_ANALOG_PURPOSE_PREVIEW;
+                        wx.params_json = filmJson;
+                        wx.strength_override = -1.0f;
+                        wx.has_raw_shooting_wb = hasWb;
+                        wx.raw_shooting_temp = tempK;
+                        wx.raw_shooting_tint = tint;
+                        check(rawlab::analog::runFilmD3d11Impl(&view, &wx) == RAWLAB_ANALOG_OK, "D3D11 RAW WB ok");
+                        ctx->CopyResource(stageBuf.Get(), outBuf.Get());
+                        D3D11_MAPPED_SUBRESOURCE wm{};
+                        check(SUCCEEDED(ctx->Map(stageBuf.Get(), 0, D3D11_MAP_READ, 0, &wm)), "map D3D11 RAW WB");
+                        outGpu.resize(n * 3u);
+                        if (wm.pData) {
+                            std::memcpy(outGpu.data(), wm.pData, n * 3u * sizeof(float));
+                            ctx->Unmap(stageBuf.Get(), 0);
+                        }
+                        outCpu.resize(n * 3u);
+                        rawlab_analog_linear_view_v1 cIn{}, cOut{};
+                        cIn.struct_size = sizeof(cIn); cIn.rgb = lin.data(); cIn.width = w; cIn.height = h;
+                        cOut = cIn; cOut.rgb = outCpu.data();
+                        check(rawlab::analog::runFilmCpuImpl(&cIn, &cOut, &wx) == RAWLAB_ANALOG_OK, "CPU RAW WB ok");
+                    };
+                    auto vecMae = [](const std::vector<float>& a, const std::vector<float>& b) {
+                        double s = 0.0;
+                        for (size_t i = 0; i < a.size(); ++i) s += std::abs(static_cast<double>(a[i] - b[i]));
+                        return s / static_cast<double>(std::max<size_t>(1, a.size()));
+                    };
+
+                    const char* defJson = R"({"enabled":true,"stock":"Synthetic Neg 400","print_profile":"auto","strength":1.0})";
+                    const char* asShotJson = R"({"enabled":true,"stock":"Synthetic Neg 400","print_profile":"auto","strength":1.0,"scene_illuminant":"as_shot"})";
+                    std::vector<float> gNoWb, cNoWb, gDefWb, cDefWb, gDay, cDay, gTung, cTung, gTungTint, cTungTint;
+                    runD3d11Wb(defJson, 0u, 5500.0f, 0.0f, gNoWb, cNoWb);
+                    runD3d11Wb(defJson, 1u, 2850.0f, 25.0f, gDefWb, cDefWb);
+                    check(vecMae(gNoWb, gDefWb) < 1e-6, "D3D11 default white_balanced has exact zero shift at 2850K/+25 tint");
+                    check(vecMae(cNoWb, cDefWb) < 1e-6, "CPU default white_balanced has exact zero shift at 2850K/+25 tint");
+
+                    runD3d11Wb(asShotJson, 1u, 5500.0f, 0.0f, gDay, cDay);
+                    runD3d11Wb(asShotJson, 1u, 2800.0f, 0.0f, gTung, cTung);
+                    runD3d11Wb(asShotJson, 1u, 2800.0f, 25.0f, gTungTint, cTungTint);
+                    check(vecMae(gTung, cTung) < 0.004, "D3D11 as_shot 2800K matches CPU MAE < 0.004");
+                    check(vecMae(gTung, gTungTint) < 1e-6, "D3D11 as_shot tint=+25 introduces zero synthetic shift");
+                    const float rgDay = gDay[0] / std::max(gDay[1], 1e-4f);
+                    const float rgTung = gTung[0] / std::max(gTung[1], 1e-4f);
+                    check(rgTung > rgDay + 0.002f, "D3D11 as_shot 2800K shifts warmer than 5500K");
+                }
+
+                // Legacy BASE_SIZE ABI check on D3D11
+                rawlab_analog_film_exec_v1 legEx{};
+                legEx.struct_size = RAWLAB_ANALOG_FILM_EXEC_V1_BASE_SIZE;
+                legEx.purpose = RAWLAB_ANALOG_PURPOSE_PREVIEW;
+                legEx.params_json = R"({"enabled":true,"stock":"Synthetic Neg 400","strength":1.0,"scene_illuminant":"as_shot"})";
+                legEx.strength_override = -1.0f;
+                legEx.has_raw_shooting_wb = 1u;
+                legEx.raw_shooting_temp = 2800.0f;
+                check(rawlab::analog::runFilmD3d11Impl(&view, &legEx) == RAWLAB_ANALOG_OK,
+                      "D3D11 accepts legacy RAWLAB_ANALOG_FILM_EXEC_V1_BASE_SIZE");
+            }
+
             provider.release_gpu_device(provider.context, RAWLAB_ANALOG_GPU_D3D11, dev.Get());
         }
     }

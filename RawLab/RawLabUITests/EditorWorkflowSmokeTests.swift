@@ -292,4 +292,59 @@ final class EditorWorkflowSmokeTests: XCTestCase {
 
         editor.closeProcessingSettings()
     }
+
+    func testAnalogDarkroomOutputModeAndNoticesSmoke() throws {
+        let (importer, editor) = try launchWithSeededPhoto()
+        editor.openTool("film", in: "looks")
+        let analogTab = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["Analog Darkroom", "光学暗房"])).firstMatch
+        XCTAssertTrue(analogTab.waitForExistence(timeout: 8), editor.app.debugDescription)
+        analogTab.tap()
+
+        let filmSwitch = editor.app.switches["analog.film.enabled"].firstMatch
+        XCTAssertTrue(filmSwitch.waitForExistence(timeout: 8), editor.app.debugDescription)
+        let innerFilmSwitch = filmSwitch.switches.firstMatch
+        if (filmSwitch.value as? String) != "1" {
+            if innerFilmSwitch.exists { innerFilmSwitch.tap() } else { filmSwitch.tap() }
+        }
+
+        let stockPicker = editor.app.descendants(matching: .any)["analog.film.stock"].firstMatch
+        XCTAssertTrue(stockPicker.waitForExistence(timeout: 5), editor.app.debugDescription)
+        stockPicker.tap()
+        let halationFreeOption = editor.app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "800T Halation-Free")).firstMatch
+        XCTAssertTrue(halationFreeOption.waitForExistence(timeout: 5), editor.app.debugDescription)
+        halationFreeOption.tap()
+
+        let scanSegment = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["Negative Scan", "负片扫描"])).firstMatch
+        XCTAssertTrue(scanSegment.waitForExistence(timeout: 5), editor.app.debugDescription)
+        scanSegment.tap()
+
+        let scanPresetPicker = editor.app.descendants(matching: .any)["analog.film.scanPreset"].firstMatch
+        XCTAssertTrue(scanPresetPicker.waitForExistence(timeout: 5), editor.app.debugDescription)
+        scanPresetPicker.tap()
+        let cyanPreset = editor.app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Cyan +0.50 (Auto WB On)")).firstMatch
+        XCTAssertTrue(cyanPreset.waitForExistence(timeout: 5), editor.app.debugDescription)
+        cyanPreset.tap()
+
+        editor.waitForCondition(timeout: 15) { editor.app.buttons["editor.draft.apply"].isEnabled }
+        let analogShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        analogShot.name = "ios-analog-presets"
+        analogShot.lifetime = .keepAlways
+        add(analogShot)
+
+        editor.cancelDraft()
+
+        importer.openMenuAction(identifier: "editor.about.open", labels: ["About RawLab", "关于 RawLab"])
+        let noticesButton = editor.app.buttons["about.notices"].firstMatch
+        XCTAssertTrue(noticesButton.waitForExistence(timeout: 5), editor.app.debugDescription)
+        noticesButton.tap()
+        let noticesSheet = editor.app.descendants(matching: .any)["notices.sheet"].firstMatch
+        XCTAssertTrue(noticesSheet.waitForExistence(timeout: 5), editor.app.debugDescription)
+        let noticesShot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        noticesShot.name = "ios-notices"
+        noticesShot.lifetime = .keepAlways
+        add(noticesShot)
+
+        let closeButton = editor.app.buttons["notices.close"].firstMatch
+        if closeButton.exists { closeButton.tap() }
+    }
 }

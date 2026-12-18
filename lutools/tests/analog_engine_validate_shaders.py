@@ -25,8 +25,12 @@ HLSL_KERNELS = [
     "KERNEL_BLUR_V",
     "KERNEL_DIFF_COMPOSITE",
     "KERNEL_FILM_PREP",
+    "KERNEL_MTF_BLUR_H",
+    "KERNEL_MTF_BLUR_V",
+    "KERNEL_FILM_PIERCE_CANVAS",
     "KERNEL_HALATION_COMP",
     "KERNEL_STOCK_GRAIN",
+    "KERNEL_DIR_STEP",
     "KERNEL_ACUTANCE_SUB",
     "KERNEL_ACUTANCE_APPLY",
     "KERNEL_SCAN_AUTOWB",
@@ -62,8 +66,8 @@ def validate_gles(lutools_root: pathlib.Path, validator: str) -> int:
         raise RuntimeError("Missing kGlesAnalogCommonPrefix in gles_analog_shaders.h")
     prefix = by_name["kGlesAnalogCommonPrefix"]
     kernels = [(name, body) for name, body in parts if name != "kGlesAnalogCommonPrefix"]
-    if len(kernels) < 14:
-        raise RuntimeError(f"Expected >= 14 GLES kernels, found {len(kernels)}")
+    if len(kernels) < 20:
+        raise RuntimeError(f"Expected >= 20 GLES kernels, found {len(kernels)}")
     for name, body in kernels:
         run_glslang(validator, ["-S", "comp"], prefix + body, ".comp", f"GLES:{name}")
     print(f"[PASS] Validated {len(kernels)} GLSL ES 3.10 compute shaders via {validator}")

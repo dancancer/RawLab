@@ -213,18 +213,19 @@ bool loadFilmPackV4(const std::filesystem::path& path, AssetStore& store) {
         if (!loadF16Lut3D(in, n, store.stockLuts[i])) return false;
     }
 
+    const int printN = ((packFlags & kFilmPackFlagPrintLut65) != 0u) ? 65 : n;
     store.prints.reserve(printCount);
     for (uint32_t i = 0; i < printCount; ++i) {
         char name[32]{};
         Lut3DData lut{};
-        if (!readExact(in, name, 32) || !loadF16Lut3D(in, n, lut)) return false;
+        if (!readExact(in, name, 32) || !loadF16Lut3D(in, printN, lut)) return false;
         store.prints.emplace_back(readFixedString(name, 32), std::move(lut));
     }
 
     if ((packFlags & kFilmPackFlagExtSpatialGrain) != 0u) {
         char extMagic[4]{};
         uint32_t extVer = 0, uvGridN = 0, uvTableCount = 0;
-        float uvScaleMax = 16.0f, grainScaleBase = kGrainPhysicalAnchor48um;
+        float uvScaleMax = 32.0f, grainScaleBase = kGrainPhysicalAnchor48um;
         if (!readExact(in, extMagic, 4) || std::memcmp(extMagic, "EXT1", 4) != 0) return false;
         if (!readExact(in, &extVer, 4) || !readExact(in, &uvGridN, 4) ||
             !readExact(in, &uvTableCount, 4) || !readExact(in, &uvScaleMax, 4) ||
@@ -236,11 +237,20 @@ bool loadFilmPackV4(const std::filesystem::path& path, AssetStore& store) {
             return false;
         }
         store.grainScaleBase = std::clamp(grainScaleBase, 0.001f, 0.05f);
+        store.uvTables.clear();
         if (uvTableCount > 0u) {
-            const size_t tableBytes = static_cast<size_t>(uvGridN) * static_cast<size_t>(uvGridN) * 3u * sizeof(uint16_t);
-            std::vector<char> skipBuf(tableBytes);
+            if (!std::isfinite(uvScaleMax) || !(uvScaleMax > 0.0f) || uvScaleMax > 64.0f) return false;
+            store.uvTables.resize(uvTableCount);
+            const size_t elems = static_cast<size_t>(uvGridN) * static_cast<size_t>(uvGridN) * 3u;
+            std::vector<uint16_t> raw(elems);
             for (uint32_t t = 0; t < uvTableCount; ++t) {
-                if (!readExact(in, skipBuf.data(), tableBytes)) return false;
+                if (!readExact(in, raw.data(), elems * sizeof(uint16_t))) return false;
+                UvExposureTable tbl{};
+                tbl.gridN = static_cast<int>(uvGridN);
+                tbl.scaleMax = uvScaleMax;
+                tbl.rgb.resize(elems);
+                for (size_t e = 0; e < elems; ++e) tbl.rgb[e] = halfToFloat(raw[e]);
+                store.uvTables[t] = std::move(tbl);
             }
         }
         store.stockExts.resize(stockCount);
@@ -248,7 +258,7 @@ bool loadFilmPackV4(const std::filesystem::path& path, AssetStore& store) {
             uint32_t uvIdx = 0;
             std::array<float, 256> f{};
             if (!readExact(in, &uvIdx, 4) || !readExact(in, f.data(), f.size() * sizeof(float))) return false;
-            if (uvTableCount > 0u && uvIdx >= uvTableCount) return false;
+            if (uvTableCount > 0u && uvIdx != 0xFFFFFFFFu && uvIdx >= uvTableCount) return false;
             StockExtData ext{};
             ext.valid = true;
             ext.uvTableIndex = uvIdx;
@@ -472,8 +482,16 @@ bool parseDiffusionParams(const rawlab_analog_diffusion_exec_v1& exec, ParsedDif
 
 bool parseFilmParams(const rawlab_analog_film_exec_v1& exec, ParsedFilmParams& out) {
     out = {};
-    if (!exec.params_json) return false;
+    if (!exec.params_json || exec.struct_size < RAWLAB_ANALOG_FILM_EXEC_V1_BASE_SIZE) return false;
     out.grainSeed = exec.seed ? exec.seed : 0x9E3779B9u;
+    if (exec.struct_size >= sizeof(rawlab_analog_film_exec_v1) &&
+        exec.is_display_input == 0 && exec.has_raw_shooting_wb != 0 &&
+        std::isfinite(exec.raw_shooting_temp) && exec.raw_shooting_temp > 0.0f &&
+        std::isfinite(exec.raw_shooting_tint)) {
+        out.hasRawShootingWb = true;
+        out.rawShootingTemp = std::clamp(exec.raw_shooting_temp, 2000.0f, 15000.0f);
+        out.rawShootingTint = std::clamp(exec.raw_shooting_tint, -150.0f, 150.0f);
+    }
     try {
         const auto j = nlohmann::json::parse(exec.params_json);
         out.enabled = j.value("enabled", true);
@@ -484,6 +502,8 @@ bool parseFilmParams(const rawlab_analog_film_exec_v1& exec, ParsedFilmParams& o
         out.strength = std::clamp(j.value("strength", 1.0f), 0.0f, 1.0f);
         if (exec.strength_override >= 0.0f) out.strength = std::clamp(exec.strength_override, 0.0f, 1.0f);
         out.exposureEv = std::clamp(j.value("exposure_ev", 0.0f), -4.0f, 4.0f);
+        const std::string illumMode = j.value("scene_illuminant", std::string("white_balanced"));
+        out.useAsShotSceneIlluminant = (illumMode == "as_shot");
 
         if (j.contains("halation") && j["halation"].is_object()) {
             const auto& h = j["halation"];

@@ -556,6 +556,24 @@
       "source": "物理柔光镜",
       "types": []
     },
+    "analog_output_mode": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "输出模式",
+      "types": []
+    },
+    "analog_output_mode_negative_scan": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "负片扫描",
+      "types": []
+    },
+    "analog_output_mode_print": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "暗房印片",
+      "types": []
+    },
     "analog_print_auto": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -590,6 +608,132 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "重置光学暗房",
+      "types": []
+    },
+    "analog_scan_auto_wb": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "扫描自动白平衡",
+      "types": []
+    },
+    "analog_scan_bandwidth_nm": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "光源带宽",
+      "types": []
+    },
+    "analog_scan_blue_nm": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "蓝光波长",
+      "types": []
+    },
+    "analog_scan_contrast": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "扫描反差",
+      "types": []
+    },
+    "analog_scan_cyan": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "青色滤色",
+      "types": []
+    },
+    "analog_scan_exposure": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "扫描曝光",
+      "types": []
+    },
+    "analog_scan_green_nm": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "绿光波长",
+      "types": []
+    },
+    "analog_scan_magenta": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "品红滤色",
+      "types": []
+    },
+    "analog_scan_preset": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "扫描预设",
+      "types": []
+    },
+    "analog_scan_preset_auto_wb": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "自动白平衡直扫",
+      "types": []
+    },
+    "analog_scan_preset_bw_80": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "宽带 80nm",
+      "types": []
+    },
+    "analog_scan_preset_contrast_125": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "反差 1.25",
+      "types": []
+    },
+    "analog_scan_preset_custom": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "自定义",
+      "types": []
+    },
+    "analog_scan_preset_cyan_off": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "青色 +0.50（关自动白平衡）",
+      "types": []
+    },
+    "analog_scan_preset_cyan_on": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "青色 +0.50（开自动白平衡）",
+      "types": []
+    },
+    "analog_scan_preset_exp_07": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "曝光 +0.7 EV",
+      "types": []
+    },
+    "analog_scan_preset_neutral": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "标准中性直扫",
+      "types": []
+    },
+    "analog_scan_preset_red_670": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "红光 670nm",
+      "types": []
+    },
+    "analog_scan_red_nm": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "红光波长",
+      "types": []
+    },
+    "analog_scan_spectrum": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "光源光谱参数",
+      "types": []
+    },
+    "analog_scan_yellow": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "黄色滤色",
       "types": []
     },
     "analog_stage_diffusion": {
@@ -8126,6 +8270,12 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "纹理",
+      "types": []
+    },
+    "third_party_notices": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "第三方开源声明",
       "types": []
     },
     "threshold_short": {

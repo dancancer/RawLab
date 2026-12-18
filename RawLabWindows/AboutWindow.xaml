@@ -17,6 +17,7 @@
       <TextBlock Text="{DynamicResource '项目与作者'}" FontWeight="SemiBold" Margin="0,12,0,8"/>
       <TextBlock Margin="0,4"><Hyperlink Click="RepositoryClicked" Foreground="{DynamicResource Indicator}"><Run Text="{DynamicResource 'GitHub 仓库'}"/></Hyperlink></TextBlock>
       <TextBlock Margin="0,8,0,4"><Hyperlink Click="AuthorClicked" Foreground="{DynamicResource Indicator}"><Run Text="{DynamicResource '作者的小红书主页'}"/></Hyperlink></TextBlock>
+      <TextBlock Margin="0,8,0,4"><Hyperlink Click="NoticesClicked" AutomationProperties.AutomationId="about.notices" Foreground="{DynamicResource Indicator}"><Run Text="{DynamicResource '第三方开源声明'}"/></Hyperlink></TextBlock>
     </StackPanel>
   </DockPanel>
 </Window>

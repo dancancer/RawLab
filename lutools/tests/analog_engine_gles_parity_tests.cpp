@@ -137,6 +137,66 @@ int main() {
             static_cast<uint32_t>(scene.width), static_cast<uint32_t>(scene.height), 0, outGpuAfterTrim);
         check(outcome2.succeeded(), "GLES render after trim_memory ok");
         check(computeMae(outGpu, outGpuAfterTrim) < 1e-5, "GLES output after trim_memory is deterministic");
+        const int fullTex = rawlab::analog::lastFilmFullResTexCountStorage().load(std::memory_order_relaxed);
+        check(fullTex >= 2 && fullTex <= 3, "GLES A2 full-res RGBA32F pool strictly <= 3");
+
+        // 2B. A2 Odd-Dimension 193x145 + Unified Spatial Canvas 2100x64 + RAW WB parity on GLES
+        const auto oddScene = makeHighDrScene(193, 145);
+        const auto oddCpu = runCpu(oddScene, params);
+        sony2fuji::ImageData oddGpu;
+        check(renderer.renderWithOutcome(oddScene, sony2fuji::ColorSpace::sRGB, params, 193, 145, 0, oddGpu).succeeded(),
+              "GLES A2 odd-dim 193x145 ok");
+        check(computeMae(oddCpu, oddGpu) < 0.004, "GLES A2 odd-dim 193x145 CPU vs GLES MAE < 0.004");
+
+        const auto wideScene = makeHighDrScene(2100, 64);
+        sony2fuji::RenderParams wideP{};
+        wideP.intent = sony2fuji::RenderIntent::Preview;
+        wideP.analog.filmPresent = true;
+        wideP.analog.filmEnabled = true;
+        wideP.analog.filmJson = R"({"enabled":true,"stock":"Synthetic Neg 800","print_profile":"auto","format":"35mm","strength":1.0,"halation":{"enabled":true,"amount":1.0,"threshold_ev":0.8}})";
+        const auto wideCpu = runCpu(wideScene, wideP);
+        sony2fuji::ImageData wideGpu;
+        check(renderer.renderWithOutcome(wideScene, sony2fuji::ColorSpace::sRGB, wideP, 2100, 64, 0, wideGpu).succeeded(),
+              "GLES A2 2100x64 unified canvas ok");
+        check(computeMae(wideCpu, wideGpu) < 0.004, "GLES A2 2100x64 unified canvas MAE < 0.004");
+        const int canvasMax = rawlab::analog::lastHalationCanvasMaxDimStorage().load(std::memory_order_relaxed);
+        check(canvasMax == 1050 && canvasMax <= rawlab::analog::kUnifiedSpatialCanvasPx,
+              "GLES A2 2100x64 halation canvas max dim == 1050 <= 2048");
+
+        // 2C. RAW WB gating: default white_balanced exact zero-shift & opt-in as_shot miredSlope parity (zero tint shift)
+        {
+            sony2fuji::ImageData patch(32, 32);
+            for (auto& px : patch.pixels) px = {0.22f, 0.22f, 0.22f};
+            auto runGlesWb = [&](const char* filmJson, bool hasWb, float tempK, float tint,
+                                 sony2fuji::ImageData& outCpu, sony2fuji::ImageData& outGpu) {
+                sony2fuji::RenderParams wp{};
+                wp.intent = sony2fuji::RenderIntent::Preview;
+                wp.analog.filmPresent = true;
+                wp.analog.filmEnabled = true;
+                wp.analog.filmJson = filmJson;
+                wp.analog.hasRawShootingWb = hasWb;
+                wp.analog.rawShootingTemp = tempK;
+                wp.analog.rawShootingTint = tint;
+                outCpu = runCpu(patch, wp);
+                check(renderer.renderWithOutcome(patch, sony2fuji::ColorSpace::sRGB, wp, 32, 32, 0, outGpu).succeeded(),
+                      "GLES RAW WB render ok");
+                check(computeMae(outCpu, outGpu) < 0.004, "GLES RAW WB CPU vs GLES MAE < 0.004");
+            };
+            const char* defJson = R"({"enabled":true,"stock":"Synthetic Neg 400","print_profile":"auto","format":"35mm","strength":1.0})";
+            const char* asShotJson = R"({"enabled":true,"stock":"Synthetic Neg 400","print_profile":"auto","format":"35mm","strength":1.0,"scene_illuminant":"as_shot"})";
+            sony2fuji::ImageData c0, g0, c1, g1, cDay, gDay, cTung, gTung, cTint, gTint;
+            runGlesWb(defJson, false, 5500.0f, 0.0f, c0, g0);
+            runGlesWb(defJson, true, 2850.0f, 25.0f, c1, g1);
+            check(computeMae(g0, g1) < 1e-6, "GLES default white_balanced has exact zero shift at 2850K/+25 tint");
+            runGlesWb(asShotJson, true, 5500.0f, 0.0f, cDay, gDay);
+            runGlesWb(asShotJson, true, 2800.0f, 0.0f, cTung, gTung);
+            runGlesWb(asShotJson, true, 2800.0f, 25.0f, cTint, gTint);
+            check(computeMae(gTung, gTint) < 1e-6, "GLES as_shot tint=+25 introduces zero synthetic shift");
+            const auto& dPx = gDay.at(16, 16);
+            const auto& tPx = gTung.at(16, 16);
+            check(tPx.r / std::max(tPx.g, 1e-4f) > dPx.r / std::max(dPx.g, 1e-4f) + 0.004f,
+                  "GLES as_shot 2800K shifts warmer than 5500K");
+        }
     }
 
     // 3. Export gate returns LicenseRequired.

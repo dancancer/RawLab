@@ -589,6 +589,7 @@
     <string name="tether_unknown">"The capture result has not been confirmed. Check the camera; reconnecting only resumes receiving originals."</string>
     <string name="tether_unsupported">"Tethered shooting is not supported for this camera or firmware."</string>
     <string name="tether_waiting">"Waiting for camera to save"</string>
+    <string name="third_party_notices">"Third-Party Notices"</string>
     <string name="tiff">"16-bit TIFF"</string>
     <string name="tint">"Tint"</string>
     <string name="tone_curve">"S Curve"</string>

@@ -275,8 +275,12 @@ mkdir -p "$APP/Contents/Resources/BundledLooks/HDR"
 cp "$ROOT"/Shared/BundledLooks/HDR/* "$APP/Contents/Resources/BundledLooks/HDR/"
 cp "$ROOT/Shared/BundledLooks/catalog.json" "$APP/Contents/Resources/bundled-looks.json"
 cp "$ROOT/Shared/ai-models/catalog.json" "$APP/Contents/Resources/ai-model-catalog.json"
-# 清掉增量构建里旧版私有构建留下的资源；包内不得带 Analog 资源，bundle.sh 会检查。
+# A6 clean Analog assets: copy only verified v4 film pack and v3 diffusion catalog from Shared/AnalogAssets/.
 rm -rf "$APP/Contents/Resources/AnalogAssets"
+mkdir -p "$APP/Contents/Resources/AnalogAssets"
+cp "$ROOT/Shared/AnalogAssets/film_pack_v4.rfilm" \
+   "$ROOT/Shared/AnalogAssets/diffusion_catalog.roptics" \
+   "$APP/Contents/Resources/AnalogAssets/"
 cp "$ROOT"/Shared/BundledLooks/Artwork/*.png "$APP/Contents/Resources/FilmIcons/"
 cp "$ROOT/Shared/BundledLooks/NOTICE.md" "$APP/Contents/Resources/Licenses/Bundled-Looks.md"
 if [ -d "$ROOT/RawLabMac/Resources/MasterRecipes" ]; then

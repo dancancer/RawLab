@@ -457,31 +457,61 @@ void main(uint3 dtid : SV_DispatchThreadID) {
 
 inline constexpr const char* kD3D11AnalogShaderFilm = R"HLSL(
 // ============================================================================
-// Film Emulsion Kernels
+// Film Emulsion Kernels (A2 Spatial, A4 Coupled Grain)
 // ============================================================================
+float3 linearSrgbToXyz(float3 c) {
+    return float3(
+        0.4124564f * c.r + 0.3575761f * c.g + 0.1804375f * c.b,
+        0.2126729f * c.r + 0.7151522f * c.g + 0.0721750f * c.b,
+        0.0193339f * c.r + 0.1191920f * c.g + 0.9503041f * c.b
+    );
+}
+
 #ifdef KERNEL_FILM_PREP
 cbuffer FilmPrepCB : register(b0) {
-    uint4 u0; // width, height, halEnabled, 0
-    float4 f0; // userExpScale, halThreshold, halKnee, 0
+    uint4 u0; // width, height, hasUvTable, uvGridN
+    float4 f0; // userExpScale, rawWbGainR, rawWbGainG, rawWbGainB
 };
 StructuredBuffer<float3> linIn : register(t0);
-RWTexture2D<float4> linTex : register(u0);
-RWTexture2D<float4> pierceTex : register(u1);
+Texture2D<float4> uvTableTex : register(t1);
+RWTexture2D<float4> outExposure : register(u0);
 
 [numthreads(16, 16, 1)]
 void main(uint3 dtid : SV_DispatchThreadID) {
     if (dtid.x >= u0.x || dtid.y >= u0.y) return;
     uint idx = dtid.y * u0.x + dtid.x;
-    float3 c = min(max(linIn[idx] * f0.x, 0.0f), 65000.0f);
-    linTex[dtid.xy] = float4(c, 1.0f);
-    if (u0.z != 0u) {
-        float lum = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
-        float maxCh = max(c.r, max(c.g, c.b));
-        float sig = max(lum, maxCh * 0.64f);
-        float soft = clamp(sig - f0.y + f0.z, 0.0f, 2.0f * f0.z);
-        float ex = (soft * soft) / (4.0f * f0.z + 1e-5f) + max(0.0f, sig - f0.y - f0.z);
-        pierceTex[dtid.xy] = float4(ex, ex, ex, 1.0f);
+    float3 lin = max(linIn[idx] * f0.x, 0.0f);
+    float3 H;
+    if (u0.z != 0u && u0.w >= 8u) {
+        float3 xyz = linearSrgbToXyz(lin);
+        float y = max(0.0f, xyz.y);
+        float denom = xyz.x + 15.0f * xyz.y + 3.0f * xyz.z;
+        float u = (denom > 1e-8f) ? (4.0f * xyz.x / denom) : 0.19783001f;
+        float v = (denom > 1e-8f) ? (9.0f * xyz.y / denom) : 0.46831999f;
+        int n = int(u0.w);
+        float scale = float(n - 1) / 0.65f;
+        float fx = clamp(u * scale, 0.0f, float(n - 1));
+        float fy = clamp(v * scale, 0.0f, float(n - 1));
+        int x0 = min(int(fx), n - 1);
+        int y0 = min(int(fy), n - 1);
+        int x1 = min(x0 + 1, n - 1);
+        int y1 = min(y0 + 1, n - 1);
+        float tx = fx - float(x0);
+        float ty = fy - float(y0);
+        float3 c00 = uvTableTex.Load(int3(x0, y0, 0)).rgb;
+        float3 c10 = uvTableTex.Load(int3(x1, y0, 0)).rgb;
+        float3 c01 = uvTableTex.Load(int3(x0, y1, 0)).rgb;
+        float3 c11 = uvTableTex.Load(int3(x1, y1, 0)).rgb;
+        float3 uvSample = lerp(lerp(c00, c10, tx), lerp(c01, c11, tx), ty);
+        float du = u - 0.19783001f;
+        float dv = v - 0.46831999f;
+        float neutralBlend = exp(-(du * du + dv * dv) * (1.0f / (0.0025f * 0.0025f)));
+        uvSample = lerp(uvSample, float3(1.0f, 1.0f, 1.0f), neutralBlend);
+        H = max(y * uvSample * f0.yzw, 0.0f);
+    } else {
+        H = linearSrgbToRec2020(lin);
     }
+    outExposure[dtid.xy] = float4(H, 1.0f);
 }
 #endif
 
@@ -489,7 +519,11 @@ void main(uint3 dtid : SV_DispatchThreadID) {
 cbuffer HalCompCB : register(b0) {
     uint4 u0; // width, height, 0, 0
     float4 redW; // wR0, wR1, wR2, amount
-    float4 greenW; // wG0, wG1, wG2, 0
+    float4 greenW; // wG0, wG1, wG2, blueLeak
+    float4 uvR[3];
+    float4 uvG[3];
+    float4 pad0;
+    float4 pad1;
 };
 Texture2D<float4> linInTex : register(t0);
 Texture2D<float4> r0 : register(t1);
@@ -504,20 +538,20 @@ RWTexture2D<float4> linOutTex : register(u0);
 [numthreads(16, 16, 1)]
 void main(uint3 dtid : SV_DispatchThreadID) {
     if (dtid.x >= u0.x || dtid.y >= u0.y) return;
-    float2 uv = (float2(dtid.xy) + 0.5f) / float2(float(u0.x), float(u0.y));
-    float hR = r0.SampleLevel(linSamp, uv, 0.0f).r * redW.x +
-               r1.SampleLevel(linSamp, uv, 0.0f).r * redW.y +
-               r2.SampleLevel(linSamp, uv, 0.0f).r * redW.z;
-    float hG = g0.SampleLevel(linSamp, uv, 0.0f).r * greenW.x +
-               g1.SampleLevel(linSamp, uv, 0.0f).r * greenW.y +
-               g2.SampleLevel(linSamp, uv, 0.0f).r * greenW.z;
+    float2 fxy = float2(dtid.xy) + 0.5f;
+    float hR = r0.SampleLevel(linSamp, fxy * uvR[0].xy + uvR[0].zw, 0.0f).r * redW.x +
+               r1.SampleLevel(linSamp, fxy * uvR[1].xy + uvR[1].zw, 0.0f).r * redW.y +
+               r2.SampleLevel(linSamp, fxy * uvR[2].xy + uvR[2].zw, 0.0f).r * redW.z;
+    float hG = g0.SampleLevel(linSamp, fxy * uvG[0].xy + uvG[0].zw, 0.0f).r * greenW.x +
+               g1.SampleLevel(linSamp, fxy * uvG[1].xy + uvG[1].zw, 0.0f).r * greenW.y +
+               g2.SampleLevel(linSamp, fxy * uvG[2].xy + uvG[2].zw, 0.0f).r * greenW.z;
     float3 c = max(linInTex.Load(int3(dtid.xy, 0)).rgb, 0.0f);
     if (hR > 1e-6f || hG > 1e-6f) {
         float amount = redW.w;
         float mask = 1.0f / (1.0f + 0.88f * max(c.r, c.g));
-        c.r = min(c.r + amount * mask * hR, 65000.0f);
-        c.g = min(c.g + amount * mask * hG, 65000.0f);
-        c.b = min(c.b + amount * mask * (hG * 0.06f), 65000.0f);
+        c.r += amount * mask * hR;
+        c.g += amount * mask * hG;
+        c.b += amount * mask * (hG * greenW.w);
     }
     linOutTex[dtid.xy] = float4(c, 1.0f);
 }
@@ -560,7 +594,7 @@ float sampleGrainCurve16(int baseIdx, float d) {
 void main(uint3 dtid : SV_DispatchThreadID) {
     if (dtid.x >= u0.x || dtid.y >= u0.y) return;
     float3 lin = max(linTex.Load(int3(dtid.xy, 0)).rgb, 0.0f);
-    float3 r2020 = linearSrgbToRec2020(lin) * f0.x;
+    float3 r2020 = lin * f0.x;
     float3 cct = float3(
         linearToAcescct(r2020.r),
         linearToAcescct(r2020.g),
@@ -660,6 +694,7 @@ cbuffer AcutanceCB : register(b0) {
 Texture2D<float4> baseTex : register(t0);
 Texture2D<float4> hiTex : register(t1);
 Texture2D<float4> hiBlurTex : register(t2);
+SamplerState linSamp : register(s0);
 RWTexture2D<float4> outTex : register(u0);
 
 [numthreads(16, 16, 1)]
@@ -668,10 +703,129 @@ void main(uint3 dtid : SV_DispatchThreadID) {
     float3 base = baseTex.Load(int3(dtid.xy, 0)).rgb;
     float3 hi = hiTex.Load(int3(dtid.xy, 0)).rgb;
     if (f0.y > 1e-4f) {
-        float3 hb = hiBlurTex.Load(int3(dtid.xy, 0)).rgb;
+        float hw = float((u0.x + 1u) / 2u);
+        float hh = float((u0.y + 1u) / 2u);
+        float2 uv = float2((float(dtid.x) * 0.5f + 0.5f) / hw, (float(dtid.y) * 0.5f + 0.5f) / hh);
+        float3 hb = hiBlurTex.SampleLevel(linSamp, uv, 0.0f).rgb;
         hi += f0.y * (hi - hb);
     }
     outTex[dtid.xy] = float4(saturate(base + hi * f0.x), 1.0f);
+}
+#endif
+)HLSL";
+
+// Split A2 Spatial kernels into their own HLSL chunk to stay well below MSVC's 16KB C2026 limit.
+inline constexpr const char* kD3D11AnalogShaderFilmSpatial = R"HLSL(
+#ifdef KERNEL_MTF_BLUR_H
+cbuffer MtfBlurCB : register(b0) {
+    int4 dims; // width, height, radius, 0
+    float4 cfg; // mtfStrength, 0, 0, 0
+    float4 weights[17];
+};
+Texture2D<float4> srcTex : register(t0);
+RWTexture2D<float4> dstTex : register(u0);
+
+[numthreads(16, 16, 1)]
+void main(uint3 dtid : SV_DispatchThreadID) {
+    if (int(dtid.x) >= dims.x || int(dtid.y) >= dims.y) return;
+    int x = int(dtid.x);
+    float3 sum = srcTex.Load(int3(x, int(dtid.y), 0)).rgb * weights[0].rgb;
+    for (int d = 1; d <= dims.z; ++d) {
+        float3 wk = weights[d].rgb;
+        int sx1 = clamp(x - d, 0, dims.x - 1);
+        int sx2 = clamp(x + d, 0, dims.x - 1);
+        sum += (srcTex.Load(int3(sx1, int(dtid.y), 0)).rgb + srcTex.Load(int3(sx2, int(dtid.y), 0)).rgb) * wk;
+    }
+    dstTex[dtid.xy] = float4(sum, 1.0f);
+}
+#endif
+
+#ifdef KERNEL_MTF_BLUR_V
+cbuffer MtfBlurCB : register(b0) {
+    int4 dims; // width, height, radius, 0
+    float4 cfg; // mtfStrength, 0, 0, 0
+    float4 weights[17];
+};
+Texture2D<float4> srcBlurH : register(t0);
+Texture2D<float4> origTex : register(t1);
+RWTexture2D<float4> dstTex : register(u0);
+
+[numthreads(16, 16, 1)]
+void main(uint3 dtid : SV_DispatchThreadID) {
+    if (int(dtid.x) >= dims.x || int(dtid.y) >= dims.y) return;
+    int y = int(dtid.y);
+    float3 sum = srcBlurH.Load(int3(int(dtid.x), y, 0)).rgb * weights[0].rgb;
+    for (int d = 1; d <= dims.z; ++d) {
+        float3 wk = weights[d].rgb;
+        int sy1 = clamp(y - d, 0, dims.y - 1);
+        int sy2 = clamp(y + d, 0, dims.y - 1);
+        sum += (srcBlurH.Load(int3(int(dtid.x), sy1, 0)).rgb + srcBlurH.Load(int3(int(dtid.x), sy2, 0)).rgb) * wk;
+    }
+    float3 orig = origTex.Load(int3(int(dtid.x), y, 0)).rgb;
+    dstTex[dtid.xy] = float4(max(orig + (sum - orig) * cfg.x, 0.0f), 1.0f);
+}
+#endif
+
+#ifdef KERNEL_FILM_PIERCE_CANVAS
+cbuffer FilmPierceCanvasCB : register(b0) {
+    uint4 u0; // srcWidth, srcHeight, dstWidth, dstHeight
+    uint4 u1; // canvasDiv, 0, 0, 0
+    float4 f0; // halThreshold, halKnee, 0, 0
+};
+Texture2D<float4> expTex : register(t0);
+RWTexture2D<float4> canvasTex : register(u0);
+
+[numthreads(16, 16, 1)]
+void main(uint3 dtid : SV_DispatchThreadID) {
+    if (dtid.x >= u0.z || dtid.y >= u0.w) return;
+    uint x0 = dtid.x * u1.x;
+    uint y0 = dtid.y * u1.x;
+    uint x1 = min(u0.x, x0 + u1.x);
+    uint y1 = min(u0.y, y0 + u1.x);
+    float sum = 0.0f;
+    float cnt = 0.0f;
+    for (uint y = y0; y < y1; ++y) {
+        for (uint x = x0; x < x1; ++x) {
+            float3 c = max(expTex.Load(int3(int(x), int(y), 0)).rgb, 0.0f);
+            float lum = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+            float maxCh = max(c.r, max(c.g, c.b));
+            float sig = max(lum, maxCh * 0.64f);
+            float soft = clamp(sig - f0.x + f0.y, 0.0f, 2.0f * f0.y);
+            float ex = min(65000.0f, (soft * soft) / (4.0f * f0.y + 1e-5f) + max(0.0f, sig - f0.x - f0.y));
+            sum += ex;
+            cnt += 1.0f;
+        }
+    }
+    float avg = sum / max(cnt, 1.0f);
+    canvasTex[dtid.xy] = float4(avg, avg, avg, 1.0f);
+}
+#endif
+
+#ifdef KERNEL_DIR_STEP
+cbuffer DirStepCB : register(b0) {
+    uint4 u0; // width, height, 0, 0
+    float4 f0; // dirStrength, w0, wCross, blendOrig
+};
+Texture2D<float4> origTex : register(t0);
+Texture2D<float4> curTex : register(t1);
+Texture2D<float4> blurHalf : register(t2);
+SamplerState linSamp : register(s0);
+RWTexture2D<float4> outTex : register(u0);
+
+[numthreads(16, 16, 1)]
+void main(uint3 dtid : SV_DispatchThreadID) {
+    if (dtid.x >= u0.x || dtid.y >= u0.y) return;
+    float hw = float((u0.x + 1u) / 2u);
+    float hh = float((u0.y + 1u) / 2u);
+    float2 uv = float2((float(dtid.x) * 0.5f + 0.5f) / hw, (float(dtid.y) * 0.5f + 0.5f) / hh);
+    float3 b = blurHalf.SampleLevel(linSamp, uv, 0.0f).rgb;
+    float3 cur = curTex.Load(int3(dtid.xy, 0)).rgb;
+    float3 orig = origTex.Load(int3(dtid.xy, 0)).rgb;
+    float3 diff = cur - b;
+    float3 delta = f0.y * diff - f0.z * 0.5f * float3(diff.g + diff.b, diff.r + diff.b, diff.r + diff.g);
+    float3 base = lerp(cur, orig, f0.w);
+    float3 res = saturate(base + f0.x * (1.0f - f0.w) * delta);
+    outTex[dtid.xy] = float4(res, 1.0f);
 }
 #endif
 )HLSL";
@@ -899,6 +1053,9 @@ void main(uint3 dtid : SV_DispatchThreadID) {
     } else {
         filmDisplay = float3(srgbEncode(c.r), srgbEncode(c.g), srgbEncode(c.b));
     }
+    if (u2.y != 0u) {
+        filmDisplay = float3(filmDisplay.g, filmDisplay.g, filmDisplay.g);
+    }
 
     if (f0.w >= 0.9999f) {
         displayOut[idx] = saturate(filmDisplay);
@@ -915,12 +1072,14 @@ void main(uint3 dtid : SV_DispatchThreadID) {
 
 inline std::string buildD3D11AnalogShaderSource() {
     std::string s;
-    s.reserve(32768);
+    s.reserve(40960);
     s += kD3D11AnalogShaderCommon;
     s += '\n';
     s += kD3D11AnalogShaderDiffusion;
     s += '\n';
     s += kD3D11AnalogShaderFilm;
+    s += '\n';
+    s += kD3D11AnalogShaderFilmSpatial;
     s += '\n';
     s += kD3D11AnalogShaderFilmFinish;
     return s;

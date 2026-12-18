@@ -34,7 +34,9 @@ for resource in FilmIcons MasterRecipeIcons MasterRecipes; do
     mkdir -p "$APP/Contents/Resources/$resource"
     cp -R "$ROOT/RawLabMac/Resources/$resource/." "$APP/Contents/Resources/$resource/"
 done
-mkdir -p "$APP/Contents/Resources/LUTs"
+mkdir -p "$APP/Contents/Resources/LUTs" "$APP/Contents/Resources/AnalogAssets" "$APP/Contents/Resources/Licenses"
+cp "$ROOT/Shared/AnalogAssets/film_pack_v4.rfilm" "$ROOT/Shared/AnalogAssets/diffusion_catalog.roptics" "$APP/Contents/Resources/AnalogAssets/"
+cp "$ROOT/RawLabMac/Resources/ThirdPartyNotices.md" "$APP/Contents/Resources/Licenses/"
 for lut in "$ROOT"/lutools/flog-2-new/*.cube; do
     case "$lut" in *FLog2-709*|*to_WDR*) continue ;; esac
     cp "$lut" "$APP/Contents/Resources/LUTs/"
