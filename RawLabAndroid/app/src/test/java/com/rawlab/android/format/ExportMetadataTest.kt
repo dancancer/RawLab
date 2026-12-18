@@ -211,4 +211,95 @@ class ExportMetadataTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test fun lensSerialNumber0xA435ReadsWritesAndStripsInTiffJpegAndPng() {
+        val dir = java.nio.file.Files.createTempDirectory("rawlab-lens-serial").toFile()
+        try {
+            val minimalTiffLe = byteArrayOf(
+                0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            )
+            val minimalJpeg = byteArrayOf(
+                0xFF.toByte(), 0xD8.toByte(),
+                0xFF.toByte(), 0xE1.toByte(), 0x00, 0x16,
+                0x45, 0x78, 0x69, 0x66, 0x00, 0x00,
+            ) + minimalTiffLe + byteArrayOf(0xFF.toByte(), 0xD9.toByte())
+            val exifChunkType = "eXIf".toByteArray(Charsets.US_ASCII)
+            val exifCrc = java.util.zip.CRC32().apply { update(exifChunkType); update(minimalTiffLe) }.value.toInt()
+            val ihdrData = ByteArray(13).apply { this[3] = 1; this[7] = 1; this[8] = 8; this[9] = 2 }
+            val ihdrCrc = java.util.zip.CRC32().apply { update("IHDR".toByteArray()); update(ihdrData) }.value.toInt()
+            val iendCrc = java.util.zip.CRC32().apply { update("IEND".toByteArray()) }.value.toInt()
+            fun be32(v: Int) = java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.BIG_ENDIAN).putInt(v).array()
+            val minimalPng = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) +
+                be32(13) + "IHDR".toByteArray() + ihdrData + be32(ihdrCrc) +
+                be32(minimalTiffLe.size) + exifChunkType + minimalTiffLe + be32(exifCrc) +
+                be32(0) + "IEND".toByteArray() + be32(iendCrc)
+
+            for ((ext, initial) in listOf("jpg" to minimalJpeg, "png" to minimalPng)) {
+                val file = java.io.File(dir, "sample.$ext").apply { writeBytes(initial) }
+                assertNull(ExifLensSerialSupport.readFromFile(file))
+
+                ExifLensSerialSupport.writeToImage(file, "LENS-SN-456")
+                assertEquals("LENS-SN-456", ExifLensSerialSupport.readFromFile(file))
+
+                ExifLensSerialSupport.writeToImage(file, "SN1")
+                assertEquals("SN1", ExifLensSerialSupport.readFromFile(file))
+
+                ExifLensSerialSupport.stripFromImage(file)
+                assertNull(ExifLensSerialSupport.readFromFile(file))
+                assertFalse(file.readBytes().decodeToString().contains("LENS-SN-456"))
+                assertFalse(file.readBytes().decodeToString().contains("SN1"))
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun lensSerialNumber0xA435Respects16MiBBoundedSourceExifBudget() {
+        val dir = java.nio.file.Files.createTempDirectory("rawlab-lens-serial-bounded").toFile()
+        try {
+            fun writeSparseTiffWithLensSerial(
+                file: java.io.File,
+                length: Long,
+                ifd0Offset: Long,
+                serialValueOffset: Long,
+            ) {
+                val serial = "LENS-SN-80M\u0000".toByteArray(Charsets.US_ASCII)
+                val base = ifd0Offset.toInt()
+                val exifIfd = base + 2 + 12 + 4
+                val buf = java.nio.ByteBuffer.allocate(64).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                buf.putShort(1)
+                buf.putShort(0x8769.toShort()).putShort(4).putInt(1).putInt(exifIfd)
+                buf.putInt(0)
+                buf.putShort(1)
+                buf.putShort(0xA435.toShort()).putShort(2).putInt(serial.size).putInt(serialValueOffset.toInt())
+                buf.putInt(0)
+                java.io.RandomAccessFile(file, "rw").use { out ->
+                    out.setLength(length)
+                    out.write(java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                        .put('I'.code.toByte()).put('I'.code.toByte()).putShort(42).putInt(base).array())
+                    out.seek(ifd0Offset)
+                    out.write(buf.array(), 0, buf.position())
+                    out.seek(serialValueOffset)
+                    out.write(serial)
+                }
+            }
+
+            val near = java.io.File(dir, "near-80m.tif").also {
+                writeSparseTiffWithLensSerial(it, length = 80L shl 20, ifd0Offset = 8L, serialValueOffset = 128L)
+            }
+            val farIfd = java.io.File(dir, "far-ifd-80m.tif").also {
+                writeSparseTiffWithLensSerial(it, length = 80L shl 20, ifd0Offset = 32L shl 20, serialValueOffset = (32L shl 20) + 128L)
+            }
+            val farVal = java.io.File(dir, "far-val-80m.tif").also {
+                writeSparseTiffWithLensSerial(it, length = 80L shl 20, ifd0Offset = 8L, serialValueOffset = 32L shl 20)
+            }
+
+            assertEquals("LENS-SN-80M", checkNotNull(ExportMetadata.readSource(near)).getAttribute(ExifInterface.TAG_LENS_SERIAL_NUMBER))
+            assertNull(checkNotNull(ExportMetadata.readSource(farIfd)).getAttribute(ExifInterface.TAG_LENS_SERIAL_NUMBER))
+            assertNull(checkNotNull(ExportMetadata.readSource(farVal)).getAttribute(ExifInterface.TAG_LENS_SERIAL_NUMBER))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

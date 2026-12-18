@@ -7,18 +7,18 @@ release notes include assets, installation requirements and validation limits.
 
 ### Added
 
-- **Clean-Room RawLab Analog Darkroom (`A0`–`A6`: `#883`, `#885`, `#896`, `#918`, `#919`, `#927`, `#942`, `#943`, `#944`)**:
+- **Clean-Room RawLab Analog Darkroom (`A0`–`A6`: `#880`, `#883`, `#885`, `#896`, `#918`, `#919`, `#927`, `#942`, `#943`, `#944`)**:
   Statically compiled clean-room `lutools/src/analog/` engine (`GPL-3.0-only`,
   zero standalone dynamic engine binaries) with provenance-verified
   `Shared/AnalogAssets/` (`film_pack_v4.rfilm`, `diffusion_catalog.roptics`, and
-  manifests), 20 spectral film stocks (`display_name` presentation with
+  manifests from 23 digitized datasheets), 20 spectral film stocks (`display_name` presentation with
   canonical JSON `name` persistence), 5 trademark-free optical diffusion
   families, `A2` 3-GPU/CPU spatial optics + `2048px` halation canvas, `A3`
   physical negative scan (`output_mode`, `edit-json-v26`) with 8 built-in quick
   presets and `1e-4` `"Custom"` fallback, `A4` digitized RMS/PGI 3-way coupled
   grain, 4-platform `ThirdPartyNotices` & in-app notice viewers, and
   `scripts/ci/test_a6_license_audit.py`.
-- **Agent Provenance, Desktop IPC Takeover & Darkroom Assistant (`#784`, `#887`, `#893`, `#895`, `#902`, `#922`)**:
+- **Agent Provenance, Desktop IPC Takeover & Darkroom Assistant (`#784`, `#884`, `#887`, `#893`, `#895`, `#902`, `#922`)**:
   Track A shared contracts, `v25` self-describing CLI/`rawlab_mcp` specs and
   provenance writes, `#784` VLM Darkroom Assistant with 4-fold guardrails and
   single-source `lutools` scope metrics/histograms (`#902`), desktop
@@ -29,7 +29,7 @@ release notes include assets, installation requirements and validation limits.
   Single-source `lutools` Waveform, RGB Parade, and Vectorscope engine + read-only
   C ABI (`#889`), plus macOS (`#891`) and Windows (`#894`) Pro Scopes panels
   synchronizing up to 4 live probe anchors across Tone Curve edits.
-- **Export Privacy, Android Compact Format Selector & JPEG Quality/Size Estimation (`#884`, `#886`, `#892`, `#930`)**:
+- **Export Privacy, Android Compact Format Selector & JPEG Quality/Size Estimation (`#886`, `#892`, `#930`)**:
   GPS location & camera serial/owner privacy toggles across `lutools` and all
   four platforms, unified compact Android format selector, cross-platform JPEG
   quality (`1–100`) with async native encoded-size estimation, and Android 16 MiB
@@ -44,7 +44,7 @@ release notes include assets, installation requirements and validation limits.
   `EditorModel`, `EditorView`, `photo_pipeline_stages`, `AdjustmentTransfer`,
   and `AnalogDarkroomControls`.
 
-Version `0.18.0`, build `34`. See the
+Version `0.18.0`, build `35`. See the
 [release notes](docs/releases/v0.18/v0.18.0.md) for compatibility, known
 issues, and coverage.
 

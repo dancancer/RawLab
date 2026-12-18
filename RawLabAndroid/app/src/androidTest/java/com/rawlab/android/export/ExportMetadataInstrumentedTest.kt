@@ -15,6 +15,7 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import com.rawlab.android.format.ExifLensSerialSupport
 import com.rawlab.android.format.ExportColorSpace
 import com.rawlab.android.format.ExportMetadata
 
@@ -42,6 +43,8 @@ class ExportMetadataInstrumentedTest {
         source.setLatLong(7.88, 98.39)
         source.setAltitude(12.5)
         source.saveAttributes()
+        ExifLensSerialSupport.writeToImage(input, "LENS-SN-456")
+        assertEquals("LENS-SN-456", ExifLensSerialSupport.readFromFile(input))
         val original = input.readBytes()
         try {
             for ((extension, format) in listOf("jpg" to Bitmap.CompressFormat.JPEG, "png" to Bitmap.CompressFormat.PNG)) {
@@ -58,6 +61,7 @@ class ExportMetadataInstrumentedTest {
                     assertNull(result.latLong)
                     assertNull(result.getAttribute(TAG_BODY_SERIAL_NUMBER))
                     assertNull(result.getAttribute(TAG_LENS_SERIAL_NUMBER))
+                    assertNull(ExifLensSerialSupport.readFromFile(output))
                     assertNull(result.getAttribute(TAG_CAMERA_OWNER_NAME))
                     assertEquals(ORIENTATION_NORMAL, result.getAttributeInt(TAG_ORIENTATION, 0))
                     assertEquals(32, result.getAttributeInt(TAG_PIXEL_X_DIMENSION, 0))
@@ -73,28 +77,34 @@ class ExportMetadataInstrumentedTest {
                     assertArrayEquals(original, input.readBytes())
                 } finally { output.delete() }
             }
-            for ((incLoc, incSer) in listOf(true to false, false to true, true to true)) {
-                val output = File(directory, "metadata-privacy-$incLoc-$incSer.jpg")
-                try {
-                    writeImage(output, Bitmap.CompressFormat.JPEG, 32, 24)
-                    ExportMetadata.preserve(input, output, includeLocation = incLoc, includeSerialNumbers = incSer)
-                    val result = ExifInterface(output)
-                    if (incLoc) {
-                        assertArrayEquals(doubleArrayOf(7.88, 98.39), result.latLong, .000001)
-                        assertEquals(12.5, result.getAltitude(0.0), .000001)
-                    } else {
-                        assertNull(result.latLong)
-                    }
-                    if (incSer) {
-                        assertEquals("BODY-SN-123", result.getAttribute(TAG_BODY_SERIAL_NUMBER))
-                        assertEquals("LENS-SN-456", result.getAttribute(TAG_LENS_SERIAL_NUMBER))
-                        assertEquals("Fixture Owner", result.getAttribute(TAG_CAMERA_OWNER_NAME))
-                    } else {
-                        assertNull(result.getAttribute(TAG_BODY_SERIAL_NUMBER))
-                        assertNull(result.getAttribute(TAG_LENS_SERIAL_NUMBER))
-                        assertNull(result.getAttribute(TAG_CAMERA_OWNER_NAME))
-                    }
-                } finally { output.delete() }
+            for ((extension, format) in listOf("jpg" to Bitmap.CompressFormat.JPEG, "png" to Bitmap.CompressFormat.PNG)) {
+                for ((incLoc, incSer) in listOf(true to false, false to true, true to true)) {
+                    val output = File(directory, "metadata-privacy-$incLoc-$incSer.$extension")
+                    try {
+                        writeImage(output, format, 32, 24)
+                        val pngData = if (extension == "png") pngImageData(output) else null
+                        ExportMetadata.preserve(input, output, includeLocation = incLoc, includeSerialNumbers = incSer)
+                        val result = ExifInterface(output)
+                        if (incLoc) {
+                            assertArrayEquals(doubleArrayOf(7.88, 98.39), result.latLong, .000001)
+                            assertEquals(12.5, result.getAltitude(0.0), .000001)
+                        } else {
+                            assertNull(result.latLong)
+                        }
+                        if (incSer) {
+                            assertEquals("BODY-SN-123", result.getAttribute(TAG_BODY_SERIAL_NUMBER))
+                            assertEquals("LENS-SN-456", ExifLensSerialSupport.readFromFile(output))
+                            assertEquals("Fixture Owner", result.getAttribute(TAG_CAMERA_OWNER_NAME))
+                        } else {
+                            assertNull(result.getAttribute(TAG_BODY_SERIAL_NUMBER))
+                            assertNull(result.getAttribute(TAG_LENS_SERIAL_NUMBER))
+                            assertNull(ExifLensSerialSupport.readFromFile(output))
+                            assertNull(result.getAttribute(TAG_CAMERA_OWNER_NAME))
+                            assertFalse(output.readBytes().decodeToString().contains("LENS-SN-456"))
+                        }
+                        if (pngData != null) assertArrayEquals(pngData, pngImageData(output))
+                    } finally { output.delete() }
+                }
             }
         } finally { input.delete() }
     }

@@ -11,8 +11,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>RawLab</AssemblyName>
     <Version>0.18.0</Version>
-    <FileVersion>0.18.0.34</FileVersion>
-    <InformationalVersion>0.18.0+build.34</InformationalVersion>
+    <FileVersion>0.18.0.35</FileVersion>
+    <InformationalVersion>0.18.0+build.35</InformationalVersion>
     <RawLabUpdateTrustFile Condition="'$(RawLabUpdateTrustFile)' == ''">$(MSBuildThisFileDirectory)Updates/UpdateTrust.json</RawLabUpdateTrustFile>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
     <RawLabPrepareBundledLuts Condition="'$(RawLabPrepareBundledLuts)' == ''">true</RawLabPrepareBundledLuts>
