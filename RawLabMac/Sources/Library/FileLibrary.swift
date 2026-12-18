@@ -9,7 +9,7 @@ struct DirectoryContents {
     let photos: [URL]
     static let rawExtensions: Set<String> = ["arw", "arq", "dng", "nef", "nrw", "cr2", "cr3", "crw", "raf",
         "rw2", "rwl", "orf", "pef", "srw", "raw", "3fr", "fff", "iiq", "mos", "srf", "sr2", "mrw", "kdc", "dcr", "erf", "x3f"]
-    static let supportedExtensions = rawExtensions.union(["jpg", "jpeg", "png", "tif", "tiff", "heif", "heic"])
+    static let supportedExtensions = rawExtensions.union(["jpg", "jpeg", "png", "tif", "tiff", "heif", "heic", "hif"])
 
     static func photoURLs(from urls: [URL]) -> [URL] {
         var seen = Set<URL>()

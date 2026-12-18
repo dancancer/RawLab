@@ -159,20 +159,20 @@ size_t scanPathTail(const std::string& s, size_t pos) noexcept {
     return cur;
 }
 
-const std::unordered_set<std::string>& mediaTextExtensions35() {
+const std::unordered_set<std::string>& mediaTextExtensions() {
     static const std::unordered_set<std::string> kExts = {
         "3fr", "arq", "arw", "cr2", "cr3", "crw", "dcr", "dng", "erf", "fff",
-        "heic", "heif", "iiq", "jpeg", "jpg", "kdc", "mos", "mrw", "nef", "nrw",
+        "heic", "heif", "hif", "iiq", "jpeg", "jpg", "kdc", "mos", "mrw", "nef", "nrw",
         "orf", "pef", "png", "raf", "raw", "rw2", "rwl", "sr2", "srf", "srw",
         "tif", "tiff", "x3f", "cube", "dcp"
     };
     return kExts;
 }
 
-const std::unordered_set<std::string>& allowedPhotoExtensions33() {
+const std::unordered_set<std::string>& allowedPhotoExtensions() {
     static const std::unordered_set<std::string> kExts = {
         "3fr", "arq", "arw", "cr2", "cr3", "crw", "dcr", "dng", "erf", "fff",
-        "heic", "heif", "iiq", "jpeg", "jpg", "kdc", "mos", "mrw", "nef", "nrw",
+        "heic", "heif", "hif", "iiq", "jpeg", "jpg", "kdc", "mos", "mrw", "nef", "nrw",
         "orf", "pef", "png", "raf", "raw", "rw2", "rwl", "sr2", "srf", "srw",
         "tif", "tiff", "x3f"
     };
@@ -362,13 +362,12 @@ bool isMediaBareBoundaryBefore(const std::string& s, size_t idx) noexcept {
 }
 
 std::string replaceBareMediaFilenames(const std::string& input) {
-    const auto& exts = mediaTextExtensions35();
+    const auto& exts = mediaTextExtensions();
     std::string out;
     out.reserve(input.size());
     size_t i = 0;
     while (i < input.size()) {
         if (isMediaBareStartByte(input, i) && isMediaBareBoundaryBefore(input, i)) {
-            // Scan candidate filename until stop char
             size_t j = i;
             size_t lastDot = std::string::npos;
             while (j < input.size() && !isPathLeafStop(static_cast<unsigned char>(input[j]))) {
@@ -624,7 +623,7 @@ std::string DiagnosticRedactor::cleanIdentifier(const std::string& value, const 
 
 std::string DiagnosticRedactor::allowedExtension(const std::string& suffix) {
     const std::string lower = store::asciiLower(suffix);
-    return allowedPhotoExtensions33().count(lower) > 0 ? lower : "unknown";
+    return allowedPhotoExtensions().count(lower) > 0 ? lower : "unknown";
 }
 
 std::map<std::string, std::string> DiagnosticRedactor::redactedContext(

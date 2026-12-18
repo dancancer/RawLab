@@ -158,7 +158,7 @@ struct HDRSourceInfo {
     static func probe(_ url: URL, onSDRFallback: () -> Void = {}, supportsHDR: Bool = systemSupportsHDR,
                       allowSDRFallback: Bool = true,
                       nativeProbe: NativeProbe = sony2fuji_hdr_probe) throws -> HDRSourceInfo? {
-        guard ["jpg","jpeg","heic","heif"].contains(url.pathExtension.lowercased()) else { return nil }
+        guard ["jpg", "jpeg", "heic", "heif", "hif"].contains(url.pathExtension.lowercased()) else { return nil }
         var info=sony2fuji_hdr_source_info_v1()
         info.version=1; info.struct_size=UInt32(MemoryLayout.size(ofValue:info))
         var diagnostic=sony2fuji_hdr_diagnostic_v1()

@@ -586,8 +586,9 @@ extension RawEditorViewModel {
     private static func isLikelyRawURL(_ url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
         let rawExtensions: Set<String> = [
-            "arw", "srf", "sr2", "dng", "cr2", "cr3", "nef", "nrw",
-            "raf", "orf", "rw2", "pef", "srw", "x3f", "3fr", "fff", "iiq", "raw"
+            "3fr", "arq", "arw", "cr2", "cr3", "crw", "dcr", "dng", "erf", "fff",
+            "iiq", "kdc", "mos", "mrw", "nef", "nrw", "orf", "pef", "raf", "raw",
+            "rw2", "rwl", "sr2", "srf", "srw", "x3f"
         ]
         if rawExtensions.contains(ext) { return true }
         let probed = url.path.withCString { rawlab_probe_raw_file($0) }
