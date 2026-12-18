@@ -217,7 +217,9 @@ Run once after enabling a pool, and again after changing the dispatcher, launche
    and `stopping this runner`, and no `PRE-RAN` and no `ALWAYS-RAN` anywhere in the log; the job
    ends failed. On the mini, `pgrep -fl Runner.` shows no runner of that name and the launcher log
    says it exited. Delete the registration if it is still listed, cancel the run and start the
-   dispatcher again (`pct exec 104 -- systemctl start rawlab-jit-dispatcher`).
+   dispatcher again (`pct exec 104 -- systemctl start rawlab-jit-dispatcher`). Before the Windows
+   pool is enabled, run this drill on the Windows host (125) too: `job-started.ps1` kills the runner
+   one process at a time like the guard, but no test here executes PowerShell.
 6. On a trusted local job, the log shows the job-started hook and
    `Local runner guard: run <id> of dancancer/RawLab accepted`.
 7. As `rawlab-ci` on the Mac mini: `test -w /usr/local/libexec/rawlab-jit/job-started.sh` and

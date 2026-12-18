@@ -27,13 +27,51 @@ try {
 }
 if ($status -eq 0) { exit 0 }
 Write-Output "::error::Local runner guard did not accept this job (exit $status); stopping this runner."
+# Same targets and order as runner_job_guard.py: Runner.Worker first (it runs the job's steps), then
+# the chain from the launcher's process (pid file) down to this script's parent. One process per
+# taskkill and no /T: every target is an ancestor of this script, so a tree kill would end this
+# script (and taskkill) before the list is done.
 $taskkill = Join-Path $env:SystemRoot 'System32\taskkill.exe'
-try {
-  $parent = (Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId
-  & $taskkill /T /F /PID $parent | Out-Null
-} catch {}
+$runner = 0
 try {
   $runner = [int](Get-Content -LiteralPath (Join-Path (Split-Path -Parent $expectation) 'pid') -TotalCount 1)
-  & $taskkill /T /F /PID $runner | Out-Null
 } catch {}
+$table = @{}
+try {
+  foreach ($item in Get-CimInstance Win32_Process) {
+    $table[[int]$item.ProcessId] = @([int]$item.ParentProcessId, [string]$item.Name)
+  }
+} catch {}
+$chain = New-Object 'System.Collections.Generic.List[int]'
+$current = $PID
+while ($table.ContainsKey($current) -and $chain.Count -lt 64) {
+  $parent = $table[$current][0]
+  if ($parent -le 4 -or $parent -eq $PID -or $chain.Contains($parent)) { break }
+  $chain.Add($parent)
+  if ($parent -eq $runner) { break }
+  $current = $parent
+}
+$targets = New-Object 'System.Collections.Generic.List[int]'
+if ($runner -gt 4 -and $chain.Contains($runner)) {
+  foreach ($id in $chain) { $targets.Add($id) }
+} else {
+  # Without a usable pid file: the Runner.* ancestors and the recorded pid, never anything above.
+  foreach ($id in $chain) {
+    if ($table.ContainsKey($id) -and $table[$id][1] -match '^Runner\.(Worker|Listener)') { $targets.Add($id) }
+  }
+  if ($runner -gt 4) { $targets.Add($runner) }
+}
+$ordered = New-Object 'System.Collections.Generic.List[int]'
+foreach ($id in $targets) {
+  if ($table.ContainsKey($id) -and $table[$id][1] -match '^Runner\.Worker' -and -not $ordered.Contains($id)) {
+    $ordered.Add($id)
+  }
+}
+for ($index = $targets.Count - 1; $index -ge 0; $index--) {
+  $id = $targets[$index]
+  if ($id -ne $PID -and -not $ordered.Contains($id)) { $ordered.Add($id) }
+}
+foreach ($id in $ordered) {
+  try { & $taskkill /F /PID $id | Out-Null } catch {}
+}
 exit $status

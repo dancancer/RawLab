@@ -277,6 +277,20 @@ echo ran > "$OUT/always-step"
         self.assertIn("Join-Path $PSScriptRoot 'runner_job_guard.py'", text)
         self.assertIn("if ($status -eq 0) { exit 0 }", text)
         self.assertIn("taskkill.exe", text)
+        # Review L-3: like the guard on Windows, one process per taskkill and no tree kill (a /T kill
+        # from inside the tree ends this script first), Runner.Worker first, then the chain from the
+        # launcher's process (pid file) down, never this script.
+        code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        self.assertNotRegex(code, r"(?i)taskkill[^\n]*/T\b")
+        self.assertIn("try { & $taskkill /F /PID $id | Out-Null } catch {}", text)
+        self.assertEqual(text.count("& $taskkill"), 1)
+        workers = text.index("$table[$id][1] -match '^Runner\\.Worker'")
+        rest = text.index("for ($index = $targets.Count - 1; $index -ge 0; $index--)")
+        kill = text.index("foreach ($id in $ordered)")
+        self.assertLess(workers, rest)
+        self.assertLess(rest, kill)
+        self.assertIn("if ($parent -eq $runner) { break }", text)
+        self.assertIn("if ($id -ne $PID -and -not $ordered.Contains($id))", text)
         for name in guard.PASSED_VARIABLES:
             self.assertIn(f"'{name}'", text)
 
