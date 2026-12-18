@@ -162,7 +162,7 @@ int main() {
     const std::string& hdrSurface = hdr::d3d11HdrDisplaySurfaceShaderSource();
     const std::string analog = rawlab::analog::buildD3D11AnalogShaderSource();
 
-    // 上限表：lutools 生产代码运行时编译的全部入口（目前 86 个，来自 d3d11_photo.cpp、d3d11_denoise.cpp、
+    // 上限表：lutools 生产代码运行时编译的全部入口（目前 87 个，来自 d3d11_photo.cpp、d3d11_denoise.cpp、
     // d3d11_hdr.cpp、d3d11_analog.cpp）。新增入口必须在这里加一行，scripts/ci/test_d3d11_shader_ceilings.py
     // 会逐项比对两边的（源名, 入口）集合。RawLabWindows/Rendering/HDR/Native.cpp 运行时另编译 2 个小入口
     // （HDR 呈现的 vs/ps），不收录：收录会让 lutools 的测试依赖 RawLabWindows 的源码，
@@ -259,7 +259,8 @@ int main() {
         {"KERNEL_STOCK_GRAIN", &analog, "main", "cs_5_0", "KERNEL_STOCK_GRAIN", 60 * KiB, kFloorMs},
         {"KERNEL_ACUTANCE_SUB", &analog, "main", "cs_5_0", "KERNEL_ACUTANCE_SUB", kFloorBytes, kFloorMs},
         {"KERNEL_ACUTANCE_APPLY", &analog, "main", "cs_5_0", "KERNEL_ACUTANCE_APPLY", kFloorBytes, kFloorMs},
-        {"KERNEL_FILM_FINISH", &analog, "main", "cs_5_0", "KERNEL_FILM_FINISH", 32 * KiB, kFloorMs},
+        {"KERNEL_SCAN_AUTOWB", &analog, "main", "cs_5_0", "KERNEL_SCAN_AUTOWB", 20 * KiB, kFloorMs},
+        {"KERNEL_FILM_FINISH", &analog, "main", "cs_5_0", "KERNEL_FILM_FINISH", 40 * KiB, kFloorMs},
     };
     const std::vector<CbufferLayout> cbufferLayouts = {
         {&kD3DSpatialShader, "SpatialParamsBuffer", sizeof(SpatialGpuParams)},
