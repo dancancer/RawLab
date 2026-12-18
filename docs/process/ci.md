@@ -160,8 +160,11 @@ runner config at a time.
 
 Both install scripts take the commit to install and a `git archive` of it, refuse an archive made
 from another commit, verify every installed file by SHA-256, print what they do and can be run
-again safely. `install-mini-owner.sh` also checks that `rawlab-ci` can read but not write the
-installed files and loads the agent into `rawlab-ci`'s login session. `serve` refuses to start
+again safely. `install-mini-owner.sh` runs from the archive itself
+(`tar -xOf ~/rawlab-jit-mini.tar scripts/ci/jit/install-mini-owner.sh | sudo bash -s -- ...`), refuses
+a symlinked archive or one that `rawlab-ci` could replace (the file or any folder above it), copies
+it into a fresh root-owned folder and reads only that copy; it also checks that `rawlab-ci` can read
+but not write the installed files and loads the agent into `rawlab-ci`'s login session. `serve` refuses to start
 while the launcher, guard, wrapper or hook shell is owned or writable by its own account, and the
 hook path and shell folder come from the launcher's install directory, never from the config.
 

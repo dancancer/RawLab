@@ -718,10 +718,18 @@ class InstallScriptTests(unittest.TestCase):
                 self.assertIn("set -euo pipefail", text)
                 self.assertNotIn("/Users/", text)
         # The commit id inside an archive is only a label: the owner script runs as root and must not
-        # take an archive the CI account could swap.
+        # take an archive the CI account could swap (review T-7: the file or any folder above it),
+        # and reads only its own copy after checking.
         mini = (self.JIT / "install-mini-owner.sh").read_text()
-        self.assertIn('for path in "$archive" "$(dirname "$archive")"; do\n'
+        self.assertIn('  path="$archive_real"\n  while :; do\n'
                       '    if /usr/bin/sudo -u "$ACCOUNT" /bin/test -w "$path"; then', mini)
+        self.assertIn('    [ "$path" = / ] && break\n    path="$(dirname "$path")"\n', mini)
+        before, after = mini.split('/bin/cp "$archive_real" "$copy"\n', 1)
+        self.assertIn('stage="$(mktemp -d)"', before)
+        self.assertNotRegex(after, r'\$\{?archive(_real)?\b', "after the copy only the copy is read")
+        self.assertIn("' \"$copy\" \"$commit\" \"$stage\" || die", after)
+        self.assertIn("tar -xOf ~/rawlab-jit-mini.tar scripts/ci/jit/install-mini-owner.sh | \\\n"
+                      "#     sudo bash -s -- --commit", mini)
 
     def test_the_mini_gets_the_hook_shell_the_launcher_puts_first_on_path(self):
         # Review L-2: the launcher refuses to start a runner unless the hook's bash is this link.
@@ -766,6 +774,12 @@ class InstallScriptTests(unittest.TestCase):
                 self.assertIn("has no", missing.stderr)
                 short = self.run_script(script, self.archive(directory, members), commit="0123456")
                 self.assertNotEqual(short.returncode, 0)
+                if script == "install-mini-owner.sh":
+                    link = Path(directory, "link.tar")
+                    link.symlink_to(self.archive(directory, members))
+                    linked = self.run_script(script, link)
+                    self.assertNotEqual(linked.returncode, 0)
+                    self.assertIn("symbolic link", linked.stderr)
         if not ran:
             self.skipTest("no interpreter the install scripts use is present")
 

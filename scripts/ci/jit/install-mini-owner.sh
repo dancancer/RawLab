@@ -1,18 +1,21 @@
 #!/bin/bash
 # Owner step on the Mac mini for RawLab's local JIT runners (docs/process/ci.md, "Local runner
-# pools"). Run from an admin account, once per launcher update:
+# pools"). Build the archive from the commit to install, from a checkout you trust:
 #
-#   sudo bash install-mini-owner.sh --commit <40-hex commit> --archive <tar from git archive>
-#
-# Build the archive from the commit to install (any checkout of this repository):
-#
-#   git archive --format=tar -o rawlab-jit-mini.tar <commit> scripts/ci/jit_launcher.py \
+#   git archive --format=tar -o ~/rawlab-jit-mini.tar <commit> scripts/ci/jit_launcher.py \
 #     scripts/ci/runner_job_guard.py scripts/ci/jit/job-started.sh \
 #     scripts/ci/jit/com.rawlab.jit-launcher.plist scripts/ci/jit/install-mini-owner.sh
 #
-# Build it from your own checkout and keep it where the CI account cannot write; the script refuses
-# an archive or folder the CI account could change. It prints the SHA-256 of every file, to compare
-# with `git show <commit>:<path> | shasum -a 256` on a checkout you trust.
+# keep it in your own home folder (the CI account must not be able to write it or any folder above
+# it), and run this script from that same archive, as an admin, once per launcher update:
+#
+#   tar -xOf ~/rawlab-jit-mini.tar scripts/ci/jit/install-mini-owner.sh | \
+#     sudo bash -s -- --commit <40-hex commit> --archive ~/rawlab-jit-mini.tar
+#
+# The script refuses a symlinked archive and one that the CI account could replace (the file or any
+# folder above it), copies it into a fresh root-owned folder and reads only that copy from then on.
+# It prints the SHA-256 of every file, to compare with `git show <commit>:<path> | shasum -a 256` on
+# a checkout you trust.
 # It checks that the archive was made from that commit (git archive records the commit id),
 # installs the launcher, the job-started guard and its wrapper root-owned in
 # /usr/local/libexec/rawlab-jit, links shell/bash there to /bin/bash (the launcher puts that folder
@@ -51,22 +54,32 @@ while [ $# -gt 0 ]; do
   esac
 done
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die "--commit must be the full 40-character commit id"
-[ -f "$archive" ] || die "--archive $archive is not a file"
 [ -x "$PYTHON" ] || die "$PYTHON is missing: install the Command Line Tools (xcode-select --install)"
+[ ! -L "$archive" ] || die "--archive $archive is a symbolic link; pass the archive itself"
+[ -f "$archive" ] || die "--archive $archive is not a file"
 if [ "$dry_run" = 0 ] && [ "$(id -u)" != 0 ]; then die "run it with sudo"; fi
+# Read through the resolved path only, so no link on the way can be changed after the checks below.
+archive_real="$("$PYTHON" -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$archive")"
+[ -f "$archive_real" ] && [ ! -L "$archive_real" ] || die "$archive_real is not a regular file"
 # The commit id inside an archive is only a label: build the archive yourself and keep it where the
-# CI account cannot swap it.
+# CI account cannot replace it, neither the file nor any folder above it.
 if [ "$dry_run" = 0 ] && id "$ACCOUNT" >/dev/null 2>&1; then
-  for path in "$archive" "$(dirname "$archive")"; do
+  path="$archive_real"
+  while :; do
     if /usr/bin/sudo -u "$ACCOUNT" /bin/test -w "$path"; then
       die "$ACCOUNT can write $path: build the archive in a folder only you can write, such as your home folder"
     fi
+    [ "$path" = / ] && break
+    path="$(dirname "$path")"
   done
 fi
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
-say "== archive $archive"
+# From here on only this copy is read: what is verified is what gets installed.
+copy="$stage/archive.tar"
+say "== archive $archive_real (copied to $copy)"
+/bin/cp "$archive_real" "$copy"
 # Unpack only the listed members, by name, after checking the commit the archive was made from.
 printf '%s\n' "$FILES" | "$PYTHON" -I -c '
 import hashlib, os, sys, tarfile
@@ -87,7 +100,7 @@ with tarfile.open(archive) as tar:
         with open(os.path.join(stage, str(index)), "wb") as stream:
             stream.write(data)
         print(f"{hashlib.sha256(data).hexdigest()}  {member} (commit {commit[:12]})")
-' "$archive" "$commit" "$stage" || die "the archive does not hold commit $commit"
+' "$copy" "$commit" "$stage" || die "the archive does not hold commit $commit"
 
 sha256() { "$PYTHON" -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"; }
 
