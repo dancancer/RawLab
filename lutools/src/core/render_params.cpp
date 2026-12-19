@@ -14,6 +14,7 @@ namespace {
 
 // 输出像素数上限取有符号 32 位上限（约 2.14G 像素），防止尺寸相乘或核心 int 像素计数溢出。
 constexpr uint64_t kMaxOutputPixels = static_cast<uint64_t>(std::numeric_limits<int32_t>::max());
+static_assert(kMaxJpegSide > 0, "kMaxJpegSide must be positive");
 
 } // namespace
 

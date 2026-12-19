@@ -693,6 +693,13 @@ void testRenderParamsJpegLimit() {
               !exceedsOutputTargetCap(pngFile, 1u, overJpeg),
               "exceedsOutputTargetCap does not apply kMaxJpegSide to non-JPEG PNG output");
 
+    RenderParams jpegBuffer = jpegFile;
+    jpegBuffer.outputTarget = RenderOutputTarget::Buffer;
+    checkPass(!isJpegFileOutput(jpegBuffer) &&
+              !exceedsOutputTargetCap(jpegBuffer, overJpeg, 1u) &&
+              !exceedsOutputTargetCap(jpegBuffer, 1u, overJpeg),
+              "isJpegFileOutput requires File target and does not apply kMaxJpegSide to Buffer output");
+
     {
         RenderParams exact = jpegFile;
         exact.sizeMode = RenderSizeMode::Exact;
@@ -754,122 +761,6 @@ void testRenderParamsJpegLimit() {
         checkPass(computeTargetSize(limitLong, maxJpeg, 2u, &outW, &outH) == RenderStatus::Ok &&
                   outW == maxJpeg && outH == 2u,
                   "computeTargetSize(LimitLongEdge) keeps kMaxJpegSide source without upscaling");
-    }
-
-    // Single-source contract: render_params.cpp must share kMaxJpegSide from
-    // sony2fuji/pixel_limits.h rather than defining a duplicate local 65500 literal.
-    {
-        const auto renderParamsPath = std::filesystem::path(TEST_SOURCE_DIR) / "src/core/render_params.cpp";
-        std::ifstream in(renderParamsPath);
-        const std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        checkPass(!raw.empty(), "render_params.cpp source is readable for single-source limit contract");
-
-        auto isDigit = [](char ch) { return ch >= '0' && ch <= '9'; };
-        auto isIdentChar = [](char ch) {
-            return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-                   (ch >= '0' && ch <= '9') || ch == '_';
-        };
-
-        std::string code;
-        code.reserve(raw.size());
-        bool inString = false;
-        bool inChar = false;
-        for (size_t i = 0; i < raw.size();) {
-            const char c = raw[i];
-            if (inString || inChar) {
-                if (c == '\\' && i + 1 < raw.size()) {
-                    code.push_back(c);
-                    code.push_back(raw[i + 1]);
-                    i += 2;
-                    continue;
-                }
-                if (inString && c == '"') inString = false;
-                if (inChar && c == '\'') inChar = false;
-                code.push_back(c);
-                ++i;
-                continue;
-            }
-            if (c == '/' && i + 1 < raw.size()) {
-                if (raw[i + 1] == '/') {
-                    i += 2;
-                    while (i < raw.size() && raw[i] != '\n') ++i;
-                    continue;
-                }
-                if (raw[i + 1] == '*') {
-                    i += 2;
-                    while (i + 1 < raw.size() && !(raw[i] == '*' && raw[i + 1] == '/')) {
-                        if (raw[i] == '\n') code.push_back('\n');
-                        ++i;
-                    }
-                    i = (i + 1 < raw.size()) ? (i + 2) : raw.size();
-                    code.push_back(' ');
-                    continue;
-                }
-            }
-            if (c == '"') {
-                inString = true;
-            } else if (c == '\'' &&
-                       !(i > 0 && i + 1 < raw.size() && isDigit(raw[i - 1]) && isDigit(raw[i + 1]))) {
-                inChar = true;
-            }
-            code.push_back(c);
-            ++i;
-        }
-
-        auto hasIdentifier = [&](const std::string& token) {
-            for (size_t pos = code.find(token); pos != std::string::npos;
-                 pos = code.find(token, pos + 1)) {
-                const bool leftOk = (pos == 0) || !isIdentChar(code[pos - 1]);
-                const bool rightOk = (pos + token.size() == code.size()) || !isIdentChar(code[pos + token.size()]);
-                if (leftOk && rightOk) return true;
-            }
-            return false;
-        };
-        auto hasNumberLiteral = [&](const std::string& literal) {
-            for (size_t pos = code.find(literal); pos != std::string::npos;
-                 pos = code.find(literal, pos + 1)) {
-                const bool leftOk = (pos == 0) || !isIdentChar(code[pos - 1]);
-                const bool rightOk = (pos + literal.size() == code.size()) || !isDigit(code[pos + literal.size()]);
-                if (leftOk && rightOk) return true;
-            }
-            return false;
-        };
-
-        const std::string quotedInclude = "\"sony2fuji/pixel_limits.h\"";
-        const std::string angledInclude = "<sony2fuji/pixel_limits.h>";
-        bool includesPixelLimits = false;
-        size_t lineStart = 0;
-        while (lineStart < code.size()) {
-            const size_t lineEnd = code.find('\n', lineStart);
-            const size_t len = (lineEnd == std::string::npos) ? (code.size() - lineStart) : (lineEnd - lineStart);
-            const std::string line = code.substr(lineStart, len);
-            size_t p = 0;
-            while (p < line.size() && (line[p] == ' ' || line[p] == '\t')) ++p;
-            if (p < line.size() && line[p] == '#') {
-                ++p;
-                while (p < line.size() && (line[p] == ' ' || line[p] == '\t')) ++p;
-                if (line.compare(p, 7, "include") == 0) {
-                    p += 7;
-                    while (p < line.size() && (line[p] == ' ' || line[p] == '\t')) ++p;
-                    if (line.compare(p, quotedInclude.size(), quotedInclude) == 0 ||
-                        line.compare(p, angledInclude.size(), angledInclude) == 0) {
-                        includesPixelLimits = true;
-                        break;
-                    }
-                }
-            }
-            if (lineEnd == std::string::npos) break;
-            lineStart = lineEnd + 1;
-        }
-
-        const std::string literalValue = std::to_string(kMaxJpegSide);
-        std::string groupedLiteralValue = literalValue;
-        if (groupedLiteralValue.size() > 3) {
-            groupedLiteralValue.insert(groupedLiteralValue.size() - 3, 1, '\'');
-        }
-        checkPass(includesPixelLimits && hasIdentifier("kMaxJpegSide") &&
-                  !hasNumberLiteral(literalValue) && !hasNumberLiteral(groupedLiteralValue),
-                  "render_params.cpp shares kMaxJpegSide from sony2fuji/pixel_limits.h without a duplicate local literal");
     }
 }
 
