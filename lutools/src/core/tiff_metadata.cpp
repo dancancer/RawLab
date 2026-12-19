@@ -753,9 +753,10 @@ std::string cleanCStr(const char* s, size_t maxLen) {
 
 void augmentWithLibRaw(const std::filesystem::path& sourcePath, TiffCaptureMetadata& out) {
     // LibRaw exceeds a macOS/iOS GCD worker thread's 512 KB default stack.
-    auto raw = std::make_unique<LibRaw>();
+    ScopedRaw scoped;
+    auto& raw = scoped.raw;
     const std::string utf8Path = sourcePath.u8string();
-    if (openRawFile(*raw, utf8Path) != LIBRAW_SUCCESS) {
+    if (openRawFile(*raw, utf8Path, scoped.dngHost) != LIBRAW_SUCCESS) {
         return;
     }
 

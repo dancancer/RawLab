@@ -1,40 +1,26 @@
 #include "raw_info.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include <libraw/libraw.h>
-#include <algorithm>
+#include "sony2fuji/raw_processor.h"
 #include <cmath>
 #include <filesystem>
-#include <memory>
 #include <new>
 
 namespace sony2fuji {
 namespace {
 using Json = nlohmann::json;
 
-int openRawFile(LibRaw& raw, const std::string& path) {
-#ifdef _WIN32
-    return raw.open_file(std::filesystem::u8path(path).c_str());
-#else
-    return raw.open_file(path.c_str());
-#endif
-}
-
-sony2fuji_status metadataStatus(int code) {
+sony2fuji_status metadataStatus(ErrorCode code) {
     switch (code) {
-        case LIBRAW_IO_ERROR:
-        case LIBRAW_INPUT_CLOSED: return SONY2FUJI_STATUS_IO_ERROR;
-        case LIBRAW_FILE_UNSUPPORTED: return SONY2FUJI_STATUS_UNSUPPORTED;
-        case LIBRAW_UNSUFFICIENT_MEMORY:
-        case LIBRAW_MEMPOOL_OVERFLOW: return SONY2FUJI_STATUS_OUT_OF_MEMORY;
+        case ErrorCode::FileNotFound: return SONY2FUJI_STATUS_IO_ERROR;
+        case ErrorCode::InvalidFormat:
+        case ErrorCode::Unsupported: return SONY2FUJI_STATUS_UNSUPPORTED;
+        case ErrorCode::OutOfMemory: return SONY2FUJI_STATUS_OUT_OF_MEMORY;
         default: return SONY2FUJI_STATUS_PROCESSING_ERROR;
     }
 }
 
-template <size_t N> Json text(const char (&value)[N]) {
-    const std::string name(value, std::find(value, value + N, '\0'));
-    const auto first = name.find_first_not_of(" \t\r\n");
-    if (first == std::string::npos) return nullptr;
-    return name.substr(first, name.find_last_not_of(" \t\r\n") - first + 1);
+Json text(const std::string& value) {
+    return value.empty() ? Json(nullptr) : Json(value);
 }
 
 template <typename T> Json positive(T value) {
@@ -111,31 +97,29 @@ RawInfoResult inspectRawInfo(const std::string& absoluteUTF8Path) {
             !std::filesystem::u8path(absoluteUTF8Path).is_absolute()) {
             return {SONY2FUJI_STATUS_INVALID_ARGUMENT, "Input path must be absolute UTF-8", nullptr};
         }
-        auto raw = std::make_unique<LibRaw>();
-        const int code = openRawFile(*raw, absoluteUTF8Path);
-        if (code != LIBRAW_SUCCESS) return {metadataStatus(code), libraw_strerror(code), nullptr};
-        if (raw->error_count() != 0)
-            return {SONY2FUJI_STATUS_PROCESSING_ERROR, libraw_strerror(LIBRAW_DATA_ERROR), nullptr};
+        RawIdentificationMetadata meta;
+        const ErrorCode code = RAWProcessor::inspectIdentificationMetadata(absoluteUTF8Path, meta);
+        if (code != ErrorCode::Success) {
+            return {metadataStatus(code), meta.errorMessage, nullptr};
+        }
 
-        const auto& data = raw->imgdata;
-        const auto& levels = data.color.dng_levels;
-        // LibRaw 0.22.2 copies the selected IFD's value without its presence bit.
-        // The public field remains -999 when absent; an explicit zero is valid.
-        const Json baseline = levels.baseline_exposure != -999.f &&
-            std::isfinite(levels.baseline_exposure) ? Json(levels.baseline_exposure) : Json(nullptr);
-        const Json orientation = data.sizes.flip >= 0 && data.sizes.flip <= 7 ?
-            Json(data.sizes.flip) : Json(nullptr);
+        const Json baseline = meta.hasBaselineExposure && std::isfinite(meta.baselineExposureEv)
+            ? Json(meta.baselineExposureEv)
+            : Json(nullptr);
+        const Json orientation = meta.orientation >= 0 && meta.orientation <= 7
+            ? Json(meta.orientation)
+            : Json(nullptr);
         Json result = {
             {"input_path", absoluteUTF8Path},
-            {"camera", {{"make", text(data.idata.make)}, {"model", text(data.idata.model)}}},
-            {"lens", {{"model", text(data.lens.Lens[0] ? data.lens.Lens : data.lens.makernotes.Lens)},
-                      {"focal_length_mm", positive(data.other.focal_len)}}},
-            {"identified_size", {{"width", positive(data.sizes.width)},
-                                 {"height", positive(data.sizes.height)}, {"orientation", orientation}}},
+            {"camera", {{"make", text(meta.cameraMake)}, {"model", text(meta.cameraModel)}}},
+            {"lens", {{"model", text(meta.lensModel)},
+                      {"focal_length_mm", positive(meta.focalLengthMm)}}},
+            {"identified_size", {{"width", positive(meta.identifiedWidth)},
+                                 {"height", positive(meta.identifiedHeight)}, {"orientation", orientation}}},
             // SDK Stage3, active crops and subsequent geometry can alter output dimensions.
             {"rendered_size", nullptr},
-            {"capture", {{"iso", positive(data.other.iso_speed)}, {"aperture", positive(data.other.aperture)},
-                         {"shutter_seconds", positive(data.other.shutter)}, {"exposure_bias_ev", nullptr},
+            {"capture", {{"iso", positive(meta.iso)}, {"aperture", positive(meta.aperture)},
+                         {"shutter_seconds", positive(meta.shutterSeconds)}, {"exposure_bias_ev", nullptr},
                          {"baseline_exposure_ev", baseline}}},
             // LibRaw's channel multipliers are not a calibrated Kelvin/tint measurement.
             {"as_shot_white_balance", {{"temperature_kelvin", nullptr}, {"tint", nullptr}}}
@@ -154,7 +138,7 @@ RawInfoResult inspectRawInfo(const std::string& absoluteUTF8Path) {
         }
         return {SONY2FUJI_STATUS_OK, {}, std::move(result)};
     } catch (const std::bad_alloc&) {
-        return {SONY2FUJI_STATUS_OUT_OF_MEMORY, libraw_strerror(LIBRAW_UNSUFFICIENT_MEMORY), nullptr};
+        return {SONY2FUJI_STATUS_OUT_OF_MEMORY, "Out of memory", nullptr};
     } catch (const std::filesystem::filesystem_error& error) {
         return {SONY2FUJI_STATUS_IO_ERROR, error.what(), nullptr};
     }
