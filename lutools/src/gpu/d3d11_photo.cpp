@@ -2503,6 +2503,30 @@ struct D3D11PhotoRenderer::Impl {
         filterProxyTail = {};
         filterGlowCombined = {};
     }
+    void releaseBandScratch() noexcept {
+        const bool hadAny = (tileSource.data != nullptr) || (processing[0].data != nullptr) ||
+            (processing[1].data != nullptr) || (spAux1.data != nullptr) || (spAux2.data != nullptr) ||
+            (localMaskWork0.data != nullptr) || (localMaskWork1.data != nullptr) ||
+            (localMaskAux.data != nullptr) || (localMaskDesc.data != nullptr) ||
+            (spotHealDesc.data != nullptr) || (spotHealAux.data != nullptr);
+        tileSource = {};
+        processing[0] = {};
+        processing[1] = {};
+        spAux1 = {};
+        spAux2 = {};
+        localMaskWork0 = {};
+        localMaskWork1 = {};
+        localMaskAux = {};
+        localMaskDesc = {};
+        localMaskDescHash = 0u;
+        localMaskDescNeedsSample = false;
+        spotHealDesc = {};
+        spotHealAux = {};
+        spotHealGpuKey = 0u;
+        if (hadAny) {
+            trimDxgi();
+        }
+    }
     void releaseWorkspace() noexcept {
         tileSource = {};
         processing[0] = {};
@@ -4436,7 +4460,10 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
             return true;
         }
     } catch (const ProcessingCancelled&) {
-        // 取消交还调用方，不丢弃健康设备，也不进入重建退避。
+        // 取消交还调用方，不丢弃健康设备，也不进入重建退避；非 T0 路径立即释放分带/工作缓冲。
+        if (impl_ && impl_->lastPlan.tier != GpuExecutionTier::Resident) {
+            impl_->releaseBandScratch();
+        }
         throw;
     } catch (const std::bad_alloc&) {
         throw;
@@ -4455,6 +4482,9 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
         return false;
     } catch (const GpuCapabilityLimitError& error) {
         OutputDebugStringA(error.what());
+        if (impl_ && impl_->lastPlan.tier != GpuExecutionTier::Resident) {
+            impl_->releaseBandScratch();
+        }
         outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability, error.what()};
         return false;
     } catch (const std::exception& error) {
