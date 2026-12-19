@@ -74,6 +74,34 @@ struct SubRectMap {
     }
 };
 
+inline SubRectMap composeBandSubRectMap(
+    const SubRectMap& outerRoi,
+    uint32_t workWidth,
+    uint32_t workHeight,
+    uint32_t bandFirstY,
+    uint32_t bandRows
+) noexcept {
+    if (!outerRoi.active()) {
+        return SubRectMap{
+            static_cast<int>(workWidth),
+            static_cast<int>(workHeight),
+            0.0,
+            static_cast<double>(bandFirstY),
+            static_cast<double>(workWidth),
+            static_cast<double>(bandRows)
+        };
+    }
+    const double invH = workHeight > 0u ? (1.0 / static_cast<double>(workHeight)) : 0.0;
+    return SubRectMap{
+        outerRoi.fullWidth,
+        outerRoi.fullHeight,
+        outerRoi.sourceX0,
+        outerRoi.sourceY0 + static_cast<double>(bandFirstY) * invH * outerRoi.sourceSpanY,
+        outerRoi.sourceSpanX,
+        static_cast<double>(bandRows) * invH * outerRoi.sourceSpanY
+    };
+}
+
 struct OutputRoiPlan {
     int fullNativeWidth = 0;
     int fullNativeHeight = 0;

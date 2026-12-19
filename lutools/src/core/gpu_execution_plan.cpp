@@ -12,6 +12,14 @@ constexpr uint64_t kChromaPatchSideMax = 12u;
 constexpr uint64_t kChromaPatchExtrasBytes = 64u * 1024u;          // chromaTileNoise + chromaProfile
 constexpr uint64_t kDefaultBandBytes = 16u * kFootprintMiB;        // kPhotoTileBytes
 constexpr uint32_t kBandBuffersBytesPerPixel = 12u;
+constexpr uint64_t kMinPreLookBandOutRows = 32u;
+constexpr uint64_t kBandPadRows = 2u;
+
+uint64_t saturatingMul(uint64_t a, uint64_t b) noexcept {
+    if (a == 0u || b == 0u) return 0u;
+    if (a > UINT64_MAX / b) return UINT64_MAX;
+    return a * b;
+}
 
 uint64_t pixels(uint32_t width, uint32_t height) noexcept {
     return uint64_t(width) * uint64_t(height);
@@ -99,7 +107,9 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
         plan.bandable = plan.bandable && fp.bandable;
         plan.partialResidentSupported = plan.partialResidentSupported && fp.partialResidentSupported;
         plan.haloRows = std::max(plan.haloRows, fp.haloRows);
-        if (fp.bandable) postLookHaloRows = std::max(postLookHaloRows, fp.haloRows);
+        const bool isPreLook = stage == GpuStage::SpotHeal || stage == GpuStage::LocalMasks ||
+            stage == GpuStage::LocalMaskSpatial;
+        if (fp.bandable && !isPreLook) postLookHaloRows = std::max(postLookHaloRows, fp.haloRows);
         plan.globalPrecompute = plan.globalPrecompute || fp.globalPrecompute;
     }
     plan.residentGroups = residentGroups;
@@ -133,15 +143,35 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
             bandedLargestBufferBytes = std::max(bandedLargestBufferBytes, bytes.largestBytes);
         }
     }
-    // 现有分带路径：tileSource、processing[0]、spAux1、spAux2 各不超过一带（含上下 halo 行）。
+    // 现有分带路径：普通分带最多 4 块（tileSource、processing[0]、spAux1、spAux2）；
+    // 空间局部蒙版分带最多 5 块（processing[0/1]、localMaskWork0/1、localMaskAux）。
+    // 污点修复与空间蒙版分带允许单带扩到至少装下上下 halo（含 PhotoBands 额外 2 行）+ 32 输出行。
     const uint64_t bandBytes = budget.bandBudgetBytes ? budget.bandBudgetBytes : kDefaultBandBytes;
     const ResolvedSize resolved = resolve(size);
-    plan.bandedDeviceBytes = bandedFixedDeviceBytes +
-        4u * (bandBytes + 2u * uint64_t(plan.haloRows) * resolved.workW * kBandBuffersBytesPerPixel);
+    const uint64_t workRowBytes = uint64_t(resolved.workW) * kBandBuffersBytesPerPixel;
+    const uint64_t workFrameBytes = saturatingMul(pixels(resolved.workW, resolved.workH), kBandBuffersBytesPerPixel);
+    const bool hasPreLookBands = stages.has(GpuStage::LocalMaskSpatial) || stages.has(GpuStage::SpotHeal);
+    uint64_t bandBufBytes = bandBytes;
+    if (hasPreLookBands) {
+        const uint64_t preLookHalo = std::max(
+            stages.has(GpuStage::LocalMaskSpatial) ? uint64_t(gpuStageFootprint(GpuStage::LocalMaskSpatial).haloRows) : 0u,
+            stages.has(GpuStage::SpotHeal) ? uint64_t(gpuStageFootprint(GpuStage::SpotHeal).haloRows) : 0u);
+        const uint64_t minRows = std::min<uint64_t>(
+            resolved.workH,
+            2u * (preLookHalo + kBandPadRows) + std::min<uint64_t>(resolved.workH, kMinPreLookBandOutRows));
+        const uint64_t minHaloBytes = std::min(workFrameBytes, saturatingMul(minRows, workRowBytes));
+        bandBufBytes = std::max(bandBytes, minHaloBytes);
+    } else {
+        bandBufBytes = bandBytes + 2u * uint64_t(plan.haloRows) * workRowBytes;
+    }
+    const uint64_t bandBufferCount = stages.has(GpuStage::LocalMaskSpatial) ? 5u : 4u;
+    plan.bandedDeviceBytes = bandedFixedDeviceBytes + saturatingMul(bandBufferCount, bandBufBytes);
+    const uint64_t bandedMaxSingleBuffer = std::max(
+        bandedLargestBufferBytes, hasPreLookBands ? bandBufBytes : bandBytes);
     // T1 前段常驻峰值 = 前段线性缓冲组 + 流式上传阶段的两个分带（tileSource + bandOut）；
     // 读回主机线性图并释放前段整幅缓冲后进入后段分带，两者取 max。
     const uint64_t postLookBandedDeviceBytes = bandedFixedDeviceBytes +
-        4u * (bandBytes + 2u * uint64_t(postLookHaloRows) * resolved.workW * kBandBuffersBytesPerPixel);
+        4u * (bandBytes + 2u * uint64_t(postLookHaloRows) * workRowBytes);
     plan.partialResidentDeviceBytes = std::max(partialPreLookDeviceBytes + 2u * bandBytes, postLookBandedDeviceBytes);
     plan.partialResidentLargestBufferBytes = std::max({partialLargestBufferBytes, bandedLargestBufferBytes, bandBytes});
     plan.partialHostTransferBytes = pixels(resolved.workW, resolved.workH) * kBandBuffersBytesPerPixel;
@@ -161,8 +191,18 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
         return plan;
     }
     if (plan.bandable) {
-        plan.limit = GpuPlanLimit::LegacyBuffer;
-        plan.tier = GpuExecutionTier::Banded;
+        const bool bandedFitsTotal = budget.residentBudgetBytes == 0 ||
+            plan.bandedDeviceBytes <= budget.residentBudgetBytes;
+        const bool bandedFitsBuffer = budget.maxBufferBytes == 0 ||
+            bandedMaxSingleBuffer <= budget.maxBufferBytes;
+        if (bandedFitsTotal && bandedFitsBuffer) {
+            plan.limit = GpuPlanLimit::LegacyBuffer;
+            plan.tier = GpuExecutionTier::Banded;
+            plan.plannedPeakBytes = plan.bandedDeviceBytes;
+            return plan;
+        }
+        plan.limit = bandedFitsTotal ? GpuPlanLimit::BufferSize : GpuPlanLimit::ResidentTotal;
+        plan.tier = GpuExecutionTier::Unsupported;
         plan.plannedPeakBytes = plan.bandedDeviceBytes;
         return plan;
     }
