@@ -38,7 +38,7 @@ PLATFORM_CONSUMERS = (
     ROOT / "tests" / "RawLabKitTests" / "IOSAdjustmentTransferTests.swift",
     ROOT / "tests" / "RawLabKitTests" / "MacAdjustmentTransferTests.swift",
     ROOT / "RawLabAndroid" / "app" / "src" / "test" / "java" / "com" / "rawlab" / "android" / "adjustments" / "AdjustmentTransferTest.kt",
-    ROOT / "RawLabWindows" / "tests" / "editing" / "AdjustmentTransferChecks.cs",
+    ROOT / "RawLabWindows" / "tests" / "editing" / "transfer" / "AdjustmentTransferChecks.cs",
 )
 
 
