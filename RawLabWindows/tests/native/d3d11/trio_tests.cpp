@@ -1,6 +1,6 @@
 #include "gpu/d3d11_photo.h"
 #include "gpu/compute_denoise.h"
-#include "core/processing_cancellation.h"
+#include "base/processing_cancellation.h"
 #include "d3d11_test_hooks.h"
 #undef RGB
 #include <dxgi.h>

@@ -1,6 +1,6 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
-#include "core/edit_store_sqlite.h"
+#include "domain/store/edit_store_sqlite.h"
 #include "platform/file_lock.h"
 
 #include <cstdlib>

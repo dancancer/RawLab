@@ -2,14 +2,14 @@
 
 #include "gpu/hdr_gpu.h"
 #include "gpu/hdr_gpu_bands.h"
-#include "gpu/gpu_memory_budget.h"
+#include "base/gpu_memory_budget.h"
 #include "gpu/gles_hdr_shader.h"
 #include "gpu/gles_program_cache.h"
 #include "gpu/gles_recovery.h"
 #include "gpu/device_retry.h"
-#include "core/hdr_look.h"
-#include "core/photo_geometry.h"
-#include "core/processing_cancellation.h"
+#include "domain/hdr/hdr_look.h"
+#include "domain/geometry/photo_geometry.h"
+#include "base/processing_cancellation.h"
 
 #include <EGL/egl.h>
 #include <GLES3/gl31.h>

@@ -1,6 +1,6 @@
 #include "test_harness.h"
-#include "core/cpu_executor.h"
-#include "core/parallel_pixels.h"
+#include "base/cpu_executor.h"
+#include "base/parallel_pixels.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
 #include <algorithm>

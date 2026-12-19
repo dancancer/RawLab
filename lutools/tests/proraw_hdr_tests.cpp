@@ -1,8 +1,10 @@
 #include "test_harness.h"
-#include "core/proraw_source.h"
-#include "core/processing_cancellation.h"
-#include "core/hdr_jpeg.h"
-#include "core/sha256.h"
+#include "codecs/raw/proraw_source.h"
+#include "pipeline/hdr/hdr_rendering.h"
+#include "pipeline/hdr/hdr_stream.h"
+#include "base/processing_cancellation.h"
+#include "codecs/hdr/hdr_jpeg.h"
+#include "base/sha256.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 #include <algorithm>
 #include <cmath>

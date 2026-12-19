@@ -1,8 +1,8 @@
-#include "ai/dualdn_runtime.h"
-#include "ai/dualdn_bridge.h"
-#include "ai/dualdn_cache.h"
-#include "ai/ai_session.h"
-#include "core/photo_rendering.h"
+#include "backends/ai/dualdn_runtime.h"
+#include "backends/ai/dualdn_bridge.h"
+#include "backends/ai/dualdn_cache.h"
+#include "backends/ai/ai_session.h"
+#include "domain/color/photo_rendering.h"
 #include <nlohmann/json.hpp>
 #include <filesystem>
 #include <fstream>

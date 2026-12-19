@@ -1,4 +1,4 @@
-#include "core/tiff_ifd.h"
+#include "codecs/raster/tiff_ifd.h"
 #include "test_harness.h"
 
 #include <sstream>

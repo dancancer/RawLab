@@ -1,6 +1,6 @@
 #pragma once
 
-#include "gpu/gpu_memory_budget.h"
+#include "base/gpu_memory_budget.h"
 
 #include <d3d11.h>
 

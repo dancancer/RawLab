@@ -1,6 +1,6 @@
 set(RAWLAB_HDR_DISPLAY_ALLOCATOR_SOURCES
     "${CMAKE_CURRENT_LIST_DIR}/../../../lutools/src/gpu/d3d11_allocator.cpp"
-    "${CMAKE_CURRENT_LIST_DIR}/../../../lutools/src/gpu/gpu_memory_budget.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../../../lutools/src/base/gpu_memory_budget.cpp"
 )
 add_library(rawlab_hdr_display SHARED Native.cpp ${RAWLAB_HDR_DISPLAY_ALLOCATOR_SOURCES})
 target_compile_features(rawlab_hdr_display PRIVATE cxx_std_17)

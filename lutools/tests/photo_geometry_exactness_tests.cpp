@@ -1,4 +1,4 @@
-#include "core/photo_geometry.h"
+#include "domain/geometry/photo_geometry.h"
 
 #include <cmath>
 #include <cstring>

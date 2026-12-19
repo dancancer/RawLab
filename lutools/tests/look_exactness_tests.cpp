@@ -1,6 +1,6 @@
 #include "look_photo_oracle.h"
-#include "core/photo_lut.h"
-#include "core/lut_interpolation.h"
+#include "domain/color/photo_lut.h"
+#include "domain/color/lut_interpolation.h"
 #include "sony2fuji/lut_applicator.h"
 #include <cstring>
 #include <filesystem>

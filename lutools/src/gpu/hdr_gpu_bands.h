@@ -1,7 +1,7 @@
 #pragma once
 
-#include "core/gpu_execution_plan.h"
-#include "core/processing_cancellation.h"
+#include "domain/gpu_plan/gpu_execution_plan.h"
+#include "base/processing_cancellation.h"
 #include "gpu/hdr_gpu.h"
 
 #include <algorithm>

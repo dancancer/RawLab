@@ -1,6 +1,6 @@
 #include "sony2fuji/gpu/lut_gpu.h"
 
-#include "../core/parallel_pixels.h"
+#include "base/parallel_pixels.h"
 #include "gpu/lut_gpu_internal.h"
 #include "sony2fuji/lut_applicator.h"
 #include <algorithm>

@@ -2,11 +2,11 @@
 #include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/edit_recipe_transfer.h"
 
-#include "core/adjustment_transfer.h"
-#include "core/ai_model_package.h"
-#include "core/batch_journal.h"
-#include "core/diagnostics.h"
-#include "core/sha256.h"
+#include "domain/recipe/adjustment_transfer.h"
+#include "domain/store/ai_model_package.h"
+#include "domain/store/batch_journal.h"
+#include "domain/store/diagnostics.h"
+#include "base/sha256.h"
 #include "nlohmann/json.hpp"
 #include "platform/file_lock.h"
 

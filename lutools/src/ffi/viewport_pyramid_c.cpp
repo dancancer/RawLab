@@ -1,5 +1,5 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/viewport_pyramid.h"
+#include "domain/geometry/viewport_pyramid.h"
 
 #include <cmath>
 #include <cstdint>

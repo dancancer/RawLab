@@ -1,4 +1,4 @@
-#include "core/wavelet_denoise.h"
+#include "domain/effects/wavelet_denoise.h"
 #include <opencv2/core.hpp>
 #include <chrono>
 #include <cmath>

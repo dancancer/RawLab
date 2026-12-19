@@ -1,7 +1,7 @@
 // 发布门禁：逐个打开 tests/fixtures/raw-gate-samples.json 里的罕见格式与超大 RAW，
 // 走与客户端相同的 C API 会话渲染预览并原尺寸导出 JPEG。样片不入库；未提供样片目录时跳过（77），
 // 提供了目录却缺样片、大小或 SHA-256 不符时判失败，不静默跳过。
-#include "core/sha256.h"
+#include "base/sha256.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>

@@ -1,4 +1,4 @@
-#include "ai/ai_diagnostics.h"
+#include "backends/ai/ai_diagnostics.h"
 #include <nlohmann/json.hpp>
 #include <iostream>
 #include <stdexcept>

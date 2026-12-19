@@ -1,0 +1,264 @@
+#pragma once
+
+#include "bsh_cli_report.h"
+#include "sony2fuji/edit_recipe.h"
+#include "sony2fuji/ffi/sony2fuji_c.h"
+#include "sony2fuji/ffi/sony2fuji_hdr.h"
+#include "nlohmann/json.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <iostream>
+#include <memory>
+#include <optional>
+#include <streambuf>
+#include <string>
+#include <vector>
+
+namespace sony2fuji {
+namespace cli_detail {
+
+using Json = nlohmann::json;
+
+template <class T>
+T hdrInitial() {
+    T value{};
+    value.version = 1;
+    value.struct_size = sizeof(value);
+    return value;
+}
+
+struct HDRPair {
+    sony2fuji_hdr_image_pair_v1 value = hdrInitial<sony2fuji_hdr_image_pair_v1>();
+    ~HDRPair() { sony2fuji_hdr_release_pair(&value); }
+};
+
+struct OwnedFfiBuffer {
+    sony2fuji_buffer value{};
+    OwnedFfiBuffer() = default;
+    OwnedFfiBuffer(const OwnedFfiBuffer&) = delete;
+    OwnedFfiBuffer& operator=(const OwnedFfiBuffer&) = delete;
+    OwnedFfiBuffer(OwnedFfiBuffer&& other) noexcept : value(other.value) {
+        other.value = {};
+    }
+    OwnedFfiBuffer& operator=(OwnedFfiBuffer&& other) noexcept {
+        if (this != &other) {
+            sony2fuji_release_buffer(&value);
+            value = other.value;
+            other.value = {};
+        }
+        return *this;
+    }
+    ~OwnedFfiBuffer() { sony2fuji_release_buffer(&value); }
+};
+
+struct HDRCommandResult {
+    sony2fuji_status status = SONY2FUJI_STATUS_OK;
+    sony2fuji_hdr_diagnostic_v1 diagnostic = hdrInitial<sony2fuji_hdr_diagnostic_v1>();
+    float sourceHeadroom = 0.0f;
+    float editedHeadroom = 0.0f;
+    OwnedFfiBuffer sdrRgba16{};
+    std::string error;
+};
+
+struct WorkerSessionState {
+    sony2fuji_session* session = nullptr;
+    bool hasLensDatabase = false;
+    std::string lensDatabase;
+    bool hasGpuOverride = false;
+    sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
+
+    WorkerSessionState() = default;
+    WorkerSessionState(const WorkerSessionState&) = delete;
+    WorkerSessionState& operator=(const WorkerSessionState&) = delete;
+    ~WorkerSessionState() { reset(); }
+
+    void reset() noexcept;
+    sony2fuji_status ensureSession(
+        const std::string& requestedLensDb,
+        bool requestedHasGpu,
+        sony2fuji_gpu_mode requestedGpuMode
+    );
+};
+
+// Core diagnostics must not contaminate the machine-readable stdout document.
+class DiagnosticsToStderr {
+public:
+    DiagnosticsToStderr() : previous_(std::cout.rdbuf(std::cerr.rdbuf())) {}
+    ~DiagnosticsToStderr() { std::cout.rdbuf(previous_); }
+private:
+    std::streambuf* previous_;
+};
+
+struct AgentCommandOptions {
+    bool jsonOutput = false;
+    bool capabilities = false;
+    bool printRecipe = false;
+    bool printTransfer = false;
+    bool info = false;
+    bool preview = false;
+    bool analyze = false;
+    bool savePreset = false;
+    bool syncPhotoEdit = false;
+    bool takeover = false;
+    bool snapshotsList = false;
+    bool snapshotsCreate = false;
+    bool snapshotsGet = false;
+    bool snapshotsRename = false;
+    bool snapshotsDelete = false;
+    bool xmpOverwrite = false;
+
+    bool isImportXmp = false;
+    bool isProbeInputProfile = false;
+    bool isListDngProfiles = false;
+    bool isSnapshotCommand = false;
+
+    bool seenEdge = false;
+    bool seenGpu = false;
+    bool seenSourceNote = false;
+    bool seenSourceTs = false;
+    bool seenAutoSnap = false;
+
+    std::string recipeFile;
+    std::string inputFile;
+    std::string infoFile;
+    std::string previewFile;
+    std::string lensDatabase;
+    std::string requestFile;
+    std::string importXmpFile;
+    std::string outputLookFile;
+    std::string xmpName;
+    std::string xmpDataDir;
+    std::string probeInputProfileFile;
+    std::string listDngProfilesFile;
+    std::string takeoverWindowId;
+    std::string takeoverMethod;
+    std::string takeoverIpcDir;
+    std::string cliSourceKind;
+    std::string cliSourceNote;
+    std::string cliSnapshotSessionId;
+    std::string cliSnapshotName;
+    std::optional<int64_t> cliSourceTimestampMs;
+    std::optional<bool> cliAutoSnapshot;
+    std::vector<std::string> rawSamples;
+    uint32_t previewEdge = 1280;
+    bool hasGpuOverride = false;
+    sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
+
+    std::string command = "export";
+};
+
+// Defined in agent_commands.cpp (contract anchors stay in agent_commands.cpp).
+const char* statusCode(sony2fuji_status status);
+const char* formatName(sony2fuji_output_format format);
+Json envelope(const std::string& command, const Json& result, const Json& error = nullptr);
+std::string machineJson(const Json& value);
+int failCommand(
+    const AgentCommandOptions& opts,
+    const std::string& code,
+    const std::string& message,
+    const Json& status = nullptr
+);
+bool parseStrictJsonObjectCli(const std::string& rawBytes, Json& outJson, std::string& outError);
+bool rasterPath(const std::string& path);
+bool rawPath(const std::string& path);
+bool hdrAvailable();
+bool hdrCandidatePath(const std::string& path);
+void sniffImageSignature(const std::string& absolute, bool& rasterCandidate, bool& hdrCandidate);
+sony2fuji_status acquireCliSession(
+    WorkerSessionState* workerSession,
+    const std::string& requiredLensDb,
+    bool hasGpuOverride,
+    sony2fuji_gpu_mode gpuMode,
+    std::unique_ptr<sony2fuji_session, decltype(&sony2fuji_session_destroy)>& ownedSession,
+    sony2fuji_session*& sessionPtr
+);
+HDRCommandResult renderHDR(
+    const EditRecipe& recipe,
+    bool preview,
+    bool analyze,
+    const std::string& lensDatabase,
+    WorkerSessionState* workerSession,
+    bool hasGpuOverride,
+    sony2fuji_gpu_mode gpuMode
+);
+
+// Defined in agent_commands_hdr.cpp.
+std::string hdrMemoryErrorDetail(const sony2fuji_hdr_diagnostic_v1& diagnostic);
+bool exportProRawHdr(
+    sony2fuji_session* sessionPtr,
+    const EditRecipe& recipe,
+    const sony2fuji_hdr_render_options_v1& execOptions,
+    const std::string& editState,
+    HDRCommandResult& result
+);
+void fallbackRasterStreamHdr(
+    sony2fuji_session* sessionPtr,
+    const EditRecipe& recipe,
+    const sony2fuji_hdr_render_options_v1& execOptions,
+    const std::string& editState,
+    HDRPair& source,
+    const uint8_t* sha256,
+    HDRCommandResult& result
+);
+bool decodeHdrSource(
+    sony2fuji_session* sessionPtr,
+    const EditRecipe& recipe,
+    const sony2fuji_hdr_render_options_v1& execOptions,
+    const std::string& editState,
+    bool directExport,
+    bool cameraRAW,
+    bool rasterDirectHdr,
+    HDRPair& source,
+    HDRCommandResult& result
+);
+void exportHdrDirect(
+    sony2fuji_session* sessionPtr,
+    const EditRecipe& recipe,
+    const sony2fuji_hdr_render_options_v1& execOptions,
+    const std::string& editState,
+    bool cameraRAW,
+    bool rasterDirectHdr,
+    const uint8_t* sourceSha256,
+    HDRPair& source,
+    HDRCommandResult& result
+);
+void exportRenderedHdrPair(
+    const EditRecipe& recipe,
+    bool preview,
+    bool cameraRAW,
+    const uint8_t* sourceSha256,
+    HDRPair& edited,
+    HDRCommandResult& result
+);
+
+// Defined in agent_commands_inspect.cpp.
+int handleCapabilitiesCommand(const AgentCommandOptions& opts);
+int handleProbeInputProfileCommand(const AgentCommandOptions& opts);
+int handleListDngProfilesCommand(const AgentCommandOptions& opts);
+void detectRasterOrHdrCandidate(
+    const std::string& absolute,
+    bool& knownRaster,
+    bool& rasterCandidate,
+    bool& hdrCandidate
+);
+int handleInfoCommand(const AgentCommandOptions& opts);
+Json runBshDiagnosticsOnRgba16(
+    const sony2fuji_buffer& buf,
+    const std::vector<BshSampleQueryItem>& sampleQueries
+);
+int prepareRenderRecipe(
+    const AgentCommandOptions& opts,
+    EditRecipe& recipe,
+    std::filesystem::path& recipeDiskPath,
+    bool& outHandledEarly
+);
+
+// Defined in agent_commands_ops.cpp.
+int handleImportXmpCommand(const AgentCommandOptions& opts);
+int handleTakeoverCommand(const AgentCommandOptions& opts);
+int handleStoreCommand(const AgentCommandOptions& opts);
+int handleRenderOrRecipeCommand(const AgentCommandOptions& opts, WorkerSessionState* workerSession);
+
+} // namespace cli_detail
+} // namespace sony2fuji

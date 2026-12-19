@@ -1,8 +1,8 @@
 // 只在此测试翻译单元包裹真实文件摘要，生产代码不增加计数器或替代读路径。
 #define sha256File realSha256File
-#include "../src/ai/model_sha256.cpp"
+#include "../src/backends/ai/model_sha256.cpp"
 #undef sha256File
-#include "ai/dualdn_cache.h"
+#include "backends/ai/dualdn_cache.h"
 #include <chrono>
 #include <fstream>
 #include <future>

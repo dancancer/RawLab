@@ -1,7 +1,7 @@
 #pragma once
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/hdr_progress.h"
-#include "core/processing_cancellation.h"
+#include "base/hdr_progress.h"
+#include "base/processing_cancellation.h"
 #include "sony2fuji/common.h"
 #include "sony2fuji/processing_version.h"
 #include "sony2fuji/gpu/lut_gpu.h"

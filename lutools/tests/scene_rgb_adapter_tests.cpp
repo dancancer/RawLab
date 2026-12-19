@@ -1,4 +1,4 @@
-#include "ai/scene_rgb_adapter.h"
+#include "backends/ai/scene_rgb_adapter.h"
 #include "sony2fuji/color_converter.h"
 #include <algorithm>
 #include <cmath>

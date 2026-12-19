@@ -1,8 +1,8 @@
 #include "test_harness.h"
-#include "core/pipeline.h"
-#include "core/pipeline_runtime.h"
-#include "core/pipeline_state.h"
-#include "ai/ai_session.h"
+#include "pipeline/sdr/pipeline.h"
+#include "pipeline/sdr/pipeline_runtime.h"
+#include "pipeline/sdr/pipeline_state.h"
+#include "backends/ai/ai_session.h"
 
 namespace sony2fuji {
 

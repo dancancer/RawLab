@@ -1,9 +1,9 @@
-#include "core/hdr_detail.h"
-#include "core/hdr_display.h"
-#include "core/hdr_half.h"
-#include "core/hdr_look.h"
-#include "core/hdr_rendering.h"
-#include "core/processing_cancellation.h"
+#include "domain/hdr/hdr_detail.h"
+#include "domain/hdr/hdr_display.h"
+#include "base/hdr_half.h"
+#include "domain/hdr/hdr_look.h"
+#include "pipeline/hdr/hdr_rendering.h"
+#include "base/processing_cancellation.h"
 #include "gpu/hdr_gpu.h"
 #include "gpu/hdr_gpu_bands.h"
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
@@ -11,7 +11,7 @@
 #include "gpu/d3d11_hdr_shader.h"
 #include "gpu/d3d11_shader_cache.h"
 #include "gpu/dxgi_adapter_policy.h"
-#include "gpu/gpu_memory_budget.h"
+#include "base/gpu_memory_budget.h"
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <dxgi.h>

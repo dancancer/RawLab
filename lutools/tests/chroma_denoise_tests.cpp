@@ -1,5 +1,5 @@
-#include "core/chroma_denoise.h"
-#include "gpu/chroma_guided_strips.h"
+#include "domain/effects/chroma_denoise.h"
+#include "domain/gpu_plan/chroma_guided_strips.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "native_gpu_test_support.h"
 #include <cassert>

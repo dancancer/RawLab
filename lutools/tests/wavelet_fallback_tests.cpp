@@ -1,4 +1,4 @@
-#include "core/wavelet_cache.h"
+#include "domain/effects/wavelet_cache.h"
 #include "gpu/denoise.h"
 #include "gpu/eaw_gpu.h"
 #include "gpu/filter_render_scope.h"

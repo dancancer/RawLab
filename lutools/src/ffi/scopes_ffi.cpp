@@ -1,6 +1,6 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
-#include "core/scopes.h"
+#include "domain/color/scopes.h"
 #include "ffi/sony2fuji_c_internal.h"
 
 #include <algorithm>

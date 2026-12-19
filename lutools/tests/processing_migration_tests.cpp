@@ -1,5 +1,5 @@
 #include "test_harness.h"
-#include "core/processing_migration.h"
+#include "domain/recipe/processing_migration.h"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>

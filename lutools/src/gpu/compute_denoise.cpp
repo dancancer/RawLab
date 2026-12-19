@@ -1,5 +1,5 @@
 #include "compute_denoise.h"
-#include "core/render_params.h"
+#include "domain/recipe/render_params.h"
 #include "eaw_gpu.h"
 #include <algorithm>
 #include <atomic>

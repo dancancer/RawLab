@@ -1,4 +1,4 @@
-#include "core/rendered_dng.h"
+#include "codecs/raw/rendered_dng.h"
 
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>

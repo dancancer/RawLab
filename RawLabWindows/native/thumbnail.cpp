@@ -1,5 +1,5 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/file_path.h"
+#include "codecs/raw/file_path.h"
 #include <cstdlib>
 #include <cstring>
 #include <memory>

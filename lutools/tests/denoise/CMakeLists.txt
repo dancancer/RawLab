@@ -35,21 +35,21 @@ if(NOT IOS AND NOT ANDROID)
     endif()
     rawlab_add_test(
         NAME noise_aware_sharpen_disabled
-        SOURCES tests/noise_aware_sharpen_tests.cpp src/core/noise_aware_sharpen.cpp
+        SOURCES tests/noise_aware_sharpen_tests.cpp src/pipeline/sdr/noise_aware_sharpen.cpp
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${sharpen_disabled_undefs}
         LABELS denoise ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     if(SONY2FUJI_ENABLE_CHROMA_DENOISE OR SONY2FUJI_ENABLE_WAVELET_DENOISE)
         rawlab_add_test(
             NAME noise_aware_sharpen_cpu_only
-            SOURCES tests/noise_aware_sharpen_tests.cpp src/core/noise_aware_sharpen.cpp
+            SOURCES tests/noise_aware_sharpen_tests.cpp src/pipeline/sdr/noise_aware_sharpen.cpp
             LIBRARIES ${SONY2FUJI_DENOISE_LIBRARIES}
             COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${metal_undef}
             LABELS denoise ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
         rawlab_add_test(
             NAME noise_aware_sharpen_failure
-            SOURCES tests/noise_aware_sharpen_failure_tests.cpp src/core/noise_aware_sharpen.cpp
+            SOURCES tests/noise_aware_sharpen_failure_tests.cpp src/pipeline/sdr/noise_aware_sharpen.cpp
             LIBRARIES ${SONY2FUJI_DENOISE_LIBRARIES}
             # 此目标链接 GPU 替身，CPU 异常与调用方回退测试不依赖 Metal 设备。
             DEFINES SONY2FUJI_ENABLE_METAL
@@ -65,7 +65,7 @@ if(NOT IOS AND NOT ANDROID)
             rawlab_add_test(
                 NAME noise_aware_sharpen_metal_failure
                 SOURCES tests/noise_aware_sharpen_metal_failure_tests.mm
-                    src/core/noise_aware_sharpen.cpp src/gpu/metal_sharpen.mm
+                    src/pipeline/sdr/noise_aware_sharpen.cpp src/gpu/metal_sharpen.mm
                     "${SONY2FUJI_METAL_EMBEDDED_CPP}"
                 LIBRARIES ${SONY2FUJI_DENOISE_LIBRARIES} "-framework Metal" "-framework Foundation"
                 COMPILE_OPTIONS -UNDEBUG
@@ -76,7 +76,7 @@ if(NOT IOS AND NOT ANDROID)
         endif()
     endif()
     set(WAVELET_DIAGNOSTIC_TEST_SOURCES tests/wavelet_diagnostics_tests.cpp
-        src/core/wavelet_denoise.cpp src/core/noise_model.cpp src/core/color_converter.cpp)
+        src/pipeline/sdr/wavelet_denoise.cpp src/domain/effects/noise_model.cpp src/base/luma_noise_model.cpp src/domain/color/color_converter.cpp)
     set(wavelet_diag_libs)
     if(SONY2FUJI_DENOISE_LIBRARIES)
         list(APPEND wavelet_diag_libs ${SONY2FUJI_DENOISE_LIBRARIES})
@@ -172,7 +172,7 @@ if(NOT IOS AND NOT ANDROID)
         endif()
         rawlab_add_test(
             NAME wavelet_diagnostics
-            SOURCES ${WAVELET_DIAGNOSTIC_TEST_SOURCES} src/core/eaw_hwy.cpp
+            SOURCES ${WAVELET_DIAGNOSTIC_TEST_SOURCES} src/backends/cpu_hwy/eaw_hwy.cpp
             LIBRARIES ${SONY2FUJI_DENOISE_LIBRARIES} rawlab_hwy
             COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG} ${RAWLAB_OPT_FLAG}
             LABELS denoise ci_macos_arm64 ci_macos_x86_64 ci_windows

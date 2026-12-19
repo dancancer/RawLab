@@ -1,5 +1,5 @@
-#include "gpu/image_stats.h"
-#include "core/processing_cancellation.h"
+#include "gpu/metal_stats.h"
+#include "base/processing_cancellation.h"
 #include "gpu/metal_library_loader.h"
 #include "gpu/metal_stats_shader.h"
 

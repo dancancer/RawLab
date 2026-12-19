@@ -1,7 +1,7 @@
 #pragma once
 #include "gpu/photo_gpu.h"
 #include "gpu/device_retry.h"
-#include "core/gpu_execution_plan.h"
+#include "domain/gpu_plan/gpu_execution_plan.h"
 #include <string>
 
 namespace sony2fuji {

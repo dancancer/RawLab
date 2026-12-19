@@ -14,7 +14,19 @@ CLI_DIR = ROOT / "lutools/src/cli"
 
 CLI_SOURCE_SUFFIXES = {".h", ".hpp", ".c", ".cpp", ".cc", ".mm"}
 CLI_HEADER_SUFFIXES = {".h", ".hpp"}
-FORBIDDEN_PRIVATE_PREFIXES = ("core/", "platform/", "gpu/", "ffi/")
+FORBIDDEN_PRIVATE_PREFIXES = (
+    "base/",
+    "platform/",
+    "codecs/",
+    "domain/",
+    "backends/",
+    "analog/",
+    "pipeline/",
+    "ffi/",
+    "gpu/",
+    "core/",
+    "ai/",
+)
 ALLOWED_QUOTED_PREFIXES = ("sony2fuji/", "nlohmann/")
 
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]')
@@ -126,6 +138,9 @@ class CliLayeringTests(unittest.TestCase):
     def test_negative_lint_catches_synthetic_private_includes(self) -> None:
         local = {"agent_commands.h", "bsh_cli_report.h", "raw_info.h"}
         cases = (
+            '#include "pipeline/sdr/pipeline.h"',
+            '#include "base/file_path.h"',
+            '#include "codecs/raw/x3f_processor.h"',
             '#include "core/pipeline.h"',
             '#include "core/bsh_diagnostics.h"',
             '#include "core/edit_recipe_params.h"',

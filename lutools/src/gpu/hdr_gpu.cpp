@@ -1,11 +1,11 @@
 #include "gpu/hdr_gpu.h"
 
-#include "core/hdr_look.h"
-#include "core/photo_color_grading.h"
-#include "core/photo_effects.h"
-#include "core/photo_geometry.h"
-#include "core/photo_tone_curve.h"
-#include "core/processing_cancellation.h"
+#include "domain/hdr/hdr_look.h"
+#include "domain/color/photo_color_grading.h"
+#include "domain/effects/photo_effects.h"
+#include "domain/geometry/photo_geometry.h"
+#include "domain/tone/photo_tone_curve.h"
+#include "base/processing_cancellation.h"
 
 #include <algorithm>
 #include <cmath>

@@ -1,4 +1,4 @@
-#include "core/noise_aware_sharpen.h"
+#include "pipeline/sdr/noise_aware_sharpen.h"
 #include "gpu/metal_sharpen.h"
 
 #include <algorithm>

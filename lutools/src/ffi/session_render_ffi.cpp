@@ -1,8 +1,8 @@
 #include "ffi/sony2fuji_c_internal.h"
 
-#include "core/photo_sharpen_v2.h"
-#include "core/render_params.h"
-#include "gpu/image_stats.h"
+#include "domain/effects/photo_sharpen_v2.h"
+#include "domain/recipe/render_params.h"
+#include "base/image_stats.h"
 
 #include <algorithm>
 #include <array>

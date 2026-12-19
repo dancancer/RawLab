@@ -1,5 +1,5 @@
 #include "test_harness.h"
-#include "core/photo_geometry.h"
+#include "domain/geometry/photo_geometry.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
 #include <algorithm>

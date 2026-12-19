@@ -160,43 +160,6 @@ Every file currently under `lutools/src/` (425 code files + `analog/CMakeLists.t
 
 | Current Path | Target Path | Layer | Notes |
 | --- | --- | --- | --- |
-| `lutools/src/ai/ai_diagnostics.cpp` | `lutools/src/backends/ai/ai_diagnostics.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/ai_diagnostics.h` | `lutools/src/backends/ai/ai_diagnostics.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/ai_errors.h` | `lutools/src/backends/ai/ai_errors.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/ai_session.cpp` | `lutools/src/backends/ai/ai_session.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/ai_session.h` | `lutools/src/backends/ai/ai_session.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/ansel_math.cpp` | `lutools/src/backends/ai/ansel_math.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/ansel_math.h` | `lutools/src/backends/ai/ansel_math.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/ansel_runtime.cpp` | `lutools/src/backends/ai/ansel_runtime.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/ansel_runtime.h` | `lutools/src/backends/ai/ansel_runtime.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/cache_reader.h` | `lutools/src/backends/ai/cache_reader.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/coreml_graph.h` | `lutools/src/backends/ai/coreml_graph.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/coreml_graph.mm` | `lutools/src/backends/ai/coreml_graph.mm` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/coreml_graph_stub.cpp` | `lutools/src/backends/ai/coreml_graph_stub.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/directml_device.cpp` | `lutools/src/backends/ai/directml_device.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/directml_device.h` | `lutools/src/backends/ai/directml_device.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/directml_device_policy.cpp` | `lutools/src/backends/ai/directml_device_policy.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/dualdn_bridge.cpp` | `lutools/src/backends/ai/dualdn_bridge.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/dualdn_bridge.h` | `lutools/src/backends/ai/dualdn_bridge.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/dualdn_cache.cpp` | `lutools/src/backends/ai/dualdn_cache.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/dualdn_cache.h` | `lutools/src/backends/ai/dualdn_cache.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/dualdn_geometry.cpp` | `lutools/src/backends/ai/dualdn_geometry.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/dualdn_geometry.h` | `lutools/src/backends/ai/dualdn_geometry.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/dualdn_runtime.cpp` | `lutools/src/backends/ai/dualdn_runtime.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/dualdn_runtime.h` | `lutools/src/backends/ai/dualdn_runtime.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/model_package.cpp` | `lutools/src/backends/ai/model_package.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/model_package.h` | `lutools/src/backends/ai/model_package.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/model_sha256.cpp` | `lutools/src/backends/ai/model_sha256.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/network_graph.cpp` | `lutools/src/backends/ai/network_graph.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/network_graph.h` | `lutools/src/backends/ai/network_graph.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/noise_profile.cpp` | `lutools/src/backends/ai/noise_profile.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/noise_profile.h` | `lutools/src/backends/ai/noise_profile.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/onnx_graph.cpp` | `lutools/src/backends/ai/onnx_graph.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/onnx_graph.h` | `lutools/src/backends/ai/onnx_graph.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/raw_noise_estimate.cpp` | `lutools/src/backends/ai/raw_noise_estimate.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/scene_rgb_adapter.cpp` | `lutools/src/backends/ai/scene_rgb_adapter.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/scene_rgb_adapter.h` | `lutools/src/backends/ai/scene_rgb_adapter.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
-| `lutools/src/ai/windows_file_changes.h` | `lutools/src/backends/ai/windows_file_changes.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
 | `lutools/src/analog/CMakeLists.txt` | `lutools/src/analog/CMakeLists.txt` | Plugin (`analog`) | Independent analog film plugin (retains static OBJECT/STATIC boundary) |
 | `lutools/src/analog/analog_engine.h` | `lutools/src/analog/analog_engine.h` | Plugin (`analog`) | Independent analog film plugin (retains static OBJECT/STATIC boundary) |
 | `lutools/src/analog/analog_engine_entry.h` | `lutools/src/analog/analog_engine_entry.h` | Plugin (`analog`) | Independent analog film plugin (retains static OBJECT/STATIC boundary) |
@@ -214,257 +177,296 @@ Every file currently under `lutools/src/` (425 code files + `analog/CMakeLists.t
 | `lutools/src/analog/platform/apple_bundle_assets.mm` | `lutools/src/analog/platform/apple_bundle_assets.mm` | Plugin (`analog`) | Independent analog film plugin (retains static OBJECT/STATIC boundary) |
 | `lutools/src/analog/platform/windows_assets.cpp` | `lutools/src/analog/platform/windows_assets.cpp` | Plugin (`analog`) | Independent analog film plugin (retains static OBJECT/STATIC boundary) |
 | `lutools/src/analog/roi_halo.cpp` | `lutools/src/analog/roi_halo.cpp` | Plugin (`analog`) | Independent analog film plugin (retains static OBJECT/STATIC boundary) |
+| `lutools/src/backends/ai/ai_diagnostics.cpp` | `lutools/src/backends/ai/ai_diagnostics.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/ai_diagnostics.h` | `lutools/src/backends/ai/ai_diagnostics.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/ai_errors.h` | `lutools/src/backends/ai/ai_errors.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/ai_session.cpp` | `lutools/src/backends/ai/ai_session.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/ai_session.h` | `lutools/src/backends/ai/ai_session.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/ansel_math.cpp` | `lutools/src/backends/ai/ansel_math.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/ansel_math.h` | `lutools/src/backends/ai/ansel_math.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/ansel_runtime.cpp` | `lutools/src/backends/ai/ansel_runtime.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/ansel_runtime.h` | `lutools/src/backends/ai/ansel_runtime.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/cache_reader.h` | `lutools/src/backends/ai/cache_reader.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/coreml_graph.h` | `lutools/src/backends/ai/coreml_graph.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/coreml_graph.mm` | `lutools/src/backends/ai/coreml_graph.mm` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/coreml_graph_stub.cpp` | `lutools/src/backends/ai/coreml_graph_stub.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/directml_device.cpp` | `lutools/src/backends/ai/directml_device.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/directml_device.h` | `lutools/src/backends/ai/directml_device.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/directml_device_policy.cpp` | `lutools/src/backends/ai/directml_device_policy.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/dualdn_bridge.cpp` | `lutools/src/backends/ai/dualdn_bridge.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/dualdn_bridge.h` | `lutools/src/backends/ai/dualdn_bridge.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/dualdn_cache.cpp` | `lutools/src/backends/ai/dualdn_cache.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/dualdn_cache.h` | `lutools/src/backends/ai/dualdn_cache.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/dualdn_geometry.cpp` | `lutools/src/backends/ai/dualdn_geometry.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/dualdn_geometry.h` | `lutools/src/backends/ai/dualdn_geometry.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/dualdn_runtime.cpp` | `lutools/src/backends/ai/dualdn_runtime.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/dualdn_runtime.h` | `lutools/src/backends/ai/dualdn_runtime.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/model_package.cpp` | `lutools/src/backends/ai/model_package.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/model_package.h` | `lutools/src/backends/ai/model_package.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/model_sha256.cpp` | `lutools/src/backends/ai/model_sha256.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/network_graph.cpp` | `lutools/src/backends/ai/network_graph.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/network_graph.h` | `lutools/src/backends/ai/network_graph.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/noise_profile.cpp` | `lutools/src/backends/ai/noise_profile.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/noise_profile.h` | `lutools/src/backends/ai/noise_profile.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/onnx_graph.cpp` | `lutools/src/backends/ai/onnx_graph.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/onnx_graph.h` | `lutools/src/backends/ai/onnx_graph.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/raw_noise_estimate.cpp` | `lutools/src/backends/ai/raw_noise_estimate.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/scene_rgb_adapter.cpp` | `lutools/src/backends/ai/scene_rgb_adapter.cpp` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/scene_rgb_adapter.h` | `lutools/src/backends/ai/scene_rgb_adapter.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/ai/windows_file_changes.h` | `lutools/src/backends/ai/windows_file_changes.h` | Layer 5 (`backends`) | DualDn/Ansel AI GPU inference backend (Core ML / DirectML / ONNX) |
+| `lutools/src/backends/cpu_hwy/eaw_hwy.cpp` | `lutools/src/backends/cpu_hwy/eaw_hwy.cpp` | Layer 5 (`backends`) | Highway SIMD edge-avoiding wavelet kernels |
+| `lutools/src/backends/cpu_hwy/eaw_hwy.h` | `lutools/src/backends/cpu_hwy/eaw_hwy.h` | Layer 5 (`backends`) | Highway SIMD edge-avoiding wavelet kernels |
+| `lutools/src/backends/cpu_hwy/hdr_hwy.cpp` | `lutools/src/backends/cpu_hwy/hdr_hwy.cpp` | Layer 5 (`backends`) | Highway SIMD HDR tone/grade/half-pack kernels |
+| `lutools/src/backends/cpu_hwy/hdr_hwy.h` | `lutools/src/backends/cpu_hwy/hdr_hwy.h` | Layer 5 (`backends`) | Highway SIMD HDR tone/grade/half-pack kernels |
+| `lutools/src/backends/cpu_hwy/lut_hwy.cpp` | `lutools/src/backends/cpu_hwy/lut_hwy.cpp` | Layer 5 (`backends`) | Highway SIMD 3D LUT tetrahedral kernels |
+| `lutools/src/backends/cpu_hwy/lut_hwy.h` | `lutools/src/backends/cpu_hwy/lut_hwy.h` | Layer 5 (`backends`) | Highway SIMD 3D LUT tetrahedral kernels |
+| `lutools/src/backends/cpu_hwy/photo_color_hwy.cpp` | `lutools/src/backends/cpu_hwy/photo_color_hwy.cpp` | Layer 5 (`backends`) | Highway SIMD photo color/matrix kernels |
+| `lutools/src/backends/cpu_hwy/photo_color_hwy.h` | `lutools/src/backends/cpu_hwy/photo_color_hwy.h` | Layer 5 (`backends`) | Highway SIMD photo color/matrix kernels |
+| `lutools/src/backends/cpu_hwy/simd_hwy.cpp` | `lutools/src/backends/cpu_hwy/simd_hwy.cpp` | Layer 5 (`backends`) | Highway SIMD row-convolution kernels |
+| `lutools/src/backends/cpu_hwy/simd_hwy.h` | `lutools/src/backends/cpu_hwy/simd_hwy.h` | Layer 5 (`backends`) | Highway SIMD row-convolution kernels |
+| `lutools/src/base/atomic_output_transaction.cpp` | `lutools/src/base/atomic_output_transaction.cpp` | Layer 1 (`base`) | Sink from core/: atomic file commit primitive |
+| `lutools/src/base/atomic_output_transaction.h` | `lutools/src/base/atomic_output_transaction.h` | Layer 1 (`base`) | Sink from core/: atomic file commit primitive |
+| `lutools/src/base/cpu_executor.cpp` | `lutools/src/base/cpu_executor.cpp` | Layer 1 (`base`) | Sink from core/: bounded thread-pool executor |
+| `lutools/src/base/cpu_executor.h` | `lutools/src/base/cpu_executor.h` | Layer 1 (`base`) | Sink from core/: bounded thread-pool executor |
+| `lutools/src/base/demosaic_counter.h` | `lutools/src/base/demosaic_counter.h` | Layer 1 (`base`) | Thread-local demosaic counter scope (shared by codecs & pipeline) |
+| `lutools/src/base/geometry_types.h` | `lutools/src/base/geometry_types.h` | Layer 1 (`base`) | Sink 2: RoiSubRect POD & EXIF 8-orientation buffer helper (shared by codecs & domain/geometry) |
+| `lutools/src/base/gpu_memory_budget.cpp` | `lutools/src/base/gpu_memory_budget.cpp` | Layer 1 (`base`) | Sink 1: pure budget math (DXGI query split to backends/gpu/common/dxgi_adapter_policy.cpp) |
+| `lutools/src/base/gpu_memory_budget.h` | `lutools/src/base/gpu_memory_budget.h` | Layer 1 (`base`) | Sink 1: GPU memory budget POD & formulas (forward IDXGIAdapter only) |
+| `lutools/src/base/hdr_half.h` | `lutools/src/base/hdr_half.h` | Layer 1 (`base`) | Sink from core/: IEEE binary16 POD helpers |
+| `lutools/src/base/hdr_progress.h` | `lutools/src/base/hdr_progress.h` | Layer 1 (`base`) | Sink from core/: progress callback primitive |
+| `lutools/src/base/hdr_resample.h` | `lutools/src/base/hdr_resample.h` | Layer 1 (`base`) | HDR box-filter resampling math |
+| `lutools/src/base/hdr_sdr_bridge.cpp` | `lutools/src/base/hdr_sdr_bridge.cpp` | Layer 1 (`base`) | Sink 2: pure camera-SDR mapping, relative WB, and HDR resize dimensions (shared by codecs/gpu/pipeline) |
+| `lutools/src/base/hdr_sdr_bridge.h` | `lutools/src/base/hdr_sdr_bridge.h` | Layer 1 (`base`) | Sink 2: pure camera-SDR mapping, relative WB, and HDR resize dimensions interface |
+| `lutools/src/base/hdr_simd_ops.h` | `lutools/src/base/hdr_simd_ops.h` | Layer 1 (`base`) | Sink 4: Highway HDR SIMD primitive interface (implemented by backends/cpu_hwy/hdr_hwy.cpp) |
+| `lutools/src/base/hdr_srgb_lut.h` | `lutools/src/base/hdr_srgb_lut.h` | Layer 1 (`base`) | Sink from core/: constexpr sRGB LUT table |
+| `lutools/src/base/hdr_types.h` | `lutools/src/base/hdr_types.h` | Layer 1 (`base`) | Sink from core/: shared HDR POD types (receives HDRImagePair in PR-6A) |
+| `lutools/src/base/image_stats.cpp` | `lutools/src/base/image_stats.cpp` | Layer 1 (`base`) | Sink 1: CPU image stats (computeImageStatsCPU) |
+| `lutools/src/base/image_stats.h` | `lutools/src/base/image_stats.h` | Layer 1 (`base`) | Sink 1: ImageStats POD + CPU API (Metal stats split to backends/gpu/metal/metal_stats.h) |
+| `lutools/src/base/luma_noise_model.cpp` | `lutools/src/base/luma_noise_model.cpp` | Layer 1 (`base`) | Sink 4: OpenCV-free luma noise model estimation |
+| `lutools/src/base/luma_noise_model.h` | `lutools/src/base/luma_noise_model.h` | Layer 1 (`base`) | Sink 4: OpenCV-free luma noise model interface |
+| `lutools/src/base/output_file_mode.h` | `lutools/src/base/output_file_mode.h` | Layer 1 (`base`) | Sink from core/: output file mode flags |
+| `lutools/src/base/parallel_pixels.h` | `lutools/src/base/parallel_pixels.h` | Layer 1 (`base`) | Sink from core/: parallel row/range helper |
+| `lutools/src/base/parsed_resource_cache.h` | `lutools/src/base/parsed_resource_cache.h` | Layer 1 (`base`) | Sink from core/: LRU resource stamp cache |
+| `lutools/src/base/pinned_source_file.cpp` | `lutools/src/base/pinned_source_file.cpp` | Layer 1 (`base`) | Sink from core/: pinned source file guard |
+| `lutools/src/base/pinned_source_file.h` | `lutools/src/base/pinned_source_file.h` | Layer 1 (`base`) | Sink from core/: pinned source file guard |
+| `lutools/src/base/pixel_buffer.h` | `lutools/src/base/pixel_buffer.h` | Layer 1 (`base`) | Sink from core/: RGB/ImageData pixel buffer view |
+| `lutools/src/base/processing_cancellation.h` | `lutools/src/base/processing_cancellation.h` | Layer 1 (`base`) | Sink from core/: cancellation token primitive |
+| `lutools/src/base/quantize_dither.h` | `lutools/src/base/quantize_dither.h` | Layer 1 (`base`) | Sink from core/: 8/16-bit quantization + dithering POD math |
+| `lutools/src/base/resource_file_stamp.h` | `lutools/src/base/resource_file_stamp.h` | Layer 1 (`base`) | Sink from core/: mtime/size/hash file stamp |
+| `lutools/src/base/scene_exposure.h` | `lutools/src/base/scene_exposure.h` | Layer 1 (`base`) | Sink 4: sceneExposureEV & neutralDisplay/neutralDisplayLinear math |
+| `lutools/src/base/sha256.h` | `lutools/src/base/sha256.h` | Layer 1 (`base`) | Sink from core/: header-only SHA-256 |
+| `lutools/src/base/simd_float.h` | `lutools/src/base/simd_float.h` | Layer 1 (`base`) | SIMD strip partition & row-convolution facade |
+| `lutools/src/base/simd_ops.h` | `lutools/src/base/simd_ops.h` | Layer 1 (`base`) | Sink 4: Highway SDR SIMD primitive interface (implemented by backends/cpu_hwy/simd_hwy.cpp) |
+| `lutools/src/base/simulated_vram.h` | `lutools/src/base/simulated_vram.h` | Layer 1 (`base`) | Sink 1: SONY2FUJI_SIMULATED_VRAM_BYTES env/test override |
 | `lutools/src/cli/agent_commands.cpp` | `lutools/src/cli/agent_commands.cpp` | Layer 8 (`cli`) | CLI shell (include/sony2fuji/ public headers only) |
 | `lutools/src/cli/agent_commands.h` | `lutools/src/cli/agent_commands.h` | Layer 8 (`cli`) | CLI shell (include/sony2fuji/ public headers only) |
+| `lutools/src/cli/agent_commands_hdr.cpp` | `lutools/src/cli/agent_commands_hdr.cpp` | Layer 8 (`cli`) | M2e split: agent HDR command dispatch |
+| `lutools/src/cli/agent_commands_inspect.cpp` | `lutools/src/cli/agent_commands_inspect.cpp` | Layer 8 (`cli`) | M2e split: agent inspect/diagnose command dispatch |
+| `lutools/src/cli/agent_commands_internal.h` | `lutools/src/cli/agent_commands_internal.h` | Layer 8 (`cli`) | M2e split: agent CLI internal dispatch helpers |
+| `lutools/src/cli/agent_commands_ops.cpp` | `lutools/src/cli/agent_commands_ops.cpp` | Layer 8 (`cli`) | M2e split: agent edit/apply/preset command dispatch |
 | `lutools/src/cli/bsh_cli_report.cpp` | `lutools/src/cli/bsh_cli_report.cpp` | Layer 8 (`cli`) | CLI shell (include/sony2fuji/ public headers only) |
 | `lutools/src/cli/bsh_cli_report.h` | `lutools/src/cli/bsh_cli_report.h` | Layer 8 (`cli`) | CLI shell (include/sony2fuji/ public headers only) |
 | `lutools/src/cli/ipc_takeover_client.h` | `lutools/src/cli/ipc_takeover_client.h` | Layer 8 (`cli`) | CLI shell (include/sony2fuji/ public headers only) |
 | `lutools/src/cli/main.cpp` | `lutools/src/cli/main.cpp` | Layer 8 (`cli`) | CLI shell (include/sony2fuji/ public headers only) |
 | `lutools/src/cli/raw_info.cpp` | `lutools/src/cli/raw_info.cpp` | Layer 8 (`cli`) | CLI shell (include/sony2fuji/ public headers only) |
 | `lutools/src/cli/raw_info.h` | `lutools/src/cli/raw_info.h` | Layer 8 (`cli`) | CLI shell (include/sony2fuji/ public headers only) |
-| `lutools/src/core/adjustment_field_spec.generated.h` | `lutools/src/domain/recipe/adjustment_field_spec.generated.h` | Layer 4 (`domain`) | Generated adjustment field metadata (scripts/specs/generate.py) |
-| `lutools/src/core/adjustment_transfer.cpp` | `lutools/src/domain/recipe/adjustment_transfer.cpp` | Layer 4 (`domain`) | Canonical edit transfer & snapshot diff |
-| `lutools/src/core/adjustment_transfer.h` | `lutools/src/domain/recipe/adjustment_transfer.h` | Layer 4 (`domain`) | Canonical edit transfer & snapshot diff |
-| `lutools/src/core/agent_policy.generated.h` | `lutools/src/domain/recipe/agent_policy.generated.h` | Layer 4 (`domain`) | Generated agent policy constraints (scripts/specs/generate_agent_policy.py) |
-| `lutools/src/core/agent_scopes.cpp` | `lutools/src/domain/recipe/agent_scopes.cpp` | Layer 4 (`domain`) | B->S->H agent scope summaries |
-| `lutools/src/core/agent_scopes.h` | `lutools/src/domain/recipe/agent_scopes.h` | Layer 4 (`domain`) | B->S->H agent scope summaries |
-| `lutools/src/core/ai_model_package.cpp` | `lutools/src/domain/store/ai_model_package.cpp` | Layer 4 (`domain`) | DualDn model package metadata store |
-| `lutools/src/core/ai_model_package.h` | `lutools/src/domain/store/ai_model_package.h` | Layer 4 (`domain`) | DualDn model package metadata store |
-| `lutools/src/core/analog_internal.h` | `lutools/src/domain/recipe/analog_internal.h` | Layer 4 (`domain`) | Analog film & optics domain recipe parameters |
-| `lutools/src/core/analog_loader.cpp` | `lutools/src/pipeline/analog_loader.cpp` | Layer 6 (`pipeline`) | Analog engine dynamic/static registry loader |
-| `lutools/src/core/analog_loader.h` | `lutools/src/pipeline/analog_loader.h` | Layer 6 (`pipeline`) | Analog engine dynamic/static registry loader |
-| `lutools/src/core/analog_registry.cpp` | `lutools/src/pipeline/analog_registry.cpp` | Layer 6 (`pipeline`) | Analog engine provider registration |
-| `lutools/src/core/atomic_output_transaction.cpp` | `lutools/src/base/atomic_output_transaction.cpp` | Layer 1 (`base`) | Sink from core/: atomic file commit primitive |
-| `lutools/src/core/atomic_output_transaction.h` | `lutools/src/base/atomic_output_transaction.h` | Layer 1 (`base`) | Sink from core/: atomic file commit primitive |
-| `lutools/src/core/batch_journal.cpp` | `lutools/src/domain/store/batch_journal.cpp` | Layer 4 (`domain`) | Resumable batch export journal |
-| `lutools/src/core/batch_journal.h` | `lutools/src/domain/store/batch_journal.h` | Layer 4 (`domain`) | Resumable batch export journal |
-| `lutools/src/core/bsh_diagnostics.cpp` | `lutools/src/domain/recipe/bsh_diagnostics.cpp` | Layer 4 (`domain`) | B->S->H quantitative image diagnostics |
-| `lutools/src/core/bsh_diagnostics.h` | `lutools/src/domain/recipe/bsh_diagnostics.h` | Layer 4 (`domain`) | B->S->H quantitative image diagnostics |
-| `lutools/src/core/camera_input_profile.cpp` | `lutools/src/domain/color/camera_input_profile.cpp` | Layer 4 (`domain`) | Camera input color profile loader |
-| `lutools/src/core/capture_sharpening.cpp` | `lutools/src/domain/effects/capture_sharpening.cpp` | Layer 4 (`domain`) | v4 capture sharpening DSP operator |
-| `lutools/src/core/capture_sharpening.h` | `lutools/src/domain/effects/capture_sharpening.h` | Layer 4 (`domain`) | v4 capture sharpening DSP operator |
-| `lutools/src/core/chroma_denoise.cpp` | `lutools/src/pipeline/chroma_denoise.cpp` | Layer 6 (`pipeline`) | Chroma denoise CPU/GPU pipeline dispatcher |
-| `lutools/src/core/chroma_denoise.h` | `lutools/src/domain/effects/chroma_denoise.h` | Layer 4 (`domain`) | Chroma denoise options & diagnostics contract |
-| `lutools/src/core/color_converter.cpp` | `lutools/src/domain/color/color_converter.cpp` | Layer 4 (`domain`) | Color space matrix & TRC converter (Sink 4 uses domain/color/photo_log_math.h) |
-| `lutools/src/core/cpu_executor.cpp` | `lutools/src/base/cpu_executor.cpp` | Layer 1 (`base`) | Sink from core/: bounded thread-pool executor |
-| `lutools/src/core/cpu_executor.h` | `lutools/src/base/cpu_executor.h` | Layer 1 (`base`) | Sink from core/: bounded thread-pool executor |
-| `lutools/src/core/dcp_compiler.cpp` | `lutools/src/domain/color/dcp_compiler.cpp` | Layer 4 (`domain`) | Native .rlook DCP compiler |
-| `lutools/src/core/dcp_look.cpp` | `lutools/src/domain/color/dcp_look.cpp` | Layer 4 (`domain`) | Native DCP look evaluator |
-| `lutools/src/core/demosaic_counter.h` | `lutools/src/base/demosaic_counter.h` | Layer 1 (`base`) | Thread-local demosaic counter scope (shared by codecs & pipeline) |
-| `lutools/src/core/denoise_tiling.h` | `lutools/src/domain/effects/denoise_tiling.h` | Layer 4 (`domain`) | Denoise tile geometry helper |
-| `lutools/src/core/diagnostics.cpp` | `lutools/src/domain/store/diagnostics.cpp` | Layer 4 (`domain`) | Sanitized diagnostic bundle writer |
-| `lutools/src/core/diagnostics.h` | `lutools/src/domain/store/diagnostics.h` | Layer 4 (`domain`) | Sanitized diagnostic bundle writer |
-| `lutools/src/core/display_lens_correction.cpp` | `lutools/src/domain/geometry/display_lens_correction.cpp` | Layer 4 (`domain`) | Display-space lens distortion/vignette/CA correction |
-| `lutools/src/core/display_lens_correction.h` | `lutools/src/domain/geometry/display_lens_correction.h` | Layer 4 (`domain`) | Display-space lens distortion/vignette/CA correction |
-| `lutools/src/core/dual_demosaic_weight.cpp` | `lutools/src/domain/effects/dual_demosaic_weight.cpp` | Layer 4 (`domain`) | Dual-demosaic SNR blending weight estimator |
-| `lutools/src/core/dual_demosaic_weight.h` | `lutools/src/domain/effects/dual_demosaic_weight.h` | Layer 4 (`domain`) | Dual-demosaic SNR blending weight estimator |
-| `lutools/src/core/eaw_denoise_impl.h` | `lutools/src/domain/effects/eaw_denoise_impl.h` | Layer 4 (`domain`) | Edge-avoiding wavelet CPU implementation |
-| `lutools/src/core/eaw_hwy.cpp` | `lutools/src/backends/cpu_hwy/eaw_hwy.cpp` | Layer 5 (`backends`) | Highway SIMD edge-avoiding wavelet kernels |
-| `lutools/src/core/eaw_hwy.h` | `lutools/src/backends/cpu_hwy/eaw_hwy.h` | Layer 5 (`backends`) | Highway SIMD edge-avoiding wavelet kernels |
-| `lutools/src/core/edit_recipe_internal.h` | `lutools/src/domain/recipe/edit_recipe_internal.h` | Layer 4 (`domain`) | EditRecipe internal JSON helpers |
-| `lutools/src/core/edit_recipe_json.cpp` | `lutools/src/domain/recipe/edit_recipe_json.cpp` | Layer 4 (`domain`) | EditRecipe JSON parser/serializer |
-| `lutools/src/core/edit_recipe_params.h` | `lutools/src/domain/recipe/edit_recipe_params.h` | Layer 4 (`domain`) | EditRecipe <-> RenderParams domain types |
-| `lutools/src/core/edit_recipe_params_convert.cpp` | `lutools/src/domain/recipe/edit_recipe_params_convert.cpp` | Layer 4 (`domain`) | EditRecipe <-> RenderParams conversion |
-| `lutools/src/core/edit_recipe_validate.cpp` | `lutools/src/domain/recipe/edit_recipe_validate.cpp` | Layer 4 (`domain`) | EditRecipe schema & range validator |
-| `lutools/src/core/edit_store_android_props.cpp` | `lutools/src/domain/store/edit_store_android_props.cpp` | Layer 4 (`domain`) | SQLite edit store Android property adapter |
-| `lutools/src/core/edit_store_gui_bridge.cpp` | `lutools/src/domain/store/edit_store_gui_bridge.cpp` | Layer 4 (`domain`) | SQLite WAL <-> JSON compatibility bridge |
-| `lutools/src/core/edit_store_internal.h` | `lutools/src/domain/store/edit_store_internal.h` | Layer 4 (`domain`) | SQLite edit store internal helpers |
-| `lutools/src/core/edit_store_legacy_canon.cpp` | `lutools/src/domain/store/edit_store_legacy_canon.cpp` | Layer 4 (`domain`) | Legacy JSON edit migration canonicalizer |
-| `lutools/src/core/edit_store_sqlite.cpp` | `lutools/src/domain/store/edit_store_sqlite.cpp` | Layer 4 (`domain`) | Unified SQLite WAL edit/preset store |
-| `lutools/src/core/edit_store_sqlite.h` | `lutools/src/domain/store/edit_store_sqlite.h` | Layer 4 (`domain`) | Unified SQLite WAL edit/preset store |
-| `lutools/src/core/edit_store_sqlite_raii.cpp` | `lutools/src/domain/store/edit_store_sqlite_raii.cpp` | Layer 4 (`domain`) | SQLite handle & transaction RAII |
-| `lutools/src/core/edit_store_sqlite_raii.h` | `lutools/src/domain/store/edit_store_sqlite_raii.h` | Layer 4 (`domain`) | SQLite handle & transaction RAII |
-| `lutools/src/core/edit_store_strict_json.cpp` | `lutools/src/domain/store/edit_store_strict_json.cpp` | Layer 4 (`domain`) | Strict JSON field validation for store |
-| `lutools/src/core/file_detect.cpp` | `lutools/src/codecs/file_detect.cpp` | Layer 3 (`codecs`) | Codec magic-byte & container detector |
-| `lutools/src/core/file_detect.h` | `lutools/src/codecs/file_detect.h` | Layer 3 (`codecs`) | Codec magic-byte & container detector |
-| `lutools/src/core/file_path.cpp` | `lutools/src/codecs/file_path.cpp` | Layer 3 (`codecs`) | LibRaw/DNG-SDK file open & memo cache |
-| `lutools/src/core/file_path.h` | `lutools/src/codecs/file_path.h` | Layer 3 (`codecs`) | LibRaw/DNG-SDK file open & memo cache |
-| `lutools/src/core/gpu_admission.cpp` | `lutools/src/pipeline/gpu_admission.cpp` | Layer 6 (`pipeline`) | GPU admission policy evaluator |
-| `lutools/src/core/gpu_admission.h` | `lutools/src/pipeline/gpu_admission.h` | Layer 6 (`pipeline`) | GPU admission policy evaluator |
-| `lutools/src/core/gpu_execution_plan.cpp` | `lutools/src/domain/gpu_plan/gpu_execution_plan.cpp` | Layer 4 (`domain`) | VRAM tier planner (T0/T1/T2/T3) |
-| `lutools/src/core/gpu_execution_plan.h` | `lutools/src/domain/gpu_plan/gpu_execution_plan.h` | Layer 4 (`domain`) | VRAM tier planner header |
-| `lutools/src/core/gpu_execution_report.h` | `lutools/src/domain/gpu_plan/gpu_execution_report.h` | Layer 4 (`domain`) | GPU execution report POD |
-| `lutools/src/core/gui_store.cpp` | `lutools/src/domain/store/gui_store.cpp` | Layer 4 (`domain`) | GUI edits/presets store core |
-| `lutools/src/core/gui_store_internal.h` | `lutools/src/domain/store/gui_store_internal.h` | Layer 4 (`domain`) | GUI edits/presets store internal header |
-| `lutools/src/core/gui_store_macos.cpp` | `lutools/src/domain/store/gui_store_macos.cpp` | Layer 4 (`domain`) | GUI store macOS path/identity integration |
-| `lutools/src/core/gui_store_validation.cpp` | `lutools/src/domain/store/gui_store_validation.cpp` | Layer 4 (`domain`) | GUI store schema validation |
-| `lutools/src/core/gui_store_windows.cpp` | `lutools/src/domain/store/gui_store_windows.cpp` | Layer 4 (`domain`) | GUI store Windows path integration |
-| `lutools/src/core/hdr_detail.cpp` | `lutools/src/pipeline/hdr_detail.cpp` | Layer 6 (`pipeline`) | HDR detail CPU/GPU dispatcher |
-| `lutools/src/core/hdr_detail.h` | `lutools/src/domain/hdr/hdr_detail.h` | Layer 4 (`domain`) | HDR detail plan & halo contract |
-| `lutools/src/core/hdr_display.cpp` | `lutools/src/pipeline/hdr_display.cpp` | Layer 6 (`pipeline`) | HDR display mapping CPU/GPU dispatcher |
-| `lutools/src/core/hdr_display.h` | `lutools/src/domain/hdr/hdr_display.h` | Layer 4 (`domain`) | HDR luminance histogram & display mapping contract |
-| `lutools/src/core/hdr_half.h` | `lutools/src/base/hdr_half.h` | Layer 1 (`base`) | Sink from core/: IEEE binary16 POD helpers |
-| `lutools/src/core/hdr_hwy.cpp` | `lutools/src/backends/cpu_hwy/hdr_hwy.cpp` | Layer 5 (`backends`) | Highway SIMD HDR tone/grade/half-pack kernels |
-| `lutools/src/core/hdr_hwy.h` | `lutools/src/backends/cpu_hwy/hdr_hwy.h` | Layer 5 (`backends`) | Highway SIMD HDR tone/grade/half-pack kernels |
-| `lutools/src/core/hdr_jpeg.cpp` | `lutools/src/codecs/hdr_jpeg.cpp` | Layer 3 (`codecs`) | UltraHDR / Apple gain-map JPEG codec |
-| `lutools/src/core/hdr_jpeg.h` | `lutools/src/codecs/hdr_jpeg.h` | Layer 3 (`codecs`) | UltraHDR / Apple gain-map JPEG codec (receives HDRRowSource in PR-6A) |
-| `lutools/src/core/hdr_look.cpp` | `lutools/src/domain/hdr/hdr_look.cpp` | Layer 4 (`domain`) | HDR .cube/.rlook loader & evaluator |
-| `lutools/src/core/hdr_look.h` | `lutools/src/domain/hdr/hdr_look.h` | Layer 4 (`domain`) | HDR .cube/.rlook loader & evaluator |
-| `lutools/src/core/hdr_pipeline.cpp` | `lutools/src/pipeline/hdr_pipeline.cpp` | Layer 6 (`pipeline`) | HDR pipeline orchestration & cache |
-| `lutools/src/core/hdr_pipeline.h` | `lutools/src/pipeline/hdr_pipeline.h` | Layer 6 (`pipeline`) | HDR pipeline orchestration & cache |
-| `lutools/src/core/hdr_progress.h` | `lutools/src/base/hdr_progress.h` | Layer 1 (`base`) | Sink from core/: progress callback primitive |
-| `lutools/src/core/hdr_rendering.cpp` | `lutools/src/pipeline/hdr_rendering.cpp` | Layer 6 (`pipeline`) | HDR rendering CPU/GPU orchestrator |
-| `lutools/src/core/hdr_rendering.h` | `lutools/src/pipeline/hdr_rendering.h` | Layer 6 (`pipeline`) | HDR rendering orchestrator (domain types split to domain/hdr/ in PR-6A) |
-| `lutools/src/core/hdr_resample.h` | `lutools/src/domain/hdr/hdr_resample.h` | Layer 4 (`domain`) | HDR box-filter resampling math |
-| `lutools/src/core/hdr_srgb_lut.h` | `lutools/src/base/hdr_srgb_lut.h` | Layer 1 (`base`) | Sink from core/: constexpr sRGB LUT table |
-| `lutools/src/core/hdr_storage.cpp` | `lutools/src/codecs/hdr_storage.cpp` | Layer 3 (`codecs`) | Temporary tiled HDR spill storage |
-| `lutools/src/core/hdr_storage.h` | `lutools/src/codecs/hdr_storage.h` | Layer 3 (`codecs`) | Temporary tiled HDR spill storage |
-| `lutools/src/core/hdr_stream.cpp` | `lutools/src/pipeline/hdr_stream.cpp` | Layer 6 (`pipeline`) | Streaming HDR render/encode orchestrator (HDRRowSource split to codecs/ in PR-6A) |
-| `lutools/src/core/hdr_stream.h` | `lutools/src/pipeline/hdr_stream.h` | Layer 6 (`pipeline`) | Streaming HDR render/encode orchestrator |
-| `lutools/src/core/hdr_types.h` | `lutools/src/base/hdr_types.h` | Layer 1 (`base`) | Sink from core/: shared HDR POD types (receives HDRImagePair in PR-6A) |
-| `lutools/src/core/hsl_probe.cpp` | `lutools/src/domain/color/hsl_probe.cpp` | Layer 4 (`domain`) | HSL color probe evaluator |
-| `lutools/src/core/hsl_probe.h` | `lutools/src/domain/color/hsl_probe.h` | Layer 4 (`domain`) | HSL color probe evaluator |
-| `lutools/src/core/icc_profiles.cpp` | `lutools/src/codecs/icc_profiles.cpp` | Layer 3 (`codecs`) | Codec ICC embedding/extraction (`libjpeg`, `libspng`, `libtiff`, `lcms2`, `CoreGraphics`) |
-| `lutools/src/core/icc_profiles.h` | `lutools/src/codecs/icc_profiles.h` | Layer 3 (`codecs`) | Codec ICC & `ExportColorSpace` interface |
-| `lutools/src/core/image_encoder.cpp` | `lutools/src/codecs/image_encoder.cpp` | Layer 3 (`codecs`) | SDR JPEG/PNG/TIFF/DNG encoder |
-| `lutools/src/core/image_header_probe.cpp` | `lutools/src/codecs/image_header_probe.cpp` | Layer 3 (`codecs`) | Fast image dimension/orientation header probe |
-| `lutools/src/core/image_header_probe.h` | `lutools/src/codecs/image_header_probe.h` | Layer 3 (`codecs`) | Fast image dimension/orientation header probe |
-| `lutools/src/core/inspection_overlay.cpp` | `lutools/src/domain/geometry/inspection_overlay.cpp` | Layer 4 (`domain`) | Non-destructive focus/clipping/grid overlay generator |
-| `lutools/src/core/inspection_overlay.h` | `lutools/src/domain/geometry/inspection_overlay.h` | Layer 4 (`domain`) | Non-destructive focus/clipping/grid overlay generator |
-| `lutools/src/core/jpeg_mpf.cpp` | `lutools/src/codecs/jpeg_mpf.cpp` | Layer 3 (`codecs`) | JPEG Multi-Picture Format parser |
-| `lutools/src/core/jpeg_mpf.h` | `lutools/src/codecs/jpeg_mpf.h` | Layer 3 (`codecs`) | JPEG Multi-Picture Format parser |
-| `lutools/src/core/jpeg_size_estimate.cpp` | `lutools/src/codecs/jpeg_size_estimate.cpp` | Layer 3 (`codecs`) | JPEG encoded byte-size estimator |
-| `lutools/src/core/jpeg_size_estimate.h` | `lutools/src/codecs/jpeg_size_estimate.h` | Layer 3 (`codecs`) | JPEG encoded byte-size estimator |
-| `lutools/src/core/lens_correction.cpp` | `lutools/src/domain/geometry/lens_correction.cpp` | Layer 4 (`domain`) | Lensfun database & profile correction |
-| `lutools/src/core/lut_applicator.cpp` | `lutools/src/domain/color/lut_applicator.cpp` | Layer 4 (`domain`) | 3D LUT tetrahedral CPU applicator |
-| `lutools/src/core/lut_compatibility.cpp` | `lutools/src/domain/color/lut_compatibility.cpp` | Layer 4 (`domain`) | 3D LUT contract compatibility checker |
-| `lutools/src/core/lut_compatibility.h` | `lutools/src/domain/color/lut_compatibility.h` | Layer 4 (`domain`) | 3D LUT contract compatibility checker |
-| `lutools/src/core/lut_contract_json.h` | `lutools/src/domain/color/lut_contract_json.h` | Layer 4 (`domain`) | LUT contract JSON parser |
-| `lutools/src/core/lut_hwy.cpp` | `lutools/src/backends/cpu_hwy/lut_hwy.cpp` | Layer 5 (`backends`) | Highway SIMD 3D LUT tetrahedral kernels |
-| `lutools/src/core/lut_hwy.h` | `lutools/src/backends/cpu_hwy/lut_hwy.h` | Layer 5 (`backends`) | Highway SIMD 3D LUT tetrahedral kernels |
-| `lutools/src/core/lut_interpolation.h` | `lutools/src/domain/color/lut_interpolation.h` | Layer 4 (`domain`) | Tetrahedral/trilinear LUT interpolation math |
-| `lutools/src/core/lut_parser.cpp` | `lutools/src/domain/color/lut_parser.cpp` | Layer 4 (`domain`) | .cube 3D LUT parser |
-| `lutools/src/core/lut_preview_comparison.cpp` | `lutools/src/domain/color/lut_preview_comparison.cpp` | Layer 4 (`domain`) | LUT preview comparison metrics |
-| `lutools/src/core/lut_preview_comparison.h` | `lutools/src/domain/color/lut_preview_comparison.h` | Layer 4 (`domain`) | LUT preview comparison metrics |
-| `lutools/src/core/noise_aware_sharpen.cpp` | `lutools/src/pipeline/noise_aware_sharpen.cpp` | Layer 6 (`pipeline`) | Noise-aware sharpen CPU/GPU dispatcher |
-| `lutools/src/core/noise_aware_sharpen.h` | `lutools/src/pipeline/noise_aware_sharpen.h` | Layer 6 (`pipeline`) | Noise-aware sharpen CPU/GPU dispatcher |
-| `lutools/src/core/noise_model.cpp` | `lutools/src/domain/effects/noise_model.cpp` | Layer 4 (`domain`) | Sparse flat-tile noise estimation model |
-| `lutools/src/core/noise_model.h` | `lutools/src/domain/effects/noise_model.h` | Layer 4 (`domain`) | Sparse flat-tile noise estimation model |
-| `lutools/src/core/output_file_mode.h` | `lutools/src/base/output_file_mode.h` | Layer 1 (`base`) | Sink from core/: output file mode flags |
-| `lutools/src/core/parallel_pixels.h` | `lutools/src/base/parallel_pixels.h` | Layer 1 (`base`) | Sink from core/: parallel row/range helper |
-| `lutools/src/core/params_binary_tlv.cpp` | `lutools/src/domain/recipe/params_binary_tlv.cpp` | Layer 4 (`domain`) | RFB1 unified binary TLV encoder/decoder |
-| `lutools/src/core/params_binary_tlv.h` | `lutools/src/domain/recipe/params_binary_tlv.h` | Layer 4 (`domain`) | RFB1 unified binary TLV tag table (single source of truth) |
-| `lutools/src/core/parsed_resource_cache.h` | `lutools/src/base/parsed_resource_cache.h` | Layer 1 (`base`) | Sink from core/: LRU resource stamp cache |
-| `lutools/src/core/photo_atmosphere.cpp` | `lutools/src/domain/effects/photo_atmosphere.cpp` | Layer 4 (`domain`) | Dehaze & clarity atmospheric spatial operators |
-| `lutools/src/core/photo_atmosphere.h` | `lutools/src/domain/effects/photo_atmosphere.h` | Layer 4 (`domain`) | Dehaze & clarity atmospheric spatial operators |
-| `lutools/src/core/photo_basic_controls_v3.cpp` | `lutools/src/domain/tone/photo_basic_controls_v3.cpp` | Layer 4 (`domain`) | Basic v3 local-contrast tone field operator |
-| `lutools/src/core/photo_basic_controls_v3.h` | `lutools/src/domain/tone/photo_basic_controls_v3.h` | Layer 4 (`domain`) | Basic v3 local-contrast tone field operator |
-| `lutools/src/core/photo_bw_mixer.cpp` | `lutools/src/domain/color/photo_bw_mixer.cpp` | Layer 4 (`domain`) | B&W channel mixer domain operator |
-| `lutools/src/core/photo_bw_mixer.h` | `lutools/src/domain/color/photo_bw_mixer.h` | Layer 4 (`domain`) | B&W channel mixer domain operator |
-| `lutools/src/core/photo_calibration.cpp` | `lutools/src/domain/color/photo_calibration.cpp` | Layer 4 (`domain`) | Camera calibration primary shift operator |
-| `lutools/src/core/photo_calibration.h` | `lutools/src/domain/color/photo_calibration.h` | Layer 4 (`domain`) | Camera calibration primary shift operator |
-| `lutools/src/core/photo_color.cpp` | `lutools/src/domain/color/photo_color.cpp` | Layer 4 (`domain`) | Vibrance / saturation / HSL domain operator |
-| `lutools/src/core/photo_color.h` | `lutools/src/domain/color/photo_color.h` | Layer 4 (`domain`) | Vibrance / saturation / HSL domain operator |
-| `lutools/src/core/photo_color_grading.cpp` | `lutools/src/domain/color/photo_color_grading.cpp` | Layer 4 (`domain`) | 3-way + global color grading operator |
-| `lutools/src/core/photo_color_grading.h` | `lutools/src/domain/color/photo_color_grading.h` | Layer 4 (`domain`) | 3-way + global color grading operator |
-| `lutools/src/core/photo_color_hwy.cpp` | `lutools/src/backends/cpu_hwy/photo_color_hwy.cpp` | Layer 5 (`backends`) | Highway SIMD photo color/matrix kernels |
-| `lutools/src/core/photo_color_hwy.h` | `lutools/src/backends/cpu_hwy/photo_color_hwy.h` | Layer 5 (`backends`) | Highway SIMD photo color/matrix kernels |
-| `lutools/src/core/photo_defringe.cpp` | `lutools/src/domain/effects/photo_defringe.cpp` | Layer 4 (`domain`) | Chromatic aberration defringe operator |
-| `lutools/src/core/photo_defringe.h` | `lutools/src/domain/effects/photo_defringe.h` | Layer 4 (`domain`) | Chromatic aberration defringe operator |
-| `lutools/src/core/photo_effects.cpp` | `lutools/src/domain/effects/photo_effects.cpp` | Layer 4 (`domain`) | Vignette / grain / glow domain effects |
-| `lutools/src/core/photo_effects.h` | `lutools/src/domain/effects/photo_effects.h` | Layer 4 (`domain`) | Vignette / grain / glow domain effects |
-| `lutools/src/core/photo_film_optics.cpp` | `lutools/src/domain/effects/photo_film_optics.cpp` | Layer 4 (`domain`) | Orton / film optics spatial bloom operator |
-| `lutools/src/core/photo_film_optics.h` | `lutools/src/domain/effects/photo_film_optics.h` | Layer 4 (`domain`) | Orton / film optics spatial bloom operator |
-| `lutools/src/core/photo_gamut.h` | `lutools/src/domain/color/photo_gamut.h` | Layer 4 (`domain`) | Scene gamut compression & F-Gamut matrices |
-| `lutools/src/core/photo_geometry.cpp` | `lutools/src/domain/geometry/photo_geometry.cpp` | Layer 4 (`domain`) | Single-source geometry transform & ROI coordinate math |
-| `lutools/src/core/photo_geometry.h` | `lutools/src/domain/geometry/photo_geometry.h` | Layer 4 (`domain`) | Single-source geometry transform & ROI coordinate math |
-| `lutools/src/core/photo_gpu_stages.cpp` | `lutools/src/domain/gpu_plan/photo_gpu_stages.cpp` | Layer 4 (`domain`) | Per-stage VRAM footprint descriptors |
-| `lutools/src/core/photo_gpu_stages.h` | `lutools/src/domain/gpu_plan/photo_gpu_stages.h` | Layer 4 (`domain`) | Per-stage VRAM footprint descriptors |
-| `lutools/src/core/photo_local_masks.cpp` | `lutools/src/domain/effects/photo_local_masks.cpp` | Layer 4 (`domain`) | Local brush/gradient mask operator (Sink 4 uses domain/tone math) |
-| `lutools/src/core/photo_local_masks.h` | `lutools/src/domain/effects/photo_local_masks.h` | Layer 4 (`domain`) | Local brush/gradient mask operator |
-| `lutools/src/core/photo_lut.h` | `lutools/src/domain/color/photo_lut.h` | Layer 4 (`domain`) | Log encoding/decoding LUT wrapper (Sink 4 uses domain/color/photo_log_math.h) |
-| `lutools/src/core/photo_lut_contract.h` | `lutools/src/domain/color/photo_lut_contract.h` | Layer 4 (`domain`) | Photo LUT color contract helpers |
-| `lutools/src/core/photo_pipeline_look.cpp` | `lutools/src/pipeline/photo_pipeline_look.cpp` | Layer 6 (`pipeline`) | SDR pipeline look/LUT stage executor |
-| `lutools/src/core/photo_pipeline_post_look.cpp` | `lutools/src/pipeline/photo_pipeline_post_look.cpp` | Layer 6 (`pipeline`) | SDR pipeline post-look stage executor |
-| `lutools/src/core/photo_pipeline_stages.cpp` | `lutools/src/pipeline/photo_pipeline_stages.cpp` | Layer 6 (`pipeline`) | SDR pipeline unified CPU stage chain |
-| `lutools/src/core/photo_pipeline_stages.h` | `lutools/src/pipeline/photo_pipeline_stages.h` | Layer 6 (`pipeline`) | SDR pipeline unified CPU stage chain |
-| `lutools/src/core/photo_pipeline_stages_internal.h` | `lutools/src/pipeline/photo_pipeline_stages_internal.h` | Layer 6 (`pipeline`) | SDR pipeline internal stage helpers |
-| `lutools/src/core/photo_point_color.cpp` | `lutools/src/domain/color/photo_point_color.cpp` | Layer 4 (`domain`) | Point color selective shift operator |
-| `lutools/src/core/photo_point_color.h` | `lutools/src/domain/color/photo_point_color.h` | Layer 4 (`domain`) | Point color selective shift operator |
-| `lutools/src/core/photo_rendering.h` | `lutools/src/domain/color/photo_rendering.h` | Layer 4 (`domain`) | Log-logistic neutral display & scene exposure math |
-| `lutools/src/core/photo_selective_color.cpp` | `lutools/src/domain/color/photo_selective_color.cpp` | Layer 4 (`domain`) | Selective color domain operator |
-| `lutools/src/core/photo_selective_color.h` | `lutools/src/domain/color/photo_selective_color.h` | Layer 4 (`domain`) | Selective color domain operator |
-| `lutools/src/core/photo_sharpen_v2.cpp` | `lutools/src/domain/effects/photo_sharpen_v2.cpp` | Layer 4 (`domain`) | Output & detail sharpening v2 operator |
-| `lutools/src/core/photo_sharpen_v2.h` | `lutools/src/domain/effects/photo_sharpen_v2.h` | Layer 4 (`domain`) | Output & detail sharpening v2 operator |
-| `lutools/src/core/photo_spot_heal.cpp` | `lutools/src/domain/effects/photo_spot_heal.cpp` | Layer 4 (`domain`) | Spot healing & clone patch solver |
-| `lutools/src/core/photo_spot_heal.h` | `lutools/src/domain/effects/photo_spot_heal.h` | Layer 4 (`domain`) | Spot healing & clone patch solver |
-| `lutools/src/core/photo_tone_controls.cpp` | `lutools/src/domain/tone/photo_tone_controls.cpp` | Layer 4 (`domain`) | Exposure/contrast/highlights/shadows/whites/blacks |
-| `lutools/src/core/photo_tone_controls.h` | `lutools/src/domain/tone/photo_tone_controls.h` | Layer 4 (`domain`) | Exposure/contrast/highlights/shadows/whites/blacks |
-| `lutools/src/core/photo_tone_curve.cpp` | `lutools/src/domain/tone/photo_tone_curve.cpp` | Layer 4 (`domain`) | Parametric & spline tone curve evaluator |
-| `lutools/src/core/photo_tone_curve.h` | `lutools/src/domain/tone/photo_tone_curve.h` | Layer 4 (`domain`) | Parametric & spline tone curve evaluator |
-| `lutools/src/core/pinned_source_file.cpp` | `lutools/src/base/pinned_source_file.cpp` | Layer 1 (`base`) | Sink from core/: pinned source file guard |
-| `lutools/src/core/pinned_source_file.h` | `lutools/src/base/pinned_source_file.h` | Layer 1 (`base`) | Sink from core/: pinned source file guard |
-| `lutools/src/core/pipeline.cpp` | `lutools/src/pipeline/pipeline.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pipeline.h` | `lutools/src/pipeline/pipeline.h` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pipeline_ai.cpp` | `lutools/src/pipeline/pipeline_ai.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pipeline_field_caches.h` | `lutools/src/pipeline/pipeline_field_caches.h` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pipeline_geometry.cpp` | `lutools/src/pipeline/pipeline_geometry.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pipeline_gpu_dispatch.cpp` | `lutools/src/pipeline/pipeline_gpu_dispatch.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pipeline_helpers.cpp` | `lutools/src/pipeline/pipeline_helpers.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pipeline_io.cpp` | `lutools/src/pipeline/pipeline_io.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pipeline_lens.cpp` | `lutools/src/pipeline/pipeline_lens.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pipeline_probes.cpp` | `lutools/src/pipeline/pipeline_probes.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pipeline_query.cpp` | `lutools/src/pipeline/pipeline_query.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pipeline_raw.cpp` | `lutools/src/pipeline/pipeline_raw.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pipeline_raw_cache.h` | `lutools/src/pipeline/pipeline_raw_cache.h` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pipeline_render.cpp` | `lutools/src/pipeline/pipeline_render.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pipeline_roi.cpp` | `lutools/src/pipeline/pipeline_roi.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pipeline_runtime.h` | `lutools/src/pipeline/pipeline_runtime.h` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pipeline_state.cpp` | `lutools/src/pipeline/pipeline_state.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pipeline_state.h` | `lutools/src/pipeline/pipeline_state.h` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pipeline_viewport_cache.h` | `lutools/src/pipeline/pipeline_viewport_cache.h` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pipeline_x3f.cpp` | `lutools/src/pipeline/pipeline_x3f.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
-| `lutools/src/core/pixel_buffer.h` | `lutools/src/base/pixel_buffer.h` | Layer 1 (`base`) | Sink from core/: RGB/ImageData pixel buffer view |
-| `lutools/src/core/preview_exposure.cpp` | `lutools/src/codecs/preview_exposure.cpp` | Layer 3 (`codecs`) | Embedded RAW JPEG thumbnail luminance & EV estimator |
-| `lutools/src/core/preview_exposure.h` | `lutools/src/codecs/preview_exposure.h` | Layer 3 (`codecs`) | Embedded RAW JPEG thumbnail luminance & EV estimator |
-| `lutools/src/core/processing_cancellation.h` | `lutools/src/base/processing_cancellation.h` | Layer 1 (`base`) | Sink from core/: cancellation token primitive |
-| `lutools/src/core/processing_migration.cpp` | `lutools/src/domain/recipe/processing_migration.cpp` | Layer 4 (`domain`) | Processing version migration rules |
-| `lutools/src/core/processing_migration.h` | `lutools/src/domain/recipe/processing_migration.h` | Layer 4 (`domain`) | Processing version migration rules |
-| `lutools/src/core/proraw_source.cpp` | `lutools/src/codecs/proraw_source.cpp` | Layer 3 (`codecs`) | Apple ProRAW DNG source reader |
-| `lutools/src/core/proraw_source.h` | `lutools/src/codecs/proraw_source.h` | Layer 3 (`codecs`) | Apple ProRAW DNG source reader |
-| `lutools/src/core/quantize_dither.h` | `lutools/src/base/quantize_dither.h` | Layer 1 (`base`) | Sink from core/: 8/16-bit quantization + dithering POD math |
-| `lutools/src/core/raster_icc_color.h` | `lutools/src/codecs/raster_icc_color.h` | Layer 3 (`codecs`) | Raster ICC color transform (`lcms2`) |
-| `lutools/src/core/raw_demosaic_quality.h` | `lutools/src/codecs/raw_demosaic_quality.h` | Layer 3 (`codecs`) | RAW demosaic quality enum |
-| `lutools/src/core/raw_focal_length.h` | `lutools/src/codecs/raw_focal_length.h` | Layer 3 (`codecs`) | RAW focal length metadata extractor |
-| `lutools/src/core/raw_focus_point.cpp` | `lutools/src/domain/geometry/raw_focus_point.cpp` | Layer 4 (`domain`) | RAW AF point metadata & geometry projection |
-| `lutools/src/core/raw_focus_point.h` | `lutools/src/domain/geometry/raw_focus_point.h` | Layer 4 (`domain`) | RAW AF point metadata & geometry projection |
-| `lutools/src/core/raw_processor.cpp` | `lutools/src/codecs/raw_processor.cpp` | Layer 3 (`codecs`) | LibRaw/DNG-SDK RAW decoder (post-demosaic hooks split in PR-6A) |
-| `lutools/src/core/raw_processor_dual.h` | `lutools/src/codecs/raw_processor_dual.h` | Layer 3 (`codecs`) | Dual-demosaic helper header |
-| `lutools/src/core/raw_processor_roi.h` | `lutools/src/codecs/raw_processor_roi.h` | Layer 3 (`codecs`) | RAW ROI decode bounds |
-| `lutools/src/core/render_params.cpp` | `lutools/src/domain/recipe/render_params.cpp` | Layer 4 (`domain`) | RenderParams domain defaults & helpers |
-| `lutools/src/core/render_params.h` | `lutools/src/domain/recipe/render_params.h` | Layer 4 (`domain`) | RenderParams domain struct |
-| `lutools/src/core/rendered_dng.cpp` | `lutools/src/codecs/rendered_dng.cpp` | Layer 3 (`codecs`) | Linear rendered DNG writer |
-| `lutools/src/core/rendered_dng.h` | `lutools/src/codecs/rendered_dng.h` | Layer 3 (`codecs`) | Linear rendered DNG writer |
-| `lutools/src/core/resource_file_stamp.h` | `lutools/src/base/resource_file_stamp.h` | Layer 1 (`base`) | Sink from core/: mtime/size/hash file stamp |
-| `lutools/src/core/scopes.cpp` | `lutools/src/domain/color/scopes.cpp` | Layer 4 (`domain`) | RGB/Luma waveform & vectorscope computation |
-| `lutools/src/core/scopes.h` | `lutools/src/domain/color/scopes.h` | Layer 4 (`domain`) | RGB/Luma waveform & vectorscope computation |
-| `lutools/src/core/sdr_memory_admission.h` | `lutools/src/platform/sdr_memory_admission.h` | Layer 2 (`platform`) | Sink 2: host memory admission hook (switches to platform/host_memory_budget.h in PR-6A) |
-| `lutools/src/core/sha256.h` | `lutools/src/base/sha256.h` | Layer 1 (`base`) | Sink from core/: header-only SHA-256 |
-| `lutools/src/core/simd_float.h` | `lutools/src/backends/cpu_hwy/simd_float.h` | Layer 5 (`backends`) | SIMD strip partition & row-convolution facade |
-| `lutools/src/core/simd_hwy.cpp` | `lutools/src/backends/cpu_hwy/simd_hwy.cpp` | Layer 5 (`backends`) | Highway SIMD row-convolution kernels |
-| `lutools/src/core/simd_hwy.h` | `lutools/src/backends/cpu_hwy/simd_hwy.h` | Layer 5 (`backends`) | Highway SIMD row-convolution kernels |
-| `lutools/src/core/sony_ptpip.cpp` | `lutools/src/pipeline/sony_ptpip.cpp` | Layer 6 (`pipeline`) | Sony PTP/IP camera transport state machine |
-| `lutools/src/core/sony_ptpip.h` | `lutools/src/pipeline/sony_ptpip.h` | Layer 6 (`pipeline`) | Sony PTP/IP camera transport state machine |
-| `lutools/src/core/sony_ptpip_session.cpp` | `lutools/src/pipeline/sony_ptpip_session.cpp` | Layer 6 (`pipeline`) | Sony PTP/IP tethered session controller |
-| `lutools/src/core/sony_ptpip_session.h` | `lutools/src/pipeline/sony_ptpip_session.h` | Layer 6 (`pipeline`) | Sony PTP/IP tethered session controller |
-| `lutools/src/core/tiff_encoder.cpp` | `lutools/src/codecs/tiff_encoder.cpp` | Layer 3 (`codecs`) | Streaming/tiled TIFF encoder |
-| `lutools/src/core/tiff_encoder.h` | `lutools/src/codecs/tiff_encoder.h` | Layer 3 (`codecs`) | Streaming/tiled TIFF encoder |
-| `lutools/src/core/tiff_ifd.h` | `lutools/src/codecs/tiff_ifd.h` | Layer 3 (`codecs`) | TIFF IFD binary parser |
-| `lutools/src/core/tiff_metadata.cpp` | `lutools/src/codecs/tiff_metadata.cpp` | Layer 3 (`codecs`) | TIFF/EXIF metadata parser |
-| `lutools/src/core/tiff_metadata.h` | `lutools/src/codecs/tiff_metadata.h` | Layer 3 (`codecs`) | TIFF/EXIF metadata parser |
-| `lutools/src/core/tiff_raster_decoder.h` | `lutools/src/codecs/tiff_raster_decoder.h` | Layer 3 (`codecs`) | TIFF raster decoder helper |
-| `lutools/src/core/viewport_pyramid.cpp` | `lutools/src/domain/geometry/viewport_pyramid.cpp` | Layer 4 (`domain`) | Zoomable viewport tile pyramid planner |
-| `lutools/src/core/viewport_pyramid.h` | `lutools/src/domain/geometry/viewport_pyramid.h` | Layer 4 (`domain`) | Zoomable viewport tile pyramid planner |
-| `lutools/src/core/wavelet_cache.h` | `lutools/src/domain/effects/wavelet_cache.h` | Layer 4 (`domain`) | Wavelet decomposition cache entry POD |
-| `lutools/src/core/wavelet_denoise.cpp` | `lutools/src/pipeline/wavelet_denoise.cpp` | Layer 6 (`pipeline`) | Wavelet denoise CPU/GPU dispatcher |
-| `lutools/src/core/wavelet_denoise.h` | `lutools/src/domain/effects/wavelet_denoise.h` | Layer 4 (`domain`) | Wavelet denoise parameters & diagnostics contract |
-| `lutools/src/core/wavelet_tile.h` | `lutools/src/domain/effects/wavelet_tile.h` | Layer 4 (`domain`) | Wavelet tile strip layout helper |
-| `lutools/src/core/white_balance.cpp` | `lutools/src/domain/color/white_balance.cpp` | Layer 4 (`domain`) | Kelvin/tint <-> RGB gain math |
-| `lutools/src/core/white_balance.h` | `lutools/src/domain/color/white_balance.h` | Layer 4 (`domain`) | Kelvin/tint <-> RGB gain math |
-| `lutools/src/core/x3f_processor.cpp` | `lutools/src/codecs/x3f_processor.cpp` | Layer 3 (`codecs`) | Sigma X3F decoder bridge (CPU-only) |
-| `lutools/src/core/x3f_processor.h` | `lutools/src/codecs/x3f_processor.h` | Layer 3 (`codecs`) | Sigma X3F decoder bridge (CPU-only) |
-| `lutools/src/core/xmp_import.cpp` | `lutools/src/codecs/xmp_import.cpp` | Layer 3 (`codecs`) | XMP sidecar parser |
-| `lutools/src/core/xmp_import.h` | `lutools/src/codecs/xmp_import.h` | Layer 3 (`codecs`) | XMP sidecar parser |
+| `lutools/src/codecs/hdr/hdr_heif.cpp` | `lutools/src/codecs/hdr/hdr_heif.cpp` | Layer 3 (`codecs`) | Retained in platform/: OS/libheif codec adapter (Sink 2 decouples metadata) |
+| `lutools/src/codecs/hdr/hdr_heif.h` | `lutools/src/codecs/hdr/hdr_heif.h` | Layer 3 (`codecs`) | Retained in platform/: HEIF adapter header (Sink 2 replaces hdr_image.h) |
+| `lutools/src/codecs/hdr/hdr_heif_color.cpp` | `lutools/src/codecs/hdr/hdr_heif_color.cpp` | Layer 3 (`codecs`) | Retained in platform/: HEIF color conversion (Sink 2 replaces hdr_image.h) |
+| `lutools/src/codecs/hdr/hdr_heif_color.h` | `lutools/src/codecs/hdr/hdr_heif_color.h` | Layer 3 (`codecs`) | Retained in platform/: HEIF color contract |
+| `lutools/src/codecs/hdr/hdr_image.h` | `lutools/src/codecs/hdr/hdr_image.h` | Layer 3 (`codecs`) | Sink 2: HDR container decode API (host admitMemory split to platform/host_memory_budget.h) |
+| `lutools/src/codecs/hdr/hdr_image_apple.mm` | `lutools/src/codecs/hdr/hdr_image_apple.mm` | Layer 3 (`codecs`) | Sink 2: Apple ImageIO HDR decoder |
+| `lutools/src/codecs/hdr/hdr_image_portable.cpp` | `lutools/src/codecs/hdr/hdr_image_portable.cpp` | Layer 3 (`codecs`) | Sink 2: portable HDR JPEG/HEIF/ProRAW decoder |
+| `lutools/src/codecs/hdr/hdr_jpeg.cpp` | `lutools/src/codecs/hdr/hdr_jpeg.cpp` | Layer 3 (`codecs`) | UltraHDR / Apple gain-map JPEG codec |
+| `lutools/src/codecs/hdr/hdr_jpeg.h` | `lutools/src/codecs/hdr/hdr_jpeg.h` | Layer 3 (`codecs`) | UltraHDR / Apple gain-map JPEG codec (receives HDRRowSource in PR-6A) |
+| `lutools/src/codecs/hdr/hdr_metadata.cpp` | `lutools/src/codecs/hdr/hdr_metadata.cpp` | Layer 3 (`codecs`) | Sink 2: HDR EXIF/XMP/ICC metadata serializer |
+| `lutools/src/codecs/hdr/hdr_metadata.h` | `lutools/src/codecs/hdr/hdr_metadata.h` | Layer 3 (`codecs`) | Sink 2: HDR EXIF/XMP/ICC metadata serializer |
+| `lutools/src/codecs/hdr/hdr_row_source.h` | `lutools/src/codecs/hdr/hdr_row_source.h` | Layer 3 (`codecs`) | HDR split: HDRRowSource / HDRStreamResult / HDRStreamFiles contract |
+| `lutools/src/codecs/hdr/hdr_storage.cpp` | `lutools/src/codecs/hdr/hdr_storage.cpp` | Layer 3 (`codecs`) | Temporary tiled HDR spill storage |
+| `lutools/src/codecs/hdr/hdr_storage.h` | `lutools/src/codecs/hdr/hdr_storage.h` | Layer 3 (`codecs`) | Temporary tiled HDR spill storage |
+| `lutools/src/codecs/hdr/jpeg_mpf.cpp` | `lutools/src/codecs/hdr/jpeg_mpf.cpp` | Layer 3 (`codecs`) | JPEG Multi-Picture Format parser |
+| `lutools/src/codecs/hdr/jpeg_mpf.h` | `lutools/src/codecs/hdr/jpeg_mpf.h` | Layer 3 (`codecs`) | JPEG Multi-Picture Format parser |
+| `lutools/src/codecs/raster/display_image.cpp` | `lutools/src/codecs/raster/display_image.cpp` | Layer 3 (`codecs`) | Sink 2: raster display image decoder (POSIX/Apple) |
+| `lutools/src/codecs/raster/display_image.h` | `lutools/src/codecs/raster/display_image.h` | Layer 3 (`codecs`) | Sink 2: raster display image decoder API |
+| `lutools/src/codecs/raster/display_image_windows.cpp` | `lutools/src/codecs/raster/display_image_windows.cpp` | Layer 3 (`codecs`) | Sink 2: WIC raster display image decoder (Windows) |
+| `lutools/src/codecs/raster/file_detect.cpp` | `lutools/src/codecs/raster/file_detect.cpp` | Layer 3 (`codecs`) | Codec magic-byte & container detector |
+| `lutools/src/codecs/raster/file_detect.h` | `lutools/src/codecs/raster/file_detect.h` | Layer 3 (`codecs`) | Codec magic-byte & container detector |
+| `lutools/src/codecs/raster/icc_profiles.cpp` | `lutools/src/codecs/raster/icc_profiles.cpp` | Layer 3 (`codecs`) | Codec ICC embedding/extraction (`libjpeg`, `libspng`, `libtiff`, `lcms2`, `CoreGraphics`) |
+| `lutools/src/codecs/raster/icc_profiles.h` | `lutools/src/codecs/raster/icc_profiles.h` | Layer 3 (`codecs`) | Codec ICC & `ExportColorSpace` interface |
+| `lutools/src/codecs/raster/image_encoder.cpp` | `lutools/src/codecs/raster/image_encoder.cpp` | Layer 3 (`codecs`) | SDR JPEG/PNG/TIFF/DNG encoder |
+| `lutools/src/codecs/raster/image_header_probe.cpp` | `lutools/src/codecs/raster/image_header_probe.cpp` | Layer 3 (`codecs`) | Fast image dimension/orientation header probe |
+| `lutools/src/codecs/raster/image_header_probe.h` | `lutools/src/codecs/raster/image_header_probe.h` | Layer 3 (`codecs`) | Fast image dimension/orientation header probe |
+| `lutools/src/codecs/raster/jpeg_size_estimate.cpp` | `lutools/src/codecs/raster/jpeg_size_estimate.cpp` | Layer 3 (`codecs`) | JPEG encoded byte-size estimator |
+| `lutools/src/codecs/raster/jpeg_size_estimate.h` | `lutools/src/codecs/raster/jpeg_size_estimate.h` | Layer 3 (`codecs`) | JPEG encoded byte-size estimator |
+| `lutools/src/codecs/raster/raster_icc_color.h` | `lutools/src/codecs/raster/raster_icc_color.h` | Layer 3 (`codecs`) | Raster ICC color transform (`lcms2`) |
+| `lutools/src/codecs/raster/tiff_encoder.cpp` | `lutools/src/codecs/raster/tiff_encoder.cpp` | Layer 3 (`codecs`) | Streaming/tiled TIFF encoder |
+| `lutools/src/codecs/raster/tiff_encoder.h` | `lutools/src/codecs/raster/tiff_encoder.h` | Layer 3 (`codecs`) | Streaming/tiled TIFF encoder |
+| `lutools/src/codecs/raster/tiff_ifd.h` | `lutools/src/codecs/raster/tiff_ifd.h` | Layer 3 (`codecs`) | TIFF IFD binary parser |
+| `lutools/src/codecs/raster/tiff_metadata.cpp` | `lutools/src/codecs/raster/tiff_metadata.cpp` | Layer 3 (`codecs`) | TIFF/EXIF metadata parser |
+| `lutools/src/codecs/raster/tiff_metadata.h` | `lutools/src/codecs/raster/tiff_metadata.h` | Layer 3 (`codecs`) | TIFF/EXIF metadata parser |
+| `lutools/src/codecs/raster/tiff_raster_decoder.h` | `lutools/src/codecs/raster/tiff_raster_decoder.h` | Layer 3 (`codecs`) | TIFF raster decoder helper |
+| `lutools/src/codecs/raster/xmp_import.cpp` | `lutools/src/codecs/raster/xmp_import.cpp` | Layer 3 (`codecs`) | XMP sidecar parser |
+| `lutools/src/codecs/raster/xmp_import.h` | `lutools/src/codecs/raster/xmp_import.h` | Layer 3 (`codecs`) | XMP sidecar parser |
+| `lutools/src/codecs/raw/capture_sharpening.cpp` | `lutools/src/codecs/raw/capture_sharpening.cpp` | Layer 3 (`codecs`) | v4 capture sharpening DSP operator |
+| `lutools/src/codecs/raw/capture_sharpening.h` | `lutools/src/codecs/raw/capture_sharpening.h` | Layer 3 (`codecs`) | v4 capture sharpening DSP operator |
+| `lutools/src/codecs/raw/dual_demosaic_weight.cpp` | `lutools/src/codecs/raw/dual_demosaic_weight.cpp` | Layer 3 (`codecs`) | Dual-demosaic SNR blending weight estimator |
+| `lutools/src/codecs/raw/dual_demosaic_weight.h` | `lutools/src/codecs/raw/dual_demosaic_weight.h` | Layer 3 (`codecs`) | Dual-demosaic SNR blending weight estimator |
+| `lutools/src/codecs/raw/file_path.cpp` | `lutools/src/codecs/raw/file_path.cpp` | Layer 3 (`codecs`) | LibRaw/DNG-SDK file open & memo cache |
+| `lutools/src/codecs/raw/file_path.h` | `lutools/src/codecs/raw/file_path.h` | Layer 3 (`codecs`) | LibRaw/DNG-SDK file open & memo cache |
+| `lutools/src/codecs/raw/preview_exposure.cpp` | `lutools/src/codecs/raw/preview_exposure.cpp` | Layer 3 (`codecs`) | Embedded RAW JPEG thumbnail luminance & EV estimator |
+| `lutools/src/codecs/raw/preview_exposure.h` | `lutools/src/codecs/raw/preview_exposure.h` | Layer 3 (`codecs`) | Embedded RAW JPEG thumbnail luminance & EV estimator |
+| `lutools/src/codecs/raw/proraw_source.cpp` | `lutools/src/codecs/raw/proraw_source.cpp` | Layer 3 (`codecs`) | Apple ProRAW DNG source reader |
+| `lutools/src/codecs/raw/proraw_source.h` | `lutools/src/codecs/raw/proraw_source.h` | Layer 3 (`codecs`) | Apple ProRAW DNG source reader |
+| `lutools/src/codecs/raw/raw_demosaic_quality.h` | `lutools/src/codecs/raw/raw_demosaic_quality.h` | Layer 3 (`codecs`) | RAW demosaic quality enum |
+| `lutools/src/codecs/raw/raw_focal_length.h` | `lutools/src/codecs/raw/raw_focal_length.h` | Layer 3 (`codecs`) | RAW focal length metadata extractor |
+| `lutools/src/codecs/raw/raw_processor.cpp` | `lutools/src/codecs/raw/raw_processor.cpp` | Layer 3 (`codecs`) | LibRaw/DNG-SDK RAW decoder (post-demosaic hooks split in PR-6A) |
+| `lutools/src/codecs/raw/raw_processor_decode.cpp` | `lutools/src/codecs/raw/raw_processor_decode.cpp` | Layer 3 (`codecs`) | M2a split: LibRaw/DNG decode & pixel conversion |
+| `lutools/src/codecs/raw/raw_processor_dual.h` | `lutools/src/codecs/raw/raw_processor_dual.h` | Layer 3 (`codecs`) | Dual-demosaic helper header |
+| `lutools/src/codecs/raw/raw_processor_internal.h` | `lutools/src/codecs/raw/raw_processor_internal.h` | Layer 3 (`codecs`) | M2a split: RAWProcessor::Impl internal declarations |
+| `lutools/src/codecs/raw/raw_processor_metadata.cpp` | `lutools/src/codecs/raw/raw_processor_metadata.cpp` | Layer 3 (`codecs`) | M2a split: EXIF/sensor/lens/WB metadata extraction |
+| `lutools/src/codecs/raw/raw_processor_roi.cpp` | `lutools/src/codecs/raw/raw_processor_roi.cpp` | Layer 3 (`codecs`) | M2a split: camera AI highlight protection ROI apply |
+| `lutools/src/codecs/raw/raw_processor_roi.h` | `lutools/src/codecs/raw/raw_processor_roi.h` | Layer 3 (`codecs`) | RAW ROI decode bounds |
+| `lutools/src/codecs/raw/rendered_dng.cpp` | `lutools/src/codecs/raw/rendered_dng.cpp` | Layer 3 (`codecs`) | Linear rendered DNG writer |
+| `lutools/src/codecs/raw/rendered_dng.h` | `lutools/src/codecs/raw/rendered_dng.h` | Layer 3 (`codecs`) | Linear rendered DNG writer |
+| `lutools/src/codecs/raw/white_balance.cpp` | `lutools/src/codecs/raw/white_balance.cpp` | Layer 3 (`codecs`) | Kelvin/tint <-> RGB gain math |
+| `lutools/src/codecs/raw/white_balance.h` | `lutools/src/codecs/raw/white_balance.h` | Layer 3 (`codecs`) | Kelvin/tint <-> RGB gain math |
+| `lutools/src/codecs/raw/x3f_processor.cpp` | `lutools/src/codecs/raw/x3f_processor.cpp` | Layer 3 (`codecs`) | Sigma X3F decoder bridge (CPU-only) |
+| `lutools/src/codecs/raw/x3f_processor.h` | `lutools/src/codecs/raw/x3f_processor.h` | Layer 3 (`codecs`) | Sigma X3F decoder bridge (CPU-only) |
+| `lutools/src/domain/color/camera_input_profile.cpp` | `lutools/src/domain/color/camera_input_profile.cpp` | Layer 4 (`domain`) | Camera input color profile loader |
+| `lutools/src/domain/color/color_converter.cpp` | `lutools/src/domain/color/color_converter.cpp` | Layer 4 (`domain`) | Color space matrix & TRC converter (Sink 4 uses domain/color/photo_log_math.h) |
+| `lutools/src/domain/color/dcp_compiler.cpp` | `lutools/src/domain/color/dcp_compiler.cpp` | Layer 4 (`domain`) | Native .rlook DCP compiler |
+| `lutools/src/domain/color/dcp_look.cpp` | `lutools/src/domain/color/dcp_look.cpp` | Layer 4 (`domain`) | Native DCP look evaluator |
+| `lutools/src/domain/color/hsl_probe.cpp` | `lutools/src/domain/color/hsl_probe.cpp` | Layer 4 (`domain`) | HSL color probe evaluator |
+| `lutools/src/domain/color/hsl_probe.h` | `lutools/src/domain/color/hsl_probe.h` | Layer 4 (`domain`) | HSL color probe evaluator |
+| `lutools/src/domain/color/lut_applicator.cpp` | `lutools/src/domain/color/lut_applicator.cpp` | Layer 4 (`domain`) | 3D LUT tetrahedral CPU applicator |
+| `lutools/src/domain/color/lut_compatibility.cpp` | `lutools/src/domain/color/lut_compatibility.cpp` | Layer 4 (`domain`) | 3D LUT contract compatibility checker |
+| `lutools/src/domain/color/lut_compatibility.h` | `lutools/src/domain/color/lut_compatibility.h` | Layer 4 (`domain`) | 3D LUT contract compatibility checker |
+| `lutools/src/domain/color/lut_contract_json.h` | `lutools/src/domain/color/lut_contract_json.h` | Layer 4 (`domain`) | LUT contract JSON parser |
+| `lutools/src/domain/color/lut_interpolation.h` | `lutools/src/domain/color/lut_interpolation.h` | Layer 4 (`domain`) | Tetrahedral/trilinear LUT interpolation math |
+| `lutools/src/domain/color/lut_parser.cpp` | `lutools/src/domain/color/lut_parser.cpp` | Layer 4 (`domain`) | .cube 3D LUT parser |
+| `lutools/src/domain/color/lut_preview_comparison.cpp` | `lutools/src/domain/color/lut_preview_comparison.cpp` | Layer 4 (`domain`) | LUT preview comparison metrics |
+| `lutools/src/domain/color/lut_preview_comparison.h` | `lutools/src/domain/color/lut_preview_comparison.h` | Layer 4 (`domain`) | LUT preview comparison metrics |
+| `lutools/src/domain/color/photo_bw_mixer.cpp` | `lutools/src/domain/color/photo_bw_mixer.cpp` | Layer 4 (`domain`) | B&W channel mixer domain operator |
+| `lutools/src/domain/color/photo_bw_mixer.h` | `lutools/src/domain/color/photo_bw_mixer.h` | Layer 4 (`domain`) | B&W channel mixer domain operator |
+| `lutools/src/domain/color/photo_calibration.cpp` | `lutools/src/domain/color/photo_calibration.cpp` | Layer 4 (`domain`) | Camera calibration primary shift operator |
+| `lutools/src/domain/color/photo_calibration.h` | `lutools/src/domain/color/photo_calibration.h` | Layer 4 (`domain`) | Camera calibration primary shift operator |
+| `lutools/src/domain/color/photo_color.cpp` | `lutools/src/domain/color/photo_color.cpp` | Layer 4 (`domain`) | Vibrance / saturation / HSL domain operator |
+| `lutools/src/domain/color/photo_color.h` | `lutools/src/domain/color/photo_color.h` | Layer 4 (`domain`) | Vibrance / saturation / HSL domain operator |
+| `lutools/src/domain/color/photo_color_grading.cpp` | `lutools/src/domain/color/photo_color_grading.cpp` | Layer 4 (`domain`) | 3-way + global color grading operator |
+| `lutools/src/domain/color/photo_color_grading.h` | `lutools/src/domain/color/photo_color_grading.h` | Layer 4 (`domain`) | 3-way + global color grading operator |
+| `lutools/src/domain/color/photo_gamut.h` | `lutools/src/domain/color/photo_gamut.h` | Layer 4 (`domain`) | Scene gamut compression & F-Gamut matrices |
+| `lutools/src/domain/color/photo_log_math.h` | `lutools/src/domain/color/photo_log_math.h` | Layer 4 (`domain`) | Sink 4: dual-target F-Log/F-Log2 pure math (shared with photo_log_shader.h) |
+| `lutools/src/domain/color/photo_lut.h` | `lutools/src/domain/color/photo_lut.h` | Layer 4 (`domain`) | Log encoding/decoding LUT wrapper (Sink 4 uses domain/color/photo_log_math.h) |
+| `lutools/src/domain/color/photo_lut_contract.h` | `lutools/src/domain/color/photo_lut_contract.h` | Layer 4 (`domain`) | Photo LUT color contract helpers |
+| `lutools/src/domain/color/photo_point_color.cpp` | `lutools/src/domain/color/photo_point_color.cpp` | Layer 4 (`domain`) | Point color selective shift operator |
+| `lutools/src/domain/color/photo_point_color.h` | `lutools/src/domain/color/photo_point_color.h` | Layer 4 (`domain`) | Point color selective shift operator |
+| `lutools/src/domain/color/photo_rendering.h` | `lutools/src/domain/color/photo_rendering.h` | Layer 4 (`domain`) | Log-logistic neutral display & scene exposure math |
+| `lutools/src/domain/color/photo_selective_color.cpp` | `lutools/src/domain/color/photo_selective_color.cpp` | Layer 4 (`domain`) | Selective color domain operator |
+| `lutools/src/domain/color/photo_selective_color.h` | `lutools/src/domain/color/photo_selective_color.h` | Layer 4 (`domain`) | Selective color domain operator |
+| `lutools/src/domain/color/scopes.cpp` | `lutools/src/domain/color/scopes.cpp` | Layer 4 (`domain`) | RGB/Luma waveform & vectorscope computation |
+| `lutools/src/domain/color/scopes.h` | `lutools/src/domain/color/scopes.h` | Layer 4 (`domain`) | RGB/Luma waveform & vectorscope computation |
+| `lutools/src/domain/effects/chroma_denoise.h` | `lutools/src/domain/effects/chroma_denoise.h` | Layer 4 (`domain`) | Chroma denoise options & diagnostics contract |
+| `lutools/src/domain/effects/denoise_tiling.h` | `lutools/src/domain/effects/denoise_tiling.h` | Layer 4 (`domain`) | Denoise tile geometry helper |
+| `lutools/src/domain/effects/eaw_denoise_impl.h` | `lutools/src/domain/effects/eaw_denoise_impl.h` | Layer 4 (`domain`) | Edge-avoiding wavelet CPU implementation |
+| `lutools/src/domain/effects/noise_model.cpp` | `lutools/src/domain/effects/noise_model.cpp` | Layer 4 (`domain`) | Sparse flat-tile noise estimation model |
+| `lutools/src/domain/effects/noise_model.h` | `lutools/src/domain/effects/noise_model.h` | Layer 4 (`domain`) | Sparse flat-tile noise estimation model |
+| `lutools/src/domain/effects/photo_atmosphere.cpp` | `lutools/src/domain/effects/photo_atmosphere.cpp` | Layer 4 (`domain`) | Dehaze & clarity atmospheric spatial operators |
+| `lutools/src/domain/effects/photo_atmosphere.h` | `lutools/src/domain/effects/photo_atmosphere.h` | Layer 4 (`domain`) | Dehaze & clarity atmospheric spatial operators |
+| `lutools/src/domain/effects/photo_defringe.cpp` | `lutools/src/domain/effects/photo_defringe.cpp` | Layer 4 (`domain`) | Chromatic aberration defringe operator |
+| `lutools/src/domain/effects/photo_defringe.h` | `lutools/src/domain/effects/photo_defringe.h` | Layer 4 (`domain`) | Chromatic aberration defringe operator |
+| `lutools/src/domain/effects/photo_effects.cpp` | `lutools/src/domain/effects/photo_effects.cpp` | Layer 4 (`domain`) | Vignette / grain / glow domain effects |
+| `lutools/src/domain/effects/photo_effects.h` | `lutools/src/domain/effects/photo_effects.h` | Layer 4 (`domain`) | Vignette / grain / glow domain effects |
+| `lutools/src/domain/effects/photo_film_optics.cpp` | `lutools/src/domain/effects/photo_film_optics.cpp` | Layer 4 (`domain`) | Orton / film optics spatial bloom operator |
+| `lutools/src/domain/effects/photo_film_optics.h` | `lutools/src/domain/effects/photo_film_optics.h` | Layer 4 (`domain`) | Orton / film optics spatial bloom operator |
+| `lutools/src/domain/effects/photo_local_masks.cpp` | `lutools/src/domain/effects/photo_local_masks.cpp` | Layer 4 (`domain`) | Local brush/gradient mask operator (Sink 4 uses domain/tone math) |
+| `lutools/src/domain/effects/photo_local_masks.h` | `lutools/src/domain/effects/photo_local_masks.h` | Layer 4 (`domain`) | Local brush/gradient mask operator |
+| `lutools/src/domain/effects/photo_sharpen_v2.cpp` | `lutools/src/domain/effects/photo_sharpen_v2.cpp` | Layer 4 (`domain`) | Output & detail sharpening v2 operator |
+| `lutools/src/domain/effects/photo_sharpen_v2.h` | `lutools/src/domain/effects/photo_sharpen_v2.h` | Layer 4 (`domain`) | Output & detail sharpening v2 operator |
+| `lutools/src/domain/effects/photo_spot_heal.cpp` | `lutools/src/domain/effects/photo_spot_heal.cpp` | Layer 4 (`domain`) | Spot healing & clone patch solver |
+| `lutools/src/domain/effects/photo_spot_heal.h` | `lutools/src/domain/effects/photo_spot_heal.h` | Layer 4 (`domain`) | Spot healing & clone patch solver |
+| `lutools/src/domain/effects/wavelet_cache.h` | `lutools/src/domain/effects/wavelet_cache.h` | Layer 4 (`domain`) | Wavelet decomposition cache entry POD |
+| `lutools/src/domain/effects/wavelet_denoise.h` | `lutools/src/domain/effects/wavelet_denoise.h` | Layer 4 (`domain`) | Wavelet denoise parameters & diagnostics contract |
+| `lutools/src/domain/effects/wavelet_tile.h` | `lutools/src/domain/effects/wavelet_tile.h` | Layer 4 (`domain`) | Wavelet tile strip layout helper |
+| `lutools/src/domain/geometry/display_lens_correction.cpp` | `lutools/src/domain/geometry/display_lens_correction.cpp` | Layer 4 (`domain`) | Display-space lens distortion/vignette/CA correction |
+| `lutools/src/domain/geometry/display_lens_correction.h` | `lutools/src/domain/geometry/display_lens_correction.h` | Layer 4 (`domain`) | Display-space lens distortion/vignette/CA correction |
+| `lutools/src/domain/geometry/inspection_overlay.cpp` | `lutools/src/domain/geometry/inspection_overlay.cpp` | Layer 4 (`domain`) | Non-destructive focus/clipping/grid overlay generator |
+| `lutools/src/domain/geometry/inspection_overlay.h` | `lutools/src/domain/geometry/inspection_overlay.h` | Layer 4 (`domain`) | Non-destructive focus/clipping/grid overlay generator |
+| `lutools/src/domain/geometry/lens_correction.cpp` | `lutools/src/domain/geometry/lens_correction.cpp` | Layer 4 (`domain`) | Lensfun database & profile correction |
+| `lutools/src/domain/geometry/photo_geometry.cpp` | `lutools/src/domain/geometry/photo_geometry.cpp` | Layer 4 (`domain`) | Single-source geometry transform & ROI coordinate math |
+| `lutools/src/domain/geometry/photo_geometry.h` | `lutools/src/domain/geometry/photo_geometry.h` | Layer 4 (`domain`) | Single-source geometry transform & ROI coordinate math |
+| `lutools/src/domain/geometry/raw_focus_point.cpp` | `lutools/src/domain/geometry/raw_focus_point.cpp` | Layer 4 (`domain`) | RAW AF point metadata & geometry projection |
+| `lutools/src/domain/geometry/raw_focus_point.h` | `lutools/src/domain/geometry/raw_focus_point.h` | Layer 4 (`domain`) | RAW AF point metadata & geometry projection |
+| `lutools/src/domain/geometry/viewport_pyramid.cpp` | `lutools/src/domain/geometry/viewport_pyramid.cpp` | Layer 4 (`domain`) | Zoomable viewport tile pyramid planner |
+| `lutools/src/domain/geometry/viewport_pyramid.h` | `lutools/src/domain/geometry/viewport_pyramid.h` | Layer 4 (`domain`) | Zoomable viewport tile pyramid planner |
+| `lutools/src/domain/gpu_plan/chroma_guided_strips.h` | `lutools/src/domain/gpu_plan/chroma_guided_strips.h` | Layer 4 (`domain`) | Sink 1: constexpr chroma guided strip table |
+| `lutools/src/domain/gpu_plan/gpu_execution_plan.cpp` | `lutools/src/domain/gpu_plan/gpu_execution_plan.cpp` | Layer 4 (`domain`) | VRAM tier planner (T0/T1/T2/T3) |
+| `lutools/src/domain/gpu_plan/gpu_execution_plan.h` | `lutools/src/domain/gpu_plan/gpu_execution_plan.h` | Layer 4 (`domain`) | VRAM tier planner header |
+| `lutools/src/domain/gpu_plan/gpu_execution_report.h` | `lutools/src/domain/gpu_plan/gpu_execution_report.h` | Layer 4 (`domain`) | GPU execution report POD |
+| `lutools/src/domain/gpu_plan/photo_gpu_stages.cpp` | `lutools/src/domain/gpu_plan/photo_gpu_stages.cpp` | Layer 4 (`domain`) | Per-stage VRAM footprint descriptors |
+| `lutools/src/domain/gpu_plan/photo_gpu_stages.h` | `lutools/src/domain/gpu_plan/photo_gpu_stages.h` | Layer 4 (`domain`) | Per-stage VRAM footprint descriptors |
+| `lutools/src/domain/gpu_plan/stage_footprint.h` | `lutools/src/domain/gpu_plan/stage_footprint.h` | Layer 4 (`domain`) | Sink 1: constexpr GPU stage footprint table |
+| `lutools/src/domain/hdr/hdr_detail.h` | `lutools/src/domain/hdr/hdr_detail.h` | Layer 4 (`domain`) | HDR detail plan & halo contract |
+| `lutools/src/domain/hdr/hdr_display.h` | `lutools/src/domain/hdr/hdr_display.h` | Layer 4 (`domain`) | HDR luminance histogram & display mapping contract |
+| `lutools/src/domain/hdr/hdr_look.cpp` | `lutools/src/domain/hdr/hdr_look.cpp` | Layer 4 (`domain`) | HDR .cube/.rlook loader & evaluator |
+| `lutools/src/domain/hdr/hdr_look.h` | `lutools/src/domain/hdr/hdr_look.h` | Layer 4 (`domain`) | HDR .cube/.rlook loader & evaluator |
+| `lutools/src/domain/hdr/hdr_pipeline_types.h` | `lutools/src/domain/hdr/hdr_pipeline_types.h` | Layer 4 (`domain`) | HDR split: camera RAW development & export/stream metadata types |
+| `lutools/src/domain/hdr/hdr_rendering_types.h` | `lutools/src/domain/hdr/hdr_rendering_types.h` | Layer 4 (`domain`) | HDR split: HDRToneOptions/HDRColorOptions/HDRRenditionOptions/HDRRoiSpec |
+| `lutools/src/domain/recipe/adjustment_field_spec.generated.h` | `lutools/src/domain/recipe/adjustment_field_spec.generated.h` | Layer 4 (`domain`) | Generated adjustment field metadata (scripts/specs/generate.py) |
+| `lutools/src/domain/recipe/adjustment_transfer.cpp` | `lutools/src/domain/recipe/adjustment_transfer.cpp` | Layer 4 (`domain`) | Canonical edit transfer & snapshot diff |
+| `lutools/src/domain/recipe/adjustment_transfer.h` | `lutools/src/domain/recipe/adjustment_transfer.h` | Layer 4 (`domain`) | Canonical edit transfer & snapshot diff |
+| `lutools/src/domain/recipe/adjustment_transfer_apply.cpp` | `lutools/src/domain/recipe/adjustment_transfer_apply.cpp` | Layer 4 (`domain`) | M2b split: prepareTransferJson & recipe application |
+| `lutools/src/domain/recipe/adjustment_transfer_internal.h` | `lutools/src/domain/recipe/adjustment_transfer_internal.h` | Layer 4 (`domain`) | M2b split: adjustment transfer internal helpers |
+| `lutools/src/domain/recipe/adjustment_transfer_payload.cpp` | `lutools/src/domain/recipe/adjustment_transfer_payload.cpp` | Layer 4 (`domain`) | M2b split: recipeToTransferPayload serialization |
+| `lutools/src/domain/recipe/agent_policy.generated.h` | `lutools/src/domain/recipe/agent_policy.generated.h` | Layer 4 (`domain`) | Generated agent policy constraints (scripts/specs/generate_agent_policy.py) |
+| `lutools/src/domain/recipe/agent_scopes.cpp` | `lutools/src/domain/recipe/agent_scopes.cpp` | Layer 4 (`domain`) | B->S->H agent scope summaries |
+| `lutools/src/domain/recipe/agent_scopes.h` | `lutools/src/domain/recipe/agent_scopes.h` | Layer 4 (`domain`) | B->S->H agent scope summaries |
+| `lutools/src/domain/recipe/analog_internal.h` | `lutools/src/domain/recipe/analog_internal.h` | Layer 4 (`domain`) | Analog film & optics domain recipe parameters |
+| `lutools/src/domain/recipe/bsh_diagnostics.cpp` | `lutools/src/domain/recipe/bsh_diagnostics.cpp` | Layer 4 (`domain`) | B->S->H quantitative image diagnostics |
+| `lutools/src/domain/recipe/bsh_diagnostics.h` | `lutools/src/domain/recipe/bsh_diagnostics.h` | Layer 4 (`domain`) | B->S->H quantitative image diagnostics |
+| `lutools/src/domain/recipe/edit_recipe_internal.h` | `lutools/src/domain/recipe/edit_recipe_internal.h` | Layer 4 (`domain`) | EditRecipe internal JSON helpers |
+| `lutools/src/domain/recipe/edit_recipe_json.cpp` | `lutools/src/domain/recipe/edit_recipe_json.cpp` | Layer 4 (`domain`) | EditRecipe JSON parser/serializer |
+| `lutools/src/domain/recipe/edit_recipe_params.h` | `lutools/src/domain/recipe/edit_recipe_params.h` | Layer 4 (`domain`) | EditRecipe <-> RenderParams domain types |
+| `lutools/src/domain/recipe/edit_recipe_params_convert.cpp` | `lutools/src/domain/recipe/edit_recipe_params_convert.cpp` | Layer 4 (`domain`) | EditRecipe <-> RenderParams conversion |
+| `lutools/src/domain/recipe/edit_recipe_validate.cpp` | `lutools/src/domain/recipe/edit_recipe_validate.cpp` | Layer 4 (`domain`) | EditRecipe schema & range validator |
+| `lutools/src/domain/recipe/params_binary_tlv.cpp` | `lutools/src/domain/recipe/params_binary_tlv.cpp` | Layer 4 (`domain`) | RFB1 unified binary TLV encoder/decoder |
+| `lutools/src/domain/recipe/params_binary_tlv.h` | `lutools/src/domain/recipe/params_binary_tlv.h` | Layer 4 (`domain`) | RFB1 unified binary TLV tag table (single source of truth) |
+| `lutools/src/domain/recipe/processing_migration.cpp` | `lutools/src/domain/recipe/processing_migration.cpp` | Layer 4 (`domain`) | Processing version migration rules |
+| `lutools/src/domain/recipe/processing_migration.h` | `lutools/src/domain/recipe/processing_migration.h` | Layer 4 (`domain`) | Processing version migration rules |
+| `lutools/src/domain/recipe/render_params.cpp` | `lutools/src/domain/recipe/render_params.cpp` | Layer 4 (`domain`) | RenderParams domain defaults & helpers |
+| `lutools/src/domain/recipe/render_params.h` | `lutools/src/domain/recipe/render_params.h` | Layer 4 (`domain`) | RenderParams domain struct |
+| `lutools/src/domain/store/ai_model_package.cpp` | `lutools/src/domain/store/ai_model_package.cpp` | Layer 4 (`domain`) | DualDn model package metadata store |
+| `lutools/src/domain/store/ai_model_package.h` | `lutools/src/domain/store/ai_model_package.h` | Layer 4 (`domain`) | DualDn model package metadata store |
+| `lutools/src/domain/store/batch_journal.cpp` | `lutools/src/domain/store/batch_journal.cpp` | Layer 4 (`domain`) | Resumable batch export journal |
+| `lutools/src/domain/store/batch_journal.h` | `lutools/src/domain/store/batch_journal.h` | Layer 4 (`domain`) | Resumable batch export journal |
+| `lutools/src/domain/store/diagnostics.cpp` | `lutools/src/domain/store/diagnostics.cpp` | Layer 4 (`domain`) | Sanitized diagnostic bundle writer |
+| `lutools/src/domain/store/diagnostics.h` | `lutools/src/domain/store/diagnostics.h` | Layer 4 (`domain`) | Sanitized diagnostic bundle writer |
+| `lutools/src/domain/store/edit_store_android_props.cpp` | `lutools/src/domain/store/edit_store_android_props.cpp` | Layer 4 (`domain`) | SQLite edit store Android property adapter |
+| `lutools/src/domain/store/edit_store_gui_bridge.cpp` | `lutools/src/domain/store/edit_store_gui_bridge.cpp` | Layer 4 (`domain`) | SQLite WAL <-> JSON compatibility bridge |
+| `lutools/src/domain/store/edit_store_internal.h` | `lutools/src/domain/store/edit_store_internal.h` | Layer 4 (`domain`) | SQLite edit store internal helpers |
+| `lutools/src/domain/store/edit_store_legacy_canon.cpp` | `lutools/src/domain/store/edit_store_legacy_canon.cpp` | Layer 4 (`domain`) | Legacy JSON edit migration canonicalizer |
+| `lutools/src/domain/store/edit_store_sqlite.cpp` | `lutools/src/domain/store/edit_store_sqlite.cpp` | Layer 4 (`domain`) | Unified SQLite WAL edit/preset store |
+| `lutools/src/domain/store/edit_store_sqlite.h` | `lutools/src/domain/store/edit_store_sqlite.h` | Layer 4 (`domain`) | Unified SQLite WAL edit/preset store |
+| `lutools/src/domain/store/edit_store_sqlite_edits.cpp` | `lutools/src/domain/store/edit_store_sqlite_edits.cpp` | Layer 4 (`domain`) | M2c split: per-photo edit CRUD & sidecar queries |
+| `lutools/src/domain/store/edit_store_sqlite_internal.h` | `lutools/src/domain/store/edit_store_sqlite_internal.h` | Layer 4 (`domain`) | M2c split: SQLite WAL store internal helpers |
+| `lutools/src/domain/store/edit_store_sqlite_migrate.cpp` | `lutools/src/domain/store/edit_store_sqlite_migrate.cpp` | Layer 4 (`domain`) | M2c split: legacy JSON edit/preset transaction migration |
+| `lutools/src/domain/store/edit_store_sqlite_presets.cpp` | `lutools/src/domain/store/edit_store_sqlite_presets.cpp` | Layer 4 (`domain`) | M2c split: preset CRUD & ordering |
+| `lutools/src/domain/store/edit_store_sqlite_raii.cpp` | `lutools/src/domain/store/edit_store_sqlite_raii.cpp` | Layer 4 (`domain`) | SQLite handle & transaction RAII |
+| `lutools/src/domain/store/edit_store_sqlite_raii.h` | `lutools/src/domain/store/edit_store_sqlite_raii.h` | Layer 4 (`domain`) | SQLite handle & transaction RAII |
+| `lutools/src/domain/store/edit_store_sqlite_snapshots.cpp` | `lutools/src/domain/store/edit_store_sqlite_snapshots.cpp` | Layer 4 (`domain`) | M2c split: named snapshot CRUD |
+| `lutools/src/domain/store/edit_store_strict_json.cpp` | `lutools/src/domain/store/edit_store_strict_json.cpp` | Layer 4 (`domain`) | Strict JSON field validation for store |
+| `lutools/src/domain/store/gui_store.cpp` | `lutools/src/domain/store/gui_store.cpp` | Layer 4 (`domain`) | GUI edits/presets store core |
+| `lutools/src/domain/store/gui_store_internal.h` | `lutools/src/domain/store/gui_store_internal.h` | Layer 4 (`domain`) | GUI edits/presets store internal header |
+| `lutools/src/domain/store/gui_store_macos.cpp` | `lutools/src/domain/store/gui_store_macos.cpp` | Layer 4 (`domain`) | GUI store macOS path/identity integration |
+| `lutools/src/domain/store/gui_store_validation.cpp` | `lutools/src/domain/store/gui_store_validation.cpp` | Layer 4 (`domain`) | GUI store schema validation |
+| `lutools/src/domain/store/gui_store_windows.cpp` | `lutools/src/domain/store/gui_store_windows.cpp` | Layer 4 (`domain`) | GUI store Windows path integration |
+| `lutools/src/domain/tone/photo_basic_controls_v3.cpp` | `lutools/src/domain/tone/photo_basic_controls_v3.cpp` | Layer 4 (`domain`) | Basic v3 local-contrast tone field operator |
+| `lutools/src/domain/tone/photo_basic_controls_v3.h` | `lutools/src/domain/tone/photo_basic_controls_v3.h` | Layer 4 (`domain`) | Basic v3 local-contrast tone field operator |
+| `lutools/src/domain/tone/photo_tone_controls.cpp` | `lutools/src/domain/tone/photo_tone_controls.cpp` | Layer 4 (`domain`) | Exposure/contrast/highlights/shadows/whites/blacks |
+| `lutools/src/domain/tone/photo_tone_controls.h` | `lutools/src/domain/tone/photo_tone_controls.h` | Layer 4 (`domain`) | Exposure/contrast/highlights/shadows/whites/blacks |
+| `lutools/src/domain/tone/photo_tone_curve.cpp` | `lutools/src/domain/tone/photo_tone_curve.cpp` | Layer 4 (`domain`) | Parametric & spline tone curve evaluator |
+| `lutools/src/domain/tone/photo_tone_curve.h` | `lutools/src/domain/tone/photo_tone_curve.h` | Layer 4 (`domain`) | Parametric & spline tone curve evaluator |
+| `lutools/src/domain/tone/photo_tone_curve_math.h` | `lutools/src/domain/tone/photo_tone_curve_math.h` | Layer 4 (`domain`) | Sink 4: dual-target tone curve math (shared with photo_tone_curve_shader.h) |
+| `lutools/src/domain/tone/photo_tone_math.h` | `lutools/src/domain/tone/photo_tone_math.h` | Layer 4 (`domain`) | Sink 4: dual-target tone curve math (shared with photo_tone_shader.h) |
 | `lutools/src/ffi/camera_input_profile_c.cpp` | `lutools/src/ffi/camera_input_profile_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/capabilities_ffi.cpp` | `lutools/src/ffi/capabilities_ffi.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/capture_metadata_c.cpp` | `lutools/src/ffi/capture_metadata_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
@@ -484,13 +486,15 @@ Every file currently under `lutools/src/` (425 code files + `analog/CMakeLists.t
 | `lutools/src/ffi/sony2fuji_buffer_c.cpp` | `lutools/src/ffi/sony2fuji_buffer_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/sony2fuji_c_internal.h` | `lutools/src/ffi/sony2fuji_c_internal.h` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/sony2fuji_hdr.cpp` | `lutools/src/ffi/sony2fuji_hdr.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
+| `lutools/src/ffi/sony2fuji_hdr_export.cpp` | `lutools/src/ffi/sony2fuji_hdr_export.cpp` | Layer 7 (`ffi`) | M2d split: sony2fuji_hdr_export_* C ABI entrypoints |
+| `lutools/src/ffi/sony2fuji_hdr_internal.h` | `lutools/src/ffi/sony2fuji_hdr_internal.h` | Layer 7 (`ffi`) | M2d split: HDR FFI session internal helpers |
+| `lutools/src/ffi/sony2fuji_hdr_render.cpp` | `lutools/src/ffi/sony2fuji_hdr_render.cpp` | Layer 7 (`ffi`) | M2d split: sony2fuji_hdr_render* & probe/geometry helpers |
 | `lutools/src/ffi/sony2fuji_lens_c.cpp` | `lutools/src/ffi/sony2fuji_lens_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/sony_ptpip_c.cpp` | `lutools/src/ffi/sony_ptpip_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/sony_ptpip_session_c.cpp` | `lutools/src/ffi/sony_ptpip_session_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/store_c.cpp` | `lutools/src/ffi/store_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/viewport_pyramid_c.cpp` | `lutools/src/ffi/viewport_pyramid_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/xmp_c.cpp` | `lutools/src/ffi/xmp_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
-| `lutools/src/gpu/chroma_guided_strips.h` | `lutools/src/domain/gpu_plan/chroma_guided_strips.h` | Layer 4 (`domain`) | Sink 1: constexpr chroma guided strip table |
 | `lutools/src/gpu/compute_denoise.cpp` | `lutools/src/backends/gpu/common/compute_denoise.cpp` | Layer 5 (`backends`) | Cross-backend compute denoise shared wrapper |
 | `lutools/src/gpu/compute_denoise.h` | `lutools/src/backends/gpu/common/compute_denoise.h` | Layer 5 (`backends`) | Cross-backend compute denoise shared interface |
 | `lutools/src/gpu/compute_denoise_shader.h` | `lutools/src/backends/gpu/common/compute_denoise_shader.h` | Layer 5 (`backends`) | Shared compute denoise shader constants/source |
@@ -510,6 +514,7 @@ Every file currently under `lutools/src/` (425 code files + `analog/CMakeLists.t
 | `lutools/src/gpu/denoise.cpp` | `lutools/src/backends/gpu/common/denoise.cpp` | Layer 5 (`backends`) | Cross-backend GPU denoise shared wrapper |
 | `lutools/src/gpu/denoise.h` | `lutools/src/backends/gpu/common/denoise.h` | Layer 5 (`backends`) | Cross-backend GPU denoise shared interface |
 | `lutools/src/gpu/device_retry.h` | `lutools/src/backends/gpu/common/device_retry.h` | Layer 5 (`backends`) | Transient GPU device-lost retry helper |
+| `lutools/src/gpu/dxgi_adapter_policy.cpp` | `lutools/src/backends/gpu/common/dxgi_adapter_policy.cpp` | Layer 5 (`backends`) | Sink 1: DXGI adapter memory query (split from base/gpu_memory_budget.cpp; moves in PR-7) |
 | `lutools/src/gpu/dxgi_adapter_policy.h` | `lutools/src/backends/gpu/common/dxgi_adapter_policy.h` | Layer 5 (`backends`) | DXGI hardware/WARP adapter policy (receives DXGI query from Sink 1) |
 | `lutools/src/gpu/eaw_gpu.cpp` | `lutools/src/backends/gpu/common/eaw_gpu.cpp` | Layer 5 (`backends`) | Cross-backend EAW GPU wrapper |
 | `lutools/src/gpu/eaw_gpu.h` | `lutools/src/backends/gpu/common/eaw_gpu.h` | Layer 5 (`backends`) | Cross-backend EAW GPU interface |
@@ -526,14 +531,10 @@ Every file currently under `lutools/src/` (425 code files + `analog/CMakeLists.t
 | `lutools/src/gpu/gles_pixel_contract.h` | `lutools/src/backends/gpu/gles/gles_pixel_contract.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader (host split in PR-7) |
 | `lutools/src/gpu/gles_program_cache.h` | `lutools/src/backends/gpu/gles/gles_program_cache.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader (host split in PR-7) |
 | `lutools/src/gpu/gles_recovery.h` | `lutools/src/backends/gpu/gles/gles_recovery.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/gpu_memory_budget.cpp` | `lutools/src/base/gpu_memory_budget.cpp` | Layer 1 (`base`) | Sink 1: pure budget math (DXGI query split to backends/gpu/common/dxgi_adapter_policy.cpp) |
-| `lutools/src/gpu/gpu_memory_budget.h` | `lutools/src/base/gpu_memory_budget.h` | Layer 1 (`base`) | Sink 1: GPU memory budget POD & formulas (forward IDXGIAdapter only) |
 | `lutools/src/gpu/hdr_gpu.cpp` | `lutools/src/backends/gpu/common/hdr_gpu.cpp` | Layer 5 (`backends`) | Cross-backend HDR GPU dispatch facade |
 | `lutools/src/gpu/hdr_gpu.h` | `lutools/src/backends/gpu/common/hdr_gpu.h` | Layer 5 (`backends`) | Cross-backend HDR GPU interface (Sink 4 uses domain/hdr types) |
 | `lutools/src/gpu/hdr_gpu_bands.h` | `lutools/src/backends/gpu/common/hdr_gpu_bands.h` | Layer 5 (`backends`) | HDR GPU banded-execution planner |
 | `lutools/src/gpu/hdr_gpu_shader_common.h` | `lutools/src/backends/gpu/common/hdr_gpu_shader_common.h` | Layer 5 (`backends`) | Shared HDR shader math across Metal/D3D11/GLES |
-| `lutools/src/gpu/image_stats.cpp` | `lutools/src/base/image_stats.cpp` | Layer 1 (`base`) | Sink 1: CPU image stats (computeImageStatsCPU) |
-| `lutools/src/gpu/image_stats.h` | `lutools/src/base/image_stats.h` | Layer 1 (`base`) | Sink 1: ImageStats POD + CPU API (Metal stats split to backends/gpu/metal/metal_stats.h) |
 | `lutools/src/gpu/lut_gpu.cpp` | `lutools/src/backends/gpu/common/lut_gpu.cpp` | Layer 5 (`backends`) | Cross-backend LUT GPU dispatch wrapper |
 | `lutools/src/gpu/lut_gpu_internal.h` | `lutools/src/backends/gpu/common/lut_gpu_internal.h` | Layer 5 (`backends`) | Cross-backend LUT GPU internal helpers |
 | `lutools/src/gpu/metal_dcp_shader.h` | `lutools/src/backends/gpu/metal/metal_dcp_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
@@ -552,6 +553,7 @@ Every file currently under `lutools/src/` (425 code files + `analog/CMakeLists.t
 | `lutools/src/gpu/metal_sharpen.h` | `lutools/src/backends/gpu/metal/metal_sharpen.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
 | `lutools/src/gpu/metal_sharpen.mm` | `lutools/src/backends/gpu/metal/metal_sharpen.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
 | `lutools/src/gpu/metal_sharpen_shader.h` | `lutools/src/backends/gpu/metal/metal_sharpen_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
+| `lutools/src/gpu/metal_stats.h` | `lutools/src/backends/gpu/metal/metal_stats.h` | Layer 5 (`backends`) | Sink 1: MetalImageStatsJob & Metal stats API (split from base/image_stats.h; moves in PR-7) |
 | `lutools/src/gpu/metal_stats.mm` | `lutools/src/backends/gpu/metal/metal_stats.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
 | `lutools/src/gpu/metal_stats_shader.h` | `lutools/src/backends/gpu/metal/metal_stats_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
 | `lutools/src/gpu/metal_texture_limits.h` | `lutools/src/backends/gpu/common/metal_texture_limits.h` | Layer 5 (`backends`) | Sink 3: Metal max texture 2D dimension limits (used by metal/ & analog/) |
@@ -569,22 +571,62 @@ Every file currently under `lutools/src/` (425 code files + `analog/CMakeLists.t
 | `lutools/src/gpu/photo_tone_curve_shader.h` | `lutools/src/backends/gpu/common/photo_tone_curve_shader.h` | Layer 5 (`backends`) | Shared tone curve shader body (Sink 4 splits pure math to domain/tone/) |
 | `lutools/src/gpu/photo_tone_shader.h` | `lutools/src/backends/gpu/common/photo_tone_shader.h` | Layer 5 (`backends`) | Shared tone shader body (Sink 4 splits pure math to domain/tone/) |
 | `lutools/src/gpu/prelook_bands.h` | `lutools/src/backends/gpu/common/prelook_bands.h` | Layer 5 (`backends`) | Pre-look GPU band planner |
-| `lutools/src/gpu/simulated_vram.h` | `lutools/src/base/simulated_vram.h` | Layer 1 (`base`) | Sink 1: SONY2FUJI_SIMULATED_VRAM_BYTES env/test override |
-| `lutools/src/gpu/stage_footprint.h` | `lutools/src/domain/gpu_plan/stage_footprint.h` | Layer 4 (`domain`) | Sink 1: constexpr GPU stage footprint table |
-| `lutools/src/platform/display_image.cpp` | `lutools/src/codecs/display_image.cpp` | Layer 3 (`codecs`) | Sink 2: raster display image decoder (POSIX/Apple) |
-| `lutools/src/platform/display_image.h` | `lutools/src/codecs/display_image.h` | Layer 3 (`codecs`) | Sink 2: raster display image decoder API |
-| `lutools/src/platform/display_image_windows.cpp` | `lutools/src/codecs/display_image_windows.cpp` | Layer 3 (`codecs`) | Sink 2: WIC raster display image decoder (Windows) |
+| `lutools/src/pipeline/hdr/hdr_detail.cpp` | `lutools/src/pipeline/hdr/hdr_detail.cpp` | Layer 6 (`pipeline`) | HDR detail CPU/GPU dispatcher |
+| `lutools/src/pipeline/hdr/hdr_display.cpp` | `lutools/src/pipeline/hdr/hdr_display.cpp` | Layer 6 (`pipeline`) | HDR display mapping CPU/GPU dispatcher |
+| `lutools/src/pipeline/hdr/hdr_gpu_facade.cpp` | `lutools/src/pipeline/hdr/hdr_gpu_facade.cpp` | Layer 6 (`pipeline`) | Sink 4: pipeline facade wrapping gpu/hdr_gpu.h for FFI |
+| `lutools/src/pipeline/hdr/hdr_gpu_facade.h` | `lutools/src/pipeline/hdr/hdr_gpu_facade.h` | Layer 6 (`pipeline`) | Sink 4: pipeline facade header for FFI HDR GPU access |
+| `lutools/src/pipeline/hdr/hdr_pipeline.cpp` | `lutools/src/pipeline/hdr/hdr_pipeline.cpp` | Layer 6 (`pipeline`) | HDR pipeline orchestration & cache |
+| `lutools/src/pipeline/hdr/hdr_pipeline.h` | `lutools/src/pipeline/hdr/hdr_pipeline.h` | Layer 6 (`pipeline`) | HDR pipeline orchestration & cache |
+| `lutools/src/pipeline/hdr/hdr_rendering.cpp` | `lutools/src/pipeline/hdr/hdr_rendering.cpp` | Layer 6 (`pipeline`) | HDR rendering CPU/GPU orchestrator |
+| `lutools/src/pipeline/hdr/hdr_rendering.h` | `lutools/src/pipeline/hdr/hdr_rendering.h` | Layer 6 (`pipeline`) | HDR rendering orchestrator (domain types split to domain/hdr/ in PR-6A) |
+| `lutools/src/pipeline/hdr/hdr_stream.cpp` | `lutools/src/pipeline/hdr/hdr_stream.cpp` | Layer 6 (`pipeline`) | Streaming HDR render/encode orchestrator (HDRRowSource split to codecs/ in PR-6A) |
+| `lutools/src/pipeline/hdr/hdr_stream.h` | `lutools/src/pipeline/hdr/hdr_stream.h` | Layer 6 (`pipeline`) | Streaming HDR render/encode orchestrator |
+| `lutools/src/pipeline/sdr/analog_loader.cpp` | `lutools/src/pipeline/sdr/analog_loader.cpp` | Layer 6 (`pipeline`) | Analog engine dynamic/static registry loader |
+| `lutools/src/pipeline/sdr/analog_loader.h` | `lutools/src/pipeline/sdr/analog_loader.h` | Layer 6 (`pipeline`) | Analog engine dynamic/static registry loader |
+| `lutools/src/pipeline/sdr/analog_registry.cpp` | `lutools/src/pipeline/sdr/analog_registry.cpp` | Layer 6 (`pipeline`) | Analog engine provider registration |
+| `lutools/src/pipeline/sdr/chroma_denoise.cpp` | `lutools/src/pipeline/sdr/chroma_denoise.cpp` | Layer 6 (`pipeline`) | Chroma denoise CPU/GPU pipeline dispatcher |
+| `lutools/src/pipeline/sdr/gpu_admission.cpp` | `lutools/src/pipeline/sdr/gpu_admission.cpp` | Layer 6 (`pipeline`) | GPU admission policy evaluator |
+| `lutools/src/pipeline/sdr/gpu_admission.h` | `lutools/src/pipeline/sdr/gpu_admission.h` | Layer 6 (`pipeline`) | GPU admission policy evaluator |
+| `lutools/src/pipeline/sdr/gpu_capabilities.cpp` | `lutools/src/pipeline/sdr/gpu_capabilities.cpp` | Layer 6 (`pipeline`) | Sink 4: pipeline facade wrapping SDR GPU capability/stats backends for FFI |
+| `lutools/src/pipeline/sdr/gpu_capabilities.h` | `lutools/src/pipeline/sdr/gpu_capabilities.h` | Layer 6 (`pipeline`) | Sink 4: pipeline facade header for FFI SDR GPU capabilities & stats |
+| `lutools/src/pipeline/sdr/noise_aware_sharpen.cpp` | `lutools/src/pipeline/sdr/noise_aware_sharpen.cpp` | Layer 6 (`pipeline`) | Noise-aware sharpen CPU/GPU dispatcher |
+| `lutools/src/pipeline/sdr/noise_aware_sharpen.h` | `lutools/src/pipeline/sdr/noise_aware_sharpen.h` | Layer 6 (`pipeline`) | Noise-aware sharpen CPU/GPU dispatcher |
+| `lutools/src/pipeline/sdr/photo_pipeline_look.cpp` | `lutools/src/pipeline/sdr/photo_pipeline_look.cpp` | Layer 6 (`pipeline`) | SDR pipeline look/LUT stage executor |
+| `lutools/src/pipeline/sdr/photo_pipeline_post_look.cpp` | `lutools/src/pipeline/sdr/photo_pipeline_post_look.cpp` | Layer 6 (`pipeline`) | SDR pipeline post-look stage executor |
+| `lutools/src/pipeline/sdr/photo_pipeline_stages.cpp` | `lutools/src/pipeline/sdr/photo_pipeline_stages.cpp` | Layer 6 (`pipeline`) | SDR pipeline unified CPU stage chain |
+| `lutools/src/pipeline/sdr/photo_pipeline_stages.h` | `lutools/src/pipeline/sdr/photo_pipeline_stages.h` | Layer 6 (`pipeline`) | SDR pipeline unified CPU stage chain |
+| `lutools/src/pipeline/sdr/photo_pipeline_stages_internal.h` | `lutools/src/pipeline/sdr/photo_pipeline_stages_internal.h` | Layer 6 (`pipeline`) | SDR pipeline internal stage helpers |
+| `lutools/src/pipeline/sdr/pipeline.cpp` | `lutools/src/pipeline/sdr/pipeline.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline.h` | `lutools/src/pipeline/sdr/pipeline.h` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_ai.cpp` | `lutools/src/pipeline/sdr/pipeline_ai.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_field_caches.h` | `lutools/src/pipeline/sdr/pipeline_field_caches.h` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_geometry.cpp` | `lutools/src/pipeline/sdr/pipeline_geometry.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_gpu_dispatch.cpp` | `lutools/src/pipeline/sdr/pipeline_gpu_dispatch.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_helpers.cpp` | `lutools/src/pipeline/sdr/pipeline_helpers.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_io.cpp` | `lutools/src/pipeline/sdr/pipeline_io.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_lens.cpp` | `lutools/src/pipeline/sdr/pipeline_lens.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_probes.cpp` | `lutools/src/pipeline/sdr/pipeline_probes.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_query.cpp` | `lutools/src/pipeline/sdr/pipeline_query.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_raw.cpp` | `lutools/src/pipeline/sdr/pipeline_raw.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_raw_cache.h` | `lutools/src/pipeline/sdr/pipeline_raw_cache.h` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_render.cpp` | `lutools/src/pipeline/sdr/pipeline_render.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_roi.cpp` | `lutools/src/pipeline/sdr/pipeline_roi.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_runtime.h` | `lutools/src/pipeline/sdr/pipeline_runtime.h` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_state.cpp` | `lutools/src/pipeline/sdr/pipeline_state.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_state.h` | `lutools/src/pipeline/sdr/pipeline_state.h` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_viewport_cache.h` | `lutools/src/pipeline/sdr/pipeline_viewport_cache.h` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/pipeline_x3f.cpp` | `lutools/src/pipeline/sdr/pipeline_x3f.cpp` | Layer 6 (`pipeline`) | SDR rendering pipeline orchestration & stage caches |
+| `lutools/src/pipeline/sdr/wavelet_denoise.cpp` | `lutools/src/pipeline/sdr/wavelet_denoise.cpp` | Layer 6 (`pipeline`) | Wavelet denoise CPU/GPU dispatcher |
+| `lutools/src/pipeline/tether/sony_ptpip.cpp` | `lutools/src/pipeline/tether/sony_ptpip.cpp` | Layer 6 (`pipeline`) | Sony PTP/IP camera transport state machine |
+| `lutools/src/pipeline/tether/sony_ptpip.h` | `lutools/src/pipeline/tether/sony_ptpip.h` | Layer 6 (`pipeline`) | Sony PTP/IP camera transport state machine |
+| `lutools/src/pipeline/tether/sony_ptpip_session.cpp` | `lutools/src/pipeline/tether/sony_ptpip_session.cpp` | Layer 6 (`pipeline`) | Sony PTP/IP tethered session controller |
+| `lutools/src/pipeline/tether/sony_ptpip_session.h` | `lutools/src/pipeline/tether/sony_ptpip_session.h` | Layer 6 (`pipeline`) | Sony PTP/IP tethered session controller |
 | `lutools/src/platform/file_lock.cpp` | `lutools/src/platform/file_lock.cpp` | Layer 2 (`platform`) | Retained in platform/: OS file lock + NFC path normalization |
 | `lutools/src/platform/file_lock.h` | `lutools/src/platform/file_lock.h` | Layer 2 (`platform`) | Retained in platform/: OS file lock API |
-| `lutools/src/platform/hdr_heif.cpp` | `lutools/src/platform/hdr_heif.cpp` | Layer 2 (`platform`) | Retained in platform/: OS/libheif codec adapter (Sink 2 decouples metadata) |
-| `lutools/src/platform/hdr_heif.h` | `lutools/src/platform/hdr_heif.h` | Layer 2 (`platform`) | Retained in platform/: HEIF adapter header (Sink 2 replaces hdr_image.h) |
-| `lutools/src/platform/hdr_heif_color.cpp` | `lutools/src/platform/hdr_heif_color.cpp` | Layer 2 (`platform`) | Retained in platform/: HEIF color conversion (Sink 2 replaces hdr_image.h) |
-| `lutools/src/platform/hdr_heif_color.h` | `lutools/src/platform/hdr_heif_color.h` | Layer 2 (`platform`) | Retained in platform/: HEIF color contract |
-| `lutools/src/platform/hdr_image.h` | `lutools/src/codecs/hdr_image.h` | Layer 3 (`codecs`) | Sink 2: HDR container decode API (host admitMemory split to platform/host_memory_budget.h) |
-| `lutools/src/platform/hdr_image_apple.mm` | `lutools/src/codecs/hdr_image_apple.mm` | Layer 3 (`codecs`) | Sink 2: Apple ImageIO HDR decoder |
-| `lutools/src/platform/hdr_image_portable.cpp` | `lutools/src/codecs/hdr_image_portable.cpp` | Layer 3 (`codecs`) | Sink 2: portable HDR JPEG/HEIF/ProRAW decoder |
-| `lutools/src/platform/hdr_metadata.cpp` | `lutools/src/codecs/hdr_metadata.cpp` | Layer 3 (`codecs`) | Sink 2: HDR EXIF/XMP/ICC metadata serializer |
-| `lutools/src/platform/hdr_metadata.h` | `lutools/src/codecs/hdr_metadata.h` | Layer 3 (`codecs`) | Sink 2: HDR EXIF/XMP/ICC metadata serializer |
+| `lutools/src/platform/host_page_size.h` | `lutools/src/platform/host_page_size.h` | Layer 2 (`platform`) | Sink 1: OS host page size query (shared by GPU & pipeline) |
+| `lutools/src/platform/host_memory_budget.cpp` | `lutools/src/platform/host_memory_budget.cpp` | Layer 2 (`platform`) | Sink 2: host memory admission & OOM budget implementation |
+| `lutools/src/platform/host_memory_budget.h` | `lutools/src/platform/host_memory_budget.h` | Layer 2 (`platform`) | Sink 2: host memory admission & OOM budget API |
+| `lutools/src/platform/sdr_memory_admission.h` | `lutools/src/platform/sdr_memory_admission.h` | Layer 2 (`platform`) | Sink 2: host memory admission hook (switches to platform/host_memory_budget.h in PR-6A) |
 | `lutools/src/platform/utf8_nfc.h` | `lutools/src/platform/utf8_nfc.h` | Layer 2 (`platform`) | Retained in platform/: UTF-8 NFC normalization |
 
 ---

@@ -4,14 +4,14 @@
 #include "sony2fuji/lut_applicator.h"
 #include "sony2fuji/lut_parser.h"
 #include "sony2fuji/raw_processor.h"
-#include "core/parallel_pixels.h"
-#include "core/photo_color.h"
-#include "core/photo_color_grading.h"
-#include "core/photo_effects.h"
-#include "core/photo_geometry.h"
-#include "core/photo_lut.h"
-#include "core/photo_tone_controls.h"
-#include "core/processing_cancellation.h"
+#include "base/parallel_pixels.h"
+#include "domain/color/photo_color.h"
+#include "domain/color/photo_color_grading.h"
+#include "domain/effects/photo_effects.h"
+#include "domain/geometry/photo_geometry.h"
+#include "domain/color/photo_lut.h"
+#include "domain/tone/photo_tone_controls.h"
+#include "base/processing_cancellation.h"
 #if defined(SONY2FUJI_ENABLE_CHROMA_DENOISE) || defined(SONY2FUJI_ENABLE_WAVELET_DENOISE)
 #include <opencv2/core/utility.hpp>
 #endif

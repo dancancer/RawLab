@@ -1,6 +1,6 @@
 #include "test_harness.h"
 
-#include "core/icc_profiles.h"
+#include "codecs/raster/icc_profiles.h"
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/common.h"
 #include "sony2fuji/raw_processor.h"

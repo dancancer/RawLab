@@ -4,7 +4,7 @@
 #include "analog_engine.h"
 #include "analog_engine_entry.h"
 #include "sony2fuji/ffi/analog_extension.h"
-#include "core/analog_internal.h"
+#include "domain/recipe/analog_internal.h"
 #include "analog_synthetic_assets.h"
 
 #import <Metal/Metal.h>

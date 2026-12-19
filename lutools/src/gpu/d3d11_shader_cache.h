@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/atomic_output_transaction.h"
+#include "base/atomic_output_transaction.h"
 
 #include <atomic>
 #include <chrono>

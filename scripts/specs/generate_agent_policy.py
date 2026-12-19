@@ -13,7 +13,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC_REL = "Shared/specs/agent-policy-v1.json"
-CPP_REL = "lutools/src/core/agent_policy.generated.h"
+CPP_REL = "lutools/src/domain/recipe/agent_policy.generated.h"
 SWIFT_REL = "Shared/RawLabKit/AgentPolicy.generated.swift"
 CSHARP_REL = "RawLabWindows/Core/AgentPolicy.g.cs"
 MCP_JSON_REL = "tools/mcp/src/rawlab_mcp/agent_policy.json"

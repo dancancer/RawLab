@@ -109,7 +109,7 @@ display-sRGB print-style looks, not Log-input cinema PFE calibration transforms.
 
 The independently authored Ektar v2 (`EKTAR 100 RawLab edition`) is unchanged.
 SHA-256: `5ddd5c15d8e3ffcebf17c8203a61701d736bbbf7d8d404b4f986e1872fa8cea4`.
-Regenerating [generate.py](../../experiments/ektar100-phuket-v2/generate.py)
+Regenerating [generate.py](../archive/experiments/ektar100-phuket-v2/generate.py)
 reproduces its 65³ F-Log2/F-Gamut CUBE byte-for-byte, reusing
 `RawLabMac/Resources/FilmIcons/ektar-100-phuket.png`.
 
@@ -133,7 +133,7 @@ require only Python + NumPy and no external third-party source directory:
 ```bash
 python3 Shared/generate-cleanroom-kodak-luts.py /tmp/rawlab-cleanroom-kodak
 python3 Shared/generate-cleanroom-kodak-luts.py Shared/BundledLooks --check
-python3 experiments/ektar100-phuket-v2/generate.py --output /tmp/rawlab-ektar-v2.cube
+python3 docs/archive/experiments/ektar100-phuket-v2/generate.py --output /tmp/rawlab-ektar-v2.cube
 cmp Shared/BundledLooks/EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65.cube /tmp/rawlab-ektar-v2.cube
 python3 -m pytest Shared/tests/test_cleanroom_kodak_luts.py Shared/tests/test_bundled_looks.py Shared/tests/test_lut_source_audit.py -v
 ```

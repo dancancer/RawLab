@@ -1,8 +1,8 @@
 #include "test_harness.h"
 #include "native_gpu_test_support.h"
-#include "core/photo_atmosphere.h"
-#include "core/photo_defringe.h"
-#include "core/photo_sharpen_v2.h"
+#include "domain/effects/photo_atmosphere.h"
+#include "domain/effects/photo_defringe.h"
+#include "domain/effects/photo_sharpen_v2.h"
 #include "nlohmann/json.hpp"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 

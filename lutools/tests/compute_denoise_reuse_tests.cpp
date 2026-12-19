@@ -4,7 +4,7 @@
 
 #include "gpu/compute_denoise.h"
 #include "gpu/device_retry.h"
-#include "core/denoise_tiling.h"
+#include "domain/effects/denoise_tiling.h"
 #include "gpu/filter_buffer_pool.h"
 
 #include <algorithm>

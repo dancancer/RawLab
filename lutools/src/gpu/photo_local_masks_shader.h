@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/photo_local_masks.h"
+#include "domain/effects/photo_local_masks.h"
 #include "gpu/photo_tone_curve_shader.h"
 
 #include <algorithm>
