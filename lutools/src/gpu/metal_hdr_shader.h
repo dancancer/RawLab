@@ -28,6 +28,7 @@ using namespace metal;
 #define HDR_MOD(x, y) fmod((x), (y))
 #define HDR_F2U(x) as_type<uint>(x)
 #define HDR_U2F(x) as_type<float>(x)
+#define HDR_LOOP
 
 struct MetalHdrEditParams {
     uint4 dims;
