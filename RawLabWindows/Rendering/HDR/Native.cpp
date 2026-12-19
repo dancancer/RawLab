@@ -65,7 +65,9 @@ struct Surface {
     void reset() {
         ready=false;pending=false;KillTimer(window,1);ShowWindow(window,SW_HIDE);
         if(context)context->ClearState();
-        images={};target.Reset();swap.Reset();vertex.Reset();pixel.Reset();constants.Reset();sampler.Reset();rasterizer.Reset();context.Reset();device.Reset();
+        images={};target.Reset();swap.Reset();vertex.Reset();pixel.Reset();constants.Reset();sampler.Reset();rasterizer.Reset();
+        if(context){context->Flush();context.Reset();}
+        device.Reset();
         width=height=0;headroom=whiteScale=1;++generation;
     }
     static float referenceWhite(HMONITOR monitor) {
