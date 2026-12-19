@@ -536,6 +536,19 @@
       ]
     },
     {
+      "name": "sony2fuji_agent_probe_result",
+      "size": 72,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "sample_count", "offset": 8, "size": 4},
+        {"name": "nearest_hsl_channel", "offset": 12, "size": 4},
+        {"name": "rgb_8bit", "offset": 16, "size": 12},
+        {"name": "reserved", "offset": 28, "size": 4},
+        {"name": "anchor", "offset": 32, "size": 40}
+      ]
+    },
+    {
       "name": "sony2fuji_raw_source_info_v1",
       "size": 16,
       "fields": [
@@ -1816,6 +1829,12 @@
       "return_type": "sony2fuji_status",
       "params": ["const sony2fuji_bsh_diagnosis*", "const sony2fuji_agent_anchor_sample*", "uint32_t", "const uint32_t*", "sony2fuji_agent_scopes*"],
       "symbol": "sony2fuji_derive_agent_scopes"
+    },
+    {
+      "name": "sony2fuji_sample_agent_probe",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_buffer*", "float", "float", "int32_t", "sony2fuji_agent_probe_result*"],
+      "symbol": "sony2fuji_sample_agent_probe"
     },
     {
       "name": "sony2fuji_session_set_raw_exposure_mode",

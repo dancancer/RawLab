@@ -1,4 +1,6 @@
 #include "core/agent_scopes.h"
+#include "core/agent_policy.generated.h"
+#include "core/bsh_diagnostics.h"
 
 #include <algorithm>
 #include <cmath>
@@ -182,6 +184,44 @@ RenderStatus deriveAgentScopes(
             out.histogram[i] = static_cast<uint32_t>(std::min(kMax, (weighted + kLumaScale / 2) / kLumaScale));
         }
     }
+    return RenderStatus::Ok;
+}
+
+RenderStatus sampleAgentProbe(
+    const PixelBufferView& view,
+    float normX,
+    float normY,
+    int32_t isSkin,
+    sony2fuji_agent_probe_result& out
+) {
+    if (isSkin != 0 && isSkin != 1) {
+        return RenderStatus::InvalidArgument;
+    }
+    sony2fuji_bsh_sample_result bsh{};
+    bsh.version = SONY2FUJI_BSH_SAMPLE_VERSION;
+    bsh.struct_size = sizeof(bsh);
+    double luma = 0.0;
+    const RenderStatus st = sampleRegionBshBuffer(view, normX, normY, kAgentProbeRadiusNorm, bsh, &luma);
+    if (st != RenderStatus::Ok) {
+        return st;
+    }
+
+    const uint32_t preservedVersion = out.version;
+    const uint32_t preservedSize = out.struct_size;
+    std::memset(&out, 0, sizeof(out));
+    out.version = preservedVersion;
+    out.struct_size = preservedSize;
+    out.sample_count = bsh.sample_count;
+    out.nearest_hsl_channel = bsh.nearest_hsl_channel;
+    out.rgb_8bit[0] = bsh.rgb_8bit[0];
+    out.rgb_8bit[1] = bsh.rgb_8bit[1];
+    out.rgb_8bit[2] = bsh.rgb_8bit[2];
+    out.anchor.hue_deg = static_cast<double>(bsh.hsb[0]);
+    out.anchor.saturation_pct = static_cast<double>(bsh.hsb[1]);
+    out.anchor.brightness_pct = static_cast<double>(bsh.hsb[2]);
+    out.anchor.luma = luma;
+    out.anchor.is_skin = isSkin;
+    out.anchor.reserved = 0;
     return RenderStatus::Ok;
 }
 

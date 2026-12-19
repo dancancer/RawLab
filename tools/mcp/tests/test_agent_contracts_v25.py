@@ -1,12 +1,19 @@
 import json
 import math
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[3]
 SPEC_PATH = ROOT / "Shared/specs/adjustment-fields-v1.json"
 AGENT_SPEC_PATH = ROOT / "tools/mcp/src/rawlab_mcp/agent_spec_v25.json"
+AGENT_POLICY_SPEC_PATH = ROOT / "Shared/specs/agent-policy-v1.json"
+AGENT_POLICY_BUNDLE_PATH = ROOT / "tools/mcp/src/rawlab_mcp/agent_policy.json"
+AGENT_POLICY_GENERATOR = ROOT / "scripts/specs/generate_agent_policy.py"
 IPC_FIXTURE_PATH = ROOT / "Shared/fixtures/agent-ipc-v1.json"
 REPLAY_FIXTURE_PATH = ROOT / "Shared/fixtures/agent-darkroom-replay-v1.json"
 
@@ -153,6 +160,64 @@ class AgentContractsV25Tests(unittest.TestCase):
                 if "zero_write_preview_notify_delta" in exp:
                     # Only apply_edits bumped notify_bumps; render_preview caused 0 bumps.
                     self.assertEqual(notify_bumps, 1)
+
+    def test_agent_policy_single_source_freshness_and_no_drift(self) -> None:
+        check = subprocess.run(
+            [sys.executable, str(AGENT_POLICY_GENERATOR), "--check"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+
+        policy = json.loads(AGENT_POLICY_SPEC_PATH.read_text(encoding="utf-8"))
+        bundled = json.loads(AGENT_POLICY_BUNDLE_PATH.read_text(encoding="utf-8"))
+        replay = json.loads(REPLAY_FIXTURE_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(bundled, policy)
+        self.assertEqual(policy["convergence_policy"], replay["convergence_policy"])
+
+        import importlib.util
+        from rawlab_mcp import darkroom_agent
+
+        triggers = policy["convergence_policy"]["triggers"]
+        self.assertEqual(darkroom_agent.PROBE_RADIUS_NORM, policy["probe_radius_norm"])
+        self.assertEqual(darkroom_agent.NOMINAL_MAX_PLAN_STEPS, policy["convergence_policy"]["nominal_max_plan_steps"])
+        self.assertEqual(darkroom_agent.MAX_AUTO_CONVERGENCE_STEPS, policy["convergence_policy"]["max_auto_convergence_steps"])
+        self.assertEqual(darkroom_agent.CONVERGENCE_HIGHLIGHT_CLIP_PCT_GT, triggers["highlight_clip_pct_gt"])
+        self.assertEqual(darkroom_agent.CONVERGENCE_OVERSAT_PCT_GT, triggers["oversat_pct_gt"])
+
+        # Prove darkroom_agent reads thresholds from bundled agent_policy.json rather than hardcoded literals.
+        # Execute into an isolated module so shared sys.modules["rawlab_mcp.darkroom_agent"] classes stay intact.
+        with tempfile.TemporaryDirectory(prefix="rawlab-agent-policy-") as tmp:
+            mutated = json.loads(json.dumps(policy))
+            mutated["convergence_policy"]["triggers"]["highlight_clip_pct_gt"] = 3.25
+            mutated["convergence_policy"]["triggers"]["oversat_pct_gt"] = 4.5
+            mutated_path = Path(tmp) / "agent_policy.json"
+            mutated_path.write_text(json.dumps(mutated), encoding="utf-8")
+            orig_with_name = Path.with_name
+
+            def _patched_with_name(path_self: Path, name: str) -> Path:
+                if name == "agent_policy.json":
+                    return mutated_path
+                return orig_with_name(path_self, name)
+
+            spec = importlib.util.spec_from_file_location(
+                "rawlab_mcp._darkroom_agent_policy_probe",
+                Path(darkroom_agent.__file__),
+            )
+            assert spec is not None and spec.loader is not None
+            probe = importlib.util.module_from_spec(spec)
+            probe.__package__ = "rawlab_mcp"
+            sys.modules[spec.name] = probe
+            try:
+                with mock.patch.object(Path, "with_name", _patched_with_name):
+                    spec.loader.exec_module(probe)
+            finally:
+                sys.modules.pop(spec.name, None)
+            self.assertEqual(probe.CONVERGENCE_HIGHLIGHT_CLIP_PCT_GT, 3.25)
+            self.assertEqual(probe.CONVERGENCE_OVERSAT_PCT_GT, 4.5)
+            self.assertFalse(probe.needs_auto_convergence({"highlight_clip_pct": 2.0, "oversat_pct": 3.0})[0])
+            self.assertTrue(probe.needs_auto_convergence({"highlight_clip_pct": 3.3, "oversat_pct": 4.6})[0])
 
 
 if __name__ == "__main__":

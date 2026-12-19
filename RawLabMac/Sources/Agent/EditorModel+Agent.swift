@@ -81,22 +81,44 @@ extension EditorModel: AgentWindowRpcHandler {
     // MARK: - Inspection Anchor Helpers for #784 (Up to 4 canvas color probes)
 
     @MainActor
+    public func collectAgentAnchorSpecs() -> [AgentRegionAnchor] {
+        var result: [AgentRegionAnchor] = []
+        for (idx, anchor) in inspection.anchors.prefix(InspectionAnchor.maxCount).enumerated() {
+            let outPt = inspectionDisplayPoint(for: anchor) ?? anchor.sourcePoint
+            result.append(AgentRegionAnchor(
+                id: "anchor_\(idx + 1)",
+                x: Double(outPt.x),
+                y: Double(outPt.y),
+                r: 0,
+                g: 0,
+                b: 0,
+                luma: 0,
+                hueDeg: 0,
+                satPct: 0,
+                kind: "sample"
+            ))
+        }
+        return result
+    }
+
+    @MainActor
     public func collectAgentRegionAnchors() -> [AgentRegionAnchor] {
         var result: [AgentRegionAnchor] = []
         let image = inspectionAfterImage
         for (idx, anchor) in inspection.anchors.prefix(InspectionAnchor.maxCount).enumerated() {
             let outPt = inspectionDisplayPoint(for: anchor) ?? anchor.sourcePoint
-            let sample = image.flatMap { InspectionSamplerCache.shared.sample($0, atNormalized: outPt, radiusPixels: 1) }
+            let probe = image.flatMap { AgentProbeSamplerCache.shared.sample($0, atNormalized: outPt, isSkin: false) }
             result.append(AgentRegionAnchor(
                 id: "anchor_\(idx + 1)",
                 x: Double(outPt.x),
                 y: Double(outPt.y),
-                r: sample?.r ?? 0,
-                g: sample?.g ?? 0,
-                b: sample?.b ?? 0,
-                luma: sample?.luminance ?? 0,
-                hueDeg: sample?.hueDeg ?? 0,
-                satPct: sample?.saturationPct ?? 0
+                r: probe.map { UInt8(min(255, $0.rgb_8bit.0)) } ?? 0,
+                g: probe.map { UInt8(min(255, $0.rgb_8bit.1)) } ?? 0,
+                b: probe.map { UInt8(min(255, $0.rgb_8bit.2)) } ?? 0,
+                luma: probe?.anchor.luma ?? 0,
+                hueDeg: probe?.anchor.hue_deg ?? 0,
+                satPct: probe?.anchor.saturation_pct ?? 0,
+                kind: "sample"
             ))
         }
         return result
@@ -105,15 +127,30 @@ extension EditorModel: AgentWindowRpcHandler {
     // MARK: - Single-Source-of-Math Scopes + Offscreen Zero-Write Preview
 
     @MainActor
-    public func computeCurrentAgentScopes() throws -> AgentScopesMetrics {
+    public func computeCurrentAgentScopes(requestedAnchors: [AgentRegionAnchor]? = nil) async throws -> AgentScopesMetrics {
         guard let image = inspectionAfterImage else {
             throw AgentRpcError(code: .invalidParams, message: "No active rendered photo available")
         }
-        // 与零写入预览同样在被分析的图像上重新取样，探针要带真实的 HSB 亮度给核心判定。
-        let anchorSamples = Self.agentScopeAnchorSamples(collectAgentRegionAnchors(), in: image)
+        let anchorSpecs = (requestedAnchors?.isEmpty == false) ? requestedAnchors! : collectAgentAnchorSpecs()
         let rgbBins = Self.channelHistogramBins(result?.histogram)
-        guard let metrics = AgentBshAnalyzer.analyze(cgImage: image, rgbBins: rgbBins, anchors: anchorSamples) else {
-            throw AgentRpcError(code: .internalError, message: "Failed to analyze image scopes via native core")
+        let expectedRevision = sourceRevision
+        let expectedFile = file
+        try Task.checkCancellation()
+
+        let metrics = try await Task.detached(priority: .userInitiated) { () throws -> AgentScopesMetrics in
+            try Task.checkCancellation()
+            guard let metrics = AgentBshAnalyzer.analyze(cgImage: image, rgbBins: rgbBins, probeAnchors: anchorSpecs) else {
+                throw AgentRpcError(code: .internalError, message: "Failed to analyze image scopes via native core")
+            }
+            try Task.checkCancellation()
+            return metrics
+        }.value
+
+        try Task.checkCancellation()
+        guard sourceRevision == expectedRevision,
+              file == expectedFile,
+              inspectionAfterImage === image else {
+            throw AgentRpcError(code: .busy, message: "Active photo changed while computing scopes")
         }
         return metrics
     }
@@ -146,7 +183,7 @@ extension EditorModel: AgentWindowRpcHandler {
 
         let lutURL: URL? = candidateSettings.masterRecipe?.lutURL(forSettingsVersion: candidateSettings.recipeSettingsVersion)
             ?? resolvedAgentFilm(for: candidateFilmID)?.url
-        let anchors = collectAgentRegionAnchors()
+        let anchorSpecs = collectAgentAnchorSpecs()
         let clampedEdge = max(128, min(2048, maxEdge))
         let gpuMode = desiredEngineGPUMode
         let normalizedFormat = (format.lowercased() == "png") ? "png" : "jpeg"
@@ -170,7 +207,7 @@ extension EditorModel: AgentWindowRpcHandler {
                     guard let scopes = AgentBshAnalyzer.analyze(
                         cgImage: cgImage,
                         rgbBins: Self.channelHistogramBins(rendered.histogram),
-                        anchors: Self.agentScopeAnchorSamples(anchors, in: cgImage)
+                        probeAnchors: anchorSpecs
                     ) else {
                         throw AgentRpcError(code: .internalError, message: "Native BSH analysis failed on preview")
                     }
@@ -218,13 +255,11 @@ extension EditorModel: AgentWindowRpcHandler {
         return channels.flatMap { $0.map { UInt32(clamping: Int($0)) } }
     }
 
-    /// 探针在被分析的同一张图上取样；macOS 探针没有 kind，全部按普通探针交给核心。
+    /// 探针在被分析的同一张图上经核心 sony2fuji_sample_agent_probe 取样；
     /// 取样失败的探针被跳过，probeIndex 记下原始下标，线上的 anchor_index 不会因此错位。
     static func agentScopeAnchorSamples(_ anchors: [AgentRegionAnchor], in image: CGImage) -> [AgentScopeAnchorSample] {
-        anchors.enumerated().compactMap { index, a in
-            InspectionSamplerCache.shared.sample(image, atNormalized: CGPoint(x: a.x, y: a.y), radiusPixels: 1)
-                .map { AgentScopeAnchorSample($0, probeIndex: index) }
-        }
+        guard !anchors.isEmpty, let buffer = ScopesPixelBuffer(cgImage: image) else { return [] }
+        return AgentBshAnalyzer.sampleAgentProbes(anchors, in: buffer)
     }
 
     private static func encodeJPEG(cgImage: CGImage, quality: CGFloat) throws -> Data {
@@ -491,9 +526,7 @@ extension EditorModel: AgentWindowRpcHandler {
                 }
             },
             currentScopes: {
-                try await MainActor.run {
-                    try modelRef.computeCurrentAgentScopes()
-                }
+                try await modelRef.computeCurrentAgentScopes()
             },
             renderZeroWritePreview: { changes in
                 let rawDict = changes.mapValues(\.foundationObject)
@@ -753,13 +786,15 @@ extension EditorModel: AgentWindowRpcHandler {
             ]
 
         case "get_scopes":
-            return try await MainActor.run {
+            try await MainActor.run {
                 try agentController.ensureExternalTakeoverEnabled()
-                let scopes = try computeCurrentAgentScopes()
-                var out = scopes.toJSONObject().mapValues(\.foundationObject)
-                out["window_id"] = agentController.windowID
-                return out
             }
+            let reqAnchors = AgentBshAnalyzer.parseScopeAnchorRequests(from: params)
+            let scopes = try await computeCurrentAgentScopes(requestedAnchors: reqAnchors)
+            let winID = await MainActor.run { agentController.windowID }
+            var out = scopes.toJSONObject().mapValues(\.foundationObject)
+            out["window_id"] = winID
+            return out
 
         case "release", "stop":
             let sessionID = (params["session_id"] as? String) ?? ""

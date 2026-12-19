@@ -19,7 +19,8 @@ RenderStatus sampleRegionBshBuffer(
     float normX,
     float normY,
     float radiusNorm,
-    sony2fuji_bsh_sample_result& out
+    sony2fuji_bsh_sample_result& out,
+    double* outLuma = nullptr
 );
 
 OwnedPixelBuffer encodeRgba16BufferFromFloatRgb(

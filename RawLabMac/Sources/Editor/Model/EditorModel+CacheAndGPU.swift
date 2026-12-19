@@ -53,6 +53,7 @@ extension EditorModel {
         exactPreviewCache.useScope(nil)
         completedEditPreview = nil
         InspectionSamplerCache.shared.clear()
+        AgentProbeSamplerCache.shared.clear()
         InspectionOverlayRenderer.shared.clear()
         clearSharpenMaskPreviewCache()
         AnalogBridge.trimMemory()

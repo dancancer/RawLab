@@ -336,7 +336,7 @@ struct MacUISmokeRunner {
                 try? await Task.sleep(for: .milliseconds(50))
             }
 
-            let seededScopes = (try? model.computeCurrentAgentScopes()) ?? AgentScopesMetrics(
+            let seededScopes = (try? await model.computeCurrentAgentScopes()) ?? AgentScopesMetrics(
                 highlightClipPct: 0.4, shadowClipPct: 0.2, oversatPct: 0.8,
                 lumaMean: 0.48, dynamicSpread: 0.62, meanSatPct: 32.0, p95SatPct: 58.0,
                 castHint: "balanced",
