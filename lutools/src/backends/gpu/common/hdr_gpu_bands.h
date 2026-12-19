@@ -176,7 +176,7 @@ inline void hdrGatherIntGeomBand(
     }
 }
 
-// Unified HDR GPU budget and banding admission shared across D3D11, GLES, and Metal (#907).
+// Unified HDR GPU budget and banding admission shared across D3D11, GLES, and Metal.
 struct HdrBandBudget {
     size_t residentBudgetBytes = kHdrBandBytes;
     size_t maxBufferBytes = kHdrBandBytes;
@@ -197,9 +197,9 @@ inline bool hdrShouldBand(
            largestBufferBytes > static_cast<uint64_t>(budget.maxBufferBytes);
 }
 
-// Whole-frame resident footprint of one HDR GPU entry point (#907 unified rule; D3D11 hands it to the
-// shared planner since #933 G6). totalBytes/largestBytes are exactly what hdrShouldBand compares, so
-// every backend keeps its pre-G6 resident/banded choice whenever the device budget has room.
+// Whole-frame resident footprint of one HDR GPU entry point (D3D11 hands it to the shared planner).
+// totalBytes/largestBytes match what hdrShouldBand compares, preserving each backend's resident/banded
+// choice whenever the device budget has room.
 struct HdrResidentBytes {
     uint64_t totalBytes = 0;
     uint64_t largestBytes = 0;
@@ -594,7 +594,7 @@ inline HdrBandPlan planHdrGeomBands(const HdrGeomGpuParams& gp, const HdrBandBud
     return plan;
 }
 
-// ---- #933 G6: footprint handed to the shared GPU planner (core/gpu_execution_plan.h) ----
+// Footprint handed to the shared GPU planner (core/gpu_execution_plan.h).
 // The banded side is the peak of the band buffers one entry point (or, for the plane pipeline, its
 // largest stage) holds at once. Banded stages pre-size to maxSrcRows/maxDstRows on the first band and
 // flush between stages so deferred D3D11 destruction does not stack stages. Every figure also carries
@@ -735,7 +735,7 @@ inline GpuFootprintTotals hdrDisplaySurfaceFootprint(
 }
 
 // Band sizes for a planner budget: the per-backend override (SONY2FUJI_*_HDR_BUDGET_BYTES) has
-// already lowered legacyResidentBufferBytes, which also shrinks the band target as before G6.
+// already lowered legacyResidentBufferBytes, which also shrinks the band target.
 inline HdrBandBudget hdrBandBudgetFor(const GpuMemoryBudget& budget) noexcept {
     return makeHdrBandBudget(static_cast<size_t>(budget.legacyResidentBufferBytes),
         static_cast<size_t>(std::min<uint64_t>(budget.maxBufferBytes, SIZE_MAX)));

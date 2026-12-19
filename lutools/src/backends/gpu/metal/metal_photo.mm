@@ -188,7 +188,7 @@ bool setupBufferSizesAndTier(PhotoRenderState& state) {
         ? static_cast<uint64_t>(state.workBytes) * 2u : static_cast<uint64_t>(state.budget);
     state.localReport.budgetBytes = static_cast<uint64_t>(state.budget);
 #endif
-    // 非常驻时前段线性阶段（污点修复、局部蒙版）走 T2 主机分带（#933 G4，见 runPreLookBanded）。
+    // 非常驻时前段线性阶段（污点修复、局部蒙版）走 T2 主机分带（见 runPreLookBanded）。
     if (!state.fullResident && state.surfaceTexture != nil) {
         return state.failWith(GpuFailureKind::Unsupported,
             GpuBackendFault::UnsupportedCapability,

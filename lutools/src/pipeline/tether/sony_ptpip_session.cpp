@@ -122,10 +122,6 @@ uint64_t defaultClockMs() noexcept {
 
 } // namespace
 
-// ============================================================================
-// SSH Fingerprint & IPv4 Allowlist
-// ============================================================================
-
 std::optional<SshFingerprintResult> parseOpenSshPublicKeyFingerprint(const std::string& openSshPublicKey) {
     size_t i = 0;
     while (i < openSshPublicKey.size() && std::isspace(static_cast<unsigned char>(openSshPublicKey[i]))) ++i;
@@ -204,10 +200,6 @@ bool isPermittedCameraHostIpv4(const std::string& host, bool allowLoopback) noex
            (octets[0] == 192u && octets[1] == 168u) ||
            (octets[0] == 169u && octets[1] == 254u);
 }
-
-// ============================================================================
-// Incremental Import & 3x64KiB Sampling
-// ============================================================================
 
 std::optional<int64_t> parseCaptureDateEpochMs(
     uint16_t format,
@@ -610,10 +602,6 @@ std::map<std::string, CameraRemoteAsset> bindTransferJobToListing(
     }
     return result;
 }
-
-// ============================================================================
-// Sans-I/O PTP/IP Session State Machine
-// ============================================================================
 
 PtpipSessionMachine::PtpipSessionMachine(
     SessionPurpose purpose,

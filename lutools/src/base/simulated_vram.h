@@ -9,7 +9,7 @@
 
 namespace sony2fuji {
 
-// Release-gate switch (#909), not a user setting: size every VRAM-dependent decision as if the
+// Release-gate switch, not a user setting: size every VRAM-dependent decision as if the
 // adapter had at most this many bytes, so a large test card behaves like a mid-range one. Adapter
 // selection keeps reading the real DXGI values. Unset, empty, zero or non-decimal means off.
 inline constexpr const char* kSimulatedVramEnv = "SONY2FUJI_SIMULATED_VRAM_BYTES";
@@ -43,7 +43,7 @@ inline uint64_t simulatedVramBytes() noexcept {
     return bytes;
 }
 
-// Regression/release-gate switch (#933 G5), not a user setting: while the Direct3D 11 photo renderer
+// Regression/release-gate switch, not a user setting: while the Direct3D 11 photo renderer
 // executes at one of the listed tiers, its buffer allocations fail with E_OUTOFMEMORY, so the runtime
 // device-OOM step-down (T0 -> T1 -> T2 -> T3) can be exercised on any card. The value lists tier
 // digits, e.g. "0", "01" or "012"; unset, empty, or any other character means off.
@@ -85,7 +85,7 @@ inline uint64_t effectiveVramBudget(uint64_t realBudgetBytes) noexcept {
 // [floor, 1 GiB]; adapters without dedicated memory size from shared system memory.
 // The D3D11 photo renderer applies the same per-buffer rule to bandable recipes through
 // GpuMemoryBudget::legacyResidentBufferBytes, and plans the total footprint only for recipes
-// that cannot be banded (local masks, spot heal; #933 G2).
+// that cannot be banded (local masks, spot heal).
 inline size_t d3d11ResidentBudget(uint64_t dedicatedBytes, uint64_t sharedSystemBytes, size_t floorBytes) noexcept {
     const uint64_t vram = effectiveDedicatedVram(dedicatedBytes > 0 ? dedicatedBytes : sharedSystemBytes);
     return std::clamp<size_t>(static_cast<size_t>(vram) / 16u, floorBytes, size_t(1024) * 1024 * 1024);

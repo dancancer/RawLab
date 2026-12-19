@@ -161,7 +161,6 @@ RAWBayerOverride denoiseAnsel(const RAWBayerSource& source, const ModelPackage& 
         }
     }
 
-    // Normalize overlap weights in-place
     parallelRowRanges(H, W, [&](int firstRow, int lastRow) {
         for (int y = firstRow; y < lastRow; ++y) {
             const float invWy = 1.0f / wSumY[size_t(y)];
@@ -172,10 +171,8 @@ RAWBayerOverride denoiseAnsel(const RAWBayerSource& source, const ModelPackage& 
         }
     });
 
-    // Hybrid low-band fusion (scales 16, 32, 64)
     fuseLowBandsInPlace(out, source, noise, sigmaScale);
 
-    // Clamp output mosaic to [0, 1]
     parallelPixelRanges(out.size(), [&](size_t first, size_t last) {
         for (size_t i = first; i < last; ++i) {
             out[i] = std::clamp(out[i], 0.0f, 1.0f);

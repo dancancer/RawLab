@@ -6,10 +6,10 @@
 
 namespace sony2fuji {
 
-// GPU 照片路径的显存占用登记表（#933 G1）。数字取自 D3D11 照片渲染器的实际分配
+// GPU 照片路径的显存占用登记表。数字取自 D3D11 照片渲染器的实际分配
 // （gpu/d3d11_photo.cpp 与 analog/gpu/d3d11_analog.cpp），按“缓冲组”登记：同一组缓冲被多个阶段
 // 共用时（例如纹理与锐化 v2 都用 spAux1）只计一次。改动分配时同步改这里，
-// gpu_execution_plan 测试和 125 上的记账测试（实测峰值 <= 计划 x 1.1）会对不上。
+// gpu_execution_plan 测试与显存记账测试（实测峰值 <= 计划 x 1.1）会对不上。
 
 // 缓冲组按哪种尺寸计像素。
 enum class GpuFootprintScale : uint8_t {
@@ -65,7 +65,6 @@ struct GpuBufferFootprint {
 
 inline constexpr uint64_t kFootprintMiB = uint64_t(1) << 20;
 
-// 每一行的依据写在行尾，行号以 feature/gpu-budget-planner 分支的 d3d11_photo.cpp 为准。
 inline constexpr std::array<GpuBufferFootprint, kGpuBufferGroupCount> kGpuBufferFootprints{{
     // source：RGB float 整幅源图，命中修订号时跨渲染复用（renderImpl 里 allocate(c.source, inputCount)）。
     {GpuBufferGroup::Source, "source", GpuFootprintScale::Source, 12, 12, 0, 0, true},
@@ -117,7 +116,7 @@ inline constexpr std::array<GpuBufferFootprint, kGpuBufferGroupCount> kGpuBuffer
     {GpuBufferGroup::AnalogEngine, "analog engine textures", GpuFootprintScale::Work, 96, 16, 0, 0, true},
 }};
 
-// HDR GPU 路径（#933 G6）没有阶段登记表：各入口按 gpu/hdr_gpu_bands.h 的 hdr*ResidentBytes / hdr*Footprint
+// HDR GPU 路径没有阶段登记表：各入口按 gpu/hdr_gpu_bands.h 的 hdr*ResidentBytes / hdr*Footprint
 // 现算整幅常驻与分带占用（与 d3d11_hdr.cpp 的分配一一对应），交给 planGpuFootprint。这里只登记与图像尺寸
 // 无关的固定部分：look 表（<= 65^3 x 12 B = 3.3 MB）、常量缓冲、错误标志、直方图与去雾采样网格，取 4 MiB 上界。
 inline constexpr uint64_t kHdrFixedDeviceBytes = 4 * kFootprintMiB;
@@ -227,7 +226,7 @@ inline constexpr std::array<GpuStageFootprint, kGpuStageCount> kGpuStageFootprin
         // Analog 扩散在前段运行，胶片模拟在后段运行（bandedGroups 含 AnalogEngine | AnalogFrames）。
         {S::Analog, "analog", g(G::AnalogEngine), g(G::AnalogEngine), g(G::AnalogEngine) | g(G::AnalogFrames),
             true, true, 0, true},
-        // 污点修复与局部蒙版支持 T0 常驻、T1 部分常驻与 T2 分带（#933 G4）：
+        // 污点修复与局部蒙版支持 T0 常驻、T1 部分常驻与 T2 分带：
         // 污点修复环半径 <= 64（留 4 行余量 = 68）；非空间蒙版无 halo；
         // 空间蒙版单层顺序执行去雾(24)+降噪(2)+清晰度(96)+纹理(24)+锐化(9) = 155。
         {S::SpotHeal, "spot heal", 0, 0, 0, true, true, 68, false},

@@ -66,10 +66,6 @@ Json buildWindowsLensJson(const ParsedAdjustments::Lens& l) {
     return lc;
 }
 
-// ---------------------------------------------------------------------------
-// Windows Edits/edits.json Codec
-// ---------------------------------------------------------------------------
-
 Json buildWindowsWheel(const Json& w) {
     Json out = {
         {"Hue", w.at("hue").get<double>()},

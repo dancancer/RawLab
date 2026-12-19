@@ -1821,7 +1821,6 @@ XmpOutcome runImportPipeline(
         return true;
     };
 
-    // Scalar numeric direct mappings
     double num = 0.0;
     if (hasNonZeroNumber("Exposure2012", num)) {
         values["light.exposure"] = std::clamp(num, -5.0, 5.0);
@@ -1830,7 +1829,7 @@ XmpOutcome runImportPipeline(
         values["light.contrast"] = 1.0 + std::clamp(num, -100.0, 100.0) / 100.0;
     }
     if (hasNonZeroNumber("Highlights2012", num)) {
-        // Sign inversion per SPEC_845.md §5.2
+        // Highlights2012 uses inverted sign relative to light.highlights.
         values["light.highlights"] = -std::clamp(num, -100.0, 100.0) / 100.0;
     }
     if (hasNonZeroNumber("Shadows2012", num)) {
@@ -1871,7 +1870,7 @@ XmpOutcome runImportPipeline(
         const bool hasTint = scalarMap.count("Tint") > 0;
         const std::string wbStr = (wbIt != scalarMap.end()) ? asciiLower(wbIt->second) : std::string{};
         if (wbStr == "as shot") {
-            // Per SPEC_845.md §5.2: omit color.white_balance.* on As Shot.
+            // Omit color.white_balance.* on As Shot.
         } else if (!wbStr.empty() && wbStr != "custom") {
             addSkipped("WhiteBalance", "unsupported_named_white_balance", "Named WhiteBalance '" + wbIt->second + "' is not mapped into Kelvin/Tint");
         } else if (wbStr == "custom" && !hasTemp) {
@@ -1914,7 +1913,6 @@ XmpOutcome runImportPipeline(
         }
     }
 
-    // B&W
     {
         bool bwEnabled = false;
         bool hasBwToggle = false;
@@ -1945,7 +1943,6 @@ XmpOutcome runImportPipeline(
         }
     }
 
-    // Calibration
     static constexpr std::array<std::pair<const char*, const char*>, 7> kCalibFields = {{
         {"ShadowTint", "color.calibration.shadow_tint"},
         {"RedHue", "color.calibration.red_hue"},
@@ -2083,7 +2080,6 @@ XmpOutcome runImportPipeline(
         }
     }
 
-    // Effects
     if (hasNonZeroNumber("PostCropVignetteAmount", num)) {
         values["effects.vignette.amount"] = std::clamp(num, -100.0, 100.0);
     }
@@ -2109,7 +2105,6 @@ XmpOutcome runImportPipeline(
         values["effects.grain.roughness"] = std::clamp(num, 0.0, 100.0);
     }
 
-    // Detail
     if (hasNonZeroNumber("Sharpness", num)) {
         const double sharpnessVal = std::clamp(num, 0.0, 150.0) / 100.0;
         values["detail.sharpening"] = sharpnessVal;
@@ -2133,7 +2128,6 @@ XmpOutcome runImportPipeline(
         addSkipped("ColorNoiseReduction", "unsupported_geometry_or_denoise", "XMP denoise ColorNoiseReduction is not mapped");
     }
 
-    // Lens defringe
     if (hasNonZeroNumber("DefringePurpleAmount", num)) {
         values["geometry.lens.defringe_purple_amount"] = std::clamp(num, 0.0, 20.0);
     }
@@ -2285,7 +2279,6 @@ XmpOutcome runImportPipeline(
         addSkipped(entry.key, "unsupported_xmp_tag", "Unsupported or unmapped Adobe Camera Raw XMP tag");
     }
 
-    // Determine XMP kind
     XmpKind kind = XmpKind::Unknown;
     if (isEnhancedProfile) {
         kind = XmpKind::EnhancedProfile;

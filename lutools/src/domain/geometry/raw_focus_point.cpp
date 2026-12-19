@@ -800,7 +800,6 @@ StageACoord parsePentaxRicoh(const libraw_data_t& data, const std::string& make)
         );
     }
 
-    // Pentax
     const auto& pentax = data.makernotes.pentax;
     if (pentax.FocusMode[0] == 1 || (pentax.FocusMode[0] != 0xffffu && pentax.AFPointsInFocus == 0xffffffffu)) {
         return makeUnavailable(FocusPointStatus::ManualFocus, FocusModeKind::Manual);

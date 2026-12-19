@@ -58,7 +58,6 @@ struct LegacyObject {
     std::string modified;
 };
 
-// PTP/IP framing
 sony2fuji_status buildInitCommand(
     const uint8_t* guid16,
     std::string_view client_name,
@@ -114,7 +113,6 @@ sony2fuji_status parseEvent(
     sony2fuji_sony_ptpip_event& out_evt
 ) noexcept;
 
-// Validation & credentials
 sony2fuji_status parseWifiCredential(
     const uint8_t* data,
     size_t len,
@@ -125,7 +123,6 @@ bool isValidPhotoFilename(std::string_view name) noexcept;
 bool isPhotoFilename(std::string_view name) noexcept;
 bool validatePhotoHeader(std::string_view name, const uint8_t* prefix, size_t prefix_len) noexcept;
 
-// 0x1001, 0x9202, 0x9209, 0x923b, 0x923c, 0x1008
 sony2fuji_status parseDeviceInfo(const uint8_t* data, size_t len, DeviceInfo& out_info);
 sony2fuji_status parseRemoteDescriptor(const uint8_t* data, size_t len, RemoteDescriptor& out_desc);
 sony2fuji_status parseProperties(const uint8_t* data, size_t len, int32_t enum_tables, PropertyTable& out_table);
@@ -170,7 +167,6 @@ sony2fuji_status parseSlotPhotoCount(const uint8_t* data, size_t len, uint32_t& 
 sony2fuji_status parseMobilePage(const uint8_t* data, size_t len, MobilePage& out_page);
 sony2fuji_status parseLegacyObject(const uint8_t* data, size_t len, LegacyObject& out_obj);
 
-// Live-view bounds, metadata & 640x480 projection
 sony2fuji_status parseLiveFrameBounds(
     const uint32_t fields4[4],
     uint64_t max_total_bytes,
@@ -216,7 +212,6 @@ sony2fuji_status tapFocusSide(
     double& out_side
 ) noexcept;
 
-// Virtual-clock focus state machine
 bool isValidFocusState(const sony2fuji_sony_focus_state* state) noexcept;
 sony2fuji_status focusStateInit(sony2fuji_sony_focus_state& state) noexcept;
 sony2fuji_status focusStateReset(sony2fuji_sony_focus_state& state, bool preserve_last_ratio) noexcept;

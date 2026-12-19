@@ -576,8 +576,8 @@ size_t metalBandBudget(id<MTLDevice> device) {
     const size_t maxLen = static_cast<size_t>(device.maxBufferLength);
     size_t target = 1024u * 1024u * 1024u;
     constexpr uint64_t kRecDivisor = 12u;
-    // SONY2FUJI_SIMULATED_VRAM_BYTES（#909 发布门槛开关，仅测试用）同样约束 Metal 工作集，
-    // 让大内存机器复现小显存设备的 T0/T2 选择（#933 G4）。
+    // SONY2FUJI_SIMULATED_VRAM_BYTES（仅测试用）同样约束 Metal 工作集，
+    // 让大内存机器复现小显存设备的 T0/T2 选择。
     const uint64_t rec = capVramBytes(
         static_cast<uint64_t>(device.recommendedMaxWorkingSetSize), simulatedVramBytes());
     if (rec > 0) {

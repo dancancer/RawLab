@@ -11,10 +11,6 @@ namespace store {
 
 using platform::StoreError;
 
-// ---------------------------------------------------------------------------
-// Base64URL & ISO-8859-1 Java .properties helpers (Android edits.properties)
-// ---------------------------------------------------------------------------
-
 int base64UrlDecodeChar(unsigned char c) {
     if (c >= 'A' && c <= 'Z') return c - 'A';
     if (c >= 'a' && c <= 'z') return c - 'a' + 26;

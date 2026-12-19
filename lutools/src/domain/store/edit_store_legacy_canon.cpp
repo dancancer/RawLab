@@ -11,10 +11,6 @@ namespace store {
 
 using platform::StoreError;
 
-// ---------------------------------------------------------------------------
-// Canonicalization helpers for 4 legacy edit formats
-// ---------------------------------------------------------------------------
-
 double normalizeScalarZero(double v) {
     return v == 0.0 ? 0.0 : v;
 }

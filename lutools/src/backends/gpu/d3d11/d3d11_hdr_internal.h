@@ -83,7 +83,7 @@ struct D3D11HdrContext {
     bool hasAdapterLuid = false;
     bool isSoftwareAdapter = false;
     bool initialized = false;
-    // #933 G6：每个入口前按这块适配器重读 DXGI 额度；WARP 测试构建为空，用固定默认预算。
+    // 每个入口前按这块适配器重读 DXGI 额度；WARP 测试构建为空，用固定默认预算。
     Microsoft::WRL::ComPtr<IDXGIAdapter> budgetAdapter;
     GpuMemoryBudget lastBudget{};
     GpuExecutionPlan lastPlan{};

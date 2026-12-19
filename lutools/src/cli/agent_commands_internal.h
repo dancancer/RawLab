@@ -148,7 +148,6 @@ struct AgentCommandOptions {
     std::string command = "export";
 };
 
-// Defined in agent_commands.cpp (contract anchors stay in agent_commands.cpp).
 const char* statusCode(sony2fuji_status status);
 const char* formatName(sony2fuji_output_format format);
 Json envelope(const std::string& command, const Json& result, const Json& error = nullptr);
@@ -183,7 +182,6 @@ HDRCommandResult renderHDR(
     sony2fuji_gpu_mode gpuMode
 );
 
-// Defined in agent_commands_hdr.cpp.
 std::string hdrMemoryErrorDetail(const sony2fuji_hdr_diagnostic_v1& diagnostic);
 bool exportProRawHdr(
     sony2fuji_session* sessionPtr,
@@ -232,7 +230,6 @@ void exportRenderedHdrPair(
     HDRCommandResult& result
 );
 
-// Defined in agent_commands_inspect.cpp.
 int handleCapabilitiesCommand(const AgentCommandOptions& opts);
 int handleProbeInputProfileCommand(const AgentCommandOptions& opts);
 int handleListDngProfilesCommand(const AgentCommandOptions& opts);
@@ -254,7 +251,6 @@ int prepareRenderRecipe(
     bool& outHandledEarly
 );
 
-// Defined in agent_commands_ops.cpp.
 int handleImportXmpCommand(const AgentCommandOptions& opts);
 int handleTakeoverCommand(const AgentCommandOptions& opts);
 int handleStoreCommand(const AgentCommandOptions& opts);

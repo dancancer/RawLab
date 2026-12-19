@@ -556,7 +556,7 @@ nlohmann::json recipeToTransferPayload(const EditRecipe& recipe) {
     appendSdrV21TransferValues(values, recipe);
 
     const int procVer = static_cast<int>(recipe.processingVersion);
-    // 传递载荷收版本 1–4（客户端自 WP1c 起创建 v4）；更高版本明确拒绝，不能静默写成 v1。
+    // 传递载荷收版本 1–4；更高版本明确拒绝，不能静默写成 v1。
     // raw_detail 属于处理身份，不随载荷传递，目标保留自己的设置。
     if (procVer < 1 || procVer > 4) {
         throw transfer::TransferError(transfer::TransferErrorReason::UnsupportedVersion,

@@ -104,7 +104,7 @@ void runBandedPreLookCalibrationAndTone(GlesPhotoContext& context, PhotoRenderSe
 
 bool runBandedPreLookPipeline(GlesPhotoContext& context, PhotoRenderSetup& setup,
                               ImageData& native, GpuRenderOutcome& outcome) {
-    // #933 G4（GLES T2 前段分带）：先释放旧常驻源缓存，再按与 T0/CPU 一致的物理顺序分带执行：
+    // GLES T2 前段分带：先释放旧常驻源缓存，再按与 T0/CPU 一致的物理顺序分带执行：
     // [2] 矩阵*曝光/白平衡 -> [3] 污点修复 -> [4a] 校准与 BasicToneV3 -> [4b] Analog 扩散
     // -> [4c] 去紫边 -> [4d] 局部蒙版 -> [5+] Analog 胶片模拟 / 基础外观 + 去雾 + 基础影调。
     const auto& params = setup.params;

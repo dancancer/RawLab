@@ -44,7 +44,7 @@ struct FilmOpticsOptions {
 
 // 阈值、色相滑块换算成着色器直接读取的值。CPU 参考路径和三个 GPU 后端都调用这两个函数，
 // 着色器不再对 uniform 做“先缩放再夹紧”：在托管 macOS x86_64 runner 的虚拟化 Intel GPU
-// （Apple Paravirtualized Graphics Device）上观测到这类表达式被错误折叠（#695）。
+// （Apple Paravirtualized Graphics Device）上观测到这类表达式被错误折叠。
 inline float filmOpticsThresholdNorm(float thresholdPct) {
     return std::clamp(thresholdPct / 100.0f, 0.0f, 1.0f) * 0.96f;
 }
@@ -54,7 +54,7 @@ inline float filmOpticsHueNorm(float huePct) {
 }
 
 // 光晕/泛光强度 [0,100] 换算成 [0,1]。同一设备上 Metal 合成核在 SIMD 分支发散时把
-// halAmt / 100 算成了 0.01（等效强度 1），因此也改由宿主换算（#695）。
+// halAmt / 100 算成了 0.01（等效强度 1），因此也改由宿主换算。
 inline float filmOpticsAmountNorm(float amountPct) {
     return amountPct / 100.0f;
 }

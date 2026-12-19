@@ -31,10 +31,6 @@ SessionRegistry& sessionRegistry() {
 
 } // namespace
 
-// ============================================================================
-// Internal Session Lease & HDR Bridge
-// ============================================================================
-
 bool SessionLease::acquire(const sony2fuji_session* handle, SessionLease& out, bool allowNull) {
     if (!handle) {
         out.session_ = nullptr;

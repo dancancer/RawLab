@@ -202,7 +202,7 @@ struct ParsedDiffusionParams {
     bool recoveryEnabled = false;
     float recoveryRadius = 8.0f;
     float recoverySaturation = 2.0f;
-    // Calibrated in A5: highlight recovery/boost start threshold in linear sRGB/Rec.709.
+    // Highlight recovery/boost start threshold in linear sRGB/Rec.709.
     float clipStart = 0.94f;
 };
 
@@ -557,7 +557,7 @@ inline Vec3 solveSmallerCastAutoWbFromSamples(
     return best;
 }
 
-// Calibrated in A5: angular PSF scale relative to 512 px long edge at 50 mm (35 mm equivalent).
+// Angular PSF scale relative to 512 px long edge at 50 mm (35 mm equivalent).
 inline float diffusionSigmaFactor(float frameLongEdgePx, float focalMm) noexcept {
     const float clampedFocal = std::clamp(focalMm, 12.0f, 300.0f);
     return (frameLongEdgePx / 512.0f) * (clampedFocal / 50.0f);

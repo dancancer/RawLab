@@ -67,7 +67,7 @@ using sony2fuji::sourceHashPassCount;
 using sony2fuji::resetSourceHashPassCount;
 
 // 测试注入缝：非空时，元数据源首块数据读取完成后恰好触发一次并置空，
-// 用于模拟「读后、快照夹逼前」路径被原子替换（B1 红锚）。生产恒为空。
+// 用于模拟「读后、快照夹逼前」路径被原子替换。生产恒为空。
 using sony2fuji::sourceReadTestHook;
 
 } // namespace sony2fuji::hdr

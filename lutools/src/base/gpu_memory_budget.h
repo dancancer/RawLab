@@ -11,15 +11,15 @@ struct IDXGIAdapter;
 namespace sony2fuji {
 
 // 计划器（core/gpu_execution_plan.h 的 planGpuExecution）读取的显存额度。各后端用一个小适配器填写；
-// 0 表示未知，计划器不据此放行常驻。#933 G1 接 D3D11，G7 接入 iOS os_proc_available_memory 与 Android 内存提示。
+// 0 表示未知，计划器不据此放行常驻。
 enum class GpuBudgetSource : uint8_t {
     Unknown = 0,
     DxgiBudget = 1,             // IDXGIAdapter3::QueryVideoMemoryInfo 的本地段 Budget
     AdapterMemory = 2,          // 拿不到 Budget 时退回适配器描述里的显存大小
     Fixed = 3,                  // 设备建好之前的默认值和 WARP 测试构建
-    IosProcAvailableMemory = 4, // iOS os_proc_available_memory() 进程可用余量（#933 G7）
-    AndroidMemoryHint = 5,      // Android ActivityManager.MemoryInfo / onTrimMemory 提示（#933 G7）
-    ProcMemInfo = 6             // Android/Linux 无显式提示时回退读取 /proc/meminfo（#933 G7）
+    IosProcAvailableMemory = 4, // iOS os_proc_available_memory() 进程可用余量
+    AndroidMemoryHint = 5,      // Android ActivityManager.MemoryInfo / onTrimMemory 提示
+    ProcMemInfo = 6             // Android/Linux 无显式提示时回退读取 /proc/meminfo
 };
 
 constexpr bool isMobileBudgetSource(GpuBudgetSource source) noexcept {
@@ -35,14 +35,14 @@ struct GpuMemoryBudget {
     uint64_t residentBudgetBytes = 0;    // 整幅常驻时全部显存缓冲之和的上限
     uint64_t bandBudgetBytes = 0;        // 分带路径单带缓冲上限
     uint64_t maxBufferBytes = 0;         // 单个资源的硬上限
-    // #933 之前的常驻规则：每个缓冲都不超过此值就整幅常驻。D3D11 为 clamp(显存 / 16, 一个分带, 1 GiB)。
+    // 传统常驻规则：每个缓冲都不超过此值就整幅常驻。D3D11 为 clamp(显存 / 16, 一个分带, 1 GiB)。
     // 能分带的配方只按这条选择，像素和显存占用与改动前一致（见 planGpuExecution）。
     uint64_t legacyResidentBufferBytes = 0;
     uint64_t hostStagingBudgetBytes = 0; // 主机中转预算：主机内存那边（H 系列）接入前为 0，不检查
     GpuBudgetSource source = GpuBudgetSource::Unknown;
 };
 
-// 维护者 2026-12-18 的默认值（#933）：常驻总量不超过可用额度的 80%，余量留给桌面和驱动开销。
+// 常驻总量不超过可用额度的 80%，余量留给桌面和驱动开销。
 // 可用额度 = DXGI 额度 - 本进程里不在本渲染器账本上的占用（HDR/AI 设备、交换链等）；
 // 其他进程的占用由系统体现在 DXGI 额度变小上。
 inline constexpr uint64_t kResidentBudgetPercent = 80;
@@ -74,11 +74,11 @@ GpuMemoryBudget d3d11MemoryBudget(const D3D11AdapterMemory& adapter, uint64_t ba
 // （与原 fitsDefaultResidentBudget 及原 WARP 构建的常驻上限相同），总量按原常驻上限 1 GiB。
 GpuMemoryBudget defaultD3D11MemoryBudget(uint64_t bandBytes) noexcept;
 
-// --- #933 G7：移动端统一内存预算（iOS os_proc_available_memory + Android 内存提示 / /proc/meminfo）---
+// 移动端统一内存预算（iOS os_proc_available_memory + Android 内存提示 / /proc/meminfo）
 // 移动端 GPU 与宿主共享同一份物理/进程内存（jetsam / LMK）：
 // - GPU 总预算占可用进程余量的 50%，留出 50% 给宿主解码/UI/系统缓冲；
 // - T1 宿主中转预算占可用余量的 35%；
-// - macOS（!TARGET_OS_IPHONE）不经过这些路径，保持 physicalMemory / 2 * 0.65 不变（决策 #7）。
+// - macOS（!TARGET_OS_IPHONE）不经过这些路径，保持 physicalMemory / 2 * 0.65 不变。
 inline constexpr uint64_t kMobileGpuBudgetPercent = 50;
 inline constexpr uint64_t kMobileHostStagingPercent = 35;
 inline constexpr uint64_t kIosDefaultResidentBufferBytes = uint64_t(48) << 20;

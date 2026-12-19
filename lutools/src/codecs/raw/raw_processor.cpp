@@ -550,10 +550,6 @@ float RAWProcessor::Impl::measureBaselineEV(
     return baseline;
 }
 
-// ============================================================================
-// RAWProcessor Facade Implementation
-// ============================================================================
-
 RAWProcessor::RAWProcessor() : RAWProcessor(false) {}
 
 RAWProcessor::RAWProcessor(bool legacySonyCrop) : pImpl_(std::make_unique<Impl>(legacySonyCrop)) {

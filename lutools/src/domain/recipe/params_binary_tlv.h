@@ -58,7 +58,7 @@ enum class Tag : uint16_t {
     RawDetail = 0x000B,
     TiffCompression = 0x000C,
     ExportColorSpace = 0x000D,
-    // v25 WP4: SDR v4 scene-linear DCP camera input calibration (0x000E-0x0014).
+    // SDR v4 scene-linear DCP camera input calibration (0x000E-0x0014).
     InputProfileSource = 0x000E,
     InputProfilePath = 0x000F,
     InputProfileSha256 = 0x0010,
@@ -241,7 +241,7 @@ enum class Tag : uint16_t {
     HdrCamDevProcessingVersion = 0x080E,
     HdrCamDevRawDetail = 0x080F,
 
-    // 0x0900-0x091F: Reserved for Analog extension (PR #767 coordination)
+    // 0x0900-0x091F: Reserved for Analog extension
 
     // 0x0A00-0x0A1F: Local Masking & Spot Heal (SDR v22+, SDR-only)
     LocalMasks = 0x0A00,

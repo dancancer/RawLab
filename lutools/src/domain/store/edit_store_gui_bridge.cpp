@@ -12,10 +12,6 @@ namespace store {
 using platform::ScopedFileLock;
 using platform::StoreError;
 
-// ---------------------------------------------------------------------------
-// Wave 4.2 gui_store Bridge Helpers
-// ---------------------------------------------------------------------------
-
 void EditStoreSqlite::reconcileExternalPresetsJsonLocked() {
     std::error_code ec;
     if (!std::filesystem::exists(presetsJsonPath_, ec)) {

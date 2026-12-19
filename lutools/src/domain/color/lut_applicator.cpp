@@ -49,7 +49,6 @@ RGB LUTApplicator::apply(const RGB& input) const {
         return input;
     }
 
-    // 将输入值限制在 [0, 1] 范围内
     const auto low = lut_->domainMin();
     const auto high = lut_->domainMax();
     float r = std::clamp((input.r-low.r)/(high.r-low.r), 0.0f, 1.0f);
@@ -63,7 +62,6 @@ RGB LUTApplicator::apply(const RGB& input) const {
 
     if (lut_->hasColorContract() && lut_->colorContract().interpolation == LUTInterpolation::Tetrahedral)
         return detail::tetrahedralLUT(lut_->data_.data(), lut_->getSize(), r, g, b);
-    // 应用三线性插值
     return trilinearInterpolate(r, g, b);
 }
 
@@ -92,7 +90,6 @@ ErrorCode LUTApplicator::applyToImage(const ImageData& input, ImageData& output)
         return ErrorCode::ProcessingError;
     }
 
-    // 确保输出大小正确
     output.width = input.width;
     output.height = input.height;
     output.pixels.resize(input.pixels.size());

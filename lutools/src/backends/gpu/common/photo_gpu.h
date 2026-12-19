@@ -31,7 +31,7 @@ enum class GpuBackendFault : int32_t {
     DeviceError = 4,
     FilterError = 5,
     UnsupportedCapability = 6,
-    // #933 G5：显存预算。GpuFailureKind::OutOfMemory 时是运行期设备显存不足（可降一级重试，只在后端内部出现）；
+    // 显存预算。GpuFailureKind::OutOfMemory 时是运行期设备显存不足（可降一级重试，只在后端内部出现）；
     // GpuFailureKind::Unsupported 时是没有放得下的 GPU 层级（Auto 退 CPU，Force 失败），对外报告回退原因 15。
     VramBudget = 7
 };
@@ -116,14 +116,9 @@ struct PhotoGpuCapabilities {
 
 PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t width, uint32_t height, uint32_t requiredLibraries = 0) noexcept;
 
-// Wave 1 GPU parameter architecture contract:
-// Existing `PhotoParams` (3544 bytes) remains byte-frozen and untouched so historical
-// GPU kernels and static_asserts keep zero regression. v0.14.0 GPU stages bind
-// separate secondary parameter buffers via dedicated shared shader headers:
-//   - `photo_color_science_shader.h` (Camera Calibration, B&W mixer, Point Color 3D/swatches, Selective Color)
-//   - `photo_spatial_shader.h`       (Texture pyramid, Luminance USM v2 & edge masking, Defringe)
-//   - `dcp_look_shader.h`            (DCP look curve / neutral-preserving calibration compatibility)
-//   - `photo_film_optics_shader.h`   (Halation, Bloom, asymmetric negative grain curves)
+// `PhotoParams` (3544 bytes) is byte-frozen; secondary parameter buffers bind via dedicated
+// shared shader headers (`photo_color_science_shader.h`, `photo_spatial_shader.h`,
+// `dcp_look_shader.h`, `photo_film_optics_shader.h`).
 
 class MetalPhotoRenderer {
 public:

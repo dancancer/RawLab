@@ -1362,7 +1362,7 @@ void validateStreamSource(const HDRExportConfig& config, uint32_t width, uint32_
         if (actualWidth != width || actualHeight != height)
             error(RenderStatus::InvalidArgument, kHdrReasonPreviewSource,
                 "Stream must read the complete oriented source canvas");
-        // C-08：此处冻结一次源；publish 直接复用这份数据与解析，改名前只核对 fstat 快照。
+        // 此处冻结一次源；publish 直接复用这份数据与解析，改名前只核对 fstat 快照。
         pinFile(source, pin);
     }
 }
@@ -1698,7 +1698,7 @@ static void exportHEIFWithEncode(uint32_t width, uint32_t height, const HDRExpor
             reportHdrProgress(900, 1000);
             if (config.metadataSourcePath) {
                 // 编码期间源若被替换/覆写，inode 或 size/mtime/ctime 已变；核对 metadata()
-                // 单次读取时抓取的快照即可，不再整文件重算第二遍摘要（C-08：2→1）。
+                // 单次读取时抓取的快照即可，不再整文件重算第二遍摘要。
                 if (!metadataFile.pinned.verifyUnchanged())
                     error(RenderStatus::InvalidArgument, kHdrReasonSourceChanged, "HDR metadata source has changed");
                 differentFile(config.metadataSourcePath,path);

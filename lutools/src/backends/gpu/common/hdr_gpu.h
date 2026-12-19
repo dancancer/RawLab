@@ -14,8 +14,8 @@
 #include <string>
 
 namespace sony2fuji {
-struct GpuExecutionPlan;  // core/gpu_execution_plan.h
-struct GpuMemoryBudget;   // gpu/gpu_memory_budget.h
+struct GpuExecutionPlan;
+struct GpuMemoryBudget;
 } // namespace sony2fuji
 
 namespace sony2fuji::hdr {
@@ -242,7 +242,7 @@ void d3d11HdrTrimMemory() noexcept;
 uint64_t d3d11HdrBandedDispatchCount() noexcept;
 // Resident budget the shared HDR context sized from its adapter; 0 when no device can be created.
 size_t d3d11HdrResidentBudget() noexcept;
-// #933 G6 diagnostics: the shared planner's last HDR decision, the budget it used, and the peak of the
+// Diagnostics: the shared planner's last HDR decision, the budget it used, and the peak of the
 // HDR device's allocation ledger (reset restarts the peak from the live bytes).
 GpuExecutionPlan d3d11HdrLastExecutionPlan() noexcept;
 GpuMemoryBudget d3d11HdrLastMemoryBudget() noexcept;

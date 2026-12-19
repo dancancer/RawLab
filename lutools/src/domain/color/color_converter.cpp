@@ -10,10 +10,6 @@
 
 namespace sony2fuji {
 
-// ============================================================================
-// ColorConverter Implementation
-// ============================================================================
-
 RGB ColorConverter::convert(const RGB& input, ColorSpace from, ColorSpace to) const {
     if (from == to) {
         return input;
@@ -65,14 +61,10 @@ ErrorCode ColorConverter::convertImage(
 }
 
 ColorConverter::Matrix3x3 ColorConverter::getConversionMatrix(ColorSpace from, ColorSpace to) {
-    // 通过 XYZ 色彩空间作为中间媒介进行转换
-    // from -> XYZ -> to
-
     Matrix3x3 fromToXYZ;
     Matrix3x3 xyzToTarget;
     Matrix3x3 adaptation;
 
-    // 获取 from -> XYZ 矩阵
     switch (from) {
         case ColorSpace::SonyNative:
             fromToXYZ = getSonyNativeToXYZ();
@@ -103,11 +95,9 @@ ColorConverter::Matrix3x3 ColorConverter::getConversionMatrix(ColorSpace from, C
             break;
     }
 
-    // 获取 XYZ -> to 矩阵
     xyzToTarget = getXYZToColorSpace(to);
     adaptation = getChromaticAdaptationMatrix(from, to);
 
-    // 组合矩阵: from -> XYZ -> to
     return multiplyMatrices(xyzToTarget, multiplyMatrices(adaptation, fromToXYZ));
 }
 
@@ -127,7 +117,6 @@ RGB ColorConverter::applyMatrix(const RGB& rgb, const Matrix3x3& matrix) {
     float g = matrix[1][0] * rgb.r + matrix[1][1] * rgb.g + matrix[1][2] * rgb.b;
     float b = matrix[2][0] * rgb.r + matrix[2][1] * rgb.g + matrix[2][2] * rgb.b;
 
-    // 限制在合理范围内 (允许负值用于wide gamut转换)
     return RGB(r, g, b);
 }
 
@@ -149,7 +138,6 @@ ColorConverter::Matrix3x3 ColorConverter::multiplyMatrices(const Matrix3x3& a, c
 ColorConverter::Matrix3x3 ColorConverter::invertMatrix(const Matrix3x3& m) {
     Matrix3x3 inv;
 
-    // 计算行列式
     float det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
               - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
               + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
@@ -160,7 +148,6 @@ ColorConverter::Matrix3x3 ColorConverter::invertMatrix(const Matrix3x3& m) {
 
     float invDet = 1.0f / det;
 
-    // 计算伴随矩阵并除以行列式
     inv[0][0] = (m[1][1] * m[2][2] - m[1][2] * m[2][1]) * invDet;
     inv[0][1] = (m[0][2] * m[2][1] - m[0][1] * m[2][2]) * invDet;
     inv[0][2] = (m[0][1] * m[1][2] - m[0][2] * m[1][1]) * invDet;
@@ -176,16 +163,11 @@ ColorConverter::Matrix3x3 ColorConverter::invertMatrix(const Matrix3x3& m) {
     return inv;
 }
 
-// ============================================================================
-// 色彩空间矩阵定义
-// ============================================================================
-
 ColorConverter::Matrix3x3 ColorConverter::getSonyNativeToXYZ() {
     throw std::invalid_argument("Camera-native RGB requires an explicit camera matrix");
 }
 
 ColorConverter::Matrix3x3 ColorConverter::getFGamutToXYZ() {
-    // Fuji F-Gamut 到 XYZ 的转换矩阵
     // F-Gamut primaries match Rec.2020 (D65)
     return Matrix3x3{{
         {0.6369580f, 0.1446169f, 0.1688810f},
@@ -211,7 +193,6 @@ ColorConverter::Matrix3x3 ColorConverter::getACEScgToXYZ() {
 }
 
 ColorConverter::Matrix3x3 ColorConverter::getBT709ToXYZ() {
-    // ITU-R BT.709 (HD TV standard) 到 XYZ
     return Matrix3x3{{
         {0.4124564f, 0.3575761f, 0.1804375f},
         {0.2126729f, 0.7151522f, 0.0721750f},
@@ -220,7 +201,6 @@ ColorConverter::Matrix3x3 ColorConverter::getBT709ToXYZ() {
 }
 
 ColorConverter::Matrix3x3 ColorConverter::getProPhotoToXYZ() {
-    // ProPhoto RGB 到 XYZ
     return Matrix3x3{{
         {0.7976749f, 0.1351917f, 0.0313534f},
         {0.2880402f, 0.7118741f, 0.0000857f},
@@ -237,7 +217,6 @@ ColorConverter::Matrix3x3 ColorConverter::getAdobeRGBToXYZ() {
 }
 
 ColorConverter::Matrix3x3 ColorConverter::getSRGBToXYZ() {
-    // sRGB 到 XYZ (D65)
     return Matrix3x3{{
         {0.4124564f, 0.3575761f, 0.1804375f},
         {0.2126729f, 0.7151522f, 0.0721750f},
@@ -246,7 +225,7 @@ ColorConverter::Matrix3x3 ColorConverter::getSRGBToXYZ() {
 }
 
 ColorConverter::Matrix3x3 ColorConverter::getDisplayP3ToXYZ() {
-    // Display P3 (SMPTE RP 431-2 primaries, D65 whitepoint) 到 XYZ
+    // SMPTE RP 431-2 primaries, D65 whitepoint
     return Matrix3x3{{
         {0.4865688f, 0.2656727f, 0.1982285f},
         {0.2289736f, 0.6917516f, 0.0792748f},
@@ -355,10 +334,6 @@ ColorConverter::Matrix3x3 ColorConverter::getChromaticAdaptationMatrix(
 
     return multiplyMatrices(bradfordInv, multiplyMatrices(scale, bradford));
 }
-
-// ============================================================================
-// GammaConverter Implementation
-// ============================================================================
 
 float GammaConverter::applyGamma(float linear, float gamma) {
     if (linear <= 0.0f) return 0.0f;

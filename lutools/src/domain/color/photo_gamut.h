@@ -9,9 +9,8 @@
 
 namespace sony2fuji {
 
-// ADR-2026-12-11 D-6: Both scene-side gamut compression (D-2 #1) and pre-encode
-// mapping (D-2 #2) are parameterized by target gamut so #782 can switch target
-// primaries without rewriting either algorithm.
+// Both scene-side gamut compression and pre-encode mapping are parameterized
+// by target gamut to support switching target primaries without rewriting either algorithm.
 enum class TargetGamut {
     sRGB = 0,
     DisplayP3 = 1,
@@ -180,7 +179,7 @@ inline float gamutOkSMax(float ca, float cb, const float m1Inv[9]) noexcept {
 
 } // namespace detail
 
-// ADR-2026-12-11 D-2 #1 (FrontEndV4): OkLCh_LMSReg(th=0.90, p=1.5, u_min=0.93, t0=0.05).
+// Scene-side gamut compression: OkLCh_LMSReg(th=0.90, p=1.5, u_min=0.93, t0=0.05).
 // Strictly bit-identical outside compression zone (min >= 0 && r <= 0.90), C1 continuous
 // at r = 0.90 and across Y = 0, and maps all finite inputs into target RGB >= 0.
 inline RGB compressSceneGamut(const RGB& p, TargetGamut gamut = TargetGamut::sRGB) noexcept {
@@ -277,8 +276,7 @@ inline RGB compressSceneGamut(const RGB& p, TargetGamut gamut = TargetGamut::sRG
     return RGB(std::max(mapped.r, 0.0f), std::max(mapped.g, 0.0f), std::max(mapped.b, 0.0f));
 }
 
-// ADR-2026-12-11 D-2 #2: Pre-encode gamut mapping (sRGB retains per-channel [0, 1] clip
-// per Step 3b validation; parameterized by TargetGamut for #782).
+// Pre-encode gamut mapping (sRGB retains per-channel [0, 1] clip; parameterized by TargetGamut).
 inline RGB preEncodeGamutMap(const RGB& p, TargetGamut gamut = TargetGamut::sRGB) noexcept {
     (void)gamut;
     auto clamp01 = [](float v) noexcept {
@@ -408,7 +406,7 @@ inline std::array<float, 3> targetGamutLumaCoeffs(TargetGamut gamut) noexcept {
     }
 }
 
-// Target RGB -> normalized XYZ_D65 (row sums = 1.0) for Chroma Denoise CIE Lab roundtrip (#21)
+// Target RGB -> normalized XYZ_D65 (row sums = 1.0) for Chroma Denoise CIE Lab roundtrip
 inline GamutMat3 targetGamutToXyzD65NormMatrix(TargetGamut gamut) noexcept {
     static constexpr GamutMat3 kSrgbToXyzNorm{{
         {0.412453f / 0.950456f, 0.357580f / 0.950456f, 0.180423f / 0.950456f},
