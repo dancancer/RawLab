@@ -27,6 +27,6 @@
 ## Risk Checklist
 
 - [ ] Minimal sufficient change; unrelated refactoring avoided.
-- [ ] **CODEOWNERS check**: If this PR touches any path listed in [CODEOWNERS](CODEOWNERS), independent/carbon review is bound to the current head/base SHAs.
+- [ ] **High-risk paths & R-GOV-1 check**: If this PR touches any path in [high_risk_paths.py](../scripts/ci/high_risk_paths.py) (public ABI, shared specs/fixtures, shader headers, `scripts/ci/`), `/interrogate` adversarial review and `test_contract_monotonicity.py` have passed on the current head/base SHAs.
 - [ ] No cross-language algorithm or persistence codec duplication outside `lutools` / `Shared/`.
 - [ ] Persistence/sync changes preserve unknown & orthogonal fields across reloads and concurrent saves.

@@ -39,7 +39,7 @@
 2. owner 解决文本冲突后，列出实际冲突文件、保留的接口和语义风险，执行最小定向回归。
    构建链接变动检查实际 link/runtime；decoder、缓存和导出变动检查对应组合路径。
 3. 在原 PR 描述（按 [PR 模板](../../.github/PULL_REQUEST_TEMPLATE.md) 写明新 head/base、验证锚点、完成结果及平台限制）和关联 GitHub Issue 中更新进度与 PR 链接。
-   仅当 PR 触及 [CODEOWNERS](../../.github/CODEOWNERS) 列出的高风险路径时，强制要求独立 / carbon reviewer 将结论绑定当前 head/base 复核受影响增量；未触及高风险路径的 PR 按常规自测与 CI 门禁合入。
+   仅当 PR 触及 [high_risk_paths.py](../../scripts/ci/high_risk_paths.py) 列出的高风险路径（由 `R-GOV-1` `test_contract_monotonicity.py` 守卫）时，强制要求 `/interrogate` 对抗复核及独立 / carbon reviewer 将结论绑定当前 head/base 复核受影响增量；未触及高风险路径的 PR 按常规自测与 CI 门禁合入。
 4. 阶段验证和复评完成后按已授权顺序合入。下一个依赖功能接新 target，
    不等所有功能结束才做一次大合并。
 

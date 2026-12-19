@@ -1,0 +1,374 @@
+"""R-ROT-2 contract tests enforcing 8-layer DAG, experiments/ isolation, and single source of math."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+RATCHET_PATH = Path(__file__).resolve().with_name("architecture-boundaries-ratchet.json")
+
+PRODUCTION_EXTS = {
+    ".c",
+    ".cc",
+    ".cpp",
+    ".cxx",
+    ".h",
+    ".hpp",
+    ".mm",
+    ".m",
+    ".swift",
+    ".kt",
+    ".java",
+    ".cs",
+    ".py",
+}
+BUILD_EXTS = {".cmake", ".csproj", ".pbxproj"}
+EXCLUDED_SEGMENTS = {
+    "third_party",
+    "vendor",
+    "custom_deps",
+    "experiments",
+    "docs",
+    "tests",
+    "Tests",
+    "RawLabUITests",
+    "fixtures",
+    "Pods",
+    ".build",
+    ".cache",
+    ".git",
+    "__pycache__",
+    "node_modules",
+}
+SEAM_FILENAMES = {
+    "EditorTestHooks.swift",
+    "MainWindow.TestSeams.cs",
+    "NativeTests.cpp",
+}
+TEST_SUFFIXES = (
+    "_test.py",
+    "_tests.cpp",
+    "_benchmark.cpp",
+    "Tests.swift",
+    "Test.kt",
+    "Checks.cs",
+    "Tests.cs",
+)
+IGNORED_WALK_DIRS = {
+    ".git",
+    ".build",
+    ".cache",
+    "__pycache__",
+    "node_modules",
+    "Pods",
+}
+IGNORED_FILENAMES = {".DS_Store", "Thumbs.db"}
+
+MATH_ROOTS = (
+    "Shared/",
+    "RawLabMac/",
+    "RawLab/",
+    "RawLabAndroid/",
+    "RawLabWindows/",
+    "tools/",
+)
+MATH_EXTS = {".swift", ".kt", ".java", ".cs", ".py"}
+
+_C_COMMENTS_RE = re.compile(r"//[^\n]*|/\*[\s\S]*?\*/")
+_PY_COMMENTS_RE = re.compile(r"#[^\n]*")
+_XML_COMMENTS_RE = re.compile(r"<!--[\s\S]*?-->")
+
+_C_COMMENTS_STRINGS_RE = re.compile(
+    r"//[^\n]*"
+    r"|/\*[\s\S]*?\*/"
+    r"|\"\"\"[\s\S]*?\"\"\""
+    r"|\"[^\"\\\n]*(?:\\.[^\"\\\n]*)*\""
+    r"|'(?:\\[^\n]|[^'\\\n]){1,12}'"
+)
+_PY_COMMENTS_STRINGS_RE = re.compile(
+    r"#[^\n]*"
+    r"|\"\"\"[\s\S]*?\"\"\""
+    r"|'''[\s\S]*?'''"
+    r"|\"[^\"\\\n]*(?:\\.[^\"\\\n]*)*\""
+    r"|'[^'\\\n]*(?:\\.[^'\\\n]*)*'"
+)
+
+_OUTER_Y_PRECHECK_RE = re.compile(
+    r"\bfor\b[^\n]*\b(?:y|row|py|iy)\b[^\n]*\b(?:height|rows|h|pixelHeight|size\.height)\b",
+    re.IGNORECASE,
+)
+_OUTER_Y_LOOP_RE = re.compile(
+    r"^\s*for\b.*\b(?:y|row|py|iy)\b.*\b(?:height|rows|h|pixelHeight|size\.height)\b",
+    re.IGNORECASE,
+)
+_INNER_X_LOOP_RE = re.compile(
+    r"^\s*for\b.*\b(?:x|col|px|ix)\b.*\b(?:width|cols|w|pixelWidth|size\.width)\b",
+    re.IGNORECASE,
+)
+
+_MATRIX_CONST_RE = re.compile(
+    r"(?<![0-9.])(?:0\.4124|0\.3575|0\.1804|3\.2404|0\.4899|0\.82246|0\.03319)"
+)
+_LUMA_A_RE = re.compile(r"(?<![0-9.])(?:0\.2126|0\.299)")
+_LUMA_B_RE = re.compile(r"(?<![0-9.])(?:0\.7152|0\.587)")
+_MATH_FAST_RE = re.compile(r"0\.(?:4124|3575|1804|2126|299|4899|82246|03319)|3\.2404")
+
+
+def is_first_party_production_source(rel_path: str) -> bool:
+    norm = rel_path.replace("\\", "/")
+    p = PurePosixPath(norm)
+    if p.suffix.lower() not in PRODUCTION_EXTS:
+        return False
+    dir_parts = p.parts[:-1]
+    if any(seg in EXCLUDED_SEGMENTS or seg.startswith("build") for seg in dir_parts):
+        return False
+    if "src/test/" in norm or "src/androidTest/" in norm or "src/localAndroidTest/" in norm:
+        return False
+    if norm.startswith("scripts/ci/"):
+        return False
+    name = p.name
+    if ".generated." in name or ".pb." in name or name.endswith(".g.cs"):
+        return False
+    if name.startswith("test_") or name.endswith(TEST_SUFFIXES) or name in SEAM_FILENAMES:
+        return False
+    return True
+
+
+def is_production_build_file(rel_path: str) -> bool:
+    norm = rel_path.replace("\\", "/")
+    p = PurePosixPath(norm)
+    dir_parts = p.parts[:-1]
+    if any(seg in EXCLUDED_SEGMENTS or seg.startswith("build") for seg in dir_parts):
+        return False
+    if norm.startswith("scripts/ci/"):
+        return False
+    return p.suffix.lower() in BUILD_EXTS or p.name == "CMakeLists.txt" or norm.endswith(".gradle.kts")
+
+
+def iter_repo_files(root: Path = ROOT) -> list[str]:
+    if (root / ".git").exists():
+        try:
+            tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).split(b"\0")
+            untracked = subprocess.check_output(
+                ["git", "ls-files", "-z", "--others", "--exclude-standard"],
+                cwd=root,
+            ).split(b"\0")
+            files = {
+                entry.decode("utf-8", errors="surrogateescape")
+                for entry in tracked + untracked
+                if entry
+            }
+            return sorted(f for f in files if (root / f).is_file())
+        except (OSError, subprocess.CalledProcessError):
+            pass
+
+    results: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d not in IGNORED_WALK_DIRS and not d.startswith("build")
+        )
+        for fname in sorted(filenames):
+            if fname in IGNORED_FILENAMES:
+                continue
+            fpath = Path(dirpath) / fname
+            if fpath.is_file():
+                results.append(fpath.relative_to(root).as_posix())
+    return sorted(results)
+
+
+def _strip_comments_only(rel_path: str, text: str) -> str:
+    ext = PurePosixPath(rel_path).suffix.lower()
+    name = PurePosixPath(rel_path).name
+    if ext in {".py", ".cmake"} or name == "CMakeLists.txt":
+        return _PY_COMMENTS_RE.sub("", text)
+    if ext == ".csproj":
+        return _XML_COMMENTS_RE.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+    return _C_COMMENTS_RE.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+
+
+def _strip_comments_and_strings(rel_path: str, text: str) -> str:
+    ext = PurePosixPath(rel_path).suffix.lower()
+    pat = _PY_COMMENTS_STRINGS_RE if ext == ".py" else _C_COMMENTS_STRINGS_RE
+    return pat.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+
+
+def count_pixel_double_loops_in_text(rel_path: str, text: str) -> int:
+    cleaned = _strip_comments_and_strings(rel_path, text)
+    lines = cleaned.splitlines()
+    count = 0
+    i = 0
+    n = len(lines)
+    while i < n:
+        line = lines[i]
+        if _OUTER_Y_LOOP_RE.search(line):
+            outer_indent = len(line) - len(line.lstrip())
+            matched_at = None
+            for j in range(i + 1, min(n, i + 11)):
+                inner = lines[j]
+                stripped = inner.strip()
+                if not stripped:
+                    continue
+                inner_indent = len(inner) - len(inner.lstrip())
+                if stripped != "{" and inner_indent <= outer_indent:
+                    break
+                if inner_indent > outer_indent and _INNER_X_LOOP_RE.search(inner):
+                    matched_at = j
+                    break
+            if matched_at is not None:
+                count += 1
+                i = matched_at + 1
+                continue
+        i += 1
+    return count
+
+
+def count_color_matrix_lines_in_text(rel_path: str, text: str) -> int:
+    # Do NOT strip string literals so embedded Metal/GLSL shaders in host files are guarded.
+    cleaned = _strip_comments_only(rel_path, text)
+    lines = cleaned.splitlines()
+    hits = 0
+    n = len(lines)
+    for idx, line in enumerate(lines):
+        if _MATRIX_CONST_RE.search(line):
+            hits += 1
+            continue
+        if _LUMA_A_RE.search(line):
+            win = "\n".join(lines[max(0, idx - 4):min(n, idx + 5)])
+            if _LUMA_B_RE.search(win):
+                hits += 1
+    return hits
+
+
+def run_dag_verification(root: Path = ROOT) -> dict:
+    verifier_path = root / "lutools/tools/verify_arch_dag_map.py"
+    spec = importlib.util.spec_from_file_location("verify_arch_dag_map", verifier_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Unable to load DAG verifier from {verifier_path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.run_verification(strict=False)
+
+
+def _check_ratchet_counts(
+    label: str,
+    observed: dict[str, int],
+    baseline: dict[str, int],
+) -> list[str]:
+    errors: list[str] = []
+    for rel_path, count in sorted(observed.items()):
+        cap = baseline.get(rel_path)
+        if cap is None:
+            errors.append(f"{label}: new unbaselined occurrence in {rel_path} ({count})")
+        elif count > cap:
+            errors.append(f"{label}: {rel_path} grew from baseline {cap} to {count}")
+    for rel_path in sorted(baseline):
+        if rel_path not in observed:
+            errors.append(
+                f"stale {label} entry: remove {rel_path} from architecture-boundaries-ratchet.json (now 0)"
+            )
+    return errors
+
+
+def scan_boundaries(root: Path = ROOT, ratchet_path: Path = RATCHET_PATH) -> list[str]:
+    ratchet = json.loads(ratchet_path.read_text(encoding="utf-8"))
+    exp_cap: dict[str, int] = ratchet.get("legacy_experiments_refs", {})
+    loop_cap: dict[str, int] = ratchet.get("legacy_pixel_loops", {})
+    matrix_cap: dict[str, int] = ratchet.get("legacy_color_matrices", {})
+
+    exp_observed: dict[str, int] = {}
+    loop_observed: dict[str, int] = {}
+    matrix_observed: dict[str, int] = {}
+
+    for rel_path in iter_repo_files(root):
+        is_prod = is_first_party_production_source(rel_path)
+        is_build = is_production_build_file(rel_path)
+        if not is_prod and not is_build:
+            continue
+
+        is_math = is_prod and rel_path.startswith(MATH_ROOTS) and PurePosixPath(rel_path).suffix.lower() in MATH_EXTS
+        raw_bytes = (root / rel_path).read_bytes()
+        has_exp = b"experiments/" in raw_bytes
+        if not has_exp and not is_math:
+            continue
+
+        text = raw_bytes.decode("utf-8", errors="replace")
+
+        if has_exp:
+            cleaned = _strip_comments_only(rel_path, text)
+            cnt = cleaned.count("experiments/")
+            if cnt > 0:
+                exp_observed[rel_path] = cnt
+
+        if is_math:
+            if ("for " in text or "for(" in text) and _OUTER_Y_PRECHECK_RE.search(text):
+                loops = count_pixel_double_loops_in_text(rel_path, text)
+                if loops > 0:
+                    loop_observed[rel_path] = loops
+            if _MATH_FAST_RE.search(text):
+                matrices = count_color_matrix_lines_in_text(rel_path, text)
+                if matrices > 0:
+                    matrix_observed[rel_path] = matrices
+
+    errors: list[str] = []
+    errors.extend(_check_ratchet_counts("legacy_experiments_refs", exp_observed, exp_cap))
+    errors.extend(_check_ratchet_counts("legacy_pixel_loops", loop_observed, loop_cap))
+    errors.extend(_check_ratchet_counts("legacy_color_matrices", matrix_observed, matrix_cap))
+    return errors
+
+
+class ArchitectureBoundariesTests(unittest.TestCase):
+    def test_lutools_8layer_dag_bijection_and_edges(self) -> None:
+        report = run_dag_verification(ROOT)
+        self.assertEqual(report["bijection_errors"], [], f"DAG bijection errors: {report['bijection_errors']}")
+        self.assertEqual(
+            report["unexpected_violations"],
+            [],
+            f"Unauthorized lutools/src/ #include edges: {report['unexpected_violations']}",
+        )
+        self.assertTrue(report["passed"], f"verify_arch_dag_map failed: {report}")
+
+    def test_experiments_isolation_and_single_source_of_math_ratchet(self) -> None:
+        errors = scan_boundaries(ROOT, RATCHET_PATH)
+        self.assertEqual(
+            errors,
+            [],
+            "R-ROT-2 boundary violations:\n" + "\n".join(errors),
+        )
+
+    def test_math_pattern_detectors_catch_multiline_and_embedded_shaders(self) -> None:
+        shader_swift = 'let msl = """\nfloat y = 0.2126f * c.r +\n0.7152f * c.g + 0.0722f * c.b;\n"""\n'
+        self.assertEqual(count_color_matrix_lines_in_text("Shared/Test.swift", shader_swift), 1)
+
+        loop_swift = (
+            "for y in 0..<height {\n"
+            "    for x in 0..<width {\n"
+            "        out[y * width + x] = 0\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertEqual(count_pixel_double_loops_in_text("Shared/Test.swift", loop_swift), 1)
+
+        sibling_swift = (
+            "if a {\n"
+            "    for row in 0..<height {\n"
+            "        memcpy(dst, src, n)\n"
+            "    }\n"
+            "} else {\n"
+            "    for x in 0..<width {\n"
+            "        dst[x] = 0\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertEqual(count_pixel_double_loops_in_text("Shared/Test.swift", sibling_swift), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

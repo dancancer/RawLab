@@ -2816,6 +2816,17 @@ class WorkflowContractTests(unittest.TestCase):
                     },
                 })))
 
+    def test_contracts_checkout_fetches_parent_history_and_runs_pytest(self):
+        contracts = self.workflow["jobs"]["contracts"]
+        steps = contracts["steps"]
+        checkout = steps[0]
+        self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+        fetch_depth = int(checkout["with"].get("fetch-depth", 1))
+        self.assertGreaterEqual(fetch_depth, 2, "contracts job needs fetch-depth >= 2 for R-GOV-1 diff base")
+        combined_run = "\n".join(step.get("run", "") for step in steps)
+        self.assertIn("python -m pytest -v", combined_run)
+        self.assertTrue((ROOT / "scripts/ci/test_contract_monotonicity.py").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

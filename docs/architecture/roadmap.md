@@ -164,7 +164,7 @@ flowchart LR
 ### 6.2 编辑器与工作流候选能力
 
 - **导出隐私选项**：四端统一导出字段并支持写入导出预设，增加“保留位置信息（GPS）”开关；相机与镜头序列号默认不写入导出文件（位置开关默认值与序列号策略待维护者确认）。验收须覆盖四端各自支持的全部导出格式。
-- **专业示波器与取色联动**：在现有直方图与实时 `RGB + HSB` 采样基础上，新增波形图、RGB 分量图与矢量示波器卡片（支持折叠、排序与 A/B 对比侧选择）；实时与固定采样点同步标在示波器和色调曲线上。所有像素统计严格收敛在 `lutools` 后台线程计算并遵循切图与内存压力清缓存规则；Mac 先行、Windows 跟进、移动端按需评估（新增 C ABI 须走 CODEOWNERS 独立复核）。
+- **专业示波器与取色联动**：在现有直方图与实时 `RGB + HSB` 采样基础上，新增波形图、RGB 分量图与矢量示波器卡片（支持折叠、排序与 A/B 对比侧选择）；实时与固定采样点同步标在示波器和色调曲线上。所有像素统计严格收敛在 `lutools` 后台线程计算并遵循切图与内存压力清缓存规则；Mac 先行、Windows 跟进、移动端按需评估（新增 C ABI 须走 `R-GOV-1` / [high_risk_paths.py](../../scripts/ci/high_risk_paths.py) 独立复核）。
 - **局部调整算子补齐**：不引入节点式调色图；梳理“全局已有、局部未开放”的调色项，按需求逐项补齐进 `Mask Stack`，每项独立评估三端 GPU 多 Pass 开销。
 - **编辑历史存盘（待定）**：不做复杂版本树；可选中间方案为每张照片的有限长度线性历史写入 `edits.db`（遵守跨进程读-改-合与正交字段保留规则），并支持将任意历史步骤另存为命名快照；是否立项与长度上限待维护者确认。
 - **Analog 暗房界面与联动补充（供 A1–A3 评估）**：胶片浏览器支持按工艺与品牌筛选并显示色卡；片幅（16mm / 35mm / 120 / 70mm）除颗粒尺度外，是否联动调整光晕与柔光尺度留待 A2 **先做 200% 对比再决策**；负片扫描自动中性在缩放和平移时基于全画面保持色彩平衡稳定（对应 A3）。`W2-3` 已完成 `Shared/AnalogAssets/` 清洁资产（`analog-a2-assets` v4/v3）入仓、`test_a6_license_audit.py` 自动化溯源与零商标审计、四端第三方声明页更新，以及四端 Analog 暗房面板启用（`display_name`、`output_mode` 与 8 组负片直扫预设/`Custom` 自动回退）。
@@ -181,6 +181,6 @@ flowchart LR
 ## 7. 治理与不变量护栏
 
 - 遵循 [AGENTS.md](../../AGENTS.md)、[color-contract.md](../../lutools/docs/color-contract.md) 与 [integration-workflow.md](../process/integration-workflow.md)。
-- 触及 [CODEOWNERS](../../.github/CODEOWNERS) 路径的 PR 强制要求绑定当前 head/base SHA 的独立复核。
+- 触及 [high_risk_paths.py](../../scripts/ci/high_risk_paths.py) 路径的 PR 受 `R-GOV-1` 门禁保护，强制要求绑定当前 head/base SHA 的 `/interrogate` 独立复核。
 - 所有发版（含 `v0.15.1` 维护版）遵循 [release-packaging-guide.md](../process/release-packaging-guide.md) 并完成真包本地启动冒烟。
 - **产品边界（明确不做）**：不做像素图层合成、手工高低频磨皮画笔、液化塑形与生成式 AI 扩图/换天；重度像素精修通过 `v0.17.0` 的 `16-bit` 广色域 TIFF 交由外部软件接力。**Adobe XMP 边界**：不做 `crs:*` 调色参数的实时双向同步、不默认向照片原目录写入 sidecar，也不承诺与 Lightroom / ACR 像素级一致（运行时持久化坚持以 SQLite `edits.db` / `presets.db` 为唯一真源；跨机便携配方迁移如需支持，仅通过显式导出/导入独立 `rawlab:` 命名空间或配方包实现）。**架构边界**：保留跨平台多 GPU 后端与 CPU 兜底（不采用单后端路线），不引入节点式调色图，不做通用图库或自然语言图库检索，暂不引入以神经网络替代去马赛克的方案。

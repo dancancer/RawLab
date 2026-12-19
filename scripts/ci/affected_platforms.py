@@ -14,6 +14,12 @@ import urllib.parse
 import urllib.request
 import zipfile
 
+_CI_DIR = str(Path(__file__).resolve().parent)
+if _CI_DIR not in sys.path:
+    sys.path.insert(0, _CI_DIR)
+
+from high_risk_paths import D3D11_SHADER_DIRECTORIES  # noqa: E402
+
 
 PLATFORMS = ("macos", "windows", "android", "ios")
 CHECK_GROUPS = ("contracts", "models", "build", "native", "full")
@@ -38,7 +44,6 @@ DOC_FILES = {
     ".gitignore",
     ".dsh-kanban.json",
     ".github/PULL_REQUEST_TEMPLATE.md",
-    ".github/CODEOWNERS",
     # Governs Python test discovery in `contracts` only; platform jobs do not consume it.
     "pyproject.toml",
 }
@@ -85,9 +90,8 @@ D3D11_BUILD_INPUT_PREFIXES = (
     "lutools/src/analog/gpu/",
 )
 D3D11_BUILD_INPUT_FILES = {"lutools/tests/d3d11_shader_tests.cpp"}
-# Shader sources whose D3D11 compile time and size the `d3d11_shader` CTest guards (#900). The
-# directories mirror the `*shader*` CODEOWNERS globs: direct children whose name contains "shader".
-D3D11_SHADER_DIRECTORIES = ("lutools/src/gpu", "lutools/src/analog/gpu")
+# Shader sources whose D3D11 compile time and size the `d3d11_shader` CTest guards (#900).
+# D3D11_SHADER_DIRECTORIES is imported from scripts/ci/high_risk_paths.py (SSOT).
 D3D11_SHADER_TEST = "lutools/tests/d3d11_shader_tests.cpp"
 D3D11_SHADER_FILES = {D3D11_SHADER_TEST}
 # Where the d3d11_shader target finds a quoted include after the including file's own directory
