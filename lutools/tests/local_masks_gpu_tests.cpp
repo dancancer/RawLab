@@ -255,13 +255,15 @@ void testResidentParityAndBypass() {
             query.inputHeight = bigH;
             check(pipe.supportsFastFullResGpu(query, jsonState.c_str(), supported) == RenderStatus::Ok && !supported,
                 "supportsFastFullResGpu returns false for oversized pre-look RAW");
+            // #933 G4: !fullResident local masks now execute via T2 GPU bands; only dimensions/bands
+            // exceeding Metal's hard buffer or 32-bit pixel limits fail with UnsupportedCapability.
             ImageData bigGpuOut;
             const GpuRenderOutcome bigOutcome = renderPhotoMetalWithOutcome(
-                input, ColorSpace::sRGB, params, bigW, bigH, bigGpuOut);
+                input, ColorSpace::sRGB, params, 65536u, 65536u, bigGpuOut);
             check(!bigOutcome.succeeded() &&
                   bigOutcome.failure == GpuFailureKind::Unsupported &&
                   bigOutcome.fault == GpuBackendFault::UnsupportedCapability,
-                "Metal oversized !fullResident with active local masks fails explicitly with UnsupportedCapability");
+                "Metal out-of-limits image with active local masks fails explicitly with UnsupportedCapability");
         }
     }
 #elif defined(SONY2FUJI_ENABLE_D3D11)

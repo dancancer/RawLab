@@ -1,8 +1,12 @@
 #include "core/chroma_denoise.h"
 #include "core/photo_atmosphere.h"
+#include "core/photo_gamut.h"
 #include "core/photo_geometry.h"
+#include "core/photo_local_masks.h"
 #include "core/photo_pipeline_stages.h"
 #include "core/pipeline.h"
+#include "core/processing_cancellation.h"
+#include "core/photo_spot_heal.h"
 #include "core/quantize_dither.h"
 #include "gpu/compute_denoise.h"
 #include "gpu/denoise.h"
@@ -31,6 +35,8 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <atomic>
+#include <chrono>
 #include <vector>
 
 using namespace sony2fuji;
@@ -1114,6 +1120,337 @@ void testRealGpuOriginWiringAndPruning(id<MTLDevice> device, bool virtualDevice)
     }
 }
 
+// #933 G4：Metal T2 前段分带（局部蒙版 / 污点修复）。SONY2FUJI_SIMULATED_VRAM_BYTES 把 Metal 预算压到 16 MiB，
+// 1024x1400（17.2 MB）不再整幅常驻；T2 输出须与同一进程未压预算的 T0 输出在视口容差内一致。
+class ScopedSimulatedVram {
+public:
+    explicit ScopedSimulatedVram(const char* bytes) {
+        if (const char* old = std::getenv("SONY2FUJI_SIMULATED_VRAM_BYTES")) {
+            hadOld_ = true;
+            old_ = old;
+        }
+        setenv("SONY2FUJI_SIMULATED_VRAM_BYTES", bytes, 1);
+    }
+    ~ScopedSimulatedVram() {
+        if (hadOld_) setenv("SONY2FUJI_SIMULATED_VRAM_BYTES", old_.c_str(), 1);
+        else unsetenv("SONY2FUJI_SIMULATED_VRAM_BYTES");
+    }
+private:
+    bool hadOld_ = false;
+    std::string old_;
+};
+
+struct DnStats {
+    int maxDn = 0;
+    double meanDn = 0.0;
+};
+
+DnStats compareDn(const ImageData& actual, const ImageData& expected, const std::string& label) {
+    require(actual.width == expected.width && actual.height == expected.height, label + ": dimension mismatch");
+    auto toU8 = [](float v) -> int {
+        return static_cast<int>(std::clamp(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f), 0l, 255l));
+    };
+    DnStats stats;
+    uint64_t sum = 0;
+    for (size_t i = 0; i < actual.pixels.size(); ++i) {
+        const RGB& a = actual.pixels[i];
+        const RGB& b = expected.pixels[i];
+        require(std::isfinite(a.r) && std::isfinite(a.g) && std::isfinite(a.b), label + ": non-finite pixel");
+        const int dr = std::abs(toU8(a.r) - toU8(b.r));
+        const int dg = std::abs(toU8(a.g) - toU8(b.g));
+        const int db = std::abs(toU8(a.b) - toU8(b.b));
+        stats.maxDn = std::max({stats.maxDn, dr, dg, db});
+        sum += static_cast<uint64_t>(dr + dg + db);
+    }
+    stats.meanDn = actual.pixels.empty() ? 0.0 : double(sum) / double(actual.pixels.size() * 3u);
+    std::cout << "G4 Metal " << label << " maxDn=" << stats.maxDn << " meanDn=" << stats.meanDn << '\n';
+    return stats;
+}
+
+ImageData makePreLookBandInput(int width, int height) {
+    ImageData input(width, height);
+    for (int y = 0; y < height; ++y) {
+        const float v = (y + 0.5f) / float(height);
+        for (int x = 0; x < width; ++x) {
+            const float u = (x + 0.5f) / float(width);
+            const float checker = (((x / 5) + (y / 5)) & 1) ? 0.05f : -0.05f;
+            float r = std::clamp(0.14f + 0.45f * u + checker, 0.02f, 0.88f);
+            float g = std::clamp(0.16f + 0.35f * v - checker, 0.02f, 0.88f);
+            float b = std::clamp(0.12f + 0.40f * (1.0f - u), 0.02f, 0.88f);
+            if (u > 0.42f && u < 0.58f && v > 0.80f && v < 0.90f) { r = 0.90f; g = 0.08f; b = 0.08f; }
+            if (u > 0.40f && u < 0.60f && v > 0.05f && v < 0.16f) { r = 0.10f; g = 0.72f; b = 0.25f; }
+            input.at(x, y) = {r, g, b};
+        }
+    }
+    return input;
+}
+
+LocalMaskStackOptions makePreLookBandMasks() {
+    LocalMaskStackOptions masks;
+    LocalMaskLayer l0;
+    l0.id = "nonspatial";
+    MaskComponent lin;
+    lin.id = "lin";
+    lin.kind = MaskComponentKind::LinearGradient;
+    lin.linear = {{0.1f, 0.0f}, {0.9f, 1.0f}, 80.0f};
+    l0.components = {lin};
+    l0.adjustments.exposureEv = 0.35f;
+    l0.adjustments.contrast = 0.2f;
+    l0.adjustments.saturation = 0.15f;
+    l0.adjustments.hueShift = 12.0f;
+    masks.layers.push_back(l0);
+
+    LocalMaskLayer l0b;
+    l0b.id = "nonspatial-fused";
+    MaskComponent rad0;
+    rad0.id = "rad0";
+    rad0.kind = MaskComponentKind::RadialGradient;
+    rad0.radial = {{0.35f, 0.30f}, 0.25f, 0.18f, 0.0f, 55.0f, 55.0f};
+    l0b.components = {rad0};
+    l0b.adjustments.exposureEv = -0.25f;
+    l0b.adjustments.saturation = 0.2f;
+    masks.layers.push_back(l0b);
+
+    LocalMaskLayer l1;
+    l1.id = "spatial";
+    MaskComponent br;
+    br.id = "br";
+    br.kind = MaskComponentKind::Brush;
+    BrushStroke st;
+    st.radius = 0.22f;
+    st.feather = 45.0f;
+    st.autoMask = true;
+    st.points = {{0.5f, 0.40f}, {0.55f, 0.60f}};
+    br.brush.strokes.push_back(st);
+    l1.components = {br};
+    l1.adjustments.dehaze = 0.25f;
+    l1.adjustments.denoise = 0.3f;
+    l1.adjustments.clarity = 0.35f;
+    l1.adjustments.texture = 0.3f;
+    l1.adjustments.sharpening = 0.35f;
+    masks.layers.push_back(l1);
+
+    LocalMaskLayer l2;
+    l2.id = "tight";
+    MaskComponent rad;
+    rad.id = "rad";
+    rad.kind = MaskComponentKind::RadialGradient;
+    rad.radial = {{0.5f, 0.85f}, 0.15f, 0.08f, 0.0f, 50.0f, 50.0f};
+    l2.components = {rad};
+    l2.adjustments.exposureEv = -0.3f;
+    masks.layers.push_back(l2);
+    return masks;
+}
+
+SpotHealOptions makePreLookBandSpotHeal() {
+    SpotHealOptions sh;
+    SpotHealItem i0;
+    i0.id = "far-heal";
+    i0.mode = SpotHealMode::Heal;
+    i0.shape = SpotHealShape::Circle;
+    i0.sourceMode = SpotHealSourceMode::Manual;
+    i0.radius = 0.05f;
+    i0.feather = 45.0f;
+    i0.opacity = 100.0f;
+    i0.target = {0.50f, 0.85f};
+    i0.source = {0.50f, 0.10f};
+    sh.items.push_back(i0);
+
+    SpotHealItem i1;
+    i1.id = "overlap-clone";
+    i1.mode = SpotHealMode::Clone;
+    i1.shape = SpotHealShape::Stroke;
+    i1.sourceMode = SpotHealSourceMode::Manual;
+    i1.radius = 0.04f;
+    i1.feather = 35.0f;
+    i1.opacity = 90.0f;
+    i1.target = {0.53f, 0.84f};
+    i1.source = {0.50f, 0.10f};
+    i1.points = {{0.49f, 0.84f}, {0.55f, 0.86f}};
+    sh.items.push_back(i1);
+
+    SpotHealItem i2;
+    i2.id = "auto-heal";
+    i2.mode = SpotHealMode::Heal;
+    i2.shape = SpotHealShape::Circle;
+    i2.sourceMode = SpotHealSourceMode::Auto;
+    i2.radius = 0.04f;
+    i2.feather = 50.0f;
+    i2.opacity = 100.0f;
+    i2.target = {0.30f, 0.45f};
+    sh.items.push_back(i2);
+    return sh;
+}
+
+// 渲染期间轮询 MTLDevice.currentAllocatedSize，取峰值增量（只作上界证据）。
+size_t renderWithPeakAllocation(MetalPhotoRenderer& renderer, const ImageData& input, const RenderParams& params,
+                                uint64_t revision, ImageData& output, GpuRenderOutcome& outcome) {
+    id<MTLDevice> device = (__bridge id<MTLDevice>)renderer.metalDeviceHandle();
+    const size_t base = device ? static_cast<size_t>(device.currentAllocatedSize) : 0u;
+    std::atomic<bool> done{false};
+    std::atomic<size_t> peak{base};
+    std::thread sampler([&]() {
+        while (!done.load(std::memory_order_acquire)) {
+            const size_t now = device ? static_cast<size_t>(device.currentAllocatedSize) : 0u;
+            size_t prev = peak.load(std::memory_order_relaxed);
+            while (now > prev && !peak.compare_exchange_weak(prev, now)) {}
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+    });
+    outcome = renderer.renderWithOutcome(input, ColorSpace::sRGB, params,
+        static_cast<uint32_t>(input.width), static_cast<uint32_t>(input.height), revision, output);
+    done.store(true, std::memory_order_release);
+    sampler.join();
+    return peak.load() > base ? peak.load() - base : 0u;
+}
+
+void testMetalPreLookBandedT2MatchesT0() {
+    constexpr int W = 1024;
+    constexpr int H = 1400;
+    const ImageData input = makePreLookBandInput(W, H);
+    const size_t frameBytes = size_t(W) * H * sizeof(RGB);
+    auto baseParams = []() {
+        RenderParams p{};
+        p.intent = RenderIntent::Final;
+        p.displayInput = true;
+        p.processingVersion = ProcessingVersion::C5V2;
+        return p;
+    };
+    RenderParams maskParams = baseParams();
+    maskParams.localMasks = makePreLookBandMasks();
+    RenderParams healParams = baseParams();
+    healParams.spotHeal = makePreLookBandSpotHeal();
+    RenderParams bothParams = baseParams();
+    bothParams.localMasks = maskParams.localMasks;
+    bothParams.spotHeal = healParams.spotHeal;
+    bothParams.basicV3 = true;
+    bothParams.basicTone.highlights = -0.35f;
+    bothParams.basicTone.shadows = 0.40f;
+    bothParams.computeBasicToneFieldOnGpu = true;
+    bothParams.basicToneGpuAfterCalibration = true;
+    bothParams.calibration.redHue = 10.0f;
+    bothParams.calibration.blueSaturation = 15.0f;
+    // 场景输入（RAW 链路）：basicToneGpuAfterCalibration=false + Calibration + BasicToneV3 + SpotHeal + LocalMasks + Dehaze。
+    RenderParams sceneParams{};
+    sceneParams.intent = RenderIntent::Final;
+    sceneParams.displayInput = false;
+    sceneParams.processingVersion = ProcessingVersion::C5V2;
+    sceneParams.exposureEV = 0.25f;
+    sceneParams.basicV3 = true;
+    sceneParams.basicTone.highlights = -0.30f;
+    sceneParams.basicTone.shadows = 0.35f;
+    sceneParams.computeBasicToneFieldOnGpu = true;
+    sceneParams.basicToneGpuAfterCalibration = false;
+    sceneParams.calibration.redHue = -12.0f;
+    sceneParams.calibration.blueSaturation = 18.0f;
+    sceneParams.atmosphere.dehaze = 0.25f;
+    sceneParams.spotHeal = healParams.spotHeal;
+    sceneParams.localMasks = maskParams.localMasks;
+
+    // 视口 ROI（与 pipeline_roi 预览块同构）：外层 SubRectMap + 预采样锚点，叠加带内 composeBandSubRectMap。
+    RenderParams roiParams = maskParams;
+    roiParams.roiMap = SubRectMap{2048, 2800, 512.0, 700.0, double(W), double(H)};
+    const LocalMaskPreparedAnchors roiAnchors =
+        prepareLocalMaskAnchors(input, roiParams.localMasks, &roiParams.roiMap);
+    roiParams.precomputedLocalMaskAnchors = &roiAnchors;
+
+    struct Case { const char* name; const RenderParams* params; };
+    const Case cases[] = {
+        {"local masks", &maskParams},
+        {"spot heal", &healParams},
+        {"spot heal + local masks (display)", &bothParams},
+        {"spot heal + local masks + dehaze (scene)", &sceneParams},
+        {"ROI local masks", &roiParams},
+    };
+    std::vector<ImageData> t0(std::size(cases));
+    {
+        MetalPhotoRenderer renderer;
+        for (size_t i = 0; i < std::size(cases); ++i) {
+            const auto outcome = renderer.renderWithOutcome(input, ColorSpace::sRGB, *cases[i].params, W, H, 0, t0[i]);
+            require(outcome.succeeded(), std::string("G4 Metal T0 ") + cases[i].name + " failed: " + outcome.message);
+            require(renderer.lastRenderResident(), std::string("G4 Metal T0 ") + cases[i].name + " must stay resident");
+        }
+    }
+
+    ScopedSimulatedVram simulated("201326592");  // 192 MiB -> 16 MiB Metal 单缓冲预算
+    MetalPhotoRenderer renderer;
+    for (size_t i = 0; i < std::size(cases); ++i) {
+        ImageData t2;
+        GpuRenderOutcome outcome;
+        const size_t peak = renderWithPeakAllocation(renderer, input, *cases[i].params, 0, t2, outcome);
+        require(outcome.succeeded(), std::string("G4 Metal T2 ") + cases[i].name + " failed: " + outcome.message);
+        require(!renderer.lastRenderResident(), std::string("G4 Metal ") + cases[i].name + " must run T2 banded");
+        std::cout << "G4 Metal T2 " << cases[i].name << " peakAllocDelta=" << peak << " frameBytes=" << frameBytes << '\n';
+        // 空间局部蒙版分带最多 5 块带缓冲（ping/pong/work0/work1/aux），每块 <= 16 MiB（受模拟 VRAM 约束）。
+        const size_t maxExpectedPeak = 5u * (16u * 1024u * 1024u) + 4u * 1024u * 1024u;
+        require(peak <= maxExpectedPeak, std::string("G4 Metal T2 ") + cases[i].name + " exceeded banded memory bound");
+        const DnStats stats = compareDn(t2, t0[i], std::string("T2-vs-T0 ") + cases[i].name);
+        require(stats.maxDn <= 2 && stats.meanDn <= 0.35,
+            std::string("G4 Metal T2 ") + cases[i].name + " differs from T0 beyond viewport tolerance");
+    }
+
+    // CPU 参考链（与 D3D11 T2 测试同一构造）：显示输入、无外观，局部蒙版 / 污点修复后按 sRGB 工作 TRC 编码。
+    auto encodeDisplaySrgb = [](ImageData& img) {
+        for (auto& px : img.pixels) px = {encodeSrgbWorkingTrc(px.r), encodeSrgbWorkingTrc(px.g), encodeSrgbWorkingTrc(px.b)};
+    };
+    ImageData maskCpu = input;
+    applyLocalMasks(maskCpu, maskParams.localMasks);
+    encodeDisplaySrgb(maskCpu);
+    ImageData maskT2;
+    require(renderer.renderWithOutcome(input, ColorSpace::sRGB, maskParams, W, H, 0, maskT2).succeeded() &&
+        !renderer.lastRenderResident(), "G4 Metal T2 masks (CPU parity) failed");
+    const DnStats maskCpuStats = compareDn(maskT2, maskCpu, "T2-vs-CPU local masks");
+    require(maskCpuStats.maxDn <= 2 && maskCpuStats.meanDn <= 0.35, "G4 Metal T2 local masks differ from CPU");
+
+    const float guideScale = 512.0f / float(std::max(W, H));
+    ImageData guide = downsampleSpotHealGuide(input.pixels.data(), W, H,
+        static_cast<uint32_t>(std::lround(W * guideScale)), static_cast<uint32_t>(std::lround(H * guideScale)));
+    std::vector<ResolvedSpotHealItem> resolved;
+    resolveSpotHealSources(guide, healParams.spotHeal, SubRectMap{}, resolved);
+    ImageData healCpu = input;
+    applySpotHeal(healCpu, healParams.spotHeal, SubRectMap{}, &resolved, nullptr, false);
+    encodeDisplaySrgb(healCpu);
+    ImageData healT2;
+    require(renderer.renderWithOutcome(input, ColorSpace::sRGB, healParams, W, H, 0, healT2).succeeded() &&
+        !renderer.lastRenderResident(), "G4 Metal T2 spot heal (CPU parity) failed");
+    const DnStats healCpuStats = compareDn(healT2, healCpu, "T2-vs-CPU spot heal");
+    require(healCpuStats.maxDn <= 2 && healCpuStats.meanDn <= 0.35, "G4 Metal T2 spot heal differs from CPU");
+
+    // T2 -> T0 -> T2 同一会话复用一致性。
+    const ImageData smallIn = makePreLookBandInput(64, 48);
+    ImageData smallReused, smallFresh;
+    require(renderer.renderWithOutcome(smallIn, ColorSpace::sRGB, maskParams, 64, 48, 0, smallReused).succeeded() &&
+        renderer.lastRenderResident(), "G4 Metal T2 -> T0 reuse render failed");
+    {
+        MetalPhotoRenderer freshT0;
+        require(freshT0.renderWithOutcome(smallIn, ColorSpace::sRGB, maskParams, 64, 48, 0, smallFresh).succeeded() &&
+            freshT0.lastRenderResident(), "G4 Metal fresh T0 reference failed");
+        const DnStats reuseStats = compareDn(smallReused, smallFresh, "T2->T0 reuse");
+        require(reuseStats.maxDn <= 2 && reuseStats.meanDn <= 0.35, "G4 Metal T2->T0 reuse differs from fresh T0");
+    }
+
+    // 带间取消：抛出 ProcessingCancelled 且不发布输出；同一渲染器随后恢复。
+    int polls = 0;
+    ImageData cancelled;
+    bool caught = false;
+    try {
+        ProcessingCancellationScope scope({
+            [](void* ctx) -> int32_t { return (++(*static_cast<int*>(ctx)) >= 6) ? 1 : 0; },
+            &polls
+        });
+        (void)renderer.renderWithOutcome(input, ColorSpace::sRGB, maskParams, W, H, 0, cancelled);
+    } catch (const ProcessingCancelled&) {
+        caught = true;
+    }
+    require(caught && cancelled.pixels.empty(), "G4 Metal T2 mid-band cancel must throw without output");
+    ImageData recovered;
+    require(renderer.renderWithOutcome(input, ColorSpace::sRGB, bothParams, W, H, 0, recovered).succeeded() &&
+        !renderer.lastRenderResident(), "G4 Metal T2 did not recover after cancel");
+    const DnStats recoveredStats = compareDn(recovered, t0[2], "post-cancel T2-vs-T0 spot heal + local masks");
+    require(recoveredStats.maxDn <= 2 && recoveredStats.meanDn <= 0.35, "G4 Metal post-cancel T2 differs from T0");
+    std::cout << "PASS: G4 Metal T2 banded local masks / spot heal match T0 and CPU\n";
+}
+
 void testPersistentBinaryArchiveAndConcurrentFilters() {
     testVirtualizedMetalDeviceClassification();
 
@@ -1214,6 +1551,7 @@ int main() {
         testFusedMetalChromaDenoiseWideImageIsDeterministic();
         testMetalGeometrySharpenAndDirectReadback();
         testPersistentBinaryArchiveAndConcurrentFilters();
+        testMetalPreLookBandedT2MatchesT0();
         std::cout << "PASS: All Wave 3A Metal GPU routing/caches/F10/F11/F12 tests passed\n";
         return 0;
     } catch (const std::exception& err) {
