@@ -11,7 +11,7 @@ Host/device probe and numeric acceptance suite (`hdr_codec`) validating HDR cont
 
 | File | Role |
 | :--- | :--- |
-| [`CMakeLists.txt`](CMakeLists.txt) | Defines Apple host/iOS device probe executables (`hdr_codec_probe`, `hdr_device_probe`, etc.) linking `libultrahdr` |
+| [`CMakeLists.txt`](CMakeLists.txt) | Defines Apple probe executable `hdr_codec_probe` (compiles `hdr_device_main.mm` into an iOS bundle when `-DHDR_DEVICE_APP=ON`) linking `libultrahdr` |
 | [`numeric_acceptance.h`](numeric_acceptance.h) | Numeric bounds and headroom/colorimetric acceptance predicates shared across probe binaries |
 | [`hdr_codec_probe.mm`](hdr_codec_probe.mm), [`hdr_native_probe.mm`](hdr_native_probe.mm), [`ultrahdr_probe.mm`](ultrahdr_probe.mm) | Exercise Apple ImageIO gain-map / adaptive HDR decoding alongside `libultrahdr` |
 | [`hdr_codec_anchor.cpp`](hdr_codec_anchor.cpp) | Deterministic CPU anchor metrics for HDR decode parity |

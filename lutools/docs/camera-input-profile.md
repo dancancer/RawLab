@@ -13,7 +13,7 @@ Defines the scene-linear `.dcp` / DNG embedded camera calibration contract suppo
 | Processing version | `ProcessingVersion::FrontEndV4` (`4`) only | Older versions (`1`, `2`, `3`) fail with `CameraInputProfileError::UnsupportedProcessingVersion` |
 | Input source type | Linear Bayer / multi-sample RAW (`raw`); not `raster`, not HDR, not `normal-v1` X3F | Fails with `UnsupportedSource` |
 | Illuminant count | 1 (single-illuminant) or 2 (dual-illuminant, sorted ascending by `temperatureK`) | `0` or invalid -> `InvalidCalibration`; `3` -> `TripleIlluminant`; unsupported DNG illuminant tag -> `UnsupportedIlluminant` |
-| Binary size & container | Standalone `.dcp` `<= maxDcpSourceBytes` (`16 MiB`); DNG `Calibration1`/`Calibration2` must match `CameraCalibrationSignature` / `ProfileCalibrationSignature` | Oversized -> `TooLarge`; non-identity calibration -> `NonIdentityDngCalibration` |
+| Binary size & container | Standalone `.dcp` `<= maxDcpSourceBytes` (`128 MiB`, `128u * 1024u * 1024u` in `dcp_compiler.h`); DNG `Calibration1`/`Calibration2` must match `CameraCalibrationSignature` / `ProfileCalibrationSignature` | Oversized -> `TooLarge`; non-identity calibration -> `NonIdentityDngCalibration` |
 | DNG compatibility version | Standard Adobe DNG DCP versions supported by parser | Newer unsupported version -> `DngVersionTooNew` |
 | Camera model match | `UniqueCameraModel` empty (wildcard) or matching decoded RAW `UniqueCameraModel` | Mismatch -> `CameraModelMismatch` |
 | Unsupported DNG stages | Unsupported look/hue/tone or extra DNG 1.7+ stages | Rejected with `UnsupportedStages` / `InvalidTable` / `InvalidToneCurve` |
@@ -60,9 +60,9 @@ Defined in [`lutools/src/domain/recipe/params_binary_tlv.h`](../src/domain/recip
 | `0x000E` | `input_profile.source` | `uint8` | `0 = none`, `1 = dcp_file`, `2 = dng_embedded` |
 | `0x000F` | `input_profile.path` | UTF-8 string | File path for `dcp_file` |
 | `0x0010` | `input_profile.sha256` | UTF-8 string | 64-char lowercase hex SHA-256 |
-| `0x0011` | `input_profile.dng_profile_index` | `int32` | `-1` if unset; `0..1024` for `dng_embedded` |
-| `0x0012` | `input_profile.profile_name` | UTF-8 string | Optional metadata |
-| `0x0013` | `input_profile.unique_camera_model` | UTF-8 string | Optional metadata |
+| `0x0011` | `InputProfileName` (`profile_name`) | UTF-8 string | Optional metadata |
+| `0x0012` | `InputProfileCameraModel` (`unique_camera_model`) | UTF-8 string | Optional metadata |
+| `0x0013` | `InputProfileDngIndex` (`dng_profile_index`) | `int32` | `-1` if unset; `0..1024` for `dng_embedded` |
 | `0x0014` | `input_profile` flags | `uint8` bitmask | Bit 0: `hue_sat_map`, Bit 1: `look_table`, Bit 2: `tone_curve` |
 
 ## 4. C ABI & CLI Reference

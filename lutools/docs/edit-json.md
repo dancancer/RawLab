@@ -30,10 +30,10 @@ Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/ed
 | `schema_version` | Allowed `processing.version` | Root Fields | Additive Capabilities |
 | :--- | :--- | :--- | :--- |
 | `1` | Implicit `1` | `schema_version`, `input` (`path`), `edits` (`exposure`, `white_balance`, `look`), `output` | Basic exposure, WB (`camera`/`auto`/`temperature`), `look` (`strength` in `[0, 1]`) |
-| `2` | Implicit `1` | + `edits.geometry` | Enables geometry (**#geometry-in-recipe-v2** constraint below) |
+| `2` | Implicit `1` | + `edits.geometry` | Enables geometry ([Geometry in Recipe v2](#geometry-in-recipe-v2)) |
 | `3` | Implicit `1` | Same as `2` | Normalized upright-first geometry coordinates |
 | `4` | Implicit `1` | + `input.type` (`raw`\|`raster`), + `tone`, `detail`, `hsl`, `effects`, `denoise`, `lens_correction` | Adds full SDR toolset, `look.strength` `[0, 2]`, `output.size`, raster display-referred inputs |
-| `5` | `1..3` | + `processing` (`rawlab`/`1..3`/`standard`) | Multi-version processing selection (**#v5-processing-identity**) |
+| `5` | `1..3` | + `processing` (`rawlab`/`1..3`/`standard`) | Multi-version processing selection ([v5 Processing Identity](#v5-processing-identity)) |
 | `7` | `1..3` | + `x3f_mode` | X3F RAW only (`input.type == "raw"` and X3F input); `"normal-v1"` \| `"legacy"` |
 | `17` | `1..3` | Same root as `7` + `edits.color`, `edits.color_grading` | Adds `color` (`vibrance`, `calibration`, `point_color`, `selective_color`, `bw`), `color_grading` v1, `tone` v2, `tone.curve` (`FreeY` endpoints), `detail.sharpen_v2`/`defringe`, `effects` (`clarity`, `dehaze`, `texture`, `grain_tone_curve`, `grain_format_preset`), `output.output_sharpening`, `raster` `relative` WB |
 | `18` | `1..3` | Same as `17` | Relaxes tone & channel curve endpoints to `Free` (both `x` and `y` free) |
@@ -116,11 +116,17 @@ For SDR `schema_version >= 5`:
 
 - **Session state JSON** (`sony2fuji_apply_params_json`): Parses with `RecipeParseMode::SessionState`, where `schema_version`, `input`, and `output` are optional, and SDR sessions additionally permit `master_recipe`, `ai_denoise_blend` (`[0, 1]`), and `ai_denoise_mode` (`"fast" | "quality"`) at `edits` or root (never both).
 - **Binary TLV wire format** (`sony2fuji_apply_params_binary`): Uses magic `"RFB1"` (version `1`, little-endian `{tag:u16, len:u32, payload}` in [`params_binary_tlv.h`](../src/domain/recipe/params_binary_tlv.h)):
-  - `0x0001..0x0014`: SDR core metadata (`schema_version`, `processing_version`, `x3f_mode`, `raster_input`, `paths`, `raw_detail`, `master_recipe`, `ai_denoise_*`, `input_profile`).
-  - `0x0100..0x05FF`: SDR geometry, exposure/WB, tone/color/curves, detail/denoise/effects/lens, local masks/spot heal, and analog JSON payloads.
-  - `0x0600..0x06FF`: Output formatting (`format`, `tiff_compression`, `color_space`, `jpeg_quality`, `output_sharpening`, `long_edge`, HDR output flags).
-  - `0x0700..0x07FF`: HDR & `camera_development` parameters.
-  - `0x0A00..0x0A01`: Explicit presence bitmasks (`present_flags_low`, `present_flags_high`); tags `0x0900..0x091F` are reserved.
+  - `0x0001..0x0014`: Header, IO, and recipe metadata (`SchemaVersion`..`ExportColorSpace`, including `RawDetail` `0x000B`, `TiffCompression` `0x000C`, `ExportColorSpace` `0x000D`, and `InputProfile*` `0x000E..0x0014`).
+  - `0x0100..0x0107`: Looks (`LookPath` `0x0100`, `LookStrength` `0x0101`) and `MasterRecipe*` (`0x0102..0x0107`).
+  - `0x0200..0x020F`: Light, exposure, contrast, highlights/shadows, tone/channel curves, `ParametricCurve`, and `ColorVibrance`.
+  - `0x0300..0x033B`: White balance, saturation, Color Grading, HSL, Calibration, `PointColor`, `SelectiveColor`, and B&W mixer.
+  - `0x0400..0x0416`: Vignette, film grain, atmosphere (`clarity`/`dehaze`/`texture`), halation, and bloom.
+  - `0x0500..0x0509`: Sharpening, `SharpenV2`, denoise (`raw_nr`/`chroma`/`wavelet`), and AI denoise (`AiDenoiseBlend` `0x0508`, `AiDenoiseMode` `0x0509`).
+  - `0x0600..0x0618`: Geometry (`Crop*`, orientation, flips, straighten, perspective), lens correction, and defringe.
+  - `0x0700..0x070E`: HDR settings (`HdrProcessingVersion`..`HdrBaseColor`, with `0x070D = HdrOutputEnabled`).
+  - `0x0800..0x080F`: HDR `camera_development` (`HdrCamDev*`).
+  - `0x0900..0x091F`: Reserved for Analog extension.
+  - `0x0A00..0x0A01`: `LocalMasks` (`0x0A00`) and `SpotHeal` (`0x0A01`, SDR `v22+`, SDR-only).
 
 ---
 
@@ -139,5 +145,5 @@ sony2fuji --capabilities --json
 sony2fuji --info photo.arw --json
 
 # Contract tests
-ctest --test-dir lutools/build-macos --output-on-failure -R "edit_recipe|params_binary_tlv|schema"
+ctest --test-dir lutools/build-macos --output-on-failure -R "edit_recipe|binary_params_api|schema"
 ```

@@ -20,7 +20,7 @@
 
 | 机制 | 默认行为 | 环境变量覆盖 / 硬上限 | 实现位置 |
 | :--- | :--- | :--- | :--- |
-| 进程线程预算 (`defaultThreadBudget()`) | `clamp(hardware_concurrency, 1, 8)` | `SONY2FUJI_MAX_THREADS`（硬上限 `64`） | [`lutools/src/base/cpu_executor.cpp`](../src/base/cpu_executor.cpp) |
+| 进程线程预算 (`defaultHardwareBudget()` / `CpuExecutor::budget()`) | `clamp(hardware_concurrency, 1, 8)` | `SONY2FUJI_MAX_THREADS`（硬上限 `64`） | [`lutools/src/base/cpu_executor.cpp`](../src/base/cpu_executor.cpp) |
 | Apple CPU 分发 | `dispatch_apply_f`（`QOS_CLASS_USER_INITIATED`） | 同上 | [`lutools/src/base/cpu_executor.cpp`](../src/base/cpu_executor.cpp) |
 | 非 Apple CPU 分发 | 进程级单池 `PersistentPool`；`acquireMutex_`（`try_to_lock`）失败或 `inWorker()` 为真时内联执行 | 防止多会话并行时嵌套线程过订阅 | [`lutools/src/base/cpu_executor.cpp`](../src/base/cpu_executor.cpp) |
 | OpenCV 线程协调 | 启用 `SONY2FUJI_ENABLE_CHROMA_DENOISE` 或 `SONY2FUJI_ENABLE_WAVELET_DENOISE` 时同步收紧 `cv::getNumThreads()` | 与 `CpuExecutor` 预算一致 | [`lutools/src/base/cpu_executor.cpp`](../src/base/cpu_executor.cpp) |
@@ -30,8 +30,8 @@
 
 | 组件 | 协议语义 | 实现位置 |
 | :--- | :--- | :--- |
-| `ProcessingCancellation` / `ProcessingCancellationScope` | 会话入口安装原子一次性门闩 `latch`；宿主回调首次返回非零后 `latch` 持久保持取消态，调用 `checkProcessingCancellation()` 抛出 `ProcessingCancelledError`（FFI 映射为 `SONY2FUJI_STATUS_CANCELLED`） | [`lutools/src/base/processing_cancellation.h`](../src/base/processing_cancellation.h) |
-| `WorkerCancellationGuard` | 将父线程的取消指针/门闩传播到 `CpuExecutor` 工作线程 | [`lutools/src/base/processing_cancellation.h`](../src/base/processing_cancellation.h) |
+| `ProcessingCancellation` / `ProcessingCancellationScope` | 会话入口安装原子一次性门闩 `latch`；宿主回调首次返回非零后 `latch` 持久保持取消态，调用 `checkProcessingCancellation()` 抛出 `ProcessingCancelled`（FFI 映射为 `SONY2FUJI_STATUS_CANCELLED`） | [`lutools/src/base/processing_cancellation.h`](../src/base/processing_cancellation.h) |
+| `WorkerCancellationGuard` | 将父线程的取消指针/门闩传播到 `CpuExecutor` 及小波工作线程 | [`lutools/src/base/parallel_pixels.h`](../src/base/parallel_pixels.h)、[`lutools/src/pipeline/sdr/wavelet_denoise.cpp`](../src/pipeline/sdr/wavelet_denoise.cpp) |
 | 目标与意图门控 | 当 `outputTarget == Buffer`、`outputTarget == GpuSurface` 或 `intent == Final` 时安装取消回调；`PREVIEW + FILE` 路径显式清空取消上下文（`ProcessingCancellation{}`） | [`lutools/src/pipeline/sdr/pipeline_render.cpp`](../src/pipeline/sdr/pipeline_render.cpp) |
 | HDR 会话取消 | `sony2fuji_hdr_cancel_callback` 通过同一取消机制传播至 CPU 与 GPU 条带执行器 | [`lutools/src/ffi/hdr_session.h`](../src/ffi/hdr_session.h) |
 
@@ -46,7 +46,7 @@
 
 | 子系统 | 共享状态 | 同步规则 | 源码位置 |
 | :--- | :--- | :--- | :--- |
-| 3D LUT / DCP Look / HDR Look 解析缓存 | 8 槽 LRU `ParsedResourceCache<Key, Value, 8>` | 文件读取、SHA-256 校验、pinning 与解析全部在 **锁外** 执行；仅 LRU 查找、插入与淘汰持有 `cache.mutex_` | [`lutools/src/base/parsed_resource_cache.h`](../src/base/parsed_resource_cache.h)、[`lutools/src/domain/color/lut_parser.cpp`](../src/domain/color/lut_parser.cpp)、[`lutools/src/domain/color/dcp_look.cpp`](../src/domain/color/dcp_look.cpp)、[`lutools/src/domain/hdr/hdr_look.cpp`](../src/domain/hdr/hdr_look.cpp) |
+| 3D LUT / DCP Look / HDR Look 解析缓存 | 8 槽 LRU `ParsedResourceCache<Value, Capacity = 8>` | 文件读取、SHA-256 校验、pinning 与解析全部在 **锁外** 执行；仅 LRU 查找、插入与淘汰持有 `cache.mutex_` | [`lutools/src/base/parsed_resource_cache.h`](../src/base/parsed_resource_cache.h)、[`lutools/src/domain/color/lut_parser.cpp`](../src/domain/color/lut_parser.cpp)、[`lutools/src/domain/color/dcp_look.cpp`](../src/domain/color/dcp_look.cpp)、[`lutools/src/domain/hdr/hdr_look.cpp`](../src/domain/hdr/hdr_look.cpp) |
 | Metal 后端 | `MetalPhotoContext` / `MetalContext` 单例、二进制归档与 `StandaloneMetalFilterState::mutex` | 上下文懒初始化持有独立 `mutexPtr`；独立滤波/EAW 状态按持有者互斥 | [`lutools/src/backends/gpu/metal/metal_photo_context.mm`](../src/backends/gpu/metal/metal_photo_context.mm)、[`metal_lut.mm`](../src/backends/gpu/metal/metal_lut.mm)、[`metal_denoise.mm`](../src/backends/gpu/metal/metal_denoise.mm) |
 | OpenGL ES 后端 | `sharedDisplay()`、线程局部 EGL 上下文 | 共享 Display 初始化按静态锁同步；LUT 与渲染管线绑定线程局部上下文，无全局 LUT 串行锁 | [`lutools/src/backends/gpu/gles/gles_photo_context.cpp`](../src/backends/gpu/gles/gles_photo_context.cpp)、[`gles_lut.cpp`](../src/backends/gpu/gles/gles_lut.cpp)、[`gles_hdr_context.cpp`](../src/backends/gpu/gles/gles_hdr_context.cpp) |
 | Direct3D 11 后端 | `FilterBufferPool`、D3D11 HDR 上下文 `ctx.mutex`、设备账本 `ledger` | 滤镜资源池按 `mutex_` 借还；会话销毁仅释放本会话设备绑定的 Analog GPU 资源（`analogReleaseGpuDevice`） | [`lutools/src/backends/gpu/common/filter_buffer_pool.h`](../src/backends/gpu/common/filter_buffer_pool.h)、[`d3d11_photo_context.cpp`](../src/backends/gpu/d3d11/d3d11_photo_context.cpp)、[`d3d11_hdr.cpp`](../src/backends/gpu/d3d11/d3d11_hdr.cpp) |
@@ -58,5 +58,5 @@
 
 ```bash
 bash lutools/test.sh
-ctest --test-dir lutools/build-macos --output-on-failure -R "session_registry|x3f_parallel"
+ctest --test-dir lutools/build-macos --output-on-failure -R "session_boundary|processing_session|processing_cancellation|cpu_parallel_determinism|x3f_parallel"
 ```

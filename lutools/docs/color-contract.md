@@ -77,7 +77,7 @@ Implemented in [`lutools/src/codecs/raw/rendered_dng.cpp`](../src/codecs/raw/ren
 - **Output format**: 16-bit uncompressed linear RGB DNG (`RenderOutputFormat::DNG`, `SamplesPerPixel = 3`, `PhotometricInterpretation = 34892` LinearRaw) carrying the active `exposure`, `white_balance`, scene/look color rendition, geometry, lens correction, and denoise edits.
 - **Constraints**:
   - `output.color_space` must be `srgb` (other export color spaces throw/reject with invalid argument).
-  - Embeds an sRGB-linked colorimetric DNG matrix (`ColorMatrix1`, D65) consistent with rendered linear values and copies permitted camera/EXIF metadata subject to `--include-location` / `--include-serial-numbers` privacy gates.
+  - Adapts D65 sRGB primaries to D50 PCS with Bradford (`kColorMatrix`, `kForwardMatrix`), writes `TIFFTAG_CALIBRATIONILLUMINANT1 = 23` (`D50`), and embeds neutral Adobe Camera Raw XMP alongside permitted camera/EXIF metadata subject to `--include-location` / `--include-serial-numbers` privacy gates.
   - Checks cooperative cancellation periodically per strip (`checkProcessingCancellation()`).
 
 ---
@@ -114,4 +114,4 @@ Hybrid wavelet / Edge-Avoiding À-Trous (EAW) and hardware AI denoising span CPU
 | **GPU Memory Admission & Banding** | [`base/gpu_memory_budget.*`](../src/base/gpu_memory_budget.h), [`platform/host_memory_budget.*`](../src/platform/host_memory_budget.h), [`pipeline/sdr/gpu_admission.cpp`](../src/pipeline/sdr/gpu_admission.cpp) compute safe VRAM/shared-memory tile budgets before dispatch |
 | **Metal / D3D11 / GLES Parity** | All three backends compile shared color/tone math plans (`domain/gpu_plan/`) and run automated CPU-vs-GPU parity suites in `lutools/tests/color/` and `lutools/tests/denoise/` |
 | **Apple Byte Reproducibility** | Core CPU transforms and Metal compute kernels avoid platform-nondeterministic math across Apple Silicon releases; `LUT` / `Color` contracts verify bit/ULP bounds per test fixture |
-| **Verification** | `ctest --test-dir lutools/build-macos --output-on-failure -L "color\|denoise"` (see [`tests/color/CMakeLists.txt`](../tests/color/CMakeLists.txt) and [`tests/denoise/CMakeLists.txt`](../tests/denoise/CMakeLists.txt)) |
+| **Verification** | `ctest --test-dir lutools/build-macos --output-on-failure -L "core\|dcp\|lut\|denoise"` (see [`tests/color/CMakeLists.txt`](../tests/color/CMakeLists.txt) and [`tests/denoise/CMakeLists.txt`](../tests/denoise/CMakeLists.txt)) |
