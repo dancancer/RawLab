@@ -261,6 +261,7 @@ public:
     bool supportsCameraHDRCaptureSharpening() const;
     bool supportsDualDemosaicSource() const;
     bool isDisplayReferred() const;
+    bool isMonochrome() const;
     const std::string& getLastError() const;
     static ErrorCode readLensMetadata(const std::string& filepath, LensMetadata& metadata);
     // Identification metadata only (no pixel unpack); routes through the shared RAW open helper.

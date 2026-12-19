@@ -131,6 +131,9 @@ class ExportMetadataTest {
                     java.io.IOException("injected"), IllegalArgumentException("injected"))) {
                 assertNull(failure.toString(), ExportMetadata.readSource(file) { throw failure })
             }
+            assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+                ExportMetadata.readSource(file) { throw kotlinx.coroutines.CancellationException("cancelled") }
+            }
         } finally { file.delete() }
     }
 

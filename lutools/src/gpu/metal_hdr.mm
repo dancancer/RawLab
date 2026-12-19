@@ -183,9 +183,10 @@ struct MetalBandParams {
     uint32_t pad = 0u;
 };
 
-size_t effectiveMetalHdrBudget(const MetalHdrContext& ctx) noexcept {
+HdrBandBudget effectiveMetalHdrBudget(const MetalHdrContext& ctx) noexcept {
     const size_t maxBuf = ctx.device ? static_cast<size_t>([ctx.device maxBufferLength]) : ctx.residentBudget;
-    return parseHdrBudgetEnv("SONY2FUJI_METAL_HDR_BUDGET_BYTES", ctx.residentBudget, maxBuf);
+    const size_t resident = parseHdrBudgetEnv("SONY2FUJI_METAL_HDR_BUDGET_BYTES", ctx.residentBudget, maxBuf);
+    return makeHdrBandBudget(resident, maxBuf);
 }
 
 bool ensureMetalShared(id<MTLDevice> dev, id<MTLBuffer> __strong& buf, size_t bytes) {
@@ -214,76 +215,59 @@ bool runMetalDetailBanded(
     const HDRDetailOptions& detail,
     const float* precomputedVeil,
     float peakLimit,
-    size_t bandBytes,
+    const HdrBandBudget& budget,
     std::string& outErr,
     bool& outUnsupported) {
     if (width <= 0 || height <= 0) return true;
     const uint32_t w = static_cast<uint32_t>(width);
     const uint32_t h = static_cast<uint32_t>(height);
-    const float veil = precomputedVeil
-        ? *precomputedVeil
-        : (detail.dehaze != 0.0f ? computeVeilHost(input, width, height) : 0.0f);
-    const HdrDetailGpuParams dp = buildHdrDetailGpuParams(width, height, detail, veil, peakLimit);
-    const uint32_t halo = static_cast<uint32_t>(std::max(1, detail.halo(width, height)));
-    const uint32_t maxBandRows = bandRowsForBudget(static_cast<size_t>(w) * sizeof(RGB), bandBytes, h);
+    const HdrDetailGpuParams dp = prepareHdrDetailParams(input, width, height, detail, precomputedVeil, peakLimit);
+    const HdrBandPlan plan = planHdrHaloBands(w, h, hdrDetailHaloRows(detail, width, height), budget);
 
     id<MTLBuffer> bandSrc = nil;
     id<MTLBuffer> bandStops = nil;
     id<MTLBuffer> bandDst = nil;
 
-    for (uint32_t y0 = 0u; y0 < h; ) {
-        checkProcessingCancellation();
-        uint32_t rows = std::min(maxBandRows, h - y0);
-        uint32_t srcFirst = y0 > halo ? (y0 - halo) : 0u;
-        uint32_t srcLast = std::min(h - 1u, y0 + rows - 1u + halo);
-        while (rows > 1u && static_cast<size_t>(srcLast - srcFirst + 1u) * w * sizeof(RGB) > bandBytes) {
-            rows = std::max<uint32_t>(1u, rows / 2u);
-            srcFirst = y0 > halo ? (y0 - halo) : 0u;
-            srcLast = std::min(h - 1u, y0 + rows - 1u + halo);
-        }
-        const uint32_t srcRows = srcLast - srcFirst + 1u;
-        const size_t srcPixels = static_cast<size_t>(srcRows) * w;
-        const size_t dstPixels = static_cast<size_t>(rows) * w;
-        const uint64_t srcPixelOffset64 = static_cast<uint64_t>(srcFirst) * w;
-        if (srcPixelOffset64 > std::numeric_limits<uint32_t>::max()) {
+    return runHdrBandedSpatial(
+        plan, input, w, output, w,
+        [&](const char* msg) {
             outUnsupported = true;
-            outErr = "Metal HDR detail band offset overflow";
-            return false;
-        }
-        @autoreleasepool {
-            if (!ensureMetalShared(ctx.device, bandSrc, srcPixels * sizeof(RGB)) ||
-                !ensureMetalShared(ctx.device, bandStops, srcPixels * sizeof(float)) ||
-                !ensureMetalShared(ctx.device, bandDst, dstPixels * sizeof(RGB))) {
-                outUnsupported = true;
-                outErr = "Metal HDR detail band buffer exceeds device limit";
-                return false;
-            }
-            std::memcpy(bandSrc.contents, input + static_cast<size_t>(srcFirst) * w, srcPixels * sizeof(RGB));
-            const MetalBandParams stopsBand{0u, 0u, srcRows, 0u};
-            const MetalBandParams applyBand{y0, static_cast<uint32_t>(srcPixelOffset64), rows, 0u};
-            id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
-            id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
-            [enc setBuffer:bandSrc offset:0 atIndex:0];
-            [enc setBuffer:bandStops offset:0 atIndex:1];
-            [enc setBytes:&dp length:sizeof(dp) atIndex:2];
-            [enc setBytes:&stopsBand length:sizeof(stopsBand) atIndex:3];
-            dispatch1D(enc, ctx.detailStopsPipe, srcPixels, 256u);
-            ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
+            outErr = std::string("Metal ") + msg;
+        },
+        [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
+            @autoreleasepool {
+                if (!ensureMetalShared(ctx.device, bandSrc, srcPixels * sizeof(RGB)) ||
+                    !ensureMetalShared(ctx.device, bandStops, srcPixels * sizeof(float)) ||
+                    !ensureMetalShared(ctx.device, bandDst, dstPixels * sizeof(RGB))) {
+                    outUnsupported = true;
+                    outErr = "Metal HDR detail band buffer exceeds device limit";
+                    return false;
+                }
+                std::memcpy(bandSrc.contents, srcPtr, srcPixels * sizeof(RGB));
+                const MetalBandParams stopsBand{0u, 0u, slice.srcRows, 0u};
+                const MetalBandParams applyBand{slice.dstY0, slice.srcPixelOffset, slice.dstRows, 0u};
+                id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
+                id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+                [enc setBuffer:bandSrc offset:0 atIndex:0];
+                [enc setBuffer:bandStops offset:0 atIndex:1];
+                [enc setBytes:&dp length:sizeof(dp) atIndex:2];
+                [enc setBytes:&stopsBand length:sizeof(stopsBand) atIndex:3];
+                dispatch1D(enc, ctx.detailStopsPipe, srcPixels, 256u);
+                ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
 
-            [enc setBuffer:bandSrc offset:0 atIndex:0];
-            [enc setBuffer:bandDst offset:0 atIndex:1];
-            [enc setBuffer:bandStops offset:0 atIndex:2];
-            [enc setBytes:&dp length:sizeof(dp) atIndex:3];
-            [enc setBytes:&applyBand length:sizeof(applyBand) atIndex:4];
-            dispatch1D(enc, ctx.detailApplyPipe, dstPixels, 256u);
-            ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
-            [enc endEncoding];
-            if (!waitCommandBuffer(cmd, outErr)) return false;
-            std::memcpy(output + static_cast<size_t>(y0) * w, bandDst.contents, dstPixels * sizeof(RGB));
-        }
-        y0 += rows;
-    }
-    return true;
+                [enc setBuffer:bandSrc offset:0 atIndex:0];
+                [enc setBuffer:bandDst offset:0 atIndex:1];
+                [enc setBuffer:bandStops offset:0 atIndex:2];
+                [enc setBytes:&dp length:sizeof(dp) atIndex:3];
+                [enc setBytes:&applyBand length:sizeof(applyBand) atIndex:4];
+                dispatch1D(enc, ctx.detailApplyPipe, dstPixels, 256u);
+                ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
+                [enc endEncoding];
+                if (!waitCommandBuffer(cmd, outErr)) return false;
+                std::memcpy(dstPtr, bandDst.contents, dstPixels * sizeof(RGB));
+            }
+            return true;
+        });
 }
 
 bool runMetalOutputSharpenBanded(
@@ -293,13 +277,13 @@ bool runMetalOutputSharpenBanded(
     int width,
     int height,
     const HdrDetailGpuParams& dp,
-    size_t bandBytes,
+    const HdrBandBudget& budget,
     std::string& outErr,
     bool& outUnsupported) {
     if (width <= 0 || height <= 0) return true;
     const uint32_t w = static_cast<uint32_t>(width);
     const uint32_t h = static_cast<uint32_t>(height);
-    const uint32_t maxBandRows = bandRowsForBudget(static_cast<size_t>(w) * sizeof(RGB), bandBytes, h);
+    const HdrBandPlan plan = planHdrHaloBands(w, h, 1u, budget);
     id<MTLBuffer> bandSrc = nil;
     id<MTLBuffer> bandDst = nil;
     id<MTLBuffer> dummyStops = allocShared(ctx.device, 16u);
@@ -308,50 +292,37 @@ bool runMetalOutputSharpenBanded(
         outErr = "Metal HDR output sharpen dummy buffer allocation failed";
         return false;
     }
-    for (uint32_t y0 = 0u; y0 < h; ) {
-        checkProcessingCancellation();
-        uint32_t rows = std::min(maxBandRows, h - y0);
-        uint32_t srcFirst = y0 > 0u ? (y0 - 1u) : 0u;
-        uint32_t srcLast = std::min(h - 1u, y0 + rows);
-        while (rows > 1u && static_cast<size_t>(srcLast - srcFirst + 1u) * w * sizeof(RGB) > bandBytes) {
-            rows = std::max<uint32_t>(1u, rows / 2u);
-            srcFirst = y0 > 0u ? (y0 - 1u) : 0u;
-            srcLast = std::min(h - 1u, y0 + rows);
-        }
-        const uint32_t srcRows = srcLast - srcFirst + 1u;
-        const size_t srcPixels = static_cast<size_t>(srcRows) * w;
-        const size_t dstPixels = static_cast<size_t>(rows) * w;
-        const uint64_t srcPixelOffset64 = static_cast<uint64_t>(srcFirst) * w;
-        if (srcPixelOffset64 > std::numeric_limits<uint32_t>::max()) {
+    return runHdrBandedSpatial(
+        plan, input, w, output, w,
+        [&](const char* msg) {
             outUnsupported = true;
-            outErr = "Metal HDR output sharpen band offset overflow";
-            return false;
-        }
-        @autoreleasepool {
-            if (!ensureMetalShared(ctx.device, bandSrc, srcPixels * sizeof(RGB)) ||
-                !ensureMetalShared(ctx.device, bandDst, dstPixels * sizeof(RGB))) {
-                outUnsupported = true;
-                outErr = "Metal HDR output sharpen band buffer exceeds device limit";
-                return false;
+            outErr = std::string("Metal ") + msg;
+        },
+        [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
+            @autoreleasepool {
+                if (!ensureMetalShared(ctx.device, bandSrc, srcPixels * sizeof(RGB)) ||
+                    !ensureMetalShared(ctx.device, bandDst, dstPixels * sizeof(RGB))) {
+                    outUnsupported = true;
+                    outErr = "Metal HDR output sharpen band buffer exceeds device limit";
+                    return false;
+                }
+                std::memcpy(bandSrc.contents, srcPtr, srcPixels * sizeof(RGB));
+                const MetalBandParams band{slice.dstY0, slice.srcPixelOffset, slice.dstRows, 0u};
+                id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
+                id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+                [enc setBuffer:bandSrc offset:0 atIndex:0];
+                [enc setBuffer:bandDst offset:0 atIndex:1];
+                [enc setBytes:&dp length:sizeof(dp) atIndex:2];
+                [enc setBuffer:dummyStops offset:0 atIndex:3];
+                [enc setBytes:&band length:sizeof(band) atIndex:4];
+                dispatch1D(enc, ctx.outSharpenPipe, dstPixels, 256u);
+                ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
+                [enc endEncoding];
+                if (!waitCommandBuffer(cmd, outErr)) return false;
+                std::memcpy(dstPtr, bandDst.contents, dstPixels * sizeof(RGB));
             }
-            std::memcpy(bandSrc.contents, input + static_cast<size_t>(srcFirst) * w, srcPixels * sizeof(RGB));
-            const MetalBandParams band{y0, static_cast<uint32_t>(srcPixelOffset64), rows, 0u};
-            id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
-            id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
-            [enc setBuffer:bandSrc offset:0 atIndex:0];
-            [enc setBuffer:bandDst offset:0 atIndex:1];
-            [enc setBytes:&dp length:sizeof(dp) atIndex:2];
-            [enc setBuffer:dummyStops offset:0 atIndex:3];
-            [enc setBytes:&band length:sizeof(band) atIndex:4];
-            dispatch1D(enc, ctx.outSharpenPipe, dstPixels, 256u);
-            ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
-            [enc endEncoding];
-            if (!waitCommandBuffer(cmd, outErr)) return false;
-            std::memcpy(output + static_cast<size_t>(y0) * w, bandDst.contents, dstPixels * sizeof(RGB));
-        }
-        y0 += rows;
-    }
-    return true;
+            return true;
+        });
 }
 
 bool runMetalDetailPasses(
@@ -428,15 +399,11 @@ bool runMetalEditBanded(
     id<MTLBuffer> lutBuf,
     RGB* dstPixels,
     float* outPeak,
-    size_t bandBytes,
+    const HdrBandBudget& budget,
     std::string& outErr,
     int& outFailureKind,
     bool& outUnsupported) {
-    const uint32_t editW = static_cast<uint32_t>(plan.editWidth);
-    const uint32_t editH = static_cast<uint32_t>(plan.editHeight);
-    if (editW == 0u || editH == 0u) return true;
-    const bool hasIntGeom = plan.editParams.meta[2] != 0u;
-    const uint32_t maxBandRows = bandRowsForBudget(static_cast<size_t>(editW) * sizeof(RGB), bandBytes, editH);
+    if (plan.editWidth <= 0 || plan.editHeight <= 0) return true;
     const NSUInteger tpg = clampMetalPow2Threads(ctx.editPipe, 256u);
     if (tpg == 0u) {
         outUnsupported = true;
@@ -454,74 +421,66 @@ bool runMetalEditBanded(
     id<MTLBuffer> bandSrc = nil;
     id<MTLBuffer> bandDst = nil;
     id<MTLBuffer> peakBuf = nil;
-    std::vector<RGB> gatherBuf;
-    float maxPeak = 1.0f;
 
-    for (uint32_t y0 = 0u; y0 < editH; ) {
-        checkProcessingCancellation();
-        const uint32_t rows = std::min(maxBandRows, editH - y0);
-        const size_t bandPixels = static_cast<size_t>(rows) * editW;
-        const NSUInteger bandGroups = std::max<NSUInteger>(1u, static_cast<NSUInteger>((bandPixels + tpg - 1u) / tpg));
-        @autoreleasepool {
-            if (!ensureMetalShared(ctx.device, bandSrc, bandPixels * sizeof(RGB)) ||
-                !ensureMetalShared(ctx.device, bandDst, bandPixels * sizeof(RGB)) ||
-                !ensureMetalShared(ctx.device, peakBuf, static_cast<size_t>(bandGroups) * sizeof(float))) {
-                outUnsupported = true;
-                outErr = "Metal HDR edit band buffer exceeds device limit";
-                return false;
-            }
-            if (hasIntGeom) {
-                hdrGatherIntGeomBand(srcPlane, plan.editParams, y0, rows, gatherBuf);
-                std::memcpy(bandSrc.contents, gatherBuf.data(), bandPixels * sizeof(RGB));
-            } else {
-                std::memcpy(bandSrc.contents, srcPlane.pixels.data() + static_cast<size_t>(y0) * editW, bandPixels * sizeof(RGB));
-            }
-            HdrEditGpuParams ep = plan.editParams;
-            ep.dims[0] = editW;
-            ep.dims[1] = rows;
-            ep.dims[2] = editW;
-            ep.dims[3] = rows;
-            ep.meta[2] = 0u;
-            const MetalBandParams band{y0, 0u, rows, 0u};
-            id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
-            id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
-            [enc setBuffer:bandSrc offset:0 atIndex:0];
-            [enc setBuffer:bandDst offset:0 atIndex:1];
-            [enc setBuffer:lutBuf offset:0 atIndex:2];
-            [enc setBytes:&ep length:sizeof(ep) atIndex:3];
-            [enc setBytes:&plan.curveParams length:sizeof(plan.curveParams) atIndex:4];
-            [enc setBuffer:errBuf offset:0 atIndex:5];
-            [enc setBuffer:peakBuf offset:0 atIndex:6];
-            [enc setBytes:&band length:sizeof(band) atIndex:7];
-            [enc setComputePipelineState:ctx.editPipe];
-            [enc dispatchThreadgroups:MTLSizeMake(bandGroups, 1, 1) threadsPerThreadgroup:MTLSizeMake(tpg, 1, 1)];
-            ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
-            [enc endEncoding];
-            if (!waitCommandBuffer(cmd, outErr)) return false;
+    return runHdrBandedEdit(
+        srcPlane, plan, budget, dstPixels, outPeak,
+        [&](const char* msg) {
+            outUnsupported = true;
+            outErr = std::string("Metal ") + msg;
+        },
+        [&](const HdrBandSlice& slice, const HdrEditGpuParams& ep, const RGB* srcPtr,
+            RGB* dstPtr, size_t bandPixels, float* bandPeakOut) {
+            const NSUInteger bandGroups = std::max<NSUInteger>(
+                1u, static_cast<NSUInteger>((bandPixels + tpg - 1u) / tpg));
+            @autoreleasepool {
+                if (!ensureMetalShared(ctx.device, bandSrc, bandPixels * sizeof(RGB)) ||
+                    !ensureMetalShared(ctx.device, bandDst, bandPixels * sizeof(RGB)) ||
+                    !ensureMetalShared(ctx.device, peakBuf, static_cast<size_t>(bandGroups) * sizeof(float))) {
+                    outUnsupported = true;
+                    outErr = "Metal HDR edit band buffer exceeds device limit";
+                    return false;
+                }
+                std::memcpy(bandSrc.contents, srcPtr, bandPixels * sizeof(RGB));
+                const MetalBandParams band{slice.dstY0, 0u, slice.dstRows, 0u};
+                id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
+                id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+                [enc setBuffer:bandSrc offset:0 atIndex:0];
+                [enc setBuffer:bandDst offset:0 atIndex:1];
+                [enc setBuffer:lutBuf offset:0 atIndex:2];
+                [enc setBytes:&ep length:sizeof(ep) atIndex:3];
+                [enc setBytes:&plan.curveParams length:sizeof(plan.curveParams) atIndex:4];
+                [enc setBuffer:errBuf offset:0 atIndex:5];
+                [enc setBuffer:peakBuf offset:0 atIndex:6];
+                [enc setBytes:&band length:sizeof(band) atIndex:7];
+                [enc setComputePipelineState:ctx.editPipe];
+                [enc dispatchThreadgroups:MTLSizeMake(bandGroups, 1, 1) threadsPerThreadgroup:MTLSizeMake(tpg, 1, 1)];
+                ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
+                [enc endEncoding];
+                if (!waitCommandBuffer(cmd, outErr)) return false;
 
-            const auto* flags = static_cast<const uint32_t*>(errBuf.contents);
-            if (flags[0] != 0u) {
-                outFailureKind = 1;
-                outErr = "Nonfinite HDR input";
-                return false;
-            }
-            if (flags[1] != 0u) {
-                outFailureKind = 2;
-                outErr = "HDR processing produced nonfinite output";
-                return false;
-            }
-            std::memcpy(dstPixels + static_cast<size_t>(y0) * editW, bandDst.contents, bandPixels * sizeof(RGB));
-            if (outPeak) {
-                const auto* peaks = static_cast<const float*>(peakBuf.contents);
-                for (NSUInteger i = 0; i < bandGroups; ++i) {
-                    if (std::isfinite(peaks[i])) maxPeak = std::max(maxPeak, peaks[i]);
+                const auto* flags = static_cast<const uint32_t*>(errBuf.contents);
+                if (flags[0] != 0u) {
+                    outFailureKind = 1;
+                    outErr = "Nonfinite HDR input";
+                    return false;
+                }
+                if (flags[1] != 0u) {
+                    outFailureKind = 2;
+                    outErr = "HDR processing produced nonfinite output";
+                    return false;
+                }
+                std::memcpy(dstPtr, bandDst.contents, bandPixels * sizeof(RGB));
+                if (bandPeakOut) {
+                    float localPeak = 1.0f;
+                    const auto* peaks = static_cast<const float*>(peakBuf.contents);
+                    for (NSUInteger i = 0; i < bandGroups; ++i) {
+                        if (std::isfinite(peaks[i])) localPeak = std::max(localPeak, peaks[i]);
+                    }
+                    *bandPeakOut = localPeak;
                 }
             }
-        }
-        y0 += rows;
-    }
-    if (outPeak) *outPeak = maxPeak;
-    return true;
+            return true;
+        });
 }
 
 bool runMetalGeomBanded(
@@ -529,61 +488,48 @@ bool runMetalGeomBanded(
     const RGB* input,
     RGB* output,
     const HdrGeomGpuParams& gp,
-    size_t bandBytes,
+    const HdrBandBudget& budget,
     std::string& outErr,
     bool& outUnsupported) {
     const uint32_t srcW = gp.dims[0], srcH = gp.dims[1], dstW = gp.dims[2], dstH = gp.dims[3];
     if (srcW == 0u || srcH == 0u || dstW == 0u || dstH == 0u) return true;
-    const size_t srcRowBytes = static_cast<size_t>(srcW) * sizeof(RGB);
-    const uint32_t maxBandRows = bandRowsForBudget(static_cast<size_t>(dstW) * sizeof(RGB), bandBytes, dstH);
+    const HdrBandPlan plan = planHdrGeomBands(gp, budget);
     id<MTLBuffer> bandSrc = nil;
     id<MTLBuffer> bandDst = nil;
     id<MTLBuffer> dummyStops = allocShared(ctx.device, 16u);
     if (!dummyStops) { outUnsupported = true; outErr = "Metal HDR geom dummy allocation failed"; return false; }
 
-    for (uint32_t y0 = 0u; y0 < dstH; ) {
-        checkProcessingCancellation();
-        uint32_t rows = std::min(maxBandRows, dstH - y0);
-        uint32_t srcFirst = 0u, srcLast = srcH - 1u;
-        hdrGeomBandSourceRange(gp, y0, rows, srcFirst, srcLast);
-        while (rows > 1u && static_cast<size_t>(srcLast - srcFirst + 1u) * srcRowBytes > bandBytes) {
-            rows = std::max<uint32_t>(1u, rows / 2u);
-            hdrGeomBandSourceRange(gp, y0, rows, srcFirst, srcLast);
-        }
-        const uint32_t srcRows = srcLast - srcFirst + 1u;
-        const size_t srcPixels = static_cast<size_t>(srcRows) * srcW;
-        const size_t dstPixels = static_cast<size_t>(rows) * dstW;
-        const uint64_t srcPixelOffset64 = static_cast<uint64_t>(srcFirst) * srcW;
-        if (srcPixelOffset64 > std::numeric_limits<uint32_t>::max()) {
+    return runHdrBandedSpatial(
+        plan, input, srcW, output, dstW,
+        [&](const char* msg) {
             outUnsupported = true;
-            outErr = "Metal HDR geometry band offset overflow";
-            return false;
-        }
-        @autoreleasepool {
-            if (!ensureMetalShared(ctx.device, bandSrc, srcPixels * sizeof(RGB)) ||
-                !ensureMetalShared(ctx.device, bandDst, dstPixels * sizeof(RGB))) {
-                outUnsupported = true;
-                outErr = "Metal HDR geometry band buffer exceeds device limit";
-                return false;
+            outErr = std::string("Metal ") + msg;
+        },
+        [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
+            @autoreleasepool {
+                if (!ensureMetalShared(ctx.device, bandSrc, srcPixels * sizeof(RGB)) ||
+                    !ensureMetalShared(ctx.device, bandDst, dstPixels * sizeof(RGB))) {
+                    outUnsupported = true;
+                    outErr = "Metal HDR geometry band buffer exceeds device limit";
+                    return false;
+                }
+                std::memcpy(bandSrc.contents, srcPtr, srcPixels * sizeof(RGB));
+                const MetalBandParams band{slice.dstY0, slice.srcPixelOffset, slice.dstRows, 0u};
+                id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
+                id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+                [enc setBuffer:bandSrc offset:0 atIndex:0];
+                [enc setBuffer:bandDst offset:0 atIndex:1];
+                [enc setBytes:&gp length:sizeof(gp) atIndex:2];
+                [enc setBuffer:dummyStops offset:0 atIndex:3];
+                [enc setBytes:&band length:sizeof(band) atIndex:4];
+                dispatch1D(enc, ctx.geomPipe, dstPixels, 256u);
+                ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
+                [enc endEncoding];
+                if (!waitCommandBuffer(cmd, outErr)) return false;
+                std::memcpy(dstPtr, bandDst.contents, dstPixels * sizeof(RGB));
             }
-            std::memcpy(bandSrc.contents, input + static_cast<size_t>(srcFirst) * srcW, srcPixels * sizeof(RGB));
-            const MetalBandParams band{y0, static_cast<uint32_t>(srcPixelOffset64), rows, 0u};
-            id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
-            id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
-            [enc setBuffer:bandSrc offset:0 atIndex:0];
-            [enc setBuffer:bandDst offset:0 atIndex:1];
-            [enc setBytes:&gp length:sizeof(gp) atIndex:2];
-            [enc setBuffer:dummyStops offset:0 atIndex:3];
-            [enc setBytes:&band length:sizeof(band) atIndex:4];
-            dispatch1D(enc, ctx.geomPipe, dstPixels, 256u);
-            ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
-            [enc endEncoding];
-            if (!waitCommandBuffer(cmd, outErr)) return false;
-            std::memcpy(output + static_cast<size_t>(y0) * dstW, bandDst.contents, dstPixels * sizeof(RGB));
-        }
-        y0 += rows;
-    }
-    return true;
+            return true;
+        });
 }
 
 bool runMetalResampleHBanded(
@@ -591,47 +537,48 @@ bool runMetalResampleHBanded(
     const RGB* input,
     RGB* output,
     const HdrResampleGpuParams& rp,
-    size_t bandBytes,
+    const HdrBandBudget& budget,
     std::string& outErr,
     bool& outUnsupported) {
     const uint32_t srcW = rp.dims[0], srcH = rp.dims[1], dstW = rp.dims[2];
     if (srcW == 0u || srcH == 0u || dstW == 0u) return true;
-    const uint32_t maxBandRows = bandRowsForBudget(static_cast<size_t>(std::max(srcW, dstW)) * sizeof(RGB), bandBytes, srcH);
+    const HdrBandPlan plan = planHdrLinearBands(srcW, dstW, srcH, budget);
     id<MTLBuffer> bandSrc = nil;
     id<MTLBuffer> bandDst = nil;
     id<MTLBuffer> dummyStops = allocShared(ctx.device, 16u);
     if (!dummyStops) { outUnsupported = true; outErr = "Metal HDR resampleH dummy allocation failed"; return false; }
 
-    for (uint32_t y0 = 0u; y0 < srcH; ) {
-        checkProcessingCancellation();
-        const uint32_t rows = std::min(maxBandRows, srcH - y0);
-        const size_t srcPixels = static_cast<size_t>(rows) * srcW;
-        const size_t dstPixels = static_cast<size_t>(rows) * dstW;
-        @autoreleasepool {
-            if (!ensureMetalShared(ctx.device, bandSrc, srcPixels * sizeof(RGB)) ||
-                !ensureMetalShared(ctx.device, bandDst, dstPixels * sizeof(RGB))) {
-                outUnsupported = true;
-                outErr = "Metal HDR resampleH band buffer exceeds device limit";
-                return false;
+    return runHdrBandedSpatial(
+        plan, input, srcW, output, dstW,
+        [&](const char* msg) {
+            outUnsupported = true;
+            outErr = std::string("Metal ") + msg;
+        },
+        [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
+            @autoreleasepool {
+                if (!ensureMetalShared(ctx.device, bandSrc, srcPixels * sizeof(RGB)) ||
+                    !ensureMetalShared(ctx.device, bandDst, dstPixels * sizeof(RGB))) {
+                    outUnsupported = true;
+                    outErr = "Metal HDR resampleH band buffer exceeds device limit";
+                    return false;
+                }
+                std::memcpy(bandSrc.contents, srcPtr, srcPixels * sizeof(RGB));
+                const MetalBandParams band{0u, 0u, slice.dstRows, 0u};
+                id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
+                id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+                [enc setBuffer:bandSrc offset:0 atIndex:0];
+                [enc setBuffer:bandDst offset:0 atIndex:1];
+                [enc setBytes:&rp length:sizeof(rp) atIndex:2];
+                [enc setBuffer:dummyStops offset:0 atIndex:3];
+                [enc setBytes:&band length:sizeof(band) atIndex:4];
+                dispatch1D(enc, ctx.resampleHPipe, dstPixels, 256u);
+                ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
+                [enc endEncoding];
+                if (!waitCommandBuffer(cmd, outErr)) return false;
+                std::memcpy(dstPtr, bandDst.contents, dstPixels * sizeof(RGB));
             }
-            std::memcpy(bandSrc.contents, input + static_cast<size_t>(y0) * srcW, srcPixels * sizeof(RGB));
-            const MetalBandParams band{0u, 0u, rows, 0u};
-            id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
-            id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
-            [enc setBuffer:bandSrc offset:0 atIndex:0];
-            [enc setBuffer:bandDst offset:0 atIndex:1];
-            [enc setBytes:&rp length:sizeof(rp) atIndex:2];
-            [enc setBuffer:dummyStops offset:0 atIndex:3];
-            [enc setBytes:&band length:sizeof(band) atIndex:4];
-            dispatch1D(enc, ctx.resampleHPipe, dstPixels, 256u);
-            ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
-            [enc endEncoding];
-            if (!waitCommandBuffer(cmd, outErr)) return false;
-            std::memcpy(output + static_cast<size_t>(y0) * dstW, bandDst.contents, dstPixels * sizeof(RGB));
-        }
-        y0 += rows;
-    }
-    return true;
+            return true;
+        });
 }
 
 bool runMetalResampleVBanded(
@@ -639,61 +586,48 @@ bool runMetalResampleVBanded(
     const RGB* input,
     RGB* output,
     const HdrResampleGpuParams& rp,
-    size_t bandBytes,
+    const HdrBandBudget& budget,
     std::string& outErr,
     bool& outUnsupported) {
     const uint32_t dstW = rp.dims[2], srcH = rp.dims[1], dstH = rp.dims[3];
     if (dstW == 0u || srcH == 0u || dstH == 0u) return true;
-    const size_t rowBytes = static_cast<size_t>(dstW) * sizeof(RGB);
-    const uint32_t maxBandRows = bandRowsForBudget(rowBytes, bandBytes, dstH);
+    const HdrBandPlan plan = planHdrResampleVBands(dstW, srcH, dstH, budget);
     id<MTLBuffer> bandSrc = nil;
     id<MTLBuffer> bandDst = nil;
     id<MTLBuffer> dummyStops = allocShared(ctx.device, 16u);
     if (!dummyStops) { outUnsupported = true; outErr = "Metal HDR resampleV dummy allocation failed"; return false; }
 
-    for (uint32_t y0 = 0u; y0 < dstH; ) {
-        checkProcessingCancellation();
-        uint32_t rows = std::min(maxBandRows, dstH - y0);
-        uint32_t srcFirst = 0u, srcLast = srcH - 1u;
-        hdrResampleVBandSourceRange(srcH, dstH, y0, rows, srcFirst, srcLast);
-        while (rows > 1u && static_cast<size_t>(srcLast - srcFirst + 1u) * rowBytes > bandBytes) {
-            rows = std::max<uint32_t>(1u, rows / 2u);
-            hdrResampleVBandSourceRange(srcH, dstH, y0, rows, srcFirst, srcLast);
-        }
-        const uint32_t srcRows = srcLast - srcFirst + 1u;
-        const size_t srcPixels = static_cast<size_t>(srcRows) * dstW;
-        const size_t dstPixels = static_cast<size_t>(rows) * dstW;
-        const uint64_t srcPixelOffset64 = static_cast<uint64_t>(srcFirst) * dstW;
-        if (srcPixelOffset64 > std::numeric_limits<uint32_t>::max()) {
+    return runHdrBandedSpatial(
+        plan, input, dstW, output, dstW,
+        [&](const char* msg) {
             outUnsupported = true;
-            outErr = "Metal HDR resampleV band offset overflow";
-            return false;
-        }
-        @autoreleasepool {
-            if (!ensureMetalShared(ctx.device, bandSrc, srcPixels * sizeof(RGB)) ||
-                !ensureMetalShared(ctx.device, bandDst, dstPixels * sizeof(RGB))) {
-                outUnsupported = true;
-                outErr = "Metal HDR resampleV band buffer exceeds device limit";
-                return false;
+            outErr = std::string("Metal ") + msg;
+        },
+        [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
+            @autoreleasepool {
+                if (!ensureMetalShared(ctx.device, bandSrc, srcPixels * sizeof(RGB)) ||
+                    !ensureMetalShared(ctx.device, bandDst, dstPixels * sizeof(RGB))) {
+                    outUnsupported = true;
+                    outErr = "Metal HDR resampleV band buffer exceeds device limit";
+                    return false;
+                }
+                std::memcpy(bandSrc.contents, srcPtr, srcPixels * sizeof(RGB));
+                const MetalBandParams band{slice.dstY0, slice.srcPixelOffset, slice.dstRows, 0u};
+                id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
+                id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+                [enc setBuffer:bandSrc offset:0 atIndex:0];
+                [enc setBuffer:bandDst offset:0 atIndex:1];
+                [enc setBytes:&rp length:sizeof(rp) atIndex:2];
+                [enc setBuffer:dummyStops offset:0 atIndex:3];
+                [enc setBytes:&band length:sizeof(band) atIndex:4];
+                dispatch1D(enc, ctx.resampleVPipe, dstPixels, 256u);
+                ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
+                [enc endEncoding];
+                if (!waitCommandBuffer(cmd, outErr)) return false;
+                std::memcpy(dstPtr, bandDst.contents, dstPixels * sizeof(RGB));
             }
-            std::memcpy(bandSrc.contents, input + static_cast<size_t>(srcFirst) * dstW, srcPixels * sizeof(RGB));
-            const MetalBandParams band{y0, static_cast<uint32_t>(srcPixelOffset64), rows, 0u};
-            id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
-            id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
-            [enc setBuffer:bandSrc offset:0 atIndex:0];
-            [enc setBuffer:bandDst offset:0 atIndex:1];
-            [enc setBytes:&rp length:sizeof(rp) atIndex:2];
-            [enc setBuffer:dummyStops offset:0 atIndex:3];
-            [enc setBytes:&band length:sizeof(band) atIndex:4];
-            dispatch1D(enc, ctx.resampleVPipe, dstPixels, 256u);
-            ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
-            [enc endEncoding];
-            if (!waitCommandBuffer(cmd, outErr)) return false;
-            std::memcpy(output + static_cast<size_t>(y0) * dstW, bandDst.contents, dstPixels * sizeof(RGB));
-        }
-        y0 += rows;
-    }
-    return true;
+            return true;
+        });
 }
 
 bool runMetalEffectsBanded(
@@ -701,43 +635,45 @@ bool runMetalEffectsBanded(
     const RGB* input,
     RGB* output,
     const HdrEffectsGpuParams& fx,
-    size_t bandBytes,
+    const HdrBandBudget& budget,
     std::string& outErr,
     bool& outUnsupported) {
     const uint32_t w = fx.dims[0], h = fx.dims[1];
     if (w == 0u || h == 0u) return true;
-    const uint32_t maxBandRows = bandRowsForBudget(static_cast<size_t>(w) * sizeof(RGB), bandBytes, h);
+    const HdrBandPlan plan = planHdrLinearBands(w, w, h, budget);
     id<MTLBuffer> bandSrc = nil;
     id<MTLBuffer> bandDst = nil;
 
-    for (uint32_t y0 = 0u; y0 < h; ) {
-        checkProcessingCancellation();
-        const uint32_t rows = std::min(maxBandRows, h - y0);
-        const size_t pixels = static_cast<size_t>(rows) * w;
-        @autoreleasepool {
-            if (!ensureMetalShared(ctx.device, bandSrc, pixels * sizeof(RGB)) ||
-                !ensureMetalShared(ctx.device, bandDst, pixels * sizeof(RGB))) {
-                outUnsupported = true;
-                outErr = "Metal HDR effects band buffer exceeds device limit";
-                return false;
+    return runHdrBandedSpatial(
+        plan, input, w, output, w,
+        [&](const char* msg) {
+            outUnsupported = true;
+            outErr = std::string("Metal ") + msg;
+        },
+        [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
+            @autoreleasepool {
+                if (!ensureMetalShared(ctx.device, bandSrc, srcPixels * sizeof(RGB)) ||
+                    !ensureMetalShared(ctx.device, bandDst, dstPixels * sizeof(RGB))) {
+                    outUnsupported = true;
+                    outErr = "Metal HDR effects band buffer exceeds device limit";
+                    return false;
+                }
+                std::memcpy(bandSrc.contents, srcPtr, srcPixels * sizeof(RGB));
+                const MetalBandParams band{slice.dstY0, 0u, slice.dstRows, 0u};
+                id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
+                id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+                [enc setBuffer:bandSrc offset:0 atIndex:0];
+                [enc setBuffer:bandDst offset:0 atIndex:1];
+                [enc setBytes:&fx length:sizeof(fx) atIndex:2];
+                [enc setBytes:&band length:sizeof(band) atIndex:3];
+                dispatch1D(enc, ctx.effectsPipe, dstPixels, 256u);
+                ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
+                [enc endEncoding];
+                if (!waitCommandBuffer(cmd, outErr)) return false;
+                std::memcpy(dstPtr, bandDst.contents, dstPixels * sizeof(RGB));
             }
-            std::memcpy(bandSrc.contents, input + static_cast<size_t>(y0) * w, pixels * sizeof(RGB));
-            const MetalBandParams band{y0, 0u, rows, 0u};
-            id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
-            id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
-            [enc setBuffer:bandSrc offset:0 atIndex:0];
-            [enc setBuffer:bandDst offset:0 atIndex:1];
-            [enc setBytes:&fx length:sizeof(fx) atIndex:2];
-            [enc setBytes:&band length:sizeof(band) atIndex:3];
-            dispatch1D(enc, ctx.effectsPipe, pixels, 256u);
-            ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
-            [enc endEncoding];
-            if (!waitCommandBuffer(cmd, outErr)) return false;
-            std::memcpy(output + static_cast<size_t>(y0) * w, bandDst.contents, pixels * sizeof(RGB));
-        }
-        y0 += rows;
-    }
-    return true;
+            return true;
+        });
 }
 
 bool runMetalPlanePipeline(
@@ -759,127 +695,46 @@ bool runMetalPlanePipeline(
     const uint64_t outCount = static_cast<uint64_t>(plan.outWidth) * plan.outHeight;
     const uint64_t maxPixels = std::max({srcCount, editCount, geomCount, resampHCount, outCount, uint64_t(1)});
     const size_t workBytes = static_cast<size_t>(maxPixels) * sizeof(RGB);
-    const bool needsLaterStages = plan.hasNonIntegerGeometry || plan.needsResize || plan.hasDetail ||
-        plan.hasEffects || plan.hasOutputSharpening;
-    const size_t budget = effectiveMetalHdrBudget(ctx);
-    const size_t maxBufLen = static_cast<size_t>([ctx.device maxBufferLength]);
-    const size_t estBytes = static_cast<size_t>(srcCount) * sizeof(RGB) +
-        workBytes * (needsLaterStages ? 2u : 1u) +
-        (plan.hasDetail ? static_cast<size_t>(outCount) * sizeof(float) : 0u);
+    const NSUInteger editTpg = clampMetalPow2Threads(ctx.editPipe, 256u);
+    if (editTpg == 0u) {
+        outUnsupported = true;
+        outErr = "Metal HDR edit pipeline reported zero threadgroup capacity";
+        return false;
+    }
+    const HdrBandBudget budget = effectiveMetalHdrBudget(ctx);
 
-    if (estBytes > budget || workBytes > maxBufLen || static_cast<size_t>(srcCount) * sizeof(RGB) > maxBufLen) {
-        const size_t bandBytes = std::min<size_t>(kHdrBandBytes, budget);
-        const bool canReuseDst = reusableDstPlane && reusableDstPlane->pixels.size() == outCount;
-        const bool editOnly = !needsLaterStages;
-
-        ImageData curHost;
-        float editPeak = 1.0f;
-        if (editOnly && canReuseDst && plan.editParams.meta[2] == 0u) {
-            reusableDstPlane->width = plan.editWidth;
-            reusableDstPlane->height = plan.editHeight;
-            if (!runMetalEditBanded(ctx, srcPlane, plan, lutBuf, reusableDstPlane->pixels.data(),
-                    outEditedHeadroom ? &editPeak : nullptr, bandBytes, outErr, outFailureKind, outUnsupported)) {
-                return false;
+    if (hdrShouldBandPlanePipeline(plan, static_cast<size_t>(editTpg), budget)) {
+        struct MetalBandedOps {
+            MetalHdrContext& ctx_;
+            id<MTLBuffer> lutBuf_;
+            std::string& outErr_;
+            int& outFailureKind_;
+            bool& outUnsupported_;
+            bool edit(const ImageData& src, const HdrGpuRenderPlan& p, RGB* dst, float* peak, const HdrBandBudget& b) {
+                return runMetalEditBanded(ctx_, src, p, lutBuf_, dst, peak, b, outErr_, outFailureKind_, outUnsupported_);
             }
-            outPlane = std::move(*reusableDstPlane);
-        } else {
-            curHost = ImageData(plan.editWidth, plan.editHeight);
-            if (!runMetalEditBanded(ctx, srcPlane, plan, lutBuf, curHost.pixels.data(),
-                    (outEditedHeadroom && editOnly) ? &editPeak : nullptr, bandBytes, outErr, outFailureKind, outUnsupported)) {
-                return false;
+            bool geom(const RGB* src, RGB* dst, const HdrGeomGpuParams& gp, const HdrBandBudget& b) {
+                return runMetalGeomBanded(ctx_, src, dst, gp, b, outErr_, outUnsupported_);
             }
-            if (editOnly) {
-                if (canReuseDst) {
-                    reusableDstPlane->width = plan.outWidth;
-                    reusableDstPlane->height = plan.outHeight;
-                    std::memcpy(reusableDstPlane->pixels.data(), curHost.pixels.data(), static_cast<size_t>(outCount) * sizeof(RGB));
-                    outPlane = std::move(*reusableDstPlane);
-                } else {
-                    outPlane = std::move(curHost);
-                }
+            bool resampleH(const RGB* src, RGB* dst, const HdrResampleGpuParams& rp, const HdrBandBudget& b) {
+                return runMetalResampleHBanded(ctx_, src, dst, rp, b, outErr_, outUnsupported_);
             }
-        }
-
-        if (!editOnly) {
-            if (plan.hasNonIntegerGeometry) {
-                ImageData nextHost(plan.geomWidth, plan.geomHeight);
-                if (!runMetalGeomBanded(ctx, curHost.pixels.data(), nextHost.pixels.data(),
-                        plan.geomParams, bandBytes, outErr, outUnsupported)) {
-                    return false;
-                }
-                curHost = std::move(nextHost);
+            bool resampleV(const RGB* src, RGB* dst, const HdrResampleGpuParams& rp, const HdrBandBudget& b) {
+                return runMetalResampleVBanded(ctx_, src, dst, rp, b, outErr_, outUnsupported_);
             }
-            if (plan.needsResize) {
-                if (plan.outWidth != plan.geomWidth) {
-                    ImageData nextHost(plan.outWidth, plan.geomHeight);
-                    if (!runMetalResampleHBanded(ctx, curHost.pixels.data(), nextHost.pixels.data(),
-                            plan.resampleParams, bandBytes, outErr, outUnsupported)) {
-                        return false;
-                    }
-                    curHost = std::move(nextHost);
-                }
-                if (plan.outHeight != plan.geomHeight) {
-                    ImageData nextHost(plan.outWidth, plan.outHeight);
-                    if (!runMetalResampleVBanded(ctx, curHost.pixels.data(), nextHost.pixels.data(),
-                            plan.resampleParams, bandBytes, outErr, outUnsupported)) {
-                        return false;
-                    }
-                    curHost = std::move(nextHost);
-                }
+            bool detail(const RGB* src, RGB* dst, int w, int h, const HDRDetailOptions& d,
+                        const float* veil, float peakLimit, const HdrBandBudget& b) {
+                return runMetalDetailBanded(ctx_, src, dst, w, h, d, veil, peakLimit, b, outErr_, outUnsupported_);
             }
-            if (plan.hasDetail) {
-                ImageData nextHost(plan.outWidth, plan.outHeight);
-                if (!runMetalDetailBanded(ctx, curHost.pixels.data(), nextHost.pixels.data(),
-                        plan.outWidth, plan.outHeight, options.detail, nullptr, plan.peakLimit, bandBytes,
-                        outErr, outUnsupported)) {
-                    return false;
-                }
-                curHost = std::move(nextHost);
+            bool effects(const RGB* src, RGB* dst, const HdrEffectsGpuParams& fx, const HdrBandBudget& b) {
+                return runMetalEffectsBanded(ctx_, src, dst, fx, b, outErr_, outUnsupported_);
             }
-            if (plan.hasEffects) {
-                ImageData nextHost(plan.outWidth, plan.outHeight);
-                if (!runMetalEffectsBanded(ctx, curHost.pixels.data(), nextHost.pixels.data(),
-                        plan.effectsParams, bandBytes, outErr, outUnsupported)) {
-                    return false;
-                }
-                curHost = std::move(nextHost);
+            bool outputSharpen(const RGB* src, RGB* dst, int w, int h, const HdrDetailGpuParams& dp, const HdrBandBudget& b) {
+                return runMetalOutputSharpenBanded(ctx_, src, dst, w, h, dp, b, outErr_, outUnsupported_);
             }
-            if (plan.hasOutputSharpening) {
-                ImageData nextHost(plan.outWidth, plan.outHeight);
-                if (!runMetalOutputSharpenBanded(ctx, curHost.pixels.data(), nextHost.pixels.data(),
-                        plan.outWidth, plan.outHeight, plan.outputSharpenParams, bandBytes, outErr, outUnsupported)) {
-                    return false;
-                }
-                curHost = std::move(nextHost);
-            }
-            if (canReuseDst) {
-                reusableDstPlane->width = plan.outWidth;
-                reusableDstPlane->height = plan.outHeight;
-                std::memcpy(reusableDstPlane->pixels.data(), curHost.pixels.data(), static_cast<size_t>(outCount) * sizeof(RGB));
-                outPlane = std::move(*reusableDstPlane);
-            } else {
-                outPlane = std::move(curHost);
-            }
-        }
-
-        if (outEditedHeadroom) {
-            if (editOnly) {
-                *outEditedHeadroom = editPeak;
-            } else {
-                float peak = 1.0f;
-                for (const auto& p : outPlane.pixels) {
-                    const float lum = 0.2126f * p.r + 0.7152f * p.g + 0.0722f * p.b;
-                    if (!std::isfinite(lum)) {
-                        outFailureKind = 2;
-                        outErr = "HDR processing produced nonfinite output";
-                        return false;
-                    }
-                    peak = std::max(peak, lum);
-                }
-                *outEditedHeadroom = peak;
-            }
-        }
-        return true;
+        } ops{ctx, lutBuf, outErr, outFailureKind, outUnsupported};
+        return runHdrBandedPlanePipeline(
+            srcPlane, reusableDstPlane, options, plan, budget, outEditedHeadroom, outPlane, ops);
     }
 
     id<MTLBuffer> bufA = allocShared(ctx.device, static_cast<size_t>(srcCount) * sizeof(RGB), srcPlane.pixels.data());
@@ -898,13 +753,7 @@ bool runMetalPlanePipeline(
     id<MTLBuffer> errBuf = allocShared(ctx.device, 16u);
     std::memset(errBuf.contents, 0, 16u);
 
-    const NSUInteger tpg = clampMetalPow2Threads(ctx.editPipe, 256u);
-    if (tpg == 0u) {
-        outUnsupported = true;
-        outErr = "Metal HDR edit pipeline reported zero threadgroup capacity";
-        return false;
-    }
-    const NSUInteger editGroups = std::max<NSUInteger>(1u, static_cast<NSUInteger>((editCount + tpg - 1u) / tpg));
+    const NSUInteger editGroups = std::max<NSUInteger>(1u, static_cast<NSUInteger>((editCount + editTpg - 1u) / editTpg));
     id<MTLBuffer> peakBuf = allocShared(ctx.device, static_cast<size_t>(editGroups) * sizeof(float));
     if (!peakBuf) {
         outUnsupported = true;
@@ -931,7 +780,7 @@ bool runMetalPlanePipeline(
         [enc setBuffer:peakBuf offset:0 atIndex:6];
         [enc setBytes:&fullBand length:sizeof(fullBand) atIndex:7];
         [enc setComputePipelineState:ctx.editPipe];
-        [enc dispatchThreadgroups:MTLSizeMake(editGroups, 1, 1) threadsPerThreadgroup:MTLSizeMake(tpg, 1, 1)];
+        [enc dispatchThreadgroups:MTLSizeMake(editGroups, 1, 1) threadsPerThreadgroup:MTLSizeMake(editTpg, 1, 1)];
 
         std::swap(bufA, bufB);
         if (bufB.length < workBytes) {
@@ -1156,13 +1005,12 @@ bool metalHdrRenderDetail(
     @autoreleasepool {
         const size_t count = static_cast<size_t>(plan.width) * plan.height;
         const size_t bytes = count * sizeof(RGB);
-        const size_t budget = effectiveMetalHdrBudget(ctx);
-        const size_t maxBufLen = static_cast<size_t>([ctx.device maxBufferLength]);
+        const HdrBandBudget budget = effectiveMetalHdrBudget(ctx);
         const float veil = static_cast<float>(plan.veil);
-        if (bytes * 2u + count * sizeof(float) > budget || bytes > maxBufLen) {
+        if (hdrShouldBandDetail(static_cast<uint32_t>(plan.width), static_cast<uint32_t>(plan.height), budget)) {
             bool unsupported = false;
             if (!runMetalDetailBanded(ctx, input, output, plan.width, plan.height, plan.settings,
-                    &veil, static_cast<float>(plan.peak), std::min<size_t>(kHdrBandBytes, budget), err, unsupported)) {
+                    &veil, static_cast<float>(plan.peak), budget, err, unsupported)) {
                 outcome = {false, !unsupported, HdrGpuBackend::Metal, err};
                 return false;
             }
@@ -1201,12 +1049,10 @@ bool metalHdrRenderOutputSharpening(
         const size_t count = static_cast<size_t>(width) * height;
         const size_t bytes = count * sizeof(RGB);
         const HdrDetailGpuParams dp = buildHdrOutputSharpenGpuParams(width, height, level, static_cast<float>(peak));
-        const size_t budget = effectiveMetalHdrBudget(ctx);
-        const size_t maxBufLen = static_cast<size_t>([ctx.device maxBufferLength]);
-        if (bytes * 2u > budget || bytes > maxBufLen) {
+        const HdrBandBudget budget = effectiveMetalHdrBudget(ctx);
+        if (hdrShouldBandOutputSharpen(static_cast<uint32_t>(width), static_cast<uint32_t>(height), budget)) {
             bool unsupported = false;
-            if (!runMetalOutputSharpenBanded(ctx, input, output, width, height, dp,
-                    std::min<size_t>(kHdrBandBytes, budget), err, unsupported)) {
+            if (!runMetalOutputSharpenBanded(ctx, input, output, width, height, dp, budget, err, unsupported)) {
                 outcome = {false, !unsupported, HdrGpuBackend::Metal, err};
                 return false;
             }
@@ -1251,8 +1097,7 @@ bool metalHdrAnalyzeLuminance(
     }
     @autoreleasepool {
         const size_t count = static_cast<size_t>(width) * height;
-        const size_t budget = effectiveMetalHdrBudget(ctx);
-        const size_t maxBufLen = static_cast<size_t>([ctx.device maxBufferLength]);
+        const HdrBandBudget budget = effectiveMetalHdrBudget(ctx);
         const NSUInteger tpg = clampMetalPow2Threads(ctx.analyzePipe, 256u);
         if (tpg == 0u) {
             outcome = {false, false, HdrGpuBackend::Metal, "Metal HDR analyze pipeline reported zero threadgroup capacity"};
@@ -1260,9 +1105,7 @@ bool metalHdrAnalyzeLuminance(
         }
         const HdrDisplayGpuParams dp = buildHdrDisplayGpuParams(
             static_cast<int>(width), static_cast<int>(height), 1.0f, 1.0f, 0u, 0u);
-        if (count * sizeof(RGB) > budget || count * sizeof(RGB) > maxBufLen) {
-            const size_t bandBytes = std::min<size_t>(kHdrBandBytes, budget);
-            const uint32_t maxBandRows = bandRowsForBudget(static_cast<size_t>(width) * sizeof(RGB), bandBytes, height);
+        if (hdrShouldBandAnalyze(width, height, static_cast<size_t>(tpg), budget)) {
             id<MTLBuffer> binsBuf = allocShared(ctx.device, 258u * sizeof(uint32_t));
             if (!binsBuf) {
                 outcome = {false, false, HdrGpuBackend::Metal, "Metal analyze bins allocation failed"};
@@ -1272,39 +1115,41 @@ bool metalHdrAnalyzeLuminance(
             id<MTLBuffer> bandSrc = nil;
             id<MTLBuffer> peakBuf = nil;
             float peak = 1.0f;
-            for (uint32_t y0 = 0u; y0 < height; ) {
-                checkProcessingCancellation();
-                const uint32_t rows = std::min(maxBandRows, height - y0);
-                const size_t bandPixels = static_cast<size_t>(rows) * width;
-                const NSUInteger groups = std::max<NSUInteger>(1u, static_cast<NSUInteger>((bandPixels + tpg - 1u) / tpg));
-                @autoreleasepool {
-                    if (!ensureMetalShared(ctx.device, bandSrc, bandPixels * sizeof(RGB)) ||
-                        !ensureMetalShared(ctx.device, peakBuf, static_cast<size_t>(groups) * sizeof(float))) {
-                        outcome = {false, false, HdrGpuBackend::Metal, "Metal analyze band buffer exceeds device limit"};
-                        return false;
+            bool ok = runHdrBandedAnalyze(
+                packedRgb, width, height, budget, peak,
+                [&](const char* msg) { outcome = {false, false, HdrGpuBackend::Metal, std::string("Metal ") + msg}; },
+                [&](const HdrBandSlice& slice, const float* bandRgb, size_t bandPixels, float& bandPeak) {
+                    const NSUInteger groups = std::max<NSUInteger>(
+                        1u, static_cast<NSUInteger>((bandPixels + tpg - 1u) / tpg));
+                    @autoreleasepool {
+                        if (!ensureMetalShared(ctx.device, bandSrc, bandPixels * sizeof(RGB)) ||
+                            !ensureMetalShared(ctx.device, peakBuf, static_cast<size_t>(groups) * sizeof(float))) {
+                            outcome = {false, false, HdrGpuBackend::Metal, "Metal analyze band buffer exceeds device limit"};
+                            return false;
+                        }
+                        std::memcpy(bandSrc.contents, bandRgb, bandPixels * sizeof(RGB));
+                        const MetalBandParams band{slice.dstY0, 0u, slice.dstRows, 0u};
+                        id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
+                        id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+                        [enc setBuffer:bandSrc offset:0 atIndex:0];
+                        [enc setBuffer:binsBuf offset:0 atIndex:1];
+                        [enc setBuffer:peakBuf offset:0 atIndex:2];
+                        [enc setBytes:&dp length:sizeof(dp) atIndex:3];
+                        [enc setBytes:&band length:sizeof(band) atIndex:4];
+                        [enc setComputePipelineState:ctx.analyzePipe];
+                        [enc dispatchThreadgroups:MTLSizeMake(groups, 1, 1) threadsPerThreadgroup:MTLSizeMake(tpg, 1, 1)];
+                        ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
+                        [enc endEncoding];
+                        if (!waitCommandBuffer(cmd, err)) {
+                            outcome = {false, true, HdrGpuBackend::Metal, err};
+                            return false;
+                        }
+                        const auto* groupPeaks = static_cast<const float*>(peakBuf.contents);
+                        for (NSUInteger i = 0; i < groups; ++i) bandPeak = std::max(bandPeak, groupPeaks[i]);
                     }
-                    std::memcpy(bandSrc.contents, packedRgb + static_cast<size_t>(y0) * width * 3u, bandPixels * sizeof(RGB));
-                    const MetalBandParams band{y0, 0u, rows, 0u};
-                    id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
-                    id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
-                    [enc setBuffer:bandSrc offset:0 atIndex:0];
-                    [enc setBuffer:binsBuf offset:0 atIndex:1];
-                    [enc setBuffer:peakBuf offset:0 atIndex:2];
-                    [enc setBytes:&dp length:sizeof(dp) atIndex:3];
-                    [enc setBytes:&band length:sizeof(band) atIndex:4];
-                    [enc setComputePipelineState:ctx.analyzePipe];
-                    [enc dispatchThreadgroups:MTLSizeMake(groups, 1, 1) threadsPerThreadgroup:MTLSizeMake(tpg, 1, 1)];
-                    ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
-                    [enc endEncoding];
-                    if (!waitCommandBuffer(cmd, err)) {
-                        outcome = {false, true, HdrGpuBackend::Metal, err};
-                        return false;
-                    }
-                    const auto* groupPeaks = static_cast<const float*>(peakBuf.contents);
-                    for (NSUInteger i = 0; i < groups; ++i) peak = std::max(peak, groupPeaks[i]);
-                }
-                y0 += rows;
-            }
+                    return true;
+                });
+            if (!ok) return false;
             const auto* bins = static_cast<const uint32_t*>(binsBuf.contents);
             if (bins[257] != 0u) {
                 outcome = {true, true, HdrGpuBackend::Metal, "Nonfinite HDR pixel"};
@@ -1377,17 +1222,12 @@ bool metalHdrMapDisplay(
         const size_t count = static_cast<size_t>(width) * height;
         const size_t pixelRowBytes = static_cast<size_t>(width) * ((flags & kDisplayBgra8Srgb) ? 4u : 8u);
         const size_t outputBytes = static_cast<size_t>(height - 1u) * dstStride + pixelRowBytes;
-        const size_t budget = effectiveMetalHdrBudget(ctx);
-        const size_t maxBufLen = static_cast<size_t>([ctx.device maxBufferLength]);
+        const HdrBandBudget budget = effectiveMetalHdrBudget(ctx);
         const HdrDisplayGpuParams dp = buildHdrDisplayGpuParams(
             static_cast<int>(width), static_cast<int>(height),
             displayHeadroom, contentHeadroom, flags, static_cast<uint32_t>(dstStride));
 
-        if (count * sizeof(RGB) * 2u + outputBytes > budget ||
-            count * sizeof(RGB) > maxBufLen || outputBytes > maxBufLen) {
-            const size_t bandBytes = std::min<size_t>(kHdrBandBytes, budget);
-            const size_t rowCost = std::max(static_cast<size_t>(width) * sizeof(RGB), dstStride);
-            const uint32_t maxBandRows = bandRowsForBudget(rowCost, bandBytes, height);
+        if (hdrShouldBandDisplay(width, height, dstStride, pixelRowBytes, budget)) {
             id<MTLBuffer> hdrBuf = nil;
             id<MTLBuffer> sdrBuf = nil;
             id<MTLBuffer> outBuf = nil;
@@ -1397,58 +1237,60 @@ bool metalHdrMapDisplay(
                 return false;
             }
             const uint32_t initFlags[4]{0xFFFFFFFFu, 0xFFFFFFFFu, 0u, 0u};
-            for (uint32_t y0 = 0u; y0 < height; ) {
-                checkProcessingCancellation();
-                const uint32_t rows = std::min(maxBandRows, height - y0);
-                const size_t bandPixels = static_cast<size_t>(rows) * width;
-                const size_t bandOutBytes = static_cast<size_t>(rows - 1u) * dstStride + pixelRowBytes;
-                @autoreleasepool {
-                    if (!ensureMetalShared(ctx.device, hdrBuf, bandPixels * sizeof(RGB)) ||
-                        !ensureMetalShared(ctx.device, sdrBuf, bandPixels * sizeof(RGB)) ||
-                        !ensureMetalShared(ctx.device, outBuf, bandOutBytes)) {
-                        outcome = {false, false, HdrGpuBackend::Metal, "Metal display band buffer exceeds device limit"};
-                        return false;
-                    }
-                    std::memcpy(hdrBuf.contents, packedHdr + static_cast<size_t>(y0) * width, bandPixels * sizeof(RGB));
-                    std::memcpy(sdrBuf.contents, packedSdr + static_cast<size_t>(y0) * width, bandPixels * sizeof(RGB));
-                    std::memcpy(errBuf.contents, initFlags, sizeof(initFlags));
-                    const MetalBandParams band{y0, 0u, rows, 0u};
-                    id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
-                    id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
-                    [enc setBuffer:hdrBuf offset:0 atIndex:0];
-                    [enc setBuffer:sdrBuf offset:0 atIndex:1];
-                    [enc setBuffer:outBuf offset:0 atIndex:2];
-                    [enc setBuffer:errBuf offset:0 atIndex:3];
-                    [enc setBytes:&dp length:sizeof(dp) atIndex:4];
-                    [enc setBytes:&band length:sizeof(band) atIndex:5];
-                    dispatch1D(enc, ctx.displayPipe, bandPixels, 256u);
-                    ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
-                    [enc endEncoding];
-                    if (!waitCommandBuffer(cmd, err)) {
-                        outcome = {false, true, HdrGpuBackend::Metal, err};
-                        return false;
-                    }
-                    const auto* e = static_cast<const uint32_t*>(errBuf.contents);
-                    if (e[0] != 0xFFFFFFFFu || e[1] != 0xFFFFFFFFu) {
-                        if (e[1] < e[0]) {
-                            outResult = DisplayResult::Unrepresentable;
-                            outcome = {true, true, HdrGpuBackend::Metal, "Half-float overflow"};
-                        } else {
-                            outResult = DisplayResult::NonFinite;
-                            outcome = {true, true, HdrGpuBackend::Metal, "Nonfinite HDR display input"};
+            bool hitError = false;
+            bool ok = runHdrBandedDisplay(
+                packedHdr, packedSdr, width, height, dst, dstStride, pixelRowBytes, budget,
+                [&](const char* msg) { outcome = {false, false, HdrGpuBackend::Metal, std::string("Metal ") + msg}; },
+                [&](const HdrBandSlice& slice, const RGB* hdrPtr, const RGB* sdrPtr,
+                    size_t bandPixels, size_t bandOutBytes, std::vector<uint8_t>&,
+                    const uint8_t*& bandOutPtr, bool& earlyStop) {
+                    @autoreleasepool {
+                        if (!ensureMetalShared(ctx.device, hdrBuf, bandPixels * sizeof(RGB)) ||
+                            !ensureMetalShared(ctx.device, sdrBuf, bandPixels * sizeof(RGB)) ||
+                            !ensureMetalShared(ctx.device, outBuf, bandOutBytes)) {
+                            outcome = {false, false, HdrGpuBackend::Metal, "Metal display band buffer exceeds device limit"};
+                            return false;
                         }
-                        return true;
+                        std::memcpy(hdrBuf.contents, hdrPtr, bandPixels * sizeof(RGB));
+                        std::memcpy(sdrBuf.contents, sdrPtr, bandPixels * sizeof(RGB));
+                        std::memcpy(errBuf.contents, initFlags, sizeof(initFlags));
+                        const MetalBandParams band{slice.dstY0, 0u, slice.dstRows, 0u};
+                        id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
+                        id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+                        [enc setBuffer:hdrBuf offset:0 atIndex:0];
+                        [enc setBuffer:sdrBuf offset:0 atIndex:1];
+                        [enc setBuffer:outBuf offset:0 atIndex:2];
+                        [enc setBuffer:errBuf offset:0 atIndex:3];
+                        [enc setBytes:&dp length:sizeof(dp) atIndex:4];
+                        [enc setBytes:&band length:sizeof(band) atIndex:5];
+                        dispatch1D(enc, ctx.displayPipe, bandPixels, 256u);
+                        ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
+                        [enc endEncoding];
+                        if (!waitCommandBuffer(cmd, err)) {
+                            outcome = {false, true, HdrGpuBackend::Metal, err};
+                            return false;
+                        }
+                        const auto* e = static_cast<const uint32_t*>(errBuf.contents);
+                        if (e[0] != 0xFFFFFFFFu || e[1] != 0xFFFFFFFFu) {
+                            if (e[1] < e[0]) {
+                                outResult = DisplayResult::Unrepresentable;
+                                outcome = {true, true, HdrGpuBackend::Metal, "Half-float overflow"};
+                            } else {
+                                outResult = DisplayResult::NonFinite;
+                                outcome = {true, true, HdrGpuBackend::Metal, "Nonfinite HDR display input"};
+                            }
+                            hitError = true;
+                            earlyStop = true;
+                            return true;
+                        }
+                        bandOutPtr = static_cast<const uint8_t*>(outBuf.contents);
                     }
-                    const auto* srcBytes = static_cast<const uint8_t*>(outBuf.contents);
-                    for (uint32_t ly = 0u; ly < rows; ++ly) {
-                        std::memcpy(dst + static_cast<size_t>(y0 + ly) * dstStride,
-                                    srcBytes + static_cast<size_t>(ly) * dstStride,
-                                    pixelRowBytes);
-                    }
-                }
-                y0 += rows;
+                    return true;
+                });
+            if (!ok) return false;
+            if (!hitError) {
+                outcome = {true, true, HdrGpuBackend::Metal, {}};
             }
-            outcome = {true, true, HdrGpuBackend::Metal, {}};
             return true;
         }
         id<MTLBuffer> hdrBuf = allocShared(ctx.device, count * sizeof(RGB), packedHdr);
@@ -1564,8 +1406,7 @@ bool metalHdrMapDisplaySurface(
             return false;
         }
         const size_t count = static_cast<size_t>(width) * height;
-        const size_t budget = effectiveMetalHdrBudget(ctx);
-        const size_t maxBufLen = static_cast<size_t>([ctx.device maxBufferLength]);
+        const HdrBandBudget budget = effectiveMetalHdrBudget(ctx);
         const HdrDisplayGpuParams dp = buildHdrDisplayGpuParams(
             static_cast<int>(width), static_cast<int>(height),
             displayHeadroom, contentHeadroom, flags, static_cast<uint32_t>(surfRow));
@@ -1573,9 +1414,7 @@ bool metalHdrMapDisplaySurface(
         const NSUInteger tx = std::min<NSUInteger>(16u, maxT);
         const NSUInteger ty = std::max<NSUInteger>(1u, std::min<NSUInteger>(16u, maxT / tx));
 
-        if (count * sizeof(RGB) * 2u > budget || count * sizeof(RGB) > maxBufLen) {
-            const size_t bandBytes = std::min<size_t>(kHdrBandBytes, budget);
-            const uint32_t maxBandRows = bandRowsForBudget(static_cast<size_t>(width) * sizeof(RGB), bandBytes, height);
+        if (hdrShouldBandDisplaySurface(width, height, budget)) {
             id<MTLBuffer> hdrBuf = nil;
             id<MTLBuffer> sdrBuf = nil;
             id<MTLBuffer> errBuf = allocShared(ctx.device, 16u);
@@ -1584,52 +1423,59 @@ bool metalHdrMapDisplaySurface(
                 return false;
             }
             const uint32_t initFlags[4]{0xFFFFFFFFu, 0xFFFFFFFFu, 0u, 0u};
-            for (uint32_t y0 = 0u; y0 < height; ) {
-                checkProcessingCancellation();
-                const uint32_t rows = std::min(maxBandRows, height - y0);
-                const size_t bandPixels = static_cast<size_t>(rows) * width;
-                @autoreleasepool {
-                    if (!ensureMetalShared(ctx.device, hdrBuf, bandPixels * sizeof(RGB)) ||
-                        !ensureMetalShared(ctx.device, sdrBuf, bandPixels * sizeof(RGB))) {
-                        outcome = {false, false, HdrGpuBackend::Metal, "Metal display surface band buffer exceeds device limit"};
-                        return false;
-                    }
-                    std::memcpy(hdrBuf.contents, packedHdr + static_cast<size_t>(y0) * width, bandPixels * sizeof(RGB));
-                    std::memcpy(sdrBuf.contents, packedSdr + static_cast<size_t>(y0) * width, bandPixels * sizeof(RGB));
-                    std::memcpy(errBuf.contents, initFlags, sizeof(initFlags));
-                    const MetalBandParams band{y0, 0u, rows, 0u};
-                    id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
-                    id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
-                    [enc setComputePipelineState:ctx.displayTexturePipe];
-                    [enc setBuffer:hdrBuf offset:0 atIndex:0];
-                    [enc setBuffer:sdrBuf offset:0 atIndex:1];
-                    [enc setTexture:outTex atIndex:0];
-                    [enc setBuffer:errBuf offset:0 atIndex:2];
-                    [enc setBytes:&dp length:sizeof(dp) atIndex:3];
-                    [enc setBytes:&band length:sizeof(band) atIndex:4];
-                    [enc dispatchThreadgroups:MTLSizeMake((width + tx - 1u) / tx, (rows + ty - 1u) / ty, 1u)
-                        threadsPerThreadgroup:MTLSizeMake(tx, ty, 1u)];
-                    ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
-                    [enc endEncoding];
-                    if (!waitCommandBuffer(cmd, err)) {
-                        outcome = {false, true, HdrGpuBackend::Metal, err};
-                        return false;
-                    }
-                    const auto* e = static_cast<const uint32_t*>(errBuf.contents);
-                    if (e[0] != 0xFFFFFFFFu || e[1] != 0xFFFFFFFFu) {
-                        if (e[1] < e[0]) {
-                            outResult = DisplayResult::Unrepresentable;
-                            outcome = {true, true, HdrGpuBackend::Metal, "Half-float overflow"};
-                        } else {
-                            outResult = DisplayResult::NonFinite;
-                            outcome = {true, true, HdrGpuBackend::Metal, "Nonfinite HDR display input"};
+            bool hitError = false;
+            bool ok = runHdrBandedDisplaySurface(
+                packedHdr, packedSdr, width, height, budget,
+                [&](const char* msg) { outcome = {false, false, HdrGpuBackend::Metal, std::string("Metal ") + msg}; },
+                [&](const HdrBandSlice& slice, const RGB* hdrPtr, const RGB* sdrPtr,
+                    size_t bandPixels, bool& earlyStop) {
+                    @autoreleasepool {
+                        if (!ensureMetalShared(ctx.device, hdrBuf, bandPixels * sizeof(RGB)) ||
+                            !ensureMetalShared(ctx.device, sdrBuf, bandPixels * sizeof(RGB))) {
+                            outcome = {false, false, HdrGpuBackend::Metal, "Metal display surface band buffer exceeds device limit"};
+                            return false;
                         }
-                        return true;
+                        std::memcpy(hdrBuf.contents, hdrPtr, bandPixels * sizeof(RGB));
+                        std::memcpy(sdrBuf.contents, sdrPtr, bandPixels * sizeof(RGB));
+                        std::memcpy(errBuf.contents, initFlags, sizeof(initFlags));
+                        const MetalBandParams band{slice.dstY0, 0u, slice.dstRows, 0u};
+                        id<MTLCommandBuffer> cmd = [ctx.queue commandBuffer];
+                        id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
+                        [enc setComputePipelineState:ctx.displayTexturePipe];
+                        [enc setBuffer:hdrBuf offset:0 atIndex:0];
+                        [enc setBuffer:sdrBuf offset:0 atIndex:1];
+                        [enc setTexture:outTex atIndex:0];
+                        [enc setBuffer:errBuf offset:0 atIndex:2];
+                        [enc setBytes:&dp length:sizeof(dp) atIndex:3];
+                        [enc setBytes:&band length:sizeof(band) atIndex:4];
+                        [enc dispatchThreadgroups:MTLSizeMake((width + tx - 1u) / tx, (slice.dstRows + ty - 1u) / ty, 1u)
+                            threadsPerThreadgroup:MTLSizeMake(tx, ty, 1u)];
+                        ctx.bandedDispatches.fetch_add(1u, std::memory_order_relaxed);
+                        [enc endEncoding];
+                        if (!waitCommandBuffer(cmd, err)) {
+                            outcome = {false, true, HdrGpuBackend::Metal, err};
+                            return false;
+                        }
+                        const auto* e = static_cast<const uint32_t*>(errBuf.contents);
+                        if (e[0] != 0xFFFFFFFFu || e[1] != 0xFFFFFFFFu) {
+                            if (e[1] < e[0]) {
+                                outResult = DisplayResult::Unrepresentable;
+                                outcome = {true, true, HdrGpuBackend::Metal, "Half-float overflow"};
+                            } else {
+                                outResult = DisplayResult::NonFinite;
+                                outcome = {true, true, HdrGpuBackend::Metal, "Nonfinite HDR display input"};
+                            }
+                            hitError = true;
+                            earlyStop = true;
+                            return true;
+                        }
                     }
-                }
-                y0 += rows;
+                    return true;
+                });
+            if (!ok) return false;
+            if (!hitError) {
+                outcome = {true, true, HdrGpuBackend::Metal, {}};
             }
-            outcome = {true, true, HdrGpuBackend::Metal, {}};
             return true;
         }
         id<MTLBuffer> hdrBuf = allocShared(ctx.device, count * sizeof(RGB), packedHdr);

@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import com.rawlab.android.diagnostics.DiagnosticRegistry
 import com.rawlab.android.engine.NativeProcessor
+import kotlinx.coroutines.CancellationException
 import java.io.File
 import java.io.FileInputStream
 import java.util.concurrent.Semaphore
@@ -41,7 +42,7 @@ internal object SourceExif {
             try {
                 nativeFallback(file).orEmpty()
             } catch (error: Throwable) {
-                if (error is kotlinx.coroutines.CancellationException) throw error
+                if (error is CancellationException) throw error
                 Log.w(TAG, "Native capture metadata fallback failed for $purpose: ${error.javaClass.simpleName}")
                 emptyMap()
             }
@@ -57,10 +58,12 @@ internal object SourceExif {
     private fun readNativeCaptureTags(file: File): Map<String, String>? =
         NativeProcessor.extractCaptureMetadata(file)
 
-    /** 与 [readTags] 相同，但任何失败（包括 OutOfMemoryError）都当作“没有元数据”。 */
+    /** 与 [readTags] 相同，但读取失败（包括 OutOfMemoryError）都当作“没有元数据”；排队等待被取消时照常抛出。 */
     fun readTagsOrNull(file: File, purpose: String): SourceTags? =
         try {
             readTags(file, purpose)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Throwable) {
             Log.w(TAG, "No source metadata for $purpose: ${error.javaClass.simpleName}")
             null
@@ -71,7 +74,13 @@ internal object SourceExif {
         if (length <= READ_LIMIT) return block(ExifInterface(file), false)
         // 每次截断读取都有几十 MB 的堆峰值。批量列表在 IO 线程上并发读缩略图，几行同时读大文件时峰值会叠加，
         // OOM 可能落到别的线程（包括 UI 线程）上；排队逐个读，用时间换内存。小文件不排队。
-        oversizedReads.acquireUninterruptibly()
+        // 可中断等待：协程取消或线程中断时立即放弃排队，不再执行本次大文件读取，也不持有或泄漏许可。
+        try {
+            oversizedReads.acquire()
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw CancellationException("Source metadata read cancelled while queued for $purpose", interrupted)
+        }
         try {
             return BoundedFileInputStream(file, READ_LIMIT).use { stream ->
                 val exif = ExifInterface(stream)

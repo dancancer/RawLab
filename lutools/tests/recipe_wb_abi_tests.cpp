@@ -178,6 +178,105 @@ void writeSyntheticCalibratedDng(const fs::path& path, const std::array<std::pai
     writeBytes(path, file);
 }
 
+void writeSyntheticMonochromeDng(const fs::path& path) {
+    struct TiffEntry {
+        uint16_t tag;
+        uint16_t type;
+        uint32_t count;
+        std::vector<uint8_t> payload;
+    };
+    auto entryU16 = [](uint16_t tag, std::initializer_list<uint16_t> values) {
+        TiffEntry e{tag, 3, static_cast<uint32_t>(values.size()), std::vector<uint8_t>(values.size() * 2)};
+        size_t i = 0;
+        for (uint16_t v : values) { writeU16LE(e.payload, i, v); i += 2; }
+        return e;
+    };
+    auto entryU32 = [](uint16_t tag, std::initializer_list<uint32_t> values) {
+        TiffEntry e{tag, 4, static_cast<uint32_t>(values.size()), std::vector<uint8_t>(values.size() * 4)};
+        size_t i = 0;
+        for (uint32_t v : values) { writeU32LE(e.payload, i, v); i += 4; }
+        return e;
+    };
+    auto entryBytes = [](uint16_t tag, std::initializer_list<uint8_t> values) {
+        return TiffEntry{tag, 1, static_cast<uint32_t>(values.size()), std::vector<uint8_t>(values)};
+    };
+    auto entryAscii = [](uint16_t tag, const std::string& text) {
+        std::vector<uint8_t> bytes(text.begin(), text.end());
+        bytes.push_back(0);
+        return TiffEntry{tag, 2, static_cast<uint32_t>(bytes.size()), std::move(bytes)};
+    };
+    auto entryRationals = [](uint16_t tag, uint16_t type, const std::vector<std::pair<int32_t, int32_t>>& pairs) {
+        TiffEntry e{tag, type, static_cast<uint32_t>(pairs.size()), std::vector<uint8_t>(pairs.size() * 8)};
+        for (size_t i = 0; i < pairs.size(); ++i) {
+            writeU32LE(e.payload, i * 8, static_cast<uint32_t>(pairs[i].first));
+            writeU32LE(e.payload, i * 8 + 4, static_cast<uint32_t>(pairs[i].second));
+        }
+        return e;
+    };
+    const int rawW = 64, rawH = 48;
+    std::vector<uint8_t> rawBytes(static_cast<size_t>(rawW) * rawH * 2, 0);
+    for (int y = 0; y < rawH; ++y) {
+        for (int x = 0; x < rawW; ++x) {
+            const uint16_t v = static_cast<uint16_t>(300 + ((x + y) & 31) * 90);
+            writeU16LE(rawBytes, (static_cast<size_t>(y) * rawW + x) * 2, v);
+        }
+    }
+    std::vector<TiffEntry> ifd0 = {
+        entryU32(254, {0}),
+        entryU32(256, {static_cast<uint32_t>(rawW)}),
+        entryU32(257, {static_cast<uint32_t>(rawH)}),
+        entryU16(258, {16}),
+        entryU16(259, {1}),
+        entryU16(262, {34892}), // Photometric = LinearRaw
+        entryAscii(271, "RawLab"),
+        entryAscii(272, "MonoCam"),
+        entryU32(273, {0}),
+        entryU16(274, {1}),
+        entryU16(277, {1}),     // SamplesPerPixel = 1 (monochrome)
+        entryU32(278, {static_cast<uint32_t>(rawH)}),
+        entryU32(279, {static_cast<uint32_t>(rawBytes.size())}),
+        entryU16(284, {1}),
+        entryBytes(50706, {1, 4, 0, 0}),
+        entryBytes(50707, {1, 4, 0, 0}),
+        entryAscii(50708, "RawLab MonoCam"),
+        entryU16(50713, {1, 1}),
+        entryRationals(50714, 5, {{64, 1}}),
+        entryU32(50717, {4095}),
+        entryU32(50829, {0, 0, static_cast<uint32_t>(rawH), static_cast<uint32_t>(rawW)}),
+    };
+    size_t ifdSize = 2 + ifd0.size() * 12 + 4;
+    for (const auto& e : ifd0) {
+        if (e.payload.size() > 4) ifdSize += (e.payload.size() + 1) & ~size_t(1);
+    }
+    const uint32_t ifdOffset = 8;
+    const uint32_t rawOffset = static_cast<uint32_t>((ifdOffset + ifdSize + 3) & ~size_t(3));
+    for (auto& e : ifd0) {
+        if (e.tag == 273) writeU32LE(e.payload, 0, rawOffset);
+    }
+    std::vector<uint8_t> file(rawOffset + rawBytes.size(), 0);
+    file[0] = 'I'; file[1] = 'I';
+    writeU16LE(file, 2, 42);
+    writeU32LE(file, 4, ifdOffset);
+    writeU16LE(file, ifdOffset, static_cast<uint16_t>(ifd0.size()));
+    uint32_t entryOffset = ifdOffset + 2;
+    uint32_t dataOffset = entryOffset + static_cast<uint32_t>(ifd0.size()) * 12 + 4;
+    for (const auto& e : ifd0) {
+        writeU16LE(file, entryOffset, e.tag);
+        writeU16LE(file, entryOffset + 2, e.type);
+        writeU32LE(file, entryOffset + 4, e.count);
+        if (e.payload.size() <= 4) {
+            std::copy(e.payload.begin(), e.payload.end(), file.begin() + entryOffset + 8);
+        } else {
+            writeU32LE(file, entryOffset + 8, dataOffset);
+            std::copy(e.payload.begin(), e.payload.end(), file.begin() + dataOffset);
+            dataOffset += static_cast<uint32_t>((e.payload.size() + 1) & ~size_t(1));
+        }
+        entryOffset += 12;
+    }
+    std::copy(rawBytes.begin(), rawBytes.end(), file.begin() + rawOffset);
+    writeBytes(path, file);
+}
+
 void putValue(std::vector<uint8_t>& bytes, size_t offset, uint32_t value, size_t width, bool littleEndian) {
     for (size_t i = 0; i < width; ++i) {
         bytes[offset + i] = static_cast<uint8_t>(value >> (8 * (littleEndian ? i : width - 1 - i)));
@@ -568,6 +667,119 @@ void testResolveRecipeWb(const TempDir& dir, const fs::path& dngPath) {
             "resolve after matching render must reuse cached camera WB without re-decoding");
 }
 
+void testResolveRecipeWbMonochrome(const TempDir& dir) {
+    const fs::path monoDng = dir.path / "mono_probe.DNG";
+    writeSyntheticMonochromeDng(monoDng);
+    const std::string monoStr = monoDng.string();
+
+    // 1. Cold metadata probe (0 pixel decodes): monochrome RAW with recipe tint & custom temp/tint
+    //    must resolve to neutral Camera WB (6500K / 0 tint, camera_calibrated=0) rather than UNSUPPORTED.
+    auto session = createSession(SONY2FUJI_GPU_OFF);
+    sony2fuji_recipe_wb_result res{};
+    auto req = makeRecipeWbRequest(monoStr.c_str());
+    req.recipe_active = 1;
+    req.recipe_strength = 1.0f;
+    req.custom_wb = 0;
+    req.temperature = 6500.0f;
+    req.tint = 16.0f;
+    require(sony2fuji_session_resolve_recipe_wb(session.get(), &req, &res) == SONY2FUJI_STATUS_OK,
+            "monochrome RAW recipe tint resolve must succeed");
+    require(res.wb_mode == SONY2FUJI_WB_CAMERA && res.temperature == 6500.0f && res.tint == 0.0f &&
+                res.camera_calibrated == 0,
+            "monochrome RAW recipe tint must resolve to Camera WB and ignore tint");
+    require(sony2fuji_session_get_raw_decode_count(session.get()) == 0,
+            "monochrome metadata probe must perform 0 pixel decodes");
+
+    // Cache hit with custom WB temperature + tint shift
+    req.custom_wb = 1;
+    req.temperature = 4800.0f;
+    req.tint = 25.0f;
+    req.recipe_strength = 0.75f;
+    require(sony2fuji_session_resolve_recipe_wb(session.get(), &req, &res) == SONY2FUJI_STATUS_OK,
+            "cached monochrome RAW custom WB + tint resolve must succeed");
+    require(res.wb_mode == SONY2FUJI_WB_CAMERA && res.temperature == 6500.0f && res.tint == 0.0f &&
+                res.camera_calibrated == 0,
+            "cached monochrome RAW custom WB must resolve to Camera WB and ignore temp/tint");
+    require(sony2fuji_session_get_raw_decode_count(session.get()) == 0,
+            "cached monochrome resolve must perform 0 pixel decodes");
+
+    // 2. Render-first populates recipeWbCache_ with monochrome=true so subsequent resolve succeeds with 0 extra decodes.
+    auto renderFirst = createSession(SONY2FUJI_GPU_OFF);
+    require(sony2fuji_session_set_processing_version(renderFirst.get(), SONY2FUJI_PROCESSING_BASIC_V3) == SONY2FUJI_STATUS_OK,
+            "set v3 on monochrome renderFirst");
+    require(sony2fuji_session_set_raw_exposure_mode(renderFirst.get(), SONY2FUJI_EXPOSURE_PREVIEW) == SONY2FUJI_STATUS_OK,
+            "set preview mode on monochrome renderFirst");
+
+    auto renderWithMode = [&](sony2fuji_session* s, sony2fuji_wb_mode mode, float temp, float tint) {
+        sony2fuji_request rawReq{};
+        rawReq.version = SONY2FUJI_REQUEST_VERSION;
+        rawReq.struct_size = sizeof(rawReq);
+        rawReq.input_type = SONY2FUJI_INPUT_RAW;
+        rawReq.input_path = monoStr.c_str();
+        rawReq.wb_mode = mode;
+        rawReq.temperature = temp;
+        rawReq.tint = tint;
+        rawReq.wb_mul[0] = 1.8f; rawReq.wb_mul[1] = 1.0f; rawReq.wb_mul[2] = 1.4f; rawReq.wb_mul[3] = 1.0f;
+        rawReq.brightness = rawReq.contrast = rawReq.saturation = 1.0f;
+        rawReq.output_target = SONY2FUJI_TARGET_BUFFER;
+        rawReq.output_format = SONY2FUJI_OUTPUT_RGB8;
+        rawReq.size_mode = SONY2FUJI_SIZE_NATIVE;
+        rawReq.intent = SONY2FUJI_INTENT_FINAL;
+        sony2fuji_buffer out{};
+        require(sony2fuji_process(s, &rawReq, &out) == SONY2FUJI_STATUS_OK,
+                "monochrome RAW process must succeed");
+        require(out.data != nullptr && out.width == 64 && out.height == 48,
+                "monochrome RAW output dimensions must match");
+        const auto* bytes = static_cast<const uint8_t*>(out.data);
+        std::vector<uint8_t> pixels(bytes, bytes + out.size_bytes);
+        sony2fuji_release_buffer(&out);
+        return pixels;
+    };
+
+    const auto camPixels = renderWithMode(renderFirst.get(), SONY2FUJI_WB_CAMERA, 6500.0f, 0.0f);
+    require(sony2fuji_session_get_raw_decode_count(renderFirst.get()) == 1,
+            "monochrome renderFirst decoded once");
+    for (size_t i = 0; i + 2 < camPixels.size(); i += 3) {
+        require(camPixels[i] == camPixels[i + 1] && camPixels[i] == camPixels[i + 2],
+                "monochrome Camera WB output must be strictly neutral R==G==B");
+    }
+
+    auto afterRenderReq = makeRecipeWbRequest(monoStr.c_str());
+    afterRenderReq.custom_wb = 1;
+    afterRenderReq.temperature = 4200.0f;
+    afterRenderReq.tint = -20.0f;
+    require(sony2fuji_session_resolve_recipe_wb(renderFirst.get(), &afterRenderReq, &res) == SONY2FUJI_STATUS_OK,
+            "monochrome resolve_recipe_wb after render-first must succeed");
+    require(res.wb_mode == SONY2FUJI_WB_CAMERA && res.temperature == 6500.0f && res.tint == 0.0f &&
+                res.camera_calibrated == 0,
+            "monochrome resolve_recipe_wb after render-first must return neutral Camera WB");
+    require(sony2fuji_session_get_raw_decode_count(renderFirst.get()) == 1,
+            "monochrome resolve_recipe_wb after render-first must perform 0 extra decodes");
+
+    // Forwarding resolved WB directly into sony2fuji_process must match Camera WB byte-for-byte (no color cast).
+    const auto resolvedPixels = renderWithMode(renderFirst.get(), res.wb_mode, res.temperature, res.tint);
+    require(resolvedPixels == camPixels,
+            "monochrome render using resolved recipe WB must match Camera WB byte-for-byte");
+
+    // Auto, Custom, and explicit Temperature WB modes must all succeed and match Camera WB byte-for-byte.
+    require(renderWithMode(renderFirst.get(), SONY2FUJI_WB_AUTO, 6500.0f, 0.0f) == camPixels,
+            "monochrome Auto WB must match Camera WB byte-for-byte");
+    require(renderWithMode(renderFirst.get(), SONY2FUJI_WB_CUSTOM, 6500.0f, 0.0f) == camPixels,
+            "monochrome Custom WB must match Camera WB byte-for-byte");
+    require(renderWithMode(renderFirst.get(), SONY2FUJI_WB_TEMPERATURE, 4200.0f, 25.0f) == camPixels,
+            "monochrome Temperature WB must match Camera WB byte-for-byte");
+
+    // 3. Same-path file replacement: monochrome -> calibrated color DNG invalidates cache and restores calibration.
+    const fs::path colorReplacement = dir.path / "mono_to_color.DNG";
+    writeSyntheticCalibratedDng(colorReplacement, {{{1, 2}, {1, 1}, {2, 3}}});
+    fs::rename(colorReplacement, monoDng);
+    sony2fuji_recipe_wb_result colorRes{};
+    require(sony2fuji_session_resolve_recipe_wb(session.get(), &req, &colorRes) == SONY2FUJI_STATUS_OK,
+            "monochrome replaced with calibrated color DNG must resolve cleanly");
+    require(colorRes.camera_calibrated == 1 && colorRes.wb_mode == SONY2FUJI_WB_TEMPERATURE,
+            "replacing monochrome DNG with calibrated color DNG must invalidate monochrome cache");
+}
+
 void testInteractiveWbMatrixShortcut(const fs::path& dngPath) {
     auto session = createSession(SONY2FUJI_GPU_AUTO);
     require(sony2fuji_session_set_processing_version(session.get(), SONY2FUJI_PROCESSING_BASIC_V3) == SONY2FUJI_STATUS_OK,
@@ -725,6 +937,7 @@ int main(int argc, char** argv) {
         testIsNormalX3f(dir, dngPath);
         testEffectiveRawWhiteBalance(dngPath);
         testResolveRecipeWb(dir, dngPath);
+        testResolveRecipeWbMonochrome(dir);
         testInteractiveWbMatrixShortcut(dngPath);
         testFinalPreviewExposureHalfFullParity(dngPath);
         std::cout << "recipe_wb_abi_tests passed\n";

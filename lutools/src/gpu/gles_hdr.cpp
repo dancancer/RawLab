@@ -643,12 +643,16 @@ size_t liveMaxSsboBytes(const GlesHdrContext& c) noexcept {
     return size_t(64u) << 20;
 }
 
-size_t effectiveGlesHdrBudget(const GlesHdrContext& c, size_t& outMaxSsbo) noexcept {
-    outMaxSsbo = liveMaxSsboBytes(c);
-    const size_t defaultBudget = std::min<size_t>(size_t(64u) << 20, outMaxSsbo);
-    const size_t safeMax = std::max<size_t>(size_t(4096u), outMaxSsbo);
+HdrBandBudget effectiveGlesHdrBudget(const GlesHdrContext& c) noexcept {
+    const size_t maxSsbo = liveMaxSsboBytes(c);
+    const size_t defaultBudget = std::min<size_t>(size_t(64u) << 20, maxSsbo);
+    const size_t safeMax = std::max<size_t>(size_t(4096u), maxSsbo);
     const size_t parsed = parseHdrBudgetEnv("SONY2FUJI_GLES_HDR_BUDGET_BYTES", defaultBudget, safeMax);
-    return std::min<size_t>(parsed, outMaxSsbo);
+    return makeHdrBandBudget(std::min<size_t>(parsed, maxSsbo), maxSsbo);
+}
+
+[[noreturn]] void throwGlesBandLimit(const char* msg) {
+    throw GpuCapabilityLimitError(std::string("GLES ") + msg);
 }
 
 void ensureGlesSsbo(GlesHdrContext& c, GlesBuffer& buf, size_t bytes, const void* uploadData = nullptr) {
@@ -696,54 +700,36 @@ void runGlesDetailBanded(
     const HDRDetailOptions& detail,
     const float* precomputedVeil,
     float peakLimit,
-    size_t bandBytes) {
+    const HdrBandBudget& budget) {
     if (width <= 0 || height <= 0) return;
     const uint32_t w = static_cast<uint32_t>(width);
     const uint32_t h = static_cast<uint32_t>(height);
-    const float veil = precomputedVeil
-        ? *precomputedVeil
-        : (detail.dehaze != 0.0f ? computeVeilHost(input, width, height) : 0.0f);
-    const HdrDetailGpuParams dp = buildHdrDetailGpuParams(width, height, detail, veil, peakLimit);
+    const HdrDetailGpuParams dp = prepareHdrDetailParams(input, width, height, detail, precomputedVeil, peakLimit);
     const auto passUbo = makeDetailUbo(dp);
     uploadUbo(ctx, ctx.uboPass, 2u, &passUbo, sizeof(passUbo));
 
-    const uint32_t halo = static_cast<uint32_t>(std::max(1, detail.halo(width, height)));
-    const uint32_t maxBandRows = bandRowsForBudget(static_cast<size_t>(w) * sizeof(RGB), bandBytes, h);
+    const HdrBandPlan plan = planHdrHaloBands(w, h, hdrDetailHaloRows(detail, width, height), budget);
     GlesBuffer bandSrc, bandStops, bandDst;
 
-    for (uint32_t y0 = 0u; y0 < h; ) {
-        checkProcessingCancellation();
-        uint32_t rows = std::min(maxBandRows, h - y0);
-        uint32_t srcFirst = y0 > halo ? (y0 - halo) : 0u;
-        uint32_t srcLast = std::min(h - 1u, y0 + rows - 1u + halo);
-        while (rows > 1u && static_cast<size_t>(srcLast - srcFirst + 1u) * w * sizeof(RGB) > bandBytes) {
-            rows = std::max<uint32_t>(1u, rows / 2u);
-            srcFirst = y0 > halo ? (y0 - halo) : 0u;
-            srcLast = std::min(h - 1u, y0 + rows - 1u + halo);
-        }
-        const uint32_t srcRows = srcLast - srcFirst + 1u;
-        const size_t srcPixels = static_cast<size_t>(srcRows) * w;
-        const size_t dstPixels = static_cast<size_t>(rows) * w;
-        const uint64_t srcPixelOffset64 = static_cast<uint64_t>(srcFirst) * w;
-        if (srcPixelOffset64 > std::numeric_limits<uint32_t>::max()) {
-            throw GpuCapabilityLimitError("GLES HDR detail band offset overflow");
-        }
-        ensureGlesSsbo(ctx, bandSrc, srcPixels * sizeof(RGB), input + static_cast<size_t>(srcFirst) * w);
-        ensureGlesSsbo(ctx, bandStops, srcPixels * sizeof(float));
-        ensureGlesSsbo(ctx, bandDst, dstPixels * sizeof(RGB));
+    runHdrBandedSpatial(
+        plan, input, w, output, w, throwGlesBandLimit,
+        [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
+            ensureGlesSsbo(ctx, bandSrc, srcPixels * sizeof(RGB), srcPtr);
+            ensureGlesSsbo(ctx, bandStops, srcPixels * sizeof(float));
+            ensureGlesSsbo(ctx, bandDst, dstPixels * sizeof(RGB));
 
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandSrc.id);
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4u, bandStops.id);
-        dispatch1D(ctx, ctx.detailStopsProg, srcPixels, 0u, 0u, srcRows);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandSrc.id);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4u, bandStops.id);
+            dispatch1D(ctx, ctx.detailStopsProg, srcPixels, 0u, 0u, slice.srcRows);
 
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandSrc.id);
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1u, bandDst.id);
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3u, bandStops.id);
-        dispatch1D(ctx, ctx.detailApplyProg, dstPixels, y0, static_cast<uint32_t>(srcPixelOffset64), rows);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandSrc.id);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1u, bandDst.id);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3u, bandStops.id);
+            dispatch1D(ctx, ctx.detailApplyProg, dstPixels, slice.dstY0, slice.srcPixelOffset, slice.dstRows);
 
-        readBuffer(bandDst.id, dstPixels * sizeof(RGB), output + static_cast<size_t>(y0) * w);
-        y0 += rows;
-    }
+            readBuffer(bandDst.id, dstPixels * sizeof(RGB), dstPtr);
+            return true;
+        });
 }
 
 void runGlesOutputSharpenBanded(
@@ -753,43 +739,29 @@ void runGlesOutputSharpenBanded(
     int width,
     int height,
     const HdrDetailGpuParams& dp,
-    size_t bandBytes) {
+    const HdrBandBudget& budget) {
     if (width <= 0 || height <= 0) return;
     const uint32_t w = static_cast<uint32_t>(width);
     const uint32_t h = static_cast<uint32_t>(height);
     const auto passUbo = makeDetailUbo(dp);
     uploadUbo(ctx, ctx.uboPass, 2u, &passUbo, sizeof(passUbo));
 
-    const uint32_t maxBandRows = bandRowsForBudget(static_cast<size_t>(w) * sizeof(RGB), bandBytes, h);
+    const HdrBandPlan plan = planHdrHaloBands(w, h, 1u, budget);
     GlesBuffer bandSrc, bandDst;
 
-    for (uint32_t y0 = 0u; y0 < h; ) {
-        checkProcessingCancellation();
-        uint32_t rows = std::min(maxBandRows, h - y0);
-        uint32_t srcFirst = y0 > 0u ? (y0 - 1u) : 0u;
-        uint32_t srcLast = std::min(h - 1u, y0 + rows);
-        while (rows > 1u && static_cast<size_t>(srcLast - srcFirst + 1u) * w * sizeof(RGB) > bandBytes) {
-            rows = std::max<uint32_t>(1u, rows / 2u);
-            srcFirst = y0 > 0u ? (y0 - 1u) : 0u;
-            srcLast = std::min(h - 1u, y0 + rows);
-        }
-        const uint32_t srcRows = srcLast - srcFirst + 1u;
-        const size_t srcPixels = static_cast<size_t>(srcRows) * w;
-        const size_t dstPixels = static_cast<size_t>(rows) * w;
-        const uint64_t srcPixelOffset64 = static_cast<uint64_t>(srcFirst) * w;
-        if (srcPixelOffset64 > std::numeric_limits<uint32_t>::max()) {
-            throw GpuCapabilityLimitError("GLES HDR output sharpen band offset overflow");
-        }
-        ensureGlesSsbo(ctx, bandSrc, srcPixels * sizeof(RGB), input + static_cast<size_t>(srcFirst) * w);
-        ensureGlesSsbo(ctx, bandDst, dstPixels * sizeof(RGB));
+    runHdrBandedSpatial(
+        plan, input, w, output, w, throwGlesBandLimit,
+        [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
+            ensureGlesSsbo(ctx, bandSrc, srcPixels * sizeof(RGB), srcPtr);
+            ensureGlesSsbo(ctx, bandDst, dstPixels * sizeof(RGB));
 
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandSrc.id);
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1u, bandDst.id);
-        dispatch1D(ctx, ctx.outSharpenProg, dstPixels, y0, static_cast<uint32_t>(srcPixelOffset64), rows);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandSrc.id);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1u, bandDst.id);
+            dispatch1D(ctx, ctx.outSharpenProg, dstPixels, slice.dstY0, slice.srcPixelOffset, slice.dstRows);
 
-        readBuffer(bandDst.id, dstPixels * sizeof(RGB), output + static_cast<size_t>(y0) * w);
-        y0 += rows;
-    }
+            readBuffer(bandDst.id, dstPixels * sizeof(RGB), dstPtr);
+            return true;
+        });
 }
 
 void runGlesEditBanded(
@@ -799,69 +771,51 @@ void runGlesEditBanded(
     const GlesBuffer& lutBuf,
     RGB* dstPixels,
     float* outPeak,
-    size_t bandBytes) {
-    const uint32_t editW = static_cast<uint32_t>(plan.editWidth);
-    const uint32_t editH = static_cast<uint32_t>(plan.editHeight);
-    if (editW == 0u || editH == 0u) return;
-    const bool hasIntGeom = plan.editParams.meta[2] != 0u;
-    const uint32_t maxBandRows = bandRowsForBudget(static_cast<size_t>(editW) * sizeof(RGB), bandBytes, editH);
+    const HdrBandBudget& budget) {
+    if (plan.editWidth <= 0 || plan.editHeight <= 0) return;
 
     const uint32_t zeroFlags[4]{0u, 0u, 0u, 0u};
     GlesBuffer errBuf = allocBuffer(ctx, GL_SHADER_STORAGE_BUFFER, sizeof(zeroFlags), zeroFlags);
     GlesBuffer bandSrc, bandDst, peakBuf;
-    std::vector<RGB> gatherBuf;
-    float maxPeak = 1.0f;
+    std::vector<float> hostPeaks;
 
     uploadUbo(ctx, ctx.uboCurve, 1u, &plan.curveParams, sizeof(plan.curveParams));
 
-    for (uint32_t y0 = 0u; y0 < editH; ) {
-        checkProcessingCancellation();
-        const uint32_t rows = std::min(maxBandRows, editH - y0);
-        const size_t bandPixels = static_cast<size_t>(rows) * editW;
-        const size_t bandGroups = std::max<size_t>(1u, (bandPixels + 127u) / 128u);
+    runHdrBandedEdit(
+        srcPlane, plan, budget, dstPixels, outPeak, throwGlesBandLimit,
+        [&](const HdrBandSlice& slice, const HdrEditGpuParams& ep, const RGB* srcPtr,
+            RGB* dstPtr, size_t bandPixels, float* bandPeakOut) {
+            const size_t bandGroups = std::max<size_t>(1u, (bandPixels + 127u) / 128u);
+            ensureGlesSsbo(ctx, bandSrc, bandPixels * sizeof(RGB), srcPtr);
+            ensureGlesSsbo(ctx, bandDst, bandPixels * sizeof(RGB));
+            ensureGlesSsbo(ctx, peakBuf, bandGroups * sizeof(float));
 
-        const RGB* srcPtr = nullptr;
-        if (hasIntGeom) {
-            hdrGatherIntGeomBand(srcPlane, plan.editParams, y0, rows, gatherBuf);
-            srcPtr = gatherBuf.data();
-        } else {
-            srcPtr = srcPlane.pixels.data() + static_cast<size_t>(y0) * editW;
-        }
-        ensureGlesSsbo(ctx, bandSrc, bandPixels * sizeof(RGB), srcPtr);
-        ensureGlesSsbo(ctx, bandDst, bandPixels * sizeof(RGB));
-        ensureGlesSsbo(ctx, peakBuf, bandGroups * sizeof(float));
+            uploadUbo(ctx, ctx.uboEdit, 0u, &ep, sizeof(ep));
 
-        HdrEditGpuParams ep = plan.editParams;
-        ep.dims[0] = editW;
-        ep.dims[1] = rows;
-        ep.dims[2] = editW;
-        ep.dims[3] = rows;
-        ep.meta[2] = 0u;
-        uploadUbo(ctx, ctx.uboEdit, 0u, &ep, sizeof(ep));
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandSrc.id);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1u, bandDst.id);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2u, lutBuf.id);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4u, peakBuf.id);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6u, errBuf.id);
+            dispatch1D(ctx, ctx.editProg, bandPixels, slice.dstY0, 0u, slice.dstRows);
 
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandSrc.id);
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1u, bandDst.id);
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2u, lutBuf.id);
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4u, peakBuf.id);
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6u, errBuf.id);
-        dispatch1D(ctx, ctx.editProg, bandPixels, y0, 0u, rows);
+            uint32_t hostFlags[4]{};
+            readBuffer(errBuf.id, sizeof(hostFlags), hostFlags);
+            if (hostFlags[0] != 0u) throw std::invalid_argument("Nonfinite HDR input");
+            if (hostFlags[1] != 0u) throw std::overflow_error("HDR processing produced nonfinite output");
 
-        uint32_t hostFlags[4]{};
-        readBuffer(errBuf.id, sizeof(hostFlags), hostFlags);
-        if (hostFlags[0] != 0u) throw std::invalid_argument("Nonfinite HDR input");
-        if (hostFlags[1] != 0u) throw std::overflow_error("HDR processing produced nonfinite output");
-
-        readBuffer(bandDst.id, bandPixels * sizeof(RGB), dstPixels + static_cast<size_t>(y0) * editW);
-        if (outPeak) {
-            std::vector<float> hostPeaks(bandGroups);
-            readBuffer(peakBuf.id, bandGroups * sizeof(float), hostPeaks.data());
-            for (float v : hostPeaks) {
-                if (std::isfinite(v)) maxPeak = std::max(maxPeak, v);
+            readBuffer(bandDst.id, bandPixels * sizeof(RGB), dstPtr);
+            if (bandPeakOut) {
+                hostPeaks.resize(bandGroups);
+                readBuffer(peakBuf.id, bandGroups * sizeof(float), hostPeaks.data());
+                float localPeak = 1.0f;
+                for (float v : hostPeaks) {
+                    if (std::isfinite(v)) localPeak = std::max(localPeak, v);
+                }
+                *bandPeakOut = localPeak;
             }
-        }
-        y0 += rows;
-    }
-    if (outPeak) *outPeak = maxPeak;
+            return true;
+        });
 }
 
 void runGlesGeomBanded(
@@ -869,42 +823,28 @@ void runGlesGeomBanded(
     const RGB* input,
     RGB* output,
     const HdrGeomGpuParams& gp,
-    size_t bandBytes) {
+    const HdrBandBudget& budget) {
     const uint32_t srcW = gp.dims[0], srcH = gp.dims[1], dstW = gp.dims[2], dstH = gp.dims[3];
     if (srcW == 0u || srcH == 0u || dstW == 0u || dstH == 0u) return;
     const auto passUbo = makeGeomUbo(gp);
     uploadUbo(ctx, ctx.uboPass, 2u, &passUbo, sizeof(passUbo));
 
-    const size_t srcRowBytes = static_cast<size_t>(srcW) * sizeof(RGB);
-    const uint32_t maxBandRows = bandRowsForBudget(static_cast<size_t>(dstW) * sizeof(RGB), bandBytes, dstH);
+    const HdrBandPlan plan = planHdrGeomBands(gp, budget);
     GlesBuffer bandSrc, bandDst;
 
-    for (uint32_t y0 = 0u; y0 < dstH; ) {
-        checkProcessingCancellation();
-        uint32_t rows = std::min(maxBandRows, dstH - y0);
-        uint32_t srcFirst = 0u, srcLast = srcH - 1u;
-        hdrGeomBandSourceRange(gp, y0, rows, srcFirst, srcLast);
-        while (rows > 1u && static_cast<size_t>(srcLast - srcFirst + 1u) * srcRowBytes > bandBytes) {
-            rows = std::max<uint32_t>(1u, rows / 2u);
-            hdrGeomBandSourceRange(gp, y0, rows, srcFirst, srcLast);
-        }
-        const uint32_t srcRows = srcLast - srcFirst + 1u;
-        const size_t srcPixels = static_cast<size_t>(srcRows) * srcW;
-        const size_t dstPixels = static_cast<size_t>(rows) * dstW;
-        const uint64_t srcPixelOffset64 = static_cast<uint64_t>(srcFirst) * srcW;
-        if (srcPixelOffset64 > std::numeric_limits<uint32_t>::max()) {
-            throw GpuCapabilityLimitError("GLES HDR geometry band offset overflow");
-        }
-        ensureGlesSsbo(ctx, bandSrc, srcPixels * sizeof(RGB), input + static_cast<size_t>(srcFirst) * srcW);
-        ensureGlesSsbo(ctx, bandDst, dstPixels * sizeof(RGB));
+    runHdrBandedSpatial(
+        plan, input, srcW, output, dstW, throwGlesBandLimit,
+        [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
+            ensureGlesSsbo(ctx, bandSrc, srcPixels * sizeof(RGB), srcPtr);
+            ensureGlesSsbo(ctx, bandDst, dstPixels * sizeof(RGB));
 
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandSrc.id);
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1u, bandDst.id);
-        dispatch1D(ctx, ctx.geomProg, dstPixels, y0, static_cast<uint32_t>(srcPixelOffset64), rows);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandSrc.id);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1u, bandDst.id);
+            dispatch1D(ctx, ctx.geomProg, dstPixels, slice.dstY0, slice.srcPixelOffset, slice.dstRows);
 
-        readBuffer(bandDst.id, dstPixels * sizeof(RGB), output + static_cast<size_t>(y0) * dstW);
-        y0 += rows;
-    }
+            readBuffer(bandDst.id, dstPixels * sizeof(RGB), dstPtr);
+            return true;
+        });
 }
 
 void runGlesResampleHBanded(
@@ -912,30 +852,28 @@ void runGlesResampleHBanded(
     const RGB* input,
     RGB* output,
     const HdrResampleGpuParams& rp,
-    size_t bandBytes) {
+    const HdrBandBudget& budget) {
     const uint32_t srcW = rp.dims[0], srcH = rp.dims[1], dstW = rp.dims[2];
     if (srcW == 0u || srcH == 0u || dstW == 0u) return;
     const auto passUbo = makeResampleUbo(rp);
     uploadUbo(ctx, ctx.uboPass, 2u, &passUbo, sizeof(passUbo));
 
-    const uint32_t maxBandRows = bandRowsForBudget(static_cast<size_t>(std::max(srcW, dstW)) * sizeof(RGB), bandBytes, srcH);
+    const HdrBandPlan plan = planHdrLinearBands(srcW, dstW, srcH, budget);
     GlesBuffer bandSrc, bandDst;
 
-    for (uint32_t y0 = 0u; y0 < srcH; ) {
-        checkProcessingCancellation();
-        const uint32_t rows = std::min(maxBandRows, srcH - y0);
-        const size_t srcPixels = static_cast<size_t>(rows) * srcW;
-        const size_t dstPixels = static_cast<size_t>(rows) * dstW;
-        ensureGlesSsbo(ctx, bandSrc, srcPixels * sizeof(RGB), input + static_cast<size_t>(y0) * srcW);
-        ensureGlesSsbo(ctx, bandDst, dstPixels * sizeof(RGB));
+    runHdrBandedSpatial(
+        plan, input, srcW, output, dstW, throwGlesBandLimit,
+        [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
+            ensureGlesSsbo(ctx, bandSrc, srcPixels * sizeof(RGB), srcPtr);
+            ensureGlesSsbo(ctx, bandDst, dstPixels * sizeof(RGB));
 
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandSrc.id);
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1u, bandDst.id);
-        dispatch1D(ctx, ctx.resampleHProg, dstPixels, 0u, 0u, rows);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandSrc.id);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1u, bandDst.id);
+            dispatch1D(ctx, ctx.resampleHProg, dstPixels, 0u, 0u, slice.dstRows);
 
-        readBuffer(bandDst.id, dstPixels * sizeof(RGB), output + static_cast<size_t>(y0) * dstW);
-        y0 += rows;
-    }
+            readBuffer(bandDst.id, dstPixels * sizeof(RGB), dstPtr);
+            return true;
+        });
 }
 
 void runGlesResampleVBanded(
@@ -943,42 +881,28 @@ void runGlesResampleVBanded(
     const RGB* input,
     RGB* output,
     const HdrResampleGpuParams& rp,
-    size_t bandBytes) {
+    const HdrBandBudget& budget) {
     const uint32_t dstW = rp.dims[2], srcH = rp.dims[1], dstH = rp.dims[3];
     if (dstW == 0u || srcH == 0u || dstH == 0u) return;
     const auto passUbo = makeResampleUbo(rp);
     uploadUbo(ctx, ctx.uboPass, 2u, &passUbo, sizeof(passUbo));
 
-    const size_t rowBytes = static_cast<size_t>(dstW) * sizeof(RGB);
-    const uint32_t maxBandRows = bandRowsForBudget(rowBytes, bandBytes, dstH);
+    const HdrBandPlan plan = planHdrResampleVBands(dstW, srcH, dstH, budget);
     GlesBuffer bandSrc, bandDst;
 
-    for (uint32_t y0 = 0u; y0 < dstH; ) {
-        checkProcessingCancellation();
-        uint32_t rows = std::min(maxBandRows, dstH - y0);
-        uint32_t srcFirst = 0u, srcLast = srcH - 1u;
-        hdrResampleVBandSourceRange(srcH, dstH, y0, rows, srcFirst, srcLast);
-        while (rows > 1u && static_cast<size_t>(srcLast - srcFirst + 1u) * rowBytes > bandBytes) {
-            rows = std::max<uint32_t>(1u, rows / 2u);
-            hdrResampleVBandSourceRange(srcH, dstH, y0, rows, srcFirst, srcLast);
-        }
-        const uint32_t srcRows = srcLast - srcFirst + 1u;
-        const size_t srcPixels = static_cast<size_t>(srcRows) * dstW;
-        const size_t dstPixels = static_cast<size_t>(rows) * dstW;
-        const uint64_t srcPixelOffset64 = static_cast<uint64_t>(srcFirst) * dstW;
-        if (srcPixelOffset64 > std::numeric_limits<uint32_t>::max()) {
-            throw GpuCapabilityLimitError("GLES HDR resampleV band offset overflow");
-        }
-        ensureGlesSsbo(ctx, bandSrc, srcPixels * sizeof(RGB), input + static_cast<size_t>(srcFirst) * dstW);
-        ensureGlesSsbo(ctx, bandDst, dstPixels * sizeof(RGB));
+    runHdrBandedSpatial(
+        plan, input, dstW, output, dstW, throwGlesBandLimit,
+        [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
+            ensureGlesSsbo(ctx, bandSrc, srcPixels * sizeof(RGB), srcPtr);
+            ensureGlesSsbo(ctx, bandDst, dstPixels * sizeof(RGB));
 
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandSrc.id);
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1u, bandDst.id);
-        dispatch1D(ctx, ctx.resampleVProg, dstPixels, y0, static_cast<uint32_t>(srcPixelOffset64), rows);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandSrc.id);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1u, bandDst.id);
+            dispatch1D(ctx, ctx.resampleVProg, dstPixels, slice.dstY0, slice.srcPixelOffset, slice.dstRows);
 
-        readBuffer(bandDst.id, dstPixels * sizeof(RGB), output + static_cast<size_t>(y0) * dstW);
-        y0 += rows;
-    }
+            readBuffer(bandDst.id, dstPixels * sizeof(RGB), dstPtr);
+            return true;
+        });
 }
 
 void runGlesEffectsBanded(
@@ -986,29 +910,28 @@ void runGlesEffectsBanded(
     const RGB* input,
     RGB* output,
     const HdrEffectsGpuParams& fx,
-    size_t bandBytes) {
+    const HdrBandBudget& budget) {
     const uint32_t w = fx.dims[0], h = fx.dims[1];
     if (w == 0u || h == 0u) return;
     const auto passUbo = makeEffectsUbo(fx);
     uploadUbo(ctx, ctx.uboPass, 2u, &passUbo, sizeof(passUbo));
 
-    const uint32_t maxBandRows = bandRowsForBudget(static_cast<size_t>(w) * sizeof(RGB), bandBytes, h);
+    const HdrBandPlan plan = planHdrLinearBands(w, w, h, budget);
     GlesBuffer bandSrc, bandDst;
 
-    for (uint32_t y0 = 0u; y0 < h; ) {
-        checkProcessingCancellation();
-        const uint32_t rows = std::min(maxBandRows, h - y0);
-        const size_t pixels = static_cast<size_t>(rows) * w;
-        ensureGlesSsbo(ctx, bandSrc, pixels * sizeof(RGB), input + static_cast<size_t>(y0) * w);
-        ensureGlesSsbo(ctx, bandDst, pixels * sizeof(RGB));
+    runHdrBandedSpatial(
+        plan, input, w, output, w, throwGlesBandLimit,
+        [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
+            ensureGlesSsbo(ctx, bandSrc, srcPixels * sizeof(RGB), srcPtr);
+            ensureGlesSsbo(ctx, bandDst, dstPixels * sizeof(RGB));
 
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandSrc.id);
-        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1u, bandDst.id);
-        dispatch1D(ctx, ctx.effectsProg, pixels, y0, 0u, rows);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandSrc.id);
+            glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1u, bandDst.id);
+            dispatch1D(ctx, ctx.effectsProg, dstPixels, slice.dstY0, 0u, slice.dstRows);
 
-        readBuffer(bandDst.id, pixels * sizeof(RGB), output + static_cast<size_t>(y0) * w);
-        y0 += rows;
-    }
+            readBuffer(bandDst.id, dstPixels * sizeof(RGB), dstPtr);
+            return true;
+        });
 }
 
 void runGlesDetailPasses(
@@ -1075,112 +998,56 @@ void runGlesPlanePipeline(
     const uint64_t outCount = static_cast<uint64_t>(plan.outWidth) * plan.outHeight;
     const size_t maxPixels = static_cast<size_t>(std::max({srcCount, editCount, geomCount, resampHCount, outCount, uint64_t(1)}));
     const size_t editGroups = std::max<size_t>(1u, static_cast<size_t>((editCount + 127u) / 128u));
-    const bool needsLaterStages = plan.hasNonIntegerGeometry || plan.needsResize || plan.hasDetail ||
+    const bool doResampleH = plan.needsResize && (plan.outWidth != plan.geomWidth);
+    const bool doResampleV = plan.needsResize && (plan.outHeight != plan.geomHeight);
+    const bool needsLaterStages = plan.hasNonIntegerGeometry || doResampleH || doResampleV || plan.hasDetail ||
         plan.hasEffects || plan.hasOutputSharpening;
-    size_t maxSsbo = 0u;
-    const size_t budget = effectiveGlesHdrBudget(ctx, maxSsbo);
-    const size_t workBytes = maxPixels * sizeof(RGB);
-    const size_t estBytes = static_cast<size_t>(srcCount) * sizeof(RGB) +
-        workBytes * (needsLaterStages ? 2u : 1u) +
-        (plan.hasDetail ? static_cast<size_t>(outCount) * sizeof(float) : 0u);
-    const bool needBanded = estBytes > budget || workBytes > maxSsbo ||
-        static_cast<size_t>(srcCount) * sizeof(RGB) > maxSsbo ||
-        (plan.hasDetail && static_cast<size_t>(outCount) * sizeof(float) > maxSsbo) ||
-        editGroups * sizeof(float) > maxSsbo;
+    const HdrBandBudget budget = effectiveGlesHdrBudget(ctx);
 
-    if (needBanded) {
-        const size_t bandBytes = std::min<size_t>(kHdrBandBytes, budget);
-        const bool canReuseDst = reusableDstPlane && reusableDstPlane->pixels.size() == outCount;
-        const bool editOnly = !needsLaterStages;
-
-        ImageData curHost;
-        float editPeak = 1.0f;
-        if (editOnly && canReuseDst && plan.editParams.meta[2] == 0u) {
-            reusableDstPlane->width = plan.editWidth;
-            reusableDstPlane->height = plan.editHeight;
-            runGlesEditBanded(ctx, srcPlane, plan, lutBuf, reusableDstPlane->pixels.data(),
-                outEditedHeadroom ? &editPeak : nullptr, bandBytes);
-            outPlane = std::move(*reusableDstPlane);
-        } else {
-            curHost = ImageData(plan.editWidth, plan.editHeight);
-            runGlesEditBanded(ctx, srcPlane, plan, lutBuf, curHost.pixels.data(),
-                (outEditedHeadroom && editOnly) ? &editPeak : nullptr, bandBytes);
-            if (editOnly) {
-                if (canReuseDst) {
-                    reusableDstPlane->width = plan.outWidth;
-                    reusableDstPlane->height = plan.outHeight;
-                    std::memcpy(reusableDstPlane->pixels.data(), curHost.pixels.data(), static_cast<size_t>(outCount) * sizeof(RGB));
-                    outPlane = std::move(*reusableDstPlane);
-                } else {
-                    outPlane = std::move(curHost);
-                }
+    if (hdrShouldBandPlanePipeline(plan, 128u, budget)) {
+        struct GlesBandedOps {
+            GlesHdrContext& ctx_;
+            const GlesBuffer& lutBuf_;
+            bool edit(const ImageData& src, const HdrGpuRenderPlan& p, RGB* dst, float* peak, const HdrBandBudget& b) {
+                runGlesEditBanded(ctx_, src, p, lutBuf_, dst, peak, b);
+                return true;
             }
-        }
-
-        if (!editOnly) {
-            if (plan.hasNonIntegerGeometry) {
-                ImageData nextHost(plan.geomWidth, plan.geomHeight);
-                runGlesGeomBanded(ctx, curHost.pixels.data(), nextHost.pixels.data(), plan.geomParams, bandBytes);
-                curHost = std::move(nextHost);
+            bool geom(const RGB* src, RGB* dst, const HdrGeomGpuParams& gp, const HdrBandBudget& b) {
+                runGlesGeomBanded(ctx_, src, dst, gp, b);
+                return true;
             }
-            if (plan.needsResize) {
-                if (plan.outWidth != plan.geomWidth) {
-                    ImageData nextHost(plan.outWidth, plan.geomHeight);
-                    runGlesResampleHBanded(ctx, curHost.pixels.data(), nextHost.pixels.data(), plan.resampleParams, bandBytes);
-                    curHost = std::move(nextHost);
-                }
-                if (plan.outHeight != plan.geomHeight) {
-                    ImageData nextHost(plan.outWidth, plan.outHeight);
-                    runGlesResampleVBanded(ctx, curHost.pixels.data(), nextHost.pixels.data(), plan.resampleParams, bandBytes);
-                    curHost = std::move(nextHost);
-                }
+            bool resampleH(const RGB* src, RGB* dst, const HdrResampleGpuParams& rp, const HdrBandBudget& b) {
+                runGlesResampleHBanded(ctx_, src, dst, rp, b);
+                return true;
             }
-            if (plan.hasDetail) {
-                ImageData nextHost(plan.outWidth, plan.outHeight);
-                runGlesDetailBanded(ctx, curHost.pixels.data(), nextHost.pixels.data(),
-                    plan.outWidth, plan.outHeight, options.detail, nullptr, plan.peakLimit, bandBytes);
-                curHost = std::move(nextHost);
+            bool resampleV(const RGB* src, RGB* dst, const HdrResampleGpuParams& rp, const HdrBandBudget& b) {
+                runGlesResampleVBanded(ctx_, src, dst, rp, b);
+                return true;
             }
-            if (plan.hasEffects) {
-                ImageData nextHost(plan.outWidth, plan.outHeight);
-                runGlesEffectsBanded(ctx, curHost.pixels.data(), nextHost.pixels.data(), plan.effectsParams, bandBytes);
-                curHost = std::move(nextHost);
+            bool detail(const RGB* src, RGB* dst, int w, int h, const HDRDetailOptions& d,
+                        const float* veil, float peakLimit, const HdrBandBudget& b) {
+                runGlesDetailBanded(ctx_, src, dst, w, h, d, veil, peakLimit, b);
+                return true;
             }
-            if (plan.hasOutputSharpening) {
-                ImageData nextHost(plan.outWidth, plan.outHeight);
-                runGlesOutputSharpenBanded(ctx, curHost.pixels.data(), nextHost.pixels.data(),
-                    plan.outWidth, plan.outHeight, plan.outputSharpenParams, bandBytes);
-                curHost = std::move(nextHost);
+            bool effects(const RGB* src, RGB* dst, const HdrEffectsGpuParams& fx, const HdrBandBudget& b) {
+                runGlesEffectsBanded(ctx_, src, dst, fx, b);
+                return true;
             }
-            if (canReuseDst) {
-                reusableDstPlane->width = plan.outWidth;
-                reusableDstPlane->height = plan.outHeight;
-                std::memcpy(reusableDstPlane->pixels.data(), curHost.pixels.data(), static_cast<size_t>(outCount) * sizeof(RGB));
-                outPlane = std::move(*reusableDstPlane);
-            } else {
-                outPlane = std::move(curHost);
+            bool outputSharpen(const RGB* src, RGB* dst, int w, int h, const HdrDetailGpuParams& dp, const HdrBandBudget& b) {
+                runGlesOutputSharpenBanded(ctx_, src, dst, w, h, dp, b);
+                return true;
             }
-        }
-
-        if (outEditedHeadroom) {
-            float peak = 1.0f;
-            if (editOnly) {
-                peak = editPeak;
-            } else {
-                for (const auto& p : outPlane.pixels) {
-                    const float lum = 0.2126f * p.r + 0.7152f * p.g + 0.0722f * p.b;
-                    if (!std::isfinite(lum)) throw std::overflow_error("HDR processing produced nonfinite output");
-                    peak = std::max(peak, lum);
-                }
-            }
-            *outEditedHeadroom = peak;
-        }
+        } ops{ctx, lutBuf};
+        runHdrBandedPlanePipeline(
+            srcPlane, reusableDstPlane, options, plan, budget, outEditedHeadroom, outPlane, ops);
         return;
     }
 
     GlesBuffer bufSrc = allocBuffer(ctx, GL_SHADER_STORAGE_BUFFER, static_cast<size_t>(srcCount) * sizeof(RGB), srcPlane.pixels.data());
     GlesBuffer bufA = allocBuffer(ctx, GL_SHADER_STORAGE_BUFFER, maxPixels * sizeof(RGB));
-    GlesBuffer bufB = allocBuffer(ctx, GL_SHADER_STORAGE_BUFFER, maxPixels * sizeof(RGB));
+    GlesBuffer bufB = needsLaterStages
+        ? allocBuffer(ctx, GL_SHADER_STORAGE_BUFFER, maxPixels * sizeof(RGB))
+        : GlesBuffer{};
     GlesBuffer* cur = &bufA;
     GlesBuffer* nxt = &bufB;
 
@@ -1387,15 +1254,12 @@ bool glesHdrRenderDetail(
     }
     try {
         const size_t count = static_cast<size_t>(plan.width) * plan.height;
-        size_t maxSsbo = 0u;
-        const size_t budget = effectiveGlesHdrBudget(ctx, maxSsbo);
+        const HdrBandBudget budget = effectiveGlesHdrBudget(ctx);
         const size_t rgbBytes = count * sizeof(RGB);
-        const size_t f1Bytes = count * sizeof(float);
         const float veil = static_cast<float>(plan.veil);
-        if (rgbBytes * 2u + f1Bytes > budget || rgbBytes > maxSsbo || f1Bytes > maxSsbo) {
-            const size_t bandBytes = std::min<size_t>(kHdrBandBytes, budget);
+        if (hdrShouldBandDetail(static_cast<uint32_t>(plan.width), static_cast<uint32_t>(plan.height), budget)) {
             runGlesDetailBanded(ctx, input, output, plan.width, plan.height,
-                plan.settings, &veil, static_cast<float>(plan.peak), bandBytes);
+                plan.settings, &veil, static_cast<float>(plan.peak), budget);
         } else {
             GlesBuffer bufA = allocBuffer(ctx, GL_SHADER_STORAGE_BUFFER, rgbBytes, input);
             GlesBuffer bufB = allocBuffer(ctx, GL_SHADER_STORAGE_BUFFER, rgbBytes);
@@ -1434,13 +1298,11 @@ bool glesHdrRenderOutputSharpening(
     }
     try {
         const size_t count = static_cast<size_t>(width) * height;
-        size_t maxSsbo = 0u;
-        const size_t budget = effectiveGlesHdrBudget(ctx, maxSsbo);
+        const HdrBandBudget budget = effectiveGlesHdrBudget(ctx);
         const size_t rgbBytes = count * sizeof(RGB);
         const auto dp = buildHdrOutputSharpenGpuParams(width, height, level, static_cast<float>(peak));
-        if (rgbBytes * 2u > budget || rgbBytes > maxSsbo) {
-            const size_t bandBytes = std::min<size_t>(kHdrBandBytes, budget);
-            runGlesOutputSharpenBanded(ctx, input, output, width, height, dp, bandBytes);
+        if (hdrShouldBandOutputSharpen(static_cast<uint32_t>(width), static_cast<uint32_t>(height), budget)) {
+            runGlesOutputSharpenBanded(ctx, input, output, width, height, dp, budget);
         } else {
             GlesBuffer bufSrc = allocBuffer(ctx, GL_SHADER_STORAGE_BUFFER, rgbBytes, input);
             GlesBuffer bufDst = allocBuffer(ctx, GL_SHADER_STORAGE_BUFFER, rgbBytes);
@@ -1482,8 +1344,7 @@ bool glesHdrAnalyzeLuminance(
     try {
         const size_t count = static_cast<size_t>(width) * height;
         const size_t groups = std::max<size_t>(1u, (count + 127u) / 128u);
-        size_t maxSsbo = 0u;
-        const size_t budget = effectiveGlesHdrBudget(ctx, maxSsbo);
+        const HdrBandBudget budget = effectiveGlesHdrBudget(ctx);
         const size_t rgbBytes = count * sizeof(RGB);
         std::vector<uint32_t> zeroBins(258u, 0u);
         GlesBuffer binsBuf = allocBuffer(ctx, GL_SHADER_STORAGE_BUFFER, 258u * sizeof(uint32_t), zeroBins.data());
@@ -1492,26 +1353,24 @@ bool glesHdrAnalyzeLuminance(
         uploadUbo(ctx, ctx.uboPass, 2u, &passUbo, sizeof(passUbo));
 
         float peak = 1.0f;
-        if (rgbBytes > budget || rgbBytes > maxSsbo || groups * sizeof(float) > maxSsbo) {
-            const size_t bandBytes = std::min<size_t>(kHdrBandBytes, budget);
-            const uint32_t maxBandRows = bandRowsForBudget(static_cast<size_t>(width) * sizeof(RGB), bandBytes, height);
+        if (hdrShouldBandAnalyze(width, height, 128u, budget)) {
             GlesBuffer bandSrc, peakBuf;
-            for (uint32_t y0 = 0u; y0 < height; ) {
-                checkProcessingCancellation();
-                const uint32_t rows = std::min(maxBandRows, height - y0);
-                const size_t bandPixels = static_cast<size_t>(rows) * width;
-                const size_t bandGroups = std::max<size_t>(1u, (bandPixels + 127u) / 128u);
-                ensureGlesSsbo(ctx, bandSrc, bandPixels * sizeof(RGB), packedRgb + static_cast<size_t>(y0) * width * 3u);
-                ensureGlesSsbo(ctx, peakBuf, bandGroups * sizeof(float));
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandSrc.id);
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4u, peakBuf.id);
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6u, binsBuf.id);
-                dispatch1D(ctx, ctx.analyzeProg, bandPixels, y0, 0u, rows);
-                std::vector<float> hostPeaks(bandGroups);
-                readBuffer(peakBuf.id, bandGroups * sizeof(float), hostPeaks.data());
-                for (float v : hostPeaks) peak = std::max(peak, v);
-                y0 += rows;
-            }
+            std::vector<float> hostPeaks;
+            runHdrBandedAnalyze(
+                packedRgb, width, height, budget, peak, throwGlesBandLimit,
+                [&](const HdrBandSlice& slice, const float* bandRgb, size_t bandPixels, float& bandPeak) {
+                    const size_t bandGroups = std::max<size_t>(1u, (bandPixels + 127u) / 128u);
+                    ensureGlesSsbo(ctx, bandSrc, bandPixels * sizeof(RGB), bandRgb);
+                    ensureGlesSsbo(ctx, peakBuf, bandGroups * sizeof(float));
+                    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandSrc.id);
+                    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4u, peakBuf.id);
+                    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6u, binsBuf.id);
+                    dispatch1D(ctx, ctx.analyzeProg, bandPixels, slice.dstY0, 0u, slice.dstRows);
+                    hostPeaks.resize(bandGroups);
+                    readBuffer(peakBuf.id, bandGroups * sizeof(float), hostPeaks.data());
+                    for (float v : hostPeaks) bandPeak = std::max(bandPeak, v);
+                    return true;
+                });
         } else {
             GlesBuffer srcBuf = allocBuffer(ctx, GL_SHADER_STORAGE_BUFFER, rgbBytes, packedRgb);
             GlesBuffer peakBuf = allocBuffer(ctx, GL_SHADER_STORAGE_BUFFER, groups * sizeof(float));
@@ -1574,8 +1433,7 @@ bool glesHdrMapDisplay(
         const size_t pixelRowBytes = static_cast<size_t>(width) * ((flags & kDisplayBgra8Srgb) ? 4u : 8u);
         const size_t outputBytes = static_cast<size_t>(height - 1u) * dstStride + pixelRowBytes;
         const size_t rgbBytes = count * sizeof(RGB);
-        size_t maxSsbo = 0u;
-        const size_t budget = effectiveGlesHdrBudget(ctx, maxSsbo);
+        const HdrBandBudget budget = effectiveGlesHdrBudget(ctx);
         const uint32_t zeroFlags[4]{0u, 0u, 0u, 0u};
         GlesBuffer errBuf = allocBuffer(ctx, GL_SHADER_STORAGE_BUFFER, sizeof(zeroFlags), zeroFlags);
         const auto passUbo = makeDisplayUbo(buildHdrDisplayGpuParams(
@@ -1608,42 +1466,39 @@ bool glesHdrMapDisplay(
             return false;
         };
 
-        if (rgbBytes * 2u + outputBytes > budget || rgbBytes > maxSsbo || outputBytes > maxSsbo) {
-            const size_t bandBytes = std::min<size_t>(kHdrBandBytes, budget);
-            const size_t rowCost = std::max(static_cast<size_t>(width) * sizeof(RGB), dstStride);
-            const uint32_t maxBandRows = bandRowsForBudget(rowCost, bandBytes, height);
+        if (hdrShouldBandDisplay(width, height, dstStride, pixelRowBytes, budget)) {
             GlesBuffer bandHdr, bandSdr, bandOut;
-            std::vector<uint8_t> hostOut;
-            for (uint32_t y0 = 0u; y0 < height; ) {
-                checkProcessingCancellation();
-                const uint32_t rows = std::min(maxBandRows, height - y0);
-                const size_t bandPixels = static_cast<size_t>(rows) * width;
-                const size_t bandOutBytes = static_cast<size_t>(rows - 1u) * dstStride + pixelRowBytes;
-                ensureGlesSsbo(ctx, bandHdr, bandPixels * sizeof(RGB), packedHdr + static_cast<size_t>(y0) * width);
-                ensureGlesSsbo(ctx, bandSdr, bandPixels * sizeof(RGB), packedSdr + static_cast<size_t>(y0) * width);
-                ensureGlesSsbo(ctx, bandOut, bandOutBytes);
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandHdr.id);
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2u, bandSdr.id);
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6u, errBuf.id);
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7u, bandOut.id);
-                dispatch1D(ctx, ctx.displayProg, bandPixels, y0, 0u, rows);
+            bool hitError = false;
+            runHdrBandedDisplay(
+                packedHdr, packedSdr, width, height, dst, dstStride, pixelRowBytes, budget, throwGlesBandLimit,
+                [&](const HdrBandSlice& slice, const RGB* hdrPtr, const RGB* sdrPtr,
+                    size_t bandPixels, size_t bandOutBytes, std::vector<uint8_t>& hostOut,
+                    const uint8_t*& bandOutPtr, bool& earlyStop) {
+                    ensureGlesSsbo(ctx, bandHdr, bandPixels * sizeof(RGB), hdrPtr);
+                    ensureGlesSsbo(ctx, bandSdr, bandPixels * sizeof(RGB), sdrPtr);
+                    ensureGlesSsbo(ctx, bandOut, bandOutBytes);
+                    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0u, bandHdr.id);
+                    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2u, bandSdr.id);
+                    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6u, errBuf.id);
+                    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7u, bandOut.id);
+                    dispatch1D(ctx, ctx.displayProg, bandPixels, slice.dstY0, 0u, slice.dstRows);
 
-                uint32_t hostFlags[4]{};
-                readBuffer(errBuf.id, sizeof(hostFlags), hostFlags);
-                if (hostFlags[0] != 0u || hostFlags[1] != 0u) {
-                    checkDisplayFlags(hostFlags);
+                    uint32_t hostFlags[4]{};
+                    readBuffer(errBuf.id, sizeof(hostFlags), hostFlags);
+                    if (hostFlags[0] != 0u || hostFlags[1] != 0u) {
+                        checkDisplayFlags(hostFlags);
+                        hitError = true;
+                        earlyStop = true;
+                        return true;
+                    }
+                    hostOut.resize(bandOutBytes);
+                    readBuffer(bandOut.id, bandOutBytes, hostOut.data());
+                    bandOutPtr = nullptr;
                     return true;
-                }
-                hostOut.resize(bandOutBytes);
-                readBuffer(bandOut.id, bandOutBytes, hostOut.data());
-                for (uint32_t ly = 0u; ly < rows; ++ly) {
-                    std::memcpy(dst + static_cast<size_t>(y0 + ly) * dstStride,
-                                hostOut.data() + static_cast<size_t>(ly) * dstStride,
-                                pixelRowBytes);
-                }
-                y0 += rows;
+                });
+            if (!hitError) {
+                outcome = {true, true, HdrGpuBackend::Gles, {}};
             }
-            outcome = {true, true, HdrGpuBackend::Gles, {}};
             return true;
         }
 

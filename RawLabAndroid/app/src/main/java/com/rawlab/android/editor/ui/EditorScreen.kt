@@ -49,8 +49,10 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import com.rawlab.android.R
 import com.rawlab.android.analytics.UsageFilmKind
@@ -609,8 +611,14 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     val photoInfo by produceState<PhotoInfo?>(null, state.photo?.file?.absolutePath) {
         value = null
         val photo = state.photo ?: return@produceState
-        value = withContext(Dispatchers.IO) {
-            runCatching { PhotoInfoReader.read(photo.file, photo.name) }.getOrElse { PhotoInfo(fileName = photo.name) }
+        value = runInterruptible(Dispatchers.IO) {
+            try {
+                PhotoInfoReader.read(photo.file, photo.name)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                PhotoInfo(fileName = photo.name)
+            }
         }
     }
     val snackbar = remember { SnackbarHostState() }

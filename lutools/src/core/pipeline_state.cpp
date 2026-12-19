@@ -73,6 +73,16 @@ RenderStatus Pipeline::resolveRecipeWhiteBalance(const RecipeWbRequest& request,
     float cameraTint = 0.0f;
     bool cameraCalibrated = false;
 
+    auto resolveMonochrome = [&]() {
+        result.wbMode = RenderWhiteBalanceMode::Camera;
+        result.temperature = 6500.0f;
+        result.tint = 0.0f;
+        result.cameraTemperature = 0.0f;
+        result.cameraTint = 0.0f;
+        result.cameraCalibrated = false;
+        return RenderStatus::Ok;
+    };
+
     if (isNormalX3f(request.inputPath.c_str(), request.x3fMode)) {
         cameraTemp = 6500.0f;
         cameraTint = 0.0f;
@@ -88,6 +98,9 @@ RenderStatus Pipeline::resolveRecipeWhiteBalance(const RecipeWbRequest& request,
             recipeWbCache.processingVersion == request.processingVersion &&
             recipeWbCache.x3fMode == request.x3fMode &&
             recipeWbCache.exposureMode == request.exposureMode) {
+            if (recipeWbCache.monochrome) {
+                return resolveMonochrome();
+            }
             if (!recipeWbCache.calibrated) {
                 return RenderStatus::Unsupported;
             }
@@ -106,6 +119,21 @@ RenderStatus Pipeline::resolveRecipeWhiteBalance(const RecipeWbRequest& request,
                     return mapErrorCode(inspected);
                 }
 
+                if (probe.isMonochrome()) {
+                    recipeWbCache = {
+                        true,
+                        std::move(fileKey),
+                        request.processingVersion,
+                        request.x3fMode,
+                        request.exposureMode,
+                        false,
+                        true,
+                        0.0f,
+                        0.0f
+                    };
+                    return resolveMonochrome();
+                }
+
                 float rawTemp = 0.0f;
                 float rawTint = 0.0f;
                 const bool calibrated = probe.getAsShotWhiteBalance(rawTemp, rawTint) &&
@@ -117,6 +145,7 @@ RenderStatus Pipeline::resolveRecipeWhiteBalance(const RecipeWbRequest& request,
                         request.processingVersion,
                         request.x3fMode,
                         request.exposureMode,
+                        false,
                         false,
                         0.0f,
                         0.0f
@@ -133,6 +162,7 @@ RenderStatus Pipeline::resolveRecipeWhiteBalance(const RecipeWbRequest& request,
                     request.x3fMode,
                     request.exposureMode,
                     true,
+                    false,
                     cameraTemp,
                     cameraTint
                 };
