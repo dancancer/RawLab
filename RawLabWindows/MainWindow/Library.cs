@@ -485,7 +485,7 @@ public partial class MainWindow
             {
                 targets = await Task.Run(() => new DirectoryInfo(entry.Path).EnumerateFiles()
                     .Where(child => (child.Attributes & (FileAttributes.Hidden | FileAttributes.ReparsePoint)) == 0)
-                    .Where(child => LibraryEntry.IsImage(child.FullName))
+                    .Where(child => LibraryEntry.IsDirectoryImageCandidate(child.FullName))
                     .Select(child => new LibraryEntry(child.FullName, false)).ToArray());
             }
             else

@@ -22,6 +22,7 @@
 #include <thread>
 #include <unordered_map>
 #include <vector>
+#include <fcntl.h>
 #include <unistd.h>
 
 extern "C" {
@@ -3968,6 +3969,9 @@ Java_com_rawlab_android_format_NativeFileDetect_nativeDetectFile(
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_rawlab_android_format_NativeFileDetect_nativeDetectBytes(
     JNIEnv* env, jobject, jbyteArray data, jint length, jstring hintName, jstring hintMime, jintArray outResult);
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_rawlab_android_format_NativeFileDetect_nativeDetectFd(
+    JNIEnv* env, jobject, jint fd, jstring hintName, jstring hintMime, jintArray outResult);
 
 void testFileDetectJniRoundTrip() {
     LocalEnv localEnv;
@@ -4039,6 +4043,44 @@ void testFileDetectJniRoundTrip() {
         env->GetIntArrayRegion(out, 0, 2, res);
         require(res[0] == SONY2FUJI_FILE_KIND_RASTER && res[1] == SONY2FUJI_FILE_CONTAINER_HEIF,
                 "nativeDetectBytes classifies HEIF msf1 as RASTER/HEIF");
+    }
+
+    // 4. nativeDetectFd on extensionless EOF-IFD0 DNG and extensionless CR2 without disturbing fd offset
+    {
+        const int fd = ::open(dngPath.c_str(), O_RDONLY);
+        require(fd >= 0, "open extensionless DNG fd");
+        require(::lseek(fd, 7, SEEK_SET) == 7, "seek fd to sentinel offset 7");
+        jintArray out = env->NewIntArray(2);
+        jstring name = env->NewStringUTF("disguised.tif");
+        jstring mime = env->NewStringUTF("image/tiff");
+        jboolean ok = Java_com_rawlab_android_format_NativeFileDetect_nativeDetectFd(
+            env, nullptr, static_cast<jint>(fd), name, mime, out);
+        require(ok == JNI_TRUE, "nativeDetectFd succeeds on EOF-IFD0 DNG");
+        jint res[2]{};
+        env->GetIntArrayRegion(out, 0, 2, res);
+        require(res[0] == SONY2FUJI_FILE_KIND_RAW && res[1] == SONY2FUJI_FILE_CONTAINER_DNG,
+                "nativeDetectFd classifies EOF-IFD0 DNG disguised as .tif as RAW/DNG");
+        require(::lseek(fd, 0, SEEK_CUR) == 7, "nativeDetectFd preserves caller fd offset via pread");
+        ::close(fd);
+    }
+    {
+        const auto cr2Path = tempDir / "canon_no_ext";
+        const uint8_t cr2[] = {'I', 'I', 42, 0, 16, 0, 0, 0, 'C', 'R', 2, 0, 0, 0, 0, 0};
+        {
+            std::ofstream out(cr2Path, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(cr2), sizeof(cr2));
+        }
+        const int fd = ::open(cr2Path.c_str(), O_RDONLY);
+        require(fd >= 0, "open extensionless CR2 fd");
+        jintArray out = env->NewIntArray(2);
+        jboolean ok = Java_com_rawlab_android_format_NativeFileDetect_nativeDetectFd(
+            env, nullptr, static_cast<jint>(fd), nullptr, nullptr, out);
+        require(ok == JNI_TRUE, "nativeDetectFd succeeds on extensionless CR2");
+        jint res[2]{};
+        env->GetIntArrayRegion(out, 0, 2, res);
+        require(res[0] == SONY2FUJI_FILE_KIND_RAW && res[1] == SONY2FUJI_FILE_CONTAINER_RAW_TIFF,
+                "nativeDetectFd classifies extensionless CR2 as RAW/RAW_TIFF");
+        ::close(fd);
     }
 
     std::filesystem::remove_all(tempDir, ec);

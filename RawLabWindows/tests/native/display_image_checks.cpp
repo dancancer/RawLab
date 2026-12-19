@@ -992,8 +992,14 @@ int main(int argc, char** argv) {
 
         write(root / "corrupt.png", {137,80,78,71}); reject(root / "corrupt.png", SONY2FUJI_STATUS_PROCESSING_ERROR);
         reject(root / "missing.jpg", SONY2FUJI_STATUS_IO_ERROR);
-        fs::copy_file(png, root / "not-raw.dng", fs::copy_options::overwrite_existing);
+        fs::copy_file(tiff, root / "not-raw.dng", fs::copy_options::overwrite_existing);
         reject(root / "not-raw.dng", SONY2FUJI_STATUS_UNSUPPORTED);
+        fs::copy_file(png, root / "png-named.dng", fs::copy_options::overwrite_existing);
+        check(decode(root / "png-named.dng", 12, 8) == expected,
+            "PNG named .dng decodes as SDR display image via content detection");
+        fs::copy_file(jpeg, root / "jpeg-named.DNG", fs::copy_options::overwrite_existing);
+        check(decode(root / "jpeg-named.DNG", 12, 8) == upright,
+            "JPEG named .DNG decodes as SDR display image via content detection");
         rejectEmptyAndNullPaths();
 
         {

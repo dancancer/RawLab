@@ -21,6 +21,30 @@ internal static class PhotoInput
         catch (BadImageFormatException) { return false; }
     }
 
+    internal static bool HasKnownImageExtension(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var ext = Path.GetExtension(path).TrimStart('.');
+        return ext.Length > 0 && (RawExtensions.Contains(ext) || RasterExtensions.Contains(ext));
+    }
+
+    internal static bool IsSupportedImage(string path)
+    {
+        if (HasKnownImageExtension(path)) return true;
+        return TryDetectFileKind(path, out var kind, out _) &&
+            kind is Native.FileKind.Raw or Native.FileKind.Raster;
+    }
+
+    // Matches macOS DirectoryContents.read: admit known photo extensions without I/O,
+    // skip non-image extensions (.txt/.json/.xmp/etc.) without I/O, and sniff only extensionless files once.
+    internal static bool IsDirectoryImageCandidate(string path)
+    {
+        if (HasKnownImageExtension(path)) return true;
+        if (string.IsNullOrWhiteSpace(path) || !string.IsNullOrEmpty(Path.GetExtension(path))) return false;
+        return TryDetectFileKind(path, out var kind, out _) &&
+            kind is Native.FileKind.Raw or Native.FileKind.Raster;
+    }
+
     internal static bool IsRaw(string path)
     {
         if (TryDetectFileKind(path, out var kind, out _) && kind != Native.FileKind.Unknown)

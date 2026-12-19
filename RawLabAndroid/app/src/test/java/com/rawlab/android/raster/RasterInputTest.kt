@@ -270,6 +270,7 @@ class RasterInputTest {
             // Verify PhotoFiles delegates through NativeFileDetect when native bridge is active.
             var nativeFileCalls = 0
             var nativeBytesCalls = 0
+            var nativeFdCalls = 0
             try {
                 com.rawlab.android.format.NativeFileDetect.fileDetectorOverride = { _, _, _ ->
                     nativeFileCalls++
@@ -285,13 +286,26 @@ class RasterInputTest {
                         com.rawlab.android.format.NativeFileDetect.CONTAINER_X3F,
                     )
                 }
+                com.rawlab.android.format.NativeFileDetect.fdDetectorOverride = { _, _, _ ->
+                    nativeFdCalls++
+                    com.rawlab.android.format.NativeFileDetection(
+                        com.rawlab.android.format.NativeFileDetect.KIND_RAW,
+                        com.rawlab.android.format.NativeFileDetect.CONTAINER_DNG,
+                    )
+                }
                 assertEquals(PhotoInputKind.RASTER, PhotoFiles.classifyFile(jpegNamedDng, "transcoded.DNG", null))
                 assertEquals(1, nativeFileCalls)
                 assertEquals(PhotoInputKind.RAW, PhotoFiles.sniffNonTiffPrefixKind("FOVb".toByteArray()))
                 assertEquals(1, nativeBytesCalls)
+                assertEquals(
+                    PhotoInputKind.RAW,
+                    com.rawlab.android.format.NativeFileDetect.detectFd(42, "10009876", null)?.toPhotoInputKind(),
+                )
+                assertEquals(1, nativeFdCalls)
             } finally {
                 com.rawlab.android.format.NativeFileDetect.fileDetectorOverride = null
                 com.rawlab.android.format.NativeFileDetect.bytesDetectorOverride = null
+                com.rawlab.android.format.NativeFileDetect.fdDetectorOverride = null
             }
         } finally {
             root.deleteRecursively()

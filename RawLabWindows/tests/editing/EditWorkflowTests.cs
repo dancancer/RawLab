@@ -64,7 +64,7 @@ public sealed class EditWorkflowTests
             LookLibraryToleranceChecks.Run();
             HDRChecks.Run();
             AbiLayoutChecks.Run();
-            PhotoInputContentDetectionChecks();
+            PhotoInputManagedFastPathChecks();
             CanonicalEditRecipeChecks.Run();
             CameraRawHDRChecks.Run();
             ProRAWHDRChecks.Run(Check);
@@ -78,15 +78,33 @@ public sealed class EditWorkflowTests
         }
     }
 
-    private static void PhotoInputContentDetectionChecks()
+    private static void PhotoInputManagedFastPathChecks()
     {
-        if (!Native.IsNativeLibraryAvailable()) return;
+        Check(PhotoInput.HasKnownImageExtension("photo.ARW") &&
+              PhotoInput.HasKnownImageExtension("scan.TIFF") &&
+              PhotoInput.HasKnownImageExtension("shot.HIF") &&
+              !PhotoInput.HasKnownImageExtension("notes.txt") &&
+              !PhotoInput.HasKnownImageExtension("10009876"),
+            "HasKnownImageExtension covers canonical RAW/raster extensions and excludes text/extensionless paths");
+        Check(LibraryEntry.IsDirectoryImageCandidate("photo.DNG") &&
+              LibraryEntry.IsDirectoryImageCandidate("photo.jpg") &&
+              !LibraryEntry.IsDirectoryImageCandidate("notes.txt") &&
+              !LibraryEntry.IsDirectoryImageCandidate("sidecar.xmp"),
+            "IsDirectoryImageCandidate fast-paths known extensions and skips non-image extensions without file I/O");
+    }
+
+    [Fact]
+    [Trait("Category", "Native")]
+    [Trait("Suite", "editing")]
+    public void PhotoInputContentDetectionWorksWithNativeLibrary()
+    {
+        Assert.True(Native.IsNativeLibraryAvailable(), "Native sony2fuji.dll must be loaded for content detection tests.");
         var root = Path.Combine(Path.GetTempPath(), "rawlab-win-file-detect-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(root);
         try
         {
-            // Extensionless DNG with IFD0 past 64 KiB.
-            var extlessDng = Path.Combine(root, "10009876");
+            // Extensionless DNG with IFD0 past 64 KiB on a non-ASCII Unicode path.
+            var extlessDng = Path.Combine(root, "用户样片_10009876");
             const int ifdOffset = 100_000;
             var dngBytes = new byte[ifdOffset + 18];
             dngBytes[0] = (byte)'I'; dngBytes[1] = (byte)'I'; dngBytes[2] = 42; dngBytes[3] = 0;
@@ -97,11 +115,12 @@ public sealed class EditWorkflowTests
             dngBytes[ifdOffset + 6] = 4;
             dngBytes[ifdOffset + 10] = 1; dngBytes[ifdOffset + 11] = 4;
             File.WriteAllBytes(extlessDng, dngBytes);
-            Check(PhotoInput.IsRaw(extlessDng) && !PhotoInput.IsRaster(extlessDng) && LibraryEntry.IsImage(extlessDng),
-                "Extensionless EOF-IFD0 DNG classifies as RAW and is admitted by LibraryEntry.IsImage");
+            Check(PhotoInput.IsRaw(extlessDng) && !PhotoInput.IsRaster(extlessDng) &&
+                  LibraryEntry.IsImage(extlessDng) && LibraryEntry.IsDirectoryImageCandidate(extlessDng),
+                "Extensionless EOF-IFD0 DNG on Unicode path classifies as RAW and is admitted by LibraryEntry");
 
-            // JPEG named .DNG.
-            var jpegNamedDng = Path.Combine(root, "transcoded.DNG");
+            // JPEG named .DNG on a non-ASCII Unicode path.
+            var jpegNamedDng = Path.Combine(root, "照片_transcoded.DNG");
             File.WriteAllBytes(jpegNamedDng, [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, (byte)'J', (byte)'F', (byte)'I', (byte)'F', 0x00, 0x01]);
             Check(PhotoInput.IsRaster(jpegNamedDng) && !PhotoInput.IsRaw(jpegNamedDng) && PhotoInput.IsHDRContainer(jpegNamedDng),
                 "JPEG named .DNG classifies as raster JPEG and HDR container candidate");
@@ -109,8 +128,15 @@ public sealed class EditWorkflowTests
             // Extensionless plain text rejected.
             var textFile = Path.Combine(root, "README");
             File.WriteAllText(textFile, "not a photo");
-            Check(!LibraryEntry.IsImage(textFile) && !PhotoInput.IsRaw(textFile) && !PhotoInput.IsRaster(textFile),
+            Check(!LibraryEntry.IsImage(textFile) && !LibraryEntry.IsDirectoryImageCandidate(textFile) &&
+                  !PhotoInput.IsRaw(textFile) && !PhotoInput.IsRaster(textFile),
                 "Extensionless plain text is rejected");
+
+            // Non-image extension (.txt) skipped by directory candidate without file I/O even if JPEG bytes inside.
+            var jpegInTxt = Path.Combine(root, "hidden.txt");
+            File.WriteAllBytes(jpegInTxt, [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, (byte)'J', (byte)'F', (byte)'I', (byte)'F', 0x00, 0x01]);
+            Check(!LibraryEntry.IsDirectoryImageCandidate(jpegInTxt) && LibraryEntry.IsImage(jpegInTxt),
+                "Directory scan skips non-image extensions without I/O while explicit open sniffs content");
 
             // Raster TIFF with .tif extension.
             var tiffFile = Path.Combine(root, "scan.tif");

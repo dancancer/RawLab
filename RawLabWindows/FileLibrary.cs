@@ -20,7 +20,8 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
     public static bool IsRaw(string path) => PhotoInput.IsRaw(path);
     public static readonly HashSet<string> RasterExtensions = PhotoInput.RasterExtensions;
     public static bool IsRaster(string path) => PhotoInput.IsRaster(path);
-    public static bool IsImage(string path) => IsRaw(path) || IsRaster(path);
+    public static bool IsImage(string path) => PhotoInput.IsSupportedImage(path);
+    internal static bool IsDirectoryImageCandidate(string path) => PhotoInput.IsDirectoryImageCandidate(path);
     internal static string ImageFilter => string.Join(';',RawExtensions.Concat(RasterExtensions).Select(x=>"*."+x));
     public string Path { get; }
     public string Name => System.IO.Path.GetFileName(IsFolder ? System.IO.Path.TrimEndingDirectorySeparator(Path) : Path) is { Length: > 0 } name ? name : Path;
@@ -97,7 +98,7 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
             .Select(entry => entry.Path).ToHashSet(StringComparer.Ordinal);
         var paths = await Task.Run(() => new DirectoryInfo(Path).EnumerateFileSystemInfos()
             .Where(entry => (entry.Attributes & (FileAttributes.Hidden | FileAttributes.ReparsePoint)) == 0)
-            .Where(entry => entry is DirectoryInfo || IsImage(entry.FullName))
+            .Where(entry => entry is DirectoryInfo || IsDirectoryImageCandidate(entry.FullName))
             .OrderBy(entry => entry is DirectoryInfo ? 0 : 1).ThenBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase)
             .Select(entry => (entry.FullName, Folder: entry is DirectoryInfo,
                 Identity: retainedPhotos.Contains(entry.FullName) ? ReadThumbnailIdentity(entry.FullName) : null)).ToArray());

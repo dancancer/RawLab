@@ -70,7 +70,7 @@ CORE_CXXFLAGS=(
 "$CXX" "${CXXFLAGS[@]}" -c "$ROOT/RawLabAndroid/app/src/main/cpp/jni_camera_protocol.cpp" -o "$TMP/jni_camera_protocol.o"
 "$CXX" "${CXXFLAGS[@]}" -c "$ROOT/RawLabAndroid/app/src/main/cpp/jni_camera_focus.cpp" -o "$TMP/jni_camera_focus.o"
 "$CXX" "${CXXFLAGS[@]}" -c "$ROOT/RawLabAndroid/app/src/main/cpp/jni_capture_metadata.cpp" -o "$TMP/jni_capture_metadata.o"
-"$CXX" "${CXXFLAGS[@]}" -c "$ROOT/RawLabAndroid/app/src/main/cpp/jni_file_detect.cpp" -o "$TMP/jni_file_detect.o"
+"$CXX" "${CXXFLAGS[@]}" -I"$ROOT/lutools/src" -c "$ROOT/RawLabAndroid/app/src/main/cpp/jni_file_detect.cpp" -o "$TMP/jni_file_detect.o"
 "$CXX" "${CXXFLAGS[@]}" -c "$ROOT/RawLabAndroid/tests/jni_session_lock_test.cpp" -o "$TMP/jni_session_lock_test.o"
 "$CXX" -std=c++17 -O2 -pthread \
   "$TMP/cpu_executor.o" "$TMP/photo_geometry.o" "$TMP/inspection_overlay.o" "$TMP/inspection_c.o" \

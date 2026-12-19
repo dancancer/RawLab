@@ -218,15 +218,19 @@ DngTagProbe probeDngVersionTag(tiff::Reader& reader, size_t availableSize) noexc
     if (!reader.header(ifd0Offset, /*allowBigTiff=*/true)) {
         return availableSize < 16 ? DngTagProbe::Truncated : DngTagProbe::Absent;
     }
-    if (ifd0Offset >= availableSize) {
+    const uint64_t minOffset = reader.bigTiff() ? 16u : 8u;
+    const size_t countBytes = reader.bigTiff() ? 8u : 2u;
+    if (ifd0Offset < minOffset) {
+        return DngTagProbe::Absent;
+    }
+    if (ifd0Offset >= availableSize || availableSize - ifd0Offset < countBytes) {
         return DngTagProbe::Truncated;
     }
     tiff::Directory ifd0{};
     if (!reader.directory(ifd0Offset, ifd0)) {
         // Check whether IFD0 simply extends past a truncated in-memory prefix.
-        const size_t countBytes = reader.bigTiff() ? 8 : 2;
-        const size_t entryBytes = reader.bigTiff() ? 20 : 12;
-        const size_t nextBytes = reader.bigTiff() ? 8 : 4;
+        const size_t entryBytes = reader.bigTiff() ? 20u : 12u;
+        const size_t nextBytes = reader.bigTiff() ? 8u : 4u;
         uint64_t count = 0;
         if (reader.integer(ifd0Offset, countBytes, count) && count > 0 && count <= 4096) {
             const uint64_t needed = countBytes + count * entryBytes + nextBytes;
@@ -310,6 +314,50 @@ bool hasDngVersionTag(const std::string& path) noexcept {
     }
 }
 
+FileDetection detectStreamKind(
+    std::istream& input,
+    size_t totalSize,
+    const char* hintName,
+    const char* hintMime
+) noexcept {
+    try {
+        input.clear();
+        input.seekg(0, std::ios::beg);
+        if (!input) {
+            return {SONY2FUJI_STATUS_IO_ERROR, SONY2FUJI_FILE_KIND_UNKNOWN, SONY2FUJI_FILE_CONTAINER_UNKNOWN};
+        }
+
+        std::array<uint8_t, kSniffPrefixBytes> prefix{};
+        const size_t toRead = std::min(prefix.size(), totalSize);
+        size_t prefixLen = 0;
+        if (toRead > 0) {
+            input.read(reinterpret_cast<char*>(prefix.data()), static_cast<std::streamsize>(toRead));
+            if (input.bad()) {
+                return {SONY2FUJI_STATUS_IO_ERROR, SONY2FUJI_FILE_KIND_UNKNOWN, SONY2FUJI_FILE_CONTAINER_UNKNOWN};
+            }
+            prefixLen = static_cast<size_t>(input.gcount());
+        }
+
+        const std::string ext = (hintName && *hintName) ? lowerExtensionFromName(hintName) : std::string();
+        const std::string lowerMime = (hintMime && *hintMime) ? toLowerAscii(hintMime) : std::string();
+
+        if (prefixLen > 0 && isTiffHeader(prefix.data(), prefixLen)) {
+            input.clear();
+            tiff::Reader reader(input, totalSize);
+            const DngTagProbe dngProbe = probeDngVersionTag(reader, totalSize);
+            return classifyTiff(prefix.data(), prefixLen, dngProbe, /*isFullFile=*/true, ext, lowerMime);
+        }
+
+        FileDetection detected{};
+        if (prefixLen > 0 && sniffNonTiffMagic(prefix.data(), prefixLen, detected)) {
+            return detected;
+        }
+        return classifyByHintFallback(ext, lowerMime);
+    } catch (...) {
+        return {SONY2FUJI_STATUS_IO_ERROR, SONY2FUJI_FILE_KIND_UNKNOWN, SONY2FUJI_FILE_CONTAINER_UNKNOWN};
+    }
+}
+
 FileDetection detectFileKind(
     const char* path,
     const char* hintName,
@@ -332,31 +380,10 @@ FileDetection detectFileKind(
         if (!input) {
             return {SONY2FUJI_STATUS_IO_ERROR, SONY2FUJI_FILE_KIND_UNKNOWN, SONY2FUJI_FILE_CONTAINER_UNKNOWN};
         }
-
-        std::array<uint8_t, kSniffPrefixBytes> prefix{};
-        input.read(reinterpret_cast<char*>(prefix.data()), static_cast<std::streamsize>(prefix.size()));
-        if (input.bad()) {
-            return {SONY2FUJI_STATUS_IO_ERROR, SONY2FUJI_FILE_KIND_UNKNOWN, SONY2FUJI_FILE_CONTAINER_UNKNOWN};
-        }
-        const size_t prefixLen = static_cast<size_t>(input.gcount());
-
-        const std::string_view effectiveName = (hintName && *hintName) ? std::string_view(hintName) : std::string_view(path);
-        const std::string ext = lowerExtensionFromName(effectiveName);
-        const std::string lowerMime = (hintMime && *hintMime) ? toLowerAscii(hintMime) : std::string();
-
-        if (isTiffHeader(prefix.data(), prefixLen)) {
-            const size_t boundedSize = static_cast<size_t>(std::min<uintmax_t>(
-                fileSize, static_cast<uintmax_t>(std::numeric_limits<size_t>::max())));
-            tiff::Reader reader(input, boundedSize);
-            const DngTagProbe dngProbe = probeDngVersionTag(reader, boundedSize);
-            return classifyTiff(prefix.data(), prefixLen, dngProbe, /*isFullFile=*/true, ext, lowerMime);
-        }
-
-        FileDetection detected{};
-        if (sniffNonTiffMagic(prefix.data(), prefixLen, detected)) {
-            return detected;
-        }
-        return classifyByHintFallback(ext, lowerMime);
+        const size_t boundedSize = static_cast<size_t>(std::min<uintmax_t>(
+            fileSize, static_cast<uintmax_t>(std::numeric_limits<size_t>::max())));
+        const char* effectiveName = (hintName && *hintName) ? hintName : path;
+        return detectStreamKind(input, boundedSize, effectiveName, hintMime);
     } catch (...) {
         return {SONY2FUJI_STATUS_IO_ERROR, SONY2FUJI_FILE_KIND_UNKNOWN, SONY2FUJI_FILE_CONTAINER_UNKNOWN};
     }

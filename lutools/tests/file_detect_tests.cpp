@@ -8,8 +8,13 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -303,6 +308,100 @@ int main() {
         // Conflicting extension + MIME with non-image bytes returns UNKNOWN.
         expectFile(plainText, "photo.dng", "image/jpeg", SONY2FUJI_FILE_KIND_UNKNOWN, SONY2FUJI_FILE_CONTAINER_UNKNOWN,
                    "conflicting RAW extension + JPEG MIME on non-image bytes returns UNKNOWN");
+
+        // 0-byte empty files (extensionless and extension-hinted) + empty byte buffer.
+        const fs::path emptyNoExt = root / "empty_file";
+        writeBytes(emptyNoExt, {});
+        expectFile(emptyNoExt, nullptr, nullptr, SONY2FUJI_FILE_KIND_UNKNOWN, SONY2FUJI_FILE_CONTAINER_UNKNOWN,
+                   "0-byte extensionless file returns UNKNOWN");
+        const fs::path emptyJpg = root / "empty.jpg";
+        writeBytes(emptyJpg, {});
+        expectFile(emptyJpg, nullptr, nullptr, SONY2FUJI_FILE_KIND_RASTER, SONY2FUJI_FILE_CONTAINER_UNKNOWN,
+                   "0-byte .jpg falls back to RASTER/UNKNOWN");
+        expectBytes({}, nullptr, nullptr, SONY2FUJI_FILE_KIND_UNKNOWN, SONY2FUJI_FILE_CONTAINER_UNKNOWN,
+                    "0-byte buffer without hints returns UNKNOWN");
+
+        // Non-ASCII UTF-8 path (validates std::filesystem::u8path on Windows MSVC & POSIX).
+        const fs::path utf8Dir = root / fs::u8path("\xe6\xa0\xb7\xe7\x89\x87_caf\xc3\xa9");
+        fs::create_directories(utf8Dir, ec);
+        check(!ec, "create non-ASCII UTF-8 directory");
+        const fs::path utf8Dng = utf8Dir / fs::u8path("\xe7\x85\xa7\xe7\x89\x87_10009876");
+        writeBytes(utf8Dng, makeSparseTiff(8192u, /*bigTiff=*/false, /*littleEndian=*/true, /*includeDngTag=*/true));
+        expectFile(utf8Dng, nullptr, nullptr, SONY2FUJI_FILE_KIND_RAW, SONY2FUJI_FILE_CONTAINER_DNG,
+                   "non-ASCII UTF-8 path extensionless DNG detects as RAW/DNG");
+
+        // out_container == nullptr allowed for both C API entry points.
+        {
+            sony2fuji_file_kind kind = SONY2FUJI_FILE_KIND_UNKNOWN;
+            check(sony2fuji_detect_file_kind(utf8Dng.u8string().c_str(), nullptr, nullptr, &kind, nullptr) ==
+                      SONY2FUJI_STATUS_OK && kind == SONY2FUJI_FILE_KIND_RAW,
+                  "detect_file_kind succeeds with out_container == nullptr");
+            kind = SONY2FUJI_FILE_KIND_UNKNOWN;
+            const std::vector<uint8_t> jpg = {0xff, 0xd8, 0xff, 0xe0, 0, 16};
+            check(sony2fuji_detect_bytes_kind(jpg.data(), jpg.size(), nullptr, nullptr, &kind, nullptr) ==
+                      SONY2FUJI_STATUS_OK && kind == SONY2FUJI_FILE_KIND_RASTER,
+                  "detect_bytes_kind succeeds with out_container == nullptr");
+        }
+
+        // Truncated-prefix IFD0 count boundary: availableSize - countBytes < ifd0Offset < availableSize.
+        {
+            std::vector<uint8_t> classicBoundary(64, 0);
+            classicBoundary[0] = 'I'; classicBoundary[1] = 'I';
+            putU16(classicBoundary, 2, 42, true);
+            putU32(classicBoundary, 4, 63, true); // 1 byte left < 2-byte count
+            expectBytes(classicBoundary, "disguised.tif", "image/tiff",
+                        SONY2FUJI_FILE_KIND_UNKNOWN, SONY2FUJI_FILE_CONTAINER_TIFF,
+                        "classic TIFF prefix with ifd0Offset at availableSize-1 defers as Truncated");
+
+            std::vector<uint8_t> bigBoundary(64, 0);
+            bigBoundary[0] = 'I'; bigBoundary[1] = 'I';
+            putU16(bigBoundary, 2, 43, true);
+            putU16(bigBoundary, 4, 8, true);
+            putU16(bigBoundary, 6, 0, true);
+            putU64(bigBoundary, 8, 60, true); // 4 bytes left < 8-byte BigTIFF count
+            expectBytes(bigBoundary, "disguised.tif", "image/tiff",
+                        SONY2FUJI_FILE_KIND_UNKNOWN, SONY2FUJI_FILE_CONTAINER_TIFF,
+                        "BigTIFF prefix with ifd0Offset at availableSize-4 defers as Truncated");
+
+            // Malformed ifd0Offset overlapping TIFF header (< minOffset) is Absent, not Truncated.
+            std::vector<uint8_t> badOffset(64, 0);
+            badOffset[0] = 'I'; badOffset[1] = 'I';
+            putU16(badOffset, 2, 42, true);
+            putU32(badOffset, 4, 4, true);
+            expectBytes(badOffset, "scan.tif", "image/tiff",
+                        SONY2FUJI_FILE_KIND_RASTER, SONY2FUJI_FILE_CONTAINER_TIFF,
+                        "malformed ifd0Offset < minOffset resolves via TIFF hint instead of deferring");
+        }
+
+        // detectStreamKind directly (mirrors Android fd-backed stream detection).
+        {
+            const auto dngBytes = makeSparseTiff(100000u, /*bigTiff=*/false, /*littleEndian=*/true, /*includeDngTag=*/true);
+            std::string buf(reinterpret_cast<const char*>(dngBytes.data()), dngBytes.size());
+            std::istringstream stream(buf, std::ios::binary);
+            const auto res = sony2fuji::detectStreamKind(stream, dngBytes.size(), "disguised.tif", "image/tiff");
+            check(res.status == SONY2FUJI_STATUS_OK &&
+                      res.kind == SONY2FUJI_FILE_KIND_RAW &&
+                      res.container == SONY2FUJI_FILE_CONTAINER_DNG,
+                  "detectStreamKind classifies EOF-IFD0 DNG as RAW/DNG");
+        }
+
+#if !defined(_WIN32)
+        // Unreadable file returns IO_ERROR (skip only when running as root).
+        if (::geteuid() != 0) {
+            const fs::path unreadable = root / "unreadable.dng";
+            writeBytes(unreadable, {0xff, 0xd8, 0xff, 0xe0});
+            if (::chmod(unreadable.c_str(), 0000) == 0) {
+                sony2fuji_file_kind kind = SONY2FUJI_FILE_KIND_RAW;
+                sony2fuji_file_container container = SONY2FUJI_FILE_CONTAINER_DNG;
+                check(sony2fuji_detect_file_kind(unreadable.u8string().c_str(), nullptr, nullptr, &kind, &container) ==
+                          SONY2FUJI_STATUS_IO_ERROR &&
+                          kind == SONY2FUJI_FILE_KIND_UNKNOWN &&
+                          container == SONY2FUJI_FILE_CONTAINER_UNKNOWN,
+                      "unreadable file returns IO_ERROR and clears outputs");
+                ::chmod(unreadable.c_str(), 0600);
+            }
+        }
+#endif
     }
 
     // 7. Real repository DNG fixture (extensionless copy) if available.

@@ -44,8 +44,11 @@ internal object NativeFileDetect {
     @Volatile
     internal var bytesDetectorOverride: ((ByteArray, String?, String?) -> NativeFileDetection?)? = null
 
+    @Volatile
+    internal var fdDetectorOverride: ((Int, String?, String?) -> NativeFileDetection?)? = null
+
     val isAvailable: Boolean
-        get() = fileDetectorOverride != null || libraryLoaded
+        get() = fileDetectorOverride != null || bytesDetectorOverride != null || fdDetectorOverride != null || libraryLoaded
 
     fun detectFile(file: File, hintName: String? = null, hintMime: String? = null): NativeFileDetection? {
         fileDetectorOverride?.let { return it(file, hintName, hintMime) }
@@ -71,6 +74,18 @@ internal object NativeFileDetect {
         return if (ok) NativeFileDetection(out[0], out[1]) else null
     }
 
+    fun detectFd(fd: Int, hintName: String? = null, hintMime: String? = null): NativeFileDetection? {
+        fdDetectorOverride?.let { return it(fd, hintName, hintMime) }
+        if (!libraryLoaded || fd < 0) return null
+        val out = IntArray(2)
+        val ok = try {
+            nativeDetectFd(fd, hintName, hintMime, out)
+        } catch (_: UnsatisfiedLinkError) {
+            return null
+        }
+        return if (ok) NativeFileDetection(out[0], out[1]) else null
+    }
+
     private external fun nativeDetectFile(
         path: String,
         hintName: String?,
@@ -81,6 +96,13 @@ internal object NativeFileDetect {
     private external fun nativeDetectBytes(
         data: ByteArray,
         length: Int,
+        hintName: String?,
+        hintMime: String?,
+        outResult: IntArray,
+    ): Boolean
+
+    private external fun nativeDetectFd(
+        fd: Int,
         hintName: String?,
         hintMime: String?,
         outResult: IntArray,

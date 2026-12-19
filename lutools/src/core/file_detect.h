@@ -3,6 +3,7 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
 #include <cstddef>
+#include <istream>
 #include <string>
 
 namespace sony2fuji {
@@ -20,6 +21,14 @@ bool hasDngVersionTag(const std::string& path) noexcept;
 // and `hintMime` to resolve TIFF-container RAW vs raster TIFF and extension/MIME fallback.
 FileDetection detectFileKind(
     const char* path,
+    const char* hintName = nullptr,
+    const char* hintMime = nullptr
+) noexcept;
+
+// Classifies a seekable byte stream (e.g., an already-opened file or POSIX fd wrapper) by content.
+FileDetection detectStreamKind(
+    std::istream& input,
+    size_t totalSize,
     const char* hintName = nullptr,
     const char* hintMime = nullptr
 ) noexcept;
