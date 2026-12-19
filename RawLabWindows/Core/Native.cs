@@ -51,6 +51,29 @@ internal static partial class Native
         [MarshalAs(UnmanagedType.LPUTF8Str)] public string ProfilePath;
         [MarshalAs(UnmanagedType.ByValArray, SizeConst = 65, ArraySubType = UnmanagedType.U1)] public byte[] ProfileSha256;
     }
+    internal enum FileKind : int
+    {
+        Unknown = 0,
+        Raw = 1,
+        Raster = 2,
+    }
+
+    internal enum FileContainer : int
+    {
+        Unknown = 0,
+        Jpeg = 1,
+        Png = 2,
+        Heif = 3,
+        Tiff = 4,
+        Dng = 5,
+        X3f = 6,
+        Raf = 7,
+        Crw = 8,
+        Cr3 = 9,
+        RawTiff = 10,
+        SpecialRaw = 11,
+    }
+
     internal const uint CameraInputProfileInfoVersion = 1u;
     internal const uint CameraInputProfileFlagForwardMatrix = 1u;
     internal const uint CameraInputProfileFlagHueSatMap = 2u;
@@ -707,6 +730,19 @@ internal static partial class Native
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_x3f_available();
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_x3f_default_mode(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string input, out X3fMode mode);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_detect_file_kind(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? hintName,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? hintMime,
+        out FileKind outKind,
+        out FileContainer outContainer);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_detect_bytes_kind(
+        byte[]? data,
+        nuint sizeBytes,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? hintName,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? hintMime,
+        out FileKind outKind,
+        out FileContainer outContainer);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_is_normal_x3f(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? input, X3fMode mode);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern IntPtr sony2fuji_session_x3f_error(Session session);

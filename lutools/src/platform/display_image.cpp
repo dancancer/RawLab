@@ -1,4 +1,5 @@
 #include "platform/display_image.h"
+#include "core/file_detect.h"
 #include "sony2fuji/pixel_limits.h"
 #include "core/jpeg_mpf.h"
 
@@ -37,19 +38,6 @@ constexpr bool kMobileRasterHost = false;
 #endif
 constexpr uint64_t kMaxDisplayPixels = sony2fuji::displayImagePixelLimit(kMobileRasterHost);
 
-std::string lowerExtension(const char* path) {
-    if (!path) return {};
-    const std::string value(path);
-    const auto slash = value.find_last_of("/\\");
-    const auto dot = value.find_last_of('.');
-    if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return {};
-    std::string extension = value.substr(dot + 1);
-    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char character) {
-        return static_cast<char>(std::tolower(character));
-    });
-    return extension;
-}
-
 #if defined(__APPLE__)
 
 template <typename T>
@@ -72,10 +60,6 @@ bool supportedUTI(CFStringRef type) {
         equalUTI(type, CFSTR("public.tiff")) ||
         equalUTI(type, CFSTR("public.heif")) ||
         equalUTI(type, CFSTR("public.heic"));
-}
-
-bool isDNGPath(const char* path) {
-    return lowerExtension(path) == "dng";
 }
 
 bool numberValue(CFDictionaryRef dictionary, CFStringRef key, int64_t* value) {
@@ -306,8 +290,10 @@ sony2fuji::RenderStatus loadDisplayImageApple(const char* path,
     output.reset();
     if (!path || path[0] == '\0') return sony2fuji::RenderStatus::InvalidArgument;
     if (isPreview && previewEdge == 0) return sony2fuji::RenderStatus::InvalidArgument;
-    if (isDNGPath(path)) return sony2fuji::RenderStatus::Unsupported;
     if (!regularFile(path)) return sony2fuji::RenderStatus::IoError;
+    const auto detected = sony2fuji::detectFileKind(path);
+    if (detected.status == SONY2FUJI_STATUS_IO_ERROR) return sony2fuji::RenderStatus::IoError;
+    if (detected.kind == SONY2FUJI_FILE_KIND_RAW) return sony2fuji::RenderStatus::Unsupported;
 
     CFUnique<CFURLRef> url(CFURLCreateFromFileSystemRepresentation(
         kCFAllocatorDefault, reinterpret_cast<const UInt8*>(path), std::strlen(path), false));

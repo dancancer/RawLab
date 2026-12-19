@@ -65,7 +65,9 @@ extension EditorModel {
         let rev = sourceRevision
         if !force, documentState.inputProfileCatalogRevision == rev { return }
         documentState.inputProfileCatalogRevision = rev
-        let isDng = url.pathExtension.lowercased() == "dng"
+        let detected = PhotoInputClassification.detect(url)
+        let isDng = detected?.container == .dng ||
+            (detected == nil && url.pathExtension.lowercased() == "dng")
         let currentCamera = settings.inputProfile?.uniqueCameraModel
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let dngList: [DngEmbeddedProfileEntry] = isDng

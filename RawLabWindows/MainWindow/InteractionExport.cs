@@ -408,7 +408,7 @@ public partial class MainWindow
             {
                 ordered = new DirectoryInfo(dir).EnumerateFiles()
                     .Where(child => (child.Attributes & (FileAttributes.Hidden | FileAttributes.ReparsePoint)) == 0)
-                    .Where(child => LibraryEntry.IsImage(child.FullName))
+                    .Where(child => LibraryEntry.IsDirectoryImageCandidate(child.FullName))
                     .OrderBy(child => child.Name, StringComparer.OrdinalIgnoreCase)
                     .Select(child => child.FullName)
                     .ToArray();

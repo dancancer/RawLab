@@ -98,6 +98,7 @@ set(CORE_SOURCES
     src/core/photo_color_hwy.cpp
     src/core/raw_processor.cpp
     src/core/file_path.cpp
+    src/core/file_detect.cpp
     src/core/image_encoder.cpp
     src/core/jpeg_size_estimate.cpp
     src/core/raw_focus_point.cpp
@@ -199,6 +200,7 @@ set(CORE_SOURCES
     src/core/diagnostics.cpp
     src/ffi/session_registry.cpp
     src/ffi/capabilities_ffi.cpp
+    src/ffi/file_detect_c.cpp
     src/ffi/session_render_ffi.cpp
     src/ffi/viewport_pyramid_c.cpp
     src/ffi/sony_ptpip_c.cpp
@@ -635,6 +637,14 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         NAME tiff_ifd
         SOURCES tests/tiff_ifd_tests.cpp
         INCLUDES src
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME file_detect
+        SOURCES tests/file_detect_tests.cpp
+        INCLUDES src
+        LIBRARIES sony2fuji_core
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     set(tiff_raster_decoder_libs sony2fuji_core ${SONY2FUJI_TIFF_TARGET} ZLIB::ZLIB)

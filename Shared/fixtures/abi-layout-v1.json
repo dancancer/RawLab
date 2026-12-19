@@ -1651,6 +1651,18 @@
       "symbol": "sony2fuji_inspect_sdr_jpeg_mpf"
     },
     {
+      "name": "sony2fuji_detect_file_kind",
+      "return_type": "sony2fuji_status",
+      "params": ["const char*", "const char*", "const char*", "sony2fuji_file_kind*", "sony2fuji_file_container*"],
+      "symbol": "sony2fuji_detect_file_kind"
+    },
+    {
+      "name": "sony2fuji_detect_bytes_kind",
+      "return_type": "sony2fuji_status",
+      "params": ["const void*", "size_t", "const char*", "const char*", "sony2fuji_file_kind*", "sony2fuji_file_container*"],
+      "symbol": "sony2fuji_detect_bytes_kind"
+    },
+    {
       "name": "sony2fuji_session_destroy",
       "return_type": "sony2fuji_status",
       "params": ["sony2fuji_session*"],
@@ -3853,6 +3865,33 @@
         {"name": "SONY2FUJI_INPUT_RAW", "value": 0},
         {"name": "SONY2FUJI_INPUT_BUFFER", "value": 1},
         {"name": "SONY2FUJI_INPUT_DISPLAY_BUFFER", "value": 2}
+      ]
+    },
+    {
+      "enum": "sony2fuji_file_kind",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_FILE_KIND_UNKNOWN", "value": 0},
+        {"name": "SONY2FUJI_FILE_KIND_RAW", "value": 1},
+        {"name": "SONY2FUJI_FILE_KIND_RASTER", "value": 2}
+      ]
+    },
+    {
+      "enum": "sony2fuji_file_container",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_FILE_CONTAINER_UNKNOWN", "value": 0},
+        {"name": "SONY2FUJI_FILE_CONTAINER_JPEG", "value": 1},
+        {"name": "SONY2FUJI_FILE_CONTAINER_PNG", "value": 2},
+        {"name": "SONY2FUJI_FILE_CONTAINER_HEIF", "value": 3},
+        {"name": "SONY2FUJI_FILE_CONTAINER_TIFF", "value": 4},
+        {"name": "SONY2FUJI_FILE_CONTAINER_DNG", "value": 5},
+        {"name": "SONY2FUJI_FILE_CONTAINER_X3F", "value": 6},
+        {"name": "SONY2FUJI_FILE_CONTAINER_RAF", "value": 7},
+        {"name": "SONY2FUJI_FILE_CONTAINER_CRW", "value": 8},
+        {"name": "SONY2FUJI_FILE_CONTAINER_CR3", "value": 9},
+        {"name": "SONY2FUJI_FILE_CONTAINER_RAW_TIFF", "value": 10},
+        {"name": "SONY2FUJI_FILE_CONTAINER_SPECIAL_RAW", "value": 11}
       ]
     },
     {

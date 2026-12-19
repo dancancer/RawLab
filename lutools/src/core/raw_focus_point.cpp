@@ -1,5 +1,6 @@
 #include "core/raw_focus_point.h"
 
+#include "core/file_detect.h"
 #include "core/file_path.h"
 #include "core/tiff_ifd.h"
 
@@ -232,6 +233,12 @@ bool startsWithCaseInsensitive(const std::string& text, const char* prefix) {
 }
 
 bool sniffReadableRasterSignature(const std::string& path) {
+    const auto detected = sony2fuji::detectFileKind(path.c_str());
+    if (detected.status == SONY2FUJI_STATUS_OK &&
+        detected.container != SONY2FUJI_FILE_CONTAINER_UNKNOWN) {
+        if (detected.kind == SONY2FUJI_FILE_KIND_RASTER) return true;
+        if (detected.kind == SONY2FUJI_FILE_KIND_RAW) return false;
+    }
     std::error_code ec;
     const auto p = std::filesystem::u8path(path);
     if (!std::filesystem::is_regular_file(p, ec) || ec) return false;

@@ -18,5 +18,6 @@ public enum RawLabNativeBootstrap {
         RawLabCoreBackends.diagnostics = CoreDiagnosticsBackendImpl()
         RawLabCoreBackends.aiModelPackage = CoreAIModelPackageBackendImpl()
         RawLabCoreBackends.xmpImport = CoreXmpImportBackendImpl()
+        RawLabCoreBackends.fileDetect = CoreFileDetectBackendImpl()
     }
 }

@@ -2,9 +2,26 @@ import Foundation
 import UniformTypeIdentifiers
 
 public enum PhotoInputClassification {
+    public static func detect(_ url: URL?, hintName: String? = nil, hintMime: String? = nil) -> CoreFileDetection? {
+        guard let url, url.isFileURL else { return nil }
+        return RawLabCoreBackends.fileDetect?.detectFile(at: url, hintName: hintName, hintMime: hintMime)
+    }
+
     public static func isRasterInput(_ url: URL?) -> Bool {
-        guard let url, let type = UTType(filenameExtension: url.pathExtension.lowercased()) else { return false }
+        guard let url else { return false }
+        if let detected = detect(url), detected.kind != .unknown {
+            return detected.kind == .raster
+        }
+        guard let type = UTType(filenameExtension: url.pathExtension.lowercased()) else { return false }
         return type.conforms(to: .image) && !type.conforms(to: .rawImage)
+    }
+
+    public static func isSupportedImage(_ url: URL?) -> Bool {
+        guard let url else { return false }
+        if let detected = detect(url), detected.kind != .unknown {
+            return true
+        }
+        return false
     }
 }
 

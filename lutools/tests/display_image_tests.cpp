@@ -1100,6 +1100,17 @@ void runAppleTests() {
           "Generate TIFF bytes with a DNG extension");
     expectUnsupported(dng, "DNG extension");
 
+    const auto jpegNamedDng = root / "transcoded.DNG";
+    checkPass(fixture.image && writeImage(jpegNamedDng, CFSTR("public.jpeg"), fixture.image),
+          "Generate JPEG bytes with a .DNG extension");
+    {
+        sony2fuji_buffer misnamedJpegBuf{};
+        checkPass(sony2fuji_load_display_image(jpegNamedDng.u8string().c_str(), &misnamedJpegBuf) == SONY2FUJI_STATUS_OK &&
+                  misnamedJpegBuf.width > 0 && misnamedJpegBuf.height > 0,
+                  "JPEG named .DNG decodes as SDR display image via content detection");
+        sony2fuji_release_buffer(&misnamedJpegBuf);
+    }
+
     auto* cmykSpace = CGColorSpaceCreateDeviceCMYK();
     auto cmykFixture = cmykImage(cmykSpace);
     const auto cmyk = root / "cmyk.tiff";

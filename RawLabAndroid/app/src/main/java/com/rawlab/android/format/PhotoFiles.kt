@@ -1,5 +1,7 @@
 package com.rawlab.android.format
 
+import android.content.ContentResolver
+import android.net.Uri
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -58,6 +60,10 @@ internal object PhotoFiles {
 
     fun hasDngVersionTag(file: File): Boolean {
         if (!file.isFile) return false
+        NativeFileDetect.detectFile(file, null, null)?.let { detected ->
+            return detected.container == NativeFileDetect.CONTAINER_DNG
+        }
+        // Host JVM unit-test fallback only (librawlab-jni is not loaded on macOS/Linux JVM tests).
         return try {
             RandomAccessFile(file, "r").use { raf ->
                 val fileLen = raf.length()
@@ -95,11 +101,13 @@ internal object PhotoFiles {
                         val count = u16(countBuf, 0)
                         if (count !in 1..4096) return false
                         val entriesBytes = count * 12
-                        if (entriesBytes.toLong() > fileLen - 2L - ifdOff) return false
+                        if (entriesBytes.toLong() + 4L > fileLen - 2L - ifdOff) return false
                         val entries = ByteArray(entriesBytes)
                         raf.readFully(entries)
                         for (i in 0 until count) {
-                            if (u16(entries, i * 12) == 0xC612) return true
+                            if (u16(entries, i * 12) == 0xC612 && u16(entries, i * 12 + 2) == 1 && u32(entries, i * 12 + 4) == 4L) {
+                                return true
+                            }
                         }
                         false
                     }
@@ -114,11 +122,13 @@ internal object PhotoFiles {
                         if (countLong !in 1L..4096L) return false
                         val count = countLong.toInt()
                         val entriesBytes = count * 20
-                        if (entriesBytes.toLong() > fileLen - 8L - ifdOff) return false
+                        if (entriesBytes.toLong() + 8L > fileLen - 8L - ifdOff) return false
                         val entries = ByteArray(entriesBytes)
                         raf.readFully(entries)
                         for (i in 0 until count) {
-                            if (u16(entries, i * 20) == 0xC612) return true
+                            if (u16(entries, i * 20) == 0xC612 && u16(entries, i * 20 + 2) == 1 && u64(entries, i * 20 + 4) == 4L) {
+                                return true
+                            }
                         }
                         false
                     }
@@ -132,6 +142,9 @@ internal object PhotoFiles {
 
     fun sniffNonTiffPrefixKind(prefix: ByteArray): PhotoInputKind? {
         if (prefix.isEmpty() || isTiffHeader(prefix)) return null
+        NativeFileDetect.detectBytes(prefix, null, null)?.let { detected ->
+            return detected.toPhotoInputKind()
+        }
         if (prefix.startsWithBytes("FOVb".toByteArray(Charsets.US_ASCII))) return PhotoInputKind.RAW
         if (prefix.startsWithBytes("FUJIFILMCCD-RAW".toByteArray(Charsets.US_ASCII))) return PhotoInputKind.RAW
         if (isCrwHeader(prefix) || isCr3Header(prefix) || isSpecialRawTiffHeader(prefix)) return PhotoInputKind.RAW
@@ -142,19 +155,21 @@ internal object PhotoFiles {
     }
 
     /**
-     * Content-aware classification used at import/retain time when file bytes are available.
-     * Resolves OEM MIME-vs-extension conflicts (e.g. `.DNG`/`.PEF`/`.RW2` tagged `image/jpeg`),
-     * extensionless DNGs (via TIFF IFD0 `DNGVersion`), and transcoded JPEG previews named `.DNG`.
+     * Content-aware classification used at import/retain/preview/batch-resume time when file bytes are available.
+     * Routes through core `sony2fuji_detect_file_kind` via JNI on Android devices (with a JVM fallback for host unit tests).
      */
     fun classifyFile(file: File, name: String, mime: String?): PhotoInputKind? {
         if (!file.isFile) return null
+        NativeFileDetect.detectFile(file, name, mime)?.let { detected ->
+            return detected.toPhotoInputKind()
+        }
         val prefix = try {
             file.inputStream().use { readPrefix(it, SNIFF_FAST_BYTES) }
         } catch (_: IOException) {
             return null
         }
         if (isTiffHeader(prefix)) {
-            if (RawFiles.hasExtension(name) || RawFiles.hasMime(mime) || hasDngVersionTag(file)) {
+            if (isCr2Header(prefix) || RawFiles.hasExtension(name) || RawFiles.hasMime(mime) || hasDngVersionTag(file)) {
                 return PhotoInputKind.RAW
             }
             if (isTiffOutput(name, mime)) {
@@ -164,6 +179,57 @@ internal object PhotoFiles {
         }
         return sniffNonTiffPrefixKind(prefix) ?: kind(name, mime)
     }
+
+    /**
+     * Content-aware classification for a `file://` or `content://` URI (e.g. gallery edited previews).
+     * Routes through core `lutools` via `NativeFileDetect.detectBytes` on the 64-byte prefix and,
+     * for ambiguous/truncated TIFFs (`UNKNOWN/TIFF`), inspects the `ParcelFileDescriptor` natively via `pread`.
+     */
+    fun classifyUri(resolver: ContentResolver, uri: Uri, name: String, mime: String?): PhotoInputKind? {
+        if (uri.scheme == "file") {
+            val file = uri.path?.let(::File)
+            if (file != null && file.isFile) {
+                return classifyFile(file, name, mime)
+            }
+        }
+        val prefix = try {
+            resolver.openInputStream(uri)?.use { readPrefix(it, SNIFF_FAST_BYTES) }
+        } catch (_: Exception) {
+            null
+        } ?: return kind(name, mime)
+        NativeFileDetect.detectBytes(prefix, name, mime)?.let { detected ->
+            if (detected.kind != NativeFileDetect.KIND_UNKNOWN) {
+                return detected.toPhotoInputKind()
+            }
+            if (detected.container == NativeFileDetect.CONTAINER_TIFF) {
+                val fdDetected = try {
+                    resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                        NativeFileDetect.detectFd(pfd.fd, name, mime)
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+                return fdDetected?.toPhotoInputKind()
+            }
+            return null
+        }
+        if (isTiffHeader(prefix)) {
+            if (isCr2Header(prefix) || RawFiles.hasExtension(name) || RawFiles.hasMime(mime)) {
+                return PhotoInputKind.RAW
+            }
+            if (isTiffOutput(name, mime)) {
+                return PhotoInputKind.RASTER
+            }
+            return null
+        }
+        return sniffNonTiffPrefixKind(prefix) ?: kind(name, mime)
+    }
+
+    private fun isCr2Header(header: ByteArray): Boolean =
+        header.size >= 11 &&
+            header[0] == 73.toByte() && header[1] == 73.toByte() &&
+            header[2] == 42.toByte() && header[3] == 0.toByte() &&
+            header[8] == 'C'.code.toByte() && header[9] == 'R'.code.toByte() && header[10] == 2.toByte()
 
     private fun isCrwHeader(header: ByteArray): Boolean {
         if (header.size < 14) return false

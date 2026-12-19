@@ -1370,10 +1370,29 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                 preview || analyze || !rawSamples.empty() || seenEdge || !lensDatabase.empty())
                 return fail("invalid_argument", "--info <image> requires one input and no recipe");
             const auto absolute = std::filesystem::absolute(std::filesystem::u8path(infoFile)).lexically_normal().u8string();
-            const bool knownRaster=rasterPath(absolute);
-            bool rasterCandidate=knownRaster, hdrCandidate=hdrCandidatePath(absolute);
-            if (!knownRaster && !rawPath(absolute)) {
-                sniffImageSignature(absolute, rasterCandidate, hdrCandidate);
+            bool knownRaster = false;
+            bool rasterCandidate = false;
+            bool hdrCandidate = false;
+            sony2fuji_file_kind detectedKind = SONY2FUJI_FILE_KIND_UNKNOWN;
+            sony2fuji_file_container detectedContainer = SONY2FUJI_FILE_CONTAINER_UNKNOWN;
+            if (sony2fuji_detect_file_kind(absolute.c_str(), nullptr, nullptr, &detectedKind, &detectedContainer) == SONY2FUJI_STATUS_OK) {
+                if (detectedKind == SONY2FUJI_FILE_KIND_RASTER) {
+                    rasterCandidate = true;
+                    knownRaster = (detectedContainer != SONY2FUJI_FILE_CONTAINER_UNKNOWN) || rasterPath(absolute);
+                    hdrCandidate = (detectedContainer == SONY2FUJI_FILE_CONTAINER_JPEG ||
+                                    detectedContainer == SONY2FUJI_FILE_CONTAINER_HEIF) ||
+                                   (detectedContainer == SONY2FUJI_FILE_CONTAINER_UNKNOWN && hdrCandidatePath(absolute));
+                } else if (detectedKind == SONY2FUJI_FILE_KIND_UNKNOWN) {
+                    if (detectedContainer == SONY2FUJI_FILE_CONTAINER_TIFF) {
+                        rasterCandidate = true;
+                    } else if (!rawPath(absolute)) {
+                        sniffImageSignature(absolute, rasterCandidate, hdrCandidate);
+                    }
+                }
+            } else {
+                knownRaster = rasterPath(absolute);
+                rasterCandidate = knownRaster;
+                hdrCandidate = hdrCandidatePath(absolute);
             }
             if (rasterCandidate) {
                 if (hdrCandidate) {
@@ -1520,10 +1539,26 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             if (!std::filesystem::is_regular_file(absPath, fsErr) || fsErr) {
                 return fail("io_error", "Cannot read input image: " + inputFile, SONY2FUJI_STATUS_IO_ERROR);
             }
-            const bool knownRaster = rasterPath(absolute);
-            bool rasterCandidate = knownRaster, hdrCandidate = hdrCandidatePath(absolute);
-            if (!knownRaster && !rawPath(absolute)) {
-                sniffImageSignature(absolute, rasterCandidate, hdrCandidate);
+            bool rasterCandidate = false;
+            bool hdrCandidate = false;
+            sony2fuji_file_kind detectedKind = SONY2FUJI_FILE_KIND_UNKNOWN;
+            sony2fuji_file_container detectedContainer = SONY2FUJI_FILE_CONTAINER_UNKNOWN;
+            if (sony2fuji_detect_file_kind(absolute.c_str(), nullptr, nullptr, &detectedKind, &detectedContainer) == SONY2FUJI_STATUS_OK) {
+                if (detectedKind == SONY2FUJI_FILE_KIND_RASTER) {
+                    rasterCandidate = true;
+                    hdrCandidate = (detectedContainer == SONY2FUJI_FILE_CONTAINER_JPEG ||
+                                    detectedContainer == SONY2FUJI_FILE_CONTAINER_HEIF) ||
+                                   (detectedContainer == SONY2FUJI_FILE_CONTAINER_UNKNOWN && hdrCandidatePath(absolute));
+                } else if (detectedKind == SONY2FUJI_FILE_KIND_UNKNOWN) {
+                    if (detectedContainer == SONY2FUJI_FILE_CONTAINER_TIFF) {
+                        rasterCandidate = true;
+                    } else if (!rawPath(absolute)) {
+                        sniffImageSignature(absolute, rasterCandidate, hdrCandidate);
+                    }
+                }
+            } else {
+                rasterCandidate = rasterPath(absolute);
+                hdrCandidate = hdrCandidatePath(absolute);
             }
             bool useHdr = false;
             if (rasterCandidate && hdrCandidate && hdrAvailable()) {

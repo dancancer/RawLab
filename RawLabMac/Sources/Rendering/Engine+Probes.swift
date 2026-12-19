@@ -10,7 +10,13 @@ extension RenderEngine {
     }
 
     static var x3fAvailable: Bool { sony2fuji_x3f_available() != 0 }
-    static func isX3fInput(_ url: URL?) -> Bool { url?.pathExtension.lowercased() == "x3f" }
+    static func isX3fInput(_ url: URL?) -> Bool {
+        guard let url else { return false }
+        if let detected = PhotoInputClassification.detect(url), detected.kind != .unknown {
+            return detected.container == .x3f
+        }
+        return url.pathExtension.lowercased() == "x3f"
+    }
     static func isNormalX3f(_ url: URL, settings: Adjustments) -> Bool {
         url.path.withCString { sony2fuji_is_normal_x3f($0, settings.x3fMode.core) != 0 }
     }
