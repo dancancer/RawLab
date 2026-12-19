@@ -55,6 +55,7 @@ if(APPLE AND SONY2FUJI_ENABLE_GPU)
     target_compile_definitions(rawlab_analog_objects PRIVATE RAWLAB_ANALOG_ENABLE_METAL=1)
 elseif(WIN32 AND SONY2FUJI_ENABLE_GPU)
     target_compile_definitions(rawlab_analog_objects PRIVATE RAWLAB_ANALOG_ENABLE_D3D11=1)
+    target_include_directories(rawlab_analog_objects PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 elseif(ANDROID AND SONY2FUJI_ENABLE_GPU)
     target_compile_definitions(rawlab_analog_objects PRIVATE RAWLAB_ANALOG_ENABLE_GLES=1)
 endif()
@@ -85,7 +86,14 @@ if(APPLE)
         target_link_libraries(rawlab_analog PRIVATE "-framework Metal")
     endif()
 elseif(WIN32 AND SONY2FUJI_ENABLE_GPU)
-    target_link_libraries(rawlab_analog PRIVATE d3d11 d3dcompiler)
+    # Keep standalone rawlab_analog self-contained without duplicating allocator objects in sony2fuji_core.
+    target_sources(rawlab_analog PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/../gpu/d3d11_allocator.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../gpu/gpu_memory_budget.cpp"
+    )
+    target_include_directories(rawlab_analog PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+    target_compile_definitions(rawlab_analog PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+    target_link_libraries(rawlab_analog PRIVATE d3d11 d3dcompiler dxgi)
 elseif(ANDROID)
     if(SONY2FUJI_ENABLE_GPU)
         target_link_libraries(rawlab_analog PRIVATE EGL GLESv3)

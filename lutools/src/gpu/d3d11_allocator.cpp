@@ -143,6 +143,20 @@ uint64_t d3d11ResourceBytes(const D3D11_TEXTURE2D_DESC& desc) noexcept {
         (desc.SampleDesc.Count ? desc.SampleDesc.Count : 1u);
 }
 
+uint64_t d3d11ResourceBytes(const D3D11_TEXTURE3D_DESC& desc) noexcept {
+    uint64_t total = 0;
+    uint64_t w = desc.Width, h = desc.Height, d = desc.Depth;
+    const UINT levels = desc.MipLevels == 0u ? 32u : desc.MipLevels;
+    for (UINT level = 0; level < levels; ++level) {
+        total += w * h * d;
+        if (w == 1u && h == 1u && d == 1u) break;
+        w = w > 1u ? w / 2u : 1u;
+        h = h > 1u ? h / 2u : 1u;
+        d = d > 1u ? d / 2u : 1u;
+    }
+    return total * formatBytes(desc.Format);
+}
+
 bool d3d11ResourceDeviceLocal(D3D11_USAGE usage) noexcept {
     return usage != D3D11_USAGE_STAGING && usage != D3D11_USAGE_DYNAMIC;
 }
@@ -159,6 +173,14 @@ HRESULT d3d11CreateTexture2D(ID3D11Device* device, const D3D11_TEXTURE2D_DESC* d
     const D3D11_SUBRESOURCE_DATA* initialData, ID3D11Texture2D** texture) noexcept {
     if (!device || !desc || !texture) return E_INVALIDARG;
     const HRESULT hr = device->CreateTexture2D(desc, initialData, texture);
+    if (SUCCEEDED(hr)) track(device, *texture, d3d11ResourceBytes(*desc), d3d11ResourceDeviceLocal(desc->Usage));
+    return hr;
+}
+
+HRESULT d3d11CreateTexture3D(ID3D11Device* device, const D3D11_TEXTURE3D_DESC* desc,
+    const D3D11_SUBRESOURCE_DATA* initialData, ID3D11Texture3D** texture) noexcept {
+    if (!device || !desc || !texture) return E_INVALIDARG;
+    const HRESULT hr = device->CreateTexture3D(desc, initialData, texture);
     if (SUCCEEDED(hr)) track(device, *texture, d3d11ResourceBytes(*desc), d3d11ResourceDeviceLocal(desc->Usage));
     return hr;
 }

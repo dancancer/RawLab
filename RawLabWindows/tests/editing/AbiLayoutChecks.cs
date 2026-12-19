@@ -79,6 +79,7 @@ internal static class AbiLayoutChecks
         "sony2fuji_compile_hdr_camera_dcp",
         "sony2fuji_compute_histogram",
         "sony2fuji_detail_overlay_covers",
+        "sony2fuji_extract_capture_metadata_json",
         "sony2fuji_geometry_output_size",
         "sony2fuji_hdr_camera_ai_available",
         "sony2fuji_hdr_clear_session_cache",
@@ -99,7 +100,9 @@ internal static class AbiLayoutChecks
         "sony2fuji_hdr_export_stream_json",
         "sony2fuji_hdr_export_tiled",
         "sony2fuji_hdr_export_tiled_json",
+        "sony2fuji_hdr_format_memory_pair",
         "sony2fuji_hdr_geometry_size",
+        "sony2fuji_hdr_get_last_memory_shortfall",
         "sony2fuji_hdr_heif_export_available",
         "sony2fuji_hdr_probe_apple_proraw",
         "sony2fuji_hdr_probe_camera_raw",
@@ -313,6 +316,8 @@ internal static class AbiLayoutChecks
         new("sony2fuji_camera_input_profile_error", typeof(Native.CameraInputProfileError), "SONY2FUJI_INPUT_PROFILE_"),
         new("sony2fuji_scopes_flag", typeof(Native.ScopesFlag), "SONY2FUJI_SCOPES_"),
         new("sony2fuji_scope_tone_curve_sample_mode", typeof(Native.ScopeToneCurveSampleMode), "SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_"),
+        new("sony2fuji_scope_trace_kind", typeof(Native.ScopeTraceKind), "SONY2FUJI_SCOPE_TRACE_"),
+        new("sony2fuji_scope_trace_pixel_format", typeof(Native.ScopeTracePixelFormat), "SONY2FUJI_SCOPE_TRACE_PIXEL_"),
         new("sony2fuji_export_color_space", typeof(ExportColorSpace), "SONY2FUJI_EXPORT_COLOR_",
             Renamed: new Dictionary<string, string>(StringComparer.Ordinal)
             {

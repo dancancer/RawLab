@@ -14,6 +14,7 @@
 #include "test_harness.h"
 
 #include <Metal/Metal.h>
+#include <objc/runtime.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -45,32 +46,72 @@ static NSError* injectedArchiveFault(NSInteger code, NSString* what) {
 }
 
 @interface RawLabFaultyBinaryArchive : NSProxy
-- (instancetype)initWithArchive:(id<MTLBinaryArchive>)archive failAdd:(BOOL)failAdd failSerialize:(BOOL)failSerialize;
+- (instancetype)initWithArchive:(id<MTLBinaryArchive>)archive
+                        failAdd:(BOOL)failAdd
+                  failSerialize:(BOOL)failSerialize
+             forwardedSelectors:(NSMutableArray<NSString*>*)forwardedSelectors;
+- (id<MTLBinaryArchive>)rawLabUnderlyingArchive;
 @end
+
+static MTLComputePipelineDescriptor* unwrapProxyBinaryArchives(MTLComputePipelineDescriptor* descriptor) {
+    if (!descriptor || descriptor.binaryArchives.count == 0) return descriptor;
+    bool hasProxy = false;
+    for (id item in descriptor.binaryArchives) {
+        if (object_getClass(item) == [RawLabFaultyBinaryArchive class]) {
+            hasProxy = true;
+            break;
+        }
+    }
+    if (!hasProxy) return descriptor;
+    MTLComputePipelineDescriptor* copy = [descriptor copy];
+    NSMutableArray<id<MTLBinaryArchive>>* unwrapped =
+        [NSMutableArray arrayWithCapacity:descriptor.binaryArchives.count];
+    for (id item in descriptor.binaryArchives) {
+        if (object_getClass(item) == [RawLabFaultyBinaryArchive class]) {
+            [unwrapped addObject:[(RawLabFaultyBinaryArchive*)item rawLabUnderlyingArchive]];
+        } else {
+            [unwrapped addObject:item];
+        }
+    }
+    copy.binaryArchives = unwrapped;
+    return copy;
+}
 
 @implementation RawLabFaultyBinaryArchive {
     id<MTLBinaryArchive> _archive;
     BOOL _failAdd;
     BOOL _failSerialize;
+    NSMutableArray<NSString*>* _forwardedSelectors;
 }
-- (instancetype)initWithArchive:(id<MTLBinaryArchive>)archive failAdd:(BOOL)failAdd failSerialize:(BOOL)failSerialize {
+- (instancetype)initWithArchive:(id<MTLBinaryArchive>)archive
+                        failAdd:(BOOL)failAdd
+                  failSerialize:(BOOL)failSerialize
+             forwardedSelectors:(NSMutableArray<NSString*>*)forwardedSelectors {
     _archive = archive;
     _failAdd = failAdd;
     _failSerialize = failSerialize;
+    _forwardedSelectors = forwardedSelectors;
     return self;
 }
-- (id)forwardingTargetForSelector:(SEL)selector { return _archive; }
+- (id<MTLBinaryArchive>)rawLabUnderlyingArchive { return _archive; }
+- (id)forwardingTargetForSelector:(SEL)selector {
+    [_forwardedSelectors addObject:NSStringFromSelector(selector)];
+    return _archive;
+}
 - (NSMethodSignature*)methodSignatureForSelector:(SEL)selector {
     return [(NSObject*)_archive methodSignatureForSelector:selector];
 }
-- (void)forwardInvocation:(NSInvocation*)invocation { [invocation invokeWithTarget:_archive]; }
+- (void)forwardInvocation:(NSInvocation*)invocation {
+    [_forwardedSelectors addObject:NSStringFromSelector(invocation.selector)];
+    [invocation invokeWithTarget:_archive];
+}
 - (BOOL)respondsToSelector:(SEL)selector { return [(NSObject*)_archive respondsToSelector:selector]; }
 - (BOOL)addComputePipelineFunctionsWithDescriptor:(MTLComputePipelineDescriptor*)descriptor error:(NSError**)error {
     if (_failAdd) {
         if (error) *error = injectedArchiveFault(3, @"addComputePipelineFunctionsWithDescriptor");
         return NO;
     }
-    return [_archive addComputePipelineFunctionsWithDescriptor:descriptor error:error];
+    return [_archive addComputePipelineFunctionsWithDescriptor:unwrapProxyBinaryArchives(descriptor) error:error];
 }
 - (BOOL)serializeToURL:(NSURL*)url error:(NSError**)error {
     if (_failSerialize) {
@@ -86,6 +127,7 @@ static NSError* injectedArchiveFault(NSInteger code, NSString* what) {
                     failCreate:(BOOL)failCreate
                        failAdd:(BOOL)failAdd
                  failSerialize:(BOOL)failSerialize;
+- (NSArray<NSString*>*)rawLabForwardedArchiveSelectors;
 @end
 
 @implementation RawLabFaultyArchiveDevice {
@@ -93,6 +135,7 @@ static NSError* injectedArchiveFault(NSInteger code, NSString* what) {
     BOOL _failCreate;
     BOOL _failAdd;
     BOOL _failSerialize;
+    NSMutableArray<NSString*>* _forwardedArchiveSelectors;
 }
 - (instancetype)initWithDevice:(id<MTLDevice>)device
                     failCreate:(BOOL)failCreate
@@ -102,7 +145,11 @@ static NSError* injectedArchiveFault(NSInteger code, NSString* what) {
     _failCreate = failCreate;
     _failAdd = failAdd;
     _failSerialize = failSerialize;
+    _forwardedArchiveSelectors = [NSMutableArray new];
     return self;
+}
+- (NSArray<NSString*>*)rawLabForwardedArchiveSelectors {
+    return [_forwardedArchiveSelectors copy];
 }
 - (id)forwardingTargetForSelector:(SEL)selector { return _device; }
 - (NSMethodSignature*)methodSignatureForSelector:(SEL)selector {
@@ -119,7 +166,103 @@ static NSError* injectedArchiveFault(NSInteger code, NSString* what) {
     if (!archive || (!_failAdd && !_failSerialize)) return archive;
     return (id<MTLBinaryArchive>)[[RawLabFaultyBinaryArchive alloc] initWithArchive:archive
                                                                             failAdd:_failAdd
-                                                                      failSerialize:_failSerialize];
+                                                                      failSerialize:_failSerialize
+                                                                 forwardedSelectors:_forwardedArchiveSelectors];
+}
+- (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor*)descriptor
+                                                             options:(MTLPipelineOption)options
+                                                          reflection:(MTLAutoreleasedComputePipelineReflection*)reflection
+                                                               error:(NSError**)error {
+    return [_device newComputePipelineStateWithDescriptor:unwrapProxyBinaryArchives(descriptor)
+                                                  options:options
+                                               reflection:reflection
+                                                    error:error];
+}
+@end
+
+// Minimal mock Metal objects for GPU-independent archive key origin-wiring and pruning tests.
+@interface RawLabOriginMockArch : NSObject
+@property (nonatomic, copy) NSString* name;
+@end
+@implementation RawLabOriginMockArch
+@end
+
+@interface RawLabOriginMockBinaryArchive : NSObject
+@property (nonatomic, assign) BOOL failSerialize;
+@end
+@implementation RawLabOriginMockBinaryArchive
+- (BOOL)addComputePipelineFunctionsWithDescriptor:(MTLComputePipelineDescriptor*)descriptor error:(NSError**)error {
+    (void)descriptor;
+    (void)error;
+    return YES;
+}
+- (BOOL)serializeToURL:(NSURL*)url error:(NSError**)error {
+    if (self.failSerialize) {
+        if (error) *error = injectedArchiveFault(4, @"mock serializeToURL");
+        return NO;
+    }
+    return [@"MOCK_ARCHIVE" writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:error];
+}
+@end
+
+@interface RawLabOriginMockDevice : NSObject
+@property (nonatomic, copy) NSString* name;
+@property (nonatomic, assign) BOOL failPrecompiled;
+@property (nonatomic, assign) BOOL failSerialize;
+- (id)architecture;
+- (id)targetDeviceArchitecture;
+- (id<MTLLibrary>)newLibraryWithData:(dispatch_data_t)data error:(NSError**)error;
+- (id<MTLLibrary>)newLibraryWithSource:(NSString*)source options:(MTLCompileOptions*)options error:(NSError**)error;
+- (id<MTLBinaryArchive>)newBinaryArchiveWithDescriptor:(MTLBinaryArchiveDescriptor*)descriptor error:(NSError**)error;
+- (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor*)descriptor
+                                                             options:(MTLPipelineOption)options
+                                                          reflection:(MTLAutoreleasedComputePipelineReflection*)reflection
+                                                               error:(NSError**)error;
+@end
+@implementation RawLabOriginMockDevice {
+    RawLabOriginMockArch* _arch;
+}
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _name = @"RawLabOriginMockGPU";
+        _arch = [RawLabOriginMockArch new];
+        _arch.name = @"applegpu_g15s";
+    }
+    return self;
+}
+- (id)architecture { return _arch; }
+- (id)targetDeviceArchitecture { return _arch; }
+- (id<MTLLibrary>)newLibraryWithData:(dispatch_data_t)data error:(NSError**)error {
+    (void)data;
+    if (self.failPrecompiled) {
+        if (error) *error = injectedArchiveFault(10, @"newLibraryWithData");
+        return nil;
+    }
+    return (id<MTLLibrary>)[NSObject new];
+}
+- (id<MTLLibrary>)newLibraryWithSource:(NSString*)source options:(MTLCompileOptions*)options error:(NSError**)error {
+    (void)source;
+    (void)options;
+    (void)error;
+    return (id<MTLLibrary>)[NSObject new];
+}
+- (id<MTLBinaryArchive>)newBinaryArchiveWithDescriptor:(MTLBinaryArchiveDescriptor*)descriptor error:(NSError**)error {
+    (void)descriptor;
+    (void)error;
+    RawLabOriginMockBinaryArchive* archive = [RawLabOriginMockBinaryArchive new];
+    archive.failSerialize = self.failSerialize;
+    return (id<MTLBinaryArchive>)archive;
+}
+- (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor*)descriptor
+                                                             options:(MTLPipelineOption)options
+                                                          reflection:(MTLAutoreleasedComputePipelineReflection*)reflection
+                                                               error:(NSError**)error {
+    (void)descriptor;
+    (void)options;
+    (void)reflection;
+    (void)error;
+    return (id<MTLComputePipelineState>)[NSObject new];
 }
 @end
 
@@ -601,11 +744,13 @@ ArchiveRoundTripReport runArchiveRoundTrip(id<MTLDevice> realDevice, ArchivePoli
     }
     EnvVarGuard envGuard("RAWLAB_METAL_ARCHIVE_DIR", archiveDir.string());
     id<MTLDevice> device = realDevice;
+    RawLabFaultyArchiveDevice* faultyDevice = nil;
     if (fault == ArchiveFault::Create || fault == ArchiveFault::AddFunctions || fault == ArchiveFault::Serialize) {
-        device = (id<MTLDevice>)[[RawLabFaultyArchiveDevice alloc] initWithDevice:realDevice
-                                                                       failCreate:fault == ArchiveFault::Create
-                                                                          failAdd:fault == ArchiveFault::AddFunctions
-                                                                    failSerialize:fault == ArchiveFault::Serialize];
+        faultyDevice = [[RawLabFaultyArchiveDevice alloc] initWithDevice:realDevice
+                                                              failCreate:fault == ArchiveFault::Create
+                                                                 failAdd:fault == ArchiveFault::AddFunctions
+                                                           failSerialize:fault == ArchiveFault::Serialize];
+        device = (id<MTLDevice>)faultyDevice;
     }
     const char* libraryName = fault == ArchiveFault::ResolveUrl ? nullptr : "wave3a_probe";
     const std::string where = "[" + tag + "] ";
@@ -619,6 +764,19 @@ ArchiveRoundTripReport runArchiveRoundTrip(id<MTLDevice> realDevice, ArchivePoli
     require(p1 != nil, where + "First pipeline built (" + describeArchiveState(first) + ")");
     requireProbeComputes(realDevice, p1, where + "First pipeline");
     const bool committed = commitMetalBinaryArchive(first);
+    if (faultyDevice) {
+        NSArray<NSString*>* forwarded = [faultyDevice rawLabForwardedArchiveSelectors];
+        // Unwrapping RawLabFaultyBinaryArchive before passing descriptors to Metal ensures Metal
+        // never dispatches private archive selectors onto the NSProxy.
+        std::string unexpected;
+        for (NSString* selName in forwarded) {
+            if ([selName isEqualToString:@"conformsToProtocol:"]) continue;
+            if (!unexpected.empty()) unexpected += ", ";
+            unexpected += selName.UTF8String;
+        }
+        require(unexpected.empty(),
+            where + "Metal messaged NSProxy archive directly (selectors: " + unexpected + ")");
+    }
     const std::string firstState = describeArchiveState(first);
     if (policy == ArchivePolicy::RequireRoundTrip) {
         require(committed && first.archiveFailedStep == MetalArchiveStep::None,
@@ -771,6 +929,191 @@ void testArchiveKeyTracksLibraryOriginAndCompileOptions() {
     }
 }
 
+void testArchiveKeyOriginWiringAndMockPruning() {
+    // Verify loadMetalLibraryWithFallback() actually wires embeddedBytes/embeddedSize into
+    // computeMetalArchiveKey() iff usedPrecompiled is true (catches regressions where the call
+    // site always passes nullptr/0 or always passes embeddedBytes even after source fallback).
+    TempArchiveDirGuard tempDir("origin-wiring");
+    EnvVarGuard envGuard("RAWLAB_METAL_ARCHIVE_DIR", tempDir.dir.string());
+    EnvVarGuard valGuard("MTL_SHADER_VALIDATION", "0");
+
+    RawLabOriginMockDevice* mockDev = [RawLabOriginMockDevice new];
+    id<MTLDevice> dev = (id<MTLDevice>)mockDev;
+    NSString* src = @"kernel void probe() {}";
+    const char* srcUtf8 = src.UTF8String;
+    MTLCompileOptions* opts = createSafeMetalCompileOptions(true);
+    const uint8_t blobA[] = {0x4d, 0x54, 0x4c, 0x42, 0x01};
+    const uint8_t blobB[] = {0x4d, 0x54, 0x4c, 0x42, 0x02};
+
+    const std::string expectedSourceKey = computeMetalArchiveKey("origin_probe", srcUtf8, dev, nullptr, 0, opts);
+    const std::string expectedBlobAKey = computeMetalArchiveKey("origin_probe", srcUtf8, dev, blobA, sizeof(blobA), opts);
+    const std::string expectedBlobBKey = computeMetalArchiveKey("origin_probe", srcUtf8, dev, blobB, sizeof(blobB), opts);
+    NSURL* expectedSourceURL = resolveMetalArchiveURL("origin_probe", expectedSourceKey);
+    NSURL* expectedBlobAURL = resolveMetalArchiveURL("origin_probe", expectedBlobAKey);
+    NSURL* expectedBlobBURL = resolveMetalArchiveURL("origin_probe", expectedBlobBKey);
+
+    mockDev.failPrecompiled = NO;
+    auto loadedA = loadMetalLibraryWithFallback(dev, "origin_probe", blobA, sizeof(blobA), src, opts);
+    require(loadedA.usedPrecompiled && loadedA.archiveURL != nil,
+        "Origin wiring: precompiled load A succeeded and produced an archive URL");
+    require([loadedA.archiveURL.lastPathComponent isEqualToString:expectedBlobAURL.lastPathComponent] &&
+            ![loadedA.archiveURL.lastPathComponent isEqualToString:expectedSourceURL.lastPathComponent],
+        "Origin wiring: precompiled load passes embedded bytes into computeMetalArchiveKey");
+
+    auto loadedB = loadMetalLibraryWithFallback(dev, "origin_probe", blobB, sizeof(blobB), src, opts);
+    require(loadedB.usedPrecompiled && loadedB.archiveURL != nil &&
+            [loadedB.archiveURL.lastPathComponent isEqualToString:expectedBlobBURL.lastPathComponent] &&
+            ![loadedB.archiveURL.lastPathComponent isEqualToString:loadedA.archiveURL.lastPathComponent],
+        "Origin wiring: distinct precompiled bytes yield distinct archive URLs");
+
+    mockDev.failPrecompiled = YES;
+    auto loadedFallback = loadMetalLibraryWithFallback(dev, "origin_probe", blobA, sizeof(blobA), src, opts);
+    require(!loadedFallback.usedPrecompiled && loadedFallback.archiveURL != nil &&
+            [loadedFallback.archiveURL.lastPathComponent isEqualToString:expectedSourceURL.lastPathComponent] &&
+            ![loadedFallback.archiveURL.lastPathComponent isEqualToString:expectedBlobAURL.lastPathComponent],
+        "Origin wiring: failed precompiled load falls back to source-origin archive key");
+
+    mockDev.failPrecompiled = NO;
+    auto loadedSource = loadMetalLibraryWithFallback(dev, "origin_probe", nullptr, 0, src, opts);
+    require(!loadedSource.usedPrecompiled && loadedSource.archiveURL != nil &&
+            [loadedSource.archiveURL.lastPathComponent isEqualToString:expectedSourceURL.lastPathComponent],
+        "Origin wiring: empty embedded bytes use source-origin archive key");
+
+    // Verify commitMetalBinaryArchive() prunes stale same-library *.metallibarchive files only after
+    // a successful save, leaving other libraries (including prefix collisions), non-archives,
+    // directories, and the newly written archive untouched.
+    TempArchiveDirGuard pruneDir("mock-prune");
+    EnvVarGuard pruneEnv("RAWLAB_METAL_ARCHIVE_DIR", pruneDir.dir.string());
+    const auto stale1 = pruneDir.dir / "origin_probe_00000000000000000000000000000001.metallibarchive";
+    const auto staleLegacy = pruneDir.dir / "origin_probe_deadbeefcafebabe.metallibarchive";
+    const auto prefixCollision = pruneDir.dir / "origin_probe_extra_00000000000000000000000000000002.metallibarchive";
+    const auto otherLib = pruneDir.dir / "other_lib_00000000000000000000000000000003.metallibarchive";
+    const auto nonArchive = pruneDir.dir / "origin_probe_notes.txt";
+    const auto matchingDir = pruneDir.dir / "origin_probe_00000000000000000000000000000004.metallibarchive";
+    const auto symlinkTarget = pruneDir.dir / "symlink_target.dat";
+    const auto matchingSymlink = pruneDir.dir / "origin_probe_00000000000000000000000000000005.metallibarchive";
+    const auto matchingDanglingSymlink = pruneDir.dir / "origin_probe_00000000000000000000000000000006.metallibarchive";
+    std::ofstream(stale1) << "old1";
+    std::ofstream(staleLegacy) << "old2";
+    std::ofstream(prefixCollision) << "other_prefix";
+    std::ofstream(otherLib) << "other_lib";
+    std::ofstream(nonArchive) << "notes";
+    std::filesystem::create_directories(matchingDir);
+    std::ofstream(symlinkTarget) << "keep-target";
+    std::filesystem::create_symlink(symlinkTarget, matchingSymlink);
+    std::filesystem::create_symlink(pruneDir.dir / "nonexistent_target", matchingDanglingSymlink);
+
+    mockDev.failSerialize = YES;
+    auto failSave = loadMetalLibraryWithFallback(dev, "origin_probe", blobA, sizeof(blobA), src, opts);
+    failSave.archiveDirty = true;
+    require(!commitMetalBinaryArchive(failSave), "Mock pruning: failed serialize returns false");
+    require(std::filesystem::exists(stale1) && std::filesystem::exists(staleLegacy),
+        "Mock pruning: failed serialize does not delete stale archives");
+
+    mockDev.failSerialize = NO;
+    auto okSave = loadMetalLibraryWithFallback(dev, "origin_probe", blobA, sizeof(blobA), src, opts);
+    okSave.archiveDirty = true;
+    require(commitMetalBinaryArchive(okSave), "Mock pruning: successful serialize returns true");
+    const std::filesystem::path writtenA(okSave.archiveURL.path.UTF8String);
+    require(std::filesystem::is_regular_file(writtenA), "Mock pruning: newly written archive exists");
+    require(!std::filesystem::exists(stale1) && !std::filesystem::exists(staleLegacy),
+        "Mock pruning: stale same-library archives were removed");
+    require(std::filesystem::exists(prefixCollision) && std::filesystem::exists(otherLib) &&
+            std::filesystem::exists(nonArchive) && std::filesystem::is_directory(matchingDir),
+        "Mock pruning: other libraries, prefix collisions, non-archives, and directories survived");
+    require(std::filesystem::is_symlink(matchingSymlink) && std::filesystem::exists(symlinkTarget) &&
+            std::filesystem::is_symlink(matchingDanglingSymlink),
+        "Mock pruning: symlinks matching the archive filename pattern survived");
+
+    // Upgrade to blobB: previous real archive writtenA must be pruned while writtenB survives.
+    auto okSaveB = loadMetalLibraryWithFallback(dev, "origin_probe", blobB, sizeof(blobB), src, opts);
+    okSaveB.archiveDirty = true;
+    require(commitMetalBinaryArchive(okSaveB), "Mock pruning: second version serialize returns true");
+    const std::filesystem::path writtenB(okSaveB.archiveURL.path.UTF8String);
+    require(writtenA != writtenB && std::filesystem::is_regular_file(writtenB) && !std::filesystem::exists(writtenA),
+        "Mock pruning: newer save replaces older same-library archive");
+    require(std::filesystem::exists(prefixCollision) && std::filesystem::exists(otherLib),
+        "Mock pruning: sibling libraries stay intact across upgrades");
+}
+
+void testRealGpuOriginWiringAndPruning(id<MTLDevice> device, bool virtualDevice) {
+    // 1. Real GPU embedded-library origin wiring check when precompiled libraries are embedded.
+    if (hasEmbeddedMetalLibraries()) {
+        TempArchiveDirGuard tempDir("real-origin");
+        EnvVarGuard envGuard("RAWLAB_METAL_ARCHIVE_DIR", tempDir.dir.string());
+        NSString* dummySrc = @"#include <metal_stdlib>\nusing namespace metal;\nkernel void dummy() {}\n";
+        MTLCompileOptions* opts = createSafeMetalCompileOptions(true);
+        auto precompiled = loadMetalLibraryForName(device, "lut", dummySrc, opts);
+        auto fromSource = loadMetalLibraryWithFallback(device, "lut", nullptr, 0, dummySrc, opts);
+        require(precompiled.usedPrecompiled && !fromSource.usedPrecompiled,
+            "Real GPU origin wiring: embedded lut library uses precompiled path while empty bytes use source");
+        require(precompiled.archiveURL != nil && fromSource.archiveURL != nil &&
+                ![precompiled.archiveURL.lastPathComponent isEqualToString:fromSource.archiveURL.lastPathComponent],
+            "Real GPU origin wiring: precompiled and source loads select distinct archive URLs");
+    }
+
+    // 2. Real GPU stale archive pruning check through commitMetalBinaryArchive().
+    TempArchiveDirGuard pruneDir("real-prune");
+    EnvVarGuard envGuard("RAWLAB_METAL_ARCHIVE_DIR", pruneDir.dir.string());
+    const auto stale1 = pruneDir.dir / "wave3a_probe_00000000000000000000000000000001.metallibarchive";
+    const auto prefixCollision = pruneDir.dir / "wave3a_probe_extra_00000000000000000000000000000002.metallibarchive";
+    const auto otherLib = pruneDir.dir / "photo_core_00000000000000000000000000000003.metallibarchive";
+    const auto symlinkTarget = pruneDir.dir / "real_symlink_target.dat";
+    const auto matchingSymlink = pruneDir.dir / "wave3a_probe_00000000000000000000000000000005.metallibarchive";
+    std::ofstream(stale1) << "stale";
+    std::ofstream(prefixCollision) << "prefix";
+    std::ofstream(otherLib) << "other";
+    std::ofstream(symlinkTarget) << "keep-target";
+    std::filesystem::create_symlink(symlinkTarget, matchingSymlink);
+
+    // Failed serialize via proxy must not prune.
+    RawLabFaultyArchiveDevice* failSerDev = [[RawLabFaultyArchiveDevice alloc] initWithDevice:device
+                                                                                   failCreate:NO
+                                                                                      failAdd:NO
+                                                                                failSerialize:YES];
+    auto failedLoad = loadMetalLibraryWithFallback((id<MTLDevice>)failSerDev, "wave3a_probe", nullptr, 0,
+        kArchiveProbeSource, createSafeMetalCompileOptions(true));
+    require(makeMetalComputePipeline((id<MTLDevice>)failSerDev, failedLoad, @"wave3aProbe") != nil,
+        "Real GPU pruning: pipeline built before injected serialize failure");
+    require(!commitMetalBinaryArchive(failedLoad), "Real GPU pruning: injected serialize failure returns false");
+    require(std::filesystem::exists(stale1), "Real GPU pruning: failed serialize keeps stale archive");
+
+    // Successful save prunes stale same-library archive and keeps other libraries.
+    auto loadV1 = loadMetalLibraryWithFallback(device, "wave3a_probe", nullptr, 0,
+        kArchiveProbeSource, createSafeMetalCompileOptions(true));
+    require(makeMetalComputePipeline(device, loadV1, @"wave3aProbe") != nil,
+        "Real GPU pruning: v1 pipeline built");
+    const bool committedV1 = commitMetalBinaryArchive(loadV1);
+    if (!virtualDevice) {
+        require(committedV1, "Real GPU pruning: v1 archive committed (" + describeArchiveState(loadV1) + ")");
+    }
+    if (committedV1) {
+        const std::filesystem::path v1Path(loadV1.archiveURL.path.UTF8String);
+        require(std::filesystem::is_regular_file(v1Path) && !std::filesystem::exists(stale1),
+            "Real GPU pruning: v1 commit pruned stale wave3a_probe archive");
+        require(std::filesystem::exists(prefixCollision) && std::filesystem::exists(otherLib) &&
+                std::filesystem::is_symlink(matchingSymlink) && std::filesystem::exists(symlinkTarget),
+            "Real GPU pruning: v1 commit kept prefix-collision, other-library, and symlink entries");
+
+        // Second save with different compile options writes a new key and prunes v1.
+        auto loadV2 = loadMetalLibraryWithFallback(device, "wave3a_probe", nullptr, 0,
+            kArchiveProbeSource, createSafeMetalCompileOptions(false));
+        require(makeMetalComputePipeline(device, loadV2, @"wave3aProbe") != nil,
+            "Real GPU pruning: v2 pipeline built");
+        const bool committedV2 = commitMetalBinaryArchive(loadV2);
+        if (!virtualDevice) {
+            require(committedV2, "Real GPU pruning: v2 archive committed (" + describeArchiveState(loadV2) + ")");
+        }
+        if (committedV2) {
+            const std::filesystem::path v2Path(loadV2.archiveURL.path.UTF8String);
+            require(v1Path != v2Path && std::filesystem::is_regular_file(v2Path) && !std::filesystem::exists(v1Path),
+                "Real GPU pruning: v2 commit pruned v1 archive and kept v2");
+            require(std::filesystem::exists(prefixCollision) && std::filesystem::exists(otherLib),
+                "Real GPU pruning: v2 commit preserved other libraries");
+        }
+    }
+}
+
 void testPersistentBinaryArchiveAndConcurrentFilters() {
     testVirtualizedMetalDeviceClassification();
 
@@ -782,12 +1125,15 @@ void testPersistentBinaryArchiveAndConcurrentFilters() {
     std::cout << "Wave3A Metal archive device=\"" << deviceName << "\" hv_vmm_present=" << hypervisorPresent
               << " policy=" << (virtualDevice ? "allow-clean-degradation" : "require-round-trip") << '\n';
     if (metalDeviceAllowsPrecompiledAndArchive(device)) {
-        testInjectedArchiveFaultsDegradeCleanly(device, virtualDevice);
+        // Run the real round trip before fault injection so CTest JUnit output (1024-byte cap)
+        // preserves the hosted virtual-GPU outcome line even when the test passes.
         const auto report = runArchiveRoundTrip(device,
             virtualDevice ? ArchivePolicy::AllowCleanDegradation : ArchivePolicy::RequireRoundTrip,
             ArchiveFault::None, "unit");
         std::cout << "Wave3A MTLBinaryArchive round trip: " << report.state << '\n';
         if (virtualDevice) noteVirtualArchiveOutcome(deviceName, report);
+        testInjectedArchiveFaultsDegradeCleanly(device, virtualDevice);
+        testRealGpuOriginWiringAndPruning(device, virtualDevice);
     } else {
         TempArchiveDirGuard tempDir("unit");
         EnvVarGuard envGuard("RAWLAB_METAL_ARCHIVE_DIR", tempDir.dir.string());
@@ -851,6 +1197,7 @@ int main() {
     try {
         testStrictCompileOptionsMatchPrecompiledLibraries();
         testArchiveKeyTracksLibraryOriginAndCompileOptions();
+        testArchiveKeyOriginWiringAndMockPruning();
     } catch (const std::exception& err) {
         std::cerr << "FAIL: " << err.what() << '\n';
         return 1;

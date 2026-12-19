@@ -21,6 +21,7 @@
 #include <string>
 
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
+#include "gpu/d3d11_allocator.h"
 #include "gpu/d3d11_photo.h"
 #include "gpu/simulated_vram.h"
 #endif
@@ -373,6 +374,33 @@ void groupBytes() {
     preview.analysisHeight = 6336;
     RAWLAB_CHECK(gpuBufferGroupBytes(GpuBufferGroup::AtmosphereFields, preview).totalBytes == analysis.totalBytes,
         "preview analysis follows the full source size");
+    // Analog A2 allocates full-size RGBA32F textures (16 B/px): admission must reject non-bandable
+    // Analog recipes when 12 B/px fits maxBufferBytes but 16 B/px exceeds it.
+    const auto analogFp = gpuBufferFootprint(GpuBufferGroup::AnalogEngine);
+    RAWLAB_CHECK(analogFp.largestBytesPerPixel == 16u,
+        "AnalogEngine single-texture footprint matches RGBA32F (16 B/px)");
+    const auto analog3k = gpuBufferGroupBytes(GpuBufferGroup::AnalogEngine, GpuPlanSize::uniform(3000, 3000));
+    RAWLAB_CHECK(analog3k.largestBytes == uint64_t(3000) * 3000 * 16u,
+        "AnalogEngine largest single buffer scales at 16 B/px");
+    const auto analogT0Reject = planGpuExecution(kHeal.with(S::Analog), GpuPlanSize::uniform(3000, 3000), kIgpu);
+    RAWLAB_CHECK(analogT0Reject.tier == GpuExecutionTier::Unsupported &&
+        analogT0Reject.limit == GpuPlanLimit::BufferSize &&
+        analogT0Reject.residentLargestBufferBytes == uint64_t(3000) * 3000 * 16u,
+        "non-bandable Analog A2 recipe is rejected by single-buffer limit before OOM (T0)");
+    const auto analogSurfaceReject = planGpuExecution(
+        kPhoto.with(S::SurfaceOutput).with(S::Analog), GpuPlanSize::uniform(3000, 3000), kIgpu);
+    RAWLAB_CHECK(analogSurfaceReject.tier == GpuExecutionTier::Unsupported &&
+        analogSurfaceReject.limit == GpuPlanLimit::BufferSize,
+        "surface-output Analog A2 recipe is rejected by single-buffer limit before OOM");
+    GpuMemoryBudget analogT1Budget = kIgpu;
+    analogT1Budget.residentBudgetBytes = 1125 * kMiB;
+    const auto analogT1Reject = planGpuExecution(
+        kHeal.with(S::Analog), GpuPlanSize::uniform(3000, 3000), analogT1Budget);
+    RAWLAB_CHECK(analogT1Reject.tier == GpuExecutionTier::Unsupported &&
+        analogT1Reject.limit == GpuPlanLimit::BufferSize &&
+        analogT1Reject.partialResidentLargestBufferBytes == uint64_t(3000) * 3000 * 16u,
+        "non-bandable Analog A2 recipe is rejected by single-buffer limit before OOM (T1)");
+
     const auto staging = gpuBufferFootprint(GpuBufferGroup::ReadbackStaging);
     RAWLAB_CHECK(!staging.deviceLocal, "readback staging is not counted as dedicated memory");
 }
@@ -417,6 +445,7 @@ void photoStages() {
         {"chroma mode 2", [](RenderParams& p) { p.chromaDenoise = 2; },
             GpuStageSet{}.with(S::ChromaDenoise).with(S::ChromaCandidate)},
         {"classic sharpening", [](RenderParams& p) { p.sharpening = 0.5f; }, GpuStageSet{}.with(S::Detail)},
+        {"wavelet", [](RenderParams& p) { p.waveletActive = true; }, GpuStageSet{}.with(S::Wavelet)},
         {"sharpen v2", [](RenderParams& p) { p.sharpening = 0.5f; p.sharpenV2.luminanceV2 = true; },
             GpuStageSet{}.with(S::SharpenV2Luminance)},
         {"dehaze", [](RenderParams& p) { p.atmosphere.dehaze = 0.2f; }, GpuStageSet{}.with(S::Atmosphere)},
@@ -491,6 +520,50 @@ void queryMatchesRender() {
         iq4RenderPlan.bandedDeviceBytes < 600 * kMiB &&
         iq4QueryPlan.tier == iq4RenderPlan.tier,
         "151 MP spatial mask + heavy runs T2 banded in both render and query plans");
+
+    // Wavelet filter pool (64 MiB) is counted identically in query and render plans across T0/T1/T2.
+    RenderParams maskOnly = baseParams();
+    applyMask(maskOnly);
+    RenderParams maskWavelet = maskOnly;
+    maskWavelet.waveletActive = true;
+    PipelineEditState waveletSession;
+    waveletSession.processingVersion = ProcessingVersion::C5V2;
+    waveletSession.localMasks = maskOnly.localMasks;
+    waveletSession.waveletDenoise = {true, 20.0f, 30.0f, 50.0f, ProcessingVersion::C5V2};
+    CanonicalEditState waveletEdit;
+    waveletEdit.processingVersion = ProcessingVersion::C5V2;
+    waveletEdit.localMasks = maskOnly.localMasks;
+    waveletEdit.wavelet = waveletSession.waveletDenoise;
+
+    const GpuStageSet waveletRenderStages = photoGpuStages(maskWavelet, false);
+    const GpuStageSet waveletSessionStages = photoGpuStages(photoGpuQueryParams(waveletSession), false);
+    const GpuStageSet waveletEditStages = photoGpuStages(photoGpuQueryParams(waveletEdit, GeometryOptions{}), false);
+    RAWLAB_CHECK(waveletRenderStages.has(S::Wavelet) &&
+        waveletSessionStages.bits == waveletRenderStages.bits &&
+        waveletEditStages.bits == waveletRenderStages.bits,
+        "wavelet stage matches across render, session query, and edit-state query");
+
+    const auto maskBasePlan = planGpuExecution(photoGpuStages(maskOnly, false), kA7RM5, kReal48);
+    const auto maskWaveletPlan = planGpuExecution(waveletRenderStages, kA7RM5, kReal48);
+    const auto maskWaveletQueryPlan = planGpuExecution(waveletSessionStages, kA7RM5, kReal48);
+    RAWLAB_CHECK(maskWaveletPlan.residentDeviceBytes - maskBasePlan.residentDeviceBytes == 64 * kMiB &&
+        maskWaveletPlan.partialResidentDeviceBytes - maskBasePlan.partialResidentDeviceBytes == 64 * kMiB &&
+        maskWaveletPlan.bandedDeviceBytes - maskBasePlan.bandedDeviceBytes == 64 * kMiB &&
+        maskWaveletQueryPlan.residentDeviceBytes == maskWaveletPlan.residentDeviceBytes &&
+        maskWaveletQueryPlan.partialResidentDeviceBytes == maskWaveletPlan.partialResidentDeviceBytes &&
+        maskWaveletQueryPlan.bandedDeviceBytes == maskWaveletPlan.bandedDeviceBytes,
+        "wavelet adds the 64 MiB filter pool in both query and render plans across T0/T1/T2");
+
+    GpuMemoryBudget tightForWavelet = kSim8;
+    const auto surfaceBase = planGpuExecution(kPhoto.with(S::SurfaceOutput), kA7RM5, kSim8);
+    tightForWavelet.residentBudgetBytes = surfaceBase.residentDeviceBytes + 32 * kMiB;
+    const auto baseTight = planGpuExecution(kPhoto.with(S::SurfaceOutput), kA7RM5, tightForWavelet);
+    const auto waveletTight = planGpuExecution(
+        kPhoto.with(S::SurfaceOutput).with(S::Wavelet), kA7RM5, tightForWavelet);
+    RAWLAB_CHECK(baseTight.tier == GpuExecutionTier::Resident &&
+        waveletTight.tier == GpuExecutionTier::Unsupported &&
+        waveletTight.limit == GpuPlanLimit::ResidentTotal,
+        "wavelet filter pool rejects non-bandable T0 admission when the extra 64 MiB crosses the resident budget");
 }
 
 void roiBandHelpers() {
@@ -536,6 +609,18 @@ void ledger() {
     RAWLAB_CHECK(book.peakDeviceBytes() == 30, "resetPeak restarts from the live bytes");
     book.released(1000, true);
     RAWLAB_CHECK(book.liveDeviceBytes() == 0 && book.allocationCount() == 3, "release never underflows");
+#if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
+    D3D11_TEXTURE3D_DESC lut3d{};
+    lut3d.Width = 33; lut3d.Height = 33; lut3d.Depth = 33;
+    lut3d.MipLevels = 1; lut3d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    RAWLAB_CHECK(d3d11ResourceBytes(lut3d) == uint64_t(33) * 33 * 33 * 8u,
+        "3D LUT Texture3D accounting uses width * height * depth * formatBytes");
+    D3D11_TEXTURE3D_DESC mip3d{};
+    mip3d.Width = 4; mip3d.Height = 4; mip3d.Depth = 4;
+    mip3d.MipLevels = 0; mip3d.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+    RAWLAB_CHECK(d3d11ResourceBytes(mip3d) == uint64_t(64 + 8 + 1) * 16u,
+        "Texture3D accounting sums full mip chain when MipLevels == 0");
+#endif
 }
 
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)

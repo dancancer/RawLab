@@ -4,8 +4,6 @@ import Foundation
 import RawLabKit
 
 public enum XmpImportNative {
-    private static let maxXmpBytes = 16 * 1024 * 1024
-
     public static func inspect(fileAt url: URL) throws -> XmpInspectionResult {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -27,7 +25,7 @@ public enum XmpImportNative {
 
         let reportData = data(from: reportBlob)
         let report = try decodeReport(reportData)
-        let dcTitle = extractDcTitleIfNeeded(for: report, fileURL: url)
+        let dcTitle = report.dcTitle
         let displayName = report.resolvedDisplayName(dcTitle: dcTitle, sourceURL: url)
         return XmpInspectionResult(report: report, displayName: displayName, dcTitle: dcTitle)
     }
@@ -52,7 +50,7 @@ public enum XmpImportNative {
 
         let reportData = data(from: reportBlob)
         let report = try decodeReport(reportData)
-        let dcTitle = extractDcTitleIfNeeded(for: report, xmlData: xmlData)
+        let dcTitle = report.dcTitle
         let displayName = report.resolvedDisplayName(dcTitle: dcTitle, sourceName: sourceName)
         return XmpInspectionResult(report: report, displayName: displayName, dcTitle: dcTitle)
     }
@@ -83,7 +81,7 @@ public enum XmpImportNative {
         guard report.kind == .enhancedProfile, !cubeData.isEmpty else {
             throw XmpImportError.notEnhancedProfile
         }
-        let dcTitle = extractDcTitleIfNeeded(for: report, fileURL: url)
+        let dcTitle = report.dcTitle
         let displayName = report.resolvedDisplayName(dcTitle: dcTitle, sourceURL: url)
         return XmpEnhancedProfileConversion(cubeData: cubeData, report: report, displayName: displayName, dcTitle: dcTitle)
     }
@@ -120,7 +118,7 @@ public enum XmpImportNative {
         guard report.kind == .enhancedProfile, !cubeData.isEmpty else {
             throw XmpImportError.notEnhancedProfile
         }
-        let dcTitle = extractDcTitleIfNeeded(for: report, xmlData: xmlData)
+        let dcTitle = report.dcTitle
         let displayName = report.resolvedDisplayName(dcTitle: dcTitle, sourceName: sourceName)
         return XmpEnhancedProfileConversion(cubeData: cubeData, report: report, displayName: displayName, dcTitle: dcTitle)
     }
@@ -139,26 +137,6 @@ public enum XmpImportNative {
         } catch {
             throw XmpImportError.processingError(code: "invalid_report_json", message: error.localizedDescription)
         }
-    }
-
-    private static func extractDcTitleIfNeeded(for report: XmpImportReport, fileURL: URL) -> String? {
-        if let profileName = report.profileName, !profileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return nil
-        }
-        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return nil }
-        defer { try? handle.close() }
-        guard let bounded = try? handle.read(upToCount: maxXmpBytes + 1),
-              bounded.count <= maxXmpBytes else {
-            return nil
-        }
-        return XmpImportReport.extractDcTitle(from: bounded)
-    }
-
-    private static func extractDcTitleIfNeeded(for report: XmpImportReport, xmlData: Data) -> String? {
-        if let profileName = report.profileName, !profileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return nil
-        }
-        return XmpImportReport.extractDcTitle(from: xmlData)
     }
 
     private static func mapError(status: sony2fuji_status, errorBlob: sony2fuji_blob) -> XmpImportError {

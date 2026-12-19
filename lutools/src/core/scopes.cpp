@@ -21,9 +21,40 @@ constexpr double kLumaG = 0.7152;
 constexpr double kLumaB = 0.0722;
 constexpr double kCbDiv = 2.0 * (1.0 - kLumaB); // 1.8556
 constexpr double kCrDiv = 2.0 * (1.0 - kLumaR); // 1.5748
+constexpr double kYCbCrToGCb = (kLumaB * kCbDiv) / kLumaG; // 0.187324...
+constexpr double kYCbCrToGCr = (kLumaR * kCrDiv) / kLumaG; // 0.468124...
 constexpr double kVectorscopeScale = 0.8;       // [-0.625, +0.625] -> [0, 1]
+constexpr double kWaveformTraceGamma = 0.45;
+constexpr double kVectorscopeTraceGamma = 0.42;
+constexpr double kVectorscopeTraceYBase = 0.72;
 constexpr double kSkinToneAngleRad = 123.0 * (kPi / 180.0);
 constexpr uint64_t kAutoExactPixelLimit = 2100000ull;
+
+inline uint8_t clampTraceByte(double v) noexcept {
+    return static_cast<uint8_t>(std::clamp<long long>(std::llround(v), 0ll, 255ll));
+}
+
+inline void writeTracePixel(
+    uint8_t* dst,
+    sony2fuji_scope_trace_pixel_format pixelFormat,
+    uint8_t r,
+    uint8_t g,
+    uint8_t b,
+    uint8_t a
+) noexcept {
+    if (pixelFormat == SONY2FUJI_SCOPE_TRACE_PIXEL_PBGRA8) {
+        const uint32_t au = static_cast<uint32_t>(a);
+        dst[0] = static_cast<uint8_t>((static_cast<uint32_t>(b) * au + 127u) / 255u);
+        dst[1] = static_cast<uint8_t>((static_cast<uint32_t>(g) * au + 127u) / 255u);
+        dst[2] = static_cast<uint8_t>((static_cast<uint32_t>(r) * au + 127u) / 255u);
+        dst[3] = a;
+    } else {
+        dst[0] = r;
+        dst[1] = g;
+        dst[2] = b;
+        dst[3] = a;
+    }
+}
 
 enum class PixelFormatKind : uint8_t {
     Rgb8,
@@ -715,6 +746,183 @@ RenderStatus computeScopesBuffer(
     }
 
     return RenderStatus::Ok;
+}
+
+RenderStatus renderScopeTrace(
+    sony2fuji_scope_trace_kind kind,
+    sony2fuji_scope_trace_pixel_format pixelFormat,
+    uint32_t width,
+    uint32_t height,
+    const float* plane0,
+    const float* plane1,
+    const float* plane2,
+    uint8_t* outPixels,
+    size_t outSizeBytes
+) noexcept {
+    if (pixelFormat != SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8 &&
+        pixelFormat != SONY2FUJI_SCOPE_TRACE_PIXEL_PBGRA8) {
+        return RenderStatus::InvalidArgument;
+    }
+    if (width == 0 || width > kScopesMaxDimension ||
+        height == 0 || height > kScopesMaxDimension ||
+        !plane0 || !outPixels) {
+        return RenderStatus::InvalidArgument;
+    }
+
+    switch (kind) {
+        case SONY2FUJI_SCOPE_TRACE_LUMA_WAVEFORM: {
+            if (plane1 != nullptr || plane2 != nullptr) {
+                return RenderStatus::InvalidArgument;
+            }
+            const size_t cols = static_cast<size_t>(width);
+            const size_t rows = static_cast<size_t>(height);
+            const size_t requiredBytes = cols * rows * 4u;
+            if (outSizeBytes < requiredBytes) {
+                return RenderStatus::InvalidArgument;
+            }
+            std::memset(outPixels, 0, requiredBytes);
+            for (size_t outRow = 0; outRow < rows; ++outRow) {
+                // Core density row 0 = 0.0 (bottom), row rows-1 = 1.0 (top). Output row 0 is top.
+                const size_t srcRow = rows - 1u - outRow;
+                const size_t srcBase = srcRow * cols;
+                const size_t dstBase = outRow * cols * 4u;
+                for (size_t col = 0; col < cols; ++col) {
+                    const float v = plane0[srcBase + col];
+                    if (!std::isfinite(v) || v <= 0.0f) {
+                        continue;
+                    }
+                    const double lifted = std::pow(
+                        std::clamp(static_cast<double>(v), 0.0, 1.0),
+                        kWaveformTraceGamma);
+                    writeTracePixel(
+                        outPixels + dstBase + col * 4u,
+                        pixelFormat,
+                        clampTraceByte(40.0 + 185.0 * lifted),
+                        clampTraceByte(155.0 + 100.0 * lifted),
+                        clampTraceByte(70.0 + 145.0 * lifted),
+                        clampTraceByte(90.0 + 165.0 * lifted));
+                }
+            }
+            return RenderStatus::Ok;
+        }
+
+        case SONY2FUJI_SCOPE_TRACE_RGB_PARADE: {
+            if (!plane1 || !plane2) {
+                return RenderStatus::InvalidArgument;
+            }
+            const size_t cols = static_cast<size_t>(width);
+            const size_t rows = static_cast<size_t>(height);
+            const size_t totalCols = cols * 3u;
+            const size_t requiredBytes = totalCols * rows * 4u;
+            if (outSizeBytes < requiredBytes) {
+                return RenderStatus::InvalidArgument;
+            }
+            std::memset(outPixels, 0, requiredBytes);
+            for (size_t outRow = 0; outRow < rows; ++outRow) {
+                const size_t srcRow = rows - 1u - outRow;
+                const size_t srcBase = srcRow * cols;
+                const size_t dstRowBase = outRow * totalCols * 4u;
+                for (size_t col = 0; col < cols; ++col) {
+                    const float vr = plane0[srcBase + col];
+                    if (std::isfinite(vr) && vr > 0.0f) {
+                        const double lifted = std::pow(
+                            std::clamp(static_cast<double>(vr), 0.0, 1.0),
+                            kWaveformTraceGamma);
+                        writeTracePixel(
+                            outPixels + dstRowBase + col * 4u,
+                            pixelFormat,
+                            clampTraceByte(185.0 + 70.0 * lifted),
+                            clampTraceByte(58.0 + 140.0 * lifted),
+                            clampTraceByte(55.0 + 135.0 * lifted),
+                            clampTraceByte(95.0 + 160.0 * lifted));
+                    }
+
+                    const float vg = plane1[srcBase + col];
+                    if (std::isfinite(vg) && vg > 0.0f) {
+                        const double lifted = std::pow(
+                            std::clamp(static_cast<double>(vg), 0.0, 1.0),
+                            kWaveformTraceGamma);
+                        writeTracePixel(
+                            outPixels + dstRowBase + (cols + col) * 4u,
+                            pixelFormat,
+                            clampTraceByte(55.0 + 145.0 * lifted),
+                            clampTraceByte(175.0 + 80.0 * lifted),
+                            clampTraceByte(78.0 + 130.0 * lifted),
+                            clampTraceByte(95.0 + 160.0 * lifted));
+                    }
+
+                    const float vb = plane2[srcBase + col];
+                    if (std::isfinite(vb) && vb > 0.0f) {
+                        const double lifted = std::pow(
+                            std::clamp(static_cast<double>(vb), 0.0, 1.0),
+                            kWaveformTraceGamma);
+                        writeTracePixel(
+                            outPixels + dstRowBase + (cols * 2u + col) * 4u,
+                            pixelFormat,
+                            clampTraceByte(60.0 + 135.0 * lifted),
+                            clampTraceByte(125.0 + 105.0 * lifted),
+                            clampTraceByte(205.0 + 50.0 * lifted),
+                            clampTraceByte(95.0 + 160.0 * lifted));
+                    }
+                }
+            }
+            return RenderStatus::Ok;
+        }
+
+        case SONY2FUJI_SCOPE_TRACE_VECTORSCOPE: {
+            if (width != height || plane1 != nullptr || plane2 != nullptr) {
+                return RenderStatus::InvalidArgument;
+            }
+            const size_t size = static_cast<size_t>(width);
+            const size_t requiredBytes = size * size * 4u;
+            if (outSizeBytes < requiredBytes) {
+                return RenderStatus::InvalidArgument;
+            }
+            std::memset(outPixels, 0, requiredBytes);
+            const double invScale = 1.0 / kVectorscopeScale;
+            const double invSize = 1.0 / static_cast<double>(size);
+            for (size_t y = 0; y < size; ++y) {
+                const double ny = (static_cast<double>(y) + 0.5) * invSize;
+                const double cr = (0.5 - ny) * invScale;
+                const size_t rowBase = y * size;
+                for (size_t x = 0; x < size; ++x) {
+                    const float v = plane0[rowBase + x];
+                    if (!std::isfinite(v) || v <= 0.0f) {
+                        continue;
+                    }
+                    const double nx = (static_cast<double>(x) + 0.5) * invSize;
+                    const double cb = (nx - 0.5) * invScale;
+                    const double lifted = std::pow(
+                        std::clamp(static_cast<double>(v), 0.0, 1.0),
+                        kVectorscopeTraceGamma);
+
+                    // Rec.709 YCbCr -> RGB chromatic tint centered around Y=0.72.
+                    const double rChroma = std::clamp(kVectorscopeTraceYBase + kCrDiv * cr, 0.0, 1.0);
+                    const double gChroma = std::clamp(
+                        kVectorscopeTraceYBase - kYCbCrToGCb * cb - kYCbCrToGCr * cr,
+                        0.0,
+                        1.0);
+                    const double bChroma = std::clamp(kVectorscopeTraceYBase + kCbDiv * cb, 0.0, 1.0);
+                    const double whiteMix = 0.15 + 0.55 * lifted;
+                    const double whiteBlend = whiteMix * 0.35;
+                    const double r = rChroma * (1.0 - whiteBlend) + whiteBlend;
+                    const double g = gChroma * (1.0 - whiteBlend) + whiteBlend;
+                    const double b = bChroma * (1.0 - whiteBlend) + whiteBlend;
+
+                    writeTracePixel(
+                        outPixels + (rowBase + x) * 4u,
+                        pixelFormat,
+                        clampTraceByte(r * 255.0),
+                        clampTraceByte(g * 255.0),
+                        clampTraceByte(b * 255.0),
+                        clampTraceByte(115.0 + 140.0 * lifted));
+                }
+            }
+            return RenderStatus::Ok;
+        }
+    }
+
+    return RenderStatus::InvalidArgument;
 }
 
 } // namespace sony2fuji

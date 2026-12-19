@@ -27,6 +27,7 @@ final class XmpImportModelTests: XCTestCase {
           "kind": "parametric_preset",
           "kind_code": 2,
           "profile_name": "Warm Film Look",
+          "dc_title": "Warm Film DC",
           "group": "Custom",
           "uuid": "12345678-1234-1234-1234-1234567890ab",
           "copyright": "© Studio",
@@ -89,6 +90,12 @@ final class XmpImportModelTests: XCTestCase {
           "warnings": [
             "RAW-only white balance (color.white_balance.mode=temperature) requires a RAW target"
           ],
+          "warning_items": [
+            {
+              "code": "raw_only_white_balance",
+              "detail": "RAW-only white balance (color.white_balance.mode=temperature) requires a RAW target"
+            }
+          ],
           "sidecar_written": false
         }
         """
@@ -96,58 +103,113 @@ final class XmpImportModelTests: XCTestCase {
         let report = try JSONDecoder().decode(XmpImportReport.self, from: Data(json.utf8))
         XCTAssertEqual(report.kind, .parametricPreset)
         XCTAssertEqual(report.profileName, "Warm Film Look")
+        XCTAssertEqual(report.dcTitle, "Warm Film DC")
         XCTAssertEqual(report.sidecarWritten, false)
         XCTAssertTrue(report.hasRawOnlyWhiteBalance)
         XCTAssertEqual(report.mappedFields.count, 7)
         XCTAssertEqual(report.mappedTransferFields.count, 7)
         XCTAssertEqual(report.presetPayload?[.highlights], .number(0.8))
         XCTAssertEqual(report.skippedItems.count, 3)
-        XCTAssertFalse(report.localizedWarnings.isEmpty)
+        XCTAssertEqual(report.warningItems.map(\.code), ["raw_only_white_balance"])
+        XCTAssertEqual(
+            report.localizedWarnings,
+            [L10n.text("包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。")]
+        )
         for item in report.skippedItems {
             XCTAssertFalse(item.localizedReason.isEmpty)
             XCTAssertNotEqual(item.localizedReason, item.reason)
         }
     }
 
-    func testDisplayNameResolutionPriorityAndDcTitleExtraction() throws {
-        let dcTitleXml = """
-        <x:xmpmeta xmlns:x="adobe:ns:meta/">
-         <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
-          <rdf:Description rdf:about=""
-            xmlns:dc="http://purl.org/dc/elements/1.1/"
-            xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
-            crs:Exposure2012="+0.50">
-           <dc:title>
-            <rdf:Alt>
-             <rdf:li xml:lang="en-US">English Fallback</rdf:li>
-             <rdf:li xml:lang="x-default">DC Default Title</rdf:li>
-            </rdf:Alt>
-           </dc:title>
-          </rdf:Description>
-         </rdf:RDF>
-        </x:xmpmeta>
-        """
-
-        let extracted = XmpImportReport.extractDcTitle(from: Data(dcTitleXml.utf8))
-        XCTAssertEqual(extracted, "DC Default Title")
-
+    func testDisplayNameResolutionPriorityUsesCoreDcTitle() throws {
         let sourceURL = tempRoot.appendingPathComponent("Filename Stem.xmp")
-        let withCrsName = XmpImportReport(kind: .enhancedProfile, profileName: "  CRS Profile Name  ")
+        let withCrsName = XmpImportReport(
+            kind: .enhancedProfile,
+            profileName: "  CRS Profile Name  ",
+            dcTitle: "DC Default Title"
+        )
         XCTAssertEqual(
-            withCrsName.resolvedDisplayName(dcTitle: extracted, sourceURL: sourceURL),
+            withCrsName.resolvedDisplayName(sourceURL: sourceURL),
             "CRS Profile Name"
         )
 
-        let withoutCrsName = XmpImportReport(kind: .enhancedProfile, profileName: nil)
+        let withoutCrsName = XmpImportReport(
+            kind: .enhancedProfile,
+            profileName: nil,
+            dcTitle: "DC Default Title"
+        )
         XCTAssertEqual(
-            withoutCrsName.resolvedDisplayName(dcTitle: extracted, sourceURL: sourceURL),
+            withoutCrsName.resolvedDisplayName(sourceURL: sourceURL),
             "DC Default Title"
         )
 
+        let withoutTitle = XmpImportReport(kind: .enhancedProfile, profileName: nil, dcTitle: nil)
         XCTAssertEqual(
-            withoutCrsName.resolvedDisplayName(dcTitle: nil, sourceURL: sourceURL),
+            withoutTitle.resolvedDisplayName(sourceURL: sourceURL),
             "Filename Stem"
         )
+    }
+
+    func testWarningLocalizationUsesStructuredCodesAndFallsBackGracefully() throws {
+        let cases: [(code: String, expected: String)] = [
+            (
+                "raw_only_white_balance",
+                L10n.text("包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。")
+            ),
+            (
+                "tone_curve_adjusted_approximate",
+                L10n.text("色调曲线已近似调整（超过 33 点重采样或非单调过冲钳制）。")
+            ),
+            (
+                "enhanced_profile_companion_parameters",
+                L10n.text("Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。")
+            ),
+        ]
+        for entry in cases {
+            let item = XmpWarningItem(code: entry.code, detail: "ignored English detail")
+            XCTAssertEqual(item.localizedMessage, entry.expected, "Code \(entry.code) must localize by code")
+        }
+
+        XCTAssertEqual(
+            XmpWarningItem(code: "future_warning", detail: "Fallback detail").localizedMessage,
+            "Fallback detail"
+        )
+        XCTAssertEqual(
+            XmpWarningItem(code: "future_warning", detail: "").localizedMessage,
+            "future_warning"
+        )
+
+        let legacyReport = XmpImportReport(
+            kind: .parametricPreset,
+            warnings: ["RAW-only white balance (color.white_balance.mode=temperature) requires a RAW target"],
+            warningItems: []
+        )
+        XCTAssertEqual(
+            legacyReport.localizedWarnings,
+            ["RAW-only white balance (color.white_balance.mode=temperature) requires a RAW target"],
+            "Legacy warnings without warning_items pass through without matching English text"
+        )
+
+        let legacyJson = """
+        {
+          "schema": "rawlab.xmp_import.v1",
+          "kind": "parametric_preset",
+          "kind_code": 2,
+          "supports_amount": false,
+          "supports_monochrome": false,
+          "default_amount": 1.0,
+          "has_look_table": false,
+          "has_rgb_table": false,
+          "mapped_fields": [],
+          "skipped_items": [],
+          "warnings": ["Legacy fallback warning"],
+          "sidecar_written": false
+        }
+        """
+        let decodedLegacy = try JSONDecoder().decode(XmpImportReport.self, from: Data(legacyJson.utf8))
+        XCTAssertNil(decodedLegacy.dcTitle)
+        XCTAssertTrue(decodedLegacy.warningItems.isEmpty)
+        XCTAssertEqual(decodedLegacy.localizedWarnings, ["Legacy fallback warning"])
     }
 
     func testAllKnownSkippedReasonCodesProduceDistinctLocalizedMessages() {
@@ -208,6 +270,12 @@ final class XmpImportModelTests: XCTestCase {
           "warnings": [
             "Enhanced Profile companion crs:Parameters adjustments are not baked into the standalone .cube LUT"
           ],
+          "warning_items": [
+            {
+              "code": "enhanced_profile_companion_parameters",
+              "detail": "Enhanced Profile companion crs:Parameters adjustments are not baked into the standalone .cube LUT"
+            }
+          ],
           "sidecar_written": false
         }
         """
@@ -217,7 +285,11 @@ final class XmpImportModelTests: XCTestCase {
         XCTAssertEqual(report.cubeContractState, 8)
         XCTAssertTrue(report.hasLookTable)
         XCTAssertNil(report.presetPayload)
-        XCTAssertEqual(report.localizedWarnings.count, 1)
+        XCTAssertEqual(report.warningItems.map(\.code), ["enhanced_profile_companion_parameters"])
+        XCTAssertEqual(
+            report.localizedWarnings,
+            [L10n.text("Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。")]
+        )
 
         let look = UserLook(
             id: UUID().uuidString,

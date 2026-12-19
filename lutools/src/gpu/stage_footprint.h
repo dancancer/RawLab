@@ -111,10 +111,10 @@ inline constexpr std::array<GpuBufferFootprint, kGpuBufferGroupCount> kGpuBuffer
     {GpuBufferGroup::FilterPool, "filter buffer pool", GpuFootprintScale::Fixed, 0, 0, 64 * kFootprintMiB, 0, true},
     // 分带路径里 Analog 的整幅 analogLinear + analogDisplay，各 12 B。
     {GpuBufferGroup::AnalogFrames, "analogLinear+analogDisplay", GpuFootprintScale::Work, 24, 12, 0, 0, true},
-    // Analog 引擎内部的 RGBA16F 纹理（每张 8 B/px，函数返回即释放）。上界取 12 张：胶片晕光最坏时
-    // lin + density + pierce 3 张、降采样金字塔 <= 1/3 张、6 个模糊尺度都落在第 0 级各 1 张、
-    // 模糊中转 1 张、halOut 1 张，约 11.3 张；扩散阶段 scatterBase + 4 个尺度 + 中转 <= 6.4 张，不与胶片同时存在。
-    {GpuBufferGroup::AnalogEngine, "analog engine textures", GpuFootprintScale::Work, 96, 8, 0, 0, true},
+    // Analog 引擎内部纹理（函数返回即释放）：胶片阶段 A2 路径分配最多 3 张全尺寸 RGBA32F 纹理
+    // （每张 16 B/px，见 d3d11_analog.cpp 的 makeFloat4Tex2D），其余金字塔/晕光/半分辨率为 RGBA16F（8 B/px），
+    // 总量上界 96 B/px，单张上界取 16 B/px。
+    {GpuBufferGroup::AnalogEngine, "analog engine textures", GpuFootprintScale::Work, 96, 16, 0, 0, true},
 }};
 
 constexpr const GpuBufferFootprint& gpuBufferFootprint(GpuBufferGroup group) noexcept {

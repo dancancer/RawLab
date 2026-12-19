@@ -174,6 +174,7 @@ class BuildEnvironmentTests(unittest.TestCase):
                          "lutools/cmake/libraw/manifest.json", "lutools/cmake/libraw/manifest.py",
                          "lutools/cmake/patch-libraw.cmake",
                          "lutools/cmake/libraw-cameras.cmake", "lutools/cmake/libraw-sony-arw6.cmake",
+                         "lutools/cmake/libraw-pana8.cmake",
                          "lutools/cmake/libraw-vng.cmake", "lutools/third_party/libraw/vng_parallel.inc",
                          "lutools/cmake/libraw-aahd.cmake", "lutools/third_party/libraw/aahd_parallel.inc",
                          "lutools/third_party/rawspeed-camera-calibration.inc",
@@ -200,6 +201,7 @@ class BuildEnvironmentTests(unittest.TestCase):
             self.assertEqual(invoke("rawlab_libraw_patch_current").returncode, 0)
             for name in ("lutools/third_party/nikon_he/entropy.cpp",
                          "lutools/third_party/libraw/sony_arw6.cpp", "lutools/cmake/libraw-cameras.cmake",
+                         "lutools/cmake/libraw-pana8.cmake",
                          "lutools/cmake/libraw/manifest.json",
                          "lutools/cmake/libraw-vng.cmake", "lutools/third_party/libraw/vng_parallel.inc",
                          "lutools/cmake/libraw-aahd.cmake", "lutools/third_party/libraw/aahd_parallel.inc"):

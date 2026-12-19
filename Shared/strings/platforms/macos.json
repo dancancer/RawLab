@@ -1312,9 +1312,20 @@
       "formats": [],
       "source": "兼容导入 · 未验证"
     },
-    "内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。": {
+    "内存不足（需要 %@，当前可用 %@），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。": {
+      "formats": [
+        "%@",
+        "%@"
+      ],
+      "source": "内存不足（需要 {0}，当前可用 {1}），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。"
+    },
+    "内存不足，无法完成处理。请关闭其他照片或缩小导出尺寸后重试。": {
       "formats": [],
-      "source": "内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。"
+      "source": "内存不足，无法完成处理。请关闭其他照片或缩小导出尺寸后重试。"
+    },
+    "内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。": {
+      "formats": [],
+      "source": "内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。"
     },
     "内存不足，无法解码普通图片。": {
       "formats": [],
@@ -7370,6 +7381,14 @@
       "fr": "Fermer la sélection d’objectif",
       "ja": "レンズの選択を閉じる",
       "zh-Hans": "关闭镜头选择"
+    },
+    "内存不足，无法完成处理。请关闭其他照片或缩小导出尺寸后重试。": {
+      "de": "Nicht genügend Speicher zum Abschließen der Verarbeitung. Schließen Sie andere Fotos oder wählen Sie eine kleinere Exportgröße und versuchen Sie es erneut.",
+      "en": "Not enough memory to finish processing. Close other photos or use a smaller export size and try again.",
+      "es": "No hay memoria suficiente para completar el procesamiento. Cierra otras fotos o usa un tamaño de exportación menor y vuelve a intentarlo.",
+      "fr": "Mémoire insuffisante pour terminer le traitement. Fermez d’autres photos ou choisissez une taille d’exportation réduite, puis réessayez.",
+      "ja": "処理を完了するためのメモリが不足しています。他の写真を閉じるか、書き出しサイズを小さくして再試行してください。",
+      "zh-Hans": "内存不足，无法完成处理。请关闭其他照片或缩小导出尺寸后重试。"
     },
     "减少边缘彩色条纹": {
       "de": "Farbsäume verringern",

@@ -12,6 +12,7 @@ GpuStageSet photoGpuStages(const RenderParams& params, bool resize) noexcept {
     addIf(params.directOutBuffer != nullptr, GpuStage::DirectUint8Output);
     addIf(params.gpuSurface != nullptr, GpuStage::SurfaceOutput);
     addIf(params.noiseReduction > 0 || (params.sharpening > 0.0f && !sharpenV2), GpuStage::Detail);
+    addIf(params.waveletActive, GpuStage::Wavelet);
     addIf(params.chromaDenoise != 0, GpuStage::ChromaDenoise);
     addIf(params.chromaDenoise == 2, GpuStage::ChromaCandidate);
     addIf(params.effects.active(), GpuStage::Effects);

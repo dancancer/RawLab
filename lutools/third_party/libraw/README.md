@@ -152,6 +152,24 @@ for a stock system LibRaw.
 The original LibRaw LGPL 2.1 / CDDL 1.0 licensing also applies to the derived
 pixel arithmetic. Licenses are supplied and packaged with the pinned dependency.
 
+## Panasonic Format-8 multi-row tiles
+
+`cmake/libraw-pana8.cmake` backports upstream LibRaw's multi-row Format-8 tiling
+(`4d9bd21acd`, up to a 5x5 grid / 12 tiles with per-tile `top_margin`) and
+explicit 6-bit shift masking (`ab3c06a944`) while preserving the released
+LibRaw 0.22.2 `pana8_tags_t` ABI layout. Single-row files up to 5 strips use
+the existing in-memory `pana8` fields directly; multi-row or >5-tile layouts
+(such as Panasonic DC-S1RM2 high-res 4x2 RW2) re-read tags `0x0042`–`0x0048`
+from the RW2 IFD inside `panasonicC8_load_raw()`.
+
+Valid layouts beyond the 5x5 / 12-tile Format-8 table throw
+`LIBRAW_EXCEPTION_UNSUPPORTED_FORMAT` (`LIBRAW_FILE_UNSUPPORTED` →
+`ErrorCode::InvalidFormat`) instead of a generic I/O error; malformed headers,
+mismatched packed row offsets, or out-of-bounds strips throw
+`LIBRAW_EXCEPTION_IO_CORRUPT`. `pana8_tiles_tests.cpp` checks exact per-pixel
+placement across 3x1, 2x2, 4x2, and 4x3 synthetic grids plus unsupported and
+corrupt cases.
+
 ## Sony ARW6
 
 `sony_arw6.cpp` is backported from LibRaw commit
