@@ -4351,6 +4351,9 @@ bool renderPhotoMetalImpl(
         return buffer;
     };
     auto runSpotHealBandedMetal = [&](ImageData& work, const std::vector<sony2fuji::ResolvedSpotHealItem>& resolved) {
+        if (!context.spotHealApplyPipeline) {
+            throw sony2fuji::GpuCapabilityLimitError("Metal spot heal pipeline unavailable");
+        }
         id<MTLBuffer> bandSrc = nil;
         id<MTLBuffer> bandDst = nil;
         size_t bandCap = 0u;
@@ -4385,12 +4388,11 @@ bool renderPhotoMetalImpl(
                     sp.bandDims[1] = job.item->bboxY0;
                     sp.bandDims[2] = job.item->bboxX1;
                     sp.bandDims[3] = job.item->bboxY1;
-                    const NSUInteger maxT = context.spotHealApplyPipeline
-                        ? context.spotHealApplyPipeline.maxTotalThreadsPerThreadgroup : 0u;
-                    const NSUInteger tg = std::min<NSUInteger>(256u, maxT);
+                    const NSUInteger tg = std::min<NSUInteger>(256u, context.spotHealApplyPipeline.maxTotalThreadsPerThreadgroup);
+                    if (tg == 0u) throw std::runtime_error("Metal Spot Heal pipeline reported zero threadgroup width");
                     id<MTLCommandBuffer> command = [context.queue commandBuffer];
                     id<MTLComputeCommandEncoder> encoder = command ? [command computeCommandEncoder] : nil;
-                    if (!encoder || tg == 0u) throw std::runtime_error("Failed to create Metal Spot Heal band encoder");
+                    if (!encoder) throw std::runtime_error("Failed to create Metal Spot Heal band encoder");
                     const NSUInteger groups = (static_cast<NSUInteger>(bandPixels) + tg - 1u) / tg;
                     const bool encoded = dispatchGroups(encoder, context.spotHealApplyPipeline, sp,
                         {bandSrc, bandDst, descBuf, auxBuf}, groups, tg);

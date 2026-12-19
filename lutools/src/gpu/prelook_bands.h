@@ -300,7 +300,9 @@ void runSpotHealBanded(
         uint32_t maxAuxOutRows = gi.bboxY1 - gi.bboxY0;
         if (auxWidth > 0u) {
             const size_t auxRowBytes = static_cast<size_t>(auxWidth) * sizeof(RGB);
-            const size_t maxAuxHeight = std::max<size_t>(1u, kPhotoTileBytes / std::max<size_t>(1u, auxRowBytes));
+            const size_t auxBudgetBytes = limits.baseBandBytes > 0u
+                ? std::min(kPhotoTileBytes, limits.baseBandBytes) : kPhotoTileBytes;
+            const size_t maxAuxHeight = std::max<size_t>(1u, auxBudgetBytes / std::max<size_t>(1u, auxRowBytes));
             const size_t padH = static_cast<size_t>(2u * halo + 4u);
             maxAuxOutRows = static_cast<uint32_t>(std::max<size_t>(1u, maxAuxHeight > padH ? maxAuxHeight - padH : 1u));
         }
