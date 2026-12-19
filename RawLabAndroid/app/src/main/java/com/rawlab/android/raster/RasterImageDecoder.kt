@@ -8,6 +8,7 @@ import android.graphics.ImageDecoder
 import android.os.Build
 import androidx.exifinterface.media.ExifInterface
 import com.rawlab.android.R
+import com.rawlab.android.format.PhotoFiles
 import com.rawlab.android.i18n.AppStrings
 import java.io.File
 import java.io.IOException
@@ -34,14 +35,16 @@ internal class DecodedRaster private constructor(private val data: Any, val widt
 
 internal object RasterImageDecoder {
     fun validateMetadata(file: File) {
-        val heif = file.inputStream().use { input ->
-            val header = ByteArray(12)
-            input.read(header) == header.size && header.copyOfRange(4, 8).contentEquals("ftyp".toByteArray(Charsets.US_ASCII))
-        }
+        val header = file.inputStream().use { input -> PhotoFiles.readPrefix(input, 12) }
+        val heif = header.size == 12 && header.copyOfRange(4, 8).contentEquals("ftyp".toByteArray(Charsets.US_ASCII))
         if (heif) {
             if (com.rawlab.android.engine.NativeHDRBridge.probe(file) != null)
                 throw IOException("HDR sources require the HDR decoder")
             if (Build.VERSION.SDK_INT < 28) throw IOException("SDR HEIF requires Android 9 or later")
+            return
+        }
+        if (PhotoFiles.isTiffHeader(header)) {
+            NativeTiff.validate(file)
             return
         }
         val validation = RasterContainerValidator.inspect(file)
@@ -64,10 +67,10 @@ internal object RasterImageDecoder {
     }
 
     fun decode(file: File): DecodedRaster {
-        val heif=file.inputStream().use { input ->
-            val header=ByteArray(12);input.read(header)==header.size && header.copyOfRange(4,8).contentEquals("ftyp".toByteArray(Charsets.US_ASCII))
-        }
+        val header = file.inputStream().use { input -> PhotoFiles.readPrefix(input, 12) }
+        val heif = header.size == 12 && header.copyOfRange(4, 8).contentEquals("ftyp".toByteArray(Charsets.US_ASCII))
         if (heif) return decodeHEIF(file)
+        if (PhotoFiles.isTiffHeader(header)) return NativeTiff.decode(file)
         val validation = RasterContainerValidator.inspect(file)
         val info = validation.info ?: throw IOException(
             if (validation.error == RasterContainerValidator.PNG16_TOO_LARGE)

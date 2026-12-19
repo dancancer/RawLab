@@ -101,9 +101,9 @@ internal static class AbiLayoutChecks
         "sony2fuji_hdr_export_stream_json",
         "sony2fuji_hdr_export_tiled",
         "sony2fuji_hdr_export_tiled_json",
-        "sony2fuji_hdr_format_memory_pair",
+        // "sony2fuji_hdr_format_memory_pair" bound in Native.cs
         "sony2fuji_hdr_geometry_size",
-        "sony2fuji_hdr_get_last_memory_shortfall",
+        // "sony2fuji_hdr_get_last_memory_shortfall" bound in Native.cs
         "sony2fuji_hdr_heif_export_available",
         "sony2fuji_hdr_probe_apple_proraw",
         "sony2fuji_hdr_probe_camera_raw",
@@ -1474,6 +1474,18 @@ internal static class AbiLayoutChecks
                 ["histogram_bin_count"] = nameof(Native.AgentScopes.HistogramBinCount),
                 ["reserved"] = nameof(Native.AgentScopes.Reserved),
                 ["histogram"] = nameof(Native.AgentScopes.Histogram),
+            }),
+        ["sony2fuji_agent_probe_result"] = new(
+            typeof(Native.AgentProbeResult),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.AgentProbeResult.Version),
+                ["struct_size"] = nameof(Native.AgentProbeResult.StructSize),
+                ["sample_count"] = nameof(Native.AgentProbeResult.SampleCount),
+                ["nearest_hsl_channel"] = nameof(Native.AgentProbeResult.NearestHslChannel),
+                ["rgb_8bit"] = nameof(Native.AgentProbeResult.Rgb8Bit),
+                ["reserved"] = nameof(Native.AgentProbeResult.Reserved),
+                ["anchor"] = nameof(Native.AgentProbeResult.Anchor),
             }),
     };
 

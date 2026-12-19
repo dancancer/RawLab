@@ -890,6 +890,52 @@ private func journalWriteAmplification(root: URL, inputs: [URL], output: URL) th
         privJob.outputFormat = .renderedDNG
         try check(!privJob.effectiveIncludeLocation && !privJob.effectiveIncludeSerialNumbers,
                   "MacBatchExportJob forces privacy toggles off for rendered DNG")
+
+        let gb: UInt64 = 1024 * 1024 * 1024
+        try check(BatchPipelineBudget.recommendedMacPoolSize(
+            eligibleCount: 1, coreStage1Concurrency: 4, maxPixelCount: 24_000_000, physicalMemoryBytes: 36 * gb) == 1,
+                  "single eligible item uses pool size 1")
+        try check(BatchPipelineBudget.recommendedMacPoolSize(
+            eligibleCount: 8, coreStage1Concurrency: 4, maxPixelCount: nil, physicalMemoryBytes: 36 * gb) == 1,
+                  "unknown pixel count falls back conservatively to pool size 1")
+        try check(BatchPipelineBudget.recommendedMacPoolSize(
+            eligibleCount: 8, coreStage1Concurrency: 4, maxPixelCount: 102_000_000, physicalMemoryBytes: 0) == 1,
+                  "zero physical memory falls back conservatively to pool size 1")
+        try check(BatchPipelineBudget.recommendedMacPoolSize(
+            eligibleCount: 8, coreStage1Concurrency: 4, maxPixelCount: UInt64.max / 2, physicalMemoryBytes: 36 * gb) == 1,
+                  "overflowing pixel count falls back conservatively to pool size 1")
+        // 16 GB Mac (budget = 8 GiB * 0.65 = 5.2 GiB)
+        try check(BatchPipelineBudget.recommendedMacPoolSize(
+            eligibleCount: 8, coreStage1Concurrency: 4, maxPixelCount: 24_000_000, physicalMemoryBytes: 16 * gb) == 2,
+                  "16 GB Mac with 24 MP fits 2 concurrent engines")
+        try check(BatchPipelineBudget.recommendedMacPoolSize(
+            eligibleCount: 8, coreStage1Concurrency: 4, maxPixelCount: 45_000_000, physicalMemoryBytes: 16 * gb) == 1,
+                  "16 GB Mac with 45 MP serializes to 1 engine")
+        try check(BatchPipelineBudget.recommendedMacPoolSize(
+            eligibleCount: 8, coreStage1Concurrency: 4, maxPixelCount: 60_300_000, physicalMemoryBytes: 16 * gb) == 1,
+                  "16 GB Mac with 60 MP serializes to 1 engine")
+        try check(BatchPipelineBudget.recommendedMacPoolSize(
+            eligibleCount: 8, coreStage1Concurrency: 4, maxPixelCount: 101_760_000, physicalMemoryBytes: 16 * gb) == 1,
+                  "16 GB Mac with 102 MP serializes to 1 engine")
+        // 36 GB Mac (budget = 18 GiB * 0.65 = 11.7 GiB)
+        try check(BatchPipelineBudget.recommendedMacPoolSize(
+            eligibleCount: 8, coreStage1Concurrency: 4, maxPixelCount: 24_000_000, physicalMemoryBytes: 36 * gb) == 3,
+                  "36 GB Mac with 24 MP fits full 3-engine pool")
+        try check(BatchPipelineBudget.recommendedMacPoolSize(
+            eligibleCount: 8, coreStage1Concurrency: 1, maxPixelCount: 24_000_000, physicalMemoryBytes: 36 * gb) == 2,
+                  "36 GB Mac still respects core stage1 concurrency cap")
+        try check(BatchPipelineBudget.recommendedMacPoolSize(
+            eligibleCount: 8, coreStage1Concurrency: 4, maxPixelCount: 60_300_000, physicalMemoryBytes: 36 * gb) == 2,
+                  "36 GB Mac with 60 MP caps at 2 engines")
+        try check(BatchPipelineBudget.recommendedMacPoolSize(
+            eligibleCount: 8, coreStage1Concurrency: 4, maxPixelCount: 80_600_000, physicalMemoryBytes: 36 * gb) == 1,
+                  "36 GB Mac with 81 MP resident caps at 1 engine")
+        try check(BatchPipelineBudget.recommendedMacPoolSize(
+            eligibleCount: 8, coreStage1Concurrency: 4, maxPixelCount: 101_760_000, physicalMemoryBytes: 36 * gb) == 2,
+                  "36 GB Mac with 102 MP banded fits 2 engines")
+        try check(BatchPipelineBudget.recommendedMacPoolSize(
+            eligibleCount: 8, coreStage1Concurrency: 4, maxPixelCount: 151_300_000, physicalMemoryBytes: 36 * gb) == 1,
+                  "36 GB Mac with 151 MP banded caps at 1 engine")
         _ = sampleInput
     }
 }

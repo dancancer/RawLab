@@ -61,7 +61,7 @@ internal sealed class LUTCompatibilityDialog : Window
         var referenceSection = new Expander { Header = Loc.Text("对照参考图（可选）"), Content = referenceFields, Margin = new Thickness(0, 0, 0, 16) };
         AutomationProperties.SetAutomationId(referenceSection, "look.compatibility.reference-section"); fields.Children.Add(referenceSection);
         referenceFields.Children.Add(AdjustmentDialogLayout.Button("选择参考图", "look.compatibility.reference", () => {
-            var picker = new OpenFileDialog { Title = Loc.Text("选择参考图"), Filter = Loc.Text("照片|") + "*.jpg;*.jpeg;*.png;*.tif;*.tiff" };
+            var picker = new OpenFileDialog { Title = Loc.Text("选择参考图"), Filter = Loc.Text("照片|") + string.Join(';', PhotoInput.RasterExtensions.Select(x => "*." + x)) };
             if (picker.ShowDialog(this) == true) _ = LoadReference(picker.FileName);
         }));
         referenceFields.Children.Add(referenceName); referenceFields.Children.Add(Text("可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。"));

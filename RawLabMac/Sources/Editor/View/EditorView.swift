@@ -228,6 +228,7 @@ struct EditorView: View {
         }
         .onDisappear {
             InspectionSamplerCache.shared.clear()
+            AgentProbeSamplerCache.shared.clear()
             InspectionOverlayRenderer.shared.clear()
             model.clearMaskOverlayCache()
             model.clearReferenceView(evictCache: true)

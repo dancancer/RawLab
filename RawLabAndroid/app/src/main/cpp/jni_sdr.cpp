@@ -49,7 +49,7 @@ void initJniCache(JNIEnv* env) {
         const Binding bindings[] = {
             {&c.nativeFrame.clazz, "com/rawlab/android/engine/NativeFrame", &c.nativeFrame.ctor, "(IILandroid/graphics/Bitmap;FFI[I)V"},
             {&c.nativeProcessingException.clazz, "com/rawlab/android/engine/NativeProcessingException", &c.nativeProcessingException.ctor, "(ILjava/lang/String;I)V"},
-            {&c.hdrProcessingException.clazz, "com/rawlab/android/engine/HDRProcessingException", &c.hdrProcessingException.ctor, "(III)V"},
+            {&c.hdrProcessingException.clazz, "com/rawlab/android/engine/HDRProcessingException", &c.hdrProcessingException.ctor, "(IIIZJJLjava/lang/String;Ljava/lang/String;)V"},
             {&c.dcpCompilationException.clazz, "com/rawlab/android/looks/DcpCompilationException", &c.dcpCompilationException.ctor, "(I)V"},
             {&c.lutColorContractException.clazz, "com/rawlab/android/engine/LUTColorContractException", &c.lutColorContractException.ctor, "(I)V"},
             {&c.hdrSourceInfo.clazz, "com/rawlab/android/photo/HDRSourceInfo", &c.hdrSourceInfo.ctor, "(IIIIIIFI[BZZI)V"},

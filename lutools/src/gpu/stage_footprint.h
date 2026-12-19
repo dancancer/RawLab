@@ -222,11 +222,13 @@ inline constexpr std::array<GpuStageFootprint, kGpuStageCount> kGpuStageFootprin
         // Analog 扩散在前段运行，胶片模拟在后段运行（bandedGroups 含 AnalogEngine | AnalogFrames）。
         {S::Analog, "analog", g(G::AnalogEngine), g(G::AnalogEngine), g(G::AnalogEngine) | g(G::AnalogFrames),
             true, true, 0, true},
-        // 污点修复与局部蒙版在 T0 整幅常驻或 T1 前段常驻路径执行；G4 再支持 T2 分带。
-        {S::SpotHeal, "spot heal", 0, 0, 0, false, true, 68, false},
-        {S::LocalMasks, "local masks", 0, 0, 0, false, true, 128, false},
+        // 污点修复与局部蒙版支持 T0 常驻、T1 部分常驻与 T2 分带（#933 G4）：
+        // 污点修复环半径 <= 64（留 4 行余量 = 68）；非空间蒙版无 halo；
+        // 空间蒙版单层顺序执行去雾(24)+降噪(2)+清晰度(96)+纹理(24)+锐化(9) = 155。
+        {S::SpotHeal, "spot heal", 0, 0, 0, true, true, 68, false},
+        {S::LocalMasks, "local masks", 0, 0, 0, true, true, 0, false},
         {S::LocalMaskSpatial, "local mask spatial ops", g(G::LocalMaskWork), g(G::LocalMaskWork), 0,
-            false, true, 128, false},
+            true, true, 155, false},
     }};
 }();
 

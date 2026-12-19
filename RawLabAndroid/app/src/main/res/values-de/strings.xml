@@ -464,6 +464,7 @@
     <string name="message_temperature">"Temperatur"</string>
     <string name="message_the_previous_save_result_is_uncertain_check">"Das Ergebnis des letzten Speichervorgangs ist ungewiss. Prüfen Sie zuerst die Galerie oder das Ausgabeverzeichnis."</string>
     <string name="message_the_task_source_or_look_file_is">"Die vom Auftrag verwendete Look-Datei ist nicht verfügbar. Bitte erstellen Sie den Auftrag neu."</string>
+    <string name="message_tiff16_decode_limit">"16-Bit-TIFF überschreitet die Dekodierungsgrenze von 32 Megapixeln."</string>
     <string name="message_tint">"Tönung"</string>
     <string name="message_unable_to_read_batch_task">"Der letzte Stapel-Export konnte nicht gelesen werden: %1$s"</string>
     <string name="message_unable_to_read_file">"Datei konnte nicht gelesen werden"</string>

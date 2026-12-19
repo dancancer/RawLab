@@ -3,9 +3,6 @@ if(POLICY CMP0135)
     cmake_policy(SET CMP0135 NEW)
 endif()
 
-# The DNG writer and TIFF page check need directory/strip handling only. Keep this dependency
-# static and turn off every optional codec/tool target so mobile builds do not
-# pull in unrelated image formats.
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(tiff-static ON CACHE BOOL "" FORCE)
 set(tiff-tools OFF CACHE BOOL "" FORCE)
@@ -15,7 +12,7 @@ set(tiff-docs OFF CACHE BOOL "" FORCE)
 set(tiff-cxx OFF CACHE BOOL "" FORCE)
 set(tiff-install OFF CACHE BOOL "" FORCE)
 set(ccitt OFF CACHE BOOL "" FORCE)
-set(packbits OFF CACHE BOOL "" FORCE)
+set(packbits ON CACHE BOOL "" FORCE)
 set(lzw ON CACHE BOOL "" FORCE)
 set(thunder OFF CACHE BOOL "" FORCE)
 set(next OFF CACHE BOOL "" FORCE)

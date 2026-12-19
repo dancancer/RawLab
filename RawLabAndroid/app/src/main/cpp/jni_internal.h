@@ -275,8 +275,12 @@ jobject buildNativeFrame(
 struct HDRStatusError : std::runtime_error {
     sony2fuji_status status;
     sony2fuji_hdr_diagnostic_v1 diagnostic;
-    HDRStatusError(sony2fuji_status value, sony2fuji_hdr_diagnostic_v1 detail)
-        : std::runtime_error("HDR processing failed"), status(value), diagnostic(detail) {}
+    bool hasMemoryShortfall = false;
+    uint64_t neededBytes = 0;
+    uint64_t availableBytes = 0;
+    std::string neededLabel;
+    std::string availableLabel;
+    HDRStatusError(sony2fuji_status value, sony2fuji_hdr_diagnostic_v1 detail);
 };
 
 struct ProgressScope {

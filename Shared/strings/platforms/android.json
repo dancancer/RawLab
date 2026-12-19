@@ -4433,8 +4433,20 @@
     "hdr_memory": {
       "file": "editor_strings.xml",
       "formats": [],
-      "source": "内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。",
+      "source": "内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。",
       "types": []
+    },
+    "hdr_memory_shortfall": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s",
+        "%2$s"
+      ],
+      "source": "内存不足（需要 {0}，当前可用 {1}），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。",
+      "types": [
+        "s",
+        "s"
+      ]
     },
     "hdr_not_hdr": {
       "file": "editor_strings.xml",
@@ -6484,6 +6496,12 @@
       "file": "strings.xml",
       "formats": [],
       "source": "任务使用的外观文件不可用，请重新创建任务。",
+      "types": []
+    },
+    "message_tiff16_decode_limit": {
+      "file": "strings.xml",
+      "formats": [],
+      "source": "16 位 TIFF 超过 3200 万像素解码上限。",
       "types": []
     },
     "message_tint": {
@@ -9641,6 +9659,14 @@
       "fr": "Le PNG 16 bits dépasse la limite de décodage de 32 Mpx.",
       "ja": "16ビットPNGはデコード上限の3200万画素を超えています。",
       "zh-Hans": "16 位 PNG 超过 3200 万像素解码上限。"
+    },
+    "16 位 TIFF 超过 3200 万像素解码上限。": {
+      "de": "16-Bit-TIFF überschreitet die Dekodierungsgrenze von 32 Megapixeln.",
+      "en": "16-bit TIFF exceeds the 32 MP decode limit.",
+      "es": "El TIFF de 16 bits supera el límite de decodificación de 32 MP.",
+      "fr": "Le TIFF 16 bits dépasse la limite de décodage de 32 Mpx.",
+      "ja": "16ビットTIFFはデコード上限の3200万画素を超えています。",
+      "zh-Hans": "16 位 TIFF 超过 3200 万像素解码上限。"
     },
     "16 位无损压缩 TIFF · 保留拍摄元数据": {
       "de": "Verlustfrei komprimiertes 16-Bit-TIFF · Aufnahmemetadaten",

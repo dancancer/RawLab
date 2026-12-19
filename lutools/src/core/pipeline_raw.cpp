@@ -4,6 +4,7 @@
 #include "core/pipeline_runtime.h"
 #include "core/pipeline_state.h"
 #include "core/pipeline_viewport_cache.h"
+#include "core/sdr_memory_admission.h"
 
 #include "core/image_header_probe.h"
 #include "core/parsed_resource_cache.h"
@@ -526,6 +527,15 @@ RenderStatus Pipeline::loadRawImage(
             rawCache_->probedHeaderResult = ProbeSizeResult::Probed;
             rawCache_->probedHeaderWidth = static_cast<uint32_t>(rawCache_->rawNativeSize.first);
             rawCache_->probedHeaderHeight = static_cast<uint32_t>(rawCache_->rawNativeSize.second);
+        }
+        try {
+            admitSdrMemory(sdrFrameBytes(
+                static_cast<uint64_t>(decoded.width),
+                static_cast<uint64_t>(decoded.height),
+                sizeof(RGB)));
+        } catch (const hdr::Error&) {
+            rawCache_->resetDecodedRawCache();
+            return RenderStatus::OutOfMemory;
         }
         if (!rawCache_->rawCache.assignCopy(decoded)) {
             return RenderStatus::OutOfMemory;

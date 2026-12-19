@@ -44,18 +44,31 @@ public sealed record HDRSourceInfo(
         : Convert.ToHexString(SourceSha256 ?? []);
 }
 
-public sealed class HDRSourceException(int status, uint reason, uint field) : IOException(LocalizedMessage(status, reason))
+public sealed class HDRSourceException(
+    int status,
+    uint reason,
+    uint field,
+    ulong? neededBytes = null,
+    ulong? availableBytes = null,
+    string? neededLabel = null,
+    string? availableLabel = null) : IOException(LocalizedMessage(status, reason, neededLabel, availableLabel))
 {
     public int Status { get; } = status;
     public uint Reason { get; } = reason;
     public uint Field { get; } = field;
+    public ulong? NeededBytes { get; } = neededBytes;
+    public ulong? AvailableBytes { get; } = availableBytes;
+    public string? NeededLabel { get; } = neededLabel;
+    public string? AvailableLabel { get; } = availableLabel;
 
-    private static string LocalizedMessage(int status, uint reason) => reason switch {
+    private static string LocalizedMessage(int status, uint reason, string? neededLabel, string? availableLabel) => reason switch {
         HDRNative.ReasonNotHDR => Loc.Text("此照片没有可编辑的 HDR 增益图。"),
         2 or 3 or 4 => Loc.Text("不支持此 HDR 格式或颜色描述。"),
         HDRNative.ReasonUnsupportedRaw => Loc.Text("不支持此相机 RAW 的 HDR 显影。"),
         13 => Loc.Text("HDR 编辑目前使用 CPU。请将 GPU 模式设为自动或关闭。"),
-        10 => Loc.Text("内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。"),
+        HDRNative.ReasonOutOfMemory => !string.IsNullOrEmpty(neededLabel) && !string.IsNullOrEmpty(availableLabel)
+            ? Loc.Format("内存不足（需要 {0}，当前可用 {1}），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。", neededLabel, availableLabel)
+            : Loc.Text("内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。"),
         11 => Loc.Text("无法写入 HDR 导出文件，请检查可用空间和目标权限。"),
         18 => Loc.Text("无法读取外观文件。"),
         19 => Loc.Text("无效或不可用的相机显影设置（白平衡或镜头校正）。"),

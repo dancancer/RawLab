@@ -257,7 +257,8 @@ class DocumentTests(unittest.TestCase):
         windows = launcher.load_config(str(ROOT / "scripts/ci/jit/launcher-windows.example.json"))
         path = [entry.lower() for entry in windows["runner_path"]]
         for entry in ("c:\\rawlabci\\python312", "c:\\rawlabci\\python312\\scripts",
-                      windows["runner_env"]["CARGO_HOME"].lower() + "\\bin", "c:\\windows\\system32"):
+                      windows["runner_env"]["CARGO_HOME"].lower() + "\\bin",
+                      "c:\\program files\\dotnet", "c:\\windows\\system32"):
             self.assertIn(entry, path)
         self.assertEqual(windows["runner_env"]["RAWLAB_CI_ROOT"], "C:\\RawLabCI\\slot{slot}")
 
@@ -1077,6 +1078,50 @@ class WindowsHookLauncherTests(unittest.TestCase):
                         self.assertRaisesRegex(RuntimeError, msg.split("(")[0].strip()):
                     win.serve()
 
+    def test_windows_runner_start_path_includes_windows_powershell_for_run_cmd(self):
+        win = launcher.Launcher(self.WIN_CONFIG, hook_wrapper="C:\\RawLabJIT\\job-started-windows.sh",
+                                acl_check=lambda _p: [])
+        start_entries = [entry.lower() for entry in win.runner_environment(self.WIN_DOC)["PATH"].split(";")]
+        self.assertEqual(start_entries[0], launcher.WINDOWS_SHELL_DIRECTORY.lower())
+        self.assertIn("c:\\windows\\system32\\windowspowershell\\v1.0", start_entries)
+        # No CI-owned runner_path folder may leak into the runner startup PATH.
+        self.assertFalse(any("rawlabci" in entry for entry in start_entries), start_entries)
+
+    def test_windows_open_log_rebinds_python_std_streams_after_dup2(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory, "logs", "launcher.log")
+            rebound = []
+
+            class BrokenConsoleStream:
+                def flush(self):
+                    raise OSError(9, "invalid handle")
+
+            def fake_open(fd, mode="r", **kwargs):
+                rebound.append((fd, mode, kwargs))
+                return io.StringIO()
+
+            orig_out, orig_err = sys.stdout, sys.stderr
+            try:
+                sys.stdout = BrokenConsoleStream()
+                sys.stderr = BrokenConsoleStream()
+                with mock.patch.object(launcher.os, "name", "nt"), \
+                        mock.patch.object(launcher, "_is_windows_reparse_point", return_value=False), \
+                        mock.patch.object(launcher.os, "dup2") as dup2_mock, \
+                        mock.patch("builtins.open", side_effect=fake_open):
+                    launcher.open_log(str(log))
+                self.assertEqual([call.args[1] for call in dup2_mock.call_args_list], [1, 2])
+                self.assertEqual([(fd, mode, kw.get("closefd")) for fd, mode, kw in rebound],
+                                 [(1, "w", False), (2, "w", False)])
+                self.assertIsInstance(sys.stdout, io.StringIO)
+                self.assertIsInstance(sys.stderr, io.StringIO)
+            finally:
+                sys.stdout, sys.stderr = orig_out, orig_err
+
+    def test_windows_installer_passes_log_flag_and_stays_ascii(self):
+        installer = (ROOT / "scripts/ci/jit/install-jit-launcher.ps1").read_text(encoding="ascii")
+        self.assertIn("[string]$Log = ''", installer)
+        self.assertIn("--log `\"$Log`\"", installer)
+
 
 @unittest.skipUnless(os.name == "nt", "Windows NTFS ACLs and Git Bash")
 class WindowsRealAclTests(unittest.TestCase):
@@ -1117,6 +1162,37 @@ class WindowsRealAclTests(unittest.TestCase):
                                     for problem in launcher.check_installed([str(junction / "python.exe")])))
             finally:
                 subprocess.run(["cmd.exe", "/d", "/c", "rmdir", str(junction)], capture_output=True, timeout=30)
+
+    def test_open_log_survives_hidden_console_process_without_invalid_handle(self):
+        # Reproduces Windows Task Scheduler's hidden-console startup where UCRT dup2() closes
+        # the Win32 handle cached by _WindowsConsoleIO (exit 120 / "lost sys.stderr" without rebind).
+        with tempfile.TemporaryDirectory(prefix="rawlab-win-log-") as directory:
+            log_path = Path(directory, "logs", "launcher.log")
+            probe = Path(directory, "probe.py")
+            probe.write_text(
+                f"import gc, sys\n"
+                f"sys.path.insert(0, {str(Path(launcher.__file__).parent)!r})\n"
+                f"import jit_launcher as jl\n"
+                f"jl.open_log({str(log_path)!r})\n"
+                f"gc.collect()\n"
+                f"print('WIN_LOG_STDOUT_OK', flush=True)\n"
+                f"print('WIN_LOG_STDERR_OK', file=sys.stderr, flush=True)\n",
+                encoding="utf-8",
+            )
+            startupinfo = subprocess.STARTUPINFO()
+            startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            startupinfo.wShowWindow = 0
+            result = subprocess.run(
+                [sys.executable, "-I", str(probe)],
+                creationflags=subprocess.CREATE_NEW_CONSOLE,
+                startupinfo=startupinfo,
+                timeout=30,
+            )
+            self.assertEqual(result.returncode, 0)
+            content = log_path.read_text(encoding="utf-8", errors="replace")
+            self.assertIn("WIN_LOG_STDOUT_OK", content)
+            self.assertIn("WIN_LOG_STDERR_OK", content)
+            self.assertNotIn("lost sys.stderr", content)
 
 
 if __name__ == "__main__":

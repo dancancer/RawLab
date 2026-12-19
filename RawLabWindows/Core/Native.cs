@@ -824,6 +824,12 @@ internal static partial class Native
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, ref HDRSdrExportConfigV2 config,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRDiagnostic diagnostic);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern void sony2fuji_hdr_release_pair(ref HDRImagePair image);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_get_last_memory_shortfall(
+        out ulong outNeededBytes, out ulong outAvailableBytes);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_format_memory_pair(
+        ulong neededBytes, ulong availableBytes,
+        [Out] byte[] outNeeded, uint neededCapacity,
+        [Out] byte[] outAvailable, uint availableCapacity);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_probe_look(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRLookInfo info, ref HDRDiagnostic diagnostic);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)]
@@ -2007,4 +2013,35 @@ internal static partial class Native
         uint anchorCount,
         [In] uint[]? rgbBins,
         ref AgentScopes outScopes);
+
+    internal const uint AgentProbeVersion = 1u;
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct AgentProbeResult
+    {
+        public uint Version;
+        public uint StructSize;
+        public uint SampleCount;
+        public BshHslChannel NearestHslChannel;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)]
+        public uint[] Rgb8Bit;
+        public uint Reserved;
+        public AgentAnchorSample Anchor;
+
+        internal static AgentProbeResult Create() => new()
+        {
+            Version = AgentProbeVersion,
+            StructSize = (uint)Marshal.SizeOf<AgentProbeResult>(),
+            Rgb8Bit = new uint[3]
+        };
+    }
+
+    // 暗房助手探针采样唯一核心入口：使用核心固定半径并直接返回带 Rec.709 luma 的样本。
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_sample_agent_probe(
+        ref Buffer image,
+        float normX,
+        float normY,
+        int isSkin,
+        ref AgentProbeResult outResult);
 }

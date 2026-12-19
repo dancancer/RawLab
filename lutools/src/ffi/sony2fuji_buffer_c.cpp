@@ -317,6 +317,40 @@ sony2fuji_status sony2fuji_derive_agent_scopes(
     return toFfiStatus(sony2fuji::deriveAgentScopes(*diagnosis, anchors, anchor_count, rgb_bins, *out_scopes));
 }
 
+sony2fuji_status sony2fuji_sample_agent_probe(
+    const sony2fuji_buffer* image,
+    float norm_x,
+    float norm_y,
+    int32_t is_skin,
+    sony2fuji_agent_probe_result* out_result
+) {
+    uint32_t channels = 0;
+    uint32_t bitDepth = 0;
+    if (!validBshImageBuffer(image, channels, bitDepth) || !out_result ||
+        !std::isfinite(norm_x) || norm_x < 0.0f || norm_x > 1.0f ||
+        !std::isfinite(norm_y) || norm_y < 0.0f || norm_y > 1.0f ||
+        (is_skin != 0 && is_skin != 1) ||
+        out_result->version != SONY2FUJI_AGENT_PROBE_VERSION ||
+        out_result->struct_size < sizeof(*out_result)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    try {
+        const sony2fuji::PixelBufferView view{
+            image->data,
+            image->size_bytes,
+            image->width,
+            image->height,
+            image->stride_bytes,
+            static_cast<sony2fuji::PixelBufferFormat>(image->pixel_format)
+        };
+        return toFfiStatus(sony2fuji::sampleAgentProbe(view, norm_x, norm_y, is_skin, *out_result));
+    } catch (const std::bad_alloc&) {
+        return SONY2FUJI_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return SONY2FUJI_STATUS_PROCESSING_ERROR;
+    }
+}
+
 void sony2fuji_release_buffer(sony2fuji_buffer* buffer) {
     if (!buffer || !buffer->data) return;
     std::free(buffer->data);

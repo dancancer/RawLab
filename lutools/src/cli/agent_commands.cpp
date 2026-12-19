@@ -157,7 +157,7 @@ bool rasterPath(const std::string& path) {
     auto extension = std::filesystem::u8path(path).extension().u8string();
     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
     return extension == ".jpg" || extension == ".jpeg" || extension == ".png" || extension == ".tif" ||
-        extension == ".tiff" || extension == ".heif" || extension == ".heic";
+        extension == ".tiff" || extension == ".heif" || extension == ".heic" || extension == ".hif";
 }
 
 bool rawPath(const std::string& path) {
@@ -184,7 +184,7 @@ bool hdrAvailable() {
 bool hdrCandidatePath(const std::string& path) {
     auto extension=std::filesystem::u8path(path).extension().u8string();
     std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c) { return std::tolower(c); });
-    return extension==".jpg" || extension==".jpeg" || extension==".heif" || extension==".heic";
+    return extension==".jpg" || extension==".jpeg" || extension==".heif" || extension==".heic" || extension==".hif";
 }
 
 void sniffImageSignature(const std::string& absolute, bool& rasterCandidate, bool& hdrCandidate) {
@@ -195,7 +195,9 @@ void sniffImageSignature(const std::string& absolute, bool& rasterCandidate, boo
     const bool jpeg = length >= 2 && static_cast<unsigned char>(signature[0]) == 0xff && static_cast<unsigned char>(signature[1]) == 0xd8;
     const bool heif = length >= 12 && std::string(signature + 4, 4) == "ftyp" &&
         (std::string(signature + 8, 4) == "heic" || std::string(signature + 8, 4) == "heix" ||
-         std::string(signature + 8, 4) == "mif1" || std::string(signature + 8, 4) == "heif");
+         std::string(signature + 8, 4) == "hevc" || std::string(signature + 8, 4) == "hevx" ||
+         std::string(signature + 8, 4) == "mif1" || std::string(signature + 8, 4) == "msf1" ||
+         std::string(signature + 8, 4) == "heif");
     const bool png = length >= 8 && std::string(signature, 8) == std::string("\x89PNG\r\n\x1a\n", 8);
     const bool tiff = length >= 4 &&
         ((signature[0] == 'I' && signature[1] == 'I' && (signature[2] == 42 || signature[2] == 43) && signature[3] == 0) ||
@@ -1531,7 +1533,10 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                 if (st == SONY2FUJI_STATUS_OK) {
                     useHdr = true;
                 } else if (diag.reason != SONY2FUJI_HDR_REASON_NOT_HDR) {
-                    return fail(statusCode(st), "HDR input rejected; diagnostic reason=" + std::to_string(diag.reason), st);
+                    const std::string detail = hdrMemoryErrorDetail(diag);
+                    return fail(statusCode(st), detail.empty() ?
+                        "HDR input rejected; diagnostic reason=" + std::to_string(diag.reason) :
+                        "HDR input rejected; " + detail, st);
                 }
             }
             recipe.inputPath = absolute;
@@ -1672,7 +1677,10 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         if (status != SONY2FUJI_STATUS_OK) return fail(statusCode(status), recipe.hdr ?
             "HDR processing failed; "+(hdrResult.error.empty() ?
                 "diagnostic reason="+std::to_string(hdrResult.diagnostic.reason) : hdrResult.error) :
-            (sourceError.empty() ? sony2fuji_status_message(status) : sourceError),status);
+            (!sourceError.empty() ? sourceError :
+                (status == SONY2FUJI_STATUS_OUT_OF_MEMORY ?
+                    std::string("Not enough memory to finish processing; try a smaller output size") :
+                    std::string(sony2fuji_status_message(status)))),status);
 
         if (analyze && !preview) {
             const sony2fuji_buffer& diagBuf = recipe.hdr ? hdrResult.sdrRgba16.value : sdrDiagRgba16.value;
@@ -1712,7 +1720,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         else std::cout << "Saved: " << recipe.outputPath << '\n';
         return 0;
     } catch (const std::bad_alloc&) {
-        return fail("out_of_memory", "Out of memory", SONY2FUJI_STATUS_OUT_OF_MEMORY);
+        return fail("out_of_memory", "Not enough memory; try a smaller output size", SONY2FUJI_STATUS_OUT_OF_MEMORY);
     } catch (const std::filesystem::filesystem_error& exception) {
         return fail("io_error", exception.what(), SONY2FUJI_STATUS_IO_ERROR);
     } catch (const std::exception& exception) {

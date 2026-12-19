@@ -132,7 +132,7 @@ fun interface DiagnosticCloudTransport {
 
 object DiagnosticRedactor {
     private val allowedExtensions = setOf(
-        "3fr", "arq", "arw", "cr2", "cr3", "crw", "dcr", "dng", "erf", "fff", "heic", "heif",
+        "3fr", "arq", "arw", "cr2", "cr3", "crw", "dcr", "dng", "erf", "fff", "heic", "heif", "hif",
         "iiq", "jpeg", "jpg", "kdc", "mos", "mrw", "nef", "nrw", "orf", "pef", "png", "raf", "raw",
         "rw2", "rwl", "sr2", "srf", "srw", "tif", "tiff", "x3f",
     )
@@ -146,7 +146,7 @@ object DiagnosticRedactor {
         """/(?:[Uu]sers|home|private/var|var/mobile|var/folders|tmp|Volumes|data/user|data/data|storage|sdcard|mnt)(?:[\\/](?:[^\s\\/\r\n"'<>:*?|](?:[^\r\n\\/"'<>:*?|]{0,80}?[^\s\\/\r\n"'<>:*?|])?[\\/])*(?:[^\s\\/\r\n"'<>:*?|][^\r\n\\/"'<>:*?|]{0,120}?\.[A-Za-z0-9]{1,10}\b|[^\s\\/\r\n"'<>()\[\]{}:*?|]+))+"""
     )
     private val bareMediaFilenameRegex = Regex(
-        """(?i)(?<![A-Za-z0-9_<>])(?:[A-Za-z0-9_\u0080-\uFFFF][^\s\\/"'<>()\[\]{}:*?|]*)\.(3fr|arq|arw|cr2|cr3|crw|dcr|dng|erf|fff|heic|heif|iiq|jpeg|jpg|kdc|mos|mrw|nef|nrw|orf|pef|png|raf|raw|rw2|rwl|sr2|srf|srw|tif|tiff|x3f|cube|dcp)\b"""
+        """(?i)(?<![A-Za-z0-9_<>])(?:[A-Za-z0-9_\u0080-\uFFFF][^\s\\/"'<>()\[\]{}:*?|]*)\.(3fr|arq|arw|cr2|cr3|crw|dcr|dng|erf|fff|heic|heif|hif|iiq|jpeg|jpg|kdc|mos|mrw|nef|nrw|orf|pef|png|raf|raw|rw2|rwl|sr2|srf|srw|tif|tiff|x3f|cube|dcp)\b"""
     )
     private val identifierAllowed = Regex("""[^A-Za-z0-9._-]""")
 

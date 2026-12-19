@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "feature_id": 784,
+  "probe_radius_norm": 0.015,
+  "convergence_policy": {
+    "nominal_max_plan_steps": 3,
+    "max_auto_convergence_steps": 1,
+    "triggers": {
+      "highlight_clip_pct_gt": 1.5,
+      "oversat_pct_gt": 2.0,
+      "skin_anchor_out_of_window": true
+    }
+  }
+}

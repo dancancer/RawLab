@@ -12,6 +12,7 @@ import com.rawlab.android.format.ExportFormat
 import com.rawlab.android.format.OutputSharpening
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.geometry.GeometrySettings
+import com.rawlab.android.i18n.AppStrings
 import com.rawlab.android.looks.LookValidator
 import com.rawlab.android.photo.HDRSourceInfo
 import com.rawlab.android.photo.ImportedPhoto
@@ -182,49 +183,64 @@ class HdrRasterStreamFallbackTest {
 
     @Test
     fun oomPredicateMatchesStatus5AndReason10AndRejectsProcessingErrorStatus4() {
-        assertEquals(5, HDRProcessingException.STATUS_OUT_OF_MEMORY)
-        assertEquals(10, HDRProcessingException.REASON_OUT_OF_MEMORY)
-        assertTrue(HDRProcessingException.isOutOfMemory(OutOfMemoryError("oom")))
-        assertTrue(HDRProcessingException.isOutOfMemory(HDRProcessingException(5, 0, 0, "oom")))
-        assertTrue(HDRProcessingException.isOutOfMemory(HDRProcessingException(4, 10, 0, "oom-reason")))
-        assertFalse(HDRProcessingException.isOutOfMemory(HDRProcessingException(4, 5, 0, "processing-error")))
+        AppStrings.withResolverForTests(text = { "msg-$it" }, format = { id, args -> "fmt-$id-${args.joinToString()}" }) {
+            assertEquals(5, HDRProcessingException.STATUS_OUT_OF_MEMORY)
+            assertEquals(10, HDRProcessingException.REASON_OUT_OF_MEMORY)
+            assertTrue(HDRProcessingException.isOutOfMemory(OutOfMemoryError("oom")))
+            assertTrue(HDRProcessingException.isOutOfMemory(HDRProcessingException(5, 0, 0)))
+            assertTrue(HDRProcessingException.isOutOfMemory(HDRProcessingException(4, 10, 0)))
+            assertFalse(HDRProcessingException.isOutOfMemory(HDRProcessingException(4, 5, 0)))
+        }
     }
 
     @Test
     fun status5TriggersStreamingFallbackWhileStatus4ProcessingErrorRethrows() {
-        // Status 5 (SONY2FUJI_STATUS_OUT_OF_MEMORY) must clear cache and fall back to exportRasterStream.
-        val oom5 = runRasterHdrExport(HDRProcessingException(5, 0, 0, "oom"))
-        assertTrue(oom5.error is StreamFallbackInvoked)
-        assertEquals(1, oom5.cacheClears)
-        assertEquals(1, oom5.streamCalls)
-        assertEquals(true, oom5.keptHdr)
+        AppStrings.withResolverForTests(text = { "msg-$it" }, format = { id, args -> "fmt-$id-${args.joinToString()}" }) {
+            // Status 5 (SONY2FUJI_STATUS_OUT_OF_MEMORY) must clear cache and fall back to exportRasterStream.
+            val oom5 = runRasterHdrExport(HDRProcessingException(5, 0, 0))
+            assertTrue(oom5.error is StreamFallbackInvoked)
+            assertEquals(1, oom5.cacheClears)
+            assertEquals(1, oom5.streamCalls)
+            assertEquals(true, oom5.keptHdr)
 
-        // Reason 10 (SONY2FUJI_HDR_REASON_OUT_OF_MEMORY) must also trigger streaming fallback.
-        val oom10 = runRasterHdrExport(HDRProcessingException(4, 10, 0, "oom-reason"))
-        assertTrue(oom10.error is StreamFallbackInvoked)
-        assertEquals(1, oom10.cacheClears)
-        assertEquals(1, oom10.streamCalls)
-        assertEquals(true, oom10.keptHdr)
+            // Reason 10 (SONY2FUJI_HDR_REASON_OUT_OF_MEMORY) must also trigger streaming fallback.
+            val oom10 = runRasterHdrExport(HDRProcessingException(4, 10, 0))
+            assertTrue(oom10.error is StreamFallbackInvoked)
+            assertEquals(1, oom10.cacheClears)
+            assertEquals(1, oom10.streamCalls)
+            assertEquals(true, oom10.keptHdr)
 
-        // Status 4 (SONY2FUJI_STATUS_PROCESSING_ERROR) with non-OOM reason must rethrow without streaming or clearing cache.
-        val proc4 = runRasterHdrExport(HDRProcessingException(4, 5, 0, "processing-error"))
-        val procError = proc4.error as? HDRProcessingException
-            ?: throw AssertionError("Expected HDRProcessingException, got ${proc4.error}")
-        assertEquals(4, procError.status)
-        assertEquals(5, procError.reason)
-        assertEquals(0, proc4.cacheClears)
-        assertEquals(0, proc4.streamCalls)
+            // Status 4 (SONY2FUJI_STATUS_PROCESSING_ERROR) with non-OOM reason must rethrow without streaming or clearing cache.
+            val proc4 = runRasterHdrExport(HDRProcessingException(4, 5, 0))
+            val procError = proc4.error as? HDRProcessingException
+                ?: throw AssertionError("Expected HDRProcessingException, got ${proc4.error}")
+            assertEquals(4, procError.status)
+            assertEquals(5, procError.reason)
+            assertEquals(0, proc4.cacheClears)
+            assertEquals(0, proc4.streamCalls)
 
-        // When streaming itself fails with OOM, propagate the H2 OOM exception.
-        val exhausted = runRasterHdrExport(
-            decodeFailure = HDRProcessingException(5, 10, 0, "oom-in-memory"),
-            streamFailure = HDRProcessingException(5, 10, 0, "oom-stream"),
-        )
-        val exhaustedError = exhausted.error as? HDRProcessingException
-            ?: throw AssertionError("Expected HDRProcessingException, got ${exhausted.error}")
-        assertEquals(5, exhaustedError.status)
-        assertEquals(10, exhaustedError.reason)
-        assertEquals(1, exhausted.cacheClears)
-        assertEquals(1, exhausted.streamCalls)
+            // When streaming itself fails with OOM, propagate the H2 OOM exception with shortfall intact.
+            val exhausted = runRasterHdrExport(
+                decodeFailure = HDRProcessingException(5, 10, 0),
+                streamFailure = HDRProcessingException(
+                    status = 5,
+                    reason = 10,
+                    field = 0,
+                    hasMemoryShortfall = true,
+                    neededBytes = 6_442_450_944L,
+                    availableBytes = 4_187_593_114L,
+                    neededLabel = "6.0 GiB",
+                    availableLabel = "3.9 GiB",
+                ),
+            )
+            val exhaustedError = exhausted.error as? HDRProcessingException
+                ?: throw AssertionError("Expected HDRProcessingException, got ${exhausted.error}")
+            assertEquals(5, exhaustedError.status)
+            assertEquals(10, exhaustedError.reason)
+            assertEquals("6.0 GiB", exhaustedError.neededLabel)
+            assertEquals("3.9 GiB", exhaustedError.availableLabel)
+            assertEquals(1, exhausted.cacheClears)
+            assertEquals(1, exhausted.streamCalls)
+        }
     }
 }

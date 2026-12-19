@@ -380,7 +380,8 @@
     <string name="hdr_histogram">"Histogramme de luminance HDR"</string>
     <string name="hdr_jpeg">"JPEG HDR"</string>
     <string name="hdr_jpeg_description">"Base SDR Display P3 + carte de gain HDR · ISO / XMP"</string>
-    <string name="hdr_memory">"Mémoire insuffisante pour traiter cette photo HDR en pleine résolution. Fermez les autres photos et réessayez."</string>
+    <string name="hdr_memory">"Mémoire insuffisante pour cette opération HDR. Essayez d’exporter en SDR ou à une taille réduite."</string>
+    <string name="hdr_memory_shortfall">"Mémoire insuffisante pour cette opération HDR (%1$s requis, %2$s disponibles). Essayez d’exporter en SDR ou à une taille réduite."</string>
     <string name="hdr_not_hdr">"Cette photo ne contient pas de carte de gain HDR modifiable."</string>
     <string name="hdr_output_failed">"Impossible d’écrire l’export HDR. Vérifiez l’espace disponible et les autorisations."</string>
     <string name="hdr_peak_limit">"Limite de luminance HDR"</string>

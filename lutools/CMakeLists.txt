@@ -518,6 +518,14 @@ if(BUILD_TESTING AND NOT IOS)
         LIBRARIES sony2fuji_core
         LABELS core gpu ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    rawlab_add_test(
+        NAME sdr_memory_admission
+        SOURCES tests/sdr_memory_admission_tests.cpp
+        INCLUDES src third_party
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        LIBRARIES sony2fuji_core
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
     if(SONY2FUJI_ENABLE_GPU AND WIN32)
         # Hardware adapter required; each run is its own process because the HDR context
         # reads the switch once, when it creates its device.
@@ -629,6 +637,23 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         INCLUDES src
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    set(tiff_raster_decoder_libs sony2fuji_core ${SONY2FUJI_TIFF_TARGET} ZLIB::ZLIB)
+    set(tiff_raster_decoder_before)
+    set(tiff_raster_decoder_defs)
+    if(NOT APPLE OR SONY2FUJI_TEST_PORTABLE_HDR)
+        list(APPEND tiff_raster_decoder_before "${RAWLAB_HDR_LCMS_INCLUDE}")
+        list(APPEND tiff_raster_decoder_libs rawlab_lcms)
+        list(APPEND tiff_raster_decoder_defs RAWLAB_TEST_TIFF_LCMS=1)
+    endif()
+    rawlab_add_test(
+        NAME tiff_raster_decoder
+        SOURCES tests/tiff_raster_decoder_tests.cpp
+        INCLUDES src third_party
+        INCLUDES_BEFORE ${tiff_raster_decoder_before}
+        LIBRARIES ${tiff_raster_decoder_libs}
+        DEFINES ${tiff_raster_decoder_defs}
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
     rawlab_add_test(
         NAME pinned_source_atomic_write
         SOURCES tests/pinned_source_atomic_write_tests.cpp
@@ -661,7 +686,9 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         NAME bsh_diagnostics
         SOURCES tests/bsh_diagnostics_tests.cpp
         INCLUDES third_party
-        DEFINES SONY2FUJI_AGENT_SCOPES_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/../Shared/fixtures/agent-scope-metrics-v1.json"
+        DEFINES
+            SONY2FUJI_AGENT_SCOPES_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/../Shared/fixtures/agent-scope-metrics-v1.json"
+            SONY2FUJI_AGENT_POLICY_SPEC="${CMAKE_CURRENT_SOURCE_DIR}/../Shared/specs/agent-policy-v1.json"
         LIBRARIES sony2fuji_core
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
@@ -1523,6 +1550,15 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
                 LABELS recipe cli contracts ci_macos_arm64 ci_macos_x86_64 ci_windows
             )
         endif()
+    endif()
+    if(Python3_EXECUTABLE)
+        rawlab_add_test(
+            NAME libraw_patch_stamp
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_libraw_patch_stamp.py"
+                --cmake "${CMAKE_COMMAND}"
+            LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
     endif()
     set(rendered_dng_defs)
     if(SONY2FUJI_ENABLE_DNGSDK AND SONY2FUJI_ENABLE_LENSFUN)

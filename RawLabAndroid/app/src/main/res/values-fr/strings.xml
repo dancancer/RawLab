@@ -464,6 +464,7 @@
     <string name="message_temperature">"Température"</string>
     <string name="message_the_previous_save_result_is_uncertain_check">"Le résultat du dernier enregistrement est incertain. Vérifiez d\'abord la galerie ou le dossier de sortie."</string>
     <string name="message_the_task_source_or_look_file_is">"Le fichier de look utilisé par la tâche n’est pas disponible. Recréez la tâche."</string>
+    <string name="message_tiff16_decode_limit">"Le TIFF 16 bits dépasse la limite de décodage de 32 Mpx."</string>
     <string name="message_tint">"Teinte"</string>
     <string name="message_unable_to_read_batch_task">"Impossible de lire la dernière exportation par lots : %1$s"</string>
     <string name="message_unable_to_read_file">"Impossible de lire le fichier"</string>

@@ -21,13 +21,26 @@ from .errors import AdapterError
 from .ipc_client import IpcClientError, IpcTakeoverClient
 
 
+BUNDLED_AGENT_POLICY_PATH = Path(__file__).resolve().with_name("agent_policy.json")
+
+
+def load_agent_policy() -> dict[str, Any]:
+    """Load canonical Darkroom Assistant policy constants generated from Shared/specs/agent-policy-v1.json."""
+    return json.loads(BUNDLED_AGENT_POLICY_PATH.read_text(encoding="utf-8"))
+
+
+_AGENT_POLICY = load_agent_policy()
+_CONVERGENCE_POLICY = _AGENT_POLICY["convergence_policy"]
+_CONVERGENCE_TRIGGERS = _CONVERGENCE_POLICY["triggers"]
+
 MAX_REGION_ANCHORS = 4
-NOMINAL_MAX_PLAN_STEPS = 3
-MAX_AUTO_CONVERGENCE_STEPS = 1
+PROBE_RADIUS_NORM = float(_AGENT_POLICY["probe_radius_norm"])
+NOMINAL_MAX_PLAN_STEPS = int(_CONVERGENCE_POLICY["nominal_max_plan_steps"])
+MAX_AUTO_CONVERGENCE_STEPS = int(_CONVERGENCE_POLICY["max_auto_convergence_steps"])
 JUMP_CONFIRM_EXPOSURE_EV = 2.0
 JUMP_CONFIRM_SHADOWS = 55.0
-CONVERGENCE_HIGHLIGHT_CLIP_PCT_GT = 1.5
-CONVERGENCE_OVERSAT_PCT_GT = 2.0
+CONVERGENCE_HIGHLIGHT_CLIP_PCT_GT = float(_CONVERGENCE_TRIGGERS["highlight_clip_pct_gt"])
+CONVERGENCE_OVERSAT_PCT_GT = float(_CONVERGENCE_TRIGGERS["oversat_pct_gt"])
 VALID_SOURCE_KINDS = frozenset({"user", "agent_mcp", "agent_cli", "agent_assistant"})
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
@@ -533,7 +546,7 @@ def check_large_jump(
 
 
 def needs_auto_convergence(scopes: dict[str, Any] | None) -> tuple[bool, list[str]]:
-    """Evaluate bounded self-inspection triggers: highlight clip > 1.5%, oversat > 2.0%, skin out-of-window."""
+    """Evaluate bounded self-inspection triggers loaded from bundled agent_policy.json."""
     if not isinstance(scopes, dict) or not scopes:
         return False, []
     reasons: list[str] = []

@@ -108,6 +108,25 @@ struct SpotHealAuxPatchSet {
 
 uint64_t fnvHashSpotHeal(const SpotHealOptions& options) noexcept;
 
+inline bool spotHealRectsOverlap(const RoiSubRect& a, const RoiSubRect& b) noexcept {
+    return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+}
+
+inline bool spotHealRectContains(const RoiSubRect& outer, const RoiSubRect& inner) noexcept {
+    return inner.x0 >= outer.x0 && inner.y0 >= outer.y0 && inner.x1 <= outer.x1 && inner.y1 <= outer.y1;
+}
+
+int spotHealItemHaloPx(const SpotHealItem& item, int canvasW, int canvasH) noexcept;
+int computeSpotHealRoiHalo(const SpotHealOptions& options, int canvasW, int canvasH) noexcept;
+RoiSubRect spotHealItemTargetRect(const SpotHealItem& item, int canvasW, int canvasH, int extraPad) noexcept;
+RoiSubRect spotHealItemSourceRect(
+    const SpotHealItem& item,
+    const ResolvedSpotHealItem& resolved,
+    int canvasW,
+    int canvasH,
+    double workScale = 1.0
+) noexcept;
+
 ImageData downsampleSpotHealGuide(
     const RGB* pixels,
     int srcWidth,

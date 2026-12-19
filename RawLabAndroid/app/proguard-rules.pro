@@ -11,6 +11,7 @@
 -keep class com.rawlab.android.engine.ToneCurveSampling { *; }
 -keep class com.rawlab.android.raster.NativeMpf { *; }
 -keep class com.rawlab.android.raster.NativePng16 { *; }
+-keep class com.rawlab.android.raster.NativeTiff { *; }
 -keep class com.rawlab.android.editor.inspection.InspectionNative { *; }
 -keep class com.rawlab.android.editor.canvas.ViewportNative { *; }
 -keep class com.rawlab.android.camera.SonyCameraNative { *; }
@@ -63,6 +64,7 @@
 }
 -keep class com.rawlab.android.engine.HDRProcessingException {
     <init>(int, int, int);
+    <init>(int, int, int, boolean, long, long, java.lang.String, java.lang.String);
 }
 -keep class com.rawlab.android.looks.DcpCompilationException {
     <init>(int);

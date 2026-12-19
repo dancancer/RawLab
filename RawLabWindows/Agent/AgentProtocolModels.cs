@@ -259,8 +259,8 @@ public sealed record AgentScopesMetrics(
     };
 
     public bool HasRemainingAnomaly =>
-        HighlightClipPct > 1.5 ||
-        OversatPct > 2.0 ||
+        HighlightClipPct > AgentPolicy.HighlightClipThresholdPct ||
+        OversatPct > AgentPolicy.OversatThresholdPct ||
         (SkinAnchor.Detected && !SkinAnchor.InTargetWindow);
 }
 
@@ -270,7 +270,7 @@ public sealed record AgentRegionAnchor(
     double NormY,
     string Kind = "sample")
 {
-    public double RadiusNorm { get; init; } = 0.015;
+    public double RadiusNorm => AgentPolicy.ProbeRadiusNorm;
 }
 
 public static class AgentBshAnalyzer
@@ -347,23 +347,22 @@ public static class AgentBshAnalyzer
                     var anchor = anchors[probeIndex];
                     var nx = (float)Math.Clamp(anchor.NormX, 0.0, 1.0);
                     var ny = (float)Math.Clamp(anchor.NormY, 0.0, 1.0);
-                    var query = Native.BshSampleQuery.Create(nx, ny, (float)Math.Clamp(anchor.RadiusNorm, 0.0, 0.25));
-                    var sample = Native.BshSampleResult.Create();
-                    var sSt = Native.sony2fuji_sample_region_bsh(ref buf, ref query, ref sample);
+                    var isSkin = string.Equals(anchor.Kind, "skin", StringComparison.OrdinalIgnoreCase);
+                    var probe = Native.AgentProbeResult.Create();
+                    var sSt = Native.sony2fuji_sample_agent_probe(ref buf, nx, ny, isSkin ? 1 : 0, ref probe);
                     if (sSt == Native.StatusOk)
                     {
-                        var luma = 0.2126 * sample.SrgbRgb[0] + 0.7152 * sample.SrgbRgb[1] + 0.0722 * sample.SrgbRgb[2];
                         var item = new AgentAnchorSampleMetrics(
                             anchor.Id,
                             nx,
                             ny,
-                            luma,
-                            sample.Hsb[0],
-                            sample.Hsb[1],
-                            sample.Hsb[2],
-                            [(int)sample.Rgb8Bit[0], (int)sample.Rgb8Bit[1], (int)sample.Rgb8Bit[2]],
-                            FormatHslChannel(sample.NearestHslChannel));
-                        sampledAnchors.Add((item, string.Equals(anchor.Kind, "skin", StringComparison.OrdinalIgnoreCase), probeIndex));
+                            probe.Anchor.Luma,
+                            probe.Anchor.HueDeg,
+                            probe.Anchor.SaturationPct,
+                            probe.Anchor.BrightnessPct,
+                            [(int)probe.Rgb8Bit[0], (int)probe.Rgb8Bit[1], (int)probe.Rgb8Bit[2]],
+                            FormatHslChannel(probe.NearestHslChannel));
+                        sampledAnchors.Add((item, isSkin, probeIndex));
                     }
                 }
             }

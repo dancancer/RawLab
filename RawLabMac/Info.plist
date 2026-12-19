@@ -29,9 +29,11 @@
         <string>arw</string><string>arq</string><string>dng</string><string>nef</string><string>nrw</string>
         <string>cr2</string><string>cr3</string><string>crw</string><string>raf</string><string>rw2</string>
         <string>rwl</string><string>orf</string><string>pef</string><string>srw</string><string>raw</string>
-        <string>3fr</string><string>fff</string><string>iiq</string><string>mos</string><string>x3f</string>
+        <string>3fr</string><string>fff</string><string>iiq</string><string>mos</string><string>srf</string>
+        <string>sr2</string><string>mrw</string><string>kdc</string><string>dcr</string><string>erf</string>
+        <string>x3f</string>
         <string>jpg</string><string>jpeg</string><string>png</string><string>tif</string><string>tiff</string>
-        <string>heif</string><string>heic</string>
+        <string>heif</string><string>heic</string><string>hif</string>
     </array>
 </dict></array>
 <key>UTImportedTypeDeclarations</key><array>
@@ -44,7 +46,8 @@
                 <string>arw</string><string>arq</string><string>dng</string><string>nef</string><string>nrw</string>
                 <string>cr2</string><string>cr3</string><string>crw</string><string>raf</string><string>rw2</string>
                 <string>rwl</string><string>orf</string><string>pef</string><string>srw</string><string>raw</string>
-                <string>3fr</string><string>fff</string><string>iiq</string><string>mos</string>
+                <string>3fr</string><string>fff</string><string>iiq</string><string>mos</string><string>srf</string>
+                <string>sr2</string><string>mrw</string><string>kdc</string><string>dcr</string><string>erf</string>
             </array>
         </dict>
     </dict>

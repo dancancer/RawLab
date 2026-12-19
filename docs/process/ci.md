@@ -197,6 +197,17 @@ runner config at a time.
   `RAWLAB_LOCAL_CACHE` fails rather than building in the cleaned checkout. Hosted runners restore
   and save through the GitHub cache service with unchanged keys. Cargo, pip and native dependency
   caches are unchanged (see "Caches of Local Full Gates").
+- **Windows local pool caches stay on the host**: both `windows` and `windows-batch-selection`
+  configure `RAWLAB_CI_ROOT` and `RAWLAB_CI_JOBS` from the runner `.env` and skip every remote
+  `actions/cache` restore/save step when `runner.environment == 'self-hosted'`. Persistent tool
+  and download caches (`PIP_CACHE_DIR`, `RAWLAB_ASSET_CACHE`, `RAWLAB_SOURCE_ARCHIVE_CACHE`,
+  `RAWLAB_LENS_SOURCE_CACHE`, `RAWLAB_HDR_SOURCE_CACHE`, `RAWLAB_CI_LIBCLANG_DIR`, `.NET`) live
+  under the slot's `RAWLAB_CI_ROOT`, Cargo/rustup stay in the launcher's `CARGO_HOME`/`RUSTUP_HOME`,
+  and workspace build outputs (`native-cache` and `x3f-rust-cache`) are restored/saved locally
+  through `scripts/ci/local_windows_cache.py` (keyed by exact hash with a `.complete` marker,
+  keeping the 2 most recently used keys per bucket, respecting `cold == 'true'`). Windows pool
+  hosts also need Windows Developer Mode enabled (for non-admin symlink tests in `Windows models`)
+  and an active NTFS USN change journal on the CI data volume (`fsutil usn createjournal`).
 - **`bash` on the Mac mini is 3.2**: the hook shell folder (`shell/bash -> /bin/bash`) is first on
   every local job's `PATH`, so `shell: bash` steps and scripts started as `bash ...` get macOS's
   `/bin/bash` 3.2, whatever newer bash the runner's `PATH` holds further down (and `tar` is
@@ -450,9 +461,13 @@ Run once after enabling a pool, and again after changing the dispatcher, launche
   (`C:\Program Files\Git\bin\bash.exe`, pinned first on every runner's `PATH`, with `BASH_ENV`,
   `ENV`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `BASH_FUNC_*`, `MSYS`, `CYGWIN`, `POSIXLY_CORRECT`,
   `SSH_CLIENT`, and `SSH2_CLIENT` stripped by the launcher, and NTFS owner/DACL checks enforced on
-  Windows). The target host is a Windows VM on the Proxmox server (with a GPU passed through
-  later); the Windows pool stays off in `RAWLAB_LOCAL_RUNNERS` until that VM has the launcher
-  installed and attack drill step 5 has passed on it.
+  Windows). Every parent directory above `runners_root` (such as `E:\RawLabCI` itself) must also
+  grant the CI account non-inheriting read/list access (`icacls <root> /grant "rawlab-ci:(RX)"`) so
+  `Runner.Listener`'s `IOUtil.ValidateExecutePermission` can enumerate each ancestor, and
+  `launcher.json`'s `runner_path` must include `C:\Program Files\dotnet`. The target host is a
+  Windows VM on the Proxmox server (with a GPU passed through later); the Windows pool stays off in
+  `RAWLAB_LOCAL_RUNNERS` until that VM has the launcher installed and attack drill step 5 has passed
+  on it.
 - Android moves to a `linux` pool (Proxmox VMs), once its CMake FetchContent downloads work through
   the LAN. Its install must also provide `/usr/local/libexec/rawlab-jit/shell/bash -> /bin/bash` and
   `shell/tar -> /usr/bin/tar` root-owned, or the launcher refuses to serve.
