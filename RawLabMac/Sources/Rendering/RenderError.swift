@@ -52,6 +52,8 @@ enum RenderError: LocalizedError, BatchRenderError {
             return .analogLicenseRequired
         case SONY2FUJI_STATUS_IO_ERROR:
             return .failed(L10n.text("无法读取或写入文件，请检查路径和访问权限。"))
+        case SONY2FUJI_STATUS_OUT_OF_MEMORY:
+            return .failed(L10n.text("内存不足，无法完成处理。请关闭其他照片或缩小导出尺寸后重试。"))
         case SONY2FUJI_STATUS_UNSUPPORTED:
             let resolvedReason = unsupportedReason ?? session.map { sony2fuji_session_get_unsupported_reason($0) }
             if resolvedReason == SONY2FUJI_UNSUPPORTED_FORCE_GPU {

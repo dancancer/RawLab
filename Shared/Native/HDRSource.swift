@@ -12,11 +12,32 @@ struct HDRNativeError: LocalizedError {
     let status: sony2fuji_status
     let reason: UInt32
     let field: UInt32
+    let neededBytes: UInt64?
+    let availableBytes: UInt64?
+    let neededLabel: String?
+    let availableLabel: String?
+
+    init(status: sony2fuji_status, reason: UInt32, field: UInt32,
+         neededBytes: UInt64? = nil, availableBytes: UInt64? = nil,
+         neededLabel: String? = nil, availableLabel: String? = nil) {
+        self.status = status
+        self.reason = reason
+        self.field = field
+        self.neededBytes = neededBytes
+        self.availableBytes = availableBytes
+        self.neededLabel = neededLabel
+        self.availableLabel = availableLabel
+    }
+
     var errorDescription: String? {
         switch Int(reason) {
         case SONY2FUJI_HDR_REASON_NOT_HDR: return L10n.text("此照片没有可编辑的 HDR 增益图。")
         case SONY2FUJI_HDR_REASON_UNSUPPORTED_SYSTEM: return L10n.text("HDR 照片需要 macOS 15 或 iOS 18 及以上版本。")
-        case SONY2FUJI_HDR_REASON_OUT_OF_MEMORY: return L10n.text("内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。")
+        case SONY2FUJI_HDR_REASON_OUT_OF_MEMORY:
+            if let neededLabel, let availableLabel {
+                return L10n.format("内存不足（需要 %@，当前可用 %@），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。", neededLabel, availableLabel)
+            }
+            return L10n.text("内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。")
         case SONY2FUJI_HDR_REASON_SOURCE_CHANGED: return L10n.text("原始照片已变化，请重新导入。")
         case SONY2FUJI_HDR_REASON_OUTPUT_IO: return L10n.text("无法写入 HDR 导出文件，请检查可用空间和目标权限。")
         case SONY2FUJI_HDR_REASON_SAME_FILE: return L10n.text("导出不能覆盖原始照片。请选择其他文件。")
@@ -39,6 +60,36 @@ struct HDRNativeError: LocalizedError {
 struct HDRSourceInfo {
     static let proRAWDecodeVersion = 1
     static let proRAWPreviewLimit = 2048
+
+    static func nativeError(status: sony2fuji_status, diagnostic: sony2fuji_hdr_diagnostic_v1) -> HDRNativeError {
+        guard diagnostic.reason == UInt32(SONY2FUJI_HDR_REASON_OUT_OF_MEMORY) else {
+            return HDRNativeError(status: status, reason: diagnostic.reason, field: diagnostic.field)
+        }
+        var needed: UInt64 = 0
+        var available: UInt64 = 0
+        guard sony2fuji_hdr_get_last_memory_shortfall(&needed, &available) != 0 else {
+            return HDRNativeError(status: status, reason: diagnostic.reason, field: diagnostic.field)
+        }
+        var neededBuf = [CChar](repeating: 0, count: 64)
+        var availableBuf = [CChar](repeating: 0, count: 64)
+        let formatStatus = neededBuf.withUnsafeMutableBufferPointer { neededPtr in
+            availableBuf.withUnsafeMutableBufferPointer { availablePtr in
+                sony2fuji_hdr_format_memory_pair(
+                    needed, available,
+                    neededPtr.baseAddress, UInt32(neededPtr.count),
+                    availablePtr.baseAddress, UInt32(availablePtr.count)
+                )
+            }
+        }
+        guard formatStatus == SONY2FUJI_STATUS_OK else {
+            return HDRNativeError(status: status, reason: diagnostic.reason, field: diagnostic.field,
+                                  neededBytes: needed, availableBytes: available)
+        }
+        return HDRNativeError(status: status, reason: diagnostic.reason, field: diagnostic.field,
+                              neededBytes: needed, availableBytes: available,
+                              neededLabel: String(cString: neededBuf),
+                              availableLabel: String(cString: availableBuf))
+    }
 
     @discardableResult
     static func validatedProRAWDecodeVersion(_ saved: Int?) throws -> Int {
@@ -105,7 +156,7 @@ struct HDRSourceInfo {
                 return HDRSourceInfo(native: info, cameraStamp: stamp)
             }
             if !(status == SONY2FUJI_STATUS_UNSUPPORTED && diagnostic.reason == UInt32(SONY2FUJI_HDR_REASON_UNSUPPORTED_RAW)) {
-                throw HDRNativeError(status: status, reason: diagnostic.reason, field: diagnostic.field)
+                throw Self.nativeError(status: status, diagnostic: diagnostic)
             }
         }
         return try probeCameraRAW(url, processing: processing)
@@ -140,7 +191,7 @@ struct HDRSourceInfo {
         }
         if status == SONY2FUJI_STATUS_UNSUPPORTED &&
             diagnostic.reason == UInt32(SONY2FUJI_HDR_REASON_UNSUPPORTED_RAW) { return nil }
-        throw HDRNativeError(status: status, reason: diagnostic.reason, field: diagnostic.field)
+        throw Self.nativeError(status: status, diagnostic: diagnostic)
     }
     var fingerprint: Data { withUnsafeBytes(of:native.source_sha256) { Data($0) } }
 
@@ -184,6 +235,6 @@ struct HDRSourceInfo {
             }
         }
         #endif
-        throw HDRNativeError(status:status,reason:diagnostic.reason,field:diagnostic.field)
+        throw Self.nativeError(status: status, diagnostic: diagnostic)
     }
 }
