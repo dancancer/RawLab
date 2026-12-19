@@ -286,8 +286,10 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
                     runtime->filterContext->nativeDevice = runtime->metalRenderer->metalDeviceHandle();
                     runtime->filterContext->nativeQueue = runtime->metalRenderer->metalCommandQueueHandle();
                 }
-                return runtime->metalRenderer->renderWithOutcome(source, colorSpace_, local_, width, height,
+                const auto res = runtime->metalRenderer->renderWithOutcome(source, colorSpace_, local_, width, height,
                     activeGpuRevision, rendered);
+                caches.gpuExecution = runtime->metalRenderer->lastExecutionReport();
+                return res;
             });
         if (finished) return *finished;
         local_.applyGeometryOnGpu = false;
@@ -331,13 +333,16 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
                     if (width != local_.gpuSurface->width || height != local_.gpuSurface->height) {
                         glesOutcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
                             "Target GPU surface dimensions do not match render target size"};
+                        caches.gpuExecution = {};
                     } else {
                         glesOutcome = runtime->glesRenderer->renderToSurface(
                             source, colorSpace_, local_, *local_.gpuSurface, local_.gpuStats, activeGpuRevision);
+                        caches.gpuExecution = runtime->glesRenderer->lastExecutionReport();
                     }
                 } else {
                     glesOutcome = runtime->glesRenderer->renderWithOutcome(
                         source, colorSpace_, local_, width, height, activeGpuRevision, rendered);
+                    caches.gpuExecution = runtime->glesRenderer->lastExecutionReport();
                 }
                 syncGlesFilterCtx();
                 return glesOutcome;

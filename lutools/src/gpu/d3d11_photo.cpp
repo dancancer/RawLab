@@ -3333,9 +3333,11 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 c.source.bytes >= srcBytes;
             if (!cacheHit) {
                 c.revision = 0;
-                c.basicFieldGpuKey = 0;
-                c.dehazeGpuKey = 0;
-                c.clarityGpuKey = 0;
+                if (revision != 0) {
+                    c.basicFieldGpuKey = 0;
+                    c.dehazeGpuKey = 0;
+                    c.clarityGpuKey = 0;
+                }
                 c.allocate(c.source, inputCount, false);
                 c.write(c.source, input.pixels, inputCount);
                 ++c.sourceUploads;
@@ -3343,24 +3345,8 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 c.sourceWidth = input.width;
                 c.sourceHeight = input.height;
             }
-            if (buildBasicFieldOnGpu && !params.hasPreLookLinearStages()) {
-                if (params.basicToneGpuAfterCalibration && (csParams.csFlags[0] & 1u) != 0u) {
-                    buildBasicFieldCpuFallback();
-                } else {
-                    const RGB unitWb = params.computeBasicToneFieldOnGpu ? params.basicToneGpuUnitWB : RGB{1.0f, 1.0f, 1.0f};
-                    const float scalarExp = params.computeBasicToneFieldOnGpu ? params.basicToneGpuScalarExposure : 1.0f;
-                    c.buildBasicFieldGpu(c.source, inputW, inputH, gpuBasicFieldW, gpuBasicFieldH,
-                        toSrgb, unitWb, scalarExp, revision, params);
-                }
-            }
-
-            Buffer* cur = &c.source;
-            auto nextSlot = [&]() -> Buffer& {
-                return cur == &c.processing[0] ? c.processing[1] : c.processing[0];
-            };
-
             uint64_t sourceFingerprint = revision;
-            if (sourceFingerprint == 0 && (dehazeActive || clarityActive)) {
+            if (sourceFingerprint == 0 && (buildBasicFieldOnGpu || dehazeActive || clarityActive)) {
                 sourceFingerprint = 14695981039346656037ull;
                 sourceFingerprint = fnvHashVal(sourceFingerprint, input.width);
                 sourceFingerprint = fnvHashVal(sourceFingerprint, input.height);
@@ -3373,6 +3359,22 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 }
                 if (sourceFingerprint == 0) sourceFingerprint = 1u;
             }
+            if (buildBasicFieldOnGpu && !params.hasPreLookLinearStages()) {
+                if (params.basicToneGpuAfterCalibration && (csParams.csFlags[0] & 1u) != 0u) {
+                    buildBasicFieldCpuFallback();
+                } else {
+                    const RGB unitWb = params.computeBasicToneFieldOnGpu ? params.basicToneGpuUnitWB : RGB{1.0f, 1.0f, 1.0f};
+                    const float scalarExp = params.computeBasicToneFieldOnGpu ? params.basicToneGpuScalarExposure : 1.0f;
+                    c.buildBasicFieldGpu(c.source, inputW, inputH, gpuBasicFieldW, gpuBasicFieldH,
+                        toSrgb, unitWb, scalarExp, sourceFingerprint, params);
+                }
+            }
+
+            Buffer* cur = &c.source;
+            auto nextSlot = [&]() -> Buffer& {
+                return cur == &c.processing[0] ? c.processing[1] : c.processing[0];
+            };
+
             uint64_t dehazeKey = 0;
             if (sourceFingerprint != 0 && (dehazeActive || clarityActive)) {
                 dehazeKey = 14695981039346656037ull;
