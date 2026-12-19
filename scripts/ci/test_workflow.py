@@ -589,9 +589,16 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertEqual(len(native_saves), 1)
                 save = native_saves[0]
 
+                local_native_platforms = ("windows", "macos", "ios")
+                local_cache_script = "local_windows_cache.py" if name == "windows" else "local_apple_cache.py"
+
+                def _guarded(env_name, clause):
+                    wrapped = f"({clause})" if " || " in clause else clause
+                    return f"runner.environment == '{env_name}' && {wrapped}"
+
                 expected_restore_if = (
-                    f"runner.environment == 'github-hosted' && {NATIVE_BUILD_IF[name]}"
-                    if name == "windows"
+                    _guarded("github-hosted", NATIVE_BUILD_IF[name])
+                    if name in local_native_platforms
                     else NATIVE_BUILD_IF[name]
                 )
                 self.assertEqual(_strip_expr(restore["if"]), expected_restore_if)
@@ -602,7 +609,7 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertEqual(save["with"], {k: restore["with"][k] for k in ("key", "path")})
                 save_if = _strip_expr(save["if"])
                 self.assertIn("success()", save_if)
-                if name == "windows":
+                if name in local_native_platforms:
                     self.assertIn("runner.environment == 'github-hosted'", save_if)
                 self.assertIn("steps.native-cache.outcome == 'success'", save_if)
                 self.assertIn("steps.native-cache.outputs.cache-hit != 'true'", save_if)
@@ -614,20 +621,20 @@ class WorkflowContractTests(unittest.TestCase):
                 cache_hit_expr = _norm(build["env"]["RAWLAB_CI_CACHE_HIT"])
                 self.assertIn("needs.changes.outputs.cold != 'true'", cache_hit_expr)
                 self.assertIn("steps.native-cache.outputs.cache-hit == 'true'", cache_hit_expr)
-                if name == "windows":
+                if name in local_native_platforms:
                     self.assertIn("steps.native-local.outputs.cache-hit == 'true'", cache_hit_expr)
                 self.assertLess(steps.index(restore), steps.index(build))
                 self.assertLess(steps.index(build), steps.index(save))
-                if name == "windows":
+                if name in local_native_platforms:
                     local_restores = [s for s in steps if s.get("id") == "native-local"]
                     self.assertEqual(len(local_restores), 1)
                     local_restore = local_restores[0]
                     self.assertEqual(_strip_expr(local_restore["if"]),
-                                     f"runner.environment == 'self-hosted' && {NATIVE_BUILD_IF[name]}")
+                                     _guarded("self-hosted", NATIVE_BUILD_IF[name]))
                     self.assertNotIn("continue-on-error", local_restore)
-                    self.assertIn("local_windows_cache.py restore", local_restore["run"])
+                    self.assertIn(f"{local_cache_script} restore", local_restore["run"])
                     self.assertLess(steps.index(local_restore), steps.index(build))
-                    local_saves = [s for s in steps if "local_windows_cache.py save" in s.get("run", "")]
+                    local_saves = [s for s in steps if f"{local_cache_script} save" in s.get("run", "")]
                     self.assertEqual(len(local_saves), 1)
                     local_save = local_saves[0]
                     self.assertLess(steps.index(build), steps.index(local_save))
@@ -636,12 +643,19 @@ class WorkflowContractTests(unittest.TestCase):
                         "_success": True,
                         "runner": {"environment": "self-hosted"},
                         "needs": {"changes": {"outputs": {"build": "true"}}},
+                        "matrix": {"suite": "all"},
                         "github": {"repository": "dancancer/RawLab", "event_name": "push", "event": {}},
                         "steps": {"native-local": {"outcome": "success", "outputs": {"cache-hit": "false"}}},
                     }
                     self.assertTrue(_gha_truthy(_eval_gha_expr(local_save_if, base_local_ctx)))
                     self.assertFalse(_gha_truthy(_eval_gha_expr(local_save_if, {**base_local_ctx, "runner": {"environment": "github-hosted"}})))
                     self.assertFalse(_gha_truthy(_eval_gha_expr(local_save_if, {**base_local_ctx, "needs": {"changes": {"outputs": {"build": "false"}}}})))
+                    if name == "macos":
+                        self.assertTrue(_gha_truthy(_eval_gha_expr(local_save_if, {
+                            **base_local_ctx,
+                            "needs": {"changes": {"outputs": {"build": "false"}}},
+                            "matrix": {"suite": "ctest"},
+                        })))
                     self.assertFalse(_gha_truthy(_eval_gha_expr(local_save_if, {**base_local_ctx, "_success": False})))
                     self.assertFalse(_gha_truthy(_eval_gha_expr(local_save_if, {
                         **base_local_ctx,
@@ -651,7 +665,7 @@ class WorkflowContractTests(unittest.TestCase):
                 extra_restores = [s for s in restores if s is not restore]
                 for extra in extra_restores:
                     self.assertEqual(extra.get("continue-on-error"), "true")
-                    if name == "windows":
+                    if name in local_native_platforms:
                         self.assertIn("runner.environment == 'github-hosted'", _strip_expr(extra.get("if", "")))
                     extra_id = extra["id"]
                     matching_saves = [s for s in saves if s["with"].get("key") == extra["with"].get("key")]
@@ -659,7 +673,7 @@ class WorkflowContractTests(unittest.TestCase):
                     extra_save = matching_saves[0]
                     extra_save_if = _strip_expr(extra_save["if"])
                     self.assertIn("success()", extra_save_if)
-                    if name == "windows":
+                    if name in local_native_platforms:
                         self.assertIn("runner.environment == 'github-hosted'", extra_save_if)
                     self.assertIn(f"steps.{extra_id}.outcome == 'success'", extra_save_if)
                     self.assertIn(f"steps.{extra_id}.outputs.cache-hit != 'true'", extra_save_if)
@@ -678,12 +692,13 @@ class WorkflowContractTests(unittest.TestCase):
                 if platform in ("macos", "ios"):
                     self.assertIn("apple-models.sh", model_run)
                 for step in steps:
-                    if step.get("id") == "native-cache" and platform == "windows":
+                    clause = f"({NATIVE_BUILD_IF[platform]})" if " || " in NATIVE_BUILD_IF[platform] else NATIVE_BUILD_IF[platform]
+                    if step.get("id") == "native-cache" and platform in ("windows", "macos", "ios"):
                         self.assertEqual(_strip_expr(step.get("if", "")),
-                                         f"runner.environment == 'github-hosted' && {NATIVE_BUILD_IF[platform]}")
-                    elif step.get("id") == "native-local" and platform == "windows":
+                                         f"runner.environment == 'github-hosted' && {clause}")
+                    elif step.get("id") == "native-local" and platform in ("windows", "macos", "ios"):
                         self.assertEqual(_strip_expr(step.get("if", "")),
-                                         f"runner.environment == 'self-hosted' && {NATIVE_BUILD_IF[platform]}")
+                                         f"runner.environment == 'self-hosted' && {clause}")
                     elif step.get("id") in ("native-key", "native-cache") or "RAWLAB_CI_CACHE_HIT" in step.get("env", {}):
                         self.assertEqual(_strip_expr(step.get("if", "")), NATIVE_BUILD_IF[platform])
 
@@ -1082,11 +1097,11 @@ class WorkflowContractTests(unittest.TestCase):
                     self.fail(f"{job_name}: {uses} must not configure built-in cache")
                 if uses.startswith("actions/cache/save@"):
                     save_steps.append((job_name, step))
-                if "local_windows_cache.py save" in step.get("run", ""):
+                if "local_windows_cache.py save" in step.get("run", "") or "local_apple_cache.py save" in step.get("run", ""):
                     local_save_steps.append((job_name, step))
 
         self.assertGreaterEqual(len(save_steps), 12)
-        self.assertEqual(len(local_save_steps), 3)
+        self.assertEqual(len(local_save_steps), 5)
         base_steps = {
             "assets-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
             "native-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
@@ -2629,6 +2644,177 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("RAWLAB_SOURCE_ARCHIVE_CACHE", exif_text)
         self.assertIn("-TimeoutSec 60", exif_text)
         self.assertIn("FileShare]::None", exif_text)
+
+    def test_apple_local_caches_and_warm_build_tree_contracts(self):
+        shared_clean = "git clean -ffdx -e /build/macos-deps/ -e /build/lensfun/ -e /lutools/build-macos/ -e /lutools/build-ios-libraw/"
+        for job_name, expected_bucket, build_marker in (
+            ("macos", "macos-native", "RawLabMac/build.sh"),
+            ("ios", "ios-native", "build-framework.sh"),
+        ):
+            with self.subTest(job=job_name):
+                steps = self.workflow["jobs"][job_name]["steps"]
+                checkout = steps[0]
+                self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+                clean_expr = _strip_expr(checkout["with"].get("clean", ""))
+                hosted_warm = {"runner": {"environment": "github-hosted"}, "needs": {"changes": {"outputs": {"cold": "false"}}}}
+                local_warm = {"runner": {"environment": "self-hosted"}, "needs": {"changes": {"outputs": {"cold": "false"}}}}
+                local_cold = {"runner": {"environment": "self-hosted"}, "needs": {"changes": {"outputs": {"cold": "true"}}}}
+                self.assertTrue(_gha_truthy(_eval_gha_expr(clean_expr, hosted_warm)))
+                self.assertTrue(_gha_truthy(_eval_gha_expr(clean_expr, local_cold)))
+                self.assertFalse(_gha_truthy(_eval_gha_expr(clean_expr, local_warm)))
+
+                clean_idx, clean_step = next(
+                    (i, s) for i, s in enumerate(steps)
+                    if s.get("name") == "Clean untracked workspace files outside warm build tree"
+                )
+                self.assertGreater(clean_idx, 0)
+                self.assertEqual(clean_step.get("run", "").strip(), shared_clean)
+                clean_if = _strip_expr(clean_step.get("if", ""))
+                self.assertFalse(_gha_truthy(_eval_gha_expr(clean_if, hosted_warm)))
+                self.assertFalse(_gha_truthy(_eval_gha_expr(clean_if, local_cold)))
+                self.assertTrue(_gha_truthy(_eval_gha_expr(clean_if, local_warm)))
+
+                cfg_idx, cfg_step = next(
+                    (i, s) for i, s in enumerate(steps)
+                    if s.get("name") == "Configure Apple local cache paths"
+                )
+                prepare_idx = next(i for i, s in enumerate(steps) if "scripts/assets/prepare.py" in s.get("run", ""))
+                self.assertLess(clean_idx, prepare_idx)
+                self.assertLess(cfg_idx, prepare_idx)
+                self.assertEqual(_strip_expr(cfg_step.get("if", "")), "runner.environment == 'self-hosted'")
+                if job_name == "macos":
+                    self.assertIn("hashFiles('RawLabMac/prepare-sparkle.sh')", cfg_step.get("env", {}).get("SPARKLE_KEY", ""))
+
+                # Behaviorally execute Configure Apple local cache paths under POSIX bash 3.2.
+                if shutil.which("bash") and os.name != "nt":
+                    with tempfile.TemporaryDirectory() as tmp:
+                        root = Path(tmp)
+                        slot_dir = root / "slot1"
+                        slot_dir.mkdir()
+                        link_dir = root / "slot_link"
+                        os.symlink(slot_dir, link_dir)
+                        gh_env = root / "gh_env"
+                        gh_env.write_text("", encoding="utf-8")
+                        base_env = {"PATH": "/usr/bin:/bin", "GITHUB_ENV": str(gh_env)}
+                        if job_name == "macos":
+                            base_env["SPARKLE_KEY"] = "deadbeef1234"
+                        # Valid path with trailing slash succeeds and populates all expected env vars.
+                        res_ok = subprocess.run(
+                            ["bash", "-eo", "pipefail", "-c", cfg_step["run"]],
+                            env={**base_env, "RAWLAB_LOCAL_CACHE": str(slot_dir) + "/"},
+                            capture_output=True, text=True, timeout=30,
+                        )
+                        self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
+                        exported = dict(l.split("=", 1) for l in gh_env.read_text().splitlines() if "=" in l)
+                        self.assertEqual(exported["RAWLAB_ASSET_CACHE"], str(slot_dir / "assets"))
+                        self.assertEqual(exported["RAWLAB_APPLE_LOCAL_SOURCE_ARCHIVES"], str(slot_dir / "rawlab-deps"))
+                        self.assertEqual(exported["RAWLAB_HDR_SOURCE_CACHE"], str(slot_dir))
+                        self.assertEqual(exported["RAWLAB_RUM_CACHE"], str(slot_dir / "rum"))
+                        self.assertEqual(exported["PIP_CACHE_DIR"], str(slot_dir / "pip"))
+                        if job_name == "macos":
+                            self.assertEqual(exported["RAWLAB_SOURCE_CACHE"], str(slot_dir / "macos-sources"))
+                            self.assertEqual(exported["RAWLAB_SPARKLE_CACHE"], str(slot_dir / "sparkle/deadbeef1234"))
+                            self.assertEqual(exported["RAWLAB_AI_SHARED_CACHE"], str(slot_dir / "ai"))
+                        # Unset, root "/", relative, missing, symlink, and trailing-slash symlink must fail closed.
+                        for bad_val in (None, "/", "rel/cache", str(root / "missing"), str(link_dir), str(link_dir) + "/"):
+                            bad_env = dict(base_env)
+                            if bad_val is not None:
+                                bad_env["RAWLAB_LOCAL_CACHE"] = bad_val
+                            res_bad = subprocess.run(
+                                ["bash", "-eo", "pipefail", "-c", cfg_step["run"]],
+                                env=bad_env, capture_output=True, text=True, timeout=30,
+                            )
+                            self.assertNotEqual(res_bad.returncode, 0, f"{job_name}: accepted bad RAWLAB_LOCAL_CACHE={bad_val!r}")
+                            self.assertIn("::error::", res_bad.stdout + res_bad.stderr)
+
+                # Every remote actions/cache restore and save step must skip self-hosted Apple runners.
+                for step in steps:
+                    uses = step.get("uses", "")
+                    if uses.startswith(("actions/cache/restore@", "actions/cache/save@")):
+                        expr = _strip_expr(step.get("if", ""))
+                        self.assertIn("runner.environment == 'github-hosted'", expr, f"{job_name}:{step.get('name')}")
+                        local_ctx = {
+                            "_success": True,
+                            "runner": {"environment": "self-hosted"},
+                            "needs": {"changes": {"outputs": {"build": "true", "checks": "full", "models": "true", "cold": "false"}}},
+                            "matrix": {"arch": "arm64", "suite": "ctest"},
+                            "github": {"repository": "dancancer/RawLab", "event_name": "push", "event": {}},
+                            "steps": {
+                                "assets-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
+                                "cargo-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
+                                "source-archives-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
+                                "native-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
+                                "swiftpm-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
+                            },
+                        }
+                        self.assertFalse(_gha_truthy(_eval_gha_expr(expr, local_ctx)), f"{job_name}:{step.get('name')} must skip self-hosted")
+
+                build_idx = next(i for i, s in enumerate(steps) if build_marker in s.get("run", ""))
+                self.assertIn("RAWLAB_APPLE_LOCAL_SOURCE_ARCHIVES", steps[build_idx]["run"])
+                if job_name == "macos":
+                    models_step = next(s for s in steps if "apple-models.sh macos" in s.get("run", ""))
+                    self.assertIn('RAWLAB_BUILD_DIR="$PWD/build/ci/no-native-build"', models_step["run"])
+                else:
+                    build_run = steps[build_idx]["run"]
+                    self.assertIn("sony2fuji.framework/Licenses", build_run)
+                    self.assertIn("sony2fuji.framework/Headers", build_run)
+                    self.assertLess(build_run.index("sony2fuji.framework/Licenses"), build_run.index("build-framework.sh"))
+
+                native_local = next(s for s in steps if s.get("id") == "native-local")
+                local_save = next(s for s in steps if "local_apple_cache.py save" in s.get("run", ""))
+                stamp_steps = [(i, s) for i, s in enumerate(steps) if "local_apple_cache.py stamp" in s.get("run", "")]
+                self.assertEqual(len(stamp_steps), 1)
+                stamp_idx, stamp_step = stamp_steps[0]
+                self.assertGreater(stamp_idx, build_idx)
+
+                # Verify restore, save, and stamp share exact bucket, warm-dir, warm-scope, sentinel, and X3F_KEY.
+                self.assertIn(f"--bucket {expected_bucket}", native_local["run"])
+                self.assertIn(f"--bucket {expected_bucket}", local_save["run"])
+                self.assertIn(f"--bucket {expected_bucket}", stamp_step["run"])
+                self.assertIn("--sub-clear", native_local["run"])
+                expected_x3f_expr = "${{ hashFiles('lutools/x3f-bridge/**', 'scripts/ci/prepare-rust.sh') }}"
+                self.assertEqual(native_local["env"].get("X3F_KEY"), expected_x3f_expr)
+                self.assertEqual(stamp_step["env"].get("X3F_KEY"), expected_x3f_expr)
+                self.assertEqual(native_local["env"].get("WARM_SCOPE"), stamp_step["env"].get("WARM_SCOPE"))
+                for flag in ("--warm-dir", "--warm-sentinel", "--warm-scope"):
+                    restore_flags = re.findall(rf"{flag}\s+\S+", native_local["run"])
+                    stamp_flags = re.findall(rf"{flag}\s+\S+", stamp_step["run"])
+                    self.assertTrue(restore_flags, f"{job_name}: missing {flag}")
+                    self.assertEqual(restore_flags, stamp_flags, f"{job_name}: restore/stamp {flag} mismatch")
+
+                stamp_if = _strip_expr(stamp_step.get("if", ""))
+                for forbidden in ("always()", "failure()", "cancelled()"):
+                    self.assertNotIn(forbidden, stamp_if)
+                base_stamp_ctx = {
+                    "_success": True,
+                    "runner": {"environment": "self-hosted"},
+                    "needs": {"changes": {"outputs": {"cold": "false", "build": "true"}}},
+                    "matrix": {"suite": "all"},
+                    "github": {
+                        "repository": "dancancer/RawLab",
+                        "event_name": "pull_request",
+                        "event": {"pull_request": {"head": {"repo": {"full_name": "dancancer/RawLab"}}}},
+                    },
+                }
+                self.assertTrue(_gha_truthy(_eval_gha_expr(stamp_if, base_stamp_ctx)))
+                self.assertFalse(_gha_truthy(_eval_gha_expr(stamp_if, {**base_stamp_ctx, "_success": False})))
+                self.assertFalse(_gha_truthy(_eval_gha_expr(stamp_if, {**base_stamp_ctx, "runner": {"environment": "github-hosted"}})))
+                self.assertFalse(_gha_truthy(_eval_gha_expr(stamp_if, {**base_stamp_ctx, "needs": {"changes": {"outputs": {"cold": "true", "build": "true"}}}})))
+                self.assertFalse(_gha_truthy(_eval_gha_expr(stamp_if, {**base_stamp_ctx, "needs": {"changes": {"outputs": {"cold": "false", "build": "false"}}}})))
+                if job_name == "macos":
+                    self.assertTrue(_gha_truthy(_eval_gha_expr(stamp_if, {
+                        **base_stamp_ctx,
+                        "needs": {"changes": {"outputs": {"cold": "false", "build": "false"}}},
+                        "matrix": {"suite": "ctest"},
+                    })))
+                self.assertFalse(_gha_truthy(_eval_gha_expr(stamp_if, {
+                    **base_stamp_ctx,
+                    "github": {
+                        "repository": "dancancer/RawLab",
+                        "event_name": "pull_request",
+                        "event": {"pull_request": {"head": {"repo": {"full_name": "contributor/RawLab"}}}},
+                    },
+                })))
 
 
 if __name__ == "__main__":

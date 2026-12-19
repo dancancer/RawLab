@@ -186,17 +186,29 @@ runner config at a time.
   Xcode, and hosted iOS selects Xcode 27.1. On Windows, local runs install .NET into the slot's
   `RAWLAB_CI_ROOT`. Each job cleans its checkout, so phase 1 keeps the slot's git clone warm
   (incremental fetch), not build trees.
-- **SwiftPM builds on local runners stay on the host**: the launcher gives every runner a
+- **Apple local pool caches stay on the host**: the launcher gives every Apple runner a
   persistent cache folder per slot, `RAWLAB_LOCAL_CACHE` (Mac mini:
   `/Volumes/RawLabCI/cache/slot<N>`, set in `runner_env` and created like the other `slot_dirs`,
   refusing a symlink; the config is refused unless it names `{slot}` and is listed in `slot_dirs`).
-  Local macOS and iOS jobs skip the SwiftPM `actions/cache` restore and save steps and build in
-  `$RAWLAB_LOCAL_CACHE/swiftpm/<key>` instead (`scripts/ci/local-swiftpm-cache.sh`), where `<key>`
-  is the key the hosted steps would use with `/` replaced, so a key change starts a new folder;
-  the two most recently used keys of the slot are kept, older ones removed. A local job without
-  `RAWLAB_LOCAL_CACHE` fails rather than building in the cleaned checkout. Hosted runners restore
-  and save through the GitHub cache service with unchanged keys. Cargo, pip and native dependency
-  caches are unchanged (see "Caches of Local Full Gates").
+  Local `macos` and `ios` jobs skip every remote `actions/cache` restore/save step when
+  `runner.environment == 'self-hosted'`. Persistent download and tool caches (`RAWLAB_ASSET_CACHE`,
+  `RAWLAB_SOURCE_ARCHIVE_CACHE`, `RAWLAB_SOURCE_CACHE`, `RAWLAB_HDR_SOURCE_CACHE`, versioned
+  `RAWLAB_SPARKLE_CACHE`, `RAWLAB_RUM_CACHE`, `PIP_CACHE_DIR`, `RAWLAB_AI_SHARED_CACHE`) live under
+  `$RAWLAB_LOCAL_CACHE`, Cargo stays in the launcher's `CARGO_HOME`, SwiftPM builds in
+  `$RAWLAB_LOCAL_CACHE/swiftpm/<key>` (`scripts/ci/local-swiftpm-cache.sh`, keeping the 2 most
+  recently used keys), and native dependency outputs are restored/saved locally through
+  `scripts/ci/local_apple_cache.py` into platform-isolated buckets
+  (`$RAWLAB_LOCAL_CACHE/lc/macos-native` and `$RAWLAB_LOCAL_CACHE/lc/ios-native`, exact-keyed with
+  `.complete` and `keep=2`, respecting `cold == 'true'`). On non-cold local runs, both `macos` and
+  `ios` preserve `build/macos-deps/`, `build/lensfun/`, `lutools/build-macos/`, and
+  `lutools/build-ios-libraw/` across shared Apple slots (with standalone macOS models passing an
+  isolated `RAWLAB_BUILD_DIR`, and iOS clearing framework `Licenses`/`Headers` before packaging),
+  gated by a per-scope exact-key warm-tree stamp that is consumed before building and re-written
+  only after a successful run (clearing `x3f-rust` + license files if `lutools/x3f-bridge/**` or
+  `scripts/ci/prepare-rust.sh` changes; any key/scope mismatch, interrupted build, or `cold == 'true'`
+  wipes that platform's warm directories and falls back to its local cache store). A local job
+  without a valid `RAWLAB_LOCAL_CACHE` fails rather than building in the cleaned checkout. Hosted
+  runners continue to use the GitHub cache service with unchanged keys.
 - **Windows local pool caches stay on the host**: both `windows` and `windows-batch-selection`
   configure `RAWLAB_CI_ROOT` and `RAWLAB_CI_JOBS` from the runner `.env` and skip every remote
   `actions/cache` restore/save step when `runner.environment == 'self-hosted'`. Persistent tool
@@ -230,26 +242,25 @@ runner config at a time.
 
 ## Caches of Local Full Gates
 
-What the arm64 macOS rows of a full gate keep where on a local runner, and why:
+What the arm64 macOS and iOS rows of a full gate keep where on a local runner:
 
-- **Native dependencies stay on the GitHub cache service.** The key (`native_cache.py`) holds the
-  workspace path and `ImageOS=local`, so a local key never matches a hosted one, and each slot has
-  its own key (the install trees hold absolute paths, so slots cannot share them). The arm64
-  archive is small, about 15 MB compressed (55 MB in 981 files, hosted run 50281336356), so the
-  transfer costs a second or two. A per-slot folder like the SwiftPM one was considered and not
-  taken: the cache service scopes what a pull request saves to that pull request, so a release gate
-  restores only dependencies that `development` pushes, its base branch or its own earlier runs
-  saved, while a slot folder would hand it whatever any trusted job of that slot built last. The
-  cost: a slot finds its key only if a `development` push ran its core CTest row on that slot since
-  the inputs last changed, so a local full row usually builds the dependencies itself (on an M3 Max
-  at `JOBS=6`, dependencies plus the AI-enabled core took about 6 minutes).
-- **Source archives (about 250 MB) and assets (about 170 MB)** also come from the cache service;
-  the mini receives them at about 20 MB/s (12 s for the assets in run 50354815289). Every archive
-  and asset is checked by SHA-256 on use, so their keys are shared with hosted runs. Keeping them in
-  the slot cache, as the local Windows root does, would save that transfer; it is left for later.
+- **Native dependencies and warm build trees stay in `$RAWLAB_LOCAL_CACHE` and the slot workspace.**
+  The key (`native_cache.py`) holds the workspace path and `ImageOS=local`, so a local key never
+  matches a hosted one, and each slot keeps separate `lc/macos-native` and `lc/ios-native` stores
+  (`keep=2` each) plus per-scope warm build trees (`macos-<arch>-<full|default>-<ctest|app>` and
+  `ios`) preserved across shared Apple slots. Local jobs run only on trusted same-repo branches/PRs
+  (`jit_dispatch.py` refuses untrusted fork runs, and both local save and warm-tree stamp steps
+  enforce the same-repo PR guard). Cold full gates (`cold == 'true'`) still perform a clean checkout
+  and wipe the warm tree.
+- **Source archives (about 250 MB), assets (about 170 MB), Sparkle, RUM SDK, and pip wheels** stay
+  under `$RAWLAB_LOCAL_CACHE` (`assets`, `rawlab-deps`, `macos-sources`, `hdr-codecs`, versioned
+  `sparkle/<hash>`, `rum`, `pip`), eliminating cloud cache downloads/uploads on every job. Every
+  archive and asset is still checked by SHA-256 on use. (On iOS cold builds or native-cache misses,
+  `build-framework.sh` still fetches its LibRaw/OpenCV/wavelib tarballs into `build-ios-libraw/*/sources`,
+  which is then cached in `lc/ios-native`, and `build-lens-dependencies.py` fetches lens sources into
+  the slice build directory.)
 - **Cargo**: local runners have a persistent `CARGO_HOME` on the volume (the launcher's
-  `runner_env`), so the Cargo cache steps find nothing to restore, and the save step only warns
-  that its paths do not exist.
+  `runner_env`), and `self-hosted` jobs skip the remote Cargo `actions/cache` restore/save steps.
 - **AI inputs** (the Core ML model package and ONNX Runtime, about 165 MB for arm64, full gates only) go to
   `$RAWLAB_LOCAL_CACHE/ai` instead of `~/.cache/rawlab-ci`: one download per slot and model version,
   nothing on the host's small system disk, and no two slots unpacking into one folder at the same
