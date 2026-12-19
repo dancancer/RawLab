@@ -10,7 +10,7 @@
   "legacy_color_matrices": {
     "RawLabAndroid/app/src/main/java/com/rawlab/android/settings/HslTargetAdjustment.kt": 1,
     "RawLabWindows/Core/HslTargetAdjustment.cs": 1,
-    "RawLabWindows/RenderEngine.cs": 1,
+    "RawLabWindows/Rendering/RenderEngine.cs": 1,
     "Shared/RawLabAppleUI/HDRCanvas.swift": 3,
     "Shared/RawLabKit/ToneCurveInteraction.swift": 1,
     "Shared/RawLabNative/CoreMaskOverlayBackend.swift": 1,

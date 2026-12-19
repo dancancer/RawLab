@@ -11,8 +11,8 @@ internal static class TestWindowState
         if (app == null)
         {
             app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
-            app.Resources.MergedDictionaries.Add(new() { Source = new Uri("/RawLab;component/FileTreeStyles.xaml", UriKind.Relative) });
-            app.Resources.MergedDictionaries.Add(new() { Source = new Uri("/RawLab;component/Controls.xaml", UriKind.Relative) });
+            app.Resources.MergedDictionaries.Add(new() { Source = new Uri("/RawLab;component/App/FileTreeStyles.xaml", UriKind.Relative) });
+            app.Resources.MergedDictionaries.Add(new() { Source = new Uri("/RawLab;component/App/Controls.xaml", UriKind.Relative) });
         }
         else
         {

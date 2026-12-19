@@ -505,7 +505,7 @@ public sealed class MainWindowDecompositionTests
     public void MainWindow_PreservesAllXamlEventHandlersAutomationIdsAndTestSeams()
     {
         var sourceDir = FindRawLabWindowsDirectory();
-        var xamlPath = Path.Combine(sourceDir, "MainWindow.xaml");
+        var xamlPath = Path.Combine(sourceDir, "MainWindow", "MainWindow.xaml");
         Assert.True(File.Exists(xamlPath), "MainWindow.xaml must exist.");
 
         var doc = XDocument.Load(xamlPath);

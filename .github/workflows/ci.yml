@@ -1195,7 +1195,7 @@ jobs:
               if (!$runtime) { throw "Cannot locate the MSVC runtime: $kind" }
               Copy-Item "$($runtime.FullName)/*.dll" $package
             }
-            & ./RawLabWindows/build-exiftool.ps1 -Output $package
+            & ./RawLabWindows/scripts/build-exiftool.ps1 -Output $package
             Invoke-Checked python @('scripts/ci/native_cache.py', 'inventory', '--platform', 'windows', '--arch', 'x86_64')
           }
           finally { Stop-Transcript }

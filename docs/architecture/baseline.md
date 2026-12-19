@@ -76,7 +76,7 @@ RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + 阿�
 - **统一 SQLite WAL 存储（[edit_store_sqlite.h](../../lutools/src/domain/store/edit_store_sqlite.h)）**：
   - 内置 `SQLite 3.54.1`（`lutools/third_party/sqlite3`），统一管理 `Edits/edits.db` 与 `Presets/presets.db`（WAL 模式），通过 `sony2fuji_store_migrate_legacy` 支持从旧版 5 种 JSON 布局自动一次性无损迁移（四端原生壳含 Android 均已切至原生 store C ABI，见 [CoreEditStoreBackend.swift](../../Shared/RawLabNative/CoreEditStoreBackend.swift)）。
   - 兼容桥接（`savePresetWithJsonBridge` 等）在单次 `ScopedFileLock`（`.lock`）内校验外部 `edits.json` / `presets.json` SHA-256 变更、更新 SQLite WAL + `notify_seq` + `.notify` 标记，并回投兼容 JSON 快照，严格执行「读取-增量合并-保留未知与正交字段」契约。
-- **桌面热重载**：Apple 侧由 [ExternalStoreFileWatcher.swift](../../Shared/RawLabKit/Store/ExternalStoreFileWatcher.swift)、Windows 侧由 [ExternalStoreWatcher.cs](../../RawLabWindows/Core/ExternalStoreWatcher.cs) 监听外部变更，与本地异步写盘串行排空或通过递增纪元作废在途旧写盘。
+- **桌面热重载**：Apple 侧由 [ExternalStoreFileWatcher.swift](../../Shared/RawLabKit/Store/ExternalStoreFileWatcher.swift)、Windows 侧由 [ExternalStoreWatcher.cs](../../RawLabWindows/Core/Store/ExternalStoreWatcher.cs) 监听外部变更，与本地异步写盘串行排空或通过递增纪元作废在途旧写盘。
 - **MCP 协议与常驻 Worker（[adapter.py](../../tools/mcp/src/rawlab_mcp/adapter.py) / [server.py](../../tools/mcp/src/rawlab_mcp/server.py)）**：
   - 统一 `protocol_version: 1` envelope（`{protocol_version, command, ok, result, error}`），状态码与错误码集合由 `scripts/ci/test_mcp_protocol_contract.py` 对齐 `sony2fuji_c.h` 与 CLI；请求与响应 `json.dumps` 均强制 `allow_nan=False`。
   - 默认暴露 7 个只读工具（`capabilities`、`validate_recipe`、`image_info`、`render_preview`、`export_photo`、`diagnose_image`、`list_catalog_looks`）；仅在显式开启 `--enable-gui-sync` 时注册 `save_preset` 与 `sync_photo_edit`。

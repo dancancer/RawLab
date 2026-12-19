@@ -24,8 +24,6 @@
     "RawLabAndroid/app/src/main/java/com/rawlab/android/adjustments/AdjustmentFieldSpec.kt": 909,
     "RawLabAndroid/app/src/main/java/com/rawlab/android/batch/BatchExportModel.kt": 849,
     "RawLabAndroid/app/src/main/java/com/rawlab/android/camera/CameraImportScreen.kt": 916,
-    "RawLabAndroid/app/src/main/java/com/rawlab/android/camera/CameraImportViewModel.kt": 1808,
-    "RawLabAndroid/app/src/main/java/com/rawlab/android/camera/SonyCameraConnection.kt": 1995,
     "RawLabAndroid/app/src/main/java/com/rawlab/android/camera/protocol/SonyTetherSession.java": 1124,
     "RawLabAndroid/app/src/main/java/com/rawlab/android/diagnostics/DiagnosticCenter.kt": 1212,
     "RawLabAndroid/app/src/main/java/com/rawlab/android/editor/EditorViewModel.kt": 1180,
@@ -50,7 +48,6 @@
     "RawLabMac/Sources/Library/FileLibrary.swift": 832,
     "RawLabMac/Sources/Library/MacEditedPhotoPreviews.swift": 1317,
     "RawLabMac/Sources/Rendering/Engine+RenderPlan.swift": 884,
-    "RawLabWindows/BatchExportWindow.xaml.cs": 820,
     "RawLabWindows/Core/AIModelPackageStore.cs": 878,
     "RawLabWindows/Core/AdjustmentPayload.cs": 847,
     "RawLabWindows/Core/Adjustments.cs": 866,
@@ -68,10 +65,6 @@
     "RawLabWindows/MainWindow/Controllers/ToolPaletteBuilder.cs": 1347,
     "RawLabWindows/MainWindow/InteractionExport.cs": 915,
     "RawLabWindows/MainWindow/Tools.cs": 1581,
-    "RawLabWindows/MaskPanel.cs": 1015,
-    "RawLabWindows/PhotoCanvas.Masks.cs": 820,
-    "RawLabWindows/RenderEngine.cs": 1931,
-    "RawLabWindows/SettingsWindow.cs": 1226,
     "Shared/RawLabKit/AIModelPackageStore.swift": 1564,
     "Shared/RawLabKit/Adjustments.swift": 1017,
     "Shared/RawLabKit/BatchExport.swift": 1586,
@@ -213,9 +206,6 @@
     "RawLabAndroid/app/src/main/java/com/rawlab/android/camera/CameraImportScreen.kt": {
       "CameraImportScreen": 406
     },
-    "RawLabAndroid/app/src/main/java/com/rawlab/android/camera/CameraImportViewModel.kt": {
-      "startConnectedSession": 154
-    },
     "RawLabAndroid/app/src/main/java/com/rawlab/android/camera/CameraQrScannerDialog.kt": {
       "CameraQrScannerDialog": 266
     },
@@ -315,9 +305,6 @@
     "RawLabMac/Sources/Rendering/Engine.swift": {
       "render": 267
     },
-    "RawLabWindows/AdjustmentPresetDialogs.cs": {
-      "XmpPresetImportDialog": 190
-    },
     "RawLabWindows/Agent/AgentV25ParameterMapper.Apply.cs": {
       "ApplyScalarField": 170
     },
@@ -326,10 +313,6 @@
     },
     "RawLabWindows/Agent/DarkroomAssistantPanel.cs": {
       "DarkroomAssistantPanel": 270
-    },
-    "RawLabWindows/AnalogDarkroomPanel.cs": {
-      "WireEvents": 183,
-      "RefreshUi": 163
     },
     "RawLabWindows/Core/BatchExport.cs": {
       "RunCore": 332
@@ -356,16 +339,6 @@
     "RawLabWindows/Core/ScopesNative.cs": {
       "ComputeScopes": 220
     },
-    "RawLabWindows/DiagnosticSubmissionWindow.cs": {
-      "DiagnosticSubmissionWindow": 173
-    },
-    "RawLabWindows/FileLibrary.cs": {
-      "LoadThumbnail": 200
-    },
-    "RawLabWindows/MainWindow.xaml.cs": {
-      "MainWindow": 220,
-      "WireSubEditors": 232
-    },
     "RawLabWindows/MainWindow/Controllers/PreviewRenderCoordinator.cs": {
       "Pump": 324
     },
@@ -384,21 +357,6 @@
     },
     "RawLabWindows/MainWindow/Tools.cs": {
       "RefreshControls": 528
-    },
-    "RawLabWindows/PhotoCanvas.Masks.cs": {
-      "DrawLocalOverlay": 159
-    },
-    "RawLabWindows/RenderEngine.cs": {
-      "RenderPreview": 155
-    },
-    "RawLabWindows/SettingsWindow.cs": {
-      "SettingsWindow": 536
-    },
-    "RawLabWindows/SnapshotDialog.cs": {
-      "RefreshView": 212
-    },
-    "RawLabWindows/ToneCurvePanel.cs": {
-      "ToneCurvePanel": 154
     },
     "Shared/RawLabKit/BatchExport.swift": {
       "run": 329,

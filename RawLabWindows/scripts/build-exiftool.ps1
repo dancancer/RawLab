@@ -34,7 +34,7 @@ function Enter-ExifToolArchiveLock([string]$LockPath, [int]$TimeoutSeconds = 90)
         }
     }
 }
-$repo = Split-Path $PSScriptRoot -Parent
+$repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $cache = Resolve-ExifToolCacheDir $repo $env:RAWLAB_SOURCE_ARCHIVE_CACHE
 $archive = Join-Path $cache 'exiftool-13.59_64.zip'
 $sha256 = '577257dd22baebe77157d905792d6ed2c5916cd03aa627f40b2175db12110ac6'

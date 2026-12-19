@@ -190,85 +190,12 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
 
         try
         {
-            var workTask = WorkQueue.EnqueueAsync(
-                token =>
-                {
-                    token.ThrowIfCancellationRequested();
-                    var sampledEditEpoch = Volatile.Read(ref editStateEpoch);
-                    var identity = knownIdentity ?? ReadThumbnailIdentity(Path);
-                    PhotoEditState? state = null;
-                    Exception? stateError = null;
-                    if (previews != null)
-                    {
-                        try
-                        {
-                            state = identity != null
-                                ? previews.ReadState(identity)
-                                : EditedPhotoPreviewKey.ReadState(previews.Store, Path);
-                        }
-                        catch (Exception ex)
-                        {
-                            stateError = ex;
-                        }
-                    }
-
-                    var edited = state != null && EditedPhotoPreviewKey.IsEdited(state);
-                    var identityMatches = identity != null && snapshotIdentity?.SameFile(identity) == true;
-                    var mustLoadUnedited = snapshotThumb == null || !identityMatches || (!edited && snapshotAdjusted);
-                    BitmapSource? baseImage = null;
-                    var fromCache = false;
-
-                    if (mustLoadUnedited)
-                    {
-                        if (identity != null &&
-                            SharedThumbnailCache.TryGetUnedited(Path, identity, out var cachedUnedited, this, active: !token.IsCancellationRequested))
-                        {
-                            baseImage = cachedUnedited;
-                            fromCache = true;
-                        }
-                        else
-                        {
-                            token.ThrowIfCancellationRequested();
-                            baseImage = RenderEngine.Thumbnail(Path);
-                            if (identity != null && baseImage != null)
-                                SharedThumbnailCache.StoreUnedited(Path, identity, baseImage, this, active: !token.IsCancellationRequested);
-                        }
-                    }
-
-                    return (Identity: identity, State: state, StateError: stateError, Edited: edited,
-                        MustLoadUnedited: mustLoadUnedited, BaseImage: baseImage, FromCache: fromCache, SampledEditEpoch: sampledEditEpoch);
-                },
-                priority,
-                generation,
-                orderInBatch,
-                cancellation,
-                out var handle);
-            thumbnailWorkHandle = handle;
-
-            var workerResult = await workTask;
+            var workerResult = await EnqueueThumbnailLoadAsync(
+                knownIdentity, snapshotThumb, snapshotIdentity, snapshotAdjusted,
+                previews, priority, generation, orderInBatch, cancellation);
             if (request != thumbnailRequest) return;
 
-            var identity = workerResult.Identity;
-            if (identity != null && thumbnailIdentity != null && !thumbnailIdentity.SameFile(identity))
-            {
-                Thumbnail = null;
-                adjustedThumbnail = false;
-                adjustedRevisionKey = null;
-                adjustedUpgradePending = false;
-            }
-
-            if (workerResult.MustLoadUnedited)
-            {
-                thumbnailIdentity = identity;
-                Thumbnail = workerResult.BaseImage;
-                adjustedThumbnail = false;
-                adjustedRevisionKey = null;
-                adjustedUpgradePending = false;
-            }
-
-            if (identity != null && Thumbnail != null)
-                SharedThumbnailCache.SetOwnerActive(Path, this, active: thumbnailVisible);
-
+            ApplyBaseThumbnailWorkerResult(workerResult);
             if (workerResult.StateError != null)
             {
                 PreviewNotice = "预览未更新";
@@ -280,51 +207,8 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
 
             if (previews != null && workerResult.State is { } record)
             {
-                IsEdited = workerResult.Edited;
-                if (!IsEdited)
-                {
-                    adjustedUpgradePending = false;
-                    PreviewNotice = null;
-                    return;
-                }
-
-                var look = record.Edit is { } edit ? resolveLook?.Invoke(edit) : null;
-                var previewKey = previews.TryCreatePreviewKey(record, look, aiBackend, aiDevice);
-                if (adjustedThumbnail && previewKey != null && string.Equals(adjustedRevisionKey, previewKey, StringComparison.Ordinal))
-                {
-                    adjustedUpgradePending = false;
-                    PreviewNotice = null;
-                    return;
-                }
-
-                if (previewKey != null &&
-                    SharedThumbnailCache.TryGetAdjusted(Path, record.Identity, previewKey, out var cachedAdjusted, this, active: thumbnailVisible) &&
-                    cachedAdjusted != null)
-                {
-                    thumbnailIdentity = record.Identity;
-                    Thumbnail = cachedAdjusted;
-                    adjustedThumbnail = true;
-                    adjustedRevisionKey = previewKey;
-                    adjustedUpgradePending = false;
-                    PreviewNotice = null;
-                    return;
-                }
-
-                adjustedUpgradePending = true;
-                PreviewNotice = adjustedThumbnail ? "预览待更新" : "原始预览";
-                if (!upgradeToVisible)
-                    return;
-
-                var image = await previews.ImageAsync(record, look, aiBackend, aiDevice, cancellation);
-                if (request != thumbnailRequest) return;
-                thumbnailIdentity = record.Identity;
-                Thumbnail = image;
-                adjustedThumbnail = true;
-                adjustedRevisionKey = previewKey;
-                adjustedUpgradePending = false;
-                PreviewNotice = null;
-                if (previewKey != null)
-                    SharedThumbnailCache.StoreAdjusted(Path, record.Identity, previewKey, image, this, active: thumbnailVisible);
+                await ApplyEditedPreviewStateAsync(
+                    previews, record, workerResult.Edited, resolveLook, aiBackend, aiDevice, request, cancellation);
             }
         }
         catch (OperationCanceledException) { }
@@ -342,6 +226,161 @@ public sealed class LibraryEntry : INotifyPropertyChanged, IThumbnailCacheOwner
             if (!thumbnailVisible && !SharedThumbnailCache.SetOwnerActive(Path, this, active: false))
                 ClearCachedThumbnailState();
         }
+    }
+
+    private sealed record ThumbnailWorkerResult(
+        OriginalIdentity? Identity,
+        PhotoEditState? State,
+        Exception? StateError,
+        bool Edited,
+        bool MustLoadUnedited,
+        BitmapSource? BaseImage,
+        long SampledEditEpoch);
+
+    private Task<ThumbnailWorkerResult> EnqueueThumbnailLoadAsync(
+        OriginalIdentity? knownIdentity,
+        BitmapSource? snapshotThumb,
+        OriginalIdentity? snapshotIdentity,
+        bool snapshotAdjusted,
+        EditedPhotoPreviews? previews,
+        ThumbnailPriority priority,
+        long generation,
+        int orderInBatch,
+        CancellationToken cancellation)
+    {
+        var workTask = WorkQueue.EnqueueAsync(
+            token =>
+            {
+                token.ThrowIfCancellationRequested();
+                var sampledEditEpoch = Volatile.Read(ref editStateEpoch);
+                var identity = knownIdentity ?? ReadThumbnailIdentity(Path);
+                PhotoEditState? state = null;
+                Exception? stateError = null;
+                if (previews != null)
+                {
+                    try
+                    {
+                        state = identity != null
+                            ? previews.ReadState(identity)
+                            : EditedPhotoPreviewKey.ReadState(previews.Store, Path);
+                    }
+                    catch (Exception ex)
+                    {
+                        stateError = ex;
+                    }
+                }
+
+                var edited = state != null && EditedPhotoPreviewKey.IsEdited(state);
+                var identityMatches = identity != null && snapshotIdentity?.SameFile(identity) == true;
+                var mustLoadUnedited = snapshotThumb == null || !identityMatches || (!edited && snapshotAdjusted);
+                BitmapSource? baseImage = null;
+
+                if (mustLoadUnedited)
+                {
+                    if (identity != null &&
+                        SharedThumbnailCache.TryGetUnedited(Path, identity, out var cachedUnedited, this, active: !token.IsCancellationRequested))
+                    {
+                        baseImage = cachedUnedited;
+                    }
+                    else
+                    {
+                        token.ThrowIfCancellationRequested();
+                        baseImage = RenderEngine.Thumbnail(Path);
+                        if (identity != null && baseImage != null)
+                            SharedThumbnailCache.StoreUnedited(Path, identity, baseImage, this, active: !token.IsCancellationRequested);
+                    }
+                }
+
+                return new ThumbnailWorkerResult(identity, state, stateError, edited, mustLoadUnedited, baseImage, sampledEditEpoch);
+            },
+            priority,
+            generation,
+            orderInBatch,
+            cancellation,
+            out var handle);
+        thumbnailWorkHandle = handle;
+        return workTask;
+    }
+
+    private void ApplyBaseThumbnailWorkerResult(ThumbnailWorkerResult workerResult)
+    {
+        var identity = workerResult.Identity;
+        if (identity != null && thumbnailIdentity != null && !thumbnailIdentity.SameFile(identity))
+        {
+            Thumbnail = null;
+            adjustedThumbnail = false;
+            adjustedRevisionKey = null;
+            adjustedUpgradePending = false;
+        }
+
+        if (workerResult.MustLoadUnedited)
+        {
+            thumbnailIdentity = identity;
+            Thumbnail = workerResult.BaseImage;
+            adjustedThumbnail = false;
+            adjustedRevisionKey = null;
+            adjustedUpgradePending = false;
+        }
+
+        if (identity != null && Thumbnail != null)
+            SharedThumbnailCache.SetOwnerActive(Path, this, active: thumbnailVisible);
+    }
+
+    private async Task ApplyEditedPreviewStateAsync(
+        EditedPhotoPreviews previews,
+        PhotoEditState record,
+        bool edited,
+        Func<SavedEdit, string?>? resolveLook,
+        int aiBackend,
+        string aiDevice,
+        int request,
+        CancellationToken cancellation)
+    {
+        IsEdited = edited;
+        if (!IsEdited)
+        {
+            adjustedUpgradePending = false;
+            PreviewNotice = null;
+            return;
+        }
+
+        var look = record.Edit is { } edit ? resolveLook?.Invoke(edit) : null;
+        var previewKey = previews.TryCreatePreviewKey(record, look, aiBackend, aiDevice);
+        if (adjustedThumbnail && previewKey != null && string.Equals(adjustedRevisionKey, previewKey, StringComparison.Ordinal))
+        {
+            adjustedUpgradePending = false;
+            PreviewNotice = null;
+            return;
+        }
+
+        if (previewKey != null &&
+            SharedThumbnailCache.TryGetAdjusted(Path, record.Identity, previewKey, out var cachedAdjusted, this, active: thumbnailVisible) &&
+            cachedAdjusted != null)
+        {
+            thumbnailIdentity = record.Identity;
+            Thumbnail = cachedAdjusted;
+            adjustedThumbnail = true;
+            adjustedRevisionKey = previewKey;
+            adjustedUpgradePending = false;
+            PreviewNotice = null;
+            return;
+        }
+
+        adjustedUpgradePending = true;
+        PreviewNotice = adjustedThumbnail ? "预览待更新" : "原始预览";
+        if (!upgradeToVisible)
+            return;
+
+        var image = await previews.ImageAsync(record, look, aiBackend, aiDevice, cancellation);
+        if (request != thumbnailRequest) return;
+        thumbnailIdentity = record.Identity;
+        Thumbnail = image;
+        adjustedThumbnail = true;
+        adjustedRevisionKey = previewKey;
+        adjustedUpgradePending = false;
+        PreviewNotice = null;
+        if (previewKey != null)
+            SharedThumbnailCache.StoreAdjusted(Path, record.Identity, previewKey, image, this, active: thumbnailVisible);
     }
 
     internal void MarkEditStateDirty() => Interlocked.Increment(ref editStateEpoch);
