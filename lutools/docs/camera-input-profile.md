@@ -1,61 +1,84 @@
-# Scene-Linear DCP Camera Input Calibration (WP4)
+# Scene-Linear Camera Input Profile Contract (DCP)
 
-This contract defines RawLab's **camera input profile** mode for ordinary 3-channel Bayer and X-Trans SDR RAW files in **processing version 4** (`processingVersion >= 4`). It is orthogonal to the existing display-referred `.rlook` film/DCP look pipeline in [color-contract.md](color-contract.md): a camera input profile calibrates sensor RGB into scene-linear working space, and any `.rlook` or CUBE look can stack on top of it unchanged.
+Defines the scene-linear `.dcp` / DNG embedded camera calibration contract supported by `lutools` under `ProcessingVersion::FrontEndV4` (`processing = 4`).
 
----
+- Core header & implementation: [`lutools/include/sony2fuji/camera_input_profile.h`](../include/sony2fuji/camera_input_profile.h), [`lutools/src/domain/color/camera_input_profile.cpp`](../src/domain/color/camera_input_profile.cpp)
+- C ABI inspection & TLV wire format: [`lutools/include/sony2fuji/ffi/sony2fuji_c.h`](../include/sony2fuji/ffi/sony2fuji_c.h), [`lutools/src/ffi/camera_input_profile_c.cpp`](../src/ffi/camera_input_profile_c.cpp), [`lutools/src/domain/recipe/params_binary_tlv.h`](../src/domain/recipe/params_binary_tlv.h)
+- JSON schema contract: [`lutools/docs/edit-json.md`](edit-json.md) (`schema_version >= 25`)
 
-## 1. Scope & Applicability
+## 1. Admission Boundaries
 
-- **Supported**: 3-channel CFA SDR RAW files (Bayer and Fujifilm X-Trans) with `processing.version == 4`.
-- **Rejected with typed `CameraInputProfileError` (`sony2fuji_camera_input_profile_error`)**:
-  - `ProcessingVersion < 4` (`UnsupportedProcessingVersion` / `11`)
-  - Raster inputs, LinearRaw DNG, 4-color sensors, Foveon/X3F normal mode, HDR camera RAW (`hdrCameraProfile` remains separate) (`UnsupportedSource` / `10`)
-  - DNG 1.6+ (`DngVersionTooNew` / `13`) or non-identity DNG `AnalogBalance` / `CameraCalibration1/2` (`NonIdentityDngCalibration` / `12`)
-  - Camera model mismatch against `UniqueCameraModel` (case-insensitive ASCII match: DNG `UniqueCameraModel`, or LibRaw `normalized_make + " " + normalized_model`) (`CameraModelMismatch` / `9`)
-  - DNG 1.6 triple-illuminant DCPs (`TripleIlluminant` / `3`), custom illuminant 255 (`UnsupportedIlluminant` / `4`), `ProfileGainTableMap` (`UnsupportedStages` / `8`), oversized files > 128 MiB (`TooLarge` / `2`), singular/invalid matrices (`InvalidCalibration` / `5`), invalid HSV table dimensions/encoding (`InvalidTable` / `6`), non-monotonic tone curve (`InvalidToneCurve` / `7`), malformed TIFF/DCP (`Malformed` / `1`).
+| Rule | Accepted Domain | Error / Rejection Behavior |
+| :--- | :--- | :--- |
+| Processing version | `ProcessingVersion::FrontEndV4` (`4`) only | Older versions (`1`, `2`, `3`) fail with `CameraInputProfileError::UnsupportedProcessingVersion` |
+| Input source type | Linear Bayer / multi-sample RAW (`raw`); not `raster`, not HDR, not `normal-v1` X3F | Fails with `UnsupportedSource` |
+| Illuminant count | 1 (single-illuminant) or 2 (dual-illuminant, sorted ascending by `temperatureK`) | `0` or invalid -> `InvalidCalibration`; `3` -> `TripleIlluminant`; unsupported DNG illuminant tag -> `UnsupportedIlluminant` |
+| Binary size & container | Standalone `.dcp` `<= maxDcpSourceBytes` (`16 MiB`); DNG `Calibration1`/`Calibration2` must match `CameraCalibrationSignature` / `ProfileCalibrationSignature` | Oversized -> `TooLarge`; non-identity calibration -> `NonIdentityDngCalibration` |
+| DNG compatibility version | Standard Adobe DNG DCP versions supported by parser | Newer unsupported version -> `DngVersionTooNew` |
+| Camera model match | `UniqueCameraModel` empty (wildcard) or matching decoded RAW `UniqueCameraModel` | Mismatch -> `CameraModelMismatch` |
+| Unsupported DNG stages | Unsupported look/hue/tone or extra DNG 1.7+ stages | Rejected with `UnsupportedStages` / `InvalidTable` / `InvalidToneCurve` |
 
----
+## 2. Scene-Linear Transform Contract
 
-## 2. Scene-Linear Transform Order & Unbounded Invariants
+For scene-linear white-balanced camera RGB $\mathbf{c}_{wb}$, `ResolvedInputTransform::applyPixel()` evaluates the following sequence **before** RawLab white-point/tint, exposure EV, and scene neutral tone/gamut mapping:
 
-Replaces LibRaw's embedded `rgb_cam` matrix in `RAWProcessor::process()` (after demosaicing and highlight blending, before exposure and downstream working-space stages):
+1. **Illuminant interpolation**: When 2 calibrations exist, compute mired weight $w_1 \in [0, 1]$ from resolved `temperatureK` between `calibrations[0]` and `calibrations[1]`; interpolate `ColorMatrix`, optional `ForwardMatrix`, and optional `HueSatMap`.
+2. **Camera $\to$ Linear ProPhoto RGB (`ROMM`, D50)**:
+   - Prefer `ForwardMatrix` $\to$ XYZ D50 $\to$ Linear ProPhoto when present (`usedForwardMatrix == true`).
+   - Otherwise adapt interpolated `ColorMatrix` via chromatic adaptation at resolved `(whiteX, whiteY)` to XYZ D50 $\to$ Linear ProPhoto.
+3. **Optional `HueSatMap`** (`hueSatMap == true` and table present): Evaluated in unbounded ProPhoto HSV space via `applyUnboundedHsvTable()`. Negative out-of-ProPhoto values bypass HSV lookup unchanged and increment `outOfProPhotoCount` when provided.
+4. **Optional `LookTable`** (`lookTable == true` and table present): Evaluated in ProPhoto HSV space after `HueSatMap`.
+5. **Optional `ToneCurve`** (`toneCurve == true` and `tone` present, Adobe spline resampled to 4097 samples): Applied cleanly with unbounded linear extrapolation above `1.0` using `toneSlopeAtOne`.
+6. **Linear ProPhoto $\to$ Linear BT.709 / sRGB**: Multiplied by `proPhotoToLinearSrgb` without `[0, 1]` clamping.
 
-1. **Dual-illuminant resolution (DNG Spec Chapter 6)**:
-   - Calibrations (1 or 2) are sorted ascending by `dngIlluminantTemperature(illuminant)`.
-   - From camera neutral `(g/r, 1, g/b)` (or explicit Kelvin/tint in temperature WB mode), solve white chromaticity `(x, y)` and correlated color temperature `T`, then interpolate `ColorMatrix`, `ForwardMatrix`, and `HueSatMap` using reciprocal-temperature (mired) weight `g = clamp((1/T - 1/T2) / (1/T1 - 1/T2), 0, 1)`.
-   - **ForwardMatrix present**: white-balanced camera RGB → `ForwardMatrix(T)` → XYZ D50.
-   - **ColorMatrix-only fallback**: white-balanced camera RGB → `Bradford(whiteXY -> D50) * inv(ColorMatrix(T)) * diag(camWhite)` → XYZ D50.
-   - Cross-checked against Adobe DNG SDK `dng_color_spec` (`<= 1e-6`; measured `0.000000` on both FM and CM-only paths).
-2. **XYZ D50 → Linear ProPhoto RGB**.
-3. **Optional `HueSatMap(T)`** (`hue_sat_map`, default `true`): unbounded scene-linear evaluation. Table lookup coordinates are clamped to `[0, 1]`, while hue shift, saturation scale, and value scale act on unclamped linear values so `V > 1` HDR headroom and `S > 1` wide-gamut colors are preserved. Pixels with any negative ProPhoto channel pass through HSV tables unchanged and are counted once per pixel in `RAWInputProfileReport::outOfProPhotoPixels`. Non-finite channels pass through unchanged.
-4. **Optional `LookTable`** (`look_table`, default `true`): same unbounded scene-linear evaluation (supporting both linear and sRGB encoding).
-   - **Known intentional difference vs Adobe Camera Raw**: `LookTable` evaluates in scene-linear space before user exposure EV (whereas Adobe evaluates after exposure). Look tables with `val_divs > 1` will therefore differ from Camera Raw when user exposure EV is non-zero.
-5. **Optional `ProfileToneCurve`** (`tone_curve`, default `false`): Adobe cubic spline resampled to 4097 points, with smooth linear overrange extension above `1.0` using the slope at `1.0`. Enabling this stacks with RawLab's display curve and is intended as an advanced "closer to Adobe look" option.
-6. **Linear ProPhoto RGB → XYZ D50 → Bradford D50→D65 → Linear working space** (BT.709/sRGB or AdobeRGB as requested by `RAWProcessOptions`).
-7. **Recorded-only metadata (D6)**: `BaselineExposureOffset` and `DefaultBlackRender` are parsed and exposed for inspection, never applied during scene-linear decode.
+> **Exposure invariant**: `BaselineExposureOffset` (`baselineExposureOffset`) and `DefaultBlackRender` are parsed for profile identity metadata (`D6`) and **never** added to `exposure_ev` or black-level decoding.
 
----
+## 3. Data & Wire Representations
 
-## 3. Caching, White Balance & Integrity
+### 3.1 Edit JSON (`schema_version >= 25`)
 
-- **RAW cache key**: includes `input_profile` source, SHA-256 (or DNG embedded index + optional SHA-256), and all three stage toggles (`hue_sat_map`, `look_table`, `tone_curve`) in both the decoded RAW cache key and preview exposure anchor key.
-- **SHA-256 tamper protection**: `dcp_file` profiles are pinned and hashed via `PinnedSourceFile` (`<= 128 MiB`). If the file at `path` is missing or its SHA-256 no longer matches `edits.input_profile.sha256`, the cache entry is evicted and decoding fails explicitly rather than silently rendering with replaced bytes.
-- **Interactive WB**: linear 3×3 WB drag shortcut is automatically disabled when an input profile is active; half-size interactive preview uses the same DCP transform (flat-patch ΔE2000 `<= 0.5` vs full-size).
-- **Licensing**: RawLab never bundles Adobe DCPs and never scans external Adobe directories.
+Placed at `edits.input_profile` (nullable). Refer to [`lutools/docs/edit-json.md`](edit-json.md) and [`lutools/docs/edit-json-v25.schema.json`](edit-json-v25.schema.json):
 
----
+| Field | `dcp_file` | `dng_embedded` | Type / Notes |
+| :--- | :--- | :--- | :--- |
+| `source` | `"dcp_file"` | `"dng_embedded"` | Required selector |
+| `path` | Required string | Must be absent/`null` | Path to `.dcp` file |
+| `sha256` | Required 64-hex lowercase | Optional 64-hex lowercase | Binary profile SHA-256 digest |
+| `dng_profile_index` | Must be absent/`null` | Required integer (`0..1024`) | `0` = IFD0 primary; `>= 1` = `ExtraCameraProfiles` (tag `50933`) |
+| `profile_name` | Optional string | Optional string | Identity metadata |
+| `unique_camera_model` | Optional string | Optional string | Target model identifier |
+| `hue_sat_map` | Optional bool (default `true`) | Optional bool (default `true`) | Toggle `HueSatMap` |
+| `look_table` | Optional bool (default `true`) | Optional bool (default `true`) | Toggle `LookTable` |
+| `tone_curve` | Optional bool (default `false`) | Optional bool (default `false`) | Toggle `ToneCurve` |
 
-## 4. Schema v25, `RFB1` TLV & Read-Only C ABI
+### 3.2 Binary Params TLV (`RFB1` v1)
 
-- **Recipe JSON**: [edit-json-v25.schema.json](edit-json-v25.schema.json) adds optional `edits.input_profile` (`null` or absent = embedded matrix; default-elided so inactive recipes emit the lowest compatible schema version). See [edit-json.md](edit-json.md).
-- **`RFB1` Binary TLV** (SDR-only, rejected in HDR frames):
-  - `0x000E` `InputProfileSource` (`U32`: `0=None`, `1=DcpFile`, `2=DngEmbedded`)
-  - `0x000F` `InputProfilePath` (nullable `Utf8`)
-  - `0x0010` `InputProfileSha256` (nullable `Utf8`, 64-char lowercase hex)
-  - `0x0011` `InputProfileName` (nullable `Utf8`)
-  - `0x0012` `InputProfileCameraModel` (nullable `Utf8`)
-  - `0x0013` `InputProfileDngIndex` (`U32`)
-  - `0x0014` `InputProfileFlags` (`U32` bitmask: bit 0 `hue_sat_map`, bit 1 `look_table`, bit 2 `tone_curve`, max `0x07`)
-- **Read-only C ABI** (`sony2fuji_c.h`, no new `sony2fuji_session_set_*` setters):
-  - `sony2fuji_probe_camera_input_profile(dcp_path, raw_path, out_info)`
-  - `sony2fuji_list_dng_embedded_profiles(dng_path, out_json_blob)`
+Defined in [`lutools/src/domain/recipe/params_binary_tlv.h`](../src/domain/recipe/params_binary_tlv.h) and encoded/decoded via `sony2fuji_apply_params_binary`:
+
+| Tag | Field | Wire Type | Notes |
+| :--- | :--- | :--- | :--- |
+| `0x000E` | `input_profile.source` | `uint8` | `0 = none`, `1 = dcp_file`, `2 = dng_embedded` |
+| `0x000F` | `input_profile.path` | UTF-8 string | File path for `dcp_file` |
+| `0x0010` | `input_profile.sha256` | UTF-8 string | 64-char lowercase hex SHA-256 |
+| `0x0011` | `input_profile.dng_profile_index` | `int32` | `-1` if unset; `0..1024` for `dng_embedded` |
+| `0x0012` | `input_profile.profile_name` | UTF-8 string | Optional metadata |
+| `0x0013` | `input_profile.unique_camera_model` | UTF-8 string | Optional metadata |
+| `0x0014` | `input_profile` flags | `uint8` bitmask | Bit 0: `hue_sat_map`, Bit 1: `look_table`, Bit 2: `tone_curve` |
+
+## 4. C ABI & CLI Reference
+
+### 4.1 Read-Only C ABI (`sony2fuji_c.h`)
+
+| Symbol | Purpose |
+| :--- | :--- |
+| `sony2fuji_camera_input_profile_error` | Enum `SONY2FUJI_INPUT_PROFILE_OK` (`0`) .. `SONY2FUJI_INPUT_PROFILE_DNG_VERSION_TOO_NEW` (`13`) |
+| `sony2fuji_camera_input_profile_info` | Versioned (`SONY2FUJI_CAMERA_INPUT_PROFILE_INFO_VERSION == 1u`) metadata, illuminants, `SONY2FUJI_INPUT_PROFILE_FLAG_*` bitmask (`FORWARD_MATRIX`, `HUE_SAT_MAP`, `LOOK_TABLE`, `TONE_CURVE`), `matches_raw`, `raw_error_code`, `sha256_hex[65]` |
+| `sony2fuji_probe_camera_input_profile(dcp_path, raw_path, out_info)` | Probes standalone `.dcp` and optionally checks compatibility against `raw_path` |
+| `sony2fuji_list_dng_embedded_profiles(dng_path, out_json_blob)` | Lists embedded IFD0 + `ExtraCameraProfiles` entries as UTF-8 JSON (free with `sony2fuji_release_blob`) |
+
+### 4.2 CLI Diagnostics (`sony2fuji`)
+
+```bash
+sony2fuji --probe-input-profile <file.dcp> [--input <raw>] [--json]
+sony2fuji --list-dng-profiles <file.dng> [--json]
+```
