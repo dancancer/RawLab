@@ -1,4 +1,5 @@
 #include "core/wavelet_cache.h"
+#include "sony2fuji/ffi/sony2fuji_c.h"
 #include <chrono>
 #include <iostream>
 

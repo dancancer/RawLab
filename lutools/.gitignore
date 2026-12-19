@@ -32,6 +32,7 @@ cmake-build-*/
 !CMakeLists.txt
 !cmake/patch-libraw.cmake
 !cmake/libraw/libraw.cmake
+!tests/finalize.cmake
 
 # Compiled Object files
 *.o

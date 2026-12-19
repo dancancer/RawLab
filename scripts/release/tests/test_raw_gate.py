@@ -44,7 +44,13 @@ class Manifest(unittest.TestCase):
             self.assertNotIn(sample["file"], names)
 
     def test_ctest_registers_one_external_raw_test_per_manifest_entry(self):
-        cmake = (ROOT / "lutools/CMakeLists.txt").read_text(encoding="utf-8")
+        cmake = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in [
+                ROOT / "lutools/CMakeLists.txt",
+                *sorted((ROOT / "lutools/tests").rglob("CMakeLists.txt")),
+            ]
+        )
         self.assertIn('"${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/raw-gate-samples.json"', cmake)
         block = cmake[cmake.index("NAME raw_gate_${rawlab_raw_gate_id}"):]
         self.assertRegex(block[:400], r"LABELS raw external_raw raw_gate ci_macos_arm64 ci_macos_x86_64\n")
