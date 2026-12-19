@@ -1,7 +1,7 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "native_gpu_test_support.h"
-#include "core/wavelet_denoise.h"
-#include "core/photo_lut.h"
+#include "domain/effects/wavelet_denoise.h"
+#include "domain/color/photo_lut.h"
 #include "sony2fuji/lut_applicator.h"
 #include <cassert>
 #include <cmath>

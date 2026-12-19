@@ -1,6 +1,6 @@
-#include "core/photo_effects.h"
-#include "core/photo_film_optics.h"
-#include "core/photo_geometry.h"
+#include "domain/effects/photo_effects.h"
+#include "domain/effects/photo_film_optics.h"
+#include "domain/geometry/photo_geometry.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "native_gpu_test_support.h"
 

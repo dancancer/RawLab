@@ -1,6 +1,6 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
-#include "core/jpeg_size_estimate.h"
+#include "codecs/raster/jpeg_size_estimate.h"
 #include "ffi/sony2fuji_c_internal.h"
 
 #include <cstring>

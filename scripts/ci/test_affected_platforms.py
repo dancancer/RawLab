@@ -66,7 +66,7 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(selection.platforms_for("RawLabMac/tests/ax-gate.sh"), {"macos", "ios"})
 
     def test_shared_code_tooling_and_ci_workflows_select_every_platform(self):
-        for path in ("lutools/src/core/raw_processor.cpp", "Shared/LookLibrary.swift",
+        for path in ("lutools/src/codecs/raw/raw_processor.cpp", "Shared/LookLibrary.swift",
                      "Shared/version.json", "scripts/version/generate.py",
                      "scripts/ci/native_cache.py", ".github/workflows/ci.yml",
                      ".github/workflows/pr-cache-cleanup.yml", ".github/actionlint.yaml",
@@ -637,7 +637,7 @@ class EditSelectionOutputTests(unittest.TestCase):
 class CoreCtestSelectionTests(unittest.TestCase):
     """Core-touching automatic models runs add one arm64 core CTest row; nothing else does."""
 
-    CORE = ("lutools/src/core/pipeline.cpp", "lutools/include/sony2fuji_c_api.h", "lutools/tests/viewport_roi_tests.cpp",
+    CORE = ("lutools/src/pipeline/sdr/pipeline.cpp", "lutools/include/sony2fuji_c_api.h", "lutools/tests/viewport_roi_tests.cpp",
             "lutools/CMakeLists.txt", "lutools/cmake/lens-dependencies.json", "lutools/examples/DJI_20250602164503_0444_D.DNG",
             "lutools/docs/edit-json-v3.schema.json", "lutools/x3f-bridge/Cargo.lock", "lutools/lutprep/dcp.py",
             "lutools/requirements-lutprep.txt", "lutools/third_party/lensfun/README.md",
@@ -703,7 +703,7 @@ class CoreCtestSelectionTests(unittest.TestCase):
 
     def test_core_changes_add_the_ctest_row_to_automatic_models_runs(self):
         for event_name, event in (("pull_request", pull(action="synchronize")), ("push", {})):
-            for path in ("lutools/src/core/pipeline.cpp", "Shared/BundledLooks/RawLab_look_2383_sRGB_v1.cube",
+            for path in ("lutools/src/pipeline/sdr/pipeline.cpp", "Shared/BundledLooks/RawLab_look_2383_sRGB_v1.cube",
                          "RawLabMac/build.sh"):
                 with self.subTest(event=event_name, path=path):
                     values = self.outputs(event_name, event, changed=["docs/process/ci.md", path])
@@ -725,7 +725,7 @@ class CoreCtestSelectionTests(unittest.TestCase):
         self.assertEqual(values["macos_matrix"], [self.ARM, self.CTEST])
 
     def test_drafts_release_gates_and_manual_runs_keep_their_coverage(self):
-        core = ["lutools/src/core/pipeline.cpp"]
+        core = ["lutools/src/pipeline/sdr/pipeline.cpp"]
         draft = self.outputs("pull_request", pull(draft=True, action="opened"), changed=core)
         self.assertEqual((draft["core_ctest"], draft["macos_matrix"]), ("false", [self.ARM]))
         release = self.outputs("pull_request", pull(base="main", head="release/1.0.0", action="synchronize"), changed=core)
@@ -938,7 +938,7 @@ class D3D11BuildSelectionTests(unittest.TestCase):
 
     def test_automatic_selection_tracks_only_standalone_d3d11_inputs(self):
         inputs = {
-            "lutools/src/core/photo_effects.cpp": True,
+            "lutools/src/domain/effects/photo_effects.cpp": True,
             "lutools/src/gpu/d3d11_photo.cpp": True,
             "lutools/include/sony2fuji/common.h": True,
             "lutools/third_party/nlohmann/json.hpp": True,
@@ -947,11 +947,11 @@ class D3D11BuildSelectionTests(unittest.TestCase):
             "RawLabWindows/tests/native/d3d11/check-mutations.ps1": True,
             # 目录级说明文件不选任何平台，也就不能单独选中这次构建（否则 CI result 会因 Windows job 被跳过而误红）。
             "RawLabWindows/tests/native/d3d11/AGENTS.md": False,
-            "lutools/src/core/AGENTS.md": False,
+            "lutools/src/domain/effects/AGENTS.md": False,
             "lutools/src/gpu/CLAUDE.md": False,
             "lutools/include/AGENTS.md": False,
             "RawLabWindows/src/Rendering/Renderer.cs": False,
-            "lutools/src/ai/directml_device.cpp": False,
+            "lutools/src/backends/ai/directml_device.cpp": False,
             "Shared/specs/adjustments.json": False,
             "docs/process/ci.md": False,
         }
@@ -963,7 +963,7 @@ class D3D11BuildSelectionTests(unittest.TestCase):
                     if expected:
                         self.assertEqual(values["windows"], "true")
         mixed = self.outputs("pull_request", pull(action="synchronize"),
-                             changed=["lutools/src/core/AGENTS.md", "RawLabWindows/README.md"])
+                             changed=["lutools/src/domain/effects/AGENTS.md", "RawLabWindows/README.md"])
         self.assertEqual(mixed["d3d11_build"], "false")
 
     def test_analog_d3d11_shader_header_alone_selects_the_standalone_d3d11_build(self):
@@ -1007,7 +1007,7 @@ class D3D11ShaderSelectionTests(unittest.TestCase):
             "lutools/src/analog/gpu/d3d11_analog.cpp": False,
             "lutools/src/gpu/nested/extra_shader.h": False,
             "lutools/src/gpu/AGENTS.md": False,
-            "lutools/src/core/photo_effects.cpp": False,
+            "lutools/src/domain/effects/photo_effects.cpp": False,
             "lutools/docs/shader-notes.md": False,
             "RawLabWindows/native/CMakeLists.txt": False,
             "docs/process/shader.md": False,
@@ -1112,7 +1112,7 @@ class LocalRunnerRoutingTests(unittest.TestCase):
     RUN = "43556316863"
     APPLE = f"rawlab-apple-{RUN}"
     WINDOWS = f"rawlab-windows-{RUN}"
-    CHANGED = ["lutools/src/core/pipeline.cpp"]
+    CHANGED = ["lutools/src/pipeline/sdr/pipeline.cpp"]
 
     def outputs(self, event_name, event, variable=None, run_id=RUN, repository=OWN, changed=None,
                 ref="refs/heads/feature/x", tested_tree=None):
@@ -1797,7 +1797,7 @@ class TreeReuseEligibilityTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(selection.cache_key_input(path))
                 self.assertIn("exact cache key inputs changed", self.blocker(paths=("README.md", path)))
-        for path in ("lutools/src/core/pipeline.cpp", "RawLabMac/Sources/Editor/A.swift", "RawLabMac/tests/editing/edit-model.sh",
+        for path in ("lutools/src/pipeline/sdr/pipeline.cpp", "RawLabMac/Sources/Editor/A.swift", "RawLabMac/tests/editing/edit-model.sh",
                      "lutools/third_party/lensfun/data/db/x.xml", "lutools/cmake/README", "RawLabAndroid/app/src/main/A.kt",
                      "scripts/ci/test_workflow.py", ".github/workflows/ci-retry.yml", "Shared/assets-manifest.jsonx"):
             with self.subTest(path=path):
@@ -1906,7 +1906,7 @@ class TreeReuseSelectionOutputTests(unittest.TestCase):
             values = dict(line.split("=", 1) for line in output_path.read_text().splitlines())
             return values, calls, log.getvalue()
 
-    CORE_AND_WINDOWS = ("lutools/src/core/pipeline.cpp", "RawLabWindows/App.xaml.cs")
+    CORE_AND_WINDOWS = ("lutools/src/pipeline/sdr/pipeline.cpp", "RawLabWindows/App.xaml.cs")
 
     def test_a_development_push_reuses_a_run_that_covered_its_own_selection(self):
         values, calls, log = self.outputs("push", {}, selection.REUSE_REF, self.CORE_AND_WINDOWS,

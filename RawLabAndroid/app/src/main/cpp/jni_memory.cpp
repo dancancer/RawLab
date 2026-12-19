@@ -1,5 +1,5 @@
 #include <jni.h>
-#include "gpu/gpu_memory_budget.h"
+#include "base/gpu_memory_budget.h"
 
 #include <cstdint>
 

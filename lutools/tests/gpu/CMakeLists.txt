@@ -154,7 +154,7 @@ if(NOT IOS AND NOT ANDROID)
         NAME gpu_gles_lut_binding
         TARGET gles_lut_binding_tests
         SOURCES tests/gles_lut_binding_tests.cpp
-            src/gpu/gles_lut.cpp src/gpu/lut_gpu.cpp src/core/lut_applicator.cpp src/core/lut_parser.cpp
+            src/gpu/gles_lut.cpp src/gpu/lut_gpu.cpp src/domain/color/lut_applicator.cpp src/domain/color/lut_parser.cpp
         INCLUDES tests/gles_stub
         LIBRARIES ${gles_stub_libs}
         DEFINES ${gles_stub_defs}
@@ -178,7 +178,7 @@ if(NOT IOS AND NOT ANDROID)
     rawlab_add_test(
         NAME compute_denoise_reuse
         SOURCES tests/compute_denoise_reuse_tests.cpp
-            src/gpu/compute_denoise.cpp src/gpu/gles_denoise.cpp src/core/photo_effects.cpp
+            src/gpu/compute_denoise.cpp src/gpu/gles_denoise.cpp src/domain/effects/photo_effects.cpp
         INCLUDES tests/gles_stub
         LIBRARIES ${gles_stub_libs}
         DEFINES ${compute_reuse_defs}
@@ -189,16 +189,16 @@ if(NOT IOS AND NOT ANDROID)
         set(gles_photo_sources
             src/gpu/gles_photo.cpp src/gpu/gles_denoise.cpp src/gpu/compute_denoise.cpp
             src/gpu/denoise.cpp src/gpu/eaw_gpu.cpp src/gpu/gles_lut.cpp src/gpu/lut_gpu.cpp
-            src/core/chroma_denoise.cpp src/core/lut_applicator.cpp src/core/lut_parser.cpp
-            src/core/color_converter.cpp src/core/photo_color.cpp src/core/photo_effects.cpp
-            src/core/photo_tone_controls.cpp src/core/photo_basic_controls_v3.cpp
-            src/core/dcp_look.cpp src/core/pinned_source_file.cpp
-            src/core/photo_atmosphere.cpp src/core/simd_hwy.cpp src/core/photo_color_grading.cpp src/core/photo_tone_curve.cpp
-            src/core/photo_calibration.cpp src/core/photo_point_color.cpp src/core/photo_selective_color.cpp
-            src/core/photo_bw_mixer.cpp src/core/photo_sharpen_v2.cpp src/core/photo_defringe.cpp
-            src/core/photo_film_optics.cpp src/core/photo_local_masks.cpp src/core/photo_spot_heal.cpp
-            src/core/photo_geometry.cpp src/core/analog_registry.cpp src/core/analog_loader.cpp
-            src/gpu/gpu_memory_budget.cpp src/core/gpu_execution_plan.cpp src/core/photo_gpu_stages.cpp)
+            src/pipeline/sdr/chroma_denoise.cpp src/domain/color/lut_applicator.cpp src/domain/color/lut_parser.cpp
+            src/domain/color/color_converter.cpp src/domain/color/photo_color.cpp src/domain/effects/photo_effects.cpp
+            src/domain/tone/photo_tone_controls.cpp src/domain/tone/photo_basic_controls_v3.cpp
+            src/domain/color/dcp_look.cpp src/base/pinned_source_file.cpp
+            src/domain/effects/photo_atmosphere.cpp src/backends/cpu_hwy/simd_hwy.cpp src/domain/color/photo_color_grading.cpp src/domain/tone/photo_tone_curve.cpp
+            src/domain/color/photo_calibration.cpp src/domain/color/photo_point_color.cpp src/domain/color/photo_selective_color.cpp
+            src/domain/color/photo_bw_mixer.cpp src/domain/effects/photo_sharpen_v2.cpp src/domain/effects/photo_defringe.cpp
+            src/domain/effects/photo_film_optics.cpp src/domain/effects/photo_local_masks.cpp src/domain/effects/photo_spot_heal.cpp
+            src/domain/geometry/photo_geometry.cpp src/pipeline/sdr/analog_registry.cpp src/pipeline/sdr/analog_loader.cpp
+            src/base/gpu_memory_budget.cpp src/domain/gpu_plan/gpu_execution_plan.cpp src/domain/gpu_plan/photo_gpu_stages.cpp)
         rawlab_add_test(
             NAME gpu_gles_photo_pixel
             TARGET gles_photo_pixel_tests
@@ -274,7 +274,7 @@ if(NOT IOS AND NOT ANDROID)
     endif()
     rawlab_add_test(
         NAME d3d11_shader_cache
-        SOURCES tests/d3d11_shader_cache_tests.cpp src/core/atomic_output_transaction.cpp
+        SOURCES tests/d3d11_shader_cache_tests.cpp src/base/atomic_output_transaction.cpp
         LIBRARIES ${d3d11_cache_libs}
         COMPILE_OPTIONS ${d3d11_cache_opts}
         LABELS gpu d3d11 ci_macos_arm64 ci_macos_x86_64 ci_windows
@@ -288,7 +288,7 @@ if(NOT IOS AND NOT ANDROID)
             NAME gpu_metal_lut_init_retry
             TARGET metal_lut_init_retry_tests
             SOURCES tests/metal_lut_init_retry_tests.mm
-                src/gpu/lut_gpu.cpp src/core/lut_applicator.cpp src/core/lut_parser.cpp
+                src/gpu/lut_gpu.cpp src/domain/color/lut_applicator.cpp src/domain/color/lut_parser.cpp
                 "${SONY2FUJI_METAL_EMBEDDED_CPP}"
             LIBRARIES ${metal_retry_libs}
             COMPILE_OPTIONS -UNDEBUG "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"
@@ -298,7 +298,7 @@ if(NOT IOS AND NOT ANDROID)
             NAME gpu_metal_lut_bounds
             TARGET metal_lut_bounds_tests
             SOURCES tests/metal_lut_bounds_tests.mm
-                src/gpu/lut_gpu.cpp src/core/lut_applicator.cpp src/core/lut_parser.cpp
+                src/gpu/lut_gpu.cpp src/domain/color/lut_applicator.cpp src/domain/color/lut_parser.cpp
                 "${SONY2FUJI_METAL_EMBEDDED_CPP}"
             LIBRARIES ${metal_retry_libs}
             COMPILE_OPTIONS -UNDEBUG "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"
@@ -322,7 +322,7 @@ if(NOT IOS AND NOT ANDROID)
     rawlab_add_test(
         NAME lut_gpu_no_backend
         SOURCES tests/lut_gpu_no_backend_tests.cpp
-            src/gpu/lut_gpu.cpp src/core/lut_applicator.cpp src/core/lut_parser.cpp
+            src/gpu/lut_gpu.cpp src/domain/color/lut_applicator.cpp src/domain/color/lut_parser.cpp
         LIBRARIES ${no_backend_libs}
         DEFINES ${no_backend_defs}
         COMPILE_OPTIONS ${no_backend_opts}

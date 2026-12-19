@@ -1,9 +1,10 @@
 #include "ffi/session_internal.h"
 
-#include "core/agent_scopes.h"
-#include "core/bsh_diagnostics.h"
-#include "gpu/image_stats.h"
-#include "platform/display_image.h"
+#include "domain/recipe/agent_scopes.h"
+#include "domain/recipe/bsh_diagnostics.h"
+#include "base/image_stats.h"
+#include "codecs/raster/display_image.h"
+#include "pipeline/sdr/gpu_capabilities.h"
 
 #include <algorithm>
 #include <cmath>
@@ -163,7 +164,7 @@ sony2fuji_status sony2fuji_analyze_image(
         // These pixels already live on the CPU. Upload/readback costs more than
         // the optimized counting loop on measured Apple Silicon workloads.
         const bool complete = mode == SONY2FUJI_GPU_FORCE &&
-            sony2fuji::computeImageStatsMetal(view, stats, clipping_mask != nullptr);
+            sony2fuji::computeImageStatsGpuMetal(view, stats, clipping_mask != nullptr);
         if (!complete) {
             if (mode == SONY2FUJI_GPU_FORCE) return SONY2FUJI_STATUS_PROCESSING_ERROR;
             if (!sony2fuji::computeImageStatsCPU(view, stats, clipping_mask != nullptr)) {

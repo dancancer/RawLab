@@ -1,9 +1,9 @@
-#include "core/gpu_execution_plan.h"
-#include "core/hdr_detail.h"
-#include "core/hdr_rendering.h"
-#include "core/processing_cancellation.h"
+#include "domain/gpu_plan/gpu_execution_plan.h"
+#include "domain/hdr/hdr_detail.h"
+#include "pipeline/hdr/hdr_rendering.h"
+#include "base/processing_cancellation.h"
 #include "gpu/hdr_gpu.h"
-#include "gpu/gpu_memory_budget.h"
+#include "base/gpu_memory_budget.h"
 #include "gpu/hdr_gpu_bands.h"
 
 #include <atomic>

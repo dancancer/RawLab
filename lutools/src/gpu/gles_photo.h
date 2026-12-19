@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/gpu_execution_report.h"
+#include "domain/gpu_plan/gpu_execution_report.h"
 #include "gpu/device_retry.h"
 #include "gpu/photo_gpu.h"
 #include <memory>

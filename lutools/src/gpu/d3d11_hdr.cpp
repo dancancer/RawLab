@@ -5,19 +5,19 @@
 #include "gpu/d3d11_hdr_shader.h"
 #include "gpu/d3d11_allocator.h"
 #include "gpu/d3d11_recovery.h"
-#include "gpu/gpu_memory_budget.h"
+#include "base/gpu_memory_budget.h"
 #include "gpu/d3d11_shader_cache.h"
 #include "gpu/device_retry.h"
-#include "core/hdr_look.h"
-#include "core/photo_geometry.h"
-#include "core/processing_cancellation.h"
+#include "domain/hdr/hdr_look.h"
+#include "domain/geometry/photo_geometry.h"
+#include "base/processing_cancellation.h"
 
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <dxgi.h>
 #include <dxgi1_3.h>
 #include "gpu/dxgi_adapter_policy.h"
-#include "gpu/simulated_vram.h"
+#include "base/simulated_vram.h"
 #include <wrl/client.h>
 
 #include <algorithm>

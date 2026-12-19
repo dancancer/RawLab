@@ -4,11 +4,11 @@
 // 带规划、带内 ROI 合成与跨带污点源切片与 D3D11 T2（PR #990）逐项一致，后端只负责
 // “上传一带 → 跑既有着色器 → 读回输出行”。全部数学仍走 core/ 与既有描述符打包函数。
 
-#include "core/photo_geometry.h"
-#include "core/photo_local_masks.h"
-#include "core/photo_spot_heal.h"
-#include "core/processing_cancellation.h"
-#include "core/render_params.h"
+#include "domain/geometry/photo_geometry.h"
+#include "domain/effects/photo_local_masks.h"
+#include "domain/effects/photo_spot_heal.h"
+#include "base/processing_cancellation.h"
+#include "domain/recipe/render_params.h"
 #include "gpu/photo_bands.h"
 #include "gpu/photo_gpu.h"
 #include "gpu/photo_local_masks_shader.h"

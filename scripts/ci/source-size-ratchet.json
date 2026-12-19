@@ -91,41 +91,29 @@
     "lutools/src/analog/gpu/gles_analog_shaders.h": 1101,
     "lutools/src/analog/gpu/metal_analog.mm": 1378,
     "lutools/src/analog/gpu/metal_analog_shaders.h": 1126,
-    "lutools/src/cli/agent_commands.cpp": 1866,
-    "lutools/src/core/adjustment_transfer.cpp": 2866,
-    "lutools/src/core/batch_journal.cpp": 1142,
-    "lutools/src/core/camera_input_profile.cpp": 1244,
-    "lutools/src/core/diagnostics.cpp": 999,
-    "lutools/src/core/edit_recipe_json.cpp": 1856,
-    "lutools/src/core/edit_store_legacy_canon.cpp": 1501,
-    "lutools/src/core/edit_store_sqlite.cpp": 2748,
-    "lutools/src/core/edit_store_strict_json.cpp": 1447,
-    "lutools/src/core/gui_store_validation.cpp": 971,
-    "lutools/src/core/hdr_hwy.cpp": 906,
-    "lutools/src/core/hdr_jpeg.cpp": 1450,
-    "lutools/src/core/hdr_pipeline.cpp": 1587,
-    "lutools/src/core/hdr_rendering.cpp": 1127,
-    "lutools/src/core/params_binary_tlv.cpp": 2185,
-    "lutools/src/core/photo_atmosphere.cpp": 852,
-    "lutools/src/core/photo_local_masks.cpp": 1644,
-    "lutools/src/core/photo_pipeline_post_look.cpp": 1048,
-    "lutools/src/core/photo_spot_heal.cpp": 900,
-    "lutools/src/core/pipeline_probes.cpp": 1328,
-    "lutools/src/core/pipeline_render.cpp": 955,
-    "lutools/src/core/pipeline_roi.cpp": 974,
-    "lutools/src/core/raw_focus_point.cpp": 1404,
-    "lutools/src/core/raw_processor.cpp": 2771,
-    "lutools/src/core/scopes.cpp": 928,
-    "lutools/src/core/sony_ptpip.cpp": 1673,
-    "lutools/src/core/sony_ptpip_session.cpp": 1637,
-    "lutools/src/core/tiff_metadata.cpp": 1570,
-    "lutools/src/core/tiff_raster_decoder.h": 839,
-    "lutools/src/core/wavelet_denoise.cpp": 1449,
-    "lutools/src/core/xmp_import.cpp": 2486,
+    "lutools/src/backends/cpu_hwy/hdr_hwy.cpp": 906,
+    "lutools/src/codecs/hdr/hdr_image_apple.mm": 1858,
+    "lutools/src/codecs/hdr/hdr_jpeg.cpp": 1450,
+    "lutools/src/codecs/raster/display_image_windows.cpp": 1451,
+    "lutools/src/codecs/raster/tiff_metadata.cpp": 1570,
+    "lutools/src/codecs/raster/tiff_raster_decoder.h": 839,
+    "lutools/src/codecs/raster/xmp_import.cpp": 2486,
+    "lutools/src/domain/color/camera_input_profile.cpp": 1244,
+    "lutools/src/domain/color/scopes.cpp": 928,
+    "lutools/src/domain/effects/photo_atmosphere.cpp": 852,
+    "lutools/src/domain/effects/photo_local_masks.cpp": 1644,
+    "lutools/src/domain/effects/photo_spot_heal.cpp": 900,
+    "lutools/src/domain/geometry/raw_focus_point.cpp": 1404,
+    "lutools/src/domain/recipe/edit_recipe_json.cpp": 1856,
+    "lutools/src/domain/recipe/params_binary_tlv.cpp": 2185,
+    "lutools/src/domain/store/batch_journal.cpp": 1142,
+    "lutools/src/domain/store/diagnostics.cpp": 999,
+    "lutools/src/domain/store/edit_store_legacy_canon.cpp": 1501,
+    "lutools/src/domain/store/edit_store_strict_json.cpp": 1447,
+    "lutools/src/domain/store/gui_store_validation.cpp": 971,
     "lutools/src/ffi/domain_c.cpp": 1175,
     "lutools/src/ffi/edit_recipe.cpp": 1643,
     "lutools/src/ffi/session_render_ffi.cpp": 1206,
-    "lutools/src/ffi/sony2fuji_hdr.cpp": 2502,
     "lutools/src/ffi/sony_ptpip_c.cpp": 1080,
     "lutools/src/gpu/d3d11_hdr.cpp": 1733,
     "lutools/src/gpu/d3d11_photo.cpp": 4654,
@@ -141,8 +129,15 @@
     "lutools/src/gpu/metal_photo.mm": 5265,
     "lutools/src/gpu/photo_local_masks_shader.h": 1191,
     "lutools/src/gpu/photo_metal_shaders.h": 2711,
-    "lutools/src/platform/display_image_windows.cpp": 1451,
-    "lutools/src/platform/hdr_image_apple.mm": 1858,
+    "lutools/src/pipeline/hdr/hdr_pipeline.cpp": 1587,
+    "lutools/src/pipeline/hdr/hdr_rendering.cpp": 1127,
+    "lutools/src/pipeline/sdr/photo_pipeline_post_look.cpp": 1048,
+    "lutools/src/pipeline/sdr/pipeline_probes.cpp": 1328,
+    "lutools/src/pipeline/sdr/pipeline_render.cpp": 955,
+    "lutools/src/pipeline/sdr/pipeline_roi.cpp": 974,
+    "lutools/src/pipeline/sdr/wavelet_denoise.cpp": 1449,
+    "lutools/src/pipeline/tether/sony_ptpip.cpp": 1673,
+    "lutools/src/pipeline/tether/sony_ptpip_session.cpp": 1637,
     "lutools/src/platform/utf8_nfc.h": 1017,
     "lutools/tools/abi-layout/generate_abi_layout.cpp": 1668,
     "scripts/assets/package_ai_models.py": 940,
@@ -424,16 +419,6 @@
     "lutools/cmake/build-lens-dependencies.py": {
       "main": 172
     },
-    "lutools/src/ai/ai_session.cpp": {
-      "prepare": 227
-    },
-    "lutools/src/ai/ansel_runtime.cpp": {
-      "denoiseAnsel": 153
-    },
-    "lutools/src/ai/dualdn_runtime.cpp": {
-      "denoiseRaw": 173,
-      "denoiseRgb": 232
-    },
     "lutools/src/analog/analog_provider.cpp": {
       "buildNegativeScanKernelParams": 293
     },
@@ -453,9 +438,25 @@
       "runDiffusionMetalImpl": 185,
       "runFilmMetalImpl": 498
     },
-    "lutools/src/cli/agent_commands.cpp": {
-      "renderHDR": 166,
-      "runAgentCommand": 1237
+    "lutools/src/backends/ai/ai_session.cpp": {
+      "prepare": 227
+    },
+    "lutools/src/backends/ai/ansel_runtime.cpp": {
+      "denoiseAnsel": 153
+    },
+    "lutools/src/backends/ai/dualdn_runtime.cpp": {
+      "denoiseRaw": 173,
+      "denoiseRgb": 232
+    },
+    "lutools/src/backends/cpu_hwy/lut_hwy.cpp": {
+      "applyLutTrilinearImpl": 176,
+      "applyLutTetrahedralImpl": 178
+    },
+    "lutools/src/base/cpu_executor.cpp": {
+      "executeWithChunkStealing": 174
+    },
+    "lutools/src/base/pinned_source_file.cpp": {
+      "pinAndStream": 320
     },
     "lutools/src/cli/ipc_takeover_client.h": {
       "sendNdjsonRequest": 151
@@ -463,171 +464,110 @@
     "lutools/src/cli/main.cpp": {
       "parseArguments": 157
     },
-    "lutools/src/core/adjustment_transfer.cpp": {
-      "recipeToTransferPayload": 346,
-      "prepareTransferJson": 576
+    "lutools/src/codecs/hdr/hdr_heif.cpp": {
+      "openHEIFRows": 206
     },
-    "lutools/src/core/bsh_diagnostics.cpp": {
-      "diagnosePixelBuffer": 308
+    "lutools/src/codecs/hdr/hdr_image_apple.mm": {
+      "decodeAppleProRAWRegion": 162
     },
-    "lutools/src/core/cpu_executor.cpp": {
-      "executeWithChunkStealing": 174
+    "lutools/src/codecs/hdr/hdr_jpeg.cpp": {
+      "validateDualMetadata": 165,
+      "openJPEGRows": 230
     },
-    "lutools/src/core/dcp_compiler.cpp": {
+    "lutools/src/codecs/raster/display_image.cpp": {
+      "loadDisplayImageApple": 205
+    },
+    "lutools/src/codecs/raster/display_image_windows.cpp": {
+      "prepareImage": 165
+    },
+    "lutools/src/codecs/raster/image_encoder.cpp": {
+      "savePNG": 153
+    },
+    "lutools/src/codecs/raster/tiff_encoder.cpp": {
+      "writeTiff16Impl": 276
+    },
+    "lutools/src/codecs/raster/tiff_metadata.cpp": {
+      "parseExifDirectory": 214,
+      "parseIsoBmffMetadata": 179
+    },
+    "lutools/src/codecs/raster/tiff_raster_decoder.h": {
+      "inspectTiff": 264,
+      "decodeTiffThumbnail8": 161
+    },
+    "lutools/src/codecs/raster/xmp_import.cpp": {
+      "runImportPipeline": 892
+    },
+    "lutools/src/codecs/raw/rendered_dng.cpp": {
+      "saveRenderedDNGRows": 248
+    },
+    "lutools/src/domain/color/dcp_compiler.cpp": {
       "compileImpl": 157
     },
-    "lutools/src/core/edit_recipe_json.cpp": {
+    "lutools/src/domain/color/lut_parser.cpp": {
+      "loadFromData": 207
+    },
+    "lutools/src/domain/color/scopes.cpp": {
+      "computeScopesBuffer": 374,
+      "renderScopeTrace": 176
+    },
+    "lutools/src/domain/effects/photo_atmosphere.cpp": {
+      "applyTexture": 186
+    },
+    "lutools/src/domain/effects/photo_local_masks.cpp": {
+      "evalComponentWeightCpu": 208,
+      "applyLocalMasks": 338
+    },
+    "lutools/src/domain/effects/photo_sharpen_v2.cpp": {
+      "applySharpenV2": 223
+    },
+    "lutools/src/domain/effects/photo_spot_heal.cpp": {
+      "resolveSpotHealSources": 176,
+      "applySpotHeal": 198
+    },
+    "lutools/src/domain/geometry/raw_focus_point.cpp": {
+      "projectFocusPoint": 180
+    },
+    "lutools/src/domain/gpu_plan/gpu_execution_plan.cpp": {
+      "planGpuExecution": 159
+    },
+    "lutools/src/domain/recipe/bsh_diagnostics.cpp": {
+      "diagnosePixelBuffer": 308
+    },
+    "lutools/src/domain/recipe/edit_recipe_json.cpp": {
       "readCommonEdits": 194,
       "readLocalMasks": 228,
       "readCameraDevelopment": 152,
       "parseHdrState": 232,
       "parseSdrState": 529
     },
-    "lutools/src/core/edit_store_gui_bridge.cpp": {
+    "lutools/src/domain/recipe/params_binary_tlv.cpp": {
+      "encodeFullSnapshot": 243,
+      "decodeEditStateBinaryFrame": 1220
+    },
+    "lutools/src/domain/store/edit_store_gui_bridge.cpp": {
       "savePresetWithJsonBridge": 174,
       "syncEditWithJsonBridge": 265
     },
-    "lutools/src/core/edit_store_legacy_canon.cpp": {
+    "lutools/src/domain/store/edit_store_legacy_canon.cpp": {
       "canonicalizeAppleState": 166,
       "canonicalizeWindowsRecord": 237,
       "canonicalizeAndroidPropertiesRecord": 371,
       "buildWindowsFallbackRecordFromCanonical": 215
     },
-    "lutools/src/core/edit_store_sqlite.cpp": {
-      "ensureEditsOpenLocked": 196,
-      "migrateLegacyEditsInTxLocked": 446,
-      "createEditSnapshotJson": 166,
-      "upsertPresetJson": 152
-    },
-    "lutools/src/core/edit_store_strict_json.cpp": {
+    "lutools/src/domain/store/edit_store_strict_json.cpp": {
       "parseValue": 158,
       "validateFilmEmulsionObject": 177,
       "validateTransferValues": 351
     },
-    "lutools/src/core/gpu_execution_plan.cpp": {
-      "planGpuExecution": 159
-    },
-    "lutools/src/core/gui_store_macos.cpp": {
+    "lutools/src/domain/store/gui_store_macos.cpp": {
       "buildMacEditState": 209,
       "buildMacBridgeUpdate": 245
     },
-    "lutools/src/core/gui_store_validation.cpp": {
+    "lutools/src/domain/store/gui_store_validation.cpp": {
       "parseAndValidateAdjustments": 715
     },
-    "lutools/src/core/gui_store_windows.cpp": {
+    "lutools/src/domain/store/gui_store_windows.cpp": {
       "buildWindowsBridgeUpdate": 380
-    },
-    "lutools/src/core/hdr_detail.cpp": {
-      "renderHDRDetailRange": 156
-    },
-    "lutools/src/core/hdr_jpeg.cpp": {
-      "validateDualMetadata": 165,
-      "openJPEGRows": 230
-    },
-    "lutools/src/core/hdr_pipeline.cpp": {
-      "decodeCameraRawInternal": 203
-    },
-    "lutools/src/core/hdr_stream.cpp": {
-      "encodeStream": 173
-    },
-    "lutools/src/core/image_encoder.cpp": {
-      "savePNG": 153
-    },
-    "lutools/src/core/lut_hwy.cpp": {
-      "applyLutTrilinearImpl": 176,
-      "applyLutTetrahedralImpl": 178
-    },
-    "lutools/src/core/lut_parser.cpp": {
-      "loadFromData": 207
-    },
-    "lutools/src/core/params_binary_tlv.cpp": {
-      "encodeFullSnapshot": 243,
-      "decodeEditStateBinaryFrame": 1220
-    },
-    "lutools/src/core/photo_atmosphere.cpp": {
-      "applyTexture": 186
-    },
-    "lutools/src/core/photo_local_masks.cpp": {
-      "evalComponentWeightCpu": 208,
-      "applyLocalMasks": 338
-    },
-    "lutools/src/core/photo_pipeline_look.cpp": {
-      "applyPhotoLook": 169
-    },
-    "lutools/src/core/photo_pipeline_post_look.cpp": {
-      "applyFusedSpatialTail": 530
-    },
-    "lutools/src/core/photo_pipeline_stages.cpp": {
-      "runCpuStageChain": 410
-    },
-    "lutools/src/core/photo_sharpen_v2.cpp": {
-      "applySharpenV2": 223
-    },
-    "lutools/src/core/photo_spot_heal.cpp": {
-      "resolveSpotHealSources": 176,
-      "applySpotHeal": 198
-    },
-    "lutools/src/core/pinned_source_file.cpp": {
-      "pinAndStream": 320
-    },
-    "lutools/src/core/pipeline_gpu_dispatch.cpp": {
-      "dispatchGpuOrCpuStages": 297
-    },
-    "lutools/src/core/pipeline_probes.cpp": {
-      "sampleWbProbe": 199,
-      "renderMaskOverlayWithOptions": 789
-    },
-    "lutools/src/core/pipeline_query.cpp": {
-      "supportsFastFullResGpu": 260
-    },
-    "lutools/src/core/pipeline_raw.cpp": {
-      "loadRawImage": 322
-    },
-    "lutools/src/core/pipeline_render.cpp": {
-      "preflightAndResolveSource": 193,
-      "prepareWorkingPixelsAndFieldCaches": 513
-    },
-    "lutools/src/core/pipeline_roi.cpp": {
-      "processPreviewRoi": 890
-    },
-    "lutools/src/core/pipeline_state.cpp": {
-      "applyEditStateBinary": 163
-    },
-    "lutools/src/core/raw_focus_point.cpp": {
-      "projectFocusPoint": 180
-    },
-    "lutools/src/core/raw_processor.cpp": {
-      "process": 272,
-      "applyCameraAIHighlightProtectionROI": 448
-    },
-    "lutools/src/core/rendered_dng.cpp": {
-      "saveRenderedDNGRows": 248
-    },
-    "lutools/src/core/scopes.cpp": {
-      "computeScopesBuffer": 374,
-      "renderScopeTrace": 176
-    },
-    "lutools/src/core/sony_ptpip_session.cpp": {
-      "computeIncrementalScan": 156,
-      "advanceAfterOpSuccess": 310
-    },
-    "lutools/src/core/tiff_encoder.cpp": {
-      "writeTiff16Impl": 276
-    },
-    "lutools/src/core/tiff_metadata.cpp": {
-      "parseExifDirectory": 214,
-      "parseIsoBmffMetadata": 179
-    },
-    "lutools/src/core/tiff_raster_decoder.h": {
-      "inspectTiff": 264,
-      "decodeTiffThumbnail8": 161
-    },
-    "lutools/src/core/wavelet_denoise.cpp": {
-      "applyWaveletDenoise": 230,
-      "prepareWaveletRoiAnalysis": 488
-    },
-    "lutools/src/core/xmp_import.cpp": {
-      "runImportPipeline": 892
     },
     "lutools/src/ffi/edit_recipe.cpp": {
       "fromCoreEditState": 172,
@@ -708,17 +648,54 @@
       "packSpotHealGpuDescriptor": 166,
       "spotHealShaderBody": 336
     },
-    "lutools/src/platform/display_image.cpp": {
-      "loadDisplayImageApple": 205
+    "lutools/src/pipeline/hdr/hdr_detail.cpp": {
+      "renderHDRDetailRange": 156
     },
-    "lutools/src/platform/display_image_windows.cpp": {
-      "prepareImage": 165
+    "lutools/src/pipeline/hdr/hdr_pipeline.cpp": {
+      "decodeCameraRawInternal": 203
     },
-    "lutools/src/platform/hdr_heif.cpp": {
-      "openHEIFRows": 206
+    "lutools/src/pipeline/hdr/hdr_stream.cpp": {
+      "encodeStream": 173
     },
-    "lutools/src/platform/hdr_image_apple.mm": {
-      "decodeAppleProRAWRegion": 162
+    "lutools/src/pipeline/sdr/photo_pipeline_look.cpp": {
+      "applyPhotoLook": 169
+    },
+    "lutools/src/pipeline/sdr/photo_pipeline_post_look.cpp": {
+      "applyFusedSpatialTail": 530
+    },
+    "lutools/src/pipeline/sdr/photo_pipeline_stages.cpp": {
+      "runCpuStageChain": 410
+    },
+    "lutools/src/pipeline/sdr/pipeline_gpu_dispatch.cpp": {
+      "dispatchGpuOrCpuStages": 297
+    },
+    "lutools/src/pipeline/sdr/pipeline_probes.cpp": {
+      "sampleWbProbe": 199,
+      "renderMaskOverlayWithOptions": 789
+    },
+    "lutools/src/pipeline/sdr/pipeline_query.cpp": {
+      "supportsFastFullResGpu": 260
+    },
+    "lutools/src/pipeline/sdr/pipeline_raw.cpp": {
+      "loadRawImage": 322
+    },
+    "lutools/src/pipeline/sdr/pipeline_render.cpp": {
+      "preflightAndResolveSource": 193,
+      "prepareWorkingPixelsAndFieldCaches": 513
+    },
+    "lutools/src/pipeline/sdr/pipeline_roi.cpp": {
+      "processPreviewRoi": 890
+    },
+    "lutools/src/pipeline/sdr/pipeline_state.cpp": {
+      "applyEditStateBinary": 163
+    },
+    "lutools/src/pipeline/sdr/wavelet_denoise.cpp": {
+      "applyWaveletDenoise": 230,
+      "prepareWaveletRoiAnalysis": 488
+    },
+    "lutools/src/pipeline/tether/sony_ptpip_session.cpp": {
+      "computeIncrementalScan": 156,
+      "advanceAfterOpSuccess": 310
     },
     "lutools/tools/abi-layout/generate_abi_layout.cpp": {
       "main": 1609

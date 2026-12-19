@@ -503,12 +503,12 @@ def test_t1_f06_05(e2e_config, cli_driver, e2e_tmp, phase) -> None:
     def _check() -> None:
         # Verify strip-mined / fused chunked CPU stage chain and tight RSS budget (< 450 MiB total delta)
         assert delta_rss < 450.0, f"Peak RSS delta {delta_rss:.1f} MiB >= 450 MiB"
-        core_dir = e2e_config.effective_repo_root / "lutools/src/core"
-        stages_txt = (core_dir / "photo_pipeline_stages.cpp").read_text(encoding="utf-8")
+        src_dir = e2e_config.effective_repo_root / "lutools/src"
+        stages_txt = (src_dir / "pipeline/sdr/photo_pipeline_stages.cpp").read_text(encoding="utf-8")
         has_strip_or_chunk = (
             ("strip" in stages_txt.lower())
             or ("chunkBuf" in stages_txt and "applyChunk" in stages_txt)
-            or (core_dir / "photo_color_hwy.cpp").is_file()
+            or (src_dir / "backends/cpu_hwy/photo_color_hwy.cpp").is_file()
         )
         assert has_strip_or_chunk, (
             "Cross-stage cache-resident strip-mining / chunk fusion not yet active in photo_pipeline_stages.cpp"
@@ -756,7 +756,7 @@ def test_t1_f07_05(e2e_config, client_runners, phase) -> None:
         (e2e_config.build_dir / "highway/libhwy.a").is_file()
         or "hwy" in nm_res.stdout
         or (repo / "lutools/third_party/highway").is_dir()
-    ) and (repo / "lutools/cmake/highway.cmake").is_file() and (repo / "lutools/src/core/simd_hwy.cpp").is_file()
+    ) and (repo / "lutools/cmake/highway.cmake").is_file() and (repo / "lutools/src/backends/cpu_hwy/simd_hwy.cpp").is_file()
 
     cmake_cache = (e2e_config.build_dir / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
     hdr_codec_cmake = (repo / "lutools/cmake/hdr-codec.cmake").read_text(encoding="utf-8", errors="replace")
@@ -1028,7 +1028,7 @@ def test_t1_f09_02(e2e_config, cabi_driver, phase) -> None:
     has_global_pool_header = any(
         (e2e_config.effective_repo_root / rel).is_file()
         for rel in (
-            "lutools/src/core/cpu_executor.h",
+            "lutools/src/base/cpu_executor.h",
             "lutools/src/core/thread_pool.h",
             "lutools/src/core/global_thread_pool.h",
         )
@@ -1136,7 +1136,7 @@ def test_t1_f09_04(e2e_config, cabi_driver, phase) -> None:
     has_pool = any(
         (e2e_config.effective_repo_root / rel).is_file()
         for rel in (
-            "lutools/src/core/cpu_executor.h",
+            "lutools/src/base/cpu_executor.h",
             "lutools/src/core/thread_pool.h",
             "lutools/src/core/global_thread_pool.h",
         )

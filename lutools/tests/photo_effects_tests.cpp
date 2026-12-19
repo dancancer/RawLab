@@ -1,4 +1,4 @@
-#include "core/photo_effects.h"
+#include "domain/effects/photo_effects.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "native_gpu_test_support.h"
 #include <algorithm>

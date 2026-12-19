@@ -6,18 +6,22 @@ rawlab_ios_host_init
 rawlab_ios_make_temp_dir OUT rawlab-ios-snapshot-reference
 
 for source in \
-    core/edit_store_android_props \
-    core/edit_store_sqlite_raii \
-    core/edit_store_legacy_canon \
-    core/edit_store_strict_json \
-    core/edit_store_sqlite \
-    core/edit_store_gui_bridge \
-    core/atomic_output_transaction \
+    domain/store/edit_store_android_props \
+    domain/store/edit_store_sqlite_raii \
+    domain/store/edit_store_legacy_canon \
+    domain/store/edit_store_strict_json \
+    domain/store/edit_store_sqlite \
+    domain/store/edit_store_sqlite_migrate \
+    domain/store/edit_store_sqlite_snapshots \
+    domain/store/edit_store_sqlite_presets \
+    domain/store/edit_store_sqlite_edits \
+    domain/store/edit_store_gui_bridge \
+    base/atomic_output_transaction \
     platform/file_lock \
     ffi/store_c \
-    core/cpu_executor \
-    core/photo_geometry \
-    core/inspection_overlay \
+    base/cpu_executor \
+    domain/geometry/photo_geometry \
+    domain/geometry/inspection_overlay \
     ffi/inspection_c; do
     clang++ -std=c++17 -O2 \
         -isysroot "$RAWLAB_IOS_HOST_SDK" -target "$RAWLAB_IOS_HOST_TARGET" \

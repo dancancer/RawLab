@@ -1,6 +1,12 @@
 #pragma once
 
+#include "base/gpu_memory_budget.h"
+
 #include <cstdint>
+
+#if defined(_WIN32)
+struct IDXGIAdapter;
+#endif
 
 namespace sony2fuji {
 
@@ -33,6 +39,11 @@ template <typename AdapterDesc>
 constexpr bool isSoftwareDxgiAdapterDesc(const AdapterDesc& desc) noexcept {
     return !isHardwareDxgiAdapterDesc(desc);
 }
+
+#if defined(_WIN32)
+// 读取适配器描述和本地段 QueryVideoMemoryInfo（IDXGIAdapter3）；后者失败时 hasVideoMemoryInfo 为 false。
+D3D11AdapterMemory queryD3D11AdapterMemory(IDXGIAdapter* adapter) noexcept;
+#endif
 
 #if defined(_WIN32) && defined(__dxgi_h__)
 static_assert(kDxgiAdapterFlagSoftware == static_cast<uint32_t>(DXGI_ADAPTER_FLAG_SOFTWARE),

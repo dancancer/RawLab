@@ -211,13 +211,13 @@ class MutationAnchorTests(unittest.TestCase):
 
             agent_cpp = root / "lutools/src/cli/agent_commands.cpp"
             agent_cpp.write_text(
-                '#include "core/pipeline.h"\n' + agent_cpp.read_text(encoding="utf-8"),
+                '#include "pipeline/sdr/pipeline.h"\n' + agent_cpp.read_text(encoding="utf-8"),
                 encoding="utf-8",
             )
 
             mutated = _run_test_script(test_target, root)
             self.assertNotEqual(mutated.returncode, 0, "Injected CLI private include must fail test_cli_layering.py")
-            self.assertIn("core/pipeline.h", mutated.stdout + mutated.stderr)
+            self.assertIn("pipeline/sdr/pipeline.h", mutated.stdout + mutated.stderr)
 
     def test_anchor_7_parallel_skip_swallow_fails_test_apple_models(self) -> None:
         files = (
@@ -466,7 +466,7 @@ class MutationAnchorTests(unittest.TestCase):
 
             platform_cpp = root / "lutools/src/platform/file_lock.cpp"
             platform_cpp.write_text(
-                '#include "core/pipeline_runtime.h"\n' + platform_cpp.read_text(encoding="utf-8"),
+                '#include "pipeline/sdr/pipeline_runtime.h"\n' + platform_cpp.read_text(encoding="utf-8"),
                 encoding="utf-8",
             )
             mutated = _run_test_script(test_target, root)

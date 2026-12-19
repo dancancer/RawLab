@@ -7,7 +7,7 @@ rawlab_ios_make_temp_dir OUT rawlab-ios-system-open
 clang++ -std=c++17 -O2 \
     -isysroot "$RAWLAB_IOS_HOST_SDK" -target "$RAWLAB_IOS_HOST_TARGET" \
     -I "$ROOT/lutools/include" -I "$ROOT/lutools/src" \
-    -c "$ROOT/lutools/src/core/file_detect.cpp" -o "$OUT/file_detect.o"
+    -c "$ROOT/lutools/src/codecs/raster/file_detect.cpp" -o "$OUT/file_detect.o"
 clang++ -std=c++17 -O2 \
     -isysroot "$RAWLAB_IOS_HOST_SDK" -target "$RAWLAB_IOS_HOST_TARGET" \
     -I "$ROOT/lutools/include" -I "$ROOT/lutools/src" \

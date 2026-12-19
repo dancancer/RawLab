@@ -274,7 +274,7 @@ def discover_schema_versions(schema_dir: Path) -> set[int]:
 def find_store_lock_parity_violations(root: Path) -> list[str]:
     """Verify POSIX and Windows lock filenames (and Android native store delegation) stay aligned."""
     checks = (
-        ("lutools/src/core/edit_store_sqlite.cpp", ('".edits.lock"', '".presets.lock"', '"edits.json.lock"', '"presets.json.lock"')),
+        ("lutools/src/domain/store/edit_store_sqlite.cpp", ('".edits.lock"', '".presets.lock"', '"edits.json.lock"', '"presets.json.lock"')),
         ("tools/mcp/src/rawlab_mcp/gui_sync.py", ('".edits.lock"', '".presets.lock"', '"edits.json.lock"', '"presets.json.lock"')),
         ("Shared/RawLabKit/EditPersistenceCodec.swift", ('".edits.lock"',)),
         ("Shared/RawLabKit/AdjustmentPresetStore.swift", ('".presets.lock"',)),

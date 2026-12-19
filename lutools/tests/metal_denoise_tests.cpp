@@ -1,7 +1,7 @@
 #include "gpu/denoise.h"
 #include "native_gpu_test_support.h"
-#include "core/wavelet_denoise.h"
-#include "core/chroma_denoise.h"
+#include "domain/effects/wavelet_denoise.h"
+#include "domain/effects/chroma_denoise.h"
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/ximgproc/edge_filter.hpp>

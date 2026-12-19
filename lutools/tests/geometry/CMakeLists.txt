@@ -5,35 +5,35 @@ if(NOT IOS AND NOT ANDROID)
     endif()
     rawlab_add_test(
         NAME photo_geometry
-        SOURCES tests/photo_geometry_tests.cpp src/core/photo_geometry.cpp
+        SOURCES tests/photo_geometry_tests.cpp src/domain/geometry/photo_geometry.cpp
         LIBRARIES ${geometry_libs}
         LABELS geometry ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
         NAME photo_geometry_exactness
         SOURCES tests/photo_geometry_exactness_tests.cpp
-            tests/photo_geometry_oracle.cpp src/core/photo_geometry.cpp
+            tests/photo_geometry_oracle.cpp src/domain/geometry/photo_geometry.cpp
         LIBRARIES ${geometry_libs}
         LABELS geometry ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     add_executable(geometry_benchmark
-        tests/geometry_benchmark.cpp src/core/photo_geometry.cpp)
+        tests/geometry_benchmark.cpp src/domain/geometry/photo_geometry.cpp)
     target_link_libraries(geometry_benchmark ${geometry_libs} rawlab_cpu_executor)
     rawlab_add_test(
         NAME perspective
-        SOURCES tests/perspective_tests.cpp src/core/photo_geometry.cpp
+        SOURCES tests/perspective_tests.cpp src/domain/geometry/photo_geometry.cpp
         LIBRARIES ${geometry_libs}
         LABELS geometry ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
         NAME inspection_geometry_parity
-        SOURCES tests/inspection_geometry_parity_tests.cpp src/core/photo_geometry.cpp src/core/inspection_overlay.cpp src/ffi/inspection_c.cpp
+        SOURCES tests/inspection_geometry_parity_tests.cpp src/domain/geometry/photo_geometry.cpp src/domain/geometry/inspection_overlay.cpp src/ffi/inspection_c.cpp
         LIBRARIES ${geometry_libs}
         LABELS geometry ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
         NAME inspection_overlay
-        SOURCES tests/inspection_overlay_tests.cpp src/core/photo_geometry.cpp src/core/inspection_overlay.cpp src/ffi/inspection_c.cpp
+        SOURCES tests/inspection_overlay_tests.cpp src/domain/geometry/photo_geometry.cpp src/domain/geometry/inspection_overlay.cpp src/ffi/inspection_c.cpp
         LIBRARIES ${geometry_libs}
         LABELS inspection ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
@@ -72,7 +72,7 @@ if(NOT IOS AND NOT ANDROID)
     )
     rawlab_add_test(
         NAME geometry_size
-        SOURCES tests/geometry_size_tests.cpp src/core/photo_geometry.cpp
+        SOURCES tests/geometry_size_tests.cpp src/domain/geometry/photo_geometry.cpp
         LIBRARIES ${geometry_libs}
         LABELS geometry ci_macos_arm64 ci_macos_x86_64 ci_windows
     )

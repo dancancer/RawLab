@@ -1,8 +1,8 @@
 #include "test_harness.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
-#include "platform/hdr_image.h"
-#include "core/hdr_jpeg.h"
-#include "core/hdr_srgb_lut.h"
+#include "codecs/hdr/hdr_image.h"
+#include "codecs/hdr/hdr_jpeg.h"
+#include "base/hdr_srgb_lut.h"
 #import <Foundation/Foundation.h>
 #import <CoreImage/CoreImage.h>
 #import <ImageIO/ImageIO.h>

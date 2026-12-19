@@ -1,9 +1,10 @@
 #pragma once
 
-#include "core/hdr_detail.h"
-#include "core/hdr_display.h"
-#include "core/hdr_rendering.h"
-#include "core/render_params.h"
+#include "base/hdr_sdr_bridge.h"
+#include "domain/hdr/hdr_detail.h"
+#include "domain/hdr/hdr_display.h"
+#include "domain/hdr/hdr_rendering_types.h"
+#include "domain/recipe/render_params.h"
 #include "sony2fuji/common.h"
 #include "sony2fuji/gpu/lut_gpu.h"
 

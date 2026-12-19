@@ -1,7 +1,7 @@
 #include "test_harness.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/lut_parser.h"
-#include "core/photo_rendering.h"
+#include "domain/color/photo_rendering.h"
 #include <algorithm>
 #include <array>
 #include <chrono>

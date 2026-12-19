@@ -25,7 +25,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-CPP_HEADER = ROOT / "lutools/src/core/params_binary_tlv.h"
+CPP_HEADER = ROOT / "lutools/src/domain/recipe/params_binary_tlv.h"
 CS_FILE = ROOT / "RawLabWindows/Core/ParamsBinaryTlv.cs"
 KT_FILE = ROOT / "RawLabAndroid/app/src/main/java/com/rawlab/android/engine/ParamsBinaryTlv.kt"
 SWIFT_FILE = ROOT / "Shared/RawLabNativeTypes/RFB1ParamEncoder.swift"

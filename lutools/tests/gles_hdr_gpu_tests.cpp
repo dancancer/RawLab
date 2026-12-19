@@ -3,13 +3,13 @@
 
 #include "gpu/hdr_gpu.h"
 #include "gpu/hdr_gpu_bands.h"
-#include "core/hdr_detail.h"
-#include "core/hdr_display.h"
-#include "core/hdr_half.h"
-#include "core/hdr_look.h"
-#include "core/hdr_rendering.h"
-#include "core/hdr_types.h"
-#include "core/processing_cancellation.h"
+#include "domain/hdr/hdr_detail.h"
+#include "domain/hdr/hdr_display.h"
+#include "base/hdr_half.h"
+#include "domain/hdr/hdr_look.h"
+#include "pipeline/hdr/hdr_rendering.h"
+#include "base/hdr_types.h"
+#include "base/processing_cancellation.h"
 
 #include <algorithm>
 #include <atomic>

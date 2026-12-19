@@ -1,10 +1,10 @@
-#include "ai/ai_session.h"
-#include "ai/coreml_graph.h"
-#include "ai/directml_device.h"
-#include "ai/dualdn_cache.h"
-#include "ai/model_package.h"
-#include "core/pipeline.h"
-#include "core/sha256.h"
+#include "backends/ai/ai_session.h"
+#include "backends/ai/coreml_graph.h"
+#include "backends/ai/directml_device.h"
+#include "backends/ai/dualdn_cache.h"
+#include "backends/ai/model_package.h"
+#include "pipeline/sdr/pipeline.h"
+#include "base/sha256.h"
 #include "sony2fuji/raw_processor.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>

@@ -1,7 +1,7 @@
 #define sha256File realSha256File
-#include "../src/ai/model_sha256.cpp"
+#include "../src/backends/ai/model_sha256.cpp"
 #undef sha256File
-#include "ai/ai_session.h"
+#include "backends/ai/ai_session.h"
 #include <nlohmann/json.hpp>
 #include <iostream>
 

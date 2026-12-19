@@ -1,5 +1,5 @@
 // 用已知真值同时约束色斑、彩色纹理和色边，不能靠去饱和或全局模糊通过。
-#include "../src/core/wavelet_denoise.cpp"
+#include "../src/pipeline/sdr/wavelet_denoise.cpp"
 #include <iostream>
 #include <random>
 #include <stdexcept>

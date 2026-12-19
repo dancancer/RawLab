@@ -1,5 +1,5 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/sony_ptpip.h"
+#include "pipeline/tether/sony_ptpip.h"
 
 #include <cstddef>
 #include <cstdint>

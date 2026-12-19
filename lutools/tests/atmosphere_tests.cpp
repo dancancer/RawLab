@@ -1,4 +1,4 @@
-#include "core/photo_atmosphere.h"
+#include "domain/effects/photo_atmosphere.h"
 #include "nlohmann/json.hpp"
 #include <algorithm>
 #include <cmath>

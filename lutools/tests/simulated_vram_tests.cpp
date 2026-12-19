@@ -3,7 +3,7 @@
 // --d3d11 [cap]: on a hardware D3D11 adapter, the photo renderer, the HDR context and the DirectML
 // inventory must size from min(real, cap); ctest runs it once unset and once capped, because the HDR
 // context is a process singleton that reads the switch only when it creates its device.
-#include "gpu/simulated_vram.h"
+#include "base/simulated_vram.h"
 #include "gpu/photo_bands.h"
 #include "gpu/hdr_gpu_bands.h"
 

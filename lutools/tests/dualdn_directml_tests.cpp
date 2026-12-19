@@ -1,6 +1,6 @@
-#include "ai/directml_device.h"
-#include "ai/network_graph.h"
-#include "ai/model_package.h"
+#include "backends/ai/directml_device.h"
+#include "backends/ai/network_graph.h"
+#include "backends/ai/model_package.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>

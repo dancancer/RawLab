@@ -1,6 +1,6 @@
 #include "test_harness.h"
-#include "ai/dualdn_geometry.h"
-#include "ai/noise_profile.h"
+#include "backends/ai/dualdn_geometry.h"
+#include "backends/ai/noise_profile.h"
 #include "sony2fuji/raw_processor.h"
 #include <algorithm>
 #include <cmath>

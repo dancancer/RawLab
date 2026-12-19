@@ -1,7 +1,7 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
-#include "../src/core/edit_recipe_params.h"
-#include "../src/core/pipeline.h"
+#include "../src/domain/recipe/edit_recipe_params.h"
+#include "../src/pipeline/sdr/pipeline.h"
 #include <chrono>
 #include <cstring>
 #include <iostream>

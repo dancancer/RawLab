@@ -1,8 +1,8 @@
 #pragma once
 
-#include "core/photo_effects.h"
-#include "core/photo_film_optics.h"
-#include "core/photo_geometry.h"
+#include "domain/effects/photo_effects.h"
+#include "domain/effects/photo_film_optics.h"
+#include "domain/geometry/photo_geometry.h"
 #include "gpu/photo_gpu.h"
 #include "sony2fuji/processing_version.h"
 #include <algorithm>

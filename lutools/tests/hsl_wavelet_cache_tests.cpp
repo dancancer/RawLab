@@ -1,4 +1,4 @@
-#include "core/wavelet_cache.h"
+#include "domain/effects/wavelet_cache.h"
 #include "native_gpu_test_support.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include <algorithm>

@@ -1,7 +1,7 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/edit_store_sqlite.h"
-#include "core/sony_ptpip.h"
-#include "core/sony_ptpip_session.h"
+#include "domain/store/edit_store_sqlite.h"
+#include "pipeline/tether/sony_ptpip.h"
+#include "pipeline/tether/sony_ptpip_session.h"
 
 #include <array>
 #include <cstdint>

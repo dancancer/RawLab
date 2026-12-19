@@ -198,7 +198,7 @@ TIER1_CASES: tuple[TestCaseSpec, ...] = (
     _t1("T1-F17-02", "F17", "Legacy sony2fuji_process + sony2fuji_session_render JSON + hdr_render_json remain backward-compatible", ("CABI",), PARITY_ALWAYS, "linear-uncompressed.dng"),
     _t1("T1-F17-03", "F17", "M4 unified SDR/HDR session + binary param channel renders identical pixels to canonical JSON (max_diff == 0)", ("CABI",), POST_OPT_STRICT, "DSC06251.ARW"),
     _t1("T1-F17-04", "F17", "Binary parameter apply/update overhead per frame <= 0.15 ms (zero JSON parse alloc)", ("CABI",), POST_OPT_STRICT, "120-frame parameter update loop"),
-    _t1("T1-F17-05", "F17", "pipeline.cpp decomposed into cohesive subsystems (< 1000 LOC each) & ctest green", ("SPEC", "CABI"), POST_OPT_STRICT, "lutools/src/core/ structure + ctest"),
+    _t1("T1-F17-05", "F17", "pipeline.cpp decomposed into cohesive subsystems (< 1000 LOC each) & ctest green", ("SPEC", "CABI"), POST_OPT_STRICT, "lutools/src/pipeline/sdr/ structure + ctest"),
 
     # F18: Zero-Copy Display Pass-Through & Viewport/Crop Fixes
     _t1("T1-F18-01", "F18", "Mac IOSurface + CAMetalLayer SDR pass-through & metal_stats.mm GPU histogram match CPU (RMSE <= 1/255)", ("MAC", "CABI"), POST_OPT_STRICT, "mac_probe.swift + DSC06251.ARW"),

@@ -89,7 +89,7 @@ elseif(WIN32 AND SONY2FUJI_ENABLE_GPU)
     # Keep standalone rawlab_analog self-contained without duplicating allocator objects in sony2fuji_core.
     target_sources(rawlab_analog PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/../gpu/d3d11_allocator.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/../gpu/gpu_memory_budget.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../base/gpu_memory_budget.cpp"
     )
     target_include_directories(rawlab_analog PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
     target_compile_definitions(rawlab_analog PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)

@@ -2,7 +2,7 @@
 #include "analog_engine_entry.h"
 #include "export_gate.h"
 #include "sony2fuji/ffi/analog_extension.h"
-#include "core/photo_pipeline_stages.h"
+#include "pipeline/sdr/photo_pipeline_stages.h"
 #include "gpu/photo_gpu.h"
 #include "analog_synthetic_assets.h"
 

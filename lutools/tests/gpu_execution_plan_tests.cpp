@@ -1,18 +1,18 @@
 #include "test_harness.h"
-#include "core/edit_recipe_params.h"
-#include "core/gpu_execution_plan.h"
-#include "core/photo_basic_controls_v3.h"
-#include "core/photo_geometry.h"
-#include "core/photo_gpu_stages.h"
-#include "core/photo_local_masks.h"
-#include "core/photo_pipeline_stages.h"
-#include "core/photo_spot_heal.h"
-#include "core/pipeline_field_caches.h"
-#include "core/pipeline_state.h"
-#include "core/processing_cancellation.h"
-#include "core/render_params.h"
-#include "gpu/gpu_memory_budget.h"
-#include "gpu/stage_footprint.h"
+#include "domain/recipe/edit_recipe_params.h"
+#include "domain/gpu_plan/gpu_execution_plan.h"
+#include "domain/tone/photo_basic_controls_v3.h"
+#include "domain/geometry/photo_geometry.h"
+#include "domain/gpu_plan/photo_gpu_stages.h"
+#include "domain/effects/photo_local_masks.h"
+#include "pipeline/sdr/photo_pipeline_stages.h"
+#include "domain/effects/photo_spot_heal.h"
+#include "pipeline/sdr/pipeline_field_caches.h"
+#include "pipeline/sdr/pipeline_state.h"
+#include "base/processing_cancellation.h"
+#include "domain/recipe/render_params.h"
+#include "base/gpu_memory_budget.h"
+#include "domain/gpu_plan/stage_footprint.h"
 
 #include <algorithm>
 #include <cmath>
@@ -25,7 +25,7 @@
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
 #include "gpu/d3d11_allocator.h"
 #include "gpu/d3d11_photo.h"
-#include "gpu/simulated_vram.h"
+#include "base/simulated_vram.h"
 #endif
 
 using namespace sony2fuji;

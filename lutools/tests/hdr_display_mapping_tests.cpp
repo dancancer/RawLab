@@ -1,5 +1,5 @@
 #include "test_harness.h"
-#include "core/hdr_half.h"
+#include "base/hdr_half.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 #include "nlohmann/json.hpp"
 

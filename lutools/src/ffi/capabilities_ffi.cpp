@@ -1,15 +1,9 @@
 #include "ffi/sony2fuji_c_internal.h"
 
-#include "core/cpu_executor.h"
-#include "core/jpeg_mpf.h"
-#include "core/photo_point_color.h"
-#include "gpu/photo_gpu.h"
-#if defined(SONY2FUJI_ENABLE_GLES)
-#include "gpu/gles_photo.h"
-#endif
-#if defined(SONY2FUJI_ENABLE_D3D11)
-#include "gpu/d3d11_photo.h"
-#endif
+#include "base/cpu_executor.h"
+#include "codecs/hdr/jpeg_mpf.h"
+#include "domain/color/photo_point_color.h"
+#include "pipeline/sdr/gpu_capabilities.h"
 
 #include <algorithm>
 #include <cmath>
@@ -479,26 +473,18 @@ sony2fuji_status sony2fuji_gpu_query_surface_caps(
     if (gpu_mode == static_cast<uint32_t>(SONY2FUJI_GPU_OFF)) {
         return SONY2FUJI_STATUS_OK;
     }
-#if defined(SONY2FUJI_ENABLE_METAL)
-    const auto caps = sony2fuji::queryMetalPhotoCapabilities(1u, 1u);
-    if (caps.compiled && caps.ready) {
+    const auto caps = sony2fuji::queryPhotoGpuSurfaceCaps();
+    if (caps.metalSupported) {
         out_caps->supported_surface_kinds |= (1u << SONY2FUJI_GPU_SURFACE_METAL_IOSURFACE);
     }
-#endif
-#if defined(SONY2FUJI_ENABLE_D3D11)
-    uint32_t luidLow = 0;
-    int32_t luidHigh = 0;
-    if (sony2fuji::d3d11SupportsSharedSurface(luidLow, luidHigh)) {
+    if (caps.d3d11Supported) {
         out_caps->supported_surface_kinds |= (1u << SONY2FUJI_GPU_SURFACE_D3D11_SHARED_HANDLE);
-        out_caps->adapter_luid_low = luidLow;
-        out_caps->adapter_luid_high = luidHigh;
+        out_caps->adapter_luid_low = caps.d3d11AdapterLuidLow;
+        out_caps->adapter_luid_high = caps.d3d11AdapterLuidHigh;
     }
-#endif
-#if defined(SONY2FUJI_ENABLE_GLES)
-    if (sony2fuji::glesSupportsHardwareBufferSurface()) {
+    if (caps.glesSupported) {
         out_caps->supported_surface_kinds |= (1u << SONY2FUJI_GPU_SURFACE_ANDROID_HARDWARE_BUFFER);
     }
-#endif
     return SONY2FUJI_STATUS_OK;
 }
 

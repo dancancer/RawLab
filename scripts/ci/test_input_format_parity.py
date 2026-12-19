@@ -761,7 +761,7 @@ class InputFormatParityTests(unittest.TestCase):
 
     def test_diagnostics_core_lutools(self) -> None:
         core_allowed, core_media = parse_core_diagnostics_extensions(
-            read_repo_text("lutools/src/core/diagnostics.cpp")
+            read_repo_text("lutools/src/domain/store/diagnostics.cpp")
         )
         violations: list[str] = []
         if core_allowed != CANONICAL_PHOTO_EXTENSIONS:
@@ -828,7 +828,7 @@ class InputFormatParityTests(unittest.TestCase):
 
     def test_heif_ftyp_brands_windows_display(self) -> None:
         win_brands = parse_windows_display_heif_brands(
-            read_repo_text("lutools/src/platform/display_image_windows.cpp")
+            read_repo_text("lutools/src/codecs/raster/display_image_windows.cpp")
         )
         self.assertEqual(win_brands, CANONICAL_HEIF_FTYP_BRANDS)
 
@@ -841,7 +841,7 @@ class InputFormatParityTests(unittest.TestCase):
         self.assertTrue(cli_brands.issubset(CANONICAL_HEIF_FTYP_BRANDS | {"heif"}))
 
     def test_heif_ftyp_brands_core_focus_point(self) -> None:
-        focus_brands = parse_focus_point_heif_brands(read_repo_text("lutools/src/core/raw_focus_point.cpp"))
+        focus_brands = parse_focus_point_heif_brands(read_repo_text("lutools/src/domain/geometry/raw_focus_point.cpp"))
         self.assertTrue(
             CANONICAL_HEIF_FTYP_BRANDS.issubset(focus_brands),
             f"raw_focus_point.cpp HEIF check missing {sorted(CANONICAL_HEIF_FTYP_BRANDS - focus_brands)}",
@@ -980,7 +980,7 @@ class InputFormatParityTests(unittest.TestCase):
             check_android_lut_reference_picker(lut_kt.replace('arrayOf("*/*")', 'arrayOf("image/jpeg", "image/png")')),
             [],
         )
-        diag_cpp = read_repo_text("lutools/src/core/diagnostics.cpp")
+        diag_cpp = read_repo_text("lutools/src/domain/store/diagnostics.cpp")
         allowed_mut, _ = parse_core_diagnostics_extensions(diag_cpp.replace('"hif",', ""))
         self.assertNotEqual(allowed_mut, CANONICAL_PHOTO_EXTENSIONS)
 

@@ -1,6 +1,6 @@
 #include "denoise_quality_metrics.h"
 #include "denoise_experiment_buffers.h"
-#include "core/wavelet_denoise.h"
+#include "domain/effects/wavelet_denoise.h"
 #include "cli/raw_info.h"
 #include "sony2fuji/raw_processor.h"
 #include <chrono>
