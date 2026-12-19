@@ -96,6 +96,34 @@ public sealed class ScopesTests
         }
     }
 
+    [Fact]
+    [Trait("Category", "Model")]
+    public void ScopesTraceRendererHandlesEmptyAndOversizedSnapshotsWithoutNativeCall()
+    {
+        var empty = ScopesTraceRenderer.RenderAll(new ScopesSnapshot());
+        Assert.Null(empty.LumaWaveform);
+        Assert.Null(empty.RgbParade);
+        Assert.Null(empty.Vectorscope);
+
+        var oversized = new ScopesSnapshot
+        {
+            WaveformCols = 513,
+            WaveformRows = 4,
+            LumaWaveform = new float[513 * 4],
+            ParadeCols = 4,
+            ParadeRows = 513,
+            ParadeR = new float[513 * 4],
+            ParadeG = new float[513 * 4],
+            ParadeB = new float[513 * 4],
+            VectorscopeSize = 513,
+            Vectorscope = new float[513 * 513],
+        };
+        var rendered = ScopesTraceRenderer.RenderAll(oversized);
+        Assert.Null(rendered.LumaWaveform);
+        Assert.Null(rendered.RgbParade);
+        Assert.Null(rendered.Vectorscope);
+    }
+
     [StaFact]
     [Trait("Category", "WpfModel")]
     [Trait("Suite", "inspection-suite")]
@@ -205,6 +233,61 @@ public sealed class ScopesTests
         Assert.NotNull(traceImages.LumaWaveform);
         Assert.NotNull(traceImages.RgbParade);
         Assert.NotNull(traceImages.Vectorscope);
+
+        var expectedWf = ScopesNative.RenderTrace(
+            Native.ScopeTraceKind.LumaWaveform,
+            Native.ScopeTracePixelFormat.Pbgra8,
+            snapshot.WaveformCols,
+            snapshot.WaveformRows,
+            snapshot.LumaWaveform);
+        var actualWf = new byte[expectedWf.Length];
+        traceImages.LumaWaveform!.CopyPixels(actualWf, snapshot.WaveformCols * 4, 0);
+        Assert.Equal(expectedWf, actualWf);
+        Assert.Contains(actualWf, b => b > 0);
+
+        var expectedParade = ScopesNative.RenderTrace(
+            Native.ScopeTraceKind.RgbParade,
+            Native.ScopeTracePixelFormat.Pbgra8,
+            snapshot.ParadeCols,
+            snapshot.ParadeRows,
+            snapshot.ParadeR,
+            snapshot.ParadeG,
+            snapshot.ParadeB);
+        var actualParade = new byte[expectedParade.Length];
+        traceImages.RgbParade!.CopyPixels(actualParade, snapshot.ParadeCols * 3 * 4, 0);
+        Assert.Equal(expectedParade, actualParade);
+        Assert.Contains(actualParade, b => b > 0);
+
+        var expectedVec = ScopesNative.RenderTrace(
+            Native.ScopeTraceKind.Vectorscope,
+            Native.ScopeTracePixelFormat.Pbgra8,
+            snapshot.VectorscopeSize,
+            snapshot.VectorscopeSize,
+            snapshot.Vectorscope);
+        var actualVec = new byte[expectedVec.Length];
+        traceImages.Vectorscope!.CopyPixels(actualVec, snapshot.VectorscopeSize * 4, 0);
+        Assert.Equal(expectedVec, actualVec);
+        Assert.Contains(actualVec, b => b > 0);
+
+        // Verify straight RGBA8 -> premultiplied PBGRA8 parity directly through lutools core.
+        var vecRgba = ScopesNative.RenderTrace(
+            Native.ScopeTraceKind.Vectorscope,
+            Native.ScopeTracePixelFormat.Rgba8,
+            snapshot.VectorscopeSize,
+            snapshot.VectorscopeSize,
+            snapshot.Vectorscope);
+        Assert.Equal(expectedVec.Length, vecRgba.Length);
+        for (var off = 0; off < vecRgba.Length; off += 4)
+        {
+            var r = vecRgba[off];
+            var g = vecRgba[off + 1];
+            var b = vecRgba[off + 2];
+            var a = vecRgba[off + 3];
+            Assert.Equal((byte)((b * a + 127) / 255), expectedVec[off]);
+            Assert.Equal((byte)((g * a + 127) / 255), expectedVec[off + 1]);
+            Assert.Equal((byte)((r * a + 127) / 255), expectedVec[off + 2]);
+            Assert.Equal(a, expectedVec[off + 3]);
+        }
     }
 
     [Fact]

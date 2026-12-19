@@ -90,4 +90,16 @@ RenderStatus computeScopesBuffer(
     ScopesMetadata& outMeta
 );
 
+RenderStatus renderScopeTrace(
+    sony2fuji_scope_trace_kind kind,
+    sony2fuji_scope_trace_pixel_format pixelFormat,
+    uint32_t width,
+    uint32_t height,
+    const float* plane0,
+    const float* plane1,
+    const float* plane2,
+    uint8_t* outPixels,
+    size_t outSizeBytes
+) noexcept;
+
 } // namespace sony2fuji

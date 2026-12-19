@@ -313,6 +313,8 @@ internal static class AbiLayoutChecks
         new("sony2fuji_camera_input_profile_error", typeof(Native.CameraInputProfileError), "SONY2FUJI_INPUT_PROFILE_"),
         new("sony2fuji_scopes_flag", typeof(Native.ScopesFlag), "SONY2FUJI_SCOPES_"),
         new("sony2fuji_scope_tone_curve_sample_mode", typeof(Native.ScopeToneCurveSampleMode), "SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_"),
+        new("sony2fuji_scope_trace_kind", typeof(Native.ScopeTraceKind), "SONY2FUJI_SCOPE_TRACE_"),
+        new("sony2fuji_scope_trace_pixel_format", typeof(Native.ScopeTracePixelFormat), "SONY2FUJI_SCOPE_TRACE_PIXEL_"),
         new("sony2fuji_export_color_space", typeof(ExportColorSpace), "SONY2FUJI_EXPORT_COLOR_",
             Renamed: new Dictionary<string, string>(StringComparer.Ordinal)
             {
