@@ -1,10 +1,6 @@
 # RawLab App Icon
 
-Created with the built-in image generation tool on 2026-09-27. The user rejected
-the initial dimensional camera/film concept and requested an abstract, simple,
-flat design. Only the revised artwork is shipped. It contains no Fujifilm or
-Apple branding. Transparent PNG master; native `sips` resizing and `iconutil`
-packaging produce the macOS icon family without changing the design.
+Generated on 2026-09-27 after replacing the initial dimensional camera/film concept with a flat abstract design. Contains no Fujifilm or Apple branding. Resized from the transparent PNG master via `sips` and packaged into `.icns` via `iconutil` without altering the artwork.
 
 ## Generation Prompt
 
