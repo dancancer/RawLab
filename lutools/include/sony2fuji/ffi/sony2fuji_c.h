@@ -67,6 +67,27 @@ typedef enum sony2fuji_input_type {
     SONY2FUJI_INPUT_DISPLAY_BUFFER = 2
 } sony2fuji_input_type;
 
+typedef enum sony2fuji_file_kind {
+    SONY2FUJI_FILE_KIND_UNKNOWN = 0,
+    SONY2FUJI_FILE_KIND_RAW = 1,
+    SONY2FUJI_FILE_KIND_RASTER = 2
+} sony2fuji_file_kind;
+
+typedef enum sony2fuji_file_container {
+    SONY2FUJI_FILE_CONTAINER_UNKNOWN = 0,
+    SONY2FUJI_FILE_CONTAINER_JPEG = 1,
+    SONY2FUJI_FILE_CONTAINER_PNG = 2,
+    SONY2FUJI_FILE_CONTAINER_HEIF = 3,
+    SONY2FUJI_FILE_CONTAINER_TIFF = 4,
+    SONY2FUJI_FILE_CONTAINER_DNG = 5,
+    SONY2FUJI_FILE_CONTAINER_X3F = 6,
+    SONY2FUJI_FILE_CONTAINER_RAF = 7,
+    SONY2FUJI_FILE_CONTAINER_CRW = 8,
+    SONY2FUJI_FILE_CONTAINER_CR3 = 9,
+    SONY2FUJI_FILE_CONTAINER_RAW_TIFF = 10,
+    SONY2FUJI_FILE_CONTAINER_SPECIAL_RAW = 11
+} sony2fuji_file_container;
+
 typedef enum sony2fuji_pixel_format {
     SONY2FUJI_PIXEL_RGB8 = 0,
     SONY2FUJI_PIXEL_RGBA8 = 1,
@@ -627,6 +648,28 @@ sony2fuji_status sony2fuji_load_display_preview(
 );
 // Inspects a display file for JPEG MPF secondary images (image count > 1 for MPF, 0 for single-image/non-MPF, -1 = error).
 int32_t sony2fuji_inspect_sdr_jpeg_mpf(const char* path);
+
+// Classifies a photo file on disk by content first (magic bytes and TIFF IFD0 DNGVersion tag),
+// using optional UTF-8 hint_name (defaults to path basename) and hint_mime to resolve ambiguous
+// TIFF-container RAWs vs raster TIFFs and extension/MIME fallback. out_container may be NULL.
+sony2fuji_status sony2fuji_detect_file_kind(
+    const char* path,
+    const char* hint_name,
+    const char* hint_mime,
+    sony2fuji_file_kind* out_kind,
+    sony2fuji_file_container* out_container
+);
+
+// Classifies an in-memory buffer or streaming prefix by content. For TIFF prefixes whose IFD0
+// lies beyond size_bytes, returns UNKNOWN/TIFF unless CR2 or a RAW hint already identifies RAW.
+sony2fuji_status sony2fuji_detect_bytes_kind(
+    const void* data,
+    size_t size_bytes,
+    const char* hint_name,
+    const char* hint_mime,
+    sony2fuji_file_kind* out_kind,
+    sony2fuji_file_container* out_container
+);
 
 sony2fuji_status sony2fuji_session_destroy(sony2fuji_session* session);
 

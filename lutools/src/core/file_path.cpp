@@ -1,7 +1,7 @@
 #include "file_path.h"
 #include "cpu_executor.h"
+#include "file_detect.h"
 #include "preview_exposure.h"
-#include "tiff_ifd.h"
 
 #include <algorithm>
 #include <atomic>
@@ -87,32 +87,7 @@ AtomicRawOpenDiagnostics& atomicDiagnostics() {
 }
 
 bool sniffDngVersionTag(const std::string& path) {
-    if (path.empty()) return false;
-    try {
-        std::error_code ec;
-        const auto fsPath = std::filesystem::u8path(path);
-        const auto fileSize = std::filesystem::file_size(fsPath, ec);
-        if (ec || fileSize < 8) return false;
-        std::ifstream input(fsPath, std::ios::binary);
-        if (!input) return false;
-        tiff::Reader reader(input, static_cast<size_t>(std::min<uintmax_t>(
-            fileSize, static_cast<uintmax_t>(std::numeric_limits<size_t>::max()))));
-        uint64_t ifd0Offset = 0;
-        if (!reader.header(ifd0Offset, true)) return false;
-        tiff::Directory ifd0{};
-        if (!reader.directory(ifd0Offset, ifd0)) return false;
-        bool hasDngVersion = false;
-        reader.entries(ifd0, [&](const tiff::Entry& entry) {
-            if (entry.tag == 50706u && entry.type == 1u && entry.count64 == 4u) {
-                hasDngVersion = true;
-                return false;
-            }
-            return true;
-        });
-        return hasDngVersion;
-    } catch (...) {
-        return false;
-    }
+    return hasDngVersionTag(path);
 }
 
 int openRawPathDirect(LibRaw& raw, const std::string& path) {

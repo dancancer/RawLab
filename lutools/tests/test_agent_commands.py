@@ -305,13 +305,28 @@ class AgentCommands(unittest.TestCase):
         self.write_recipe()
         self.envelope(self.run_cli("--recipe", self.recipe, "--json"), "export")
         data = (self.root / "source.jpg").read_bytes()
-        for name in ("source.jfif", "source.jpe", "source"):
+        for name in ("source.jfif", "source.jpe", "source", "transcoded.DNG"):
             with self.subTest(name=name):
                 alias = self.root / name
                 alias.write_bytes(data)
                 result = self.envelope(self.run_cli("--info", alias, "--json"), "info")["result"]
                 self.assertEqual(result["input_type"], "raster")
                 self.assertGreater(result["identified_size"]["width"], 0)
+                if name == "transcoded.DNG":
+                    analyzed = self.envelope(self.run_cli("--input", alias, "--analyze", "--json"), "analyze")["result"]
+                    self.assertGreater(analyzed["dimensions"]["width"], 0)
+
+    def test_info_and_analyze_recognize_extensionless_dng_as_raw(self):
+        source = pathlib.Path(__file__).parent / "fixtures/linear-uncompressed.dng"
+        alias = self.root / "10009876"
+        alias.write_bytes(source.read_bytes())
+        result = self.envelope(self.run_cli("--info", alias, "--json"), "info")["result"]
+        self.assertNotEqual(result.get("input_type"), "raster")
+        self.assertEqual(result["camera"], {"make": "RawLab", "model": "Synthetic"})
+        self.assertEqual(result["identified_size"], {"width": 32, "height": 24, "orientation": 6})
+        analyzed = self.envelope(self.run_cli("--input", alias, "--analyze", "--json"), "analyze")["result"]
+        self.assertEqual(analyzed["dimensions"]["width"], 24)
+        self.assertEqual(analyzed["dimensions"]["height"], 32)
 
     def test_info_recognizes_gain_map_content_without_known_extension(self):
         capabilities = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]

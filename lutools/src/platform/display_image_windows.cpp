@@ -1,4 +1,5 @@
 #include "platform/display_image.h"
+#include "core/file_detect.h"
 #include "sony2fuji/pixel_limits.h"
 #include "platform/hdr_heif.h"
 #include "core/jpeg_mpf.h"
@@ -1146,8 +1147,13 @@ PreparedImage prepareHeifImage(IWICImagingFactory* factory, const char* original
 PreparedImage prepareImage(IWICImagingFactory* factory, const std::wstring& path,
                            const char* originalPath, uint32_t previewEdge = 0) {
     requireRegularFile(path);
+    const auto detected = sony2fuji::detectFileKind(originalPath);
+    if (detected.status == SONY2FUJI_STATUS_IO_ERROR)
+        fail(sony2fuji::RenderStatus::IoError);
+    if (detected.kind == SONY2FUJI_FILE_KIND_RAW)
+        fail(sony2fuji::RenderStatus::Unsupported);
     const auto extension = lowerExtension(originalPath);
-    if (knownUnsupportedExtension(extension))
+    if (extension != "dng" && knownUnsupportedExtension(extension))
         fail(sony2fuji::RenderStatus::Unsupported);
 
     std::vector<uint8_t> memoryBytes;
