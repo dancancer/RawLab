@@ -488,6 +488,97 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
     }
 
 
+    static func renderComputeTexture(
+        source: LinearSourceBuffers,
+        parameters: HDRDisplayParameters,
+        device: MTLDevice,
+        queue: MTLCommandQueue,
+        pipeline: MTLComputePipelineState
+    ) throws -> MTLTexture {
+        try requireTextureFits(width: source.width, height: source.height, device: device)
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float,
+            width: source.width,
+            height: source.height,
+            mipmapped: false
+        )
+        desc.usage = [.shaderRead, .shaderWrite]
+        desc.storageMode = .private
+        guard let outTexture = device.makeTexture(descriptor: desc),
+              let errorBuffer = device.makeBuffer(length: MemoryLayout<UInt32>.size, options: .storageModeShared),
+              let command = queue.makeCommandBuffer(),
+              let encoder = command.makeComputeCommandEncoder() else {
+            throw HDRDisplayFailure.invalidBuffer
+        }
+        errorBuffer.contents().assumingMemoryBound(to: UInt32.self).pointee = 0
+        let h = parameters.safeHeadroom
+        let c = Double(source.contentHeadroom)
+        let isHDR = parameters.mode == .automatic && h > 1
+        let shoulderA: Float = (isHDR && c > h) ? Float((c - h) / ((h - 1.0) * (c - 1.0))) : 0
+        var uniforms = HDRToneMapUniforms(
+            width: UInt32(source.width),
+            height: UInt32(source.height),
+            contentHeadroom: source.contentHeadroom,
+            safeHeadroom: Float(h),
+            shoulderA: shoulderA,
+            isHDR: isHDR ? 1 : 0,
+            falseColor: parameters.falseColor ? 1 : 0
+        )
+        encoder.setComputePipelineState(pipeline)
+        encoder.setBuffer(source.hdr, offset: 0, index: 0)
+        encoder.setBuffer(source.sdr, offset: 0, index: 1)
+        encoder.setBytes(&uniforms, length: MemoryLayout<HDRToneMapUniforms>.size, index: 2)
+        encoder.setBuffer(errorBuffer, offset: 0, index: 3)
+        encoder.setTexture(outTexture, index: 0)
+        let w = pipeline.threadExecutionWidth
+        let tgH = max(1, pipeline.maxTotalThreadsPerThreadgroup / w)
+        let threadsPerThreadgroup = MTLSize(width: w, height: tgH, depth: 1)
+        let threadgroups = MTLSize(
+            width: (source.width + w - 1) / w,
+            height: (source.height + tgH - 1) / tgH,
+            depth: 1
+        )
+        encoder.dispatchThreadgroups(threadgroups, threadsPerThreadgroup: threadsPerThreadgroup)
+        encoder.endEncoding()
+        command.commit()
+        command.waitUntilCompleted()
+        guard command.status == .completed else {
+            throw HDRDisplayFailure.invalidBuffer
+        }
+        if errorBuffer.contents().assumingMemoryBound(to: UInt32.self).pointee != 0 {
+            throw HDRDisplayFailure.unrepresentable
+        }
+        return outTexture
+    }
+
+    static func makeTexture(fromRGBA16F data: Data, width: Int, height: Int, device: MTLDevice) throws -> MTLTexture {
+        guard width > 0, height > 0, data.count >= width * height * 8 else {
+            throw HDRDisplayFailure.invalidBuffer
+        }
+        try requireTextureFits(width: width, height: height, device: device)
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float,
+            width: width,
+            height: height,
+            mipmapped: false
+        )
+        desc.usage = .shaderRead
+        desc.storageMode = .shared
+        guard let replacement = device.makeTexture(descriptor: desc) else {
+            throw HDRDisplayFailure.invalidBuffer
+        }
+        data.withUnsafeBytes { bytes in
+            guard let baseAddress = bytes.baseAddress else { return }
+            replacement.replace(
+                region: MTLRegionMake2D(0, 0, desc.width, desc.height),
+                mipmapLevel: 0,
+                withBytes: baseAddress,
+                bytesPerRow: desc.width * 8
+            )
+        }
+        return replacement
+    }
+
     /// Executes the exact Metal compute pipeline and reads back the `.rgba16Float` output bytes for parity verification.
     static func metalRGBA16F(linear: HDRLinearDisplayImage, parameters: HDRDisplayParameters, device: MTLDevice) throws -> Data {
         guard let queue = device.makeCommandQueue() else { throw HDRDisplayFailure.invalidBuffer }
