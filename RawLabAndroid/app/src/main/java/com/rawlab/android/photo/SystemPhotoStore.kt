@@ -1,8 +1,8 @@
 package com.rawlab.android.photo
 
+import com.rawlab.android.format.NativeFileDetect
 import com.rawlab.android.format.PhotoFiles
 import com.rawlab.android.format.PhotoInputKind
-import com.rawlab.android.format.RawFiles
 import java.io.ByteArrayInputStream
 import java.io.BufferedInputStream
 import java.io.File
@@ -70,10 +70,10 @@ internal object SystemPhotoStore {
         }
         try {
             val suffix = if (detected.isTiffContainer) {
-                when {
-                    RawFiles.accepts(name, mime) || PhotoFiles.hasDngVersionTag(temporary) -> "raw"
-                    PhotoFiles.isTiffOutput(name, mime) || mime?.equals("image/x-tiff", ignoreCase = true) == true -> "tif"
-                    else -> throw UnsupportedSystemPhoto()
+                when (PhotoFiles.classifyFile(temporary, name, mime)) {
+                    PhotoInputKind.RAW -> "raw"
+                    PhotoInputKind.RASTER -> "tif"
+                    null -> throw UnsupportedSystemPhoto()
                 }
             } else {
                 detected.suffix
@@ -168,17 +168,35 @@ internal object SystemPhotoStore {
 
     private data class Detected(val kind: PhotoInputKind, val suffix: String, val isTiffContainer: Boolean = false)
 
-    private fun detect(header: ByteArray): Detected? = when {
-        header.startsWith("FOVb".toByteArray(Charsets.US_ASCII)) -> Detected(PhotoInputKind.RAW, "x3f")
-        header.startsWith(byteArrayOf(-1, -40, -1)) -> Detected(PhotoInputKind.RASTER, "jpg")
-        header.startsWith(byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)) -> Detected(PhotoInputKind.RASTER, "png")
-        isRaf(header) -> Detected(PhotoInputKind.RAW, "raw")
-        isCrw(header) -> Detected(PhotoInputKind.RAW, "raw")
-        isCr3(header) -> Detected(PhotoInputKind.RAW, "raw")
-        isTiff(header) -> Detected(PhotoInputKind.RAW, "raw", isTiffContainer = true)
-        isSpecialRawTiff(header) -> Detected(PhotoInputKind.RAW, "raw")
-        isHeif(header) -> Detected(PhotoInputKind.RASTER, "heic")
-        else -> null
+    private fun detect(header: ByteArray): Detected? {
+        NativeFileDetect.detectBytes(header, null, null)?.let { native ->
+            return when (native.container) {
+                NativeFileDetect.CONTAINER_X3F -> Detected(PhotoInputKind.RAW, "x3f")
+                NativeFileDetect.CONTAINER_JPEG -> Detected(PhotoInputKind.RASTER, "jpg")
+                NativeFileDetect.CONTAINER_PNG -> Detected(PhotoInputKind.RASTER, "png")
+                NativeFileDetect.CONTAINER_HEIF -> Detected(PhotoInputKind.RASTER, "heic")
+                NativeFileDetect.CONTAINER_RAF,
+                NativeFileDetect.CONTAINER_CRW,
+                NativeFileDetect.CONTAINER_CR3,
+                NativeFileDetect.CONTAINER_SPECIAL_RAW -> Detected(PhotoInputKind.RAW, "raw")
+                NativeFileDetect.CONTAINER_TIFF,
+                NativeFileDetect.CONTAINER_DNG,
+                NativeFileDetect.CONTAINER_RAW_TIFF -> Detected(PhotoInputKind.RAW, "raw", isTiffContainer = true)
+                else -> null
+            }
+        }
+        return when {
+            header.startsWith("FOVb".toByteArray(Charsets.US_ASCII)) -> Detected(PhotoInputKind.RAW, "x3f")
+            header.startsWith(byteArrayOf(-1, -40, -1)) -> Detected(PhotoInputKind.RASTER, "jpg")
+            header.startsWith(byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)) -> Detected(PhotoInputKind.RASTER, "png")
+            isRaf(header) -> Detected(PhotoInputKind.RAW, "raw")
+            isCrw(header) -> Detected(PhotoInputKind.RAW, "raw")
+            isCr3(header) -> Detected(PhotoInputKind.RAW, "raw")
+            isTiff(header) -> Detected(PhotoInputKind.RAW, "raw", isTiffContainer = true)
+            isSpecialRawTiff(header) -> Detected(PhotoInputKind.RAW, "raw")
+            isHeif(header) -> Detected(PhotoInputKind.RASTER, "heic")
+            else -> null
+        }
     }
 
     private fun isRaf(header: ByteArray): Boolean = header.startsWith("FUJIFILMCCD-RAW".toByteArray(Charsets.US_ASCII))

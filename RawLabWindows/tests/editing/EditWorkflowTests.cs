@@ -64,6 +64,7 @@ public sealed class EditWorkflowTests
             LookLibraryToleranceChecks.Run();
             HDRChecks.Run();
             AbiLayoutChecks.Run();
+            PhotoInputContentDetectionChecks();
             CanonicalEditRecipeChecks.Run();
             CameraRawHDRChecks.Run();
             ProRAWHDRChecks.Run(Check);
@@ -74,6 +75,54 @@ public sealed class EditWorkflowTests
         finally
         {
             Loc.Initialize(previousLanguage);
+        }
+    }
+
+    private static void PhotoInputContentDetectionChecks()
+    {
+        if (!Native.IsNativeLibraryAvailable()) return;
+        var root = Path.Combine(Path.GetTempPath(), "rawlab-win-file-detect-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(root);
+        try
+        {
+            // Extensionless DNG with IFD0 past 64 KiB.
+            var extlessDng = Path.Combine(root, "10009876");
+            const int ifdOffset = 100_000;
+            var dngBytes = new byte[ifdOffset + 18];
+            dngBytes[0] = (byte)'I'; dngBytes[1] = (byte)'I'; dngBytes[2] = 42; dngBytes[3] = 0;
+            BitConverter.GetBytes(ifdOffset).CopyTo(dngBytes, 4);
+            dngBytes[ifdOffset + 0] = 1; dngBytes[ifdOffset + 1] = 0;
+            dngBytes[ifdOffset + 2] = 0x12; dngBytes[ifdOffset + 3] = 0xC6;
+            dngBytes[ifdOffset + 4] = 1; dngBytes[ifdOffset + 5] = 0;
+            dngBytes[ifdOffset + 6] = 4;
+            dngBytes[ifdOffset + 10] = 1; dngBytes[ifdOffset + 11] = 4;
+            File.WriteAllBytes(extlessDng, dngBytes);
+            Check(PhotoInput.IsRaw(extlessDng) && !PhotoInput.IsRaster(extlessDng) && LibraryEntry.IsImage(extlessDng),
+                "Extensionless EOF-IFD0 DNG classifies as RAW and is admitted by LibraryEntry.IsImage");
+
+            // JPEG named .DNG.
+            var jpegNamedDng = Path.Combine(root, "transcoded.DNG");
+            File.WriteAllBytes(jpegNamedDng, [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, (byte)'J', (byte)'F', (byte)'I', (byte)'F', 0x00, 0x01]);
+            Check(PhotoInput.IsRaster(jpegNamedDng) && !PhotoInput.IsRaw(jpegNamedDng) && PhotoInput.IsHDRContainer(jpegNamedDng),
+                "JPEG named .DNG classifies as raster JPEG and HDR container candidate");
+
+            // Extensionless plain text rejected.
+            var textFile = Path.Combine(root, "README");
+            File.WriteAllText(textFile, "not a photo");
+            Check(!LibraryEntry.IsImage(textFile) && !PhotoInput.IsRaw(textFile) && !PhotoInput.IsRaster(textFile),
+                "Extensionless plain text is rejected");
+
+            // Raster TIFF with .tif extension.
+            var tiffFile = Path.Combine(root, "scan.tif");
+            var tiffBytes = (byte[])dngBytes.Clone();
+            tiffBytes[ifdOffset + 2] = 0x00; tiffBytes[ifdOffset + 3] = 0x01; // ImageWidth instead of DNGVersion
+            File.WriteAllBytes(tiffFile, tiffBytes);
+            Check(PhotoInput.IsRaster(tiffFile) && !PhotoInput.IsRaw(tiffFile) && !PhotoInput.IsHDRContainer(tiffFile),
+                "Plain TIFF classifies as raster TIFF and not HDR gain-map container");
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
         }
     }
 

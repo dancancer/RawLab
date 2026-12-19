@@ -590,6 +590,11 @@ extension RawEditorViewModel {
             "iiq", "kdc", "mos", "mrw", "nef", "nrw", "orf", "pef", "raf", "raw",
             "rw2", "rwl", "sr2", "srf", "srw", "x3f"
         ]
+        var kind = SONY2FUJI_FILE_KIND_UNKNOWN
+        if url.path.withCString({ sony2fuji_detect_file_kind($0, nil, nil, &kind, nil) }) == SONY2FUJI_STATUS_OK,
+           kind != SONY2FUJI_FILE_KIND_UNKNOWN {
+            return kind == SONY2FUJI_FILE_KIND_RAW
+        }
         if rawExtensions.contains(ext) { return true }
         let probed = url.path.withCString { rawlab_probe_raw_file($0) }
         return probed == RAWLAB_FILE_SONY_RAW || probed == RAWLAB_FILE_RAW

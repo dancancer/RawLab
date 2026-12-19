@@ -300,6 +300,41 @@ public protocol CoreAIModelPackageBackend: AnyObject {
     func cleanupStaleTemp(storageRoot: URL) throws
 }
 
+public enum CoreFileKind: Int32, Equatable, Sendable {
+    case unknown = 0
+    case raw = 1
+    case raster = 2
+}
+
+public enum CoreFileContainer: Int32, Equatable, Sendable {
+    case unknown = 0
+    case jpeg = 1
+    case png = 2
+    case heif = 3
+    case tiff = 4
+    case dng = 5
+    case x3f = 6
+    case raf = 7
+    case crw = 8
+    case cr3 = 9
+    case rawTiff = 10
+    case specialRaw = 11
+}
+
+public struct CoreFileDetection: Equatable, Sendable {
+    public let kind: CoreFileKind
+    public let container: CoreFileContainer
+
+    public init(kind: CoreFileKind, container: CoreFileContainer) {
+        self.kind = kind
+        self.container = container
+    }
+}
+
+public protocol CoreFileDetectBackend: AnyObject {
+    func detectFile(at url: URL, hintName: String?, hintMime: String?) -> CoreFileDetection?
+}
+
 public protocol CoreXmpImportBackend: AnyObject {
     func inspectFile(at url: URL) throws -> XmpInspectionResult
     func inspectBytes(_ data: Data, sourceName: String) throws -> XmpInspectionResult
@@ -319,6 +354,7 @@ public enum RawLabCoreBackends {
     private static var _diagnostics: CoreDiagnosticsBackend?
     private static var _aiModelPackage: CoreAIModelPackageBackend?
     private static var _xmpImport: CoreXmpImportBackend?
+    private static var _fileDetect: CoreFileDetectBackend?
 
     public static var editStore: CoreEditStoreFactory? {
         get { lock.lock(); defer { lock.unlock() }; return _editStore }
@@ -358,5 +394,10 @@ public enum RawLabCoreBackends {
     public static var xmpImport: CoreXmpImportBackend? {
         get { lock.lock(); defer { lock.unlock() }; return _xmpImport }
         set { lock.lock(); defer { lock.unlock() }; _xmpImport = newValue }
+    }
+
+    public static var fileDetect: CoreFileDetectBackend? {
+        get { lock.lock(); defer { lock.unlock() }; return _fileDetect }
+        set { lock.lock(); defer { lock.unlock() }; _fileDetect = newValue }
     }
 }

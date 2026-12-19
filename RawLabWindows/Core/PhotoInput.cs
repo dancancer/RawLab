@@ -6,15 +6,55 @@ internal static class PhotoInput
 {
     internal static readonly HashSet<string> RawExtensions = new("arw arq dng nef nrw cr2 cr3 crw raf rw2 rwl orf pef srw raw 3fr fff iiq mos srf sr2 mrw kdc dcr erf x3f".Split(' '),StringComparer.OrdinalIgnoreCase);
     internal static readonly HashSet<string> RasterExtensions = new("jpg jpeg png tif tiff heic heif hif".Split(' '),StringComparer.OrdinalIgnoreCase);
-    internal static bool IsRaw(string path) => RawExtensions.Contains(Path.GetExtension(path).TrimStart('.'));
-    internal static bool IsX3f(string? path) => string.Equals(Path.GetExtension(path), ".x3f", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool TryDetectFileKind(string? path, out Native.FileKind kind, out Native.FileContainer container)
+    {
+        kind = Native.FileKind.Unknown;
+        container = Native.FileContainer.Unknown;
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        try
+        {
+            return Native.sony2fuji_detect_file_kind(path, null, null, out kind, out container) == Native.StatusOk;
+        }
+        catch (DllNotFoundException) { return false; }
+        catch (EntryPointNotFoundException) { return false; }
+        catch (BadImageFormatException) { return false; }
+    }
+
+    internal static bool IsRaw(string path)
+    {
+        if (TryDetectFileKind(path, out var kind, out _) && kind != Native.FileKind.Unknown)
+            return kind == Native.FileKind.Raw;
+        return RawExtensions.Contains(Path.GetExtension(path).TrimStart('.'));
+    }
+
+    internal static bool IsX3f(string? path)
+    {
+        if (TryDetectFileKind(path, out var kind, out var container) && kind != Native.FileKind.Unknown)
+            return container == Native.FileContainer.X3f;
+        return string.Equals(Path.GetExtension(path), ".x3f", StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static bool IsNormalX3f(string? path, Adjustments settings) => IsX3f(path) && settings.X3fMode == X3fMode.Normal;
-    internal static bool IsRaster(string path) => RasterExtensions.Contains(Path.GetExtension(path).TrimStart('.'));
-    internal static bool IsHDRContainer(string path) => Path.GetExtension(path).TrimStart('.').Equals("heic", StringComparison.OrdinalIgnoreCase) ||
-        Path.GetExtension(path).TrimStart('.').Equals("heif", StringComparison.OrdinalIgnoreCase) ||
-        Path.GetExtension(path).TrimStart('.').Equals("hif", StringComparison.OrdinalIgnoreCase) ||
-        Path.GetExtension(path).TrimStart('.').Equals("jpg", StringComparison.OrdinalIgnoreCase) ||
-        Path.GetExtension(path).TrimStart('.').Equals("jpeg", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsRaster(string path)
+    {
+        if (TryDetectFileKind(path, out var kind, out _) && kind != Native.FileKind.Unknown)
+            return kind == Native.FileKind.Raster;
+        return RasterExtensions.Contains(Path.GetExtension(path).TrimStart('.'));
+    }
+
+    internal static bool IsHDRContainer(string path)
+    {
+        if (TryDetectFileKind(path, out var kind, out var container) && kind != Native.FileKind.Unknown)
+            return container is Native.FileContainer.Jpeg or Native.FileContainer.Heif;
+        var ext = Path.GetExtension(path).TrimStart('.');
+        return ext.Equals("heic", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals("heif", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals("hif", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals("jpg", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals("jpeg", StringComparison.OrdinalIgnoreCase);
+    }
 
     // A probe result other than NOT_HDR is deliberately surfaced to the caller;
     // malformed gain-map metadata must never silently become an SDR import.
@@ -39,7 +79,8 @@ internal static class PhotoInput
         // DNG may be Apple ProRAW or an ordinary Bayer/linear RAW. Probe the
         // strict ProRAW identity first; a normal DNG then follows the existing
         // camera-RAW HDR path without being promoted by its extension.
-        if (Path.GetExtension(path).Equals(".dng", StringComparison.OrdinalIgnoreCase))
+        if (Path.GetExtension(path).Equals(".dng", StringComparison.OrdinalIgnoreCase) ||
+            (TryDetectFileKind(path, out _, out var container) && container == Native.FileContainer.Dng))
         {
             try
             {

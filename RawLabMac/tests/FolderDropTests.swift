@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import RawLabKit
 
 @main
 @MainActor struct FolderDropTests {
@@ -19,6 +20,7 @@ import Foundation
     }
 
     static func run() async throws {
+        RawLabCoreBackends.fileDetect = CoreFileDetectBackendImpl()
         let fm = FileManager.default
         let temporary = fm.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("rawlab-folder-drop-\(UUID().uuidString)", isDirectory: true)
@@ -78,6 +80,35 @@ import Foundation
         try check(!library.addDirectories(invalid), "Files, packages, missing paths and remote URLs are rejected")
         try check(!library.addDirectories([]) && library.roots.map(\.url) == before,
                   "Rejected and empty drops leave existing roots unchanged")
+
+        // Content-based classification for extensionless DNG and JPEG named .DNG.
+        let contentDir = temporary.appendingPathComponent("content-detect", isDirectory: true)
+        try fm.createDirectory(at: contentDir, withIntermediateDirectories: true)
+        let extensionlessDng = contentDir.appendingPathComponent("10009876")
+        let dngHeader: [UInt8] = [
+            0x49, 0x49, 42, 0, 8, 0, 0, 0, 1, 0,
+            0x12, 0xc6, 1, 0, 4, 0, 0, 0, 1, 4, 0, 0, 0, 0, 0, 0,
+        ]
+        try Data(dngHeader).write(to: extensionlessDng)
+        let jpegNamedDng = contentDir.appendingPathComponent("disguised.DNG")
+        let jpegBytes: [UInt8] = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]
+        try Data(jpegBytes).write(to: jpegNamedDng)
+        let plainTextNoExt = contentDir.appendingPathComponent("README")
+        try Data("not a photo".utf8).write(to: plainTextNoExt)
+
+        let resolvedDrop = DirectoryContents.photoURLs(from: [extensionlessDng, jpegNamedDng, plainTextNoExt])
+        try check(resolvedDrop == [extensionlessDng.resolvingSymlinksInPath(), jpegNamedDng.resolvingSymlinksInPath()],
+                  "Extensionless DNG is accepted and extensionless text is rejected via core file_detect")
+        try check(!PhotoInputClassification.isRasterInput(extensionlessDng),
+                  "Extensionless DNG classifies as RAW, not raster")
+        try check(PhotoInputClassification.isRasterInput(jpegNamedDng),
+                  "JPEG named .DNG classifies as raster, not RAW")
+        let dirContents = try DirectoryContents.read(contentDir)
+        let listed = dirContents.photos.map { $0.standardizedFileURL.resolvingSymlinksInPath() }
+        try check(listed.contains(extensionlessDng.resolvingSymlinksInPath()) &&
+                  listed.contains(jpegNamedDng.resolvingSymlinksInPath()) &&
+                  !listed.contains(plainTextNoExt.resolvingSymlinksInPath()),
+                  "DirectoryContents.read includes extensionless DNG and excludes extensionless non-image")
         let third = temporary.appendingPathComponent("third", isDirectory: true)
         try fm.createDirectory(at: third, withIntermediateDirectories: true)
         try check(library.addDirectories(invalid + [third]) && library.roots.map(\.url) == before + [third],

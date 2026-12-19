@@ -8,7 +8,7 @@ extension EditorModel {
         var errors = [String]()
         for url in urls {
             do {
-                guard DirectoryContents.supportedExtensions.contains(url.pathExtension.lowercased()) else {
+                guard DirectoryContents.isSupportedPhotoURL(url) else {
                     throw RenderError.failed(L10n.text("不是支持的图像文件"))
                 }
                 let input = file.flatMap { (try? MacBatchExportItem.resourceKey($0)) == (try? MacBatchExportItem.resourceKey(url)) ? $0 : nil } ?? url

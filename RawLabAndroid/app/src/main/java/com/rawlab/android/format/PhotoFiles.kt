@@ -1,9 +1,13 @@
 package com.rawlab.android.format
 
+import android.content.ContentResolver
+import android.net.Uri
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 
 enum class PhotoInputKind { RAW, RASTER }
 
@@ -58,80 +62,97 @@ internal object PhotoFiles {
 
     fun hasDngVersionTag(file: File): Boolean {
         if (!file.isFile) return false
+        NativeFileDetect.detectFile(file, null, null)?.let { detected ->
+            return detected.container == NativeFileDetect.CONTAINER_DNG
+        }
         return try {
             RandomAccessFile(file, "r").use { raf ->
-                val fileLen = raf.length()
-                if (fileLen < 8L) return false
-                val headerRead = minOf(16L, fileLen).toInt()
-                val header = ByteArray(16)
-                raf.readFully(header, 0, headerRead)
-                if (!isTiffHeader(header.copyOf(headerRead))) return false
-                val littleEndian = header[0] == 73.toByte()
-                fun u16(buf: ByteArray, off: Int): Int {
-                    val b0 = buf[off].toInt() and 0xFF
-                    val b1 = buf[off + 1].toInt() and 0xFF
-                    return if (littleEndian) (b0 or (b1 shl 8)) else ((b0 shl 8) or b1)
-                }
-                fun u32(buf: ByteArray, off: Int): Long {
-                    val b0 = buf[off].toLong() and 0xFFL
-                    val b1 = buf[off + 1].toLong() and 0xFFL
-                    val b2 = buf[off + 2].toLong() and 0xFFL
-                    val b3 = buf[off + 3].toLong() and 0xFFL
-                    return if (littleEndian) (b0 or (b1 shl 8) or (b2 shl 16) or (b3 shl 24))
-                    else ((b0 shl 24) or (b1 shl 16) or (b2 shl 8) or b3)
-                }
-                fun u64(buf: ByteArray, off: Int): Long {
-                    val lo = u32(buf, off)
-                    val hi = u32(buf, off + 4)
-                    return if (littleEndian) (lo or (hi shl 32)) else ((lo shl 32) or hi)
-                }
-                when (u16(header, 2)) {
-                    42 -> {
-                        val ifdOff = u32(header, 4)
-                        if (ifdOff < 8L || ifdOff > fileLen - 2L) return false
-                        raf.seek(ifdOff)
-                        val countBuf = ByteArray(2)
-                        raf.readFully(countBuf)
-                        val count = u16(countBuf, 0)
-                        if (count !in 1..4096) return false
-                        val entriesBytes = count * 12
-                        if (entriesBytes.toLong() > fileLen - 2L - ifdOff) return false
-                        val entries = ByteArray(entriesBytes)
-                        raf.readFully(entries)
-                        for (i in 0 until count) {
-                            if (u16(entries, i * 12) == 0xC612) return true
-                        }
-                        false
-                    }
-                    43 -> {
-                        if (headerRead < 16 || u16(header, 4) != 8 || u16(header, 6) != 0) return false
-                        val ifdOff = u64(header, 8)
-                        if (ifdOff < 16L || ifdOff > fileLen - 8L) return false
-                        raf.seek(ifdOff)
-                        val countBuf = ByteArray(8)
-                        raf.readFully(countBuf)
-                        val countLong = u64(countBuf, 0)
-                        if (countLong !in 1L..4096L) return false
-                        val count = countLong.toInt()
-                        val entriesBytes = count * 20
-                        if (entriesBytes.toLong() > fileLen - 8L - ifdOff) return false
-                        val entries = ByteArray(entriesBytes)
-                        raf.readFully(entries)
-                        for (i in 0 until count) {
-                            if (u16(entries, i * 20) == 0xC612) return true
-                        }
-                        false
-                    }
-                    else -> false
-                }
+                hasDngVersionTagInChannel(raf.channel)
             }
         } catch (_: IOException) {
             false
         }
     }
 
+    private fun hasDngVersionTagInChannel(channel: FileChannel): Boolean {
+        val fileLen = channel.size()
+        if (fileLen < 8L) return false
+        fun readAt(offset: Long, length: Int): ByteArray? {
+            if (offset < 0L || length < 0 || offset > fileLen - length.toLong()) return null
+            val bytes = ByteArray(length)
+            val buf = ByteBuffer.wrap(bytes)
+            var pos = offset
+            while (buf.hasRemaining()) {
+                val read = channel.read(buf, pos)
+                if (read < 0) return null
+                pos += read
+            }
+            return bytes
+        }
+        val headerRead = minOf(16L, fileLen).toInt()
+        val header = readAt(0L, headerRead) ?: return false
+        if (!isTiffHeader(header)) return false
+        val littleEndian = header[0] == 73.toByte()
+        fun u16(buf: ByteArray, off: Int): Int {
+            val b0 = buf[off].toInt() and 0xFF
+            val b1 = buf[off + 1].toInt() and 0xFF
+            return if (littleEndian) (b0 or (b1 shl 8)) else ((b0 shl 8) or b1)
+        }
+        fun u32(buf: ByteArray, off: Int): Long {
+            val b0 = buf[off].toLong() and 0xFFL
+            val b1 = buf[off + 1].toLong() and 0xFFL
+            val b2 = buf[off + 2].toLong() and 0xFFL
+            val b3 = buf[off + 3].toLong() and 0xFFL
+            return if (littleEndian) (b0 or (b1 shl 8) or (b2 shl 16) or (b3 shl 24))
+            else ((b0 shl 24) or (b1 shl 16) or (b2 shl 8) or b3)
+        }
+        fun u64(buf: ByteArray, off: Int): Long {
+            val lo = u32(buf, off)
+            val hi = u32(buf, off + 4)
+            return if (littleEndian) (lo or (hi shl 32)) else ((lo shl 32) or hi)
+        }
+        return when (u16(header, 2)) {
+            42 -> {
+                val ifdOff = u32(header, 4)
+                if (ifdOff < 8L || ifdOff > fileLen - 2L) return false
+                val countBuf = readAt(ifdOff, 2) ?: return false
+                val count = u16(countBuf, 0)
+                if (count !in 1..4096) return false
+                val entriesBytes = count * 12
+                val entries = readAt(ifdOff + 2L, entriesBytes) ?: return false
+                for (i in 0 until count) {
+                    if (u16(entries, i * 12) == 0xC612 && u16(entries, i * 12 + 2) == 1 && u32(entries, i * 12 + 4) == 4L) {
+                        return true
+                    }
+                }
+                false
+            }
+            43 -> {
+                if (headerRead < 16 || u16(header, 4) != 8 || u16(header, 6) != 0) return false
+                val ifdOff = u64(header, 8)
+                if (ifdOff < 16L || ifdOff > fileLen - 8L) return false
+                val countBuf = readAt(ifdOff, 8) ?: return false
+                val countLong = u64(countBuf, 0)
+                if (countLong !in 1L..4096L) return false
+                val count = countLong.toInt()
+                val entriesBytes = count * 20
+                val entries = readAt(ifdOff + 8L, entriesBytes) ?: return false
+                for (i in 0 until count) {
+                    if (u16(entries, i * 20) == 0xC612 && u16(entries, i * 20 + 2) == 1 && u64(entries, i * 20 + 4) == 4L) {
+                        return true
+                    }
+                }
+                false
+            }
+            else -> false
+        }
+    }
+
     fun sniffNonTiffPrefixKind(prefix: ByteArray): PhotoInputKind? {
         if (prefix.isEmpty() || isTiffHeader(prefix)) return null
+        NativeFileDetect.detectBytes(prefix, null, null)?.let { detected ->
+            return detected.toPhotoInputKind()
+        }
         if (prefix.startsWithBytes("FOVb".toByteArray(Charsets.US_ASCII))) return PhotoInputKind.RAW
         if (prefix.startsWithBytes("FUJIFILMCCD-RAW".toByteArray(Charsets.US_ASCII))) return PhotoInputKind.RAW
         if (isCrwHeader(prefix) || isCr3Header(prefix) || isSpecialRawTiffHeader(prefix)) return PhotoInputKind.RAW
@@ -142,12 +163,14 @@ internal object PhotoFiles {
     }
 
     /**
-     * Content-aware classification used at import/retain time when file bytes are available.
-     * Resolves OEM MIME-vs-extension conflicts (e.g. `.DNG`/`.PEF`/`.RW2` tagged `image/jpeg`),
-     * extensionless DNGs (via TIFF IFD0 `DNGVersion`), and transcoded JPEG previews named `.DNG`.
+     * Content-aware classification used at import/retain/preview/batch-resume time when file bytes are available.
+     * Routes through core `sony2fuji_detect_file_kind` via JNI on Android devices (with a JVM fallback for host unit tests).
      */
     fun classifyFile(file: File, name: String, mime: String?): PhotoInputKind? {
         if (!file.isFile) return null
+        NativeFileDetect.detectFile(file, name, mime)?.let { detected ->
+            return detected.toPhotoInputKind()
+        }
         val prefix = try {
             file.inputStream().use { readPrefix(it, SNIFF_FAST_BYTES) }
         } catch (_: IOException) {
@@ -160,6 +183,42 @@ internal object PhotoFiles {
             if (isTiffOutput(name, mime)) {
                 return PhotoInputKind.RASTER
             }
+            return null
+        }
+        return sniffNonTiffPrefixKind(prefix) ?: kind(name, mime)
+    }
+
+    /**
+     * Content-aware classification for a `file://` or `content://` URI (e.g. gallery edited previews).
+     * Never copies the full asset: inspects a 64-byte prefix and, for ambiguous TIFFs, seeks IFD0 via channel.
+     */
+    fun classifyUri(resolver: ContentResolver, uri: Uri, name: String, mime: String?): PhotoInputKind? {
+        if (uri.scheme == "file") {
+            val file = uri.path?.let(::File)
+            if (file != null && file.isFile) {
+                return classifyFile(file, name, mime)
+            }
+        }
+        val prefix = try {
+            resolver.openInputStream(uri)?.use { readPrefix(it, SNIFF_FAST_BYTES) }
+        } catch (_: Exception) {
+            null
+        } ?: return kind(name, mime)
+        if (isTiffHeader(prefix)) {
+            if (RawFiles.hasExtension(name) || RawFiles.hasMime(mime)) {
+                return PhotoInputKind.RAW
+            }
+            val hasDng = try {
+                resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    java.io.FileInputStream(pfd.fileDescriptor).use { fis ->
+                        hasDngVersionTagInChannel(fis.channel)
+                    }
+                } ?: false
+            } catch (_: Exception) {
+                false
+            }
+            if (hasDng) return PhotoInputKind.RAW
+            if (isTiffOutput(name, mime)) return PhotoInputKind.RASTER
             return null
         }
         return sniffNonTiffPrefixKind(prefix) ?: kind(name, mime)

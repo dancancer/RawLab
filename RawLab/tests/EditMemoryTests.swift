@@ -23,6 +23,7 @@ struct EditMemoryTests {
     }
 
     static func main() throws {
+        RawLabCoreBackends.fileDetect = CoreFileDetectBackendImpl()
         let defaultObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(RawSettings.default)) as! [String: Any]
         check((defaultObject["processing"] as? [String: Any])?["version"] as? Int == 4,
               "new settings persist current processing identity")
@@ -98,6 +99,21 @@ struct EditMemoryTests {
         defer { PhotoImportFile.release(dngSource.url) }
         check(dngSource.isRaw && dngSource.url.pathExtension == "dng",
               "DNGVersion in the first TIFF directory selects the DNG decoder")
+
+        let extensionlessDng = root.appendingPathComponent("10009876")
+        try Data(dngHeader).write(to: extensionlessDng)
+        let extlessSource = try PhotoImportFile.retainSource(extensionlessDng)
+        defer { PhotoImportFile.release(extlessSource.url) }
+        check(extlessSource.isRaw && extlessSource.url.pathExtension == "dng",
+              "Extensionless DNG is detected as RAW/dng via core file_detect")
+
+        let jpegNamedDng = root.appendingPathComponent("transcoded.DNG")
+        let jpegBytes: [UInt8] = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]
+        try Data(jpegBytes).write(to: jpegNamedDng)
+        let misnamedJpegSource = try PhotoImportFile.retainSource(jpegNamedDng)
+        defer { PhotoImportFile.release(misnamedJpegSource.url) }
+        check(!misnamedJpegSource.isRaw && misnamedJpegSource.url.pathExtension == "jpg",
+              "JPEG named .DNG is detected as raster/jpg via core file_detect")
 
         let first = PhotoIdentity(resourceIdentifier: "asset-a")
         let second = PhotoIdentity(resourceIdentifier: "asset-b")

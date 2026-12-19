@@ -10,6 +10,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -3960,6 +3962,89 @@ void testHdrOomMemoryShortfallMarshalling() {
     std::cout << "PASS: testHdrOomMemoryShortfallMarshalling" << std::endl;
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_rawlab_android_format_NativeFileDetect_nativeDetectFile(
+    JNIEnv* env, jobject, jstring path, jstring hintName, jstring hintMime, jintArray outResult);
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_rawlab_android_format_NativeFileDetect_nativeDetectBytes(
+    JNIEnv* env, jobject, jbyteArray data, jint length, jstring hintName, jstring hintMime, jintArray outResult);
+
+void testFileDetectJniRoundTrip() {
+    LocalEnv localEnv;
+    JNIEnv* env = localEnv.ptr();
+    const auto tempDir = std::filesystem::temp_directory_path() / "rawlab_jni_file_detect_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    // 1. Extensionless DNG with IFD0 past 64 KiB
+    const auto dngPath = tempDir / "10009876";
+    {
+        const size_t ifdOffset = 100000;
+        std::vector<uint8_t> bytes(ifdOffset + 18, 0);
+        bytes[0] = 'I'; bytes[1] = 'I'; bytes[2] = 42; bytes[3] = 0;
+        bytes[4] = static_cast<uint8_t>(ifdOffset & 0xffu);
+        bytes[5] = static_cast<uint8_t>((ifdOffset >> 8) & 0xffu);
+        bytes[6] = static_cast<uint8_t>((ifdOffset >> 16) & 0xffu);
+        bytes[7] = static_cast<uint8_t>((ifdOffset >> 24) & 0xffu);
+        bytes[ifdOffset + 0] = 1; bytes[ifdOffset + 1] = 0;
+        bytes[ifdOffset + 2] = 0x12; bytes[ifdOffset + 3] = 0xc6;
+        bytes[ifdOffset + 4] = 1; bytes[ifdOffset + 5] = 0;
+        bytes[ifdOffset + 6] = 4;
+        bytes[ifdOffset + 10] = 1; bytes[ifdOffset + 11] = 4;
+        std::ofstream out(dngPath, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    {
+        jintArray out = env->NewIntArray(2);
+        jstring p = env->NewStringUTF(dngPath.u8string().c_str());
+        jboolean ok = Java_com_rawlab_android_format_NativeFileDetect_nativeDetectFile(env, nullptr, p, nullptr, nullptr, out);
+        require(ok == JNI_TRUE, "nativeDetectFile succeeds on extensionless DNG");
+        jint res[2]{};
+        env->GetIntArrayRegion(out, 0, 2, res);
+        require(res[0] == SONY2FUJI_FILE_KIND_RAW && res[1] == SONY2FUJI_FILE_CONTAINER_DNG,
+                "nativeDetectFile classifies extensionless EOF-IFD0 DNG as RAW/DNG");
+    }
+
+    // 2. JPEG named .DNG
+    const auto jpegAsDngPath = tempDir / "transcoded.DNG";
+    {
+        const uint8_t jpg[] = {0xff, 0xd8, 0xff, 0xe0, 0, 16, 'J', 'F', 'I', 'F', 0, 1};
+        std::ofstream out(jpegAsDngPath, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(jpg), sizeof(jpg));
+    }
+    {
+        jintArray out = env->NewIntArray(2);
+        jstring p = env->NewStringUTF(jpegAsDngPath.u8string().c_str());
+        jstring name = env->NewStringUTF("transcoded.DNG");
+        jstring mime = env->NewStringUTF("image/x-adobe-dng");
+        jboolean ok = Java_com_rawlab_android_format_NativeFileDetect_nativeDetectFile(env, nullptr, p, name, mime, out);
+        require(ok == JNI_TRUE, "nativeDetectFile succeeds on JPEG named .DNG");
+        jint res[2]{};
+        env->GetIntArrayRegion(out, 0, 2, res);
+        require(res[0] == SONY2FUJI_FILE_KIND_RASTER && res[1] == SONY2FUJI_FILE_CONTAINER_JPEG,
+                "nativeDetectFile classifies JPEG named .DNG as RASTER/JPEG");
+    }
+
+    // 3. nativeDetectBytes on HEIF prefix
+    {
+        const uint8_t heif[] = {0, 0, 0, 20, 'f', 't', 'y', 'p', 'm', 's', 'f', '1', 0, 0, 0, 0, 'h', 'e', 'i', 'c'};
+        jbyteArray arr = env->NewByteArray(static_cast<jsize>(sizeof(heif)));
+        env->SetByteArrayRegion(arr, 0, static_cast<jsize>(sizeof(heif)), reinterpret_cast<const jbyte*>(heif));
+        jintArray out = env->NewIntArray(2);
+        jboolean ok = Java_com_rawlab_android_format_NativeFileDetect_nativeDetectBytes(
+            env, nullptr, arr, static_cast<jint>(sizeof(heif)), nullptr, nullptr, out);
+        require(ok == JNI_TRUE, "nativeDetectBytes succeeds on HEIF msf1");
+        jint res[2]{};
+        env->GetIntArrayRegion(out, 0, 2, res);
+        require(res[0] == SONY2FUJI_FILE_KIND_RASTER && res[1] == SONY2FUJI_FILE_CONTAINER_HEIF,
+                "nativeDetectBytes classifies HEIF msf1 as RASTER/HEIF");
+    }
+
+    std::filesystem::remove_all(tempDir, ec);
+    std::cout << "PASS: testFileDetectJniRoundTrip" << std::endl;
+}
+
 } // namespace
 
 int main() {
@@ -3996,6 +4081,7 @@ int main() {
         {"testParamsCommittedJniRoundTrip", testParamsCommittedJniRoundTrip},
         {"testSdrDisplayHardwareBufferAndConcurrencyJni", testSdrDisplayHardwareBufferAndConcurrencyJni},
         {"testHdrOomMemoryShortfallMarshalling", testHdrOomMemoryShortfallMarshalling},
+        {"testFileDetectJniRoundTrip", testFileDetectJniRoundTrip},
     };
     int failures = 0;
     for (const auto& c : cases) {

@@ -327,6 +327,8 @@ internal static class AbiLayoutChecks
             }),
         new("sony2fuji_jpeg_estimate_codec", typeof(Native.JpegEstimateCodec), "SONY2FUJI_ESTIMATE_"),
         new("sony2fuji_agent_skin_source", typeof(Native.AgentSkinSource), "SONY2FUJI_AGENT_SKIN_"),
+        new("sony2fuji_file_kind", typeof(Native.FileKind), "SONY2FUJI_FILE_KIND_"),
+        new("sony2fuji_file_container", typeof(Native.FileContainer), "SONY2FUJI_FILE_CONTAINER_"),
     };
 
     private static readonly ConstantMirror[] ConstantMirrors =

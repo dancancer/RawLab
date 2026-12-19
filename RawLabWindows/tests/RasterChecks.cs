@@ -26,6 +26,22 @@ internal static class RasterChecks
         var png=Path.Combine(inputs,"pattern.png");var jpeg=Path.Combine(inputs,"ordinary.jpg");var tiff=Path.Combine(inputs,"classic.tiff");
         Save(png,new PngBitmapEncoder());Save(jpeg,new JpegBitmapEncoder{QualityLevel=96});
         Save(tiff,new TiffBitmapEncoder{Compression=TiffCompressOption.None});
+        var extlessDng=Path.Combine(inputs,"10009876");
+        var dngFixture=Path.Combine(repo,"lutools","tests","fixtures","linear-uncompressed.dng");
+        if(File.Exists(dngFixture))
+        {
+            File.Copy(dngFixture,extlessDng,true);
+            check(LibraryEntry.IsImage(extlessDng) && PhotoInput.IsRaw(extlessDng) && !PhotoInput.IsRaster(extlessDng),
+                "Extensionless DNG is accepted as RAW via core file_detect");
+        }
+        var jpegNamedDng=Path.Combine(inputs,"transcoded.DNG");
+        File.Copy(jpeg,jpegNamedDng,true);
+        check(LibraryEntry.IsImage(jpegNamedDng) && PhotoInput.IsRaster(jpegNamedDng) && !PhotoInput.IsRaw(jpegNamedDng) && PhotoInput.IsHDRContainer(jpegNamedDng),
+            "JPEG named .DNG is classified as raster JPEG via core file_detect");
+        var plainTextNoExt=Path.Combine(inputs,"README");
+        File.WriteAllText(plainTextNoExt,"not a photo");
+        check(!LibraryEntry.IsImage(plainTextNoExt) && !PhotoInput.IsRaw(plainTextNoExt) && !PhotoInput.IsRaster(plainTextNoExt),
+            "Extensionless plain text file is rejected by LibraryEntry.IsImage");
         var metadataProtected=false;
         try { ExportMetadata.Preserve(png,png); }
         catch(InvalidOperationException error) when(error.Message==Loc.Text("不能覆盖原始文件。")) { metadataProtected=true; }
@@ -106,6 +122,15 @@ internal static class RasterChecks
         check(Bytes(engine.Render(png,new(),null,0,statistics:false,clipping:false)!.Image).SequenceEqual(rgba),"RAW/raster switching does not retain stale source pixels or WB");
         check(Bytes(engine.Render(tiff,new(),null,0,statistics:false,clipping:false)!.Image).SequenceEqual(rgba),
             "Classic RGB8 TIFF reaches the managed renderer with exact sRGB source values");
+        var misnamedJpegFrame=engine.Render(jpegNamedDng,new(),null,0,statistics:false,clipping:false)!;
+        check(misnamedJpegFrame.WhiteBalance==null && misnamedJpegFrame.Image.PixelWidth==width && misnamedJpegFrame.Image.PixelHeight==height,
+            "JPEG named .DNG renders through display image loader instead of failing in RAW path");
+        if(File.Exists(extlessDng))
+        {
+            var extlessDngFrame=engine.Render(extlessDng,new(),null,32,statistics:false,clipping:false)!;
+            check(extlessDngFrame.Image.PixelWidth>0 && extlessDngFrame.Image.PixelHeight>0,
+                "Extensionless DNG renders through RAW pipeline on Windows");
+        }
         var tiffPreview=RenderEngine.ReadEmbeddedPreview(tiff,7);
         check(tiffPreview.Image!=null && Math.Max(tiffPreview.Image.PixelWidth,tiffPreview.Image.PixelHeight)<=7 &&
             tiffPreview.Width==width && tiffPreview.Height==height,"Classic RGB8 TIFF uses the bounded managed thumbnail adapter");

@@ -230,7 +230,7 @@ class NativeProcessor(
         nativeWidth: Int = 0,
         nativeHeight: Int = 0,
         maxPixels: Int = 0,
-        inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
+        inputKind: PhotoInputKind = PhotoFiles.classifyFile(input, input.name, null) ?: PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
     ): Boolean {
         check(handle != 0L) { "Processor is closed" }
         awaitAnalogReadyIfNeeded()
@@ -370,7 +370,7 @@ class NativeProcessor(
 
     @Synchronized
     fun preview(input: File, lut: File?, settings: EditSettings, edge: Int, interactive: Boolean,
-        inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
+        inputKind: PhotoInputKind = PhotoFiles.classifyFile(input, input.name, null) ?: PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
         cancellationGeneration: Long = -1L, reusableBitmap: Bitmap? = null,
         preferHardwareBuffer: Boolean = false): NativeFrame {
         check(handle != 0L) { "Processor is closed" }
@@ -462,7 +462,7 @@ class NativeProcessor(
         x1: Float,
         y1: Float,
         maxOutputLongEdge: Int,
-        inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
+        inputKind: PhotoInputKind = PhotoFiles.classifyFile(input, input.name, null) ?: PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
         cancellationGeneration: Long = -1L,
     ): NativeRoiFrame {
         check(handle != 0L) { "Processor is closed" }
@@ -643,7 +643,7 @@ class NativeProcessor(
         settings: EditSettings,
         edge: Int,
         interactive: Boolean = false,
-        inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
+        inputKind: PhotoInputKind = PhotoFiles.classifyFile(input, input.name, null) ?: PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
         layerIndex: Int = -1,
         layerId: String? = null,
         opacity: Float = 0.55f,
@@ -695,7 +695,7 @@ class NativeProcessor(
 
     @Synchronized
     fun export(input: File, lut: File?, settings: EditSettings, output: File, format: ExportFormat, longEdge: Int? = null,
-        inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
+        inputKind: PhotoInputKind = PhotoFiles.classifyFile(input, input.name, null) ?: PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
         cancellationGeneration: Long = -1L,
         outputSharpening: OutputSharpening = OutputSharpening.OFF,
         tiffCompression: TiffCompression = TiffCompression.DEFLATE,
@@ -772,7 +772,7 @@ class NativeProcessor(
 
     @Synchronized
     fun autoExposure(input: File, settings: EditSettings,
-        inputKind: PhotoInputKind = PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW): Float {
+        inputKind: PhotoInputKind = PhotoFiles.classifyFile(input, input.name, null) ?: PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW): Float {
         check(handle != 0L) { "Processor is closed" }
         awaitAnalogReadyIfNeeded()
         val effective = settings.effectiveFor(inputKind)

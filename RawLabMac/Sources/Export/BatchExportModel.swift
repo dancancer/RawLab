@@ -370,7 +370,7 @@ final class BatchExportModel {
         var added: [MacBatchExportItem] = []
         for url in urls {
             do {
-                guard DirectoryContents.supportedExtensions.contains(url.pathExtension.lowercased()) else {
+                guard DirectoryContents.isSupportedPhotoURL(url) else {
                     throw RenderError.failed(L10n.text("不是支持的图像文件"))
                 }
                 var item = try MacBatchExportItem(url: url)

@@ -139,7 +139,7 @@ struct HDRSourceInfo {
 
     static func probeRAW(_ url: URL, processing: sony2fuji_processing_version) throws -> HDRSourceInfo? {
         guard #available(macOS 15, iOS 18, *) else { return nil }
-        if url.pathExtension.lowercased() == "dng" {
+        if url.pathExtension.lowercased() == "dng" || PhotoInputClassification.detect(url)?.container == .dng {
             let stamp = try CameraStamp(url)
             var info = sony2fuji_hdr_source_info_v1()
             info.version = 1
@@ -209,7 +209,12 @@ struct HDRSourceInfo {
     static func probe(_ url: URL, onSDRFallback: () -> Void = {}, supportsHDR: Bool = systemSupportsHDR,
                       allowSDRFallback: Bool = true,
                       nativeProbe: NativeProbe = sony2fuji_hdr_probe) throws -> HDRSourceInfo? {
-        guard ["jpg", "jpeg", "heic", "heif", "hif"].contains(url.pathExtension.lowercased()) else { return nil }
+        let detected = PhotoInputClassification.detect(url)
+        if detected?.kind == .raw { return nil }
+        let contentAllowsGainMap = detected?.container == .jpeg || detected?.container == .heif
+        if !contentAllowsGainMap {
+            guard ["jpg", "jpeg", "heic", "heif", "hif"].contains(url.pathExtension.lowercased()) else { return nil }
+        }
         var info=sony2fuji_hdr_source_info_v1()
         info.version=1; info.struct_size=UInt32(MemoryLayout.size(ofValue:info))
         var diagnostic=sony2fuji_hdr_diagnostic_v1()

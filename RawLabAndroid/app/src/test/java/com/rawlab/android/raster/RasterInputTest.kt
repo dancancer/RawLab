@@ -261,6 +261,38 @@ class RasterInputTest {
             }
             assertEquals(PhotoInputKind.RASTER, PhotoFiles.classifyFile(msf1Heif, "shot.hif", "application/octet-stream"))
             assertEquals(PhotoInputKind.RASTER, PhotoFiles.classifyFile(msf1Heif, "10009999", "application/octet-stream"))
+
+            val jpegNamedDng = java.io.File(root, "transcoded.DNG").apply {
+                writeBytes(byteArrayOf(-1, -40, -1, -32, 0, 16, 'J'.code.toByte(), 'F'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte()))
+            }
+            assertEquals(PhotoInputKind.RASTER, PhotoFiles.classifyFile(jpegNamedDng, "transcoded.DNG", "image/x-adobe-dng"))
+
+            // Verify PhotoFiles delegates through NativeFileDetect when native bridge is active.
+            var nativeFileCalls = 0
+            var nativeBytesCalls = 0
+            try {
+                com.rawlab.android.format.NativeFileDetect.fileDetectorOverride = { _, _, _ ->
+                    nativeFileCalls++
+                    com.rawlab.android.format.NativeFileDetection(
+                        com.rawlab.android.format.NativeFileDetect.KIND_RASTER,
+                        com.rawlab.android.format.NativeFileDetect.CONTAINER_JPEG,
+                    )
+                }
+                com.rawlab.android.format.NativeFileDetect.bytesDetectorOverride = { _, _, _ ->
+                    nativeBytesCalls++
+                    com.rawlab.android.format.NativeFileDetection(
+                        com.rawlab.android.format.NativeFileDetect.KIND_RAW,
+                        com.rawlab.android.format.NativeFileDetect.CONTAINER_X3F,
+                    )
+                }
+                assertEquals(PhotoInputKind.RASTER, PhotoFiles.classifyFile(jpegNamedDng, "transcoded.DNG", null))
+                assertEquals(1, nativeFileCalls)
+                assertEquals(PhotoInputKind.RAW, PhotoFiles.sniffNonTiffPrefixKind("FOVb".toByteArray()))
+                assertEquals(1, nativeBytesCalls)
+            } finally {
+                com.rawlab.android.format.NativeFileDetect.fileDetectorOverride = null
+                com.rawlab.android.format.NativeFileDetect.bytesDetectorOverride = null
+            }
         } finally {
             root.deleteRecursively()
         }

@@ -52,9 +52,11 @@ internal class EditedPhotoPreviews(context: Context) : AutoCloseable {
         buildMap(photos.size) {
             for (photo in photos) {
                 cancellation.check()
-                val input = PhotoFiles.kind(photo.name, photo.mimeType) ?: PhotoInputKind.RAW
                 when (val result = records[PhotoIdentity(photo.uri.toString())]) {
                     is PhotoEditReadResult.Usable -> {
+                        val input = PhotoFiles.classifyUri(context.contentResolver, photo.uri, photo.name, photo.mimeType)
+                            ?: PhotoFiles.kind(photo.name, photo.mimeType)
+                            ?: PhotoInputKind.RAW
                         val isX3f = input == PhotoInputKind.RAW && photo.isX3f
                         put(photo.uri.toString(), EditedPhotoPreviewKey.isEdited(result.state.settings, input, isX3f))
                     }
@@ -66,7 +68,9 @@ internal class EditedPhotoPreviews(context: Context) : AutoCloseable {
 
     suspend fun image(photo: AlbumPhoto): Bitmap = work { cancellation ->
         val identity = PhotoIdentity(photo.uri.toString())
-        val input = PhotoFiles.kind(photo.name, photo.mimeType) ?: PhotoInputKind.RAW
+        val input = PhotoFiles.classifyUri(context.contentResolver, photo.uri, photo.name, photo.mimeType)
+            ?: PhotoFiles.kind(photo.name, photo.mimeType)
+            ?: PhotoInputKind.RAW
         val isX3f = input == PhotoInputKind.RAW && photo.isX3f
         val record = store.readState(identity, isX3f)
         val settings = record.settings ?: throw AdjustmentOperationExpiredException()
