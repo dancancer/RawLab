@@ -5,6 +5,7 @@
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace {
@@ -101,6 +102,7 @@ struct Rw2Options {
     std::vector<TileSpec> tiles;
     bool overrideCount47 = false;
     uint16_t count47 = 0;
+    bool wideTileTags = false;
 };
 
 std::vector<uint8_t> buildSyntheticRw2(const Rw2Options& opt) {
@@ -154,7 +156,10 @@ std::vector<uint8_t> buildSyntheticRw2(const Rw2Options& opt) {
     }
 
     const uint16_t n = uint16_t(opt.tiles.size());
-    std::vector<uint8_t> tag44(50, 0), tag45(50, 0), tag46(50, 0), tag47(26, 0), tag48(26, 0);
+    const size_t longTagBytes = opt.wideTileTags ? 66 : 50;
+    const size_t shortTagBytes = opt.wideTileTags ? 34 : 26;
+    std::vector<uint8_t> tag44(longTagBytes, 0), tag45(longTagBytes, 0), tag46(longTagBytes, 0);
+    std::vector<uint8_t> tag47(shortTagBytes, 0), tag48(shortTagBytes, 0);
     putU16(tag44, 0, n);
     putU16(tag45, 0, n);
     putU16(tag46, 0, n);
@@ -326,12 +331,34 @@ int main() {
         verifyNegative("unsupported-4x4-tiles",
             Rw2Options{32, 32, 4, 4, makeGrid(4, 2, {8, 8, 8, 8}, {16, 16})},
             LIBRAW_FILE_UNSUPPORTED);
+        verifyNegative("unsupported-wider-tags-4x4",
+            Rw2Options{32, 32, 4, 4, makeGrid(4, 2, {8, 8, 8, 8}, {16, 16}), false, 0, true},
+            LIBRAW_FILE_UNSUPPORTED);
 
         // Corrupt multi-row headers and out-of-bounds offsets fail as corrupt I/O data.
         auto badTop = makeGrid(2, 2, {12, 12}, {12, 12});
         badTop[2].packedTop = 4;
         verifyNegative("corrupt-packed-top-mismatch",
             Rw2Options{24, 24, 2, 2, badTop}, LIBRAW_IO_ERROR);
+
+        auto overlapping = makeGrid(2, 2, {12, 12}, {12, 12});
+        overlapping[1].left = 8;
+        verifyNegative("corrupt-overlapping-tiles",
+            Rw2Options{24, 24, 2, 2, overlapping}, LIBRAW_IO_ERROR);
+
+        auto nonuniformRow = makeGrid(2, 2, {12, 12}, {12, 12});
+        nonuniformRow[0].height = 10;
+        nonuniformRow[1].height = 14;
+        nonuniformRow[2].top = 10; nonuniformRow[2].packedTop = 10; nonuniformRow[2].height = 14;
+        nonuniformRow[3].top = 14; nonuniformRow[3].packedTop = 14; nonuniformRow[3].height = 10;
+        verifyNegative("corrupt-nonuniform-row-height",
+            Rw2Options{24, 24, 2, 2, nonuniformRow}, LIBRAW_IO_ERROR);
+
+        auto oddWidth = makeGrid(2, 2, {12, 12}, {12, 12});
+        oddWidth[0].width = 11;
+        oddWidth[1].left = 11; oddWidth[1].width = 13;
+        verifyNegative("corrupt-odd-tile-width",
+            Rw2Options{24, 24, 2, 2, oddWidth}, LIBRAW_IO_ERROR);
 
         auto badOffset = makeGrid(2, 2, {12, 12}, {12, 12});
         badOffset[3].useOffsetOverride = true;

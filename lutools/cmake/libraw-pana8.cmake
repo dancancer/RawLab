@@ -110,11 +110,26 @@ rawlab_pana8_status_t rawlab_pana8_validate_tiles(const rawlab_pana8_tiles_t &ti
 
 	uint32_t row_w[5] = {0, 0, 0, 0, 0};
 	uint32_t col_h[5] = {0, 0, 0, 0, 0};
+	uint32_t row_h[5] = {0, 0, 0, 0, 0};
+	uint32_t expected_top[5] = {0, 0, 0, 0, 0};
 	for (int i = 0; i < tiles.count; i++)
 	{
 		int row = i / tiles.cols;
 		int col = i % tiles.cols;
 		if (tiles.width[i] < 2 || tiles.height[i] < 2)
+			return RAWLAB_PANA8_CORRUPT;
+		if ((tiles.width[i] & 1u) || (tiles.height[i] & 1u) ||
+		    (tiles.left[i] & 1u) || (tiles.top[i] & 1u))
+			return RAWLAB_PANA8_CORRUPT;
+		if (col == 0)
+		{
+			row_h[row] = tiles.height[i];
+			expected_top[row] = (row == 0) ? 0u : (expected_top[row - 1] + row_h[row - 1]);
+		}
+		else if (tiles.height[i] != row_h[row])
+			return RAWLAB_PANA8_CORRUPT;
+		if (uint32_t(tiles.top[i]) != expected_top[row] ||
+		    uint32_t(tiles.left[i]) != row_w[row])
 			return RAWLAB_PANA8_CORRUPT;
 		if (uint32_t(tiles.top[i]) + uint32_t(tiles.height[i]) > uint32_t(raw_height) ||
 		    uint32_t(tiles.left[i]) + uint32_t(tiles.width[i]) > uint32_t(raw_width))
@@ -218,13 +233,16 @@ rawlab_pana8_status_t rawlab_pana8_read_tiles(LibRaw_abstract_datastream *input,
 			}
 		}
 
+		// Classify >5x5 or >12-tile grids even if future cameras widen tags 0x0044-0x0048.
+		if ((found & 0x3u) == 0x3u && raw_cols > 0 && raw_rows > 0 &&
+		    (raw_cols > 5 || raw_rows > 5 || uint64_t(raw_cols) * uint64_t(raw_rows) > 12))
+			return RAWLAB_PANA8_UNSUPPORTED;
+
 		if (found == 0x7fu)
 		{
 			if (raw_cols == 0 || raw_rows == 0)
 				return RAWLAB_PANA8_CORRUPT;
 			uint64_t total = uint64_t(raw_cols) * uint64_t(raw_rows);
-			if (raw_cols > 5 || raw_rows > 5 || total > 12)
-				return RAWLAB_PANA8_UNSUPPORTED;
 			uint16_t n = uint16_t(total);
 			if (rawlab_pana8_u16(buf44, le) != n || rawlab_pana8_u16(buf45, le) != n ||
 			    rawlab_pana8_u16(buf46, le) != n || rawlab_pana8_u16(buf47, le) != n ||
