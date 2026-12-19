@@ -70,10 +70,6 @@ GpuMemoryBudget d3d11MemoryBudget(const D3D11AdapterMemory& adapter, uint64_t si
 // 同上，模拟值读环境变量 SONY2FUJI_SIMULATED_VRAM_BYTES。
 GpuMemoryBudget d3d11MemoryBudget(const D3D11AdapterMemory& adapter, uint64_t bandBytes) noexcept;
 
-#if defined(_WIN32)
-struct IDXGIAdapter;
-#endif
-
 // 设备建好之前（查询接口没有渲染器时）和 WARP 测试构建用的保守默认值：单个缓冲不超过一个分带
 // （与原 fitsDefaultResidentBudget 及原 WARP 构建的常驻上限相同），总量按原常驻上限 1 GiB。
 GpuMemoryBudget defaultD3D11MemoryBudget(uint64_t bandBytes) noexcept;

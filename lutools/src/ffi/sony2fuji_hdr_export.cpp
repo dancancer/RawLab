@@ -110,6 +110,7 @@ HDRSdrExportConfig parseSdrExportConfig(const sony2fuji_hdr_sdr_export_config_v1
     return coreCfg;
 }
 
+#if defined(__APPLE__)
 void runTiledExport(
     const SessionLease& session,
     const sony2fuji_hdr_image_pair_v1* source,
@@ -150,6 +151,7 @@ void runTiledExport(
     reportHdrProgress(1000, 1000);
     finishStreamExport(result, exported.stream, exported.sourceWidth, exported.sourceHeight, exported.decodeRevision, session);
 }
+#endif
 
 template <class ExportFn>
 sony2fuji_status renderExportHeadroomJsonEntry(
