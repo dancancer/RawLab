@@ -142,7 +142,8 @@ RUNNER_PATHEXT = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"
 # listener then loads the jobs' PATH from .env into its own environment (Program.LoadAndSetEnv,
 # runner v2.339.1), and the worker and the job-started hook inherit it.
 RUNNER_START_PATH = {"posix": ("/usr/bin", "/bin", "/usr/sbin", "/sbin"),
-                     "windows": ("C:\\Windows\\System32", "C:\\Windows", "C:\\Windows\\System32\\Wbem")}
+                     "windows": ("C:\\Windows\\System32", "C:\\Windows", "C:\\Windows\\System32\\Wbem",
+                                 "C:\\Windows\\System32\\WindowsPowerShell\\v1.0")}
 
 
 def _fold(value):
@@ -1159,6 +1160,11 @@ def open_log(path):
     """
     directory = os.path.dirname(os.path.abspath(path))
     os.makedirs(directory, mode=0o700, exist_ok=True)
+    if os.name == "nt":
+        if _is_windows_reparse_point(directory):
+            raise OSError(f"{directory} is a symbolic link or junction (refused)")
+        if os.path.lexists(path) and _is_windows_reparse_point(path):
+            raise OSError(f"{path} is a symbolic link or junction (refused)")
     if not stat.S_ISDIR(os.lstat(directory).st_mode):
         raise OSError(f"{directory} is not a directory (symbolic links are refused)")
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
@@ -1166,10 +1172,20 @@ def open_log(path):
     try:
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             raise OSError(f"{path} is not a regular file")
-        sys.stdout.flush()
-        sys.stderr.flush()
+        for stream in (sys.stdout, sys.stderr):
+            if stream is not None:
+                try:
+                    stream.flush()
+                except (OSError, ValueError):
+                    pass
         os.dup2(descriptor, 1)
         os.dup2(descriptor, 2)
+        if os.name == "nt":
+            # Windows startup console streams (_WindowsConsoleIO) cache Win32 HANDLEs that
+            # UCRT dup2() closes; rebind Python's streams onto fd 1/2 so later writes and
+            # flushes never fail with WinError 6 ("lost sys.stderr", exit 120).
+            sys.stdout = open(1, "w", encoding="utf-8", errors="replace", buffering=1, closefd=False)
+            sys.stderr = open(2, "w", encoding="utf-8", errors="replace", buffering=1, closefd=False)
     finally:
         os.close(descriptor)
 
