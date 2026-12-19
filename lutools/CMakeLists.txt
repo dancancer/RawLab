@@ -1529,6 +1529,7 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             NAME libraw_patch_stamp
             COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_libraw_patch_stamp.py"
+                --cmake "${CMAKE_COMMAND}"
             LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
     endif()

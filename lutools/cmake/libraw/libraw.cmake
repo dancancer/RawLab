@@ -56,27 +56,26 @@ function(rawlab_add_libraw_shared)
     # Use a pre-fetched local copy when present; URL_HASH verifies either source.
     # CMake 3.22 rejects a local path inside a URL list, so this picks exactly one.
     set(fetch_url "${RAWLAB_LIBRAW_URL}")
+    set(_rawlab_using_android_cache FALSE)
     if(ANDROID AND DEFINED ENV{RAWLAB_ANDROID_SOURCE_CACHE}
             AND EXISTS "$ENV{RAWLAB_ANDROID_SOURCE_CACHE}/${RAWLAB_LIBRAW_ARCHIVE}")
         set(fetch_url "$ENV{RAWLAB_ANDROID_SOURCE_CACHE}/${RAWLAB_LIBRAW_ARCHIVE}")
+        set(_rawlab_using_android_cache TRUE)
     endif()
 
-    set(fetch_args
-        URL "${fetch_url}"
-        URL_HASH "SHA256=${RAWLAB_LIBRAW_SHA256}"
-    )
     if(DEFINED FETCHCONTENT_BASE_DIR AND NOT "${FETCHCONTENT_BASE_DIR}" STREQUAL "")
         set(_rawlab_fc_base "${FETCHCONTENT_BASE_DIR}")
+        if(NOT IS_ABSOLUTE "${_rawlab_fc_base}")
+            get_filename_component(_rawlab_fc_base "${_rawlab_fc_base}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+        endif()
     else()
         set(_rawlab_fc_base "${CMAKE_BINARY_DIR}/_deps")
     endif()
     if(ANDROID)
         # CMake 3.22 preserves archive timestamps; isolate ABI versions from old objects.
         set(_rawlab_expected_source_dir "${CMAKE_CURRENT_BINARY_DIR}/_deps/libraw-${RAWLAB_LIBRAW_VERSION}-src")
-        list(APPEND fetch_args SOURCE_DIR "${_rawlab_expected_source_dir}")
     else()
         set(_rawlab_expected_source_dir "${_rawlab_fc_base}/libraw-src")
-        list(APPEND fetch_args DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
     endif()
 
     # Re-extract pristine LibRaw sources whenever patch scripts or the manifest archive change
@@ -98,8 +97,13 @@ function(rawlab_add_libraw_shared)
     set(_rawlab_patch_stamp "${_rawlab_expected_source_dir}/.rawlab-libraw-patch-stamp")
     set(_rawlab_cached_archive_dir "${_rawlab_fc_base}/.rawlab-libraw-archive-cache")
     set(_rawlab_cached_archive "${_rawlab_cached_archive_dir}/${RAWLAB_LIBRAW_ARCHIVE}")
-    if(EXISTS "${_rawlab_expected_source_dir}"
-            AND (NOT DEFINED FETCHCONTENT_SOURCE_DIR_LIBRAW OR "${FETCHCONTENT_SOURCE_DIR_LIBRAW}" STREQUAL ""))
+    set(_rawlab_manage_source_dir TRUE)
+    if((DEFINED FETCHCONTENT_SOURCE_DIR_LIBRAW AND NOT "${FETCHCONTENT_SOURCE_DIR_LIBRAW}" STREQUAL "")
+            OR FETCHCONTENT_FULLY_DISCONNECTED)
+        set(_rawlab_manage_source_dir FALSE)
+    endif()
+
+    if(_rawlab_manage_source_dir AND EXISTS "${_rawlab_expected_source_dir}")
         set(_rawlab_existing_stamp "")
         if(EXISTS "${_rawlab_patch_stamp}")
             file(READ "${_rawlab_patch_stamp}" _rawlab_existing_stamp)
@@ -111,29 +115,40 @@ function(rawlab_add_libraw_shared)
             if(EXISTS "${_rawlab_subbuild_archive}")
                 file(SHA256 "${_rawlab_subbuild_archive}" _rawlab_archive_sha)
                 if(_rawlab_archive_sha STREQUAL RAWLAB_LIBRAW_SHA256)
+                    if(EXISTS "${_rawlab_cached_archive}")
+                        file(SHA256 "${_rawlab_cached_archive}" _rawlab_prev_cached_sha)
+                        if(NOT _rawlab_prev_cached_sha STREQUAL RAWLAB_LIBRAW_SHA256)
+                            file(REMOVE "${_rawlab_cached_archive}")
+                        endif()
+                    endif()
                     file(MAKE_DIRECTORY "${_rawlab_cached_archive_dir}")
                     file(COPY "${_rawlab_subbuild_archive}" DESTINATION "${_rawlab_cached_archive_dir}")
-                endif()
-            endif()
-            if(EXISTS "${_rawlab_cached_archive}")
-                file(SHA256 "${_rawlab_cached_archive}" _rawlab_cached_sha)
-                if(_rawlab_cached_sha STREQUAL RAWLAB_LIBRAW_SHA256)
-                    set(fetch_url "${_rawlab_cached_archive}")
                 endif()
             endif()
             message(STATUS "LibRaw patch inputs changed; re-extracting clean source tree: ${_rawlab_expected_source_dir}")
             file(REMOVE_RECURSE "${_rawlab_expected_source_dir}")
             file(REMOVE_RECURSE "${_rawlab_subbuild_dir}")
-            set(fetch_args
-                URL "${fetch_url}"
-                URL_HASH "SHA256=${RAWLAB_LIBRAW_SHA256}"
-            )
-            if(ANDROID)
-                list(APPEND fetch_args SOURCE_DIR "${_rawlab_expected_source_dir}")
-            else()
-                list(APPEND fetch_args DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
-            endif()
         endif()
+    endif()
+
+    # Keep fetch_url stable across subsequent unchanged reconfigures whenever a verified cached archive exists.
+    if(NOT _rawlab_using_android_cache AND EXISTS "${_rawlab_cached_archive}")
+        file(SHA256 "${_rawlab_cached_archive}" _rawlab_cached_sha)
+        if(_rawlab_cached_sha STREQUAL RAWLAB_LIBRAW_SHA256)
+            set(fetch_url "${_rawlab_cached_archive}")
+        else()
+            file(REMOVE "${_rawlab_cached_archive}")
+        endif()
+    endif()
+
+    set(fetch_args
+        URL "${fetch_url}"
+        URL_HASH "SHA256=${RAWLAB_LIBRAW_SHA256}"
+    )
+    if(ANDROID)
+        list(APPEND fetch_args SOURCE_DIR "${_rawlab_expected_source_dir}")
+    else()
+        list(APPEND fetch_args DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
     endif()
 
     FetchContent_Declare(libraw ${fetch_args})
@@ -141,7 +156,9 @@ function(rawlab_add_libraw_shared)
 
     set(LIBRAW_SOURCE_DIR "${libraw_SOURCE_DIR}")
     include("${_RAWLAB_LUTOOLS_CMAKE_DIR}/patch-libraw.cmake")
-    file(WRITE "${LIBRAW_SOURCE_DIR}/.rawlab-libraw-patch-stamp" "${_rawlab_patch_digest}\n")
+    if(_rawlab_manage_source_dir)
+        file(WRITE "${LIBRAW_SOURCE_DIR}/.rawlab-libraw-patch-stamp" "${_rawlab_patch_digest}\n")
+    endif()
 
     # Exclude upstream placeholder implementations, as in its Makefile.am.
     file(GLOB_RECURSE libraw_sources CONFIGURE_DEPENDS "${LIBRAW_SOURCE_DIR}/src/*.cpp")
