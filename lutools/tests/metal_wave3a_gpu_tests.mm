@@ -990,12 +990,18 @@ void testArchiveKeyOriginWiringAndMockPruning() {
     const auto otherLib = pruneDir.dir / "other_lib_00000000000000000000000000000003.metallibarchive";
     const auto nonArchive = pruneDir.dir / "origin_probe_notes.txt";
     const auto matchingDir = pruneDir.dir / "origin_probe_00000000000000000000000000000004.metallibarchive";
+    const auto symlinkTarget = pruneDir.dir / "symlink_target.dat";
+    const auto matchingSymlink = pruneDir.dir / "origin_probe_00000000000000000000000000000005.metallibarchive";
+    const auto matchingDanglingSymlink = pruneDir.dir / "origin_probe_00000000000000000000000000000006.metallibarchive";
     std::ofstream(stale1) << "old1";
     std::ofstream(staleLegacy) << "old2";
     std::ofstream(prefixCollision) << "other_prefix";
     std::ofstream(otherLib) << "other_lib";
     std::ofstream(nonArchive) << "notes";
     std::filesystem::create_directories(matchingDir);
+    std::ofstream(symlinkTarget) << "keep-target";
+    std::filesystem::create_symlink(symlinkTarget, matchingSymlink);
+    std::filesystem::create_symlink(pruneDir.dir / "nonexistent_target", matchingDanglingSymlink);
 
     mockDev.failSerialize = YES;
     auto failSave = loadMetalLibraryWithFallback(dev, "origin_probe", blobA, sizeof(blobA), src, opts);
@@ -1015,6 +1021,9 @@ void testArchiveKeyOriginWiringAndMockPruning() {
     require(std::filesystem::exists(prefixCollision) && std::filesystem::exists(otherLib) &&
             std::filesystem::exists(nonArchive) && std::filesystem::is_directory(matchingDir),
         "Mock pruning: other libraries, prefix collisions, non-archives, and directories survived");
+    require(std::filesystem::is_symlink(matchingSymlink) && std::filesystem::exists(symlinkTarget) &&
+            std::filesystem::is_symlink(matchingDanglingSymlink),
+        "Mock pruning: symlinks matching the archive filename pattern survived");
 
     // Upgrade to blobB: previous real archive writtenA must be pruned while writtenB survives.
     auto okSaveB = loadMetalLibraryWithFallback(dev, "origin_probe", blobB, sizeof(blobB), src, opts);
@@ -1049,9 +1058,13 @@ void testRealGpuOriginWiringAndPruning(id<MTLDevice> device, bool virtualDevice)
     const auto stale1 = pruneDir.dir / "wave3a_probe_00000000000000000000000000000001.metallibarchive";
     const auto prefixCollision = pruneDir.dir / "wave3a_probe_extra_00000000000000000000000000000002.metallibarchive";
     const auto otherLib = pruneDir.dir / "photo_core_00000000000000000000000000000003.metallibarchive";
+    const auto symlinkTarget = pruneDir.dir / "real_symlink_target.dat";
+    const auto matchingSymlink = pruneDir.dir / "wave3a_probe_00000000000000000000000000000005.metallibarchive";
     std::ofstream(stale1) << "stale";
     std::ofstream(prefixCollision) << "prefix";
     std::ofstream(otherLib) << "other";
+    std::ofstream(symlinkTarget) << "keep-target";
+    std::filesystem::create_symlink(symlinkTarget, matchingSymlink);
 
     // Failed serialize via proxy must not prune.
     RawLabFaultyArchiveDevice* failSerDev = [[RawLabFaultyArchiveDevice alloc] initWithDevice:device
@@ -1078,8 +1091,9 @@ void testRealGpuOriginWiringAndPruning(id<MTLDevice> device, bool virtualDevice)
         const std::filesystem::path v1Path(loadV1.archiveURL.path.UTF8String);
         require(std::filesystem::is_regular_file(v1Path) && !std::filesystem::exists(stale1),
             "Real GPU pruning: v1 commit pruned stale wave3a_probe archive");
-        require(std::filesystem::exists(prefixCollision) && std::filesystem::exists(otherLib),
-            "Real GPU pruning: v1 commit kept prefix-collision and other-library archives");
+        require(std::filesystem::exists(prefixCollision) && std::filesystem::exists(otherLib) &&
+                std::filesystem::is_symlink(matchingSymlink) && std::filesystem::exists(symlinkTarget),
+            "Real GPU pruning: v1 commit kept prefix-collision, other-library, and symlink entries");
 
         // Second save with different compile options writes a new key and prunes v1.
         auto loadV2 = loadMetalLibraryWithFallback(device, "wave3a_probe", nullptr, 0,

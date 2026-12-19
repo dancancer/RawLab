@@ -379,10 +379,10 @@ inline void pruneStaleMetalArchives(NSURL* keepURL, const std::string& libraryNa
                 prefix.length, entry.length - prefix.length - suffix.length)];
             if (!isLowerHexArchiveDigest(digest)) continue;
             NSString* fullPath = [dirPath stringByAppendingPathComponent:entry];
-            // Avoid deleting directories that happen to match the filename pattern;
-            // attributesOfItemAtPath: does not follow symlinks.
+            // Only delete regular files; attributesOfItemAtPath: does not follow symlinks,
+            // so symlinks, directories, and special files matching the pattern are preserved.
             NSDictionary* attrs = [fm attributesOfItemAtPath:fullPath error:nil];
-            if (!attrs || [attrs[NSFileType] isEqualToString:NSFileTypeDirectory]) continue;
+            if (!attrs || ![attrs[NSFileType] isEqualToString:NSFileTypeRegular]) continue;
             [fm removeItemAtPath:fullPath error:nil];
         }
     }

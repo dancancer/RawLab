@@ -246,10 +246,10 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
             let digest = entry.dropFirst(prefix.count).dropLast(suffix.count)
             guard isLowerHexArchiveDigest(digest) else { continue }
             let fullPath = dirURL.appendingPathComponent(entry).path
-            // Avoid removing directories that happen to match the filename pattern;
-            // attributesOfItem(atPath:) does not follow symlinks.
+            // Only delete regular files; attributesOfItem(atPath:) does not follow symlinks,
+            // so symlinks, directories, and special files matching the pattern are preserved.
             guard let attrs = try? fm.attributesOfItem(atPath: fullPath),
-                  (attrs[.type] as? FileAttributeType) != .typeDirectory else { continue }
+                  (attrs[.type] as? FileAttributeType) == .typeRegular else { continue }
             try? fm.removeItem(atPath: fullPath)
         }
     }
@@ -442,7 +442,7 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
             if (try? archive.addRenderPipelineFunctions(descriptor: renderDescriptor)) != nil {
                 added = true
             }
-            if added {
+            if added, Self.isUsableArchiveDirectory(url.deletingLastPathComponent()) {
                 do {
                     try archive.serialize(to: url)
                     Self.pruneStaleArchives(keeping: url)
