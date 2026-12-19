@@ -3458,6 +3458,10 @@
       "formats": [],
       "source": "明暗"
     },
+    "显存不足，Direct3D 11 各执行层级都放不下": {
+      "formats": [],
+      "source": "显存不足，Direct3D 11 各执行层级都放不下"
+    },
     "显影强度": {
       "formats": [],
       "source": "显影强度"
@@ -7790,6 +7794,14 @@
       "fr": "Impossible de lire ces réglages. Copiez-les à nouveau.",
       "ja": "この調整を読み取れません。もう一度コピーしてください。",
       "zh-Hans": "无法读取这份调整，请重新复制。"
+    },
+    "显存不足，Direct3D 11 各执行层级都放不下": {
+      "de": "Nicht genug Videospeicher für eine Direct3D-11-Ausführungsstufe",
+      "en": "Not enough video memory for any Direct3D 11 execution tier",
+      "es": "No hay suficiente memoria de vídeo para ningún nivel de ejecución de Direct3D 11",
+      "fr": "Mémoire vidéo insuffisante pour tout niveau d’exécution Direct3D 11",
+      "ja": "どの Direct3D 11 実行階層にもビデオメモリが足りません",
+      "zh-Hans": "显存不足，Direct3D 11 各执行层级都放不下"
     },
     "显示色彩降噪模式必须为 0、1 或 2。": {
       "de": "Der Anzeigefarb-Rauschreduzierungsmodus muss 0, 1 oder 2 sein.",

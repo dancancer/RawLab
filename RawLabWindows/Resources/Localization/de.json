@@ -812,6 +812,7 @@
     "明度锐化": "Luminanzschärfe",
     "明度：从暗到亮。": "Helligkeit: von dunkel zu hell.",
     "明暗": "Tonwert",
+    "显存不足，Direct3D 11 各执行层级都放不下": "Nicht genug Videospeicher für eine Direct3D-11-Ausführungsstufe",
     "显影强度": "Entwicklungsstärke",
     "显示/隐藏": "Ein- / Ausblenden",
     "显示图像": "Anzeigebild",

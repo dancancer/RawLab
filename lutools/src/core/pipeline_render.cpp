@@ -98,6 +98,7 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
     caches.x3fError.clear();
     caches.unsupportedReason = UnsupportedReason::None;
     caches.gpuFallbackReason = GpuFallbackReason::None;
+    caches.gpuExecution = {};
     caches.gpuErrorDetail.clear();
     checkProcessingCancellation();
     if (state.hasCommittedEditState && state.committedEditState.isHdr) {

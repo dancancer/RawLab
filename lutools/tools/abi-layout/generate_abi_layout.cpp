@@ -463,6 +463,24 @@ int main() {
             },
         },
         {
+            "sony2fuji_gpu_execution_report_v1",
+            sizeof(sony2fuji_gpu_execution_report_v1),
+            {
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, version),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, struct_size),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, tier),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, planned_tier),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, retries),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, band_height),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, halo_rows),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, work_width),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, work_height),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, reserved),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, planned_peak_bytes),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, budget_bytes),
+            },
+        },
+        {
             "sony2fuji_bsh_diagnose_options",
             sizeof(sony2fuji_bsh_diagnose_options),
             {

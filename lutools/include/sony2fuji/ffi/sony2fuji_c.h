@@ -52,7 +52,11 @@ typedef enum sony2fuji_gpu_fallback_reason {
     SONY2FUJI_GPU_FALLBACK_COOLDOWN = 11,
     SONY2FUJI_GPU_FALLBACK_DEVICE_ERROR = 12,
     SONY2FUJI_GPU_FALLBACK_FILTER_ERROR = 13,
-    SONY2FUJI_GPU_FALLBACK_UNSUPPORTED_CAPABILITY = 14
+    SONY2FUJI_GPU_FALLBACK_UNSUPPORTED_CAPABILITY = 14,
+    // No GPU execution tier fits the VRAM budget, including after the runtime device
+    // out-of-memory step-down (T0 -> T1 -> T2) ran out of tiers: Auto renders on the CPU,
+    // Force fails with SONY2FUJI_STATUS_UNSUPPORTED.
+    SONY2FUJI_GPU_FALLBACK_VRAM_BUDGET = 15
 } sony2fuji_gpu_fallback_reason;
 
 // ============================================================================
@@ -744,6 +748,40 @@ sony2fuji_gpu_fallback_reason sony2fuji_session_get_gpu_fallback_reason(const so
 // UTF-8 diagnostic detail for the last GPU fallback or Force GPU failure on this session.
 // Valid until the next getter call on the calling thread; always returns a non-null string.
 const char* sony2fuji_session_get_gpu_error(const sony2fuji_session* session);
+
+// GPU execution tier of the last render on this session (diagnostics only). The values are the
+// tier numbers T0..T3 of the shared VRAM planner; NOT_PLANNED means the last render did not consult
+// it (GPU off, CPU-only stages, or a backend without tiers yet: today only Direct3D 11 plans tiers).
+typedef enum sony2fuji_gpu_execution_tier {
+    SONY2FUJI_GPU_TIER_RESIDENT = 0,          // T0: whole image resident on the GPU
+    SONY2FUJI_GPU_TIER_PARTIAL_RESIDENT = 1,  // T1: pre-look linear stages resident, the rest in bands
+    SONY2FUJI_GPU_TIER_BANDED = 2,            // T2: GPU bands
+    SONY2FUJI_GPU_TIER_CPU = 3,               // T3: no GPU tier fit; Auto rendered on the CPU, Force failed
+    SONY2FUJI_GPU_TIER_NOT_PLANNED = 4
+} sony2fuji_gpu_execution_tier;
+
+#define SONY2FUJI_GPU_EXECUTION_REPORT_V1_VERSION 1u
+typedef struct sony2fuji_gpu_execution_report_v1 {
+    uint32_t version;      // SONY2FUJI_GPU_EXECUTION_REPORT_V1_VERSION
+    uint32_t struct_size;  // >= sizeof(sony2fuji_gpu_execution_report_v1)
+    sony2fuji_gpu_execution_tier tier;          // Tier the last render finished on (CPU when the GPU did not finish it).
+    sony2fuji_gpu_execution_tier planned_tier;  // Tier chosen up front, before any device out-of-memory retry.
+    uint32_t retries;          // Device out-of-memory step-down retries, 0..2.
+    uint32_t band_height;      // Planned output rows per band for T1/T2; 0 otherwise.
+    uint32_t halo_rows;        // Extra rows read above and below each band for T1/T2; 0 otherwise.
+    uint32_t work_width;       // Processing size the plan was made for.
+    uint32_t work_height;
+    uint32_t reserved;         // Written as 0.
+    uint64_t planned_peak_bytes;  // Planned device-local peak of the last plan.
+    uint64_t budget_bytes;        // Resident VRAM budget the plan used.
+} sony2fuji_gpu_execution_report_v1;
+
+// Fills out_report for the last render on this session. The caller sets version and struct_size;
+// all other fields are written (NOT_PLANNED and zeros when no tier was planned).
+sony2fuji_status sony2fuji_session_get_gpu_execution_report(
+    const sony2fuji_session* session,
+    sony2fuji_gpu_execution_report_v1* out_report
+);
 // RAW decodes stored into this session's cache, including half-size proxy and exposure-anchor decodes.
 // A render that reuses the decoded cache does not increment it, so repeated previews and the export
 // that follows can be checked for re-decoding.

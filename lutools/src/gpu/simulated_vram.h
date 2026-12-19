@@ -43,6 +43,35 @@ inline uint64_t simulatedVramBytes() noexcept {
     return bytes;
 }
 
+// Regression/release-gate switch (#933 G5), not a user setting: while the Direct3D 11 photo renderer
+// executes at one of the listed tiers, its buffer allocations fail with E_OUTOFMEMORY, so the runtime
+// device-OOM step-down (T0 -> T1 -> T2 -> T3) can be exercised on any card. The value lists tier
+// digits, e.g. "0", "01" or "012"; unset, empty, or any other character means off.
+inline constexpr const char* kSimulatedDeviceOomTiersEnv = "SONY2FUJI_SIMULATED_DEVICE_OOM_TIERS";
+
+// Bit n set = allocations at tier Tn fail.
+inline uint32_t parseSimulatedDeviceOomTiers(const char* value) noexcept {
+    if (!value || !*value) return 0;
+    uint32_t mask = 0;
+    for (const char* p = value; *p; ++p) {
+        if (*p < '0' || *p > '2') return 0;
+        mask |= 1u << static_cast<unsigned>(*p - '0');
+    }
+    return mask;
+}
+
+inline uint32_t simulatedDeviceOomTierMask() noexcept {
+    const char* value = std::getenv(kSimulatedDeviceOomTiersEnv);
+    const uint32_t mask = parseSimulatedDeviceOomTiers(value);
+    static std::atomic<bool> logged{false};
+    // One line per process so a test or gate run can prove the switch reached the renderer.
+    if (mask != 0 && !logged.exchange(true)) {
+        std::fprintf(stderr, "RawLab: %s=%s active; Direct3D 11 photo allocations fail with E_OUTOFMEMORY at "
+            "the listed tiers (test only)\n", kSimulatedDeviceOomTiersEnv, value);
+    }
+    return mask;
+}
+
 inline uint64_t effectiveDedicatedVram(uint64_t realBytes) noexcept {
     return capVramBytes(realBytes, simulatedVramBytes());
 }

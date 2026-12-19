@@ -30,6 +30,7 @@ inline GpuFallbackReason fallbackReasonFromFault(GpuBackendFault fault) noexcept
     case GpuBackendFault::Cooldown: return GpuFallbackReason::Cooldown;
     case GpuBackendFault::FilterError: return GpuFallbackReason::FilterError;
     case GpuBackendFault::UnsupportedCapability: return GpuFallbackReason::UnsupportedCapability;
+    case GpuBackendFault::VramBudget: return GpuFallbackReason::VramBudget;
     case GpuBackendFault::DeviceError:
     case GpuBackendFault::None:
     default:
@@ -82,6 +83,7 @@ struct PipelineFieldCaches {
     RenderBackend lastBackend = RenderBackend::Cpu;
     UnsupportedReason unsupportedReason = UnsupportedReason::None;
     GpuFallbackReason gpuFallbackReason = GpuFallbackReason::None;
+    GpuExecutionReport gpuExecution{};
     std::string gpuErrorDetail;
     std::string x3fError;
 

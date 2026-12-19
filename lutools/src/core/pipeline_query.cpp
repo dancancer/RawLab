@@ -85,10 +85,12 @@ RenderBackend Pipeline::lastBackend() const noexcept {
 
 void Pipeline::didRenderCpu() noexcept {
     fieldCaches_->lastBackend = RenderBackend::Cpu;
+    fieldCaches_->gpuExecution = {};
 }
 
 void Pipeline::didRenderBackend(RenderBackend backend) noexcept {
     fieldCaches_->lastBackend = backend;
+    fieldCaches_->gpuExecution = {};
 }
 
 void Pipeline::setRetainCachesAcrossExactRender(bool enabled) noexcept {
@@ -101,6 +103,10 @@ UnsupportedReason Pipeline::unsupportedReason() const noexcept {
 
 GpuFallbackReason Pipeline::gpuFallbackReason() const noexcept {
     return fieldCaches_->gpuFallbackReason;
+}
+
+GpuExecutionReport Pipeline::gpuExecutionReport() const noexcept {
+    return fieldCaches_->gpuExecution;
 }
 
 const std::string& Pipeline::gpuError() const noexcept {

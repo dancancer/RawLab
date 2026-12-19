@@ -812,6 +812,7 @@
     "明度锐化": "Luminance Sharpening",
     "明度：从暗到亮。": "Lightness: from dark to light.",
     "明暗": "Tone",
+    "显存不足，Direct3D 11 各执行层级都放不下": "Not enough video memory for any Direct3D 11 execution tier",
     "显影强度": "Emulsion Strength",
     "显示/隐藏": "Show / Hide",
     "显示图像": "Display image",

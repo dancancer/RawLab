@@ -42,6 +42,7 @@ RenderStatus Pipeline::createHslProbe(
         uint32_t height;
         UnsupportedReason unsupportedReason;
         GpuFallbackReason gpuFallbackReason;
+        GpuExecutionReport gpuExecution;
         std::string gpuErrorDetail;
         ~Restore() {
             caches.lastBackend = backend;
@@ -49,10 +50,12 @@ RenderStatus Pipeline::createHslProbe(
             caches.geometryHeight = height;
             caches.unsupportedReason = unsupportedReason;
             caches.gpuFallbackReason = gpuFallbackReason;
+            caches.gpuExecution = gpuExecution;
             caches.gpuErrorDetail = std::move(gpuErrorDetail);
         }
     } restore{*fieldCaches_, fieldCaches_->lastBackend, fieldCaches_->geometryWidth, fieldCaches_->geometryHeight,
-              fieldCaches_->unsupportedReason, fieldCaches_->gpuFallbackReason, fieldCaches_->gpuErrorDetail};
+              fieldCaches_->unsupportedReason, fieldCaches_->gpuFallbackReason, fieldCaches_->gpuExecution,
+              fieldCaches_->gpuErrorDetail};
 
     try {
         beginAiOperation("hsl_probe");
@@ -588,6 +591,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
         uint32_t height;
         UnsupportedReason unsupportedReason;
         GpuFallbackReason gpuFallbackReason;
+        GpuExecutionReport gpuExecution;
         std::string gpuErrorDetail;
         std::string x3fError;
         bool lastRenderRendered;
@@ -602,6 +606,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             caches.geometryHeight = height;
             caches.unsupportedReason = unsupportedReason;
             caches.gpuFallbackReason = gpuFallbackReason;
+            caches.gpuExecution = gpuExecution;
             caches.gpuErrorDetail = std::move(gpuErrorDetail);
             caches.x3fError = std::move(x3fError);
             caches.lastRenderRendered = lastRenderRendered;
@@ -614,6 +619,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
     } restore{*fieldCaches_, *viewportCache_, fieldCaches_->lastBackend,
               fieldCaches_->geometryWidth, fieldCaches_->geometryHeight,
               fieldCaches_->unsupportedReason, fieldCaches_->gpuFallbackReason,
+              fieldCaches_->gpuExecution,
               fieldCaches_->gpuErrorDetail, fieldCaches_->x3fError,
               fieldCaches_->lastRenderRendered, fieldCaches_->lastRenderWasRaw,
               fieldCaches_->lastRenderWasNormalX3f,

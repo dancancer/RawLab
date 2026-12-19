@@ -5,6 +5,7 @@
 #include "sony2fuji/lens_correction.h"
 #include "sony2fuji/processing_version.h"
 #include "sony2fuji/raw_processor.h"
+#include "core/gpu_execution_report.h"
 #include "core/hdr_progress.h"
 #include "core/hsl_probe.h"
 #include "core/preview_exposure.h"
@@ -60,7 +61,8 @@ enum class GpuFallbackReason : int32_t {
     Cooldown = 11,
     DeviceError = 12,
     FilterError = 13,
-    UnsupportedCapability = 14
+    UnsupportedCapability = 14,
+    VramBudget = 15  // #933 G5：没有放得下的 GPU 执行层级（含运行期设备显存不足、降级重试用尽）
 };
 
 enum class LookFormat : int32_t {
@@ -233,6 +235,8 @@ public:
     void didRenderBackend(RenderBackend backend) noexcept;
     UnsupportedReason unsupportedReason() const noexcept;
     GpuFallbackReason gpuFallbackReason() const noexcept;
+    // 最近一次渲染的 GPU 执行层级诊断（#933 G5）；只有经过执行计划器的后端（目前是 D3D11）会填写。
+    GpuExecutionReport gpuExecutionReport() const noexcept;
     const std::string& gpuError() const noexcept;
     uint64_t rawDecodeCount() const noexcept;
     uint64_t previewAnchorEstimateCount() const noexcept;

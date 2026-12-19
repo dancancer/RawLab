@@ -381,10 +381,12 @@ std::optional<RenderStatus> PipelineRenderEngine::dispatchGpuOrCpuStages() {
                     } else {
                         res = runtime->d3dRenderer->renderToSurface(
                             source, colorSpace_, local_, *local_.gpuSurface, local_.gpuStats, activeGpuRevision);
+                        caches.gpuExecution = runtime->d3dRenderer->lastExecutionReport();
                     }
                 } else {
                     res = runtime->d3dRenderer->renderWithOutcome(
                         source, colorSpace_, local_, width, height, activeGpuRevision, rendered);
+                    caches.gpuExecution = runtime->d3dRenderer->lastExecutionReport();
                 }
                 if (runtime->filterContext) {
                     void* dev = runtime->d3dRenderer->d3d11DeviceHandle();

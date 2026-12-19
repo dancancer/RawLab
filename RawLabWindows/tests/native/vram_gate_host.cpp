@@ -41,6 +41,18 @@ const char* backendName(sony2fuji_render_backend backend) {
     }
 }
 
+const char* executionTierName(sony2fuji_gpu_execution_tier tier) {
+    switch (tier) {
+    case SONY2FUJI_GPU_TIER_RESIDENT: return "T0";
+    case SONY2FUJI_GPU_TIER_PARTIAL_RESIDENT: return "T1";
+    case SONY2FUJI_GPU_TIER_BANDED: return "T2";
+    case SONY2FUJI_GPU_TIER_CPU: return "T3";
+    case SONY2FUJI_GPU_TIER_NOT_PLANNED:
+    default:
+        return "not_planned";
+    }
+}
+
 std::string text(const char* value) { return value ? value : ""; }
 
 double since(Clock::time_point start) {
@@ -54,6 +66,13 @@ struct Report {
     std::string backend = "none";
     int fallbackReason = -1;
     std::string gpuError;
+    std::string executionTier = "not_planned";
+    std::string plannedTier = "not_planned";
+    uint32_t tierRetries = 0;
+    uint32_t bandHeight = 0;
+    uint32_t haloRows = 0;
+    uint64_t plannedPeakBytes = 0;
+    uint64_t budgetBytes = 0;
     double prepareSeconds = 0, renderSeconds = 0, totalSeconds = 0;
     long long outputBytes = -1;
     int outputWidth = 0, outputHeight = 0;
@@ -63,7 +82,11 @@ struct Report {
                   << ",\"stage\":\"" << stage << "\",\"status\":" << status << ",\"error\":\"" << escape(error)
                   << "\",\"gpu_executed\":" << (gpuExecuted ? "true" : "false") << ",\"backend\":\"" << backend
                   << "\",\"gpu_fallback_reason\":" << fallbackReason << ",\"gpu_error\":\"" << escape(gpuError)
-                  << "\",\"ai_backend\":\"" << escape(aiBackend) << "\",\"ai_diagnostics\":" << aiDiagnostics
+                  << "\",\"execution_tier\":\"" << executionTier << "\",\"planned_tier\":\"" << plannedTier
+                  << "\",\"tier_retries\":" << tierRetries << ",\"band_height\":" << bandHeight
+                  << ",\"halo_rows\":" << haloRows << ",\"planned_peak_bytes\":" << plannedPeakBytes
+                  << ",\"budget_bytes\":" << budgetBytes
+                  << ",\"ai_backend\":\"" << escape(aiBackend) << "\",\"ai_diagnostics\":" << aiDiagnostics
                   << ",\"prepare_seconds\":" << prepareSeconds << ",\"render_seconds\":" << renderSeconds
                   << ",\"total_seconds\":" << totalSeconds << ",\"output_bytes\":" << outputBytes
                   << ",\"output_width\":" << outputWidth << ",\"output_height\":" << outputHeight << "}" << std::endl;
@@ -137,6 +160,18 @@ void renderSdr(sony2fuji_session* session, const std::string& recipe, const std:
     report.backend = backendName(backend);
     report.fallbackReason = static_cast<int>(sony2fuji_session_get_gpu_fallback_reason(session));
     report.gpuError = text(sony2fuji_session_get_gpu_error(session));
+    sony2fuji_gpu_execution_report_v1 execReport{};
+    execReport.version = SONY2FUJI_GPU_EXECUTION_REPORT_V1_VERSION;
+    execReport.struct_size = sizeof(execReport);
+    if (sony2fuji_session_get_gpu_execution_report(session, &execReport) == SONY2FUJI_STATUS_OK) {
+        report.executionTier = executionTierName(execReport.tier);
+        report.plannedTier = executionTierName(execReport.planned_tier);
+        report.tierRetries = execReport.retries;
+        report.bandHeight = execReport.band_height;
+        report.haloRows = execReport.halo_rows;
+        report.plannedPeakBytes = execReport.planned_peak_bytes;
+        report.budgetBytes = execReport.budget_bytes;
+    }
     report.gpuExecuted = report.status == SONY2FUJI_STATUS_OK && backend == SONY2FUJI_BACKEND_D3D11 &&
         report.fallbackReason == SONY2FUJI_GPU_FALLBACK_NONE;
     if (report.status != SONY2FUJI_STATUS_OK) report.error = text(sony2fuji_status_message(report.status));

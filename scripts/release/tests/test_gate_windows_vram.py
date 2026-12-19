@@ -12,6 +12,7 @@ GATE_SCRIPT = ROOT / "scripts/release/gate-windows-vram.ps1"
 SMOKE_SCRIPT = ROOT / "scripts/release/smoke-windows-gpu.ps1"
 BUILD_SCRIPT = ROOT / "RawLabWindows/build.ps1"
 BUILD_CHECKS = ROOT / "RawLabWindows/tests/BuildScriptChecks.ps1"
+GATE_HOST_CPP = ROOT / "RawLabWindows/tests/native/vram_gate_host.cpp"
 SIMULATED_VRAM_H = ROOT / "lutools/src/gpu/simulated_vram.h"
 
 CHECKED_PS1_SCRIPTS = (BUILD_SCRIPT, GATE_SCRIPT, SMOKE_SCRIPT, BUILD_CHECKS)
@@ -396,8 +397,45 @@ class GateWindowsVramFollowUpTests(unittest.TestCase):
             "heal-auto",
             "pixels * 12",
             "simulated resident budget",
+            "execution_tier",
+            "silent T3 CPU fallback",
         ):
             self.assertIn(expected, desc, f".DESCRIPTION missing pass-criteria clause: {expected}")
+
+    def test_g5_execution_tier_c_abi_and_gate_assertions(self) -> None:
+        host_cpp = GATE_HOST_CPP.read_text(encoding="utf-8")
+        self.assertIn("sony2fuji_session_get_gpu_execution_report", host_cpp)
+        for field in (
+            "execution_tier",
+            "planned_tier",
+            "tier_retries",
+            "band_height",
+            "halo_rows",
+            "planned_peak_bytes",
+            "budget_bytes",
+        ):
+            self.assertIn(f'\\"{field}\\"', host_cpp, f"vram_gate_host.cpp missing JSON field {field}")
+
+        # Gate script defaults to T0/T1/T2, rejects T3 and not_planned on SDR photo-planned rows
+        # (both Force and Auto), and keeps hdr exempt until HDR integrates with the tier planner.
+        self.assertRegex(self.gate, r"\$ExpectedTiers\s*=\s*@\('T0',\s*'T1',\s*'T2'\)")
+        invoke_fn = extract_ps_function(self.gate, "Invoke-GateRun")
+        self.assertIn("$isPhotoPlanned = $flow -ne 'hdr'", invoke_fn)
+        tier_block = extract_ps_block(invoke_fn, "if ($isPhotoPlanned -and $result -and $result.ok)")
+        self.assertIn("missing execution_tier from host report", tier_block)
+        self.assertIn("$execTier -eq 'T3'", tier_block)
+        self.assertIn("silent CPU fallback", tier_block)
+        self.assertIn("$execTier -notin @('T0', 'T1', 'T2')", tier_block)
+        self.assertIn("$simulated -gt 0 -and ($ExpectedTiers -notcontains $execTier)", tier_block)
+        force_only_block = extract_ps_block(invoke_fn, "if (-not $isAuto)")
+        self.assertNotIn("$ExpectedTiers -notcontains", force_only_block)
+
+        # BuildScriptChecks.ps1 exercises passing T2, narrowed -ExpectedTiers on *-auto, and failing T3/not_planned.
+        self.assertIn("auto-silent-t3", self.checks)
+        self.assertIn("auto-not-planned", self.checks)
+        self.assertIn("auto-narrow-t2", self.checks)
+        self.assertIn("auto-narrow-t1", self.checks)
+        self.assertIn("$row.execution_tier -ne 'T2'", self.checks)
 
 
 if __name__ == "__main__":

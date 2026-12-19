@@ -727,12 +727,7 @@ ErrorCode applyWaveletDenoise(ImageData& image, const WaveletDenoiseOptions& opt
                         ? outcome.fault
                         : GpuBackendFault::FilterError;
                     lastGpuFilterOutcome() = {failure, fault, outcome.message};
-                    const ErrorCode code = failure == GpuFailureKind::Unsupported
-                        ? ErrorCode::Unsupported
-                        : failure == GpuFailureKind::OutOfMemory
-                            ? ErrorCode::OutOfMemory
-                            : ErrorCode::ProcessingError;
-                    return finish(WaveletDenoiseOutcome::GpuFailure, code);
+                    return finish(WaveletDenoiseOutcome::GpuFailure, errorCodeFromGpuFilterFailure(failure, fault));
                 }
             }
             eaw::RetainedPyramid retained;
@@ -800,12 +795,8 @@ ErrorCode applyWaveletDenoise(ImageData& image, const WaveletDenoiseOptions& opt
         } catch (const WaveletGpuFailure& failure) {
             if (reloadable) { transformed.release(); rgb.release(); image={}; }
             lastGpuFilterOutcome() = {failure.failure, failure.fault, failure.message};
-            const ErrorCode code = failure.failure == GpuFailureKind::Unsupported
-                ? ErrorCode::Unsupported
-                : failure.failure == GpuFailureKind::OutOfMemory
-                    ? ErrorCode::OutOfMemory
-                    : ErrorCode::ProcessingError;
-            return finish(WaveletDenoiseOutcome::GpuFailure, code);
+            return finish(WaveletDenoiseOutcome::GpuFailure,
+                errorCodeFromGpuFilterFailure(failure.failure, failure.fault));
         }
         if (diagnostics) {
             diagnostics->applied=true;
@@ -1407,12 +1398,7 @@ ErrorCode applyWaveletDenoiseRoi(
                         ? outcome.fault
                         : GpuBackendFault::FilterError;
                     lastGpuFilterOutcome() = {failure, fault, outcome.message};
-                    const ErrorCode code = failure == GpuFailureKind::Unsupported
-                        ? ErrorCode::Unsupported
-                        : failure == GpuFailureKind::OutOfMemory
-                            ? ErrorCode::OutOfMemory
-                            : ErrorCode::ProcessingError;
-                    return finish(WaveletDenoiseOutcome::GpuFailure, code);
+                    return finish(WaveletDenoiseOutcome::GpuFailure, errorCodeFromGpuFilterFailure(failure, fault));
                 }
             }
             const auto filtered = eaw::filter(rgb, state.model, state.eawAnalysis, options, strengthScale,
@@ -1435,12 +1421,8 @@ ErrorCode applyWaveletDenoiseRoi(
             restore(rgb, std::move(filtered), state.model, options.processingVersion);
         } catch (const WaveletGpuFailure& failure) {
             lastGpuFilterOutcome() = {failure.failure, failure.fault, failure.message};
-            const ErrorCode code = failure.failure == GpuFailureKind::Unsupported
-                ? ErrorCode::Unsupported
-                : failure.failure == GpuFailureKind::OutOfMemory
-                    ? ErrorCode::OutOfMemory
-                    : ErrorCode::ProcessingError;
-            return finish(WaveletDenoiseOutcome::GpuFailure, code);
+            return finish(WaveletDenoiseOutcome::GpuFailure,
+                errorCodeFromGpuFilterFailure(failure.failure, failure.fault));
         }
         if (diagnostics) {
             diagnostics->applied = true;

@@ -138,6 +138,16 @@ bool compute(Operation operation) {
         } catch (const std::exception& error) {
 #if defined(SONY2FUJI_ENABLE_D3D11)
             const bool lost = initializing || d3d11LostDevice(error) || (device && device->deviceLost());
+            if (!lost && d3d11OutOfMemory(error)) {
+                if (device) device->clearErrors();
+                lastGpuFilterOutcome() = {
+                    GpuFailureKind::OutOfMemory,
+                    GpuBackendFault::VramBudget,
+                    error.what()
+                };
+                logError(error.what());
+                return false;
+            }
 #else
             const bool lost = initializing || glesLostDevice(error);
 #endif
@@ -217,6 +227,16 @@ bool compute(Operation operation) {
     } catch (const std::exception& error) {
 #if defined(SONY2FUJI_ENABLE_D3D11)
         const bool lost = initializing || d3d11LostDevice(error) || (device && device->deviceLost());
+        if (!lost && d3d11OutOfMemory(error)) {
+            if (device) device->clearErrors();
+            lastGpuFilterOutcome() = {
+                GpuFailureKind::OutOfMemory,
+                GpuBackendFault::VramBudget,
+                error.what()
+            };
+            logError(error.what());
+            return false;
+        }
 #else
         const bool lost = initializing || glesLostDevice(error);
 #endif

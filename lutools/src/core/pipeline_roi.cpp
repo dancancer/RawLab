@@ -908,6 +908,7 @@ RenderStatus Pipeline::processPreviewRoi(
         candidateBackend = RenderBackend::D3d11;
         if (!runtime_->d3dRenderer) runtime_->d3dRenderer = std::make_unique<D3D11PhotoRenderer>();
         outcome = runtime_->d3dRenderer->renderWithOutcome(image, colorSpace, gpuLocal, tileW, tileH, 0, rendered);
+        fieldCaches_->gpuExecution = runtime_->d3dRenderer->lastExecutionReport();
 #endif
         if (outcome.succeeded()) {
             image = std::move(rendered);

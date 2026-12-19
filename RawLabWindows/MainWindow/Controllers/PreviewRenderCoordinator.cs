@@ -1326,6 +1326,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
             Native.GpuFallbackReason.DeviceError => Loc.Text("Direct3D 11 设备或着色器执行失败"),
             Native.GpuFallbackReason.FilterError => Loc.Text("Direct3D 11 滤镜执行失败"),
             Native.GpuFallbackReason.UnsupportedCapability => Loc.Text("图像尺寸、纹理或缓冲区超出 Direct3D 11 能力限制"),
+            Native.GpuFallbackReason.VramBudget => Loc.Text("显存不足，Direct3D 11 各执行层级都放不下"),
             _ => null,
         };
         if (reasonText == null)
