@@ -121,8 +121,10 @@ SUBSYSTEM_ALLOWLISTS: dict[str, tuple[frozenset[str], frozenset[str], bool]] = {
     "RawLabWindows": (
         frozenset({
             "Agent",
+            "App",
             "Controls",
             "Core",
+            "Features",
             "Licenses",
             "MainWindow",
             "Rendering",

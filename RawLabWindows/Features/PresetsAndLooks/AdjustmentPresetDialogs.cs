@@ -237,8 +237,41 @@ internal sealed class XmpPresetImportDialog : Window
         var root = AdjustmentDialogLayout.Configure(this, owner, "导入 XMP 预设", "xmp.preset.import");
         Width = 620; Height = 700; MinWidth = 500; MinHeight = 460;
 
+        root.Children.Add(BuildHeading(draft, report));
+        var scroll = new ScrollViewer { Content = BuildBody(report, lookName), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        Grid.SetRow(scroll, 1);
+        root.Children.Add(scroll);
+
+        var footer = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
+        Grid.SetRow(footer, 2);
+        root.Children.Add(footer);
+
+        errorText.SetResourceReference(TextBlock.ForegroundProperty, "ErrorForeground");
+        AutomationProperties.SetAutomationId(errorText, "xmpPreset.message");
+        footer.Children.Add(errorText);
+
+        var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+        footer.Children.Add(actions);
+        var cancel = AdjustmentPresetPresentation.Button("取消", "xmpPreset.cancel", Close);
+        cancel.IsCancel = true;
+        actions.Children.Add(cancel);
+        confirm = AdjustmentPresetPresentation.Button("导入预设", "xmpPreset.confirm", ConfirmImport);
+        confirm.IsDefault = true;
+        confirm.SetResourceReference(StyleProperty, "AccentButton");
+        actions.Children.Add(confirm);
+
+        void UpdateState()
+        {
+            confirm.IsEnabled = AdjustmentPreset.NormalizeName(nameBox.Text).Length > 0 && report.PresetPayload != null;
+        }
+        nameBox.TextChanged += (_, _) => UpdateState();
+        UpdateState();
+        Loaded += (_, _) => { nameBox.Focus(); nameBox.SelectAll(); };
+    }
+
+    private StackPanel BuildHeading(XmpPresetImportDraft draft, XmpImportReport report)
+    {
         var heading = new StackPanel();
-        root.Children.Add(heading);
         heading.Children.Add(AdjustmentDialogLayout.Text(Loc.Text("预设名称")));
         nameBox.Text = draft.Inspection.DisplayName;
         AutomationProperties.SetAutomationId(nameBox, "xmpPreset.name");
@@ -260,13 +293,12 @@ internal sealed class XmpPresetImportDialog : Window
             BorderThickness = new Thickness(1),
         };
         noticeBox.SetResourceReference(Border.BorderBrushProperty, "Muted");
-        var noticeText = new TextBlock
+        noticeBox.Child = new TextBlock
         {
             Text = Loc.Text("导入后将保存至 RawLab 预设库，与原 XMP 文件完全脱离；不会向原文件或照片目录写入任何 sidecar 文件。"),
             TextWrapping = TextWrapping.Wrap,
             Opacity = 0.85,
         };
-        noticeBox.Child = noticeText;
         AutomationProperties.SetAutomationId(noticeBox, "xmpPreset.detachedNotice");
         heading.Children.Add(noticeBox);
 
@@ -276,13 +308,12 @@ internal sealed class XmpPresetImportDialog : Window
             var warningPanel = new StackPanel();
             foreach (var warning in warnings)
             {
-                var line = new TextBlock
+                warningPanel.Children.Add(new TextBlock
                 {
                     Text = warning,
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, 1, 0, 1),
-                };
-                warningPanel.Children.Add(line);
+                });
             }
             var warningBox = new Border
             {
@@ -296,12 +327,12 @@ internal sealed class XmpPresetImportDialog : Window
             AutomationProperties.SetAutomationId(warningBox, "xmpPreset.warnings");
             heading.Children.Add(warningBox);
         }
+        return heading;
+    }
 
+    private static StackPanel BuildBody(XmpImportReport report, Func<string, string, string?>? lookName)
+    {
         var body = new StackPanel();
-        var scroll = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        Grid.SetRow(scroll, 1);
-        root.Children.Add(scroll);
-
         var payload = report.PresetPayload;
         var summary = payload != null ? new AdjustmentSummary(payload) : null;
         var mappedFields = summary?.Groups.SelectMany(group => group.Fields).ToArray() ?? [];
@@ -348,7 +379,6 @@ internal sealed class XmpPresetImportDialog : Window
         };
         AutomationProperties.SetAutomationId(mappedExpander, "xmpPreset.mapped");
         body.Children.Add(mappedExpander);
-
         body.Children.Add(new Separator { Margin = new Thickness(0, 4, 0, 4) });
 
         var skippedRows = new StackPanel { Margin = new Thickness(12, 4, 0, 8) };
@@ -387,32 +417,7 @@ internal sealed class XmpPresetImportDialog : Window
         };
         AutomationProperties.SetAutomationId(skippedExpander, "xmpPreset.skipped");
         body.Children.Add(skippedExpander);
-
-        var footer = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
-        Grid.SetRow(footer, 2);
-        root.Children.Add(footer);
-
-        errorText.SetResourceReference(TextBlock.ForegroundProperty, "ErrorForeground");
-        AutomationProperties.SetAutomationId(errorText, "xmpPreset.message");
-        footer.Children.Add(errorText);
-
-        var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        footer.Children.Add(actions);
-        var cancel = AdjustmentPresetPresentation.Button("取消", "xmpPreset.cancel", Close);
-        cancel.IsCancel = true;
-        actions.Children.Add(cancel);
-        confirm = AdjustmentPresetPresentation.Button("导入预设", "xmpPreset.confirm", ConfirmImport);
-        confirm.IsDefault = true;
-        confirm.SetResourceReference(StyleProperty, "AccentButton");
-        actions.Children.Add(confirm);
-
-        void UpdateState()
-        {
-            confirm.IsEnabled = AdjustmentPreset.NormalizeName(nameBox.Text).Length > 0 && report.PresetPayload != null;
-        }
-        nameBox.TextChanged += (_, _) => UpdateState();
-        UpdateState();
-        Loaded += (_, _) => { nameBox.Focus(); nameBox.SelectAll(); };
+        return body;
     }
 
     private void ConfirmImport()

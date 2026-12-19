@@ -17,8 +17,8 @@ internal static class ProfileIsolationChecks
         check(languageBefore==Stamp(defaultPreference),"Private language changes leave the default preference existence, bytes and timestamp unchanged");
         Loc.Initialize("zh-Hans");
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
-        app.Resources.MergedDictionaries.Add(new(){Source=new Uri("/RawLab;component/Controls.xaml",UriKind.Relative)});
-        app.Resources.MergedDictionaries.Add(new(){Source=new Uri("/RawLab;component/FileTreeStyles.xaml",UriKind.Relative)});
+        app.Resources.MergedDictionaries.Add(new(){Source=new Uri("/RawLab;component/App/Controls.xaml",UriKind.Relative)});
+        app.Resources.MergedDictionaries.Add(new(){Source=new Uri("/RawLab;component/App/FileTreeStyles.xaml",UriKind.Relative)});
         var initialPaths=TestWindowState.CreateIsolatedPaths(root);
         var usagePath=Path.Combine(root,"existing-usage.json");File.WriteAllText(usagePath,"{\"Enabled\":true}");
         var usageBefore=Stamp(usagePath);var transport=new UsageTransport();

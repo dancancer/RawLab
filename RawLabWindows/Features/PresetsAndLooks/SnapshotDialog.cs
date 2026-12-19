@@ -206,67 +206,13 @@ internal sealed class SnapshotDialog : Window
             errorText.Visibility = Visibility.Collapsed;
         }
 
-        var quarantined = getQuarantined();
-        quarantinedRows.Children.Clear();
-        if (quarantined.Count > 0)
-        {
-            quarantinedBanner.Visibility = Visibility.Visible;
-            quarantinedHeader.Text = Loc.Format("发现 {0} 个损坏快照，已隔离", quarantined.Count.ToString(CultureInfo.InvariantCulture));
-            foreach (var item in quarantined)
-            {
-                var qRow = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
-                var delBtn = AdjustmentPresetPresentation.Button("删除", "snapshots.quarantined.delete." + item.SnapshotId, () =>
-                {
-                    _ = deleteQuarantinedAction(item);
-                    RefreshView();
-                });
-                delBtn.Padding = new Thickness(8, 3, 8, 3);
-                delBtn.MinWidth = 64;
-                DockPanel.SetDock(delBtn, Dock.Right);
-                qRow.Children.Add(delBtn);
-
-                var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-                info.Children.Add(new TextBlock
-                {
-                    Text = string.IsNullOrWhiteSpace(item.Name) ? Loc.Text("损坏的快照") : item.Name,
-                    FontWeight = FontWeights.Medium,
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                });
-                var detail = new TextBlock
-                {
-                    Text = Loc.Text("无法读取此快照，已跳过应用"),
-                    TextWrapping = TextWrapping.Wrap
-                };
-                detail.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
-                detail.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-                info.Children.Add(detail);
-                qRow.Children.Add(info);
-                quarantinedRows.Children.Add(qRow);
-            }
-        }
-        else
-        {
-            quarantinedBanner.Visibility = Visibility.Collapsed;
-        }
+        RefreshQuarantinedBanner();
 
         rows.Children.Clear();
         var snapshots = getSnapshots();
         if (snapshots.Count == 0)
         {
-            var empty = new StackPanel { Margin = new Thickness(0, 12, 0, 12) };
-            AutomationProperties.SetAutomationId(empty, "snapshots.empty");
-            var heading = new TextBlock { Text = Loc.Text("暂无快照"), FontWeight = FontWeights.SemiBold };
-            var caption = new TextBlock
-            {
-                Text = Loc.Text("将当前调整保存为快照，随时切换或对比。"),
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 4, 0, 0)
-            };
-            caption.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-            caption.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
-            empty.Children.Add(heading);
-            empty.Children.Add(caption);
-            rows.Children.Add(empty);
+            AddEmptySnapshotsState();
             return;
         }
 
@@ -276,129 +222,195 @@ internal sealed class SnapshotDialog : Window
         {
             var rowContainer = new StackPanel { Margin = new Thickness(0, 6, 0, 6) };
             AutomationProperties.SetAutomationId(rowContainer, "snapshots.row." + entry.SnapshotId);
+            rowContainer.Children.Add(renamingSnapshotId == entry.SnapshotId
+                ? BuildRenamingRow(entry)
+                : BuildSnapshotRow(entry, canApply, canCompare));
+            rows.Children.Add(rowContainer);
+            rows.Children.Add(new Separator());
+        }
+    }
 
-            if (renamingSnapshotId == entry.SnapshotId)
+    private void RefreshQuarantinedBanner()
+    {
+        var quarantined = getQuarantined();
+        quarantinedRows.Children.Clear();
+        if (quarantined.Count == 0)
+        {
+            quarantinedBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        quarantinedBanner.Visibility = Visibility.Visible;
+        quarantinedHeader.Text = Loc.Format("发现 {0} 个损坏快照，已隔离", quarantined.Count.ToString(CultureInfo.InvariantCulture));
+        foreach (var item in quarantined)
+        {
+            var qRow = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
+            var delBtn = AdjustmentPresetPresentation.Button("删除", "snapshots.quarantined.delete." + item.SnapshotId, () =>
             {
-                var renameRow = new DockPanel();
-                var cancelBtn = AdjustmentPresetPresentation.Button("取消", "snapshots.rename.cancel." + entry.SnapshotId, () =>
+                _ = deleteQuarantinedAction(item);
+                RefreshView();
+            });
+            delBtn.Padding = new Thickness(8, 3, 8, 3);
+            delBtn.MinWidth = 64;
+            DockPanel.SetDock(delBtn, Dock.Right);
+            qRow.Children.Add(delBtn);
+
+            var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            info.Children.Add(new TextBlock
+            {
+                Text = string.IsNullOrWhiteSpace(item.Name) ? Loc.Text("损坏的快照") : item.Name,
+                FontWeight = FontWeights.Medium,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            var detail = new TextBlock
+            {
+                Text = Loc.Text("无法读取此快照，已跳过应用"),
+                TextWrapping = TextWrapping.Wrap
+            };
+            detail.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+            detail.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            info.Children.Add(detail);
+            qRow.Children.Add(info);
+            quarantinedRows.Children.Add(qRow);
+        }
+    }
+
+    private void AddEmptySnapshotsState()
+    {
+        var empty = new StackPanel { Margin = new Thickness(0, 12, 0, 12) };
+        AutomationProperties.SetAutomationId(empty, "snapshots.empty");
+        var heading = new TextBlock { Text = Loc.Text("暂无快照"), FontWeight = FontWeights.SemiBold };
+        var caption = new TextBlock
+        {
+            Text = Loc.Text("将当前调整保存为快照，随时切换或对比。"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 0)
+        };
+        caption.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        caption.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+        empty.Children.Add(heading);
+        empty.Children.Add(caption);
+        rows.Children.Add(empty);
+    }
+
+    private DockPanel BuildRenamingRow(EditSnapshotEntry entry)
+    {
+        var renameRow = new DockPanel();
+        var cancelBtn = AdjustmentPresetPresentation.Button("取消", "snapshots.rename.cancel." + entry.SnapshotId, () =>
+        {
+            renamingSnapshotId = null;
+            renameDraft = "";
+            RefreshView();
+        });
+        cancelBtn.MinWidth = 64;
+        DockPanel.SetDock(cancelBtn, Dock.Right);
+        renameRow.Children.Add(cancelBtn);
+
+        var saveBtn = AdjustmentPresetPresentation.Button("保存", "snapshots.rename.confirm." + entry.SnapshotId, () =>
+        {
+            var trimmed = renameDraft.Trim();
+            if (string.IsNullOrEmpty(trimmed)) return;
+            if (renameAction(entry, trimmed) != null)
+            {
+                renamingSnapshotId = null;
+                renameDraft = "";
+            }
+            RefreshView();
+        });
+        saveBtn.MinWidth = 64;
+        saveBtn.SetResourceReference(StyleProperty, "AccentButton");
+        saveBtn.IsEnabled = !string.IsNullOrWhiteSpace(renameDraft);
+        DockPanel.SetDock(saveBtn, Dock.Right);
+        renameRow.Children.Add(saveBtn);
+
+        var renameBox = new TextBox
+        {
+            Text = renameDraft,
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
+        AutomationProperties.SetAutomationId(renameBox, "snapshots.rename.field." + entry.SnapshotId);
+        renameBox.TextChanged += (_, _) =>
+        {
+            renameDraft = renameBox.Text;
+            saveBtn.IsEnabled = !string.IsNullOrWhiteSpace(renameDraft);
+        };
+        renameBox.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                var trimmed = renameBox.Text.Trim();
+                if (!string.IsNullOrEmpty(trimmed) && renameAction(entry, trimmed) != null)
                 {
                     renamingSnapshotId = null;
                     renameDraft = "";
                     RefreshView();
-                });
-                cancelBtn.MinWidth = 64;
-                DockPanel.SetDock(cancelBtn, Dock.Right);
-                renameRow.Children.Add(cancelBtn);
-
-                var saveBtn = AdjustmentPresetPresentation.Button("保存", "snapshots.rename.confirm." + entry.SnapshotId, () =>
-                {
-                    var trimmed = renameDraft.Trim();
-                    if (string.IsNullOrEmpty(trimmed)) return;
-                    if (renameAction(entry, trimmed) != null)
-                    {
-                        renamingSnapshotId = null;
-                        renameDraft = "";
-                    }
-                    RefreshView();
-                });
-                saveBtn.MinWidth = 64;
-                saveBtn.SetResourceReference(StyleProperty, "AccentButton");
-                saveBtn.IsEnabled = !string.IsNullOrWhiteSpace(renameDraft);
-                DockPanel.SetDock(saveBtn, Dock.Right);
-                renameRow.Children.Add(saveBtn);
-
-                var renameBox = new TextBox
-                {
-                    Text = renameDraft,
-                    VerticalContentAlignment = VerticalAlignment.Center
-                };
-                AutomationProperties.SetAutomationId(renameBox, "snapshots.rename.field." + entry.SnapshotId);
-                renameBox.TextChanged += (_, _) =>
-                {
-                    renameDraft = renameBox.Text;
-                    saveBtn.IsEnabled = !string.IsNullOrWhiteSpace(renameDraft);
-                };
-                renameBox.KeyDown += (_, e) =>
-                {
-                    if (e.Key == Key.Enter)
-                    {
-                        e.Handled = true;
-                        var trimmed = renameBox.Text.Trim();
-                        if (!string.IsNullOrEmpty(trimmed) && renameAction(entry, trimmed) != null)
-                        {
-                            renamingSnapshotId = null;
-                            renameDraft = "";
-                            RefreshView();
-                        }
-                    }
-                };
-                renameRow.Children.Add(renameBox);
-                rowContainer.Children.Add(renameRow);
+                }
             }
+        };
+        renameRow.Children.Add(renameBox);
+        return renameRow;
+    }
+
+    private DockPanel BuildSnapshotRow(EditSnapshotEntry entry, bool canApply, bool canCompare)
+    {
+        var line = new DockPanel();
+        var actions = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(actions, Dock.Right);
+
+        var applyBtn = AdjustmentPresetPresentation.Button("应用", "snapshots.apply." + entry.SnapshotId, () =>
+        {
+            if (applyAction(entry))
+                Close();
             else
-            {
-                var line = new DockPanel();
-                var actions = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-                DockPanel.SetDock(actions, Dock.Right);
+                RefreshView();
+        });
+        applyBtn.IsEnabled = canApply;
+        applyBtn.MinWidth = 60;
+        applyBtn.SetResourceReference(StyleProperty, "AccentButton");
+        actions.Children.Add(applyBtn);
 
-                var applyBtn = AdjustmentPresetPresentation.Button("应用", "snapshots.apply." + entry.SnapshotId, () =>
-                {
-                    if (applyAction(entry))
-                        Close();
-                    else
-                        RefreshView();
-                });
-                applyBtn.IsEnabled = canApply;
-                applyBtn.MinWidth = 60;
-                applyBtn.SetResourceReference(StyleProperty, "AccentButton");
-                actions.Children.Add(applyBtn);
+        var compareBtn = AdjustmentPresetPresentation.Button("在参考视图中对比", "snapshots.compare." + entry.SnapshotId, () =>
+        {
+            compareAction(entry);
+            Close();
+        });
+        compareBtn.IsEnabled = canCompare;
+        compareBtn.MinWidth = 72;
+        actions.Children.Add(compareBtn);
 
-                var compareBtn = AdjustmentPresetPresentation.Button("在参考视图中对比", "snapshots.compare." + entry.SnapshotId, () =>
-                {
-                    compareAction(entry);
-                    Close();
-                });
-                compareBtn.IsEnabled = canCompare;
-                compareBtn.MinWidth = 72;
-                actions.Children.Add(compareBtn);
+        var renameBtn = AdjustmentPresetPresentation.Button("重命名", "snapshots.rename." + entry.SnapshotId, () =>
+        {
+            renamingSnapshotId = entry.SnapshotId;
+            renameDraft = entry.Name;
+            RefreshView();
+        });
+        renameBtn.MinWidth = 60;
+        actions.Children.Add(renameBtn);
 
-                var renameBtn = AdjustmentPresetPresentation.Button("重命名", "snapshots.rename." + entry.SnapshotId, () =>
-                {
-                    renamingSnapshotId = entry.SnapshotId;
-                    renameDraft = entry.Name;
-                    RefreshView();
-                });
-                renameBtn.MinWidth = 60;
-                actions.Children.Add(renameBtn);
+        var deleteBtn = AdjustmentPresetPresentation.Button("删除", "snapshots.delete." + entry.SnapshotId, () =>
+        {
+            _ = deleteAction(entry);
+            RefreshView();
+        });
+        deleteBtn.MinWidth = 60;
+        actions.Children.Add(deleteBtn);
 
-                var deleteBtn = AdjustmentPresetPresentation.Button("删除", "snapshots.delete." + entry.SnapshotId, () =>
-                {
-                    _ = deleteAction(entry);
-                    RefreshView();
-                });
-                deleteBtn.MinWidth = 60;
-                actions.Children.Add(deleteBtn);
+        line.Children.Add(actions);
 
-                line.Children.Add(actions);
-
-                var meta = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
-                meta.Children.Add(new TextBlock
-                {
-                    Text = entry.Name,
-                    FontWeight = FontWeights.SemiBold,
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                });
-                var ts = DateTimeOffset.FromUnixTimeMilliseconds(entry.UpdatedAtMs).ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
-                var tsText = new TextBlock { Text = ts };
-                tsText.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
-                tsText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-                meta.Children.Add(tsText);
-                line.Children.Add(meta);
-                rowContainer.Children.Add(line);
-            }
-
-            rows.Children.Add(rowContainer);
-            rows.Children.Add(new Separator());
-        }
+        var meta = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        meta.Children.Add(new TextBlock
+        {
+            Text = entry.Name,
+            FontWeight = FontWeights.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        var ts = DateTimeOffset.FromUnixTimeMilliseconds(entry.UpdatedAtMs).ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
+        var tsText = new TextBlock { Text = ts };
+        tsText.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+        tsText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        meta.Children.Add(tsText);
+        line.Children.Add(meta);
+        return line;
     }
 }

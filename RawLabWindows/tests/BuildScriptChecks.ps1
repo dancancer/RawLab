@@ -77,7 +77,7 @@ if($PSCommandPath){
     Assert-WindowsPowerShell51Parse $PSCommandPath 'BuildScriptChecks.ps1'
     if(@([IO.File]::ReadAllBytes($PSCommandPath) | Where-Object {$_ -gt 127}).Count -gt 0){throw 'Keep BuildScriptChecks.ps1 ASCII-safe for Windows PowerShell 5.1.'}
 }
-$exifToolScript = Join-Path (Split-Path $BuildScript -Parent) 'build-exiftool.ps1'
+$exifToolScript = Join-Path (Split-Path $BuildScript -Parent) 'scripts/build-exiftool.ps1'
 if(!(Test-Path -LiteralPath $exifToolScript -PathType Leaf)){throw "Missing build-exiftool.ps1: $exifToolScript"}
 $etTokens=$null; $etErrors=$null
 $etAst=[Management.Automation.Language.Parser]::ParseFile($exifToolScript,[ref]$etTokens,[ref]$etErrors)

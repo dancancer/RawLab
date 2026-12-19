@@ -210,6 +210,12 @@ public sealed partial class AnalogDarkroomPanel : UserControl
 
     private void WireEvents()
     {
+        WireDiffusionEvents();
+        WireFilmEvents();
+    }
+
+    private void WireDiffusionEvents()
+    {
         diffEnabledCheck.Click += (_, _) =>
         {
             if (syncing || !IsEnabled) return;
@@ -267,6 +273,10 @@ public sealed partial class AnalogDarkroomPanel : UserControl
             if (syncing || !IsEnabled) return;
             PublishDiffusion(diffusion with { HighlightRecovery = diffusion.Recovery with { Saturation = Math.Clamp(v / 100.0, 0.0, 3.0) } }, drag);
         };
+    }
+
+    private void WireFilmEvents()
+    {
 
         filmEnabledCheck.Click += (_, _) =>
         {
@@ -523,7 +533,17 @@ public sealed partial class AnalogDarkroomPanel : UserControl
             }
             resetAllButton.IsEnabled = rawDiffusion != null || rawFilm != null;
 
-            // Stage 1: Diffusion
+            RefreshDiffusionUi(catalog, draggingOnly);
+            RefreshFilmUi(catalog, draggingOnly);
+        }
+        finally
+        {
+            syncing = false;
+        }
+    }
+
+    private void RefreshDiffusionUi(AnalogCatalog? catalog, bool draggingOnly)
+    {
             if (!draggingOnly)
             {
                 diffEnabledCheck.Content = Loc.Text("1. 物理柔光镜");
@@ -573,7 +593,10 @@ public sealed partial class AnalogDarkroomPanel : UserControl
             }
             diffRecoveryRadiusRow.Refresh(Loc.Text("恢复采样半径"), new(1, 32), Math.Round(rec.Radius, 1), 8, "px", rec.Enabled);
             diffRecoverySatRow.Refresh(Loc.Text("恢复饱和度"), new(0, 300), Math.Round(rec.Saturation * 100.0, 1), 200, "%", rec.Enabled);
+    }
 
+    private void RefreshFilmUi(AnalogCatalog? catalog, bool draggingOnly)
+    {
             // Stage 2: Film Emulsion
             var activeStock = catalog?.FindStock(film.Stock);
             if (!draggingOnly)
@@ -666,10 +689,5 @@ public sealed partial class AnalogDarkroomPanel : UserControl
             acutanceRadiusRow.Refresh(Loc.Text("邻近效应半径"), new(0.4, 6.0, Grid: 0.1, Wheel: 0.2, FineWheel: 0.1, FixedDecimals: 1),
                 Math.Round(ac.Radius, 1), 1.5, "px", ac.Enabled);
             acutanceRingingRow.Refresh(Loc.Text("边缘过冲"), new(0, 100), Math.Round(ac.Ringing * 100.0, 1), 25, "%", ac.Enabled);
-        }
-        finally
-        {
-            syncing = false;
-        }
     }
 }
