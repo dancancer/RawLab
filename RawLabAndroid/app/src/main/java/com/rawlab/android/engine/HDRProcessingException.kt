@@ -6,8 +6,23 @@ import com.rawlab.android.settings.HDRCameraProfile
 import java.io.File
 import java.io.IOException
 
-class HDRProcessingException(val status: Int, val reason: Int, val field: Int) : IOException(message(status, reason)) {
+class HDRProcessingException internal constructor(
+    val status: Int,
+    val reason: Int,
+    val field: Int,
+    detailMessage: String,
+) : IOException(detailMessage) {
+    constructor(status: Int, reason: Int, field: Int) : this(status, reason, field, message(status, reason))
+
     companion object {
+        const val STATUS_OUT_OF_MEMORY = 5
+        const val REASON_OUT_OF_MEMORY = 10
+
+        fun isOutOfMemory(error: Throwable): Boolean =
+            error is OutOfMemoryError ||
+                (error is HDRProcessingException &&
+                    (error.status == STATUS_OUT_OF_MEMORY || error.reason == REASON_OUT_OF_MEMORY))
+
         private fun message(status: Int, reason: Int): String = when(reason) {
             2,3,4 -> AppStrings.text(R.string.hdr_unsupported)
             10 -> AppStrings.text(R.string.hdr_memory)

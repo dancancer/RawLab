@@ -27,7 +27,7 @@ internal static class HDRNative
 {
     internal const int StatusOk = 0;
     internal const int StatusUnsupported = 2;
-    internal const int StatusOutOfMemory = 4;
+    internal const int StatusOutOfMemory = Native.StatusOutOfMemory;
     internal const int StatusCancelled = 7;
     internal const uint ReasonOutOfMemory = 10;
     internal const uint ReasonNotHDR = 16;
@@ -490,6 +490,23 @@ internal static class HDRNative
         if (status == StatusCancelled) throw new OperationCanceledException();
         if (status != StatusOk) throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
         return result;
+    }
+
+    internal static bool IsOutOfMemory(HDRSourceException ex) =>
+        ex.Status == StatusOutOfMemory || ex.Reason == ReasonOutOfMemory;
+
+    internal static void ExecuteRasterHdrExportWithStreamingFallback(
+        Action runInMemory,
+        Action clearCacheAndStream)
+    {
+        try
+        {
+            runInMemory();
+        }
+        catch (HDRSourceException ex) when (IsOutOfMemory(ex))
+        {
+            clearCacheAndStream();
+        }
     }
 
     internal static Native.HDRStreamResult ExportRasterStream(Native.Session session, string sourcePath, HDRSettings settings,

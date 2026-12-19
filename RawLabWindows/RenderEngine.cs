@@ -1060,30 +1060,30 @@ internal sealed partial class RenderEngine : IDisposable
         {
             var exportEdge = checked((uint)Math.Clamp(longEdge ?? 0, 0, 65535));
             var isIdentity = settings.HDR!.IsIdentity && longEdge == null && effectiveSharpening == OutputSharpening.Off;
-            try
-            {
-                using var rasterSource = AcquireHDRSource(path, info, true, edgeValue, settings, false);
-                var sha256 = rasterSource.Owner.Pair.SourceSha256 ?? [];
-                if (isIdentity)
-                    HDRNative.ExportHDR(rasterSource.Owner, path, output!, sha256, quality: effectiveJpegQuality,
-                        includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers);
-                else
-                    HDRNative.RenderAndExportHDR(session, rasterSource.Owner, settings.HDR!, HDRIntent.Final,
-                        exportEdge, appPaths.HdrLooksDirectory, effectiveSharpening, path, output!, sha256,
-                        quality: effectiveJpegQuality, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
-                        commitTracker: commitTracker);
-                return null;
-            }
-            catch (HDRSourceException ex) when (ex.Status == HDRNative.StatusOutOfMemory || ex.Reason == HDRNative.ReasonOutOfMemory)
-            {
-                HDRSourceCache.Clear();
-                var digest = info.SourceSha256 is { Length: 32 } ? info.SourceSha256 : new byte[32];
-                HDRNative.ExportRasterStream(session, path, settings.HDR!, output!, digest, keepHdr: true,
-                    longEdge: exportEdge, lookDirectory: appPaths.HdrLooksDirectory, quality: effectiveJpegQuality,
-                    temporaryRoot: appPaths.HdrCacheDirectory, outputSharpening: effectiveSharpening,
-                    commitTracker: commitTracker, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers);
-                return null;
-            }
+            HDRNative.ExecuteRasterHdrExportWithStreamingFallback(
+                runInMemory: () =>
+                {
+                    using var rasterSource = AcquireHDRSource(path, info, true, edgeValue, settings, false);
+                    var sha256 = rasterSource.Owner.Pair.SourceSha256 ?? [];
+                    if (isIdentity)
+                        HDRNative.ExportHDR(rasterSource.Owner, path, output!, sha256, quality: effectiveJpegQuality,
+                            includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers);
+                    else
+                        HDRNative.RenderAndExportHDR(session, rasterSource.Owner, settings.HDR!, HDRIntent.Final,
+                            exportEdge, appPaths.HdrLooksDirectory, effectiveSharpening, path, output!, sha256,
+                            quality: effectiveJpegQuality, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                            commitTracker: commitTracker);
+                },
+                clearCacheAndStream: () =>
+                {
+                    HDRSourceCache.Clear();
+                    var digest = info.SourceSha256 is { Length: 32 } ? info.SourceSha256 : new byte[32];
+                    HDRNative.ExportRasterStream(session, path, settings.HDR!, output!, digest, keepHdr: true,
+                        longEdge: exportEdge, lookDirectory: appPaths.HdrLooksDirectory, quality: effectiveJpegQuality,
+                        temporaryRoot: appPaths.HdrCacheDirectory, outputSharpening: effectiveSharpening,
+                        commitTracker: commitTracker, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers);
+                });
+            return null;
         }
         var deferSdr = final && settings.IsHDREditing && info.IsCameraRaw && !info.IsProRAW;
         using var source = AcquireHDRSource(path,info,final,edgeValue,settings,deferSdr);

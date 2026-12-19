@@ -1553,9 +1553,7 @@ internal class EditorRenderer(
                     rendered.close()
                 }
             } catch (error: Throwable) {
-                val isOom = error is OutOfMemoryError ||
-                    (error is com.rawlab.android.engine.HDRProcessingException && (error.status == 4 || error.reason == 10))
-                if (!canStreamRaster || !isOom) throw error
+                if (!canStreamRaster || !com.rawlab.android.engine.HDRProcessingException.isOutOfMemory(error)) throw error
                 hdrBridge.clearCache()
                 native.exportRasterStream(
                     work.photo.file,

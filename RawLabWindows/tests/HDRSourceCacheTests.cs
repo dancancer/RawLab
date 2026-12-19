@@ -375,4 +375,43 @@ public sealed class HDRSourceCacheTests
             HDRSourceCache.Clear();
         }
     }
+
+    [Fact]
+    [Trait("Category", "Model")]
+    public void RasterHdrStreamingFallbackTriggersOnlyOnStatus5OrReason10AndRethrowsProcessingErrorStatus4()
+    {
+        Assert.Equal(Native.StatusOutOfMemory, HDRNative.StatusOutOfMemory);
+        Assert.Equal(5, HDRNative.StatusOutOfMemory);
+        Assert.Equal(10u, HDRNative.ReasonOutOfMemory);
+
+        // Status 5 (SONY2FUJI_STATUS_OUT_OF_MEMORY) must trigger streaming fallback.
+        var streamCalls = 0;
+        HDRNative.ExecuteRasterHdrExportWithStreamingFallback(
+            runInMemory: () => throw new HDRSourceException(HDRNative.StatusOutOfMemory, 0, 0),
+            clearCacheAndStream: () => streamCalls++);
+        Assert.Equal(1, streamCalls);
+
+        // Reason 10 (SONY2FUJI_HDR_REASON_OUT_OF_MEMORY) must also trigger streaming fallback.
+        HDRNative.ExecuteRasterHdrExportWithStreamingFallback(
+            runInMemory: () => throw new HDRSourceException(4, HDRNative.ReasonOutOfMemory, 0),
+            clearCacheAndStream: () => streamCalls++);
+        Assert.Equal(2, streamCalls);
+
+        // Status 4 (SONY2FUJI_STATUS_PROCESSING_ERROR) with non-OOM reason must NOT trigger streaming; it must rethrow.
+        var nonOom = Assert.Throws<HDRSourceException>(() =>
+            HDRNative.ExecuteRasterHdrExportWithStreamingFallback(
+                runInMemory: () => throw new HDRSourceException(4, 5, 0),
+                clearCacheAndStream: () => streamCalls++));
+        Assert.Equal(4, nonOom.Status);
+        Assert.Equal(5u, nonOom.Reason);
+        Assert.Equal(2, streamCalls);
+
+        // If streaming itself exhausts memory, the OOM error propagates cleanly.
+        var exhausted = Assert.Throws<HDRSourceException>(() =>
+            HDRNative.ExecuteRasterHdrExportWithStreamingFallback(
+                runInMemory: () => throw new HDRSourceException(HDRNative.StatusOutOfMemory, HDRNative.ReasonOutOfMemory, 0),
+                clearCacheAndStream: () => throw new HDRSourceException(HDRNative.StatusOutOfMemory, HDRNative.ReasonOutOfMemory, 0)));
+        Assert.Equal(HDRNative.StatusOutOfMemory, exhausted.Status);
+        Assert.Equal(HDRNative.ReasonOutOfMemory, exhausted.Reason);
+    }
 }

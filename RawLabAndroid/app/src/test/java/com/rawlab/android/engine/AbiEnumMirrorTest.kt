@@ -93,6 +93,7 @@ class AbiEnumMirrorTest {
     private val constantMirrors = listOf(
         ConstantMirror("SONY2FUJI_STATUS_UNSUPPORTED", NativeProcessingException.UNSUPPORTED, "NativeProcessingException.UNSUPPORTED"),
         ConstantMirror("SONY2FUJI_STATUS_IO_ERROR", NativeProcessingException.IO_ERROR, "NativeProcessingException.IO_ERROR"),
+        ConstantMirror("SONY2FUJI_STATUS_OUT_OF_MEMORY", HDRProcessingException.STATUS_OUT_OF_MEMORY, "HDRProcessingException.STATUS_OUT_OF_MEMORY"),
         ConstantMirror("SONY2FUJI_STATUS_OUTPUT_IO_ERROR", NativeProcessingException.OUTPUT_IO_ERROR, "NativeProcessingException.OUTPUT_IO_ERROR"),
         ConstantMirror("SONY2FUJI_STATUS_CANCELLED", NativeProcessingException.CANCELLED, "NativeProcessingException.CANCELLED"),
         ConstantMirror("SONY2FUJI_UNSUPPORTED_NONE", NativeProcessingException.UNSUPPORTED_NONE, "NativeProcessingException.UNSUPPORTED_NONE"),

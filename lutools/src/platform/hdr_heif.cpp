@@ -571,6 +571,9 @@ HDRRowSource openHEIFRows(std::shared_ptr<std::vector<uint8_t>> bytes, std::func
         if (!output || !count || count > 256 || first > uint32_t(state->file.info.orientation >= 5 ? state->file.info.width : state->file.info.height)) {
             throw std::invalid_argument("Invalid complete HDR HEIF source row range");
         }
+        if (!state->bytes || !state->file.primary || !state->file.gain) {
+            throw std::runtime_error("HEIF stream source already finished");
+        }
         state->decodeIfNeeded();
         if (first > uint32_t(state->height) || count > uint32_t(state->height) - first) {
             throw std::invalid_argument("Invalid complete HDR HEIF source row range");

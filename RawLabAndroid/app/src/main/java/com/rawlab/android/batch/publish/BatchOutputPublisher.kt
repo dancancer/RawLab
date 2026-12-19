@@ -113,9 +113,9 @@ internal class BatchOutputPublisher(
                         try {
                             NativeHDRBridge.decode(target.sourceFile, hdrInfo, 0, 0L, -1L)
                         } catch (error: Throwable) {
-                            val isOom = error is OutOfMemoryError ||
-                                (error is HDRProcessingException && (error.status == 4 || error.reason == 10))
-                            if (format != com.rawlab.android.format.ExportFormat.HDR_JPEG || !isOom) throw error
+                            if (format != com.rawlab.android.format.ExportFormat.HDR_JPEG ||
+                                !HDRProcessingException.isOutOfMemory(error)
+                            ) throw error
                             null
                         }
                     }
@@ -198,9 +198,7 @@ internal class BatchOutputPublisher(
                             jpegQuality = jpegQuality)
                     } finally { rendered.close() }
                 } catch (error: Throwable) {
-                    val isOom = error is OutOfMemoryError ||
-                        (error is HDRProcessingException && (error.status == 4 || error.reason == 10))
-                    if (!canStreamRaster || !isOom) throw error
+                    if (!canStreamRaster || !HDRProcessingException.isOutOfMemory(error)) throw error
                     prepared.close()
                     com.rawlab.android.engine.HDRSourceCache.clear()
                     processor.exportRasterStream(target.sourceFile, hdrInfo, settings, temporary,
