@@ -1,6 +1,6 @@
-#include "core/tiff_raster_decoder.h"
+#include "codecs/raster/tiff_raster_decoder.h"
 #if defined(RAWLAB_TEST_TIFF_LCMS)
-#include "core/raster_icc_color.h"
+#include "codecs/raster/raster_icc_color.h"
 #endif
 #include "test_harness.h"
 

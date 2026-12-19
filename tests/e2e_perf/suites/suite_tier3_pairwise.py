@@ -494,7 +494,7 @@ def test_t3_04(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
 
     jni_cpp = (e2e_config.effective_repo_root / "RawLabAndroid/app/src/main/cpp/jni_hdr_display.cpp").read_text(encoding="utf-8")
     hdr_native_kt = (e2e_config.effective_repo_root / "RawLabAndroid/app/src/main/java/com/rawlab/android/engine/HDRNative.kt").read_text(encoding="utf-8")
-    hdr_render_cpp = (e2e_config.effective_repo_root / "lutools/src/core/hdr_rendering.cpp").read_text(encoding="utf-8")
+    hdr_render_cpp = (e2e_config.effective_repo_root / "lutools/src/pipeline/hdr/hdr_rendering.cpp").read_text(encoding="utf-8")
 
     has_direct_native = (
         ("AndroidBitmap_lockPixels" in jni_cpp or "AHardwareBuffer_lock" in jni_cpp)
@@ -732,7 +732,7 @@ def test_t3_07(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
     has_pool = any(
         (e2e_config.effective_repo_root / rel).is_file()
         for rel in (
-            "lutools/src/core/cpu_executor.h",
+            "lutools/src/base/cpu_executor.h",
             "lutools/src/core/thread_pool.h",
             "lutools/src/core/global_thread_pool.h",
         )
@@ -1083,12 +1083,12 @@ def test_t3_12(e2e_config, cli_driver, cabi_driver, e2e_tmp, phase) -> None:
     has_pool = any(
         (e2e_config.effective_repo_root / rel).is_file()
         for rel in (
-            "lutools/src/core/cpu_executor.h",
+            "lutools/src/base/cpu_executor.h",
             "lutools/src/core/thread_pool.h",
             "lutools/src/core/global_thread_pool.h",
         )
     )
-    bsh_cpp = (e2e_config.effective_repo_root / "lutools/src/core/bsh_diagnostics.cpp").read_text(encoding="utf-8", errors="replace")
+    bsh_cpp = (e2e_config.effective_repo_root / "lutools/src/domain/recipe/bsh_diagnostics.cpp").read_text(encoding="utf-8", errors="replace")
     bsh_parallel = "parallel" in bsh_cpp.lower() or "thread" in bsh_cpp.lower()
 
     phase.record_metrics(
@@ -1143,10 +1143,10 @@ def test_t3_13(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     repo = e2e_config.effective_repo_root
     ai_srcs = "\n".join(
         (repo / rel).read_text(encoding="utf-8", errors="replace")
-        for rel in ("lutools/src/ai/dualdn_runtime.cpp", "lutools/src/ai/onnx_graph.cpp", "lutools/src/ai/network_graph.cpp")
+        for rel in ("lutools/src/backends/ai/dualdn_runtime.cpp", "lutools/src/backends/ai/onnx_graph.cpp", "lutools/src/backends/ai/network_graph.cpp")
         if (repo / rel).is_file()
     )
-    hdr_rend_cpp = (repo / "lutools/src/core/hdr_rendering.cpp").read_text(encoding="utf-8", errors="replace")
+    hdr_rend_cpp = (repo / "lutools/src/pipeline/hdr/hdr_rendering.cpp").read_text(encoding="utf-8", errors="replace")
     has_double_buf_ai = (
         "RgbSlotStage" in ai_srcs
         or "IoBinding" in ai_srcs
@@ -1465,7 +1465,7 @@ def test_t3_18(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     repo = e2e_config.effective_repo_root
     ai_srcs = "\n".join(
         (repo / rel).read_text(encoding="utf-8", errors="replace")
-        for rel in ("lutools/src/ai/dualdn_runtime.cpp", "lutools/src/ai/onnx_graph.cpp")
+        for rel in ("lutools/src/backends/ai/dualdn_runtime.cpp", "lutools/src/backends/ai/onnx_graph.cpp")
         if (repo / rel).is_file()
     )
     has_hw_gpu_ai = (
@@ -1559,7 +1559,7 @@ def test_t3_19(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
     repo = e2e_config.effective_repo_root
     ai_srcs = "\n".join(
         (repo / rel).read_text(encoding="utf-8", errors="replace")
-        for rel in ("lutools/src/ai/dualdn_runtime.cpp", "lutools/src/ai/onnx_graph.cpp", "lutools/src/ai/network_graph.cpp")
+        for rel in ("lutools/src/backends/ai/dualdn_runtime.cpp", "lutools/src/backends/ai/onnx_graph.cpp", "lutools/src/backends/ai/network_graph.cpp")
         if (repo / rel).is_file()
     )
     has_double_buf = (

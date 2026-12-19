@@ -8,7 +8,8 @@ import re
 import unittest
 
 
-GPU_DIR = Path(__file__).resolve().parents[1] / "src" / "gpu"
+SRC_DIR = Path(__file__).resolve().parents[1] / "src"
+GPU_DIR = SRC_DIR / "gpu"
 
 # Keywords across HLSL (cs_5_0), GLSL ES 3.10, and Metal that must never be used
 # as user identifiers in cross-dialect shared shader templates/macros.
@@ -26,32 +27,37 @@ FORBIDDEN_SHADER_IDENTIFIERS = frozenset({
 })
 
 SHARED_SHADER_BODIES = {
-    "photo_log_shader.h": [
+    "domain/color/photo_log_math.h": [
         r"#define\s+RAWLAB_LOG_FUNCTIONS_BODY\s*\\\n(.*?)\n\n",
     ],
-    "photo_tone_shader.h": [
+    "domain/tone/photo_tone_math.h": [
         r"#define\s+RAWLAB_HIGHLIGHTS_SHADOWS_BODY\s*\\\n(.*?)\n\n",
+    ],
+    "domain/tone/photo_tone_curve_math.h": [
+        r"#define\s+RAWLAB_TONE_CURVE_LUMINOSITY_BODY\s*\\\n(.*?)\n\n",
+    ],
+    "gpu/photo_tone_shader.h": [
         r'R"shader\((.*?)\)shader"',
     ],
-    "photo_color_grading_shader.h": [
+    "gpu/photo_color_grading_shader.h": [
         r'R"shader\((.*?)\)shader"',
     ],
-    "photo_tone_curve_shader.h": [
+    "gpu/photo_tone_curve_shader.h": [
         r'R"shader\((.*?)\)shader"',
     ],
-    "photo_film_optics_shader.h": [
+    "gpu/photo_film_optics_shader.h": [
         r'R"shader\((.*?)\)shader"',
     ],
-    "photo_color_science_shader.h": [
+    "gpu/photo_color_science_shader.h": [
         r'R"shader\((.*?)\)shader"',
     ],
-    "photo_gamut_shader.h": [
+    "gpu/photo_gamut_shader.h": [
         r'R"shader\((.*?)\)shader"',
     ],
-    "dcp_look_shader.h": [
+    "gpu/dcp_look_shader.h": [
         r'R"shader\((.*?)\)shader"',
     ],
-    "photo_spatial_shader.h": [
+    "gpu/photo_spatial_shader.h": [
         r'R"shader\((.*?)\)shader"',
     ],
 }
@@ -79,7 +85,7 @@ class SharedShaderKeywordTests(unittest.TestCase):
 
     def test_shared_shader_bodies_avoid_dialect_reserved_keywords(self) -> None:
         for filename, patterns in SHARED_SHADER_BODIES.items():
-            path = GPU_DIR / filename
+            path = SRC_DIR / filename
             content = path.read_text(encoding="utf-8")
             matched_blocks = 0
             for pattern in patterns:

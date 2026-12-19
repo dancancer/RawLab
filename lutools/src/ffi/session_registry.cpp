@@ -1,5 +1,5 @@
 #include "ffi/sony2fuji_c_internal.h"
-#include "core/bsh_diagnostics.h"
+#include "domain/recipe/bsh_diagnostics.h"
 #include "sony2fuji/worker_session.h"
 
 #include <memory>

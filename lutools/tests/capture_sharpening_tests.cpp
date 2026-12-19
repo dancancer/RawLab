@@ -1,8 +1,8 @@
 // v4 捕获锐化阶段的单元测试：合成相机 RGB（单位矩阵相机），检查锐化幅度、过冲、噪声、旁路、
 // 过曝保护、条带与线程无关性和取消语义。整条 v4 解码链路上的门禁在 raw_frontend_quality 中。
-#include "core/capture_sharpening.h"
-#include "core/cpu_executor.h"
-#include "core/processing_cancellation.h"
+#include "codecs/raw/capture_sharpening.h"
+#include "base/cpu_executor.h"
+#include "base/processing_cancellation.h"
 #include "raw_frontend_quality_metrics.h"
 #include <algorithm>
 #include <cmath>

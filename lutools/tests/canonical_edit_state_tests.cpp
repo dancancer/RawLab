@@ -1,7 +1,7 @@
 #include "test_harness.h"
 
-#include "core/edit_recipe_params.h"
-#include "core/pipeline.h"
+#include "domain/recipe/edit_recipe_params.h"
+#include "pipeline/sdr/pipeline.h"
 #include "nlohmann/json.hpp"
 #include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"

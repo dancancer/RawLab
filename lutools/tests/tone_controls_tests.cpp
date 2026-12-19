@@ -1,4 +1,4 @@
-#include "core/photo_tone_controls.h"
+#include "domain/tone/photo_tone_controls.h"
 #include "nlohmann/json.hpp"
 #include <algorithm>
 #include <cmath>

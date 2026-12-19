@@ -2,8 +2,8 @@
 #include "gles_spirv_vm.h"
 #include "gles_test_hooks.h"
 
-#include "core/analog_internal.h"
-#include "core/processing_cancellation.h"
+#include "domain/recipe/analog_internal.h"
+#include "base/processing_cancellation.h"
 #include "gpu/compute_denoise.h"
 #include "gpu/gles_photo.h"
 #include "sony2fuji/lut_parser.h"

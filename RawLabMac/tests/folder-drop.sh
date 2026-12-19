@@ -7,7 +7,7 @@ rawlab_mac_make_temp_dir OUT rawlab-folder-drop
 clang++ -std=c++17 -O2 \
     -isysroot "$RAWLAB_MAC_SDK" -target "$RAWLAB_MAC_TARGET" \
     -I "$ROOT/lutools/include" -I "$ROOT/lutools/src" \
-    -c "$ROOT/lutools/src/core/file_detect.cpp" -o "$OUT/file_detect.o"
+    -c "$ROOT/lutools/src/codecs/raster/file_detect.cpp" -o "$OUT/file_detect.o"
 clang++ -std=c++17 -O2 \
     -isysroot "$RAWLAB_MAC_SDK" -target "$RAWLAB_MAC_TARGET" \
     -I "$ROOT/lutools/include" -I "$ROOT/lutools/src" \

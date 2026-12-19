@@ -1,5 +1,5 @@
 #include "../app/src/main/cpp/jni_internal.h"
-#include "gpu/gpu_memory_budget.h"
+#include "base/gpu_memory_budget.h"
 #include <spng.h>
 #include <lcms2.h>
 

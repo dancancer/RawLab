@@ -1,5 +1,5 @@
-#include "ai/network_graph.h"
-#include "ai/directml_device.h"
+#include "backends/ai/network_graph.h"
+#include "backends/ai/directml_device.h"
 #include <iostream>
 
 // 外部推理引擎在此只提供确定的 GPU 不可用故障，测试真实 NetworkGraph 的准入和回退行为。

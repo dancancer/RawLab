@@ -1,8 +1,8 @@
 #pragma once
 
-#include "core/photo_atmosphere.h"
-#include "core/photo_defringe.h"
-#include "core/photo_sharpen_v2.h"
+#include "domain/effects/photo_atmosphere.h"
+#include "domain/effects/photo_defringe.h"
+#include "domain/effects/photo_sharpen_v2.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

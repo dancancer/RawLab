@@ -1,6 +1,6 @@
 #include "jni_internal.h"
-#include "core/raster_icc_color.h"
-#include "core/tiff_raster_decoder.h"
+#include "codecs/raster/raster_icc_color.h"
+#include "codecs/raster/tiff_raster_decoder.h"
 
 #include <algorithm>
 #include <cstdint>

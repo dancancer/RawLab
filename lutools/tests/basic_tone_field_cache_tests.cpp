@@ -1,4 +1,4 @@
-#include "core/pipeline.h"
+#include "pipeline/sdr/pipeline.h"
 #include "sony2fuji/common.h"
 
 #include <algorithm>

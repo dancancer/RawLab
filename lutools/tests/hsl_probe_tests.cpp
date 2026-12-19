@@ -1,5 +1,5 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/photo_color.h"
+#include "domain/color/photo_color.h"
 #include "native_gpu_test_support.h"
 #include <algorithm>
 #include <cmath>

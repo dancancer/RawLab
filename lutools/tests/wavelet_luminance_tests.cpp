@@ -1,5 +1,5 @@
 // 验证残留噪声形态和物理尺度，不为测试增加公共渲染入口。
-#include "../src/core/wavelet_denoise.cpp"
+#include "../src/pipeline/sdr/wavelet_denoise.cpp"
 #include <iostream>
 #include <random>
 #include <stdexcept>

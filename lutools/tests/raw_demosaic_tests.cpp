@@ -1,6 +1,6 @@
 #include "test_harness.h"
 #include "raw_quality_scenes.h"
-#include "core/raw_demosaic_quality.h"
+#include "codecs/raw/raw_demosaic_quality.h"
 #include "sony2fuji/raw_processor.h"
 #include <libraw/libraw.h>
 #include <algorithm>

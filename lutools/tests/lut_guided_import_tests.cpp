@@ -1,6 +1,6 @@
 #include "test_harness.h"
-#include "core/lut_compatibility.h"
-#include "core/lut_preview_comparison.h"
+#include "domain/color/lut_compatibility.h"
+#include "domain/color/lut_preview_comparison.h"
 #include "sony2fuji/lut_parser.h"
 #include "nlohmann/json.hpp"
 #include <chrono>

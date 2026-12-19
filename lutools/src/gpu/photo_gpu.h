@@ -4,8 +4,8 @@
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/lut_parser.h"
 #include "sony2fuji/dcp_look.h"
-#include "core/gpu_execution_report.h"
-#include "core/render_params.h"
+#include "domain/gpu_plan/gpu_execution_report.h"
+#include "domain/recipe/render_params.h"
 
 #include <cstdint>
 #include <memory>

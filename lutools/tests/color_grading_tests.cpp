@@ -1,4 +1,4 @@
-#include "core/photo_color_grading.h"
+#include "domain/color/photo_color_grading.h"
 #include "nlohmann/json.hpp"
 #include <algorithm>
 #include <cmath>

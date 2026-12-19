@@ -1,5 +1,5 @@
 #include "test_harness.h"
-#include "platform/display_image.h"
+#include "codecs/raster/display_image.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
 #include <algorithm>

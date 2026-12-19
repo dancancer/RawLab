@@ -19,20 +19,24 @@ clang -O2 -w \
     -c "$ROOT/lutools/third_party/sqlite3/sqlite3.c" -o "$OUT/sqlite3.o"
 
 for source in \
-    core/xmp_import \
-    core/pinned_source_file \
-    core/lut_parser \
-    core/lut_compatibility \
-    core/lut_preview_comparison \
-    core/dcp_compiler \
-    core/dcp_look \
-    core/edit_store_android_props \
-    core/edit_store_sqlite_raii \
-    core/edit_store_legacy_canon \
-    core/edit_store_strict_json \
-    core/edit_store_sqlite \
-    core/edit_store_gui_bridge \
-    core/atomic_output_transaction \
+    codecs/raster/xmp_import \
+    base/pinned_source_file \
+    domain/color/lut_parser \
+    domain/color/lut_compatibility \
+    domain/color/lut_preview_comparison \
+    domain/color/dcp_compiler \
+    domain/color/dcp_look \
+    domain/store/edit_store_android_props \
+    domain/store/edit_store_sqlite_raii \
+    domain/store/edit_store_legacy_canon \
+    domain/store/edit_store_strict_json \
+    domain/store/edit_store_sqlite \
+    domain/store/edit_store_sqlite_migrate \
+    domain/store/edit_store_sqlite_snapshots \
+    domain/store/edit_store_sqlite_presets \
+    domain/store/edit_store_sqlite_edits \
+    domain/store/edit_store_gui_bridge \
+    base/atomic_output_transaction \
     platform/file_lock \
     ffi/xmp_c \
     ffi/lut_compatibility_c \

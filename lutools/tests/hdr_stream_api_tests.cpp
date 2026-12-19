@@ -1,7 +1,7 @@
 #include "test_harness.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
-#include "core/hdr_jpeg.h"
-#include "platform/hdr_image.h"
+#include "codecs/hdr/hdr_jpeg.h"
+#include "codecs/hdr/hdr_image.h"
 #include <algorithm>
 #include <array>
 #include <cstdlib>

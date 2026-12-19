@@ -1,5 +1,5 @@
 #include "test_harness.h"
-#include "core/cpu_executor.h"
+#include "base/cpu_executor.h"
 #include <libraw/libraw.h>
 
 #include <algorithm>

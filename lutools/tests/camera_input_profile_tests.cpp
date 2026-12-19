@@ -3,7 +3,7 @@
 #include "sony2fuji/camera_input_profile.h"
 #include "sony2fuji/dcp_look.h"
 #include "sony2fuji/raw_processor.h"
-#include "core/photo_pipeline_stages.h"
+#include "pipeline/sdr/photo_pipeline_stages.h"
 #include "gpu/photo_gpu.h"
 #ifdef SONY2FUJI_ENABLE_D3D11
 #include "gpu/d3d11_photo.h"

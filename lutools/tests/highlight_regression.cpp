@@ -1,5 +1,5 @@
 #include "sony2fuji/sony2fuji.h"
-#include "core/photo_rendering.h"
+#include "domain/color/photo_rendering.h"
 #include <libraw/libraw.h>
 #include <algorithm>
 #include <cmath>

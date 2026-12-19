@@ -1,4 +1,4 @@
-#include "core/preview_exposure.h"
+#include "codecs/raw/preview_exposure.h"
 #include "sony2fuji/raw_processor.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include <libraw/libraw.h>

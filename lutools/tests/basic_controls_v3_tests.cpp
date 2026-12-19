@@ -1,5 +1,5 @@
-#include "core/photo_basic_controls_v3.h"
-#include "core/photo_atmosphere.h"
+#include "domain/tone/photo_basic_controls_v3.h"
+#include "domain/effects/photo_atmosphere.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>

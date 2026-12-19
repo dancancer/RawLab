@@ -1,5 +1,5 @@
 #include "test_harness.h"
-#include "core/hdr_rendering.h"
+#include "pipeline/hdr/hdr_rendering.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>

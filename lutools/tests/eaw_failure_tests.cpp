@@ -1,4 +1,4 @@
-#include "core/wavelet_denoise.h"
+#include "domain/effects/wavelet_denoise.h"
 #include "processing_reference_fixture.h"
 #include <atomic>
 #include <cstdlib>

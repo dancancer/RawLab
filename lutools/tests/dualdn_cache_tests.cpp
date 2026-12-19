@@ -1,7 +1,7 @@
-#include "ai/cache_reader.h"
-#include "ai/dualdn_cache.h"
-#include "ai/model_package.h"
-#include "core/sha256.h"
+#include "backends/ai/cache_reader.h"
+#include "backends/ai/dualdn_cache.h"
+#include "backends/ai/model_package.h"
+#include "base/sha256.h"
 #include <cmath>
 #include <filesystem>
 #include <fstream>

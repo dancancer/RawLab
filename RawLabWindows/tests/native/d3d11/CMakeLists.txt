@@ -30,25 +30,26 @@ if(NOT D3D11_TEST_MUTATION STREQUAL "none")
 endif()
 add_library(d3d11_test_backend STATIC
     "${core}/src/gpu/d3d11_photo.cpp" "${filter_source}"
-    "${core}/src/gpu/d3d11_allocator.cpp" "${core}/src/gpu/gpu_memory_budget.cpp"
-    "${core}/src/core/gpu_execution_plan.cpp" "${core}/src/core/photo_gpu_stages.cpp"
+    "${core}/src/gpu/d3d11_allocator.cpp" "${core}/src/base/gpu_memory_budget.cpp"
+    "${core}/src/gpu/dxgi_adapter_policy.cpp"
+    "${core}/src/domain/gpu_plan/gpu_execution_plan.cpp" "${core}/src/domain/gpu_plan/photo_gpu_stages.cpp"
     "${core}/src/gpu/denoise.cpp" "${core}/src/gpu/compute_denoise.cpp"
-    "${core}/src/core/chroma_denoise.cpp" "${core}/src/core/color_converter.cpp"
-    "${core}/src/core/lut_parser.cpp" "${core}/src/core/lut_compatibility.cpp" "${core}/src/core/photo_color.cpp"
-    "${core}/src/core/photo_effects.cpp" "${core}/src/core/photo_tone_controls.cpp"
-    "${core}/src/core/photo_basic_controls_v3.cpp" "${core}/src/core/photo_atmosphere.cpp"
-    "${core}/src/core/photo_color_grading.cpp" "${core}/src/core/photo_tone_curve.cpp"
-    "${core}/src/core/photo_calibration.cpp" "${core}/src/core/photo_point_color.cpp"
-    "${core}/src/core/photo_selective_color.cpp" "${core}/src/core/photo_bw_mixer.cpp"
-    "${core}/src/core/photo_sharpen_v2.cpp" "${core}/src/core/photo_defringe.cpp"
-    "${core}/src/core/photo_film_optics.cpp" "${core}/src/core/analog_registry.cpp"
-    "${core}/src/core/analog_loader.cpp"
-    "${core}/src/core/photo_local_masks.cpp" "${core}/src/core/photo_spot_heal.cpp"
-    "${core}/src/core/photo_geometry.cpp" "${core}/src/core/cpu_executor.cpp"
-    "${core}/src/core/simd_hwy.cpp"
-    "${core}/src/core/dcp_look.cpp" "${core}/src/core/pinned_source_file.cpp"
+    "${core}/src/pipeline/sdr/chroma_denoise.cpp" "${core}/src/domain/color/color_converter.cpp"
+    "${core}/src/domain/color/lut_parser.cpp" "${core}/src/domain/color/lut_compatibility.cpp" "${core}/src/domain/color/photo_color.cpp"
+    "${core}/src/domain/effects/photo_effects.cpp" "${core}/src/domain/tone/photo_tone_controls.cpp"
+    "${core}/src/domain/tone/photo_basic_controls_v3.cpp" "${core}/src/domain/effects/photo_atmosphere.cpp"
+    "${core}/src/domain/color/photo_color_grading.cpp" "${core}/src/domain/tone/photo_tone_curve.cpp"
+    "${core}/src/domain/color/photo_calibration.cpp" "${core}/src/domain/color/photo_point_color.cpp"
+    "${core}/src/domain/color/photo_selective_color.cpp" "${core}/src/domain/color/photo_bw_mixer.cpp"
+    "${core}/src/domain/effects/photo_sharpen_v2.cpp" "${core}/src/domain/effects/photo_defringe.cpp"
+    "${core}/src/domain/effects/photo_film_optics.cpp" "${core}/src/pipeline/sdr/analog_registry.cpp"
+    "${core}/src/pipeline/sdr/analog_loader.cpp"
+    "${core}/src/domain/effects/photo_local_masks.cpp" "${core}/src/domain/effects/photo_spot_heal.cpp"
+    "${core}/src/domain/geometry/photo_geometry.cpp" "${core}/src/base/cpu_executor.cpp"
+    "${core}/src/backends/cpu_hwy/simd_hwy.cpp"
+    "${core}/src/domain/color/dcp_look.cpp" "${core}/src/base/pinned_source_file.cpp"
     # d3d11_shader_cache.h 经 AtomicOutputTransaction 写入着色器缓存。
-    "${core}/src/core/atomic_output_transaction.cpp")
+    "${core}/src/base/atomic_output_transaction.cpp")
 target_compile_features(d3d11_test_backend PUBLIC cxx_std_17)
 target_include_directories(d3d11_test_backend PUBLIC "${core}/src" "${core}/src/gpu" "${core}/include" "${CMAKE_CURRENT_LIST_DIR}")
 target_compile_definitions(d3d11_test_backend PUBLIC NOMINMAX SONY2FUJI_ENABLE_D3D11 RAWLAB_D3D11_TESTING)

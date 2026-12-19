@@ -1,5 +1,5 @@
 #include "../test_harness.h"
-#include "platform/hdr_image.h"
+#include "codecs/hdr/hdr_image.h"
 #import <Foundation/Foundation.h>
 #include <algorithm>
 #include <cmath>

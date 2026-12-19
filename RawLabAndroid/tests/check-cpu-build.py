@@ -14,7 +14,7 @@ REPO = Path(__file__).resolve().parents[2]
 NUMERICAL_TEST = str(REPO / "lutools/tests/wavelet_denoise_tests.cpp")
 TARGETS = {"sony2fuji_core_objects", "wavelib", "opencv_core", "opencv_imgproc"}
 REQUIRED = {
-    str(REPO / "lutools/src/core/wavelet_denoise.cpp"): "sony2fuji_core_objects",
+    str(REPO / "lutools/src/pipeline/sdr/wavelet_denoise.cpp"): "sony2fuji_core_objects",
     "core/wavelib/wavelib.c": "wavelib",
     "_deps/rawlab_wavelib-src/src/wtmath.c": "wavelib",
     "_deps/rawlab_opencv-src/modules/core/src/matrix.cpp": "opencv_core",

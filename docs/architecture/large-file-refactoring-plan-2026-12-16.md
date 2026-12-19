@@ -34,12 +34,12 @@
 
 ### 2. `lutools` 核心解包与渲染管线
 
-- [ ] **RAW 解码与图像编码** — [raw_processor.cpp](../../lutools/src/core/raw_processor.cpp)（2,996 行｜30d: 34 次｜6m: 80 次）
+- [ ] **RAW 解码与图像编码** — [raw_processor.cpp](../../lutools/src/codecs/raw/raw_processor.cpp)（2,996 行｜30d: 34 次｜6m: 80 次）
   - **建议拆分**：
     - 优先将末尾完全独立的 `ImageEncoder`（`L2585-L2996`）拆为 `image_encoder.cpp`；
     - 再将 `RAWProcessor::Impl`（`L500-L2275`）按 WB/EXIF/头尺寸探测、预览曝光估算、LibRaw 解包与锐化/去马赛克拆为子翻译单元。
   - **最小验证**：`ctest --test-dir lutools/build-macos --output-on-failure -R "raw|x3f|demosaic"`
-- [x] **渲染阶段执行器** — [photo_pipeline_stages.cpp](../../lutools/src/core/photo_pipeline_stages.cpp) / [photo_pipeline_look.cpp](../../lutools/src/core/photo_pipeline_look.cpp) / [photo_pipeline_post_look.cpp](../../lutools/src/core/photo_pipeline_post_look.cpp)（原 `photo_pipeline_stages.cpp` 2,134 行｜30d: 30 次｜6m: 30 次）
+- [x] **渲染阶段执行器** — [photo_pipeline_stages.cpp](../../lutools/src/pipeline/sdr/photo_pipeline_stages.cpp) / [photo_pipeline_look.cpp](../../lutools/src/pipeline/sdr/photo_pipeline_look.cpp) / [photo_pipeline_post_look.cpp](../../lutools/src/pipeline/sdr/photo_pipeline_post_look.cpp)（原 `photo_pipeline_stages.cpp` 2,134 行｜30d: 30 次｜6m: 30 次）
   - **建议拆分**：拆出 `PreparedPhotoLook`（LUT/DCP/色域与显示编码）、`PreparedPostLook`（后处理/胶片光学/颗粒）与主分块执行调度。
   - **最小验证**：`ctest --test-dir lutools/build-macos --output-on-failure -R "photo|color|pipeline"`
 
@@ -67,7 +67,7 @@
 
 ## P1：超大体量、内部边界现成
 
-- [x] **SQLite 持久化总仓（全库自有最大单文件）** — [edit_store_sqlite.cpp](../../lutools/src/core/edit_store_sqlite.cpp)（**6,290 行**｜30d: 16 次｜6m: 16 次）
+- [x] **SQLite 持久化总仓（全库自有最大单文件）** — [edit_store_sqlite.cpp](../../lutools/src/domain/store/edit_store_sqlite.cpp)（**6,290 行**｜30d: 16 次｜6m: 16 次）
   - **建议拆分**：文件内已有 6 个清晰段落注释，可直接平切为独立编译单元：
     1. `edit_store_android_props.cpp`（`L34-L424`，Base64URL & ISO-8859-1 Java `.properties`）
     2. `edit_store_sqlite_raii.h/.cpp`（`L425-L657`，`SqliteStmt` 与 SQLite 辅助）
@@ -76,10 +76,10 @@
     5. `edit_store_sqlite.cpp`（`L3529-L5809`，`EditStoreSqlite` 核心打开/损坏恢复/CRUD/快照）
     6. `edit_store_gui_bridge.cpp`（`L5810-L6290`，`gui_store` 桥接辅助）
   - **最小验证**：`ctest --test-dir lutools/build-macos --output-on-failure -R "edit_store|gui_store|canonical"`
-- [x] **跨端 `edits.json` 编解码** — [gui_store.cpp](../../lutools/src/core/gui_store.cpp)（2,336 行｜30d: 23 次｜6m: 23 次）
+- [x] **跨端 `edits.json` 编解码** — [gui_store.cpp](../../lutools/src/domain/store/gui_store.cpp)（2,336 行｜30d: 23 次｜6m: 23 次）
   - **建议拆分**：按已有三段注释拆分为共享输入校验（`L53-L1178`）、macOS Codec（`L1179-L1638`）、Windows Codec（`L1639-L2336`）。
   - **最小验证**：`ctest --test-dir lutools/build-macos --output-on-failure -R "gui_store|edit_store"` + `python3 -m pytest scripts/ci/test_edit_records.py`
-- [x] **规范编辑配方与校验核心** — [edit_recipe_json.cpp](../../lutools/src/core/edit_recipe_json.cpp) / [edit_recipe_params_convert.cpp](../../lutools/src/core/edit_recipe_params_convert.cpp) / [edit_recipe_validate.cpp](../../lutools/src/core/edit_recipe_validate.cpp)（原 `edit_recipe_core.cpp` 2,330 行｜30d: 25 次｜6m: 25 次）
+- [x] **规范编辑配方与校验核心** — [edit_recipe_json.cpp](../../lutools/src/domain/recipe/edit_recipe_json.cpp) / [edit_recipe_params_convert.cpp](../../lutools/src/domain/recipe/edit_recipe_params_convert.cpp) / [edit_recipe_validate.cpp](../../lutools/src/domain/recipe/edit_recipe_validate.cpp)（原 `edit_recipe_core.cpp` 2,330 行｜30d: 25 次｜6m: 25 次）
   - **建议拆分**：拆出 JSON 解析/序列化、SDR/HDR `RenderParams` 转换、`validateSdr` / `validateHdr` 校验逻辑。
   - **最小验证**：`ctest --test-dir lutools/build-macos --output-on-failure -R "edit_recipe|canonical"` + `python3 -m pytest scripts/ci/test_adjustment_fields_spec.py`
 - [ ] **C FFI 入口（SDR & HDR）** — [session_registry.cpp](../../lutools/src/ffi/session_registry.cpp) / [capabilities_ffi.cpp](../../lutools/src/ffi/capabilities_ffi.cpp) / [session_render_ffi.cpp](../../lutools/src/ffi/session_render_ffi.cpp)（已拆，原 `sony2fuji_c.cpp` 2,119 行｜30d: 28 次｜6m: 123 次）与 [sony2fuji_hdr.cpp](../../lutools/src/ffi/sony2fuji_hdr.cpp)（2,195 行｜30d: 19 次｜6m: 36 次）
@@ -90,7 +90,7 @@
 
 ## P2：中频次 / 跨端文件（随迭代顺手拆）
 
-- [ ] **C++ 调色参数迁移引擎** — [adjustment_transfer.cpp](../../lutools/src/core/adjustment_transfer.cpp)（2,866 行｜30d: 13 次）
+- [ ] **C++ 调色参数迁移引擎** — [adjustment_transfer.cpp](../../lutools/src/domain/recipe/adjustment_transfer.cpp)（2,866 行｜30d: 13 次）
   - **建议拆分**：按已有段落拆为 SDR 解析、Refinement（`L1470`）、HDR Transfer（`L1755`）、Prepare & Capture（`L1970`）与 Summary（`L2650`）。
 - [x] **Shared Swift 调色迁移** — [AdjustmentTransferModels.swift](../../Shared/RawLabKit/AdjustmentTransferModels.swift) / [AdjustmentTransferValue.swift](../../Shared/RawLabKit/AdjustmentTransferValue.swift) / [AdjustmentTransferPayload.swift](../../Shared/RawLabKit/AdjustmentTransferPayload.swift) / [AdjustmentTransfer.swift](../../Shared/RawLabKit/AdjustmentTransfer.swift) / [AdjustmentTransferPlatform.swift](../../Shared/RawLabKit/AdjustmentTransferPlatform.swift)（原 `AdjustmentTransfer.swift` 1,840 行｜30d: 30 次）
   - **建议拆分**：按错误与字段模型、JSON 编解码、平台能力适配、`IOSAdjustmentTransfer` 入口拆分。
@@ -112,14 +112,14 @@
 | [sony2fuji_c.h](../../lutools/include/sony2fuji/ffi/sony2fuji_c.h) | 3,077 | — | 冻结 C ABI 总头文件，受 [high_risk_paths.py](../../scripts/ci/high_risk_paths.py)（`R-GOV-1`）与 `test_abi_header_freeze.py` 强约束，拆分收益低、风险高。 |
 | [gles_photo_shader.h](../../lutools/src/gpu/gles_photo_shader.h) / [photo_metal_shaders.h](../../lutools/src/gpu/photo_metal_shaders.h) / [d3d11_photo_shader.h](../../lutools/src/gpu/d3d11_photo_shader.h) | 2,425~2,794 | 13~24 | 属于 [high_risk_paths.py](../../scripts/ci/high_risk_paths.py)（`R-GOV-1`）保护的 GPU shader 路径，仅在确需跨后端共享 shader 片段时单独规划。 |
 | [AppIcons.kt](../../RawLabAndroid/app/src/main/java/com/rawlab/android/ui/AppIcons.kt) | 2,602 | 5 | 纯矢量图标数据声明表，无业务逻辑耦合。 |
-| [xmp_import.cpp](../../lutools/src/core/xmp_import.cpp) | 2,466 | 2 | 几乎不变动的解析映射代码，ROI 极低。 |
-| [params_binary_tlv.cpp](../../lutools/src/core/params_binary_tlv.cpp) / [ParamsBinaryTlv.cs](../../RawLabWindows/Core/ParamsBinaryTlv.cs) / [RFB1ParamEncoder.swift](../../Shared/RawLabNativeTypes/RFB1ParamEncoder.swift) | 1,770~2,185 | 9~12 | 跨端二进制 TLV 协议映射表，变更低频且需严格同步三端契约。 |
+| [xmp_import.cpp](../../lutools/src/codecs/raster/xmp_import.cpp) | 2,466 | 2 | 几乎不变动的解析映射代码，ROI 极低。 |
+| [params_binary_tlv.cpp](../../lutools/src/domain/recipe/params_binary_tlv.cpp) / [ParamsBinaryTlv.cs](../../RawLabWindows/Core/ParamsBinaryTlv.cs) / [RFB1ParamEncoder.swift](../../Shared/RawLabNativeTypes/RFB1ParamEncoder.swift) | 1,770~2,185 | 9~12 | 跨端二进制 TLV 协议映射表，变更低频且需严格同步三端契约。 |
 
 ---
 
 ## 推荐执行节奏与 PR 纪律
 
-1. **第一批试水（低风险、边界现成）**：先拆 [edit_store_sqlite.cpp](../../lutools/src/core/edit_store_sqlite.cpp) 与 [raw_processor.cpp](../../lutools/src/core/raw_processor.cpp) 中的 `ImageEncoder`，验证 `CMakeLists.txt` 及各端工程同步无摩擦。
+1. **第一批试水（低风险、边界现成）**：先拆 [edit_store_sqlite.cpp](../../lutools/src/domain/store/edit_store_sqlite.cpp) 与 [raw_processor.cpp](../../lutools/src/codecs/raw/raw_processor.cpp) 中的 `ImageEncoder`，验证 `CMakeLists.txt` 及各端工程同步无摩擦。
 2. **第二批高热点（客户端 Swift）**：按平台并行拆 `EditorModel.swift` / `Engine.swift` / `EditorView.swift`（Mac）与 `EditorCoordinator.swift` / `Sony2FujiProcessor.swift`（iOS），同模块内拆 extension 零 ABI 风险且立竿见影降冲突。
 3. **第三批 GPU 宿主**：按统一结构模板依次拆 `metal_photo.mm` → `gles_photo.cpp` → `d3d11_photo.cpp`，每端独立 PR 验收，保持三端命名和职责一一对应。
 

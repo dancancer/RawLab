@@ -1,4 +1,4 @@
-#include "../src/core/wavelet_denoise.cpp"
+#include "../src/pipeline/sdr/wavelet_denoise.cpp"
 #include <iostream>
 #include <stdexcept>
 #include <cstring>
