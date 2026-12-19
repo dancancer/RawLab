@@ -159,6 +159,7 @@ struct RenderParams {
     float exifFocal35mm = 0.0f;
     AtmosphereOptions atmosphere{};
     int chromaDenoise = 0;
+    bool waveletActive = false;
     bool preserveSourceResolution = false;
     HslOptions hsl{};
     ToneControlsOptions toneControls{};

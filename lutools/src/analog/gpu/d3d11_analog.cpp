@@ -4,6 +4,7 @@
 #if defined(_WIN32) && defined(RAWLAB_ANALOG_ENABLE_D3D11)
 
 #include "gpu/d3d11_analog_shaders.h"
+#include "gpu/d3d11_allocator.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -195,7 +196,7 @@ bool makeTex2D(ID3D11Device* dev, int w, int h, Tex2D& out) {
     desc.SampleDesc.Count = 1;
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-    if (FAILED(dev->CreateTexture2D(&desc, nullptr, &out.tex))) return false;
+    if (FAILED(sony2fuji::d3d11CreateTexture2D(dev, &desc, nullptr, &out.tex))) return false;
     if (FAILED(dev->CreateShaderResourceView(out.tex.Get(), nullptr, &out.srv))) return false;
     if (FAILED(dev->CreateUnorderedAccessView(out.tex.Get(), nullptr, &out.uav))) return false;
     out.width = w;
@@ -215,7 +216,7 @@ bool makeFloat4Tex2D(ID3D11Device* dev, int w, int h, Tex2D& out, int& counter) 
     desc.SampleDesc.Count = 1;
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-    if (FAILED(dev->CreateTexture2D(&desc, nullptr, &out.tex))) return false;
+    if (FAILED(sony2fuji::d3d11CreateTexture2D(dev, &desc, nullptr, &out.tex))) return false;
     if (FAILED(dev->CreateShaderResourceView(out.tex.Get(), nullptr, &out.srv))) return false;
     if (FAILED(dev->CreateUnorderedAccessView(out.tex.Get(), nullptr, &out.uav))) return false;
     out.width = w;
@@ -255,7 +256,7 @@ bool createConstBuffer(ID3D11Device* dev, UINT bytes, ComPtr<ID3D11Buffer>& outC
     desc.ByteWidth = bytes;
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-    return SUCCEEDED(dev->CreateBuffer(&desc, nullptr, &outCb));
+    return SUCCEEDED(sony2fuji::d3d11CreateBuffer(dev, &desc, nullptr, &outCb));
 }
 
 struct D3D11AnalogState {
@@ -409,7 +410,7 @@ struct D3D11AnalogState {
         agUavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
         agUavDesc.Buffer.FirstElement = 0;
         agUavDesc.Buffer.NumElements = 1;
-        if (FAILED(dev->CreateBuffer(&agDesc, &agInit, &autoGainBuf)) ||
+        if (FAILED(sony2fuji::d3d11CreateBuffer(dev, &agDesc, &agInit, &autoGainBuf)) ||
             FAILED(dev->CreateShaderResourceView(autoGainBuf.Get(), &agSrvDesc, &autoGainSrv)) ||
             FAILED(dev->CreateUnorderedAccessView(autoGainBuf.Get(), &agUavDesc, &autoGainUav))) {
             resetAllLocked();
@@ -429,7 +430,7 @@ struct D3D11AnalogState {
         init3.pSysMem = zeroHalf4;
         init3.SysMemPitch = 8;
         init3.SysMemSlicePitch = 8;
-        if (FAILED(dev->CreateTexture3D(&d3, &init3, &dummyTex3D.tex)) ||
+        if (FAILED(sony2fuji::d3d11CreateTexture3D(dev, &d3, &init3, &dummyTex3D.tex)) ||
             FAILED(dev->CreateShaderResourceView(dummyTex3D.tex.Get(), nullptr, &dummyTex3D.srv))) {
             resetAllLocked();
             return false;
@@ -468,7 +469,7 @@ struct D3D11AnalogState {
         init.SysMemSlicePitch = init.SysMemPitch * static_cast<UINT>(n);
 
         LutTex3D entry{};
-        if (FAILED(device->CreateTexture3D(&desc, &init, &entry.tex)) ||
+        if (FAILED(sony2fuji::d3d11CreateTexture3D(device.Get(), &desc, &init, &entry.tex)) ||
             FAILED(device->CreateShaderResourceView(entry.tex.Get(), nullptr, &entry.srv))) {
             return nullptr;
         }
@@ -506,7 +507,7 @@ struct D3D11AnalogState {
         init.SysMemPitch = static_cast<UINT>(n) * 4u * sizeof(float);
 
         UvTex2D entry{};
-        if (FAILED(device->CreateTexture2D(&desc, &init, &entry.tex)) ||
+        if (FAILED(sony2fuji::d3d11CreateTexture2D(device.Get(), &desc, &init, &entry.tex)) ||
             FAILED(device->CreateShaderResourceView(entry.tex.Get(), nullptr, &entry.srv))) {
             return nullptr;
         }

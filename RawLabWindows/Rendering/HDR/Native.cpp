@@ -2,6 +2,7 @@
 #include <d3d11.h>
 #include <d3d9.h>
 #include <dxgi1_6.h>
+#include "gpu/d3d11_allocator.h"
 #include "gpu/dxgi_adapter_policy.h"
 #include <d3dcompiler.h>
 #include <wrl/client.h>
@@ -64,7 +65,9 @@ struct Surface {
     void reset() {
         ready=false;pending=false;KillTimer(window,1);ShowWindow(window,SW_HIDE);
         if(context)context->ClearState();
-        images={};target.Reset();swap.Reset();vertex.Reset();pixel.Reset();constants.Reset();sampler.Reset();rasterizer.Reset();context.Reset();device.Reset();
+        images={};target.Reset();swap.Reset();vertex.Reset();pixel.Reset();constants.Reset();sampler.Reset();rasterizer.Reset();
+        if(context){context->Flush();context.Reset();}
+        device.Reset();
         width=height=0;headroom=whiteScale=1;++generation;
     }
     static float referenceWhite(HMONITOR monitor) {
@@ -130,7 +133,7 @@ struct Surface {
         D3D11_BUFFER_DESC buffer{};buffer.ByteWidth=64;buffer.Usage=D3D11_USAGE_DEFAULT;buffer.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
         D3D11_SAMPLER_DESC sample{};sample.Filter=D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;sample.AddressU=sample.AddressV=sample.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;sample.MaxLOD=D3D11_FLOAT32_MAX;
         D3D11_RASTERIZER_DESC raster{};raster.FillMode=D3D11_FILL_SOLID;raster.CullMode=D3D11_CULL_NONE;raster.DepthClipEnable=TRUE;
-        if(FAILED(device->CreateBuffer(&buffer,nullptr,&constants)) || FAILED(device->CreateSamplerState(&sample,&sampler)) ||
+        if(FAILED(sony2fuji::d3d11CreateBuffer(device.Get(),&buffer,nullptr,&constants)) || FAILED(device->CreateSamplerState(&sample,&sampler)) ||
             FAILED(device->CreateRasterizerState(&raster,&rasterizer))){reset();return false;}
         return true;
     }
@@ -144,7 +147,7 @@ struct Surface {
         D3D11_TEXTURE2D_DESC desc{};desc.Width=w;desc.Height=h;desc.MipLevels=desc.ArraySize=1;desc.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;
         desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_IMMUTABLE;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
         D3D11_SUBRESOURCE_DATA data{rgba.data(),w*16,0};ComPtr<ID3D11Texture2D> texture;
-        return SUCCEEDED(device->CreateTexture2D(&desc,&data,&texture)) && SUCCEEDED(device->CreateShaderResourceView(texture.Get(),nullptr,&images[index]));
+        return SUCCEEDED(sony2fuji::d3d11CreateTexture2D(device.Get(),&desc,&data,&texture)) && SUCCEEDED(device->CreateShaderResourceView(texture.Get(),nullptr,&images[index]));
     }
     bool queryAdapterLuid(uint32_t& outLow, int32_t& outHigh) const {
         outLow = 0; outHigh = 0;
@@ -433,7 +436,7 @@ API int rawlab_dxgi_create_shared_surface(
         desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
 
         ComPtr<ID3D11Texture2D> tex;
-        if (FAILED(cache.d3d11Device->CreateTexture2D(&desc, nullptr, &tex)) || !tex) return 0;
+        if (FAILED(sony2fuji::d3d11CreateTexture2D(cache.d3d11Device.Get(), &desc, nullptr, &tex)) || !tex) return 0;
 
         ComPtr<IDXGIResource> dxgiRes;
         HANDLE sharedHandle = nullptr;
@@ -522,7 +525,7 @@ API int rawlab_dxgi_readback_bgra8(void* surfacePtr, void* dstBytes, uint32_t ds
             sd.SampleDesc.Count = 1;
             sd.Usage = D3D11_USAGE_STAGING;
             sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-            if (FAILED(s->d3d11Device->CreateTexture2D(&sd, nullptr, &s->staging11)) || !s->staging11) {
+            if (FAILED(sony2fuji::d3d11CreateTexture2D(s->d3d11Device.Get(), &sd, nullptr, &s->staging11)) || !s->staging11) {
                 return 0;
             }
         }
