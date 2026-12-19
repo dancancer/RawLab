@@ -91,7 +91,7 @@ class LibRawPatchStampTests(unittest.TestCase):
                 "url": (
                     "https://example.invalid/unreachable/LibRaw-9.99.2.tar.gz"
                     if android_mode
-                    else archive.as_uri()
+                    else archive.as_posix()
                 ),
                 "sha256": sha256,
                 "license_files": ["COPYRIGHT"],

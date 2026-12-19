@@ -57,10 +57,12 @@ function(rawlab_add_libraw_shared)
     # CMake 3.22 rejects a local path inside a URL list, so this picks exactly one.
     set(fetch_url "${RAWLAB_LIBRAW_URL}")
     set(_rawlab_using_android_cache FALSE)
-    if(ANDROID AND DEFINED ENV{RAWLAB_ANDROID_SOURCE_CACHE}
-            AND EXISTS "$ENV{RAWLAB_ANDROID_SOURCE_CACHE}/${RAWLAB_LIBRAW_ARCHIVE}")
-        set(fetch_url "$ENV{RAWLAB_ANDROID_SOURCE_CACHE}/${RAWLAB_LIBRAW_ARCHIVE}")
-        set(_rawlab_using_android_cache TRUE)
+    if(ANDROID AND DEFINED ENV{RAWLAB_ANDROID_SOURCE_CACHE})
+        file(TO_CMAKE_PATH "$ENV{RAWLAB_ANDROID_SOURCE_CACHE}" _rawlab_android_cache_dir)
+        if(EXISTS "${_rawlab_android_cache_dir}/${RAWLAB_LIBRAW_ARCHIVE}")
+            set(fetch_url "${_rawlab_android_cache_dir}/${RAWLAB_LIBRAW_ARCHIVE}")
+            set(_rawlab_using_android_cache TRUE)
+        endif()
     endif()
 
     if(DEFINED FETCHCONTENT_BASE_DIR AND NOT "${FETCHCONTENT_BASE_DIR}" STREQUAL "")
