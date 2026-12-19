@@ -578,8 +578,16 @@ bool hdrGpuRenderPair(
         setOutcome(outcome, false, false, HdrGpuBackend::None, "No active HDR GPU backend");
         return false;
     }
+    const bool lazySdr = source.sdr.pixels.empty() && source.derivedSdr;
+    if (reusableSource && lazySdr) {
+        // Materialize before HDR runs in case the backend reuses reusableSource->hdr in place.
+        reusableSource->sdr = materializeCameraSdr(source.hdr);
+        reusableSource->derivedSdr = false;
+    }
+    const int sdrWidth = (lazySdr && !reusableSource) ? source.hdr.width : source.sdr.width;
+    const int sdrHeight = (lazySdr && !reusableSource) ? source.hdr.height : source.sdr.height;
     const auto hdrPlan = buildHdrGpuRenderPlan(source.hdr.width, source.hdr.height, options, true);
-    const auto sdrPlan = buildHdrGpuRenderPlan(source.sdr.width, source.sdr.height, options, false);
+    const auto sdrPlan = buildHdrGpuRenderPlan(sdrWidth, sdrHeight, options, false);
 
     HdrGpuOutcome localOutcome;
     bool ok = false;
@@ -596,6 +604,60 @@ bool hdrGpuRenderPair(
 #if defined(SONY2FUJI_ENABLE_GLES)
     if (backend == HdrGpuBackend::Gles) {
         ok = detail::glesHdrRenderPair(source, reusableSource, options, hdrPlan, sdrPlan, outPair, localOutcome);
+    }
+#endif
+    setOutcome(outcome, localOutcome.executed, localOutcome.supported, localOutcome.backend, localOutcome.message);
+    return ok;
+}
+
+bool hdrGpuRenderPlane(
+    const HDRImagePair& source, const HDRRenderOptions& options, bool isHdr,
+    GpuMode mode, ImageData& outPlane, float* outContentMax, HdrGpuOutcome* outcome) {
+    if (mode == GpuMode::Off) {
+        setOutcome(outcome, false, true, HdrGpuBackend::None, "GPU disabled");
+        return false;
+    }
+    const size_t pixelCount = source.hdr.pixels.size();
+    if (mode == GpuMode::Auto && pixelCount < hdrGpuAutoMinPixels()) {
+        setOutcome(outcome, false, true, HdrGpuBackend::None, "Below Auto pixel threshold");
+        return false;
+    }
+    std::string unsupportedReason;
+    if (!hdrGpuSupportsRenderOptions(options, &unsupportedReason)) {
+        setOutcome(outcome, false, false, HdrGpuBackend::None, unsupportedReason);
+        return false;
+    }
+    const auto backend = activeHdrGpuBackend();
+    if (backend == HdrGpuBackend::None) {
+        setOutcome(outcome, false, false, HdrGpuBackend::None, "No active HDR GPU backend");
+        return false;
+    }
+    ImageData derivedSdr;
+    const bool deriveSdr = !isHdr && source.sdr.pixels.empty() && source.derivedSdr;
+    const ImageData* planeSrc = isHdr ? &source.hdr : &source.sdr;
+    ImageData* reusablePlane = nullptr;
+    if (deriveSdr) {
+        derivedSdr = materializeCameraSdr(source.hdr);
+        planeSrc = &derivedSdr;
+        reusablePlane = &derivedSdr;
+    }
+    const auto plan = buildHdrGpuRenderPlan(planeSrc->width, planeSrc->height, options, isHdr);
+
+    HdrGpuOutcome localOutcome;
+    bool ok = false;
+#if defined(SONY2FUJI_ENABLE_METAL)
+    if (backend == HdrGpuBackend::Metal) {
+        ok = detail::metalHdrRenderPlane(*planeSrc, reusablePlane, options, plan, outPlane, outContentMax, localOutcome);
+    }
+#endif
+#if defined(SONY2FUJI_ENABLE_D3D11)
+    if (backend == HdrGpuBackend::D3D11) {
+        ok = detail::d3d11HdrRenderPlane(*planeSrc, reusablePlane, options, plan, outPlane, outContentMax, localOutcome);
+    }
+#endif
+#if defined(SONY2FUJI_ENABLE_GLES)
+    if (backend == HdrGpuBackend::Gles) {
+        ok = detail::glesHdrRenderPlane(*planeSrc, reusablePlane, options, plan, outPlane, outContentMax, localOutcome);
     }
 #endif
     setOutcome(outcome, localOutcome.executed, localOutcome.supported, localOutcome.backend, localOutcome.message);

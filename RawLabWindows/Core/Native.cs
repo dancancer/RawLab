@@ -766,6 +766,9 @@ internal static partial class Native
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_decode_camera_raw_json(
         Session? session, [MarshalAs(UnmanagedType.LPUTF8Str)] string file, ref HDRDecodeOptions options,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, ref HDRImagePair result, ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_decode_camera_raw_lazy_json(
+        Session? session, [MarshalAs(UnmanagedType.LPUTF8Str)] string file, ref HDRDecodeOptions options,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, ref HDRImagePair result, ref HDRDiagnostic diagnostic);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_probe_camera_profile(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRCameraProfileInfo info, ref HDRDiagnostic diagnostic);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_probe_proraw(
@@ -806,6 +809,15 @@ internal static partial class Native
     [DllImport(Dll, EntryPoint = nameof(sony2fuji_hdr_export_sdr), CallingConvention=CallingConvention.Cdecl)]
     internal static extern int sony2fuji_hdr_export_sdr_v2(
         ref HDRImagePair image, ref HDRSdrExportConfigV2 config, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_render_export_jpeg_json(
+        Session session, ref HDRImagePair source, ref HDRRenderOptions execOptions,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, ref HDRExportConfig config,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path, IntPtr outEditedHeadroom, ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, EntryPoint = "sony2fuji_hdr_render_export_sdr_json", CallingConvention=CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_hdr_render_export_sdr_json_v2(
+        Session session, ref HDRImagePair source, ref HDRRenderOptions execOptions,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, ref HDRSdrExportConfigV2 config,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRDiagnostic diagnostic);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern void sony2fuji_hdr_release_pair(ref HDRImagePair image);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_probe_look(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRLookInfo info, ref HDRDiagnostic diagnostic);

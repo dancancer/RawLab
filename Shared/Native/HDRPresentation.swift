@@ -23,13 +23,13 @@ final class HDRPresentation: HDRDisplayImage, HDRLinearDisplayImage, HDRSurfaceD
     }
 
     static func makeSDRImage(_ image: HDRImage) throws -> CGImage {
-        try image.withPair { pair in
-            var sdr = pair.pointee.sdr
-            guard sdr.data != nil, sdr.width > 0, sdr.height > 0,
-                  sdr.pixel_format == SONY2FUJI_HDR_RGB32F_LINEAR,
-                  sdr.color_encoding == SONY2FUJI_HDR_LINEAR_SRGB else {
-                throw HDRDisplayFailure.invalidBuffer
-            }
+        var sdr = try image.ensureSDRBuffer()
+        guard sdr.data != nil, sdr.width > 0, sdr.height > 0,
+              sdr.pixel_format == SONY2FUJI_HDR_RGB32F_LINEAR,
+              sdr.color_encoding == SONY2FUJI_HDR_LINEAR_SRGB else {
+            throw HDRDisplayFailure.invalidBuffer
+        }
+        return try withExtendedLifetime(image) {
             var encoded = sony2fuji_buffer()
             let status = sony2fuji_hdr_encode_rgba8(&sdr, &encoded)
             guard status == SONY2FUJI_STATUS_OK else {
@@ -70,9 +70,9 @@ final class HDRPresentation: HDRDisplayImage, HDRLinearDisplayImage, HDRSurfaceD
         _ body: (_ hdr: UnsafeBufferPointer<Float>, _ hdrStrideFloats: Int,
                  _ sdr: UnsafeBufferPointer<Float>, _ sdrStrideFloats: Int) throws -> T
     ) throws -> T {
-        try image.withPair { pair in
+        let sdrBuf = try image.ensureSDRBuffer()
+        return try image.withPair { pair in
             let hdrBuf = pair.pointee.hdr
-            let sdrBuf = pair.pointee.sdr
             guard let hdrPtr = hdrBuf.data?.assumingMemoryBound(to: Float.self),
                   let sdrPtr = sdrBuf.data?.assumingMemoryBound(to: Float.self),
                   hdrBuf.stride_bytes % 4 == 0, sdrBuf.stride_bytes % 4 == 0,
@@ -96,8 +96,9 @@ final class HDRPresentation: HDRDisplayImage, HDRLinearDisplayImage, HDRSurfaceD
     }
 
     func rgba16F(_ parameters: HDRDisplayParameters) throws -> Data {
-        try image.withPair { pair in
-            try Self.rgba16F(hdr: pair.pointee.hdr, sdr: pair.pointee.sdr,
+        let sdr = try image.ensureSDRBuffer()
+        return try image.withPair { pair in
+            try Self.rgba16F(hdr: pair.pointee.hdr, sdr: sdr,
                              contentHeadroom: statistics.headroom, parameters: parameters)
         }
     }
@@ -121,9 +122,9 @@ final class HDRPresentation: HDRDisplayImage, HDRLinearDisplayImage, HDRSurfaceD
 
     func renderDisplaySurface(_ parameters: HDRDisplayParameters, toSurface surface: AnyObject) throws -> Bool {
         let ioSurface = unsafeBitCast(surface, to: IOSurfaceRef.self)
+        var sdr = try image.ensureSDRBuffer()
         return try image.withPair { pair in
             var hdr = pair.pointee.hdr
-            var sdr = pair.pointee.sdr
             var flags = SONY2FUJI_HDR_DISPLAY_P3.rawValue | SONY2FUJI_HDR_DISPLAY_CLAMP_SDR.rawValue
             if parameters.mode == .sdr { flags |= SONY2FUJI_HDR_DISPLAY_SDR.rawValue }
             if parameters.falseColor { flags |= SONY2FUJI_HDR_DISPLAY_FALSE_COLOR.rawValue }

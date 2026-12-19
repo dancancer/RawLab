@@ -50,38 +50,84 @@ extension Sony2FujiProcessor {
             }
             return
         }
+        guard let info = try HDRSourceInfo.probe(url) ?? HDRSourceInfo.probeRAW(url, processing: processing.core) else {
+            throw HDRSettings.ModeError.unsupportedSource
+        }
+        if info.isProRAW {
+            try HDRSourceInfo.validatedProRAWDecodeVersion(proRAWDecodeVersion)
+            hdrSources.clear()
+        }
+        let inputType = info.isCameraRAW ? SONY2FUJI_INPUT_RAW : SONY2FUJI_INPUT_DISPLAY_BUFFER
         try withoutActuallyEscaping(cancelled) { cancelled in
-            try withRawSession(reuse: false, inputType: SONY2FUJI_INPUT_DISPLAY_BUFFER) { session in
-                let pair = try processHDR(url: url, settings: settings, previewLongEdge: nil, exportLongEdge: longEdge,
-                                          outputSharpening: outputSharpening,
-                                          processing: processing, rawDetail: rawDetail, proRAWDecodeVersion: proRAWDecodeVersion,
-                                          sessionOverride: session,
-                                          progress: progress.map { report in { report($0 * 0.75) } },
-                                          cancelled: cancelled)
+            try withRawSession(reuse: false, inputType: inputType) { session in
+                let decodeWeight = 0.4
+                let source = try HDRImage.decode(
+                    url, info: info, intent: SONY2FUJI_INTENT_FINAL,
+                    session: session, camera: settings.cameraDevelopmentSettings,
+                    rawDetail: rawDetail,
+                    deferSdr: info.isCameraRAW && !info.isProRAW,
+                    progress: progress.map { report in { report($0 * decodeWeight) } },
+                    cancelled: cancelled
+                )
                 if cancelled() { throw CancellationError() }
-                let encodeProgress: ((Double) -> Void)? = progress.map { report in { report(0.75 + $0 * 0.25) } }
+                let isIdentity = settings.isIdentity && longEdge == nil && outputSharpening == .off
+                let exportProgress: ((Double) -> Void)? = progress.map { report in
+                    { report(decodeWeight + $0 * (1.0 - decodeWeight)) }
+                }
                 switch format {
                 case .sdrJPEG:
-                    try pair.exportSDR(to: output, format: SONY2FUJI_OUTPUT_JPEG,
-                                       jpegQuality: quality,
-                                       includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
-                                       session: session, cancelled: cancelled, progress: encodeProgress)
+                    if isIdentity {
+                        try source.exportSDR(to: output, format: SONY2FUJI_OUTPUT_JPEG,
+                                             jpegQuality: quality,
+                                             includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                                             session: session, cancelled: cancelled, progress: exportProgress)
+                    } else {
+                        try source.renderAndExportSDR(session: session, settings: settings, longEdge: longEdge,
+                                                      outputSharpening: outputSharpening, to: output,
+                                                      format: SONY2FUJI_OUTPUT_JPEG, jpegQuality: quality,
+                                                      includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                                                      cancelled: cancelled, progress: exportProgress)
+                    }
                 case .sdrPNG:
-                    try pair.exportSDR(to: output, format: SONY2FUJI_OUTPUT_PNG,
-                                       includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
-                                       session: session, cancelled: cancelled, progress: encodeProgress)
+                    if isIdentity {
+                        try source.exportSDR(to: output, format: SONY2FUJI_OUTPUT_PNG,
+                                             includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                                             session: session, cancelled: cancelled, progress: exportProgress)
+                    } else {
+                        try source.renderAndExportSDR(session: session, settings: settings, longEdge: longEdge,
+                                                      outputSharpening: outputSharpening, to: output,
+                                                      format: SONY2FUJI_OUTPUT_PNG,
+                                                      includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                                                      cancelled: cancelled, progress: exportProgress)
+                    }
                 case .sdrTIFF:
                     throw ProcessorError.unsupportedHDRTIFF
                 case .hdrJPEG:
-                    try pair.exportJPEG(to: output,
-                                        jpegQuality: quality,
-                                        includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
-                                        session: session, cancelled: cancelled, progress: encodeProgress)
+                    if isIdentity {
+                        try source.exportJPEG(to: output,
+                                              jpegQuality: quality,
+                                              includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                                              session: session, cancelled: cancelled, progress: exportProgress)
+                    } else {
+                        try source.renderAndExportJPEG(session: session, settings: settings, longEdge: longEdge,
+                                                       outputSharpening: outputSharpening, to: output,
+                                                       jpegQuality: quality,
+                                                       includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                                                       cancelled: cancelled, progress: exportProgress)
+                    }
                 case .hdrHEIF:
-                    try pair.exportHEIF(to: output,
-                                        jpegQuality: quality,
-                                        includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
-                                        session: session, cancelled: cancelled, progress: encodeProgress)
+                    if isIdentity {
+                        try source.exportHEIF(to: output,
+                                              jpegQuality: quality,
+                                              includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                                              session: session, cancelled: cancelled, progress: exportProgress)
+                    } else {
+                        try source.renderAndExportHEIF(session: session, settings: settings, longEdge: longEdge,
+                                                       outputSharpening: outputSharpening, to: output,
+                                                       jpegQuality: quality,
+                                                       includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                                                       cancelled: cancelled, progress: exportProgress)
+                    }
                 }
             }
         }

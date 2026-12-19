@@ -80,26 +80,6 @@ float cameraLuminance(const RGB& pixel) {
     return 0.2126f * pixel.r + 0.7152f * pixel.g + 0.0722f * pixel.b;
 }
 
-RGB cameraSDR(const RGB& pixel) {
-    const float y = cameraLuminance(pixel);
-    if (y <= 0.0f) {
-        return {0.0f, 0.0f, 0.0f};
-    }
-    const float mapped = neutralDisplayLinear(y);
-    const float highest = std::max({pixel.r, pixel.g, pixel.b});
-    const float lowest = std::min({pixel.r, pixel.g, pixel.b});
-    // Reduce chroma about mapped luminance only as far as sRGB requires.
-    float chroma = mapped / y;
-    if (highest > y) {
-        chroma = std::min(chroma, (1.0f - mapped) / (highest - y));
-    }
-    if (lowest < y) {
-        chroma = std::min(chroma, mapped / (y - lowest));
-    }
-    auto component = [&](float value) { return std::clamp(mapped + (value - y) * chroma, 0.0f, 1.0f); };
-    return {component(pixel.r), component(pixel.g), component(pixel.b)};
-}
-
 void requireFinalSource(const HDRImagePair& image) {
     if (image.isProxy || image.sourceQuality != HDRQuality::Final || image.renderQuality != HDRQuality::Final) {
         fail(kHdrReasonPreviewSource, kHdrFieldSource, "FINAL requires a full source and render");
@@ -125,7 +105,7 @@ void validateMetadataSourceMatch(const ExportSourceMetadata& meta, const char* f
     }
 }
 
-void exportSDRDNG(const HDRImagePair& pixels, uint32_t quality, const char* metadataSourcePath,
+void exportSDRDNG(const ImageData& plane, bool deriveSdr, uint32_t quality, const char* metadataSourcePath,
                   const uint8_t sourceSha256[32], const char* file) {
     if (quality > 100) {
         fail(kHdrReasonInvalidArgument, kHdrFieldExport, "Invalid SDR quality");
@@ -139,16 +119,17 @@ void exportSDRDNG(const HDRImagePair& pixels, uint32_t quality, const char* meta
     }
     // 既有 DNG writer 消费显示编码 sRGB，并自行转成中性的 16 位整数 LinearRaw。
     // 只烘焙 SDR 呈现，不给成片复制来源相机的 RAW 白平衡/校准标签；按行零拷贝编码免去全图副本。
-    std::vector<RGB> row(static_cast<size_t>(pixels.sdr.width));
-    const uint32_t sdrWidth = static_cast<uint32_t>(pixels.sdr.width);
-    const uint32_t sdrHeight = static_cast<uint32_t>(pixels.sdr.height);
+    std::vector<RGB> row(static_cast<size_t>(plane.width));
+    const uint32_t sdrWidth = static_cast<uint32_t>(plane.width);
+    const uint32_t sdrHeight = static_cast<uint32_t>(plane.height);
     RenderedDNGRows image{sdrWidth, sdrHeight, [&](uint32_t y) -> const RGB* {
-        const RGB* srcRow = pixels.sdr.pixels.data() + static_cast<size_t>(y) * sdrWidth;
+        const RGB* srcRow = plane.pixels.data() + static_cast<size_t>(y) * sdrWidth;
         for (uint32_t x = 0; x < sdrWidth; ++x) {
+            const RGB p = deriveSdr ? cameraSdrPixel(srcRow[x]) : srcRow[x];
             row[x] = {
-                linearToSrgbUnit(srcRow[x].r),
-                linearToSrgbUnit(srcRow[x].g),
-                linearToSrgbUnit(srcRow[x].b)
+                linearToSrgbUnit(p.r),
+                linearToSrgbUnit(p.g),
+                linearToSrgbUnit(p.b)
             };
         }
         return row.data();
@@ -160,6 +141,63 @@ void exportSDRDNG(const HDRImagePair& pixels, uint32_t quality, const char* meta
     if (status != ErrorCode::Success) {
         fail(kHdrReasonOutputIo, kHdrFieldExport, "Cannot write SDR DNG", RenderStatus::OutputIoError);
     }
+}
+
+std::atomic<uint32_t> gLiveEditedPlanes{0};
+std::atomic<uint32_t> gMaxConcurrentEditedPlanes{0};
+std::atomic<uint32_t> gHdrEditedPlanesProduced{0};
+std::atomic<uint32_t> gSdrEditedPlanesProduced{0};
+
+struct TrackedEditedPlane {
+    ImageData image;
+    bool active = false;
+    TrackedEditedPlane() = default;
+    TrackedEditedPlane(ImageData img, bool hdr) : image(std::move(img)), active(true) {
+        if (hdr) gHdrEditedPlanesProduced.fetch_add(1, std::memory_order_relaxed);
+        else gSdrEditedPlanesProduced.fetch_add(1, std::memory_order_relaxed);
+        const uint32_t live = gLiveEditedPlanes.fetch_add(1, std::memory_order_relaxed) + 1;
+        uint32_t prev = gMaxConcurrentEditedPlanes.load(std::memory_order_relaxed);
+        while (live > prev && !gMaxConcurrentEditedPlanes.compare_exchange_weak(prev, live, std::memory_order_relaxed)) {}
+    }
+    TrackedEditedPlane(const TrackedEditedPlane&) = delete;
+    TrackedEditedPlane& operator=(const TrackedEditedPlane&) = delete;
+    TrackedEditedPlane(TrackedEditedPlane&& other) noexcept : image(std::move(other.image)), active(other.active) {
+        other.active = false;
+    }
+    TrackedEditedPlane& operator=(TrackedEditedPlane&& other) noexcept {
+        if (this != &other) {
+            release();
+            image = std::move(other.image);
+            active = other.active;
+            other.active = false;
+        }
+        return *this;
+    }
+    void release() noexcept {
+        if (active) {
+            active = false;
+            image = {};
+            gLiveEditedPlanes.fetch_sub(1, std::memory_order_relaxed);
+        }
+    }
+    ~TrackedEditedPlane() { release(); }
+};
+
+void requireFinalRenderSource(const HDRImagePair& source, const HDRRenderOptions& options) {
+    if (options.intent != HDRQuality::Final) {
+        fail(kHdrReasonPreviewSource, kHdrFieldRequest, "Export requires FINAL render intent");
+    }
+    requireFinalSource(source);
+    if (source.hdr.width != int(source.nativeWidth) || source.hdr.height != int(source.nativeHeight)) {
+        fail(kHdrReasonPreviewSource, kHdrFieldSource, "FINAL export requires the complete decoded source canvas");
+    }
+}
+
+uint64_t planeExtraMemory(const std::pair<int, int>& size, const HDRRenderOptions& options) {
+    if (!options.hasDetail()) return 0;
+    const auto halo = options.detail.halo(size.first, size.second);
+    return uint64_t(size.first) * size.second * sizeof(RGB) +
+        uint64_t(size.first) * std::min(size.second, hdrDetailBandHeight + 2 * halo) * sizeof(float);
 }
 
 } // namespace
@@ -595,6 +633,9 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
     if (generateSdr) {
         admitMemory(pair.hdr.pixels.size() * sizeof(RGB));
         pair.sdr = ImageData(pair.hdr.width, pair.hdr.height);
+        pair.derivedSdr = false;
+    } else {
+        pair.derivedSdr = true;
     }
     std::atomic<bool> nonfinite{false};
     std::atomic<float> fusedHeadroom{1.0f};
@@ -610,7 +651,7 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
                 localHeadroom = std::max(localHeadroom, cameraLuminance(pixel));
             }
             if (generateSdr) {
-                pair.sdr.pixels[i] = cameraSDR(pixel);
+                pair.sdr.pixels[i] = cameraSdrPixel(pixel);
             }
         }
         if (!useHalfSizePreview) {
@@ -638,8 +679,9 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
     return result;
 }
 
-CameraRawDecodedPair decodeCameraRaw(const char* file, const CameraRawDevelopmentSpec& spec) {
-    return decodeCameraRawInternal(file, spec, true, spec.preview);
+CameraRawDecodedPair decodeCameraRaw(const char* file, const CameraRawDevelopmentSpec& spec,
+                                     bool generateSdr) {
+    return decodeCameraRawInternal(file, spec, generateSdr, spec.preview);
 }
 
 float estimateAutoExposureEV(const ImageData& hdrImage, float temperature, float tint) {
@@ -690,7 +732,11 @@ HDRImagePair renderPair(HDRImagePair& source, bool ownedSource, const HDRRenderO
         extra = uint64_t(size.first) * size.second * sizeof(RGB) +
             uint64_t(size.first) * std::min(size.second, hdrDetailBandHeight + 2 * halo) * sizeof(float);
     }
-    admitMemory((ownedSource ? (pixels + editPixels) * 24 : pixels * 24) + extra);
+    const bool lazySdr = source.sdr.pixels.empty() && source.derivedSdr;
+    const uint64_t required = lazySdr
+        ? (ownedSource ? editPixels * 24 : pixels * 12) + extra
+        : (ownedSource ? (pixels + editPixels) * 24 : pixels * 24) + extra;
+    admitMemory(required);
     const GpuMode gpuMode = currentHdrGpuMode();
     return ownedSource ? renderHDRPair(source, options, gpuMode) : renderHDRPair(std::move(source), options, gpuMode);
 }
@@ -810,12 +856,7 @@ RoiRenderOutput renderCameraRawROI(RoiSessionCache& cache, const char* file,
     const auto bounds = computeHDRRoiSourceBounds(entry.nativeWidth, entry.nativeHeight, options, roi);
     ImageData subHdr = extractHDRPlaneForROI(entry.hdr, entry.nativeWidth, entry.nativeHeight, bounds.sourceRect);
     admitMemory(subHdr.pixels.size() * sizeof(RGB) + uint64_t(bounds.paddedOutWidth) * bounds.paddedOutHeight * 48);
-    ImageData subSdr(subHdr.width, subHdr.height);
-    parallelPixelRanges(subHdr.pixels.size(), [&](size_t first, size_t last) {
-        for (size_t i = first; i < last; ++i) {
-            subSdr.pixels[i] = cameraSDR(subHdr.pixels[i]);
-        }
-    });
+    ImageData subSdr = materializeCameraSdr(subHdr);
 
     ImageData tinyVeilSdr;
     const ImageData* veilSdrPtr = nullptr;
@@ -826,7 +867,7 @@ RoiRenderOutput renderCameraRawROI(RoiSessionCache& cache, const char* file,
         tinyVeilSdr = ImageData(sw, sh);
         for (int y = 0; y < sh; ++y) {
             for (int x = 0; x < sw; ++x) {
-                tinyVeilSdr.at(x, y) = cameraSDR(entry.hdr.at(
+                tinyVeilSdr.at(x, y) = cameraSdrPixel(entry.hdr.at(
                     std::min(x * step, entry.hdr.width - 1),
                     std::min(y * step, entry.hdr.height - 1)));
             }
@@ -988,13 +1029,145 @@ void exportImagePairSDR(const HDRImagePair& pixels, const ExportSourceMetadata& 
     requireFinalSource(pixels);
     ensureExportTargetsSafe(meta, targetFile);
     validateMetadataSourceMatch(meta, config.metadataSourcePath, config.sourceSha256);
-    admitMemory(uint64_t(pixels.sdr.width) * pixels.sdr.height * 24);
+    const bool lazySdr = pixels.sdr.pixels.empty() && pixels.derivedSdr;
+    const ImageData& plane = lazySdr ? pixels.hdr : pixels.sdr;
+    admitMemory(uint64_t(plane.width) * plane.height * 24);
     reportHdrProgress(50, 1000);
     if (config.outputFormat == kHdrSdrOutputDng) {
-        exportSDRDNG(pixels, config.quality, config.metadataSourcePath, config.sourceSha256, targetFile);
+        exportSDRDNG(plane, lazySdr, config.quality, config.metadataSourcePath, config.sourceSha256, targetFile);
     } else {
         HdrProgressSubrangeScope sub(50, 950);
         exportSDR(pixels, config, targetFile);
+    }
+    reportHdrProgress(1000, 1000);
+}
+
+void resetExportPlaneTelemetry() noexcept {
+    gLiveEditedPlanes.store(0, std::memory_order_relaxed);
+    gMaxConcurrentEditedPlanes.store(0, std::memory_order_relaxed);
+    gHdrEditedPlanesProduced.store(0, std::memory_order_relaxed);
+    gSdrEditedPlanesProduced.store(0, std::memory_order_relaxed);
+}
+
+ExportPlaneTelemetry exportPlaneTelemetry() noexcept {
+    return {
+        gHdrEditedPlanesProduced.load(std::memory_order_relaxed),
+        gSdrEditedPlanesProduced.load(std::memory_order_relaxed),
+        gMaxConcurrentEditedPlanes.load(std::memory_order_relaxed),
+    };
+}
+
+void renderAndExportJPEG(const HDRImagePair& source, const ExportSourceMetadata& meta,
+                         const HDRRenderOptions& options, const HDRExportConfig& config,
+                         const char* targetFile, float* outEditedHeadroom) {
+    requireFinalRenderSource(source, options);
+    ensureExportTargetsSafe(meta, targetFile);
+    validateMetadataSourceMatch(meta, config.metadataSourcePath, config.sourceSha256);
+    const auto native = geometryOutputSize(source.hdr.width, source.hdr.height, options.geometry);
+    const auto size = hdrResizeSize(native.first, native.second, options.longEdge);
+    const uint64_t outPixels = uint64_t(size.first) * uint64_t(size.second);
+    admitMemory(outPixels * 64 + planeExtraMemory(size, options));
+    const GpuMode gpuMode = currentHdrGpuMode();
+    auto lastBackend = HdrGpuBackend::None;
+    float hdrPeak = 0.0f;
+    if (outEditedHeadroom) {
+        *outEditedHeadroom = 0.0f;
+    }
+    reportHdrProgress(50, 1000);
+    {
+        HdrProgressSubrangeScope sub(50, 950);
+        exportJPEGPlanes(uint32_t(size.first), uint32_t(size.second),
+            [&](bool hdr, const std::function<void(ImageData)>& consume) {
+                checkProcessingCancellation();
+                float contentPeak = 0.0f;
+                TrackedEditedPlane tracked(
+                    renderHDRPlane(source, options, hdr, gpuMode, hdr ? &contentPeak : nullptr), hdr);
+                if (hdr) {
+                    hdrPeak = contentPeak;
+                }
+                lastBackend = lastHdrRenderBackend();
+                consume(std::move(tracked.image));
+            },
+            config, targetFile);
+    }
+    if (outEditedHeadroom) {
+        *outEditedHeadroom = hdrPeak;
+    }
+    setLastHdrRenderBackend(lastBackend);
+    reportHdrProgress(1000, 1000);
+}
+
+void renderAndExportHEIF(const HDRImagePair& source, const ExportSourceMetadata& meta,
+                         const HDRRenderOptions& options, const HDRExportConfig& config,
+                         const char* targetFile, float* outEditedHeadroom) {
+    requireFinalRenderSource(source, options);
+    ensureExportTargetsSafe(meta, targetFile);
+    validateMetadataSourceMatch(meta, config.metadataSourcePath, config.sourceSha256);
+    if (!heifExportAvailable()) {
+        fail(kHdrReasonUnsupportedProtocol, kHdrFieldExport,
+             "HDR HEIF encoding is unavailable", RenderStatus::Unsupported);
+    }
+    if ((config.metadataPolicy & kHdrMetadataPolicyMask) != kHdrMetadataIso ||
+        (config.metadataPolicy & ~(kHdrMetadataPolicyMask | kHdrMetadataPrivacyMask)) != 0 ||
+        config.jpegQuality > 100 ||
+        (config.baseColor != kHdrColorSrgb && config.baseColor != kHdrColorDisplayP3)) {
+        fail(kHdrReasonInvalidArgument, kHdrFieldExport, "Invalid HDR HEIF export configuration");
+    }
+    const auto native = geometryOutputSize(source.hdr.width, source.hdr.height, options.geometry);
+    const auto size = hdrResizeSize(native.first, native.second, options.longEdge);
+    const uint64_t outPixels = uint64_t(size.first) * uint64_t(size.second);
+    admitMemory(outPixels * 64 + planeExtraMemory(size, options));
+    const GpuMode gpuMode = currentHdrGpuMode();
+    auto lastBackend = HdrGpuBackend::None;
+    float hdrPeak = 0.0f;
+    if (outEditedHeadroom) {
+        *outEditedHeadroom = 0.0f;
+    }
+    reportHdrProgress(50, 1000);
+    {
+        HdrProgressSubrangeScope sub(50, 950);
+        exportHEIFPlanes(uint32_t(size.first), uint32_t(size.second),
+            [&](bool hdr, const std::function<void(ImageData)>& consume) {
+                checkProcessingCancellation();
+                float contentPeak = 0.0f;
+                TrackedEditedPlane tracked(
+                    renderHDRPlane(source, options, hdr, gpuMode, hdr ? &contentPeak : nullptr), hdr);
+                if (hdr) {
+                    hdrPeak = contentPeak;
+                }
+                lastBackend = lastHdrRenderBackend();
+                consume(std::move(tracked.image));
+            },
+            config, targetFile);
+    }
+    if (outEditedHeadroom) {
+        *outEditedHeadroom = hdrPeak;
+    }
+    setLastHdrRenderBackend(lastBackend);
+    reportHdrProgress(1000, 1000);
+}
+
+void renderAndExportSDR(const HDRImagePair& source, const ExportSourceMetadata& meta,
+                        const HDRRenderOptions& options, const HDRSdrExportConfig& config,
+                        const char* targetFile) {
+    requireFinalRenderSource(source, options);
+    ensureExportTargetsSafe(meta, targetFile);
+    validateMetadataSourceMatch(meta, config.metadataSourcePath, config.sourceSha256);
+    const auto native = geometryOutputSize(source.hdr.width, source.hdr.height, options.geometry);
+    const auto size = hdrResizeSize(native.first, native.second, options.longEdge);
+    const uint64_t outPixels = uint64_t(size.first) * uint64_t(size.second);
+    admitMemory(outPixels * 24 + planeExtraMemory(size, options));
+    const GpuMode gpuMode = currentHdrGpuMode();
+    reportHdrProgress(50, 1000);
+    TrackedEditedPlane sdrPlane(renderHDRPlane(source, options, false, gpuMode), false);
+    reportHdrProgress(500, 1000);
+    if (config.outputFormat == kHdrSdrOutputDng) {
+        exportSDRDNG(sdrPlane.image, false, config.quality, config.metadataSourcePath, config.sourceSha256, targetFile);
+    } else {
+        HdrProgressSubrangeScope sub(500, 950);
+        ImageData owned = std::move(sdrPlane.image);
+        sdrPlane.release();
+        exportSDRPlane(std::move(owned), config, targetFile);
     }
     reportHdrProgress(1000, 1000);
 }
@@ -1170,6 +1343,15 @@ TiledExportOutput exportTiledStream(const TiledSourceInput& input, const char* s
         rows.width = pixels.nativeWidth;
         rows.height = pixels.nativeHeight;
         rows.read = [&pixels](bool isHdr, uint32_t first, uint32_t count, RGB* output) {
+            if (!isHdr && pixels.sdr.pixels.empty() && pixels.derivedSdr) {
+                const auto& hdrPlane = pixels.hdr;
+                if (!output || !count || first > uint32_t(hdrPlane.height) || count > uint32_t(hdrPlane.height) - first) {
+                    throw std::invalid_argument("Invalid decoded camera row range");
+                }
+                deriveCameraSdrPixels(hdrPlane.pixels.data() + size_t(first) * hdrPlane.width,
+                                      output, size_t(count) * hdrPlane.width);
+                return;
+            }
             const auto& plane = isHdr ? pixels.hdr : pixels.sdr;
             if (!output || !count || first > uint32_t(plane.height) || count > uint32_t(plane.height) - first) {
                 throw std::invalid_argument("Invalid decoded camera row range");

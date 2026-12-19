@@ -145,14 +145,14 @@ internal sealed partial class RenderEngine
         CheckAI(status);progress.Token.ThrowIfCancellationRequested();
     }
 
-    private HDRSourceLease AcquireHDRSource(string path,HDRSourceInfo info,bool final,uint edge,Adjustments settings)
+    private HDRSourceLease AcquireHDRSource(string path,HDRSourceInfo info,bool final,uint edge,Adjustments settings,bool deferSdr=false)
     {
         var camera = settings.IsHDREditing ? settings.HDR!.CameraDevelopment : null;
         var effectiveRawDetail = info.IsCameraRaw && !info.IsProRAW && info.CameraProcessingVersion == 4 ? settings.RawDetail : true;
         if (!settings.IsHDREditing || !settings.HDRCameraAIEnabled)
             return HDRSourceCache.Acquire(path,info,final,edge,session,camera,lensDatabase,
                 temporaryRoot:appPaths.HdrCacheDirectory,cameraProfileDirectory:appPaths.HdrCameraProfilesDirectory,
-                commitTracker:commitTracker,rawDetail:effectiveRawDetail);
+                commitTracker:commitTracker,rawDetail:effectiveRawDetail,deferSdr:deferSdr);
         if (!PhotoInput.IsHDRCameraAICandidate(info))
             throw new AIDenoiseException(Loc.Text("此照片或构建尚不能使用 AI 降噪。"));
         if (info.IsCameraRaw && !info.IsProRAW) ApplyProcessingOnly(settings.Processing, settings.AIDenoiseMode);
@@ -165,7 +165,7 @@ internal sealed partial class RenderEngine
         {
             return HDRSourceCache.Acquire(path,info,final,edge,session,camera,lensDatabase,
                 System.Text.Encoding.ASCII.GetString(key,0,64),appPaths.HdrCacheDirectory,appPaths.HdrCameraProfilesDirectory,
-                commitTracker:commitTracker,rawDetail:effectiveRawDetail);
+                commitTracker:commitTracker,rawDetail:effectiveRawDetail,deferSdr:deferSdr);
         }
         catch (HDRSourceException error) when (error.Status==8 || error.Reason==HDRNative.ReasonCameraAI)
         {

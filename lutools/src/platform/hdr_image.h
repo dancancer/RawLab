@@ -85,9 +85,14 @@ HDRSourceInfo probeFile(const char* path);
 DecodedImage decodeFile(const char* path, const HDRDecodeOptions& options);
 DecodedImage decodeFileROI(const char* path, const RoiSubRect& rect);
 void exportJPEG(const HDRImagePair& image, const HDRExportConfig& config, const char* path);
+void exportJPEGPlanes(uint32_t width, uint32_t height, const JPEGPlaneProducer& produce,
+    const HDRExportConfig& config, const char* path);
 bool heifExportAvailable();
 void exportHEIF(const HDRImagePair& image, const HDRExportConfig& config, const char* path);
+void exportHEIFPlanes(uint32_t width, uint32_t height, const JPEGPlaneProducer& produce,
+    const HDRExportConfig& config, const char* path);
 void exportSDR(const HDRImagePair& image, const HDRSdrExportConfig& config, const char* path);
+void exportSDRPlane(ImageData sdr, const HDRSdrExportConfig& config, const char* path);
 // 流式导出在 validate 冻结一次源（单次整文件摘要），publish 阶段复用同一快照/摘要，
 // 不再按路径重开重算。Apple 实现以 impl 持有源快照；digest 为冻结时实际计算的摘要，
 // 供调用方在 config.source_sha256 全零（内部自采）时取用；可移植实现忽略快照。

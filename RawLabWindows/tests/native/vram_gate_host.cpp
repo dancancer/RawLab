@@ -220,6 +220,7 @@ void runHdr(sony2fuji_session* session, const std::string& recipe, const std::st
         config.base_color = SONY2FUJI_HDR_COLOR_DISPLAY_P3;
         config.metadata_policy = SONY2FUJI_HDR_METADATA_ISO_XMP;
         std::copy_n(source.source_sha256, 32, config.source_sha256);
+        sony2fuji_hdr_release_pair(&source);
         report.status = sony2fuji_hdr_export_jpeg(&edited, &config, output.c_str(), &diagnostic);
     }
     if (report.status != SONY2FUJI_STATUS_OK) {

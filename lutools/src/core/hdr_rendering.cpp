@@ -6,6 +6,7 @@
 #include "core/hdr_progress.h"
 #include "core/hdr_resample.h"
 #include "core/parallel_pixels.h"
+#include "core/photo_rendering.h"
 #include "core/photo_tone_curve.h"
 #include "gpu/hdr_gpu.h"
 #include "platform/hdr_image.h"
@@ -375,15 +376,90 @@ void finishOutputSharpening(ImageData& image, const HDRRenderOptions& options, b
 }
 
 void validateRenderInput(const HDRImagePair& source, const HDRRenderOptions& o) {
-    validateImage(source.hdr); validateImage(source.sdr);
+    validateImage(source.hdr);
+    const bool lazySdr = source.sdr.pixels.empty() && source.derivedSdr;
+    if (!lazySdr) validateImage(source.sdr);
     validateHDRRenderOptions(o);
-    if (source.hdr.width != source.sdr.width || source.hdr.height != source.sdr.height ||
+    if ((!lazySdr && (source.hdr.width != source.sdr.width || source.hdr.height != source.sdr.height)) ||
         (source.sourceQuality != HDRQuality::Preview && source.sourceQuality != HDRQuality::Final) ||
         (source.renderQuality != HDRQuality::Preview && source.renderQuality != HDRQuality::Final) ||
         !std::isfinite(source.sourceHeadroom) || (source.sourceHeadroom != 0 && source.sourceHeadroom < 1) ||
         (o.intent == HDRQuality::Final && (source.isProxy || source.sourceQuality != HDRQuality::Final ||
             source.renderQuality != HDRQuality::Final)))
         throw std::invalid_argument("Invalid HDR pair, settings, version or FINAL provenance");
+}
+
+void finishSinglePlaneTail(ImageData& plane, const HDRRenderOptions& o, bool hdr,
+                           bool ran, bool inertLater, float contentMax,
+                           float* outContentPeak) {
+    finishDetail(plane, o, hdr);
+    finishEffects(plane, o, hdr);
+    finishOutputSharpening(plane, o, hdr);
+    if (!hdr) {
+        if (outContentPeak) *outContentPeak = inertLater && ran ? std::max(1.0f, contentMax) : 0.0f;
+        return;
+    }
+    float editedHeadroom = 1.0f;
+    if (inertLater && ran) {
+        // edit 已逐像素验证非有限并采集峰值；几何恒等保证这些像素就是最终像素。
+        editedHeadroom = std::max(1.0f, contentMax);
+    } else {
+        std::atomic<float> peak{1.0f};
+        std::atomic<bool> overflow{false};
+        parallelPixelRanges(plane.pixels.size(), [&](size_t begin, size_t end) {
+            float localPeak = 1.0f;
+            if (!hdr_hwy::validateAndMaxLuma(plane.pixels.data() + begin, end - begin, localPeak)) {
+                overflow.store(true, std::memory_order_relaxed);
+                return;
+            }
+            atomicMaxFloat(peak, localPeak);
+        });
+        if (overflow.load(std::memory_order_relaxed)) throw std::overflow_error("HDR geometry exceeded finite float range");
+        editedHeadroom = peak.load(std::memory_order_relaxed);
+    }
+    if (!std::isfinite(editedHeadroom)) throw std::overflow_error("HDR headroom exceeded finite float range");
+    if (outContentPeak) *outContentPeak = editedHeadroom;
+}
+
+ImageData renderSinglePlaneCpu(const HDRImagePair& source, const HDRRenderOptions& o, bool hdr,
+                               bool& outRan, bool& outInertLater, float& outContentMax) {
+    const bool interpolate = o.geometry.straighten_degrees != 0 ||
+        o.geometry.perspective_horizontal != 0 || o.geometry.perspective_vertical != 0;
+    const bool integerGeometry = o.geometry.active() && !interpolate;
+    const bool deriveSdr = !hdr && source.sdr.pixels.empty() && source.derivedSdr;
+    const ImageData& srcPlane = (hdr || deriveSdr) ? source.hdr : source.sdr;
+
+    ImageData result;
+    outContentMax = 0.0f;
+    if (integerGeometry) {
+        const auto status = applyGeometryTo(srcPlane, result, o.geometry);
+        if (status == ErrorCode::OutOfMemory) throw std::bad_alloc();
+        if (status != ErrorCode::Success) throw std::invalid_argument("Invalid HDR geometry");
+        if (deriveSdr) deriveCameraSdrInPlace(result);
+        outRan = edit(result, o, hdr, nullptr);
+        resize(result, o.longEdge);
+        outInertLater = false;
+        return result;
+    }
+
+    const uint32_t canvasEdge = uint32_t(std::max(srcPlane.width, srcPlane.height));
+    outInertLater = !o.geometry.active() && !o.hasDetail() && !o.hasPhotoEffects() &&
+        o.outputSharpening == OutputSharpening::Off &&
+        (o.longEdge == 0 || o.longEdge >= canvasEdge);
+    result = ImageData(srcPlane.width, srcPlane.height);
+    if (deriveSdr) {
+        deriveCameraSdrPixels(srcPlane.pixels.data(), result.pixels.data(), srcPlane.pixels.size());
+        outRan = edit(result, o, false, outInertLater ? &outContentMax : nullptr);
+    } else {
+        outRan = editFromSource(srcPlane, result, o, hdr, outInertLater ? &outContentMax : nullptr);
+        if (!outRan) copyPlaneParallel(srcPlane, result);
+    }
+    if (o.geometry.active()) {
+        finishGeometry(result, o);
+    } else {
+        resize(result, o.longEdge);
+    }
+    return result;
 }
 
 void finishRenderedPairTail(HDRImagePair& result, const HDRRenderOptions& o,
@@ -400,9 +476,10 @@ void finishRenderedPairTail(HDRImagePair& result, const HDRRenderOptions& o,
     reportHdrProgress(950, 1000);
     result.renderQuality = o.intent;
     result.isProxy = result.isProxy || o.intent == HDRQuality::Preview;
+    result.derivedSdr = false;
+    float editedHeadroom = 1.0f;
     if (inertLater && hdrRan) {
-        // edit 已逐像素验证非有限并采集峰值；几何恒等保证这些像素就是最终像素。
-        result.editedHeadroom = std::max(1.0f, hdrContentMax);
+        editedHeadroom = std::max(1.0f, hdrContentMax);
     } else {
         std::atomic<float> peak{1.0f};
         std::atomic<bool> overflow{false};
@@ -415,9 +492,10 @@ void finishRenderedPairTail(HDRImagePair& result, const HDRRenderOptions& o,
             atomicMaxFloat(peak, localPeak);
         });
         if (overflow.load(std::memory_order_relaxed)) throw std::overflow_error("HDR geometry exceeded finite float range");
-        result.editedHeadroom = peak.load(std::memory_order_relaxed);
+        editedHeadroom = peak.load(std::memory_order_relaxed);
     }
-    if (!std::isfinite(result.editedHeadroom)) throw std::overflow_error("HDR headroom exceeded finite float range");
+    if (!std::isfinite(editedHeadroom)) throw std::overflow_error("HDR headroom exceeded finite float range");
+    result.editedHeadroom = editedHeadroom;
     result.editedSdrHeadroom = inertLater && sdrRan ? std::max(1.0f, sdrContentMax) : 0;
     reportHdrProgress(1000, 1000);
 }
@@ -427,6 +505,12 @@ HDRImagePair renderHDRPairOwned(HDRImagePair source, const HDRRenderOptions& o) 
     const auto nativeSize = geometryOutputSize(int(result.nativeWidth), int(result.nativeHeight), o.geometry);
     result.outputNativeWidth = nativeSize.first;
     result.outputNativeHeight = nativeSize.second;
+    if (result.sdr.pixels.empty() && result.derivedSdr) {
+        // Must derive SDR before edit(result.hdr) mutates the source HDR plane in place.
+        result.sdr = materializeCameraSdr(result.hdr);
+        result.derivedSdr = false;
+        checkProcessingCancellation();
+    }
     // 尾段不改变像素值（几何恒等、resize 空操作、无细节/效果）时，headroom 由 edit 单趟顺带采集，
     // 省掉循环后对双平面的独立全图扫描；任一尾段活跃则回退原逐像素扫描，语义逐位不变。
     const uint32_t canvasEdge = uint32_t(std::max(result.hdr.width, result.hdr.height));
@@ -446,6 +530,84 @@ HDRImagePair renderHDRPairOwned(HDRImagePair source, const HDRRenderOptions& o) 
 }
 
 } // namespace
+
+RGB cameraSdrPixel(const RGB& pixel) noexcept {
+    const float y = luminance(pixel);
+    if (y <= 0.0f) {
+        return {0.0f, 0.0f, 0.0f};
+    }
+    const float mapped = neutralDisplayLinear(y);
+    const float highest = std::max({pixel.r, pixel.g, pixel.b});
+    const float lowest = std::min({pixel.r, pixel.g, pixel.b});
+    // Reduce chroma about mapped luminance only as far as sRGB requires.
+    float chroma = mapped / y;
+    if (highest > y) {
+        chroma = std::min(chroma, (1.0f - mapped) / (highest - y));
+    }
+    if (lowest < y) {
+        chroma = std::min(chroma, mapped / (y - lowest));
+    }
+    auto component = [&](float value) { return std::clamp(mapped + (value - y) * chroma, 0.0f, 1.0f); };
+    return {component(pixel.r), component(pixel.g), component(pixel.b)};
+}
+
+void deriveCameraSdrPixels(const RGB* hdr, RGB* sdr, size_t count) {
+    if (!count) return;
+    parallelPixelRanges(count, [&](size_t first, size_t last) {
+        for (size_t i = first; i < last; ++i) {
+            sdr[i] = cameraSdrPixel(hdr[i]);
+        }
+    });
+}
+
+void deriveCameraSdrInPlace(ImageData& image) {
+    deriveCameraSdrPixels(image.pixels.data(), image.pixels.data(), image.pixels.size());
+}
+
+ImageData materializeCameraSdr(const ImageData& hdr) {
+    ImageData sdr(hdr.width, hdr.height);
+    deriveCameraSdrPixels(hdr.pixels.data(), sdr.pixels.data(), hdr.pixels.size());
+    return sdr;
+}
+
+ImageData renderHDRPlane(const HDRImagePair& source, const HDRRenderOptions& o, bool hdr,
+                         GpuMode gpuMode, float* outContentPeak, bool* outRan, bool* outInertLater) {
+    validateRenderInput(source, o);
+    hdr::setLastHdrRenderBackend(hdr::HdrGpuBackend::None);
+    if (gpuMode != GpuMode::Off) {
+        ImageData gpuOut;
+        float contentMax = 0.0f;
+        hdr::HdrGpuOutcome outcome;
+        if (hdr::hdrGpuRenderPlane(source, o, hdr, gpuMode, gpuOut, &contentMax, &outcome)) {
+            hdr::setLastHdrRenderBackend(outcome.backend);
+            const bool inertLater = !o.geometry.active() && !o.hasDetail() &&
+                !o.hasPhotoEffects() && o.outputSharpening == OutputSharpening::Off &&
+                (o.longEdge == 0 || o.longEdge >= uint32_t(std::max(source.hdr.width, source.hdr.height)));
+            const auto plan = hdr::buildHdrGpuRenderPlan(source.hdr.width, source.hdr.height, o, hdr);
+            if (outRan) *outRan = plan.hasEdit;
+            if (outInertLater) *outInertLater = inertLater;
+            if (outContentPeak) {
+                *outContentPeak = hdr ? contentMax : ((inertLater && plan.hasEdit) ? std::max(1.0f, contentMax) : 0.0f);
+            }
+            return gpuOut;
+        }
+        if (gpuMode == GpuMode::Force) {
+            throw hdr::Error(
+                RenderStatus::Unsupported,
+                kHdrReasonUnsupportedGpu,
+                kHdrFieldSession,
+                outcome.message.empty() ? "Forced HDR GPU render unavailable" : outcome.message.c_str());
+        }
+    }
+    bool ran = false;
+    bool inertLater = false;
+    float contentMax = 0.0f;
+    ImageData plane = renderSinglePlaneCpu(source, o, hdr, ran, inertLater, contentMax);
+    finishSinglePlaneTail(plane, o, hdr, ran, inertLater, contentMax, outContentPeak);
+    if (outRan) *outRan = ran;
+    if (outInertLater) *outInertLater = inertLater;
+    return plane;
+}
 
 HDRImagePair renderHDRPair(const HDRImagePair& source, const HDRRenderOptions& o) {
     return renderHDRPair(source, o, hdr::hasScopedHdrGpuMode() ? hdr::currentHdrGpuMode() : GpuMode::Off);
@@ -485,51 +647,13 @@ HDRImagePair renderHDRPair(const HDRImagePair& source, const HDRRenderOptions& o
     result.outputNativeWidth = nativeSize.first;
     result.outputNativeHeight = nativeSize.second;
 
-    const bool interpolate = o.geometry.straighten_degrees != 0 ||
-        o.geometry.perspective_horizontal != 0 || o.geometry.perspective_vertical != 0;
-    const bool integerGeometry = o.geometry.active() && !interpolate;
-
-    if (integerGeometry) {
-        auto applyIntGeom = [&](const ImageData& srcPlane, ImageData& dstPlane) {
-            const auto status = applyGeometryTo(srcPlane, dstPlane, o.geometry);
-            if (status == ErrorCode::OutOfMemory) throw std::bad_alloc();
-            if (status != ErrorCode::Success) throw std::invalid_argument("Invalid HDR geometry");
-        };
-        reportHdrProgress(50, 1000);
-        applyIntGeom(source.hdr, result.hdr);
-        applyIntGeom(source.sdr, result.sdr);
-        const bool hdrRan = edit(result.hdr, o, true, nullptr);
-        reportHdrProgress(250, 1000);
-        const bool sdrRan = edit(result.sdr, o, false, nullptr);
-        reportHdrProgress(450, 1000);
-        resize(result.hdr, o.longEdge);
-        resize(result.sdr, o.longEdge);
-        finishRenderedPairTail(result, o, hdrRan, sdrRan, false, 0.0f, 0.0f);
-        return result;
-    }
-
-    const uint32_t canvasEdge = uint32_t(std::max(source.hdr.width, source.hdr.height));
-    const bool inertLater = !o.geometry.active() && !o.hasDetail() && !o.hasPhotoEffects() &&
-        o.outputSharpening == OutputSharpening::Off &&
-        (o.longEdge == 0 || o.longEdge >= canvasEdge);
-    result.hdr = ImageData(source.hdr.width, source.hdr.height);
-    result.sdr = ImageData(source.sdr.width, source.sdr.height);
-
+    bool hdrRan = false, sdrRan = false, inertLater = false;
     float hdrContentMax = 0, sdrContentMax = 0;
     reportHdrProgress(50, 1000);
-    const bool hdrRan = editFromSource(source.hdr, result.hdr, o, true, inertLater ? &hdrContentMax : nullptr);
-    if (!hdrRan) copyPlaneParallel(source.hdr, result.hdr);
+    result.hdr = renderSinglePlaneCpu(source, o, true, hdrRan, inertLater, hdrContentMax);
     reportHdrProgress(250, 1000);
-    const bool sdrRan = editFromSource(source.sdr, result.sdr, o, false, inertLater ? &sdrContentMax : nullptr);
-    if (!sdrRan) copyPlaneParallel(source.sdr, result.sdr);
+    result.sdr = renderSinglePlaneCpu(source, o, false, sdrRan, inertLater, sdrContentMax);
     reportHdrProgress(450, 1000);
-    if (o.geometry.active()) {
-        finishGeometry(result.hdr, o);
-        finishGeometry(result.sdr, o);
-    } else {
-        resize(result.hdr, o.longEdge);
-        resize(result.sdr, o.longEdge);
-    }
     finishRenderedPairTail(result, o, hdrRan, sdrRan, inertLater, hdrContentMax, sdrContentMax);
     return result;
 }
@@ -841,9 +965,10 @@ HDRImagePair renderHDRSubRectROI(ImageData subHdr, ImageData subSdr,
 HDRImagePair renderHDRPairROI(const HDRImagePair& source, const HDRRenderOptions& o,
     const HDRRoiSpec& roi, HDRRoiSourceBounds* outBounds) {
     validateImage(source.hdr);
-    validateImage(source.sdr);
+    const bool lazySdr = source.sdr.pixels.empty() && source.derivedSdr;
+    if (!lazySdr) validateImage(source.sdr);
     validateHDRRenderOptions(o);
-    if (source.hdr.width != source.sdr.width || source.hdr.height != source.sdr.height ||
+    if ((!lazySdr && (source.hdr.width != source.sdr.width || source.hdr.height != source.sdr.height)) ||
         !std::isfinite(source.sourceHeadroom) || (source.sourceHeadroom != 0 && source.sourceHeadroom < 1)) {
         throw std::invalid_argument("Invalid HDR ROI source pair or headroom");
     }
@@ -858,13 +983,36 @@ HDRImagePair renderHDRPairROI(const HDRImagePair& source, const HDRRenderOptions
 
     ImageData subHdr = extractHDRSubRect(source.hdr, fullSourceWidth, fullSourceHeight,
         bounds.sourceRect, roi.sourceOffsetX, roi.sourceOffsetY, isPreCropped);
-    ImageData subSdr = extractHDRSubRect(source.sdr, fullSourceWidth, fullSourceHeight,
-        bounds.sourceRect, roi.sourceOffsetX, roi.sourceOffsetY, isPreCropped);
+    ImageData subSdr = lazySdr
+        ? materializeCameraSdr(subHdr)
+        : extractHDRSubRect(source.sdr, fullSourceWidth, fullSourceHeight,
+            bounds.sourceRect, roi.sourceOffsetX, roi.sourceOffsetY, isPreCropped);
+
+    ImageData tinyVeilSdr;
+    const ImageData* veilSdrPtr = nullptr;
+    if (!isPreCropped) {
+        if (!lazySdr) {
+            veilSdrPtr = &source.sdr;
+        } else if (o.hasDetail() && o.detail.dehaze != 0) {
+            const int step = std::max(1, (std::max(source.hdr.width, source.hdr.height) + 127) / 128);
+            const int sw = std::max(1, (source.hdr.width + step - 1) / step);
+            const int sh = std::max(1, (source.hdr.height + step - 1) / step);
+            tinyVeilSdr = ImageData(sw, sh);
+            for (int y = 0; y < sh; ++y) {
+                for (int x = 0; x < sw; ++x) {
+                    tinyVeilSdr.at(x, y) = cameraSdrPixel(source.hdr.at(
+                        std::min(x * step, source.hdr.width - 1),
+                        std::min(y * step, source.hdr.height - 1)));
+                }
+            }
+            veilSdrPtr = &tinyVeilSdr;
+        }
+    }
 
     auto result = renderHDRSubRectROI(std::move(subHdr), std::move(subSdr),
         fullSourceWidth, fullSourceHeight, source.sourceHeadroom,
         source.decodeRevision, source.sourceQuality, o, roi, bounds,
-        isPreCropped ? nullptr : &source.hdr, isPreCropped ? nullptr : &source.sdr);
+        isPreCropped ? nullptr : &source.hdr, veilSdrPtr);
     if (outBounds) *outBounds = bounds;
     return result;
 }

@@ -1056,24 +1056,42 @@ internal sealed partial class RenderEngine : IDisposable
             return null;
         }
         var edgeValue = (uint)HDRPreviewEdge(edge);
-        using var source = AcquireHDRSource(path,info,final,edgeValue,settings);
+        var deferSdr = final && settings.IsHDREditing && info.IsCameraRaw && !info.IsProRAW;
+        using var source = AcquireHDRSource(path,info,final,edgeValue,settings,deferSdr);
         if (!settings.IsHDREditing && formatOverride == ExportFormat.HdrJpeg)
             throw new InvalidOperationException(Loc.Text("HDR JPEG 需要启用 HDR 编辑。"));
         if (!settings.IsHDREditing)
             return RenderHDRAsSDR(path, settings, lut, edge, output, longEdge, formatOverride, source.Owner,statistics,clipping,effectiveSharpening,interactive,tiffCompression,exportColorSpace,includeLocation,includeSerialNumbers,jpegQuality);
 
-        using var rendered = HDRNative.Render(session, source.Owner, settings.HDR!, final ? HDRIntent.Final : HDRIntent.Preview,
-            final ? checked((uint)Math.Clamp(longEdge ?? 0, 0, 65535)) : edgeValue, appPaths.HdrLooksDirectory, effectiveSharpening,
-            commitTracker, interactive && !final);
         if (output != null)
         {
             var metadataSource = info.IsCameraRaw ? null : path;
+            var sha256 = source.Owner.Pair.SourceSha256 ?? [];
+            var exportEdge = final ? checked((uint)Math.Clamp(longEdge ?? 0, 0, 65535)) : edgeValue;
+            var isIdentity = settings.HDR!.IsIdentity && longEdge == null && effectiveSharpening == OutputSharpening.Off;
             if (format == ExportFormat.HdrJpeg)
-                HDRNative.ExportHDR(rendered, metadataSource, output, rendered.Pair.SourceSha256 ?? [], quality: effectiveJpegQuality, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers);
+            {
+                if (isIdentity)
+                    HDRNative.ExportHDR(source.Owner, metadataSource, output, sha256, quality: effectiveJpegQuality, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers);
+                else
+                    HDRNative.RenderAndExportHDR(session, source.Owner, settings.HDR!, final ? HDRIntent.Final : HDRIntent.Preview,
+                        exportEdge, appPaths.HdrLooksDirectory, effectiveSharpening, metadataSource, output, sha256,
+                        quality: effectiveJpegQuality, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers, commitTracker: commitTracker);
+            }
             else
-                HDRNative.ExportSDR(rendered, format!.Value, metadataSource, output, rendered.Pair.SourceSha256 ?? [], quality: effectiveJpegQuality, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers);
+            {
+                if (isIdentity)
+                    HDRNative.ExportSDR(source.Owner, format!.Value, metadataSource, output, sha256, quality: effectiveJpegQuality, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers);
+                else
+                    HDRNative.RenderAndExportSDR(session, source.Owner, settings.HDR!, final ? HDRIntent.Final : HDRIntent.Preview,
+                        exportEdge, appPaths.HdrLooksDirectory, effectiveSharpening, format!.Value, metadataSource, output, sha256,
+                        quality: effectiveJpegQuality, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers, commitTracker: commitTracker);
+            }
             return null;
         }
+        using var rendered = HDRNative.Render(session, source.Owner, settings.HDR!, final ? HDRIntent.Final : HDRIntent.Preview,
+            final ? checked((uint)Math.Clamp(longEdge ?? 0, 0, 65535)) : edgeValue, appPaths.HdrLooksDirectory, effectiveSharpening,
+            commitTracker, interactive && !final);
         var pair = HDRDisplay.CopyPair(rendered.Pair);
         if(statistics)_ = pair.Statistics;
         BitmapSource image;

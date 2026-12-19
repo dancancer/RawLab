@@ -375,17 +375,49 @@ HDRCommandResult renderHDR(
         return result;
     }
     auto options=hdrInitial<sony2fuji_hdr_decode_options_v1>(); options.intent=SONY2FUJI_INTENT_FINAL;
+    const bool directExport = !preview && !analyze;
     if (settings.inputType=="raw") {
         // 相机显影（白平衡、镜头、相机配置）随配方 JSON 的 input.camera_development 传入。
-        result.status=sony2fuji_hdr_decode_camera_raw_json(sessionPtr,recipe.inputPath.c_str(),
-            &options,editState.c_str(),&source.value,&result.diagnostic);
+        result.status = directExport
+            ? sony2fuji_hdr_decode_camera_raw_lazy_json(sessionPtr,recipe.inputPath.c_str(),
+                &options,editState.c_str(),&source.value,&result.diagnostic)
+            : sony2fuji_hdr_decode_camera_raw_json(sessionPtr,recipe.inputPath.c_str(),
+                &options,editState.c_str(),&source.value,&result.diagnostic);
     } else if (settings.inputType=="proraw") {
         const auto temporary=std::filesystem::temp_directory_path().u8string();
         result.status=sony2fuji_hdr_decode_proraw(sessionPtr,recipe.inputPath.c_str(),&options,temporary.c_str(),&source.value,&result.diagnostic);
     } else result.status=sony2fuji_hdr_decode(recipe.inputPath.c_str(),&options,&source.value,&result.diagnostic);
-    if (result.status==SONY2FUJI_STATUS_OK)
-        result.status=sony2fuji_hdr_render_json(sessionPtr,&source.value,&execOptions,editState.c_str(),&edited.value,&result.diagnostic);
     if (result.status!=SONY2FUJI_STATUS_OK) { result.error=hdrMemoryErrorDetail(result.diagnostic); return result; }
+    // 与客户端一致：相机 RAW 和 ProRAW 渲染型 DNG 不读原片元数据；
+    // 跨平台元数据读取只认增益图和 ProRAW 容器，传入 NEF/CR3 等会让导出失败。
+    const bool cameraRAW=settings.inputType=="raw";
+    uint8_t sourceSha256[32]{};
+    std::copy_n(source.value.source_sha256, 32, sourceSha256);
+    if (directExport) {
+        result.sourceHeadroom = source.value.source_headroom;
+        if (!settings.hdrOutput) {
+            auto config=hdrInitial<sony2fuji_hdr_sdr_export_config_v1>();
+            config.output_format=recipe.outputFormat; config.quality=recipe.jpegQuality;
+            const bool proRAWDNG=settings.inputType=="proraw" && config.output_format==SONY2FUJI_OUTPUT_DNG;
+            config.metadata_source_path=cameraRAW || proRAWDNG ? nullptr : recipe.inputPath.c_str();
+            std::copy_n(sourceSha256,32,config.source_sha256);
+            result.status=sony2fuji_hdr_render_export_sdr_json(sessionPtr,&source.value,&execOptions,
+                editState.c_str(),&config,recipe.outputPath.c_str(),&result.diagnostic);
+        } else {
+            auto config=hdrInitial<sony2fuji_hdr_export_config_v1>();
+            config.jpeg_quality=recipe.jpegQuality; config.base_color=recipe.hdr->baseColor;
+            config.metadata_policy=SONY2FUJI_HDR_METADATA_ISO_XMP;
+            config.metadata_source_path=cameraRAW ? nullptr : recipe.inputPath.c_str();
+            std::copy_n(sourceSha256,32,config.source_sha256);
+            result.status=sony2fuji_hdr_render_export_jpeg_json(sessionPtr,&source.value,&execOptions,
+                editState.c_str(),&config,recipe.outputPath.c_str(),&result.editedHeadroom,&result.diagnostic);
+        }
+        if (result.status!=SONY2FUJI_STATUS_OK) result.error=hdrMemoryErrorDetail(result.diagnostic);
+        return result;
+    }
+    result.status=sony2fuji_hdr_render_json(sessionPtr,&source.value,&execOptions,editState.c_str(),&edited.value,&result.diagnostic);
+    if (result.status!=SONY2FUJI_STATUS_OK) { result.error=hdrMemoryErrorDetail(result.diagnostic); return result; }
+    sony2fuji_hdr_release_pair(&source.value);
     result.sourceHeadroom=edited.value.source_headroom; result.editedHeadroom=edited.value.hdr.content_headroom;
     if (analyze) {
         result.status = sony2fuji_hdr_encode_rgba16(&edited.value.sdr, &result.sdrRgba16.value);
@@ -396,22 +428,19 @@ HDRCommandResult renderHDR(
     if (analyze && !preview) {
         return result;
     }
-    // 与客户端一致：相机 RAW 和 ProRAW 渲染型 DNG 不读原片元数据；
-    // 跨平台元数据读取只认增益图和 ProRAW 容器，传入 NEF/CR3 等会让导出失败。
-    const bool cameraRAW=settings.inputType=="raw";
     if (preview || !settings.hdrOutput) {
         auto config=hdrInitial<sony2fuji_hdr_sdr_export_config_v1>();
         config.output_format=preview ? SONY2FUJI_OUTPUT_PNG : recipe.outputFormat; config.quality=recipe.jpegQuality;
         const bool proRAWDNG=settings.inputType=="proraw" && config.output_format==SONY2FUJI_OUTPUT_DNG;
         config.metadata_source_path=cameraRAW || proRAWDNG ? nullptr : recipe.inputPath.c_str();
-        std::copy_n(source.value.source_sha256,32,config.source_sha256);
+        std::copy_n(sourceSha256,32,config.source_sha256);
         result.status=sony2fuji_hdr_export_sdr(&edited.value,&config,recipe.outputPath.c_str(),&result.diagnostic);
     } else {
         auto config=hdrInitial<sony2fuji_hdr_export_config_v1>();
         config.jpeg_quality=recipe.jpegQuality; config.base_color=recipe.hdr->baseColor;
         config.metadata_policy=SONY2FUJI_HDR_METADATA_ISO_XMP;
         config.metadata_source_path=cameraRAW ? nullptr : recipe.inputPath.c_str();
-        std::copy_n(source.value.source_sha256,32,config.source_sha256);
+        std::copy_n(sourceSha256,32,config.source_sha256);
         result.status=sony2fuji_hdr_export_jpeg(&edited.value,&config,recipe.outputPath.c_str(),&result.diagnostic);
     }
     if (result.status!=SONY2FUJI_STATUS_OK) result.error=hdrMemoryErrorDetail(result.diagnostic);
