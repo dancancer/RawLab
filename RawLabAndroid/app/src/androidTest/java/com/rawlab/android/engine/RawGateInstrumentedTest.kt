@@ -3,9 +3,11 @@ package com.rawlab.android.engine
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.SystemClock
+import androidx.exifinterface.media.ExifInterface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rawlab.android.format.ExportFormat
+import com.rawlab.android.format.ExportMetadata
 import com.rawlab.android.settings.EditSettings
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -78,6 +80,18 @@ class RawGateInstrumentedTest {
                 }
                 sampled.recycle()
                 check(pixels.maxOf { (it shr 8) and 0xff } - pixels.minOf { (it shr 8) and 0xff } >= 16) { "export is flat" }
+                val exportedExif = ExifInterface(output)
+                val captureTagValues = ExportMetadata.tagsForExport(includeLocation = false, includeSerialNumbers = false)
+                    .mapNotNull { tag -> exportedExif.getAttribute(tag)?.let { tag to it } }
+                line.append(" capture_tags=${captureTagValues.size}")
+                if (args.getString("rawGateDumpExif") == "true") {
+                    val dump = buildString {
+                        for ((tag, value) in captureTagValues) {
+                            append("RAW_GATE_EXIF id=$id mode=$modeName $tag=$value\n")
+                        }
+                    }
+                    instrumentation.sendStatus(2, Bundle().apply { putString("stream", dump) })
+                }
             }
             report("PASS")
         } catch (error: Throwable) {

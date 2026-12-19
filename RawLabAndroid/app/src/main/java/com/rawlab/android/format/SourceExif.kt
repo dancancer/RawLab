@@ -3,6 +3,7 @@ package com.rawlab.android.format
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import com.rawlab.android.diagnostics.DiagnosticRegistry
+import com.rawlab.android.engine.NativeProcessor
 import kotlinx.coroutines.CancellationException
 import java.io.File
 import java.io.FileInputStream
@@ -29,11 +30,33 @@ internal object SourceExif {
 
     /** 只读标签。返回的 [SourceTags] 不能取缩略图，要缩略图用 [read]。 */
     fun readTags(file: File, purpose: String): SourceTags =
-        parse(file, purpose) { exif, truncated ->
-            val lensSerialNumber = exif.getAttribute(ExifInterface.TAG_LENS_SERIAL_NUMBER)
-                ?: ExifLensSerial.read(file)
-            SourceTags(exif, truncated, lensSerialNumber)
+        readTags(file, purpose, ::readNativeCaptureTags)
+
+    internal fun readTags(
+        file: File,
+        purpose: String,
+        nativeFallback: (File) -> Map<String, String>?,
+    ): SourceTags {
+        val (exif, truncated) = parse(file, purpose) { parsed, wasTruncated -> parsed to wasTruncated }
+        val nativeTags = if (truncated) {
+            try {
+                nativeFallback(file).orEmpty()
+            } catch (error: Throwable) {
+                if (error is CancellationException) throw error
+                Log.w(TAG, "Native capture metadata fallback failed for $purpose: ${error.javaClass.simpleName}")
+                emptyMap()
+            }
+        } else {
+            emptyMap()
         }
+        val lensSerialNumber = exif.getAttribute(ExifInterface.TAG_LENS_SERIAL_NUMBER)
+            ?: nativeTags[ExifInterface.TAG_LENS_SERIAL_NUMBER]
+            ?: ExifLensSerial.read(file)
+        return SourceTags(exif, truncated, lensSerialNumber, nativeTags)
+    }
+
+    private fun readNativeCaptureTags(file: File): Map<String, String>? =
+        NativeProcessor.extractCaptureMetadata(file)
 
     /** 与 [readTags] 相同，但读取失败（包括 OutOfMemoryError）都当作“没有元数据”；排队等待被取消时照常抛出。 */
     fun readTagsOrNull(file: File, purpose: String): SourceTags? =
@@ -100,15 +123,53 @@ internal class SourceTags(
     private val exif: ExifInterface,
     val truncated: Boolean,
     private val lensSerialNumber: String? = null,
+    private val nativeTags: Map<String, String> = emptyMap(),
 ) {
-    // truncated：读到上限就停了。上限之后的标签读不到；ExifInterface 也跳过了解析收尾（按尺寸挑出主图、
-    // 改正尺寸），图像尺寸和方向可能取自小预览图，不能当作原图的值。
-    fun getAttribute(tag: String): String? =
-        exif.getAttribute(tag) ?: if (tag == ExifInterface.TAG_LENS_SERIAL_NUMBER) lensSerialNumber else null
-    fun getAttributeInt(tag: String, defaultValue: Int): Int = exif.getAttributeInt(tag, defaultValue)
-    fun getAttributeDouble(tag: String, defaultValue: Double): Double = exif.getAttributeDouble(tag, defaultValue)
+    // truncated：ExifInterface 读到上限就停了。上限之后的拍摄/GPS 标签由原生核心按随机寻址补齐，
+    // 但 ExifInterface 跳过了解析收尾（按尺寸挑出主图、改正尺寸），图像尺寸和方向仍不能当作原图的值。
+    fun getAttribute(tag: String): String? {
+        if (tag == ExifInterface.TAG_LIGHT_SOURCE) {
+            nativeTags[tag]?.let { return it }
+        }
+        exif.getAttribute(tag)?.let { return it }
+        nativeTags[tag]?.let { return it }
+        return if (tag == ExifInterface.TAG_LENS_SERIAL_NUMBER) lensSerialNumber else null
+    }
+
+    fun getAttributeInt(tag: String, defaultValue: Int): Int {
+        if (tag == ExifInterface.TAG_LIGHT_SOURCE) {
+            nativeTags[tag]?.toIntOrNull()?.let { return it }
+        }
+        if (exif.getAttribute(tag) != null) return exif.getAttributeInt(tag, defaultValue)
+        return nativeTags[tag]?.toIntOrNull() ?: defaultValue
+    }
+
+    fun getAttributeDouble(tag: String, defaultValue: Double): Double {
+        if (tag == ExifInterface.TAG_LIGHT_SOURCE) {
+            nativeTags[tag]?.let { parseExifDouble(it)?.let { value -> return value } }
+        }
+        if (exif.getAttribute(tag) != null) return exif.getAttributeDouble(tag, defaultValue)
+        return nativeTags[tag]?.let(::parseExifDouble) ?: defaultValue
+    }
+
     val rotationDegrees: Int get() = exif.rotationDegrees
     val isFlipped: Boolean get() = exif.isFlipped
+
+    companion object {
+        internal fun parseExifDouble(raw: String): Double? {
+            val text = raw.trim()
+            if (text.isEmpty()) return null
+            val slash = text.indexOf('/')
+            if (slash > 0 && slash < text.length - 1) {
+                val num = text.substring(0, slash).trim().toDoubleOrNull() ?: return null
+                val den = text.substring(slash + 1).trim().toDoubleOrNull() ?: return null
+                if (!num.isFinite() || !den.isFinite() || den == 0.0) return null
+                val value = num / den
+                return if (value.isFinite()) value else null
+            }
+            return text.toDoubleOrNull()?.takeIf(Double::isFinite)
+        }
+    }
 }
 
 // 只暴露文件前 limit 字节，之后返回 EOF。继承 FileInputStream，ExifInterface 才会像直接读文件那样

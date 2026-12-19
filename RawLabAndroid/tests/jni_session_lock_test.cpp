@@ -1532,6 +1532,10 @@ sony2fuji_status sony2fuji_x3f_default_mode(const char*, sony2fuji_x3f_mode* m) 
     *m = SONY2FUJI_X3F_NORMAL;
     return SONY2FUJI_STATUS_OK;
 }
+sony2fuji_status sony2fuji_extract_capture_metadata_json(const char*, sony2fuji_blob* out_json_blob) {
+    sony2fuji_release_blob(out_json_blob);
+    return SONY2FUJI_STATUS_OK;
+}
 sony2fuji_status sony2fuji_analyze_image(const sony2fuji_buffer* buffer, sony2fuji_gpu_mode, uint32_t* counts,
     uint32_t* shadows, uint32_t* highlights, sony2fuji_buffer*) {
     if (buffer && gStallAnalyzeOnWidth > 0 && static_cast<int>(buffer->width) == gStallAnalyzeOnWidth) {

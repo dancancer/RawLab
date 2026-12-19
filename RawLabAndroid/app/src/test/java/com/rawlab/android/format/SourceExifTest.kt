@@ -31,17 +31,25 @@ class SourceExifTest {
     @Test fun tagsWithinTheFirst16MiBAreKeptButAReadNeverReaches32MiB() {
         val dir = java.nio.file.Files.createTempDirectory("rawlab-source-limit").toFile()
         try {
-            // 约定的是可观察的行为，不是内部常量：前 16 MiB 内的标签都读得到；32 MiB 处的 IFD 读不到，
-            // 也就是一次读取缓冲的源文件字节不到 32 MiB。
+            // 约定的是可观察的行为，不是内部常量：前 16 MiB 内的标签直接由 ExifInterface 读出且不触发原生回退；
+            // 32 MiB 处的 IFD 不会进入 ExifInterface 的 Java 堆缓冲，但 readTags 会经原生寻址补齐拍摄标签（#925）。
             val near = java.io.File(dir, "near.tif").also { SparseTiff.write(it, length = 80L shl 20, ifd0Offset = (16L shl 20) - 4096, nextIfdOffset = 0) }
             val far = java.io.File(dir, "far.tif").also { SparseTiff.write(it, length = 80L shl 20, ifd0Offset = 32L shl 20, nextIfdOffset = 0) }
-            val kept = SourceExif.readTags(near, "test")
+            val kept = SourceExif.readTags(near, "test") { error("non-truncated read must not invoke native fallback") }
             assertFalse(kept.truncated)
             assertEquals("TestMake", kept.getAttribute(ExifInterface.TAG_MAKE))
             assertEquals(SparseTiff.CAPTURE_TIME, kept.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL))
+            assertNull(SourceExif.read(far, "test") { it.getAttribute(ExifInterface.TAG_MAKE) })
             val cut = SourceExif.readTags(far, "test")
             assertTrue(cut.truncated)
-            assertNull(cut.getAttribute(ExifInterface.TAG_MAKE))
+            assertEquals("TestMake", cut.getAttribute(ExifInterface.TAG_MAKE))
+            assertEquals(SparseTiff.CAPTURE_TIME, cut.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL))
+            assertEquals(5.6, cut.getAttributeDouble(ExifInterface.TAG_F_NUMBER, 0.0), 1e-9)
+            assertEquals(1.0 / 250, cut.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, 0.0), 1e-9)
+            assertEquals(100, cut.getAttributeInt(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, 0))
+            val degraded = SourceExif.readTags(far, "test") { throw OutOfMemoryError("injected") }
+            assertTrue(degraded.truncated)
+            assertNull(degraded.getAttribute(ExifInterface.TAG_MAKE))
         } finally { dir.deleteRecursively() }
     }
 

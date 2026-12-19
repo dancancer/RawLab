@@ -210,6 +210,7 @@ set(CORE_SOURCES
     src/ffi/inspection_c.cpp
     src/ffi/scopes_ffi.cpp
     src/ffi/export_estimate_ffi.cpp
+    src/ffi/capture_metadata_c.cpp
     src/ffi/raw_focus_point_c.cpp
     src/ffi/sony2fuji_hdr.cpp
     src/ffi/store_c.cpp
@@ -2603,6 +2604,15 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LIBRARIES sony2fuji_core ${SONY2FUJI_TIFF_TARGET} ZLIB::ZLIB
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
         LABELS core recipe cli ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME capture_metadata
+        SOURCES tests/capture_metadata_tests.cpp
+        DEFINES TEST_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core ZLIB::ZLIB
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core cli ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
         NAME wide_gamut_export
