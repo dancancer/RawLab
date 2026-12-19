@@ -1058,8 +1058,15 @@ esac
         self.assertIn('[ "$(/usr/bin/readlink "$link")" = "$target" ] || die', mini)
         self.assertIn('"$SHELL_DIR" "$SHELL_DIR/bash" "$SHELL_DIR/tar" /Library/LaunchAgents "$AGENT"; do', mini)
         installer = (self.JIT / "install-jit-launcher.ps1").read_text()
-        self.assertIn(f"$pwsh = '{jit_launcher.WINDOWS_SHELL_DIRECTORY}\\pwsh.exe'", installer)
-        self.assertIn("foreach ($path in @($python, $Config, $pwsh))", installer)
+        self.assertIn(f"$bash = '{jit_launcher.WINDOWS_SHELL_DIRECTORY}\\bash.exe'", installer)
+        self.assertIn("$realBash = 'C:\\Program Files\\Git\\usr\\bin\\bash.exe'", installer)
+        self.assertIn("foreach ($path in @($python, $Config, $bash, $realBash))", installer)
+        self.assertIn("'scripts\\ci\\jit\\job-started-windows.sh' = 'job-started-windows.sh'", installer)
+        self.assertNotIn("'scripts\\ci\\jit\\job-started.ps1'", installer)
+        self.assertIn("if ($Root -match '\\s')", installer)
+        self.assertIn("/setowner Administrators", installer)
+        self.assertIn("$retired = Join-Path $Root 'job-started.ps1'", installer)
+        self.assertIn("if ($hookBytes -contains 13)", installer)
 
     def test_reinstalls_replace_files_without_a_moment_in_which_they_are_missing(self):
         # Round-3 review hint 4: a hook that starts during a reinstall must find the wrapper, the

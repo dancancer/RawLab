@@ -317,8 +317,8 @@ class DocumentTests(unittest.TestCase):
                     Host(directory, **{key: "/usr/bin/true"})
         self.assertEqual(launcher.installed_hook(False, here="/usr/local/libexec/rawlab-jit"),
                          "/usr/local/libexec/rawlab-jit/job-started.sh")
-        self.assertEqual(launcher.installed_hook(True, here="C:\\Program Files\\RawLab\\jit"),
-                         "C:\\Program Files\\RawLab\\jit\\job-started.ps1")
+        self.assertEqual(launcher.installed_hook(True, here="C:\\RawLabJIT"),
+                         "C:\\RawLabJIT\\job-started-windows.sh")
         self.assertEqual(launcher.Launcher({"pool": "apple"}).hook_wrapper,
                          str(Path(launcher.__file__).resolve().parent / "job-started.sh"))
 
@@ -615,28 +615,42 @@ class HookShellTests(unittest.TestCase):
                 (folder / "bash").write_text("")
             self.assertEqual(launcher.hook_shell(f"{empty}::{first}:{second}", False), str(first / "bash"))
             self.assertIsNone(launcher.hook_shell(f"{empty}:", False))
-        ps7 = "C:\\Program Files\\PowerShell\\7"
-        legacy = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0"
-        files = {f"{ps7}\\pwsh.exe", f"{legacy}\\powershell.exe", "C:\\ci\\pwsh.cmd", "C:\\ci\\pwsh.exe"}
+        git_bin = "C:\\Program Files\\Git\\bin"
+        wsl = "C:\\Windows\\System32"
+        files = {f"{git_bin}\\bash.exe", f"{git_bin}\\sh.exe", f"{wsl}\\bash.exe", "C:\\ci\\bash.cmd",
+                 "C:\\ci\\bash.exe", "C:\\ci\\sh.exe"}
 
         def shell(path, present=files):
             return launcher.hook_shell(path, True, exists=lambda candidate: candidate in present, isdir=lambda _: False)
 
-        # pwsh anywhere on PATH wins over powershell earlier on PATH; PATHEXT order inside a folder.
-        self.assertEqual(shell(f"{legacy};C:\\ci;{ps7}"), "C:\\ci\\pwsh.exe")
-        self.assertEqual(shell(f"{ps7};C:\\ci"), f"{ps7}\\pwsh.exe")
-        self.assertEqual(shell(f"C:\\ci;{legacy}", {f"{legacy}\\powershell.exe", "C:\\ci\\pwsh.cmd"}),
-                         "C:\\ci\\pwsh.cmd")
-        self.assertEqual(shell(f"{legacy}", {f"{legacy}\\powershell.exe"}), f"{legacy}\\powershell.exe")
+        # bash anywhere on PATH wins over sh earlier on PATH; PATHEXT order inside a folder.
+        self.assertEqual(shell(f"{wsl};C:\\ci;{git_bin}"), f"{wsl}\\bash.exe")
+        self.assertEqual(shell(f"C:\\ci;{git_bin}"), "C:\\ci\\bash.exe")
+        self.assertEqual(shell(f"{git_bin};C:\\ci"), f"{git_bin}\\bash.exe")
+        self.assertEqual(shell(f"C:\\ci;{git_bin}", {f"{git_bin}\\sh.exe", "C:\\ci\\bash.cmd"}),
+                         "C:\\ci\\bash.cmd")
+        self.assertEqual(shell(f"C:\\ci;{git_bin}", {f"{git_bin}\\sh.exe", "C:\\ci\\sh.exe"}), "C:\\ci\\sh.exe")
 
-    def test_only_powershell_7_from_its_own_folder_runs_a_windows_hook(self):
-        ps7 = launcher.WINDOWS_SHELL_DIRECTORY
-        self.assertEqual(launcher.shell_problems(f"{ps7}\\pwsh.exe", True, ps7), [])
-        self.assertEqual(launcher.shell_problems("c:/program files/powershell/7/PWSH.EXE", True, ps7), [])
-        for path in ("C:\\RawLabCI\\python312\\pwsh.exe", "C:\\RawLabCI\\rust\\cargo\\bin\\pwsh.cmd",
-                     "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", None):
+    def test_only_git_bash_from_its_own_folder_runs_a_windows_hook(self):
+        git_bin = launcher.WINDOWS_SHELL_DIRECTORY
+        self.assertEqual(launcher.shell_problems(f"{git_bin}\\bash.exe", True, git_bin, acl_check=lambda _p: []), [])
+        self.assertEqual(launcher.shell_problems("c:/program files/git/bin/BASH.EXE", True, git_bin,
+                                                 acl_check=lambda _p: []), [])
+        for path in ("C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+                     "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                     "C:\\Windows\\System32\\bash.exe",
+                     "C:\\RawLabCI\\python312\\bash.exe",
+                     "C:\\RawLabCI\\rust\\cargo\\bin\\bash.cmd",
+                     "C:\\Program Files\\Git\\bin\\sh.exe",
+                     None):
             with self.subTest(path=path):
-                self.assertTrue(launcher.shell_problems(path, True, ps7))
+                self.assertTrue(launcher.shell_problems(path, True, git_bin, acl_check=lambda _p: []))
+        # Even the right path is rejected if the shell directory isn't Git\bin or ACL check fails.
+        self.assertTrue(launcher.shell_problems(f"{git_bin}\\bash.exe", True, "C:\\RawLabCI\\shell",
+                                                acl_check=lambda _p: []))
+        self.assertTrue(launcher.shell_problems(
+            f"{git_bin}\\bash.exe", True, git_bin,
+            acl_check=lambda p: [f"{p} is not owned by an administrator"] if "usr\\bin" in p.lower() else []))
 
     @unittest.skipIf(NO_POSIX_PERMISSIONS, "POSIX permissions of a non-root account")
     def test_a_posix_hook_shell_must_be_the_root_owned_one_first_on_path(self):
@@ -750,7 +764,7 @@ class HookShellTests(unittest.TestCase):
                 host.launcher.serve()
         self.assertEqual(launcher.installed_shell_directory(False, here="/usr/local/libexec/rawlab-jit"),
                          "/usr/local/libexec/rawlab-jit/shell")
-        self.assertEqual(launcher.installed_shell_directory(True), "C:\\Program Files\\PowerShell\\7")
+        self.assertEqual(launcher.installed_shell_directory(True), "C:\\Program Files\\Git\\bin")
 
 
 class PidFileTests(unittest.TestCase):
@@ -926,6 +940,140 @@ class ReceiveTests(unittest.TestCase):
                          json.dumps(host.document(label="self-hosted", runner_name=name(suffix="111111"))).encode()):
                 self.assertIsNotNone(launcher.receive(host.config, io.BytesIO(data)))
             self.assertEqual(sorted(path.name for path in host.spool.iterdir()), [f"{name()}.job"])
+
+
+class WindowsHookLauncherTests(unittest.TestCase):
+    """Contracts for the Windows JIT launcher: refuses .ps1 hooks, non-admin shells/installs, and
+    shell-poisoning environment variables (runs on every OS)."""
+
+    WIN_CONFIG = {
+        "repository": REPO, "pool": "windows", "host": "winvm1", "slots": 2,
+        "spool": "C:\\RawLabCI\\jit\\spool", "runners_root": "C:\\RawLabCI\\jit\\runners",
+        "work_root": "C:\\RawLabCI\\work", "runner_archive": "C:\\RawLabCI\\jit\\actions-runner-win-x64.zip",
+        "runner_archive_sha256": "0" * 64, "runner_env": {"RAWLAB_CI_ROOT": "C:\\RawLabCI\\slot{slot}"},
+        "runner_path": ["C:\\RawLabCI\\python312", "C:\\Program Files\\PowerShell\\7", "C:\\Windows\\System32"],
+        "slot_dirs": ["C:\\RawLabCI\\slot{slot}"], "job_timeout": 3600, "max_age": 600, "poll": 2.0,
+    }
+    WIN_DOC = {
+        "version": 1, "repository": REPO, "pool": "windows", "host": "winvm1", "run_id": RUN,
+        "label": f"rawlab-windows-{RUN}", "runner_name": f"rawlab-jit-windows-winvm1-s1-{RUN}-abcdef",
+        "slot": 1, "work_folder": "C:\\RawLabCI\\work\\slot1", "created_at": 1,
+        "encoded_jit_config": jit_config(f"rawlab-jit-windows-winvm1-s1-{RUN}-abcdef", "C:\\RawLabCI\\work\\slot1"),
+    }
+
+    def test_windows_launcher_rejects_ps1_hooks_everywhere(self):
+        for bad_hook in ("C:\\RawLabJIT\\job-started.ps1", "C:\\RawLabJIT\\JOB-STARTED.PS1",
+                         "C:\\RawLabJIT\\job-started.cmd", "C:\\RawLabJIT\\job-started"):
+            with self.subTest(hook=bad_hook):
+                self.assertTrue(launcher.hook_problems(bad_hook, True))
+                with self.assertRaisesRegex(ValueError, r"\.sh"):
+                    launcher.runner_files(self.WIN_CONFIG, self.WIN_DOC, bad_hook,
+                                          "C:\\RawLabCI\\jit\\runners\\slot1.hook\\expected.json",
+                                          "C:\\Program Files\\Git\\bin;C:\\Windows\\System32")
+                win = launcher.Launcher(self.WIN_CONFIG, hook_wrapper=bad_hook, acl_check=lambda _p: [])
+                with self.assertRaisesRegex(RuntimeError, r"\.sh"):
+                    win.start(self.WIN_DOC)
+                with mock.patch.object(launcher, "hook_shell", return_value="C:\\Program Files\\Git\\bin\\bash.exe"), \
+                        self.assertRaisesRegex(RuntimeError, r"\.sh"):
+                    win.serve()
+        good_hook = "C:\\RawLabJIT\\job-started-windows.sh"
+        self.assertEqual(launcher.hook_problems(good_hook, True), [])
+        env_text = launcher.runner_files(self.WIN_CONFIG, self.WIN_DOC, good_hook,
+                                         "C:\\RawLabCI\\jit\\runners\\slot1.hook\\expected.json",
+                                         "C:\\Program Files\\Git\\bin;C:\\Windows\\System32")[".env"]
+        self.assertIn(f"ACTIONS_RUNNER_HOOK_JOB_STARTED={good_hook}\n", env_text)
+
+    def test_windows_shell_and_env_poisoning_variables_are_stripped(self):
+        for key in ("BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "MSYS", "CYGWIN",
+                    "POSIXLY_CORRECT", "SSH_CLIENT", "SSH2_CLIENT", "PATH", "PATHEXT"):
+            with self.subTest(key=key):
+                self.assertTrue(launcher.forbidden_env_name(key))
+        cleaned = launcher.child_environment({
+            "SystemRoot": "C:\\Windows", "BASH_ENV": "C:\\ci\\evil.sh", "ENV": "C:\\ci\\evil.sh",
+            "MSYS": "error_start:C:\\ci\\evil.exe", "CYGWIN": "error_start:C:\\ci\\evil.exe",
+            "POSIXLY_CORRECT": "1", "SSH_CLIENT": "192.168.88.248 22 22", "SSH2_CLIENT": "192.168.88.248 22 22",
+            "BASH_FUNC_foo%%": "() { :; }", "PATH": "C:\\ci", "PATHEXT": ".SH",
+        })
+        self.assertEqual(cleaned, {"SystemRoot": "C:\\Windows"})
+
+    def test_windows_acl_descriptor_accepts_admin_only_and_rejects_ci_writable(self):
+        allow = launcher.WINDOWS_ACCESS_ALLOWED_ACE_TYPE
+        rx = 0x001200A9
+        full = 0x001F01FF
+        write_data = 0x00000002
+        admin = "S-1-5-32-544"
+        system = "S-1-5-18"
+        trusted = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+        builtin_admin = "S-1-5-21-123456789-123456789-123456789-500"
+        users = "S-1-5-32-545"
+        everyone = "S-1-1-0"
+        auth_users = "S-1-5-11"
+        ci_user = "S-1-5-21-123456789-123456789-123456789-1002"
+        creator = launcher.WINDOWS_CREATOR_OWNER_SID
+        safe_aces = [
+            (allow, 0, full, admin),
+            (allow, 0, full, system),
+            (allow, 0, full, trusted),
+            (allow, launcher.WINDOWS_INHERIT_ONLY_ACE, full, creator),
+            (allow, 0, rx, users),
+            (allow, 0, rx, ci_user),
+        ]
+        for owner in (admin, system, trusted, builtin_admin):
+            with self.subTest(owner=owner):
+                self.assertEqual(launcher._windows_descriptor_problems("C:\\Program Files\\Git\\bin\\bash.exe",
+                                                                       owner, safe_aces), [])
+        for reason, owner, aces in (
+                ("CI account owns file", ci_user, safe_aces),
+                ("unknown owner", "", safe_aces),
+                ("null DACL", admin, None),
+                ("Users write access", admin, safe_aces + [(allow, 0, write_data, users)]),
+                ("Everyone full control", admin, safe_aces + [(allow, 0, full, everyone)]),
+                ("Authenticated Users write", admin, safe_aces + [(allow, 0, write_data, auth_users)]),
+                ("CI account write", admin, safe_aces + [(allow, 0, write_data, ci_user)]),
+                ("non-inherit-only CREATOR OWNER full", admin, [(allow, 0, full, admin), (allow, 0, full, creator)])):
+            with self.subTest(reason=reason):
+                self.assertTrue(launcher._windows_descriptor_problems("C:\\RawLabJIT\\job-started-windows.sh",
+                                                                       owner, aces), reason)
+
+    def test_windows_serve_and_job_path_reject_non_admin_hook_shell_or_install(self):
+        bad_shell = lambda p: [f"{p} grants write access to non-admin SID S-1-5-32-545"] if "git" in p.lower() else []
+        win = launcher.Launcher(self.WIN_CONFIG, hook_wrapper="C:\\RawLabJIT\\job-started-windows.sh",
+                                acl_check=bad_shell)
+        with mock.patch.object(launcher, "hook_shell", return_value="C:\\Program Files\\Git\\bin\\bash.exe"):
+            with self.assertRaisesRegex(RuntimeError, "non-admin SID"):
+                win.job_path(self.WIN_DOC)
+            with self.assertRaisesRegex(RuntimeError, "non-admin SID"):
+                win.serve()
+        bad_install = lambda p: [f"{p} is not owned by an administrator"] if "rawlabjit" in p.lower() else []
+        win_bad_install = launcher.Launcher(self.WIN_CONFIG, hook_wrapper="C:\\RawLabJIT\\job-started-windows.sh",
+                                            acl_check=bad_install)
+        with mock.patch.object(launcher, "hook_shell", return_value="C:\\Program Files\\Git\\bin\\bash.exe"), \
+                self.assertRaisesRegex(RuntimeError, "not owned by an administrator"):
+            win_bad_install.serve()
+
+
+@unittest.skipUnless(os.name == "nt", "Windows NTFS ACLs and Git Bash")
+class WindowsRealAclTests(unittest.TestCase):
+    """Real Win32 GetNamedSecurityInfoW verification on Windows hosts."""
+
+    def test_real_git_bash_passes_and_users_writable_directory_is_rejected(self):
+        git_bin = launcher.WINDOWS_SHELL_DIRECTORY
+        bash = f"{git_bin}\\bash.exe"
+        self.assertTrue(os.path.isfile(bash), f"Git for Windows bash must exist at {bash}")
+        self.assertEqual(launcher.shell_problems(bash, True, git_bin), [])
+        with tempfile.TemporaryDirectory(prefix="rawlab-acl-") as directory:
+            # *S-1-5-32-545 is BUILTIN\Users (locale-independent).
+            grant = subprocess.run(["icacls", directory, "/grant", "*S-1-5-32-545:(OI)(CI)F"],
+                                   capture_output=True, text=True, timeout=30)
+            self.assertEqual(grant.returncode, 0, grant.stdout + grant.stderr)
+            planted_bash = Path(directory, "bash.exe")
+            planted_bash.write_bytes(b"")
+            planted_hook = Path(directory, "job-started-windows.sh")
+            planted_hook.write_text("#!/bin/bash\nexit 0\n", encoding="ascii", newline="\n")
+            self.assertTrue(launcher._windows_acl_problems(directory))
+            self.assertTrue(launcher._windows_acl_problems(str(planted_bash)))
+            self.assertTrue(launcher.check_installed([str(planted_hook)]))
+            self.assertTrue(launcher.shell_problems(str(planted_bash), True, directory))
 
 
 if __name__ == "__main__":

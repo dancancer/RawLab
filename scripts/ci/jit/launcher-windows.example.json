@@ -1,7 +1,7 @@
 {
   "repository": "dancancer/RawLab",
   "pool": "windows",
-  "host": "ws125",
+  "host": "winvm1",
   "slots": 2,
   "spool": "C:\\RawLabCI\\jit\\spool",
   "runners_root": "C:\\RawLabCI\\jit\\runners",
