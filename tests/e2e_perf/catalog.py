@@ -100,7 +100,7 @@ TIER1_CASES: tuple[TestCaseSpec, ...] = (
     _t1("T1-F03-02", "F03", "sony2fuji_analyze_image with out_mask=nullptr returns identical histogram bins, black_count, white_count", ("CABI",), PARITY_ALWAYS, "lutools/tests/fixtures/golden-raster.png"),
     _t1("T1-F03-03", "F03", "Mac PreviewStatistics.analyze(..., includeClipping: false) returns clipping==nil and valid histogram/shadows/highlights", ("MAC",), POST_OPT_STRICT, "mac_probe.swift + DSC06251.ARW"),
     _t1("T1-F03-04", "F03", "Mac PreviewStatistics.analyze(..., includeClipping: true) returns non-nil CGImage matching C ABI clipping mask", ("MAC",), PARITY_ALWAYS, "mac_probe.swift + golden-raster.png"),
-    _t1("T1-F03-05", "F03", "RawLabMac/tests/histogram.sh passes end-to-end", ("MAC",), PARITY_ALWAYS, "RawLabMac/tests/histogram.sh"),
+    _t1("T1-F03-05", "F03", "RawLabMac/tests/rendering/histogram.sh passes end-to-end", ("MAC",), PARITY_ALWAYS, "RawLabMac/tests/rendering/histogram.sh"),
 
     # F04: Desktop/CLI GpuMode::Auto & MCP Session Reuse
     _t1("T1-F04-01", "F04", "sony2fuji_session_create default GPU config equals SONY2FUJI_GPU_AUTO on desktop", ("CABI",), POST_OPT_STRICT, "cabi_probe session default GPU backend probe"),
@@ -203,13 +203,13 @@ TIER1_CASES: tuple[TestCaseSpec, ...] = (
     # F18: Zero-Copy Display Pass-Through & Viewport/Crop Fixes
     _t1("T1-F18-01", "F18", "Mac IOSurface + CAMetalLayer SDR pass-through & metal_stats.mm GPU histogram match CPU (RMSE <= 1/255)", ("MAC", "CABI"), POST_OPT_STRICT, "mac_probe.swift + DSC06251.ARW"),
     _t1("T1-F18-02", "F18", "Mac 1:1 inspection uses ViewportTileCache + sony2fuji_pyramid_tiles (no 60MP full-res CGImage)", ("MAC",), POST_OPT_STRICT, "mac_probe.swift + viewport-preview.sh"),
-    _t1("T1-F18-03", "F18", "iOS ViewportRenderEngine level-0 tile slicing releases full-frame parent CGImage backing buffer", ("IOS",), POST_OPT_STRICT, "RawLab/tests/viewing-state.sh / ViewportRenderEngine"),
+    _t1("T1-F18-03", "F18", "iOS ViewportRenderEngine level-0 tile slicing releases full-frame parent CGImage backing buffer", ("IOS",), POST_OPT_STRICT, "RawLab/tests/ui/viewing-state.sh / ViewportRenderEngine"),
     _t1("T1-F18-04", "F18", "Windows D3DImage/DXGI & Android HardwareBuffer SDR display pass-through probes pass", ("WIN", "AND"), POST_OPT_STRICT, "remote_win 125 / RawLabAndroid"),
     _t1("T1-F18-05", "F18", "Core pyramid & inspection ABI (pyramid_level0_grid, inspection_render_overlay, viewport-preview.sh) passes", ("CABI", "MAC"), PARITY_ALWAYS, "viewport-preview.sh + cabi_probe"),
 
     # F19: 4-Platform 3-Stage Batch Export Pipeline
-    _t1("T1-F19-01", "F19", "Mac MacBatchExportRunner exports 4 RAWs cleanly with valid JPEG/PNG and journal (RawLabMac/tests/batch-export.sh)", ("MAC",), PARITY_ALWAYS, "4x linear-uncompressed.dng + RawLabMac/tests/batch-export.sh"),
-    _t1("T1-F19-02", "F19", "iOS BatchExportRunner (RawLab/tests/batch-export.sh), Windows BatchRunner & Android BatchRunner pass model tests", ("IOS", "WIN", "AND"), PARITY_ALWAYS, "Existing batch test suites"),
+    _t1("T1-F19-01", "F19", "Mac MacBatchExportRunner exports 4 RAWs cleanly with valid JPEG/PNG and journal (RawLabMac/tests/export/batch-export.sh)", ("MAC",), PARITY_ALWAYS, "4x linear-uncompressed.dng + RawLabMac/tests/export/batch-export.sh"),
+    _t1("T1-F19-02", "F19", "iOS BatchExportRunner (RawLab/tests/export/batch-export.sh), Windows BatchRunner & Android BatchRunner pass model tests", ("IOS", "WIN", "AND"), PARITY_ALWAYS, "Existing batch test suites"),
     _t1("T1-F19-03", "F19", "Mac 6-photo batch export runs with 3-stage pipeline overlap (wall_time <= 0.70 * serial_sum)", ("MAC", "CABI"), POST_OPT_STRICT, "6x DSC06251.ARW copies"),
     _t1("T1-F19-04", "F19", "Windows 3-stage BatchRunner exports 6 photos faster than serial (<= 0.75 * serial)", ("WIN",), POST_OPT_STRICT, "remote_win 125/207 6x RAW"),
     _t1("T1-F19-05", "F19", "3-stage batch export peak RSS remains bounded (<= 2.2x single-photo export RSS)", ("MAC", "CABI"), POST_OPT_STRICT, "6x DSC06251.ARW"),
@@ -347,7 +347,7 @@ TIER2_CASES: tuple[TestCaseSpec, ...] = (
     _t2("T2-F18-01", "F18", "Viewport ROI out of [0,1] or inverted (x1 <= x0) rejected cleanly with INVALID_ARGUMENT", ("CABI",), PARITY_ALWAYS, "Invalid sony2fuji_viewport_roi"),
     _t2("T2-F18-02", "F18", "Rapid photo switching (20 photos) under Mac/Win display cache evicts previous surface/tile caches", ("MAC", "WIN"), POST_OPT_STRICT, "mac_probe.swift / Win probe"),
     _t2("T2-F18-03", "F18", "Zooming 100% -> 400% -> Fit on Mac ViewportTileCache stays strictly under byteBudget", ("MAC",), POST_OPT_STRICT, "mac_probe.swift ViewportTileCache"),
-    _t2("T2-F18-04", "F18", "iOS level-0 tile slicing with out-of-bounds or 0x0 crop handles clamping without parent buffer pin", ("IOS",), POST_OPT_STRICT, "RawLab/tests/viewing-state.sh"),
+    _t2("T2-F18-04", "F18", "iOS level-0 tile slicing with out-of-bounds or 0x0 crop handles clamping without parent buffer pin", ("IOS",), POST_OPT_STRICT, "RawLab/tests/ui/viewing-state.sh"),
     _t2("T2-F18-05", "F18", "sony2fuji_detail_overlay_covers boundary zoom threshold check across 0.99x vs 1.0x", ("CABI",), PARITY_ALWAYS, "cabi_probe pyramid/detail"),
 
     # F19
@@ -359,7 +359,7 @@ TIER2_CASES: tuple[TestCaseSpec, ...] = (
 
     # F20
     _t2("T2-F20-01", "F20", "Rapid 100-tick slider updates + photo switch + cancel in Mac EditorModel prevents stale async commit", ("MAC",), PARITY_ALWAYS, "mac_probe.swift / mac-viewing.sh"),
-    _t2("T2-F20-02", "F20", "iOS EditorCoordinator preserves uncommitted drafts, anchors, and tool modes across transitions", ("IOS",), PARITY_ALWAYS, "RawLab/tests/editor-coordinator.sh"),
+    _t2("T2-F20-02", "F20", "iOS EditorCoordinator preserves uncommitted drafts, anchors, and tool modes across transitions", ("IOS",), PARITY_ALWAYS, "RawLab/tests/editing/editor-coordinator.sh"),
     _t2("T2-F20-03", "F20", "Windows MainWindow viewmodels handle null/empty workspace & missing photo gracefully", ("WIN",), PARITY_ALWAYS, "WpfModel + UnhandledExceptionWindowChecks"),
     _t2("T2-F20-04", "F20", "High-frequency @Observable mutations maintain thread-safe main-actor publication without crashes", ("MAC",), POST_OPT_STRICT, "mac_probe.swift @Observable concurrency"),
     _t2("T2-F20-05", "F20", "Reset all adjustments returns all @Observable / WPF VM properties to reset-scenarios-v1.json defaults", ("MAC", "IOS", "WIN"), PARITY_ALWAYS, "Shared/fixtures/reset-scenarios-v1.json"),

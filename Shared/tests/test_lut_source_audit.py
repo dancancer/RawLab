@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 
-spec = importlib.util.spec_from_file_location("audit", Path(__file__).parents[1] / "audit-lut-sources.py")
+spec = importlib.util.spec_from_file_location("audit", Path(__file__).parents[2] / "scripts/luts/audit-lut-sources.py")
 audit = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(audit)
 

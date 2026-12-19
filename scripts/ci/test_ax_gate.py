@@ -25,9 +25,9 @@ GATE = ROOT / "RawLabMac/tests/ax-gate.sh"
 # The shell-gated AXUIElement-based manual suites named by the ledger (B3/C rows) and
 # ci.md, as paths relative to the repo root.
 AX_SUITES = (
-    "RawLabMac/tests/hdr-rendition-ui.sh",
-    "RawLabMac/tests/color-grading-input-ui.sh",
-    "RawLabMac/tests/system-menu-language.sh",
+    "RawLabMac/tests/hdr/hdr-rendition-ui.sh",
+    "RawLabMac/tests/ui/color-grading-input-ui.sh",
+    "RawLabMac/tests/ui/system-menu-language.sh",
 )
 
 # The single reason line the gate prints when RAWLAB_REQUIRE_AX is set and AX is
@@ -60,7 +60,7 @@ class AxGateTests(unittest.TestCase):
                               f"{rel} must call rawlab_ax_gate, which exits on its own")
 
     def test_rendition_guard_keeps_the_shared_fail_reason_wording(self):
-        swift = (ROOT / "RawLabMac/tests/HDRRenditionUITests.swift").read_text(encoding="utf-8")
+        swift = (ROOT / "RawLabMac/tests/hdr/HDRRenditionUITests.swift").read_text(encoding="utf-8")
         self.assertIn(FAIL_REASON, swift,
                       "the second-layer Swift guard must keep the gate's one-line reason")
 
@@ -70,7 +70,7 @@ class AxGateTests(unittest.TestCase):
         shell = (ROOT / "RawLab/tests/ios-reset-entry-ui.sh").read_text(encoding="utf-8")
         self.assertNotIn("rawlab_ax_gate", shell,
                          "the mixed suite must compile and run its model checks unconditionally")
-        swift = (ROOT / "RawLab/tests/IOSResetEntryUITests.swift").read_text(encoding="utf-8")
+        swift = (ROOT / "RawLab/tests/ui/IOSResetEntryUITests.swift").read_text(encoding="utf-8")
         self.assertIn("AXIsProcessTrusted()", swift,
                       "the guard must read the same in-process API the gate probes")
         self.assertIn('environment["RAWLAB_REQUIRE_AX"]', swift,

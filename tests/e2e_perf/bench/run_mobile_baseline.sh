@@ -187,7 +187,7 @@ if [[ "$RUN_IOS" == "1" ]]; then
     IOS_PERF_OUT="$ROOT/.cache/tmp/ios-perf-baseline"
     rm -rf "$IOS_PERF_OUT"
     t0=$(ms_now)
-    if bash "$ROOT/RawLab/tests/preview-performance.sh" \
+    if bash "$ROOT/RawLab/tests/rendering/preview-performance.sh" \
         "$SIM_FW_DIR" \
         "$SIM_UDID" \
         "$DSC_RAW" \
@@ -214,11 +214,11 @@ if [[ "$RUN_IOS" == "1" ]]; then
                 -module-cache-path "$P_TEMP/module-cache" \
                 -import-objc-header "$ROOT/RawLab/RawLab/Support/RawLab-Bridging-Header.h" \
                 -Xcc -I"$ROOT/lutools/include" \
-                "$ROOT/Shared/Native/ProcessingMigrationNative.swift" "$ROOT/Shared/HSLTargetNative.swift" \
+                "$ROOT/Shared/RawLabAppleUI/ProcessingMigrationNative.swift" "$ROOT/Shared/RawLabAppleUI/HSLTargetNative.swift" \
                 "${HDR_SWIFT_SOURCES[@]}" \
                 "$PROC_ROOT/Sony2FujiProcessor.swift" "$PROC_ROOT/Errors/ProcessorError.swift" \
                 "$PROC_ROOT/Sony2FujiProcessor+Helpers.swift" "$PROC_ROOT/Sony2FujiProcessor+Lens.swift" \
-                "$ROOT/RawLab/tests/PreviewPerformanceTests.swift" "$P_TEMP/bridge.o" \
+                "$ROOT/RawLab/tests/rendering/PreviewPerformanceTests.swift" "$P_TEMP/bridge.o" \
                 -F "$HARNESS/Frameworks" -framework sony2fuji -lc++ \
                 -Xlinker -rpath -Xlinker @executable_path/Frameworks -o "$HARNESS/preview-performance"
             codesign --force --deep --sign - "$HARNESS" >/dev/null
@@ -232,7 +232,7 @@ if [[ "$RUN_IOS" == "1" ]]; then
     cp -R "$IOS_PERF_OUT" "$RESULT_DIR/ios_perf_artifacts" 2>/dev/null || true
 
     t0=$(ms_now)
-    if bash "$ROOT/RawLab/tests/ios-photo-previews.sh" "$SIM_UDID" >"$RESULT_DIR/ios_photo_previews.log" 2>&1; then
+    if bash "$ROOT/RawLab/tests/workspace/ios-photo-previews.sh" "$SIM_UDID" >"$RESULT_DIR/ios_photo_previews.log" 2>&1; then
         echo "PASS" > "$RESULT_DIR/ios_photo_previews_status"
     else
         echo "FAILED" > "$RESULT_DIR/ios_photo_previews_status"
@@ -241,7 +241,7 @@ if [[ "$RUN_IOS" == "1" ]]; then
     echo "$((t1 - t0))" > "$RESULT_DIR/ios_photo_previews_ms"
 
     t0=$(ms_now)
-    if bash "$ROOT/RawLab/tests/raw-unpack-export.sh" \
+    if bash "$ROOT/RawLab/tests/export/raw-unpack-export.sh" \
         "$ROOT/.cache/tmp/ios-derived-data/Build/Products/Debug-iphonesimulator/RawLab.app" \
         "$SIM_UDID" \
         "$DSC_RAW" >"$RESULT_DIR/ios_raw_unpack_export.log" 2>&1; then
@@ -254,7 +254,7 @@ if [[ "$RUN_IOS" == "1" ]]; then
 
     rm -rf "$ROOT/.cache/tmp/ios-viewing-render"
     t0=$(ms_now)
-    if RAWLAB_TEST_RAW="$DSC_RAW" bash "$ROOT/RawLab/tests/viewing-render.sh" \
+    if RAWLAB_TEST_RAW="$DSC_RAW" bash "$ROOT/RawLab/tests/rendering/viewing-render.sh" \
         "$SIM_UDID" \
         "$ROOT/.cache/tmp/ios-viewing-render" \
         "$SIM_FW_DIR/sony2fuji.framework" >"$RESULT_DIR/ios_viewing_render.log" 2>&1; then
@@ -339,7 +339,7 @@ data = {
         "viewing_render_ms": read_int("ios_viewing_render_ms"),
         "viewing_render_status": read_text("ios_viewing_render_status"),
         "pending_hardware": [
-            "RawLab/tests/hdr-batch.sh (requires physical HDR-capable iPhone)",
+            "RawLab/tests/hdr/hdr-batch.sh (requires physical HDR-capable iPhone)",
             "Physical iPhone A-series Metal GPU, Photos library, thermal/memory & Wi-Fi/SSH camera tests",
         ],
     },

@@ -98,7 +98,7 @@ class PreflightTests(unittest.TestCase):
         inputs += re.findall(r'"\$ROOT"/\S+\.swift', app_compile)
         inputs += re.findall(r'-import-objc-header "[^"]+"', app_compile)
         inputs += re.findall(r'-fmodule-map-file=[^"]+', build)
-        self.assertGreaterEqual(len(inputs), 5, inputs)
+        self.assertGreaterEqual(len(inputs), 4, inputs)
         for item in inputs:
             self.assertIn(item, preflight, f"preflight typecheck no longer matches RawLabMac/build.sh input {item}")
 

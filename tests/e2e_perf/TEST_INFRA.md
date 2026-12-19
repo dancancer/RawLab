@@ -87,7 +87,7 @@ All drivers operate exclusively through user-facing CLI, MCP stdio JSON-RPC, pub
   - Uses isolated temp directories (`--work-dir`, `RAWLAB_APPDATA_ROOT`, `CFFIXED_USER_HOME`) so `$HOME/Library/Application Support/RawLab` is never modified.
 - **Asset & Fixture Resolution ([config.py](config.py))**:
   - Shared external media (`DSC06251.ARW`, 73MP ARW, 46MP NEF, CR3, X-Trans RAF, 60MP DNG, `.X3F` under `raw-reference/`, `iphone12pro-12.dng` under `proraw-hdr/`, DualDn models under `ai-models/`) resolve through `git rev-parse --path-format=absolute --git-common-dir` -> `<common_root>/.cache/shared/`.
-  - `T1-F05-03` Legacy wavelet parity validates against [processing-wavelet-reference.json](../../lutools/tests/fixtures/processing-wavelet-reference.json) (`version: 1` golden pixels), and `T1-F19-01` invokes [RawLabMac/tests/batch-export.sh](../../RawLabMac/tests/batch-export.sh).
+  - `T1-F05-03` Legacy wavelet parity validates against [processing-wavelet-reference.json](../../lutools/tests/fixtures/processing-wavelet-reference.json) (`version: 1` golden pixels), and `T1-F19-01` invokes [RawLabMac/tests/export/batch-export.sh](../../RawLabMac/tests/export/batch-export.sh).
 
 ---
 

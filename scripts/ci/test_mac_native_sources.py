@@ -11,26 +11,26 @@ COMPILE_LIB = ROOT / "RawLabMac/tests/lib/compile.sh"
 # Every full-source Mac harness (including the 4 harnesses previously bypassing
 # mac-native-sources.sh) must route through RawLabMac/tests/lib/compile.sh.
 HARNESSES = (
-    "ai-batch-native",
-    "ai-denoise",
-    "batch-import-presentation",
-    "compact-controls-presentation",
-    "geometry-render",
-    "geometry-viewport",
-    "mac-perspective-integration",
-    "mac-straighten-preview",
+    "ai/ai-batch-native",
+    "ai/ai-denoise",
+    "export/batch-import-presentation",
+    "ui/compact-controls-presentation",
+    "rendering/geometry-render",
+    "editing/geometry-viewport",
+    "editing/mac-perspective-integration",
+    "editing/mac-straighten-preview",
     "mac-ui-smoke",
-    "mac-viewing-model",
-    "photo-effects-presentation",
-    "progressive-render",
-    "update-ui",
-    "viewport-preview",
-    "x3f-workflow",
+    "ui/mac-viewing-model",
+    "ui/photo-effects-presentation",
+    "rendering/progressive-render",
+    "updates/update-ui",
+    "rendering/viewport-preview",
+    "rendering/x3f-workflow",
 )
 # The shared native sources the breaking commits added (HDRDisplay moved into RawLabKit).
 DRIFT_SOURCES = (
-    "Shared/Native/HDRPresentation.swift",
-    "Shared/Native/HDRImage.swift",
+    "Shared/RawLabAppleUI/HDRPresentation.swift",
+    "Shared/RawLabAppleUI/HDRImage.swift",
 )
 
 
@@ -58,11 +58,10 @@ class MacHarnessSourceListTests(unittest.TestCase):
     def test_shared_list_resolves_every_shared_swift_source(self):
         self.assertTrue(LIST.is_file(), "Shared harness source list is missing")
         resolved = resolved_shared_sources()
-        on_disk = sorted(list((ROOT / "Shared").glob("*.swift"))
-                         + list((ROOT / "Shared/Native").glob("*.swift")))
+        on_disk = sorted((ROOT / "Shared/RawLabAppleUI").glob("*.swift"))
         self.assertEqual(resolved, on_disk,
-                         "the shared list must cover Shared/ and Shared/Native/ exactly; "
-                         "add new Shared/Native files to Shared/tests/mac-native-sources.sh")
+                         "the shared list must cover Shared/RawLabAppleUI/ exactly; "
+                         "add new Shared/RawLabAppleUI files to Shared/tests/mac-native-sources.sh")
 
     def test_shared_list_covers_the_hdr_drift_sources(self):
         resolved = {str(p.relative_to(ROOT)) for p in resolved_shared_sources()}
@@ -104,7 +103,9 @@ class MacHarnessSourceListTests(unittest.TestCase):
 
     def test_every_full_source_harness_covers_native_and_hdr_header(self):
         candidates = []
-        for script in sorted((ROOT / "RawLabMac/tests").glob("*.sh")):
+        for script in sorted((ROOT / "RawLabMac/tests").rglob("*.sh")):
+            if script.parent.name == "lib":
+                continue
             text = script.read_text(encoding="utf-8")
             self.assertNotIn('find "$ROOT/RawLabMac/Sources" -name \'*.swift\'', text,
                              f"{script.name}: must use rawlab_mac_full_app_sources instead of raw find")
@@ -122,7 +123,7 @@ class MacHarnessSourceListTests(unittest.TestCase):
         self.assertGreaterEqual(len(candidates), len(HARNESSES))
 
     def test_subset_harness_shares_the_native_list_and_header(self):
-        text = (ROOT / "RawLabMac/tests/mac-geometry-draft.sh").read_text(encoding="utf-8")
+        text = (ROOT / "RawLabMac/tests/editing/mac-geometry-draft.sh").read_text(encoding="utf-8")
         self.assertIn('source "$ROOT/Shared/tests/mac-native-sources.sh"', text)
         self.assertIn('"${MAC_NATIVE_SWIFT_SOURCES[@]}"', text)
         self.assertIn('"$MAC_NATIVE_BRIDGING_HEADER"', text)

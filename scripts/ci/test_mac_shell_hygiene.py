@@ -75,7 +75,9 @@ class AppleShellHygieneTests(unittest.TestCase):
     def test_all_apple_test_scripts_pass_hygiene_lint(self):
         violations = []
         for directory in (MAC_TESTS, IOS_TESTS, SHARED_TESTS):
-            for script in sorted(directory.glob("*.sh")):
+            for script in sorted(directory.rglob("*.sh")):
+                if script.parent.name == "lib":
+                    continue
                 rel = str(script.relative_to(ROOT))
                 violations.extend(lint_apple_test_script(rel, script.read_text(encoding="utf-8")))
         self.assertEqual(violations, [], "\n".join(violations))
@@ -187,7 +189,7 @@ class AppleShellHygieneTests(unittest.TestCase):
             base_env["PATH"] = f"{tools}:{base_env['PATH']}"
 
             # Explicit SDKROOT short-circuits without invoking xcrun
-            for helper_rel in ("scripts/ci/apple-sdk-env.sh", "RawLabMac/build-env.sh"):
+            for helper_rel in ("scripts/ci/apple-sdk-env.sh", "RawLabMac/scripts/build-env.sh"):
                 with self.subTest(helper=helper_rel, case="sdkroot"):
                     res_sdk = subprocess.run(
                         [
@@ -279,11 +281,11 @@ class AppleShellHygieneTests(unittest.TestCase):
             })
 
             cases = (
-                ("RawLabMac/tests/wavelet-render.sh", ["/unused/raw"], True),
-                ("RawLabMac/tests/ai-denoise.sh", [], True),
-                ("RawLabMac/tests/usage-privacy-presentation.sh", [], False),
-                ("RawLab/tests/editor-coordinator.sh", [], False),
-                ("RawLab/tests/adjustment-scale.sh", [], False),
+                ("RawLabMac/tests/rendering/wavelet-render.sh", ["/unused/raw"], True),
+                ("RawLabMac/tests/ai/ai-denoise.sh", [], True),
+                ("RawLabMac/tests/workspace/usage-privacy-presentation.sh", [], False),
+                ("RawLab/tests/editing/editor-coordinator.sh", [], False),
+                ("RawLab/tests/editing/adjustment-scale.sh", [], False),
             )
             for rel, extra_args, expects_build_dir in cases:
                 with self.subTest(script=rel, target="14.0"):

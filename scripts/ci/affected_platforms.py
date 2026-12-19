@@ -71,10 +71,10 @@ CORE_INPUT_FILES = {
     "Shared/fixtures/hdr-display-goldens-v1.json",
     "scripts/ci/check_ctest_inventory.py", "scripts/ci/requirements.txt", "scripts/ci/apple-sdk-env.sh",
     "scripts/ci/prepare-rust.sh", "scripts/ci/native_cache.py",
-    "RawLabMac/build.sh", "RawLabMac/build-env.sh", "RawLabMac/release-config.sh",
-    "RawLabMac/build-dependencies.sh", "RawLabMac/build-chroma-dependency.sh",
-    "RawLabMac/build-wavelet-dependency.sh", "RawLabMac/build-tiff-dependency.sh",
-    "RawLabMac/build-lens-dependency.sh",
+    "RawLabMac/build.sh", "RawLabMac/scripts/build-env.sh", "RawLabMac/scripts/release-config.sh",
+    "RawLabMac/scripts/build-dependencies.sh", "RawLabMac/scripts/build-chroma-dependency.sh",
+    "RawLabMac/scripts/build-wavelet-dependency.sh", "RawLabMac/scripts/build-tiff-dependency.sh",
+    "RawLabMac/scripts/build-lens-dependency.sh",
 }
 CORE_INPUT_PREFIXES = ("Shared/BundledLooks/",)
 CORE_EXCLUDED_PREFIXES = ("lutools/platform/ios/",)
@@ -168,7 +168,7 @@ CACHE_KEY_INPUTS = (
     "lutools/cmake/**/*.json", "lutools/cmake/**/*.in", "lutools/cmake/**/*.inc",
     "lutools/third_party/rawspeed-camera-calibration.inc", "lutools/third_party/lensfun/*.*",
     "lutools/third_party/nikon_he/*", "lutools/third_party/libraw/*",
-    "RawLabMac/build*.sh", "RawLabWindows/build.ps1", "RawLabWindows/native/CMakeLists.txt",
+    "RawLabMac/build.sh", "RawLabMac/scripts/build*.sh", "RawLabWindows/build.ps1", "RawLabWindows/native/CMakeLists.txt",
     "RawLabAndroid/app/src/main/cpp/CMakeLists.txt", "RawLabAndroid/*.gradle.kts",
     "RawLabAndroid/app/build.gradle.kts", "RawLabAndroid/gradle.properties",
     "RawLabAndroid/gradle/wrapper/gradle-wrapper.properties", "lutools/platform/ios/build-framework.sh",

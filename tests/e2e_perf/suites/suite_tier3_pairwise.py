@@ -1330,7 +1330,7 @@ def test_t3_16(e2e_config, mac_probe, phase) -> None:
     repo = e2e_config.effective_repo_root
     apple_sources = [
         *list((repo / "RawLabMac/Sources").rglob("*.swift")),
-        *list((repo / "Shared/Native").rglob("*.swift")),
+        *list((repo / "Shared/RawLabAppleUI").rglob("*.swift")),
     ]
     mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
     cabi_hdr = (repo / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")
@@ -1404,7 +1404,7 @@ def test_t3_17(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
     repo = e2e_config.effective_repo_root
     apple_sources = [
         *list((repo / "RawLabMac/Sources").rglob("*.swift")),
-        *list((repo / "Shared/Native").rglob("*.swift")),
+        *list((repo / "Shared/RawLabAppleUI").rglob("*.swift")),
     ]
     mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
     uses_tile_cache = "ViewportTileCache" in mac_sources and "sony2fuji_pyramid_tiles" in mac_sources
@@ -1421,7 +1421,7 @@ def test_t3_17(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
         assert geo_force.ok and geo_force.data.get("backend") in ("metal", "d3d11"), geo_force.data
         assert roi_auto.ok and roi_auto.data.get("roi_active") is True, roi_auto.data
         assert uses_tile_cache, (
-            "Mac 1:1 inspection (RawLabMac/Sources + Shared/Native) does not wire ViewportTileCache + sony2fuji_pyramid_tiles"
+            "Mac 1:1 inspection (RawLabMac/Sources + Shared/RawLabAppleUI) does not wire ViewportTileCache + sony2fuji_pyramid_tiles"
         )
 
     phase.strict_gate(
@@ -1884,7 +1884,7 @@ def test_t3_23(e2e_config, mac_probe, phase) -> None:
     repo = e2e_config.effective_repo_root
     apple_sources = [
         *list((repo / "RawLabMac/Sources").rglob("*.swift")),
-        *list((repo / "Shared/Native").rglob("*.swift")),
+        *list((repo / "Shared/RawLabAppleUI").rglob("*.swift")),
     ]
     mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
     cabi_hdr = (repo / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")

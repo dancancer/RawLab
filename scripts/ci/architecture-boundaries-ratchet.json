@@ -11,10 +11,9 @@
     "RawLabAndroid/app/src/main/java/com/rawlab/android/settings/HslTargetAdjustment.kt": 1,
     "RawLabWindows/Core/HslTargetAdjustment.cs": 1,
     "RawLabWindows/Rendering/RenderEngine.cs": 1,
-    "Shared/Native/HDRCanvas.swift": 3,
+    "Shared/RawLabAppleUI/HDRCanvas.swift": 3,
     "Shared/RawLabKit/ToneCurveInteraction.swift": 1,
     "Shared/RawLabNative/CoreMaskOverlayBackend.swift": 1,
-    "Shared/generate-cleanroom-kodak-luts.py": 2,
     "tools/film-data/film_data/calibration_tables.py": 1,
     "tools/film-data/film_data/spectral_model.py": 4
   }

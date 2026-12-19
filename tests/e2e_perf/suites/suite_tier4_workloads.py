@@ -213,7 +213,7 @@ def test_t4_01(e2e_config, cabi_driver, mac_probe, e2e_tmp, phase) -> None:
     repo = e2e_config.effective_repo_root
     apple_sources = [
         *list((repo / "RawLabMac/Sources").rglob("*.swift")),
-        *list((repo / "Shared/Native").rglob("*.swift")),
+        *list((repo / "Shared/RawLabAppleUI").rglob("*.swift")),
     ]
     joined_mac = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
     has_iosurface = ("IOSurface" in joined_mac) and ("CAMetalLayer" in joined_mac or "MTKView" in joined_mac)
@@ -1032,7 +1032,7 @@ def test_t4_07(e2e_config, cabi_driver, mac_probe, client_runners, e2e_tmp, phas
     repo = e2e_config.effective_repo_root
     apple_sources = [
         *list((repo / "RawLabMac/Sources").rglob("*.swift")),
-        *list((repo / "Shared/Native").rglob("*.swift")),
+        *list((repo / "Shared/RawLabAppleUI").rglob("*.swift")),
     ]
     joined_mac = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
     has_iosurface = ("IOSurface" in joined_mac) and ("CAMetalLayer" in joined_mac or "MTKView" in joined_mac)
