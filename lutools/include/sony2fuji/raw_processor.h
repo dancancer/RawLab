@@ -245,6 +245,7 @@ public:
     bool supportsCameraHDRCaptureSharpening() const;
     bool supportsDualDemosaicSource() const;
     bool isDisplayReferred() const;
+    bool isMonochrome() const;
     const std::string& getLastError() const;
     static ErrorCode readLensMetadata(const std::string& filepath, LensMetadata& metadata);
     LensCorrectionReport getLensCorrectionReport() const;

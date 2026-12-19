@@ -1105,6 +1105,7 @@ public:
     }
     bool supportsDualDemosaicSource() const { return sourceReady_ && supportsDualDemosaicSource_; }
     bool isDisplayReferred() const { return displayReferred_; }
+    bool isMonochrome() const { return sourceReady_ && monochromeSource_; }
     const std::string& getLastError() const { return lastError_; }
     LensCorrectionReport getLensCorrectionReport() const { return lensReport_; }
     RAWCaptureSharpeningReport getCaptureSharpeningReport() const { return lastCaptureSharpening_; }
@@ -1954,6 +1955,7 @@ private:
         asShotWbMul_ = {1.0f, 1.0f, 1.0f};
         bayerSource_ = false;
         xTransSource_ = false;
+        monochromeSource_ = false;
         cfaKind_ = RawCfaKind::Unknown;
         supportsCaptureSharpeningSource_ = false;
         supportsDualDemosaicSource_ = false;
@@ -2066,6 +2068,7 @@ private:
         profileSourceSnapshot_ = buildProfileCompatibilitySnapshot(data);
         bayerSource_ = data.idata.colors == 3 && data.idata.filters > 1000 && !data.idata.is_foveon;
         xTransSource_ = data.idata.colors == 3 && data.idata.filters == 9 && !data.idata.is_foveon;
+        monochromeSource_ = data.idata.colors == 1;
         width_ = data.sizes.width;
         height_ = data.sizes.height;
         // Save the oriented canvas while LibRaw still has the full-resolution source geometry.
@@ -2284,6 +2287,7 @@ private:
     bool asShotWbValid_ = false;
     bool bayerSource_ = false;
     bool xTransSource_ = false;
+    bool monochromeSource_ = false;
     RawCfaKind cfaKind_ = RawCfaKind::Unknown;
     bool supportsCaptureSharpeningSource_ = false;
     bool supportsDualDemosaicSource_ = false;
@@ -2463,6 +2467,7 @@ ErrorCode RAWProcessor::estimatePreviewExposure(const RAWProcessOptions& options
 }
 
 bool RAWProcessor::isDisplayReferred() const { return pImpl_->isDisplayReferred(); }
+bool RAWProcessor::isMonochrome() const { return pImpl_->isMonochrome(); }
 const std::string& RAWProcessor::getLastError() const { return pImpl_->getLastError(); }
 
 ErrorCode RAWProcessor::readBayerSource(const RAWProcessOptions& options, RAWBayerSource& output) {

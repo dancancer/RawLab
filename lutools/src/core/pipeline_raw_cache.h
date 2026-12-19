@@ -24,6 +24,7 @@ struct PipelineRawCache {
         X3fMode x3fMode = X3fMode::Legacy;
         RawExposureMode exposureMode = RawExposureMode::Scene;
         bool calibrated = false;
+        bool monochrome = false;
         float temperature = 0.0f;
         float tint = 0.0f;
     };
