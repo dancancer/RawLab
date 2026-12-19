@@ -4,6 +4,7 @@
 }
 
 -keep class com.rawlab.android.engine.NativeProcessor { *; }
+-keep class com.rawlab.android.engine.NativeMemoryHintBridge { *; }
 -keep class com.rawlab.android.engine.NativeLookBridge { *; }
 -keep class com.rawlab.android.engine.NativeDcpBridge { *; }
 -keep class com.rawlab.android.engine.NativeHDRBridge { *; }

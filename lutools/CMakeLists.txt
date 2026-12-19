@@ -528,6 +528,13 @@ if(BUILD_TESTING AND NOT IOS)
         LIBRARIES sony2fuji_core
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    rawlab_add_test(
+        NAME mobile_memory_budget
+        SOURCES tests/mobile_memory_budget_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core
+        LABELS core gpu ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
     if(SONY2FUJI_ENABLE_GPU AND WIN32)
         # Hardware adapter required; each run is its own process because the HDR context
         # reads the switch once, when it creates its device.
@@ -1831,7 +1838,8 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             src/core/photo_calibration.cpp src/core/photo_point_color.cpp src/core/photo_selective_color.cpp
             src/core/photo_bw_mixer.cpp src/core/photo_sharpen_v2.cpp src/core/photo_defringe.cpp
             src/core/photo_film_optics.cpp src/core/photo_local_masks.cpp src/core/photo_spot_heal.cpp
-            src/core/photo_geometry.cpp src/core/analog_registry.cpp src/core/analog_loader.cpp)
+            src/core/photo_geometry.cpp src/core/analog_registry.cpp src/core/analog_loader.cpp
+            src/gpu/gpu_memory_budget.cpp src/core/gpu_execution_plan.cpp src/core/photo_gpu_stages.cpp)
         rawlab_add_test(
             NAME gpu_gles_photo_pixel
             TARGET gles_photo_pixel_tests

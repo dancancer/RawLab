@@ -185,11 +185,12 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
     // 所以按最大缓冲比较与原逐项比较等价。例外是 guided 条带：宽图至少保留 64 行，可超过 16 MiB，
     // 而旧规则从不比较它，所以这里把它排除在外，能分带的配方才与改动前选得一样。总量和单资源上限仍计入它。
     // 预算为 0 表示未知（例如 DXGI 报告显存为 0 且 QueryVideoMemoryInfo 不可用），未知的一项不据此放行。
+    const bool mobileBudget = isMobileBudgetSource(budget.source);
     const bool legacyResident = budget.legacyResidentBufferBytes > 0 &&
         legacyLargestBufferBytes <= budget.legacyResidentBufferBytes;
     const bool fitsTotal = budget.residentBudgetBytes > 0 && plan.residentDeviceBytes <= budget.residentBudgetBytes;
     const bool fitsBuffer = budget.maxBufferBytes > 0 && plan.residentLargestBufferBytes <= budget.maxBufferBytes;
-    // #933 G5：运行期设备显存不足后只在 >= minTier 的层级里选；minTier 为 T0 时下面的规则与 G2/G3/G4 一致。
+    // #933 G5：运行期设备显存不足后只在 >= minTier 的层级里选；minTier 为 T0 时下面的规则与 G2/G3/G4/G7 一致。
     const bool allowResident = minTier <= GpuExecutionTier::Resident;
     const bool allowPartial = minTier <= GpuExecutionTier::PartialResident;
     const bool allowBanded = minTier <= GpuExecutionTier::Banded;
@@ -199,17 +200,26 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
         plan.plannedPeakBytes = peak;
         return plan;
     };
-    if (allowResident && (legacyResident || (!plan.bandable && fitsTotal && fitsBuffer))) {
+    // 移动端统一内存（iOS jetsam / Android LMK）：常驻总量绝不可绕过 residentBudgetBytes；
+    // 桌面 D3D11 维持原有规则，旧单缓冲常驻判定保持不变。
+    const bool fitsResidentRule = mobileBudget
+        ? (fitsTotal && fitsBuffer && (!plan.bandable || legacyResident))
+        : (legacyResident || (!plan.bandable && fitsTotal && fitsBuffer));
+    if (allowResident && fitsResidentRule) {
         return finish(GpuExecutionTier::Resident, GpuPlanLimit::None, plan.residentDeviceBytes);
     }
-    const bool bandedFitsTotal = budget.residentBudgetBytes == 0 ||
-        plan.bandedDeviceBytes <= budget.residentBudgetBytes;
-    const bool bandedFitsBuffer = budget.maxBufferBytes == 0 ||
-        bandedMaxSingleBuffer <= budget.maxBufferBytes;
+    const bool bandedFitsTotal = mobileBudget
+        ? (budget.residentBudgetBytes > 0 && plan.bandedDeviceBytes <= budget.residentBudgetBytes)
+        : (budget.residentBudgetBytes == 0 || plan.bandedDeviceBytes <= budget.residentBudgetBytes);
+    const bool bandedFitsBuffer = mobileBudget
+        ? (budget.maxBufferBytes > 0 && bandedMaxSingleBuffer <= budget.maxBufferBytes)
+        : (budget.maxBufferBytes == 0 || bandedMaxSingleBuffer <= budget.maxBufferBytes);
+    const GpuPlanLimit bandedLimit = (!mobileBudget || fitsTotal)
+        ? GpuPlanLimit::LegacyBuffer : GpuPlanLimit::ResidentTotal;
     // 从 T1 起选（T0 运行期显存不足）时能分带的配方也先试 T1，否则能分带的配方只在 T0 与 T2 之间选。
     if (plan.bandable && minTier != GpuExecutionTier::PartialResident) {
         if (allowBanded && bandedFitsTotal && bandedFitsBuffer) {
-            return finish(GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer, plan.bandedDeviceBytes);
+            return finish(GpuExecutionTier::Banded, bandedLimit, plan.bandedDeviceBytes);
         }
         return finish(GpuExecutionTier::Unsupported,
             bandedFitsTotal ? GpuPlanLimit::BufferSize : GpuPlanLimit::ResidentTotal, plan.bandedDeviceBytes);

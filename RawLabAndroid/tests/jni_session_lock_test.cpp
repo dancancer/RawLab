@@ -1,4 +1,5 @@
 #include "../app/src/main/cpp/jni_internal.h"
+#include "gpu/gpu_memory_budget.h"
 #include <spng.h>
 #include <lcms2.h>
 
@@ -27,6 +28,12 @@
 
 extern "C" {
 jlong JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeCreate(JNIEnv*, jobject, jint);
+void JNICALL Java_com_rawlab_android_engine_NativeMemoryHintBridge_nativeSetMemoryHint(
+    JNIEnv*, jclass, jlong, jlong, jlong, jboolean, jint);
+void JNICALL Java_com_rawlab_android_engine_NativeMemoryHintBridge_nativeSetTrimLevel(
+    JNIEnv*, jclass, jint);
+void JNICALL Java_com_rawlab_android_engine_NativeMemoryHintBridge_nativeClearMemoryHint(
+    JNIEnv*, jclass);
 void JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeDestroy(JNIEnv*, jobject, jlong);
 jlong JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeCancellationGeneration(JNIEnv*, jobject, jlong);
 void JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeCancelPreview(JNIEnv*, jobject, jlong);
@@ -4102,6 +4109,34 @@ void testFileDetectJniRoundTrip() {
     std::cout << "PASS: testFileDetectJniRoundTrip" << std::endl;
 }
 
+void testAndroidMemoryHintJniRoundTrip() {
+    Java_com_rawlab_android_engine_NativeMemoryHintBridge_nativeClearMemoryHint(nullptr, nullptr);
+    require(!sony2fuji::currentAndroidMemoryHint().valid, "clear must reset Android memory hint");
+
+    Java_com_rawlab_android_engine_NativeMemoryHintBridge_nativeSetMemoryHint(
+        nullptr, nullptr, 1024LL * 1024 * 1024, 256LL * 1024 * 1024, 6LL * 1024 * 1024 * 1024, JNI_FALSE, 10);
+    auto h = sony2fuji::currentAndroidMemoryHint();
+    require(h.valid && h.availMemBytes == (1024ULL << 20) && h.thresholdBytes == (256ULL << 20) &&
+            h.totalMemBytes == (6ULL << 30) && !h.lowMemory && h.trimLevel == 10,
+        "nativeSetMemoryHint must populate sony2fuji::AndroidMemoryHint accurately");
+
+    Java_com_rawlab_android_engine_NativeMemoryHintBridge_nativeSetTrimLevel(nullptr, nullptr, 15);
+    h = sony2fuji::currentAndroidMemoryHint();
+    require(h.valid && h.trimLevel == 15, "nativeSetTrimLevel must update trimLevel");
+
+    // Negative inputs must clamp safely to 0 without unsigned underflow.
+    Java_com_rawlab_android_engine_NativeMemoryHintBridge_nativeSetMemoryHint(
+        nullptr, nullptr, -100, -50, -1, JNI_TRUE, -5);
+    h = sony2fuji::currentAndroidMemoryHint();
+    require(h.valid && h.availMemBytes == 0 && h.thresholdBytes == 0 &&
+            h.totalMemBytes == 0 && h.lowMemory && h.trimLevel == 0,
+        "negative JNI inputs must clamp to 0 safely");
+
+    Java_com_rawlab_android_engine_NativeMemoryHintBridge_nativeClearMemoryHint(nullptr, nullptr);
+    require(!sony2fuji::currentAndroidMemoryHint().valid, "final clear must leave hint unset");
+    std::cout << "PASS: testAndroidMemoryHintJniRoundTrip" << std::endl;
+}
+
 } // namespace
 
 int main() {
@@ -4139,6 +4174,7 @@ int main() {
         {"testSdrDisplayHardwareBufferAndConcurrencyJni", testSdrDisplayHardwareBufferAndConcurrencyJni},
         {"testHdrOomMemoryShortfallMarshalling", testHdrOomMemoryShortfallMarshalling},
         {"testFileDetectJniRoundTrip", testFileDetectJniRoundTrip},
+        {"testAndroidMemoryHintJniRoundTrip", testAndroidMemoryHintJniRoundTrip},
     };
     int failures = 0;
     for (const auto& c : cases) {

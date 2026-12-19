@@ -59,6 +59,7 @@ CORE_CXXFLAGS=(
 "$CXX" "${CORE_CXXFLAGS[@]}" -c "$ROOT/lutools/src/ffi/sony_ptpip_c.cpp" -o "$TMP/sony_ptpip_c.o"
 "$CXX" "${CORE_CXXFLAGS[@]}" -c "$ROOT/lutools/src/core/file_detect.cpp" -o "$TMP/file_detect.o"
 "$CXX" "${CORE_CXXFLAGS[@]}" -c "$ROOT/lutools/src/ffi/file_detect_c.cpp" -o "$TMP/file_detect_c.o"
+"$CXX" "${CORE_CXXFLAGS[@]}" -c "$ROOT/lutools/src/gpu/gpu_memory_budget.cpp" -o "$TMP/gpu_memory_budget.o"
 "$CXX" "${CXXFLAGS[@]}" -c "$ROOT/RawLabAndroid/app/src/main/cpp/jni_sdr.cpp" -o "$TMP/jni_sdr.o"
 "$CXX" "${CXXFLAGS[@]}" -c "$ROOT/RawLabAndroid/app/src/main/cpp/jni_sdr_display.cpp" -o "$TMP/jni_sdr_display.o"
 "$CXX" "${CXXFLAGS[@]}" -c "$ROOT/RawLabAndroid/app/src/main/cpp/jni_hdr.cpp" -o "$TMP/jni_hdr.o"
@@ -71,12 +72,13 @@ CORE_CXXFLAGS=(
 "$CXX" "${CXXFLAGS[@]}" -c "$ROOT/RawLabAndroid/app/src/main/cpp/jni_camera_focus.cpp" -o "$TMP/jni_camera_focus.o"
 "$CXX" "${CXXFLAGS[@]}" -c "$ROOT/RawLabAndroid/app/src/main/cpp/jni_capture_metadata.cpp" -o "$TMP/jni_capture_metadata.o"
 "$CXX" "${CXXFLAGS[@]}" -I"$ROOT/lutools/src" -c "$ROOT/RawLabAndroid/app/src/main/cpp/jni_file_detect.cpp" -o "$TMP/jni_file_detect.o"
-"$CXX" "${CXXFLAGS[@]}" -c "$ROOT/RawLabAndroid/tests/jni_session_lock_test.cpp" -o "$TMP/jni_session_lock_test.o"
+"$CXX" "${CXXFLAGS[@]}" -I"$ROOT/lutools/src" -c "$ROOT/RawLabAndroid/app/src/main/cpp/jni_memory.cpp" -o "$TMP/jni_memory.o"
+"$CXX" "${CXXFLAGS[@]}" -I"$ROOT/lutools/src" -c "$ROOT/RawLabAndroid/tests/jni_session_lock_test.cpp" -o "$TMP/jni_session_lock_test.o"
 "$CXX" -std=c++17 -O2 -pthread \
   "$TMP/cpu_executor.o" "$TMP/photo_geometry.o" "$TMP/inspection_overlay.o" "$TMP/inspection_c.o" \
   "$TMP/viewport_pyramid.o" "$TMP/viewport_pyramid_c.o" \
-  "$TMP/sony_ptpip.o" "$TMP/sony_ptpip_c.o" "$TMP/file_detect.o" "$TMP/file_detect_c.o" \
-  "$TMP/jni_sdr.o" "$TMP/jni_sdr_display.o" "$TMP/jni_hdr.o" "$TMP/jni_params.o" "$TMP/jni_hdr_display.o" "$TMP/jni_lens_lut.o" "$TMP/jni_inspection.o" "$TMP/jni_viewport.o" "$TMP/jni_camera_protocol.o" "$TMP/jni_camera_focus.o" "$TMP/jni_capture_metadata.o" "$TMP/jni_file_detect.o" \
+  "$TMP/sony_ptpip.o" "$TMP/sony_ptpip_c.o" "$TMP/file_detect.o" "$TMP/file_detect_c.o" "$TMP/gpu_memory_budget.o" \
+  "$TMP/jni_sdr.o" "$TMP/jni_sdr_display.o" "$TMP/jni_hdr.o" "$TMP/jni_params.o" "$TMP/jni_hdr_display.o" "$TMP/jni_lens_lut.o" "$TMP/jni_inspection.o" "$TMP/jni_viewport.o" "$TMP/jni_camera_protocol.o" "$TMP/jni_camera_focus.o" "$TMP/jni_capture_metadata.o" "$TMP/jni_file_detect.o" "$TMP/jni_memory.o" \
   "$TMP/jni_session_lock_test.o" \
   "$TMP/liblcms2.a" "$TMP/spng.o" \
   -lm -lz \

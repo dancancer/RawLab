@@ -9,6 +9,7 @@
 #include "core/tiff_encoder.h"
 #include "core/tiff_ifd.h"
 #include "core/tiff_metadata.h"
+#include "gpu/gpu_memory_budget.h"
 #include "ffi/session_internal.h"
 #include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
@@ -1212,6 +1213,30 @@ void testExportPrivacyAllFormatsAndToggles(const TempDir& dir) {
             "BatchJob rendered_dng must serialize privacy flags as false", __FILE__, __LINE__);
 }
 
+void testTiffAvailableMemoryHintAndPendingTrim() {
+    struct Cleanup { ~Cleanup() { clearAndroidMemoryHint(); } } cleanup;
+    clearAndroidMemoryHint();
+
+    AndroidMemoryHint hint;
+    hint.valid = true;
+    hint.availMemBytes = 356ULL << 20;
+    hint.thresholdBytes = 256ULL << 20;
+    hint.totalMemBytes = 4ULL << 30;
+    hint.lowMemory = false;
+    hint.trimLevel = 10; // RUNNING_LOW -> 50% of 100 MiB = 50 MiB
+    setAndroidMemoryHint(hint);
+    const auto fromHint = queryProcessAvailableMemoryBytes();
+    require(fromHint.has_value() && *fromHint == (50ULL << 20),
+            "TIFF queryProcessAvailableMemoryBytes must honor explicit Android hint + trimLevel", __FILE__, __LINE__);
+
+    clearAndroidMemoryHint();
+    setAndroidMemoryTrimLevel(80); // TRIM_MEMORY_COMPLETE before any full hint -> 0
+    const auto fromPending = queryProcessAvailableMemoryBytes();
+    require(fromPending.has_value() && *fromPending == 0ULL,
+            "TIFF queryProcessAvailableMemoryBytes must return 0 on pending TRIM_MEMORY_COMPLETE before any full hint",
+            __FILE__, __LINE__);
+}
+
 } // namespace
 
 int main() {
@@ -1222,6 +1247,7 @@ int main() {
         testClassicTiff4GbGuardsAndOomAndCancel(dir);
         testCorePipelineFfiTlvRecipeAnd4AAdmission(dir);
         testExportPrivacyAllFormatsAndToggles(dir);
+        testTiffAvailableMemoryHintAndPendingTrim();
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "tiff_encoder_tests failed: " << e.what() << "\n";

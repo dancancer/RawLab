@@ -5,6 +5,7 @@
 #include "platform/hdr_image.h"
 #include "platform/hdr_metadata.h"
 #include "platform/hdr_heif_color.h"
+#include "gpu/gpu_memory_budget.h"
 #include <libheif/heif.h>
 #include <lcms2.h>
 #include <spng.h>
@@ -1072,6 +1073,47 @@ int main(int argc, const char* argv[]) {
             require(sony2fuji_hdr_get_last_memory_shortfall(&lastNeeded, &lastAvailable) == 0 &&
                     lastNeeded == 0 && lastAvailable == 0,
                 "portable FFI boundary must reset shortfall on subsequent non-OOM call");
+
+            // #933 G7: portable admitMemory honors explicit Android memory hints (lowMemory, tight headroom, clear).
+            struct HintReset { ~HintReset() { sony2fuji::clearAndroidMemoryHint(); } } hintReset;
+            sony2fuji::AndroidMemoryHint tightHint;
+            tightHint.valid = true;
+            tightHint.availMemBytes = 220ull << 20;
+            tightHint.thresholdBytes = 200ull << 20; // 20 MiB headroom -> *0.65 = 13 MiB budget
+            tightHint.totalMemBytes = 4ull << 30;
+            tightHint.lowMemory = false;
+            tightHint.trimLevel = 0;
+            sony2fuji::setAndroidMemoryHint(tightHint);
+            bool tightRejected = false;
+            try {
+                sony2fuji::hdr::admitMemory(16ull << 20);
+            } catch (const sony2fuji::hdr::Error& err) {
+                tightRejected = (err.status == sony2fuji::RenderStatus::OutOfMemory && err.hasMemoryBudget &&
+                    err.availableBytes <= (14ull << 20));
+            }
+            require(tightRejected, "portable admitMemory must reject allocation exceeding tight Android hint budget");
+            tightHint.lowMemory = true;
+            sony2fuji::setAndroidMemoryHint(tightHint);
+            bool lowRejected = false;
+            try {
+                sony2fuji::hdr::admitMemory(1ull << 20);
+            } catch (const sony2fuji::hdr::Error& err) {
+                lowRejected = (err.status == sony2fuji::RenderStatus::OutOfMemory && err.availableBytes == 0);
+            }
+            require(lowRejected, "portable admitMemory must reject with 0 available when Android lowMemory=true");
+            sony2fuji::clearAndroidMemoryHint();
+
+            // Pending trim level before any full hint must also tighten portable admitMemory.
+            sony2fuji::setAndroidMemoryTrimLevel(80); // TRIM_MEMORY_COMPLETE -> 0 headroom
+            bool pendingTrimRejected = false;
+            try {
+                sony2fuji::hdr::admitMemory(1ull << 20);
+            } catch (const sony2fuji::hdr::Error& err) {
+                pendingTrimRejected = (err.status == sony2fuji::RenderStatus::OutOfMemory && err.availableBytes == 0);
+            }
+            require(pendingTrimRejected, "portable admitMemory must honor pending TRIM_MEMORY_COMPLETE before any full hint");
+            sony2fuji::clearAndroidMemoryHint();
+            sony2fuji::hdr::admitMemory(1ull << 20);
         }
         if (argc==2) {
             options.intent=SONY2FUJI_INTENT_PREVIEW; options.long_edge=512;

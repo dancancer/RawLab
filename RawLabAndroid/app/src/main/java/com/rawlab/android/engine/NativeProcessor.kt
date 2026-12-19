@@ -233,6 +233,7 @@ class NativeProcessor(
         inputKind: PhotoInputKind = PhotoFiles.classifyFile(input, input.name, null) ?: PhotoFiles.kind(input.name, null) ?: PhotoInputKind.RAW,
     ): Boolean {
         check(handle != 0L) { "Processor is closed" }
+        MemoryHintBridge.refreshBeforeWork(force = false)
         awaitAnalogReadyIfNeeded()
         if (settings.isHDREditing || inputKind != PhotoInputKind.RAW) return false
         val effective = settings.effectiveFor(inputKind)
@@ -268,6 +269,7 @@ class NativeProcessor(
         interactive: Boolean,
         isExport: Boolean = false,
     ): String? {
+        MemoryHintBridge.refreshBeforeWork(force = isExport)
         val (ipPath, ipInclude) = resolveInputProfile(settings, isRaster = isRaster, isExport = isExport)
         val canonical = ParamsCanonicalState.fromSdr(
             settings = settings,

@@ -33,7 +33,7 @@ add_subdirectory("${REPO}/lutools" "${CMAKE_CURRENT_BINARY_DIR}/core")
 foreach(denoise_target wavelib opencv_core opencv_imgproc)
     target_compile_options(${denoise_target} PRIVATE $<$<CONFIG:Debug>:-O3>)
 endforeach()
-add_library(rawlab-jni SHARED jni_sdr.cpp jni_sdr_display.cpp jni_tiff.cpp jni_file_detect.cpp jni_hdr.cpp jni_hdr_display.cpp jni_lens_lut.cpp jni_inspection.cpp jni_viewport.cpp jni_camera_protocol.cpp jni_camera_focus.cpp jni_store.cpp jni_domain.cpp jni_sony_session.cpp jni_params.cpp jni_masks.cpp jni_analog.cpp jni_xmp.cpp jni_input_profile.cpp jni_export_estimate.cpp jni_capture_metadata.cpp)
+add_library(rawlab-jni SHARED jni_sdr.cpp jni_sdr_display.cpp jni_tiff.cpp jni_file_detect.cpp jni_hdr.cpp jni_hdr_display.cpp jni_lens_lut.cpp jni_inspection.cpp jni_viewport.cpp jni_camera_protocol.cpp jni_camera_focus.cpp jni_store.cpp jni_domain.cpp jni_sony_session.cpp jni_params.cpp jni_masks.cpp jni_analog.cpp jni_xmp.cpp jni_input_profile.cpp jni_export_estimate.cpp jni_capture_metadata.cpp jni_memory.cpp)
 target_include_directories(rawlab-jni PRIVATE "${REPO}/lutools/include" "${REPO}/lutools/src")
 target_link_libraries(rawlab-jni PRIVATE sony2fuji_core jnigraphics android)
 target_link_options(rawlab-jni PRIVATE "-Wl,-z,max-page-size=16384")
@@ -73,3 +73,9 @@ add_executable(rawlab_analog_gles_parity_tests EXCLUDE_FROM_ALL "${REPO}/lutools
 target_include_directories(rawlab_analog_gles_parity_tests PRIVATE
     "${REPO}/lutools/include" "${REPO}/lutools/src" "${REPO}/lutools/src/analog" "${REPO}/lutools/tests")
 target_link_libraries(rawlab_analog_gles_parity_tests PRIVATE sony2fuji_core EGL GLESv3)
+
+add_executable(rawlab_mobile_budget_tests EXCLUDE_FROM_ALL "${REPO}/lutools/tests/mobile_memory_budget_tests.cpp")
+target_include_directories(rawlab_mobile_budget_tests PRIVATE
+    "${REPO}/lutools/include" "${REPO}/lutools/src" "${REPO}/lutools/tests")
+target_compile_definitions(rawlab_mobile_budget_tests PRIVATE SONY2FUJI_ENABLE_GLES)
+target_link_libraries(rawlab_mobile_budget_tests PRIVATE sony2fuji_core EGL GLESv3)

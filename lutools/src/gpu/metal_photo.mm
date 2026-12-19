@@ -1,7 +1,10 @@
 #include "gpu/photo_gpu.h"
 #include "gpu/photo_bands.h"
 #include "gpu/prelook_bands.h"
+#include "gpu/gpu_memory_budget.h"
 #include "gpu/simulated_vram.h"
+#include "core/gpu_execution_plan.h"
+#include "core/photo_gpu_stages.h"
 #include "gpu/chroma_guided_strips.h"
 #include "gpu/denoise.h"
 #include "gpu/image_stats.h"
@@ -899,15 +902,25 @@ PhotoParams makeParams(
     return params;
 }
 
+#if TARGET_OS_IPHONE
+sony2fuji::GpuMemoryBudget currentIosMetalMemoryBudget(id<MTLDevice> device) {
+    sony2fuji::IosMetalMemoryInput input;
+    input.procAvailableBytes = sony2fuji::iosProcessAvailableMemoryBytes();
+    input.physicalMemoryBytes = static_cast<uint64_t>(NSProcessInfo.processInfo.physicalMemory);
+    input.isSimulator = (TARGET_OS_SIMULATOR != 0);
+    if (device && [device respondsToSelector:@selector(recommendedMaxWorkingSetSize)]) {
+        input.recommendedMaxWorkingSetBytes = static_cast<uint64_t>(device.recommendedMaxWorkingSetSize);
+    }
+    input.maxBufferLength = device ? static_cast<uint64_t>(device.maxBufferLength) : 0u;
+    input.simulatedVramBytes = sony2fuji::simulatedVramBytes();
+    input.defaultBandBytes = 16u * 1024u * 1024u;
+    return sony2fuji::iosMetalMemoryBudget(input);
+}
+#else
 size_t metalBandBudget(id<MTLDevice> device) {
     const size_t maxLen = static_cast<size_t>(device.maxBufferLength);
-#if TARGET_OS_IPHONE
-    size_t target = 48u * 1024u * 1024u;
-    constexpr uint64_t kRecDivisor = 16u;
-#else
     size_t target = 1024u * 1024u * 1024u;
     constexpr uint64_t kRecDivisor = 12u;
-#endif
     // SONY2FUJI_SIMULATED_VRAM_BYTES（#909 发布门槛开关，仅测试用）同样约束 Metal 工作集，
     // 让大内存机器复现小显存设备的 T0/T2 选择（#933 G4）。
     const uint64_t rec = sony2fuji::capVramBytes(
@@ -918,6 +931,7 @@ size_t metalBandBudget(id<MTLDevice> device) {
     }
     return std::min<size_t>(target, maxLen);
 }
+#endif
 
 id<MTLBuffer> acquireMetalBuffer(id<MTLDevice> device, __strong id<MTLBuffer>& slot, size_t bytes, size_t budget) {
     if (bytes == 0 || bytes > budget) {
@@ -1584,7 +1598,50 @@ bool renderPhotoMetalImpl(
             sony2fuji::GpuBackendFault::UnsupportedCapability,
             "Metal DCP look pipeline unavailable");
     }
+#if TARGET_OS_IPHONE
+    const sony2fuji::GpuMemoryBudget iosBudget = currentIosMetalMemoryBudget(context.device);
+    const size_t budget = static_cast<size_t>(std::min<uint64_t>(iosBudget.legacyResidentBufferBytes, SIZE_MAX));
+    const size_t smallBufferBudget = static_cast<size_t>(std::min<uint64_t>(iosBudget.maxBufferBytes, SIZE_MAX));
+    const uint32_t preInputW = static_cast<uint32_t>(inputSpan.width);
+    const uint32_t preInputH = static_cast<uint32_t>(inputSpan.height);
+    const bool preEarlyResize = renderParams.intent == sony2fuji::RenderIntent::Preview &&
+        renderParams.sharpening <= 0.0f && renderParams.noiseReduction <= 0.0f &&
+        !renderParams.effects.active() && renderParams.chromaDenoise == 0 &&
+        !renderParams.atmosphere.active() && !renderParams.defringe.active() &&
+        !renderParams.filmOptics.active() && !renderParams.preserveSourceResolution &&
+        !renderParams.roiMap.active() && !renderParams.applyGeometryOnGpu &&
+        (targetWidth != preInputW || targetHeight != preInputH);
+    const uint32_t preWorkW = preEarlyResize ? targetWidth : preInputW;
+    const uint32_t preWorkH = preEarlyResize ? targetHeight : preInputH;
+    uint32_t preGeomW = preWorkW;
+    uint32_t preGeomH = preWorkH;
+    if (renderParams.applyGeometryOnGpu && renderParams.geometry.active()) {
+        const MetalGeomCanvas preMc = buildMetalGeomCanvas(preWorkW, preWorkH, renderParams.geometry);
+        preGeomW = preMc.outWidth;
+        preGeomH = preMc.outHeight;
+    }
+    const sony2fuji::GpuStageSet iosStages = sony2fuji::photoGpuStages(
+        renderParams, preGeomW != targetWidth || preGeomH != targetHeight);
+    const sony2fuji::GpuPlanSize iosPlanSize{
+        preInputW, preInputH,
+        preWorkW, preWorkH,
+        preGeomW, preGeomH,
+        targetWidth, targetHeight,
+        static_cast<uint32_t>(renderParams.atmosphereSourceWidth > 0 ? renderParams.atmosphereSourceWidth : 0),
+        static_cast<uint32_t>(renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : 0)
+    };
+    const sony2fuji::GpuExecutionPlan iosPlan = sony2fuji::planGpuExecution(iosStages, iosPlanSize, iosBudget);
+    // 在任何 Metal 缓冲/纹理/DCP/LUT 分配之前先行准入，避免 os_proc_available_memory()==0 时误报 DeviceError。
+    if (iosBudget.residentBudgetBytes == 0u || iosBudget.bandBudgetBytes == 0u ||
+        iosPlan.tier == sony2fuji::GpuExecutionTier::Unsupported) {
+        return failWith(sony2fuji::GpuFailureKind::Unsupported,
+            sony2fuji::GpuBackendFault::UnsupportedCapability,
+            "Image exceeds iOS Metal memory budget");
+    }
+#else
     const size_t budget = metalBandBudget(context.device);
+    const size_t smallBufferBudget = budget;
+#endif
     CachedDcp cachedDcp;
     id<MTLBuffer> invalid = nil;
     if (useDcp) {
@@ -1593,7 +1650,7 @@ bool renderPhotoMetalImpl(
                 sony2fuji::GpuBackendFault::DeviceError,
                 "Failed to upload DCP look buffers to Metal");
         }
-        invalid = session ? acquireMetalBuffer(context.device, session->dcpInvalidBuf, sizeof(uint32_t), budget)
+        invalid = session ? acquireMetalBuffer(context.device, session->dcpInvalidBuf, sizeof(uint32_t), smallBufferBudget)
                           : makeBuffer(context.device, sizeof(uint32_t));
         if (!invalid) {
             return failWith(sony2fuji::GpuFailureKind::ProcessingError,
@@ -1648,7 +1705,7 @@ bool renderPhotoMetalImpl(
                 basicFieldBuffer = session->basicFieldBuf;
             } else {
                 basicFieldBuffer = session
-                    ? acquireMetalBuffer(context.device, session->basicFieldBuf, fieldBytes, budget)
+                    ? acquireMetalBuffer(context.device, session->basicFieldBuf, fieldBytes, smallBufferBudget)
                     : makeBuffer(context.device, fieldBytes);
                 if (!basicFieldBuffer) {
                     return failWith(sony2fuji::GpuFailureKind::ProcessingError,
@@ -1676,7 +1733,7 @@ bool renderPhotoMetalImpl(
         }
     } else {
         basicFieldBuffer = session
-            ? acquireMetalBuffer(context.device, session->basicFieldBuf, 2 * sizeof(float), budget)
+            ? acquireMetalBuffer(context.device, session->basicFieldBuf, 2 * sizeof(float), smallBufferBudget)
             : makeBuffer(context.device, 2 * sizeof(float));
         if (!basicFieldBuffer) {
             return failWith(sony2fuji::GpuFailureKind::ProcessingError,
@@ -1735,7 +1792,7 @@ bool renderPhotoMetalImpl(
         : 0u;
 
     id<MTLBuffer> dummyFieldBuffer = acquireFloatBuffer(
-        context.device, session ? &session->dummyFieldBuf : nullptr, std::vector<float>{0.0f}, budget);
+        context.device, session ? &session->dummyFieldBuf : nullptr, std::vector<float>{0.0f}, smallBufferBudget);
     if (!dummyFieldBuffer) {
         return failWith(sony2fuji::GpuFailureKind::ProcessingError,
             sony2fuji::GpuBackendFault::DeviceError,
@@ -1771,12 +1828,12 @@ bool renderPhotoMetalImpl(
         const size_t halFloats = hasHal ? field.halGlow.size() : 0u;
         const size_t bloomFloats = hasBloom ? field.bloomGlow.size() : 0u;
         const size_t totalBytes = (halFloats + bloomFloats) * sizeof(float);
-        if (totalBytes > budget) {
+        if (totalBytes > smallBufferBudget) {
             return failWith(sony2fuji::GpuFailureKind::Unsupported,
                 sony2fuji::GpuBackendFault::UnsupportedCapability,
                 "Precomputed Metal film optics glow buffer exceeds limit");
         }
-        outGlow = session ? acquireMetalBuffer(context.device, session->foGlowBuf, totalBytes, budget)
+        outGlow = session ? acquireMetalBuffer(context.device, session->foGlowBuf, totalBytes, smallBufferBudget)
                           : makeBuffer(context.device, totalBytes);
         if (!outGlow) {
             return failWith(sony2fuji::GpuFailureKind::ProcessingError,
@@ -1805,7 +1862,7 @@ bool renderPhotoMetalImpl(
         std::vector<float> dehazeData;
         sony2fuji::packDehazeAnalysisBuffer(*renderParams.precomputedDehaze, dehazeData, dehazeParamsTemplate);
         dehazeFieldBuffer = acquireFloatBuffer(
-            context.device, session ? &session->dehazeFieldBuf : nullptr, dehazeData, budget);
+            context.device, session ? &session->dehazeFieldBuf : nullptr, dehazeData, smallBufferBudget);
         if (!dehazeFieldBuffer) {
             return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                 sony2fuji::GpuBackendFault::DeviceError,
@@ -1816,7 +1873,7 @@ bool renderPhotoMetalImpl(
         std::vector<float> clarityData;
         sony2fuji::packClarityFieldBuffer(*renderParams.precomputedClarity, clarityData, clarityParamsTemplate);
         clarityFieldBuffer = acquireFloatBuffer(
-            context.device, session ? &session->clarityFieldBuf : nullptr, clarityData, budget);
+            context.device, session ? &session->clarityFieldBuf : nullptr, clarityData, smallBufferBudget);
         if (!clarityFieldBuffer) {
             return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                 sony2fuji::GpuBackendFault::DeviceError,
@@ -1930,10 +1987,15 @@ bool renderPhotoMetalImpl(
     };
 #if TARGET_OS_IPHONE
     const size_t analogCap = 192u * 1024 * 1024;
+    const size_t analogBudget = std::min<size_t>({
+        analogCap,
+        static_cast<size_t>(context.device.maxBufferLength),
+        static_cast<size_t>(std::min<uint64_t>(iosBudget.residentBudgetBytes / 3u, SIZE_MAX))
+    });
 #else
     const size_t analogCap = 512u * 1024 * 1024;
-#endif
     const size_t analogBudget = std::min<size_t>(analogCap, context.device.maxBufferLength);
+#endif
     if (analogActive && workBytes > analogBudget) {
         return failWith(sony2fuji::GpuFailureKind::Unsupported,
             sony2fuji::GpuBackendFault::UnsupportedCapability,
@@ -1942,8 +2004,14 @@ bool renderPhotoMetalImpl(
     const uint32_t analogPurpose = (renderParams.intent == sony2fuji::RenderIntent::Preview)
         ? RAWLAB_ANALOG_PURPOSE_PREVIEW : RAWLAB_ANALOG_PURPOSE_EXPORT;
 
+#if TARGET_OS_IPHONE
+    const bool fullResident = iosPlan.tier == sony2fuji::GpuExecutionTier::Resident &&
+        inputBytes <= budget && workBytes <= budget &&
+        geomBytes <= budget && dstBytes <= budget && directUint8Bytes <= budget;
+#else
     const bool fullResident = inputBytes <= budget && workBytes <= budget &&
         geomBytes <= budget && dstBytes <= budget && directUint8Bytes <= budget;
+#endif
     // 非常驻时前段线性阶段（污点修复、局部蒙版）走 T2 主机分带（#933 G4，见 runPreLookBanded）。
     if (!fullResident && surfaceTexture != nil) {
         return failWith(sony2fuji::GpuFailureKind::Unsupported,
@@ -3921,7 +3989,13 @@ bool renderPhotoMetalImpl(
         const size_t srcRowBytes = size_t(srcWidth) * sizeof(RGB);
         const size_t workRowBytes = size_t(workWidth) * sizeof(RGB);
         const size_t dstRowBytes = size_t(dstWidth) * sizeof(RGB);
-        if (srcRowBytes > budget || workRowBytes > budget || dstRowBytes > budget) {
+#if TARGET_OS_IPHONE
+        const size_t rowCap = std::max(
+            budget, static_cast<size_t>(std::min<uint64_t>(iosBudget.bandBudgetBytes, SIZE_MAX)));
+#else
+        const size_t rowCap = budget;
+#endif
+        if (srcRowBytes > rowCap || workRowBytes > rowCap || dstRowBytes > rowCap) {
             return failWith(sony2fuji::GpuFailureKind::Unsupported,
                 sony2fuji::GpuBackendFault::UnsupportedCapability,
                 "Image row exceeds Metal buffer limit");
@@ -3949,7 +4023,12 @@ bool renderPhotoMetalImpl(
             ((stages & kStagePostOptics) && sharpenV2Active);
         const bool needAux2 = (stages & kStagePostOptics) && sharpenV2Active;
 #if TARGET_OS_IPHONE
-        const size_t bandBudget = budget;
+        const size_t bandBudget = static_cast<size_t>(std::min<uint64_t>(iosBudget.bandBudgetBytes, SIZE_MAX));
+        if (bandBudget == 0 || srcRowBytes > bandBudget || workRowBytes > bandBudget || dstRowBytes > bandBudget) {
+            return failWith(sony2fuji::GpuFailureKind::Unsupported,
+                sony2fuji::GpuBackendFault::UnsupportedCapability,
+                "Image row exceeds iOS Metal band memory budget");
+        }
 #else
         size_t bandBudget = sony2fuji::metalSdrBandBytes(
             budget, std::max({srcRowBytes, workRowBytes, dstRowBytes}), halo);
@@ -4327,13 +4406,16 @@ bool renderPhotoMetalImpl(
     // #933 G4：T2 前段分带（污点修复与局部蒙版）。带上限与 runBands 同口径（桌面 32 MiB、iOS 整个预算），
     // 再按 halo 抬高到至少装下上下 halo + 32 输出行，且不超过单缓冲预算。
 #if TARGET_OS_IPHONE
-    const size_t preLookBaseBandBytes = budget;
+    const size_t preLookBaseBandBytes = static_cast<size_t>(std::min<uint64_t>(iosBudget.bandBudgetBytes, SIZE_MAX));
+    sony2fuji::prelook_bands::BandLimits preLookLimits;
+    preLookLimits.baseBandBytes = preLookBaseBandBytes;
+    preLookLimits.maxBufferBytes = static_cast<size_t>(std::min<uint64_t>(iosBudget.maxBufferBytes, SIZE_MAX));
 #else
     const size_t preLookBaseBandBytes = std::min(budget, sony2fuji::kMetalDesktopBandBytes);
-#endif
     sony2fuji::prelook_bands::BandLimits preLookLimits;
     preLookLimits.baseBandBytes = preLookBaseBandBytes;
     preLookLimits.maxBufferBytes = budget;
+#endif
     preLookLimits.dispatchLimit = UINT32_MAX;
     preLookLimits.backendName = "Metal";
     auto commitBandCommand = [&](id<MTLCommandBuffer> command) {
@@ -4999,20 +5081,37 @@ PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t width, uint32_t height
             caps.dimensionsSupported = false;
             return caps;
         }
+#if TARGET_OS_IPHONE
+        const sony2fuji::GpuMemoryBudget iosBudget = currentIosMetalMemoryBudget(context.device);
+        const size_t budget = static_cast<size_t>(std::min<uint64_t>(iosBudget.legacyResidentBufferBytes, SIZE_MAX));
+        const size_t bandBudget = static_cast<size_t>(std::min<uint64_t>(iosBudget.bandBudgetBytes, SIZE_MAX));
+        const size_t rowBytes = static_cast<size_t>(width) * sizeof(RGB);
+        caps.residentBudgetBytes = budget;
+        caps.dimensionsSupported = iosBudget.residentBudgetBytes > 0 && rowBytes > 0 &&
+            rowBytes <= std::max(budget, bandBudget);
+        const size_t analogCap = 192u * 1024 * 1024;
+        caps.analogMaxBufferBytes = std::min<size_t>({
+            analogCap,
+            static_cast<size_t>(context.device.maxBufferLength),
+            static_cast<size_t>(std::min<uint64_t>(iosBudget.residentBudgetBytes / 3u, SIZE_MAX))
+        });
+        const size_t fullRgbBytes = pixelCount * sizeof(RGB);
+        caps.fitsResidentFullRes = caps.ready && caps.dimensionsSupported &&
+            fullRgbBytes > 0 && fullRgbBytes <= budget &&
+            static_cast<uint64_t>(fullRgbBytes) * 3u <= iosBudget.residentBudgetBytes &&
+            (pixelCount * 4u) <= budget;
+#else
         const size_t budget = metalBandBudget(context.device);
         const size_t rowBytes = static_cast<size_t>(width) * sizeof(RGB);
         caps.residentBudgetBytes = budget;
         caps.dimensionsSupported = rowBytes > 0 && rowBytes <= budget;
-#if TARGET_OS_IPHONE
-        const size_t analogCap = 192u * 1024 * 1024;
-#else
         const size_t analogCap = 512u * 1024 * 1024;
-#endif
         caps.analogMaxBufferBytes = std::min<size_t>(analogCap, context.device.maxBufferLength);
         const size_t fullRgbBytes = pixelCount * sizeof(RGB);
         caps.fitsResidentFullRes = caps.ready && caps.dimensionsSupported &&
             fullRgbBytes > 0 && fullRgbBytes <= budget &&
             (pixelCount * 4u) <= budget;
+#endif
         return caps;
     }
 }
