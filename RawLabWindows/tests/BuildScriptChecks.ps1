@@ -565,12 +565,14 @@ Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition ([IO.File]::ReadAl
     [IO.File]::WriteAllText($sameA, 'a')
     [IO.File]::WriteAllText($sameB, 'b')
 
-    function Invoke-GateScenario([string]$Tag, [string]$Scenario, [string]$RawArg, [string]$FlowsArg) {
+    function Invoke-GateScenario([string]$Tag, [string]$Scenario, [string]$RawArg, [string]$FlowsArg, [string]$ExpectedTiersArg = '') {
         $gOut = Join-Path $tempRoot ("gate-out-" + $Tag)
         $gWork = Join-Path $tempRoot ("gate-work-" + $Tag)
-        $res = Invoke-WindowsPowerShell @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$GateScript,
+        $gateArgs = @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$GateScript,
             '-PackageDir',$gatePkgDir,'-GateHost',$gateStubExe,'-Raw',$RawArg,'-Flows',$FlowsArg,
-            '-OutDir',$gOut,'-WorkRoot',$gWork,'-SampleMilliseconds','10') @{ RAWLAB_GATE_STUB_SCENARIO = $Scenario }
+            '-OutDir',$gOut,'-WorkRoot',$gWork,'-SampleMilliseconds','10')
+        if($ExpectedTiersArg){ $gateArgs += @('-ExpectedTiers', $ExpectedTiersArg) }
+        $res = Invoke-WindowsPowerShell $gateArgs @{ RAWLAB_GATE_STUB_SCENARIO = $Scenario }
         if(Test-Path -LiteralPath $gWork){throw "gate-windows-vram.ps1 leaked WorkRoot for scenario ${Tag}: $gWork"}
         $jsonPath = Join-Path $gOut 'results.json'
         $parsed = $(if(Test-Path -LiteralPath $jsonPath -PathType Leaf){ (Get-Content -LiteralPath $jsonPath -Raw) | ConvertFrom-Json } else { $null })
@@ -624,6 +626,21 @@ Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition ([IO.File]::ReadAl
         if($fSim.Count -ne 1 -or !$fSim[0].gated -or $fSim[0].pass){
             throw "Auto failure scenario $($failCase.tag) must record gated=true, pass=false."
         }
+    }
+
+    # Narrowed -ExpectedTiers applies only to simulated runs so un-switched T0 ref runs still pass.
+    $sNarrowPass = Invoke-GateScenario 'auto-narrow-t2' 'auto-pass' $k1Raw 'mask-auto;photo-auto' 'T2'
+    if($sNarrowPass.Code -ne 0 -or $null -eq $sNarrowPass.Json){
+        throw "Narrowed -ExpectedTiers T2 on *-auto must pass when sim=T2 and ref=T0 (exit=$($sNarrowPass.Code)): $($sNarrowPass.Output)"
+    }
+    $sNarrowFail = Invoke-GateScenario 'auto-narrow-t1' 'auto-pass' $k1Raw 'photo-auto' 'T1'
+    if($sNarrowFail.Code -eq 0 -or $null -eq $sNarrowFail.Json){
+        throw "Narrowed -ExpectedTiers T1 on *-auto must fail when sim=T2 (exit=$($sNarrowFail.Code)): $($sNarrowFail.Output)"
+    }
+    $narrowSim = @($sNarrowFail.Json.runs | Where-Object { $_.label -eq 'sim' })
+    $narrowRef = @($sNarrowFail.Json.runs | Where-Object { $_.label -eq 'ref' })
+    if($narrowSim.Count -ne 1 -or $narrowSim[0].pass -or $narrowRef.Count -ne 1 -or !$narrowRef[0].pass){
+        throw "Narrowed -ExpectedTiers T1 must fail sim (T2) without failing ref (T0)."
     }
 
     # Item 4: Two inputs sharing a basename pair against their own full-path reference, not each other.

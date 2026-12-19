@@ -460,7 +460,9 @@ function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [st
             $problems += 'missing execution_tier from host report'
         } elseif ($execTier -eq 'T3') {
             $problems += "unexpected execution tier T3 (silent CPU fallback; expected $($ExpectedTiers -join '/'), fallback=$($result.gpu_fallback_reason), retries=$tierRetries)"
-        } elseif ($ExpectedTiers -notcontains $execTier) {
+        } elseif ($execTier -notin @('T0', 'T1', 'T2')) {
+            $problems += "unexpected execution tier $execTier (expected T0/T1/T2, planned=$plannedTier, retries=$tierRetries)"
+        } elseif ($simulated -gt 0 -and ($ExpectedTiers -notcontains $execTier)) {
             $problems += "unexpected execution tier $execTier (expected $($ExpectedTiers -join '/'), planned=$plannedTier, retries=$tierRetries)"
         }
     }

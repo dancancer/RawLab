@@ -35,6 +35,18 @@ enum class GpuBackendFault : int32_t {
     VramBudget = 7
 };
 
+// Maps a GPU filter failure to an ErrorCode for stages outside the photo tier-retry renderer (e.g., wavelet):
+// device VRAM exhaustion (VramBudget) maps to Unsupported so GpuMode::Auto falls back to CPU and GpuMode::Force
+// reports UnsupportedReason::ForceGpu with fallback reason 15, while host/non-VramBudget OOM stays OutOfMemory.
+inline ErrorCode errorCodeFromGpuFilterFailure(GpuFailureKind failure, GpuBackendFault fault) noexcept {
+    if (failure == GpuFailureKind::Unsupported ||
+        (failure == GpuFailureKind::OutOfMemory && fault == GpuBackendFault::VramBudget)) {
+        return ErrorCode::Unsupported;
+    }
+    if (failure == GpuFailureKind::OutOfMemory) return ErrorCode::OutOfMemory;
+    return ErrorCode::ProcessingError;
+}
+
 struct GpuRenderOutcome {
     GpuFailureKind failure = GpuFailureKind::None;
     GpuBackendFault fault = GpuBackendFault::None;

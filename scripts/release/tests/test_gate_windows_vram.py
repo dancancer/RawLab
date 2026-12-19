@@ -425,13 +425,16 @@ class GateWindowsVramFollowUpTests(unittest.TestCase):
         self.assertIn("missing execution_tier from host report", tier_block)
         self.assertIn("$execTier -eq 'T3'", tier_block)
         self.assertIn("silent CPU fallback", tier_block)
-        self.assertIn("$ExpectedTiers -notcontains $execTier", tier_block)
+        self.assertIn("$execTier -notin @('T0', 'T1', 'T2')", tier_block)
+        self.assertIn("$simulated -gt 0 -and ($ExpectedTiers -notcontains $execTier)", tier_block)
         force_only_block = extract_ps_block(invoke_fn, "if (-not $isAuto)")
         self.assertNotIn("$ExpectedTiers -notcontains", force_only_block)
 
-        # BuildScriptChecks.ps1 exercises both passing T2 and failing silent T3 / not_planned rows.
+        # BuildScriptChecks.ps1 exercises passing T2, narrowed -ExpectedTiers on *-auto, and failing T3/not_planned.
         self.assertIn("auto-silent-t3", self.checks)
         self.assertIn("auto-not-planned", self.checks)
+        self.assertIn("auto-narrow-t2", self.checks)
+        self.assertIn("auto-narrow-t1", self.checks)
         self.assertIn("$row.execution_tier -ne 'T2'", self.checks)
 
 

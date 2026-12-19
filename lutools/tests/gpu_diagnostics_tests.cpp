@@ -483,6 +483,14 @@ int main() {
             assert(planned.retries == 0 && planned.band_height == 0 && planned.halo_rows == 0);
             assert(planned.work_width == 16u && planned.work_height == 16u);
             assert(planned.planned_peak_bytes > 0 && planned.budget_bytes > 0);
+            // HSL probe must preserve the preceding render's execution report instead of wiping it to NOT_PLANNED.
+            sony2fuji_hsl_probe* probe = nullptr;
+            assert(sony2fuji_session_create_hsl_probe(session, &bufferReq, 1, 1, &probe) == SONY2FUJI_STATUS_OK);
+            sony2fuji_hsl_probe_destroy(probe);
+            const auto afterProbe = executionReport(session);
+            assert(afterProbe.tier == planned.tier && afterProbe.planned_tier == planned.planned_tier &&
+                   afterProbe.work_width == planned.work_width &&
+                   afterProbe.planned_peak_bytes == planned.planned_peak_bytes);
             deviceOomStepDown(session, bufferReq);
         }
 #elif defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES)

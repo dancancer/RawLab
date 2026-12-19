@@ -85,10 +85,12 @@ RenderBackend Pipeline::lastBackend() const noexcept {
 
 void Pipeline::didRenderCpu() noexcept {
     fieldCaches_->lastBackend = RenderBackend::Cpu;
+    fieldCaches_->gpuExecution = {};
 }
 
 void Pipeline::didRenderBackend(RenderBackend backend) noexcept {
     fieldCaches_->lastBackend = backend;
+    fieldCaches_->gpuExecution = {};
 }
 
 void Pipeline::setRetainCachesAcrossExactRender(bool enabled) noexcept {

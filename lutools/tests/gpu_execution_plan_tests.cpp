@@ -766,10 +766,31 @@ void executionReport() {
         "a bandable recipe that ran banded on an Unsupported plan reports T2");
     RAWLAB_CHECK(!GpuExecutionReport{}.planned, "the default report is not planned");
 
-    // 回退原因 15：VRAM budget 故障映射到对外的回退原因。
+    // 回退原因 15：VRAM budget 故障映射到对外的回退原因；小波等外部滤镜把 {OutOfMemory, VramBudget} 映成 Unsupported，
+    // 这样 Auto 回退 CPU、Force 报 UnsupportedReason::ForceGpu + 原因 15，而真正的宿主机 OutOfMemory 仍保持 OutOfMemory。
     RAWLAB_CHECK(fallbackReasonFromFault(GpuBackendFault::VramBudget) == GpuFallbackReason::VramBudget &&
             static_cast<int>(GpuFallbackReason::VramBudget) == 15,
         "VRAM budget fault maps to fallback reason 15");
+    RAWLAB_CHECK(errorCodeFromGpuFilterFailure(GpuFailureKind::OutOfMemory, GpuBackendFault::VramBudget) ==
+            ErrorCode::Unsupported,
+        "wavelet/filter device VRAM OOM maps to Unsupported so Auto falls back to CPU and Force reports reason 15");
+    RAWLAB_CHECK(errorCodeFromGpuFilterFailure(GpuFailureKind::OutOfMemory, GpuBackendFault::DeviceError) ==
+            ErrorCode::OutOfMemory,
+        "host/non-VramBudget OutOfMemory stays OutOfMemory instead of silently falling back");
+    RAWLAB_CHECK(errorCodeFromGpuFilterFailure(GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability) ==
+            ErrorCode::Unsupported &&
+            errorCodeFromGpuFilterFailure(GpuFailureKind::ProcessingError, GpuBackendFault::FilterError) ==
+            ErrorCode::ProcessingError,
+        "existing Unsupported and ProcessingError filter failure mappings stay intact");
+
+    // Pipeline::didRenderBackend / didRenderCpu（HDR 路径调用）必须清空上一帧 SDR 留下的执行层级诊断。
+    {
+        Pipeline pipe;
+        pipe.didRenderBackend(RenderBackend::D3d11);
+        RAWLAB_CHECK(!pipe.gpuExecutionReport().planned, "didRenderBackend leaves execution report cleared");
+        pipe.didRenderCpu();
+        RAWLAB_CHECK(!pipe.gpuExecutionReport().planned, "didRenderCpu leaves execution report cleared");
+    }
 }
 
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
