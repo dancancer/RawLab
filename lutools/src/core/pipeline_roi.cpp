@@ -304,6 +304,7 @@ RenderStatus Pipeline::processPreviewRoi(
     local.dehazeCache = &fieldCaches_->dehazeAnalysis;
     local.clarityCache = &fieldCaches_->clarityField;
     local.chromaDenoise = chromaMode;
+    local.waveletActive = waveletActive;
     local.preserveSourceResolution = waveletActive || state_->geometry.active();
     local.hsl = state_->hsl;
     local.toneControls = state_->toneControls;

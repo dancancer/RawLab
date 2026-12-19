@@ -1199,7 +1199,14 @@ bool glesHdrRenderPair(
 
         runGlesPlanePipeline(ctx, source.hdr, reuseHdr, options, hdrPlan, lutBuf, &editedHeadroom, outHdr);
         checkProcessingCancellation();
-        runGlesPlanePipeline(ctx, source.sdr, reuseSdr, options, sdrPlan, lutBuf, &editedSdrMax, outSdr);
+        ImageData derivedSdr;
+        const ImageData* sdrSrc = &source.sdr;
+        if (!reusableSource && source.sdr.pixels.empty() && source.derivedSdr) {
+            derivedSdr = materializeCameraSdr(source.hdr);
+            sdrSrc = &derivedSdr;
+            reuseSdr = &derivedSdr;
+        }
+        runGlesPlanePipeline(ctx, *sdrSrc, reuseSdr, options, sdrPlan, lutBuf, &editedSdrMax, outSdr);
 
         const bool inertLater = !options.geometry.active() && !options.hasDetail() &&
             !options.hasPhotoEffects() && options.outputSharpening == OutputSharpening::Off &&
@@ -1208,6 +1215,7 @@ bool glesHdrRenderPair(
         outPair = reusableSource ? std::move(*reusableSource) : HDRImagePair{};
         outPair.hdr = std::move(outHdr);
         outPair.sdr = std::move(outSdr);
+        outPair.derivedSdr = false;
         outPair.nativeWidth = source.nativeWidth;
         outPair.nativeHeight = source.nativeHeight;
         const auto nativeOut = geometryOutputSize(
@@ -1221,6 +1229,50 @@ bool glesHdrRenderPair(
         outPair.sourceQuality = source.sourceQuality;
         outPair.renderQuality = options.intent;
         outPair.isProxy = source.isProxy || options.intent == HDRQuality::Preview;
+        outcome = {true, true, HdrGpuBackend::Gles, {}};
+        return true;
+    } catch (const std::invalid_argument&) {
+        throw;
+    } catch (const std::overflow_error&) {
+        throw;
+    } catch (const ProcessingCancelled&) {
+        throw;
+    } catch (const GpuCapabilityLimitError& e) {
+        outcome = {false, false, HdrGpuBackend::Gles, e.what()};
+        return false;
+    } catch (const std::exception& e) {
+        outcome = {false, true, HdrGpuBackend::Gles, e.what()};
+        return false;
+    }
+}
+
+bool glesHdrRenderPlane(
+    const ImageData& sourcePlane, ImageData* reusablePlane,
+    const HDRRenderOptions& options, const HdrGpuRenderPlan& plan,
+    ImageData& outPlane, float* outContentMax, HdrGpuOutcome& outcome) {
+    auto& ctx = sharedGlesContext();
+    std::string err;
+    if (!ctx.ensureReady(&err)) {
+        outcome = {false, false, HdrGpuBackend::Gles, err};
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(ctx.mutex);
+    Binding bind(ctx.display, ctx.surface, ctx.context);
+    if (!bind.bound) {
+        ctx.retry.failed(DeviceRetry::Clock::now());
+        outcome = {false, true, HdrGpuBackend::Gles, "eglMakeCurrent failed"};
+        return false;
+    }
+    try {
+        GlesBuffer lutBuf;
+        if (options.processingVersion >= kHdrProcessingLookVersion && options.look && options.lookStrength > 0.0f) {
+            const auto lutTable = extractHdrLookTable(*options.look);
+            lutBuf = allocBuffer(ctx, GL_SHADER_STORAGE_BUFFER, lutTable.size() * sizeof(RGB), lutTable.data());
+        } else {
+            const RGB dummy{};
+            lutBuf = allocBuffer(ctx, GL_SHADER_STORAGE_BUFFER, sizeof(RGB), &dummy);
+        }
+        runGlesPlanePipeline(ctx, sourcePlane, reusablePlane, options, plan, lutBuf, outContentMax, outPlane);
         outcome = {true, true, HdrGpuBackend::Gles, {}};
         return true;
     } catch (const std::invalid_argument&) {

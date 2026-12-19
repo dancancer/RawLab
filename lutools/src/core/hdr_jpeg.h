@@ -19,6 +19,12 @@ using JPEGTransformBase = std::function<std::vector<uint8_t>(const std::vector<u
 std::vector<uint8_t> encodeSDRJPEG(const ImageData& image,uint32_t quality);
 std::vector<uint8_t> encodeJPEG(const HDRImagePair& image,uint32_t quality,uint32_t baseColor,
     const JPEGTransformBase& transformBase = {});
+using JPEGPlaneProducer = std::function<void(bool hdr, const std::function<void(ImageData)>& consume)>;
+// Produces, packs, copies into libultrahdr, and drops each full-size float plane one at a time
+// so HDR and SDR edited planes are never held simultaneously during encoding.
+std::vector<uint8_t> encodeJPEGPlanes(uint32_t width, uint32_t height, uint32_t quality,
+    uint32_t baseColor, const JPEGPlaneProducer& produce,
+    const JPEGTransformBase& transformBase = {});
 using JPEGRowReader = std::function<const RGB*(uint32_t)>;
 using JPEGInputBorrower = std::function<void(bool, const std::function<void(const void*)>&)>;
 // 紧凑输入由 codec setter 复制；consume 返回后即可解除映射或释放调用方存储。

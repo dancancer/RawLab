@@ -473,7 +473,13 @@ void exportHEIF(const HDRImagePair&, const HDRExportConfig&, const char*) {
         kHdrFieldExport, "HDR HEIF encoding is unavailable on this platform");
 }
 
-void exportJPEG(const HDRImagePair& image, const HDRExportConfig& config, const char* path) {
+void exportHEIFPlanes(uint32_t, uint32_t, const JPEGPlaneProducer&, const HDRExportConfig&, const char*) {
+    throw Error(RenderStatus::Unsupported, kHdrReasonUnsupportedSystem,
+        kHdrFieldExport, "HDR HEIF encoding is unavailable on this platform");
+}
+
+static void exportJPEGWithEncode(uint32_t width, uint32_t height, const HDRExportConfig& config,
+    const char* path, const std::function<std::vector<uint8_t>(const JPEGTransformBase&)>& encode) {
     if ((config.metadataPolicy & kHdrMetadataPolicyMask) != kHdrMetadataIsoXmp ||
         (config.metadataPolicy & ~(kHdrMetadataPolicyMask | kHdrMetadataPrivacyMask)) != 0) {
         throw std::invalid_argument("HDR JPEG requires ISO and XMP metadata");
@@ -481,16 +487,15 @@ void exportJPEG(const HDRImagePair& image, const HDRExportConfig& config, const 
     const bool includeLocation = (config.metadataPolicy & kHdrMetadataIncludeLocation) != 0;
     const bool includeSerialNumbers = (config.metadataPolicy & kHdrMetadataIncludeSerialNumbers) != 0;
     const auto exif=captureMetadata(
-        config.metadataSourcePath, config.sourceSha256, image.hdr.width, image.hdr.height,
+        config.metadataSourcePath, config.sourceSha256, width, height,
         includeLocation, includeSerialNumbers);
     reportHdrProgress(100, 1000);
     std::vector<uint8_t> bytes;
     {
         HdrProgressSubrangeScope sub(100, 950);
-        bytes = encodeJPEG(image, config.jpegQuality ? config.jpegQuality : 95, config.baseColor,
-            [&](const std::vector<uint8_t>& base) {
-                return withJPEGExif(base.data(), base.size(), exif.data(), exif.size());
-            });
+        bytes = encode([&](const std::vector<uint8_t>& base) {
+            return withJPEGExif(base.data(), base.size(), exif.data(), exif.size());
+        });
     }
     publishAtomicBytes(path, bytes, []() {
         checkProcessingCancellation();
@@ -498,19 +503,43 @@ void exportJPEG(const HDRImagePair& image, const HDRExportConfig& config, const 
     });
     reportHdrProgress(1000, 1000);
 }
-void exportSDR(const HDRImagePair& image, const HDRSdrExportConfig& config, const char* path) {
+void exportJPEG(const HDRImagePair& image, const HDRExportConfig& config, const char* path) {
+    exportJPEGWithEncode(uint32_t(image.hdr.width), uint32_t(image.hdr.height), config, path,
+        [&](const JPEGTransformBase& transformBase) {
+            return encodeJPEG(image, config.jpegQuality ? config.jpegQuality : 95, config.baseColor, transformBase);
+        });
+}
+void exportJPEGPlanes(uint32_t width, uint32_t height, const JPEGPlaneProducer& produce,
+    const HDRExportConfig& config, const char* path) {
+    exportJPEGWithEncode(width, height, config, path,
+        [&](const JPEGTransformBase& transformBase) {
+            return encodeJPEGPlanes(width, height, config.jpegQuality ? config.jpegQuality : 95, config.baseColor, produce, transformBase);
+        });
+}
+static void exportSDRImpl(const ImageData* borrowed, ImageData* owned, bool deriveSdr,
+    const HDRSdrExportConfig& config, const char* path) {
     if (config.quality>100) throw std::invalid_argument("Invalid SDR quality");
+    const ImageData& src = owned ? *owned : *borrowed;
     const bool includeLocation = (config.metadataPolicy & kHdrMetadataIncludeLocation) != 0;
     const bool includeSerialNumbers = (config.metadataPolicy & kHdrMetadataIncludeSerialNumbers) != 0;
     const auto exif=captureMetadata(
-        config.metadataSourcePath, config.sourceSha256, image.sdr.width, image.sdr.height,
+        config.metadataSourcePath, config.sourceSha256, src.width, src.height,
         includeLocation, includeSerialNumbers);
     reportHdrProgress(100, 1000);
     if (config.outputFormat==kHdrSdrOutputJpeg) {
         std::vector<uint8_t> bytes;
         {
             HdrProgressSubrangeScope sub(100, 900);
-            bytes = srgbICC(encodeSDRJPEG(image.sdr,config.quality ? config.quality : 95));
+            if (deriveSdr) {
+                std::vector<RGB> row(size_t(src.width));
+                bytes = srgbICC(encodeSDRJPEGRows(uint32_t(src.width), uint32_t(src.height),
+                    config.quality ? config.quality : 95, [&](uint32_t y) -> const RGB* {
+                        deriveCameraSdrPixels(src.pixels.data() + size_t(y) * src.width, row.data(), size_t(src.width));
+                        return row.data();
+                    }));
+            } else {
+                bytes = srgbICC(encodeSDRJPEG(src, config.quality ? config.quality : 95));
+            }
         }
         bytes=withJPEGExif(bytes.data(),bytes.size(),exif.data(),exif.size());
         reportHdrProgress(950, 1000);
@@ -519,11 +548,18 @@ void exportSDR(const HDRImagePair& image, const HDRSdrExportConfig& config, cons
             return true;
         });
     } else if (config.outputFormat==kHdrSdrOutputPng) {
-        admitMemory(uint64_t(image.sdr.width)*image.sdr.height*16);
-        ImageData display=image.sdr;
-        parallelPixelRanges(display.pixels.size(), [&](size_t first, size_t last) {
+        ImageData localCopy;
+        ImageData* target = owned;
+        if (!target) {
+            admitMemory(uint64_t(src.width) * src.height * 16);
+            localCopy = deriveSdr ? materializeCameraSdr(src) : src;
+            target = &localCopy;
+        } else if (deriveSdr) {
+            deriveCameraSdrInPlace(*target);
+        }
+        parallelPixelRanges(target->pixels.size(), [&](size_t first, size_t last) {
             for (size_t i = first; i < last; ++i) {
-                auto& pixel = display.pixels[i];
+                auto& pixel = target->pixels[i];
                 pixel.r = linearToSrgbUnit(pixel.r);
                 pixel.g = linearToSrgbUnit(pixel.g);
                 pixel.b = linearToSrgbUnit(pixel.b);
@@ -532,12 +568,19 @@ void exportSDR(const HDRImagePair& image, const HDRSdrExportConfig& config, cons
         reportHdrProgress(400, 1000);
         ImageEncoder::PngMetadata metadata;
         metadata.exif=exif;
-        if (!path || ImageEncoder::savePNG(display, path, &metadata) != ErrorCode::Success)
+        if (!path || ImageEncoder::savePNG(*target, path, &metadata) != ErrorCode::Success)
             fail(RenderStatus::OutputIoError, kHdrReasonOutputIo, "Cannot encode SDR PNG");
         reportHdrProgress(950, 1000);
         checkProcessingCancellation();
     } else fail(RenderStatus::Unsupported, kHdrReasonUnsupportedProtocol, "Unsupported SDR export format");
     reportHdrProgress(1000, 1000);
+}
+void exportSDR(const HDRImagePair& image, const HDRSdrExportConfig& config, const char* path) {
+    const bool lazySdr = image.sdr.pixels.empty() && image.derivedSdr;
+    exportSDRImpl(lazySdr ? &image.hdr : &image.sdr, nullptr, lazySdr, config, path);
+}
+void exportSDRPlane(ImageData sdr, const HDRSdrExportConfig& config, const char* path) {
+    exportSDRImpl(nullptr, &sdr, false, config, path);
 }
 
 StreamSourcePin::~StreamSourcePin() {

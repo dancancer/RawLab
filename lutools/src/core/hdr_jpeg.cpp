@@ -589,53 +589,173 @@ std::vector<uint8_t> replaceJPEGBase(const void* data,size_t size,const void* ba
     checked(uhdr_enc_set_gainmap_image(enc.get(),&g,metadata)); return stream(enc.get());
 }
 
+namespace {
+
+void setEncoderRawPlane(uhdr_codec_private_t* enc, uint32_t width, uint32_t height,
+                        uint32_t baseColor, bool hdr, const void* data) {
+    if (!data) throw std::invalid_argument("Missing compact JPEG input");
+    uhdr_raw_image_t image{};
+    image.fmt = hdr ? UHDR_IMG_FMT_64bppRGBAHalfFloat : UHDR_IMG_FMT_32bppRGBA8888;
+    image.cg = baseColor == kHdrColorDisplayP3 ? UHDR_CG_DISPLAY_P3 : UHDR_CG_BT_709;
+    image.ct = hdr ? UHDR_CT_LINEAR : UHDR_CT_SRGB;
+    image.range = UHDR_CR_FULL_RANGE;
+    image.w = width;
+    image.h = height;
+    image.stride[0] = width;
+    image.planes[0] = const_cast<void*>(data);
+    checked(uhdr_enc_set_raw_image(enc, &image, hdr ? UHDR_HDR_IMG : UHDR_SDR_IMG));
+}
+
+void packAndSupplyPlane(uhdr_codec_private_t* enc, uint32_t width, uint32_t height,
+                        uint32_t baseColor, bool hdr, const ImageData& plane,
+                        bool deriveSdrFromHdr, float* outHeadroom) {
+    if (plane.width != int(width) || plane.height != int(height) ||
+        plane.pixels.size() != size_t(width) * height) {
+        throw std::invalid_argument("HDR JPEG plane dimensions mismatch");
+    }
+    std::atomic<bool> overflow{false};
+    if (hdr) {
+        std::vector<uint16_t> packed(size_t(width) * height * 4);
+        std::vector<float> rowHeadrooms(height, 1.0f);
+        parallelRowRanges(int(height), int(width), [&](int firstRow, int lastRow) {
+            for (int y = firstRow; y < lastRow; ++y) {
+                try {
+                    rowHeadrooms[size_t(y)] = packJPEGInput(
+                        plane.pixels.data() + size_t(y) * width, width, true, baseColor,
+                        packed.data() + size_t(y) * width * 4);
+                } catch (const std::overflow_error&) {
+                    overflow.store(true, std::memory_order_relaxed);
+                    return;
+                }
+            }
+        });
+        if (overflow.load(std::memory_order_relaxed))
+            throw std::overflow_error("HDR JPEG exceeds finite half-float codec range");
+        float headroom = 1.0f;
+        for (float rowPeak : rowHeadrooms) headroom = std::max(headroom, rowPeak);
+        if (outHeadroom) *outHeadroom = headroom;
+        checkProcessingCancellation();
+        setEncoderRawPlane(enc, width, height, baseColor, true, packed.data());
+        return;
+    }
+    std::vector<uint8_t> packed(size_t(width) * height * 4);
+    parallelRowRanges(int(height), int(width), [&](int firstRow, int lastRow) {
+        std::vector<RGB> derivedRow;
+        if (deriveSdrFromHdr) derivedRow.resize(width);
+        for (int y = firstRow; y < lastRow; ++y) {
+            const RGB* srcRow = plane.pixels.data() + size_t(y) * width;
+            if (deriveSdrFromHdr) {
+                for (uint32_t x = 0; x < width; ++x) derivedRow[x] = cameraSdrPixel(srcRow[x]);
+                srcRow = derivedRow.data();
+            }
+            try {
+                packJPEGInput(srcRow, width, false, baseColor, packed.data() + size_t(y) * width * 4);
+            } catch (const std::overflow_error&) {
+                overflow.store(true, std::memory_order_relaxed);
+                return;
+            }
+        }
+    });
+    if (overflow.load(std::memory_order_relaxed))
+        throw std::overflow_error("HDR JPEG exceeds finite half-float codec range");
+    checkProcessingCancellation();
+    setEncoderRawPlane(enc, width, height, baseColor, false, packed.data());
+}
+
+std::vector<uint8_t> finishEncodeJPEG(Encoder& enc, uint32_t quality, float headroom,
+                                      const JPEGTransformBase& transformBase) {
+    checked(uhdr_enc_set_quality(enc.get(), quality, UHDR_BASE_IMG));
+    checked(uhdr_enc_set_quality(enc.get(), quality, UHDR_GAIN_MAP_IMG));
+    checked(uhdr_enc_set_using_multi_channel_gainmap(enc.get(), 1));
+    checked(uhdr_enc_set_gainmap_scale_factor(enc.get(), 1));
+    checked(uhdr_enc_set_preset(enc.get(), UHDR_USAGE_BEST_QUALITY));
+    // Ultra HDR 要求 capacity_max > capacity_min；工作图的 measured headroom 仍可为 1。
+    // 留出可由 ISO rational 和 XMP 小数共同表达的最小间隔，避免暗片生成非法文件。
+    const float capacity = std::max(1.001f, headroom);
+    checked(uhdr_enc_set_target_display_peak_brightness(enc.get(), std::min(capacity * 203, 10000.0f)));
+    checkProcessingCancellation();
+    reportHdrProgress(100, 1000);
+    auto encoded = stream(enc.get());
+    enc.reset();
+    checkProcessingCancellation();
+    reportHdrProgress(750, 1000);
+    // 第二次只封装已生成的 JPEG，同时更新真实成片容量与可选基图 EXIF；不受 setter 的 10000-nit 上限限制。
+    auto dec = decoder(encoded.data(), encoded.size(), false);
+    auto metadata = *uhdr_dec_get_gainmap_metadata(dec.get());
+    metadata.hdr_capacity_max = capacity;
+    const auto* base = uhdr_dec_get_base_image(dec.get());
+    const auto* gain = uhdr_dec_get_gainmap_image(dec.get());
+    if (!base || !gain) throw std::runtime_error("Missing freshly encoded base or gain map");
+    std::vector<uint8_t> transformedBase;
+    const void* basePtr = base->data;
+    size_t baseSz = base->data_sz;
+    if (transformBase) {
+        std::vector<uint8_t> baseCopy(static_cast<const uint8_t*>(base->data),
+                                      static_cast<const uint8_t*>(base->data) + base->data_sz);
+        transformedBase = transformBase(baseCopy);
+        if (transformedBase.empty()) throw std::runtime_error("Empty transformed HDR JPEG base");
+        basePtr = transformedBase.data();
+        baseSz = transformedBase.size();
+    }
+    Encoder packed(uhdr_create_encoder(), uhdr_release_encoder);
+    if (!packed) throw std::bad_alloc();
+    auto b = compressed(basePtr, baseSz), g = compressed(gain->data, gain->data_sz);
+    checked(uhdr_enc_set_compressed_image(packed.get(), &b, UHDR_BASE_IMG));
+    checked(uhdr_enc_set_gainmap_image(packed.get(), &g, &metadata));
+    dec.reset();
+    std::vector<uint8_t>().swap(encoded);
+    std::vector<uint8_t>().swap(transformedBase);
+    reportHdrProgress(900, 1000);
+    auto output = stream(packed.get());
+    checkProcessingCancellation();
+    reportHdrProgress(1000, 1000);
+    return output;
+}
+
+} // namespace
+
 std::vector<uint8_t> encodeJPEG(const HDRImagePair& image,uint32_t quality,uint32_t baseColor,
     const JPEGTransformBase& transformBase) {
     if (quality<1 || quality>100 || (baseColor!=kHdrColorSrgb && baseColor!=kHdrColorDisplayP3))
         throw std::invalid_argument("Invalid HDR JPEG quality or gamut");
-    const unsigned width=image.hdr.width,height=image.hdr.height;
-    if (width>kMaxJpegSide || height>kMaxJpegSide) throw std::invalid_argument("HDR JPEG exceeds codec dimension ceiling");
-    std::vector<uint16_t> hdr(size_t(width)*height*4);
-    std::vector<uint8_t> sdr(hdr.size());
-    std::vector<float> rowHeadrooms(height, 1.0f);
-    std::atomic<bool> overflow{false};
-    parallelRowRanges(int(height), int(width), [&](int firstRow, int lastRow) {
-        for (int y = firstRow; y < lastRow; ++y) {
-            try {
-                rowHeadrooms[size_t(y)] = packJPEGInput(
-                    image.hdr.pixels.data() + size_t(y) * width, width, true, baseColor,
-                    hdr.data() + size_t(y) * width * 4);
-            } catch (const std::overflow_error&) {
-                overflow.store(true, std::memory_order_relaxed);
-                return;
-            }
-        }
-    });
-    if (overflow.load(std::memory_order_relaxed))
-        throw std::overflow_error("HDR JPEG exceeds finite half-float codec range");
+    const uint32_t width=uint32_t(image.hdr.width),height=uint32_t(image.hdr.height);
+    if (!width || !height || width>kMaxJpegSide || height>kMaxJpegSide || uint64_t(width)*height>kMaxSourcePixels)
+        throw std::invalid_argument("HDR JPEG exceeds codec dimension ceiling");
+    Encoder enc(uhdr_create_encoder(),uhdr_release_encoder); if (!enc) throw std::bad_alloc();
     float headroom = 1.0f;
-    for (float rowPeak : rowHeadrooms) headroom = std::max(headroom, rowPeak);
+    // uhdr_enc_set_raw_image copies each plane immediately, so packed buffers are freed before the next step.
+    packAndSupplyPlane(enc.get(), width, height, baseColor, true, image.hdr, false, &headroom);
     reportHdrProgress(200, 1000);
-    parallelRowRanges(int(height), int(width), [&](int firstRow, int lastRow) {
-        for (int y = firstRow; y < lastRow; ++y) {
-            try {
-                packJPEGInput(
-                    image.sdr.pixels.data() + size_t(y) * width, width, false, baseColor,
-                    sdr.data() + size_t(y) * width * 4);
-            } catch (const std::overflow_error&) {
-                overflow.store(true, std::memory_order_relaxed);
-                return;
-            }
-        }
-    });
-    if (overflow.load(std::memory_order_relaxed))
-        throw std::overflow_error("HDR JPEG exceeds finite half-float codec range");
+    const bool lazySdr = image.sdr.pixels.empty() && image.derivedSdr;
+    packAndSupplyPlane(enc.get(), width, height, baseColor, false, lazySdr ? image.hdr : image.sdr, lazySdr, nullptr);
     reportHdrProgress(400, 1000);
     HdrProgressSubrangeScope sub(400, 1000);
-    return encodeJPEGInputs(width, height, quality, baseColor, headroom,
-        [&](bool high, const std::function<void(const void*)>& consume) {
-            consume(high ? static_cast<const void*>(hdr.data()) : static_cast<const void*>(sdr.data()));
-        }, transformBase);
+    return finishEncodeJPEG(enc, quality, headroom, transformBase);
+}
+
+std::vector<uint8_t> encodeJPEGPlanes(uint32_t width, uint32_t height, uint32_t quality,
+    uint32_t baseColor, const JPEGPlaneProducer& produce,
+    const JPEGTransformBase& transformBase) {
+    if (!width || !height || width > kMaxJpegSide || height > kMaxJpegSide ||
+        uint64_t(width) * height > kMaxSourcePixels ||
+        quality < 1 || quality > 100 || !produce ||
+        (baseColor != kHdrColorSrgb && baseColor != kHdrColorDisplayP3))
+        throw std::invalid_argument("Invalid compact HDR JPEG input");
+    Encoder enc(uhdr_create_encoder(), uhdr_release_encoder);
+    if (!enc) throw std::bad_alloc();
+    float headroom = 1.0f;
+    checkProcessingCancellation();
+    produce(true, [&](ImageData hdrPlane) {
+        packAndSupplyPlane(enc.get(), width, height, baseColor, true, hdrPlane, false, &headroom);
+    });
+    reportHdrProgress(200, 1000);
+    checkProcessingCancellation();
+    produce(false, [&](ImageData sdrPlane) {
+        packAndSupplyPlane(enc.get(), width, height, baseColor, false, sdrPlane, false, nullptr);
+    });
+    reportHdrProgress(400, 1000);
+    HdrProgressSubrangeScope sub(400, 1000);
+    return finishEncodeJPEG(enc, quality, headroom, transformBase);
 }
 
 float packJPEGInput(const RGB* pixels, size_t count, bool hdr, uint32_t baseColor, void* output) {
@@ -667,51 +787,9 @@ std::vector<uint8_t> encodeJPEGInputs(uint32_t width, uint32_t height, uint32_t 
     for (bool hdr : {true, false}) {
         checkProcessingCancellation();
         borrow(hdr, [&](const void* data) {
-            if (!data) throw std::invalid_argument("Missing compact JPEG input");
-            uhdr_raw_image_t image{};
-            image.fmt = hdr ? UHDR_IMG_FMT_64bppRGBAHalfFloat : UHDR_IMG_FMT_32bppRGBA8888;
-            image.cg = baseColor == kHdrColorDisplayP3 ? UHDR_CG_DISPLAY_P3 : UHDR_CG_BT_709;
-            image.ct = hdr ? UHDR_CT_LINEAR : UHDR_CT_SRGB; image.range = UHDR_CR_FULL_RANGE;
-            image.w = width; image.h = height; image.stride[0] = width; image.planes[0] = const_cast<void*>(data);
-            checked(uhdr_enc_set_raw_image(enc.get(), &image, hdr ? UHDR_HDR_IMG : UHDR_SDR_IMG));
+            setEncoderRawPlane(enc.get(), width, height, baseColor, hdr, data);
         });
     }
-    checked(uhdr_enc_set_quality(enc.get(),quality,UHDR_BASE_IMG)); checked(uhdr_enc_set_quality(enc.get(),quality,UHDR_GAIN_MAP_IMG));
-    checked(uhdr_enc_set_using_multi_channel_gainmap(enc.get(),1)); checked(uhdr_enc_set_gainmap_scale_factor(enc.get(),1));
-    checked(uhdr_enc_set_preset(enc.get(),UHDR_USAGE_BEST_QUALITY));
-    // Ultra HDR 要求 capacity_max > capacity_min；工作图的 measured headroom 仍可为 1。
-    // 留出可由 ISO rational 和 XMP 小数共同表达的最小间隔，避免暗片生成非法文件。
-    const float capacity=std::max(1.001f,headroom);
-    checked(uhdr_enc_set_target_display_peak_brightness(enc.get(),std::min(capacity*203,10000.0f)));
-    checkProcessingCancellation();
-    reportHdrProgress(100, 1000);
-    auto encoded=stream(enc.get());
-    enc.reset(); checkProcessingCancellation();
-    reportHdrProgress(750, 1000);
-    // 第二次只封装已生成的 JPEG，同时更新真实成片容量与可选基图 EXIF；不受 setter 的 10000-nit 上限限制。
-    auto dec=decoder(encoded.data(),encoded.size(),false);
-    auto metadata=*uhdr_dec_get_gainmap_metadata(dec.get()); metadata.hdr_capacity_max=capacity;
-    const auto* base=uhdr_dec_get_base_image(dec.get()); const auto* gain=uhdr_dec_get_gainmap_image(dec.get());
-    if (!base || !gain) throw std::runtime_error("Missing freshly encoded base or gain map");
-    std::vector<uint8_t> transformedBase;
-    const void* basePtr = base->data;
-    size_t baseSz = base->data_sz;
-    if (transformBase) {
-        std::vector<uint8_t> baseCopy(static_cast<const uint8_t*>(base->data),
-                                      static_cast<const uint8_t*>(base->data) + base->data_sz);
-        transformedBase = transformBase(baseCopy);
-        if (transformedBase.empty()) throw std::runtime_error("Empty transformed HDR JPEG base");
-        basePtr = transformedBase.data();
-        baseSz = transformedBase.size();
-    }
-    Encoder packed(uhdr_create_encoder(),uhdr_release_encoder); if (!packed) throw std::bad_alloc();
-    auto b=compressed(basePtr,baseSz),g=compressed(gain->data,gain->data_sz);
-    checked(uhdr_enc_set_compressed_image(packed.get(),&b,UHDR_BASE_IMG));
-    checked(uhdr_enc_set_gainmap_image(packed.get(),&g,&metadata));
-    dec.reset(); std::vector<uint8_t>().swap(encoded); std::vector<uint8_t>().swap(transformedBase);
-    reportHdrProgress(900, 1000);
-    auto output = stream(packed.get()); checkProcessingCancellation();
-    reportHdrProgress(1000, 1000);
-    return output;
+    return finishEncodeJPEG(enc, quality, headroom, transformBase);
 }
 } // namespace sony2fuji::hdr

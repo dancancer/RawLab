@@ -796,14 +796,49 @@ extension RenderEngine {
         let source = try withHDRCameraAI(url, settings: settings, info: info) { key in
             if final {
                 return try HDRImage.decode(url, info: info, intent: SONY2FUJI_INTENT_FINAL, session: session,
-                    camera: record.cameraDevelopmentSettings, cameraAIKey: key, rawDetail: settings.rawDetail)
+                    camera: record.cameraDevelopmentSettings, cameraAIKey: key, rawDetail: settings.rawDetail,
+                    deferSdr: output != nil && info.isCameraRAW && !info.isProRAW)
             }
             return try hdrSources.preview(url, info: info, longEdge: previewEdge!, session: session,
                 camera: record.cameraDevelopmentSettings, lensDatabase: lensDatabaseURL, cameraAIKey: key,
                 rawDetail: settings.rawDetail)
         }
+        let isIdentity = record == HDRSettings() && longEdge == nil && effectiveSharpening == .off
+        if let output, let selected {
+            let exportIntent = final ? SONY2FUJI_INTENT_FINAL : SONY2FUJI_INTENT_PREVIEW
+            let exportEdge = final ? longEdge : previewEdge
+            if !isIdentity { paramChannel.invalidate() }
+            switch selected {
+            case .hdrJPEG:
+                if isIdentity {
+                    try source.exportJPEG(to: output, jpegQuality: quality, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers, session: session)
+                } else {
+                    try source.renderAndExportJPEG(session: session, settings: record, intent: exportIntent, longEdge: exportEdge,
+                        outputSharpening: effectiveSharpening, to: output, jpegQuality: quality,
+                        includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
+                }
+            case .hdrHEIF:
+                if isIdentity {
+                    try source.exportHEIF(to: output, jpegQuality: quality, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers, session: session)
+                } else {
+                    try source.renderAndExportHEIF(session: session, settings: record, intent: exportIntent, longEdge: exportEdge,
+                        outputSharpening: effectiveSharpening, to: output, jpegQuality: quality,
+                        includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
+                }
+            default:
+                guard let native = selected.nativeFormat else { throw RenderError.failed(selected.hdrRequiredMessage) }
+                if isIdentity {
+                    try source.exportSDR(to: output, format: native, jpegQuality: quality, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers, session: session)
+                } else {
+                    try source.renderAndExportSDR(session: session, settings: record, intent: exportIntent, longEdge: exportEdge,
+                        outputSharpening: effectiveSharpening, to: output, format: native, jpegQuality: quality,
+                        includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
+                }
+            }
+            return nil
+        }
         let rendered: HDRImage
-        if record == HDRSettings() && longEdge == nil && effectiveSharpening == .off {
+        if isIdentity {
             rendered = source
         } else {
             let hdrChannel = (interactive && output == nil) ? paramChannel : nil
@@ -813,18 +848,6 @@ extension RenderEngine {
                 longEdge: final ? longEdge : previewEdge,
                 outputSharpening: effectiveSharpening,
                 paramChannel: hdrChannel)
-        }
-        if let output, let selected {
-            switch selected {
-            case .hdrJPEG:
-                try rendered.exportJPEG(to: output, jpegQuality: quality, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
-            case .hdrHEIF:
-                try rendered.exportHEIF(to: output, jpegQuality: quality, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
-            default:
-                guard let native = selected.nativeFormat else { throw RenderError.failed(selected.hdrRequiredMessage) }
-                try rendered.exportSDR(to: output, format: native, jpegQuality: quality, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
-            }
-            return nil
         }
         let presentation = try HDRPresentation(rendered)
         return RenderedImage(image: presentation.sdrImage, isFullResolution: final, clipping: nil, histogram: [],

@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -128,6 +129,10 @@ struct OwnedPairRecord {
     uint32_t sourceHeadroomKind = kHdrHeadroomUnknown;
     ExportSourceMetadata meta;
     PairSnapshot published;
+    // Lazy camera-RAW SDR materialization (immutable once populated; never alters `published`).
+    mutable std::mutex sdrMutex;
+    mutable ImageData materializedSdr;
+    mutable float materializedSdrHeadroom = 0.0f;
 };
 
 struct StreamSourceSpec {
@@ -164,7 +169,8 @@ CameraProfileResource loadCameraProfileResource(const char* file, std::string_vi
 
 CameraRawStamp stampCameraRawFile(const std::filesystem::path& file);
 CameraRawProbeResult probeCameraRaw(const char* file, ProcessingVersion version);
-CameraRawDecodedPair decodeCameraRaw(const char* file, const CameraRawDevelopmentSpec& spec);
+CameraRawDecodedPair decodeCameraRaw(const char* file, const CameraRawDevelopmentSpec& spec,
+                                     bool generateSdr = true);
 
 float estimateAutoExposureEV(const ImageData& hdrImage, float temperature, float tint);
 std::pair<uint32_t, uint32_t> computeGeometryOutputSize(uint32_t nativeWidth, uint32_t nativeHeight,
@@ -183,6 +189,25 @@ void exportImagePairHEIF(const HDRImagePair& pixels, const ExportSourceMetadata&
                          const HDRExportConfig& config, const char* targetFile, bool preAdmitted);
 void exportImagePairSDR(const HDRImagePair& pixels, const ExportSourceMetadata& meta,
                         const HDRSdrExportConfig& config, const char* targetFile);
+
+// Single-plane render-and-export helpers: never retain edited HDR and SDR full-size planes simultaneously.
+void renderAndExportJPEG(const HDRImagePair& source, const ExportSourceMetadata& meta,
+                         const HDRRenderOptions& options, const HDRExportConfig& config,
+                         const char* targetFile, float* outEditedHeadroom = nullptr);
+void renderAndExportHEIF(const HDRImagePair& source, const ExportSourceMetadata& meta,
+                         const HDRRenderOptions& options, const HDRExportConfig& config,
+                         const char* targetFile, float* outEditedHeadroom = nullptr);
+void renderAndExportSDR(const HDRImagePair& source, const ExportSourceMetadata& meta,
+                        const HDRRenderOptions& options, const HDRSdrExportConfig& config,
+                        const char* targetFile);
+
+struct ExportPlaneTelemetry {
+    uint32_t hdrProduced = 0;
+    uint32_t sdrProduced = 0;
+    uint32_t maxConcurrentEdited = 0;
+};
+void resetExportPlaneTelemetry() noexcept;
+ExportPlaneTelemetry exportPlaneTelemetry() noexcept;
 
 ProRAWStreamExportResult exportProRAWStream(const char* sourceFile, const HDRRenderOptions& options,
                                             const std::string& lookPath, const HDRExportConfig& config,

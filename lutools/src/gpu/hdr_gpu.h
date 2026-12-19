@@ -167,6 +167,9 @@ std::vector<RGB> extractHdrLookTable(const HDRLook& look);
 bool hdrGpuRenderPair(
     const HDRImagePair& source, HDRImagePair* reusableSource, const HDRRenderOptions& options,
     GpuMode mode, HDRImagePair& outPair, HdrGpuOutcome* outcome = nullptr);
+bool hdrGpuRenderPlane(
+    const HDRImagePair& source, const HDRRenderOptions& options, bool isHdr,
+    GpuMode mode, ImageData& outPlane, float* outContentMax = nullptr, HdrGpuOutcome* outcome = nullptr);
 bool hdrGpuRenderDetail(
     const HDRDetailPlan& plan, const RGB* input, RGB* output,
     GpuMode mode, HdrGpuOutcome* outcome = nullptr);
@@ -191,6 +194,9 @@ bool metalHdrAvailable() noexcept;
 bool metalHdrRenderPair(const HDRImagePair& source, HDRImagePair* reusableSource,
     const HDRRenderOptions& options, const HdrGpuRenderPlan& hdrPlan, const HdrGpuRenderPlan& sdrPlan,
     HDRImagePair& outPair, HdrGpuOutcome& outcome);
+bool metalHdrRenderPlane(const ImageData& sourcePlane, ImageData* reusablePlane,
+    const HDRRenderOptions& options, const HdrGpuRenderPlan& plan,
+    ImageData& outPlane, float* outContentMax, HdrGpuOutcome& outcome);
 bool metalHdrRenderDetail(const HDRDetailPlan& plan, const RGB* input, RGB* output,
     HdrGpuOutcome& outcome);
 bool metalHdrRenderOutputSharpening(OutputSharpening level, int width, int height, double peak,
@@ -211,6 +217,9 @@ bool d3d11HdrAvailable() noexcept;
 bool d3d11HdrRenderPair(const HDRImagePair& source, HDRImagePair* reusableSource,
     const HDRRenderOptions& options, const HdrGpuRenderPlan& hdrPlan, const HdrGpuRenderPlan& sdrPlan,
     HDRImagePair& outPair, HdrGpuOutcome& outcome);
+bool d3d11HdrRenderPlane(const ImageData& sourcePlane, ImageData* reusablePlane,
+    const HDRRenderOptions& options, const HdrGpuRenderPlan& plan,
+    ImageData& outPlane, float* outContentMax, HdrGpuOutcome& outcome);
 bool d3d11HdrRenderDetail(const HDRDetailPlan& plan, const RGB* input, RGB* output,
     HdrGpuOutcome& outcome);
 bool d3d11HdrRenderOutputSharpening(OutputSharpening level, int width, int height, double peak,
@@ -234,6 +243,9 @@ bool glesHdrAvailable() noexcept;
 bool glesHdrRenderPair(const HDRImagePair& source, HDRImagePair* reusableSource,
     const HDRRenderOptions& options, const HdrGpuRenderPlan& hdrPlan, const HdrGpuRenderPlan& sdrPlan,
     HDRImagePair& outPair, HdrGpuOutcome& outcome);
+bool glesHdrRenderPlane(const ImageData& sourcePlane, ImageData* reusablePlane,
+    const HDRRenderOptions& options, const HdrGpuRenderPlan& plan,
+    ImageData& outPlane, float* outContentMax, HdrGpuOutcome& outcome);
 bool glesHdrRenderDetail(const HDRDetailPlan& plan, const RGB* input, RGB* output,
     HdrGpuOutcome& outcome);
 bool glesHdrRenderOutputSharpening(OutputSharpening level, int width, int height, double peak,

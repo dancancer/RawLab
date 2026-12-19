@@ -137,7 +137,11 @@ void publishPair(HDRImagePair pixels, float hdrHeadroom, float sdrHeadroom, uint
     auto v = initialized<sony2fuji_hdr_image_pair_v1>();
     v.struct_size = result->struct_size;
     v.hdr = fillView(record->pixels.hdr, record->hdrContentHeadroom);
-    v.sdr = fillView(record->pixels.sdr, record->sdrContentHeadroom);
+    if (record->pixels.derivedSdr && record->pixels.sdr.pixels.empty()) {
+        v.sdr = initialized<sony2fuji_hdr_buffer_v1>();
+    } else {
+        v.sdr = fillView(record->pixels.sdr, record->sdrContentHeadroom);
+    }
     v.native_width = record->pixels.nativeWidth; v.native_height = record->pixels.nativeHeight;
     v.output_native_width = record->pixels.outputNativeWidth ? record->pixels.outputNativeWidth : v.native_width;
     v.output_native_height = record->pixels.outputNativeHeight ? record->pixels.outputNativeHeight : v.native_height;
@@ -649,6 +653,62 @@ bool validateHdrDisplayPlane(const sony2fuji_hdr_buffer_v1* plane, sony2fuji_sta
         return false;
     }
     return true;
+}
+
+HDRSdrExportConfig parseSdrExportConfig(const sony2fuji_hdr_sdr_export_config_v1* config) {
+    if (!config) {
+        fail(SONY2FUJI_HDR_REASON_INVALID_ARGUMENT, SONY2FUJI_HDR_FIELD_EXPORT, "Missing HDR structure");
+    }
+    uint32_t metadataPolicy = 0;
+    header(config, SONY2FUJI_HDR_FIELD_EXPORT);
+    if (config->struct_size >= sizeof(sony2fuji_hdr_sdr_export_config_v2)) {
+        sony2fuji_hdr_sdr_export_config_v2 v2{};
+        std::memcpy(&v2, config, sizeof(v2));
+        constexpr uint32_t kPrivacyMask =
+            SONY2FUJI_HDR_METADATA_INCLUDE_LOCATION | SONY2FUJI_HDR_METADATA_INCLUDE_SERIAL_NUMBERS;
+        if ((v2.metadata_policy & ~kPrivacyMask) != 0) {
+            fail(SONY2FUJI_HDR_REASON_INVALID_ARGUMENT, SONY2FUJI_HDR_FIELD_EXPORT, "Unsupported SDR metadata policy");
+        }
+        metadataPolicy = v2.metadata_policy;
+    }
+    HDRSdrExportConfig coreCfg{config->output_format, config->quality, config->metadata_source_path, {}, metadataPolicy};
+    std::copy_n(config->source_sha256, 32, coreCfg.sourceSha256);
+    return coreCfg;
+}
+
+sony2fuji_status decodeCameraRawJsonEntry(
+    sony2fuji_session* sessionHandle,
+    const char* file,
+    const sony2fuji_hdr_decode_options_v1* options,
+    const char* edit_state_json,
+    bool generateSdr,
+    sony2fuji_hdr_image_pair_v1* result,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+) {
+    return boundary(diagnostic, [&] {
+        prepareOutput(result);
+        SessionLease session;
+        requireCpuSession(sessionHandle, session, "Camera RAW HDR development is CPU only", true);
+        header(options, SONY2FUJI_HDR_FIELD_REQUEST);
+        requirePath(file);
+        hdr::validateDecodeSize(options->intent, options->long_edge, true);
+        const auto state = resolveHdrEditStateForJson(session ? &session : nullptr, edit_state_json, /*requireHdr=*/false);
+        std::string profilePath;
+        const auto spec = buildCameraRawDevSpecFromState(
+            session, state, options->intent == SONY2FUJI_INTENT_PREVIEW, options->long_edge, profilePath);
+        const ProcessingCancellationScope cancellation(hdrSessionCancellation(session));
+        const HdrProgressScope progress(hdrSessionProgress(session));
+        checkProcessingCancellation();
+        reportHdrProgress(0, 1000);
+        auto decoded = hdr::decodeCameraRaw(file, spec, generateSdr);
+        hdr::ExportSourceMetadata meta{{}, file, {}, decoded.usedCameraProfile ? std::move(profilePath) : ""};
+        publishPair(std::move(decoded.pixels), 0.0f, 0.0f, decoded.sourceHeadroomKind, std::move(meta), result);
+        reportHdrProgress(1000, 1000);
+        if (session) {
+            hdrSessionDidDecodeRaw(session);
+            hdrSessionDidRenderCPU(session);
+        }
+    });
 }
 } // namespace
 
@@ -1196,21 +1256,7 @@ sony2fuji_status sony2fuji_hdr_export_sdr_with_session(sony2fuji_session* sessio
     const sony2fuji_hdr_image_pair_v1* image, const sony2fuji_hdr_sdr_export_config_v1* config,
     const char* file, sony2fuji_hdr_diagnostic_v1* diagnostic) {
     return boundary(diagnostic, [&] {
-        if (!config) {
-            fail(SONY2FUJI_HDR_REASON_INVALID_ARGUMENT, SONY2FUJI_HDR_FIELD_EXPORT, "Missing HDR structure");
-        }
-        uint32_t metadataPolicy = 0;
-        header(config, SONY2FUJI_HDR_FIELD_EXPORT);
-        if (config->struct_size >= sizeof(sony2fuji_hdr_sdr_export_config_v2)) {
-            sony2fuji_hdr_sdr_export_config_v2 v2{};
-            std::memcpy(&v2, config, sizeof(v2));
-            constexpr uint32_t kPrivacyMask =
-                SONY2FUJI_HDR_METADATA_INCLUDE_LOCATION | SONY2FUJI_HDR_METADATA_INCLUDE_SERIAL_NUMBERS;
-            if ((v2.metadata_policy & ~kPrivacyMask) != 0) {
-                fail(SONY2FUJI_HDR_REASON_INVALID_ARGUMENT, SONY2FUJI_HDR_FIELD_EXPORT, "Unsupported SDR metadata policy");
-            }
-            metadataPolicy = v2.metadata_policy;
-        }
+        const auto coreCfg = parseSdrExportConfig(config);
         requirePath(file);
         SessionLease session; requireSession(sessionHandle, session, true);
         const ProcessingCancellationScope cancellation(hdrSessionCancellation(session));
@@ -1218,8 +1264,6 @@ sony2fuji_status sony2fuji_hdr_export_sdr_with_session(sony2fuji_session* sessio
         checkProcessingCancellation();
         reportHdrProgress(0, 1000);
         auto owned = readPair(image);
-        HDRSdrExportConfig coreCfg{config->output_format, config->quality, config->metadata_source_path, {}, metadataPolicy};
-        std::copy_n(config->source_sha256, 32, coreCfg.sourceSha256);
         hdr::exportImagePairSDR(owned->pixels, owned->meta, coreCfg, file);
         reportHdrProgress(1000, 1000);
     });
@@ -1743,29 +1787,177 @@ sony2fuji_status sony2fuji_hdr_decode_camera_raw_json(
     sony2fuji_hdr_image_pair_v1* result,
     sony2fuji_hdr_diagnostic_v1* diagnostic
 ) {
+    return decodeCameraRawJsonEntry(sessionHandle, file, options, edit_state_json, /*generateSdr=*/true, result, diagnostic);
+}
+
+sony2fuji_status sony2fuji_hdr_decode_camera_raw_lazy_json(
+    sony2fuji_session* sessionHandle,
+    const char* file,
+    const sony2fuji_hdr_decode_options_v1* options,
+    const char* edit_state_json,
+    sony2fuji_hdr_image_pair_v1* result,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+) {
+    return decodeCameraRawJsonEntry(sessionHandle, file, options, edit_state_json, /*generateSdr=*/false, result, diagnostic);
+}
+
+sony2fuji_status sony2fuji_hdr_ensure_sdr(
+    const sony2fuji_hdr_image_pair_v1* pair,
+    sony2fuji_hdr_buffer_v1* out_sdr,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+) {
     return boundary(diagnostic, [&] {
-        prepareOutput(result);
-        SessionLease session;
-        requireCpuSession(sessionHandle, session, "Camera RAW HDR development is CPU only", true);
-        header(options, SONY2FUJI_HDR_FIELD_REQUEST);
+        header(pair, SONY2FUJI_HDR_FIELD_SOURCE);
+        header(out_sdr, SONY2FUJI_HDR_FIELD_RESULT);
+        if (overlaps(pair, sizeof(*pair), out_sdr, sizeof(*out_sdr))) {
+            fail(SONY2FUJI_HDR_REASON_INVALID_BUFFER, SONY2FUJI_HDR_FIELD_RESULT, "SDR output aliases source");
+        }
+        clearOutput(out_sdr);
+        if (pair->sdr.data) {
+            if (!pair->owner_token) {
+                const auto desc = toBufferDescriptor(pair->sdr, SONY2FUJI_HDR_FIELD_SDR_BUFFER);
+                hdr::validateBufferDescriptor(desc, false);
+            } else {
+                (void)readPair(pair);
+            }
+            const uint32_t outSize = out_sdr->struct_size;
+            *out_sdr = pair->sdr;
+            out_sdr->struct_size = outSize;
+            return;
+        }
+        if (!pair->owner_token) {
+            fail(SONY2FUJI_HDR_REASON_INVALID_BUFFER, SONY2FUJI_HDR_FIELD_SDR_BUFFER, "Missing SDR buffer");
+        }
+        auto owned = readPair(pair);
+        if (!owned->pixels.derivedSdr) {
+            fail(SONY2FUJI_HDR_REASON_INVALID_BUFFER, SONY2FUJI_HDR_FIELD_SDR_BUFFER, "Missing SDR buffer");
+        }
+        std::lock_guard<std::mutex> lock(owned->sdrMutex);
+        if (owned->materializedSdr.pixels.empty()) {
+            hdr::admitMemory(owned->pixels.hdr.pixels.size() * sizeof(RGB));
+            auto sdr = materializeCameraSdr(owned->pixels.hdr);
+            const float headroom = hdr::measureContentHeadroom(sdr, 0.0f);
+            owned->materializedSdr = std::move(sdr);
+            owned->materializedSdrHeadroom = headroom;
+        }
+        const auto& sdr = owned->materializedSdr;
+        out_sdr->data = const_cast<RGB*>(sdr.pixels.data());
+        out_sdr->width = static_cast<uint32_t>(sdr.width);
+        out_sdr->height = static_cast<uint32_t>(sdr.height);
+        out_sdr->stride_bytes = uint64_t(sdr.width) * 12;
+        out_sdr->size_bytes = sdr.pixels.size() * sizeof(RGB);
+        out_sdr->pixel_format = SONY2FUJI_HDR_RGB32F_LINEAR;
+        out_sdr->color_encoding = SONY2FUJI_HDR_LINEAR_SRGB;
+        out_sdr->headroom_kind = SONY2FUJI_HDR_HEADROOM_MEASURED;
+        out_sdr->content_headroom = owned->materializedSdrHeadroom;
+    });
+}
+
+sony2fuji_status sony2fuji_hdr_render_export_jpeg_json(
+    sony2fuji_session* sessionHandle,
+    const sony2fuji_hdr_image_pair_v1* source,
+    const sony2fuji_hdr_render_options_v1* exec_options,
+    const char* edit_state_json,
+    const sony2fuji_hdr_export_config_v1* config,
+    const char* file,
+    float* out_edited_headroom,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+) {
+    return boundary(diagnostic, [&] {
+        header(config, SONY2FUJI_HDR_FIELD_EXPORT);
         requirePath(file);
-        hdr::validateDecodeSize(options->intent, options->long_edge, true);
-        const auto state = resolveHdrEditStateForJson(session ? &session : nullptr, edit_state_json, /*requireHdr=*/false);
-        std::string profilePath;
-        const auto spec = buildCameraRawDevSpecFromState(
-            session, state, options->intent == SONY2FUJI_INTENT_PREVIEW, options->long_edge, profilePath);
+        if (out_edited_headroom && sourceAliases(source, out_edited_headroom, sizeof(*out_edited_headroom))) {
+            fail(SONY2FUJI_HDR_REASON_INVALID_ARGUMENT, SONY2FUJI_HDR_FIELD_RESULT, "Invalid HDR headroom output");
+        }
+        SessionLease session;
+        requireSession(sessionHandle, session);
+        auto input = readPair(source);
+        std::string lookPath;
+        const auto options = buildHdrRenderOptionsFromJson(exec_options, edit_state_json, &session, true, &lookPath);
         const ProcessingCancellationScope cancellation(hdrSessionCancellation(session));
         const HdrProgressScope progress(hdrSessionProgress(session));
+        const hdr::ScopedHdrGpuMode gpuScope(hdrSessionGpuMode(session));
         checkProcessingCancellation();
         reportHdrProgress(0, 1000);
-        auto decoded = hdr::decodeCameraRaw(file, spec);
-        hdr::ExportSourceMetadata meta{{}, file, {}, decoded.usedCameraProfile ? std::move(profilePath) : ""};
-        publishPair(std::move(decoded.pixels), 0.0f, 0.0f, decoded.sourceHeadroomKind, std::move(meta), result);
-        reportHdrProgress(1000, 1000);
-        if (session) {
-            hdrSessionDidDecodeRaw(session);
-            hdrSessionDidRenderCPU(session);
+        auto meta = input->meta;
+        meta.lookPath = std::move(lookPath);
+        float editedHeadroom = 0.0f;
+        hdr::renderAndExportJPEG(input->pixels, meta, options, toCoreExportConfig(*config), file,
+                                 out_edited_headroom ? &editedHeadroom : nullptr);
+        if (out_edited_headroom) {
+            *out_edited_headroom = editedHeadroom;
         }
+        reportHdrProgress(1000, 1000);
+        hdrSessionDidRenderBackend(session, mapHdrGpuBackend(hdr::lastHdrRenderBackend()));
+    });
+}
+
+sony2fuji_status sony2fuji_hdr_render_export_heif_json(
+    sony2fuji_session* sessionHandle,
+    const sony2fuji_hdr_image_pair_v1* source,
+    const sony2fuji_hdr_render_options_v1* exec_options,
+    const char* edit_state_json,
+    const sony2fuji_hdr_export_config_v1* config,
+    const char* file,
+    float* out_edited_headroom,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+) {
+    return boundary(diagnostic, [&] {
+        header(config, SONY2FUJI_HDR_FIELD_EXPORT);
+        requirePath(file);
+        if (out_edited_headroom && sourceAliases(source, out_edited_headroom, sizeof(*out_edited_headroom))) {
+            fail(SONY2FUJI_HDR_REASON_INVALID_ARGUMENT, SONY2FUJI_HDR_FIELD_RESULT, "Invalid HDR headroom output");
+        }
+        SessionLease session;
+        requireSession(sessionHandle, session);
+        auto input = readPair(source);
+        std::string lookPath;
+        const auto options = buildHdrRenderOptionsFromJson(exec_options, edit_state_json, &session, true, &lookPath);
+        const ProcessingCancellationScope cancellation(hdrSessionCancellation(session));
+        const HdrProgressScope progress(hdrSessionProgress(session));
+        const hdr::ScopedHdrGpuMode gpuScope(hdrSessionGpuMode(session));
+        checkProcessingCancellation();
+        reportHdrProgress(0, 1000);
+        auto meta = input->meta;
+        meta.lookPath = std::move(lookPath);
+        float editedHeadroom = 0.0f;
+        hdr::renderAndExportHEIF(input->pixels, meta, options, toCoreExportConfig(*config), file,
+                                 out_edited_headroom ? &editedHeadroom : nullptr);
+        if (out_edited_headroom) {
+            *out_edited_headroom = editedHeadroom;
+        }
+        reportHdrProgress(1000, 1000);
+        hdrSessionDidRenderBackend(session, mapHdrGpuBackend(hdr::lastHdrRenderBackend()));
+    });
+}
+
+sony2fuji_status sony2fuji_hdr_render_export_sdr_json(
+    sony2fuji_session* sessionHandle,
+    const sony2fuji_hdr_image_pair_v1* source,
+    const sony2fuji_hdr_render_options_v1* exec_options,
+    const char* edit_state_json,
+    const sony2fuji_hdr_sdr_export_config_v1* config,
+    const char* file,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+) {
+    return boundary(diagnostic, [&] {
+        const auto coreCfg = parseSdrExportConfig(config);
+        requirePath(file);
+        SessionLease session;
+        requireSession(sessionHandle, session);
+        auto input = readPair(source);
+        std::string lookPath;
+        const auto options = buildHdrRenderOptionsFromJson(exec_options, edit_state_json, &session, true, &lookPath);
+        const ProcessingCancellationScope cancellation(hdrSessionCancellation(session));
+        const HdrProgressScope progress(hdrSessionProgress(session));
+        const hdr::ScopedHdrGpuMode gpuScope(hdrSessionGpuMode(session));
+        checkProcessingCancellation();
+        reportHdrProgress(0, 1000);
+        auto meta = input->meta;
+        meta.lookPath = std::move(lookPath);
+        hdr::renderAndExportSDR(input->pixels, meta, options, coreCfg, file);
+        reportHdrProgress(1000, 1000);
+        hdrSessionDidRenderBackend(session, mapHdrGpuBackend(hdr::lastHdrRenderBackend()));
     });
 }
 

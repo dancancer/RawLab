@@ -960,8 +960,15 @@ bool metalHdrRenderPair(
             return false;
         }
         checkProcessingCancellation();
+        ImageData derivedSdr;
+        const ImageData* sdrSrc = &source.sdr;
+        if (!reusableSource && source.sdr.pixels.empty() && source.derivedSdr) {
+            derivedSdr = materializeCameraSdr(source.hdr);
+            sdrSrc = &derivedSdr;
+            reuseSdr = &derivedSdr;
+        }
         if (!runMetalPlanePipeline(
-                ctx, source.sdr, reuseSdr, options, sdrPlan, lutBuf, &editedSdrMax,
+                ctx, *sdrSrc, reuseSdr, options, sdrPlan, lutBuf, &editedSdrMax,
                 outSdr, err, failureKind, unsupported)) {
             if (failureKind == 1) throw std::invalid_argument(err);
             if (failureKind == 2) throw std::overflow_error(err);
@@ -976,6 +983,7 @@ bool metalHdrRenderPair(
         outPair = reusableSource ? std::move(*reusableSource) : HDRImagePair{};
         outPair.hdr = std::move(outHdr);
         outPair.sdr = std::move(outSdr);
+        outPair.derivedSdr = false;
         outPair.nativeWidth = source.nativeWidth;
         outPair.nativeHeight = source.nativeHeight;
         const auto nativeOut = geometryOutputSize(
@@ -989,6 +997,41 @@ bool metalHdrRenderPair(
         outPair.sourceQuality = source.sourceQuality;
         outPair.renderQuality = options.intent;
         outPair.isProxy = source.isProxy || options.intent == HDRQuality::Preview;
+        outcome = {true, true, HdrGpuBackend::Metal, {}};
+        return true;
+    }
+}
+
+bool metalHdrRenderPlane(
+    const ImageData& sourcePlane, ImageData* reusablePlane,
+    const HDRRenderOptions& options, const HdrGpuRenderPlan& plan,
+    ImageData& outPlane, float* outContentMax, HdrGpuOutcome& outcome) {
+    auto& ctx = sharedMetalContext();
+    std::string err;
+    if (!ctx.ensureReady(&err)) {
+        outcome = {false, false, HdrGpuBackend::Metal, err};
+        return false;
+    }
+    @autoreleasepool {
+        id<MTLBuffer> lutBuf = nil;
+        if (options.processingVersion >= kHdrProcessingLookVersion && options.look && options.lookStrength > 0.0f) {
+            const auto lutTable = extractHdrLookTable(*options.look);
+            lutBuf = allocShared(ctx.device, lutTable.size() * sizeof(RGB), lutTable.data());
+            if (!lutBuf) {
+                outcome = {false, false, HdrGpuBackend::Metal, "Metal HDR look LUT buffer allocation failed"};
+                return false;
+            }
+        }
+        int failureKind = 0;
+        bool unsupported = false;
+        if (!runMetalPlanePipeline(
+                ctx, sourcePlane, reusablePlane, options, plan, lutBuf, outContentMax,
+                outPlane, err, failureKind, unsupported)) {
+            if (failureKind == 1) throw std::invalid_argument(err);
+            if (failureKind == 2) throw std::overflow_error(err);
+            outcome = {false, !unsupported, HdrGpuBackend::Metal, err};
+            return false;
+        }
         outcome = {true, true, HdrGpuBackend::Metal, {}};
         return true;
     }
