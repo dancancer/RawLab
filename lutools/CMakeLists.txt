@@ -1534,6 +1534,15 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             )
         endif()
     endif()
+    if(Python3_EXECUTABLE)
+        rawlab_add_test(
+            NAME libraw_patch_stamp
+            COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_libraw_patch_stamp.py"
+                --cmake "${CMAKE_COMMAND}"
+            LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+    endif()
     set(rendered_dng_defs)
     if(SONY2FUJI_ENABLE_DNGSDK AND SONY2FUJI_ENABLE_LENSFUN)
         list(APPEND rendered_dng_defs TEST_LENS_SDK_DNG TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
