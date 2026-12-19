@@ -1,4 +1,5 @@
 #include "core/pipeline.h"
+#include "core/demosaic_counter.h"
 #include "core/pipeline_field_caches.h"
 #include "core/pipeline_raw_cache.h"
 #include "core/pipeline_runtime.h"
@@ -196,6 +197,10 @@ std::string inputProfileCacheSuffix(const CanonicalInputProfile& spec) {
 
 uint64_t Pipeline::rawDecodeCount() const noexcept {
     return rawCache_->rawDecodeCount;
+}
+
+uint64_t Pipeline::demosaicCount() const noexcept {
+    return rawCache_->demosaicCount;
 }
 
 uint64_t Pipeline::previewAnchorEstimateCount() const noexcept {
@@ -454,6 +459,7 @@ RenderStatus Pipeline::loadRawImage(
             ErrorCode anchorResult = ErrorCode::ProcessingError;
             try {
                 PreviewExposureCacheScope previewCacheScope(&rawCache_->previewExposureCache);
+                DemosaicCounterScope demosaicCounterScope(&rawCache_->demosaicCount);
                 anchorResult = processor.estimatePreviewExposure(anchorOptions, anchorBaselineEv);
             } catch (...) {
                 rawCache_->rawProcessor.reset();
@@ -495,6 +501,7 @@ RenderStatus Pipeline::loadRawImage(
         ErrorCode result;
         try {
             PreviewExposureCacheScope previewCacheScope(&rawCache_->previewExposureCache);
+            DemosaicCounterScope demosaicCounterScope(&rawCache_->demosaicCount);
             result = processor.process(options, decoded);
         } catch (...) {
             rawCache_->rawProcessor.reset();

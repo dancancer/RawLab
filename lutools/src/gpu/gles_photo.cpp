@@ -2933,6 +2933,7 @@ GpuRenderOutcome GlesPhotoRenderer::renderWithOutcome(const GpuSourceSpan& input
 GpuRenderOutcome GlesPhotoRenderer::renderToSurface(const GpuSourceSpan& input, ColorSpace inputSpace,
     const RenderParams& params, const GpuSurfaceDesc& surface, GpuRenderStatsRequest* stats,
     uint64_t decodeRevision) {
+    lastReport_ = {};
     if (surface.kind != GpuSurfaceKind::AndroidHardwareBuffer || !surface.nativeHandle ||
         surface.width == 0u || surface.height == 0u || surface.pixelFormat != 1u) {
         return {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
@@ -3046,6 +3047,10 @@ bool GlesPhotoRenderer::lastRenderResident() const noexcept {
     return impl_ ? impl_->lastResident : false;
 }
 
+GpuExecutionReport GlesPhotoRenderer::lastExecutionReport() const noexcept {
+    return lastReport_;
+}
+
 size_t GlesPhotoRenderer::sourceCacheBytes() const noexcept {
     return impl_ ? impl_->sourceCacheBytes() : 0u;
 }
@@ -3080,6 +3085,7 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
     const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output,
     GpuRenderOutcome& outcome) {
     outcome = {};
+    lastReport_ = {};
     const bool analogActive = params.analog.active();
     const bool suppressBaseLook = params.analog.filmEnabled;
     if (!suppressBaseLook && params.lut && params.lut->requiresCPU()) {
@@ -3242,6 +3248,8 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
         const size_t directBytes = (doDirect || doSurface) ? dstPixels * directChannels : 0u;
         const size_t directWords = (directBytes + 3u) >> 2u;
         bool plannedResidentAllowed = true;
+        uint32_t plannedBandRows = 0;
+        uint32_t plannedHaloRows = 0;
         if (hasMobileBudget) {
             const bool needsResizeStage = (geomOutW != width || geomOutH != height);
             const GpuStageSet stages = photoGpuStages(params, needsResizeStage);
@@ -3251,6 +3259,15 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                 static_cast<uint32_t>(params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : 0)
             };
             const GpuExecutionPlan glesPlan = planGpuExecution(stages, planSize, glesBudget);
+            lastReport_.planned = true;
+            lastReport_.plannedTier = glesPlan.tier;
+            lastReport_.retries = 0;
+            lastReport_.workWidth = glesPlan.workWidth;
+            lastReport_.workHeight = glesPlan.workHeight;
+            lastReport_.plannedPeakBytes = glesPlan.plannedPeakBytes;
+            lastReport_.budgetBytes = glesBudget.residentBudgetBytes;
+            plannedBandRows = glesPlan.bandRows;
+            plannedHaloRows = glesPlan.haloRows;
             if (glesPlan.tier == GpuExecutionTier::Unsupported || bandLimitBytes == 0u) {
                 if (context.cachedMode != Impl::CacheMode::None) {
                     context.releaseSourceCache();
@@ -3266,6 +3283,17 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
             srcPixels <= context.dispatchLimit && dstPixels <= context.dispatchLimit &&
             (!doGeom || (geomBytes <= maxResBytes && geomPixels <= context.dispatchLimit)) &&
             (!(doDirect || doSurface) || (directWords * sizeof(uint32_t) <= maxResBytes && directWords <= context.dispatchLimit));
+        if (!hasMobileBudget) {
+            lastReport_.planned = true;
+            lastReport_.plannedTier = fullResident ? GpuExecutionTier::Resident : GpuExecutionTier::Banded;
+            lastReport_.retries = 0;
+            lastReport_.workWidth = upw;
+            lastReport_.workHeight = uph;
+            lastReport_.plannedPeakBytes = fullResident
+                ? static_cast<uint64_t>(srcBytes + dstBytes)
+                : static_cast<uint64_t>(context.activeBandLimit);
+            lastReport_.budgetBytes = static_cast<uint64_t>(maxResBytes);
+        }
         if (!fullResident && hasMobileBudget && context.cachedMode != Impl::CacheMode::None) {
             context.releaseSourceCache();
         }
@@ -3995,6 +4023,9 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                     output = std::move(result);
                 }
                 context.lastResident = true;
+                lastReport_.tier = GpuExecutionTier::Resident;
+                lastReport_.bandRows = 0;
+                lastReport_.haloRows = 0;
                 retry_.succeeded();
                 initUnavailable_ = false;
                 lastInitError_.clear();
@@ -4449,6 +4480,9 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                 output = std::move(native);
             }
             if (params.applyGeometryOnGpu) outcome.appliedGeometry = true;
+            lastReport_.tier = GpuExecutionTier::Banded;
+            lastReport_.bandRows = plannedBandRows;
+            lastReport_.haloRows = plannedHaloRows;
             retry_.succeeded();
             initUnavailable_ = false;
             lastInitError_.clear();
@@ -4484,6 +4518,11 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
             }
         }
         output = std::move(result);
+        lastReport_.tier = cache ? GpuExecutionTier::Resident : GpuExecutionTier::Banded;
+        if (!cache) {
+            lastReport_.bandRows = plannedBandRows;
+            lastReport_.haloRows = plannedHaloRows;
+        }
         retry_.succeeded();
         initUnavailable_ = false;
         lastInitError_.clear();

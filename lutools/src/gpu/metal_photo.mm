@@ -1514,9 +1514,28 @@ bool renderPhotoMetalImpl(
     ImageData& output,
     sony2fuji::GpuRenderOutcome& outcome,
     MetalPhotoSession* session = nullptr,
-    uint64_t sourceRevision = 0
+    uint64_t sourceRevision = 0,
+    sony2fuji::GpuExecutionReport* reportOut = nullptr
 ) {
     outcome = {};
+    if (reportOut) *reportOut = {};
+    sony2fuji::GpuExecutionReport localReport{};
+    sony2fuji::GpuExecutionTier executedTier = sony2fuji::GpuExecutionTier::Unsupported;
+    struct MetalReportGuard {
+        sony2fuji::GpuExecutionReport* out;
+        sony2fuji::GpuExecutionReport& report;
+        sony2fuji::GpuExecutionTier& actualTier;
+        ~MetalReportGuard() {
+            if (!out) return;
+            report.tier = actualTier;
+            if (actualTier != sony2fuji::GpuExecutionTier::PartialResident &&
+                actualTier != sony2fuji::GpuExecutionTier::Banded) {
+                report.bandRows = 0;
+                report.haloRows = 0;
+            }
+            *out = report;
+        }
+    } reportGuard{reportOut, localReport, executedTier};
     if (session) {
         session->lastResident = false;
         session->lastSourceZeroCopy = false;
@@ -1631,6 +1650,13 @@ bool renderPhotoMetalImpl(
         static_cast<uint32_t>(renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : 0)
     };
     const sony2fuji::GpuExecutionPlan iosPlan = sony2fuji::planGpuExecution(iosStages, iosPlanSize, iosBudget);
+    localReport.planned = true;
+    localReport.plannedTier = iosPlan.tier;
+    localReport.retries = 0;
+    localReport.workWidth = iosPlan.workWidth;
+    localReport.workHeight = iosPlan.workHeight;
+    localReport.plannedPeakBytes = iosPlan.plannedPeakBytes;
+    localReport.budgetBytes = iosBudget.residentBudgetBytes;
     // 在任何 Metal 缓冲/纹理/DCP/LUT 分配之前先行准入，避免 os_proc_available_memory()==0 时误报 DeviceError。
     if (iosBudget.residentBudgetBytes == 0u || iosBudget.bandBudgetBytes == 0u ||
         iosPlan.tier == sony2fuji::GpuExecutionTier::Unsupported) {
@@ -2008,9 +2034,24 @@ bool renderPhotoMetalImpl(
     const bool fullResident = iosPlan.tier == sony2fuji::GpuExecutionTier::Resident &&
         inputBytes <= budget && workBytes <= budget &&
         geomBytes <= budget && dstBytes <= budget && directUint8Bytes <= budget;
+    if (!fullResident) {
+        localReport.bandRows = iosPlan.bandRows;
+        localReport.haloRows = iosPlan.haloRows;
+    }
 #else
     const bool fullResident = inputBytes <= budget && workBytes <= budget &&
         geomBytes <= budget && dstBytes <= budget && directUint8Bytes <= budget;
+    localReport.planned = true;
+    localReport.plannedTier = fullResident
+        ? sony2fuji::GpuExecutionTier::Resident
+        : sony2fuji::GpuExecutionTier::Banded;
+    localReport.retries = 0;
+    localReport.workWidth = processingWidth;
+    localReport.workHeight = processingHeight;
+    localReport.plannedPeakBytes = fullResident
+        ? static_cast<uint64_t>(workBytes) * 2u
+        : static_cast<uint64_t>(budget);
+    localReport.budgetBytes = static_cast<uint64_t>(budget);
 #endif
     // 非常驻时前段线性阶段（污点修复、局部蒙版）走 T2 主机分带（#933 G4，见 runPreLookBanded）。
     if (!fullResident && surfaceTexture != nil) {
@@ -2164,6 +2205,20 @@ bool renderPhotoMetalImpl(
         };
 
         if (!ensureEncoder()) return false;
+        uint64_t sourceFingerprint = sourceRevision;
+        if (sourceFingerprint == 0 && (buildBasicFieldOnGpu || dehazeActive || clarityActive)) {
+            sourceFingerprint = 14695981039346656037ull;
+            sourceFingerprint = fnvHashVal(sourceFingerprint, inputWidth);
+            sourceFingerprint = fnvHashVal(sourceFingerprint, inputHeight);
+            const size_t step = inputCount <= 65536u ? 1u : std::max<size_t>(1u, inputCount / 4096u);
+            for (size_t i = 0; i < inputCount; i += step) {
+                sourceFingerprint = fnvHashVal(sourceFingerprint, inputSpan.pixels[i]);
+            }
+            if (inputCount > 0) {
+                sourceFingerprint = fnvHashVal(sourceFingerprint, inputSpan.pixels[inputCount - 1u]);
+            }
+            if (sourceFingerprint == 0) sourceFingerprint = 1u;
+        }
         auto runGpuBuildBasicField = [&](id<MTLBuffer> fieldSrcBuf,
                                          uint32_t fieldSrcW,
                                          uint32_t fieldSrcH,
@@ -2187,9 +2242,9 @@ bool renderPhotoMetalImpl(
                     "Failed to allocate Metal GPU BasicToneV3 buffers");
             }
             uint64_t bfKey = 0;
-            if (allowCache && session && sourceRevision != 0 && !spotHealActive && !renderParams.basicToneGpuAfterCalibration) {
+            if (allowCache && session && sourceFingerprint != 0 && !spotHealActive && !renderParams.basicToneGpuAfterCalibration) {
                 bfKey = 14695981039346656037ull;
-                bfKey = fnvHashVal(bfKey, sourceRevision);
+                bfKey = fnvHashVal(bfKey, sourceFingerprint);
                 bfKey = fnvHashVal(bfKey, fieldSrcW);
                 bfKey = fnvHashVal(bfKey, fieldSrcH);
                 bfKey = fnvHashVal(bfKey, fieldW);
@@ -2655,21 +2710,6 @@ bool renderPhotoMetalImpl(
                     sony2fuji::GpuBackendFault::DeviceError,
                     "Failed to encode Metal look pass");
             }
-        }
-
-        uint64_t sourceFingerprint = sourceRevision;
-        if (sourceFingerprint == 0 && (dehazeActive || clarityActive)) {
-            sourceFingerprint = 14695981039346656037ull;
-            sourceFingerprint = fnvHashVal(sourceFingerprint, inputWidth);
-            sourceFingerprint = fnvHashVal(sourceFingerprint, inputHeight);
-            const size_t step = inputCount <= 65536u ? 1u : std::max<size_t>(1u, inputCount / 4096u);
-            for (size_t i = 0; i < inputCount; i += step) {
-                sourceFingerprint = fnvHashVal(sourceFingerprint, inputSpan.pixels[i]);
-            }
-            if (inputCount > 0) {
-                sourceFingerprint = fnvHashVal(sourceFingerprint, inputSpan.pixels[inputCount - 1u]);
-            }
-            if (sourceFingerprint == 0) sourceFingerprint = 1u;
         }
 
         uint64_t dehazeKey = 0;
@@ -3702,6 +3742,7 @@ bool renderPhotoMetalImpl(
             output = std::move(result);
         }
         if (session) session->lastResident = true;
+        executedTier = sony2fuji::GpuExecutionTier::Resident;
         return true;
     }
 
@@ -4070,6 +4111,10 @@ bool renderPhotoMetalImpl(
                 const size_t uploadBytes = size_t(upload.second - upload.first) * srcRowBytes;
                 const size_t workBytesLocal = size_t(work.second - work.first) * workRowBytes;
                 const size_t destinationBytes = size_t(rows) * dstRowBytes;
+                if (localReport.bandRows == 0u) {
+                    localReport.bandRows = rows;
+                    localReport.haloRows = halo;
+                }
                 if (uploadBytes > bandBudget || workBytesLocal > bandBudget) {
                     return failWith(sony2fuji::GpuFailureKind::Unsupported,
                         sony2fuji::GpuBackendFault::UnsupportedCapability,
@@ -4652,6 +4697,7 @@ bool renderPhotoMetalImpl(
                         0, 0, preFilmOpticsGlow, hasPreFilmOptics ? &preFilmOpticsComp : nullptr)) return false;
                 sony2fuji::checkProcessingCancellation();
                 output = std::move(result);
+                executedTier = sony2fuji::GpuExecutionTier::Banded;
                 return true;
             }
         } else if (analogActive) {
@@ -4714,6 +4760,7 @@ bool renderPhotoMetalImpl(
                         0, 0, preFilmOpticsGlow, hasPreFilmOptics ? &preFilmOpticsComp : nullptr)) return false;
                 sony2fuji::checkProcessingCancellation();
                 output = std::move(result);
+                executedTier = sony2fuji::GpuExecutionTier::Banded;
                 return true;
             }
         }
@@ -4741,6 +4788,7 @@ bool renderPhotoMetalImpl(
                         0, 0, preFilmOpticsGlow, hasPreFilmOptics ? &preFilmOpticsComp : nullptr)) return false;
                 sony2fuji::checkProcessingCancellation();
                 output = std::move(result);
+                executedTier = sony2fuji::GpuExecutionTier::Banded;
                 return true;
             }
             if (!runBands(sony2fuji::GpuSourceSpan::fromImageData(work), work, false, kStageDehaze | kStageTone)) return false;
@@ -4801,6 +4849,7 @@ bool renderPhotoMetalImpl(
                         0, 0, preFilmOpticsGlow, hasPreFilmOptics ? &preFilmOpticsComp : nullptr)) return false;
                 sony2fuji::checkProcessingCancellation();
                 output = std::move(result);
+                executedTier = sony2fuji::GpuExecutionTier::Banded;
                 return true;
             }
             if (!runBands(sony2fuji::GpuSourceSpan::fromImageData(work), work, false, kStageClarity | kStageTexture)) return false;
@@ -4810,6 +4859,7 @@ bool renderPhotoMetalImpl(
                     0, 0, preFilmOpticsGlow, hasPreFilmOptics ? &preFilmOpticsComp : nullptr)) return false;
             sony2fuji::checkProcessingCancellation();
             output = std::move(result);
+            executedTier = sony2fuji::GpuExecutionTier::Banded;
             return true;
         } else if (needDehazeAnalysis || renderParams.chromaDenoise != 0) {
             if (renderParams.noiseReduction > 0.0f || clarityActive || textureActive) {
@@ -4829,6 +4879,7 @@ bool renderPhotoMetalImpl(
     }
     sony2fuji::checkProcessingCancellation();
     output = std::move(result);
+    executedTier = sony2fuji::GpuExecutionTier::Banded;
     return true;
 }
 
@@ -4872,6 +4923,10 @@ bool MetalPhotoRenderer::lastRenderResident() const noexcept {
     return impl_ && impl_->lastResident;
 }
 
+GpuExecutionReport MetalPhotoRenderer::lastExecutionReport() const noexcept {
+    return lastReport_;
+}
+
 bool MetalPhotoRenderer::lastSourceZeroCopy() const noexcept {
     return impl_ && impl_->lastSourceZeroCopy;
 }
@@ -4912,13 +4967,14 @@ GpuRenderOutcome MetalPhotoRenderer::renderWithOutcome(
     uint64_t sourceRevision,
     ImageData& output
 ) {
+    lastReport_ = {};
     GpuRenderOutcome outcome;
     @try {
         @autoreleasepool {
             try {
                 if (!impl_) impl_ = std::make_unique<Impl>();
                 if (renderPhotoMetalImpl(input, inputSpace, params, targetWidth, targetHeight,
-                                         output, outcome, impl_.get(), sourceRevision)) {
+                                         output, outcome, impl_.get(), sourceRevision, &lastReport_)) {
                     outcome.failure = GpuFailureKind::None;
                     outcome.fault = GpuBackendFault::None;
                     outcome.message.clear();
@@ -4980,13 +5036,16 @@ GpuRenderOutcome renderPhotoMetalWithOutcome(
     const RenderParams& params,
     uint32_t targetWidth,
     uint32_t targetHeight,
-    ImageData& output
+    ImageData& output,
+    GpuExecutionReport* outReport
 ) {
+    if (outReport) *outReport = {};
     GpuRenderOutcome outcome;
     @try {
         @autoreleasepool {
             try {
-                if (renderPhotoMetalImpl(GpuSourceSpan::fromImageData(input), inputSpace, params, targetWidth, targetHeight, output, outcome)) {
+                if (renderPhotoMetalImpl(GpuSourceSpan::fromImageData(input), inputSpace, params, targetWidth, targetHeight,
+                                         output, outcome, nullptr, 0, outReport)) {
                     outcome.failure = GpuFailureKind::None;
                     outcome.fault = GpuBackendFault::None;
                     outcome.message.clear();
@@ -5130,6 +5189,7 @@ void MetalPhotoRenderer::releaseWorkspace() noexcept {}
 uint64_t MetalPhotoRenderer::sourceUploadCount() const noexcept { return 0; }
 uint64_t MetalPhotoRenderer::commandBufferCount() const noexcept { return 0; }
 bool MetalPhotoRenderer::lastRenderResident() const noexcept { return false; }
+GpuExecutionReport MetalPhotoRenderer::lastExecutionReport() const noexcept { return {}; }
 bool MetalPhotoRenderer::lastSourceZeroCopy() const noexcept { return false; }
 bool MetalPhotoRenderer::lastUsedPrecompiledLibrary() const noexcept { return false; }
 bool MetalPhotoRenderer::hasPrecompiledLibrary() const noexcept { return false; }
@@ -5178,8 +5238,10 @@ GpuRenderOutcome renderPhotoMetalWithOutcome(
     const RenderParams&,
     uint32_t,
     uint32_t,
-    ImageData&
+    ImageData&,
+    GpuExecutionReport* outReport
 ) {
+    if (outReport) *outReport = {};
     return {GpuFailureKind::Unsupported, GpuBackendFault::GpuDisabled, "Metal backend is not enabled in this build"};
 }
 

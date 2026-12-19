@@ -4,6 +4,7 @@
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/lut_parser.h"
 #include "sony2fuji/dcp_look.h"
+#include "core/gpu_execution_report.h"
 #include "core/render_params.h"
 
 #include <cstdint>
@@ -162,6 +163,7 @@ public:
     uint64_t sourceUploadCount() const noexcept;
     uint64_t commandBufferCount() const noexcept;
     bool lastRenderResident() const noexcept;
+    GpuExecutionReport lastExecutionReport() const noexcept;
     bool lastSourceZeroCopy() const noexcept;
     bool lastUsedPrecompiledLibrary() const noexcept;
     bool hasPrecompiledLibrary() const noexcept;
@@ -174,6 +176,7 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    GpuExecutionReport lastReport_{};
 };
 
 GpuRenderOutcome renderPhotoMetalWithOutcome(
@@ -182,7 +185,8 @@ GpuRenderOutcome renderPhotoMetalWithOutcome(
     const RenderParams& params,
     uint32_t targetWidth,
     uint32_t targetHeight,
-    ImageData& output
+    ImageData& output,
+    GpuExecutionReport* outReport = nullptr
 );
 
 bool renderPhotoMetal(
