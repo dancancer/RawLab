@@ -16,6 +16,6 @@ rawlab_ios_host_swiftc "${RAWLABKIT_SWIFTC_FLAGS[@]}" \
     "$ROOT/RawLab/RawLab/Core/ViewModel/EditorResetTransaction.swift" \
     "$ROOT/RawLab/RawLab/UI/EditorState/EditorToolDraft.swift" \
     "$ROOT/RawLab/RawLab/UI/EditorState/EditorWorkspaceResetControl.swift" \
-    "$ROOT/RawLab/tests/IOSResetEntryUITests.swift" \
+    "$ROOT/RawLab/tests/ui/IOSResetEntryUITests.swift" \
     -framework SwiftUI -framework AppKit -framework ApplicationServices -o "$OUT/test"
 "$OUT/test"

@@ -645,17 +645,17 @@ class CoreCtestSelectionTests(unittest.TestCase):
             "Shared/fixtures/hdr-display-goldens-v1.json",
             "scripts/ci/test_abi_layout.py", "scripts/ci/check_ctest_inventory.py", "scripts/ci/requirements.txt",
             "scripts/ci/apple-sdk-env.sh", "scripts/ci/prepare-rust.sh", "scripts/ci/native_cache.py",
-            "RawLabMac/build.sh", "RawLabMac/build-env.sh", "RawLabMac/release-config.sh",
-            "RawLabMac/build-dependencies.sh", "RawLabMac/build-lens-dependency.sh")
+            "RawLabMac/build.sh", "RawLabMac/scripts/build-env.sh", "RawLabMac/scripts/release-config.sh",
+            "RawLabMac/scripts/build-dependencies.sh", "RawLabMac/scripts/build-lens-dependency.sh")
     NOT_CORE = ("lutools/README.md", "lutools/PROJECT_SUMMARY.md", "lutools/AGENTS.md", "lutools/docs/color-contract.md",
                 "lutools/tests/README.md", "lutools/x3f-bridge/NOTES.md", "lutools/platform/ios/build-framework.sh",
                 "lutools/platform/ios/ThirdPartyNotices.md", "RawLabMac/Sources/Editor/Model/EditorModel.swift",
-                "RawLabMac/build-icon.sh", "RawLabMac/sign-bundle.sh", "RawLabMac/tests/edit-model.sh",
+                "RawLabMac/scripts/build-icon.sh", "RawLabMac/scripts/sign-bundle.sh", "RawLabMac/tests/editing/edit-model.sh",
                 "RawLab/RawLab/App.swift", "RawLabWindows/README.md", "RawLabAndroid/app/build.gradle.kts",
                 "Shared/specs/adjustments.json", "Shared/RawLabKit/Edit.swift", "scripts/ci/affected_platforms.py",
                 ".github/workflows/ci.yml", "docs/process/ci.md", "README.md", "tools/mcp/server.py",
                 # RAWLAB_CORE_ONLY skips Sparkle and usage-SDK preparation, so the row never runs these.
-                "RawLabMac/prepare-sparkle.sh", "scripts/rum/prepare-macos.sh", "scripts/rum/shared-cache.sh")
+                "RawLabMac/scripts/prepare-sparkle.sh", "scripts/rum/prepare-macos.sh", "scripts/rum/shared-cache.sh")
 
     def test_core_inputs_are_exactly_what_feeds_the_core_ctest_build(self):
         for path in self.CORE:
@@ -1791,13 +1791,13 @@ class TreeReuseEligibilityTests(unittest.TestCase):
                      "Shared/assets-manifest.json", "lutools/x3f-bridge/src/lib.rs", "lutools/x3f-bridge/Cargo.lock",
                      "lutools/cmake/LibRawSources.cmake", "lutools/cmake/libraw/CMakeLists.txt",
                      "lutools/third_party/lensfun/db.xml", "lutools/third_party/libraw/version.txt",
-                     "RawLabMac/build-dependencies.sh", "RawLabMac/build.sh", "RawLabWindows/build.ps1",
+                     "RawLabMac/scripts/build-dependencies.sh", "RawLabMac/build.sh", "RawLabWindows/build.ps1",
                      "RawLabAndroid/settings.gradle.kts", "RawLabAndroid/app/build.gradle.kts",
                      "lutools/platform/ios/build-framework.sh"):
             with self.subTest(path=path):
                 self.assertTrue(selection.cache_key_input(path))
                 self.assertIn("exact cache key inputs changed", self.blocker(paths=("README.md", path)))
-        for path in ("lutools/src/pipeline/sdr/pipeline.cpp", "RawLabMac/Sources/Editor/A.swift", "RawLabMac/tests/edit-model.sh",
+        for path in ("lutools/src/pipeline/sdr/pipeline.cpp", "RawLabMac/Sources/Editor/A.swift", "RawLabMac/tests/editing/edit-model.sh",
                      "lutools/third_party/lensfun/data/db/x.xml", "lutools/cmake/README", "RawLabAndroid/app/src/main/A.kt",
                      "scripts/ci/test_workflow.py", ".github/workflows/ci-retry.yml", "Shared/assets-manifest.jsonx"):
             with self.subTest(path=path):

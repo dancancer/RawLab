@@ -11,8 +11,8 @@ import numpy as np
 
 
 ROOT = Path(__file__).resolve().parents[2]
-GEN_PATH = ROOT / "Shared/generate-cleanroom-kodak-luts.py"
-AUDIT_PATH = ROOT / "Shared/audit-lut-sources.py"
+GEN_PATH = ROOT / "scripts/luts/generate-cleanroom-kodak-luts.py"
+AUDIT_PATH = ROOT / "scripts/luts/audit-lut-sources.py"
 
 _gen_spec = importlib.util.spec_from_file_location("cleanroom_kodak", GEN_PATH)
 GEN = importlib.util.module_from_spec(_gen_spec)

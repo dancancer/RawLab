@@ -218,7 +218,7 @@ jobs:
         if: runner.environment == 'self-hosted'
         shell: bash
         env:
-          SPARKLE_KEY: ${{ hashFiles('RawLabMac/prepare-sparkle.sh') }}
+          SPARKLE_KEY: ${{ hashFiles('RawLabMac/scripts/prepare-sparkle.sh') }}
         run: |
           local_cache="${RAWLAB_LOCAL_CACHE:-}"
           while [[ "$local_cache" == */ && "$local_cache" != "/" ]]; do
@@ -315,7 +315,7 @@ jobs:
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-source-archives-v1-macos-${{ hashFiles('RawLabMac/build*.sh', 'lutools/cmake/**') }}
+          key: rawlab-source-archives-v1-macos-${{ hashFiles('RawLabMac/build.sh', 'RawLabMac/scripts/build*.sh', 'lutools/cmake/**') }}
           restore-keys: |
             rawlab-source-archives-v1-macos-
           path: |
@@ -470,10 +470,10 @@ jobs:
             mkdir -p "$swiftpm_cache/deps" "$swiftpm_cache/tests"
             export RAWLAB_SWIFTPM_CACHE="$swiftpm_cache/deps"
             ci_timed rawlabkit-tests swift test --scratch-path "$swiftpm_cache/tests"
-            ci_timed hdr-bridge bash RawLabMac/tests/hdr-bridge.sh
-            ci_timed dcp-compiler env RAWLAB_LUTPREP_PYTHON="$lutprep_python" bash RawLabMac/tests/dcp-compiler.sh
-            ci_timed look-library bash RawLabMac/tests/look-library.sh
-            ci_timed look-import-model bash RawLabMac/tests/look-import-model.sh
+            ci_timed hdr-bridge bash RawLabMac/tests/hdr/hdr-bridge.sh
+            ci_timed dcp-compiler env RAWLAB_LUTPREP_PYTHON="$lutprep_python" bash RawLabMac/tests/workspace/dcp-compiler.sh
+            ci_timed look-library bash RawLabMac/tests/workspace/look-library.sh
+            ci_timed look-import-model bash RawLabMac/tests/workspace/look-import-model.sh
           fi
           # The full gate runs arm64 CTest in its own "ctest" row; its "all" row skips CTest.
           if { in_suite core && ! [[ "${RAWLAB_CI_CHECKS:-}" == full && "$RAWLAB_MAC_SUITE" == all ]]; } || [[ "$RAWLAB_MAC_SUITE" == ctest ]]; then
@@ -489,24 +489,24 @@ jobs:
           raw="$PWD/lutools/examples/DJI_20250602164503_0444_D.DNG"
           cli="$PWD/lutools/build-macos/sony2fuji"
           if in_suite agent; then
-            ci_timed agent-recipe-render bash RawLabMac/tests/agent-recipe-render.sh "$raw" "$cli"
-            ci_timed agent-transfer-hot-reload bash RawLabMac/tests/agent-transfer-hot-reload.sh
+            ci_timed agent-recipe-render bash RawLabMac/tests/agent/agent-recipe-render.sh "$raw" "$cli"
+            ci_timed agent-transfer-hot-reload bash RawLabMac/tests/agent/agent-transfer-hot-reload.sh
           fi
           if in_suite render; then
-            ci_timed raster-render bash RawLabMac/tests/raster-render.sh "$raw" "$cli"
+            ci_timed raster-render bash RawLabMac/tests/rendering/raster-render.sh "$raw" "$cli"
             python -m pip install uv==0.9.5
             ci_timed mcp-cli-parity env RAWLAB_MCP_CLI="$cli" uv run --project tools/mcp --frozen python -m unittest discover -s tools/mcp/tests -p test_real_cli.py -v
           fi
           if in_suite model; then
-            ci_timed batch-export bash RawLabMac/tests/batch-export.sh
-            ci_timed batch-cancellation bash RawLabMac/tests/batch-cancellation.sh
-            ci_timed batch-selection-model bash RawLabMac/tests/batch-selection-model.sh
-            ci_timed edit-model bash RawLabMac/tests/edit-model.sh
-            ci_timed adjustment-history-model bash RawLabMac/tests/adjustment-history-model.sh
-            ci_timed presentation bash RawLabMac/tests/presentation.sh --models-only
-            ci_timed usage-model bash RawLabMac/tests/usage-model.sh
-            ci_timed ai-denoise bash RawLabMac/tests/ai-denoise.sh
-            ci_timed edited-photo-previews bash RawLabMac/tests/edited-photo-previews.sh
+            ci_timed batch-export bash RawLabMac/tests/export/batch-export.sh
+            ci_timed batch-cancellation bash RawLabMac/tests/export/batch-cancellation.sh
+            ci_timed batch-selection-model bash RawLabMac/tests/export/batch-selection-model.sh
+            ci_timed edit-model bash RawLabMac/tests/editing/edit-model.sh
+            ci_timed adjustment-history-model bash RawLabMac/tests/editing/adjustment-history-model.sh
+            ci_timed presentation bash RawLabMac/tests/ui/presentation.sh --models-only
+            ci_timed usage-model bash RawLabMac/tests/workspace/usage-model.sh
+            ci_timed ai-denoise bash RawLabMac/tests/ai/ai-denoise.sh
+            ci_timed edited-photo-previews bash RawLabMac/tests/workspace/edited-photo-previews.sh
           fi
           python scripts/ci/native_cache.py inventory --platform macos --arch "$RAWLAB_ARCH"
       - name: Record real-package DualDn C API not applicable on macOS native
@@ -602,7 +602,7 @@ jobs:
         if: success() && runner.environment == 'github-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.source-archives-cache.outcome == 'success' && steps.source-archives-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
-          key: rawlab-source-archives-v1-macos-${{ hashFiles('RawLabMac/build*.sh', 'lutools/cmake/**') }}
+          key: rawlab-source-archives-v1-macos-${{ hashFiles('RawLabMac/build.sh', 'RawLabMac/scripts/build*.sh', 'lutools/cmake/**') }}
           path: |
             .cache/ci/rawlab-deps
             .cache/shared/macos-sources
@@ -1195,7 +1195,7 @@ jobs:
               if (!$runtime) { throw "Cannot locate the MSVC runtime: $kind" }
               Copy-Item "$($runtime.FullName)/*.dll" $package
             }
-            & ./RawLabWindows/build-exiftool.ps1 -Output $package
+            & ./RawLabWindows/scripts/build-exiftool.ps1 -Output $package
             Invoke-Checked python @('scripts/ci/native_cache.py', 'inventory', '--platform', 'windows', '--arch', 'x86_64')
           }
           finally { Stop-Transcript }
@@ -1716,7 +1716,7 @@ jobs:
             # here; reusing it saves look-import a 7-8 min from-scratch SwiftPM build (native starts empty).
             swiftpm_cache="$RAWLAB_CI_SWIFTPM_CACHE"
             [[ "$swiftpm_cache" == /* ]] || swiftpm_cache="$PWD/$swiftpm_cache"
-            env RAWLAB_SWIFTPM_CACHE="$swiftpm_cache/deps" bash RawLab/tests/look-import.sh
+            env RAWLAB_SWIFTPM_CACHE="$swiftpm_cache/deps" bash RawLab/tests/editing/look-import.sh
           fi
           python scripts/ci/native_cache.py inventory --platform ios --arch arm64-x86_64
       - name: Save successful native dependencies

@@ -339,7 +339,7 @@ class SingleSourceVersioningTests(unittest.TestCase):
             [
                 "bash",
                 "-c",
-                'set -euo pipefail; source "$ROOT/RawLabMac/release-config.sh"; printf "%s\\n%s\\n" "$RAWLAB_RELEASE_VERSION" "$RAWLAB_RELEASE_BUILD"',
+                'set -euo pipefail; source "$ROOT/RawLabMac/scripts/release-config.sh"; printf "%s\\n%s\\n" "$RAWLAB_RELEASE_VERSION" "$RAWLAB_RELEASE_BUILD"',
             ],
             env=env,
             capture_output=True,

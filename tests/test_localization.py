@@ -31,7 +31,7 @@ SHARED_CLIENT_SCOPED_SWIFT = {
 def shared_swift_sources_for(client):
     excluded = set().union(*(files for owner, files in SHARED_CLIENT_SCOPED_SWIFT.items() if owner != client))
     return [path for path in SHARED_SWIFT_SOURCES
-            if path.parent.name != "RawLabKit" or path.name not in excluded]
+            if "RawLabKit" not in path.parts or path.name not in excluded]
 LANGUAGES = ("en", "zh-Hans", "de", "fr", "ja", "es")
 PRINTF = re.compile(r"%(?:\d+\$)?[-+0 #]*(?:\d+)?(?:\.\d+)?(?:[hlLzjt]+)?[@diufegsc]", re.I)
 APPLE_PRINTF = re.compile(r"%(?:(\d+)\$)?([-+0 #]*(?:\d+)?(?:\.\d+)?(?:[hlLzjt]+)?[@diufegsc])", re.I)
@@ -44,6 +44,12 @@ TOKEN = re.compile(r'"(?:[^"\\\n]|\\.)*"|//.*')
 def windows_sources():
     directory = ROOT / "RawLabWindows"
     return sorted(path for path in directory.rglob("*.cs")
+                  if not {"tests", "bin", "obj"}.intersection(path.relative_to(directory).parts))
+
+
+def windows_xaml_sources():
+    directory = ROOT / "RawLabWindows"
+    return sorted(path for path in directory.rglob("*.xaml")
                   if not {"tests", "bin", "obj"}.intersection(path.relative_to(directory).parts))
 
 
@@ -144,7 +150,7 @@ class GeneratorSourceTests(unittest.TestCase):
     def test_hdr_camera_development_diagnostic_maps_to_camera_wording(self):
         key = "无效或不可用的相机显影设置（白平衡或镜头校正）。"
         mappings = (
-            ("Shared/Native/HDRSource.swift", r'case SONY2FUJI_HDR_REASON_CAMERA_DEVELOPMENT:\s*return L10n\.text\("([^"]+)"\)', key),
+            ("Shared/RawLabAppleUI/HDRSource.swift", r'case SONY2FUJI_HDR_REASON_CAMERA_DEVELOPMENT:\s*return L10n\.text\("([^"]+)"\)', key),
             ("RawLabWindows/Core/HDRSourceInfo.cs", r'19\s*=>\s*Loc\.Text\("([^"]+)"\)', key),
             ("RawLabAndroid/app/src/main/java/com/rawlab/android/engine/HDRProcessingException.kt",
              r'19\s*->\s*AppStrings\.text\(R\.string\.([a-z_]+)\)', "hdr_camera_development_unavailable"),
@@ -374,7 +380,7 @@ class LocalizationTests(unittest.TestCase):
             self.assertEqual(untranslated(files, catalog, "L10n."), [], client)
         windows = ROOT / "RawLabWindows"
         self.assertEqual(untranslated(windows_sources(), windows_catalog("en"), "Loc.", windows_internal_group), [], "RawLabWindows")
-        self.assertEqual([hit for path in windows.glob("*.xaml") for hit in xaml_literals(path)], [], "XAML")
+        self.assertEqual([hit for path in windows_xaml_sources() for hit in xaml_literals(path)], [], "XAML")
 
     def test_android_catalogs(self):
         catalogs = android_catalogs()
@@ -408,7 +414,7 @@ class LocalizationTests(unittest.TestCase):
         windows = ROOT / "RawLabWindows"
         keys = {json.loads('"' + raw + '"') for source in windows_sources()
                 for raw in re.findall(r'Loc\.(?:Text|Format)\("((?:[^"\\]|\\.)*)"', source.read_text())}
-        for source in windows.glob("*.xaml"):
+        for source in windows_xaml_sources():
             ET.parse(source)
             keys.update(re.findall(r"\{DynamicResource '([^']+)'\}", source.read_text()))
         self.assertEqual(sorted(keys - catalogs["en"].keys()), [])

@@ -162,7 +162,7 @@ exit 0
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("::warning::SKIP: accessibility is not trusted here", result.stdout)
         self.assertNotIn("forbidden by CI invariant 7", result.stderr)
-        self.assertIn("[model] RawLab/tests/edit-records.sh", result.stdout,
+        self.assertIn("[model] RawLab/tests/editing/edit-records.sh", result.stdout,
                       "the allowed honest skip must not stop the later suites")
 
     def test_ax_gate_skip_wording_outside_the_allowlist_still_fails(self):
@@ -218,15 +218,15 @@ exit 0
 
     def test_apple_models_includes_thumbnail_cache_suite(self):
         script = (ROOT / "scripts/ci/apple-models.sh").read_text(encoding="utf-8")
-        self.assertIn("RawLabMac/tests/thumbnail-cache.sh", script)
+        self.assertIn("RawLabMac/tests/workspace/thumbnail-cache.sh", script)
 
     def test_apple_models_includes_usage_termination_suite(self):
         script = (ROOT / "scripts/ci/apple-models.sh").read_text(encoding="utf-8")
-        self.assertIn("RawLabMac/tests/usage-termination.sh", script)
+        self.assertIn("RawLabMac/tests/workspace/usage-termination.sh", script)
 
     def test_apple_models_includes_text_fit_suite(self):
         script = (ROOT / "scripts/ci/apple-models.sh").read_text(encoding="utf-8")
-        self.assertIn("RawLabMac/tests/text-fit.sh", script)
+        self.assertIn("RawLabMac/tests/ui/text-fit.sh", script)
 
     def _parallel_probe_root(self):
         directory = tempfile.TemporaryDirectory(prefix="rawlab parallel models ")
@@ -381,7 +381,7 @@ printf 'PASS: %s line 2\n' "$suite"
             self.assertIn("error: apple models (ios): 1 failure(s)", result.stderr)
             self.assertIn("error:   Shared/tests/color-grading-interaction.sh (exit 42)", result.stderr)
             self.assertRegex(result.stderr, r"error:   \d+ queued suite\(s\) were not started after the first failure")
-            self.assertNotIn("[model] RawLab/tests/hdr-canvas.sh", result.stdout,
+            self.assertNotIn("[model] RawLab/tests/hdr/hdr-canvas.sh", result.stdout,
                              "later suites must not start after a serial failure")
         with self.subTest(case="logged skip"):
             result = self._run_parallel_probe(

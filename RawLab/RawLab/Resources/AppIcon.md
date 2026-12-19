@@ -13,5 +13,5 @@ The other catalog sizes were resized from the same generated image using `sips`.
 Validate all catalog entries from the repository root:
 
 ```sh
-swift RawLab/tests/AppIconTests.swift RawLab/RawLab/Resources/Assets.xcassets/AppIcon.appiconset
+swift RawLab/tests/ui/AppIconTests.swift RawLab/RawLab/Resources/Assets.xcassets/AppIcon.appiconset
 ```

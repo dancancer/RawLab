@@ -35,10 +35,10 @@ APPLE_DECIMAL_BODY = (
     + _SWIFT_METHOD_BODY + r"JSONDecoder\(\)\.decode\(\s*AdjustmentTransferPayload\.self"
 )
 PLATFORM_CONSUMERS = (
-    ROOT / "tests" / "RawLabKitTests" / "IOSAdjustmentTransferTests.swift",
-    ROOT / "tests" / "RawLabKitTests" / "MacAdjustmentTransferTests.swift",
+    ROOT / "tests" / "RawLabKitTests" / "Transfer" / "IOSAdjustmentTransferTests.swift",
+    ROOT / "tests" / "RawLabKitTests" / "Transfer" / "MacAdjustmentTransferTests.swift",
     ROOT / "RawLabAndroid" / "app" / "src" / "test" / "java" / "com" / "rawlab" / "android" / "adjustments" / "AdjustmentTransferTest.kt",
-    ROOT / "RawLabWindows" / "tests" / "editing" / "AdjustmentTransferChecks.cs",
+    ROOT / "RawLabWindows" / "tests" / "editing" / "transfer" / "AdjustmentTransferChecks.cs",
 )
 
 

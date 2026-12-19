@@ -95,7 +95,7 @@ SUBSYSTEM_ALLOWLISTS: dict[str, tuple[frozenset[str], frozenset[str], bool]] = {
         frozenset({
             "AnalogAssets",
             "BundledLooks",
-            "Native",
+            "RawLabAppleUI",
             "RawLabInspectionNative",
             "RawLabKit",
             "RawLabNative",
@@ -114,15 +114,17 @@ SUBSYSTEM_ALLOWLISTS: dict[str, tuple[frozenset[str], frozenset[str], bool]] = {
         True,
     ),
     "RawLabMac": (
-        frozenset({"Resources", "Sources", "tests"}),
+        frozenset({"Resources", "Sources", "scripts", "tests"}),
         frozenset({"Info.plist", "README.md", "build.sh"}),
         True,
     ),
     "RawLabWindows": (
         frozenset({
             "Agent",
+            "App",
             "Controls",
             "Core",
+            "Features",
             "Licenses",
             "MainWindow",
             "Rendering",

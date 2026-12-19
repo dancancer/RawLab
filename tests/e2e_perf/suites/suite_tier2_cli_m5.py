@@ -60,7 +60,7 @@ def test_t2_f18_02(mac_probe, e2e_config, phase):
     repo = e2e_config.effective_repo_root
     apple_sources = [
         *list((repo / "RawLabMac/Sources").rglob("*.swift")),
-        *list((repo / "Shared/Native").rglob("*.swift")),
+        *list((repo / "Shared/RawLabAppleUI").rglob("*.swift")),
     ]
     has_iosurface = any("IOSurface" in p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
     phase.record_metrics(
@@ -71,7 +71,7 @@ def test_t2_f18_02(mac_probe, e2e_config, phase):
 
     def _check():
         assert has_iosurface, (
-            "Mac IOSurface zero-copy display pass-through not found in RawLabMac/Sources or Shared/Native"
+            "Mac IOSurface zero-copy display pass-through not found in RawLabMac/Sources or Shared/RawLabAppleUI"
         )
 
     phase.strict_gate("T2-F18-02", _check, "Mac IOSurface zero-copy display pass-through & eviction required")
@@ -88,7 +88,7 @@ def test_t2_f18_03(mac_probe, e2e_config, phase):
     repo = e2e_config.effective_repo_root
     apple_sources = [
         *list((repo / "RawLabMac/Sources").rglob("*.swift")),
-        *list((repo / "Shared/Native").rglob("*.swift")),
+        *list((repo / "Shared/RawLabAppleUI").rglob("*.swift")),
     ]
     wired_in_mac = any("ViewportTileCache" in p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
     phase.record_metrics(

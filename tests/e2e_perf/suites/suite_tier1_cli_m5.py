@@ -51,7 +51,7 @@ def test_t1_f18_01(e2e_config, mac_probe, cabi_driver, phase) -> None:
     repo = e2e_config.effective_repo_root
     apple_sources = [
         *list((repo / "RawLabMac/Sources").rglob("*.swift")),
-        *list((repo / "Shared/Native").rglob("*.swift")),
+        *list((repo / "Shared/RawLabAppleUI").rglob("*.swift")),
     ]
     joined_mac = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
     has_iosurface_layer = ("IOSurface" in joined_mac) and (
@@ -74,7 +74,7 @@ def test_t1_f18_01(e2e_config, mac_probe, cabi_driver, phase) -> None:
 
     def _check() -> None:
         assert has_iosurface_layer, (
-            "RawLabMac/Sources + Shared/Native do not wire IOSurface + CAMetalLayer/MTKView SDR display pass-through"
+            "RawLabMac/Sources + Shared/RawLabAppleUI do not wire IOSurface + CAMetalLayer/MTKView SDR display pass-through"
         )
         assert has_gpu_histogram_abi, (
             "M5 sony2fuji_session_render_surface C ABI or lutools/src/backends/gpu/metal/metal_stats.mm GPU histogram missing"
@@ -108,7 +108,7 @@ def test_t1_f18_02(e2e_config, mac_probe, client_runners, e2e_tmp, phase) -> Non
     repo = e2e_config.effective_repo_root
     apple_sources = [
         *list((repo / "RawLabMac/Sources").rglob("*.swift")),
-        *list((repo / "Shared/Native").rglob("*.swift")),
+        *list((repo / "Shared/RawLabAppleUI").rglob("*.swift")),
     ]
     joined_mac = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
     inspection_uses_tile_cache = "ViewportTileCache" in joined_mac and "sony2fuji_pyramid_tiles" in joined_mac
@@ -120,7 +120,7 @@ def test_t1_f18_02(e2e_config, mac_probe, client_runners, e2e_tmp, phase) -> Non
 
     def _check() -> None:
         assert inspection_uses_tile_cache, (
-            "RawLabMac/Sources + Shared/Native 1:1 inspection does not connect ViewportTileCache + sony2fuji_pyramid_tiles"
+            "RawLabMac/Sources + Shared/RawLabAppleUI 1:1 inspection does not connect ViewportTileCache + sony2fuji_pyramid_tiles"
         )
 
     phase.strict_gate(
@@ -141,7 +141,7 @@ def test_t1_f18_03(e2e_config, client_runners, e2e_tmp, phase) -> None:
         script_name="viewing-state.sh",
         work_dir=e2e_tmp / "ios_vs",
     )
-    assert vs_res.ok, f"RawLab/tests/viewing-state.sh failed:\n{vs_res.stderr[-1500:]}"
+    assert vs_res.ok, f"RawLab/tests/ui/viewing-state.sh failed:\n{vs_res.stderr[-1500:]}"
 
     ios_files = list((e2e_config.effective_repo_root / "RawLab/RawLab").rglob("*.swift"))
     cropping_unowned = False
@@ -267,7 +267,7 @@ def test_t1_f19_01(e2e_config, mac_probe, client_runners, e2e_tmp, phase) -> Non
         batch_4_ms=data["elapsed_ms"],
         batch_script_rc=script_res.returncode,
     )
-    assert script_res.ok, f"RawLabMac/tests/batch-export.sh failed:\n{script_res.stderr[-1500:]}"
+    assert script_res.ok, f"RawLabMac/tests/export/batch-export.sh failed:\n{script_res.stderr[-1500:]}"
 
 
 @pytest.mark.tier1

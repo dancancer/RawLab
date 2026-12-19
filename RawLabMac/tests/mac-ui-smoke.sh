@@ -16,7 +16,7 @@ done
 rawlab_mac_compile_native full-app "$OUT/swiftpm" "$APP/Contents/MacOS/MacUISmoke" -- \
     -O -whole-module-optimization -num-threads "${JOBS:-4}" \
     -module-cache-path "$OUT/module-cache" \
-    "$ROOT/RawLabMac/tests/MacUITestRobot.swift" "$ROOT/RawLabMac/tests/MacUISmokeRunner.swift" \
+    "$ROOT/RawLabMac/tests/ui/MacUITestRobot.swift" "$ROOT/RawLabMac/tests/MacUISmokeRunner.swift" \
     "${RPATHS[@]}"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

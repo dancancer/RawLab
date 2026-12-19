@@ -652,7 +652,7 @@ def cmd_mac_ui(args: argparse.Namespace) -> None:
                 "ok": False,
                 "action": "mac-ui",
                 "error": "macOS native library prefixes (libraw_r / lensfun pkg-config) are not built yet.",
-                "hint": "Run `bash RawLabMac/build-dependencies.sh` (or `bash RawLabMac/build.sh`) first.",
+                "hint": "Run `bash RawLabMac/scripts/build-dependencies.sh` (or `bash RawLabMac/build.sh`) first.",
             },
             exit_code=1,
         )

@@ -1,6 +1,6 @@
 ---
 name: verify-edit-commit-consistency
-description: "Exhaustively model-check bounded thread/queue schedules of RawLabKit's async edit persistence and optimistic history ledger (EditRegistryStore, AdjustmentHistoryLedger, EditTransferSession). Use whenever modifying Shared/RawLabKit/EditRegistryStore.swift, Shared/RawLabKit/AdjustmentHistoryLedger.swift, Shared/RawLabKit/AdjustmentTransferSession.swift, Shared/RawLabKit/EditPersistence.swift, or RawLabMac/Sources/Editor/Model/EditorModel+ExternalReload.swift."
+description: "Exhaustively model-check bounded thread/queue schedules of RawLabKit's async edit persistence and optimistic history ledger (EditRegistryStore, AdjustmentHistoryLedger, EditTransferSession). Use whenever modifying Shared/RawLabKit/Store/EditRegistryStore.swift, Shared/RawLabKit/Store/AdjustmentHistoryLedger.swift, Shared/RawLabKit/Transfer/AdjustmentTransferSession.swift, Shared/RawLabKit/Store/EditPersistence.swift, Shared/RawLabKit/Store/MacEditPersistence.swift, or RawLabMac/Sources/Editor/Model/EditorModel+ExternalReload.swift."
 ---
 
 # Verify Async Edit Commit & Ledger Consistency
@@ -18,13 +18,13 @@ No standalone formal model checker natively verifies Swift 6 + Grand Central Dis
 
 - **Last verified sync commit:** `5ca2b5b76` (PR-4 base + `INV-5` `onWillEnqueue` fix)
 - **Covered files and entry points:**
-  - [`Shared/RawLabKit/EditRegistryStore.swift`](../../../Shared/RawLabKit/EditRegistryStore.swift) — `enqueueCommit` (`chainIfUndeliveredFailure`, `failedPathsInQueue`, `QueuedPathFailure.blockThroughSequence`, pre-lock `ioCompleted && !delivered` scan), `deliverCompletedCommits` (`activeDeliveryFailureStates`), `deliverReadyCompletedCommits`, `flushPendingCommits`, `performSync` (`clearingFailedKeys`).
-  - [`Shared/RawLabKit/AdjustmentHistoryLedger.swift`](../../../Shared/RawLabKit/AdjustmentHistoryLedger.swift) — `beginOptimisticEdit`, `confirmInFlightCommit`, `rollbackInFlightCommitsLIFO`, `record`, `applyHistory`.
-  - [`Shared/RawLabKit/AdjustmentTransferSession.swift`](../../../Shared/RawLabKit/AdjustmentTransferSession.swift) — `EditTransferSession.commitEditAsync` (`onWillEnqueue` hook invoked after `deliverReadyCompletedCommits()` + `.enqueued`), `adoptExternalReload`, `undoPhoto`, `redoPhoto`, `flushPendingCommits`.
-  - [`Shared/RawLabKit/EditPersistence.swift`](../../../Shared/RawLabKit/EditPersistence.swift) — `MacEditPersistence.enqueueSaveState`, `saveState(..., provenance:)`, `performSaveStateCore`, `EditRecordCodec.mergingUnknownFields`, `readState`, `save`.
+  - [`Shared/RawLabKit/Store/EditRegistryStore.swift`](../../../Shared/RawLabKit/Store/EditRegistryStore.swift) — `enqueueCommit` (`chainIfUndeliveredFailure`, `failedPathsInQueue`, `QueuedPathFailure.blockThroughSequence`, pre-lock `ioCompleted && !delivered` scan), `deliverCompletedCommits` (`activeDeliveryFailureStates`), `deliverReadyCompletedCommits`, `flushPendingCommits`, `performSync` (`clearingFailedKeys`).
+  - [`Shared/RawLabKit/Store/AdjustmentHistoryLedger.swift`](../../../Shared/RawLabKit/Store/AdjustmentHistoryLedger.swift) — `beginOptimisticEdit`, `confirmInFlightCommit`, `rollbackInFlightCommitsLIFO`, `record`, `applyHistory`.
+  - [`Shared/RawLabKit/Transfer/AdjustmentTransferSession.swift`](../../../Shared/RawLabKit/Transfer/AdjustmentTransferSession.swift) — `EditTransferSession.commitEditAsync` (`onWillEnqueue` hook invoked after `deliverReadyCompletedCommits()` + `.enqueued`), `adoptExternalReload`, `undoPhoto`, `redoPhoto`, `flushPendingCommits`.
+  - [`Shared/RawLabKit/Store/EditPersistence.swift`](../../../Shared/RawLabKit/Store/EditPersistence.swift) / [`Shared/RawLabKit/Store/MacEditPersistence.swift`](../../../Shared/RawLabKit/Store/MacEditPersistence.swift) — `MacEditPersistence.enqueueSaveState`, `saveState(..., provenance:)`, `performSaveStateCore`, `EditRecordCodec.mergingUnknownFields`, `readState`, `save`.
   - [`RawLabMac/Sources/Editor/Model/EditorModel+AdjustmentHistory.swift`](../../../RawLabMac/Sources/Editor/Model/EditorModel+AdjustmentHistory.swift) — `commitAdjustmentAsync` (`onWillEnqueue` registration of `unsettledAsyncCommitTokens` and `pendingMigrationClearToken`), LIFO tail truncation, and `committedEdit` rollback protocol.
 
-When `git diff 5ca2b5b76 -- Shared/RawLabKit/EditRegistryStore.swift Shared/RawLabKit/AdjustmentHistoryLedger.swift Shared/RawLabKit/AdjustmentTransferSession.swift Shared/RawLabKit/EditPersistence.swift` is non-empty, you MUST run this verifier. Move the sync commit hash above forward **only** after confirming that `ScheduleVerifier.swift` still faithfully exercises every commit/delivery/reload branch in the modified code and passes.
+When `git diff 5ca2b5b76 -- Shared/RawLabKit/Store/EditRegistryStore.swift Shared/RawLabKit/Store/AdjustmentHistoryLedger.swift Shared/RawLabKit/Transfer/AdjustmentTransferSession.swift Shared/RawLabKit/Store/EditPersistence.swift Shared/RawLabKit/Store/MacEditPersistence.swift` is non-empty, you MUST run this verifier. Move the sync commit hash above forward **only** after confirming that `ScheduleVerifier.swift` still faithfully exercises every commit/delivery/reload branch in the modified code and passes.
 
 ## Run the Check
 
@@ -51,7 +51,7 @@ Optional flags:
 
 At `64f720da4`, `INV-5` failed on a race in `RawLabMac/Sources/Editor/Model/EditorModel+AdjustmentHistory.swift`: `unsettledAsyncCommitTokens.append(commitToken)` and `pendingMigrationClearToken = clearToken` ran *before* `session.commitEditAsync(...)` called `backend.deliverReadyCompletedCommits()`, so an already-`ioCompleted` prior failure delivered inside `commitEditAsync` wiped out the newly appended `commitToken` and caused subsequent I/O failures to drop rollback.
 
-This is now fixed: `EditTransferSession.commitEditAsync` in `Shared/RawLabKit/AdjustmentTransferSession.swift` accepts `onWillEnqueue: (() -> Void)? = nil` and invokes it once right after `deliverReadyCompletedCommits()` and `beginOptimisticEdit` enter `.enqueued` (before `enqueueEdited` / `saveEdited`), and `EditorModel.commitAdjustmentAsync` registers `unsettledAsyncCommitTokens`, `pendingMigrationClearToken`, and baseline captures inside `onWillEnqueue`. `ScheduleVerifier.swift` structurally verifies this ordering via `detectEditorModelAppendBeforeDeliverOrder(repoRoot:)`, and `INV-1` through `INV-5` all pass across bounded schedules.
+This is now fixed: `EditTransferSession.commitEditAsync` in `Shared/RawLabKit/Transfer/AdjustmentTransferSession.swift` accepts `onWillEnqueue: (() -> Void)? = nil` and invokes it once right after `deliverReadyCompletedCommits()` and `beginOptimisticEdit` enter `.enqueued` (before `enqueueEdited` / `saveEdited`), and `EditorModel.commitAdjustmentAsync` registers `unsettledAsyncCommitTokens`, `pendingMigrationClearToken`, and baseline captures inside `onWillEnqueue`. `ScheduleVerifier.swift` structurally verifies this ordering via `detectEditorModelAppendBeforeDeliverOrder(repoRoot:)`, and `INV-1` through `INV-5` all pass across bounded schedules.
 
 ## Telling a Real Bug from a Verifier / Modeling Error
 

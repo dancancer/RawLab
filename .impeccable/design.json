@@ -414,8 +414,8 @@
           "RawLab/RawLab/UI/Camera/IOSCameraIncrementalImport.swift",
           "RawLab/RawLab/UI/Camera/IOSCameraTether.swift",
           "Shared/RawLabKit/FilmPresentation.swift",
-          "Shared/Native/HDRCanvas.swift",
-          "Shared/Native/HDRMonitoring.swift"
+          "Shared/RawLabAppleUI/HDRCanvas.swift",
+          "Shared/RawLabAppleUI/HDRMonitoring.swift"
         ]
       },
       "android": {

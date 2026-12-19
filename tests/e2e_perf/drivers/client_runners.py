@@ -265,7 +265,12 @@ class ClientRunners:
 
     def run_mac_script(self, script_name: str, args: list[str] | None = None, *, work_dir: Path, timeout: float = 600.0) -> RunnerResult:
         target_root = self.config.effective_repo_root
-        script_path = target_root / "RawLabMac/tests" / script_name
+        tests_dir = target_root / "RawLabMac/tests"
+        script_path = tests_dir / script_name
+        if not script_path.is_file() and "/" not in script_name:
+            matches = sorted(p for p in tests_dir.rglob(script_name) if p.is_file())
+            if len(matches) == 1:
+                script_path = matches[0]
         if not script_path.is_file():
             raise FileNotFoundError(f"Mac test script not found: {script_path}")
         return self._run_cmd(
@@ -277,7 +282,12 @@ class ClientRunners:
 
     def run_ios_script(self, script_name: str, args: list[str] | None = None, *, work_dir: Path, timeout: float = 600.0) -> RunnerResult:
         target_root = self.config.effective_repo_root
-        script_path = target_root / "RawLab/tests" / script_name
+        tests_dir = target_root / "RawLab/tests"
+        script_path = tests_dir / script_name
+        if not script_path.is_file() and "/" not in script_name:
+            matches = sorted(p for p in tests_dir.rglob(script_name) if p.is_file())
+            if len(matches) == 1:
+                script_path = matches[0]
         if not script_path.is_file():
             raise FileNotFoundError(f"iOS test script not found: {script_path}")
         return self._run_cmd(
