@@ -3,6 +3,9 @@
 #include "backends/gpu/d3d11/d3d11_hdr_internal.h"
 #include "backends/gpu/common/hdr_gpu_band_runners.h"
 #include "backends/gpu/common/d3d11_allocator.h"
+#ifdef RGB
+#undef RGB
+#endif
 
 #include <algorithm>
 #include <cstring>

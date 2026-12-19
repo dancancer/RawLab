@@ -2,21 +2,23 @@
 
 #include "backends/gpu/d3d11/d3d11_hdr_internal.h"
 #include "backends/gpu/d3d11/d3d11_hdr_shader.h"
-#include "backends/gpu/common/d3d11_allocator.h"
-#include "backends/gpu/d3d11/d3d11_shader_cache.h"
 #include "backends/gpu/common/dxgi_adapter_policy.h"
 #include "base/simulated_vram.h"
+#include "backends/gpu/common/d3d11_allocator.h"
+#include "backends/gpu/d3d11/d3d11_shader_cache.h"
 
 #include <d3dcompiler.h>
+#if defined(RAWLAB_D3D11_TESTING)
+#include "d3d11_test_hooks.h"
+#endif
+#ifdef RGB
+#undef RGB
+#endif
 
 #include <algorithm>
 #include <cstring>
 #include <limits>
 #include <vector>
-
-#if defined(RAWLAB_D3D11_TESTING)
-#include "d3d11_test_hooks.h"
-#endif
 
 namespace sony2fuji::hdr::detail {
 

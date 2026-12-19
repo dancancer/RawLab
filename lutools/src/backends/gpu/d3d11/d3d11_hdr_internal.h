@@ -4,13 +4,13 @@
 
 #include "backends/gpu/common/hdr_gpu.h"
 #include "backends/gpu/common/hdr_gpu_bands.h"
-#include "backends/gpu/d3d11/d3d11_recovery.h"
 #include "base/gpu_memory_budget.h"
 #include "backends/gpu/common/device_retry.h"
 #include "domain/hdr/hdr_look.h"
 #include "domain/geometry/photo_geometry.h"
 #include "base/processing_cancellation.h"
 
+#include "backends/gpu/d3d11/d3d11_recovery.h"
 #include <d3d11.h>
 #include <dxgi.h>
 #include <dxgi1_3.h>

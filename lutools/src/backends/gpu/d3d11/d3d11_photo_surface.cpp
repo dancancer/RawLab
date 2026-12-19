@@ -1,6 +1,12 @@
 #include "backends/gpu/d3d11/d3d11_photo_internal.h"
-#include "backends/gpu/common/d3d11_allocator.h"
 #include "backends/gpu/common/dxgi_adapter_policy.h"
+#include "backends/gpu/common/d3d11_allocator.h"
+#if defined(RAWLAB_D3D11_TESTING)
+#include "d3d11_test_hooks.h"
+#endif
+#ifdef RGB
+#undef RGB
+#endif
 
 #include <algorithm>
 #include <cstdlib>
@@ -9,10 +15,6 @@
 #include <new>
 #include <thread>
 #include <vector>
-
-#if defined(RAWLAB_D3D11_TESTING)
-#include "d3d11_test_hooks.h"
-#endif
 
 namespace sony2fuji {
 

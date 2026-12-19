@@ -2,7 +2,6 @@
 
 #include "backends/gpu/d3d11/d3d11_photo.h"
 #include "backends/gpu/d3d11/d3d11_photo_shader.h"
-#include "backends/gpu/d3d11/d3d11_recovery.h"
 #include "backends/gpu/common/compute_denoise.h"
 #include "backends/gpu/common/dcp_look_shader.h"
 #include "backends/gpu/common/photo_bands.h"
@@ -20,6 +19,7 @@
 #include "domain/gpu_plan/photo_gpu_stages.h"
 #include "domain/tone/photo_basic_controls_v3.h"
 
+#include "backends/gpu/d3d11/d3d11_recovery.h"
 #include <d3d11.h>
 #include <dxgi.h>
 #include <dxgi1_3.h>
