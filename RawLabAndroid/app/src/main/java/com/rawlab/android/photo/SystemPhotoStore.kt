@@ -29,10 +29,9 @@ internal data class RetainedCopiesSummary(
 )
 
 internal object SystemPhotoStore {
-    // 系统分享输入允许到 1 GiB，覆盖约 40MP、304 MiB 的相机 RAW，同时避免无限制占满应用空间。
     const val MAX_BYTES = 1024L * 1024L * 1024L
     private const val HEADER_BYTES = 64
-    private val RETAINED_COPY_NAME = Regex("[0-9a-fA-F]{64}\\.(?:raw|x3f|jpg|png|heic|name)")
+    private val RETAINED_COPY_NAME = Regex("[0-9a-fA-F]{64}\\.(?:raw|x3f|jpg|png|heic|tif|name)")
     private val activeRetains = AtomicInteger(0)
 
     fun isRetaining(): Boolean = activeRetains.get() > 0
@@ -50,20 +49,9 @@ internal object SystemPhotoStore {
 
     private fun retainLocked(directory: File, input: InputStream, name: String, mime: String?,
         temporaryDirectory: File, expectedBytes: Long): File {
-        // 只预读完整头部；大缓冲会在未知内容被拒绝前无谓吞掉几十 KiB。
         val buffered = BufferedInputStream(input, HEADER_BYTES)
         val header = readHeader(buffered)
         val detected = detect(header) ?: throw UnsupportedSystemPhoto()
-        var prefix = header
-        if (detected.requiresRawDeclaration) {
-            val hasRawDeclaration = RawFiles.accepts(name, mime)
-            if (!hasRawDeclaration) {
-                if (PhotoFiles.isTiffOutput(name, mime)) throw UnsupportedSystemPhoto()
-                val extra = PhotoFiles.readPrefix(buffered, PhotoFiles.SNIFF_TIFF_DNG_MAX_BYTES - header.size)
-                if (extra.isNotEmpty()) prefix = header + extra
-                if (!PhotoFiles.hasDngVersionTag(prefix)) throw UnsupportedSystemPhoto()
-            }
-        }
         if (expectedBytes > MAX_BYTES) throw SystemPhotoTooLarge()
 
         directory.mkdirs()
@@ -72,7 +60,7 @@ internal object SystemPhotoStore {
         if (expectedBytes >= 0 && directory.usableSpace < expectedBytes) throw SystemPhotoStorageFull()
         val digest = MessageDigest.getInstance("SHA-256")
         val temporary = try {
-            val replay = SequenceInputStream(ByteArrayInputStream(prefix), buffered)
+            val replay = SequenceInputStream(ByteArrayInputStream(header), buffered)
             WorkingCopy.import(temporaryDirectory, DigestInputStream(replay, digest), safeName(name),
                 maxBytes = MAX_BYTES, expectedBytes = expectedBytes)
         } catch (_: WorkingCopyTooLarge) {
@@ -81,8 +69,17 @@ internal object SystemPhotoStore {
             throw SystemPhotoStorageFull()
         }
         try {
+            val suffix = if (detected.isTiffContainer) {
+                when {
+                    RawFiles.accepts(name, mime) || PhotoFiles.hasDngVersionTag(temporary) -> "raw"
+                    PhotoFiles.isTiffOutput(name, mime) || mime?.equals("image/x-tiff", ignoreCase = true) == true -> "tif"
+                    else -> throw UnsupportedSystemPhoto()
+                }
+            } else {
+                detected.suffix
+            }
             val hash = digest.digest().toHex()
-            val destination = File(directory, "$hash.${detected.suffix}")
+            val destination = File(directory, "$hash.$suffix")
             if (destination.exists()) {
                 validate(destination)
             } else {
@@ -112,7 +109,6 @@ internal object SystemPhotoStore {
         if (digest.digest().toHex() != file.nameWithoutExtension) throw ChangedSystemPhoto()
     }
 
-    /** 进程启动时只清理本功能拥有的缓存文件，避免误删其他缓存或批量任务。与 [retain] 共用实例锁。 */
     @Synchronized
     fun cleanupTemporary(directory: File, storeDirectory: File? = null) {
         directory.listFiles().orEmpty().forEach { file ->
@@ -120,7 +116,7 @@ internal object SystemPhotoStore {
         }
         storeDirectory?.listFiles().orEmpty().forEach { file ->
             if (file.isFile && file.name.matches(Regex("raw-[^.]+\\.(?:input|x3f)")) ||
-                file.isFile && file.name.matches(Regex("\\.[0-9a-fA-F]{64}\\.(?:raw|x3f|jpg|png|heic)\\.part")) ||
+                file.isFile && file.name.matches(Regex("\\.[0-9a-fA-F]{64}\\.(?:raw|x3f|jpg|png|heic|tif)\\.part")) ||
                 file.isFile && file.name.matches(Regex("\\.[0-9a-fA-F]{64}\\.name\\.part"))) file.delete()
         }
     }
@@ -170,7 +166,7 @@ internal object SystemPhotoStore {
         }
     }
 
-    private data class Detected(val kind: PhotoInputKind, val suffix: String, val requiresRawDeclaration: Boolean = false)
+    private data class Detected(val kind: PhotoInputKind, val suffix: String, val isTiffContainer: Boolean = false)
 
     private fun detect(header: ByteArray): Detected? = when {
         header.startsWith("FOVb".toByteArray(Charsets.US_ASCII)) -> Detected(PhotoInputKind.RAW, "x3f")
@@ -179,7 +175,7 @@ internal object SystemPhotoStore {
         isRaf(header) -> Detected(PhotoInputKind.RAW, "raw")
         isCrw(header) -> Detected(PhotoInputKind.RAW, "raw")
         isCr3(header) -> Detected(PhotoInputKind.RAW, "raw")
-        isTiff(header) -> Detected(PhotoInputKind.RAW, "raw", requiresRawDeclaration = true)
+        isTiff(header) -> Detected(PhotoInputKind.RAW, "raw", isTiffContainer = true)
         isSpecialRawTiff(header) -> Detected(PhotoInputKind.RAW, "raw")
         isHeif(header) -> Detected(PhotoInputKind.RASTER, "heic")
         else -> null
@@ -208,7 +204,7 @@ internal object SystemPhotoStore {
         header.ascii(0, 4) in setOf("IIRO", "IIRS", "IIU\u0000") || header.ascii(0, 4) == "\u0000MRM"
 
     private fun isHeif(header: ByteArray): Boolean = header.size >= 12 && header.ascii(4, 4) == "ftyp" &&
-        header.ascii(8, header.size - 8).chunked(4).any { it in setOf("heic", "heix", "hevc", "hevx", "mif1") }
+        header.ascii(8, header.size - 8).chunked(4).any { it in setOf("heic", "heix", "hevc", "hevx", "mif1", "msf1") }
 
     private fun readHeader(input: InputStream): ByteArray {
         val header = ByteArray(HEADER_BYTES)

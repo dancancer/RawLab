@@ -1,16 +1,14 @@
 package com.rawlab.android.format
 
+import java.io.File
+import java.io.IOException
 import java.io.InputStream
-
-// ============================================================================
-//  输入文件的种类：RAW 与普通图像（JPEG/PNG）按扩展名、MIME 与文件头判断
-// ============================================================================
+import java.io.RandomAccessFile
 
 enum class PhotoInputKind { RAW, RASTER }
 
 internal object PhotoFiles {
     const val SNIFF_FAST_BYTES = 64
-    const val SNIFF_TIFF_DNG_MAX_BYTES = 64 * 1024
 
     fun kind(name: String, mime: String?): PhotoInputKind? {
         val raw = RawFiles.accepts(name, mime)
@@ -58,64 +56,89 @@ internal object PhotoFiles {
                 ((prefix[2] == 0.toByte() && prefix[3] == 42.toByte()) ||
                     (prefix[2] == 0.toByte() && prefix[3] == 43.toByte()))))
 
-    /**
-     * Bounded TIFF IFD0 check for DNGVersion tag (0xC612 / 50706), supporting Classic TIFF (42) and BigTIFF (43)
-     * in both little-endian and big-endian byte orders without allocating or reading past [prefix].
-     */
-    fun hasDngVersionTag(prefix: ByteArray): Boolean {
-        if (!isTiffHeader(prefix) || prefix.size < 8) return false
-        val littleEndian = prefix[0] == 73.toByte()
-        fun u16(off: Int): Int {
-            val b0 = prefix[off].toInt() and 0xFF
-            val b1 = prefix[off + 1].toInt() and 0xFF
-            return if (littleEndian) (b0 or (b1 shl 8)) else ((b0 shl 8) or b1)
-        }
-        fun u32(off: Int): Long {
-            val b0 = (prefix[off].toLong() and 0xFFL)
-            val b1 = (prefix[off + 1].toLong() and 0xFFL)
-            val b2 = (prefix[off + 2].toLong() and 0xFFL)
-            val b3 = (prefix[off + 3].toLong() and 0xFFL)
-            return if (littleEndian) (b0 or (b1 shl 8) or (b2 shl 16) or (b3 shl 24))
-            else ((b0 shl 24) or (b1 shl 16) or (b2 shl 8) or b3)
-        }
-        fun u64(off: Int): Long {
-            val lo = u32(off)
-            val hi = u32(off + 4)
-            return if (littleEndian) (lo or (hi shl 32)) else ((lo shl 32) or hi)
-        }
-        val magic = u16(2)
-        if (magic == 42) {
-            val ifdOff = u32(4)
-            if (ifdOff < 8L || ifdOff + 2L > prefix.size.toLong()) return false
-            val base = ifdOff.toInt()
-            val count = u16(base)
-            var pos = base + 2
-            for (i in 0 until count) {
-                if (pos + 12 > prefix.size) return false
-                if (u16(pos) == 0xC612) return true
-                pos += 12
+    fun hasDngVersionTag(file: File): Boolean {
+        if (!file.isFile) return false
+        return try {
+            RandomAccessFile(file, "r").use { raf ->
+                val fileLen = raf.length()
+                if (fileLen < 8L) return false
+                val headerRead = minOf(16L, fileLen).toInt()
+                val header = ByteArray(16)
+                raf.readFully(header, 0, headerRead)
+                if (!isTiffHeader(header.copyOf(headerRead))) return false
+                val littleEndian = header[0] == 73.toByte()
+                fun u16(buf: ByteArray, off: Int): Int {
+                    val b0 = buf[off].toInt() and 0xFF
+                    val b1 = buf[off + 1].toInt() and 0xFF
+                    return if (littleEndian) (b0 or (b1 shl 8)) else ((b0 shl 8) or b1)
+                }
+                fun u32(buf: ByteArray, off: Int): Long {
+                    val b0 = buf[off].toLong() and 0xFFL
+                    val b1 = buf[off + 1].toLong() and 0xFFL
+                    val b2 = buf[off + 2].toLong() and 0xFFL
+                    val b3 = buf[off + 3].toLong() and 0xFFL
+                    return if (littleEndian) (b0 or (b1 shl 8) or (b2 shl 16) or (b3 shl 24))
+                    else ((b0 shl 24) or (b1 shl 16) or (b2 shl 8) or b3)
+                }
+                fun u64(buf: ByteArray, off: Int): Long {
+                    val lo = u32(buf, off)
+                    val hi = u32(buf, off + 4)
+                    return if (littleEndian) (lo or (hi shl 32)) else ((lo shl 32) or hi)
+                }
+                when (u16(header, 2)) {
+                    42 -> {
+                        val ifdOff = u32(header, 4)
+                        if (ifdOff < 8L || ifdOff > fileLen - 2L) return false
+                        raf.seek(ifdOff)
+                        val countBuf = ByteArray(2)
+                        raf.readFully(countBuf)
+                        val count = u16(countBuf, 0)
+                        if (count !in 1..4096) return false
+                        val entriesBytes = count * 12
+                        if (entriesBytes.toLong() > fileLen - 2L - ifdOff) return false
+                        val entries = ByteArray(entriesBytes)
+                        raf.readFully(entries)
+                        for (i in 0 until count) {
+                            if (u16(entries, i * 12) == 0xC612) return true
+                        }
+                        false
+                    }
+                    43 -> {
+                        if (headerRead < 16 || u16(header, 4) != 8 || u16(header, 6) != 0) return false
+                        val ifdOff = u64(header, 8)
+                        if (ifdOff < 16L || ifdOff > fileLen - 8L) return false
+                        raf.seek(ifdOff)
+                        val countBuf = ByteArray(8)
+                        raf.readFully(countBuf)
+                        val countLong = u64(countBuf, 0)
+                        if (countLong !in 1L..4096L) return false
+                        val count = countLong.toInt()
+                        val entriesBytes = count * 20
+                        if (entriesBytes.toLong() > fileLen - 8L - ifdOff) return false
+                        val entries = ByteArray(entriesBytes)
+                        raf.readFully(entries)
+                        for (i in 0 until count) {
+                            if (u16(entries, i * 20) == 0xC612) return true
+                        }
+                        false
+                    }
+                    else -> false
+                }
             }
-            return false
+        } catch (_: IOException) {
+            false
         }
-        if (magic == 43) {
-            if (prefix.size < 16) return false
-            val offsetSize = u16(4)
-            if (offsetSize != 8) return false
-            val ifdOff = u64(8)
-            if (ifdOff < 16L || ifdOff > (prefix.size - 8).toLong()) return false
-            val base = ifdOff.toInt()
-            val countLong = u64(base)
-            if (countLong < 0L || countLong > 4096L) return false
-            val count = countLong.toInt()
-            var pos = base + 8
-            for (i in 0 until count) {
-                if (pos + 20 > prefix.size) return false
-                if (u16(pos) == 0xC612) return true
-                pos += 20
-            }
-            return false
-        }
-        return false
+    }
+
+    fun sniffNonTiffPrefixKind(prefix: ByteArray): PhotoInputKind? {
+        if (prefix.isEmpty() || isTiffHeader(prefix)) return null
+        if (prefix.startsWithBytes("FOVb".toByteArray(Charsets.US_ASCII))) return PhotoInputKind.RAW
+        if (prefix.startsWithBytes("FUJIFILMCCD-RAW".toByteArray(Charsets.US_ASCII))) return PhotoInputKind.RAW
+        if (isCrwHeader(prefix) || isCr3Header(prefix) || isSpecialRawTiffHeader(prefix)) return PhotoInputKind.RAW
+        if (prefix.startsWithBytes(byteArrayOf(-1, -40, -1))) return PhotoInputKind.RASTER
+        if (prefix.startsWithBytes(byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10))) return PhotoInputKind.RASTER
+        if (isHeifHeader(prefix)) return PhotoInputKind.RASTER
+        return null
     }
 
     /**
@@ -123,20 +146,23 @@ internal object PhotoFiles {
      * Resolves OEM MIME-vs-extension conflicts (e.g. `.DNG`/`.PEF`/`.RW2` tagged `image/jpeg`),
      * extensionless DNGs (via TIFF IFD0 `DNGVersion`), and transcoded JPEG previews named `.DNG`.
      */
-    fun sniffContentKind(prefix: ByteArray, name: String, mime: String?): PhotoInputKind? {
-        if (prefix.isEmpty()) return null
-        if (prefix.startsWithBytes("FOVb".toByteArray(Charsets.US_ASCII))) return PhotoInputKind.RAW
-        if (prefix.startsWithBytes("FUJIFILMCCD-RAW".toByteArray(Charsets.US_ASCII))) return PhotoInputKind.RAW
-        if (isCrwHeader(prefix) || isCr3Header(prefix) || isSpecialRawTiffHeader(prefix)) return PhotoInputKind.RAW
-        if (prefix.startsWithBytes(byteArrayOf(-1, -40, -1))) return PhotoInputKind.RASTER
-        if (prefix.startsWithBytes(byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10))) return PhotoInputKind.RASTER
-        if (isHeifHeader(prefix)) return PhotoInputKind.RASTER
-        if (isTiffHeader(prefix)) {
-            if (RawFiles.hasExtension(name) || RawFiles.hasMime(mime)) return PhotoInputKind.RAW
-            if (!isTiffOutput(name, mime) && hasDngVersionTag(prefix)) return PhotoInputKind.RAW
+    fun classifyFile(file: File, name: String, mime: String?): PhotoInputKind? {
+        if (!file.isFile) return null
+        val prefix = try {
+            file.inputStream().use { readPrefix(it, SNIFF_FAST_BYTES) }
+        } catch (_: IOException) {
             return null
         }
-        return null
+        if (isTiffHeader(prefix)) {
+            if (RawFiles.hasExtension(name) || RawFiles.hasMime(mime) || hasDngVersionTag(file)) {
+                return PhotoInputKind.RAW
+            }
+            if (isTiffOutput(name, mime)) {
+                return PhotoInputKind.RASTER
+            }
+            return null
+        }
+        return sniffNonTiffPrefixKind(prefix) ?: kind(name, mime)
     }
 
     private fun isCrwHeader(header: ByteArray): Boolean {
@@ -155,7 +181,7 @@ internal object PhotoFiles {
 
     private fun isHeifHeader(header: ByteArray): Boolean =
         header.size >= 12 && header.asciiSlice(4, 4) == "ftyp" &&
-            header.asciiSlice(8, header.size - 8).chunked(4).any { it in setOf("heic", "heix", "hevc", "hevx", "mif1") }
+            header.asciiSlice(8, header.size - 8).chunked(4).any { it in setOf("heic", "heix", "hevc", "hevx", "mif1", "msf1") }
 
     private fun ByteArray.startsWithBytes(prefix: ByteArray): Boolean =
         size >= prefix.size && prefix.indices.all { this[it] == prefix[it] }
@@ -163,15 +189,12 @@ internal object PhotoFiles {
     private fun ByteArray.asciiSlice(offset: Int, length: Int): String =
         if (offset < 0 || length < 0 || offset + length > size) "" else String(this, offset, length, Charsets.US_ASCII)
 
-    fun isTiffOutput(name: String, mime: String? = null): Boolean {
-        val ext = name.substringAfterLast('.', "").lowercase()
-        return ext == "tif" || ext == "tiff" || mime?.equals("image/tiff", ignoreCase = true) == true
-    }
+    fun isTiffOutput(name: String, mime: String? = null): Boolean = RasterFiles.isTiffDeclaration(name, mime)
 
     fun exportFormatFor(name: String, mime: String? = null): ExportFormat? {
         val ext = name.substringAfterLast('.', "").lowercase()
         return when {
-            ext == "tif" || ext == "tiff" || mime?.equals("image/tiff", ignoreCase = true) == true -> ExportFormat.TIFF
+            isTiffOutput(name, mime) -> ExportFormat.TIFF
             ext == "png" || mime?.equals("image/png", ignoreCase = true) == true -> ExportFormat.PNG
             ext == "dng" || mime?.equals("image/x-adobe-dng", ignoreCase = true) == true -> ExportFormat.DNG
             ext == "jpg" || ext == "jpeg" || mime?.equals("image/jpeg", ignoreCase = true) == true -> ExportFormat.JPEG
@@ -189,12 +212,18 @@ internal object PhotoFiles {
 }
 
 internal object RasterFiles {
-    private val extensions = setOf("jpg", "jpeg", "png", "heic", "heif")
-    private val mimes = setOf("image/jpeg", "image/png", "image/heic", "image/heif", "image/heif-sequence")
+    private val extensions = setOf("jpg", "jpeg", "png", "tif", "tiff", "heic", "heif", "hif")
+    private val mimes = setOf("image/jpeg", "image/png", "image/tiff", "image/x-tiff", "image/heic", "image/heif", "image/heif-sequence")
 
     fun hasExtension(name: String): Boolean = name.substringAfterLast('.', "").lowercase() in extensions
     fun hasMime(mime: String?): Boolean = mime?.lowercase() in mimes
     fun accepts(name: String, mime: String?): Boolean = hasExtension(name) || hasMime(mime)
+    fun isTiffDeclaration(name: String, mime: String? = null): Boolean {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return ext == "tif" || ext == "tiff" ||
+            mime?.equals("image/tiff", ignoreCase = true) == true ||
+            mime?.equals("image/x-tiff", ignoreCase = true) == true
+    }
 }
 
 object RawFiles {

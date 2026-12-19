@@ -244,7 +244,9 @@ bool sniffReadableRasterSignature(const std::string& path) {
     const bool png = len >= 8 && std::memcmp(sig, "\x89PNG\r\n\x1a\n", 8) == 0;
     const bool heif = len >= 12 && std::memcmp(sig + 4, "ftyp", 4) == 0 &&
         (std::memcmp(sig + 8, "heic", 4) == 0 || std::memcmp(sig + 8, "heix", 4) == 0 ||
-         std::memcmp(sig + 8, "mif1", 4) == 0 || std::memcmp(sig + 8, "heif", 4) == 0);
+         std::memcmp(sig + 8, "hevc", 4) == 0 || std::memcmp(sig + 8, "hevx", 4) == 0 ||
+         std::memcmp(sig + 8, "mif1", 4) == 0 || std::memcmp(sig + 8, "msf1", 4) == 0 ||
+         std::memcmp(sig + 8, "heif", 4) == 0);
     const bool tiff = len >= 4 &&
         ((sig[0] == 'I' && sig[1] == 'I' && (sig[2] == 42 || sig[2] == 43) && sig[3] == 0) ||
          (sig[0] == 'M' && sig[1] == 'M' && sig[2] == 0 && (sig[3] == 42 || sig[3] == 43)));

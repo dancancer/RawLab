@@ -157,7 +157,7 @@ bool rasterPath(const std::string& path) {
     auto extension = std::filesystem::u8path(path).extension().u8string();
     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
     return extension == ".jpg" || extension == ".jpeg" || extension == ".png" || extension == ".tif" ||
-        extension == ".tiff" || extension == ".heif" || extension == ".heic";
+        extension == ".tiff" || extension == ".heif" || extension == ".heic" || extension == ".hif";
 }
 
 bool rawPath(const std::string& path) {
@@ -184,7 +184,7 @@ bool hdrAvailable() {
 bool hdrCandidatePath(const std::string& path) {
     auto extension=std::filesystem::u8path(path).extension().u8string();
     std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c) { return std::tolower(c); });
-    return extension==".jpg" || extension==".jpeg" || extension==".heif" || extension==".heic";
+    return extension==".jpg" || extension==".jpeg" || extension==".heif" || extension==".heic" || extension==".hif";
 }
 
 void sniffImageSignature(const std::string& absolute, bool& rasterCandidate, bool& hdrCandidate) {
@@ -195,7 +195,9 @@ void sniffImageSignature(const std::string& absolute, bool& rasterCandidate, boo
     const bool jpeg = length >= 2 && static_cast<unsigned char>(signature[0]) == 0xff && static_cast<unsigned char>(signature[1]) == 0xd8;
     const bool heif = length >= 12 && std::string(signature + 4, 4) == "ftyp" &&
         (std::string(signature + 8, 4) == "heic" || std::string(signature + 8, 4) == "heix" ||
-         std::string(signature + 8, 4) == "mif1" || std::string(signature + 8, 4) == "heif");
+         std::string(signature + 8, 4) == "hevc" || std::string(signature + 8, 4) == "hevx" ||
+         std::string(signature + 8, 4) == "mif1" || std::string(signature + 8, 4) == "msf1" ||
+         std::string(signature + 8, 4) == "heif");
     const bool png = length >= 8 && std::string(signature, 8) == std::string("\x89PNG\r\n\x1a\n", 8);
     const bool tiff = length >= 4 &&
         ((signature[0] == 'I' && signature[1] == 'I' && (signature[2] == 42 || signature[2] == 43) && signature[3] == 0) ||

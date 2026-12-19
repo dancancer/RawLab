@@ -94,7 +94,7 @@ struct LUTCompatibilityView: View {
                     selectPhoto(LUTPreviewSource(url: url))
                 }
             }
-            .fileImporter(isPresented: $pickingReference, allowedContentTypes: [.jpeg, .png, .tiff]) { result in
+            .fileImporter(isPresented: $pickingReference, allowedContentTypes: [.jpeg, .png, .tiff, .heic, .heif]) { result in
                 if case .success(let url) = result { conditions = LUTReferenceConditions(); preview.loadReference(url) }
             }
     }
