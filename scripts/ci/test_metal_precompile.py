@@ -6,7 +6,9 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -260,6 +262,476 @@ class IosFrameworkReleaseSwitchTests(unittest.TestCase):
     def test_release_switch(self):
         self.assertIn("-DSONY2FUJI_REQUIRE_EMBEDDED_METAL=ON", self.configure_args(release=True))
         self.assertIn("-DSONY2FUJI_REQUIRE_EMBEDDED_METAL=OFF", self.configure_args(release=False))
+
+
+class MetalCmakeSysrootSelectionTests(unittest.TestCase):
+    """#963: lutools/CMakeLists.txt selects iphonesimulator case-insensitively for mixed-case SDK paths."""
+
+    @staticmethod
+    def _extract_metal_sdk_block() -> str:
+        cmake_text = (ROOT / "lutools/CMakeLists.txt").read_text(encoding="utf-8")
+        match = re.search(
+            r'(set\(SONY2FUJI_METAL_SDK\s+"macosx"\).*?)set\(SONY2FUJI_METAL_EMBEDDED_CPP\b',
+            cmake_text,
+            re.DOTALL,
+        )
+        assert match is not None, "Could not locate SONY2FUJI_METAL_SDK selection block in lutools/CMakeLists.txt"
+        return match.group(1)
+
+    def _eval_metal_sdk(self, *, ios: bool, sysroot: str, apple: bool = True) -> str:
+        cmake_bin = shutil.which("cmake")
+        self.assertIsNotNone(cmake_bin, "cmake is required to verify SONY2FUJI_METAL_SDK selection")
+        block = self._extract_metal_sdk_block()
+        with tempfile.TemporaryDirectory(prefix="rawlab-metal-963-cmake-") as tmp:
+            script = Path(tmp) / "select_metal_sdk.cmake"
+            script.write_text(
+                "if(APPLE)\n"
+                f"{block}\n"
+                "endif()\n"
+                'message(STATUS "SONY2FUJI_METAL_SDK=${SONY2FUJI_METAL_SDK}")\n',
+                encoding="utf-8",
+            )
+            result = subprocess.run(
+                [
+                    cmake_bin,
+                    f"-DAPPLE={'ON' if apple else 'OFF'}",
+                    f"-DIOS={'ON' if ios else 'OFF'}",
+                    f"-DCMAKE_OSX_SYSROOT={sysroot}",
+                    "-P",
+                    str(script),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            match = re.search(r"SONY2FUJI_METAL_SDK=([^\r\n]+)", result.stdout)
+            self.assertIsNotNone(match, result.stdout + result.stderr)
+            return match.group(1)
+
+    def test_mixed_case_simulator_sysroot_selects_iphonesimulator(self):
+        cmake_text = (ROOT / "lutools/CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn('--sdk "${SONY2FUJI_METAL_SDK}"', cmake_text)
+        cases = (
+            (
+                True,
+                "/Applications/Xcode.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator18.2.sdk",
+                "iphonesimulator",
+            ),
+            (
+                True,
+                "/Applications/Xcode 16.2.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator27.1.sdk",
+                "iphonesimulator",
+            ),
+            (True, "iPhoneSimulator", "iphonesimulator"),
+            (True, "IPHONESIMULATOR", "iphonesimulator"),
+            (True, "iphonesimulator", "iphonesimulator"),
+            (
+                True,
+                "/Applications/Xcode.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.2.sdk",
+                "iphoneos",
+            ),
+            (True, "iphoneos", "iphoneos"),
+            (True, "", "iphoneos"),
+            (
+                False,
+                "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.0.sdk",
+                "macosx",
+            ),
+            (
+                False,
+                "/Applications/Xcode.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator18.2.sdk",
+                "macosx",
+            ),
+        )
+        for ios, sysroot, expected in cases:
+            with self.subTest(ios=ios, sysroot=sysroot):
+                self.assertEqual(self._eval_metal_sdk(ios=ios, sysroot=sysroot), expected)
+
+
+class IosReleaseMtlbVerificationTests(unittest.TestCase):
+    """#963: RAWLAB_RELEASE=1 asserts embedded iOS MTLB blobs in the ios-arm64 device slice."""
+
+    VERIFY_SYMBOLS = (
+        "session_set_lens_correction",
+        "session_set_hdr_progress_callback",
+        "session_set_x3f_mode",
+        "session_x3f_error",
+        "x3f_available",
+        "analog_available",
+        "compile_dcp",
+        "compile_hdr_camera_dcp",
+        "release_blob",
+        "hdr_probe",
+        "hdr_decode",
+        "hdr_decode_with_session",
+        "hdr_probe_camera_raw",
+        "hdr_probe_camera_profile",
+        "hdr_decode_camera_raw",
+        "hdr_camera_ai_key",
+        "hdr_decode_camera_raw_with_ai",
+        "hdr_probe_proraw",
+        "hdr_decode_proraw",
+        "hdr_export_proraw",
+        "hdr_render",
+        "hdr_export_jpeg",
+        "hdr_export_jpeg_with_session",
+        "hdr_export_heif_with_session",
+        "hdr_export_sdr",
+        "hdr_export_sdr_with_session",
+        "hdr_export_stream",
+        "hdr_export_tiled",
+        "hdr_release_pair",
+        "xmp_inspect_file",
+        "xmp_inspect_bytes",
+        "xmp_convert_enhanced_profile_file",
+        "xmp_convert_enhanced_profile_bytes",
+    )
+
+    @staticmethod
+    def _make_mtlb_blob(size: int = 128, version_flags: int = 0x0001, platform_byte: int = 0x82) -> bytes:
+        assert size >= 88
+        header = struct.pack(
+            "<4sHHHBBIQ",
+            b"MTLB",
+            version_flags,
+            2,
+            8,
+            0,
+            platform_byte,
+            18,
+            size,
+        )
+        return header + b"\x00" * (size - len(header))
+
+    @classmethod
+    def _write_fake_verify_tools(cls, tools: Path) -> None:
+        tools.mkdir(parents=True, exist_ok=True)
+        nm_lines = "\n".join(f"0000000000000000 T _sony2fuji_{sym}" for sym in cls.VERIFY_SYMBOLS)
+        (tools / "nm").write_text(f"#!/bin/sh\ncat <<'EOF'\n{nm_lines}\nEOF\n", encoding="utf-8")
+        (tools / "otool").write_text(
+            "#!/bin/sh\n"
+            "printf '%s:\\n' \"$2\"\n"
+            "printf '\\t@rpath/sony2fuji.framework/sony2fuji (compatibility version 1.0.0)\\n'\n"
+            "printf '\\t/usr/lib/libc++.1.dylib (compatibility version 1.0.0)\\n'\n"
+            "printf '\\t/System/Library/Frameworks/Metal.framework/Metal (compatibility version 1.0.0)\\n'\n",
+            encoding="utf-8",
+        )
+        (tools / "lipo").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        for tool in ("nm", "otool", "lipo"):
+            (tools / tool).chmod(0o755)
+
+    @staticmethod
+    def _libraw_tag() -> str:
+        manifest = json.loads((ROOT / "lutools/cmake/libraw/manifest.json").read_text(encoding="utf-8"))
+        return manifest["libraw"]["tag"]
+
+    @classmethod
+    def _create_xcframework(cls, root: Path, device_payload: bytes, sim_payload: bytes = b"") -> Path:
+        xcframework = root / "sony2fuji.xcframework"
+        markers = f"\0{cls._libraw_tag()}\0GFX100RF\0EOS R6 Mark III\0".encode("utf-8")
+        copied_files = (
+            ("Shared/AnalogAssets/film_pack_v4.rfilm", "AnalogAssets/film_pack_v4.rfilm"),
+            ("Shared/AnalogAssets/diffusion_catalog.roptics", "AnalogAssets/diffusion_catalog.roptics"),
+            ("LICENSE-ALIYUN-RUM-EXCEPTION", "Licenses/RawLab-Aliyun-RUM-Exception.txt"),
+            ("lutools/platform/ios/ThirdPartyNotices.md", "Licenses/ThirdPartyNotices.md"),
+            ("lutools/third_party/nlohmann/LICENSE.MIT", "Licenses/nlohmann-JSON-MIT.txt"),
+            ("lutools/third_party/pugixml/LICENSE.md", "Licenses/pugixml/LICENSE.md"),
+            ("lutools/third_party/nikon_he/README.md", "Licenses/nikon-he/README.md"),
+            ("lutools/third_party/nikon_he/LICENSE.LGPL-2.1", "Licenses/nikon-he/LICENSE.LGPL-2.1"),
+            ("lutools/include/sony2fuji/ffi/sony2fuji_c.h", "Headers/sony2fuji_c.h"),
+            ("lutools/include/sony2fuji/ffi/sony2fuji_hdr.h", "Headers/sony2fuji_hdr.h"),
+        )
+        touched_notices = (
+            "Lensfun/mil-sony.xml",
+            "Licenses/lensfun/lgpl-3.0.txt",
+            "Licenses/lensfun/database-CC-BY-SA-3.0.txt",
+            "Licenses/lensfun/GLib-COPYING",
+            "Licenses/lensfun/PCRE2-LICENCE",
+            "Licenses/lensfun/proxy-libintl-COPYING",
+            "Licenses/LibRaw-COPYRIGHT",
+            "Licenses/LibRaw-LICENSE.CDDL",
+            "Licenses/LibRaw-LICENSE.LGPL",
+            "Licenses/rawspeed-camera-calibration.inc",
+            "Licenses/Adobe-DNG-SDK-LICENSE.txt",
+            "Licenses/libtiff-LICENSE.md",
+            "Licenses/RawLab-GPL-3.0.txt",
+            "Licenses/RawLab-Licensing.md",
+            "Licenses/LibRaw-X3F-BSD.txt",
+            "Licenses/X3F-Dependencies.txt",
+            "Licenses/x3f-rust/COPYRIGHT-library.html",
+            "Licenses/libjpeg-turbo/LICENSE.md",
+            "Licenses/libjpeg-turbo/README.ijg",
+            "Licenses/libultrahdr/image_io-LICENSE",
+            "Licenses/libultrahdr/modp_b64-LICENSE",
+            "Licenses/libultrahdr/adobe-hdr-gain-map-NOTICE",
+            "Licenses/libultrahdr/LICENSE",
+            "Licenses/libultrahdr/LICENSE-APACHE",
+            "Licenses/libultrahdr/LICENSE-MIT",
+            "Licenses/libspng-LICENSE.txt",
+            "Licenses/OpenCV/SoftFloat-COPYING.txt",
+            "Licenses/OpenCV/mscr-chi_table_LICENSE.txt",
+            "Licenses/OpenCV/contrib-LICENSE",
+            "Licenses/OpenCV/guided-filter-LICENSE",
+            "Licenses/dng-sdk/Adobe-DNG-SDK-LICENSE.txt",
+            "Licenses/dng-sdk/JPEG-XL-LICENSE.txt",
+            "Licenses/dng-sdk/Brotli-LICENSE.txt",
+            "Licenses/dng-sdk/Highway-LICENSE.txt",
+            "Licenses/dng-sdk/Highway-LICENSE-BSD3.txt",
+            "Licenses/dng-sdk/skcms-LICENSE.txt",
+        )
+        for slice_name, payload in (
+            ("ios-arm64", device_payload),
+            ("ios-arm64_x86_64-simulator", sim_payload),
+        ):
+            fw = xcframework / slice_name / "sony2fuji.framework"
+            fw.mkdir(parents=True)
+            (fw / "sony2fuji").write_bytes(markers + payload)
+            for src_rel, dst_rel in copied_files:
+                dst = fw / dst_rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / src_rel, dst)
+            for rel in touched_notices:
+                dst = fw / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_text("ok\n", encoding="utf-8")
+        return xcframework
+
+    def _run_verify(self, xcframework: Path, tools: Path, release: str | None) -> subprocess.CompletedProcess[str]:
+        env = {key: value for key, value in os.environ.items() if not key.startswith("RAWLAB_")}
+        env["PATH"] = f"{tools}:{os.environ['PATH']}"
+        if release is not None:
+            env["RAWLAB_RELEASE"] = release
+        return subprocess.run(
+            ["bash", str(ROOT / "lutools/platform/ios/verify-framework.sh"), str(xcframework)],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_release_verify_passes_with_embedded_ios_mtlb_blobs(self):
+        expected = len(generator.LIBRARY_NAMES)
+        device_blobs = b"".join(self._make_mtlb_blob(128 + i * 16) for i in range(expected))
+        with tempfile.TemporaryDirectory(prefix="rawlab-metal-963-verify-") as tmp:
+            root = Path(tmp)
+            tools = root / "bin"
+            self._write_fake_verify_tools(tools)
+            xcframework = self._create_xcframework(root, device_payload=device_blobs, sim_payload=b"")
+            res = self._run_verify(xcframework, tools, release="1")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn(f"PASS: ios-arm64 release binary embeds {expected}/{expected} iOS MTLB blobs", res.stdout)
+
+    def test_release_verify_rejects_missing_decoy_partial_or_wrong_platform_mtlb(self):
+        expected = len(generator.LIBRARY_NAMES)
+        valid_set = b"".join(self._make_mtlb_blob() for _ in range(expected))
+        cases = (
+            ("missing", b"", b"", f"0/{expected}"),
+            (
+                "symbol-decoys-only",
+                b"\x00MTLBuffer\x00MTLBinaryArchive\x00MTLBinaryArchiveDescriptor\x00" * (expected + 2),
+                b"",
+                f"0/{expected}",
+            ),
+            ("simulator-slice-only", b"", valid_set, f"0/{expected}"),
+            ("partial-set", b"".join(self._make_mtlb_blob() for _ in range(expected - 1)), b"", f"{expected - 1}/{expected}"),
+            (
+                "macos-mtlb-wrong-platform",
+                b"".join(self._make_mtlb_blob(version_flags=0x8001, platform_byte=0x81) for _ in range(expected)),
+                b"",
+                f"0/{expected}",
+            ),
+            (
+                "simulator-mtlb-wrong-platform",
+                b"".join(self._make_mtlb_blob(version_flags=0x0001, platform_byte=0x87) for _ in range(expected)),
+                b"",
+                f"0/{expected}",
+            ),
+        )
+        for label, device_payload, sim_payload, expected_ratio in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory(prefix="rawlab-metal-963-fail-") as tmp:
+                root = Path(tmp)
+                tools = root / "bin"
+                self._write_fake_verify_tools(tools)
+                xcframework = self._create_xcframework(root, device_payload=device_payload, sim_payload=sim_payload)
+                res = self._run_verify(xcframework, tools, release="1")
+                self.assertNotEqual(res.returncode, 0, f"{label} unexpectedly passed:\n{res.stdout}\n{res.stderr}")
+                self.assertIn(f"ios-arm64 release binary has {expected_ratio} embedded iOS MTLB blobs", res.stderr)
+
+    def test_dev_verify_allows_stub_without_mtlb_blobs(self):
+        with tempfile.TemporaryDirectory(prefix="rawlab-metal-963-dev-") as tmp:
+            root = Path(tmp)
+            tools = root / "bin"
+            self._write_fake_verify_tools(tools)
+            xcframework = self._create_xcframework(root, device_payload=b"", sim_payload=b"")
+            for release in (None, "0"):
+                with self.subTest(RAWLAB_RELEASE=release):
+                    res = self._run_verify(xcframework, tools, release=release)
+                    self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_build_framework_enforces_release_mtlb_before_installing_xcframework(self):
+        manifest = json.loads((ROOT / "lutools/cmake/libraw/manifest.json").read_text(encoding="utf-8"))
+        expected = len(generator.LIBRARY_NAMES)
+        markers = f"\0{manifest['libraw']['tag']}\0GFX100RF\0EOS R6 Mark III\0".encode("utf-8")
+        valid_blobs = b"".join(self._make_mtlb_blob() for _ in range(expected))
+
+        for embed_mtlb in (False, True):
+            with self.subTest(embed_mtlb=embed_mtlb), tempfile.TemporaryDirectory(prefix="rawlab-metal-963-build-") as tmp:
+                root = Path(tmp)
+                for rel in (
+                    "LICENSE",
+                    "LICENSE-ALIYUN-RUM-EXCEPTION",
+                    "docs",
+                    "RawLabMac",
+                    "Shared",
+                ):
+                    (root / rel).symlink_to(ROOT / rel)
+                for rel in (
+                    "lutools/third_party",
+                    "lutools/include",
+                    "lutools/cmake",
+                    "lutools/platform/ios/ThirdPartyNotices.md",
+                ):
+                    dst = root / rel
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    dst.symlink_to(ROOT / rel)
+                for rel in (
+                    "lutools/platform/ios/build-framework.sh",
+                    "lutools/platform/ios/verify-framework.sh",
+                ):
+                    dst = root / rel
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(ROOT / rel, dst)
+
+                sources = root / "sources"
+                libraw_dir = sources / manifest["libraw"]["directory"]
+                for archive, directory in (
+                    (manifest["libraw"]["archive"], manifest["libraw"]["directory"]),
+                    (manifest["libraw_cmake"]["archive"], manifest["libraw_cmake"]["directory"]),
+                    ("opencv-4.12.0.tar.gz", "opencv-4.12.0"),
+                    ("opencv_contrib-4.12.0.tar.gz", "opencv_contrib-4.12.0"),
+                    ("wavelib-7f61bf5.tar.gz", "wavelib-7f61bf592f3c470b2a7d8199431fde821d7253ac"),
+                ):
+                    (sources / directory).mkdir(parents=True, exist_ok=True)
+                    (sources / archive).write_text("stub", encoding="utf-8")
+                for name in manifest["libraw"]["license_files"]:
+                    (libraw_dir / name).write_text("license\n", encoding="utf-8")
+
+                payload_file = root / "device-payload.bin"
+                payload_file.write_bytes(markers + (valid_blobs if embed_mtlb else b""))
+                sim_payload_file = root / "sim-payload.bin"
+                sim_payload_file.write_bytes(markers)
+
+                tools = root / "bin"
+                self._write_fake_verify_tools(tools)
+                (tools / "shasum").write_text("#!/bin/sh\ncat >/dev/null\nexit 0\n", encoding="utf-8")
+                (tools / "curl").write_text("#!/bin/sh\nexit 99\n", encoding="utf-8")
+                (tools / "xcrun").write_text(
+                    "#!/bin/sh\n"
+                    'if [ "$2" = "iphonesimulator" ]; then\n'
+                    "  echo /fake/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator18.2.sdk\n"
+                    "else\n"
+                    "  echo /fake/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.2.sdk\n"
+                    "fi\n",
+                    encoding="utf-8",
+                )
+                (tools / "lipo").write_text(
+                    f"#!{sys.executable}\n"
+                    "import shutil, sys\n"
+                    "args = sys.argv[1:]\n"
+                    "if '-create' in args:\n"
+                    "    out = args[args.index('-output') + 1]\n"
+                    "    shutil.copy2(args[args.index('-create') + 1], out)\n"
+                    "sys.exit(0)\n",
+                    encoding="utf-8",
+                )
+                (tools / "xcodebuild").write_text(
+                    f"#!{sys.executable}\n"
+                    "import shutil, sys\n"
+                    "from pathlib import Path\n"
+                    "args = sys.argv[1:]\n"
+                    "fws = [args[i + 1] for i, a in enumerate(args) if a == '-framework']\n"
+                    "out = Path(args[args.index('-output') + 1])\n"
+                    "shutil.copytree(fws[0], out / 'ios-arm64' / 'sony2fuji.framework')\n"
+                    "shutil.copytree(fws[1], out / 'ios-arm64_x86_64-simulator' / 'sony2fuji.framework')\n",
+                    encoding="utf-8",
+                )
+                (tools / "cmake").write_text(
+                    f"#!{sys.executable}\n"
+                    "import os, shutil, sys\n"
+                    "from pathlib import Path\n"
+                    "args = sys.argv[1:]\n"
+                    "if '--build' not in args:\n"
+                    "    sys.exit(0)\n"
+                    "core = Path(args[args.index('--build') + 1])\n"
+                    "fw = core / 'output' / 'sony2fuji.framework'\n"
+                    "fw.mkdir(parents=True, exist_ok=True)\n"
+                    "src = os.environ['FAKE_DEVICE_BIN'] if 'core-iphoneos-' in core.name else os.environ['FAKE_SIM_BIN']\n"
+                    "shutil.copy2(src, fw / 'sony2fuji')\n"
+                    "for rel in (\n"
+                    "    'x3f-licenses.txt',\n"
+                    "    'x3f-rust-licenses/COPYRIGHT-library.html',\n"
+                    "    'licenses/libjpeg-turbo/LICENSE.md',\n"
+                    "    'licenses/libjpeg-turbo/README.ijg',\n"
+                    "    'licenses/libultrahdr/image_io-LICENSE',\n"
+                    "    'licenses/libultrahdr/modp_b64-LICENSE',\n"
+                    "    'licenses/libultrahdr/adobe-hdr-gain-map-NOTICE',\n"
+                    "    'licenses/libultrahdr/LICENSE',\n"
+                    "    'licenses/libultrahdr/LICENSE-APACHE',\n"
+                    "    'licenses/libultrahdr/LICENSE-MIT',\n"
+                    "    'licenses/OpenCV-LICENSE',\n"
+                    "    'licenses/wavelib-COPYRIGHT',\n"
+                    "    'licenses/OpenCV/SoftFloat-COPYING.txt',\n"
+                    "    'licenses/OpenCV/mscr-chi_table_LICENSE.txt',\n"
+                    "    'licenses/OpenCV/contrib-LICENSE',\n"
+                    "    'licenses/OpenCV/guided-filter-LICENSE',\n"
+                    "    'licenses/lensfun/lgpl-3.0.txt',\n"
+                    "    'licenses/lensfun/database-CC-BY-SA-3.0.txt',\n"
+                    "    'licenses/lensfun/GLib-COPYING',\n"
+                    "    'licenses/lensfun/PCRE2-LICENCE',\n"
+                    "    'licenses/lensfun/proxy-libintl-COPYING',\n"
+                    "    'licenses/libtiff/LICENSE.md',\n"
+                    "    'licenses/dng-sdk/Adobe-DNG-SDK-LICENSE.txt',\n"
+                    "    'licenses/dng-sdk/JPEG-XL-LICENSE.txt',\n"
+                    "    'licenses/dng-sdk/Brotli-LICENSE.txt',\n"
+                    "    'licenses/dng-sdk/Highway-LICENSE.txt',\n"
+                    "    'licenses/dng-sdk/Highway-LICENSE-BSD3.txt',\n"
+                    "    'licenses/dng-sdk/skcms-LICENSE.txt',\n"
+                    "):\n"
+                    "    p = core / rel\n"
+                    "    p.parent.mkdir(parents=True, exist_ok=True)\n"
+                    "    p.write_text('ok\\n', encoding='utf-8')\n",
+                    encoding="utf-8",
+                )
+                for tool in ("shasum", "curl", "xcrun", "lipo", "xcodebuild", "cmake"):
+                    (tools / tool).chmod(0o755)
+
+                env = {key: value for key, value in os.environ.items() if not key.startswith("RAWLAB_")}
+                if shutil.which("xcode-select") is None:
+                    (tools / "xcode-select").write_text("#!/bin/sh\necho /unused/dev\n", encoding="utf-8")
+                    (tools / "xcode-select").chmod(0o755)
+                env.update(
+                    {
+                        "PATH": f"{tools}:{os.environ['PATH']}",
+                        "RAWLAB_IOS_SOURCE_CACHE": str(sources),
+                        "RAWLAB_RELEASE": "1",
+                        "FAKE_DEVICE_BIN": str(payload_file),
+                        "FAKE_SIM_BIN": str(sim_payload_file),
+                    }
+                )
+                res = subprocess.run(
+                    ["bash", str(root / "lutools/platform/ios/build-framework.sh")],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                installed = root / "lutools/build-ios/sony2fuji.xcframework"
+                if embed_mtlb:
+                    self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                    self.assertTrue(installed.is_dir())
+                    self.assertIn(f"PASS: ios-arm64 release binary embeds {expected}/{expected} iOS MTLB blobs", res.stdout)
+                else:
+                    self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
+                    self.assertFalse(installed.exists(), "Failed release MTLB check must not install xcframework")
+                    self.assertIn(f"ios-arm64 release binary has 0/{expected} embedded iOS MTLB blobs", res.stderr)
 
 
 if __name__ == "__main__":

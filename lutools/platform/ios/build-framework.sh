@@ -169,7 +169,8 @@ lipo -create \
 xcodebuild -create-xcframework \
     -framework "$BASE/core-iphoneos-arm64/output/sony2fuji.framework" \
     -framework "$stage/sony2fuji.framework" -output "$stage/sony2fuji.xcframework"
-bash "$ROOT/platform/ios/verify-framework.sh" "$stage/sony2fuji.xcframework"
+# RAWLAB_RELEASE=1 额外校验 ios-arm64 设备切片内嵌完整预编译 MTLB 二进制库（#963）。
+RAWLAB_RELEASE="${RAWLAB_RELEASE:-0}" bash "$ROOT/platform/ios/verify-framework.sh" "$stage/sony2fuji.xcframework"
 destination="$ROOT/build-ios/sony2fuji.xcframework"
 if [ -d "$destination" ]; then
     backup="$(mktemp -d "$ROOT/build-ios/previous.XXXXXX")"
