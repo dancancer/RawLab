@@ -1,7 +1,10 @@
 #include "gpu/d3d11_photo.h"
 #include "core/photo_atmosphere.h"
 #include "core/photo_film_optics.h"
+#include "core/photo_local_masks.h"
 #include "core/photo_rendering.h"
+#include "core/photo_spot_heal.h"
+#include "core/processing_cancellation.h"
 #include "sony2fuji/dcp_look.h"
 #include "d3d11_test_hooks.h"
 #undef RGB
@@ -313,6 +316,210 @@ void cacheTransitions() {
     for (auto& p : input.pixels) p = {.13f, .27f, .41f};
     run(65, 49, 42); verify(1);
 }
+void compareStats(const ImageData& actual, const ImageData& expected, int& maxDn, double& meanDn) {
+    require(actual.width == expected.width && actual.height == expected.height, "banded parity dims mismatch");
+    auto toU8 = [](float v) -> int {
+        return static_cast<int>(std::clamp(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f), 0l, 255l));
+    };
+    maxDn = 0;
+    uint64_t sum = 0;
+    for (size_t i = 0; i < actual.pixels.size(); ++i) {
+        const RGB& a = actual.pixels[i];
+        const RGB& b = expected.pixels[i];
+        require(std::isfinite(a.r) && std::isfinite(a.g) && std::isfinite(a.b), "nonfinite banded mask/heal pixel");
+        const int dr = std::abs(toU8(a.r) - toU8(b.r));
+        const int dg = std::abs(toU8(a.g) - toU8(b.g));
+        const int db = std::abs(toU8(a.b) - toU8(b.b));
+        maxDn = std::max({maxDn, dr, dg, db});
+        sum += static_cast<uint64_t>(dr + dg + db);
+    }
+    meanDn = actual.pixels.empty() ? 0.0 : double(sum) / double(actual.pixels.size() * 3u);
+}
+void localMasksAndSpotHealBanded() {
+    // 1024x1400 RGB float = 17.2 MB > 16 MiB 默认单缓冲上限，在 WARP 上稳定触发多带 T2 执行与跨带源采样。
+    constexpr int W = 1024;
+    constexpr int H = 1400;
+    ImageData input(W, H);
+    for (int y = 0; y < H; ++y) {
+        const float v = (y + 0.5f) / float(H);
+        for (int x = 0; x < W; ++x) {
+            const float u = (x + 0.5f) / float(W);
+            const float checker = (((x / 5) + (y / 5)) & 1) ? 0.05f : -0.05f;
+            float r = std::clamp(0.14f + 0.45f * u + checker, 0.02f, 0.88f);
+            float g = std::clamp(0.16f + 0.35f * v - checker, 0.02f, 0.88f);
+            float b = std::clamp(0.12f + 0.40f * (1.0f - u), 0.02f, 0.88f);
+            if (u > 0.42f && u < 0.58f && v > 0.80f && v < 0.90f) { r = 0.90f; g = 0.08f; b = 0.08f; }
+            if (u > 0.40f && u < 0.60f && v > 0.05f && v < 0.16f) { r = 0.10f; g = 0.72f; b = 0.25f; }
+            input.at(x, y) = {r, g, b};
+        }
+    }
+
+    // 1. 多层局部蒙版：非空间（线性+径向+曲线+HSL）+ 空间（去雾+降噪+清晰度+纹理+锐化+自动蒙版笔刷）+ 紧包围盒径向层。
+    LocalMaskStackOptions masks;
+    {
+        LocalMaskLayer l0;
+        l0.id = "nonspatial";
+        MaskComponent lin;
+        lin.id = "lin";
+        lin.kind = MaskComponentKind::LinearGradient;
+        lin.linear = {{0.1f, 0.0f}, {0.9f, 1.0f}, 80.0f};
+        l0.components = {lin};
+        l0.adjustments.exposureEv = 0.35f;
+        l0.adjustments.contrast = 0.2f;
+        l0.adjustments.saturation = 0.15f;
+        l0.adjustments.hueShift = 12.0f;
+        masks.layers.push_back(l0);
+
+        LocalMaskLayer l1;
+        l1.id = "spatial";
+        MaskComponent br;
+        br.id = "br";
+        br.kind = MaskComponentKind::Brush;
+        BrushStroke st;
+        st.radius = 0.22f;
+        st.feather = 45.0f;
+        st.autoMask = true;
+        st.points = {{0.5f, 0.40f}, {0.55f, 0.60f}};
+        br.brush.strokes.push_back(st);
+        l1.components = {br};
+        l1.adjustments.dehaze = 0.25f;
+        l1.adjustments.denoise = 0.3f;
+        l1.adjustments.clarity = 0.35f;
+        l1.adjustments.texture = 0.3f;
+        l1.adjustments.sharpening = 0.35f;
+        masks.layers.push_back(l1);
+
+        LocalMaskLayer l2;
+        l2.id = "tight";
+        MaskComponent rad;
+        rad.id = "rad";
+        rad.kind = MaskComponentKind::RadialGradient;
+        rad.radial = {{0.5f, 0.85f}, 0.15f, 0.08f, 0.0f, 50.0f, 50.0f};
+        l2.components = {rad};
+        l2.adjustments.exposureEv = -0.3f;
+        masks.layers.push_back(l2);
+    }
+
+    RenderParams maskParams{};
+    maskParams.intent = RenderIntent::Final;
+    maskParams.displayInput = true;
+    maskParams.processingVersion = ProcessingVersion::C5V2;
+    maskParams.localMasks = masks;
+
+    ImageData maskCpu = input;
+    applyLocalMasks(maskCpu, masks);
+
+    D3D11PhotoRenderer renderer;
+    ImageData maskGpu;
+    d3d11_test::largestPhotoBuffer = 0;
+    const auto maskOutcome = renderer.renderWithOutcome(input, ColorSpace::sRGB, maskParams, W, H, 101, maskGpu);
+    require(maskOutcome.succeeded(), "G4: T2 banded local masks render failed");
+    require(!renderer.lastRenderResident() && renderer.lastExecutionPlan().tier == GpuExecutionTier::Banded,
+        "G4: 1024x1400 local masks must execute in T2 banded tier");
+    require(d3d11_test::largestPhotoBuffer > 0 && d3d11_test::largestPhotoBuffer <= 16u * 1024u * 1024u,
+        "G4: T2 local masks band buffer exceeded 16 MiB cap");
+    int maxDn = 0;
+    double meanDn = 0.0;
+    compareStats(maskGpu, maskCpu, maxDn, meanDn);
+    std::cout << "G4 WARP T2 local masks " << W << 'x' << H << " maxDn=" << maxDn << " meanDn=" << meanDn
+              << " largestBuffer=" << d3d11_test::largestPhotoBuffer << '\n';
+    require(maxDn <= 2 && meanDn <= 0.35, "G4: T2 banded local masks differs from CPU beyond tolerance");
+
+    // 2. 重叠污点修复 + 远端跨带源（target y=0.85, source y=0.10，相距 1050 px 强制走 SpotHealAuxPatch）+ Auto 源。
+    SpotHealOptions sh;
+    {
+        SpotHealItem i0;
+        i0.id = "far-heal";
+        i0.mode = SpotHealMode::Heal;
+        i0.shape = SpotHealShape::Circle;
+        i0.sourceMode = SpotHealSourceMode::Manual;
+        i0.radius = 0.05f;
+        i0.feather = 45.0f;
+        i0.opacity = 100.0f;
+        i0.target = {0.50f, 0.85f};
+        i0.source = {0.50f, 0.10f};
+        sh.items.push_back(i0);
+
+        SpotHealItem i1;
+        i1.id = "overlap-clone";
+        i1.mode = SpotHealMode::Clone;
+        i1.shape = SpotHealShape::Stroke;
+        i1.sourceMode = SpotHealSourceMode::Manual;
+        i1.radius = 0.04f;
+        i1.feather = 35.0f;
+        i1.opacity = 90.0f;
+        i1.target = {0.53f, 0.84f};
+        i1.source = {0.50f, 0.10f};
+        i1.points = {{0.49f, 0.84f}, {0.55f, 0.86f}};
+        sh.items.push_back(i1);
+
+        SpotHealItem i2;
+        i2.id = "auto-heal";
+        i2.mode = SpotHealMode::Heal;
+        i2.shape = SpotHealShape::Circle;
+        i2.sourceMode = SpotHealSourceMode::Auto;
+        i2.radius = 0.04f;
+        i2.feather = 50.0f;
+        i2.opacity = 100.0f;
+        i2.target = {0.30f, 0.45f};
+        sh.items.push_back(i2);
+    }
+
+    RenderParams healParams{};
+    healParams.intent = RenderIntent::Final;
+    healParams.displayInput = true;
+    healParams.processingVersion = ProcessingVersion::C5V2;
+    healParams.spotHeal = sh;
+
+    ImageData guide = downsampleSpotHealGuide(input.pixels.data(), W, H, 374u, 512u);
+    std::vector<ResolvedSpotHealItem> resolved;
+    resolveSpotHealSources(guide, sh, SubRectMap{}, resolved);
+    ImageData healCpu = input;
+    applySpotHeal(healCpu, sh, SubRectMap{}, &resolved, nullptr, false);
+
+    ImageData healGpu;
+    d3d11_test::largestPhotoBuffer = 0;
+    const auto healOutcome = renderer.renderWithOutcome(input, ColorSpace::sRGB, healParams, W, H, 102, healGpu);
+    require(healOutcome.succeeded(), "G4: T2 banded spot heal render failed");
+    require(!renderer.lastRenderResident() && renderer.lastExecutionPlan().tier == GpuExecutionTier::Banded,
+        "G4: 1024x1400 spot heal must execute in T2 banded tier");
+    require(d3d11_test::largestPhotoBuffer > 0 && d3d11_test::largestPhotoBuffer <= 16u * 1024u * 1024u,
+        "G4: T2 spot heal band buffer exceeded 16 MiB cap");
+    compareStats(healGpu, healCpu, maxDn, meanDn);
+    std::cout << "G4 WARP T2 spot heal " << W << 'x' << H << " maxDn=" << maxDn << " meanDn=" << meanDn
+              << " largestBuffer=" << d3d11_test::largestPhotoBuffer << '\n';
+    require(maxDn <= 2 && meanDn <= 0.35, "G4: T2 banded spot heal differs from CPU beyond tolerance");
+
+    // 3. T2 -> T0 -> T2 复用一致性 + 中途取消零泄漏。
+    ImageData smallIn(64, 48), smallOut;
+    for (auto& px : smallIn.pixels) px = {0.3f, 0.4f, 0.5f};
+    require(renderer.renderWithOutcome(smallIn, ColorSpace::sRGB, maskParams, 64, 48, 103, smallOut).succeeded() &&
+        renderer.lastRenderResident(), "G4: T2 -> T0 transition failed");
+    renderer.releaseSourceCache();
+    renderer.releaseWorkspace();
+    const uint64_t liveBefore = renderer.deviceMemoryLiveBytes();
+    int cancelPolls = 0;
+    ImageData cancelledOut;
+    bool caughtCancel = false;
+    try {
+        ProcessingCancellationScope scope({
+            [](void* ctx) -> int32_t {
+                int* count = static_cast<int*>(ctx);
+                return (++(*count) >= 4) ? 1 : 0;
+            },
+            &cancelPolls
+        });
+        (void)renderer.renderWithOutcome(input, ColorSpace::sRGB, maskParams, W, H, 104, cancelledOut);
+    } catch (const ProcessingCancelled&) {
+        caughtCancel = true;
+    }
+    require(caughtCancel && cancelledOut.pixels.empty(), "G4: mid-band cancel must throw and leave output empty");
+    require(renderer.deviceMemoryLiveBytes() <= liveBefore + 1024u * 1024u,
+        "G4: mid-band cancel leaked T2 band buffers");
+    ImageData afterCancel;
+    require(renderer.renderWithOutcome(input, ColorSpace::sRGB, healParams, W, H, 105, afterCancel).succeeded(),
+        "G4: renderer did not recover after mid-band cancel");
+}
 }
 int main() {
     try {
@@ -331,6 +538,7 @@ int main() {
         residentFilmOpticsAndAtmosphere();
         dcpAfterWorkspaceRelease();
         cacheTransitions();
+        localMasksAndSpotHealBanded();
         std::cout << "PASS: D3D11 bounded tiling (WARP software adapter)\n";
         return 0;
     } catch (const std::exception& error) {

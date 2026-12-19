@@ -772,6 +772,84 @@ void applySpotHeal(
     image.pixels = std::move(*cur);
 }
 
+namespace {
+
+void spotHealItemNormBounds(const SpotHealItem& item, float& minU, float& maxU, float& minV, float& maxV) noexcept {
+    minU = maxU = item.target.x;
+    minV = maxV = item.target.y;
+    if (item.shape == SpotHealShape::Stroke && !item.points.empty()) {
+        minU = maxU = item.points[0].x;
+        minV = maxV = item.points[0].y;
+        for (const auto& pt : item.points) {
+            minU = std::min(minU, pt.x);
+            maxU = std::max(maxU, pt.x);
+            minV = std::min(minV, pt.y);
+            maxV = std::max(maxV, pt.y);
+        }
+    }
+}
+
+} // namespace
+
+int spotHealItemHaloPx(const SpotHealItem& item, int canvasW, int canvasH) noexcept {
+    const float refDimCanvas = static_cast<float>(std::max(1, std::max(canvasW, canvasH)));
+    const float rPx = std::max(1.0f, item.radius * refDimCanvas);
+    const int rBg = static_cast<int>(std::ceil(std::clamp(1.5f * rPx, 6.0f, 64.0f)));
+    return rBg + 4;
+}
+
+int computeSpotHealRoiHalo(const SpotHealOptions& options, int canvasW, int canvasH) noexcept {
+    int spotHalo = 0;
+    for (const auto& item : options.items) {
+        if (!item.active()) continue;
+        spotHalo = std::max(spotHalo, spotHealItemHaloPx(item, canvasW, canvasH));
+    }
+    return spotHalo;
+}
+
+RoiSubRect spotHealItemTargetRect(const SpotHealItem& item, int canvasW, int canvasH, int extraPad) noexcept {
+    if (canvasW <= 0 || canvasH <= 0) return {};
+    float minU = 0.0f, maxU = 0.0f, minV = 0.0f, maxV = 0.0f;
+    spotHealItemNormBounds(item, minU, maxU, minV, maxV);
+    const float refDimCanvas = static_cast<float>(std::max(1, std::max(canvasW, canvasH)));
+    const int pad = static_cast<int>(std::ceil(std::max(1.0f, item.radius * refDimCanvas))) + extraPad;
+    RoiSubRect r;
+    r.x0 = std::max(0, static_cast<int>(std::floor(minU * static_cast<float>(canvasW))) - pad);
+    r.y0 = std::max(0, static_cast<int>(std::floor(minV * static_cast<float>(canvasH))) - pad);
+    r.x1 = std::min(canvasW, static_cast<int>(std::ceil(maxU * static_cast<float>(canvasW))) + pad);
+    r.y1 = std::min(canvasH, static_cast<int>(std::ceil(maxV * static_cast<float>(canvasH))) + pad);
+    return r;
+}
+
+RoiSubRect spotHealItemSourceRect(
+    const SpotHealItem& item,
+    const ResolvedSpotHealItem& resolved,
+    int canvasW,
+    int canvasH,
+    double workScale
+) noexcept {
+    if (canvasW <= 0 || canvasH <= 0) return {};
+    float minU = 0.0f, maxU = 0.0f, minV = 0.0f, maxV = 0.0f;
+    spotHealItemNormBounds(item, minU, maxU, minV, maxV);
+    const float workW = std::max(1.0f, static_cast<float>(std::lround(static_cast<double>(canvasW) * workScale)));
+    const float workH = std::max(1.0f, static_cast<float>(std::lround(static_cast<double>(canvasH) * workScale)));
+    const float refDimWork = std::max(workW, workH);
+    const float rPxWork = std::max(1.0f, item.radius * refDimWork);
+    const float rBgWork = std::clamp(1.5f * rPxWork, 6.0f, 64.0f);
+    const int padWork = static_cast<int>(std::ceil(rPxWork + rBgWork)) + 4;
+    const int padNative = static_cast<int>(std::ceil(static_cast<double>(padWork) / std::max(workScale, 1e-6)));
+    const float sMinU = std::clamp(minU + resolved.du, 0.0f, 1.0f);
+    const float sMaxU = std::clamp(maxU + resolved.du, 0.0f, 1.0f);
+    const float sMinV = std::clamp(minV + resolved.dv, 0.0f, 1.0f);
+    const float sMaxV = std::clamp(maxV + resolved.dv, 0.0f, 1.0f);
+    RoiSubRect r;
+    r.x0 = std::max(0, static_cast<int>(std::floor(sMinU * static_cast<float>(canvasW))) - padNative);
+    r.y0 = std::max(0, static_cast<int>(std::floor(sMinV * static_cast<float>(canvasH))) - padNative);
+    r.x1 = std::min(canvasW, static_cast<int>(std::ceil(sMaxU * static_cast<float>(canvasW))) + padNative);
+    r.y1 = std::min(canvasH, static_cast<int>(std::ceil(sMaxV * static_cast<float>(canvasH))) + padNative);
+    return r;
+}
+
 ImageData downsampleSpotHealGuide(
     const RGB* pixels,
     int srcWidth,

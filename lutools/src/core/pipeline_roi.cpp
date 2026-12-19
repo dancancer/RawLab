@@ -179,15 +179,7 @@ RenderStatus Pipeline::processPreviewRoi(
     if (state_->atmosphere.texture != 0.0f) nonWaveletHalo += 14;
     if (state_->sharpenV2.luminanceV2 && local.sharpening > 0.0f) nonWaveletHalo += 12;
     if (spotHealActive) {
-        const float refDimCanvas = static_cast<float>(std::max(1, std::max(canvasW, canvasH)));
-        int spotHalo = 0;
-        for (const auto& item : state_->spotHeal.items) {
-            if (!item.active()) continue;
-            const float rPx = std::max(1.0f, item.radius * refDimCanvas);
-            const int rBg = static_cast<int>(std::ceil(std::clamp(1.5f * rPx, 6.0f, 64.0f)));
-            spotHalo = std::max(spotHalo, rBg + 4);
-        }
-        nonWaveletHalo += spotHalo;
+        nonWaveletHalo += computeSpotHealRoiHalo(state_->spotHeal, canvasW, canvasH);
     }
     nonWaveletHalo += computeLocalMaskRoiHalo(state_->localMasks, canvasW, canvasH);
     // 渲染时生效的 Analog 选项（没有引擎时两个阶段已按未启用处理）。Hook 1/2 的大半径柔光、光晕
@@ -562,58 +554,13 @@ RenderStatus Pipeline::processPreviewRoi(
     };
 
     if (spotHealActive && resolvedSpotHeal->size() == state_->spotHeal.items.size()) {
-        const float refDimCanvas = static_cast<float>(std::max(1, std::max(canvasW, canvasH)));
-        auto rectsOverlap = [](const RoiSubRect& a, const RoiSubRect& b) noexcept {
-            return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
-        };
-        auto rectContains = [](const RoiSubRect& outer, const RoiSubRect& inner) noexcept {
-            return inner.x0 >= outer.x0 && inner.y0 >= outer.y0 && inner.x1 <= outer.x1 && inner.y1 <= outer.y1;
-        };
-        auto itemNormBounds = [](const SpotHealItem& item, float& minU, float& maxU, float& minV, float& maxV) {
-            minU = maxU = item.target.x;
-            minV = maxV = item.target.y;
-            if (item.shape == SpotHealShape::Stroke && !item.points.empty()) {
-                minU = maxU = item.points[0].x;
-                minV = maxV = item.points[0].y;
-                for (const auto& pt : item.points) {
-                    minU = std::min(minU, pt.x);
-                    maxU = std::max(maxU, pt.x);
-                    minV = std::min(minV, pt.y);
-                    maxV = std::max(maxV, pt.y);
-                }
-            }
-        };
+        const auto rectsOverlap = spotHealRectsOverlap;
+        const auto rectContains = spotHealRectContains;
         auto itemTargetRect = [&](const SpotHealItem& item, int extraPad) -> RoiSubRect {
-            float minU = 0.0f, maxU = 0.0f, minV = 0.0f, maxV = 0.0f;
-            itemNormBounds(item, minU, maxU, minV, maxV);
-            const int pad = static_cast<int>(std::ceil(std::max(1.0f, item.radius * refDimCanvas))) + extraPad;
-            RoiSubRect r;
-            r.x0 = std::max(0, static_cast<int>(std::floor(minU * canvasW)) - pad);
-            r.y0 = std::max(0, static_cast<int>(std::floor(minV * canvasH)) - pad);
-            r.x1 = std::min(canvasW, static_cast<int>(std::ceil(maxU * canvasW)) + pad);
-            r.y1 = std::min(canvasH, static_cast<int>(std::ceil(maxV * canvasH)) + pad);
-            return r;
+            return spotHealItemTargetRect(item, canvasW, canvasH, extraPad);
         };
         auto itemSourceRect = [&](const SpotHealItem& item, const ResolvedSpotHealItem& res, double curWorkScale) -> RoiSubRect {
-            float minU = 0.0f, maxU = 0.0f, minV = 0.0f, maxV = 0.0f;
-            itemNormBounds(item, minU, maxU, minV, maxV);
-            const float workW = std::max(1.0f, static_cast<float>(std::lround(canvasW * curWorkScale)));
-            const float workH = std::max(1.0f, static_cast<float>(std::lround(canvasH * curWorkScale)));
-            const float refDimWork = std::max(workW, workH);
-            const float rPxWork = std::max(1.0f, item.radius * refDimWork);
-            const float rBgWork = std::clamp(1.5f * rPxWork, 6.0f, 64.0f);
-            const int padWork = static_cast<int>(std::ceil(rPxWork + rBgWork)) + 4;
-            const int padNative = static_cast<int>(std::ceil(static_cast<double>(padWork) / std::max(curWorkScale, 1e-6)));
-            const float sMinU = std::clamp(minU + res.du, 0.0f, 1.0f);
-            const float sMaxU = std::clamp(maxU + res.du, 0.0f, 1.0f);
-            const float sMinV = std::clamp(minV + res.dv, 0.0f, 1.0f);
-            const float sMaxV = std::clamp(maxV + res.dv, 0.0f, 1.0f);
-            RoiSubRect r;
-            r.x0 = std::max(0, static_cast<int>(std::floor(sMinU * canvasW)) - padNative);
-            r.y0 = std::max(0, static_cast<int>(std::floor(sMinV * canvasH)) - padNative);
-            r.x1 = std::min(canvasW, static_cast<int>(std::ceil(sMaxU * canvasW)) + padNative);
-            r.y1 = std::min(canvasH, static_cast<int>(std::ceil(sMaxV * canvasH)) + padNative);
-            return r;
+            return spotHealItemSourceRect(item, res, canvasW, canvasH, curWorkScale);
         };
 
         const double initialWorkScale = computeWorkScale(srcRect);
