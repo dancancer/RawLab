@@ -9,9 +9,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class RenderQueueUncertainTest {
-    // Q12/D-07 残留（#309 再次复核第 4 条）：单张导出已过提交点、核心返回发布不确定
-    // （文件可能已落盘）时，cancelExport() 令代次失效不得把它按取消吞掉——消费方必须收到并上屏，
-    // 用户才知道需要去导出目标核对并保留清理入口（不确定 ≠ 取消）。
+    // 单张导出已过提交点、核心返回发布不确定（文件可能已落盘）时，cancelExport() 令代次失效
+    // 不得把它按取消吞掉——消费方必须收到并上屏，用户才知道需要去导出目标核对并保留清理入口。
     @Test fun invalidatedPublicationUncertainFailureIsPublishedNotSwallowed() {
         val started = CountDownLatch(1)
         val resume = CountDownLatch(1)

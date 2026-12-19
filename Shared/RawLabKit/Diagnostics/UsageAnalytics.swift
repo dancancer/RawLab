@@ -42,12 +42,10 @@ public protocol UsageConsentStore {
     func save(_ enabled: Bool) throws
 }
 
-// ----------------------------------------------------------------------------
 //  同意与安装标识存在同一个目录
 //  - 从未选择过 → 开启；明确关闭 → 关闭；文件损坏 → 读取失败，由模型保守关闭
 //  - 安装标识是应用自己生成的随机 UUID，只用来统计活跃设备数，不读取任何硬件编号
 //  - 标识只在同意开启时存在：保存"关闭"即删除，重新开启后首次启动统计时生成新的
-// ----------------------------------------------------------------------------
 public struct FileUsageConsentStore: UsageConsentStore {
     private struct Consent: Codable { let version: Int; let enabled: Bool }
     public let url: URL

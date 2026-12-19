@@ -144,7 +144,6 @@ class EditorSnapshotsAndReferenceViewTest {
         harness.onMain { model.importPhoto(photoUri) }
         harness.awaitState(model) { it.photo != null && !it.rendering && it.operation == Operation.NONE }
 
-        // Create SDR snapshot of initial edits.
         val createdLatch = CountDownLatch(1)
         var createdOk = false
         harness.onMain {
@@ -159,7 +158,6 @@ class EditorSnapshotsAndReferenceViewTest {
         val snap = model.snapshotLibrary.value.snapshots.single()
         assertEquals("Warm Film", snap.name)
 
-        // Make a manual edit.
         val modified = model.state.value.edits.copy(exposure = 1.25f, film = "provia")
         harness.onMain { model.edit(modified) }
         harness.awaitState(model) { it.edits.exposure == 1.25f && !it.rendering && !it.committingAdjustments }

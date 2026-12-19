@@ -112,10 +112,6 @@ import com.rawlab.android.looks.LookBrowserCategory
 import com.rawlab.android.looks.browseLooks
 import com.rawlab.android.settings.HDRLookSettings
 
-// ============================================================================
-//  调整面板：工具栏、当前工具的控件、胶片与大师配方选择
-// ============================================================================
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, selectTool: (Int) -> Unit,

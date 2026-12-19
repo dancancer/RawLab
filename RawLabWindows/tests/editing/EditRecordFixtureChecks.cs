@@ -2,7 +2,7 @@ using RawLab.Windows;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-// P2-01 (S1): Windows 消费共享持久化编辑记录 fixture `Shared/fixtures/edit-records-v1.json`。
+// Windows 消费共享持久化编辑记录 fixture `Shared/fixtures/edit-records-v1.json`。
 // 登记当前真行为差异前以代码实况逐条核验；不静默修改实现或压低 fixture 期望以迎合现实现状。
 internal static class EditRecordFixtureChecks
 {

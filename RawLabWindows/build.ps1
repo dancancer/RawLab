@@ -72,13 +72,11 @@ function Assert-ReleaseAnalogOutput([string]$PublishDir) {
         }
     }
 }
-# ---------------------------------------------------------------------------
 # Aliyun RUM PC SDK 0.4.4 (usage analytics). Release packages carry it by
 # default and report env=PROD. -NoRumSdk builds an offline package without
 # analytics; -RumSdkZip uses a local copy of the vendor archive. Otherwise the
 # archive comes from the main worktree's .cache/shared, downloaded once from
 # the vendor URL. The archive and DLL SHA-256 are pinned; a mismatch fails.
-# ---------------------------------------------------------------------------
 $rumSdkUrl = 'https://rum-sdk.oss-cn-hangzhou.aliyuncs.com/native/AlibabaCloud_RUM_Windows_0.4.4.zip'
 $rumSdkSha256 = 'bfa05c0718a57eb7e94c9494499bd3c84305a3cc39b76d6a9096667553928994'
 function Get-SharedCache {

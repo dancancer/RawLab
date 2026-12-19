@@ -17,13 +17,11 @@ import com.rawlab.android.BuildConfig
 import com.rawlab.android.analytics.rum.RumConfiguration
 import com.rawlab.android.analytics.setup.UsageTransportFactory
 
-// ============================================================================
-//  实网验证探针：发送 5 条带随机标记的合成事件，随后由操作者用 API 回读
-//  - 只在显式传入全部 instrumentation 参数时运行；普通测试一律跳过，绝不发送
-//  - rumEnvironment=PROD 时走与正式包相同的构造路径（UsageTransportFactory.rum），
-//    正式配置、真实版本号，只多一个 validation_run 字段；LOCAL 仍是验证环境
-//  - 用探针自己的随机安装标识，不读写用户的同意值与安装标识
-// ============================================================================
+// 实网验证探针：发送 5 条带随机标记的合成事件，随后由操作者用 API 回读
+// - 只在显式传入全部 instrumentation 参数时运行；普通测试一律跳过，绝不发送
+// - rumEnvironment=PROD 时走与正式包相同的构造路径（UsageTransportFactory.rum），
+//   正式配置、真实版本号，只多一个 validation_run 字段；LOCAL 仍是验证环境
+// - 用探针自己的随机安装标识，不读写用户的同意值与安装标识
 
 @RunWith(AndroidJUnit4::class)
 class RumValidationProbeTest {

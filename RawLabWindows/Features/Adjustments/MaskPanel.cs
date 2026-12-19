@@ -35,11 +35,9 @@ public sealed partial class MaskPanel : StackPanel
     private readonly StackPanel componentDetailHost = new();
     private readonly ParameterRow compOpacityRow = new();
 
-    // Linear controls
     private readonly StackPanel linearSection = new();
     private readonly ParameterRow linearFeatherRow = new();
 
-    // Radial controls
     private readonly StackPanel radialSection = new();
     private readonly ParameterRow radialRxRow = new();
     private readonly ParameterRow radialRyRow = new();
@@ -47,7 +45,6 @@ public sealed partial class MaskPanel : StackPanel
     private readonly ParameterRow radialFeatherRow = new();
     private readonly ParameterRow radialMidpointRow = new();
 
-    // Brush controls
     private readonly StackPanel brushSection = new();
     private readonly ParameterRow brushRadiusRow = new();
     private readonly ParameterRow brushFeatherRow = new();
@@ -57,7 +54,6 @@ public sealed partial class MaskPanel : StackPanel
     private readonly CheckBox brushAutoMaskCheck = new() { Margin = new Thickness(0, 4, 0, 4) };
     private readonly StackPanel brushStrokeList = new() { Margin = new Thickness(0, 4, 0, 0) };
 
-    // Luminance range controls
     private readonly StackPanel lumSection = new();
     private readonly ToggleButton lumEyedropperButton = new() { Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(0, 2, 0, 6), HorizontalAlignment = HorizontalAlignment.Left };
     private readonly ParameterRow lumLowRow = new();
@@ -65,7 +61,6 @@ public sealed partial class MaskPanel : StackPanel
     private readonly ParameterRow lumLowFeatherRow = new();
     private readonly ParameterRow lumHighFeatherRow = new();
 
-    // Color range controls
     private readonly StackPanel colorSection = new();
     private readonly ToggleButton colorEyedropperButton = new() { Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(0, 2, 0, 6), HorizontalAlignment = HorizontalAlignment.Left };
     private readonly ParameterRow colorHueRow = new();
@@ -76,13 +71,11 @@ public sealed partial class MaskPanel : StackPanel
     private readonly ParameterRow colorSatRangeRow = new();
     private readonly ParameterRow colorLumRangeRow = new();
 
-    // Low-sat protect controls
     private readonly StackPanel lowSatSection = new();
     private readonly ParameterRow lowSatThresholdRow = new();
     private readonly ParameterRow lowSatFeatherRow = new();
     private readonly ParameterRow lowSatStrengthRow = new();
 
-    // 16 local adjustments
     private readonly TextBlock adjustmentsLabel = new() { FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, 4) };
     private readonly ParameterRow expRow = new();
     private readonly ParameterRow contrastRow = new();

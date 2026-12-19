@@ -180,7 +180,7 @@ public enum ExportMetadata {
             // AddImageFromSource 会把 150MB 级成片整读解码+重压缩一遍，而像素一个字节都不会变。
             // 改为在 1×1 载体上让 ImageIO 编出标准 eXIf chunk（typed 有理数/数组/GPS 语义不变），
             // 重写 TIFF 载荷中的像素尺寸为真实输出后整块插到首个 IDAT 之前——IDAT 字节流原样保留，
-            // 零解码、零重压缩（与 iOS #403「一次编码采信」同构）。
+            // 零解码、零重压缩。
             if let exifPayload = pngExifChunk(values: values, width: width, height: height, exportColorSpace: exportColorSpace) {
                 try splicePNGChunk(exifPayload, type: "eXIf", into: rendered)
                 pngExifSpliceCount += 1
@@ -228,7 +228,7 @@ public enum ExportMetadata {
         try output.write(to: rendered, options: .atomic)
     }
 
-    // 冻结：禁新增字节级解析（WR-05 评估结论：Mac PNG 导出仍由 RawLabMac 在 sony2fuji_process
+    // 冻结：禁新增字节级解析（Mac PNG 导出仍由 RawLabMac 在 sony2fuji_process
     // 之后调用 ExportMetadata.preserve，核心 C ABI 尚未透传编码期 eXIf，故此路径仍活且语义必要；
     // 保留现有 1×1 载体 + 原位改尺寸字段 + eXIf 块拼接与回退路径，待后续 C ABI 收敛编码期 eXIf 后再整体退役）。
 

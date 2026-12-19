@@ -17,10 +17,7 @@ import kotlinx.coroutines.runBlocking
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
-// ============================================================================
-//  批量导出的三阶段有界流水线（Stage 1 解码 -> Stage 2 显影 -> Stage 3 发布与日志）
-// ============================================================================
-
+// 批量导出的三阶段有界流水线（Stage 1 解码 -> Stage 2 显影 -> Stage 3 发布与日志）
 object BatchRunner {
     internal const val PIPELINE_CAPACITY = 2
 

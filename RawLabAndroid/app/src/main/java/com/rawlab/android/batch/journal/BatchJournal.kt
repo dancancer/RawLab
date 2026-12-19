@@ -24,10 +24,6 @@ import java.util.Properties
 import java.util.TimeZone
 import java.util.UUID
 
-// ============================================================================
-//  批量任务日志：快照、增量记录与恢复
-// ============================================================================
-
 class BatchJournal internal constructor(
     private val directory: File,
     private val openLogOutputStream: (File, Boolean) -> OutputStream = { file, append -> FileOutputStream(file, append) },

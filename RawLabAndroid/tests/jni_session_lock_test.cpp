@@ -174,10 +174,7 @@ void require(bool condition, const std::string& message) {
     if (!condition) failTest(message);
 }
 
-// ============================================================================
-//  Thread-safe minimal JNI mock backed by real JDK <jni.h>
-// ============================================================================
-
+// Thread-safe minimal JNI mock backed by real JDK <jni.h>
 enum class FakeObjKind {
     String,
     BooleanArray,
@@ -877,10 +874,7 @@ RawLabHostBitmapHooks gHostBitmapHooks{
     hostBitmapUnlockPixels,
 };
 
-// ============================================================================
-//  Deterministic Mock State for sony2fuji_* C ABI (ZERO sleeps!)
-// ============================================================================
-
+// Deterministic Mock State for sony2fuji_* C ABI (ZERO sleeps!)
 struct MockSessionState {
     uint64_t id = 0;
     sony2fuji_cancel_callback cancelCb = nullptr;
@@ -2264,9 +2258,6 @@ jobject callNativeAutoExposure(JNIEnv* env, jlong id, const std::string& path) {
     return nullptr;
 }
 
-// ----------------------------------------------------------------------------
-// Test 1: Two independent sessions invoke nativeProcess concurrently
-// ----------------------------------------------------------------------------
 void testCrossSessionProcessConcurrency() {
     resetMocks();
     LocalEnv envMain;
@@ -2321,9 +2312,6 @@ void testCrossSessionProcessConcurrency() {
     std::cout << "PASS: testCrossSessionProcessConcurrency (maxConcurrentProcesses=" << gMaxConcurrentProcesses << ")" << std::endl;
 }
 
-// ----------------------------------------------------------------------------
-// Test 2: Post-render histogram analysis on session A does not block session B
-// ----------------------------------------------------------------------------
 void testPostRenderHistogramDoesNotBlockOtherSessions() {
     resetMocks();
     LocalEnv envMain;
@@ -2394,9 +2382,6 @@ void testPostRenderHistogramDoesNotBlockOtherSessions() {
     std::cout << "PASS: testPostRenderHistogramDoesNotBlockOtherSessions" << std::endl;
 }
 
-// ----------------------------------------------------------------------------
-// Test 3: Close while active + same-session serialization + cross-session non-blocking
-// ----------------------------------------------------------------------------
 void testLifecycleDestroyAndSameSessionSerialization() {
     // Part A: Same-session serialization & concurrent destroy of busy session without blocking other sessions.
     resetMocks();
@@ -2556,9 +2541,6 @@ void testLifecycleDestroyAndSameSessionSerialization() {
     std::cout << "PASS: testLifecycleDestroyAndSameSessionSerialization" << std::endl;
 }
 
-// ----------------------------------------------------------------------------
-// Test 4: Cancellation signals immediately without blocking on session or global mutex
-// ----------------------------------------------------------------------------
 void testCancellationUnderContention() {
     resetMocks();
     LocalEnv envMain;
@@ -2627,9 +2609,6 @@ void testCancellationUnderContention() {
     std::cout << "PASS: testCancellationUnderContention" << std::endl;
 }
 
-// ----------------------------------------------------------------------------
-// Test 5: Concurrent HDR render across sessions/pairs
-// ----------------------------------------------------------------------------
 void testHdrCrossSessionRenderConcurrency() {
     resetMocks();
     LocalEnv envMain;
@@ -2679,9 +2658,6 @@ void testHdrCrossSessionRenderConcurrency() {
     std::cout << "PASS: testHdrCrossSessionRenderConcurrency (maxConcurrentHdrRenders=" << gMaxConcurrentHdrRenders << ")" << std::endl;
 }
 
-// ----------------------------------------------------------------------------
-// Test 6: Safe concurrent nativeRelease during long HDR export without UAF
-// ----------------------------------------------------------------------------
 void testHdrPairReleaseDuringExportConcurrency() {
     resetMocks();
     LocalEnv envMain;

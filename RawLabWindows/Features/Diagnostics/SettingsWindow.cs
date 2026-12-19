@@ -91,7 +91,6 @@ public sealed partial class SettingsWindow : Window
     private bool exportSucceeded;
     private bool unsubscribed;
 
-    // Localized UI elements refreshed on Loc.Changed
     private readonly TextBlock[] categoryHeadings = new TextBlock[5];
     private readonly TextBlock languageLabel = new() { Margin = new Thickness(0, 8, 0, 6) };
     private readonly TextBlock expansionLabel = new() { Margin = new Thickness(0, 16, 0, 6) };
@@ -273,7 +272,6 @@ public sealed partial class SettingsWindow : Window
         BuildAssistantCategory();
         BuildDialogShell();
 
-        // Initial control selections
         PopulateLocalizedSelections(
             selectedCategory: 0,
             selectedLanguage: Loc.Preference,

@@ -12,10 +12,8 @@ import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-// ============================================================================
-//  随包插图（胶片封面、配方插图）的异步解码
-//  缩样倍数按显示尺寸计算：1254 px 的胶片封面与 256 px 的配方插图共用一条规则
-// ============================================================================
+// 随包插图（胶片封面、配方插图）的异步解码：
+// 缩样倍数按显示尺寸计算：1254 px 的胶片封面与 256 px 的配方插图共用一条规则。
 
 /** 保证短边不小于显示尺寸的最大 2 的幂缩样；尺寸未知或图为空时不缩样 */
 internal fun artworkSampleSize(width: Int, height: Int, target: Int): Int {

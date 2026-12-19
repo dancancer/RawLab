@@ -681,7 +681,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
         var hdrFalseColorActive = hdrFalseColor && isHdrEditing;
         var neutralFallback = !referenceMode && PreviewFallback.ShouldShowOpeningPlaceholderOnNeutral(isRenderFailed) ? openingPreview : null;
 
-        // Preserve W5.0 DisplayImage pass-through on Neutral/Result/Comparison when inspection overlay and HDR false-color are inactive.
+        // Preserve DisplayImage pass-through on Neutral/Result/Comparison when inspection overlay and HDR false-color are inactive.
         ImageSource? neutralDisplay = needReferenceOverlay && isOverlayActive
             ? ensureInspectionOverlayBitmap(getHdrPresentationBitmap(reference) ?? neutralFallback)
             : (hdrFalseColorActive && reference?.HDR?.HDR != null ? (ImageSource?)getHdrPresentationBitmap(reference) : reference?.DisplayImage) ?? neutralFallback;
@@ -1181,7 +1181,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                             host.SetGeometryCanvasSize(rendered.NativeWidth, rendered.NativeHeight);
                         host.RefreshCropDraft();
                     }
-                    // W1（#301 收口）：仅在当前帧满足 OpenRevision/EditRevision 时绑定提示，
+                    // 仅在当前帧满足 OpenRevision/EditRevision 时绑定提示，
                     // Refine 或待执行缩放预览先保留，直到最终稳态帧消费一次并保持活跃横幅引用待清理。
                     var isSettledFrame = !WillScheduleNextPreview(
                         work, current, failure, currentFile, host.IsInteracting(),

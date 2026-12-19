@@ -133,7 +133,7 @@ internal object ExportMetadata {
     }
 
     // 调用时像素已经渲染完成，源文件的拍摄信息只是附加内容：读取失败（包括 OutOfMemoryError）
-    // 一律按“没有源元数据”导出，并记进诊断日志，不能让已经成功的导出失败（#923）。
+    // 一律按“没有源元数据”导出，并记进诊断日志，不能让已经成功的导出失败。
     internal fun readSource(input: File, read: (File) -> SourceTags = { SourceExif.readTags(it, "export") }): SourceTags? =
         try {
             read(input)

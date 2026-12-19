@@ -10,7 +10,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * k161 遗留：undo/redo 遇单槽门控忙（DRAFT 拒收）被当成历史失败，平白弹出历史面板。
+ * undo/redo 遇单槽门控忙（DRAFT 拒收）时不应弹出历史面板。
  * 判据函数区分失败来源：DRAFT 拒收不切面板；真实失败与用户主动请求仍开 HISTORY。
  */
 class AdjustmentHistorySheetDecisionTest {

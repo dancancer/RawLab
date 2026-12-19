@@ -1,8 +1,5 @@
 import Foundation
 
-// ----------------------------------------------------------------------------
-//  iOS 版 RUM 接入参数
-// ----------------------------------------------------------------------------
 public struct RUMConfiguration: Sendable {
     public enum Environment: Sendable { case production, local }
     public static let disabledModules = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13]
@@ -89,9 +86,6 @@ public enum RUMConfigurationError: LocalizedError, Sendable {
     }
 }
 
-// ----------------------------------------------------------------------------
-//  macOS 版 RUM 接入参数
-// ----------------------------------------------------------------------------
 public struct RUMPCConfiguration: Sendable {
     public enum Environment: Sendable { case production, local }
     public static let productionAppID = "chrtja4hrt@50261ae2de76a14"

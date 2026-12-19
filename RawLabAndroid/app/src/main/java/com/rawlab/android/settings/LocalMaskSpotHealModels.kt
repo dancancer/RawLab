@@ -544,10 +544,8 @@ internal fun decimateMaskPoints(raw: List<MaskPoint>, maxPoints: Int): List<Mask
     return out
 }
 
-// ============================================================================
 // Canonical v22 JSON Codec (snake_case, matching edit-json-v22.schema.json)
 // Also accepts Structured v3 settings cleanly without duplicate logic.
-// ============================================================================
 
 internal object LocalMaskSpotHealJson {
     private val LAYER_KEYS = setOf("id", "name", "enabled", "inverted", "amount", "components", "adjustments")

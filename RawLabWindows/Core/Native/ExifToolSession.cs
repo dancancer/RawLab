@@ -203,7 +203,7 @@ internal static class ExifToolSession
         _ = Task.Run(() =>
         {
             try { while (error.ReadLine() is { } reported) lock (StderrGate) { if (StderrTail.Length < 65_536) StderrTail.AppendLine(reported); } }
-            catch { /* 进程结束 */ }
+            catch { }
         });
         input = process.StandardInput;
         output = process.StandardOutput;
@@ -224,7 +224,7 @@ internal static class ExifToolSession
             if (!current.WaitForExit(250)) current.Kill(entireProcessTree: true);
             current.WaitForExit(1000);
         }
-        catch { /* 已退出 */ }
+        catch { }
         try { current.Dispose(); } catch { }
     }
 

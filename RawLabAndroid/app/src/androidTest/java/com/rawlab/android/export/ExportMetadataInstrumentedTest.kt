@@ -154,7 +154,7 @@ class ExportMetadataInstrumentedTest {
     }
 
     @Test fun sourceWhoseMetadataLiesBeyondTheJavaHeapStillExports() {
-        // #923：像 IQ4 IIQ 那样第一个 IFD 在文件末尾。旧实现让 ExifInterface 把 IFD 之前的整个文件缓存进
+        // 像 IQ4 IIQ 那样第一个 IFD 在文件末尾。旧实现让 ExifInterface 把 IFD 之前的整个文件缓存进
         // Java 堆而 OutOfMemoryError，渲染好的导出随之失败。稀疏文件把 IFD 放到堆上限之外，不占真实磁盘空间。
         val directory = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val input = File(directory, "metadata-tail-ifd.iiq")
@@ -178,7 +178,7 @@ class ExportMetadataInstrumentedTest {
     }
 
     @Test fun sourceWithCaptureTagsBeyondTheJavaHeapPreservesFullCaptureTagsPrivacyAndLensSerial() {
-        // #925：真实 IFD0 + ExifIFD + GPS IFD 放在 Java 堆上限之外的稀疏文件。
+        // 真实 IFD0 + ExifIFD + GPS IFD 放在 Java 堆上限之外的稀疏文件。
         // 导出 JPEG/PNG 须经原生寻址保留完整拍摄标签，并严格遵守位置与序列号隐私开关（含 0xA435）。
         val directory = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val input = File(directory, "metadata-tail-full.iiq")

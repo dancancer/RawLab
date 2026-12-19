@@ -3,12 +3,10 @@ namespace RawLab.Windows;
 // 取值与 alibabacloud_rum.h 的 alibabacloud_rum_env_t 一致
 public enum RumEnvironment { Production = 1, Local = 5 }
 
-// ┌──────────────────────────────────────────────────────────────────────┐
-// │ Windows 版 RUM 接入参数（AppID 与 ConfigAddress 是公开参数，不是凭证）   │
-// │  - 正式：上报目标写死，env=PROD；环境变量只能追加合成验证标记             │
-// │  - 本地验证：上报目标全部来自环境变量，env=LOCAL，只接受上海 SLS 的 HTTPS │
-// │ 验证标记必须是 UUID；格式不对就整体不可用，不发出没有标记的探针事件。     │
-// └──────────────────────────────────────────────────────────────────────┘
+// Windows 版 RUM 接入参数（AppID 与 ConfigAddress 是公开参数，不是凭证）
+//  - 正式：上报目标写死，env=PROD；环境变量只能追加合成验证标记
+//  - 本地验证：上报目标全部来自环境变量，env=LOCAL，只接受上海 SLS 的 HTTPS
+// 验证标记必须是 UUID；格式不对就整体不可用，不发出没有标记的探针事件。
 public sealed record RumConfiguration(string AppId, string ConfigAddress, RumEnvironment Env, string AppVersion,
     string? ValidationRun)
 {

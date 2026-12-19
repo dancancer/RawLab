@@ -80,10 +80,6 @@ import com.rawlab.android.settings.HDRCameraDevelopmentSettings
 import com.rawlab.android.settings.HDRRenditionSettings
 import com.rawlab.android.ui.ToolIcon
 
-// ============================================================================
-//  编辑器主界面：顶栏、画布与调整面板的布局
-// ============================================================================
-
 internal fun filmSelectionChanged(edits: EditSettings, selectedId: String): Boolean =
     edits.film != selectedId || edits.recipeID != null
 

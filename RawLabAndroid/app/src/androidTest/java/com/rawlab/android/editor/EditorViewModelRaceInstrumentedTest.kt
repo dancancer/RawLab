@@ -67,7 +67,7 @@ class EditorViewModelRaceInstrumentedTest {
                 model.updatePreviewSize(1216)
                 model.edit(model.state.value.edits.copy(exposure = .75f), interactive = true)
             }
-            // 交互帧按 36c9afb04 契约封顶 1000px（min(1216,1000)）；视口 1216 由下一次非交互渲染兑现。
+            // 交互帧封顶 1000px（min(1216,1000)）；视口 1216 由下一次非交互渲染兑现。
             awaitState(model) { !it.rendering && maxOf(it.preview!!.result.width, it.preview.result.height) == 1000 }
             assertFalse(model.state.value.exact)
             assertNull(model.state.value.preview!!.resultHistogram)
@@ -77,7 +77,7 @@ class EditorViewModelRaceInstrumentedTest {
             instrumentation.runOnMainSync { model.beginExport { assertTrue(it) } }
             // beginExport 改为异步提交：persist 落位前 operation 仍为 NONE，cancelExport 空转会把 PICK 留成悬挂态。
             // 等选择器真正打开再取消。PICK_EXPORT 期 updatePreviewSize 只记 requestedPreviewLongEdge（controlsEnabled=false 早退），
-            // 真正发起 896 渲染靠 cancelExport 末尾 updatePreviewSize(requestedPreviewLongEdge)（e101b798，EditorViewModel.kt:1821）兑现——撤掉该行本用例必红。
+            // 真正发起 896 渲染靠 cancelExport 末尾 updatePreviewSize(requestedPreviewLongEdge) 兑现——撤掉该行本用例必红。
             awaitState(model) { it.operation == Operation.PICK_EXPORT }
             instrumentation.runOnMainSync {
                 model.updatePreviewSize(896)
@@ -172,8 +172,8 @@ class EditorViewModelRaceInstrumentedTest {
                 model.edit(model.state.value.edits.copy(exposure = .5f))
                 assertTrue(model.state.value.rendering)
             }
-            // edit 提交期 committingAdjustments 单槽会吞 deleteLook（ad1012aff 起 UI 契约）；等提交释放后再删。
-            // 本机实测精确渲染先于提交落位完成，UI 可达窗口内 rendering 已复位，故不再断言删除瞬间仍在渲染。
+            // edit 提交期 committingAdjustments 单槽会吞 deleteLook；等提交释放后再删。
+            // 精确渲染先于提交落位完成，UI 可达窗口内 rendering 已复位，故不再断言删除瞬间仍在渲染。
             awaitState(model) { !it.committingAdjustments }
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 model.deleteLook(importedId)
@@ -564,14 +564,14 @@ class EditorViewModelRaceInstrumentedTest {
             instrumentation.runOnMainSync {
                 model.beginDraft(AdjustmentGroup.LENS)
                 assertTrue(model.state.value.draftReady)
-                // efb7d12d 起未变更草稿按成功静默丢弃（completed(true)）；零写牙齿由下方 revision/记录断言承担。
+                // 未变更草稿按成功静默丢弃（completed(true)）；零写由下方 revision/记录断言承担。
                 model.applyDraft { assertTrue(it) }
             }
             assertEquals(unchangedRequest, revision.getLong(model))
             assertArrayEquals(unchangedRecord, File(directory, "edits.properties").readBytes())
             settle(1)
             instrumentation.runOnMainSync {
-                // efb7d12d 起 applyDraft 对未变更草稿按成功关闭（draft=null），后续改草稿须重新 beginDraft。
+                // applyDraft 对未变更草稿按成功关闭（draft=null），后续改草稿须重新 beginDraft。
                 model.beginDraft(AdjustmentGroup.LENS)
                 model.changeDraft(model.state.value.visibleEdits.copy(lens = LensSettings(autoCrop = false)))
             }

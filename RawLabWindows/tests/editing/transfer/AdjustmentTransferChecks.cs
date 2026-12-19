@@ -904,7 +904,6 @@ internal static class AdjustmentTransferChecks
         Check(effective.SequenceEqual(dualNotices),
             "EffectiveNotices collects distinct notices only from valid applied and unchanged targets");
 
-        // W1（#301 残留）对位 #317 IOSAdjustmentPasteNoticeDisplay.showsInSheet：
         // 弹窗在重开或新一轮预检产生结果前，即使存在旧提示也不得展示。
         Check(!AdjustmentPasteNoticeDisplay.ShowsInDialog(notices, hasPasteResults: false),
             "Dialog hides stale notices before the current batch produces paste results");
@@ -955,7 +954,7 @@ internal static class AdjustmentTransferChecks
         Check(!reopenedPhotoState.HasNotices && leakedReopen.Count == 0,
             "Cleared source-switch notice never surfaces on the next photo render");
 
-        // W1 复核 Finding 1/4 红测：稳态帧后的横幅引用保持与弹窗/早退编辑生命周期
+        // 稳态帧后的横幅引用保持与弹窗/早退编辑生命周期：
         Func<string> cleanPreview = () => "预览 1200 × 800 · photo.ARW";
         Func<IReadOnlyList<AdjustmentTransferNotice>, Func<string>> makeBanner =
             list => () => string.Join("；", list.Select(n => n.PromptKey()));
@@ -983,7 +982,7 @@ internal static class AdjustmentTransferChecks
         Check(earlyExitEdit.NextState.ActiveBanner == null && ReferenceEquals(earlyExitEdit.StatusToApply, cleanPreview),
             "Early-exit user edit after a settled RAW render clears the status banner back to clean preview status");
 
-        // 3) 对齐 #317 ContentView.swift:468：Dialog 来源由 AdjustmentResultDialog 承载，主窗状态栏不得重复写横幅或挂起渲染交付。
+        // 3) Dialog 来源由 AdjustmentResultDialog 承载，主窗状态栏不得重复写横幅或挂起渲染交付。
         var dialogBase = AdjustmentTransferNoticeBannerState.Empty with { LastPreviewStatus = cleanPreview };
         var dialogShow = dialogBase.Show(notices, AdjustmentTransferNoticeOrigin.Dialog, appliedCurrentPhoto: true,
             openRevision: 10, editRevision: 20, currentLocalizedStatus: cleanPreview, makeBannerStatus: makeBanner);

@@ -41,9 +41,7 @@ class EditRecordFixtureTest {
         EXPECTATION_OR_PERSISTENCE_REJECTION,
     }
 
-    // -----------------------------------------------------------------------
     // Divergence ledger (populated ONLY from observed red anchors)
-    // -----------------------------------------------------------------------
     private val maxKnownEditRecordDivergences = 1
 
     private val knownEditRecordDivergences: Map<String, EditRecordDivergence> = mapOf(

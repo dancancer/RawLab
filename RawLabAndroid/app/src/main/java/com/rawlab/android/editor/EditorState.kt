@@ -63,10 +63,6 @@ data class PendingDcpImport(
     val choices: DcpImportChoices?
 ) : PendingLookImport
 
-// ============================================================================
-//  编辑器的界面状态：当前照片、参数、预览与进行中的操作
-// ============================================================================
-
 enum class Operation { NONE, IMPORT, IMPORT_LOOK, PREPARE_EXPORT, PICK_EXPORT, EXPORT }
 enum class SingleExportStep { NONE, PREPARING, OPTIONS, PICKING_DESTINATION, WRITING }
 enum class EditSaveState { NONE, RESTORED, SAVED, FAILED }

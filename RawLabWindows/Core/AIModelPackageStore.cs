@@ -265,8 +265,6 @@ internal sealed class AIModelPackageStore
         }
     }
 
-    // MARK: - Verification & Extraction Helpers (internal for direct defense-in-depth tests)
-
     internal static void VerifyArchiveFile(string archivePath, AIModelPackageDescriptor descriptor, CancellationToken cancellationToken)
     {
         ThrowIfCancelled(cancellationToken);
@@ -474,8 +472,6 @@ internal sealed class AIModelPackageStore
         if (visited.Count != expectedByPath.Count)
             throw new AIModelPackageException(AIModelPackageErrorCode.MemberVerificationFailed, "Missing expected items in staging tree");
     }
-
-    // MARK: - Private Helpers
 
     private async Task StreamDownloadAsync(
         Uri initialUri,

@@ -141,7 +141,7 @@ internal static class FeatureRegressionChecks
                   Path.GetFileName(soloQuarantined).StartsWith("job.json.corrupt-", StringComparison.OrdinalIgnoreCase) &&
                   File.Exists(soloQuarantined),
                 "a standalone corrupt job.json without prior native journals still reports job.json.corrupt-*");
-            // 等长覆写红锚（hosted CI run 43751010759 根因）：NTFS 内核时钟以 ~15.6ms tick 印刻时戳，
+            // 等长覆写红锚：NTFS 内核时钟以 ~15.6ms tick 印刻时戳，
             // 同 tick 原地覆写只改版本号末位 → (Length, mtime) 逐位相同。紧跟一次成功 Save 重建可信指纹、
             // 中途无 Load，跳过判定只能靠 USN/stat 快照识破：回退成 (size,mtime) 二维或去掉 USN 时本断言必红。
             amplifyJournal.Save(AmplifyJob("E", BatchStatus.Waiting));

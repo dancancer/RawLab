@@ -4,26 +4,24 @@ import java.io.File
 import java.io.IOException
 import org.json.JSONObject
 
-// ============================================================================
-//  相机原件手动清理（Q6：相机原件不自动删、只提供手动清理入口）
-//  Android 的相机原件字节发布进系统相册（MediaStore），应用私有目录
-//  `camera-media-imports` 只保留每个导入任务的记录（<id>.json）。手动清理删除
-//  「已导出」（COMPLETE 且 committed，相册字节已发布）任务的记录；照片不受影响。
-//  保护规则与运行时读取方逐字对齐，保证宁漏删不误删：
-//  · 最新的任务记录始终保留（历史与重复导入检测的锚点）；
-//  · 按相机分桶（镜像 matchesCamera：hardwareIdentity 在场按机身、缺席按连接），桶内按
-//    时间倒序每格式首个含检查点（checkpoints，真实字段）的已导出记录是锚点；未迁移的
-//    incremental.boundary 只保护自身、不猜测格式集（migrateLegacyBoundary 的格式来自
-//    saved/unavailable 条目且需合法 captureDateMillis，原始 JSON 无从复核，宁多留不误删）；
-//    桶内最近的增量任务保留（读取方当前会话仍会查询它的去重键）。listingOwner 每次
-//    连接都是新 UUID，按 owner 保护是空转；
-//  · 联机运行（camera-tether-runs/*.json）batches[].id 引用的记录保留：
-//    CameraTetherQueue.load 恢复会话时会回读这些批文件，删了会静默丢批次；
-//    目录读不出、运行文件或 batches 结构损坏 → 引用集未知，本轮一条不删（B4 fail-closed）；
-//  · 未导出（非 COMPLETE 或未 committed）的任务记录一律保留供断点续传。
-//  读不出的任务文件不计入、不删除，交给 CameraImportStore.load 的隔离逻辑；
-//  目录整体不可读视为失败抛出，让 UI 能区分「没得清」与「清不了」。
-// ============================================================================
+// 相机原件手动清理（相机原件不自动删、只提供手动清理入口）：
+// Android 的相机原件字节发布进系统相册（MediaStore），应用私有目录
+// `camera-media-imports` 只保留每个导入任务的记录（<id>.json）。手动清理删除
+// 「已导出」（COMPLETE 且 committed，相册字节已发布）任务的记录；照片不受影响。
+// 保护规则与运行时读取方逐字对齐，保证宁漏删不误删：
+// · 最新的任务记录始终保留（历史与重复导入检测的锚点）；
+// · 按相机分桶（镜像 matchesCamera：hardwareIdentity 在场按机身、缺席按连接），桶内按
+//   时间倒序每格式首个含检查点（checkpoints，真实字段）的已导出记录是锚点；未迁移的
+//   incremental.boundary 只保护自身、不猜测格式集（migrateLegacyBoundary 的格式来自
+//   saved/unavailable 条目且需合法 captureDateMillis，原始 JSON 无从复核，宁多留不误删）；
+//   桶内最近的增量任务保留（读取方当前会话仍会查询它的去重键）。listingOwner 每次
+//   连接都是新 UUID，按 owner 保护是空转；
+// · 联机运行（camera-tether-runs/*.json）batches[].id 引用的记录保留：
+//   CameraTetherQueue.load 恢复会话时会回读这些批文件，删了会静默丢批次；
+//   目录读不出、运行文件或 batches 结构损坏 → 引用集未知，本轮一条不删（fail-closed）；
+// · 未导出（非 COMPLETE 或未 committed）的任务记录一律保留供断点续传。
+// 读不出的任务文件不计入、不删除，交给 CameraImportStore.load 的隔离逻辑；
+// 目录整体不可读视为失败抛出，让 UI 能区分「没得清」与「清不了」。
 
 // 数据类被 public 的 EditorScreen 引用，故公开；回收逻辑仍只在 internal object 内。
 data class CameraOriginalsSummary(val fileCount: Int, val totalBytes: Long)

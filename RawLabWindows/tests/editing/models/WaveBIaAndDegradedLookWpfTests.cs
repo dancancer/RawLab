@@ -324,7 +324,7 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 window.OpenFile(photo);
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy, TimeSpan.FromSeconds(30));
 
-                // H8-Windows: Missing look disables preset save/create UI and guards CapturePresetAdjustments / PreviewAdjustmentPayload.
+                // Missing look disables preset save/create UI and guards CapturePresetAdjustments / PreviewAdjustmentPayload.
                 Assert.False(window.CanCaptureCurrentLook);
                 Assert.False(window.CanCapturePresetPhoto);
 
@@ -372,7 +372,7 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 Assert.Contains(AdjustmentField.Exposure, captured.Fields);
                 window.CloseQuickPresets();
 
-                // H5 + Polish 5(1): PhotoCanvas cursor restoration and LocalMasks / SpotHeal suppressing zoom click & Before hold timer.
+                // PhotoCanvas cursor restoration and LocalMasks / SpotHeal suppressing zoom click & Before hold timer.
                 var canvas = window.ResultCanvas;
                 WpfTestHost.ArrangeLayout(window, new Size(1200, 800));
                 canvas.Viewport!.Fit();

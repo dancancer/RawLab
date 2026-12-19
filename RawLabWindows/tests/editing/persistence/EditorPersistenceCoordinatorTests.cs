@@ -200,7 +200,6 @@ public sealed class EditorPersistenceCoordinatorTests
                 Assert.False(coordinator.HasDeferredExternalCheck);
                 Assert.Equal(0.8, coordinator.CurrentRecord!.Edit!.Settings.Restore()[Parameter.Exposure]);
 
-                // Now start Save #2, block it, write an external update while Save #2 is blocked? No, write after Save #1:
                 // Verify a genuine external update while another save is queued wakes up via BecameIdle / FlushDeferred.
                 externalStore.SaveState(identity, MakeEdit(identity, 1.4));
                 var reloaded = coordinator.HandleExternalEditsChange(

@@ -63,13 +63,12 @@ public sealed class DarkroomAssistantPanel : Border
         AutomationProperties.SetAutomationId(this, "assistant.sidebar");
 
         var root = new Grid();
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Header
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Mode & Anchors
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Steps
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Proposal Action Card
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Composer
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        // 1. Header
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
         closeButton = new Button
         {
@@ -111,7 +110,6 @@ public sealed class DarkroomAssistantPanel : Border
         Grid.SetRow(header, 0);
         root.Children.Add(header);
 
-        // 2. Zero-write toggle & anchor chips
         var controlsBand = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
         zeroWriteCheck = new CheckBox { Margin = new Thickness(0, 0, 0, 8) };
         AutomationProperties.SetAutomationId(zeroWriteCheck, "assistant.zeroWriteToggle");
@@ -160,7 +158,6 @@ public sealed class DarkroomAssistantPanel : Border
         Grid.SetRow(controlsBand, 1);
         root.Children.Add(controlsBand);
 
-        // 3. Reasoning trace & proposal card
         var traceBody = new StackPanel();
         reasoningHeading = new TextBlock
         {
@@ -260,7 +257,6 @@ public sealed class DarkroomAssistantPanel : Border
         Grid.SetRow(proposalCard, 3);
         root.Children.Add(proposalCard);
 
-        // 4. Footer Composer
         var composer = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
         quickPromptsPanel = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
         quickPromptButtons =

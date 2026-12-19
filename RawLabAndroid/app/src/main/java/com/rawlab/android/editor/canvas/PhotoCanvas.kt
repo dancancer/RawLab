@@ -982,19 +982,15 @@ private fun buildCornerBracketsPath(
     bottom: Float,
     leg: Float,
 ): Path = Path().apply {
-    // Top-left
     moveTo(left, top + leg)
     lineTo(left, top)
     lineTo(left + leg, top)
-    // Top-right
     moveTo(right - leg, top)
     lineTo(right, top)
     lineTo(right, top + leg)
-    // Bottom-right
     moveTo(right, bottom - leg)
     lineTo(right, bottom)
     lineTo(right - leg, bottom)
-    // Bottom-left
     moveTo(left + leg, bottom)
     lineTo(left, bottom)
     lineTo(left, bottom - leg)

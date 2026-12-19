@@ -6,7 +6,7 @@ import com.rawlab.android.settings.SettingsCodec
 import java.io.File
 import java.util.Properties
 
-/* 原样保留 a83dc79 的 v2 编码部分，不能用新 codec 生成兼容夹具。 */
+/* 原样保留 v2 编码部分，不能用新 codec 生成兼容夹具。 */
 internal fun writeV2Fixture(directory: File, job: BatchJob) {
     val JOURNAL_VERSION = 2
     val properties = Properties()

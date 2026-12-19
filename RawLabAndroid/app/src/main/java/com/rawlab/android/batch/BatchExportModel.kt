@@ -53,10 +53,6 @@ import com.rawlab.android.settings.EditStore
 import com.rawlab.android.settings.X3fMode
 import com.rawlab.android.adjustments.AdjustmentTransferException
 
-// ============================================================================
-//  批量导出界面的状态与生命周期
-// ============================================================================
-
 enum class BatchPhase { SELECTING, PREPARING, RUNNING, CANCELLED, COMPLETE, FAILED }
 
 data class BatchExportState(

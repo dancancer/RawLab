@@ -150,7 +150,7 @@ public sealed class AgentScreenshotTests
                 SaveAndVerifyPng(RenderVisualToBitmap(confirmWin), Path.Combine(outDir, "01-first-takeover-modal.png"));
                 confirmWin.Close();
 
-                // 2 & 3. MainWindow with real DNG loaded: Takeover banner + locked controls & #784 Darkroom Assistant sidebar
+                // 2 & 3. MainWindow with real DNG loaded: Takeover banner + locked controls & Darkroom Assistant sidebar
                 var photoCopy = Path.Combine(root, "portrait-sample.dng");
                 File.Copy(dngFixture, photoCopy);
 
@@ -176,7 +176,7 @@ public sealed class AgentScreenshotTests
                 mainWin.AgentController.StopActiveTakeover();
                 PumpUntil(() => !mainWin.IsAgentTakeoverLocked, TimeSpan.FromSeconds(5));
 
-                // 3) #784 Darkroom Assistant Sidebar (steps, zero-write preview proposal, pinned anchor, undo/apply controls)
+                // 3) Darkroom Assistant Sidebar (steps, zero-write preview proposal, pinned anchor, undo/apply controls)
                 mainWin.AgentSettingsStore.ZeroWritePreviewDefault = true;
                 mainWin.PinInspectionAnchorForTests(0.45, 0.42);
                 mainWin.SetAssistantSidebarVisible(true);

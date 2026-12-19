@@ -7,8 +7,6 @@ namespace RawLab.Windows;
 
 public partial class MainWindow : IAgentWindowRpcHandler
 {
-    // ---- IAgentWindowRpcHandler ----
-
     Dictionary<string, object?> IAgentWindowRpcHandler.HandleCapabilities()
     {
         agentController?.EnsureExternalTakeoverEnabled();

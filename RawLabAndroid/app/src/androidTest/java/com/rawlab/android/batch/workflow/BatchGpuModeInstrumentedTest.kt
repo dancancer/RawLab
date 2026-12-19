@@ -100,7 +100,7 @@ class BatchGpuModeInstrumentedTest {
             denoise = DenoiseSettings(true, 10f, 72f, 100f))
         withBatch(gpuEnabled = false, settings = settings, resumed = true, format = ExportFormat.JPEG) { batch ->
             if (InstrumentationRegistry.getArguments().getString("batchAbortProbe") == "true") {
-                // cfff3308 契约下 resumed 冻结态是 CANCELLED+PENDING 行（failedCount=0），retryFailed 会因 canStart(retry=true) 空转。
+                // resumed 冻结态是 CANCELLED+PENDING 行（failedCount=0），retryFailed 会因 canStart(retry=true) 空转。
                 compose.runOnUiThread { batch.continueUnfinished() }
                 compose.waitUntil(60_000) {
                     Thread.getAllStackTraces().values.any { stack -> stack.any {
@@ -195,9 +195,9 @@ class BatchGpuModeInstrumentedTest {
         val before = digest(source)
         val look = if (rlook) File(inputs, "batch-gpu-$id.rlook").apply { writeBytes(syntheticRlook()) } else null
         val journal = BatchJournal(journalRoot)
-        // 默认每次 withBatch 自建独立 EditorViewModel（仿本类 disabledNewBatch 先例）：共享 compose.activity.model 会把上一迭代
-        // 已删 fixture 的 photo 残留进下一迭代，setGpuEnabled 见 photo!=null 自动 edit（置 committingAdjustments 单槽门）后
-        // importPhoto 被静默吞掉、persist 对已删源图落 FAILED 而死等 canExport（PR #459 碳审 B3）。
+        // 每次 withBatch 自建独立 EditorViewModel：共享 compose.activity.model 会把上一迭代已删 fixture 的
+        // photo 残留进下一迭代，setGpuEnabled 见 photo!=null 自动 edit（置 committingAdjustments 单槽门）后
+        // importPhoto 被静默吞掉、persist 对已删源图落 FAILED 而死等 canExport。
         val store = ViewModelStore()
         lateinit var model: EditorViewModel
         compose.runOnUiThread {

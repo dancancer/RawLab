@@ -321,7 +321,6 @@ public sealed class HDRDisplayTests
         const int height = 1333;
         var image = MakeImage(width, height, i => (i % 1024) / 800f);
 
-        // Warmup JIT
         _ = HDRDisplay.RenderSDRWithStatistics(image, clipping: false);
         _ = ScalarTwoPassReference(image);
 

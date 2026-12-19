@@ -86,10 +86,6 @@ internal object ExifLensSerial {
         }
     }
 
-    // -------------------------------------------------------------------------
-    // Container readers
-    // -------------------------------------------------------------------------
-
     private fun readFromJpeg(raf: RandomAccessFile, start: Long, end: Long): String? {
         val loc = findJpegExifSegment(raf, start, end) ?: return null
         val tiff = ByteArray(loc.tiffLength)
@@ -358,10 +354,6 @@ internal object ExifLensSerial {
         return null
     }
 
-    // -------------------------------------------------------------------------
-    // TIFF reader (Classic TIFF, BigTIFF, Olympus ORF, Panasonic RW2)
-    // -------------------------------------------------------------------------
-
     private interface ByteSource {
         val size: Long
         fun read(offset: Long, dst: ByteArray, dstOff: Int = 0, len: Int = dst.size): Boolean
@@ -504,10 +496,6 @@ internal object ExifLensSerial {
         if (end <= 0) return null
         return String(raw, 0, end, Charsets.UTF_8)
     }
-
-    // -------------------------------------------------------------------------
-    // Streaming JPEG / PNG writers
-    // -------------------------------------------------------------------------
 
     private data class JpegExifLocation(
         val segLenPos: Long,
@@ -674,10 +662,6 @@ internal object ExifLensSerial {
         }
     }
 
-    // -------------------------------------------------------------------------
-    // TIFF Exif IFD patching (relocates only Exif IFD to preserve all offsets)
-    // -------------------------------------------------------------------------
-
     internal fun patchTiffWithLensSerial(tiff: ByteArray, value: String): ByteArray? {
         if (tiff.size < 8) return null
         val le = when {
@@ -809,10 +793,6 @@ internal object ExifLensSerial {
         }
         out.putU32(pos, nextIfd, le)
     }
-
-    // -------------------------------------------------------------------------
-    // Byte array helpers
-    // -------------------------------------------------------------------------
 
     private fun ByteArray.matchesAt(offset: Int, expected: ByteArray): Boolean {
         if (offset < 0 || offset + expected.size > size) return false

@@ -225,7 +225,7 @@ public sealed partial class PhotoCanvas
     private static readonly Pen InspectionReticleHaloPen = CreateFrozenInspectionPen(InspectionReticleHaloBrush, 3.0);
     private static readonly Pen InspectionReticleStrokePen = CreateFrozenInspectionPen(InspectionReticleStrokeBrush, 1.4);
 
-    // Distinct AF green (#3DEB73) matching Mac 2B, visually separated from yellow (#FFD60A) live-sampling reticle.
+    // Distinct AF green (#3DEB73), visually separated from yellow (#FFD60A) live-sampling reticle.
     private static readonly SolidColorBrush FocusPointHaloBrush = CreateFrozenInspectionBrush(Color.FromArgb(184, 0, 0, 0));
     private static readonly SolidColorBrush FocusPointStrokeBrush = CreateFrozenInspectionBrush(Color.FromRgb(61, 235, 115));
     private static readonly SolidColorBrush FocusPointBoxStrokeBrush = CreateFrozenInspectionBrush(Color.FromArgb(166, 61, 235, 115));
@@ -257,23 +257,18 @@ public sealed partial class PhotoCanvas
         var geometry = new StreamGeometry();
         using (var ctx = geometry.Open())
         {
-            // Top-left
             ctx.BeginFigure(new Point(rect.Left, rect.Top + leg), false, false);
             ctx.LineTo(new Point(rect.Left, rect.Top), true, false);
             ctx.LineTo(new Point(rect.Left + leg, rect.Top), true, false);
-            // Top-right
             ctx.BeginFigure(new Point(rect.Right - leg, rect.Top), false, false);
             ctx.LineTo(new Point(rect.Right, rect.Top), true, false);
             ctx.LineTo(new Point(rect.Right, rect.Top + leg), true, false);
-            // Bottom-right
             ctx.BeginFigure(new Point(rect.Right, rect.Bottom - leg), false, false);
             ctx.LineTo(new Point(rect.Right, rect.Bottom), true, false);
             ctx.LineTo(new Point(rect.Right - leg, rect.Bottom), true, false);
-            // Bottom-left
             ctx.BeginFigure(new Point(rect.Left + leg, rect.Bottom), false, false);
             ctx.LineTo(new Point(rect.Left, rect.Bottom), true, false);
             ctx.LineTo(new Point(rect.Left, rect.Bottom - leg), true, false);
-            // Center crosshair
             ctx.BeginFigure(new Point(cx - crossHalf, cy), false, false);
             ctx.LineTo(new Point(cx + crossHalf, cy), true, false);
             ctx.BeginFigure(new Point(cx, cy - crossHalf), false, false);

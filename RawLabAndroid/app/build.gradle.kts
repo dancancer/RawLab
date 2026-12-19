@@ -14,12 +14,10 @@ fun flag(name: String, default: Boolean): Boolean = providers.gradleProperty(nam
     value.toBooleanStrictOrNull() ?: throw GradleException("$name must be true or false")
 }.orElse(default).get()
 
-// ============================================================================
-//  使用统计 SDK 的去留
-//  正式包默认携带阿里云 RUM SDK（env=PROD）；离线打包才显式 -PrawlabRumRelease=false。
-//  Debug 默认不带 SDK；-PrawlabRumLocal=true 是本地验证路径：Debug 带 SDK、env=LOCAL、
-//  独立包名与同意存储、默认不开启（只由探针或手动开关发送）。两个开关互不影响。
-// ============================================================================
+// 使用统计 SDK 的去留：
+// 正式包默认携带阿里云 RUM SDK（env=PROD）；离线打包才显式 -PrawlabRumRelease=false。
+// Debug 默认不带 SDK；-PrawlabRumLocal=true 是本地验证路径：Debug 带 SDK、env=LOCAL、
+// 独立包名与同意存储、默认不开启（只由探针或手动开关发送）。两个开关互不影响。
 val rawlabRumLocal = flag("rawlabRumLocal", false)
 val rawlabRumRelease = flag("rawlabRumRelease", true)
 

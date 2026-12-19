@@ -18,10 +18,6 @@ import com.rawlab.android.testing.syntheticDcp
 import com.rawlab.android.looks.DcpCompilationException
 import com.rawlab.android.looks.DcpFailureReason
 
-// ============================================================================
-//  原生处理器的会话与后端：真实 RAW 全尺寸导出、关闭后拒绝渲染、外观校验、富士契约
-// ============================================================================
-
 @RunWith(AndroidJUnit4::class)
 class NativeSessionTest {
     @Test fun realRawPreviewAndFullResolutionExport() {

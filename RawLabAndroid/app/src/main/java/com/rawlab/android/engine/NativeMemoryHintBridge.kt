@@ -6,7 +6,7 @@ import android.content.Context
 import android.os.SystemClock
 
 /**
- * 极薄的 Android 内存提示桥接（#933 G7）：
+ * 极薄的 Android 内存提示桥接：
  * 仅把系统原始 ActivityManager.MemoryInfo 与 ComponentCallbacks2.onTrimMemory 数值传给原生 lutools，
  * 不在 Kotlin 侧重复任何预算比例、余量推导或准入公式（单源公式在 lutools/src/base/gpu_memory_budget.cpp）。
  */

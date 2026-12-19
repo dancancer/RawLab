@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# ============================================================================
-#  Verify an Android release APK by performing clean cold starts on an emulator.
-#  Refuses physical devices by default to avoid uninstalling user installs/data.
-# ============================================================================
+# Verify an Android release APK by performing clean cold starts on an emulator.
+# Refuses physical devices by default to avoid uninstalling user installs/data.
 set -euo pipefail
 
 usage() {
