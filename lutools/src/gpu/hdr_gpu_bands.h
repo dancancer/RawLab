@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/gpu_execution_plan.h"
 #include "core/processing_cancellation.h"
 #include "gpu/hdr_gpu.h"
 
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <limits>
 #include <stdexcept>
 #include <vector>
@@ -195,18 +197,25 @@ inline bool hdrShouldBand(
            largestBufferBytes > static_cast<uint64_t>(budget.maxBufferBytes);
 }
 
-inline bool hdrShouldBandPlanePipeline(
-    const HdrGpuRenderPlan& plan, size_t workGroupSize, const HdrBandBudget& budget) noexcept {
-    const uint64_t srcCount = static_cast<uint64_t>(std::max(0, plan.srcWidth)) *
-                              static_cast<uint64_t>(std::max(0, plan.srcHeight));
-    const uint64_t editCount = static_cast<uint64_t>(std::max(0, plan.editWidth)) *
-                               static_cast<uint64_t>(std::max(0, plan.editHeight));
-    const uint64_t geomCount = static_cast<uint64_t>(std::max(0, plan.geomWidth)) *
-                               static_cast<uint64_t>(std::max(0, plan.geomHeight));
-    const uint64_t resampHCount = static_cast<uint64_t>(std::max(0, plan.outWidth)) *
-                                  static_cast<uint64_t>(std::max(0, plan.geomHeight));
-    const uint64_t outCount = static_cast<uint64_t>(std::max(0, plan.outWidth)) *
-                              static_cast<uint64_t>(std::max(0, plan.outHeight));
+// Whole-frame resident footprint of one HDR GPU entry point (#907 unified rule; D3D11 hands it to the
+// shared planner since #933 G6). totalBytes/largestBytes are exactly what hdrShouldBand compares, so
+// every backend keeps its pre-G6 resident/banded choice whenever the device budget has room.
+struct HdrResidentBytes {
+    uint64_t totalBytes = 0;
+    uint64_t largestBytes = 0;
+    uint64_t extraBytes = 0;  // also live on the device but not compared by the rule (peak partials, draw target)
+};
+
+inline uint64_t hdrPixelCount(int width, int height) noexcept {
+    return static_cast<uint64_t>(std::max(0, width)) * static_cast<uint64_t>(std::max(0, height));
+}
+
+inline HdrResidentBytes hdrPlanePipelineResidentBytes(const HdrGpuRenderPlan& plan, size_t workGroupSize) noexcept {
+    const uint64_t srcCount = hdrPixelCount(plan.srcWidth, plan.srcHeight);
+    const uint64_t editCount = hdrPixelCount(plan.editWidth, plan.editHeight);
+    const uint64_t geomCount = hdrPixelCount(plan.geomWidth, plan.geomHeight);
+    const uint64_t resampHCount = hdrPixelCount(plan.outWidth, plan.geomHeight);
+    const uint64_t outCount = hdrPixelCount(plan.outWidth, plan.outHeight);
     const uint64_t maxPixels = std::max({srcCount, editCount, geomCount, resampHCount, outCount, uint64_t(1)});
     const bool doResampleH = plan.needsResize && (plan.outWidth != plan.geomWidth);
     const bool doResampleV = plan.needsResize && (plan.outHeight != plan.geomHeight);
@@ -217,44 +226,78 @@ inline bool hdrShouldBandPlanePipeline(
     const uint64_t stopsBytes = plan.hasDetail ? (outCount * sizeof(float)) : 0u;
     const uint64_t safeWg = std::max<uint64_t>(1u, static_cast<uint64_t>(workGroupSize));
     const uint64_t peakBytes = std::max<uint64_t>(1u, (editCount + safeWg - 1u) / safeWg) * sizeof(float);
-    const uint64_t totalBytes = srcBytes + workBytes * (needsLaterStages ? 2u : 1u) + stopsBytes;
-    const uint64_t largestBytes = std::max({srcBytes, workBytes, stopsBytes, peakBytes});
-    return hdrShouldBand(totalBytes, largestBytes, budget);
+    return HdrResidentBytes{srcBytes + workBytes * (needsLaterStages ? 2u : 1u) + stopsBytes,
+        std::max({srcBytes, workBytes, stopsBytes, peakBytes}), peakBytes};
 }
 
-inline bool hdrShouldBandDetail(uint32_t width, uint32_t height, const HdrBandBudget& budget) noexcept {
+inline HdrResidentBytes hdrDetailResidentBytes(uint32_t width, uint32_t height) noexcept {
     const uint64_t count = static_cast<uint64_t>(width) * height;
     const uint64_t rgbBytes = count * sizeof(RGB);
     const uint64_t f1Bytes = count * sizeof(float);
-    return hdrShouldBand(rgbBytes * 2u + f1Bytes, std::max(rgbBytes, f1Bytes), budget);
+    return HdrResidentBytes{rgbBytes * 2u + f1Bytes, std::max(rgbBytes, f1Bytes), 0u};
 }
 
-inline bool hdrShouldBandOutputSharpen(uint32_t width, uint32_t height, const HdrBandBudget& budget) noexcept {
+inline HdrResidentBytes hdrOutputSharpenResidentBytes(uint32_t width, uint32_t height) noexcept {
     const uint64_t rgbBytes = static_cast<uint64_t>(width) * height * sizeof(RGB);
-    return hdrShouldBand(rgbBytes * 2u, rgbBytes, budget);
+    return HdrResidentBytes{rgbBytes * 2u, rgbBytes, 0u};
 }
 
-inline bool hdrShouldBandAnalyze(
-    uint32_t width, uint32_t height, size_t workGroupSize, const HdrBandBudget& budget) noexcept {
+inline HdrResidentBytes hdrAnalyzeResidentBytes(uint32_t width, uint32_t height, size_t workGroupSize) noexcept {
     const uint64_t count = static_cast<uint64_t>(width) * height;
     const uint64_t rgbBytes = count * sizeof(RGB);
     const uint64_t safeWg = std::max<uint64_t>(1u, static_cast<uint64_t>(workGroupSize));
     const uint64_t peakBytes = std::max<uint64_t>(1u, (count + safeWg - 1u) / safeWg) * sizeof(float);
-    return hdrShouldBand(rgbBytes, std::max(rgbBytes, peakBytes), budget);
+    return HdrResidentBytes{rgbBytes, std::max(rgbBytes, peakBytes), peakBytes};
 }
 
-inline bool hdrShouldBandDisplay(
-    uint32_t width, uint32_t height, size_t dstStride, size_t pixelRowBytes, const HdrBandBudget& budget) noexcept {
+inline HdrResidentBytes hdrDisplayResidentBytes(
+    uint32_t width, uint32_t height, size_t dstStride, size_t pixelRowBytes) noexcept {
     const uint64_t rgbBytes = static_cast<uint64_t>(width) * height * sizeof(RGB);
     const uint64_t outputBytes = height > 0u
         ? (static_cast<uint64_t>(height - 1u) * dstStride + pixelRowBytes)
         : 0u;
-    return hdrShouldBand(rgbBytes * 2u + outputBytes, std::max(rgbBytes, outputBytes), budget);
+    return HdrResidentBytes{rgbBytes * 2u + outputBytes, std::max(rgbBytes, outputBytes), 0u};
+}
+
+// drawTargetBytesPerPixel: D3D11 allocates its own render target when the shared texture is not
+// render-target bindable (4 B/px BGRA8/RGBA8, 8 B/px RGBA16F); 0 when it draws straight into it.
+inline HdrResidentBytes hdrDisplaySurfaceResidentBytes(
+    uint32_t width, uint32_t height, uint32_t drawTargetBytesPerPixel = 0u) noexcept {
+    const uint64_t count = static_cast<uint64_t>(width) * height;
+    const uint64_t rgbBytes = count * sizeof(RGB);
+    const uint64_t drawBytes = count * drawTargetBytesPerPixel;
+    return HdrResidentBytes{rgbBytes * 2u, std::max(rgbBytes, drawBytes), drawBytes};
+}
+
+inline bool hdrShouldBand(const HdrResidentBytes& bytes, const HdrBandBudget& budget) noexcept {
+    return hdrShouldBand(bytes.totalBytes, bytes.largestBytes, budget);
+}
+
+inline bool hdrShouldBandPlanePipeline(
+    const HdrGpuRenderPlan& plan, size_t workGroupSize, const HdrBandBudget& budget) noexcept {
+    return hdrShouldBand(hdrPlanePipelineResidentBytes(plan, workGroupSize), budget);
+}
+
+inline bool hdrShouldBandDetail(uint32_t width, uint32_t height, const HdrBandBudget& budget) noexcept {
+    return hdrShouldBand(hdrDetailResidentBytes(width, height), budget);
+}
+
+inline bool hdrShouldBandOutputSharpen(uint32_t width, uint32_t height, const HdrBandBudget& budget) noexcept {
+    return hdrShouldBand(hdrOutputSharpenResidentBytes(width, height), budget);
+}
+
+inline bool hdrShouldBandAnalyze(
+    uint32_t width, uint32_t height, size_t workGroupSize, const HdrBandBudget& budget) noexcept {
+    return hdrShouldBand(hdrAnalyzeResidentBytes(width, height, workGroupSize), budget);
+}
+
+inline bool hdrShouldBandDisplay(
+    uint32_t width, uint32_t height, size_t dstStride, size_t pixelRowBytes, const HdrBandBudget& budget) noexcept {
+    return hdrShouldBand(hdrDisplayResidentBytes(width, height, dstStride, pixelRowBytes), budget);
 }
 
 inline bool hdrShouldBandDisplaySurface(uint32_t width, uint32_t height, const HdrBandBudget& budget) noexcept {
-    const uint64_t rgbBytes = static_cast<uint64_t>(width) * height * sizeof(RGB);
-    return hdrShouldBand(rgbBytes * 2u, rgbBytes, budget);
+    return hdrShouldBand(hdrDisplaySurfaceResidentBytes(width, height), budget);
 }
 
 struct HdrBandSlice {
@@ -549,6 +592,175 @@ inline HdrBandPlan planHdrGeomBands(const HdrGeomGpuParams& gp, const HdrBandBud
         y0 += rows;
     }
     return plan;
+}
+
+// ---- #933 G6: footprint handed to the shared GPU planner (core/gpu_execution_plan.h) ----
+// The banded side is the peak of the band buffers one entry point (or, for the plane pipeline, its
+// largest stage) holds at once. ensureStructured grows a band buffer by creating the new one before
+// the old one is released, so the peak adds the largest buffer once more. Every figure also carries
+// kHdrFixedDeviceBytes (look table, constant buffers, flags, histogram).
+
+inline constexpr uint64_t kHdrNoBandPlan = UINT64_MAX;  // band plan invalid: no banded tier
+
+struct HdrBandBuffers {
+    uint64_t peakBytes = 0;
+    uint64_t largestBytes = 0;
+};
+
+inline HdrBandBuffers hdrBandBuffers(std::initializer_list<uint64_t> buffers) noexcept {
+    HdrBandBuffers out;
+    for (uint64_t bytes : buffers) {
+        if (bytes == kHdrNoBandPlan) return HdrBandBuffers{kHdrNoBandPlan, kHdrNoBandPlan};
+        out.peakBytes += bytes;
+        out.largestBytes = std::max(out.largestBytes, bytes);
+    }
+    out.peakBytes += out.largestBytes;
+    return out;
+}
+
+inline HdrBandBuffers hdrMaxBandBuffers(const HdrBandBuffers& a, const HdrBandBuffers& b) noexcept {
+    return HdrBandBuffers{std::max(a.peakBytes, b.peakBytes), std::max(a.largestBytes, b.largestBytes)};
+}
+
+inline GpuFootprintTotals hdrFootprintTotals(
+    const HdrResidentBytes& resident, const HdrBandBuffers& banded, bool bandable = true) noexcept {
+    GpuFootprintTotals fp;
+    fp.residentDeviceBytes = resident.totalBytes + resident.extraBytes + kHdrFixedDeviceBytes;
+    fp.residentLargestBufferBytes = resident.largestBytes;
+    fp.legacyResidentBytes = resident.totalBytes;
+    fp.bandable = bandable;
+    if (!bandable || banded.peakBytes == kHdrNoBandPlan) {
+        fp.bandedDeviceBytes = kHdrNoBandPlan;
+        fp.bandedLargestBufferBytes = kHdrNoBandPlan;
+    } else {
+        fp.bandedDeviceBytes = banded.peakBytes + kHdrFixedDeviceBytes;
+        fp.bandedLargestBufferBytes = banded.largestBytes;
+    }
+    return fp;
+}
+
+inline uint64_t hdrPeakPartialBytes(uint64_t pixels, size_t workGroupSize) noexcept {
+    const uint64_t wg = std::max<uint64_t>(1u, static_cast<uint64_t>(workGroupSize));
+    return std::max<uint64_t>(1u, (pixels + wg - 1u) / wg) * sizeof(float);
+}
+
+inline HdrBandBuffers hdrLinearBandBuffers(
+    uint32_t srcWidth, uint32_t dstWidth, uint32_t rows, const HdrBandBudget& budget, size_t peakWorkGroup = 0u) {
+    const HdrBandPlan plan = planHdrLinearBands(srcWidth, dstWidth, rows, budget);
+    if (!plan.valid) return hdrBandBuffers({kHdrNoBandPlan});
+    const uint64_t peak = peakWorkGroup > 0u
+        ? hdrPeakPartialBytes(static_cast<uint64_t>(plan.maxDstRows) * dstWidth, peakWorkGroup) : 0u;
+    return hdrBandBuffers({plan.peakSrcBufferBytes, plan.peakDstBufferBytes, peak});
+}
+
+inline HdrBandBuffers hdrHaloBandBuffers(
+    uint32_t width, uint32_t height, uint32_t halo, const HdrBandBudget& budget, bool withStops) {
+    const HdrBandPlan plan = planHdrHaloBands(width, height, halo, budget);
+    if (!plan.valid) return hdrBandBuffers({kHdrNoBandPlan});
+    const uint64_t stops = withStops ? plan.peakSrcBufferBytes / sizeof(RGB) * sizeof(float) : 0u;
+    return hdrBandBuffers({plan.peakSrcBufferBytes, stops, plan.peakDstBufferBytes});
+}
+
+// Geometry bands are not planned here (planHdrGeomBands searches every band). Rows whose one-row
+// source span fits the soft limit stay within it; wider spans take about twice that span (see the
+// minGeomRows rule in planHdrGeomBands), capped by the device single-buffer limit.
+inline HdrBandBuffers hdrGeomBandBuffersEstimate(const HdrGeomGpuParams& gp, const HdrBandBudget& budget) noexcept {
+    const uint32_t srcW = gp.dims[0], srcH = gp.dims[1], dstW = gp.dims[2], dstH = gp.dims[3];
+    if (srcW == 0u || srcH == 0u || dstW == 0u || dstH == 0u) return {};
+    const uint64_t srcRowBytes = static_cast<uint64_t>(srcW) * sizeof(RGB);
+    const uint64_t dstRowBytes = static_cast<uint64_t>(dstW) * sizeof(RGB);
+    const uint64_t hardSrcRows = static_cast<uint64_t>(budget.maxBufferBytes) / srcRowBytes;
+    const uint64_t hardDstRows = static_cast<uint64_t>(budget.maxBufferBytes) / dstRowBytes;
+    if (hardSrcRows == 0u || hardDstRows == 0u) return hdrBandBuffers({kHdrNoBandPlan});
+    const uint64_t softSrcRows = std::min(hardSrcRows,
+        std::max<uint64_t>(1u, static_cast<uint64_t>(budget.bandBytes) / srcRowBytes));
+    const uint64_t dstRows = std::min<uint64_t>({static_cast<uint64_t>(dstH), hardDstRows,
+        std::max<uint64_t>(1u, static_cast<uint64_t>(budget.bandBytes) / dstRowBytes)});
+    uint64_t span = 1u;
+    for (uint32_t y : {0u, dstH / 2u, dstH - 1u}) {
+        uint32_t first = 0u, last = 0u;
+        hdrGeomBandSourceRange(gp, y, 1u, first, last);
+        span = std::max<uint64_t>(span, static_cast<uint64_t>(last - first) + 1u);
+    }
+    if (span > hardSrcRows) return hdrBandBuffers({kHdrNoBandPlan});
+    const uint64_t srcRows = std::min<uint64_t>(static_cast<uint64_t>(srcH),
+        span <= softSrcRows ? softSrcRows : std::min(hardSrcRows, 2u * span + 2u));
+    return hdrBandBuffers({srcRows * srcRowBytes, dstRows * dstRowBytes});
+}
+
+inline HdrBandBuffers hdrPlanePipelineBandBuffers(
+    const HdrGpuRenderPlan& plan, size_t workGroupSize, uint32_t detailHaloRows, const HdrBandBudget& budget) {
+    const auto u = [](int v) { return static_cast<uint32_t>(std::max(0, v)); };
+    HdrBandBuffers out = hdrLinearBandBuffers(
+        u(plan.editWidth), u(plan.editWidth), u(plan.editHeight), budget, workGroupSize);
+    if (plan.hasNonIntegerGeometry) out = hdrMaxBandBuffers(out, hdrGeomBandBuffersEstimate(plan.geomParams, budget));
+    if (plan.needsResize && plan.outWidth != plan.geomWidth) {
+        out = hdrMaxBandBuffers(out, hdrLinearBandBuffers(u(plan.geomWidth), u(plan.outWidth), u(plan.geomHeight), budget));
+    }
+    if (plan.needsResize && plan.outHeight != plan.geomHeight) {
+        const HdrBandPlan rv = planHdrResampleVBands(u(plan.outWidth), u(plan.geomHeight), u(plan.outHeight), budget);
+        out = hdrMaxBandBuffers(out, rv.valid
+            ? hdrBandBuffers({rv.peakSrcBufferBytes, rv.peakDstBufferBytes}) : hdrBandBuffers({kHdrNoBandPlan}));
+    }
+    if (plan.hasDetail) {
+        out = hdrMaxBandBuffers(out, hdrHaloBandBuffers(u(plan.outWidth), u(plan.outHeight), detailHaloRows, budget, true));
+    }
+    if (plan.hasEffects) {
+        out = hdrMaxBandBuffers(out, hdrLinearBandBuffers(u(plan.outWidth), u(plan.outWidth), u(plan.outHeight), budget));
+    }
+    if (plan.hasOutputSharpening) {
+        out = hdrMaxBandBuffers(out, hdrHaloBandBuffers(u(plan.outWidth), u(plan.outHeight), 1u, budget, false));
+    }
+    return out;
+}
+
+inline GpuFootprintTotals hdrPlanePipelineFootprint(
+    const HdrGpuRenderPlan& plan, size_t workGroupSize, uint32_t detailHaloRows, const HdrBandBudget& budget) {
+    return hdrFootprintTotals(hdrPlanePipelineResidentBytes(plan, workGroupSize),
+        hdrPlanePipelineBandBuffers(plan, workGroupSize, detailHaloRows, budget));
+}
+
+inline GpuFootprintTotals hdrDetailFootprint(
+    uint32_t width, uint32_t height, uint32_t haloRows, const HdrBandBudget& budget) {
+    return hdrFootprintTotals(hdrDetailResidentBytes(width, height),
+        hdrHaloBandBuffers(width, height, haloRows, budget, true));
+}
+
+inline GpuFootprintTotals hdrOutputSharpenFootprint(uint32_t width, uint32_t height, const HdrBandBudget& budget) {
+    return hdrFootprintTotals(hdrOutputSharpenResidentBytes(width, height),
+        hdrHaloBandBuffers(width, height, 1u, budget, false));
+}
+
+inline GpuFootprintTotals hdrAnalyzeFootprint(
+    uint32_t width, uint32_t height, size_t workGroupSize, const HdrBandBudget& budget) {
+    const HdrBandPlan plan = planHdrLinearBands(width, width, height, budget);
+    const HdrBandBuffers banded = plan.valid
+        ? hdrBandBuffers({plan.peakSrcBufferBytes,
+              hdrPeakPartialBytes(static_cast<uint64_t>(plan.maxDstRows) * width, workGroupSize)})
+        : hdrBandBuffers({kHdrNoBandPlan});
+    return hdrFootprintTotals(hdrAnalyzeResidentBytes(width, height, workGroupSize), banded);
+}
+
+inline GpuFootprintTotals hdrDisplayFootprint(
+    uint32_t width, uint32_t height, size_t dstStride, size_t pixelRowBytes, const HdrBandBudget& budget) {
+    const HdrBandPlan plan = planHdrDisplayBands(width, height, dstStride, pixelRowBytes, budget);
+    const HdrBandBuffers banded = plan.valid
+        ? hdrBandBuffers({plan.peakSrcBufferBytes, plan.peakSrcBufferBytes, plan.peakDstBufferBytes})
+        : hdrBandBuffers({kHdrNoBandPlan});
+    return hdrFootprintTotals(hdrDisplayResidentBytes(width, height, dstStride, pixelRowBytes), banded);
+}
+
+// The shared-surface display has no banded path.
+inline GpuFootprintTotals hdrDisplaySurfaceFootprint(
+    uint32_t width, uint32_t height, uint32_t drawTargetBytesPerPixel) noexcept {
+    return hdrFootprintTotals(hdrDisplaySurfaceResidentBytes(width, height, drawTargetBytesPerPixel), {}, false);
+}
+
+// Band sizes for a planner budget: the per-backend override (SONY2FUJI_*_HDR_BUDGET_BYTES) has
+// already lowered legacyResidentBufferBytes, which also shrinks the band target as before G6.
+inline HdrBandBudget hdrBandBudgetFor(const GpuMemoryBudget& budget) noexcept {
+    return makeHdrBandBudget(static_cast<size_t>(budget.legacyResidentBufferBytes),
+        static_cast<size_t>(std::min<uint64_t>(budget.maxBufferBytes, SIZE_MAX)));
 }
 
 // Shared stage drivers: own band iteration, cancellation polling, host slicing, and multi-stage

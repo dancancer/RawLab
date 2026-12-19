@@ -7,9 +7,11 @@
 #include "gpu/hdr_gpu.h"
 #include "gpu/hdr_gpu_bands.h"
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
+#include "gpu/d3d11_allocator.h"
 #include "gpu/d3d11_hdr_shader.h"
 #include "gpu/d3d11_shader_cache.h"
 #include "gpu/dxgi_adapter_policy.h"
+#include "gpu/gpu_memory_budget.h"
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <dxgi.h>
@@ -813,6 +815,209 @@ void testD3D11Cancellation() {
     // 所以首次轮询就返回取消。
     testCancellationPropagates(surface, 1);
 }
+
+// ---- #933 G6: D3D11 HDR admission by total footprint through the shared planner (hardware) ----
+
+// Another in-process D3D11 device holding VRAM, the way the photo renderer or DirectML would: the HDR
+// context must count it as other usage when it re-reads the DXGI budget before each entry point.
+struct VramHog {
+    Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    std::vector<Microsoft::WRL::ComPtr<ID3D11Buffer>> buffers;
+    uint64_t bytes = 0;
+
+    VramHog() {
+        using Microsoft::WRL::ComPtr;
+        ComPtr<IDXGIFactory1> factory;
+        require(SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()))) && factory, "hog factory");
+        DXGI_ADAPTER_DESC1 bestDesc{};
+        for (UINT i = 0;; ++i) {
+            ComPtr<IDXGIAdapter1> cand;
+            if (factory->EnumAdapters1(i, &cand) == DXGI_ERROR_NOT_FOUND) break;
+            DXGI_ADAPTER_DESC1 desc{};
+            if (!cand || FAILED(cand->GetDesc1(&desc)) || !isHardwareDxgiAdapterDesc(desc)) continue;
+            if (!adapter || desc.DedicatedVideoMemory > bestDesc.DedicatedVideoMemory) {
+                adapter = cand;
+                bestDesc = desc;
+            }
+        }
+        require(adapter != nullptr, "hog: no hardware adapter");
+        const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
+        require(SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, levels, 1,
+            D3D11_SDK_VERSION, &device, nullptr, &context)) && device && context, "hog device");
+    }
+
+    uint64_t localCurrentUsage() const noexcept {
+        return sony2fuji::queryD3D11AdapterMemory(adapter.Get()).localCurrentUsage;
+    }
+
+    // Allocates committed UAV buffers until DXGI localCurrentUsage reaches targetUsage, using
+    // large chunks while far away and 32 MiB chunks near the target so WDDM overhead cannot overshoot.
+    void growUntilUsage(uint64_t targetUsage) {
+        constexpr uint64_t kLargeChunk = uint64_t(256u) << 20;
+        constexpr uint64_t kSmallChunk = uint64_t(32u) << 20;
+        constexpr uint64_t kMaxBytes = uint64_t(8u) << 30;
+        while (bytes < kMaxBytes) {
+            const uint64_t cur = localCurrentUsage();
+            if (cur >= targetUsage) break;
+            const uint64_t chunk = (targetUsage - cur) > (uint64_t(384u) << 20) ? kLargeChunk : kSmallChunk;
+            D3D11_BUFFER_DESC desc{};
+            desc.ByteWidth = static_cast<UINT>(chunk);
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+            desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+            Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;
+            require(SUCCEEDED(sony2fuji::d3d11CreateBuffer(device.Get(), &desc, nullptr, &buffer)) && buffer,
+                "hog buffer");
+            D3D11_UNORDERED_ACCESS_VIEW_DESC uav{};
+            uav.Format = DXGI_FORMAT_R32_TYPELESS;
+            uav.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+            uav.Buffer.NumElements = static_cast<UINT>(chunk / 4u);
+            uav.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+            Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> view;
+            require(SUCCEEDED(device->CreateUnorderedAccessView(buffer.Get(), &uav, &view)), "hog view");
+            const UINT zero[4]{};
+            context->ClearUnorderedAccessViewUint(view.Get(), zero);
+            context->Flush();
+            buffers.push_back(buffer);
+            bytes += chunk;
+        }
+    }
+};
+
+float maxAbsDiff(const ImageData& a, const ImageData& b) {
+    require(a.width == b.width && a.height == b.height && a.pixels.size() == b.pixels.size(), "dims");
+    float worst = 0.0f;
+    for (size_t i = 0; i < a.pixels.size(); ++i) {
+        worst = std::max({worst, std::abs(a.pixels[i].r - b.pixels[i].r), std::abs(a.pixels[i].g - b.pixels[i].g),
+            std::abs(a.pixels[i].b - b.pixels[i].b)});
+    }
+    return worst;
+}
+
+struct PlaneRun {
+    bool ok = false;
+    HdrGpuOutcome outcome;
+    ImageData out;
+    GpuExecutionPlan plan;
+    GpuMemoryBudget budget;
+    uint64_t ledgerPeak = 0;
+};
+
+PlaneRun renderPlaneForce(const HDRImagePair& src, const HDRRenderOptions& o, const char* label) {
+    namespace hd = sony2fuji::hdr::detail;
+    PlaneRun run;
+    (void)hd::d3d11HdrDeviceMemoryPeakBytes(true);
+    float contentMax = 0.0f;
+    run.ok = hdrGpuRenderPlane(src, o, true, GpuMode::Force, run.out, &contentMax, &run.outcome);
+    run.plan = hd::d3d11HdrLastExecutionPlan();
+    run.budget = hd::d3d11HdrLastMemoryBudget();
+    run.ledgerPeak = hd::d3d11HdrDeviceMemoryPeakBytes();
+    std::cout << "  G6 " << label << " " << src.hdr.width << "x" << src.hdr.height << ": ok=" << run.ok
+              << " tier=" << gpuExecutionTierName(run.plan.tier) << " limit=" << int(run.plan.limit)
+              << " planned=" << (run.plan.plannedPeakBytes >> 20) << " MiB resident="
+              << (run.plan.residentDeviceBytes >> 20) << " MiB ledgerPeak=" << (run.ledgerPeak >> 20)
+              << " MiB budget=" << (run.budget.residentBudgetBytes >> 20) << " MiB legacy="
+              << (run.budget.legacyResidentBufferBytes >> 20) << " MiB other=" << (run.budget.otherUsageBytes >> 20)
+              << " MiB message=\"" << run.outcome.message << "\"" << std::endl;
+    return run;
+}
+
+void requireLedgerWithinPlan(const PlaneRun& run, const std::string& label) {
+    require(run.ledgerPeak * 10u <= run.plan.plannedPeakBytes * 11u,
+        label + ": ledger peak " + std::to_string(run.ledgerPeak >> 20) + " MiB exceeds the plan (" +
+        std::to_string(run.plan.plannedPeakBytes >> 20) + " MiB) by more than 10%");
+    require(run.ledgerPeak * 2u >= run.plan.plannedPeakBytes / (run.plan.tier == GpuExecutionTier::Banded ? 2u : 1u),
+        label + ": ledger saw far less than the plan (allocation bypassed the ledger?)");
+}
+
+void testD3D11PlannerAdmission() {
+    HDRRenderOptions o;
+    o.processingVersion = kHdrProcessingDetailVersion;
+    o.exposureEV = 0.2f;
+    o.detail.clarity = 0.4f;
+
+    // 1. Legacy cap still decides when the budget has room: 3000x2000 + Detail (240 MB) stays resident on
+    //    any card >= 4 GB; 6000x4000 (960 MB) is resident under 1 GiB and banded under the 8 GiB switch.
+    const HDRImagePair mid = makeTestHdrPair(3000, 2000);
+    PlaneRun midResident;
+    {
+        ScopedEnvVar real("SONY2FUJI_SIMULATED_VRAM_BYTES", "");
+        midResident = renderPlaneForce(mid, o, "real");
+        require(midResident.ok && midResident.plan.tier == GpuExecutionTier::Resident,
+            "3000x2000 + Detail renders resident on the real card: " + midResident.outcome.message);
+        requireLedgerWithinPlan(midResident, "3000x2000 T0");
+    }
+    const HDRImagePair big = makeTestHdrPair(6000, 4000);
+    PlaneRun bigReal;
+    {
+        ScopedEnvVar real("SONY2FUJI_SIMULATED_VRAM_BYTES", "");
+        bigReal = renderPlaneForce(big, o, "real");
+        require(bigReal.ok, "6000x4000 + Detail renders on the real card: " + bigReal.outcome.message);
+        requireLedgerWithinPlan(bigReal, "6000x4000 real");
+    }
+    {
+        ScopedEnvVar sim8("SONY2FUJI_SIMULATED_VRAM_BYTES", "8589934592");
+        const PlaneRun banded = renderPlaneForce(big, o, "sim8");
+        require(banded.ok && banded.plan.tier == GpuExecutionTier::Banded &&
+                banded.plan.limit == GpuPlanLimit::LegacyBuffer && banded.budget.legacyResidentBufferBytes == (512ull << 20),
+            "6000x4000 + Detail bands under the 8 GiB switch (legacy cap 512 MiB): " + banded.outcome.message);
+        requireLedgerWithinPlan(banded, "6000x4000 T2");
+        const float diff = maxAbsDiff(banded.out, bigReal.out);
+        std::cout << "  G6 6000x4000 sim8 banded vs real " << gpuExecutionTierName(bigReal.plan.tier)
+                  << ": maxAbsDiff=" << diff << std::endl;
+        require(diff == 0.0f, "banded and resident HDR planes must be bit-identical");
+    }
+
+    // 2. Other in-process usage shrinks the total budget: under a 4 GiB switch (legacy 256 MiB still holds
+    //    240 MB) a hog device leaves room only for the banded peak -> T2 by total; then for nothing -> T3.
+    ScopedEnvVar sim4("SONY2FUJI_SIMULATED_VRAM_BYTES", "4294967296");
+    const PlaneRun probe = renderPlaneForce(mid, o, "sim4 probe");
+    require(probe.ok && probe.plan.tier == GpuExecutionTier::Resident && probe.budget.source == GpuBudgetSource::DxgiBudget,
+        "sim4 probe resident with a DXGI budget: " + probe.outcome.message);
+    const uint64_t deviceBudget = probe.budget.deviceBudgetBytes;
+    const uint64_t baseOther = probe.budget.otherUsageBytes;
+    const uint64_t residentNeed = probe.plan.residentDeviceBytes;
+    const uint64_t bandedNeed = probe.plan.bandedDeviceBytes;
+    const uint64_t hdrLedgerLive = probe.budget.deviceUsageBytes > probe.budget.otherUsageBytes
+        ? probe.budget.deviceUsageBytes - probe.budget.otherUsageBytes : 0u;
+    const uint64_t targetBudget = (residentNeed + bandedNeed) / 2u;
+    const uint64_t targetAvailable = targetBudget * 100u / 80u;
+    require(deviceBudget > baseOther + targetAvailable, "sim4 leaves room to size the hog");
+    VramHog hog;
+    hog.growUntilUsage(hdrLedgerLive + deviceBudget - targetAvailable);
+    const PlaneRun squeezed = renderPlaneForce(mid, o, "sim4 + hog");
+    require(squeezed.budget.otherUsageBytes >= baseOther + hog.bytes * 9u / 10u,
+        "the HDR budget counts the hog device as other usage (other=" +
+        std::to_string(squeezed.budget.otherUsageBytes >> 20) + " MiB, hog=" + std::to_string(hog.bytes >> 20) + " MiB)");
+    require(squeezed.ok && squeezed.plan.tier == GpuExecutionTier::Banded &&
+            squeezed.plan.limit == GpuPlanLimit::ResidentTotal,
+        "legacy-admitted 3000x2000 bands by total footprint once the hog fills the budget: " + squeezed.outcome.message);
+    requireLedgerWithinPlan(squeezed, "3000x2000 T2 by total");
+    const float squeezedDiff = maxAbsDiff(squeezed.out, midResident.out);
+    require(squeezedDiff == 0.0f, "T2-by-total output equals the T0 output, got " + std::to_string(squeezedDiff));
+
+    hog.growUntilUsage(hdrLedgerLive + deviceBudget + (uint64_t(64u) << 20));
+    const PlaneRun starved = renderPlaneForce(mid, o, "sim4 + full hog");
+    require(!starved.ok && !starved.outcome.executed && !starved.outcome.supported &&
+            starved.plan.tier == GpuExecutionTier::Unsupported &&
+            starved.outcome.message.find("VRAM budget") != std::string::npos,
+        "no GPU tier fits: Force reports an unsupported VRAM budget instead of paging: " + starved.outcome.message);
+    bool forceThrew = false;
+    try {
+        (void)renderHDRPlane(mid, o, true, GpuMode::Force);
+    } catch (const std::exception& e) {
+        forceThrew = std::string(e.what()).find("VRAM budget") != std::string::npos;
+    }
+    require(forceThrew, "renderHDRPlane(Force) fails honestly when no GPU tier fits");
+    const ImageData cpu = renderHDRPlane(mid, o, true, GpuMode::Off);
+    const ImageData autoOut = renderHDRPlane(mid, o, true, GpuMode::Auto);
+    require(lastHdrRenderBackend() == HdrGpuBackend::None && maxAbsDiff(autoOut, cpu) == 0.0f,
+        "renderHDRPlane(Auto) falls back to the CPU result when no GPU tier fits");
+    std::cout << "PASS D3D11 HDR admission by total footprint (T0 / T2 legacy / T2 by total / T3 Force-fail, "
+                 "Auto CPU)" << std::endl;
+}
 #endif
 
 #if defined(__APPLE__) && defined(SONY2FUJI_ENABLE_METAL)
@@ -937,6 +1142,7 @@ int main() {
             testD3D11Cancellation();
             testHdrBandDispatchCounts("SONY2FUJI_D3D11_HDR_BUDGET_BYTES",
                 &sony2fuji::hdr::detail::d3d11HdrBandedDispatchCount);
+            testD3D11PlannerAdmission();
         }
 #endif
 #if defined(__APPLE__) && defined(SONY2FUJI_ENABLE_METAL)

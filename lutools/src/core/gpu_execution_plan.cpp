@@ -230,6 +230,52 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
     return plan;
 }
 
+GpuExecutionPlan planGpuFootprint(const GpuFootprintTotals& fp, const GpuMemoryBudget& budget) noexcept {
+    GpuExecutionPlan plan;
+    plan.bandable = fp.bandable;
+    plan.partialResidentSupported = false;
+    plan.residentDeviceBytes = fp.residentDeviceBytes;
+    plan.residentLargestBufferBytes = fp.residentLargestBufferBytes;
+    plan.bandedDeviceBytes = fp.bandedDeviceBytes;
+    // 来源未知（DXGI 报告显存为 0 且 QueryVideoMemoryInfo 不可用）时没有可信的总额度，只用旧规则；
+    // 其余来源下额度为 0 也是真实结论（本进程其他占用已超过 DXGI 额度），不放行。
+    const bool budgetKnown = budget.source != GpuBudgetSource::Unknown;
+    const auto fitsBudget = [&](uint64_t bytes) { return !budgetKnown || bytes <= budget.residentBudgetBytes; };
+    const auto fitsBuffer = [&](uint64_t bytes) { return budget.maxBufferBytes > 0 && bytes <= budget.maxBufferBytes; };
+    const bool legacyFits = budget.legacyResidentBufferBytes > 0 &&
+        fp.legacyResidentBytes <= budget.legacyResidentBufferBytes;
+    const bool residentFitsBuffer = fitsBuffer(fp.residentLargestBufferBytes);
+    const bool residentFitsBudget = budgetKnown ? fp.residentDeviceBytes <= budget.residentBudgetBytes : legacyFits;
+    if (!fp.bandable) {
+        if (residentFitsBuffer && residentFitsBudget) {
+            plan.tier = GpuExecutionTier::Resident;
+            plan.plannedPeakBytes = plan.residentDeviceBytes;
+            return plan;
+        }
+        plan.limit = residentFitsBuffer ? GpuPlanLimit::ResidentTotal : GpuPlanLimit::BufferSize;
+        plan.tier = GpuExecutionTier::Unsupported;
+        plan.plannedPeakBytes = plan.residentDeviceBytes;
+        return plan;
+    }
+    if (legacyFits && residentFitsBuffer && residentFitsBudget) {
+        plan.tier = GpuExecutionTier::Resident;
+        plan.plannedPeakBytes = plan.residentDeviceBytes;
+        return plan;
+    }
+    const bool bandedFitsBudget = fitsBudget(fp.bandedDeviceBytes);
+    const bool bandedFitsBuffer = fitsBuffer(fp.bandedLargestBufferBytes);
+    if (bandedFitsBudget && bandedFitsBuffer) {
+        plan.limit = (legacyFits && residentFitsBuffer) ? GpuPlanLimit::ResidentTotal : GpuPlanLimit::LegacyBuffer;
+        plan.tier = GpuExecutionTier::Banded;
+        plan.plannedPeakBytes = plan.bandedDeviceBytes;
+        return plan;
+    }
+    plan.limit = bandedFitsBuffer ? GpuPlanLimit::ResidentTotal : GpuPlanLimit::BufferSize;
+    plan.tier = GpuExecutionTier::Unsupported;
+    plan.plannedPeakBytes = plan.bandedDeviceBytes;
+    return plan;
+}
+
 const char* gpuExecutionTierName(GpuExecutionTier tier) noexcept {
     switch (tier) {
     case GpuExecutionTier::Resident: return "resident";

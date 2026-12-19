@@ -74,6 +74,24 @@ GpuGroupBytes gpuBufferGroupBytes(GpuBufferGroup group, const GpuPlanSize& size)
 GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
     const GpuMemoryBudget& budget) noexcept;
 
+// #933 G6：没有阶段登记表的渲染路径（HDR）先按自己的分配算好占用，再走同一个预算选择 T0/T2/T3。
+struct GpuFootprintTotals {
+    uint64_t residentDeviceBytes = 0;         // 整幅常驻时本地显存缓冲之和（含固定小表）
+    uint64_t residentLargestBufferBytes = 0;
+    uint64_t legacyResidentBytes = 0;         // 改动前的常驻规则比较的总量（与 legacyResidentBufferBytes 比）
+    uint64_t bandedDeviceBytes = 0;           // 分带峰值（含固定小表与一次扩容时新旧缓冲并存）
+    uint64_t bandedLargestBufferBytes = 0;
+    bool bandable = true;
+};
+
+// 纯函数。预算 source 为 Unknown 时 residentBudgetBytes 不参与判断（保持改动前的行为）；
+// 其余来源下 residentBudgetBytes（可用额度的 80%，可能为 0）就是上限。选择规则：
+// - 能分带：legacyResidentBytes <= legacyResidentBufferBytes、最大单缓冲 <= 单资源上限、
+//   且整幅常驻总量 <= 常驻预算：T0；否则分带峰值 <= 常驻预算且分带单缓冲 <= 单资源上限：T2；否则 T3；
+// - 不能分带（共享纹理输出）：最大单缓冲 <= 单资源上限，且总量 <= 常驻预算（来源未知时按旧规则比较）：T0；
+//   否则 T3（Auto 退 CPU，Force 失败）。
+GpuExecutionPlan planGpuFootprint(const GpuFootprintTotals& footprint, const GpuMemoryBudget& budget) noexcept;
+
 const char* gpuExecutionTierName(GpuExecutionTier tier) noexcept;
 
 } // namespace sony2fuji
