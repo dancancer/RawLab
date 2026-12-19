@@ -473,7 +473,7 @@ int main() {
         assert(sony2fuji_process(session, &bufferReq, &out) == SONY2FUJI_STATUS_OK);
         sony2fuji_release_buffer(&out);
         assertNotPlanned(executionReport(session));
-#if defined(SONY2FUJI_ENABLE_D3D11)
+#if defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES)
         if (rawlabtest::nativeGpuAvailable()) {
             setGpuMode(session, SONY2FUJI_GPU_FORCE);
             assert(sony2fuji_process(session, &bufferReq, &out) == SONY2FUJI_STATUS_OK);
@@ -491,14 +491,10 @@ int main() {
             assert(afterProbe.tier == planned.tier && afterProbe.planned_tier == planned.planned_tier &&
                    afterProbe.work_width == planned.work_width &&
                    afterProbe.planned_peak_bytes == planned.planned_peak_bytes);
+#if defined(SONY2FUJI_ENABLE_D3D11)
             deviceOomStepDown(session, bufferReq);
+#endif
         }
-#elif defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES)
-        // Metal and GLES do not plan tiers yet (#933 scope: Direct3D 11 first).
-        setGpuMode(session, SONY2FUJI_GPU_AUTO);
-        assert(sony2fuji_process(session, &bufferReq, &out) == SONY2FUJI_STATUS_OK);
-        sony2fuji_release_buffer(&out);
-        assertNotPlanned(executionReport(session));
 #endif
     }
 

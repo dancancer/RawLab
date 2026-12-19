@@ -67,6 +67,7 @@ struct PipelineRawCache {
     float cachedBaselineEv = 0.0f;
     RecipeWbCacheEntry recipeWbCache{};
     uint64_t rawDecodeCount = 0;
+    uint64_t demosaicCount = 0;
     // 预览曝光锚点估计次数（测试用：锚点不随捕获锐化开关重算）。
     uint64_t previewAnchorEstimateCount = 0;
     bool rawDisplayReferred = false;

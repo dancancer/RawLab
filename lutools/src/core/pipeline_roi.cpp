@@ -881,7 +881,13 @@ RenderStatus Pipeline::processPreviewRoi(
         RenderBackend candidateBackend = RenderBackend::Cpu;
 #if defined(SONY2FUJI_ENABLE_METAL)
         candidateBackend = RenderBackend::Metal;
-        outcome = renderPhotoMetalWithOutcome(image, colorSpace, gpuLocal, tileW, tileH, rendered);
+        if (runtime_) {
+            if (!runtime_->metalRenderer) runtime_->metalRenderer = std::make_unique<MetalPhotoRenderer>();
+            outcome = runtime_->metalRenderer->renderWithOutcome(image, colorSpace, gpuLocal, tileW, tileH, 0, rendered);
+            fieldCaches_->gpuExecution = runtime_->metalRenderer->lastExecutionReport();
+        } else {
+            outcome = renderPhotoMetalWithOutcome(image, colorSpace, gpuLocal, tileW, tileH, rendered, &fieldCaches_->gpuExecution);
+        }
 #elif defined(SONY2FUJI_ENABLE_GLES)
         candidateBackend = RenderBackend::Gles;
         if (!runtime_->glesRenderer) runtime_->glesRenderer = std::make_unique<GlesPhotoRenderer>();
@@ -903,6 +909,7 @@ RenderStatus Pipeline::processPreviewRoi(
         };
         syncGlesFilterCtx();
         outcome = runtime_->glesRenderer->renderWithOutcome(image, colorSpace, gpuLocal, tileW, tileH, 0, rendered);
+        fieldCaches_->gpuExecution = runtime_->glesRenderer->lastExecutionReport();
         syncGlesFilterCtx();
 #elif defined(SONY2FUJI_ENABLE_D3D11)
         candidateBackend = RenderBackend::D3d11;

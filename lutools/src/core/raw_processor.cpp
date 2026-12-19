@@ -9,6 +9,7 @@
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/dcp_compiler.h"
 #include "preview_exposure.h"
+#include "core/demosaic_counter.h"
 #include "photo_rendering.h"
 #include "core/sdr_memory_admission.h"
 #include "white_balance.h"
@@ -1537,6 +1538,7 @@ public:
         };
         const auto decode = [&](DualDemosaicRun* dualRun) -> ErrorCode {
             DualDemosaicScope dualScope(*rawProcessor_, dualRun);
+            recordDemosaicExecution();
             const int processed = rawProcessor_->dcraw_process();
             if (processed == LIBRAW_SUCCESS) return ErrorCode::Success;
             invalidateState();
@@ -1868,6 +1870,7 @@ private:
         if (dual && originalMosaic) useCachedDualNoise(dualKey, dualRun);
         BayerOverrideScope overrideScope(*rawProcessor_, bayerMetadataReady_ ? bayerMetadata_ : cfaMetadata_, replacement);
         DualDemosaicScope dualScope(*rawProcessor_, dual ? &dualRun : nullptr);
+        recordDemosaicExecution();
         const int processed = rawProcessor_->dcraw_process();
         lastDualRun_ = dualRun;
         if (processed == LIBRAW_SUCCESS && dualRun.estimated && originalMosaic) rememberDualNoise(dualKey, dualRun.params);
@@ -2745,5 +2748,24 @@ void setDualDemosaicTrace(DualDemosaicTrace* trace) {
     tlsDualTrace = trace;
 }
 } // namespace detail
+
+namespace {
+thread_local uint64_t* gActiveDemosaicCounter = nullptr;
+} // namespace
+
+DemosaicCounterScope::DemosaicCounterScope(uint64_t* counter) noexcept
+    : previous_(gActiveDemosaicCounter) {
+    gActiveDemosaicCounter = counter;
+}
+
+DemosaicCounterScope::~DemosaicCounterScope() noexcept {
+    gActiveDemosaicCounter = previous_;
+}
+
+void recordDemosaicExecution() noexcept {
+    if (gActiveDemosaicCounter) {
+        ++(*gActiveDemosaicCounter);
+    }
+}
 
 } // namespace sony2fuji

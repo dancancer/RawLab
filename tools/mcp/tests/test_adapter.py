@@ -1626,16 +1626,34 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(v_res.ok)
             p_res = await adapter.render_preview(self.recipe_path, self.write_root / "w-prev.png", long_edge=320)
             self.assertTrue(p_res.ok)
+            p_res2 = await adapter.render_preview(self.recipe_path, self.write_root / "w-prev-2.png", long_edge=640)
+            self.assertTrue(p_res2.ok)
+            recipe_path_2 = self.recipe_dir / "edit-2.json"
+            recipe_path_2.write_text(json.dumps({
+                "schema_version": 4,
+                "input": {"path": self.input_path.name},
+                "edits": {"exposure": {"mode": "scene"}},
+                "output": {"path": "../../write/export-2.jpg", "format": "jpeg"},
+            }), encoding="utf-8")
             e_res = await adapter.export_photo(self.recipe_path)
-            self.assertTrue(e_res.ok)
+            self.assertTrue(e_res.ok, e_res.error)
+            e_res2 = await adapter.export_photo(recipe_path_2)
+            self.assertTrue(e_res2.ok, e_res2.error)
             i_res = await adapter.image_info(self.input_path)
             self.assertTrue(i_res.ok)
             a_res = await adapter.diagnose_image(image_path=self.input_path)
             self.assertTrue(a_res.ok)
 
-            # All 5 tool calls (including validate + preview + export) reused a single worker process!
+            # capabilities + 7 worker calls (including multiple render_preview & export_photo) reused 1 worker process!
             pids = [int(line) for line in spawn_log.read_text(encoding="utf-8").splitlines() if line.strip()]
-            self.assertEqual(len(pids), 1, f"Expected single worker spawn, got {pids}")
+            self.assertEqual(len(pids), 1, f"Expected spawn_count == 1 across session, got {pids}")
+
+            # Revert-to-red check: stopping/respawning worker increments spawn_count to 2.
+            await adapter._stop_worker()
+            r_res = await adapter.render_preview(self.recipe_path, self.write_root / "w-prev-respawn.png", long_edge=320)
+            self.assertTrue(r_res.ok)
+            pids_after_respawn = [int(line) for line in spawn_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertEqual(len(pids_after_respawn), 2, f"Expected spawn_count == 2 after respawn, got {pids_after_respawn}")
 
             # Cancellation stops the worker process cleanly and respawns a fresh worker on next call.
             adapter.environment["WORKER_SLEEP"] = "5"
@@ -1643,7 +1661,7 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             await adapter._stop_worker()
             task = asyncio.create_task(adapter.render_preview(self.recipe_path, self.write_root / "w-cancel.png"))
             async with asyncio.timeout(3):
-                while len(spawn_log.read_text(encoding="utf-8").splitlines()) < 2:
+                while len(spawn_log.read_text(encoding="utf-8").splitlines()) < 3:
                     await asyncio.sleep(0.01)
             cancelled_pid = int(spawn_log.read_text(encoding="utf-8").splitlines()[-1])
             task.cancel()

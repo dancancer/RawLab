@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/gpu_execution_report.h"
 #include "gpu/device_retry.h"
 #include "gpu/photo_gpu.h"
 #include <memory>
@@ -39,6 +40,7 @@ public:
     uint64_t sourceUploadCount() const noexcept;
     uint64_t readbackCount() const noexcept;
     bool lastRenderResident() const noexcept;
+    GpuExecutionReport lastExecutionReport() const noexcept;
     size_t sourceCacheBytes() const noexcept;
     size_t workspaceBytes() const noexcept;
     uint64_t programBinaryCacheHits() const noexcept;
@@ -54,6 +56,7 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
     DeviceRetry retry_;
+    GpuExecutionReport lastReport_{};
     bool initUnavailable_ = false;
     std::string lastInitError_;
 };
