@@ -128,9 +128,9 @@ void setGpsTimeStamp(
     if (!std::isfinite(h) || !std::isfinite(m) || !std::isfinite(s) || h < 0.0 || m < 0.0 || s < 0.0) {
         return;
     }
-    const int hi = std::clamp(static_cast<int>(h), 0, 99);
-    const int mi = std::clamp(static_cast<int>(m), 0, 99);
-    const int si = std::clamp(static_cast<int>(s), 0, 99);
+    const int hi = static_cast<int>(std::clamp(h, 0.0, 99.0));
+    const int mi = static_cast<int>(std::clamp(m, 0.0, 99.0));
+    const int si = static_cast<int>(std::clamp(s, 0.0, 99.0));
     char buf[16]{};
     std::snprintf(buf, sizeof(buf), "%02d:%02d:%02d", hi, mi, si);
     obj["GPSTimeStamp"] = buf;

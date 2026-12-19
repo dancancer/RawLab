@@ -409,6 +409,25 @@ void testSparseTiffBeyond48MiB(const TempDir& dir) {
     const fs::path unicodePath = dir.path / "unicode_comment.tif";
     writeSparseClassicTiffBeyond48MiB(unicodePath, /*unicodeUserComment=*/true);
     CHECK(extractJson(unicodePath).at("UserComment") == "Hi!", "UNICODE UserComment mismatch");
+
+    // Verify out-of-range (> INT_MAX) finite GPSTimeStamp rationals clamp in double without float-to-int UB.
+    const fs::path hugeGpsTsPath = dir.path / "huge_gps_ts.tif";
+    {
+        const auto probe0 = buildClassicIfdBlock(8, {longEntry(0x8825, 0)});
+        const uint32_t gpsOff = 8u + static_cast<uint32_t>(probe0.size());
+        const auto ifd0 = buildClassicIfdBlock(8, {longEntry(0x8825, gpsOff)});
+        const auto gps = buildClassicIfdBlock(gpsOff, {
+            rationalEntry(0x0007, {{4000000000u, 1u}, {3000000000u, 1u}, {2500000000u, 1u}}),
+        });
+        std::vector<uint8_t> t{'I', 'I'};
+        pushLE16(t, 42);
+        pushLE32(t, 8);
+        t.insert(t.end(), ifd0.begin(), ifd0.end());
+        t.insert(t.end(), gps.begin(), gps.end());
+        std::ofstream out(hugeGpsTsPath, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(t.data()), static_cast<std::streamsize>(t.size()));
+    }
+    CHECK(extractJson(hugeGpsTsPath).at("GPSTimeStamp") == "99:99:99", "huge GPSTimeStamp clamp mismatch");
 }
 
 void testBigTiffBeyond48MiBAndContainers(const TempDir& dir) {
