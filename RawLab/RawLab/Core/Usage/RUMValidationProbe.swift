@@ -3,11 +3,9 @@ import RawLabKit
 import Foundation
 import Darwin
 
-// ----------------------------------------------------------------------------
-//  合成验证探针：经应用自己的适配层发送五条固定事件，供云端回读核对
-//  只在启动时设置 RAWLAB_RUM_VALIDATE=1 与 UUID 标记才运行；不开启日常统计，
-//  以验证标记作设备标识，不碰本机真实的安装标识
-// ----------------------------------------------------------------------------
+// 合成验证探针：经应用自己的适配层发送五条固定事件，供云端回读核对
+// 只在启动时设置 RAWLAB_RUM_VALIDATE=1 与 UUID 标记才运行；不开启日常统计，
+// 以验证标记作设备标识，不碰本机真实的安装标识
 enum RUMValidationProbe {
     private static func report(_ message: String) {
         print(message)

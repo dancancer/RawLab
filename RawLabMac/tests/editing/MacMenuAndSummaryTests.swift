@@ -248,7 +248,7 @@ struct MacMenuAndSummaryTests {
         _ = LocalMaskInspector(model: model, resetVersion: 0).body
         _ = SpotHealInspector(model: model, resetVersion: 0).body
 
-        // 7. #782 ExportFormat.available, TiffCompressionPicker, ExportColorSpacePicker, BatchExportModel setters
+        // 7. ExportFormat.available, TiffCompressionPicker, ExportColorSpacePicker, BatchExportModel setters
         check(ExportFormat.available(isHDR: false).contains(.tiff),
               "SDR export menu/picker includes 16-bit TIFF")
         check(!ExportFormat.available(isHDR: true).contains(.tiff),

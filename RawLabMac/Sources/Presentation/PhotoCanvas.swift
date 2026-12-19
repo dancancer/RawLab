@@ -494,19 +494,15 @@ private struct FocusPointOverlayView: View {
 
     private func cornerBracketsPath(for rect: CGRect, leg: CGFloat) -> Path {
         var p = Path()
-        // Top-left
         p.move(to: CGPoint(x: rect.minX, y: rect.minY + leg))
         p.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
         p.addLine(to: CGPoint(x: rect.minX + leg, y: rect.minY))
-        // Top-right
         p.move(to: CGPoint(x: rect.maxX - leg, y: rect.minY))
         p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
         p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + leg))
-        // Bottom-right
         p.move(to: CGPoint(x: rect.maxX, y: rect.maxY - leg))
         p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
         p.addLine(to: CGPoint(x: rect.maxX - leg, y: rect.maxY))
-        // Bottom-left
         p.move(to: CGPoint(x: rect.minX + leg, y: rect.maxY))
         p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
         p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - leg))

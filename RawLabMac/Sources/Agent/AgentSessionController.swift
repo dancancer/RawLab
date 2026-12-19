@@ -85,7 +85,7 @@ public final class AgentSessionController {
     public var statusMessage: String? = nil
     public var errorMessage: String? = nil
 
-    // Non-persisted zero-write live preview recipe for #784 Darkroom Assistant
+    // Non-persisted zero-write live preview recipe for Darkroom Assistant
     public var assistantPreviewSettings: Adjustments? = nil
     public var assistantPreviewFilmID: String? = nil
     public var isAssistantPreviewActive: Bool = false

@@ -848,7 +848,7 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
             try check(!reloadGuardedSpy.calledNewLibraryWithURL && reloadGuardedSpy.binaryArchiveDescriptorHasURL.isEmpty,
                       "Unknown architecture skips disk makeBinaryArchive(url!=nil) and create even when archive file exists on disk")
 
-            // 7. #934 Archive-key origin wiring in HDRCanvasRenderer.pipelines(for:):
+            // 7. Archive-key origin wiring in HDRCanvasRenderer.pipelines(for:):
             //    Verify that HDRCanvas.metallib bytes are actually passed into archiveURL(for:precompiledLibrary:)
             //    when makeLibrary(URL:) succeeds, and omitted when falling back to source compilation.
             guard let realHDRLibrary = validSpy.capturedSourceLibrary else {
@@ -902,11 +902,11 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
             try check(originFallbackSpy.binaryArchiveDescriptorURLs == [expectedOriginSourceURL, nil],
                       "HDRCanvasRenderer uses source-origin archive URL when makeLibrary(URL:) falls back to source")
 
-            // 8. #934 Archive-directory safety check (regular file, symlink to file, dangling symlink,
+            // 8. Archive-directory safety check (regular file, symlink to file, dangling symlink,
             //    TOCTOU directory-replaced-with-file before serialize, and symlink to directory).
             //    Deterministic mock-archive checks run unconditionally on every host (bare-metal Apple
             //    Silicon, hosted paravirtual arm64, and Intel VMs); real-MTLBinaryArchive assertions
-            //    stay strict on non-virtual GPUs and degrade cleanly on virtualized GPUs (#914).
+            //    stay strict on non-virtual GPUs and degrade cleanly on virtualized GPUs.
             HDRCanvasTesting.precompiledLibraryURLOverride = nil
             let hostAllowsArchive = HDRCanvasRenderer.allowsPrecompiledAndArchive(for: device)
             let virtualDevice = isVirtualizedMetalDevice(device)
@@ -1057,7 +1057,7 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
             HDRCanvasTesting.precompiledLibraryURLOverride = nil
 
             // 9b. Real MTLBinaryArchive hardware checks (strict on bare-metal GPUs; clean degradation
-            //     on virtualized GPUs where real MTLBinaryArchive intermittently fails per #914).
+            //     on virtualized GPUs where real MTLBinaryArchive intermittently fails).
             if hostAllowsArchive {
                 // Real pre-serialize guard (TOCTOU): archive directory exists when archiveURL(for:) runs,
                 // then becomes a regular file before archive.serialize(to:) is reached.

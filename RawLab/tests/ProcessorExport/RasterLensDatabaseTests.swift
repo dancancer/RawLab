@@ -86,9 +86,7 @@ extension ProcessorExportTests {
         }
     }
 
-    /* ======================================================================
-       显式加载数据库作为旧路径基准，不能调用待测的 display 快捷路径。
-       ====================================================================== */
+    // 显式加载数据库作为旧路径基准，不能调用待测的 display 快捷路径。
     private static func loadedRasterReference(_ processor: Sony2FujiProcessor,
                                               buffer: Sony2FujiProcessor.Buffer, settings: RawSettings,
                                               previewLongEdge: CGFloat?, dng: URL? = nil) throws -> Sony2FujiProcessor.Buffer {

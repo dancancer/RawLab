@@ -856,7 +856,7 @@ private func journalWriteAmplification(root: URL, inputs: [URL], output: URL) th
                   !FileManager.default.fileExists(atPath: v9URL.path),
                   "corrupted v9/v10 HDR job is quarantined rather than misclassified as future journal")
 
-        // #782 TIFF compression & wide-gamut color_space round-trip + mismatch check
+        // TIFF compression & wide-gamut color_space round-trip + mismatch check
         var tiffJob = MacBatchExportJob(source: sampleInput, settings: Adjustments(), look: nil, lookName: "TiffWide")
         tiffJob.outputDirectory = sampleJob.outputDirectory
         tiffJob.outputFormat = .tiff

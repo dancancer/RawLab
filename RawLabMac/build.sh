@@ -50,10 +50,8 @@ if [ "${RAWLAB_DUALDN:-0}" = 1 ]; then
         -DRAWLAB_DUALDN_TEST_PACKAGE="${RAWLAB_DUALDN_MODEL_DIR:-}")
     AI_LINK_FLAGS=("$BUILD/librawlab_dualdn_runtime.a" "$BUILD/librawlab_dualdn_core.a" -L "$RAWLAB_ONNXRUNTIME_ROOT/lib" -lonnxruntime -framework CoreML)
 fi
-# ----------------------------------------------------------------------------
-#  使用统计 SDK：正式构建默认带上，上报正式环境；RAWLAB_RUM=0 显式出不带 SDK 的包
-#  RAWLAB_RUM_LOCAL=1 是本地验证构建：环境变量配置、独立包名，产物只许放在 .cache/tmp/
-# ----------------------------------------------------------------------------
+# 使用统计 SDK：正式构建默认带上，上报正式环境；RAWLAB_RUM=0 显式出不带 SDK 的包
+# RAWLAB_RUM_LOCAL=1 是本地验证构建：环境变量配置、独立包名，产物只许放在 .cache/tmp/
 RUM_FLAGS=(-swift-version 5)
 RUM_LIB=""
 if [ "${RAWLAB_RUM_LOCAL:-0}" = 1 ]; then
@@ -94,7 +92,7 @@ fi
 RAWLAB_ARCH="$ARCH" MACOSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" PYTHON="$PYTHON_EXECUTABLE" bash "$ROOT/RawLabMac/scripts/build-lens-dependency.sh"
 pkg-config --exists "libraw_r >= $RAWLAB_LIBRAW_VERSION" 'rawlab-dng-sdk >= 1.7.1' 'opencv4 = 4.12.0' \
     'wavelib >= 1.0.0' 'lensfun >= 0.3.4' 'libtiff-4 >= 4.7.1'
-# 正式包必须内嵌预编译 Metal 库，否则每位用户首次启动和每次系统更新后都要现场编译全部着色器（#903）。
+# 正式包必须内嵌预编译 Metal 库，否则每位用户首次启动和每次系统更新后都要现场编译全部着色器。
 REQUIRE_EMBEDDED_METAL=OFF
 if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then REQUIRE_EMBEDDED_METAL=ON; fi
 cmake -S "$ROOT/lutools" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="$ARCH" -DCMAKE_OSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" -DSONY2FUJI_ENABLE_GPU=ON -DSONY2FUJI_ENABLE_CHROMA_DENOISE=ON -DSONY2FUJI_ENABLE_OPENMP=OFF -DSONY2FUJI_ENABLE_LENSFUN=ON -DSONY2FUJI_ENABLE_DNGSDK=ON -DBUILD_SHARED_LIB=OFF -DBUILD_TESTING=ON "-DSONY2FUJI_REQUIRE_EMBEDDED_METAL=$REQUIRE_EMBEDDED_METAL" "-DPython3_EXECUTABLE=$PYTHON_EXECUTABLE" "${AI_CMAKE_FLAGS[@]}"
@@ -242,7 +240,7 @@ if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then
     "$PYTHON_EXECUTABLE" "$ROOT/scripts/release/macos_config.py" configure "$APP/Contents/Info.plist" "$ARCH"
 fi
 # HDRCanvas 的着色器写在 Swift 源码里，预编译成随包的 HDRCanvas.metallib；与核心 Metal 库共用同一套工具链
-# 解析（CommandLineTools 没有 metal 时改用 xcode-select 选中的 Xcode）。正式包编不出来就失败，开发构建警告后跳过（#903）。
+# 解析（CommandLineTools 没有 metal 时改用 xcode-select 选中的 Xcode）。正式包编不出来就失败，开发构建警告后跳过。
 HDR_CANVAS_METAL_FLAGS=()
 if [ "$REQUIRE_EMBEDDED_METAL" = ON ]; then HDR_CANVAS_METAL_FLAGS=(--require); fi
 "$PYTHON_EXECUTABLE" "$ROOT/lutools/cmake/generate_metal_libraries.py" \

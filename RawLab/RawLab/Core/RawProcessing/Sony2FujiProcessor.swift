@@ -82,9 +82,7 @@ struct Sony2FujiProcessor {
         surfaceSizes.clear()
     }
 
-    // =========================================================================
-    // Types
-    // =========================================================================
+    // MARK: - Types
 
     struct ImageMetadata {
         let width: UInt32
@@ -169,9 +167,7 @@ struct Sony2FujiProcessor {
         var supportsRawDetail: Bool = false
     }
 
-    // =========================================================================
-    // Core Processing
-    // =========================================================================
+    // MARK: - Core Processing
 
     func processRaw(
         url: URL,

@@ -631,7 +631,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(model.masterRecipePreviews[MasterRecipe.hamadaDaylightV2.id] === cachedHamadaPreview,
                   "warm live master recipe preview cache is reused without re-rendering when baseline is unchanged")
 
-        // Finding #5: RenderEngine.releaseSurfaceCaches() must clear thumbnailDisplayCache as well as displayCache.
+        // RenderEngine.releaseSurfaceCaches() must clear thumbnailDisplayCache as well as displayCache.
         let rasterBytesBeforeRelease = model.queue.sync { model.engine?.cachedRasterBytes ?? 0 }
         try check(rasterBytesBeforeRelease > 0, "raster display + thumbnail caches are populated before releaseSurfaceCaches")
         let rasterBytesAfterRelease = model.queue.sync { () -> Int in
@@ -644,7 +644,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         model.schedule(forceExact: true)
         try waitForRender(model, "re-populate raster cache after releaseSurfaceCaches check")
 
-        // Finding #6: Closing the panel and changing a baseline parameter clears stale cached thumbnails immediately
+        // Closing the panel and changing a baseline parameter clears stale cached thumbnails immediately
         // before the panel is reopened, preventing a 1-frame flash of stale thumbnails.
         model.setMasterRecipePreviewPanelVisible(false)
         model.settings.rotateGeometry(clockwise: true)
@@ -1734,7 +1734,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             print("PASS: WP4 CameraInputProfileBridge, CameraInputProfileStore, tamper protection, and Engine preview/export fallback")
         }
 
-        // #782 Preflight: HDR photo + 16-bit TIFF format in MacCollectionExportPreparation must report an error row
+        // Preflight: HDR photo + 16-bit TIFF format in MacCollectionExportPreparation must report an error row
         do {
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-782-preflight-\(UUID().uuidString)", isDirectory: true)
             let outputDir = dir.appendingPathComponent("output")

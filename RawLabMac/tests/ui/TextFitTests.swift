@@ -1,10 +1,8 @@
 import AppKit
 import SwiftUI
 
-// ============================================================================
-//  界面文字在各语言下放得下：用 SwiftUI 实际排版量尺寸，不靠估算
-//  用法：text-fit <仓库根目录>
-// ============================================================================
+// 界面文字在各语言下放得下：用 SwiftUI 实际排版量尺寸，不靠估算
+// 用法：text-fit <仓库根目录>
 @main
 struct TextFitTests {
     static let languages = ["zh-Hans", "en", "de", "fr", "ja", "es"]
@@ -42,9 +40,7 @@ struct TextFitTests {
         return view.fittingSize.height
     }
 
-    // ------------------------------------------------------------------------
-    //  配方卡片在最窄调整栏三列网格下自然换行完整排版，不被固定高度截成省略号
-    // ------------------------------------------------------------------------
+    // 配方卡片在最窄调整栏三列网格下自然换行完整排版，不被固定高度截成省略号
     @MainActor static func recipeSubtitles(_ root: URL, _ catalogs: [String: [String: String]]) -> [String] {
         struct Recipe: Decodable { let name: String; let subtitle: String }
         let data = (try? Data(contentsOf: root.appendingPathComponent("Shared/master-recipes.json"))) ?? Data()
@@ -102,9 +98,7 @@ struct TextFitTests {
         return failures
     }
 
-    // ------------------------------------------------------------------------
-    //  AI 模型按需下载区在最窄调整栏（280 pt - 20 pt 内边距 = 260 pt）下 6 语言完整排版
-    // ------------------------------------------------------------------------
+    // AI 模型按需下载区在最窄调整栏（280 pt - 20 pt 内边距 = 260 pt）下 6 语言完整排版
     @MainActor static func aiModelDownloadSection(_ catalogs: [String: [String: String]]) -> [String] {
         let panelWidth = MacWorkspaceLayout.inspectorRange.lowerBound - 20
         let sampleTexts: [(key: String, args: [String])] = [

@@ -21,9 +21,7 @@ struct BatchExportTests {
         print("PASS: \(message)")
     }
 
-    // ------------------------------------------------------------------------
-    //  调整摘要：每个参数只列一次，名称沿用编辑器，数值格式随界面语言（德语用逗号）
-    // ------------------------------------------------------------------------
+    // 调整摘要：每个参数只列一次，名称沿用编辑器，数值格式随界面语言（德语用逗号）
     static func checkSettingsSummary() {
         UserDefaults.standard.register(defaults: [L10n.preferenceKey: "de"])
         defer { UserDefaults.standard.register(defaults: [L10n.preferenceKey: "system"]) }

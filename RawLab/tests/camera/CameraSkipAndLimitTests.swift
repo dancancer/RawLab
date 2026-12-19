@@ -2451,7 +2451,7 @@ struct CameraSkipAndLimitTests {
             try check(channel.shutterCommands == shuttersBefore && controller.phase == .ready,
                       "I-N6 guard: backend.capture drops shutter while listingLimitExceeded is active and stays .ready")
 
-            // Finding 5: Switching UI language while over limit must still clear the limit notice upon recovery.
+            // Switching UI language while over limit must still clear the limit notice upon recovery.
             UserDefaults.standard.set("en", forKey: L10n.preferenceKey)
             channel.updateEntries { $0 = [exact10000[0], exact10000[1], shot10001] }
             try await waitUntil(timeout: 6) {

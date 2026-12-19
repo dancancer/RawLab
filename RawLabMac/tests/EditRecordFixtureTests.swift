@@ -42,16 +42,11 @@ private func approx(_ a: Double, _ b: Double, tol: Double = 1e-4) -> Bool {
     abs(a - b) <= tol
 }
 
-// ---------------------------------------------------------------------------
 // Divergence ledger (populated ONLY after observing red anchors)
-// ---------------------------------------------------------------------------
 private let maxKnownEditRecordDivergences = 0
 
 private let knownEditRecordDivergences: [String: EditRecordDivergence] = [:]
 
-// ---------------------------------------------------------------------------
-// Fixture model helpers
-// ---------------------------------------------------------------------------
 @main
 struct Harness {
     static func main() {
@@ -621,7 +616,6 @@ struct Harness {
         }
         verify(s.isHDREditing == hdrEditing, "isHDREditing")
 
-        // Verify SDR values
         if let v = num(sdrValues["looks.strength"]) { verify(approx(s.strength, v), "looks.strength") }
         if let v = num(sdrValues["light.exposure"]) { verify(approx(s.exposure, v), "light.exposure") }
         if let em = sdrValues["light.exposure_mode"] as? String {
@@ -752,7 +746,6 @@ struct Harness {
             if let v = num(sdrValues["geometry.lens.defringe_green_hue"]) { verify(approx(l.defringeGreenHue, v), "lens.defringe_green_hue") }
         }
 
-        // Verify HDR values (active or dormant)
         let hdrCheck = hdrEditing ? hdrValues : (dormant ?? [:])
         if !hdrCheck.isEmpty {
             guard let hdr = s.hdr else { throw ExpectationMismatch.mismatch("\(id): expected hdr subtree to be preserved") }

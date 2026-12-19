@@ -3,11 +3,9 @@ import RawLabKit
 import Foundation
 import RawLabRUMNative
 
-// ----------------------------------------------------------------------------
-//  阿里云 PC SDK 适配：只开自定义事件，关闭崩溃/网络/CEF 自动采集
-//  设备标识由调用方提供（正式为本机随机安装标识），不读取任何硬件编号
-//  SDK 缓存放在每次会话的私有临时目录，停止后删除
-// ----------------------------------------------------------------------------
+// 阿里云 PC SDK 适配：只开自定义事件，关闭崩溃/网络/CEF 自动采集
+// 设备标识由调用方提供（正式为本机随机安装标识），不读取任何硬件编号
+// SDK 缓存放在每次会话的私有临时目录，停止后删除
 final class AliyunRUMBackend: UsageSDKBackend {
     private let configuration: RUMPCConfiguration
     private let deviceID: () throws -> String

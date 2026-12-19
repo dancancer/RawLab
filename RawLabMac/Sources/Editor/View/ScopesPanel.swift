@@ -362,7 +362,6 @@ private struct LumaWaveformScopePlot: View {
                 context.draw(Image(decorative: traceImage, scale: 1), in: plotRect)
             }
 
-            // IRE / % graticule
             let levels: [(Double, String)] = [(1.0, "100"), (0.75, "75"), (0.50, "50"), (0.25, "25"), (0.0, "0")]
             for (level, label) in levels {
                 let y = plotRect.maxY - CGFloat(level) * plotRect.height
@@ -376,7 +375,6 @@ private struct LumaWaveformScopePlot: View {
                 context.draw(txt, at: CGPoint(x: 19, y: y), anchor: .trailing)
             }
 
-            // Subtle median trace from column stats
             if colStats.count >= 2 {
                 var medianPath = Path()
                 for (i, stat) in colStats.enumerated() {
@@ -389,7 +387,6 @@ private struct LumaWaveformScopePlot: View {
                 context.stroke(medianPath, with: .color(.white.opacity(0.18)), style: StrokeStyle(lineWidth: 0.8, dash: [2, 2]))
             }
 
-            // Live probe + pinned anchors
             for locus in loci {
                 let px = plotRect.minX + CGFloat(min(1, max(0, locus.probe.waveformX))) * plotRect.width
                 let py = plotRect.maxY - CGFloat(min(1, max(0, locus.probe.waveformY))) * plotRect.height
@@ -488,7 +485,6 @@ private struct VectorscopeScopePlot: View {
                 height: side
             )
 
-            // Clip trace inside circular graticule
             context.drawLayer { layer in
                 layer.clip(to: Path(ellipseIn: scopeRect))
                 if let traceImage {
@@ -496,13 +492,11 @@ private struct VectorscopeScopePlot: View {
                 }
             }
 
-            // 100% outer circle & 75% inner circle
             context.stroke(Path(ellipseIn: scopeRect), with: .color(.white.opacity(0.18)), lineWidth: 1)
             let inset75 = scopeRect.width * 0.125
             let innerRect = scopeRect.insetBy(dx: inset75, dy: inset75)
             context.stroke(Path(ellipseIn: innerRect), with: .color(.white.opacity(0.10)), style: StrokeStyle(lineWidth: 0.75, dash: [3, 3]))
 
-            // Crosshairs
             var axes = Path()
             axes.move(to: CGPoint(x: scopeRect.minX, y: scopeRect.midY))
             axes.addLine(to: CGPoint(x: scopeRect.maxX, y: scopeRect.midY))
@@ -559,7 +553,6 @@ private struct VectorscopeScopePlot: View {
                 )
             }
 
-            // Live probe + pinned anchors
             for locus in loci {
                 let px = scopeRect.minX + CGFloat(min(1, max(0, locus.probe.vectorscopeX))) * scopeRect.width
                 let py = scopeRect.minY + CGFloat(min(1, max(0, locus.probe.vectorscopeY))) * scopeRect.height

@@ -378,7 +378,6 @@ public final class AgentIpcServer: @unchecked Sendable {
 
         var params = (root["params"] as? [String: Any]) ?? [:]
 
-        // Constant-time bearer token check
         let authDict = params["_auth"] as? [String: Any]
         let providedToken = (authDict?["token"] as? String) ?? ""
         guard Self.timingSafeEqual(providedToken, bearerToken) else {
@@ -389,7 +388,6 @@ public final class AgentIpcServer: @unchecked Sendable {
         }
         params.removeValue(forKey: "_auth")
 
-        // Validate window_id if passed explicitly
         if let requestedWindow = params["window_id"] as? String,
            !requestedWindow.isEmpty,
            requestedWindow != windowID {

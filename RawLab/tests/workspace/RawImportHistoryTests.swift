@@ -34,9 +34,7 @@ private final class CancelTriggerBox {
 
 private enum Failure: Error { case message(String) }
 
-// ============================================================================
 // Hold actual completed work; the main thread controls only its publication.
-// ============================================================================
 private final class Deliveries {
     private let condition = NSCondition()
     private var values: [() -> Void] = []
