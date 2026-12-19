@@ -265,7 +265,9 @@ GpuExecutionPlan planGpuFootprint(const GpuFootprintTotals& fp, const GpuMemoryB
     const bool bandedFitsBudget = fitsBudget(fp.bandedDeviceBytes);
     const bool bandedFitsBuffer = fitsBuffer(fp.bandedLargestBufferBytes);
     if (bandedFitsBudget && bandedFitsBuffer) {
-        plan.limit = (legacyFits && residentFitsBuffer) ? GpuPlanLimit::ResidentTotal : GpuPlanLimit::LegacyBuffer;
+        if (!residentFitsBuffer) plan.limit = GpuPlanLimit::BufferSize;
+        else if (!legacyFits) plan.limit = GpuPlanLimit::LegacyBuffer;
+        else plan.limit = GpuPlanLimit::ResidentTotal;
         plan.tier = GpuExecutionTier::Banded;
         plan.plannedPeakBytes = plan.bandedDeviceBytes;
         return plan;

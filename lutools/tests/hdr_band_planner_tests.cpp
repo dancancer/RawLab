@@ -520,7 +520,73 @@ void testUnknownBudgetKeepsLegacyRule() {
         "unknown budget: small frame resident");
     require(planTier(hdrOutputSharpenFootprint(6000u, 4000u, bands), unknown) == GpuExecutionTier::Banded,
         "unknown budget: 24 MP frame banded, never refused");
+    // Unknown adapter memory (no DXGI budget): the total rule is off and the planner is the pre-G6 rule.
     std::cout << "  PASS unknown budget keeps the legacy HDR rule\n";
+}
+
+// Geometry band footprint must match planHdrGeomBands exactly across straighten angles and perspective,
+// so tight VRAM budgets never under-plan a banded geometry frame.
+void testGeomBandFootprintMatchesPlanner() {
+    struct Case {
+        const char* label;
+        int w, h;
+        float straighten;
+        float perspV;
+        float perspH;
+    };
+    const Case cases[] = {
+        {"6000x4000 straighten 0.5", 6000, 4000, 0.5f, 0.0f, 0.0f},
+        {"6000x4000 straighten 2.0", 6000, 4000, 2.0f, 0.0f, 0.0f},
+        {"6000x4000 straighten 2.2", 6000, 4000, 2.2f, 0.0f, 0.0f},
+        {"6000x4000 straighten 3.5", 6000, 4000, 3.5f, 0.0f, 0.0f},
+        {"6000x4000 straighten 3.0 + perspV 1.0", 6000, 4000, 3.0f, 1.0f, 0.0f},
+        {"6000x4000 straighten 2.0 + perspH 0.5", 6000, 4000, 2.0f, 0.0f, 0.5f},
+        {"11648x8735 straighten 0.5", 11648, 8735, 0.5f, 0.0f, 0.0f},
+        {"11648x8735 straighten 2.0", 11648, 8735, 2.0f, 0.0f, 0.0f},
+        {"11648x8735 straighten 3.5", 11648, 8735, 3.5f, 0.0f, 0.0f},
+    };
+    const HdrBandBudget budget = makeHdrBandBudget(512u * kMiB, 2048u * kMiB);
+    for (const Case& c : cases) {
+        HDRRenderOptions opts;
+        opts.processingVersion = kHdrProcessingDetailVersion;
+        opts.geometry.straighten_degrees = c.straighten;
+        opts.geometry.perspective_vertical = c.perspV;
+        opts.geometry.perspective_horizontal = c.perspH;
+        const HdrGpuRenderPlan renderPlan = buildHdrGpuRenderPlan(c.w, c.h, opts, true);
+        require(renderPlan.hasNonIntegerGeometry, std::string(c.label) + ": expects non-integer geometry");
+        const HdrBandPlan geomPlan = planHdrGeomBands(renderPlan.geomParams, budget);
+        require(geomPlan.valid, std::string(c.label) + ": geom band plan valid");
+        const HdrBandBuffers geomBufs = hdrGeomBandBuffers(renderPlan.geomParams, budget);
+        const uint64_t expectedPeak = geomPlan.peakSrcBufferBytes + geomPlan.peakDstBufferBytes;
+        const uint64_t expectedLargest = std::max(geomPlan.peakSrcBufferBytes, geomPlan.peakDstBufferBytes);
+        require(geomBufs.peakBytes == expectedPeak && geomBufs.largestBytes == expectedLargest,
+            std::string(c.label) + ": hdrGeomBandBuffers must match planHdrGeomBands exactly");
+        const GpuFootprintTotals fp = hdrPlanePipelineFootprint(renderPlan, 256u, 0u, budget);
+        require(fp.bandedDeviceBytes >= expectedPeak + kHdrFixedDeviceBytes,
+            std::string(c.label) + ": pipeline bandedDeviceBytes must cover geometry peak + fixed tables");
+    }
+
+    // Revert-to-red: 6000x4000 straighten 2.2 deg allocates ~48.8 MiB banded; a 40 MiB DXGI budget must reject it.
+    HDRRenderOptions opts22;
+    opts22.processingVersion = kHdrProcessingDetailVersion;
+    opts22.geometry.straighten_degrees = 2.2f;
+    const HdrGpuRenderPlan plan22 = buildHdrGpuRenderPlan(6000, 4000, opts22, true);
+    GpuMemoryBudget tight40 = d3d11MemoryBudget(hdrAdapter(8ull * kGiB, 7ull * kGiB), 0, kHdrBandBytes);
+    tight40.residentBudgetBytes = 40u * kMiB;
+    const GpuFootprintTotals fp22 = hdrPlanePipelineFootprint(plan22, 256u, 0u, hdrBandBudgetFor(tight40));
+    require(fp22.bandedDeviceBytes > 44u * kMiB, "6000x4000 straighten 2.2 deg banded footprint exceeds 44 MiB");
+    const GpuExecutionPlan p22 = planGpuFootprint(fp22, tight40);
+    require(p22.tier == GpuExecutionTier::Unsupported && p22.limit == GpuPlanLimit::ResidentTotal,
+        "40 MiB budget must reject 6000x4000 straighten 2.2 deg banded frame");
+
+    // Single-buffer cap smaller than resident largest buffer while legacy cap holds -> Banded with limit BufferSize.
+    GpuMemoryBudget smallMaxBuf = roomyBudget(1u * kGiB, 128u * kMiB);
+    const GpuFootprintTotals fpSharpen = hdrOutputSharpenFootprint(6000u, 4000u, hdrBandBudgetFor(smallMaxBuf));
+    const GpuExecutionPlan pBuf = planGpuFootprint(fpSharpen, smallMaxBuf);
+    require(pBuf.tier == GpuExecutionTier::Banded && pBuf.limit == GpuPlanLimit::BufferSize,
+        "legacyFits && !residentFitsBuffer must band with GpuPlanLimit::BufferSize");
+
+    std::cout << "  PASS geometry band footprint matches planHdrGeomBands exactly\n";
 }
 
 } // namespace
@@ -537,6 +603,7 @@ int main() {
         testNoTierFitsIsUnsupported();
         testDisplaySurfaceAdmission();
         testUnknownBudgetKeepsLegacyRule();
+        testGeomBandFootprintMatchesPlanner();
         std::cout << "PASS hdr_band_planner\n";
         return 0;
     } catch (const std::exception& e) {

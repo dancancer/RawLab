@@ -660,31 +660,10 @@ inline HdrBandBuffers hdrHaloBandBuffers(
     return hdrBandBuffers({plan.peakSrcBufferBytes, stops, plan.peakDstBufferBytes});
 }
 
-// Geometry bands are not planned here (planHdrGeomBands searches every band). Rows whose one-row
-// source span fits the soft limit stay within it; wider spans take about twice that span (see the
-// minGeomRows rule in planHdrGeomBands), capped by the device single-buffer limit.
-inline HdrBandBuffers hdrGeomBandBuffersEstimate(const HdrGeomGpuParams& gp, const HdrBandBudget& budget) noexcept {
-    const uint32_t srcW = gp.dims[0], srcH = gp.dims[1], dstW = gp.dims[2], dstH = gp.dims[3];
-    if (srcW == 0u || srcH == 0u || dstW == 0u || dstH == 0u) return {};
-    const uint64_t srcRowBytes = static_cast<uint64_t>(srcW) * sizeof(RGB);
-    const uint64_t dstRowBytes = static_cast<uint64_t>(dstW) * sizeof(RGB);
-    const uint64_t hardSrcRows = static_cast<uint64_t>(budget.maxBufferBytes) / srcRowBytes;
-    const uint64_t hardDstRows = static_cast<uint64_t>(budget.maxBufferBytes) / dstRowBytes;
-    if (hardSrcRows == 0u || hardDstRows == 0u) return hdrBandBuffers({kHdrNoBandPlan});
-    const uint64_t softSrcRows = std::min(hardSrcRows,
-        std::max<uint64_t>(1u, static_cast<uint64_t>(budget.bandBytes) / srcRowBytes));
-    const uint64_t dstRows = std::min<uint64_t>({static_cast<uint64_t>(dstH), hardDstRows,
-        std::max<uint64_t>(1u, static_cast<uint64_t>(budget.bandBytes) / dstRowBytes)});
-    uint64_t span = 1u;
-    for (uint32_t y : {0u, dstH / 2u, dstH - 1u}) {
-        uint32_t first = 0u, last = 0u;
-        hdrGeomBandSourceRange(gp, y, 1u, first, last);
-        span = std::max<uint64_t>(span, static_cast<uint64_t>(last - first) + 1u);
-    }
-    if (span > hardSrcRows) return hdrBandBuffers({kHdrNoBandPlan});
-    const uint64_t srcRows = std::min<uint64_t>(static_cast<uint64_t>(srcH),
-        span <= softSrcRows ? softSrcRows : std::min(hardSrcRows, 2u * span + 2u));
-    return hdrBandBuffers({srcRows * srcRowBytes, dstRows * dstRowBytes});
+inline HdrBandBuffers hdrGeomBandBuffers(const HdrGeomGpuParams& gp, const HdrBandBudget& budget) {
+    const HdrBandPlan plan = planHdrGeomBands(gp, budget);
+    if (!plan.valid) return hdrBandBuffers({kHdrNoBandPlan});
+    return hdrBandBuffers({plan.peakSrcBufferBytes, plan.peakDstBufferBytes});
 }
 
 inline HdrBandBuffers hdrPlanePipelineBandBuffers(
@@ -692,7 +671,7 @@ inline HdrBandBuffers hdrPlanePipelineBandBuffers(
     const auto u = [](int v) { return static_cast<uint32_t>(std::max(0, v)); };
     HdrBandBuffers out = hdrLinearBandBuffers(
         u(plan.editWidth), u(plan.editWidth), u(plan.editHeight), budget, workGroupSize);
-    if (plan.hasNonIntegerGeometry) out = hdrMaxBandBuffers(out, hdrGeomBandBuffersEstimate(plan.geomParams, budget));
+    if (plan.hasNonIntegerGeometry) out = hdrMaxBandBuffers(out, hdrGeomBandBuffers(plan.geomParams, budget));
     if (plan.needsResize && plan.outWidth != plan.geomWidth) {
         out = hdrMaxBandBuffers(out, hdrLinearBandBuffers(u(plan.geomWidth), u(plan.outWidth), u(plan.geomHeight), budget));
     }

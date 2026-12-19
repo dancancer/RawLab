@@ -79,7 +79,7 @@ struct GpuFootprintTotals {
     uint64_t residentDeviceBytes = 0;         // 整幅常驻时本地显存缓冲之和（含固定小表）
     uint64_t residentLargestBufferBytes = 0;
     uint64_t legacyResidentBytes = 0;         // 改动前的常驻规则比较的总量（与 legacyResidentBufferBytes 比）
-    uint64_t bandedDeviceBytes = 0;           // 分带峰值（含固定小表与一次扩容时新旧缓冲并存）
+    uint64_t bandedDeviceBytes = 0;           // 分带峰值（含固定小表）
     uint64_t bandedLargestBufferBytes = 0;
     bool bandable = true;
 };
