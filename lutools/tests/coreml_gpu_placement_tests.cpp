@@ -1,6 +1,6 @@
-#include "ai/coreml_graph.h"
-#include "ai/model_package.h"
-#include "ai/network_graph.h"
+#include "backends/ai/coreml_graph.h"
+#include "backends/ai/model_package.h"
+#include "backends/ai/network_graph.h"
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>

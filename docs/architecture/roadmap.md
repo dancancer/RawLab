@@ -53,7 +53,7 @@ flowchart LR
 - **白平衡、降噪与定量检视（`v0.12`–`v0.13`）**：画布白平衡吸管（含死白保护）、SDR 光栅相对白平衡、桌面 DualDn `0–100%` 连续线性残差混合、实时 `RGB + HSB` 采样（4 几何锚点 + 直方图游标）与 5 种无损诊断视图。
 - **交付与 Agent 遥测底座（`v0.12`–`v0.15`）**：JPEG `sRGB IEC61966-2.1` `APP2 ICC_PROFILE`、8-bit 确定性抖动、缩放后输出锐化、四端 `16-bit` 无损 PNG 导出（`libspng` 加速）；原生 `B→S→H` 诊断 C ABI、CLI `--analyze` / `--sample`、`rawlab_mcp` 与 `--worker` 常驻进程、桌面热重载。
 - **色彩科学、胶片光学与空间细节（`v0.14.0`）**：Camera Calibration、Point Color（8 swatch + `variance` 收敛）、Selective Color（9 CMYK 组）、Classic B&W 8 通道混色器、Halation、Bloom、非对称负片颗粒（135/120）、Texture、明度 USM v2（四端边缘蒙版预览）、去紫/绿边与桌面端 AI 降噪模型按需下载。
-- **性能与存储重构（`v0.15.0`）**：Metal（含嵌入式预编译 `.metallib`）/ D3D11 / GLES 3.1 全驻留 SDR GPU 管线、`DisplayBuffer` 与 1:1 `ViewportROI` 上 GPU、三端 HDR GPU 加速（[hdr_gpu.cpp](../../lutools/src/gpu/hdr_gpu.cpp)）、Google Highway SIMD 分条滤波、桌面三阶段并发批导、`SQLite 3.54.1` WAL 统一存储（[edit_store_sqlite.cpp](../../lutools/src/core/edit_store_sqlite.cpp)）与 `RFB1` 二进制 TLV 参数通道（[params_binary_tlv.h](../../lutools/src/core/params_binary_tlv.h)）。
+- **性能与存储重构（`v0.15.0`）**：Metal（含嵌入式预编译 `.metallib`）/ D3D11 / GLES 3.1 全驻留 SDR GPU 管线、`DisplayBuffer` 与 1:1 `ViewportROI` 上 GPU、三端 HDR GPU 加速（[hdr_gpu.cpp](../../lutools/src/gpu/hdr_gpu.cpp)）、Google Highway SIMD 分条滤波、桌面三阶段并发批导、`SQLite 3.54.1` WAL 统一存储（[edit_store_sqlite.cpp](../../lutools/src/domain/store/edit_store_sqlite.cpp)）与 `RFB1` 二进制 TLV 参数通道（[params_binary_tlv.h](../../lutools/src/domain/recipe/params_binary_tlv.h)）。
 
 ---
 

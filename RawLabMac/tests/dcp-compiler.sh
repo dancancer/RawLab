@@ -4,7 +4,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 source "$ROOT/RawLabMac/tests/lib/compile.sh"
 rawlab_mac_test_init
 rawlab_mac_make_temp_dir OUT rawlab-dcp-compiler
-for source in core/dcp_compiler ffi/dcp_compiler_c; do
+for source in domain/color/dcp_compiler ffi/dcp_compiler_c; do
     rawlab_mac_clangxx -std=c++17 -O2 \
         -I "$ROOT/lutools/include" -I "$ROOT/lutools/third_party" \
         -c "$ROOT/lutools/src/$source.cpp" -o "$OUT/$(basename "$source").o"

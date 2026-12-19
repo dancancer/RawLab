@@ -13,7 +13,7 @@ SMOKE_SCRIPT = ROOT / "scripts/release/smoke-windows-gpu.ps1"
 BUILD_SCRIPT = ROOT / "RawLabWindows/build.ps1"
 BUILD_CHECKS = ROOT / "RawLabWindows/tests/BuildScriptChecks.ps1"
 GATE_HOST_CPP = ROOT / "RawLabWindows/tests/native/vram_gate_host.cpp"
-SIMULATED_VRAM_H = ROOT / "lutools/src/gpu/simulated_vram.h"
+SIMULATED_VRAM_H = ROOT / "lutools/src/base/simulated_vram.h"
 
 CHECKED_PS1_SCRIPTS = (BUILD_SCRIPT, GATE_SCRIPT, SMOKE_SCRIPT, BUILD_CHECKS)
 

@@ -1,5 +1,5 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/photo_tone_curve.h"
+#include "domain/tone/photo_tone_curve.h"
 #include "native_gpu_test_support.h"
 #include <algorithm>
 #include <cmath>

@@ -60,7 +60,7 @@ if(NOT COMMAND _rawlab_add_test)
                     if(_RAWLAB_ARG_SOURCES AND TARGET rawlab_cpu_executor
                             AND NOT "sony2fuji_core" IN_LIST _RAWLAB_ARG_LIBRARIES
                             AND NOT "rawlab_cpu_executor" IN_LIST _RAWLAB_ARG_LIBRARIES
-                            AND _RAWLAB_ARG_SOURCES MATCHES "src/(core|gpu|platform|ai)/")
+                            AND _RAWLAB_ARG_SOURCES MATCHES "src/(base|platform|codecs|domain|backends|pipeline|gpu)/")
                         target_link_libraries("${_rawlab_tgt}" PRIVATE rawlab_cpu_executor)
                     endif()
                 endif()
@@ -75,7 +75,7 @@ include_directories(
     ${LIBRAW_INCLUDE_DIRS}
 )
 
-add_library(rawlab_cpu_executor STATIC src/core/cpu_executor.cpp)
+add_library(rawlab_cpu_executor STATIC src/base/cpu_executor.cpp)
 target_compile_features(rawlab_cpu_executor PUBLIC cxx_std_17)
 if(MSVC)
     target_compile_options(rawlab_cpu_executor PRIVATE /W4 /O2 /utf-8)
@@ -86,118 +86,132 @@ endif()
 
 # 核心库源文件
 set(CORE_SOURCES
-    src/core/lut_parser.cpp
-    src/core/lut_compatibility.cpp
-    src/core/lut_preview_comparison.cpp
-    src/core/lut_applicator.cpp
-    src/core/lut_hwy.cpp
-    src/core/dcp_look.cpp
-    src/core/dcp_compiler.cpp
-    src/core/camera_input_profile.cpp
-    src/core/color_converter.cpp
-    src/core/photo_color_hwy.cpp
-    src/core/raw_processor.cpp
-    src/core/file_path.cpp
-    src/core/file_detect.cpp
-    src/core/image_encoder.cpp
-    src/core/jpeg_size_estimate.cpp
-    src/core/raw_focus_point.cpp
-    src/core/x3f_processor.cpp
-    src/core/lens_correction.cpp
-    src/core/display_lens_correction.cpp
-    src/core/chroma_denoise.cpp
-    src/core/noise_aware_sharpen.cpp
-    src/core/wavelet_denoise.cpp
-    src/core/noise_model.cpp
-    src/core/capture_sharpening.cpp
-    src/core/dual_demosaic_weight.cpp
-    src/core/eaw_hwy.cpp
-    src/core/simd_hwy.cpp
-    src/core/photo_effects.cpp
-    src/core/photo_geometry.cpp
-    src/core/inspection_overlay.cpp
-    src/core/scopes.cpp
-    src/core/hdr_rendering.cpp
-    src/core/hdr_hwy.cpp
-    src/core/hdr_pipeline.cpp
-    src/core/hdr_detail.cpp
-    src/core/hdr_display.cpp
-    src/core/hdr_look.cpp
-    src/core/photo_color.cpp
-    src/core/photo_tone_controls.cpp
-    src/core/photo_basic_controls_v3.cpp
-    src/core/processing_migration.cpp
-    src/core/photo_atmosphere.cpp
-    src/core/photo_color_grading.cpp
-    src/core/photo_calibration.cpp
-    src/core/photo_point_color.cpp
-    src/core/photo_selective_color.cpp
-    src/core/photo_bw_mixer.cpp
-    src/core/photo_sharpen_v2.cpp
-    src/core/photo_defringe.cpp
-    src/core/photo_film_optics.cpp
-    src/core/analog_registry.cpp
-    src/core/analog_loader.cpp
-    src/core/photo_local_masks.cpp
-    src/core/photo_spot_heal.cpp
-    src/core/photo_tone_curve.cpp
-    src/core/white_balance.cpp
-    src/core/preview_exposure.cpp
-    src/core/rendered_dng.cpp
-    src/core/icc_profiles.cpp
-    src/core/tiff_metadata.cpp
-    src/core/tiff_encoder.cpp
-    src/core/pinned_source_file.cpp
-    src/core/atomic_output_transaction.cpp
-    src/core/render_params.cpp
-    src/core/edit_recipe_json.cpp
-    src/core/edit_recipe_params_convert.cpp
-    src/core/edit_recipe_validate.cpp
-    src/core/params_binary_tlv.cpp
-    src/core/edit_store_android_props.cpp
-    src/core/edit_store_sqlite_raii.cpp
-    src/core/edit_store_legacy_canon.cpp
-    src/core/edit_store_strict_json.cpp
-    src/core/edit_store_sqlite.cpp
-    src/core/edit_store_gui_bridge.cpp
-    src/core/gui_store.cpp
-    src/core/gui_store_validation.cpp
-    src/core/gui_store_macos.cpp
-    src/core/gui_store_windows.cpp
+    src/domain/color/lut_parser.cpp
+    src/domain/color/lut_compatibility.cpp
+    src/domain/color/lut_preview_comparison.cpp
+    src/domain/color/lut_applicator.cpp
+    src/backends/cpu_hwy/lut_hwy.cpp
+    src/domain/color/dcp_look.cpp
+    src/domain/color/dcp_compiler.cpp
+    src/domain/color/camera_input_profile.cpp
+    src/domain/color/color_converter.cpp
+    src/backends/cpu_hwy/photo_color_hwy.cpp
+    src/codecs/raw/raw_processor.cpp
+    src/codecs/raw/raw_processor_decode.cpp
+    src/codecs/raw/raw_processor_roi.cpp
+    src/codecs/raw/raw_processor_metadata.cpp
+    src/codecs/raw/file_path.cpp
+    src/codecs/raster/file_detect.cpp
+    src/codecs/raster/image_encoder.cpp
+    src/codecs/raster/jpeg_size_estimate.cpp
+    src/domain/geometry/raw_focus_point.cpp
+    src/codecs/raw/x3f_processor.cpp
+    src/domain/geometry/lens_correction.cpp
+    src/domain/geometry/display_lens_correction.cpp
+    src/pipeline/sdr/chroma_denoise.cpp
+    src/pipeline/sdr/noise_aware_sharpen.cpp
+    src/pipeline/sdr/wavelet_denoise.cpp
+    src/base/luma_noise_model.cpp
+    src/domain/effects/noise_model.cpp
+    src/codecs/raw/capture_sharpening.cpp
+    src/codecs/raw/dual_demosaic_weight.cpp
+    src/backends/cpu_hwy/eaw_hwy.cpp
+    src/backends/cpu_hwy/simd_hwy.cpp
+    src/domain/effects/photo_effects.cpp
+    src/domain/geometry/photo_geometry.cpp
+    src/domain/geometry/inspection_overlay.cpp
+    src/domain/color/scopes.cpp
+    src/pipeline/hdr/hdr_rendering.cpp
+    src/base/hdr_sdr_bridge.cpp
+    src/backends/cpu_hwy/hdr_hwy.cpp
+    src/pipeline/hdr/hdr_pipeline.cpp
+    src/pipeline/hdr/hdr_detail.cpp
+    src/pipeline/hdr/hdr_display.cpp
+    src/domain/hdr/hdr_look.cpp
+    src/domain/color/photo_color.cpp
+    src/domain/tone/photo_tone_controls.cpp
+    src/domain/tone/photo_basic_controls_v3.cpp
+    src/domain/recipe/processing_migration.cpp
+    src/domain/effects/photo_atmosphere.cpp
+    src/domain/color/photo_color_grading.cpp
+    src/domain/color/photo_calibration.cpp
+    src/domain/color/photo_point_color.cpp
+    src/domain/color/photo_selective_color.cpp
+    src/domain/color/photo_bw_mixer.cpp
+    src/domain/effects/photo_sharpen_v2.cpp
+    src/domain/effects/photo_defringe.cpp
+    src/domain/effects/photo_film_optics.cpp
+    src/pipeline/sdr/analog_registry.cpp
+    src/pipeline/sdr/analog_loader.cpp
+    src/domain/effects/photo_local_masks.cpp
+    src/domain/effects/photo_spot_heal.cpp
+    src/domain/tone/photo_tone_curve.cpp
+    src/codecs/raw/white_balance.cpp
+    src/codecs/raw/preview_exposure.cpp
+    src/codecs/raw/rendered_dng.cpp
+    src/codecs/raster/icc_profiles.cpp
+    src/codecs/raster/tiff_metadata.cpp
+    src/codecs/raster/tiff_encoder.cpp
+    src/base/pinned_source_file.cpp
+    src/base/atomic_output_transaction.cpp
+    src/domain/recipe/render_params.cpp
+    src/domain/recipe/edit_recipe_json.cpp
+    src/domain/recipe/edit_recipe_params_convert.cpp
+    src/domain/recipe/edit_recipe_validate.cpp
+    src/domain/recipe/params_binary_tlv.cpp
+    src/domain/store/edit_store_android_props.cpp
+    src/domain/store/edit_store_sqlite_raii.cpp
+    src/domain/store/edit_store_legacy_canon.cpp
+    src/domain/store/edit_store_strict_json.cpp
+    src/domain/store/edit_store_sqlite.cpp
+    src/domain/store/edit_store_sqlite_migrate.cpp
+    src/domain/store/edit_store_sqlite_snapshots.cpp
+    src/domain/store/edit_store_sqlite_presets.cpp
+    src/domain/store/edit_store_sqlite_edits.cpp
+    src/domain/store/edit_store_gui_bridge.cpp
+    src/domain/store/gui_store.cpp
+    src/domain/store/gui_store_validation.cpp
+    src/domain/store/gui_store_macos.cpp
+    src/domain/store/gui_store_windows.cpp
     src/platform/file_lock.cpp
-    src/core/image_header_probe.cpp
-    src/core/photo_pipeline_look.cpp
-    src/core/photo_pipeline_post_look.cpp
-    src/core/photo_pipeline_stages.cpp
-    src/core/hsl_probe.cpp
-    src/core/agent_scopes.cpp
-    src/core/bsh_diagnostics.cpp
-    src/core/gpu_admission.cpp
-    src/core/gpu_execution_plan.cpp
-    src/core/photo_gpu_stages.cpp
-    src/gpu/gpu_memory_budget.cpp
-    src/core/pipeline.cpp
-    src/core/pipeline_helpers.cpp
-    src/core/pipeline_state.cpp
-    src/core/pipeline_query.cpp
-    src/core/pipeline_raw.cpp
-    src/core/pipeline_roi.cpp
-    src/core/pipeline_render.cpp
-    src/core/pipeline_gpu_dispatch.cpp
-    src/core/pipeline_probes.cpp
-    src/core/pipeline_lens.cpp
-    src/core/pipeline_ai.cpp
-    src/core/pipeline_x3f.cpp
-    src/core/pipeline_geometry.cpp
-    src/core/pipeline_io.cpp
-    src/core/viewport_pyramid.cpp
-    src/core/sony_ptpip.cpp
-    src/core/sony_ptpip_session.cpp
-    src/core/adjustment_transfer.cpp
-    src/core/xmp_import.cpp
-    src/core/ai_model_package.cpp
-    src/core/batch_journal.cpp
-    src/core/diagnostics.cpp
+    src/platform/host_memory_budget.cpp
+    src/codecs/raster/image_header_probe.cpp
+    src/pipeline/sdr/photo_pipeline_look.cpp
+    src/pipeline/sdr/photo_pipeline_post_look.cpp
+    src/pipeline/sdr/photo_pipeline_stages.cpp
+    src/domain/color/hsl_probe.cpp
+    src/domain/recipe/agent_scopes.cpp
+    src/domain/recipe/bsh_diagnostics.cpp
+    src/pipeline/sdr/gpu_admission.cpp
+    src/pipeline/sdr/gpu_capabilities.cpp
+    src/pipeline/hdr/hdr_gpu_facade.cpp
+    src/domain/gpu_plan/gpu_execution_plan.cpp
+    src/domain/gpu_plan/photo_gpu_stages.cpp
+    src/base/gpu_memory_budget.cpp
+    src/pipeline/sdr/pipeline.cpp
+    src/pipeline/sdr/pipeline_helpers.cpp
+    src/pipeline/sdr/pipeline_state.cpp
+    src/pipeline/sdr/pipeline_query.cpp
+    src/pipeline/sdr/pipeline_raw.cpp
+    src/pipeline/sdr/pipeline_roi.cpp
+    src/pipeline/sdr/pipeline_render.cpp
+    src/pipeline/sdr/pipeline_gpu_dispatch.cpp
+    src/pipeline/sdr/pipeline_probes.cpp
+    src/pipeline/sdr/pipeline_lens.cpp
+    src/pipeline/sdr/pipeline_ai.cpp
+    src/pipeline/sdr/pipeline_x3f.cpp
+    src/pipeline/sdr/pipeline_geometry.cpp
+    src/pipeline/sdr/pipeline_io.cpp
+    src/domain/geometry/viewport_pyramid.cpp
+    src/pipeline/tether/sony_ptpip.cpp
+    src/pipeline/tether/sony_ptpip_session.cpp
+    src/domain/recipe/adjustment_transfer.cpp
+    src/domain/recipe/adjustment_transfer_payload.cpp
+    src/domain/recipe/adjustment_transfer_apply.cpp
+    src/codecs/raster/xmp_import.cpp
+    src/domain/store/ai_model_package.cpp
+    src/domain/store/batch_journal.cpp
+    src/domain/store/diagnostics.cpp
     src/ffi/session_registry.cpp
     src/ffi/capabilities_ffi.cpp
     src/ffi/file_detect_c.cpp
@@ -215,13 +229,15 @@ set(CORE_SOURCES
     src/ffi/capture_metadata_c.cpp
     src/ffi/raw_focus_point_c.cpp
     src/ffi/sony2fuji_hdr.cpp
+    src/ffi/sony2fuji_hdr_render.cpp
+    src/ffi/sony2fuji_hdr_export.cpp
     src/ffi/store_c.cpp
     src/ffi/dcp_compiler_c.cpp
     src/ffi/camera_input_profile_c.cpp
     src/ffi/lut_compatibility_c.cpp
     src/ffi/xmp_c.cpp
     src/gpu/lut_gpu.cpp
-    src/gpu/image_stats.cpp
+    src/base/image_stats.cpp
     src/gpu/denoise.cpp
     src/gpu/compute_denoise.cpp
     src/gpu/eaw_gpu.cpp
@@ -229,30 +245,30 @@ set(CORE_SOURCES
 )
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     # P3 的硬阈值需与冻结的 float32 分步计算一致，避免 FMA 改变分支。
-    set_source_files_properties(src/core/noise_aware_sharpen.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+    set_source_files_properties(src/pipeline/sdr/noise_aware_sharpen.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
     # HDR 显示统计与映射须与客户端原逐步舍入及 GPU 着色器一致（GCC 不识别源码内 pragma）。
-    set_source_files_properties(src/core/hdr_display.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+    set_source_files_properties(src/pipeline/hdr/hdr_display.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 elseif(MSVC)
-    set_source_files_properties(src/core/noise_aware_sharpen.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
+    set_source_files_properties(src/pipeline/sdr/noise_aware_sharpen.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
 endif()
 if(WIN32)
-    list(APPEND CORE_SOURCES src/platform/display_image_windows.cpp)
+    list(APPEND CORE_SOURCES src/codecs/raster/display_image_windows.cpp)
 else()
-    list(APPEND CORE_SOURCES src/platform/display_image.cpp)
+    list(APPEND CORE_SOURCES src/codecs/raster/display_image.cpp)
 endif()
 if(APPLE)
-    list(APPEND CORE_SOURCES src/platform/hdr_image_apple.mm)
-    set_source_files_properties(src/platform/hdr_image_apple.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc -Werror=unguarded-availability")
+    list(APPEND CORE_SOURCES src/codecs/hdr/hdr_image_apple.mm)
+    set_source_files_properties(src/codecs/hdr/hdr_image_apple.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc -Werror=unguarded-availability")
 else()
-    list(APPEND CORE_SOURCES src/platform/hdr_image_portable.cpp src/platform/hdr_heif.cpp src/platform/hdr_heif_color.cpp src/platform/hdr_metadata.cpp)
+    list(APPEND CORE_SOURCES src/codecs/hdr/hdr_image_portable.cpp src/codecs/hdr/hdr_heif.cpp src/codecs/hdr/hdr_heif_color.cpp src/codecs/hdr/hdr_metadata.cpp)
 endif()
-list(APPEND CORE_SOURCES src/core/jpeg_mpf.cpp src/core/hdr_jpeg.cpp
-    src/core/proraw_source.cpp src/core/hdr_storage.cpp src/core/hdr_stream.cpp)
+list(APPEND CORE_SOURCES src/codecs/hdr/jpeg_mpf.cpp src/codecs/hdr/hdr_jpeg.cpp
+    src/codecs/raw/proraw_source.cpp src/codecs/hdr/hdr_storage.cpp src/pipeline/hdr/hdr_stream.cpp)
 
 if(SONY2FUJI_ENABLE_GPU)
     if(WIN32)
         list(APPEND CORE_SOURCES src/gpu/d3d11_photo.cpp src/gpu/d3d11_denoise.cpp src/gpu/d3d11_hdr.cpp
-            src/gpu/d3d11_allocator.cpp)
+            src/gpu/d3d11_allocator.cpp src/gpu/dxgi_adapter_policy.cpp)
         add_compile_definitions(SONY2FUJI_ENABLE_D3D11)
     endif()
     if(APPLE)
@@ -440,7 +456,7 @@ if(BUILD_CLI)
     add_executable(rawlab_lut_probe tools/lut_contract_probe.cpp)
     target_include_directories(rawlab_lut_probe PRIVATE third_party)
     target_link_libraries(rawlab_lut_probe sony2fuji_core)
-    add_executable(sony2fuji_cli src/cli/main.cpp src/cli/agent_commands.cpp src/cli/bsh_cli_report.cpp src/cli/raw_info.cpp)
+    add_executable(sony2fuji_cli src/cli/main.cpp src/cli/agent_commands.cpp src/cli/agent_commands_hdr.cpp src/cli/agent_commands_inspect.cpp src/cli/agent_commands_ops.cpp src/cli/bsh_cli_report.cpp src/cli/raw_info.cpp)
     if(SONY2FUJI_ENABLE_DNGSDK)
         target_compile_definitions(sony2fuji_cli PRIVATE SONY2FUJI_ENABLE_DNGSDK)
     endif()
@@ -480,7 +496,7 @@ endif()
 include(cmake/ai-denoise.cmake)
 
 if(TARGET rawlab_dualdn_core)
-    target_sources(rawlab_dualdn_core PRIVATE src/core/atomic_output_transaction.cpp)
+    target_sources(rawlab_dualdn_core PRIVATE src/base/atomic_output_transaction.cpp)
 endif()
 
 if(BUILD_TESTING)

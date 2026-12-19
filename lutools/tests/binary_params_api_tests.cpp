@@ -1,9 +1,9 @@
 #include "test_harness.h"
 
-#include "core/edit_recipe_params.h"
-#include "core/hdr_pipeline.h"
-#include "core/params_binary_tlv.h"
-#include "core/pipeline.h"
+#include "domain/recipe/edit_recipe_params.h"
+#include "pipeline/hdr/hdr_pipeline.h"
+#include "domain/recipe/params_binary_tlv.h"
+#include "pipeline/sdr/pipeline.h"
 #include "ffi/session_internal.h"
 #include "gpu/hdr_gpu.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"

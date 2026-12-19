@@ -4,16 +4,16 @@
 #include <hwy/highway.h>
 
 #include "test_harness.h"
-#include "core/eaw_hwy.h"
-#include "core/hdr_half.h"
-#include "core/hdr_hwy.h"
-#include "core/hdr_resample.h"
-#include "core/hdr_srgb_lut.h"
-#include "core/lut_hwy.h"
-#include "core/lut_interpolation.h"
-#include "core/photo_color_hwy.h"
-#include "core/photo_rendering.h"
-#include "core/simd_float.h"
+#include "backends/cpu_hwy/eaw_hwy.h"
+#include "base/hdr_half.h"
+#include "backends/cpu_hwy/hdr_hwy.h"
+#include "base/hdr_resample.h"
+#include "base/hdr_srgb_lut.h"
+#include "backends/cpu_hwy/lut_hwy.h"
+#include "domain/color/lut_interpolation.h"
+#include "backends/cpu_hwy/photo_color_hwy.h"
+#include "domain/color/photo_rendering.h"
+#include "base/simd_float.h"
 #include "sony2fuji/color_converter.h"
 
 #include <algorithm>

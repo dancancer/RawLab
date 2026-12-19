@@ -3,12 +3,12 @@
 #include "sony2fuji/pixel_limits.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/gpu/lut_gpu.h"
-#include "core/preview_exposure.h"
-#include "core/pipeline.h"
-#include "core/quantize_dither.h"
-#include "core/photo_rendering.h"
-#include "core/photo_lut.h"
-#include "core/render_params.h"
+#include "codecs/raw/preview_exposure.h"
+#include "pipeline/sdr/pipeline.h"
+#include "base/quantize_dither.h"
+#include "domain/color/photo_rendering.h"
+#include "domain/color/photo_lut.h"
+#include "domain/recipe/render_params.h"
 // WR-01 后核心不再编译 stb_image_write 实现；测试保留 stb 作旧实现参考编码器。
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #ifdef _WIN32
@@ -17,7 +17,7 @@
 #include "stb_image_write.h"
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
-#include "core/processing_cancellation.h"
+#include "base/processing_cancellation.h"
 #include <cerrno>
 #include <cmath>
 #include <csetjmp>
@@ -49,10 +49,10 @@
 #include <pthread.h>
 #endif
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
-#include "ai/dualdn_cache.h"
-#include "ai/model_package.h"
-#include "ai/network_graph.h"
-#include "ai/directml_device.h"
+#include "backends/ai/dualdn_cache.h"
+#include "backends/ai/model_package.h"
+#include "backends/ai/network_graph.h"
+#include "backends/ai/directml_device.h"
 #include <nlohmann/json.hpp>
 #include <optional>
 #endif

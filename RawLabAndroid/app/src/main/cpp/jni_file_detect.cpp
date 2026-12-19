@@ -1,5 +1,5 @@
 #include "jni_internal.h"
-#include "core/file_detect.h"
+#include "codecs/raster/file_detect.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
 #include <algorithm>

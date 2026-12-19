@@ -1,11 +1,11 @@
 #include "test_harness.h"
-#include "core/gpu_execution_plan.h"
-#include "core/photo_gpu_stages.h"
-#include "core/render_params.h"
-#include "core/sdr_memory_admission.h"
-#include "gpu/gpu_memory_budget.h"
-#include "gpu/stage_footprint.h"
-#include "platform/hdr_image.h"
+#include "domain/gpu_plan/gpu_execution_plan.h"
+#include "domain/gpu_plan/photo_gpu_stages.h"
+#include "domain/recipe/render_params.h"
+#include "platform/sdr_memory_admission.h"
+#include "base/gpu_memory_budget.h"
+#include "domain/gpu_plan/stage_footprint.h"
+#include "codecs/hdr/hdr_image.h"
 
 #if defined(__APPLE__)
 #include <TargetConditionals.h>

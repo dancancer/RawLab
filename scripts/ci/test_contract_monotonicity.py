@@ -4,6 +4,10 @@ Prevents PRs or local changes from loosening ratchet watermarks, raising known
 divergence ceilings, weakening `divergence_policy`, or expanding exemption
 ledgers relative to the diff base (`RAWLAB_CONTRACT_BASE`, `merge-base`,
 `HEAD^1`, or `HEAD` for uncommitted local edits).
+
+Note on `.github/workflows/ci.yml` (`fetch-depth: 2`): `push` and PR checks rely
+on squash/merge commits so file renames remain atomic `R` entries in `HEAD^..HEAD`
+without requiring deeper history clones.
 """
 
 from __future__ import annotations
@@ -357,6 +361,95 @@ def _is_number(val) -> bool:
     return isinstance(val, (int, float)) and not isinstance(val, bool)
 
 
+def _renamed_paths(repo_root: Path, effective_base: str) -> dict[str, str]:
+    """Return {old_path: new_path} renames between `effective_base` and working tree.
+
+    Fail-closed against copy disguises: enables rename + rewrite breaking (`-B`)
+    with unlimited rename limit and 25% similarity WITHOUT `-C` (`--find-copies`),
+    so split+moved files (~36-38% byte similarity) and collision/swap renames
+    (`git rm existing && git mv old existing`, `A <-> B`) track as `R` while
+    duplicated/copied files never inherit old watermarks.
+    """
+    proc = subprocess.run(
+        [
+            "git",
+            "-c",
+            "diff.renames=true",
+            "-c",
+            "diff.renameLimit=0",
+            "diff",
+            "-B",
+            "--find-renames=25%",
+            "--diff-filter=R",
+            "--name-status",
+            "-z",
+            effective_base,
+        ],
+        cwd=repo_root,
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"git rename diff against {effective_base!r} failed: {proc.stderr.decode(errors='replace')}")
+    tokens = [tok for tok in proc.stdout.split(b"\0") if tok]
+    if len(tokens) % 3 != 0:
+        raise RuntimeError(f"Malformed git rename diff output ({len(tokens)} NUL tokens)")
+    renames: dict[str, str] = {}
+    for idx in range(0, len(tokens), 3):
+        status = tokens[idx].decode("utf-8", errors="surrogateescape")
+        old_path = tokens[idx + 1].decode("utf-8", errors="surrogateescape")
+        new_path = tokens[idx + 2].decode("utf-8", errors="surrogateescape")
+        if not status.startswith("R"):
+            raise RuntimeError(f"Unexpected status {status!r} in --diff-filter=R output")
+        renames[old_path] = new_path
+    return renames
+
+
+def _remap_flat_map(base_map: dict, renames: dict[str, str]) -> dict:
+    remapped: dict = {}
+    for path, val in base_map.items():
+        if path not in renames:
+            remapped[path] = val
+    for old_path, new_path in renames.items():
+        if old_path not in base_map:
+            continue
+        old_val = base_map[old_path]
+        if new_path in remapped and _is_number(remapped[new_path]) and _is_number(old_val):
+            remapped[new_path] = min(remapped[new_path], old_val)
+        else:
+            remapped[new_path] = old_val
+    return remapped
+
+
+def _merge_fn_maps(existing, incoming):
+    if not isinstance(incoming, dict):
+        return incoming
+    if not isinstance(existing, dict):
+        return dict(incoming)
+    merged = dict(existing)
+    for fn_name, old_cap in incoming.items():
+        if fn_name in merged and _is_number(merged[fn_name]) and _is_number(old_cap):
+            merged[fn_name] = min(merged[fn_name], old_cap)
+        else:
+            merged[fn_name] = old_cap
+    return merged
+
+
+def _remap_nested_function_map(base_files: dict, renames: dict[str, str]) -> dict:
+    remapped: dict = {}
+    for fpath, fn_map in base_files.items():
+        if fpath not in renames:
+            remapped[fpath] = dict(fn_map) if isinstance(fn_map, dict) else fn_map
+    for old_path, new_path in renames.items():
+        if old_path not in base_files:
+            continue
+        old_fns = base_files[old_path]
+        if new_path in remapped:
+            remapped[new_path] = _merge_fn_maps(remapped[new_path], old_fns)
+        else:
+            remapped[new_path] = dict(old_fns) if isinstance(old_fns, dict) else old_fns
+    return remapped
+
+
 def _check_numeric_map_monotonic(rel: str, section: str, base_map: dict, cur_map: dict) -> list[str]:
     errors: list[str] = []
     added = sorted(set(cur_map) - set(base_map))
@@ -371,8 +464,22 @@ def _check_numeric_map_monotonic(rel: str, section: str, base_map: dict, cur_map
     return errors
 
 
-def _check_ratchet_json(rel: str, base_doc: dict, cur_doc: dict) -> list[str]:
+def _check_ratchet_json(
+    rel: str,
+    base_doc: dict,
+    cur_doc: dict,
+    renames: dict[str, str] | None = None,
+) -> list[str]:
     errors: list[str] = []
+    rename_map = renames or {}
+    remap_sections = {
+        "scripts/ci/source-size-ratchet.json": {"oversized_files"},
+        "scripts/ci/architecture-boundaries-ratchet.json": {
+            "legacy_experiments_refs",
+            "legacy_pixel_loops",
+            "legacy_color_matrices",
+        },
+    }.get(rel, set())
     for key, base_val in base_doc.items():
         if key in {
             "oversized_files",
@@ -401,12 +508,21 @@ def _check_ratchet_json(rel: str, base_doc: dict, cur_doc: dict) -> list[str]:
         "legacy_color_matrices",
     ):
         if flat_section in base_doc and flat_section in cur_doc:
+            effective_base_map = (
+                _remap_flat_map(base_doc[flat_section], rename_map)
+                if flat_section in remap_sections and rename_map
+                else base_doc[flat_section]
+            )
             errors.extend(
-                _check_numeric_map_monotonic(rel, flat_section, base_doc[flat_section], cur_doc[flat_section])
+                _check_numeric_map_monotonic(rel, flat_section, effective_base_map, cur_doc[flat_section])
             )
 
     if "oversized_functions" in base_doc and "oversized_functions" in cur_doc:
-        base_files = base_doc["oversized_functions"]
+        base_files = (
+            _remap_nested_function_map(base_doc["oversized_functions"], rename_map)
+            if rel == "scripts/ci/source-size-ratchet.json" and rename_map
+            else base_doc["oversized_functions"]
+        )
         cur_files = cur_doc["oversized_functions"]
         added_files = sorted(set(cur_files) - set(base_files))
         if added_files:
@@ -678,6 +794,7 @@ def check_monotonicity(repo_root: Path, base_rev: str | None) -> list[str]:
         return []
 
     base_texts = _read_base_texts(repo_root, effective_base, changed_guarded)
+    renames = _renamed_paths(repo_root, effective_base) if any(rel in changed_guarded for rel in RATCHET_JSON_FILES) else {}
     errors: list[str] = []
 
     def load_pair(rel: str) -> tuple[str | None, str | None]:
@@ -693,7 +810,7 @@ def check_monotonicity(repo_root: Path, base_rev: str | None) -> list[str]:
     for rel in RATCHET_JSON_FILES:
         base_text, cur_text = load_pair(rel)
         if base_text is not None and cur_text is not None:
-            errors.extend(_check_ratchet_json(rel, json.loads(base_text), json.loads(cur_text)))
+            errors.extend(_check_ratchet_json(rel, json.loads(base_text), json.loads(cur_text), renames=renames))
 
     base_spec, cur_spec = load_pair(ADJUSTMENT_FIELDS_SPEC)
     if base_spec is not None and cur_spec is not None:
@@ -1165,6 +1282,302 @@ class ContractMonotonicityTests(unittest.TestCase):
             no_ratchet_base = _git_commit_tracked(repo, "without ratchet")
             ratchet.write_text(orig_ratchet, encoding="utf-8")
             self.assertEqual(check_monotonicity(repo, no_ratchet_base), [])
+
+    def test_rename_aware_ratchet_tracking_is_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="rawlab-rgov1-rename-") as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            files = _synthetic_base_files()
+            # Provide sufficiently distinct multi-line tracked files for 50%+ rename detection (no -C).
+            src_body = "".join(f"int f_line_{i}(int x) {{ return x + {i}; }}\n" for i in range(40))
+            arch_body = "".join(f"let matrix_row_{i} = [{i}, {i + 1}, {i + 2}]\n" for i in range(30))
+            loop_body = "".join(f"let loop_step_{i} = {i} * 2\n" for i in range(30))
+            ref_body = "".join(f"let exp_ref_{i} = \"experiments/hamada_{i}\"\n" for i in range(30))
+            collision_old = "".join(f"int old_col_{i}(int v) {{ return v + {i}; }}\n" for i in range(30))
+            collision_new = "".join(f"int new_col_{i}(int v) {{ return v + {i}; }}\n" for i in range(30))
+
+            files["lutools/src/core/alpha.cpp"] = src_body
+            # Simulate a split+moved ~33% similarity file (below 50%, >= 25%).
+            split_body = "".join(f"int s_line_{i}(int x) {{ return x * {i}; }}\n" for i in range(60))
+            files["lutools/src/core/split_moved.cpp"] = split_body
+            files["Shared/RawLabKit/ToneCurve.swift"] = arch_body
+            files["Shared/RawLabKit/HDRDisplay.swift"] = loop_body
+            files["Shared/RawLabKit/MasterRecipe.swift"] = ref_body
+            files["lutools/src/core/collision_old.cpp"] = collision_old
+            files["lutools/src/domain/collision_new.cpp"] = collision_new
+            files["scripts/ci/source-size-ratchet.json"] = json.dumps(
+                {
+                    "schema_version": 1,
+                    "max_file_lines": 800,
+                    "max_function_lines": 150,
+                    "shrink_step_file_lines": 100,
+                    "shrink_step_function_lines": 50,
+                    "oversized_files": {
+                        "lutools/src/core/alpha.cpp": 1200,
+                        "lutools/src/core/split_moved.cpp": 1400,
+                        "lutools/src/core/collision_old.cpp": 900,
+                        "lutools/src/domain/collision_new.cpp": 1100,
+                    },
+                    "oversized_functions": {
+                        "lutools/src/core/alpha.cpp": {"renderAlpha": 300},
+                        "lutools/src/core/collision_old.cpp": {"fnShared": 220, "fnOld": 180},
+                        "lutools/src/domain/collision_new.cpp": {"fnShared": 260},
+                    },
+                },
+                indent=2,
+            )
+            files["scripts/ci/architecture-boundaries-ratchet.json"] = json.dumps(
+                {
+                    "schema_version": 1,
+                    "legacy_experiments_refs": {"Shared/RawLabKit/MasterRecipe.swift": 1},
+                    "legacy_pixel_loops": {"Shared/RawLabKit/HDRDisplay.swift": 2},
+                    "legacy_color_matrices": {"Shared/RawLabKit/ToneCurve.swift": 3},
+                },
+                indent=2,
+            )
+            for rel, content in files.items():
+                path = repo / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            base = _git_commit_all(repo, "base")
+
+            # 1. Pure git mv preserves or lowers watermarks cleanly across source-size and architecture ratchets.
+            (repo / "lutools/src/domain").mkdir(parents=True, exist_ok=True)
+            subprocess.run(
+                ["git", "mv", "lutools/src/core/alpha.cpp", "lutools/src/domain/alpha.cpp"],
+                cwd=repo,
+                check=True,
+            )
+            subprocess.run(
+                ["git", "mv", "lutools/src/core/split_moved.cpp", "lutools/src/domain/split_moved.cpp"],
+                cwd=repo,
+                check=True,
+            )
+            (repo / "lutools/src/domain/split_moved.cpp").write_text(
+                "".join(f"int s_line_{i}(int x) {{ return x * {i}; }}\n" for i in range(20)),
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "add", "lutools/src/domain/split_moved.cpp"], cwd=repo, check=True)
+            (repo / "Shared/NewKit").mkdir(parents=True, exist_ok=True)
+            for f_old, f_new in (
+                ("Shared/RawLabKit/MasterRecipe.swift", "Shared/NewKit/MasterRecipe.swift"),
+                ("Shared/RawLabKit/HDRDisplay.swift", "Shared/NewKit/HDRDisplay.swift"),
+                ("Shared/RawLabKit/ToneCurve.swift", "Shared/NewKit/ToneCurve.swift"),
+            ):
+                subprocess.run(["git", "mv", f_old, f_new], cwd=repo, check=True)
+
+            moved_source_ratchet = {
+                "schema_version": 1,
+                "max_file_lines": 800,
+                "max_function_lines": 150,
+                "shrink_step_file_lines": 100,
+                "shrink_step_function_lines": 50,
+                "oversized_files": {
+                    "lutools/src/domain/alpha.cpp": 1200,
+                    "lutools/src/domain/split_moved.cpp": 810,
+                    "lutools/src/core/collision_old.cpp": 900,
+                    "lutools/src/domain/collision_new.cpp": 1100,
+                },
+                "oversized_functions": {
+                    "lutools/src/domain/alpha.cpp": {"renderAlpha": 280},
+                    "lutools/src/core/collision_old.cpp": {"fnShared": 220, "fnOld": 180},
+                    "lutools/src/domain/collision_new.cpp": {"fnShared": 260},
+                },
+            }
+            moved_arch_ratchet = {
+                "schema_version": 1,
+                "legacy_experiments_refs": {"Shared/NewKit/MasterRecipe.swift": 1},
+                "legacy_pixel_loops": {"Shared/NewKit/HDRDisplay.swift": 2},
+                "legacy_color_matrices": {"Shared/NewKit/ToneCurve.swift": 3},
+            }
+            (repo / "scripts/ci/source-size-ratchet.json").write_text(
+                json.dumps(moved_source_ratchet, indent=2),
+                encoding="utf-8",
+            )
+            (repo / "scripts/ci/architecture-boundaries-ratchet.json").write_text(
+                json.dumps(moved_arch_ratchet, indent=2),
+                encoding="utf-8",
+            )
+            self.assertEqual(check_monotonicity(repo, base), [])
+            moved_sha = _git_commit_all(repo, "rename files")
+            self.assertEqual(check_monotonicity(repo, base), [])
+
+            # 2. Collision mapping takes min(old, new); higher collision watermark or raised renamed watermark fails RED.
+            collision_renames = {"lutools/src/core/collision_old.cpp": "lutools/src/domain/collision_new.cpp"}
+            ok_collision = json.loads(json.dumps(moved_source_ratchet))
+            ok_collision["oversized_files"].pop("lutools/src/core/collision_old.cpp")
+            ok_collision["oversized_files"]["lutools/src/domain/collision_new.cpp"] = 900
+            ok_collision["oversized_functions"].pop("lutools/src/core/collision_old.cpp")
+            ok_collision["oversized_functions"]["lutools/src/domain/collision_new.cpp"] = {"fnShared": 220, "fnOld": 180}
+            self.assertEqual(
+                _check_ratchet_json(
+                    "scripts/ci/source-size-ratchet.json",
+                    moved_source_ratchet,
+                    ok_collision,
+                    renames=collision_renames,
+                ),
+                [],
+            )
+            bad_col_doc = json.loads(json.dumps(ok_collision))
+            bad_col_doc["oversized_files"]["lutools/src/domain/collision_new.cpp"] = 1000
+            bad_col_doc["oversized_functions"]["lutools/src/domain/collision_new.cpp"]["fnShared"] = 250
+            col_errs = _check_ratchet_json(
+                "scripts/ci/source-size-ratchet.json",
+                moved_source_ratchet,
+                bad_col_doc,
+                renames=collision_renames,
+            )
+            self.assertTrue(any("collision_new.cpp" in e and "900 -> 1000" in e for e in col_errs), col_errs)
+            self.assertTrue(any("fnShared" in e and "220 -> 250" in e for e in col_errs), col_errs)
+
+            bad_raise = json.loads(json.dumps(moved_source_ratchet))
+            bad_raise["oversized_files"]["lutools/src/domain/alpha.cpp"] = 1201
+            bad_raise["oversized_functions"]["lutools/src/domain/alpha.cpp"]["renderAlpha"] = 301
+            (repo / "scripts/ci/source-size-ratchet.json").write_text(json.dumps(bad_raise, indent=2), encoding="utf-8")
+            errs = check_monotonicity(repo, base)
+            self.assertTrue(any("alpha.cpp" in e and "1200 -> 1201" in e for e in errs), errs)
+            self.assertTrue(any("renderAlpha" in e and "300 -> 301" in e for e in errs), errs)
+
+            # 3. Copy addition (NO -C) and unrenamed addition both fail RED.
+            subprocess.run(["git", "reset", "-q", "--hard", moved_sha], cwd=repo, check=True)
+            (repo / "lutools/src/domain/alpha_copy.cpp").write_text(src_body, encoding="utf-8")
+            (repo / "lutools/src/domain/brand_new.cpp").write_text("int fresh() { return 1; }\n", encoding="utf-8")
+            subprocess.run(["git", "add", "lutools/src/domain/alpha_copy.cpp", "lutools/src/domain/brand_new.cpp"], cwd=repo, check=True)
+            bad_add = json.loads(json.dumps(moved_source_ratchet))
+            bad_add["oversized_files"]["lutools/src/domain/alpha_copy.cpp"] = 900
+            bad_add["oversized_files"]["lutools/src/domain/brand_new.cpp"] = 850
+            bad_add["oversized_functions"]["lutools/src/domain/alpha_copy.cpp"] = {"renderAlpha": 200}
+            (repo / "scripts/ci/source-size-ratchet.json").write_text(json.dumps(bad_add, indent=2), encoding="utf-8")
+            bad_arch = json.loads(json.dumps(moved_arch_ratchet))
+            bad_arch["legacy_color_matrices"]["Shared/NewKit/Unrenamed.swift"] = 1
+            (repo / "scripts/ci/architecture-boundaries-ratchet.json").write_text(json.dumps(bad_arch, indent=2), encoding="utf-8")
+            add_errs = check_monotonicity(repo, base)
+            self.assertTrue(any("oversized_files" in e and "alpha_copy.cpp" in e and "brand_new.cpp" in e for e in add_errs), add_errs)
+            self.assertTrue(any("oversized_functions" in e and "alpha_copy.cpp" in e for e in add_errs), add_errs)
+            self.assertTrue(any("legacy_color_matrices" in e and "Unrenamed.swift" in e for e in add_errs), add_errs)
+
+    def test_rename_chains_swaps_and_git_collision_are_fail_closed(self) -> None:
+        # 1. Pure remap tests for chain (A -> B, B -> C) and swap (A <-> B) across flat & nested maps.
+        chain_renames = {"A.cpp": "B.cpp", "B.cpp": "C.cpp"}
+        base_flat = {"A.cpp": 900, "B.cpp": 1100, "Untouched.cpp": 850}
+        self.assertEqual(
+            _remap_flat_map(base_flat, chain_renames),
+            {"B.cpp": 900, "C.cpp": 1100, "Untouched.cpp": 850},
+        )
+        base_nested = {
+            "A.cpp": {"fnA": 200},
+            "B.cpp": {"fnB": 300},
+            "Untouched.cpp": {"fnU": 180},
+        }
+        self.assertEqual(
+            _remap_nested_function_map(base_nested, chain_renames),
+            {"B.cpp": {"fnA": 200}, "C.cpp": {"fnB": 300}, "Untouched.cpp": {"fnU": 180}},
+        )
+
+        swap_renames = {"A.cpp": "B.cpp", "B.cpp": "A.cpp"}
+        self.assertEqual(
+            _remap_flat_map(base_flat, swap_renames),
+            {"B.cpp": 900, "A.cpp": 1100, "Untouched.cpp": 850},
+        )
+        self.assertEqual(
+            _remap_nested_function_map(base_nested, swap_renames),
+            {"B.cpp": {"fnA": 200}, "A.cpp": {"fnB": 300}, "Untouched.cpp": {"fnU": 180}},
+        )
+
+        # 2. Real git temporary repo: chained rename (A -> B, B -> C), swap (A <-> B), and collision (`git rm existing && git mv old existing`).
+        with tempfile.TemporaryDirectory(prefix="rawlab-rgov1-chain-") as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            files = _synthetic_base_files()
+            files["lutools/src/core/chain_a.cpp"] = "".join(f"int chain_a_{i}(int x) {{ return x + {i}; }}\n" for i in range(40))
+            files["lutools/src/core/chain_b.cpp"] = "".join(f"int chain_b_{i}(int x) {{ return x * {i}; }}\n" for i in range(40))
+            files["lutools/src/core/swap_a.cpp"] = "".join(f"int swap_a_{i}(int x) {{ return x - {i}; }}\n" for i in range(40))
+            files["lutools/src/core/swap_b.cpp"] = "".join(f"int swap_b_{i}(int x) {{ return x ^ {i}; }}\n" for i in range(40))
+            files["lutools/src/core/col_old.cpp"] = "".join(f"int col_old_{i}(int x) {{ return (x + {i}) * 3; }}\n" for i in range(40))
+            files["lutools/src/domain/col_existing.cpp"] = "".join(f"int col_existing_{i}(int x) {{ return (x - {i}) * 7; }}\n" for i in range(40))
+
+            base_src_ratchet = {
+                "schema_version": 1,
+                "max_file_lines": 800,
+                "max_function_lines": 150,
+                "shrink_step_file_lines": 100,
+                "shrink_step_function_lines": 50,
+                "oversized_files": {
+                    "lutools/src/core/chain_a.cpp": 900,
+                    "lutools/src/core/chain_b.cpp": 1100,
+                    "lutools/src/core/swap_a.cpp": 950,
+                    "lutools/src/core/swap_b.cpp": 1250,
+                    "lutools/src/core/col_old.cpp": 880,
+                    "lutools/src/domain/col_existing.cpp": 1300,
+                },
+                "oversized_functions": {
+                    "lutools/src/core/chain_a.cpp": {"fnChainA": 210},
+                    "lutools/src/core/chain_b.cpp": {"fnChainB": 310},
+                    "lutools/src/core/swap_a.cpp": {"fnSwapA": 220},
+                    "lutools/src/core/swap_b.cpp": {"fnSwapB": 320},
+                    "lutools/src/core/col_old.cpp": {"fnShared": 230, "fnOldOnly": 190},
+                    "lutools/src/domain/col_existing.cpp": {"fnShared": 290, "fnExistingOnly": 200},
+                },
+            }
+            files["scripts/ci/source-size-ratchet.json"] = json.dumps(base_src_ratchet, indent=2)
+            for rel, content in files.items():
+                p = repo / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(content, encoding="utf-8")
+            base = _git_commit_all(repo, "base")
+
+            # Execute chain (chain_b -> chain_c, chain_a -> chain_b), swap (swap_a <-> swap_b), and collision (`git rm col_existing && git mv col_old col_existing`).
+            subprocess.run(["git", "mv", "lutools/src/core/chain_b.cpp", "lutools/src/core/chain_c.cpp"], cwd=repo, check=True)
+            subprocess.run(["git", "mv", "lutools/src/core/chain_a.cpp", "lutools/src/core/chain_b.cpp"], cwd=repo, check=True)
+            subprocess.run(["git", "mv", "lutools/src/core/swap_a.cpp", "lutools/src/core/swap_tmp.cpp"], cwd=repo, check=True)
+            subprocess.run(["git", "mv", "lutools/src/core/swap_b.cpp", "lutools/src/core/swap_a.cpp"], cwd=repo, check=True)
+            subprocess.run(["git", "mv", "lutools/src/core/swap_tmp.cpp", "lutools/src/core/swap_b.cpp"], cwd=repo, check=True)
+            subprocess.run(["git", "rm", "-q", "lutools/src/domain/col_existing.cpp"], cwd=repo, check=True)
+            (repo / "lutools/src/domain").mkdir(parents=True, exist_ok=True)
+            subprocess.run(["git", "mv", "lutools/src/core/col_old.cpp", "lutools/src/domain/col_existing.cpp"], cwd=repo, check=True)
+
+            valid_ratchet = {
+                "schema_version": 1,
+                "max_file_lines": 800,
+                "max_function_lines": 150,
+                "shrink_step_file_lines": 100,
+                "shrink_step_function_lines": 50,
+                "oversized_files": {
+                    "lutools/src/core/chain_b.cpp": 900,
+                    "lutools/src/core/chain_c.cpp": 1100,
+                    "lutools/src/core/swap_a.cpp": 1250,
+                    "lutools/src/core/swap_b.cpp": 950,
+                    "lutools/src/domain/col_existing.cpp": 880,
+                },
+                "oversized_functions": {
+                    "lutools/src/core/chain_b.cpp": {"fnChainA": 210},
+                    "lutools/src/core/chain_c.cpp": {"fnChainB": 310},
+                    "lutools/src/core/swap_a.cpp": {"fnSwapB": 320},
+                    "lutools/src/core/swap_b.cpp": {"fnSwapA": 220},
+                    "lutools/src/domain/col_existing.cpp": {"fnShared": 230, "fnOldOnly": 190, "fnExistingOnly": 200},
+                },
+            }
+            (repo / "scripts/ci/source-size-ratchet.json").write_text(json.dumps(valid_ratchet, indent=2), encoding="utf-8")
+            self.assertEqual(check_monotonicity(repo, base), [])
+            _git_commit_all(repo, "apply chain, swap, and collision renames")
+            self.assertEqual(check_monotonicity(repo, base), [])
+
+            # Raising any watermark across chain, swap, or real git collision must fail RED.
+            bad_ratchet = json.loads(json.dumps(valid_ratchet))
+            bad_ratchet["oversized_files"]["lutools/src/core/chain_b.cpp"] = 901
+            bad_ratchet["oversized_functions"]["lutools/src/core/chain_c.cpp"]["fnChainB"] = 311
+            bad_ratchet["oversized_files"]["lutools/src/core/swap_b.cpp"] = 951
+            bad_ratchet["oversized_functions"]["lutools/src/core/swap_b.cpp"]["fnSwapA"] = 221
+            bad_ratchet["oversized_files"]["lutools/src/domain/col_existing.cpp"] = 1000
+            bad_ratchet["oversized_functions"]["lutools/src/domain/col_existing.cpp"]["fnShared"] = 250
+            (repo / "scripts/ci/source-size-ratchet.json").write_text(json.dumps(bad_ratchet, indent=2), encoding="utf-8")
+            errs = check_monotonicity(repo, base)
+            self.assertTrue(any("chain_b.cpp" in e and "900 -> 901" in e for e in errs), errs)
+            self.assertTrue(any("fnChainB" in e and "310 -> 311" in e for e in errs), errs)
+            self.assertTrue(any("swap_b.cpp" in e and "950 -> 951" in e for e in errs), errs)
+            self.assertTrue(any("fnSwapA" in e and "220 -> 221" in e for e in errs), errs)
+            self.assertTrue(any("col_existing.cpp" in e and "880 -> 1000" in e for e in errs), errs)
+            self.assertTrue(any("fnShared" in e and "230 -> 250" in e for e in errs), errs)
 
 
 if __name__ == "__main__":

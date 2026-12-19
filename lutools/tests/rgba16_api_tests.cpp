@@ -1,7 +1,7 @@
 #include "test_harness.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
-#include "../src/core/hdr_srgb_lut.h"
+#include "../src/base/hdr_srgb_lut.h"
 #include "../third_party/nlohmann/json.hpp"
 
 #include <algorithm>

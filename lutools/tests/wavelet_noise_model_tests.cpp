@@ -1,5 +1,5 @@
 // 直接验证内部估计器，不为测试向公共渲染接口增加入口。
-#include "../src/core/wavelet_denoise.cpp"
+#include "../src/pipeline/sdr/wavelet_denoise.cpp"
 #include "denoise_residual_metrics.h"
 #include <cassert>
 #include <cstdint>

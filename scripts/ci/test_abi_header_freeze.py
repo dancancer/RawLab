@@ -10,7 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 INCLUDE_DIR = ROOT / "lutools/include"
 FFI_DIR = INCLUDE_DIR / "sony2fuji/ffi"
-PIPELINE_AI_CPP = ROOT / "lutools/src/core/pipeline_ai.cpp"
+PIPELINE_AI_CPP = ROOT / "lutools/src/pipeline/sdr/pipeline_ai.cpp"
 
 # Legacy sticky setters + runtime setters currently declared in lutools/include/sony2fuji/ffi/.
 # Adding new edit-state sticky setters is forbidden: route new render parameters through CanonicalEditRecipe JSON.

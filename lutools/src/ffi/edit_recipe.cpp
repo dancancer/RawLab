@@ -1,6 +1,6 @@
 #include "sony2fuji/edit_recipe.h"
-#include "core/edit_recipe_params.h"
-#include "core/photo_tone_curve.h"
+#include "domain/recipe/edit_recipe_params.h"
+#include "domain/tone/photo_tone_curve.h"
 #include "nlohmann/json.hpp"
 #include <algorithm>
 #include <cmath>

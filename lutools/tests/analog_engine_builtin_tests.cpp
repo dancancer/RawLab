@@ -1,6 +1,6 @@
 #include "sony2fuji/ffi/analog_extension.h"
-#include "core/analog_internal.h"
-#include "core/pipeline.h"
+#include "domain/recipe/analog_internal.h"
+#include "pipeline/sdr/pipeline.h"
 #include "analog_synthetic_assets.h"
 
 #include "nlohmann/json.hpp"

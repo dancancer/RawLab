@@ -1,6 +1,6 @@
 // 共享平坦样块噪声模型（C5 与 v4 捕获锐化共用）的直接测试。纯 C++ 部分在任何构建中运行；
 // C5 的 OpenCV 版本只在小波降噪构建中测，并检查两种底层运算对同一样块的取舍一致。
-#include "core/noise_model.h"
+#include "domain/effects/noise_model.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

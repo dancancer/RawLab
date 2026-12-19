@@ -1,6 +1,6 @@
 #include "test_harness.h"
 #include "sony2fuji/edit_recipe.h"
-#include "core/hdr_rendering.h"
+#include "pipeline/hdr/hdr_rendering.h"
 #include "nlohmann/json.hpp"
 #include <algorithm>
 #include <cmath>

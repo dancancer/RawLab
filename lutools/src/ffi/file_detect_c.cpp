@@ -1,6 +1,6 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
-#include "core/file_detect.h"
+#include "codecs/raster/file_detect.h"
 
 sony2fuji_status sony2fuji_detect_file_kind(
     const char* path,

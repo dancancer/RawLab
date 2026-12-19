@@ -1,7 +1,7 @@
 #include "test_harness.h"
 #include "sony2fuji/raw_processor.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/white_balance.h"
+#include "codecs/raw/white_balance.h"
 #include "raw_quality_scenes.h"
 #include <libraw/libraw.h>
 #include <algorithm>

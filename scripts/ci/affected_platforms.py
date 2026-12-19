@@ -82,7 +82,13 @@ CORE_EXCLUDED_PREFIXES = ("lutools/platform/ios/",)
 # project's own directory. Deliberately whole trees: a file list would go stale with every include.
 D3D11_BUILD_INPUT_PREFIXES = (
     "RawLabWindows/tests/native/d3d11/",
-    "lutools/src/core/",
+    "lutools/src/base/",
+    "lutools/src/platform/",
+    "lutools/src/codecs/",
+    "lutools/src/domain/",
+    "lutools/src/backends/cpu_hwy/",
+    "lutools/src/pipeline/",
+    "lutools/src/ffi/",
     "lutools/src/gpu/",
     "lutools/include/",
     "lutools/third_party/nlohmann/",

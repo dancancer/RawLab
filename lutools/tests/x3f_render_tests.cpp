@@ -1,7 +1,7 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/raw_processor.h"
-#include "core/processing_cancellation.h"
-#include "core/x3f_processor.h"
+#include "base/processing_cancellation.h"
+#include "codecs/raw/x3f_processor.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>

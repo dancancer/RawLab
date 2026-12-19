@@ -8,12 +8,12 @@
 #include "gpu/lut_gpu_internal.h"
 #include "sony2fuji/gpu/lut_gpu.h"
 #include "sony2fuji/lut_parser.h"
-#include "core/chroma_denoise.h"
-#include "core/photo_atmosphere.h"
-#include "core/photo_basic_controls_v3.h"
-#include "core/photo_geometry.h"
-#include "core/quantize_dither.h"
-#include "core/render_params.h"
+#include "domain/effects/chroma_denoise.h"
+#include "domain/effects/photo_atmosphere.h"
+#include "domain/tone/photo_basic_controls_v3.h"
+#include "domain/geometry/photo_geometry.h"
+#include "base/quantize_dither.h"
+#include "domain/recipe/render_params.h"
 
 #include <algorithm>
 #include <cmath>

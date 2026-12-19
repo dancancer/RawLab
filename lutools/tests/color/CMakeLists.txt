@@ -21,7 +21,7 @@ if(NOT IOS)
     endif()
     rawlab_add_test(
         NAME hsl_boundary
-        SOURCES tests/hsl_boundary_tests.cpp src/core/photo_color.cpp src/core/color_converter.cpp
+        SOURCES tests/hsl_boundary_tests.cpp src/domain/color/photo_color.cpp src/domain/color/color_converter.cpp
         LIBRARIES ${hsl_boundary_libs}
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
@@ -54,7 +54,7 @@ if(NOT IOS)
             NAME ${look_test}
             SOURCES tests/look_exactness_tests.cpp
                 tests/look_lut_oracle.cpp tests/look_gamma_oracle.cpp
-                src/core/lut_applicator.cpp src/core/lut_parser.cpp src/core/color_converter.cpp
+                src/domain/color/lut_applicator.cpp src/domain/color/lut_parser.cpp src/domain/color/color_converter.cpp
             LIBRARIES ${look_libs}
             COMPILE_OPTIONS ${look_opts}
             LABELS ${look_labels}
@@ -105,7 +105,7 @@ if(NOT IOS AND NOT ANDROID)
     endif()
     rawlab_add_test(
         NAME tone_curve
-        SOURCES tests/tone_curve_tests.cpp src/core/photo_tone_curve.cpp
+        SOURCES tests/tone_curve_tests.cpp src/domain/tone/photo_tone_curve.cpp
         INCLUDES third_party
         DEFINES SONY2FUJI_CURVE_REFERENCE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/tone-curve-v1-reference.json"
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
@@ -136,13 +136,13 @@ if(NOT IOS AND NOT ANDROID)
     rawlab_add_test(
         NAME basic_controls_v3
         SOURCES tests/basic_controls_v3_tests.cpp
-            src/core/photo_basic_controls_v3.cpp src/core/photo_atmosphere.cpp src/core/simd_hwy.cpp
+            src/domain/tone/photo_basic_controls_v3.cpp src/domain/effects/photo_atmosphere.cpp src/backends/cpu_hwy/simd_hwy.cpp
         LIBRARIES ${tone_libs}
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
         NAME processing_migration
-        SOURCES tests/processing_migration_tests.cpp src/core/processing_migration.cpp
+        SOURCES tests/processing_migration_tests.cpp src/domain/recipe/processing_migration.cpp
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
@@ -153,7 +153,7 @@ if(NOT IOS AND NOT ANDROID)
     )
     rawlab_add_test(
         NAME atmosphere
-        SOURCES tests/atmosphere_tests.cpp src/core/photo_atmosphere.cpp src/core/simd_hwy.cpp
+        SOURCES tests/atmosphere_tests.cpp src/domain/effects/photo_atmosphere.cpp src/backends/cpu_hwy/simd_hwy.cpp
         INCLUDES third_party
         DEFINES SONY2FUJI_ATMOSPHERE_REFERENCE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/atmosphere-v1-reference.json"
         LIBRARIES ${tone_libs}
@@ -175,7 +175,7 @@ if(NOT IOS AND NOT ANDROID)
     )
     rawlab_add_test(
         NAME tone_controls
-        SOURCES tests/tone_controls_tests.cpp src/core/photo_tone_controls.cpp
+        SOURCES tests/tone_controls_tests.cpp src/domain/tone/photo_tone_controls.cpp
         INCLUDES third_party
         DEFINES SONY2FUJI_TONE_REFERENCE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/tone-controls-v1-reference.json"
         LIBRARIES ${tone_libs}
@@ -202,7 +202,7 @@ if(NOT IOS AND NOT ANDROID)
     )
     rawlab_add_test(
         NAME color_grading
-        SOURCES tests/color_grading_tests.cpp src/core/photo_color_grading.cpp
+        SOURCES tests/color_grading_tests.cpp src/domain/color/photo_color_grading.cpp
         INCLUDES third_party
         DEFINES SONY2FUJI_GRADING_REFERENCE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/color-grading-v1-reference.json"
         LIBRARIES ${tone_libs}

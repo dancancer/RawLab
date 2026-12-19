@@ -1,5 +1,5 @@
-#include "core/photo_geometry.h"
-#include "core/raw_focus_point.h"
+#include "domain/geometry/photo_geometry.h"
+#include "domain/geometry/raw_focus_point.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/lens_correction.h"
 #include "test_harness.h"

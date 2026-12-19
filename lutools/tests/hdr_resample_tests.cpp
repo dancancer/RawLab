@@ -1,10 +1,10 @@
 #include "test_harness.h"
-#include "core/hdr_resample.h"
-#include "core/hdr_rendering.h"
-#include "core/hdr_stream.h"
-#include "core/hdr_storage.h"
-#include "core/hdr_jpeg.h"
-#include "core/hdr_types.h"
+#include "base/hdr_resample.h"
+#include "pipeline/hdr/hdr_rendering.h"
+#include "pipeline/hdr/hdr_stream.h"
+#include "codecs/hdr/hdr_storage.h"
+#include "codecs/hdr/hdr_jpeg.h"
+#include "base/hdr_types.h"
 
 #include <algorithm>
 #include <chrono>

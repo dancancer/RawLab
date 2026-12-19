@@ -1,7 +1,7 @@
 #include "test_harness.h"
 
-#include "core/sha256.h"
-#include "core/xmp_import.h"
+#include "base/sha256.h"
+#include "codecs/raster/xmp_import.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/gui_store.h"
 #include "sony2fuji/lut_parser.h"
