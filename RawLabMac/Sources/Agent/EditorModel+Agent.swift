@@ -107,7 +107,7 @@ extension EditorModel: AgentWindowRpcHandler {
         let image = inspectionAfterImage
         for (idx, anchor) in inspection.anchors.prefix(InspectionAnchor.maxCount).enumerated() {
             let outPt = inspectionDisplayPoint(for: anchor) ?? anchor.sourcePoint
-            let probe = image.flatMap { InspectionSamplerCache.shared.sampleAgentProbe($0, atNormalized: outPt, isSkin: false) }
+            let probe = image.flatMap { AgentProbeSamplerCache.shared.sample($0, atNormalized: outPt, isSkin: false) }
             result.append(AgentRegionAnchor(
                 id: "anchor_\(idx + 1)",
                 x: Double(outPt.x),

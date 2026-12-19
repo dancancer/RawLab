@@ -728,6 +728,7 @@ final class EditorModel {
             hslSourceRevision &+= 1; hslAcceptedRequest = nil; hslAcceptedSettings = nil
             inspection.resetForNewSource()
             InspectionSamplerCache.shared.clear()
+            AgentProbeSamplerCache.shared.clear()
             InspectionOverlayRenderer.shared.clear()
             viewportTileEngine.reset(forNewSource: true)
             activeDetailRequest = nil

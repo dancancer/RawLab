@@ -1098,6 +1098,81 @@ public struct AgentScopeAnchorSample: Equatable, Sendable {
     }
 }
 
+public final class AgentProbeSamplerCache: @unchecked Sendable {
+    public static let shared = AgentProbeSamplerCache()
+
+    private struct Entry {
+        let image: CGImage
+        let buffer: ScopesPixelBuffer
+    }
+
+    private let lock = NSLock()
+    private let maxEntries: Int
+    private var entries: [ObjectIdentifier: Entry] = [:]
+    private var lru: [ObjectIdentifier] = []
+
+    public init(maxEntries: Int = 6) {
+        self.maxEntries = max(1, maxEntries)
+    }
+
+    public func clear() {
+        lock.lock()
+        entries.removeAll()
+        lru.removeAll()
+        lock.unlock()
+    }
+
+    public func sample(_ cgImage: CGImage, atNormalized point: CGPoint, isSkin: Bool = false) -> sony2fuji_agent_probe_result? {
+        guard point.x.isFinite, point.y.isFinite,
+              let buffer = pixelBuffer(for: cgImage) else {
+            return nil
+        }
+        var out = sony2fuji_agent_probe_result()
+        out.version = SONY2FUJI_AGENT_PROBE_VERSION
+        out.struct_size = UInt32(MemoryLayout<sony2fuji_agent_probe_result>.size)
+        let nx = Float(min(1.0, max(0.0, point.x)))
+        let ny = Float(min(1.0, max(0.0, point.y)))
+        let status = buffer.data.withUnsafeBytes { rawPtr -> sony2fuji_status in
+            guard let ptr = rawPtr.baseAddress else { return SONY2FUJI_STATUS_INVALID_ARGUMENT }
+            var nativeBuf = sony2fuji_buffer(
+                data: UnsafeMutableRawPointer(mutating: ptr),
+                size_bytes: rawPtr.count,
+                width: UInt32(buffer.width),
+                height: UInt32(buffer.height),
+                stride_bytes: UInt32(buffer.bytesPerRow),
+                pixel_format: buffer.pixelFormat
+            )
+            return sony2fuji_sample_agent_probe(&nativeBuf, nx, ny, isSkin ? 1 : 0, &out)
+        }
+        return status == SONY2FUJI_STATUS_OK ? out : nil
+    }
+
+    private func pixelBuffer(for cgImage: CGImage) -> ScopesPixelBuffer? {
+        let key = ObjectIdentifier(cgImage)
+        lock.lock()
+        if let existing = entries[key], existing.image === cgImage {
+            lru.removeAll { $0 == key }
+            lru.append(key)
+            lock.unlock()
+            return existing.buffer
+        }
+        lock.unlock()
+
+        guard let decoded = ScopesPixelBuffer(cgImage: cgImage) else { return nil }
+
+        lock.lock()
+        entries[key] = Entry(image: cgImage, buffer: decoded)
+        lru.removeAll { $0 == key }
+        lru.append(key)
+        while lru.count > maxEntries {
+            let evicted = lru.removeFirst()
+            entries.removeValue(forKey: evicted)
+        }
+        lock.unlock()
+        return decoded
+    }
+}
+
 public enum AgentBshAnalyzer {
     /// Parses optional `anchors` from a `get_scopes` RPC request, matching Windows field names (`id`, `norm_x`, `norm_y`, `kind`).
     public static func parseScopeAnchorRequests(from params: [String: Any]) -> [AgentRegionAnchor] {
