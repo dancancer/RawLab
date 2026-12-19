@@ -783,6 +783,13 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             LIBRARIES ${LIBRAW_LIBRARY} ${DNGSDK_LIBRARY}
             LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
+        rawlab_add_test(
+            NAME pana8_tiles
+            SOURCES tests/pana8_tiles_tests.cpp
+            INCLUDES ${LIBRAW_INCLUDE_DIRS}
+            LIBRARIES ${LIBRAW_LIBRARY} ${DNGSDK_LIBRARY}
+            LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
         set(SONY2FUJI_TEST_LIBRAW_SOURCE "${LIBRAW_SOURCE_DIR}" CACHE PATH "Patched LibRaw source for decoder boundary tests")
         if(EXISTS "${SONY2FUJI_TEST_LIBRAW_SOURCE}/src/decoders/sony_arw6.cpp")
             # 编译仓库内的解码器源码；LibRaw 源码树只提供内部头文件，避免测到过期副本。
