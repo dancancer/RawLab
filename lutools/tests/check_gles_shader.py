@@ -68,7 +68,8 @@ SHADER_SOURCE_HELPERS = {
     'src/gpu/gles_photo.cpp': 'makeGraphicsProgram',
     'src/gpu/gles_program_cache.h': 'compileAndLinkComputeProgramCached',
 }
-# Reviewed call sites whose label or source is a variable, keyed `file: function(label, source)`.
+# Reviewed call sites whose label or source is a variable; each must match exactly once,
+# keyed `file: function(label, source)`.
 VARIABLE_CALLS = {
     'src/gpu/gles_photo.cpp: compileAndLinkComputeProgramCached(label, sourceText.c_str())':
         'body of makeProgram(), whose call sites are inventoried',
@@ -81,18 +82,38 @@ VARIABLE_CALLS = {
     'src/gpu/gles_denoise.cpp: compileAndLinkComputeProgramCached(kProgramNames[k], src.c_str())':
         'src is glesEawShaderSource(kernel k); the exporter writes every GlesEawKernel',
 }
-# `#version ... es` preambles that several programs share instead of being one program's source.
+# `#version ... es` preambles that several programs share instead of being one program's source;
+# each must match exactly once.
 SHARED_PREAMBLES = {
     'src/analog/gpu/gles_analog_shaders.h: kGlesAnalogCommonPrefix': 'every analog_* kernel',
     'src/gpu/gles_eaw_shader.h: kCommon': 'every eaw_* kernel (glesEawShaderSource)',
-    'src/gpu/gles_hdr_shader.h: glesHdrPreamble': 'every hdr_* compute program',
+    'src/gpu/gles_hdr_shader.h: glesHdrPreamble()': 'every hdr_* compute program',
     'src/gpu/gles_photo_shader.h: kChromaPrelude': 'every photo_chroma_* stage (photoChromaStageShader)',
 }
 SOURCE_SUFFIXES = {'.c', '.cc', '.cpp', '.h', '.hpp', '.inl', '.m', '.mm'}
 STRING_LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
+_NON_FUNCTION_KEYWORDS = frozenset({'if', 'for', 'while', 'switch', 'catch'})
+# Owner patterns anchored right before the `#version` string literal (after stripping C/C++ comments):
+# constants/variables yield `name`, functions yield `name()` to match `expression_key()`.
 VERSION_OWNERS = (
-    re.compile(r'\b(\w+)\s*(?:\[[^\]]*\])?\s*=\s*(?:std::string\(\s*)?(?:R"\w*\(|")\Z'),
-    re.compile(r'\b(\w+)\s*\([^()]*\)\s*(?:const\s*)?\{\s*return\s+(?:std::string\(\s*)?(?:R"\w*\(|")\Z'),
+    (re.compile(r'\b(\w+)\s*(?:\[[^\]]*\])?\s*=\s*(?:std::string(?:_view)?\s*\(\s*)?\Z'), ''),
+    (re.compile(r'\b(\w+)\s*\([^()]*\)\s*(?:(?:const|noexcept)\s*)*\{\s*return\s+(?:std::string(?:_view)?\s*\(\s*)?\Z'),
+     '()'),
+)
+_CPP_TOKEN = re.compile(
+    r'(?P<line_comment>//(?:\\(?:\r?\n)|[^\n])*)'
+    r'|(?P<block_comment>/\*[\s\S]*?(?:\*/|\Z))'
+    r'|(?P<raw_string>(?<![A-Za-z0-9_])(?:u8|u|U|L)?R"(?P<delim>[^()\\\s]{0,16})\((?P<raw_body>[\s\S]*?)(?:\)(?P=delim)"|\Z))'
+    r'|(?P<string>(?:(?<![A-Za-z0-9_])(?:u8|u|U|L))?"(?P<str_body>(?:[^"\\\n]|\\(?:\r\n|[\s\S]))*)(?:"|(?=\n)|\Z))'
+    r'|(?P<char>(?<![A-Za-z0-9_])(?:u8|u|U|L)?\'(?:[^\'\\\n]|\\(?:\r\n|[\s\S]))*(?:\'|(?=\n)|\Z))',
+)
+_CPP_ESCAPES = {'n': '\n', 'r': '\r', 't': '\t', '\\': '\\', '"': '"', "'": "'"}
+_VERSION_DIRECTIVE_START = re.compile(
+    r'[ \t\r\n]*#version[ \t]+\d+[ \t]+es[ \t]*(?:/\*.*?\*/[ \t]*)*(?://[^\n]*)?\r?\n'
+)
+_VERSION_DIRECTIVE_INLINE = re.compile(r'#version\s+\d+\s+es\b')
+_INVENTORY_HINT = re.compile(
+    r'\b(?:' + '|'.join(COMPILE_FUNCTIONS) + r'|glShaderSource|glCreateShaderProgramv)\b|#version'
 )
 
 
@@ -203,43 +224,128 @@ def expression_key(expression: str) -> str:
     return re.sub(r'\(.*\)$', '()', key)
 
 
-def call_arguments(text: str, pos: int, where: str) -> list:
-    """Top-level arguments, whitespace-collapsed, of the call whose '(' ends just before text[pos]."""
+def _blank_preserving_newlines(segment: str) -> str:
+    return '\n'.join(' ' * len(line) for line in segment.split('\n'))
+
+
+def _decode_cpp_escaped(body: str) -> str:
+    if '\\' not in body:
+        return body
+    return re.sub(
+        r'\\(\r?\n|.)',
+        lambda m: '' if m.group(1).endswith('\n') else _CPP_ESCAPES.get(m.group(1), m.group(1)),
+        body,
+    )
+
+
+def scan_cpp(text: str) -> tuple:
+    """Return `(no_comments, masked, string_literals)` with identical offsets and line numbers.
+
+    - `no_comments`: C/C++ `//` and `/* ... */` comments replaced with spaces (preserving newlines).
+    - `masked`: comments, string literals (ordinary and raw), and char literals replaced with spaces
+      (preserving newlines).
+    - `string_literals`: `(start, end, decoded_text)` for each adjacent-concatenated C++ string literal.
+    """
+    no_comments_parts = []
+    masked_parts = []
+    string_literals = []
+    cursor = 0
+    between_strings_blank = False
+    for match in _CPP_TOKEN.finditer(text):
+        start, end = match.span()
+        gap = text[cursor:start]
+        if gap:
+            no_comments_parts.append(gap)
+            masked_parts.append(gap)
+            if gap.strip():
+                between_strings_blank = False
+        token = match.group(0)
+        kind = match.lastgroup
+        if kind in ('line_comment', 'block_comment'):
+            blank = _blank_preserving_newlines(token)
+            no_comments_parts.append(blank)
+            masked_parts.append(blank)
+        elif kind in ('raw_string', 'string'):
+            no_comments_parts.append(token)
+            masked_parts.append(_blank_preserving_newlines(token))
+            decoded = (match.group('raw_body') if kind == 'raw_string'
+                       else _decode_cpp_escaped(match.group('str_body')))
+            if string_literals and between_strings_blank:
+                string_literals[-1][1] = end
+                string_literals[-1][2].append(decoded)
+            else:
+                string_literals.append([start, end, [decoded]])
+            between_strings_blank = True
+        else:  # char literal
+            no_comments_parts.append(token)
+            masked_parts.append(_blank_preserving_newlines(token))
+            between_strings_blank = False
+        cursor = end
+    tail = text[cursor:]
+    if tail:
+        no_comments_parts.append(tail)
+        masked_parts.append(tail)
+    merged_literals = [(start, end, ''.join(pieces)) for start, end, pieces in string_literals]
+    return ''.join(no_comments_parts), ''.join(masked_parts), merged_literals
+
+
+def version_owner(before: str):
+    """Name of the constant (`kFoo`) or function (`foo()`) that owns the `#version` literal after `before`."""
+    for pattern, suffix in VERSION_OWNERS:
+        found = pattern.search(before)
+        if found:
+            name = found.group(1)
+            if suffix and name in _NON_FUNCTION_KEYWORDS:
+                continue
+            return name + suffix
+    return None
+
+
+def call_arguments(no_comments: str, masked: str, pos: int, where: str) -> list:
+    """Top-level arguments, whitespace-collapsed, of the call whose '(' ends just before pos."""
     arguments, depth, start = [], 0, pos
-    while pos < len(text):
-        ch = text[pos]
-        if ch == '"':
-            match = STRING_LITERAL.match(text, pos)
-            if not match:
-                raise AssertionError(f'{where}: unterminated string literal in call')
-            pos = match.end()
-            continue
+    while pos < len(masked):
+        ch = masked[pos]
         if ch in '([{':
             depth += 1
         elif ch in ')]}' and depth:
             depth -= 1
         elif ch == ')' or (ch == ',' and depth == 0):
-            arguments.append(' '.join(text[start:pos].split()))
+            arg = ' '.join(no_comments[start:pos].split())
             if ch == ')':
+                if arg or arguments:
+                    arguments.append(arg)
                 return arguments
+            arguments.append(arg)
             start = pos + 1
         pos += 1
     raise AssertionError(f'{where}: unterminated call')
 
 
-def string_array(sources: dict, relative: str, name: str):
+def string_array(sources: dict, scanned: dict, relative: str, name: str):
     """Names in `name[...] = {"a", "b"}` (calling file first); None unless every element is a string literal."""
-    pattern = re.compile(r'\b' + re.escape(name) + r'\s*\[[^\]]*\]\s*=\s*\{([^}]*)\}')
-    for candidate in [relative] + sorted(sources):
-        match = pattern.search(sources[candidate])
-        if match:
-            rest = re.sub(r'//[^\n]*|/\*.*?\*/', '', STRING_LITERAL.sub('', match.group(1)), flags=re.DOTALL)
-            return None if rest.replace(',', '').strip() else STRING_LITERAL.findall(match.group(1))
+    pattern = re.compile(r'\b' + re.escape(name) + r'\s*\[[^\]]*\]\s*=\s*\{')
+    candidates = [relative] + [c for c in sorted(sources) if c != relative]
+    for candidate in candidates:
+        if name not in sources[candidate]:
+            continue
+        if candidate not in scanned:
+            scanned[candidate] = scan_cpp(sources[candidate])
+        no_comments, masked, _ = scanned[candidate]
+        match = pattern.search(masked)
+        if not match:
+            continue
+        close = masked.find('}', match.end())
+        if close < 0:
+            return None
+        body = no_comments[match.end():close]
+        rest = STRING_LITERAL.sub('', body)
+        return None if rest.replace(',', '').strip() else STRING_LITERAL.findall(body)
     return None
 
 
-def enclosing_function(text: str, pos: int) -> str:
-    definitions = re.findall(r'^[ \t]*(?:(?:inline|static)[ \t]+)*GLuint[ \t]+(\w+)[ \t]*\(', text[:pos],
+def enclosing_function(masked: str, pos: int) -> str:
+    definitions = re.findall(r'^[ \t]*(?:(?:inline|static)[ \t]+)*GLuint[ \t]+(\w+)[ \t]*\(', masked[:pos],
                              re.MULTILINE)
     return definitions[-1] if definitions else '<file scope>'
 
@@ -251,23 +357,27 @@ def check_inventory(root: Path, programs: dict) -> tuple:
     """
     sources = {path.relative_to(root).as_posix(): path.read_text(encoding='utf-8', errors='replace')
                for path in sorted((root / 'src').rglob('*')) if path.suffix in SOURCE_SUFFIXES and path.is_file()}
+    scanned = {relative: scan_cpp(text) for relative, text in sources.items() if _INVENTORY_HINT.search(text)}
+    hinted = sorted(scanned)
     origins = {}
     for name, (_, _, origin) in programs.items():
         origins.setdefault(origin, []).append(name)
-    errors, produced, seen = [], set(), set()
+    errors, produced = [], set()
+    variable_hits, preamble_hits = {}, {}
     shader_source_calls, call_sites, version_sources = {}, 0, 0
     call_pattern = re.compile(r'\b(' + '|'.join(COMPILE_FUNCTIONS) +
                               r'|glShaderSource|glCreateShaderProgramv)\s*\(')
-    for relative, text in sources.items():
-        for match in call_pattern.finditer(text):
+    for relative in hinted:
+        no_comments, masked, _ = scanned[relative]
+        for match in call_pattern.finditer(masked):
             function = match.group(1)
-            where = f'{relative}:{text.count(chr(10), 0, match.start()) + 1}'
+            where = f'{relative}:{masked.count(chr(10), 0, match.start()) + 1}'
             if function.startswith('gl'):
-                shader_source_calls.setdefault(relative, []).append(enclosing_function(text, match.start()))
+                shader_source_calls.setdefault(relative, []).append(enclosing_function(masked, match.start()))
                 continue
-            if re.search(r'\bGLuint\s+$', text[text.rfind('\n', 0, match.start()) + 1:match.start()]):
+            if re.search(r'\bGLuint\s+\Z', masked[max(0, match.start() - 400):match.start()]):
                 continue  # the helper's own definition
-            arguments = call_arguments(text, match.end(), where)
+            arguments = call_arguments(no_comments, masked, match.end(), where)
             call_sites += 1
             label_index, source_indices = COMPILE_FUNCTIONS[function]
             indices = ([] if label_index is None else [label_index]) + list(source_indices)
@@ -276,7 +386,8 @@ def check_inventory(root: Path, programs: dict) -> tuple:
                 continue
             key = f'{relative}: {function}({", ".join(arguments[i] for i in indices)})'
             variable = key in VARIABLE_CALLS
-            seen.add(key)
+            if variable:
+                variable_hits.setdefault(key, []).append(where)
             if label_index is None:
                 for index in source_indices:
                     names = origins.get(expression_key(arguments[index]))
@@ -289,7 +400,7 @@ def check_inventory(root: Path, programs: dict) -> tuple:
             literal = STRING_LITERAL.fullmatch(label)
             array = re.fullmatch(r'(\w+)\s*\[[^\]]*\]', label)
             names = ([literal.group(1)] if literal else
-                     string_array(sources, relative, array.group(1)) if array else None)
+                     string_array(sources, scanned, relative, array.group(1)) if array else None)
             if names is None:
                 if not variable:
                     errors.append(f'{where}: {function}() label `{label}` is not a string literal or an array of them')
@@ -309,90 +420,111 @@ def check_inventory(root: Path, programs: dict) -> tuple:
                           f'expected {expected}; route new compile paths through an inventoried helper')
     covered = {f'{relative}: {constant}' for relative, constant, *_ in
                list(CPP_LITERAL_PROGRAMS.values()) + list(FILTER_PROGRAMS.values())}
-    for relative, text in sources.items():
-        for match in re.finditer(r'#version\s+\d+\s+es\b', text):
-            where = f'{relative}:{text.count(chr(10), 0, match.start()) + 1}'
+    for relative in hinted:
+        no_comments, _, string_literals = scanned[relative]
+        text = sources[relative]
+        for lit_start, lit_end, decoded in string_literals:
+            if not _VERSION_DIRECTIVE_START.match(decoded):
+                continue
+            inline = _VERSION_DIRECTIVE_INLINE.search(text, lit_start, lit_end)
+            version_pos = inline.start() if inline else lit_start
+            where = f'{relative}:{text.count(chr(10), 0, version_pos) + 1}'
             version_sources += 1
-            before = text[max(0, match.start() - 400):match.start()]
-            owner = next((found.group(1) for found in (p.search(before) for p in VERSION_OWNERS) if found), None)
+            before = no_comments[max(0, lit_start - 1000):lit_start]
+            owner = version_owner(before)
             if owner is None:
                 errors.append(f'{where}: cannot tell which constant or function owns this #version source')
                 continue
             key = f'{relative}: {owner}'
-            seen.add(key)
+            if key in SHARED_PREAMBLES:
+                preamble_hits.setdefault(key, []).append(where)
             if key not in covered and key not in SHARED_PREAMBLES and owner not in origins:
                 errors.append(f'{where}: GLES source {owner} is not compiled by this check')
-    errors += [f'stale VARIABLE_CALLS entry: {key}' for key in sorted(set(VARIABLE_CALLS) - seen)]
-    errors += [f'stale SHARED_PREAMBLES entry: {key}' for key in sorted(set(SHARED_PREAMBLES) - seen)]
+    for table_name, table, hits in (
+        ('VARIABLE_CALLS', VARIABLE_CALLS, variable_hits),
+        ('SHARED_PREAMBLES', SHARED_PREAMBLES, preamble_hits),
+    ):
+        for key in sorted(table):
+            sites = hits.get(key, [])
+            if not sites:
+                errors.append(f'stale {table_name} entry: {key}')
+            elif len(sites) != 1:
+                errors.append(f'{table_name} entry matched {len(sites)} times (expected 1): '
+                              f'{key} ({", ".join(sites)})')
     errors += [f'checked program {name!r} has no compile call site in lutools/src'
                for name in sorted(set(programs) - produced)]
     return errors, call_sites, version_sources
 
 
-parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--validator', default=shutil.which('glslangValidator') or shutil.which('glslang'))
-parser.add_argument('--spirv-opt', default=shutil.which('spirv-opt'))
-args = parser.parse_args()
-if not args.validator:
-    parser.error('glslangValidator is required for offline GLES validation')
-if not args.spirv_opt:
-    # Homebrew and Vulkan SDK installs put spirv-opt next to glslangValidator.
-    sibling = Path(args.validator).with_name('spirv-opt' + ('.exe' if os.name == 'nt' else ''))
-    args.spirv_opt = str(sibling) if sibling.is_file() else None
-if not args.spirv_opt:
-    parser.error('spirv-opt (SPIRV-Tools) is required for the GLES program size ceiling')
-root = Path(__file__).resolve().parents[1]
-with tempfile.TemporaryDirectory(prefix='rawlab-gles-shader-') as directory:
-    output = Path(directory)
-    exporter = output / ('shader-source.exe' if os.name == 'nt' else 'shader-source')
-    subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++17', '-I', str(root/'src'), '-I', str(root/'include'),
-                    str(root/'tests/gles_shader_source.cpp'), '-o', str(exporter)], check=True)
-    exported = output / 'exported'
-    exported.mkdir()
-    subprocess.run([str(exporter), str(exported)], check=True)
-    # name -> (source, shader stage, expression the product passes as its source, or None for filters)
-    programs = {}
-    for line in (exported / 'programs.tsv').read_text(encoding='utf-8').splitlines():
-        name, expression = line.split('\t')
-        add_program(programs, name, (exported / f'{name}.comp').read_text(encoding='utf-8'), 'comp',
-                    expression_key(expression))
-    filter_body = (exported / 'filter_body.glsl').read_text(encoding='utf-8')
-    for name, (relative, prefix_constant) in FILTER_PROGRAMS.items():
-        add_program(programs, name, filter_program(root, relative, prefix_constant, filter_body), 'comp', None)
-    for name, (relative, constant, stage) in CPP_LITERAL_PROGRAMS.items():
-        add_program(programs, name, cpp_string_constant(root, relative, constant), stage, constant)
-    for name in MAX_OPT_BYTES:
-        if name not in programs:
-            raise AssertionError(f'Ceiling table names unknown GLES program {name!r}')
-    inventory_errors, call_sites, version_sources = check_inventory(root, programs)
-    if inventory_errors:
-        raise AssertionError('GLES program inventory does not match the checked programs:\n  ' +
-                             '\n  '.join(inventory_errors))
-    print(f'inventory: {call_sites} compile call sites and {version_sources} #version sources in lutools/src '
-          f'map onto the {len(programs)} checked programs')
+def main(argv=None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--validator', default=shutil.which('glslangValidator') or shutil.which('glslang'))
+    parser.add_argument('--spirv-opt', default=shutil.which('spirv-opt'))
+    args = parser.parse_args(argv)
+    if not args.validator:
+        parser.error('glslangValidator is required for offline GLES validation')
+    if not args.spirv_opt:
+        # Homebrew and Vulkan SDK installs put spirv-opt next to glslangValidator.
+        sibling = Path(args.validator).with_name('spirv-opt' + ('.exe' if os.name == 'nt' else ''))
+        args.spirv_opt = str(sibling) if sibling.is_file() else None
+    if not args.spirv_opt:
+        parser.error('spirv-opt (SPIRV-Tools) is required for the GLES program size ceiling')
+    root = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory(prefix='rawlab-gles-shader-') as directory:
+        output = Path(directory)
+        exporter = output / ('shader-source.exe' if os.name == 'nt' else 'shader-source')
+        subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++17', '-I', str(root/'src'), '-I', str(root/'include'),
+                        str(root/'tests/gles_shader_source.cpp'), '-o', str(exporter)], check=True)
+        exported = output / 'exported'
+        exported.mkdir()
+        subprocess.run([str(exporter), str(exported)], check=True)
+        # name -> (source, shader stage, expression the product passes as its source, or None for filters)
+        programs = {}
+        for line in (exported / 'programs.tsv').read_text(encoding='utf-8').splitlines():
+            name, expression = line.split('\t')
+            add_program(programs, name, (exported / f'{name}.comp').read_text(encoding='utf-8'), 'comp',
+                        expression_key(expression))
+        filter_body = (exported / 'filter_body.glsl').read_text(encoding='utf-8')
+        for name, (relative, prefix_constant) in FILTER_PROGRAMS.items():
+            add_program(programs, name, filter_program(root, relative, prefix_constant, filter_body), 'comp', None)
+        for name, (relative, constant, stage) in CPP_LITERAL_PROGRAMS.items():
+            add_program(programs, name, cpp_string_constant(root, relative, constant), stage, constant)
+        for name in MAX_OPT_BYTES:
+            if name not in programs:
+                raise AssertionError(f'Ceiling table names unknown GLES program {name!r}')
+        inventory_errors, call_sites, version_sources = check_inventory(root, programs)
+        if inventory_errors:
+            raise AssertionError('GLES program inventory does not match the checked programs:\n  ' +
+                                 '\n  '.join(inventory_errors))
+        print(f'inventory: {call_sites} compile call sites and {version_sources} #version sources in lutools/src '
+              f'map onto the {len(programs)} checked programs')
 
-    failures = []
-    for name, (source_text, stage, _) in sorted(programs.items()):
-        shader = output / f'{name}.{stage}'
-        shader.write_text(source_text, encoding='utf-8')
-        raw_spv = output / f'{name}.spv'
-        opt_spv = output / f'{name}.opt.spv'
-        # Plain ESSL validation first (what the driver front end sees), then the SPIR-V used for sizing.
-        for command in ([args.validator, '-S', stage, str(shader)],
-                        [args.validator, '-G', '--auto-map-locations', '-S', stage, '-o', str(raw_spv), str(shader)],
-                        [args.spirv_opt, '-O', str(raw_spv), '-o', str(opt_spv)]):
-            result = subprocess.run(command, capture_output=True, text=True)
-            if result.returncode != 0:
-                raise AssertionError(f'{name}: {Path(command[0]).name} failed\n{result.stdout}{result.stderr}')
-        if name == 'photo_compute':
-            check_photo_compute_inlining(source_text)
-        raw_bytes = raw_spv.stat().st_size
-        opt_bytes = opt_spv.stat().st_size
-        ceiling = MAX_OPT_BYTES.get(name, DEFAULT_MAX_OPT_BYTES)
-        print(f'{name}: SPIR-V raw={raw_bytes} B, opt(-O)={opt_bytes} B, ceiling={ceiling} B'
-              f'{"" if opt_bytes <= ceiling else "  OVER"}')
-        if opt_bytes > ceiling:
-            failures.append(f'{name} spirv-opt -O size {opt_bytes} B exceeds {ceiling} B ceiling')
-    if failures:
-        raise AssertionError('GLES program size ceiling exceeded:\n  ' + '\n  '.join(failures))
-print(f'PASS {len(programs)} GLES programs compile and stay under their spirv-opt -O size ceilings')
+        failures = []
+        for name, (source_text, stage, _) in sorted(programs.items()):
+            shader = output / f'{name}.{stage}'
+            shader.write_text(source_text, encoding='utf-8')
+            raw_spv = output / f'{name}.spv'
+            opt_spv = output / f'{name}.opt.spv'
+            # Plain ESSL validation first (what the driver front end sees), then the SPIR-V used for sizing.
+            for command in ([args.validator, '-S', stage, str(shader)],
+                            [args.validator, '-G', '--auto-map-locations', '-S', stage, '-o', str(raw_spv), str(shader)],
+                            [args.spirv_opt, '-O', str(raw_spv), '-o', str(opt_spv)]):
+                result = subprocess.run(command, capture_output=True, text=True)
+                if result.returncode != 0:
+                    raise AssertionError(f'{name}: {Path(command[0]).name} failed\n{result.stdout}{result.stderr}')
+            if name == 'photo_compute':
+                check_photo_compute_inlining(source_text)
+            raw_bytes = raw_spv.stat().st_size
+            opt_bytes = opt_spv.stat().st_size
+            ceiling = MAX_OPT_BYTES.get(name, DEFAULT_MAX_OPT_BYTES)
+            print(f'{name}: SPIR-V raw={raw_bytes} B, opt(-O)={opt_bytes} B, ceiling={ceiling} B'
+                  f'{"" if opt_bytes <= ceiling else "  OVER"}')
+            if opt_bytes > ceiling:
+                failures.append(f'{name} spirv-opt -O size {opt_bytes} B exceeds {ceiling} B ceiling')
+        if failures:
+            raise AssertionError('GLES program size ceiling exceeded:\n  ' + '\n  '.join(failures))
+    print(f'PASS {len(programs)} GLES programs compile and stay under their spirv-opt -O size ceilings')
+
+
+if __name__ == '__main__':
+    main()
