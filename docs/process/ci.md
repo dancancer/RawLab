@@ -450,9 +450,13 @@ Run once after enabling a pool, and again after changing the dispatcher, launche
   (`C:\Program Files\Git\bin\bash.exe`, pinned first on every runner's `PATH`, with `BASH_ENV`,
   `ENV`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `BASH_FUNC_*`, `MSYS`, `CYGWIN`, `POSIXLY_CORRECT`,
   `SSH_CLIENT`, and `SSH2_CLIENT` stripped by the launcher, and NTFS owner/DACL checks enforced on
-  Windows). The target host is a Windows VM on the Proxmox server (with a GPU passed through
-  later); the Windows pool stays off in `RAWLAB_LOCAL_RUNNERS` until that VM has the launcher
-  installed and attack drill step 5 has passed on it.
+  Windows). Every parent directory above `runners_root` (such as `E:\RawLabCI` itself) must also
+  grant the CI account non-inheriting read/list access (`icacls <root> /grant "rawlab-ci:(RX)"`) so
+  `Runner.Listener`'s `IOUtil.ValidateExecutePermission` can enumerate each ancestor, and
+  `launcher.json`'s `runner_path` must include `C:\Program Files\dotnet`. The target host is a
+  Windows VM on the Proxmox server (with a GPU passed through later); the Windows pool stays off in
+  `RAWLAB_LOCAL_RUNNERS` until that VM has the launcher installed and attack drill step 5 has passed
+  on it.
 - Android moves to a `linux` pool (Proxmox VMs), once its CMake FetchContent downloads work through
   the LAN. Its install must also provide `/usr/local/libexec/rawlab-jit/shell/bash -> /bin/bash` and
   `shell/tar -> /usr/bin/tar` root-owned, or the launcher refuses to serve.

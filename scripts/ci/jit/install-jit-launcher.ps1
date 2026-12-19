@@ -17,10 +17,15 @@ param(
   [Parameter(Mandatory = $true)][string]$Source,
   [string]$Account = 'rawlab-ci',
   [string]$Root = 'C:\RawLabJIT',
-  [string]$Config = 'C:\RawLabCI\jit\launcher.json'
+  [string]$Config = 'C:\RawLabCI\jit\launcher.json',
+  [string]$Log = ''
 )
 $ErrorActionPreference = 'Stop'
 if ($Root -match '\s') { throw "Root path must not contain whitespace: $Root" }
+if ([string]::IsNullOrWhiteSpace($Log)) {
+  $Log = Join-Path (Split-Path -Parent $Config) 'logs\launcher.log'
+}
+if ($Log -match '[\r\n"]') { throw "Log path must not contain quotes or line breaks: $Log" }
 $python = Join-Path $Root 'python\python.exe'
 $bash = 'C:\Program Files\Git\bin\bash.exe'
 $realBash = 'C:\Program Files\Git\usr\bin\bash.exe'
@@ -73,7 +78,7 @@ if ($LASTEXITCODE -ne 0) { throw "icacls /setowner failed on $Root" }
 # Task Scheduler stores the password to start the task without a logon; RawLab never sees it.
 $credential = Get-Credential -UserName $Account -Message 'Password of the CI account'
 $launcher = Join-Path $Root 'jit_launcher.py'
-$action = New-ScheduledTaskAction -Execute $python -Argument "-I `"$launcher`" serve --config `"$Config`""
+$action = New-ScheduledTaskAction -Execute $python -Argument "-I `"$launcher`" serve --config `"$Config`" --log `"$Log`""
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 `
   -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable -AllowStartIfOnBatteries `
