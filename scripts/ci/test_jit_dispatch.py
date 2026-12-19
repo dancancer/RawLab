@@ -1163,6 +1163,27 @@ esac
             self.assertNotIn("launchctl bootout", res.stderr)
             self.assertIn(f"launchctl bootstrap gui/$(id -u) {agent}", res.stderr)
 
+        # 7. Nested child pid inside a sub-block must not be mistaken for the agent's top-level pid.
+        nested_pid = """
+state="$FAKE_STATE"
+echo "$*" >> "$state/calls"
+case "$1" in
+  bootout) rm -f "$state/loaded" ;;
+  print)
+    [ -e "$state/loaded" ] || exit 113
+    n=$(cat "$state/seq"); n=$((n + 1)); echo "$n" > "$state/seq"
+    printf 'gui/502/com.rawlab.jit-launcher = {\\n'
+    printf '\\tendpoints = {\\n\\t\\tpid = 9999\\n\\t}\\n'
+    printf '\\tstate = running\\n\\tpid = %s\\n' "$((200 + n))"
+    printf '}\\n' ;;
+  bootstrap) touch "$state/loaded" ;;
+esac
+"""
+        res, _ = run_case(nested_pid)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("loaded but not running", res.stderr)
+        self.assertIn("stable pid", res.stderr)
+
     def test_the_mini_gets_the_hook_shell_the_launcher_puts_first_on_path(self):
         # Review L-2: the launcher refuses to start a runner unless the hook's bash is this link.
         # Round-4 low-1: the same for the tar the worker unpacks the job's actions with.

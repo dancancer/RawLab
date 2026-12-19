@@ -357,7 +357,7 @@ class AIInputsRestoreTests(unittest.TestCase):
         stdout = io.StringIO()
         clean_env = {
             k: v for k, v in os.environ.items()
-            if k not in ("RAWLAB_AI_SHARED_CACHE", "RAWLAB_DUALDN_MODEL_DIR", "GITHUB_ENV")
+            if k not in ("RAWLAB_AI_SHARED_CACHE", "RAWLAB_DUALDN_MODEL_DIR", "RAWLAB_LOCAL_CACHE", "GITHUB_ENV")
         }
         clean_env.update(env)
         with contextlib.ExitStack() as stack:
@@ -1073,19 +1073,24 @@ class AIInputsRestoreTests(unittest.TestCase):
         active_manifest = "a" * 64
         locked_manifest = "f" * 64
         cache = self.root / "prune-flock-cache"
-        locked_dir = cache / "ai-models" / locked_manifest
+        models_root = cache / "ai-models"
+        locked_dir = models_root / locked_manifest
         locked_stage = locked_dir / ".stage-held"
-        ort_old = cache / "onnxruntime" / "1.20.0"
+        ort_root = cache / "onnxruntime"
+        ort_old = ort_root / "1.20.0"
         for path in (locked_dir / "complete", locked_stage, ort_old):
             path.mkdir(parents=True)
-        lock_file = locked_dir / ".lock"
-        lock_file.write_bytes(b"")
+        models_lock = models_root / ".lock"
+        models_lock.write_bytes(b"")
+        ort_lock = ort_root / ".lock"
+        ort_lock.write_bytes(b"")
         self._set_tree_mtime(locked_dir, old_time)
         self._set_tree_mtime(ort_old, old_time)
 
-        fd = os.open(lock_file, os.O_RDWR)
+        # Windows (keep_ort_version=None) skips ORT even without ort_lock held.
+        m_fd = os.open(models_lock, os.O_RDWR)
         try:
-            AI_INPUTS.fcntl.flock(fd, AI_INPUTS.fcntl.LOCK_SH)
+            AI_INPUTS.fcntl.flock(m_fd, AI_INPUTS.fcntl.LOCK_SH)
             removed = AI_INPUTS.prune_ai_cache(
                 cache,
                 keep_manifest=active_manifest,
@@ -1093,12 +1098,180 @@ class AIInputsRestoreTests(unittest.TestCase):
                 now=now,
             )
         finally:
-            AI_INPUTS.fcntl.flock(fd, AI_INPUTS.fcntl.LOCK_UN)
-            os.close(fd)
+            AI_INPUTS.fcntl.flock(m_fd, AI_INPUTS.fcntl.LOCK_UN)
+            os.close(m_fd)
         self.assertEqual(removed, [])
         self.assertTrue(locked_stage.is_dir())
         self.assertTrue((locked_dir / "complete").is_dir())
         self.assertTrue(ort_old.is_dir())
+
+        # Held ort_root/.lock blocks ORT pruning on macOS.
+        o_fd = os.open(ort_lock, os.O_RDWR)
+        try:
+            AI_INPUTS.fcntl.flock(o_fd, AI_INPUTS.fcntl.LOCK_SH)
+            removed = AI_INPUTS.prune_ai_cache(
+                cache,
+                keep_manifest=active_manifest,
+                keep_ort_version=AI_INPUTS.ORT_VERSION,
+                now=now,
+            )
+        finally:
+            AI_INPUTS.fcntl.flock(o_fd, AI_INPUTS.fcntl.LOCK_UN)
+            os.close(o_fd)
+        self.assertIn(locked_dir, removed)
+        self.assertNotIn(ort_old, removed)
+        self.assertTrue(ort_old.is_dir())
+
+    def test_restore_and_prune_serialize_without_unlinking_lock(self) -> None:
+        if AI_INPUTS.fcntl is None:
+            self.skipTest("flock not available on Windows")
+        other_manifest = "0" * 64
+
+        # Race 1: no pre-existing .lock; restore holds LOCK_SH on models_root/.lock while staging,
+        # so prune with max_age=0 cannot delete model_dir.parent or its active .stage-* directory.
+        cache1 = self.root / "race-absent-lock"
+        model_dir1 = cache1 / "ai-models" / self.manifest_sha / "complete"
+        entered = threading.Event()
+        release = threading.Event()
+        orig_download = AI_INPUTS._PREPARE.download_with_retry
+        errors: list[BaseException] = []
+
+        def paused_download(*args, **kwargs):
+            if not entered.is_set():
+                entered.set()
+                release.wait(timeout=5)
+            return orig_download(*args, **kwargs)
+
+        def run_restore():
+            try:
+                with mock.patch.object(AI_INPUTS, "MANIFEST", self.manifest_sha), \
+                     mock.patch.object(AI_INPUTS, "CATALOG_PATH", self.catalog_path), \
+                     mock.patch.object(AI_INPUTS, "REPLAY_DESCRIPTION_PATH", self.replay_path), \
+                     mock.patch.object(AI_INPUTS._PREPARE.time, "sleep", lambda _s: None), \
+                     mock.patch.object(AI_INPUTS._PREPARE, "download_with_retry", paused_download):
+                    AI_INPUTS.restore_model_package(model_dir1, platform="windows")
+            except BaseException as exc:  # pragma: no cover - surfaced by assertion below
+                errors.append(exc)
+
+        thread = threading.Thread(target=run_restore)
+        thread.start()
+        self.assertTrue(entered.wait(timeout=5), "restore did not reach download_with_retry")
+        try:
+            removed = AI_INPUTS.prune_ai_cache(
+                cache1,
+                keep_manifest=other_manifest,
+                max_stage_age_seconds=0,
+                max_unused_age_seconds=0,
+                now=time.time() + 3600,
+            )
+            self.assertEqual(removed, [])
+            self.assertTrue(model_dir1.parent.is_dir())
+            self.assertEqual(len(list(model_dir1.parent.glob(".stage-*"))), 1)
+        finally:
+            release.set()
+            thread.join(timeout=10)
+        self.assertEqual(errors, [])
+        self.assertTrue((model_dir1 / "manifest.json").is_file())
+
+        # Race 2: prune holds LOCK_EX on models_root/.lock and removes old entry while restore waits;
+        # lock inode stays intact and restore recreates model_dir.parent after waking.
+        cache2 = self.root / "race-unlinked-lock"
+        models_root2 = cache2 / "ai-models"
+        model_dir2 = models_root2 / self.manifest_sha / "complete"
+        stale_dir2 = model_dir2.parent
+        stale_dir2.mkdir(parents=True)
+        models_lock2 = models_root2 / ".lock"
+        models_lock2.write_bytes(b"")
+        old_time = time.time() - AI_INPUTS.UNUSED_CACHE_SECONDS - 60
+        self._set_tree_mtime(stale_dir2, old_time)
+        lock_ino_before = os.stat(models_lock2).st_ino
+        orig_flock = AI_INPUTS.fcntl.flock
+        waiting = threading.Event()
+        errors2: list[BaseException] = []
+
+        def tracked_flock(fd, op):
+            if op == AI_INPUTS.fcntl.LOCK_SH:
+                waiting.set()
+            return orig_flock(fd, op)
+
+        def run_blocked_restore():
+            try:
+                with mock.patch.object(AI_INPUTS, "MANIFEST", self.manifest_sha), \
+                     mock.patch.object(AI_INPUTS, "CATALOG_PATH", self.catalog_path), \
+                     mock.patch.object(AI_INPUTS, "REPLAY_DESCRIPTION_PATH", self.replay_path), \
+                     mock.patch.object(AI_INPUTS._PREPARE.time, "sleep", lambda _s: None), \
+                     mock.patch.object(AI_INPUTS.fcntl, "flock", tracked_flock):
+                    AI_INPUTS.restore_model_package(model_dir2, platform="windows")
+            except BaseException as exc:  # pragma: no cover - surfaced by assertion below
+                errors2.append(exc)
+
+        fd = os.open(models_lock2, os.O_RDWR)
+        try:
+            orig_flock(fd, AI_INPUTS.fcntl.LOCK_EX)
+            waiter = threading.Thread(target=run_blocked_restore)
+            waiter.start()
+            self.assertTrue(waiting.wait(timeout=5), "restore did not attempt LOCK_SH")
+            time.sleep(0.05)
+            self.assertTrue(waiter.is_alive(), "restore bypassed active LOCK_EX")
+            import shutil as _shutil
+            _shutil.rmtree(stale_dir2)
+            self.assertEqual(os.stat(models_lock2).st_ino, lock_ino_before)
+        finally:
+            orig_flock(fd, AI_INPUTS.fcntl.LOCK_UN)
+            os.close(fd)
+        waiter.join(timeout=10)
+        self.assertEqual(errors2, [])
+        self.assertTrue((model_dir2 / "manifest.json").is_file())
+
+        # Race 3: same absent-lock protection for restore_ort_runtime vs prune_ai_cache.
+        package_spec, lib_pins = self._serve_synthetic_ort_nupkg("ort-race.nupkg")
+        cache3 = self.root / "race-ort-absent-lock"
+        runtime3 = cache3 / "onnxruntime" / AI_INPUTS.ORT_VERSION / f"onnxruntime-osx-arm64-{AI_INPUTS.ORT_VERSION}"
+        ort_entered = threading.Event()
+        ort_release = threading.Event()
+        ort_errors: list[BaseException] = []
+
+        def paused_ort_download(*args, **kwargs):
+            if not ort_entered.is_set():
+                ort_entered.set()
+                ort_release.wait(timeout=5)
+            return orig_download(*args, **kwargs)
+
+        def run_ort_restore():
+            try:
+                with mock.patch.dict(AI_INPUTS.ORT_PACKAGE, package_spec), \
+                     mock.patch.dict(AI_INPUTS.ORT_LIBRARY, lib_pins), \
+                     mock.patch.object(AI_INPUTS._PREPARE.time, "sleep", lambda _s: None), \
+                     mock.patch.object(AI_INPUTS._PREPARE, "download_with_retry", paused_ort_download):
+                    AI_INPUTS.restore_ort_runtime(runtime3, "arm64")
+            except BaseException as exc:  # pragma: no cover - surfaced by assertion below
+                ort_errors.append(exc)
+
+        ort_thread = threading.Thread(target=run_ort_restore)
+        ort_thread.start()
+        self.assertTrue(ort_entered.wait(timeout=5), "ORT restore did not reach download_with_retry")
+        try:
+            removed = AI_INPUTS.prune_ai_cache(
+                cache3,
+                keep_manifest=other_manifest,
+                keep_ort_version="9.9.9",
+                max_stage_age_seconds=0,
+                max_unused_age_seconds=0,
+                now=time.time() + 3600,
+            )
+            self.assertEqual(removed, [])
+            self.assertTrue(runtime3.parent.is_dir())
+            self.assertEqual(len(list(runtime3.parent.glob(".stage-*"))), 1)
+        finally:
+            ort_release.set()
+            ort_thread.join(timeout=10)
+        self.assertEqual(ort_errors, [])
+        self.assertTrue((runtime3 / f"lib/libonnxruntime.{AI_INPUTS.ORT_VERSION}.dylib").is_file())
+
+    def test_is_local_slot_cache_rejects_filesystem_root(self) -> None:
+        root_anchor = Path(os.path.abspath(os.sep))
+        with mock.patch.dict(os.environ, {"RAWLAB_LOCAL_CACHE": str(root_anchor)}, clear=False):
+            self.assertFalse(AI_INPUTS._is_local_slot_cache(root_anchor / "ai"))
 
     def test_main_prunes_only_for_local_slot_cache(self) -> None:
         local_slot = self.root / "local-slot"

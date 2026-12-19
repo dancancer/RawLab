@@ -182,8 +182,10 @@ def restore_model_package(
                 raise ValueError(f"Overlapping archive entry across descriptions: {entry['path']}")
             seen_paths.add(entry["path"])
 
-    model_dir.parent.mkdir(parents=True, exist_ok=True)
-    with _directory_lock(model_dir.parent / ".lock", exclusive=False, blocking=True):
+    models_root = model_dir.parent.parent
+    models_root.mkdir(parents=True, exist_ok=True)
+    with _directory_lock(models_root / ".lock", exclusive=False, blocking=True):
+        model_dir.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=".stage-", dir=model_dir.parent) as stage_root_str:
             stage_root = Path(stage_root_str)
             downloads_dir = stage_root / "downloads"
@@ -266,14 +268,14 @@ def _directory_lock(lock_path: Path, *, exclusive: bool, blocking: bool):
     if fcntl is None:
         yield True
         return
-    if not blocking:
-        if lock_path.is_symlink() or lock_path.is_dir():
-            yield False
-            return
-        if not lock_path.exists():
-            yield True
-            return
-    flags = os.O_CREAT | os.O_RDWR if blocking else os.O_RDONLY
+    if lock_path.is_symlink() or lock_path.is_dir():
+        if blocking:
+            raise OSError(f"Refusing unsafe lock path: {lock_path}")
+        yield False
+        return
+    flags = os.O_CREAT | os.O_RDWR
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
     try:
         fd = os.open(lock_path, flags, 0o644)
     except OSError:
@@ -355,31 +357,28 @@ def _prune_version_dir(
         return
     if os.path.lexists(entry.with_name(f"{entry.name}.lock")):
         return
-    with _directory_lock(entry / ".lock", exclusive=True, blocking=False) as locked:
-        if not locked:
-            return
-        has_live_stage = False
-        stale_stages: list[Path] = []
+    has_live_stage = False
+    stale_stages: list[Path] = []
+    try:
+        children = list(entry.iterdir())
+    except OSError:
+        return
+    for child in children:
+        if not child.name.startswith(".stage-"):
+            continue
+        if _is_stale_stage(child, now, max_stage_age_seconds):
+            stale_stages.append(child)
+        else:
+            has_live_stage = True
+    if not keep and not has_live_stage:
         try:
-            children = list(entry.iterdir())
+            if (now - _latest_mtime(entry)) > max_unused_age_seconds:
+                _remove_pruned_dir(entry, removed)
+                return
         except OSError:
             return
-        for child in children:
-            if not child.name.startswith(".stage-"):
-                continue
-            if _is_stale_stage(child, now, max_stage_age_seconds):
-                stale_stages.append(child)
-            else:
-                has_live_stage = True
-        if not keep and not has_live_stage:
-            try:
-                if (now - _latest_mtime(entry)) > max_unused_age_seconds:
-                    _remove_pruned_dir(entry, removed)
-                    return
-            except OSError:
-                return
-        for stage in stale_stages:
-            _remove_pruned_dir(stage, removed)
+    for stage in stale_stages:
+        _remove_pruned_dir(stage, removed)
 
 
 def _prune_root_stages(root: Path, now: float, max_stage_age_seconds: float, removed: list[Path]) -> None:
@@ -434,44 +433,54 @@ def prune_ai_cache(
 
     models_root = cache / "ai-models"
     if not models_root.is_symlink() and models_root.is_dir():
-        _prune_root_stages(models_root, current_time, max_stage_age_seconds, removed)
-        for entry in list(models_root.iterdir()):
-            if entry.name == keep_manifest:
-                _prune_version_dir(
-                    entry,
-                    keep=True,
-                    now=current_time,
-                    max_stage_age_seconds=max_stage_age_seconds,
-                    max_unused_age_seconds=max_unused_age_seconds,
-                    removed=removed,
-                )
-            elif _MANIFEST_DIR_RE.fullmatch(entry.name):
-                _prune_version_dir(
-                    entry,
-                    keep=False,
-                    now=current_time,
-                    max_stage_age_seconds=max_stage_age_seconds,
-                    max_unused_age_seconds=max_unused_age_seconds,
-                    removed=removed,
-                )
+        with _directory_lock(models_root / ".lock", exclusive=True, blocking=False) as locked:
+            if locked:
+                _prune_root_stages(models_root, current_time, max_stage_age_seconds, removed)
+                try:
+                    model_entries = list(models_root.iterdir())
+                except OSError:
+                    model_entries = []
+                for entry in model_entries:
+                    if entry.name == keep_manifest:
+                        _prune_version_dir(
+                            entry,
+                            keep=True,
+                            now=current_time,
+                            max_stage_age_seconds=max_stage_age_seconds,
+                            max_unused_age_seconds=max_unused_age_seconds,
+                            removed=removed,
+                        )
+                    elif _MANIFEST_DIR_RE.fullmatch(entry.name):
+                        _prune_version_dir(
+                            entry,
+                            keep=False,
+                            now=current_time,
+                            max_stage_age_seconds=max_stage_age_seconds,
+                            max_unused_age_seconds=max_unused_age_seconds,
+                            removed=removed,
+                        )
 
     ort_root = cache / "onnxruntime"
     if keep_ort_version is not None and not ort_root.is_symlink() and ort_root.is_dir():
-        _prune_root_stages(ort_root, current_time, max_stage_age_seconds, removed)
-        for entry in list(ort_root.iterdir()):
-            if entry.name == keep_ort_version:
-                _prune_version_dir(
-                    entry,
-                    keep=True,
-                    now=current_time,
-                    max_stage_age_seconds=max_stage_age_seconds,
-                    max_unused_age_seconds=max_unused_age_seconds,
-                    removed=removed,
-                )
-                if keep_ort_runtime is not None and not entry.is_symlink() and entry.is_dir():
-                    if not os.path.lexists(entry.with_name(f"{entry.name}.lock")):
-                        with _directory_lock(entry / ".lock", exclusive=True, blocking=False) as locked:
-                            if locked:
+        with _directory_lock(ort_root / ".lock", exclusive=True, blocking=False) as locked:
+            if locked:
+                _prune_root_stages(ort_root, current_time, max_stage_age_seconds, removed)
+                try:
+                    ort_entries = list(ort_root.iterdir())
+                except OSError:
+                    ort_entries = []
+                for entry in ort_entries:
+                    if entry.name == keep_ort_version:
+                        _prune_version_dir(
+                            entry,
+                            keep=True,
+                            now=current_time,
+                            max_stage_age_seconds=max_stage_age_seconds,
+                            max_unused_age_seconds=max_unused_age_seconds,
+                            removed=removed,
+                        )
+                        if keep_ort_runtime is not None and not entry.is_symlink() and entry.is_dir():
+                            if not os.path.lexists(entry.with_name(f"{entry.name}.lock")):
                                 _prune_ort_runtimes(
                                     entry,
                                     keep_ort_runtime=keep_ort_runtime,
@@ -479,15 +488,15 @@ def prune_ai_cache(
                                     max_unused_age_seconds=max_unused_age_seconds,
                                     removed=removed,
                                 )
-            elif _ORT_VERSION_DIR_RE.fullmatch(entry.name):
-                _prune_version_dir(
-                    entry,
-                    keep=False,
-                    now=current_time,
-                    max_stage_age_seconds=max_stage_age_seconds,
-                    max_unused_age_seconds=max_unused_age_seconds,
-                    removed=removed,
-                )
+                    elif _ORT_VERSION_DIR_RE.fullmatch(entry.name):
+                        _prune_version_dir(
+                            entry,
+                            keep=False,
+                            now=current_time,
+                            max_stage_age_seconds=max_stage_age_seconds,
+                            max_unused_age_seconds=max_unused_age_seconds,
+                            removed=removed,
+                        )
     return removed
 
 
@@ -495,7 +504,10 @@ def _is_local_slot_cache(cache: Path) -> bool:
     local_cache = os.environ.get("RAWLAB_LOCAL_CACHE")
     if not local_cache or not Path(local_cache).is_absolute():
         return False
-    return cache.resolve() == (Path(local_cache) / "ai").resolve()
+    local_root = Path(local_cache).resolve()
+    if local_root == local_root.parent:
+        return False
+    return cache.resolve() == (local_root / "ai").resolve()
 
 
 def _touch_dir(path: Path) -> None:
@@ -506,8 +518,10 @@ def _touch_dir(path: Path) -> None:
 
 
 def restore_ort_runtime(runtime: Path, arch: str) -> None:
-    runtime.parent.mkdir(parents=True, exist_ok=True)
-    with _directory_lock(runtime.parent / ".lock", exclusive=False, blocking=True):
+    ort_root = runtime.parent.parent
+    ort_root.mkdir(parents=True, exist_ok=True)
+    with _directory_lock(ort_root / ".lock", exclusive=False, blocking=True):
+        runtime.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=".stage-", dir=runtime.parent) as stage_root_str:
             stage_root = Path(stage_root_str)
             archive_path = stage_root / ORT_PACKAGE["archiveName"]

@@ -73,8 +73,24 @@ load_agent() {
       for _poll in 1 2 3 4 5 6 7 8 9 10; do
         out="$("$LAUNCHCTL" print "$domain/$LABEL" 2>/dev/null || true)"
         pid="$(printf '%s\n' "$out" | /usr/bin/awk '
-          !seen_state && $1 == "state" && $2 == "=" { seen_state = 1; running = ($3 == "running" && NF == 3) }
-          pid == "" && $1 == "pid" && $2 == "=" && NF == 3 && $3 ~ /^[0-9]+$/ { pid = $3 }
+          BEGIN { depth = 0; saw_open = 0; closed = 0 }
+          {
+            if (!closed && (depth == 1 || (!saw_open && depth == 0 && /^\t[^\t]/))) {
+              if (!seen_state && $1 == "state" && $2 == "=") {
+                seen_state = 1
+                running = ($3 == "running" && NF == 3)
+              }
+              if (pid == "" && $1 == "pid" && $2 == "=" && NF == 3 && $3 ~ /^[0-9]+$/) {
+                pid = $3
+              }
+            }
+            line = $0
+            opens = gsub(/\{/, "{", line)
+            closes = gsub(/\}/, "}", line)
+            if (opens > 0) saw_open = 1
+            depth += opens - closes
+            if (saw_open && depth <= 0) { closed = 1; depth = 0 }
+          }
           END { if (running && pid != "") print pid }
         ')"
         if [ -n "$pid" ]; then
