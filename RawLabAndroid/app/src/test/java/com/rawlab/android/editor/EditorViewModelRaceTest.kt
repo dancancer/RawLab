@@ -814,11 +814,18 @@ class EditorViewModelRaceTest {
                 assertTrue(model.state.value.exact)
                 assertFalse(model.state.value.rendering)
 
+                fun drainRenderAndMain() {
+                    val renderIdle = CountDownLatch(1)
+                    harness.onMain { model.viewport.performAfterPending { renderIdle.countDown() } }
+                    assertTrue(renderIdle.await(5, TimeUnit.SECONDS))
+                    harness.drainMain()
+                }
+
                 // Small pan inside the same tile hits without re-rendering.
                 val insideTileA = regionA.copy(visibleRect = NormalizedRect(0.08f, 0.08f, 0.22f, 0.28f))
                 harness.onMain { model.updateDetailRequest(insideTileA) }
                 Thread.sleep(50)
-                harness.drainMain()
+                drainRenderAndMain()
                 assertEquals(1, detailCalls.get())
 
                 // Panning to a disjoint tile (col=2, row=1) renders that tile and keeps Region A cached.
@@ -830,7 +837,7 @@ class EditorViewModelRaceTest {
                 // Panning back to Region A hits cache immediately with zero re-render.
                 harness.onMain { model.updateDetailRequest(regionA) }
                 Thread.sleep(50)
-                harness.drainMain()
+                drainRenderAndMain()
                 assertEquals(2, detailCalls.get())
 
                 // Zooming out to Fit clears visible tiles, and zooming back into A restores from cache with zero re-render.
@@ -840,7 +847,7 @@ class EditorViewModelRaceTest {
                 harness.onMain { model.updateDetailRequest(regionA) }
                 assertTrue(model.state.value.detailTiles.size == 2)
                 Thread.sleep(50)
-                harness.drainMain()
+                drainRenderAndMain()
                 assertEquals(2, detailCalls.get())
 
                 // Editing invalidates cached tiles immediately and automatically re-sharpens after exact preview.
@@ -858,8 +865,7 @@ class EditorViewModelRaceTest {
                 val regionC = regionA.copy(visibleRect = NormalizedRect(0.80f, 0.75f, 0.95f, 0.95f))
                 harness.onMain { model.updateDetailRequest(regionC) }
                 assertTrue(failedDetailRan.await(5, TimeUnit.SECONDS))
-                Thread.sleep(30)
-                harness.drainMain()
+                drainRenderAndMain()
                 assertNull(model.state.value.error)
                 assertTrue(model.state.value.canExport)
 
@@ -869,6 +875,104 @@ class EditorViewModelRaceTest {
                 assertTrue(model.state.value.detailTiles.isEmpty())
             } finally {
                 harness.onMain { model.clearForTest() }
+            }
+        }
+    }
+
+    @Test fun detailResharpensAfterEditRegardlessOfPreviewAndPersistCompletionOrder() {
+        for (debounceDelayMs in listOf(0L, 20L)) {
+            EditorViewModelTestHarness().use { harness ->
+                val (_, uri) = harness.createTempPhoto("detail-edit-order-$debounceDelayMs.raw")
+                val detailCalls = AtomicInteger()
+                val holdPersist = AtomicBoolean(false)
+                val persistEntered = CountDownLatch(1)
+                val releasePersist = CountDownLatch(1)
+                val holdPreview = AtomicBoolean(false)
+                val previewEntered = CountDownLatch(1)
+                val releasePreview = CountDownLatch(1)
+                val model = harness.createViewModel(
+                    detailDebounceDelayMs = debounceDelayMs,
+                    sourceValidator = { photo ->
+                        {
+                            check(photo.file.isFile)
+                            if (holdPersist.get()) {
+                                persistEntered.countDown()
+                                check(releasePersist.await(5, TimeUnit.SECONDS))
+                            }
+                        }
+                    },
+                    renderHandler = { work, _ ->
+                        when (work) {
+                            is Work.Import -> {
+                                val imported = harness.defaultRender(work) as WorkResult.Preview
+                                WorkResult.Preview(imported.request, TestBitmaps.pair(4000, 3000))
+                            }
+                            is Work.Preview -> {
+                                if (holdPreview.get()) {
+                                    previewEntered.countDown()
+                                    check(releasePreview.await(5, TimeUnit.SECONDS))
+                                }
+                                WorkResult.Preview(work, TestBitmaps.pair(4000, 3000))
+                            }
+                            is Work.DetailPreview -> {
+                                detailCalls.incrementAndGet()
+                                harness.defaultRender(work)
+                            }
+                            else -> harness.defaultRender(work)
+                        }
+                    },
+                )
+                try {
+                    harness.onMain { model.importPhoto(uri) }
+                    harness.awaitState(model) { it.canExport }
+
+                    val regionA = ViewportRoiRequest(
+                        visibleRect = NormalizedRect(0.05f, 0.05f, 0.20f, 0.25f),
+                        overscanRect = NormalizedRect(0.03f, 0.03f, 0.22f, 0.27f),
+                        zoomScale = 1f,
+                        baseScale = 1600f / 4000f,
+                        maxOutputLongEdge = 2048,
+                    )
+                    harness.onMain { model.updateDetailRequest(regionA) }
+                    harness.awaitState(model) { it.detail != null && it.detailTiles.size == 1 }
+                    assertEquals(1, detailCalls.get())
+
+                    // Ordering 1: exact preview finishes and debounce elapses while persist is still committing.
+                    val firstEditRev = model.state.value.detail!!.editRevision
+                    holdPersist.set(true)
+                    harness.onMain { model.edit(model.state.value.edits.copy(exposure = 0.5f)) }
+                    assertTrue(persistEntered.await(5, TimeUnit.SECONDS))
+                    harness.awaitState(model) { !it.rendering && it.exact && it.committingAdjustments }
+                    if (debounceDelayMs > 0L) Thread.sleep(debounceDelayMs + 25L)
+                    harness.drainMain()
+                    assertEquals("Detail must wait for adjustment commit (debounce=$debounceDelayMs)", 1, detailCalls.get())
+
+                    holdPersist.set(false)
+                    releasePersist.countDown()
+                    harness.awaitState(model) { it.canExport && it.detail != null && it.detail!!.editRevision > firstEditRev }
+                    assertEquals("Detail must re-sharpen once after commit unlocks (debounce=$debounceDelayMs)", 2, detailCalls.get())
+
+                    // Ordering 2: persist finishes while exact preview is still rendering.
+                    val secondEditRev = model.state.value.detail!!.editRevision
+                    holdPreview.set(true)
+                    harness.onMain { model.edit(model.state.value.edits.copy(exposure = 1.0f)) }
+                    assertTrue(previewEntered.await(5, TimeUnit.SECONDS))
+                    harness.awaitState(model) { !it.committingAdjustments && it.rendering && !it.exact }
+                    if (debounceDelayMs > 0L) Thread.sleep(debounceDelayMs + 25L)
+                    harness.drainMain()
+                    assertEquals("Detail must wait for exact preview (debounce=$debounceDelayMs)", 2, detailCalls.get())
+
+                    holdPreview.set(false)
+                    releasePreview.countDown()
+                    harness.awaitState(model) { it.canExport && it.detail != null && it.detail!!.editRevision > secondEditRev }
+                    assertEquals("Detail must re-sharpen once after exact preview finishes (debounce=$debounceDelayMs)", 3, detailCalls.get())
+                } finally {
+                    holdPersist.set(false)
+                    releasePersist.countDown()
+                    holdPreview.set(false)
+                    releasePreview.countDown()
+                    harness.onMain { model.clearForTest() }
+                }
             }
         }
     }

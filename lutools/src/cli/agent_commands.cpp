@@ -293,6 +293,23 @@ struct WorkerSessionState {
     }
 };
 
+std::string hdrMemoryErrorDetail(const sony2fuji_hdr_diagnostic_v1& diagnostic) {
+    if (diagnostic.reason != SONY2FUJI_HDR_REASON_OUT_OF_MEMORY) return {};
+    uint64_t needed = 0;
+    uint64_t available = 0;
+    if (!sony2fuji_hdr_get_last_memory_shortfall(&needed, &available)) {
+        return "not enough memory; try SDR export or a smaller size";
+    }
+    char neededBuf[64]{};
+    char availableBuf[64]{};
+    if (sony2fuji_hdr_format_memory_pair(needed, available, neededBuf, sizeof(neededBuf),
+            availableBuf, sizeof(availableBuf)) != SONY2FUJI_STATUS_OK) {
+        return "not enough memory; try SDR export or a smaller size";
+    }
+    return std::string("needs ") + neededBuf + " but only " + availableBuf +
+        " is available; try SDR export or a smaller size";
+}
+
 HDRCommandResult renderHDR(
     const EditRecipe& recipe,
     bool preview,
@@ -346,7 +363,7 @@ HDRCommandResult renderHDR(
     if (settings.inputType=="proraw" && settings.hdrOutput && !preview && !analyze) {
         auto info=hdrInitial<sony2fuji_hdr_source_info_v1>();
         result.status=sony2fuji_hdr_probe_proraw(recipe.inputPath.c_str(),&info,&result.diagnostic);
-        if (result.status!=SONY2FUJI_STATUS_OK) return result;
+        if (result.status!=SONY2FUJI_STATUS_OK) { result.error=hdrMemoryErrorDetail(result.diagnostic); return result; }
         auto config=hdrInitial<sony2fuji_hdr_export_config_v1>();
         config.jpeg_quality=recipe.jpegQuality; config.base_color=settings.baseColor;
         config.metadata_policy=SONY2FUJI_HDR_METADATA_ISO_XMP; config.metadata_source_path=recipe.inputPath.c_str();
@@ -355,6 +372,7 @@ HDRCommandResult renderHDR(
         const auto temporary=std::filesystem::temp_directory_path().u8string();
         result.status=sony2fuji_hdr_export_proraw_json(sessionPtr,recipe.inputPath.c_str(),
             &execOptions,editState.c_str(),&config,1,temporary.c_str(),recipe.outputPath.c_str(),&streamed,&result.diagnostic);
+        if (result.status!=SONY2FUJI_STATUS_OK) result.error=hdrMemoryErrorDetail(result.diagnostic);
         result.sourceHeadroom=streamed.source_headroom; result.editedHeadroom=streamed.edited_headroom;
         return result;
     }
@@ -369,7 +387,7 @@ HDRCommandResult renderHDR(
     } else result.status=sony2fuji_hdr_decode(recipe.inputPath.c_str(),&options,&source.value,&result.diagnostic);
     if (result.status==SONY2FUJI_STATUS_OK)
         result.status=sony2fuji_hdr_render_json(sessionPtr,&source.value,&execOptions,editState.c_str(),&edited.value,&result.diagnostic);
-    if (result.status!=SONY2FUJI_STATUS_OK) return result;
+    if (result.status!=SONY2FUJI_STATUS_OK) { result.error=hdrMemoryErrorDetail(result.diagnostic); return result; }
     result.sourceHeadroom=edited.value.source_headroom; result.editedHeadroom=edited.value.hdr.content_headroom;
     if (analyze) {
         result.status = sony2fuji_hdr_encode_rgba16(&edited.value.sdr, &result.sdrRgba16.value);
@@ -398,6 +416,7 @@ HDRCommandResult renderHDR(
         std::copy_n(source.value.source_sha256,32,config.source_sha256);
         result.status=sony2fuji_hdr_export_jpeg(&edited.value,&config,recipe.outputPath.c_str(),&result.diagnostic);
     }
+    if (result.status!=SONY2FUJI_STATUS_OK) result.error=hdrMemoryErrorDetail(result.diagnostic);
     return result;
 }
 
@@ -1319,8 +1338,12 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                                 {"point",nullptr},{"box",nullptr}}}};
                         std::cout<<machineJson(envelope(command,result))<<'\n'; return 0;
                     }
-                    if (diagnostic.reason!=SONY2FUJI_HDR_REASON_NOT_HDR)
-                        return fail(statusCode(status),"HDR input rejected; diagnostic reason="+std::to_string(diagnostic.reason),status);
+                    if (diagnostic.reason!=SONY2FUJI_HDR_REASON_NOT_HDR) {
+                        const std::string detail=hdrMemoryErrorDetail(diagnostic);
+                        return fail(statusCode(status), detail.empty() ?
+                            "HDR input rejected; diagnostic reason="+std::to_string(diagnostic.reason) :
+                            "HDR input rejected; "+detail, status);
+                    }
                 }
                 sony2fuji_buffer image{};
                 const auto status = sony2fuji_load_display_image(absolute.c_str(), &image);

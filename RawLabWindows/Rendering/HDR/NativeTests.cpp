@@ -42,11 +42,20 @@ int main() {
         };
         auto equal=[](float actual,float expected) {if(std::abs(actual-expected)>.003f)throw std::runtime_error("HDR display pixel differs");};
         equal(pixel(48,0),2);
+        const auto* hdrLedger = sony2fuji::d3d11DeviceLedger(value.device.Get());
+        if (!hdrLedger || hdrLedger->liveDeviceBytes() != 64u + 16u + 16u) {
+            throw std::runtime_error("HDR display allocations bypassed the shared D3D11 ledger");
+        }
         value.parameters[8]=1;equal(pixel(12,0),.25f);equal(pixel(48,0),2);
         value.parameters[8]=2;equal(pixel(48,0),.25f);
         value.parameters[8]=0;value.parameters[10]=1;equal(pixel(48,0),1);equal(pixel(48,1),0);equal(pixel(48,2),.35f);
         value.parameters[10]=0;value.whiteScale=2;equal(pixel(48,0),4);
         edited[0]=NAN;if(value.upload(0,edited,1,1))throw std::runtime_error("Nonfinite display upload admitted");
+        ComPtr<ID3D11Device> savedDevice = value.device;
+        value.reset();
+        if (hdrLedger->liveDeviceBytes() != 0u) {
+            throw std::runtime_error("HDR display ledger did not release allocations on reset");
+        }
         std::cout<<"PASS: FP16 scRGB shader shoulder, screen-pixel wipe, before, false color and reference white (WARP only)\n";
         return 0;
     }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}

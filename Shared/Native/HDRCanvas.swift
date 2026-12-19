@@ -219,6 +219,41 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
     }
     private static var _compiledPipelineBuildCount = 0
 
+    private static let archiveLibraryName = "hdr_canvas"
+
+    private static func isUsableArchiveDirectory(_ directoryURL: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: directoryURL.path, isDirectory: &isDirectory)
+            && isDirectory.boolValue
+    }
+
+    private static func isLowerHexArchiveDigest(_ text: Substring) -> Bool {
+        !text.isEmpty && text.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
+    }
+
+    private static func pruneStaleArchives(keeping keepURL: URL) {
+        let dirURL = keepURL.deletingLastPathComponent()
+        let keepName = keepURL.lastPathComponent
+        guard !keepName.isEmpty else { return }
+        let prefix = "\(archiveLibraryName)_"
+        let suffix = ".metallibarchive"
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(atPath: dirURL.path) else { return }
+        for entry in entries {
+            if entry.caseInsensitiveCompare(keepName) == .orderedSame { continue }
+            guard entry.hasPrefix(prefix), entry.hasSuffix(suffix),
+                  entry.count > prefix.count + suffix.count else { continue }
+            let digest = entry.dropFirst(prefix.count).dropLast(suffix.count)
+            guard isLowerHexArchiveDigest(digest) else { continue }
+            let fullPath = dirURL.appendingPathComponent(entry).path
+            // Only delete regular files; attributesOfItem(atPath:) does not follow symlinks,
+            // so symlinks, directories, and special files matching the pattern are preserved.
+            guard let attrs = try? fm.attributesOfItem(atPath: fullPath),
+                  (attrs[.type] as? FileAttributeType) == .typeRegular else { continue }
+            try? fm.removeItem(atPath: fullPath)
+        }
+    }
+
     static func archiveURL(for device: MTLDevice, precompiledLibrary: Data? = nil) -> URL? {
         let envDir = ProcessInfo.processInfo.environment["RAWLAB_METAL_ARCHIVE_DIR"]
         let baseDir: URL
@@ -232,7 +267,8 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
             return nil
         }
         try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
-        var fingerprint = Data("hdr_canvas\n\(Self.metalSource)\n\(device.name)\n\(ProcessInfo.processInfo.operatingSystemVersionString)\n".utf8)
+        guard isUsableArchiveDirectory(baseDir) else { return nil }
+        var fingerprint = Data("\(archiveLibraryName)\n\(Self.metalSource)\n\(device.name)\n\(ProcessInfo.processInfo.operatingSystemVersionString)\n".utf8)
         // Same rule as computeMetalArchiveKey(): an archive only serves the library binary it was
         // built from and is not added to once loaded, so key on the origin (0.17.x had no
         // HDRCanvas.metallib and compiled from source) and on the precompiled bytes.
@@ -254,7 +290,7 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
         }
         key = String(format: "%016llx", hash)
         #endif
-        return baseDir.appendingPathComponent("hdr_canvas_\(key).metallibarchive")
+        return baseDir.appendingPathComponent("\(archiveLibraryName)_\(key).metallibarchive")
     }
 
     private static func objcObjectGetter(
@@ -368,6 +404,7 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
         let shaderValidation = ProcessInfo.processInfo.environment["MTL_SHADER_VALIDATION"] == "1"
         if allowPrecompiledAndArchive,
            !shaderValidation,
+           library == nil || precompiledLibraryData != nil,
            #available(macOS 11.0, iOS 14.0, *),
            let url = archiveURL(for: device, precompiledLibrary: precompiledLibraryData) {
             archiveFileURL = url
@@ -393,11 +430,26 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
             descriptor: computeDescriptor, options: [], reflection: nil)
         let render = try device.makeRenderPipelineState(descriptor: renderDescriptor)
 
+        // MTLBinaryArchive.serialize(to:) aborts inside airntSerializeToURL when the parent
+        // directory path is a regular file or symlink to one (#914, #934); skip unless it is a directory.
         if #available(macOS 11.0, iOS 14.0, *),
-           let archive, let url = archiveFileURL, !archiveFromDisk {
-            _ = try? archive.addComputePipelineFunctions(descriptor: computeDescriptor)
-            _ = try? archive.addRenderPipelineFunctions(descriptor: renderDescriptor)
-            _ = try? archive.serialize(to: url)
+           let archive, let url = archiveFileURL, !archiveFromDisk,
+           Self.isUsableArchiveDirectory(url.deletingLastPathComponent()) {
+            var added = false
+            if (try? archive.addComputePipelineFunctions(descriptor: computeDescriptor)) != nil {
+                added = true
+            }
+            if (try? archive.addRenderPipelineFunctions(descriptor: renderDescriptor)) != nil {
+                added = true
+            }
+            if added, Self.isUsableArchiveDirectory(url.deletingLastPathComponent()) {
+                do {
+                    try archive.serialize(to: url)
+                    Self.pruneStaleArchives(keeping: url)
+                } catch {
+                    // Binary archive is an optional acceleration cache.
+                }
+            }
         }
 
         let built = CachedMetalPipelines(compute: compute, render: render)

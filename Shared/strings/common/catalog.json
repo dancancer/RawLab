@@ -2375,6 +2375,22 @@
     "ja": "互換 · 未検証",
     "zh-Hans": "兼容导入 · 未验证"
   },
+  "内存不足（需要 {0}，当前可用 {1}），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。": {
+    "de": "Nicht genügend Speicher für diesen HDR-Vorgang (benötigt {0}, verfügbar {1}). Versuchen Sie den Export als SDR oder eine kleinere Größe.",
+    "en": "Not enough memory for this HDR operation (needs {0}, {1} available). Try exporting as SDR or using a smaller size.",
+    "es": "No hay memoria suficiente para esta operación HDR (necesita {0}, disponible {1}). Prueba a exportar como SDR o usar un tamaño menor.",
+    "fr": "Mémoire insuffisante pour cette opération HDR ({0} requis, {1} disponibles). Essayez d’exporter en SDR ou à une taille réduite.",
+    "ja": "この HDR 操作に必要なメモリが不足しています（必要: {0}、利用可能: {1}）。SDR で書き出すか、小さいサイズでお試しください。",
+    "zh-Hans": "内存不足（需要 {0}，当前可用 {1}），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。"
+  },
+  "内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。": {
+    "de": "Nicht genügend Speicher für diesen HDR-Vorgang. Versuchen Sie den Export als SDR oder eine kleinere Größe.",
+    "en": "Not enough memory for this HDR operation. Try exporting as SDR or using a smaller size.",
+    "es": "No hay memoria suficiente para esta operación HDR. Prueba a exportar como SDR o usar un tamaño menor.",
+    "fr": "Mémoire insuffisante pour cette opération HDR. Essayez d’exporter en SDR ou à une taille réduite.",
+    "ja": "この HDR 操作に必要なメモリが不足しています。SDR で書き出すか、小さいサイズでお試しください。",
+    "zh-Hans": "内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。"
+  },
   "内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。": {
     "de": "Nicht genügend Speicher für dieses HDR-Foto in voller Auflösung. Schließen Sie andere Fotos und versuchen Sie es erneut.",
     "en": "Not enough memory to process this HDR photo at full resolution. Close other photos and try again.",

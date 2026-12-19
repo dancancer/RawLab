@@ -16,15 +16,16 @@ ROOT = Path(__file__).resolve().parents[2]
 LUTOOLS_SRC = ROOT / "lutools/src"
 SOURCE_SUFFIXES = {".h", ".hpp", ".c", ".cc", ".cpp", ".mm"}
 ALLOCATOR = "lutools/src/gpu/d3d11_allocator.cpp"
-# RawLab Analog is a separate static library behind a C ABI (lutools/src/analog, own include roots).
-# Its D3D11 textures are declared in gpu/stage_footprint.h (AnalogEngine) but not yet routed (#933 G1).
-NOT_YET_ROUTED = {
-    "lutools/src/analog/gpu/d3d11_analog.cpp": "Analog engine module boundary",
-}
+NOT_YET_ROUTED: dict[str, str] = {}
+EXTRA_ROUTED_FILES = (
+    "RawLabWindows/Rendering/HDR/Native.cpp",
+)
 ROUTED_BACKENDS = (
     "lutools/src/gpu/d3d11_photo.cpp",
     "lutools/src/gpu/d3d11_hdr.cpp",
     "lutools/src/gpu/d3d11_denoise.cpp",
+    "lutools/src/analog/gpu/d3d11_analog.cpp",
+    "RawLabWindows/Rendering/HDR/Native.cpp",
 )
 
 # Any reference to a D3D11 allocation method counts, not only "->Create...(" on one line: the method name
@@ -105,6 +106,10 @@ def scan(root: Path) -> list[str]:
         if rel == ALLOCATOR or rel in NOT_YET_ROUTED:
             continue
         violations.extend(direct_allocations(rel, path.read_text(encoding="utf-8", errors="replace")))
+    for rel in EXTRA_ROUTED_FILES:
+        path = root / rel
+        if path.is_file():
+            violations.extend(direct_allocations(rel, path.read_text(encoding="utf-8", errors="replace")))
     return violations
 
 
@@ -159,6 +164,12 @@ class D3D11VramAllocatorTests(unittest.TestCase):
         text = "// header\nint a;\nchecked(device->\n    CreateBuffer(&d, nullptr, &b));\n"
         self.assertEqual(direct_allocations("x.cpp", text), [
             "x.cpp:4: direct D3D11 allocation; use d3d11CreateBuffer/d3d11CreateTexture2D"])
+
+    def test_texture3d_wrapper_is_used(self) -> None:
+        allocator = (ROOT / ALLOCATOR).read_text(encoding="utf-8")
+        analog = (ROOT / "lutools/src/analog/gpu/d3d11_analog.cpp").read_text(encoding="utf-8")
+        self.assertRegex(allocator, r"\bd3d11CreateTexture3D\(")
+        self.assertRegex(analog, r"\bd3d11CreateTexture3D\(")
 
 
 if __name__ == "__main__":

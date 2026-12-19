@@ -960,6 +960,7 @@ class EditorViewModel internal constructor(
         else {
             processingMigrationHolder.resumeDeferredPreviewIfReady()
             processingMigrationHolder.startIfNeeded()
+            viewport.scheduleDetailIfNeeded()
         }
     }
     fun rollbackProcessingMigration() = processingMigrationHolder.rollback()

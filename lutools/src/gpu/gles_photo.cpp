@@ -3113,9 +3113,14 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
                 params.basicToneGpuUnitWB.b * params.basicToneGpuScalarExposure);
             const int diagW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : pw;
             const int diagH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : ph;
+            const PreparedCameraCalibration prepCal = prepareCameraCalibration(params.calibration);
             fallbackBasicFieldPtr = std::make_shared<BasicToneV3Field>(
-                params.basicToneGpuAfterCalibration
-                    ? buildBasicToneV3Field(input.pixels, pw, ph, diagW, diagH)
+                (params.basicToneGpuAfterCalibration && prepCal.active)
+                    ? buildBasicToneV3Field(input.pixels, pw, ph, toSrgb, expWB,
+                        +[](const RGB& linear, const void* ctx) -> RGB {
+                            return applyCameraCalibrationPixel(
+                                linear, *static_cast<const PreparedCameraCalibration*>(ctx));
+                        }, &prepCal, diagW, diagH)
                     : buildBasicToneV3Field(input.pixels, pw, ph, toSrgb, expWB, diagW, diagH));
             effectiveParams.basicToneField = fallbackBasicFieldPtr;
             if (params.basicToneFieldBuildCounter) ++(*params.basicToneFieldBuildCounter);

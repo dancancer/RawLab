@@ -597,6 +597,7 @@ RenderStatus Pipeline::loadRawImage(
                     rawCache_->recipeWbCache.x3fMode = state_->x3fMode;
                     rawCache_->recipeWbCache.exposureMode = state_->rawExposureMode;
                     rawCache_->recipeWbCache.calibrated = rawCache_->calibratedWb;
+                    rawCache_->recipeWbCache.monochrome = processor.isMonochrome();
                     rawCache_->recipeWbCache.temperature = rawCache_->calibratedWb ? std::round(rawCache_->asShotTemperature) : 0.0f;
                     rawCache_->recipeWbCache.tint = rawCache_->calibratedWb ? std::round(rawCache_->asShotTint) : 0.0f;
                 }

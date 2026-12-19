@@ -97,6 +97,7 @@ set(CORE_SOURCES
     src/core/color_converter.cpp
     src/core/photo_color_hwy.cpp
     src/core/raw_processor.cpp
+    src/core/file_path.cpp
     src/core/image_encoder.cpp
     src/core/jpeg_size_estimate.cpp
     src/core/raw_focus_point.cpp
@@ -209,6 +210,7 @@ set(CORE_SOURCES
     src/ffi/inspection_c.cpp
     src/ffi/scopes_ffi.cpp
     src/ffi/export_estimate_ffi.cpp
+    src/ffi/capture_metadata_c.cpp
     src/ffi/raw_focus_point_c.cpp
     src/ffi/sony2fuji_hdr.cpp
     src/ffi/store_c.cpp
@@ -254,7 +256,8 @@ if(SONY2FUJI_ENABLE_GPU)
     if(APPLE)
         set(SONY2FUJI_METAL_SDK "macosx")
         if(IOS)
-            if(CMAKE_OSX_SYSROOT MATCHES "iphonesimulator")
+            string(TOLOWER "${CMAKE_OSX_SYSROOT}" _sony2fuji_osx_sysroot_lower)
+            if(_sony2fuji_osx_sysroot_lower MATCHES "iphonesimulator")
                 set(SONY2FUJI_METAL_SDK "iphonesimulator")
             else()
                 set(SONY2FUJI_METAL_SDK "iphoneos")
@@ -797,6 +800,13 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             LIBRARIES ${LIBRAW_LIBRARY} ${DNGSDK_LIBRARY}
             LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
+        rawlab_add_test(
+            NAME pana8_tiles
+            SOURCES tests/pana8_tiles_tests.cpp
+            INCLUDES ${LIBRAW_INCLUDE_DIRS}
+            LIBRARIES ${LIBRAW_LIBRARY} ${DNGSDK_LIBRARY}
+            LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
         set(SONY2FUJI_TEST_LIBRAW_SOURCE "${LIBRAW_SOURCE_DIR}" CACHE PATH "Patched LibRaw source for decoder boundary tests")
         if(EXISTS "${SONY2FUJI_TEST_LIBRAW_SOURCE}/src/decoders/sony_arw6.cpp")
             # 编译仓库内的解码器源码；LibRaw 源码树只提供内部头文件，避免测到过期副本。
@@ -1111,6 +1121,14 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
         SKIP_RETURN_CODE 77
         LABELS ${hdr_gpu_labels}
+    )
+    rawlab_add_test(
+        NAME hdr_band_planner
+        SOURCES tests/hdr_band_planner_tests.cpp
+        INCLUDES src
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS hdr gpu ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     if(APPLE OR WIN32 OR ANDROID)
         rawlab_add_test(
@@ -2519,6 +2537,18 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
     endif()
+    set(raw_open_dng_sdk_defines TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+    if(SONY2FUJI_ENABLE_DNGSDK)
+        list(APPEND raw_open_dng_sdk_defines SONY2FUJI_ENABLE_DNGSDK)
+    endif()
+    rawlab_add_test(
+        NAME raw_open_dng_sdk
+        SOURCES tests/raw_open_dng_sdk_tests.cpp
+        INCLUDES src third_party
+        DEFINES ${raw_open_dng_sdk_defines}
+        LIBRARIES sony2fuji_core
+        LABELS raw core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
     add_executable(highlight_regression tests/highlight_regression.cpp)
     add_executable(white_balance_tests tests/white_balance_tests.cpp)
     target_link_libraries(white_balance_tests sony2fuji_core)
@@ -2598,6 +2628,15 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         LIBRARIES sony2fuji_core ${SONY2FUJI_TIFF_TARGET} ZLIB::ZLIB
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
         LABELS core recipe cli ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME capture_metadata
+        SOURCES tests/capture_metadata_tests.cpp
+        DEFINES TEST_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core ZLIB::ZLIB
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core cli ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
         NAME wide_gamut_export

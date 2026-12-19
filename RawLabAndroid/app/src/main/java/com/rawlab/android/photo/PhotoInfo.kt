@@ -28,7 +28,12 @@ internal data class PhotoInfo(
 
 internal object PhotoInfoReader {
     // 编辑器打开的 RAW 可能有一两百 MB，经有上限的入口读取；读不出来时照片信息只显示文件名，其余字段显示为缺失。
-    fun read(file: File, fileName: String = file.name): PhotoInfo {
+    fun read(
+        file: File,
+        fileName: String = file.name,
+        text: (Int) -> String = AppStrings::text,
+        format: (Int, String) -> String = { id, argument -> AppStrings.format(id, argument) },
+    ): PhotoInfo {
         val exif = SourceExif.readTagsOrNull(file, "photoInfo") ?: return PhotoInfo(fileName = fileName.ifBlank { file.name })
         val capture = first(exif, TAG_DATETIME_ORIGINAL, TAG_DATETIME, TAG_DATETIME_DIGITIZED)
         val offset = first(exif, TAG_OFFSET_TIME_ORIGINAL, TAG_OFFSET_TIME, TAG_OFFSET_TIME_DIGITIZED)
@@ -52,7 +57,7 @@ internal object PhotoInfoReader {
         return PhotoInfo(
             fileName = fileName.ifBlank { file.name },
             captureTime = captureTime,
-            orientationCorrection = if (trusted) orientation(exif) else null,
+            orientationCorrection = if (trusted) orientation(exif, text, format) else null,
             originalWidth = width,
             originalHeight = height,
             camera = joinDistinct(make, model),
@@ -96,16 +101,20 @@ internal object PhotoInfoReader {
         return values.distinctBy { it.lowercase(Locale.ROOT) }.joinToString(" ")
     }
 
-    private fun orientation(exif: SourceTags): String? {
+    private fun orientation(
+        exif: SourceTags,
+        text: (Int) -> String,
+        format: (Int, String) -> String,
+    ): String? {
         val value = exif.getAttributeInt(TAG_ORIENTATION, ORIENTATION_UNDEFINED)
         if (value == ORIENTATION_UNDEFINED) return null
         val degrees = exif.rotationDegrees
         val flipped = exif.isFlipped
         return when {
-            flipped && degrees != 0 -> AppStrings.format(R.string.message_flipped_horizontally_rotated, degrees.toString())
-            flipped -> AppStrings.text(R.string.message_flipped_horizontally)
-            degrees != 0 -> AppStrings.format(R.string.message_rotated, degrees.toString())
-            value == ORIENTATION_NORMAL -> AppStrings.text(R.string.message_no_correction_needed)
+            flipped && degrees != 0 -> format(R.string.message_flipped_horizontally_rotated, degrees.toString())
+            flipped -> text(R.string.message_flipped_horizontally)
+            degrees != 0 -> format(R.string.message_rotated, degrees.toString())
+            value == ORIENTATION_NORMAL -> text(R.string.message_no_correction_needed)
             else -> null
         }
     }

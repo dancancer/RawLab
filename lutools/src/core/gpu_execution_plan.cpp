@@ -86,25 +86,36 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
     stages = stages.with(GpuStage::Core);
     GpuExecutionPlan plan;
     uint64_t residentGroups = 0;
+    uint64_t partialGroups = 0;
     uint64_t bandedGroups = 0;
+    uint32_t postLookHaloRows = 0;
     for (size_t i = 0; i < kGpuStageCount; ++i) {
         const auto stage = static_cast<GpuStage>(i);
         if (!stages.has(stage)) continue;
         const auto& fp = gpuStageFootprint(stage);
         residentGroups |= fp.residentGroups;
+        partialGroups |= fp.partialResidentGroups;
         bandedGroups |= fp.bandedGroups;
         plan.bandable = plan.bandable && fp.bandable;
+        plan.partialResidentSupported = plan.partialResidentSupported && fp.partialResidentSupported;
         plan.haloRows = std::max(plan.haloRows, fp.haloRows);
+        if (fp.bandable) postLookHaloRows = std::max(postLookHaloRows, fp.haloRows);
         plan.globalPrecompute = plan.globalPrecompute || fp.globalPrecompute;
     }
     plan.residentGroups = residentGroups;
+    plan.partialResidentGroups = partialGroups;
     // 旧规则只比较的那些缓冲里最大的一个（见下方 legacyResident）。
     uint64_t legacyLargestBufferBytes = 0;
+    uint64_t partialPreLookDeviceBytes = 0;
+    uint64_t partialLargestBufferBytes = 0;
+    uint64_t bandedFixedDeviceBytes = 0;
+    uint64_t bandedLargestBufferBytes = 0;
     for (size_t i = 0; i < kGpuBufferGroupCount; ++i) {
         const auto group = static_cast<GpuBufferGroup>(i);
         const bool resident = (residentGroups & gpuGroupBit(group)) != 0;
+        const bool partial = (partialGroups & gpuGroupBit(group)) != 0;
         const bool banded = (bandedGroups & gpuGroupBit(group)) != 0;
-        if (!resident && !banded) continue;
+        if (!resident && !partial && !banded) continue;
         const auto bytes = gpuBufferGroupBytes(group, size);
         const bool deviceLocal = gpuBufferFootprint(group).deviceLocal;
         if (resident) {
@@ -113,12 +124,27 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
             if (group != GpuBufferGroup::ChromaGuided)
                 legacyLargestBufferBytes = std::max(legacyLargestBufferBytes, bytes.largestBytes);
         }
-        if (banded && deviceLocal) plan.bandedDeviceBytes += bytes.totalBytes;
+        if (partial && deviceLocal) {
+            partialPreLookDeviceBytes += bytes.totalBytes;
+            partialLargestBufferBytes = std::max(partialLargestBufferBytes, bytes.largestBytes);
+        }
+        if (banded && deviceLocal) {
+            bandedFixedDeviceBytes += bytes.totalBytes;
+            bandedLargestBufferBytes = std::max(bandedLargestBufferBytes, bytes.largestBytes);
+        }
     }
     // 现有分带路径：tileSource、processing[0]、spAux1、spAux2 各不超过一带（含上下 halo 行）。
     const uint64_t bandBytes = budget.bandBudgetBytes ? budget.bandBudgetBytes : kDefaultBandBytes;
-    const uint32_t workWidth = size.workWidth ? size.workWidth : size.sourceWidth;
-    plan.bandedDeviceBytes += 4u * (bandBytes + 2u * uint64_t(plan.haloRows) * workWidth * kBandBuffersBytesPerPixel);
+    const ResolvedSize resolved = resolve(size);
+    plan.bandedDeviceBytes = bandedFixedDeviceBytes +
+        4u * (bandBytes + 2u * uint64_t(plan.haloRows) * resolved.workW * kBandBuffersBytesPerPixel);
+    // T1 前段常驻峰值 = 前段线性缓冲组 + 流式上传阶段的两个分带（tileSource + bandOut）；
+    // 读回主机线性图并释放前段整幅缓冲后进入后段分带，两者取 max。
+    const uint64_t postLookBandedDeviceBytes = bandedFixedDeviceBytes +
+        4u * (bandBytes + 2u * uint64_t(postLookHaloRows) * resolved.workW * kBandBuffersBytesPerPixel);
+    plan.partialResidentDeviceBytes = std::max(partialPreLookDeviceBytes + 2u * bandBytes, postLookBandedDeviceBytes);
+    plan.partialResidentLargestBufferBytes = std::max({partialLargestBufferBytes, bandedLargestBufferBytes, bandBytes});
+    plan.partialHostTransferBytes = pixels(resolved.workW, resolved.workH) * kBandBuffersBytesPerPixel;
 
     // 旧规则（749ff5301 的 fullResident）逐项比较源图、处理、几何、输出、8 位直出和色度噪声估计块，
     // 各 <= clamp(显存 / 16, 一个分带, 1 GiB)。登记表里其余缓冲都不超过 16 MiB（一个分带），
@@ -138,11 +164,29 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
         plan.limit = GpuPlanLimit::LegacyBuffer;
         plan.tier = GpuExecutionTier::Banded;
         plan.plannedPeakBytes = plan.bandedDeviceBytes;
-    } else {
-        plan.limit = fitsTotal ? GpuPlanLimit::BufferSize : GpuPlanLimit::ResidentTotal;
-        plan.tier = GpuExecutionTier::Unsupported;
-        plan.plannedPeakBytes = plan.residentDeviceBytes;
+        return plan;
     }
+    // #933 G3：T0 放不下且不含共享纹理输出时，尝试 T1（前段线性阶段常驻、后段分带）。
+    const bool partialFitsTotal = budget.residentBudgetBytes > 0 &&
+        plan.partialResidentDeviceBytes <= budget.residentBudgetBytes;
+    const bool partialFitsBuffer = budget.maxBufferBytes > 0 &&
+        plan.partialResidentLargestBufferBytes <= budget.maxBufferBytes;
+    const bool partialFitsHost = budget.hostStagingBudgetBytes == 0 ||
+        plan.partialHostTransferBytes <= budget.hostStagingBudgetBytes;
+    if (plan.partialResidentSupported && partialFitsTotal && partialFitsBuffer && partialFitsHost) {
+        plan.limit = fitsTotal ? GpuPlanLimit::BufferSize : GpuPlanLimit::ResidentTotal;
+        plan.tier = GpuExecutionTier::PartialResident;
+        plan.plannedPeakBytes = plan.partialResidentDeviceBytes;
+        return plan;
+    }
+    if (plan.partialResidentSupported && partialFitsTotal && partialFitsBuffer && !partialFitsHost) {
+        plan.limit = GpuPlanLimit::HostStaging;
+    } else {
+        plan.limit = (fitsTotal || (plan.partialResidentSupported && partialFitsTotal))
+            ? GpuPlanLimit::BufferSize : GpuPlanLimit::ResidentTotal;
+    }
+    plan.tier = GpuExecutionTier::Unsupported;
+    plan.plannedPeakBytes = plan.residentDeviceBytes;
     return plan;
 }
 

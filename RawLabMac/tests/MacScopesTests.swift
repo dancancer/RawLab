@@ -160,8 +160,38 @@ struct MacScopesTests {
         check(projected != nil && (projected!.toneCurvePoint(for: .rgb)?.y ?? 0) > 0.5,
               "ScopesBridge.projectRGB evaluates custom+parametric tone curve")
 
-        // 2. Background coordinator coalescing, generation cancellation & cache purge
-        let coordinator = ScopesComputeCoordinator()
+        // Verify core trace colorization produces CGImages whose RGBA bytes match lutools directly
+        let renderedTraces = ScopesBridge.renderTraceImages(snapshot: snap)
+        let wfRgba = ScopesBridge.renderLumaWaveformRGBA(
+            lumaWaveform: snap.lumaWaveform,
+            cols: snap.waveformCols,
+            rows: snap.waveformRows
+        )
+        let pdRgba = ScopesBridge.renderRGBParadeRGBA(
+            paradeR: snap.paradeR,
+            paradeG: snap.paradeG,
+            paradeB: snap.paradeB,
+            cols: snap.paradeCols,
+            rows: snap.paradeRows
+        )
+        let vecRgba = ScopesBridge.renderVectorscopeRGBA(
+            vectorscope: snap.vectorscope,
+            size: snap.vectorscopeSize
+        )
+        check(renderedTraces.lumaWaveform?.width == 128 && renderedTraces.lumaWaveform?.height == 64 &&
+              (renderedTraces.lumaWaveform?.dataProvider?.data as Data?) == wfRgba &&
+              wfRgba?.contains(where: { $0 > 0 }) == true,
+              "Luma waveform CGImage matches lutools core RGBA8 output byte-for-byte")
+        check(renderedTraces.rgbParade?.width == 96 * 3 && renderedTraces.rgbParade?.height == 64 &&
+              (renderedTraces.rgbParade?.dataProvider?.data as Data?) == pdRgba &&
+              pdRgba?.contains(where: { $0 > 0 }) == true,
+              "RGB parade CGImage matches lutools core RGBA8 output byte-for-byte")
+        check(renderedTraces.vectorscope?.width == 128 && renderedTraces.vectorscope?.height == 128 &&
+              (renderedTraces.vectorscope?.dataProvider?.data as Data?) == vecRgba &&
+              vecRgba?.contains(where: { $0 > 0 }) == true,
+              "Vectorscope CGImage matches lutools core RGBA8 output byte-for-byte")
+
+        // 2. Background coordinator coalescing, off-main-thread trace rendering, generation cancellation & cache purge
         final class LockedBox<T>: @unchecked Sendable {
             private let lock = NSLock()
             var value: T
@@ -172,8 +202,15 @@ struct MacScopesTests {
                 return body(&value)
             }
         }
+        let traceRenderThreadMainFlags = LockedBox<[Bool]>([])
+        let coordinator = ScopesComputeCoordinator { snapshot in
+            traceRenderThreadMainFlags.withLock { $0.append(Thread.isMainThread) }
+            return ScopesBridge.renderTraceImages(snapshot: snapshot)
+        }
         let receivedGensBox = LockedBox<[UInt64]>([])
         let targetGenBox = LockedBox<UInt64>(0)
+        let receivedTracesBox = LockedBox<ScopesTraceImages?>(nil)
+        let callbackOnMainBox = LockedBox<Bool>(false)
         let latestArrived = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             let resumedBox = LockedBox(false)
             for i in 0..<8 {
@@ -185,12 +222,14 @@ struct MacScopesTests {
                     anchors: [],
                     liveProbe: ScopeProbeQuery(normX: nx, normY: 0.5)
                 )
-                let gen = coordinator.schedule(req) { result in
+                let gen = coordinator.scheduleWithTraces(req) { result in
                     if let result {
-                        receivedGensBox.withLock { $0.append(result.generation) }
+                        receivedGensBox.withLock { $0.append(result.snapshot.generation) }
+                        receivedTracesBox.withLock { $0 = result.traceImages }
+                        callbackOnMainBox.withLock { $0 = Thread.isMainThread }
                     }
                     let expected = targetGenBox.withLock { $0 }
-                    if result?.generation == expected {
+                    if result?.snapshot.generation == expected {
                         let shouldResume = resumedBox.withLock { flag -> Bool in
                             if flag { return false }
                             flag = true
@@ -205,8 +244,17 @@ struct MacScopesTests {
             }
         }
         let receivedGens = receivedGensBox.withLock { $0 }
+        let renderMainFlags = traceRenderThreadMainFlags.withLock { $0 }
+        let deliveredTraces = receivedTracesBox.withLock { $0 }
         check(latestArrived && !receivedGens.isEmpty && receivedGens.last == coordinator.currentGeneration,
               "Coalesced background coordinator publishes latest generation only")
+        check(!renderMainFlags.isEmpty && renderMainFlags.allSatisfy { !$0 },
+              "Scope trace colorization runs strictly off the main thread")
+        check(callbackOnMainBox.withLock { $0 } &&
+              deliveredTraces?.lumaWaveform?.width == 64 &&
+              deliveredTraces?.rgbParade?.width == 64 * 3 &&
+              deliveredTraces?.vectorscope?.width == 64,
+              "Pre-rendered core trace CGImages arrive on main thread with expected dimensions")
         check(coordinator.cachedBufferCount > 0, "Coordinator caches pixel buffer for fast hover updates")
 
         // Rapid cancelAll discards any in-flight work & clears pixel cache
@@ -291,8 +339,16 @@ struct MacScopesTests {
         let afterSnap = try await waitForScopes(model) { snap in
             snap.side == .after && snap.anchors.count == 4 && snap.liveProbe?.valid == true
         }
-        let afterLociCount = await MainActor.run { model.toneCurveScopeLoci.count }
+        let (afterLociCount, hasAllTraceImages) = await MainActor.run {
+            (
+                model.toneCurveScopeLoci.count,
+                model.scopesTraceImages?.lumaWaveform != nil &&
+                model.scopesTraceImages?.rgbParade != nil &&
+                model.scopesTraceImages?.vectorscope != nil
+            )
+        }
         check(afterLociCount == 5, "Tone curve scope loci carries 4 pinned anchors + 1 live probe")
+        check(hasAllTraceImages, "EditorModel publishes pre-rendered waveform/parade/vectorscope trace CGImages")
 
         // Switch A/B side to Before without mutating viewing/settings
         let viewingBeforeSwitch = await MainActor.run { model.canComparePreview }
@@ -322,8 +378,9 @@ struct MacScopesTests {
         // Memory pressure purge
         await MainActor.run {
             model.reclaimPreviewCaches()
-            check(model.scopesSnapshot == nil && model.scopesCoordinator.cachedBufferCount == 0,
-                  "reclaimPreviewCaches purges scopes snapshot and coordinator pixel buffers")
+            check(model.scopesSnapshot == nil && model.scopesTraceImages == nil &&
+                  model.scopesCoordinator.cachedBufferCount == 0,
+                  "reclaimPreviewCaches purges scopes snapshot, trace images, and coordinator pixel buffers")
         }
 
         // Collapsed-Scopes + Tone Curve hover & collapsedExclusiveTool regression

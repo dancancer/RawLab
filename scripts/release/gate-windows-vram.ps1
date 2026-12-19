@@ -32,14 +32,28 @@
             Windows commits for an export with one linear-gradient local mask, or one auto-source
             heal spot (the JSON below is CanonicalEditRecipe.EncodeState output, passed through
             sony2fuji_apply_params_json exactly as the app's non-interactive CommitSdr does).
-    mask-auto, heal-auto : the same exports under GPU Auto, never gated. Each runs with the switch
-            and once more without it (reference); the gate records the backend that really ran and
-            compares the two JPEGs (mean absolute difference, share of pixels off by more than 4).
-  A gated flow passes when it succeeds, the GPU really executed it (D3D11 backend with no fallback;
-  for ai-* also a DirectML-only producer), the switch line was logged, at least one sample saw the
-  process on the GPU, and the peak dedicated usage is at most -CeilingBytes. A failure that matches
-  a known issue (mask/heal falling off D3D11 when the frame does not fit the resident budget, #928)
-  is labelled as such in the output and results.json; the label never changes the verdict.
+    photo-auto, mask-auto, heal-auto : the same photo, mask, and heal exports under GPU Auto. Each
+            runs with the switch (gated) and once more without it (ref, paired by run pair and full
+            input path); the gate records the backend that really ran and compares the two JPEGs
+            (dimensions, mean absolute difference, share of pixels off by more than 4).
+  Pass criteria (matching docs/process/release-packaging-guide.md):
+    - Force flows (photo, hdr, ai-fast, ai-quality, mask, heal with the switch) pass when the run
+      succeeds without timing out (result.ok is true), the host process exits with code 0, the GPU
+      really executed it (D3D11 backend with no fallback; for ai-* also a DirectML-only producer
+      with no CPU), the switch line was logged to stderr, at least one sample saw the process on
+      the GPU, peak dedicated GPU memory is greater than 0 for GPU-executed runs, and peak
+      dedicated usage is at most -CeilingBytes.
+    - Auto flows (photo-auto, mask-auto, heal-auto with the switch) pass when the run succeeds
+      without timing out (result.ok is true), the host process exits with code 0, and its output
+      matches its paired un-switched reference run (reference succeeds with exit code 0, identical
+      dimensions, mean absolute difference <= 0.5/255, and share of pixels off by >4 <= 0.1%).
+      GPU-backend, switch-line, and VRAM assertions apply strictly to Force flows, since Auto may
+      legitimately fall back to CPU on an 8 GB card.
+  A failure on a Force mask/heal flow that matches a known issue (falling off D3D11, #928) is
+  labelled [known issue #928] in the output and results.json only when the frame's pixels * 12 B
+  exceeds the simulated resident budget (clamp(SimulatedVramBytes / 16, 16 MiB, 1 GiB), 512 MiB at
+  8 GiB), so smaller frames such as the K-1 control cannot be mislabelled; the label never changes
+  the verdict.
   Default ceiling: the simulated size times the DXGI budget share measured on DESKTOP-216
   (47860 / 48628 MiB), minus the idle desktop's 0.86 GiB, rounded down to 0.25 GiB; 7.0 GiB at 8 GiB
   (see docs/process/release-packaging-guide.md). An explicit -CeilingBytes wins.
@@ -64,7 +78,7 @@ param(
     [Parameter(Mandatory)][string[]]$Raw,
     [Parameter(Mandatory)][string]$OutDir,
     [string]$ModelDir = '',
-    [string[]]$Flows = @('photo', 'hdr', 'ai-fast', 'ai-quality'),  # also: mask, heal, mask-auto, heal-auto
+    [string[]]$Flows = @('photo', 'hdr', 'ai-fast', 'ai-quality'),  # also: photo-auto, mask, heal, mask-auto, heal-auto
     [uint64]$SimulatedVramBytes = 8589934592,
     [uint64]$CeilingBytes = 0,
     [string]$BaselineRaw = '',
@@ -243,11 +257,79 @@ $script:editStates = @{
     mask = '{"schema_version":22,"x3f_mode":"normal-v1","processing":{"family":"rawlab","version":4,"quality":"standard"},"input":{"type":"raw"},"edits":{"exposure":{"mode":"preview","ev":0,"brightness":1},"white_balance":{"mode":"camera"},"look":{"path":null,"strength":1},"geometry":{"crop":{"x":0,"y":0,"width":1,"height":1},"quarter_turns":0,"flip_horizontal":false,"flip_vertical":false,"straighten_degrees":0,"perspective":{"horizontal":0,"vertical":0}},"tone":{"contrast":1,"saturation":1,"highlights":0,"shadows":0,"s_curve":0,"black_point":0,"white_point":0,"curve":{"mode":"legacy","points":[]}},"color":{"vibrance":0},"color_grading":{"shadows":{"hue":0,"saturation":0},"midtones":{"hue":0,"saturation":0},"highlights":{"hue":0,"saturation":0}},"detail":{"sharpening":0},"hsl":{"hue":[0,0,0,0,0,0,0,0],"saturation":[0,0,0,0,0,0,0,0],"lightness":[0,0,0,0,0,0,0,0]},"effects":{"vignette_amount":0,"vignette_midpoint":50,"vignette_roundness":0,"vignette_feather":50,"vignette_highlights":0,"grain_amount":0,"grain_size":25,"grain_roughness":50,"clarity":0,"dehaze":0},"denoise":{"raw_level":0,"chroma_mode":0,"wavelet":{"enabled":false,"luma":0,"chroma":46,"coarse":50}},"lens_correction":{"distortion":false,"tca":false,"vignetting":false,"auto_crop":true},"ai_denoise_blend":1,"local_masks":{"layers":[{"id":"gate-sky","name":"Sky","enabled":true,"inverted":false,"amount":100,"components":[{"id":"gate-linear","kind":"linear_gradient","op":"add","enabled":true,"inverted":false,"opacity":100,"linear":{"start":{"x":0.5,"y":0},"end":{"x":0.5,"y":0.6},"feather":80}}],"adjustments":{"exposure_ev":-0.4,"contrast":0,"highlights":0,"shadows":0,"black_point":0,"white_point":0,"temperature":0,"tint":0,"saturation":0,"hue_shift":0,"texture":0,"clarity":0,"dehaze":0.2,"sharpening":0,"denoise":0,"tone_curve":{"mode":"legacy","points":[]}}}]}}}'
     heal = '{"schema_version":22,"x3f_mode":"normal-v1","processing":{"family":"rawlab","version":4,"quality":"standard"},"input":{"type":"raw"},"edits":{"exposure":{"mode":"preview","ev":0,"brightness":1},"white_balance":{"mode":"camera"},"look":{"path":null,"strength":1},"geometry":{"crop":{"x":0,"y":0,"width":1,"height":1},"quarter_turns":0,"flip_horizontal":false,"flip_vertical":false,"straighten_degrees":0,"perspective":{"horizontal":0,"vertical":0}},"tone":{"contrast":1,"saturation":1,"highlights":0,"shadows":0,"s_curve":0,"black_point":0,"white_point":0,"curve":{"mode":"legacy","points":[]}},"color":{"vibrance":0},"color_grading":{"shadows":{"hue":0,"saturation":0},"midtones":{"hue":0,"saturation":0},"highlights":{"hue":0,"saturation":0}},"detail":{"sharpening":0},"hsl":{"hue":[0,0,0,0,0,0,0,0],"saturation":[0,0,0,0,0,0,0,0],"lightness":[0,0,0,0,0,0,0,0]},"effects":{"vignette_amount":0,"vignette_midpoint":50,"vignette_roundness":0,"vignette_feather":50,"vignette_highlights":0,"grain_amount":0,"grain_size":25,"grain_roughness":50,"clarity":0,"dehaze":0},"denoise":{"raw_level":0,"chroma_mode":0,"wavelet":{"enabled":false,"luma":0,"chroma":46,"coarse":50}},"lens_correction":{"distortion":false,"tca":false,"vignetting":false,"auto_crop":true},"ai_denoise_blend":1,"spot_heal":{"items":[{"id":"gate-spot","mode":"heal","shape":"circle","source_mode":"auto","enabled":true,"radius":0.03,"feather":50,"opacity":100,"target":{"x":0.7,"y":0.5}}]}}}'
 }
+# Auto reference comparison limits (CPU fallback vs D3D11 reference Q=90 JPEG).
+$script:autoMaxMeanAbsDiff = 0.5
+$script:autoMaxPixelsOver4Fraction = 0.001
+
 # Display-only labels for failures that match an open issue; they never change a verdict.
 $script:knownIssues = @(
-    @{ flows = @('mask', 'heal'); issue = '#928'
-       pattern = 'Pre-look linear stages require full Direct3D 11 resident buffers|Local masks workspace exceeds Direct3D 11 resident budget' }
+    @{
+        flows = @('mask', 'heal')
+        issue = '#928'
+        pattern = 'Pre-look linear stages require full Direct3D 11 resident buffers|Local masks workspace exceeds Direct3D 11 resident budget'
+        requires_resident_budget_exceeded = $true
+    }
 )
+
+function Get-SimulatedResidentBudget([uint64]$simulatedVramBytes) {
+    # Matches lutools d3d11ResidentBudget / legacyResidentBufferBytes: clamp(vram / 16, 16 MiB, 1 GiB).
+    $floor = [uint64]16MB
+    $cap = [uint64]1GB
+    $share = [uint64](([decimal]$simulatedVramBytes - ([decimal]$simulatedVramBytes % 16)) / 16)
+    if ($share -lt $floor) { return $floor }
+    if ($share -gt $cap) { return $cap }
+    return $share
+}
+
+function Get-HostInt64($hostObj, [string]$name) {
+    if ($null -eq $hostObj) { return [int64]0 }
+    if ($hostObj -is [Collections.IDictionary]) {
+        if ($hostObj.Contains($name) -and $null -ne $hostObj[$name]) { return [int64]$hostObj[$name] }
+        return [int64]0
+    }
+    $prop = $hostObj.PSObject.Properties[$name]
+    if ($prop -and $null -ne $prop.Value) { return [int64]$prop.Value }
+    return [int64]0
+}
+
+function Get-RowPixels($row) {
+    if (-not $row -or -not $row.host) { return [uint64]0 }
+    $sw = Get-HostInt64 $row.host 'source_width'
+    $sh = Get-HostInt64 $row.host 'source_height'
+    if ($sw -gt 0 -and $sh -gt 0) { return ([uint64]$sw * [uint64]$sh) }
+    $ow = Get-HostInt64 $row.host 'output_width'
+    $oh = Get-HostInt64 $row.host 'output_height'
+    if ($ow -gt 0 -and $oh -gt 0) { return ([uint64]$ow * [uint64]$oh) }
+    return [uint64]0
+}
+
+function Resolve-KnownIssue($row, [uint64]$framePixels) {
+    if (-not $row -or -not $row.gated -or $row.pass -or -not $row.host) { return '' }
+    $text = '{0} {1}' -f $row.host.error, $row.host.gpu_error
+    $residentBudget = Get-SimulatedResidentBudget ([uint64]$row.simulated_vram_bytes)
+    $frameRgbBytes = [decimal]$framePixels * 12
+    foreach ($known in $script:knownIssues) {
+        if ($known.flows -notcontains $row.flow) { continue }
+        if ($text -notmatch $known.pattern) { continue }
+        if ($known.requires_resident_budget_exceeded) {
+            if ($framePixels -eq 0 -or $frameRgbBytes -le [decimal]$residentBudget) { continue }
+        }
+        return $known.issue
+    }
+    return ''
+}
+
+function Find-AutoReference($row, $allResults) {
+    if (-not $row -or -not $allResults) { return $null }
+    if ($row.pair_id -gt 0) {
+        return ($allResults | Where-Object {
+            $_.label -eq 'ref' -and $_.pair_id -eq $row.pair_id -and $_.flow -eq $row.flow -and $_.raw_path -eq $row.raw_path
+        } | Select-Object -First 1)
+    }
+    return ($allResults | Where-Object {
+        $_.label -eq 'ref' -and $_.flow -eq $row.flow -and $_.raw_path -eq $row.raw_path
+    } | Select-Object -First 1)
+}
 
 function New-Recipe([string]$flow, [string]$rawPath, [string]$output) {
     $edit = $flow -replace '-auto$', ''
@@ -293,7 +375,7 @@ function New-Recipe([string]$flow, [string]$rawPath, [string]$output) {
     return ($recipe | ConvertTo-Json -Depth 10 -Compress)
 }
 
-function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [string]$label) {
+function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [string]$label, [int]$pairId = 0) {
     $index = $script:runIndex
     $runDir = Join-Path $WorkRoot ("run-" + $index)
     $script:runIndex++
@@ -338,31 +420,35 @@ function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [st
     $result = $null
     if ($hostLine) { $result = $hostLine | ConvertFrom-Json }
     $switchLogged = $stderr -match ('SONY2FUJI_SIMULATED_VRAM_BYTES={0} active' -f $simulated)
+    $isAuto = $hostFlow -eq 'photo-auto'
     $problems = @()
     if ($watch[4] -eq 1) { $problems += "timed out after $TimeoutMinutes min" }
     if (-not $result) { $problems += "no result line (exit $exitCode)" }
     elseif (-not $result.ok) { $problems += "failed at $($result.stage): $($result.error) $($result.gpu_error)".Trim() }
-    elseif (-not $result.gpu_executed) { $problems += "GPU did not execute (backend=$($result.backend), fallback=$($result.gpu_fallback_reason), ai=$($result.ai_backend))" }
-    elseif ([uint64]$watch[0] -eq 0) { $problems += 'the GPU executed but no valid dedicated-memory sample was read' }
+    elseif (-not $isAuto -and -not $result.gpu_executed) {
+        $problems += "GPU did not execute (backend=$($result.backend), fallback=$($result.gpu_fallback_reason), ai=$($result.ai_backend))"
+    }
+    elseif (-not $isAuto -and [uint64]$watch[0] -eq 0) {
+        $problems += 'the GPU executed but no valid dedicated-memory sample was read'
+    }
     # A crash while releasing resources after the result line still fails the run.
     if ($result -and $result.ok -and $exitCode -ne 0) { $problems += "host exited with $exitCode after reporting success" }
-    if ($simulated -gt 0 -and -not $switchLogged) { $problems += 'switch line missing from stderr' }
-    if ($watch[3] -eq 0) { $problems += 'no GPU memory sample saw the process' }
-    if ($simulated -gt 0 -and [uint64]$watch[0] -gt $CeilingBytes) {
-        $problems += ('peak dedicated {0:N2} GiB above ceiling {1:N2} GiB' -f ($watch[0] / 1GB), ($CeilingBytes / 1GB))
-    }
-    $gated = $simulated -gt 0 -and $hostFlow -ne 'photo-auto'
-    $knownIssue = ''
-    if ($gated -and $problems.Count -gt 0 -and $result) {
-        $text = '{0} {1}' -f $result.error, $result.gpu_error
-        foreach ($known in $script:knownIssues) {
-            if ($known.flows -contains $flow -and $text -match $known.pattern) { $knownIssue = $known.issue }
+    if (-not $isAuto) {
+        if ($simulated -gt 0 -and -not $switchLogged) { $problems += 'switch line missing from stderr' }
+        if ($watch[3] -eq 0) { $problems += 'no GPU memory sample saw the process' }
+        if ($simulated -gt 0 -and [uint64]$watch[0] -gt $CeilingBytes) {
+            $problems += ('peak dedicated {0:N2} GiB above ceiling {1:N2} GiB' -f ($watch[0] / 1GB), ($CeilingBytes / 1GB))
         }
     }
-    return [ordered]@{
-        name = $name; flow = $flow; raw = [IO.Path]::GetFileName($rawPath); simulated_vram_bytes = $simulated
-        gated = $gated; pass = ($problems.Count -eq 0); problems = $problems; known_issue = $knownIssue; exit_code = $exitCode
-        label = $label; output_path = $(if ($result -and $result.ok) { $output } else { '' }); compare = $null
+    # Simulated runs are gated: Force rows gate GPU execution + VRAM ceiling; Auto rows gate
+    # execution success (exit 0) and reference output match (GPU/VRAM assertions stay Force-only).
+    $gated = $simulated -gt 0
+    $outputPath = $(if ($result -and $result.ok -and $exitCode -eq 0 -and (Test-Path -LiteralPath $output -PathType Leaf)) { $output } else { '' })
+    $row = [ordered]@{
+        name = $name; flow = $flow; raw = [IO.Path]::GetFileName($rawPath); raw_path = $rawPath
+        run_index = $index; pair_id = $pairId; simulated_vram_bytes = $simulated
+        gated = $gated; pass = ($problems.Count -eq 0); problems = $problems; known_issue = ''; exit_code = $exitCode
+        label = $label; output_path = $outputPath; compare = $null
         gpu_executed = [bool]($result -and $result.gpu_executed); backend = $(if ($result) { $result.backend } else { '' })
         ai_backend = $(if ($result) { $result.ai_backend } else { '' }); switch_logged = [bool]$switchLogged
         wall_seconds = [math]::Round($wall, 1); host = $result
@@ -370,6 +456,14 @@ function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [st
         peak_dedicated_bytes = $watch[0]; peak_shared_bytes = $watch[1]; peak_at_ms = $watch[5]
         samples = $watch[2]; samples_on_gpu = $watch[3]
     }
+    $rowPixels = Get-RowPixels $row
+    if ($rowPixels -gt 0) {
+        $script:framePixelsByPath[$rawPath] = $rowPixels
+    } elseif ($script:framePixelsByPath.ContainsKey($rawPath)) {
+        $rowPixels = [uint64]$script:framePixelsByPath[$rawPath]
+    }
+    $row.known_issue = Resolve-KnownIssue $row $rowPixels
+    return $row
 }
 
 $stateBefore = Get-LocalStateSnapshot
@@ -378,12 +472,13 @@ $savedAppDataRoot = [Environment]::GetEnvironmentVariable('RAWLAB_APPDATA_ROOT',
 $failure = $null
 $results = @()
 $script:runIndex = 0
+$script:framePixelsByPath = @{}
 try {
     if ([bool]$PackageZip -eq [bool]$PackageDir) { throw 'Pass exactly one of -PackageZip or -PackageDir.' }
     if (-not [Environment]::Is64BitProcess) { throw 'Run the gate from 64-bit PowerShell.' }
     $Raw = Split-List $Raw
     $Flows = Split-List $Flows
-    $known = @('photo', 'hdr', 'ai-fast', 'ai-quality', 'mask', 'heal', 'mask-auto', 'heal-auto')
+    $known = @('photo', 'photo-auto', 'hdr', 'ai-fast', 'ai-quality', 'mask', 'heal', 'mask-auto', 'heal-auto')
     foreach ($flow in $Flows) { if ($flow -notin $known) { throw "Unknown flow: $flow" } }
     foreach ($required in @($GateHost) + $Raw + @($BaselineRaw | Where-Object { $_ })) {
         if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Input not found: $required" }
@@ -429,18 +524,26 @@ try {
         $env:COMPUTERNAME, $gpu, ($desktop[0] / 1GB), ($SimulatedVramBytes / 1GB), ($CeilingBytes / 1GB))
 
     $plan = @()
+    $pairId = 0
     foreach ($rawPath in $Raw) {
+        $fullRawPath = [IO.Path]::GetFullPath($rawPath)
         foreach ($flow in $Flows) {
-            $plan += ,@($flow, $rawPath, $SimulatedVramBytes, 'sim')
-            # Auto flows also run without the switch, as the reference the 8 GB output is compared to.
-            if ($flow -like '*-auto') { $plan += ,@($flow, $rawPath, [uint64]0, 'ref') }
+            if ($flow -like '*-auto') {
+                $pairId++
+                $plan += ,@($flow, $fullRawPath, $SimulatedVramBytes, 'sim', $pairId)
+                # Auto flows also run without the switch, as the reference the 8 GB output is compared to.
+                $plan += ,@($flow, $fullRawPath, [uint64]0, 'ref', $pairId)
+            } else {
+                $plan += ,@($flow, $fullRawPath, $SimulatedVramBytes, 'sim', 0)
+            }
         }
     }
     if ($BaselineRaw) {
-        foreach ($flow in @($Flows | Where-Object { $_ -notlike '*-auto' })) { $plan += ,@($flow, $BaselineRaw, [uint64]0, 'baseline') }
+        $fullBaseline = [IO.Path]::GetFullPath($BaselineRaw)
+        foreach ($flow in @($Flows | Where-Object { $_ -notlike '*-auto' })) { $plan += ,@($flow, $fullBaseline, [uint64]0, 'baseline', 0) }
     }
     foreach ($entry in $plan) {
-        $row = Invoke-GateRun $entry[0] $entry[1] $entry[2] $entry[3]
+        $row = Invoke-GateRun $entry[0] $entry[1] $entry[2] $entry[3] $entry[4]
         $results += $row
         $verdict = if (-not $row.gated) { 'INFO' } elseif ($row.pass) { 'PASS' } else { 'FAIL' }
         $note = ($row.problems -join '; ')
@@ -449,11 +552,35 @@ try {
             $verdict, $row.flow, $row.raw, $row.label, $row.output_megapixels, $row.gpu_executed, $row.backend, $row.wall_seconds,
             ($row.peak_dedicated_bytes / 1GB), ($row.peak_shared_bytes / 1GB), $row.samples, $note)
     }
+    # Resolve known-issue labels for failed Force runs whose frame dimensions came from a later run of the same input.
+    foreach ($row in $results) {
+        if (-not $row.gated -or $row.pass -or $row.known_issue) { continue }
+        $pixels = Get-RowPixels $row
+        if ($pixels -eq 0 -and $script:framePixelsByPath.ContainsKey($row.raw_path)) {
+            $pixels = [uint64]$script:framePixelsByPath[$row.raw_path]
+        }
+        $known = Resolve-KnownIssue $row $pixels
+        if ($known) {
+            $row.known_issue = $known
+            $budgetMiB = (Get-SimulatedResidentBudget ([uint64]$row.simulated_vram_bytes)) / 1MB
+            Write-Output ('KNOWN-ISSUE: {0,-10} {1,-60} {2,-8} [known issue {3}] (frame {4:N1}MP, {5:N1} MiB/buf > {6:N1} MiB budget)' -f
+                $row.flow, $row.raw, $row.label, $known, ($pixels / 1e6), (([decimal]$pixels * 12) / 1MB), $budgetMiB)
+        }
+    }
     # The 8 GB Auto export must match what a large card produces; only the backend and the time may differ.
     foreach ($row in @($results | Where-Object { $_.label -eq 'sim' -and $_.flow -like '*-auto' })) {
-        $reference = $results | Where-Object { $_.label -eq 'ref' -and $_.flow -eq $row.flow -and $_.raw -eq $row.raw } | Select-Object -First 1
-        $row.compare = [ordered]@{ reference_backend = $(if ($reference) { $reference.backend } else { '' }) }
-        if (-not $row.output_path -or -not $reference -or -not $reference.output_path) {
+        $reference = Find-AutoReference $row $results
+        $row.compare = [ordered]@{
+            reference_name = $(if ($reference) { $reference.name } else { '' })
+            reference_run_index = $(if ($reference) { $reference.run_index } else { -1 })
+            reference_raw_path = $(if ($reference) { $reference.raw_path } else { '' })
+            reference_backend = $(if ($reference) { $reference.backend } else { '' })
+        }
+        if (-not $reference) {
+            $row.compare.error = 'reference run is missing'
+        } elseif (-not $reference.pass) {
+            $row.compare.error = 'reference run failed: ' + ($reference.problems -join '; ')
+        } elseif (-not $row.output_path -or -not $reference.output_path) {
             $row.compare.error = 'an export is missing'
         } else {
             try {
@@ -462,9 +589,21 @@ try {
                 $row.compare.mean_abs_diff = [math]::Round($diff[0], 4)
                 $row.compare.pixels_over_4_fraction = [math]::Round($diff[1], 5)
                 $row.compare.size = '{0}x{1} vs {2}x{3}' -f $diff[2], $diff[3], $diff[4], $diff[5]
+                if ($diff[0] -lt 0 -or $diff[1] -lt 0) {
+                    $row.compare.error = "output size mismatch ($($row.compare.size))"
+                } elseif ($diff[0] -gt $script:autoMaxMeanAbsDiff -or $diff[1] -gt $script:autoMaxPixelsOver4Fraction) {
+                    $row.compare.error = ('output mismatch vs reference (mean |diff| {0:N4}/255 limit {1:N4}, {2:P2} pixels off by >4 limit {3:P2})' -f
+                        $diff[0], $script:autoMaxMeanAbsDiff, $diff[1], $script:autoMaxPixelsOver4Fraction)
+                }
             } catch { $row.compare.error = $_.Exception.Message }
         }
-        Write-Output ('COMPARE: {0,-10} {1,-60} 8GB {2} {3:N1}s vs reference {4} {5:N1}s: {6}' -f $row.flow, $row.raw, $row.backend,
+        $row.compare.pass = (-not $row.compare.Contains('error'))
+        if (-not $row.compare.pass) {
+            $row.problems += ('reference compare failed: {0}' -f $row.compare.error)
+            $row.pass = $false
+        }
+        $cmpVerdict = if ($row.compare.pass) { 'PASS' } else { 'FAIL' }
+        Write-Output ('COMPARE: {0} {1,-10} {2,-60} 8GB {3} {4:N1}s vs reference {5} {6:N1}s: {7}' -f $cmpVerdict, $row.flow, $row.raw, $row.backend,
             $row.wall_seconds, $row.compare.reference_backend, $(if ($reference) { $reference.wall_seconds } else { 0 }),
             $(if ($row.compare.Contains('error')) { $row.compare.error } else {
                 'mean |diff| {0}/255, {1:P2} of pixels off by more than 4, {2}' -f $row.compare.mean_abs_diff,
@@ -504,4 +643,4 @@ if ($failure) {
     Write-Error "FAIL: $failure" -ErrorAction Continue
     exit 1
 }
-Write-Output "PASS: all gated runs within $('{0:N2}' -f ($CeilingBytes / 1GB)) GiB dedicated; results in $OutDir"
+Write-Output "PASS: all gated runs passed (ceiling $('{0:N2}' -f ($CeilingBytes / 1GB)) GiB dedicated); results in $OutDir"

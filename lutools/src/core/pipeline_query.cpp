@@ -37,6 +37,7 @@ RenderParams photoGpuQueryParams(const PipelineEditState& state) {
         params.shadows = state.committedEditState.shadows;
     }
     params.chromaDenoise = state.chromaDenoise;
+    params.waveletActive = state.waveletDenoise.active();
     params.effects = state.photoEffects;
     params.filmOptics = state.filmOptics;
     params.analog = state.analog;
@@ -56,6 +57,7 @@ RenderParams photoGpuQueryParams(const CanonicalEditState& edit, const GeometryO
     params.highlights = edit.highlights;
     params.shadows = edit.shadows;
     params.chromaDenoise = edit.chromaDenoise;
+    params.waveletActive = edit.wavelet.active();
     params.effects = edit.effects;
     params.filmOptics = edit.filmOptics;
     params.analog = edit.analog;
@@ -652,12 +654,12 @@ RenderStatus Pipeline::supportsFastFullResGpu(
         return RenderStatus::Ok;
     }
     if (hasPreLookLinearStages) {
-        // 与渲染器同一个阶段推导（photo_gpu_stages.h），整幅尺寸，不含缩放。
+        // 与渲染器同一个阶段推导（photo_gpu_stages.h），整幅尺寸，不含缩放；T0 整幅常驻或 T1 部分常驻均支持。
         const GpuStageSet stages = photoGpuStages(stageParams, false);
-        const bool fitsResident = (runtime_ && runtime_->d3dRenderer)
-            ? runtime_->d3dRenderer->fitsResidentBudget(gpuCheckW, gpuCheckH, stages)
-            : D3D11PhotoRenderer::fitsDefaultResidentBudget(gpuCheckW, gpuCheckH, stages);
-        if (!fitsResident) {
+        const bool canExecute = (runtime_ && runtime_->d3dRenderer)
+            ? runtime_->d3dRenderer->supportsExecutionPlan(gpuCheckW, gpuCheckH, stages)
+            : D3D11PhotoRenderer::supportsDefaultExecutionPlan(gpuCheckW, gpuCheckH, stages);
+        if (!canExecute) {
             return RenderStatus::Ok;
         }
     }

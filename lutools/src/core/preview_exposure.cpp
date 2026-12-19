@@ -173,9 +173,10 @@ std::vector<float> loadPreviewLuminanceWithStats(
 
     // Keep thumbnail failures/recycle separate from the active RAW decoder.
     // LibRaw is larger than a macOS dispatch worker's default stack.
-    auto raw=std::make_unique<LibRaw>();
+    ScopedRaw scoped;
+    auto& raw = scoped.raw;
     ++delta.thumbnailOpens;
-    if (openRawFile(*raw,path)!=LIBRAW_SUCCESS) return {};
+    if (openRawFile(*raw, path, scoped.dngHost) != LIBRAW_SUCCESS) return {};
     if (outOpened) *outOpened = true;
     int thumbnail=-1;
     const auto& defaultThumb=raw->imgdata.thumbnail;

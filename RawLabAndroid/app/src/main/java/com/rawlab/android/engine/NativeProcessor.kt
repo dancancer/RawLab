@@ -1095,6 +1095,9 @@ class NativeProcessor(
             inputPath: String,
             metaOut: IntArray,
         ): ByteArray?
+        @JvmStatic private external fun nativeExtractCaptureMetadataJson(
+            inputPath: String,
+        ): String?
         @JvmStatic private external fun nativeRenderSharpenMaskPreview(
             sourceBitmap: Bitmap,
             radius: Float,
@@ -1158,6 +1161,36 @@ class NativeProcessor(
                 targetSize = targetSize,
                 fallbackOrientationDegrees = fallbackOrientationDegrees,
             )
+        }
+
+        internal fun extractCaptureMetadata(input: File): Map<String, String>? {
+            if (!input.isFile) return null
+            val json = try {
+                nativeExtractCaptureMetadataJson(input.path)
+            } catch (_: Throwable) {
+                return null
+            } ?: return null
+            return parseCaptureMetadataJson(json)
+        }
+
+        internal fun parseCaptureMetadataJson(json: String): Map<String, String> {
+            val obj = try {
+                org.json.JSONObject(json)
+            } catch (_: Throwable) {
+                return emptyMap()
+            }
+            val result = LinkedHashMap<String, String>(obj.length())
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                if (!obj.isNull(key)) {
+                    val value = obj.opt(key)
+                    if (value is String) {
+                        result[key] = value
+                    }
+                }
+            }
+            return result
         }
 
         fun renderSharpenMaskPreview(

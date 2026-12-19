@@ -21,6 +21,7 @@
 #include <cerrno>
 #include <cmath>
 #include <exception>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -61,9 +62,6 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#endif
-#ifdef SONY2FUJI_ENABLE_DNGSDK
-#include <dng_host.h>
 #endif
 
 
@@ -474,15 +472,6 @@ float resolveRawFocalLength35mm(const libraw_data_t& data) noexcept {
     return crop > 0.0f ? data.other.focal_len * crop : 0.0f;
 }
 
-#ifdef SONY2FUJI_ENABLE_DNGSDK
-class BoundedDngHost final : public dng_host {
-public:
-    uint32 PerformAreaTaskThreads() override {
-        return static_cast<uint32>(CpuExecutor::subBudget());
-    }
-};
-#endif
-
 void configureLibRawConcurrency() {
     static std::once_flag hookOnce;
     std::call_once(hookOnce, []() {
@@ -500,6 +489,14 @@ public:
     explicit Impl(bool legacySonyCrop) : rawProcessor_(std::make_unique<RawLabLibRaw>()) {
         configureLibRawConcurrency();
         if (legacySonyCrop) rawProcessor_->imgdata.rawparams.options |= kLegacySonyCrop;
+    }
+
+    ~Impl() {
+        if (rawProcessor_) {
+            rawProcessor_->recycle();
+            rawProcessor_->set_dng_host(nullptr);
+            rawProcessor_.reset();
+        }
     }
 
     ErrorCode loadFile(const std::string& filepath, X3fMode mode = X3fMode::Legacy, bool inspectOnly = false) {
@@ -553,7 +550,7 @@ public:
         const auto* decoder = rawProcessor_->unpack_function_name();
         sensorPixels = uint64_t(data.sizes.raw_width) * data.sizes.raw_height;
         if ((!bayerSource_ && !xTrans) || !decoder ||
-            std::strcmp(decoder, "jxl_dng_load_raw_placeholder()") == 0 ||
+            isJxlDngPlaceholder(*rawProcessor_) ||
             fujiRotate_ || !std::isfinite(data.sizes.pixel_aspect) || std::abs(data.sizes.pixel_aspect - 1) > .005 ||
             cropped.width < 2 || cropped.height < 2 || !sensorPixels || sensorPixels > kMaxSourcePixels ||
             uint64_t(cropped.width) * cropped.height > sensorPixels)
@@ -561,6 +558,8 @@ public:
         const bool transpose = (data.sizes.flip & 4) != 0;
         width = transpose ? cropped.height : cropped.width;
         height = transpose ? cropped.width : cropped.height;
+        inspectedCameraHDRWidth_ = width;
+        inspectedCameraHDRHeight_ = height;
         cameraHDRInspected_ = true;
         return ErrorCode::Success;
     }
@@ -655,11 +654,40 @@ public:
     ErrorCode unpackInspectedCameraHDR() {
         if (!cameraHDRInspected_ || sourceUnpacked_) return ErrorCode::InvalidFormat;
         RawCancellationScope cancellation(*rawProcessor_);
-        const int result = unpackPixels();
+        // Capture dng_version BEFORE unpackPixels(): fatal LibRaw unpack errors call recycle()
+        // internally, which clears imgdata.idata.dng_version to 0.
+        const bool isDng = rawProcessor_->imgdata.idata.dng_version != 0;
+        int result = unpackPixels();
+        if (result != LIBRAW_SUCCESS &&
+            isDngSdkEnabled() &&
+            !usedDngSdk_ &&
+            isDng &&
+            isRetryableDngUnpackError(result)) {
+            recordDngSdkUnpackRetry();
+            result = retryUnpackWithDngSdk(identificationCameraWB_, identificationAutoWB_);
+        }
         if (result != LIBRAW_SUCCESS) {
             invalidateState();
             if (result == LIBRAW_CANCELLED_BY_CALLBACK) throw ProcessingCancelled();
             return decodeError(result);
+        }
+        if (usedDngSdk_) {
+            rememberFileNeedsDngSdk(filepath_);
+            const auto& data = rawProcessor_->imgdata;
+            const bool bayer = data.idata.colors == 3 && data.idata.filters > 1000 && !data.idata.is_foveon;
+            const bool xTrans = data.idata.colors == 3 && data.idata.filters == 9 && !data.idata.is_foveon;
+            const bool transpose = (data.sizes.flip & 4) != 0;
+            const int unpackedW = transpose ? data.sizes.height : data.sizes.width;
+            const int unpackedH = transpose ? data.sizes.width : data.sizes.height;
+            const uint64_t unpackedSensorPixels = uint64_t(data.sizes.raw_width) * data.sizes.raw_height;
+            if (sdkStage3_ || (!bayer && !xTrans) ||
+                data.rawdata.ioparams.fuji_width != 0 ||
+                !std::isfinite(data.sizes.pixel_aspect) || std::abs(data.sizes.pixel_aspect - 1) > .005 ||
+                unpackedW != inspectedCameraHDRWidth_ || unpackedH != inspectedCameraHDRHeight_ ||
+                !unpackedSensorPixels || unpackedSensorPixels > kMaxSourcePixels) {
+                invalidateState();
+                return ErrorCode::InvalidFormat;
+            }
         }
         snapshotCalibration();
         return ErrorCode::Success;
@@ -714,8 +742,8 @@ public:
             lensReport_ = {};
             return ErrorCode::Success;
         }
-        const bool customWB = options.useCustomWhiteBalance || options.useTemperatureWhiteBalance;
-        const bool cameraWB = options.useCameraWhiteBalance && !customWB && !options.useAutoWhiteBalance;
+        bool customWB = options.useCustomWhiteBalance || options.useTemperatureWhiteBalance;
+        bool cameraWB = options.useCameraWhiteBalance && !customWB && !options.useAutoWhiteBalance;
         const bool autoWB = options.useAutoWhiteBalance && !customWB;
         float multipliers[4];
         std::copy_n(options.customWhiteBalance, 4, multipliers);
@@ -725,6 +753,17 @@ public:
                     return ErrorCode::InvalidFormat;
             } else if (rawProcessor_->imgdata.idata.colors == 1) {
                 multipliers[0] = multipliers[1] = multipliers[2] = multipliers[3] = 1.0f;
+            } else if (rawProcessor_->imgdata.idata.colors == 4) {
+                // Four-color CFAs (CMYG/RGBE) have no 3-channel RGB color-matrix temperature solver;
+                // validate slider bounds and fall back to LibRaw's 4-channel camera WB instead of
+                // returning InvalidFormat or imposing flat {1,1,1,1} multipliers.
+                if (!std::isfinite(options.temperature) || !std::isfinite(options.tint) ||
+                    options.temperature < 2000.0f || options.temperature > 50000.0f ||
+                    std::abs(options.tint) > 150.0f) {
+                    return ErrorCode::InvalidFormat;
+                }
+                customWB = false;
+                cameraWB = true;
             } else if (!whiteBalance_ || !whiteBalance_->multipliers(options.temperature, options.tint, multipliers,
                 cameraProfile ? &cameraProfile->xyzToCamera : nullptr)) {
                 return ErrorCode::InvalidFormat;
@@ -1105,6 +1144,7 @@ public:
     }
     bool supportsDualDemosaicSource() const { return sourceReady_ && supportsDualDemosaicSource_; }
     bool isDisplayReferred() const { return displayReferred_; }
+    bool isMonochrome() const { return sourceReady_ && monochromeSource_; }
     const std::string& getLastError() const { return lastError_; }
     LensCorrectionReport getLensCorrectionReport() const { return lensReport_; }
     RAWCaptureSharpeningReport getCaptureSharpeningReport() const { return lastCaptureSharpening_; }
@@ -1927,6 +1967,8 @@ private:
 
     void invalidateState() {
         cameraHDRInspected_ = false;
+        inspectedCameraHDRWidth_ = 0;
+        inspectedCameraHDRHeight_ = 0;
         x3fProcessor_.reset();
         displayReferred_ = false;
         lastError_.clear();
@@ -1954,6 +1996,7 @@ private:
         asShotWbMul_ = {1.0f, 1.0f, 1.0f};
         bayerSource_ = false;
         xTransSource_ = false;
+        monochromeSource_ = false;
         cfaKind_ = RawCfaKind::Unknown;
         supportsCaptureSharpeningSource_ = false;
         supportsDualDemosaicSource_ = false;
@@ -1973,6 +2016,25 @@ private:
         cfaMetadata_ = {}; cfaMetadataReady_ = false; cfaDaylightWB_ = {};
     }
 
+    int retryUnpackWithDngSdk(bool cameraWB, bool autoWB) {
+        rawProcessor_->recycle();
+        RawOpenOptions retryOpts;
+        retryOpts.useCameraMatrix = true;
+        retryOpts.setWhiteBalanceFlags = true;
+        retryOpts.cameraWB = cameraWB;
+        retryOpts.autoWB = autoWB;
+        retryOpts.forceDngSdk = true;
+        RawOpenResult retryInfo;
+        const int sdkOpenResult = openRawFile(*rawProcessor_, filepath_, dngHost_, retryOpts, &retryInfo);
+        usedDngSdk_ = retryInfo.usedDngSdk;
+        if (sdkOpenResult != LIBRAW_SUCCESS) return sdkOpenResult;
+        const int sdkUnpackResult = unpackPixels();
+        if (sdkUnpackResult == LIBRAW_SUCCESS && usedDngSdk_) {
+            rememberFileNeedsDngSdk(filepath_);
+        }
+        return sdkUnpackResult;
+    }
+
     int openAndUnpack(bool cameraWB, bool autoWB, bool unpack = true) {
         // open_file replaces LibRaw's datastream ownership flag before opening.
         // Explicitly close the previous stream first (Windows otherwise leaks a
@@ -1980,73 +2042,41 @@ private:
         rawProcessor_->recycle();
         sourceUnpacked_ = false;
         dualNoise_.clear();
-        // recycle 不清警告位，Stage3 状态只能属于当前输入。
-        rawProcessor_->imgdata.process_warnings &= ~LIBRAW_WARN_DNG_STAGE3_APPLIED;
-#ifdef SONY2FUJI_ENABLE_DNGSDK
-        constexpr unsigned dngOptions = LIBRAW_RAWOPTIONS_DNG_STAGE2 |
-            LIBRAW_RAWOPTIONS_DNG_STAGE23_IFPRESENT_JPGJXL | LIBRAW_RAWOPTIONS_DNG_ALLOWSIZECHANGE;
-        // recycle 不清 rawparams；普通 DNG 的识别不能继承上一张 SDK/JXL 的标志。
-        rawProcessor_->imgdata.rawparams.options &= ~dngOptions;
-        rawProcessor_->imgdata.rawparams.use_dngsdk = LIBRAW_DNG_DEFAULT;
-        rawProcessor_->set_dng_host(nullptr);
-#endif
-        auto& params = rawProcessor_->imgdata.params;
+
+        RawOpenOptions openOpts;
         // 切换白平衡不能同时切换相机色矩阵，3 表示始终使用内嵌色彩数据。
-        params.use_camera_matrix = 3;
-        params.use_camera_wb = cameraWB ? 1 : 0;
-        params.use_auto_wb = autoWB ? 1 : 0;
-        const int openResult = openRawFile(*rawProcessor_, filepath_);
+        openOpts.useCameraMatrix = true;
+        openOpts.setWhiteBalanceFlags = true;
+        openOpts.cameraWB = cameraWB;
+        openOpts.autoWB = autoWB;
+        RawOpenResult openInfo;
+        const int openResult = openRawFile(*rawProcessor_, filepath_, dngHost_, openOpts, &openInfo);
         sdkStage3_ = false;
-        usedDngSdk_ = false;
-#ifdef SONY2FUJI_ENABLE_DNGSDK
-        auto retryWithDngSdk = [&]() -> int {
-            rawProcessor_->recycle();
-            rawProcessor_->imgdata.process_warnings &= ~LIBRAW_WARN_DNG_STAGE3_APPLIED;
-            rawProcessor_->imgdata.rawparams.use_dngsdk = LIBRAW_DNG_ALL;
-            rawProcessor_->imgdata.rawparams.options |= dngOptions;
-            auto& retryParams = rawProcessor_->imgdata.params;
-            retryParams.use_camera_matrix = 3;
-            retryParams.use_camera_wb = cameraWB ? 1 : 0;
-            retryParams.use_auto_wb = autoWB ? 1 : 0;
-            if (!dngHost_) dngHost_ = std::make_unique<BoundedDngHost>();
-            rawProcessor_->set_dng_host(dngHost_.get());
-            usedDngSdk_ = true;
-            const int sdkOpenResult = openRawFile(*rawProcessor_, filepath_);
-            if (sdkOpenResult != LIBRAW_SUCCESS) return sdkOpenResult;
-            return unpack ? unpackPixels() : LIBRAW_SUCCESS;
-        };
-        if (openResult == LIBRAW_FILE_UNSUPPORTED && rawProcessor_->imgdata.idata.dng_version != 0) {
-            return retryWithDngSdk();
-        }
-#endif
+        usedDngSdk_ = openInfo.usedDngSdk;
         if (openResult != LIBRAW_SUCCESS) return openResult;
         if (!unpack) return LIBRAW_SUCCESS;
-#ifdef SONY2FUJI_ENABLE_DNGSDK
+
         // JPEG XL 预先切到 SDK，其他 DNG 优先走 LibRaw 原生解包并在失败时自动回退到 Adobe DNG SDK。
-        const char* decoder = rawProcessor_->unpack_function_name();
-        if (decoder && std::strcmp(decoder, "jxl_dng_load_raw_placeholder()") == 0) {
-            usedDngSdk_ = true;
+        if (!usedDngSdk_ && isDngSdkEnabled() && isJxlDngPlaceholder(*rawProcessor_)) {
             // LibRaw 在 open_file 内根据 Stage2 决定 WB 校正，必须带正确标志重新识别。
-            rawProcessor_->recycle();
-            rawProcessor_->imgdata.rawparams.options |= dngOptions;
-            const int jxlOpenResult = openRawFile(*rawProcessor_, filepath_);
-            if (jxlOpenResult != LIBRAW_SUCCESS) return jxlOpenResult;
-            if (!dngHost_) dngHost_ = std::make_unique<BoundedDngHost>();
-            rawProcessor_->set_dng_host(dngHost_.get());
+            return retryUnpackWithDngSdk(cameraWB, autoWB);
         }
-#endif
-        int ret = unpackPixels();
-#ifdef SONY2FUJI_ENABLE_DNGSDK
-        if (ret != LIBRAW_SUCCESS &&
-            rawProcessor_->imgdata.idata.dng_version != 0 &&
+
+        // Capture dng_version BEFORE unpackPixels(): fatal LibRaw unpack errors call recycle()
+        // internally, which zeroes imgdata.idata.dng_version.
+        const bool isDng = rawProcessor_->imgdata.idata.dng_version != 0;
+        const int ret = unpackPixels();
+        if (ret == LIBRAW_SUCCESS) {
+            if (usedDngSdk_) rememberFileNeedsDngSdk(filepath_);
+            return LIBRAW_SUCCESS;
+        }
+        if (isDngSdkEnabled() &&
             !usedDngSdk_ &&
-            ret != LIBRAW_CANCELLED_BY_CALLBACK &&
-            ret != LIBRAW_IO_ERROR &&
-            ret != LIBRAW_UNSUFFICIENT_MEMORY &&
-            ret != LIBRAW_MEMPOOL_OVERFLOW) {
-            ret = retryWithDngSdk();
+            isDng &&
+            isRetryableDngUnpackError(ret)) {
+            recordDngSdkUnpackRetry();
+            return retryUnpackWithDngSdk(cameraWB, autoWB);
         }
-#endif
         return ret;
     }
 
@@ -2066,6 +2096,7 @@ private:
         profileSourceSnapshot_ = buildProfileCompatibilitySnapshot(data);
         bayerSource_ = data.idata.colors == 3 && data.idata.filters > 1000 && !data.idata.is_foveon;
         xTransSource_ = data.idata.colors == 3 && data.idata.filters == 9 && !data.idata.is_foveon;
+        monochromeSource_ = data.idata.colors == 1;
         width_ = data.sizes.width;
         height_ = data.sizes.height;
         // Save the oriented canvas while LibRaw still has the full-resolution source geometry.
@@ -2255,10 +2286,8 @@ private:
         return ErrorCode::Success;
     }
 
-#ifdef SONY2FUJI_ENABLE_DNGSDK
     // LibRaw 的 SDK 图像释放依赖 host，host 必须比 LibRaw 活得更久。
-    std::unique_ptr<dng_host> dngHost_;
-#endif
+    RawDngHostPtr dngHost_;
     std::unique_ptr<RawLabLibRaw> rawProcessor_;
     std::unique_ptr<X3fProcessor> x3fProcessor_;
     PreviewExposureCache localPreviewCache_;
@@ -2284,6 +2313,7 @@ private:
     bool asShotWbValid_ = false;
     bool bayerSource_ = false;
     bool xTransSource_ = false;
+    bool monochromeSource_ = false;
     RawCfaKind cfaKind_ = RawCfaKind::Unknown;
     bool supportsCaptureSharpeningSource_ = false;
     bool supportsDualDemosaicSource_ = false;
@@ -2296,6 +2326,8 @@ private:
     std::vector<std::pair<DualNoiseKey, dual_demosaic::NoiseParams>> dualNoise_;
     bool sourceReady_ = false;
     bool cameraHDRInspected_ = false;
+    int inspectedCameraHDRWidth_ = 0;
+    int inspectedCameraHDRHeight_ = 0;
     bool sourceUnpacked_ = false;
     bool identificationCameraWB_ = false;
     bool identificationAutoWB_ = false;
@@ -2386,19 +2418,19 @@ ProbeSizeResult RAWProcessor::probeOutputSize(const std::string& filepath, bool 
     if (x3fMode == X3fMode::Normal && hasX3fSignature(filepath)) {
         return ProbeSizeResult::DeferredPostDecode;
     }
-    auto raw = std::make_unique<LibRaw>();
+    ScopedRaw scoped;
+    auto& raw = scoped.raw;
     if (legacySonyCrop) raw->imgdata.rawparams.options |= kLegacySonyCrop;
     RawCancellationScope cancellation(*raw);
-    const int status = openRawFile(*raw, filepath);
+    const int status = openRawFile(*raw, filepath, scoped.dngHost);
     if (status == LIBRAW_CANCELLED_BY_CALLBACK) throw ProcessingCancelled();
     if (status != LIBRAW_SUCCESS) {
         return (status == LIBRAW_IO_ERROR && !canOpenInput())
             ? ProbeSizeResult::OpenFailed
             : ProbeSizeResult::Unsupported;
     }
-    const char* decoder = raw->unpack_function_name();
     // JPEG XL DNG applies ActiveArea/DefaultUserCrop/Stage3 opcodes during DNG SDK unpack; verify post-decode.
-    if (decoder && std::strcmp(decoder, "jxl_dng_load_raw_placeholder()") == 0) {
+    if (isJxlDngPlaceholder(*raw)) {
         return ProbeSizeResult::DeferredPostDecode;
     }
     raw->adjust_to_raw_inset_crop(3);
@@ -2412,10 +2444,11 @@ ProbeSizeResult RAWProcessor::probeOutputSize(const std::string& filepath, bool 
 
 ErrorCode RAWProcessor::sonyFramingChanged(const std::string& filepath, bool& changed) {
     changed = false;
-    auto raw = std::make_unique<LibRaw>();
+    ScopedRaw scoped;
+    auto& raw = scoped.raw;
     RawCancellationScope cancellation(*raw);
     auto open = [&] {
-        const int status = openRawFile(*raw, filepath);
+        const int status = openRawFile(*raw, filepath, scoped.dngHost);
         if (status == LIBRAW_CANCELLED_BY_CALLBACK) throw ProcessingCancelled();
         return status;
     };
@@ -2463,6 +2496,7 @@ ErrorCode RAWProcessor::estimatePreviewExposure(const RAWProcessOptions& options
 }
 
 bool RAWProcessor::isDisplayReferred() const { return pImpl_->isDisplayReferred(); }
+bool RAWProcessor::isMonochrome() const { return pImpl_->isMonochrome(); }
 const std::string& RAWProcessor::getLastError() const { return pImpl_->getLastError(); }
 
 ErrorCode RAWProcessor::readBayerSource(const RAWProcessOptions& options, RAWBayerSource& output) {
@@ -2559,11 +2593,64 @@ bool RAWProcessor::supportsDualDemosaicSource() const {
 
 ErrorCode RAWProcessor::readLensMetadata(const std::string& filepath, LensMetadata& metadata) {
     metadata = {};
-    auto processor = std::make_unique<LibRaw>();
-    const int result = openRawFile(*processor, filepath);
+    ScopedRaw scoped;
+    const int result = openRawFile(*scoped.raw, filepath, scoped.dngHost);
     if (result != LIBRAW_SUCCESS) return result == LIBRAW_IO_ERROR ? ErrorCode::FileNotFound : ErrorCode::InvalidFormat;
-    metadata = lensMetadata(*processor);
+    metadata = lensMetadata(*scoped.raw);
     return ErrorCode::Success;
+}
+
+ErrorCode RAWProcessor::inspectIdentificationMetadata(const std::string& filepath, RawIdentificationMetadata& metadata) {
+    metadata = {};
+    auto trimField = [](const auto& value) -> std::string {
+        const size_t n = sizeof(value);
+        const std::string name(value, std::find(value, value + n, '\0'));
+        const auto first = name.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) return {};
+        return name.substr(first, name.find_last_not_of(" \t\r\n") - first + 1);
+    };
+    try {
+        ScopedRaw scoped;
+        auto& raw = *scoped.raw;
+        const int code = openRawFile(raw, filepath, scoped.dngHost);
+        if (code != LIBRAW_SUCCESS) {
+            metadata.errorMessage = libraw_strerror(code);
+            if (code == LIBRAW_IO_ERROR || code == LIBRAW_INPUT_CLOSED) return ErrorCode::FileNotFound;
+            if (code == LIBRAW_FILE_UNSUPPORTED) return ErrorCode::InvalidFormat;
+            if (code == LIBRAW_UNSUFFICIENT_MEMORY || code == LIBRAW_MEMPOOL_OVERFLOW) return ErrorCode::OutOfMemory;
+            return ErrorCode::ProcessingError;
+        }
+        if (raw.error_count() != 0) {
+            metadata.errorMessage = libraw_strerror(LIBRAW_DATA_ERROR);
+            return ErrorCode::ProcessingError;
+        }
+        const auto& data = raw.imgdata;
+        const auto& levels = data.color.dng_levels;
+        metadata.cameraMake = trimField(data.idata.make);
+        metadata.cameraModel = trimField(data.idata.model);
+        metadata.lensModel = data.lens.Lens[0]
+            ? trimField(data.lens.Lens)
+            : trimField(data.lens.makernotes.Lens);
+        metadata.focalLengthMm = data.other.focal_len;
+        metadata.identifiedWidth = data.sizes.width;
+        metadata.identifiedHeight = data.sizes.height;
+        metadata.orientation = (data.sizes.flip >= 0 && data.sizes.flip <= 7) ? data.sizes.flip : -1;
+        metadata.iso = data.other.iso_speed;
+        metadata.aperture = data.other.aperture;
+        metadata.shutterSeconds = data.other.shutter;
+        // LibRaw 0.22.2 copies the selected IFD's value without its presence bit.
+        // The public field remains -999 when absent; an explicit zero is valid.
+        metadata.hasBaselineExposure = levels.baseline_exposure != -999.f &&
+            std::isfinite(levels.baseline_exposure);
+        metadata.baselineExposureEv = metadata.hasBaselineExposure ? levels.baseline_exposure : 0.0f;
+        return ErrorCode::Success;
+    } catch (const std::bad_alloc&) {
+        metadata.errorMessage = libraw_strerror(LIBRAW_UNSUFFICIENT_MEMORY);
+        return ErrorCode::OutOfMemory;
+    } catch (const std::filesystem::filesystem_error& error) {
+        metadata.errorMessage = error.what();
+        return ErrorCode::FileNotFound;
+    }
 }
 
 LensCorrectionReport RAWProcessor::getLensCorrectionReport() const { return pImpl_->getLensCorrectionReport(); }

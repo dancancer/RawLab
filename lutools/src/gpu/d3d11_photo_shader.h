@@ -57,13 +57,12 @@ float neutral(float x) {
     float scene=1/(1+(1-gray)/gray*pow(gray/x,1.5));
     return scene<=0.0031308 ? scene*12.92 : 1.055*pow(scene,1/2.4)-0.055;
 }
-float3 neutral3(float3 v, bool comp) {
-    float3 c = comp ? gmCompressSceneSrgb(v) : v;
-    return float3(neutral(c.r), neutral(c.g), neutral(c.b));
-}
 float3 neutral3Gamut(float3 v, bool comp, uint targetGamut) {
     float3 c = comp ? gmCompressSceneForGamut(v, targetGamut) : v;
     return float3(neutral(c.r), neutral(c.g), neutral(c.b));
+}
+float3 neutral3(float3 v, bool comp) {
+    return neutral3Gamut(v, comp, 0u);
 }
 float dcpSrgbGamma(float x) {
     return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(max(x, 0.0), 1.0 / 2.4) - 0.055;
@@ -231,39 +230,71 @@ float3 evaluate(float3 inputColor, uint2 coord, uint2 coordSize) {
         float3 scene = inputColor;
         bool isDisplay = curveFlags.z != 0u;
         bool sceneCompress = (curveFlags.w & 1u) != 0u;
-        if (control.z == 2u) {
-            pixel = dcpApplyLookPixelForGamut(
-                scene,
+        bool hasDcp = (control.z == 2u);
+        bool hasLut = (control.z == 1u);
+        bool needSrgbLookInput = hasLut && (logTransfer.w != 0u) && (targetGamut != 0u);
+        float3 baseDisplay = float3(0.0, 0.0, 0.0);
+        float3 srgbLookInput = float3(0.0, 0.0, 0.0);
+        float3 look = float3(0.0, 0.0, 0.0);
+        // Keep a single static neutral3Gamut() -> gmCompressSceneForGamut() call site under [loop]
+        // and a single static lookup() call site so FXC does not inline gamut compression 4x
+        // across DCP, base display, sRGB-LUT, and log-LUT paths.
+        uint stepCount = 1u + (needSrgbLookInput ? 1u : 0u) + (hasLut ? 1u : 0u);
+        [loop] for (uint step = 0u; step < stepCount; ++step) {
+            uint role = (step == 1u && !needSrgbLookInput) ? 2u : step;
+            bool runNeutral = true;
+            float3 nIn = float3(0.0, 0.0, 0.0);
+            uint nGamut = targetGamut;
+            bool nIsDisplay = isDisplay;
+            if (role == 0u) {
+                nIn = gmLinearSrgbToTarget(scene, targetGamut);
+            } else if (role == 1u) {
+                nIn = scene;
+                nGamut = 0u;
+            } else {
+                float3 lutInput = baseDisplay;
+                if (logTransfer.w != 0u) {
+                    if (targetGamut != 0u) lutInput = srgbLookInput;
+                } else {
+                    float3 fg = float3(dot(toFilm[0].xyz, scene), dot(toFilm[1].xyz, scene), dot(toFilm[2].xyz, scene));
+                    lutInput = float3(
+                        encodePhotoLog(fg.r, logTransfer.x != 0u),
+                        encodePhotoLog(fg.g, logTransfer.x != 0u),
+                        encodePhotoLog(fg.b, logTransfer.x != 0u));
+                }
+                look = lookup(lutInput);
+                if (logTransfer.y != 0u) {
+                    float3 decodedLook = float3(
+                        decodePhotoLog(look.r, logTransfer.z != 0u),
+                        decodePhotoLog(look.g, logTransfer.z != 0u),
+                        decodePhotoLog(look.b, logTransfer.z != 0u));
+                    nIn = gmLinearSrgbToTarget(decodedLook, targetGamut);
+                    nIsDisplay = false;
+                } else {
+                    runNeutral = false;
+                    if (targetGamut != 0u) {
+                        look = d3dConvertDisplaySrgbToTarget(look, targetGamut);
+                    }
+                }
+            }
+            if (runNeutral) {
+                float3 nOut = nIsDisplay
+                    ? float3(dcpSrgbGamma(nIn.r), dcpSrgbGamma(nIn.g), dcpSrgbGamma(nIn.b))
+                    : neutral3Gamut(nIn, sceneCompress, nGamut);
+                if (role == 0u) baseDisplay = nOut;
+                else if (role == 1u) srgbLookInput = nOut;
+                else look = nOut;
+            }
+        }
+        if (hasDcp) {
+            pixel = dcpApplyLookPixelWithBaseForGamut(
+                scene, baseDisplay,
                 dcpInput[0].xyz, dcpInput[1].xyz, dcpInput[2].xyz,
                 dcpOutput[0].xyz, dcpOutput[1].xyz, dcpOutput[2].xyz,
                 dcpExposure.x,
-                dcpCalib, dcpLook, dcpOffsets.x, dcpOffsets.y, exposureStrength.w, isDisplay, sceneCompress, targetGamut);
+                dcpCalib, dcpLook, dcpOffsets.x, dcpOffsets.y, exposureStrength.w, targetGamut);
         } else {
-            float3 targetScene = gmLinearSrgbToTarget(scene, targetGamut);
-            pixel = isDisplay
-                ? float3(dcpSrgbGamma(targetScene.r), dcpSrgbGamma(targetScene.g), dcpSrgbGamma(targetScene.b))
-                : neutral3Gamut(targetScene, sceneCompress, targetGamut);
-            if(control.z == 1u) {
-                float3 lutInput = pixel;
-                if (logTransfer.w != 0u) {
-                    if (targetGamut != 0u) {
-                        lutInput = isDisplay
-                            ? float3(dcpSrgbGamma(scene.r), dcpSrgbGamma(scene.g), dcpSrgbGamma(scene.b))
-                            : neutral3(scene, sceneCompress);
-                    }
-                } else {
-                    float3 fg=float3(dot(toFilm[0].xyz,scene),dot(toFilm[1].xyz,scene),dot(toFilm[2].xyz,scene));
-                    lutInput=float3(encodePhotoLog(fg.r,logTransfer.x!=0),encodePhotoLog(fg.g,logTransfer.x!=0),encodePhotoLog(fg.b,logTransfer.x!=0));
-                }
-                float3 look=lookup(lutInput);
-                if(logTransfer.y!=0) {
-                    float3 decodedLook=float3(decodePhotoLog(look.r,logTransfer.z!=0),decodePhotoLog(look.g,logTransfer.z!=0),decodePhotoLog(look.b,logTransfer.z!=0));
-                    look=neutral3Gamut(gmLinearSrgbToTarget(decodedLook, targetGamut), sceneCompress, targetGamut);
-                } else if (targetGamut != 0u) {
-                    look = d3dConvertDisplaySrgbToTarget(look, targetGamut);
-                }
-                pixel=lerp(pixel,look,exposureStrength.w);
-            }
+            pixel = hasLut ? lerp(baseDisplay, look, exposureStrength.w) : baseDisplay;
         }
         if (evalPhase == 2u || evalPhase == 4u) return pixel;
     }

@@ -9,6 +9,11 @@ extension EditorModel {
         set { canvasState.scopesSnapshot = newValue }
     }
 
+    var scopesTraceImages: ScopesTraceImages? {
+        get { canvasState.scopesTraceImages }
+        set { canvasState.scopesTraceImages = newValue }
+    }
+
     var scopesPreferences: ScopeCardPreferences {
         get { toolState.scopesPreferences }
         set {
@@ -69,6 +74,7 @@ extension EditorModel {
             refreshScopesIfNeeded()
         } else if !shouldComputeToneCurveLociOnly {
             scopesCoordinator.cancelAll(purgeCaches: false)
+            scopesTraceImages = nil
         } else {
             refreshScopesIfNeeded()
         }
@@ -151,6 +157,7 @@ extension EditorModel {
     func clearScopesCache() {
         scopesCoordinator.cancelAll(purgeCaches: true)
         scopesSnapshot = nil
+        scopesTraceImages = nil
     }
 
     func refreshScopesIfNeeded(force: Bool = false) {
@@ -158,6 +165,7 @@ extension EditorModel {
               let image = scopesActiveImage else {
             scopesCoordinator.cancelAll(purgeCaches: false)
             scopesSnapshot = nil
+            scopesTraceImages = nil
             return
         }
 
@@ -166,6 +174,7 @@ extension EditorModel {
         guard force || needFull || needCurveOnly else {
             scopesCoordinator.cancelAll(purgeCaches: false)
             scopesSnapshot = nil
+            scopesTraceImages = nil
             return
         }
 
@@ -214,13 +223,14 @@ extension EditorModel {
             liveProbe: liveQuery
         )
 
-        scopesCoordinator.schedule(request) { [weak self] snapshot in
+        scopesCoordinator.scheduleWithTraces(request) { [weak self] result in
             guard let self,
                   self.sourceRevision == expectedRevision,
                   self.geometryDraft == nil else {
                 return
             }
-            self.scopesSnapshot = snapshot
+            self.scopesSnapshot = result?.snapshot
+            self.scopesTraceImages = result?.traceImages
         }
     }
 }
