@@ -3300,6 +3300,12 @@
       "symbol": "sony2fuji_scopes_project_rgb"
     },
     {
+      "name": "sony2fuji_scopes_render_trace",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_scope_trace_kind", "sony2fuji_scope_trace_pixel_format", "uint32_t", "uint32_t", "const float*", "const float*", "const float*", "uint8_t*", "size_t"],
+      "symbol": "sony2fuji_scopes_render_trace"
+    },
+    {
       "name": "sony2fuji_estimate_jpeg_file_size",
       "return_type": "sony2fuji_status",
       "params": ["const sony2fuji_buffer*", "const sony2fuji_jpeg_size_estimate_config_v1*", "sony2fuji_jpeg_size_estimate_result_v1*"],
@@ -4263,6 +4269,23 @@
       "values": [
         {"name": "SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_IS_OUTPUT", "value": 0},
         {"name": "SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_IS_INPUT", "value": 1}
+      ]
+    },
+    {
+      "enum": "sony2fuji_scope_trace_kind",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_SCOPE_TRACE_LUMA_WAVEFORM", "value": 0},
+        {"name": "SONY2FUJI_SCOPE_TRACE_RGB_PARADE", "value": 1},
+        {"name": "SONY2FUJI_SCOPE_TRACE_VECTORSCOPE", "value": 2}
+      ]
+    },
+    {
+      "enum": "sony2fuji_scope_trace_pixel_format",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8", "value": 0},
+        {"name": "SONY2FUJI_SCOPE_TRACE_PIXEL_PBGRA8", "value": 1}
       ]
     },
     {

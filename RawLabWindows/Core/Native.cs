@@ -1655,6 +1655,31 @@ internal static partial class Native
         ScopeToneCurveSampleMode sampleMode,
         ref ScopeProbeResultV1 outProbe);
 
+    internal enum ScopeTraceKind : uint
+    {
+        LumaWaveform = 0,
+        RgbParade = 1,
+        Vectorscope = 2,
+    }
+
+    internal enum ScopeTracePixelFormat : uint
+    {
+        Rgba8 = 0,
+        Pbgra8 = 1,
+    }
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_scopes_render_trace(
+        ScopeTraceKind kind,
+        ScopeTracePixelFormat pixelFormat,
+        uint width,
+        uint height,
+        IntPtr plane0,
+        IntPtr plane1,
+        IntPtr plane2,
+        IntPtr outPixels,
+        nuint outSizeBytes);
+
     // ── Export JPEG File-Size Estimation (Read-Only) ─────────────────────────
 
     internal const uint JpegSizeEstimateConfigVersion = 1u;

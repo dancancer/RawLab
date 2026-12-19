@@ -29,6 +29,7 @@ final class EditorModel {
         var referenceGeometrySettings: GeometrySettings?
         var referenceSourceSize: CGSize?
         var scopesSnapshot: ScopesSnapshot?
+        var scopesTraceImages: ScopesTraceImages?
     }
 
     @Observable
