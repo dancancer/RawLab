@@ -390,9 +390,6 @@
     "lutools/src/backends/ai/ai_session.cpp": {
       "prepare": 227
     },
-    "lutools/src/backends/ai/ansel_runtime.cpp": {
-      "denoiseAnsel": 153
-    },
     "lutools/src/backends/ai/dualdn_runtime.cpp": {
       "denoiseRaw": 173,
       "denoiseRgb": 232

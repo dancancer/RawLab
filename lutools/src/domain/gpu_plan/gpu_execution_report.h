@@ -4,8 +4,8 @@
 
 namespace sony2fuji {
 
-// 执行层级（#933）。数值即 T 编号：T0 整幅常驻、T1 部分常驻（前段线性阶段常驻、后段分带，G3）、
-// T2 现有分带（G4 加入蒙版/污点修复与预算检查）、T3 不支持（Auto 退 CPU，Force 失败）。
+// 执行层级。数值即 T 编号：T0 整幅常驻、T1 部分常驻（前段线性阶段常驻、后段分带）、
+// T2 现有分带（含蒙版/污点修复与预算检查）、T3 不支持（Auto 退 CPU，Force 失败）。
 enum class GpuExecutionTier : uint8_t {
     Resident = 0,         // T0：整幅常驻
     PartialResident = 1,  // T1：部分常驻（前段线性阶段常驻，后段分带）
@@ -13,10 +13,10 @@ enum class GpuExecutionTier : uint8_t {
     Unsupported = 3       // T3：Auto 退 CPU，Force 失败
 };
 
-// 运行期设备显存不足（E_OUTOFMEMORY）时最多降级重试的次数（#933 G5：T0 -> T1 -> T2）。
+// 运行期设备显存不足（E_OUTOFMEMORY）时最多降级重试的次数（T0 -> T1 -> T2）。
 inline constexpr uint32_t kMaxGpuTierRetries = 2;
 
-// 最近一次渲染的执行层级诊断（#933 G5），经 sony2fuji_session_get_gpu_execution_report 报告；界面不展示。
+// 最近一次渲染的执行层级诊断，经 sony2fuji_session_get_gpu_execution_report 报告；界面不展示。
 // planned 为 false 表示这次渲染没有经过 GPU 执行计划器（GPU 关闭、整条链在 CPU，或该后端还没有分层）。
 struct GpuExecutionReport {
     bool planned = false;

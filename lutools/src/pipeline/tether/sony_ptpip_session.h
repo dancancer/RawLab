@@ -22,10 +22,6 @@ inline constexpr size_t kMaximumListedAssets = 10000;
 inline constexpr size_t kMaximumMobilePages = 1000;
 inline constexpr uint64_t kSampleSegmentBytes = 64ULL << 10;
 
-// ============================================================================
-// SSH Fingerprint & Local IPv4 Allowlist
-// ============================================================================
-
 struct SshFingerprintResult {
     std::string keyType;
     std::string fingerprint;
@@ -35,10 +31,6 @@ std::optional<SshFingerprintResult> parseOpenSshPublicKeyFingerprint(const std::
 std::optional<std::string> normalizeSshSha256Fingerprint(const std::string& value);
 bool constantTimeEquals(const std::string& lhs, const std::string& rhs) noexcept;
 bool isPermittedCameraHostIpv4(const std::string& host, bool allowLoopback) noexcept;
-
-// ============================================================================
-// Incremental Import Boundary, Anchor Key, Capture Date & 3x64KiB Sampling
-// ============================================================================
 
 struct CameraAssetSnapshot {
     uint32_t content = 0;
@@ -131,10 +123,6 @@ std::map<std::string, CameraRemoteAsset> bindTransferJobToListing(
     const std::vector<BindListingItem>& items,
     const std::vector<CameraRemoteAsset>& assets);
 
-// ============================================================================
-// C++ Byte Channel & Sans-I/O PTP/IP Session State Machine
-// ============================================================================
-
 class IByteChannel {
 public:
     virtual ~IByteChannel() = default;
@@ -173,7 +161,6 @@ public:
         std::string clientName = "RawLab",
         std::string ownerId = "session");
 
-    // Workflow entrypoints
     bool beginHandshake(uint64_t nowMs);
     bool beginKeepAlive();
     bool beginListAssets();
@@ -181,7 +168,6 @@ public:
     bool beginDownload(uint32_t content, uint32_t file, uint32_t slot, uint64_t sizeBytes);
     bool beginFinish();
 
-    // Sans-I/O stepping
     SessionStepAction step(uint64_t nowMs);
     size_t neededCmdBytes() const noexcept;
     size_t neededEvtBytes() const noexcept;
@@ -194,7 +180,6 @@ public:
     bool feedEvtBytes(const uint8_t* data, size_t len, std::optional<uint16_t>& outEventCode);
     std::vector<uint8_t> takeEvtOutgoing();
 
-    // State & result accessors
     SessionPurpose purpose() const noexcept { return purpose_; }
     ContentsFamily contentsFamily() const noexcept { return family_; }
     bool remoteReady() const noexcept { return remoteReady_; }
@@ -223,36 +208,29 @@ private:
         Idle,
         Done,
         Error,
-        // Handshake phases
         WaitInitCmdAck,
         WaitOpenEvt,
         WaitInitEvtAck,
         WaitDeviceInfo,
         WaitOpenSession,
-        // Remote init phases
         WaitRemoteMode1,
         WaitRemoteMode2,
         WaitRemoteDescriptor,
         SleepRemoteRetry,
         WaitRemoteMode3,
         SleepTetherLegacySettle,
-        // Legacy enter contents
         SleepEnterContentsSettle,
         WaitEnterContents,
         WaitStoragePoll,
         SleepStoragePollRetry,
-        // KeepAlive
         WaitKeepAliveDeviceInfo,
-        // List mobile
         WaitSlot1Probe,
         WaitSlot1Page,
         WaitSlot2Probe,
         WaitSlot2Page,
-        // List legacy
         WaitLegacyStorages,
         WaitLegacyHandles,
         WaitLegacyObject,
-        // Preview / Download / Finish
         WaitPreviewData,
         WaitDownloadChunk,
         WaitDownloadConfirm,
@@ -291,7 +269,6 @@ private:
     uint64_t sleepUntilMs_ = 0;
     uint32_t pendingSleepMs_ = 0;
 
-    // Asset listing state
     std::vector<CameraRemoteAsset> listedAssets_;
     std::set<std::string> seenAssetKeys_;
     uint32_t currentSlot_ = 1;
@@ -305,7 +282,6 @@ private:
     std::set<uint32_t> seenLegacyHandles_;
     size_t legacyHandleIndex_ = 0;
 
-    // Preview / Download state
     uint32_t targetContent_ = 0;
     uint32_t targetFile_ = 0;
     uint32_t targetSlot_ = 1;
@@ -315,7 +291,6 @@ private:
     uint32_t expectedChunkBytes_ = 0;
     std::vector<uint8_t> downloadBuffer_;
 
-    // Active PTP/IP operation framing state
     OpState cmdOpState_ = OpState::Inactive;
     uint16_t currentOpCode_ = 0;
     uint32_t currentOpTid_ = 0;

@@ -452,7 +452,6 @@ int loadAndResolveRecipeFile(
 }
 
 int buildNeutralAnalyzeRecipe(const AgentCommandOptions& opts, EditRecipe& recipe) {
-    // In-memory neutral recipe for `--input <image> --analyze`.
     const auto absPath = std::filesystem::absolute(std::filesystem::u8path(opts.inputFile)).lexically_normal();
     const std::string absolute = absPath.u8string();
     std::error_code fsErr;

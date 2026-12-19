@@ -368,10 +368,6 @@ Json TransferPayload::toJson() const {
     return out;
 }
 
-// ============================================================================
-// Refinement
-// ============================================================================
-
 Json Refinement::scaleCurve(const Json& curveObj, double strength) {
     Json out = detail::scaleCurveShape(curveObj, strength);
     if (curveObj.contains("channels") && curveObj.at("channels").is_object()) {
@@ -642,10 +638,6 @@ bool Refinement::equivalent(const std::string& fieldId, const Json& a, const Jso
            static_cast<float>(a.at("saturation").get<double>()) == static_cast<float>(b.at("saturation").get<double>()) &&
            static_cast<float>(a.value("luminance", 0.0)) == static_cast<float>(b.value("luminance", 0.0));
 }
-
-// ============================================================================
-// Summary & Formatting
-// ============================================================================
 
 std::string formatHalfUp(double value, int minimumFractionDigits, int maximumFractionDigits, bool signedOutput) {
     if (!std::isfinite(value)) return "0";

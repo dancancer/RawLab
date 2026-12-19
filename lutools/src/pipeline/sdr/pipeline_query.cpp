@@ -526,9 +526,8 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     if (isNormalX3f(effectiveInputPath.c_str(), x3f)) {
         return RenderStatus::Ok;
     }
-    // Post-M3 GPU admission: chroma denoise (F10), geometry (F12), and C5 wavelet (F13, pv >= C5V2)
-    // execute on GPU; only legacy V1 wavelet (or builds without wavelet support) and non-GPU curves
-    // fall back to CPU.
+    // Chroma denoise, geometry, and C5 wavelet (pv >= C5V2) execute on GPU; only legacy V1
+    // wavelet (or builds without wavelet support) and non-GPU curves fall back to CPU.
     const bool legacyWaveletCpuOnly =
         wavelet.active() && (pv == ProcessingVersion::Legacy || !waveletDenoiseAvailable());
     if (legacyWaveletCpuOnly || !masterCurveGpuSupported || !channelCurvesGpuSupported || !localMasksCurveGpuSupported) {

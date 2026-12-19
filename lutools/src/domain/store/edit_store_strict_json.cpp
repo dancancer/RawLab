@@ -14,10 +14,6 @@ namespace store {
 
 using platform::StoreError;
 
-// ---------------------------------------------------------------------------
-// Shared Strict JSON & Validation Implementations
-// ---------------------------------------------------------------------------
-
 bool isIntegerLiteral(const std::string& lit) {
     if (lit.empty()) return false;
     size_t i = (lit[0] == '-') ? 1 : 0;
@@ -84,7 +80,7 @@ uint32_t StrictJsonScanner::parseHex4() {
 }
 
 std::string StrictJsonScanner::parseString() {
-    ++idx_; // consume opening '"'
+    ++idx_;
     std::string out;
     while (idx_ < data_.size()) {
         const unsigned char b = static_cast<unsigned char>(data_[idx_]);

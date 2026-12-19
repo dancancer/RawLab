@@ -90,7 +90,7 @@ bool encodeChromaGuidedStrips(
     uint32_t isCoarse
 ) {
     MetalContext& context = *state.context;
-    // 分条必须装进 guided 暂存：宽图上 16 MiB 不足一条带 halo 的分条时，原来会越过缓冲末尾读写 (#936)。
+    // 分条必须装进 guided 暂存：宽图上 16 MiB 不足一条带 halo 的分条时，会越过缓冲末尾读写。
     return chroma_gpu::forEachGuidedStrip(guidedBufBytes, gW, gH, radius,
         [&](const chroma_gpu::GuidedStrip& strip) -> bool {
             const uint32_t tRows = strip.outRows;

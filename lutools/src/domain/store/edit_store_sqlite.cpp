@@ -351,10 +351,6 @@ bool openAndValidatePresetsDb(
 
 } // namespace
 
-// ---------------------------------------------------------------------------
-// EditStoreSqlite Lifecycle, Locking & Corrupt Recovery
-// ---------------------------------------------------------------------------
-
 std::unique_ptr<EditStoreSqlite> EditStoreSqlite::open(
     const std::filesystem::path& dataDir,
     StorePlatform platform) {

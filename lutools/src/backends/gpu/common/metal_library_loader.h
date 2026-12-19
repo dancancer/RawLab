@@ -131,7 +131,7 @@ inline NSURL* resolveMetalArchiveURL(const char* libraryName, const std::string&
 }
 
 // 二进制归档只是加速缓存：任何一步失败，管线都照常用普通方式创建。
-// 下面记录哪一步失败、Metal 给的错误是什么，只供测试和排查使用（#914）。
+// 下面记录哪一步失败、Metal 给的错误是什么，只供测试和排查使用。
 enum class MetalArchiveStep : uint8_t {
     None = 0,
     LoadFromDisk,  // 已有归档文件读不进来（随后会新建一个）

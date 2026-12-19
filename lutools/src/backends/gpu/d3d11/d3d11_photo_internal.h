@@ -248,7 +248,6 @@ struct D3D11PhotoRenderer::Impl {
     ~Impl();
     GpuMemoryBudget currentBudget() const noexcept;
 
-    // d3d11_photo_context.cpp
     void initialize();
     void createCbBuffer(UINT size, ComPtr<ID3D11Buffer>& outCb);
     void ensureFilterShaders();
@@ -274,7 +273,6 @@ struct D3D11PhotoRenderer::Impl {
     void releaseBandScratch() noexcept;
     void releaseWorkspace() noexcept;
 
-    // d3d11_photo_dispatch.cpp
     void ensureStagingBytes(size_t bytes);
     void setBasicToneField(const RenderParams& params);
     void setLut(const std::shared_ptr<LUT3D>& lut);
@@ -329,7 +327,6 @@ struct D3D11PhotoRenderer::Impl {
         const SubRectMap& outerRoi, const SpotHealAuxPatchSet* outerAuxPatches,
         uint32_t pw, uint32_t ph, bool unbounded);
 
-    // d3d11_photo_spatial.cpp
     void uploadSpField(const std::vector<float>* data);
     void dispatchSpatial(const SpatialGpuParams& sp, Buffer& srcBuf, Buffer& dstBuf, Buffer& auxBuf,
         Buffer* fieldOverride = nullptr);
@@ -362,7 +359,6 @@ struct D3D11PhotoRenderer::Impl {
     void runChromaDenoiseGpu(Buffer& currentRgb, Buffer& scratchRgb, uint32_t cw, uint32_t ch, int mode,
         uint32_t targetGamut = 0u, bool allowUnbounded = false);
 
-    // d3d11_photo_passes.cpp
     void dispatchFilterRgb(FilterParams fp, Buffer& srcRgb, Buffer* srcFloatB, Buffer& dstRgb);
     void dispatchFilterProxy(FilterParams fp, Buffer& srcRgb, Buffer* srcA, Buffer* srcB, Buffer& dstA);
     void runDetailResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h, uint32_t direction, float amount,
@@ -388,7 +384,6 @@ struct D3D11PhotoRenderer::Impl {
         uint32_t li, uint32_t groupEnd, uint32_t yStart, uint32_t yEnd);
     void runGeometryResident(Buffer& srcBuf, Buffer& dstBuf, D3DGeometryGpuParams gp);
 
-    // d3d11_photo_surface.cpp
     void runOutputSharpenResident(Buffer& srcBuf, Buffer& dstBuf, uint32_t w, uint32_t h, float strength,
         bool unbounded = false, uint32_t targetGamut = 0u);
     void runQuantizeTpdfResident(Buffer& srcBuf, uint32_t w, uint32_t h, uint32_t channels,
@@ -397,7 +392,6 @@ struct D3D11PhotoRenderer::Impl {
     void writeGpuSurfaceAndStats(Buffer& srcBuf, uint32_t w, uint32_t h,
         ID3D11Texture2D* sharedTex, const D3D11_TEXTURE2D_DESC& texDesc, GpuRenderStatsRequest* stats);
 
-    // d3d11_photo_resident.cpp
     void buildAndUploadBasicField(const RenderParams& params, const RGB* srcPixels, int srcW, int srcH,
         const ColorConverter::Matrix3x3& mat, const RGB& exposureWb,
         bool applyCalibBeforeField, Parameters& targetParams);
@@ -428,7 +422,6 @@ struct D3D11PhotoRenderer::Impl {
         uint64_t revision, PhotoPreparedSetup& setup, ID3D11Texture2D* sharedTex,
         const D3D11_TEXTURE2D_DESC& sharedTexDesc, ImageData& output, GpuRenderOutcome& outcome);
 
-    // d3d11_photo_banded.cpp
     void applyDehazeBanded(ImageData& img, const RenderParams& params, uint32_t bpw, uint32_t bph,
         int diagSrcW, int diagSrcH);
     bool runBandedPostLookTail(ImageData& native, const RenderParams& params, const PhotoPreparedSetup& setup,
@@ -453,7 +446,6 @@ struct D3D11PhotoRenderer::Impl {
     bool renderBandedPath(const GpuSourceSpan& input, const RenderParams& params, uint32_t width, uint32_t height,
         uint64_t revision, PhotoPreparedSetup& setup, ImageData& output, GpuRenderOutcome& outcome);
 
-    // d3d11_photo.cpp
     void prepareShaderParams(const GpuSourceSpan& input, ColorSpace inputSpace, const RenderParams& params,
         uint32_t width, uint32_t height, PhotoPreparedSetup& setup);
     bool buildAndCheckExecutionPlan(const RenderParams& params, uint32_t width, uint32_t height,

@@ -350,7 +350,7 @@ static GpuMemoryBudget defaultHdrMemoryBudget() noexcept {
     return budget;
 }
 
-// #933 G6：每个入口前重读 DXGI 额度（照片渲染器、DirectML、交换链可能在 HDR 设备建好之后才占用显存，
+// 每个入口前重读 DXGI 额度（照片渲染器、DirectML、交换链可能在 HDR 设备建好之后才占用显存，
 // WDDM 超额时静默换页）。本设备账本上的缓冲不算其他占用。legacyResidentBufferBytes 即改动前的
 // HDR 常驻总量上限 clamp(显存 / 16, 16 MiB, 1 GiB)，模拟开关同样生效。
 GpuMemoryBudget adapterHdrMemoryBudget(const D3D11HdrContext& ctx) noexcept {

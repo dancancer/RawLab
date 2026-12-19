@@ -14,7 +14,7 @@ enum class GpuPlanLimit : uint8_t {
     BufferSize = 2,       // 某个缓冲超过单资源上限
     LegacyBuffer = 3,     // 能分带的配方：某个缓冲超过旧常驻规则的单缓冲上限，按改动前的选择走分带
     HostStaging = 4,      // T1 主机中转线性图超过主机中转预算（hostStagingBudgetBytes > 0 时检查）
-    DeviceOutOfMemory = 5,  // 运行期设备显存不足后从更低的层级起选（minTier > T0，#933 G5）
+    DeviceOutOfMemory = 5,  // 运行期设备显存不足后从更低的层级起选（minTier > T0）
 };
 
 // 各尺度的像素尺寸；0 表示与源图相同（Analysis 为 0 时按源图）。
@@ -38,7 +38,7 @@ struct GpuExecutionPlan {
     uint64_t partialResidentDeviceBytes = 0;         // 部分常驻（T1）本地显存峰值：max(前段常驻, 后段分带)
     uint64_t partialResidentLargestBufferBytes = 0;  // T1 最大单缓冲字节数
     uint64_t partialHostTransferBytes = 0;           // T1 前后段主机中转整幅线性图的字节数（workW * workH * 12）
-    uint64_t bandedDeviceBytes = 0;                  // 现有分带路径的估计（不作准入依据，G4 前未经实测核对）
+    uint64_t bandedDeviceBytes = 0;                  // 现有分带路径的估计（不作准入依据）
     uint64_t hostStagingBytes = 0;                   // 读回中转（主机内存）
     uint64_t plannedPeakBytes = 0;                   // 所选层级的本地显存峰值；Unsupported 时为整幅常驻量
     uint64_t residentGroups = 0;                     // T0 整幅常驻用到的缓冲组（gpuGroupBit 掩码）
@@ -58,20 +58,20 @@ struct GpuGroupBytes {
 };
 GpuGroupBytes gpuBufferGroupBytes(GpuBufferGroup group, const GpuPlanSize& size) noexcept;
 
-// 纯函数：只看阶段、尺寸和预算。预算字段为 0 表示未知，该项规则不放行。选择规则（#933 G2/G3）：
+// 纯函数：只看阶段、尺寸和预算。预算字段为 0 表示未知，该项规则不放行。选择规则：
 // - 旧规则下本来就常驻（除色度降噪 guided 条带外，每个缓冲 <= legacyResidentBufferBytes）：T0；
 // - 否则含不能分带的阶段（局部蒙版、污点修复、共享纹理输出），且 T0 总量 <= 常驻预算、
 //   每个缓冲 <= 单资源上限：T0；
-// - 否则能分带的配方走现有分带（T2；125 实测 60 MP 重配方常驻并不比分带快，却多占约 6 GiB 显存）；
+// - 否则能分带的配方走现有分带（T2；60 MP 重配方常驻并不比分带快，却多占约 6 GiB 显存）；
 // - 否则支持部分常驻（不含共享纹理输出），且 T1 峰值 <= 常驻预算、最大单缓冲 <= 单资源上限、
 //   主机中转量 <= 主机中转预算（非 0 时检查）：T1（前段线性阶段常驻，后段分带）；
 // - 否则不支持（T3：Auto 退 CPU，Force 失败）。
-// minTier 是运行期设备显存不足后的降级起点（#933 G5）：只在 >= minTier 的层级里选。从 T1 起选时
+// minTier 是运行期设备显存不足后的降级起点：只在 >= minTier 的层级里选。从 T1 起选时
 // 能分带的配方也先试 T1 再试 T2（设计顺序 T0 -> T1 -> T2）；minTier 为 T0 时选择规则与上面完全一致。
 GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
     const GpuMemoryBudget& budget, GpuExecutionTier minTier = GpuExecutionTier::Resident) noexcept;
 
-// #933 G6：没有阶段登记表的渲染路径（HDR）先按自己的分配算好占用，再走同一个预算选择 T0/T2/T3。
+// 没有阶段登记表的渲染路径（HDR）先按自己的分配算好占用，再走同一个预算选择 T0/T2/T3。
 struct GpuFootprintTotals {
     uint64_t residentDeviceBytes = 0;         // 整幅常驻时本地显存缓冲之和（含固定小表）
     uint64_t residentLargestBufferBytes = 0;
@@ -91,7 +91,7 @@ GpuExecutionPlan planGpuFootprint(const GpuFootprintTotals& footprint, const Gpu
 
 const char* gpuExecutionTierName(GpuExecutionTier tier) noexcept;
 
-// ---- 运行期设备显存不足的降级重试（#933 G5） ----
+// 运行期设备显存不足的降级重试
 
 // 在 failed 层级上设备显存不足后，下一次从哪一级起选：T0 -> T1 -> T2 -> T3（T3 即没有更低的 GPU 层级）。
 GpuExecutionTier nextGpuTierAfterDeviceOom(GpuExecutionTier failed) noexcept;

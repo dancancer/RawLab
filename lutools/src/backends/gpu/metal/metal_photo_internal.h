@@ -630,7 +630,6 @@ inline void fillChromaGaussianHalfWeights(float sigma, int radius, float* outWei
     }
 }
 
-// Context & state setup (metal_photo_context.mm)
 MetalContext& metalContext();
 bool ensureMetalSpatialPipelines(MetalContext& context);
 bool ensureMetalEffectsPipeline(MetalContext& context);
@@ -653,7 +652,6 @@ bool setupBudgetAndLookBuffers(PhotoRenderState& state);
 bool setupColorMatricesAndBasicField(PhotoRenderState& state);
 bool preparePhotoRenderState(PhotoRenderState& state);
 
-// Surface, buffer & cache helpers (metal_photo_surface.mm)
 id<MTLBuffer> makeBuffer(id<MTLDevice> device, size_t length);
 id<MTLBuffer> acquireMetalBuffer(id<MTLDevice> device, __strong id<MTLBuffer>& slot, size_t bytes, size_t budget);
 id<MTLBuffer> acquireFloatBuffer(id<MTLDevice> device, __strong id<MTLBuffer>* slot,
@@ -673,7 +671,6 @@ void copyBackResidentAtmoCaches(PhotoRenderState& state);
 bool finalizeResidentOutput(PhotoRenderState& state, id<MTLBuffer> finalBuf, id<MTLBuffer> u8Buf,
                             MetalImageStatsJob& statsJob, ImageData& output);
 
-// Resident session & command lifecycle (metal_photo_resident.mm)
 bool ensureResidentEncoder(PhotoRenderState& state);
 void abortResidentEncoder(PhotoRenderState& state);
 bool flushResidentCommand(PhotoRenderState& state, bool checkDcp);
@@ -687,7 +684,6 @@ bool runResidentPhotoStage(PhotoRenderState& state, id<MTLComputePipelineState> 
                            const PhotoParams* overrideParams = nullptr);
 bool executeResidentRender(PhotoRenderState& state, ImageData& output);
 
-// Local masks & spot heal (metal_photo_masks.mm)
 const char* encodeMetalLocalMaskLayers(
     id<MTLComputeCommandEncoder> encoder, const MetalContext& context,
     const LocalMaskGpuPackResult& pack, uint32_t layerBegin, uint32_t layerEnd,
@@ -704,7 +700,6 @@ bool uploadCpuBasicField(PhotoRenderState& state, const RGB* fieldPixels, int fi
                          bool calibrateBeforeField);
 bool runPreLookBanded(PhotoRenderState& state, ImageData& work);
 
-// Core photo passes (metal_photo_passes.mm)
 bool dispatchPhotoKernel(
     id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> pipeline,
     const PhotoParams& params, id<MTLBuffer> source, id<MTLBuffer> destination,
@@ -718,7 +713,6 @@ bool encodeResidentPostEffectsAndResize(PhotoRenderState& state, __strong id<MTL
 bool runBandedAnalogPath(PhotoRenderState& state, ImageData& work);
 bool runBandedChromaStage(PhotoRenderState& state, ImageData& work);
 
-// Spatial & optical passes (metal_photo_spatial.mm)
 bool dispatchSpatialKernel(
     id<MTLComputeCommandEncoder> encoder, id<MTLComputePipelineState> pipeline,
     const SpatialGpuParams& sp, id<MTLBuffer> source, id<MTLBuffer> destination,
@@ -737,7 +731,6 @@ bool encodeResidentTexture(PhotoRenderState& state);
 bool encodeResidentFilmOptics(PhotoRenderState& state);
 bool encodeResidentSharpenAndEffects(PhotoRenderState& state);
 
-// Banded & top-level dispatch (metal_photo_dispatch.mm)
 bool runBands(
     PhotoRenderState& state, const GpuSourceSpan& source, ImageData& destination,
     bool resizeFirst, uint32_t stages, uint32_t resultWidth = 0, uint32_t resultHeight = 0,

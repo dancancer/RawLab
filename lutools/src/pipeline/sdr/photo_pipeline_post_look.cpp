@@ -391,7 +391,6 @@ void applyFusedSpatialTail(
         return;
     }
 
-    // Texture parameters
     int texRadius = 0;
     int texTapCount = 0;
     std::vector<float> texWeights;
@@ -414,7 +413,6 @@ void applyFusedSpatialTail(
         for (float& wt : texWeights) wt /= wSum;
     }
 
-    // Sharpen parameters
     int shBlurRadius = 0;
     int shBlurTaps = 0;
     std::vector<float> shBlurWeights;
@@ -482,7 +480,6 @@ void applyFusedSpatialTail(
         const int yBegin = plan.starts[static_cast<size_t>(firstPart)];
         const int yEnd = plan.starts[static_cast<size_t>(lastPart)];
 
-        // Texture buffers
         std::vector<float> texRootRing, texHorizRing, texRowBlur;
         std::vector<RGB> tmpClarityRow, tmpTexClarityRow;
         if (hasTexture) {
@@ -497,13 +494,11 @@ void applyFusedSpatialTail(
             }
         }
 
-        // Intermediate post-(Clarity+Texture) ring feeding Sharpen
         std::vector<RGB> postTexRing;
         if (needPostTexRing) {
             postTexRing.resize(static_cast<size_t>(postTexRingSize) * rowStride);
         }
 
-        // SharpenV2 buffers
         std::vector<float> shLumaRing, shBlurHorizRing, shRowBlur;
         std::vector<float> shMaxHRing, shMaskHorizRing, shTmpSobel, shTmpDilated, shRowEdgeField;
         const int shLumaRingSize = hasSharpenV2 ? (2 * shTotalHalo + 1) : 0;
@@ -520,7 +515,6 @@ void applyFusedSpatialTail(
             }
         }
 
-        // Sharpen1 buffers
         std::vector<RGB> sh1PrevSum, sh1CurSum, sh1NextSum;
         if (hasSharpen1) {
             sh1PrevSum.resize(rowStride);
@@ -687,7 +681,6 @@ void applyFusedSpatialTail(
             return getSourceRgbRow(sy);
         };
 
-        // SharpenV2 state
         auto shLumaSlot = [&](int rowIdx) noexcept -> float* {
             return shLumaRing.data() + static_cast<size_t>(simd::ringSlot(rowIdx, shLumaRingSize)) * rowStride;
         };

@@ -47,10 +47,6 @@ bool isDefaultHsl(const Json& hsl) {
     return true;
 }
 
-// ---------------------------------------------------------------------------
-// macOS Edits/edits.json Codec
-// ---------------------------------------------------------------------------
-
 std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
     const ParsedAdjustments& adj,
     bool isRaster) {

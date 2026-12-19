@@ -44,7 +44,7 @@ bool exportProRawHdr(
     config.base_color = settings.baseColor;
     config.metadata_policy = SONY2FUJI_HDR_METADATA_ISO_XMP;
     config.metadata_source_path = recipe.inputPath.c_str();
-    // 全零 source_sha256：导出内部在 validate 单次读取时自采冻结摘要，CLI 不再前置扫盘（C-10）。
+    // 全零 source_sha256：导出内部在 validate 单次读取时自采冻结摘要，CLI 不再前置扫盘。
     auto streamed = hdrInitial<sony2fuji_hdr_stream_result_v1>();
     const auto temporary = std::filesystem::temp_directory_path().u8string();
     result.status = sony2fuji_hdr_export_proraw_json(

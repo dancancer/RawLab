@@ -26,10 +26,6 @@
 #include <jpeglib.h>
 #include <spng.h>
 
-// ============================================================================
-// ImageEncoder Implementation
-// ============================================================================
-
 namespace sony2fuji {
 
 uint8_t ImageEncoder::floatToUint8(float value) {

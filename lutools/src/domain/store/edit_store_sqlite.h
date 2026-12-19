@@ -215,7 +215,7 @@ public:
     bool deletePreset(const std::string& id, bool retireId);
     void retirePresetId(const std::string& id);
 
-    // Wave 4.2 gui_store bridge operations: single ScopedFileLock acquisition, reconciles
+    // gui_store bridge operations: single ScopedFileLock acquisition, reconciles
     // external edits.json / presets.json changes if SHA-256 differs, updates SQLite WAL +
     // notify_seq + .notify stamp, and projects compatible JSON snapshot.
     struct PresetSaveOutcome {
@@ -248,7 +248,7 @@ public:
         std::string canonicalStateJson;
         std::string identityJson;
         std::string unknownSlicesJson;
-        std::string rawRecordSlice; // compatible legacy/platform JSON slice for Wave 4.2 bridge projection
+        std::string rawRecordSlice; // compatible legacy/platform JSON slice for bridge projection
         bool clearMigration = false;
         std::optional<std::string> updatedMigrationJson;
         int64_t updatedAtMs = 0;

@@ -99,7 +99,7 @@ public:
         GpuStageSet stages = GpuStageSet::core()) const noexcept;
     static bool fitsDefaultResidentBudget(uint32_t width, uint32_t height,
         GpuStageSet stages = GpuStageSet::core()) noexcept;
-    // 按执行计划判断给定阶段能否在 GPU 上执行（T0 整幅常驻、T1 部分常驻或 T2 分带，#933 G3）。
+    // 按执行计划判断给定阶段能否在 GPU 上执行（T0 整幅常驻、T1 部分常驻或 T2 分带）。
     bool supportsExecutionPlan(uint32_t width, uint32_t height,
         GpuStageSet stages = GpuStageSet::core()) const noexcept;
     static bool supportsDefaultExecutionPlan(uint32_t width, uint32_t height,
@@ -118,7 +118,7 @@ public:
     GpuMemoryBudget memoryBudget() const noexcept;
     // 最近一次渲染的执行计划（按 memoryBudget() 计算）。
     GpuExecutionPlan lastExecutionPlan() const noexcept;
-    // 最近一次渲染的执行层级诊断（#933 G5）：实际层级、首次计划层级、降级重试次数、带高与 halo、峰值与预算。
+    // 最近一次渲染的执行层级诊断：实际层级、首次计划层级、降级重试次数、带高与 halo、峰值与预算。
     // 渲染在计划之前就返回时 planned 为 false。
     GpuExecutionReport lastExecutionReport() const noexcept;
     // 设备账本：经 d3d11_allocator 创建、尚未释放的本地显存字节，以及自 resetDeviceMemoryPeak() 起的峰值。
@@ -131,7 +131,7 @@ public:
     bool isHardwareAdapter() const noexcept;
     static bool disabledByEnvironment() noexcept;
 private:
-    // #933 G5：运行期设备显存不足（E_OUTOFMEMORY，设备仍健康）时降一级执行层级重试，最多 kMaxGpuTierRetries 次；
+    // 运行期设备显存不足（E_OUTOFMEMORY，设备仍健康）时降一级执行层级重试，最多 kMaxGpuTierRetries 次；
     // 用尽后返回 Unsupported / VramBudget（Auto 退 CPU，Force 失败）。
     bool renderWithTierRetries(const GpuSourceSpan& input, ColorSpace inputSpace,
         const RenderParams& params, uint32_t width, uint32_t height,

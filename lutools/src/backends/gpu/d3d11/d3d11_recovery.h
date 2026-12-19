@@ -19,7 +19,7 @@ public:
         return code_ == DXGI_ERROR_DEVICE_REMOVED || code_ == DXGI_ERROR_DEVICE_RESET ||
             code_ == DXGI_ERROR_DEVICE_HUNG || code_ == DXGI_ERROR_DRIVER_INTERNAL_ERROR;
     }
-    // 创建资源时设备显存不足（#933 G5）：设备本身仍可用，照片渲染器降一级执行层级重试。
+    // 创建资源时设备显存不足：设备本身仍可用，照片渲染器降一级执行层级重试。
     bool outOfMemory() const { return code_ == E_OUTOFMEMORY; }
 private:
     HRESULT code_;

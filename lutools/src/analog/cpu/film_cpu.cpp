@@ -316,9 +316,7 @@ inline float decodeSceneEvU8(uint8_t q) noexcept {
     return -7.0f + (static_cast<float>(q) * (12.0f / 255.0f));
 }
 
-// ============================================================================
 // Pure-integer deterministic PCG3D dye-cloud grain (CPU/GPU bit-exact family)
-// ============================================================================
 inline std::array<uint32_t, 3> pcg3d(uint32_t x, uint32_t y, uint32_t z) noexcept {
     x = x * 1664525u + 1013904223u;
     y = y * 1664525u + 1013904223u;

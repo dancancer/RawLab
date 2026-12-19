@@ -180,7 +180,7 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
     plan.bandRows = workRowBytes == 0 ? 0u : static_cast<uint32_t>(std::clamp<uint64_t>(
         bandBytes / workRowBytes, 1u, std::max<uint64_t>(1u, resolved.workH)));
 
-    // 旧规则（749ff5301 的 fullResident）逐项比较源图、处理、几何、输出、8 位直出和色度噪声估计块，
+    // 旧规则逐项比较源图、处理、几何、输出、8 位直出和色度噪声估计块，
     // 各 <= clamp(显存 / 16, 一个分带, 1 GiB)。登记表里其余缓冲都不超过 16 MiB（一个分带），
     // 所以按最大缓冲比较与原逐项比较等价。例外是 guided 条带：宽图至少保留 64 行，可超过 16 MiB，
     // 而旧规则从不比较它，所以这里把它排除在外，能分带的配方才与改动前选得一样。总量和单资源上限仍计入它。
@@ -190,7 +190,7 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
         legacyLargestBufferBytes <= budget.legacyResidentBufferBytes;
     const bool fitsTotal = budget.residentBudgetBytes > 0 && plan.residentDeviceBytes <= budget.residentBudgetBytes;
     const bool fitsBuffer = budget.maxBufferBytes > 0 && plan.residentLargestBufferBytes <= budget.maxBufferBytes;
-    // #933 G5：运行期设备显存不足后只在 >= minTier 的层级里选；minTier 为 T0 时下面的规则与 G2/G3/G4/G7 一致。
+    // 运行期设备显存不足后只在 >= minTier 的层级里选；minTier 为 T0 时沿用默认规则。
     const bool allowResident = minTier <= GpuExecutionTier::Resident;
     const bool allowPartial = minTier <= GpuExecutionTier::PartialResident;
     const bool allowBanded = minTier <= GpuExecutionTier::Banded;
@@ -224,7 +224,7 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
         return finish(GpuExecutionTier::Unsupported,
             bandedFitsTotal ? GpuPlanLimit::BufferSize : GpuPlanLimit::ResidentTotal, plan.bandedDeviceBytes);
     }
-    // #933 G3：T0 放不下且不含共享纹理输出时，尝试 T1（前段线性阶段常驻、后段分带）。
+    // T0 放不下且不含共享纹理输出时，尝试 T1（前段线性阶段常驻、后段分带）。
     const bool partialFitsTotal = budget.residentBudgetBytes > 0 &&
         plan.partialResidentDeviceBytes <= budget.residentBudgetBytes;
     const bool partialFitsBuffer = budget.maxBufferBytes > 0 &&

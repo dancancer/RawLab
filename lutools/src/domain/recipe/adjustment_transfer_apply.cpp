@@ -574,10 +574,6 @@ Json buildSdrTransferResult(SdrPrepareState& ctx, const TransferPayload& parsed,
 
 } // namespace
 
-// ============================================================================
-// HDR Transfer
-// ============================================================================
-
 Json legacyPayloadFromHdr(const TransferPayload& payload) {
     payload.validate();
     if (!payload.source.isHdr()) return payload.toJson();
@@ -707,10 +703,6 @@ Json prepareHdrTransferJson(const Json& payloadDoc, const Json& targetDoc, bool 
         {"notices", Json::array()},
     };
 }
-
-// ============================================================================
-// Full SDR/HDR Transfer Prepare
-// ============================================================================
 
 Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
     if (!targetDoc.is_object() || !targetDoc.contains("kind")) {

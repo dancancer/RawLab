@@ -618,7 +618,7 @@ bool executeBandedRender(PhotoRenderState& state, ImageData& output) {
     const uint32_t bandOutW = state.doGeom ? state.inputWidth : state.targetWidth;
     const uint32_t bandOutH = state.doGeom ? state.inputHeight : state.targetHeight;
     ImageData result;
-    // 前段分带（#933 G4）或 Analog 已在 work 中完成前段与外观；后续阶段从 work 继续。
+    // 前段分带或 Analog 已在 work 中完成前段与外观；后续阶段从 work 继续。
     const bool preLookDone = state.analogActive || state.hasPreLookLinearStages;
     if (!state.needDehazeAnalysis && renderParams.chromaDenoise == 0 &&
         !state.needClarityAnalysis && !state.needFilmOpticsBuild && !preLookDone) {

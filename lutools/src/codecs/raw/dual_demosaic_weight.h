@@ -1,7 +1,6 @@
 #pragma once
 
-// 处理版本 4 普通三色 Bayer 的双去马赛克权重与混合（用户 2026-12-12 目视选定的原型 C4，
-// .cache/shared/dual-demosaic-2026-12/candidates.md 的“调整轮”）。
+// 处理版本 4 普通三色 Bayer 的双去马赛克权重与混合。
 //
 // 同一张 RAW 跑 VNG 与 AAHD 两次插值，逐像素按 AAHD 权重 w 在相机空间线性混合：
 //   out = VNG + w·(AAHD − VNG)

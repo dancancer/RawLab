@@ -8,7 +8,7 @@ namespace sony2fuji {
 struct CanonicalEditState;
 struct PipelineEditState;
 
-// 照片 GPU 渲染要用到的显存占用阶段（#933）。渲染器按本次 RenderParams 推导；“能否走 GPU”查询拿不到
+// 照片 GPU 渲染要用到的显存占用阶段。渲染器按本次 RenderParams 推导；“能否走 GPU”查询拿不到
 // 本次渲染参数，先用 photoGpuQueryParams 从会话编辑状态填出同样的字段，再走这一个推导，所以二者对同一组
 // 编辑得出同一计划。resize：输出尺寸与几何输出不同，需要单独的缩放缓冲。
 GpuStageSet photoGpuStages(const RenderParams& params, bool resize) noexcept;

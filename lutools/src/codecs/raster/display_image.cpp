@@ -30,7 +30,7 @@
 
 namespace {
 
-// iOS 保持 128 MP 的原因见 kMaxMobileRasterPixels；移动端随 #933 的 G7 再评估。
+// iOS 保持 128 MP 的原因见 kMaxMobileRasterPixels。
 #if defined(__APPLE__) && TARGET_OS_IPHONE && !(defined(TARGET_OS_MACCATALYST) && TARGET_OS_MACCATALYST)
 constexpr bool kMobileRasterHost = true;
 #else

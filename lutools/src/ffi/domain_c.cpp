@@ -167,10 +167,6 @@ std::map<std::string, std::string> parseStringMapJson(const char* jsonText) {
 
 } // namespace
 
-// ============================================================================
-// Subsystem 1: AdjustmentTransfer / HDRAdjustmentTransfer / Summary
-// ============================================================================
-
 sony2fuji_status sony2fuji_transfer_validate_json(
     const char* payload_json,
     sony2fuji_blob* out_normalized_json,
@@ -388,10 +384,6 @@ sony2fuji_status sony2fuji_transfer_refinement_scale_json(
     }
 }
 
-// ============================================================================
-// Subsystem 2: CanonicalEditRecipe Validation / Canonicalization / Transfer
-// ============================================================================
-
 sony2fuji_status sony2fuji_edit_recipe_validate_json(
     const char* recipe_json,
     sony2fuji_blob* out_error_blob
@@ -475,10 +467,6 @@ sony2fuji_status sony2fuji_edit_recipe_to_transfer_payload_json(
         return SONY2FUJI_STATUS_INVALID_ARGUMENT;
     }
 }
-
-// ============================================================================
-// Subsystem 3: BatchJournal
-// ============================================================================
 
 sony2fuji_status sony2fuji_batch_journal_open(
     const char* directory_utf8,
@@ -712,10 +700,6 @@ const char* sony2fuji_batch_journal_last_error(const sony2fuji_batch_journal* jo
     if (!journal) return "";
     return journal->lastError.c_str();
 }
-
-// ============================================================================
-// Subsystem 4: DiagnosticCenter
-// ============================================================================
 
 sony2fuji_status sony2fuji_diag_generate_report_id(
     int64_t epoch_seconds,
@@ -1008,10 +992,6 @@ sony2fuji_status sony2fuji_diag_store_build_sls_payload_json(
         return SONY2FUJI_STATUS_INVALID_ARGUMENT;
     }
 }
-
-// ============================================================================
-// Subsystem 5: AIModelPackageStore
-// ============================================================================
 
 sony2fuji_status sony2fuji_ai_model_validate_catalog_json(
     const char* catalog_json,

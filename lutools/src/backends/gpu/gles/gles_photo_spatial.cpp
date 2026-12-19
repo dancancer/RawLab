@@ -575,7 +575,7 @@ void GlesPhotoContext::runChromaTilePass(uint32_t w, uint32_t h, uint32_t w4, ui
         std::min<size_t>(h, static_cast<size_t>(tileH) + 2u * kHalo);
     const size_t coarseMaxPx = (mode == 2) ? static_cast<size_t>(w4) * h4 : 0u;
     const size_t statsMaxPx = std::max(maxBandPx, coarseMaxPx);
-    // 去噪优先的粗尺度 guided（阶段 6/7）也把每像素 8 个系数写进 BandA，网格可能大于一个分块 (#936)。
+    // 去噪优先的粗尺度 guided（阶段 6/7）也把每像素 8 个系数写进 BandA，网格可能大于一个分块。
     allocateChroma(5, std::max(statsMaxPx * 8u, size_t(1u)) * sizeof(float));
     allocateChroma(6, std::max(maxBandPx * 4u, size_t(1u)) * sizeof(float));
     allocateChroma(7, (statsMaxPx * 17u + 4u) * sizeof(float));

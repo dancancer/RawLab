@@ -214,8 +214,8 @@ bool runKernel(MetalContext& context, const ImageLayout& layout,
         result = std::move(candidate);
         return true;
     } catch (const sony2fuji::ProcessingCancelled&) {
-        // Cancellation is not a stats failure: rethrow it unchanged (the #329
-        // semantics). Forward-looking defence: the only FFI caller today,
+        // Cancellation is not a stats failure: rethrow it unchanged.
+        // Forward-looking defence: the only FFI caller today,
         // sony2fuji_analyze_image, is FORCE-only and installs no cancellation
         // scope, so a stray cancellation maps to PROCESSING_ERROR there; what the
         // rethrow prevents is this fallback turning a cancelled run into a plain
@@ -224,11 +224,8 @@ bool runKernel(MetalContext& context, const ImageLayout& layout,
     } catch (const std::exception&) {
         return false;
     } catch (...) {
-        // Restore the catch-all fallback: computeImageStatsMetal has a no-throw
-        // promise, and a throw object that does not derive from std::exception
-        // escaped it toward direct C++ callers and the internal-API tests (G-N5).
-        // The sony2fuji_analyze_image boundary happens to map such a throw to
-        // PROCESSING_ERROR anyway; the promise belongs to this function.
+        // computeImageStatsMetal has a no-throw promise; catch non-std::exception
+        // throws so they do not escape to direct C++ callers.
         return false;
     }
 }

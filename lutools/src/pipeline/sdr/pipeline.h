@@ -62,7 +62,7 @@ enum class GpuFallbackReason : int32_t {
     DeviceError = 12,
     FilterError = 13,
     UnsupportedCapability = 14,
-    VramBudget = 15  // #933 G5：没有放得下的 GPU 执行层级（含运行期设备显存不足、降级重试用尽）
+    VramBudget = 15  // 没有放得下的 GPU 执行层级（含运行期设备显存不足、降级重试用尽）
 };
 
 enum class LookFormat : int32_t {
@@ -154,21 +154,17 @@ public:
     Pipeline(const Pipeline&) = delete;
     Pipeline& operator=(const Pipeline&) = delete;
 
-    // Look inspection (stateless)
     static RenderStatus validateLook(const char* path, LookFormat* format, uint32_t* formatVersion);
     static int32_t inspectLutColor(const char* path);
 
-    // X3F availability & inspection (stateless)
     static bool x3fAvailable();
     static RenderStatus x3fDefaultMode(const char* inputPath, X3fMode& outMode);
 
-    // AI availability & device discovery (stateless)
     static bool aiAvailable();
     static bool aiHardwareAvailable();
     static std::string aiDevicesJson();
     static bool hdrCameraAiAvailable();
 
-    // Tone curve sampling (stateless)
     static RenderStatus sampleToneCurve(const ToneCurveConfig& config, const double* x, double* y, uint32_t count);
     static RenderStatus sampleToneCurveV2(
         const ToneCurveConfig& config,
@@ -192,7 +188,6 @@ public:
     bool getCommittedHdrState(CanonicalEditState& outState) const;
     bool requireSdrCommittedState(CanonicalEditState& outState) const;
 
-    // Configuration setters & diagnostics
     void setCancellation(int32_t (*callback)(void*), void* context);
     ProcessingCancellation getCancellation() const noexcept;
     void setHdrProgress(void (*callback)(void*, uint32_t, uint32_t), void* context);
@@ -235,7 +230,7 @@ public:
     void didRenderBackend(RenderBackend backend) noexcept;
     UnsupportedReason unsupportedReason() const noexcept;
     GpuFallbackReason gpuFallbackReason() const noexcept;
-    // 最近一次渲染的 GPU 执行层级诊断（#933 G5）；只有经过执行计划器的后端（目前是 D3D11）会填写。
+    // 最近一次渲染的 GPU 执行层级诊断；只有经过执行计划器的后端（目前是 D3D11）会填写。
     GpuExecutionReport gpuExecutionReport() const noexcept;
     const std::string& gpuError() const noexcept;
     uint64_t rawDecodeCount() const noexcept;
@@ -255,7 +250,6 @@ public:
     PipelineRuntimeState* runtime() noexcept { return runtime_.get(); }
     const PipelineRuntimeState* runtime() const noexcept { return runtime_.get(); }
 
-    // Raw & processing controls
     void setRawExposureMode(RawExposureMode mode) noexcept;
     void setRawNoiseReduction(int32_t level) noexcept;
     RenderStatus setChromaDenoise(int32_t mode);
@@ -291,13 +285,11 @@ public:
     );
     RenderStatus setAiDenoiseBlend(float strength) noexcept;
 
-    // X3F per-pipeline state (pipeline_x3f.cpp)
     static bool isNormalX3f(const char* inputPath, X3fMode mode);
     RenderStatus setX3fMode(X3fMode mode);
     void clearX3fError() noexcept;
     const std::string& x3fError() const noexcept;
 
-    // Lens per-pipeline state & inspection (pipeline_lens.cpp)
     void ensureLensDatabase();
     std::shared_ptr<const LensCorrectionDatabase> lensDatabaseShared();
     RenderStatus setLensDatabase(const char* path);
@@ -313,13 +305,11 @@ public:
         uint32_t activeH
     );
 
-    // Geometry per-pipeline state (pipeline_geometry.cpp)
     RenderStatus setGeometry(const GeometryOptions& options);
     RenderStatus setPerspective(float horizontal, float vertical);
     RenderStatus getGeometrySize(uint32_t& width, uint32_t& height) const;
     void clearGeometrySize() noexcept;
 
-    // AI per-pipeline state (pipeline_ai.cpp)
     bool aiEnabled() const noexcept;
     uint8_t aiDenoiseMode() const noexcept;
     // v4 capture sharpening for this pipeline's renders: processing version 4, raw_detail on and AI denoise off.
@@ -335,7 +325,6 @@ public:
     std::string hdrCameraAiKey(const char* path);
     RAWBayerOverride loadHdrCameraAi(const std::string& key, const RAWBayerSource& metadata);
 
-    // Diagnostics for internal native benchmarks/tests
     WaveletCacheDiagnostics waveletCacheDiagnostics() const;
     PreviewExposureDiagnostics previewExposureDiagnostics() const;
     uint64_t basicToneFieldBuildCount() const noexcept;
@@ -386,7 +375,6 @@ public:
         bool& outSupported
     ) const;
 
-    // Core processing entry points
     RenderStatus process(const RenderParams& params, OwnedPixelBuffer* outBuffer);
     RenderStatus processToImageData(const RenderParams& params, ImageData& outImage);
     RenderStatus previewLutCompatibility(const RenderParams& params, const char* configuration, OwnedPixelBuffer& outBuffer);
@@ -395,7 +383,6 @@ public:
     RenderStatus estimateAutoExposure(const RenderParams& params, float& outExposureEv);
     RenderStatus migrateProcessing(const RenderParams& params, ProcessingMigrationResult& outResult) const;
 
-    // Stateless execution-options + CanonicalEditState JSON entry points
     RenderStatus renderWithOptions(
         const RenderExecutionOptions& options,
         const char* editStateJson,
@@ -489,12 +476,11 @@ private:
         ImageData* outImage = nullptr
     );
 
-    // pipeline_helpers.cpp / pipeline_raw.cpp / pipeline_io.cpp cache lifecycle
+    // Cache lifecycle across pipeline_helpers.cpp / pipeline_raw.cpp / pipeline_io.cpp.
     uint64_t computeSourceIdentityKey(const RenderParams& params, ColorSpace cs, bool isLinear) const;
     uint64_t computeGuideAppearanceKey(const RenderParams& params, const RGB& wb, float exposure) const;
     void syncSourceIdentityKey(uint64_t key);
 
-    // pipeline_raw.cpp
     RAWProcessOptions rawWhiteBalanceOptions(const RenderParams& params) const;
     bool buildRawCacheWbKeys(
         const RenderParams& params,
@@ -514,10 +500,8 @@ private:
     );
     RenderStatus loadRawForWbProbe(const RenderParams& params);
 
-    // pipeline_geometry.cpp
     RenderStatus finishGeometry(const RenderParams& params, ImageData& image, uint32_t nativeWidth, uint32_t nativeHeight);
 
-    // pipeline_io.cpp
     static RenderStatus loadBufferImage(const RenderParams& params, ImageData& image, ColorSpace* space, bool* isLinear);
     static RenderStatus loadBufferImageROI(const RenderParams& params, const RoiSubRect& rect,
         ImageData& image, ColorSpace* space, bool* isLinear);
@@ -540,7 +524,6 @@ private:
         bool gpuWroteDirectBuffer = false
     );
 
-    // pipeline_roi.cpp
     RenderStatus processPreviewRoi(
         const RenderParams& params,
         OwnedPixelBuffer* outBuffer,
@@ -557,7 +540,6 @@ private:
         const RGB& wb
     );
 
-    // pipeline_ai.cpp
     RenderStatus recordAiError(RenderStatus status, const char* message) noexcept;
     void beginAiOperation(const char* name);
 
