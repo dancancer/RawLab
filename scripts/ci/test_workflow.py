@@ -2638,7 +2638,7 @@ class WorkflowContractTests(unittest.TestCase):
                     for d3d11_step in d3d11_steps:
                         self.assertIn("-DRAWLAB_DNG_SOURCE_DIR=", d3d11_step["run"])
 
-        exif_script = (ROOT / "RawLabWindows/build-exiftool.ps1").read_bytes()
+        exif_script = (ROOT / "RawLabWindows/scripts/build-exiftool.ps1").read_bytes()
         self.assertTrue(all(b <= 127 for b in exif_script), "build-exiftool.ps1 must stay ASCII-safe for PS 5.1")
         exif_text = exif_script.decode("ascii")
         self.assertIn("RAWLAB_SOURCE_ARCHIVE_CACHE", exif_text)

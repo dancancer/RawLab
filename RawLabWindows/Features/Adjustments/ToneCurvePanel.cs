@@ -156,6 +156,15 @@ public sealed class ToneCurvePanel : StackPanel
         AutomationProperties.SetAutomationId(splitMidtoneRow.Number, "curve.parametric.splitMidtone");
         AutomationProperties.SetAutomationId(splitHighlightRow.Number, "curve.parametric.splitHighlight");
 
+        WireCurveEvents();
+        SizeChanged += (_, _) => LayoutControls();
+        IsVisibleChanged += (_, _) => { if (!IsVisible) CancelInputs(); };
+        RefreshLanguage();
+    }
+
+    private void WireCurveEvents()
+    {
+
         canvas.PrepareEditing = CommitInputs;
         canvas.Changed += Change;
         canvas.SelectionChanged += index => { selected = index; RefreshRows(); };
@@ -200,9 +209,6 @@ public sealed class ToneCurvePanel : StackPanel
             if (CommitInputs()) Change(active.Removing(selected), false);
         };
         reset.Click += (_, _) => { if (CommitInputs()) { selected = 0; Change(ToneCurveSettings.Identity, false); } };
-        SizeChanged += (_, _) => LayoutControls();
-        IsVisibleChanged += (_, _) => { if (!IsVisible) CancelInputs(); };
-        RefreshLanguage();
     }
 
     private ToneCurveSettings ActiveChannelSettings()

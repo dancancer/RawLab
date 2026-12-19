@@ -47,6 +47,12 @@ def windows_sources():
                   if not {"tests", "bin", "obj"}.intersection(path.relative_to(directory).parts))
 
 
+def windows_xaml_sources():
+    directory = ROOT / "RawLabWindows"
+    return sorted(path for path in directory.rglob("*.xaml")
+                  if not {"tests", "bin", "obj"}.intersection(path.relative_to(directory).parts))
+
+
 def use_plutil(parser=None):
     chosen = parser or os.environ.get("RAWLAB_APPLE_STRINGS_PARSER")
     if chosen in (None, ""):
@@ -374,7 +380,7 @@ class LocalizationTests(unittest.TestCase):
             self.assertEqual(untranslated(files, catalog, "L10n."), [], client)
         windows = ROOT / "RawLabWindows"
         self.assertEqual(untranslated(windows_sources(), windows_catalog("en"), "Loc.", windows_internal_group), [], "RawLabWindows")
-        self.assertEqual([hit for path in windows.glob("*.xaml") for hit in xaml_literals(path)], [], "XAML")
+        self.assertEqual([hit for path in windows_xaml_sources() for hit in xaml_literals(path)], [], "XAML")
 
     def test_android_catalogs(self):
         catalogs = android_catalogs()
@@ -408,7 +414,7 @@ class LocalizationTests(unittest.TestCase):
         windows = ROOT / "RawLabWindows"
         keys = {json.loads('"' + raw + '"') for source in windows_sources()
                 for raw in re.findall(r'Loc\.(?:Text|Format)\("((?:[^"\\]|\\.)*)"', source.read_text())}
-        for source in windows.glob("*.xaml"):
+        for source in windows_xaml_sources():
             ET.parse(source)
             keys.update(re.findall(r"\{DynamicResource '([^']+)'\}", source.read_text()))
         self.assertEqual(sorted(keys - catalogs["en"].keys()), [])

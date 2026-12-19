@@ -106,6 +106,12 @@ public partial class MainWindow : Window
         AttachAIModelManager(workspaceController.AiModelManager);
         exportStagingDirectory = appPaths.ExportStagingDirectory;
 
+        InitializeUiAndLocalization(appPaths, lookLibraryDirectory);
+        WireWindowAndCanvasLifecycle();
+    }
+
+    private void InitializeUiAndLocalization(AppPaths appPaths, string? lookLibraryDirectory)
+    {
         InitializeComponent();
         var openSettingsCommand = new RoutedUICommand("OpenSettings", "OpenSettings", typeof(MainWindow));
         CommandBindings.Add(new CommandBinding(
@@ -131,45 +137,6 @@ public partial class MainWindow : Window
         InitializeAgentSubsystem(appPaths);
         if (Application.Current != null) EditorAppearance.Apply(Application.Current.Resources);
 
-        void RefreshLanguage()
-        {
-            RecipeStrip.Children.Clear();
-            toolPaletteBuilder.RecipeButtons.Clear();
-            RefreshLookCategories();
-            BuildTools();
-            BuildFilms();
-            BuildMasterRecipes();
-            BuildResetMenu();
-            HslEditor.RefreshLanguage();
-            GradingEditor.RefreshLanguage();
-            PointColorEditor.RefreshLanguage();
-            SelectiveColorEditor.RefreshLanguage();
-            BwMixerEditor.RefreshLanguage();
-            CalibrationEditor.RefreshLanguage();
-            CurveEditor.RefreshLanguage();
-            GeometryEditor.RefreshLanguage();
-            PhotoEffectsEditor.RefreshLanguage();
-            AnalogDarkroomEditor.RefreshLanguage();
-            foreach (var (_, editor) in secondaryPhotoEffectsSurfaces.Values) editor.RefreshLanguage();
-            RefreshControls();
-            RefreshPhotoInfo();
-            RefreshExportSizeMenu();
-            RefreshCopyLabels();
-            RefreshRenderLabels();
-            RefreshSaveNotice();
-            RefreshInspection();
-            ScopesPanelHost?.RefreshLocalization();
-            RefreshAgentUiState();
-            if (localizedStatus != null)
-            {
-                var statusText = localizedStatus();
-                Status.Text = statusText;
-                Status.ToolTip = statusText;
-            }
-            RefreshWorkspaceBrowserLayout();
-            foreach (var entry in galleries.SelectMany(gallery => gallery.Photos).Distinct()) entry.RefreshPhotoStatus();
-        }
-
         Loc.Changed += RefreshLanguage;
         Closed += (_, _) =>
         {
@@ -179,7 +146,49 @@ public partial class MainWindow : Window
             DisposeMasterRecipePreviews();
             ClearScopesCache();
         };
+    }
 
+    private void RefreshLanguage()
+    {
+        RecipeStrip.Children.Clear();
+        toolPaletteBuilder.RecipeButtons.Clear();
+        RefreshLookCategories();
+        BuildTools();
+        BuildFilms();
+        BuildMasterRecipes();
+        BuildResetMenu();
+        HslEditor.RefreshLanguage();
+        GradingEditor.RefreshLanguage();
+        PointColorEditor.RefreshLanguage();
+        SelectiveColorEditor.RefreshLanguage();
+        BwMixerEditor.RefreshLanguage();
+        CalibrationEditor.RefreshLanguage();
+        CurveEditor.RefreshLanguage();
+        GeometryEditor.RefreshLanguage();
+        PhotoEffectsEditor.RefreshLanguage();
+        AnalogDarkroomEditor.RefreshLanguage();
+        foreach (var (_, editor) in secondaryPhotoEffectsSurfaces.Values) editor.RefreshLanguage();
+        RefreshControls();
+        RefreshPhotoInfo();
+        RefreshExportSizeMenu();
+        RefreshCopyLabels();
+        RefreshRenderLabels();
+        RefreshSaveNotice();
+        RefreshInspection();
+        ScopesPanelHost?.RefreshLocalization();
+        RefreshAgentUiState();
+        if (localizedStatus != null)
+        {
+            var statusText = localizedStatus();
+            Status.Text = statusText;
+            Status.ToolTip = statusText;
+        }
+        RefreshWorkspaceBrowserLayout();
+        foreach (var entry in galleries.SelectMany(gallery => gallery.Photos).Distinct()) entry.RefreshPhotoStatus();
+    }
+
+    private void WireWindowAndCanvasLifecycle()
+    {
         foreach (var navigation in new UIElement[] { Groups, Tools, OpenPhoto, AdjustToggleButton, MainMenu })
             navigation.AddHandler(PreviewMouseDownEvent, new MouseButtonEventHandler(ParameterNavigationPressed), true);
         PreviewKeyDown += (_, e) => { if (e.Key == Key.System && e.SystemKey is Key.F or Key.F4) CancelParameterInputs(); };
@@ -254,6 +263,19 @@ public partial class MainWindow : Window
 
     private void WireSubEditors()
     {
+        WireToneAndEffectSubEditors();
+        WireColorSubEditors();
+        InitializeHslTarget();
+        InitializeInspection();
+        InitializeScopes();
+        InitializeWbProbe();
+        InitializePointColorProbe();
+        InitializeLocalTools();
+        WireGeometryAndLookRows();
+    }
+
+    private void WireToneAndEffectSubEditors()
+    {
         DenoiseEditor.Changed += (value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
@@ -300,6 +322,13 @@ public partial class MainWindow : Window
                 inspectorController.IsMultiExpandActive
                     ? EditorAdjustmentTool.Vignette
                     : inspectorController.SelectedEffect.ToAdjustmentTool());
+        DenoiseEditor.ResetRequested += () => RequestReset(new(EditorResetKind.Tool, Tool: EditorAdjustmentTool.Denoise));
+        PhotoEffectsEditor.ResetRequested += () => RequestReset(new(EditorResetKind.Tool,
+            Tool: inspectorController.IsMultiExpandActive ? EditorAdjustmentTool.Vignette : inspectorController.CurrentTool));
+    }
+
+    private void WireColorSubEditors()
+    {
         WhiteBalanceEditor.Changed += (parameter, value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
@@ -319,26 +348,6 @@ public partial class MainWindow : Window
             RequestReset(new(EditorResetKind.Tool, Tool: EditorAdjustmentTool.WhiteBalance));
         };
         GradingEditor.ResetRequested += RequestReset;
-        CurveEditor.Changed += (value, dragging) =>
-        {
-            if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
-            PromoteActiveToolForEdit(EditorAdjustmentTool.ToneCurve);
-            documentController.Settings.EditingCurve = value;
-            documentController.Interacting = dragging;
-            RefreshControls();
-            MarkEdited();
-            Schedule();
-        };
-        CurveEditor.LegacyChanged += (value, dragging) =>
-        {
-            if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
-            PromoteActiveToolForEdit(EditorAdjustmentTool.ToneCurve);
-            documentController.Settings.Set(Parameter.ToneCurve, ParameterSpec.All[(int)Parameter.ToneCurve].ToCanonical(value));
-            documentController.Interacting = dragging;
-            RefreshControls();
-            MarkEdited();
-            Schedule();
-        };
         GradingEditor.Changed += (value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
@@ -349,13 +358,17 @@ public partial class MainWindow : Window
             MarkEdited();
             Schedule();
         };
-        InitializeHslTarget();
-        InitializeInspection();
-        InitializeScopes();
-        InitializeWbProbe();
-        InitializePointColorProbe();
-        InitializeLocalTools();
         HslEditor.ResetRequested += RequestReset;
+        HslEditor.Changed += (value, dragging) =>
+        {
+            if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.Hsl);
+            documentController.Settings.EditingHsl = value;
+            documentController.Interacting = dragging;
+            RefreshControls();
+            MarkEdited();
+            Schedule();
+        };
         PointColorEditor.Changed += (value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
@@ -400,19 +413,10 @@ public partial class MainWindow : Window
             Schedule();
         };
         CalibrationEditor.ResetRequested += () => RequestReset(new(EditorResetKind.Tool, Tool: EditorAdjustmentTool.CameraCalibration));
-        PhotoEffectsEditor.ResetRequested += () => RequestReset(new(EditorResetKind.Tool,
-            Tool: inspectorController.IsMultiExpandActive ? EditorAdjustmentTool.Vignette : inspectorController.CurrentTool));
-        HslEditor.Changed += (value, dragging) =>
-        {
-            if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
-            PromoteActiveToolForEdit(EditorAdjustmentTool.Hsl);
-            documentController.Settings.EditingHsl = value;
-            documentController.Interacting = dragging;
-            RefreshControls();
-            MarkEdited();
-            Schedule();
-        };
-        DenoiseEditor.ResetRequested += () => RequestReset(new(EditorResetKind.Tool, Tool: EditorAdjustmentTool.Denoise));
+    }
+
+    private void WireGeometryAndLookRows()
+    {
         GeometryEditor.ResetRequested += () => RequestReset(new(EditorResetKind.Tool, Tool: EditorAdjustmentTool.Geometry));
         LensEditor.ResetRequested += () => RequestReset(new(EditorResetKind.Tool, Tool: EditorAdjustmentTool.Lens));
         LensEditor.Changed += UpdateLensDraft;
@@ -420,7 +424,6 @@ public partial class MainWindow : Window
         GeometryEditor.OverlayChanged += RefreshCropDraft;
         ResultCanvas.CropChanged += UpdateGeometryDraft;
         ResultCanvas.PrepareCropInteraction = GeometryEditor.CommitInputs;
-
         OrdinaryParameter.Changed += (value, dragging) =>
             ApplyScalarToolValue(inspectorController.CurrentTool, value, dragging);
         SharpenRadiusRow.Changed += (value, dragging) =>

@@ -136,47 +136,8 @@ public sealed class DiagnosticSubmissionWindow : Window
         };
         root.Children.Add(previewBox);
 
+        (saveZipButton, uploadButton, previewButton, clearButton) = CreateActionButtons();
         var actionRow = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
-        saveZipButton = new Button
-        {
-            Content = Loc.Text("保存到设备…"),
-            Margin = new Thickness(0, 0, 8, 8),
-        };
-        AutomationProperties.SetAutomationId(saveZipButton, "diagnostics.saveZip");
-        saveZipButton.Click += (_, _) => SaveToDevice();
-
-        uploadButton = new Button
-        {
-            Content = Loc.Text("一键云端上传"),
-            Margin = new Thickness(0, 0, 8, 8),
-        };
-        AutomationProperties.SetAutomationId(uploadButton, "diagnostics.upload");
-        uploadButton.Click += async (_, _) => await UploadToCloudAsync();
-
-        previewButton = new Button
-        {
-            Content = Loc.Text("预览日志"),
-            Margin = new Thickness(0, 0, 8, 8),
-        };
-        AutomationProperties.SetAutomationId(previewButton, "diagnostics.preview");
-        previewButton.Click += (_, _) => TogglePreview();
-
-        clearButton = new Button
-        {
-            Content = Loc.Text("清除日志"),
-            Margin = new Thickness(0, 0, 8, 8),
-        };
-        AutomationProperties.SetAutomationId(clearButton, "diagnostics.clear");
-        clearButton.Click += (_, _) =>
-        {
-            store.ClearAll();
-            lastUploadedCode = null;
-            reportCodeRow.Visibility = Visibility.Collapsed;
-            previewBox.Visibility = Visibility.Collapsed;
-            ShowFeedback(Loc.Text("已清除本地诊断日志。"), isError: false);
-            RefreshUiState();
-        };
-
         actionRow.Children.Add(saveZipButton);
         actionRow.Children.Add(uploadButton);
         actionRow.Children.Add(previewButton);
@@ -200,6 +161,51 @@ public sealed class DiagnosticSubmissionWindow : Window
 
         Content = root;
         RefreshUiState();
+    }
+
+    private (Button SaveZip, Button Upload, Button Preview, Button Clear) CreateActionButtons()
+    {
+        var save = new Button
+        {
+            Content = Loc.Text("保存到设备…"),
+            Margin = new Thickness(0, 0, 8, 8),
+        };
+        AutomationProperties.SetAutomationId(save, "diagnostics.saveZip");
+        save.Click += (_, _) => SaveToDevice();
+
+        var upload = new Button
+        {
+            Content = Loc.Text("一键云端上传"),
+            Margin = new Thickness(0, 0, 8, 8),
+        };
+        AutomationProperties.SetAutomationId(upload, "diagnostics.upload");
+        upload.Click += async (_, _) => await UploadToCloudAsync();
+
+        var preview = new Button
+        {
+            Content = Loc.Text("预览日志"),
+            Margin = new Thickness(0, 0, 8, 8),
+        };
+        AutomationProperties.SetAutomationId(preview, "diagnostics.preview");
+        preview.Click += (_, _) => TogglePreview();
+
+        var clear = new Button
+        {
+            Content = Loc.Text("清除日志"),
+            Margin = new Thickness(0, 0, 8, 8),
+        };
+        AutomationProperties.SetAutomationId(clear, "diagnostics.clear");
+        clear.Click += (_, _) =>
+        {
+            store.ClearAll();
+            lastUploadedCode = null;
+            reportCodeRow.Visibility = Visibility.Collapsed;
+            previewBox.Visibility = Visibility.Collapsed;
+            ShowFeedback(Loc.Text("已清除本地诊断日志。"), isError: false);
+            RefreshUiState();
+        };
+
+        return (save, upload, preview, clear);
     }
 
     private void HandleRecordingChanged(bool enabled)

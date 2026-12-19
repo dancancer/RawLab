@@ -868,7 +868,7 @@ class InputFormatParityTests(unittest.TestCase):
         )
 
     def test_secondary_picker_windows_lut_reference(self) -> None:
-        win_violations = check_windows_lut_reference_picker(read_repo_text("RawLabWindows/LUTCompatibilityDialog.cs"))
+        win_violations = check_windows_lut_reference_picker(read_repo_text("RawLabWindows/Features/PresetsAndLooks/LUTCompatibilityDialog.cs"))
         self.assertEqual(win_violations, [], "\n".join(win_violations))
 
     def test_secondary_picker_android_lut_reference(self) -> None:
