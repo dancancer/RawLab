@@ -117,6 +117,11 @@ inline constexpr std::array<GpuBufferFootprint, kGpuBufferGroupCount> kGpuBuffer
     {GpuBufferGroup::AnalogEngine, "analog engine textures", GpuFootprintScale::Work, 96, 16, 0, 0, true},
 }};
 
+// HDR GPU 路径（#933 G6）没有阶段登记表：各入口按 gpu/hdr_gpu_bands.h 的 hdr*ResidentBytes / hdr*Footprint
+// 现算整幅常驻与分带占用（与 d3d11_hdr.cpp 的分配一一对应），交给 planGpuFootprint。这里只登记与图像尺寸
+// 无关的固定部分：look 表（<= 65^3 x 12 B = 3.3 MB）、常量缓冲、错误标志、直方图与去雾采样网格，取 4 MiB 上界。
+inline constexpr uint64_t kHdrFixedDeviceBytes = 4 * kFootprintMiB;
+
 constexpr const GpuBufferFootprint& gpuBufferFootprint(GpuBufferGroup group) noexcept {
     return kGpuBufferFootprints[static_cast<size_t>(group)];
 }

@@ -5,6 +5,7 @@
 #include "gpu/d3d11_hdr_shader.h"
 #include "gpu/d3d11_allocator.h"
 #include "gpu/d3d11_recovery.h"
+#include "gpu/gpu_memory_budget.h"
 #include "gpu/d3d11_shader_cache.h"
 #include "gpu/device_retry.h"
 #include "core/hdr_look.h"
@@ -107,8 +108,10 @@ struct D3D11HdrContext {
     bool hasAdapterLuid = false;
     bool isSoftwareAdapter = false;
     bool initialized = false;
-    size_t residentBudget = kHdrBandBytes;
-    size_t maxBufferBytes = static_cast<size_t>(d3d11MaxResourceBytes(0u));
+    // #933 G6：每个入口前按这块适配器重读 DXGI 额度；WARP 测试构建为空，用固定默认预算。
+    ComPtr<IDXGIAdapter> budgetAdapter;
+    GpuMemoryBudget lastBudget{};
+    GpuExecutionPlan lastPlan{};
     std::atomic<uint64_t> bandedDispatches{0};
     std::string initError;
 
@@ -137,6 +140,7 @@ struct D3D11HdrContext {
         cbDispatch.Reset();
         context.Reset();
         device.Reset();
+        budgetAdapter.Reset();
         adapterLuid = {};
         hasAdapterLuid = false;
         isSoftwareAdapter = false;
@@ -190,8 +194,7 @@ struct D3D11HdrContext {
             adapterLuid = {};
             hasAdapterLuid = false;
             isSoftwareAdapter = false;
-            residentBudget = kHdrBandBytes;
-            maxBufferBytes = static_cast<size_t>(d3d11MaxResourceBytes(0u));
+            budgetAdapter.Reset();
             ComPtr<IDXGIDevice> dxgiDevice;
             if (device && SUCCEEDED(device.As(&dxgiDevice))) {
                 ComPtr<IDXGIAdapter> adapter;
@@ -203,12 +206,7 @@ struct D3D11HdrContext {
                         hasAdapterLuid = true;
                         isSoftwareAdapter = isSoftwareDxgiAdapterDesc(adesc);
 #if !defined(RAWLAB_D3D11_TESTING)
-                        residentBudget = d3d11ResidentBudget(adesc.DedicatedVideoMemory,
-                            adesc.SharedSystemMemory, kHdrBandBytes);
-                        const uint64_t adapterBytes = effectiveDedicatedVram(
-                            adesc.DedicatedVideoMemory > 0 ? adesc.DedicatedVideoMemory : adesc.SharedSystemMemory);
-                        maxBufferBytes = static_cast<size_t>(std::min<uint64_t>(
-                            d3d11MaxResourceBytes(adapterBytes), std::numeric_limits<uint32_t>::max()));
+                        budgetAdapter = adapter;
 #endif
                     }
                 }
@@ -377,10 +375,51 @@ void uploadBufferBytes(ID3D11DeviceContext* ctx, D3D11Buffer& buf, const void* s
     ctx->UpdateSubresource(buf.buf.Get(), 0, &box, src, 0, 0);
 }
 
-HdrBandBudget effectiveHdrBudget(const D3D11HdrContext& ctx) noexcept {
-    const size_t resident = parseHdrBudgetEnv(
-        "SONY2FUJI_D3D11_HDR_BUDGET_BYTES", ctx.residentBudget, ctx.residentBudget);
-    return makeHdrBandBudget(resident, ctx.maxBufferBytes);
+// 设备建好前与 WARP 测试构建沿用改动前的 HDR 默认值：常驻总量 16 MiB、单资源 128 MiB；总额度按 1 GiB 计。
+GpuMemoryBudget defaultHdrMemoryBudget() noexcept {
+    GpuMemoryBudget budget = defaultD3D11MemoryBudget(kHdrBandBytes);
+    budget.maxBufferBytes = d3d11MaxResourceBytes(0u);
+    return budget;
+}
+
+// #933 G6：每个入口前重读 DXGI 额度（照片渲染器、DirectML、交换链可能在 HDR 设备建好之后才占用显存，
+// WDDM 超额时静默换页）。本设备账本上的缓冲不算其他占用。legacyResidentBufferBytes 即改动前的
+// HDR 常驻总量上限 clamp(显存 / 16, 16 MiB, 1 GiB)，模拟开关同样生效。
+GpuMemoryBudget adapterHdrMemoryBudget(const D3D11HdrContext& ctx) noexcept {
+    if (!ctx.budgetAdapter) return defaultHdrMemoryBudget();
+    D3D11AdapterMemory memory = queryD3D11AdapterMemory(ctx.budgetAdapter.Get());
+    const GpuMemoryLedger* ledger = d3d11DeviceLedger(ctx.device.Get());
+    memory.ledgerLiveBytes = ledger ? ledger->liveDeviceBytes() : 0u;
+    return d3d11MemoryBudget(memory, kHdrBandBytes);
+}
+
+struct HdrAdmission {
+    GpuExecutionPlan plan;
+    HdrBandBudget bands;
+    bool banded() const noexcept { return plan.tier == GpuExecutionTier::Banded; }
+};
+
+// 按总占用经共享计划器（planGpuFootprint）选择整幅常驻、分带或不支持，并记下计划供诊断与测试。
+// 没有可用的 GPU 层级时按能力上限报错：Auto 退 CPU，Force 如实失败。
+// SONY2FUJI_D3D11_HDR_BUDGET_BYTES（测试用）只能调低旧常驻总量上限，同时缩小分带，与改动前一致。
+template <typename Footprint>
+HdrAdmission admitHdrFootprint(D3D11HdrContext& ctx, Footprint&& footprint) {
+    GpuMemoryBudget budget = adapterHdrMemoryBudget(ctx);
+    const size_t legacy = static_cast<size_t>(budget.legacyResidentBufferBytes);
+    budget.legacyResidentBufferBytes = parseHdrBudgetEnv("SONY2FUJI_D3D11_HDR_BUDGET_BYTES", legacy, legacy);
+    HdrAdmission admission{{}, hdrBandBudgetFor(budget)};
+    admission.plan = planGpuFootprint(footprint(admission.bands), budget);
+    ctx.lastBudget = budget;
+    ctx.lastPlan = admission.plan;
+    if (admission.plan.tier == GpuExecutionTier::Unsupported) {
+        const auto mib = [](uint64_t bytes) {
+            return bytes == kHdrNoBandPlan ? std::string("n/a") : std::to_string(bytes >> 20) + " MiB";
+        };
+        throw D3D11CapabilityLimitError("D3D11 HDR frame exceeds the Direct3D 11 VRAM budget (resident " +
+            mib(admission.plan.residentDeviceBytes) + ", banded " + mib(admission.plan.bandedDeviceBytes) +
+            ", budget " + mib(budget.residentBudgetBytes) + ", single buffer limit " + mib(budget.maxBufferBytes) + ")");
+    }
+    return admission;
 }
 
 void unbindViews(ID3D11DeviceContext* ctx) {
@@ -436,9 +475,11 @@ void runD3D11DetailBanded(
     runHdrBandedSpatial(
         plan, input, w, output, w, throwD3D11BandLimit,
         [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
-            ensureStructured(ctx.device.Get(), bandSrc, srcPixels, sizeof(RGB), false);
-            ensureStructured(ctx.device.Get(), bandStops, srcPixels, sizeof(float), true);
-            ensureStructured(ctx.device.Get(), bandDst, dstPixels, sizeof(RGB), true);
+            const size_t maxSrcPixels = std::max(srcPixels, static_cast<size_t>(plan.maxSrcRows) * w);
+            const size_t maxDstPixels = std::max(dstPixels, static_cast<size_t>(plan.maxDstRows) * w);
+            ensureStructured(ctx.device.Get(), bandSrc, maxSrcPixels, sizeof(RGB), false);
+            ensureStructured(ctx.device.Get(), bandStops, maxSrcPixels, sizeof(float), true);
+            ensureStructured(ctx.device.Get(), bandDst, maxDstPixels, sizeof(RGB), true);
             uploadBufferBytes(ctx.context.Get(), bandSrc, srcPtr, srcPixels * sizeof(RGB));
 
             {
@@ -482,8 +523,10 @@ void runD3D11OutputSharpenBanded(
     runHdrBandedSpatial(
         plan, input, w, output, w, throwD3D11BandLimit,
         [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
-            ensureStructured(ctx.device.Get(), bandSrc, srcPixels, sizeof(RGB), false);
-            ensureStructured(ctx.device.Get(), bandDst, dstPixels, sizeof(RGB), true);
+            const size_t maxSrcPixels = std::max(srcPixels, static_cast<size_t>(plan.maxSrcRows) * w);
+            const size_t maxDstPixels = std::max(dstPixels, static_cast<size_t>(plan.maxDstRows) * w);
+            ensureStructured(ctx.device.Get(), bandSrc, maxSrcPixels, sizeof(RGB), false);
+            ensureStructured(ctx.device.Get(), bandDst, maxDstPixels, sizeof(RGB), true);
             uploadBufferBytes(ctx.context.Get(), bandSrc, srcPtr, srcPixels * sizeof(RGB));
 
             ID3D11ShaderResourceView* srvs[4]{bandSrc.srv.Get(), nullptr, nullptr, nullptr};
@@ -578,8 +621,10 @@ void runD3D11GeomBanded(
     runHdrBandedSpatial(
         plan, input, srcW, output, dstW, throwD3D11BandLimit,
         [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
-            ensureStructured(ctx.device.Get(), bandSrc, srcPixels, sizeof(RGB), false);
-            ensureStructured(ctx.device.Get(), bandDst, dstPixels, sizeof(RGB), true);
+            const size_t maxSrcPixels = std::max(srcPixels, static_cast<size_t>(plan.maxSrcRows) * srcW);
+            const size_t maxDstPixels = std::max(dstPixels, static_cast<size_t>(plan.maxDstRows) * dstW);
+            ensureStructured(ctx.device.Get(), bandSrc, maxSrcPixels, sizeof(RGB), false);
+            ensureStructured(ctx.device.Get(), bandDst, maxDstPixels, sizeof(RGB), true);
             uploadBufferBytes(ctx.context.Get(), bandSrc, srcPtr, srcPixels * sizeof(RGB));
 
             ID3D11ShaderResourceView* srvs[4]{bandSrc.srv.Get(), nullptr, nullptr, nullptr};
@@ -614,8 +659,10 @@ void runD3D11ResampleHBanded(
     runHdrBandedSpatial(
         plan, input, srcW, output, dstW, throwD3D11BandLimit,
         [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
-            ensureStructured(ctx.device.Get(), bandSrc, srcPixels, sizeof(RGB), false);
-            ensureStructured(ctx.device.Get(), bandDst, dstPixels, sizeof(RGB), true);
+            const size_t maxSrcPixels = std::max(srcPixels, static_cast<size_t>(plan.maxSrcRows) * srcW);
+            const size_t maxDstPixels = std::max(dstPixels, static_cast<size_t>(plan.maxDstRows) * dstW);
+            ensureStructured(ctx.device.Get(), bandSrc, maxSrcPixels, sizeof(RGB), false);
+            ensureStructured(ctx.device.Get(), bandDst, maxDstPixels, sizeof(RGB), true);
             uploadBufferBytes(ctx.context.Get(), bandSrc, srcPtr, srcPixels * sizeof(RGB));
 
             ID3D11ShaderResourceView* srvs[4]{bandSrc.srv.Get(), nullptr, nullptr, nullptr};
@@ -650,8 +697,10 @@ void runD3D11ResampleVBanded(
     runHdrBandedSpatial(
         plan, input, dstW, output, dstW, throwD3D11BandLimit,
         [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
-            ensureStructured(ctx.device.Get(), bandSrc, srcPixels, sizeof(RGB), false);
-            ensureStructured(ctx.device.Get(), bandDst, dstPixels, sizeof(RGB), true);
+            const size_t maxSrcPixels = std::max(srcPixels, static_cast<size_t>(plan.maxSrcRows) * dstW);
+            const size_t maxDstPixels = std::max(dstPixels, static_cast<size_t>(plan.maxDstRows) * dstW);
+            ensureStructured(ctx.device.Get(), bandSrc, maxSrcPixels, sizeof(RGB), false);
+            ensureStructured(ctx.device.Get(), bandDst, maxDstPixels, sizeof(RGB), true);
             uploadBufferBytes(ctx.context.Get(), bandSrc, srcPtr, srcPixels * sizeof(RGB));
 
             ID3D11ShaderResourceView* srvs[4]{bandSrc.srv.Get(), nullptr, nullptr, nullptr};
@@ -685,8 +734,10 @@ void runD3D11EffectsBanded(
     runHdrBandedSpatial(
         plan, input, w, output, w, throwD3D11BandLimit,
         [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
-            ensureStructured(ctx.device.Get(), bandSrc, srcPixels, sizeof(RGB), false);
-            ensureStructured(ctx.device.Get(), bandDst, dstPixels, sizeof(RGB), true);
+            const size_t maxSrcPixels = std::max(srcPixels, static_cast<size_t>(plan.maxSrcRows) * w);
+            const size_t maxDstPixels = std::max(dstPixels, static_cast<size_t>(plan.maxDstRows) * w);
+            ensureStructured(ctx.device.Get(), bandSrc, maxSrcPixels, sizeof(RGB), false);
+            ensureStructured(ctx.device.Get(), bandDst, maxDstPixels, sizeof(RGB), true);
             uploadBufferBytes(ctx.context.Get(), bandSrc, srcPtr, srcPixels * sizeof(RGB));
 
             ID3D11ShaderResourceView* srvs[4]{bandSrc.srv.Get(), nullptr, nullptr, nullptr};
@@ -769,43 +820,54 @@ void runD3D11PlanePipeline(
     const uint64_t resampHCount = static_cast<uint64_t>(plan.outWidth) * plan.geomHeight;
     const uint64_t outCount = static_cast<uint64_t>(plan.outWidth) * plan.outHeight;
     const size_t maxPixels = static_cast<size_t>(std::max({srcCount, editCount, geomCount, resampHCount, outCount, uint64_t(1)}));
-    const HdrBandBudget budget = effectiveHdrBudget(ctx);
+    const uint32_t detailHalo = plan.hasDetail ? hdrDetailHaloRows(options.detail, plan.outWidth, plan.outHeight) : 0u;
+    const HdrAdmission admission = admitHdrFootprint(ctx, [&](const HdrBandBudget& bands) {
+        return hdrPlanePipelineFootprint(plan, 256u, detailHalo, bands);
+    });
+    const HdrBandBudget& budget = admission.bands;
     const bool doResampleH = plan.needsResize && (plan.outWidth != plan.geomWidth);
     const bool doResampleV = plan.needsResize && (plan.outHeight != plan.geomHeight);
     const bool needsLaterStages = plan.hasNonIntegerGeometry || doResampleH || doResampleV || plan.hasDetail ||
         plan.hasEffects || plan.hasOutputSharpening;
 
-    if (hdrShouldBandPlanePipeline(plan, 256u, budget)) {
+    if (admission.banded()) {
         struct D3D11BandedOps {
             D3D11HdrContext& ctx_;
             D3D11Buffer& lutBuf_;
             bool edit(const ImageData& src, const HdrGpuRenderPlan& p, RGB* dst, float* peak, const HdrBandBudget& b) {
                 runD3D11EditBanded(ctx_, src, p, lutBuf_, dst, peak, b);
+                ctx_.context->Flush();  // Drain deferred buffer destruction before the next stage allocates.
                 return true;
             }
             bool geom(const RGB* src, RGB* dst, const HdrGeomGpuParams& gp, const HdrBandBudget& b) {
                 runD3D11GeomBanded(ctx_, src, dst, gp, b);
+                ctx_.context->Flush();
                 return true;
             }
             bool resampleH(const RGB* src, RGB* dst, const HdrResampleGpuParams& rp, const HdrBandBudget& b) {
                 runD3D11ResampleHBanded(ctx_, src, dst, rp, b);
+                ctx_.context->Flush();
                 return true;
             }
             bool resampleV(const RGB* src, RGB* dst, const HdrResampleGpuParams& rp, const HdrBandBudget& b) {
                 runD3D11ResampleVBanded(ctx_, src, dst, rp, b);
+                ctx_.context->Flush();
                 return true;
             }
             bool detail(const RGB* src, RGB* dst, int w, int h, const HDRDetailOptions& d,
                         const float* veil, float peakLimit, const HdrBandBudget& b) {
                 runD3D11DetailBanded(ctx_, src, dst, w, h, d, veil, peakLimit, b);
+                ctx_.context->Flush();
                 return true;
             }
             bool effects(const RGB* src, RGB* dst, const HdrEffectsGpuParams& fx, const HdrBandBudget& b) {
                 runD3D11EffectsBanded(ctx_, src, dst, fx, b);
+                ctx_.context->Flush();
                 return true;
             }
             bool outputSharpen(const RGB* src, RGB* dst, int w, int h, const HdrDetailGpuParams& dp, const HdrBandBudget& b) {
                 runD3D11OutputSharpenBanded(ctx_, src, dst, w, h, dp, b);
+                ctx_.context->Flush();
                 return true;
             }
         } ops{ctx, lutBuf};
@@ -1092,9 +1154,15 @@ bool d3d11HdrRenderDetail(
     std::lock_guard<std::mutex> lock(ctx.mutex);
     try {
         const size_t count = static_cast<size_t>(plan.width) * plan.height;
-        const HdrBandBudget budget = effectiveHdrBudget(ctx);
+        const uint32_t w = static_cast<uint32_t>(plan.width);
+        const uint32_t h = static_cast<uint32_t>(plan.height);
+        const uint32_t halo = hdrDetailHaloRows(plan.settings, plan.width, plan.height);
+        const HdrAdmission admission = admitHdrFootprint(ctx, [&](const HdrBandBudget& bands) {
+            return hdrDetailFootprint(w, h, halo, bands);
+        });
+        const HdrBandBudget& budget = admission.bands;
         const float veil = static_cast<float>(plan.veil);
-        if (hdrShouldBandDetail(static_cast<uint32_t>(plan.width), static_cast<uint32_t>(plan.height), budget)) {
+        if (admission.banded()) {
             runD3D11DetailBanded(ctx, input, output, plan.width, plan.height, plan.settings,
                 &veil, static_cast<float>(plan.peak), budget);
         } else {
@@ -1139,9 +1207,12 @@ bool d3d11HdrRenderOutputSharpening(
     std::lock_guard<std::mutex> lock(ctx.mutex);
     try {
         const size_t count = static_cast<size_t>(width) * height;
-        const HdrBandBudget budget = effectiveHdrBudget(ctx);
+        const HdrAdmission admission = admitHdrFootprint(ctx, [&](const HdrBandBudget& bands) {
+            return hdrOutputSharpenFootprint(static_cast<uint32_t>(width), static_cast<uint32_t>(height), bands);
+        });
+        const HdrBandBudget& budget = admission.bands;
         const HdrDetailGpuParams dp = buildHdrOutputSharpenGpuParams(width, height, level, static_cast<float>(peak));
-        if (hdrShouldBandOutputSharpen(static_cast<uint32_t>(width), static_cast<uint32_t>(height), budget)) {
+        if (admission.banded()) {
             runD3D11OutputSharpenBanded(ctx, input, output, width, height, dp, budget);
         } else {
             D3D11Buffer bufSrc = allocStructured(ctx.device.Get(), count, sizeof(RGB), false, input);
@@ -1188,12 +1259,15 @@ bool d3d11HdrAnalyzeLuminance(
     std::lock_guard<std::mutex> lock(ctx.mutex);
     try {
         const size_t count = static_cast<size_t>(width) * height;
-        const HdrBandBudget budget = effectiveHdrBudget(ctx);
+        const HdrAdmission admission = admitHdrFootprint(ctx, [&](const HdrBandBudget& bands) {
+            return hdrAnalyzeFootprint(width, height, 256u, bands);
+        });
+        const HdrBandBudget& budget = admission.bands;
         std::vector<uint32_t> zeroBins(258u, 0u);
         D3D11Buffer binsBuf = allocStructured(ctx.device.Get(), 258u, sizeof(uint32_t), true, zeroBins.data());
         float peak = 1.0f;
 
-        if (hdrShouldBandAnalyze(width, height, 256u, budget)) {
+        if (admission.banded()) {
             D3D11Buffer bandSrc, peakBuf;
             ComPtr<ID3D11Buffer> peakStaging;
             size_t peakStagingBytes = 0;
@@ -1289,10 +1363,13 @@ bool d3d11HdrMapDisplay(
         const size_t count = static_cast<size_t>(width) * height;
         const size_t pixelRowBytes = static_cast<size_t>(width) * ((flags & kDisplayBgra8Srgb) ? 4u : 8u);
         const size_t outputBytes = static_cast<size_t>(height - 1u) * dstStride + pixelRowBytes;
-        const HdrBandBudget budget = effectiveHdrBudget(ctx);
+        const HdrAdmission admission = admitHdrFootprint(ctx, [&](const HdrBandBudget& bands) {
+            return hdrDisplayFootprint(width, height, dstStride, pixelRowBytes, bands);
+        });
+        const HdrBandBudget& budget = admission.bands;
         const uint32_t initFlags[4]{0xFFFFFFFFu, 0xFFFFFFFFu, 0u, 0u};
 
-        if (hdrShouldBandDisplay(width, height, dstStride, pixelRowBytes, budget)) {
+        if (admission.banded()) {
             D3D11Buffer hdrBuf, sdrBuf, outBuf;
             D3D11Buffer errBuf = allocStructured(ctx.device.Get(), 4u, sizeof(uint32_t), true, initFlags);
             ComPtr<ID3D11Buffer> errStaging, outStaging;
@@ -1469,6 +1546,11 @@ bool d3d11HdrMapDisplaySurface(
             outcome = {false, false, HdrGpuBackend::D3D11, "DXGI shared HDR surface layout mismatch"};
             return false;
         }
+        // 共享表面没有分带路径：整幅 HDR/SDR 上传（及 RT 不可绑定时的中间纹理）放不进额度就拒绝。
+        const bool drawsIntoShared = (texDesc.BindFlags & D3D11_BIND_RENDER_TARGET) != 0u;
+        admitHdrFootprint(ctx, [&](const HdrBandBudget&) {
+            return hdrDisplaySurfaceFootprint(width, height, drawsIntoShared ? 0u : (bgra8 ? 4u : 8u));
+        });
 
         if (!ctx.displaySurfaceVs || !ctx.displaySurfacePs || !ctx.displaySurfaceRasterizer) {
             const std::string& surfShader = d3d11HdrDisplaySurfaceShaderSource();
@@ -1495,7 +1577,7 @@ bool d3d11HdrMapDisplaySurface(
 
         ComPtr<ID3D11Texture2D> drawTex = sharedTex;
         bool needCopyToShared = false;
-        if (!(texDesc.BindFlags & D3D11_BIND_RENDER_TARGET)) {
+        if (!drawsIntoShared) {
             D3D11_TEXTURE2D_DESC rtDesc{};
             rtDesc.Width = width;
             rtDesc.Height = height;
@@ -1618,10 +1700,32 @@ size_t d3d11HdrResidentBudget() noexcept {
         auto& ctx = sharedD3D11Context();
         if (!ctx.ensureReady()) return 0u;
         std::lock_guard<std::mutex> lock(ctx.mutex);
-        return ctx.residentBudget;
+        return static_cast<size_t>(adapterHdrMemoryBudget(ctx).legacyResidentBufferBytes);
     } catch (...) {
         return 0u;
     }
+}
+
+GpuExecutionPlan d3d11HdrLastExecutionPlan() noexcept {
+    auto& ctx = sharedD3D11Context();
+    std::lock_guard<std::mutex> lock(ctx.mutex);
+    return ctx.lastPlan;
+}
+
+GpuMemoryBudget d3d11HdrLastMemoryBudget() noexcept {
+    auto& ctx = sharedD3D11Context();
+    std::lock_guard<std::mutex> lock(ctx.mutex);
+    return ctx.lastBudget;
+}
+
+uint64_t d3d11HdrDeviceMemoryPeakBytes(bool reset) noexcept {
+    auto& ctx = sharedD3D11Context();
+    std::lock_guard<std::mutex> lock(ctx.mutex);
+    GpuMemoryLedger* ledger = ctx.device ? d3d11DeviceLedger(ctx.device.Get()) : nullptr;
+    if (!ledger) return 0u;
+    const uint64_t peak = ledger->peakDeviceBytes();
+    if (reset) ledger->resetPeak();
+    return peak;
 }
 
 } // namespace sony2fuji::hdr::detail

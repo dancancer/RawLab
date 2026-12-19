@@ -1,7 +1,9 @@
+#include "core/gpu_execution_plan.h"
 #include "core/hdr_detail.h"
 #include "core/hdr_rendering.h"
 #include "core/processing_cancellation.h"
 #include "gpu/hdr_gpu.h"
+#include "gpu/gpu_memory_budget.h"
 #include "gpu/hdr_gpu_bands.h"
 
 #include <atomic>
@@ -10,6 +12,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -295,6 +298,297 @@ void testSharedDriverCancellation() {
     std::cout << "  PASS shared stage driver cancellation\n";
 }
 
+// ---- #933 G6: D3D11 HDR admission by total footprint through planGpuFootprint ----
+
+D3D11AdapterMemory hdrAdapter(uint64_t dedicated, uint64_t localBudget, uint64_t otherUsage = 0) {
+    D3D11AdapterMemory a;
+    a.dedicatedVideoMemory = dedicated;
+    a.sharedSystemMemory = 16ull * kGiB;
+    a.hasVideoMemoryInfo = localBudget > 0;
+    a.localBudget = localBudget;
+    a.localCurrentUsage = otherUsage;
+    return a;
+}
+
+// The D3D11 HDR context's planner budget for a legacy (resident-total, single-buffer) pair with a
+// device budget that has plenty of room: the shape every pre-G6 HDR rule assumed.
+GpuMemoryBudget roomyBudget(size_t legacy, size_t maxBuffer) {
+    GpuMemoryBudget b;
+    b.source = GpuBudgetSource::DxgiBudget;
+    b.deviceBudgetBytes = 46ull * kGiB;
+    b.residentBudgetBytes = 46ull * kGiB * 80u / 100u;
+    b.legacyResidentBufferBytes = legacy;
+    b.maxBufferBytes = maxBuffer;
+    b.bandBudgetBytes = kHdrBandBytes;
+    return b;
+}
+
+GpuExecutionTier planTier(const GpuFootprintTotals& fp, const GpuMemoryBudget& b) {
+    return planGpuFootprint(fp, b).tier;
+}
+
+void requireLegacyChoice(const std::string& label, const GpuFootprintTotals& fp, bool legacyBands,
+    const GpuMemoryBudget& b) {
+    const GpuExecutionPlan plan = planGpuFootprint(fp, b);
+    require(plan.tier != GpuExecutionTier::Unsupported, label + ": roomy budget must keep a GPU tier");
+    require((plan.tier == GpuExecutionTier::Banded) == legacyBands,
+        label + ": planner tier " + gpuExecutionTierName(plan.tier) + " differs from the pre-G6 rule (bands=" +
+        std::to_string(legacyBands) + ")");
+}
+
+// With room in the device budget, the planner picks exactly what hdrShouldBand* picked before G6 for every
+// D3D11 HDR entry point, so resident/banded paths (and pixels) do not change.
+void testPlannerKeepsLegacyChoiceWithRoom() {
+    struct Size { uint32_t w, h; };
+    const Size sizes[] = {{96, 80}, {1600, 1200}, {6000, 4000}, {9504, 6336}, {11648, 8735}};
+    const std::pair<size_t, size_t> legacies[] = {
+        {kHdrBandBytes, 128u * kMiB},      // WARP testing build / unknown adapter
+        {512u * kMiB, 2048u * kMiB},       // 8 GB (simulated) card
+        {1u * kGiB, 2048u * kMiB},         // 48 GB card
+        {8192u, 128u * kMiB},              // SONY2FUJI_D3D11_HDR_BUDGET_BYTES=8192 forced banding
+    };
+    HDRRenderOptions editOnly;
+    editOnly.processingVersion = kHdrProcessingDetailVersion;
+    editOnly.exposureEV = 0.3f;
+    HDRRenderOptions full = editOnly;
+    full.detail.clarity = 0.45f;
+    full.detail.sharpening = 1.0f;
+    full.effects.vignetteAmount = -20.0f;
+    full.outputSharpening = OutputSharpening::Standard;
+    full.geometry.straighten_degrees = 2.0f;
+    full.longEdge = 4096;
+    size_t checked = 0;
+    for (const auto& [legacy, maxBuf] : legacies) {
+        const GpuMemoryBudget budget = roomyBudget(legacy, maxBuf);
+        const HdrBandBudget bands = hdrBandBudgetFor(budget);
+        const HdrBandBudget legacyBands = makeHdrBandBudget(legacy, maxBuf);
+        require(bands.residentBudgetBytes == legacyBands.residentBudgetBytes &&
+                bands.maxBufferBytes == legacyBands.maxBufferBytes && bands.bandBytes == legacyBands.bandBytes,
+            "hdrBandBudgetFor must reproduce the pre-G6 band budget");
+        for (const Size s : sizes) {
+            const std::string tag = std::to_string(s.w) + "x" + std::to_string(s.h) + " legacy=" +
+                std::to_string(legacy);
+            for (const HDRRenderOptions* opts : {&editOnly, &full}) {
+                const HdrGpuRenderPlan plan = buildHdrGpuRenderPlan(int(s.w), int(s.h), *opts, true);
+                const uint32_t halo = hdrDetailHaloRows(opts->detail, plan.outWidth, plan.outHeight);
+                requireLegacyChoice("plane " + tag, hdrPlanePipelineFootprint(plan, 256u, halo, bands),
+                    hdrShouldBandPlanePipeline(plan, 256u, legacyBands), budget);
+            }
+            const uint32_t halo = hdrDetailHaloRows(full.detail, int(s.w), int(s.h));
+            requireLegacyChoice("detail " + tag, hdrDetailFootprint(s.w, s.h, halo, bands),
+                hdrShouldBandDetail(s.w, s.h, legacyBands), budget);
+            requireLegacyChoice("sharpen " + tag, hdrOutputSharpenFootprint(s.w, s.h, bands),
+                hdrShouldBandOutputSharpen(s.w, s.h, legacyBands), budget);
+            requireLegacyChoice("analyze " + tag, hdrAnalyzeFootprint(s.w, s.h, 256u, bands),
+                hdrShouldBandAnalyze(s.w, s.h, 256u, legacyBands), budget);
+            requireLegacyChoice("display " + tag, hdrDisplayFootprint(s.w, s.h, s.w * 8u, s.w * 8u, bands),
+                hdrShouldBandDisplay(s.w, s.h, s.w * 8u, s.w * 8u, legacyBands), budget);
+            checked += 6u;
+        }
+    }
+    std::cout << "  PASS planner keeps the pre-G6 resident/banded choice with budget room (" << checked << " cases)\n";
+}
+
+// Resident admission now counts the live DXGI budget: an image the legacy cap admits goes banded when the
+// 80% of what is left after other in-process usage cannot hold its whole-frame total.
+void testTightBudgetBandsByTotalFootprint() {
+    HDRRenderOptions opts;
+    opts.processingVersion = kHdrProcessingDetailVersion;
+    opts.detail.clarity = 0.4f;
+    const HdrGpuRenderPlan plan24 = buildHdrGpuRenderPlan(6000, 4000, opts, true);
+    const uint32_t halo = hdrDetailHaloRows(opts.detail, 6000, 4000);
+
+    // 48 GB card, 46 GiB DXGI budget, nothing else resident: legacy cap 1 GiB holds 960 MB -> T0.
+    const GpuMemoryBudget idle = d3d11MemoryBudget(hdrAdapter(48ull * kGiB, 46ull * kGiB), 0, kHdrBandBytes);
+    const GpuFootprintTotals fp = hdrPlanePipelineFootprint(plan24, 256u, halo, hdrBandBudgetFor(idle));
+    require(fp.legacyResidentBytes == 960000000ull, "24 MP + Detail legacy total is 960 MB");
+    require(fp.residentDeviceBytes > fp.legacyResidentBytes, "resident total adds peak partials and fixed tables");
+    require(planTier(fp, idle) == GpuExecutionTier::Resident, "48 GB idle: 24 MP + Detail stays resident");
+
+    // Same card after the photo renderer / DirectML took 45 GiB: 80% of the remaining 1 GiB < 960 MB -> T2.
+    const GpuMemoryBudget busy = d3d11MemoryBudget(hdrAdapter(48ull * kGiB, 46ull * kGiB, 45ull * kGiB), 0,
+        kHdrBandBytes);
+    require(!hdrShouldBandPlanePipeline(plan24, 256u, hdrBandBudgetFor(busy)),
+        "the pre-G6 rule would keep it resident and page under WDDM");
+    const GpuExecutionPlan busyPlan = planGpuFootprint(fp, busy);
+    require(busyPlan.tier == GpuExecutionTier::Banded && busyPlan.limit == GpuPlanLimit::ResidentTotal,
+        "busy 48 GB: 24 MP + Detail bands by total footprint (limit ResidentTotal)");
+    require(busyPlan.plannedPeakBytes == fp.bandedDeviceBytes && busyPlan.plannedPeakBytes < 128u * kMiB,
+        "banded planned peak stays below 128 MiB");
+
+    // The 8 GB simulation switch caps the DXGI budget first, then other usage comes off (#909 gate shape).
+    const GpuMemoryBudget sim8 = d3d11MemoryBudget(hdrAdapter(48ull * kGiB, 46ull * kGiB, 7680u * kMiB),
+        8ull * kGiB, kHdrBandBytes);
+    require(sim8.legacyResidentBufferBytes == 512u * kMiB && sim8.residentBudgetBytes < 1u * kGiB,
+        "8 GiB switch: legacy 512 MiB, total budget 80% of the remaining 512 MiB");
+    const HdrGpuRenderPlan small = buildHdrGpuRenderPlan(4000, 3000, opts, true);
+    const GpuFootprintTotals smallFp = hdrPlanePipelineFootprint(small, 256u,
+        hdrDetailHaloRows(opts.detail, 4000, 3000), hdrBandBudgetFor(sim8));
+    require(smallFp.legacyResidentBytes <= sim8.legacyResidentBufferBytes &&
+            smallFp.residentDeviceBytes > sim8.residentBudgetBytes &&
+            planTier(smallFp, sim8) == GpuExecutionTier::Banded,
+        "8 GiB switch with 7.5 GiB in use: 12 MP + Detail fits the legacy cap but bands by total");
+
+    // Detail / output sharpen / analyze / display entry points follow the same rule.
+    const GpuMemoryBudget tiny = d3d11MemoryBudget(hdrAdapter(48ull * kGiB, 46ull * kGiB, 46ull * kGiB - 400u * kMiB),
+        0, kHdrBandBytes);
+    const HdrBandBudget tinyBands = hdrBandBudgetFor(tiny);
+    require(planTier(hdrDetailFootprint(6000, 4000, halo, tinyBands), tiny) == GpuExecutionTier::Banded,
+        "detail entry bands by total under a 320 MiB budget");
+    require(planTier(hdrOutputSharpenFootprint(6000, 4000, tinyBands), tiny) == GpuExecutionTier::Banded,
+        "output sharpen entry bands by total under a 320 MiB budget");
+    require(planTier(hdrDisplayFootprint(6000, 4000, 48000u, 48000u, tinyBands), tiny) == GpuExecutionTier::Banded,
+        "display entry bands by total under a 320 MiB budget");
+    require(planTier(hdrAnalyzeFootprint(6000, 4000, 256u, tinyBands), tiny) == GpuExecutionTier::Resident,
+        "analyze (288 MB + partials) still fits 320 MiB resident");
+    std::cout << "  PASS tight DXGI budgets band by total footprint\n";
+}
+
+// No GPU tier fits -> Unsupported (D3D11 reports a capability limit: Auto falls back to CPU, Force fails).
+void testNoTierFitsIsUnsupported() {
+    HDRRenderOptions opts;
+    opts.processingVersion = kHdrProcessingDetailVersion;
+    opts.detail.clarity = 0.4f;
+    const HdrGpuRenderPlan plan = buildHdrGpuRenderPlan(6000, 4000, opts, true);
+    const uint32_t halo = hdrDetailHaloRows(opts.detail, 6000, 4000);
+
+    // Other usage above the DXGI budget: a known budget of 0 admits nothing.
+    const GpuMemoryBudget full = d3d11MemoryBudget(hdrAdapter(8ull * kGiB, 7ull * kGiB, 8ull * kGiB), 0, kHdrBandBytes);
+    require(full.source == GpuBudgetSource::DxgiBudget && full.residentBudgetBytes == 0, "exhausted DXGI budget");
+    const GpuFootprintTotals fp = hdrPlanePipelineFootprint(plan, 256u, halo, hdrBandBudgetFor(full));
+    const GpuExecutionPlan p = planGpuFootprint(fp, full);
+    require(p.tier == GpuExecutionTier::Unsupported && p.limit == GpuPlanLimit::ResidentTotal,
+        "exhausted budget: plane pipeline has no GPU tier");
+
+    // Exactly at the banded peak the band tier fits; one byte less it does not.
+    GpuMemoryBudget edge = d3d11MemoryBudget(hdrAdapter(8ull * kGiB, 7ull * kGiB), 0, kHdrBandBytes);
+    const GpuFootprintTotals edgeFp = hdrPlanePipelineFootprint(plan, 256u, halo, hdrBandBudgetFor(edge));
+    edge.residentBudgetBytes = edgeFp.bandedDeviceBytes;
+    require(planTier(edgeFp, edge) == GpuExecutionTier::Banded, "banded peak == budget -> T2");
+    edge.residentBudgetBytes = edgeFp.bandedDeviceBytes - 1u;
+    require(planTier(edgeFp, edge) == GpuExecutionTier::Unsupported, "banded peak > budget -> T3");
+
+    // A band row wider than the single-buffer limit has no banded tier either.
+    GpuMemoryBudget narrow = roomyBudget(8192u, 64u * 1024u);
+    const GpuFootprintTotals wide = hdrDetailFootprint(100000u, 64u, 2u, hdrBandBudgetFor(narrow));
+    const GpuExecutionPlan wp = planGpuFootprint(wide, narrow);
+    require(wide.bandedDeviceBytes == kHdrNoBandPlan && wp.tier == GpuExecutionTier::Unsupported &&
+            wp.limit == GpuPlanLimit::BufferSize,
+        "band row over the single-buffer limit: no GPU tier (BufferSize)");
+    std::cout << "  PASS no fitting tier is reported as unsupported\n";
+}
+
+// The shared-surface display has no banded path: admitted by its total against the budget (pre-G6 it was
+// never checked), refused when the budget or the single-buffer limit cannot hold it.
+void testDisplaySurfaceAdmission() {
+    const GpuMemoryBudget idle8 = d3d11MemoryBudget(hdrAdapter(8ull * kGiB, 7680u * kMiB), 0, kHdrBandBytes);
+    const GpuFootprintTotals s24 = hdrDisplaySurfaceFootprint(6000u, 4000u, 0u);
+    require(!s24.bandable && s24.legacyResidentBytes > idle8.legacyResidentBufferBytes,
+        "24 MP surface is above the 512 MiB legacy cap");
+    require(planTier(s24, idle8) == GpuExecutionTier::Resident, "idle 8 GB: 24 MP surface stays on the GPU");
+    const GpuFootprintTotals s24Copy = hdrDisplaySurfaceFootprint(6000u, 4000u, 8u);
+    require(s24Copy.residentDeviceBytes == s24.residentDeviceBytes + 6000ull * 4000ull * 8ull,
+        "a non-render-target shared texture adds the RGBA16F draw target");
+
+    const GpuMemoryBudget busy8 = d3d11MemoryBudget(hdrAdapter(8ull * kGiB, 7680u * kMiB, 7ull * kGiB), 0,
+        kHdrBandBytes);
+    const GpuExecutionPlan busy = planGpuFootprint(s24, busy8);
+    require(busy.tier == GpuExecutionTier::Unsupported && busy.limit == GpuPlanLimit::ResidentTotal,
+        "busy 8 GB: 24 MP surface is refused instead of paging");
+
+    const GpuMemoryBudget idle48 = d3d11MemoryBudget(hdrAdapter(48ull * kGiB, 46ull * kGiB), 0, kHdrBandBytes);
+    const GpuExecutionPlan huge = planGpuFootprint(hdrDisplaySurfaceFootprint(16384u, 12288u, 0u), idle48);
+    require(huge.tier == GpuExecutionTier::Unsupported && huge.limit == GpuPlanLimit::BufferSize,
+        "201 MP surface: one RGB upload exceeds the 2 GiB single-resource limit");
+
+    // Unknown adapter memory: only the legacy cap (16 MiB) can admit it.
+    const GpuMemoryBudget unknown = d3d11MemoryBudget(D3D11AdapterMemory{}, 0, kHdrBandBytes);
+    require(unknown.source == GpuBudgetSource::Unknown, "unknown adapter budget");
+    require(planTier(hdrDisplaySurfaceFootprint(640u, 480u, 0u), unknown) == GpuExecutionTier::Resident &&
+            planTier(s24, unknown) == GpuExecutionTier::Unsupported,
+        "unknown budget: surface admitted only within the legacy cap");
+    std::cout << "  PASS shared-surface display admission by total footprint\n";
+}
+
+// Unknown adapter memory (no DXGI budget): the total rule is off and the planner is the pre-G6 rule.
+void testUnknownBudgetKeepsLegacyRule() {
+    const GpuMemoryBudget unknown = d3d11MemoryBudget(D3D11AdapterMemory{}, 0, kHdrBandBytes);
+    require(unknown.residentBudgetBytes == 0 && unknown.legacyResidentBufferBytes == kHdrBandBytes &&
+            unknown.maxBufferBytes == 128u * kMiB, "unknown adapter keeps 16 MiB / 128 MiB");
+    const HdrBandBudget bands = hdrBandBudgetFor(unknown);
+    require(planTier(hdrOutputSharpenFootprint(96u, 80u, bands), unknown) == GpuExecutionTier::Resident,
+        "unknown budget: small frame resident");
+    require(planTier(hdrOutputSharpenFootprint(6000u, 4000u, bands), unknown) == GpuExecutionTier::Banded,
+        "unknown budget: 24 MP frame banded, never refused");
+    // Unknown adapter memory (no DXGI budget): the total rule is off and the planner is the pre-G6 rule.
+    std::cout << "  PASS unknown budget keeps the legacy HDR rule\n";
+}
+
+// Geometry band footprint must match planHdrGeomBands exactly across straighten angles and perspective,
+// so tight VRAM budgets never under-plan a banded geometry frame.
+void testGeomBandFootprintMatchesPlanner() {
+    struct Case {
+        const char* label;
+        int w, h;
+        float straighten;
+        float perspV;
+        float perspH;
+    };
+    const Case cases[] = {
+        {"6000x4000 straighten 0.5", 6000, 4000, 0.5f, 0.0f, 0.0f},
+        {"6000x4000 straighten 2.0", 6000, 4000, 2.0f, 0.0f, 0.0f},
+        {"6000x4000 straighten 2.2", 6000, 4000, 2.2f, 0.0f, 0.0f},
+        {"6000x4000 straighten 3.5", 6000, 4000, 3.5f, 0.0f, 0.0f},
+        {"6000x4000 straighten 3.0 + perspV 1.0", 6000, 4000, 3.0f, 1.0f, 0.0f},
+        {"6000x4000 straighten 2.0 + perspH 0.5", 6000, 4000, 2.0f, 0.0f, 0.5f},
+        {"11648x8735 straighten 0.5", 11648, 8735, 0.5f, 0.0f, 0.0f},
+        {"11648x8735 straighten 2.0", 11648, 8735, 2.0f, 0.0f, 0.0f},
+        {"11648x8735 straighten 3.5", 11648, 8735, 3.5f, 0.0f, 0.0f},
+    };
+    const HdrBandBudget budget = makeHdrBandBudget(512u * kMiB, 2048u * kMiB);
+    for (const Case& c : cases) {
+        HDRRenderOptions opts;
+        opts.processingVersion = kHdrProcessingDetailVersion;
+        opts.geometry.straighten_degrees = c.straighten;
+        opts.geometry.perspective_vertical = c.perspV;
+        opts.geometry.perspective_horizontal = c.perspH;
+        const HdrGpuRenderPlan renderPlan = buildHdrGpuRenderPlan(c.w, c.h, opts, true);
+        require(renderPlan.hasNonIntegerGeometry, std::string(c.label) + ": expects non-integer geometry");
+        const HdrBandPlan geomPlan = planHdrGeomBands(renderPlan.geomParams, budget);
+        require(geomPlan.valid, std::string(c.label) + ": geom band plan valid");
+        const HdrBandBuffers geomBufs = hdrGeomBandBuffers(renderPlan.geomParams, budget);
+        const uint64_t expectedPeak = geomPlan.peakSrcBufferBytes + geomPlan.peakDstBufferBytes;
+        const uint64_t expectedLargest = std::max(geomPlan.peakSrcBufferBytes, geomPlan.peakDstBufferBytes);
+        require(geomBufs.peakBytes == expectedPeak && geomBufs.largestBytes == expectedLargest,
+            std::string(c.label) + ": hdrGeomBandBuffers must match planHdrGeomBands exactly");
+        const GpuFootprintTotals fp = hdrPlanePipelineFootprint(renderPlan, 256u, 0u, budget);
+        require(fp.bandedDeviceBytes >= expectedPeak + kHdrFixedDeviceBytes,
+            std::string(c.label) + ": pipeline bandedDeviceBytes must cover geometry peak + fixed tables");
+    }
+
+    // Revert-to-red: 6000x4000 straighten 2.2 deg allocates ~48.8 MiB banded; a 40 MiB DXGI budget must reject it.
+    HDRRenderOptions opts22;
+    opts22.processingVersion = kHdrProcessingDetailVersion;
+    opts22.geometry.straighten_degrees = 2.2f;
+    const HdrGpuRenderPlan plan22 = buildHdrGpuRenderPlan(6000, 4000, opts22, true);
+    GpuMemoryBudget tight40 = d3d11MemoryBudget(hdrAdapter(8ull * kGiB, 7ull * kGiB), 0, kHdrBandBytes);
+    tight40.residentBudgetBytes = 40u * kMiB;
+    const GpuFootprintTotals fp22 = hdrPlanePipelineFootprint(plan22, 256u, 0u, hdrBandBudgetFor(tight40));
+    require(fp22.bandedDeviceBytes > 44u * kMiB, "6000x4000 straighten 2.2 deg banded footprint exceeds 44 MiB");
+    const GpuExecutionPlan p22 = planGpuFootprint(fp22, tight40);
+    require(p22.tier == GpuExecutionTier::Unsupported && p22.limit == GpuPlanLimit::ResidentTotal,
+        "40 MiB budget must reject 6000x4000 straighten 2.2 deg banded frame");
+
+    // Single-buffer cap smaller than resident largest buffer while legacy cap holds -> Banded with limit BufferSize.
+    GpuMemoryBudget smallMaxBuf = roomyBudget(1u * kGiB, 128u * kMiB);
+    const GpuFootprintTotals fpSharpen = hdrOutputSharpenFootprint(6000u, 4000u, hdrBandBudgetFor(smallMaxBuf));
+    const GpuExecutionPlan pBuf = planGpuFootprint(fpSharpen, smallMaxBuf);
+    require(pBuf.tier == GpuExecutionTier::Banded && pBuf.limit == GpuPlanLimit::BufferSize,
+        "legacyFits && !residentFitsBuffer must band with GpuPlanLimit::BufferSize");
+
+    std::cout << "  PASS geometry band footprint matches planHdrGeomBands exactly\n";
+}
+
 } // namespace
 
 int main() {
@@ -304,6 +598,12 @@ int main() {
         testUnifiedAdmissionRule();
         testHardLimitsAndOverflowGuards();
         testSharedDriverCancellation();
+        testPlannerKeepsLegacyChoiceWithRoom();
+        testTightBudgetBandsByTotalFootprint();
+        testNoTierFitsIsUnsupported();
+        testDisplaySurfaceAdmission();
+        testUnknownBudgetKeepsLegacyRule();
+        testGeomBandFootprintMatchesPlanner();
         std::cout << "PASS hdr_band_planner\n";
         return 0;
     } catch (const std::exception& e) {
