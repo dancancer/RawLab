@@ -124,6 +124,11 @@ internal object ExportMetadata {
         destination.setAttribute(TAG_COLOR_SPACE, exportColorSpace.exifColorSpaceTag)
         destination.setAttribute(TAG_SOFTWARE, "RawLab")
         destination.saveAttributes()
+        if (includeSerialNumbers) {
+            source?.getAttribute(TAG_LENS_SERIAL_NUMBER)?.let { lensSerial ->
+                ExifLensSerial.write(output, lensSerial)
+            }
+        }
     }
 
     // 调用时像素已经渲染完成，源文件的拍摄信息只是附加内容：读取失败（包括 OutOfMemoryError）
