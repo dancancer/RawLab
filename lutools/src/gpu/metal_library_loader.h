@@ -157,6 +157,7 @@ struct MetalLibraryLoadResult {
     id<MTLLibrary> library = nil;
     id<MTLBinaryArchive> binaryArchive = nil;
     NSURL* archiveURL = nil;
+    std::string libraryName;
     bool usedPrecompiled = false;
     bool archiveLoadedFromDisk = false;
     bool archiveDirty = false;
@@ -234,6 +235,9 @@ inline MetalLibraryLoadResult loadMetalLibraryWithFallback(
 ) {
     MetalLibraryLoadResult result;
     if (!device) return result;
+    if (libraryName) {
+        result.libraryName = libraryName;
+    }
     const bool allowPrecompiledAndArchive = metalDeviceAllowsPrecompiledAndArchive(device);
     if (allowPrecompiledAndArchive && embeddedBytes && embeddedSize > 0 &&
         [device respondsToSelector:@selector(newLibraryWithData:error:)]) {
@@ -347,6 +351,43 @@ inline id<MTLComputePipelineState> makeMetalComputePipeline(
     return [device newComputePipelineStateWithFunction:function error:outError];
 }
 
+inline bool isLowerHexArchiveDigest(NSString* str) {
+    const NSUInteger len = str ? str.length : 0;
+    if (len == 0) return false;
+    for (NSUInteger i = 0; i < len; ++i) {
+        const unichar c = [str characterAtIndex:i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
+}
+
+inline void pruneStaleMetalArchives(NSURL* keepURL, const std::string& libraryName) {
+    if (!keepURL || libraryName.empty()) return;
+    @autoreleasepool {
+        NSString* dirPath = keepURL.URLByDeletingLastPathComponent.path;
+        NSString* keepName = keepURL.lastPathComponent;
+        if (!dirPath || !keepName || keepName.length == 0) return;
+        NSString* prefix = [NSString stringWithFormat:@"%s_", libraryName.c_str()];
+        NSString* suffix = @".metallibarchive";
+        NSFileManager* fm = [NSFileManager defaultManager];
+        NSArray<NSString*>* entries = [fm contentsOfDirectoryAtPath:dirPath error:nil];
+        for (NSString* entry in entries) {
+            if ([entry caseInsensitiveCompare:keepName] == NSOrderedSame) continue;
+            if (![entry hasPrefix:prefix] || ![entry hasSuffix:suffix]) continue;
+            if (entry.length <= prefix.length + suffix.length) continue;
+            NSString* digest = [entry substringWithRange:NSMakeRange(
+                prefix.length, entry.length - prefix.length - suffix.length)];
+            if (!isLowerHexArchiveDigest(digest)) continue;
+            NSString* fullPath = [dirPath stringByAppendingPathComponent:entry];
+            // Avoid deleting directories that happen to match the filename pattern;
+            // attributesOfItemAtPath: does not follow symlinks.
+            NSDictionary* attrs = [fm attributesOfItemAtPath:fullPath error:nil];
+            if (!attrs || [attrs[NSFileType] isEqualToString:NSFileTypeDirectory]) continue;
+            [fm removeItemAtPath:fullPath error:nil];
+        }
+    }
+}
+
 inline bool commitMetalBinaryArchive(MetalLibraryLoadResult& loaded) {
     if (@available(macOS 11.0, iOS 14.0, *)) {
         if (!loaded.binaryArchive || !loaded.archiveURL || !loaded.archiveDirty) {
@@ -369,6 +410,7 @@ inline bool commitMetalBinaryArchive(MetalLibraryLoadResult& loaded) {
         if (ok) {
             loaded.archiveDirty = false;
             loaded.archiveLoadedFromDisk = true;
+            pruneStaleMetalArchives(loaded.archiveURL, loaded.libraryName);
         } else {
             recordMetalArchiveFailure(loaded, MetalArchiveStep::Serialize, err);
         }
