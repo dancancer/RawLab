@@ -94,10 +94,15 @@ public:
         const RenderParams& params, uint32_t width, uint32_t height,
         uint64_t decodeRevision, ImageData& output);
     bool isReadyForQuery() const noexcept;
-    // 按执行计划判断给定阶段能否整幅常驻；stages 默认只含基础阶段（上传、调色、读回）。
+    // 按执行计划判断给定阶段能否整幅常驻（T0）；stages 默认只含基础阶段（上传、调色、读回）。
     bool fitsResidentBudget(uint32_t width, uint32_t height,
         GpuStageSet stages = GpuStageSet::core()) const noexcept;
     static bool fitsDefaultResidentBudget(uint32_t width, uint32_t height,
+        GpuStageSet stages = GpuStageSet::core()) noexcept;
+    // 按执行计划判断给定阶段能否在 GPU 上执行（T0 整幅常驻、T1 部分常驻或 T2 分带，#933 G3）。
+    bool supportsExecutionPlan(uint32_t width, uint32_t height,
+        GpuStageSet stages = GpuStageSet::core()) const noexcept;
+    static bool supportsDefaultExecutionPlan(uint32_t width, uint32_t height,
         GpuStageSet stages = GpuStageSet::core()) noexcept;
     void releaseSourceCache() noexcept;
     void releaseWorkspace() noexcept;

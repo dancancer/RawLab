@@ -652,12 +652,12 @@ RenderStatus Pipeline::supportsFastFullResGpu(
         return RenderStatus::Ok;
     }
     if (hasPreLookLinearStages) {
-        // 与渲染器同一个阶段推导（photo_gpu_stages.h），整幅尺寸，不含缩放。
+        // 与渲染器同一个阶段推导（photo_gpu_stages.h），整幅尺寸，不含缩放；T0 整幅常驻或 T1 部分常驻均支持。
         const GpuStageSet stages = photoGpuStages(stageParams, false);
-        const bool fitsResident = (runtime_ && runtime_->d3dRenderer)
-            ? runtime_->d3dRenderer->fitsResidentBudget(gpuCheckW, gpuCheckH, stages)
-            : D3D11PhotoRenderer::fitsDefaultResidentBudget(gpuCheckW, gpuCheckH, stages);
-        if (!fitsResident) {
+        const bool canExecute = (runtime_ && runtime_->d3dRenderer)
+            ? runtime_->d3dRenderer->supportsExecutionPlan(gpuCheckW, gpuCheckH, stages)
+            : D3D11PhotoRenderer::supportsDefaultExecutionPlan(gpuCheckW, gpuCheckH, stages);
+        if (!canExecute) {
             return RenderStatus::Ok;
         }
     }
