@@ -31,6 +31,7 @@ EXCLUDED_DIR_SEGMENTS = {
 IGNORED_FILENAMES = {".DS_Store", "Thumbs.db"}
 
 ALLOWED_TOP_DIRS = frozenset({
+    ".agents",
     ".github",
     ".impeccable",
     "RawLab",

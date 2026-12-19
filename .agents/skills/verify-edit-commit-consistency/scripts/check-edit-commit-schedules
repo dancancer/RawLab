@@ -1,0 +1,42 @@
+#!/bin/bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
+
+if [ ! -f "$ROOT/Package.swift" ] || [ ! -f "$ROOT/scripts/ci/swiftpm-rawlabkit.sh" ]; then
+    echo "error: Could not locate rawtools repository root from $SCRIPT_DIR" >&2
+    exit 1
+fi
+
+CACHE_ROOT="$ROOT/.cache/tmp/verify-edit-commit-consistency"
+SWIFTPM_CACHE="$CACHE_ROOT/swiftpm"
+MODULE_CACHE="$CACHE_ROOT/module-cache"
+BIN_DIR="$CACHE_ROOT/bin"
+BIN_PATH="$BIN_DIR/ScheduleVerifier"
+SRC_PATH="$SCRIPT_DIR/ScheduleVerifier.swift"
+
+mkdir -p "$SWIFTPM_CACHE" "$MODULE_CACHE" "$BIN_DIR"
+
+export ROOT
+source "$ROOT/scripts/ci/swiftpm-rawlabkit.sh"
+rawlabkit_flags link "$SWIFTPM_CACHE" macos 0
+
+SDK="${SDK:-${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}}"
+ARCH="${RAWLAB_ARCH:-$(uname -m)}"
+TARGET="${ARCH}-apple-macosx${MACOSX_DEPLOYMENT_TARGET:-14.0}"
+
+NEEDS_COMPILE=0
+if [ ! -x "$BIN_PATH" ] || [ "$SRC_PATH" -nt "$BIN_PATH" ] || [ "$RAWLABKIT_BIN/libRawLabKit.a" -nt "$BIN_PATH" ]; then
+    NEEDS_COMPILE=1
+fi
+
+if [ "$NEEDS_COMPILE" -eq 1 ]; then
+    xcrun swiftc -swift-version 5 -parse-as-library -O \
+        -sdk "$SDK" -target "$TARGET" \
+        -module-cache-path "$MODULE_CACHE" \
+        "${RAWLABKIT_SWIFTC_FLAGS[@]}" \
+        "$SRC_PATH" -o "$BIN_PATH"
+fi
+
+exec "$BIN_PATH" "$@"

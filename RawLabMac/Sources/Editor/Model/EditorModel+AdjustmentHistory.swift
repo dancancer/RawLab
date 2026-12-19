@@ -71,19 +71,24 @@ extension EditorModel {
             }
             var persisted = candidate
             if sourceUsesSDRFallback { persisted.settings.hdr = committedEdit?.state?.settings.hdr }
-            let previous = committedEdit?.state
-            let savedPendingAllResetRevision = pendingAllResetRevision
-            let savedMigrationReceipt = processingMigrationReceipt
+            var previous: MacPhotoEditState?
+            var savedPendingAllResetRevision: UUID?
+            var savedMigrationReceipt: ProcessingMigrationReceipt<PhotoEditState>?
             let clearToken = clearsProcessingMigration ? UUID() : nil
-            if let clearToken {
-                pendingMigrationClearToken = clearToken
-            }
             let commitToken = UUID()
-            unsettledAsyncCommitTokens.append(commitToken)
             let outcome = session.commitEditAsync(
                 expected: committedEdit!,
                 state: persisted,
                 clearsProcessingMigration: clearsProcessingMigration,
+                onWillEnqueue: {
+                    previous = self.committedEdit?.state
+                    savedPendingAllResetRevision = self.pendingAllResetRevision
+                    savedMigrationReceipt = self.processingMigrationReceipt
+                    if let clearToken {
+                        self.pendingMigrationClearToken = clearToken
+                    }
+                    self.unsettledAsyncCommitTokens.append(commitToken)
+                },
                 completion: { [weak self] finalOutcome, rolledBackRecord in
                     guard let self else { return }
                     switch finalOutcome.status {
