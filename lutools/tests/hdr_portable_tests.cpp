@@ -1102,6 +1102,17 @@ int main(int argc, const char* argv[]) {
             }
             require(lowRejected, "portable admitMemory must reject with 0 available when Android lowMemory=true");
             sony2fuji::clearAndroidMemoryHint();
+
+            // Pending trim level before any full hint must also tighten portable admitMemory.
+            sony2fuji::setAndroidMemoryTrimLevel(80); // TRIM_MEMORY_COMPLETE -> 0 headroom
+            bool pendingTrimRejected = false;
+            try {
+                sony2fuji::hdr::admitMemory(1ull << 20);
+            } catch (const sony2fuji::hdr::Error& err) {
+                pendingTrimRejected = (err.status == sony2fuji::RenderStatus::OutOfMemory && err.availableBytes == 0);
+            }
+            require(pendingTrimRejected, "portable admitMemory must honor pending TRIM_MEMORY_COMPLETE before any full hint");
+            sony2fuji::clearAndroidMemoryHint();
             sony2fuji::hdr::admitMemory(1ull << 20);
         }
         if (argc==2) {

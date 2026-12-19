@@ -299,6 +299,17 @@ AndroidMemoryHint currentAndroidMemoryHint() noexcept {
     return mobileMemoryState().androidHint;
 }
 
+void currentAndroidMemoryState(AndroidMemoryHint& outHint, int32_t& outPendingTrimLevel) noexcept {
+    std::lock_guard<std::mutex> lock(mobileMemoryStateMutex());
+    const auto& state = mobileMemoryState();
+    outHint = state.androidHint;
+    outPendingTrimLevel = state.pendingAndroidTrimLevel;
+}
+
+uint64_t applyAndroidTrimLevelBytes(uint64_t headroomBytes, int32_t trimLevel) noexcept {
+    return applyAndroidTrimLevel(headroomBytes, trimLevel);
+}
+
 uint64_t androidAvailableHeadroomBytes(const AndroidMemoryHint& hint) noexcept {
     if (!hint.valid || hint.lowMemory) return 0u;
     const uint64_t aboveThreshold = hint.availMemBytes > hint.thresholdBytes
@@ -393,7 +404,8 @@ uint64_t androidHostAvailableMemoryBytes(
     const ProcMemInfo& procMemInfo,
     uint64_t osTotalBytes,
     uint64_t osAvailableBytes,
-    uint64_t processResidentBytes) noexcept {
+    uint64_t processResidentBytes,
+    int32_t pendingTrimLevel) noexcept {
     const uint64_t effectiveTotal = osTotalBytes > 0u
         ? osTotalBytes
         : (hint.valid && hint.totalMemBytes > 0u ? hint.totalMemBytes : procMemInfo.memTotalBytes);
@@ -404,9 +416,11 @@ uint64_t androidHostAvailableMemoryBytes(
         return std::min(androidAvailableHeadroomBytes(hint), processCap);
     }
     if (procMemInfo.valid) {
-        return std::min(procMemInfoAvailableHeadroomBytes(procMemInfo), processCap);
+        const uint64_t headroom = applyAndroidTrimLevel(procMemInfoAvailableHeadroomBytes(procMemInfo), pendingTrimLevel);
+        return std::min(headroom, processCap);
     }
-    return std::min(osAvailableBytes, processCap);
+    const uint64_t scaledOs = applyAndroidTrimLevel(osAvailableBytes, pendingTrimLevel);
+    return std::min(scaledOs, processCap);
 }
 
 #if defined(_WIN32)

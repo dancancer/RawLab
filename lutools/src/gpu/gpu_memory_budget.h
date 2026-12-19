@@ -152,6 +152,8 @@ void setAndroidMemoryHint(const AndroidMemoryHint& hint) noexcept;
 void setAndroidMemoryTrimLevel(int32_t trimLevel) noexcept;
 void clearAndroidMemoryHint() noexcept;
 AndroidMemoryHint currentAndroidMemoryHint() noexcept;
+void currentAndroidMemoryState(AndroidMemoryHint& outHint, int32_t& outPendingTrimLevel) noexcept;
+uint64_t applyAndroidTrimLevelBytes(uint64_t headroomBytes, int32_t trimLevel) noexcept;
 
 // 纯函数：按 Android MemoryInfo + trimLevel 推导进程可用余量（lowMemory 或 TRIM_MEMORY_COMPLETE 时为 0）。
 uint64_t androidAvailableHeadroomBytes(const AndroidMemoryHint& hint) noexcept;
@@ -182,13 +184,15 @@ GpuMemoryBudget androidGlesMemoryBudget(const AndroidGlesMemoryInput& input) noe
 GpuMemoryBudget resolveAndroidGlesMemoryBudget(
     uint64_t maxSsboBytes, uint64_t defaultBandBytes = uint64_t(16) << 20) noexcept;
 
-// 宿主内存准入纯函数：结合 Android 提示（或 /proc/meminfo）与进程驻留占用，返回可供 0.65 规则使用的可用余量。
+// 宿主内存准入纯函数：结合 Android 提示（或 /proc/meminfo 与待处理 trim 等级）与进程驻留占用，
+// 返回可供 0.65 规则使用的可用余量。
 uint64_t androidHostAvailableMemoryBytes(
     const AndroidMemoryHint& hint,
     const ProcMemInfo& procMemInfo,
     uint64_t osTotalBytes,
     uint64_t osAvailableBytes,
-    uint64_t processResidentBytes) noexcept;
+    uint64_t processResidentBytes,
+    int32_t pendingTrimLevel = 0) noexcept;
 
 // 每个设备一本账：后端经统一分配入口申请的每个资源都记在这里，资源销毁时扣回。
 // peak 统计自上次 resetPeak() 以来本地显存（deviceLocal）和 CPU 可见中转缓冲的最高值。

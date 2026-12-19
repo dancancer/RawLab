@@ -202,7 +202,9 @@ HdrBandBudget effectiveMetalHdrBudget(const MetalHdrContext& ctx, bool* outExhau
     const sony2fuji::GpuMemoryBudget iosBudget = sony2fuji::iosMetalMemoryBudget(input);
     const char* envOverride = std::getenv("SONY2FUJI_METAL_HDR_BUDGET_BYTES");
     const bool hasEnvOverride = envOverride && *envOverride;
-    if (!hasEnvOverride && iosBudget.residentBudgetBytes == 0u) {
+    if (!hasEnvOverride &&
+        (iosBudget.residentBudgetBytes == 0u || iosBudget.bandBudgetBytes == 0u ||
+         iosBudget.legacyResidentBufferBytes == 0u)) {
         if (outExhausted) *outExhausted = true;
         return HdrBandBudget{0u, 0u, 0u};
     }

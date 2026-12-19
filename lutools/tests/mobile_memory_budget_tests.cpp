@@ -11,6 +11,10 @@
 #include <TargetConditionals.h>
 #endif
 
+#if defined(__APPLE__) && TARGET_OS_IPHONE && defined(SONY2FUJI_ENABLE_METAL) // gpu-portability: metal-only iOS os_proc_available_memory Metal exhaustion test
+#include "gpu/photo_gpu.h"
+#endif
+
 #if defined(__ANDROID__) && defined(SONY2FUJI_ENABLE_GLES)
 #include "gpu/gles_photo.h"
 #endif
@@ -155,6 +159,15 @@ void testIosMetalBudgetAndPlannerDegradation() {
     const GpuMemoryBudget bSimCap = iosMetalMemoryBudget(capped);
     RAWLAB_CHECK(bSimCap.deviceBudgetBytes == 256 * kMiB && bSimCap.residentBudgetBytes == 128 * kMiB,
         "SONY2FUJI_SIMULATED_VRAM_BYTES caps iOS headroom monotonically");
+
+    // 7. Tiny non-zero headroom (2..15 bytes) zeroes legacyResidentBufferBytes / bandBudgetBytes so HDR guard trips.
+    for (uint64_t tiny : {uint64_t(1), uint64_t(2), uint64_t(12), uint64_t(15)}) {
+        IosMetalMemoryInput tinyIn = healthy;
+        tinyIn.procAvailableBytes = tiny;
+        const GpuMemoryBudget bTiny = iosMetalMemoryBudget(tinyIn);
+        RAWLAB_CHECK(bTiny.legacyResidentBufferBytes == 0u || bTiny.bandBudgetBytes == 0u,
+            "tiny iOS headroom must trip zero legacy/band budget so HDR never falls back to 16 MiB");
+    }
 }
 
 void testProcMemInfoParsing() {
@@ -331,7 +344,7 @@ void testAndroidGlesBudgetAndHostAdmission() {
     RAWLAB_CHECK(planGpuExecution(kPhoto, k4Mp, bExhausted).tier == GpuExecutionTier::Unsupported,
         "exhausted Android headroom returns T3 Unsupported");
 
-    // 6. Host memory admission pure formula.
+    // 6. Host memory admission pure formula (explicit hint + pendingTrimLevel without hint).
     AndroidMemoryHint hint;
     hint.valid = true;
     hint.availMemBytes = 300 * kMiB;
@@ -344,7 +357,50 @@ void testAndroidGlesBudgetAndHostAdmission() {
     hint.lowMemory = true;
     RAWLAB_CHECK(androidHostAvailableMemoryBytes(hint, ProcMemInfo{}, 6 * kGiB, 2 * kGiB, 512 * kMiB) == 0,
         "host admission returns 0 when Android lowMemory=true");
+
+    // Pending trim level before any full hint must scale /proc/meminfo & OS fallback headroom.
+    ProcMemInfo procSample;
+    procSample.valid = true;
+    procSample.hasMemAvailable = true;
+    procSample.memTotalBytes = 4 * kGiB;
+    procSample.memAvailableBytes = 656 * kMiB; // - 256 MiB LMK = 400 MiB
+    RAWLAB_CHECK(androidHostAvailableMemoryBytes(AndroidMemoryHint{}, procSample, 4 * kGiB, 656 * kMiB, 100 * kMiB, 15) ==
+        100 * kMiB, "pending TRIM_MEMORY_RUNNING_CRITICAL (15) must scale /proc/meminfo host headroom to 25%");
+    RAWLAB_CHECK(androidHostAvailableMemoryBytes(AndroidMemoryHint{}, procSample, 4 * kGiB, 656 * kMiB, 100 * kMiB, 80) == 0,
+        "pending TRIM_MEMORY_COMPLETE (80) must zero /proc/meminfo host headroom");
+
+    // Tiny non-zero Android headroom (2..15 bytes) zeroes legacyResidentBufferBytes / bandBudgetBytes.
+    for (uint64_t tiny : {uint64_t(1), uint64_t(2), uint64_t(12), uint64_t(15)}) {
+        AndroidGlesMemoryInput tinyIn = healthy;
+        tinyIn.headroomBytes = tiny;
+        const GpuMemoryBudget bTiny = androidGlesMemoryBudget(tinyIn);
+        RAWLAB_CHECK(bTiny.legacyResidentBufferBytes == 0u || bTiny.bandBudgetBytes == 0u,
+            "tiny Android headroom must trip zero legacy/band budget so HDR never falls back to 16 MiB");
+    }
 }
+
+#if defined(__APPLE__) && TARGET_OS_IPHONE && defined(SONY2FUJI_ENABLE_METAL) // gpu-portability: metal-only iOS Metal early exhaustion check
+void testIosMetalPhotoExhaustionFailsUnsupportedNotDeviceError() {
+    // On iOS Simulator, override=1 byte yields residentBudgetBytes=0 without triggering simulator 0-fallback;
+    // on real iOS, override=0 also yields residentBudgetBytes=0. Must fail fast with Unsupported (not DeviceError).
+    ImageData input(64, 64);
+    for (auto& px : input.pixels) px = RGB{0.25f, 0.5f, 0.75f};
+    RenderParams params;
+    params.intent = RenderIntent::Final;
+    params.processingVersion = ProcessingVersion::C5V2;
+    MetalPhotoRenderer renderer;
+    ImageData output;
+    {
+        IosAvailableMemoryOverrideScope exhausted(1u);
+        const GpuRenderOutcome outcome = renderer.renderWithOutcome(
+            input, ColorSpace::sRGB, params, 64u, 64u, 1u, output);
+        RAWLAB_CHECK(!outcome.succeeded(), "exhausted iOS Metal render must not succeed");
+        RAWLAB_CHECK(outcome.failure == GpuFailureKind::Unsupported &&
+            outcome.fault == GpuBackendFault::UnsupportedCapability,
+            "exhausted iOS Metal render must fail fast with Unsupported/UnsupportedCapability, not DeviceError");
+    }
+}
+#endif
 
 #if defined(__APPLE__) && !TARGET_OS_IPHONE
 void testMacOsAdmissionRuleUnchanged() {
@@ -504,6 +560,9 @@ int main() {
     testAndroidGlesBudgetAndHostAdmission();
 #if defined(__APPLE__) && !TARGET_OS_IPHONE
     testMacOsAdmissionRuleUnchanged();
+#endif
+#if defined(__APPLE__) && TARGET_OS_IPHONE && defined(SONY2FUJI_ENABLE_METAL) // gpu-portability: metal-only iOS Metal early exhaustion check
+    testIosMetalPhotoExhaustionFailsUnsupportedNotDeviceError();
 #endif
 #if defined(__ANDROID__)
     testRealAndroidDeviceProcMemInfoAndGles();

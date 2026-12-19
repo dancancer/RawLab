@@ -564,13 +564,18 @@ uint64_t estimateTiffWriteWorkingSetBytes(
 }
 
 std::optional<uint64_t> queryProcessAvailableMemoryBytes() {
-    const AndroidMemoryHint hint = currentAndroidMemoryHint();
+    AndroidMemoryHint hint;
+    int32_t pendingTrim = 0;
+    currentAndroidMemoryState(hint, pendingTrim);
     if (hint.valid) {
         return androidAvailableHeadroomBytes(hint);
     }
     const ProcMemInfo info = readProcMemInfo();
-    if (!info.valid) return std::nullopt;
-    return procMemInfoAvailableHeadroomBytes(info);
+    if (!info.valid) {
+        if (pendingTrim >= 80) return 0u;
+        return std::nullopt;
+    }
+    return applyAndroidTrimLevelBytes(procMemInfoAvailableHeadroomBytes(info), pendingTrim);
 }
 
 TiffWriteStatus writeTiff16(

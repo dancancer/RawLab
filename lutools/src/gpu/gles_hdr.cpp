@@ -649,7 +649,9 @@ HdrBandBudget effectiveGlesHdrBudget(const GlesHdrContext& c) {
     const GpuMemoryBudget mobileBudget = resolveAndroidGlesMemoryBudget(maxSsbo, kHdrBandBytes);
     const char* envOverride = std::getenv("SONY2FUJI_GLES_HDR_BUDGET_BYTES");
     const bool hasEnvOverride = envOverride && *envOverride;
-    if (!hasEnvOverride && isMobileBudgetSource(mobileBudget.source) && mobileBudget.residentBudgetBytes == 0u) {
+    if (!hasEnvOverride && isMobileBudgetSource(mobileBudget.source) &&
+        (mobileBudget.residentBudgetBytes == 0u || mobileBudget.bandBudgetBytes == 0u ||
+         mobileBudget.legacyResidentBufferBytes == 0u)) {
         throw GpuCapabilityLimitError("GLES HDR GPU memory budget exhausted");
     }
     const size_t liveMaxBuf = (!hasEnvOverride && isMobileBudgetSource(mobileBudget.source))

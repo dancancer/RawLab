@@ -261,13 +261,22 @@ void admitMemory(uint64_t additionalBytes) {
     std::ifstream process("/proc/self/statm"); uint64_t pages=0,used=0;
     if (process>>pages>>used) resident=used*uint64_t(sysconf(_SC_PAGESIZE));
 #endif
-    const AndroidMemoryHint androidHint = currentAndroidMemoryHint();
-    if (androidHint.valid) {
+    AndroidMemoryHint androidHint;
+    int32_t pendingAndroidTrim = 0;
+    currentAndroidMemoryState(androidHint, pendingAndroidTrim);
+    if (androidHint.valid || pendingAndroidTrim > 0) {
         if (total == 0u && androidHint.totalMemBytes > 0u) total = androidHint.totalMemBytes;
-        available = androidHostAvailableMemoryBytes(androidHint, ProcMemInfo{}, total, available, resident);
+        available = androidHostAvailableMemoryBytes(
+            androidHint,
+#if defined(__ANDROID__)
+            procInfo,
+#else
+            ProcMemInfo{},
+#endif
+            total, available, resident, pendingAndroidTrim);
     } else {
 #ifdef __ANDROID__
-        available = androidHostAvailableMemoryBytes(androidHint, procInfo, total, available, resident);
+        available = androidHostAvailableMemoryBytes(androidHint, procInfo, total, available, resident, pendingAndroidTrim);
 #else
         const uint64_t limit=total/2;
         available=std::min(available,resident<limit ? limit-resident : 0);

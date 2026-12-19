@@ -146,6 +146,7 @@ internal object NativeHDRBridge {
         x0: Float, y0: Float, x1: Float, y1: Float, maxOutputLongEdge: Int, baseContentHeadroom: Float,
         cancellationGeneration: Long, lookDirectory: File?): NativeHDRRoiImage {
         require(settings.cameraSettings.isDefault || source.sourceInfo.isCameraRaw && !source.sourceInfo.isProRAW)
+        MemoryHintBridge.refreshBeforeWork(force = false)
         val clampedEdge = maxOutputLongEdge.coerceIn(1, 1280)
         val json = settings.toHdrSessionStateJson(lookDirectory = lookDirectory)
         val pair = checkNotNull(nativeRenderRoi(session, source.handle, json, clampedEdge,
@@ -156,6 +157,7 @@ internal object NativeHDRBridge {
     fun renderRoiCommitted(session: Long, source: NativeHDRImage,
         x0: Float, y0: Float, x1: Float, y1: Float, maxOutputLongEdge: Int, baseContentHeadroom: Float,
         cancellationGeneration: Long): NativeHDRRoiImage {
+        MemoryHintBridge.refreshBeforeWork(force = false)
         val clampedEdge = maxOutputLongEdge.coerceIn(1, 1280)
         val pair = checkNotNull(nativeRenderRoiCommitted(session, source.handle, clampedEdge,
             x0, y0, x1, y1, clampedEdge, baseContentHeadroom, cancellationGeneration))
@@ -167,6 +169,7 @@ internal object NativeHDRBridge {
         cancellationGeneration: Long, lookDirectory: File?, profileDirectory: File?,
         rawDetail: Boolean = true): NativeHDRRoiImage {
         require(info.isCameraRaw && !info.isProRAW) { "Camera RAW HDR ROI requires a Bayer RAW source" }
+        MemoryHintBridge.refreshBeforeWork(force = false)
         val clampedEdge = maxOutputLongEdge.coerceIn(1, 1280)
         val json = settings.toHdrSessionStateJson(
             lookDirectory = lookDirectory,
@@ -192,6 +195,7 @@ internal object NativeHDRBridge {
         x0: Float, y0: Float, x1: Float, y1: Float, maxOutputLongEdge: Int, baseContentHeadroom: Float,
         cancellationGeneration: Long): NativeHDRRoiImage {
         require(info.isCameraRaw && !info.isProRAW) { "Camera RAW HDR ROI requires a Bayer RAW source" }
+        MemoryHintBridge.refreshBeforeWork(force = false)
         val clampedEdge = maxOutputLongEdge.coerceIn(1, 1280)
         val pair = checkNotNull(nativeRenderCameraRawRoiCommitted(session, file.absolutePath, clampedEdge,
             x0, y0, x1, y1, clampedEdge, baseContentHeadroom, cancellationGeneration))
@@ -210,6 +214,7 @@ internal object NativeHDRBridge {
         x0: Float, y0: Float, x1: Float, y1: Float, maxOutputLongEdge: Int, baseContentHeadroom: Float,
         cancellationGeneration: Long, lookDirectory: File?): NativeHDRRoiImage {
         require(!info.isCameraRaw) { "File HDR ROI requires a gain-map file source" }
+        MemoryHintBridge.refreshBeforeWork(force = false)
         val clampedEdge = maxOutputLongEdge.coerceIn(1, 1280)
         val json = settings.toHdrSessionStateJson(lookDirectory = lookDirectory)
         val pair = checkNotNull(nativeRenderFileRoi(session, file.absolutePath, info.fingerprint, json,
@@ -221,6 +226,7 @@ internal object NativeHDRBridge {
         x0: Float, y0: Float, x1: Float, y1: Float, maxOutputLongEdge: Int, baseContentHeadroom: Float,
         cancellationGeneration: Long): NativeHDRRoiImage {
         require(!info.isCameraRaw) { "File HDR ROI requires a gain-map file source" }
+        MemoryHintBridge.refreshBeforeWork(force = false)
         val clampedEdge = maxOutputLongEdge.coerceIn(1, 1280)
         val pair = checkNotNull(nativeRenderFileRoiCommitted(session, file.absolutePath, info.fingerprint,
             clampedEdge, x0, y0, x1, y1, clampedEdge, baseContentHeadroom, cancellationGeneration))
@@ -261,7 +267,10 @@ internal object NativeHDRBridge {
         contentHeadroom: Float,
         flags: Int,
         checkCancellation: Runnable? = null,
-    ): HardwareBuffer? = nativeRenderHdrHardwareBuffer(pairHandle, displayHeadroom, contentHeadroom, flags, checkCancellation)
+    ): HardwareBuffer? {
+        MemoryHintBridge.refreshBeforeWork(force = false)
+        return nativeRenderHdrHardwareBuffer(pairHandle, displayHeadroom, contentHeadroom, flags, checkCancellation)
+    }
 
     /** 把合成浮点平面直接写入 RGBA16F Bitmap；超出半精度范围时返回 false。 */
     fun displayFloatBitmap(
@@ -339,6 +348,7 @@ internal object NativeHDRBridge {
         jpegQuality: Int = com.rawlab.android.format.ExportJpegQuality.DEFAULT,
         includeLocation: Boolean = false, includeSerialNumbers: Boolean = false) {
         require(!info.isCameraRaw && !info.isProRAW && edge in 0..65535)
+        MemoryHintBridge.refreshBeforeWork(force = true)
         HDRSourceCache.clear()
         val json = settings.toHdrSessionStateJson(lookDirectory = lookDirectory, outputSharpening = outputSharpening)
         val fingerprint = info.fingerprint.takeIf { it.size == 32 } ?: ByteArray(32)

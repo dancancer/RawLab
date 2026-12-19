@@ -118,6 +118,7 @@ internal object MemoryHintBridge {
     private var lastRefreshMs: Long = Long.MIN_VALUE
     private var lastTrimLevel: Int = 0
     private var lastTrimMs: Long = Long.MIN_VALUE
+    private var pressureEpoch: Long = 0L
 
     fun initialize(context: Context) {
         appContext = context.applicationContext ?: context
@@ -127,6 +128,7 @@ internal object MemoryHintBridge {
         val context = appContext ?: return
         val now = clockMs()
         val effectiveTrim: Int
+        val observedEpoch: Long
         synchronized(lock) {
             if (!force && lastRefreshMs != Long.MIN_VALUE && (now - lastRefreshMs) in 0L until REFRESH_MIN_INTERVAL_MS) {
                 return
@@ -136,67 +138,84 @@ internal object MemoryHintBridge {
                 lastTrimMs = Long.MIN_VALUE
             }
             effectiveTrim = lastTrimLevel
+            observedEpoch = pressureEpoch
             lastRefreshMs = now
         }
         val snapshot = runCatching { snapshotProvider(context) }.getOrNull() ?: return
-        nativeOps.setMemoryHint(
-            availMemBytes = snapshot.availMemBytes,
-            thresholdBytes = snapshot.thresholdBytes,
-            totalMemBytes = snapshot.totalMemBytes,
-            lowMemory = snapshot.lowMemory,
-            trimLevel = effectiveTrim,
-        )
+        synchronized(lock) {
+            // 若采样期间触发了新的 onTrimMemory/onLowMemory，丢弃旧快照避免覆盖紧急压力信号。
+            if (pressureEpoch != observedEpoch) return
+            nativeOps.setMemoryHint(
+                availMemBytes = snapshot.availMemBytes,
+                thresholdBytes = snapshot.thresholdBytes,
+                totalMemBytes = snapshot.totalMemBytes,
+                lowMemory = snapshot.lowMemory,
+                trimLevel = effectiveTrim,
+            )
+        }
     }
 
     fun onTrimMemory(level: Int) {
         val sanitized = level.coerceAtLeast(0)
         val now = clockMs()
+        val myEpoch: Long
         synchronized(lock) {
+            pressureEpoch++
+            myEpoch = pressureEpoch
             lastTrimLevel = sanitized
             lastTrimMs = now
             lastRefreshMs = now
         }
         val context = appContext
         val snapshot = if (context != null) runCatching { snapshotProvider(context) }.getOrNull() else null
-        if (snapshot != null) {
-            nativeOps.setMemoryHint(
-                availMemBytes = snapshot.availMemBytes,
-                thresholdBytes = snapshot.thresholdBytes,
-                totalMemBytes = snapshot.totalMemBytes,
-                lowMemory = snapshot.lowMemory,
-                trimLevel = sanitized,
-            )
-        } else {
-            nativeOps.setTrimLevel(sanitized)
+        synchronized(lock) {
+            if (pressureEpoch != myEpoch) return
+            if (snapshot != null) {
+                nativeOps.setMemoryHint(
+                    availMemBytes = snapshot.availMemBytes,
+                    thresholdBytes = snapshot.thresholdBytes,
+                    totalMemBytes = snapshot.totalMemBytes,
+                    lowMemory = snapshot.lowMemory,
+                    trimLevel = sanitized,
+                )
+            } else {
+                nativeOps.setTrimLevel(sanitized)
+            }
         }
     }
 
     @Suppress("DEPRECATION")
     fun onLowMemory() {
         val now = clockMs()
+        val myEpoch: Long
         synchronized(lock) {
+            pressureEpoch++
+            myEpoch = pressureEpoch
             lastTrimLevel = ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
             lastTrimMs = now
             lastRefreshMs = now
         }
         val context = appContext
         val snapshot = if (context != null) runCatching { snapshotProvider(context) }.getOrNull() else null
-        if (snapshot != null) {
-            nativeOps.setMemoryHint(
-                availMemBytes = snapshot.availMemBytes,
-                thresholdBytes = snapshot.thresholdBytes,
-                totalMemBytes = snapshot.totalMemBytes,
-                lowMemory = true,
-                trimLevel = ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
-            )
-        } else {
-            nativeOps.setMemoryHint(
-                availMemBytes = 0L,
-                thresholdBytes = 0L,
-                totalMemBytes = 0L,
-                lowMemory = true,
-                trimLevel = ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
-            )
+        synchronized(lock) {
+            if (pressureEpoch != myEpoch) return
+            if (snapshot != null) {
+                nativeOps.setMemoryHint(
+                    availMemBytes = snapshot.availMemBytes,
+                    thresholdBytes = snapshot.thresholdBytes,
+                    totalMemBytes = snapshot.totalMemBytes,
+                    lowMemory = true,
+                    trimLevel = ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+                )
+            } else {
+                nativeOps.setMemoryHint(
+                    availMemBytes = 0L,
+                    thresholdBytes = 0L,
+                    totalMemBytes = 0L,
+                    lowMemory = true,
+                    trimLevel = ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+                )
+            }
         }
     }
 
@@ -205,6 +224,7 @@ internal object MemoryHintBridge {
             lastRefreshMs = Long.MIN_VALUE
             lastTrimLevel = 0
             lastTrimMs = Long.MIN_VALUE
+            pressureEpoch = 0L
         }
         appContext = null
         nativeOps = DefaultMemoryHintNativeOps

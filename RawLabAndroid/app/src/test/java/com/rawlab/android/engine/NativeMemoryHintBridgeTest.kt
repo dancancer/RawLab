@@ -134,4 +134,51 @@ class NativeMemoryHintBridgeTest {
         assertTrue(fakeNative.hints.last().lowMemory)
         assertEquals(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL, fakeNative.hints.last().trimLevel)
     }
+
+    @Test
+    fun refreshBeforeWorkDoesNotClobberConcurrentOnLowMemoryOrOnTrimMemory() {
+        MemoryHintBridge.initialize(ContextWrapper(null))
+
+        // 1) onLowMemory fires while refreshBeforeWork is blocked inside snapshotProvider IPC.
+        var injectedLowMemory = false
+        MemoryHintBridge.snapshotProvider = {
+            if (!injectedLowMemory) {
+                injectedLowMemory = true
+                // Simulate concurrent urgent low-memory callback arriving mid-IPC.
+                MemoryHintBridge.snapshotProvider = { null }
+                MemoryHintBridge.onLowMemory()
+                AndroidMemorySnapshot(3_000_000_000L, 256_000_000L, 8_000_000_000L, false)
+            } else {
+                null
+            }
+        }
+        MemoryHintBridge.refreshBeforeWork(force = true)
+        assertEquals(1, fakeNative.hints.size)
+        assertTrue("stale worker snapshot must not clobber concurrent onLowMemory", fakeNative.hints.last().lowMemory)
+        assertEquals(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL, fakeNative.hints.last().trimLevel)
+
+        // 2) onTrimMemory fires while a subsequent refreshBeforeWork is mid-IPC.
+        MemoryHintBridge.resetForTests()
+        fakeNative = FakeNativeOps()
+        MemoryHintBridge.nativeOps = fakeNative
+        MemoryHintBridge.clockMs = { fakeClockMs }
+        MemoryHintBridge.initialize(ContextWrapper(null))
+        var injectedTrim = false
+        MemoryHintBridge.snapshotProvider = {
+            if (!injectedTrim) {
+                injectedTrim = true
+                MemoryHintBridge.snapshotProvider = {
+                    AndroidMemorySnapshot(400_000_000L, 256_000_000L, 8_000_000_000L, false)
+                }
+                MemoryHintBridge.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
+                AndroidMemorySnapshot(3_500_000_000L, 256_000_000L, 8_000_000_000L, false)
+            } else {
+                AndroidMemorySnapshot(400_000_000L, 256_000_000L, 8_000_000_000L, false)
+            }
+        }
+        MemoryHintBridge.refreshBeforeWork(force = true)
+        assertEquals(1, fakeNative.hints.size)
+        assertEquals(400_000_000L, fakeNative.hints.last().availMemBytes)
+        assertEquals(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL, fakeNative.hints.last().trimLevel)
+    }
 }
