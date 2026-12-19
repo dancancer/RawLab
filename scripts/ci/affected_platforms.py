@@ -849,11 +849,6 @@ def requested_local_words(value):
     return {name.strip().lower() for name in (value or "").split(",")}
 
 
-def requested_local_pools(value):
-    """The pools the repository variable switches on."""
-    return requested_local_words(value) & set(LOCAL_POOLS)
-
-
 def local_routing_pools(event_name, event, config, draft, repository, run_id, variable):
     """Return the pools this run may use; an empty set keeps today's hosted routing exactly.
 

@@ -439,22 +439,33 @@ jobs:
             ci_timed edited-photo-previews bash RawLabMac/tests/edited-photo-previews.sh
           fi
           python scripts/ci/native_cache.py inventory --platform macos --arch "$RAWLAB_ARCH"
-      - name: Record real-package DualDn C API not applicable on hosted macOS native
+      - name: Record real-package DualDn C API not applicable on macOS native
         # full 门的通告由上方 check_ctest_inventory.py --ai-enabled --ai-package-enabled
         # 在实际核实三项均已注册且带 hw_gpu 后动态生成；native 门无 AI 包构建（CTest 仅跑
-        # dualdn_api_disabled，未构建 ai_session_memory/dualdn_native），此处仅如实记录
-        # 原 native 门真包 dualdn_api 步骤在托管 VM 上不适用，三项均改由真实 Apple Silicon Mac 执行。
+        # dualdn_api_disabled，未构建 ai_session_memory/dualdn_native），此处按 runner.environment
+        # 如实记录 native 门真包 dualdn_api 不适用，三项均改由真实 Apple Silicon Mac 执行。
         if: success() && needs.changes.outputs.checks == 'native' && matrix.arch == 'arm64'
+        env:
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         shell: bash
         run: |
           mkdir -p build/ci
-          notice="NOT APPLICABLE ON HOSTED MACOS (no physical Apple Silicon GPU): real-package dualdn_api is not run on hosted macOS arm64 native (dualdn_api_disabled still runs in CTest; ai_session_memory and dualdn_native are not built in native) — run all three Core ML hardware tests (ai_session_memory, dualdn_native, dualdn_api) on a real Apple Silicon Mac via \`bash RawLabMac/tests/dualdn-api-package.sh\` (mandatory pre-release gate)."
+          : "${CI_RUNNER_ENVIRONMENT:=github-hosted}"
+          if [[ "$CI_RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            notice="NOT APPLICABLE ON LOCAL MACOS RUNNER (native gate does not build AI packages): real-package dualdn_api is not run on local macOS arm64 native (dualdn_api_disabled still runs in CTest; ai_session_memory and dualdn_native are not built in native) — run all three Core ML hardware tests (ai_session_memory, dualdn_native, dualdn_api) on a real Apple Silicon Mac via \`bash RawLabMac/tests/dualdn-api-package.sh\` (mandatory pre-release gate)."
+            heading="### Core ML AI Hardware Gate (Not Applicable on Local macOS Native)"
+            reason="This job ran on a local macOS runner, and \`native\` does not build AI packages or run the real-package \`dualdn_api\` Core ML test (**not applicable on local \`native\`** / 本地 \`native\` 门不适用; \`dualdn_api_disabled\` still runs in \`native\` CTest, and \`ai_session_memory\`/\`dualdn_native\` are not built in \`native\`)."
+          else
+            notice="NOT APPLICABLE ON HOSTED MACOS (no physical Apple Silicon GPU): real-package dualdn_api is not run on hosted macOS arm64 native (dualdn_api_disabled still runs in CTest; ai_session_memory and dualdn_native are not built in native) — run all three Core ML hardware tests (ai_session_memory, dualdn_native, dualdn_api) on a real Apple Silicon Mac via \`bash RawLabMac/tests/dualdn-api-package.sh\` (mandatory pre-release gate)."
+            heading="### Core ML AI Hardware Gate (Not Applicable on Hosted macOS)"
+            reason="Hosted macOS arm64 VMs have no physical GPU, so hosted \`native\` does not run the real-package \`dualdn_api\` Core ML test (**not applicable on hosted machines** / 托管机器上不适用; \`dualdn_api_disabled\` still runs in \`native\` CTest, and \`ai_session_memory\`/\`dualdn_native\` are not built in \`native\`)."
+          fi
           printf '%s\n' "$notice" | tee build/ci/macos-ai-hardware-gate.log
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
             {
-              echo "### Core ML AI Hardware Gate (Not Applicable on Hosted macOS)"
+              echo "$heading"
               echo ""
-              echo "Hosted macOS arm64 VMs have no physical GPU, so hosted \`native\` does not run the real-package \`dualdn_api\` Core ML test (**not applicable on hosted machines** / 托管机器上不适用; \`dualdn_api_disabled\` still runs in \`native\` CTest, and \`ai_session_memory\`/\`dualdn_native\` are not built in \`native\`)."
+              echo "$reason"
               echo ""
               echo "Run all three Core ML hardware tests (\`ai_session_memory\`, \`dualdn_native\`, \`dualdn_api\`) on a real Apple Silicon Mac before release:"
               echo ""
