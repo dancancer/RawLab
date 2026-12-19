@@ -2,12 +2,15 @@
 #include "core/edit_recipe_params.h"
 #include "core/gpu_execution_plan.h"
 #include "core/photo_gpu_stages.h"
+#include "core/photo_pipeline_stages.h"
 #include "core/pipeline_state.h"
 #include "core/render_params.h"
 #include "gpu/gpu_memory_budget.h"
 #include "gpu/stage_footprint.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <string>
 
@@ -186,10 +189,26 @@ void tierTable() {
         // 能分带的配方保持改动前的选择：单个 RGB 缓冲 722 MB > 512 MiB，仍走分带（总量虽然放得下）。
         {"A7RM5 heavy photo, 8 GiB", kHeavy, kA7RM5, &kSim8, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
         {"A7RM5 photo, 8 GiB", kPhoto, kA7RM5, &kSim8, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
-        // G9M2 的蒙版 72 B/px x 100 MP = 6.7 GiB，超过 6.4 GiB，又不能分带：等 G3/G4。
-        {"G9M2 mask, 8 GiB", kMask, kG9M2, &kSim8, GpuExecutionTier::Unsupported, GpuPlanLimit::ResidentTotal},
-        // G9M2 的污点修复只要 36 B/px = 3.4 GiB，按总量判断放得下。
+        // G9M2 的蒙版 72 B/px x 100 MP = 6.73 GiB 超过 6.4 GiB，G3 降为 T1（前段不含整幅 source，
+        // 仅 60 B/px = 5.63 GiB <= 6.4 GiB，后段分带）。
+        {"G9M2 mask, 8 GiB", kMask, kG9M2, &kSim8, GpuExecutionTier::PartialResident, GpuPlanLimit::ResidentTotal},
+        // G9M2 的蒙版 + 重配方：T0 需约 13.2 GiB，G3 在 T1 下仍只需前段 5.63 GiB <= 6.4 GiB。
+        {"G9M2 mask + heavy, 8 GiB", kMask.with(kHeavy), kG9M2, &kSim8, GpuExecutionTier::PartialResident,
+            GpuPlanLimit::ResidentTotal},
+        // G9M2 的蒙版在真实空闲 8 GB 卡（DXGI 7.5 GiB -> 常驻预算 6.0 GiB）同样由 T1 承接。
+        {"G9M2 mask, idle 8 GB card", kMask, kG9M2, &kIdle8, GpuExecutionTier::PartialResident,
+            GpuPlanLimit::ResidentTotal},
+        // A7RM5 蒙版 + 重配方：T0 约 8.0 GiB > 6.4 GiB，G3 降为 T1（约 3.40 GiB <= 6.4 GiB）。
+        {"A7RM5 mask + heavy, 8 GiB", kMask.with(kHeavy), kA7RM5, &kSim8, GpuExecutionTier::PartialResident,
+            GpuPlanLimit::ResidentTotal},
+        // G9M2 的污点修复只要 36 B/px = 3.4 GiB，按总量判断放得下；叠加重配方后 T0 约 9.9 GiB 超限，降为 T1（2.27 GiB）。
         {"G9M2 heal, 8 GiB", kHeal, kG9M2, &kSim8, GpuExecutionTier::Resident, GpuPlanLimit::None},
+        {"G9M2 heal + heavy, 8 GiB", kHeal.with(kHeavy), kG9M2, &kSim8, GpuExecutionTier::PartialResident,
+            GpuPlanLimit::ResidentTotal},
+        // IQ4（151 MP）：污点修复 + 重配方在 T1 仅需 24 B/px = 3.41 GiB <= 6.4 GiB；空间蒙版 T1 需 8.49 GiB，仍等 G4。
+        {"IQ4 heal + heavy, 8 GiB", kHeal.with(kHeavy), kIQ4, &kSim8, GpuExecutionTier::PartialResident,
+            GpuPlanLimit::ResidentTotal},
+        {"IQ4 mask, 8 GiB", kMask, kIQ4, &kSim8, GpuExecutionTier::Unsupported, GpuPlanLimit::ResidentTotal},
         {"G9M2 heavy photo, 8 GiB", kHeavy, kG9M2, &kSim8, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
         {"K-1 heavy photo, 8 GiB", kHeavy, kK1, &kSim8, GpuExecutionTier::Resident, GpuPlanLimit::None},
         {"K-1 mask, 8 GiB", kMask, kK1, &kSim8, GpuExecutionTier::Resident, GpuPlanLimit::None},
@@ -203,10 +222,11 @@ void tierTable() {
         // 但每个缓冲 416 MiB <= 512 MiB。
         {"K-1 mask, 8 GB card with 2 GiB DXGI budget", kMask, kK1, &kBusy8, GpuExecutionTier::Resident,
             GpuPlanLimit::None},
-        // 卡已被同进程其他设备占去一部分：A7RM5 蒙版 4.05 GiB 在空闲的 8 GB 卡上（上限 6 GiB）常驻，
-        // 占去 2.5 GiB 后（上限 4 GiB）不再放行；账本上自己上一次留下的 4.1 GiB 缓冲不挡下一次渲染。
+        // 卡已被同进程其他设备占去一部分：A7RM5 蒙版 4.05 GiB 在空闲 8 GB 卡上（上限 6 GiB）走 T0，
+        // 占去 2.5 GiB 后（上限 4 GiB）T0 超出但 T1（3.40 GiB）放得下；占去 4 GiB 后（上限 3.2 GiB）T1 也超出。
+        // 账本上自己上一次留下的 4.1 GiB 缓冲不挡下一次渲染。
         {"A7RM5 mask, idle 8 GB card", kMask, kA7RM5, &kIdle8, GpuExecutionTier::Resident, GpuPlanLimit::None},
-        {"A7RM5 mask, 8 GB card partly used", kMask, kA7RM5, &kUsed8, GpuExecutionTier::Unsupported,
+        {"A7RM5 mask, 8 GB card partly used", kMask, kA7RM5, &kUsed8, GpuExecutionTier::PartialResident,
             GpuPlanLimit::ResidentTotal},
         {"A7RM5 mask, 8 GB card holding its own buffers", kMask, kA7RM5, &kOwnLive8, GpuExecutionTier::Resident,
             GpuPlanLimit::None},
@@ -214,9 +234,14 @@ void tierTable() {
             GpuPlanLimit::ResidentTotal},
         {"A7RM5 heal, 8 GiB switch partly used", kHeal, kA7RM5, &kSim8Used, GpuExecutionTier::Resident,
             GpuPlanLimit::None},
-        // 4 GB 卡：A7RM5 蒙版 4.0 GiB 超过 2.8 GiB。
+        // 4 GB 卡：A7RM5 蒙版 T1 3.40 GiB 仍超过 2.8 GiB；污点修复 + 重配方 T0 6.0 GiB 超限，降为 T1（1.38 GiB）。
         {"A7RM5 mask, 4 GB", kMask, kA7RM5, &kCard4, GpuExecutionTier::Unsupported, GpuPlanLimit::ResidentTotal},
+        {"A7RM5 heal + heavy, 4 GB", kHeal.with(kHeavy), kA7RM5, &kCard4, GpuExecutionTier::PartialResident,
+            GpuPlanLimit::ResidentTotal},
         {"A7RM5 photo, 4 GB", kPhoto, kA7RM5, &kCard4, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
+        // 共享纹理输出绝不进 T1：8000x6000 + 重配方超过 8 GiB 预算时保持 Unsupported。
+        {"8000x6000 surface + heavy, 4 GB", kHeavy.with(S::SurfaceOutput), GpuPlanSize::uniform(8000, 6000), &kCard4,
+            GpuExecutionTier::Unsupported, GpuPlanLimit::ResidentTotal},
         // 核显：单资源 128 MiB，12 MP 的 RGB 缓冲 144 MB 放不下；能分带的照片按旧规则（16 MiB）分带。
         {"12 MP photo, iGPU", kPhoto, GpuPlanSize::uniform(4000, 3000), &kIgpu, GpuExecutionTier::Banded,
             GpuPlanLimit::LegacyBuffer},
@@ -280,6 +305,27 @@ void tierTable() {
         "banded plan peak is the band working set plus fixed fields");
     RAWLAB_CHECK(banded.haloRows == 32 && banded.globalPrecompute, "halo and global precompute follow the stages");
 
+    // G3 T1 部分常驻数值与主机中转门控核对。
+    const auto t1A7 = planGpuExecution(kMask.with(kHeavy), kA7RM5, kSim8);
+    RAWLAB_CHECK(t1A7.tier == GpuExecutionTier::PartialResident &&
+        t1A7.plannedPeakBytes == t1A7.partialResidentDeviceBytes &&
+        t1A7.partialResidentDeviceBytes < 3600 * kMiB &&
+        t1A7.partialResidentDeviceBytes * 2u < t1A7.residentDeviceBytes,
+        "A7RM5 mask + heavy T1 halves peak VRAM vs T0: " + gib(t1A7.partialResidentDeviceBytes) + " vs " +
+        gib(t1A7.residentDeviceBytes));
+    RAWLAB_CHECK(t1A7.partialHostTransferBytes == uint64_t(9504) * 6336 * 12,
+        "T1 host transfer equals one work-resolution RGB float frame");
+
+    const auto t1G9 = planGpuExecution(kMask, kG9M2, kSim8);
+    RAWLAB_CHECK(t1G9.tier == GpuExecutionTier::PartialResident &&
+        t1G9.partialResidentDeviceBytes > 5600 * kMiB && t1G9.partialResidentDeviceBytes < 5900 * kMiB,
+        "G9M2 100 MP mask fits 8 GiB in T1 at ~5.63 GiB: " + gib(t1G9.partialResidentDeviceBytes));
+    GpuMemoryBudget tightHost = kSim8;
+    tightHost.hostStagingBudgetBytes = 512 * kMiB;
+    const auto hostRejected = planGpuExecution(kMask, kG9M2, tightHost);
+    RAWLAB_CHECK(hostRejected.tier == GpuExecutionTier::Unsupported && hostRejected.limit == GpuPlanLimit::HostStaging,
+        "T1 rejects when partial host transfer exceeds hostStagingBudgetBytes");
+
     // 预算为 0 表示未知：任何一条常驻规则都不放行，能分带的分带，不能分带的不支持。
     const GpuMemoryBudget unknown{};
     RAWLAB_CHECK(planGpuExecution(kMask, kK1, unknown).tier == GpuExecutionTier::Unsupported,
@@ -322,7 +368,7 @@ void registryComplete() {
     for (size_t i = 0; i < kGpuStageCount; ++i) {
         const auto& stage = kGpuStageFootprints[i];
         RAWLAB_CHECK(stage.name != nullptr, "stage " + std::to_string(i) + " has a name");
-        RAWLAB_CHECK(((stage.residentGroups | stage.bandedGroups) >> kGpuBufferGroupCount) == 0,
+        RAWLAB_CHECK(((stage.residentGroups | stage.partialResidentGroups | stage.bandedGroups) >> kGpuBufferGroupCount) == 0,
             std::string(stage.name) + " references registered groups only");
     }
     for (size_t i = 0; i < kGpuBufferGroupCount; ++i) {
@@ -332,9 +378,14 @@ void registryComplete() {
             std::string(group.name) + ": largest buffer is part of the group");
     }
 
-    // 不能分带的阶段与 D3D11 原有的拒绝条件一致。
+    // 不能分带的阶段与 D3D11 原有的拒绝条件一致；共享纹理输出不支持 T1，污点修复与局部蒙版支持 T1。
     RAWLAB_CHECK(!gpuStageFootprint(S::SpotHeal).bandable && !gpuStageFootprint(S::LocalMasks).bandable &&
-        !gpuStageFootprint(S::SurfaceOutput).bandable, "pre-look stages and GPU surfaces need T0");
+        !gpuStageFootprint(S::SurfaceOutput).bandable, "pre-look stages and GPU surfaces cannot run T2 banded yet");
+    RAWLAB_CHECK(gpuStageFootprint(S::SpotHeal).partialResidentSupported &&
+        gpuStageFootprint(S::LocalMasks).partialResidentSupported &&
+        gpuStageFootprint(S::LocalMaskSpatial).partialResidentSupported &&
+        !gpuStageFootprint(S::SurfaceOutput).partialResidentSupported,
+        "pre-look stages support T1 partial residency while GPU surfaces stay T0-only");
 }
 
 // 每个占显存的渲染参数各自带出它的阶段（photoGpuStages 是渲染器和查询共用的唯一推导）。
@@ -375,8 +426,9 @@ void photoStages() {
     RAWLAB_CHECK(photoGpuStages(plain, true).has(S::Resize), "resize adds the resize buffer");
 }
 
-// “能否走 GPU”查询与渲染器对同一组编辑得出同一计划。60 MP、模拟 8 GiB、蒙版 + 重配方：渲染器按
-// 约 8 GiB > 6.4 GiB 拒绝（原因 14）；查询原先只算基础 + 蒙版阶段（约 4 GiB）会放行，Force 到渲染时才失败。
+// “能否走 GPU”查询与渲染器对同一组编辑得出同一计划。60 MP、模拟 8 GiB、蒙版 + 重配方：
+// T0 需约 8.0 GiB > 6.4 GiB，G3 降为 T1（约 3.4 GiB <= 6.4 GiB），查询与渲染器同步放行；
+// 151 MP 空间蒙版 + 重配方 T1 约 8.5 GiB > 6.4 GiB，两者同步拒绝。
 void queryMatchesRender() {
     RenderParams render = baseParams();
     applyHeavy(render);
@@ -406,11 +458,22 @@ void queryMatchesRender() {
 
     const auto renderPlan = planGpuExecution(renderStages, kA7RM5, kSim8);
     const auto queryPlan = planGpuExecution(sessionStages, kA7RM5, kSim8);
-    RAWLAB_CHECK(renderPlan.tier == GpuExecutionTier::Unsupported && renderPlan.limit == GpuPlanLimit::ResidentTotal &&
-        renderPlan.residentDeviceBytes > 7900 * kMiB,
-        "60 MP mask + heavy needs " + gib(renderPlan.residentDeviceBytes));
-    RAWLAB_CHECK(queryPlan.tier == renderPlan.tier && queryPlan.residentDeviceBytes == renderPlan.residentDeviceBytes,
-        "query plan " + gib(queryPlan.residentDeviceBytes) + " equals the render plan");
+    RAWLAB_CHECK(renderPlan.tier == GpuExecutionTier::PartialResident &&
+        renderPlan.limit == GpuPlanLimit::ResidentTotal &&
+        renderPlan.residentDeviceBytes > 7900 * kMiB &&
+        renderPlan.partialResidentDeviceBytes < 3600 * kMiB,
+        "60 MP mask + heavy steps down from T0 " + gib(renderPlan.residentDeviceBytes) + " to T1 " +
+        gib(renderPlan.partialResidentDeviceBytes));
+    RAWLAB_CHECK(queryPlan.tier == renderPlan.tier &&
+        queryPlan.partialResidentDeviceBytes == renderPlan.partialResidentDeviceBytes,
+        "query plan " + gib(queryPlan.partialResidentDeviceBytes) + " equals the render plan");
+
+    const auto iq4RenderPlan = planGpuExecution(renderStages, kIQ4, kSim8);
+    const auto iq4QueryPlan = planGpuExecution(sessionStages, kIQ4, kSim8);
+    RAWLAB_CHECK(iq4RenderPlan.tier == GpuExecutionTier::Unsupported &&
+        iq4RenderPlan.limit == GpuPlanLimit::ResidentTotal &&
+        iq4QueryPlan.tier == iq4RenderPlan.tier,
+        "151 MP spatial mask + heavy stays Unsupported in both render and query plans");
 }
 
 void ledger() {
@@ -487,7 +550,7 @@ void renderAndAccount(const HwRecipe& recipe, int w, int h, GpuExecutionTier exp
     const uint64_t peak = renderer.deviceMemoryPeakBytes();
     std::cout << recipe.name << " " << w << "x" << h << ": ok=" << outcome.succeeded()
               << " resident=" << renderer.lastRenderResident() << " plan=" << gpuExecutionTierName(plan.tier)
-              << " planned=" << (plan.residentDeviceBytes >> 20) << " MiB ledgerPeak=" << (peak >> 20)
+              << " planned=" << (plan.plannedPeakBytes >> 20) << " MiB ledgerPeak=" << (peak >> 20)
               << " MiB residentBudget=" << (budget.residentBudgetBytes >> 20) << " MiB maxBuffer="
               << (budget.maxBufferBytes >> 20) << " MiB message=" << outcome.message << std::endl;
     RAWLAB_REQUIRE(outcome.succeeded() && renderer.isHardwareAdapter(),
@@ -498,6 +561,16 @@ void renderAndAccount(const HwRecipe& recipe, int w, int h, GpuExecutionTier exp
             std::string(recipe.name) + " keeps the banded path");
         return;
     }
+    if (expected == GpuExecutionTier::PartialResident) {
+        RAWLAB_REQUIRE(!renderer.lastRenderResident() && plan.tier == GpuExecutionTier::PartialResident,
+            std::string(recipe.name) + " runs in T1 partial residency");
+        RAWLAB_REQUIRE(peak * 10u <= plan.plannedPeakBytes * 11u,
+            std::string(recipe.name) + ": T1 ledger peak exceeds the plan by more than 10%");
+        RAWLAB_REQUIRE(peak <= 7 * kGiB, std::string(recipe.name) + ": T1 ledger peak above the 7.0 GiB gate limit");
+        RAWLAB_REQUIRE(peak * 2u >= plan.plannedPeakBytes,
+            std::string(recipe.name) + ": T1 ledger saw less than half of the planned buffers");
+        return;
+    }
     RAWLAB_REQUIRE(renderer.lastRenderResident() && plan.tier == GpuExecutionTier::Resident,
         std::string(recipe.name) + " runs fully resident");
     RAWLAB_REQUIRE(peak * 10u <= plan.residentDeviceBytes * 11u,
@@ -505,6 +578,189 @@ void renderAndAccount(const HwRecipe& recipe, int w, int h, GpuExecutionTier exp
     RAWLAB_REQUIRE(peak <= 7 * kGiB, std::string(recipe.name) + ": ledger peak above the 7.0 GiB gate limit");
     RAWLAB_REQUIRE(peak * 2u >= plan.residentDeviceBytes,
         std::string(recipe.name) + ": ledger saw less than half of the planned buffers (allocation bypassed it?)");
+}
+
+struct Rgb8DiffStats {
+    int maxDn = 0;
+    double meanDn = 0.0;
+};
+
+Rgb8DiffStats compareRgb8(const ImageData& a, const ImageData& b) {
+    RAWLAB_REQUIRE(a.width == b.width && a.height == b.height && a.pixels.size() == b.pixels.size(),
+        "image dimensions match for parity comparison");
+    auto toU8 = [](float v) -> int {
+        return static_cast<int>(std::clamp(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f), 0l, 255l));
+    };
+    Rgb8DiffStats stats;
+    uint64_t sum = 0;
+    for (size_t i = 0; i < a.pixels.size(); ++i) {
+        const RGB& pa = a.pixels[i];
+        const RGB& pb = b.pixels[i];
+        RAWLAB_REQUIRE(std::isfinite(pa.r) && std::isfinite(pa.g) && std::isfinite(pa.b) &&
+            std::isfinite(pb.r) && std::isfinite(pb.g) && std::isfinite(pb.b), "finite pixels");
+        const int dr = std::abs(toU8(pa.r) - toU8(pb.r));
+        const int dg = std::abs(toU8(pa.g) - toU8(pb.g));
+        const int db = std::abs(toU8(pa.b) - toU8(pb.b));
+        stats.maxDn = std::max({stats.maxDn, dr, dg, db});
+        sum += static_cast<uint64_t>(dr + dg + db);
+    }
+    stats.meanDn = a.pixels.empty() ? 0.0 : double(sum) / double(a.pixels.size() * 3u);
+    return stats;
+}
+
+class ScopedSimVramEnv {
+public:
+    explicit ScopedSimVramEnv(uint64_t bytes) {
+        const char* prev = std::getenv(kSimulatedVramEnv);
+        if (prev) {
+            hadPrev_ = true;
+            prev_ = prev;
+        }
+        const std::string val = bytes > 0 ? std::to_string(bytes) : std::string();
+        _putenv_s(kSimulatedVramEnv, val.c_str());
+    }
+    ~ScopedSimVramEnv() {
+        _putenv_s(kSimulatedVramEnv, hadPrev_ ? prev_.c_str() : "");
+    }
+private:
+    bool hadPrev_ = false;
+    std::string prev_;
+};
+
+// G3 硬件回归（--d3d11 0）：
+// 1. T1 与 T0 逐像素一致（max <= 2 DN, mean <= 0.35）且峰值显存显著下降；
+// 2. SpotHeal + BasicToneV3 在 T0/T1/CPU 均于污点修复之后建基础色调场；
+// 3. DisplayBuffer + Calibration + BasicToneV3 在分带（T2）、T0 与 CPU 均于校准之后建场（统一顺序）。
+void testT1ParityPeakAndUnifiedBasicToneOrder() {
+    constexpr int w = 6000;
+    constexpr int h = 4000;
+    ImageData input = syntheticInput(w, h);
+    // 在中心放置一块高亮红斑，用来验证 SpotHeal 之后才建 BasicToneV3Field（避免斑点残留暗圈）。
+    for (int y = h / 2 - 60; y < h / 2 + 60; ++y) {
+        for (int x = w / 2 - 60; x < w / 2 + 60; ++x) {
+            input.at(x, y) = RGB(0.95f, 0.08f, 0.08f);
+        }
+    }
+
+    auto makeFullPreAndPostParams = []() {
+        RenderParams p = baseParams();
+        p.inputType = RenderInputType::Buffer;
+        p.displayInput = false;
+        p.intent = RenderIntent::Final;
+        p.processingVersion = ProcessingVersion::C5V2;
+        p.basicV3 = true;
+        p.basicTone = {-0.35f, 0.35f};
+        p.computeBasicToneFieldOnGpu = true;
+        p.basicToneGpuUnitWB = {1.0f, 1.0f, 1.0f};
+        p.basicToneGpuScalarExposure = 1.0f;
+        p.calibration.redHue = 14.0f;
+        p.calibration.blueSaturation = 18.0f;
+        p.defringe.purpleAmount = 6.0f;
+        p.sharpenV2.luminanceV2 = true;
+        applyHeavy(p);
+        applyMask(p);
+        applyHeal(p);
+        return p;
+    };
+
+    const RenderParams fullParams = makeFullPreAndPostParams();
+    ImageData outT0;
+    uint64_t peakT0 = 0;
+    uint64_t otherUsage = 0;
+    {
+        D3D11PhotoRenderer r0;
+        const auto o0 = r0.renderWithOutcome(input, ColorSpace::sRGB, fullParams, uint32_t(w), uint32_t(h), 1, outT0);
+        RAWLAB_REQUIRE(o0.succeeded() && r0.lastRenderResident() &&
+            r0.lastExecutionPlan().tier == GpuExecutionTier::Resident,
+            "T0 baseline render succeeded on 48 GB card: " + o0.message);
+        peakT0 = r0.deviceMemoryPeakBytes();
+        otherUsage = r0.memoryBudget().otherUsageBytes;
+        std::cout << "G3 parity T0 " << w << "x" << h << ": planned=" << (r0.lastExecutionPlan().plannedPeakBytes >> 20)
+                  << " MiB ledgerPeak=" << (peakT0 >> 20) << " MiB other=" << (otherUsage >> 20) << " MiB" << std::endl;
+    }
+
+    // 选择落在 T1（~1.42 GiB）与 T0（~3.67 GiB）正中的模拟显存，保证 legacy < 275 MiB 且 budget 约 2.2 GiB。
+    const uint64_t simBytes = std::clamp<uint64_t>(2800u * kMiB + otherUsage, 2800u * kMiB, 4200u * kMiB);
+    {
+        ScopedSimVramEnv simGuard(simBytes);
+        D3D11PhotoRenderer r1;
+        ImageData outT1;
+        const auto o1 = r1.renderWithOutcome(input, ColorSpace::sRGB, fullParams, uint32_t(w), uint32_t(h), 2, outT1);
+        const auto plan1 = r1.lastExecutionPlan();
+        const uint64_t peakT1 = r1.deviceMemoryPeakBytes();
+        std::cout << "G3 parity T1 " << w << "x" << h << " (sim=" << (simBytes >> 20) << " MiB): ok=" << o1.succeeded()
+                  << " tier=" << gpuExecutionTierName(plan1.tier) << " planned=" << (plan1.plannedPeakBytes >> 20)
+                  << " MiB ledgerPeak=" << (peakT1 >> 20) << " MiB message=" << o1.message << std::endl;
+        RAWLAB_REQUIRE(o1.succeeded() && !r1.lastRenderResident() && plan1.tier == GpuExecutionTier::PartialResident,
+            "T1 partial residency render succeeded under simulated budget: " + o1.message);
+        RAWLAB_REQUIRE(peakT1 * 10u <= plan1.plannedPeakBytes * 11u,
+            "T1 parity render ledger peak within 1.1x of plan");
+        RAWLAB_REQUIRE(peakT1 * 10u < peakT0 * 6u,
+            "T1 peak VRAM drops by >40% vs T0 (" + std::to_string(peakT1 >> 20) + " vs " +
+            std::to_string(peakT0 >> 20) + " MiB)");
+        const auto diff = compareRgb8(outT0, outT1);
+        std::cout << "G3 parity T1 vs T0 full-chain: maxDn=" << diff.maxDn << " meanDn=" << diff.meanDn << std::endl;
+        RAWLAB_REQUIRE(diff.maxDn <= 2 && diff.meanDn <= 0.35,
+            "T1 vs T0 full-chain parity within viewport ROI tolerance (max<=2, mean<=0.35)");
+    }
+
+    // 统一基础色调场建场顺序（DisplayBuffer + 强校准 + BasicToneV3）：
+    // D3D11 分带（T2）、D3D11 常驻（T0）与 CPU 参考链均应在校准之后建场，三者一致 <= 2 DN, mean <= 0.35。
+    RenderParams calParams = baseParams();
+    calParams.inputType = RenderInputType::DisplayBuffer;
+    calParams.displayInput = true;
+    calParams.intent = RenderIntent::Final;
+    calParams.processingVersion = ProcessingVersion::C5V2;
+    calParams.basicV3 = true;
+    calParams.basicTone = {-0.65f, 0.65f};
+    calParams.computeBasicToneFieldOnGpu = true;
+    calParams.basicToneGpuAfterCalibration = true;
+    calParams.basicToneGpuUnitWB = {1.0f, 1.0f, 1.0f};
+    calParams.basicToneGpuScalarExposure = 1.0f;
+    calParams.calibration.redHue = 45.0f;
+    calParams.calibration.redSaturation = 65.0f;
+    calParams.calibration.greenSaturation = -55.0f;
+    calParams.calibration.blueHue = -45.0f;
+
+    ImageData cpuCalRef = input;
+    {
+        RenderParams cpuRp = calParams;
+        cpuRp.computeBasicToneFieldOnGpu = false;
+        CpuStagePass pass{};
+        pass.basicV3 = true;
+        pass.basicTone = calParams.basicTone;
+        pass.displayInput = true;
+        pass.analysisWidth = w;
+        pass.analysisHeight = h;
+        pass.lookConfig.mode = GpuMode::Off;
+        RAWLAB_REQUIRE(runCpuStageChain(cpuCalRef, cpuRp, pass) == RenderStatus::Ok,
+            "CPU DisplayBuffer+Calibration+BasicToneV3 reference succeeded");
+    }
+    ImageData t0CalOut;
+    {
+        D3D11PhotoRenderer r0;
+        const auto o0 = r0.renderWithOutcome(input, ColorSpace::sRGB, calParams, uint32_t(w), uint32_t(h), 3, t0CalOut);
+        RAWLAB_REQUIRE(o0.succeeded() && r0.lastExecutionPlan().tier == GpuExecutionTier::Resident,
+            "D3D11 T0 DisplayBuffer+Calibration+BasicToneV3 succeeded: " + o0.message);
+        const auto d0 = compareRgb8(t0CalOut, cpuCalRef);
+        std::cout << "G3 BasicTone order T0 vs CPU: maxDn=" << d0.maxDn << " meanDn=" << d0.meanDn << std::endl;
+        RAWLAB_REQUIRE(d0.maxDn <= 2 && d0.meanDn <= 0.35,
+            "D3D11 T0 DisplayBuffer+Calibration+BasicToneV3 matches CPU post-calibration field order");
+    }
+    {
+        ScopedSimVramEnv simGuard(simBytes);
+        D3D11PhotoRenderer r2;
+        ImageData t2CalOut;
+        const auto o2 = r2.renderWithOutcome(input, ColorSpace::sRGB, calParams, uint32_t(w), uint32_t(h), 4, t2CalOut);
+        RAWLAB_REQUIRE(o2.succeeded() && r2.lastExecutionPlan().tier == GpuExecutionTier::Banded,
+            "D3D11 Banded DisplayBuffer+Calibration+BasicToneV3 succeeded: " + o2.message);
+        const auto d2Cpu = compareRgb8(t2CalOut, cpuCalRef);
+        const auto d2T0 = compareRgb8(t2CalOut, t0CalOut);
+        std::cout << "G3 BasicTone order Banded vs CPU: maxDn=" << d2Cpu.maxDn << " meanDn=" << d2Cpu.meanDn
+                  << " | Banded vs T0: maxDn=" << d2T0.maxDn << " meanDn=" << d2T0.meanDn << std::endl;
+        RAWLAB_REQUIRE(d2Cpu.maxDn <= 2 && d2Cpu.meanDn <= 0.35 && d2T0.maxDn <= 2 && d2T0.meanDn <= 0.35,
+            "D3D11 Banded DisplayBuffer+Calibration+BasicToneV3 matches CPU and T0 post-calibration field order");
+    }
 }
 
 // 建设备之后才出现的同进程占用也要算进预算：A 先建好设备，B（另一台设备，账本各自独立）随后把
@@ -542,6 +798,11 @@ int testD3d11(uint64_t cap) {
         {"photo", nullptr}, {"heavy", applyHeavy}, {"mask", applyMask}, {"heal", applyHeal}};
     for (const auto& recipe : recipes) renderAndAccount(recipe, 6000, 4000, GpuExecutionTier::Resident);
     std::cout << "PASS ledger peak within 1.1x of the T0 plan at 6000x4000" << std::endl;
+    if (cap == 0u) {
+        testT1ParityPeakAndUnifiedBasicToneOrder();
+        std::cout << "PASS T1 vs T0 parity (<=2 DN, mean<=0.35), peak VRAM reduction, and unified BasicTone order"
+                  << std::endl;
+    }
     if (cap == 8 * kGiB) {
         // G2：模拟 8 GiB 下 A7RM5 尺寸（60 MP）的蒙版（含空间操作）和污点修复按总量放得下，改为整幅常驻；
         // 旧的“每个缓冲 <= 显存 / 16 = 512 MiB”规则会以回退原因 14 拒绝。
@@ -549,6 +810,14 @@ int testD3d11(uint64_t cap) {
             renderAndAccount(recipe, 9504, 6336, GpuExecutionTier::Resident);
         }
         std::cout << "PASS 60 MP mask and heal stay resident under the 8 GiB switch" << std::endl;
+        // G3：60 MP 蒙版 + 重配方、100 MP 蒙版、100 MP 污点修复 + 重配方在 8 GiB 模拟预算下走 T1 部分常驻。
+        auto applyMaskHeavy = [](RenderParams& p) { applyHeavy(p); applyMask(p); };
+        auto applyHealHeavy = [](RenderParams& p) { applyHeavy(p); applyHeal(p); };
+        renderAndAccount(HwRecipe{"mask+heavy", applyMaskHeavy}, 9504, 6336, GpuExecutionTier::PartialResident);
+        renderAndAccount(HwRecipe{"mask", applyMask}, 11552, 8672, GpuExecutionTier::PartialResident);
+        renderAndAccount(HwRecipe{"heal+heavy", applyHealHeavy}, 11552, 8672, GpuExecutionTier::PartialResident);
+        std::cout << "PASS 60 MP mask+heavy, 100 MP mask, and 100 MP heal+heavy run in T1 under the 8 GiB switch"
+                  << std::endl;
         // 能分带的重配方保持改动前的分带选择。
         renderAndAccount(HwRecipe{"heavy", applyHeavy}, 9504, 6336, GpuExecutionTier::Banded);
         std::cout << "PASS 60 MP heavy photo keeps the banded path under the 8 GiB switch" << std::endl;

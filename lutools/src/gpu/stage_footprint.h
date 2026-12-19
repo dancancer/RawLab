@@ -168,11 +168,13 @@ static_assert(kGpuStageCount <= 64, "GpuStageSet stores stages in a 64-bit mask"
 struct GpuStageFootprint {
     GpuStage stage;
     const char* name;
-    uint64_t residentGroups;  // 整幅常驻时需要的缓冲组
-    uint64_t bandedGroups;    // 走现有分带路径时额外常驻的整幅或固定缓冲组
-    bool bandable;            // 现有分带路径能否执行
-    uint32_t haloRows;        // 分带时上下各需多读的行数（pipeline_roi.cpp 的 halo 上界）
-    bool globalPrecompute;    // 需要先看整幅图（分析图、噪声估计、色调场等）
+    uint64_t residentGroups;        // 整幅常驻（T0）时需要的缓冲组
+    uint64_t partialResidentGroups; // 部分常驻（T1）前段线性期常驻的缓冲组
+    uint64_t bandedGroups;          // 走分带路径（T2 或 T1 后段）时额外常驻的整幅或固定缓冲组
+    bool bandable;                  // 现有分带路径（T2）能否执行
+    bool partialResidentSupported;  // 能否在 T1（前段常驻 + 后段分带）执行；共享纹理输出不支持
+    uint32_t haloRows;              // 分带时上下各需多读的行数（pipeline_roi.cpp 的 halo 上界）
+    bool globalPrecompute;          // 需要先看整幅图（分析图、噪声估计、色调场等）
 };
 
 namespace footprint_detail {
@@ -184,41 +186,47 @@ inline constexpr std::array<GpuStageFootprint, kGpuStageCount> kGpuStageFootprin
     using G = GpuBufferGroup;
     using S = GpuStage;
     return std::array<GpuStageFootprint, kGpuStageCount>{{
+        // T1 前段通过分带流式上传输入到 processing[0]（不分配整幅 source），读回也用 16 MiB 分块 staging。
         {S::Core, "core", g(G::Source) | g(G::PingPong) | g(G::ReadbackStaging) | g(G::SmallTables),
-            g(G::SmallTables), true, 0, false},
-        {S::Resize, "resize", g(G::Resized), 0, true, 2, false},
-        {S::DirectUint8Output, "direct uint8 output", g(G::DirectUint8), 0, true, 0, false},
+            g(G::PingPong) | g(G::SmallTables), g(G::SmallTables), true, true, 0, false},
+        {S::Resize, "resize", g(G::Resized), 0, 0, true, true, 2, false},
+        {S::DirectUint8Output, "direct uint8 output", g(G::DirectUint8), 0, 0, true, true, 0, false},
         // 共享纹理输出只在整幅常驻路径实现（原“Image exceeds Direct3D 11 resident surface budget”）。
-        {S::SurfaceOutput, "gpu surface output", g(G::SurfaceTarget), 0, false, 0, false},
-        {S::Detail, "detail", 0, 0, true, 16, false},
-        {S::Wavelet, "wavelet", g(G::FilterPool), g(G::FilterPool), true, 268, false},
-        // 分带时色度降噪走 CPU 编排的滤镜图（applyChromaDenoiseWorking），显存在滤镜池里。
+        {S::SurfaceOutput, "gpu surface output", g(G::SurfaceTarget), g(G::SurfaceTarget), 0, false, false, 0, false},
+        {S::Detail, "detail", 0, 0, 0, true, true, 16, false},
+        // 小波若在照片渲染前运行于同一设备，滤镜池（64 MiB）在 T1 前段期间仍处于设备账本上。
+        {S::Wavelet, "wavelet", g(G::FilterPool), g(G::FilterPool), g(G::FilterPool), true, true, 268, false},
+        // 分带及 T1 后段时色度降噪走 CPU 编排的滤镜图（applyChromaDenoiseWorking），显存在滤镜池里。
         {S::ChromaDenoise, "chroma denoise", g(G::ChromaWork) | g(G::ChromaGuided) | g(G::ChromaPatches),
-            g(G::FilterPool), true, 32, true},
-        {S::ChromaCandidate, "chroma candidate", g(G::ChromaCandidate), 0, true, 32, true},
-        {S::Effects, "effects", 0, 0, true, 0, false},
-        {S::FilmOptics, "film optics", g(G::FilmOpticsProxy), g(G::FilmOpticsProxy), true, 0, true},
-        {S::Hsl, "hsl", 0, 0, true, 0, false},
-        {S::ToneControls, "tone controls", 0, 0, true, 0, false},
-        {S::Atmosphere, "dehaze/clarity", g(G::AtmosphereFields), g(G::AtmosphereFields), true, 0, true},
-        {S::Texture, "texture", g(G::SpatialAux1), 0, true, 14, false},
-        {S::BasicTone, "basic tone", g(G::ToneField), g(G::ToneField), true, 0, true},
-        {S::BasicControls, "basic controls", 0, 0, true, 0, false},
-        {S::ColorGrading, "color grading", 0, 0, true, 0, false},
-        {S::Calibration, "calibration", 0, 0, true, 0, false},
-        {S::BwMixer, "bw mixer", 0, 0, true, 0, false},
-        {S::PointColor, "point color", 0, 0, true, 0, false},
-        {S::SelectiveColor, "selective color", 0, 0, true, 0, false},
-        {S::Geometry, "geometry", g(G::GeometryOut), 0, true, 4, false},
-        {S::MasterCurve, "master curve", 0, 0, true, 0, false},
-        {S::ChannelCurves, "channel curves", 0, 0, true, 0, false},
-        {S::Defringe, "defringe", 0, 0, true, 4, false},
-        {S::SharpenV2Luminance, "sharpen v2", g(G::SpatialAux1) | g(G::SpatialAux2), 0, true, 12, false},
-        {S::Analog, "analog", g(G::AnalogEngine), g(G::AnalogEngine) | g(G::AnalogFrames), true, 0, true},
-        // 污点修复与局部蒙版只在整幅常驻路径实现（原“Pre-look linear stages require full ... resident buffers”）。
-        {S::SpotHeal, "spot heal", 0, 0, false, 68, false},
-        {S::LocalMasks, "local masks", 0, 0, false, 128, false},
-        {S::LocalMaskSpatial, "local mask spatial ops", g(G::LocalMaskWork), 0, false, 128, false},
+            0, g(G::FilterPool), true, true, 32, true},
+        {S::ChromaCandidate, "chroma candidate", g(G::ChromaCandidate), 0, 0, true, true, 32, true},
+        {S::Effects, "effects", 0, 0, 0, true, true, 0, false},
+        {S::FilmOptics, "film optics", g(G::FilmOpticsProxy), 0, g(G::FilmOpticsProxy), true, true, 0, true},
+        {S::Hsl, "hsl", 0, 0, 0, true, true, 0, false},
+        {S::ToneControls, "tone controls", 0, 0, 0, true, true, 0, false},
+        {S::Atmosphere, "dehaze/clarity", g(G::AtmosphereFields), 0, g(G::AtmosphereFields), true, true, 0, true},
+        {S::Texture, "texture", g(G::SpatialAux1), 0, 0, true, true, 14, false},
+        // 基础色调场在 T1 前段线性阶段（污点修复之后）构建并应用。
+        {S::BasicTone, "basic tone", g(G::ToneField), g(G::ToneField), g(G::ToneField), true, true, 0, true},
+        {S::BasicControls, "basic controls", 0, 0, 0, true, true, 0, false},
+        {S::ColorGrading, "color grading", 0, 0, 0, true, true, 0, false},
+        {S::Calibration, "calibration", 0, 0, 0, true, true, 0, false},
+        {S::BwMixer, "bw mixer", 0, 0, 0, true, true, 0, false},
+        {S::PointColor, "point color", 0, 0, 0, true, true, 0, false},
+        {S::SelectiveColor, "selective color", 0, 0, 0, true, true, 0, false},
+        {S::Geometry, "geometry", g(G::GeometryOut), 0, 0, true, true, 4, false},
+        {S::MasterCurve, "master curve", 0, 0, 0, true, true, 0, false},
+        {S::ChannelCurves, "channel curves", 0, 0, 0, true, true, 0, false},
+        {S::Defringe, "defringe", 0, 0, 0, true, true, 4, false},
+        {S::SharpenV2Luminance, "sharpen v2", g(G::SpatialAux1) | g(G::SpatialAux2), 0, 0, true, true, 12, false},
+        // Analog 扩散在前段运行，胶片模拟在后段运行（bandedGroups 含 AnalogEngine | AnalogFrames）。
+        {S::Analog, "analog", g(G::AnalogEngine), g(G::AnalogEngine), g(G::AnalogEngine) | g(G::AnalogFrames),
+            true, true, 0, true},
+        // 污点修复与局部蒙版在 T0 整幅常驻或 T1 前段常驻路径执行；G4 再支持 T2 分带。
+        {S::SpotHeal, "spot heal", 0, 0, 0, false, true, 68, false},
+        {S::LocalMasks, "local masks", 0, 0, 0, false, true, 128, false},
+        {S::LocalMaskSpatial, "local mask spatial ops", g(G::LocalMaskWork), g(G::LocalMaskWork), 0,
+            false, true, 128, false},
     }};
 }();
 
