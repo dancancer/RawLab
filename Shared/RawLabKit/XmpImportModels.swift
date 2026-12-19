@@ -53,6 +53,41 @@ public struct XmpSkippedItem: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public struct XmpWarningItem: Codable, Equatable, Identifiable, Sendable {
+    public let code: String
+    public let detail: String
+
+    public var id: String { code }
+
+    public init(code: String, detail: String = "") {
+        self.code = code
+        self.detail = detail
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case code, detail
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.code = try container.decode(String.self, forKey: .code)
+        self.detail = try container.decodeIfPresent(String.self, forKey: .detail) ?? ""
+    }
+
+    public var localizedMessage: String {
+        switch code {
+        case "raw_only_white_balance":
+            return L10n.text("包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。")
+        case "tone_curve_adjusted_approximate":
+            return L10n.text("色调曲线已近似调整（超过 33 点重采样或非单调过冲钳制）。")
+        case "enhanced_profile_companion_parameters":
+            return L10n.text("Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。")
+        default:
+            return detail.isEmpty ? code : detail
+        }
+    }
+}
+
 public struct XmpLookTableMetadata: Codable, Equatable, Sendable {
     public let hueDivisions: Int
     public let satDivisions: Int
@@ -92,6 +127,7 @@ public struct XmpImportReport: Codable, Equatable {
     public let kind: XmpImportKind
     public let kindCode: Int
     public let profileName: String?
+    public let dcTitle: String?
     public let group: String?
     public let uuid: String?
     public let copyright: String?
@@ -111,12 +147,14 @@ public struct XmpImportReport: Codable, Equatable {
     public let mappedFields: [String]
     public let skippedItems: [XmpSkippedItem]
     public let warnings: [String]
+    public let warningItems: [XmpWarningItem]
     public let sidecarWritten: Bool
 
     enum CodingKeys: String, CodingKey {
         case schema, kind, group, uuid, copyright, warnings
         case kindCode = "kind_code"
         case profileName = "profile_name"
+        case dcTitle = "dc_title"
         case presetType = "preset_type"
         case processVersion = "process_version"
         case supportsAmount = "supports_amount"
@@ -132,7 +170,38 @@ public struct XmpImportReport: Codable, Equatable {
         case presetPayload = "preset_payload"
         case mappedFields = "mapped_fields"
         case skippedItems = "skipped_items"
+        case warningItems = "warning_items"
         case sidecarWritten = "sidecar_written"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.schema = try container.decode(String.self, forKey: .schema)
+        self.kind = try container.decode(XmpImportKind.self, forKey: .kind)
+        self.kindCode = try container.decode(Int.self, forKey: .kindCode)
+        self.profileName = try container.decodeIfPresent(String.self, forKey: .profileName)
+        self.dcTitle = try container.decodeIfPresent(String.self, forKey: .dcTitle)
+        self.group = try container.decodeIfPresent(String.self, forKey: .group)
+        self.uuid = try container.decodeIfPresent(String.self, forKey: .uuid)
+        self.copyright = try container.decodeIfPresent(String.self, forKey: .copyright)
+        self.presetType = try container.decodeIfPresent(String.self, forKey: .presetType)
+        self.processVersion = try container.decodeIfPresent(String.self, forKey: .processVersion)
+        self.supportsAmount = try container.decode(Bool.self, forKey: .supportsAmount)
+        self.supportsMonochrome = try container.decode(Bool.self, forKey: .supportsMonochrome)
+        self.defaultAmount = try container.decode(Double.self, forKey: .defaultAmount)
+        self.hasLookTable = try container.decode(Bool.self, forKey: .hasLookTable)
+        self.hasRgbTable = try container.decode(Bool.self, forKey: .hasRgbTable)
+        self.lookTable = try container.decodeIfPresent(XmpLookTableMetadata.self, forKey: .lookTable)
+        self.rgbTable = try container.decodeIfPresent(XmpRgbTableMetadata.self, forKey: .rgbTable)
+        self.cubeContractState = try container.decodeIfPresent(Int.self, forKey: .cubeContractState)
+        self.sourceBytes = try container.decodeIfPresent(UInt64.self, forKey: .sourceBytes)
+        self.sourceSHA256 = try container.decodeIfPresent(String.self, forKey: .sourceSHA256)
+        self.presetPayload = try container.decodeIfPresent(AdjustmentTransferPayload.self, forKey: .presetPayload)
+        self.mappedFields = try container.decode([String].self, forKey: .mappedFields)
+        self.skippedItems = try container.decode([XmpSkippedItem].self, forKey: .skippedItems)
+        self.warnings = try container.decodeIfPresent([String].self, forKey: .warnings) ?? []
+        self.warningItems = try container.decodeIfPresent([XmpWarningItem].self, forKey: .warningItems) ?? []
+        self.sidecarWritten = try container.decode(Bool.self, forKey: .sidecarWritten)
     }
 
     public init(
@@ -140,6 +209,7 @@ public struct XmpImportReport: Codable, Equatable {
         kind: XmpImportKind,
         kindCode: Int = 0,
         profileName: String? = nil,
+        dcTitle: String? = nil,
         group: String? = nil,
         uuid: String? = nil,
         copyright: String? = nil,
@@ -159,12 +229,14 @@ public struct XmpImportReport: Codable, Equatable {
         mappedFields: [String] = [],
         skippedItems: [XmpSkippedItem] = [],
         warnings: [String] = [],
+        warningItems: [XmpWarningItem] = [],
         sidecarWritten: Bool = false
     ) {
         self.schema = schema
         self.kind = kind
         self.kindCode = kindCode
         self.profileName = profileName
+        self.dcTitle = dcTitle
         self.group = group
         self.uuid = uuid
         self.copyright = copyright
@@ -184,6 +256,7 @@ public struct XmpImportReport: Codable, Equatable {
         self.mappedFields = mappedFields
         self.skippedItems = skippedItems
         self.warnings = warnings
+        self.warningItems = warningItems
         self.sidecarWritten = sidecarWritten
     }
 
@@ -198,20 +271,10 @@ public struct XmpImportReport: Codable, Equatable {
     }
 
     public var localizedWarnings: [String] {
-        warnings.map(Self.localizeWarning)
-    }
-
-    public static func localizeWarning(_ warning: String) -> String {
-        switch warning {
-        case "RAW-only white balance (color.white_balance.mode=temperature) requires a RAW target":
-            return L10n.text("包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。")
-        case "ToneCurvePV2012 adjusted (approximate: >33-point decimation or monotone overshoot clamping)":
-            return L10n.text("色调曲线已近似调整（超过 33 点重采样或非单调过冲钳制）。")
-        case "Enhanced Profile companion crs:Parameters adjustments are not baked into the standalone .cube LUT":
-            return L10n.text("Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。")
-        default:
-            return warning
+        if !warningItems.isEmpty {
+            return warningItems.map(\.localizedMessage)
         }
+        return warnings
     }
 
     public func resolvedDisplayName(
@@ -223,8 +286,8 @@ public struct XmpImportReport: Codable, Equatable {
             let trimmed = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { return trimmed }
         }
-        if let dcTitle {
-            let trimmed = dcTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let effectiveTitle = dcTitle ?? self.dcTitle {
+            let trimmed = effectiveTitle.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { return trimmed }
         }
         if let stem = sourceURL?.deletingPathExtension().lastPathComponent
@@ -237,111 +300,6 @@ public struct XmpImportReport: Codable, Equatable {
             if !stem.isEmpty { return stem }
         }
         return L10n.text("未命名 XMP")
-    }
-
-    /// 仅在原生 XMP 解析已通过安全与结构校验后调用，用于提取 `dc:title` 作为名称回退。
-    public static func extractDcTitle(from xmlData: Data) -> String? {
-        guard !xmlData.isEmpty, xmlData.count <= 16 * 1024 * 1024 else { return nil }
-        let parser = DcTitleParser()
-        let xmlParser = XMLParser(data: xmlData)
-        xmlParser.shouldResolveExternalEntities = false
-        xmlParser.shouldProcessNamespaces = true
-        xmlParser.delegate = parser
-        let parsed = xmlParser.parse()
-        if let title = parser.resolvedTitle {
-            return title
-        }
-        return parsed ? parser.resolvedTitle : nil
-    }
-}
-
-private final class DcTitleParser: NSObject, XMLParserDelegate {
-    private static let dcNamespace = "http://purl.org/dc/elements/1.1/"
-    private static let rdfNamespace = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
-
-    private var insideTitle = false
-    private var titleDepth = 0
-    private var currentDepth = 0
-    private var insideLi = false
-    private var currentLiLang: String?
-    private var currentText = ""
-    private var directTitleText = ""
-    private var candidates: [(lang: String?, text: String)] = []
-
-    var resolvedTitle: String? {
-        if let defaultCandidate = candidates.first(where: { $0.lang?.lowercased() == "x-default" }) {
-            return defaultCandidate.text
-        }
-        if let first = candidates.first {
-            return first.text
-        }
-        let trimmed = directTitleText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
-    func parser(
-        _ parser: XMLParser,
-        didStartElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName qName: String?,
-        attributes attributeDict: [String: String] = [:]
-    ) {
-        currentDepth += 1
-        let isTitle = elementName == "title" &&
-            (namespaceURI == Self.dcNamespace || qName?.hasPrefix("dc:") == true)
-        if !insideTitle && isTitle {
-            insideTitle = true
-            titleDepth = currentDepth
-            directTitleText = ""
-            return
-        }
-        if insideTitle {
-            let isLi = elementName == "li" &&
-                (namespaceURI == Self.rdfNamespace || qName?.hasPrefix("rdf:") == true || qName == "li")
-            if isLi {
-                insideLi = true
-                currentLiLang = attributeDict["xml:lang"] ?? attributeDict["lang"]
-                currentText = ""
-            }
-        }
-    }
-
-    func parser(_ parser: XMLParser, foundCharacters string: String) {
-        guard insideTitle else { return }
-        if insideLi {
-            currentText.append(string)
-        } else {
-            directTitleText.append(string)
-        }
-    }
-
-    func parser(
-        _ parser: XMLParser,
-        didEndElement elementName: String,
-        namespaceURI: String?,
-        qualifiedName qName: String?
-    ) {
-        if insideTitle {
-            let isLi = elementName == "li" &&
-                (namespaceURI == Self.rdfNamespace || qName?.hasPrefix("rdf:") == true || qName == "li")
-            if insideLi && isLi {
-                let trimmed = currentText.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    candidates.append((currentLiLang, trimmed))
-                }
-                insideLi = false
-                currentLiLang = nil
-                currentText = ""
-            }
-            if currentDepth == titleDepth {
-                insideTitle = false
-                titleDepth = 0
-                if resolvedTitle != nil {
-                    parser.abortParsing()
-                }
-            }
-        }
-        currentDepth -= 1
     }
 }
 

@@ -1,8 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Text.Json;
-using System.Xml;
 
 namespace RawLab.Windows;
 
@@ -34,6 +32,20 @@ internal sealed record XmpSkippedItem(string Key, string Reason, string Detail)
     };
 }
 
+internal sealed record XmpWarningItem(string Code, string Detail = "")
+{
+    internal string LocalizedMessage => Code switch
+    {
+        "raw_only_white_balance" =>
+            Loc.Text("包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。"),
+        "tone_curve_adjusted_approximate" =>
+            Loc.Text("色调曲线已近似调整（超过 33 点重采样或非单调过冲钳制）。"),
+        "enhanced_profile_companion_parameters" =>
+            Loc.Text("Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。"),
+        _ => string.IsNullOrEmpty(Detail) ? Code : Detail
+    };
+}
+
 internal sealed record XmpLookTableMetadata(
     int HueDivisions,
     int SatDivisions,
@@ -56,6 +68,7 @@ internal sealed record XmpImportReport(
     XmpImportKind Kind,
     int KindCode,
     string? ProfileName,
+    string? DcTitle,
     string? Group,
     string? Uuid,
     string? Copyright,
@@ -75,34 +88,24 @@ internal sealed record XmpImportReport(
     IReadOnlyList<string> MappedFields,
     IReadOnlyList<XmpSkippedItem> SkippedItems,
     IReadOnlyList<string> Warnings,
+    IReadOnlyList<XmpWarningItem> WarningItems,
     bool SidecarWritten)
 {
-    private const string DcNamespace = "http://purl.org/dc/elements/1.1/";
-    private const string RdfNamespace = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
-
     internal bool HasRawOnlyWhiteBalance =>
         PresetPayload?.Source.IsRaw == true &&
         AdjustmentPayload.Text(PresetPayload[AdjustmentField.WhiteBalanceMode]) == "temperature";
 
-    internal IReadOnlyList<string> LocalizedWarnings => Warnings.Select(LocalizeWarning).ToArray();
-
-    internal static string LocalizeWarning(string warning) => warning switch
-    {
-        "RAW-only white balance (color.white_balance.mode=temperature) requires a RAW target" =>
-            Loc.Text("包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。"),
-        "ToneCurvePV2012 adjusted (approximate: >33-point decimation or monotone overshoot clamping)" =>
-            Loc.Text("色调曲线已近似调整（超过 33 点重采样或非单调过冲钳制）。"),
-        "Enhanced Profile companion crs:Parameters adjustments are not baked into the standalone .cube LUT" =>
-            Loc.Text("Enhanced Profile 附带的滑块参数（crs:Parameters）不会烘焙到独立 LUT 中。"),
-        _ => warning
-    };
+    internal IReadOnlyList<string> LocalizedWarnings => WarningItems.Count > 0
+        ? WarningItems.Select(w => w.LocalizedMessage).ToArray()
+        : Warnings;
 
     internal string ResolvedDisplayName(string? dcTitle = null, string? sourcePath = null, string? sourceName = null)
     {
         if (!string.IsNullOrWhiteSpace(ProfileName))
             return ProfileName.Trim();
-        if (!string.IsNullOrWhiteSpace(dcTitle))
-            return dcTitle.Trim();
+        var effectiveTitle = dcTitle ?? DcTitle;
+        if (!string.IsNullOrWhiteSpace(effectiveTitle))
+            return effectiveTitle.Trim();
         if (!string.IsNullOrWhiteSpace(sourcePath))
         {
             var stem = Path.GetFileNameWithoutExtension(sourcePath).Trim();
@@ -114,118 +117,6 @@ internal sealed record XmpImportReport(
             if (stem.Length > 0) return stem;
         }
         return Loc.Text("未命名 XMP");
-    }
-
-    // 仅在原生 XMP 解析已通过安全与结构校验后调用，用于提取 dc:title 作为名称回退。
-    internal static string? ExtractDcTitle(byte[]? xmlBytes)
-    {
-        if (xmlBytes == null || xmlBytes.Length == 0 || xmlBytes.Length > XmpImporter.MaxXmpBytes)
-            return null;
-
-        var settings = new XmlReaderSettings
-        {
-            DtdProcessing = DtdProcessing.Prohibit,
-            XmlResolver = null,
-            IgnoreComments = true,
-            IgnoreProcessingInstructions = true,
-            MaxCharactersInDocument = XmpImporter.MaxXmpBytes,
-        };
-
-        try
-        {
-            using var stream = new MemoryStream(xmlBytes, writable: false);
-            using var reader = XmlReader.Create(stream, settings);
-            var insideTitle = false;
-            var titleDepth = 0;
-            var insideLi = false;
-            string? currentLiLang = null;
-            var currentLiText = new StringBuilder();
-            var directTitleText = new StringBuilder();
-            var candidates = new List<(string? Lang, string Text)>();
-
-            while (reader.Read())
-            {
-                switch (reader.NodeType)
-                {
-                    case XmlNodeType.Element:
-                    {
-                        var isTitle = reader.LocalName == "title" &&
-                            (reader.NamespaceURI == DcNamespace || reader.Prefix == "dc");
-                        if (!insideTitle && isTitle)
-                        {
-                            if (!reader.IsEmptyElement)
-                            {
-                                insideTitle = true;
-                                titleDepth = reader.Depth;
-                                directTitleText.Clear();
-                            }
-                            break;
-                        }
-                        if (insideTitle)
-                        {
-                            var isLi = reader.LocalName == "li" &&
-                                (reader.NamespaceURI == RdfNamespace || reader.Prefix == "rdf" || string.IsNullOrEmpty(reader.Prefix));
-                            if (isLi && !reader.IsEmptyElement)
-                            {
-                                insideLi = true;
-                                currentLiLang = reader.GetAttribute("xml:lang") ?? reader.GetAttribute("lang");
-                                currentLiText.Clear();
-                            }
-                        }
-                        break;
-                    }
-                    case XmlNodeType.Text:
-                    case XmlNodeType.CDATA:
-                    case XmlNodeType.SignificantWhitespace:
-                    case XmlNodeType.Whitespace:
-                        if (!insideTitle) break;
-                        if (insideLi) currentLiText.Append(reader.Value);
-                        else directTitleText.Append(reader.Value);
-                        break;
-                    case XmlNodeType.EndElement:
-                        if (!insideTitle) break;
-                        if (insideLi && reader.LocalName == "li")
-                        {
-                            var trimmed = currentLiText.ToString().Trim();
-                            if (trimmed.Length > 0)
-                                candidates.Add((currentLiLang, trimmed));
-                            insideLi = false;
-                            currentLiLang = null;
-                            currentLiText.Clear();
-                        }
-                        if (reader.Depth == titleDepth)
-                        {
-                            insideTitle = false;
-                            var resolved = ResolveCandidates(candidates, directTitleText);
-                            if (resolved != null) return resolved;
-                        }
-                        break;
-                }
-            }
-
-            return ResolveCandidates(candidates, directTitleText);
-        }
-        catch (XmlException)
-        {
-            return null;
-        }
-        catch (ArgumentException)
-        {
-            return null;
-        }
-    }
-
-    private static string? ResolveCandidates(List<(string? Lang, string Text)> candidates, StringBuilder directTitleText)
-    {
-        foreach (var candidate in candidates)
-        {
-            if (string.Equals(candidate.Lang, "x-default", StringComparison.OrdinalIgnoreCase))
-                return candidate.Text;
-        }
-        if (candidates.Count > 0)
-            return candidates[0].Text;
-        var direct = directTitleText.ToString().Trim();
-        return direct.Length > 0 ? direct : null;
     }
 }
 
@@ -304,8 +195,6 @@ internal sealed class XmpImportException : Exception
 
 internal static class XmpImporter
 {
-    internal const int MaxXmpBytes = 16 * 1024 * 1024;
-
     private static readonly HashSet<string> SecurityLimitCodes = new(StringComparer.Ordinal)
     {
         "xml_doctype_rejected", "xmp_too_large", "xml_depth_exceeded",
@@ -328,7 +217,7 @@ internal static class XmpImporter
 
             var reportJson = Native.ConsumeBlobUtf8(ref reportBlob);
             var report = ParseReportJson(reportJson);
-            var dcTitle = ExtractDcTitleIfNeeded(report, path);
+            var dcTitle = report.DcTitle;
             var displayName = report.ResolvedDisplayName(dcTitle: dcTitle, sourcePath: path);
             return new XmpInspectionResult(report, displayName, dcTitle);
         }
@@ -363,7 +252,7 @@ internal static class XmpImporter
 
             var reportJson = Native.ConsumeBlobUtf8(ref reportBlob);
             var report = ParseReportJson(reportJson);
-            var dcTitle = ExtractDcTitleIfNeeded(report, xmlBytes);
+            var dcTitle = report.DcTitle;
             var displayName = report.ResolvedDisplayName(dcTitle: dcTitle, sourceName: sourceName);
             return new XmpInspectionResult(report, displayName, dcTitle);
         }
@@ -399,7 +288,7 @@ internal static class XmpImporter
             if (report.Kind != XmpImportKind.EnhancedProfile || cubeData.Length == 0)
                 throw new XmpImportException(XmpImportErrorKind.NotEnhancedProfile);
 
-            var dcTitle = ExtractDcTitleIfNeeded(report, path);
+            var dcTitle = report.DcTitle;
             var displayName = report.ResolvedDisplayName(dcTitle: dcTitle, sourcePath: path);
             return new XmpEnhancedProfileConversion(cubeData, report, displayName, dcTitle);
         }
@@ -440,7 +329,7 @@ internal static class XmpImporter
             if (report.Kind != XmpImportKind.EnhancedProfile || cubeData.Length == 0)
                 throw new XmpImportException(XmpImportErrorKind.NotEnhancedProfile);
 
-            var dcTitle = ExtractDcTitleIfNeeded(report, xmlBytes);
+            var dcTitle = report.DcTitle;
             var displayName = report.ResolvedDisplayName(dcTitle: dcTitle, sourceName: sourceName);
             return new XmpEnhancedProfileConversion(cubeData, report, displayName, dcTitle);
         }
@@ -538,11 +427,25 @@ internal static class XmpImporter
                 }
             }
 
+            var warningItems = new List<XmpWarningItem>();
+            if (root.TryGetProperty("warning_items", out var warningItemsEl) && warningItemsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in warningItemsEl.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object) continue;
+                    var code = OptionalString(item, "code") ?? "";
+                    var detail = OptionalString(item, "detail") ?? "";
+                    if (code.Length > 0 || detail.Length > 0)
+                        warningItems.Add(new XmpWarningItem(code, detail));
+                }
+            }
+
             return new XmpImportReport(
                 Schema: schema,
                 Kind: kind,
                 KindCode: kindCode,
                 ProfileName: OptionalString(root, "profile_name"),
+                DcTitle: OptionalString(root, "dc_title"),
                 Group: OptionalString(root, "group"),
                 Uuid: OptionalString(root, "uuid"),
                 Copyright: OptionalString(root, "copyright"),
@@ -562,6 +465,7 @@ internal static class XmpImporter
                 MappedFields: mappedFields.AsReadOnly(),
                 SkippedItems: skippedItems.AsReadOnly(),
                 Warnings: warnings.AsReadOnly(),
+                WarningItems: warningItems.AsReadOnly(),
                 SidecarWritten: OptionalBool(root, "sidecar_written") ?? false);
         }
         catch (XmpImportException)
@@ -573,35 +477,6 @@ internal static class XmpImporter
             throw new XmpImportException(XmpImportErrorKind.ProcessingError, "invalid_report_json", error.Message, error);
         }
     }
-
-    private static string? ExtractDcTitleIfNeeded(XmpImportReport report, string path)
-    {
-        if (!string.IsNullOrWhiteSpace(report.ProfileName))
-            return null;
-        try
-        {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            using var ms = new MemoryStream();
-            var buf = new byte[64 * 1024];
-            var total = 0;
-            while (true)
-            {
-                var read = stream.Read(buf, 0, buf.Length);
-                if (read == 0) break;
-                total += read;
-                if (total > MaxXmpBytes) return null;
-                ms.Write(buf, 0, read);
-            }
-            return XmpImportReport.ExtractDcTitle(ms.ToArray());
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
-    private static string? ExtractDcTitleIfNeeded(XmpImportReport report, byte[] xmlBytes) =>
-        string.IsNullOrWhiteSpace(report.ProfileName) ? XmpImportReport.ExtractDcTitle(xmlBytes) : null;
 
     private static XmpImportException MapError(int status, ref Native.DcpBlob errorBlob)
     {

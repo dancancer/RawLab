@@ -389,17 +389,19 @@ std::string readAltOrSeqText(pugi::xml_node node) {
     for (pugi::xml_node child = node.first_child(); child; child = child.next_sibling()) {
         const std::string ln = localNameOf(child.name());
         if (ln == "Alt" || ln == "Seq" || ln == "Bag") {
-            pugi::xml_node fallback;
+            std::string fallbackText;
             for (pugi::xml_node li = child.first_child(); li; li = li.next_sibling()) {
                 if (localNameOf(li.name()) != "li") continue;
-                if (!fallback) fallback = li;
+                const std::string liText = trimCopy(li.text().as_string());
+                if (liText.empty()) continue;
+                if (fallbackText.empty()) fallbackText = liText;
                 const char* lang = li.attribute("xml:lang").as_string();
-                if (lang && std::string_view(lang) == "x-default") {
-                    return trimCopy(li.text().as_string());
+                if (lang && asciiLower(lang) == "x-default") {
+                    return liText;
                 }
             }
-            if (fallback) {
-                return trimCopy(fallback.text().as_string());
+            if (!fallbackText.empty()) {
+                return fallbackText;
             }
         }
     }
@@ -1569,6 +1571,7 @@ XmpOutcome runImportPipeline(
     std::string presetType;
     std::string processVersion;
     std::string copyright;
+    std::string dcTitle;
 
     pugi::xml_node lookNode;
     for (pugi::xml_node desc : descriptions) {
@@ -1578,6 +1581,9 @@ XmpOutcome runImportPipeline(
             }
             if (std::string_view(c.name()) == "dc:rights" && copyright.empty()) {
                 copyright = readAltOrSeqText(c);
+            }
+            if (std::string_view(c.name()) == "dc:title" && dcTitle.empty()) {
+                dcTitle = readAltOrSeqText(c);
             }
         }
         collectDescriptionAttributesAndChildren(desc, crsPrefixes, paramEntries);
@@ -1749,10 +1755,15 @@ XmpOutcome runImportPipeline(
     Json values = Json::object();
     Json skippedItems = Json::array();
     Json warnings = Json::array();
-    std::set<std::string> warningSet;
-    auto addWarning = [&](const std::string& msg) {
-        if (warningSet.insert(msg).second) {
-            warnings.push_back(msg);
+    Json warningItems = Json::array();
+    std::set<std::string> warningCodeSet;
+    auto addWarning = [&](const std::string& code, const std::string& detail) {
+        if (warningCodeSet.insert(code).second) {
+            warnings.push_back(detail);
+            warningItems.push_back({
+                {"code", code},
+                {"detail", detail},
+            });
         }
     };
     std::set<std::string> skippedKeys;
@@ -1782,7 +1793,9 @@ XmpOutcome runImportPipeline(
             }
         }
         if (hasCompanionParams) {
-            addWarning("Enhanced Profile companion crs:Parameters adjustments are not baked into the standalone .cube LUT");
+            addWarning(
+                "enhanced_profile_companion_parameters",
+                "Enhanced Profile companion crs:Parameters adjustments are not baked into the standalone .cube LUT");
         }
     }
 
@@ -2030,7 +2043,9 @@ XmpOutcome runImportPipeline(
             values["light.curve"] = std::move(curveObj);
         }
         if (curveApprox) {
-            addWarning("ToneCurvePV2012 adjusted (approximate: >33-point decimation or monotone overshoot clamping)");
+            addWarning(
+                "tone_curve_adjusted_approximate",
+                "ToneCurvePV2012 adjusted (approximate: >33-point decimation or monotone overshoot clamping)");
         }
     }
     {
@@ -2304,7 +2319,9 @@ XmpOutcome runImportPipeline(
         const bool payloadIsRaw = values.contains("color.white_balance.mode") &&
                                   values.at("color.white_balance.mode") == "temperature";
         if (payloadIsRaw) {
-            addWarning("RAW-only white balance (color.white_balance.mode=temperature) requires a RAW target");
+            addWarning(
+                "raw_only_white_balance",
+                "RAW-only white balance (color.white_balance.mode=temperature) requires a RAW target");
         }
         const std::string ident = !sourceName.empty()
             ? sourceName
@@ -2330,6 +2347,7 @@ XmpOutcome runImportPipeline(
         {"kind", kindStr},
         {"kind_code", static_cast<int>(kind)},
         {"profile_name", profile.profileName.empty() ? Json(nullptr) : Json(profile.profileName)},
+        {"dc_title", dcTitle.empty() ? Json(nullptr) : Json(dcTitle)},
         {"group", profile.groupName.empty() ? Json(nullptr) : Json(profile.groupName)},
         {"uuid", uuid.empty() ? Json(nullptr) : Json(uuid)},
         {"copyright", copyright.empty() ? Json(nullptr) : Json(copyright)},
@@ -2364,6 +2382,7 @@ XmpOutcome runImportPipeline(
         {"mapped_fields", std::move(mappedFields)},
         {"skipped_items", std::move(skippedItems)},
         {"warnings", std::move(warnings)},
+        {"warning_items", std::move(warningItems)},
         {"sidecar_written", false},
     };
 
@@ -2375,6 +2394,7 @@ XmpOutcome runImportPipeline(
     out.value.sourceSha256 = std::move(sourceSha256);
     out.value.sourceBytes = sourceBytes;
     out.value.profileName = profile.profileName;
+    out.value.dcTitle = dcTitle;
     return out;
 }
 
