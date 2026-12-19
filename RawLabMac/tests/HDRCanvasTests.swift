@@ -4,6 +4,7 @@ import SwiftUI
 import Metal
 import MetalKit
 import ObjectiveC.runtime
+import Darwin
 
 private final class FakeMetalArch: NSObject {
     private let rawName: NSString?
@@ -34,12 +35,132 @@ private final class FakeScalarTargetArchDevice: FakeArchOnlyDevice {
     @objc func targetDeviceArchitecture() -> Int { 0 }
 }
 
+private func hostHypervisorPresent() -> Bool {
+    var value: Int32 = 0
+    var size = MemoryLayout<Int32>.size
+    return sysctlbyname("kern.hv_vmm_present", &value, &size, nil, 0) == 0 && value != 0
+}
+
+private func isVirtualizedMetalDevice(_ device: MTLDevice) -> Bool {
+    device.name.contains("Paravirtual") || hostHypervisorPresent()
+}
+
+private func isSymlinkAtPath(_ path: String) -> Bool {
+    (try? FileManager.default.attributesOfItem(atPath: path)[.type] as? FileAttributeType) == .typeSymbolicLink
+}
+
+private final class MockBinaryArchiveSpy: NSObject {
+    var failSerialize = false
+    var onAddCompute: (() -> Void)?
+    private(set) var addComputeCalled = false
+    private(set) var addRenderCalled = false
+    private(set) var serializeCalled = false
+    private(set) var serializedURLs: [URL] = []
+
+    @objc(addComputePipelineFunctionsWithDescriptor:error:)
+    func addComputePipelineFunctions(descriptor: MTLComputePipelineDescriptor, error: NSErrorPointer) -> Bool {
+        addComputeCalled = true
+        onAddCompute?()
+        return true
+    }
+
+    @objc(addRenderPipelineFunctionsWithDescriptor:error:)
+    func addRenderPipelineFunctions(descriptor: MTLRenderPipelineDescriptor, error: NSErrorPointer) -> Bool {
+        addRenderCalled = true
+        return true
+    }
+
+    @objc(serializeToURL:error:)
+    func serialize(to url: URL, error: NSErrorPointer) -> Bool {
+        serializeCalled = true
+        serializedURLs.append(url)
+        if failSerialize {
+            error?.pointee = NSError(domain: "RawLabHDRCanvasArchiveMock", code: 1, userInfo: nil)
+            return false
+        }
+        do {
+            try Data("MOCK_HDR_ARCHIVE".utf8).write(to: url)
+            return true
+        } catch let err as NSError {
+            error?.pointee = err
+            return false
+        }
+    }
+}
+
+private final class FailingSerializeArchiveSpy: NSObject {
+    let real: MTLBinaryArchive
+    private(set) var serializeCalled = false
+
+    init(real: MTLBinaryArchive) {
+        self.real = real
+    }
+
+    static func unwrappedForMetal(_ archives: [MTLBinaryArchive]?) -> [MTLBinaryArchive]? {
+        guard let archives else { return nil }
+        let realOnly: [MTLBinaryArchive] = archives.compactMap { item in
+            let obj = item as AnyObject
+            if let spy = obj as? FailingSerializeArchiveSpy { return spy.real }
+            if obj is MockBinaryArchiveSpy { return nil }
+            return item
+        }
+        return realOnly.isEmpty ? nil : realOnly
+    }
+
+    @objc(addComputePipelineFunctionsWithDescriptor:error:)
+    func addComputePipelineFunctions(descriptor: MTLComputePipelineDescriptor, error: NSErrorPointer) -> Bool {
+        let copy = descriptor.copy() as! MTLComputePipelineDescriptor
+        copy.binaryArchives = Self.unwrappedForMetal(descriptor.binaryArchives)
+        do {
+            try real.addComputePipelineFunctions(descriptor: copy)
+            return true
+        } catch let err as NSError {
+            error?.pointee = err
+            return false
+        }
+    }
+
+    @objc(addRenderPipelineFunctionsWithDescriptor:error:)
+    func addRenderPipelineFunctions(descriptor: MTLRenderPipelineDescriptor, error: NSErrorPointer) -> Bool {
+        let copy = descriptor.copy() as! MTLRenderPipelineDescriptor
+        copy.binaryArchives = Self.unwrappedForMetal(descriptor.binaryArchives)
+        do {
+            try real.addRenderPipelineFunctions(descriptor: copy)
+            return true
+        } catch let err as NSError {
+            error?.pointee = err
+            return false
+        }
+    }
+
+    @objc(serializeToURL:error:)
+    func serialize(to url: URL, error: NSErrorPointer) -> Bool {
+        serializeCalled = true
+        error?.pointee = NSError(domain: "RawLabHDRCanvasArchiveTest", code: 1, userInfo: nil)
+        return false
+    }
+
+    override func forwardingTarget(for aSelector: Selector!) -> Any? {
+        real
+    }
+
+    override func responds(to aSelector: Selector!) -> Bool {
+        if super.responds(to: aSelector) { return true }
+        return real.responds(to: aSelector)
+    }
+}
+
 private class ForwardingMTLDeviceSpy: NSObject {
     let real: MTLDevice
     let fakeRegistryID: UInt64
     private let archObj: AnyObject?
+    var libraryForURL: ((URL) -> MTLLibrary?)?
+    var forwardBinaryArchiveToReal = false
+    var binaryArchiveOverride: ((MTLBinaryArchiveDescriptor) -> MTLBinaryArchive?)?
     private(set) var calledNewLibraryWithURL = false
+    private(set) var capturedSourceLibrary: MTLLibrary?
     private(set) var binaryArchiveDescriptorHasURL: [Bool] = []
+    private(set) var binaryArchiveDescriptorURLs: [URL?] = []
 
     init(real: MTLDevice, registryID: UInt64, architecture: AnyObject?) {
         self.real = real
@@ -53,12 +174,65 @@ private class ForwardingMTLDeviceSpy: NSObject {
     @objc(newLibraryWithURL:error:)
     func newLibrary(url: URL, error: NSErrorPointer) -> MTLLibrary? {
         calledNewLibraryWithURL = true
-        return nil
+        return libraryForURL?(url)
+    }
+
+    @objc(newLibraryWithSource:options:error:)
+    func newLibrary(source: String, options: MTLCompileOptions?, error: NSErrorPointer) -> MTLLibrary? {
+        do {
+            let lib = try real.makeLibrary(source: source, options: options)
+            capturedSourceLibrary = lib
+            return lib
+        } catch let err as NSError {
+            error?.pointee = err
+            return nil
+        }
+    }
+
+    @objc(newComputePipelineStateWithDescriptor:options:reflection:error:)
+    func newComputePipelineState(
+        descriptor: MTLComputePipelineDescriptor,
+        options: MTLPipelineOption,
+        reflection: AutoreleasingUnsafeMutablePointer<MTLAutoreleasedComputePipelineReflection?>?,
+        error: NSErrorPointer
+    ) -> MTLComputePipelineState? {
+        let copy = descriptor.copy() as! MTLComputePipelineDescriptor
+        copy.binaryArchives = FailingSerializeArchiveSpy.unwrappedForMetal(descriptor.binaryArchives)
+        do {
+            return try real.makeComputePipelineState(descriptor: copy, options: options, reflection: reflection)
+        } catch let err as NSError {
+            error?.pointee = err
+            return nil
+        }
+    }
+
+    @objc(newRenderPipelineStateWithDescriptor:error:)
+    func newRenderPipelineState(descriptor: MTLRenderPipelineDescriptor, error: NSErrorPointer) -> MTLRenderPipelineState? {
+        let copy = descriptor.copy() as! MTLRenderPipelineDescriptor
+        copy.binaryArchives = FailingSerializeArchiveSpy.unwrappedForMetal(descriptor.binaryArchives)
+        do {
+            return try real.makeRenderPipelineState(descriptor: copy)
+        } catch let err as NSError {
+            error?.pointee = err
+            return nil
+        }
     }
 
     @objc(newBinaryArchiveWithDescriptor:error:)
     func newBinaryArchive(descriptor: MTLBinaryArchiveDescriptor, error: NSErrorPointer) -> MTLBinaryArchive? {
         binaryArchiveDescriptorHasURL.append(descriptor.url != nil)
+        binaryArchiveDescriptorURLs.append(descriptor.url)
+        if let binaryArchiveOverride {
+            return binaryArchiveOverride(descriptor)
+        }
+        if forwardBinaryArchiveToReal {
+            do {
+                return try real.makeBinaryArchive(descriptor: descriptor)
+            } catch let err as NSError {
+                error?.pointee = err
+                return nil
+            }
+        }
         return nil
     }
 
@@ -84,6 +258,8 @@ private class TargetArchForwardingMTLDeviceSpy: ForwardingMTLDeviceSpy {
 private func registerMTLDeviceProtocolOnce() {
     _ = class_addProtocol(ForwardingMTLDeviceSpy.self, MTLDevice.self)
     _ = class_addProtocol(TargetArchForwardingMTLDeviceSpy.self, MTLDevice.self)
+    _ = class_addProtocol(MockBinaryArchiveSpy.self, MTLBinaryArchive.self)
+    _ = class_addProtocol(FailingSerializeArchiveSpy.self, MTLBinaryArchive.self)
 }
 
 private final class TestLinearHDRImage: HDRLinearDisplayImage {
@@ -671,6 +847,352 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
             _ = try HDRCanvasRenderer(presentation: linear, state: HDRDisplayState(), device: reloadGuardedSpy as! MTLDevice, view: validScratchView)
             try check(!reloadGuardedSpy.calledNewLibraryWithURL && reloadGuardedSpy.binaryArchiveDescriptorHasURL.isEmpty,
                       "Unknown architecture skips disk makeBinaryArchive(url!=nil) and create even when archive file exists on disk")
+
+            // 7. #934 Archive-key origin wiring in HDRCanvasRenderer.pipelines(for:):
+            //    Verify that HDRCanvas.metallib bytes are actually passed into archiveURL(for:precompiledLibrary:)
+            //    when makeLibrary(URL:) succeeds, and omitted when falling back to source compilation.
+            guard let realHDRLibrary = validSpy.capturedSourceLibrary else {
+                throw Failure.assertion("expected validSpy to capture compiled HDRCanvas MTLLibrary")
+            }
+            let originDir = tmpArchiveDir.appendingPathComponent("origin-wiring", isDirectory: true)
+            try FileManager.default.createDirectory(at: originDir, withIntermediateDirectories: true)
+            setenv("RAWLAB_METAL_ARCHIVE_DIR", originDir.path, 1)
+            let metallibAData = Data([0x4d, 0x54, 0x4c, 0x42, 0x01])
+            let metallibBData = Data([0x4d, 0x54, 0x4c, 0x42, 0x02])
+            let metallibAURL = tmpArchiveDir.appendingPathComponent("HDRCanvas-A.metallib")
+            let metallibBURL = tmpArchiveDir.appendingPathComponent("HDRCanvas-B.metallib")
+            try metallibAData.write(to: metallibAURL)
+            try metallibBData.write(to: metallibBURL)
+
+            guard let expectedOriginSourceURL = HDRCanvasRenderer.archiveURL(for: device),
+                  let expectedOriginPreAURL = HDRCanvasRenderer.archiveURL(for: device, precompiledLibrary: metallibAData),
+                  let expectedOriginPreBURL = HDRCanvasRenderer.archiveURL(for: device, precompiledLibrary: metallibBData) else {
+                throw Failure.assertion("archiveURL(for:precompiledLibrary:) returned nil for valid directory")
+            }
+            try check(expectedOriginSourceURL != expectedOriginPreAURL && expectedOriginPreAURL != expectedOriginPreBURL,
+                      "origin wiring fixture archive URLs are all distinct")
+            try Data([0x4d, 0x54, 0x4c, 0x41]).write(to: expectedOriginSourceURL)
+            try Data([0x4d, 0x54, 0x4c, 0x41]).write(to: expectedOriginPreAURL)
+            try Data([0x4d, 0x54, 0x4c, 0x41]).write(to: expectedOriginPreBURL)
+
+            HDRCanvasTesting.precompiledLibraryURLOverride = metallibAURL
+            let originPreASpy = TargetArchForwardingMTLDeviceSpy(
+                real: device, registryID: 0xDEAD_0010,
+                architecture: FakeMetalArch("applegpu_g15s"), target: FakeMetalArch("applegpu_g15s"))
+            originPreASpy.libraryForURL = { _ in realHDRLibrary }
+            _ = try HDRCanvasRenderer(presentation: linear, state: HDRDisplayState(), device: originPreASpy as! MTLDevice, view: validScratchView)
+            try check(originPreASpy.binaryArchiveDescriptorURLs == [expectedOriginPreAURL, nil],
+                      "HDRCanvasRenderer wires precompiled HDRCanvas.metallib A bytes into the archive lookup URL")
+
+            HDRCanvasTesting.precompiledLibraryURLOverride = metallibBURL
+            let originPreBSpy = TargetArchForwardingMTLDeviceSpy(
+                real: device, registryID: 0xDEAD_0011,
+                architecture: FakeMetalArch("applegpu_g15s"), target: FakeMetalArch("applegpu_g15s"))
+            originPreBSpy.libraryForURL = { _ in realHDRLibrary }
+            _ = try HDRCanvasRenderer(presentation: linear, state: HDRDisplayState(), device: originPreBSpy as! MTLDevice, view: validScratchView)
+            try check(originPreBSpy.binaryArchiveDescriptorURLs == [expectedOriginPreBURL, nil],
+                      "HDRCanvasRenderer wires distinct precompiled HDRCanvas.metallib B bytes into a distinct archive lookup URL")
+
+            HDRCanvasTesting.precompiledLibraryURLOverride = metallibAURL
+            let originFallbackSpy = TargetArchForwardingMTLDeviceSpy(
+                real: device, registryID: 0xDEAD_0012,
+                architecture: FakeMetalArch("applegpu_g15s"), target: FakeMetalArch("applegpu_g15s"))
+            originFallbackSpy.libraryForURL = { _ in nil }
+            _ = try HDRCanvasRenderer(presentation: linear, state: HDRDisplayState(), device: originFallbackSpy as! MTLDevice, view: validScratchView)
+            try check(originFallbackSpy.binaryArchiveDescriptorURLs == [expectedOriginSourceURL, nil],
+                      "HDRCanvasRenderer uses source-origin archive URL when makeLibrary(URL:) falls back to source")
+
+            // 8. #934 Archive-directory safety check (regular file, symlink to file, dangling symlink,
+            //    TOCTOU directory-replaced-with-file before serialize, and symlink to directory).
+            //    Deterministic mock-archive checks run unconditionally on every host (bare-metal Apple
+            //    Silicon, hosted paravirtual arm64, and Intel VMs); real-MTLBinaryArchive assertions
+            //    stay strict on non-virtual GPUs and degrade cleanly on virtualized GPUs (#914).
+            HDRCanvasTesting.precompiledLibraryURLOverride = nil
+            let hostAllowsArchive = HDRCanvasRenderer.allowsPrecompiledAndArchive(for: device)
+            let virtualDevice = isVirtualizedMetalDevice(device)
+            let blockingFile = tmpArchiveDir.appendingPathComponent("not-a-directory")
+            try Data("not-a-dir".utf8).write(to: blockingFile)
+            let symlinkToFile = tmpArchiveDir.appendingPathComponent("symlink-to-file")
+            try FileManager.default.createSymbolicLink(at: symlinkToFile, withDestinationURL: blockingFile)
+            let danglingSymlink = tmpArchiveDir.appendingPathComponent("dangling-symlink")
+            try FileManager.default.createSymbolicLink(
+                at: danglingSymlink,
+                withDestinationURL: tmpArchiveDir.appendingPathComponent("missing-target"))
+
+            let badDirCases: [(String, URL, UInt64)] = [
+                ("regular file", blockingFile, 0xDEAD_0013),
+                ("symlink to regular file", symlinkToFile, 0xDEAD_0014),
+                ("dangling symlink", danglingSymlink, 0xDEAD_0015),
+            ]
+            for (label, badPath, regID) in badDirCases {
+                setenv("RAWLAB_METAL_ARCHIVE_DIR", badPath.path, 1)
+                try check(HDRCanvasRenderer.archiveURL(for: device) == nil,
+                          "archiveURL(for:) returns nil when archive directory is a \(label)")
+                let dirSpy = TargetArchForwardingMTLDeviceSpy(
+                    real: device, registryID: regID,
+                    architecture: FakeMetalArch("applegpu_g15s"), target: FakeMetalArch("applegpu_g15s"))
+                dirSpy.forwardBinaryArchiveToReal = hostAllowsArchive
+                _ = try HDRCanvasRenderer(presentation: linear, state: HDRDisplayState(), device: dirSpy as! MTLDevice, view: validScratchView)
+                try check(dirSpy.binaryArchiveDescriptorURLs.isEmpty,
+                          "HDRCanvasRenderer skips binary archive without aborting when archive directory is a \(label)")
+            }
+
+            // 8a. Unconditional mock-archive pre-serialize TOCTOU guard (triggers right before serialize(to:),
+            //     even after addComputePipelineFunctions succeeds, on every architecture/VM).
+            let mockToctouDir = tmpArchiveDir.appendingPathComponent("mock-toctou-dir")
+            try FileManager.default.createDirectory(at: mockToctouDir, withIntermediateDirectories: true)
+            setenv("RAWLAB_METAL_ARCHIVE_DIR", mockToctouDir.path, 1)
+            let mockToctouArchive = MockBinaryArchiveSpy()
+            mockToctouArchive.onAddCompute = {
+                try? FileManager.default.removeItem(at: mockToctouDir)
+                try? Data("replaced-after-add".utf8).write(to: mockToctouDir)
+            }
+            let mockToctouSpy = TargetArchForwardingMTLDeviceSpy(
+                real: device, registryID: 0xDEAD_0020,
+                architecture: FakeMetalArch("applegpu_g15s"), target: FakeMetalArch("applegpu_g15s"))
+            mockToctouSpy.binaryArchiveOverride = { _ in (mockToctouArchive as! MTLBinaryArchive) }
+            _ = try HDRCanvasRenderer(presentation: linear, state: HDRDisplayState(), device: mockToctouSpy as! MTLDevice, view: validScratchView)
+            var mockToctouIsDir: ObjCBool = true
+            try check(mockToctouArchive.addComputeCalled && mockToctouArchive.addRenderCalled && !mockToctouArchive.serializeCalled &&
+                      FileManager.default.fileExists(atPath: mockToctouDir.path, isDirectory: &mockToctouIsDir) && !mockToctouIsDir.boolValue,
+                      "mock HDRCanvasRenderer pre-serialize guard skips serialize(to:) when directory turns into a file after add")
+
+            // 8b. Unconditional mock-archive symlink-to-directory serialization.
+            let mockRealTargetDir = tmpArchiveDir.appendingPathComponent("mock-real-target-dir", isDirectory: true)
+            try FileManager.default.createDirectory(at: mockRealTargetDir, withIntermediateDirectories: true)
+            let mockSymlinkToDir = tmpArchiveDir.appendingPathComponent("mock-symlink-to-dir")
+            try FileManager.default.createSymbolicLink(at: mockSymlinkToDir, withDestinationURL: mockRealTargetDir)
+            setenv("RAWLAB_METAL_ARCHIVE_DIR", mockSymlinkToDir.path, 1)
+            guard let mockSymArchiveURL = HDRCanvasRenderer.archiveURL(for: device) else {
+                throw Failure.assertion("archiveURL(for:) returned nil for mock symlink to directory")
+            }
+            let mockSymArchive = MockBinaryArchiveSpy()
+            let mockSymDirSpy = TargetArchForwardingMTLDeviceSpy(
+                real: device, registryID: 0xDEAD_0021,
+                architecture: FakeMetalArch("applegpu_g15s"), target: FakeMetalArch("applegpu_g15s"))
+            mockSymDirSpy.binaryArchiveOverride = { _ in (mockSymArchive as! MTLBinaryArchive) }
+            _ = try HDRCanvasRenderer(presentation: linear, state: HDRDisplayState(), device: mockSymDirSpy as! MTLDevice, view: validScratchView)
+            let mockSymTargetPath = mockRealTargetDir.appendingPathComponent(mockSymArchiveURL.lastPathComponent).path
+            try check(mockSymArchive.serializeCalled && FileManager.default.fileExists(atPath: mockSymTargetPath),
+                      "mock HDRCanvasRenderer serializes archive through a symlinked archive directory")
+
+            // 9a. Unconditional mock-archive stale pruning (failed serialize, regular-file-only pruning,
+            //     symlink survival, sibling survival, and source -> precompiled upgrade pruning).
+            let mockPruneDir = tmpArchiveDir.appendingPathComponent("mock-prune-hdr-canvas", isDirectory: true)
+            try FileManager.default.createDirectory(at: mockPruneDir, withIntermediateDirectories: true)
+            setenv("RAWLAB_METAL_ARCHIVE_DIR", mockPruneDir.path, 1)
+            let mockStaleHex32 = mockPruneDir.appendingPathComponent("hdr_canvas_00000000000000000000000000000001.metallibarchive")
+            let mockStaleHex16 = mockPruneDir.appendingPathComponent("hdr_canvas_deadbeefcafebabe.metallibarchive")
+            let mockPrefixCollision = mockPruneDir.appendingPathComponent("hdr_canvas_extra_00000000000000000000000000000002.metallibarchive")
+            let mockOtherLib = mockPruneDir.appendingPathComponent("photo_core_00000000000000000000000000000003.metallibarchive")
+            let mockNonArchive = mockPruneDir.appendingPathComponent("hdr_canvas_notes.txt")
+            let mockMatchingSubdir = mockPruneDir.appendingPathComponent("hdr_canvas_00000000000000000000000000000004.metallibarchive", isDirectory: true)
+            let mockSymlinkTarget = mockPruneDir.appendingPathComponent("symlink_target.dat")
+            let mockMatchingSymlink = mockPruneDir.appendingPathComponent("hdr_canvas_00000000000000000000000000000005.metallibarchive")
+            let mockMatchingDanglingSymlink = mockPruneDir.appendingPathComponent("hdr_canvas_00000000000000000000000000000006.metallibarchive")
+            try Data("stale32".utf8).write(to: mockStaleHex32)
+            try Data("stale16".utf8).write(to: mockStaleHex16)
+            try Data("prefix".utf8).write(to: mockPrefixCollision)
+            try Data("other".utf8).write(to: mockOtherLib)
+            try Data("notes".utf8).write(to: mockNonArchive)
+            try FileManager.default.createDirectory(at: mockMatchingSubdir, withIntermediateDirectories: true)
+            try Data("keep-target".utf8).write(to: mockSymlinkTarget)
+            try FileManager.default.createSymbolicLink(at: mockMatchingSymlink, withDestinationURL: mockSymlinkTarget)
+            try FileManager.default.createSymbolicLink(
+                at: mockMatchingDanglingSymlink,
+                withDestinationURL: mockPruneDir.appendingPathComponent("nonexistent_target"))
+
+            guard let mockExpectedSourceArchive = HDRCanvasRenderer.archiveURL(for: device),
+                  let mockExpectedPreAArchive = HDRCanvasRenderer.archiveURL(for: device, precompiledLibrary: metallibAData) else {
+                throw Failure.assertion("archiveURL returned nil in mockPruneDir")
+            }
+
+            let mockFailArchive = MockBinaryArchiveSpy()
+            mockFailArchive.failSerialize = true
+            let mockFailSpy = TargetArchForwardingMTLDeviceSpy(
+                real: device, registryID: 0xDEAD_0022,
+                architecture: FakeMetalArch("applegpu_g15s"), target: FakeMetalArch("applegpu_g15s"))
+            mockFailSpy.binaryArchiveOverride = { _ in (mockFailArchive as! MTLBinaryArchive) }
+            _ = try HDRCanvasRenderer(presentation: linear, state: HDRDisplayState(), device: mockFailSpy as! MTLDevice, view: validScratchView)
+            try check(mockFailArchive.serializeCalled &&
+                      FileManager.default.fileExists(atPath: mockStaleHex32.path) &&
+                      FileManager.default.fileExists(atPath: mockStaleHex16.path),
+                      "mock HDRCanvasRenderer does not prune stale archives when serialize(to:) fails")
+
+            let mockOkSourceArchive = MockBinaryArchiveSpy()
+            let mockOkSourceSpy = TargetArchForwardingMTLDeviceSpy(
+                real: device, registryID: 0xDEAD_0023,
+                architecture: FakeMetalArch("applegpu_g15s"), target: FakeMetalArch("applegpu_g15s"))
+            mockOkSourceSpy.binaryArchiveOverride = { _ in (mockOkSourceArchive as! MTLBinaryArchive) }
+            _ = try HDRCanvasRenderer(presentation: linear, state: HDRDisplayState(), device: mockOkSourceSpy as! MTLDevice, view: validScratchView)
+            try check(mockOkSourceArchive.serializeCalled &&
+                      FileManager.default.fileExists(atPath: mockExpectedSourceArchive.path) &&
+                      !FileManager.default.fileExists(atPath: mockStaleHex32.path) &&
+                      !FileManager.default.fileExists(atPath: mockStaleHex16.path),
+                      "mock HDRCanvasRenderer prunes stale regular hdr_canvas_*.metallibarchive files after save")
+            try check(FileManager.default.fileExists(atPath: mockPrefixCollision.path) &&
+                      FileManager.default.fileExists(atPath: mockOtherLib.path) &&
+                      FileManager.default.fileExists(atPath: mockNonArchive.path) &&
+                      FileManager.default.fileExists(atPath: mockMatchingSubdir.path) &&
+                      isSymlinkAtPath(mockMatchingSymlink.path) &&
+                      FileManager.default.fileExists(atPath: mockSymlinkTarget.path) &&
+                      isSymlinkAtPath(mockMatchingDanglingSymlink.path),
+                      "mock HDRCanvasRenderer pruning preserves symlinks, prefix-collision libraries, other libraries, non-archives, and directories")
+
+            HDRCanvasTesting.precompiledLibraryURLOverride = metallibAURL
+            let mockOkPreAArchive = MockBinaryArchiveSpy()
+            let mockOkPreASpy = TargetArchForwardingMTLDeviceSpy(
+                real: device, registryID: 0xDEAD_0024,
+                architecture: FakeMetalArch("applegpu_g15s"), target: FakeMetalArch("applegpu_g15s"))
+            mockOkPreASpy.libraryForURL = { _ in realHDRLibrary }
+            mockOkPreASpy.binaryArchiveOverride = { _ in (mockOkPreAArchive as! MTLBinaryArchive) }
+            _ = try HDRCanvasRenderer(presentation: linear, state: HDRDisplayState(), device: mockOkPreASpy as! MTLDevice, view: validScratchView)
+            try check(mockOkPreAArchive.serializeCalled &&
+                      FileManager.default.fileExists(atPath: mockExpectedPreAArchive.path) &&
+                      !FileManager.default.fileExists(atPath: mockExpectedSourceArchive.path) &&
+                      isSymlinkAtPath(mockMatchingSymlink.path) &&
+                      FileManager.default.fileExists(atPath: mockPrefixCollision.path) &&
+                      FileManager.default.fileExists(atPath: mockOtherLib.path),
+                      "mock HDRCanvasRenderer upgrade pruning replaces prior hdr_canvas archive and preserves symlinks/siblings")
+            HDRCanvasTesting.precompiledLibraryURLOverride = nil
+
+            // 9b. Real MTLBinaryArchive hardware checks (strict on bare-metal GPUs; clean degradation
+            //     on virtualized GPUs where real MTLBinaryArchive intermittently fails per #914).
+            if hostAllowsArchive {
+                // Real pre-serialize guard (TOCTOU): archive directory exists when archiveURL(for:) runs,
+                // then becomes a regular file before archive.serialize(to:) is reached.
+                let toctouDir = tmpArchiveDir.appendingPathComponent("toctou-dir")
+                try FileManager.default.createDirectory(at: toctouDir, withIntermediateDirectories: true)
+                setenv("RAWLAB_METAL_ARCHIVE_DIR", toctouDir.path, 1)
+                let toctouSpy = TargetArchForwardingMTLDeviceSpy(
+                    real: device, registryID: 0xDEAD_0016,
+                    architecture: FakeMetalArch("applegpu_g15s"), target: FakeMetalArch("applegpu_g15s"))
+                toctouSpy.binaryArchiveOverride = { desc in
+                    try? FileManager.default.removeItem(at: toctouDir)
+                    try? Data("replaced-with-file".utf8).write(to: toctouDir)
+                    return try? device.makeBinaryArchive(descriptor: desc)
+                }
+                _ = try HDRCanvasRenderer(presentation: linear, state: HDRDisplayState(), device: toctouSpy as! MTLDevice, view: validScratchView)
+                var isDir: ObjCBool = true
+                try check(FileManager.default.fileExists(atPath: toctouDir.path, isDirectory: &isDir) && !isDir.boolValue,
+                          "HDRCanvasRenderer pre-serialize directory guard avoids abort when archive directory turns into a file")
+
+                // Real symlink to a valid directory.
+                let realTargetDir = tmpArchiveDir.appendingPathComponent("real-target-dir", isDirectory: true)
+                try FileManager.default.createDirectory(at: realTargetDir, withIntermediateDirectories: true)
+                let symlinkToDir = tmpArchiveDir.appendingPathComponent("symlink-to-dir")
+                try FileManager.default.createSymbolicLink(at: symlinkToDir, withDestinationURL: realTargetDir)
+                setenv("RAWLAB_METAL_ARCHIVE_DIR", symlinkToDir.path, 1)
+                guard let symArchiveURL = HDRCanvasRenderer.archiveURL(for: device) else {
+                    throw Failure.assertion("archiveURL(for:) returned nil for symlink to directory")
+                }
+                let symDirSpy = TargetArchForwardingMTLDeviceSpy(
+                    real: device, registryID: 0xDEAD_0017,
+                    architecture: FakeMetalArch("applegpu_g15s"), target: FakeMetalArch("applegpu_g15s"))
+                symDirSpy.forwardBinaryArchiveToReal = true
+                _ = try HDRCanvasRenderer(presentation: linear, state: HDRDisplayState(), device: symDirSpy as! MTLDevice, view: validScratchView)
+                let targetArchivePath = realTargetDir.appendingPathComponent(symArchiveURL.lastPathComponent).path
+                let symAttrs = try? FileManager.default.attributesOfItem(atPath: targetArchivePath)
+                let symSize = (symAttrs?[.size] as? NSNumber)?.intValue ?? 0
+                if !virtualDevice {
+                    try check(symSize > 0,
+                              "HDRCanvasRenderer serializes archive through a symlinked archive directory")
+                } else if symSize > 0 {
+                    print("PASS: virtual GPU HDRCanvasRenderer serialized archive through symlinked directory")
+                }
+
+                // Real stale hdr_canvas_*.metallibarchive pruning after successful save.
+                let pruneDir = tmpArchiveDir.appendingPathComponent("prune-hdr-canvas", isDirectory: true)
+                try FileManager.default.createDirectory(at: pruneDir, withIntermediateDirectories: true)
+                setenv("RAWLAB_METAL_ARCHIVE_DIR", pruneDir.path, 1)
+                let staleHex32 = pruneDir.appendingPathComponent("hdr_canvas_00000000000000000000000000000001.metallibarchive")
+                let staleHex16 = pruneDir.appendingPathComponent("hdr_canvas_deadbeefcafebabe.metallibarchive")
+                let prefixCollision = pruneDir.appendingPathComponent("hdr_canvas_extra_00000000000000000000000000000002.metallibarchive")
+                let otherLib = pruneDir.appendingPathComponent("photo_core_00000000000000000000000000000003.metallibarchive")
+                let nonArchive = pruneDir.appendingPathComponent("hdr_canvas_notes.txt")
+                let matchingSubdir = pruneDir.appendingPathComponent("hdr_canvas_00000000000000000000000000000004.metallibarchive", isDirectory: true)
+                let realSymlinkTarget = pruneDir.appendingPathComponent("real_symlink_target.dat")
+                let realMatchingSymlink = pruneDir.appendingPathComponent("hdr_canvas_00000000000000000000000000000005.metallibarchive")
+                try Data("stale32".utf8).write(to: staleHex32)
+                try Data("stale16".utf8).write(to: staleHex16)
+                try Data("prefix".utf8).write(to: prefixCollision)
+                try Data("other".utf8).write(to: otherLib)
+                try Data("notes".utf8).write(to: nonArchive)
+                try FileManager.default.createDirectory(at: matchingSubdir, withIntermediateDirectories: true)
+                try Data("keep-target".utf8).write(to: realSymlinkTarget)
+                try FileManager.default.createSymbolicLink(at: realMatchingSymlink, withDestinationURL: realSymlinkTarget)
+
+                guard let expectedSourceArchive = HDRCanvasRenderer.archiveURL(for: device),
+                      let expectedPreAArchive = HDRCanvasRenderer.archiveURL(for: device, precompiledLibrary: metallibAData) else {
+                    throw Failure.assertion("archiveURL returned nil in pruneDir")
+                }
+
+                // Failed serialize must NOT prune stale archives even in a writable directory.
+                var failArchiveSpy: FailingSerializeArchiveSpy?
+                let pruneFailSpy = TargetArchForwardingMTLDeviceSpy(
+                    real: device, registryID: 0xDEAD_001A,
+                    architecture: FakeMetalArch("applegpu_g15s"), target: FakeMetalArch("applegpu_g15s"))
+                pruneFailSpy.binaryArchiveOverride = { desc in
+                    guard let realArchive = try? device.makeBinaryArchive(descriptor: desc) else { return nil }
+                    let spyArchive = FailingSerializeArchiveSpy(real: realArchive)
+                    failArchiveSpy = spyArchive
+                    return (spyArchive as! MTLBinaryArchive)
+                }
+                _ = try HDRCanvasRenderer(presentation: linear, state: HDRDisplayState(), device: pruneFailSpy as! MTLDevice, view: validScratchView)
+                if !virtualDevice {
+                    try check(failArchiveSpy?.serializeCalled == true,
+                              "failed-serialize test actually invoked archive.serialize(to:)")
+                }
+                try check(FileManager.default.fileExists(atPath: staleHex32.path) &&
+                          FileManager.default.fileExists(atPath: staleHex16.path),
+                          "HDRCanvasRenderer does not prune stale archives when serialize(to:) fails")
+
+                // First save (source origin) prunes stale hdr_canvas_* regular files and leaves symlinks/siblings intact.
+                let pruneSourceSpy = TargetArchForwardingMTLDeviceSpy(
+                    real: device, registryID: 0xDEAD_0018,
+                    architecture: FakeMetalArch("applegpu_g15s"), target: FakeMetalArch("applegpu_g15s"))
+                pruneSourceSpy.forwardBinaryArchiveToReal = true
+                _ = try HDRCanvasRenderer(presentation: linear, state: HDRDisplayState(), device: pruneSourceSpy as! MTLDevice, view: validScratchView)
+                let srcAttrs = try? FileManager.default.attributesOfItem(atPath: expectedSourceArchive.path)
+                let srcSize = (srcAttrs?[.size] as? NSNumber)?.intValue ?? 0
+                if !virtualDevice {
+                    try check(srcSize > 0, "HDRCanvasRenderer writes current source-origin archive in pruneDir")
+                }
+                if srcSize > 0 {
+                    try check(!FileManager.default.fileExists(atPath: staleHex32.path) &&
+                              !FileManager.default.fileExists(atPath: staleHex16.path),
+                              "HDRCanvasRenderer prunes stale hdr_canvas_*.metallibarchive files after save")
+                    try check(FileManager.default.fileExists(atPath: prefixCollision.path) &&
+                              FileManager.default.fileExists(atPath: otherLib.path) &&
+                              FileManager.default.fileExists(atPath: nonArchive.path) &&
+                              FileManager.default.fileExists(atPath: matchingSubdir.path) &&
+                              isSymlinkAtPath(realMatchingSymlink.path) &&
+                              FileManager.default.fileExists(atPath: realSymlinkTarget.path),
+                              "HDRCanvasRenderer pruning preserves symlinks, prefix-collision libraries, other libraries, non-archives, and directories")
+
+                    // Second save (precompiled A origin) writes a new archive and prunes the previous source-origin archive.
+                    HDRCanvasTesting.precompiledLibraryURLOverride = metallibAURL
+                    let prunePreASpy = TargetArchForwardingMTLDeviceSpy(
+                        real: device, registryID: 0xDEAD_0019,
+                        architecture: FakeMetalArch("applegpu_g15s"), target: FakeMetalArch("applegpu_g15s"))
+                    prunePreASpy.libraryForURL = { _ in realHDRLibrary }
+                    prunePreASpy.forwardBinaryArchiveToReal = true
+                    _ = try HDRCanvasRenderer(presentation: linear, state: HDRDisplayState(), device: prunePreASpy as! MTLDevice, view: validScratchView)
+                    let preAAttrs = try? FileManager.default.attributesOfItem(atPath: expectedPreAArchive.path)
+                    let preASize = (preAAttrs?[.size] as? NSNumber)?.intValue ?? 0
+                    if !virtualDevice {
+                        try check(preASize > 0, "HDRCanvasRenderer writes newer precompiled archive in pruneDir")
+                    }
+                    if preASize > 0 {
+                        try check(!FileManager.default.fileExists(atPath: expectedSourceArchive.path),
+                                  "HDRCanvasRenderer prunes previous hdr_canvas archive when saving a newer key")
+                        try check(isSymlinkAtPath(realMatchingSymlink.path) &&
+                                  FileManager.default.fileExists(atPath: prefixCollision.path) &&
+                                  FileManager.default.fileExists(atPath: otherLib.path),
+                                  "HDRCanvasRenderer upgrade pruning leaves symlinks and sibling library archives untouched")
+                    }
+                }
+            }
         }
     }
 }
