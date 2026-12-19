@@ -749,10 +749,10 @@ void testT1ParityPeakAndUnifiedBasicToneOrder() {
     }
     {
         ScopedSimVramEnv simGuard(simBytes);
-        D3D11PhotoRenderer r2;
+        D3D11PhotoRenderer reused;
         ImageData t2CalOut;
-        const auto o2 = r2.renderWithOutcome(input, ColorSpace::sRGB, calParams, uint32_t(w), uint32_t(h), 4, t2CalOut);
-        RAWLAB_REQUIRE(o2.succeeded() && r2.lastExecutionPlan().tier == GpuExecutionTier::Banded,
+        const auto o2 = reused.renderWithOutcome(input, ColorSpace::sRGB, calParams, uint32_t(w), uint32_t(h), 4, t2CalOut);
+        RAWLAB_REQUIRE(o2.succeeded() && reused.lastExecutionPlan().tier == GpuExecutionTier::Banded,
             "D3D11 Banded DisplayBuffer+Calibration+BasicToneV3 succeeded: " + o2.message);
         const auto d2Cpu = compareRgb8(t2CalOut, cpuCalRef);
         const auto d2T0 = compareRgb8(t2CalOut, t0CalOut);
@@ -760,6 +760,90 @@ void testT1ParityPeakAndUnifiedBasicToneOrder() {
                   << " | Banded vs T0: maxDn=" << d2T0.maxDn << " meanDn=" << d2T0.meanDn << std::endl;
         RAWLAB_REQUIRE(d2Cpu.maxDn <= 2 && d2Cpu.meanDn <= 0.35 && d2T0.maxDn <= 2 && d2T0.meanDn <= 0.35,
             "D3D11 Banded DisplayBuffer+Calibration+BasicToneV3 matches CPU and T0 post-calibration field order");
+
+        // 复用同一 D3D11PhotoRenderer：上一帧 T2 CPU 建场以 writable=false 分配 basicField（无 UAV），
+        // 下一帧切换到 T1 GPU 建场（SpotHeal + BasicToneV3 + 不同曝光）必须重建可写 UAV 缓冲而非沿用旧场，
+        // 且输出同时匹配全新 T1 渲染器与 CPU 参考链（验证 SpotHeal 之后建场 + allocateTyped UAV 回归）。
+        RenderParams healToneParams = baseParams();
+        healToneParams.inputType = RenderInputType::Buffer;
+        healToneParams.displayInput = false;
+        healToneParams.intent = RenderIntent::Final;
+        healToneParams.processingVersion = ProcessingVersion::C5V2;
+        healToneParams.exposureEV = 0.85f;
+        healToneParams.basicV3 = true;
+        healToneParams.basicTone = {-0.60f, 0.60f};
+        healToneParams.computeBasicToneFieldOnGpu = true;
+        healToneParams.basicToneGpuUnitWB = {1.0f, 1.0f, 1.0f};
+        healToneParams.basicToneGpuScalarExposure = 1.0f;
+        applyHeavy(healToneParams);
+        applyHeal(healToneParams);
+
+        ImageData reusedT1Out;
+        const auto oReused = reused.renderWithOutcome(
+            input, ColorSpace::sRGB, healToneParams, uint32_t(w), uint32_t(h), 5, reusedT1Out);
+        RAWLAB_REQUIRE(oReused.succeeded() && reused.lastExecutionPlan().tier == GpuExecutionTier::PartialResident,
+            "Reused D3D11 renderer T2->T1 SpotHeal+BasicToneV3 succeeded: " + oReused.message);
+
+        D3D11PhotoRenderer freshT1;
+        ImageData freshT1Out;
+        const auto oFresh = freshT1.renderWithOutcome(
+            input, ColorSpace::sRGB, healToneParams, uint32_t(w), uint32_t(h), 6, freshT1Out);
+        RAWLAB_REQUIRE(oFresh.succeeded() && freshT1.lastExecutionPlan().tier == GpuExecutionTier::PartialResident,
+            "Fresh D3D11 renderer T1 SpotHeal+BasicToneV3 succeeded: " + oFresh.message);
+
+        const auto dReused = compareRgb8(reusedT1Out, freshT1Out);
+        std::cout << "G3 reuse T2->T1 BasicTone UAV check: maxDn=" << dReused.maxDn
+                  << " meanDn=" << dReused.meanDn << std::endl;
+        RAWLAB_REQUIRE(dReused.maxDn <= 2 && dReused.meanDn <= 0.35,
+            "Reused D3D11 renderer T2->T1 BasicToneV3 matches fresh T1 renderer (allocateTyped UAV check)");
+    }
+
+    // 同样与 CPU 参考链对比（SpotHeal -> BasicToneV3Field -> LocalMasks，验证 T1 与 CPU 前段顺序一致）。
+    {
+        RenderParams spotToneOnly = baseParams();
+        spotToneOnly.inputType = RenderInputType::Buffer;
+        spotToneOnly.displayInput = false;
+        spotToneOnly.intent = RenderIntent::Final;
+        spotToneOnly.processingVersion = ProcessingVersion::C5V2;
+        spotToneOnly.exposureEV = 0.85f;
+        spotToneOnly.basicV3 = true;
+        spotToneOnly.basicTone = {-0.60f, 0.60f};
+        spotToneOnly.computeBasicToneFieldOnGpu = true;
+        spotToneOnly.basicToneGpuUnitWB = {1.0f, 1.0f, 1.0f};
+        spotToneOnly.basicToneGpuScalarExposure = 1.0f;
+        applyHeal(spotToneOnly);
+        applyMask(spotToneOnly);
+
+        ImageData cpuSpotRef = input;
+        {
+            RenderParams cpuRp = spotToneOnly;
+            cpuRp.computeBasicToneFieldOnGpu = false;
+            CpuStagePass pass{};
+            pass.basicV3 = true;
+            pass.basicTone = spotToneOnly.basicTone;
+            pass.exposureWB = RGB(std::exp2(spotToneOnly.exposureEV),
+                std::exp2(spotToneOnly.exposureEV), std::exp2(spotToneOnly.exposureEV));
+            pass.displayInput = false;
+            pass.analysisWidth = w;
+            pass.analysisHeight = h;
+            pass.lookConfig.mode = GpuMode::Off;
+            RAWLAB_REQUIRE(runCpuStageChain(cpuSpotRef, cpuRp, pass) == RenderStatus::Ok,
+                "CPU SpotHeal+BasicToneV3+LocalMasks reference succeeded");
+        }
+        // T0 需 ~1682 MiB，T1 需 ~1439 MiB；sim=1950 MiB -> residentBudget~1560 MiB、maxBuffer=487 MiB > 275 MiB。
+        const uint64_t spotSimBytes = std::clamp<uint64_t>(1950u * kMiB + otherUsage, 1950u * kMiB, 2350u * kMiB);
+        ScopedSimVramEnv spotSimGuard(spotSimBytes);
+        D3D11PhotoRenderer spotT1;
+        ImageData spotT1Out;
+        const auto oSpotT1 = spotT1.renderWithOutcome(
+            input, ColorSpace::sRGB, spotToneOnly, uint32_t(w), uint32_t(h), 7, spotT1Out);
+        RAWLAB_REQUIRE(oSpotT1.succeeded() && spotT1.lastExecutionPlan().tier == GpuExecutionTier::PartialResident,
+            "D3D11 T1 SpotHeal+BasicToneV3+LocalMasks vs CPU succeeded: " + oSpotT1.message);
+        const auto dSpotCpu = compareRgb8(spotT1Out, cpuSpotRef);
+        std::cout << "G3 SpotHeal+BasicToneV3+LocalMasks T1 vs CPU: maxDn=" << dSpotCpu.maxDn
+                  << " meanDn=" << dSpotCpu.meanDn << std::endl;
+        RAWLAB_REQUIRE(dSpotCpu.maxDn <= 2 && dSpotCpu.meanDn <= 0.35,
+            "D3D11 T1 SpotHeal+BasicToneV3+LocalMasks matches CPU post-SpotHeal field order");
     }
 }
 

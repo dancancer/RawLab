@@ -138,11 +138,11 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
     const ResolvedSize resolved = resolve(size);
     plan.bandedDeviceBytes = bandedFixedDeviceBytes +
         4u * (bandBytes + 2u * uint64_t(plan.haloRows) * resolved.workW * kBandBuffersBytesPerPixel);
-    // T1 前段常驻峰值 = 前段线性缓冲组 + 流式上传阶段的一个分带（tileSource）；
+    // T1 前段常驻峰值 = 前段线性缓冲组 + 流式上传阶段的两个分带（tileSource + bandOut）；
     // 读回主机线性图并释放前段整幅缓冲后进入后段分带，两者取 max。
     const uint64_t postLookBandedDeviceBytes = bandedFixedDeviceBytes +
         4u * (bandBytes + 2u * uint64_t(postLookHaloRows) * resolved.workW * kBandBuffersBytesPerPixel);
-    plan.partialResidentDeviceBytes = std::max(partialPreLookDeviceBytes + bandBytes, postLookBandedDeviceBytes);
+    plan.partialResidentDeviceBytes = std::max(partialPreLookDeviceBytes + 2u * bandBytes, postLookBandedDeviceBytes);
     plan.partialResidentLargestBufferBytes = std::max({partialLargestBufferBytes, bandedLargestBufferBytes, bandBytes});
     plan.partialHostTransferBytes = pixels(resolved.workW, resolved.workH) * kBandBuffersBytesPerPixel;
 

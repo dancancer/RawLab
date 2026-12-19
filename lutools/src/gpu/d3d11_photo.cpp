@@ -389,7 +389,7 @@ struct D3D11PhotoRenderer::Impl {
     void allocateTyped(Buffer& buffer, size_t count, size_t stride, bool writable) {
         if (!count || count > std::numeric_limits<UINT>::max() / stride) throw GpuCapabilityLimitError("GPU buffer too large");
         const auto bytes = count * stride;
-        if (buffer.bytes >= bytes && buffer.stride == stride) return;
+        if (buffer.bytes >= bytes && buffer.stride == stride && (!writable || buffer.uav)) return;
         buffer = {};
         D3D11_BUFFER_DESC desc{};
         desc.ByteWidth = static_cast<UINT>(bytes); desc.Usage = D3D11_USAGE_DEFAULT;
@@ -2088,6 +2088,26 @@ struct D3D11PhotoRenderer::Impl {
         }
         if (drop(GpuBufferGroup::ChromaPatches)) chromaPatchWork = {};
     }
+    void releaseTransientAnalysisAndProxyBuffers() noexcept {
+        atmoAnalysis = {};
+        atmoDark = {};
+        atmoLuma = {};
+        atmoTmp1 = {};
+        atmoTmp4A = {};
+        atmoTmp4B = {};
+        atmoHist = {};
+        atmoState = {};
+        atmoPartials = {};
+        dehazeField = {};
+        clarityField = {};
+        dehazeGpuKey = 0;
+        clarityGpuKey = 0;
+        filterProxyA = {};
+        filterProxyTmp = {};
+        filterProxyCore = {};
+        filterProxyTail = {};
+        filterGlowCombined = {};
+    }
     void releaseWorkspace() noexcept {
         tileSource = {};
         processing[0] = {};
@@ -3557,9 +3577,11 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
             }
             c.releaseSourceCache();
             c.releaseGroupsOutside(c.lastPlan.partialResidentGroups);
+            c.releaseTransientAnalysisAndProxyBuffers();
             const size_t workBytes = processingCount * sizeof(RGB);
             if (c.processing[0].bytes > workBytes) c.processing[0] = {};
-            if (c.processing[1].bytes > workBytes) c.processing[1] = {};
+            // runStage2BandedInto 期间同时占用 tileSource + bandOut，先释放 processing[1] 避免叠加旧槽。
+            c.processing[1] = {};
             if (c.localMaskWork0.bytes > workBytes) c.localMaskWork0 = {};
             if (c.localMaskWork1.bytes > workBytes) c.localMaskWork1 = {};
             if (c.localMaskAux.bytes > workBytes) c.localMaskAux = {};
@@ -3571,61 +3593,69 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
             const uint32_t analogPurpose = (params.intent == RenderIntent::Preview)
                 ? RAWLAB_ANALOG_PURPOSE_PREVIEW : RAWLAB_ANALOG_PURPOSE_EXPORT;
 
-            Parameters pStage2 = p;
-            pStage2.basicV3[1] = 0u;
-            ColorScienceGpuParams csZero = csParams;
-            csZero.csFlags[0] = 0u;
-            c.context->UpdateSubresource(c.colorScienceConstants.Get(), 0, nullptr, &csZero, 0, 0);
-            c.runStage2BandedInto(input, c.processing[0], pStage2, stageMode, pw, ph);
-
-            Buffer* cur = &c.processing[0];
-            auto nextSlot = [&]() -> Buffer& {
-                return cur == &c.processing[0] ? c.processing[1] : c.processing[0];
-            };
-
-            Parameters pId{};
-            runSpotHealAndPrepareBasicTone(cur, nextSlot, pId);
-
-            const bool needCalibNow = !params.basicToneGpuAfterCalibration && ((csParams.csFlags[0] & 1u) != 0u);
-            const bool needBasicToneNow = (pId.basicV3[1] != 0u);
-            if (needCalibNow || needBasicToneNow) {
-                Buffer& preDst = nextSlot();
-                c.dispatch(*cur, preDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 1u);
-                cur = &preDst;
-            }
-            if (analogActive && params.analog.diffusionEnabled) {
-                checkProcessingCancellation();
-                const auto st = runAnalogDiffusionD3d11(
-                    c.device.Get(), c.context.Get(),
-                    cur->srv.Get(), cur->uav.Get(),
-                    static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH, params.roiMap,
-                    params.analog, params.exifFocal35mm, params.displayInput, analogPurpose);
-                if (!mapAnalogGpuError(st, "Direct3D 11 RawLab Analog diffusion failed")) {
-                    OutputDebugStringA(outcome.message.c_str());
-                    return false;
-                }
-            }
-            if (defringeActive) {
-                SpatialGpuParams spDefringe{};
-                spDefringe.stage = static_cast<uint32_t>(SpatialKernel::Defringe);
-                fillSpatialDefringeParams(params.defringe, spDefringe);
-                Buffer& defDst = nextSlot();
-                c.runSpatialResident(*cur, defDst, pw, ph, spDefringe, nullptr);
-                cur = &defDst;
-            }
-            if (params.localMasks.active()) {
-                c.runLocalMasksResident(cur, nextSlot, pw, ph, params);
-            }
-
             ImageData preLookLinear(static_cast<int>(pw), static_cast<int>(ph));
-            c.readBanded(*cur, preLookLinear);
-            // 读回同步完成后立即释放全部整幅前段缓冲，避免与后段滤镜池或 Analog 纹理叠加峰值。
-            c.processing[0] = {};
-            c.processing[1] = {};
-            c.localMaskWork0 = {};
-            c.localMaskWork1 = {};
-            c.localMaskAux = {};
-            c.trimDxgi();
+            {
+                // RAII 守卫：无论正常完成、扩散报错返回还是取消/异常抛出，退出前段作用域立即释放全部整幅前段显存。
+                struct PreLookGuard {
+                    Impl& impl;
+                    ~PreLookGuard() noexcept {
+                        impl.tileSource = {};
+                        impl.processing[0] = {};
+                        impl.processing[1] = {};
+                        impl.localMaskWork0 = {};
+                        impl.localMaskWork1 = {};
+                        impl.localMaskAux = {};
+                        impl.trimDxgi();
+                    }
+                } preLookRelease{c};
+
+                Parameters pStage2 = p;
+                pStage2.basicV3[1] = 0u;
+                ColorScienceGpuParams csZero = csParams;
+                csZero.csFlags[0] = 0u;
+                c.context->UpdateSubresource(c.colorScienceConstants.Get(), 0, nullptr, &csZero, 0, 0);
+                c.runStage2BandedInto(input, c.processing[0], pStage2, stageMode, pw, ph);
+
+                Buffer* cur = &c.processing[0];
+                auto nextSlot = [&]() -> Buffer& {
+                    return cur == &c.processing[0] ? c.processing[1] : c.processing[0];
+                };
+
+                Parameters pId{};
+                runSpotHealAndPrepareBasicTone(cur, nextSlot, pId);
+
+                const bool needCalibNow = !params.basicToneGpuAfterCalibration && ((csParams.csFlags[0] & 1u) != 0u);
+                const bool needBasicToneNow = (pId.basicV3[1] != 0u);
+                if (needCalibNow || needBasicToneNow) {
+                    Buffer& preDst = nextSlot();
+                    c.dispatch(*cur, preDst, pId, 4u, pw, ph, pw, ph, 0u, 0u, ph, 1u);
+                    cur = &preDst;
+                }
+                if (analogActive && params.analog.diffusionEnabled) {
+                    checkProcessingCancellation();
+                    const auto st = runAnalogDiffusionD3d11(
+                        c.device.Get(), c.context.Get(),
+                        cur->srv.Get(), cur->uav.Get(),
+                        static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH, params.roiMap,
+                        params.analog, params.exifFocal35mm, params.displayInput, analogPurpose);
+                    if (!mapAnalogGpuError(st, "Direct3D 11 RawLab Analog diffusion failed")) {
+                        OutputDebugStringA(outcome.message.c_str());
+                        return false;
+                    }
+                }
+                if (defringeActive) {
+                    SpatialGpuParams spDefringe{};
+                    spDefringe.stage = static_cast<uint32_t>(SpatialKernel::Defringe);
+                    fillSpatialDefringeParams(params.defringe, spDefringe);
+                    Buffer& defDst = nextSlot();
+                    c.runSpatialResident(*cur, defDst, pw, ph, spDefringe, nullptr);
+                    cur = &defDst;
+                }
+                if (params.localMasks.active()) {
+                    c.runLocalMasksResident(cur, nextSlot, pw, ph, params);
+                }
+                c.readBanded(*cur, preLookLinear);
+            }
             c.context->UpdateSubresource(c.colorScienceConstants.Get(), 0, nullptr, &csParams, 0, 0);
 
             const uint32_t bandOutW = doGeom ? pw : width;
@@ -3653,6 +3683,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                     native = ImageData(static_cast<int>(pw), static_cast<int>(ph));
                     c.readBanded(analogDisplay, native);
                 }
+                c.trimDxgi();
                 if (targetGamut != 0u) {
                     ImageData tgtOut(static_cast<int>(pw), static_cast<int>(ph));
                     c.bands(native, pw, ph, p, 4u, tgtOut, 6u);
