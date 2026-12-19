@@ -2391,14 +2391,6 @@
     "ja": "この HDR 操作に必要なメモリが不足しています。SDR で書き出すか、小さいサイズでお試しください。",
     "zh-Hans": "内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。"
   },
-  "内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。": {
-    "de": "Nicht genügend Speicher für dieses HDR-Foto in voller Auflösung. Schließen Sie andere Fotos und versuchen Sie es erneut.",
-    "en": "Not enough memory to process this HDR photo at full resolution. Close other photos and try again.",
-    "es": "No hay memoria suficiente para procesar esta foto HDR a resolución completa. Cierra otras fotos y vuelve a intentarlo.",
-    "fr": "Mémoire insuffisante pour traiter cette photo HDR en pleine résolution. Fermez les autres photos et réessayez.",
-    "ja": "この HDR 写真をフル解像度で処理するためのメモリが不足しています。他の写真を閉じて再試行してください。",
-    "zh-Hans": "内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。"
-  },
   "内存不足，无法解码普通图片。": {
     "de": "Nicht genügend Speicher zum Dekodieren des Bildes.",
     "en": "Not enough memory to decode the image.",

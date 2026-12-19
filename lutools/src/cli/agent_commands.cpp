@@ -1505,7 +1505,10 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
                 if (st == SONY2FUJI_STATUS_OK) {
                     useHdr = true;
                 } else if (diag.reason != SONY2FUJI_HDR_REASON_NOT_HDR) {
-                    return fail(statusCode(st), "HDR input rejected; diagnostic reason=" + std::to_string(diag.reason), st);
+                    const std::string detail = hdrMemoryErrorDetail(diag);
+                    return fail(statusCode(st), detail.empty() ?
+                        "HDR input rejected; diagnostic reason=" + std::to_string(diag.reason) :
+                        "HDR input rejected; " + detail, st);
                 }
             }
             recipe.inputPath = absolute;
@@ -1646,7 +1649,10 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         if (status != SONY2FUJI_STATUS_OK) return fail(statusCode(status), recipe.hdr ?
             "HDR processing failed; "+(hdrResult.error.empty() ?
                 "diagnostic reason="+std::to_string(hdrResult.diagnostic.reason) : hdrResult.error) :
-            (sourceError.empty() ? sony2fuji_status_message(status) : sourceError),status);
+            (!sourceError.empty() ? sourceError :
+                (status == SONY2FUJI_STATUS_OUT_OF_MEMORY ?
+                    std::string("Not enough memory to finish processing; try a smaller output size") :
+                    std::string(sony2fuji_status_message(status)))),status);
 
         if (analyze && !preview) {
             const sony2fuji_buffer& diagBuf = recipe.hdr ? hdrResult.sdrRgba16.value : sdrDiagRgba16.value;
@@ -1686,7 +1692,7 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
         else std::cout << "Saved: " << recipe.outputPath << '\n';
         return 0;
     } catch (const std::bad_alloc&) {
-        return fail("out_of_memory", "Out of memory", SONY2FUJI_STATUS_OUT_OF_MEMORY);
+        return fail("out_of_memory", "Not enough memory; try a smaller output size", SONY2FUJI_STATUS_OUT_OF_MEMORY);
     } catch (const std::filesystem::filesystem_error& exception) {
         return fail("io_error", exception.what(), SONY2FUJI_STATUS_IO_ERROR);
     } catch (const std::exception& exception) {

@@ -380,7 +380,8 @@
     <string name="hdr_histogram">"HDR-Luminanzhistogramm"</string>
     <string name="hdr_jpeg">"HDR-JPEG"</string>
     <string name="hdr_jpeg_description">"Display-P3-SDR-Basis + HDR-Gain-Map · ISO / XMP"</string>
-    <string name="hdr_memory">"Nicht genügend Speicher für dieses HDR-Foto in voller Auflösung. Schließen Sie andere Fotos und versuchen Sie es erneut."</string>
+    <string name="hdr_memory">"Nicht genügend Speicher für diesen HDR-Vorgang. Versuchen Sie den Export als SDR oder eine kleinere Größe."</string>
+    <string name="hdr_memory_shortfall">"Nicht genügend Speicher für diesen HDR-Vorgang (benötigt %1$s, verfügbar %2$s). Versuchen Sie den Export als SDR oder eine kleinere Größe."</string>
     <string name="hdr_not_hdr">"Dieses Foto hat keine bearbeitbare HDR-Gain-Map."</string>
     <string name="hdr_output_failed">"Der HDR-Export kann nicht geschrieben werden. Prüfen Sie freien Speicher und Zielberechtigungen."</string>
     <string name="hdr_peak_limit">"HDR-Helligkeitsgrenze"</string>

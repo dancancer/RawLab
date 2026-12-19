@@ -18,8 +18,28 @@ import java.util.Locale
 
 internal object AppStrings {
     private lateinit var application: Application
+    @Volatile private var testTextResolver: ((Int) -> String)? = null
+    @Volatile private var testFormatResolver: ((Int, Array<out Any>) -> String)? = null
+
     fun initialize(application: Application) { this.application = application }
     fun isInitialized(): Boolean = ::application.isInitialized
+
+    internal fun <T> withResolverForTests(
+        text: (Int) -> String,
+        format: (Int, Array<out Any>) -> String,
+        block: () -> T,
+    ): T {
+        val prevText = testTextResolver
+        val prevFormat = testFormatResolver
+        testTextResolver = text
+        testFormatResolver = format
+        return try {
+            block()
+        } finally {
+            testTextResolver = prevText
+            testFormatResolver = prevFormat
+        }
+    }
 
     fun preference(context: Context): String {
         if (Build.VERSION.SDK_INT >= 33) {
@@ -52,6 +72,7 @@ internal object AppStrings {
         return context.createConfigurationContext(configuration)
     }
 
-    fun text(id: Int): String = localizedContext(application).getString(id)
-    fun format(id: Int, vararg arguments: Any): String = localizedContext(application).getString(id, *arguments)
+    fun text(id: Int): String = testTextResolver?.invoke(id) ?: localizedContext(application).getString(id)
+    fun format(id: Int, vararg arguments: Any): String =
+        testFormatResolver?.invoke(id, arguments) ?: localizedContext(application).getString(id, *arguments)
 }

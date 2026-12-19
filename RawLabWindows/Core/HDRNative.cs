@@ -28,6 +28,7 @@ internal static class HDRNative
     internal const int StatusOk = 0;
     internal const int StatusUnsupported = 2;
     internal const int StatusCancelled = 7;
+    internal const uint ReasonOutOfMemory = 10;
     internal const uint ReasonNotHDR = 16;
     internal const uint ReasonUnsupportedGpu = 13;
     internal const uint PixelRGB32FLinear = 1;
@@ -60,6 +61,64 @@ internal static class HDRNative
         return root;
     }
 
+    internal delegate bool MemoryShortfallReader(out ulong neededBytes, out ulong availableBytes);
+    internal delegate bool MemoryPairFormatter(ulong neededBytes, ulong availableBytes, out string neededLabel, out string availableLabel);
+
+    internal static HDRSourceException CreateException(
+        int status,
+        Native.HDRDiagnostic diagnostic,
+        MemoryShortfallReader? readShortfall = null,
+        MemoryPairFormatter? formatPair = null)
+    {
+        if (diagnostic.Reason != ReasonOutOfMemory)
+            return new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
+        var reader = readShortfall ?? TryReadNativeMemoryShortfall;
+        if (!reader(out var needed, out var available))
+            return new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
+        var formatter = formatPair ?? TryFormatNativeMemoryPair;
+        if (!formatter(needed, available, out var neededLabel, out var availableLabel) ||
+            string.IsNullOrEmpty(neededLabel) || string.IsNullOrEmpty(availableLabel))
+            return new HDRSourceException(status, diagnostic.Reason, diagnostic.Field, needed, available);
+        return new HDRSourceException(status, diagnostic.Reason, diagnostic.Field, needed, available, neededLabel, availableLabel);
+    }
+
+    private static bool TryReadNativeMemoryShortfall(out ulong neededBytes, out ulong availableBytes)
+    {
+        neededBytes = 0;
+        availableBytes = 0;
+        try
+        {
+            return Native.sony2fuji_hdr_get_last_memory_shortfall(out neededBytes, out availableBytes) != 0;
+        }
+        catch (EntryPointNotFoundException) { return false; }
+        catch (DllNotFoundException) { return false; }
+    }
+
+    internal static bool TryFormatNativeMemoryPair(
+        ulong neededBytes,
+        ulong availableBytes,
+        out string neededLabel,
+        out string availableLabel)
+    {
+        neededLabel = "";
+        availableLabel = "";
+        try
+        {
+            var neededBuf = new byte[64];
+            var availableBuf = new byte[64];
+            var formatStatus = Native.sony2fuji_hdr_format_memory_pair(
+                neededBytes, availableBytes,
+                neededBuf, (uint)neededBuf.Length,
+                availableBuf, (uint)availableBuf.Length);
+            if (formatStatus != StatusOk) return false;
+            neededLabel = Native.Text(neededBuf);
+            availableLabel = Native.Text(availableBuf);
+            return !string.IsNullOrEmpty(neededLabel) && !string.IsNullOrEmpty(availableLabel);
+        }
+        catch (EntryPointNotFoundException) { return false; }
+        catch (DllNotFoundException) { return false; }
+    }
+
     internal static Native.HDRDiagnostic Diagnostic() => new() {
         Version = 1, StructSize = (uint)Marshal.SizeOf<Native.HDRDiagnostic>()
     };
@@ -87,7 +146,7 @@ internal static class HDRNative
             info = null;
             return HDRProbeState.NotHDR;
         }
-        throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
+        throw CreateException(status, diagnostic);
     }
 
     internal static HDRProbeState ProbeCameraRaw(string path, out HDRSourceInfo? info, int processingVersion = 3)
@@ -112,7 +171,7 @@ internal static class HDRNative
             info = null;
             return HDRProbeState.NotHDR;
         }
-        throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
+        throw CreateException(status, diagnostic);
     }
 
     internal static HDRProbeState ProbeProRAW(string path, out HDRSourceInfo? info)
@@ -133,7 +192,7 @@ internal static class HDRNative
                 info = null;
                 return HDRProbeState.NotHDR;
             }
-            throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
+            throw CreateException(status, diagnostic);
         }
         catch (EntryPointNotFoundException)
         {
@@ -185,9 +244,10 @@ internal static class HDRNative
         }
         if (status != StatusOk)
         {
+            var failure = status == StatusCancelled ? null : CreateException(status, diagnostic);
             Native.sony2fuji_hdr_release_pair(ref pair);
             if (status == StatusCancelled) throw new OperationCanceledException();
-            throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
+            throw failure!;
         }
         if (expected.IsCameraRaw)
         {
@@ -255,9 +315,10 @@ internal static class HDRNative
         var status = Native.sony2fuji_hdr_render_committed(session, ref source.Pair, ref execOptions, ref result, ref diagnostic);
         if (status != StatusOk)
         {
+            var failure = status == StatusCancelled ? null : CreateException(status, diagnostic);
             Native.sony2fuji_hdr_release_pair(ref result);
             if (status == StatusCancelled) throw new OperationCanceledException();
-            throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
+            throw failure!;
         }
         return new(result);
     }
@@ -273,7 +334,7 @@ internal static class HDRNative
         var diagnostic = Diagnostic();
         var status = Native.sony2fuji_hdr_geometry_size_committed(localSession, width, height, ref execOptions, out var w, out var h, ref diagnostic);
         if (status == StatusCancelled) throw new OperationCanceledException();
-        if (status != 0) throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
+        if (status != 0) throw CreateException(status, diagnostic);
         return (w, h);
     }
 
@@ -295,7 +356,7 @@ internal static class HDRNative
             };
             var diagnostic = Diagnostic();
             var status = Native.sony2fuji_hdr_probe_look(staging, ref info, ref diagnostic);
-            if (status != StatusOk) throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
+            if (status != StatusOk) throw CreateException(status, diagnostic);
             var look = new HDRLookSettings(System.Text.Encoding.ASCII.GetString(info.Sha256, 0, 64), Path.GetFileNameWithoutExtension(path), 1);
             if (!look.IsValid || look.AssetPath(directory) is not { } destination) throw new HDRSourceException(1, 18, 10);
             if (!look.AssetIsAvailable(directory)) File.Move(staging, destination, overwrite: true);
@@ -328,7 +389,7 @@ internal static class HDRNative
             };
             var diagnostic = Diagnostic();
             var status = Native.sony2fuji_hdr_probe_camera_profile(staging, ref info, ref diagnostic);
-            if (status != StatusOk) throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
+            if (status != StatusOk) throw CreateException(status, diagnostic);
             var profile = new HDRCameraProfile(Encoding.ASCII.GetString(info.Sha256, 0, 64), Path.GetFileNameWithoutExtension(path));
             if (!profile.IsValid) throw new HDRSourceException(1, 21, 11);
             File.Move(staging, profile.AssetPathFor(directory), overwrite: true);
@@ -342,7 +403,7 @@ internal static class HDRNative
         var status = Native.sony2fuji_hdr_estimate_auto_exposure(ref source.Pair,
             (float)settings.Temperature, (float)settings.Tint, out var exposure, ref diagnostic);
         if (status != StatusOk)
-            throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
+            throw CreateException(status, diagnostic);
         return exposure;
     }
 
@@ -367,7 +428,7 @@ internal static class HDRNative
         var status = Native.sony2fuji_hdr_create_hsl_probe_committed(session, ref source.Pair, ref execOptions,
             revision.Source, revision.Request, out var probe, ref diagnostic);
         if (status == StatusCancelled) throw new OperationCanceledException();
-        if (status != StatusOk) throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
+        if (status != StatusOk) throw CreateException(status, diagnostic);
         return probe;
     }
 
@@ -413,7 +474,7 @@ internal static class HDRNative
         var diagnostic = Diagnostic();
         var status = Native.sony2fuji_hdr_export_jpeg(ref source.Pair, ref config, destination, ref diagnostic);
         if (status == StatusCancelled) throw new OperationCanceledException();
-        if (status != StatusOk) throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
+        if (status != StatusOk) throw CreateException(status, diagnostic);
     }
 
     internal static void ExportSDR(HDRPairOwner source, ExportFormat format, string? metadataSourcePath, string destination,
@@ -423,7 +484,7 @@ internal static class HDRNative
         var diagnostic = Diagnostic();
         var status = Native.sony2fuji_hdr_export_sdr_v2(ref source.Pair, ref config, destination, ref diagnostic);
         if (status == StatusCancelled) throw new OperationCanceledException();
-        if (status != StatusOk) throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
+        if (status != StatusOk) throw CreateException(status, diagnostic);
     }
 
     internal static void RenderAndExportHDR(Native.Session session, HDRPairOwner source, HDRSettings settings,
@@ -441,7 +502,7 @@ internal static class HDRNative
         var status = Native.sony2fuji_hdr_render_export_jpeg_json(session, ref source.Pair, ref execOptions, editStateJson,
             ref config, destination, IntPtr.Zero, ref diagnostic);
         if (status == StatusCancelled) throw new OperationCanceledException();
-        if (status != StatusOk) throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
+        if (status != StatusOk) throw CreateException(status, diagnostic);
     }
 
     internal static void RenderAndExportSDR(Native.Session session, HDRPairOwner source, HDRSettings settings,
@@ -459,7 +520,7 @@ internal static class HDRNative
         var status = Native.sony2fuji_hdr_render_export_sdr_json_v2(session, ref source.Pair, ref execOptions, editStateJson,
             ref config, destination, ref diagnostic);
         if (status == StatusCancelled) throw new OperationCanceledException();
-        if (status != StatusOk) throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
+        if (status != StatusOk) throw CreateException(status, diagnostic);
     }
 
     internal static Native.HDRStreamResult ExportProRAW(Native.Session session, string sourcePath, HDRSettings settings,
@@ -486,7 +547,7 @@ internal static class HDRNative
         var status = Native.sony2fuji_hdr_export_proraw_json(session, sourcePath, ref execOptions, editStateJson, ref config,
             keepHdr ? 1u : 0u, EnsureTemporaryRoot(temporaryRoot), destination, ref result, ref diagnostic);
         if (status == StatusCancelled) throw new OperationCanceledException();
-        if (status != StatusOk) throw new HDRSourceException(status, diagnostic.Reason, diagnostic.Field);
+        if (status != StatusOk) throw CreateException(status, diagnostic);
         return result;
     }
 

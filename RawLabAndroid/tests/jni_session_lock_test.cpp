@@ -51,6 +51,7 @@ jobject JNICALL Java_com_rawlab_android_raster_NativePng16_nativeDecode(JNIEnv*,
 void JNICALL Java_com_rawlab_android_raster_NativePng16_nativeConvert(JNIEnv*, jobject, jobject, jbyteArray);
 void JNICALL Java_com_rawlab_android_raster_NativePng16_nativeRelease(JNIEnv*, jobject, jobject);
 jint JNICALL Java_com_rawlab_android_raster_NativeMpf_nativeInspectSdrJpegMpf(JNIEnv*, jobject, jstring);
+jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeProbe(JNIEnv*, jclass, jstring);
 jintArray JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeGeometry(JNIEnv*, jclass, jint, jint, jstring);
 jlong JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeDecode(JNIEnv*, jclass, jlong, jstring, jint, jlong, jobject);
 jlong JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRender(JNIEnv*, jclass, jlong, jlong, jstring, jint, jlong, jobject);
@@ -202,6 +203,11 @@ struct FakeJObject {
     jint intArg = 0;
     jint secondIntArg = 0;
     std::string strArg;
+    bool hasMemoryShortfall = false;
+    jlong neededBytes = 0;
+    jlong availableBytes = 0;
+    std::string neededLabel;
+    std::string availableLabel;
 };
 
 struct FakeMethodId {
@@ -247,6 +253,11 @@ struct ThreadJniException {
     std::string message;
     jint status = 0;
     jint unsupportedReason = 0;
+    bool hasMemoryShortfall = false;
+    jlong neededBytes = 0;
+    jlong availableBytes = 0;
+    std::string neededLabel;
+    std::string availableLabel;
 };
 thread_local ThreadJniException gTlsException;
 
@@ -484,6 +495,13 @@ jobject JNICALL mockNewObjectV(JNIEnv*, jclass clazz, jmethodID method, va_list 
         obj->intArg = va_arg(args, jint);
         obj->secondIntArg = va_arg(args, jint);
         obj->fields["field"].i = va_arg(args, jint);
+        obj->hasMemoryShortfall = va_arg(args, int) != 0;
+        obj->neededBytes = va_arg(args, jlong);
+        obj->availableBytes = va_arg(args, jlong);
+        auto neededStr = va_arg(args, jstring);
+        auto availableStr = va_arg(args, jstring);
+        obj->neededLabel = neededStr ? asFake(neededStr)->text : "";
+        obj->availableLabel = availableStr ? asFake(availableStr)->text : "";
     } else if (cls == "com/rawlab/android/engine/LUTColorContractException") {
         obj->kind = FakeObjKind::Throwable;
         obj->intArg = va_arg(args, jint);
@@ -546,6 +564,11 @@ jint JNICALL mockThrow(JNIEnv*, jthrowable throwable) {
     gTlsException.message = obj ? obj->strArg : "";
     gTlsException.status = obj ? obj->intArg : 0;
     gTlsException.unsupportedReason = obj ? obj->secondIntArg : 0;
+    gTlsException.hasMemoryShortfall = obj ? obj->hasMemoryShortfall : false;
+    gTlsException.neededBytes = obj ? obj->neededBytes : 0;
+    gTlsException.availableBytes = obj ? obj->availableBytes : 0;
+    gTlsException.neededLabel = obj ? obj->neededLabel : "";
+    gTlsException.availableLabel = obj ? obj->availableLabel : "";
     return 0;
 }
 
@@ -918,6 +941,14 @@ int32_t gMockMpfResult = 0;
 sony2fuji_status gMockResolveRecipeWbStatus = SONY2FUJI_STATUS_OK;
 sony2fuji_status gMockEffectiveWbStatus = SONY2FUJI_STATUS_OK;
 sony2fuji_status gMockProcessStatus = SONY2FUJI_STATUS_OK;
+sony2fuji_status gMockHdrProbeStatus = SONY2FUJI_STATUS_OK;
+uint32_t gMockHdrProbeReason = 0;
+uint32_t gMockHdrProbeField = 0;
+bool gMockMemoryShortfallValid = false;
+uint64_t gMockMemoryShortfallNeeded = 0;
+uint64_t gMockMemoryShortfallAvailable = 0;
+sony2fuji_status gMockFormatMemoryPairStatus = SONY2FUJI_STATUS_OK;
+int gFormatMemoryPairCalls = 0;
 sony2fuji_status gMockValidateLookStatus = SONY2FUJI_STATUS_OK;
 sony2fuji_lut_color_state gMockLutColorState = SONY2FUJI_LUT_LEGACY_DECLARATION;
 sony2fuji_unsupported_reason gMockUnsupportedReason = SONY2FUJI_UNSUPPORTED_NONE;
@@ -1031,6 +1062,14 @@ void resetMocks() {
     gMockResolveRecipeWbStatus = SONY2FUJI_STATUS_OK;
     gMockEffectiveWbStatus = SONY2FUJI_STATUS_OK;
     gMockProcessStatus = SONY2FUJI_STATUS_OK;
+    gMockHdrProbeStatus = SONY2FUJI_STATUS_OK;
+    gMockHdrProbeReason = 0;
+    gMockHdrProbeField = 0;
+    gMockMemoryShortfallValid = false;
+    gMockMemoryShortfallNeeded = 0;
+    gMockMemoryShortfallAvailable = 0;
+    gMockFormatMemoryPairStatus = SONY2FUJI_STATUS_OK;
+    gFormatMemoryPairCalls = 0;
     gMockValidateLookStatus = SONY2FUJI_STATUS_OK;
     gMockLutColorState = SONY2FUJI_LUT_LEGACY_DECLARATION;
     gMockUnsupportedReason = SONY2FUJI_UNSUPPORTED_NONE;
@@ -1629,7 +1668,43 @@ sony2fuji_status sony2fuji_session_project_focus_point(
 }
 
 // HDR C API mocks
-sony2fuji_status sony2fuji_hdr_probe(const char*, sony2fuji_hdr_source_info_v1*, sony2fuji_hdr_diagnostic_v1*) {
+sony2fuji_status sony2fuji_hdr_probe(const char*, sony2fuji_hdr_source_info_v1*, sony2fuji_hdr_diagnostic_v1* diagnostic) {
+    if (gMockHdrProbeStatus != SONY2FUJI_STATUS_OK) {
+        if (diagnostic) {
+            diagnostic->reason = gMockHdrProbeReason;
+            diagnostic->field = gMockHdrProbeField;
+        }
+        return gMockHdrProbeStatus;
+    }
+    return SONY2FUJI_STATUS_OK;
+}
+int32_t sony2fuji_hdr_get_last_memory_shortfall(uint64_t* out_needed_bytes, uint64_t* out_available_bytes) {
+    if (!gMockMemoryShortfallValid) {
+        if (out_needed_bytes) *out_needed_bytes = 0;
+        if (out_available_bytes) *out_available_bytes = 0;
+        return 0;
+    }
+    if (out_needed_bytes) *out_needed_bytes = gMockMemoryShortfallNeeded;
+    if (out_available_bytes) *out_available_bytes = gMockMemoryShortfallAvailable;
+    return 1;
+}
+sony2fuji_status sony2fuji_hdr_format_memory_pair(
+    uint64_t needed_bytes, uint64_t available_bytes,
+    char* out_needed, uint32_t needed_capacity,
+    char* out_available, uint32_t available_capacity) {
+    gFormatMemoryPairCalls++;
+    if (gMockFormatMemoryPairStatus != SONY2FUJI_STATUS_OK) return gMockFormatMemoryPairStatus;
+    if (!out_needed || !out_available || needed_capacity == 0 || available_capacity == 0) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    constexpr uint64_t kMiB = 1024ull * 1024ull;
+    const std::string needed = std::to_string(needed_bytes / kMiB) + " MiB";
+    const std::string available = std::to_string(available_bytes / kMiB) + " MiB";
+    if (needed.size() + 1 > needed_capacity || available.size() + 1 > available_capacity) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    std::memcpy(out_needed, needed.c_str(), needed.size() + 1);
+    std::memcpy(out_available, available.c_str(), available.size() + 1);
     return SONY2FUJI_STATUS_OK;
 }
 sony2fuji_status sony2fuji_hdr_probe_camera_raw_with_processing(const char*, sony2fuji_processing_version,
@@ -3822,6 +3897,69 @@ void testSdrDisplayHardwareBufferAndConcurrencyJni() {
     std::cout << "PASS: testSdrDisplayHardwareBufferAndConcurrencyJni" << std::endl;
 }
 
+void testHdrOomMemoryShortfallMarshalling() {
+    resetMocks();
+    LocalEnv env;
+    constexpr uint64_t kMiB = 1024ull * 1024ull;
+
+    // 1. Shortfall present: JNI must read shortfall + format via lutools and pass labels/counts to HDRProcessingException.
+    gMockHdrProbeStatus = SONY2FUJI_STATUS_OUT_OF_MEMORY;
+    gMockHdrProbeReason = SONY2FUJI_HDR_REASON_OUT_OF_MEMORY;
+    gMockHdrProbeField = SONY2FUJI_HDR_FIELD_PATH;
+    gMockMemoryShortfallValid = true;
+    gMockMemoryShortfallNeeded = 6144ull * kMiB;
+    gMockMemoryShortfallAvailable = 3072ull * kMiB;
+    gFormatMemoryPairCalls = 0;
+
+    jobject res = Java_com_rawlab_android_engine_NativeHDRBridge_nativeProbe(
+        env.ptr(), nullptr, makeJString("/tmp/oom-hdr.jpg"));
+    auto ex = consumeException();
+    require(res == nullptr && ex.active &&
+            ex.className == "com/rawlab/android/engine/HDRProcessingException" &&
+            ex.status == SONY2FUJI_STATUS_OUT_OF_MEMORY &&
+            ex.unsupportedReason == SONY2FUJI_HDR_REASON_OUT_OF_MEMORY &&
+            ex.hasMemoryShortfall &&
+            ex.neededBytes == static_cast<jlong>(6144ull * kMiB) &&
+            ex.availableBytes == static_cast<jlong>(3072ull * kMiB) &&
+            ex.neededLabel == "6144 MiB" && ex.availableLabel == "3072 MiB" &&
+            gFormatMemoryPairCalls == 1,
+        "HDR OOM with shortfall must marshal formatted labels and byte counts via lutools");
+
+    // 2. Fallback OOM without shortfall: hasMemoryShortfall == false, empty labels, formatter not called.
+    gMockMemoryShortfallValid = false;
+    gFormatMemoryPairCalls = 0;
+    res = Java_com_rawlab_android_engine_NativeHDRBridge_nativeProbe(
+        env.ptr(), nullptr, makeJString("/tmp/oom-hdr-fallback.jpg"));
+    ex = consumeException();
+    require(res == nullptr && ex.active &&
+            ex.className == "com/rawlab/android/engine/HDRProcessingException" &&
+            ex.status == SONY2FUJI_STATUS_OUT_OF_MEMORY &&
+            ex.unsupportedReason == SONY2FUJI_HDR_REASON_OUT_OF_MEMORY &&
+            !ex.hasMemoryShortfall &&
+            ex.neededBytes == 0 && ex.availableBytes == 0 &&
+            ex.neededLabel.empty() && ex.availableLabel.empty() &&
+            gFormatMemoryPairCalls == 0,
+        "HDR OOM without shortfall must marshal fallback with empty labels");
+
+    // 3. Formatter failure fallback: byte counts preserved, labels empty so Kotlin falls back safely.
+    gMockMemoryShortfallValid = true;
+    gMockFormatMemoryPairStatus = SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    gFormatMemoryPairCalls = 0;
+    res = Java_com_rawlab_android_engine_NativeHDRBridge_nativeProbe(
+        env.ptr(), nullptr, makeJString("/tmp/oom-hdr-format-fail.jpg"));
+    ex = consumeException();
+    require(res == nullptr && ex.active &&
+            ex.className == "com/rawlab/android/engine/HDRProcessingException" &&
+            ex.hasMemoryShortfall &&
+            ex.neededBytes == static_cast<jlong>(6144ull * kMiB) &&
+            ex.availableBytes == static_cast<jlong>(3072ull * kMiB) &&
+            ex.neededLabel.empty() && ex.availableLabel.empty() &&
+            gFormatMemoryPairCalls == 1,
+        "HDR OOM formatter failure must preserve byte counts with empty labels");
+
+    std::cout << "PASS: testHdrOomMemoryShortfallMarshalling" << std::endl;
+}
+
 } // namespace
 
 int main() {
@@ -3857,6 +3995,7 @@ int main() {
         {"testHdrDisplayDirectBitmapAndRetain", testHdrDisplayDirectBitmapAndRetain},
         {"testParamsCommittedJniRoundTrip", testParamsCommittedJniRoundTrip},
         {"testSdrDisplayHardwareBufferAndConcurrencyJni", testSdrDisplayHardwareBufferAndConcurrencyJni},
+        {"testHdrOomMemoryShortfallMarshalling", testHdrOomMemoryShortfallMarshalling},
     };
     int failures = 0;
     for (const auto& c : cases) {

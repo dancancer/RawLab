@@ -380,7 +380,8 @@
     <string name="hdr_histogram">"HDR 亮度直方图"</string>
     <string name="hdr_jpeg">"HDR JPEG"</string>
     <string name="hdr_jpeg_description">"Display P3 SDR 底图 + HDR 增益图 · ISO / XMP"</string>
-    <string name="hdr_memory">"内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。"</string>
+    <string name="hdr_memory">"内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。"</string>
+    <string name="hdr_memory_shortfall">"内存不足（需要 %1$s，当前可用 %2$s），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。"</string>
     <string name="hdr_not_hdr">"此照片没有可编辑的 HDR 增益图。"</string>
     <string name="hdr_output_failed">"无法写入 HDR 导出文件，请检查可用空间和目标权限。"</string>
     <string name="hdr_peak_limit">"HDR 亮度上限"</string>

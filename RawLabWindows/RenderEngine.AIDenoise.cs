@@ -125,6 +125,7 @@ internal sealed partial class RenderEngine
             catch(Exception error) { callbackError=error;return 0; }
         };
         int status;
+        HDRSourceException? hdrOomFailure = null;
         try
         {
             aiNativeOperationStarted=true;
@@ -133,6 +134,8 @@ internal sealed partial class RenderEngine
                 ApplyProcessingOnly(settings.Processing, settings.AIDenoiseMode);
                 var diagnostic=HDRNative.Diagnostic();
                 status=Native.sony2fuji_hdr_prepare_camera_raw_ai(session,path,callback,IntPtr.Zero,ref diagnostic);
+                if (status==Native.StatusOutOfMemory && diagnostic.Reason==HDRNative.ReasonOutOfMemory)
+                    hdrOomFailure=HDRNative.CreateException(status,diagnostic);
             }
             else
             {
@@ -142,6 +145,7 @@ internal sealed partial class RenderEngine
         }
         finally { GC.KeepAlive(callback); }
         if(callbackError!=null)throw callbackError;
+        if(hdrOomFailure!=null)throw hdrOomFailure;
         CheckAI(status);progress.Token.ThrowIfCancellationRequested();
     }
 
@@ -160,7 +164,10 @@ internal sealed partial class RenderEngine
         aiNativeOperationStarted=true;
         var diagnostic=HDRNative.Diagnostic();
         var key=new byte[65];
-        CheckAI(Native.sony2fuji_hdr_camera_ai_key(session,path,key,(uint)key.Length,ref diagnostic));
+        var keyStatus=Native.sony2fuji_hdr_camera_ai_key(session,path,key,(uint)key.Length,ref diagnostic);
+        if (keyStatus==Native.StatusOutOfMemory && diagnostic.Reason==HDRNative.ReasonOutOfMemory)
+            throw HDRNative.CreateException(keyStatus,diagnostic);
+        CheckAI(keyStatus);
         try
         {
             return HDRSourceCache.Acquire(path,info,final,edge,session,camera,lensDatabase,
