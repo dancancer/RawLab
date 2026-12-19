@@ -149,25 +149,66 @@ import ImageIO
             require(cameraInfo.isCameraRAW && cameraInfo.supportsBayerDevelopment && (try? HDRSourceInfo.probe(camera)) == nil,
                     "camera RAW changed ordinary raster HDR detection")
             let cameraPreview = try cache.preview(camera, info: cameraInfo, longEdge: 32)
+            let cameraHdrBytes = cameraPreview.width * cameraPreview.height * 12
             require(cameraPreview.isProxy && cameraPreview.width == 32 && cameraPreview.nativeWidth == 128,
                     "camera RAW preview lost its bounds or native size")
-            require(cameraPreview.byteCount == cameraPreview.width * cameraPreview.height * 12,
+            require(cameraPreview.byteCount == cameraHdrBytes,
                     "camera RAW preview cache eagerly allocated the SDR plane")
             cameraPreview.withPair { pair in
                 require(pair.pointee.sdr.data == nil && pair.pointee.sdr.size_bytes == 0,
                         "camera RAW preview pair exposed an eagerly allocated SDR buffer")
             }
+            // Materializing SDR on a cached lazy preview updates byteCount, liveAllocations, and cache LRU eviction.
+            let cacheBytesBeforeMaterialize = cache.bytes
+            let liveBeforeMaterialize = HDRImage.liveAllocations.bytes
+            _ = try cameraPreview.ensureSDRBuffer()
+            require(cameraPreview.byteCount == cameraHdrBytes * 2,
+                    "ensureSDRBuffer did not update HDRImage.byteCount after materializing SDR")
+            require(HDRImage.liveAllocations.bytes == liveBeforeMaterialize + cameraHdrBytes,
+                    "ensureSDRBuffer did not update HDRImage.liveAllocations.bytes once")
+            require(cache.bytes <= cache.limit && cache.bytes == 0,
+                    "HDRSourceCache did not account/evict materialized preview exceeding cache limit (before=\(cacheBytesBeforeMaterialize), after=\(cache.bytes), limit=\(cache.limit))")
             let cameraFinal = try HDRImage.decode(camera, info: cameraInfo, intent: SONY2FUJI_INTENT_FINAL)
             let cameraLazy = try HDRImage.decode(camera, info: cameraInfo, intent: SONY2FUJI_INTENT_FINAL, deferSdr: true)
-            require(cameraLazy.byteCount == cameraLazy.width * cameraLazy.height * 12,
+            let cameraLazyHdrBytes = cameraLazy.width * cameraLazy.height * 12
+            require(cameraLazy.byteCount == cameraLazyHdrBytes,
                     "lazy camera RAW decode eagerly allocated the SDR plane")
             cameraLazy.withPair { pair in
                 require(pair.pointee.sdr.data == nil && pair.pointee.sdr.size_bytes == 0,
                         "lazy camera RAW pair exposed an eagerly allocated SDR buffer")
             }
+            let liveBeforeLazyPres = HDRImage.liveAllocations.bytes
             let eagerDisp = try HDRPresentation(cameraFinal).rgba16F(HDRDisplayParameters(headroom: 2))
             let lazyDisp = try HDRPresentation(cameraLazy).rgba16F(HDRDisplayParameters(headroom: 2))
             require(eagerDisp == lazyDisp, "lazy HDRPresentation display output differed from eager decode")
+            require(cameraLazy.byteCount == cameraLazyHdrBytes * 2 &&
+                    HDRImage.liveAllocations.bytes == liveBeforeLazyPres + cameraLazyHdrBytes,
+                    "HDRPresentation materialization did not account materialized SDR bytes exactly once")
+            let concurrentGroup = DispatchGroup()
+            for _ in 0..<4 {
+                concurrentGroup.enter()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    defer { concurrentGroup.leave() }
+                    _ = try! cameraLazy.ensureSDRBuffer()
+                }
+            }
+            concurrentGroup.wait()
+            require(cameraLazy.byteCount == cameraLazyHdrBytes * 2 &&
+                    HDRImage.liveAllocations.bytes == liveBeforeLazyPres + cameraLazyHdrBytes,
+                    "concurrent ensureSDRBuffer double-counted SDR bytes")
+            // LRU eviction after materializing one entry within a two-entry budget.
+            let budgetCache = HDRSourceCache(limit: cameraHdrBytes * 2 + 1024)
+            let p1 = try budgetCache.preview(camera, info: cameraInfo, longEdge: 32)
+            let p2 = try budgetCache.preview(camera, info: cameraInfo, longEdge: 30)
+            let p2HdrBytes = p2.width * p2.height * 12
+            require(budgetCache.bytes == cameraHdrBytes + p2HdrBytes,
+                    "budgetCache initial byte count mismatch")
+            _ = try p2.ensureSDRBuffer()
+            require(budgetCache.bytes == p2HdrBytes * 2 && budgetCache.bytes <= budgetCache.limit,
+                    "budgetCache did not LRU-evict older preview after SDR materialization")
+            _ = p1
+            budgetCache.clear()
+            require(budgetCache.bytes == 0, "budgetCache clear did not reset bytes")
             let cameraHDR = directory.appendingPathComponent("camera-hdr.jpg")
             let cameraSDR = directory.appendingPathComponent("camera-sdr.jpg")
             try cameraFinal.exportJPEG(to: cameraHDR)

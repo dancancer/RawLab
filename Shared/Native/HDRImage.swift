@@ -182,12 +182,18 @@ struct HDRSourceBounds: Equatable, Sendable {
 }
 
 final class HDRImage {
+    private final class WeakCacheRef {
+        weak var cache: HDRSourceCache?
+        init(_ cache: HDRSourceCache) { self.cache = cache }
+    }
     private var storage: sony2fuji_hdr_image_pair_v1
     let sourceURL: URL
     let sourceInfo: HDRSourceInfo
     private static let lifetimeLock=NSLock()
     private static var livingBytes=0
     private static var livingCount=0
+    private var materializedSdrBytes=0
+    private var cacheObservers=[WeakCacheRef]()
 
     var width: Int { Int(storage.hdr.width) }
     var height: Int { Int(storage.hdr.height) }
@@ -195,7 +201,11 @@ final class HDRImage {
     var nativeHeight: Int { Int(storage.native_height) }
     var outputNativeWidth: Int { Int(storage.output_native_width) }
     var outputNativeHeight: Int { Int(storage.output_native_height) }
-    var byteCount: Int { Int(storage.hdr.size_bytes+storage.sdr.size_bytes) }
+    private var baseByteCount: Int { Int(storage.hdr.size_bytes+storage.sdr.size_bytes) }
+    var byteCount: Int {
+        Self.lifetimeLock.lock(); defer { Self.lifetimeLock.unlock() }
+        return baseByteCount + materializedSdrBytes
+    }
     var isProxy: Bool { storage.is_proxy != 0 }
     var sourceHeadroom: Float { storage.source_headroom }
     var editedHeadroom: Float { storage.hdr.content_headroom }
@@ -206,11 +216,46 @@ final class HDRImage {
 
     private init(owned: sony2fuji_hdr_image_pair_v1, url: URL, info: HDRSourceInfo) {
         storage=owned; sourceURL=url; sourceInfo=info
-        Self.lifetimeLock.lock(); Self.livingCount+=1; Self.livingBytes+=byteCount; Self.lifetimeLock.unlock()
+        Self.lifetimeLock.lock(); Self.livingCount+=1; Self.livingBytes+=baseByteCount; Self.lifetimeLock.unlock()
     }
     deinit {
-        Self.lifetimeLock.lock(); Self.livingCount-=1; Self.livingBytes-=byteCount; Self.lifetimeLock.unlock()
+        Self.lifetimeLock.lock()
+        Self.livingCount-=1
+        Self.livingBytes-=baseByteCount + materializedSdrBytes
+        Self.lifetimeLock.unlock()
         sony2fuji_hdr_release_pair(&storage)
+    }
+
+    fileprivate func registerCacheAndByteCount(_ cache: HDRSourceCache) -> Int {
+        Self.lifetimeLock.lock(); defer { Self.lifetimeLock.unlock() }
+        cacheObservers.removeAll { $0.cache == nil }
+        if !cacheObservers.contains(where: { $0.cache === cache }) {
+            cacheObservers.append(WeakCacheRef(cache))
+        }
+        return baseByteCount + materializedSdrBytes
+    }
+
+    fileprivate func unregisterCache(_ cache: HDRSourceCache) {
+        Self.lifetimeLock.lock(); defer { Self.lifetimeLock.unlock() }
+        cacheObservers.removeAll { $0.cache == nil || $0.cache === cache }
+    }
+
+    private func recordMaterializedSDRBytes(_ sdrBytes: Int) {
+        guard sdrBytes > 0 else { return }
+        let observers: [HDRSourceCache]
+        Self.lifetimeLock.lock()
+        if storage.sdr.data == nil && materializedSdrBytes == 0 {
+            materializedSdrBytes = sdrBytes
+            Self.livingBytes += sdrBytes
+            cacheObservers.removeAll { $0.cache == nil }
+            observers = cacheObservers.compactMap(\.cache)
+        } else {
+            observers = []
+        }
+        Self.lifetimeLock.unlock()
+        for cache in observers {
+            cache.didMaterializeSDR(of: self)
+        }
     }
 
     func withPair<T>(_ body: (UnsafePointer<sony2fuji_hdr_image_pair_v1>) throws -> T) rethrows -> T {
@@ -387,6 +432,9 @@ final class HDRImage {
             sony2fuji_hdr_ensure_sdr(pair, &sdr, &diagnostic)
         }
         guard status == SONY2FUJI_STATUS_OK else { throw Self.failure(status, diagnostic) }
+        if storage.sdr.data == nil && sdr.data != nil && sdr.size_bytes > 0 {
+            recordMaterializedSDRBytes(Int(sdr.size_bytes))
+        }
         return sdr
     }
 
@@ -937,13 +985,31 @@ final class HDRSourceCache {
         let lensDatabase: URL?
         let edge: Int
     }
-    private struct Entry { let image: HDRImage; var use: UInt64 }
+    private struct Entry { let image: HDRImage; var accountedBytes: Int; var use: UInt64 }
     private var entries=[Key:Entry]()
     private var clock: UInt64=0
     private let lock=NSLock()
     let limit: Int
     private(set) var bytes=0
     init(limit: Int = 128*1024*1024) { self.limit=max(0,limit) }
+
+    fileprivate func didMaterializeSDR(of image: HDRImage) {
+        // Lock ordering: HDRSourceCache.lock -> HDRImage.lifetimeLock.
+        lock.lock(); defer { lock.unlock() }
+        guard let key = entries.first(where: { $0.value.image === image })?.key,
+              var entry = entries[key] else { return }
+        let current = image.byteCount
+        let delta = current - entry.accountedBytes
+        guard delta > 0 else { return }
+        entry.accountedBytes = current
+        entries[key] = entry
+        bytes += delta
+        while bytes > limit, let oldest = entries.min(by: { $0.value.use < $1.value.use }) {
+            bytes -= oldest.value.accountedBytes
+            let removed = entries.removeValue(forKey: oldest.key)
+            removed?.image.unregisterCache(self)
+        }
+    }
 
     func preview(_ url: URL, info: HDRSourceInfo, longEdge: Int, session: OpaquePointer? = nil,
                  camera: HDRCameraDevelopmentSettings = HDRCameraDevelopmentSettings(), lensDatabase: URL? = nil,
@@ -953,6 +1019,7 @@ final class HDRSourceCache {
         let longEdge = info.isProRAW ? min(longEdge, HDRSourceInfo.proRAWPreviewLimit) : longEdge
         lock.lock(); defer { lock.unlock() }
         if entries.keys.contains(where:{ $0.url != url.standardizedFileURL || $0.fingerprint != info.fingerprint || $0.cameraStamp != info.cameraStamp || $0.container != info.native.container }) {
+            for entry in entries.values { entry.image.unregisterCache(self) }
             entries.removeAll(); bytes=0
         }
         clock &+= 1
@@ -969,10 +1036,17 @@ final class HDRSourceCache {
                                       camera:camera,cameraAIKey:cameraAIKey,rawDetail:rawDetail,
                                       deferSdr:info.isCameraRAW && !info.isProRAW,cancelled:cancelled)
         if image.byteCount<=limit {
-            while bytes+image.byteCount>limit, let oldest=entries.min(by:{ $0.value.use<$1.value.use }) {
-                bytes-=oldest.value.image.byteCount; entries.removeValue(forKey:oldest.key)
+            let accounted = image.registerCacheAndByteCount(self)
+            if accounted<=limit {
+                while bytes+accounted>limit, let oldest=entries.min(by:{ $0.value.use<$1.value.use }) {
+                    bytes-=oldest.value.accountedBytes
+                    let removed=entries.removeValue(forKey:oldest.key)
+                    removed?.image.unregisterCache(self)
+                }
+                entries[key]=Entry(image:image,accountedBytes:accounted,use:clock); bytes+=accounted
+            } else {
+                image.unregisterCache(self)
             }
-            entries[key]=Entry(image:image,use:clock); bytes+=image.byteCount
         }
         return image
     }
@@ -1001,7 +1075,12 @@ final class HDRSourceCache {
         return Double(exposure)
     }
 
-    func clear() { lock.lock(); entries.removeAll(); bytes=0; lock.unlock() }
+    func clear() {
+        lock.lock()
+        for entry in entries.values { entry.image.unregisterCache(self) }
+        entries.removeAll(); bytes=0
+        lock.unlock()
+    }
 }
 
 enum JpegSizeEstimatorNative {
