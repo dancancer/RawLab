@@ -1,4 +1,4 @@
-#include "core/tiff_metadata.h"
+#include "codecs/raster/tiff_metadata.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
 #include <nlohmann/json.hpp>

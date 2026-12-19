@@ -2,15 +2,15 @@
 
 #include "gpu/hdr_gpu.h"
 #include "gpu/hdr_gpu_bands.h"
-#include "gpu/gpu_memory_budget.h"
-#include "gpu/simulated_vram.h"
+#include "base/gpu_memory_budget.h"
+#include "base/simulated_vram.h"
 #include "gpu/metal_hdr_shader.h"
 #include "gpu/metal_library_loader.h"
 #include "gpu/metal_texture_limits.h"
 #include "gpu/device_retry.h"
-#include "core/hdr_look.h"
-#include "core/photo_geometry.h"
-#include "core/processing_cancellation.h"
+#include "domain/hdr/hdr_look.h"
+#include "domain/geometry/photo_geometry.h"
+#include "base/processing_cancellation.h"
 
 #include <TargetConditionals.h>
 #import <Foundation/Foundation.h>

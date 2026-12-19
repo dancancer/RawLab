@@ -93,7 +93,7 @@ class PythonTestDiscoveryContracts(unittest.TestCase):
         orphans = []
         for rel in sorted(all_tests):
             rel_path = Path(rel)
-            if rel_path.parts[0] == "experiments":
+            if rel_path.parts[0] == "experiments" or rel_path.is_relative_to(Path("docs/archive/experiments")):
                 continue
             if rel_path.is_relative_to(Path("tools/mcp/tests")) or rel_path.is_relative_to(Path("tools/film-data/tests")):
                 continue
@@ -112,6 +112,7 @@ class PythonTestDiscoveryContracts(unittest.TestCase):
             for rel in _tracked_python_files()
             if _is_hyphenated_test_filename(Path(rel).name)
             and Path(rel).parts[0] != "experiments"
+            and not Path(rel).is_relative_to(Path("docs/archive/experiments"))
             and not Path(rel).is_relative_to(Path("tools/mcp/tests"))
             and not Path(rel).is_relative_to(Path("tools/film-data/tests"))
         ]

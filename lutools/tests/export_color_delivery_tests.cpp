@@ -1,11 +1,11 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 #include "sony2fuji/raw_processor.h"
-#include "core/hdr_jpeg.h"
-#include "core/hdr_rendering.h"
-#include "core/hdr_stream.h"
-#include "core/quantize_dither.h"
-#include "platform/hdr_image.h"
+#include "codecs/hdr/hdr_jpeg.h"
+#include "pipeline/hdr/hdr_rendering.h"
+#include "pipeline/hdr/hdr_stream.h"
+#include "base/quantize_dither.h"
+#include "codecs/hdr/hdr_image.h"
 
 #include <algorithm>
 #include <cassert>

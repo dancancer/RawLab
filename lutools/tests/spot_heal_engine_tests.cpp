@@ -1,10 +1,10 @@
 #include "test_harness.h"
 
-#include "core/edit_recipe_params.h"
-#include "core/params_binary_tlv.h"
-#include "core/photo_spot_heal.h"
-#include "core/pipeline.h"
-#include "core/render_params.h"
+#include "domain/recipe/edit_recipe_params.h"
+#include "domain/recipe/params_binary_tlv.h"
+#include "domain/effects/photo_spot_heal.h"
+#include "pipeline/sdr/pipeline.h"
+#include "domain/recipe/render_params.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
 #include <nlohmann/json.hpp>

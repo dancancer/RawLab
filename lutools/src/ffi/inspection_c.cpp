@@ -1,9 +1,9 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
-#include "core/inspection_overlay.h"
-#include "core/photo_geometry.h"
-#include "core/pixel_buffer.h"
-#include "core/processing_cancellation.h"
+#include "domain/geometry/inspection_overlay.h"
+#include "domain/geometry/photo_geometry.h"
+#include "base/pixel_buffer.h"
+#include "base/processing_cancellation.h"
 
 #include <cmath>
 #include <cstdint>

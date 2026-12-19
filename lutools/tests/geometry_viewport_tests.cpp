@@ -1,6 +1,6 @@
 #include "test_harness.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/wavelet_cache.h"
+#include "domain/effects/wavelet_cache.h"
 
 #include <algorithm>
 #include <cmath>

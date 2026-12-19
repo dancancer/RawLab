@@ -1,10 +1,10 @@
 #pragma once
 
-#include "core/photo_bw_mixer.h"
-#include "core/photo_calibration.h"
-#include "core/photo_point_color.h"
-#include "core/photo_selective_color.h"
-#include "core/render_params.h"
+#include "domain/color/photo_bw_mixer.h"
+#include "domain/color/photo_calibration.h"
+#include "domain/color/photo_point_color.h"
+#include "domain/color/photo_selective_color.h"
+#include "domain/recipe/render_params.h"
 #include "sony2fuji/processing_version.h"
 #include "gpu/photo_log_shader.h"
 

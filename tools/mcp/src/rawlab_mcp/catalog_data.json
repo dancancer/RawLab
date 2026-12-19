@@ -2823,7 +2823,7 @@
       "input": "F-Log2 / original F-Gamut / D65 / full range",
       "output": "display-sRGB / BT.709 primaries / D65 / full range",
       "license": "GPL-3.0-only",
-      "source": "experiments/ektar100-phuket-v2/generate.py"
+      "source": "docs/archive/experiments/ektar100-phuket-v2/generate.py"
     },
     {
       "id": "RawLab_look_2383_sRGB_v1",

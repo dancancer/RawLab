@@ -3,7 +3,7 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/gpu/lut_gpu.h"
 #include "sony2fuji/lut_parser.h"
-#include "core/photo_rendering.h"
+#include "domain/color/photo_rendering.h"
 #include "nlohmann/json.hpp"
 #include <array>
 #include <chrono>

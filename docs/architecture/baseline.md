@@ -46,7 +46,7 @@ RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + 阿�
 
 - **冻结的旧 setter**：30 个历史 `sony2fuji_session_set_*` setter 已冻结（由 `scripts/ci/test_abi_header_freeze.py` 锁定），禁止新增逐字段 C ABI setter。
 - **JSON 参数通道**：`sony2fuji_apply_params` 接受符合 `lutools/docs/edit-json-v1..v20.schema.json`（当前最高 `v20`）的规范 `EditRecipe` / `edit_state_json`。
-- **统一二进制 TLV 通道（`RFB1`）**：[params_binary_tlv.h](../../lutools/src/core/params_binary_tlv.h) 与 `sony2fuji_apply_params_binary`（`079a60a7b` / PR `#772`）提供 SDR/HDR 统一的事务性二进制参数提交（支持 `FullSnapshot` 与 `IncrementalPatch`；头/tag/范围非法时原子回滚）。
+- **统一二进制 TLV 通道（`RFB1`）**：[params_binary_tlv.h](../../lutools/src/domain/recipe/params_binary_tlv.h) 与 `sony2fuji_apply_params_binary`（`079a60a7b` / PR `#772`）提供 SDR/HDR 统一的事务性二进制参数提交（支持 `FullSnapshot` 与 `IncrementalPatch`；头/tag/范围非法时原子回滚）。
 - **模块化 FFI 域入口**（`lutools/src/ffi/`）：
   - [domain_c.cpp](../../lutools/src/ffi/domain_c.cpp)：参数传输校验/捕获/预览摘要（`sony2fuji_transfer_*`）、EditRecipe 规范化、批处理日志（`sony2fuji_batch_journal_*`）与脱敏诊断日志（`sony2fuji_diag_*`）。
   - [store_c.cpp](../../lutools/src/ffi/store_c.cpp)：统一 SQLite 存储 C ABI（`sony2fuji_store_*` / `sony2fuji_edits_*` / `sony2fuji_presets_*`）。
@@ -66,14 +66,14 @@ RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + 阿�
   - **不变量**：GPU `Auto` 保留 CPU 回退，`Force` 失败即报错不伪装成功；Sigma X3F 普通模式严格走 CPU 路径。
 - **CPU SIMD 与并行执行**：
   - 使用 **Google Highway**（`rawlab_hwy`，`{lut,photo_color,eaw,hdr,simd}_hwy.cpp`）提供运行时动态派发 SIMD 核，空间滤波采用 64 行滚动环形缓冲分条（strip-mining）以控制峰值内存。
-  - [cpu_executor.h](../../lutools/src/core/cpu_executor.h) 提供统一线程池（`DECODE` / `DEVELOP` 等阶段），配合 `libspng`（`rawlab_spng`）加速 16 位无损 PNG 导出。
+  - [cpu_executor.h](../../lutools/src/base/cpu_executor.h) 提供统一线程池（`DECODE` / `DEVELOP` 等阶段），配合 `libspng`（`rawlab_spng`）加速 16 位无损 PNG 导出。
   - macOS 与 Windows 桌面端采用 3 阶段并发批量导出管线（`BatchExport` + `BatchJournal` 可恢复日志）。
 - **AI 降噪（硬件 GPU 专用例外）**：
   - DualDn（0–100% 连续混合，支持批处理推理）**仅在硬件 GPU 后端运行**（Apple Silicon macOS Core ML、Windows x64 DirectML），不可用时显式报错，**绝不回退到 CPU 神经网络推理**；模型按需下载且保留独立非商用许可。
 
 ## 4. 持久化、并发与 MCP 协议
 
-- **统一 SQLite WAL 存储（[edit_store_sqlite.h](../../lutools/src/core/edit_store_sqlite.h)）**：
+- **统一 SQLite WAL 存储（[edit_store_sqlite.h](../../lutools/src/domain/store/edit_store_sqlite.h)）**：
   - 内置 `SQLite 3.54.1`（`lutools/third_party/sqlite3`），统一管理 `Edits/edits.db` 与 `Presets/presets.db`（WAL 模式），通过 `sony2fuji_store_migrate_legacy` 支持从旧版 5 种 JSON 布局自动一次性无损迁移（四端原生壳含 Android 均已切至原生 store C ABI，见 [CoreEditStoreBackend.swift](../../Shared/RawLabNative/CoreEditStoreBackend.swift)）。
   - 兼容桥接（`savePresetWithJsonBridge` 等）在单次 `ScopedFileLock`（`.lock`）内校验外部 `edits.json` / `presets.json` SHA-256 变更、更新 SQLite WAL + `notify_seq` + `.notify` 标记，并回投兼容 JSON 快照，严格执行「读取-增量合并-保留未知与正交字段」契约。
 - **桌面热重载**：Apple 侧由 [ExternalStoreFileWatcher.swift](../../Shared/RawLabKit/ExternalStoreFileWatcher.swift)、Windows 侧由 [ExternalStoreWatcher.cs](../../RawLabWindows/Core/Store/ExternalStoreWatcher.cs) 监听外部变更，与本地异步写盘串行排空或通过递增纪元作废在途旧写盘。

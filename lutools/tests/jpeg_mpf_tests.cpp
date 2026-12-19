@@ -1,4 +1,4 @@
-#include "core/jpeg_mpf.h"
+#include "codecs/hdr/jpeg_mpf.h"
 
 #include <chrono>
 #include <cstdint>

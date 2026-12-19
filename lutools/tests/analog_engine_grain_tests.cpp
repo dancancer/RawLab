@@ -1,5 +1,5 @@
 #include "sony2fuji/ffi/analog_extension.h"
-#include "core/photo_pipeline_stages.h"
+#include "pipeline/sdr/photo_pipeline_stages.h"
 #include "analog_synthetic_assets.h"
 
 #include <cmath>

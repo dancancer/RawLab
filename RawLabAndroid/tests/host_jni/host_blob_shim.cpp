@@ -1,10 +1,10 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/camera_input_profile.h"
 #include "jni_internal.h"
-#include "core/wavelet_denoise.h"
-#include "core/hdr_rendering.h"
-#include "core/hdr_pipeline.h"
-#include "core/simd_hwy.h"
+#include "domain/effects/wavelet_denoise.h"
+#include "pipeline/hdr/hdr_rendering.h"
+#include "pipeline/hdr/hdr_pipeline.h"
+#include "backends/cpu_hwy/simd_hwy.h"
 
 #include <nlohmann/json.hpp>
 

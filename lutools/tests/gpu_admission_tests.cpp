@@ -1,5 +1,5 @@
 #include "test_harness.h"
-#include "core/gpu_admission.h"
+#include "pipeline/sdr/gpu_admission.h"
 
 #include <string>
 

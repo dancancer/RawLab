@@ -82,7 +82,7 @@ class NativeCacheTests(unittest.TestCase):
                              ".github/workflows/ci.yml#" + platform):
                     self.assertIn(path, inputs)
                 self.assertNotIn("lutools/CMakeLists.txt", inputs)
-                self.assertNotIn("lutools/src/core/raw_processor.cpp", inputs)
+                self.assertNotIn("lutools/src/codecs/raw/raw_processor.cpp", inputs)
                 self.assertNotIn("RawLabMac/Sources/App.swift", inputs)
 
     def _copy_cache_inputs(self, dst_root):

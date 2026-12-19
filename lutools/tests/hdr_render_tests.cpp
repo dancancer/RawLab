@@ -1,6 +1,6 @@
 #include "test_harness.h"
-#include "core/hdr_rendering.h"
-#include "core/hdr_look.h"
+#include "pipeline/hdr/hdr_rendering.h"
+#include "domain/hdr/hdr_look.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 
 #include <algorithm>

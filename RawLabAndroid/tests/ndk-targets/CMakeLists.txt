@@ -12,9 +12,9 @@ option(RAWLAB_BUILD_GLES_LUT_BINDING_TESTS "Build gles_lut_binding_tests" ON)
 add_library(rawlab_gles_lut_core OBJECT
     "${REPO}/lutools/src/gpu/gles_lut.cpp"
     "${REPO}/lutools/src/gpu/lut_gpu.cpp"
-    "${REPO}/lutools/src/core/cpu_executor.cpp"
-    "${REPO}/lutools/src/core/lut_applicator.cpp"
-    "${REPO}/lutools/src/core/lut_parser.cpp"
+    "${REPO}/lutools/src/base/cpu_executor.cpp"
+    "${REPO}/lutools/src/domain/color/lut_applicator.cpp"
+    "${REPO}/lutools/src/domain/color/lut_parser.cpp"
 )
 target_include_directories(rawlab_gles_lut_core PRIVATE
     "${REPO}/lutools/include"

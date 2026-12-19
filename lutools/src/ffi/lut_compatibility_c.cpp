@@ -1,6 +1,6 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/lut_compatibility.h"
-#include "core/lut_preview_comparison.h"
+#include "domain/color/lut_compatibility.h"
+#include "domain/color/lut_preview_comparison.h"
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>

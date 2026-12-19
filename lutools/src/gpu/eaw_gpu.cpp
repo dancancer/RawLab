@@ -1,5 +1,5 @@
 #include "gpu/eaw_gpu.h"
-#include "core/processing_cancellation.h"
+#include "base/processing_cancellation.h"
 #include "gpu/denoise.h"
 
 #include <algorithm>

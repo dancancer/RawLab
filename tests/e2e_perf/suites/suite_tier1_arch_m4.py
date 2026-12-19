@@ -700,10 +700,10 @@ def test_t1_f17_04(cabi_driver, phase) -> None:
 @pytest.mark.feature("F17")
 @pytest.mark.post_opt_strict
 def test_t1_f17_05(e2e_config, phase) -> None:
-    core_dir = e2e_config.effective_repo_root / "lutools/src/core"
-    pipeline_cpp = core_dir / "pipeline.cpp"
+    pipeline_dir = e2e_config.effective_repo_root / "lutools/src/pipeline/sdr"
+    pipeline_cpp = pipeline_dir / "pipeline.cpp"
     pipeline_loc = len(pipeline_cpp.read_text(encoding="utf-8").splitlines())
-    pipeline_files = sorted(core_dir.glob("pipeline*.cpp"))
+    pipeline_files = sorted(pipeline_dir.glob("pipeline*.cpp"))
     over_1000 = {p.name: len(p.read_text(encoding="utf-8").splitlines()) for p in pipeline_files}
     over_1000_list = [k for k, v in over_1000.items() if v >= 1000]
 

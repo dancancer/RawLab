@@ -1,4 +1,4 @@
-#include "core/photo_color.h"
+#include "domain/color/photo_color.h"
 #include <algorithm>
 #include <cmath>
 #include <iostream>

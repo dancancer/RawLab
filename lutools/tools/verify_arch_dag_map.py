@@ -60,53 +60,8 @@ INCLUDE_RE = re.compile(r'^\s*#\s*include\s*"([^"]+)"')
 COMMENT_BLOCK_RE = re.compile(r"/\*[\s\S]*?\*/")
 STRING_OR_COMMENT_LINE_RE = re.compile(r"//[^\n]*")
 
-# Transitional baseline edges present on d3d64356f before PR-6A / PR-7 execute
-# Sink 1..4 and intra-core header splits. Keyed as (current_src, current_dep).
-TRANSITIONAL_BASELINE_EXCEPTIONS: dict[tuple[str, str], str] = {
-    # Sink 2: platform -> codecs (resolved by host_memory_budget.h + base/hdr_types.h + metadata POD)
-    ("platform/hdr_heif.cpp", "platform/hdr_metadata.h"): "Sink 2: metadata POD split",
-    ("platform/hdr_heif.h", "platform/hdr_image.h"): "Sink 2: host_memory_budget + base/hdr_types",
-    ("platform/hdr_heif_color.cpp", "platform/hdr_image.h"): "Sink 2: host_memory_budget + base/hdr_types",
-    ("core/sdr_memory_admission.h", "platform/hdr_image.h"): "Sink 2: host_memory_budget.h",
-    # Sink 4: dead unused includes in GPU host files (deferred to PR-6A/PR-7)
-    ("gpu/metal_photo.mm", "core/pipeline_runtime.h"): "Sink 4: unused include at L28 (PR-6A/PR-7)",
-    ("gpu/gles_photo.cpp", "core/photo_pipeline_stages.h"): "Sink 4: unused include at L13 (PR-6A/PR-7)",
-    # Sink 4: dual-target CPU+Shader math headers (split to domain/{color,tone}/*_math.h in PR-6A)
-    ("core/color_converter.cpp", "gpu/photo_log_shader.h"): "Sink 4: photo_log_math.h split",
-    ("core/photo_lut.h", "gpu/photo_log_shader.h"): "Sink 4: photo_log_math.h split",
-    ("core/photo_local_masks.cpp", "gpu/photo_tone_curve_shader.h"): "Sink 4: photo_tone_curve_math.h split",
-    ("core/photo_local_masks.cpp", "gpu/photo_tone_shader.h"): "Sink 4: photo_tone_math.h split",
-    # Sink 4: ffi -> gpu direct backend includes (replaced by pipeline/ facades in PR-6A)
-    ("ffi/capabilities_ffi.cpp", "gpu/photo_gpu.h"): "Sink 4: pipeline/gpu_capabilities facade",
-    ("ffi/capabilities_ffi.cpp", "gpu/gles_photo.h"): "Sink 4: pipeline/gpu_capabilities facade",
-    ("ffi/capabilities_ffi.cpp", "gpu/d3d11_photo.h"): "Sink 4: pipeline/gpu_capabilities facade",
-    ("ffi/sony2fuji_hdr.cpp", "gpu/hdr_gpu.h"): "Sink 4: pipeline/hdr_gpu_facade",
-    # HDR types/row-stream split (domain/hdr/hdr_rendering_types.h + codecs/hdr_row_source in PR-6A)
-    ("gpu/hdr_gpu.h", "core/hdr_rendering.h"): "HDR split: domain/hdr/hdr_rendering_types.h",
-    ("platform/hdr_image.h", "core/hdr_rendering.h"): "HDR split: base/hdr_types.h",
-    ("platform/hdr_image.h", "core/hdr_stream.h"): "HDR split: codecs/hdr_row_source",
-    ("core/hdr_jpeg.h", "core/hdr_rendering.h"): "HDR split: base/hdr_types.h",
-    ("core/hdr_jpeg.cpp", "core/hdr_stream.h"): "HDR split: codecs/hdr_row_source",
-    ("core/proraw_source.h", "core/hdr_stream.h"): "HDR split: codecs/hdr_row_source",
-    ("core/hsl_probe.cpp", "core/hdr_rendering.h"): "HDR split: domain/hdr/hdr_rendering_types.h",
-    ("core/edit_recipe_params.h", "core/hdr_pipeline.h"): "HDR split: domain/hdr/hdr_pipeline_types.h",
-    ("core/edit_recipe_params.h", "core/hdr_rendering.h"): "HDR split: domain/hdr/hdr_rendering_types.h",
-    # RAW/Codec -> Domain split (raw_processor.cpp post-demosaic split in PR-6A)
-    ("core/raw_processor.cpp", "core/photo_rendering.h"): "RAW split: move post-demosaic EV/display to pipeline/base",
-    ("core/raw_processor.cpp", "core/white_balance.h"): "RAW split: pass precomputed WB gains or sink math",
-    ("core/raw_processor.cpp", "core/capture_sharpening.h"): "RAW split: move capture sharpening dispatch to pipeline",
-    ("core/raw_processor.cpp", "core/dual_demosaic_weight.h"): "RAW split: move dual-demosaic blend to pipeline",
-    ("core/raw_processor_dual.h", "core/dual_demosaic_weight.h"): "RAW split: move dual-demosaic blend to pipeline",
-    ("core/hdr_jpeg.cpp", "core/hdr_resample.h"): "Codec/HDR split: sink resample helper to base/ or pipeline/",
-    # Stateless SIMD / CPU-Hwy split (sink simd_float/hdr_hwy primitives or dispatch from pipeline in PR-6A)
-    ("core/rendered_dng.cpp", "core/simd_float.h"): "SIMD split: sink strip/row SIMD primitive to base/",
-    ("core/photo_atmosphere.cpp", "core/simd_float.h"): "SIMD split: sink strip/row SIMD primitive to base/",
-    ("core/photo_defringe.cpp", "core/simd_float.h"): "SIMD split: sink strip/row SIMD primitive to base/",
-    ("core/photo_sharpen_v2.cpp", "core/simd_float.h"): "SIMD split: sink strip/row SIMD primitive to base/",
-    ("core/bsh_diagnostics.cpp", "core/simd_float.h"): "SIMD split: sink strip/row SIMD primitive to base/",
-    ("core/hdr_jpeg.cpp", "core/hdr_hwy.h"): "SIMD split: sink packJpegHdrHalf or dispatch via pipeline/",
-    ("core/hdr_resample.h", "core/hdr_hwy.h"): "SIMD split: sink accumulateDownsampleBoxRow or move to pipeline/",
-}
+# Transitional baseline edges retired in PR-6A (must remain empty).
+TRANSITIONAL_BASELINE_EXCEPTIONS: dict[tuple[str, str], str] = {}
 
 
 def parse_mapping_table(doc_path: Path) -> tuple[dict[str, str], list[str]]:

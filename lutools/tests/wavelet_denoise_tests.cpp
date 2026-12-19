@@ -1,5 +1,5 @@
-#include "core/wavelet_denoise.h"
-#include "core/wavelet_tile.h"
+#include "domain/effects/wavelet_denoise.h"
+#include "domain/effects/wavelet_tile.h"
 #include "gpu/denoise.h"
 #include "sony2fuji/color_converter.h"
 #include <cassert>

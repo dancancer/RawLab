@@ -1,6 +1,6 @@
 #include "platform/file_lock.h"
 #include "platform/utf8_nfc.h"
-#include "core/atomic_output_transaction.h"
+#include "base/atomic_output_transaction.h"
 
 #include <algorithm>
 #include <atomic>

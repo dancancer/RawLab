@@ -60,7 +60,7 @@ if(NOT IOS AND NOT ANDROID)
     endif()
     rawlab_add_test(
         NAME pipeline_ai_rollback
-        SOURCES tests/pipeline_ai_rollback_tests.cpp src/core/pipeline_ai.cpp
+        SOURCES tests/pipeline_ai_rollback_tests.cpp src/pipeline/sdr/pipeline_ai.cpp
         INCLUDES_BEFORE tests/ai_stub
         INCLUDES ${pipeline_ai_rollback_includes}
         DEFINES ${pipeline_ai_rollback_defs}

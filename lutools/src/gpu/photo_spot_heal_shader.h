@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/photo_spot_heal.h"
+#include "domain/effects/photo_spot_heal.h"
 
 #include <algorithm>
 #include <cmath>

@@ -528,7 +528,7 @@ def test_t4_03(e2e_config, cabi_driver, cli_driver, oracle, e2e_tmp, phase) -> N
     repo = e2e_config.effective_repo_root
     ai_srcs = "\n".join(
         (repo / rel).read_text(encoding="utf-8", errors="replace")
-        for rel in ("lutools/src/ai/dualdn_runtime.cpp", "lutools/src/ai/onnx_graph.cpp", "lutools/src/ai/network_graph.cpp")
+        for rel in ("lutools/src/backends/ai/dualdn_runtime.cpp", "lutools/src/backends/ai/onnx_graph.cpp", "lutools/src/backends/ai/network_graph.cpp")
         if (repo / rel).is_file()
     )
     has_hw_gpu_ai = (
@@ -1424,7 +1424,7 @@ def test_t4_11(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
     has_global_pool = any(
         (e2e_config.effective_repo_root / rel).is_file()
         for rel in (
-            "lutools/src/core/cpu_executor.h",
+            "lutools/src/base/cpu_executor.h",
             "lutools/src/core/thread_pool.h",
             "lutools/src/core/global_thread_pool.h",
         )

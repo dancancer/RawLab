@@ -1,7 +1,7 @@
 #include "test_harness.h"
-#include "core/cpu_executor.h"
+#include "base/cpu_executor.h"
 #include "gpu/hdr_gpu.h"
-#include "gpu/image_stats.h"
+#include "base/image_stats.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 

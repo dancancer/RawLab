@@ -1,5 +1,5 @@
 #include "test_harness.h"
-#include "core/inspection_overlay.h"
+#include "domain/geometry/inspection_overlay.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
 #include <cmath>

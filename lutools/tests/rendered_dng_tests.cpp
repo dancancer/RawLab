@@ -1,8 +1,8 @@
 #include "test_harness.h"
-#include "core/rendered_dng.h"
+#include "codecs/raw/rendered_dng.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #ifdef TEST_LENS_WAVELET_DNG
-#include "core/wavelet_cache.h"
+#include "domain/effects/wavelet_cache.h"
 #endif
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_STATIC

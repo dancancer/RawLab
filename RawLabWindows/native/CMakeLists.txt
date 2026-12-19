@@ -39,7 +39,12 @@ set(SONY2FUJI_BUILD_DENOISE_DEPS ON CACHE BOOL "" FORCE)
 add_subdirectory("${REPO}/lutools" core)
 set_target_properties(sony2fuji_cli PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/cli")
 # The RAW conversion uses signed row loops compatible with classic MSVC OpenMP.
-set_property(SOURCE "${REPO}/lutools/src/core/raw_processor.cpp" DIRECTORY "${REPO}/lutools"
+set_property(SOURCE
+    "${REPO}/lutools/src/codecs/raw/raw_processor.cpp"
+    "${REPO}/lutools/src/codecs/raw/raw_processor_decode.cpp"
+    "${REPO}/lutools/src/codecs/raw/raw_processor_roi.cpp"
+    "${REPO}/lutools/src/codecs/raw/raw_processor_metadata.cpp"
+    DIRECTORY "${REPO}/lutools"
     APPEND PROPERTY COMPILE_OPTIONS /openmp)
 target_sources(sony2fuji PRIVATE thumbnail.cpp)
 if(BUILD_TESTING)

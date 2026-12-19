@@ -1,7 +1,7 @@
 #include "analog_engine_entry.h"
 #include "export_gate.h"
 #include "sony2fuji/ffi/analog_extension.h"
-#include "core/pipeline.h"
+#include "pipeline/sdr/pipeline.h"
 #include "analog_synthetic_assets.h"
 
 #include <algorithm>

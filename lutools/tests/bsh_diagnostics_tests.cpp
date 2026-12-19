@@ -1,5 +1,5 @@
-#include "core/agent_policy.generated.h"
-#include "core/bsh_diagnostics.h"
+#include "domain/recipe/agent_policy.generated.h"
+#include "domain/recipe/bsh_diagnostics.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
 #include <nlohmann/json.hpp>

@@ -1,4 +1,4 @@
-#include "core/adjustment_transfer.h"
+#include "domain/recipe/adjustment_transfer.h"
 #include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/edit_recipe_transfer.h"
 #include "nlohmann/json.hpp"

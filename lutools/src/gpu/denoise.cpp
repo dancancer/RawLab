@@ -1,6 +1,6 @@
 #include "denoise.h"
 #include "compute_denoise.h"
-#include "core/processing_cancellation.h"
+#include "base/processing_cancellation.h"
 #if defined(SONY2FUJI_ENABLE_METAL)
 #include "metal_denoise.h"
 #include "metal_sharpen.h"

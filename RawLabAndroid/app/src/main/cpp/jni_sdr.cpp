@@ -1,7 +1,7 @@
 #include "jni_internal.h"
 
 #if defined(__ANDROID__)
-#include "../../../../../lutools/src/core/file_path.h"
+#include "../../../../../lutools/src/codecs/raw/file_path.h"
 #endif
 
 #include <algorithm>

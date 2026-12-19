@@ -1,7 +1,7 @@
-#include "core/atomic_output_transaction.h"
-#include "core/output_file_mode.h"
-#include "core/pinned_source_file.h"
-#include "core/processing_cancellation.h"
+#include "base/atomic_output_transaction.h"
+#include "base/output_file_mode.h"
+#include "base/pinned_source_file.h"
+#include "base/processing_cancellation.h"
 #include "nlohmann/json.hpp"
 #include "test_harness.h"
 

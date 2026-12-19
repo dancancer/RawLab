@@ -877,8 +877,8 @@ def test_t1_f14_02(e2e_config, cabi_driver, phase) -> None:
     assert res.ok, res.data
     ai_backend = str(res.data.get("ai_backend", ""))
     repo = e2e_config.effective_repo_root
-    dualdn_rt = (repo / "lutools/src/ai/dualdn_runtime.cpp").read_text(encoding="utf-8", errors="replace")
-    onnx_graph = (repo / "lutools/src/ai/onnx_graph.cpp").read_text(encoding="utf-8", errors="replace")
+    dualdn_rt = (repo / "lutools/src/backends/ai/dualdn_runtime.cpp").read_text(encoding="utf-8", errors="replace")
+    onnx_graph = (repo / "lutools/src/backends/ai/onnx_graph.cpp").read_text(encoding="utf-8", errors="replace")
     has_hw_gpu_ai = (
         ("RAW=CoreML" in ai_backend and "RGB:CoreML" in ai_backend)
         or ("RAW=DirectML" in ai_backend and "RGB:DirectML" in ai_backend)
@@ -931,7 +931,7 @@ def test_t1_f14_03(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     repo = e2e_config.effective_repo_root
     ai_srcs = "\n".join(
         (repo / rel).read_text(encoding="utf-8", errors="replace")
-        for rel in ("lutools/src/ai/dualdn_runtime.cpp", "lutools/src/ai/onnx_graph.cpp", "lutools/src/ai/network_graph.cpp")
+        for rel in ("lutools/src/backends/ai/dualdn_runtime.cpp", "lutools/src/backends/ai/onnx_graph.cpp", "lutools/src/backends/ai/network_graph.cpp")
         if (repo / rel).is_file()
     )
     has_single_demosaic_ai = (

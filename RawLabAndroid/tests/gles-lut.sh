@@ -24,9 +24,9 @@ done
 "$NDK/bin/aarch64-linux-android26-clang++" -std=c++17 -O2 -Wall -Wextra \
   -static-libstdc++ -DSONY2FUJI_ENABLE_GLES -I"$ROOT/lutools/include" -I"$ROOT/lutools/src" \
   "$ROOT/RawLabAndroid/tests/gles_lut.cpp" "$ROOT/lutools/src/gpu/gles_lut.cpp" \
-  "$ROOT/lutools/src/gpu/lut_gpu.cpp" "$ROOT/lutools/src/core/cpu_executor.cpp" \
-  "$ROOT/lutools/src/core/lut_applicator.cpp" \
-  "$ROOT/lutools/src/core/lut_parser.cpp" "${WRAP[@]}" -lEGL -lGLESv3 -o "$TEMP/gles-lut-tests"
+  "$ROOT/lutools/src/gpu/lut_gpu.cpp" "$ROOT/lutools/src/base/cpu_executor.cpp" \
+  "$ROOT/lutools/src/domain/color/lut_applicator.cpp" \
+  "$ROOT/lutools/src/domain/color/lut_parser.cpp" "${WRAP[@]}" -lEGL -lGLESv3 -o "$TEMP/gles-lut-tests"
 "${ADB[@]}" shell mkdir "$REMOTE"
 "${ADB[@]}" push "$TEMP/gles-lut-tests" "$REMOTE/"
 "${ADB[@]}" push "$ROOT/RawLabMac/Resources/MasterRecipes/samalive_vintage.cube" "$REMOTE/"

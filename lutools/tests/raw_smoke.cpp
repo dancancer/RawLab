@@ -1,6 +1,6 @@
 #include "sony2fuji/sony2fuji.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/photo_rendering.h"
+#include "domain/color/photo_rendering.h"
 #include <cmath>
 #include <cstdlib>
 #include <iostream>

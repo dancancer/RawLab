@@ -2,7 +2,7 @@
 #include <iostream>
 #include <cstring>
 #include <random>
-#include "../src/core/wavelet_denoise.cpp"
+#include "../src/pipeline/sdr/wavelet_denoise.cpp"
 #include "eaw_reference.h"
 #include "processing_reference_fixture.h"
 

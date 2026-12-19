@@ -1,10 +1,10 @@
 #include "test_harness.h"
 
-#include "core/edit_recipe_params.h"
-#include "core/photo_local_masks.h"
-#include "core/photo_spot_heal.h"
-#include "core/pipeline.h"
-#include "core/render_params.h"
+#include "domain/recipe/edit_recipe_params.h"
+#include "domain/effects/photo_local_masks.h"
+#include "domain/effects/photo_spot_heal.h"
+#include "pipeline/sdr/pipeline.h"
+#include "domain/recipe/render_params.h"
 #include "gpu/photo_gpu.h"
 #include "gpu/photo_spot_heal_shader.h"
 
