@@ -1,6 +1,7 @@
 #include "gpu/d3d11_photo.h"
 #include "core/photo_atmosphere.h"
 #include "core/photo_film_optics.h"
+#include "core/photo_gamut.h"
 #include "core/photo_local_masks.h"
 #include "core/photo_rendering.h"
 #include "core/photo_spot_heal.h"
@@ -417,8 +418,15 @@ void localMasksAndSpotHealBanded() {
     maskParams.processingVersion = ProcessingVersion::C5V2;
     maskParams.localMasks = masks;
 
+    auto encodeDisplaySrgb = [](ImageData& img) {
+        for (auto& px : img.pixels) {
+            px = {encodeSrgbWorkingTrc(px.r), encodeSrgbWorkingTrc(px.g), encodeSrgbWorkingTrc(px.b)};
+        }
+    };
+
     ImageData maskCpu = input;
     applyLocalMasks(maskCpu, masks);
+    encodeDisplaySrgb(maskCpu);
 
     D3D11PhotoRenderer renderer;
     ImageData maskGpu;
@@ -487,6 +495,7 @@ void localMasksAndSpotHealBanded() {
     resolveSpotHealSources(guide, sh, SubRectMap{}, resolved);
     ImageData healCpu = input;
     applySpotHeal(healCpu, sh, SubRectMap{}, &resolved, nullptr, false);
+    encodeDisplaySrgb(healCpu);
 
     ImageData healGpu;
     d3d11_test::largestPhotoBuffer = 0;
