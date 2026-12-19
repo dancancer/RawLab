@@ -4,6 +4,7 @@
 #include "core/pipeline_runtime.h"
 #include "core/pipeline_state.h"
 #include "core/pipeline_viewport_cache.h"
+#include "core/sdr_memory_admission.h"
 
 #include "sony2fuji/sony2fuji.h"
 #include "core/parallel_pixels.h"
@@ -21,6 +22,8 @@
 namespace sony2fuji {
 
 namespace {
+
+thread_local SdrMemoryAdmitFn tlsSdrMemoryAdmitHook = nullptr;
 
 RenderStatus validateBufferInputParams(const RenderParams& params, size_t& outPixelBytes, bool& outRgba16) {
     if (!params.inputPixels || params.inputWidth == 0 || params.inputHeight == 0 ||
@@ -51,6 +54,23 @@ inline bool decodeBufferPixel(const uint8_t* pixel, bool rgba16, size_t pixelByt
 
 } // namespace
 
+void admitSdrMemory(uint64_t additionalBytes) {
+    if (tlsSdrMemoryAdmitHook) {
+        tlsSdrMemoryAdmitHook(additionalBytes);
+        return;
+    }
+    hdr::admitMemory(additionalBytes);
+}
+
+SdrMemoryAdmitScope::SdrMemoryAdmitScope(SdrMemoryAdmitFn hook) noexcept
+    : previous_(tlsSdrMemoryAdmitHook) {
+    tlsSdrMemoryAdmitHook = hook;
+}
+
+SdrMemoryAdmitScope::~SdrMemoryAdmitScope() noexcept {
+    tlsSdrMemoryAdmitHook = previous_;
+}
+
 RenderStatus Pipeline::loadBufferImage(
     const RenderParams& params,
     ImageData& image,
@@ -62,6 +82,14 @@ RenderStatus Pipeline::loadBufferImage(
     const auto valid = validateBufferInputParams(params, pixelBytes, rgba16);
     if (valid != RenderStatus::Ok) return valid;
 
+    try {
+        admitSdrMemory(sdrFrameBytes(
+            static_cast<uint64_t>(params.inputWidth),
+            static_cast<uint64_t>(params.inputHeight),
+            sizeof(RGB)));
+    } catch (const hdr::Error&) {
+        return RenderStatus::OutOfMemory;
+    }
     image.width = static_cast<int>(params.inputWidth);
     image.height = static_cast<int>(params.inputHeight);
     image.pixels.resize(static_cast<size_t>(params.inputWidth) * params.inputHeight);
@@ -294,6 +322,14 @@ RenderStatus Pipeline::writeOutputBuffer(
     uint32_t channels = params.outputFormat == RenderOutputFormat::RGBA8 ? 4 : 3;
     size_t stride = static_cast<size_t>(image.width) * channels;
     size_t total = stride * static_cast<size_t>(image.height);
+    try {
+        admitSdrMemory(sdrFrameBytes(
+            image.width > 0 ? static_cast<uint64_t>(image.width) : 0u,
+            image.height > 0 ? static_cast<uint64_t>(image.height) : 0u,
+            static_cast<uint64_t>(channels)));
+    } catch (const hdr::Error&) {
+        return RenderStatus::OutOfMemory;
+    }
 
     std::unique_ptr<void, decltype(&std::free)> buffer(std::malloc(total), std::free);
     if (!buffer) {

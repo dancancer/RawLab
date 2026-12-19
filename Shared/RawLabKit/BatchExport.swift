@@ -639,6 +639,42 @@ public struct BatchPipelineBudget: Sendable, Equatable {
         }
         return BatchPipelineBudget(stage1Concurrency: 2, stage2Concurrency: 1, stage3Concurrency: 1, maxInFlight: 4)
     }
+
+    /// 按 Mac 准入预算（物理内存一半 × 0.65，与 #933 决策 7 一致）和单张最大像素数收紧批量导出引擎池大小。
+    /// 实测 M3 Max 峰值（含 32 MiB 固定分带上限）：宿主内存约 42 B/px；
+    /// 整幅常驻（RGB ≤ 1 GiB，即 ≤ ~89.5 MP）额外占约 48 B/px（共 90 B/px）；
+    /// 分带路径（RGB > 1 GiB）最多 6 × 32 MiB = 192 MiB。像素数未知时保守退回 1。
+    public static func recommendedMacPoolSize(
+        eligibleCount: Int,
+        coreStage1Concurrency: Int,
+        maxPixelCount: UInt64?,
+        physicalMemoryBytes: UInt64
+    ) -> Int {
+        guard eligibleCount > 1 else { return max(0, eligibleCount) }
+        let corePoolCap = max(1, min(coreStage1Concurrency, 2)) + 1
+        guard let pixels = maxPixelCount, pixels > 0, physicalMemoryBytes > 0 else { return 1 }
+
+        let processBudgetBytes = UInt64(Double(physicalMemoryBytes / 2) * 0.65)
+        let hostBytesPerPixel: UInt64 = 42
+        let residentMetalBytesPerPixel: UInt64 = 48
+        let rgbBytesPerPixel: UInt64 = 12
+        let desktopResidentLimitBytes: UInt64 = 1024 * 1024 * 1024
+        let desktopBandPoolBytes: UInt64 = 6 * 32 * 1024 * 1024
+
+        let (rgbBytes, rgbOverflow) = pixels.multipliedReportingOverflow(by: rgbBytesPerPixel)
+        let isResident = !rgbOverflow && rgbBytes <= desktopResidentLimitBytes
+        let perEngineBytes: UInt64
+        if isResident {
+            let (bytes, overflow) = pixels.multipliedReportingOverflow(by: hostBytesPerPixel + residentMetalBytesPerPixel)
+            perEngineBytes = overflow ? UInt64.max : max(1, bytes)
+        } else {
+            let (hostBytes, hostOverflow) = pixels.multipliedReportingOverflow(by: hostBytesPerPixel)
+            let (totalBytes, totalOverflow) = hostBytes.addingReportingOverflow(desktopBandPoolBytes)
+            perEngineBytes = (hostOverflow || totalOverflow) ? UInt64.max : max(1, totalBytes)
+        }
+        let memoryPoolCap = max(1, Int(min(processBudgetBytes / perEngineBytes, UInt64(Int.max))))
+        return max(1, min(eligibleCount, corePoolCap, memoryPoolCap))
+    }
 }
 
 public struct BatchExportRunner {

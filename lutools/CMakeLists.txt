@@ -518,6 +518,14 @@ if(BUILD_TESTING AND NOT IOS)
         LIBRARIES sony2fuji_core
         LABELS core gpu ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    rawlab_add_test(
+        NAME sdr_memory_admission
+        SOURCES tests/sdr_memory_admission_tests.cpp
+        INCLUDES src third_party
+        DEFINES TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        LIBRARIES sony2fuji_core
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
     if(SONY2FUJI_ENABLE_GPU AND WIN32)
         # Hardware adapter required; each run is its own process because the HDR context
         # reads the switch once, when it creates its device.
