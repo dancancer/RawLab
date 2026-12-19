@@ -395,6 +395,42 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   staleModel.committedEdit?.state?.settings.exposure == 3.0 &&
                   (try MacEditPersistence(directory: staleEditsDir).state(for: stalePhoto)?.settings.exposure == 3.0),
                   "Stale rolled-back A2 completion does not clobber newer A3 saveError or committedEdit")
+
+        // INV-5 revert-to-red: prior async commit C1 fails into pre-delivery window, then C2 enqueues
+        // via commitAdjustmentAsync and also fails I/O. C2 must still roll back committedEdit, set dirty,
+        // surface saveError, and drain unsettledAsyncCommitTokens cleanly.
+        let inv5Dir = dir.appendingPathComponent("inv5-predrain-double-fail")
+        let inv5EditsDir = inv5Dir.appendingPathComponent("edits")
+        try FileManager.default.createDirectory(at: inv5Dir, withIntermediateDirectories: true)
+        let inv5Photo = inv5Dir.appendingPathComponent("inv5.png")
+        try FileManager.default.copyItem(at: photo, to: inv5Photo)
+        let inv5Model = EditorModel(lookDirectory: looksDir, editDirectory: inv5EditsDir, batchDirectory: batchDir)
+        let inv5Lock = NSLock()
+        var inv5FailWrites = false
+        inv5Model.editStore = try MacEditPersistence(directory: inv5EditsDir, writeData: { data, url in
+            inv5Lock.lock(); let fail = inv5FailWrites; inv5Lock.unlock()
+            if fail { throw CocoaError(.fileWriteOutOfSpace) }
+            try data.write(to: url, options: .atomic)
+        })
+        inv5Model.open(inv5Photo); try rendered(inv5Model)
+        inv5Model.settings.exposure = 0.5; inv5Model.edited()
+        try check(inv5Model.saveEdits(), "INV-5 baseline exposure 0.5 saved")
+
+        inv5Lock.lock(); inv5FailWrites = true; inv5Lock.unlock()
+        inv5Model.settings.exposure = 1.0; inv5Model.edited()
+        try check(inv5Model.saveEditsAsync(), "INV-5 C1 enqueues optimistically")
+        inv5Model.editStore?.waitForPendingIO()
+
+        // C1 has now failed on ioQueue but has not been delivered on RunLoop.main yet.
+        inv5Model.settings.exposure = 2.0; inv5Model.edited()
+        try check(inv5Model.saveEditsAsync(), "INV-5 C2 enqueues while C1 failure awaits delivery")
+        try check(!inv5Model.saveEdits(), "INV-5 flush reports failure across C1 and C2")
+        try check(inv5Model.committedEdit?.state?.settings.exposure == 0.5 &&
+                  inv5Model.dirty &&
+                  inv5Model.saveError != nil &&
+                  !inv5Model.hasPendingEditCommits &&
+                  (try MacEditPersistence(directory: inv5EditsDir).state(for: inv5Photo)?.settings.exposure == 0.5),
+                  "INV-5 C2 rolls back committedEdit to 0.5, marks dirty, surfaces saveError, and drains tokens after C1 pre-delivery failure")
     }
 
     static func curveNavigationChecks(root: URL, photo: URL) throws {

@@ -262,6 +262,7 @@ public final class EditTransferSession<Identity: Equatable, Record: Equatable> {
     @discardableResult
     public func commitEditAsync(expected: Record, state: PhotoEditState, displayName: String = "",
                                 clearsProcessingMigration: Bool = false, isCurrent: () -> Bool = { true },
+                                onWillEnqueue: (() -> Void)? = nil,
                                 completion: ((SharedAdjustmentTransferOutcome<Record>, Record?) -> Void)? = nil) -> SharedAdjustmentTransferOutcome<Record> {
         let id = backend.keyOf(backend.identityOf(expected))
         guard isCurrent() else {
@@ -281,6 +282,7 @@ public final class EditTransferSession<Identity: Equatable, Record: Equatable> {
                 completion?(unchanged, nil); return unchanged
             case .enqueued(let commitID, let before, let optimisticSaved):
                 pushedCommitID = commitID; rollbackBaseline = before
+                onWillEnqueue?()
                 if let enqueueEdited = backend.enqueueEdited {
                     try enqueueEdited(backend.identityOf(before), state, clearsProcessingMigration) { [weak self] result in
                         guard let self else { return }

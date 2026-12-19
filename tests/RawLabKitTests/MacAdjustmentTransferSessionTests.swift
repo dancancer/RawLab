@@ -1029,4 +1029,91 @@ final class MacAdjustmentTransferSessionTests: XCTestCase {
         )
         XCTAssertTrue(prepared.effectiveNotices([]).isEmpty, "Prepared notices stay hidden until apply outcomes exist")
     }
+
+    func testCommitEditAsyncOnWillEnqueueRunsAfterPreDrainFailureAndBeforeEnqueue() throws {
+        let a = photoA!
+        let dir = root.appendingPathComponent("on-will-enqueue-order")
+        let lock = NSLock()
+        var events: [String] = []
+        let c1Entered = DispatchSemaphore(value: 0)
+        let c1Release = DispatchSemaphore(value: 0)
+        let c2Hold = DispatchSemaphore(value: 0)
+        var writeIndex = 0
+
+        let store = try MacEditPersistence(directory: dir, writeData: { _, _ in
+            lock.lock()
+            writeIndex += 1
+            let idx = writeIndex
+            events.append("write:\(idx)")
+            lock.unlock()
+            if idx == 1 {
+                c1Entered.signal()
+                c1Release.wait()
+            } else if idx == 2 {
+                c2Hold.wait()
+            }
+            throw CocoaError(.fileWriteOutOfSpace)
+        })
+        let session = AdjustmentTransferSession(store: store)
+        let initial = try store.readState(for: a)
+
+        var c1CompletionRolledBack = false
+        let out1 = session.commitEditAsync(
+            expected: initial,
+            state: state(1.0),
+            onWillEnqueue: {
+                lock.lock(); events.append("willEnqueue:1"); lock.unlock()
+            },
+            completion: { finalOutcome, rolledBack in
+                lock.lock()
+                c1CompletionRolledBack = rolledBack?.state == nil && session.knownRecord(forPath: initial.identity.path)?.state == nil
+                events.append("completion:1:\(finalOutcome.status)")
+                lock.unlock()
+            }
+        )
+        XCTAssertEqual(out1.status, .applied)
+        XCTAssertEqual(c1Entered.wait(timeout: .now() + 5), .success)
+        c1Release.signal()
+        store.waitForPendingIO()
+
+        // C1 is now ioCompleted (.failed) and undelivered. Enqueue C2 and verify onWillEnqueue
+        // runs AFTER C1's failure delivery (rolling C1 back) and BEFORE C2 dispatches write:2 to ioQueue.
+        var c2WillEnqueueSawRolledBackBaseline = false
+        let out2 = session.commitEditAsync(
+            expected: out1.saved!,
+            state: state(2.0),
+            onWillEnqueue: {
+                lock.lock()
+                c2WillEnqueueSawRolledBackBaseline =
+                    session.transactions.count == 1 &&
+                    session.transactions.first?.parts.first?.before == nil &&
+                    session.knownRecord(forPath: initial.identity.path)?.state == self.state(2.0)
+                events.append("willEnqueue:2")
+                lock.unlock()
+            },
+            completion: { finalOutcome, _ in
+                lock.lock(); events.append("completion:2:\(finalOutcome.status)"); lock.unlock()
+            }
+        )
+        XCTAssertEqual(out2.status, .applied)
+        XCTAssertTrue(c1CompletionRolledBack, "C1 pre-drain failure rolls back ledger before C2 enqueues")
+        XCTAssertTrue(c2WillEnqueueSawRolledBackBaseline, "C2 onWillEnqueue observes optimistic C2 built on rolled-back nil baseline")
+
+        // Verify .unchanged, .blocked, and validation failures never invoke onWillEnqueue.
+        var spuriousCalls = 0
+        _ = session.commitEditAsync(expected: out2.saved!, state: state(2.0), onWillEnqueue: { spuriousCalls += 1 })
+        _ = session.commitEditAsync(expected: out2.saved!, state: state(3.0), isCurrent: { false }, onWillEnqueue: { spuriousCalls += 1 })
+        var invalid = state(1.0); invalid.settings.exposure = .nan
+        _ = session.commitEditAsync(expected: out2.saved!, state: invalid, onWillEnqueue: { spuriousCalls += 1 })
+        XCTAssertEqual(spuriousCalls, 0, "onWillEnqueue is skipped for unchanged, blocked, and invalid commits")
+
+        c2Hold.signal()
+        XCTAssertFalse(session.flushPendingCommits())
+        XCTAssertNil(session.knownRecord(forPath: initial.identity.path)?.state)
+        XCTAssertEqual(
+            events,
+            ["willEnqueue:1", "write:1", "completion:1:failed", "willEnqueue:2", "write:2", "completion:2:failed"],
+            "onWillEnqueue executes strictly after pre-drained failures and before dispatching the new commit"
+        )
+    }
 }

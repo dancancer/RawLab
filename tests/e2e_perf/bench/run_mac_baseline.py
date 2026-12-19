@@ -240,7 +240,7 @@ def main() -> int:
 
     repo_root = Path(__file__).resolve().parents[3]
     shared_cache = resolve_common_shared_cache(repo_root)
-    build_dir = repo_root / "lutools/build-macos"
+    build_dir = Path(os.environ.get("RAWLAB_BUILD_DIR", str(repo_root / "lutools/build-macos")))
     cli_bin = build_dir / "sony2fuji"
     bench_bin_dir = Path(os.environ.get("RAWLAB_E2E_BENCH_BIN_DIR", str(repo_root / ".cache/tmp/e2e_perf_bin")))
     driver_bin = bench_bin_dir / "rawlab_perf_driver"
