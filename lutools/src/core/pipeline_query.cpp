@@ -37,6 +37,7 @@ RenderParams photoGpuQueryParams(const PipelineEditState& state) {
         params.shadows = state.committedEditState.shadows;
     }
     params.chromaDenoise = state.chromaDenoise;
+    params.waveletActive = state.waveletDenoise.active();
     params.effects = state.photoEffects;
     params.filmOptics = state.filmOptics;
     params.analog = state.analog;
@@ -56,6 +57,7 @@ RenderParams photoGpuQueryParams(const CanonicalEditState& edit, const GeometryO
     params.highlights = edit.highlights;
     params.shadows = edit.shadows;
     params.chromaDenoise = edit.chromaDenoise;
+    params.waveletActive = edit.wavelet.active();
     params.effects = edit.effects;
     params.filmOptics = edit.filmOptics;
     params.analog = edit.analog;

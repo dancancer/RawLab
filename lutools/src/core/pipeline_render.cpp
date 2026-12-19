@@ -694,6 +694,7 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
         : state.displayFocal35mm();
     local_.atmosphere = state.atmosphere;
     local_.chromaDenoise = chromaMode_;
+    local_.waveletActive = waveletActive;
     local_.preserveSourceResolution = waveletActive || geometryActive || (basicToneActive && !viewportPreview_);
     local_.hsl = state.hsl;
     local_.toneControls = state.toneControls;
