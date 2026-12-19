@@ -60,7 +60,7 @@ if(NOT COMMAND _rawlab_add_test)
                     if(_RAWLAB_ARG_SOURCES AND TARGET rawlab_cpu_executor
                             AND NOT "sony2fuji_core" IN_LIST _RAWLAB_ARG_LIBRARIES
                             AND NOT "rawlab_cpu_executor" IN_LIST _RAWLAB_ARG_LIBRARIES
-                            AND _RAWLAB_ARG_SOURCES MATCHES "src/(base|platform|codecs|domain|backends|pipeline|gpu)/")
+                            AND _RAWLAB_ARG_SOURCES MATCHES "src/(base|platform|codecs|domain|backends|pipeline)/")
                         target_link_libraries("${_rawlab_tgt}" PRIVATE rawlab_cpu_executor)
                     endif()
                 endif()
@@ -187,7 +187,6 @@ set(CORE_SOURCES
     src/pipeline/hdr/hdr_gpu_facade.cpp
     src/domain/gpu_plan/gpu_execution_plan.cpp
     src/domain/gpu_plan/photo_gpu_stages.cpp
-    src/base/gpu_memory_budget.cpp
     src/pipeline/sdr/pipeline.cpp
     src/pipeline/sdr/pipeline_helpers.cpp
     src/pipeline/sdr/pipeline_state.cpp
@@ -236,12 +235,14 @@ set(CORE_SOURCES
     src/ffi/camera_input_profile_c.cpp
     src/ffi/lut_compatibility_c.cpp
     src/ffi/xmp_c.cpp
-    src/gpu/lut_gpu.cpp
+    src/backends/gpu/common/lut_gpu.cpp
     src/base/image_stats.cpp
-    src/gpu/denoise.cpp
-    src/gpu/compute_denoise.cpp
-    src/gpu/eaw_gpu.cpp
-    src/gpu/hdr_gpu.cpp
+    src/backends/gpu/common/denoise.cpp
+    src/backends/gpu/common/compute_denoise.cpp
+    src/backends/gpu/common/eaw_gpu.cpp
+    src/backends/gpu/common/eaw_gpu_dispatch.cpp
+    src/backends/gpu/common/hdr_gpu.cpp
+    src/backends/gpu/common/hdr_gpu_plan.cpp
 )
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     # P3 的硬阈值需与冻结的 float32 分步计算一致，避免 FMA 改变分支。
@@ -267,8 +268,21 @@ list(APPEND CORE_SOURCES src/codecs/hdr/jpeg_mpf.cpp src/codecs/hdr/hdr_jpeg.cpp
 
 if(SONY2FUJI_ENABLE_GPU)
     if(WIN32)
-        list(APPEND CORE_SOURCES src/gpu/d3d11_photo.cpp src/gpu/d3d11_denoise.cpp src/gpu/d3d11_hdr.cpp
-            src/gpu/d3d11_allocator.cpp src/gpu/dxgi_adapter_policy.cpp)
+        list(APPEND CORE_SOURCES
+            src/backends/gpu/d3d11/d3d11_photo.cpp
+            src/backends/gpu/d3d11/d3d11_photo_context.cpp
+            src/backends/gpu/d3d11/d3d11_photo_passes.cpp
+            src/backends/gpu/d3d11/d3d11_photo_spatial.cpp
+            src/backends/gpu/d3d11/d3d11_photo_surface.cpp
+            src/backends/gpu/d3d11/d3d11_photo_resident.cpp
+            src/backends/gpu/d3d11/d3d11_photo_banded.cpp
+            src/backends/gpu/d3d11/d3d11_photo_dispatch.cpp
+            src/backends/gpu/d3d11/d3d11_denoise.cpp
+            src/backends/gpu/d3d11/d3d11_hdr.cpp
+            src/backends/gpu/d3d11/d3d11_hdr_context.cpp
+            src/backends/gpu/d3d11/d3d11_hdr_passes.cpp
+            src/backends/gpu/d3d11/d3d11_hdr_surface.cpp
+            src/backends/gpu/common/dxgi_adapter_policy.cpp)
         add_compile_definitions(SONY2FUJI_ENABLE_D3D11)
     endif()
     if(APPLE)
@@ -301,40 +315,68 @@ if(SONY2FUJI_ENABLE_GPU)
             DEPENDS
                 "${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate_metal_libraries.py"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/dump_metal_shaders.cpp"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_metal_shaders.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_spatial_shader.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_spot_heal_shader.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_local_masks_shader.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_film_optics_shader.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_color_science_shader.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/photo_gamut_shader.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/dcp_look_shader.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_denoise_shader.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_eaw_shader.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_dcp_shader.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_effects_shader.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_sharpen_shader.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_lut_shader.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_stats_shader.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/metal_hdr_shader.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/hdr_gpu_shader_common.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/metal/photo_metal_shaders.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_spatial_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_spot_heal_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_local_masks_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_film_optics_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_color_science_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_gamut_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/dcp_look_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/metal/metal_denoise_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/metal/metal_eaw_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/metal/metal_dcp_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/metal/metal_effects_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/metal/metal_sharpen_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/metal/metal_lut_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/metal/metal_stats_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/metal/metal_hdr_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/hdr_gpu_shader_common.h"
             COMMENT "Generating Metal shader library blob (or runtime fallback stub)"
             VERBATIM
         )
+        set(SONY2FUJI_METAL_ARC_SOURCES
+            src/backends/gpu/metal/metal_lut.mm
+            src/backends/gpu/metal/metal_photo.mm
+            src/backends/gpu/metal/metal_photo_context.mm
+            src/backends/gpu/metal/metal_photo_dispatch.mm
+            src/backends/gpu/metal/metal_photo_masks.mm
+            src/backends/gpu/metal/metal_photo_passes.mm
+            src/backends/gpu/metal/metal_photo_resident.mm
+            src/backends/gpu/metal/metal_photo_spatial.mm
+            src/backends/gpu/metal/metal_photo_surface.mm
+            src/backends/gpu/metal/metal_stats.mm
+            src/backends/gpu/metal/metal_denoise.mm
+            src/backends/gpu/metal/metal_eaw.mm
+            src/backends/gpu/metal/metal_sharpen.mm
+            src/backends/gpu/metal/metal_hdr.mm
+            src/backends/gpu/metal/metal_hdr_context.mm
+            src/backends/gpu/metal/metal_hdr_passes.mm
+            src/backends/gpu/metal/metal_hdr_surface.mm
+        )
         list(APPEND CORE_SOURCES
-            src/gpu/metal_lut.mm
-            src/gpu/metal_photo.mm
-            src/gpu/metal_stats.mm
-            src/gpu/metal_denoise.mm
-            src/gpu/metal_sharpen.mm
-            src/gpu/metal_hdr.mm
+            ${SONY2FUJI_METAL_ARC_SOURCES}
             "${SONY2FUJI_METAL_EMBEDDED_CPP}"
         )
         add_compile_definitions(SONY2FUJI_ENABLE_METAL)
-        set_source_files_properties(src/gpu/metal_lut.mm src/gpu/metal_photo.mm src/gpu/metal_stats.mm src/gpu/metal_denoise.mm src/gpu/metal_sharpen.mm src/gpu/metal_hdr.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+        set_source_files_properties(${SONY2FUJI_METAL_ARC_SOURCES} PROPERTIES COMPILE_FLAGS "-fobjc-arc")
     endif()
     if(ANDROID)
-        list(APPEND CORE_SOURCES src/gpu/gles_lut.cpp src/gpu/gles_photo.cpp src/gpu/gles_denoise.cpp src/gpu/gles_hdr.cpp)
+        list(APPEND CORE_SOURCES
+            src/backends/gpu/gles/gles_lut.cpp
+            src/backends/gpu/gles/gles_photo.cpp
+            src/backends/gpu/gles/gles_photo_context.cpp
+            src/backends/gpu/gles/gles_photo_passes.cpp
+            src/backends/gpu/gles/gles_photo_spatial.cpp
+            src/backends/gpu/gles/gles_photo_prelook.cpp
+            src/backends/gpu/gles/gles_photo_surface.cpp
+            src/backends/gpu/gles/gles_photo_resident.cpp
+            src/backends/gpu/gles/gles_photo_dispatch.cpp
+            src/backends/gpu/gles/gles_denoise.cpp
+            src/backends/gpu/gles/gles_hdr.cpp
+            src/backends/gpu/gles/gles_hdr_context.cpp
+            src/backends/gpu/gles/gles_hdr_passes.cpp
+            src/backends/gpu/gles/gles_hdr_surface.cpp)
         add_compile_definitions(SONY2FUJI_ENABLE_GLES)
     endif()
 endif()
@@ -404,6 +446,29 @@ if(SONY2FUJI_ENABLE_GPU AND ANDROID)
 endif()
 
 find_package(Threads REQUIRED)
+add_library(rawlab_gpu_common INTERFACE)
+target_include_directories(rawlab_gpu_common INTERFACE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+)
+
+set(RAWLAB_GPU_COMMON_OBJECT_SOURCES src/base/gpu_memory_budget.cpp)
+if(SONY2FUJI_ENABLE_GPU AND WIN32)
+    list(APPEND RAWLAB_GPU_COMMON_OBJECT_SOURCES src/backends/gpu/common/d3d11_allocator.cpp)
+endif()
+add_library(rawlab_gpu_common_objects OBJECT ${RAWLAB_GPU_COMMON_OBJECT_SOURCES})
+set_target_properties(rawlab_gpu_common_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(rawlab_gpu_common_objects PRIVATE rawlab_gpu_common)
+if(SONY2FUJI_ENABLE_GPU AND WIN32)
+    target_compile_definitions(rawlab_gpu_common_objects PRIVATE SONY2FUJI_ENABLE_D3D11)
+endif()
+if(MSVC)
+    target_compile_options(rawlab_gpu_common_objects PRIVATE /W4 /O2 /utf-8)
+    target_compile_definitions(rawlab_gpu_common_objects PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+else()
+    target_compile_options(rawlab_gpu_common_objects PRIVATE -Wall -Wextra -O3)
+endif()
+
 add_subdirectory(src/analog)
 target_compile_definitions(sony2fuji_core_objects PRIVATE RAWLAB_ANALOG_LINKED=1)
 list(APPEND SONY2FUJI_CORE_LINK_LIBRARIES Threads::Threads)
@@ -415,7 +480,7 @@ endif()
 target_link_libraries(sony2fuji_core_objects PRIVATE ${SONY2FUJI_CORE_LINK_LIBRARIES})
 
 # 静态核心库（供 CLI、macOS Swift、Android JNI 与测试链接）
-add_library(sony2fuji_core STATIC $<TARGET_OBJECTS:sony2fuji_core_objects> $<TARGET_OBJECTS:rawlab_analog_objects>)
+add_library(sony2fuji_core STATIC $<TARGET_OBJECTS:sony2fuji_core_objects> $<TARGET_OBJECTS:rawlab_gpu_common_objects> $<TARGET_OBJECTS:rawlab_analog_objects>)
 if(CMAKE_GENERATOR STREQUAL "Xcode")
     # Xcode skips static archives that contain only TARGET_OBJECTS without a compiled source.
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/sony2fuji-core-anchor.cpp" "// Xcode archive anchor.\n")
@@ -425,7 +490,7 @@ target_link_libraries(sony2fuji_core ${SONY2FUJI_CORE_LINK_LIBRARIES})
 
 # 创建共享库 (用于移动端/桌面端集成)
 if(BUILD_SHARED_LIB)
-    add_library(sony2fuji SHARED $<TARGET_OBJECTS:sony2fuji_core_objects> $<TARGET_OBJECTS:rawlab_analog_objects>)
+    add_library(sony2fuji SHARED $<TARGET_OBJECTS:sony2fuji_core_objects> $<TARGET_OBJECTS:rawlab_gpu_common_objects> $<TARGET_OBJECTS:rawlab_analog_objects>)
     if(CMAKE_GENERATOR STREQUAL "Xcode")
         # Xcode skips linking targets that contain only TARGET_OBJECTS without a compiled source.
         file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/sony2fuji-shared-anchor.cpp" "// Xcode framework anchor.\n")

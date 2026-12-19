@@ -1,7 +1,7 @@
 #include "domain/effects/chroma_denoise.h"
 #include "domain/effects/denoise_tiling.h"
 #include "domain/color/photo_gamut.h"
-#include "gpu/denoise.h"
+#include "backends/gpu/common/denoise.h"
 
 #if defined(SONY2FUJI_ENABLE_CHROMA_DENOISE)
 #include "base/processing_cancellation.h"

@@ -1189,10 +1189,10 @@ def test_t4_09(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
     jni_hdr_cpp = (e2e_config.effective_repo_root / "RawLabAndroid/app/src/main/cpp/jni_hdr_display.cpp").read_text(
         encoding="utf-8"
     )
-    gpu_dir = e2e_config.effective_repo_root / "lutools/src/gpu"
+    gpu_dir = e2e_config.effective_repo_root / "lutools/src/backends/gpu/gles"
     gles_txt = "\n".join(
         (gpu_dir / fname).read_text(encoding="utf-8", errors="replace")
-        for fname in ("gles_photo.cpp", "gles_program_cache.h")
+        for fname in ("gles_photo_context.cpp", "gles_program_cache.h")
         if (gpu_dir / fname).is_file()
     )
 
@@ -1220,7 +1220,7 @@ def test_t4_09(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
     def _check() -> None:
         assert not uses_jvm_arrays, "HDRNative.kt still performs JVM FloatArray/ShortArray round-trip"
         assert has_direct_native, "jni_hdr_display.cpp lacks direct Bitmap/AHardwareBuffer HDR output"
-        assert has_prog_bin, "gles_photo.cpp / gles_program_cache.h lacks glProgramBinary persistent shader cache"
+        assert has_prog_bin, "gles_photo_context.cpp / gles_program_cache.h lacks glProgramBinary persistent shader cache"
 
     phase.strict_gate(
         "T4-09",

@@ -1,6 +1,6 @@
 #include "pipeline/sdr/pipeline.h"
 #include "platform/sdr_memory_admission.h"
-#include "gpu/photo_bands.h"
+#include "backends/gpu/common/photo_bands.h"
 #include "sony2fuji/raw_processor.h"
 #include "test_harness.h"
 

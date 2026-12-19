@@ -1,4 +1,4 @@
-#include "gpu/d3d11_photo.h"
+#include "backends/gpu/d3d11/d3d11_photo.h"
 #include "domain/effects/photo_atmosphere.h"
 #include "domain/effects/photo_film_optics.h"
 #include "domain/color/photo_gamut.h"

@@ -1,7 +1,7 @@
 #include "domain/effects/wavelet_denoise.h"
 #include "sony2fuji/color_converter.h"
-#include "gpu/denoise.h"
-#include "gpu/eaw_gpu.h"
+#include "backends/gpu/common/denoise.h"
+#include "backends/gpu/common/eaw_gpu.h"
 #include <atomic>
 #include <cmath>
 #include <algorithm>

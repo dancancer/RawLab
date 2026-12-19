@@ -3,7 +3,7 @@
 #include "export_gate.h"
 #include "sony2fuji/ffi/analog_extension.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
-#include "gpu/d3d11_photo.h"
+#include "backends/gpu/d3d11/d3d11_photo.h"
 #include "analog_synthetic_assets.h"
 
 #ifndef WIN32_LEAN_AND_MEAN

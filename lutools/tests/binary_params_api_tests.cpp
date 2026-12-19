@@ -5,7 +5,7 @@
 #include "domain/recipe/params_binary_tlv.h"
 #include "pipeline/sdr/pipeline.h"
 #include "ffi/session_internal.h"
-#include "gpu/hdr_gpu.h"
+#include "backends/gpu/common/hdr_gpu.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 

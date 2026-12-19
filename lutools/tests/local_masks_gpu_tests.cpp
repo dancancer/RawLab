@@ -3,14 +3,14 @@
 #include "pipeline/sdr/pipeline.h"
 #include "pipeline/sdr/pipeline_runtime.h"
 #include "domain/recipe/render_params.h"
-#include "gpu/photo_gpu.h"
-#include "gpu/photo_local_masks_shader.h"
+#include "backends/gpu/common/photo_gpu.h"
+#include "backends/gpu/common/photo_local_masks_shader.h"
 #include "native_gpu_test_support.h"
 #if defined(SONY2FUJI_ENABLE_D3D11)
-#include "gpu/d3d11_photo.h"
+#include "backends/gpu/d3d11/d3d11_photo.h"
 #endif
 #if defined(SONY2FUJI_ENABLE_GLES)
-#include "gpu/gles_photo.h"
+#include "backends/gpu/gles/gles_photo.h"
 #endif
 
 #include <algorithm>

@@ -1,6 +1,6 @@
 #include "domain/effects/wavelet_denoise.h"
 #include "domain/effects/wavelet_tile.h"
-#include "gpu/denoise.h"
+#include "backends/gpu/common/denoise.h"
 #include "sony2fuji/color_converter.h"
 #include <cassert>
 #include <cmath>

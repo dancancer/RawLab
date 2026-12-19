@@ -60,7 +60,7 @@ def test_t1_f18_01(e2e_config, mac_probe, cabi_driver, phase) -> None:
 
     cabi_hdr = (repo / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")
     has_surface_abi = "sony2fuji_session_render_surface" in cabi_hdr
-    has_metal_stats = (repo / "lutools/src/gpu/metal_stats.mm").is_file()
+    has_metal_stats = (repo / "lutools/src/backends/gpu/metal/metal_stats.mm").is_file()
     has_gpu_histogram_abi = has_surface_abi and has_metal_stats
 
     phase.record_metrics(
@@ -77,7 +77,7 @@ def test_t1_f18_01(e2e_config, mac_probe, cabi_driver, phase) -> None:
             "RawLabMac/Sources + Shared/Native do not wire IOSurface + CAMetalLayer/MTKView SDR display pass-through"
         )
         assert has_gpu_histogram_abi, (
-            "M5 sony2fuji_session_render_surface C ABI or lutools/src/gpu/metal_stats.mm GPU histogram missing"
+            "M5 sony2fuji_session_render_surface C ABI or lutools/src/backends/gpu/metal/metal_stats.mm GPU histogram missing"
         )
 
     phase.strict_gate(

@@ -229,7 +229,7 @@ def write_stub_cpp(output_cpp: Path, reason: str) -> None:
     write_generated(
         output_cpp,
         f"// Auto-generated Metal embedded library stub ({reason})\n"
-        '#include "gpu/metal_embedded_libraries.h"\n\n'
+        '#include "backends/gpu/metal/metal_embedded_libraries.h"\n\n'
         "namespace sony2fuji {\n"
         "const uint8_t* embeddedMetalLibraryData(const char*, size_t& outSize) noexcept {\n"
         "    outSize = 0;\n"
@@ -243,7 +243,7 @@ def write_stub_cpp(output_cpp: Path, reason: str) -> None:
 def write_library_cpp(output_cpp: Path, sdk: str, compiled_blobs: dict[str, bytes]) -> None:
     lines = [
         f"// Auto-generated precompiled Metal libraries for sdk={sdk}",
-        '#include "gpu/metal_embedded_libraries.h"',
+        '#include "backends/gpu/metal/metal_embedded_libraries.h"',
         "#include <cstring>",
         "",
         "namespace {",

@@ -7,10 +7,10 @@
 #include "pipeline/sdr/pipeline_state.h"
 #include "pipeline/sdr/pipeline_viewport_cache.h"
 #include "codecs/hdr/hdr_image.h"
-#include "gpu/compute_denoise.h"
-#include "gpu/denoise.h"
-#include "gpu/filter_render_scope.h"
-#include "gpu/photo_gpu.h"
+#include "backends/gpu/common/compute_denoise.h"
+#include "backends/gpu/common/denoise.h"
+#include "backends/gpu/common/filter_render_scope.h"
+#include "backends/gpu/common/photo_gpu.h"
 #include "sony2fuji/sony2fuji.h"
 
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE

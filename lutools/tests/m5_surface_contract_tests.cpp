@@ -1,6 +1,6 @@
 #include "test_harness.h"
 #include "base/cpu_executor.h"
-#include "gpu/hdr_gpu.h"
+#include "backends/gpu/common/hdr_gpu.h"
 #include "base/image_stats.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"

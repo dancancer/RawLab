@@ -29,23 +29,23 @@ MAX_OPT_BYTES = {
 
 # Programs whose whole source is a string-literal constant in a GLES .cpp file: name -> (file, constant, stage).
 CPP_LITERAL_PROGRAMS = {
-    'analog_upload': ('src/gpu/gles_photo.cpp', 'kAnalogUploadShader', 'comp'),
-    'analog_readback': ('src/gpu/gles_photo.cpp', 'kAnalogReadbackShader', 'comp'),
-    'photo_surface_store': ('src/gpu/gles_photo.cpp', 'kSdrSurfaceStoreShader', 'comp'),
-    'photo_surface_stats': ('src/gpu/gles_photo.cpp', 'kSdrSurfaceStatsShader', 'comp'),
-    'photo_surface_blit_vert': ('src/gpu/gles_photo.cpp', 'kSdrBlitVertShader', 'vert'),
-    'photo_surface_blit_frag': ('src/gpu/gles_photo.cpp', 'kSdrBlitFragShader', 'frag'),
-    'hdr_surface_store8': ('src/gpu/gles_hdr.cpp', 'kHdrSurfaceStore8Shader', 'comp'),
-    'hdr_surface_store16f': ('src/gpu/gles_hdr.cpp', 'kHdrSurfaceStore16fShader', 'comp'),
-    'hdr_surface_blit_vert': ('src/gpu/gles_hdr.cpp', 'kHdrBlitVertShader', 'vert'),
-    'hdr_surface_blit_frag': ('src/gpu/gles_hdr.cpp', 'kHdrBlitFragShader', 'frag'),
-    'lut3d': ('src/gpu/gles_lut.cpp', 'kComputeShaderSource', 'comp'),
+    'analog_upload': ('src/backends/gpu/gles/gles_photo_context.cpp', 'kAnalogUploadShader', 'comp'),
+    'analog_readback': ('src/backends/gpu/gles/gles_photo_context.cpp', 'kAnalogReadbackShader', 'comp'),
+    'photo_surface_store': ('src/backends/gpu/gles/gles_photo_surface.cpp', 'kSdrSurfaceStoreShader', 'comp'),
+    'photo_surface_stats': ('src/backends/gpu/gles/gles_photo_surface.cpp', 'kSdrSurfaceStatsShader', 'comp'),
+    'photo_surface_blit_vert': ('src/backends/gpu/gles/gles_photo_surface.cpp', 'kSdrBlitVertShader', 'vert'),
+    'photo_surface_blit_frag': ('src/backends/gpu/gles/gles_photo_surface.cpp', 'kSdrBlitFragShader', 'frag'),
+    'hdr_surface_store8': ('src/backends/gpu/gles/gles_hdr_surface.cpp', 'kHdrSurfaceStore8Shader', 'comp'),
+    'hdr_surface_store16f': ('src/backends/gpu/gles/gles_hdr_surface.cpp', 'kHdrSurfaceStore16fShader', 'comp'),
+    'hdr_surface_blit_vert': ('src/backends/gpu/gles/gles_hdr_surface.cpp', 'kHdrBlitVertShader', 'vert'),
+    'hdr_surface_blit_frag': ('src/backends/gpu/gles/gles_hdr_surface.cpp', 'kHdrBlitFragShader', 'frag'),
+    'lut3d': ('src/backends/gpu/gles/gles_lut.cpp', 'kComputeShaderSource', 'comp'),
 }
 
 # Filter programs: <prefix constant in the .cpp> + exported filter body + main() literal in the .cpp.
 FILTER_PROGRAMS = {
-    'photo_filter': ('src/gpu/gles_photo.cpp', 'kGlesFilterPrefix'),
-    'denoise': ('src/gpu/gles_denoise.cpp', 'prefix'),
+    'photo_filter': ('src/backends/gpu/gles/gles_photo_context.cpp', 'kGlesFilterPrefix'),
+    'denoise': ('src/backends/gpu/gles/gles_denoise.cpp', 'prefix'),
 }
 
 # Every function in lutools/src that turns GLSL into a GL program: name -> (label argument index or None,
@@ -64,31 +64,31 @@ COMPILE_FUNCTIONS = {
 # other such call is a compile path this script would miss.
 SHADER_SOURCE_HELPERS = {
     'src/analog/gpu/gles_analog.cpp': 'compileComputeProgram',
-    'src/gpu/gles_hdr.cpp': 'compileHdrGraphicsProgram',
-    'src/gpu/gles_photo.cpp': 'makeGraphicsProgram',
-    'src/gpu/gles_program_cache.h': 'compileAndLinkComputeProgramCached',
+    'src/backends/gpu/gles/gles_hdr_surface.cpp': 'compileHdrGraphicsProgram',
+    'src/backends/gpu/gles/gles_photo_surface.cpp': 'makeGraphicsProgram',
+    'src/backends/gpu/gles/gles_program_cache.h': 'compileAndLinkComputeProgramCached',
 }
 # Reviewed call sites whose label or source is a variable; each must match exactly once,
 # keyed `file: function(label, source)`.
 VARIABLE_CALLS = {
-    'src/gpu/gles_photo.cpp: compileAndLinkComputeProgramCached(label, sourceText.c_str())':
+    'src/backends/gpu/gles/gles_photo_context.cpp: compileAndLinkComputeProgramCached(label, sourceText.c_str())':
         'body of makeProgram(), whose call sites are inventoried',
-    'src/gpu/gles_hdr.cpp: compileAndLinkComputeProgramCached(label, src.c_str())':
+    'src/backends/gpu/gles/gles_hdr_context.cpp: compileAndLinkComputeProgramCached(label, src.c_str())':
         'body of compileProgram(), whose call sites are inventoried',
-    'src/gpu/gles_photo.cpp: makeProgram("photo_filter", source)':
+    'src/backends/gpu/gles/gles_photo_context.cpp: makeProgram("photo_filter", source)':
         'source is the kGlesFilterPrefix assembly that FILTER_PROGRAMS checks',
-    'src/gpu/gles_denoise.cpp: compileAndLinkComputeProgramCached("denoise", source.c_str())':
+    'src/backends/gpu/gles/gles_denoise.cpp: compileAndLinkComputeProgramCached("denoise", source.c_str())':
         'source is the prefix assembly that FILTER_PROGRAMS checks',
-    'src/gpu/gles_denoise.cpp: compileAndLinkComputeProgramCached(kProgramNames[k], src.c_str())':
+    'src/backends/gpu/gles/gles_denoise.cpp: compileAndLinkComputeProgramCached(kProgramNames[k], src.c_str())':
         'src is glesEawShaderSource(kernel k); the exporter writes every GlesEawKernel',
 }
 # `#version ... es` preambles that several programs share instead of being one program's source;
 # each must match exactly once.
 SHARED_PREAMBLES = {
     'src/analog/gpu/gles_analog_shaders.h: kGlesAnalogCommonPrefix': 'every analog_* kernel',
-    'src/gpu/gles_eaw_shader.h: kCommon': 'every eaw_* kernel (glesEawShaderSource)',
-    'src/gpu/gles_hdr_shader.h: glesHdrPreamble()': 'every hdr_* compute program',
-    'src/gpu/gles_photo_shader.h: kChromaPrelude': 'every photo_chroma_* stage (photoChromaStageShader)',
+    'src/backends/gpu/gles/gles_eaw_shader.h: kCommon': 'every eaw_* kernel (glesEawShaderSource)',
+    'src/backends/gpu/gles/gles_hdr_shader.h: glesHdrPreamble()': 'every hdr_* compute program',
+    'src/backends/gpu/gles/gles_photo_shader.h: kChromaPrelude': 'every photo_chroma_* stage (photoChromaStageShader)',
 }
 SOURCE_SUFFIXES = {'.c', '.cc', '.cpp', '.h', '.hpp', '.inl', '.m', '.mm'}
 STRING_LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')

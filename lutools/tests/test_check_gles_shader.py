@@ -60,13 +60,13 @@ class GlesShaderInventoryTests(unittest.TestCase):
             '}\n'
         )
         allowlist = {
-            'src/gpu/gles_photo.cpp: compileAndLinkComputeProgramCached(label, sourceText.c_str())':
+            'src/backends/gpu/gles/gles_photo_context.cpp: compileAndLinkComputeProgramCached(label, sourceText.c_str())':
                 'body of makeProgram(), whose call sites are inventoried',
         }
         programs = {"demo": ("#version 310 es\nvoid main() {}\n", "comp", "kDemoShader")}
 
         errors, call_sites, version_sources = self._run_inventory(
-            {"src/gpu/gles_photo.cpp": base_source},
+            {"src/backends/gpu/gles/gles_photo_context.cpp": base_source},
             programs,
             variable_calls=allowlist,
         )
@@ -82,14 +82,14 @@ class GlesShaderInventoryTests(unittest.TestCase):
             + '}\n'
         )
         errors, _, _ = self._run_inventory(
-            {"src/gpu/gles_photo.cpp": duplicate_wrapper},
+            {"src/backends/gpu/gles/gles_photo_context.cpp": duplicate_wrapper},
             programs,
             variable_calls=allowlist,
         )
         self.assertEqual(len(errors), 1)
         self.assertIn("VARIABLE_CALLS entry matched 2 times (expected 1)", errors[0])
-        self.assertIn("src/gpu/gles_photo.cpp:5", errors[0])
-        self.assertIn("src/gpu/gles_photo.cpp:11", errors[0])
+        self.assertIn("src/backends/gpu/gles/gles_photo_context.cpp:5", errors[0])
+        self.assertIn("src/backends/gpu/gles/gles_photo_context.cpp:11", errors[0])
 
     def test_variable_calls_allowlist_rejects_duplicate_literal_label_call(self) -> None:
         source = (
@@ -104,15 +104,15 @@ class GlesShaderInventoryTests(unittest.TestCase):
             '}\n'
         )
         errors, _, _ = self._run_inventory(
-            {"src/gpu/gles_photo.cpp": source},
+            {"src/backends/gpu/gles/gles_photo_context.cpp": source},
             {"photo_filter": ("#version 310 es\nvoid main() {}\n", "comp", None)},
-            variable_calls={'src/gpu/gles_photo.cpp: makeProgram("photo_filter", source)': "filter"},
-            filter_programs={"photo_filter": ("src/gpu/gles_photo.cpp", "kFilterPrefix")},
+            variable_calls={'src/backends/gpu/gles/gles_photo_context.cpp: makeProgram("photo_filter", source)': "filter"},
+            filter_programs={"photo_filter": ("src/backends/gpu/gles/gles_photo_context.cpp", "kFilterPrefix")},
         )
         self.assertEqual(len(errors), 1)
         self.assertIn("VARIABLE_CALLS entry matched 2 times (expected 1)", errors[0])
-        self.assertIn("src/gpu/gles_photo.cpp:5", errors[0])
-        self.assertIn("src/gpu/gles_photo.cpp:8", errors[0])
+        self.assertIn("src/backends/gpu/gles/gles_photo_context.cpp:5", errors[0])
+        self.assertIn("src/backends/gpu/gles/gles_photo_context.cpp:8", errors[0])
 
     def test_shared_preambles_allowlist_rejects_duplicate_owner(self) -> None:
         source = (
@@ -128,14 +128,14 @@ class GlesShaderInventoryTests(unittest.TestCase):
             '}\n'
         )
         errors, _, _ = self._run_inventory(
-            {"src/gpu/gles_eaw_shader.h": source},
+            {"src/backends/gpu/gles/gles_eaw_shader.h": source},
             {},
-            shared_preambles={"src/gpu/gles_eaw_shader.h: kCommon": "shared preamble"},
+            shared_preambles={"src/backends/gpu/gles/gles_eaw_shader.h: kCommon": "shared preamble"},
         )
         self.assertEqual(len(errors), 1)
         self.assertIn("SHARED_PREAMBLES entry matched 2 times (expected 1)", errors[0])
-        self.assertIn("src/gpu/gles_eaw_shader.h:2", errors[0])
-        self.assertIn("src/gpu/gles_eaw_shader.h:7", errors[0])
+        self.assertIn("src/backends/gpu/gles/gles_eaw_shader.h:2", errors[0])
+        self.assertIn("src/backends/gpu/gles/gles_eaw_shader.h:7", errors[0])
 
     def test_stale_allowlist_entry_still_fails(self) -> None:
         source = (
@@ -145,11 +145,11 @@ class GlesShaderInventoryTests(unittest.TestCase):
             'void init() { makeProgram("demo", kDemoShader); }\n'
         )
         errors, _, _ = self._run_inventory(
-            {"src/gpu/gles_photo.cpp": source},
+            {"src/backends/gpu/gles/gles_photo_context.cpp": source},
             {"demo": ("#version 310 es\nvoid main() {}\n", "comp", "kDemoShader")},
-            variable_calls={'src/gpu/gles_photo.cpp: makeProgram("missing", source)': "stale"},
+            variable_calls={'src/backends/gpu/gles/gles_photo_context.cpp: makeProgram("missing", source)': "stale"},
         )
-        self.assertEqual(errors, ['stale VARIABLE_CALLS entry: src/gpu/gles_photo.cpp: makeProgram("missing", source)'])
+        self.assertEqual(errors, ['stale VARIABLE_CALLS entry: src/backends/gpu/gles/gles_photo_context.cpp: makeProgram("missing", source)'])
 
     # --- Item 2: Function-returned #version sources ---
 
@@ -187,7 +187,7 @@ class GlesShaderInventoryTests(unittest.TestCase):
             ),
         }
         errors, call_sites, version_sources = self._run_inventory(
-            {"src/gpu/func_shader.h": header, "src/gpu/func_runner.cpp": runner},
+            {"src/backends/gpu/gles/func_shader.h": header, "src/backends/gpu/gles/func_runner.cpp": runner},
             programs,
         )
         self.assertEqual(errors, [])
@@ -202,11 +202,11 @@ class GlesShaderInventoryTests(unittest.TestCase):
             ')glsl";\n'
             '}\n'
         )
-        errors, _, version_sources = self._run_inventory({"src/gpu/unchecked.h": header}, {})
+        errors, _, version_sources = self._run_inventory({"src/backends/gpu/gles/unchecked.h": header}, {})
         self.assertEqual(version_sources, 1)
         self.assertEqual(
             errors,
-            ["src/gpu/unchecked.h:2: GLES source glesUncheckedShaderSource() is not compiled by this check"],
+            ["src/backends/gpu/gles/unchecked.h:2: GLES source glesUncheckedShaderSource() is not compiled by this check"],
         )
 
     def test_constant_does_not_collide_with_same_named_function_origin(self) -> None:
@@ -217,12 +217,12 @@ class GlesShaderInventoryTests(unittest.TestCase):
             'void init() { compileProgram("prog", glesMyShader()); }\n'
         )
         errors, _, _ = self._run_inventory(
-            {"src/gpu/collide.cpp": source},
+            {"src/backends/gpu/gles/collide.cpp": source},
             {"prog": ("#version 310 es\nvoid main() {}\n", "comp", "glesMyShader()")},
         )
         self.assertEqual(
             errors,
-            ["src/gpu/collide.cpp:1: GLES source glesMyShader is not compiled by this check"],
+            ["src/backends/gpu/gles/collide.cpp:1: GLES source glesMyShader is not compiled by this check"],
         )
 
     def test_control_flow_return_is_not_treated_as_function_owner(self) -> None:
@@ -233,10 +233,10 @@ class GlesShaderInventoryTests(unittest.TestCase):
             ')glsl"; }\n'
             '}\n'
         )
-        errors, _, _ = self._run_inventory({"src/gpu/branch.h": source}, {})
+        errors, _, _ = self._run_inventory({"src/backends/gpu/gles/branch.h": source}, {})
         self.assertEqual(
             errors,
-            ["src/gpu/branch.h:2: cannot tell which constant or function owns this #version source"],
+            ["src/backends/gpu/gles/branch.h:2: cannot tell which constant or function owns this #version source"],
         )
 
     # --- Item 3: Comments and string literals ---
@@ -318,7 +318,7 @@ class GlesShaderInventoryTests(unittest.TestCase):
         for name, snippet in cases:
             with self.subTest(case=name):
                 errors, call_sites, version_sources = self._run_inventory(
-                    {"src/gpu/clean.cpp": base + snippet},
+                    {"src/backends/gpu/gles/clean.cpp": base + snippet},
                     programs,
                 )
                 self.assertEqual(errors, [])
@@ -346,7 +346,7 @@ class GlesShaderInventoryTests(unittest.TestCase):
             '    "void main() {}\\n";\n'                                # line 17
         )
         errors, call_sites, version_sources = self._run_inventory(
-            {"src/gpu/lines.cpp": source},
+            {"src/backends/gpu/gles/lines.cpp": source},
             {},
         )
         self.assertEqual(call_sites, 1)
@@ -354,9 +354,9 @@ class GlesShaderInventoryTests(unittest.TestCase):
         self.assertEqual(
             errors,
             [
-                "src/gpu/lines.cpp:10: makeProgram() compiles GLES program 'unchecked_prog', which this check skips",
-                "src/gpu/lines.cpp:12: GLES source kUncheckedRaw is not compiled by this check",
-                "src/gpu/lines.cpp:16: GLES source kUncheckedEscaped is not compiled by this check",
+                "src/backends/gpu/gles/lines.cpp:10: makeProgram() compiles GLES program 'unchecked_prog', which this check skips",
+                "src/backends/gpu/gles/lines.cpp:12: GLES source kUncheckedRaw is not compiled by this check",
+                "src/backends/gpu/gles/lines.cpp:16: GLES source kUncheckedEscaped is not compiled by this check",
             ],
         )
 
@@ -392,13 +392,13 @@ class GlesShaderInventoryTests(unittest.TestCase):
         }
         errors, call_sites, version_sources = self._run_inventory(
             {
-                "src/gpu/stage_names.h": names_header,
-                "src/gpu/stage_shader.h": shader_header,
-                "src/gpu/stage_runner.cpp": runner,
+                "src/backends/gpu/gles/stage_names.h": names_header,
+                "src/backends/gpu/gles/stage_shader.h": shader_header,
+                "src/backends/gpu/gles/stage_runner.cpp": runner,
             },
             programs,
-            shader_source_helpers={"src/gpu/stage_runner.cpp": "compileComputeProgram"},
-            shared_preambles={"src/gpu/stage_shader.h: stagePreamble()": "stage preamble"},
+            shader_source_helpers={"src/backends/gpu/gles/stage_runner.cpp": "compileComputeProgram"},
+            shared_preambles={"src/backends/gpu/gles/stage_shader.h: stagePreamble()": "stage preamble"},
         )
         self.assertEqual(errors, [])
         self.assertEqual(call_sites, 1)

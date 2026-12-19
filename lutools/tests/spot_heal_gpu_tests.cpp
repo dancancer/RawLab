@@ -5,14 +5,14 @@
 #include "domain/effects/photo_spot_heal.h"
 #include "pipeline/sdr/pipeline.h"
 #include "domain/recipe/render_params.h"
-#include "gpu/photo_gpu.h"
-#include "gpu/photo_spot_heal_shader.h"
+#include "backends/gpu/common/photo_gpu.h"
+#include "backends/gpu/common/photo_spot_heal_shader.h"
 
 #if defined(SONY2FUJI_ENABLE_D3D11)
-#include "gpu/d3d11_photo.h"
+#include "backends/gpu/d3d11/d3d11_photo.h"
 #endif
 #if defined(SONY2FUJI_ENABLE_GLES)
-#include "gpu/gles_photo.h"
+#include "backends/gpu/gles/gles_photo.h"
 #endif
 
 #include <algorithm>

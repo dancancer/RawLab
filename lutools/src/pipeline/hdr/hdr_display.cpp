@@ -3,7 +3,7 @@
 #include "base/hdr_half.h"
 #include "base/hdr_srgb_lut.h"
 #include "base/parallel_pixels.h"
-#include "gpu/hdr_gpu.h"
+#include "backends/gpu/common/hdr_gpu.h"
 
 #include <algorithm>
 #include <atomic>

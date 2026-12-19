@@ -1,5 +1,5 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "gpu/gles_photo.h"
+#include "backends/gpu/gles/gles_photo.h"
 #include "hsl_gpu_boundary.h"
 #include "tone_gpu_boundary.h"
 #include "grading_gpu_boundary.h"

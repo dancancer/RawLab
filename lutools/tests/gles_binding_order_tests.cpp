@@ -1,6 +1,6 @@
 #include <EGL/egl.h>
-#include "gpu/compute_denoise.h"
-#include "gpu/gles_recovery.h"
+#include "backends/gpu/common/compute_denoise.h"
+#include "backends/gpu/gles/gles_recovery.h"
 
 #include <cstdlib>
 #include <iostream>

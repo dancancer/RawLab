@@ -65,7 +65,7 @@ if(NOT IOS AND NOT ANDROID)
             rawlab_add_test(
                 NAME noise_aware_sharpen_metal_failure
                 SOURCES tests/noise_aware_sharpen_metal_failure_tests.mm
-                    src/pipeline/sdr/noise_aware_sharpen.cpp src/gpu/metal_sharpen.mm
+                    src/pipeline/sdr/noise_aware_sharpen.cpp src/backends/gpu/metal/metal_sharpen.mm
                     "${SONY2FUJI_METAL_EMBEDDED_CPP}"
                 LIBRARIES ${SONY2FUJI_DENOISE_LIBRARIES} "-framework Metal" "-framework Foundation"
                 COMPILE_OPTIONS -UNDEBUG

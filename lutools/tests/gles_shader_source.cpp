@@ -11,11 +11,11 @@
 #include <vector>
 
 #include "analog/gpu/gles_analog_shaders.h"
-#include "gpu/compute_denoise_shader.h"
-#include "gpu/gles_eaw_shader.h"
-#include "gpu/gles_hdr_shader.h"
-#include "gpu/gles_photo_shader.h"
-#include "gpu/photo_film_optics_shader.h"
+#include "backends/gpu/common/compute_denoise_shader.h"
+#include "backends/gpu/gles/gles_eaw_shader.h"
+#include "backends/gpu/gles/gles_hdr_shader.h"
+#include "backends/gpu/gles/gles_photo_shader.h"
+#include "backends/gpu/common/photo_film_optics_shader.h"
 
 namespace {
 

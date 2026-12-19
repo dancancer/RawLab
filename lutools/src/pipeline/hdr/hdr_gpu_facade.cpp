@@ -1,6 +1,6 @@
 #include "pipeline/hdr/hdr_gpu_facade.h"
 
-#include "gpu/hdr_gpu.h"
+#include "backends/gpu/common/hdr_gpu.h"
 
 #include <new>
 #include <type_traits>

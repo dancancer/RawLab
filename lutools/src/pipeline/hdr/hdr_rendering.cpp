@@ -8,7 +8,7 @@
 #include "base/parallel_pixels.h"
 #include "domain/color/photo_rendering.h"
 #include "domain/tone/photo_tone_curve.h"
-#include "gpu/hdr_gpu.h"
+#include "backends/gpu/common/hdr_gpu.h"
 #include "codecs/hdr/hdr_image.h"
 
 #include <algorithm>

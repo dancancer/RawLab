@@ -1,12 +1,12 @@
 #include "pipeline/sdr/gpu_capabilities.h"
 
-#include "gpu/metal_stats.h"
-#include "gpu/photo_gpu.h"
+#include "backends/gpu/metal/metal_stats.h"
+#include "backends/gpu/common/photo_gpu.h"
 #if defined(SONY2FUJI_ENABLE_GLES)
-#include "gpu/gles_photo.h"
+#include "backends/gpu/gles/gles_photo.h"
 #endif
 #if defined(SONY2FUJI_ENABLE_D3D11)
-#include "gpu/d3d11_photo.h"
+#include "backends/gpu/d3d11/d3d11_photo.h"
 #endif
 
 namespace sony2fuji {

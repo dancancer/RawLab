@@ -504,7 +504,7 @@ def test_t3_04(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
         "fun displayRows(hdr: FloatArray" in hdr_native_kt and "fun hdrPlane(): FloatArray" in hdr_native_kt
     )
     has_gles_hdr = ("gles" in hdr_render_cpp.lower() and "gpu" in hdr_render_cpp.lower()) or bool(
-        list((e2e_config.effective_repo_root / "lutools/src/gpu").glob("*hdr*"))
+        list((e2e_config.effective_repo_root / "lutools/src/backends/gpu/gles").glob("*hdr*"))
     )
 
     phase.record_metrics(
@@ -1206,8 +1206,8 @@ def test_t3_14(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
         "render-sdr",
         ["--input", str(arw), "--width", "4672", "--height", "7008", "--gpu", "force", "--chroma-mode", "2", "--check-fast-gpu", "--edit-json-file", str(rec_path)],
     )
-    gpu_dir = e2e_config.effective_repo_root / "lutools/src/gpu"
-    metal_mm = (gpu_dir / "metal_photo.mm").read_text(encoding="utf-8", errors="replace")
+    gpu_dir = e2e_config.effective_repo_root / "lutools/src/backends/gpu/metal"
+    metal_mm = (gpu_dir / "metal_photo_resident.mm").read_text(encoding="utf-8", errors="replace")
     metal_gpu_text = "\n".join(
         p.read_text(encoding="utf-8", errors="replace")
         for pat in ("metal*.mm", "metal*.h", "metal*.cpp")
@@ -1229,7 +1229,7 @@ def test_t3_14(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
 
     def _check() -> None:
         assert fast_supported is True
-        assert uses_nocopy, "metal_photo.mm does not use newBufferWithBytesNoCopy:"
+        assert uses_nocopy, "metal_photo_resident.mm does not use newBufferWithBytesNoCopy:"
         assert has_metallib, "Precompiled .metallib not yet wired"
 
     phase.strict_gate(
@@ -1285,7 +1285,7 @@ def test_t3_15(e2e_config, cabi_driver, oracle, e2e_tmp, phase) -> None:
 
     r_force = cabi_driver.run("render-sdr", ["--input", str(arw), "--gpu", "force", "--preview-edge", "512", "--edit-json-file", str(recipe)])
     fast_q = cabi_driver.run("render-sdr", ["--input", str(arw), "--gpu", "force", "--check-fast-gpu", "--edit-json-file", str(recipe)])
-    metal_mm = (e2e_config.effective_repo_root / "lutools/src/gpu/metal_photo.mm").read_text(encoding="utf-8", errors="replace")
+    metal_mm = (e2e_config.effective_repo_root / "lutools/src/backends/gpu/metal/metal_photo_resident.mm").read_text(encoding="utf-8", errors="replace")
     uses_nocopy = "newBufferWithBytesNoCopy" in metal_mm
     fast_supported = bool(fast_q.data.get("fast_full_res_gpu_supported"))
 
@@ -1334,10 +1334,10 @@ def test_t3_16(e2e_config, mac_probe, phase) -> None:
     ]
     mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
     cabi_hdr = (repo / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")
-    metal_mm = (repo / "lutools/src/gpu/metal_photo.mm").read_text(encoding="utf-8", errors="replace")
+    metal_mm = (repo / "lutools/src/backends/gpu/metal/metal_photo_resident.mm").read_text(encoding="utf-8", errors="replace")
 
     has_iosurface = ("IOSurface" in mac_sources) and ("CAMetalLayer" in mac_sources or "MTKView" in mac_sources)
-    has_gpu_hist = ("sony2fuji_session_render_surface" in cabi_hdr) and (repo / "lutools/src/gpu/metal_stats.mm").is_file()
+    has_gpu_hist = ("sony2fuji_session_render_surface" in cabi_hdr) and (repo / "lutools/src/backends/gpu/metal/metal_stats.mm").is_file()
     uses_nocopy = "newBufferWithBytesNoCopy" in metal_mm
 
     phase.record_metrics(
@@ -1889,7 +1889,7 @@ def test_t3_23(e2e_config, mac_probe, phase) -> None:
     mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
     cabi_hdr = (repo / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")
     has_iosurface = ("IOSurface" in mac_sources) and ("CAMetalLayer" in mac_sources or "MTKView" in mac_sources)
-    has_gpu_hist = ("sony2fuji_session_render_surface" in cabi_hdr) and (repo / "lutools/src/gpu/metal_stats.mm").is_file()
+    has_gpu_hist = ("sony2fuji_session_render_surface" in cabi_hdr) and (repo / "lutools/src/backends/gpu/metal/metal_stats.mm").is_file()
 
     phase.record_metrics(
         is_observable=obs_data.get("is_observable"),

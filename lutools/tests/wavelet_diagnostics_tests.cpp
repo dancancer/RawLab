@@ -1,6 +1,6 @@
 #include "domain/effects/wavelet_denoise.h"
-#include "gpu/denoise.h"
-#include "gpu/eaw_gpu.h"
+#include "backends/gpu/common/denoise.h"
+#include "backends/gpu/common/eaw_gpu.h"
 #include <cassert>
 #include <cmath>
 #include <cstring>

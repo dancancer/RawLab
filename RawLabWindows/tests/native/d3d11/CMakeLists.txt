@@ -11,7 +11,7 @@ if(NOT DEFINED RAWLAB_DNG_SOURCE_DIR AND EXISTS "${repo_root}/build/windows-nati
 endif()
 include("${core}/cmake/highway.cmake")
 set(D3D11_TEST_MUTATION "none" CACHE STRING "Regression sensitivity check: none, no-reuse, no-trim")
-set(filter_source "${core}/src/gpu/d3d11_denoise.cpp")
+set(filter_source "${core}/src/backends/gpu/d3d11/d3d11_denoise.cpp")
 if(NOT D3D11_TEST_MUTATION STREQUAL "none")
     file(READ "${filter_source}" original)
     if(D3D11_TEST_MUTATION STREQUAL "no-reuse")
@@ -29,11 +29,19 @@ if(NOT D3D11_TEST_MUTATION STREQUAL "none")
     file(WRITE "${filter_source}" "${mutated}")
 endif()
 add_library(d3d11_test_backend STATIC
-    "${core}/src/gpu/d3d11_photo.cpp" "${filter_source}"
-    "${core}/src/gpu/d3d11_allocator.cpp" "${core}/src/base/gpu_memory_budget.cpp"
-    "${core}/src/gpu/dxgi_adapter_policy.cpp"
+    "${core}/src/backends/gpu/d3d11/d3d11_photo.cpp"
+    "${core}/src/backends/gpu/d3d11/d3d11_photo_context.cpp"
+    "${core}/src/backends/gpu/d3d11/d3d11_photo_passes.cpp"
+    "${core}/src/backends/gpu/d3d11/d3d11_photo_spatial.cpp"
+    "${core}/src/backends/gpu/d3d11/d3d11_photo_surface.cpp"
+    "${core}/src/backends/gpu/d3d11/d3d11_photo_resident.cpp"
+    "${core}/src/backends/gpu/d3d11/d3d11_photo_banded.cpp"
+    "${core}/src/backends/gpu/d3d11/d3d11_photo_dispatch.cpp"
+    "${filter_source}"
+    "${core}/src/backends/gpu/common/d3d11_allocator.cpp" "${core}/src/base/gpu_memory_budget.cpp"
+    "${core}/src/backends/gpu/common/dxgi_adapter_policy.cpp"
     "${core}/src/domain/gpu_plan/gpu_execution_plan.cpp" "${core}/src/domain/gpu_plan/photo_gpu_stages.cpp"
-    "${core}/src/gpu/denoise.cpp" "${core}/src/gpu/compute_denoise.cpp"
+    "${core}/src/backends/gpu/common/denoise.cpp" "${core}/src/backends/gpu/common/compute_denoise.cpp"
     "${core}/src/pipeline/sdr/chroma_denoise.cpp" "${core}/src/domain/color/color_converter.cpp"
     "${core}/src/domain/color/lut_parser.cpp" "${core}/src/domain/color/lut_compatibility.cpp" "${core}/src/domain/color/photo_color.cpp"
     "${core}/src/domain/effects/photo_effects.cpp" "${core}/src/domain/tone/photo_tone_controls.cpp"
@@ -51,7 +59,7 @@ add_library(d3d11_test_backend STATIC
     # d3d11_shader_cache.h 经 AtomicOutputTransaction 写入着色器缓存。
     "${core}/src/base/atomic_output_transaction.cpp")
 target_compile_features(d3d11_test_backend PUBLIC cxx_std_17)
-target_include_directories(d3d11_test_backend PUBLIC "${core}/src" "${core}/src/gpu" "${core}/include" "${CMAKE_CURRENT_LIST_DIR}")
+target_include_directories(d3d11_test_backend PUBLIC "${core}/src" "${core}/include" "${CMAKE_CURRENT_LIST_DIR}")
 target_compile_definitions(d3d11_test_backend PUBLIC NOMINMAX SONY2FUJI_ENABLE_D3D11 RAWLAB_D3D11_TESTING)
 target_compile_options(d3d11_test_backend PUBLIC /W4 /utf-8)
 target_link_libraries(d3d11_test_backend PUBLIC rawlab_hwy d3d11 dxgi d3dcompiler bcrypt)

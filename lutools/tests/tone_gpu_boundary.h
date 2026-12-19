@@ -1,6 +1,6 @@
 #pragma once
 
-#include "gpu/photo_gpu.h"
+#include "backends/gpu/common/photo_gpu.h"
 #include "domain/color/photo_rendering.h"
 #include <algorithm>
 #include <cmath>

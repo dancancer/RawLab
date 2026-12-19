@@ -353,7 +353,7 @@ def test_t1_f11_02(e2e_config, cabi_driver, phase) -> None:
         ["--input", str(dng), "--gpu", "force", "--preview-edge", "128"],
     )
     assert res.ok, res.data
-    gpu_dir = e2e_config.effective_repo_root / "lutools/src/gpu"
+    gpu_dir = e2e_config.effective_repo_root / "lutools/src/backends/gpu/metal"
     metal_gpu_text = "\n".join(
         p.read_text(encoding="utf-8", errors="replace")
         for pat in ("metal*.mm", "metal*.h", "metal*.cpp")
@@ -372,7 +372,7 @@ def test_t1_f11_02(e2e_config, cabi_driver, phase) -> None:
     )
 
     def _check() -> None:
-        assert has_metallib, "Precompiled .metallib not yet wired into metal_photo.mm / build"
+        assert has_metallib, "Precompiled .metallib not yet wired into metal_photo_context.mm / build"
         assert elapsed <= 150.0, f"Cold Metal render took {elapsed:.1f}ms > 150ms"
 
     phase.strict_gate(
@@ -391,7 +391,7 @@ def test_t1_f11_03(e2e_config, cabi_driver, phase) -> None:
     res_gpu = cabi_driver.run("render-sdr", ["--input", str(arw), "--gpu", "force", "--intent", "final", "--long-edge", "0"])
     assert res_cpu.ok and res_gpu.ok
     rss_delta = float(res_gpu.data["max_rss_mib"]) - float(res_cpu.data["max_rss_mib"])
-    metal_mm = (e2e_config.effective_repo_root / "lutools/src/gpu/metal_photo.mm").read_text(encoding="utf-8")
+    metal_mm = (e2e_config.effective_repo_root / "lutools/src/backends/gpu/metal/metal_photo_resident.mm").read_text(encoding="utf-8")
     uses_nocopy = "newBufferWithBytesNoCopy" in metal_mm
     phase.record_metrics(
         cpu_rss_mib=round(res_cpu.data["max_rss_mib"], 2),
@@ -401,7 +401,7 @@ def test_t1_f11_03(e2e_config, cabi_driver, phase) -> None:
     )
 
     def _check() -> None:
-        assert uses_nocopy, "metal_photo.mm does not use newBufferWithBytesNoCopy: for zero-copy rawCache_"
+        assert uses_nocopy, "metal_photo_resident.mm does not use newBufferWithBytesNoCopy: for zero-copy rawCache_"
         assert rss_delta <= 300.0, f"Metal fullResident RSS delta {rss_delta:.1f} MiB > 300 MiB"
 
     phase.strict_gate(
@@ -418,10 +418,10 @@ def test_t1_f11_03(e2e_config, cabi_driver, phase) -> None:
 def test_t1_f11_04(e2e_config, client_runners, phase) -> None:
     ndk_res = client_runners.run_android_script("ndk-compile.sh")
     assert ndk_res.ok, ndk_res.stderr
-    gpu_dir = e2e_config.effective_repo_root / "lutools/src/gpu"
+    gpu_dir = e2e_config.effective_repo_root / "lutools/src/backends/gpu/gles"
     gles_txt = "\n".join(
         (gpu_dir / fname).read_text(encoding="utf-8", errors="replace")
-        for fname in ("gles_photo.cpp", "gles_program_cache.h")
+        for fname in ("gles_photo_context.cpp", "gles_program_cache.h")
         if (gpu_dir / fname).is_file()
     )
     has_prog_bin = "glProgramBinary" in gles_txt
@@ -594,7 +594,7 @@ def test_t1_f12_03(e2e_config, cabi_driver, oracle, e2e_tmp, phase) -> None:
     assert r_off.ok
     gpu_srcs = "\n".join(
         p.read_text(encoding="utf-8", errors="replace")
-        for p in sorted((e2e_config.effective_repo_root / "lutools/src/gpu").glob("metal_photo*"))
+        for p in sorted((e2e_config.effective_repo_root / "lutools/src/backends/gpu/metal").glob("metal_photo*"))
     ).lower()
     gpu_has_dither_sharpen = ("dither" in gpu_srcs or "quantizetpdf" in gpu_srcs) and (
         "outputsharpening" in gpu_srcs or "output_sharpen" in gpu_srcs

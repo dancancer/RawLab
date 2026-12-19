@@ -1,7 +1,7 @@
 #pragma once
 
-#include "gpu/compute_denoise.h"
-#include "gpu/photo_gpu.h"
+#include "backends/gpu/common/compute_denoise.h"
+#include "backends/gpu/common/photo_gpu.h"
 #include "platform/host_page_size.h"
 
 #include <algorithm>
@@ -21,10 +21,10 @@
 #include "backends/ai/ai_session.h"
 #endif
 #if defined(SONY2FUJI_ENABLE_GLES)
-#include "gpu/gles_photo.h"
+#include "backends/gpu/gles/gles_photo.h"
 #endif
 #if defined(SONY2FUJI_ENABLE_D3D11)
-#include "gpu/d3d11_photo.h"
+#include "backends/gpu/d3d11/d3d11_photo.h"
 #endif
 
 namespace sony2fuji {

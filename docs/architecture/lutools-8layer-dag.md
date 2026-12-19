@@ -224,6 +224,122 @@ Every file currently under `lutools/src/` (425 code files + `analog/CMakeLists.t
 | `lutools/src/backends/cpu_hwy/photo_color_hwy.h` | `lutools/src/backends/cpu_hwy/photo_color_hwy.h` | Layer 5 (`backends`) | Highway SIMD photo color/matrix kernels |
 | `lutools/src/backends/cpu_hwy/simd_hwy.cpp` | `lutools/src/backends/cpu_hwy/simd_hwy.cpp` | Layer 5 (`backends`) | Highway SIMD row-convolution kernels |
 | `lutools/src/backends/cpu_hwy/simd_hwy.h` | `lutools/src/backends/cpu_hwy/simd_hwy.h` | Layer 5 (`backends`) | Highway SIMD row-convolution kernels |
+| `lutools/src/backends/gpu/common/compute_denoise.cpp` | `lutools/src/backends/gpu/common/compute_denoise.cpp` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/compute_denoise.h` | `lutools/src/backends/gpu/common/compute_denoise.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/compute_denoise_shader.h` | `lutools/src/backends/gpu/common/compute_denoise_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/d3d11_allocator.cpp` | `lutools/src/backends/gpu/common/d3d11_allocator.cpp` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/d3d11_allocator.h` | `lutools/src/backends/gpu/common/d3d11_allocator.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/dcp_look_shader.h` | `lutools/src/backends/gpu/common/dcp_look_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/denoise.cpp` | `lutools/src/backends/gpu/common/denoise.cpp` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/denoise.h` | `lutools/src/backends/gpu/common/denoise.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/device_retry.h` | `lutools/src/backends/gpu/common/device_retry.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/dxgi_adapter_policy.cpp` | `lutools/src/backends/gpu/common/dxgi_adapter_policy.cpp` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/dxgi_adapter_policy.h` | `lutools/src/backends/gpu/common/dxgi_adapter_policy.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/eaw_gpu.cpp` | `lutools/src/backends/gpu/common/eaw_gpu.cpp` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/eaw_gpu.h` | `lutools/src/backends/gpu/common/eaw_gpu.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/eaw_gpu_dispatch.cpp` | `lutools/src/backends/gpu/common/eaw_gpu_dispatch.cpp` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/filter_buffer_pool.h` | `lutools/src/backends/gpu/common/filter_buffer_pool.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/filter_render_scope.h` | `lutools/src/backends/gpu/common/filter_render_scope.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/hdr_gpu.cpp` | `lutools/src/backends/gpu/common/hdr_gpu.cpp` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/hdr_gpu.h` | `lutools/src/backends/gpu/common/hdr_gpu.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/hdr_gpu_band_runners.h` | `lutools/src/backends/gpu/common/hdr_gpu_band_runners.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/hdr_gpu_bands.h` | `lutools/src/backends/gpu/common/hdr_gpu_bands.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/hdr_gpu_plan.cpp` | `lutools/src/backends/gpu/common/hdr_gpu_plan.cpp` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/hdr_gpu_shader_common.h` | `lutools/src/backends/gpu/common/hdr_gpu_shader_common.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/lut_gpu.cpp` | `lutools/src/backends/gpu/common/lut_gpu.cpp` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/lut_gpu_internal.h` | `lutools/src/backends/gpu/common/lut_gpu_internal.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/metal_library_loader.h` | `lutools/src/backends/gpu/common/metal_library_loader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/metal_texture_limits.h` | `lutools/src/backends/gpu/common/metal_texture_limits.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/photo_bands.h` | `lutools/src/backends/gpu/common/photo_bands.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/photo_color_grading_shader.h` | `lutools/src/backends/gpu/common/photo_color_grading_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/photo_color_science_shader.h` | `lutools/src/backends/gpu/common/photo_color_science_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/photo_film_optics_shader.h` | `lutools/src/backends/gpu/common/photo_film_optics_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/photo_gamut_shader.h` | `lutools/src/backends/gpu/common/photo_gamut_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/photo_gpu.h` | `lutools/src/backends/gpu/common/photo_gpu.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/photo_local_masks_shader.h` | `lutools/src/backends/gpu/common/photo_local_masks_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/photo_log_shader.h` | `lutools/src/backends/gpu/common/photo_log_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/photo_spatial_shader.h` | `lutools/src/backends/gpu/common/photo_spatial_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/photo_spot_heal_shader.h` | `lutools/src/backends/gpu/common/photo_spot_heal_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/photo_tone_curve_shader.h` | `lutools/src/backends/gpu/common/photo_tone_curve_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/photo_tone_shader.h` | `lutools/src/backends/gpu/common/photo_tone_shader.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/common/prelook_bands.h` | `lutools/src/backends/gpu/common/prelook_bands.h` | Layer 5 (`backends`) | Shared cross-backend GPU interface, planner, allocator, or shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_denoise.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_denoise.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_eaw_shader.h` | `lutools/src/backends/gpu/d3d11/d3d11_eaw_shader.h` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_filter_shader.h` | `lutools/src/backends/gpu/d3d11/d3d11_filter_shader.h` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_hdr.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_hdr.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_hdr_context.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_hdr_context.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_hdr_internal.h` | `lutools/src/backends/gpu/d3d11/d3d11_hdr_internal.h` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_hdr_passes.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_hdr_passes.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_hdr_shader.h` | `lutools/src/backends/gpu/d3d11/d3d11_hdr_shader.h` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_hdr_surface.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_hdr_surface.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_photo.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_photo.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_photo.h` | `lutools/src/backends/gpu/d3d11/d3d11_photo.h` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_photo_banded.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_photo_banded.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_photo_context.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_photo_context.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_photo_dispatch.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_photo_dispatch.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_photo_internal.h` | `lutools/src/backends/gpu/d3d11/d3d11_photo_internal.h` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_photo_passes.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_photo_passes.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_photo_resident.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_photo_resident.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_photo_shader.h` | `lutools/src/backends/gpu/d3d11/d3d11_photo_shader.h` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_photo_spatial.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_photo_spatial.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_photo_surface.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_photo_surface.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_recovery.h` | `lutools/src/backends/gpu/d3d11/d3d11_recovery.h` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/d3d11/d3d11_shader_cache.h` | `lutools/src/backends/gpu/d3d11/d3d11_shader_cache.h` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_denoise.cpp` | `lutools/src/backends/gpu/gles/gles_denoise.cpp` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_eaw_shader.h` | `lutools/src/backends/gpu/gles/gles_eaw_shader.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_hdr.cpp` | `lutools/src/backends/gpu/gles/gles_hdr.cpp` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_hdr_context.cpp` | `lutools/src/backends/gpu/gles/gles_hdr_context.cpp` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_hdr_internal.h` | `lutools/src/backends/gpu/gles/gles_hdr_internal.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_hdr_passes.cpp` | `lutools/src/backends/gpu/gles/gles_hdr_passes.cpp` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_hdr_shader.h` | `lutools/src/backends/gpu/gles/gles_hdr_shader.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_hdr_surface.cpp` | `lutools/src/backends/gpu/gles/gles_hdr_surface.cpp` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_lut.cpp` | `lutools/src/backends/gpu/gles/gles_lut.cpp` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_photo.cpp` | `lutools/src/backends/gpu/gles/gles_photo.cpp` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_photo.h` | `lutools/src/backends/gpu/gles/gles_photo.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_photo_context.cpp` | `lutools/src/backends/gpu/gles/gles_photo_context.cpp` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_photo_dispatch.cpp` | `lutools/src/backends/gpu/gles/gles_photo_dispatch.cpp` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_photo_internal.h` | `lutools/src/backends/gpu/gles/gles_photo_internal.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_photo_passes.cpp` | `lutools/src/backends/gpu/gles/gles_photo_passes.cpp` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_photo_prelook.cpp` | `lutools/src/backends/gpu/gles/gles_photo_prelook.cpp` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_photo_resident.cpp` | `lutools/src/backends/gpu/gles/gles_photo_resident.cpp` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_photo_shader.h` | `lutools/src/backends/gpu/gles/gles_photo_shader.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_photo_spatial.cpp` | `lutools/src/backends/gpu/gles/gles_photo_spatial.cpp` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_photo_surface.cpp` | `lutools/src/backends/gpu/gles/gles_photo_surface.cpp` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_pixel_contract.h` | `lutools/src/backends/gpu/gles/gles_pixel_contract.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_program_cache.h` | `lutools/src/backends/gpu/gles/gles_program_cache.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/gles/gles_recovery.h` | `lutools/src/backends/gpu/gles/gles_recovery.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_dcp_shader.h` | `lutools/src/backends/gpu/metal/metal_dcp_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_denoise.h` | `lutools/src/backends/gpu/metal/metal_denoise.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_denoise.mm` | `lutools/src/backends/gpu/metal/metal_denoise.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_denoise_shader.h` | `lutools/src/backends/gpu/metal/metal_denoise_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_eaw.mm` | `lutools/src/backends/gpu/metal/metal_eaw.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_eaw_shader.h` | `lutools/src/backends/gpu/metal/metal_eaw_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_effects_shader.h` | `lutools/src/backends/gpu/metal/metal_effects_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_embedded_libraries.h` | `lutools/src/backends/gpu/metal/metal_embedded_libraries.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_hdr.mm` | `lutools/src/backends/gpu/metal/metal_hdr.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_hdr_context.mm` | `lutools/src/backends/gpu/metal/metal_hdr_context.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_hdr_internal.h` | `lutools/src/backends/gpu/metal/metal_hdr_internal.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_hdr_passes.mm` | `lutools/src/backends/gpu/metal/metal_hdr_passes.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_hdr_shader.h` | `lutools/src/backends/gpu/metal/metal_hdr_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_hdr_surface.mm` | `lutools/src/backends/gpu/metal/metal_hdr_surface.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_lut.mm` | `lutools/src/backends/gpu/metal/metal_lut.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_lut_shader.h` | `lutools/src/backends/gpu/metal/metal_lut_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_photo.mm` | `lutools/src/backends/gpu/metal/metal_photo.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_photo_context.mm` | `lutools/src/backends/gpu/metal/metal_photo_context.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_photo_dispatch.mm` | `lutools/src/backends/gpu/metal/metal_photo_dispatch.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_photo_internal.h` | `lutools/src/backends/gpu/metal/metal_photo_internal.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_photo_masks.mm` | `lutools/src/backends/gpu/metal/metal_photo_masks.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_photo_passes.mm` | `lutools/src/backends/gpu/metal/metal_photo_passes.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_photo_resident.mm` | `lutools/src/backends/gpu/metal/metal_photo_resident.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_photo_spatial.mm` | `lutools/src/backends/gpu/metal/metal_photo_spatial.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_photo_surface.mm` | `lutools/src/backends/gpu/metal/metal_photo_surface.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_sharpen.h` | `lutools/src/backends/gpu/metal/metal_sharpen.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_sharpen.mm` | `lutools/src/backends/gpu/metal/metal_sharpen.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_sharpen_shader.h` | `lutools/src/backends/gpu/metal/metal_sharpen_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_stats.h` | `lutools/src/backends/gpu/metal/metal_stats.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_stats.mm` | `lutools/src/backends/gpu/metal/metal_stats.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/metal_stats_shader.h` | `lutools/src/backends/gpu/metal/metal_stats_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
+| `lutools/src/backends/gpu/metal/photo_metal_shaders.h` | `lutools/src/backends/gpu/metal/photo_metal_shaders.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader |
 | `lutools/src/base/atomic_output_transaction.cpp` | `lutools/src/base/atomic_output_transaction.cpp` | Layer 1 (`base`) | Sink from core/: atomic file commit primitive |
 | `lutools/src/base/atomic_output_transaction.h` | `lutools/src/base/atomic_output_transaction.h` | Layer 1 (`base`) | Sink from core/: atomic file commit primitive |
 | `lutools/src/base/cpu_executor.cpp` | `lutools/src/base/cpu_executor.cpp` | Layer 1 (`base`) | Sink from core/: bounded thread-pool executor |
@@ -495,82 +611,6 @@ Every file currently under `lutools/src/` (425 code files + `analog/CMakeLists.t
 | `lutools/src/ffi/store_c.cpp` | `lutools/src/ffi/store_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/viewport_pyramid_c.cpp` | `lutools/src/ffi/viewport_pyramid_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
 | `lutools/src/ffi/xmp_c.cpp` | `lutools/src/ffi/xmp_c.cpp` | Layer 7 (`ffi`) | C ABI FFI layer (GPU includes replaced by pipeline/ facades in PR-6A) |
-| `lutools/src/gpu/compute_denoise.cpp` | `lutools/src/backends/gpu/common/compute_denoise.cpp` | Layer 5 (`backends`) | Cross-backend compute denoise shared wrapper |
-| `lutools/src/gpu/compute_denoise.h` | `lutools/src/backends/gpu/common/compute_denoise.h` | Layer 5 (`backends`) | Cross-backend compute denoise shared interface |
-| `lutools/src/gpu/compute_denoise_shader.h` | `lutools/src/backends/gpu/common/compute_denoise_shader.h` | Layer 5 (`backends`) | Shared compute denoise shader constants/source |
-| `lutools/src/gpu/d3d11_allocator.cpp` | `lutools/src/backends/gpu/common/d3d11_allocator.cpp` | Layer 5 (`backends`) | Sink 3: D3D11 VRAM-ledgered buffer/texture allocator |
-| `lutools/src/gpu/d3d11_allocator.h` | `lutools/src/backends/gpu/common/d3d11_allocator.h` | Layer 5 (`backends`) | Sink 3: D3D11 allocator API (used by d3d11/ & analog/) |
-| `lutools/src/gpu/d3d11_denoise.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_denoise.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/d3d11_eaw_shader.h` | `lutools/src/backends/gpu/d3d11/d3d11_eaw_shader.h` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/d3d11_filter_shader.h` | `lutools/src/backends/gpu/d3d11/d3d11_filter_shader.h` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/d3d11_hdr.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_hdr.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/d3d11_hdr_shader.h` | `lutools/src/backends/gpu/d3d11/d3d11_hdr_shader.h` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/d3d11_photo.cpp` | `lutools/src/backends/gpu/d3d11/d3d11_photo.cpp` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/d3d11_photo.h` | `lutools/src/backends/gpu/d3d11/d3d11_photo.h` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/d3d11_photo_shader.h` | `lutools/src/backends/gpu/d3d11/d3d11_photo_shader.h` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/d3d11_recovery.h` | `lutools/src/backends/gpu/d3d11/d3d11_recovery.h` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/d3d11_shader_cache.h` | `lutools/src/backends/gpu/d3d11/d3d11_shader_cache.h` | Layer 5 (`backends`) | Direct3D 11 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/dcp_look_shader.h` | `lutools/src/backends/gpu/common/dcp_look_shader.h` | Layer 5 (`backends`) | Shared DCP look shader math |
-| `lutools/src/gpu/denoise.cpp` | `lutools/src/backends/gpu/common/denoise.cpp` | Layer 5 (`backends`) | Cross-backend GPU denoise shared wrapper |
-| `lutools/src/gpu/denoise.h` | `lutools/src/backends/gpu/common/denoise.h` | Layer 5 (`backends`) | Cross-backend GPU denoise shared interface |
-| `lutools/src/gpu/device_retry.h` | `lutools/src/backends/gpu/common/device_retry.h` | Layer 5 (`backends`) | Transient GPU device-lost retry helper |
-| `lutools/src/gpu/dxgi_adapter_policy.cpp` | `lutools/src/backends/gpu/common/dxgi_adapter_policy.cpp` | Layer 5 (`backends`) | Sink 1: DXGI adapter memory query (split from base/gpu_memory_budget.cpp; moves in PR-7) |
-| `lutools/src/gpu/dxgi_adapter_policy.h` | `lutools/src/backends/gpu/common/dxgi_adapter_policy.h` | Layer 5 (`backends`) | DXGI hardware/WARP adapter policy (receives DXGI query from Sink 1) |
-| `lutools/src/gpu/eaw_gpu.cpp` | `lutools/src/backends/gpu/common/eaw_gpu.cpp` | Layer 5 (`backends`) | Cross-backend EAW GPU wrapper |
-| `lutools/src/gpu/eaw_gpu.h` | `lutools/src/backends/gpu/common/eaw_gpu.h` | Layer 5 (`backends`) | Cross-backend EAW GPU interface |
-| `lutools/src/gpu/filter_buffer_pool.h` | `lutools/src/backends/gpu/common/filter_buffer_pool.h` | Layer 5 (`backends`) | Shared transient GPU filter buffer pool |
-| `lutools/src/gpu/filter_render_scope.h` | `lutools/src/backends/gpu/common/filter_render_scope.h` | Layer 5 (`backends`) | GPU filter render scope RAII |
-| `lutools/src/gpu/gles_denoise.cpp` | `lutools/src/backends/gpu/gles/gles_denoise.cpp` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/gles_eaw_shader.h` | `lutools/src/backends/gpu/gles/gles_eaw_shader.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/gles_hdr.cpp` | `lutools/src/backends/gpu/gles/gles_hdr.cpp` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/gles_hdr_shader.h` | `lutools/src/backends/gpu/gles/gles_hdr_shader.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/gles_lut.cpp` | `lutools/src/backends/gpu/gles/gles_lut.cpp` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/gles_photo.cpp` | `lutools/src/backends/gpu/gles/gles_photo.cpp` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/gles_photo.h` | `lutools/src/backends/gpu/gles/gles_photo.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/gles_photo_shader.h` | `lutools/src/backends/gpu/gles/gles_photo_shader.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/gles_pixel_contract.h` | `lutools/src/backends/gpu/gles/gles_pixel_contract.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/gles_program_cache.h` | `lutools/src/backends/gpu/gles/gles_program_cache.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/gles_recovery.h` | `lutools/src/backends/gpu/gles/gles_recovery.h` | Layer 5 (`backends`) | OpenGL ES 3.1 GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/hdr_gpu.cpp` | `lutools/src/backends/gpu/common/hdr_gpu.cpp` | Layer 5 (`backends`) | Cross-backend HDR GPU dispatch facade |
-| `lutools/src/gpu/hdr_gpu.h` | `lutools/src/backends/gpu/common/hdr_gpu.h` | Layer 5 (`backends`) | Cross-backend HDR GPU interface (Sink 4 uses domain/hdr types) |
-| `lutools/src/gpu/hdr_gpu_bands.h` | `lutools/src/backends/gpu/common/hdr_gpu_bands.h` | Layer 5 (`backends`) | HDR GPU banded-execution planner |
-| `lutools/src/gpu/hdr_gpu_shader_common.h` | `lutools/src/backends/gpu/common/hdr_gpu_shader_common.h` | Layer 5 (`backends`) | Shared HDR shader math across Metal/D3D11/GLES |
-| `lutools/src/gpu/lut_gpu.cpp` | `lutools/src/backends/gpu/common/lut_gpu.cpp` | Layer 5 (`backends`) | Cross-backend LUT GPU dispatch wrapper |
-| `lutools/src/gpu/lut_gpu_internal.h` | `lutools/src/backends/gpu/common/lut_gpu_internal.h` | Layer 5 (`backends`) | Cross-backend LUT GPU internal helpers |
-| `lutools/src/gpu/metal_dcp_shader.h` | `lutools/src/backends/gpu/metal/metal_dcp_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/metal_denoise.h` | `lutools/src/backends/gpu/metal/metal_denoise.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/metal_denoise.mm` | `lutools/src/backends/gpu/metal/metal_denoise.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/metal_denoise_shader.h` | `lutools/src/backends/gpu/metal/metal_denoise_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/metal_eaw_shader.h` | `lutools/src/backends/gpu/metal/metal_eaw_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/metal_effects_shader.h` | `lutools/src/backends/gpu/metal/metal_effects_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/metal_embedded_libraries.h` | `lutools/src/backends/gpu/metal/metal_embedded_libraries.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/metal_hdr.mm` | `lutools/src/backends/gpu/metal/metal_hdr.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/metal_hdr_shader.h` | `lutools/src/backends/gpu/metal/metal_hdr_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/metal_library_loader.h` | `lutools/src/backends/gpu/common/metal_library_loader.h` | Layer 5 (`backends`) | Metal library loader interface (shared header) |
-| `lutools/src/gpu/metal_lut.mm` | `lutools/src/backends/gpu/metal/metal_lut.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/metal_lut_shader.h` | `lutools/src/backends/gpu/metal/metal_lut_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/metal_photo.mm` | `lutools/src/backends/gpu/metal/metal_photo.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/metal_sharpen.h` | `lutools/src/backends/gpu/metal/metal_sharpen.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/metal_sharpen.mm` | `lutools/src/backends/gpu/metal/metal_sharpen.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/metal_sharpen_shader.h` | `lutools/src/backends/gpu/metal/metal_sharpen_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/metal_stats.h` | `lutools/src/backends/gpu/metal/metal_stats.h` | Layer 5 (`backends`) | Sink 1: MetalImageStatsJob & Metal stats API (split from base/image_stats.h; moves in PR-7) |
-| `lutools/src/gpu/metal_stats.mm` | `lutools/src/backends/gpu/metal/metal_stats.mm` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/metal_stats_shader.h` | `lutools/src/backends/gpu/metal/metal_stats_shader.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/metal_texture_limits.h` | `lutools/src/backends/gpu/common/metal_texture_limits.h` | Layer 5 (`backends`) | Sink 3: Metal max texture 2D dimension limits (used by metal/ & analog/) |
-| `lutools/src/gpu/photo_bands.h` | `lutools/src/backends/gpu/common/photo_bands.h` | Layer 5 (`backends`) | SDR GPU banded-execution planner |
-| `lutools/src/gpu/photo_color_grading_shader.h` | `lutools/src/backends/gpu/common/photo_color_grading_shader.h` | Layer 5 (`backends`) | Shared color grading shader body |
-| `lutools/src/gpu/photo_color_science_shader.h` | `lutools/src/backends/gpu/common/photo_color_science_shader.h` | Layer 5 (`backends`) | Shared color science shader body |
-| `lutools/src/gpu/photo_film_optics_shader.h` | `lutools/src/backends/gpu/common/photo_film_optics_shader.h` | Layer 5 (`backends`) | Shared film optics shader body |
-| `lutools/src/gpu/photo_gamut_shader.h` | `lutools/src/backends/gpu/common/photo_gamut_shader.h` | Layer 5 (`backends`) | Shared gamut mapping shader body |
-| `lutools/src/gpu/photo_gpu.h` | `lutools/src/backends/gpu/common/photo_gpu.h` | Layer 5 (`backends`) | Unified PhotoGpuRenderer interface |
-| `lutools/src/gpu/photo_local_masks_shader.h` | `lutools/src/backends/gpu/common/photo_local_masks_shader.h` | Layer 5 (`backends`) | Shared local masks shader body |
-| `lutools/src/gpu/photo_log_shader.h` | `lutools/src/backends/gpu/common/photo_log_shader.h` | Layer 5 (`backends`) | Shared log shader body (Sink 4 splits pure math to domain/color/photo_log_math.h) |
-| `lutools/src/gpu/photo_metal_shaders.h` | `lutools/src/backends/gpu/metal/photo_metal_shaders.h` | Layer 5 (`backends`) | Metal GPU backend implementation/shader (host split in PR-7) |
-| `lutools/src/gpu/photo_spatial_shader.h` | `lutools/src/backends/gpu/common/photo_spatial_shader.h` | Layer 5 (`backends`) | Shared spatial/atmosphere/sharpen shader body |
-| `lutools/src/gpu/photo_spot_heal_shader.h` | `lutools/src/backends/gpu/common/photo_spot_heal_shader.h` | Layer 5 (`backends`) | Shared spot-heal shader body |
-| `lutools/src/gpu/photo_tone_curve_shader.h` | `lutools/src/backends/gpu/common/photo_tone_curve_shader.h` | Layer 5 (`backends`) | Shared tone curve shader body (Sink 4 splits pure math to domain/tone/) |
-| `lutools/src/gpu/photo_tone_shader.h` | `lutools/src/backends/gpu/common/photo_tone_shader.h` | Layer 5 (`backends`) | Shared tone shader body (Sink 4 splits pure math to domain/tone/) |
-| `lutools/src/gpu/prelook_bands.h` | `lutools/src/backends/gpu/common/prelook_bands.h` | Layer 5 (`backends`) | Pre-look GPU band planner |
 | `lutools/src/pipeline/hdr/hdr_detail.cpp` | `lutools/src/pipeline/hdr/hdr_detail.cpp` | Layer 6 (`pipeline`) | HDR detail CPU/GPU dispatcher |
 | `lutools/src/pipeline/hdr/hdr_display.cpp` | `lutools/src/pipeline/hdr/hdr_display.cpp` | Layer 6 (`pipeline`) | HDR display mapping CPU/GPU dispatcher |
 | `lutools/src/pipeline/hdr/hdr_gpu_facade.cpp` | `lutools/src/pipeline/hdr/hdr_gpu_facade.cpp` | Layer 6 (`pipeline`) | Sink 4: pipeline facade wrapping gpu/hdr_gpu.h for FFI |

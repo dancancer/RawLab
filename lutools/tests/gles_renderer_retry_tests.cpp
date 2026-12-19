@@ -4,8 +4,8 @@
 
 #include "domain/recipe/analog_internal.h"
 #include "base/processing_cancellation.h"
-#include "gpu/compute_denoise.h"
-#include "gpu/gles_photo.h"
+#include "backends/gpu/common/compute_denoise.h"
+#include "backends/gpu/gles/gles_photo.h"
 #include "sony2fuji/lut_parser.h"
 
 #include <chrono>

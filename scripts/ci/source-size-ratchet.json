@@ -101,6 +101,11 @@
     "lutools/src/analog/gpu/metal_analog.mm": 1378,
     "lutools/src/analog/gpu/metal_analog_shaders.h": 1126,
     "lutools/src/backends/cpu_hwy/hdr_hwy.cpp": 906,
+    "lutools/src/backends/gpu/common/hdr_gpu_shader_common.h": 835,
+    "lutools/src/backends/gpu/common/photo_local_masks_shader.h": 1191,
+    "lutools/src/backends/gpu/d3d11/d3d11_photo_shader.h": 2579,
+    "lutools/src/backends/gpu/gles/gles_photo_shader.h": 2931,
+    "lutools/src/backends/gpu/metal/photo_metal_shaders.h": 2711,
     "lutools/src/codecs/hdr/hdr_image_apple.mm": 1858,
     "lutools/src/codecs/hdr/hdr_jpeg.cpp": 1450,
     "lutools/src/codecs/raster/display_image_windows.cpp": 1451,
@@ -124,20 +129,6 @@
     "lutools/src/ffi/edit_recipe.cpp": 1643,
     "lutools/src/ffi/session_render_ffi.cpp": 1206,
     "lutools/src/ffi/sony_ptpip_c.cpp": 1080,
-    "lutools/src/gpu/d3d11_hdr.cpp": 1733,
-    "lutools/src/gpu/d3d11_photo.cpp": 4654,
-    "lutools/src/gpu/d3d11_photo_shader.h": 2579,
-    "lutools/src/gpu/gles_hdr.cpp": 1880,
-    "lutools/src/gpu/gles_photo.cpp": 4616,
-    "lutools/src/gpu/gles_photo_shader.h": 2931,
-    "lutools/src/gpu/hdr_gpu.cpp": 931,
-    "lutools/src/gpu/hdr_gpu_bands.h": 1062,
-    "lutools/src/gpu/hdr_gpu_shader_common.h": 835,
-    "lutools/src/gpu/metal_denoise.mm": 870,
-    "lutools/src/gpu/metal_hdr.mm": 1642,
-    "lutools/src/gpu/metal_photo.mm": 5265,
-    "lutools/src/gpu/photo_local_masks_shader.h": 1191,
-    "lutools/src/gpu/photo_metal_shaders.h": 2711,
     "lutools/src/pipeline/hdr/hdr_pipeline.cpp": 1587,
     "lutools/src/pipeline/hdr/hdr_rendering.cpp": 1127,
     "lutools/src/pipeline/sdr/photo_pipeline_post_look.cpp": 1048,
@@ -467,6 +458,43 @@
       "applyLutTrilinearImpl": 176,
       "applyLutTetrahedralImpl": 178
     },
+    "lutools/src/backends/gpu/common/hdr_gpu_shader_common.h": {
+      "hdrCommonMathShaderBody": 605,
+      "hdrCommonSpatialShaderBody": 220
+    },
+    "lutools/src/backends/gpu/common/photo_color_science_shader.h": {
+      "colorScienceShader": 376
+    },
+    "lutools/src/backends/gpu/common/photo_gamut_shader.h": {
+      "photoGamutShader": 302
+    },
+    "lutools/src/backends/gpu/common/photo_local_masks_shader.h": {
+      "packLocalMasksGpuDescriptor": 317,
+      "photoLocalMasksShaderBody": 645
+    },
+    "lutools/src/backends/gpu/common/photo_spatial_shader.h": {
+      "photoSpatialShaderBody": 312
+    },
+    "lutools/src/backends/gpu/common/photo_spot_heal_shader.h": {
+      "packSpotHealGpuDescriptor": 166,
+      "spotHealShaderBody": 336
+    },
+    "lutools/src/backends/gpu/d3d11/d3d11_eaw_shader.h": {
+      "d3d11EawShaderSource": 411
+    },
+    "lutools/src/backends/gpu/d3d11/d3d11_hdr_shader.h": {
+      "d3d11HdrShaderSource": 419
+    },
+    "lutools/src/backends/gpu/gles/gles_eaw_shader.h": {
+      "glesEawShaderSource": 429
+    },
+    "lutools/src/backends/gpu/metal/metal_hdr_shader.h": {
+      "metalHdrShaderSource": 508
+    },
+    "lutools/src/backends/gpu/metal/photo_metal_shaders.h": {
+      "photoCoreMetalShaderSource": 974,
+      "photoSpatialMetalShaderSource": 1718
+    },
     "lutools/src/base/cpu_executor.cpp": {
       "executeWithChunkStealing": 174
     },
@@ -587,81 +615,6 @@
     "lutools/src/ffi/edit_recipe.cpp": {
       "fromCoreEditState": 172,
       "serializeEditRecipe": 418
-    },
-    "lutools/src/gpu/compute_denoise.cpp": {
-      "computeFilmOptics": 182
-    },
-    "lutools/src/gpu/d3d11_eaw_shader.h": {
-      "d3d11EawShaderSource": 411
-    },
-    "lutools/src/gpu/d3d11_hdr.cpp": {
-      "runD3D11PlanePipeline": 197,
-      "d3d11HdrMapDisplaySurface": 199
-    },
-    "lutools/src/gpu/d3d11_hdr_shader.h": {
-      "d3d11HdrShaderSource": 419
-    },
-    "lutools/src/gpu/d3d11_photo.cpp": {
-      "runLocalMasksBanded": 154,
-      "runSpotHealBanded": 179,
-      "renderImpl": 1782
-    },
-    "lutools/src/gpu/denoise.cpp": {
-      "compute": 187
-    },
-    "lutools/src/gpu/eaw_gpu.cpp": {
-      "executeEawOnGpu": 180,
-      "runEawAnalyzeDevice": 181,
-      "runEawFilterDevice": 181
-    },
-    "lutools/src/gpu/gles_eaw_shader.h": {
-      "glesEawShaderSource": 429
-    },
-    "lutools/src/gpu/gles_hdr.cpp": {
-      "runGlesPlanePipeline": 166,
-      "glesHdrMapDisplaySurface": 265
-    },
-    "lutools/src/gpu/gles_photo.cpp": {
-      "writeSurfaceRgba8FromSsbo": 169,
-      "renderImpl": 1479
-    },
-    "lutools/src/gpu/hdr_gpu.cpp": {
-      "buildHdrGpuRenderPlan": 202
-    },
-    "lutools/src/gpu/hdr_gpu_shader_common.h": {
-      "hdrCommonMathShaderBody": 605,
-      "hdrCommonSpatialShaderBody": 220
-    },
-    "lutools/src/gpu/metal_hdr.mm": {
-      "runMetalPlanePipeline": 238,
-      "metalHdrMapDisplaySurface": 184
-    },
-    "lutools/src/gpu/metal_hdr_shader.h": {
-      "metalHdrShaderSource": 508
-    },
-    "lutools/src/gpu/metal_photo.mm": {
-      "renderPhotoMetalImpl": 3377
-    },
-    "lutools/src/gpu/photo_color_science_shader.h": {
-      "colorScienceShader": 376
-    },
-    "lutools/src/gpu/photo_gamut_shader.h": {
-      "photoGamutShader": 302
-    },
-    "lutools/src/gpu/photo_local_masks_shader.h": {
-      "packLocalMasksGpuDescriptor": 317,
-      "photoLocalMasksShaderBody": 645
-    },
-    "lutools/src/gpu/photo_metal_shaders.h": {
-      "photoCoreMetalShaderSource": 974,
-      "photoSpatialMetalShaderSource": 1718
-    },
-    "lutools/src/gpu/photo_spatial_shader.h": {
-      "photoSpatialShaderBody": 312
-    },
-    "lutools/src/gpu/photo_spot_heal_shader.h": {
-      "packSpotHealGpuDescriptor": 166,
-      "spotHealShaderBody": 336
     },
     "lutools/src/pipeline/hdr/hdr_detail.cpp": {
       "renderHDRDetailRange": 156

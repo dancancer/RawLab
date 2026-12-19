@@ -18,17 +18,17 @@
 
 > 注意：拆分宿主 `.mm` / `.cpp` 时**不要改动受 [high_risk_paths.py](../../scripts/ci/high_risk_paths.py) 保护的 `*shader*.h`**，避免触发额外 shader 审查与跨端着色器回归范围。
 
-- [ ] **`lutools` Metal 后端** — [metal_photo.mm](../../lutools/src/gpu/metal_photo.mm)（4,764 行｜30d: 54 次｜6m: 69 次）
+- [ ] **`lutools` Metal 后端** — [metal_photo.mm](../../lutools/src/backends/gpu/metal/metal_photo.mm)（4,764 行｜30d: 54 次｜6m: 69 次）
   - **建议拆分**：
     - `metal_photo_params.h`：GPU Uniform/参数结构体与常量（`PhotoParams`、`BasicFieldGenGpuParams`、`OutputPostGpuParams`、`ChromaGpuParams` 等）
     - `metal_photo_cache.mm`：LUT / DCP / 源纹理与工作区缓存（`CachedLUT`、`DcpCacheState`）
     - `metal_photo_passes.mm`：几何画布 `MetalGeomCanvas` 与各阶段 Pass 调度
     - `metal_photo.mm`：`MetalPhotoRenderer` 公开外观（`renderWithOutcome` / `renderToSurface` / 生命周期与诊断）
   - **最小验证**：`ctest --test-dir lutools/build-macos --output-on-failure -R "metal|gpu|photo"` + `bash RawLabMac/build.sh`
-- [ ] **`lutools` GLES 后端** — [gles_photo.cpp](../../lutools/src/gpu/gles_photo.cpp)（4,194 行｜30d: 37 次｜6m: 54 次）
+- [ ] **`lutools` GLES 后端** — [gles_photo.cpp](../../lutools/src/backends/gpu/gles/gles_photo.cpp)（4,194 行｜30d: 37 次｜6m: 54 次）
   - **建议拆分**：与 Metal 保持对称结构（UBO / `ScopedGlTexture` RAII、`GlesGeomCanvas` 与 Pass 调度、program binary 缓存与 `GlesPhotoRenderer` 公开外观）。
   - **最小验证**：`ctest --test-dir lutools/build-macos --output-on-failure -R "gles|gpu"` + `RawLabAndroid/` Gradle 编译
-- [ ] **`lutools` D3D11 后端** — [d3d11_photo.cpp](../../lutools/src/gpu/d3d11_photo.cpp)（3,679 行｜30d: 41 次｜6m: 61 次）
+- [ ] **`lutools` D3D11 后端** — [d3d11_photo.cpp](../../lutools/src/backends/gpu/d3d11/d3d11_photo.cpp)（3,679 行｜30d: 41 次｜6m: 61 次）
   - **建议拆分**：与 Metal/GLES 对称拆为常量缓冲/资源池、`D3DGeomCanvas` 与 Pass 调度、`D3D11PhotoRenderer` 公开入口。
   - **最小验证**：`RawLabWindows/` 构建与 GPU 回归测试
 
@@ -110,7 +110,7 @@
 | --- | ---: | ---: | --- |
 | [process.rs](../../lutools/x3f-bridge/vendor/x3f-sys/src/process.rs) 及 `vendor/x3f-sys/` 下其余文件 | 8,730 | — | 第三方 vendored crate，对比上游 `x3fuse-core@00f9ef2` 本地仅 `+73 / -25` 行补丁；拆分会破坏上游升级且无编译/运行期收益。新增逻辑应继续按 [RAWLAB.md](../../lutools/x3f-bridge/vendor/x3f-sys/RAWLAB.md) 独立建新文件。 |
 | [sony2fuji_c.h](../../lutools/include/sony2fuji/ffi/sony2fuji_c.h) | 3,077 | — | 冻结 C ABI 总头文件，受 [high_risk_paths.py](../../scripts/ci/high_risk_paths.py)（`R-GOV-1`）与 `test_abi_header_freeze.py` 强约束，拆分收益低、风险高。 |
-| [gles_photo_shader.h](../../lutools/src/gpu/gles_photo_shader.h) / [photo_metal_shaders.h](../../lutools/src/gpu/photo_metal_shaders.h) / [d3d11_photo_shader.h](../../lutools/src/gpu/d3d11_photo_shader.h) | 2,425~2,794 | 13~24 | 属于 [high_risk_paths.py](../../scripts/ci/high_risk_paths.py)（`R-GOV-1`）保护的 GPU shader 路径，仅在确需跨后端共享 shader 片段时单独规划。 |
+| [gles_photo_shader.h](../../lutools/src/backends/gpu/gles/gles_photo_shader.h) / [photo_metal_shaders.h](../../lutools/src/backends/gpu/metal/photo_metal_shaders.h) / [d3d11_photo_shader.h](../../lutools/src/backends/gpu/d3d11/d3d11_photo_shader.h) | 2,425~2,794 | 13~24 | 属于 [high_risk_paths.py](../../scripts/ci/high_risk_paths.py)（`R-GOV-1`）保护的 GPU shader 路径，仅在确需跨后端共享 shader 片段时单独规划。 |
 | [AppIcons.kt](../../RawLabAndroid/app/src/main/java/com/rawlab/android/ui/AppIcons.kt) | 2,602 | 5 | 纯矢量图标数据声明表，无业务逻辑耦合。 |
 | [xmp_import.cpp](../../lutools/src/codecs/raster/xmp_import.cpp) | 2,466 | 2 | 几乎不变动的解析映射代码，ROI 极低。 |
 | [params_binary_tlv.cpp](../../lutools/src/domain/recipe/params_binary_tlv.cpp) / [ParamsBinaryTlv.cs](../../RawLabWindows/Core/ParamsBinaryTlv.cs) / [RFB1ParamEncoder.swift](../../Shared/RawLabNativeTypes/RFB1ParamEncoder.swift) | 1,770~2,185 | 9~12 | 跨端二进制 TLV 协议映射表，变更低频且需严格同步三端契约。 |

@@ -4,7 +4,7 @@
 #include "sony2fuji/processing_version.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #ifdef SONY2FUJI_ENABLE_METAL
-#include "gpu/photo_gpu.h"
+#include "backends/gpu/common/photo_gpu.h"
 #endif
 #include <libraw/libraw.h>
 #include <nlohmann/json.hpp>

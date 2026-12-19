@@ -1,6 +1,6 @@
 #include "pipeline/sdr/pipeline.h"
 #include "domain/effects/wavelet_denoise.h"
-#include "gpu/metal_stats.h"
+#include "backends/gpu/metal/metal_stats.h"
 #include "native_gpu_test_support.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 

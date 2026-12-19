@@ -197,7 +197,7 @@ static id<MTLDevice> createBoundsTestDevice() {
 }
 
 #define MTLCreateSystemDefaultDevice createBoundsTestDevice
-#include "../src/gpu/metal_lut.mm"
+#include "../src/backends/gpu/metal/metal_lut.mm"
 #undef MTLCreateSystemDefaultDevice
 
 static void require(bool condition, const char* message) {

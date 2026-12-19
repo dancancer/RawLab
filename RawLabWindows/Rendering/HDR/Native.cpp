@@ -2,8 +2,8 @@
 #include <d3d11.h>
 #include <d3d9.h>
 #include <dxgi1_6.h>
-#include "gpu/d3d11_allocator.h"
-#include "gpu/dxgi_adapter_policy.h"
+#include "backends/gpu/common/d3d11_allocator.h"
+#include "backends/gpu/common/dxgi_adapter_policy.h"
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <algorithm>
