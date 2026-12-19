@@ -1723,9 +1723,9 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(look_import,
                          ['swiftpm_cache="$RAWLAB_CI_SWIFTPM_CACHE"',
                           '[[ "$swiftpm_cache" == /* ]] || swiftpm_cache="$PWD/$swiftpm_cache"',
-                          'env RAWLAB_SWIFTPM_CACHE="$swiftpm_cache/deps" bash RawLab/tests/look-import.sh'])
+                          'env RAWLAB_SWIFTPM_CACHE="$swiftpm_cache/deps" bash RawLab/tests/editing/look-import.sh'])
         self.assertIn('rawlabnative_flags link "$OUT/swiftpm" iphonesimulator 0 all',
-                      (ROOT / "RawLab/tests/look-import.sh").read_text(encoding="utf-8"))
+                      (ROOT / "RawLab/tests/editing/look-import.sh").read_text(encoding="utf-8"))
         # 实际执行：models 预热（rawlabkit_flags）与 look-import（rawlabnative_flags，按工作流这一行的环境）
         # 必须落到同一个 SwiftPM 构建目录，增量构建才能复用。
         # swift 由 `env -u SDKROOT swift ...` 调用，必须是 PATH 上的可执行桩，不能用 shell 函数。
@@ -1758,7 +1758,7 @@ class WorkflowContractTests(unittest.TestCase):
             OUT="$PWD/look-import-tmp"
             look_import() { rawlabnative_flags link "$OUT/swiftpm" iphonesimulator 0 all; }
             """) + "\n".join(look_import[:2]) + "\n" + look_import[2].replace("env ", "export ", 1).replace(
-                " bash RawLab/tests/look-import.sh", "; look_import") + "\n"
+                " bash RawLab/tests/editing/look-import.sh", "; look_import") + "\n"
         self.assertIn('[[ "$_ci_swiftpm_cache" != /* ]]', APPLE_MODELS.read_text(encoding="utf-8"))
         for runner, outputs in (("hosted", {}), ("local", {"path": "slot-cache/swiftpm/key"})):
             with self.subTest(runner=runner), tempfile.TemporaryDirectory() as directory:
@@ -2148,18 +2148,18 @@ class WorkflowContractTests(unittest.TestCase):
     def test_mac_native_model_suite_runs_ai_denoise_and_edited_photo_previews(self):
         mac_build = next(s for s in self.workflow["jobs"]["macos"]["steps"] if "RawLabMac/build.sh" in s.get("run", ""))
         run_text = _non_comment_text(mac_build["run"])
-        self.assertIn("ci_timed ai-denoise bash RawLabMac/tests/ai-denoise.sh", run_text)
-        self.assertIn("ci_timed edited-photo-previews bash RawLabMac/tests/edited-photo-previews.sh", run_text)
+        self.assertIn("ci_timed ai-denoise bash RawLabMac/tests/ai/ai-denoise.sh", run_text)
+        self.assertIn("ci_timed edited-photo-previews bash RawLabMac/tests/workspace/edited-photo-previews.sh", run_text)
 
         arm_all = self._run_mac_build("all", "true", "arm64")
-        self.assertIn("bash RawLabMac/tests/ai-denoise.sh", arm_all)
-        self.assertIn("bash RawLabMac/tests/edited-photo-previews.sh", arm_all)
+        self.assertIn("bash RawLabMac/tests/ai/ai-denoise.sh", arm_all)
+        self.assertIn("bash RawLabMac/tests/workspace/edited-photo-previews.sh", arm_all)
 
         for suite, native, arch in (("intel", "true", "x86_64"), ("all", "false", "arm64"), ("ctest", "false", "arm64")):
             with self.subTest(suite=suite, native=native, arch=arch):
                 calls = self._run_mac_build(suite, native, arch)
-                self.assertNotIn("bash RawLabMac/tests/ai-denoise.sh", calls)
-                self.assertNotIn("bash RawLabMac/tests/edited-photo-previews.sh", calls)
+                self.assertNotIn("bash RawLabMac/tests/ai/ai-denoise.sh", calls)
+                self.assertNotIn("bash RawLabMac/tests/workspace/edited-photo-previews.sh", calls)
 
     def test_build_jobs_cache_cargo_and_source_archives_around_the_native_build(self):
         build_markers = {"macos": "RawLabMac/build.sh", "windows": "build.ps1", "android": "assembleRelease",
@@ -2683,7 +2683,7 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertLess(cfg_idx, prepare_idx)
                 self.assertEqual(_strip_expr(cfg_step.get("if", "")), "runner.environment == 'self-hosted'")
                 if job_name == "macos":
-                    self.assertIn("hashFiles('RawLabMac/prepare-sparkle.sh')", cfg_step.get("env", {}).get("SPARKLE_KEY", ""))
+                    self.assertIn("hashFiles('RawLabMac/scripts/prepare-sparkle.sh')", cfg_step.get("env", {}).get("SPARKLE_KEY", ""))
 
                 # Behaviorally execute Configure Apple local cache paths under POSIX bash 3.2.
                 if shutil.which("bash") and os.name != "nt":

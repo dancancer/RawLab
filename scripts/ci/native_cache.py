@@ -26,7 +26,7 @@ COMMON_INPUTS = (
     "lutools/third_party/libraw/*",
 )
 PLATFORM_INPUTS = {
-    "macos": ("RawLabMac/build*.sh",),
+    "macos": ("RawLabMac/build.sh", "RawLabMac/scripts/build*.sh"),
     "windows": ("RawLabWindows/build.ps1", "RawLabWindows/native/CMakeLists.txt"),
     "android": ("RawLabAndroid/app/src/main/cpp/CMakeLists.txt",
                 "RawLabAndroid/*.gradle.kts", "RawLabAndroid/app/build.gradle.kts",

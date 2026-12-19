@@ -31,7 +31,7 @@ SHARED_CLIENT_SCOPED_SWIFT = {
 def shared_swift_sources_for(client):
     excluded = set().union(*(files for owner, files in SHARED_CLIENT_SCOPED_SWIFT.items() if owner != client))
     return [path for path in SHARED_SWIFT_SOURCES
-            if path.parent.name != "RawLabKit" or path.name not in excluded]
+            if "RawLabKit" not in path.parts or path.name not in excluded]
 LANGUAGES = ("en", "zh-Hans", "de", "fr", "ja", "es")
 PRINTF = re.compile(r"%(?:\d+\$)?[-+0 #]*(?:\d+)?(?:\.\d+)?(?:[hlLzjt]+)?[@diufegsc]", re.I)
 APPLE_PRINTF = re.compile(r"%(?:(\d+)\$)?([-+0 #]*(?:\d+)?(?:\.\d+)?(?:[hlLzjt]+)?[@diufegsc])", re.I)
@@ -144,7 +144,7 @@ class GeneratorSourceTests(unittest.TestCase):
     def test_hdr_camera_development_diagnostic_maps_to_camera_wording(self):
         key = "无效或不可用的相机显影设置（白平衡或镜头校正）。"
         mappings = (
-            ("Shared/Native/HDRSource.swift", r'case SONY2FUJI_HDR_REASON_CAMERA_DEVELOPMENT:\s*return L10n\.text\("([^"]+)"\)', key),
+            ("Shared/RawLabAppleUI/HDRSource.swift", r'case SONY2FUJI_HDR_REASON_CAMERA_DEVELOPMENT:\s*return L10n\.text\("([^"]+)"\)', key),
             ("RawLabWindows/Core/HDRSourceInfo.cs", r'19\s*=>\s*Loc\.Text\("([^"]+)"\)', key),
             ("RawLabAndroid/app/src/main/java/com/rawlab/android/engine/HDRProcessingException.kt",
              r'19\s*->\s*AppStrings\.text\(R\.string\.([a-z_]+)\)', "hdr_camera_development_unavailable"),

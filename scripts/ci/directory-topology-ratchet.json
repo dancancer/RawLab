@@ -3,31 +3,8 @@
   "max_direct_files_per_dir": 40,
   "shrink_step_dir_files": 10,
   "shrinking_root_files": {
-    "Shared": [
-      "ColorGradingWheelControl.swift",
-      "CropOverlay.swift",
-      "HSLMixer.swift",
-      "HSLTargetControls.swift",
-      "HSLTargetNative.swift",
-      "LUTCompatibilityPreview.swift",
-      "LUTCompatibilityView.swift",
-      "ToneCurveCanvas.swift",
-      "ToneCurveEditor.swift",
-      "audit-lut-sources.py",
-      "generate-cleanroom-kodak-luts.py"
-    ],
-    "RawLabMac": [
-      "build-chroma-dependency.sh",
-      "build-dependencies.sh",
-      "build-env.sh",
-      "build-icon.sh",
-      "build-lens-dependency.sh",
-      "build-tiff-dependency.sh",
-      "build-wavelet-dependency.sh",
-      "prepare-sparkle.sh",
-      "release-config.sh",
-      "sign-bundle.sh"
-    ],
+    "Shared": [],
+    "RawLabMac": [],
     "RawLabWindows": [
       "AIModelLicenseWindow.cs",
       "AboutWindow.xaml",
@@ -114,19 +91,15 @@
     ]
   },
   "oversized_directories": {
-    "RawLab/tests": 114,
-    "RawLabMac/tests": 206,
     "RawLabWindows": 92,
     "RawLabWindows/Core": 108,
     "RawLabWindows/tests": 73,
     "RawLabWindows/tests/editing": 61,
-    "Shared/RawLabKit": 76,
     "experiments/x3f-spp-v1": 44,
     "lutools/src/core": 243,
     "lutools/src/gpu": 81,
     "lutools/tests": 310,
     "lutools/tests/fixtures": 43,
-    "scripts/ci": 85,
-    "tests/RawLabKitTests": 73
+    "scripts/ci": 85
   }
 }

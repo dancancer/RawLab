@@ -34,7 +34,7 @@ LIBRARY_NAMES = [
 
 CORE_REQUIRE_SWITCH = "SONY2FUJI_REQUIRE_EMBEDDED_METAL=ON"
 SWIFT_REQUIRE_SWITCH = "RAWLAB_RELEASE=1"
-# 与 Shared/Native/HDRCanvas.swift 的写法对应：运行时 makeLibrary(source:) 编译的就是这段字面量。
+# 与 Shared/RawLabAppleUI/HDRCanvas.swift 的写法对应：运行时 makeLibrary(source:) 编译的就是这段字面量。
 SWIFT_METAL_LITERAL = re.compile(r'private static let metalSource = """\n(.*?)\n\s*"""', re.S)
 
 INSTALL_HINT = (

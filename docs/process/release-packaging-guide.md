@@ -91,7 +91,7 @@
    - 使用 `env -u RAWLAB_DUALDN_MODEL_DIR -u RAWLAB_DUALDN_MANIFEST_SHA256 -u RAWLAB_ONNXRUNTIME_ROOT RAWLAB_RELEASE=1 RAWLAB_ARCH=x86_64 RAWLAB_DUALDN=0` 执行 `bash RawLabMac/build.sh`。
    - 生成并验签 `$DIST/appcast-x86_64.xml`。
 4. **验收**：
-   - 本机运行 `RawLabMac/tests/smoke.sh`（双架构）、`RawLabMac/tests/update-trust.sh`、`RawLabMac/tests/sparkle-adapter.sh`。
+   - 本机运行 `RawLabMac/tests/workspace/smoke.sh`（双架构）、`RawLabMac/tests/updates/update-trust.sh`、`RawLabMac/tests/updates/sparkle-adapter.sh`。
    - **Apple Silicon 真实硬件 Core ML AI 门禁（发布前必过）**：托管 macOS CI 虚拟机无物理 GPU，`ai_session_memory`、`dualdn_native`、`dualdn_api` 在托管完整检查中明确标为「托管机器上不适用」；发布前必须在真实 Apple Silicon Mac 上执行 `bash RawLabMac/tests/dualdn-api-package.sh` 并全部通过（脚本拒绝在非 `arm64`、虚拟机或未触达硬件 GPU 推理/跳过的情况下通过）。
    - **超过 128 MP 的大图门禁（#933，发布前必过）**：在 36 GB 及以上内存的 Apple Silicon Mac 上，用 lutools 测试构建配置 `-DSONY2FUJI_TEST_LARGE_RAW=<IQ4 样张> -DRAWLAB_DUALDN_TEST_PACKAGE=<模型包>`，运行 `ctest -L large_photo --output-on-failure`。样张是 raw.pixls.us 编号 3900 的 Phase One IQ4 150MP IIQ（CC0，下载地址 `https://raw.pixls.us/getfile.php/3900/nice/Phase%20One%20-%20IQ4%20150MP%20-%20IIQ%20L%20%284%3A3%29.iiq`，SHA-256 以 `c8c94e41b394` 开头；本机共享副本放在主工作区 `.cache/shared/raw-gate-2026-12/`）。`large_photo_hdr` 覆盖 HDR 解码、编辑、内存内 Ultra HDR JPEG 导出和 SDR 原尺寸导出，`large_photo_ai` 覆盖 SDR AI 与 HDR AI。内存内 Ultra HDR JPEG 导出在额度不够的机器上允许被动态准入拒绝，但必须报告内存不足（status 5、reason 10）且不留文件，不能崩溃。ctest 输出里 `large_photo_hdr` 或 `large_photo_ai` 显示 Skipped 表示样张或模型包没有配置，不算通过；两项都要显示 Passed。
    - 对 Apple Silicon 正式应用包执行**真实启动冒烟**：启动应用确认不含内置模型，在界面中触发一次应用内模型下载，下载完成后在 Apple Silicon 硬件 GPU（Core ML）上跑通一次 AI 降噪。Intel 正式包不含 AI 功能，只需完成常规启动与更新验收。

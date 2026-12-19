@@ -40,7 +40,7 @@ fi
 : "${RAWLAB_DUALDN_MODEL_DIR:?RAWLAB_DUALDN_MODEL_DIR (validated DualDn package directory) is required; export it or let scripts/ci/ai-inputs.py resolve it}"
 [ -d "$RAWLAB_ONNXRUNTIME_ROOT" ] || { echo "error: RAWLAB_ONNXRUNTIME_ROOT does not exist: $RAWLAB_ONNXRUNTIME_ROOT" >&2; exit 1; }
 [ -f "$RAWLAB_DUALDN_MODEL_DIR/manifest.json" ] || { echo "error: RAWLAB_DUALDN_MODEL_DIR has no manifest.json: $RAWLAB_DUALDN_MODEL_DIR" >&2; exit 1; }
-source "$ROOT/RawLabMac/build-env.sh"
+source "$ROOT/RawLabMac/scripts/build-env.sh"
 source "$ROOT/RawLabMac/tests/lib/compile.sh"
 
 BUILD="${1:-$ROOT/lutools/build-ai-package}"

@@ -20,7 +20,6 @@
     "RawLab/RawLab/UI/Editor/ContentView.swift": 1207,
     "RawLab/RawLab/UI/EditorState/EditorCoordinator.swift": 1080,
     "RawLab/RawLab/UI/Panels/IOSLocalMasksWorkspaceView.swift": 1239,
-    "RawLab/RawLab/UI/Preview/ZoomablePhoto.swift": 2202,
     "RawLabAndroid/app/src/main/java/com/rawlab/android/about/SettingsDialog.kt": 863,
     "RawLabAndroid/app/src/main/java/com/rawlab/android/adjustments/AdjustmentFieldSpec.kt": 909,
     "RawLabAndroid/app/src/main/java/com/rawlab/android/batch/BatchExportModel.kt": 849,
@@ -44,10 +43,7 @@
     "RawLabMac/Sources/Agent/EditorModel+Agent.swift": 899,
     "RawLabMac/Sources/Controls/LocalMaskInspector.swift": 1373,
     "RawLabMac/Sources/Controls/MaskCanvasOverlay.swift": 873,
-    "RawLabMac/Sources/Editor/Model/EditorModel+LocalEdits.swift": 1226,
     "RawLabMac/Sources/Editor/Model/EditorModel+Rendering.swift": 903,
-    "RawLabMac/Sources/Editor/Model/EditorModel+Workflow.swift": 1506,
-    "RawLabMac/Sources/Editor/Model/EditorModel.swift": 1284,
     "RawLabMac/Sources/Editor/View/AdjustmentDock.swift": 1018,
     "RawLabMac/Sources/Editor/View/EditorView.swift": 870,
     "RawLabMac/Sources/Export/BatchExportModel.swift": 1002,
@@ -76,19 +72,14 @@
     "RawLabWindows/PhotoCanvas.Masks.cs": 820,
     "RawLabWindows/RenderEngine.cs": 1931,
     "RawLabWindows/SettingsWindow.cs": 1226,
-    "Shared/Native/HDRCanvas.swift": 1373,
-    "Shared/Native/HDRImage.swift": 1355,
-    "Shared/Native/HDRMonitoring.swift": 1146,
     "Shared/RawLabKit/AIModelPackageStore.swift": 1564,
     "Shared/RawLabKit/Adjustments.swift": 1017,
     "Shared/RawLabKit/BatchExport.swift": 1586,
     "Shared/RawLabKit/CanonicalEditRecipe.swift": 1431,
     "Shared/RawLabKit/DiagnosticCenter.swift": 1228,
-    "Shared/RawLabKit/EditPersistence.swift": 2061,
     "Shared/RawLabKit/LocalMaskModels.swift": 1164,
     "Shared/RawLabNative/ScopesBridge.swift": 847,
     "Shared/RawLabNativeTypes/RFB1ParamEncoder.swift": 1770,
-    "Shared/generate-cleanroom-kodak-luts.py": 1297,
     "lutools/include/sony2fuji/ffi/sony2fuji_c.h": 3456,
     "lutools/include/sony2fuji/ffi/sony2fuji_hdr.h": 878,
     "lutools/src/analog/analog_engine.h": 947,
@@ -193,9 +184,6 @@
     },
     "RawLab/RawLab/UI/Panels/IOSLocalMasksWorkspaceView.swift": {
       "componentDetailControls": 340
-    },
-    "RawLab/RawLab/UI/Preview/ZoomablePhoto.swift": {
-      "configure": 280
     },
     "RawLabAndroid/app/src/main/cpp/jni_sdr_display.cpp": {
       "Java_com_rawlab_android_engine_NativeProcessor_nativeRenderSdrHardwareBuffer": 176
@@ -432,9 +420,6 @@
       "hdr": 157,
       "encodeFullSnapshot": 180,
       "encodePatch": 251
-    },
-    "Shared/generate-cleanroom-kodak-luts.py": {
-      "evaluate_stock": 180
     },
     "lutools/cmake/build-lens-dependencies.py": {
       "main": 172

@@ -63,31 +63,31 @@ case "${1:-}" in
         # HDR 渲染重置按钮契约由不依赖辅助功能授权的 hdr-rendition-reset.sh 覆盖；
         # 依赖 AXUIElement 的 hdr-rendition-ui.sh 保留为本地/发布前手工检查，CI 不执行。
         suites=(Shared/tests/hdr-native-typecheck.sh Shared/tests/hdr-native-request.sh Shared/tests/hdr-source-probe.sh Shared/tests/color-grading-interaction.sh
-            RawLabMac/tests/hdr-canvas.sh RawLabMac/tests/hdr-rendition-reset.sh
-            RawLabMac/tests/horizontal-picker.sh RawLabMac/tests/mac-viewing.sh
-            RawLabMac/tests/reset-scenarios.sh
-            RawLabMac/tests/edit-records.sh
-            RawLabMac/tests/update-install.sh RawLabMac/tests/thumbnail-cache.sh
-            RawLabMac/tests/workspace-browser.sh
-            RawLabMac/tests/workspace-layout.sh RawLabMac/tests/render-scheduling.sh
-            RawLabMac/tests/histogram.sh RawLabMac/tests/mac-crop-interaction.sh
-            RawLabMac/tests/mac-inspection-suite.sh
-            RawLabMac/tests/update-trust.sh RawLabMac/tests/usage-privacy-presentation.sh
-            RawLabMac/tests/usage-termination.sh RawLabMac/tests/text-fit.sh)
+            RawLabMac/tests/hdr/hdr-canvas.sh RawLabMac/tests/hdr/hdr-rendition-reset.sh
+            RawLabMac/tests/ui/horizontal-picker.sh RawLabMac/tests/ui/mac-viewing.sh
+            RawLabMac/tests/editing/reset-scenarios.sh
+            RawLabMac/tests/editing/edit-records.sh
+            RawLabMac/tests/updates/update-install.sh RawLabMac/tests/workspace/thumbnail-cache.sh
+            RawLabMac/tests/workspace/workspace-browser.sh
+            RawLabMac/tests/workspace/workspace-layout.sh RawLabMac/tests/rendering/render-scheduling.sh
+            RawLabMac/tests/rendering/histogram.sh RawLabMac/tests/ui/mac-crop-interaction.sh
+            RawLabMac/tests/ui/mac-inspection-suite.sh
+            RawLabMac/tests/updates/update-trust.sh RawLabMac/tests/workspace/usage-privacy-presentation.sh
+            RawLabMac/tests/workspace/usage-termination.sh RawLabMac/tests/ui/text-fit.sh)
         ;;
     ios)
         python3 "$ROOT/scripts/assets/prepare.py" --group luts --quiet
         pre_checks=(scripts/rum/test_embed_ios.py)
         suites=(Shared/tests/hdr-native-typecheck.sh Shared/tests/hdr-native-request.sh Shared/tests/color-grading-interaction.sh
-            RawLab/tests/hdr-canvas.sh RawLab/tests/hdr-resource-notice.sh
-            RawLab/tests/camera-protocol.sh RawLab/tests/camera-originals.sh RawLab/tests/retention.sh RawLab/tests/editor-tool-drafts.sh
-            RawLab/tests/editor-coordinator.sh RawLab/tests/ios-reset-entry-ui.sh
-            RawLab/tests/ios-inspection-suite.sh
-            RawLab/tests/presentation.sh RawLab/tests/adjustment-scale.sh RawLab/tests/edit-memory.sh
-            RawLab/tests/reset-scenarios.sh RawLab/tests/edit-records.sh
-            RawLab/tests/batch-export.sh
-            RawLab/tests/rum-threading.sh RawLab/tests/rum-transport.sh
-            RawLab/tests/system-open.sh RawLab/tests/viewing-state.sh RawLab/tests/lut-library-selection.sh)
+            RawLab/tests/hdr/hdr-canvas.sh RawLab/tests/hdr/hdr-resource-notice.sh
+            RawLab/tests/camera/camera-protocol.sh RawLab/tests/camera/camera-originals.sh RawLab/tests/export/retention.sh RawLab/tests/editing/editor-tool-drafts.sh
+            RawLab/tests/editing/editor-coordinator.sh RawLab/tests/ios-reset-entry-ui.sh
+            RawLab/tests/ui/ios-inspection-suite.sh
+            RawLab/tests/ui/presentation.sh RawLab/tests/editing/adjustment-scale.sh RawLab/tests/editing/edit-memory.sh
+            RawLab/tests/editing/reset-scenarios.sh RawLab/tests/editing/edit-records.sh
+            RawLab/tests/export/batch-export.sh
+            RawLab/tests/workspace/rum-threading.sh RawLab/tests/workspace/rum-transport.sh
+            RawLab/tests/workspace/system-open.sh RawLab/tests/ui/viewing-state.sh RawLab/tests/editing/lut-library-selection.sh)
         ;;
     *) echo "Usage: $0 macos|ios" >&2; exit 2 ;;
 esac

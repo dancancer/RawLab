@@ -47,7 +47,7 @@ HDR_CANVAS_FIXTURE = (
 def install_fake_metal_toolchain(root: Path, tools: Path) -> None:
     (root / "lutools/cmake").mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / "lutools/cmake/generate_metal_libraries.py", root / "lutools/cmake/generate_metal_libraries.py")
-    swift = root / "Shared/Native/HDRCanvas.swift"
+    swift = root / "Shared/RawLabAppleUI/HDRCanvas.swift"
     swift.parent.mkdir(parents=True, exist_ok=True)
     swift.write_text(HDR_CANVAS_FIXTURE)
     xcrun = tools / "xcrun"
@@ -90,7 +90,7 @@ class BuildEnvironmentTests(unittest.TestCase):
             for linked, expected in (("@rpath/Sparkle.framework/Versions/B/Sparkle", 0),
                                      ("/System/Library/Frameworks/Foundation.framework/Foundation", 1)):
                 with self.subTest(linked=linked):
-                    result = subprocess.run(["bash", str(ROOT / "RawLabMac/tests/sparkle-bundle.sh"), str(app)],
+                    result = subprocess.run(["bash", str(ROOT / "RawLabMac/tests/updates/sparkle-bundle.sh"), str(app)],
                         env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "RAWLAB_ARCH": "",
                              "TEST_LINKED_FRAMEWORK": linked}, capture_output=True, text=True)
                     self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
@@ -117,14 +117,14 @@ class BuildEnvironmentTests(unittest.TestCase):
     def test_lens_minimum_os_check_consumes_large_tool_output(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            scripts = root / "RawLabMac"
+            scripts = root / "RawLabMac/scripts"
             tools = root / "tools"
-            scripts.mkdir()
+            scripts.mkdir(parents=True)
             tools.mkdir()
             (root / "scripts/ci").mkdir(parents=True)
             shutil.copyfile(ROOT / "scripts/ci/apple-sdk-env.sh", root / "scripts/ci/apple-sdk-env.sh")
             for name in ("build-env.sh", "build-lens-dependency.sh"):
-                shutil.copyfile(ROOT / "RawLabMac" / name, scripts / name)
+                shutil.copyfile(ROOT / "RawLabMac/scripts" / name, scripts / name)
             prefix, lens = root / "dependencies", root / "lens"
             for path in (prefix, lens):
                 (path / "lib").mkdir(parents=True)
@@ -169,7 +169,7 @@ class BuildEnvironmentTests(unittest.TestCase):
     def test_libraw_stamp_tracks_patch_contents_not_timestamps(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ("RawLabMac/build-env.sh", "RawLabMac/build-dependencies.sh",
+            for name in ("RawLabMac/scripts/build-env.sh", "RawLabMac/scripts/build-dependencies.sh",
                          "lutools/cmake/libraw/CMakeLists.txt", "lutools/cmake/libraw/libraw.cmake",
                          "lutools/cmake/libraw/manifest.json", "lutools/cmake/libraw/manifest.py",
                          "lutools/cmake/patch-libraw.cmake",
@@ -189,7 +189,7 @@ class BuildEnvironmentTests(unittest.TestCase):
             def invoke(function):
                 return subprocess.run(
                     ["/bin/bash", "-euc", 'ROOT="$1"; source "$2"; ' + function,
-                     "test", str(root), str(ROOT / "RawLabMac/build-env.sh")],
+                     "test", str(root), str(ROOT / "RawLabMac/scripts/build-env.sh")],
                     env={**os.environ, "RAWLAB_ARCH": "arm64", "RAWLAB_DEPENDENCY_PREFIX": str(prefix)},
                     capture_output=True, text=True)
 
@@ -217,7 +217,7 @@ class BuildEnvironmentTests(unittest.TestCase):
         env = {key: value for key, value in os.environ.items()
                if not key.startswith("RAWLAB_") and key != "MACOSX_DEPLOYMENT_TARGET"}
         env.update(overrides)
-        command = ('ROOT="$1"; source "$ROOT/RawLabMac/build-env.sh"; '
+        command = ('ROOT="$1"; source "$ROOT/RawLabMac/scripts/build-env.sh"; '
                    'printf "%s\\0" "$MACOSX_DEPLOYMENT_TARGET" "$ARCH" '
                    '"$RAWLAB_DEPENDENCY_PREFIX" "$RAWLAB_LENS_PREFIX" "$RAWLAB_SOURCE_CACHE" '
                    '"${PKG_CONFIG_PATH:-}" "${PKG_CONFIG_LIBDIR:-}"')
@@ -300,7 +300,7 @@ class BuildEnvironmentTests(unittest.TestCase):
                    if key not in ("RAWLAB_SWIFTPM_CACHE", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET")}
             env.update({"PATH": f"{binaries}:{os.environ['PATH']}",
                         "RAWLAB_ARCH": "arm64", "RAWLAB_BUILD_DIR": str(build)})
-            for script in ("wavelet-render.sh", "agent-recipe-render.sh", "edit-model.sh"):
+            for script in ("rendering/wavelet-render.sh", "agent/agent-recipe-render.sh", "editing/edit-model.sh"):
                 with self.subTest(script=script):
                     result = subprocess.run(["bash", str(ROOT / "RawLabMac/tests" / script),
                                              "/unused/raw", "/unused/cli"], env=env,
@@ -405,8 +405,8 @@ class BuildEnvironmentTests(unittest.TestCase):
 
             # 1) Standalone .git-less tarball checkout, unset RAWLAB_SPARKLE_CACHE
             root = base / "tarball-checkout"
-            (root / "RawLabMac").mkdir(parents=True)
-            shutil.copy2(ROOT / "RawLabMac/prepare-sparkle.sh", root / "RawLabMac/prepare-sparkle.sh")
+            (root / "RawLabMac/scripts").mkdir(parents=True)
+            shutil.copy2(ROOT / "RawLabMac/scripts/prepare-sparkle.sh", root / "RawLabMac/scripts/prepare-sparkle.sh")
             default_archive = root / ".cache/shared/sparkle/2.10.0/Sparkle-for-Swift-Package-Manager.zip"
             default_archive.parent.mkdir(parents=True)
             default_archive.write_text("fake-zip")
@@ -414,7 +414,7 @@ class BuildEnvironmentTests(unittest.TestCase):
             env = {key: value for key, value in os.environ.items() if key != "RAWLAB_SPARKLE_CACHE"}
             env["PATH"] = f"{tools}:{env['PATH']}"
             res = subprocess.run(
-                ["bash", str(root / "RawLabMac/prepare-sparkle.sh")],
+                ["bash", str(root / "RawLabMac/scripts/prepare-sparkle.sh")],
                 cwd=root, env=env, capture_output=True, text=True,
             )
             self.assertEqual(res.returncode, 0, res.stderr)
@@ -428,7 +428,7 @@ class BuildEnvironmentTests(unittest.TestCase):
             custom_cache.mkdir()
             (custom_cache / "Sparkle-for-Swift-Package-Manager.zip").write_text("fake-zip")
             res_custom = subprocess.run(
-                ["bash", str(root / "RawLabMac/prepare-sparkle.sh")],
+                ["bash", str(root / "RawLabMac/scripts/prepare-sparkle.sh")],
                 cwd=root, env={**env, "RAWLAB_SPARKLE_CACHE": str(custom_cache)},
                 capture_output=True, text=True,
             )
@@ -444,13 +444,13 @@ class BuildEnvironmentTests(unittest.TestCase):
                 outer.mkdir()
                 subprocess.run(["git", "init", "-q"], cwd=outer, check=True)
                 nested = outer / "unpacked-tarball"
-                (nested / "RawLabMac").mkdir(parents=True)
-                shutil.copy2(ROOT / "RawLabMac/prepare-sparkle.sh", nested / "RawLabMac/prepare-sparkle.sh")
+                (nested / "RawLabMac/scripts").mkdir(parents=True)
+                shutil.copy2(ROOT / "RawLabMac/scripts/prepare-sparkle.sh", nested / "RawLabMac/scripts/prepare-sparkle.sh")
                 nested_archive = nested / ".cache/shared/sparkle/2.10.0/Sparkle-for-Swift-Package-Manager.zip"
                 nested_archive.parent.mkdir(parents=True)
                 nested_archive.write_text("fake-zip")
                 res_nested = subprocess.run(
-                    ["bash", str(nested / "RawLabMac/prepare-sparkle.sh")],
+                    ["bash", str(nested / "RawLabMac/scripts/prepare-sparkle.sh")],
                     cwd=nested, env=env, capture_output=True, text=True,
                 )
                 self.assertEqual(res_nested.returncode, 0, res_nested.stderr)
@@ -469,12 +469,12 @@ class BuildEnvironmentTests(unittest.TestCase):
             self._make_sparkle_tools(tools, expected_sha)
 
             main_repo = base / "main-repo"
-            (main_repo / "RawLabMac").mkdir(parents=True)
-            shutil.copy2(ROOT / "RawLabMac/prepare-sparkle.sh", main_repo / "RawLabMac/prepare-sparkle.sh")
+            (main_repo / "RawLabMac/scripts").mkdir(parents=True)
+            shutil.copy2(ROOT / "RawLabMac/scripts/prepare-sparkle.sh", main_repo / "RawLabMac/scripts/prepare-sparkle.sh")
             subprocess.run(["git", "init", "-q"], cwd=main_repo, check=True)
             subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=main_repo, check=True)
             subprocess.run(["git", "config", "user.name", "Test"], cwd=main_repo, check=True)
-            subprocess.run(["git", "add", "RawLabMac/prepare-sparkle.sh"], cwd=main_repo, check=True)
+            subprocess.run(["git", "add", "RawLabMac/scripts/prepare-sparkle.sh"], cwd=main_repo, check=True)
             subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=main_repo, check=True)
 
             wt = base / "worktree"
@@ -487,7 +487,7 @@ class BuildEnvironmentTests(unittest.TestCase):
             env = {key: value for key, value in os.environ.items() if key != "RAWLAB_SPARKLE_CACHE"}
             env["PATH"] = f"{tools}:{env['PATH']}"
             res = subprocess.run(
-                ["bash", str(wt / "RawLabMac/prepare-sparkle.sh")],
+                ["bash", str(wt / "RawLabMac/scripts/prepare-sparkle.sh")],
                 cwd=wt, env=env, capture_output=True, text=True,
             )
             self.assertEqual(res.returncode, 0, res.stderr)
@@ -504,8 +504,11 @@ class BuildEnvironmentTests(unittest.TestCase):
             scripts.mkdir(parents=True)
             (root / "scripts/ci").mkdir(parents=True)
             shutil.copy2(ROOT / "scripts/ci/apple-sdk-env.sh", root / "scripts/ci/apple-sdk-env.sh")
-            for name in ("build.sh", "build-env.sh", "release-config.sh", "Info.plist"):
+            for name in ("build.sh", "Info.plist"):
                 shutil.copy2(ROOT / "RawLabMac" / name, scripts / name)
+            (scripts / "scripts").mkdir()
+            for name in ("build-env.sh", "release-config.sh"):
+                shutil.copy2(ROOT / "RawLabMac/scripts" / name, scripts / "scripts" / name)
             (scripts / "Sources").mkdir()
             (scripts / "Sources/Main.swift").write_text("print(\"ok\")\n")
             (scripts / "Resources/Licenses").mkdir(parents=True)
@@ -517,16 +520,16 @@ class BuildEnvironmentTests(unittest.TestCase):
             (scripts / "Resources/MasterRecipeIcons/icon.png").write_text("png")
             (scripts / "Resources/FilmIcons").mkdir(parents=True)
             (scripts / "Resources/FilmIcons/ektar.png").write_text("png")
-            (scripts / "tests").mkdir()
-            (scripts / "tests/bundle.sh").write_text("#!/bin/bash\nexit 0\n")
+            (scripts / "tests/updates").mkdir(parents=True)
+            (scripts / "tests/updates/bundle.sh").write_text("#!/bin/bash\nexit 0\n")
 
             sparkle_root = root / "sparkle-cache/unpacked/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
             (sparkle_root / "Versions/B").mkdir(parents=True)
             (sparkle_root.parent.parent.parent / "LICENSE").write_text("MIT\n")
-            (scripts / "prepare-sparkle.sh").write_text(f"#!/bin/bash\nprintf '%s\\n' '{sparkle_root}'\n")
-            (scripts / "build-lens-dependency.sh").write_text("#!/bin/bash\nexit 0\n")
-            (scripts / "build-icon.sh").write_text('#!/bin/bash\ntouch "$1"\n')
-            (scripts / "sign-bundle.sh").write_text("#!/bin/bash\nexit 0\n")
+            (scripts / "scripts/prepare-sparkle.sh").write_text(f"#!/bin/bash\nprintf '%s\\n' '{sparkle_root}'\n")
+            (scripts / "scripts/build-lens-dependency.sh").write_text("#!/bin/bash\nexit 0\n")
+            (scripts / "scripts/build-icon.sh").write_text('#!/bin/bash\ntouch "$1"\n')
+            (scripts / "scripts/sign-bundle.sh").write_text("#!/bin/bash\nexit 0\n")
 
             libraw_dir = root / "lutools/cmake/libraw"
             libraw_dir.mkdir(parents=True)
@@ -669,8 +672,11 @@ class BuildEnvironmentTests(unittest.TestCase):
         shutil.copy2(ROOT / "scripts/version/generate.py", root / "scripts/version/generate.py")
         (root / "scripts/release").mkdir(parents=True)
         shutil.copy2(ROOT / "scripts/release/macos_config.py", root / "scripts/release/macos_config.py")
-        for name in ("build.sh", "build-env.sh", "release-config.sh", "Info.plist"):
+        for name in ("build.sh", "Info.plist"):
             shutil.copy2(ROOT / "RawLabMac" / name, scripts / name)
+        (scripts / "scripts").mkdir()
+        for name in ("build-env.sh", "release-config.sh"):
+            shutil.copy2(ROOT / "RawLabMac/scripts" / name, scripts / "scripts" / name)
         (scripts / "Sources").mkdir()
         (scripts / "Sources/Main.swift").write_text('print("ok")\n')
         (scripts / "Resources/Licenses").mkdir(parents=True)
@@ -682,16 +688,16 @@ class BuildEnvironmentTests(unittest.TestCase):
         (scripts / "Resources/MasterRecipeIcons/icon.png").write_text("png")
         (scripts / "Resources/FilmIcons").mkdir(parents=True)
         (scripts / "Resources/FilmIcons/ektar.png").write_text("png")
-        (scripts / "tests").mkdir()
-        (scripts / "tests/bundle.sh").write_text("#!/bin/bash\nexit 0\n")
+        (scripts / "tests/updates").mkdir(parents=True)
+        (scripts / "tests/updates/bundle.sh").write_text("#!/bin/bash\nexit 0\n")
 
         sparkle_root = root / "sparkle-cache/unpacked/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
         (sparkle_root / "Versions/B").mkdir(parents=True)
         (sparkle_root.parent.parent.parent / "LICENSE").write_text("MIT\n")
-        (scripts / "prepare-sparkle.sh").write_text(f"#!/bin/bash\nprintf '%s\\n' '{sparkle_root}'\n")
-        (scripts / "build-lens-dependency.sh").write_text("#!/bin/bash\nexit 0\n")
-        (scripts / "build-icon.sh").write_text('#!/bin/bash\ntouch "$1"\n')
-        (scripts / "sign-bundle.sh").write_text("#!/bin/bash\nexit 0\n")
+        (scripts / "scripts/prepare-sparkle.sh").write_text(f"#!/bin/bash\nprintf '%s\\n' '{sparkle_root}'\n")
+        (scripts / "scripts/build-lens-dependency.sh").write_text("#!/bin/bash\nexit 0\n")
+        (scripts / "scripts/build-icon.sh").write_text('#!/bin/bash\ntouch "$1"\n')
+        (scripts / "scripts/sign-bundle.sh").write_text("#!/bin/bash\nexit 0\n")
 
         libraw_dir = root / "lutools/cmake/libraw"
         libraw_dir.mkdir(parents=True)
@@ -1032,7 +1038,7 @@ class BuildEnvironmentTests(unittest.TestCase):
             self.assertTrue((app_with_input / "Contents/Resources/Licenses/DualDn/ONNX-Runtime-LICENSE").is_file())
 
             # 3) Hard check rejects a release app that somehow contains Contents/Resources/AI/DualDn.
-            (scripts / "sign-bundle.sh").write_text(
+            (scripts / "scripts/sign-bundle.sh").write_text(
                 '#!/bin/bash\nmkdir -p "$1/Contents/Resources/AI/DualDn"\ntouch "$1/Contents/Resources/AI/DualDn/manifest.json"\n'
             )
             app_poisoned = root / "release-poisoned/RawLab Mac.app"
@@ -1047,7 +1053,7 @@ class BuildEnvironmentTests(unittest.TestCase):
             self.assertFalse(zip_poisoned.exists(), "refused release build must not produce a zip")
 
             # 4) Hard check rejects a release app missing ai-model-catalog.json.
-            (scripts / "sign-bundle.sh").write_text(
+            (scripts / "scripts/sign-bundle.sh").write_text(
                 '#!/bin/bash\nrm -f "$1/Contents/Resources/ai-model-catalog.json"\n'
             )
             app_no_catalog = root / "release-no-catalog/RawLab Mac.app"
@@ -1062,10 +1068,10 @@ class BuildEnvironmentTests(unittest.TestCase):
             self.assertFalse(zip_no_catalog.exists())
 
             # 5) bundle.sh with RAWLAB_RELEASE=1 directly rejects an app containing Contents/Resources/AI/DualDn.
-            shutil.copy2(ROOT / "RawLabMac/tests/bundle.sh", scripts / "tests/bundle.sh")
+            shutil.copy2(ROOT / "RawLabMac/tests/updates/bundle.sh", scripts / "tests/updates/bundle.sh")
             (app_no_model / "Contents/Resources/AI/DualDn").mkdir(parents=True)
             res_bundle = subprocess.run(
-                ["bash", str(scripts / "tests/bundle.sh"), str(app_no_model)],
+                ["bash", str(scripts / "tests/updates/bundle.sh"), str(app_no_model)],
                 cwd=root,
                 env={**base_env, "RAWLAB_RELEASE": "1"},
                 capture_output=True, text=True,

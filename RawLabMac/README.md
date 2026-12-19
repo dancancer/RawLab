@@ -236,7 +236,7 @@ See the [shared contract](../lutools/docs/color-contract.md#gpu-denoising).
 RAW 样片不再随仓库分发。运行真实 RAW 测试前设置 `RAWLAB_TEST_RAW=/path/to/sample.ARW`；
 独立 CMake 构建使用 `-DSONY2FUJI_TEST_RAW=/path/to/sample.ARW`。下面的历史报告可能引用已删除的旧样片。
 
-启用 AI 的原生构建可运行 `bash RawLabMac/tests/ai-batch-native.sh "$MODEL_DIR" "$RAWLAB_TEST_RAW"`。
+启用 AI 的原生构建可运行 `bash RawLabMac/tests/ai/ai-batch-native.sh "$MODEL_DIR" "$RAWLAB_TEST_RAW"`。
 该测试使用隔离的应用资源与缓存，验证轻量预检、普通图片排除、导出阶段 GPU 准备的进度与取消、
 继续导出、集合快照、缓存复用和关闭 AI；
 不会运行 CPU 神经网络，也不修改原片或用户数据。
@@ -248,18 +248,18 @@ Paths under `/tmp` and `.impeccable/review` in verification reports refer to loc
 ```bash
 bash lutools/test.sh
 SONY2FUJI_TEST_GPU=1 ctest --test-dir lutools/build-verify -R color_contracts --output-on-failure
-bash RawLabMac/tests/smoke.sh
-bash RawLabMac/tests/adjustments.sh
-bash RawLabMac/tests/export-metadata.sh
-bash RawLabMac/tests/presentation.sh
-bash RawLabMac/tests/photo-effects-presentation.sh "$RAWLAB_TEST_RAW" .impeccable/review
-bash RawLabMac/tests/photo-effects-render.sh "$RAWLAB_TEST_RAW" /path/to/film.cube wavelet
-bash RawLabMac/tests/photo-effects-render.sh "$RAWLAB_TEST_RAW" /path/to/film.cube chroma
-bash RawLabMac/tests/app-icon.sh
-bash RawLabMac/tests/histogram.sh
-bash RawLabMac/tests/render-scheduling.sh
-RUN_PROGRESSIVE_RENDER=1 bash RawLabMac/tests/progressive-render.sh
-bash RawLabMac/tests/viewport-preview.sh "$RAWLAB_TEST_RAW"
+bash RawLabMac/tests/workspace/smoke.sh
+bash RawLabMac/tests/editing/adjustments.sh
+bash RawLabMac/tests/export/export-metadata.sh
+bash RawLabMac/tests/ui/presentation.sh
+bash RawLabMac/tests/ui/photo-effects-presentation.sh "$RAWLAB_TEST_RAW" .impeccable/review
+bash RawLabMac/tests/rendering/photo-effects-render.sh "$RAWLAB_TEST_RAW" /path/to/film.cube wavelet
+bash RawLabMac/tests/rendering/photo-effects-render.sh "$RAWLAB_TEST_RAW" /path/to/film.cube chroma
+bash RawLabMac/tests/workspace/app-icon.sh
+bash RawLabMac/tests/rendering/histogram.sh
+bash RawLabMac/tests/rendering/render-scheduling.sh
+RUN_PROGRESSIVE_RENDER=1 bash RawLabMac/tests/rendering/progressive-render.sh
+bash RawLabMac/tests/rendering/viewport-preview.sh "$RAWLAB_TEST_RAW"
 ```
 
 Smoke 模式验证 Sony ARW 和存在时的 DJI DNG，输出全分辨率 PNG/JPEG、预览统计和 JSON 至临时目录，并验证缺失输入报错。使用交互界面检查文件选择、参数调整、视图切换和缩放。
@@ -274,9 +274,9 @@ Smoke mode checks Sony ARW and, when present, DJI DNG; it writes native-resoluti
 
 `presentation.sh` checks native symbols, signed adjustment rings, continuous zoom and Retina actual-pixel scale, per-photo isolation, and directory filtering for ARW/ARQ/DNG.
 
-Agent 配方回归（`agent-recipe-render.sh` 等）经 `RawLabMac/tests/AgentRecipe.swift` 复用生产渲染映射。按整改决策 Q9，该配方生成器定位为测试工具：不编译进应用，界面没有独立的复制配方入口。
+Agent 配方回归（`agent-recipe-render.sh` 等）经 `RawLabMac/tests/agent/AgentRecipe.swift` 复用生产渲染映射。按整改决策 Q9，该配方生成器定位为测试工具：不编译进应用，界面没有独立的复制配方入口。
 
-The Agent recipe regressions (`agent-recipe-render.sh` and friends) reuse the production render mapping through `RawLabMac/tests/AgentRecipe.swift`. Per remediation decision Q9, this recipe generator is a test tool: it is not compiled into the app, and the UI has no copy-recipe entry.
+The Agent recipe regressions (`agent-recipe-render.sh` and friends) reuse the production render mapping through `RawLabMac/tests/agent/AgentRecipe.swift`. Per remediation decision Q9, this recipe generator is a test tool: it is not compiled into the app, and the UI has no copy-recipe entry.
 
 加速回归由 `ctest --test-dir lutools/build-macos --output-on-failure` 执行，包含真实 Sony/DJI RAW 的 CPU/Metal 一致性、交互/精确/导出隔离，以及直方图和裁切蒙版逐值一致性。`render_benchmark` 是显式运行的性能工具，不对机器速度设置 CI 阈值：
 

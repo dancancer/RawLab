@@ -809,7 +809,7 @@ class InputFormatParityTests(unittest.TestCase):
         self.assertEqual(violations, [], "; ".join(violations))
 
     def test_hdr_container_apple(self) -> None:
-        apple_hdr = parse_apple_hdr_source_extensions(read_repo_text("Shared/Native/HDRSource.swift"))
+        apple_hdr = parse_apple_hdr_source_extensions(read_repo_text("Shared/RawLabAppleUI/HDRSource.swift"))
         self.assertEqual(apple_hdr, CANONICAL_GAIN_MAP_HDR_EXTENSIONS)
 
     def test_hdr_container_windows(self) -> None:
@@ -860,7 +860,7 @@ class InputFormatParityTests(unittest.TestCase):
         self.assertTrue(android_brands.issubset(CANONICAL_HEIF_FTYP_BRANDS | {"heif"}))
 
     def test_secondary_picker_apple_lut_reference(self) -> None:
-        apple_types = parse_apple_lut_reference_content_types(read_repo_text("Shared/LUTCompatibilityView.swift"))
+        apple_types = parse_apple_lut_reference_content_types(read_repo_text("Shared/RawLabAppleUI/LUTCompatibilityView.swift"))
         self.assertTrue(
             REQUIRED_APPLE_REFERENCE_CONTENT_TYPES.issubset(apple_types),
             f"LUTCompatibilityView.swift pickingReference missing "

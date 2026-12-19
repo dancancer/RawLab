@@ -142,7 +142,7 @@ class LensDependencyContracts(unittest.TestCase):
         self.assertNotIn("-Dpcre2:default_library=shared", options)
 
     def test_macos_version_check_uses_numeric_components(self):
-        helper = self.ROOT / "RawLabMac" / "build-env.sh"
+        helper = self.ROOT / "RawLabMac" / "scripts" / "build-env.sh"
         cases = {
             ("13.6", "14.0"): True,
             ("14.0", "14.0"): True,
@@ -156,7 +156,7 @@ class LensDependencyContracts(unittest.TestCase):
             with self.subTest(actual=actual, required=required):
                 result = subprocess.run(
                     ["bash", "-c",
-                     'ROOT="$1"; source "$ROOT/RawLabMac/build-env.sh"; '
+                     'ROOT="$1"; source "$ROOT/RawLabMac/scripts/build-env.sh"; '
                      'rawlab_macos_version_at_most "$2" "$3"',
                      "test", str(self.ROOT), actual, required],
                     capture_output=True, text=True,
@@ -193,7 +193,7 @@ class LensDependencyContracts(unittest.TestCase):
         self.assertIn('-DCMAKE_INSTALL_DATAROOTDIR=' + str(prefix / 'share'), scope['configure'])
 
     def test_lipo_input_precedes_variadic_architecture_option(self):
-        script = (self.ROOT / "RawLabMac" / "build-lens-dependency.sh").read_text()
+        script = (self.ROOT / "RawLabMac" / "scripts" / "build-lens-dependency.sh").read_text()
         calls = [shlex.split(line) for line in script.splitlines()
                  if line.strip().startswith("lipo ")]
         # Xcode 26 treats every argument after -verify_arch as an architecture.

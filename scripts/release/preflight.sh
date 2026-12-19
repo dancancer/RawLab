@@ -89,10 +89,10 @@ check_metal_toolchain() {
 # 与 RawLabMac/build.sh 的应用 swiftc 调用保持同一组源文件、桥接头、框架与编译条件；
 # scripts/release/tests/test_preflight.py 会核对两边的源文件集合不漂移。
 mac_typecheck() {
-    source "$ROOT/RawLabMac/build-env.sh"
+    source "$ROOT/RawLabMac/scripts/build-env.sh"
     local sdk sparkle swiftpm_bin
     sdk="$(rawlab_mac_sdk_path)"
-    sparkle="$(bash "$ROOT/RawLabMac/prepare-sparkle.sh")"
+    sparkle="$(bash "$ROOT/RawLabMac/scripts/prepare-sparkle.sh")"
     mkdir -p "$CACHE"
     # 正式包默认带 RUM（RAWLAB_RUM=1），类型检查同样打开，避免 #if RAWLAB_RUM 分支漏检。
     bash "$ROOT/scripts/rum/prepare-macos.sh" "$CACHE/rum-sdk" >/dev/null
@@ -114,7 +114,7 @@ mac_typecheck() {
         -D RAWLAB_RUM -I "$CACHE/rum-sdk/module" \
         -F "$(dirname "$sparkle")" \
         -import-objc-header "$ROOT/lutools/include/sony2fuji/ffi/sony2fuji_hdr.h" \
-        "${app_sources[@]}" "$ROOT"/Shared/*.swift "$ROOT"/Shared/Native/*.swift
+        "${app_sources[@]}" "$ROOT"/Shared/RawLabAppleUI/*.swift
     printf 'PASS: RawLabMac app sources typecheck (%s, %d app files)\n' "$ARCH" "${#app_sources[@]}"
 }
 

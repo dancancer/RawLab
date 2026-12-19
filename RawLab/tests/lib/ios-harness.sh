@@ -99,7 +99,7 @@ rawlab_ios_core_shared_sources() {
     local _dirs=("$@")
     local _include_editor_tool_draft=0
     if [ "${#_dirs[@]}" -eq 0 ]; then
-        _dirs=("$ROOT/RawLab/RawLab/Core" "$ROOT/Shared")
+        _dirs=("$ROOT/RawLab/RawLab/Core" "$ROOT/Shared/RawLabAppleUI")
         _include_editor_tool_draft=1
     fi
     local _sources=()
@@ -120,8 +120,8 @@ rawlab_ios_processor_export_sources() {
     _rawlab_ios_validate_ident "$out_var"
     source "$ROOT/Shared/tests/hdr-native-sources.sh"
     local _sources=(
-        "$ROOT/Shared/Native/ProcessingMigrationNative.swift"
-        "$ROOT/Shared/HSLTargetNative.swift"
+        "$ROOT/Shared/RawLabAppleUI/ProcessingMigrationNative.swift"
+        "$ROOT/Shared/RawLabAppleUI/HSLTargetNative.swift"
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor.swift"
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+SessionPool.swift"
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+HDRExport.swift"
@@ -141,6 +141,11 @@ rawlab_ios_processor_export_sources() {
                 "${HDR_SWIFT_SOURCES[@]}"
                 "$ROOT/RawLab/RawLab/UI/Preview/PhotoZoomGeometry.swift"
                 "$ROOT/RawLab/RawLab/UI/Preview/ZoomablePhoto.swift"
+                "$ROOT/RawLab/RawLab/UI/Preview/PhotoCanvasView.swift"
+                "$ROOT/RawLab/RawLab/UI/Preview/PhotoCanvasView+Overlays.swift"
+                "$ROOT/RawLab/RawLab/UI/Preview/PhotoScrollView.swift"
+                "$ROOT/RawLab/RawLab/UI/Preview/PhotoScrollView+Detail.swift"
+                "$ROOT/RawLab/RawLab/UI/Preview/InspectionOverlayViews.swift"
                 "$ROOT/RawLab/RawLab/UI/Preview/PhotoHSLTargetInput.swift"
                 "$ROOT/RawLab/RawLab/UI/Preview/MaskAndSpotCanvasSupport.swift"
                 "$ROOT/RawLab/RawLab/UI/Preview/MaskCanvasOverlayView.swift"
