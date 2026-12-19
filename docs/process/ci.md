@@ -197,6 +197,17 @@ runner config at a time.
   `RAWLAB_LOCAL_CACHE` fails rather than building in the cleaned checkout. Hosted runners restore
   and save through the GitHub cache service with unchanged keys. Cargo, pip and native dependency
   caches are unchanged (see "Caches of Local Full Gates").
+- **Windows local pool caches stay on the host**: both `windows` and `windows-batch-selection`
+  configure `RAWLAB_CI_ROOT` and `RAWLAB_CI_JOBS` from the runner `.env` and skip every remote
+  `actions/cache` restore/save step when `runner.environment == 'self-hosted'`. Persistent tool
+  and download caches (`PIP_CACHE_DIR`, `RAWLAB_ASSET_CACHE`, `RAWLAB_SOURCE_ARCHIVE_CACHE`,
+  `RAWLAB_LENS_SOURCE_CACHE`, `RAWLAB_HDR_SOURCE_CACHE`, `RAWLAB_CI_LIBCLANG_DIR`, `.NET`) live
+  under the slot's `RAWLAB_CI_ROOT`, Cargo/rustup stay in the launcher's `CARGO_HOME`/`RUSTUP_HOME`,
+  and workspace build outputs (`native-cache` and `x3f-rust-cache`) are restored/saved locally
+  through `scripts/ci/local_windows_cache.py` (keyed by exact hash with a `.complete` marker,
+  keeping the 2 most recently used keys per bucket, respecting `cold == 'true'`). Windows pool
+  hosts also need Windows Developer Mode enabled (for non-admin symlink tests in `Windows models`)
+  and an active NTFS USN change journal on the CI data volume (`fsutil usn createjournal`).
 - **`bash` on the Mac mini is 3.2**: the hook shell folder (`shell/bash -> /bin/bash`) is first on
   every local job's `PATH`, so `shell: bash` steps and scripts started as `bash ...` get macOS's
   `/bin/bash` 3.2, whatever newer bash the runner's `PATH` holds further down (and `tar` is

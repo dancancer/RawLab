@@ -562,16 +562,22 @@ jobs:
           else {
             throw 'Unknown Windows runner environment.'
           }
-          @(
+          $lines = @(
             "DOTNET_INSTALL_DIR=$ciRoot\dotnet"
             "RAWLAB_LENS_SOURCE_CACHE=$ciRoot\cache\lens-sources"
             "RAWLAB_AI_SHARED_CACHE=$ciRoot\cache"
             "RAWLAB_SOURCE_ARCHIVE_CACHE=$ciRoot\cache\rawlab-deps"
             "RAWLAB_HDR_SOURCE_CACHE=$ciRoot\cache"
+            "PIP_CACHE_DIR=$ciRoot\cache\pip"
+            "RAWLAB_CI_LIBCLANG_DIR=$ciRoot\tools\libclang-18.1.1"
             "JOBS=$jobs"
             "CMAKE_BUILD_PARALLEL_LEVEL=$jobs"
             "CL_MPCount=$compilerProcesses"
-          ) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          )
+          if ($env:CI_RUNNER_ENVIRONMENT -eq 'self-hosted') {
+            $lines += "RAWLAB_ASSET_CACHE=$ciRoot\cache\assets"
+          }
+          $lines | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       # Local runners bring Python 3.12 on the runner's PATH (launcher runner_path), so no job installs an interpreter there.
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         if: runner.environment == 'github-hosted'
@@ -579,6 +585,7 @@ jobs:
           python-version: '3.12'
       - name: Restore externalized asset cache
         id: assets-cache
+        if: runner.environment == 'github-hosted'
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
@@ -595,12 +602,24 @@ jobs:
       - name: Prepare X3F Rust renderer toolchain
         if: needs.changes.outputs.build == 'true'
         shell: pwsh
+        env:
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $tools = Join-Path $env:RUNNER_TEMP 'rawlab-x3f-tools'
-          New-Item -ItemType Directory -Force $tools | Out-Null
-          $env:CARGO_HOME = "$tools/cargo"
-          $env:RUSTUP_HOME = "$tools/rustup"
+          if ($env:CI_RUNNER_ENVIRONMENT -eq 'self-hosted') {
+            $tools = Join-Path $env:RAWLAB_CI_ROOT 'tools\rawlab-x3f-tools'
+            New-Item -ItemType Directory -Force $tools | Out-Null
+            if (!$env:CARGO_HOME -or !$env:RUSTUP_HOME -or !(Test-Path "$env:CARGO_HOME/bin/rustup.exe")) {
+              $env:CARGO_HOME = "$tools/cargo"
+              $env:RUSTUP_HOME = "$tools/rustup"
+            }
+          }
+          else {
+            $tools = Join-Path $env:RUNNER_TEMP 'rawlab-x3f-tools'
+            New-Item -ItemType Directory -Force $tools | Out-Null
+            $env:CARGO_HOME = "$tools/cargo"
+            $env:RUSTUP_HOME = "$tools/rustup"
+          }
           $rustup = "$env:CARGO_HOME/bin/rustup.exe"
           if (!(Test-Path $rustup)) {
             $url = 'https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe'
@@ -620,22 +639,29 @@ jobs:
               }
             }
           }
-          for ($attempt = 1; $attempt -le 3; $attempt++) {
-            & $rustup toolchain install 1.99.1 --profile minimal --component rust-docs
-            if ($LASTEXITCODE -eq 0) { break }
-            if ($attempt -eq 3) { throw 'Cannot prepare Rust runtime notices' }
-            Write-Warning "rustup toolchain install attempt $attempt failed (exit $LASTEXITCODE); retrying in 5s"
-            Start-Sleep -Seconds 5
+          $installedComponents = & $rustup component list --installed --toolchain 1.99.1 2>$null
+          if ($LASTEXITCODE -ne 0 -or !($installedComponents | Where-Object { $_ -like 'rust-docs*' })) {
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              & $rustup toolchain install 1.99.1 --profile minimal --component rust-docs
+              if ($LASTEXITCODE -eq 0) { break }
+              if ($attempt -eq 3) { throw 'Cannot prepare Rust runtime notices' }
+              Write-Warning "rustup toolchain install attempt $attempt failed (exit $LASTEXITCODE); retrying in 5s"
+              Start-Sleep -Seconds 5
+            }
           }
-          python -m pip install --target "$tools/libclang" libclang==18.1.1
-          if ($LASTEXITCODE) { throw 'Cannot prepare libclang' }
-          @("CARGO_HOME=$env:CARGO_HOME", "RUSTUP_HOME=$env:RUSTUP_HOME", 'RUSTUP_TOOLCHAIN=1.99.1', "LIBCLANG_PATH=$tools/libclang/clang/native") | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          $clang = if ($env:CI_RUNNER_ENVIRONMENT -eq 'self-hosted') { $env:RAWLAB_CI_LIBCLANG_DIR } else { "$tools/libclang" }
+          if (!(Test-Path "$clang/clang/native/libclang.dll")) {
+            if (Test-Path $clang) { Remove-Item -Recurse -Force $clang }
+            python -m pip install --target $clang libclang==18.1.1
+            if ($LASTEXITCODE) { throw 'Cannot prepare libclang' }
+          }
+          @("CARGO_HOME=$env:CARGO_HOME", "RUSTUP_HOME=$env:RUSTUP_HOME", 'RUSTUP_TOOLCHAIN=1.99.1', "LIBCLANG_PATH=$clang/clang/native") | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           "$env:CARGO_HOME/bin" | Out-File $env:GITHUB_PATH -Encoding utf8 -Append
       # Cargo registry downloads (58 crates) and verified dependency source archives are
       # content-addressed by their pins; caching them keeps cold builds off flaky downloads.
       - name: Restore Cargo registry and git cache
         id: cargo-cache
-        if: needs.changes.outputs.build == 'true'
+        if: runner.environment == 'github-hosted' && needs.changes.outputs.build == 'true'
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
@@ -661,13 +687,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot identify native dependency cache' }
       - name: Restore native dependencies, or only look them up for a cold build
         id: native-cache
-        if: needs.changes.outputs.build == 'true'
+        if: runner.environment == 'github-hosted' && needs.changes.outputs.build == 'true'
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           key: ${{ steps.native-key.outputs.key }}
           path: ${{ steps.native-key.outputs.paths }}
           lookup-only: ${{ needs.changes.outputs.cold == 'true' }}
+      - name: Restore local native dependencies
+        id: native-local
+        if: runner.environment == 'self-hosted' && needs.changes.outputs.build == 'true'
+        shell: pwsh
+        env:
+          CACHE_KEY: ${{ steps.native-key.outputs.key }}
+          CACHE_PATHS: ${{ steps.native-key.outputs.paths }}
+          COLD_BUILD: ${{ needs.changes.outputs.cold == 'true' }}
+        run: |
+          python scripts/ci/local_windows_cache.py restore --bucket native --key "$env:CACHE_KEY" --paths-env CACHE_PATHS --cold "$env:COLD_BUILD"
+          if ($LASTEXITCODE -ne 0) { throw "Local native cache restore failed: $LASTEXITCODE" }
       # 归档缓存与 toolchain 精确键解耦：键只随归档 URL/SHA256 pin 变化，宽松 restore-keys
       # 让 pin 漂移也先取回全部旧归档；命中归档在 configure 期仍过 SHA256（损坏自动重下），
       # 缓存服务不可用（continue-on-error）则回退为原下载路径。DNG SDK 出网抖动不再冷罚每次 run。
@@ -680,7 +717,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot identify dependency archive cache.' }
       - name: Restore dependency archives
         id: dep-archives-cache
-        if: needs.changes.outputs.build == 'true'
+        if: runner.environment == 'github-hosted' && needs.changes.outputs.build == 'true'
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
@@ -736,7 +773,7 @@ jobs:
         shell: pwsh
         env:
           RAWLAB_CI_NATIVE: ${{ needs.changes.outputs.native }}
-          RAWLAB_CI_CACHE_HIT: ${{ needs.changes.outputs.cold != 'true' && steps.native-cache.outputs.cache-hit == 'true' }}
+          RAWLAB_CI_CACHE_HIT: ${{ needs.changes.outputs.cold != 'true' && (steps.native-cache.outputs.cache-hit == 'true' || steps.native-local.outputs.cache-hit == 'true') }}
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force build/ci | Out-Null
@@ -779,25 +816,34 @@ jobs:
             Stop-Transcript
           }
       - name: Save successful native dependencies
-        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.native-cache.outcome == 'success' && steps.native-cache.outputs.cache-hit != 'true'
+        if: success() && runner.environment == 'github-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.native-cache.outcome == 'success' && steps.native-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           key: ${{ steps.native-key.outputs.key }}
           path: ${{ steps.native-key.outputs.paths }}
+      - name: Save local native dependencies
+        if: success() && runner.environment == 'self-hosted' && needs.changes.outputs.build == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.native-local.outcome == 'success' && steps.native-local.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          CACHE_KEY: ${{ steps.native-key.outputs.key }}
+          CACHE_PATHS: ${{ steps.native-key.outputs.paths }}
+        run: |
+          python scripts/ci/local_windows_cache.py save --bucket native --key "$env:CACHE_KEY" --paths-env CACHE_PATHS
+          if ($LASTEXITCODE -ne 0) { throw "Local native cache save failed: $LASTEXITCODE" }
       - name: Save dependency archives
-        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.dep-archives-cache.outcome == 'success' && steps.dep-archives-cache.outputs.cache-hit != 'true'
+        if: success() && runner.environment == 'github-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.dep-archives-cache.outcome == 'success' && steps.dep-archives-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           key: ${{ steps.dep-archives-key.outputs.key }}
           path: ${{ steps.dep-archives-key.outputs.path }}
       - name: Save externalized asset cache
-        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.assets-cache.outcome == 'success' && steps.assets-cache.outputs.cache-hit != 'true'
+        if: success() && runner.environment == 'github-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.assets-cache.outcome == 'success' && steps.assets-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           key: rawlab-assets-v1-${{ runner.os }}-all-${{ hashFiles('Shared/assets-manifest.json') }}
           path: .cache/shared/assets
       - name: Save Cargo registry and git cache
-        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.cargo-cache.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: success() && runner.environment == 'github-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.cargo-cache.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           key: rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-${{ github.job }}-x3f-tools-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
@@ -836,16 +882,52 @@ jobs:
     runs-on: ${{ fromJSON(needs.changes.outputs.windows_runner) }}
     timeout-minutes: 90
     env:
-      JOBS: '4'
-      CMAKE_BUILD_PARALLEL_LEVEL: '4'
       UseMultiToolTask: 'true'
       EnforceProcessCountAcrossBuilds: 'true'
-      CL_MPCount: '4'
       RUSTUP_TOOLCHAIN: '1.99.1'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Configure Windows runner limits and cache paths
+        id: windows-env
+        shell: pwsh
+        env:
+          CI_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:CI_RUNNER_ENVIRONMENT -eq 'self-hosted') {
+            # Local Windows pool: the runner's .env names a persistent CI root and the job count.
+            if (!$env:RAWLAB_CI_ROOT -or !(Test-Path $env:RAWLAB_CI_ROOT)) { throw 'Local Windows runners set RAWLAB_CI_ROOT in the runner .env.' }
+            $ciRoot = $env:RAWLAB_CI_ROOT
+            $jobs = if ($env:RAWLAB_CI_JOBS -match '^[1-9][0-9]*$') { [int]$env:RAWLAB_CI_JOBS } else { 8 }
+            $compilerProcesses = $jobs
+          }
+          elseif ($env:CI_RUNNER_ENVIRONMENT -eq 'github-hosted') {
+            if (!$env:RUNNER_TEMP) { throw 'Hosted Windows requires RUNNER_TEMP.' }
+            $ciRoot = "$env:RUNNER_TEMP\rawlab-ci"
+            $jobs = 4
+            $compilerProcesses = 4
+          }
+          else {
+            throw 'Unknown Windows runner environment.'
+          }
+          $lines = @(
+            "DOTNET_INSTALL_DIR=$ciRoot\dotnet"
+            "RAWLAB_LENS_SOURCE_CACHE=$ciRoot\cache\lens-sources"
+            "RAWLAB_AI_SHARED_CACHE=$ciRoot\cache"
+            "RAWLAB_SOURCE_ARCHIVE_CACHE=$ciRoot\cache\rawlab-deps"
+            "RAWLAB_HDR_SOURCE_CACHE=$ciRoot\cache"
+            "PIP_CACHE_DIR=$ciRoot\cache\pip"
+            "RAWLAB_CI_LIBCLANG_DIR=$ciRoot\tools\libclang-18.1.1"
+            "JOBS=$jobs"
+            "CMAKE_BUILD_PARALLEL_LEVEL=$jobs"
+            "CL_MPCount=$compilerProcesses"
+          )
+          if ($env:CI_RUNNER_ENVIRONMENT -eq 'self-hosted') {
+            $lines += "RAWLAB_ASSET_CACHE=$ciRoot\cache\assets"
+          }
+          $lines | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       # Local runners bring Python 3.12 on the runner's PATH (launcher runner_path), so no job installs an interpreter there.
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         if: runner.environment == 'github-hosted'
@@ -853,6 +935,7 @@ jobs:
           python-version: '3.12'
       - name: Restore Python pip wheel cache
         id: pip-cache
+        if: runner.environment == 'github-hosted'
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
@@ -862,6 +945,7 @@ jobs:
           path: ${{ runner.temp }}/rawlab-ci/cache/pip
       - name: Restore externalized asset cache
         id: assets-cache
+        if: runner.environment == 'github-hosted'
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
@@ -872,14 +956,6 @@ jobs:
         run: |
           python scripts/assets/prepare.py --group all
           if ($LASTEXITCODE -ne 0) { throw "Asset preparation failed: $LASTEXITCODE" }
-      # setup-dotnet installs into DOTNET_INSTALL_DIR, by default under Program Files, which a local
-      # runner's account cannot write; local runs use the slot's CI root, as the windows job does.
-      - name: Install .NET into the slot's CI root on local runners
-        if: runner.environment == 'self-hosted'
-        shell: pwsh
-        run: |
-          if (!$env:RAWLAB_CI_ROOT -or !(Test-Path $env:RAWLAB_CI_ROOT)) { throw 'Local Windows runners set RAWLAB_CI_ROOT in the runner .env.' }
-          "DOTNET_INSTALL_DIR=$env:RAWLAB_CI_ROOT\dotnet" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '8.0.x'
@@ -887,17 +963,6 @@ jobs:
         id: dep-archives-key
         shell: pwsh
         run: |
-          $ciRoot = Join-Path $env:RUNNER_TEMP 'rawlab-ci'
-          $env:PIP_CACHE_DIR = "$ciRoot\cache\pip"
-          $env:RAWLAB_SOURCE_ARCHIVE_CACHE = "$ciRoot\cache\rawlab-deps"
-          $env:RAWLAB_LENS_SOURCE_CACHE = "$ciRoot\cache\lens-sources"
-          $env:RAWLAB_HDR_SOURCE_CACHE = "$ciRoot\cache"
-          @(
-            "PIP_CACHE_DIR=$env:PIP_CACHE_DIR"
-            "RAWLAB_SOURCE_ARCHIVE_CACHE=$env:RAWLAB_SOURCE_ARCHIVE_CACHE"
-            "RAWLAB_LENS_SOURCE_CACHE=$env:RAWLAB_LENS_SOURCE_CACHE"
-            "RAWLAB_HDR_SOURCE_CACHE=$env:RAWLAB_HDR_SOURCE_CACHE"
-          ) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           python -m pip install -r scripts/ci/requirements.txt
           if ($LASTEXITCODE -ne 0) { throw 'Cannot install CI Python requirements.' }
           python scripts/ci/native_cache.py archives --platform windows --arch x86_64
@@ -910,14 +975,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot identify native dependency cache.' }
       - name: Restore native dependencies, or only look them up for a cold build
         id: native-cache
+        if: runner.environment == 'github-hosted'
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           key: ${{ steps.native-key.outputs.key }}
           path: ${{ steps.native-key.outputs.paths }}
           lookup-only: ${{ needs.changes.outputs.cold == 'true' }}
+      - name: Restore local native dependencies
+        id: native-local
+        if: runner.environment == 'self-hosted'
+        shell: pwsh
+        env:
+          CACHE_KEY: ${{ steps.native-key.outputs.key }}
+          CACHE_PATHS: ${{ steps.native-key.outputs.paths }}
+          COLD_BUILD: ${{ needs.changes.outputs.cold == 'true' }}
+        run: |
+          python scripts/ci/local_windows_cache.py restore --bucket native --key "$env:CACHE_KEY" --paths-env CACHE_PATHS --cold "$env:COLD_BUILD"
+          if ($LASTEXITCODE -ne 0) { throw "Local native cache restore failed: $LASTEXITCODE" }
       - name: Restore dependency archives
         id: dep-archives-cache
+        if: runner.environment == 'github-hosted'
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
@@ -928,6 +1006,7 @@ jobs:
           path: ${{ steps.dep-archives-key.outputs.path }}
       - name: Restore Cargo registry and git cache
         id: cargo-cache
+        if: runner.environment == 'github-hosted'
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
@@ -940,15 +1019,26 @@ jobs:
             ~/.cargo/git/db
       - name: Restore X3F Rust build cache
         id: x3f-rust-cache
+        if: runner.environment == 'github-hosted'
         continue-on-error: true
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           key: rawlab-x3f-rust-v1-${{ runner.os }}-${{ runner.environment == 'self-hosted' && 'local-' || '' }}1.99.1-${{ hashFiles('lutools/x3f-bridge/**') }}
           path: build/windows-native/core/x3f-rust
+      - name: Restore local X3F Rust build cache
+        id: x3f-rust-local
+        if: runner.environment == 'self-hosted'
+        shell: pwsh
+        env:
+          CACHE_KEY: rawlab-x3f-rust-v1-${{ runner.os }}-local-1.99.1-${{ hashFiles('lutools/x3f-bridge/**') }}
+          COLD_BUILD: ${{ needs.changes.outputs.cold == 'true' }}
+        run: |
+          python scripts/ci/local_windows_cache.py restore --bucket x3f-rust --key "$env:CACHE_KEY" --path build/windows-native/core/x3f-rust --cold "$env:COLD_BUILD"
+          if ($LASTEXITCODE -ne 0) { throw "Local X3F Rust cache restore failed: $LASTEXITCODE" }
       - name: Build current-source native prerequisites for batch-selection
         shell: pwsh
         env:
-          RAWLAB_CI_CACHE_HIT: ${{ needs.changes.outputs.cold != 'true' && steps.native-cache.outputs.cache-hit == 'true' }}
+          RAWLAB_CI_CACHE_HIT: ${{ needs.changes.outputs.cold != 'true' && (steps.native-cache.outputs.cache-hit == 'true' || steps.native-local.outputs.cache-hit == 'true') }}
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force build/ci, build/windows-batch-selection | Out-Null
@@ -959,10 +1049,16 @@ jobs:
           }
           try {
             Invoke-Checked git @('rev-parse', 'HEAD')
-            Invoke-Checked rustup @('toolchain', 'install', '1.99.1', '--profile', 'minimal')
+            $installedToolchains = & rustup toolchain list 2>$null
+            if ($LASTEXITCODE -ne 0 -or !($installedToolchains | Where-Object { $_ -like '1.99.1-*' })) {
+              Invoke-Checked rustup @('toolchain', 'install', '1.99.1', '--profile', 'minimal')
+            }
             Invoke-Checked python @('-m', 'pip', 'install', '-r', 'lutools/requirements-lutprep.txt')
-            $clang = Join-Path $env:RUNNER_TEMP 'rawlab-batch-libclang'
-            Invoke-Checked python @('-m', 'pip', 'install', '--target', $clang, 'libclang==18.1.1')
+            $clang = $env:RAWLAB_CI_LIBCLANG_DIR
+            if (!(Test-Path "$clang/clang/native/libclang.dll")) {
+              if (Test-Path $clang) { Remove-Item -Recurse -Force $clang }
+              Invoke-Checked python @('-m', 'pip', 'install', '--target', $clang, 'libclang==18.1.1')
+            }
             $env:LIBCLANG_PATH = "$clang/clang/native"
             $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
             $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -975,7 +1071,7 @@ jobs:
             $python = (Get-Command python).Source
             Invoke-Checked cmake @('-S', 'RawLabWindows/native', '-B', 'build/windows-native', '-A', 'x64', '-DBUILD_TESTING=ON', '-DSONY2FUJI_TEST_PORTABLE_HDR=ON', '-DRAWLAB_COLLECT_X3F_LICENSES=OFF', "-DPython3_EXECUTABLE=$python")
             Invoke-Checked python @('scripts/ci/check_ctest_inventory.py', '--build-dir', 'build/windows-native', '--ci-label', 'ci_windows', '--platform', 'windows', '--skip-orphan-check')
-            Invoke-Checked cmake @('--build', 'build/windows-native', '--config', 'Release', '--target', 'sony2fuji', 'windows_display_image_tests', 'edit_pixel_golden_tests', 'hdr_portable_tests', 'd3d11_shader_tests', '--parallel', '4')
+            Invoke-Checked cmake @('--build', 'build/windows-native', '--config', 'Release', '--target', 'sony2fuji', 'windows_display_image_tests', 'edit_pixel_golden_tests', 'hdr_portable_tests', 'd3d11_shader_tests', '--parallel', $env:JOBS)
             $package = Join-Path $PWD 'build/windows-batch-selection'
             Copy-Item build/windows-native/core/Release/sony2fuji.dll, build/windows-native/Release/raw.dll $package
             $redist = Get-ChildItem "$vs/VC/Redist/MSVC" -Directory | Where-Object Name -Match '^\d+\.' | Sort-Object Name -Descending | Select-Object -First 1
@@ -1007,19 +1103,28 @@ jobs:
             Copy-Item build/windows-v08-results/summary.json build/ci/batch-selection-summary.json
           }
       - name: Save successful native dependencies
-        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.native-cache.outcome == 'success' && steps.native-cache.outputs.cache-hit != 'true'
+        if: success() && runner.environment == 'github-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.native-cache.outcome == 'success' && steps.native-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           key: ${{ steps.native-key.outputs.key }}
           path: ${{ steps.native-key.outputs.paths }}
+      - name: Save local native dependencies
+        if: success() && runner.environment == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.native-local.outcome == 'success' && steps.native-local.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          CACHE_KEY: ${{ steps.native-key.outputs.key }}
+          CACHE_PATHS: ${{ steps.native-key.outputs.paths }}
+        run: |
+          python scripts/ci/local_windows_cache.py save --bucket native --key "$env:CACHE_KEY" --paths-env CACHE_PATHS
+          if ($LASTEXITCODE -ne 0) { throw "Local native cache save failed: $LASTEXITCODE" }
       - name: Save dependency archives
-        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.dep-archives-cache.outcome == 'success' && steps.dep-archives-cache.outputs.cache-hit != 'true'
+        if: success() && runner.environment == 'github-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.dep-archives-cache.outcome == 'success' && steps.dep-archives-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           key: ${{ steps.dep-archives-key.outputs.key }}
           path: ${{ steps.dep-archives-key.outputs.path }}
       - name: Save Cargo registry and git cache
-        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.cargo-cache.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true'
+        if: success() && runner.environment == 'github-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.cargo-cache.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           key: rawlab-cargo-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-${{ hashFiles('lutools/x3f-bridge/Cargo.lock') }}
@@ -1028,19 +1133,27 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
       - name: Save X3F Rust build cache
-        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.x3f-rust-cache.outcome == 'success' && steps.x3f-rust-cache.outputs.cache-hit != 'true'
+        if: success() && runner.environment == 'github-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.x3f-rust-cache.outcome == 'success' && steps.x3f-rust-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           key: rawlab-x3f-rust-v1-${{ runner.os }}-${{ runner.environment == 'self-hosted' && 'local-' || '' }}1.99.1-${{ hashFiles('lutools/x3f-bridge/**') }}
           path: build/windows-native/core/x3f-rust
+      - name: Save local X3F Rust build cache
+        if: success() && runner.environment == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.x3f-rust-local.outcome == 'success' && steps.x3f-rust-local.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          CACHE_KEY: rawlab-x3f-rust-v1-${{ runner.os }}-local-1.99.1-${{ hashFiles('lutools/x3f-bridge/**') }}
+        run: |
+          python scripts/ci/local_windows_cache.py save --bucket x3f-rust --key "$env:CACHE_KEY" --path build/windows-native/core/x3f-rust
+          if ($LASTEXITCODE -ne 0) { throw "Local X3F Rust cache save failed: $LASTEXITCODE" }
       - name: Save Python pip wheel cache
-        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.pip-cache.outcome == 'success' && steps.pip-cache.outputs.cache-hit != 'true'
+        if: success() && runner.environment == 'github-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.pip-cache.outcome == 'success' && steps.pip-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           key: rawlab-pip-v1-${{ runner.environment == 'self-hosted' && 'local-' || '' }}${{ runner.os }}-3.12-${{ hashFiles('scripts/ci/requirements.txt', 'lutools/requirements-lutprep.txt') }}-libclang-18.1.1
           path: ${{ runner.temp }}/rawlab-ci/cache/pip
       - name: Save externalized asset cache
-        if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.assets-cache.outcome == 'success' && steps.assets-cache.outputs.cache-hit != 'true'
+        if: success() && runner.environment == 'github-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.assets-cache.outcome == 'success' && steps.assets-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           key: rawlab-assets-v1-${{ runner.os }}-all-${{ hashFiles('Shared/assets-manifest.json') }}
