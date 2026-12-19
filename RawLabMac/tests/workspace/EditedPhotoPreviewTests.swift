@@ -617,7 +617,7 @@ import Observation
         check(editedExposureImg != nil && editedExposureImg !== uneditedImg && tile.edited && tile.adjustedThumbnail,
               "Tile updated to edited thumbnail after EditorModel save")
 
-        // 3. Finding 1: Reset All in EditorModel -> tile refreshes unedited -> wait for debounced .exact frame.
+        // 3. Reset All in EditorModel -> tile refreshes unedited -> wait for debounced .exact frame.
         let thumbInvBeforeReset = thumbnails.editedInvalidationCount
         let previewInvBeforeReset = previews.editedInvalidationCount
         guard case .prepared(let resetAll) = model.prepareReset(scope: .all) else {
@@ -670,7 +670,7 @@ import Observation
         check(rebuiltAfterUndo.thumbnail === uneditedImg && !rebuiltAfterUndo.edited,
               "Rebuilt tile after Undo to unmodified synchronously hits unedited thumbnail")
 
-        // 5. Finding 2: Import custom look via EditorModel, apply & save, render tile, then removeLook(id:).
+        // 5. Import custom look via EditorModel, apply & save, render tile, then removeLook(id:).
         let lutSource = workDir.appendingPathComponent("TestLook.cube")
         let lutText = "#Gamma:F-Log2 to Model Test\n#Gamut:F-Gamut to ITU-R BT.709\nLUT_3D_SIZE 2\n" +
             Array(repeating: "0.8 0.2 0.1\n", count: 8).joined()

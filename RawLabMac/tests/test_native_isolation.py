@@ -23,10 +23,8 @@ def calls(source, name):
 
 
 class NativeIsolation(unittest.TestCase):
-    # ------------------------------------------------------------------------
-    #  测试里的编辑模型必须指定外观、编辑记录、批量任务三个目录
-    #  缺一个就会写进用户真实的 edits.json 或批量任务记录
-    # ------------------------------------------------------------------------
+    # 测试里的编辑模型必须指定外观、编辑记录、批量任务三个目录；
+    # 缺一个就会写进用户真实的 edits.json 或批量任务记录。
     def test_editor_models_use_private_directories(self):
         # 自带 EditorModel 替身的测试不碰真实目录，跳过
         sources = [path for path in sorted((ROOT / "tests").rglob("*.swift")) if "class EditorModel" not in path.read_text()]

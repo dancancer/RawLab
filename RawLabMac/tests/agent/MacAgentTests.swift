@@ -186,7 +186,7 @@ struct MacAgentTests {
         )
         check(!safeJump.requiresConfirmation, "allows moderate adjustments without jump confirmation")
 
-        // Fix 1: mode == "diff" vs mode == "absolute" on checkLargeJump and sanitizeAndClampChangesWithReport
+        // mode == "diff" vs mode == "absolute" on checkLargeJump and sanitizeAndClampChangesWithReport
         var warmSettings = Adjustments()
         warmSettings.exposure = 1.8
         let diffJumpSafe = AgentV25ParameterMapper.checkLargeJump(
@@ -848,7 +848,7 @@ struct MacAgentTests {
         }
         check(model.agentController.windowID == "custom-win-99", "startAgentIpcServerIfNeeded honors passed windowID")
 
-        // Fix 4: offlineOnly blocks before triggering cloud upload consent modal
+        // offlineOnly blocks before triggering cloud upload consent modal
         model.agentController.settingsStore.offlineOnly = true
         model.agentController.settingsStore.providerKind = .openAICompatible
         model.agentController.settingsStore.endpointURL = "https://api.openai.com/v1"
@@ -892,7 +892,7 @@ struct MacAgentTests {
         let revokeResp = try JSONSerialization.jsonObject(with: await server.processJSONLine(revokeReq)) as! [String: Any]
         check(((revokeResp["error"] as? [String: Any])?["code"] as? Int) == -32010, "First takeover Deny returns user_revoked (-32010)")
 
-        // Fix 2: wire parity checks for get_state, render_preview (max_edge_px + mask_stack), get_scopes (skin_anchor), apply_edits without session_id + top-level mask_stack
+        // Wire parity checks for get_state, render_preview (max_edge_px + mask_stack), get_scopes (skin_anchor), apply_edits without session_id + top-level mask_stack
         let stateReq = try JSONSerialization.data(withJSONObject: [
             "jsonrpc": "2.0", "id": 21, "method": "get_state",
             "params": ["_auth": ["token": server.bearerToken], "window_id": "custom-win-99"],
@@ -947,7 +947,7 @@ struct MacAgentTests {
         check(((previewResult?["width"] as? Int) ?? 999) <= 128 && ((previewResult?["height"] as? Int) ?? 999) <= 128,
               "render_preview respects max_edge_px")
 
-        // Test takeover allowed -> locks all mutating controls (Fix 3), supports omitted session_id & top-level mask_stack (Fix 2)
+        // Test takeover allowed -> locks all mutating controls, supports omitted session_id & top-level mask_stack
         model.agentController.autoTakeoverDecisionForTesting = true
         let allowReq = try JSONSerialization.data(withJSONObject: [
             "jsonrpc": "2.0", "id": 3, "method": "apply_edits",
@@ -972,7 +972,7 @@ struct MacAgentTests {
         check(!model.canApplySettings && !model.canExport && !model.canUndoAdjustment && !model.canRedoAdjustment && !model.canResetAllAdjustments && !model.canAutoExposure,
               "canApplySettings, canExport, undo/redo, reset, and auto-exposure lock during takeover")
 
-        // Fix 3: photo switch and #784 assistant run blocked during active external takeover
+        // Photo switch and assistant run blocked during active external takeover
         model.open(photo) // should be ignored cleanly without crashing or changing session
         check(model.isAgentTakeoverLocked, "open(_:) is ignored during takeover")
         var assistantBlocked = false

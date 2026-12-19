@@ -12,7 +12,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# build.sh 用 lutools/cmake/generate_metal_libraries.py 把 HDRCanvas 的 metalSource 预编译进包（#903）。
+# build.sh 用 lutools/cmake/generate_metal_libraries.py 把 HDRCanvas 的 metalSource 预编译进包。
 # 假 xcrun：FAKE_METAL_MISSING=1 时表现为没有 Metal Toolchain；否则把源码原样包进 "metallib"，便于检查取到的内容。
 FAKE_METAL_XCRUN = r'''
 import os, sys

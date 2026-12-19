@@ -438,7 +438,7 @@ struct MacUISmokeRunner {
             try shot4.write(to: output.appendingPathComponent("04-recent-banner-\(suffix).png"))
             print("SAVED: 04-recent-banner-\(suffix).png (\(shot4.count) bytes)")
 
-            // 5. #784 Darkroom Assistant Sidebar (with 3-4 anchor chips, zero-write preview, Apply, Save Preset, Undo)
+            // 5. Darkroom Assistant Sidebar (with 3-4 anchor chips, zero-write preview, Apply, Save Preset, Undo)
             model.agentController.dismissRecentEditBanner()
             model.agentController.assistantSidebarOpen = true
             model.agentController.steps = [

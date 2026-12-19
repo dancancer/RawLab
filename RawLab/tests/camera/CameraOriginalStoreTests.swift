@@ -1224,10 +1224,7 @@ import Darwin
         try check(rollbackThrew && syncStore!.samplingCandidate(job: probeAfterRollback.id, item: probeAfterRollback.items[0].id) == nil,
                   "performBatch persist failure rolls back samplingCandidate indices")
 
-        // Prune jobA only? No, both jobA and jobB share origA; mark jobB as non-exported? Same digest.
-        // Instead verify when jobA & jobB are pruned vs retained: remove jobA by making jobB unprunable?
-        // Actually both jobA and jobB are complete and non-newest, so both prune if exportedContentIdentifiers has origA.digest.
-        // To test partial prune where jobA is pruned and jobB survives: make jobB an incremental anchor!
+        // Make jobB an incremental anchor so jobA is pruned while jobB survives.
         let incAnchor = try syncStore!.enqueue(
             device: identity, connectionKey: "sync", assets: [hitSnapshot],
             incremental: CameraIncrementalPlan(format: .raw, jpeg: CameraJPEGOptions(), boundary: nil, owner: UUID(),

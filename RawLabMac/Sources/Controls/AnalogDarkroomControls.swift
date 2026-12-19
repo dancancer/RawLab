@@ -87,7 +87,6 @@ struct MacAnalogDarkroomControls: View {
             }
 
             if diffusion.enabled {
-                // Filter Family
                 HStack(spacing: 6) {
                     Text(L10n.text("滤镜系列"))
                         .font(.system(size: 11))
@@ -116,7 +115,6 @@ struct MacAnalogDarkroomControls: View {
                     .accessibilityIdentifier("analog.diffusion.family")
                 }
 
-                // Filter Grade / Preset
                 if !presets.isEmpty || !diffusion.preset.isEmpty {
                     HStack(spacing: 6) {
                         Text(L10n.text("档位"))
@@ -144,7 +142,6 @@ struct MacAnalogDarkroomControls: View {
                     }
                 }
 
-                // Intensity (0% - 300%)
                 ParameterRow(
                     title: L10n.text("柔光强度"),
                     value: Binding(
@@ -163,7 +160,6 @@ struct MacAnalogDarkroomControls: View {
                     compact: true
                 )
 
-                // EXIF focal readout
                 HStack(spacing: 4) {
                     Image(systemName: "camera.aperture").font(.system(size: 10)).foregroundStyle(.secondary)
                     if let manual = diffusion.focalMm {

@@ -1228,7 +1228,7 @@ struct EditorCoordinatorTests {
         check(!coordinator.settings.rawDetail, "Disabled RAW detail toggle ignores setRawDetail(true)")
         coordinator.settings.aiDenoiseEnabled = false
 
-        // 4. Draft lock & busy lock disable both picker and toggle (Review Focus 5)
+        // 4. Draft lock & busy lock disable both picker and toggle
         coordinator.selectEditorTool(.geometry)
         check(coordinator.isEditorDraftActive &&
               !coordinator.canChangeProcessingVersion &&
@@ -1263,7 +1263,7 @@ struct EditorCoordinatorTests {
               backend.previewUpdates.last?.quality == .final,
               "Switching to v3 saves v3+detail-on and requests final preview")
 
-        // 6. Visibility exclusions (Review Focus 3): v1, v2, HDR editing, X3F (normal & legacy), raster
+        // 6. Visibility exclusions: v1, v2, HDR editing, X3F (normal & legacy), raster
         coordinator.selectProcessingVersion(.legacy)
         check(coordinator.showsProcessingVersionPicker && !coordinator.showsRawDetailToggle,
               "v1 hides RAW detail toggle")

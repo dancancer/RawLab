@@ -51,7 +51,6 @@ extension MacAnalogDarkroomControls {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                // Stock Picker grouped by chemistry
                 HStack(spacing: 6) {
                     Text(L10n.text("胶卷"))
                         .font(.system(size: 11))
@@ -101,7 +100,6 @@ extension MacAnalogDarkroomControls {
                     .accessibilityIdentifier("analog.film.stock")
                 }
 
-                // Film Format (coupled to Selwyn grain pitch & amplitude + halation radius)
                 let formatChoices = AnalogFilmFormat.uiCases.contains(film.format)
                     ? AnalogFilmFormat.uiCases
                     : AnalogFilmFormat.uiCases + [film.format]
@@ -128,7 +126,6 @@ extension MacAnalogDarkroomControls {
                     .accessibilityIdentifier("analog.film.format")
                 }
 
-                // Output Mode (Darkroom Print vs Negative Scan)
                 HStack(spacing: 6) {
                     Text(L10n.text("输出模式"))
                         .font(.system(size: 11))
@@ -152,7 +149,6 @@ extension MacAnalogDarkroomControls {
                 }
 
                 if film.outputMode == .print {
-                    // Print Profile
                     HStack(spacing: 6) {
                         Text(L10n.text("印片纸"))
                             .font(.system(size: 11))
@@ -183,7 +179,6 @@ extension MacAnalogDarkroomControls {
                     negativeScanSection
                 }
 
-                // Strength
                 ParameterRow(
                     title: L10n.text("胶片强度"),
                     value: Binding(
@@ -202,7 +197,6 @@ extension MacAnalogDarkroomControls {
                     compact: true
                 )
 
-                // Emulsion Halation Quick Control
                 Toggle(L10n.text("乳剂物理光晕 (Halation)"), isOn: Binding(
                     get: { film.halation.enabled },
                     set: { on in
@@ -234,7 +228,6 @@ extension MacAnalogDarkroomControls {
                     )
                 }
 
-                // 3-Way Coupled Grain Quick Control
                 Toggle(L10n.text("物理联动颗粒（画幅 × ISO × 曝光）"), isOn: Binding(
                     get: { film.grain.enabled },
                     set: { on in
@@ -275,7 +268,6 @@ extension MacAnalogDarkroomControls {
                     }
                 }
 
-                // Advanced Darkroom Drawer
                 filmAdvancedDrawer(isExpanded: showAdvanced)
             }
         }

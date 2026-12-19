@@ -14,13 +14,11 @@ final class MaskCanvasGestureSession {
     var lastOutputNorm: CGPoint
     var didMutateDraft = false
 
-    // Brush stroke state
     var rawBrushPoints: [LocalMaskPoint] = []
     var brushTargetLayerID: String?
     var brushTargetComponentID: String?
     var brushBaseStrokes: [LocalMaskBrushStroke] = []
 
-    // Spot heal state
     var createdSpotID: String?
     var rawSpotPoints: [SpotHealPoint] = []
     var spotIsStroke = false

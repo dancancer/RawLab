@@ -832,7 +832,6 @@ struct AdjustmentHistoryModelTests {
         try check(settings.processing == .v4 && settings.rawDetail,
                   "never-edited RAW defaults to processing v4 with RAW detail on")
 
-        // Turn RAW detail off and commit
         settings.rawDetail = false
         model.queueSettingsSave(settings)
         try check(model.saveCurrentSettings(settings) &&
@@ -851,7 +850,7 @@ struct AdjustmentHistoryModelTests {
                   model.adjustmentSession?.transactions.count == 2,
                   "switching to v3 saves v3+detail-on and records a second history transaction")
 
-        // Undo v4->v3 restores v4 with previous rawDetail == false (Review Focus 2)
+        // Undo v4->v3 restores v4 with previous rawDetail == false
         let undoPicker = model.performAdjustmentHistory(undo: true)
         try check(undoPicker.count == 1 && undoPicker[0].status == .applied &&
                   model.adjustmentRestoredSettings?.processing == .v4 &&
@@ -860,7 +859,6 @@ struct AdjustmentHistoryModelTests {
                   store.state(for: identity)?.settings.rawDetail == false,
                   "undo after picker v4->v3 restores v4 with previous rawDetail off")
 
-        // Second undo restores default (v4 + detail on) and removes persisted record
         let undoDetail = model.performAdjustmentHistory(undo: true)
         try check(undoDetail.count == 1 && undoDetail[0].status == .applied &&
                   model.adjustmentRestoredSettings?.processing == .v4 &&
@@ -868,7 +866,6 @@ struct AdjustmentHistoryModelTests {
                   store.state(for: identity) == nil,
                   "second undo restores v4 with rawDetail on and removes record")
 
-        // Redo restores v4+off, then v3+on
         let redoDetail = model.performAdjustmentHistory(undo: false)
         try check(redoDetail.count == 1 && redoDetail[0].status == .applied &&
                   model.adjustmentRestoredSettings?.processing == .v4 &&
@@ -880,7 +877,6 @@ struct AdjustmentHistoryModelTests {
                   model.adjustmentRestoredSettings?.rawDetail == true,
                   "second redo restores v3 with rawDetail on")
 
-        // Saved v3 stays v3 when read back (Review Focus 4)
         let savedV3 = try store.readState(for: identity, isX3f: false)
         try check(savedV3.state?.settings.processing == .v3 && savedV3.state?.settings.rawDetail == true,
                   "saved v3 photo stays v3 when read back")
@@ -907,7 +903,6 @@ struct AdjustmentHistoryModelTests {
                       "never-edited real RAW opens as processing v4 with RAW detail on")
             let initialKey = realModel.comparisonReferenceKey
 
-            // Turn RAW detail off, save, and render preview
             var current = initial
             current.rawDetail = false
             realModel.queueSettingsSave(current)
@@ -924,7 +919,6 @@ struct AdjustmentHistoryModelTests {
                       realModel.comparisonReferenceKey?.rawDetail == false,
                       "real RAW v4+detail-off renders preview and updates comparison reference key")
 
-            // Switch v4+off -> v3, save, render preview, and export JPEG (Review Focus 1)
             current.processing = .v3
             try check(current.rawDetail, "real RAW v4+off -> v3 resets rawDetail to on")
             realModel.queueSettingsSave(current)
@@ -954,14 +948,12 @@ struct AdjustmentHistoryModelTests {
             )
             try check(!jpegData.isEmpty, "next JPEG export after v4+off -> v3 succeeds")
 
-            // Undo v4->v3 restores v4+off on real RAW (Review Focus 2)
             let realUndo = realModel.performAdjustmentHistory(undo: true)
             try check(realUndo.count == 1 && realUndo[0].status == .applied &&
                       realModel.adjustmentRestoredSettings?.processing == .v4 &&
                       realModel.adjustmentRestoredSettings?.rawDetail == false,
                       "real RAW undo after picker v4->v3 restores v4 with rawDetail off")
 
-            // Redo back to v3, then reopen in a fresh ViewModel -> stays v3 (Review Focus 4)
             _ = realModel.performAdjustmentHistory(undo: false)
             let reopenedModel = RawEditorViewModel(editPersistence: realStore)
             var reopenedSettings: RawSettings?

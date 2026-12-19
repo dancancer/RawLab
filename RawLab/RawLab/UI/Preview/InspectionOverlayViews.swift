@@ -140,7 +140,6 @@ final class InspectionReticleView: UIView {
             ctx.addLine(to: CGPoint(x: center.x, y: center.y + tickOuter))
         }
 
-        // Pass 1: crisp dark halo underneath
         ctx.saveGState()
         ctx.setStrokeColor(UIColor.black.withAlphaComponent(0.85).cgColor)
         ctx.setLineWidth(3.0)
@@ -159,7 +158,6 @@ final class InspectionReticleView: UIView {
         ))
         ctx.restoreGState()
 
-        // Pass 2: bright yellow optical reticle foreground
         ctx.saveGState()
         ctx.setStrokeColor(UIColor.systemYellow.cgColor)
         ctx.setLineWidth(1.4)

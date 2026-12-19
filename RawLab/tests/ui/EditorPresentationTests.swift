@@ -8,9 +8,7 @@ struct EditorPresentationTests {
         print("PASS: \(message)")
     }
 
-    // ------------------------------------------------------------------------
-    //  选中工具的数值徽标与参数行同一格式：德语用逗号作小数点，零不带正负号
-    // ------------------------------------------------------------------------
+    // 选中工具的数值徽标与参数行同一格式：德语用逗号作小数点，零不带正负号
     static func checkBadgeMatchesParameterRow() {
         for language in ["de", "en"] {
             UserDefaults.standard.register(defaults: [L10n.preferenceKey: language])

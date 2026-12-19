@@ -66,7 +66,7 @@ struct ViewportStateTests {
         model.draftBuffer = buffer
         model.draftPreviewBuffer = buffer
 
-        // Finding #4 + @Observable tracking: Initial SwiftUI evaluation (before .onAppear sets cache.key)
+        // @Observable tracking: Initial SwiftUI evaluation (before .onAppear sets cache.key)
         // must still subscribe to `masterRecipePreviews`, and opening panel while isBusy == true must resume when isBusy clears.
         final class ObservationFlag: @unchecked Sendable { var fired = false }
         let livePreviewObservation = ObservationFlag()
@@ -100,7 +100,7 @@ struct ViewportStateTests {
             return false
         }
 
-        // Finding #6: Stale key guard hides mismatched preview immediately, and closed-panel baseline update clears cache.
+        // Stale key guard hides mismatched preview immediately, and closed-panel baseline update clears cache.
         var rotated = RawSettings.default
         var geo = rotated.geometrySettings
         geo.quarterTurns = 1

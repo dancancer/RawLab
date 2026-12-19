@@ -40,9 +40,7 @@ private func approx(_ a: Double, _ b: Double, tol: Double = 1e-4) -> Bool {
     abs(a - b) <= tol
 }
 
-// ---------------------------------------------------------------------------
 // Divergence ledger (populated ONLY from observed red anchors)
-// ---------------------------------------------------------------------------
 private let maxKnownEditRecordDivergences = 0
 
 private let knownEditRecordDivergences: [String: EditRecordDivergence] = [:]

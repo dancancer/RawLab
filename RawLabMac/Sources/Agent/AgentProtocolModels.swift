@@ -902,7 +902,7 @@ public enum AgentV25ParameterMapper {
             let clamped = decoded.canonicalClamped()
             return clamped.isValid ? clamped : nil
         }
-        // Fallback: support simplified mask_stack layer descriptors used by Darkroom #784 fixtures
+        // Fallback: support simplified mask_stack layer descriptors
         if let dict = obj as? [String: Any], let rawLayers = dict["layers"] as? [[String: Any]] {
             var layers: [LocalMaskLayer] = []
             for (idx, layerDict) in rawLayers.prefix(LocalMaskLimits.maxLayers).enumerated() {
