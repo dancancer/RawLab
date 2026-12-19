@@ -286,6 +286,8 @@ val compileHostCameraJni by tasks.registering {
         File(repoRoot, "lutools/src/ffi/sony_ptpip_c.cpp"),
         File(repoRoot, "lutools/src/ffi/sony_ptpip_session_c.cpp"),
         File(repoRoot, "lutools/src/ffi/xmp_c.cpp"),
+        File(repoRoot, "lutools/src/core/tiff_metadata.cpp"),
+        File(repoRoot, "lutools/src/ffi/capture_metadata_c.cpp"),
         File(repoRoot, "lutools/src/core/inspection_overlay.cpp"),
     )
     val hostShimCpp = rootProject.file("tests/host_jni/host_blob_shim.cpp")
@@ -418,6 +420,7 @@ val compileHostCameraJni by tasks.registering {
             "-fPIC",
             "-Wall",
             "-Wextra",
+            "-DRAWLAB_TIFF_METADATA_NO_LIBRAW",
         ) + archFlags + listOf(
             "-I${includeDir.absolutePath}",
             "-I${srcDir.absolutePath}",

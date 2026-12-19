@@ -79,6 +79,7 @@ internal static class AbiLayoutChecks
         "sony2fuji_compile_hdr_camera_dcp",
         "sony2fuji_compute_histogram",
         "sony2fuji_detail_overlay_covers",
+        "sony2fuji_extract_capture_metadata_json",
         "sony2fuji_geometry_output_size",
         "sony2fuji_hdr_camera_ai_available",
         "sony2fuji_hdr_clear_session_cache",

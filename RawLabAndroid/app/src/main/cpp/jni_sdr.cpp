@@ -791,3 +791,23 @@ Java_com_rawlab_android_engine_NativeProcessor_nativeExtractEmbeddedThumbnail(
     return nullptr;
 #endif
 }
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_rawlab_android_engine_NativeProcessor_nativeExtractCaptureMetadataJson(
+    JNIEnv* env, jclass, jstring input) {
+    try {
+        if (!input) return nullptr;
+        UtfChars path(env, input);
+        if (!path.chars || !*path.chars) return nullptr;
+        DcpBlob jsonBlob;
+        const auto status = sony2fuji_extract_capture_metadata_json(path.chars, &jsonBlob.value);
+        if (status != SONY2FUJI_STATUS_OK || !jsonBlob.value.data || jsonBlob.value.size_bytes == 0) {
+            return nullptr;
+        }
+        const std::string text(static_cast<const char*>(jsonBlob.value.data), jsonBlob.value.size_bytes);
+        return newUtf8String(env, text.c_str());
+    } catch (...) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+    }
+    return nullptr;
+}

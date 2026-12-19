@@ -177,6 +177,174 @@ class ExportMetadataInstrumentedTest {
         } finally { input.delete(); output.delete() }
     }
 
+    @Test fun sourceWithCaptureTagsBeyondTheJavaHeapPreservesFullCaptureTagsPrivacyAndLensSerial() {
+        // #925：真实 IFD0 + ExifIFD + GPS IFD 放在 Java 堆上限之外的稀疏文件。
+        // 导出 JPEG/PNG 须经原生寻址保留完整拍摄标签，并严格遵守位置与序列号隐私开关（含 0xA435）。
+        val directory = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val input = File(directory, "metadata-tail-full.iiq")
+        val ifdOffset = Runtime.getRuntime().maxMemory() + (16L shl 20)
+        assumeTrue("heap too large for a 32-bit TIFF offset", ifdOffset < Int.MAX_VALUE - 4096)
+        writeSparseTailTiffWithFullMetadata(input, ifdOffset.toInt())
+        try {
+            for ((extension, format) in listOf("jpg" to Bitmap.CompressFormat.JPEG, "png" to Bitmap.CompressFormat.PNG)) {
+                val defaultOut = File(directory, "tail-default.$extension")
+                val fullOut = File(directory, "tail-full.$extension")
+                try {
+                    writeImage(defaultOut, format, 32, 24)
+                    ExportMetadata.preserve(input, defaultOut, includeLocation = false, includeSerialNumbers = false)
+                    val def = ExifInterface(defaultOut)
+                    assertEquals("Phase One", def.getAttribute(TAG_MAKE))
+                    assertEquals("IQ4 150MP", def.getAttribute(TAG_MODEL))
+                    assertEquals("2020:03:31 17:26:12", def.getAttribute(TAG_DATETIME))
+                    assertEquals("2020:03:31 17:26:12", def.getAttribute(TAG_DATETIME_ORIGINAL))
+                    assertEquals("2020:03:31 17:26:12", def.getAttribute(TAG_DATETIME_DIGITIZED))
+                    assertEquals("+08:00", def.getAttribute(TAG_OFFSET_TIME_ORIGINAL))
+                    assertEquals("123", def.getAttribute(TAG_SUBSEC_TIME_ORIGINAL))
+                    assertEquals(5.6, def.getAttributeDouble(TAG_F_NUMBER, 0.0), 1e-6)
+                    assertEquals(1.0 / 125, def.getAttributeDouble(TAG_EXPOSURE_TIME, 0.0), 1e-6)
+                    assertEquals("2", def.getAttribute(TAG_EXPOSURE_PROGRAM))
+                    assertEquals("100", def.getAttribute(TAG_PHOTOGRAPHIC_SENSITIVITY))
+                    assertEquals("1", def.getAttribute(TAG_SENSITIVITY_TYPE))
+                    assertEquals("100", def.getAttribute(TAG_STANDARD_OUTPUT_SENSITIVITY))
+                    assertEquals("1", def.getAttribute(TAG_LIGHT_SOURCE))
+                    assertEquals("450/10", def.getAttribute(TAG_FOCAL_LENGTH))
+                    assertEquals("1", def.getAttribute(TAG_WHITE_BALANCE))
+                    assertEquals("0", def.getAttribute(TAG_SCENE_CAPTURE_TYPE))
+                    assertEquals("1", def.getAttribute(TAG_CONTRAST))
+                    assertEquals("2", def.getAttribute(TAG_SATURATION))
+                    assertEquals("1", def.getAttribute(TAG_SHARPNESS))
+                    assertEquals("3", def.getAttribute(TAG_SUBJECT_DISTANCE_RANGE))
+                    assertEquals("000000004A4430313031383800009C81", def.getAttribute(TAG_IMAGE_UNIQUE_ID))
+                    assertEquals("Tail frame note", def.getAttribute(TAG_USER_COMMENT))
+                    assertEquals("RawLab", def.getAttribute(TAG_SOFTWARE))
+                    assertNull("$extension default must strip GPS", def.latLong)
+                    assertNull("$extension default must strip BodySerialNumber", def.getAttribute(TAG_BODY_SERIAL_NUMBER))
+                    assertNull("$extension default must strip CameraOwnerName", def.getAttribute(TAG_CAMERA_OWNER_NAME))
+                    assertNull("$extension default must strip 0xA435", readRawExifLensSerial(defaultOut))
+
+                    writeImage(fullOut, format, 32, 24)
+                    ExportMetadata.preserve(input, fullOut, includeLocation = true, includeSerialNumbers = true)
+                    val full = ExifInterface(fullOut)
+                    assertEquals("Phase One", full.getAttribute(TAG_MAKE))
+                    assertEquals("1", full.getAttribute(TAG_LIGHT_SOURCE))
+                    assertEquals("TAIL-OWNER", full.getAttribute(TAG_CAMERA_OWNER_NAME))
+                    assertEquals("TAIL-BODY-SN", full.getAttribute(TAG_BODY_SERIAL_NUMBER))
+                    assertEquals("TAIL-LENS-SN", readRawExifLensSerial(fullOut))
+                    val latLong = checkNotNull(full.latLong) { "$extension includeLocation=true must preserve GPS" }
+                    assertEquals(35.65, latLong[0], 0.01)
+                    assertEquals(139.74, latLong[1], 0.01)
+                } finally {
+                    defaultOut.delete()
+                    fullOut.delete()
+                }
+            }
+        } finally {
+            input.delete()
+        }
+    }
+
+    private fun writeSparseTailTiffWithFullMetadata(file: File, ifd0Offset: Int) {
+        data class Entry(val tag: Int, val type: Int, val count: Int, val payload: ByteArray)
+        fun le16(v: Int) = byteArrayOf((v and 0xFF).toByte(), ((v ushr 8) and 0xFF).toByte())
+        fun le32(v: Int) = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(v).array()
+        fun ascii(tag: Int, s: String): Entry {
+            val b = (s + "\u0000").toByteArray(Charsets.US_ASCII)
+            return Entry(tag, 2, b.size, b)
+        }
+        fun shortE(tag: Int, v: Int) = Entry(tag, 3, 1, le16(v))
+        fun longE(tag: Int, v: Int) = Entry(tag, 4, 1, le32(v))
+        fun rational(tag: Int, vararg pairs: Pair<Int, Int>): Entry {
+            val buf = ByteBuffer.allocate(pairs.size * 8).order(ByteOrder.LITTLE_ENDIAN)
+            for ((n, d) in pairs) { buf.putInt(n); buf.putInt(d) }
+            return Entry(tag, 5, pairs.size, buf.array())
+        }
+        fun buildIfd(base: Int, entries: List<Entry>): ByteArray {
+            val sorted = entries.sortedBy { it.tag }
+            val tableSize = 2 + sorted.size * 12 + 4
+            var dataOff = base + tableSize
+            val out = ByteArrayOutputStream()
+            val extra = ByteArrayOutputStream()
+            out.write(le16(sorted.size))
+            for (e in sorted) {
+                out.write(le16(e.tag))
+                out.write(le16(e.type))
+                out.write(le32(e.count))
+                if (e.payload.size <= 4) {
+                    val inline = ByteArray(4)
+                    System.arraycopy(e.payload, 0, inline, 0, e.payload.size)
+                    out.write(inline)
+                } else {
+                    out.write(le32(dataOff))
+                    extra.write(e.payload)
+                    dataOff += e.payload.size
+                    if ((dataOff and 1) != 0) { extra.write(0); dataOff++ }
+                }
+            }
+            out.write(le32(0))
+            out.write(extra.toByteArray())
+            return out.toByteArray()
+        }
+        val userComment = "ASCII\u0000\u0000\u0000Tail frame note".toByteArray(Charsets.US_ASCII)
+        val exifEntries = listOf(
+            rational(0x829A, 8000 to 1000000),
+            rational(0x829D, 560 to 100),
+            shortE(0x8822, 2),
+            shortE(0x8827, 100),
+            shortE(0x8830, 1),
+            longE(0x8831, 100),
+            ascii(0x9003, "2020:03:31 17:26:12"),
+            ascii(0x9004, "2020:03:31 17:26:12"),
+            ascii(0x9011, "+08:00"),
+            shortE(0x9208, 1),
+            rational(0x920A, 450 to 10),
+            Entry(0x9286, 7, userComment.size, userComment),
+            ascii(0x9291, "123"),
+            shortE(0xA403, 1),
+            shortE(0xA406, 0),
+            shortE(0xA408, 1),
+            shortE(0xA409, 2),
+            shortE(0xA40A, 1),
+            shortE(0xA40C, 3),
+            ascii(0xA420, "000000004A4430313031383800009C81"),
+            ascii(0xA430, "TAIL-OWNER"),
+            ascii(0xA431, "TAIL-BODY-SN"),
+            ascii(0xA435, "TAIL-LENS-SN"),
+        )
+        val gpsEntries = listOf(
+            Entry(0x0000, 1, 4, byteArrayOf(2, 3, 0, 0)),
+            ascii(0x0001, "N"),
+            rational(0x0002, 35 to 1, 39 to 1, 0 to 1),
+            ascii(0x0003, "E"),
+            rational(0x0004, 139 to 1, 44 to 1, 24 to 1),
+            Entry(0x0005, 1, 1, byteArrayOf(0)),
+            rational(0x0006, 250 to 10),
+            rational(0x0007, 12 to 1, 30 to 1, 45 to 1),
+            ascii(0x001D, "2020:03:31"),
+        )
+        fun makeIfd0(exifOff: Int, gpsOff: Int) = listOf(
+            ascii(0x010F, "Phase One"),
+            ascii(0x0110, "IQ4 150MP"),
+            longE(0x8769, exifOff),
+            longE(0x8825, gpsOff),
+        )
+        val probeIfd0 = buildIfd(ifd0Offset, makeIfd0(0, 0))
+        val exifOff = ifd0Offset + probeIfd0.size
+        val exifBlock = buildIfd(exifOff, exifEntries)
+        val gpsOff = exifOff + exifBlock.size
+        val gpsBlock = buildIfd(gpsOff, gpsEntries)
+        val ifd0Block = buildIfd(ifd0Offset, makeIfd0(exifOff, gpsOff))
+
+        RandomAccessFile(file, "rw").use { raf ->
+            raf.setLength(gpsOff.toLong() + gpsBlock.size + 64L)
+            raf.write(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                .put('I'.code.toByte()).put('I'.code.toByte()).putShort(42).putInt(ifd0Offset).array())
+            raf.seek(ifd0Offset.toLong())
+            raf.write(ifd0Block)
+            raf.write(exifBlock)
+            raf.write(gpsBlock)
+        }
+    }
+
     @Test fun wideGamutExportsSetUncalibratedExifColorSpaceAndTiffIsSkipped() {
         val directory = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val input = File(directory, "wide-gamut-source.jpg")

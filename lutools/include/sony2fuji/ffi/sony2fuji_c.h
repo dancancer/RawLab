@@ -3302,6 +3302,19 @@ sony2fuji_status sony2fuji_estimate_jpeg_file_size(
     sony2fuji_jpeg_size_estimate_result_v1* out_result
 );
 
+/* ── Source Capture Metadata Extraction (Read-Only, Bounded Seekable I/O) ─ */
+
+/* Extracts EXIF/GPS capture metadata from a RAW/DNG/TIFF/JPEG/PNG/WebP/RAF/CR3/HEIF
+   source file using bounded seekable I/O (never buffers full RAW files into memory)
+   as a UTF-8 JSON object mapping standard EXIF tag names (e.g. "Make", "Model",
+   "ExposureTime", "FNumber", "PhotographicSensitivity", "DateTimeOriginal",
+   "LensSerialNumber", "GPSLatitude") to EXIF-formatted string values.
+   Release *out_json_blob via sony2fuji_release_blob. */
+sony2fuji_status sony2fuji_extract_capture_metadata_json(
+    const char* input_path,
+    sony2fuji_blob* out_json_blob
+);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif
