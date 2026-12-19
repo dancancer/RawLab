@@ -1,4 +1,5 @@
 #include "gpu/photo_gpu.h"
+#include "gpu/photo_bands.h"
 #include "gpu/chroma_guided_strips.h"
 #include "gpu/denoise.h"
 #include "gpu/image_stats.h"
@@ -3878,13 +3879,19 @@ bool renderPhotoMetalImpl(
         const bool needAux1 = ((stages & kStageTexture) && textureActive) ||
             ((stages & kStagePostOptics) && sharpenV2Active);
         const bool needAux2 = (stages & kStagePostOptics) && sharpenV2Active;
-        // 复用少量缓冲区，避免驱动缓存每一带已释放的分配而累积驻留内存。
-        id<MTLBuffer> uploaded = makeBuffer(context.device, std::min(budget, size_t(srcHeight) * srcRowBytes));
-        id<MTLBuffer> a = makeBuffer(context.device, std::min(budget, size_t(workHeight) * workRowBytes));
-        id<MTLBuffer> b = resizeFirst ? makeBuffer(context.device, std::min(budget, size_t(workHeight) * workRowBytes)) : uploaded;
-        id<MTLBuffer> aux1 = needAux1 ? makeBuffer(context.device, std::min(budget, size_t(workHeight) * workRowBytes)) : nil;
-        id<MTLBuffer> aux2 = needAux2 ? makeBuffer(context.device, std::min(budget, size_t(workHeight) * workRowBytes)) : nil;
-        id<MTLBuffer> final = needsOutputResize ? makeBuffer(context.device, std::min(budget, size_t(dstHeight) * dstRowBytes)) : nil;
+#if TARGET_OS_IPHONE
+        const size_t bandBudget = budget;
+#else
+        const size_t bandBudget = sony2fuji::metalSdrBandBytes(
+            budget, std::max({srcRowBytes, workRowBytes, dstRowBytes}), halo);
+#endif
+        // 复用少量固定上限缓冲区，避免桌面 100 MP+ 图片按 1 GiB/缓冲分配最多 6 GiB 驻留内存。
+        id<MTLBuffer> uploaded = makeBuffer(context.device, std::min(bandBudget, size_t(srcHeight) * srcRowBytes));
+        id<MTLBuffer> a = makeBuffer(context.device, std::min(bandBudget, size_t(workHeight) * workRowBytes));
+        id<MTLBuffer> b = resizeFirst ? makeBuffer(context.device, std::min(bandBudget, size_t(workHeight) * workRowBytes)) : uploaded;
+        id<MTLBuffer> aux1 = needAux1 ? makeBuffer(context.device, std::min(bandBudget, size_t(workHeight) * workRowBytes)) : nil;
+        id<MTLBuffer> aux2 = needAux2 ? makeBuffer(context.device, std::min(bandBudget, size_t(workHeight) * workRowBytes)) : nil;
+        id<MTLBuffer> final = needsOutputResize ? makeBuffer(context.device, std::min(bandBudget, size_t(dstHeight) * dstRowBytes)) : nil;
         if (!uploaded || !a || !b || (needsOutputResize && !final) || (needAux1 && !aux1) || (needAux2 && !aux2)) {
             return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                 sony2fuji::GpuBackendFault::DeviceError,
@@ -3895,11 +3902,11 @@ bool renderPhotoMetalImpl(
             // ProcessingCancelled 由 renderPhotoMetal 外层重抛（不吞成 false），调用方丢弃整个输出。
             sony2fuji::checkProcessingCancellation();
             @autoreleasepool {
-                uint32_t rows = std::min<size_t>(dstHeight - row, budget / dstRowBytes);
+                uint32_t rows = std::min<size_t>(dstHeight - row, bandBudget / dstRowBytes);
                 auto work = range(row, rows, workHeight, dstHeight, halo);
                 auto upload = resizeFirst ? range(work.first, work.second - work.first, srcHeight, workHeight, 0) : work;
-                while (rows > 1 && (size_t(work.second - work.first) * workRowBytes > budget ||
-                       size_t(upload.second - upload.first) * srcRowBytes > budget)) {
+                while (rows > 1 && (size_t(work.second - work.first) * workRowBytes > bandBudget ||
+                       size_t(upload.second - upload.first) * srcRowBytes > bandBudget)) {
                     rows = (rows + 1) / 2;
                     work = range(row, rows, workHeight, dstHeight, halo);
                     upload = resizeFirst ? range(work.first, work.second - work.first, srcHeight, workHeight, 0) : work;
@@ -3907,7 +3914,7 @@ bool renderPhotoMetalImpl(
                 const size_t uploadBytes = size_t(upload.second - upload.first) * srcRowBytes;
                 const size_t workBytesLocal = size_t(work.second - work.first) * workRowBytes;
                 const size_t destinationBytes = size_t(rows) * dstRowBytes;
-                if (uploadBytes > budget || workBytesLocal > budget) {
+                if (uploadBytes > bandBudget || workBytesLocal > bandBudget) {
                     return failWith(sony2fuji::GpuFailureKind::Unsupported,
                         sony2fuji::GpuBackendFault::UnsupportedCapability,
                         "Image band exceeds Metal buffer limit");

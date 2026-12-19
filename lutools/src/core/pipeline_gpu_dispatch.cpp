@@ -6,6 +6,7 @@
 #include "core/pipeline_runtime.h"
 #include "core/pipeline_state.h"
 #include "core/pipeline_viewport_cache.h"
+#include "platform/hdr_image.h"
 #include "gpu/compute_denoise.h"
 #include "gpu/denoise.h"
 #include "gpu/filter_render_scope.h"
@@ -43,6 +44,8 @@ RenderStatus Pipeline::process(const RenderParams& params, OwnedPixelBuffer* out
         return processImpl(params, outBuffer);
     } catch (const ProcessingCancelled&) {
         return RenderStatus::Cancelled;
+    } catch (const hdr::Error& error) {
+        return recordAiError(error.status, error.what());
     } catch (const std::bad_alloc& error) {
         return recordAiError(RenderStatus::OutOfMemory, error.what());
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
@@ -70,6 +73,8 @@ RenderStatus Pipeline::processToImageData(const RenderParams& params, ImageData&
         return processImpl(params, nullptr, nullptr, nullptr, nullptr, &outImage);
     } catch (const ProcessingCancelled&) {
         return RenderStatus::Cancelled;
+    } catch (const hdr::Error& error) {
+        return recordAiError(error.status, error.what());
     } catch (const std::bad_alloc& error) {
         return recordAiError(RenderStatus::OutOfMemory, error.what());
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE

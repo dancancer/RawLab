@@ -4,6 +4,7 @@
 #include "atomic_output_transaction.h"
 #include "core/icc_profiles.h"
 #include "core/tiff_encoder.h"
+#include "core/sdr_memory_admission.h"
 #include "parallel_pixels.h"
 #include "processing_cancellation.h"
 #include "quantize_dither.h"
@@ -219,6 +220,10 @@ ErrorCode ImageEncoder::saveJPEG(
     try {
         const size_t pixelCount =
             static_cast<size_t>(image.width) * static_cast<size_t>(image.height);
+        admitSdrMemory(sdrFrameBytes(
+            static_cast<uint64_t>(image.width),
+            static_cast<uint64_t>(image.height),
+            3u));
         std::vector<uint8_t> data(pixelCount * 3);
 
         parallelRowRanges(image.height, image.width, [&](int firstRow, int lastRow) {
@@ -260,6 +265,8 @@ ErrorCode ImageEncoder::saveJPEG(
         }
     } catch (const ProcessingCancelled&) {
         throw;
+    } catch (const hdr::Error&) {
+        return ErrorCode::OutOfMemory;
     } catch (const std::bad_alloc&) {
         return ErrorCode::OutOfMemory;
     } catch (...) {
@@ -424,6 +431,8 @@ ErrorCode ImageEncoder::savePNG(
         if (staging.commit() != AtomicOutputStatus::Ok) return ErrorCode::IOError;
     } catch (const ProcessingCancelled&) {
         throw;
+    } catch (const hdr::Error&) {
+        return ErrorCode::OutOfMemory;
     } catch (const std::bad_alloc&) {
         return ErrorCode::OutOfMemory;
     } catch (...) {

@@ -8,6 +8,28 @@
 namespace sony2fuji {
 
 inline constexpr size_t kPhotoTileBytes = 16 * 1024 * 1024;
+inline constexpr size_t kMetalDesktopBandBytes = 32 * 1024 * 1024;
+
+// 分带工作缓冲上限与整幅常驻预算解耦：桌面 Metal 在 100 MP+ 图片上不再按 1 GiB/缓冲
+// 分配最多 6 个分带缓冲（最高 6 GiB）。实测 GFX100S/IQ4 上 32 MiB 处于速度-内存拐点（最多 192 MiB，
+// 16 MiB 在 151 MP 上因 halo 重算慢约 11%）；超宽单行或大 halo 时仅抬高到可容纳一行及 halo。
+inline constexpr size_t metalSdrBandBytes(
+    size_t residentBudgetBytes,
+    size_t maxRowBytes,
+    uint32_t haloRows,
+    size_t targetBandBytes = kMetalDesktopBandBytes
+) noexcept {
+    if (residentBudgetBytes == 0) return 0;
+    const size_t minRows = static_cast<size_t>(haloRows) * 2u + 4u;
+    size_t requiredBytes = targetBandBytes;
+    if (maxRowBytes > 0) {
+        const size_t rowNeed = (minRows > residentBudgetBytes / maxRowBytes)
+            ? residentBudgetBytes
+            : minRows * maxRowBytes;
+        requiredBytes = std::max(requiredBytes, rowNeed);
+    }
+    return std::min(residentBudgetBytes, requiredBytes);
+}
 
 struct PhotoBand {
     uint32_t rows, first, last;

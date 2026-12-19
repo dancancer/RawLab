@@ -10,6 +10,7 @@
 #include "sony2fuji/dcp_compiler.h"
 #include "preview_exposure.h"
 #include "photo_rendering.h"
+#include "core/sdr_memory_admission.h"
 #include "white_balance.h"
 #include "file_path.h"
 #include "parallel_pixels.h"
@@ -777,6 +778,21 @@ public:
         const bool sharpenSource = options.captureSharpening && !effectiveHalfSize && !replacement &&
             detail::captureSharpeningSource(bayerSource_, xTransSource_, fujiRotate_);
 
+        const auto& preSizes = rawProcessor_->imgdata.sizes;
+        if (preSizes.iwidth > 0 && preSizes.iheight > 0) {
+            const uint64_t decW = effectiveHalfSize
+                ? (static_cast<uint64_t>(preSizes.iwidth) + 1u) / 2u
+                : static_cast<uint64_t>(preSizes.iwidth);
+            const uint64_t decH = effectiveHalfSize
+                ? (static_cast<uint64_t>(preSizes.iheight) + 1u) / 2u
+                : static_cast<uint64_t>(preSizes.iheight);
+            const uint64_t demosaicBpp = (dualDemosaicApplies(options.bayerDemosaic) && !effectiveHalfSize) ? 24ull : 16ull;
+            try {
+                admitSdrMemory(sdrFrameBytes(decW, decH, demosaicBpp));
+            } catch (const hdr::Error&) {
+                return ErrorCode::OutOfMemory;
+            }
+        }
         int width = 0, height = 0, channels = 0;
         float green = 0.0f;
         const ErrorCode runResult = runDcrawProcess(options, cameraWB, autoWB, customWB, multipliers,
@@ -874,6 +890,14 @@ public:
         const int flip = data.sizes.flip;
         output.width = (flip & 4) ? height : width;
         output.height = (flip & 4) ? width : height;
+        try {
+            admitSdrMemory(sdrFrameBytes(
+                static_cast<uint64_t>(output.width),
+                static_cast<uint64_t>(output.height),
+                sizeof(RGB)));
+        } catch (const hdr::Error&) {
+            return ErrorCode::OutOfMemory;
+        }
         output.pixels.resize(static_cast<size_t>(output.width)*output.height);
         ColorSpace target = options.outputAdobe ? ColorSpace::AdobeRGB :
             (options.outputAces ? ColorSpace::ACES2065_1 : ColorSpace::sRGB);
