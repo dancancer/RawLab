@@ -32,9 +32,23 @@ $files = [ordered]@{
 foreach ($path in @($python, $Config, $bash, $realBash)) {
   if (!(Test-Path -LiteralPath $path)) { throw "Missing $path" }
 }
-& icacls $Root /setowner Administrators /T /C | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "icacls /setowner failed on $Root" }
-& icacls $Root /inheritance:r /grant:r 'Administrators:(OI)(CI)F' 'SYSTEM:(OI)(CI)F' "${Account}:(OI)(CI)RX" | Out-Null
+foreach ($dir in @($Root, (Join-Path $Root 'python'))) {
+  if ((Get-Item -LiteralPath $dir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw "$dir must not be a symbolic link or junction"
+  }
+}
+# Replace $Root's DACL cleanly first (stripping inherited and any stale explicit non-admin ACEs)
+# using locale-independent SIDs (*S-1-5-32-544 Administrators, *S-1-5-18 SYSTEM), then copy files,
+# reset inherited ACLs across all children (including pre-existing $Root\python), and finally set
+# ownership on $Root and every installed file to Administrators.
+$adminSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'
+$inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+$cleanAcl = New-Object System.Security.AccessControl.DirectorySecurity
+$cleanAcl.SetAccessRuleProtection($true, $false)
+$cleanAcl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+  $adminSid, 'FullControl', $inherit, 'None', 'Allow')))
+Set-Acl -LiteralPath $Root -AclObject $cleanAcl
+& icacls $Root /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' "${Account}:(OI)(CI)RX" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "icacls failed on $Root" }
 $retired = Join-Path $Root 'job-started.ps1'
 if (Test-Path -LiteralPath $retired) {
@@ -52,6 +66,10 @@ foreach ($entry in $files.GetEnumerator()) {
 }
 $hookBytes = [System.IO.File]::ReadAllBytes((Join-Path $Root 'job-started-windows.sh'))
 if ($hookBytes -contains 13) { throw 'job-started-windows.sh must use LF line endings, not CRLF' }
+& icacls "$Root\*" /reset /T /C | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "icacls /reset failed under $Root" }
+& icacls $Root /setowner '*S-1-5-32-544' /T /C | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "icacls /setowner failed on $Root" }
 # Task Scheduler stores the password to start the task without a logon; RawLab never sees it.
 $credential = Get-Credential -UserName $Account -Message 'Password of the CI account'
 $launcher = Join-Path $Root 'jit_launcher.py'

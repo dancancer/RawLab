@@ -1064,7 +1064,13 @@ esac
         self.assertIn("'scripts\\ci\\jit\\job-started-windows.sh' = 'job-started-windows.sh'", installer)
         self.assertNotIn("'scripts\\ci\\jit\\job-started.ps1'", installer)
         self.assertIn("if ($Root -match '\\s')", installer)
-        self.assertIn("/setowner Administrators", installer)
+        self.assertIn("ReparsePoint", installer)
+        self.assertIn("SetAccessRuleProtection($true, $false)", installer)
+        self.assertIn("'*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F'", installer)
+        self.assertIn('icacls "$Root\\*" /reset /T /C', installer)
+        self.assertIn("icacls $Root /setowner '*S-1-5-32-544' /T /C", installer)
+        self.assertGreater(installer.index("/setowner '*S-1-5-32-544'"), installer.index("Copy-Item"),
+                           "/setowner must run after Copy-Item so copied files are admin-owned")
         self.assertIn("$retired = Join-Path $Root 'job-started.ps1'", installer)
         self.assertIn("if ($hookBytes -contains 13)", installer)
 

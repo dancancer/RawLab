@@ -93,7 +93,15 @@ GUARD_SCRIPT = "runner_job_guard.py"
 SHELL_DIRECTORY = "shell"
 WINDOWS_SHELL_DIRECTORY = "C:\\Program Files\\Git\\bin"
 WINDOWS_SHELL = "c:\\program files\\git\\bin\\bash.exe"
+WINDOWS_GIT_ROOT = "c:\\program files\\git"
+WINDOWS_GIT_USR = "c:\\program files\\git\\usr"
+WINDOWS_GIT_USR_BIN = "c:\\program files\\git\\usr\\bin"
 WINDOWS_REAL_SHELL = "c:\\program files\\git\\usr\\bin\\bash.exe"
+WINDOWS_GIT_HELPERS = (
+    WINDOWS_REAL_SHELL,
+    "c:\\program files\\git\\usr\\bin\\env.exe",
+    "c:\\program files\\git\\usr\\bin\\cygpath.exe",
+)
 # Well-known Windows administrative SIDs allowed to own or write the launcher, guard, hook and hook
 # shell: BUILTIN\Administrators, NT AUTHORITY\SYSTEM, NT SERVICE\TrustedInstaller. Built-in local
 # Administrator accounts (S-1-5-21-...-500) are also accepted by _is_windows_admin_sid().
@@ -105,12 +113,22 @@ WINDOWS_ADMIN_SIDS = frozenset({
 WINDOWS_CREATOR_OWNER_SID = "S-1-3-0"
 WINDOWS_INHERIT_ONLY_ACE = 0x08
 WINDOWS_ACCESS_ALLOWED_ACE_TYPE = 0x00
+WINDOWS_ACCESS_ALLOWED_CALLBACK_ACE_TYPE = 0x09
+WINDOWS_ACCESS_ALLOWED_ACE_TYPES = frozenset({
+    WINDOWS_ACCESS_ALLOWED_ACE_TYPE,
+    WINDOWS_ACCESS_ALLOWED_CALLBACK_ACE_TYPE,
+})
+# ACCESS_DENIED_ACE, ACCESS_DENIED_OBJECT_ACE, ACCESS_DENIED_CALLBACK_ACE,
+# ACCESS_DENIED_CALLBACK_OBJECT_ACE; any other non-allow ACE type fails closed.
+WINDOWS_ACCESS_DENIED_ACE_TYPES = frozenset({0x01, 0x06, 0x0A, 0x0C})
+WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
+WINDOWS_INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF
 # Any NTFS permission that lets an account replace, modify, delete, or change ownership/ACL of a
 # file or directory: GENERIC_ALL, GENERIC_WRITE, WRITE_OWNER, WRITE_DAC, DELETE,
-# FILE_WRITE_ATTRIBUTES, FILE_WRITE_EA, FILE_APPEND_DATA/FILE_ADD_SUBDIRECTORY,
-# FILE_WRITE_DATA/FILE_ADD_FILE.
+# FILE_WRITE_ATTRIBUTES, FILE_DELETE_CHILD, FILE_WRITE_EA,
+# FILE_APPEND_DATA/FILE_ADD_SUBDIRECTORY, FILE_WRITE_DATA/FILE_ADD_FILE.
 WINDOWS_WRITE_MASK = (0x10000000 | 0x40000000 | 0x00080000 | 0x00040000 | 0x00010000
-                      | 0x00000100 | 0x00000010 | 0x00000004 | 0x00000002)
+                      | 0x00000100 | 0x00000040 | 0x00000010 | 0x00000004 | 0x00000002)
 # What the runner itself looks up on the jobs' PATH before the job-started hook has run: the hook's
 # shell, and tar, with which the worker unpacks the job's actions during "Set up job". Each must be
 # the root-owned link of that name in the shell folder (install-mini-owner.sh: shell/bash ->
@@ -386,14 +404,19 @@ def hook_problems(hook_wrapper, windows):
     """Why this job-started hook path must not be used; empty when safe.
 
     A .ps1 hook is refused: runner v2.339.1 invokes `pwsh -command` without `-NoProfile`, which
-    executes CI-writable PowerShell profile scripts before the guard runs. Only a .sh hook runs
-    under a non-interactive shell that reads no startup files.
+    executes CI-writable PowerShell profile scripts before the guard runs. Only an exact lowercase
+    `.sh` hook (HostContext.GetDefaultShellForScript uses a case-sensitive C# switch) with no
+    whitespace (ScriptHandlerHelpers passes `-e {0}` unquoted) is accepted.
     """
+    text = str(hook_wrapper or "")
     paths = ntpath if windows else posixpath
-    extension = paths.splitext(str(hook_wrapper or ""))[1].lower()
+    problems = []
+    extension = paths.splitext(text)[1]
     if extension != ".sh":
-        return [f"job-started hook {hook_wrapper!r} must end with .sh (refusing {extension or 'no extension'})"]
-    return []
+        problems.append(f"job-started hook {hook_wrapper!r} must end with .sh (refusing {extension or 'no extension'})")
+    if any(ch.isspace() for ch in text):
+        problems.append(f"job-started hook {hook_wrapper!r} must not contain whitespace")
+    return problems
 
 
 def _is_windows_admin_sid(sid):
@@ -403,7 +426,8 @@ def _is_windows_admin_sid(sid):
 def _windows_descriptor_problems(path, owner_sid, aces, current_sid=None):
     """Pure NTFS ownership/DACL check for `path`: must be admin-owned and non-writable by non-admin
     accounts (including the CI account). `aces` is a list of (ace_type, ace_flags, mask, sid) or
-    None when the object has a NULL DACL (grants Everyone full control)."""
+    None when the object has a NULL DACL (grants Everyone full control). Fails closed on any
+    unsupported non-deny ACE type."""
     problems = []
     if not owner_sid or not _is_windows_admin_sid(owner_sid) or (current_sid and owner_sid == current_sid):
         problems.append(f"{path} is not owned by an administrator ({owner_sid or 'unknown'})")
@@ -411,15 +435,80 @@ def _windows_descriptor_problems(path, owner_sid, aces, current_sid=None):
         problems.append(f"{path} has a null DACL (writable by everyone)")
         return problems
     for ace_type, ace_flags, mask, sid in aces:
-        if ace_type != WINDOWS_ACCESS_ALLOWED_ACE_TYPE or not (mask & WINDOWS_WRITE_MASK):
+        if ace_type in WINDOWS_ACCESS_DENIED_ACE_TYPES:
+            continue
+        if ace_type not in WINDOWS_ACCESS_ALLOWED_ACE_TYPES:
+            problems.append(f"{path} has unsupported non-deny ACE type 0x{ace_type:02x}")
+            break
+        if not (mask & WINDOWS_WRITE_MASK):
             continue
         if _is_windows_admin_sid(sid):
             continue
         if sid == WINDOWS_CREATOR_OWNER_SID and (ace_flags & WINDOWS_INHERIT_ONLY_ACE):
             continue
-        problems.append(f"{path} grants write access to non-admin SID {sid}")
+        problems.append(f"{path} grants write access to non-admin SID {sid or 'unknown'}")
         break
     return problems
+
+
+def _is_windows_reparse_point(path):
+    """Whether `path` is an NTFS symlink, directory junction or other reparse point."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetFileAttributesW.argtypes = (wintypes.LPCWSTR,)
+    kernel32.GetFileAttributesW.restype = wintypes.DWORD
+    attrs = int(kernel32.GetFileAttributesW(path))
+    if attrs == WINDOWS_INVALID_FILE_ATTRIBUTES:
+        raise OSError(ctypes.get_last_error(), f"GetFileAttributesW failed for {path}")
+    return bool(attrs & WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _windows_current_user_sid():
+    """Return the string SID of the current process's user account on Windows."""
+    import ctypes
+    from ctypes import wintypes
+
+    class SidAndAttributes(ctypes.Structure):
+        _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", wintypes.DWORD)]
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = (ctypes.c_void_p,)
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    advapi32.OpenProcessToken.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE))
+    advapi32.OpenProcessToken.restype = wintypes.BOOL
+    advapi32.GetTokenInformation.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                             ctypes.POINTER(wintypes.DWORD))
+    advapi32.GetTokenInformation.restype = wintypes.BOOL
+    advapi32.ConvertSidToStringSidW.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+    advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
+
+    token = wintypes.HANDLE()
+    if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)):  # TOKEN_QUERY
+        raise OSError(ctypes.get_last_error(), "OpenProcessToken failed")
+    try:
+        needed = wintypes.DWORD(0)
+        advapi32.GetTokenInformation(token, 1, None, 0, ctypes.byref(needed))  # TokenUser
+        if not needed.value:
+            raise OSError(ctypes.get_last_error(), "GetTokenInformation(TokenUser) size failed")
+        buf = ctypes.create_string_buffer(needed.value)
+        if not advapi32.GetTokenInformation(token, 1, buf, needed.value, ctypes.byref(needed)):
+            raise OSError(ctypes.get_last_error(), "GetTokenInformation(TokenUser) failed")
+        user = SidAndAttributes.from_buffer(buf)
+        text_ptr = ctypes.c_void_p()
+        if not advapi32.ConvertSidToStringSidW(user.Sid, ctypes.byref(text_ptr)):
+            raise OSError(ctypes.get_last_error(), "ConvertSidToStringSidW failed")
+        try:
+            return ctypes.wstring_at(text_ptr)
+        finally:
+            kernel32.LocalFree(text_ptr)
+    finally:
+        kernel32.CloseHandle(token)
 
 
 def _read_windows_security(path):
@@ -434,7 +523,7 @@ def _read_windows_security(path):
         _fields_ = [("AceType", ctypes.c_ubyte), ("AceFlags", ctypes.c_ubyte), ("AceSize", ctypes.c_ushort)]
 
     class AccessAllowedAce(ctypes.Structure):
-        _fields_ = [("Header", AceHeader), ("Mask", wintypes.DWORD), ("SidStart", wintypes.DWORD)]
+        _fields_ = [("Header", AceHeader), ("Mask", wintypes.DWORD), ("SidStart", ctypes.c_ubyte)]
 
     advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -484,25 +573,33 @@ def _read_windows_security(path):
             if not advapi32.GetAce(dacl_ptr, index, ctypes.byref(ace_ptr)):
                 raise OSError(ctypes.get_last_error(), f"GetAce failed for {path}")
             header = AceHeader.from_address(ace_ptr.value)
-            if header.AceType == WINDOWS_ACCESS_ALLOWED_ACE_TYPE:
+            if header.AceType in WINDOWS_ACCESS_ALLOWED_ACE_TYPES:
                 ace = AccessAllowedAce.from_address(ace_ptr.value)
                 sid = sid_to_string(ctypes.c_void_p(ace_ptr.value + AccessAllowedAce.SidStart.offset))
                 aces.append((header.AceType, header.AceFlags, int(ace.Mask), sid))
+            elif header.AceType not in WINDOWS_ACCESS_DENIED_ACE_TYPES:
+                # Preserve any unknown non-deny ACE so _windows_descriptor_problems fails closed.
+                aces.append((header.AceType, header.AceFlags, 0, ""))
         return owner_sid, aces
     finally:
         if sd_ptr.value:
             kernel32.LocalFree(sd_ptr)
 
 
-def _windows_acl_problems(path):
-    """Check on Windows that `path` exists, is admin-owned and is not writable by non-admin SIDs."""
+def _windows_acl_problems(path, current_sid=None):
+    """Check on Windows that `path` exists, is not a symlink/junction reparse point, is
+    admin-owned and is not writable by non-admin SIDs."""
     if not os.path.lexists(path):
         return [f"{path} is missing"]
     try:
+        if _is_windows_reparse_point(path):
+            return [f"{path} is a symbolic link or junction (reparse point)"]
         owner_sid, aces = _read_windows_security(path)
+        if current_sid is None:
+            current_sid = _windows_current_user_sid()
     except OSError as error:
         return [f"cannot verify permissions of {path}: {error}"]
-    return _windows_descriptor_problems(path, owner_sid, aces)
+    return _windows_descriptor_problems(path, owner_sid, aces, current_sid=current_sid)
 
 
 def hook_shell(path_value, windows, exists=os.path.lexists, isdir=os.path.isdir, tool="bash"):
@@ -546,10 +643,11 @@ def shell_problems(path, windows, shell_directory, uid=None, tool="bash", acl_ch
             return []
         problems = []
         checked = []
-        items = [path, shell_directory, WINDOWS_REAL_SHELL, ntpath.dirname(WINDOWS_REAL_SHELL)]
+        items = [path, shell_directory, WINDOWS_GIT_ROOT, WINDOWS_GIT_USR, WINDOWS_GIT_USR_BIN, *WINDOWS_GIT_HELPERS]
         if os.name == "nt":
-            resolved = os.path.realpath(path)
-            items.extend([resolved, ntpath.dirname(resolved)])
+            for binary in (path, *WINDOWS_GIT_HELPERS):
+                resolved = os.path.realpath(binary)
+                items.extend([resolved, ntpath.dirname(resolved)])
         for item in items:
             key = ntpath.normcase(item)
             if key in checked:
@@ -557,7 +655,7 @@ def shell_problems(path, windows, shell_directory, uid=None, tool="bash", acl_ch
             checked.append(key)
             problems.extend(check(item))
         if os.name == "nt" and not problems:
-            for binary in (path, WINDOWS_REAL_SHELL):
+            for binary in (path, *WINDOWS_GIT_HELPERS):
                 if not os.path.isfile(binary):
                     problems.append(f"{binary} is not an executable file")
         return problems
@@ -597,6 +695,11 @@ def check_installed(paths, uid=None, acl_check=None):
         problems = []
         checked_dirs = set()
         for path in paths:
+            directory = ntpath.dirname(path)
+            key = ntpath.normcase(directory)
+            if directory and key not in checked_dirs:
+                checked_dirs.add(key)
+                problems.extend(check(directory))
             if os.name == "nt":
                 try:
                     info = os.lstat(path)
@@ -606,11 +709,6 @@ def check_installed(paths, uid=None, acl_check=None):
                 if not stat.S_ISREG(info.st_mode):
                     problems.append(f"{path} is not a regular file")
             problems.extend(check(path))
-            directory = ntpath.dirname(path)
-            key = ntpath.normcase(directory)
-            if directory and key not in checked_dirs:
-                checked_dirs.add(key)
-                problems.extend(check(directory))
         return problems
     uid = os.getuid() if uid is None else uid
     problems = []
@@ -1009,8 +1107,10 @@ class Launcher:
         paths = _paths(self.config)
         here = paths.dirname(self.hook_wrapper)
         problems = hook_problems(self.hook_wrapper, windows)
-        problems += check_installed([os.path.abspath(__file__), self.hook_wrapper,
-                                     paths.join(here, GUARD_SCRIPT)], self.uid, acl_check=self.acl_check)
+        installed = [os.path.abspath(__file__), self.hook_wrapper, paths.join(here, GUARD_SCRIPT)]
+        if windows:
+            installed.append(paths.join(here, "python", "python.exe"))
+        problems += check_installed(installed, self.uid, acl_check=self.acl_check)
         problems += runner_tool_problems(self.shell_directory, windows, self.shell_directory, self.uid,
                                          acl_check=self.acl_check)
         if problems:

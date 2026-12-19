@@ -697,7 +697,7 @@ class FakeWindowsRunnerTreeTests(unittest.TestCase):
             "SHELLOPTS": "xtrace",
             "BASHOPTS": "extdebug",
             "PS4": "$(echo POISONED)",
-            "SSH_CLIENT": "192.168.88.248 12345 22",
+            "SSH_CLIENT": "192.0.2.1 12345 22",
             "MSYS": "error_start:calc.exe",
             "CYGWIN": "error_start:calc.exe",
         })
@@ -834,6 +834,21 @@ class FakeWindowsRunnerTreeTests(unittest.TestCase):
                 for marker in ("always-step", "hook-exit", "worker-exit", "root-continued"):
                     self.assertFalse(self.ran(marker), f"{marker} ran after {reason}: {output}")
                 self.assert_tree_gone(pid, output)
+        # Fallback without a pid file nested under an outer runner (Python missing): must stop only
+        # the inner Runner.Worker.exe + Runner.Listener.exe and leave the outer runner alive.
+        self._unlink_python()
+        pid, code, output = self.run_tree(outer=True, write_pid=False, RAWLAB_JIT_EXPECTATION=None)
+        self.assertIn("::error::Local runner guard did not accept this job", output)
+        self.assertFalse(self.profile_trap.exists(), f"fallback loaded PowerShell profile: {output}")
+        self.assertFalse(self.bash_trap.exists(), output)
+        for marker in ("always-step", "hook-exit", "worker-exit"):
+            self.assertFalse(self.ran(marker), f"{marker} ran after python-missing fallback: {output}")
+        self.assertNotEqual((self.out / "inner-listener-exit").read_text().strip(), "0", output)
+        self.assertEqual((self.out / "outer-worker-exit").read_text().strip(), "0",
+                         f"outer Windows Runner.Worker or Runner.Listener was stopped by fallback: {output}")
+        self.assertTrue(self.ran("root-continued"), output)
+        self.assertEqual(code, 0, output)
+        self.assert_tree_gone(pid, output)
         self._link_python()
 
     def test_the_windows_guard_sees_only_cleared_environment_and_isolated_mode(self):

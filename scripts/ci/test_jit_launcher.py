@@ -963,18 +963,20 @@ class WindowsHookLauncherTests(unittest.TestCase):
 
     def test_windows_launcher_rejects_ps1_hooks_everywhere(self):
         for bad_hook in ("C:\\RawLabJIT\\job-started.ps1", "C:\\RawLabJIT\\JOB-STARTED.PS1",
+                         "C:\\RawLabJIT\\job-started-windows.SH",
+                         "C:\\Program Files\\RawLabJIT\\job-started-windows.sh",
                          "C:\\RawLabJIT\\job-started.cmd", "C:\\RawLabJIT\\job-started"):
             with self.subTest(hook=bad_hook):
                 self.assertTrue(launcher.hook_problems(bad_hook, True))
-                with self.assertRaisesRegex(ValueError, r"\.sh"):
+                with self.assertRaisesRegex(ValueError, r"\.sh|whitespace"):
                     launcher.runner_files(self.WIN_CONFIG, self.WIN_DOC, bad_hook,
                                           "C:\\RawLabCI\\jit\\runners\\slot1.hook\\expected.json",
                                           "C:\\Program Files\\Git\\bin;C:\\Windows\\System32")
                 win = launcher.Launcher(self.WIN_CONFIG, hook_wrapper=bad_hook, acl_check=lambda _p: [])
-                with self.assertRaisesRegex(RuntimeError, r"\.sh"):
+                with self.assertRaisesRegex(RuntimeError, r"\.sh|whitespace"):
                     win.start(self.WIN_DOC)
                 with mock.patch.object(launcher, "hook_shell", return_value="C:\\Program Files\\Git\\bin\\bash.exe"), \
-                        self.assertRaisesRegex(RuntimeError, r"\.sh"):
+                        self.assertRaisesRegex(RuntimeError, r"\.sh|whitespace"):
                     win.serve()
         good_hook = "C:\\RawLabJIT\\job-started-windows.sh"
         self.assertEqual(launcher.hook_problems(good_hook, True), [])
@@ -991,16 +993,19 @@ class WindowsHookLauncherTests(unittest.TestCase):
         cleaned = launcher.child_environment({
             "SystemRoot": "C:\\Windows", "BASH_ENV": "C:\\ci\\evil.sh", "ENV": "C:\\ci\\evil.sh",
             "MSYS": "error_start:C:\\ci\\evil.exe", "CYGWIN": "error_start:C:\\ci\\evil.exe",
-            "POSIXLY_CORRECT": "1", "SSH_CLIENT": "192.168.88.248 22 22", "SSH2_CLIENT": "192.168.88.248 22 22",
+            "POSIXLY_CORRECT": "1", "SSH_CLIENT": "192.0.2.1 22 22", "SSH2_CLIENT": "192.0.2.1 22 22",
             "BASH_FUNC_foo%%": "() { :; }", "PATH": "C:\\ci", "PATHEXT": ".SH",
         })
         self.assertEqual(cleaned, {"SystemRoot": "C:\\Windows"})
 
     def test_windows_acl_descriptor_accepts_admin_only_and_rejects_ci_writable(self):
         allow = launcher.WINDOWS_ACCESS_ALLOWED_ACE_TYPE
+        allow_cb = launcher.WINDOWS_ACCESS_ALLOWED_CALLBACK_ACE_TYPE
+        deny = 0x01
         rx = 0x001200A9
         full = 0x001F01FF
         write_data = 0x00000002
+        delete_child = 0x00000040
         admin = "S-1-5-32-544"
         system = "S-1-5-18"
         trusted = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
@@ -1017,46 +1022,67 @@ class WindowsHookLauncherTests(unittest.TestCase):
             (allow, launcher.WINDOWS_INHERIT_ONLY_ACE, full, creator),
             (allow, 0, rx, users),
             (allow, 0, rx, ci_user),
+            (deny, 0, full, everyone),
+            (allow_cb, 0, rx, users),
         ]
         for owner in (admin, system, trusted, builtin_admin):
             with self.subTest(owner=owner):
                 self.assertEqual(launcher._windows_descriptor_problems("C:\\Program Files\\Git\\bin\\bash.exe",
-                                                                       owner, safe_aces), [])
-        for reason, owner, aces in (
-                ("CI account owns file", ci_user, safe_aces),
-                ("unknown owner", "", safe_aces),
-                ("null DACL", admin, None),
-                ("Users write access", admin, safe_aces + [(allow, 0, write_data, users)]),
-                ("Everyone full control", admin, safe_aces + [(allow, 0, full, everyone)]),
-                ("Authenticated Users write", admin, safe_aces + [(allow, 0, write_data, auth_users)]),
-                ("CI account write", admin, safe_aces + [(allow, 0, write_data, ci_user)]),
-                ("non-inherit-only CREATOR OWNER full", admin, [(allow, 0, full, admin), (allow, 0, full, creator)])):
+                                                                       owner, safe_aces, current_sid=ci_user), [])
+        for reason, owner, aces, current in (
+                ("CI account owns file", ci_user, safe_aces, ci_user),
+                ("current user owns file", builtin_admin, safe_aces, builtin_admin),
+                ("unknown owner", "", safe_aces, ci_user),
+                ("null DACL", admin, None, ci_user),
+                ("Users write access", admin, safe_aces + [(allow, 0, write_data, users)], ci_user),
+                ("Users FILE_DELETE_CHILD", admin, safe_aces + [(allow, 0, delete_child, users)], ci_user),
+                ("Callback Allow ACE write", admin, safe_aces + [(allow_cb, 0, write_data, users)], ci_user),
+                ("Unsupported object Allow ACE 0x05 fails closed", admin, safe_aces + [(0x05, 0, 0, "")], ci_user),
+                ("Unsupported callback object Allow ACE 0x0B fails closed", admin, safe_aces + [(0x0B, 0, 0, "")], ci_user),
+                ("Everyone full control", admin, safe_aces + [(allow, 0, full, everyone)], ci_user),
+                ("Authenticated Users write", admin, safe_aces + [(allow, 0, write_data, auth_users)], ci_user),
+                ("CI account write", admin, safe_aces + [(allow, 0, write_data, ci_user)], ci_user),
+                ("non-inherit-only CREATOR OWNER full", admin, [(allow, 0, full, admin), (allow, 0, full, creator)], ci_user)):
             with self.subTest(reason=reason):
                 self.assertTrue(launcher._windows_descriptor_problems("C:\\RawLabJIT\\job-started-windows.sh",
-                                                                       owner, aces), reason)
+                                                                       owner, aces, current_sid=current), reason)
 
     def test_windows_serve_and_job_path_reject_non_admin_hook_shell_or_install(self):
-        bad_shell = lambda p: [f"{p} grants write access to non-admin SID S-1-5-32-545"] if "git" in p.lower() else []
-        win = launcher.Launcher(self.WIN_CONFIG, hook_wrapper="C:\\RawLabJIT\\job-started-windows.sh",
-                                acl_check=bad_shell)
-        with mock.patch.object(launcher, "hook_shell", return_value="C:\\Program Files\\Git\\bin\\bash.exe"):
-            with self.assertRaisesRegex(RuntimeError, "non-admin SID"):
-                win.job_path(self.WIN_DOC)
-            with self.assertRaisesRegex(RuntimeError, "non-admin SID"):
-                win.serve()
-        bad_install = lambda p: [f"{p} is not owned by an administrator"] if "rawlabjit" in p.lower() else []
-        win_bad_install = launcher.Launcher(self.WIN_CONFIG, hook_wrapper="C:\\RawLabJIT\\job-started-windows.sh",
-                                            acl_check=bad_install)
-        with mock.patch.object(launcher, "hook_shell", return_value="C:\\Program Files\\Git\\bin\\bash.exe"), \
-                self.assertRaisesRegex(RuntimeError, "not owned by an administrator"):
-            win_bad_install.serve()
+        git_bin = launcher.WINDOWS_SHELL_DIRECTORY
+        # Every Git Bash parent/helper path must be checked by shell_problems().
+        for target in ("c:\\program files\\git", "c:\\program files\\git\\bin",
+                       "c:\\program files\\git\\usr", "c:\\program files\\git\\usr\\bin",
+                       "c:\\program files\\git\\bin\\bash.exe", "c:\\program files\\git\\usr\\bin\\bash.exe",
+                       "c:\\program files\\git\\usr\\bin\\env.exe", "c:\\program files\\git\\usr\\bin\\cygpath.exe"):
+            with self.subTest(git_target=target):
+                bad = lambda p, t=target: [f"{p} grants write access to non-admin SID S-1-5-32-545"] if p.lower() == t else []
+                self.assertTrue(launcher.shell_problems(f"{git_bin}\\bash.exe", True, git_bin, acl_check=bad), target)
+                win = launcher.Launcher(self.WIN_CONFIG, hook_wrapper="C:\\RawLabJIT\\job-started-windows.sh",
+                                        acl_check=bad)
+                with mock.patch.object(launcher, "hook_shell", return_value=f"{git_bin}\\bash.exe"):
+                    with self.assertRaisesRegex(RuntimeError, "non-admin SID"):
+                        win.job_path(self.WIN_DOC)
+                    with self.assertRaisesRegex(RuntimeError, "non-admin SID"):
+                        win.serve()
+        # serve() must also check python\python.exe, python\ directory, and reparse points.
+        for bad_path, msg in (
+                ("c:\\rawlabjit\\job-started-windows.sh", "not owned by an administrator"),
+                ("c:\\rawlabjit\\python\\python.exe", "not owned by an administrator"),
+                ("c:\\rawlabjit\\python", "symbolic link or junction (reparse point)")):
+            with self.subTest(install_target=bad_path):
+                bad = lambda p, t=bad_path, m=msg: [f"{p} {m}"] if p.lower() == t else []
+                win = launcher.Launcher(self.WIN_CONFIG, hook_wrapper="C:\\RawLabJIT\\job-started-windows.sh",
+                                        acl_check=bad)
+                with mock.patch.object(launcher, "hook_shell", return_value=f"{git_bin}\\bash.exe"), \
+                        self.assertRaisesRegex(RuntimeError, msg.split("(")[0].strip()):
+                    win.serve()
 
 
 @unittest.skipUnless(os.name == "nt", "Windows NTFS ACLs and Git Bash")
 class WindowsRealAclTests(unittest.TestCase):
-    """Real Win32 GetNamedSecurityInfoW verification on Windows hosts."""
+    """Real Win32 GetNamedSecurityInfoW + GetFileAttributesW verification on Windows hosts."""
 
-    def test_real_git_bash_passes_and_users_writable_directory_is_rejected(self):
+    def test_real_git_bash_passes_and_users_writable_directory_or_junction_is_rejected(self):
         git_bin = launcher.WINDOWS_SHELL_DIRECTORY
         bash = f"{git_bin}\\bash.exe"
         self.assertTrue(os.path.isfile(bash), f"Git for Windows bash must exist at {bash}")
@@ -1070,10 +1096,27 @@ class WindowsRealAclTests(unittest.TestCase):
             planted_bash.write_bytes(b"")
             planted_hook = Path(directory, "job-started-windows.sh")
             planted_hook.write_text("#!/bin/bash\nexit 0\n", encoding="ascii", newline="\n")
-            self.assertTrue(launcher._windows_acl_problems(directory))
-            self.assertTrue(launcher._windows_acl_problems(str(planted_bash)))
+            dir_problems = launcher._windows_acl_problems(directory)
+            bash_problems = launcher._windows_acl_problems(str(planted_bash))
+            self.assertTrue(any("S-1-5-32-545" in problem for problem in dir_problems), dir_problems)
+            self.assertTrue(any("S-1-5-32-545" in problem for problem in bash_problems), bash_problems)
             self.assertTrue(launcher.check_installed([str(planted_hook)]))
             self.assertTrue(launcher.shell_problems(str(planted_bash), True, directory))
+            # Directory junction (reparse point) must be rejected even if its target exists.
+            real_dir = Path(directory, "real-python")
+            real_dir.mkdir()
+            (real_dir / "python.exe").write_bytes(b"")
+            junction = Path(directory, "python")
+            link = subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(junction), str(real_dir)],
+                                  capture_output=True, text=True, timeout=30)
+            self.assertEqual(link.returncode, 0, link.stdout + link.stderr)
+            try:
+                junc_problems = launcher._windows_acl_problems(str(junction))
+                self.assertTrue(any("reparse point" in problem for problem in junc_problems), junc_problems)
+                self.assertTrue(any("reparse point" in problem
+                                    for problem in launcher.check_installed([str(junction / "python.exe")])))
+            finally:
+                subprocess.run(["cmd.exe", "/d", "/c", "rmdir", str(junction)], capture_output=True, timeout=30)
 
 
 if __name__ == "__main__":
