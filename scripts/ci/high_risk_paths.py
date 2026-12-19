@@ -28,14 +28,19 @@ HIGH_RISK_GLOBS: tuple[str, ...] = (
 )
 
 # Direct-child directories matching former CODEOWNERS `*shader*` globs.
-# Updated together in PR-7 when `lutools/src/gpu` moves to `lutools/src/backends/gpu`.
 D3D11_SHADER_DIRECTORIES: tuple[str, ...] = (
-    "lutools/src/gpu",
+    "lutools/src/backends/gpu/common",
+    "lutools/src/backends/gpu/metal",
+    "lutools/src/backends/gpu/gles",
+    "lutools/src/backends/gpu/d3d11",
     "lutools/src/analog/gpu",
 )
 
 HIGH_RISK_SHADER_GLOBS: tuple[str, ...] = (
-    "lutools/src/gpu/*shader*",
+    "lutools/src/backends/gpu/common/*shader*",
+    "lutools/src/backends/gpu/metal/*shader*",
+    "lutools/src/backends/gpu/gles/*shader*",
+    "lutools/src/backends/gpu/d3d11/*shader*",
     "lutools/src/analog/gpu/*shader*",
 )
 

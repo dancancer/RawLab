@@ -2,7 +2,7 @@
 #include "codecs/hdr/hdr_jpeg.h"
 #include "pipeline/hdr/hdr_pipeline.h"
 #include "codecs/raw/raw_processor_roi.h"
-#include "gpu/hdr_gpu.h"
+#include "backends/gpu/common/hdr_gpu.h"
 #include "codecs/hdr/hdr_image.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 #include "sony2fuji/raw_processor.h"

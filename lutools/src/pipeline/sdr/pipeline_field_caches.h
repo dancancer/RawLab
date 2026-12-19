@@ -12,7 +12,7 @@
 #include "pipeline/sdr/pipeline.h"
 #include "base/processing_cancellation.h"
 #include "domain/effects/wavelet_cache.h"
-#include "gpu/photo_gpu.h"
+#include "backends/gpu/common/photo_gpu.h"
 #include "sony2fuji/lens_correction.h"
 
 #include <cstdint>

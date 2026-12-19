@@ -1,4 +1,4 @@
-"""D3D11 backends in lutools allocate GPU memory only through gpu/d3d11_allocator.cpp (#933).
+"""D3D11 backends in lutools allocate GPU memory only through backends/gpu/common/d3d11_allocator.cpp (#933).
 
 The allocator records every buffer and texture in a per-device ledger so the execution planner's
 peak can be checked against what the backend really allocated. A direct ID3D11Device::Create*
@@ -15,15 +15,18 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 LUTOOLS_SRC = ROOT / "lutools/src"
 SOURCE_SUFFIXES = {".h", ".hpp", ".c", ".cc", ".cpp", ".mm"}
-ALLOCATOR = "lutools/src/gpu/d3d11_allocator.cpp"
+ALLOCATOR = "lutools/src/backends/gpu/common/d3d11_allocator.cpp"
 NOT_YET_ROUTED: dict[str, str] = {}
 EXTRA_ROUTED_FILES = (
     "RawLabWindows/Rendering/HDR/Native.cpp",
 )
 ROUTED_BACKENDS = (
-    "lutools/src/gpu/d3d11_photo.cpp",
-    "lutools/src/gpu/d3d11_hdr.cpp",
-    "lutools/src/gpu/d3d11_denoise.cpp",
+    "lutools/src/backends/gpu/d3d11/d3d11_denoise.cpp",
+    "lutools/src/backends/gpu/d3d11/d3d11_hdr_context.cpp",
+    "lutools/src/backends/gpu/d3d11/d3d11_hdr_surface.cpp",
+    "lutools/src/backends/gpu/d3d11/d3d11_photo_context.cpp",
+    "lutools/src/backends/gpu/d3d11/d3d11_photo_dispatch.cpp",
+    "lutools/src/backends/gpu/d3d11/d3d11_photo_surface.cpp",
     "lutools/src/analog/gpu/d3d11_analog.cpp",
     "RawLabWindows/Rendering/HDR/Native.cpp",
 )

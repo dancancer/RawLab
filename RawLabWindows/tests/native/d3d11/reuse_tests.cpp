@@ -1,4 +1,4 @@
-#include "gpu/compute_denoise.h"
+#include "backends/gpu/common/compute_denoise.h"
 #include "d3d11_test_hooks.h"
 #undef RGB
 #include <algorithm>

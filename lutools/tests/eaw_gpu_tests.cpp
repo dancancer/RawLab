@@ -1,7 +1,7 @@
 #include "domain/effects/wavelet_denoise.h"
-#include "gpu/compute_denoise.h"
-#include "gpu/denoise.h"
-#include "gpu/eaw_gpu.h"
+#include "backends/gpu/common/compute_denoise.h"
+#include "backends/gpu/common/denoise.h"
+#include "backends/gpu/common/eaw_gpu.h"
 #include "native_gpu_test_support.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 

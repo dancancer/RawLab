@@ -4,8 +4,8 @@
 #include <limits>
 #include <new>
 #ifdef SONY2FUJI_ENABLE_METAL
-#include "gpu/denoise.h"
-#include "gpu/metal_sharpen.h"
+#include "backends/gpu/common/denoise.h"
+#include "backends/gpu/metal/metal_sharpen.h"
 #endif
 
 #if defined(SONY2FUJI_ENABLE_CHROMA_DENOISE) || defined(SONY2FUJI_ENABLE_WAVELET_DENOISE)

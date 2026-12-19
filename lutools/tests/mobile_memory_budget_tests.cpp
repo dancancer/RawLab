@@ -12,11 +12,11 @@
 #endif
 
 #if defined(__APPLE__) && TARGET_OS_IPHONE && defined(SONY2FUJI_ENABLE_METAL) // gpu-portability: metal-only iOS os_proc_available_memory Metal exhaustion test
-#include "gpu/photo_gpu.h"
+#include "backends/gpu/common/photo_gpu.h"
 #endif
 
 #if defined(__ANDROID__) && defined(SONY2FUJI_ENABLE_GLES)
-#include "gpu/gles_photo.h"
+#include "backends/gpu/gles/gles_photo.h"
 #endif
 
 #include <cmath>

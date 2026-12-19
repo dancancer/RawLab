@@ -8,7 +8,7 @@
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "pipeline/sdr/pipeline.h"
 #include "codecs/raster/tiff_ifd.h"
-#include "gpu/d3d11_photo_shader.h"
+#include "backends/gpu/d3d11/d3d11_photo_shader.h"
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/common.h"
 #include "sony2fuji/dcp_look.h"

@@ -15,7 +15,7 @@
 #include "codecs/raw/raw_processor_roi.h"
 #include "codecs/raw/rendered_dng.h"
 #include "base/sha256.h"
-#include "gpu/hdr_gpu.h"
+#include "backends/gpu/common/hdr_gpu.h"
 #include "codecs/hdr/hdr_image.h"
 
 #include <algorithm>

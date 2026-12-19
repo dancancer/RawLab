@@ -1,7 +1,7 @@
 #import <Metal/Metal.h>
 #import <objc/runtime.h>
-#include "gpu/metal_stats.h"
-#include "gpu/photo_gpu.h"
+#include "backends/gpu/metal/metal_stats.h"
+#include "backends/gpu/common/photo_gpu.h"
 #include "metal_validation_support.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/gpu/lut_gpu.h"

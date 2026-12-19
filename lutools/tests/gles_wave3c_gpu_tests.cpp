@@ -1,11 +1,11 @@
 #define SONY2FUJI_GLES_VM_IMPLEMENT
 #include "gles_spirv_vm.h"
 
-#include "gpu/gles_photo.h"
-#include "gpu/compute_denoise.h"
-#include "gpu/denoise.h"
-#include "gpu/eaw_gpu.h"
-#include "gpu/lut_gpu_internal.h"
+#include "backends/gpu/gles/gles_photo.h"
+#include "backends/gpu/common/compute_denoise.h"
+#include "backends/gpu/common/denoise.h"
+#include "backends/gpu/common/eaw_gpu.h"
+#include "backends/gpu/common/lut_gpu_internal.h"
 #include "sony2fuji/gpu/lut_gpu.h"
 #include "sony2fuji/lut_parser.h"
 #include "domain/effects/chroma_denoise.h"

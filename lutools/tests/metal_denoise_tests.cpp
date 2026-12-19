@@ -1,4 +1,4 @@
-#include "gpu/denoise.h"
+#include "backends/gpu/common/denoise.h"
 #include "native_gpu_test_support.h"
 #include "domain/effects/wavelet_denoise.h"
 #include "domain/effects/chroma_denoise.h"

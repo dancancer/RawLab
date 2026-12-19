@@ -1,8 +1,8 @@
 #define SONY2FUJI_GLES_VM_IMPLEMENT
 #include "gles_spirv_vm.h"
 
-#include "gpu/hdr_gpu.h"
-#include "gpu/hdr_gpu_bands.h"
+#include "backends/gpu/common/hdr_gpu.h"
+#include "backends/gpu/common/hdr_gpu_bands.h"
 #include "domain/hdr/hdr_detail.h"
 #include "domain/hdr/hdr_display.h"
 #include "base/hdr_half.h"

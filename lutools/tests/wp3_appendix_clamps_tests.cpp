@@ -9,12 +9,12 @@
 #include "domain/effects/photo_sharpen_v2.h"
 #include "domain/effects/photo_spot_heal.h"
 #include "domain/recipe/render_params.h"
-#include "gpu/photo_gpu.h"
+#include "backends/gpu/common/photo_gpu.h"
 #ifdef SONY2FUJI_ENABLE_D3D11
-#include "gpu/d3d11_photo.h"
+#include "backends/gpu/d3d11/d3d11_photo.h"
 #endif
 #ifdef SONY2FUJI_ENABLE_GLES
-#include "gpu/gles_photo.h"
+#include "backends/gpu/gles/gles_photo.h"
 #endif
 
 #include <algorithm>

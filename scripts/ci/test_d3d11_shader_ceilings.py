@@ -34,13 +34,13 @@ TEST_SOURCE = "lutools/tests/d3d11_shader_tests.cpp"
 # two small vs/ps entries; they stay out of the lutools test (it must not depend on RawLabWindows sources)
 # and are covered by the hdr_display_shader_warp CTest.
 PRODUCTION_SOURCES = (
-    "lutools/src/gpu/d3d11_photo.cpp",
-    "lutools/src/gpu/d3d11_denoise.cpp",
-    "lutools/src/gpu/d3d11_hdr.cpp",
+    "lutools/src/backends/gpu/d3d11/d3d11_photo_context.cpp",
+    "lutools/src/backends/gpu/d3d11/d3d11_denoise.cpp",
+    "lutools/src/backends/gpu/d3d11/d3d11_hdr_context.cpp",
     "lutools/src/analog/gpu/d3d11_analog.cpp",
 )
 # Implements compileD3D11Shader on top of D3DCompile; its parameters are resolved at the callers above.
-COMPILER_SOURCES = ("lutools/src/gpu/d3d11_shader_cache.h",)
+COMPILER_SOURCES = ("lutools/src/backends/gpu/d3d11/d3d11_shader_cache.h",)
 # Compile sinks and the argument positions of their source name and entry point; D3DCompile2 takes the
 # same leading arguments as D3DCompile.
 SINKS = {"compileD3D11Shader": (0, 2), "D3DCompile": (2, 5), "D3DCompile2": (2, 5)}
@@ -381,16 +381,16 @@ class D3D11ShaderCeilingTableTests(unittest.TestCase):
         table = ceiling_table_entries(table_text)
         self.assertEqual(self.table_mismatch(production_entries(texts), table), [])
 
-        photo, analog = "lutools/src/gpu/d3d11_photo.cpp", "lutools/src/analog/gpu/d3d11_analog.cpp"
+        photo, analog = "lutools/src/backends/gpu/d3d11/d3d11_photo_context.cpp", "lutools/src/analog/gpu/d3d11_analog.cpp"
         atmo = '"RawLab atmo shader", kD3DAtmoShader'
         for path, call, entries in (
-            (photo, f'compileShaderEntry(newShader, {atmo}, "atmoNew");', [("RawLab atmo shader", "atmoNew")]),
+            (photo, f'compileShaderEntry(device.Get(), newShader, {atmo}, "atmoNew");', [("RawLab atmo shader", "atmoNew")]),
             (photo, 'const auto extra = compileD3D11Shader("RawLab new shader", source, "main", "cs_5_0", 0, checked);',
              [("RawLab new shader", "main")]),
             # 以下写法曾被误当成「类型名 + 函数声明」或因模板参数漏掉。
-            (photo, f'impl_->compileShaderEntry(newShader, {atmo}, "atmoArrow");', [("RawLab atmo shader", "atmoArrow")]),
-            (photo, f'this->compileShaderEntry(newShader, {atmo}, "atmoThis");', [("RawLab atmo shader", "atmoThis")]),
-            (photo, f'if (ready) {{}} else compileShaderEntry(newShader, {atmo}, "atmoElse");',
+            (photo, f'impl_->compileShaderEntry(device.Get(), newShader, {atmo}, "atmoArrow");', [("RawLab atmo shader", "atmoArrow")]),
+            (photo, f'this->compileShaderEntry(device.Get(), newShader, {atmo}, "atmoThis");', [("RawLab atmo shader", "atmoThis")]),
+            (photo, f'if (ready) {{}} else compileShaderEntry(device.Get(), newShader, {atmo}, "atmoElse");',
              [("RawLab atmo shader", "atmoElse")]),
             (analog, 'ok = ok && compileCS(dev, hlsl, "KERNEL_AND", andCs);', [("KERNEL_AND", "main")]),
             (analog, 'if (compileCS(dev, hlsl, "KERNEL_IF_A", aCs) && compileCS(dev, hlsl, "KERNEL_IF_B", bCs)) {}',
@@ -428,12 +428,12 @@ class D3D11ShaderCeilingTableTests(unittest.TestCase):
                     production_entries(dict(texts, **{path: texts[path] + "\n" + code + "\n"}))
 
 
-D3D11_PHOTO_SHADER = "lutools/src/gpu/d3d11_photo_shader.h"
-HDR_COMMON_SHADER = "lutools/src/gpu/hdr_gpu_shader_common.h"
+D3D11_PHOTO_SHADER = "lutools/src/backends/gpu/d3d11/d3d11_photo_shader.h"
+HDR_COMMON_SHADER = "lutools/src/backends/gpu/common/hdr_gpu_shader_common.h"
 HDR_DIALECT_SHADERS = (
-    "lutools/src/gpu/d3d11_hdr_shader.h",
-    "lutools/src/gpu/metal_hdr_shader.h",
-    "lutools/src/gpu/gles_hdr_shader.h",
+    "lutools/src/backends/gpu/d3d11/d3d11_hdr_shader.h",
+    "lutools/src/backends/gpu/metal/metal_hdr_shader.h",
+    "lutools/src/backends/gpu/gles/gles_hdr_shader.h",
 )
 _RAW_STRING_OPEN = re.compile(r'(?<![A-Za-z0-9_])R"([^()\\\s]{0,16})\(')
 
@@ -608,15 +608,15 @@ def check_hdr_pchip_inlining(common_header_text: str, dialect_headers: dict[str,
             f"got {total_exact_mentions} total occurrences"
         )
 
-    d3d11_text = dialect_headers["lutools/src/gpu/d3d11_hdr_shader.h"]
+    d3d11_text = dialect_headers["lutools/src/backends/gpu/d3d11/d3d11_hdr_shader.h"]
     for fn_name in ("d3d11HdrShaderSource", "d3d11HdrDisplaySurfaceShaderSource"):
         hlsl = _extract_cpp_function_shader(d3d11_text, fn_name)
         if not re.search(r"^\s*#define\s+HDR_LOOP\s+\[loop\]\s*$", hlsl, re.MULTILINE):
             errors.append(f"d3d11_hdr_shader.h {fn_name}() must define `#define HDR_LOOP [loop]`")
 
     for path, fn_name in (
-        ("lutools/src/gpu/metal_hdr_shader.h", "metalHdrShaderSource"),
-        ("lutools/src/gpu/gles_hdr_shader.h", "glesHdrPreamble"),
+        ("lutools/src/backends/gpu/metal/metal_hdr_shader.h", "metalHdrShaderSource"),
+        ("lutools/src/backends/gpu/gles/gles_hdr_shader.h", "glesHdrPreamble"),
     ):
         shader = _extract_cpp_function_shader(dialect_headers[path], fn_name)
         if not re.search(r"^\s*#define\s+HDR_LOOP\s*$", shader, re.MULTILINE):
@@ -715,7 +715,7 @@ class D3D11ShaderInliningCallSiteTests(unittest.TestCase):
                 dict(
                     dialects,
                     **{
-                        "lutools/src/gpu/d3d11_hdr_shader.h": dialects["lutools/src/gpu/d3d11_hdr_shader.h"].replace(
+                        "lutools/src/backends/gpu/d3d11/d3d11_hdr_shader.h": dialects["lutools/src/backends/gpu/d3d11/d3d11_hdr_shader.h"].replace(
                             "#define HDR_LOOP [loop]", "", 1
                         )
                     },

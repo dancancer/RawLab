@@ -13,7 +13,7 @@
 #include <limits>
 #include <vector>
 #ifdef SONY2FUJI_ENABLE_METAL
-#include "gpu/photo_gpu.h"
+#include "backends/gpu/common/photo_gpu.h"
 #endif
 
 namespace fs = std::filesystem;

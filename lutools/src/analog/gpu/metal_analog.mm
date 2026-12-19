@@ -4,7 +4,7 @@
 #if defined(__APPLE__) && defined(RAWLAB_ANALOG_ENABLE_METAL)
 
 #include "gpu/metal_analog_shaders.h"
-#include "../../gpu/metal_texture_limits.h"
+#include "backends/gpu/common/metal_texture_limits.h"
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>

@@ -117,7 +117,7 @@ if(NOT IOS AND NOT ANDROID)
         add_custom_command(OUTPUT "${gles_bindings_header}"
             COMMAND "${RAWLAB_SHADER_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/extract_gles_bindings.py"
                 "${gles_bindings_header}"
-            DEPENDS tests/extract_gles_bindings.py src/gpu/gles_lut.cpp src/gpu/gles_photo.cpp src/gpu/gles_denoise.cpp
+            DEPENDS tests/extract_gles_bindings.py src/backends/gpu/gles/gles_lut.cpp src/backends/gpu/gles/gles_photo_context.cpp src/backends/gpu/gles/gles_denoise.cpp
             VERBATIM)
         set(gles_order_opts -Wall -Wextra)
         if(MSVC)
@@ -154,7 +154,7 @@ if(NOT IOS AND NOT ANDROID)
         NAME gpu_gles_lut_binding
         TARGET gles_lut_binding_tests
         SOURCES tests/gles_lut_binding_tests.cpp
-            src/gpu/gles_lut.cpp src/gpu/lut_gpu.cpp src/domain/color/lut_applicator.cpp src/domain/color/lut_parser.cpp
+            src/backends/gpu/gles/gles_lut.cpp src/backends/gpu/common/lut_gpu.cpp src/domain/color/lut_applicator.cpp src/domain/color/lut_parser.cpp
         INCLUDES tests/gles_stub
         LIBRARIES ${gles_stub_libs}
         DEFINES ${gles_stub_defs}
@@ -178,7 +178,7 @@ if(NOT IOS AND NOT ANDROID)
     rawlab_add_test(
         NAME compute_denoise_reuse
         SOURCES tests/compute_denoise_reuse_tests.cpp
-            src/gpu/compute_denoise.cpp src/gpu/gles_denoise.cpp src/domain/effects/photo_effects.cpp
+            src/backends/gpu/common/compute_denoise.cpp src/backends/gpu/gles/gles_denoise.cpp src/domain/effects/photo_effects.cpp
         INCLUDES tests/gles_stub
         LIBRARIES ${gles_stub_libs}
         DEFINES ${compute_reuse_defs}
@@ -187,8 +187,16 @@ if(NOT IOS AND NOT ANDROID)
     )
     if(RAWLAB_GLSLANG)
         set(gles_photo_sources
-            src/gpu/gles_photo.cpp src/gpu/gles_denoise.cpp src/gpu/compute_denoise.cpp
-            src/gpu/denoise.cpp src/gpu/eaw_gpu.cpp src/gpu/gles_lut.cpp src/gpu/lut_gpu.cpp
+            src/backends/gpu/gles/gles_photo.cpp
+            src/backends/gpu/gles/gles_photo_context.cpp
+            src/backends/gpu/gles/gles_photo_passes.cpp
+            src/backends/gpu/gles/gles_photo_spatial.cpp
+            src/backends/gpu/gles/gles_photo_prelook.cpp
+            src/backends/gpu/gles/gles_photo_surface.cpp
+            src/backends/gpu/gles/gles_photo_resident.cpp
+            src/backends/gpu/gles/gles_photo_dispatch.cpp
+            src/backends/gpu/gles/gles_denoise.cpp src/backends/gpu/common/compute_denoise.cpp
+            src/backends/gpu/common/denoise.cpp src/backends/gpu/common/eaw_gpu.cpp src/backends/gpu/common/eaw_gpu_dispatch.cpp src/backends/gpu/gles/gles_lut.cpp src/backends/gpu/common/lut_gpu.cpp
             src/pipeline/sdr/chroma_denoise.cpp src/domain/color/lut_applicator.cpp src/domain/color/lut_parser.cpp
             src/domain/color/color_converter.cpp src/domain/color/photo_color.cpp src/domain/effects/photo_effects.cpp
             src/domain/tone/photo_tone_controls.cpp src/domain/tone/photo_basic_controls_v3.cpp
@@ -222,7 +230,11 @@ if(NOT IOS AND NOT ANDROID)
         rawlab_add_test(
             NAME gpu_gles_hdr
             TARGET gles_hdr_gpu_tests
-            SOURCES tests/gles_hdr_gpu_tests.cpp src/gpu/gles_hdr.cpp
+            SOURCES tests/gles_hdr_gpu_tests.cpp
+                src/backends/gpu/gles/gles_hdr.cpp
+                src/backends/gpu/gles/gles_hdr_context.cpp
+                src/backends/gpu/gles/gles_hdr_passes.cpp
+                src/backends/gpu/gles/gles_hdr_surface.cpp
             INCLUDES tests/gles_stub src third_party
             LIBRARIES sony2fuji_core ${gles_stub_libs}
             DEFINES ${gles_stub_defs} RAWLAB_GLSLANG_PATH="${RAWLAB_GLSLANG}"
@@ -288,7 +300,7 @@ if(NOT IOS AND NOT ANDROID)
             NAME gpu_metal_lut_init_retry
             TARGET metal_lut_init_retry_tests
             SOURCES tests/metal_lut_init_retry_tests.mm
-                src/gpu/lut_gpu.cpp src/domain/color/lut_applicator.cpp src/domain/color/lut_parser.cpp
+                src/backends/gpu/common/lut_gpu.cpp src/domain/color/lut_applicator.cpp src/domain/color/lut_parser.cpp
                 "${SONY2FUJI_METAL_EMBEDDED_CPP}"
             LIBRARIES ${metal_retry_libs}
             COMPILE_OPTIONS -UNDEBUG "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"
@@ -298,7 +310,7 @@ if(NOT IOS AND NOT ANDROID)
             NAME gpu_metal_lut_bounds
             TARGET metal_lut_bounds_tests
             SOURCES tests/metal_lut_bounds_tests.mm
-                src/gpu/lut_gpu.cpp src/domain/color/lut_applicator.cpp src/domain/color/lut_parser.cpp
+                src/backends/gpu/common/lut_gpu.cpp src/domain/color/lut_applicator.cpp src/domain/color/lut_parser.cpp
                 "${SONY2FUJI_METAL_EMBEDDED_CPP}"
             LIBRARIES ${metal_retry_libs}
             COMPILE_OPTIONS -UNDEBUG "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>"
@@ -322,7 +334,7 @@ if(NOT IOS AND NOT ANDROID)
     rawlab_add_test(
         NAME lut_gpu_no_backend
         SOURCES tests/lut_gpu_no_backend_tests.cpp
-            src/gpu/lut_gpu.cpp src/domain/color/lut_applicator.cpp src/domain/color/lut_parser.cpp
+            src/backends/gpu/common/lut_gpu.cpp src/domain/color/lut_applicator.cpp src/domain/color/lut_parser.cpp
         LIBRARIES ${no_backend_libs}
         DEFINES ${no_backend_defs}
         COMPILE_OPTIONS ${no_backend_opts}

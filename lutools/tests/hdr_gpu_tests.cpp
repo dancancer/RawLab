@@ -4,13 +4,13 @@
 #include "domain/hdr/hdr_look.h"
 #include "pipeline/hdr/hdr_rendering.h"
 #include "base/processing_cancellation.h"
-#include "gpu/hdr_gpu.h"
-#include "gpu/hdr_gpu_bands.h"
+#include "backends/gpu/common/hdr_gpu.h"
+#include "backends/gpu/common/hdr_gpu_bands.h"
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
-#include "gpu/d3d11_allocator.h"
-#include "gpu/d3d11_hdr_shader.h"
-#include "gpu/d3d11_shader_cache.h"
-#include "gpu/dxgi_adapter_policy.h"
+#include "backends/gpu/common/d3d11_allocator.h"
+#include "backends/gpu/d3d11/d3d11_hdr_shader.h"
+#include "backends/gpu/d3d11/d3d11_shader_cache.h"
+#include "backends/gpu/common/dxgi_adapter_policy.h"
 #include "base/gpu_memory_budget.h"
 #include <d3d11.h>
 #include <d3dcompiler.h>

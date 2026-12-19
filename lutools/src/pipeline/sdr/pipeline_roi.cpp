@@ -7,9 +7,9 @@
 #include "pipeline/sdr/pipeline_raw_cache.h"
 #include "pipeline/sdr/pipeline_state.h"
 #include "base/processing_cancellation.h"
-#include "gpu/compute_denoise.h"
-#include "gpu/denoise.h"
-#include "gpu/photo_gpu.h"
+#include "backends/gpu/common/compute_denoise.h"
+#include "backends/gpu/common/denoise.h"
+#include "backends/gpu/common/photo_gpu.h"
 #include "sony2fuji/sony2fuji.h"
 
 #include <algorithm>

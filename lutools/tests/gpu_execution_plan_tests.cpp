@@ -23,8 +23,8 @@
 #include <vector>
 
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
-#include "gpu/d3d11_allocator.h"
-#include "gpu/d3d11_photo.h"
+#include "backends/gpu/common/d3d11_allocator.h"
+#include "backends/gpu/d3d11/d3d11_photo.h"
 #include "base/simulated_vram.h"
 #endif
 

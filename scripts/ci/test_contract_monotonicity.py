@@ -898,8 +898,8 @@ def _synthetic_base_files() -> dict[str, str]:
                 "max_function_lines": 150,
                 "shrink_step_file_lines": 100,
                 "shrink_step_function_lines": 50,
-                "oversized_files": {"lutools/src/gpu/metal_photo.mm": 1200},
-                "oversized_functions": {"lutools/src/gpu/metal_photo.mm": {"render": 400}},
+                "oversized_files": {"lutools/src/backends/gpu/metal/metal_photo.mm": 1200},
+                "oversized_functions": {"lutools/src/backends/gpu/metal/metal_photo.mm": {"render": 400}},
             },
             indent=2,
         ),
@@ -983,10 +983,10 @@ class ContractMonotonicityTests(unittest.TestCase):
                 "lutools/tools/verify_arch_dag_map.py",
                 "lutools/docs/edit-json-v20.schema.json",
                 "scripts/ci/test_contract_monotonicity.py",
-                "lutools/src/gpu/d3d11_photo_shader.h",
+                "lutools/src/backends/gpu/d3d11/d3d11_photo_shader.h",
                 "lutools/src/analog/gpu/d3d11_analog_shaders.h",
-                "lutools/src/gpu/nested/my_shader.h",
-                "lutools/src/gpu/d3d11_photo.cpp",
+                "lutools/src/backends/gpu/d3d11/nested/my_shader.h",
+                "lutools/src/backends/gpu/d3d11/d3d11_photo.cpp",
                 "README.md",
             ]
         )
@@ -999,7 +999,7 @@ class ContractMonotonicityTests(unittest.TestCase):
                 "lutools/docs/edit-json-v20.schema.json",
                 "lutools/include/sony2fuji/ffi/sony2fuji_c.h",
                 "lutools/src/analog/gpu/d3d11_analog_shaders.h",
-                "lutools/src/gpu/d3d11_photo_shader.h",
+                "lutools/src/backends/gpu/d3d11/d3d11_photo_shader.h",
                 "lutools/tools/verify_arch_dag_map.py",
                 "scripts/ci/test_contract_monotonicity.py",
             ],
@@ -1114,8 +1114,8 @@ class ContractMonotonicityTests(unittest.TestCase):
 
             # 3. Non-loosening commit (lowering watermarks + retiring stray root file) passes GREEN.
             data = json.loads(orig_ratchet)
-            data["oversized_files"]["lutools/src/gpu/metal_photo.mm"] = 1100
-            data["oversized_functions"]["lutools/src/gpu/metal_photo.mm"]["render"] = 350
+            data["oversized_files"]["lutools/src/backends/gpu/metal/metal_photo.mm"] = 1100
+            data["oversized_functions"]["lutools/src/backends/gpu/metal/metal_photo.mm"]["render"] = 350
             ratchet.write_text(json.dumps(data, indent=2), encoding="utf-8")
             topo = repo / "scripts/ci/directory-topology-ratchet.json"
             topo_data = json.loads(topo.read_text(encoding="utf-8"))
@@ -1136,7 +1136,7 @@ class ContractMonotonicityTests(unittest.TestCase):
                             **data,
                             "max_file_lines": 801,
                             "oversized_files": {
-                                "lutools/src/gpu/metal_photo.mm": 1201,
+                                "lutools/src/backends/gpu/metal/metal_photo.mm": 1201,
                                 "Shared/New.swift": 900,
                             },
                         },
@@ -1241,7 +1241,7 @@ class ContractMonotonicityTests(unittest.TestCase):
                 ),
                 (
                     "scripts/ci/test_d3d11_vram_allocator.py",
-                    'NOT_YET_ROUTED = {"lutools/src/gpu/new.cpp": "todo"}\n',
+                    'NOT_YET_ROUTED = {"lutools/src/backends/gpu/d3d11/new.cpp": "todo"}\n',
                     "NOT_YET_ROUTED",
                 ),
                 (

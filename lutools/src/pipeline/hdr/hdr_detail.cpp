@@ -2,7 +2,7 @@
 #include "backends/cpu_hwy/hdr_hwy.h"
 #include "base/parallel_pixels.h"
 #include "base/simd_float.h"
-#include "gpu/hdr_gpu.h"
+#include "backends/gpu/common/hdr_gpu.h"
 
 #include <algorithm>
 #include <atomic>

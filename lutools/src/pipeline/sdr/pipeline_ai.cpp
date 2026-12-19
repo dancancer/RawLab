@@ -11,7 +11,7 @@
 #include "backends/ai/directml_device.h"
 #endif
 #if defined(SONY2FUJI_ENABLE_D3D11)
-#include "gpu/hdr_gpu.h"
+#include "backends/gpu/common/hdr_gpu.h"
 #endif
 
 #include <cstring>

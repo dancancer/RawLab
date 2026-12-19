@@ -939,7 +939,7 @@ class D3D11BuildSelectionTests(unittest.TestCase):
     def test_automatic_selection_tracks_only_standalone_d3d11_inputs(self):
         inputs = {
             "lutools/src/domain/effects/photo_effects.cpp": True,
-            "lutools/src/gpu/d3d11_photo.cpp": True,
+            "lutools/src/backends/gpu/d3d11/d3d11_photo.cpp": True,
             "lutools/include/sony2fuji/common.h": True,
             "lutools/third_party/nlohmann/json.hpp": True,
             "lutools/tests/d3d11_shader_tests.cpp": True,
@@ -948,7 +948,7 @@ class D3D11BuildSelectionTests(unittest.TestCase):
             # 目录级说明文件不选任何平台，也就不能单独选中这次构建（否则 CI result 会因 Windows job 被跳过而误红）。
             "RawLabWindows/tests/native/d3d11/AGENTS.md": False,
             "lutools/src/domain/effects/AGENTS.md": False,
-            "lutools/src/gpu/CLAUDE.md": False,
+            "lutools/src/backends/gpu/d3d11/CLAUDE.md": False,
             "lutools/include/AGENTS.md": False,
             "RawLabWindows/src/Rendering/Renderer.cs": False,
             "lutools/src/backends/ai/directml_device.cpp": False,
@@ -980,10 +980,10 @@ class D3D11BuildSelectionTests(unittest.TestCase):
         self.assertEqual((manual["d3d11_build"], manual["windows"]), ("false", "true"))
         # 发布与热修复的完整冷门禁保持原有覆盖，不因拿不到差异而附带这一步。
         release = self.outputs("pull_request", pull("main", "release/0.9.0"),
-                               changed=["lutools/src/gpu/d3d11_photo.cpp"])
+                               changed=["lutools/src/backends/gpu/d3d11/d3d11_photo.cpp"])
         self.assertEqual((release["d3d11_build"], release["windows"]), ("false", "true"))
         draft = self.outputs("pull_request", pull(action="synchronize", draft=True),
-                             changed=["lutools/src/gpu/d3d11_photo.cpp"])
+                             changed=["lutools/src/backends/gpu/d3d11/d3d11_photo.cpp"])
         self.assertEqual(draft["d3d11_build"], "false")
 
 
@@ -993,20 +993,20 @@ class D3D11ShaderSelectionTests(unittest.TestCase):
 
     def test_shader_sources_add_the_d3d11_shader_ctest_to_automatic_runs(self):
         inputs = {
-            "lutools/src/gpu/d3d11_photo_shader.h": True,
-            "lutools/src/gpu/photo_gamut_shader.h": True,
-            "lutools/src/gpu/compute_denoise_shader.h": True,
-            "lutools/src/gpu/gles_photo_shader.h": True,
+            "lutools/src/backends/gpu/d3d11/d3d11_photo_shader.h": True,
+            "lutools/src/backends/gpu/common/photo_gamut_shader.h": True,
+            "lutools/src/backends/gpu/common/compute_denoise_shader.h": True,
+            "lutools/src/backends/gpu/gles/gles_photo_shader.h": True,
             "lutools/src/analog/gpu/d3d11_analog_shaders.h": True,
             "lutools/tests/d3d11_shader_tests.cpp": True,
             # 名字不含 shader，但被测试编译：HLSL 前缀和 cbuffer 反射核对的 FilterParams 在这里。
-            "lutools/src/gpu/d3d11_photo.h": True,
-            "lutools/src/gpu/compute_denoise.h": True,
+            "lutools/src/backends/gpu/d3d11/d3d11_photo.h": True,
+            "lutools/src/backends/gpu/common/compute_denoise.h": True,
             # 其余只认 high_risk_paths.py 同款 `*shader*` 直属文件：引擎源码、子目录和说明文件都不加这一项。
-            "lutools/src/gpu/d3d11_photo.cpp": False,
+            "lutools/src/backends/gpu/d3d11/d3d11_photo.cpp": False,
             "lutools/src/analog/gpu/d3d11_analog.cpp": False,
-            "lutools/src/gpu/nested/extra_shader.h": False,
-            "lutools/src/gpu/AGENTS.md": False,
+            "lutools/src/backends/gpu/d3d11/nested/extra_shader.h": False,
+            "lutools/src/backends/gpu/d3d11/AGENTS.md": False,
             "lutools/src/domain/effects/photo_effects.cpp": False,
             "lutools/docs/shader-notes.md": False,
             "RawLabWindows/native/CMakeLists.txt": False,
@@ -1056,8 +1056,8 @@ class D3D11ShaderSelectionTests(unittest.TestCase):
         # does not find must be shown to be third-party or a build-time dependency, never skipped silently.
         self.assertEqual(unexplained, [], "quoted includes of the d3d11_shader test that resolve nowhere")
         headers = sorted(path.relative_to(root).as_posix() for path in compiled)
-        self.assertIn("lutools/src/gpu/d3d11_photo.h", headers)
-        self.assertIn("lutools/src/gpu/compute_denoise.h", headers)
+        self.assertIn("lutools/src/backends/gpu/d3d11/d3d11_photo.h", headers)
+        self.assertIn("lutools/src/backends/gpu/common/compute_denoise.h", headers)
         self.assertTrue(any(path.startswith("lutools/include/") for path in headers), headers)
         self.assertEqual([path for path in headers if not selection.is_d3d11_shader_input(path)], [],
                          "the d3d11_shader test compiles these lutools headers, but changing them does not select it")
@@ -1066,7 +1066,7 @@ class D3D11ShaderSelectionTests(unittest.TestCase):
         automatic = self.outputs("pull_request", pull(action="synchronize"),
                                  diff_error=subprocess.CalledProcessError(1, "git"))
         self.assertEqual((automatic["d3d11_shader"], automatic["windows"]), ("true", "true"))
-        shader = ["lutools/src/gpu/d3d11_photo_shader.h"]
+        shader = ["lutools/src/backends/gpu/d3d11/d3d11_photo_shader.h"]
         # 发布与热修复的完整门禁本就在 Windows native CTest 里跑 d3d11_shader；手动分组按请求执行。
         release = self.outputs("pull_request", pull("main", "release/0.18.0"), changed=shader)
         self.assertEqual((release["d3d11_shader"], release["checks"], release["windows"]), ("false", "full", "true"))

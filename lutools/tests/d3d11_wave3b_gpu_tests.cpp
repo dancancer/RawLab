@@ -5,9 +5,9 @@
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "pipeline/sdr/pipeline.h"
 #include "base/quantize_dither.h"
-#include "gpu/compute_denoise.h"
-#include "gpu/d3d11_photo.h"
-#include "gpu/denoise.h"
+#include "backends/gpu/common/compute_denoise.h"
+#include "backends/gpu/d3d11/d3d11_photo.h"
+#include "backends/gpu/common/denoise.h"
 #include "native_gpu_test_support.h"
 #include "test_harness.h"
 

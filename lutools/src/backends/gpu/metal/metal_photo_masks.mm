@@ -1,0 +1,605 @@
+#if defined(__APPLE__)
+
+#include "backends/gpu/metal/metal_photo_internal.h"
+#include "backends/gpu/common/prelook_bands.h"
+#include "base/processing_cancellation.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <new>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+namespace sony2fuji::metal_photo {
+namespace {
+
+prelook_bands::BandLimits buildPreLookBandLimits(const PhotoRenderState& state) {
+    prelook_bands::BandLimits limits;
+#if TARGET_OS_IPHONE
+    limits.baseBandBytes = static_cast<size_t>(std::min<uint64_t>(state.iosBudget.bandBudgetBytes, SIZE_MAX));
+    limits.maxBufferBytes = static_cast<size_t>(std::min<uint64_t>(state.iosBudget.maxBufferBytes, SIZE_MAX));
+#else
+    limits.baseBandBytes = std::min(state.budget, kMetalDesktopBandBytes);
+    limits.maxBufferBytes = state.budget;
+#endif
+    limits.dispatchLimit = UINT32_MAX;
+    limits.backendName = "Metal";
+    return limits;
+}
+
+void commitPreLookBandCommand(PhotoRenderState& state, id<MTLCommandBuffer> command) {
+    [command commit];
+    [command waitUntilCompleted];
+    if (state.session) ++state.session->commandBuffers;
+    if (command.status != MTLCommandBufferStatusCompleted) {
+        const char* detail = command.error ? command.error.localizedDescription.UTF8String : nullptr;
+        throw std::runtime_error(detail && *detail ? detail : "Metal pre-look band command buffer failed");
+    }
+}
+
+id<MTLBuffer> makePreLookBandBuffer(id<MTLDevice> device, size_t bytes) {
+    id<MTLBuffer> buffer = makeBuffer(device, bytes);
+    if (!buffer) throw std::bad_alloc();
+    return buffer;
+}
+
+} // namespace
+
+const char* encodeMetalLocalMaskLayers(
+    id<MTLComputeCommandEncoder> encoder,
+    const MetalContext& context,
+    const LocalMaskGpuPackResult& pack,
+    uint32_t layerBegin,
+    uint32_t layerEnd,
+    uint32_t width,
+    uint32_t height,
+    id<MTLBuffer> descBuf,
+    __strong id<MTLBuffer>& current,
+    __strong id<MTLBuffer>& next,
+    id<MTLBuffer> work0,
+    id<MTLBuffer> work1,
+    id<MTLBuffer> aux
+) {
+    const size_t count = static_cast<size_t>(width) * height;
+    id<MTLComputePipelineState> pl = context.localMasksExecutePipeline;
+    auto dispatchLm = [&](const LocalMaskDispatchParams& lp,
+                          id<MTLBuffer> sBuf, id<MTLBuffer> dBuf, id<MTLBuffer> aBuf) -> bool {
+        if (!pl || !sBuf || !dBuf || !descBuf || count == 0) return false;
+        const NSUInteger maxT = pl.maxTotalThreadsPerThreadgroup;
+        if (maxT == 0) return false;
+        [encoder setComputePipelineState:pl];
+        [encoder setBytes:&lp length:sizeof(lp) atIndex:0];
+        [encoder setBuffer:sBuf offset:0 atIndex:1];
+        [encoder setBuffer:dBuf offset:0 atIndex:2];
+        [encoder setBuffer:(aBuf ? aBuf : sBuf) offset:0 atIndex:3];
+        [encoder setBuffer:descBuf offset:0 atIndex:4];
+        const NSUInteger tg = std::min<NSUInteger>(256, maxT);
+        [encoder dispatchThreads:MTLSizeMake(static_cast<NSUInteger>(count), 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(tg, 1, 1)];
+        return true;
+    };
+    auto makeLm = [&](uint32_t layerIdx, LocalMaskGpuPassMode mode,
+                      uint32_t bKind = 0u, uint32_t bRad = 0u, float bSigma = 1.0f) {
+        LocalMaskDispatchParams lp{};
+        lp.width = width;
+        lp.height = height;
+        lp.rows = height;
+        lp.layerIndex = layerIdx;
+        lp.passMode = static_cast<uint32_t>(mode);
+        lp.blurKind = bKind;
+        lp.blurRadius = bRad;
+        lp.blurSigma = bSigma;
+        lp.auxRows = height;
+        lp.srcRows = height;
+        lp.dstWidth = width;
+        lp.dstHeight = height;
+        lp.totalPoints = pack.totalPoints;
+        return lp;
+    };
+    using Mode = LocalMaskGpuPassMode;
+    using Blur = LocalMaskGpuBlurKind;
+    for (uint32_t li = layerBegin; li < layerEnd; ++li) {
+        const auto& meta = pack.layers[li];
+        if (!meta.hasSpatialOps) {
+            if (!dispatchLm(makeLm(li, Mode::NonSpatial), current, next, current)) {
+                return "Failed to encode Metal local masks non-spatial pass";
+            }
+            std::swap(current, next);
+            continue;
+        }
+        if (!dispatchLm(makeLm(li, Mode::PrepSrgb), current, work0, current)) {
+            return "Failed to encode Metal local masks prep sRGB pass";
+        }
+        id<MTLBuffer> curW = work0;
+        id<MTLBuffer> altW = work1;
+        auto blurPair = [&](Blur kind, uint32_t rad, float sigma) -> bool {
+            const auto lpH = makeLm(li, Mode::BlurH, static_cast<uint32_t>(kind), rad, sigma);
+            const auto lpV = makeLm(li, Mode::BlurVApply, static_cast<uint32_t>(kind), rad, sigma);
+            if (!dispatchLm(lpH, curW, aux, curW) || !dispatchLm(lpV, curW, altW, aux)) return false;
+            std::swap(curW, altW);
+            return true;
+        };
+        if (meta.hasDehaze && !blurPair(Blur::DehazeMin, meta.dehazeRadius, 1.0f)) {
+            return "Failed to encode Metal local masks dehaze pass";
+        }
+        if (meta.hasDenoise) {
+            if (!dispatchLm(makeLm(li, Mode::Denoise5x5), curW, altW, curW)) {
+                return "Failed to encode Metal local masks denoise pass";
+            }
+            std::swap(curW, altW);
+        }
+        if (meta.hasClarity && !blurPair(Blur::ClarityGaussian, meta.clarityRadius, meta.claritySigma)) {
+            return "Failed to encode Metal local masks clarity pass";
+        }
+        if (meta.hasTexture && !blurPair(Blur::TextureGaussian, meta.textureRadius, meta.textureSigma)) {
+            return "Failed to encode Metal local masks texture pass";
+        }
+        if (meta.hasSharpening && !blurPair(Blur::SharpenGaussian, meta.sharpenRadius, meta.sharpenSigma)) {
+            return "Failed to encode Metal local masks sharpening pass";
+        }
+        if (!dispatchLm(makeLm(li, Mode::SpatialBlend), current, next, curW)) {
+            return "Failed to encode Metal local masks blend pass";
+        }
+        std::swap(current, next);
+    }
+    return nullptr;
+}
+
+bool encodeResidentSpotHeal(PhotoRenderState& state) {
+    if (!state.spotHealActive) return true;
+    const RenderParams& renderParams = state.renderParams;
+    MetalContext& context = *state.context;
+    MetalPhotoSession* session = state.session;
+    std::vector<ResolvedSpotHealItem> localResolved;
+    const std::vector<ResolvedSpotHealItem>* resolvedPtr = renderParams.resolvedSpotHeal.get();
+    if (!resolvedPtr || resolvedPtr->size() != renderParams.spotHeal.items.size()) {
+        bool needGuide = false;
+        for (const auto& item : renderParams.spotHeal.items) {
+            if (item.active() && item.sourceMode == SpotHealSourceMode::Auto) {
+                needGuide = true;
+                break;
+            }
+        }
+        ImageData linearGuide;
+        if (needGuide && state.inputSpan.pixels != nullptr && state.inputWidth > 0 && state.inputHeight > 0) {
+            const int longest = static_cast<int>(std::max(state.inputWidth, state.inputHeight));
+            const float gs = (longest > 512) ? (512.0f / static_cast<float>(longest)) : 1.0f;
+            const uint32_t gw = std::max(1u, static_cast<uint32_t>(std::lround(state.inputWidth * gs)));
+            const uint32_t gh = std::max(1u, static_cast<uint32_t>(std::lround(state.inputHeight * gs)));
+            linearGuide = downsampleSpotHealGuide(state.inputSpan.pixels, static_cast<int>(state.inputWidth),
+                static_cast<int>(state.inputHeight), gw, gh);
+            const RGB expWB(state.workParams.exposureScale * state.workParams.wbR,
+                state.workParams.exposureScale * state.workParams.wbG,
+                state.workParams.exposureScale * state.workParams.wbB);
+            for (auto& px : linearGuide.pixels) {
+                RGB p = ColorConverter::applyMatrix(px, state.toSRGB);
+                px = RGB(p.r * expWB.r, p.g * expWB.g, p.b * expWB.b);
+            }
+        }
+        resolveSpotHealSources(linearGuide, renderParams.spotHeal, renderParams.roiMap, localResolved);
+        resolvedPtr = &localResolved;
+    }
+
+    const auto packedSpot = packSpotHealGpuDescriptor(
+        state.processingWidth, state.processingHeight, renderParams.roiMap, renderParams.spotHeal,
+        *resolvedPtr, renderParams.spotHealAuxPatches.get(),
+        usesSceneGamutCompression(renderParams.processingVersion));
+    if (!packedSpot.valid || packedSpot.items.empty()) return true;
+
+    const size_t descBytes = packedSpot.descWords.size() * sizeof(uint32_t);
+    id<MTLBuffer> descBuf = nil;
+    if (session && session->spotHealGpuKey == packedSpot.hash &&
+        session->spotHealDescBuf != nil && session->spotHealDescBuf.length >= descBytes) {
+        descBuf = session->spotHealDescBuf;
+    } else {
+        descBuf = session
+            ? acquireMetalBuffer(context.device, session->spotHealDescBuf, descBytes, state.budget)
+            : makeBuffer(context.device, descBytes);
+        if (!descBuf) {
+            return state.failWith(GpuFailureKind::ProcessingError,
+                GpuBackendFault::DeviceError,
+                "Failed to allocate Metal Spot Heal descriptor buffer");
+        }
+        std::memcpy(descBuf.contents, packedSpot.descWords.data(), descBytes);
+    }
+    const bool hasAux = !packedSpot.auxPixels.empty();
+    id<MTLBuffer> auxPatchBuf = state.dummyFieldBuffer;
+    if (hasAux) {
+        const size_t auxBytes = packedSpot.auxPixels.size() * sizeof(float);
+        if (session && session->spotHealGpuKey == packedSpot.hash &&
+            session->spotHealAuxBuf != nil && session->spotHealAuxBuf.length >= auxBytes) {
+            auxPatchBuf = session->spotHealAuxBuf;
+        } else {
+            auxPatchBuf = session
+                ? acquireMetalBuffer(context.device, session->spotHealAuxBuf, auxBytes, state.budget)
+                : makeBuffer(context.device, auxBytes);
+            if (!auxPatchBuf) {
+                return state.failWith(GpuFailureKind::ProcessingError,
+                    GpuBackendFault::DeviceError,
+                    "Failed to allocate Metal Spot Heal aux patch buffer");
+            }
+            std::memcpy(auxPatchBuf.contents, packedSpot.auxPixels.data(), auxBytes);
+        }
+    }
+    if (session) session->spotHealGpuKey = packedSpot.hash;
+
+    const NSUInteger maxT = context.spotHealApplyPipeline
+        ? context.spotHealApplyPipeline.maxTotalThreadsPerThreadgroup : 0u;
+    const NSUInteger tg = std::min<NSUInteger>(256u, maxT);
+    const NSUInteger groups = (tg > 0u) ? ((static_cast<NSUInteger>(state.processingCount) + tg - 1u) / tg) : 0u;
+
+    // Run full-buffer ping-pong passes with uniform threadgroups so every
+    // Metal GPU (including x86_64 paravirtual drivers) writes a clean output
+    // buffer per item without partial-write aliasing or non-uniform tail groups.
+    for (size_t k = 0; k < packedSpot.items.size(); ++k) {
+        const auto& gi = packedSpot.items[k];
+        SpatialGpuParams sp{};
+        sp.width = state.processingWidth;
+        sp.height = state.processingHeight;
+        sp.stage = static_cast<uint32_t>(k);
+        sp.flags[0] = 3u;
+        sp.flags[1] = hasAux ? 1u : 0u;
+        sp.bandDims[0] = gi.bboxX0;
+        sp.bandDims[1] = gi.bboxY0;
+        sp.bandDims[2] = gi.bboxX1;
+        sp.bandDims[3] = gi.bboxY1;
+        if (tg == 0u || !dispatchGroups(state.activeEnc, context.spotHealApplyPipeline, sp,
+                {state.current, state.next, descBuf, auxPatchBuf}, groups, tg)) {
+            return state.failWith(GpuFailureKind::ProcessingError,
+                GpuBackendFault::DeviceError,
+                "Failed to encode Metal Spot Heal pass");
+        }
+        std::swap(state.current, state.next);
+    }
+    return true;
+}
+
+bool encodeResidentLocalMasks(PhotoRenderState& state) {
+    const RenderParams& renderParams = state.renderParams;
+    if (!renderParams.localMasks.active()) return true;
+    MetalContext& context = *state.context;
+    MetalPhotoSession* session = state.session;
+    if (!context.localMasksExecutePipeline || !context.localMasksSampleAnchorsPipeline) {
+        return state.failWith(GpuFailureKind::Unsupported,
+            GpuBackendFault::UnsupportedCapability,
+            "Metal local masks pipeline unavailable");
+    }
+    float lmRoiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
+    fillRoiNormalizedRect(renderParams.roiMap, lmRoiRect);
+    LocalMaskGpuPackResult lmPack;
+    if (!packLocalMasksGpuDescriptor(
+            renderParams.localMasks, renderParams.precomputedLocalMaskAnchors,
+            static_cast<int>(state.processingWidth), static_cast<int>(state.processingHeight),
+            lmRoiRect, lmPack, usesSceneGamutCompression(renderParams.processingVersion))) {
+        return state.failWith(GpuFailureKind::Unsupported,
+            GpuBackendFault::UnsupportedCapability,
+            "Local masks descriptor packing failed for Metal");
+    }
+    const size_t descBytes = lmPack.words.size() * sizeof(uint32_t);
+    const bool needAnchorSample = lmPack.anyAutoMask && (renderParams.precomputedLocalMaskAnchors == nullptr);
+    id<MTLBuffer> lmDescBuf = session
+        ? acquireMetalBuffer(context.device, session->localMaskDescBuf, descBytes, state.budget)
+        : makeBuffer(context.device, descBytes);
+    if (!lmDescBuf) {
+        return state.failWith(GpuFailureKind::Unsupported,
+            GpuBackendFault::UnsupportedCapability,
+            "Failed to allocate Metal local masks descriptor buffer");
+    }
+    const bool canReuseCachedDesc = session && !needAnchorSample &&
+        !session->localMaskDescNeedsSample && session->localMaskDescHash == lmPack.descriptorHash &&
+        lmDescBuf.length >= descBytes;
+    if (!canReuseCachedDesc) {
+        std::memcpy(lmDescBuf.contents, lmPack.words.data(), descBytes);
+        if (session) {
+            session->localMaskDescHash = lmPack.descriptorHash;
+            session->localMaskDescNeedsSample = needAnchorSample;
+        }
+    }
+    if (needAnchorSample && lmPack.totalPoints > 0u) {
+        LocalMaskDispatchParams spAnchor{};
+        spAnchor.width = state.processingWidth;
+        spAnchor.height = state.processingHeight;
+        spAnchor.rows = state.processingHeight;
+        spAnchor.passMode = static_cast<uint32_t>(LocalMaskGpuPassMode::SampleAnchors);
+        spAnchor.auxRows = state.processingHeight;
+        spAnchor.srcRows = state.processingHeight;
+        spAnchor.dstWidth = state.processingWidth;
+        spAnchor.dstHeight = state.processingHeight;
+        spAnchor.totalPoints = lmPack.totalPoints;
+        id<MTLComputePipelineState> pl = context.localMasksSampleAnchorsPipeline;
+        const NSUInteger maxT = pl ? pl.maxTotalThreadsPerThreadgroup : 0u;
+        const NSUInteger tg = std::min<NSUInteger>(256u, maxT);
+        if (tg == 0u || !state.current || !lmDescBuf) {
+            return state.failWith(GpuFailureKind::ProcessingError,
+                GpuBackendFault::DeviceError,
+                "Failed to encode Metal local masks anchor sampling pass");
+        }
+        [state.activeEnc setComputePipelineState:pl];
+        [state.activeEnc setBytes:&spAnchor length:sizeof(spAnchor) atIndex:0];
+        [state.activeEnc setBuffer:state.current offset:0 atIndex:1];
+        [state.activeEnc setBuffer:lmDescBuf offset:0 atIndex:2];
+        [state.activeEnc dispatchThreads:MTLSizeMake(static_cast<NSUInteger>(lmPack.totalPoints), 1, 1)
+                   threadsPerThreadgroup:MTLSizeMake(tg, 1, 1)];
+    }
+    id<MTLBuffer> lmWork0 = nil, lmWork1 = nil, lmAux = nil;
+    if (lmPack.anySpatialOps) {
+        lmWork0 = session ? acquireMetalBuffer(context.device, session->localMaskWork0Buf, state.workBytes, state.budget)
+                          : makeBuffer(context.device, state.workBytes);
+        lmWork1 = session ? acquireMetalBuffer(context.device, session->localMaskWork1Buf, state.workBytes, state.budget)
+                          : makeBuffer(context.device, state.workBytes);
+        lmAux = session ? acquireMetalBuffer(context.device, session->localMaskAuxBuf, state.workBytes, state.budget)
+                        : makeBuffer(context.device, state.workBytes);
+        if (!lmWork0 || !lmWork1 || !lmAux) {
+            return state.failWith(GpuFailureKind::Unsupported,
+                GpuBackendFault::UnsupportedCapability,
+                "Failed to allocate Metal local masks spatial scratch buffers");
+        }
+    }
+    if (const char* lmError = encodeMetalLocalMaskLayers(state.activeEnc, context, lmPack, 0u,
+            static_cast<uint32_t>(lmPack.layers.size()), state.processingWidth, state.processingHeight,
+            lmDescBuf, state.current, state.next, lmWork0, lmWork1, lmAux)) {
+        return state.failWith(GpuFailureKind::ProcessingError, GpuBackendFault::DeviceError, lmError);
+    }
+    return true;
+}
+
+void runSpotHealBandedMetal(
+    PhotoRenderState& state,
+    ImageData& work,
+    const std::vector<ResolvedSpotHealItem>& resolved
+) {
+    MetalContext& context = *state.context;
+    if (!context.spotHealApplyPipeline) {
+        throw GpuCapabilityLimitError("Metal spot heal pipeline unavailable");
+    }
+    const auto preLookLimits = buildPreLookBandLimits(state);
+    id<MTLBuffer> bandSrc = nil;
+    id<MTLBuffer> bandDst = nil;
+    size_t bandCap = 0u;
+    prelook_bands::runSpotHealBanded(work, resolved, state.renderParams, preLookLimits,
+        [&](const prelook_bands::SpotHealBandJob& job) {
+            @autoreleasepool {
+                const size_t bandPixels = static_cast<size_t>(job.width) * job.bandRows;
+                if (!bandSrc || bandCap < job.capacityPixels) {
+                    bandSrc = nil;
+                    bandDst = nil;
+                    bandSrc = makePreLookBandBuffer(context.device, job.capacityPixels * sizeof(RGB));
+                    bandDst = makePreLookBandBuffer(context.device, job.capacityPixels * sizeof(RGB));
+                    bandCap = job.capacityPixels;
+                }
+                std::memcpy(bandSrc.contents, job.source, bandPixels * sizeof(RGB));
+                const auto& packed = *job.packed;
+                id<MTLBuffer> descBuf = makePreLookBandBuffer(context.device, packed.descWords.size() * sizeof(uint32_t));
+                std::memcpy(descBuf.contents, packed.descWords.data(), packed.descWords.size() * sizeof(uint32_t));
+                const bool hasAux = !packed.auxPixels.empty();
+                id<MTLBuffer> auxBuf = state.dummyFieldBuffer;
+                if (hasAux) {
+                    auxBuf = makePreLookBandBuffer(context.device, packed.auxPixels.size() * sizeof(float));
+                    std::memcpy(auxBuf.contents, packed.auxPixels.data(), packed.auxPixels.size() * sizeof(float));
+                }
+                SpatialGpuParams sp{};
+                sp.width = job.width;
+                sp.height = job.bandRows;
+                sp.stage = 0u;
+                sp.flags[0] = 3u;
+                sp.flags[1] = hasAux ? 1u : 0u;
+                sp.bandDims[0] = job.item->bboxX0;
+                sp.bandDims[1] = job.item->bboxY0;
+                sp.bandDims[2] = job.item->bboxX1;
+                sp.bandDims[3] = job.item->bboxY1;
+                const NSUInteger tg = std::min<NSUInteger>(256u, context.spotHealApplyPipeline.maxTotalThreadsPerThreadgroup);
+                if (tg == 0u) throw std::runtime_error("Metal Spot Heal pipeline reported zero threadgroup width");
+                id<MTLCommandBuffer> command = [context.queue commandBuffer];
+                id<MTLComputeCommandEncoder> encoder = command ? [command computeCommandEncoder] : nil;
+                if (!encoder) throw std::runtime_error("Failed to create Metal Spot Heal band encoder");
+                const NSUInteger groups = (static_cast<NSUInteger>(bandPixels) + tg - 1u) / tg;
+                const bool encoded = dispatchGroups(encoder, context.spotHealApplyPipeline, sp,
+                    {bandSrc, bandDst, descBuf, auxBuf}, groups, tg);
+                [encoder endEncoding];
+                if (!encoded) throw std::runtime_error("Failed to encode Metal Spot Heal band pass");
+                commitPreLookBandCommand(state, command);
+                std::memcpy(job.out,
+                    static_cast<const RGB*>(bandDst.contents) + static_cast<size_t>(job.outRowOffset) * job.width,
+                    static_cast<size_t>(job.outRows) * job.width * sizeof(RGB));
+            }
+        });
+}
+
+void runLocalMasksBandedMetal(PhotoRenderState& state, ImageData& work) {
+    MetalContext& context = *state.context;
+    if (!context.localMasksExecutePipeline) {
+        throw GpuCapabilityLimitError("Metal local masks pipeline unavailable");
+    }
+    const auto preLookLimits = buildPreLookBandLimits(state);
+    id<MTLBuffer> ping = nil, pong = nil, work0 = nil, work1 = nil, aux = nil;
+    size_t cap = 0u;
+    prelook_bands::runLocalMasksBanded(work, state.renderParams, preLookLimits,
+        [&](const prelook_bands::LocalMaskBandJob& job) {
+            @autoreleasepool {
+                const size_t bandPixels = static_cast<size_t>(job.width) * job.bandRows;
+                if (!ping || cap < job.capacityPixels) {
+                    ping = nil; pong = nil; work0 = nil; work1 = nil; aux = nil;
+                    ping = makePreLookBandBuffer(context.device, job.capacityPixels * sizeof(RGB));
+                    pong = makePreLookBandBuffer(context.device, job.capacityPixels * sizeof(RGB));
+                    cap = job.capacityPixels;
+                }
+                if (job.spatial && !work0) {
+                    work0 = makePreLookBandBuffer(context.device, cap * sizeof(RGB));
+                    work1 = makePreLookBandBuffer(context.device, cap * sizeof(RGB));
+                    aux = makePreLookBandBuffer(context.device, cap * sizeof(RGB));
+                } else if (!job.spatial && work0) {
+                    work0 = nil;
+                    work1 = nil;
+                    aux = nil;
+                }
+                std::memcpy(ping.contents, job.source, bandPixels * sizeof(RGB));
+                const auto& words = job.pack->words;
+                id<MTLBuffer> descBuf = makePreLookBandBuffer(context.device, words.size() * sizeof(uint32_t));
+                std::memcpy(descBuf.contents, words.data(), words.size() * sizeof(uint32_t));
+                id<MTLCommandBuffer> command = [context.queue commandBuffer];
+                id<MTLComputeCommandEncoder> encoder = command ? [command computeCommandEncoder] : nil;
+                if (!encoder) throw std::runtime_error("Failed to create Metal local masks band encoder");
+                id<MTLBuffer> current = ping;
+                id<MTLBuffer> next = pong;
+                const char* error = encodeMetalLocalMaskLayers(encoder, context, *job.pack, job.layerBegin,
+                    job.layerEnd, job.width, job.bandRows, descBuf, current, next, work0, work1, aux);
+                [encoder endEncoding];
+                if (error) throw std::runtime_error(error);
+                commitPreLookBandCommand(state, command);
+                std::memcpy(job.out,
+                    static_cast<const RGB*>(current.contents) + static_cast<size_t>(job.outRowOffset) * job.width,
+                    static_cast<size_t>(job.outRows) * job.width * sizeof(RGB));
+            }
+        });
+}
+
+bool uploadCpuBasicField(
+    PhotoRenderState& state,
+    const RGB* fieldPixels,
+    int fieldW,
+    int fieldH,
+    const ColorConverter::Matrix3x3& fieldMatrix,
+    const RGB& exposureWb,
+    bool calibrateBeforeField
+) {
+    const RenderParams& renderParams = state.renderParams;
+    const int srcW = renderParams.atmosphereSourceWidth > 0 ? renderParams.atmosphereSourceWidth : fieldW;
+    const int srcH = renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : fieldH;
+    const PreparedCameraCalibration prepCal = prepareCameraCalibration(renderParams.calibration);
+    const BasicToneV3Field cpuFallbackField = calibrateBeforeField
+        ? buildBasicToneV3Field(fieldPixels, fieldW, fieldH, fieldMatrix, exposureWb,
+            +[](const RGB& linear, const void* ctx) -> RGB {
+                return applyCameraCalibrationPixel(
+                    linear, *static_cast<const PreparedCameraCalibration*>(ctx));
+            }, &prepCal, srcW, srcH)
+        : buildBasicToneV3Field(fieldPixels, fieldW, fieldH,
+            fieldMatrix, exposureWb, srcW, srcH);
+    state.fallbackBasicFieldW = static_cast<uint32_t>(cpuFallbackField.width);
+    state.fallbackBasicFieldH = static_cast<uint32_t>(cpuFallbackField.height);
+    const size_t fieldCount = cpuFallbackField.slope.size();
+    const size_t fieldBytes = fieldCount * 2 * sizeof(float);
+    state.basicFieldBuffer = state.session
+        ? acquireMetalBuffer(state.context->device, state.session->basicFieldBuf, fieldBytes, state.budget)
+        : makeBuffer(state.context->device, fieldBytes);
+    if (!state.basicFieldBuffer) {
+        return state.failWith(GpuFailureKind::ProcessingError,
+            GpuBackendFault::DeviceError,
+            "Failed to allocate Metal BasicToneV3 fallback field buffer");
+    }
+    auto* dstField = static_cast<float*>(state.basicFieldBuffer.contents);
+    for (size_t i = 0; i < fieldCount; ++i) {
+        dstField[i * 2] = cpuFallbackField.slope[i];
+        dstField[i * 2 + 1] = cpuFallbackField.intercept[i];
+    }
+    if (renderParams.basicToneFieldBuildCounter) {
+        ++(*renderParams.basicToneFieldBuildCounter);
+    }
+    if (state.session) {
+        state.session->basicFieldOwner.reset();
+        state.session->basicFieldGpuKey = 0u;
+    }
+    return true;
+}
+
+bool runPreLookBanded(PhotoRenderState& state, ImageData& work) {
+    const RenderParams& renderParams = state.renderParams;
+    MetalContext& context = *state.context;
+    if (state.session) {
+        state.session->releasePreLookResidentOverlap();
+        if (state.sourceRevision == 0 || state.sourceRevision != state.session->sourceRevision ||
+            state.inputWidth != state.session->sourceWidth || state.inputHeight != state.session->sourceHeight) {
+            state.session->releaseSourceCache();
+        }
+    }
+    struct OverrideReset {
+        const MatrixStageOverride*& ref;
+        ~OverrideReset() { ref = nullptr; }
+    } overrideReset{state.matrixStageOverride};
+    MatrixStageOverride stageOverride;
+    state.matrixStageOverride = &stageOverride;
+    if (!runBands(state, state.inputSpan, work, state.earlyResize, kStageMatrixBasic)) return false;
+    try {
+        if (state.spotHealActive) {
+            std::vector<ResolvedSpotHealItem> localResolved;
+            const float expScale = std::exp2(renderParams.exposureEV) * renderParams.brightness;
+            const RGB expWb(expScale * renderParams.relativeWB.r, expScale * renderParams.relativeWB.g,
+                expScale * renderParams.relativeWB.b);
+            const auto* resolvedPtr = prelook_bands::resolveSpotHealItems(
+                state.inputSpan, state.toSRGB, expWb, renderParams, localResolved);
+            if (resolvedPtr) runSpotHealBandedMetal(state, work, *resolvedPtr);
+        }
+        static const ColorConverter::Matrix3x3 identityMatrix{{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
+        const bool hasCalib = (state.csValues.csFlags[0] & 1u) != 0u;
+        const bool basicToneOn = state.buildBasicFieldOnGpu ||
+            (renderParams.basicV3 && renderParams.basicTone.active() &&
+             renderParams.basicToneField && !renderParams.basicToneField->empty());
+        ColorScienceGpuParams csNoCalib = state.csValues;
+        csNoCalib.csFlags[0] = 0u;
+        auto runMatrixPass = [&](bool basicTone, const ColorScienceGpuParams& cs) -> bool {
+            stageOverride.identityMatrix = true;
+            stageOverride.basicTone = basicTone;
+            stageOverride.cs = cs;
+            return runBands(state, GpuSourceSpan::fromImageData(work), work, false, kStageMatrixBasic);
+        };
+        if (renderParams.basicToneGpuAfterCalibration) {
+            if (hasCalib && !runMatrixPass(false, state.csValues)) return false;
+            if (state.buildBasicFieldOnGpu && !uploadCpuBasicField(state, work.pixels.data(), work.width, work.height,
+                    identityMatrix, RGB(1.0f, 1.0f, 1.0f), false)) return false;
+            if (basicToneOn && !runMatrixPass(true, csNoCalib)) return false;
+        } else {
+            if (state.buildBasicFieldOnGpu && !uploadCpuBasicField(state, work.pixels.data(), work.width, work.height,
+                    identityMatrix, RGB(1.0f, 1.0f, 1.0f), false)) return false;
+            if ((hasCalib || basicToneOn) && !runMatrixPass(true, state.csValues)) return false;
+        }
+        state.matrixStageOverride = nullptr;
+        if (state.analogActive && renderParams.analog.diffusionEnabled) {
+            id<MTLBuffer> analogLinear = makeBuffer(context.device, state.workBytes);
+            if (!analogLinear) {
+                return state.failWith(GpuFailureKind::OutOfMemory,
+                    GpuBackendFault::DeviceError,
+                    "Failed to allocate Metal RawLab Analog linear buffer");
+            }
+            std::memcpy(analogLinear.contents, work.pixels.data(), state.workBytes);
+            const auto st = runAnalogDiffusionMetal(
+                (__bridge void*)context.device, (__bridge void*)context.queue, (__bridge void*)analogLinear,
+                work.width, work.height, state.diagSrcW, state.diagSrcH, renderParams.roiMap,
+                renderParams.analog, renderParams.exifFocal35mm, renderParams.displayInput, state.analogPurpose);
+            if (!mapAnalogGpuError(state, st, "Metal RawLab Analog diffusion failed")) return false;
+            std::memcpy(work.pixels.data(), analogLinear.contents, state.workBytes);
+        }
+        if (state.defringeActive &&
+            !runBands(state, GpuSourceSpan::fromImageData(work), work, false, kStageDefringe)) return false;
+        if (renderParams.localMasks.active()) runLocalMasksBandedMetal(state, work);
+    } catch (const GpuCapabilityLimitError& error) {
+        return state.failWith(GpuFailureKind::Unsupported,
+            GpuBackendFault::UnsupportedCapability, error.what());
+    }
+    if (state.analogActive && renderParams.analog.filmEnabled) {
+        id<MTLBuffer> analogLinear = makeBuffer(context.device, state.workBytes);
+        id<MTLBuffer> analogDisplay = makeBuffer(context.device, state.workBytes);
+        if (!analogLinear || !analogDisplay) {
+            return state.failWith(GpuFailureKind::OutOfMemory,
+                GpuBackendFault::DeviceError,
+                "Failed to allocate Metal RawLab Analog film buffers");
+        }
+        std::memcpy(analogLinear.contents, work.pixels.data(), state.workBytes);
+        const auto st = runAnalogFilmMetal(
+            (__bridge void*)context.device, (__bridge void*)context.queue,
+            (__bridge void*)analogLinear, (__bridge void*)analogDisplay,
+            work.width, work.height, state.diagSrcW, state.diagSrcH, renderParams.roiMap,
+            renderParams.analog, renderParams.displayInput, state.analogPurpose, /*seed=*/0u);
+        if (!mapAnalogGpuError(state, st, "Metal RawLab Analog film emulation failed")) return false;
+        std::memcpy(work.pixels.data(), analogDisplay.contents, state.workBytes);
+        if (renderParams.exportColorSpace != ExportColorSpace::sRGB) {
+            return runBands(state, GpuSourceSpan::fromImageData(work), work, false, kStageConvertDisplayTarget);
+        }
+        return true;
+    }
+    return runBands(state, GpuSourceSpan::fromImageData(work), work, false, kStageBaseLook);
+}
+
+} // namespace sony2fuji::metal_photo
+
+#endif // __APPLE__

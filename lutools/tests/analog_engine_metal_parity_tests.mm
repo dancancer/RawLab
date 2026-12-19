@@ -3,7 +3,7 @@
 #include "export_gate.h"
 #include "sony2fuji/ffi/analog_extension.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
-#include "gpu/photo_gpu.h"
+#include "backends/gpu/common/photo_gpu.h"
 #include "analog_synthetic_assets.h"
 
 #import <Metal/Metal.h>

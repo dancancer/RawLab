@@ -4,8 +4,8 @@
 // inventory must size from min(real, cap); ctest runs it once unset and once capped, because the HDR
 // context is a process singleton that reads the switch only when it creates its device.
 #include "base/simulated_vram.h"
-#include "gpu/photo_bands.h"
-#include "gpu/hdr_gpu_bands.h"
+#include "backends/gpu/common/photo_bands.h"
+#include "backends/gpu/common/hdr_gpu_bands.h"
 
 #include <cstdint>
 #include <cstdlib>
@@ -16,8 +16,8 @@
 #include <string>
 
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
-#include "gpu/d3d11_photo.h"
-#include "gpu/hdr_gpu.h"
+#include "backends/gpu/d3d11/d3d11_photo.h"
+#include "backends/gpu/common/hdr_gpu.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include <nlohmann/json.hpp>
 #include <dxgi.h>

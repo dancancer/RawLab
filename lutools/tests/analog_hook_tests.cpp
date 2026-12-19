@@ -8,7 +8,7 @@
 #include "pipeline/sdr/pipeline_state.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "codecs/raw/raw_focal_length.h"
-#include "gpu/photo_gpu.h"
+#include "backends/gpu/common/photo_gpu.h"
 
 #include "nlohmann/json.hpp"
 

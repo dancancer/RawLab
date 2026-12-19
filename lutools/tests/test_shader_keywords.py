@@ -9,7 +9,7 @@ import unittest
 
 
 SRC_DIR = Path(__file__).resolve().parents[1] / "src"
-GPU_DIR = SRC_DIR / "gpu"
+GPU_DIR = SRC_DIR / "backends" / "gpu"
 
 # Keywords across HLSL (cs_5_0), GLSL ES 3.10, and Metal that must never be used
 # as user identifiers in cross-dialect shared shader templates/macros.
@@ -36,28 +36,28 @@ SHARED_SHADER_BODIES = {
     "domain/tone/photo_tone_curve_math.h": [
         r"#define\s+RAWLAB_TONE_CURVE_LUMINOSITY_BODY\s*\\\n(.*?)\n\n",
     ],
-    "gpu/photo_tone_shader.h": [
+    "backends/gpu/common/photo_tone_shader.h": [
         r'R"shader\((.*?)\)shader"',
     ],
-    "gpu/photo_color_grading_shader.h": [
+    "backends/gpu/common/photo_color_grading_shader.h": [
         r'R"shader\((.*?)\)shader"',
     ],
-    "gpu/photo_tone_curve_shader.h": [
+    "backends/gpu/common/photo_tone_curve_shader.h": [
         r'R"shader\((.*?)\)shader"',
     ],
-    "gpu/photo_film_optics_shader.h": [
+    "backends/gpu/common/photo_film_optics_shader.h": [
         r'R"shader\((.*?)\)shader"',
     ],
-    "gpu/photo_color_science_shader.h": [
+    "backends/gpu/common/photo_color_science_shader.h": [
         r'R"shader\((.*?)\)shader"',
     ],
-    "gpu/photo_gamut_shader.h": [
+    "backends/gpu/common/photo_gamut_shader.h": [
         r'R"shader\((.*?)\)shader"',
     ],
-    "gpu/dcp_look_shader.h": [
+    "backends/gpu/common/dcp_look_shader.h": [
         r'R"shader\((.*?)\)shader"',
     ],
-    "gpu/photo_spatial_shader.h": [
+    "backends/gpu/common/photo_spatial_shader.h": [
         r'R"shader\((.*?)\)shader"',
     ],
 }

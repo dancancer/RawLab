@@ -89,7 +89,7 @@ D3D11_BUILD_INPUT_PREFIXES = (
     "lutools/src/backends/cpu_hwy/",
     "lutools/src/pipeline/",
     "lutools/src/ffi/",
-    "lutools/src/gpu/",
+    "lutools/src/backends/gpu/",
     "lutools/include/",
     "lutools/third_party/nlohmann/",
     # d3d11_shader_tests.cpp cold-compiles the Analog kernels from analog/gpu/d3d11_analog_shaders.h.
@@ -248,7 +248,7 @@ def wants_d3d11_build(config, platforms, draft, paths):
 def d3d11_shader_test_headers():
     """Every lutools header the `d3d11_shader` test compiles, following quoted includes transitively.
 
-    Non-shader headers such as gpu/d3d11_photo.h (HLSL prefixes) and gpu/compute_denoise.h
+    Non-shader headers such as backends/gpu/d3d11/d3d11_photo.h (HLSL prefixes) and backends/gpu/common/compute_denoise.h
     (FilterParams, checked against cbuffer reflection) decide the result as much as the shader
     headers, and the set follows the test's own includes instead of a list that can go stale.
     Angle-bracket includes are system/SDK headers, and quoted names that resolve under

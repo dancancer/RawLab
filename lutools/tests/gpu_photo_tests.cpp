@@ -2,7 +2,7 @@
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/lut_parser.h"
-#include "gpu/photo_gpu.h"
+#include "backends/gpu/common/photo_gpu.h"
 #include "pipeline/sdr/pipeline.h"
 #include "base/processing_cancellation.h"
 #include "hsl_gpu_boundary.h"
@@ -10,7 +10,7 @@
 #include "grading_gpu_boundary.h"
 #include "curve_gpu_boundary.h"
 #ifdef SONY2FUJI_ENABLE_D3D11
-#include "gpu/d3d11_photo.h"
+#include "backends/gpu/d3d11/d3d11_photo.h"
 #endif
 
 #include <algorithm>

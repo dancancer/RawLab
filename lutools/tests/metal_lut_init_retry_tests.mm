@@ -131,7 +131,7 @@ static id<MTLDevice> createTestDevice() {
 
 // 仅此测试翻译单元替换设备工厂，直接执行真实私有初始化代码，不改变公共 ABI。
 #define MTLCreateSystemDefaultDevice createTestDevice
-#include "../src/gpu/metal_lut.mm"
+#include "../src/backends/gpu/metal/metal_lut.mm"
 #undef MTLCreateSystemDefaultDevice
 
 static void require(bool condition, const char* message) {

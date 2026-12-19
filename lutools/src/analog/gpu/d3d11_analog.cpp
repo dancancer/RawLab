@@ -4,7 +4,7 @@
 #if defined(_WIN32) && defined(RAWLAB_ANALOG_ENABLE_D3D11)
 
 #include "gpu/d3d11_analog_shaders.h"
-#include "gpu/d3d11_allocator.h"
+#include "backends/gpu/common/d3d11_allocator.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN

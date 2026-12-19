@@ -2,10 +2,10 @@
 #include "test_harness.h"
 #include "gles_spirv_vm.h"
 
-#include "gpu/compute_denoise.h"
-#include "gpu/device_retry.h"
+#include "backends/gpu/common/compute_denoise.h"
+#include "backends/gpu/common/device_retry.h"
 #include "domain/effects/denoise_tiling.h"
-#include "gpu/filter_buffer_pool.h"
+#include "backends/gpu/common/filter_buffer_pool.h"
 
 #include <algorithm>
 #include <atomic>

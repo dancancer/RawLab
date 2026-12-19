@@ -1,7 +1,7 @@
 #include "domain/effects/wavelet_cache.h"
-#include "gpu/denoise.h"
-#include "gpu/eaw_gpu.h"
-#include "gpu/filter_render_scope.h"
+#include "backends/gpu/common/denoise.h"
+#include "backends/gpu/common/eaw_gpu.h"
+#include "backends/gpu/common/filter_render_scope.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include <atomic>
 #include <cassert>

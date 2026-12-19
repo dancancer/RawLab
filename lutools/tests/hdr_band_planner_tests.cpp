@@ -2,9 +2,9 @@
 #include "domain/hdr/hdr_detail.h"
 #include "pipeline/hdr/hdr_rendering.h"
 #include "base/processing_cancellation.h"
-#include "gpu/hdr_gpu.h"
+#include "backends/gpu/common/hdr_gpu.h"
 #include "base/gpu_memory_budget.h"
-#include "gpu/hdr_gpu_bands.h"
+#include "backends/gpu/common/hdr_gpu_bands.h"
 
 #include <atomic>
 #include <cstdint>
