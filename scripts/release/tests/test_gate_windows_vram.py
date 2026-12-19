@@ -307,6 +307,9 @@ class GateWindowsVramFollowUpTests(unittest.TestCase):
         # Negative probes for PS 7-only operators must be exercised in BuildScriptChecks.ps1.
         for operator in ("? 1 : 2", "?? 3", "&&"):
             self.assertIn(operator, self.checks)
+        # Write-Error output from Windows PowerShell 5.1 wraps at 80/120 columns; summary checks must unwrap newlines.
+        self.assertNotIn("$sKnown.Output.Contains(", self.checks)
+        self.assertIn("2 gated run(s) failed (1 labelled with a known issue): 00-mask-k1-sim, 03-mask-g9m2-sim [#928]", self.checks)
 
     def test_item2_known_issue_928_requires_pixels_times_12_exceeding_simulated_resident_budget(self) -> None:
         # Cross-check simulated resident budget formula against lutools/src/gpu/simulated_vram.h.

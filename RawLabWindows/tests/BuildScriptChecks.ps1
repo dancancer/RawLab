@@ -550,7 +550,12 @@ Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition ([IO.File]::ReadAl
     $g9Mask = @($sKnown.Json.runs | Where-Object { $_.flow -eq 'mask' -and $_.raw -eq 'g9m2.raw' })
     if($k1Mask.Count -ne 1 -or $k1Mask[0].known_issue -ne ''){throw "K-1 mask regression must not be labelled #928 (got: '$($k1Mask[0].known_issue)')."}
     if($g9Mask.Count -ne 1 -or $g9Mask[0].known_issue -ne '#928'){throw "G9M2 mask failure must be labelled #928 (got: '$($g9Mask[0].known_issue)')."}
-    if(!$sKnown.Output.Contains('1 labelled with a known issue')){throw "Expected summary to count exactly 1 known issue, got: $($sKnown.Output)"}
+    $flatKnownNoNl = ($sKnown.Output -replace '\r?\n', '') -replace '\s+', ' '
+    $flatKnownSpNl = ($sKnown.Output -replace '\r?\n', ' ') -replace '\s+', ' '
+    $expectedSummary = '2 gated run(s) failed (1 labelled with a known issue): 00-mask-k1-sim, 03-mask-g9m2-sim [#928]'
+    if(!$flatKnownNoNl.Contains($expectedSummary) -and !$flatKnownSpNl.Contains($expectedSummary)){
+        throw "Expected summary '$expectedSummary', got: $($sKnown.Output)"
+    }
     $knownAutoSims = @($sKnown.Json.runs | Where-Object { $_.flow -eq 'mask-auto' -and $_.label -eq 'sim' })
     if($knownAutoSims.Count -ne 2 -or (@($knownAutoSims | Where-Object { $_.gated -and $_.pass -and $_.compare.pass }).Count -ne 2)){
         throw 'Expected both mask-auto sim rows in known-issue scenario to pass gated comparison.'
