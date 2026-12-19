@@ -781,6 +781,11 @@ internal static partial class Native
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, ref HDRExportConfig config, uint keepHdr,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string temporaryRoot, [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
         ref HDRStreamResult result, ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_export_raster_stream_json(
+        Session session, [MarshalAs(UnmanagedType.LPUTF8Str)] string sourcePath, ref HDRRenderOptions options,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, ref HDRExportConfig config, uint keepHdr,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string temporaryRoot, [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        ref HDRStreamResult result, ref HDRDiagnostic diagnostic);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_geometry_size_json(
         uint nativeWidth, uint nativeHeight, ref HDRRenderOptions options,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, out uint width, out uint height, ref HDRDiagnostic diagnostic);

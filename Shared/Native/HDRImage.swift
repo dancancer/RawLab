@@ -737,6 +737,64 @@ final class HDRImage {
         return result
     }
 
+    @discardableResult
+    static func exportRasterStream(
+        url: URL,
+        info: HDRSourceInfo,
+        settings: HDRSettings,
+        output: URL,
+        longEdge: Int? = nil,
+        outputSharpening: OutputSharpening = .off,
+        keepHDR: Bool = true,
+        baseColor: HDRRecipe.BaseColor = .displayP3,
+        jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+        includeLocation: Bool = false,
+        includeSerialNumbers: Bool = false,
+        session: OpaquePointer,
+        temporaryRoot: URL = FileManager.default.temporaryDirectory,
+        cancelled: () -> Bool = { false },
+        progress: ((Double) -> Void)? = nil
+    ) throws -> sony2fuji_hdr_stream_result_v1 {
+        guard !info.isCameraRAW, !info.isProRAW else {
+            throw HDRSettings.ModeError.unsupportedSource
+        }
+        var options = try makeRenderOptions(intent: SONY2FUJI_INTENT_FINAL, longEdge: longEdge)
+        let editStateJSON = try hdrEditStateJSON(settings: settings, outputSharpening: outputSharpening)
+        var config = sony2fuji_hdr_export_config_v1()
+        config.version = 1
+        config.struct_size = UInt32(MemoryLayout.size(ofValue: config))
+        config.jpeg_quality = UInt32(ExportJPEGQuality.clamped(jpegQuality))
+        config.base_color = UInt32(baseColor == .displayP3 ? SONY2FUJI_HDR_COLOR_DISPLAY_P3 : SONY2FUJI_HDR_COLOR_SRGB)
+        config.metadata_policy = UInt32(SONY2FUJI_HDR_METADATA_ISO_XMP) |
+            Self.privacyPolicyFlags(includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
+        config.source_sha256 = info.native.source_sha256
+        var result = sony2fuji_hdr_stream_result_v1()
+        result.version = 1
+        result.struct_size = UInt32(MemoryLayout.size(ofValue: result))
+        var diagnostic = emptyDiagnostic()
+        let status = try withoutActuallyEscaping(cancelled) { cancelFn in
+            try withSessionCallbacks(session, cancelled: cancelFn, progress: progress) {
+                url.path.withCString { sourcePath in
+                    output.path.withCString { outputPath in
+                        temporaryRoot.path.withCString { temporaryPath in
+                            editStateJSON.withCString { json in
+                                config.metadata_source_path = sourcePath
+                                return sony2fuji_hdr_export_raster_stream_json(
+                                    session, sourcePath, &options, json, &config,
+                                    keepHDR ? 1 : 0, temporaryPath, outputPath,
+                                    &result, &diagnostic
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if status == SONY2FUJI_STATUS_CANCELLED { throw CancellationError() }
+        guard status == SONY2FUJI_STATUS_OK else { throw failure(status, diagnostic) }
+        return result
+    }
+
     private func makeExportConfig(baseColor: HDRRecipe.BaseColor, heif: Bool,
                                   jpegQuality: Int, includeLocation: Bool, includeSerialNumbers: Bool) -> sony2fuji_hdr_export_config_v1 {
         var config = sony2fuji_hdr_export_config_v1()

@@ -111,13 +111,13 @@ JPEGTransformBase makeStreamBaseTransform(const HDRExportConfig& config, uint32_
 void publishStreamJPEG(std::vector<uint8_t> data, uint32_t width, uint32_t height,
     const HDRExportConfig& config, bool hdr, const char* path, const StreamSourcePin& pin,
     bool baseMetadataApplied = false);
+HDRRowSource openRasterRows(const char* path, const uint8_t expectedSHA[32], StreamSourcePin& pin, uint64_t& decodeRevision);
 
 #if defined(__APPLE__)
 inline constexpr uint64_t appleProRAWRevision = 1;
 HDRSourceInfo probeAppleProRAW(const char* path);
 HDRSourceInfo probeFileOrAppleProRAW(const char* path);
 HDRRowSource openAppleProRAWRows(const char* path, const uint8_t expectedSHA[32], StreamSourcePin& pin, uint64_t& decodeRevision);
-HDRRowSource openRasterRows(const char* path, const uint8_t expectedSHA[32], StreamSourcePin& pin, uint64_t& decodeRevision);
 void freezeStreamSourceFile(const char* path, StreamSourcePin& pin);
 void verifyStreamSource(const StreamSourcePin& pin);
 void publishTiledHEIF(const HDRStreamFiles& image, const HDRExportConfig& config,
@@ -131,5 +131,9 @@ using sony2fuji::resetSourceHashPassCount;
 // 测试注入缝：非空时，元数据源首块数据读取完成后恰好触发一次并置空，
 // 用于模拟「读后、快照夹逼前」路径被原子替换（B1 红锚）。生产恒为空。
 using sony2fuji::sourceReadTestHook;
+
+// 测试注入缝：非空时，覆盖 admitMemory / admitStreamingMemory 观察到的可用主机内存（字节），
+// 用于在单元测试中稳定触发内存准入拒绝与流式回退，不改动生产准入规则。生产恒为空。
+inline uint64_t (*availableMemoryTestOverride)() = nullptr;
 
 } // namespace sony2fuji::hdr

@@ -139,6 +139,18 @@ import ImageIO
                 }
             } }
             try result.exportJPEG(to:directory.appendingPathComponent("hdr.jpg"))
+            let rasterStreamOut = directory.appendingPathComponent("hdr-raster-stream.jpg")
+            let streamResult = try HDRImage.exportRasterStream(
+                url: input, info: info, settings: settings, output: rasterStreamOut,
+                keepHDR: true, session: session!
+            )
+            require(streamResult.width == UInt32(result.width) && streamResult.height == UInt32(result.height) &&
+                    streamResult.edited_headroom > 1,
+                    "HDRImage.exportRasterStream lost output dimensions or headroom")
+            let streamedInfo = try HDRSourceInfo.probe(rasterStreamOut)
+            require(streamedInfo != nil && streamedInfo!.native.width == UInt32(result.width) &&
+                    streamedInfo!.native.height == UInt32(result.height),
+                    "HDRImage.exportRasterStream output did not probe as a valid HDR JPEG")
             try result.exportSDR(to:directory.appendingPathComponent("sdr.jpg"),format:SONY2FUJI_OUTPUT_JPEG)
             try result.exportSDR(to:directory.appendingPathComponent("sdr-optin.jpg"),format:SONY2FUJI_OUTPUT_JPEG,includeLocation:true,includeSerialNumbers:true)
             try result.exportSDR(to:directory.appendingPathComponent("sdr.png"),format:SONY2FUJI_OUTPUT_PNG,includeLocation:true,includeSerialNumbers:true)

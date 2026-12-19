@@ -900,6 +900,19 @@ class NativeProcessor(
             jpegQuality, includeLocation, includeSerialNumbers)
     }
 
+    internal fun exportRasterStream(file: File, info: com.rawlab.android.photo.HDRSourceInfo,
+        edits: EditSettings, output: File, keepHDR: Boolean, edge: Int, cancellationGeneration: Long = -1L,
+        lookDirectory: File? = null, progress: HDRProgressListener? = null,
+        outputSharpening: OutputSharpening = OutputSharpening.OFF,
+        jpegQuality: Int = ExportJpegQuality.DEFAULT,
+        includeLocation: Boolean = false,
+        includeSerialNumbers: Boolean = false) {
+        check(handle != 0L) { "Processor is closed" }
+        NativeHDRBridge.exportRasterStream(handle, file, info, requireNotNull(edits.hdr).copy(geometry = edits.geometry),
+            output, keepHDR, edge, cancellationGeneration, lookDirectory, progress, outputSharpening,
+            jpegQuality, includeLocation, includeSerialNumbers)
+    }
+
     internal fun sessionHandle(): Long = handle
 
     // 取消不能等待 preview 的 Java monitor 或 native session 渲染锁。

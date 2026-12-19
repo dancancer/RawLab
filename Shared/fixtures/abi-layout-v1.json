@@ -3748,6 +3748,12 @@
       "return_type": "sony2fuji_status",
       "params": ["sony2fuji_session*", "const sony2fuji_hdr_image_pair_v1*", "const sony2fuji_hdr_render_options_v1*", "const char*", "const sony2fuji_hdr_sdr_export_config_v1*", "const char*", "sony2fuji_hdr_diagnostic_v1*"],
       "symbol": "sony2fuji_hdr_render_export_sdr_json"
+    },
+    {
+      "name": "sony2fuji_hdr_export_raster_stream_json",
+      "return_type": "sony2fuji_status",
+      "params": ["sony2fuji_session*", "const char*", "const sony2fuji_hdr_render_options_v1*", "const char*", "const sony2fuji_hdr_export_config_v1*", "uint32_t", "const char*", "const char*", "sony2fuji_hdr_stream_result_v1*", "sony2fuji_hdr_diagnostic_v1*"],
+      "symbol": "sony2fuji_hdr_export_raster_stream_json"
     }
   ],
   "enums": [

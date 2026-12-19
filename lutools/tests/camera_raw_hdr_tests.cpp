@@ -2,6 +2,8 @@
 #include "core/hdr_jpeg.h"
 #include "core/hdr_pipeline.h"
 #include "core/raw_processor_roi.h"
+#include "gpu/hdr_gpu.h"
+#include "platform/hdr_image.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 #include "sony2fuji/raw_processor.h"
 
@@ -995,6 +997,163 @@ static void lazySdrAndSinglePlaneExportTests(const char* input) {
     std::cout << "PASS lazy SDR on-demand allocation, single-plane export telemetry, cancellation, concurrency, and byte-for-byte parity\n";
 }
 
+struct MemoryBudgetScope {
+    static inline uint64_t gAvailable = 0;
+    static uint64_t provide() { return gAvailable; }
+    explicit MemoryBudgetScope(uint64_t avail) {
+        gAvailable = avail;
+        sony2fuji::hdr::availableMemoryTestOverride = &provide;
+    }
+    ~MemoryBudgetScope() { sony2fuji::hdr::availableMemoryTestOverride = nullptr; }
+};
+
+void pairStreamingFallbackTests() {
+    using namespace sony2fuji;
+    using BudgetScope = MemoryBudgetScope;
+    auto readBytes = [](const std::filesystem::path& p) {
+        std::ifstream f(p, std::ios::binary);
+        return std::vector<uint8_t>(std::istreambuf_iterator<char>(f), {});
+    };
+
+    // 4000x2500 = 10 MP:
+    //   in-memory admitMemory(10M * 64) = 610.35 MiB
+    //   streaming admitStreamingMemory(10M * 42 + 128 MiB) = 528.54 MiB
+    // With available = 860 MiB:
+    //   admitMemory budget (65%) = 559.0 MiB -> REJECTS in-memory!
+    //   admitStreamingMemory budget = 604 MiB (Apple) / 559.0 MiB (Portable) -> SUCCEEDS via streaming!
+    // With available = 400 MiB:
+    //   admitStreamingMemory budget = 144 MiB (Apple) / 260 MiB (Portable) -> H2 OOM!
+    constexpr int kW = 4000, kH = 2500;
+    HDRImagePair src;
+    src.hdr = ImageData(kW, kH);
+    src.nativeWidth = kW;
+    src.nativeHeight = kH;
+    src.derivedSdr = true;
+    src.sourceHeadroom = 4.0f;
+    src.sourceQuality = HDRQuality::Final;
+    src.renderQuality = HDRQuality::Final;
+    src.decodeRevision = 1;
+    for (int y = 0; y < kH; ++y) {
+        const float gy = 0.05f + 0.55f * float(y) / float(kH - 1);
+        RGB* row = src.hdr.pixels.data() + size_t(y) * kW;
+        for (int x = 0; x < kW; ++x) {
+            const float gx = 0.04f + 0.65f * float(x) / float(kW - 1);
+            const float boost = (x > kW / 2 && y > kH / 2) ? 3.2f : 1.0f;
+            row[x] = {gx * boost, gy * boost, 0.14f * boost};
+        }
+    }
+
+    TemporaryDirectory dir;
+    hdr::ExportSourceMetadata meta{};
+    HDRExportConfig cfg{};
+    cfg.jpegQuality = 90;
+    cfg.baseColor = kHdrColorDisplayP3;
+    cfg.metadataPolicy = kHdrMetadataIsoXmp;
+
+    HDRRenderOptions editOpts;
+    editOpts.intent = HDRQuality::Final;
+    editOpts.exposureEV = 0.25f;
+    editOpts.contrast = 10.0f;
+
+    // 1. Reference in-memory renderAndExportJPEG (no memory pressure)
+    const auto refRender = dir.path / "ref-render.jpg";
+    float refHeadroom = 0.0f;
+    hdr::resetExportPlaneTelemetry();
+    {
+        const hdr::ScopedHdrGpuMode cpuScope(GpuMode::Off);
+        hdr::renderAndExportJPEG(src, meta, editOpts, cfg, refRender.u8string().c_str(), &refHeadroom);
+    }
+    require(hdr::exportPlaneTelemetry().streamedFallbackCount == 0,
+            "unconstrained renderAndExportJPEG unexpectedly took streaming fallback");
+
+    // 2. Tight memory (860 MiB): in-memory rejected, streaming fallback succeeds byte-for-byte!
+    const auto streamedRender = dir.path / "streamed-render.jpg";
+    float streamedHeadroom = 0.0f;
+    hdr::resetExportPlaneTelemetry();
+    {
+        BudgetScope tight(860ull << 20);
+        const hdr::ScopedHdrGpuMode autoScope(GpuMode::Auto);
+        hdr::renderAndExportJPEG(src, meta, editOpts, cfg, streamedRender.u8string().c_str(), &streamedHeadroom);
+    }
+    require(hdr::exportPlaneTelemetry().streamedFallbackCount == 1,
+            "renderAndExportJPEG did not fall back to streaming when admission rejected");
+    require(streamedHeadroom == refHeadroom,
+            "streamed renderAndExportJPEG headroom differed from in-memory reference");
+    require(readBytes(streamedRender) == readBytes(refRender),
+            "streamed renderAndExportJPEG output differed from in-memory reference");
+
+    // 3. GPU Force must NEVER silently fall back to CPU streaming
+    const auto forceOut = dir.path / "force-gpu.jpg";
+    hdr::resetExportPlaneTelemetry();
+    bool forceRejected = false;
+    {
+        BudgetScope tight(860ull << 20);
+        const hdr::ScopedHdrGpuMode forceScope(GpuMode::Force);
+        try {
+            hdr::renderAndExportJPEG(src, meta, editOpts, cfg, forceOut.u8string().c_str(), nullptr);
+        } catch (const hdr::Error& err) {
+            forceRejected = (err.status == RenderStatus::OutOfMemory || err.status == RenderStatus::Unsupported);
+        }
+    }
+    require(forceRejected && hdr::exportPlaneTelemetry().streamedFallbackCount == 0 && !std::filesystem::exists(forceOut),
+            "GPU Force mode silently fell back to CPU streaming");
+
+    // 4. Exhausted memory (400 MiB): even streaming exceeds budget -> H2 OOM returned!
+    const auto oomRender = dir.path / "oom-render.jpg";
+    bool gotRenderOom = false;
+    {
+        BudgetScope tiny(400ull << 20);
+        const hdr::ScopedHdrGpuMode autoScope(GpuMode::Auto);
+        try {
+            hdr::renderAndExportJPEG(src, meta, editOpts, cfg, oomRender.u8string().c_str(), nullptr);
+        } catch (const hdr::Error& err) {
+            const std::string msg(err.what());
+            gotRenderOom = err.status == RenderStatus::OutOfMemory &&
+                           err.reason == kHdrReasonOutOfMemory &&
+                           err.hasMemoryBudget &&
+                           err.neededBytes > err.availableBytes &&
+                           msg.find("SDR export") != std::string::npos &&
+                           msg.find("smaller size") != std::string::npos;
+        }
+    }
+    require(gotRenderOom && !std::filesystem::exists(oomRender),
+            "exhausted streaming fallback did not return H2 OOM error or wrote partial output");
+
+    // 5. exportImagePairJPEG fallback + byte-for-byte parity + exhausted OOM
+    const auto refPair = dir.path / "ref-pair.jpg";
+    const auto streamedPair = dir.path / "streamed-pair.jpg";
+    const auto oomPair = dir.path / "oom-pair.jpg";
+    hdr::resetExportPlaneTelemetry();
+    hdr::exportImagePairJPEG(src, meta, cfg, refPair.u8string().c_str());
+    require(hdr::exportPlaneTelemetry().streamedFallbackCount == 0,
+            "unconstrained exportImagePairJPEG unexpectedly took streaming fallback");
+    hdr::resetExportPlaneTelemetry();
+    {
+        BudgetScope tight(860ull << 20);
+        hdr::exportImagePairJPEG(src, meta, cfg, streamedPair.u8string().c_str());
+    }
+    require(hdr::exportPlaneTelemetry().streamedFallbackCount == 1,
+            "exportImagePairJPEG did not fall back to streaming when admission rejected");
+    require(readBytes(streamedPair) == readBytes(refPair),
+            "streamed exportImagePairJPEG output differed from in-memory reference");
+
+    bool gotPairOom = false;
+    {
+        BudgetScope tiny(400ull << 20);
+        try {
+            hdr::exportImagePairJPEG(src, meta, cfg, oomPair.u8string().c_str());
+        } catch (const hdr::Error& err) {
+            gotPairOom = err.status == RenderStatus::OutOfMemory &&
+                         err.reason == kHdrReasonOutOfMemory &&
+                         err.hasMemoryBudget &&
+                         err.neededBytes > err.availableBytes;
+        }
+    }
+    require(gotPairOom && !std::filesystem::exists(oomPair),
+            "exhausted exportImagePairJPEG fallback did not return H2 OOM error");
+    std::cout << "PASS pair streaming fallback (10 MP byte-identical, Force-GPU guard, H2 OOM)\n";
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc == 5 && std::string(argv[1]) == "--calibrated") {
@@ -1213,6 +1372,9 @@ int main(int argc, char** argv) {
                   << ", JPEG headroom " << reimport.value.hdr.content_headroom
                   << ", ms preview/final/edit/export " << previewMs << '/' << finalMs << '/'
                   << renderMs << '/' << exportMs << '\n';
+        if (!external) {
+            pairStreamingFallbackTests();
+        }
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

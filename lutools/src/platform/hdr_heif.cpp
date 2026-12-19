@@ -2,6 +2,7 @@
 #include "sony2fuji/pixel_limits.h"
 #include "core/cpu_executor.h"
 #include "core/parallel_pixels.h"
+#include "core/processing_cancellation.h"
 #include "platform/hdr_metadata.h"
 #include "platform/hdr_heif_color.h"
 #include <libheif/heif.h>
@@ -444,5 +445,209 @@ DecodedImage decodeHEIF(const void* data,size_t size,uint32_t edge) {
     });
     if(invalidPixels.load())invalid("HEIF contains nonfinite samples");
     return output;
+}
+
+HDRRowSource openHEIFRows(std::shared_ptr<std::vector<uint8_t>> bytes, std::function<void()> onFinish) {
+    if (!bytes || bytes->empty()) {
+        throw Error(RenderStatus::IoError, kHdrReasonInputIo, kHdrFieldPath, "Empty HDR HEIF source");
+    }
+    struct State {
+        std::shared_ptr<std::vector<uint8_t>> bytes;
+        File file;
+        Image base{nullptr, heif_image_release};
+        Image map{nullptr, heif_image_release};
+        std::unique_ptr<std::remove_pointer_t<cmsHTRANSFORM>, decltype(&cmsDeleteTransform)> transform{nullptr, cmsDeleteTransform};
+        std::unique_ptr<ultrahdr::GainLUT> lookup;
+        ultrahdr::ColorTransformFn toApplication = nullptr;
+        ultrahdr::ColorTransformFn toCanonical = nullptr;
+        std::array<float, 256> inverse709{};
+        const uint8_t* pixels = nullptr;
+        const uint8_t* gain = nullptr;
+        int stride = 0, mapStride = 0;
+        int width = 0, height = 0, mapWidth = 0, mapHeight = 0;
+        int bits = 0, mapBits = 0;
+        bool mono = true;
+        bool decoded = false;
+        std::function<void()> onFinish;
+
+        void release() noexcept {
+            map.reset();
+            base.reset();
+            pixels = nullptr;
+            gain = nullptr;
+            transform.reset();
+            lookup.reset();
+            file.gain.reset();
+            file.primary.reset();
+            file.context.reset();
+            bytes.reset();
+            decoded = false;
+        }
+        ~State() { release(); }
+
+        void decodeIfNeeded() {
+            if (decoded) return;
+            const uint64_t nativePixels = uint64_t(file.info.width) * file.info.height;
+            const uint64_t gainPixels = uint64_t(heif_image_handle_get_ispe_width(file.gain.get())) *
+                                        heif_image_handle_get_ispe_height(file.gain.get());
+            // Stream directly from compact decoded HEIF planes (6 B/px base + 1..6 B/px gain),
+            // never allocating full-frame float HDR/SDR canvases.
+            admitStreamingMemory((nativePixels + gainPixels) * 8 + (64ull << 20));
+            heif_colorspace gainSpace;
+            heif_chroma gainChroma;
+            checked(heif_image_handle_get_preferred_decoding_colorspace(file.gain.get(), &gainSpace, &gainChroma));
+            mono = !file.iso || gainSpace == heif_colorspace_monochrome;
+            base = decode(file.primary.get(), false, 0);
+            map = decode(file.gain.get(), mono, 0);
+            width = heif_image_get_width(base.get(), heif_channel_interleaved);
+            height = heif_image_get_height(base.get(), heif_channel_interleaved);
+            const auto mapChannel = mono ? heif_channel_Y : heif_channel_interleaved;
+            mapWidth = heif_image_get_width(map.get(), mapChannel);
+            mapHeight = heif_image_get_height(map.get(), mapChannel);
+            bits = heif_image_get_bits_per_pixel_range(base.get(), heif_channel_interleaved);
+            mapBits = heif_image_get_bits_per_pixel_range(map.get(), mapChannel);
+            if (bits < 8 || bits > 16 || mapBits < 8 || mapBits > 16 || (!file.iso && mapBits != 8)) {
+                invalid("Unsupported HEIF sample depth");
+            }
+            pixels = heif_image_get_plane_readonly(base.get(), heif_channel_interleaved, &stride);
+            gain = heif_image_get_plane_readonly(map.get(), mapChannel, &mapStride);
+            if (!pixels || !gain || stride < int64_t(width) * 6 ||
+                mapStride < int64_t(mapWidth) * (mono ? (mapBits > 8 ? 2 : 1) : 6)) {
+                invalid("Invalid HEIF pixel storage");
+            }
+            const uint32_t expectedW = file.info.orientation >= 5 ? file.info.height : file.info.width;
+            const uint32_t expectedH = file.info.orientation >= 5 ? file.info.width : file.info.height;
+            if (width != int(expectedW) || height != int(expectedH)) {
+                invalid("Decoded HEIF canvas differs from metadata");
+            }
+            decoded = true;
+        }
+    };
+
+    auto state = std::make_shared<State>();
+    state->bytes = std::move(bytes);
+    state->file = open(state->bytes->data(), state->bytes->size());
+    state->onFinish = std::move(onFinish);
+
+    auto profile = cmsOpenProfileFromMem(state->file.icc.data(), uint32_t(state->file.icc.size()));
+    const cmsCIExyY white{.3127, .3290, 1};
+    const cmsCIExyYTRIPLE primaries{{.64, .33, 1}, {.3, .6, 1}, {.15, .06, 1}};
+    auto* curve = cmsBuildGamma(nullptr, 1);
+    cmsToneCurve* curves[] = {curve, curve, curve};
+    auto linear = curve ? cmsCreateRGBProfile(&white, &primaries, curves) : nullptr;
+    auto xform = profile && linear
+        ? cmsCreateTransform(profile, TYPE_RGB_FLT, linear, TYPE_RGB_FLT,
+                             INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_NOOPTIMIZE | cmsFLAGS_NOCACHE)
+        : nullptr;
+    if (curve) cmsFreeToneCurve(curve);
+    if (profile) cmsCloseProfile(profile);
+    if (linear) cmsCloseProfile(linear);
+    if (!xform) unsupported(kHdrReasonUnsupportedColor, "Cannot convert HEIF ICC profile");
+    state->transform.reset(xform);
+
+    if (state->file.iso) {
+        state->lookup = std::make_unique<ultrahdr::GainLUT>(state->file.iso.get());
+        const auto gamut = static_cast<uhdr_color_gamut_t>(
+            (state->file.iso->use_base_cg ? state->file.info.colorDescription : state->file.gainColor) - 1);
+        state->toApplication = ultrahdr::getGamutConversionFn(gamut, UHDR_CG_BT_709);
+        state->toCanonical = ultrahdr::getGamutConversionFn(UHDR_CG_BT_709, gamut);
+        if (!state->toApplication || !state->toCanonical) {
+            unsupported(kHdrReasonUnsupportedColor, "Unsupported ISO application gamut");
+        }
+    }
+    for (size_t i = 0; i < state->inverse709.size(); ++i) {
+        const float v = float(i) / 255.0f;
+        state->inverse709[i] = v < 0.081f ? v / 4.5f : std::pow((v + 0.099f) / 1.099f, 1.0f / 0.45f);
+    }
+
+    const uint32_t outW = state->file.info.orientation >= 5 ? state->file.info.height : state->file.info.width;
+    const uint32_t outH = state->file.info.orientation >= 5 ? state->file.info.width : state->file.info.height;
+
+    HDRRowSource rows;
+    rows.width = outW;
+    rows.height = outH;
+    rows.read = [state](bool hdr, uint32_t first, uint32_t count, RGB* output) {
+        checkProcessingCancellation();
+        if (!output || !count || count > 256 || first > uint32_t(state->file.info.orientation >= 5 ? state->file.info.width : state->file.info.height)) {
+            throw std::invalid_argument("Invalid complete HDR HEIF source row range");
+        }
+        state->decodeIfNeeded();
+        if (first > uint32_t(state->height) || count > uint32_t(state->height) - first) {
+            throw std::invalid_argument("Invalid complete HDR HEIF source row range");
+        }
+        if (hdr && !state->gain) {
+            throw std::runtime_error("HEIF gain-map plane already released");
+        }
+        const float maximum = float((1u << state->bits) - 1);
+        std::atomic<bool> invalidPixels{false};
+        auto sampleGain = [&](int x, int y, int channel) {
+            if (state->file.iso) {
+                const auto* p = state->gain + size_t(y) * state->mapStride +
+                    size_t(x) * (state->mono ? (state->mapBits > 8 ? 2 : 1) : 6) +
+                    (state->mono ? 0 : channel * 2);
+                const auto s = state->mono && state->mapBits <= 8
+                    ? uint16_t(p[0])
+                    : uint16_t(p[0]) | uint16_t(p[1]) << 8;
+                return float(s) / float((1u << state->mapBits) - 1);
+            }
+            return state->inverse709[state->gain[size_t(y) * state->mapStride + x]];
+        };
+        parallelRowRanges(int(count), state->width, [&](int r0, int r1) {
+            for (int r = r0; r < r1; ++r) {
+                const int y = int(first) + r;
+                RGB* dstRow = output + size_t(r) * state->width;
+                for (int x = 0; x < state->width; ++x) {
+                    const auto* p = state->pixels + size_t(y) * state->stride + size_t(x) * 6;
+                    dstRow[x] = {
+                        float(uint16_t(p[0]) | uint16_t(p[1]) << 8) / maximum,
+                        float(uint16_t(p[2]) | uint16_t(p[3]) << 8) / maximum,
+                        float(uint16_t(p[4]) | uint16_t(p[5]) << 8) / maximum};
+                }
+                cmsDoTransform(state->transform.get(), dstRow, dstRow, state->width);
+                if (!hdr) continue;
+                for (int x = 0; x < state->width; ++x) {
+                    const float sx = state->width > 1 ? float(x) * (state->mapWidth - 1) / (state->width - 1) : (state->mapWidth - 1) * 0.5f;
+                    const float sy = state->height > 1 ? float(y) * (state->mapHeight - 1) / (state->height - 1) : (state->mapHeight - 1) * 0.5f;
+                    const int x0 = int(sx), y0 = int(sy);
+                    const int x1 = std::min(x0 + 1, state->mapWidth - 1);
+                    const int y1 = std::min(y0 + 1, state->mapHeight - 1);
+                    const float fx = sx - x0, fy = sy - y0;
+                    auto interpolate = [&](int channel) {
+                        const float a = sampleGain(x0, y0, channel), b = sampleGain(x1, y0, channel),
+                                    c = sampleGain(x0, y1, channel), d = sampleGain(x1, y1, channel);
+                        return (a + (b - a) * fx) * (1.0f - fy) + (c + (d - c) * fx) * fy;
+                    };
+                    const RGB p = dstRow[x];
+                    if (state->file.iso) {
+                        const auto res = state->toCanonical(ultrahdr::applyGainLUT(
+                            state->toApplication({p.r, p.g, p.b}),
+                            ultrahdr::Color{{{interpolate(0), interpolate(1), interpolate(2)}}},
+                            *state->lookup, state->file.iso.get()));
+                        if (!std::isfinite(res.r) || !std::isfinite(res.g) || !std::isfinite(res.b)) {
+                            invalidPixels.store(true, std::memory_order_relaxed);
+                        }
+                        dstRow[x] = {res.r, res.g, res.b};
+                    } else {
+                        const float boost = 1.0f + (state->file.info.contentHeadroom - 1.0f) * interpolate(0);
+                        if (!std::isfinite(p.r) || !std::isfinite(p.g) || !std::isfinite(p.b) || !std::isfinite(boost)) {
+                            invalidPixels.store(true, std::memory_order_relaxed);
+                        }
+                        dstRow[x] = {p.r * boost, p.g * boost, p.b * boost};
+                    }
+                }
+            }
+        });
+        if (invalidPixels.load()) invalid("HEIF contains nonfinite samples");
+        if (hdr && first + count == uint32_t(state->height)) {
+            state->map.reset();
+            state->gain = nullptr;
+        }
+    };
+    rows.finish = [state] {
+        auto finishCb = std::move(state->onFinish);
+        state->release();
+        if (finishCb) finishCb();
+    };
+    return rows;
 }
 } // namespace sony2fuji::hdr

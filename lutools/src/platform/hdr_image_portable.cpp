@@ -225,6 +225,13 @@ std::vector<uint8_t> srgbICC(const std::vector<uint8_t>& jpeg) {
 }
 
 void admitMemory(uint64_t additionalBytes) {
+    if (auto* overrideFn = availableMemoryTestOverride) {
+        const uint64_t available = overrideFn();
+        const double rawBudget = static_cast<double>(available) * .65;
+        if (!available || additionalBytes > rawBudget)
+            throwOutOfMemory("HDR task", additionalBytes, available ? static_cast<uint64_t>(rawBudget) : 0);
+        return;
+    }
     uint64_t total=0,available=0,resident=0;
 #ifdef _WIN32
     MEMORYSTATUSEX memory{}; memory.dwLength=sizeof(memory);
@@ -325,13 +332,19 @@ std::vector<uint8_t> buildStreamExif(const char* metadataSourcePath, uint32_t wi
 
 JPEGTransformBase makeStreamBaseTransform(const HDRExportConfig& config, uint32_t width, uint32_t height,
     const char*, const StreamSourcePin& pin) {
-    if (!config.metadataSourcePath) return {};
+    const bool includeLocation = (config.metadataPolicy & kHdrMetadataIncludeLocation) != 0;
+    const bool includeSerialNumbers = (config.metadataPolicy & kHdrMetadataIncludeSerialNumbers) != 0;
+    if (!config.metadataSourcePath) {
+        return [width, height, includeLocation, includeSerialNumbers](const std::vector<uint8_t>& base) {
+            checkProcessingCancellation();
+            const auto exif = sanitizedExif(nullptr, 0, width, height, includeLocation, includeSerialNumbers);
+            return withJPEGExif(base.data(), base.size(), exif.data(), exif.size());
+        };
+    }
     std::string metadataPath(config.metadataSourcePath);
     const uint8_t* sourceSha = !hasDigest(config.sourceSha256) && hasDigest(pin.digest) ? pin.digest : config.sourceSha256;
     std::array<uint8_t, 32> expected{};
     std::copy_n(sourceSha, 32, expected.begin());
-    const bool includeLocation = (config.metadataPolicy & kHdrMetadataIncludeLocation) != 0;
-    const bool includeSerialNumbers = (config.metadataPolicy & kHdrMetadataIncludeSerialNumbers) != 0;
     const auto* impl = static_cast<const StreamSourcePinImpl*>(pin.impl);
     std::shared_ptr<const StreamSourcePinImpl> pinned;
     if (impl) {
@@ -435,6 +448,40 @@ DecodedImage decodeFileROI(const char* path, const RoiSubRect& rect) {
     full.pixels.sdr = std::move(subSdr);
     return full;
 }
+HDRRowSource openRasterRows(const char* path, const uint8_t expectedSHA[32],
+                            StreamSourcePin& pin, uint64_t& decodeRevision) {
+    const bool hasExpected = expectedSHA && hasDigest(expectedSHA);
+    auto file = readFile(path, hasExpected ? expectedSHA : nullptr);
+    auto pinImpl = std::make_unique<StreamSourcePinImpl>();
+    pinImpl->pinned = file.pinned;
+    pinImpl->isTiff = false;
+    pinImpl->rawExif = file.jpeg
+        ? jpegExif(file.bytes.data(), file.bytes.size())
+        : heifExif(file.bytes.data(), file.bytes.size());
+    std::copy_n(file.info.sourceSha256, 32, pinImpl->digest);
+    std::copy_n(file.info.sourceSha256, 32, pin.digest);
+    delete static_cast<StreamSourcePinImpl*>(pin.impl);
+    pin.impl = pinImpl.release();
+
+    auto bytes = std::make_shared<std::vector<uint8_t>>(std::move(file.bytes));
+    auto verifyPin = [&pin]() {
+        const auto* impl = static_cast<const StreamSourcePinImpl*>(pin.impl);
+        if (impl && !impl->pinned.verifyUnchanged()) {
+            fail(RenderStatus::InvalidArgument, kHdrReasonSourceChanged, "HDR source differs from the frozen file");
+        }
+    };
+    HDRRowSource rows = file.jpeg
+        ? openJPEGRows(std::move(bytes), file.info.orientation, file.info.protocol,
+                       file.info.contentHeadroom, file.apple, file.info.colorDescription, std::move(verifyPin))
+        : openHEIFRows(std::move(bytes), std::move(verifyPin));
+    const uint32_t expectedW = file.info.orientation >= 5 ? file.info.height : file.info.width;
+    const uint32_t expectedH = file.info.orientation >= 5 ? file.info.width : file.info.height;
+    if (rows.width != expectedW || rows.height != expectedH) {
+        fail(RenderStatus::ProcessingError, kHdrReasonInvalidBuffer, "Decoded HDR canvas differs from metadata");
+    }
+    decodeRevision = nextRevision.fetch_add(1);
+    return rows;
+}
 #if defined(__APPLE__)
 // Keep the portable adapter's symbol closure complete when the Apple-compiled
 // C ABI object also references tiled/Apple-ProRAW export. Never pull the Apple adapter back in.
@@ -448,10 +495,6 @@ HDRSourceInfo probeFileOrAppleProRAW(const char* path) {
 HDRRowSource openAppleProRAWRows(const char*, const uint8_t[32], StreamSourcePin&, uint64_t&) {
     fail(RenderStatus::Unsupported, kHdrReasonUnsupportedSystem,
         "Apple ProRAW streaming is unavailable in the portable adapter");
-}
-HDRRowSource openRasterRows(const char*, const uint8_t[32], StreamSourcePin&, uint64_t&) {
-    fail(RenderStatus::Unsupported, kHdrReasonUnsupportedSystem,
-        "Tiled HDR raster decoding is unavailable on this platform");
 }
 void freezeStreamSourceFile(const char*, StreamSourcePin&) {
     fail(RenderStatus::Unsupported, kHdrReasonUnsupportedSystem,

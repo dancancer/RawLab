@@ -61,6 +61,45 @@ extension Sony2FujiProcessor {
         try withoutActuallyEscaping(cancelled) { cancelled in
             try withRawSession(reuse: false, inputType: inputType) { session in
                 let decodeWeight = 0.4
+                let isIdentity = settings.isIdentity && longEdge == nil && outputSharpening == .off
+                let exportProgress: ((Double) -> Void)? = progress.map { report in
+                    { report(decodeWeight + $0 * (1.0 - decodeWeight)) }
+                }
+                if format == .hdrJPEG && !info.isCameraRAW && !info.isProRAW {
+                    do {
+                        let source = try HDRImage.decode(
+                            url, info: info, intent: SONY2FUJI_INTENT_FINAL,
+                            session: session, camera: settings.cameraDevelopmentSettings,
+                            rawDetail: rawDetail,
+                            progress: progress.map { report in { report($0 * decodeWeight) } },
+                            cancelled: cancelled
+                        )
+                        if cancelled() { throw CancellationError() }
+                        if isIdentity {
+                            try source.exportJPEG(to: output,
+                                                  jpegQuality: quality,
+                                                  includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                                                  session: session, cancelled: cancelled, progress: exportProgress)
+                        } else {
+                            try source.renderAndExportJPEG(session: session, settings: settings, longEdge: longEdge,
+                                                           outputSharpening: outputSharpening, to: output,
+                                                           jpegQuality: quality,
+                                                           includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                                                           cancelled: cancelled, progress: exportProgress)
+                        }
+                        return
+                    } catch let error as HDRNativeError where error.status == SONY2FUJI_STATUS_OUT_OF_MEMORY || error.reason == UInt32(SONY2FUJI_HDR_REASON_OUT_OF_MEMORY) {
+                        hdrSources.clear()
+                        _ = try HDRImage.exportRasterStream(
+                            url: url, info: info, settings: settings, output: output,
+                            longEdge: longEdge, outputSharpening: outputSharpening,
+                            keepHDR: true, jpegQuality: quality,
+                            includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                            session: session, cancelled: cancelled, progress: progress
+                        )
+                        return
+                    }
+                }
                 let source = try HDRImage.decode(
                     url, info: info, intent: SONY2FUJI_INTENT_FINAL,
                     session: session, camera: settings.cameraDevelopmentSettings,
@@ -70,10 +109,6 @@ extension Sony2FujiProcessor {
                     cancelled: cancelled
                 )
                 if cancelled() { throw CancellationError() }
-                let isIdentity = settings.isIdentity && longEdge == nil && outputSharpening == .off
-                let exportProgress: ((Double) -> Void)? = progress.map { report in
-                    { report(decodeWeight + $0 * (1.0 - decodeWeight)) }
-                }
                 switch format {
                 case .sdrJPEG:
                     if isIdentity {

@@ -205,9 +205,21 @@ struct ExportPlaneTelemetry {
     uint32_t hdrProduced = 0;
     uint32_t sdrProduced = 0;
     uint32_t maxConcurrentEdited = 0;
+    uint32_t streamedFallbackCount = 0;
 };
 void resetExportPlaneTelemetry() noexcept;
 ExportPlaneTelemetry exportPlaneTelemetry() noexcept;
+
+struct RasterStreamExportResult {
+    HDRStreamResult stream;
+    uint32_t nativeWidth = 0;
+    uint32_t nativeHeight = 0;
+    uint64_t decodeRevision = 0;
+};
+
+RasterStreamExportResult exportRasterStream(const char* sourceFile, const HDRRenderOptions& options,
+                                            const std::string& lookPath, const HDRExportConfig& config,
+                                            bool keepHDR, const char* temporaryRoot, const char* targetFile);
 
 ProRAWStreamExportResult exportProRAWStream(const char* sourceFile, const HDRRenderOptions& options,
                                             const std::string& lookPath, const HDRExportConfig& config,

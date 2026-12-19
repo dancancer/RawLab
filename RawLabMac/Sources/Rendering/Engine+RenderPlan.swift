@@ -793,6 +793,31 @@ extension RenderEngine {
                 return nil
             }
         }
+        if let output, final, selected == .hdrJPEG, !info.isDevelopedRAW {
+            let isIdentity = record == HDRSettings() && longEdge == nil && effectiveSharpening == .off
+            do {
+                let source = try HDRImage.decode(url, info: info, intent: SONY2FUJI_INTENT_FINAL, session: session,
+                    camera: record.cameraDevelopmentSettings, rawDetail: settings.rawDetail)
+                if !isIdentity { paramChannel.invalidate() }
+                if isIdentity {
+                    try source.exportJPEG(to: output, jpegQuality: quality, includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers, session: session)
+                } else {
+                    try source.renderAndExportJPEG(session: session, settings: record, intent: SONY2FUJI_INTENT_FINAL, longEdge: longEdge,
+                        outputSharpening: effectiveSharpening, to: output, jpegQuality: quality,
+                        includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
+                }
+                return nil
+            } catch let error as HDRNativeError where error.status == SONY2FUJI_STATUS_OUT_OF_MEMORY || error.reason == UInt32(SONY2FUJI_HDR_REASON_OUT_OF_MEMORY) {
+                hdrSources.clear()
+                paramChannel.invalidate()
+                _ = try HDRImage.exportRasterStream(url: url, info: info, settings: record, output: output,
+                    longEdge: longEdge, outputSharpening: effectiveSharpening,
+                    keepHDR: true, jpegQuality: quality,
+                    includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers,
+                    session: session)
+                return nil
+            }
+        }
         let source = try withHDRCameraAI(url, settings: settings, info: info) { key in
             if final {
                 return try HDRImage.decode(url, info: info, intent: SONY2FUJI_INTENT_FINAL, session: session,

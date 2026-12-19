@@ -147,6 +147,7 @@ std::atomic<uint32_t> gLiveEditedPlanes{0};
 std::atomic<uint32_t> gMaxConcurrentEditedPlanes{0};
 std::atomic<uint32_t> gHdrEditedPlanesProduced{0};
 std::atomic<uint32_t> gSdrEditedPlanesProduced{0};
+std::atomic<uint32_t> gStreamedFallbackCount{0};
 
 struct TrackedEditedPlane {
     ImageData image;
@@ -198,6 +199,89 @@ uint64_t planeExtraMemory(const std::pair<int, int>& size, const HDRRenderOption
     const auto halo = options.detail.halo(size.first, size.second);
     return uint64_t(size.first) * size.second * sizeof(RGB) +
         uint64_t(size.first) * std::min(size.second, hdrDetailBandHeight + 2 * halo) * sizeof(float);
+}
+
+std::filesystem::path resolveStreamScratchRoot(const char* targetFile, uint64_t requiredBytes) {
+    std::error_code tmpErr;
+    const auto tempDir = std::filesystem::temp_directory_path(tmpErr);
+    const auto targetParent = targetFile ? std::filesystem::u8path(targetFile).parent_path() : std::filesystem::path{};
+#if defined(__ANDROID__)
+    const std::array<std::filesystem::path, 2> candidates = {targetParent, tmpErr ? std::filesystem::path{} : tempDir};
+#else
+    const std::array<std::filesystem::path, 2> candidates = {tmpErr ? std::filesystem::path{} : tempDir, targetParent};
+#endif
+    std::filesystem::path fallback;
+    for (const auto& candidate : candidates) {
+        if (candidate.empty()) continue;
+        std::error_code dirErr;
+        if (!std::filesystem::is_directory(candidate, dirErr) || dirErr) continue;
+        if (fallback.empty()) fallback = candidate;
+        std::error_code spaceErr;
+        const auto info = std::filesystem::space(candidate, spaceErr);
+        if (!spaceErr && info.available >= requiredBytes) {
+            return candidate;
+        }
+    }
+    return fallback.empty() ? std::filesystem::current_path() : fallback;
+}
+
+void streamPairToJPEG(const HDRImagePair& source, const HDRRenderOptions& options,
+                      const HDRExportConfig& config, const char* targetFile,
+                      float* outEditedHeadroom) {
+    if ((config.metadataPolicy & kHdrMetadataPolicyMask) != kHdrMetadataIsoXmp ||
+        (config.metadataPolicy & ~(kHdrMetadataPolicyMask | kHdrMetadataPrivacyMask)) != 0 ||
+        config.jpegQuality > 100 ||
+        (config.baseColor != kHdrColorSrgb && config.baseColor != kHdrColorDisplayP3)) {
+        throw std::invalid_argument("HDR JPEG requires ISO and XMP metadata");
+    }
+    HDRRowSource rows;
+    rows.width = uint32_t(source.hdr.width);
+    rows.height = uint32_t(source.hdr.height);
+    rows.read = [&source](bool isHdr, uint32_t first, uint32_t count, RGB* output) {
+        if (!isHdr && source.sdr.pixels.empty() && source.derivedSdr) {
+            const auto& hdrPlane = source.hdr;
+            if (!output || !count || first > uint32_t(hdrPlane.height) || count > uint32_t(hdrPlane.height) - first) {
+                throw std::invalid_argument("Invalid decoded HDR row range");
+            }
+            deriveCameraSdrPixels(hdrPlane.pixels.data() + size_t(first) * hdrPlane.width,
+                                  output, size_t(count) * hdrPlane.width);
+            return;
+        }
+        const auto& plane = isHdr ? source.hdr : source.sdr;
+        if (!output || !count || first > uint32_t(plane.height) || count > uint32_t(plane.height) - first) {
+            throw std::invalid_argument("Invalid decoded HDR row range");
+        }
+        std::copy_n(plane.pixels.data() + size_t(first) * plane.width, size_t(count) * plane.width, output);
+    };
+    rows.finish = [] {};
+
+    StreamSourcePin pin;
+    if (config.metadataSourcePath && *config.metadataSourcePath &&
+        source.hdr.width == int(source.nativeWidth) && source.hdr.height == int(source.nativeHeight)) {
+        validateStreamSource(config, rows.width, rows.height, targetFile, pin);
+    }
+    const uint64_t scratchBytes = streamScratchBytes(rows.width, rows.height, options, true);
+    const auto scratchRoot = resolveStreamScratchRoot(targetFile, scratchBytes);
+    reportHdrProgress(50, 1000);
+    HDRStreamResult encoded;
+    {
+        HdrProgressSubrangeScope sub(50, 950);
+        auto makeTransform = [&](uint32_t w, uint32_t h) {
+            return makeStreamBaseTransform(config, w, h, targetFile, pin);
+        };
+        encoded = encodeStream(rows, options, /*hdr=*/true,
+                               config.jpegQuality ? config.jpegQuality : 95,
+                               config.baseColor, scratchRoot, makeTransform);
+    }
+    reportHdrProgress(950, 1000);
+    publishStreamJPEG(std::move(encoded.jpeg), encoded.width, encoded.height, config, /*hdr=*/true,
+                      targetFile, pin, /*baseMetadataApplied=*/true);
+    if (outEditedHeadroom) {
+        *outEditedHeadroom = encoded.editedHeadroom;
+    }
+    gStreamedFallbackCount.fetch_add(1, std::memory_order_relaxed);
+    setLastHdrRenderBackend(HdrGpuBackend::None);
+    reportHdrProgress(1000, 1000);
 }
 
 } // namespace
@@ -999,7 +1083,22 @@ void exportImagePairJPEG(const HDRImagePair& pixels, const ExportSourceMetadata&
     requireFinalSource(pixels);
     ensureExportTargetsSafe(meta, targetFile);
     validateMetadataSourceMatch(meta, config.metadataSourcePath, config.sourceSha256);
-    admitMemory(uint64_t(pixels.hdr.width) * pixels.hdr.height * 64);
+    bool useStreaming = false;
+    try {
+        admitMemory(uint64_t(pixels.hdr.width) * pixels.hdr.height * 64);
+    } catch (const Error& err) {
+        if (err.reason == kHdrReasonOutOfMemory) {
+            useStreaming = true;
+        } else {
+            throw;
+        }
+    }
+    if (useStreaming) {
+        HDRRenderOptions identity;
+        identity.intent = HDRQuality::Final;
+        streamPairToJPEG(pixels, identity, config, targetFile, nullptr);
+        return;
+    }
     reportHdrProgress(50, 1000);
     {
         HdrProgressSubrangeScope sub(50, 950);
@@ -1047,6 +1146,7 @@ void resetExportPlaneTelemetry() noexcept {
     gMaxConcurrentEditedPlanes.store(0, std::memory_order_relaxed);
     gHdrEditedPlanesProduced.store(0, std::memory_order_relaxed);
     gSdrEditedPlanesProduced.store(0, std::memory_order_relaxed);
+    gStreamedFallbackCount.store(0, std::memory_order_relaxed);
 }
 
 ExportPlaneTelemetry exportPlaneTelemetry() noexcept {
@@ -1054,6 +1154,7 @@ ExportPlaneTelemetry exportPlaneTelemetry() noexcept {
         gHdrEditedPlanesProduced.load(std::memory_order_relaxed),
         gSdrEditedPlanesProduced.load(std::memory_order_relaxed),
         gMaxConcurrentEditedPlanes.load(std::memory_order_relaxed),
+        gStreamedFallbackCount.load(std::memory_order_relaxed),
     };
 }
 
@@ -1066,13 +1167,26 @@ void renderAndExportJPEG(const HDRImagePair& source, const ExportSourceMetadata&
     const auto native = geometryOutputSize(source.hdr.width, source.hdr.height, options.geometry);
     const auto size = hdrResizeSize(native.first, native.second, options.longEdge);
     const uint64_t outPixels = uint64_t(size.first) * uint64_t(size.second);
-    admitMemory(outPixels * 64 + planeExtraMemory(size, options));
     const GpuMode gpuMode = currentHdrGpuMode();
-    auto lastBackend = HdrGpuBackend::None;
-    float hdrPeak = 0.0f;
+    bool useStreaming = false;
+    try {
+        admitMemory(outPixels * 64 + planeExtraMemory(size, options));
+    } catch (const Error& err) {
+        if (err.reason == kHdrReasonOutOfMemory && gpuMode != GpuMode::Force) {
+            useStreaming = true;
+        } else {
+            throw;
+        }
+    }
     if (outEditedHeadroom) {
         *outEditedHeadroom = 0.0f;
     }
+    if (useStreaming) {
+        streamPairToJPEG(source, options, config, targetFile, outEditedHeadroom);
+        return;
+    }
+    auto lastBackend = HdrGpuBackend::None;
+    float hdrPeak = 0.0f;
     reportHdrProgress(50, 1000);
     {
         HdrProgressSubrangeScope sub(50, 950);
@@ -1170,6 +1284,44 @@ void renderAndExportSDR(const HDRImagePair& source, const ExportSourceMetadata& 
         exportSDRPlane(std::move(owned), config, targetFile);
     }
     reportHdrProgress(1000, 1000);
+}
+
+RasterStreamExportResult exportRasterStream(const char* sourceFile, const HDRRenderOptions& options,
+                                            const std::string& lookPath, const HDRExportConfig& config,
+                                            bool keepHDR, const char* temporaryRoot, const char* targetFile) {
+    if (options.intent != HDRQuality::Final ||
+        (config.metadataPolicy & kHdrMetadataPolicyMask) != kHdrMetadataIsoXmp ||
+        (config.metadataPolicy & ~(kHdrMetadataPolicyMask | kHdrMetadataPrivacyMask)) != 0 ||
+        config.jpegQuality > 100 ||
+        (config.baseColor != kHdrColorSrgb && config.baseColor != kHdrColorDisplayP3)) {
+        fail(kHdrReasonInvalidArgument, kHdrFieldExport, "Invalid raster stream export configuration");
+    }
+    if (!config.metadataSourcePath || !*config.metadataSourcePath ||
+        std::filesystem::weakly_canonical(std::filesystem::u8path(sourceFile)) !=
+            std::filesystem::weakly_canonical(std::filesystem::u8path(config.metadataSourcePath))) {
+        fail(kHdrReasonSourceChanged, kHdrFieldSource, "Raster stream export requires its frozen original");
+    }
+    ensureDifferentFile(std::string(sourceFile), targetFile);
+    ensureDifferentFile(lookPath, targetFile);
+    checkProcessingCancellation();
+    StreamSourcePin pin;
+    uint64_t decodeRevision = 0;
+    reportHdrProgress(20, 1000);
+    HDRRowSource source = openRasterRows(sourceFile, config.sourceSha256, pin, decodeRevision);
+    reportHdrProgress(50, 1000);
+    HDRStreamResult encoded;
+    {
+        HdrProgressSubrangeScope sub(50, 950);
+        auto makeTransform = [&](uint32_t w, uint32_t h) {
+            return keepHDR ? makeStreamBaseTransform(config, w, h, targetFile, pin) : JPEGTransformBase{};
+        };
+        encoded = encodeStream(source, options, keepHDR, config.jpegQuality ? config.jpegQuality : 95,
+                               config.baseColor, std::filesystem::u8path(temporaryRoot), makeTransform);
+    }
+    reportHdrProgress(950, 1000);
+    publishStreamJPEG(std::move(encoded.jpeg), encoded.width, encoded.height, config, keepHDR, targetFile, pin, keepHDR);
+    reportHdrProgress(1000, 1000);
+    return {std::move(encoded), source.width, source.height, decodeRevision};
 }
 
 ProRAWStreamExportResult exportProRAWStream(const char* sourceFile, const HDRRenderOptions& options,
