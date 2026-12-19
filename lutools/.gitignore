@@ -18,6 +18,7 @@ cmake-build-*/
 !cmake/hdr-codec.cmake
 !cmake/x3f.cmake
 !cmake/libraw-sony-arw6.cmake
+!cmake/libraw-pana8.cmake
 !cmake/libraw-cameras.cmake
 !cmake/raw-jpeg.cmake
 !cmake/raw-png.cmake

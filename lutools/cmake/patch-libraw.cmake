@@ -23,6 +23,7 @@ function(replace_libraw relative before after)
 endfunction()
 
 include("${CMAKE_CURRENT_LIST_DIR}/libraw-sony-arw6.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/libraw-pana8.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/libraw-cameras.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/libraw-vng.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/libraw-aahd.cmake")
