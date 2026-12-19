@@ -617,7 +617,31 @@ void testGlesBandDispatchCounts() {
         require(err <= 1e-6f, "GLES scaled output sharpen parity <= 1e-6f, got " + std::to_string(err));
     }
 
-    std::cout << "  PASS gles band dispatch counts (clarity=76, output_sharpen=50)\n";
+    // 3. Forced-banding Dehaze-only Detail (halo == 0) GPU-vs-CPU parity:
+    //    exercises planHdrHaloBands(..., halo=0) srcPixelOffset on bands after band 0.
+    {
+        rawlabtest::glesVmConfig().maxSsboBytes = 0;
+        ScopedGlesEnvVar budget("SONY2FUJI_GLES_HDR_BUDGET_BYTES", "8192");
+        const HDRImagePair src = makePatternPair(96, 80);
+        HDRDetailOptions dehazeOnly;
+        dehazeOnly.dehaze = 0.45f;
+        const HDRDetailPlan plan = planHDRDetail(96, 80, dehazeOnly, 4.0,
+            [&](int x, int y) { return src.hdr.pixels[static_cast<size_t>(y) * 96 + x]; });
+        require(plan.halo == 0, "GLES dehaze-only detail halo == 0");
+        ImageData cpuOut(96, 80);
+        ImageData gpuOut(96, 80);
+        renderHDRDetail(plan, src.hdr.pixels.data(), cpuOut.pixels.data(), GpuMode::Off);
+        const uint64_t before = detail::glesHdrBandedDispatchCount();
+        HdrGpuOutcome outcome;
+        require(detail::glesHdrRenderDetail(plan, src.hdr.pixels.data(), gpuOut.pixels.data(), outcome) &&
+            outcome.executed, "GLES banded dehaze-only detail executed: " + outcome.message);
+        require(detail::glesHdrBandedDispatchCount() > before + 2u,
+            "GLES dehaze-only detail exercised multiple bands");
+        const float err = maxRelDiff(gpuOut, cpuOut);
+        require(err <= 1e-6f, "GLES banded dehaze-only (halo==0) parity <= 1e-6f, got " + std::to_string(err));
+    }
+
+    std::cout << "  PASS gles band dispatch counts (clarity=76, output_sharpen=50, dehaze_only_halo0)\n";
 }
 
 } // namespace

@@ -753,13 +753,7 @@ bool runMetalPlanePipeline(
     id<MTLBuffer> errBuf = allocShared(ctx.device, 16u);
     std::memset(errBuf.contents, 0, 16u);
 
-    const NSUInteger tpg = clampMetalPow2Threads(ctx.editPipe, 256u);
-    if (tpg == 0u) {
-        outUnsupported = true;
-        outErr = "Metal HDR edit pipeline reported zero threadgroup capacity";
-        return false;
-    }
-    const NSUInteger editGroups = std::max<NSUInteger>(1u, static_cast<NSUInteger>((editCount + tpg - 1u) / tpg));
+    const NSUInteger editGroups = std::max<NSUInteger>(1u, static_cast<NSUInteger>((editCount + editTpg - 1u) / editTpg));
     id<MTLBuffer> peakBuf = allocShared(ctx.device, static_cast<size_t>(editGroups) * sizeof(float));
     if (!peakBuf) {
         outUnsupported = true;
@@ -786,7 +780,7 @@ bool runMetalPlanePipeline(
         [enc setBuffer:peakBuf offset:0 atIndex:6];
         [enc setBytes:&fullBand length:sizeof(fullBand) atIndex:7];
         [enc setComputePipelineState:ctx.editPipe];
-        [enc dispatchThreadgroups:MTLSizeMake(editGroups, 1, 1) threadsPerThreadgroup:MTLSizeMake(tpg, 1, 1)];
+        [enc dispatchThreadgroups:MTLSizeMake(editGroups, 1, 1) threadsPerThreadgroup:MTLSizeMake(editTpg, 1, 1)];
 
         std::swap(bufA, bufB);
         if (bufB.length < workBytes) {

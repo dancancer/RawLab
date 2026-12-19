@@ -353,13 +353,12 @@ inline HdrBandPlan planHdrDisplayBands(
     return plan;
 }
 
-// Plans bands for symmetric-halo stages (Detail, OutputSharpen).
+// Plans bands for symmetric-halo stages (Detail, including halo==0 dehaze-only, and OutputSharpen).
 // Fits (rows + 2*halo) inside budget.bandBytes when possible, while keeping a minimum output
 // band height of 2*halo (so halo overhead stays <= 50% and large-halo stages like 102 MP clarity
 // do not collapse to thousands of tiny bands), always clamped to budget.maxBufferBytes.
 inline HdrBandPlan planHdrHaloBands(
     uint32_t width, uint32_t height, uint32_t halo, const HdrBandBudget& budget) {
-    if (halo == 0u) return planHdrLinearBands(width, width, height, budget);
     HdrBandPlan plan;
     if (width == 0u || height == 0u) return plan;
     const uint64_t rowBytes = static_cast<uint64_t>(width) * sizeof(RGB);
@@ -379,7 +378,9 @@ inline HdrBandPlan planHdrHaloBands(
         const uint32_t remaining = height - y0;
         uint32_t rows = std::min(desiredRows, remaining);
         const uint32_t srcFirst = y0 > halo ? (y0 - halo) : 0u;
-        uint32_t srcLast = std::min(height - 1u, y0 + rows - 1u + halo);
+        uint32_t srcLast = static_cast<uint32_t>(std::min<uint64_t>(
+            static_cast<uint64_t>(height - 1u),
+            static_cast<uint64_t>(y0) + rows - 1u + halo));
         uint32_t srcRows = srcLast - srcFirst + 1u;
         if (static_cast<uint64_t>(srcRows) > hardMaxRows) {
             // Exact clamp to hard device buffer limit (maxSrcEnd < height - 1 is implied here).
@@ -389,7 +390,9 @@ inline HdrBandPlan planHdrHaloBands(
             }
             const uint64_t clampedRows = maxSrcEnd - static_cast<uint64_t>(y0) - halo + 1u;
             rows = static_cast<uint32_t>(std::min<uint64_t>(remaining, clampedRows));
-            srcLast = std::min(height - 1u, y0 + rows - 1u + halo);
+            srcLast = static_cast<uint32_t>(std::min<uint64_t>(
+                static_cast<uint64_t>(height - 1u),
+                static_cast<uint64_t>(y0) + rows - 1u + halo));
             srcRows = srcLast - srcFirst + 1u;
             if (rows == 0u || static_cast<uint64_t>(srcRows) > hardMaxRows) {
                 return HdrBandPlan::invalid("HDR halo band exceeds device single-buffer limit");

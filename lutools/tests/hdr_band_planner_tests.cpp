@@ -26,7 +26,8 @@ void require(bool cond, const std::string& msg) {
 }
 
 void verifyContiguousCoverage(
-    const char* label, const HdrBandPlan& plan, uint32_t width, uint32_t height, uint32_t halo) {
+    const char* label, const HdrBandPlan& plan, uint32_t width, uint32_t height, uint32_t halo,
+    bool checkSrcPixelOffset = true) {
     require(plan.valid, std::string(label) + ": plan invalid (" + (plan.error ? plan.error : "unknown") + ")");
     require(!plan.slices.empty(), std::string(label) + ": empty slices");
     uint32_t expectedY = 0u;
@@ -37,9 +38,11 @@ void verifyContiguousCoverage(
         const uint32_t wantSrcLast = std::min(height - 1u, s.dstY0 + s.dstRows - 1u + halo);
         require(s.srcY0 == wantSrcFirst, std::string(label) + ": srcY0 mismatch");
         require(s.srcRows == (wantSrcLast - wantSrcFirst + 1u), std::string(label) + ": srcRows mismatch");
-        if (halo > 0u) {
+        if (checkSrcPixelOffset) {
             require(s.srcPixelOffset == static_cast<uint32_t>(static_cast<uint64_t>(wantSrcFirst) * width),
-                std::string(label) + ": srcPixelOffset mismatch");
+                std::string(label) + ": srcPixelOffset mismatch at y=" + std::to_string(s.dstY0) +
+                " (got " + std::to_string(s.srcPixelOffset) + ", want " +
+                std::to_string(static_cast<uint64_t>(wantSrcFirst) * width) + ")");
         }
         expectedY += s.dstRows;
     }
@@ -122,11 +125,19 @@ void test102MpClarityAndHaloOps() {
         "102 MP halo=1 src band must stay within 16 MiB budget (catches non-shrinking D3D11 regression)");
 
     // 102 MP Dehaze-only Detail (halo = 0) & linear stages (Edit/Effects/Analyze):
+    // planHdrHaloBands(..., halo=0) must STILL compute per-band srcPixelOffset = srcY0 * width
+    // so detailApply's HDR_LOAD_RGB(y * width + x - srcPixelOffset) stays in-bounds on bands after band 0.
     HDRDetailOptions dehazeOpts;
     dehazeOpts.dehaze = 0.35f;
     require(hdrDetailHaloRows(dehazeOpts, static_cast<int>(kW), static_cast<int>(kH)) == 0u, "dehaze halo == 0");
+    const HdrBandPlan dehazePlan = planHdrHaloBands(kW, kH, 0u, budgets[0]);
+    verifyContiguousCoverage("102mp_halo0_dehaze", dehazePlan, kW, kH, 0u, true);
+    require(dehazePlan.slices.size() == 73u,
+        "102 MP halo=0 dehaze expected 73 bands, got " + std::to_string(dehazePlan.slices.size()));
+    require(dehazePlan.peakSrcBufferBytes <= kHdrBandBytes, "102 MP halo=0 dehaze src band must fit 16 MiB");
+
     const HdrBandPlan linearPlan = planHdrLinearBands(kW, kW, kH, budgets[0]);
-    verifyContiguousCoverage("102mp_linear", linearPlan, kW, kH, 0u);
+    verifyContiguousCoverage("102mp_linear", linearPlan, kW, kH, 0u, false);
     require(linearPlan.slices.size() == 73u,
         "102 MP linear expected 73 bands, got " + std::to_string(linearPlan.slices.size()));
     require(linearPlan.peakSrcBufferBytes <= kHdrBandBytes, "102 MP linear src band must fit 16 MiB");
@@ -239,10 +250,12 @@ void testHardLimitsAndOverflowGuards() {
     require(!planHdrHaloBands(72u, 56u, 2u, tooSmallForHalo).valid,
         "maxBufferBytes smaller than 1 + 2*halo rows must fail cleanly");
 
-    // 4. 32-bit srcPixelOffset overflow guard (100000 * 50000 = 5e9 > UINT32_MAX):
+    // 4. 32-bit srcPixelOffset overflow guard (100000 * 50000 = 5e9 > UINT32_MAX) for both halo > 0 and halo == 0:
     const HdrBandBudget hugeBuf = makeHdrBandBudget(kHdrBandBytes, 1u * kGiB);
     const HdrBandPlan overflowPlan = planHdrHaloBands(100000u, 50000u, 1u, hugeBuf);
-    require(!overflowPlan.valid, "srcPixelOffset > UINT32_MAX must mark plan invalid");
+    require(!overflowPlan.valid, "srcPixelOffset > UINT32_MAX (halo=1) must mark plan invalid");
+    const HdrBandPlan overflowHalo0 = planHdrHaloBands(100000u, 50000u, 0u, hugeBuf);
+    require(!overflowHalo0.valid, "srcPixelOffset > UINT32_MAX (halo=0) must mark plan invalid");
 
     std::cout << "  PASS hard maxBufferBytes clamps and overflow guards\n";
 }

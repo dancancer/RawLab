@@ -636,6 +636,24 @@ void testHdrBandDispatchCounts(const char* budgetEnvName, uint64_t (*dispatchCou
             "Detail resident-vs-banded must be bit-identical, got maxDiff=" + std::to_string(maxDetailDiff));
         require(maxSharpDiff == 0.0f,
             "OutputSharpen resident-vs-banded must be bit-identical, got maxDiff=" + std::to_string(maxSharpDiff));
+
+        // Dehaze-only Detail (halo == 0) forced-banding GPU-vs-CPU parity:
+        // exercises planHdrHaloBands(..., halo=0) srcPixelOffset on bands after band 0.
+        HDRDetailOptions dehazeOnly;
+        dehazeOnly.dehaze = 0.45f;
+        const HDRDetailPlan dehazePlan = planHDRDetail(96, 80, dehazeOnly, 4.0,
+            [&](int x, int y) { return src.hdr.pixels[static_cast<size_t>(y) * 96 + x]; });
+        require(dehazePlan.halo == 0, "Dehaze-only detail plan must have halo == 0");
+        ImageData cpuDehaze(96, 80);
+        ImageData bandedDehaze(96, 80);
+        renderHDRDetail(dehazePlan, src.hdr.pixels.data(), cpuDehaze.pixels.data(), GpuMode::Off);
+        const uint64_t beforeDehaze = dispatchCounter();
+        require(hdrGpuRenderDetail(dehazePlan, src.hdr.pixels.data(), bandedDehaze.pixels.data(),
+            GpuMode::Force, &outcome) && outcome.executed, "banded dehaze-only detail executed");
+        require(dispatchCounter() > beforeDehaze + 2u, "dehaze-only detail exercised multiple bands");
+        const float dehazeRel = checkPlaneParity("banded_dehaze_only", bandedDehaze, cpuDehaze, 1e-6f);
+        require(dehazeRel <= 1e-6f,
+            "Forced-banding dehaze-only (halo==0) GPU-vs-CPU parity failed: " + std::to_string(dehazeRel));
     }
 
     // 2. Scaled 102 MP halo-to-budget ratio dispatch count:
