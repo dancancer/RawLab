@@ -932,8 +932,8 @@ void testT1ParityPeakAndUnifiedBasicToneOrder() {
 void laterUsageShrinksTheBudget() {
     D3D11PhotoRenderer a;
     ImageData out;
-    const ImageData small = syntheticInput(64, 48);
-    RAWLAB_REQUIRE(a.renderWithOutcome(small, ColorSpace::sRGB, baseParams(), 64, 48, 1, out).succeeded() &&
+    const ImageData tiny = syntheticInput(64, 48);
+    RAWLAB_REQUIRE(a.renderWithOutcome(tiny, ColorSpace::sRGB, baseParams(), 64, 48, 1, out).succeeded() &&
         a.isHardwareAdapter(), "renderer A starts on the hardware adapter");
     RenderParams params = baseParams();
     applyMask(params);

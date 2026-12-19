@@ -92,6 +92,7 @@ elseif(WIN32 AND SONY2FUJI_ENABLE_GPU)
         "${CMAKE_CURRENT_SOURCE_DIR}/../gpu/gpu_memory_budget.cpp"
     )
     target_include_directories(rawlab_analog PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+    target_compile_definitions(rawlab_analog PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
     target_link_libraries(rawlab_analog PRIVATE d3d11 d3dcompiler dxgi)
 elseif(ANDROID)
     if(SONY2FUJI_ENABLE_GPU)
