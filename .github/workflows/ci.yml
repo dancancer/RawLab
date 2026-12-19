@@ -539,6 +539,13 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          clean: ${{ runner.environment == 'github-hosted' || needs.changes.outputs.cold == 'true' }}
+      - name: Clean untracked workspace files outside warm build tree
+        if: runner.environment == 'self-hosted' && needs.changes.outputs.cold != 'true'
+        shell: pwsh
+        run: |
+          git -c core.longpaths=true clean -ffdx -e /build/windows-native/
+          if ($LASTEXITCODE -ne 0) { throw "Workspace clean failed: $LASTEXITCODE" }
       - name: Configure Windows runner limits and cache paths
         id: windows-env
         shell: pwsh
@@ -703,7 +710,7 @@ jobs:
           CACHE_PATHS: ${{ steps.native-key.outputs.paths }}
           COLD_BUILD: ${{ needs.changes.outputs.cold == 'true' }}
         run: |
-          python scripts/ci/local_windows_cache.py restore --bucket native --key "$env:CACHE_KEY" --paths-env CACHE_PATHS --cold "$env:COLD_BUILD"
+          python scripts/ci/local_windows_cache.py restore --bucket native --key "$env:CACHE_KEY" --paths-env CACHE_PATHS --cold "$env:COLD_BUILD" --warm-dir build/windows-native --warm-scope windows-${{ needs.changes.outputs.checks == 'full' && 'full' || 'default' }}
           if ($LASTEXITCODE -ne 0) { throw "Local native cache restore failed: $LASTEXITCODE" }
       # 归档缓存与 toolchain 精确键解耦：键只随归档 URL/SHA256 pin 变化，宽松 restore-keys
       # 让 pin 漂移也先取回全部旧归档；命中归档在 configure 期仍过 SHA256（损坏自动重下），
@@ -731,7 +738,7 @@ jobs:
         shell: pwsh
         run: |
           git rev-parse HEAD
-          cmake -S RawLabWindows/tests/native/d3d11 -B build/d3d11-warp -A x64
+          cmake -S RawLabWindows/tests/native/d3d11 -B build/d3d11-warp -A x64 -DRAWLAB_DNG_SOURCE_DIR=
           if ($LASTEXITCODE -ne 0) { throw 'D3D11 test configure failed.' }
           cmake --build build/d3d11-warp --config Release --parallel 2
           if ($LASTEXITCODE -ne 0) { throw 'D3D11 test build failed.' }
@@ -743,7 +750,7 @@ jobs:
         shell: pwsh
         run: |
           git rev-parse HEAD
-          cmake -S RawLabWindows/tests/native/d3d11 -B build/d3d11-warp -A x64
+          cmake -S RawLabWindows/tests/native/d3d11 -B build/d3d11-warp -A x64 -DRAWLAB_DNG_SOURCE_DIR=
           if ($LASTEXITCODE -ne 0) { throw 'D3D11 test configure failed.' }
           cmake --build build/d3d11-warp --config Release --parallel 2
           if ($LASTEXITCODE -ne 0) { throw 'D3D11 test build failed.' }
@@ -815,6 +822,15 @@ jobs:
             }
             Stop-Transcript
           }
+      - name: Stamp warm Windows build tree
+        if: success() && runner.environment == 'self-hosted' && needs.changes.outputs.build == 'true' && needs.changes.outputs.cold != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        shell: pwsh
+        env:
+          CACHE_KEY: ${{ steps.native-key.outputs.key }}
+          CACHE_PATHS: ${{ steps.native-key.outputs.paths }}
+        run: |
+          python scripts/ci/local_windows_cache.py stamp --bucket native --key "$env:CACHE_KEY" --paths-env CACHE_PATHS --warm-dir build/windows-native --warm-scope windows-${{ needs.changes.outputs.checks == 'full' && 'full' || 'default' }}
+          if ($LASTEXITCODE -ne 0) { throw "Local native warm tree stamp failed: $LASTEXITCODE" }
       - name: Save successful native dependencies
         if: success() && runner.environment == 'github-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.native-cache.outcome == 'success' && steps.native-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
@@ -889,6 +905,13 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          clean: ${{ runner.environment == 'github-hosted' || needs.changes.outputs.cold == 'true' }}
+      - name: Clean untracked workspace files outside warm build tree
+        if: runner.environment == 'self-hosted' && needs.changes.outputs.cold != 'true'
+        shell: pwsh
+        run: |
+          git -c core.longpaths=true clean -ffdx -e /build/windows-native/
+          if ($LASTEXITCODE -ne 0) { throw "Workspace clean failed: $LASTEXITCODE" }
       - name: Configure Windows runner limits and cache paths
         id: windows-env
         shell: pwsh
@@ -991,7 +1014,7 @@ jobs:
           CACHE_PATHS: ${{ steps.native-key.outputs.paths }}
           COLD_BUILD: ${{ needs.changes.outputs.cold == 'true' }}
         run: |
-          python scripts/ci/local_windows_cache.py restore --bucket native --key "$env:CACHE_KEY" --paths-env CACHE_PATHS --cold "$env:COLD_BUILD"
+          python scripts/ci/local_windows_cache.py restore --bucket native --key "$env:CACHE_KEY" --paths-env CACHE_PATHS --cold "$env:COLD_BUILD" --warm-dir build/windows-native --warm-scope windows-batch-selection
           if ($LASTEXITCODE -ne 0) { throw "Local native cache restore failed: $LASTEXITCODE" }
       - name: Restore dependency archives
         id: dep-archives-cache
@@ -1033,7 +1056,7 @@ jobs:
           CACHE_KEY: rawlab-x3f-rust-v1-${{ runner.os }}-local-1.99.1-${{ hashFiles('lutools/x3f-bridge/**') }}
           COLD_BUILD: ${{ needs.changes.outputs.cold == 'true' }}
         run: |
-          python scripts/ci/local_windows_cache.py restore --bucket x3f-rust --key "$env:CACHE_KEY" --path build/windows-native/core/x3f-rust --cold "$env:COLD_BUILD"
+          python scripts/ci/local_windows_cache.py restore --bucket x3f-rust --key "$env:CACHE_KEY" --path build/windows-native/core/x3f-rust --cold "$env:COLD_BUILD" --warm-dir build/windows-native --warm-scope windows-batch-selection
           if ($LASTEXITCODE -ne 0) { throw "Local X3F Rust cache restore failed: $LASTEXITCODE" }
       - name: Build current-source native prerequisites for batch-selection
         shell: pwsh
@@ -1084,6 +1107,18 @@ jobs:
             Invoke-Checked python @('scripts/ci/native_cache.py', 'inventory', '--platform', 'windows', '--arch', 'x86_64')
           }
           finally { Stop-Transcript }
+      - name: Stamp warm Windows build tree
+        if: success() && runner.environment == 'self-hosted' && needs.changes.outputs.cold != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        shell: pwsh
+        env:
+          CACHE_KEY: ${{ steps.native-key.outputs.key }}
+          CACHE_PATHS: ${{ steps.native-key.outputs.paths }}
+          X3F_CACHE_KEY: rawlab-x3f-rust-v1-${{ runner.os }}-local-1.99.1-${{ hashFiles('lutools/x3f-bridge/**') }}
+        run: |
+          python scripts/ci/local_windows_cache.py stamp --bucket native --key "$env:CACHE_KEY" --paths-env CACHE_PATHS --warm-dir build/windows-native --warm-scope windows-batch-selection
+          if ($LASTEXITCODE -ne 0) { throw "Local native warm tree stamp failed: $LASTEXITCODE" }
+          python scripts/ci/local_windows_cache.py stamp --bucket x3f-rust --key "$env:X3F_CACHE_KEY" --path build/windows-native/core/x3f-rust --warm-dir build/windows-native --warm-scope windows-batch-selection
+          if ($LASTEXITCODE -ne 0) { throw "Local X3F Rust warm tree stamp failed: $LASTEXITCODE" }
       # Shader changes otherwise reach hosted Windows CTest only in release/hotfix full gates (#900).
       # The build step above already compiled d3d11_shader_tests; run that one test and nothing else.
       - name: Run the D3D11 shader compile guard for shader changes

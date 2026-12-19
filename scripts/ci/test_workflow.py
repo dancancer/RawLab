@@ -2544,6 +2544,92 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertIn("-R ^(ai_session_memory|dualdn_native|dualdn_api)$", recorded)
             self.assertIn("--no-tests=error", recorded)
 
+    def test_windows_local_warm_build_tree_and_exiftool_cache_contracts(self):
+        for job_name, build_marker, expected_scope, expect_x3f in (
+            (
+                "windows",
+                "RawLabWindows/build.ps1",
+                "windows-${{ needs.changes.outputs.checks == 'full' && 'full' || 'default' }}",
+                False,
+            ),
+            ("windows-batch-selection", "RawLabWindows/native", "windows-batch-selection", True),
+        ):
+            with self.subTest(job=job_name):
+                steps = self.workflow["jobs"][job_name]["steps"]
+                checkout = steps[0]
+                self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+                clean_expr = _strip_expr(checkout["with"].get("clean", ""))
+                self.assertTrue(clean_expr, f"{job_name} checkout must declare clean expression")
+                hosted_warm = {"runner": {"environment": "github-hosted"}, "needs": {"changes": {"outputs": {"cold": "false"}}}}
+                local_warm = {"runner": {"environment": "self-hosted"}, "needs": {"changes": {"outputs": {"cold": "false"}}}}
+                local_cold = {"runner": {"environment": "self-hosted"}, "needs": {"changes": {"outputs": {"cold": "true"}}}}
+                self.assertTrue(_gha_truthy(_eval_gha_expr(clean_expr, hosted_warm)))
+                self.assertTrue(_gha_truthy(_eval_gha_expr(clean_expr, local_cold)))
+                self.assertFalse(_gha_truthy(_eval_gha_expr(clean_expr, local_warm)))
+
+                clean_step = steps[1]
+                self.assertIn("git -c core.longpaths=true clean -ffdx -e /build/windows-native/", clean_step.get("run", ""))
+                clean_if = _strip_expr(clean_step.get("if", ""))
+                self.assertFalse(_gha_truthy(_eval_gha_expr(clean_if, hosted_warm)))
+                self.assertFalse(_gha_truthy(_eval_gha_expr(clean_if, local_cold)))
+                self.assertTrue(_gha_truthy(_eval_gha_expr(clean_if, local_warm)))
+
+                native_local = next(s for s in steps if s.get("id") == "native-local")
+                self.assertIn(f"--warm-dir build/windows-native --warm-scope {expected_scope}", native_local["run"])
+                if expect_x3f:
+                    x3f_local = next(s for s in steps if s.get("id") == "x3f-rust-local")
+                    self.assertIn(f"--warm-dir build/windows-native --warm-scope {expected_scope}", x3f_local["run"])
+
+                build_idx = next(i for i, s in enumerate(steps) if build_marker in s.get("run", ""))
+                stamp_steps = [
+                    (i, s) for i, s in enumerate(steps)
+                    if "local_windows_cache.py stamp" in s.get("run", "")
+                ]
+                self.assertEqual(len(stamp_steps), 1)
+                stamp_idx, stamp_step = stamp_steps[0]
+                self.assertGreater(stamp_idx, build_idx)
+                self.assertIn(f"--warm-dir build/windows-native --warm-scope {expected_scope}", stamp_step["run"])
+                if expect_x3f:
+                    self.assertIn("--bucket x3f-rust", stamp_step["run"])
+                stamp_if = _strip_expr(stamp_step.get("if", ""))
+                for forbidden in ("always()", "failure()", "cancelled()"):
+                    self.assertNotIn(forbidden, stamp_if)
+                base_stamp_ctx = {
+                    "_success": True,
+                    "runner": {"environment": "self-hosted"},
+                    "needs": {"changes": {"outputs": {"cold": "false", "build": "true"}}},
+                    "github": {
+                        "repository": "dancancer/RawLab",
+                        "event_name": "pull_request",
+                        "event": {"pull_request": {"head": {"repo": {"full_name": "dancancer/RawLab"}}}},
+                    },
+                }
+                self.assertTrue(_gha_truthy(_eval_gha_expr(stamp_if, base_stamp_ctx)))
+                self.assertFalse(_gha_truthy(_eval_gha_expr(stamp_if, {**base_stamp_ctx, "_success": False})))
+                self.assertFalse(_gha_truthy(_eval_gha_expr(stamp_if, {**base_stamp_ctx, "runner": {"environment": "github-hosted"}})))
+                self.assertFalse(_gha_truthy(_eval_gha_expr(stamp_if, {**base_stamp_ctx, "needs": {"changes": {"outputs": {"cold": "true", "build": "true"}}}})))
+                self.assertFalse(_gha_truthy(_eval_gha_expr(stamp_if, {
+                    **base_stamp_ctx,
+                    "github": {
+                        "repository": "dancancer/RawLab",
+                        "event_name": "pull_request",
+                        "event": {"pull_request": {"head": {"repo": {"full_name": "contributor/RawLab"}}}},
+                    },
+                })))
+                if job_name == "windows":
+                    self.assertFalse(_gha_truthy(_eval_gha_expr(stamp_if, {**base_stamp_ctx, "needs": {"changes": {"outputs": {"cold": "false", "build": "false"}}}})))
+                    d3d11_steps = [s for s in steps if "RawLabWindows/tests/native/d3d11" in s.get("run", "")]
+                    self.assertEqual(len(d3d11_steps), 2)
+                    for d3d11_step in d3d11_steps:
+                        self.assertIn("-DRAWLAB_DNG_SOURCE_DIR=", d3d11_step["run"])
+
+        exif_script = (ROOT / "RawLabWindows/build-exiftool.ps1").read_bytes()
+        self.assertTrue(all(b <= 127 for b in exif_script), "build-exiftool.ps1 must stay ASCII-safe for PS 5.1")
+        exif_text = exif_script.decode("ascii")
+        self.assertIn("RAWLAB_SOURCE_ARCHIVE_CACHE", exif_text)
+        self.assertIn("-TimeoutSec 60", exif_text)
+        self.assertIn("FileShare]::None", exif_text)
+
 
 if __name__ == "__main__":
     unittest.main()

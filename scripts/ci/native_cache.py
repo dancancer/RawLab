@@ -130,7 +130,7 @@ def cache_paths(platform, arch, root=ROOT):
         return [f"build/macos-deps/14.0/{arch}/install", f"build/lensfun/14.0/{arch}/install"]
     if platform == "windows":
         return [f"build/windows-native/{path}" for path in (
-            "_deps", "dng-sdk", "raw-jpeg", "core/wavelib", "lens-dependencies/install", *OPENCV_HEADERS)]
+            "_deps", "dng-sdk", "hdr-codec", "raw-jpeg", "core/wavelib", "lens-dependencies/install", *OPENCV_HEADERS)]
     if platform == "android":
         return [f"RawLabAndroid/app/.cxx/{variant}/*/{abi}/{path}"
                 for variant in ("Debug", "RelWithDebInfo")
