@@ -300,6 +300,7 @@ val compileHostCameraJni by tasks.registering {
         file("src/main/cpp/jni_sony_session.cpp"),
         file("src/main/cpp/jni_xmp.cpp"),
         file("src/main/cpp/jni_input_profile.cpp"),
+        file("src/main/cpp/jni_capture_metadata.cpp"),
     )
     val jniHeaders = listOf(
         file("src/main/cpp/jni_camera_common.h"),

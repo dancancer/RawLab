@@ -1,7 +1,6 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/camera_input_profile.h"
 #include "jni_internal.h"
-#include "jni_utf8_helper.h"
 #include "core/wavelet_denoise.h"
 #include "core/hdr_rendering.h"
 #include "core/hdr_pipeline.h"
@@ -382,18 +381,4 @@ extern "C" sony2fuji_status sony2fuji_list_dng_embedded_profiles(
     out_json_blob->data = mem;
     out_json_blob->size_bytes = text.size();
     return SONY2FUJI_STATUS_OK;
-}
-
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_rawlab_android_engine_NativeProcessor_nativeExtractCaptureMetadataJson(
-    JNIEnv* env, jclass, jstring input) {
-    if (!input) return nullptr;
-    const std::string path = rawlab::jni_domain::fromJString(env, input);
-    if (env->ExceptionCheck() || path.empty()) return nullptr;
-    rawlab::jni_domain::BlobGuard jsonBlob;
-    const sony2fuji_status status = sony2fuji_extract_capture_metadata_json(path.c_str(), &jsonBlob.value);
-    if (status != SONY2FUJI_STATUS_OK || !jsonBlob.value.data || jsonBlob.value.size_bytes == 0) {
-        return nullptr;
-    }
-    return rawlab::jni_domain::blobToJString(env, jsonBlob);
 }
