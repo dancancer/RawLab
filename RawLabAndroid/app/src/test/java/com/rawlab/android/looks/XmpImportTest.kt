@@ -58,7 +58,11 @@ class XmpImportTest {
         assertEquals(-12.0, payload[AdjustmentField.TINT]!!.number!!, 1e-6)
 
         assertTrue(result.report.hasRawOnlyWhiteBalance)
-        assertTrue(result.report.localizedWarnings.isNotEmpty())
+        assertTrue(result.report.warningItems.any { it.code == "raw_only_white_balance" })
+        assertEquals(
+            listOf(XmpWarningItem("raw_only_white_balance").localizedMessage()),
+            result.report.localizedWarnings,
+        )
         assertTrue(result.report.skippedItems.any { it.key == "crs:CameraProfile" && it.reason == "unsupported_adobe_camera_profile" })
         assertTrue(result.report.skippedItems.any { it.key == "crs:UnknownFutureTag" && it.reason == "unsupported_xmp_tag" })
         assertTrue(result.report.skippedItems.all { it.localizedReason().isNotBlank() })
@@ -94,7 +98,6 @@ class XmpImportTest {
         }
         assertTrue(err.error is XmpImportError.SecurityLimit)
         assertEquals("xml_doctype_rejected", (err.error as XmpImportError.SecurityLimit).code)
-        assertNull(XmpImportReport.extractDcTitle(xxe.toByteArray(Charsets.UTF_8)))
 
         val emptyErr = assertThrows(XmpImportException::class.java) {
             XmpImport.inspectBytes(ByteArray(0), "empty.xmp")
@@ -131,8 +134,69 @@ class XmpImportTest {
         """.trimIndent()
 
         val result = XmpImport.inspectBytes(xmp.toByteArray(Charsets.UTF_8), "stem-ignored.xmp")
+        assertEquals("Fallback Title", result.report.dcTitle)
         assertEquals("Fallback Title", result.dcTitle)
         assertEquals("Fallback Title", result.displayName)
+        assertEquals("Fallback Title", result.report.resolvedDisplayName(sourceName = "stem-ignored.xmp"))
+    }
+
+    @Test
+    fun warningLocalizationUsesStructuredCodesAndFallsBackGracefully() {
+        val cases = listOf(
+            "raw_only_white_balance" to
+                "Contains RAW-only white balance (Temperature/Tint), which cannot be applied to raster photos such as JPEG, PNG, or TIFF.",
+            "tone_curve_adjusted_approximate" to
+                "Tone curve was approximately adjusted (resampled to 33 points or clamped for monotonicity).",
+            "enhanced_profile_companion_parameters" to
+                "Companion slider parameters (crs:Parameters) inside the Enhanced Profile are not baked into the standalone LUT.",
+        )
+        for ((code, expected) in cases) {
+            assertEquals(expected, XmpWarningItem(code, "ignored English detail").localizedMessage())
+        }
+        assertEquals("Fallback detail", XmpWarningItem("future_warning", "Fallback detail").localizedMessage())
+        assertEquals("future_warning", XmpWarningItem("future_warning", "").localizedMessage())
+
+        val decoded = XmpImportReport.decode(
+            """
+            {
+              "schema": "rawlab.xmp_import.v1",
+              "kind": "parametric_preset",
+              "kind_code": 2,
+              "dc_title": "Decoded DC Title",
+              "warnings": ["raw english fallback"],
+              "warning_items": [
+                {"code": "tone_curve_adjusted_approximate", "detail": "ignored"},
+                {"code": "future_warning", "detail": "Future fallback"}
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals("Decoded DC Title", decoded.dcTitle)
+        assertEquals("Decoded DC Title", decoded.resolvedDisplayName(sourceName = "Stem.xmp"))
+        assertEquals(
+            listOf(
+                "Tone curve was approximately adjusted (resampled to 33 points or clamped for monotonicity).",
+                "Future fallback",
+            ),
+            decoded.localizedWarnings,
+        )
+
+        val legacy = XmpImportReport.decode(
+            """
+            {
+              "schema": "rawlab.xmp_import.v1",
+              "kind": "parametric_preset",
+              "kind_code": 2,
+              "warnings": ["RAW-only white balance (color.white_balance.mode=temperature) requires a RAW target"]
+            }
+            """.trimIndent(),
+        )
+        assertNull(legacy.dcTitle)
+        assertTrue(legacy.warningItems.isEmpty())
+        assertEquals(
+            listOf("RAW-only white balance (color.white_balance.mode=temperature) requires a RAW target"),
+            legacy.localizedWarnings,
+        )
     }
 
     @Test

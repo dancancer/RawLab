@@ -8,18 +8,10 @@ import com.rawlab.android.engine.XmpNativeException
 import com.rawlab.android.i18n.AppStrings
 import org.json.JSONArray
 import org.json.JSONObject
-import org.w3c.dom.Element
-import org.w3c.dom.Node
-import org.xml.sax.InputSource
-import org.xml.sax.SAXException
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.io.RandomAccessFile
-import javax.xml.XMLConstants
-import javax.xml.parsers.DocumentBuilderFactory
 
 enum class XmpImportKind(val wireValue: String) {
     UNKNOWN("unknown"),
@@ -99,6 +91,29 @@ data class XmpSkippedItem(
     }
 }
 
+data class XmpWarningItem(
+    val code: String,
+    val detail: String = "",
+) {
+    val id: String get() = code
+
+    fun localizedMessage(): String = when (code) {
+        "raw_only_white_balance" -> xmpString(
+            R.string.xmp_warning_raw_only_wb,
+            "Contains RAW-only white balance (Temperature/Tint), which cannot be applied to raster photos such as JPEG, PNG, or TIFF.",
+        )
+        "tone_curve_adjusted_approximate" -> xmpString(
+            R.string.xmp_warning_tone_curve_approx,
+            "Tone curve was approximately adjusted (resampled to 33 points or clamped for monotonicity).",
+        )
+        "enhanced_profile_companion_parameters" -> xmpString(
+            R.string.xmp_warning_companion_parameters,
+            "Companion slider parameters (crs:Parameters) inside the Enhanced Profile are not baked into the standalone LUT.",
+        )
+        else -> detail.ifEmpty { code }
+    }
+}
+
 data class XmpLookTableMetadata(
     val hueDivisions: Int,
     val satDivisions: Int,
@@ -123,6 +138,7 @@ data class XmpImportReport(
     val kind: XmpImportKind,
     val kindCode: Int = 0,
     val profileName: String? = null,
+    val dcTitle: String? = null,
     val group: String? = null,
     val uuid: String? = null,
     val copyright: String? = null,
@@ -142,6 +158,7 @@ data class XmpImportReport(
     val mappedFields: List<String> = emptyList(),
     val skippedItems: List<XmpSkippedItem> = emptyList(),
     val warnings: List<String> = emptyList(),
+    val warningItems: List<XmpWarningItem> = emptyList(),
     val sidecarWritten: Boolean = false,
 ) {
     val mappedTransferFields: List<AdjustmentField>
@@ -155,11 +172,15 @@ data class XmpImportReport(
             presetPayload[AdjustmentField.WHITE_BALANCE_MODE]?.text == "temperature"
 
     val localizedWarnings: List<String>
-        get() = warnings.map(::localizeWarning)
+        get() = if (warningItems.isNotEmpty()) {
+            warningItems.map(XmpWarningItem::localizedMessage)
+        } else {
+            warnings
+        }
 
     fun resolvedDisplayName(dcTitle: String? = null, sourceName: String? = null): String {
         profileName?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-        dcTitle?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        (dcTitle ?: this.dcTitle)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
         if (!sourceName.isNullOrBlank()) {
             val fileName = sourceName.substringAfterLast('/').substringAfterLast('\\')
             val dotIndex = fileName.lastIndexOf('.')
@@ -170,25 +191,6 @@ data class XmpImportReport(
     }
 
     companion object {
-        private const val DC_NAMESPACE = "http://purl.org/dc/elements/1.1/"
-        private const val RDF_NAMESPACE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
-
-        fun localizeWarning(warning: String): String = when (warning) {
-            "RAW-only white balance (color.white_balance.mode=temperature) requires a RAW target" -> xmpString(
-                R.string.xmp_warning_raw_only_wb,
-                "Contains RAW-only white balance (Temperature/Tint), which cannot be applied to raster photos such as JPEG, PNG, or TIFF.",
-            )
-            "ToneCurvePV2012 adjusted (approximate: >33-point decimation or monotone overshoot clamping)" -> xmpString(
-                R.string.xmp_warning_tone_curve_approx,
-                "Tone curve was approximately adjusted (resampled to 33 points or clamped for monotonicity).",
-            )
-            "Enhanced Profile companion crs:Parameters adjustments are not baked into the standalone .cube LUT" -> xmpString(
-                R.string.xmp_warning_companion_parameters,
-                "Companion slider parameters (crs:Parameters) inside the Enhanced Profile are not baked into the standalone LUT.",
-            )
-            else -> warning
-        }
-
         fun decode(jsonText: String): XmpImportReport {
             val root = JSONObject(jsonText)
             val lookTableObj = root.optJSONObject("look_table")
@@ -213,12 +215,26 @@ data class XmpImportReport(
                 }
             }
             val warnings = root.optJSONArray("warnings").toStringList()
+            val warningItemsArr = root.optJSONArray("warning_items")
+            val warningItems = buildList {
+                if (warningItemsArr != null) {
+                    for (i in 0 until warningItemsArr.length()) {
+                        val item = warningItemsArr.optJSONObject(i) ?: continue
+                        val code = item.optString("code", "")
+                        val detail = item.optString("detail", "")
+                        if (code.isNotEmpty() || detail.isNotEmpty()) {
+                            add(XmpWarningItem(code = code, detail = detail))
+                        }
+                    }
+                }
+            }
 
             return XmpImportReport(
                 schema = root.optString("schema", "rawlab.xmp_import.v1"),
                 kind = XmpImportKind.fromWire(root.optNullableString("kind")),
                 kindCode = root.optInt("kind_code", 0),
                 profileName = root.optNullableString("profile_name"),
+                dcTitle = root.optNullableString("dc_title"),
                 group = root.optNullableString("group"),
                 uuid = root.optNullableString("uuid"),
                 copyright = root.optNullableString("copyright"),
@@ -257,106 +273,9 @@ data class XmpImportReport(
                 mappedFields = mappedFields,
                 skippedItems = skippedItems,
                 warnings = warnings,
+                warningItems = warningItems,
                 sidecarWritten = root.optBoolean("sidecar_written", false),
             )
-        }
-
-        /**
-         * 仅在原生 XMP 解析已通过安全与结构校验后调用，用于提取 `dc:title` 作为名称回退。
-         * 禁用外部实体与 DTD 声明，防止 XXE。
-         */
-        fun extractDcTitle(xmlBytes: ByteArray): String? {
-            if (xmlBytes.isEmpty() || xmlBytes.size > XmpImport.MAX_XMP_BYTES) return null
-            val rawAscii = xmlBytes.toString(Charsets.UTF_8)
-            if (rawAscii.contains("<!DOCTYPE", ignoreCase = true) ||
-                rawAscii.contains("<!ENTITY", ignoreCase = true)
-            ) {
-                return null
-            }
-            return runCatching {
-                val factory = DocumentBuilderFactory.newInstance().apply {
-                    isNamespaceAware = true
-                    isExpandEntityReferences = false
-                    isXIncludeAware = false
-                    setFeatureSafe(XMLConstants.FEATURE_SECURE_PROCESSING, true)
-                    setFeatureSafe("http://apache.org/xml/features/disallow-doctype-decl", true)
-                    setFeatureSafe("http://xml.org/sax/features/external-general-entities", false)
-                    setFeatureSafe("http://xml.org/sax/features/external-parameter-entities", false)
-                    setFeatureSafe("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
-                }
-                val builder = factory.newDocumentBuilder().apply {
-                    setEntityResolver { _, _ -> throw SAXException("External entities disabled") }
-                    setErrorHandler(null)
-                }
-                val doc = builder.parse(InputSource(ByteArrayInputStream(xmlBytes)))
-                findDcTitle(doc.documentElement)
-            }.getOrNull()
-        }
-
-        private fun DocumentBuilderFactory.setFeatureSafe(name: String, value: Boolean) {
-            runCatching { setFeature(name, value) }
-        }
-
-        private fun findDcTitle(root: Element?): String? {
-            if (root == null) return null
-            val stack = ArrayDeque<Element>()
-            stack.add(root)
-            while (stack.isNotEmpty()) {
-                val el = stack.removeFirst()
-                val local = el.localName ?: el.tagName.substringAfter(':')
-                val isDcTitle = local == "title" &&
-                    (el.namespaceURI == DC_NAMESPACE || el.tagName.startsWith("dc:"))
-                if (isDcTitle) {
-                    val candidates = mutableListOf<Pair<String?, String>>()
-                    val directText = StringBuilder()
-                    val queue = ArrayDeque<Node>()
-                    var child = el.firstChild
-                    while (child != null) {
-                        queue.add(child)
-                        child = child.nextSibling
-                    }
-                    while (queue.isNotEmpty()) {
-                        val node = queue.removeFirst()
-                        when (node.nodeType) {
-                            Node.ELEMENT_NODE -> {
-                                val childEl = node as Element
-                                val childLocal = childEl.localName ?: childEl.tagName.substringAfter(':')
-                                val isLi = childLocal == "li" &&
-                                    (childEl.namespaceURI == RDF_NAMESPACE ||
-                                        childEl.tagName == "li" ||
-                                        childEl.tagName.startsWith("rdf:"))
-                                if (isLi) {
-                                    val lang = childEl.getAttributeNS("http://www.w3.org/XML/1998/namespace", "lang")
-                                        .ifEmpty { childEl.getAttribute("xml:lang") }
-                                        .ifEmpty { childEl.getAttribute("lang") }
-                                        .takeIf { it.isNotEmpty() }
-                                    val text = childEl.textContent?.trim().orEmpty()
-                                    if (text.isNotEmpty()) candidates += lang to text
-                                } else {
-                                    var nested = childEl.firstChild
-                                    while (nested != null) {
-                                        queue.add(nested)
-                                        nested = nested.nextSibling
-                                    }
-                                }
-                            }
-                            Node.TEXT_NODE, Node.CDATA_SECTION_NODE -> {
-                                directText.append(node.nodeValue.orEmpty())
-                            }
-                        }
-                    }
-                    candidates.firstOrNull { it.first.equals("x-default", ignoreCase = true) }?.let { return it.second }
-                    candidates.firstOrNull()?.let { return it.second }
-                    val direct = directText.toString().trim()
-                    if (direct.isNotEmpty()) return direct
-                }
-                var c = el.firstChild
-                while (c != null) {
-                    if (c is Element) stack.add(c)
-                    c = c.nextSibling
-                }
-            }
-            return null
         }
     }
 }
@@ -494,7 +413,7 @@ object XmpImport {
             throw XmpImportException(mapNativeError(err), err)
         }
         val report = decodeReport(reportJson)
-        val dcTitle = extractDcTitleIfNeeded(report, file)
+        val dcTitle = report.dcTitle
         val displayName = report.resolvedDisplayName(dcTitle = dcTitle, sourceName = file.name)
         return XmpInspectionResult(report = report, displayName = displayName, dcTitle = dcTitle)
     }
@@ -506,7 +425,7 @@ object XmpImport {
             throw XmpImportException(mapNativeError(err), err)
         }
         val report = decodeReport(reportJson)
-        val dcTitle = extractDcTitleIfNeeded(report, xmlBytes)
+        val dcTitle = report.dcTitle
         val displayName = report.resolvedDisplayName(dcTitle = dcTitle, sourceName = sourceName)
         return XmpInspectionResult(report = report, displayName = displayName, dcTitle = dcTitle)
     }
@@ -521,7 +440,7 @@ object XmpImport {
         if (report.kind != XmpImportKind.ENHANCED_PROFILE || native.cubeBytes.isEmpty()) {
             throw XmpImportException(XmpImportError.NotEnhancedProfile)
         }
-        val dcTitle = extractDcTitleIfNeeded(report, file)
+        val dcTitle = report.dcTitle
         val displayName = report.resolvedDisplayName(dcTitle = dcTitle, sourceName = file.name)
         return XmpEnhancedProfileConversion(
             cubeData = native.cubeBytes,
@@ -541,7 +460,7 @@ object XmpImport {
         if (report.kind != XmpImportKind.ENHANCED_PROFILE || native.cubeBytes.isEmpty()) {
             throw XmpImportException(XmpImportError.NotEnhancedProfile)
         }
-        val dcTitle = extractDcTitleIfNeeded(report, xmlBytes)
+        val dcTitle = report.dcTitle
         val displayName = report.resolvedDisplayName(dcTitle = dcTitle, sourceName = sourceName)
         return XmpEnhancedProfileConversion(
             cubeData = native.cubeBytes,
@@ -563,23 +482,6 @@ object XmpImport {
                 err,
             )
         }
-    }
-
-    private fun extractDcTitleIfNeeded(report: XmpImportReport, file: File): String? {
-        if (!report.profileName.isNullOrBlank()) return null
-        val bounded = runCatching {
-            RandomAccessFile(file, "r").use { raf ->
-                val len = raf.length()
-                if (len <= 0L || len > MAX_XMP_BYTES.toLong()) return@use null
-                ByteArray(len.toInt()).also { raf.readFully(it) }
-            }
-        }.getOrNull() ?: return null
-        return XmpImportReport.extractDcTitle(bounded)
-    }
-
-    private fun extractDcTitleIfNeeded(report: XmpImportReport, xmlBytes: ByteArray): String? {
-        if (!report.profileName.isNullOrBlank()) return null
-        return XmpImportReport.extractDcTitle(xmlBytes)
     }
 
     private fun mapNativeError(err: XmpNativeException): XmpImportError {

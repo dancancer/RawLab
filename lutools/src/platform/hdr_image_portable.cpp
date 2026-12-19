@@ -250,8 +250,12 @@ void admitMemory(uint64_t additionalBytes) {
 #endif
     const uint64_t limit=total/2;
     available=std::min(available,resident<limit ? limit-resident : 0);
-    if (!total || !available || additionalBytes>available*.65)
-        fail(RenderStatus::OutOfMemory, kHdrReasonOutOfMemory, "HDR task exceeds current memory budget");
+    if (!total)
+        fail(RenderStatus::OutOfMemory, kHdrReasonOutOfMemory,
+            "Cannot determine HDR task memory budget; try SDR export or a smaller size");
+    const double rawBudget = static_cast<double>(available) * .65;
+    if (!available || additionalBytes > rawBudget)
+        throwOutOfMemory("HDR task", additionalBytes, available ? static_cast<uint64_t>(rawBudget) : 0);
 }
 // Mac 上的可移植适配器测试也必须完全覆盖平台符号，不能链接回 Apple 对象。
 void admitStreamingMemory(uint64_t additionalBytes) { admitMemory(additionalBytes); }

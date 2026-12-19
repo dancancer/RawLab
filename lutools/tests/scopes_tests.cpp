@@ -694,6 +694,313 @@ void testInvalidArgumentsAndErrorPaths() {
     }
 }
 
+void requirePremultipliedBgraParity(
+    const std::vector<uint8_t>& rgba,
+    const std::vector<uint8_t>& pbgra,
+    const std::string& label
+) {
+    require(rgba.size() == pbgra.size() && (rgba.size() % 4u) == 0u, label + " buffer size match");
+    for (size_t off = 0; off < rgba.size(); off += 4u) {
+        const uint32_t r = rgba[off + 0];
+        const uint32_t g = rgba[off + 1];
+        const uint32_t b = rgba[off + 2];
+        const uint32_t a = rgba[off + 3];
+        const uint8_t expB = static_cast<uint8_t>((b * a + 127u) / 255u);
+        const uint8_t expG = static_cast<uint8_t>((g * a + 127u) / 255u);
+        const uint8_t expR = static_cast<uint8_t>((r * a + 127u) / 255u);
+        require(pbgra[off + 0] == expB && pbgra[off + 1] == expG &&
+                pbgra[off + 2] == expR && pbgra[off + 3] == static_cast<uint8_t>(a),
+                label + " premultiplied BGRA byte parity at offset " + std::to_string(off));
+    }
+}
+
+void testRenderTraceLumaWaveformAndParade() {
+    // 1. Luma Waveform: vertical flip (density row 0 = bottom -> output row rows-1),
+    // exact colour/alpha ramp, clamping, non-finite/non-positive zeroing, and PBGRA8 parity.
+    const uint32_t wfCols = 4;
+    const uint32_t wfRows = 3;
+    std::vector<float> wf(wfCols * wfRows, 0.0f);
+    wf[0u * wfCols + 0u] = 1.0f;                                  // bottom-left -> outRow 2, col 0
+    wf[2u * wfCols + 3u] = 0.5f;                                  // top-right -> outRow 0, col 3
+    wf[1u * wfCols + 1u] = 2.5f;                                  // clamped to 1.0 -> outRow 1, col 1
+    wf[1u * wfCols + 2u] = -0.25f;                                // negative -> transparent
+    wf[0u * wfCols + 1u] = std::numeric_limits<float>::quiet_NaN();
+    wf[0u * wfCols + 2u] = std::numeric_limits<float>::infinity();
+
+    std::vector<uint8_t> wfRgba(wfCols * wfRows * 4u, 0xCCu);
+    std::vector<uint8_t> wfPbgra(wfCols * wfRows * 4u, 0xDDu);
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_LUMA_WAVEFORM,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                wfCols, wfRows,
+                wf.data(), nullptr, nullptr,
+                wfRgba.data(), wfRgba.size()) == SONY2FUJI_STATUS_OK,
+            "waveform RGBA8 render succeeds");
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_LUMA_WAVEFORM,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_PBGRA8,
+                wfCols, wfRows,
+                wf.data(), nullptr, nullptr,
+                wfPbgra.data(), wfPbgra.size()) == SONY2FUJI_STATUS_OK,
+            "waveform PBGRA8 render succeeds");
+
+    auto checkPx = [&](const std::vector<uint8_t>& buf, uint32_t strideCols, uint32_t x, uint32_t y,
+                       uint8_t er, uint8_t eg, uint8_t eb, uint8_t ea, const std::string& msg) {
+        const size_t off = (static_cast<size_t>(y) * strideCols + x) * 4u;
+        require(buf[off + 0] == er && buf[off + 1] == eg && buf[off + 2] == eb && buf[off + 3] == ea,
+                msg + " got=(" + std::to_string(buf[off + 0]) + "," + std::to_string(buf[off + 1]) + "," +
+                std::to_string(buf[off + 2]) + "," + std::to_string(buf[off + 3]) + ")");
+    };
+
+    // Peak (v=1.0) at outRow=2, col=0 and clamped (v=2.5) at outRow=1, col=1
+    checkPx(wfRgba, wfCols, 0, 2, 225, 255, 215, 255, "waveform peak bottom-left flipped");
+    checkPx(wfRgba, wfCols, 1, 1, 225, 255, 215, 255, "waveform >1.0 clamped to peak");
+
+    // Mid density (v=0.5) at outRow=0, col=3
+    const double lifted05 = std::pow(0.5, 0.45);
+    checkPx(wfRgba, wfCols, 3, 0,
+            static_cast<uint8_t>(std::llround(40.0 + 185.0 * lifted05)),
+            static_cast<uint8_t>(std::llround(155.0 + 100.0 * lifted05)),
+            static_cast<uint8_t>(std::llround(70.0 + 145.0 * lifted05)),
+            static_cast<uint8_t>(std::llround(90.0 + 165.0 * lifted05)),
+            "waveform 0.5 gamma lift");
+
+    // Zero, negative, NaN, and +inf cells must be cleared to transparent (0,0,0,0)
+    checkPx(wfRgba, wfCols, 0, 0, 0, 0, 0, 0, "waveform zero cell cleared");
+    checkPx(wfRgba, wfCols, 2, 1, 0, 0, 0, 0, "waveform negative cell cleared");
+    checkPx(wfRgba, wfCols, 1, 2, 0, 0, 0, 0, "waveform NaN cell cleared");
+    checkPx(wfRgba, wfCols, 2, 2, 0, 0, 0, 0, "waveform inf cell cleared");
+    requirePremultipliedBgraParity(wfRgba, wfPbgra, "waveform");
+
+    // 2. RGB Parade: 3 side-by-side panels (width * 3), vertical flip, distinct R/G/B hues
+    const uint32_t pdCols = 2;
+    const uint32_t pdRows = 2;
+    const uint32_t pdTotalCols = pdCols * 3u;
+    std::vector<float> pr(pdCols * pdRows, 0.0f);
+    std::vector<float> pg(pdCols * pdRows, 0.0f);
+    std::vector<float> pb(pdCols * pdRows, 0.0f);
+    pr[0u * pdCols + 0u] = 1.0f; // R panel, bottom-left -> outRow 1, x=0
+    pg[1u * pdCols + 1u] = 0.5f; // G panel, top-right -> outRow 0, x=3
+    pb[0u * pdCols + 1u] = 1.0f; // B panel, bottom-right -> outRow 1, x=5
+
+    std::vector<uint8_t> pdRgba(pdTotalCols * pdRows * 4u, 0xAAu);
+    std::vector<uint8_t> pdPbgra(pdTotalCols * pdRows * 4u, 0xBBu);
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_RGB_PARADE,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                pdCols, pdRows,
+                pr.data(), pg.data(), pb.data(),
+                pdRgba.data(), pdRgba.size()) == SONY2FUJI_STATUS_OK,
+            "parade RGBA8 render succeeds");
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_RGB_PARADE,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_PBGRA8,
+                pdCols, pdRows,
+                pr.data(), pg.data(), pb.data(),
+                pdPbgra.data(), pdPbgra.size()) == SONY2FUJI_STATUS_OK,
+            "parade PBGRA8 render succeeds");
+
+    checkPx(pdRgba, pdTotalCols, 0, 1, 255, 198, 190, 255, "parade R panel peak");
+    checkPx(pdRgba, pdTotalCols, 3, 0,
+            static_cast<uint8_t>(std::llround(55.0 + 145.0 * lifted05)),
+            static_cast<uint8_t>(std::llround(175.0 + 80.0 * lifted05)),
+            static_cast<uint8_t>(std::llround(78.0 + 130.0 * lifted05)),
+            static_cast<uint8_t>(std::llround(95.0 + 160.0 * lifted05)),
+            "parade G panel 0.5");
+    checkPx(pdRgba, pdTotalCols, 5, 1, 195, 230, 255, 255, "parade B panel peak");
+    checkPx(pdRgba, pdTotalCols, 1, 0, 0, 0, 0, 0, "parade empty pixel cleared");
+    checkPx(pdRgba, pdTotalCols, 2, 1, 0, 0, 0, 0, "parade empty G pixel cleared");
+    checkPx(pdRgba, pdTotalCols, 4, 0, 0, 0, 0, 0, "parade empty B pixel cleared");
+    requirePremultipliedBgraParity(pdRgba, pdPbgra, "parade");
+}
+
+void testRenderTraceVectorscopeRec709PrimariesAndNeutral() {
+    // Obtain canonical Rec.709 targets via sony2fuji_compute_scopes
+    std::vector<uint8_t> dummyPx(16u * 4u, 128u);
+    sony2fuji_buffer dummyBuf{dummyPx.data(), dummyPx.size(), 4, 4, 16, SONY2FUJI_PIXEL_RGBA8};
+    sony2fuji_scopes_config_v1 cfg{};
+    cfg.version = SONY2FUJI_SCOPES_CONFIG_VERSION;
+    cfg.struct_size = sizeof(cfg);
+    sony2fuji_scopes_result_v1 metaRes{};
+    metaRes.version = SONY2FUJI_SCOPES_RESULT_VERSION;
+    metaRes.struct_size = sizeof(metaRes);
+    require(sony2fuji_compute_scopes(&dummyBuf, &cfg, &metaRes) == SONY2FUJI_STATUS_OK,
+            "compute_scopes graticule metadata succeeds");
+
+    // Odd size 129 puts exact neutral (cb=0, cr=0) at pixel center (64, 64).
+    const uint32_t size = 129;
+    std::vector<float> vec(size * size, 0.0f);
+    vec[64u * size + 64u] = 1.0f;  // neutral center, peak density
+    vec[64u * size + 63u] = 0.15f; // near-center low density (gain test)
+    vec[64u * size + 65u] = 0.50f; // near-center mid density (gain test)
+
+    std::array<std::pair<uint32_t, uint32_t>, 6> targetBins{};
+    for (size_t i = 0; i < 6; ++i) {
+        const uint32_t tx = std::min<uint32_t>(size - 1u,
+            static_cast<uint32_t>(std::floor(metaRes.vectorscope_targets[i].x_100 * static_cast<float>(size))));
+        const uint32_t ty = std::min<uint32_t>(size - 1u,
+            static_cast<uint32_t>(std::floor(metaRes.vectorscope_targets[i].y_100 * static_cast<float>(size))));
+        targetBins[i] = {tx, ty};
+        vec[static_cast<size_t>(ty) * size + tx] = 1.0f;
+    }
+
+    std::vector<uint8_t> rgba(size * size * 4u, 0xEEu);
+    std::vector<uint8_t> pbgra(size * size * 4u, 0xFFu);
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_VECTORSCOPE,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                size, size,
+                vec.data(), nullptr, nullptr,
+                rgba.data(), rgba.size()) == SONY2FUJI_STATUS_OK,
+            "vectorscope RGBA8 render succeeds");
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_VECTORSCOPE,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_PBGRA8,
+                size, size,
+                vec.data(), nullptr, nullptr,
+                pbgra.data(), pbgra.size()) == SONY2FUJI_STATUS_OK,
+            "vectorscope PBGRA8 render succeeds");
+
+    auto at = [&](uint32_t x, uint32_t y) -> const uint8_t* {
+        return rgba.data() + (static_cast<size_t>(y) * size + x) * 4u;
+    };
+
+    // Neutral center: exact neutral gray/white (R == G == B) and peak alpha 255.
+    const uint8_t* center = at(64, 64);
+    const uint8_t expectedNeutral = static_cast<uint8_t>(std::llround((0.72 * (1.0 - 0.70 * 0.35) + 0.70 * 0.35) * 255.0));
+    require(center[0] == expectedNeutral && center[1] == expectedNeutral &&
+            center[2] == expectedNeutral && center[3] == 255u,
+            "vectorscope neutral center has exact neutral tint and alpha=255");
+
+    // Monotonic density gain (v=0.15 < v=0.50 < v=1.0) increases alpha strictly.
+    const uint8_t alphaLow = at(63, 64)[3];
+    const uint8_t alphaMid = at(65, 64)[3];
+    const uint8_t alphaPeak = at(64, 64)[3];
+    require(alphaLow > 115u && alphaLow < alphaMid && alphaMid < alphaPeak && alphaPeak == 255u,
+            "vectorscope density gain monotonically lifts alpha");
+
+    // Verify all 6 Rec.709 primaries/secondaries carry their expected chromatic hue dominance.
+    const uint8_t* redPx = at(targetBins[0].first, targetBins[0].second);
+    const uint8_t* yelPx = at(targetBins[1].first, targetBins[1].second);
+    const uint8_t* grnPx = at(targetBins[2].first, targetBins[2].second);
+    const uint8_t* cynPx = at(targetBins[3].first, targetBins[3].second);
+    const uint8_t* bluPx = at(targetBins[4].first, targetBins[4].second);
+    const uint8_t* magPx = at(targetBins[5].first, targetBins[5].second);
+
+    require(redPx[0] == 255u && redPx[0] > redPx[1] + 50u && redPx[0] > redPx[2] + 50u && redPx[3] == 255u,
+            "vectorscope Red primary is strongly red");
+    require(yelPx[0] > yelPx[2] + 50u && yelPx[1] > yelPx[2] + 50u && yelPx[3] == 255u,
+            "vectorscope Yellow target has R,G >> B");
+    require(grnPx[1] == 255u && grnPx[1] > grnPx[0] + 50u && grnPx[1] > grnPx[2] + 50u && grnPx[3] == 255u,
+            "vectorscope Green primary is strongly green");
+    require(cynPx[1] > cynPx[0] + 50u && cynPx[2] > cynPx[0] + 50u && cynPx[3] == 255u,
+            "vectorscope Cyan target has G,B >> R");
+    require(bluPx[2] == 255u && bluPx[2] > bluPx[0] + 40u && bluPx[2] > bluPx[1] + 40u && bluPx[3] == 255u,
+            "vectorscope Blue primary is strongly blue");
+    require(magPx[0] > magPx[1] + 50u && magPx[2] > magPx[1] + 50u && magPx[3] == 255u,
+            "vectorscope Magenta target has R,B >> G");
+
+    // Empty cell cleared cleanly from pre-filled 0xEE.
+    const uint8_t* emptyPx = at(0, 0);
+    require(emptyPx[0] == 0u && emptyPx[1] == 0u && emptyPx[2] == 0u && emptyPx[3] == 0u,
+            "vectorscope unpopulated cell is transparent");
+
+    requirePremultipliedBgraParity(rgba, pbgra, "vectorscope");
+}
+
+void testRenderTraceInvalidArguments() {
+    std::vector<float> plane0(16, 0.5f);
+    std::vector<float> plane1(16, 0.5f);
+    std::vector<float> plane2(16, 0.5f);
+    std::vector<uint8_t> out(4u * 3u * 4u * 4u, 0u);
+
+    require(sony2fuji_scopes_render_trace(
+                static_cast<sony2fuji_scope_trace_kind>(99),
+                SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                4, 4, plane0.data(), nullptr, nullptr, out.data(), out.size()) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "render_trace rejects invalid kind");
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_LUMA_WAVEFORM,
+                static_cast<sony2fuji_scope_trace_pixel_format>(99),
+                4, 4, plane0.data(), nullptr, nullptr, out.data(), out.size()) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "render_trace rejects invalid pixel format");
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_LUMA_WAVEFORM,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                0, 4, plane0.data(), nullptr, nullptr, out.data(), out.size()) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "render_trace rejects zero width");
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_LUMA_WAVEFORM,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                4, 0, plane0.data(), nullptr, nullptr, out.data(), out.size()) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "render_trace rejects zero height");
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_LUMA_WAVEFORM,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                513, 4, plane0.data(), nullptr, nullptr, out.data(), 513u * 4u * 4u) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "render_trace rejects oversized width > 512");
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_VECTORSCOPE,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                4, 3, plane0.data(), nullptr, nullptr, out.data(), out.size()) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "render_trace rejects non-square vectorscope");
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_LUMA_WAVEFORM,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                4, 4, nullptr, nullptr, nullptr, out.data(), out.size()) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "render_trace rejects null plane0");
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_LUMA_WAVEFORM,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                4, 4, plane0.data(), plane1.data(), nullptr, out.data(), out.size()) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "render_trace waveform rejects unexpected plane1");
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_VECTORSCOPE,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                4, 4, plane0.data(), nullptr, plane2.data(), out.data(), out.size()) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "render_trace vectorscope rejects unexpected plane2");
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_RGB_PARADE,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                4, 4, plane0.data(), nullptr, plane2.data(), out.data(), out.size()) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "render_trace parade rejects null plane1");
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_RGB_PARADE,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                4, 4, plane0.data(), plane1.data(), nullptr, out.data(), out.size()) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "render_trace parade rejects null plane2");
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_LUMA_WAVEFORM,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                4, 4, plane0.data(), nullptr, nullptr, nullptr, out.size()) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "render_trace rejects null out_pixels");
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_LUMA_WAVEFORM,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                4, 4, plane0.data(), nullptr, nullptr, out.data(), 4u * 4u * 4u - 1u) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "render_trace waveform rejects undersized output buffer");
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_RGB_PARADE,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                4, 4, plane0.data(), plane1.data(), plane2.data(), out.data(), 4u * 3u * 4u * 4u - 1u) ==
+                SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "render_trace parade rejects undersized output buffer");
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_LUMA_WAVEFORM,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                4, 4, plane0.data(), nullptr, nullptr,
+                reinterpret_cast<uint8_t*>(plane0.data()), plane0.size() * sizeof(float)) ==
+                SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "render_trace rejects overlapping plane0/out");
+    require(sony2fuji_scopes_render_trace(
+                SONY2FUJI_SCOPE_TRACE_RGB_PARADE,
+                SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                2, 2, plane0.data(), plane1.data(), plane2.data(),
+                reinterpret_cast<uint8_t*>(plane1.data()), 2u * 3u * 2u * 4u) ==
+                SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "render_trace rejects overlapping parade plane1/out");
+}
+
 } // namespace
 
 int main() {
@@ -703,6 +1010,9 @@ int main() {
     testAnchorsAndToneCurveLocus();
     testConcurrencyAndLargeParallelBuffer();
     testInvalidArgumentsAndErrorPaths();
+    testRenderTraceLumaWaveformAndParade();
+    testRenderTraceVectorscopeRec709PrimariesAndNeutral();
+    testRenderTraceInvalidArguments();
     std::cout << "scopes_tests: PASS\n";
     return 0;
 }

@@ -1,5 +1,6 @@
 #include "test_harness.h"
 #include "sony2fuji/sony2fuji.h"
+#include "sony2fuji/pixel_limits.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/gpu/lut_gpu.h"
 #include "core/preview_exposure.h"
@@ -667,6 +668,100 @@ void testJpegExportScanlineCancellation(const std::filesystem::path& parentDir) 
     checkPass(cancelled && polls == 9, "JPEG export cancels at the 9th scanline boundary");
     checkPass(readTextFile(target) == "existing target" && !hasJpegStagingFile(dir),
           "cancelled JPEG export keeps the old target and leaves no staging .tmp");
+}
+
+void testRenderParamsJpegLimit() {
+    static_assert(kMaxJpegSide > 0, "kMaxJpegSide must be positive");
+    const uint32_t maxJpeg = static_cast<uint32_t>(kMaxJpegSide);
+    const uint32_t overJpeg = maxJpeg + 1u;
+
+    RenderParams jpegFile;
+    jpegFile.outputTarget = RenderOutputTarget::File;
+    jpegFile.outputFormat = RenderOutputFormat::JPEG;
+    jpegFile.intent = RenderIntent::Final;
+
+    checkPass(!exceedsOutputTargetCap(jpegFile, maxJpeg, 1u) &&
+              !exceedsOutputTargetCap(jpegFile, 1u, maxJpeg),
+              "exceedsOutputTargetCap accepts kMaxJpegSide on width or height for JPEG file output");
+    checkPass(exceedsOutputTargetCap(jpegFile, overJpeg, 1u) &&
+              exceedsOutputTargetCap(jpegFile, 1u, overJpeg),
+              "exceedsOutputTargetCap rejects kMaxJpegSide + 1 on width or height for JPEG file output");
+
+    RenderParams pngFile = jpegFile;
+    pngFile.outputFormat = RenderOutputFormat::PNG;
+    checkPass(!exceedsOutputTargetCap(pngFile, overJpeg, 1u) &&
+              !exceedsOutputTargetCap(pngFile, 1u, overJpeg),
+              "exceedsOutputTargetCap does not apply kMaxJpegSide to non-JPEG PNG output");
+
+    RenderParams jpegBuffer = jpegFile;
+    jpegBuffer.outputTarget = RenderOutputTarget::Buffer;
+    checkPass(!isJpegFileOutput(jpegBuffer) &&
+              !exceedsOutputTargetCap(jpegBuffer, overJpeg, 1u) &&
+              !exceedsOutputTargetCap(jpegBuffer, 1u, overJpeg),
+              "isJpegFileOutput requires File target and does not apply kMaxJpegSide to Buffer output");
+
+    {
+        RenderParams exact = jpegFile;
+        exact.sizeMode = RenderSizeMode::Exact;
+        exact.targetWidth = maxJpeg;
+        exact.targetHeight = 1u;
+        checkPass(validateRenderParamsSize(exact) == RenderStatus::Ok,
+                  "validateRenderParamsSize(Exact) accepts kMaxJpegSide x 1 JPEG");
+        exact.targetWidth = overJpeg;
+        checkPass(validateRenderParamsSize(exact) == RenderStatus::InvalidArgument,
+                  "validateRenderParamsSize(Exact) rejects (kMaxJpegSide + 1) x 1 JPEG");
+        exact.targetWidth = 1u;
+        exact.targetHeight = maxJpeg;
+        checkPass(validateRenderParamsSize(exact) == RenderStatus::Ok,
+                  "validateRenderParamsSize(Exact) accepts 1 x kMaxJpegSide JPEG");
+        exact.targetHeight = overJpeg;
+        checkPass(validateRenderParamsSize(exact) == RenderStatus::InvalidArgument,
+                  "validateRenderParamsSize(Exact) rejects 1 x (kMaxJpegSide + 1) JPEG");
+
+        RenderParams fitLong = jpegFile;
+        fitLong.sizeMode = RenderSizeMode::FitLongEdge;
+        fitLong.longEdge = maxJpeg;
+        checkPass(validateRenderParamsSize(fitLong) == RenderStatus::Ok,
+                  "validateRenderParamsSize(FitLongEdge) accepts kMaxJpegSide JPEG");
+        fitLong.longEdge = overJpeg;
+        checkPass(validateRenderParamsSize(fitLong) == RenderStatus::InvalidArgument,
+                  "validateRenderParamsSize(FitLongEdge) rejects kMaxJpegSide + 1 JPEG");
+    }
+
+    {
+        uint32_t outW = 0, outH = 0;
+
+        RenderParams nativeJpeg = jpegFile;
+        nativeJpeg.sizeMode = RenderSizeMode::Native;
+        checkPass(computeTargetSize(nativeJpeg, maxJpeg, 1u, &outW, &outH) == RenderStatus::Ok &&
+                  outW == maxJpeg && outH == 1u,
+                  "computeTargetSize(Native) accepts kMaxJpegSide x 1 JPEG");
+        checkPass(computeTargetSize(nativeJpeg, overJpeg, 1u, &outW, &outH) == RenderStatus::InvalidArgument,
+                  "computeTargetSize(Native) rejects (kMaxJpegSide + 1) x 1 JPEG");
+
+        RenderParams fitLong = jpegFile;
+        fitLong.sizeMode = RenderSizeMode::FitLongEdge;
+        fitLong.longEdge = maxJpeg;
+        checkPass(computeTargetSize(fitLong, 100u, 1u, &outW, &outH) == RenderStatus::Ok &&
+                  outW == maxJpeg,
+                  "computeTargetSize(FitLongEdge) accepts kMaxJpegSide JPEG");
+        fitLong.longEdge = overJpeg;
+        checkPass(computeTargetSize(fitLong, 100u, 1u, &outW, &outH) == RenderStatus::InvalidArgument,
+                  "computeTargetSize(FitLongEdge) rejects kMaxJpegSide + 1 JPEG");
+
+        RenderParams limitLong = jpegFile;
+        limitLong.sizeMode = RenderSizeMode::LimitLongEdge;
+        limitLong.longEdge = maxJpeg;
+        checkPass(computeTargetSize(limitLong, overJpeg, 2u, &outW, &outH) == RenderStatus::Ok &&
+                  outW == maxJpeg,
+                  "computeTargetSize(LimitLongEdge) downscales over-cap source to kMaxJpegSide JPEG");
+        limitLong.longEdge = overJpeg;
+        checkPass(computeTargetSize(limitLong, overJpeg, 2u, &outW, &outH) == RenderStatus::InvalidArgument,
+                  "computeTargetSize(LimitLongEdge) rejects over-cap source when longEdge exceeds kMaxJpegSide");
+        checkPass(computeTargetSize(limitLong, maxJpeg, 2u, &outW, &outH) == RenderStatus::Ok &&
+                  outW == maxJpeg && outH == 2u,
+                  "computeTargetSize(LimitLongEdge) keeps kMaxJpegSide source without upscaling");
+    }
 }
 
 int main(int argc, char** argv) {
@@ -2525,6 +2620,7 @@ int main(int argc, char** argv) {
         RenderParams nanParams = defaultParams;
         nanParams.exposureEV = std::numeric_limits<float>::quiet_NaN();
         checkPass(!nanParams.validForGpu(), "RenderParams::validForGpu rejects non-finite exposureEV");
+        testRenderParamsJpegLimit();
 
         Pipeline pipeline;
         pipeline.setGpuConfig(GpuMode::Off);

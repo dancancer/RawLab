@@ -560,6 +560,25 @@ void sony2fuji_hdr_clear_session_cache(sony2fuji_session* session);
 
 void sony2fuji_hdr_release_pair(sony2fuji_hdr_image_pair_v1* image);
 
+/* Returns 1 and writes the byte counts from the most recent HDR memory-admission
+   failure on the calling thread, or 0 if the last HDR call on this thread did not
+   report a memory shortfall. Both output pointers are optional and zeroed when 0. */
+int32_t sony2fuji_hdr_get_last_memory_shortfall(
+    uint64_t* out_needed_bytes,
+    uint64_t* out_available_bytes
+);
+
+/* Formats a (needed_bytes, available_bytes) memory shortfall pair using canonical
+   binary MiB/GiB units into caller-provided UTF-8 buffers. */
+sony2fuji_status sony2fuji_hdr_format_memory_pair(
+    uint64_t needed_bytes,
+    uint64_t available_bytes,
+    char* out_needed,
+    uint32_t needed_capacity,
+    char* out_available,
+    uint32_t available_capacity
+);
+
 #define SONY2FUJI_HDR_RENDER_OPTIONS_V1_VERSION 1u
 typedef struct sony2fuji_hdr_render_options_v1 {
     uint32_t version;

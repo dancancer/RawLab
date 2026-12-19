@@ -1,7 +1,7 @@
 """Job-started guard for RawLab's local JIT runners (docs/process/ci.md, "Local runner pools").
 
 The launcher sets ACTIONS_RUNNER_HOOK_JOB_STARTED (runner .env) to the wrapper installed next to
-this file (scripts/ci/jit/job-started.sh, or job-started.ps1 on Windows) and RAWLAB_JIT_EXPECTATION
+this file (scripts/ci/jit/job-started.sh, or job-started-windows.sh on Windows) and RAWLAB_JIT_EXPECTATION
 to the expectation it wrote for this one runner: repository and run id. The wrapper runs this file
 with a cleared environment and a root-owned interpreter.
 
@@ -103,7 +103,8 @@ def read_runner_pid(expectation):
             pid = int(stream.read().strip())
     except (OSError, ValueError):
         return None
-    return pid if pid > 1 else None
+    min_pid = 4 if os.name == "nt" else 1
+    return pid if pid > min_pid else None
 
 
 def _posix_processes():
@@ -167,10 +168,11 @@ def runner_targets(table, own_pid, runner_pid):
     runner's listener belongs to someone else, such as the hosted runner of a CI job running these
     tests.
     """
+    min_pid = 4 if os.name == "nt" else 1
     chain, pid = [], own_pid
     while pid in table and len(chain) < MAX_ANCESTORS:
         parent = table[pid][0]
-        if parent <= 1 or parent == own_pid or parent in chain:
+        if parent <= min_pid or parent == own_pid or parent in chain:
             break
         chain.append(parent)
         if parent == runner_pid:
@@ -191,24 +193,66 @@ def runner_targets(table, own_pid, runner_pid):
                 if parent is not None and _name(table.get(parent, (0, ""))[1]) in LISTENER_PROCESSES:
                     targets.append(parent)
                 break
-        if runner_pid is not None:
+        if runner_pid is not None and runner_pid > min_pid:
             targets.append(runner_pid)
     workers = [pid for pid in targets if _name(table.get(pid, (0, ""))[1]) in WORKER_PROCESSES]
     ordered = []
     for pid in workers + list(reversed(targets)):
-        if pid not in ordered and pid > 1 and pid != own_pid:
+        if pid not in ordered and pid > min_pid and pid != own_pid:
             ordered.append(pid)
     return ordered
+
+
+def _windows_terminate_pids(pids):
+    """Terminate each PID in exact order via Win32 TerminateProcess after opening all handles
+    first, so Runner.Listener / cmd.exe cannot wake up between kills. Returns PIDs that could not
+    be terminated directly."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    kernel32.TerminateProcess.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    handles = []
+    remaining = []
+    for pid in pids:
+        handle = kernel32.OpenProcess(0x0001, False, int(pid))  # PROCESS_TERMINATE
+        if handle:
+            handles.append((pid, handle))
+        else:
+            remaining.append(pid)
+    try:
+        for pid, handle in handles:
+            if not kernel32.TerminateProcess(handle, 1):
+                remaining.append(pid)
+    finally:
+        for _pid, handle in handles:
+            kernel32.CloseHandle(handle)
+    return remaining
 
 
 def kill_processes(targets, runner_pid):
     if os.name == "nt":
         # One process each, no /T: every target is an ancestor of this guard, so a tree kill would
-        # include the guard and taskkill itself before the list is done. The runner starts no job
-        # process before this hook returns, so the chain is the whole runner.
-        taskkill = os.path.join(os.environ.get("SystemRoot") or "C:\\Windows", "System32", "taskkill.exe")
-        for pid in targets:
-            subprocess.run([taskkill, "/F", "/PID", str(pid)], capture_output=True, timeout=30)
+        # include the guard before the list is done. Open all handles first and call
+        # TerminateProcess in exact target order (Runner.Worker first) so Runner.Listener / cmd.exe
+        # cannot wake up in the ~40 ms window between separate taskkill.exe launches; fall back to
+        # taskkill.exe (no /T) for any PID that could not be terminated directly.
+        try:
+            remaining = _windows_terminate_pids(targets)
+        except Exception:
+            remaining = list(targets)
+        if remaining:
+            taskkill = os.path.join(os.environ.get("SystemRoot") or "C:\\Windows", "System32", "taskkill.exe")
+            for pid in remaining:
+                try:
+                    subprocess.run([taskkill, "/F", "/PID", str(pid)], capture_output=True, timeout=30)
+                except (OSError, subprocess.SubprocessError):
+                    pass
         return
     for pid in targets:
         try:

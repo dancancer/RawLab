@@ -29,6 +29,7 @@ struct XmpImportResult {
     std::string sourceSha256;
     uint64_t sourceBytes = 0;
     std::string profileName;
+    std::string dcTitle;
 };
 
 struct XmpOutcome {

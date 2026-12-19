@@ -465,8 +465,11 @@ struct XmpImportTests {
         check(mixedInspection.report.skippedItems.contains { $0.reason == "unsupported_local_or_ai_mask" }, "MaskGroupBasedCorrections skipped")
         check(mixedInspection.report.skippedItems.contains { $0.reason == "unsupported_point_color_encoding" }, "PointColors skipped")
 
+        check(mixedInspection.report.warningItems.contains { $0.code == "raw_only_white_balance" },
+              "RAW-only white balance emits structured warning code")
         let dcInspection = try XmpImportNative.inspect(fileAt: dcTitlePreset)
-        check(dcInspection.displayName == "DC Title 预设", "dc:title fallback resolves when crs:Name absent")
+        check(dcInspection.report.dcTitle == "DC Title 预设" && dcInspection.displayName == "DC Title 预设",
+              "dc:title fallback comes from core report when crs:Name absent")
 
         let stemInspection = try XmpImportNative.inspect(fileAt: stemOnlyPreset)
         check(stemInspection.displayName == "FilenameStemLook", "filename stem fallback resolves when crs:Name and dc:title absent")
@@ -484,7 +487,9 @@ struct XmpImportTests {
         let compatConversion = try XmpImportNative.convertEnhancedProfile(fileAt: enhancedRgb)
         check(compatConversion.report.kind == .enhancedProfile, "RGBTable XMP converts as enhancedProfile")
         check(compatConversion.report.cubeContractState == 8, "Converted .cube reports SONY2FUJI_LUT_APPROXIMATE_BASE (8)")
-        check(compatConversion.report.localizedWarnings.count >= 1, "Companion crs:Parameters emits localized warning")
+        check(compatConversion.report.warningItems.contains { $0.code == "enhanced_profile_companion_parameters" } &&
+              compatConversion.report.localizedWarnings.count >= 1,
+              "Companion crs:Parameters emits structured localized warning")
         try compatConversion.cubeData.write(to: unconfirmedCube)
 
         do {

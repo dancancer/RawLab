@@ -21,6 +21,9 @@ func assertMacFailureSemantics(_ context: RasterContext, raster: URL, engine: Re
               "decoder I/O errors name file access rather than format support")
     try check(RenderError.displayImage(SONY2FUJI_STATUS_OUT_OF_MEMORY).localizedDescription == "内存不足，无法解码普通图片。",
               "decoder allocation errors identify insufficient memory")
+    let processingOom = RenderError.processing(SONY2FUJI_STATUS_OUT_OF_MEMORY).localizedDescription
+    try check(processingOom.contains("内存不足") && processingOom.contains("缩小"),
+              "processing out-of-memory errors suggest reducing export size: \(processingOom)")
 
     let force = try RenderEngine(gpuMode: SONY2FUJI_GPU_FORCE)
     let forceOut = context.root.appendingPathComponent("force-default-raster.png")

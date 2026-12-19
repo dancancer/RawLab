@@ -1,6 +1,7 @@
 #include "core/render_params.h"
 
 #include "core/rendered_dng.h"
+#include "sony2fuji/pixel_limits.h"
 
 #include <algorithm>
 #include <cmath>
@@ -13,8 +14,7 @@ namespace {
 
 // 输出像素数上限取有符号 32 位上限（约 2.14G 像素），防止尺寸相乘或核心 int 像素计数溢出。
 constexpr uint64_t kMaxOutputPixels = static_cast<uint64_t>(std::numeric_limits<int32_t>::max());
-// 与 libjpeg-turbo JPEG_MAX_DIMENSION、解码端 jdinput.c、Android BitmapFactory 及 preview_exposure 一致。
-constexpr uint32_t kMaxJpegDimension = 65500u;
+static_assert(kMaxJpegSide > 0, "kMaxJpegSide must be positive");
 
 } // namespace
 
@@ -41,7 +41,8 @@ bool exceedsOutputTargetCap(const RenderParams& params, uint32_t width, uint32_t
     if (exceedsOutputPixelCap(width, height)) {
         return true;
     }
-    if (isJpegFileOutput(params) && (width > kMaxJpegDimension || height > kMaxJpegDimension)) {
+    if (isJpegFileOutput(params) &&
+        (width > static_cast<uint32_t>(kMaxJpegSide) || height > static_cast<uint32_t>(kMaxJpegSide))) {
         return true;
     }
     // Rendered DNG uses a Classic TIFF container (<= 2^32 - 1 bytes) storing 16-bit 3-channel
@@ -296,7 +297,8 @@ RenderStatus computeTargetSize(const RenderParams& params,
         case RenderSizeMode::FitLongEdge:
         case RenderSizeMode::LimitLongEdge: {
             if (longEdge == 0 || (mode == RenderSizeMode::FitLongEdge &&
-                (exceedsOutputPixelCap(longEdge, 1) || (isJpegFileOutput(params) && longEdge > kMaxJpegDimension)))) {
+                (exceedsOutputPixelCap(longEdge, 1) ||
+                 (isJpegFileOutput(params) && longEdge > static_cast<uint32_t>(kMaxJpegSide))))) {
                 return RenderStatus::InvalidArgument;
             }
             const uint32_t maxEdge = std::max(srcWidth, srcHeight);

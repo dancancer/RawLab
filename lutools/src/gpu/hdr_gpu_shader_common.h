@@ -7,6 +7,10 @@ namespace sony2fuji::hdr {
 // Cross-dialect compute shader math library shared by Metal, HLSL (cs_5_0), and GLSL 310 es.
 inline const std::string& hdrCommonMathShaderBody() {
     static const std::string body = std::string(R"shader(
+#ifndef HDR_LOOP
+#define HDR_LOOP
+#endif
+
 bool hdrIsFinite1(float x) {
     return (HDR_F2U(x) & 0x7f800000u) != 0x7f800000u;
 }
@@ -50,6 +54,8 @@ float hdrEvaluatePchipExact(uint baseOffset, uint segCount, float x HDR_CURVE_CT
     if (x <= first.x) return first.z;
     HDR_F4 last = HDR_CURVE_RANGES(baseOffset + segCount - 1u);
     if (x >= last.y) return last.w;
+    float outVal = x;
+    HDR_LOOP
     for (uint i = 0u; i < 32u; ++i) {
         if (i >= segCount) break;
         HDR_F4 r = HDR_CURVE_RANGES(baseOffset + i);
@@ -62,10 +68,11 @@ float hdrEvaluatePchipExact(uint baseOffset, uint segCount, float x HDR_CURVE_CT
                       + t * t * (3.0 - 2.0 * t) * r.w - t * t * u * tg.y;
             float yMin = min(r.z, r.w);
             float yMax = max(r.z, r.w);
-            return clamp(res, yMin, yMax);
+            outVal = clamp(res, yMin, yMax);
+            break;
         }
     }
-    return x;
+    return outVal;
 }
 
 float hdrEvaluatePchip(uint baseOffset, uint segCount, float x HDR_CURVE_CTX_DECL) {
@@ -75,15 +82,32 @@ float hdrEvaluatePchip(uint baseOffset, uint segCount, float x HDR_CURVE_CTX_DEC
     HDR_F4 last = HDR_CURVE_RANGES(baseOffset + segCount - 1u);
     if (x >= last.y) return last.w;
     float span = last.y - first.x;
-    if (span <= 0.0) return hdrEvaluatePchipExact(baseOffset, segCount, x HDR_CURVE_CTX_ARG);
-    float scaled = (x - first.x) * (4096.0 / span);
-    int idx = clamp(int(scaled), 0, 4095);
-    float frac = scaled - float(idx);
-    float xLo = first.x + (float(idx) / 4096.0) * span;
-    float xHi = first.x + (float(idx + 1) / 4096.0) * span;
-    float lo = idx == 0 ? first.z : hdrEvaluatePchipExact(baseOffset, segCount, xLo HDR_CURVE_CTX_ARG);
-    float hi = (idx + 1) == 4096 ? last.w : hdrEvaluatePchipExact(baseOffset, segCount, xHi HDR_CURVE_CTX_ARG);
-    return lo + (hi - lo) * frac;
+    bool degenerate = (span <= 0.0);
+    int idx = 0;
+    float frac = 0.0;
+    float xLo = x;
+    float xHi = x;
+    if (!degenerate) {
+        float scaled = (x - first.x) * (4096.0 / span);
+        idx = clamp(int(scaled), 0, 4095);
+        frac = scaled - float(idx);
+        xLo = first.x + (float(idx) / 4096.0) * span;
+        xHi = first.x + (float(idx + 1) / 4096.0) * span;
+    }
+    float lo = first.z;
+    float hi = last.w;
+    uint evalCount = degenerate ? 1u : 2u;
+    HDR_LOOP
+    for (uint s = 0u; s < evalCount; ++s) {
+        bool needEval = degenerate || (s == 0u ? (idx != 0) : ((idx + 1) != 4096));
+        if (needEval) {
+            float sx = (s == 0u) ? xLo : xHi;
+            float sv = hdrEvaluatePchipExact(baseOffset, segCount, sx HDR_CURVE_CTX_ARG);
+            if (s == 0u) lo = sv;
+            else hi = sv;
+        }
+    }
+    return degenerate ? lo : (lo + (hi - lo) * frac);
 }
 
 float hdrSmoothstepBump(float x, float left, float center, float right) {

@@ -30,6 +30,7 @@ precision highp int;
 #define HDR_MOD(x, y) mod((x), (y))
 #define HDR_F2U(x) floatBitsToUint(x)
 #define HDR_U2F(x) uintBitsToFloat(x)
+#define HDR_LOOP
 
 layout(local_size_x = 128) in;
 

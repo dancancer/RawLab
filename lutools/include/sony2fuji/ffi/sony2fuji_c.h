@@ -3255,6 +3255,38 @@ sony2fuji_status sony2fuji_scopes_project_rgb(
     sony2fuji_scope_probe_result_v1* out_probe
 );
 
+typedef enum sony2fuji_scope_trace_kind {
+    SONY2FUJI_SCOPE_TRACE_LUMA_WAVEFORM = 0,
+    SONY2FUJI_SCOPE_TRACE_RGB_PARADE    = 1,
+    SONY2FUJI_SCOPE_TRACE_VECTORSCOPE   = 2
+} sony2fuji_scope_trace_kind;
+
+typedef enum sony2fuji_scope_trace_pixel_format {
+    SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8  = 0, /* straight [R, G, B, A], 4 bytes/pixel */
+    SONY2FUJI_SCOPE_TRACE_PIXEL_PBGRA8 = 1  /* premultiplied [B, G, R, A], 4 bytes/pixel */
+} sony2fuji_scope_trace_pixel_format;
+
+/* Stateless, thread-safe colorization of normalized scope density maps into top-down
+   4-byte-per-pixel trace images (RGBA8 or premultiplied BGRA8).
+   - LUMA_WAVEFORM: plane0 = luma_waveform [rows * cols], plane1/plane2 = NULL;
+     output is width * height * 4 bytes (row 0 = top, flipped from density row 0 = bottom).
+   - RGB_PARADE: plane0/1/2 = parade_r/g/b [rows * cols];
+     output is (width * 3) * height * 4 bytes (side-by-side R | G | B, row 0 = top).
+   - VECTORSCOPE: plane0 = vectorscope [size * size] (width == height == size), plane1/2 = NULL;
+     output is width * height * 4 bytes (row 0 = +Cr top).
+   width and height must be in [1, 512]; out_pixels must not overlap input planes. */
+sony2fuji_status sony2fuji_scopes_render_trace(
+    sony2fuji_scope_trace_kind kind,
+    sony2fuji_scope_trace_pixel_format pixel_format,
+    uint32_t width,
+    uint32_t height,
+    const float* plane0,
+    const float* plane1,
+    const float* plane2,
+    uint8_t* out_pixels,
+    size_t out_size_bytes
+);
+
 /* ── Export JPEG File-Size Estimation (Read-Only) ───────────────────────── */
 
 typedef enum sony2fuji_export_color_space {

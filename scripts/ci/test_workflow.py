@@ -2228,6 +2228,38 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertNotIn("native/full", content, f"{label} must accurately describe native, not conflate native/full")
                 self.assertNotRegex(content, r"(?m)^SKIP\b", f"{label} must not emit line-leading SKIP")
 
+    def test_macos_native_notice_step_self_hosted_wording(self):
+        mac_steps = self.workflow["jobs"]["macos"]["steps"]
+        notice_step = next(
+            step for step in mac_steps
+            if "NOT APPLICABLE ON HOSTED MACOS" in step.get("run", "")
+        )
+        self.assertEqual(notice_step.get("env"), {"CI_RUNNER_ENVIRONMENT": "${{ runner.environment }}"})
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = Path(tmp) / "summary.md"
+            res = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-euo", "pipefail", "-c", notice_step["run"]],
+                cwd=tmp,
+                env={
+                    **os.environ,
+                    "CI_RUNNER_ENVIRONMENT": "self-hosted",
+                    "GITHUB_STEP_SUMMARY": str(summary),
+                },
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            log_text = (Path(tmp) / "build/ci/macos-ai-hardware-gate.log").read_text(encoding="utf-8")
+            summary_text = summary.read_text(encoding="utf-8")
+            for label, content in (("stdout", res.stdout), ("log", log_text), ("summary", summary_text)):
+                for test_name in ("ai_session_memory", "dualdn_native", "dualdn_api", "dualdn_api_disabled"):
+                    self.assertIn(test_name, content, f"{label} missing {test_name}")
+                self.assertIn("RawLabMac/tests/dualdn-api-package.sh", content, label)
+                self.assertRegex(content.lower(), r"not applicable on local", label)
+                self.assertNotRegex(content.lower(), r"hosted macos|hosted machines|no physical apple silicon gpu", label)
+                self.assertNotIn("托管机器", content, label)
+                self.assertNotRegex(content, r"(?m)^SKIP\b", f"{label} must not emit line-leading SKIP")
+
     def test_macos_coreml_hardware_gate_script_runs_exact_three_and_refuses_no_gpu(self):
         script = ROOT / "RawLabMac/tests/dualdn-api-package.sh"
         script_text = script.read_text(encoding="utf-8")

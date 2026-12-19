@@ -4,20 +4,72 @@
 #include "core/hdr_stream.h"
 #include "core/pinned_source_file.h"
 #include "core/pixel_buffer.h"
+#include <cstdint>
 #include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "core/hdr_jpeg.h"
 
 namespace sony2fuji::hdr {
 
+inline std::string formatMemoryUnit(uint64_t bytes, bool useGiB, int roundMode) {
+    constexpr uint64_t kMiB = 1024ull * 1024ull;
+    constexpr uint64_t kGiB = 1024ull * kMiB;
+    if (useGiB) {
+        const uint64_t whole = bytes / kGiB;
+        const uint64_t rem = bytes % kGiB;
+        uint64_t remTenths = 0;
+        if (roundMode > 0) remTenths = (rem * 10u + kGiB - 1u) / kGiB;
+        else if (roundMode == 0) remTenths = (rem * 10u + kGiB / 2u) / kGiB;
+        else remTenths = (rem * 10u) / kGiB;
+        const uint64_t carry = remTenths / 10u;
+        const uint64_t frac = remTenths % 10u;
+        return std::to_string(whole + carry) + "." + std::to_string(frac) + " GiB";
+    }
+    const uint64_t whole = bytes / kMiB;
+    const uint64_t rem = bytes % kMiB;
+    uint64_t carry = 0;
+    if (roundMode > 0) carry = rem != 0 ? 1u : 0u;
+    else if (roundMode == 0) carry = (rem + kMiB / 2u) / kMiB;
+    return std::to_string(whole + carry) + " MiB";
+}
+
+inline std::pair<std::string, std::string> formatMemoryPair(uint64_t neededBytes, uint64_t availableBytes) {
+    constexpr uint64_t kGiB = 1024ull * 1024ull * 1024ull;
+    std::string needed = formatMemoryUnit(neededBytes, neededBytes >= kGiB, 0);
+    std::string available = formatMemoryUnit(availableBytes, availableBytes >= kGiB, 0);
+    if (neededBytes > availableBytes &&
+        (needed == available || (needed == "1.0 GiB" && available == "1024 MiB"))) {
+        needed = formatMemoryUnit(neededBytes, false, 1);
+        available = formatMemoryUnit(availableBytes, false, -1);
+    }
+    return {std::move(needed), std::move(available)};
+}
+
 class Error : public std::runtime_error {
 public:
     RenderStatus status;
     uint32_t reason, field;
+    uint64_t neededBytes = 0;
+    uint64_t availableBytes = 0;
+    bool hasMemoryBudget = false;
     Error(RenderStatus status, uint32_t reason, uint32_t field, const char* message)
         : std::runtime_error(message), status(status), reason(reason), field(field) {}
+    Error(RenderStatus status, uint32_t reason, uint32_t field, const std::string& message,
+          uint64_t needed, uint64_t available)
+        : std::runtime_error(message), status(status), reason(reason), field(field),
+          neededBytes(needed), availableBytes(available), hasMemoryBudget(true) {}
 };
+
+[[noreturn]] inline void throwOutOfMemory(const char* task, uint64_t neededBytes, uint64_t availableBytes) {
+    const auto [needed, available] = formatMemoryPair(neededBytes, availableBytes);
+    const std::string message = std::string(task) + " needs " + needed + " but only " + available +
+        " is available; try SDR export or a smaller size";
+    throw Error(RenderStatus::OutOfMemory, kHdrReasonOutOfMemory, kHdrFieldPath,
+        message, neededBytes, availableBytes);
+}
 
 struct DecodedImage {
     HDRImagePair pixels;

@@ -138,7 +138,7 @@ func hdrNativeGeometrySize(_ source: CGSize, geometry: GeometrySettings) throws 
         sony2fuji_hdr_geometry_size_json(UInt32(width),UInt32(height),&options,json,&outputWidth,&outputHeight,&diagnostic)
     }
     guard status==SONY2FUJI_STATUS_OK else {
-        throw HDRNativeError(status:status,reason:diagnostic.reason,field:diagnostic.field)
+        throw HDRSourceInfo.nativeError(status: status, diagnostic: diagnostic)
     }
     return CGSize(width:Int(outputWidth),height:Int(outputHeight))
 }
@@ -966,7 +966,7 @@ final class HDRImage {
     }
 
     private static func failure(_ status: sony2fuji_status,_ diagnostic: sony2fuji_hdr_diagnostic_v1) -> HDRNativeError {
-        HDRNativeError(status:status,reason:diagnostic.reason,field:diagnostic.field)
+        HDRSourceInfo.nativeError(status: status, diagnostic: diagnostic)
     }
 }
 
@@ -1070,7 +1070,7 @@ final class HDRSourceCache {
             sony2fuji_hdr_estimate_auto_exposure($0, Float(settings.temperature), Float(settings.tint), &exposure, &diagnostic)
         }
         guard status == SONY2FUJI_STATUS_OK else {
-            throw HDRNativeError(status: status, reason: diagnostic.reason, field: diagnostic.field)
+            throw HDRSourceInfo.nativeError(status: status, diagnostic: diagnostic)
         }
         return Double(exposure)
     }

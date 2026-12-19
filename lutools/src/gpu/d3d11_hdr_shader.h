@@ -25,6 +25,7 @@ inline const std::string& d3d11HdrShaderSource() {
 #define HDR_MOD(x, y) fmod((x), (y))
 #define HDR_F2U(x) asuint(x)
 #define HDR_U2F(x) asfloat(x)
+#define HDR_LOOP [loop]
 
 cbuffer EditParamsCb : register(b0) {
     uint4 editDims;
@@ -445,6 +446,7 @@ inline const std::string& d3d11HdrDisplaySurfaceShaderSource() {
 #define HDR_MOD(x, y) fmod((x), (y))
 #define HDR_F2U(x) asuint(x)
 #define HDR_U2F(x) asfloat(x)
+#define HDR_LOOP [loop]
 #define HDR_CURVE_RANGES(idx) float4(0.0, 0.0, 0.0, 0.0)
 #define HDR_CURVE_TANGENTS(idx) float4(0.0, 0.0, 0.0, 0.0)
 #define HDR_CURVE_CTX_DECL

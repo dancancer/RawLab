@@ -1024,6 +1024,133 @@ void testAdversarialSecurityAndBoundaryProbes() {
     }
 }
 
+void testDcTitleAndStructuredWarnings() {
+    // 1. Plain direct dc:title with XML escaping & whitespace trimming
+    {
+        const std::string xml = wrapXmp(
+            "    xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n"
+            "    crs:Exposure2012=\"0.25\">\n"
+            "   <dc:title>  Direct &amp; Clean  </dc:title>\n");
+        const XmpOutcome out = inspectXmpBytes(xml.data(), xml.size(), "direct.xmp");
+        require(out.ok, "direct dc:title inspect failed: " + out.errorMessage);
+        const Json report = Json::parse(out.value.reportJson);
+        check(out.value.dcTitle == "Direct & Clean", "XmpImportResult.dcTitle plain unescaped");
+        check(report.at("dc_title") == "Direct & Clean", "report dc_title plain unescaped");
+    }
+
+    // 2. rdf:Alt with x-default appearing after another language + escaped entities
+    {
+        const std::string xml = wrapXmp(
+            "    xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n"
+            "    crs:Name=\"CRS Name Wins\"\n"
+            "    crs:Exposure2012=\"0.10\">\n"
+            "   <dc:title><rdf:Alt>\n"
+            "    <rdf:li xml:lang=\"fr\">   </rdf:li>\n"
+            "    <rdf:li xml:lang=\"en-US\">English Fallback</rdf:li>\n"
+            "    <rdf:li xml:lang=\"x-default\">A &amp; B &lt;Film&gt; &quot;1&quot; &apos;x&apos;</rdf:li>\n"
+            "   </rdf:Alt></dc:title>\n");
+        const XmpOutcome out = inspectXmpBytes(xml.data(), xml.size(), "alt.xmp");
+        require(out.ok, "rdf:Alt dc:title inspect failed: " + out.errorMessage);
+        const Json report = Json::parse(out.value.reportJson);
+        check(report.at("profile_name") == "CRS Name Wins", "profile_name preserved alongside dc_title");
+        check(report.at("dc_title") == "A & B <Film> \"1\" 'x'", "rdf:Alt prefers x-default and unescapes XML entities");
+        check(out.value.dcTitle == "A & B <Film> \"1\" 'x'", "XmpImportResult.dcTitle matches JSON dc_title");
+    }
+
+    // 3. rdf:Alt with case-insensitive X-DEFAULT and fallback skipping whitespace-only rdf:li
+    {
+        const std::string xmlCase = wrapXmp(
+            "    xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n"
+            "    crs:Exposure2012=\"0.10\">\n"
+            "   <dc:title><rdf:Alt>\n"
+            "    <rdf:li xml:lang=\"ja-JP\">富士フィルム</rdf:li>\n"
+            "    <rdf:li xml:lang=\"X-DEFAULT\">Case Default Title</rdf:li>\n"
+            "   </rdf:Alt></dc:title>\n");
+        const XmpOutcome outCase = inspectXmpBytes(xmlCase.data(), xmlCase.size(), "case.xmp");
+        require(outCase.ok, "case-insensitive X-DEFAULT inspect failed");
+        check(Json::parse(outCase.value.reportJson).at("dc_title") == "Case Default Title",
+              "rdf:Alt matches X-DEFAULT case-insensitively");
+
+        const std::string xmlNoDefault = wrapXmp(
+            "    xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n"
+            "    crs:Exposure2012=\"0.10\">\n"
+            "   <dc:title><rdf:Alt>\n"
+            "    <rdf:li xml:lang=\"en-US\">   </rdf:li>\n"
+            "    <rdf:li xml:lang=\"ja-JP\">富士フィルム</rdf:li>\n"
+            "   </rdf:Alt></dc:title>\n");
+        const XmpOutcome outNoDefault = inspectXmpBytes(xmlNoDefault.data(), xmlNoDefault.size(), "nodef.xmp");
+        require(outNoDefault.ok, "no-default rdf:Alt inspect failed");
+        check(Json::parse(outNoDefault.value.reportJson).at("dc_title") == "富士フィルム",
+              "rdf:Alt without x-default skips whitespace-only li and picks first non-empty");
+    }
+
+    // 4. Missing dc:title -> JSON null and empty struct field
+    {
+        const std::string xml = wrapXmp("    crs:Exposure2012=\"0.25\">\n");
+        const XmpOutcome out = inspectXmpBytes(xml.data(), xml.size(), "missing.xmp");
+        require(out.ok, "missing dc:title inspect failed");
+        const Json report = Json::parse(out.value.reportJson);
+        check(out.value.dcTitle.empty(), "missing dc:title yields empty XmpImportResult.dcTitle");
+        check(report.contains("dc_title") && report.at("dc_title").is_null(), "missing dc:title yields JSON null");
+    }
+
+    // 5. All three structured warning codes + backward-compatible warnings array
+    {
+        auto hasWarningCode = [](const Json& report, const std::string& code) -> bool {
+            if (!report.contains("warning_items") || !report.at("warning_items").is_array()) return false;
+            const auto& items = report.at("warning_items");
+            const auto& legacy = report.at("warnings");
+            if (items.size() != legacy.size()) return false;
+            for (size_t i = 0; i < items.size(); ++i) {
+                if (items[i].value("code", "") == code &&
+                    !items[i].value("detail", "").empty() &&
+                    items[i].at("detail") == legacy[i]) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        std::ostringstream oss;
+        oss << "    crs:WhiteBalance=\"Custom\" crs:Temperature=\"5600\" crs:Tint=\"-5\">\n"
+               "   <crs:ToneCurvePV2012><rdf:Seq>";
+        for (int i = 0; i <= 36; ++i) {
+            const int x = (i * 255) / 36;
+            int y = x;
+            if (i == 18) y = 220;
+            if (i == 19) y = 180;
+            oss << "<rdf:li>" << x << ", " << y << "</rdf:li>";
+        }
+        oss << "</rdf:Seq></crs:ToneCurvePV2012>\n";
+        const std::string paramWarnXml = wrapXmp(oss.str());
+        const XmpOutcome paramOut = inspectXmpBytes(paramWarnXml.data(), paramWarnXml.size(), "warns.xmp");
+        require(paramOut.ok, "parametric warnings inspect failed");
+        const Json paramReport = Json::parse(paramOut.value.reportJson);
+        check(hasWarningCode(paramReport, "tone_curve_adjusted_approximate"),
+              "emits structured tone_curve_adjusted_approximate warning");
+        check(hasWarningCode(paramReport, "raw_only_white_balance"),
+              "emits structured raw_only_white_balance warning");
+        check(paramReport.at("warning_items").size() == 2u,
+              "emits exactly 2 warning_items for tone curve + raw WB");
+
+        const std::string fp = "0123456789ABCDEF0123456789ABCDEF";
+        const std::string z85 = encodeCompressedBigTable(buildRgbTableBytes(1u, 8u, 0u, 1u, 0u));
+        const std::string enhancedWarnXml = wrapXmp(
+            "    crs:PresetType=\"Look\">\n"
+            "   <crs:Look>\n"
+            "    <rdf:Description crs:Name=\"Companion\" crs:RGBTable=\"" + fp + "\">\n"
+            "     <crs:Table_" + fp + ">" + z85 + "</crs:Table_" + fp + ">\n"
+            "     <crs:Parameters><rdf:Description crs:Exposure2012=\"0.2\"/></crs:Parameters>\n"
+            "    </rdf:Description>\n"
+            "   </crs:Look>\n");
+        const XmpOutcome enhOut = convertEnhancedProfileBytes(enhancedWarnXml.data(), enhancedWarnXml.size(), "enh.xmp");
+        require(enhOut.ok, "enhanced profile companion warning convert failed");
+        const Json enhReport = Json::parse(enhOut.value.reportJson);
+        check(hasWarningCode(enhReport, "enhanced_profile_companion_parameters"),
+              "emits structured enhanced_profile_companion_parameters warning");
+    }
+}
+
 void testNonWbAndAsShotRasterCompatibility() {
     TempDirGuard guard("rawlab-xmp-raster-wb");
     const std::string dataDir = (guard.dir / "appdata").u8string();
@@ -1069,5 +1196,6 @@ TEST_MAIN(
     testZeroSidecarInvariant();
     testCAbiErrorAndMemoryGuards();
     testAdversarialSecurityAndBoundaryProbes();
+    testDcTitleAndStructuredWarnings();
     testNonWbAndAsShotRasterCompatibility();
 )

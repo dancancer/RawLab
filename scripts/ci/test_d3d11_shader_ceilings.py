@@ -428,5 +428,305 @@ class D3D11ShaderCeilingTableTests(unittest.TestCase):
                     production_entries(dict(texts, **{path: texts[path] + "\n" + code + "\n"}))
 
 
+D3D11_PHOTO_SHADER = "lutools/src/gpu/d3d11_photo_shader.h"
+HDR_COMMON_SHADER = "lutools/src/gpu/hdr_gpu_shader_common.h"
+HDR_DIALECT_SHADERS = (
+    "lutools/src/gpu/d3d11_hdr_shader.h",
+    "lutools/src/gpu/metal_hdr_shader.h",
+    "lutools/src/gpu/gles_hdr_shader.h",
+)
+_RAW_STRING_OPEN = re.compile(r'(?<![A-Za-z0-9_])R"([^()\\\s]{0,16})\(')
+
+
+def _strip_shader_comments(shader_text: str) -> str:
+    no_block = re.sub(r"/\*.*?\*/", "", shader_text, flags=re.DOTALL)
+    return re.sub(r"//[^\n]*", "", no_block)
+
+
+def _collect_raw_string_bodies(cpp_slice: str) -> str:
+    pieces: list[str] = []
+    pos = 0
+    while True:
+        match = _RAW_STRING_OPEN.search(cpp_slice, pos)
+        if not match:
+            break
+        delim = match.group(1)
+        body_start = match.end()
+        end = cpp_slice.find(")" + delim + '"', body_start)
+        if end < 0:
+            raise AssertionError(f"Unterminated raw string literal with delimiter {delim!r}")
+        pieces.append(cpp_slice[body_start:end])
+        pos = end + len(delim) + 2
+    return "\n".join(pieces)
+
+
+def _extract_cpp_const_shader(cpp_text: str, const_name: str) -> str:
+    source = Source(const_name, cpp_text)
+    decl = re.search(rf"\b{re.escape(const_name)}\s*=", source.masked)
+    if not decl:
+        raise AssertionError(f"Missing shader constant {const_name!r}")
+    depth = 0
+    semi = -1
+    for idx in range(decl.end(), len(source.masked)):
+        ch = source.masked[idx]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}" and depth:
+            depth -= 1
+        elif ch == ";" and depth == 0:
+            semi = idx
+            break
+    if semi < 0:
+        raise AssertionError(f"Unterminated declaration for {const_name!r}")
+    return _collect_raw_string_bodies(source.text[decl.end():semi])
+
+
+def _extract_cpp_function_shader(cpp_text: str, func_name: str) -> str:
+    source = Source(func_name, cpp_text)
+    match = re.search(rf"\b{re.escape(func_name)}\s*\(\s*\)\s*\{{", source.masked)
+    if not match:
+        raise AssertionError(f"Missing shader function {func_name!r}")
+    open_brace = match.end() - 1
+    close_brace = source.pairs.get(open_brace)
+    if close_brace is None:
+        raise AssertionError(f"Unbalanced braces for {func_name!r}")
+    return _collect_raw_string_bodies(source.text[open_brace + 1:close_brace])
+
+
+def _extract_shader_function_body(shader_text: str, signature_pattern: str, label: str) -> str:
+    clean = _strip_shader_comments(shader_text)
+    matches = list(re.finditer(signature_pattern, clean))
+    if len(matches) != 1:
+        raise AssertionError(f"Expected 1 match for {label} ({signature_pattern}), got {len(matches)}")
+    brace = clean.find("{", matches[0].end())
+    if brace < 0:
+        raise AssertionError(f"Missing opening brace for {label}")
+    depth = 0
+    for pos in range(brace, len(clean)):
+        ch = clean[pos]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return clean[brace + 1:pos]
+    raise AssertionError(f"Unbalanced braces for {label}")
+
+
+def check_d3d11_photo_shader_inlining(header_text: str) -> list[str]:
+    """Verify kD3DPhotoShader keeps 1 evaluate(), 1 neutral3Gamut(), 1 lookup(), and 0 duplicate gamut sites."""
+    errors: list[str] = []
+    shader = _extract_cpp_const_shader(header_text, "kD3DPhotoShader")
+    main_body = _extract_shader_function_body(shader, r"\bvoid\s+main\s*\(", "kD3DPhotoShader::main")
+    eval_body = _extract_shader_function_body(shader, r"\bfloat3\s+evaluate\s*\(", "kD3DPhotoShader::evaluate")
+    neutral3_body = _extract_shader_function_body(shader, r"\bfloat3\s+neutral3\s*\(", "kD3DPhotoShader::neutral3")
+    neutral3_gamut_body = _extract_shader_function_body(
+        shader, r"\bfloat3\s+neutral3Gamut\s*\(", "kD3DPhotoShader::neutral3Gamut"
+    )
+
+    eval_calls = len(re.findall(r"\bevaluate\s*\(", main_body))
+    if eval_calls != 1:
+        errors.append(f"kD3DPhotoShader main() must have 1 static evaluate() call site, got {eval_calls}")
+    if not re.search(r"\[loop\]\s*for\s*\(", main_body):
+        errors.append("kD3DPhotoShader main() must annotate its evaluate() tap loop with [loop]")
+
+    eval_counts = {
+        "neutral3Gamut": (len(re.findall(r"\bneutral3Gamut\s*\(", eval_body)), 1),
+        "neutral3": (len(re.findall(r"\bneutral3\s*\(", eval_body)), 0),
+        "gmCompressSceneForGamut": (len(re.findall(r"\bgmCompressSceneForGamut\s*\(", eval_body)), 0),
+        "gmCompressSceneSrgb": (len(re.findall(r"\bgmCompressSceneSrgb\s*\(", eval_body)), 0),
+        "lookup": (len(re.findall(r"\blookup\s*\(", eval_body)), 1),
+        "dcpApplyLookPixelWithBaseForGamut": (
+            len(re.findall(r"\bdcpApplyLookPixelWithBaseForGamut\s*\(", eval_body)),
+            1,
+        ),
+        "dcpApplyLookPixelForGamut": (len(re.findall(r"\bdcpApplyLookPixelForGamut\s*\(", eval_body)), 0),
+        "dcpApplyLookPixel": (len(re.findall(r"\bdcpApplyLookPixel\s*\(", eval_body)), 0),
+    }
+    for name, (actual, expected) in eval_counts.items():
+        if actual != expected:
+            errors.append(f"kD3DPhotoShader evaluate() {name}() call count={actual}, expected {expected}")
+
+    eval_fors = len(re.findall(r"\bfor\s*\(", eval_body))
+    eval_loop_fors = len(re.findall(r"\[loop\]\s*for\s*\(", eval_body))
+    if eval_fors < 1 or eval_loop_fors != eval_fors:
+        errors.append(
+            f"kD3DPhotoShader evaluate() must annotate its unified step loop with [loop] "
+            f"(for={eval_fors}, [loop] for={eval_loop_fors})"
+        )
+
+    if len(re.findall(r"\bneutral3Gamut\s*\(", neutral3_body)) != 1 or "gmCompressSceneSrgb(" in neutral3_body:
+        errors.append(
+            "kD3DPhotoShader neutral3() must delegate to neutral3Gamut(..., 0u) rather than gmCompressSceneSrgb()"
+        )
+    if (
+        len(re.findall(r"\bgmCompressSceneForGamut\s*\(", neutral3_gamut_body)) != 1
+        or "gmCompressSceneSrgb(" in neutral3_gamut_body
+    ):
+        errors.append("kD3DPhotoShader neutral3Gamut() must call gmCompressSceneForGamut() exactly once")
+
+    return errors
+
+
+def check_hdr_pchip_inlining(common_header_text: str, dialect_headers: dict[str, str]) -> list[str]:
+    """Verify HDR PCHIP loops carry HDR_LOOP ([loop] in HLSL) and hdrEvaluatePchipExact has 1 call site."""
+    errors: list[str] = []
+    common_shader = _extract_cpp_function_shader(common_header_text, "hdrCommonMathShaderBody")
+    clean_common = _strip_shader_comments(common_shader)
+
+    exact_body = _extract_shader_function_body(
+        common_shader, r"\bfloat\s+hdrEvaluatePchipExact\s*\(", "hdrEvaluatePchipExact"
+    )
+    pchip_body = _extract_shader_function_body(
+        common_shader, r"\bfloat\s+hdrEvaluatePchip\s*\(", "hdrEvaluatePchip"
+    )
+
+    exact_fors = len(re.findall(r"\bfor\s*\(", exact_body))
+    exact_loop_fors = len(re.findall(r"\bHDR_LOOP\s+for\s*\(", exact_body))
+    if exact_fors < 1 or exact_loop_fors != exact_fors:
+        errors.append(
+            f"hdrEvaluatePchipExact() loops must all be annotated with HDR_LOOP "
+            f"(for={exact_fors}, HDR_LOOP for={exact_loop_fors})"
+        )
+
+    pchip_calls = len(re.findall(r"\bhdrEvaluatePchipExact\s*\(", pchip_body))
+    if pchip_calls != 1:
+        errors.append(f"hdrEvaluatePchip() must have 1 static hdrEvaluatePchipExact() call site, got {pchip_calls}")
+
+    pchip_fors = len(re.findall(r"\bfor\s*\(", pchip_body))
+    pchip_loop_fors = len(re.findall(r"\bHDR_LOOP\s+for\s*\(", pchip_body))
+    if pchip_fors < 1 or pchip_loop_fors != pchip_fors:
+        errors.append(
+            f"hdrEvaluatePchip() loops must all be annotated with HDR_LOOP "
+            f"(for={pchip_fors}, HDR_LOOP for={pchip_loop_fors})"
+        )
+
+    total_exact_mentions = len(re.findall(r"\bhdrEvaluatePchipExact\s*\(", clean_common))
+    if total_exact_mentions != 2:
+        errors.append(
+            f"hdrCommonMathShaderBody() must have 1 definition + 1 call site of hdrEvaluatePchipExact(), "
+            f"got {total_exact_mentions} total occurrences"
+        )
+
+    d3d11_text = dialect_headers["lutools/src/gpu/d3d11_hdr_shader.h"]
+    for fn_name in ("d3d11HdrShaderSource", "d3d11HdrDisplaySurfaceShaderSource"):
+        hlsl = _extract_cpp_function_shader(d3d11_text, fn_name)
+        if not re.search(r"^\s*#define\s+HDR_LOOP\s+\[loop\]\s*$", hlsl, re.MULTILINE):
+            errors.append(f"d3d11_hdr_shader.h {fn_name}() must define `#define HDR_LOOP [loop]`")
+
+    for path, fn_name in (
+        ("lutools/src/gpu/metal_hdr_shader.h", "metalHdrShaderSource"),
+        ("lutools/src/gpu/gles_hdr_shader.h", "glesHdrPreamble"),
+    ):
+        shader = _extract_cpp_function_shader(dialect_headers[path], fn_name)
+        if not re.search(r"^\s*#define\s+HDR_LOOP\s*$", shader, re.MULTILINE):
+            errors.append(f"{path} {fn_name}() must define empty `#define HDR_LOOP` for non-HLSL compilation")
+
+    return errors
+
+
+class D3D11ShaderInliningCallSiteTests(unittest.TestCase):
+    """Static call-site and [loop] regression guards for #915 (D3D11 photo shader + shared HDR PCHIP)."""
+
+    def test_d3d11_photo_shader_has_single_evaluate_and_gamut_call_sites(self) -> None:
+        self.assertEqual(check_d3d11_photo_shader_inlining(read(D3D11_PHOTO_SHADER)), [])
+
+    def test_hdr_pchip_uses_hdr_loop_and_single_exact_call_site(self) -> None:
+        dialects = {path: read(path) for path in HDR_DIALECT_SHADERS}
+        self.assertEqual(check_hdr_pchip_inlining(read(HDR_COMMON_SHADER), dialects), [])
+
+    def test_inlining_guards_turn_red_on_regressions(self) -> None:
+        photo = read(D3D11_PHOTO_SHADER)
+        self.assertEqual(check_d3d11_photo_shader_inlining(photo), [])
+
+        for label, mutated, fragment in (
+            (
+                "duplicate neutral3Gamut in evaluate",
+                photo.replace(
+                    "else look = nOut;",
+                    "else look = neutral3Gamut(nIn, sceneCompress, nGamut);",
+                    1,
+                ),
+                "neutral3Gamut() call count=2",
+            ),
+            (
+                "dcpApplyLookPixelForGamut regression",
+                photo.replace("dcpApplyLookPixelWithBaseForGamut(", "dcpApplyLookPixelForGamut(", 1),
+                "dcpApplyLookPixelForGamut() call count=1",
+            ),
+            (
+                "missing [loop] in evaluate",
+                photo.replace("[loop] for (uint step = 0u;", "for (uint step = 0u;", 1),
+                "annotate its unified step loop with [loop]",
+            ),
+            (
+                "neutral3 bypassing neutral3Gamut",
+                photo.replace(
+                    "return neutral3Gamut(v, comp, 0u);",
+                    "float3 c = comp ? gmCompressSceneSrgb(v) : v; return float3(neutral(c.r), neutral(c.g), neutral(c.b));",
+                    1,
+                ),
+                "neutral3() must delegate",
+            ),
+            (
+                "duplicate evaluate in main",
+                photo.replace(
+                    "pixel=evalFour ? lerp(lerp(c0,c1,t.x),lerp(c2,c3,t.x),t.y) : c0;",
+                    "pixel=evalFour ? lerp(lerp(c0,c1,t.x),lerp(c2,c3,t.x),t.y) : evaluate(0, xy, dimensions.xy);",
+                    1,
+                ),
+                "1 static evaluate() call site, got 2",
+            ),
+        ):
+            with self.subTest(case=label):
+                errs = check_d3d11_photo_shader_inlining(mutated)
+                self.assertTrue(any(fragment in e for e in errs), f"Expected {fragment!r} in {errs}")
+
+        common = read(HDR_COMMON_SHADER)
+        dialects = {path: read(path) for path in HDR_DIALECT_SHADERS}
+        self.assertEqual(check_hdr_pchip_inlining(common, dialects), [])
+
+        for label, mutated_common, mutated_dialects, fragment in (
+            (
+                "missing HDR_LOOP in hdrEvaluatePchipExact",
+                common.replace("HDR_LOOP\n    for (uint i = 0u; i < 32u; ++i)", "for (uint i = 0u; i < 32u; ++i)", 1),
+                dialects,
+                "hdrEvaluatePchipExact() loops must all be annotated with HDR_LOOP",
+            ),
+            (
+                "duplicate hdrEvaluatePchipExact in hdrEvaluatePchip",
+                common.replace(
+                    "else hi = sv;",
+                    "else hi = hdrEvaluatePchipExact(baseOffset, segCount, xHi HDR_CURVE_CTX_ARG);",
+                    1,
+                ),
+                dialects,
+                "1 static hdrEvaluatePchipExact() call site, got 2",
+            ),
+            (
+                "missing HDR_LOOP in hdrEvaluatePchip",
+                common.replace("HDR_LOOP\n    for (uint s = 0u; s < evalCount; ++s)", "for (uint s = 0u; s < evalCount; ++s)", 1),
+                dialects,
+                "hdrEvaluatePchip() loops must all be annotated with HDR_LOOP",
+            ),
+            (
+                "missing D3D11 HDR_LOOP macro",
+                common,
+                dict(
+                    dialects,
+                    **{
+                        "lutools/src/gpu/d3d11_hdr_shader.h": dialects["lutools/src/gpu/d3d11_hdr_shader.h"].replace(
+                            "#define HDR_LOOP [loop]", "", 1
+                        )
+                    },
+                ),
+                "d3d11HdrShaderSource() must define `#define HDR_LOOP [loop]`",
+            ),
+        ):
+            with self.subTest(case=label):
+                errs = check_hdr_pchip_inlining(mutated_common, mutated_dialects)
+                self.assertTrue(any(fragment in e for e in errs), f"Expected {fragment!r} in {errs}")
+
+
 if __name__ == "__main__":
     unittest.main()

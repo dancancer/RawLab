@@ -73,6 +73,29 @@ enum HDRSourceProbeTests {
         }
         try require(supported?.native.width == 42, "successful HDR probes retain source information")
         try cameraProbePassesV4Through()
+        try outOfMemoryProbeAttachesShortfall()
+    }
+
+    private static func outOfMemoryProbeAttachesShortfall() throws {
+        let url = URL(fileURLWithPath: "/probe-oom.jpg")
+        let neededBytes: UInt64 = 6144 * 1024 * 1024
+        let availableBytes: UInt64 = 3072 * 1024 * 1024
+        simulatedShortfall = (needed: neededBytes, available: availableBytes)
+        defer { simulatedShortfall = nil }
+        do {
+            _ = try HDRSourceInfo.probe(url, supportsHDR: true) { _, _, diagnostic in
+                diagnostic!.pointee.reason = UInt32(SONY2FUJI_HDR_REASON_OUT_OF_MEMORY)
+                return SONY2FUJI_STATUS_OUT_OF_MEMORY
+            }
+            throw NSError(domain: "OOM probe must throw HDRNativeError", code: 1)
+        } catch let error as HDRNativeError {
+            let desc = error.errorDescription ?? ""
+            try require(error.neededBytes == neededBytes && error.availableBytes == availableBytes &&
+                        error.neededLabel == "6144 MiB" && error.availableLabel == "3072 MiB" &&
+                        desc.contains("6144 MiB") && desc.contains("3072 MiB") &&
+                        desc.contains("SDR") && desc.contains("尺寸"),
+                        "OOM probe attaches shortfall counts and actionable description: \(desc)")
+        }
     }
 
     // HDR 相机显影已接入 v4：v4 照片的相机 RAW 探测必须原样透传 v4，不得再降级为 v3。

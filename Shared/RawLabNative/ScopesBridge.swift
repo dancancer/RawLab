@@ -170,6 +170,22 @@ public struct ScopesPixelBuffer: Sendable {
     }
 }
 
+public struct ScopesTraceImages: Sendable {
+    public let lumaWaveform: CGImage?
+    public let rgbParade: CGImage?
+    public let vectorscope: CGImage?
+
+    public init(
+        lumaWaveform: CGImage? = nil,
+        rgbParade: CGImage? = nil,
+        vectorscope: CGImage? = nil
+    ) {
+        self.lumaWaveform = lumaWaveform
+        self.rgbParade = rgbParade
+        self.vectorscope = vectorscope
+    }
+}
+
 public enum ScopesBridge {
     private static func convertProbe(_ native: sony2fuji_scope_probe_result_v1) -> ScopeProbeLocus? {
         guard native.valid != 0 else { return nil }
@@ -434,9 +450,189 @@ public enum ScopesBridge {
             liveProbe: liveLocus
         )
     }
+
+    public static func renderLumaWaveformRGBA(
+        lumaWaveform: [Float],
+        cols: Int,
+        rows: Int
+    ) -> Data? {
+        guard cols > 0, rows > 0, cols <= 512, rows <= 512,
+              lumaWaveform.count >= cols * rows else {
+            return nil
+        }
+        var rgba = Data(count: cols * rows * 4)
+        let status: sony2fuji_status = lumaWaveform.withUnsafeBufferPointer { srcPtr in
+            guard let srcBase = srcPtr.baseAddress else { return SONY2FUJI_STATUS_INVALID_ARGUMENT }
+            return rgba.withUnsafeMutableBytes { dstRaw in
+                guard let dstBase = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+                    return SONY2FUJI_STATUS_INVALID_ARGUMENT
+                }
+                return sony2fuji_scopes_render_trace(
+                    SONY2FUJI_SCOPE_TRACE_LUMA_WAVEFORM,
+                    SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                    UInt32(cols),
+                    UInt32(rows),
+                    srcBase,
+                    nil,
+                    nil,
+                    dstBase,
+                    dstRaw.count
+                )
+            }
+        }
+        return status == SONY2FUJI_STATUS_OK ? rgba : nil
+    }
+
+    public static func renderRGBParadeRGBA(
+        paradeR: [Float],
+        paradeG: [Float],
+        paradeB: [Float],
+        cols: Int,
+        rows: Int
+    ) -> Data? {
+        guard cols > 0, rows > 0, cols <= 512, rows <= 512,
+              paradeR.count >= cols * rows,
+              paradeG.count >= cols * rows,
+              paradeB.count >= cols * rows else {
+            return nil
+        }
+        var rgba = Data(count: cols * 3 * rows * 4)
+        let status: sony2fuji_status = paradeR.withUnsafeBufferPointer { rPtr in
+            paradeG.withUnsafeBufferPointer { gPtr in
+                paradeB.withUnsafeBufferPointer { bPtr in
+                    guard let rBase = rPtr.baseAddress,
+                          let gBase = gPtr.baseAddress,
+                          let bBase = bPtr.baseAddress else {
+                        return SONY2FUJI_STATUS_INVALID_ARGUMENT
+                    }
+                    return rgba.withUnsafeMutableBytes { dstRaw in
+                        guard let dstBase = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+                            return SONY2FUJI_STATUS_INVALID_ARGUMENT
+                        }
+                        return sony2fuji_scopes_render_trace(
+                            SONY2FUJI_SCOPE_TRACE_RGB_PARADE,
+                            SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                            UInt32(cols),
+                            UInt32(rows),
+                            rBase,
+                            gBase,
+                            bBase,
+                            dstBase,
+                            dstRaw.count
+                        )
+                    }
+                }
+            }
+        }
+        return status == SONY2FUJI_STATUS_OK ? rgba : nil
+    }
+
+    public static func renderVectorscopeRGBA(
+        vectorscope: [Float],
+        size: Int
+    ) -> Data? {
+        guard size > 0, size <= 512, vectorscope.count >= size * size else {
+            return nil
+        }
+        var rgba = Data(count: size * size * 4)
+        let status: sony2fuji_status = vectorscope.withUnsafeBufferPointer { srcPtr in
+            guard let srcBase = srcPtr.baseAddress else { return SONY2FUJI_STATUS_INVALID_ARGUMENT }
+            return rgba.withUnsafeMutableBytes { dstRaw in
+                guard let dstBase = dstRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+                    return SONY2FUJI_STATUS_INVALID_ARGUMENT
+                }
+                return sony2fuji_scopes_render_trace(
+                    SONY2FUJI_SCOPE_TRACE_VECTORSCOPE,
+                    SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8,
+                    UInt32(size),
+                    UInt32(size),
+                    srcBase,
+                    nil,
+                    nil,
+                    dstBase,
+                    dstRaw.count
+                )
+            }
+        }
+        return status == SONY2FUJI_STATUS_OK ? rgba : nil
+    }
+
+    public static func makeLumaWaveformImage(snapshot: ScopesSnapshot) -> CGImage? {
+        guard let rgba = renderLumaWaveformRGBA(
+            lumaWaveform: snapshot.lumaWaveform,
+            cols: snapshot.waveformCols,
+            rows: snapshot.waveformRows
+        ) else {
+            return nil
+        }
+        return makeTraceCGImage(rgba: rgba, width: snapshot.waveformCols, height: snapshot.waveformRows)
+    }
+
+    public static func makeRGBParadeImage(snapshot: ScopesSnapshot) -> CGImage? {
+        guard let rgba = renderRGBParadeRGBA(
+            paradeR: snapshot.paradeR,
+            paradeG: snapshot.paradeG,
+            paradeB: snapshot.paradeB,
+            cols: snapshot.paradeCols,
+            rows: snapshot.paradeRows
+        ) else {
+            return nil
+        }
+        return makeTraceCGImage(rgba: rgba, width: snapshot.paradeCols * 3, height: snapshot.paradeRows)
+    }
+
+    public static func makeVectorscopeImage(snapshot: ScopesSnapshot) -> CGImage? {
+        guard let rgba = renderVectorscopeRGBA(
+            vectorscope: snapshot.vectorscope,
+            size: snapshot.vectorscopeSize
+        ) else {
+            return nil
+        }
+        return makeTraceCGImage(rgba: rgba, width: snapshot.vectorscopeSize, height: snapshot.vectorscopeSize)
+    }
+
+    public static func renderTraceImages(snapshot: ScopesSnapshot) -> ScopesTraceImages {
+        ScopesTraceImages(
+            lumaWaveform: makeLumaWaveformImage(snapshot: snapshot),
+            rgbParade: makeRGBParadeImage(snapshot: snapshot),
+            vectorscope: makeVectorscopeImage(snapshot: snapshot)
+        )
+    }
+
+    private static func makeTraceCGImage(rgba: Data, width: Int, height: Int) -> CGImage? {
+        guard width > 0, height > 0,
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let provider = CGDataProvider(data: rgba as CFData) else {
+            return nil
+        }
+        let info = CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.last.rawValue)
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: space,
+            bitmapInfo: info,
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        )
+    }
 }
 
 public final class ScopesComputeCoordinator: @unchecked Sendable {
+    public struct ComputationResult: Sendable {
+        public let snapshot: ScopesSnapshot
+        public let traceImages: ScopesTraceImages
+
+        public init(snapshot: ScopesSnapshot, traceImages: ScopesTraceImages) {
+            self.snapshot = snapshot
+            self.traceImages = traceImages
+        }
+    }
+
     public struct Request: Sendable {
         public let image: CGImage
         public let options: ScopesComputeOptions
@@ -465,7 +661,8 @@ public final class ScopesComputeCoordinator: @unchecked Sendable {
     private struct QueuedJob {
         let generation: UInt64
         let request: Request
-        let onResult: @Sendable (ScopesSnapshot?) -> Void
+        let renderTraces: Bool
+        let onResult: @Sendable (ComputationResult?) -> Void
     }
 
     private struct CachedPixelEntry {
@@ -475,6 +672,7 @@ public final class ScopesComputeCoordinator: @unchecked Sendable {
 
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "rawlab.scopes.compute", qos: .userInitiated)
+    private let traceRenderer: @Sendable (ScopesSnapshot) -> ScopesTraceImages
     private var generation: UInt64 = 0
     private var cacheEpoch: UInt64 = 0
     private var pendingJob: QueuedJob?
@@ -482,7 +680,11 @@ public final class ScopesComputeCoordinator: @unchecked Sendable {
     private var pixelCache: [CachedPixelEntry] = []
     private let maxCachedImages = 2
 
-    public init() {}
+    public init(
+        traceRenderer: @escaping @Sendable (ScopesSnapshot) -> ScopesTraceImages = { ScopesBridge.renderTraceImages(snapshot: $0) }
+    ) {
+        self.traceRenderer = traceRenderer
+    }
 
     public var currentGeneration: UInt64 {
         lock.withLock { generation }
@@ -497,10 +699,33 @@ public final class ScopesComputeCoordinator: @unchecked Sendable {
         _ request: Request,
         onResult: @escaping @Sendable (ScopesSnapshot?) -> Void
     ) -> UInt64 {
+        enqueue(request, renderTraces: false) { result in
+            onResult(result?.snapshot)
+        }
+    }
+
+    @discardableResult
+    public func scheduleWithTraces(
+        _ request: Request,
+        onResult: @escaping @Sendable (ComputationResult?) -> Void
+    ) -> UInt64 {
+        enqueue(request, renderTraces: true, onResult: onResult)
+    }
+
+    private func enqueue(
+        _ request: Request,
+        renderTraces: Bool,
+        onResult: @escaping @Sendable (ComputationResult?) -> Void
+    ) -> UInt64 {
         let (targetGen, shouldDispatch) = lock.withLock { () -> (UInt64, Bool) in
             generation &+= 1
             let gen = generation
-            pendingJob = QueuedJob(generation: gen, request: request, onResult: onResult)
+            pendingJob = QueuedJob(
+                generation: gen,
+                request: request,
+                renderTraces: renderTraces,
+                onResult: onResult
+            )
             let dispatch = !workerRunning
             if dispatch {
                 workerRunning = true
@@ -580,6 +805,17 @@ public final class ScopesComputeCoordinator: @unchecked Sendable {
                 snapshot = nil
             }
 
+            let stillCurrentBeforeTraces = lock.withLock { generation == job.generation && cacheEpoch == epoch }
+            guard stillCurrentBeforeTraces else { continue }
+
+            let computedResult: ComputationResult?
+            if let snapshot {
+                let traces = job.renderTraces ? traceRenderer(snapshot) : ScopesTraceImages()
+                computedResult = ComputationResult(snapshot: snapshot, traceImages: traces)
+            } else {
+                computedResult = nil
+            }
+
             let publishAllowed = lock.withLock { generation == job.generation && cacheEpoch == epoch }
             guard publishAllowed else { continue }
 
@@ -587,7 +823,7 @@ public final class ScopesComputeCoordinator: @unchecked Sendable {
                 guard let self else { return }
                 let stillLatest = self.lock.withLock { self.generation == job.generation && self.cacheEpoch == epoch }
                 guard stillLatest else { return }
-                job.onResult(snapshot)
+                job.onResult(computedResult)
             }
         }
     }
