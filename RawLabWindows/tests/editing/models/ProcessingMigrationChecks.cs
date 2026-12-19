@@ -191,7 +191,7 @@ internal static class ProcessingMigrationChecks
             receipt["policyVersion"] = 1;
             receipt["targetVersion"] = 2;
             File.WriteAllText(path, registry.ToJsonString());
-            // 改为逐条隔离语义（WP-2 D2/2c）：单条损坏回执不再使 new EditStore 整库失败；
+            // 逐条隔离语义：单条损坏回执不再使 new EditStore 整库失败；
             // 该照片按“无回执”处理，正式编辑记录仍可读，且损坏回执不可用于回退。
             var isolated = new EditStore(root);
             Check(isolated.ReadProcessingMigration(file) == null,

@@ -32,8 +32,6 @@ public sealed class AIModelPackageStoreTests : IDisposable
         catch (Exception) { }
     }
 
-    // MARK: - Catalog & HTTPS-Only
-
     [Fact]
     public void ShippedCatalogLoadsAndValidatesBothPlatforms()
     {
@@ -80,8 +78,6 @@ public sealed class AIModelPackageStoreTests : IDisposable
         var ex3 = Assert.Throws<AIModelPackageException>(() => fileUrl.ValidateDownloadUri(allowLoopbackHttp: true));
         Assert.Equal(AIModelPackageErrorCode.InsecureUrl, ex3.Code);
     }
-
-    // MARK: - Download, Install, Restart, Upgrade, Remove, Resolution Order, Stale Cleanup
 
     [Fact]
     public async Task DownloadInstallRestartAndRemoveWork()
@@ -234,8 +230,6 @@ public sealed class AIModelPackageStoreTests : IDisposable
             EditedPhotoPreviewKey.ResourceFingerprint(aiSettings, null, new FileDigestCache(), aiModelDirectory: downloadedDir));
     }
 
-    // MARK: - Archive Size & Digest Rejection Before Any Decompression
-
     [Fact]
     public async Task WrongArchiveSizeRejectedWithoutParsing()
     {
@@ -331,8 +325,6 @@ public sealed class AIModelPackageStoreTests : IDisposable
         Assert.False(unpackCalled, "Must not decompress or parse when archive SHA-256 is wrong");
         AssertNothingInstalledOrLeftOver(store, storage);
     }
-
-    // MARK: - Hostile Archives (Catalog Archive Digest Matches the Hostile Archive)
 
     [Fact]
     public async Task HostileArchivePathTraversalBlocked()
@@ -475,8 +467,6 @@ public sealed class AIModelPackageStoreTests : IDisposable
                 AIModelPackageStore.VerifyAndNormalizeStagingTree(reparse, desc, CancellationToken.None));
         }
     }
-
-    // MARK: - Cancel, Disk Space, HTTP 404, Redirect Downgrade, State Machine
 
     [Fact]
     public async Task CancelMidDownloadLeavesNoPartialOrTempFiles()
@@ -843,8 +833,6 @@ public sealed class AIModelPackageStoreTests : IDisposable
         AssertNoStrayTempFiles(storage);
     }
 
-    // MARK: - Helpers
-
     private async Task<AIModelPackageException> AssertHostileArchiveRejected(SyntheticArchive hostile, string storage)
     {
         using var server = new LoopbackHttpServer(ServerMode.File(hostile.ArchivePath));
@@ -1113,8 +1101,6 @@ public sealed class AIModelPackageStoreTests : IDisposable
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CreateHardLinkW(string lpFileName, string lpExistingFileName, IntPtr lpSecurityAttributes);
-
-    // MARK: - Loopback HTTP Test Server (Port 0, Zero Sleeps)
 
     private sealed record ServerMode(
         string Kind,

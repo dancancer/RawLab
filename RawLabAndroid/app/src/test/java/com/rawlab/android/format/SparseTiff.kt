@@ -97,7 +97,7 @@ internal object SparseTiff {
     }
 
     /**
-     * 拍摄标签都在开头，下一个 IFD 却在“当前 Java 堆上限 + 16 MiB”处，像 #923 的大 RAW 一样：直接用
+     * 拍摄标签都在开头，下一个 IFD 却在“当前 Java 堆上限 + 16 MiB”处，像大 RAW 一样：直接用
      * ExifInterface(file) 读会把到那里为止的字节全缓存进堆而 OutOfMemoryError，经有上限的入口读则只丢掉
      * 那个 IFD。ExifInterface 按有符号 32 位读下一个 IFD 的偏移，测试 JVM 的堆必须小于 2 GiB（Gradle 默认 512 MiB）。
      */

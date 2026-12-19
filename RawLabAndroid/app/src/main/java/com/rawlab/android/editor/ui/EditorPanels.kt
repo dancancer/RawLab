@@ -53,10 +53,6 @@ import com.rawlab.android.photo.PhotoInfo
 import com.rawlab.android.settings.EditSettings
 import kotlinx.coroutines.delay
 
-// ============================================================================
-//  编辑器画布区的状态块：画布、保存提示、渲染错误与空白引导
-// ============================================================================
-
 internal data class EditorLoadingPresentation(
     val showsTopProgressLine: Boolean,
     val showsEmptyCanvasLoading: Boolean,

@@ -40,10 +40,6 @@ import com.rawlab.android.settings.PhotoEditState
 import com.rawlab.android.settings.LensSettings
 import com.rawlab.android.settings.LookChoice
 
-// ============================================================================
-//  编辑器提交给渲染队列与外观队列的工作，以及它们的结果
-// ============================================================================
-
 data class HDRPreviewFrame internal constructor(
     val width: Int,
     val height: Int,

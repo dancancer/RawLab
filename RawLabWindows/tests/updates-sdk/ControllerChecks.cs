@@ -579,7 +579,7 @@ internal static class ControllerChecks
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
-    // WP-09（完成-27）：Update.exe 进程拉起前抛异常必须回退为普通 Failed，不进入 RequiresRecovery。
+    // Update.exe 进程拉起前抛异常必须回退为普通 Failed，不进入 RequiresRecovery。
     private static async Task UpdateExeLaunchFailureStaysRetryable(Action<bool, string> check)
     {
         var cases = new (string Name, Func<Exception> Error)[]
@@ -705,7 +705,7 @@ internal static class ControllerChecks
                 var download = saved.PendingUpdate.BeginDownload()!.Value;
                 saved.PendingUpdate.Preparing(download); saved.PendingUpdate.Verified(download);
                 saved.PendingUpdate.Choose(UpdateInstallChoice.AfterTasks);
-                // 失败阶段槽位用 Failed 基底；Phase/Choice 槽位保持 PackageReady 待装基底（评审 nit：贴合真实待装选择回滚）。
+                // 失败阶段槽位用 Failed 基底；Phase/Choice 槽位保持 PackageReady 待装基底（贴合真实待装选择回滚）。
                 if (slot == "FailureStage") saved.PendingUpdate.Fail("network", "dropped", download);
                 var document = JsonNode.Parse(JsonSerializer.Serialize(saved))!.AsObject();
                 var pending = document["PendingUpdate"]!.AsObject();
@@ -733,7 +733,7 @@ internal static class ControllerChecks
 
     private static async Task EvidenceComboKeepsInstallGate(Action<bool, string> check)
     {
-        // Q13 边界（碳审 critical）：未知枚举与安装证据并存时不得进入「删备份」的降级分支——
+        // 未知枚举与安装证据并存时不得进入「删备份」的降级分支——
         // 保持启动存储门禁、不触发 DiscardUnreferencedBackups、磁盘 BackupPath 保持被引用。
         var root = Path.Combine(Path.GetTempPath(), "rawlab-evidence-combo-" + Guid.NewGuid().ToString("N"));
         try
@@ -778,8 +778,8 @@ internal static class ControllerChecks
 
     private static async Task DiskBackupWithUnknownEnumIsNotDiscarded(Action<bool, string> check)
     {
-        // W2（#297 残留）：state.json 无 JSON BackupPath/Previous*，但磁盘存在 Backups/Recoveries/recovery-in-progress.json
-        // 且 PendingUpdate 含未知枚举时，controller 启动不得降级为 Idle 并在 :74 静默删除备份。
+        // state.json 无 JSON BackupPath/Previous*，但磁盘存在 Backups/Recoveries/recovery-in-progress.json
+        // 且 PendingUpdate 含未知枚举时，controller 启动不得降级为 Idle 并在启动清理中静默删除备份。
         var root = Path.Combine(Path.GetTempPath(), "rawlab-disk-backup-gate-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -837,7 +837,7 @@ internal static class ControllerChecks
                     "Unknown enum with recovery-in-progress journal keeps storage gate");
             }
             {
-                // W2 复核 Finding 2 红测：已完成恢复的历史用户在非安装未知枚举下不得被永久锁死，过期 .staging-* 应按生命周期被回收。
+                // 已完成恢复的历史用户在非安装未知枚举下不得被永久锁死，过期 .staging-* 应按生命周期被回收。
                 var histRoot = Path.Combine(root, "HistoricalRecovery");
                 var directory = Path.Combine(histRoot, "Updates");
                 var edits = Path.Combine(histRoot, "Edits"); Directory.CreateDirectory(edits);

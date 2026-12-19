@@ -2,11 +2,8 @@ using System.Diagnostics;
 using RawLab.Windows;
 using RawLab.Windows.Tests;
 
-// ┌──────────────────────────────────────────────────────────────────────┐
-// │ 默认开启的同意语义、安装标识的生命周期、退出时的有界等待               │
-// │                                                                      │
-// │ 只用假 transport 与临时目录，不加载 SDK、不联网。                       │
-// └──────────────────────────────────────────────────────────────────────┘
+// 默认开启的同意语义、安装标识的生命周期、退出时的有界等待：
+// 只用假 transport 与临时目录，不加载 SDK、不联网。
 internal static class UsageLifecycleTests
 {
     private const string UnreadableWarning = "无法读取统计设置，已保持关闭。";
@@ -21,7 +18,7 @@ internal static class UsageLifecycleTests
         Console.WriteLine("PASS: Windows usage default consent, install ID and bounded exit");
     }
 
-    // ─── 没存过 → 开启；明确关闭 → 关闭；读不出 → 关闭并提示，且不改写原文件 ───
+    // 没存过 → 开启；明确关闭 → 关闭；读不出 → 关闭并提示，且不改写原文件
     private static async Task ConsentDefaults(string root)
     {
         var missing = Path.Combine(root, "missing.json");
@@ -53,7 +50,7 @@ internal static class UsageLifecycleTests
         }
     }
 
-    // ─── 故障路径只把本进程标为不可用，绝不写入用户的同意值 ───
+    // 故障路径只把本进程标为不可用，绝不写入用户的同意值
     private static async Task FailuresKeepConsent(string root)
     {
         var path = Path.Combine(root, "start-failure-default.json");
@@ -78,7 +75,7 @@ internal static class UsageLifecycleTests
         Check(File.ReadAllText(exit) == "{\"Enabled\":true}", "SDK stop failure at exit never writes the user's consent");
     }
 
-    // ─── 首次启动 SDK 时生成；重启沿用；关闭即删；重新开启换新 ───
+    // 首次启动 SDK 时生成；重启沿用；关闭即删；重新开启换新
     private static async Task InstallIdLifecycle(string root)
     {
         Check(Path.GetFileName(UsageAnalytics.DefaultInstallIdPath) == "usage-install-id.txt" &&
@@ -113,7 +110,7 @@ internal static class UsageLifecycleTests
         }
     }
 
-    // ─── 残留、损坏或写不进的安装标识 ───
+    // 残留、损坏或写不进的安装标识
     private static async Task InstallIdFailures(string root)
     {
         var stale = Write(root, "stale.json", "{\"Enabled\":false}");
@@ -141,7 +138,7 @@ internal static class UsageLifecycleTests
         }
     }
 
-    // ─── 离线时 SDK 关闭可能很久：退出最多等一个上限，之后不再接收事件、也不重复关闭 ───
+    // 离线时 SDK 关闭可能很久：退出最多等一个上限，之后不再接收事件、也不重复关闭
     private static async Task BoundedClose(string root)
     {
         Check(UsageAnalytics.ShutdownLimit >= TimeSpan.FromSeconds(1) && UsageAnalytics.ShutdownLimit <= TimeSpan.FromSeconds(5),

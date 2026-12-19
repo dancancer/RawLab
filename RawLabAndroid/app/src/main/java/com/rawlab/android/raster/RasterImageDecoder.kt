@@ -15,10 +15,6 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import kotlin.math.min
 
-// ============================================================================
-//  普通图像解码：方向、色彩空间与像素上限
-// ============================================================================
-
 internal class DecodedRaster private constructor(private val data: Any, val width: Int, val height: Int,
     val pixelFormat: Int) : AutoCloseable {
     constructor(bitmap: Bitmap) : this(bitmap, bitmap.width, bitmap.height, 1)

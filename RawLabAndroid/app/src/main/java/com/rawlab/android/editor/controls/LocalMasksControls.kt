@@ -115,7 +115,6 @@ internal fun LocalMasksControls(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag("local-masks-controls"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Top workspace action bar: Overlay Toggle + Add Mask
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -161,7 +160,6 @@ internal fun LocalMasksControls(
             return
         }
 
-        // Compact Layer Strip (up to 16 layers)
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth().testTag("mask.layerStrip"),
@@ -231,7 +229,6 @@ internal fun LocalMasksControls(
         }
 
         if (activeLayer != null) {
-            // Active Layer Controls: Rename / Show-Hide / Invert / Reorder / Delete
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -313,7 +310,6 @@ internal fun LocalMasksControls(
                 )
             }
 
-            // Components Header + Add Component
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -352,7 +348,6 @@ internal fun LocalMasksControls(
                 }
             }
 
-            // Component Strip
             if (activeLayer.components.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                     itemsIndexed(activeLayer.components, key = { _, c -> c.id }) { idx, comp ->
@@ -385,7 +380,6 @@ internal fun LocalMasksControls(
                 }
             }
 
-            // Active Component Controls
             if (activeComponent != null) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -731,7 +725,6 @@ internal fun LocalMasksControls(
                 }
             }
 
-            // 16 Local Adjustments Section Selector
             Text(stringResource(R.string.mask_adjustments), style = MaterialTheme.typography.titleSmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(

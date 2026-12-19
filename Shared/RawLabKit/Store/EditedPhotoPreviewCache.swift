@@ -58,7 +58,7 @@ public final class EditedPhotoPreviewCache: @unchecked Sendable {
             guard Self.isCompleteContainer(data) else {
                 // 断电半写会留下「头部落盘、尾部 IEND/EOI 未刷」的残件，ImageIO 渐进解码把它当
                 // 成功返回非空残图，判命中则跨重启常驻不自愈；首尾帧界不齐即判未命中并删除
-                // 坏条目，让调用方重渲后原子覆盖（与 Android #397 同口径）。
+                // 坏条目，让调用方重渲后原子覆盖。
                 removeIndexed(key.digest)
                 try? FileManager.default.removeItem(at: location(key))
                 return nil

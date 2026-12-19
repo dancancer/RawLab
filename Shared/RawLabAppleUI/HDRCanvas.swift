@@ -431,7 +431,7 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
         let render = try device.makeRenderPipelineState(descriptor: renderDescriptor)
 
         // MTLBinaryArchive.serialize(to:) aborts inside airntSerializeToURL when the parent
-        // directory path is a regular file or symlink to one (#914, #934); skip unless it is a directory.
+        // directory path is a regular file or symlink to one; skip unless it is a directory.
         if #available(macOS 11.0, iOS 14.0, *),
            let archive, let url = archiveFileURL, !archiveFromDisk,
            Self.isUsableArchiveDirectory(url.deletingLastPathComponent()) {

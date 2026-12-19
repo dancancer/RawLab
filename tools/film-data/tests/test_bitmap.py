@@ -134,9 +134,6 @@ def _chart_meta(
 
 
 class BitmapDigitizeTests(unittest.TestCase):
-    # ------------------------------------------------------------------
-    # Group 1: RGB curve color separation + gray grid + linear/log axes
-    # ------------------------------------------------------------------
     def test_group1_rgb_color_curves_and_log_calibration(self):
         w, h = 640, 480
         fx0, fy0, fx1, fy1 = 70, 50, 590, 410
@@ -219,9 +216,6 @@ class BitmapDigitizeTests(unittest.TestCase):
         self.assertLessEqual(bitmap_tolerance("x", "wavelength", 1.5, (150.0, 150.0), 600), BITMAP_MAX_TOL["wavelength"])
         self.assertLessEqual(bitmap_tolerance("y", "density", 0.05, (100.0, 100.0), 400), BITMAP_MAX_TOL["density"])
 
-    # ------------------------------------------------------------------
-    # Group 2: Multi-layer 1-bit ImageMask (/Decode [0 1] & [1 0]) + coalesce_onto
-    # ------------------------------------------------------------------
     def test_group2_multilayer_imagemask_decode_and_coalesce(self):
         w, h = 560, 420
         fx0, fy0, fx1, fy1 = 60, 40, 500, 360
@@ -324,9 +318,6 @@ class BitmapDigitizeTests(unittest.TestCase):
             self.assertGreater(g2_end, 2.30)
             self.assertLess(abs(by_lbl["grade_2"].values[-1] - by_lbl["grade_4"].values[-1]), 0.025)
 
-    # ------------------------------------------------------------------
-    # Group 3: 1-bit monochrome dashed curve separation + bundle mode shared toe
-    # ------------------------------------------------------------------
     def test_group3_monochrome_dashed_and_bundle_shared_toe(self):
         w, h = 620, 440
         fx0, fy0, fx1, fy1 = 60, 40, 560, 380
@@ -434,9 +425,6 @@ class BitmapDigitizeTests(unittest.TestCase):
             self.assertLess(by_b["blue"].x_start, -2.7)
             self.assertLess(by_b["red"].x_start, -2.7)
 
-    # ------------------------------------------------------------------
-    # Group 4: Blurred DCTDecode JPEG + ticks_out + Indexed 4-bit palette + Provenance rules
-    # ------------------------------------------------------------------
     def test_group4_blurred_dct_ticks_out_indexed_and_provenance(self):
         w, h = 500, 380
         fx0, fy0, fx1, fy1 = 60, 40, 440, 320

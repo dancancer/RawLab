@@ -99,9 +99,6 @@ def match_errors(match, is_bitmap: bool = False) -> list[str]:
     return errors
 
 
-# ---------------------------------------------------------------- chart definitions
-
-
 def validate_chart_file(data: dict, registry: dict[str, dict] | None = None) -> list[str]:
     errors: list[str] = _unknown("chart file", data, FILE_KEYS)
     if data.get("schema_version") != 1:
@@ -279,9 +276,6 @@ def load_chart_file(path: Path, registry: dict[str, dict] | None = None) -> dict
     if errors:
         raise DigitizeError(f"{path}: invalid chart definition:\n  " + "\n  ".join(errors))
     return data
-
-
-# ---------------------------------------------------------------- curve extraction
 
 
 def _segment_key(seg: Segment) -> tuple:
@@ -561,9 +555,6 @@ def assign_curves(chart: dict, candidates: list[VectorPath], chart_points: dict[
     return assigned
 
 
-# ---------------------------------------------------------------- resampling
-
-
 def equal_x_jump(x: np.ndarray, y: np.ndarray) -> tuple[float, float]:
     """Largest spread of y among points that share one x, and that x.
 
@@ -706,9 +697,6 @@ def check_monotonic(
     return check
 
 
-# ---------------------------------------------------------------- one chart
-
-
 @dataclass
 class CurveResult:
     label: str
@@ -802,9 +790,6 @@ def digitize_chart(chart: dict, page: Page, doc_id: str, material_type: str = ""
     used = {id(c.path) for c in result.curves}
     result.other_paths = [p for p in paths if id(p) not in used]
     return result
-
-
-# ---------------------------------------------------------------- data files
 
 
 def _round(value: float, decimals: int = 6) -> float:

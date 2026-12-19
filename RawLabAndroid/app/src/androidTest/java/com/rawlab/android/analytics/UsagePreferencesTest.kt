@@ -12,10 +12,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-// ============================================================================
-//  使用统计的本机存储：同意值的默认与损坏处理，安装标识的生成、保存、删除与重建
-//  用独立的测试文件，不碰应用自己的 usage_analytics
-// ============================================================================
+// 使用统计的本机存储：同意值的默认与损坏处理，安装标识的生成、保存、删除与重建；
+// 用独立的测试文件，不碰应用自己的 usage_analytics。
 
 class UsagePreferencesTest {
     private val preferences = InstrumentationRegistry.getInstrumentation().targetContext

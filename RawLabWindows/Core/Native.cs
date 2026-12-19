@@ -983,7 +983,7 @@ internal static partial class Native
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void sony2fuji_analog_free_string(IntPtr ptr);
 
-    // ── Native availability & UTF-8 blob helpers ─────────────────────────────────
+    // Native availability & UTF-8 blob helpers
 
     internal const int StorePlatformWindows = 3;
     internal const uint StoreNotifyDomainEdits = 0;
@@ -1033,7 +1033,7 @@ internal static partial class Native
         return string.IsNullOrWhiteSpace(text) ? fallback : text;
     }
 
-    // ── WP4: Camera Input Profile (DCP / DNG Embedded) ───────────────────────
+    // Camera Input Profile (DCP / DNG Embedded)
 
     [DllImport(Dll, EntryPoint = "sony2fuji_probe_camera_input_profile", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int ProbeCameraInputProfile(
@@ -1046,7 +1046,7 @@ internal static partial class Native
         [MarshalAs(UnmanagedType.LPUTF8Str)] string dngPath,
         ref DcpBlob outJsonBlob);
 
-    // ── Adobe XMP Read-Only Import ────────────────────────────────────────────
+    // Adobe XMP Read-Only Import
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_xmp_inspect_file(
@@ -1080,7 +1080,7 @@ internal static partial class Native
         ref DcpBlob outJsonBlob,
         ref DcpBlob outErrorBlob);
 
-    // ── F15: Unified Store (SQLite WAL + legacy migration + edits + presets) ────
+    // Unified Store (SQLite WAL + legacy migration + edits + presets)
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_store_open(
@@ -1182,7 +1182,7 @@ internal static partial class Native
         [MarshalAs(UnmanagedType.LPUTF8Str)] string snapshotId,
         out int outDeleted);
 
-    // ── F16: Domain Consolidation (Transfer, Recipe, Batch, Diag, AI Model) ─────
+    // Domain Consolidation (Transfer, Recipe, Batch, Diag, AI Model)
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_transfer_validate_json(
@@ -1397,7 +1397,7 @@ internal static partial class Native
         [MarshalAs(UnmanagedType.LPUTF8Str)] string rootDirUtf8,
         ref DcpBlob outRemovedPathsJson);
 
-    // ── F17: Binary TLV + JSON Applied Parameters & Committed Render ───────────
+    // Binary TLV + JSON Applied Parameters & Committed Render
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_apply_params_json(
@@ -1490,7 +1490,7 @@ internal static partial class Native
         out IntPtr outProbe,
         ref HDRDiagnostic diagnostic);
 
-    // ── M5: GPU Surface Display, Resident Stats & Bounded Batch Concurrency ──
+    // GPU Surface Display, Resident Stats & Bounded Batch Concurrency
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_gpu_query_surface_caps(
@@ -1543,7 +1543,7 @@ internal static partial class Native
         uint flags,
         ref GpuSurfaceDesc targetSurface);
 
-    // ── Scopes Engine (Luma Waveform, RGB Parade, Vectorscope, Probe Locus) ──
+    // Scopes Engine (Luma Waveform, RGB Parade, Vectorscope, Probe Locus)
 
     internal const uint ScopesConfigVersion = 1u;
     internal const uint ScopesResultVersion = 1u;
@@ -1740,7 +1740,7 @@ internal static partial class Native
         IntPtr outPixels,
         nuint outSizeBytes);
 
-    // ── Export JPEG File-Size Estimation (Read-Only) ─────────────────────────
+    // Export JPEG File-Size Estimation (Read-Only)
 
     internal const uint JpegSizeEstimateConfigVersion = 1u;
     internal const uint JpegSizeEstimateResultVersion = 1u;

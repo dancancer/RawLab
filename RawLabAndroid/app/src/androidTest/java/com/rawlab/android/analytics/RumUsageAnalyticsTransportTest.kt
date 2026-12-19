@@ -15,10 +15,6 @@ import com.rawlab.android.analytics.rum.RumSDKClient
 import com.rawlab.android.analytics.rum.RumSDKPreflight
 import com.rawlab.android.analytics.rum.RumUsageAnalyticsTransport
 
-// ============================================================================
-//  RUM 传输层（不依赖 SDK，用假的 RumSDKClient）：调试构建也跑，不会联网
-// ============================================================================
-
 @RunWith(AndroidJUnit4::class)
 class RumUsageAnalyticsTransportTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext

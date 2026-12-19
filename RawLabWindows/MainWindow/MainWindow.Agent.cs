@@ -543,7 +543,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
             {
                 baselineSnapshot = store.EnsurePreAgentBaselineSnapshot(identity, opts, expected.Edit);
                 agentController?.RecordBaselineSnapshot(sessionId, baselineSnapshot);
-                baselineOptions = null; // already created once for this session
+                baselineOptions = null;
             }
             else
             {

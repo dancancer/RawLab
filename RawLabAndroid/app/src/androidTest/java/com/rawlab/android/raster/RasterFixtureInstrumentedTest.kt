@@ -22,10 +22,6 @@ import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.settings.EditSettings
 
-// ============================================================================
-//  普通图像样张：渐进式 JPEG、广色域与损坏的 ICC、RAW 与普通图像来回切换
-// ============================================================================
-
 @RunWith(AndroidJUnit4::class)
 class RasterFixtureInstrumentedTest {
     @Test

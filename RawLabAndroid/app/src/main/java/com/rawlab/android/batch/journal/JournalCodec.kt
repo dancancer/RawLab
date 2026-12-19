@@ -20,10 +20,6 @@ import java.io.File
 import java.io.IOException
 import java.util.Properties
 
-// ============================================================================
-//  批量日志编码：快照、行状态与旧格式兼容
-// ============================================================================
-
 internal object JournalCodec {
     const val VERSION = 4
 

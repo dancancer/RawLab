@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# ============================================================================
-#  下载阿里云 RUM Android SDK（版本与 SHA-256 见 rum-sdk.env）到主工作区共享缓存
-#  来源是供应商公开 Maven 仓库；校验不符即失败，SDK 二进制不进 Git
-#  用法：bash scripts/fetch-rum-sdk.sh    之后正式包构建（build-release.sh）从缓存取用
-# ============================================================================
+# 下载阿里云 RUM Android SDK（版本与 SHA-256 见 rum-sdk.env）到主工作区共享缓存
+# 来源是供应商公开 Maven 仓库；校验不符即失败，SDK 二进制不进 Git
+# 用法：bash scripts/fetch-rum-sdk.sh    之后正式包构建（build-release.sh）从缓存取用
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 source "$HERE/rum-sdk.env"

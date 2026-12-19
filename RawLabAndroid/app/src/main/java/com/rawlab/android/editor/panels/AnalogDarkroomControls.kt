@@ -98,7 +98,6 @@ internal fun AnalogDarkroomControls(
 
             HorizontalDivider()
 
-            // Stage 1: Optical Diffusion
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -257,7 +256,6 @@ internal fun AnalogDarkroomControls(
 
             HorizontalDivider()
 
-            // Stage 2: Film Emulsion
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

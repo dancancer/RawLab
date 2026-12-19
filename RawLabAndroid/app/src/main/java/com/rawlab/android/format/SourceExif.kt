@@ -14,7 +14,7 @@ import java.util.concurrent.Semaphore
  *
  * androidx ExifInterface 读 TIFF 类 RAW 时，用 mark(Integer.MAX_VALUE) 的 BufferedInputStream 模拟 seek：
  * 读到的最远位置之前的字节全部留在 Java 堆里，缓冲区从 5000 字节起按两倍扩容。IFD 在文件末尾的 IQ4 IIQ、
- * 第二帧 SubIFD 在 46 MB 处的 K-1 像素位移 PEF 因此一次申请 330 / 160 MB（#923）。超过 [READ_LIMIT] 的文件只交给它
+ * 第二帧 SubIFD 在 46 MB 处的 K-1 像素位移 PEF 因此一次申请 330 / 160 MB。超过 [READ_LIMIT] 的文件只交给它
  * 前 [READ_LIMIT] 字节，读到上限处得到 EOF，ExifInterface 吞掉这个 IOException 并保留已经解析的标签。多数 RAW 的
  * IFD0、Exif、GPS 都在开头，结果与整读一致；存放在上限之后、或排在越界指针之后的标签会丢失，上面两种
  * 文件就只剩少数 IFD0 标签（也读不到内嵌缩略图），这时记一条诊断。

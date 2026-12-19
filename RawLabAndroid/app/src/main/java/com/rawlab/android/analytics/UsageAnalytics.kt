@@ -50,10 +50,8 @@ data class UsageRecord(
     val group: String = "usage",
 )
 
-// ============================================================================
-//  本机存储：同意值与安装标识，同在一个 SharedPreferences 文件
-//  （正式 usage_analytics；本地验证构建用独立文件，见 BuildConfig.USAGE_PREFERENCES）
-// ============================================================================
+// 本机存储：同意值与安装标识同在一个 SharedPreferences 文件
+// （正式 usage_analytics；本地验证构建用独立文件，见 BuildConfig.USAGE_PREFERENCES）
 
 interface UsageConsentStore {
     fun load(): Boolean
@@ -96,9 +94,7 @@ class SharedPreferencesUsageInstallId(private val preferences: SharedPreferences
     private companion object { const val KEY_INSTALL_ID = "install_id" }
 }
 
-// ============================================================================
-//  传输层：带 SDK 的构建是 RumUsageAnalyticsTransport，其余是 UnavailableUsageTransport
-// ============================================================================
+// 传输层：带 SDK 的构建是 RumUsageAnalyticsTransport，其余是 UnavailableUsageTransport
 
 interface UsageAnalyticsTransport {
     val isAvailable: Boolean
@@ -132,12 +128,10 @@ data class UsageAnalyticsState(
     val issue: UsageIssue? = null,
 )
 
-// ============================================================================
-//  同意与生命周期
-//  - 开启且可用时，会话开始即启动一次传输层，并只记一次 app_started
-//  - 关闭：停止传输、保存关闭、删除安装标识；重新开启时生成新的安装标识
-//  - 故障只把本进程标为不可用，不写入同意值：一次偶发故障不该永久关掉统计
-// ============================================================================
+// 同意与生命周期：
+// - 开启且可用时，会话开始即启动一次传输层，并只记一次 app_started
+// - 关闭：停止传输、保存关闭、删除安装标识；重新开启时生成新的安装标识
+// - 故障只把本进程标为不可用，不写入同意值：一次偶发故障不该永久关掉统计
 
 class UsageAnalytics(
     private val store: UsageConsentStore,

@@ -24,10 +24,6 @@ import com.rawlab.android.settings.PhotoEditState
 import com.rawlab.android.settings.PhotoIdentity
 import com.rawlab.android.settings.X3fMode
 
-// ============================================================================
-//  批量导出的数据模型：源快照、目标、行状态与任务
-// ============================================================================
-
 /** 输出端 I/O 失败升级为整批失败；describe 把底层原因变成界面文案（JVM 测试可换成不依赖资源的写法） */
 internal fun asBatchOutputFailure(
     error: Throwable,

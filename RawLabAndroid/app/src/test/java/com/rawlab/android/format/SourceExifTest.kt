@@ -14,7 +14,7 @@ class SourceExifTest {
         val file = java.io.File.createTempFile("rawlab-source-exif", ".tif")
         try {
             SparseTiff.writeWithNextIfdBeyondHeap(file)
-            // 夹具本身要能复现 #923：直接整读会耗尽堆。下面各调用点的测试靠它区分新旧读法。
+            // 夹具本身直接整读会耗尽堆。下面各调用点的测试靠它区分新旧读法。
             assertThrows(OutOfMemoryError::class.java) { ExifInterface(file) }
             val exif = SourceExif.readTags(file, "test")
             assertEquals("TestMake", exif.getAttribute(ExifInterface.TAG_MAKE))
@@ -32,7 +32,7 @@ class SourceExifTest {
         val dir = java.nio.file.Files.createTempDirectory("rawlab-source-limit").toFile()
         try {
             // 约定的是可观察的行为，不是内部常量：前 16 MiB 内的标签直接由 ExifInterface 读出且不触发原生回退；
-            // 32 MiB 处的 IFD 不会进入 ExifInterface 的 Java 堆缓冲，但 readTags 会经原生寻址补齐拍摄标签（#925）。
+            // 32 MiB 处的 IFD 不会进入 ExifInterface 的 Java 堆缓冲，但 readTags 会经原生寻址补齐拍摄标签。
             val near = java.io.File(dir, "near.tif").also { SparseTiff.write(it, length = 80L shl 20, ifd0Offset = (16L shl 20) - 4096, nextIfdOffset = 0) }
             val far = java.io.File(dir, "far.tif").also { SparseTiff.write(it, length = 80L shl 20, ifd0Offset = 32L shl 20, nextIfdOffset = 0) }
             val kept = SourceExif.readTags(near, "test") { error("non-truncated read must not invoke native fallback") }

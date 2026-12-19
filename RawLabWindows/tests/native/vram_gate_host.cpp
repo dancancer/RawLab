@@ -1,4 +1,4 @@
-// Release-gate driver for scripts/release/gate-windows-vram.ps1 (#909). Runs one full-resolution
+// Release-gate driver for scripts/release/gate-windows-vram.ps1. Runs one full-resolution
 // export through the same C ABI calls RawLab for Windows makes (RenderEngine / HDRNative /
 // RenderEngine.AIDenoise) with GPU rendering forced, and prints one JSON line. The gate script
 // samples this process's GPU memory counters; one flow per process keeps the samples attributable.

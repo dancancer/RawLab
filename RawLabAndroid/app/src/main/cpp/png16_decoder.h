@@ -14,7 +14,7 @@ struct Png16Deleter {
 using Png16Pixels = std::unique_ptr<uint16_t, Png16Deleter>;
 
 inline Png16Pixels decodePng16(const char* path, int width, int height, int orientation) {
-    // 与 RasterContainerValidator.MAX_PIXELS 一致，即 lutools 的 kMaxMobileRasterPixels（128 MP，#933）。
+    // 与 RasterContainerValidator.MAX_PIXELS 一致，即 lutools 的 kMaxMobileRasterPixels（128 MP）。
     if (!path || width <= 0 || height <= 0 || uint64_t(width) * height > 128000000 ||
         orientation < 1 || orientation > 8)
         throw std::invalid_argument("Invalid PNG dimensions or orientation");

@@ -80,7 +80,6 @@ internal fun SpotHealControls(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag("spot-heal-controls"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Mode: Heal / Clone & Shape: Circle / Stroke
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SpotHealMode.entries.forEach { m ->
                 FilterChip(
@@ -115,7 +114,6 @@ internal fun SpotHealControls(
             }
         }
 
-        // Source Mode: Auto / Manual
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             SpotHealSourceMode.entries.forEach { sm ->
                 FilterChip(

@@ -2,9 +2,7 @@ package com.rawlab.android.settings
 
 import com.rawlab.android.geometry.GeometrySettings
 
-// ============================================================================
-//  调整参数的紧凑编码：批量快照与日志使用，格式不随界面改变
-// ============================================================================
+// 调整参数的紧凑编码：批量快照与日志使用，格式不随界面改变。
 
 internal object SettingsCodec {
     fun encode(settings: EditSettings): String = StructuredSettingsCodec.encode(settings, "batch_settings")

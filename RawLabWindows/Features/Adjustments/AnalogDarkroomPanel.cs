@@ -25,7 +25,6 @@ public sealed partial class AnalogDarkroomPanel : UserControl
     private readonly TextBlock titleLabel = new() { FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button resetAllButton = new() { Padding = new Thickness(8, 2, 8, 2) };
 
-    // Stage 1: Diffusion
     private readonly CheckBox diffEnabledCheck = new() { FontWeight = FontWeights.SemiBold };
     private readonly StackPanel diffBody = new() { Margin = new Thickness(0, 6, 0, 0) };
     private readonly TextBlock diffFamilyLabel = new() { Margin = new Thickness(0, 2, 0, 2) };
@@ -44,7 +43,6 @@ public sealed partial class AnalogDarkroomPanel : UserControl
     private readonly ParameterRow diffRecoveryRadiusRow = new();
     private readonly ParameterRow diffRecoverySatRow = new();
 
-    // Stage 2: Film Emulsion
     private readonly CheckBox filmEnabledCheck = new() { FontWeight = FontWeights.SemiBold };
     private readonly StackPanel filmBody = new() { Margin = new Thickness(0, 6, 0, 0) };
     private readonly TextBlock filmStockLabel = new() { Margin = new Thickness(0, 2, 0, 2) };
@@ -100,7 +98,6 @@ public sealed partial class AnalogDarkroomPanel : UserControl
 
         var root = new StackPanel();
 
-        // Header
         var headerRow = new DockPanel();
         resetAllButton.SetResourceReference(StyleProperty, "QuietButton");
         resetAllButton.Click += (_, _) =>
@@ -120,7 +117,6 @@ public sealed partial class AnalogDarkroomPanel : UserControl
 
         root.Children.Add(new Separator { Margin = new Thickness(0, 8, 0, 8) });
 
-        // Stage 1: Diffusion
         root.Children.Add(diffEnabledCheck);
 
         diffFocalReadout.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
@@ -154,7 +150,6 @@ public sealed partial class AnalogDarkroomPanel : UserControl
 
         root.Children.Add(new Separator { Margin = new Thickness(0, 10, 0, 8) });
 
-        // Stage 2: Film Emulsion
         root.Children.Add(filmEnabledCheck);
 
         filmStockLabel.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
@@ -597,7 +592,6 @@ public sealed partial class AnalogDarkroomPanel : UserControl
 
     private void RefreshFilmUi(AnalogCatalog? catalog, bool draggingOnly)
     {
-            // Stage 2: Film Emulsion
             var activeStock = catalog?.FindStock(film.Stock);
             if (!draggingOnly)
             {

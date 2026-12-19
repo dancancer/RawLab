@@ -722,7 +722,7 @@ private fun LicenseDialog(onClose: () -> Unit) {
         confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.confirm)) } })
 }
 
-// 历史面板打开判据（k161 遗留：undo/redo 撞 DRAFT 单槽门控拒收时不得平白弹面板）：
+// 历史面板打开判据（undo/redo 撞 DRAFT 单槽门控拒收时不得平白弹面板）：
 // 用户主动请求历史恒开；undo/redo 仅在结果出现真实失败（BLOCKED/CONFLICT/FAILED）时开。
 // 门控忙产生的 DRAFT 拒收不是某张照片的历史失败——提示由 ViewModel 走既有 Snackbar
 // （state.message，文案 transfer_draft_message），此处返回 null 保持当前 sheet。

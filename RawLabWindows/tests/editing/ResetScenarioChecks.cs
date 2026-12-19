@@ -15,7 +15,7 @@ internal static class ResetScenarioChecks
     }
 
     // 棘轮上限按 `(scenario, field)` 计数，只减不增；新增任何分歧、空理由、未对齐条目的留档或突破上限均必红。
-    // 收口口径（P2-23 / S1）：Windows 基线为 0（0 scenario / 0 field divergences），严禁上调；Mac 基线 4 随 SDR nil->default 收口从 4 -> 0。
+    // Windows 基线为 0（0 scenario / 0 field divergences），严禁上调；Mac 基线保持 0。
     private const int MaxKnownFieldDivergences = 0;
 
     private static readonly IReadOnlyDictionary<string, ResetDivergence> KnownResetDivergences =

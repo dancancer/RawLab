@@ -165,7 +165,7 @@ static class BatchSelectionChecks
             Check(!unavailable.Prepare(selection,[targetKey],ExportFormat.Png,512,output,_=>null).Ready,"Collection preflight reports unavailable AI capability");
             File.Delete(target);selection.RefreshFailures();Check(selection.Failures.ContainsKey(targetKey),"Missing input remains marked per photo");
 
-            // P2-20 Low-Med: Re-adding an existing photo reconciles only its own failure status in place
+            // Re-adding an existing photo reconciles only its own failure status in place
             // without running a full O(N) RefreshFailures() sweep across unrelated collection items.
             var extraA=Path.Combine(root,"extra-a.raw");var extraB=Path.Combine(root,"extra-b.raw");
             var extraBackup=Path.Combine(root,"extra-a.bak");

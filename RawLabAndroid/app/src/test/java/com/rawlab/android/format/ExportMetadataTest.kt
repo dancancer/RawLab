@@ -173,7 +173,7 @@ class ExportMetadataTest {
         val dir = java.nio.file.Files.createTempDirectory("rawlab-bounded-meta").toFile()
         try {
             // K-1 像素位移 PEF 的布局：IFD0 里 SubIFD 指针（第二帧，远在上限之后）排在 Exif IFD 指针前面。
-            // 截断读取在 SubIFD 处中止，但原生核心按随机寻址补齐 Exif 段全部拍摄标签（#925）。
+            // 截断读取在 SubIFD 处中止，但原生核心按随机寻址补齐 Exif 段全部拍摄标签。
             val file = java.io.File(dir, "subifd.tif").also {
                 SparseTiff.write(it, length = 80L shl 20, ifd0Offset = 8, nextIfdOffset = 0, subIfdOffset = 64L shl 20)
             }
@@ -196,7 +196,7 @@ class ExportMetadataTest {
         val dir = java.nio.file.Files.createTempDirectory("rawlab-bounded-meta").toFile()
         try {
             // 像 IIQ 那样第一个 IFD 在文件末尾：ExifInterface 截断读取拿不到标签，
-            // 原生核心按随机寻址无整文件缓冲地补齐全部拍摄标签（#925）。
+            // 原生核心按随机寻址无整文件缓冲地补齐全部拍摄标签。
             val file = java.io.File(dir, "tail.tif").also {
                 SparseTiff.write(it, length = 80L shl 20, ifd0Offset = 64L shl 20, nextIfdOffset = 0)
             }

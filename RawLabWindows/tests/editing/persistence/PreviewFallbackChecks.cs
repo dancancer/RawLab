@@ -11,7 +11,7 @@ static class PreviewFallbackChecks
 
     public static void Run()
     {
-        // P2-18 (W-N3): Non-fatal preview decode/render exceptions must degrade cleanly instead of
+        // Non-fatal preview decode/render exceptions must degrade cleanly instead of
         // leaking past narrow catch whitelists into the exit modal dialog.
         Check(PreviewFallback.ShouldDegrade(new OverflowException("Integer overflow in buffer size")),
             "OverflowException must be handled via preview degradation fallback");
@@ -101,7 +101,7 @@ static class PreviewFallbackChecks
               PreviewFallback.ShouldShowOpeningPlaceholderOnNeutral(renderFailed: false),
             "Failed render does not expose opening placeholder on comparison neutral canvas");
 
-        // P2-18 (Med #2): Current render ticket failure must still degrade cleanly when
+        // Current render ticket failure must still degrade cleanly when
         // CurrentViewSource becomes null (deleted / Win32Exception) or replaced (!SameFile) mid-render.
         Check(PreviewFallback.ResolveMainPreviewDisposition(
                 current: true, sameOpenFile: true, sameRenderInputs: false, sameSource: false,
