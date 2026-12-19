@@ -53,7 +53,10 @@ class PythonTestDiscoveryContracts(unittest.TestCase):
         self.assertIn("*_test.py", pytest_cfg["python_files"])
 
         ci_text = CI_WORKFLOW.read_text(encoding="utf-8")
-        cmake_text = LUTOOLS_CMAKE.read_text(encoding="utf-8")
+        cmake_text = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in [LUTOOLS_CMAKE, *sorted((ROOT / "lutools/tests").rglob("CMakeLists.txt"))]
+        )
         self.assertIn("python -m pytest -v", ci_text)
 
         # Verify every configured testpath exists.
@@ -78,7 +81,7 @@ class PythonTestDiscoveryContracts(unittest.TestCase):
             wired_in_ci = rel in ci_text
             self.assertTrue(
                 wired_in_cmake or wired_in_ci,
-                f"Ignored test file {rel} is not wired in lutools/CMakeLists.txt or ci.yml",
+                f"Ignored test file {rel} is not wired in lutools/CMakeLists.txt, lutools/tests/**/CMakeLists.txt, or ci.yml",
             )
 
         # Verify the uv-project test suites are wired via uv in ci.yml.

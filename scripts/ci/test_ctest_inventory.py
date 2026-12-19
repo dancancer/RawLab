@@ -431,7 +431,13 @@ endif()
                 encoding="utf-8",
             )
 
-            cmakelists_text = (ROOT / "lutools/CMakeLists.txt").read_text(encoding="utf-8")
+            cmakelists_text = "\n".join(
+                p.read_text(encoding="utf-8")
+                for p in [
+                    ROOT / "lutools/CMakeLists.txt",
+                    *sorted((ROOT / "lutools/tests").rglob("CMakeLists.txt")),
+                ]
+            )
             env_calls: list[str] = []
             for match in re.finditer(r"rawlab_add_test\(", cmakelists_text):
                 start = match.start()
