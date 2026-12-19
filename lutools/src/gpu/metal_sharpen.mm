@@ -26,7 +26,6 @@ struct Context {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
     std::array<id<MTLComputePipelineState>, KernelCount> pipelines{};
-    std::mutex poolMutex;
     sony2fuji::FilterBufferPool pool{16 * 1024 * 1024};
     bool ready = false;
 };
@@ -80,7 +79,6 @@ sony2fuji::FilterBufferPtr acquireBuffer(Context& ctx, size_t floats, const void
     if (floats == 0 || floats > SIZE_MAX / sizeof(float) || floats * sizeof(float) > ctx.device.maxBufferLength) {
         return nullptr;
     }
-    std::lock_guard<std::mutex> lock(ctx.poolMutex);
     return ctx.pool.acquire(
         floats, static_cast<const float*>(source),
         [&](size_t capFloats, const float* src) -> sony2fuji::FilterBufferPtr {
@@ -143,6 +141,10 @@ bool filter(const float* rgb, const float* luma, const float* residual, const fl
         return false;
     }
     const size_t count = size_t(width) * height, bytes = count * sizeof(float);
+    struct PoolTrimGuard {
+        sony2fuji::FilterBufferPool& pool;
+        ~PoolTrimGuard() { pool.trimIdleToBudget(); }
+    } trimGuard{ctx.pool};
     auto source = acquireBuffer(ctx, 3 * count, rgb);
     auto y = acquireBuffer(ctx, count, luma);
     auto high = acquireBuffer(ctx, count, residual);
@@ -195,22 +197,6 @@ bool filter(const float* rgb, const float* luma, const float* residual, const fl
         if (!std::isfinite(values[i])) return false;
     }
     std::memcpy(output, values, 3 * bytes);
-    source.reset();
-    y.reset();
-    high.reset();
-    variance.reset();
-    stats.reset();
-    rows.reset();
-    means.reset();
-    initial.reset();
-    flags.reset();
-    a.reset();
-    b.reset();
-    result.reset();
-    {
-        std::lock_guard<std::mutex> lock(ctx.poolMutex);
-        ctx.pool.trimIdleToBudget();
-    }
     return true;
 }
 } // namespace
@@ -227,7 +213,6 @@ void metalReleaseIdleSharpenBuffers() noexcept {
     try {
         @autoreleasepool {
             auto& ctx = context();
-            std::lock_guard<std::mutex> lock(ctx.poolMutex);
             ctx.pool.releaseIdle();
         }
     } catch (...) {

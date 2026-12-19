@@ -8,6 +8,7 @@
 #include "gpu/filter_buffer_pool.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cstdlib>
@@ -697,6 +698,103 @@ void testFilterBufferPoolRetentionDecays() {
               std::to_string(sony2fuji::FilterBufferPool::kRecentCalls) + " small calls");
 }
 
+void testFilterBufferPoolConcurrentAcquireReleaseAndTrim() {
+    constexpr size_t kBudgetFloats = 8192;
+    constexpr size_t kSizes[] = {256, 1024, 2048, 4096};
+    sony2fuji::FilterBufferPool pool(kBudgetFloats);
+
+    constexpr int kWorkers = 4;
+    constexpr int kIterations = 120;
+    std::atomic<int> ready{0};
+    std::atomic<bool> go{false};
+    std::atomic<bool> done{false};
+    std::atomic<size_t> payloadMismatches{0};
+
+    std::vector<std::thread> workers;
+    workers.reserve(kWorkers);
+    for (int w = 0; w < kWorkers; ++w) {
+        workers.emplace_back([&, w] {
+            ready.fetch_add(1, std::memory_order_acq_rel);
+            while (!go.load(std::memory_order_acquire)) std::this_thread::yield();
+            for (int iter = 0; iter < kIterations; ++iter) {
+                const bool earlyReturn = (iter % 5 == 0);
+                std::vector<sony2fuji::FilterBufferPtr> held;
+                std::vector<std::pair<size_t, float>> expected;
+                const int count = earlyReturn ? 2 : 4;
+                held.reserve(static_cast<size_t>(count));
+                expected.reserve(static_cast<size_t>(count));
+                for (int k = 0; k < count; ++k) {
+                    const size_t n = kSizes[size_t(w + iter + k) % 4];
+                    const float marker = static_cast<float>(w * 10000 + iter * 10 + k + 1);
+                    std::vector<float> init(n, marker);
+                    auto lease = pool.acquire(n, init.data(), createMockBuffer, writeMockBuffer);
+                    if (!lease) {
+                        payloadMismatches.fetch_add(1, std::memory_order_relaxed);
+                        continue;
+                    }
+                    held.push_back(std::move(lease));
+                    expected.push_back({n, marker});
+                }
+                std::this_thread::yield();
+                for (size_t k = 0; k < held.size(); ++k) {
+                    const auto& mock = static_cast<const MockBuffer&>(held[k]->underlying());
+                    if (mock.data.size() < expected[k].first ||
+                        mock.data[0] != expected[k].second ||
+                        mock.data[expected[k].first - 1] != expected[k].second) {
+                        payloadMismatches.fetch_add(1, std::memory_order_relaxed);
+                    }
+                }
+                held.clear();
+                if (!earlyReturn) pool.trimIdleToBudget();
+            }
+        });
+    }
+
+    std::thread releaser([&] {
+        while (!go.load(std::memory_order_acquire)) std::this_thread::yield();
+        while (!done.load(std::memory_order_acquire)) {
+            pool.releaseIdle();
+            (void)pool.idleFloats();
+            (void)pool.idleBudgetFloats();
+            (void)pool.entryCount();
+            std::this_thread::yield();
+        }
+    });
+
+    while (ready.load(std::memory_order_acquire) < kWorkers) std::this_thread::yield();
+    go.store(true, std::memory_order_release);
+    for (auto& t : workers) t.join();
+    done.store(true, std::memory_order_release);
+    releaser.join();
+
+    pool.releaseIdle();
+    const bool idleBounded = pool.idleFloats() <= kBudgetFloats;
+
+    // A Lease destroyed after its FilterBufferPool goes out of scope must not dangle.
+    sony2fuji::FilterBufferPtr outlived;
+    {
+        sony2fuji::FilterBufferPool ephemeral(1024);
+        std::vector<float> init(128, 3.5f);
+        outlived = ephemeral.acquire(128, init.data(), createMockBuffer, writeMockBuffer);
+    }
+    const bool outlivedIntact = outlived &&
+        static_cast<const MockBuffer&>(outlived->underlying()).data.size() == 128 &&
+        static_cast<const MockBuffer&>(outlived->underlying()).data[0] == 3.5f;
+    outlived.reset();
+
+    // A null create() result must return nullptr without inserting a broken entry into the pool.
+    sony2fuji::FilterBufferPool failingPool(1024);
+    auto failedLease = failingPool.acquire(
+        64, nullptr,
+        [](size_t, const float*) -> sony2fuji::FilterBufferPtr { return nullptr; },
+        writeMockBuffer);
+    const bool nullCreateClean = !failedLease && failingPool.entryCount() == 0 && failingPool.idleFloats() == 0;
+
+    checkPass(payloadMismatches.load() == 0 && idleBounded && outlivedIntact && nullCreateClean,
+              "FilterBufferPool concurrent acquire/release/trim/releaseIdle is race-free and isolated (mismatches=" +
+              std::to_string(payloadMismatches.load()) + ")");
+}
+
 void testFilterRenderRegistryAcrossThreads() {
     // 阶段结束只在没有别的渲染进行时收回进程级设备：本线程自己的渲染不算别的，
     // 另一个线程上的渲染算；两个渲染里只有最后结束的那个让登记清零。
@@ -741,6 +839,7 @@ int main() {
         retry.failed(now);
         checkPass(retry.ready(now + std::chrono::milliseconds(100)), "Successful work resets the failure streak");
     }
+    testFilterBufferPoolConcurrentAcquireReleaseAndTrim();
     testImageFilterBandAndScratchReuse();
     testDetailFilterCopiesAndAtomicity();
     testGlesDenoiseBufferPooling();
