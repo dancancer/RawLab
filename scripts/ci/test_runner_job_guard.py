@@ -181,26 +181,35 @@ class TerminationTests(unittest.TestCase):
     def test_windows_kill_uses_per_pid_taskkill_without_tree_and_falls_back_to_kernel32(self):
         from unittest import mock
 
+        terminated = []
         calls = []
-        fallback_pids = []
+
+        def fake_terminate(pids):
+            terminated.append(list(pids))
+            return [500, 600]  # simulate two PIDs that needed taskkill fallback
 
         def fake_run(command, **kwargs):
             calls.append(command)
             if command[-1] == "500":
                 raise OSError("taskkill unavailable")
-            returncode = 1 if command[-1] == "600" else 0
-            return subprocess.CompletedProcess(command, returncode, b"", b"")
+            return subprocess.CompletedProcess(command, 0, b"", b"")
 
         with mock.patch.object(guard.os, "name", "nt"), \
-                mock.patch.object(guard.subprocess, "run", side_effect=fake_run), \
-                mock.patch.object(guard, "_windows_terminate_pid", side_effect=fallback_pids.append):
+                mock.patch.object(guard, "_windows_terminate_pids", side_effect=fake_terminate), \
+                mock.patch.object(guard.subprocess, "run", side_effect=fake_run):
             guard.kill_processes([700, 500, 600, 800], 500)
-        self.assertEqual([cmd[-3:] for cmd in calls],
-                         [["/F", "/PID", "700"], ["/F", "/PID", "500"], ["/F", "/PID", "600"], ["/F", "/PID", "800"]])
+        self.assertEqual(terminated, [[700, 500, 600, 800]])
+        self.assertEqual([cmd[-3:] for cmd in calls], [["/F", "/PID", "500"], ["/F", "/PID", "600"]])
         for cmd in calls:
             self.assertNotIn("/T", [part.upper() for part in cmd])
             self.assertTrue(cmd[0].lower().endswith("taskkill.exe"), cmd)
-        self.assertEqual(fallback_pids, [500, 600])
+        # If _windows_terminate_pids raises, every target falls back to taskkill /F /PID (no /T).
+        calls.clear()
+        with mock.patch.object(guard.os, "name", "nt"), \
+                mock.patch.object(guard, "_windows_terminate_pids", side_effect=OSError("kernel32 failed")), \
+                mock.patch.object(guard.subprocess, "run", side_effect=fake_run):
+            guard.kill_processes([700, 600], None)
+        self.assertEqual([cmd[-3:] for cmd in calls], [["/F", "/PID", "700"], ["/F", "/PID", "600"]])
         with tempfile.TemporaryDirectory() as directory:
             pid_file = Path(directory, "pid")
             pid_file.write_text("4\n")
@@ -448,7 +457,7 @@ class WindowsWrapperContractTests(unittest.TestCase):
         # first, then launcher pid down to hook parent, never self or an outer runner.
         code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
         self.assertNotRegex(code, r"(?i)taskkill[^\n]*/T\b")
-        self.assertIn('"$taskkill" /F /PID "$id"', code)
+        self.assertIn('"$taskkill" /F "${kill_args[@]}"', code)
         self.assertIn('"$taskkill" /F /PID "$runner_pid"', code)
         # Fallback process walk runs PowerShell ONLY with -NoProfile and a locked system PSModulePath.
         self.assertIn("-NoLogo -NoProfile -NonInteractive -Command", code)
@@ -493,6 +502,12 @@ class WindowsWrapperContractTests(unittest.TestCase):
         self.assertIn("if ($table.ContainsKey($above) -and $table[$above][1] -match '^Runner\\.Listener(\\.exe)?$') "
                       "{ $targets.Add($above) }", ps)
         self.assertIn("$id -ne $self -and $id -ne $PID", ps)
+        # Pre-open Process handles and kill single processes (no Kill($true) tree kill) in ordered
+        # sequence so Runner.Listener / cmd.exe cannot wake up between kills.
+        self.assertIn("[System.Diagnostics.Process]::GetProcessById($id)", ps)
+        self.assertIn("$p.Kill()", ps)
+        self.assertNotIn("Kill($true)", ps)
+        self.assertLess(rest, ps.index("$p.Kill()"))
 
     @unittest.skipIf(os.name == "nt", "POSIX execution check for job-started-windows.sh (Windows uses FakeWindowsRunnerTreeTests)")
     def test_windows_wrapper_clears_env_and_ignores_home_profiles_under_bash(self):
@@ -615,6 +630,8 @@ class FakeWindowsRunnerTreeTests(unittest.TestCase):
             script.write_text(bash_payload, encoding="ascii", newline="\n")
 
     def _write_scripts(self):
+        # Put redirection BEFORE echo so single-digit %ERRORLEVEL% (0..9) is never parsed as a
+        # cmd.exe file descriptor redirection (e.g. `echo 0>file` redirects fd 0 and writes empty).
         (self.directory / "root.cmd").write_text(
             "@echo off\r\n"
             ":wait_ready\r\n"
@@ -623,28 +640,28 @@ class FakeWindowsRunnerTreeTests(unittest.TestCase):
             "  goto wait_ready\r\n"
             ")\r\n"
             "\"%FIRST%\" /d /c \"%FIRST_SCRIPT%\"\r\n"
-            "echo done>\"%OUT%\\root-continued\"\r\n",
+            ">\"%OUT%\\root-continued\" echo done\r\n",
             encoding="ascii")
         (self.directory / "outer-listener.cmd").write_text(
             "@echo off\r\n"
             "\"%OUTER_WORKER%\" /d /c \"%OUTER_WORKER_SCRIPT%\"\r\n"
-            "echo %ERRORLEVEL%>\"%OUT%\\outer-worker-exit\"\r\n",
+            ">\"%OUT%\\outer-worker-exit\" echo %ERRORLEVEL%\r\n",
             encoding="ascii")
         (self.directory / "outer-worker.cmd").write_text(
             "@echo off\r\n"
             "\"%LISTENER%\" /d /c \"%LISTENER_SCRIPT%\"\r\n"
-            "echo %ERRORLEVEL%>\"%OUT%\\inner-listener-exit\"\r\n",
+            ">\"%OUT%\\inner-listener-exit\" echo %ERRORLEVEL%\r\n",
             encoding="ascii")
         (self.directory / "listener.cmd").write_text(
             "@echo off\r\n"
             "\"%WORKER%\" /d /c \"%WORKER_SCRIPT%\"\r\n"
-            "echo %ERRORLEVEL%>\"%OUT%\\worker-exit\"\r\n",
+            ">\"%OUT%\\worker-exit\" echo %ERRORLEVEL%\r\n",
             encoding="ascii")
         (self.directory / "worker.cmd").write_text(
             "@echo off\r\n"
             "\"%GIT_BASH%\" -e \"%HOOK%\"\r\n"
-            "echo %ERRORLEVEL%>\"%OUT%\\hook-exit\"\r\n"
-            "echo ran>\"%OUT%\\always-step\"\r\n",
+            ">\"%OUT%\\hook-exit\" echo %ERRORLEVEL%\r\n"
+            ">\"%OUT%\\always-step\" echo ran\r\n",
             encoding="ascii")
 
     def _cleanup(self):
@@ -705,7 +722,7 @@ class FakeWindowsRunnerTreeTests(unittest.TestCase):
         first_script = self.directory / ("outer-listener.cmd" if outer else "listener.cmd")
         environment = {
             **base,
-            "PATH": "C:\\Program Files\\Git\\bin;C:\\Windows\\System32;C:\\Windows",
+            "PATH": f"C:\\Program Files\\Git\\bin;{self.directory / 'ci-poison-bin'};C:\\Windows\\System32;C:\\Windows",
             "USERPROFILE": str(self.fake_home),
             "HOME": str(self.fake_home),
             **env(),
@@ -862,10 +879,19 @@ class FakeWindowsRunnerTreeTests(unittest.TestCase):
         self.assertFalse(self.profile_trap.exists(), output)
         self.assertFalse(self.bash_trap.exists(), output)
         seen = json.loads(dump.read_text())
-        for secret in ("ACTIONS_RUNTIME_TOKEN", "PYTHONPATH", "PSMODULEPATH", "PATH", "BASH_ENV", "ENV",
+        for secret in ("ACTIONS_RUNTIME_TOKEN", "PYTHONPATH", "PSMODULEPATH", "BASH_ENV", "ENV",
                        "MSYS", "CYGWIN", "SSH_CLIENT"):
             self.assertNotIn(secret, seen)
-        self.assertLessEqual(set(seen), {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "MSYSTEM", *guard.PASSED_VARIABLES})
+        # MSYS2 runtime synthesizes a minimal admin-owned PATH (C:\Program Files\Git\usr) when
+        # spawning a Win32 binary from `/usr/bin/env -i`; verify zero caller/CI-writable PATH leaked.
+        if "PATH" in seen:
+            self.assertNotIn("ci-poison-bin", seen["PATH"].lower())
+            self.assertNotIn(str(self.directory).lower(), seen["PATH"].lower())
+            for entry in [part for part in seen["PATH"].split(";") if part]:
+                norm = entry.replace("/", "\\").lower()
+                self.assertTrue(norm.startswith("c:\\program files\\git") or norm.startswith("c:\\windows"),
+                                f"unexpected PATH entry leaked into guard: {entry!r}")
+        self.assertLessEqual(set(seen), {"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "MSYSTEM", "PATH", *guard.PASSED_VARIABLES})
         self.assertEqual(json.loads(Path(str(dump) + ".isolated").read_text()), 1)
         self.assert_tree_gone(pid, output)
 

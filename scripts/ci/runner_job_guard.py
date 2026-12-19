@@ -203,7 +203,10 @@ def runner_targets(table, own_pid, runner_pid):
     return ordered
 
 
-def _windows_terminate_pid(pid):
+def _windows_terminate_pids(pids):
+    """Terminate each PID in exact order via Win32 TerminateProcess after opening all handles
+    first, so Runner.Listener / cmd.exe cannot wake up between kills. Returns PIDs that could not
+    be terminated directly."""
     import ctypes
     from ctypes import wintypes
 
@@ -214,32 +217,41 @@ def _windows_terminate_pid(pid):
     kernel32.TerminateProcess.restype = wintypes.BOOL
     kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
     kernel32.CloseHandle.restype = wintypes.BOOL
-    handle = kernel32.OpenProcess(0x0001, False, int(pid))  # PROCESS_TERMINATE
-    if not handle:
-        return False
+    handles = []
+    remaining = []
+    for pid in pids:
+        handle = kernel32.OpenProcess(0x0001, False, int(pid))  # PROCESS_TERMINATE
+        if handle:
+            handles.append((pid, handle))
+        else:
+            remaining.append(pid)
     try:
-        return bool(kernel32.TerminateProcess(handle, 1))
+        for pid, handle in handles:
+            if not kernel32.TerminateProcess(handle, 1):
+                remaining.append(pid)
     finally:
-        kernel32.CloseHandle(handle)
+        for _pid, handle in handles:
+            kernel32.CloseHandle(handle)
+    return remaining
 
 
 def kill_processes(targets, runner_pid):
     if os.name == "nt":
         # One process each, no /T: every target is an ancestor of this guard, so a tree kill would
-        # include the guard and taskkill itself before the list is done. The runner starts no job
-        # process before this hook returns, so the chain is the whole runner.
-        taskkill = os.path.join(os.environ.get("SystemRoot") or "C:\\Windows", "System32", "taskkill.exe")
-        for pid in targets:
-            killed = False
-            try:
-                result = subprocess.run([taskkill, "/F", "/PID", str(pid)], capture_output=True, timeout=30)
-                killed = result.returncode == 0
-            except (OSError, subprocess.SubprocessError):
-                killed = False
-            if not killed:
+        # include the guard before the list is done. Open all handles first and call
+        # TerminateProcess in exact target order (Runner.Worker first) so Runner.Listener / cmd.exe
+        # cannot wake up in the ~40 ms window between separate taskkill.exe launches; fall back to
+        # taskkill.exe (no /T) for any PID that could not be terminated directly.
+        try:
+            remaining = _windows_terminate_pids(targets)
+        except Exception:
+            remaining = list(targets)
+        if remaining:
+            taskkill = os.path.join(os.environ.get("SystemRoot") or "C:\\Windows", "System32", "taskkill.exe")
+            for pid in remaining:
                 try:
-                    _windows_terminate_pid(pid)
-                except Exception:
+                    subprocess.run([taskkill, "/F", "/PID", str(pid)], capture_output=True, timeout=30)
+                except (OSError, subprocess.SubprocessError):
                     pass
         return
     for pid in targets:

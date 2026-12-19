@@ -644,7 +644,7 @@ def shell_problems(path, windows, shell_directory, uid=None, tool="bash", acl_ch
         problems = []
         checked = []
         items = [path, shell_directory, WINDOWS_GIT_ROOT, WINDOWS_GIT_USR, WINDOWS_GIT_USR_BIN, *WINDOWS_GIT_HELPERS]
-        if os.name == "nt":
+        if os.name == "nt" and acl_check is None:
             for binary in (path, *WINDOWS_GIT_HELPERS):
                 resolved = os.path.realpath(binary)
                 items.extend([resolved, ntpath.dirname(resolved)])
@@ -654,7 +654,7 @@ def shell_problems(path, windows, shell_directory, uid=None, tool="bash", acl_ch
                 continue
             checked.append(key)
             problems.extend(check(item))
-        if os.name == "nt" and not problems:
+        if os.name == "nt" and acl_check is None and not problems:
             for binary in (path, *WINDOWS_GIT_HELPERS):
                 if not os.path.isfile(binary):
                     problems.append(f"{binary} is not an executable file")
@@ -700,7 +700,7 @@ def check_installed(paths, uid=None, acl_check=None):
             if directory and key not in checked_dirs:
                 checked_dirs.add(key)
                 problems.extend(check(directory))
-            if os.name == "nt":
+            if os.name == "nt" and acl_check is None:
                 try:
                     info = os.lstat(path)
                 except OSError:

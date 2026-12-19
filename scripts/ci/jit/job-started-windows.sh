@@ -120,6 +120,8 @@ ps_script+=$'if ($runner -gt 4 -and $chain.Contains($runner)) { foreach ($id in 
 ps_script+=$'$ordered = New-Object \'System.Collections.Generic.List[int]\'; '
 ps_script+=$'foreach ($id in $targets) { if ($table.ContainsKey($id) -and $table[$id][1] -match \'^Runner\\.Worker(\\.exe)?$\' -and $id -ne $self -and $id -ne $PID -and -not $ordered.Contains($id)) { $ordered.Add($id) } }; '
 ps_script+=$'for ($index = $targets.Count - 1; $index -ge 0; $index--) { $id = $targets[$index]; if ($id -gt 4 -and $id -ne $self -and $id -ne $PID -and -not $ordered.Contains($id)) { $ordered.Add($id) } }; '
+ps_script+=$'$procs = @(); foreach ($id in $ordered) { try { $procs += [System.Diagnostics.Process]::GetProcessById($id) } catch {} }; '
+ps_script+=$'foreach ($p in $procs) { try { $p.Kill() } catch {} }; '
 ps_script+=$'foreach ($id in $ordered) { Write-Output $id }'
 
 targets=""
@@ -145,6 +147,7 @@ if [ -x "$ps_exe" ]; then
   )"
 fi
 
+kill_args=()
 killed_runner=0
 for raw_id in $targets; do
   id="${raw_id%$'\r'}"
@@ -154,11 +157,14 @@ for raw_id in $targets; do
   if [ "$id" -le 4 ] 2>/dev/null || [ "$id" = "$self_pid" ]; then
     continue
   fi
-  "$taskkill" /F /PID "$id" >/dev/null 2>&1
+  kill_args+=(/PID "$id")
   if [ "$id" = "$runner_pid" ]; then
     killed_runner=1
   fi
 done
+if [ "${#kill_args[@]}" -gt 0 ]; then
+  "$taskkill" /F "${kill_args[@]}" >/dev/null 2>&1
+fi
 
 if [ "$killed_runner" -eq 0 ] && [ "$runner_pid" -gt 4 ] 2>/dev/null; then
   "$taskkill" /F /PID "$runner_pid" >/dev/null 2>&1
