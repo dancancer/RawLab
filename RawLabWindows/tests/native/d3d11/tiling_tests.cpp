@@ -354,7 +354,7 @@ void localMasksAndSpotHealBanded() {
         }
     }
 
-    // 1. 多层局部蒙版：非空间（线性+径向+曲线+HSL）+ 空间（去雾+降噪+清晰度+纹理+锐化+自动蒙版笔刷）+ 紧包围盒径向层。
+    // 1. 多层局部蒙版：两层连续非空间（验证合并为一趟）+ 空间（去雾+降噪+清晰度+纹理+锐化+自动蒙版笔刷）+ 紧包围盒径向层。
     LocalMaskStackOptions masks;
     {
         LocalMaskLayer l0;
@@ -369,6 +369,17 @@ void localMasksAndSpotHealBanded() {
         l0.adjustments.saturation = 0.15f;
         l0.adjustments.hueShift = 12.0f;
         masks.layers.push_back(l0);
+
+        LocalMaskLayer l0b;
+        l0b.id = "nonspatial-fused";
+        MaskComponent rad0;
+        rad0.id = "rad0";
+        rad0.kind = MaskComponentKind::RadialGradient;
+        rad0.radial = {{0.35f, 0.30f}, 0.25f, 0.18f, 0.0f, 55.0f, 55.0f};
+        l0b.components = {rad0};
+        l0b.adjustments.exposureEv = -0.25f;
+        l0b.adjustments.saturation = 0.2f;
+        masks.layers.push_back(l0b);
 
         LocalMaskLayer l1;
         l1.id = "spatial";
@@ -490,11 +501,26 @@ void localMasksAndSpotHealBanded() {
               << " largestBuffer=" << d3d11_test::largestPhotoBuffer << '\n';
     require(maxDn <= 2 && meanDn <= 0.35, "G4: T2 banded spot heal differs from CPU beyond tolerance");
 
-    // 3. T2 -> T0 -> T2 复用一致性 + 中途取消零泄漏。
-    ImageData smallIn(64, 48), smallOut;
-    for (auto& px : smallIn.pixels) px = {0.3f, 0.4f, 0.5f};
+    // 3. T2 -> T0 -> T2 复用一致性 + 中途取消零泄漏（均核对逐像素一致）。
+    ImageData smallIn(64, 48), smallOut, freshSmallOut;
+    for (int y = 0; y < 48; ++y) {
+        const float v = (y + 0.5f) / 48.0f;
+        for (int x = 0; x < 64; ++x) {
+            const float u = (x + 0.5f) / 64.0f;
+            smallIn.at(x, y) = {0.15f + 0.5f * u, 0.18f + 0.45f * v, 0.22f + 0.4f * (1.0f - u)};
+        }
+    }
     require(renderer.renderWithOutcome(smallIn, ColorSpace::sRGB, maskParams, 64, 48, 103, smallOut).succeeded() &&
         renderer.lastRenderResident(), "G4: T2 -> T0 transition failed");
+    {
+        D3D11PhotoRenderer freshT0;
+        require(freshT0.renderWithOutcome(smallIn, ColorSpace::sRGB, maskParams, 64, 48, 103, freshSmallOut).succeeded() &&
+            freshT0.lastRenderResident(), "G4: fresh T0 reference render failed");
+        int t0MaxDn = 0;
+        double t0MeanDn = 0.0;
+        compareStats(smallOut, freshSmallOut, t0MaxDn, t0MeanDn);
+        require(t0MaxDn <= 2 && t0MeanDn <= 0.35, "G4: T2 -> T0 reused output differs from fresh T0");
+    }
     renderer.releaseSourceCache();
     renderer.releaseWorkspace();
     const uint64_t liveBefore = renderer.deviceMemoryLiveBytes();
@@ -519,6 +545,8 @@ void localMasksAndSpotHealBanded() {
     ImageData afterCancel;
     require(renderer.renderWithOutcome(input, ColorSpace::sRGB, healParams, W, H, 105, afterCancel).succeeded(),
         "G4: renderer did not recover after mid-band cancel");
+    compareStats(afterCancel, healCpu, maxDn, meanDn);
+    require(maxDn <= 2 && meanDn <= 0.35, "G4: post-cancel T2 spot heal differs from CPU reference");
 }
 }
 int main() {

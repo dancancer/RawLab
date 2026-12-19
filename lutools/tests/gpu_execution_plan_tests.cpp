@@ -1,6 +1,7 @@
 #include "test_harness.h"
 #include "core/edit_recipe_params.h"
 #include "core/gpu_execution_plan.h"
+#include "core/photo_basic_controls_v3.h"
 #include "core/photo_geometry.h"
 #include "core/photo_gpu_stages.h"
 #include "core/photo_local_masks.h"
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <string>
 
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
@@ -893,6 +895,53 @@ void testT2ParityPeakAndUnifiedBasicToneOrder() {
         RAWLAB_REQUIRE(dSpotCpu.maxDn <= 2 && dSpotCpu.meanDn <= 0.35,
             "D3D11 T2 SpotHeal+BasicToneV3+LocalMasks matches CPU post-SpotHeal field order");
 
+        // 预计算 BasicToneV3Field（computeBasicToneFieldOnGpu = false）在 T2 必须保留 p.basicV3[1]，
+        // 避免误清零导致高光/阴影静默失效。
+        {
+            RenderParams preParams = baseParams();
+            preParams.intent = RenderIntent::Final;
+            preParams.processingVersion = ProcessingVersion::C5V2;
+            preParams.basicV3 = true;
+            preParams.basicTone = {-0.60f, 0.60f};
+            preParams.computeBasicToneFieldOnGpu = false;
+            preParams.basicToneField = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(input, w, h));
+            applyMask(preParams);
+
+            ImageData preCpu = input;
+            {
+                CpuStagePass pass{};
+                pass.basicV3 = true;
+                pass.basicTone = preParams.basicTone;
+                pass.displayInput = true;
+                pass.analysisWidth = w;
+                pass.analysisHeight = h;
+                pass.lookConfig.mode = GpuMode::Off;
+                RAWLAB_REQUIRE(runCpuStageChain(preCpu, preParams, pass) == RenderStatus::Ok,
+                    "CPU precomputed BasicToneV3+LocalMasks reference succeeded");
+            }
+            ImageData preT0Out;
+            {
+                ScopedSimVramEnv realGuard(0u);
+                D3D11PhotoRenderer preT0;
+                const auto oPreT0 = preT0.renderWithOutcome(
+                    input, ColorSpace::sRGB, preParams, uint32_t(w), uint32_t(h), 9, preT0Out);
+                RAWLAB_REQUIRE(oPreT0.succeeded() && preT0.lastExecutionPlan().tier == GpuExecutionTier::Resident,
+                    "D3D11 T0 precomputed BasicToneV3+LocalMasks succeeded: " + oPreT0.message);
+            }
+            ImageData preT2Out;
+            const auto oPreT2 = spotT2.renderWithOutcome(
+                input, ColorSpace::sRGB, preParams, uint32_t(w), uint32_t(h), 10, preT2Out);
+            RAWLAB_REQUIRE(oPreT2.succeeded() && spotT2.lastExecutionPlan().tier == GpuExecutionTier::Banded,
+                "D3D11 T2 precomputed BasicToneV3+LocalMasks succeeded: " + oPreT2.message);
+            const auto dPreT0 = compareRgb8(preT2Out, preT0Out);
+            const auto dPreCpu = compareRgb8(preT2Out, preCpu);
+            std::cout << "G4 precomputed BasicToneV3 T2 vs T0: maxDn=" << dPreT0.maxDn << " meanDn=" << dPreT0.meanDn
+                      << " | vs CPU: maxDn=" << dPreCpu.maxDn << " meanDn=" << dPreCpu.meanDn << std::endl;
+            RAWLAB_REQUIRE(dPreT0.maxDn <= 2 && dPreT0.meanDn <= 0.35 &&
+                dPreCpu.maxDn <= 2 && dPreCpu.meanDn <= 0.35,
+                "D3D11 T2 preserves precomputed BasicToneV3Field matching T0 and CPU");
+        }
+
         // 中途取消清理：取消回调在第 8 次轮询触发，验证 BandGuard 释放全部带缓冲且输出未发布。
         spotT2.releaseSourceCache();
         spotT2.releaseWorkspace();
@@ -926,8 +975,8 @@ void testT2ParityPeakAndUnifiedBasicToneOrder() {
 void laterUsageShrinksTheBudget() {
     D3D11PhotoRenderer a;
     ImageData out;
-    const ImageData small = syntheticInput(64, 48);
-    RAWLAB_REQUIRE(a.renderWithOutcome(small, ColorSpace::sRGB, baseParams(), 64, 48, 1, out).succeeded() &&
+    const ImageData tiny = syntheticInput(64, 48);
+    RAWLAB_REQUIRE(a.renderWithOutcome(tiny, ColorSpace::sRGB, baseParams(), 64, 48, 1, out).succeeded() &&
         a.isHardwareAdapter(), "renderer A starts on the hardware adapter");
     RenderParams heavyParams = baseParams();
     applyHeavy(heavyParams);

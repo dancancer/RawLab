@@ -1277,10 +1277,10 @@ struct D3D11PhotoRenderer::Impl {
                         bandRoiRect, bandPack, unbounded)) {
                     throw GpuCapabilityLimitError("Local masks band descriptor packing failed for Direct3D 11");
                 }
-                allocateTyped(localMaskDesc, bandPack.words.size(), sizeof(uint32_t), true);
-                writeBytes(localMaskDesc, bandPack.words.data(), bandPack.words.size() * sizeof(uint32_t));
                 localMaskDescHash = 0u;
                 localMaskDescNeedsSample = false;
+                allocateTyped(localMaskDesc, bandPack.words.size(), sizeof(uint32_t), true);
+                writeBytes(localMaskDesc, bandPack.words.data(), bandPack.words.size() * sizeof(uint32_t));
                 Buffer* curPtr = &processing[0];
                 auto nextSlot = [&]() -> Buffer& {
                     return curPtr == &processing[0] ? processing[1] : processing[0];
@@ -1823,7 +1823,8 @@ struct D3D11PhotoRenderer::Impl {
             }
         } guard{*this};
 
-        const double refDim = std::max(1.0, std::max(fullWorkW, fullWorkH));
+        const int fullWorkWInt = std::max(1, static_cast<int>(std::lround(fullWorkW)));
+        const int fullWorkHInt = std::max(1, static_cast<int>(std::lround(fullWorkH)));
         for (size_t i = 0; i < params.spotHeal.items.size(); ++i) {
             const SpotHealItem& item = params.spotHeal.items[i];
             const ResolvedSpotHealItem& res = (*resolvedPtr)[i];
@@ -1837,9 +1838,7 @@ struct D3D11PhotoRenderer::Impl {
             const auto& gi = itemPacked.items[0];
             if (gi.bboxX0 >= gi.bboxX1 || gi.bboxY0 >= gi.bboxY1) continue;
 
-            const float rPx = std::max(1.0f, item.radius * static_cast<float>(refDim));
-            const uint32_t rBg = static_cast<uint32_t>(std::ceil(std::clamp(1.5f * rPx, 6.0f, 64.0f)));
-            const uint32_t halo = rBg + 4u;
+            const uint32_t halo = static_cast<uint32_t>(spotHealItemHaloPx(item, fullWorkWInt, fullWorkHInt));
             const size_t minBandRows = std::min<size_t>(
                 ph, static_cast<size_t>(2u) * (static_cast<size_t>(halo) + 2u) + std::min<size_t>(ph, 32u));
             const size_t haloBytes = minBandRows <= (std::numeric_limits<size_t>::max() / rowBytes)
@@ -4156,7 +4155,6 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
             pId.exposureStrength[0] = 1.0f;
             pId.exposureStrength[1] = 1.0f;
             pId.exposureStrength[2] = 1.0f;
-            pId.basicV3[1] = buildBasicFieldOnGpu ? 1u : 0u;
             static const ColorConverter::Matrix3x3 idMat{{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
             const bool hasCalib = (csParams.csFlags[0] & 1u) != 0u;
             ColorScienceGpuParams csNoCalib = csParams;
