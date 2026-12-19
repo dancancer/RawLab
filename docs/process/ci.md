@@ -84,22 +84,25 @@ so neither decides whether code runs on a local machine. Four layers do:
    `GET /actions/runs/{id}`, because the lists can lag behind a run that just started its job), and
    60 s after no claimable job is left for its label.
 3. **Job-started guard** (`runner_job_guard.py`). The launcher writes the expected repository and
-   run id next to each runner and points `ACTIONS_RUNNER_HOOK_JOB_STARTED` at the root-owned
-   wrapper `job-started.sh`, which runs the guard with a cleared environment and a root-owned
-   interpreter. A failing hook alone only marks the job failed: the runner still runs `if: always()`
-   steps and action `pre:` scripts (runner v2.339.1, `JobExtension.cs` / `StepsRunner.cs`). So a
-   guard that refuses a job (another run, a fork payload, another workflow, or a missing
-   expectation) kills the runner's worker and the launcher-started process group before returning,
-   and the wrapper does the same if the guard cannot run. No step of that job runs. The runner
-   finds the hook's shell on `PATH` (`bash` for `.sh`; `pwsh`, then `powershell` for `.ps1`), and
-   CI-owned folders such as `cargo/bin` and the venv are on that `PATH`, so the launcher puts a
-   root-owned hook shell folder (`shell/bash -> /bin/bash`; Windows: the PowerShell 7 folder) first
-   on every runner's `PATH` and refuses to start a runner whose hook shell would be anything else.
-   On macOS and Linux that folder also holds `shell/tar -> /usr/bin/tar`, and the launcher checks it
-   the same way: the worker unpacks the job's actions with the first `tar` on the jobs' `PATH`
-   during "Set up job", before the hook runs. The launcher never passes
-   `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `BASH_FUNC_*`, `DYLD_*` or `LD_*` to a
-   runner or writes them into its `.env`.
+   run id next to each runner and points `ACTIONS_RUNNER_HOOK_JOB_STARTED` at the admin/root-owned
+   wrapper (`job-started.sh` on POSIX, `job-started-windows.sh` on Windows), which runs the guard
+   with a cleared environment and an admin/root-owned interpreter. A failing hook alone only marks
+   the job failed: the runner still runs `if: always()` steps and action `pre:` scripts (runner
+   v2.339.1, `JobExtension.cs` / `StepsRunner.cs`). So a guard that refuses a job (another run, a
+   fork payload, another workflow, or a missing expectation) kills the runner's worker and the
+   launcher-started process group before returning, and the wrapper does the same if the guard
+   cannot run. No step of that job runs. The runner finds the `.sh` hook's shell on `PATH` (`bash`,
+   falling back to `sh`), and CI-owned folders such as `cargo/bin` and the venv are on that `PATH`,
+   so the launcher puts a root/admin-owned hook shell folder (`shell/bash -> /bin/bash`; Windows:
+   `C:\Program Files\Git\bin`, holding admin-owned `bash.exe`) first on every runner's `PATH` and
+   refuses to start a runner with a `.ps1` hook or whose hook shell would be anything else (or is
+   owned/writable by a non-admin account). On macOS and Linux that folder also holds
+   `shell/tar -> /usr/bin/tar`, and the launcher checks it the same way: the worker unpacks the
+   job's actions with the first `tar` on the jobs' `PATH` during "Set up job", before the hook runs
+   (on Windows the runner unpacks action archives with .NET `ZipFile`). The launcher never passes
+   `BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `BASH_FUNC_*`, `MSYS`, `CYGWIN`,
+   `POSIXLY_CORRECT`, `SSH_CLIENT`, `SSH2_CLIENT`, `DYLD_*` or `LD_*` to a runner or writes them
+   into its `.env`.
 4. **Job contents**. Jobs that can run locally have read-only permissions, use no secrets, never
    install with `sudo` or Homebrew, and keep machine-specific cache keys apart from hosted ones
    (`test_workflow.py`: every cache of a locally routable job is environment-separated or checked
@@ -200,8 +203,9 @@ runner config at a time.
   `/usr/bin/tar`, bsdtar, as on hosted macOS); on a hosted macOS
   image `bash` may resolve to a newer Homebrew bash. Bash-4-only syntax (`declare -A`,
   `mapfile`/`readarray`, `${var,,}`, `${var^^}`, `|&`, `;&`) can pass hosted and fail locally;
-  keep scripts that macOS or iOS jobs run within bash 3.2. Windows local jobs get
-  PowerShell 7 the same way, which is what hosted Windows uses for `pwsh`.
+  keep scripts that macOS or iOS jobs run within bash 3.2. Windows local jobs get admin-owned Git
+  for Windows (`C:\Program Files\Git\bin`) first on `PATH` (for `bash.exe`, `sh.exe` and `git.exe`,
+  as on hosted Windows runners) and PowerShell 7 from `runner_path` for `shell: pwsh` steps.
 
 ## Caches of Local Full Gates
 
@@ -373,8 +377,10 @@ Run once after enabling a pool, and again after changing the dispatcher, launche
    ends failed. On the mini, `pgrep -fl Runner.` shows no runner of that name and the launcher log
    says it exited. Delete the registration if it is still listed, cancel the run and start the
    dispatcher again (`pct exec 104 -- systemctl start rawlab-jit-dispatcher`). Before the Windows
-   pool is enabled, run this drill on the Windows host (125) too: `job-started.ps1` kills the runner
-   one process at a time like the guard, but no test here executes PowerShell.
+   pool is enabled, run this drill on the Windows pool host (a Windows VM on the Proxmox server)
+   too: `job-started-windows.sh` runs under non-interactive admin-owned Git bash and kills the
+   runner one process at a time like the guard (without loading PowerShell profiles even on its
+   fallback kill path), and is exercised by `FakeWindowsRunnerTreeTests` on Windows.
 6. On a trusted local job, the log shows the job-started hook and
    `Local runner guard: run <id> of dancancer/RawLab accepted`.
 7. As `rawlab-ci` on the Mac mini: `test -w /usr/local/libexec/rawlab-jit/job-started.sh` and
@@ -436,13 +442,17 @@ Run once after enabling a pool, and again after changing the dispatcher, launche
   "Caches of Local Full Gates"). The cold full gate stays hosted. If it ever moves, the steps
   already keep it cold: every job cleans its checkout (`git clean -ffdx` removes `build/`), and the
   native restore only looks the key up when `cold` is set.
-- Before the Windows pool is enabled: the runner starts a `.ps1` job-started hook as
-  `pwsh -command ". '<hook>'"` without `-NoProfile` (runner v2.339.1), so PowerShell first runs the
-  CI account's own profile scripts (`Documents\PowerShell\*profile.ps1`, which that account can
-  write) and a poisoned profile could end the hook before the guard runs. The Windows pool stays off
-  until the hook cannot load a CI-writable profile (for example a `.sh` hook run by the admin-owned
-  Git bash, which reads no startup files when non-interactive, or ephemeral runner machines), and
-  attack drill step 5 has passed on the Windows host.
+- **Step 2 (hook implemented; Windows VM provisioning & drill pending): the Windows pool.**
+  Runner v2.339.1 invokes `.ps1` hooks as `pwsh -command ". '<hook>'"` without `-NoProfile`, which
+  would run CI-writable PowerShell profile scripts (`Documents\PowerShell\*profile.ps1`) before the
+  guard starts. The Windows pool therefore refuses `.ps1` hooks and uses a `.sh` wrapper
+  (`scripts/ci/jit/job-started-windows.sh`) executed by admin-owned non-interactive Git bash
+  (`C:\Program Files\Git\bin\bash.exe`, pinned first on every runner's `PATH`, with `BASH_ENV`,
+  `ENV`, `SHELLOPTS`, `BASHOPTS`, `PS4`, `BASH_FUNC_*`, `MSYS`, `CYGWIN`, `POSIXLY_CORRECT`,
+  `SSH_CLIENT`, and `SSH2_CLIENT` stripped by the launcher, and NTFS owner/DACL checks enforced on
+  Windows). The target host is a Windows VM on the Proxmox server (with a GPU passed through
+  later); the Windows pool stays off in `RAWLAB_LOCAL_RUNNERS` until that VM has the launcher
+  installed and attack drill step 5 has passed on it.
 - Android moves to a `linux` pool (Proxmox VMs), once its CMake FetchContent downloads work through
   the LAN. Its install must also provide `/usr/local/libexec/rawlab-jit/shell/bash -> /bin/bash` and
   `shell/tar -> /usr/bin/tar` root-owned, or the launcher refuses to serve.
