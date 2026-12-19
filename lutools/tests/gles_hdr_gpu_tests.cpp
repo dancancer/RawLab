@@ -2,6 +2,7 @@
 #include "gles_spirv_vm.h"
 
 #include "gpu/hdr_gpu.h"
+#include "gpu/hdr_gpu_bands.h"
 #include "core/hdr_detail.h"
 #include "core/hdr_display.h"
 #include "core/hdr_half.h"
@@ -542,6 +543,83 @@ void testCancellationPropagates() {
     std::cout << "  PASS gles cancellation propagates through every entry\n";
 }
 
+struct ScopedGlesEnvVar {
+    const char* name;
+    std::string previous;
+    bool hadPrevious = false;
+    ScopedGlesEnvVar(const char* n, const char* value) : name(n) {
+        if (const char* cur = std::getenv(name)) {
+            hadPrevious = true;
+            previous = cur;
+        }
+#if defined(_WIN32)
+        _putenv_s(name, value);
+#else
+        setenv(name, value, 1);
+#endif
+    }
+    ~ScopedGlesEnvVar() {
+#if defined(_WIN32)
+        _putenv_s(name, hadPrevious ? previous.c_str() : "");
+#else
+        if (hadPrevious) setenv(name, previous.c_str(), 1);
+        else unsetenv(name);
+#endif
+    }
+};
+
+void testGlesBandDispatchCounts() {
+    // 1. Exact 102 MP clarity halo-to-budget ratio on GLES backend:
+    //    200 x 150, clarity halo = 2 (2*halo = 4 rows = 9600 B), budget = 10000 B (4 rows):
+    //    Old GLES halving collapsed to rows=1 (300 dispatches); unified planner uses rows=4 -> 38 bands = 76 dispatches.
+    {
+        rawlabtest::glesVmConfig().maxSsboBytes = 0;
+        ScopedGlesEnvVar budget("SONY2FUJI_GLES_HDR_BUDGET_BYTES", "10000");
+        const HDRImagePair src = makePatternPair(200, 150);
+        HDRDetailOptions opts;
+        opts.clarity = 0.45f;
+        const HDRDetailPlan plan = planHDRDetail(200, 150, opts, 4.0,
+            [&](int x, int y) { return src.hdr.pixels[static_cast<size_t>(y) * 200 + x]; });
+        require(plan.halo == 2, "200x150 clarity halo == 2");
+        ImageData cpuOut(200, 150);
+        ImageData gpuOut(200, 150);
+        renderHDRDetail(plan, src.hdr.pixels.data(), cpuOut.pixels.data(), GpuMode::Off);
+        const uint64_t before = detail::glesHdrBandedDispatchCount();
+        HdrGpuOutcome outcome;
+        require(detail::glesHdrRenderDetail(plan, src.hdr.pixels.data(), gpuOut.pixels.data(), outcome) &&
+            outcome.executed, "GLES scaled clarity detail executed: " + outcome.message);
+        const uint64_t dispatches = detail::glesHdrBandedDispatchCount() - before;
+        require(dispatches == 76u,
+            "GLES scaled clarity expected 76 dispatches (38 bands), got " + std::to_string(dispatches));
+        const float err = maxRelDiff(gpuOut, cpuOut);
+        require(err <= 1e-6f, "GLES scaled clarity parity <= 1e-6f, got " + std::to_string(err));
+    }
+
+    // 2. OutputSharpen (halo = 1) on 200 x 150 with budget = 12000 B (5 rows):
+    //    Old GLES halved 5 -> 2 (75 dispatches); unified planner uses fitRows = 5 - 2 = 3 -> 50 dispatches.
+    {
+        rawlabtest::glesVmConfig().maxSsboBytes = 0;
+        ScopedGlesEnvVar budget("SONY2FUJI_GLES_HDR_BUDGET_BYTES", "12000");
+        const HDRImagePair src = makePatternPair(200, 150);
+        ImageData cpuOut(200, 150);
+        ImageData gpuOut(200, 150);
+        renderHDROutputSharpening(OutputSharpening::High, 200, 150, 4.0,
+            src.hdr.pixels.data(), cpuOut.pixels.data(), GpuMode::Off);
+        const uint64_t before = detail::glesHdrBandedDispatchCount();
+        HdrGpuOutcome outcome;
+        require(detail::glesHdrRenderOutputSharpening(OutputSharpening::High, 200, 150, 4.0,
+            src.hdr.pixels.data(), gpuOut.pixels.data(), outcome) && outcome.executed,
+            "GLES scaled output sharpen executed: " + outcome.message);
+        const uint64_t dispatches = detail::glesHdrBandedDispatchCount() - before;
+        require(dispatches == 50u,
+            "GLES scaled output sharpen expected 50 dispatches (50 bands), got " + std::to_string(dispatches));
+        const float err = maxRelDiff(gpuOut, cpuOut);
+        require(err <= 1e-6f, "GLES scaled output sharpen parity <= 1e-6f, got " + std::to_string(err));
+    }
+
+    std::cout << "  PASS gles band dispatch counts (clarity=76, output_sharpen=50)\n";
+}
+
 } // namespace
 
 int main() {
@@ -549,6 +627,7 @@ int main() {
     testAllStagesParity();
     testDetailOutputSharpenAnalyzeAndDisplay();
     testCancellationPropagates();
+    testGlesBandDispatchCounts();
     std::cout << "PASS gpu_gles_hdr\n";
     return 0;
 }

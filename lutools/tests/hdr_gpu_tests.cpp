@@ -5,6 +5,7 @@
 #include "core/hdr_rendering.h"
 #include "core/processing_cancellation.h"
 #include "gpu/hdr_gpu.h"
+#include "gpu/hdr_gpu_bands.h"
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
 #include "gpu/d3d11_hdr_shader.h"
 #include "gpu/d3d11_shader_cache.h"
@@ -589,6 +590,134 @@ void testCancellationPropagates(const GpuSurfaceDesc& surface, int surfaceCancel
     }
     std::cout << "PASS HDR GPU cancellation propagates through every entry" << std::endl;
 }
+
+void testHdrBandDispatchCounts(const char* budgetEnvName, uint64_t (*dispatchCounter)() noexcept) {
+    // 1. Exact resident-vs-banded parity (max abs diff == 0.0f for Detail & OutputSharpen).
+    {
+        const HDRImagePair src = makeTestHdrPair(96, 80);
+        HDRDetailOptions dOpts;
+        dOpts.sharpening = 1.1f;
+        dOpts.clarity = 0.45f;
+        dOpts.dehaze = 0.35f;
+        dOpts.denoise = 0.6f;
+        const HDRDetailPlan plan = planHDRDetail(96, 80, dOpts, 4.0,
+            [&](int x, int y) { return src.hdr.pixels[static_cast<size_t>(y) * 96 + x]; });
+        std::vector<RGB> residentDetail(src.hdr.pixels.size());
+        std::vector<RGB> bandedDetail(src.hdr.pixels.size());
+        std::vector<RGB> residentSharp(src.hdr.pixels.size());
+        std::vector<RGB> bandedSharp(src.hdr.pixels.size());
+        HdrGpuOutcome outcome;
+        require(hdrGpuRenderDetail(plan, src.hdr.pixels.data(), residentDetail.data(), GpuMode::Force, &outcome) &&
+            outcome.executed, "resident detail executed");
+        require(hdrGpuRenderOutputSharpening(OutputSharpening::High, 96, 80, 4.0,
+            src.hdr.pixels.data(), residentSharp.data(), GpuMode::Force, &outcome) && outcome.executed,
+            "resident sharpen executed");
+
+        ScopedEnvVar forceBanded(budgetEnvName, "8192");
+        require(hdrGpuRenderDetail(plan, src.hdr.pixels.data(), bandedDetail.data(), GpuMode::Force, &outcome) &&
+            outcome.executed, "banded detail executed");
+        require(hdrGpuRenderOutputSharpening(OutputSharpening::High, 96, 80, 4.0,
+            src.hdr.pixels.data(), bandedSharp.data(), GpuMode::Force, &outcome) && outcome.executed,
+            "banded sharpen executed");
+
+        float maxDetailDiff = 0.0f;
+        float maxSharpDiff = 0.0f;
+        for (size_t i = 0; i < residentDetail.size(); ++i) {
+            maxDetailDiff = std::max({maxDetailDiff,
+                std::abs(residentDetail[i].r - bandedDetail[i].r),
+                std::abs(residentDetail[i].g - bandedDetail[i].g),
+                std::abs(residentDetail[i].b - bandedDetail[i].b)});
+            maxSharpDiff = std::max({maxSharpDiff,
+                std::abs(residentSharp[i].r - bandedSharp[i].r),
+                std::abs(residentSharp[i].g - bandedSharp[i].g),
+                std::abs(residentSharp[i].b - bandedSharp[i].b)});
+        }
+        require(maxDetailDiff == 0.0f,
+            "Detail resident-vs-banded must be bit-identical, got maxDiff=" + std::to_string(maxDetailDiff));
+        require(maxSharpDiff == 0.0f,
+            "OutputSharpen resident-vs-banded must be bit-identical, got maxDiff=" + std::to_string(maxSharpDiff));
+    }
+
+    // 2. Scaled 102 MP halo-to-budget ratio dispatch count:
+    //    800 x 600 clarity (halo = 4, 2*halo = 8 rows = 76800 B) under 80000 B budget (8 rows):
+    //    Old Metal/GLES halving collapsed to rows=1 (1200 dispatches); unified planner uses rows=8 (75 bands = 150 dispatches).
+    {
+        ScopedEnvVar budget(budgetEnvName, "80000");
+        constexpr int w = 800, h = 600;
+        std::vector<RGB> in(static_cast<size_t>(w) * h, RGB{0.25f, 0.35f, 0.45f});
+        std::vector<RGB> out(in.size());
+        HDRDetailOptions opts;
+        opts.clarity = 0.45f;
+        const HDRDetailPlan plan{opts, w, h, opts.halo(w, h), 0.0, 4.0};
+        const auto expected = sony2fuji::hdr::detail::planHdrHaloBands(
+            static_cast<uint32_t>(w), static_cast<uint32_t>(h), static_cast<uint32_t>(plan.halo),
+            sony2fuji::hdr::detail::makeHdrBandBudget(80000u, size_t(128u) << 20));
+        const uint64_t before = dispatchCounter();
+        HdrGpuOutcome outcome;
+        require(hdrGpuRenderDetail(plan, in.data(), out.data(), GpuMode::Force, &outcome) && outcome.executed,
+            "scaled clarity ratio detail executed");
+        const uint64_t dispatches = dispatchCounter() - before;
+        require(dispatches == expected.slices.size() * 2u && dispatches == 150u,
+            "Scaled clarity dispatch count mismatch: expected 150, got " + std::to_string(dispatches));
+    }
+
+    // 3. Scaled halo=1 OutputSharpen (400 x 300, rowBytes = 4800 B, budget = 24000 B -> 5 rows):
+    //    Old D3D11 did 60 dispatches (exceeding budget); old Metal/GLES halved to 150 dispatches;
+    //    unified planner uses fitRows = 5 - 2 = 3 -> exactly 100 dispatches strictly within budget.
+    {
+        ScopedEnvVar budget(budgetEnvName, "24000");
+        constexpr int w = 400, h = 300;
+        std::vector<RGB> in(static_cast<size_t>(w) * h, RGB{0.25f, 0.35f, 0.45f});
+        std::vector<RGB> out(in.size());
+        const uint64_t before = dispatchCounter();
+        HdrGpuOutcome outcome;
+        require(hdrGpuRenderOutputSharpening(OutputSharpening::High, w, h, 4.0,
+            in.data(), out.data(), GpuMode::Force, &outcome) && outcome.executed,
+            "scaled output sharpen executed");
+        const uint64_t dispatches = dispatchCounter() - before;
+        require(dispatches == 100u,
+            "Scaled output sharpen dispatch count mismatch: expected 100, got " + std::to_string(dispatches));
+    }
+
+    // 4. Real 102 MP (11648 x 8735) clarity (halo = 58) and OutputSharpen (halo = 1) under default 16 MiB band budget:
+    //    Old Metal collapsed clarity to ~5824 dispatches and output sharpen to ~146 dispatches;
+    //    old D3D11 ignored budget (146 clarity / 73 output sharpen).
+    //    Unified planner produces exactly 152 clarity dispatches (76 bands) and 75 output sharpen dispatches (75 bands).
+    {
+        constexpr int kW = 11648;
+        constexpr int kH = 8735;
+        std::vector<RGB> in(static_cast<size_t>(kW) * kH, RGB{0.25f, 0.35f, 0.45f});
+        for (int x = 0; x < kW; ++x) {
+            in[static_cast<size_t>(kH / 2) * kW + x] = RGB{0.75f, 0.65f, 0.55f};
+        }
+        std::vector<RGB> out(in.size());
+
+        HDRDetailOptions clarityOpts;
+        clarityOpts.clarity = 0.45f;
+        const HDRDetailPlan plan{clarityOpts, kW, kH, clarityOpts.halo(kW, kH), 0.0, 4.0};
+        require(plan.halo == 58, "102 MP clarity halo must be 58");
+
+        const uint64_t beforeClarity = dispatchCounter();
+        HdrGpuOutcome outcome;
+        require(hdrGpuRenderDetail(plan, in.data(), out.data(), GpuMode::Force, &outcome) && outcome.executed,
+            "102 MP clarity GPU detail executed: " + outcome.message);
+        const uint64_t clarityDispatches = dispatchCounter() - beforeClarity;
+        require(clarityDispatches == 152u,
+            "102 MP clarity expected exactly 152 dispatches (76 bands), got " + std::to_string(clarityDispatches));
+        require(std::isfinite(out[0].r) && std::isfinite(out[static_cast<size_t>(kH / 2) * kW + kW / 2].r),
+            "102 MP clarity output finite");
+
+        const uint64_t beforeSharp = dispatchCounter();
+        require(hdrGpuRenderOutputSharpening(OutputSharpening::High, kW, kH, 4.0,
+            in.data(), out.data(), GpuMode::Force, &outcome) && outcome.executed,
+            "102 MP output sharpen GPU executed: " + outcome.message);
+        const uint64_t sharpDispatches = dispatchCounter() - beforeSharp;
+        require(sharpDispatches == 75u,
+            "102 MP output sharpen expected exactly 75 dispatches (75 bands), got " + std::to_string(sharpDispatches));
+        std::cout << "PASS 102 MP (11648x8735) HDR GPU dispatch counts (clarity=" << clarityDispatches
+                  << ", output_sharpen=" << sharpDispatches << ")" << std::endl;
+    }
+}
 #endif
 
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
@@ -788,12 +917,16 @@ int main() {
         if (activeHdrGpuBackend() == HdrGpuBackend::D3D11) {
             testD3D11BandedParity();
             testD3D11Cancellation();
+            testHdrBandDispatchCounts("SONY2FUJI_D3D11_HDR_BUDGET_BYTES",
+                &sony2fuji::hdr::detail::d3d11HdrBandedDispatchCount);
         }
 #endif
 #if defined(__APPLE__) && defined(SONY2FUJI_ENABLE_METAL)
         if (activeHdrGpuBackend() == HdrGpuBackend::Metal) {
             testMetalBandedParity();
             testMetalCancellation();
+            testHdrBandDispatchCounts("SONY2FUJI_METAL_HDR_BUDGET_BYTES",
+                &sony2fuji::hdr::detail::metalHdrBandedDispatchCount);
         }
 #endif
         std::cout << "PASS hdr_gpu" << std::endl;

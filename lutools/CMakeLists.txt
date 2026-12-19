@@ -1095,6 +1095,14 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         SKIP_RETURN_CODE 77
         LABELS ${hdr_gpu_labels}
     )
+    rawlab_add_test(
+        NAME hdr_band_planner
+        SOURCES tests/hdr_band_planner_tests.cpp
+        INCLUDES src
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS hdr gpu ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
     if(APPLE OR WIN32 OR ANDROID)
         rawlab_add_test(
             NAME hdr_stream
