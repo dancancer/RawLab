@@ -97,6 +97,7 @@ set(CORE_SOURCES
     src/core/color_converter.cpp
     src/core/photo_color_hwy.cpp
     src/core/raw_processor.cpp
+    src/core/file_path.cpp
     src/core/image_encoder.cpp
     src/core/jpeg_size_estimate.cpp
     src/core/raw_focus_point.cpp
@@ -2502,6 +2503,18 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
             LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
     endif()
+    set(raw_open_dng_sdk_defines TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+    if(SONY2FUJI_ENABLE_DNGSDK)
+        list(APPEND raw_open_dng_sdk_defines SONY2FUJI_ENABLE_DNGSDK)
+    endif()
+    rawlab_add_test(
+        NAME raw_open_dng_sdk
+        SOURCES tests/raw_open_dng_sdk_tests.cpp
+        INCLUDES src third_party
+        DEFINES ${raw_open_dng_sdk_defines}
+        LIBRARIES sony2fuji_core
+        LABELS raw core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
     add_executable(highlight_regression tests/highlight_regression.cpp)
     add_executable(white_balance_tests tests/white_balance_tests.cpp)
     target_link_libraries(white_balance_tests sony2fuji_core)

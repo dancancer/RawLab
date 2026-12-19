@@ -739,8 +739,9 @@ Java_com_rawlab_android_engine_NativeProcessor_nativeExtractEmbeddedThumbnail(
         if (!input || !metaOut || env->GetArrayLength(metaOut) < 4) return nullptr;
         UtfChars path(env, input);
         if (!path.chars || !*path.chars) return nullptr;
-        auto raw = std::make_unique<LibRaw>();
-        if (sony2fuji::openRawFile(*raw, path.chars) != LIBRAW_SUCCESS) return nullptr;
+        sony2fuji::ScopedRaw scoped;
+        auto& raw = scoped.raw;
+        if (sony2fuji::openRawFile(*raw, path.chars, scoped.dngHost) != LIBRAW_SUCCESS) return nullptr;
         const int flip = raw->imgdata.sizes.flip;
         if (raw->unpack_thumb() != LIBRAW_SUCCESS) return nullptr;
         std::unique_ptr<libraw_processed_image_t, decltype(&LibRaw::dcraw_clear_mem)>

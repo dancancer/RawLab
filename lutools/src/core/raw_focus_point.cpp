@@ -1109,12 +1109,19 @@ RenderStatus inspectRawFocusPoint(const std::string& inputPath, RawFocusPointInf
         return RenderStatus::InvalidArgument;
     }
     try {
-        auto raw = std::make_unique<LibRaw>();
+        ScopedRaw scoped;
+        auto& raw = scoped.raw;
         RawTagCapture cap;
-        raw->set_makernotes_handler(&makernotesCallback, &cap);
-        raw->set_exifparser_handler(&exifCallback, &cap);
+        auto attachHandlers = [&](LibRaw& target) {
+            cap = RawTagCapture{};
+            target.set_makernotes_handler(&makernotesCallback, &cap);
+            target.set_exifparser_handler(&exifCallback, &cap);
+        };
+        attachHandlers(*raw);
 
-        const int code = openRawFile(*raw, inputPath);
+        RawOpenOptions openOpts;
+        openOpts.beforeRetry = attachHandlers;
+        const int code = openRawFile(*raw, inputPath, scoped.dngHost, openOpts);
         if (code != LIBRAW_SUCCESS) {
             if (code == LIBRAW_FILE_UNSUPPORTED && sniffReadableRasterSignature(inputPath)) {
                 outInfo.available = false;
