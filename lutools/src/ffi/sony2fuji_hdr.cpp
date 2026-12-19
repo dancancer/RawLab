@@ -50,12 +50,24 @@ void prepareOutput(sony2fuji_hdr_image_pair_v1* v) {
         fail(SONY2FUJI_HDR_REASON_INVALID_BUFFER, SONY2FUJI_HDR_FIELD_RESULT, "Release the previous HDR result first");
     clearOutput(v);
 }
+struct ThreadMemoryShortfall {
+    bool valid = false;
+    uint64_t neededBytes = 0;
+    uint64_t availableBytes = 0;
+};
+thread_local ThreadMemoryShortfall gLastMemoryShortfall;
+
 template <class Fn> sony2fuji_status boundary(sony2fuji_hdr_diagnostic_v1* diag, Fn fn) noexcept {
+    gLastMemoryShortfall = {};
     if (diag && (diag->version != 1 || diag->struct_size < sizeof(*diag))) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
     auto report = [&](uint32_t r, uint32_t f) { if (diag) { diag->reason = r; diag->field = f; } };
     try { fn(); report(0, 0); return SONY2FUJI_STATUS_OK; }
     catch (const ProcessingCancelled&) { report(0, 0); return SONY2FUJI_STATUS_CANCELLED; }
-    catch (const Error& e) { report(e.reason, e.field); return static_cast<sony2fuji_status>(e.status); }
+    catch (const Error& e) {
+        if (e.hasMemoryBudget) gLastMemoryShortfall = {true, e.neededBytes, e.availableBytes};
+        report(e.reason, e.field);
+        return static_cast<sony2fuji_status>(e.status);
+    }
     catch (const std::bad_alloc&) { report(SONY2FUJI_HDR_REASON_OUT_OF_MEMORY, SONY2FUJI_HDR_FIELD_RESULT); return SONY2FUJI_STATUS_OUT_OF_MEMORY; }
     catch (const std::invalid_argument&) { report(SONY2FUJI_HDR_REASON_INVALID_ARGUMENT, SONY2FUJI_HDR_FIELD_REQUEST); return SONY2FUJI_STATUS_INVALID_ARGUMENT; }
     catch (...) { report(SONY2FUJI_HDR_REASON_NONFINITE, SONY2FUJI_HDR_FIELD_RESULT); return SONY2FUJI_STATUS_PROCESSING_ERROR; }
@@ -1457,6 +1469,48 @@ void sony2fuji_hdr_release_pair(sony2fuji_hdr_image_pair_v1* image) {
     const size_t size = image->struct_size;
     hdr::releasePairRecord(image->owner_token);
     std::memset(image, 0, size);
+}
+
+int32_t sony2fuji_hdr_get_last_memory_shortfall(
+    uint64_t* out_needed_bytes,
+    uint64_t* out_available_bytes
+) {
+    if (!gLastMemoryShortfall.valid) {
+        if (out_needed_bytes) *out_needed_bytes = 0;
+        if (out_available_bytes) *out_available_bytes = 0;
+        return 0;
+    }
+    if (out_needed_bytes) *out_needed_bytes = gLastMemoryShortfall.neededBytes;
+    if (out_available_bytes) *out_available_bytes = gLastMemoryShortfall.availableBytes;
+    return 1;
+}
+
+sony2fuji_status sony2fuji_hdr_format_memory_pair(
+    uint64_t needed_bytes,
+    uint64_t available_bytes,
+    char* out_needed,
+    uint32_t needed_capacity,
+    char* out_available,
+    uint32_t available_capacity
+) {
+    if (!out_needed || !out_available || needed_capacity == 0 || available_capacity == 0) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    out_needed[0] = '\0';
+    out_available[0] = '\0';
+    try {
+        const auto formatted = hdr::formatMemoryPair(needed_bytes, available_bytes);
+        if (formatted.first.size() + 1 > needed_capacity || formatted.second.size() + 1 > available_capacity) {
+            return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+        }
+        std::memcpy(out_needed, formatted.first.c_str(), formatted.first.size() + 1);
+        std::memcpy(out_available, formatted.second.c_str(), formatted.second.size() + 1);
+        return SONY2FUJI_STATUS_OK;
+    } catch (const std::bad_alloc&) {
+        return SONY2FUJI_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return SONY2FUJI_STATUS_PROCESSING_ERROR;
+    }
 }
 
 sony2fuji_status sony2fuji_hdr_geometry_size_json(

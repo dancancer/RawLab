@@ -579,7 +579,37 @@ int main(int argc, const char* argv[]) {
         require(sony2fuji_hdr_probe(plain.u8string().c_str(),&info,&diagnostic)==SONY2FUJI_STATUS_UNSUPPORTED &&
             diagnostic.reason==SONY2FUJI_HDR_REASON_NOT_HDR,"ordinary SDR must have an explicit NOT_HDR result");
         try { sony2fuji::hdr::admitMemory(UINT64_MAX); require(false,"unbounded allocation admitted"); }
-        catch (const sony2fuji::hdr::Error& error) { require(error.status==sony2fuji::RenderStatus::OutOfMemory,"memory rejection has wrong status"); }
+        catch (const sony2fuji::hdr::Error& error) {
+            const std::string msg(error.what());
+            require(error.status==sony2fuji::RenderStatus::OutOfMemory &&
+                error.hasMemoryBudget && error.neededBytes==UINT64_MAX &&
+                error.neededBytes>error.availableBytes &&
+                msg.find("needs ")!=std::string::npos &&
+                msg.find("GiB")!=std::string::npos &&
+                msg.find("SDR export")!=std::string::npos &&
+                msg.find("smaller size")!=std::string::npos,
+                "memory rejection lacks needed/available counts or suggested actions");
+        }
+        {
+            constexpr uint64_t kMiB = 1024ull * 1024ull;
+            constexpr uint64_t kGiB = 1024ull * kMiB;
+            char neededBuf[64]{};
+            char availableBuf[64]{};
+            require(sony2fuji_hdr_format_memory_pair(
+                        768ull * kMiB, 512ull * kMiB,
+                        neededBuf, sizeof(neededBuf), availableBuf, sizeof(availableBuf)) == SONY2FUJI_STATUS_OK &&
+                    std::string(neededBuf) == "768 MiB" && std::string(availableBuf) == "512 MiB",
+                "portable memory formatter reports MiB values accurately");
+            require(sony2fuji_hdr_format_memory_pair(
+                        4ull * kGiB + 1ull, 4ull * kGiB,
+                        neededBuf, sizeof(neededBuf), availableBuf, sizeof(availableBuf)) == SONY2FUJI_STATUS_OK &&
+                    std::string(neededBuf) == "4097 MiB" && std::string(availableBuf) == "4096 MiB",
+                "portable memory formatter separates close GiB values");
+            uint64_t lastNeeded = 1, lastAvailable = 2;
+            require(sony2fuji_hdr_get_last_memory_shortfall(&lastNeeded, &lastAvailable) == 0 &&
+                    lastNeeded == 0 && lastAvailable == 0,
+                "portable memory shortfall getter returns 0 when no shortfall was recorded");
+        }
         if (argc==2) {
             options.intent=SONY2FUJI_INTENT_PREVIEW; options.long_edge=512;
             pair=init<sony2fuji_hdr_image_pair_v1>();

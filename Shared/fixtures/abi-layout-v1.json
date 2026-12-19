@@ -3570,6 +3570,18 @@
       "symbol": "sony2fuji_hdr_release_pair"
     },
     {
+      "name": "sony2fuji_hdr_get_last_memory_shortfall",
+      "return_type": "int32_t",
+      "params": ["uint64_t*", "uint64_t*"],
+      "symbol": "sony2fuji_hdr_get_last_memory_shortfall"
+    },
+    {
+      "name": "sony2fuji_hdr_format_memory_pair",
+      "return_type": "sony2fuji_status",
+      "params": ["uint64_t", "uint64_t", "char*", "uint32_t", "char*", "uint32_t"],
+      "symbol": "sony2fuji_hdr_format_memory_pair"
+    },
+    {
       "name": "sony2fuji_hdr_geometry_size_json",
       "return_type": "sony2fuji_status",
       "params": ["uint32_t", "uint32_t", "const sony2fuji_hdr_render_options_v1*", "const char*", "uint32_t*", "uint32_t*", "sony2fuji_hdr_diagnostic_v1*"],

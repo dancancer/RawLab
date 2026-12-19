@@ -851,7 +851,8 @@ static uint64_t availableMemory() {
 #else
     task_vm_info_data_t task{}; mach_msg_type_number_t count=TASK_VM_INFO_COUNT;
     if (task_info(mach_task_self(),TASK_VM_INFO,reinterpret_cast<task_info_t>(&task),&count)!=KERN_SUCCESS)
-        error(RenderStatus::OutOfMemory, kHdrReasonOutOfMemory, "Cannot determine HDR task memory budget");
+        error(RenderStatus::OutOfMemory, kHdrReasonOutOfMemory,
+            "Cannot determine HDR task memory budget; try SDR export or a smaller size");
     const uint64_t limit=NSProcessInfo.processInfo.physicalMemory/2;
     available=task.phys_footprint<limit ? limit-task.phys_footprint : 0;
 #endif
@@ -860,8 +861,9 @@ static uint64_t availableMemory() {
 
 void admitMemory(uint64_t additionalBytes) {
     const auto available = availableMemory();
-    if (additionalBytes > available * .65)
-        error(RenderStatus::OutOfMemory, kHdrReasonOutOfMemory, "HDR task exceeds current memory budget");
+    const double rawBudget = static_cast<double>(available) * .65;
+    if (additionalBytes > rawBudget)
+        throwOutOfMemory("HDR task", additionalBytes, static_cast<uint64_t>(rawBudget));
 }
 
 void admitStreamingMemory(uint64_t additionalBytes) {
@@ -870,8 +872,7 @@ void admitStreamingMemory(uint64_t additionalBytes) {
     const auto available = availableMemory();
     const auto reserve = std::max<uint64_t>(256ull << 20, available / 5);
     if (available < reserve || additionalBytes > available - reserve)
-        error(RenderStatus::OutOfMemory, kHdrReasonOutOfMemory,
-            "Streamed HDR codec exceeds current memory budget");
+        throwOutOfMemory("Streamed HDR export", additionalBytes, available > reserve ? available - reserve : 0);
 }
 
 namespace {

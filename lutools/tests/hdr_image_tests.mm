@@ -583,8 +583,65 @@ int main(int argc, const char* argv[]) {
                         sony2fuji::hdr::admitMemory(UINT64_MAX);
                         require(false,"unbounded HDR allocation admitted");
                     } catch (const sony2fuji::hdr::Error& error) {
-                        require(error.status==sony2fuji::RenderStatus::OutOfMemory && error.reason==SONY2FUJI_HDR_REASON_OUT_OF_MEMORY,
-                            "memory budget has no recoverable resource diagnostic");
+                        const std::string msg(error.what());
+                        require(error.status==sony2fuji::RenderStatus::OutOfMemory &&
+                            error.reason==SONY2FUJI_HDR_REASON_OUT_OF_MEMORY &&
+                            error.hasMemoryBudget && error.neededBytes==UINT64_MAX &&
+                            error.neededBytes>error.availableBytes &&
+                            msg.find("needs ")!=std::string::npos &&
+                            msg.find("GiB")!=std::string::npos &&
+                            msg.find("SDR export")!=std::string::npos &&
+                            msg.find("smaller size")!=std::string::npos,
+                            "memory budget error must state needed vs available memory and suggested actions");
+                    }
+                    try {
+                        sony2fuji::hdr::admitStreamingMemory(UINT64_MAX);
+                        require(false,"unbounded streamed HDR allocation admitted");
+                    } catch (const sony2fuji::hdr::Error& error) {
+                        const std::string msg(error.what());
+                        require(error.status==sony2fuji::RenderStatus::OutOfMemory &&
+                            error.reason==SONY2FUJI_HDR_REASON_OUT_OF_MEMORY &&
+                            error.hasMemoryBudget && error.neededBytes==UINT64_MAX &&
+                            error.neededBytes>error.availableBytes &&
+                            msg.find("needs ")!=std::string::npos &&
+                            msg.find("available")!=std::string::npos &&
+                            msg.find("SDR export")!=std::string::npos &&
+                            msg.find("smaller size")!=std::string::npos,
+                            "streamed memory budget error must state needed vs available memory and suggested actions");
+                    }
+                    {
+                        constexpr uint64_t kMiB = 1024ull * 1024ull;
+                        constexpr uint64_t kGiB = 1024ull * kMiB;
+                        char neededBuf[64]{};
+                        char availableBuf[64]{};
+                        require(sony2fuji_hdr_format_memory_pair(
+                                    6554ull * kMiB, 3994ull * kMiB,
+                                    neededBuf, sizeof(neededBuf), availableBuf, sizeof(availableBuf)) == SONY2FUJI_STATUS_OK &&
+                                std::string(neededBuf) == "6.4 GiB" && std::string(availableBuf) == "3.9 GiB",
+                            "memory formatter reports GiB values accurately");
+                        require(sony2fuji_hdr_format_memory_pair(
+                                    4ull * kGiB + 1ull, 4ull * kGiB,
+                                    neededBuf, sizeof(neededBuf), availableBuf, sizeof(availableBuf)) == SONY2FUJI_STATUS_OK &&
+                                std::string(neededBuf) == "4097 MiB" && std::string(availableBuf) == "4096 MiB",
+                            "memory formatter separates close GiB values in MiB");
+                        require(sony2fuji_hdr_format_memory_pair(
+                                    kGiB + 1ull, kGiB - 1ull,
+                                    neededBuf, sizeof(neededBuf), availableBuf, sizeof(availableBuf)) == SONY2FUJI_STATUS_OK &&
+                                std::string(neededBuf) == "1025 MiB" && std::string(availableBuf) == "1023 MiB",
+                            "memory formatter keeps units consistent near 1 GiB");
+                        require(sony2fuji_hdr_format_memory_pair(
+                                    512ull, 256ull,
+                                    neededBuf, sizeof(neededBuf), availableBuf, sizeof(availableBuf)) == SONY2FUJI_STATUS_OK &&
+                                std::string(neededBuf) == "1 MiB" && std::string(availableBuf) == "0 MiB",
+                            "memory formatter separates sub-MiB shortfalls");
+                        require(sony2fuji_hdr_format_memory_pair(
+                                    UINT64_MAX, kGiB,
+                                    neededBuf, 4, availableBuf, sizeof(availableBuf)) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+                            "memory formatter rejects undersized output buffer");
+                        uint64_t lastNeeded = 123, lastAvailable = 456;
+                        require(sony2fuji_hdr_get_last_memory_shortfall(&lastNeeded, &lastAvailable) == 0 &&
+                                lastNeeded == 0 && lastAvailable == 0,
+                            "memory shortfall getter returns 0 after non-OOM HDR calls");
                     }
                     const std::string legacyPath=std::string(TEST_FIXTURE_DIR)+"/hdr/apple-legacy-macos26.jpg";
                     auto legacyInfo=init<sony2fuji_hdr_source_info_v1>();
