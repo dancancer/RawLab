@@ -272,6 +272,7 @@ internal class EditorDocumentSession(
                         }
                         actions.finishAdjustmentClose()
                         actions.releaseDeferredCollections()
+                        actions.scheduleDetailIfNeeded()
                     }
                 }
             }
