@@ -544,9 +544,9 @@ private fun SettingLine(title: String, value: String) {
 @Composable
 internal fun BatchThumbnail(storage: PhotoStorage, uri: String?, file: java.io.File) {
     val thumbnail by produceState<android.graphics.Bitmap?>(null, uri) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            uri?.let { storage.thumbnail(Uri.parse(it)) } ?: readSourceThumbnail(file, ::orientedExifThumbnail)
-        }
+        value = uri?.let {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { storage.thumbnail(Uri.parse(it)) }
+        } ?: readSourceThumbnail(file, ::orientedExifThumbnail)
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         thumbnail?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
@@ -555,9 +555,20 @@ internal fun BatchThumbnail(storage: PhotoStorage, uri: String?, file: java.io.F
 }
 
 // 没有相册 URI 时从源文件的 EXIF 取内嵌缩略图。源文件可能是很大的 RAW，经有上限的入口读取；
-// 缩略图字节要在文件仍打开时取，所以转换放在 SourceExif.read 的回调里。读不出来就显示占位图标。
-internal fun <T> readSourceThumbnail(file: java.io.File, convert: (androidx.exifinterface.media.ExifInterface) -> T?): T? =
-    runCatching { com.rawlab.android.format.SourceExif.read(file, "batchThumbnail") { convert(it) } }.getOrNull()
+// 缩略图字节要在文件仍打开时取，所以转换放在 SourceExif.read 的回调里。列表项划走取消协程时
+// 通过 runInterruptible 中断排队等待，不再继续大文件读取；其余读取失败显示占位图标。
+internal suspend fun <T> readSourceThumbnail(
+    file: java.io.File,
+    convert: (androidx.exifinterface.media.ExifInterface) -> T?,
+): T? = kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+    try {
+        com.rawlab.android.format.SourceExif.read(file, "batchThumbnail") { convert(it) }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (_: Throwable) {
+        null
+    }
+}
 
 private fun orientedExifThumbnail(exif: androidx.exifinterface.media.ExifInterface): android.graphics.Bitmap? {
     val original = exif.thumbnailBitmap ?: return null

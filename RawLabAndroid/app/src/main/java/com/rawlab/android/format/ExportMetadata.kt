@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import androidx.exifinterface.media.ExifInterface.*
 import com.rawlab.android.diagnostics.DiagnosticRegistry
+import kotlinx.coroutines.CancellationException
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
@@ -136,6 +137,8 @@ internal object ExportMetadata {
     internal fun readSource(input: File, read: (File) -> SourceTags = { SourceExif.readTags(it, "export") }): SourceTags? =
         try {
             read(input)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Throwable) {
             Log.w(TAG, "Exporting without source capture metadata: ${error.javaClass.simpleName}")
             DiagnosticRegistry.peek()?.recordError(
