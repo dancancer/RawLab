@@ -83,7 +83,7 @@ class ClassificationTests(unittest.TestCase):
                      "tools/camera-transfer/cmd/rawlab-camera/main.go",
                      "tools/mcp/README.md", "tools/mcp/src/rawlab_mcp/server.py",
                      ".github/PULL_REQUEST_TEMPLATE.md",
-                     ".github/CODEOWNERS", ".github/ISSUE_TEMPLATE/bug.yml",
+                     ".github/ISSUE_TEMPLATE/bug.yml",
                      "lutools/README.md", "lutools/PROJECT_SUMMARY.md", "lutools/docs/color-contract.md",
                      "lutools/platform/ios/README.md",
                      "lutools/tools/dualdn/README.md", "lutools/x3f-bridge/README.md",
@@ -1002,7 +1002,7 @@ class D3D11ShaderSelectionTests(unittest.TestCase):
             # 名字不含 shader，但被测试编译：HLSL 前缀和 cbuffer 反射核对的 FilterParams 在这里。
             "lutools/src/gpu/d3d11_photo.h": True,
             "lutools/src/gpu/compute_denoise.h": True,
-            # 其余只认 CODEOWNERS 同款 `*shader*` 直属文件：引擎源码、子目录和说明文件都不加这一项。
+            # 其余只认 high_risk_paths.py 同款 `*shader*` 直属文件：引擎源码、子目录和说明文件都不加这一项。
             "lutools/src/gpu/d3d11_photo.cpp": False,
             "lutools/src/analog/gpu/d3d11_analog.cpp": False,
             "lutools/src/gpu/nested/extra_shader.h": False,

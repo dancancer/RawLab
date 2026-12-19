@@ -1,16 +1,16 @@
 # `lutools` 8-Layer Unidirectional Architecture & Decoupling Spec
 
 > **Baseline**: `origin/development` @ `d3d64356f` (PR #1002)
-> **Scope**: `lutools/src/` (425 files = 424 C/C++/ObjC++ source & header files + `analog/CMakeLists.txt`)
+> **Scope**: `lutools/src/` (426 files = 425 C/C++/ObjC++ source & header files + `analog/CMakeLists.txt`)
 > **Verification script**: `python3 lutools/tools/verify_arch_dag_map.py`
 
-This document defines the target 8-layer unidirectional `#include` DAG for `lutools/src/`, the independent `analog/` plugin boundary, the four decoupling sinks (`Sink 1..4`) plus intra-`core/` splits required to reach zero cycles, the complete 425-file `git mv` mapping table, and the repo-wide path-sync inventory for `PR-6A` and `PR-7`.
+This document defines the target 8-layer unidirectional `#include` DAG for `lutools/src/`, the independent `analog/` plugin boundary, the four decoupling sinks (`Sink 1..4`) plus intra-`core/` splits required to reach zero cycles, the complete 426-file `git mv` mapping table, and the repo-wide path-sync inventory for `PR-6A` and `PR-7`.
 
 ---
 
 ## 1. Verified Current `#include` Baseline (`d3d64356f`)
 
-Current `lutools/src/` layout holds 425 files across 7 flat directories: `core/` (242), `gpu/` (81), `ai/` (37), `ffi/` (25), `analog/` (17: 16 code + 1 `CMakeLists.txt`), `platform/` (15), `cli/` (8).
+Current `lutools/src/` layout holds 426 files across 7 flat directories: `core/` (243), `gpu/` (81), `ai/` (37), `ffi/` (25), `analog/` (17: 16 code + 1 `CMakeLists.txt`), `platform/` (15), `cli/` (8).
 
 Automated static scanning (`lutools/tools/verify_arch_dag_map.py`) confirms 5 cross-directory cycle / layer-skip clusters on `d3d64356f`:
 
@@ -40,7 +40,7 @@ flowchart TD
     L6 --> L3["Layer 3: codecs/ (47 files)"]
     L5 --> L4
     L5 --> L2["Layer 2: platform/ (8 files)"]
-    L5 --> L1["Layer 1: base/ (23 files)"]
+    L5 --> L1["Layer 1: base/ (24 files)"]
     AN --> GPUC["backends/gpu/common/"]
     AN --> L1
     AN --> INC
@@ -57,7 +57,7 @@ flowchart TD
 
 | Layer / Module | Target Files | Allowed `#include` Targets | Explicitly Forbidden |
 | --- | --- | --- | --- |
-| **Layer 1: `base/`** | 23 | `include/`, `base/`, C++17 STL / OS threads | `platform/`, `codecs/`, `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/`, GPU/codec SDKs |
+| **Layer 1: `base/`** | 24 | `include/`, `base/`, C++17 STL / OS threads | `platform/`, `codecs/`, `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/`, GPU/codec SDKs |
 | **Layer 2: `platform/`** | 8 | `include/`, `base/`, `platform/` | `codecs/`, `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
 | **Layer 3: `codecs/`** | 47 | `include/`, `base/`, `platform/`, `codecs/` | `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
 | **Layer 4: `domain/`** | 129 | `include/`, `base/`, `platform/`, `codecs/` (metadata/format types only), `domain/` | `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
@@ -154,9 +154,9 @@ flowchart TD
 
 ---
 
-## 4. Complete File-by-File `git mv` Mapping Table (425 Files)
+## 4. Complete File-by-File `git mv` Mapping Table (426 Files)
 
-Every file currently under `lutools/src/` (424 code files + `analog/CMakeLists.txt` = 425 files) is mapped below 1-to-1.
+Every file currently under `lutools/src/` (425 code files + `analog/CMakeLists.txt` = 426 files) is mapped below 1-to-1.
 
 | Current Path | Target Path | Layer | Notes |
 | --- | --- | --- | --- |
@@ -250,6 +250,7 @@ Every file currently under `lutools/src/` (424 code files + `analog/CMakeLists.t
 | `lutools/src/core/cpu_executor.h` | `lutools/src/base/cpu_executor.h` | Layer 1 (`base`) | Sink from core/: bounded thread-pool executor |
 | `lutools/src/core/dcp_compiler.cpp` | `lutools/src/domain/color/dcp_compiler.cpp` | Layer 4 (`domain`) | Native .rlook DCP compiler |
 | `lutools/src/core/dcp_look.cpp` | `lutools/src/domain/color/dcp_look.cpp` | Layer 4 (`domain`) | Native DCP look evaluator |
+| `lutools/src/core/demosaic_counter.h` | `lutools/src/base/demosaic_counter.h` | Layer 1 (`base`) | Thread-local demosaic counter scope (shared by codecs & pipeline) |
 | `lutools/src/core/denoise_tiling.h` | `lutools/src/domain/effects/denoise_tiling.h` | Layer 4 (`domain`) | Denoise tile geometry helper |
 | `lutools/src/core/diagnostics.cpp` | `lutools/src/domain/store/diagnostics.cpp` | Layer 4 (`domain`) | Sanitized diagnostic bundle writer |
 | `lutools/src/core/diagnostics.h` | `lutools/src/domain/store/diagnostics.h` | Layer 4 (`domain`) | Sanitized diagnostic bundle writer |

@@ -90,7 +90,7 @@ RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + 阿�
   - [scripts/specs/generate.py](../../scripts/specs/generate.py)
   - [scripts/version/generate.py](../../scripts/version/generate.py)
 - **CI 静态契约测试**：`scripts/ci/test_*.py`（`079a60a7b` 快照共 42 套；工作流定义见 [.github/workflows/ci.yml](../../.github/workflows/ci.yml)），覆盖 ABI 冻结、单参数通道、字段规格棘轮（`divergence_policy`）、MCP 协议与跨端锁一致性、相对链接完整性（`test_doc_links.py`）、iOS InfoPlist 本地化、仓库卫生与 Apple shell 脚本归属清单（[apple-shell-manifest.json](../../scripts/ci/apple-shell-manifest.json)，76 条目）。
-- **高风险路径审批**：触及 [.github/CODEOWNERS](../../.github/CODEOWNERS) 所列路径的 PR 强制要求绑定当前 head/base SHA 的独立 / carbon 复核。
+- **高风险路径审批**：触及 [high_risk_paths.py](../../scripts/ci/high_risk_paths.py) 所列路径的 PR 受 `R-GOV-1`（`test_contract_monotonicity.py`）约束，并强制要求绑定当前 head/base SHA 的 `/interrogate` 独立 / carbon 复核。
 
 ## 6. 权威文档索引
 

@@ -5,7 +5,7 @@ Cross-platform RAW/photo editor (`lutools` C++17 core, `Shared/RawLabKit` Swift,
 ## Authorization & Governance
 
 - Obtain explicit user approval before: `git push`, creating/merging PRs, tagging, uploading packages, creating Releases, signing/deploying, `force-push` on shared branches, or modifying `Shared/specs/` `divergence_policy`, relaxing complexity/line limits, or altering/deleting `scripts/ci/` contract assertions.
-- PRs touching paths in [.github/CODEOWNERS](.github/CODEOWNERS) require independent/carbon review bound to the current head/base SHAs (see [integration-workflow.md](docs/process/integration-workflow.md)).
+- PRs touching high-risk paths in [high_risk_paths.py](scripts/ci/high_risk_paths.py) require `R-GOV-1` (`test_contract_monotonicity.py`) and `/interrogate` adversarial / independent review bound to the current head/base SHAs (see [integration-workflow.md](docs/process/integration-workflow.md)).
 - Strictly separate locally executed checks, Hosted CI checks, static checks, and pending physical device/GPU verification. `xcodebuild ... build-for-testing` compiles without running UI tests.
 
 ## Gitflow & Workspace
