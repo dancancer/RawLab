@@ -4,9 +4,7 @@
 
 ---
 
-## 1. 本机私有配置约定与标准产物清单
-
-### 先决条件（本机私有配置，权限 `600`，严禁入库）
+## 1. 本机私有配置约定（权限 `600`，严禁入库）
 
 1. **环境变量配置**：`"$HOME/.config/rawlab/release-env.sh"`（仅存路径、公开身份与 SHA-256 指纹，无明文口令/私钥）。在 `set +x` 下 `source` 加载，导出：
    - macOS：`RAWLAB_CODESIGN_IDENTITY`、`RAWLAB_CODESIGN_KEYCHAIN`、`RAWLAB_CODESIGN_KEYCHAIN_PW_FILE`、`RAWLAB_UPDATE_CERTIFICATE_SHA256`、`RAWLAB_SPARKLE_PUBLIC_KEY`、`RAWLAB_SPARKLE_CACHE`、`SPARKLE_BIN`、`SPARKLE_PRIVATE_KEY_FILE`、`RAWLAB_ONNXRUNTIME_ROOT`（若仍导出 `RAWLAB_DUALDN_MODEL_DIR`，仅用于构建期校验，不打包进正式包）。
@@ -17,7 +15,9 @@
    - 严禁读取、打印或复制任何口令文件与私钥明文；仅传文件路径或在 `set +x` 下读取解锁；Windows 私钥仅在签名瞬间传入并在 `try { ... } finally { Remove-Item ... -Force }` 中销毁且核对 `Test-Path` 为 `False`。
    - GitHub 操作统一使用 `GH_TOKEN="$(gh auth token --user dancancer)"`。
 
-### 标准产物清单（13 个文件，不多不少）
+---
+
+## 2. 标准产物清单（13 个文件，不多不少）
 
 | 序号 | 文件名 | 说明 |
 | :---: | :--- | :--- |
@@ -42,7 +42,7 @@
 
 ---
 
-## 2. 如何隔离打包工作区并完成发版前快检
+## 3. 如何隔离打包工作区并完成发版前快检
 
 1. **检出目标 Tag 到独立 worktree 并验证版本**（不污染主工作区及未跟踪目录如 `release-artifacts/`）：
 
@@ -77,11 +77,11 @@
 
 ---
 
-## 3. 如何执行全平台打包、签名与真机硬件门禁
+## 4. 如何执行全平台打包、签名与真机硬件门禁
 
 ### 4.1 macOS（`arm64` + `x86_64`）
 
-详细架构与签名细节见 [desktop-release.md](desktop-release.md#macos) 与 [macOS 文档](../../RawLabMac/README.md)。
+详细架构与签名细节见 [desktop-release.md](desktop-release.md#2-macos-how-to-build-sign-and-generate-appcasts) 与 [macOS 文档](../../RawLabMac/README.md)。
 
 1. **加载环境并解锁钥匙串**（在 `set +x` 下执行 `source "$HOME/.config/rawlab/release-env.sh"` 并解锁 `$RAWLAB_CODESIGN_KEYCHAIN`）。
 2. **构建并签名 `arm64`**（使用独立 `RAWLAB_BUILD_DIR`）：
@@ -226,7 +226,7 @@
 
 ---
 
-## 4. 如何生成证明、上架 Draft 并完成发布后线上验签
+## 5. 如何生成证明、上架 Draft 并完成发布后线上验签
 
 1. **生成来源证明与校验和清单**：
    - 在 `$DIST/BUILD-PROVENANCE.json` 如实记录本机/远端实测项、Hosted CI 与未覆盖物理硬件项；
