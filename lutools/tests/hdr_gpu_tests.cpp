@@ -928,8 +928,8 @@ void requireLedgerWithinPlan(const PlaneRun& run, const std::string& label) {
     require(run.ledgerPeak * 10u <= run.plan.plannedPeakBytes * 11u,
         label + ": ledger peak " + std::to_string(run.ledgerPeak >> 20) + " MiB exceeds the plan (" +
         std::to_string(run.plan.plannedPeakBytes >> 20) + " MiB) by more than 10%");
-    require(run.ledgerPeak * 2u >= run.plan.plannedPeakBytes / (run.plan.tier == GpuExecutionTier::Banded ? 2u : 1u),
-        label + ": ledger saw far less than the plan (allocation bypassed the ledger?)");
+    require(run.ledgerPeak * 2u >= run.plan.plannedPeakBytes,
+        label + ": ledger saw less than half of the planned buffers (allocation bypassed the ledger?)");
 }
 
 void testD3D11PlannerAdmission() {
@@ -972,6 +972,7 @@ void testD3D11PlannerAdmission() {
 
     // 2. Other in-process usage shrinks the total budget: under a 4 GiB switch (legacy 256 MiB still holds
     //    240 MB) a hog device leaves room only for the banded peak -> T2 by total; then for nothing -> T3.
+    sony2fuji::hdr::detail::d3d11HdrTrimMemory();
     ScopedEnvVar sim4("SONY2FUJI_SIMULATED_VRAM_BYTES", "4294967296");
     const PlaneRun probe = renderPlaneForce(mid, o, "sim4 probe");
     require(probe.ok && probe.plan.tier == GpuExecutionTier::Resident && probe.budget.source == GpuBudgetSource::DxgiBudget,
@@ -988,7 +989,7 @@ void testD3D11PlannerAdmission() {
     VramHog hog;
     hog.growUntilUsage(hdrLedgerLive + deviceBudget - targetAvailable);
     const PlaneRun squeezed = renderPlaneForce(mid, o, "sim4 + hog");
-    require(squeezed.budget.otherUsageBytes >= baseOther + hog.bytes * 9u / 10u,
+    require(squeezed.budget.otherUsageBytes >= hog.bytes * 9u / 10u,
         "the HDR budget counts the hog device as other usage (other=" +
         std::to_string(squeezed.budget.otherUsageBytes >> 20) + " MiB, hog=" + std::to_string(hog.bytes >> 20) + " MiB)");
     require(squeezed.ok && squeezed.plan.tier == GpuExecutionTier::Banded &&

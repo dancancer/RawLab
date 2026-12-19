@@ -596,8 +596,8 @@ inline HdrBandPlan planHdrGeomBands(const HdrGeomGpuParams& gp, const HdrBandBud
 
 // ---- #933 G6: footprint handed to the shared GPU planner (core/gpu_execution_plan.h) ----
 // The banded side is the peak of the band buffers one entry point (or, for the plane pipeline, its
-// largest stage) holds at once. ensureStructured grows a band buffer by creating the new one before
-// the old one is released, so the peak adds the largest buffer once more. Every figure also carries
+// largest stage) holds at once. Banded stages pre-size to maxSrcRows/maxDstRows on the first band and
+// flush between stages so deferred D3D11 destruction does not stack stages. Every figure also carries
 // kHdrFixedDeviceBytes (look table, constant buffers, flags, histogram).
 
 inline constexpr uint64_t kHdrNoBandPlan = UINT64_MAX;  // band plan invalid: no banded tier
@@ -614,7 +614,6 @@ inline HdrBandBuffers hdrBandBuffers(std::initializer_list<uint64_t> buffers) no
         out.peakBytes += bytes;
         out.largestBytes = std::max(out.largestBytes, bytes);
     }
-    out.peakBytes += out.largestBytes;
     return out;
 }
 

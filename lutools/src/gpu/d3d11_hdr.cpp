@@ -475,9 +475,11 @@ void runD3D11DetailBanded(
     runHdrBandedSpatial(
         plan, input, w, output, w, throwD3D11BandLimit,
         [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
-            ensureStructured(ctx.device.Get(), bandSrc, srcPixels, sizeof(RGB), false);
-            ensureStructured(ctx.device.Get(), bandStops, srcPixels, sizeof(float), true);
-            ensureStructured(ctx.device.Get(), bandDst, dstPixels, sizeof(RGB), true);
+            const size_t maxSrcPixels = std::max(srcPixels, static_cast<size_t>(plan.maxSrcRows) * w);
+            const size_t maxDstPixels = std::max(dstPixels, static_cast<size_t>(plan.maxDstRows) * w);
+            ensureStructured(ctx.device.Get(), bandSrc, maxSrcPixels, sizeof(RGB), false);
+            ensureStructured(ctx.device.Get(), bandStops, maxSrcPixels, sizeof(float), true);
+            ensureStructured(ctx.device.Get(), bandDst, maxDstPixels, sizeof(RGB), true);
             uploadBufferBytes(ctx.context.Get(), bandSrc, srcPtr, srcPixels * sizeof(RGB));
 
             {
@@ -521,8 +523,10 @@ void runD3D11OutputSharpenBanded(
     runHdrBandedSpatial(
         plan, input, w, output, w, throwD3D11BandLimit,
         [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
-            ensureStructured(ctx.device.Get(), bandSrc, srcPixels, sizeof(RGB), false);
-            ensureStructured(ctx.device.Get(), bandDst, dstPixels, sizeof(RGB), true);
+            const size_t maxSrcPixels = std::max(srcPixels, static_cast<size_t>(plan.maxSrcRows) * w);
+            const size_t maxDstPixels = std::max(dstPixels, static_cast<size_t>(plan.maxDstRows) * w);
+            ensureStructured(ctx.device.Get(), bandSrc, maxSrcPixels, sizeof(RGB), false);
+            ensureStructured(ctx.device.Get(), bandDst, maxDstPixels, sizeof(RGB), true);
             uploadBufferBytes(ctx.context.Get(), bandSrc, srcPtr, srcPixels * sizeof(RGB));
 
             ID3D11ShaderResourceView* srvs[4]{bandSrc.srv.Get(), nullptr, nullptr, nullptr};
@@ -617,8 +621,10 @@ void runD3D11GeomBanded(
     runHdrBandedSpatial(
         plan, input, srcW, output, dstW, throwD3D11BandLimit,
         [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
-            ensureStructured(ctx.device.Get(), bandSrc, srcPixels, sizeof(RGB), false);
-            ensureStructured(ctx.device.Get(), bandDst, dstPixels, sizeof(RGB), true);
+            const size_t maxSrcPixels = std::max(srcPixels, static_cast<size_t>(plan.maxSrcRows) * srcW);
+            const size_t maxDstPixels = std::max(dstPixels, static_cast<size_t>(plan.maxDstRows) * dstW);
+            ensureStructured(ctx.device.Get(), bandSrc, maxSrcPixels, sizeof(RGB), false);
+            ensureStructured(ctx.device.Get(), bandDst, maxDstPixels, sizeof(RGB), true);
             uploadBufferBytes(ctx.context.Get(), bandSrc, srcPtr, srcPixels * sizeof(RGB));
 
             ID3D11ShaderResourceView* srvs[4]{bandSrc.srv.Get(), nullptr, nullptr, nullptr};
@@ -653,8 +659,10 @@ void runD3D11ResampleHBanded(
     runHdrBandedSpatial(
         plan, input, srcW, output, dstW, throwD3D11BandLimit,
         [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
-            ensureStructured(ctx.device.Get(), bandSrc, srcPixels, sizeof(RGB), false);
-            ensureStructured(ctx.device.Get(), bandDst, dstPixels, sizeof(RGB), true);
+            const size_t maxSrcPixels = std::max(srcPixels, static_cast<size_t>(plan.maxSrcRows) * srcW);
+            const size_t maxDstPixels = std::max(dstPixels, static_cast<size_t>(plan.maxDstRows) * dstW);
+            ensureStructured(ctx.device.Get(), bandSrc, maxSrcPixels, sizeof(RGB), false);
+            ensureStructured(ctx.device.Get(), bandDst, maxDstPixels, sizeof(RGB), true);
             uploadBufferBytes(ctx.context.Get(), bandSrc, srcPtr, srcPixels * sizeof(RGB));
 
             ID3D11ShaderResourceView* srvs[4]{bandSrc.srv.Get(), nullptr, nullptr, nullptr};
@@ -689,8 +697,10 @@ void runD3D11ResampleVBanded(
     runHdrBandedSpatial(
         plan, input, dstW, output, dstW, throwD3D11BandLimit,
         [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
-            ensureStructured(ctx.device.Get(), bandSrc, srcPixels, sizeof(RGB), false);
-            ensureStructured(ctx.device.Get(), bandDst, dstPixels, sizeof(RGB), true);
+            const size_t maxSrcPixels = std::max(srcPixels, static_cast<size_t>(plan.maxSrcRows) * dstW);
+            const size_t maxDstPixels = std::max(dstPixels, static_cast<size_t>(plan.maxDstRows) * dstW);
+            ensureStructured(ctx.device.Get(), bandSrc, maxSrcPixels, sizeof(RGB), false);
+            ensureStructured(ctx.device.Get(), bandDst, maxDstPixels, sizeof(RGB), true);
             uploadBufferBytes(ctx.context.Get(), bandSrc, srcPtr, srcPixels * sizeof(RGB));
 
             ID3D11ShaderResourceView* srvs[4]{bandSrc.srv.Get(), nullptr, nullptr, nullptr};
@@ -724,8 +734,10 @@ void runD3D11EffectsBanded(
     runHdrBandedSpatial(
         plan, input, w, output, w, throwD3D11BandLimit,
         [&](const HdrBandSlice& slice, const RGB* srcPtr, size_t srcPixels, RGB* dstPtr, size_t dstPixels) {
-            ensureStructured(ctx.device.Get(), bandSrc, srcPixels, sizeof(RGB), false);
-            ensureStructured(ctx.device.Get(), bandDst, dstPixels, sizeof(RGB), true);
+            const size_t maxSrcPixels = std::max(srcPixels, static_cast<size_t>(plan.maxSrcRows) * w);
+            const size_t maxDstPixels = std::max(dstPixels, static_cast<size_t>(plan.maxDstRows) * w);
+            ensureStructured(ctx.device.Get(), bandSrc, maxSrcPixels, sizeof(RGB), false);
+            ensureStructured(ctx.device.Get(), bandDst, maxDstPixels, sizeof(RGB), true);
             uploadBufferBytes(ctx.context.Get(), bandSrc, srcPtr, srcPixels * sizeof(RGB));
 
             ID3D11ShaderResourceView* srvs[4]{bandSrc.srv.Get(), nullptr, nullptr, nullptr};
@@ -824,31 +836,38 @@ void runD3D11PlanePipeline(
             D3D11Buffer& lutBuf_;
             bool edit(const ImageData& src, const HdrGpuRenderPlan& p, RGB* dst, float* peak, const HdrBandBudget& b) {
                 runD3D11EditBanded(ctx_, src, p, lutBuf_, dst, peak, b);
+                ctx_.context->Flush();  // Drain deferred buffer destruction before the next stage allocates.
                 return true;
             }
             bool geom(const RGB* src, RGB* dst, const HdrGeomGpuParams& gp, const HdrBandBudget& b) {
                 runD3D11GeomBanded(ctx_, src, dst, gp, b);
+                ctx_.context->Flush();
                 return true;
             }
             bool resampleH(const RGB* src, RGB* dst, const HdrResampleGpuParams& rp, const HdrBandBudget& b) {
                 runD3D11ResampleHBanded(ctx_, src, dst, rp, b);
+                ctx_.context->Flush();
                 return true;
             }
             bool resampleV(const RGB* src, RGB* dst, const HdrResampleGpuParams& rp, const HdrBandBudget& b) {
                 runD3D11ResampleVBanded(ctx_, src, dst, rp, b);
+                ctx_.context->Flush();
                 return true;
             }
             bool detail(const RGB* src, RGB* dst, int w, int h, const HDRDetailOptions& d,
                         const float* veil, float peakLimit, const HdrBandBudget& b) {
                 runD3D11DetailBanded(ctx_, src, dst, w, h, d, veil, peakLimit, b);
+                ctx_.context->Flush();
                 return true;
             }
             bool effects(const RGB* src, RGB* dst, const HdrEffectsGpuParams& fx, const HdrBandBudget& b) {
                 runD3D11EffectsBanded(ctx_, src, dst, fx, b);
+                ctx_.context->Flush();
                 return true;
             }
             bool outputSharpen(const RGB* src, RGB* dst, int w, int h, const HdrDetailGpuParams& dp, const HdrBandBudget& b) {
                 runD3D11OutputSharpenBanded(ctx_, src, dst, w, h, dp, b);
+                ctx_.context->Flush();
                 return true;
             }
         } ops{ctx, lutBuf};
