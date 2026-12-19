@@ -811,6 +811,7 @@
     "明度锐化": "Netteté de luminance",
     "明度：从暗到亮。": "Luminosité : du sombre au clair.",
     "明暗": "Tons",
+    "显存不足，Direct3D 11 各执行层级都放不下": "Mémoire vidéo insuffisante pour tout niveau d’exécution Direct3D 11",
     "显影强度": "Intensité d’émulsion",
     "显示/隐藏": "Afficher / Masquer",
     "显示图像": "Image affichée",

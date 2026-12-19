@@ -248,6 +248,8 @@ struct D3D11PhotoRenderer::Impl {
     // 保持“单个缓冲超过一个分带就分带”的旧语义。
     GpuMemoryBudget budget = defaultD3D11MemoryBudget(kPhotoTileBytes);
     GpuExecutionPlan lastPlan{};
+    bool lastPlanValid = false;      // 本次渲染已经算出 lastPlan
+    uint32_t deviceOomTierMask = 0;  // SONY2FUJI_SIMULATED_DEVICE_OOM_TIERS（#933 G5 回归开关）
     GpuMemoryLedger* ledger = nullptr;
     ComPtr<IDXGIAdapter1> budgetAdapter;  // 建设备用的硬件适配器；WARP 测试构建为空，沿用默认预算
 
@@ -361,7 +363,16 @@ struct D3D11PhotoRenderer::Impl {
             D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS, checked);
         checked(device->CreateComputeShader(bytecode.data(), bytecode.size(), nullptr, &outShader));
     }
+    // #933 G5 回归开关：计划层级在 SONY2FUJI_SIMULATED_DEVICE_OOM_TIERS 里时，照片缓冲的每次分配（含复用）
+    // 都按设备显存不足（E_OUTOFMEMORY）失败，走真实的降级重试路径。
+    void simulateDeviceOom() const {
+        if (deviceOomTierMask != 0u && lastPlanValid &&
+            ((deviceOomTierMask >> static_cast<unsigned>(lastPlan.tier)) & 1u) != 0u) {
+            checked(E_OUTOFMEMORY);
+        }
+    }
     void allocateRawBytes(Buffer& buffer, size_t totalBytes) {
+        simulateDeviceOom();
         const size_t totalWords = std::max<size_t>(1u, (totalBytes + 3u) / 4u);
         if (totalWords > std::numeric_limits<UINT>::max() / 4u) throw GpuCapabilityLimitError("GPU buffer too large");
         const size_t bytes = totalWords * 4u;
@@ -387,6 +398,7 @@ struct D3D11PhotoRenderer::Impl {
         buffer.stride = 4u;
     }
     void allocateTyped(Buffer& buffer, size_t count, size_t stride, bool writable) {
+        simulateDeviceOom();
         if (!count || count > std::numeric_limits<UINT>::max() / stride) throw GpuCapabilityLimitError("GPU buffer too large");
         const auto bytes = count * stride;
         if (buffer.bytes >= bytes && buffer.stride == stride && (!writable || buffer.uav)) return;
@@ -2607,7 +2619,7 @@ GpuRenderOutcome D3D11PhotoRenderer::renderWithOutcome(const GpuSourceSpan& inpu
     const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output) {
     GpuRenderOutcome outcome;
     try {
-        (void)renderImpl(input, inputSpace, params, width, height, revision, output, outcome);
+        (void)renderWithTierRetries(input, inputSpace, params, width, height, revision, output, outcome);
     } catch (const std::bad_alloc& error) {
         outcome = {GpuFailureKind::OutOfMemory, GpuBackendFault::DeviceError, error.what()};
         OutputDebugStringA(outcome.message.c_str());
@@ -2628,7 +2640,48 @@ GpuRenderOutcome D3D11PhotoRenderer::renderToSurface(const GpuSourceSpan& input,
 bool D3D11PhotoRenderer::render(const ImageData& input, ColorSpace inputSpace,
     const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output) {
     GpuRenderOutcome outcome;
-    return renderImpl(GpuSourceSpan::fromImageData(input), inputSpace, params, width, height, revision, output, outcome);
+    return renderWithTierRetries(GpuSourceSpan::fromImageData(input), inputSpace, params, width, height, revision,
+        output, outcome);
+}
+
+bool D3D11PhotoRenderer::renderWithTierRetries(const GpuSourceSpan& input, ColorSpace inputSpace,
+    const RenderParams& params, uint32_t width, uint32_t height, uint64_t revision, ImageData& output,
+    GpuRenderOutcome& outcome) {
+    lastReport_ = {};
+    deviceOomTierMask_ = simulatedDeviceOomTierMask();
+    bool rendered = false;
+    bool planned = false;
+    std::string lastOomMessage;
+    const GpuTierRetryResult result = runWithGpuTierStepDown([&](GpuExecutionTier minTier, GpuExecutionPlan& plan) {
+        tierFloor_ = minTier;
+        rendered = renderImpl(input, inputSpace, params, width, height, revision, output, outcome);
+        const bool attemptPlanned = impl_ && impl_->lastPlanValid;
+        planned = planned || attemptPlanned;
+        plan = attemptPlanned ? impl_->lastPlan : GpuExecutionPlan{};
+        if (outcome.fault != GpuBackendFault::VramBudget) return GpuTierAttempt::Done;
+        if (outcome.failure == GpuFailureKind::OutOfMemory) {
+            if (impl_) {
+                impl_->releaseSourceCache();
+                impl_->releaseWorkspace();
+            }
+            lastOomMessage = outcome.message;
+            return GpuTierAttempt::DeviceOutOfMemory;
+        }
+        return minTier == GpuExecutionTier::Resident ? GpuTierAttempt::Done : GpuTierAttempt::NoTier;
+    });
+    tierFloor_ = GpuExecutionTier::Resident;
+    if (result.exhausted) {
+        rendered = false;
+        outcome = {GpuFailureKind::Unsupported, GpuBackendFault::VramBudget,
+            "Direct3D 11 video memory exhausted at every execution tier (" + std::to_string(result.retries) +
+            " step-down retries)" + (lastOomMessage.empty() ? std::string() : ": " + lastOomMessage)};
+        OutputDebugStringA(outcome.message.c_str());
+    }
+    if (planned) {
+        lastReport_ = gpuExecutionReport(result, impl_ ? impl_->budget : defaultD3D11MemoryBudget(kPhotoTileBytes),
+            rendered && outcome.succeeded());
+    }
+    return rendered && outcome.succeeded();
 }
 
 bool D3D11PhotoRenderer::disabledByEnvironment() noexcept {
@@ -2672,6 +2725,10 @@ GpuMemoryBudget D3D11PhotoRenderer::memoryBudget() const noexcept {
 
 GpuExecutionPlan D3D11PhotoRenderer::lastExecutionPlan() const noexcept {
     return impl_ ? impl_->lastPlan : GpuExecutionPlan{};
+}
+
+GpuExecutionReport D3D11PhotoRenderer::lastExecutionReport() const noexcept {
+    return lastReport_;
 }
 
 uint64_t D3D11PhotoRenderer::deviceMemoryLiveBytes() const noexcept {
@@ -2758,7 +2815,10 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
     GpuRenderOutcome& outcome) {
     outcome = {};
     // 计划之前的早返回不能留下上一次渲染的计划，否则 lastExecutionPlan() 会描述别的图。
-    if (impl_) impl_->lastPlan = {};
+    if (impl_) {
+        impl_->lastPlan = {};
+        impl_->lastPlanValid = false;
+    }
     if (params.outputTarget == RenderOutputTarget::GpuSurface && params.gpuSurface == nullptr) {
         outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
             "Missing GPU surface descriptor"};
@@ -2842,6 +2902,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
         if (!impl_) { impl_=std::make_unique<Impl>();impl_->initialize(); }
         initializing = false;
         auto& c=*impl_;
+        c.deviceOomTierMask = deviceOomTierMask_;
         ComPtr<ID3D11Texture2D> sharedTex;
         D3D11_TEXTURE2D_DESC sharedTexDesc{};
         if (params.gpuSurface != nullptr) {
@@ -3061,7 +3122,8 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
                 ? static_cast<uint32_t>(params.atmosphereSourceHeight) : inputH;
             c.budget = c.currentBudget();
             c.lastPlan = planGpuExecution(photoGpuStages(params, geomW != width || geomH != height), planSize,
-                c.budget);
+                c.budget, tierFloor_);
+            c.lastPlanValid = true;
         }
         const size_t srcBytes = inputCount * sizeof(RGB);
         const uint32_t directChannels = (params.outputFormat == RenderOutputFormat::RGBA8) ? 4u : 3u;
@@ -3072,16 +3134,29 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
         const bool partialResident = c.lastPlan.tier == GpuExecutionTier::PartialResident;
         const bool bandedPreLook = c.lastPlan.tier == GpuExecutionTier::Banded;
 
-        if (!fullResident && !partialResident && !bandedPreLook && params.hasPreLookLinearStages()) {
-            outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
-                "Pre-look linear stages require full Direct3D 11 resident buffers"};
+        // #933 G5：计划器判定没有放得下的层级时全部报告 VRAM budget（回退原因 15），前段与共享纹理沿用既有文案。
+        if (c.lastPlan.tier == GpuExecutionTier::Unsupported) {
+            if (tierFloor_ != GpuExecutionTier::Resident) {
+                outcome = {GpuFailureKind::Unsupported, GpuBackendFault::VramBudget,
+                    "No Direct3D 11 execution tier fits after a device out-of-memory step-down"};
+            } else if (params.hasPreLookLinearStages()) {
+                outcome = {GpuFailureKind::Unsupported, GpuBackendFault::VramBudget,
+                    "Pre-look linear stages require full Direct3D 11 resident buffers"};
+            } else if (params.gpuSurface != nullptr) {
+                outcome = {GpuFailureKind::Unsupported, GpuBackendFault::VramBudget,
+                    "Image exceeds Direct3D 11 resident surface budget"};
+            } else {
+                outcome = {GpuFailureKind::Unsupported, GpuBackendFault::VramBudget,
+                    "No Direct3D 11 execution tier fits the available video memory budget"};
+            }
             return false;
         }
         if (params.gpuSurface != nullptr && !fullResident) {
-            outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+            outcome = {GpuFailureKind::Unsupported, GpuBackendFault::VramBudget,
                 "Image exceeds Direct3D 11 resident surface budget"};
             return false;
         }
+        (void)bandedPreLook;
 
         // 与 CPU 参考链（photo_pipeline_stages.cpp）和 Metal 分带一致的基础色调场 CPU 建场顺序：
         // DisplayBuffer 且开启相机校准时在校准之后建场，否则在矩阵与曝光/白平衡之后、校准之前建场。
@@ -3880,7 +3955,9 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
         auto failFilter = [&](const char* fallbackMessage, ErrorCode err = ErrorCode::ProcessingError) {
             const auto filterOutcome = lastGpuFilterOutcome();
             if (err == ErrorCode::OutOfMemory || filterOutcome.failure == GpuFailureKind::OutOfMemory) {
-                outcome = {GpuFailureKind::OutOfMemory, GpuBackendFault::FilterError,
+                outcome = {GpuFailureKind::OutOfMemory,
+                    filterOutcome.fault == GpuBackendFault::VramBudget
+                        ? GpuBackendFault::VramBudget : GpuBackendFault::FilterError,
                     filterOutcome.message.empty() ? fallbackMessage : filterOutcome.message};
             } else if (err == ErrorCode::Unsupported || filterOutcome.failure == GpuFailureKind::Unsupported) {
                 outcome = {GpuFailureKind::Unsupported,
@@ -4489,6 +4566,14 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
         return false;
     } catch (const std::exception& error) {
         OutputDebugStringA(error.what());
+        // #933 G5：设备显存不足而设备仍健康：放掉本次的整幅与工作缓冲，交给 renderWithTierRetries 降一级重试。
+        if (!initializing && d3d11OutOfMemory(error) && impl_ && impl_->device &&
+            SUCCEEDED(d3d11DeviceStatus(*impl_->device.Get()))) {
+            impl_->releaseSourceCache();
+            impl_->releaseWorkspace();
+            outcome = {GpuFailureKind::OutOfMemory, GpuBackendFault::VramBudget, error.what()};
+            return false;
+        }
         if (initializing || d3d11LostDevice(error) ||
             (impl_ && impl_->device && FAILED(d3d11DeviceStatus(*impl_->device.Get())))) {
             initUnavailable_ = false;

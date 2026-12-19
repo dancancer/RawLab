@@ -36,6 +36,8 @@ internal static class AbiLayoutChecks
         "sony2fuji_curve_point",
         "sony2fuji_detail_coverage_query_v1",
         "sony2fuji_fast_gpu_query_v1",
+        // GPU execution-tier diagnostics (#933 G5): read by tests/native/vram_gate_host.cpp, no UI.
+        "sony2fuji_gpu_execution_report_v1",
         "sony2fuji_hdr_request_v1",
         "sony2fuji_hdr_request_v2",
         "sony2fuji_hdr_request_v3",
@@ -126,6 +128,7 @@ internal static class AbiLayoutChecks
         "sony2fuji_sample_tone_curve",
         "sony2fuji_session_create_hsl_probe",
         "sony2fuji_session_estimate_auto_exposure",
+        "sony2fuji_session_get_gpu_execution_report",
         "sony2fuji_session_get_lens_report",
         "sony2fuji_session_get_raw_decode_count",
         "sony2fuji_session_get_raw_noise_reduction_support",

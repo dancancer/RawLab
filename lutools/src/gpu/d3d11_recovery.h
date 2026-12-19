@@ -19,6 +19,8 @@ public:
         return code_ == DXGI_ERROR_DEVICE_REMOVED || code_ == DXGI_ERROR_DEVICE_RESET ||
             code_ == DXGI_ERROR_DEVICE_HUNG || code_ == DXGI_ERROR_DRIVER_INTERNAL_ERROR;
     }
+    // 创建资源时设备显存不足（#933 G5）：设备本身仍可用，照片渲染器降一级执行层级重试。
+    bool outOfMemory() const { return code_ == E_OUTOFMEMORY; }
 private:
     HRESULT code_;
 };
@@ -41,6 +43,11 @@ inline HRESULT d3d11DeviceStatus(ID3D11Device& device) {
 inline bool d3d11LostDevice(const std::exception& error) {
     const auto* failure = dynamic_cast<const D3D11Failure*>(&error);
     return failure && failure->deviceLost();
+}
+
+inline bool d3d11OutOfMemory(const std::exception& error) {
+    const auto* failure = dynamic_cast<const D3D11Failure*>(&error);
+    return failure && failure->outOfMemory();
 }
 
 } // namespace sony2fuji

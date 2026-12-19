@@ -419,9 +419,16 @@ public static class RawLabGateHostStub {
             Console.Error.WriteLine("RawLab: SONY2FUJI_SIMULATED_VRAM_BYTES=" + sim + " active; GPU memory sizing capped (test only)");
         }
         bool ok = true;
-        bool gpuExecuted = !isSim;
-        string backend = isSim ? "cpu" : "d3d11";
-        int fallbackReason = isSim ? 14 : 0;
+        bool gpuExecuted = true;
+        string backend = "d3d11";
+        int fallbackReason = 0;
+        string executionTier = isSim ? "T2" : "T0";
+        string plannedTier = isSim ? "T2" : "T0";
+        int tierRetries = 0;
+        int bandHeight = isSim ? 1365 : 0;
+        int haloRows = isSim ? 32 : 0;
+        long plannedPeakBytes = isSim ? 104857600L : 536870912L;
+        long budgetBytes = 6871947673L;
         string error = "";
         string gpuError = "";
         int outW = 16;
@@ -441,7 +448,9 @@ public static class RawLabGateHostStub {
                 ok = false;
                 gpuExecuted = false;
                 backend = "none";
-                fallbackReason = 14;
+                fallbackReason = 15;
+                executionTier = "T3";
+                plannedTier = "T3";
                 error = "Unsupported operation";
                 gpuError = "Pre-look linear stages require full Direct3D 11 resident buffers";
                 outW = 0;
@@ -450,6 +459,24 @@ public static class RawLabGateHostStub {
             }
         } else if (scenario == "auto-pass") {
             gray = 96;
+        } else if (scenario == "auto-silent-t3") {
+            gray = 96;
+            if (isSim) {
+                gpuExecuted = false;
+                backend = "cpu";
+                fallbackReason = 15;
+                executionTier = "T3";
+                plannedTier = "T0";
+                tierRetries = 2;
+                bandHeight = 0;
+                haloRows = 0;
+            }
+        } else if (scenario == "auto-not-planned") {
+            gray = 96;
+            if (isSim) {
+                executionTier = "not_planned";
+                plannedTier = "not_planned";
+            }
         } else if (scenario == "auto-nonzero-exit") {
             gray = 96;
             if (isSim) { exitCode = 3; }
@@ -496,7 +523,14 @@ public static class RawLabGateHostStub {
             ",\"backend\":\"" + Escape(backend) +
             "\",\"gpu_fallback_reason\":" + fallbackReason +
             ",\"gpu_error\":\"" + Escape(gpuError) +
-            "\",\"ai_backend\":\"\",\"ai_diagnostics\":null" +
+            "\",\"execution_tier\":\"" + Escape(executionTier) +
+            "\",\"planned_tier\":\"" + Escape(plannedTier) +
+            "\",\"tier_retries\":" + tierRetries +
+            ",\"band_height\":" + bandHeight +
+            ",\"halo_rows\":" + haloRows +
+            ",\"planned_peak_bytes\":" + plannedPeakBytes +
+            ",\"budget_bytes\":" + budgetBytes +
+            ",\"ai_backend\":\"\",\"ai_diagnostics\":null" +
             ",\"prepare_seconds\":0,\"render_seconds\":0.01,\"total_seconds\":0.01" +
             ",\"output_bytes\":" + (ok ? new FileInfo(output).Length : -1) +
             ",\"output_width\":" + outW +
@@ -565,17 +599,19 @@ Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition ([IO.File]::ReadAl
     $aloneMask = @($sKnownAlone.Json.runs)
     if($aloneMask.Count -ne 1 -or $aloneMask[0].known_issue -ne ''){throw "Mask failure without known frame dimensions must not be labelled #928 (got: '$($aloneMask[0].known_issue)')."}
 
-    # Item 3: Auto rows pass on CPU fallback when exit=0 and output matches reference; fail on non-zero exit, ok=false, pixel mismatch, size mismatch, or ref failure.
+    # Item 3 + G5: Auto rows pass on T0/T1/T2 when exit=0 and output matches reference; fail on silent T3 CPU fallback, not_planned, non-zero exit, ok=false, pixel mismatch, size mismatch, or ref failure.
     $sAutoPass = Invoke-GateScenario 'auto-pass' 'auto-pass' $k1Raw 'mask-auto;heal-auto;photo-auto'
-    if($sAutoPass.Code -ne 0 -or $null -eq $sAutoPass.Json){throw "auto-pass scenario must pass on CPU fallback (exit=$($sAutoPass.Code)): $($sAutoPass.Output)"}
+    if($sAutoPass.Code -ne 0 -or $null -eq $sAutoPass.Json){throw "auto-pass scenario must pass on T2 GPU tier (exit=$($sAutoPass.Code)): $($sAutoPass.Output)"}
     $autoSims = @($sAutoPass.Json.runs | Where-Object { $_.label -eq 'sim' })
     if($autoSims.Count -ne 3){throw "Expected 3 gated Auto sim runs, got $($autoSims.Count)."}
     foreach($row in $autoSims){
-        if(!$row.gated -or !$row.pass -or !$row.compare.pass -or $row.gpu_executed){
-            throw "Expected gated passing CPU-fallback Auto row for $($row.flow) (gated=$($row.gated), pass=$($row.pass), cmp=$($row.compare.pass), gpu=$($row.gpu_executed))."
+        if(!$row.gated -or !$row.pass -or !$row.compare.pass -or $row.execution_tier -ne 'T2'){
+            throw "Expected gated passing T2 Auto row for $($row.flow) (gated=$($row.gated), pass=$($row.pass), cmp=$($row.compare.pass), tier=$($row.execution_tier))."
         }
     }
     foreach($failCase in @(
+        @{ tag = 'auto-t3'; scenario = 'auto-silent-t3'; flows = 'mask-auto' }
+        @{ tag = 'auto-unplanned'; scenario = 'auto-not-planned'; flows = 'photo-auto' }
         @{ tag = 'auto-exit'; scenario = 'auto-nonzero-exit'; flows = 'mask-auto' }
         @{ tag = 'auto-ok'; scenario = 'auto-fail-ok'; flows = 'heal-auto' }
         @{ tag = 'auto-diff'; scenario = 'auto-mismatch'; flows = 'mask-auto' }

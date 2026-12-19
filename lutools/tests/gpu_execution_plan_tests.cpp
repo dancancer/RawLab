@@ -7,6 +7,7 @@
 #include "core/photo_local_masks.h"
 #include "core/photo_pipeline_stages.h"
 #include "core/photo_spot_heal.h"
+#include "core/pipeline_field_caches.h"
 #include "core/pipeline_state.h"
 #include "core/processing_cancellation.h"
 #include "core/render_params.h"
@@ -19,6 +20,7 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <vector>
 
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
 #include "gpu/d3d11_allocator.h"
@@ -623,6 +625,153 @@ void ledger() {
 #endif
 }
 
+// ---- #933 G5：运行期设备显存不足的降级重试 ----
+
+// 计划器的 minTier：T0 起点与 G2/G3/G4 完全一致（tierTable 已覆盖），抬高起点后只在更低的层级里选。
+void stepDownPlanner() {
+    const GpuPlanSize tinySize = GpuPlanSize::uniform(64, 48);
+    const auto t0 = planGpuExecution(kPhoto, tinySize, kDefault);
+    RAWLAB_CHECK(t0.tier == GpuExecutionTier::Resident && t0.limit == GpuPlanLimit::None,
+        "64x48 photo plans T0 from the T0 floor");
+    const auto t1 = planGpuExecution(kPhoto, tinySize, kDefault, GpuExecutionTier::PartialResident);
+    RAWLAB_CHECK(t1.tier == GpuExecutionTier::PartialResident && t1.limit == GpuPlanLimit::DeviceOutOfMemory &&
+            t1.plannedPeakBytes == t1.partialResidentDeviceBytes,
+        "after a T0 device OOM a bandable photo steps down to T1 first (design order T0 -> T1 -> T2)");
+    const auto t2 = planGpuExecution(kPhoto, tinySize, kDefault, GpuExecutionTier::Banded);
+    RAWLAB_CHECK(t2.tier == GpuExecutionTier::Banded && t2.limit == GpuPlanLimit::DeviceOutOfMemory &&
+            t2.plannedPeakBytes == t2.bandedDeviceBytes,
+        "after a T1 device OOM the photo steps down to T2");
+    const auto t3 = planGpuExecution(kPhoto, tinySize, kDefault, GpuExecutionTier::Unsupported);
+    RAWLAB_CHECK(t3.tier == GpuExecutionTier::Unsupported && t3.limit == GpuPlanLimit::DeviceOutOfMemory,
+        "a T3 floor never yields a GPU tier");
+
+    // 能分带的大图从 T0 起本来就选 T2：抬高到 T1 时若 T1 放得下先用 T1，否则仍是 T2。
+    const auto g9MaskT1 = planGpuExecution(kMask, kG9M2, kReal48, GpuExecutionTier::PartialResident);
+    RAWLAB_CHECK(g9MaskT1.tier == GpuExecutionTier::PartialResident,
+        "100 MP mask on a 48 GB budget takes T1 from the T1 floor");
+    const auto iq4MaskT1 = planGpuExecution(kMask, kIQ4, kSim8, GpuExecutionTier::PartialResident);
+    RAWLAB_CHECK(iq4MaskT1.tier == GpuExecutionTier::Banded,
+        "151 MP mask under 8 GiB: T1 does not fit, the T1 floor falls through to T2 (" +
+        gib(iq4MaskT1.partialResidentDeviceBytes) + ")");
+
+    // 共享纹理输出只有 T0：T0 显存不足后没有可降的层级。
+    const auto surface = kPhoto.with(S::SurfaceOutput);
+    RAWLAB_CHECK(planGpuExecution(surface, GpuPlanSize::uniform(8000, 6000), kSim8).tier == GpuExecutionTier::Resident,
+        "surface output plans T0 on 8 GiB");
+    RAWLAB_CHECK(planGpuExecution(surface, GpuPlanSize::uniform(8000, 6000), kSim8,
+            GpuExecutionTier::PartialResident).tier == GpuExecutionTier::Unsupported,
+        "surface output has no tier below T0");
+
+    // 诊断里的带高：分带预算 / 工作图每行字节（1024 宽 x 12 B），不超过图高。
+    const auto banded = planGpuExecution(kPhoto, GpuPlanSize::uniform(1024, 1367), kDefault);
+    RAWLAB_CHECK(banded.tier == GpuExecutionTier::Banded && banded.bandRows == (16u << 20) / (1024u * 12u) &&
+            banded.workWidth == 1024u && banded.workHeight == 1367u,
+        "1024x1367 photo plans 1365-row bands, got " + std::to_string(banded.bandRows));
+    RAWLAB_CHECK(t0.bandRows == 48u, "band height is capped by the image height");
+
+    RAWLAB_CHECK(nextGpuTierAfterDeviceOom(GpuExecutionTier::Resident) == GpuExecutionTier::PartialResident &&
+            nextGpuTierAfterDeviceOom(GpuExecutionTier::PartialResident) == GpuExecutionTier::Banded &&
+            nextGpuTierAfterDeviceOom(GpuExecutionTier::Banded) == GpuExecutionTier::Unsupported &&
+            nextGpuTierAfterDeviceOom(GpuExecutionTier::Unsupported) == GpuExecutionTier::Unsupported,
+        "device OOM steps down T0 -> T1 -> T2 -> T3");
+    RAWLAB_CHECK(kMaxGpuTierRetries == 2u, "at most two step-down retries (#933 owner decision)");
+}
+
+// 降级重试驱动：用假的尝试函数覆盖 T0 -> T1 -> T2 -> T3、重试上限与 NoTier。
+void stepDownDriver() {
+    using T = GpuExecutionTier;
+    // 真实计划器 + 在给定层级上报显存不足的尝试函数。
+    auto run = [](uint32_t oomTiers, std::vector<T>* floors = nullptr) {
+        return runWithGpuTierStepDown([&](T minTier, GpuExecutionPlan& plan) {
+            if (floors) floors->push_back(minTier);
+            plan = planGpuExecution(kPhoto, GpuPlanSize::uniform(64, 48), kDefault, minTier);
+            if (plan.tier == T::Unsupported) return GpuTierAttempt::NoTier;
+            return ((oomTiers >> static_cast<unsigned>(plan.tier)) & 1u) != 0u
+                ? GpuTierAttempt::DeviceOutOfMemory : GpuTierAttempt::Done;
+        });
+    };
+    const auto clean = run(0u);
+    RAWLAB_CHECK(!clean.exhausted && clean.retries == 0 && clean.plan.tier == T::Resident &&
+            clean.plannedTier == T::Resident, "no OOM: T0, no retries");
+    std::vector<T> floors;
+    const auto toT1 = run(0b001u, &floors);
+    RAWLAB_CHECK(!toT1.exhausted && toT1.retries == 1 && toT1.plan.tier == T::PartialResident &&
+            toT1.plannedTier == T::Resident && (floors == std::vector<T>{T::Resident, T::PartialResident}),
+        "T0 OOM: one retry, finishes on T1");
+    floors.clear();
+    const auto toT2 = run(0b011u, &floors);
+    RAWLAB_CHECK(!toT2.exhausted && toT2.retries == 2 && toT2.plan.tier == T::Banded &&
+            toT2.plannedTier == T::Resident && (floors == std::vector<T>{T::Resident, T::PartialResident, T::Banded}),
+        "T0 and T1 OOM: two retries, finishes on T2");
+    floors.clear();
+    const auto none = run(0b111u, &floors);
+    RAWLAB_CHECK(none.exhausted && none.retries == 2 && none.plan.tier == T::Banded && floors.size() == 3u,
+        "OOM on T0, T1 and T2: exhausted after two retries (Auto -> CPU, Force fails with VRAM budget)");
+
+    // 计划器给出的层级不随起点降低（不应发生）时，次数上限仍然终止循环。
+    int attempts = 0;
+    const auto capped = runWithGpuTierStepDown([&](T, GpuExecutionPlan& plan) {
+        ++attempts;
+        plan.tier = T::Resident;
+        return GpuTierAttempt::DeviceOutOfMemory;
+    });
+    RAWLAB_CHECK(capped.exhausted && capped.retries == kMaxGpuTierRetries && attempts == 3,
+        "a planner stuck on T0 is cut off after two retries, attempts=" + std::to_string(attempts));
+
+    // 降级后没有放得下的层级：不执行，直接用尽。
+    attempts = 0;
+    const auto noTier = runWithGpuTierStepDown([&](T minTier, GpuExecutionPlan& plan) {
+        ++attempts;
+        plan.tier = minTier == T::Resident ? T::Resident : T::Unsupported;
+        return minTier == T::Resident ? GpuTierAttempt::DeviceOutOfMemory : GpuTierAttempt::NoTier;
+    });
+    RAWLAB_CHECK(noTier.exhausted && noTier.retries == 1 && attempts == 2 && noTier.plan.tier == T::Unsupported,
+        "surface-like recipe: T0 OOM, nothing below fits, exhausted after one retry");
+
+    // 一开始就在 T2（大图分带）上显存不足：没有更低的 GPU 层级，不重试。
+    const auto bandedOom = runWithGpuTierStepDown([&](T, GpuExecutionPlan& plan) {
+        plan.tier = T::Banded;
+        return GpuTierAttempt::DeviceOutOfMemory;
+    });
+    RAWLAB_CHECK(bandedOom.exhausted && bandedOom.retries == 0 && bandedOom.plannedTier == T::Banded,
+        "a T2 plan that runs out of memory has nowhere to step down to");
+}
+
+void executionReport() {
+    using T = GpuExecutionTier;
+    GpuTierRetryResult result;
+    result.plan = planGpuExecution(kPhoto, GpuPlanSize::uniform(1024, 1367), kDefault, T::Banded);
+    result.plannedTier = T::Resident;
+    result.retries = 2;
+    const auto banded = gpuExecutionReport(result, kSim8, true);
+    RAWLAB_CHECK(banded.planned && banded.tier == T::Banded && banded.plannedTier == T::Resident &&
+            banded.retries == 2 && banded.bandRows == result.plan.bandRows && banded.bandRows > 0 &&
+            banded.haloRows == result.plan.haloRows && banded.workWidth == 1024u && banded.workHeight == 1367u &&
+            banded.plannedPeakBytes == result.plan.bandedDeviceBytes &&
+            banded.budgetBytes == kSim8.residentBudgetBytes,
+        "T2 report carries tier, planned tier, retries, band height, halo, peak and budget");
+    const auto failed = gpuExecutionReport(result, kSim8, false);
+    RAWLAB_CHECK(failed.planned && failed.tier == T::Unsupported && failed.bandRows == 0 && failed.haloRows == 0 &&
+            failed.retries == 2 && failed.plannedPeakBytes == result.plan.bandedDeviceBytes,
+        "a render the GPU did not finish reports T3 with the last plan's numbers");
+    GpuTierRetryResult resident;
+    resident.plan = planGpuExecution(kHeavy, GpuPlanSize::uniform(96, 64), kDefault);
+    resident.plannedTier = resident.plan.tier;
+    const auto t0 = gpuExecutionReport(resident, kDefault, true);
+    RAWLAB_CHECK(t0.tier == T::Resident && t0.bandRows == 0 && t0.haloRows == 0 && t0.retries == 0,
+        "T0 has no bands");
+    GpuTierRetryResult legacy;
+    legacy.plan.tier = T::Unsupported;
+    RAWLAB_CHECK(gpuExecutionReport(legacy, kDefault, true).tier == T::Banded,
+        "a bandable recipe that ran banded on an Unsupported plan reports T2");
+    RAWLAB_CHECK(!GpuExecutionReport{}.planned, "the default report is not planned");
+
+    // 回退原因 15：VRAM budget 故障映射到对外的回退原因。
+    RAWLAB_CHECK(fallbackReasonFromFault(GpuBackendFault::VramBudget) == GpuFallbackReason::VramBudget &&
+            static_cast<int>(GpuFallbackReason::VramBudget) == 15,
+        "VRAM budget fault maps to fallback reason 15");
+}
+
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
 // ---- 硬件记账（125）：实际分配峰值不超过计划 x 1.1，且账本确实看到了整幅缓冲。 ----
 
@@ -1086,6 +1235,70 @@ void laterUsageShrinksTheBudget() {
         "A rejects non-bandable 60 MP surface+heavy once B holds ~6 GiB of the 8 GiB budget");
 }
 
+// G5 硬件回归（--d3d11 0）：真实硬件适配器上的运行期设备 OOM 降级（T0 -> T1 -> T2 -> T3），
+// 核对重试次数上限、像素一致性、回退故障 VramBudget 与设备恢复。
+void testDeviceOomStepDownHardware() {
+    struct ScopedOomTiers {
+        explicit ScopedOomTiers(const char* v) { _putenv_s(kSimulatedDeviceOomTiersEnv, v); }
+        ~ScopedOomTiers() { _putenv_s(kSimulatedDeviceOomTiersEnv, ""); }
+    };
+    constexpr int w = 1024;
+    constexpr int h = 768;
+    const ImageData input = syntheticInput(w, h);
+    RenderParams params = baseParams();
+    applyMask(params);
+    D3D11PhotoRenderer renderer;
+    ImageData outT0, outT1, outT2, outExhausted, outRecovered;
+
+    RAWLAB_REQUIRE(renderer.renderWithOutcome(input, ColorSpace::sRGB, params, w, h, 1, outT0).succeeded(),
+        "G5 hardware: clean T0 mask render succeeds");
+    auto rep = renderer.lastExecutionReport();
+    RAWLAB_REQUIRE(rep.planned && rep.tier == GpuExecutionTier::Resident &&
+            rep.plannedTier == GpuExecutionTier::Resident && rep.retries == 0 &&
+            rep.plannedPeakBytes > 0 && rep.budgetBytes > 0,
+        "G5 hardware: clean T0 report");
+    {
+        ScopedOomTiers oom("0");
+        RAWLAB_REQUIRE(renderer.renderWithOutcome(input, ColorSpace::sRGB, params, w, h, 2, outT1).succeeded(),
+            "G5 hardware: T0 OOM steps down to T1");
+        rep = renderer.lastExecutionReport();
+        RAWLAB_REQUIRE(rep.planned && rep.tier == GpuExecutionTier::PartialResident &&
+                rep.plannedTier == GpuExecutionTier::Resident && rep.retries == 1 && rep.bandRows > 0,
+            "G5 hardware: T0 OOM report records T1 and 1 retry");
+    }
+    {
+        ScopedOomTiers oom("01");
+        RAWLAB_REQUIRE(renderer.renderWithOutcome(input, ColorSpace::sRGB, params, w, h, 3, outT2).succeeded(),
+            "G5 hardware: T0+T1 OOM steps down to T2");
+        rep = renderer.lastExecutionReport();
+        RAWLAB_REQUIRE(rep.planned && rep.tier == GpuExecutionTier::Banded &&
+                rep.plannedTier == GpuExecutionTier::Resident && rep.retries == 2 && rep.bandRows > 0,
+            "G5 hardware: T0+T1 OOM report records T2 and 2 retries");
+    }
+    const auto d1 = compareRgb8(outT1, outT0);
+    const auto d2 = compareRgb8(outT2, outT0);
+    std::cout << "G5 hardware OOM parity: T1 vs T0 max=" << d1.maxDn << " mean=" << d1.meanDn
+              << "; T2 vs T0 max=" << d2.maxDn << " mean=" << d2.meanDn << std::endl;
+    RAWLAB_REQUIRE(d1.maxDn <= 2 && d1.meanDn <= 0.35, "G5 hardware: T1 step-down matches T0 within tolerance");
+    RAWLAB_REQUIRE(d2.maxDn <= 2 && d2.meanDn <= 0.35, "G5 hardware: T2 step-down matches T0 within tolerance");
+    {
+        ScopedOomTiers oom("012");
+        const auto fail = renderer.renderWithOutcome(input, ColorSpace::sRGB, params, w, h, 4, outExhausted);
+        RAWLAB_REQUIRE(fail.failure == GpuFailureKind::Unsupported &&
+                fail.fault == GpuBackendFault::VramBudget && !fail.message.empty(),
+            "G5 hardware: OOM at T0/T1/T2 fails with Unsupported / VramBudget");
+        rep = renderer.lastExecutionReport();
+        RAWLAB_REQUIRE(rep.planned && rep.tier == GpuExecutionTier::Unsupported &&
+                rep.plannedTier == GpuExecutionTier::Resident && rep.retries == 2 && rep.bandRows == 0,
+            "G5 hardware: exhausted OOM report records T3 and 2 retries");
+    }
+    RAWLAB_REQUIRE(renderer.renderWithOutcome(input, ColorSpace::sRGB, params, w, h, 5, outRecovered).succeeded(),
+        "G5 hardware: healthy device recovers to T0 after OOM exhaustion");
+    rep = renderer.lastExecutionReport();
+    RAWLAB_REQUIRE(rep.tier == GpuExecutionTier::Resident && rep.retries == 0,
+        "G5 hardware: recovered render reports T0 with 0 retries");
+}
+
 int testD3d11(uint64_t cap) {
     RAWLAB_REQUIRE(parseSimulatedVramBytes(std::getenv(kSimulatedVramEnv)) == cap,
         "ctest must set the switch to the value passed on the command line");
@@ -1097,6 +1310,9 @@ int testD3d11(uint64_t cap) {
     if (cap == 0u) {
         testT2ParityPeakAndUnifiedBasicToneOrder();
         std::cout << "PASS T2 vs T0 parity (<=2 DN, mean<=0.35), peak VRAM reduction, cancel cleanup, and unified BasicTone order"
+                  << std::endl;
+        testDeviceOomStepDownHardware();
+        std::cout << "PASS G5 hardware device-OOM step-down (T0->T1->T2->T3, max 2 retries, VramBudget, pixel parity)"
                   << std::endl;
     }
     if (cap == 8 * kGiB) {
@@ -1140,6 +1356,9 @@ int main(int argc, char** argv) {
         queryMatchesRender();
         roiBandHelpers();
         ledger();
+        stepDownPlanner();
+        stepDownDriver();
+        executionReport();
         return rawlab::test::exitCode();
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

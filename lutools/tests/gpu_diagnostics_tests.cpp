@@ -2,6 +2,7 @@
 #include "native_gpu_test_support.h"
 #include <cassert>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
@@ -86,6 +87,84 @@ void expectFallback(sony2fuji_session* session, const sony2fuji_request& req,
     assert(sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_FORCE_GPU);
     assert(sony2fuji_session_get_gpu_fallback_reason(session) == expectedForceReason);
 }
+
+sony2fuji_gpu_execution_report_v1 executionReport(const sony2fuji_session* session) {
+    sony2fuji_gpu_execution_report_v1 report{};
+    report.version = SONY2FUJI_GPU_EXECUTION_REPORT_V1_VERSION;
+    report.struct_size = sizeof(report);
+    report.reserved = 0xDEADBEEFu;
+    assert(sony2fuji_session_get_gpu_execution_report(session, &report) == SONY2FUJI_STATUS_OK);
+    assert(report.version == SONY2FUJI_GPU_EXECUTION_REPORT_V1_VERSION && report.struct_size == sizeof(report));
+    assert(report.reserved == 0u);
+    return report;
+}
+
+void assertNotPlanned(const sony2fuji_gpu_execution_report_v1& report) {
+    assert(report.tier == SONY2FUJI_GPU_TIER_NOT_PLANNED && report.planned_tier == SONY2FUJI_GPU_TIER_NOT_PLANNED);
+    assert(report.retries == 0 && report.band_height == 0 && report.halo_rows == 0 && report.work_width == 0 &&
+           report.planned_peak_bytes == 0 && report.budget_bytes == 0);
+}
+
+#if defined(SONY2FUJI_ENABLE_D3D11)
+// #933 G5 regression switch: D3D11 photo allocations at the listed tiers fail with E_OUTOFMEMORY.
+void setDeviceOomTiers(const char* value) {
+#if defined(_WIN32)
+    _putenv_s("SONY2FUJI_SIMULATED_DEVICE_OOM_TIERS", value);
+#else
+    if (*value) setenv("SONY2FUJI_SIMULATED_DEVICE_OOM_TIERS", value, 1);
+    else unsetenv("SONY2FUJI_SIMULATED_DEVICE_OOM_TIERS");
+#endif
+}
+
+sony2fuji_status processWithMode(sony2fuji_session* session, const sony2fuji_request& req, sony2fuji_gpu_mode mode) {
+    setGpuMode(session, mode);
+    sony2fuji_buffer out{};
+    const auto status = sony2fuji_process(session, &req, &out);
+    sony2fuji_release_buffer(&out);
+    return status;
+}
+
+// Runtime device OOM steps down T0 -> T1 -> T2; with every GPU tier exhausted Auto renders on the CPU
+// and Force fails, both reporting fallback reason 15 (VRAM budget) and T3 with two retries.
+void deviceOomStepDown(sony2fuji_session* session, const sony2fuji_request& req) {
+    setDeviceOomTiers("0");
+    assert(processWithMode(session, req, SONY2FUJI_GPU_FORCE) == SONY2FUJI_STATUS_OK);
+    assert(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_D3D11);
+    auto report = executionReport(session);
+    assert(report.tier == SONY2FUJI_GPU_TIER_PARTIAL_RESIDENT && report.planned_tier == SONY2FUJI_GPU_TIER_RESIDENT);
+    assert(report.retries == 1 && report.band_height > 0);
+
+    setDeviceOomTiers("01");
+    assert(processWithMode(session, req, SONY2FUJI_GPU_FORCE) == SONY2FUJI_STATUS_OK);
+    assert(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_D3D11);
+    assert(sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_NONE);
+    report = executionReport(session);
+    assert(report.tier == SONY2FUJI_GPU_TIER_BANDED && report.planned_tier == SONY2FUJI_GPU_TIER_RESIDENT);
+    assert(report.retries == 2 && report.band_height > 0);
+
+    setDeviceOomTiers("012");
+    assert(processWithMode(session, req, SONY2FUJI_GPU_FORCE) == SONY2FUJI_STATUS_UNSUPPORTED);
+    assert(sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_FORCE_GPU);
+    assert(sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_VRAM_BUDGET);
+    report = executionReport(session);
+    assert(report.tier == SONY2FUJI_GPU_TIER_CPU && report.planned_tier == SONY2FUJI_GPU_TIER_RESIDENT);
+    assert(report.retries == 2 && report.band_height == 0);
+
+    assert(processWithMode(session, req, SONY2FUJI_GPU_AUTO) == SONY2FUJI_STATUS_OK);
+    assert(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_CPU);
+    assert(sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_VRAM_BUDGET);
+    assert(sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_NONE);
+    report = executionReport(session);
+    assert(report.tier == SONY2FUJI_GPU_TIER_CPU && report.retries == 2);
+
+    // The device stays healthy: with the switch off the next render is T0 on D3D11 again.
+    setDeviceOomTiers("");
+    assert(processWithMode(session, req, SONY2FUJI_GPU_FORCE) == SONY2FUJI_STATUS_OK);
+    assert(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_D3D11);
+    report = executionReport(session);
+    assert(report.tier == SONY2FUJI_GPU_TIER_RESIDENT && report.retries == 0);
+}
+#endif
 
 } // namespace
 
@@ -370,6 +449,49 @@ int main() {
         sony2fuji_hsl_probe_destroy(probe);
         assert(sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_CURVES);
         assert(sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_NONE);
+    }
+
+    // 9. GPU execution-tier report (#933 G5). A render that never reached the planner reports NOT_PLANNED.
+    {
+        static_assert(SONY2FUJI_GPU_FALLBACK_VRAM_BUDGET == 15, "fallback reason 15 is VRAM budget");
+        sony2fuji_gpu_execution_report_v1 report{};
+        report.version = SONY2FUJI_GPU_EXECUTION_REPORT_V1_VERSION;
+        report.struct_size = sizeof(report);
+        assert(sony2fuji_session_get_gpu_execution_report(nullptr, &report) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+        assert(sony2fuji_session_get_gpu_execution_report(session, nullptr) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+        report.struct_size = sizeof(report) - 1u;
+        assert(sony2fuji_session_get_gpu_execution_report(session, &report) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+        report.struct_size = sizeof(report);
+        report.version = SONY2FUJI_GPU_EXECUTION_REPORT_V1_VERSION + 1u;
+        assert(sony2fuji_session_get_gpu_execution_report(session, &report) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+
+        // Section 8 left the curves fallback in place: the chain ran on the CPU without a plan.
+        assertNotPlanned(executionReport(session));
+        resetAllSessionControls(session);
+        setGpuMode(session, SONY2FUJI_GPU_OFF);
+        sony2fuji_buffer out{};
+        assert(sony2fuji_process(session, &bufferReq, &out) == SONY2FUJI_STATUS_OK);
+        sony2fuji_release_buffer(&out);
+        assertNotPlanned(executionReport(session));
+#if defined(SONY2FUJI_ENABLE_D3D11)
+        if (rawlabtest::nativeGpuAvailable()) {
+            setGpuMode(session, SONY2FUJI_GPU_FORCE);
+            assert(sony2fuji_process(session, &bufferReq, &out) == SONY2FUJI_STATUS_OK);
+            sony2fuji_release_buffer(&out);
+            const auto planned = executionReport(session);
+            assert(planned.tier == SONY2FUJI_GPU_TIER_RESIDENT && planned.planned_tier == SONY2FUJI_GPU_TIER_RESIDENT);
+            assert(planned.retries == 0 && planned.band_height == 0 && planned.halo_rows == 0);
+            assert(planned.work_width == 16u && planned.work_height == 16u);
+            assert(planned.planned_peak_bytes > 0 && planned.budget_bytes > 0);
+            deviceOomStepDown(session, bufferReq);
+        }
+#elif defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES)
+        // Metal and GLES do not plan tiers yet (#933 scope: Direct3D 11 first).
+        setGpuMode(session, SONY2FUJI_GPU_AUTO);
+        assert(sony2fuji_process(session, &bufferReq, &out) == SONY2FUJI_STATUS_OK);
+        sony2fuji_release_buffer(&out);
+        assertNotPlanned(executionReport(session));
+#endif
     }
 
     sony2fuji_session_destroy(session);

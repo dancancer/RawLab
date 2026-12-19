@@ -103,6 +103,10 @@ GpuFallbackReason Pipeline::gpuFallbackReason() const noexcept {
     return fieldCaches_->gpuFallbackReason;
 }
 
+GpuExecutionReport Pipeline::gpuExecutionReport() const noexcept {
+    return fieldCaches_->gpuExecution;
+}
+
 const std::string& Pipeline::gpuError() const noexcept {
     return fieldCaches_->gpuErrorDetail;
 }

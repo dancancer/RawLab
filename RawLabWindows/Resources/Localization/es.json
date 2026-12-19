@@ -811,6 +811,7 @@
     "明度锐化": "Enfoque de luminancia",
     "明度：从暗到亮。": "Luminosidad: de oscuro a claro.",
     "明暗": "Tono",
+    "显存不足，Direct3D 11 各执行层级都放不下": "No hay suficiente memoria de vídeo para ningún nivel de ejecución de Direct3D 11",
     "显影强度": "Intensidad de revelado",
     "显示/隐藏": "Mostrar / Ocultar",
     "显示图像": "Imagen de pantalla",

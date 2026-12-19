@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/gpu_execution_report.h"
 #include "gpu/gpu_memory_budget.h"
 #include "gpu/stage_footprint.h"
 
@@ -7,21 +8,13 @@
 
 namespace sony2fuji {
 
-// 执行层级（#933）。数值即 T 编号：T0 整幅常驻、T1 部分常驻（前段线性阶段常驻、后段分带，G3）、
-// T2 现有分带（G4 加入蒙版/污点修复与预算检查）、T3 不支持（Auto 退 CPU，Force 失败）。
-enum class GpuExecutionTier : uint8_t {
-    Resident = 0,         // T0：整幅常驻
-    PartialResident = 1,  // T1：部分常驻（前段线性阶段常驻，后段分带）
-    Banded = 2,           // T2：GPU 分带
-    Unsupported = 3       // T3：Auto 退 CPU，Force 失败
-};
-
 enum class GpuPlanLimit : uint8_t {
     None = 0,
     ResidentTotal = 1,    // 整幅常驻总量超过常驻预算
     BufferSize = 2,       // 某个缓冲超过单资源上限
     LegacyBuffer = 3,     // 能分带的配方：某个缓冲超过旧常驻规则的单缓冲上限，按改动前的选择走分带
     HostStaging = 4,      // T1 主机中转线性图超过主机中转预算（hostStagingBudgetBytes > 0 时检查）
+    DeviceOutOfMemory = 5,  // 运行期设备显存不足后从更低的层级起选（minTier > T0，#933 G5）
 };
 
 // 各尺度的像素尺寸；0 表示与源图相同（Analysis 为 0 时按源图）。
@@ -51,6 +44,8 @@ struct GpuExecutionPlan {
     uint64_t residentGroups = 0;                     // T0 整幅常驻用到的缓冲组（gpuGroupBit 掩码）
     uint64_t partialResidentGroups = 0;              // T1 前段常驻用到的缓冲组（gpuGroupBit 掩码）
     uint32_t haloRows = 0;
+    uint32_t bandRows = 0;                           // 分带时每带输出行数的规划值：分带预算 / 工作图每行字节
+    uint32_t workWidth = 0, workHeight = 0;          // 处理尺寸（GpuPlanSize 的 work，0 时按源图）
     bool globalPrecompute = false;
     bool bandable = true;
     bool partialResidentSupported = true;
@@ -71,9 +66,58 @@ GpuGroupBytes gpuBufferGroupBytes(GpuBufferGroup group, const GpuPlanSize& size)
 // - 否则支持部分常驻（不含共享纹理输出），且 T1 峰值 <= 常驻预算、最大单缓冲 <= 单资源上限、
 //   主机中转量 <= 主机中转预算（非 0 时检查）：T1（前段线性阶段常驻，后段分带）；
 // - 否则不支持（T3：Auto 退 CPU，Force 失败）。
+// minTier 是运行期设备显存不足后的降级起点（#933 G5）：只在 >= minTier 的层级里选。从 T1 起选时
+// 能分带的配方也先试 T1 再试 T2（设计顺序 T0 -> T1 -> T2）；minTier 为 T0 时选择规则与上面完全一致。
 GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
-    const GpuMemoryBudget& budget) noexcept;
+    const GpuMemoryBudget& budget, GpuExecutionTier minTier = GpuExecutionTier::Resident) noexcept;
 
 const char* gpuExecutionTierName(GpuExecutionTier tier) noexcept;
+
+// ---- 运行期设备显存不足的降级重试（#933 G5） ----
+
+// 在 failed 层级上设备显存不足后，下一次从哪一级起选：T0 -> T1 -> T2 -> T3（T3 即没有更低的 GPU 层级）。
+GpuExecutionTier nextGpuTierAfterDeviceOom(GpuExecutionTier failed) noexcept;
+
+enum class GpuTierAttempt : uint8_t {
+    Done = 0,               // 成功，或因显存以外的原因结束（交给调用方的 outcome）
+    DeviceOutOfMemory = 1,  // 设备显存不足（设备仍健康），可以降一级重试
+    NoTier = 2              // 降级后 >= minTier 的层级都放不下，没有执行
+};
+
+struct GpuTierRetryResult {
+    GpuExecutionPlan plan;                                          // 最后一次尝试的计划
+    GpuExecutionTier plannedTier = GpuExecutionTier::Unsupported;   // 第一次尝试的计划层级
+    uint32_t retries = 0;                                           // 降级重试次数（<= kMaxGpuTierRetries）
+    bool exhausted = false;  // 设备显存不足且没有更低的 GPU 层级（或已达重试上限）：Auto 退 CPU，Force 失败
+};
+
+// 降级重试的驱动：attempt(minTier, plan) 按 minTier 计划并执行一次，把用到的计划写进 plan。
+// 设备显存不足时从下一级起重试，最多 kMaxGpuTierRetries 次；计划器给出的层级低于起点（不应发生）
+// 也受次数上限约束，不会无限重试。异常（取消、主机内存不足）原样抛给调用方。
+template <class Attempt>
+GpuTierRetryResult runWithGpuTierStepDown(Attempt&& attempt) {
+    GpuTierRetryResult result;
+    GpuExecutionTier minTier = GpuExecutionTier::Resident;
+    for (;;) {
+        GpuExecutionPlan plan;
+        const GpuTierAttempt outcome = attempt(minTier, plan);
+        if (result.retries == 0) result.plannedTier = plan.tier;
+        result.plan = plan;
+        if (outcome == GpuTierAttempt::Done) return result;
+        const GpuExecutionTier next = nextGpuTierAfterDeviceOom(plan.tier);
+        if (outcome == GpuTierAttempt::NoTier || next == GpuExecutionTier::Unsupported ||
+            result.retries >= kMaxGpuTierRetries) {
+            result.exhausted = true;
+            return result;
+        }
+        minTier = next;
+        ++result.retries;
+    }
+}
+
+// 由降级重试结果整理诊断。gpuSucceeded 为 false（Auto 退 CPU、Force 失败）时层级记为 T3；
+// 计划为 Unsupported 却成功的渲染只可能是能分带配方照旧走了分带，记为 T2。
+GpuExecutionReport gpuExecutionReport(const GpuTierRetryResult& result, const GpuMemoryBudget& budget,
+    bool gpuSucceeded) noexcept;
 
 } // namespace sony2fuji

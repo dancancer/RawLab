@@ -29,7 +29,10 @@ enum class GpuBackendFault : int32_t {
     Cooldown = 3,
     DeviceError = 4,
     FilterError = 5,
-    UnsupportedCapability = 6
+    UnsupportedCapability = 6,
+    // #933 G5：显存预算。GpuFailureKind::OutOfMemory 时是运行期设备显存不足（可降一级重试，只在后端内部出现）；
+    // GpuFailureKind::Unsupported 时是没有放得下的 GPU 层级（Auto 退 CPU，Force 失败），对外报告回退原因 15。
+    VramBudget = 7
 };
 
 struct GpuRenderOutcome {

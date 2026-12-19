@@ -23,6 +23,13 @@ using sony2fuji::ffi_detail::toCoreGpuMode;
 using sony2fuji::ffi_detail::toCoreParametricCurveConfig;
 using sony2fuji::ffi_detail::toCoreToneCurveConfig;
 
+// The getters cast core enums straight to the C ABI values (#933 G5).
+static_assert(static_cast<int>(sony2fuji::GpuFallbackReason::VramBudget) == SONY2FUJI_GPU_FALLBACK_VRAM_BUDGET);
+static_assert(static_cast<int>(sony2fuji::GpuExecutionTier::Resident) == SONY2FUJI_GPU_TIER_RESIDENT);
+static_assert(static_cast<int>(sony2fuji::GpuExecutionTier::PartialResident) == SONY2FUJI_GPU_TIER_PARTIAL_RESIDENT);
+static_assert(static_cast<int>(sony2fuji::GpuExecutionTier::Banded) == SONY2FUJI_GPU_TIER_BANDED);
+static_assert(static_cast<int>(sony2fuji::GpuExecutionTier::Unsupported) == SONY2FUJI_GPU_TIER_CPU);
+
 int32_t sony2fuji_hdr_camera_ai_available(void) {
     return sony2fuji::Pipeline::hdrCameraAiAvailable() ? 1 : 0;
 }
@@ -66,6 +73,38 @@ sony2fuji_gpu_fallback_reason sony2fuji_session_get_gpu_fallback_reason(const so
     SessionLease lease;
     if (!SessionLease::acquire(handle, lease)) return SONY2FUJI_GPU_FALLBACK_NONE;
     return static_cast<sony2fuji_gpu_fallback_reason>(lease.constRaw()->pipeline.gpuFallbackReason());
+}
+
+sony2fuji_status sony2fuji_session_get_gpu_execution_report(
+    const sony2fuji_session* handle,
+    sony2fuji_gpu_execution_report_v1* out_report
+) {
+    SessionLease lease;
+    if (!SessionLease::acquire(handle, lease) || !out_report ||
+        out_report->version != SONY2FUJI_GPU_EXECUTION_REPORT_V1_VERSION ||
+        out_report->struct_size < sizeof(sony2fuji_gpu_execution_report_v1)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    const uint32_t size = out_report->struct_size;
+    std::memset(out_report, 0, size);
+    out_report->version = SONY2FUJI_GPU_EXECUTION_REPORT_V1_VERSION;
+    out_report->struct_size = size;
+    const sony2fuji::GpuExecutionReport report = lease.constRaw()->pipeline.gpuExecutionReport();
+    if (!report.planned) {
+        out_report->tier = SONY2FUJI_GPU_TIER_NOT_PLANNED;
+        out_report->planned_tier = SONY2FUJI_GPU_TIER_NOT_PLANNED;
+        return SONY2FUJI_STATUS_OK;
+    }
+    out_report->tier = static_cast<sony2fuji_gpu_execution_tier>(report.tier);
+    out_report->planned_tier = static_cast<sony2fuji_gpu_execution_tier>(report.plannedTier);
+    out_report->retries = report.retries;
+    out_report->band_height = report.bandRows;
+    out_report->halo_rows = report.haloRows;
+    out_report->work_width = report.workWidth;
+    out_report->work_height = report.workHeight;
+    out_report->planned_peak_bytes = report.plannedPeakBytes;
+    out_report->budget_bytes = report.budgetBytes;
+    return SONY2FUJI_STATUS_OK;
 }
 
 const char* sony2fuji_session_get_gpu_error(const sony2fuji_session* handle) {

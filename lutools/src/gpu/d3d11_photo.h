@@ -118,6 +118,9 @@ public:
     GpuMemoryBudget memoryBudget() const noexcept;
     // 最近一次渲染的执行计划（按 memoryBudget() 计算）。
     GpuExecutionPlan lastExecutionPlan() const noexcept;
+    // 最近一次渲染的执行层级诊断（#933 G5）：实际层级、首次计划层级、降级重试次数、带高与 halo、峰值与预算。
+    // 渲染在计划之前就返回时 planned 为 false。
+    GpuExecutionReport lastExecutionReport() const noexcept;
     // 设备账本：经 d3d11_allocator 创建、尚未释放的本地显存字节，以及自 resetDeviceMemoryPeak() 起的峰值。
     uint64_t deviceMemoryLiveBytes() const noexcept;
     uint64_t deviceMemoryPeakBytes() const noexcept;
@@ -128,12 +131,20 @@ public:
     bool isHardwareAdapter() const noexcept;
     static bool disabledByEnvironment() noexcept;
 private:
+    // #933 G5：运行期设备显存不足（E_OUTOFMEMORY，设备仍健康）时降一级执行层级重试，最多 kMaxGpuTierRetries 次；
+    // 用尽后返回 Unsupported / VramBudget（Auto 退 CPU，Force 失败）。
+    bool renderWithTierRetries(const GpuSourceSpan& input, ColorSpace inputSpace,
+        const RenderParams& params, uint32_t width, uint32_t height,
+        uint64_t decodeRevision, ImageData& output, GpuRenderOutcome& outcome);
     bool renderImpl(const GpuSourceSpan& input, ColorSpace inputSpace,
         const RenderParams& params, uint32_t width, uint32_t height,
         uint64_t decodeRevision, ImageData& output, GpuRenderOutcome& outcome);
     struct Impl;
     std::unique_ptr<Impl> impl_;
     DeviceRetry retry_;
+    GpuExecutionTier tierFloor_ = GpuExecutionTier::Resident;  // 本次尝试的计划起点（降级重试时抬高）
+    uint32_t deviceOomTierMask_ = 0;                            // SONY2FUJI_SIMULATED_DEVICE_OOM_TIERS
+    GpuExecutionReport lastReport_{};
     bool initUnavailable_ = false;
     std::string lastInitError_;
 };

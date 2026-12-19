@@ -40,15 +40,17 @@
     - Force flows (photo, hdr, ai-fast, ai-quality, mask, heal with the switch) pass when the run
       succeeds without timing out (result.ok is true), the host process exits with code 0, the GPU
       really executed it (D3D11 backend with no fallback; for ai-* also a DirectML-only producer
-      with no CPU), the switch line was logged to stderr, at least one sample saw the process on
-      the GPU, peak dedicated GPU memory is greater than 0 for GPU-executed runs, and peak
-      dedicated usage is at most -CeilingBytes.
+      with no CPU), SDR photo-planned flows report execution_tier in -ExpectedTiers (default
+      T0/T1/T2, never T3 or not_planned), the switch line was logged to stderr, at least one sample
+      saw the process on the GPU, peak dedicated GPU memory is greater than 0 for GPU-executed runs,
+      and peak dedicated usage is at most -CeilingBytes.
     - Auto flows (photo-auto, mask-auto, heal-auto with the switch) pass when the run succeeds
-      without timing out (result.ok is true), the host process exits with code 0, and its output
+      without timing out (result.ok is true), the host process exits with code 0, execution_tier is
+      in -ExpectedTiers (default T0/T1/T2; silent T3 CPU fallback fails the gate), and its output
       matches its paired un-switched reference run (reference succeeds with exit code 0, identical
       dimensions, mean absolute difference <= 0.5/255, and share of pixels off by >4 <= 0.1%).
-      GPU-backend, switch-line, and VRAM assertions apply strictly to Force flows, since Auto may
-      legitimately fall back to CPU on an 8 GB card.
+      Dedicated-memory sampling, switch-line, and VRAM ceiling assertions apply strictly to Force
+      flows; hdr is exempt from execution_tier checks until HDR uses the shared tier planner.
   A failure on a Force mask/heal flow that matches a known issue (falling off D3D11, #928) is
   labelled [known issue #928] in the output and results.json only when the frame's pixels * 12 B
   exceeds the simulated resident budget (clamp(SimulatedVramBytes / 16, 16 MiB, 1 GiB), 512 MiB at
@@ -79,6 +81,7 @@ param(
     [Parameter(Mandatory)][string]$OutDir,
     [string]$ModelDir = '',
     [string[]]$Flows = @('photo', 'hdr', 'ai-fast', 'ai-quality'),  # also: photo-auto, mask, heal, mask-auto, heal-auto
+    [string[]]$ExpectedTiers = @('T0', 'T1', 'T2'),
     [uint64]$SimulatedVramBytes = 8589934592,
     [uint64]$CeilingBytes = 0,
     [string]$BaselineRaw = '',
@@ -292,6 +295,17 @@ function Get-HostInt64($hostObj, [string]$name) {
     return [int64]0
 }
 
+function Get-HostString($hostObj, [string]$name) {
+    if ($null -eq $hostObj) { return '' }
+    if ($hostObj -is [Collections.IDictionary]) {
+        if ($hostObj.Contains($name) -and $null -ne $hostObj[$name]) { return [string]$hostObj[$name] }
+        return ''
+    }
+    $prop = $hostObj.PSObject.Properties[$name]
+    if ($prop -and $null -ne $prop.Value) { return [string]$prop.Value }
+    return ''
+}
+
 function Get-RowPixels($row) {
     if (-not $row -or -not $row.host) { return [uint64]0 }
     $sw = Get-HostInt64 $row.host 'source_width'
@@ -433,6 +447,23 @@ function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [st
     }
     # A crash while releasing resources after the result line still fails the run.
     if ($result -and $result.ok -and $exitCode -ne 0) { $problems += "host exited with $exitCode after reporting success" }
+    $execTier = Get-HostString $result 'execution_tier'
+    $plannedTier = Get-HostString $result 'planned_tier'
+    $tierRetries = Get-HostInt64 $result 'tier_retries'
+    $bandHeight = Get-HostInt64 $result 'band_height'
+    $haloRows = Get-HostInt64 $result 'halo_rows'
+    $plannedPeakBytes = Get-HostInt64 $result 'planned_peak_bytes'
+    $budgetBytes = Get-HostInt64 $result 'budget_bytes'
+    $isPhotoPlanned = $flow -ne 'hdr'
+    if ($isPhotoPlanned -and $result -and $result.ok) {
+        if (-not $execTier) {
+            $problems += 'missing execution_tier from host report'
+        } elseif ($execTier -eq 'T3') {
+            $problems += "unexpected execution tier T3 (silent CPU fallback; expected $($ExpectedTiers -join '/'), fallback=$($result.gpu_fallback_reason), retries=$tierRetries)"
+        } elseif ($ExpectedTiers -notcontains $execTier) {
+            $problems += "unexpected execution tier $execTier (expected $($ExpectedTiers -join '/'), planned=$plannedTier, retries=$tierRetries)"
+        }
+    }
     if (-not $isAuto) {
         if ($simulated -gt 0 -and -not $switchLogged) { $problems += 'switch line missing from stderr' }
         if ($watch[3] -eq 0) { $problems += 'no GPU memory sample saw the process' }
@@ -440,8 +471,8 @@ function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [st
             $problems += ('peak dedicated {0:N2} GiB above ceiling {1:N2} GiB' -f ($watch[0] / 1GB), ($CeilingBytes / 1GB))
         }
     }
-    # Simulated runs are gated: Force rows gate GPU execution + VRAM ceiling; Auto rows gate
-    # execution success (exit 0) and reference output match (GPU/VRAM assertions stay Force-only).
+    # Simulated runs are gated: Force rows gate GPU execution + tier + VRAM ceiling; Auto rows gate
+    # execution success (exit 0), execution tier (no silent T3 CPU fallback), and reference output match.
     $gated = $simulated -gt 0
     $outputPath = $(if ($result -and $result.ok -and $exitCode -eq 0 -and (Test-Path -LiteralPath $output -PathType Leaf)) { $output } else { '' })
     $row = [ordered]@{
@@ -450,6 +481,9 @@ function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [st
         gated = $gated; pass = ($problems.Count -eq 0); problems = $problems; known_issue = ''; exit_code = $exitCode
         label = $label; output_path = $outputPath; compare = $null
         gpu_executed = [bool]($result -and $result.gpu_executed); backend = $(if ($result) { $result.backend } else { '' })
+        execution_tier = $execTier; planned_tier = $plannedTier; tier_retries = $tierRetries
+        band_height = $bandHeight; halo_rows = $haloRows
+        planned_peak_bytes = $plannedPeakBytes; budget_bytes = $budgetBytes
         ai_backend = $(if ($result) { $result.ai_backend } else { '' }); switch_logged = [bool]$switchLogged
         wall_seconds = [math]::Round($wall, 1); host = $result
         output_megapixels = $(if ($result -and $result.output_width) { [math]::Round($result.output_width * $result.output_height / 1e6, 1) } else { 0 })
@@ -478,8 +512,12 @@ try {
     if (-not [Environment]::Is64BitProcess) { throw 'Run the gate from 64-bit PowerShell.' }
     $Raw = Split-List $Raw
     $Flows = Split-List $Flows
+    $ExpectedTiers = Split-List $ExpectedTiers
     $known = @('photo', 'photo-auto', 'hdr', 'ai-fast', 'ai-quality', 'mask', 'heal', 'mask-auto', 'heal-auto')
     foreach ($flow in $Flows) { if ($flow -notin $known) { throw "Unknown flow: $flow" } }
+    if ($ExpectedTiers.Count -eq 0) { throw 'ExpectedTiers must contain at least one of T0, T1, T2.' }
+    $validTiers = @('T0', 'T1', 'T2')
+    foreach ($tier in $ExpectedTiers) { if ($tier -notin $validTiers) { throw "Unsupported ExpectedTiers entry: $tier (allowed: T0, T1, T2)" } }
     foreach ($required in @($GateHost) + $Raw + @($BaselineRaw | Where-Object { $_ })) {
         if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Input not found: $required" }
     }
@@ -548,8 +586,9 @@ try {
         $verdict = if (-not $row.gated) { 'INFO' } elseif ($row.pass) { 'PASS' } else { 'FAIL' }
         $note = ($row.problems -join '; ')
         if ($row.known_issue) { $note = "[known issue $($row.known_issue)] $note" }
-        Write-Output ('{0}: {1,-10} {2,-60} {3,-8} {4,6:N1}MP gpu={5} backend={6} {7,7:N1}s dedicated={8:N2}GiB shared={9:N2}GiB samples={10} {11}' -f
-            $verdict, $row.flow, $row.raw, $row.label, $row.output_megapixels, $row.gpu_executed, $row.backend, $row.wall_seconds,
+        Write-Output ('{0}: {1,-10} {2,-60} {3,-8} {4,6:N1}MP gpu={5} backend={6} tier={7} {8,7:N1}s dedicated={9:N2}GiB shared={10:N2}GiB samples={11} {12}' -f
+            $verdict, $row.flow, $row.raw, $row.label, $row.output_megapixels, $row.gpu_executed, $row.backend,
+            $(if ($row.execution_tier) { $row.execution_tier } else { 'none' }), $row.wall_seconds,
             ($row.peak_dedicated_bytes / 1GB), ($row.peak_shared_bytes / 1GB), $row.samples, $note)
     }
     # Resolve known-issue labels for failed Force runs whose frame dimensions came from a later run of the same input.

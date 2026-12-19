@@ -90,7 +90,7 @@ GpuGroupBytes gpuBufferGroupBytes(GpuBufferGroup group, const GpuPlanSize& planS
 }
 
 GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
-    const GpuMemoryBudget& budget) noexcept {
+    const GpuMemoryBudget& budget, GpuExecutionTier minTier) noexcept {
     stages = stages.with(GpuStage::Core);
     GpuExecutionPlan plan;
     uint64_t residentGroups = 0;
@@ -175,6 +175,10 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
     plan.partialResidentDeviceBytes = std::max(partialPreLookDeviceBytes + 2u * bandBytes, postLookBandedDeviceBytes);
     plan.partialResidentLargestBufferBytes = std::max({partialLargestBufferBytes, bandedLargestBufferBytes, bandBytes});
     plan.partialHostTransferBytes = pixels(resolved.workW, resolved.workH) * kBandBuffersBytesPerPixel;
+    plan.workWidth = resolved.workW;
+    plan.workHeight = resolved.workH;
+    plan.bandRows = workRowBytes == 0 ? 0u : static_cast<uint32_t>(std::clamp<uint64_t>(
+        bandBytes / workRowBytes, 1u, std::max<uint64_t>(1u, resolved.workH)));
 
     // 旧规则（749ff5301 的 fullResident）逐项比较源图、处理、几何、输出、8 位直出和色度噪声估计块，
     // 各 <= clamp(显存 / 16, 一个分带, 1 GiB)。登记表里其余缓冲都不超过 16 MiB（一个分带），
@@ -185,26 +189,30 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
         legacyLargestBufferBytes <= budget.legacyResidentBufferBytes;
     const bool fitsTotal = budget.residentBudgetBytes > 0 && plan.residentDeviceBytes <= budget.residentBudgetBytes;
     const bool fitsBuffer = budget.maxBufferBytes > 0 && plan.residentLargestBufferBytes <= budget.maxBufferBytes;
-    if (legacyResident || (!plan.bandable && fitsTotal && fitsBuffer)) {
-        plan.tier = GpuExecutionTier::Resident;
-        plan.plannedPeakBytes = plan.residentDeviceBytes;
+    // #933 G5：运行期设备显存不足后只在 >= minTier 的层级里选；minTier 为 T0 时下面的规则与 G2/G3/G4 一致。
+    const bool allowResident = minTier <= GpuExecutionTier::Resident;
+    const bool allowPartial = minTier <= GpuExecutionTier::PartialResident;
+    const bool allowBanded = minTier <= GpuExecutionTier::Banded;
+    const auto finish = [&](GpuExecutionTier tier, GpuPlanLimit limit, uint64_t peak) {
+        plan.tier = tier;
+        plan.limit = allowResident ? limit : GpuPlanLimit::DeviceOutOfMemory;
+        plan.plannedPeakBytes = peak;
         return plan;
+    };
+    if (allowResident && (legacyResident || (!plan.bandable && fitsTotal && fitsBuffer))) {
+        return finish(GpuExecutionTier::Resident, GpuPlanLimit::None, plan.residentDeviceBytes);
     }
-    if (plan.bandable) {
-        const bool bandedFitsTotal = budget.residentBudgetBytes == 0 ||
-            plan.bandedDeviceBytes <= budget.residentBudgetBytes;
-        const bool bandedFitsBuffer = budget.maxBufferBytes == 0 ||
-            bandedMaxSingleBuffer <= budget.maxBufferBytes;
-        if (bandedFitsTotal && bandedFitsBuffer) {
-            plan.limit = GpuPlanLimit::LegacyBuffer;
-            plan.tier = GpuExecutionTier::Banded;
-            plan.plannedPeakBytes = plan.bandedDeviceBytes;
-            return plan;
+    const bool bandedFitsTotal = budget.residentBudgetBytes == 0 ||
+        plan.bandedDeviceBytes <= budget.residentBudgetBytes;
+    const bool bandedFitsBuffer = budget.maxBufferBytes == 0 ||
+        bandedMaxSingleBuffer <= budget.maxBufferBytes;
+    // 从 T1 起选（T0 运行期显存不足）时能分带的配方也先试 T1，否则能分带的配方只在 T0 与 T2 之间选。
+    if (plan.bandable && minTier != GpuExecutionTier::PartialResident) {
+        if (allowBanded && bandedFitsTotal && bandedFitsBuffer) {
+            return finish(GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer, plan.bandedDeviceBytes);
         }
-        plan.limit = bandedFitsTotal ? GpuPlanLimit::BufferSize : GpuPlanLimit::ResidentTotal;
-        plan.tier = GpuExecutionTier::Unsupported;
-        plan.plannedPeakBytes = plan.bandedDeviceBytes;
-        return plan;
+        return finish(GpuExecutionTier::Unsupported,
+            bandedFitsTotal ? GpuPlanLimit::BufferSize : GpuPlanLimit::ResidentTotal, plan.bandedDeviceBytes);
     }
     // #933 G3：T0 放不下且不含共享纹理输出时，尝试 T1（前段线性阶段常驻、后段分带）。
     const bool partialFitsTotal = budget.residentBudgetBytes > 0 &&
@@ -213,21 +221,55 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
         plan.partialResidentLargestBufferBytes <= budget.maxBufferBytes;
     const bool partialFitsHost = budget.hostStagingBudgetBytes == 0 ||
         plan.partialHostTransferBytes <= budget.hostStagingBudgetBytes;
-    if (plan.partialResidentSupported && partialFitsTotal && partialFitsBuffer && partialFitsHost) {
-        plan.limit = fitsTotal ? GpuPlanLimit::BufferSize : GpuPlanLimit::ResidentTotal;
-        plan.tier = GpuExecutionTier::PartialResident;
-        plan.plannedPeakBytes = plan.partialResidentDeviceBytes;
-        return plan;
+    if (allowPartial && plan.partialResidentSupported && partialFitsTotal && partialFitsBuffer && partialFitsHost) {
+        return finish(GpuExecutionTier::PartialResident,
+            fitsTotal ? GpuPlanLimit::BufferSize : GpuPlanLimit::ResidentTotal, plan.partialResidentDeviceBytes);
     }
+    // 只有从 T1 起选的能分带配方会走到这里：T1 放不下时再试 T2。
+    if (plan.bandable && allowBanded && bandedFitsTotal && bandedFitsBuffer) {
+        return finish(GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer, plan.bandedDeviceBytes);
+    }
+    GpuPlanLimit limit;
     if (plan.partialResidentSupported && partialFitsTotal && partialFitsBuffer && !partialFitsHost) {
-        plan.limit = GpuPlanLimit::HostStaging;
+        limit = GpuPlanLimit::HostStaging;
     } else {
-        plan.limit = (fitsTotal || (plan.partialResidentSupported && partialFitsTotal))
+        limit = (fitsTotal || (plan.partialResidentSupported && partialFitsTotal))
             ? GpuPlanLimit::BufferSize : GpuPlanLimit::ResidentTotal;
     }
-    plan.tier = GpuExecutionTier::Unsupported;
-    plan.plannedPeakBytes = plan.residentDeviceBytes;
-    return plan;
+    return finish(GpuExecutionTier::Unsupported, limit, plan.residentDeviceBytes);
+}
+
+GpuExecutionTier nextGpuTierAfterDeviceOom(GpuExecutionTier failed) noexcept {
+    switch (failed) {
+    case GpuExecutionTier::Resident: return GpuExecutionTier::PartialResident;
+    case GpuExecutionTier::PartialResident: return GpuExecutionTier::Banded;
+    case GpuExecutionTier::Banded:
+    case GpuExecutionTier::Unsupported:
+        break;
+    }
+    return GpuExecutionTier::Unsupported;
+}
+
+GpuExecutionReport gpuExecutionReport(const GpuTierRetryResult& result, const GpuMemoryBudget& budget,
+    bool gpuSucceeded) noexcept {
+    GpuExecutionReport report;
+    report.planned = true;
+    report.plannedTier = result.plannedTier;
+    report.retries = result.retries;
+    report.workWidth = result.plan.workWidth;
+    report.workHeight = result.plan.workHeight;
+    report.plannedPeakBytes = result.plan.plannedPeakBytes;
+    report.budgetBytes = budget.residentBudgetBytes;
+    if (!gpuSucceeded) {
+        report.tier = GpuExecutionTier::Unsupported;
+        return report;
+    }
+    report.tier = result.plan.tier == GpuExecutionTier::Unsupported ? GpuExecutionTier::Banded : result.plan.tier;
+    if (report.tier != GpuExecutionTier::Resident) {
+        report.bandRows = result.plan.bandRows;
+        report.haloRows = result.plan.haloRows;
+    }
+    return report;
 }
 
 const char* gpuExecutionTierName(GpuExecutionTier tier) noexcept {

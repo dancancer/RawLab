@@ -405,6 +405,24 @@
       ]
     },
     {
+      "name": "sony2fuji_gpu_execution_report_v1",
+      "size": 56,
+      "fields": [
+        {"name": "version", "offset": 0, "size": 4},
+        {"name": "struct_size", "offset": 4, "size": 4},
+        {"name": "tier", "offset": 8, "size": 4},
+        {"name": "planned_tier", "offset": 12, "size": 4},
+        {"name": "retries", "offset": 16, "size": 4},
+        {"name": "band_height", "offset": 20, "size": 4},
+        {"name": "halo_rows", "offset": 24, "size": 4},
+        {"name": "work_width", "offset": 28, "size": 4},
+        {"name": "work_height", "offset": 32, "size": 4},
+        {"name": "reserved", "offset": 36, "size": 4},
+        {"name": "planned_peak_bytes", "offset": 40, "size": 8},
+        {"name": "budget_bytes", "offset": 48, "size": 8}
+      ]
+    },
+    {
       "name": "sony2fuji_bsh_diagnose_options",
       "size": 16,
       "fields": [
@@ -1799,6 +1817,12 @@
       "return_type": "const char*",
       "params": ["const sony2fuji_session*"],
       "symbol": "sony2fuji_session_get_gpu_error"
+    },
+    {
+      "name": "sony2fuji_session_get_gpu_execution_report",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_session*", "sony2fuji_gpu_execution_report_v1*"],
+      "symbol": "sony2fuji_session_get_gpu_execution_report"
     },
     {
       "name": "sony2fuji_session_get_raw_decode_count",
@@ -3812,7 +3836,8 @@
         {"name": "SONY2FUJI_GPU_FALLBACK_COOLDOWN", "value": 11},
         {"name": "SONY2FUJI_GPU_FALLBACK_DEVICE_ERROR", "value": 12},
         {"name": "SONY2FUJI_GPU_FALLBACK_FILTER_ERROR", "value": 13},
-        {"name": "SONY2FUJI_GPU_FALLBACK_UNSUPPORTED_CAPABILITY", "value": 14}
+        {"name": "SONY2FUJI_GPU_FALLBACK_UNSUPPORTED_CAPABILITY", "value": 14},
+        {"name": "SONY2FUJI_GPU_FALLBACK_VRAM_BUDGET", "value": 15}
       ]
     },
     {
@@ -4054,6 +4079,17 @@
         {"name": "SONY2FUJI_BACKEND_METAL", "value": 1},
         {"name": "SONY2FUJI_BACKEND_GLES", "value": 2},
         {"name": "SONY2FUJI_BACKEND_D3D11", "value": 3}
+      ]
+    },
+    {
+      "enum": "sony2fuji_gpu_execution_tier",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_GPU_TIER_RESIDENT", "value": 0},
+        {"name": "SONY2FUJI_GPU_TIER_PARTIAL_RESIDENT", "value": 1},
+        {"name": "SONY2FUJI_GPU_TIER_BANDED", "value": 2},
+        {"name": "SONY2FUJI_GPU_TIER_CPU", "value": 3},
+        {"name": "SONY2FUJI_GPU_TIER_NOT_PLANNED", "value": 4}
       ]
     },
     {

@@ -652,6 +652,7 @@ internal static partial class Native
         DeviceError = 12,
         FilterError = 13,
         UnsupportedCapability = 14,
+        VramBudget = 15,
     }
     internal static string FormatErrorMessage(
         int status,

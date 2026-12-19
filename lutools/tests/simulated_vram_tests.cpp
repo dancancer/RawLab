@@ -60,6 +60,16 @@ void testParsing() {
     require(capVramBytes(48 * kGiB, 8 * kGiB) == 8 * kGiB, "a larger card is capped");
     require(capVramBytes(6 * kGiB, 8 * kGiB) == 6 * kGiB, "a smaller card is not raised");
     require(capVramBytes(0, 8 * kGiB) == 0, "an unknown budget stays unknown");
+
+    // SONY2FUJI_SIMULATED_DEVICE_OOM_TIERS (#933 G5): bit n = allocations at Tn fail.
+    require(parseSimulatedDeviceOomTiers(nullptr) == 0u, "OOM switch: null is off");
+    require(parseSimulatedDeviceOomTiers("") == 0u, "OOM switch: empty is off");
+    require(parseSimulatedDeviceOomTiers("0") == 0b001u, "OOM switch: T0 only");
+    require(parseSimulatedDeviceOomTiers("01") == 0b011u, "OOM switch: T0 and T1");
+    require(parseSimulatedDeviceOomTiers("210") == 0b111u, "OOM switch: order does not matter");
+    require(parseSimulatedDeviceOomTiers("3") == 0u, "OOM switch: T3 is not a GPU tier");
+    require(parseSimulatedDeviceOomTiers("0,1") == 0u, "OOM switch: separators are rejected, not skipped");
+    require(parseSimulatedDeviceOomTiers("T0") == 0u, "OOM switch: names are rejected");
 }
 
 // A 61 MP frame (9504 x 6336, float RGB) is 722 MB: resident on a 48 GB card, banded on an 8 GB one.
