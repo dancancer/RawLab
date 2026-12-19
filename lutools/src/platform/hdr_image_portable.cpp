@@ -1,6 +1,7 @@
 #include "platform/hdr_image.h"
 #include "platform/hdr_heif.h"
 #include "platform/hdr_metadata.h"
+#include "gpu/gpu_memory_budget.h"
 #include "core/atomic_output_transaction.h"
 #include "core/hdr_jpeg.h"
 #include "core/jpeg_mpf.h"
@@ -250,14 +251,29 @@ void admitMemory(uint64_t additionalBytes) {
         total=uint64_t(memory.totalram)*memory.mem_unit;
         available=uint64_t(memory.freeram+memory.bufferram)*memory.mem_unit;
     }
-    std::ifstream status("/proc/meminfo"); std::string key,unit; uint64_t value;
-    while (status>>key>>value>>unit) if (key=="MemAvailable:") { available=value*1024; break; }
+    const ProcMemInfo procInfo = readProcMemInfo();
+    if (procInfo.memTotalBytes > 0u && total == 0u) total = procInfo.memTotalBytes;
+    if (procInfo.hasMemAvailable) {
+        available = procInfo.memAvailableBytes;
+    } else if (procInfo.hasMemFree) {
+        available = procInfo.memFreeBytes + procInfo.cachedBytes / 2u;
+    }
     std::ifstream process("/proc/self/statm"); uint64_t pages=0,used=0;
     if (process>>pages>>used) resident=used*uint64_t(sysconf(_SC_PAGESIZE));
 #endif
-    const uint64_t limit=total/2;
-    available=std::min(available,resident<limit ? limit-resident : 0);
-    if (!total)
+    const AndroidMemoryHint androidHint = currentAndroidMemoryHint();
+    if (androidHint.valid) {
+        if (total == 0u && androidHint.totalMemBytes > 0u) total = androidHint.totalMemBytes;
+        available = androidHostAvailableMemoryBytes(androidHint, ProcMemInfo{}, total, available, resident);
+    } else {
+#ifdef __ANDROID__
+        available = androidHostAvailableMemoryBytes(androidHint, procInfo, total, available, resident);
+#else
+        const uint64_t limit=total/2;
+        available=std::min(available,resident<limit ? limit-resident : 0);
+#endif
+    }
+    if (!total && !androidHint.valid)
         fail(RenderStatus::OutOfMemory, kHdrReasonOutOfMemory,
             "Cannot determine HDR task memory budget; try SDR export or a smaller size");
     const double rawBudget = static_cast<double>(available) * .65;

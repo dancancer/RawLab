@@ -2,6 +2,7 @@
 
 #include "gpu/hdr_gpu.h"
 #include "gpu/hdr_gpu_bands.h"
+#include "gpu/gpu_memory_budget.h"
 #include "gpu/gles_hdr_shader.h"
 #include "gpu/gles_program_cache.h"
 #include "gpu/gles_recovery.h"
@@ -643,12 +644,32 @@ size_t liveMaxSsboBytes(const GlesHdrContext& c) noexcept {
     return size_t(64u) << 20;
 }
 
-HdrBandBudget effectiveGlesHdrBudget(const GlesHdrContext& c) noexcept {
+HdrBandBudget effectiveGlesHdrBudget(const GlesHdrContext& c) {
     const size_t maxSsbo = liveMaxSsboBytes(c);
-    const size_t defaultBudget = std::min<size_t>(size_t(64u) << 20, maxSsbo);
-    const size_t safeMax = std::max<size_t>(size_t(4096u), maxSsbo);
+    const GpuMemoryBudget mobileBudget = resolveAndroidGlesMemoryBudget(maxSsbo, kHdrBandBytes);
+    const char* envOverride = std::getenv("SONY2FUJI_GLES_HDR_BUDGET_BYTES");
+    const bool hasEnvOverride = envOverride && *envOverride;
+    if (!hasEnvOverride && isMobileBudgetSource(mobileBudget.source) && mobileBudget.residentBudgetBytes == 0u) {
+        throw GpuCapabilityLimitError("GLES HDR GPU memory budget exhausted");
+    }
+    const size_t liveMaxBuf = (!hasEnvOverride && isMobileBudgetSource(mobileBudget.source))
+        ? static_cast<size_t>(std::min<uint64_t>(mobileBudget.maxBufferBytes, maxSsbo))
+        : maxSsbo;
+    const size_t baseDefault = std::min<size_t>(size_t(64u) << 20, liveMaxBuf);
+    const size_t defaultBudget = isMobileBudgetSource(mobileBudget.source)
+        ? std::min<size_t>(
+            baseDefault,
+            static_cast<size_t>(std::min<uint64_t>(mobileBudget.legacyResidentBufferBytes, SIZE_MAX)))
+        : baseDefault;
+    const size_t safeMax = std::max<size_t>(size_t(4096u), liveMaxBuf);
     const size_t parsed = parseHdrBudgetEnv("SONY2FUJI_GLES_HDR_BUDGET_BYTES", defaultBudget, safeMax);
-    return makeHdrBandBudget(std::min<size_t>(parsed, maxSsbo), maxSsbo);
+    HdrBandBudget budget = makeHdrBandBudget(std::min<size_t>(parsed, liveMaxBuf), liveMaxBuf);
+    if (!hasEnvOverride && isMobileBudgetSource(mobileBudget.source) && mobileBudget.bandBudgetBytes > 0u) {
+        budget.bandBytes = std::min<size_t>(
+            budget.bandBytes,
+            static_cast<size_t>(std::min<uint64_t>(mobileBudget.bandBudgetBytes, SIZE_MAX)));
+    }
+    return budget;
 }
 
 [[noreturn]] void throwGlesBandLimit(const char* msg) {

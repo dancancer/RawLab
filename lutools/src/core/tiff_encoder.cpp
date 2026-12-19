@@ -1,4 +1,5 @@
 #include "core/tiff_encoder.h"
+#include "gpu/gpu_memory_budget.h"
 
 #include "core/processing_cancellation.h"
 #include "sony2fuji/raw_processor.h"
@@ -55,23 +56,6 @@ bool hasNulByte(const std::filesystem::path& path) {
 bool isCancelled(const TiffWriteOptions& options) {
     if (options.cancelRequested && options.cancelRequested()) return true;
     return processingCancellation.cancelled();
-}
-
-std::optional<uint64_t> parseProcKbField(const std::string& line, const char* prefix) {
-    const size_t prefixLen = std::strlen(prefix);
-    if (line.compare(0, prefixLen, prefix) != 0) return std::nullopt;
-    size_t pos = prefixLen;
-    while (pos < line.size() && std::isspace(static_cast<unsigned char>(line[pos]))) ++pos;
-    if (pos >= line.size() || !std::isdigit(static_cast<unsigned char>(line[pos]))) return std::nullopt;
-    uint64_t kb = 0;
-    while (pos < line.size() && std::isdigit(static_cast<unsigned char>(line[pos]))) {
-        const uint64_t digit = static_cast<uint64_t>(line[pos] - '0');
-        if (kb > (std::numeric_limits<uint64_t>::max() - digit) / 10ULL) return std::nullopt;
-        kb = kb * 10ULL + digit;
-        ++pos;
-    }
-    if (kb > std::numeric_limits<uint64_t>::max() / 1024ULL) return std::nullopt;
-    return kb * 1024ULL;
 }
 
 bool applySafeCaptureIfd0Tags(TIFF* tif, const TiffCaptureMetadata& meta) {
@@ -580,35 +564,13 @@ uint64_t estimateTiffWriteWorkingSetBytes(
 }
 
 std::optional<uint64_t> queryProcessAvailableMemoryBytes() {
-    std::ifstream meminfo("/proc/meminfo");
-    if (!meminfo) return std::nullopt;
-
-    std::optional<uint64_t> memAvailable;
-    std::optional<uint64_t> memFree;
-    std::optional<uint64_t> cached;
-    std::string line;
-    while (std::getline(meminfo, line)) {
-        if (!memAvailable.has_value()) {
-            memAvailable = parseProcKbField(line, "MemAvailable:");
-        }
-        if (!memFree.has_value()) {
-            memFree = parseProcKbField(line, "MemFree:");
-        }
-        if (!cached.has_value()) {
-            cached = parseProcKbField(line, "Cached:");
-        }
-        if (memAvailable.has_value()) break;
+    const AndroidMemoryHint hint = currentAndroidMemoryHint();
+    if (hint.valid) {
+        return androidAvailableHeadroomBytes(hint);
     }
-
-    if (memAvailable.has_value()) return memAvailable;
-    if (memFree.has_value()) {
-        uint64_t sum = *memFree;
-        if (cached.has_value()) {
-            (void)addOverflow(sum, *cached / 2ULL, sum);
-        }
-        return sum;
-    }
-    return std::nullopt;
+    const ProcMemInfo info = readProcMemInfo();
+    if (!info.valid) return std::nullopt;
+    return procMemInfoAvailableHeadroomBytes(info);
 }
 
 TiffWriteStatus writeTiff16(

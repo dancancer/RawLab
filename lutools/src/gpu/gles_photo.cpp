@@ -1,6 +1,9 @@
 #include "gpu/gles_photo.h"
 #include "gpu/gles_pixel_contract.h"
 #include "gpu/gles_recovery.h"
+#include "gpu/gpu_memory_budget.h"
+#include "core/gpu_execution_plan.h"
+#include "core/photo_gpu_stages.h"
 #include "core/analog_internal.h"
 #include "gpu/image_stats.h"
 #include "core/processing_cancellation.h"
@@ -587,6 +590,9 @@ struct GlesPhotoRenderer::Impl {
     uint64_t lmDescHash = 0;
     bool lmDescNeedsSample = false;
     size_t blockLimit = 0, dispatchLimit = 0;
+    size_t activeResidentLimit = kCacheBytes;
+    size_t activeBandLimit = kPhotoTileBytes;
+    size_t activeMaxBufferLimit = kCacheBytes;
     uint32_t filterDispatchLimit = 0;
     GLint textureLimit = 0, maxTexture2D = 0, maxSharedMem = 0, maxSsboBlocks = 0;
 #ifdef __ANDROID__
@@ -1138,7 +1144,7 @@ struct GlesPhotoRenderer::Impl {
         }
         const size_t totalPixels = static_cast<size_t>(w) * h;
         const size_t workBytes = totalPixels * sizeof(RGB);
-        if (workBytes > std::min(kCacheBytes, blockLimit)) {
+        if (workBytes > activeResidentLimit) {
             throw GpuCapabilityLimitError("Local masks workspace exceeds GLES resident budget");
         }
         const size_t descBytes = pack.words.size() * sizeof(uint32_t);
@@ -1183,7 +1189,8 @@ struct GlesPhotoRenderer::Impl {
                 while (glGetError() != GL_NO_ERROR) {}
             }
         } guard{*this};
-        prelook_bands::BandLimits limits{std::min(kPhotoTileBytes, blockLimit), blockLimit, dispatchLimit, "GLES"};
+        prelook_bands::BandLimits limits{
+            std::min(activeBandLimit, blockLimit), std::min(activeMaxBufferLimit, blockLimit), dispatchLimit, "GLES"};
         prelook_bands::runLocalMasksBanded(host, params, limits, [&](const prelook_bands::LocalMaskBandJob& job) {
             const size_t bandPixels = static_cast<size_t>(job.width) * job.bandRows;
             const size_t bandBytes = bandPixels * sizeof(RGB);
@@ -1733,7 +1740,8 @@ struct GlesPhotoRenderer::Impl {
                 while (glGetError() != GL_NO_ERROR) {}
             }
         } guard{*this};
-        prelook_bands::BandLimits limits{std::min(kPhotoTileBytes, blockLimit), blockLimit, dispatchLimit, "GLES"};
+        prelook_bands::BandLimits limits{
+            std::min(activeBandLimit, blockLimit), std::min(activeMaxBufferLimit, blockLimit), dispatchLimit, "GLES"};
         prelook_bands::runSpotHealBanded(host, *resolvedPtr, params, limits,
             [&](const prelook_bands::SpotHealBandJob& job) {
                 const size_t bandPixels = static_cast<size_t>(job.width) * job.bandRows;
@@ -2139,7 +2147,7 @@ struct GlesPhotoRenderer::Impl {
     void runChromaDenoiseGpu(int srcIdx, int dstIdx, uint32_t w, uint32_t h, int mode, uint32_t targetGamut = 0u, bool allowUnbounded = false) {
         ensureChromaPrograms();
         const size_t totalPx = static_cast<size_t>(w) * h;
-        const size_t maxResBytes = std::min(kCacheBytes, blockLimit);
+        const size_t maxResBytes = activeResidentLimit;
         allocate(dstIdx, totalPx * sizeof(RGB));
         glBindBuffer(GL_COPY_READ_BUFFER, buffers[srcIdx]);
         glBindBuffer(GL_COPY_WRITE_BUFFER, buffers[dstIdx]);
@@ -2666,7 +2674,7 @@ struct GlesPhotoRenderer::Impl {
         glBindBufferBase(GL_UNIFORM_BUFFER, 0, curveUbo);
         glBindBufferBase(GL_UNIFORM_BUFFER, 1, dcpUbo);
         glBindBufferBase(GL_UNIFORM_BUFFER, 2, colorScienceUbo);
-        const PhotoBands plan(input.width, input.height, width, height, std::min(kPhotoTileBytes, blockLimit), dispatchLimit);
+        const PhotoBands plan(input.width, input.height, width, height, std::min(activeBandLimit, blockLimit), dispatchLimit);
         const size_t sourceRowBytes = static_cast<size_t>(input.width) * sizeof(RGB);
         const size_t outputRowBytes = static_cast<size_t>(width) * sizeof(RGB);
         sizeUniform("sourceSize", input.width, input.height);
@@ -2693,7 +2701,7 @@ struct GlesPhotoRenderer::Impl {
         ensureDummyAux();
         const uint32_t w = static_cast<uint32_t>(input.width);
         const uint32_t h = static_cast<uint32_t>(input.height);
-        const PhotoBands plan(w, h, w, h, std::min(kPhotoTileBytes, blockLimit), dispatchLimit);
+        const PhotoBands plan(w, h, w, h, std::min(activeBandLimit, blockLimit), dispatchLimit);
         const size_t rowBytes = static_cast<size_t>(w) * sizeof(RGB);
         for (uint32_t row = 0; row < h;) {
             const auto band = plan.at(row, halo);
@@ -2720,7 +2728,7 @@ struct GlesPhotoRenderer::Impl {
         SpatialGpuParams spBase{};
         spBase.strength = strength;
         fillSpatialGaussianWeights(sigma, 12, spBase);
-        const PhotoBands plan(w, h, w, h, std::min(kPhotoTileBytes, blockLimit), dispatchLimit);
+        const PhotoBands plan(w, h, w, h, std::min(activeBandLimit, blockLimit), dispatchLimit);
         const size_t rowBytes = static_cast<size_t>(w) * sizeof(RGB);
         for (uint32_t row = 0; row < h;) {
             const auto band = plan.at(row, spBase.radius);
@@ -2761,7 +2769,7 @@ struct GlesPhotoRenderer::Impl {
             ? static_cast<uint32_t>(std::clamp(static_cast<int>(std::ceil(3.0f * 0.5f * radius)), 1, 5))
             : 0u;
         const uint32_t halo = rMask + std::max(spSharp.radius, 1u) + 1u;
-        const PhotoBands plan(w, h, w, h, std::min(kPhotoTileBytes, blockLimit), dispatchLimit);
+        const PhotoBands plan(w, h, w, h, std::min(activeBandLimit, blockLimit), dispatchLimit);
         const size_t rowBytes = static_cast<size_t>(w) * sizeof(RGB);
         for (uint32_t row = 0; row < h;) {
             const auto band = plan.at(row, halo);
@@ -2859,7 +2867,7 @@ struct GlesPhotoRenderer::Impl {
         ensureAnalogTransferPrograms();
         const uint32_t w = static_cast<uint32_t>(src.width);
         const uint32_t h = static_cast<uint32_t>(src.height);
-        const PhotoBands plan(w, h, w, h, std::min(kPhotoTileBytes, blockLimit), dispatchLimit);
+        const PhotoBands plan(w, h, w, h, std::min(activeBandLimit, blockLimit), dispatchLimit);
         const size_t rowBytes = static_cast<size_t>(w) * sizeof(RGB);
         glUseProgram(analogUploadProgram);
         glBindImageTexture(0, tex, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA32F);
@@ -2884,7 +2892,7 @@ struct GlesPhotoRenderer::Impl {
         ensureAnalogTransferPrograms();
         const uint32_t w = static_cast<uint32_t>(dst.width);
         const uint32_t h = static_cast<uint32_t>(dst.height);
-        const PhotoBands plan(w, h, w, h, std::min(kPhotoTileBytes, blockLimit), dispatchLimit);
+        const PhotoBands plan(w, h, w, h, std::min(activeBandLimit, blockLimit), dispatchLimit);
         const size_t rowBytes = static_cast<size_t>(w) * sizeof(RGB);
         glUseProgram(analogReadbackProgram);
         glBindImageTexture(0, tex, 0, GL_FALSE, 0, GL_READ_ONLY, GL_RGBA32F);
@@ -2959,7 +2967,14 @@ bool GlesPhotoRenderer::fitsDefaultResidentBudget(uint32_t width, uint32_t heigh
     if (pixels > static_cast<uint64_t>(INT32_MAX)) {
         return false;
     }
-    return pixels * sizeof(RGB) <= kCacheBytes;
+    const GpuMemoryBudget budget = resolveAndroidGlesMemoryBudget(0u, kPhotoTileBytes);
+    const uint64_t rgbBytes = pixels * sizeof(RGB);
+    if (isMobileBudgetSource(budget.source)) {
+        return budget.residentBudgetBytes > 0u &&
+            rgbBytes <= budget.legacyResidentBufferBytes &&
+            rgbBytes * 3u <= budget.residentBudgetBytes;
+    }
+    return rgbBytes <= kCacheBytes;
 }
 
 bool GlesPhotoRenderer::fitsResidentBudget(uint32_t width, uint32_t height) const noexcept {
@@ -2968,8 +2983,15 @@ bool GlesPhotoRenderer::fitsResidentBudget(uint32_t width, uint32_t height) cons
     }
     if (!impl_) return true;
     const uint64_t pixels = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
-    const size_t maxResBytes = std::min(kCacheBytes, impl_->blockLimit);
-    return pixels <= impl_->dispatchLimit && pixels * sizeof(RGB) <= maxResBytes;
+    const GpuMemoryBudget budget = resolveAndroidGlesMemoryBudget(impl_->blockLimit, kPhotoTileBytes);
+    const size_t maxResBytes = static_cast<size_t>(
+        std::min<uint64_t>(budget.legacyResidentBufferBytes, impl_->blockLimit));
+    const uint64_t rgbBytes = pixels * sizeof(RGB);
+    if (isMobileBudgetSource(budget.source) &&
+        (budget.residentBudgetBytes == 0u || rgbBytes * 3u > budget.residentBudgetBytes)) {
+        return false;
+    }
+    return pixels <= impl_->dispatchLimit && rgbBytes <= maxResBytes;
 }
 
 bool GlesPhotoRenderer::isReadyForQuery() const noexcept {
@@ -3153,11 +3175,26 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
             params.roiMap.active();
         const bool nativeFilters = otherNativeFilters || analogActive;
 
+        const GpuMemoryBudget glesBudget = resolveAndroidGlesMemoryBudget(context.blockLimit, kPhotoTileBytes);
+        const bool hasMobileBudget = isMobileBudgetSource(glesBudget.source);
+        const size_t maxResBytes = static_cast<size_t>(
+            std::min<uint64_t>(glesBudget.legacyResidentBufferBytes, context.blockLimit));
+        const size_t bandLimitBytes = static_cast<size_t>(
+            std::min<uint64_t>(glesBudget.bandBudgetBytes, context.blockLimit));
+        const size_t maxBufBytes = static_cast<size_t>(
+            std::min<uint64_t>(glesBudget.maxBufferBytes, context.blockLimit));
+        context.activeResidentLimit = maxResBytes;
+        context.activeBandLimit = bandLimitBytes > 0u ? bandLimitBytes : std::min(kPhotoTileBytes, context.blockLimit);
+        context.activeMaxBufferLimit = maxBufBytes > 0u ? maxBufBytes : context.blockLimit;
+
         if (analogActive) {
             constexpr uint64_t kAnalogGlesMaxRgbBytes = 192ull * 1024ull * 1024ull;
+            const uint64_t analogBudget = hasMobileBudget
+                ? std::min<uint64_t>(kAnalogGlesMaxRgbBytes, glesBudget.residentBudgetBytes / 3u)
+                : kAnalogGlesMaxRgbBytes;
             const uint64_t analogBytes = static_cast<uint64_t>(upw) * static_cast<uint64_t>(uph) * sizeof(RGB);
             if ((context.maxTexture2D > 0 && (pw > context.maxTexture2D || ph > context.maxTexture2D)) ||
-                analogBytes > kAnalogGlesMaxRgbBytes) {
+                analogBytes > analogBudget) {
                 outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
                     "Image exceeds OpenGL ES RawLab Analog texture or memory budget"};
                 return false;
@@ -3185,7 +3222,6 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
             return false;
         };
 
-        const size_t maxResBytes = std::min(kCacheBytes, context.blockLimit);
         const size_t srcPixels = input.pixelCount;
         const size_t srcBytes = srcPixels * sizeof(RGB);
         const size_t dstPixels = static_cast<size_t>(width) * height;
@@ -3205,10 +3241,34 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
         const size_t geomBytes = geomPixels * sizeof(RGB);
         const size_t directBytes = (doDirect || doSurface) ? dstPixels * directChannels : 0u;
         const size_t directWords = (directBytes + 3u) >> 2u;
-        const bool fullResident = srcBytes <= maxResBytes && dstBytes <= maxResBytes &&
+        bool plannedResidentAllowed = true;
+        if (hasMobileBudget) {
+            const bool needsResizeStage = (geomOutW != width || geomOutH != height);
+            const GpuStageSet stages = photoGpuStages(params, needsResizeStage);
+            const GpuPlanSize planSize{
+                upw, uph, upw, uph, geomOutW, geomOutH, width, height,
+                static_cast<uint32_t>(params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : 0),
+                static_cast<uint32_t>(params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : 0)
+            };
+            const GpuExecutionPlan glesPlan = planGpuExecution(stages, planSize, glesBudget);
+            if (glesPlan.tier == GpuExecutionTier::Unsupported || bandLimitBytes == 0u) {
+                if (context.cachedMode != Impl::CacheMode::None) {
+                    context.releaseSourceCache();
+                }
+                outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
+                    "Image exceeds GLES GPU memory budget"};
+                return false;
+            }
+            plannedResidentAllowed = (glesPlan.tier == GpuExecutionTier::Resident);
+        }
+        const bool fullResident = plannedResidentAllowed &&
+            srcBytes <= maxResBytes && dstBytes <= maxResBytes &&
             srcPixels <= context.dispatchLimit && dstPixels <= context.dispatchLimit &&
             (!doGeom || (geomBytes <= maxResBytes && geomPixels <= context.dispatchLimit)) &&
             (!(doDirect || doSurface) || (directWords * sizeof(uint32_t) <= maxResBytes && directWords <= context.dispatchLimit));
+        if (!fullResident && hasMobileBudget && context.cachedMode != Impl::CacheMode::None) {
+            context.releaseSourceCache();
+        }
         if (doSurface && !fullResident) {
             outcome = {GpuFailureKind::Unsupported, GpuBackendFault::UnsupportedCapability,
                 "GLES GPU surface output exceeds resident SSBO capacity"};
@@ -4397,8 +4457,8 @@ bool GlesPhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace inputS
         ImageData result(static_cast<int>(width), static_cast<int>(height));
         const size_t bytes = result.pixels.size() * sizeof(RGB);
         const bool preview = params.intent == RenderIntent::Preview;
-        const bool cache = preview && !useDcp && revision != 0 &&
-            bytes <= std::min(kCacheBytes, context.blockLimit) && result.pixels.size() <= context.dispatchLimit;
+        const bool cache = plannedResidentAllowed && preview && !useDcp && revision != 0 &&
+            bytes <= maxResBytes && result.pixels.size() <= context.dispatchLimit;
         if (cache) {
             if (context.cachedMode != Impl::CacheMode::PreviewResized ||
                 context.cachedRevision != revision || context.cachedWidth != width || context.cachedHeight != height) {

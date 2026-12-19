@@ -55,6 +55,7 @@ internal object NativeHDRBridge {
 
     fun decode(file: File, info: HDRSourceInfo, edge: Int, session: Long = 0L, cancellationGeneration: Long = -1L,
         progress: HDRProgressListener? = null): NativeHDRImage {
+        MemoryHintBridge.refreshBeforeWork(force = true)
         if (edge == 0) HDRSourceCache.clear()
         val handle = nativeDecode(session, file.absolutePath, edge, cancellationGeneration, progress)
         if (handle == 0L) error("HDR decode returned an empty owner")
@@ -91,6 +92,7 @@ internal object NativeHDRBridge {
         require(info.isCameraRaw) { "Camera RAW HDR decode requires a camera RAW source" }
         require(!info.isProRAW || camera.isDefault) { "Camera development requires an ordinary Bayer RAW" }
         require(edge in 0..65535)
+        MemoryHintBridge.refreshBeforeWork(force = true)
         if (edge == 0) HDRSourceCache.clear()
         val editStateJson = if (info.isProRAW) null else camera.toCameraDevelopmentJson(
             processingVersion = info.cameraProcessingVersion,
@@ -115,6 +117,7 @@ internal object NativeHDRBridge {
         lookDirectory: File?, progress: HDRProgressListener? = null,
         outputSharpening: OutputSharpening = OutputSharpening.OFF): NativeHDRImage {
         require(settings.cameraSettings.isDefault || source.sourceInfo.isCameraRaw && !source.sourceInfo.isProRAW)
+        MemoryHintBridge.refreshBeforeWork(force = false)
         val json = settings.toHdrSessionStateJson(lookDirectory = lookDirectory, outputSharpening = outputSharpening)
         val handle = nativeRender(session, source.handle, json, edge, cancellationGeneration, progress)
         if (handle == 0L) error("HDR render returned an empty owner")
@@ -128,6 +131,7 @@ internal object NativeHDRBridge {
 
     fun renderCommitted(session: Long, source: NativeHDRImage, edge: Int, cancellationGeneration: Long,
         progress: HDRProgressListener? = null): NativeHDRImage {
+        MemoryHintBridge.refreshBeforeWork(force = false)
         val handle = nativeRenderCommitted(session, source.handle, edge, cancellationGeneration, progress)
         if (handle == 0L) error("HDR render returned an empty owner")
         try {
@@ -295,18 +299,22 @@ internal object NativeHDRBridge {
     fun exportJpeg(pair: NativeHDRImage, source: File?, output: File, baseColor: Int = 2,
         session: Long = 0L, cancellationGeneration: Long = -1L, progress: HDRProgressListener? = null,
         includeLocation: Boolean = false, includeSerialNumbers: Boolean = false,
-        jpegQuality: Int = com.rawlab.android.format.ExportJpegQuality.DEFAULT) =
+        jpegQuality: Int = com.rawlab.android.format.ExportJpegQuality.DEFAULT) {
+        MemoryHintBridge.refreshBeforeWork(force = true)
         nativeExportJpeg(pair.handle, session, source?.absolutePath, output.absolutePath, baseColor,
             cancellationGeneration, progress, privacyFlags(includeLocation, includeSerialNumbers),
             com.rawlab.android.format.ExportJpegQuality.clamped(jpegQuality))
+    }
 
     fun exportSdr(pair: NativeHDRImage, source: File?, output: File, format: Int,
         session: Long = 0L, cancellationGeneration: Long = -1L, progress: HDRProgressListener? = null,
         includeLocation: Boolean = false, includeSerialNumbers: Boolean = false,
-        jpegQuality: Int = com.rawlab.android.format.ExportJpegQuality.DEFAULT) =
+        jpegQuality: Int = com.rawlab.android.format.ExportJpegQuality.DEFAULT) {
+        MemoryHintBridge.refreshBeforeWork(force = true)
         nativeExportSdr(pair.handle, session, source?.absolutePath, output.absolutePath, format,
             cancellationGeneration, progress, privacyFlags(includeLocation, includeSerialNumbers),
             com.rawlab.android.format.ExportJpegQuality.clamped(jpegQuality))
+    }
 
     fun exportProRAW(processor: Long, file: File, info: HDRSourceInfo, settings: HDRSettings,
         output: File, keepHDR: Boolean, edge: Int, cancellationGeneration: Long, lookDirectory: File?,
@@ -315,6 +323,7 @@ internal object NativeHDRBridge {
         includeLocation: Boolean = false, includeSerialNumbers: Boolean = false) {
         require(info.isProRAW && edge in 0..65535 && settings.cameraSettings.isDefault)
         info.cameraStamp?.let { require(it == HDRSourceInfo.CameraStamp(file.length(), file.lastModified())) { "HDR source changed" } }
+        MemoryHintBridge.refreshBeforeWork(force = true)
         HDRSourceCache.clear()
         val json = settings.toHdrSessionStateJson(lookDirectory = lookDirectory, outputSharpening = outputSharpening)
         // 全零 source_sha256：导出内部在 validateStreamSource 单次读取时自采冻结摘要，避免前置全盘扫读。

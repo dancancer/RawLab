@@ -2,6 +2,8 @@
 
 #include "gpu/hdr_gpu.h"
 #include "gpu/hdr_gpu_bands.h"
+#include "gpu/gpu_memory_budget.h"
+#include "gpu/simulated_vram.h"
 #include "gpu/metal_hdr_shader.h"
 #include "gpu/metal_library_loader.h"
 #include "gpu/metal_texture_limits.h"
@@ -183,10 +185,45 @@ struct MetalBandParams {
     uint32_t pad = 0u;
 };
 
-HdrBandBudget effectiveMetalHdrBudget(const MetalHdrContext& ctx) noexcept {
+HdrBandBudget effectiveMetalHdrBudget(const MetalHdrContext& ctx, bool* outExhausted = nullptr) noexcept {
+    if (outExhausted) *outExhausted = false;
     const size_t maxBuf = ctx.device ? static_cast<size_t>([ctx.device maxBufferLength]) : ctx.residentBudget;
+#if TARGET_OS_IPHONE
+    sony2fuji::IosMetalMemoryInput input;
+    input.procAvailableBytes = sony2fuji::iosProcessAvailableMemoryBytes();
+    input.physicalMemoryBytes = static_cast<uint64_t>(NSProcessInfo.processInfo.physicalMemory);
+    input.isSimulator = (TARGET_OS_SIMULATOR != 0);
+    if (ctx.device && [ctx.device respondsToSelector:@selector(recommendedMaxWorkingSetSize)]) {
+        input.recommendedMaxWorkingSetBytes = static_cast<uint64_t>([ctx.device recommendedMaxWorkingSetSize]);
+    }
+    input.maxBufferLength = static_cast<uint64_t>(maxBuf);
+    input.simulatedVramBytes = sony2fuji::simulatedVramBytes();
+    input.defaultBandBytes = kHdrBandBytes;
+    const sony2fuji::GpuMemoryBudget iosBudget = sony2fuji::iosMetalMemoryBudget(input);
+    const char* envOverride = std::getenv("SONY2FUJI_METAL_HDR_BUDGET_BYTES");
+    const bool hasEnvOverride = envOverride && *envOverride;
+    if (!hasEnvOverride && iosBudget.residentBudgetBytes == 0u) {
+        if (outExhausted) *outExhausted = true;
+        return HdrBandBudget{0u, 0u, 0u};
+    }
+    const size_t liveMaxBuf = hasEnvOverride
+        ? maxBuf
+        : static_cast<size_t>(std::min<uint64_t>(iosBudget.maxBufferBytes, SIZE_MAX));
+    const size_t liveResident = std::min<size_t>(
+        ctx.residentBudget,
+        static_cast<size_t>(std::min<uint64_t>(iosBudget.legacyResidentBufferBytes, SIZE_MAX)));
+    const size_t resident = parseHdrBudgetEnv("SONY2FUJI_METAL_HDR_BUDGET_BYTES", liveResident, liveMaxBuf);
+    HdrBandBudget bandBudget = makeHdrBandBudget(resident, liveMaxBuf);
+    if (!hasEnvOverride && iosBudget.bandBudgetBytes > 0u) {
+        bandBudget.bandBytes = std::min<size_t>(
+            bandBudget.bandBytes,
+            static_cast<size_t>(std::min<uint64_t>(iosBudget.bandBudgetBytes, SIZE_MAX)));
+    }
+    return bandBudget;
+#else
     const size_t resident = parseHdrBudgetEnv("SONY2FUJI_METAL_HDR_BUDGET_BYTES", ctx.residentBudget, maxBuf);
     return makeHdrBandBudget(resident, maxBuf);
+#endif
 }
 
 bool ensureMetalShared(id<MTLDevice> dev, id<MTLBuffer> __strong& buf, size_t bytes) {
@@ -701,7 +738,13 @@ bool runMetalPlanePipeline(
         outErr = "Metal HDR edit pipeline reported zero threadgroup capacity";
         return false;
     }
-    const HdrBandBudget budget = effectiveMetalHdrBudget(ctx);
+    bool budgetExhausted = false;
+    const HdrBandBudget budget = effectiveMetalHdrBudget(ctx, &budgetExhausted);
+    if (budgetExhausted) {
+        outUnsupported = true;
+        outErr = "iOS Metal HDR memory budget exhausted";
+        return false;
+    }
 
     if (hdrShouldBandPlanePipeline(plan, static_cast<size_t>(editTpg), budget)) {
         struct MetalBandedOps {
@@ -1048,7 +1091,12 @@ bool metalHdrRenderDetail(
     @autoreleasepool {
         const size_t count = static_cast<size_t>(plan.width) * plan.height;
         const size_t bytes = count * sizeof(RGB);
-        const HdrBandBudget budget = effectiveMetalHdrBudget(ctx);
+        bool budgetExhausted = false;
+        const HdrBandBudget budget = effectiveMetalHdrBudget(ctx, &budgetExhausted);
+        if (budgetExhausted) {
+            outcome = {false, false, HdrGpuBackend::Metal, "iOS Metal HDR memory budget exhausted"};
+            return false;
+        }
         const float veil = static_cast<float>(plan.veil);
         if (hdrShouldBandDetail(static_cast<uint32_t>(plan.width), static_cast<uint32_t>(plan.height), budget)) {
             bool unsupported = false;
@@ -1092,7 +1140,12 @@ bool metalHdrRenderOutputSharpening(
         const size_t count = static_cast<size_t>(width) * height;
         const size_t bytes = count * sizeof(RGB);
         const HdrDetailGpuParams dp = buildHdrOutputSharpenGpuParams(width, height, level, static_cast<float>(peak));
-        const HdrBandBudget budget = effectiveMetalHdrBudget(ctx);
+        bool budgetExhausted = false;
+        const HdrBandBudget budget = effectiveMetalHdrBudget(ctx, &budgetExhausted);
+        if (budgetExhausted) {
+            outcome = {false, false, HdrGpuBackend::Metal, "iOS Metal HDR memory budget exhausted"};
+            return false;
+        }
         if (hdrShouldBandOutputSharpen(static_cast<uint32_t>(width), static_cast<uint32_t>(height), budget)) {
             bool unsupported = false;
             if (!runMetalOutputSharpenBanded(ctx, input, output, width, height, dp, budget, err, unsupported)) {
@@ -1140,7 +1193,12 @@ bool metalHdrAnalyzeLuminance(
     }
     @autoreleasepool {
         const size_t count = static_cast<size_t>(width) * height;
-        const HdrBandBudget budget = effectiveMetalHdrBudget(ctx);
+        bool budgetExhausted = false;
+        const HdrBandBudget budget = effectiveMetalHdrBudget(ctx, &budgetExhausted);
+        if (budgetExhausted) {
+            outcome = {false, false, HdrGpuBackend::Metal, "iOS Metal HDR memory budget exhausted"};
+            return false;
+        }
         const NSUInteger tpg = clampMetalPow2Threads(ctx.analyzePipe, 256u);
         if (tpg == 0u) {
             outcome = {false, false, HdrGpuBackend::Metal, "Metal HDR analyze pipeline reported zero threadgroup capacity"};
@@ -1265,7 +1323,12 @@ bool metalHdrMapDisplay(
         const size_t count = static_cast<size_t>(width) * height;
         const size_t pixelRowBytes = static_cast<size_t>(width) * ((flags & kDisplayBgra8Srgb) ? 4u : 8u);
         const size_t outputBytes = static_cast<size_t>(height - 1u) * dstStride + pixelRowBytes;
-        const HdrBandBudget budget = effectiveMetalHdrBudget(ctx);
+        bool budgetExhausted = false;
+        const HdrBandBudget budget = effectiveMetalHdrBudget(ctx, &budgetExhausted);
+        if (budgetExhausted) {
+            outcome = {false, false, HdrGpuBackend::Metal, "iOS Metal HDR memory budget exhausted"};
+            return false;
+        }
         const HdrDisplayGpuParams dp = buildHdrDisplayGpuParams(
             static_cast<int>(width), static_cast<int>(height),
             displayHeadroom, contentHeadroom, flags, static_cast<uint32_t>(dstStride));
@@ -1449,7 +1512,12 @@ bool metalHdrMapDisplaySurface(
             return false;
         }
         const size_t count = static_cast<size_t>(width) * height;
-        const HdrBandBudget budget = effectiveMetalHdrBudget(ctx);
+        bool budgetExhausted = false;
+        const HdrBandBudget budget = effectiveMetalHdrBudget(ctx, &budgetExhausted);
+        if (budgetExhausted) {
+            outcome = {false, false, HdrGpuBackend::Metal, "iOS Metal HDR memory budget exhausted"};
+            return false;
+        }
         const HdrDisplayGpuParams dp = buildHdrDisplayGpuParams(
             static_cast<int>(width), static_cast<int>(height),
             displayHeadroom, contentHeadroom, flags, static_cast<uint32_t>(surfRow));

@@ -1,5 +1,6 @@
 #include "platform/hdr_image.h"
 #include "platform/hdr_metadata.h"
+#include "gpu/gpu_memory_budget.h"
 #include "sony2fuji/pixel_limits.h"
 #include "core/atomic_output_transaction.h"
 #include "core/hdr_jpeg.h"
@@ -846,11 +847,10 @@ static uint64_t availableMemory() {
     if (auto* overrideFn = availableMemoryTestOverride) return overrideFn();
     uint64_t available=0;
 #if TARGET_OS_IPHONE
-    available=os_proc_available_memory();
-#if TARGET_OS_SIMULATOR
-    // 模拟器没有 jetsam 限额，独立工具和 .app 都可能返回 0；真机的 0 仍拒绝。
-    if (!available) available=std::min<uint64_t>(NSProcessInfo.processInfo.physicalMemory/4,2ull*1024*1024*1024);
-#endif
+    available=sony2fuji::iosAvailableMemoryBytes(
+        sony2fuji::iosProcessAvailableMemoryBytes(),
+        static_cast<uint64_t>(NSProcessInfo.processInfo.physicalMemory),
+        TARGET_OS_SIMULATOR != 0);
 #else
     task_vm_info_data_t task{}; mach_msg_type_number_t count=TASK_VM_INFO_COUNT;
     if (task_info(mach_task_self(),TASK_VM_INFO,reinterpret_cast<task_info_t>(&task),&count)!=KERN_SUCCESS)

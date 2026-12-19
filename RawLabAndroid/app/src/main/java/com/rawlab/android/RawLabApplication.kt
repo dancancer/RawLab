@@ -11,6 +11,7 @@ class RawLabApplication : Application() {
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        com.rawlab.android.engine.MemoryHintBridge.onTrimMemory(level)
         if(level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             com.rawlab.android.engine.HDRSourceCache.clearAsync()
             com.rawlab.android.engine.NativeProcessor.clearJpegSizeEstimateCache()
@@ -26,9 +27,15 @@ class RawLabApplication : Application() {
             )
         }
     }
+    @Deprecated("Deprecated in Java")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        com.rawlab.android.engine.MemoryHintBridge.onLowMemory()
+    }
     override fun onCreate() {
         super.onCreate()
         AppStrings.initialize(this)
+        com.rawlab.android.engine.MemoryHintBridge.initialize(this)
         com.rawlab.android.engine.AnalogBridge.initializeAsync(this)
         scheduleStartupCleanup(filesDir, cacheDir)
     }
