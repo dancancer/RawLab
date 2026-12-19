@@ -1,5 +1,7 @@
 #include "gpu/photo_gpu.h"
 #include "gpu/photo_bands.h"
+#include "gpu/prelook_bands.h"
+#include "gpu/simulated_vram.h"
 #include "gpu/chroma_guided_strips.h"
 #include "gpu/denoise.h"
 #include "gpu/image_stats.h"
@@ -906,7 +908,10 @@ size_t metalBandBudget(id<MTLDevice> device) {
     size_t target = 1024u * 1024u * 1024u;
     constexpr uint64_t kRecDivisor = 12u;
 #endif
-    const uint64_t rec = static_cast<uint64_t>(device.recommendedMaxWorkingSetSize);
+    // SONY2FUJI_SIMULATED_VRAM_BYTES（#909 发布门槛开关，仅测试用）同样约束 Metal 工作集，
+    // 让大内存机器复现小显存设备的 T0/T2 选择（#933 G4）。
+    const uint64_t rec = sony2fuji::capVramBytes(
+        static_cast<uint64_t>(device.recommendedMaxWorkingSetSize), sony2fuji::simulatedVramBytes());
     if (rec > 0) {
         const size_t recShare = static_cast<size_t>(std::min<uint64_t>(rec / kRecDivisor, target));
         target = std::max<size_t>(16u * 1024u * 1024u, recShare);
@@ -1218,6 +1223,25 @@ struct MetalPhotoSession {
         sourceBufferIsZeroCopy = false;
     }
 
+    void releasePreLookResidentOverlap() noexcept {
+        workA = nil;
+        workB = nil;
+        aux1 = nil;
+        aux2 = nil;
+        resizeOut = nil;
+        geomOut = nil;
+        uint8Out = nil;
+        spotHealDescBuf = nil;
+        spotHealAuxBuf = nil;
+        spotHealGpuKey = 0;
+        localMaskDescBuf = nil;
+        localMaskWork0Buf = nil;
+        localMaskWork1Buf = nil;
+        localMaskAuxBuf = nil;
+        localMaskDescHash = 0;
+        localMaskDescNeedsSample = false;
+    }
+
     void releaseWorkspace() noexcept {
         workA = nil;
         workB = nil;
@@ -1363,6 +1387,108 @@ inline void fillChromaGaussianHalfWeights(float sigma, int radius, float* outWei
     for (int k = 0; k <= radius; ++k) {
         outWeights[k] *= invSum;
     }
+}
+
+// 按既有局部蒙版着色器顺序编码 [layerBegin, layerEnd) 层（T0 整幅与 #933 G4 T2 分带共用）。
+// current/next 乒乓交换后 current 指向结果；返回 nullptr 表示成功，否则返回失败阶段描述。
+const char* encodeMetalLocalMaskLayers(
+    id<MTLComputeCommandEncoder> encoder,
+    const MetalContext& context,
+    const sony2fuji::LocalMaskGpuPackResult& pack,
+    uint32_t layerBegin,
+    uint32_t layerEnd,
+    uint32_t width,
+    uint32_t height,
+    id<MTLBuffer> descBuf,
+    __strong id<MTLBuffer>& current,
+    __strong id<MTLBuffer>& next,
+    id<MTLBuffer> work0,
+    id<MTLBuffer> work1,
+    id<MTLBuffer> aux
+) {
+    const size_t count = static_cast<size_t>(width) * height;
+    id<MTLComputePipelineState> pl = context.localMasksExecutePipeline;
+    auto dispatchLm = [&](const sony2fuji::LocalMaskDispatchParams& lp,
+                          id<MTLBuffer> sBuf, id<MTLBuffer> dBuf, id<MTLBuffer> aBuf) -> bool {
+        if (!pl || !sBuf || !dBuf || !descBuf || count == 0) return false;
+        const NSUInteger maxT = pl.maxTotalThreadsPerThreadgroup;
+        if (maxT == 0) return false;
+        [encoder setComputePipelineState:pl];
+        [encoder setBytes:&lp length:sizeof(lp) atIndex:0];
+        [encoder setBuffer:sBuf offset:0 atIndex:1];
+        [encoder setBuffer:dBuf offset:0 atIndex:2];
+        [encoder setBuffer:(aBuf ? aBuf : sBuf) offset:0 atIndex:3];
+        [encoder setBuffer:descBuf offset:0 atIndex:4];
+        const NSUInteger tg = std::min<NSUInteger>(256, maxT);
+        [encoder dispatchThreads:MTLSizeMake(static_cast<NSUInteger>(count), 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(tg, 1, 1)];
+        return true;
+    };
+    auto makeLm = [&](uint32_t layerIdx, sony2fuji::LocalMaskGpuPassMode mode,
+                      uint32_t bKind = 0u, uint32_t bRad = 0u, float bSigma = 1.0f) {
+        sony2fuji::LocalMaskDispatchParams lp{};
+        lp.width = width;
+        lp.height = height;
+        lp.rows = height;
+        lp.layerIndex = layerIdx;
+        lp.passMode = static_cast<uint32_t>(mode);
+        lp.blurKind = bKind;
+        lp.blurRadius = bRad;
+        lp.blurSigma = bSigma;
+        lp.auxRows = height;
+        lp.srcRows = height;
+        lp.dstWidth = width;
+        lp.dstHeight = height;
+        lp.totalPoints = pack.totalPoints;
+        return lp;
+    };
+    using Mode = sony2fuji::LocalMaskGpuPassMode;
+    using Blur = sony2fuji::LocalMaskGpuBlurKind;
+    for (uint32_t li = layerBegin; li < layerEnd; ++li) {
+        const auto& meta = pack.layers[li];
+        if (!meta.hasSpatialOps) {
+            if (!dispatchLm(makeLm(li, Mode::NonSpatial), current, next, current)) {
+                return "Failed to encode Metal local masks non-spatial pass";
+            }
+            std::swap(current, next);
+            continue;
+        }
+        if (!dispatchLm(makeLm(li, Mode::PrepSrgb), current, work0, current)) {
+            return "Failed to encode Metal local masks prep sRGB pass";
+        }
+        id<MTLBuffer> curW = work0;
+        id<MTLBuffer> altW = work1;
+        auto blurPair = [&](Blur kind, uint32_t rad, float sigma) -> bool {
+            const auto lpH = makeLm(li, Mode::BlurH, static_cast<uint32_t>(kind), rad, sigma);
+            const auto lpV = makeLm(li, Mode::BlurVApply, static_cast<uint32_t>(kind), rad, sigma);
+            if (!dispatchLm(lpH, curW, aux, curW) || !dispatchLm(lpV, curW, altW, aux)) return false;
+            std::swap(curW, altW);
+            return true;
+        };
+        if (meta.hasDehaze && !blurPair(Blur::DehazeMin, meta.dehazeRadius, 1.0f)) {
+            return "Failed to encode Metal local masks dehaze pass";
+        }
+        if (meta.hasDenoise) {
+            if (!dispatchLm(makeLm(li, Mode::Denoise5x5), curW, altW, curW)) {
+                return "Failed to encode Metal local masks denoise pass";
+            }
+            std::swap(curW, altW);
+        }
+        if (meta.hasClarity && !blurPair(Blur::ClarityGaussian, meta.clarityRadius, meta.claritySigma)) {
+            return "Failed to encode Metal local masks clarity pass";
+        }
+        if (meta.hasTexture && !blurPair(Blur::TextureGaussian, meta.textureRadius, meta.textureSigma)) {
+            return "Failed to encode Metal local masks texture pass";
+        }
+        if (meta.hasSharpening && !blurPair(Blur::SharpenGaussian, meta.sharpenRadius, meta.sharpenSigma)) {
+            return "Failed to encode Metal local masks sharpening pass";
+        }
+        if (!dispatchLm(makeLm(li, Mode::SpatialBlend), current, next, curW)) {
+            return "Failed to encode Metal local masks blend pass";
+        }
+        std::swap(current, next);
+    }
+    return nullptr;
 }
 
 bool renderPhotoMetalImpl(
@@ -1818,11 +1944,7 @@ bool renderPhotoMetalImpl(
 
     const bool fullResident = inputBytes <= budget && workBytes <= budget &&
         geomBytes <= budget && dstBytes <= budget && directUint8Bytes <= budget;
-    if (!fullResident && renderParams.hasPreLookLinearStages()) {
-        return failWith(sony2fuji::GpuFailureKind::Unsupported,
-            sony2fuji::GpuBackendFault::UnsupportedCapability,
-            "Pre-look linear stages require full GPU resident buffers on Metal");
-    }
+    // 非常驻时前段线性阶段（污点修复、局部蒙版）走 T2 主机分带（#933 G4，见 runPreLookBanded）。
     if (!fullResident && surfaceTexture != nil) {
         return failWith(sony2fuji::GpuFailureKind::Unsupported,
             sony2fuji::GpuBackendFault::UnsupportedCapability,
@@ -2433,87 +2555,11 @@ bool renderPhotoMetalImpl(
                         "Failed to allocate Metal local masks spatial scratch buffers");
                 }
             }
-            for (uint32_t li = 0u; li < static_cast<uint32_t>(lmPack.layers.size()); ++li) {
-                const auto& meta = lmPack.layers[li];
-                if (!meta.hasSpatialOps) {
-                    const auto lp = makeLmDispatch(li, sony2fuji::LocalMaskGpuPassMode::NonSpatial);
-                    if (!dispatchLm(context.localMasksExecutePipeline, lp, current, next, current, processingCount)) {
-                        return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                            sony2fuji::GpuBackendFault::DeviceError,
-                            "Failed to encode Metal local masks non-spatial pass");
-                    }
-                    std::swap(current, next);
-                    continue;
-                }
-                if (!dispatchLm(context.localMasksExecutePipeline,
-                        makeLmDispatch(li, sony2fuji::LocalMaskGpuPassMode::PrepSrgb),
-                        current, lmWork0, current, processingCount)) {
-                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                        sony2fuji::GpuBackendFault::DeviceError,
-                        "Failed to encode Metal local masks prep sRGB pass");
-                }
-                id<MTLBuffer> curW = lmWork0;
-                id<MTLBuffer> altW = lmWork1;
-                if (meta.hasDehaze) {
-                    const auto lpH = makeLmDispatch(li, sony2fuji::LocalMaskGpuPassMode::BlurH,
-                        static_cast<uint32_t>(sony2fuji::LocalMaskGpuBlurKind::DehazeMin), meta.dehazeRadius, 1.0f);
-                    const auto lpV = makeLmDispatch(li, sony2fuji::LocalMaskGpuPassMode::BlurVApply,
-                        static_cast<uint32_t>(sony2fuji::LocalMaskGpuBlurKind::DehazeMin), meta.dehazeRadius, 1.0f);
-                    if (!dispatchLm(context.localMasksExecutePipeline, lpH, curW, lmAux, curW, processingCount) ||
-                        !dispatchLm(context.localMasksExecutePipeline, lpV, curW, altW, lmAux, processingCount)) {
-                        return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                            sony2fuji::GpuBackendFault::DeviceError,
-                            "Failed to encode Metal local masks dehaze pass");
-                    }
-                    std::swap(curW, altW);
-                }
-                if (meta.hasDenoise) {
-                    const auto lpD = makeLmDispatch(li, sony2fuji::LocalMaskGpuPassMode::Denoise5x5);
-                    if (!dispatchLm(context.localMasksExecutePipeline, lpD, curW, altW, curW, processingCount)) {
-                        return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                            sony2fuji::GpuBackendFault::DeviceError,
-                            "Failed to encode Metal local masks denoise pass");
-                    }
-                    std::swap(curW, altW);
-                }
-                auto runGaussianStage = [&](sony2fuji::LocalMaskGpuBlurKind kind, uint32_t rad, float sigma) -> bool {
-                    const auto lpH = makeLmDispatch(li, sony2fuji::LocalMaskGpuPassMode::BlurH,
-                        static_cast<uint32_t>(kind), rad, sigma);
-                    const auto lpV = makeLmDispatch(li, sony2fuji::LocalMaskGpuPassMode::BlurVApply,
-                        static_cast<uint32_t>(kind), rad, sigma);
-                    if (!dispatchLm(context.localMasksExecutePipeline, lpH, curW, lmAux, curW, processingCount) ||
-                        !dispatchLm(context.localMasksExecutePipeline, lpV, curW, altW, lmAux, processingCount)) {
-                        return false;
-                    }
-                    std::swap(curW, altW);
-                    return true;
-                };
-                if (meta.hasClarity &&
-                    !runGaussianStage(sony2fuji::LocalMaskGpuBlurKind::ClarityGaussian, meta.clarityRadius, meta.claritySigma)) {
-                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                        sony2fuji::GpuBackendFault::DeviceError,
-                        "Failed to encode Metal local masks clarity pass");
-                }
-                if (meta.hasTexture &&
-                    !runGaussianStage(sony2fuji::LocalMaskGpuBlurKind::TextureGaussian, meta.textureRadius, meta.textureSigma)) {
-                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                        sony2fuji::GpuBackendFault::DeviceError,
-                        "Failed to encode Metal local masks texture pass");
-                }
-                if (meta.hasSharpening &&
-                    !runGaussianStage(sony2fuji::LocalMaskGpuBlurKind::SharpenGaussian, meta.sharpenRadius, meta.sharpenSigma)) {
-                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                        sony2fuji::GpuBackendFault::DeviceError,
-                        "Failed to encode Metal local masks sharpening pass");
-                }
-                if (!dispatchLm(context.localMasksExecutePipeline,
-                        makeLmDispatch(li, sony2fuji::LocalMaskGpuPassMode::SpatialBlend),
-                        current, next, curW, processingCount)) {
-                    return failWith(sony2fuji::GpuFailureKind::ProcessingError,
-                        sony2fuji::GpuBackendFault::DeviceError,
-                        "Failed to encode Metal local masks blend pass");
-                }
-                std::swap(current, next);
+            if (const char* lmError = encodeMetalLocalMaskLayers(activeEnc, context, lmPack, 0u,
+                    static_cast<uint32_t>(lmPack.layers.size()), processingWidth, processingHeight, lmDescBuf,
+                    current, next, lmWork0, lmWork1, lmAux)) {
+                return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                    sony2fuji::GpuBackendFault::DeviceError, lmError);
             }
         }
         if (analogActive && renderParams.analog.filmEnabled) {
@@ -3794,21 +3840,22 @@ bool renderPhotoMetalImpl(
 
     uint32_t fallbackBasicFieldW = 0;
     uint32_t fallbackBasicFieldH = 0;
-    if (buildBasicFieldOnGpu) {
-        const RGB unitWb = renderParams.basicToneGpuUnitWB;
-        const float scalarExp = renderParams.basicToneGpuScalarExposure;
-        const RGB exposureWb(scalarExp * unitWb.r, scalarExp * unitWb.g, scalarExp * unitWb.b);
-        const int srcW = renderParams.atmosphereSourceWidth > 0 ? renderParams.atmosphereSourceWidth : inputSpan.width;
-        const int srcH = renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : inputSpan.height;
+    // CPU 建场并上传到 basicFieldBuffer。非前段分带在源图上建场；#933 G4 前段分带（污点修复/局部蒙版）
+    // 与 T0 同序，在污点修复（及 DisplayBuffer 校准）之后用单位矩阵在工作图上建场。
+    auto uploadCpuBasicField = [&](const RGB* fieldPixels, int fieldW, int fieldH,
+                                   const ColorConverter::Matrix3x3& fieldMatrix, const RGB& exposureWb,
+                                   bool calibrateBeforeField) -> bool {
+        const int srcW = renderParams.atmosphereSourceWidth > 0 ? renderParams.atmosphereSourceWidth : fieldW;
+        const int srcH = renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : fieldH;
         const sony2fuji::PreparedCameraCalibration prepCal = sony2fuji::prepareCameraCalibration(renderParams.calibration);
-        const sony2fuji::BasicToneV3Field cpuFallbackField = renderParams.basicToneGpuAfterCalibration
-            ? sony2fuji::buildBasicToneV3Field(inputSpan.pixels, inputSpan.width, inputSpan.height, toSRGB, exposureWb,
+        const sony2fuji::BasicToneV3Field cpuFallbackField = calibrateBeforeField
+            ? sony2fuji::buildBasicToneV3Field(fieldPixels, fieldW, fieldH, fieldMatrix, exposureWb,
                 +[](const RGB& linear, const void* ctx) -> RGB {
                     return sony2fuji::applyCameraCalibrationPixel(
                         linear, *static_cast<const sony2fuji::PreparedCameraCalibration*>(ctx));
                 }, &prepCal, srcW, srcH)
-            : sony2fuji::buildBasicToneV3Field(inputSpan.pixels, inputSpan.width, inputSpan.height,
-                toSRGB, exposureWb, srcW, srcH);
+            : sony2fuji::buildBasicToneV3Field(fieldPixels, fieldW, fieldH,
+                fieldMatrix, exposureWb, srcW, srcH);
         fallbackBasicFieldW = static_cast<uint32_t>(cpuFallbackField.width);
         fallbackBasicFieldH = static_cast<uint32_t>(cpuFallbackField.height);
         const size_t fieldCount = cpuFallbackField.slope.size();
@@ -3829,7 +3876,29 @@ bool renderPhotoMetalImpl(
         if (renderParams.basicToneFieldBuildCounter) {
             ++(*renderParams.basicToneFieldBuildCounter);
         }
+        if (session) {
+            session->basicFieldOwner.reset();
+            session->basicFieldGpuKey = 0u;
+        }
+        return true;
+    };
+    if (buildBasicFieldOnGpu && !hasPreLookLinearStages) {
+        const RGB unitWb = renderParams.basicToneGpuUnitWB;
+        const float scalarExp = renderParams.basicToneGpuScalarExposure;
+        if (!uploadCpuBasicField(inputSpan.pixels, inputSpan.width, inputSpan.height, toSRGB,
+                RGB(scalarExp * unitWb.r, scalarExp * unitWb.g, scalarExp * unitWb.b),
+                renderParams.basicToneGpuAfterCalibration)) {
+            return false;
+        }
     }
+
+    // #933 G4 前段分带的矩阵阶段覆盖：[2] 只做矩阵*曝光/白平衡；[4a] 用单位矩阵补校准与 BasicToneV3。
+    struct MatrixStageOverride {
+        bool identityMatrix = false;
+        bool basicTone = false;
+        sony2fuji::ColorScienceGpuParams cs{};
+    };
+    const MatrixStageOverride* matrixStageOverride = nullptr;
 
     auto runBands = [&](const sony2fuji::GpuSourceSpan& source, ImageData& destination, bool resizeFirst,
                         uint32_t stages, uint32_t resultWidth = 0, uint32_t resultHeight = 0,
@@ -3986,6 +4055,7 @@ bool renderPhotoMetalImpl(
                 if (buildBasicFieldOnGpu && fallbackBasicFieldW > 0 && fallbackBasicFieldH > 0) {
                     params.basicFieldWidth = fallbackBasicFieldW;
                     params.basicFieldHeight = fallbackBasicFieldH;
+                    params.basicToneActive = 1u;
                 }
                 params.srcRowOffset = work.first;
                 params.fullWorkHeight = workHeight;
@@ -4009,7 +4079,28 @@ bool renderPhotoMetalImpl(
                     sp.bandDims[1] = bandRows;
                     return sp;
                 };
-                if (stages & kStageMatrixBasic) {
+                if ((stages & kStageMatrixBasic) && matrixStageOverride != nullptr) {
+                    PhotoParams stageParams = params;
+                    if (matrixStageOverride->identityMatrix) {
+                        for (int r = 0; r < 3; ++r) {
+                            for (int c = 0; c < 3; ++c) stageParams.matrix[r * 3 + c] = (r == c) ? 1.0f : 0.0f;
+                        }
+                        stageParams.exposureScale = 1.0f;
+                        stageParams.wbR = 1.0f;
+                        stageParams.wbG = 1.0f;
+                        stageParams.wbB = 1.0f;
+                    }
+                    if (!matrixStageOverride->basicTone) stageParams.basicToneActive = 0u;
+                    if (!dispatchPhotoKernel(encoder, context.matrixExposurePipeline, stageParams, current, next, nil,
+                            size_t(workWidth) * bandRows, nullptr, nil,
+                            basicFieldBuffer ? basicFieldBuffer : dummyFieldBuffer,
+                            &matrixStageOverride->cs, sizeof(matrixStageOverride->cs))) {
+                        return failWith(sony2fuji::GpuFailureKind::ProcessingError,
+                            sony2fuji::GpuBackendFault::DeviceError,
+                            "Failed to encode Metal pre-look matrix/exposure pass");
+                    }
+                    std::swap(current, next);
+                } else if (stages & kStageMatrixBasic) {
                     if (!run(context.matrixExposurePipeline, nil, nullptr, basicFieldBuffer, &csValues, sizeof(csValues))) {
                         return failWith(sony2fuji::GpuFailureKind::ProcessingError,
                             sony2fuji::GpuBackendFault::DeviceError,
@@ -4233,10 +4324,235 @@ bool renderPhotoMetalImpl(
         return true;
     };
 
+    // #933 G4：T2 前段分带（污点修复与局部蒙版）。带上限与 runBands 同口径（桌面 32 MiB、iOS 整个预算），
+    // 再按 halo 抬高到至少装下上下 halo + 32 输出行，且不超过单缓冲预算。
+#if TARGET_OS_IPHONE
+    const size_t preLookBaseBandBytes = budget;
+#else
+    const size_t preLookBaseBandBytes = std::min(budget, sony2fuji::kMetalDesktopBandBytes);
+#endif
+    sony2fuji::prelook_bands::BandLimits preLookLimits;
+    preLookLimits.baseBandBytes = preLookBaseBandBytes;
+    preLookLimits.maxBufferBytes = budget;
+    preLookLimits.dispatchLimit = UINT32_MAX;
+    preLookLimits.backendName = "Metal";
+    auto commitBandCommand = [&](id<MTLCommandBuffer> command) {
+        [command commit];
+        [command waitUntilCompleted];
+        if (session) ++session->commandBuffers;
+        if (command.status != MTLCommandBufferStatusCompleted) {
+            const char* detail = command.error ? command.error.localizedDescription.UTF8String : nullptr;
+            throw std::runtime_error(detail && *detail ? detail : "Metal pre-look band command buffer failed");
+        }
+    };
+    auto makeBandBuffer = [&](size_t bytes) -> id<MTLBuffer> {
+        id<MTLBuffer> buffer = makeBuffer(context.device, bytes);
+        if (!buffer) throw std::bad_alloc();
+        return buffer;
+    };
+    auto runSpotHealBandedMetal = [&](ImageData& work, const std::vector<sony2fuji::ResolvedSpotHealItem>& resolved) {
+        if (!context.spotHealApplyPipeline) {
+            throw sony2fuji::GpuCapabilityLimitError("Metal spot heal pipeline unavailable");
+        }
+        id<MTLBuffer> bandSrc = nil;
+        id<MTLBuffer> bandDst = nil;
+        size_t bandCap = 0u;
+        sony2fuji::prelook_bands::runSpotHealBanded(work, resolved, renderParams, preLookLimits,
+            [&](const sony2fuji::prelook_bands::SpotHealBandJob& job) {
+                @autoreleasepool {
+                    const size_t bandPixels = static_cast<size_t>(job.width) * job.bandRows;
+                    if (!bandSrc || bandCap < job.capacityPixels) {
+                        bandSrc = nil;
+                        bandDst = nil;
+                        bandSrc = makeBandBuffer(job.capacityPixels * sizeof(RGB));
+                        bandDst = makeBandBuffer(job.capacityPixels * sizeof(RGB));
+                        bandCap = job.capacityPixels;
+                    }
+                    std::memcpy(bandSrc.contents, job.source, bandPixels * sizeof(RGB));
+                    const auto& packed = *job.packed;
+                    id<MTLBuffer> descBuf = makeBandBuffer(packed.descWords.size() * sizeof(uint32_t));
+                    std::memcpy(descBuf.contents, packed.descWords.data(), packed.descWords.size() * sizeof(uint32_t));
+                    const bool hasAux = !packed.auxPixels.empty();
+                    id<MTLBuffer> auxBuf = dummyFieldBuffer;
+                    if (hasAux) {
+                        auxBuf = makeBandBuffer(packed.auxPixels.size() * sizeof(float));
+                        std::memcpy(auxBuf.contents, packed.auxPixels.data(), packed.auxPixels.size() * sizeof(float));
+                    }
+                    sony2fuji::SpatialGpuParams sp{};
+                    sp.width = job.width;
+                    sp.height = job.bandRows;
+                    sp.stage = 0u;
+                    sp.flags[0] = 3u;
+                    sp.flags[1] = hasAux ? 1u : 0u;
+                    sp.bandDims[0] = job.item->bboxX0;
+                    sp.bandDims[1] = job.item->bboxY0;
+                    sp.bandDims[2] = job.item->bboxX1;
+                    sp.bandDims[3] = job.item->bboxY1;
+                    const NSUInteger tg = std::min<NSUInteger>(256u, context.spotHealApplyPipeline.maxTotalThreadsPerThreadgroup);
+                    if (tg == 0u) throw std::runtime_error("Metal Spot Heal pipeline reported zero threadgroup width");
+                    id<MTLCommandBuffer> command = [context.queue commandBuffer];
+                    id<MTLComputeCommandEncoder> encoder = command ? [command computeCommandEncoder] : nil;
+                    if (!encoder) throw std::runtime_error("Failed to create Metal Spot Heal band encoder");
+                    const NSUInteger groups = (static_cast<NSUInteger>(bandPixels) + tg - 1u) / tg;
+                    const bool encoded = dispatchGroups(encoder, context.spotHealApplyPipeline, sp,
+                        {bandSrc, bandDst, descBuf, auxBuf}, groups, tg);
+                    [encoder endEncoding];
+                    if (!encoded) throw std::runtime_error("Failed to encode Metal Spot Heal band pass");
+                    commitBandCommand(command);
+                    std::memcpy(job.out,
+                        static_cast<const RGB*>(bandDst.contents) + static_cast<size_t>(job.outRowOffset) * job.width,
+                        static_cast<size_t>(job.outRows) * job.width * sizeof(RGB));
+                }
+            });
+    };
+    auto runLocalMasksBandedMetal = [&](ImageData& work) {
+        if (!context.localMasksExecutePipeline) {
+            throw sony2fuji::GpuCapabilityLimitError("Metal local masks pipeline unavailable");
+        }
+        id<MTLBuffer> ping = nil, pong = nil, work0 = nil, work1 = nil, aux = nil;
+        size_t cap = 0u;
+        sony2fuji::prelook_bands::runLocalMasksBanded(work, renderParams, preLookLimits,
+            [&](const sony2fuji::prelook_bands::LocalMaskBandJob& job) {
+                @autoreleasepool {
+                    const size_t bandPixels = static_cast<size_t>(job.width) * job.bandRows;
+                    if (!ping || cap < job.capacityPixels) {
+                        ping = nil; pong = nil; work0 = nil; work1 = nil; aux = nil;
+                        ping = makeBandBuffer(job.capacityPixels * sizeof(RGB));
+                        pong = makeBandBuffer(job.capacityPixels * sizeof(RGB));
+                        cap = job.capacityPixels;
+                    }
+                    if (job.spatial && !work0) {
+                        work0 = makeBandBuffer(cap * sizeof(RGB));
+                        work1 = makeBandBuffer(cap * sizeof(RGB));
+                        aux = makeBandBuffer(cap * sizeof(RGB));
+                    } else if (!job.spatial && work0) {
+                        work0 = nil;
+                        work1 = nil;
+                        aux = nil;
+                    }
+                    std::memcpy(ping.contents, job.source, bandPixels * sizeof(RGB));
+                    const auto& words = job.pack->words;
+                    id<MTLBuffer> descBuf = makeBandBuffer(words.size() * sizeof(uint32_t));
+                    std::memcpy(descBuf.contents, words.data(), words.size() * sizeof(uint32_t));
+                    id<MTLCommandBuffer> command = [context.queue commandBuffer];
+                    id<MTLComputeCommandEncoder> encoder = command ? [command computeCommandEncoder] : nil;
+                    if (!encoder) throw std::runtime_error("Failed to create Metal local masks band encoder");
+                    id<MTLBuffer> current = ping;
+                    id<MTLBuffer> next = pong;
+                    const char* error = encodeMetalLocalMaskLayers(encoder, context, *job.pack, job.layerBegin,
+                        job.layerEnd, job.width, job.bandRows, descBuf, current, next, work0, work1, aux);
+                    [encoder endEncoding];
+                    if (error) throw std::runtime_error(error);
+                    commitBandCommand(command);
+                    std::memcpy(job.out,
+                        static_cast<const RGB*>(current.contents) + static_cast<size_t>(job.outRowOffset) * job.width,
+                        static_cast<size_t>(job.outRows) * job.width * sizeof(RGB));
+                }
+            });
+    };
+    // [2] 矩阵*曝光/白平衡 -> [3] 污点修复 -> [4a] 校准与 BasicToneV3（与 T0 同序）-> [4b] Analog 扩散
+    // -> [4c] 去紫边 -> [4d] 局部蒙版 -> 胶片模拟或基础外观。完成后 work 与 kStagePreLook 的输出同义。
+    auto runPreLookBanded = [&](ImageData& work) -> bool {
+        if (session) {
+            session->releasePreLookResidentOverlap();
+            if (sourceRevision == 0 || sourceRevision != session->sourceRevision ||
+                inputWidth != session->sourceWidth || inputHeight != session->sourceHeight) {
+                session->releaseSourceCache();
+            }
+        }
+        struct OverrideReset {
+            const MatrixStageOverride*& ref;
+            ~OverrideReset() { ref = nullptr; }
+        } overrideReset{matrixStageOverride};
+        MatrixStageOverride stageOverride;
+        matrixStageOverride = &stageOverride;
+        if (!runBands(inputSpan, work, earlyResize, kStageMatrixBasic)) return false;
+        try {
+            if (spotHealActive) {
+                std::vector<sony2fuji::ResolvedSpotHealItem> localResolved;
+                const float expScale = std::exp2(renderParams.exposureEV) * renderParams.brightness;
+                const RGB expWb(expScale * renderParams.relativeWB.r, expScale * renderParams.relativeWB.g,
+                    expScale * renderParams.relativeWB.b);
+                const auto* resolvedPtr = sony2fuji::prelook_bands::resolveSpotHealItems(
+                    inputSpan, toSRGB, expWb, renderParams, localResolved);
+                if (resolvedPtr) runSpotHealBandedMetal(work, *resolvedPtr);
+            }
+            static const ColorConverter::Matrix3x3 identityMatrix{{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
+            const bool hasCalib = (csValues.csFlags[0] & 1u) != 0u;
+            const bool basicToneOn = buildBasicFieldOnGpu ||
+                (renderParams.basicV3 && renderParams.basicTone.active() &&
+                 renderParams.basicToneField && !renderParams.basicToneField->empty());
+            sony2fuji::ColorScienceGpuParams csNoCalib = csValues;
+            csNoCalib.csFlags[0] = 0u;
+            auto runMatrixPass = [&](bool basicTone, const sony2fuji::ColorScienceGpuParams& cs) -> bool {
+                stageOverride.identityMatrix = true;
+                stageOverride.basicTone = basicTone;
+                stageOverride.cs = cs;
+                return runBands(sony2fuji::GpuSourceSpan::fromImageData(work), work, false, kStageMatrixBasic);
+            };
+            if (renderParams.basicToneGpuAfterCalibration) {
+                if (hasCalib && !runMatrixPass(false, csValues)) return false;
+                if (buildBasicFieldOnGpu && !uploadCpuBasicField(work.pixels.data(), work.width, work.height,
+                        identityMatrix, RGB(1.0f, 1.0f, 1.0f), false)) return false;
+                if (basicToneOn && !runMatrixPass(true, csNoCalib)) return false;
+            } else {
+                if (buildBasicFieldOnGpu && !uploadCpuBasicField(work.pixels.data(), work.width, work.height,
+                        identityMatrix, RGB(1.0f, 1.0f, 1.0f), false)) return false;
+                if ((hasCalib || basicToneOn) && !runMatrixPass(true, csValues)) return false;
+            }
+            matrixStageOverride = nullptr;
+            if (analogActive && renderParams.analog.diffusionEnabled) {
+                id<MTLBuffer> analogLinear = makeBuffer(context.device, workBytes);
+                if (!analogLinear) {
+                    return failWith(sony2fuji::GpuFailureKind::OutOfMemory,
+                        sony2fuji::GpuBackendFault::DeviceError,
+                        "Failed to allocate Metal RawLab Analog linear buffer");
+                }
+                std::memcpy(analogLinear.contents, work.pixels.data(), workBytes);
+                const auto st = sony2fuji::runAnalogDiffusionMetal(
+                    (__bridge void*)context.device, (__bridge void*)context.queue, (__bridge void*)analogLinear,
+                    work.width, work.height, diagSrcW, diagSrcH, renderParams.roiMap,
+                    renderParams.analog, renderParams.exifFocal35mm, renderParams.displayInput, analogPurpose);
+                if (!mapAnalogGpuError(st, "Metal RawLab Analog diffusion failed")) return false;
+                std::memcpy(work.pixels.data(), analogLinear.contents, workBytes);
+            }
+            if (defringeActive &&
+                !runBands(sony2fuji::GpuSourceSpan::fromImageData(work), work, false, kStageDefringe)) return false;
+            if (renderParams.localMasks.active()) runLocalMasksBandedMetal(work);
+        } catch (const sony2fuji::GpuCapabilityLimitError& error) {
+            return failWith(sony2fuji::GpuFailureKind::Unsupported,
+                sony2fuji::GpuBackendFault::UnsupportedCapability, error.what());
+        }
+        if (analogActive && renderParams.analog.filmEnabled) {
+            id<MTLBuffer> analogLinear = makeBuffer(context.device, workBytes);
+            id<MTLBuffer> analogDisplay = makeBuffer(context.device, workBytes);
+            if (!analogLinear || !analogDisplay) {
+                return failWith(sony2fuji::GpuFailureKind::OutOfMemory,
+                    sony2fuji::GpuBackendFault::DeviceError,
+                    "Failed to allocate Metal RawLab Analog film buffers");
+            }
+            std::memcpy(analogLinear.contents, work.pixels.data(), workBytes);
+            const auto st = sony2fuji::runAnalogFilmMetal(
+                (__bridge void*)context.device, (__bridge void*)context.queue,
+                (__bridge void*)analogLinear, (__bridge void*)analogDisplay,
+                work.width, work.height, diagSrcW, diagSrcH, renderParams.roiMap,
+                renderParams.analog, renderParams.displayInput, analogPurpose, /*seed=*/0u);
+            if (!mapAnalogGpuError(st, "Metal RawLab Analog film emulation failed")) return false;
+            std::memcpy(work.pixels.data(), analogDisplay.contents, workBytes);
+            if (renderParams.exportColorSpace != sony2fuji::ExportColorSpace::sRGB) {
+                return runBands(sony2fuji::GpuSourceSpan::fromImageData(work), work, false, kStageConvertDisplayTarget);
+            }
+            return true;
+        }
+        return runBands(sony2fuji::GpuSourceSpan::fromImageData(work), work, false, kStageBaseLook);
+    };
+
     const uint32_t bandOutW = doGeom ? inputWidth : targetWidth;
     const uint32_t bandOutH = doGeom ? inputHeight : targetHeight;
     ImageData result;
-    if (!needDehazeAnalysis && renderParams.chromaDenoise == 0 && !needClarityAnalysis && !needFilmOpticsBuild && !analogActive) {
+    // 前段分带（#933 G4）或 Analog 已在 work 中完成前段与外观；后续阶段从 work 继续。
+    const bool preLookDone = analogActive || hasPreLookLinearStages;
+    if (!needDehazeAnalysis && renderParams.chromaDenoise == 0 && !needClarityAnalysis && !needFilmOpticsBuild && !preLookDone) {
         result = ImageData(static_cast<int>(bandOutW), static_cast<int>(bandOutH));
         if (!runBands(inputSpan, result, earlyResize,
                 kStagePreLook | kStageDehaze | kStageTone | kStageNoise | kStageClarity | kStagePostClarity,
@@ -4245,7 +4561,18 @@ bool renderPhotoMetalImpl(
         }
     } else {
         ImageData work(static_cast<int>(processingWidth), static_cast<int>(processingHeight));
-        if (analogActive) {
+        if (hasPreLookLinearStages) {
+            if (!runPreLookBanded(work)) return false;
+            if (!needDehazeAnalysis && renderParams.chromaDenoise == 0 && !needClarityAnalysis && !needFilmOpticsBuild) {
+                result = ImageData(static_cast<int>(bandOutW), static_cast<int>(bandOutH));
+                if (!runBands(sony2fuji::GpuSourceSpan::fromImageData(work), result, false,
+                        kStageDehaze | kStageTone | kStageNoise | kStageClarity | kStagePostClarity,
+                        0, 0, preFilmOpticsGlow, hasPreFilmOptics ? &preFilmOpticsComp : nullptr)) return false;
+                sony2fuji::checkProcessingCancellation();
+                output = std::move(result);
+                return true;
+            }
+        } else if (analogActive) {
             // Scheme A physical order on Metal GPU (banded fallback):
             //   Matrix/Exposure/WB/Calibration/BasicToneV3 -> Hook 1 Diffusion -> Defringe -> Hook 2 Film (or BaseLook).
             if (!runBands(inputSpan, work, earlyResize, kStageMatrixBasic)) return false;
@@ -4310,7 +4637,7 @@ bool renderPhotoMetalImpl(
         }
 
         if (needDehazeAnalysis) {
-            if (!analogActive) {
+            if (!preLookDone) {
                 if (!runBands(inputSpan, work, earlyResize, kStagePreLook)) return false;
             }
             sony2fuji::DehazeAnalysis localDehaze;
@@ -4336,12 +4663,12 @@ bool renderPhotoMetalImpl(
             }
             if (!runBands(sony2fuji::GpuSourceSpan::fromImageData(work), work, false, kStageDehaze | kStageTone)) return false;
         } else {
-            const uint32_t preStage = analogActive ? 0u : kStagePreLook;
+            const uint32_t preStage = preLookDone ? 0u : kStagePreLook;
             const uint32_t earlyStages = (renderParams.chromaDenoise == 0 && !needClarityAnalysis)
                 ? (preStage | kStageDehaze | kStageTone | kStageNoise | kStageClarity | kStageTexture)
                 : (preStage | kStageDehaze | kStageTone);
-            if (!runBands(analogActive ? sony2fuji::GpuSourceSpan::fromImageData(work) : inputSpan, work,
-                    analogActive ? false : earlyResize, earlyStages)) return false;
+            if (!runBands(preLookDone ? sony2fuji::GpuSourceSpan::fromImageData(work) : inputSpan, work,
+                    preLookDone ? false : earlyResize, earlyStages)) return false;
         }
 
         if (renderParams.chromaDenoise != 0) {

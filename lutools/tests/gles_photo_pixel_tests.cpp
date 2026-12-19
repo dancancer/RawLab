@@ -2987,6 +2987,204 @@ void testConsolidatedEvaluateAndWideGamutLutResizeParity() {
     }
 }
 
+void testPreLookBandedT2GlesParity() {
+    // #933 G4：GLES T2 前段分带（局部蒙版 / 污点修复）。64x128 (98,304 B) 在 64 KiB SSBO 上限下
+    // 走非驻留多带路径，验证与 T0 及 CPU 在视口容差（max <= 2 DN, mean <= 0.35 DN）内一致，
+    // 且单块 SSBO 不超限、T2->T0 复用一致、带间取消不泄漏。
+    constexpr int W = 64;
+    constexpr int H = 128;
+    constexpr size_t kTightBlock = 64u * 1024u;
+    sony2fuji::ImageData input(W, H);
+    for (int y = 0; y < H; ++y) {
+        const float v = (y + 0.5f) / float(H);
+        for (int x = 0; x < W; ++x) {
+            const float u = (x + 0.5f) / float(W);
+            const float checker = (((x / 4) + (y / 4)) & 1) ? 0.05f : -0.05f;
+            float r = std::clamp(0.14f + 0.45f * u + checker, 0.02f, 0.88f);
+            float g = std::clamp(0.16f + 0.35f * v - checker, 0.02f, 0.88f);
+            float b = std::clamp(0.12f + 0.40f * (1.0f - u), 0.02f, 0.88f);
+            if (u > 0.40f && u < 0.60f && v > 0.78f && v < 0.90f) { r = 0.90f; g = 0.08f; b = 0.08f; }
+            if (u > 0.38f && u < 0.62f && v > 0.05f && v < 0.18f) { r = 0.10f; g = 0.72f; b = 0.25f; }
+            input.at(x, y) = {r, g, b};
+        }
+    }
+
+    sony2fuji::LocalMaskStackOptions masks;
+    {
+        sony2fuji::LocalMaskLayer l0;
+        l0.id = "nonspatial";
+        sony2fuji::MaskComponent lin;
+        lin.id = "lin";
+        lin.kind = sony2fuji::MaskComponentKind::LinearGradient;
+        lin.linear = {{0.1f, 0.0f}, {0.9f, 1.0f}, 80.0f};
+        l0.components = {lin};
+        l0.adjustments.exposureEv = 0.35f;
+        l0.adjustments.contrast = 0.2f;
+        l0.adjustments.saturation = 0.15f;
+        masks.layers.push_back(l0);
+
+        sony2fuji::LocalMaskLayer l1;
+        l1.id = "spatial";
+        sony2fuji::MaskComponent br;
+        br.id = "br";
+        br.kind = sony2fuji::MaskComponentKind::Brush;
+        sony2fuji::BrushStroke st;
+        st.radius = 0.25f;
+        st.feather = 45.0f;
+        st.autoMask = true;
+        st.points = {{0.5f, 0.40f}, {0.55f, 0.60f}};
+        br.brush.strokes.push_back(st);
+        l1.components = {br};
+        l1.adjustments.dehaze = 0.25f;
+        l1.adjustments.denoise = 0.3f;
+        l1.adjustments.clarity = 0.35f;
+        l1.adjustments.texture = 0.3f;
+        l1.adjustments.sharpening = 0.35f;
+        masks.layers.push_back(l1);
+    }
+
+    sony2fuji::SpotHealOptions sh;
+    {
+        sony2fuji::SpotHealItem i0;
+        i0.id = "far-heal";
+        i0.mode = sony2fuji::SpotHealMode::Heal;
+        i0.shape = sony2fuji::SpotHealShape::Circle;
+        i0.sourceMode = sony2fuji::SpotHealSourceMode::Manual;
+        i0.radius = 0.05f;
+        i0.feather = 45.0f;
+        i0.opacity = 100.0f;
+        i0.target = {0.50f, 0.85f};
+        i0.source = {0.50f, 0.10f};
+        sh.items.push_back(i0);
+
+        sony2fuji::SpotHealItem i1;
+        i1.id = "overlap-clone";
+        i1.mode = sony2fuji::SpotHealMode::Clone;
+        i1.shape = sony2fuji::SpotHealShape::Stroke;
+        i1.sourceMode = sony2fuji::SpotHealSourceMode::Manual;
+        i1.radius = 0.04f;
+        i1.feather = 35.0f;
+        i1.opacity = 90.0f;
+        i1.target = {0.53f, 0.84f};
+        i1.source = {0.50f, 0.10f};
+        i1.points = {{0.49f, 0.84f}, {0.55f, 0.86f}};
+        sh.items.push_back(i1);
+    }
+
+    sony2fuji::RenderParams base{};
+    base.intent = sony2fuji::RenderIntent::Final;
+    base.displayInput = true;
+    base.processingVersion = sony2fuji::ProcessingVersion::C5V2;
+
+    sony2fuji::RenderParams maskParams = base;
+    maskParams.localMasks = masks;
+
+    sony2fuji::RenderParams healParams = base;
+    healParams.spotHeal = sh;
+
+    sony2fuji::RenderParams bothParams = base;
+    bothParams.localMasks = masks;
+    bothParams.spotHeal = sh;
+    bothParams.basicV3 = true;
+    bothParams.basicTone = {-0.30f, 0.35f};
+    bothParams.computeBasicToneFieldOnGpu = true;
+    bothParams.basicToneGpuAfterCalibration = true;
+    bothParams.calibration.redHue = 10.0f;
+    bothParams.calibration.blueSaturation = 15.0f;
+
+    sony2fuji::RenderParams roiParams = maskParams;
+    roiParams.roiMap = sony2fuji::SubRectMap{128, 256, 32.0, 64.0, double(W), double(H)};
+    const sony2fuji::LocalMaskPreparedAnchors roiAnchors =
+        sony2fuji::prepareLocalMaskAnchors(input, roiParams.localMasks, &roiParams.roiMap);
+    roiParams.precomputedLocalMaskAnchors = &roiAnchors;
+
+    struct Case { const char* name; const sony2fuji::RenderParams* params; };
+    const Case cases[] = {
+        {"local masks", &maskParams},
+        {"spot heal", &healParams},
+        {"spot+masks+calib+btV3", &bothParams},
+        {"ROI local masks", &roiParams},
+    };
+    auto compareDn = [](const sony2fuji::ImageData& a, const sony2fuji::ImageData& b, int& maxDn, double& meanDn) {
+        auto toU8 = [](float v) -> int {
+            return static_cast<int>(std::clamp(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f), 0l, 255l));
+        };
+        maxDn = 0;
+        uint64_t sum = 0;
+        for (size_t i = 0; i < a.pixels.size(); ++i) {
+            const int dr = std::abs(toU8(a.pixels[i].r) - toU8(b.pixels[i].r));
+            const int dg = std::abs(toU8(a.pixels[i].g) - toU8(b.pixels[i].g));
+            const int db = std::abs(toU8(a.pixels[i].b) - toU8(b.pixels[i].b));
+            maxDn = std::max({maxDn, dr, dg, db});
+            sum += static_cast<uint64_t>(dr + dg + db);
+        }
+        meanDn = a.pixels.empty() ? 0.0 : double(sum) / double(a.pixels.size() * 3u);
+    };
+
+    std::vector<sony2fuji::ImageData> t0(std::size(cases));
+    rawlabtest::resetGlesVmState();
+    {
+        sony2fuji::GlesPhotoRenderer rT0;
+        for (size_t i = 0; i < std::size(cases); ++i) {
+            const auto out = rT0.renderWithOutcome(input, sony2fuji::ColorSpace::sRGB, *cases[i].params, W, H, 0, t0[i]);
+            checkPass(out.succeeded() && rT0.lastRenderResident(),
+                      std::string("G4 GLES T0 ") + cases[i].name + " resident reference");
+        }
+    }
+
+    const auto savedCfg = rawlabtest::glesVmConfig();
+    rawlabtest::glesVmConfig().maxSsboBytes = kTightBlock;
+    {
+        sony2fuji::GlesPhotoRenderer rT2;
+        for (size_t i = 0; i < std::size(cases); ++i) {
+            rawlabtest::glesVmStats().resetCounters();
+            sony2fuji::ImageData t2;
+            const auto out = rT2.renderWithOutcome(input, sony2fuji::ColorSpace::sRGB, *cases[i].params, W, H, 0, t2);
+            const size_t maxBuf = rawlabtest::glesVmStats().maxBufferDataBytes;
+            int maxDn = 999;
+            double meanDn = 999.0;
+            if (out.succeeded() && t2.pixels.size() == t0[i].pixels.size()) {
+                compareDn(t2, t0[i], maxDn, meanDn);
+            }
+            checkPass(out.succeeded() && !rT2.lastRenderResident() && maxBuf > 0u && maxBuf <= kTightBlock &&
+                      maxDn <= 2 && meanDn <= 0.35,
+                      std::string("G4 GLES T2 ") + cases[i].name +
+                      " maxDn=" + std::to_string(maxDn) + " meanDn=" + std::to_string(meanDn) +
+                      " maxBuf=" + std::to_string(maxBuf));
+        }
+
+        // T2 -> T0 复用 + 带间取消零泄漏。
+        sony2fuji::ImageData smallIn = makeColorfulTestImage(24, 24);
+        sony2fuji::ImageData smallOut;
+        const auto t0Reuse = rT2.renderWithOutcome(smallIn, sony2fuji::ColorSpace::sRGB, maskParams, 24, 24, 0, smallOut);
+        checkPass(t0Reuse.succeeded() && rT2.lastRenderResident(), "G4 GLES T2->T0 reuse");
+
+        int polls = 0;
+        sony2fuji::ImageData cancelled;
+        bool caught = false;
+        try {
+            sony2fuji::ProcessingCancellationScope scope({
+                [](void* ctx) -> int32_t { return (++(*static_cast<int*>(ctx)) >= 6) ? 1 : 0; },
+                &polls
+            });
+            (void)rT2.renderWithOutcome(input, sony2fuji::ColorSpace::sRGB, maskParams, W, H, 0, cancelled);
+        } catch (const sony2fuji::ProcessingCancelled&) {
+            caught = true;
+        }
+        checkPass(caught && cancelled.pixels.empty(), "G4 GLES T2 mid-band cancel throws without output");
+        sony2fuji::ImageData recovered;
+        const auto recOut = rT2.renderWithOutcome(input, sony2fuji::ColorSpace::sRGB, healParams, W, H, 0, recovered);
+        int recMaxDn = 999;
+        double recMeanDn = 999.0;
+        if (recOut.succeeded() && recovered.pixels.size() == t0[1].pixels.size()) {
+            compareDn(recovered, t0[1], recMaxDn, recMeanDn);
+        }
+        checkPass(recOut.succeeded() && !rT2.lastRenderResident() && recMaxDn <= 2 && recMeanDn <= 0.35,
+                  "G4 GLES T2 post-cancel recovery maxDn=" + std::to_string(recMaxDn));
+    }
+    rawlabtest::glesVmConfig() = savedCfg;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -3001,6 +3199,15 @@ int main(int argc, char** argv) {
 
     if (argc > 1 && std::string(argv[1]) == "--only-consolidated") {
         testConsolidatedEvaluateAndWideGamutLutResizeParity();
+        if (rawlab::test::failureCount() != 0) {
+            std::cerr << rawlab::test::failureCount() << " checkPass(s) failed\n";
+            return 1;
+        }
+        return 0;
+    }
+
+    if (argc > 1 && std::string(argv[1]) == "--only-prelook-banded") {
+        testPreLookBandedT2GlesParity();
         if (rawlab::test::failureCount() != 0) {
             std::cerr << rawlab::test::failureCount() << " checkPass(s) failed\n";
             return 1;
@@ -3026,6 +3233,7 @@ int main(int argc, char** argv) {
     testFrontEndV4AppendixUnboundedClamps();
     testWideGamutExportGlesParity();
     testConsolidatedEvaluateAndWideGamutLutResizeParity();
+    testPreLookBandedT2GlesParity();
 
     if (rawlab::test::failureCount() != 0) {
         std::cerr << rawlab::test::failureCount() << " checkPass(s) failed\n";
