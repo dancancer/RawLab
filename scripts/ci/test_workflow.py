@@ -589,7 +589,12 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertEqual(len(native_saves), 1)
                 save = native_saves[0]
 
-                self.assertEqual(_strip_expr(restore["if"]), NATIVE_BUILD_IF[name])
+                expected_restore_if = (
+                    f"runner.environment == 'github-hosted' && {NATIVE_BUILD_IF[name]}"
+                    if name == "windows"
+                    else NATIVE_BUILD_IF[name]
+                )
+                self.assertEqual(_strip_expr(restore["if"]), expected_restore_if)
                 self.assertEqual(restore.get("continue-on-error"), "true")
                 self.assertEqual(_norm(restore["with"].get("lookup-only")),
                                  "${{ needs.changes.outputs.cold == 'true' }}")
@@ -597,6 +602,8 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertEqual(save["with"], {k: restore["with"][k] for k in ("key", "path")})
                 save_if = _strip_expr(save["if"])
                 self.assertIn("success()", save_if)
+                if name == "windows":
+                    self.assertIn("runner.environment == 'github-hosted'", save_if)
                 self.assertIn("steps.native-cache.outcome == 'success'", save_if)
                 self.assertIn("steps.native-cache.outputs.cache-hit != 'true'", save_if)
 
@@ -607,18 +614,24 @@ class WorkflowContractTests(unittest.TestCase):
                 cache_hit_expr = _norm(build["env"]["RAWLAB_CI_CACHE_HIT"])
                 self.assertIn("needs.changes.outputs.cold != 'true'", cache_hit_expr)
                 self.assertIn("steps.native-cache.outputs.cache-hit == 'true'", cache_hit_expr)
+                if name == "windows":
+                    self.assertIn("steps.native-local.outputs.cache-hit == 'true'", cache_hit_expr)
                 self.assertLess(steps.index(restore), steps.index(build))
                 self.assertLess(steps.index(build), steps.index(save))
 
                 extra_restores = [s for s in restores if s is not restore]
                 for extra in extra_restores:
                     self.assertEqual(extra.get("continue-on-error"), "true")
+                    if name == "windows":
+                        self.assertIn("runner.environment == 'github-hosted'", _strip_expr(extra.get("if", "")))
                     extra_id = extra["id"]
                     matching_saves = [s for s in saves if s["with"].get("key") == extra["with"].get("key")]
                     self.assertEqual(len(matching_saves), 1)
                     extra_save = matching_saves[0]
                     extra_save_if = _strip_expr(extra_save["if"])
                     self.assertIn("success()", extra_save_if)
+                    if name == "windows":
+                        self.assertIn("runner.environment == 'github-hosted'", extra_save_if)
                     self.assertIn(f"steps.{extra_id}.outcome == 'success'", extra_save_if)
                     self.assertIn(f"steps.{extra_id}.outputs.cache-hit != 'true'", extra_save_if)
                     self.assertLess(steps.index(extra), steps.index(build))
@@ -636,7 +649,13 @@ class WorkflowContractTests(unittest.TestCase):
                 if platform in ("macos", "ios"):
                     self.assertIn("apple-models.sh", model_run)
                 for step in steps:
-                    if step.get("id") in ("native-key", "native-cache") or "RAWLAB_CI_CACHE_HIT" in step.get("env", {}):
+                    if step.get("id") == "native-cache" and platform == "windows":
+                        self.assertEqual(_strip_expr(step.get("if", "")),
+                                         f"runner.environment == 'github-hosted' && {NATIVE_BUILD_IF[platform]}")
+                    elif step.get("id") == "native-local" and platform == "windows":
+                        self.assertEqual(_strip_expr(step.get("if", "")),
+                                         f"runner.environment == 'self-hosted' && {NATIVE_BUILD_IF[platform]}")
+                    elif step.get("id") in ("native-key", "native-cache") or "RAWLAB_CI_CACHE_HIT" in step.get("env", {}):
                         self.assertEqual(_strip_expr(step.get("if", "")), NATIVE_BUILD_IF[platform])
 
     def test_builds_are_not_feature_reduced_and_ui_stays_local(self):
@@ -968,26 +987,29 @@ class WorkflowContractTests(unittest.TestCase):
         # Review M1: setup-dotnet's default directory is under Program Files on Windows.
         steps = self.workflow["jobs"]["windows-batch-selection"]["steps"]
         setup = next(index for index, step in enumerate(steps) if str(step.get("uses", "")).startswith("actions/setup-dotnet@"))
-        local = next(index for index, step in enumerate(steps) if "DOTNET_INSTALL_DIR" in step.get("run", ""))
-        self.assertEqual(local, setup - 1)
-        step = steps[local]
-        self.assertEqual(step["if"], "runner.environment == 'self-hosted'")
-        self.assertIn('"DOTNET_INSTALL_DIR=$env:RAWLAB_CI_ROOT\\dotnet"', step["run"])
+        env_idx = next(index for index, step in enumerate(steps) if step.get("id") == "windows-env")
+        self.assertLess(env_idx, setup)
+        step = steps[env_idx]
+        self.assertIn("if ($env:CI_RUNNER_ENVIRONMENT -eq 'self-hosted') {", step["run"])
+        self.assertIn('"DOTNET_INSTALL_DIR=$ciRoot\\dotnet"', step["run"])
         self.assertIn("throw 'Local Windows runners set RAWLAB_CI_ROOT in the runner .env.'", step["run"])
 
     def test_windows_runner_limits_cover_hosted_and_local_runners_only(self):
-        step = next(s for s in self.workflow["jobs"]["windows"]["steps"] if s.get("id") == "windows-env")
-        self.assertEqual(step["env"]["CI_RUNNER_ENVIRONMENT"], "${{ runner.environment }}")
-        script = step["run"]
-        self.assertIn("if ($env:CI_RUNNER_ENVIRONMENT -eq 'self-hosted') {", script)
-        self.assertIn("elseif ($env:CI_RUNNER_ENVIRONMENT -eq 'github-hosted') {", script)
-        self.assertIn("throw 'Unknown Windows runner environment.'", script.split("else {", 1)[-1])
-        local = script.split("elseif", 1)[0]
-        self.assertIn("$ciRoot = $env:RAWLAB_CI_ROOT", local)
-        self.assertIn("throw 'Local Windows runners set RAWLAB_CI_ROOT in the runner .env.'", local)
-        hosted = script.split("elseif", 1)[1].split("else {", 1)[0]
-        for line in ('$ciRoot = "$env:RUNNER_TEMP\\rawlab-ci"', "$jobs = 4", "$compilerProcesses = 4"):
-            self.assertIn(line, hosted)
+        for job_name in ("windows", "windows-batch-selection"):
+            with self.subTest(job=job_name):
+                step = next(s for s in self.workflow["jobs"][job_name]["steps"] if s.get("id") == "windows-env")
+                self.assertEqual(step["env"]["CI_RUNNER_ENVIRONMENT"], "${{ runner.environment }}")
+                script = step["run"]
+                self.assertIn("if ($env:CI_RUNNER_ENVIRONMENT -eq 'self-hosted') {", script)
+                self.assertIn("elseif ($env:CI_RUNNER_ENVIRONMENT -eq 'github-hosted') {", script)
+                self.assertIn("throw 'Unknown Windows runner environment.'", script.split("else {", 1)[-1])
+                local = script.split("elseif", 1)[0]
+                self.assertIn("$ciRoot = $env:RAWLAB_CI_ROOT", local)
+                self.assertIn("throw 'Local Windows runners set RAWLAB_CI_ROOT in the runner .env.'", local)
+                hosted = script.split("elseif", 1)[1].split("else {", 1)[0]
+                for line in ('$ciRoot = "$env:RUNNER_TEMP\\rawlab-ci"', "$jobs = 4", "$compilerProcesses = 4"):
+                    self.assertIn(line, hosted)
+                self.assertIn('"RAWLAB_ASSET_CACHE=$ciRoot\\cache\\assets"', script)
 
     def test_manual_concurrency_groups_isolate_platform_and_checks(self):
         group_tmpl = self.workflow["concurrency"]["group"]
@@ -1472,14 +1494,16 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("native_cache.py key --platform windows --arch x86_64", key_steps[0]["run"])
 
         by_id = {s.get("id"): s for s in restores}
-        for required_id in ("native-cache", "cargo-cache", "x3f-rust-cache", "pip-cache"):
+        for required_id in ("native-cache", "cargo-cache", "x3f-rust-cache", "pip-cache", "assets-cache", "dep-archives-cache"):
             self.assertIn(required_id, by_id, f"Missing restore step {required_id} in windows-batch-selection")
             restore = by_id[required_id]
+            self.assertEqual(_strip_expr(restore.get("if", "")), "runner.environment == 'github-hosted'")
             self.assertEqual(restore.get("continue-on-error"), "true")
             matching_saves = [s for s in saves if s["with"].get("key") == restore["with"].get("key")]
             self.assertEqual(len(matching_saves), 1, f"Expected single save step for {required_id}")
             save_if = _strip_expr(matching_saves[0]["if"])
             self.assertIn("success()", save_if)
+            self.assertIn("runner.environment == 'github-hosted'", save_if)
             self.assertIn(f"steps.{required_id}.outcome == 'success'", save_if)
             self.assertIn(f"steps.{required_id}.outputs.cache-hit != 'true'", save_if)
 
@@ -1487,15 +1511,31 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("restore-keys", by_id["native-cache"]["with"])
         self.assertNotIn("restore-keys", by_id["x3f-rust-cache"]["with"])
 
+        # Local runners skip remote actions/cache and store native + x3f-rust caches per slot under RAWLAB_CI_ROOT.
+        local_restores = {s.get("id"): s for s in steps if s.get("id") in ("native-local", "x3f-rust-local")}
+        self.assertEqual(set(local_restores), {"native-local", "x3f-rust-local"})
+        local_saves = [s for s in steps if "local_windows_cache.py save" in s.get("run", "")]
+        self.assertEqual(len(local_saves), 2)
+        for local_id, restore_step in local_restores.items():
+            self.assertEqual(_strip_expr(restore_step.get("if", "")), "runner.environment == 'self-hosted'")
+            self.assertIn("local_windows_cache.py restore", restore_step["run"])
+            self.assertNotIn("continue-on-error", restore_step)
+        for save_step in local_saves:
+            save_if = _strip_expr(save_step.get("if", ""))
+            self.assertIn("runner.environment == 'self-hosted'", save_if)
+            self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", save_if)
+
         builds = [s for s in steps if "RawLabWindows/native" in s.get("run", "")]
         self.assertEqual(len(builds), 1)
         build = builds[0]
         cache_hit_expr = _norm(build.get("env", {}).get("RAWLAB_CI_CACHE_HIT", ""))
         self.assertIn("needs.changes.outputs.cold != 'true'", cache_hit_expr)
         self.assertIn("steps.native-cache.outputs.cache-hit == 'true'", cache_hit_expr)
-        for restore in restores:
+        self.assertIn("steps.native-local.outputs.cache-hit == 'true'", cache_hit_expr)
+        self.assertIn("'--parallel', $env:JOBS", build["run"])
+        for restore in (*restores, *local_restores.values()):
             self.assertLess(steps.index(restore), steps.index(build))
-        for save in saves:
+        for save in (*saves, *local_saves):
             self.assertLess(steps.index(build), steps.index(save))
 
         self.assertNotIn("rust-docs", build["run"])
@@ -1504,14 +1544,16 @@ class WorkflowContractTests(unittest.TestCase):
 
         job_env = self.workflow["jobs"]["windows-batch-selection"].get("env", {})
         self.assertNotIn("PIP_CACHE_DIR", job_env)
+        self.assertNotIn("JOBS", job_env)
+        self.assertNotIn("CMAKE_BUILD_PARALLEL_LEVEL", job_env)
+        self.assertNotIn("CL_MPCount", job_env)
         pip_restore_path = by_id["pip-cache"]["with"]["path"]
         self.assertEqual(pip_restore_path, "${{ runner.temp }}/rawlab-ci/cache/pip")
+        win_env_step = next(s for s in steps if s.get("id") == "windows-env")
         dep_key_steps = [s for s in steps if s.get("id") == "dep-archives-key"]
         self.assertEqual(len(dep_key_steps), 1)
-        dep_key_run = dep_key_steps[0]["run"]
-        self.assertIn("$env:PIP_CACHE_DIR = \"$ciRoot\\cache\\pip\"", dep_key_run)
-        self.assertIn("\"PIP_CACHE_DIR=$env:PIP_CACHE_DIR\"", dep_key_run)
-        self.assertLess(dep_key_run.index("PIP_CACHE_DIR=$env:PIP_CACHE_DIR"), dep_key_run.index("pip install"))
+        self.assertIn('"PIP_CACHE_DIR=$ciRoot\\cache\\pip"', win_env_step["run"])
+        self.assertLess(steps.index(win_env_step), steps.index(dep_key_steps[0]))
         self.assertLess(steps.index(dep_key_steps[0]), steps.index(build))
 
         win_steps = self.workflow["jobs"]["windows"]["steps"]
