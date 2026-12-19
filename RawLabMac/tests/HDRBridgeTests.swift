@@ -151,13 +151,47 @@ import ImageIO
             let cameraPreview = try cache.preview(camera, info: cameraInfo, longEdge: 32)
             require(cameraPreview.isProxy && cameraPreview.width == 32 && cameraPreview.nativeWidth == 128,
                     "camera RAW preview lost its bounds or native size")
+            require(cameraPreview.byteCount == cameraPreview.width * cameraPreview.height * 12,
+                    "camera RAW preview cache eagerly allocated the SDR plane")
+            cameraPreview.withPair { pair in
+                require(pair.pointee.sdr.data == nil && pair.pointee.sdr.size_bytes == 0,
+                        "camera RAW preview pair exposed an eagerly allocated SDR buffer")
+            }
             let cameraFinal = try HDRImage.decode(camera, info: cameraInfo, intent: SONY2FUJI_INTENT_FINAL)
+            let cameraLazy = try HDRImage.decode(camera, info: cameraInfo, intent: SONY2FUJI_INTENT_FINAL, deferSdr: true)
+            require(cameraLazy.byteCount == cameraLazy.width * cameraLazy.height * 12,
+                    "lazy camera RAW decode eagerly allocated the SDR plane")
+            cameraLazy.withPair { pair in
+                require(pair.pointee.sdr.data == nil && pair.pointee.sdr.size_bytes == 0,
+                        "lazy camera RAW pair exposed an eagerly allocated SDR buffer")
+            }
+            let eagerDisp = try HDRPresentation(cameraFinal).rgba16F(HDRDisplayParameters(headroom: 2))
+            let lazyDisp = try HDRPresentation(cameraLazy).rgba16F(HDRDisplayParameters(headroom: 2))
+            require(eagerDisp == lazyDisp, "lazy HDRPresentation display output differed from eager decode")
             let cameraHDR = directory.appendingPathComponent("camera-hdr.jpg")
             let cameraSDR = directory.appendingPathComponent("camera-sdr.jpg")
             try cameraFinal.exportJPEG(to: cameraHDR)
             try cameraFinal.exportSDR(to: cameraSDR, format: SONY2FUJI_OUTPUT_JPEG)
             require((try? HDRSourceInfo.probe(cameraHDR)) != nil && (try? HDRSourceInfo.probe(cameraSDR)) == nil,
                     "camera RAW exports used the wrong JPEG rendition")
+            var editSettings = HDRSettings(); editSettings.exposure = -0.5; editSettings.contrast = 12
+            let editedPair = try cameraFinal.rendered(session: session!, settings: editSettings, intent: SONY2FUJI_INTENT_FINAL)
+            let refEditHDR = directory.appendingPathComponent("camera-edit-ref-hdr.jpg")
+            let directEditHDR = directory.appendingPathComponent("camera-edit-direct-hdr.jpg")
+            let refEditSDR = directory.appendingPathComponent("camera-edit-ref-sdr.jpg")
+            let directEditSDR = directory.appendingPathComponent("camera-edit-direct-sdr.jpg")
+            try editedPair.exportJPEG(to: refEditHDR, session: session!)
+            try cameraLazy.renderAndExportJPEG(session: session!, settings: editSettings, to: directEditHDR)
+            try editedPair.exportSDR(to: refEditSDR, format: SONY2FUJI_OUTPUT_JPEG, session: session!)
+            try cameraLazy.renderAndExportSDR(session: session!, settings: editSettings, to: directEditSDR, format: SONY2FUJI_OUTPUT_JPEG)
+            let refHDRBytes = try Data(contentsOf: refEditHDR)
+            let directHDRBytes = try Data(contentsOf: directEditHDR)
+            let refSDRBytes = try Data(contentsOf: refEditSDR)
+            let directSDRBytes = try Data(contentsOf: directEditSDR)
+            require(refHDRBytes == directHDRBytes,
+                    "single-plane HDR JPEG export bytes differed from rendered+exportJPEG")
+            require(refSDRBytes == directSDRBytes,
+                    "single-plane SDR JPEG export bytes differed from rendered+exportSDR")
 
             let cameraInfoV4 = try HDRSourceInfo.probeCameraRAW(camera, processing: SONY2FUJI_PROCESSING_FRONTEND_V4)!
             require(cameraInfoV4.isCameraRAW && cameraInfoV4.supportsBayerDevelopment &&

@@ -789,6 +789,56 @@ sony2fuji_status sony2fuji_hdr_display_surface(
     const sony2fuji_gpu_surface_desc_v1* target_surface
 );
 
+/* Camera RAW HDR decode with deferred on-demand SDR plane (result->sdr is zeroed until requested). */
+sony2fuji_status sony2fuji_hdr_decode_camera_raw_lazy_json(
+    sony2fuji_session* session,
+    const char* file,
+    const sony2fuji_hdr_decode_options_v1* options,
+    const char* edit_state_json,
+    sony2fuji_hdr_image_pair_v1* result,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+);
+
+/* Materialize or borrow the SDR plane for a pair (thread-safe; lifetime tied to pair->owner_token). */
+sony2fuji_status sony2fuji_hdr_ensure_sdr(
+    const sony2fuji_hdr_image_pair_v1* pair,
+    sony2fuji_hdr_buffer_v1* out_sdr,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+);
+
+/* Render and export directly one plane at a time without retaining both edited full-size planes. */
+sony2fuji_status sony2fuji_hdr_render_export_jpeg_json(
+    sony2fuji_session* session,
+    const sony2fuji_hdr_image_pair_v1* source,
+    const sony2fuji_hdr_render_options_v1* exec_options,
+    const char* edit_state_json,
+    const sony2fuji_hdr_export_config_v1* config,
+    const char* file,
+    float* out_edited_headroom,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+);
+
+sony2fuji_status sony2fuji_hdr_render_export_heif_json(
+    sony2fuji_session* session,
+    const sony2fuji_hdr_image_pair_v1* source,
+    const sony2fuji_hdr_render_options_v1* exec_options,
+    const char* edit_state_json,
+    const sony2fuji_hdr_export_config_v1* config,
+    const char* file,
+    float* out_edited_headroom,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+);
+
+sony2fuji_status sony2fuji_hdr_render_export_sdr_json(
+    sony2fuji_session* session,
+    const sony2fuji_hdr_image_pair_v1* source,
+    const sony2fuji_hdr_render_options_v1* exec_options,
+    const char* edit_state_json,
+    const sony2fuji_hdr_sdr_export_config_v1* config,
+    const char* file,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+);
+
 #ifdef __cplusplus
 }
 #endif

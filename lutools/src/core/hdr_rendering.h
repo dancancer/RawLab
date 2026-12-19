@@ -34,6 +34,8 @@ struct HDRImagePair {
     float editedHeadroom = 0;
     // 渲染后 SDR 平面的内容亮度峰值（≥1）；渲染尾段无几何/效果/细节时由 edit 融合扫描写出，0 表示未测量。
     float editedSdrHeadroom = 0;
+    // True when sdr is omitted and logically defined as cameraSdrPixel(hdr[i]) (camera RAW HDR sources).
+    bool derivedSdr = false;
 };
 
 struct HDRToneOptions {
@@ -90,6 +92,17 @@ HDRImagePair renderHDRPair(const HDRImagePair& source, const HDRRenderOptions& o
 // Callers that need the source after rendering must use the const& overload.
 HDRImagePair renderHDRPair(HDRImagePair&& source, const HDRRenderOptions& options);
 HDRImagePair renderHDRPair(HDRImagePair&& source, const HDRRenderOptions& options, GpuMode gpuMode);
+// Shared per-pixel camera RAW SDR base mapping (single source of math for on-demand derivation).
+RGB cameraSdrPixel(const RGB& pixel) noexcept;
+void deriveCameraSdrPixels(const RGB* hdr, RGB* sdr, size_t count);
+void deriveCameraSdrInPlace(ImageData& image);
+ImageData materializeCameraSdr(const ImageData& hdr);
+
+// Renders a single plane (HDR or SDR) with the same CPU/GPU math as renderHDRPair.
+// When hdr==false and source.sdr is empty with source.derivedSdr==true, derives SDR on demand from source.hdr.
+ImageData renderHDRPlane(const HDRImagePair& source, const HDRRenderOptions& options, bool hdr,
+    GpuMode gpuMode, float* outContentPeak = nullptr, bool* outRan = nullptr, bool* outInertLater = nullptr);
+
 struct HDRRoiSpec {
     double normX0 = 0.0;
     double normY0 = 0.0;

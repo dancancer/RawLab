@@ -119,7 +119,8 @@ internal static class HDRSourceCache
         string? cameraProfileDirectory = null,
         DecodeDelegate? decode = null,
         ParamsBinaryTlv.SessionCommitTracker? commitTracker = null,
-        bool rawDetail = true)
+        bool rawDetail = true,
+        bool deferSdr = false)
     {
         var effectiveRawDetail = info.IsCameraRaw && !info.IsProRAW && info.CameraProcessingVersion == 4 ? rawDetail : true;
         if (final)
@@ -127,7 +128,7 @@ internal static class HDRSourceCache
             Clear();
             var owner = decode != null
                 ? decode(path, HDRIntent.Final, 0, info, session, development, cameraAIKey != null, temporaryRoot, cameraProfileDirectory)
-                : HDRNative.Decode(path, HDRIntent.Final, 0, info, session, development, cameraAIKey != null, temporaryRoot, cameraProfileDirectory, commitTracker, effectiveRawDetail);
+                : HDRNative.Decode(path, HDRIntent.Final, 0, info, session, development, cameraAIKey != null, temporaryRoot, cameraProfileDirectory, commitTracker, effectiveRawDetail, deferSdr);
             return new(owner, owner.Dispose);
         }
 

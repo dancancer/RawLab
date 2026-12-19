@@ -981,8 +981,15 @@ bool d3d11HdrRenderPair(
         runD3D11PlanePipeline(
             ctx, source.hdr, reuseHdr, options, hdrPlan, lutBuf, &editedHeadroom, outHdr);
         checkProcessingCancellation();
+        ImageData derivedSdr;
+        const ImageData* sdrSrc = &source.sdr;
+        if (!reusableSource && source.sdr.pixels.empty() && source.derivedSdr) {
+            derivedSdr = materializeCameraSdr(source.hdr);
+            sdrSrc = &derivedSdr;
+            reuseSdr = &derivedSdr;
+        }
         runD3D11PlanePipeline(
-            ctx, source.sdr, reuseSdr, options, sdrPlan, lutBuf, &editedSdrMax, outSdr);
+            ctx, *sdrSrc, reuseSdr, options, sdrPlan, lutBuf, &editedSdrMax, outSdr);
 
         const bool inertLater = !options.geometry.active() && !options.hasDetail() &&
             !options.hasPhotoEffects() && options.outputSharpening == OutputSharpening::Off &&
@@ -991,6 +998,7 @@ bool d3d11HdrRenderPair(
         outPair = reusableSource ? std::move(*reusableSource) : HDRImagePair{};
         outPair.hdr = std::move(outHdr);
         outPair.sdr = std::move(outSdr);
+        outPair.derivedSdr = false;
         outPair.nativeWidth = source.nativeWidth;
         outPair.nativeHeight = source.nativeHeight;
         const auto nativeOut = geometryOutputSize(
@@ -1004,6 +1012,51 @@ bool d3d11HdrRenderPair(
         outPair.sourceQuality = source.sourceQuality;
         outPair.renderQuality = options.intent;
         outPair.isProxy = source.isProxy || options.intent == HDRQuality::Preview;
+        outcome = {true, true, HdrGpuBackend::D3D11, {}};
+        return true;
+    } catch (const std::invalid_argument&) {
+        throw;
+    } catch (const std::overflow_error&) {
+        throw;
+    } catch (const ProcessingCancelled&) {
+        throw;
+    } catch (const D3D11CapabilityLimitError& e) {
+        outcome = {false, false, HdrGpuBackend::D3D11, e.what()};
+        return false;
+    } catch (const D3D11Failure& f) {
+        if (f.deviceLost()) {
+            ctx.resetDeviceState();
+            ctx.retry.failed(DeviceRetry::Clock::now());
+        }
+        outcome = {false, true, HdrGpuBackend::D3D11, f.what()};
+        return false;
+    } catch (const std::exception& e) {
+        outcome = {false, true, HdrGpuBackend::D3D11, e.what()};
+        return false;
+    }
+}
+
+bool d3d11HdrRenderPlane(
+    const ImageData& sourcePlane, ImageData* reusablePlane,
+    const HDRRenderOptions& options, const HdrGpuRenderPlan& plan,
+    ImageData& outPlane, float* outContentMax, HdrGpuOutcome& outcome) {
+    auto& ctx = sharedD3D11Context();
+    std::string err;
+    if (!ctx.ensureReady(&err)) {
+        outcome = {false, false, HdrGpuBackend::D3D11, err};
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(ctx.mutex);
+    try {
+        D3D11Buffer lutBuf;
+        if (options.processingVersion >= kHdrProcessingLookVersion && options.look && options.lookStrength > 0.0f) {
+            const auto lutTable = extractHdrLookTable(*options.look);
+            lutBuf = allocStructured(ctx.device.Get(), lutTable.size(), sizeof(RGB), false, lutTable.data());
+        } else {
+            const RGB dummy{};
+            lutBuf = allocStructured(ctx.device.Get(), 1u, sizeof(RGB), false, &dummy);
+        }
+        runD3D11PlanePipeline(ctx, sourcePlane, reusablePlane, options, plan, lutBuf, outContentMax, outPlane);
         outcome = {true, true, HdrGpuBackend::D3D11, {}};
         return true;
     } catch (const std::invalid_argument&) {

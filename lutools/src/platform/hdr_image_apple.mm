@@ -804,13 +804,14 @@ std::vector<uint8_t> withSRGBProfile(const std::vector<uint8_t>& jpeg) {
     return output;
 }
 
-CGImageRef sdrImage(const ImageData& image,bool sixteenBit) {
+CGImageRef sdrImage(const ImageData& image,bool sixteenBit,bool deriveSdr = false) {
     const size_t componentBytes=sixteenBit ? 2 : 1;
     auto bytes=std::make_unique<std::vector<uint8_t>>(image.pixels.size()*3*componentBytes);
     parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
         if (sixteenBit) {
             for (size_t i = first; i < last; ++i) {
-                const float values[] = {image.pixels[i].r, image.pixels[i].g, image.pixels[i].b};
+                const RGB pixel = deriveSdr ? cameraSdrPixel(image.pixels[i]) : image.pixels[i];
+                const float values[] = {pixel.r, pixel.g, pixel.b};
                 for (size_t channel = 0; channel < 3; ++channel) {
                     const uint16_t value = uint16_t(std::lround(65535.0f * linearToSrgbUnit(values[channel])));
                     std::memcpy(bytes->data() + (i * 3 + channel) * 2, &value, sizeof(value));
@@ -818,7 +819,7 @@ CGImageRef sdrImage(const ImageData& image,bool sixteenBit) {
             }
         } else {
             for (size_t i = first; i < last; ++i) {
-                const auto& pixel = image.pixels[i];
+                const RGB pixel = deriveSdr ? cameraSdrPixel(image.pixels[i]) : image.pixels[i];
                 const size_t base = i * 3;
                 (*bytes)[base + 0] = srgbToUInt8(pixel.r);
                 (*bytes)[base + 1] = srgbToUInt8(pixel.g);
@@ -1522,7 +1523,8 @@ DecodedImage decodeFileROI(const char* path, const RoiSubRect& rect) {
         error(RenderStatus::Unsupported, kHdrReasonUnsupportedSystem, "HDR requires macOS15/iOS18");
     }
 }
-void exportJPEG(const HDRImagePair& image,const HDRExportConfig& config,const char* path) {
+static void exportJPEGWithEncode(uint32_t width, uint32_t height, const HDRExportConfig& config,
+    const char* path, const std::function<std::vector<uint8_t>(const JPEGTransformBase&)>& encode) {
     @autoreleasepool {
         if (@available(macOS 15.0,iOS 18.0,*)) {
             if ((config.metadataPolicy & kHdrMetadataPolicyMask) != kHdrMetadataIsoXmp ||
@@ -1532,7 +1534,7 @@ void exportJPEG(const HDRImagePair& image,const HDRExportConfig& config,const ch
             const bool includeSerialNumbers = (config.metadataPolicy & kHdrMetadataIncludeSerialNumbers) != 0;
             File metadataFile;
             NSDictionary* properties=metadata(
-                metadataFile,config.metadataSourcePath,config.sourceSha256,image.hdr.width,image.hdr.height,path,
+                metadataFile,config.metadataSourcePath,config.sourceSha256,width,height,path,
                 includeLocation,includeSerialNumbers);
             reportHdrProgress(100, 1000);
             JPEGTransformBase transformBase;
@@ -1548,7 +1550,7 @@ void exportJPEG(const HDRImagePair& image,const HDRExportConfig& config,const ch
             std::vector<uint8_t> data;
             {
                 HdrProgressSubrangeScope sub(100, 900);
-                data = encodeJPEG(image,config.jpegQuality ? config.jpegQuality : 95,config.baseColor,transformBase);
+                data = encode(transformBase);
             }
             probeJPEG(data.data(),data.size());
             if (config.metadataSourcePath) {
@@ -1565,7 +1567,20 @@ void exportJPEG(const HDRImagePair& image,const HDRExportConfig& config,const ch
         error(RenderStatus::Unsupported, kHdrReasonUnsupportedSystem, "HDR requires macOS15/iOS18");
     }
 }
-static CIImage* heifLinearImage(const ImageData& plane, CGColorSpaceRef color, bool hdr) HDR_AVAILABLE {
+void exportJPEG(const HDRImagePair& image,const HDRExportConfig& config,const char* path) {
+    exportJPEGWithEncode(uint32_t(image.hdr.width), uint32_t(image.hdr.height), config, path,
+        [&](const JPEGTransformBase& transformBase) {
+            return encodeJPEG(image, config.jpegQuality ? config.jpegQuality : 95, config.baseColor, transformBase);
+        });
+}
+void exportJPEGPlanes(uint32_t width, uint32_t height, const JPEGPlaneProducer& produce,
+    const HDRExportConfig& config, const char* path) {
+    exportJPEGWithEncode(width, height, config, path,
+        [&](const JPEGTransformBase& transformBase) {
+            return encodeJPEGPlanes(width, height, config.jpegQuality ? config.jpegQuality : 95, config.baseColor, produce, transformBase);
+        });
+}
+static CIImage* heifLinearImage(const ImageData& plane, CGColorSpaceRef color, bool hdr, bool deriveSdr = false) HDR_AVAILABLE {
     const size_t bytesPerRow = size_t(plane.width) * sizeof(float) * 4;
     NSMutableData* data = [NSMutableData dataWithLength:bytesPerRow * plane.height];
     if (!data) throw std::bad_alloc();
@@ -1578,7 +1593,8 @@ static CIImage* heifLinearImage(const ImageData& plane, CGColorSpaceRef color, b
             float* dst = pixels + size_t(y) * plane.width * 4;
             float rowMax = headroom;
             for (int x = 0; x < plane.width; ++x) {
-                const auto& p = plane.pixels[size_t(y) * plane.width + x];
+                const auto& raw = plane.pixels[size_t(y) * plane.width + x];
+                const RGB p = deriveSdr ? cameraSdrPixel(raw) : raw;
                 dst[0] = p.r; dst[1] = p.g; dst[2] = p.b; dst[3] = 1;
                 dst += 4;
                 if (hdr) rowMax = std::max({rowMax, p.r, p.g, p.b});
@@ -1645,7 +1661,9 @@ static NSData* encodeHEIF(const HDRImagePair& image, NSDictionary* properties, u
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB);
     if (!space) throw std::bad_alloc();
     std::unique_ptr<std::remove_pointer_t<CGColorSpaceRef>, decltype(&CGColorSpaceRelease)> linear(space, CGColorSpaceRelease);
-    return encodeHEIFImages(heifLinearImage(image.hdr, space, true), heifLinearImage(image.sdr, space, false),
+    const bool lazySdr = image.sdr.pixels.empty() && image.derivedSdr;
+    return encodeHEIFImages(heifLinearImage(image.hdr, space, true),
+        heifLinearImage(lazySdr ? image.hdr : image.sdr, space, false, lazySdr),
         uint32_t(image.hdr.width), uint32_t(image.hdr.height), properties, color, quality, false);
 }
 
@@ -1677,17 +1695,18 @@ bool heifExportAvailable() {
     return false;
 }
 
-void exportHEIF(const HDRImagePair& image,const HDRExportConfig& config,const char* path) {
+static void exportHEIFWithEncode(uint32_t width, uint32_t height, const HDRExportConfig& config,
+    const char* path, const std::function<NSData*(NSDictionary*)>& encode) {
     @autoreleasepool {
         if (@available(macOS 15.0,iOS 18.0,*)) {
             const bool includeLocation = (config.metadataPolicy & kHdrMetadataIncludeLocation) != 0;
             const bool includeSerialNumbers = (config.metadataPolicy & kHdrMetadataIncludeSerialNumbers) != 0;
             File metadataFile;
             NSDictionary* properties = metadata(
-                metadataFile,config.metadataSourcePath,config.sourceSha256,image.hdr.width,image.hdr.height,path,
+                metadataFile,config.metadataSourcePath,config.sourceSha256,width,height,path,
                 includeLocation,includeSerialNumbers);
             reportHdrProgress(150, 1000);
-            NSData* data = encodeHEIF(image,properties,config.baseColor,config.jpegQuality);
+            NSData* data = encode(properties);
             reportHdrProgress(900, 1000);
             if (config.metadataSourcePath) {
                 // 编码期间源若被替换/覆写，inode 或 size/mtime/ctime 已变；核对 metadata()
@@ -1703,6 +1722,38 @@ void exportHEIF(const HDRImagePair& image,const HDRExportConfig& config,const ch
         }
         error(RenderStatus::Unsupported, kHdrReasonUnsupportedSystem, "HDR HEIF requires macOS15/iOS18");
     }
+}
+void exportHEIF(const HDRImagePair& image,const HDRExportConfig& config,const char* path) {
+    exportHEIFWithEncode(uint32_t(image.hdr.width), uint32_t(image.hdr.height), config, path,
+        [&](NSDictionary* properties) -> NSData* {
+            if (@available(macOS 15.0, iOS 18.0, *)) {
+                return encodeHEIF(image, properties, config.baseColor, config.jpegQuality);
+            }
+            error(RenderStatus::Unsupported, kHdrReasonUnsupportedSystem, "HDR HEIF requires macOS15/iOS18");
+        });
+}
+void exportHEIFPlanes(uint32_t width, uint32_t height, const JPEGPlaneProducer& produce,
+    const HDRExportConfig& config, const char* path) {
+    exportHEIFWithEncode(width, height, config, path,
+        [&](NSDictionary* properties) -> NSData* {
+            if (@available(macOS 15.0, iOS 18.0, *)) {
+                CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB);
+                if (!space) throw std::bad_alloc();
+                std::unique_ptr<std::remove_pointer_t<CGColorSpaceRef>, decltype(&CGColorSpaceRelease)> linear(space, CGColorSpaceRelease);
+                CIImage* hdrImg = nil;
+                checkProcessingCancellation();
+                produce(true, [&](ImageData hdrPlane) {
+                    hdrImg = heifLinearImage(hdrPlane, space, true);
+                });
+                CIImage* sdrImg = nil;
+                checkProcessingCancellation();
+                produce(false, [&](ImageData sdrPlane) {
+                    sdrImg = heifLinearImage(sdrPlane, space, false);
+                });
+                return encodeHEIFImages(hdrImg, sdrImg, width, height, properties, config.baseColor, config.jpegQuality, false);
+            }
+            error(RenderStatus::Unsupported, kHdrReasonUnsupportedSystem, "HDR HEIF requires macOS15/iOS18");
+        });
 }
 
 void publishTiledHEIF(const HDRStreamFiles& image, const HDRExportConfig& config,
@@ -1750,7 +1801,7 @@ void publishTiledHEIF(const HDRStreamFiles& image, const HDRExportConfig& config
     }
 }
 
-void exportSDR(const HDRImagePair& image,const HDRSdrExportConfig& config,const char* path) {
+static void exportSDRImpl(const ImageData& plane, bool deriveSdr, const HDRSdrExportConfig& config, const char* path) {
     @autoreleasepool {
         if (@available(macOS 15.0,iOS 18.0,*)) {
             if (config.outputFormat!=kHdrSdrOutputJpeg && config.outputFormat!=kHdrSdrOutputPng)
@@ -1760,13 +1811,13 @@ void exportSDR(const HDRImagePair& image,const HDRSdrExportConfig& config,const 
             const bool includeSerialNumbers = (config.metadataPolicy & kHdrMetadataIncludeSerialNumbers) != 0;
             File metadataFile;
             NSDictionary* properties=metadata(
-                metadataFile,config.metadataSourcePath,config.sourceSha256,image.sdr.width,image.sdr.height,path,
+                metadataFile,config.metadataSourcePath,config.sourceSha256,plane.width,plane.height,path,
                 includeLocation,includeSerialNumbers);
             reportHdrProgress(150, 1000);
             NSMutableDictionary* values=[properties mutableCopy];
             values[(__bridge NSString*)kCGImageDestinationLossyCompressionQuality]=@((config.quality ? config.quality : 95)/100.0);
             NSMutableData* data=[NSMutableData data];
-            CGImageRef pixels=sdrImage(image.sdr,config.outputFormat==kHdrSdrOutputPng);
+            CGImageRef pixels=sdrImage(plane,config.outputFormat==kHdrSdrOutputPng,deriveSdr);
             reportHdrProgress(500, 1000);
             CFStringRef type=config.outputFormat==kHdrSdrOutputJpeg ? CFSTR("public.jpeg") : CFSTR("public.png");
             CGImageDestinationRef dest=CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data,type,1,nullptr);
@@ -1789,5 +1840,12 @@ void exportSDR(const HDRImagePair& image,const HDRSdrExportConfig& config,const 
         }
         error(RenderStatus::Unsupported, kHdrReasonUnsupportedSystem, "HDR requires macOS15/iOS18");
     }
+}
+void exportSDR(const HDRImagePair& image,const HDRSdrExportConfig& config,const char* path) {
+    const bool lazySdr = image.sdr.pixels.empty() && image.derivedSdr;
+    exportSDRImpl(lazySdr ? image.hdr : image.sdr, lazySdr, config, path);
+}
+void exportSDRPlane(ImageData sdr,const HDRSdrExportConfig& config,const char* path) {
+    exportSDRImpl(sdr, false, config, path);
 }
 } // namespace sony2fuji::hdr

@@ -291,9 +291,11 @@ final class HDRImage {
                        camera: HDRCameraDevelopmentSettings = HDRCameraDevelopmentSettings(),
                        cameraAIKey: String? = nil,
                        rawDetail: Bool = true,
+                       deferSdr: Bool = false,
                        cancelled: () -> Bool = { false }) throws -> HDRImage {
         try decode(url, info: info, intent: intent, longEdge: longEdge, session: session,
-                   camera: camera, cameraAIKey: cameraAIKey, rawDetail: rawDetail, progress: nil, cancelled: cancelled)
+                   camera: camera, cameraAIKey: cameraAIKey, rawDetail: rawDetail, deferSdr: deferSdr,
+                   progress: nil, cancelled: cancelled)
     }
 
     static func decode(_ url: URL, info: HDRSourceInfo, intent: sony2fuji_intent,
@@ -301,6 +303,7 @@ final class HDRImage {
                        camera: HDRCameraDevelopmentSettings = HDRCameraDevelopmentSettings(),
                        cameraAIKey: String? = nil,
                        rawDetail: Bool = true,
+                       deferSdr: Bool = false,
                        progress: ((Double) -> Void)?,
                        cancelled: () -> Bool = { false }) throws -> HDRImage {
         try withoutActuallyEscaping(cancelled) { cancelled in
@@ -350,7 +353,10 @@ final class HDRImage {
                 url.path.withCString { path in
                     if let cameraDevJSON {
                         return cameraDevJSON.withCString { json in
-                            sony2fuji_hdr_decode_camera_raw_json(decodeSession, path, &options, json, &result, &diagnostic)
+                            if deferSdr && !info.isProRAW {
+                                return sony2fuji_hdr_decode_camera_raw_lazy_json(decodeSession, path, &options, json, &result, &diagnostic)
+                            }
+                            return sony2fuji_hdr_decode_camera_raw_json(decodeSession, path, &options, json, &result, &diagnostic)
                         }
                     }
                     return sony2fuji_hdr_decode_with_session(decodeSession, path, &options, &result, &diagnostic)
@@ -370,6 +376,18 @@ final class HDRImage {
             }
             return HDRImage(owned:result,url:url,info:info)
         }
+    }
+
+    func ensureSDRBuffer() throws -> sony2fuji_hdr_buffer_v1 {
+        var sdr = sony2fuji_hdr_buffer_v1()
+        sdr.version = SONY2FUJI_HDR_VERSION
+        sdr.struct_size = UInt32(MemoryLayout<sony2fuji_hdr_buffer_v1>.size)
+        var diagnostic = Self.emptyDiagnostic()
+        let status = withPair { pair in
+            sony2fuji_hdr_ensure_sdr(pair, &sdr, &diagnostic)
+        }
+        guard status == SONY2FUJI_STATUS_OK else { throw Self.failure(status, diagnostic) }
+        return sdr
     }
 
     func rendered(session: OpaquePointer, settings: HDRSettings, intent: sony2fuji_intent,
@@ -574,6 +592,7 @@ final class HDRImage {
                 url, info: info, intent: SONY2FUJI_INTENT_FINAL,
                 session: session, camera: settings.cameraDevelopmentSettings,
                 rawDetail: rawDetail,
+                deferSdr: !info.isProRAW,
                 progress: progress.map { report in { report($0 * decodeWeight) } },
                 cancelled: predicate
             ) : nil
@@ -670,17 +689,38 @@ final class HDRImage {
         return result
     }
 
+    private func makeExportConfig(baseColor: HDRRecipe.BaseColor, heif: Bool,
+                                  jpegQuality: Int, includeLocation: Bool, includeSerialNumbers: Bool) -> sony2fuji_hdr_export_config_v1 {
+        var config = sony2fuji_hdr_export_config_v1()
+        config.version = 1
+        config.struct_size = UInt32(MemoryLayout.size(ofValue: config))
+        config.jpeg_quality = UInt32(ExportJPEGQuality.clamped(jpegQuality))
+        config.base_color = UInt32(baseColor == .displayP3 ? SONY2FUJI_HDR_COLOR_DISPLAY_P3 : SONY2FUJI_HDR_COLOR_SRGB)
+        config.metadata_policy = UInt32(heif ? SONY2FUJI_HDR_METADATA_ISO : SONY2FUJI_HDR_METADATA_ISO_XMP) |
+            Self.privacyPolicyFlags(includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
+        config.source_sha256 = storage.source_sha256
+        return config
+    }
+
+    private func makeSDRExportConfig(format: sony2fuji_output_format, jpegQuality: Int,
+                                     includeLocation: Bool, includeSerialNumbers: Bool) -> sony2fuji_hdr_sdr_export_config_v2 {
+        var config = sony2fuji_hdr_sdr_export_config_v2()
+        config.base.version = UInt32(SONY2FUJI_HDR_VERSION)
+        config.base.struct_size = UInt32(MemoryLayout.size(ofValue: config))
+        config.base.output_format = UInt32(format.rawValue)
+        config.base.quality = UInt32(ExportJPEGQuality.clamped(jpegQuality))
+        config.base.source_sha256 = storage.source_sha256
+        config.metadata_policy = Self.privacyPolicyFlags(includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
+        return config
+    }
+
     private func exportGainMap(to output: URL, baseColor: HDRRecipe.BaseColor, heif: Bool,
                                jpegQuality: Int = ExportJPEGQuality.defaultQuality,
                                includeLocation: Bool = false, includeSerialNumbers: Bool = false,
                                session: OpaquePointer? = nil, cancelled: (() -> Bool)? = nil,
                                progress: ((Double) -> Void)? = nil) throws {
-        var config=sony2fuji_hdr_export_config_v1()
-        config.version=1; config.struct_size=UInt32(MemoryLayout.size(ofValue:config))
-        config.jpeg_quality=UInt32(ExportJPEGQuality.clamped(jpegQuality)); config.base_color=UInt32(baseColor == .displayP3 ? SONY2FUJI_HDR_COLOR_DISPLAY_P3 : SONY2FUJI_HDR_COLOR_SRGB)
-        config.metadata_policy=UInt32(heif ? SONY2FUJI_HDR_METADATA_ISO : SONY2FUJI_HDR_METADATA_ISO_XMP) |
-            Self.privacyPolicyFlags(includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
-        config.source_sha256=storage.source_sha256
+        var config = makeExportConfig(baseColor: baseColor, heif: heif, jpegQuality: jpegQuality,
+                                      includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
         var diagnostic=Self.emptyDiagnostic()
         let status = try Self.withSessionCallbacks(session, cancelled: cancelled, progress: progress) {
             sourceURL.path.withCString { source in output.path.withCString { destination in
@@ -695,15 +735,95 @@ final class HDRImage {
         guard status==SONY2FUJI_STATUS_OK else { throw Self.failure(status,diagnostic) }
     }
 
+    func renderAndExportJPEG(session: OpaquePointer, settings: HDRSettings, intent: sony2fuji_intent = SONY2FUJI_INTENT_FINAL,
+                             longEdge: Int? = nil, outputSharpening: OutputSharpening = .off,
+                             to output: URL, baseColor: HDRRecipe.BaseColor = .displayP3,
+                             jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                             includeLocation: Bool = false, includeSerialNumbers: Bool = false,
+                             cancelled: (() -> Bool)? = nil,
+                             progress: ((Double) -> Void)? = nil) throws {
+        try renderAndExportGainMap(session: session, settings: settings, intent: intent, longEdge: longEdge,
+                                   outputSharpening: outputSharpening, to: output, baseColor: baseColor, heif: false,
+                                   jpegQuality: jpegQuality, includeLocation: includeLocation,
+                                   includeSerialNumbers: includeSerialNumbers, cancelled: cancelled, progress: progress)
+    }
+
+    func renderAndExportHEIF(session: OpaquePointer, settings: HDRSettings, intent: sony2fuji_intent = SONY2FUJI_INTENT_FINAL,
+                             longEdge: Int? = nil, outputSharpening: OutputSharpening = .off,
+                             to output: URL, baseColor: HDRRecipe.BaseColor = .displayP3,
+                             jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                             includeLocation: Bool = false, includeSerialNumbers: Bool = false,
+                             cancelled: (() -> Bool)? = nil,
+                             progress: ((Double) -> Void)? = nil) throws {
+        try renderAndExportGainMap(session: session, settings: settings, intent: intent, longEdge: longEdge,
+                                   outputSharpening: outputSharpening, to: output, baseColor: baseColor, heif: true,
+                                   jpegQuality: jpegQuality, includeLocation: includeLocation,
+                                   includeSerialNumbers: includeSerialNumbers, cancelled: cancelled, progress: progress)
+    }
+
+    private func renderAndExportGainMap(session: OpaquePointer, settings: HDRSettings, intent: sony2fuji_intent,
+                                        longEdge: Int?, outputSharpening: OutputSharpening,
+                                        to output: URL, baseColor: HDRRecipe.BaseColor, heif: Bool,
+                                        jpegQuality: Int, includeLocation: Bool, includeSerialNumbers: Bool,
+                                        cancelled: (() -> Bool)?, progress: ((Double) -> Void)?) throws {
+        var options = try Self.makeRenderOptions(intent: intent, longEdge: longEdge)
+        let editStateJSON = try Self.hdrEditStateJSON(settings: settings, outputSharpening: outputSharpening)
+        var config = makeExportConfig(baseColor: baseColor, heif: heif, jpegQuality: jpegQuality,
+                                      includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
+        var diagnostic = Self.emptyDiagnostic()
+        let status = try Self.withSessionCallbacks(session, cancelled: cancelled, progress: progress) {
+            sourceURL.path.withCString { source in output.path.withCString { destination in
+                config.metadata_source_path = sourceInfo.isCameraRAW ? nil : source
+                return withPair { pair in
+                    editStateJSON.withCString { json in
+                        heif
+                            ? sony2fuji_hdr_render_export_heif_json(session, pair, &options, json, &config, destination, nil, &diagnostic)
+                            : sony2fuji_hdr_render_export_jpeg_json(session, pair, &options, json, &config, destination, nil, &diagnostic)
+                    }
+                }
+            } }
+        }
+        if status == SONY2FUJI_STATUS_CANCELLED { throw CancellationError() }
+        guard status == SONY2FUJI_STATUS_OK else { throw Self.failure(status, diagnostic) }
+    }
+
+    func renderAndExportSDR(session: OpaquePointer, settings: HDRSettings, intent: sony2fuji_intent = SONY2FUJI_INTENT_FINAL,
+                            longEdge: Int? = nil, outputSharpening: OutputSharpening = .off,
+                            to output: URL, format: sony2fuji_output_format,
+                            jpegQuality: Int = ExportJPEGQuality.defaultQuality,
+                            includeLocation: Bool = false, includeSerialNumbers: Bool = false,
+                            cancelled: (() -> Bool)? = nil,
+                            progress: ((Double) -> Void)? = nil) throws {
+        var options = try Self.makeRenderOptions(intent: intent, longEdge: longEdge)
+        let editStateJSON = try Self.hdrEditStateJSON(settings: settings, outputSharpening: outputSharpening)
+        var config = makeSDRExportConfig(format: format, jpegQuality: jpegQuality,
+                                         includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
+        var diagnostic = Self.emptyDiagnostic()
+        let status = try Self.withSessionCallbacks(session, cancelled: cancelled, progress: progress) {
+            sourceURL.path.withCString { source in output.path.withCString { destination in
+                config.base.metadata_source_path = sourceInfo.isCameraRAW || format == SONY2FUJI_OUTPUT_DNG && sourceInfo.isProRAW ? nil : source
+                return withUnsafePointer(to: config) { ptr in
+                    ptr.withMemoryRebound(to: sony2fuji_hdr_sdr_export_config_v1.self, capacity: 1) { basePtr in
+                        withPair { pair in
+                            editStateJSON.withCString { json in
+                                sony2fuji_hdr_render_export_sdr_json(session, pair, &options, json, basePtr, destination, &diagnostic)
+                            }
+                        }
+                    }
+                }
+            } }
+        }
+        if status == SONY2FUJI_STATUS_CANCELLED { throw CancellationError() }
+        guard status == SONY2FUJI_STATUS_OK else { throw Self.failure(status, diagnostic) }
+    }
+
     func exportSDR(to output: URL, format: sony2fuji_output_format,
                    jpegQuality: Int = ExportJPEGQuality.defaultQuality,
                    includeLocation: Bool = false, includeSerialNumbers: Bool = false,
                    session: OpaquePointer? = nil, cancelled: (() -> Bool)? = nil,
                    progress: ((Double) -> Void)? = nil) throws {
-        var config=sony2fuji_hdr_sdr_export_config_v2()
-        config.base.version=UInt32(SONY2FUJI_HDR_VERSION); config.base.struct_size=UInt32(MemoryLayout.size(ofValue:config))
-        config.base.output_format=UInt32(format.rawValue); config.base.quality=UInt32(ExportJPEGQuality.clamped(jpegQuality)); config.base.source_sha256=storage.source_sha256
-        config.metadata_policy=Self.privacyPolicyFlags(includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
+        var config = makeSDRExportConfig(format: format, jpegQuality: jpegQuality,
+                                         includeLocation: includeLocation, includeSerialNumbers: includeSerialNumbers)
         var diagnostic=Self.emptyDiagnostic()
         let status = try Self.withSessionCallbacks(session, cancelled: cancelled, progress: progress) {
             sourceURL.path.withCString { source in output.path.withCString { destination in
@@ -846,7 +966,8 @@ final class HDRSourceCache {
             cached.use=clock; entries[key]=cached; return cached.image
         }
         let image=try HDRImage.decode(url,info:info,intent:SONY2FUJI_INTENT_PREVIEW,longEdge:longEdge,session:session,
-                                      camera:camera,cameraAIKey:cameraAIKey,rawDetail:rawDetail,cancelled:cancelled)
+                                      camera:camera,cameraAIKey:cameraAIKey,rawDetail:rawDetail,
+                                      deferSdr:info.isCameraRAW && !info.isProRAW,cancelled:cancelled)
         if image.byteCount<=limit {
             while bytes+image.byteCount>limit, let oldest=entries.min(by:{ $0.value.use<$1.value.use }) {
                 bytes-=oldest.value.image.byteCount; entries.removeValue(forKey:oldest.key)
