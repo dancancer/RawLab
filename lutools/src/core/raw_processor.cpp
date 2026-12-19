@@ -742,8 +742,8 @@ public:
             lensReport_ = {};
             return ErrorCode::Success;
         }
-        const bool customWB = options.useCustomWhiteBalance || options.useTemperatureWhiteBalance;
-        const bool cameraWB = options.useCameraWhiteBalance && !customWB && !options.useAutoWhiteBalance;
+        bool customWB = options.useCustomWhiteBalance || options.useTemperatureWhiteBalance;
+        bool cameraWB = options.useCameraWhiteBalance && !customWB && !options.useAutoWhiteBalance;
         const bool autoWB = options.useAutoWhiteBalance && !customWB;
         float multipliers[4];
         std::copy_n(options.customWhiteBalance, 4, multipliers);
@@ -753,6 +753,17 @@ public:
                     return ErrorCode::InvalidFormat;
             } else if (rawProcessor_->imgdata.idata.colors == 1) {
                 multipliers[0] = multipliers[1] = multipliers[2] = multipliers[3] = 1.0f;
+            } else if (rawProcessor_->imgdata.idata.colors == 4) {
+                // Four-color CFAs (CMYG/RGBE) have no 3-channel RGB color-matrix temperature solver;
+                // validate slider bounds and fall back to LibRaw's 4-channel camera WB instead of
+                // returning InvalidFormat or imposing flat {1,1,1,1} multipliers.
+                if (!std::isfinite(options.temperature) || !std::isfinite(options.tint) ||
+                    options.temperature < 2000.0f || options.temperature > 50000.0f ||
+                    std::abs(options.tint) > 150.0f) {
+                    return ErrorCode::InvalidFormat;
+                }
+                customWB = false;
+                cameraWB = true;
             } else if (!whiteBalance_ || !whiteBalance_->multipliers(options.temperature, options.tint, multipliers,
                 cameraProfile ? &cameraProfile->xyzToCamera : nullptr)) {
                 return ErrorCode::InvalidFormat;
