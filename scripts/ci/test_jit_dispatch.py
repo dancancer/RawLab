@@ -1042,6 +1042,127 @@ esac
         self.assertIn('  load_agent "$uid" || exit 1\n', mini)
         self.assertNotIn("/bin/launchctl bootstrap", mini)
 
+    @unittest.skipIf(os.name == "nt", "bash")
+    def test_reload_requires_two_matching_pids_and_accurate_recovery(self):
+        label, agent = "com.rawlab.jit-launcher", "/Library/LaunchAgents/com.rawlab.jit-launcher.plist"
+        text = (self.JIT / "install-mini-owner.sh").read_text()
+        function = "load_agent() {" + text.split("\nload_agent() {", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
+        settings = "".join(line + "\n" for line in text.splitlines()
+                           if line.split("=", 1)[0] in ("ACCOUNT", "AGENT", "LABEL"))
+
+        def run_case(fake_body, loaded=True):
+            with tempfile.TemporaryDirectory() as directory:
+                state = Path(directory, "state")
+                state.mkdir()
+                if loaded:
+                    (state / "loaded").write_text("")
+                (state / "seq").write_text("0")
+                fake = Path(directory, "launchctl")
+                fake.write_text("#!/bin/bash\n" + fake_body)
+                fake.chmod(0o755)
+                script = (settings + f'LAUNCHCTL="{fake}"\n' + "say() { printf '%s\\n' \"$*\"; }\n"
+                          + 'sleep() { echo "sleep $*" >> "$FAKE_STATE/calls"; }\n' + function
+                          + 'set -euo pipefail\nload_agent 502 || exit 1\n')
+                res = subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, timeout=30,
+                                     env={"PATH": "/usr/bin:/bin", "FAKE_STATE": str(state)})
+                calls = (state / "calls").read_text().splitlines()
+                return res, calls
+
+        # 1. Changing PID on every poll (crash-loop) must fail even though every poll says state = running.
+        crash_loop = """
+state="$FAKE_STATE"
+echo "$*" >> "$state/calls"
+case "$1" in
+  bootout) rm -f "$state/loaded" ;;
+  print)
+    [ -e "$state/loaded" ] || exit 113
+    n=$(cat "$state/seq"); n=$((n + 1)); echo "$n" > "$state/seq"
+    printf '\\tstate = running\\n\\tpid = %s\\n' "$((100 + n))" ;;
+  bootstrap) touch "$state/loaded" ;;
+esac
+"""
+        res, calls = run_case(crash_loop)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("loaded but not running", res.stderr)
+        self.assertIn("stable pid", res.stderr)
+        self.assertEqual(sum(c.startswith("print ") for c in calls), 12)  # 1 wait + 10 polls + 1 diag
+
+        # 2. Non-consecutive running readings with same PID must wait until two consecutive matches.
+        flaky = """
+state="$FAKE_STATE"
+echo "$*" >> "$state/calls"
+case "$1" in
+  bootout) rm -f "$state/loaded" ;;
+  print)
+    [ -e "$state/loaded" ] || exit 113
+    n=$(cat "$state/seq"); n=$((n + 1)); echo "$n" > "$state/seq"
+    if [ "$n" = 2 ]; then
+      printf '\\tstate = spawn scheduled\\n\\tpid = 42\\n'
+    else
+      printf '\\tstate = running\\n\\tpid = 42\\n'
+    fi ;;
+  bootstrap) touch "$state/loaded" ;;
+esac
+"""
+        res, calls = run_case(flaky)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("state = running (pid 42)", res.stdout)
+        # Poll 1: running 42; poll 2: spawn scheduled (resets); poll 3: running 42; poll 4: running 42.
+        self.assertEqual(sum(c.startswith("print ") for c in calls), 5)  # 1 wait + 4 polls
+
+        # 3. Single running reading without a PID must never pass.
+        no_pid = """
+state="$FAKE_STATE"
+echo "$*" >> "$state/calls"
+case "$1" in
+  bootout) rm -f "$state/loaded" ;;
+  print)
+    [ -e "$state/loaded" ] || exit 113
+    printf '\\tstate = running\\n' ;;
+  bootstrap) touch "$state/loaded" ;;
+esac
+"""
+        res, _ = run_case(no_pid)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("loaded but not running", res.stderr)
+
+        # 4. bootout failure + still-loaded service + bootstrap failure prints bootout + bootstrap recovery.
+        stuck_bootout = """
+state="$FAKE_STATE"
+echo "$*" >> "$state/calls"
+case "$1" in
+  bootout) exit 1 ;;
+  print) printf '\\tstate = running\\n\\tpid = 42\\n'; exit 0 ;;
+  bootstrap) echo "Bootstrap failed: 5: Input/output error" >&2; exit 5 ;;
+esac
+"""
+        res, _ = run_case(stuck_bootout)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn(f"launchctl bootout gui/$(id -u)/{label}", res.stderr)
+        self.assertIn(f"launchctl bootstrap gui/$(id -u) {agent}", res.stderr)
+
+        # 5. bootout failure when no service was loaded still prints bootout + bootstrap (not bootstrap-only).
+        missing_bootout = """
+state="$FAKE_STATE"
+echo "$*" >> "$state/calls"
+case "$1" in
+  bootout) exit 3 ;;
+  print) exit 113 ;;
+  bootstrap) echo "Bootstrap failed: 5: Input/output error" >&2; exit 5 ;;
+esac
+"""
+        res, _ = run_case(missing_bootout, loaded=False)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn(f"launchctl bootout gui/$(id -u)/{label}", res.stderr)
+        self.assertIn(f"launchctl bootstrap gui/$(id -u) {agent}", res.stderr)
+
+        # 6. bootout success + gone confirmed prints bootstrap-only recovery.
+        with tempfile.TemporaryDirectory() as directory:
+            res, _ = self.load_agent(directory, fail=99, loaded=True)
+            self.assertEqual(res.returncode, 1)
+            self.assertNotIn("launchctl bootout", res.stderr)
+            self.assertIn(f"launchctl bootstrap gui/$(id -u) {agent}", res.stderr)
+
     def test_the_mini_gets_the_hook_shell_the_launcher_puts_first_on_path(self):
         # Review L-2: the launcher refuses to start a runner unless the hook's bash is this link.
         # Round-4 low-1: the same for the tar the worker unpacks the job's actions with.

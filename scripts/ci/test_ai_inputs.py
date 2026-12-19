@@ -16,6 +16,7 @@ import stat
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 import zipfile
@@ -929,6 +930,217 @@ class AIInputsRestoreTests(unittest.TestCase):
             )
         self.assertIn(f"/{win_desc['archiveName']}", v2_requests)
         self.assertFalse((tampered_cache / "ai-models" / win_desc["manifestSha256"] / "complete").exists())
+
+    @staticmethod
+    def _set_tree_mtime(path: Path, mtime: float) -> None:
+        if path.is_dir() and not path.is_symlink():
+            for root, dirs, files in os.walk(path, topdown=False, followlinks=False):
+                root_path = Path(root)
+                for name in (*files, *dirs):
+                    target = root_path / name
+                    if not target.is_symlink():
+                        os.utime(target, (mtime, mtime))
+        os.utime(path, (mtime, mtime))
+
+    def test_prune_ai_cache_removes_stale_stages_and_old_versions_safely(self) -> None:
+        now = 1_800_000_000.0
+        stale_stage_time = now - AI_INPUTS.STALE_STAGE_SECONDS - 60
+        recent_stage_time = now - 60
+        old_ver_time = now - AI_INPUTS.UNUSED_CACHE_SECONDS - 60
+        recent_ver_time = now - 60
+        active_manifest = "a" * 64
+        old_manifest = "b" * 64
+        recent_old_manifest = "c" * 64
+        locked_old_manifest = "d" * 64
+        live_stage_old_manifest = "e" * 64
+
+        cache = self.root / "prune-cache"
+        models = cache / "ai-models"
+        active_dir = models / active_manifest
+        (active_dir / "complete").mkdir(parents=True)
+        stale_active_stage = active_dir / ".stage-stale"
+        (stale_active_stage / "nested").mkdir(parents=True)
+        (stale_active_stage / "nested" / "part.bin").write_bytes(b"old")
+        recent_active_stage = active_dir / ".stage-recent"
+        (recent_active_stage / "nested").mkdir(parents=True)
+        (recent_active_stage / "nested" / "part.bin").write_bytes(b"new")
+        marker_locked_stage = active_dir / ".stage-marker-lock"
+        marker_locked_stage.mkdir()
+        (active_dir / ".stage-marker-lock.lock").mkdir()
+        inner_locked_stage = active_dir / ".stage-inner-lock"
+        inner_locked_stage.mkdir()
+        (inner_locked_stage / ".lock").write_bytes(b"")
+        symlink_target = self.root / "outside-stage-target"
+        symlink_target.mkdir()
+        (symlink_target / "keep.txt").write_text("safe", encoding="utf-8")
+        symlink_stage = active_dir / ".stage-symlink"
+        symlink_stage.symlink_to(symlink_target)
+        unrelated_dir = models / "not-a-manifest-sha"
+        unrelated_dir.mkdir()
+        root_stale_stage = models / ".stage-root-stale"
+        root_stale_stage.mkdir()
+
+        old_dir = models / old_manifest
+        (old_dir / "complete").mkdir(parents=True)
+        (old_dir / ".lock").write_bytes(b"")  # unlocked leftover lock file must not block pruning
+        recent_old_dir = models / recent_old_manifest
+        (recent_old_dir / "complete").mkdir(parents=True)
+        recent_old_stale_stage = recent_old_dir / ".stage-stale"
+        recent_old_stale_stage.mkdir()
+        locked_old_dir = models / locked_old_manifest
+        (locked_old_dir / "complete").mkdir(parents=True)
+        (models / f"{locked_old_manifest}.lock").mkdir()
+        live_stage_old_dir = models / live_stage_old_manifest
+        (live_stage_old_dir / "complete").mkdir(parents=True)
+        live_stage_in_old = live_stage_old_dir / ".stage-live"
+        live_stage_in_old.mkdir()
+
+        # ORT versions and runtimes.
+        ort_active = cache / "onnxruntime" / AI_INPUTS.ORT_VERSION
+        keep_rt = ort_active / f"onnxruntime-osx-arm64-{AI_INPUTS.ORT_VERSION}"
+        old_arch_rt = ort_active / f"onnxruntime-osx-x86_64-{AI_INPUTS.ORT_VERSION}"
+        ort_stale_stage = ort_active / ".stage-ort-stale"
+        ort_old_ver = cache / "onnxruntime" / "1.20.0"
+        for path in (keep_rt, old_arch_rt, ort_stale_stage, ort_old_ver):
+            path.mkdir(parents=True)
+
+        # Backdate directories so only explicit recency protections keep recent ones.
+        for path in (
+            active_dir,
+            stale_active_stage,
+            marker_locked_stage,
+            inner_locked_stage,
+            unrelated_dir,
+            root_stale_stage,
+            old_dir,
+            recent_old_stale_stage,
+            locked_old_dir,
+            live_stage_old_dir,
+            ort_active,
+            keep_rt,
+            old_arch_rt,
+            ort_stale_stage,
+            ort_old_ver,
+        ):
+            self._set_tree_mtime(path, old_ver_time if path in (old_dir, locked_old_dir, live_stage_old_dir, old_arch_rt, ort_old_ver, active_dir, keep_rt, ort_active) else stale_stage_time)
+        # Keep the directory timestamp old while its nested file is fresh.
+        self._set_tree_mtime(recent_active_stage, stale_stage_time)
+        os.utime(recent_active_stage / "nested" / "part.bin", (recent_stage_time, recent_stage_time))
+        self._set_tree_mtime(recent_old_dir, recent_ver_time)
+        self._set_tree_mtime(recent_old_stale_stage, stale_stage_time)
+        self._set_tree_mtime(live_stage_in_old, recent_stage_time)
+
+        removed = AI_INPUTS.prune_ai_cache(
+            cache,
+            keep_manifest=active_manifest,
+            keep_ort_version=AI_INPUTS.ORT_VERSION,
+            keep_ort_runtime=keep_rt.name,
+            now=now,
+        )
+        self.assertIn(stale_active_stage, removed)
+        self.assertIn(root_stale_stage, removed)
+        self.assertIn(old_dir, removed)
+        self.assertIn(recent_old_stale_stage, removed)
+        self.assertIn(ort_stale_stage, removed)
+        self.assertIn(old_arch_rt, removed)
+        self.assertIn(ort_old_ver, removed)
+
+        self.assertTrue((active_dir / "complete").is_dir())
+        self.assertFalse(stale_active_stage.exists())
+        self.assertTrue(recent_active_stage.is_dir())
+        self.assertTrue(marker_locked_stage.is_dir())
+        self.assertTrue(inner_locked_stage.is_dir())
+        self.assertTrue(symlink_stage.is_symlink())
+        self.assertTrue((symlink_target / "keep.txt").is_file())
+        self.assertTrue(unrelated_dir.is_dir())
+        self.assertFalse(root_stale_stage.exists())
+        self.assertFalse(old_dir.exists())
+        self.assertTrue((recent_old_dir / "complete").is_dir())
+        self.assertFalse(recent_old_stale_stage.exists())
+        self.assertTrue((locked_old_dir / "complete").is_dir())
+        self.assertTrue((live_stage_old_dir / "complete").is_dir())
+        self.assertTrue(live_stage_in_old.is_dir())
+        self.assertTrue(keep_rt.is_dir())
+        self.assertFalse(old_arch_rt.exists())
+        self.assertFalse(ort_stale_stage.exists())
+        self.assertFalse(ort_old_ver.exists())
+
+    def test_prune_ai_cache_respects_active_flock_and_windows_keeps_ort(self) -> None:
+        if AI_INPUTS.fcntl is None:
+            self.skipTest("flock not available on Windows")
+        now = 1_800_000_000.0
+        old_time = now - AI_INPUTS.UNUSED_CACHE_SECONDS - 60
+        active_manifest = "a" * 64
+        locked_manifest = "f" * 64
+        cache = self.root / "prune-flock-cache"
+        locked_dir = cache / "ai-models" / locked_manifest
+        locked_stage = locked_dir / ".stage-held"
+        ort_old = cache / "onnxruntime" / "1.20.0"
+        for path in (locked_dir / "complete", locked_stage, ort_old):
+            path.mkdir(parents=True)
+        lock_file = locked_dir / ".lock"
+        lock_file.write_bytes(b"")
+        self._set_tree_mtime(locked_dir, old_time)
+        self._set_tree_mtime(ort_old, old_time)
+
+        fd = os.open(lock_file, os.O_RDWR)
+        try:
+            AI_INPUTS.fcntl.flock(fd, AI_INPUTS.fcntl.LOCK_SH)
+            removed = AI_INPUTS.prune_ai_cache(
+                cache,
+                keep_manifest=active_manifest,
+                keep_ort_version=None,
+                now=now,
+            )
+        finally:
+            AI_INPUTS.fcntl.flock(fd, AI_INPUTS.fcntl.LOCK_UN)
+            os.close(fd)
+        self.assertEqual(removed, [])
+        self.assertTrue(locked_stage.is_dir())
+        self.assertTrue((locked_dir / "complete").is_dir())
+        self.assertTrue(ort_old.is_dir())
+
+    def test_main_prunes_only_for_local_slot_cache(self) -> None:
+        local_slot = self.root / "local-slot"
+        cache = local_slot / "ai"
+        old_manifest = "9" * 64
+        old_dir = cache / "ai-models" / old_manifest
+        (old_dir / "complete").mkdir(parents=True)
+        stale_time = time.time() - AI_INPUTS.UNUSED_CACHE_SECONDS - 120
+        self._set_tree_mtime(old_dir, stale_time)
+
+        ort_root = cache / "onnxruntime" / AI_INPUTS.ORT_VERSION
+        ort_rt = ort_root / f"onnxruntime-osx-arm64-{AI_INPUTS.ORT_VERSION}"
+        ort_lib = ort_rt / f"lib/libonnxruntime.{AI_INPUTS.ORT_VERSION}.dylib"
+        ort_lib.parent.mkdir(parents=True)
+        ort_lib.write_bytes(b"synthetic-ort-dylib")
+        lib_sha = hashlib.sha256(b"synthetic-ort-dylib").hexdigest()
+        ort_stale_stage = ort_root / ".stage-old"
+        ort_stale_stage.mkdir()
+        self._set_tree_mtime(ort_stale_stage, stale_time)
+
+        # Without RAWLAB_LOCAL_CACHE, nothing is pruned.
+        self._run_ai_inputs(
+            ["--platform", "macos", "--arch", "arm64"],
+            env={"RAWLAB_AI_SHARED_CACHE": str(cache)},
+            extra_patches=(mock.patch.dict(AI_INPUTS.ORT_LIBRARY, {"arm64": lib_sha}),),
+        )
+        self.assertTrue(old_dir.is_dir())
+        self.assertTrue(ort_stale_stage.is_dir())
+
+        # With RAWLAB_LOCAL_CACHE matching cache == $RAWLAB_LOCAL_CACHE/ai, old version and stale stage are pruned.
+        self._run_ai_inputs(
+            ["--platform", "macos", "--arch", "arm64"],
+            env={
+                "RAWLAB_LOCAL_CACHE": str(local_slot),
+                "RAWLAB_AI_SHARED_CACHE": str(cache),
+            },
+            extra_patches=(mock.patch.dict(AI_INPUTS.ORT_LIBRARY, {"arm64": lib_sha}),),
+        )
+        self.assertFalse(old_dir.exists())
+        self.assertFalse(ort_stale_stage.exists())
+        self.assertTrue(self._complete_dir(cache).is_dir())
+        self.assertTrue(ort_rt.is_dir())
 
 
 if __name__ == "__main__":

@@ -55,31 +55,52 @@ die() { printf 'install-mini-owner: %s\n' "$*" >&2; exit 1; }
 # error"); on the mini that left the agent unloaded. So wait until the old service is gone, retry
 # the bootstrap, and only report success once launchd shows it running.
 load_agent() {
-  local domain="gui/$1" _wait _try _poll
-  "$LAUNCHCTL" bootout "$domain/$LABEL" 2>/dev/null && say "stopped the running agent"
+  local domain="gui/$1" bootout_ok=0 gone=0 _wait _try _poll out pid prev_pid=''
+  if "$LAUNCHCTL" bootout "$domain/$LABEL" 2>/dev/null; then
+    bootout_ok=1
+    say "stopped the running agent"
+  fi
   for _wait in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-    "$LAUNCHCTL" print "$domain/$LABEL" >/dev/null 2>&1 || break
+    if ! "$LAUNCHCTL" print "$domain/$LABEL" >/dev/null 2>&1; then
+      gone=1
+      break
+    fi
     sleep 1
   done
   for _try in 1 2 3 4 5; do
     if "$LAUNCHCTL" bootstrap "$domain" "$AGENT"; then
+      prev_pid=''
       for _poll in 1 2 3 4 5 6 7 8 9 10; do
-        # grep reads all of it (no -q): an early exit could SIGPIPE launchctl and, with pipefail,
-        # turn a match into a failure.
-        if "$LAUNCHCTL" print "$domain/$LABEL" 2>/dev/null | /usr/bin/grep -E '^[[:space:]]*state = running$' >/dev/null; then
-          say "loaded $LABEL into $ACCOUNT's login session ($domain): state = running"
-          return 0
+        out="$("$LAUNCHCTL" print "$domain/$LABEL" 2>/dev/null || true)"
+        pid="$(printf '%s\n' "$out" | /usr/bin/awk '
+          !seen_state && $1 == "state" && $2 == "=" { seen_state = 1; running = ($3 == "running" && NF == 3) }
+          pid == "" && $1 == "pid" && $2 == "=" && NF == 3 && $3 ~ /^[0-9]+$/ { pid = $3 }
+          END { if (running && pid != "") print pid }
+        ')"
+        if [ -n "$pid" ]; then
+          if [ "$pid" = "$prev_pid" ]; then
+            say "loaded $LABEL into $ACCOUNT's login session ($domain): state = running (pid $pid)"
+            return 0
+          fi
+          prev_pid="$pid"
+        else
+          prev_pid=''
         fi
         sleep 1
       done
       "$LAUNCHCTL" print "$domain/$LABEL" 2>/dev/null | /usr/bin/grep -E '^[[:space:]]*(state|pid|last exit code) =' >&2 || true
-      printf 'install-mini-owner: %s is loaded but not running; see /Volumes/RawLabCI/jit/logs/launcher.log\n' "$LABEL" >&2
+      printf 'install-mini-owner: %s is loaded but not running with a stable pid; see /Volumes/RawLabCI/jit/logs/launcher.log\n' "$LABEL" >&2
       return 1
     fi
     sleep 2
   done
-  printf 'install-mini-owner: could not load %s into %s. As %s, run:\n  launchctl bootstrap gui/$(id -u) %s\n' \
-    "$LABEL" "$domain" "$ACCOUNT" "$AGENT" >&2
+  if [ "$bootout_ok" = 1 ] && [ "$gone" = 1 ]; then
+    printf 'install-mini-owner: could not load %s into %s. As %s, run:\n  launchctl bootstrap gui/$(id -u) %s\n' \
+      "$LABEL" "$domain" "$ACCOUNT" "$AGENT" >&2
+  else
+    printf 'install-mini-owner: could not load %s into %s (old service state may still be loaded or ambiguous). As %s, run:\n  launchctl bootout gui/$(id -u)/%s 2>/dev/null || true\n  launchctl bootstrap gui/$(id -u) %s\n' \
+      "$LABEL" "$domain" "$ACCOUNT" "$LABEL" "$AGENT" >&2
+  fi
   return 1
 }
 

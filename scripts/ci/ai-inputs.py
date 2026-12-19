@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
+import sys
 import tempfile
+import time
 import zipfile
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None
 
 V2_MACOS_MANIFEST = "01f7402acd3d4e40e707257a904fd24e8753d46fba9b59deba83476a4efbe0b4"
 V2_WINDOWS_MANIFEST = "2e42c4e3525b10d7d342413695c695247bd69177c614b730ccba976dc66f9d2a"
@@ -31,6 +40,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CATALOG_PATH = REPO_ROOT / "Shared" / "ai-models" / "catalog.json"
 REPLAY_DESCRIPTION_PATH = Path(__file__).resolve().with_name("ai-replay-tensors.json")
 MODEL_ARCHIVE_PLATFORM = "macos-arm64"
+STALE_STAGE_SECONDS = 24 * 60 * 60
+UNUSED_CACHE_SECONDS = 7 * 24 * 60 * 60
+_MANIFEST_DIR_RE = re.compile(r"^[0-9a-f]{64}$")
+_ORT_VERSION_DIR_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)*$")
+_ORT_RUNTIME_DIR_RE = re.compile(r"^onnxruntime-osx-(?:arm64|x86_64)-[0-9]+(?:\.[0-9]+)*$")
 
 
 def _load_helper(name: str, path: Path):
@@ -169,26 +183,27 @@ def restore_model_package(
             seen_paths.add(entry["path"])
 
     model_dir.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".stage-", dir=model_dir.parent) as stage_root_str:
-        stage_root = Path(stage_root_str)
-        downloads_dir = stage_root / "downloads"
-        tree_dir = stage_root / "tree"
-        downloads_dir.mkdir()
-        tree_dir.mkdir()
-        for desc, verifier in specs:
-            url, archive_name, archive_sha, archive_bytes, _ = _require_archive_fields(desc)
-            archive_path = downloads_dir / archive_name
-            _PREPARE.download_with_retry(url, archive_path, archive_sha, archive_bytes)
-            verifier(archive_path, desc)
-            _PREPARE._safe_extract_tar_gz(archive_path, tree_dir)
-        _verify_extracted_tree(
-            tree_dir,
-            model_desc,
-            replay_desc,
-            expected_manifest=expected_manifest,
-            platform_key=platform_key,
-        )
-        tree_dir.rename(model_dir)
+    with _directory_lock(model_dir.parent / ".lock", exclusive=False, blocking=True):
+        with tempfile.TemporaryDirectory(prefix=".stage-", dir=model_dir.parent) as stage_root_str:
+            stage_root = Path(stage_root_str)
+            downloads_dir = stage_root / "downloads"
+            tree_dir = stage_root / "tree"
+            downloads_dir.mkdir()
+            tree_dir.mkdir()
+            for desc, verifier in specs:
+                url, archive_name, archive_sha, archive_bytes, _ = _require_archive_fields(desc)
+                archive_path = downloads_dir / archive_name
+                _PREPARE.download_with_retry(url, archive_path, archive_sha, archive_bytes)
+                verifier(archive_path, desc)
+                _PREPARE._safe_extract_tar_gz(archive_path, tree_dir)
+            _verify_extracted_tree(
+                tree_dir,
+                model_desc,
+                replay_desc,
+                expected_manifest=expected_manifest,
+                platform_key=platform_key,
+            )
+            tree_dir.rename(model_dir)
 
 
 def _extract_ort_nuget_package(archive_path: Path, tree_dir: Path, arch: str) -> None:
@@ -246,23 +261,268 @@ def _extract_ort_nuget_package(archive_path: Path, tree_dir: Path, arch: str) ->
     (tree_dir / "VERSION_NUMBER").write_text(f"{ORT_VERSION}\n", encoding="utf-8")
 
 
+@contextlib.contextmanager
+def _directory_lock(lock_path: Path, *, exclusive: bool, blocking: bool):
+    if fcntl is None:
+        yield True
+        return
+    if not blocking:
+        if lock_path.is_symlink() or lock_path.is_dir():
+            yield False
+            return
+        if not lock_path.exists():
+            yield True
+            return
+    flags = os.O_CREAT | os.O_RDWR if blocking else os.O_RDONLY
+    try:
+        fd = os.open(lock_path, flags, 0o644)
+    except OSError:
+        if blocking:
+            raise
+        yield False
+        return
+    mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+    if not blocking:
+        mode |= fcntl.LOCK_NB
+    try:
+        try:
+            fcntl.flock(fd, mode)
+        except OSError:
+            if blocking:
+                raise
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+    finally:
+        os.close(fd)
+
+
+def _has_lock_marker(path: Path) -> bool:
+    return (
+        os.path.lexists(path.with_name(f"{path.name}.lock"))
+        or os.path.lexists(path / ".lock")
+    )
+
+
+def _latest_mtime(path: Path) -> float:
+    newest = os.lstat(path).st_mtime
+    for root, dirs, files in os.walk(path, followlinks=False):
+        root_path = Path(root)
+        for name in (*dirs, *files):
+            try:
+                mtime = os.lstat(root_path / name).st_mtime
+            except OSError:
+                continue
+            if mtime > newest:
+                newest = mtime
+    return newest
+
+
+def _remove_pruned_dir(path: Path, removed: list[Path]) -> None:
+    try:
+        shutil.rmtree(path)
+    except OSError as exc:
+        print(f"warning: could not prune {path}: {exc}", file=sys.stderr)
+        return
+    removed.append(path)
+
+
+def _is_stale_stage(stage: Path, now: float, max_stage_age_seconds: float) -> bool:
+    if stage.is_symlink() or not stage.is_dir() or _has_lock_marker(stage):
+        return False
+    try:
+        return (now - _latest_mtime(stage)) > max_stage_age_seconds
+    except OSError:
+        return False
+
+
+def _prune_version_dir(
+    entry: Path,
+    *,
+    keep: bool,
+    now: float,
+    max_stage_age_seconds: float,
+    max_unused_age_seconds: float,
+    removed: list[Path],
+) -> None:
+    if entry.is_symlink() or not entry.is_dir():
+        return
+    if os.path.lexists(entry.with_name(f"{entry.name}.lock")):
+        return
+    with _directory_lock(entry / ".lock", exclusive=True, blocking=False) as locked:
+        if not locked:
+            return
+        has_live_stage = False
+        stale_stages: list[Path] = []
+        try:
+            children = list(entry.iterdir())
+        except OSError:
+            return
+        for child in children:
+            if not child.name.startswith(".stage-"):
+                continue
+            if _is_stale_stage(child, now, max_stage_age_seconds):
+                stale_stages.append(child)
+            else:
+                has_live_stage = True
+        if not keep and not has_live_stage:
+            try:
+                if (now - _latest_mtime(entry)) > max_unused_age_seconds:
+                    _remove_pruned_dir(entry, removed)
+                    return
+            except OSError:
+                return
+        for stage in stale_stages:
+            _remove_pruned_dir(stage, removed)
+
+
+def _prune_root_stages(root: Path, now: float, max_stage_age_seconds: float, removed: list[Path]) -> None:
+    try:
+        children = list(root.iterdir())
+    except OSError:
+        return
+    for child in children:
+        if child.name.startswith(".stage-") and _is_stale_stage(child, now, max_stage_age_seconds):
+            _remove_pruned_dir(child, removed)
+
+
+def _prune_ort_runtimes(
+    version_dir: Path,
+    *,
+    keep_ort_runtime: str,
+    now: float,
+    max_unused_age_seconds: float,
+    removed: list[Path],
+) -> None:
+    try:
+        children = list(version_dir.iterdir())
+    except OSError:
+        return
+    for child in children:
+        if child.name == keep_ort_runtime or not _ORT_RUNTIME_DIR_RE.fullmatch(child.name):
+            continue
+        if child.is_symlink() or not child.is_dir() or _has_lock_marker(child):
+            continue
+        try:
+            if (now - _latest_mtime(child)) > max_unused_age_seconds:
+                _remove_pruned_dir(child, removed)
+        except OSError:
+            continue
+
+
+def prune_ai_cache(
+    cache: Path,
+    *,
+    keep_manifest: str,
+    keep_ort_version: str | None = None,
+    keep_ort_runtime: str | None = None,
+    max_stage_age_seconds: float = STALE_STAGE_SECONDS,
+    max_unused_age_seconds: float = UNUSED_CACHE_SECONDS,
+    now: float | None = None,
+) -> list[Path]:
+    """Safely prune stale .stage-* leftovers and unused old version directories."""
+    current_time = time.time() if now is None else now
+    removed: list[Path] = []
+    if cache.is_symlink() or not cache.is_dir():
+        return removed
+
+    models_root = cache / "ai-models"
+    if not models_root.is_symlink() and models_root.is_dir():
+        _prune_root_stages(models_root, current_time, max_stage_age_seconds, removed)
+        for entry in list(models_root.iterdir()):
+            if entry.name == keep_manifest:
+                _prune_version_dir(
+                    entry,
+                    keep=True,
+                    now=current_time,
+                    max_stage_age_seconds=max_stage_age_seconds,
+                    max_unused_age_seconds=max_unused_age_seconds,
+                    removed=removed,
+                )
+            elif _MANIFEST_DIR_RE.fullmatch(entry.name):
+                _prune_version_dir(
+                    entry,
+                    keep=False,
+                    now=current_time,
+                    max_stage_age_seconds=max_stage_age_seconds,
+                    max_unused_age_seconds=max_unused_age_seconds,
+                    removed=removed,
+                )
+
+    ort_root = cache / "onnxruntime"
+    if keep_ort_version is not None and not ort_root.is_symlink() and ort_root.is_dir():
+        _prune_root_stages(ort_root, current_time, max_stage_age_seconds, removed)
+        for entry in list(ort_root.iterdir()):
+            if entry.name == keep_ort_version:
+                _prune_version_dir(
+                    entry,
+                    keep=True,
+                    now=current_time,
+                    max_stage_age_seconds=max_stage_age_seconds,
+                    max_unused_age_seconds=max_unused_age_seconds,
+                    removed=removed,
+                )
+                if keep_ort_runtime is not None and not entry.is_symlink() and entry.is_dir():
+                    if not os.path.lexists(entry.with_name(f"{entry.name}.lock")):
+                        with _directory_lock(entry / ".lock", exclusive=True, blocking=False) as locked:
+                            if locked:
+                                _prune_ort_runtimes(
+                                    entry,
+                                    keep_ort_runtime=keep_ort_runtime,
+                                    now=current_time,
+                                    max_unused_age_seconds=max_unused_age_seconds,
+                                    removed=removed,
+                                )
+            elif _ORT_VERSION_DIR_RE.fullmatch(entry.name):
+                _prune_version_dir(
+                    entry,
+                    keep=False,
+                    now=current_time,
+                    max_stage_age_seconds=max_stage_age_seconds,
+                    max_unused_age_seconds=max_unused_age_seconds,
+                    removed=removed,
+                )
+    return removed
+
+
+def _is_local_slot_cache(cache: Path) -> bool:
+    local_cache = os.environ.get("RAWLAB_LOCAL_CACHE")
+    if not local_cache or not Path(local_cache).is_absolute():
+        return False
+    return cache.resolve() == (Path(local_cache) / "ai").resolve()
+
+
+def _touch_dir(path: Path) -> None:
+    try:
+        os.utime(path, None)
+    except OSError:
+        pass
+
+
 def restore_ort_runtime(runtime: Path, arch: str) -> None:
     runtime.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".stage-", dir=runtime.parent) as stage_root_str:
-        stage_root = Path(stage_root_str)
-        archive_path = stage_root / ORT_PACKAGE["archiveName"]
-        tree_dir = stage_root / "tree"
-        tree_dir.mkdir()
-        _PREPARE.download_with_retry(
-            ORT_PACKAGE["url"],
-            archive_path,
-            ORT_PACKAGE["archiveSha256"],
-            ORT_PACKAGE["archiveBytes"],
-        )
-        _extract_ort_nuget_package(archive_path, tree_dir, arch)
-        if not _PREPARE.file_matches(tree_dir / f"lib/libonnxruntime.{ORT_VERSION}.dylib", ORT_LIBRARY[arch]):
-            raise ValueError("ONNX Runtime library SHA-256 mismatch")
-        tree_dir.rename(runtime)
+    with _directory_lock(runtime.parent / ".lock", exclusive=False, blocking=True):
+        with tempfile.TemporaryDirectory(prefix=".stage-", dir=runtime.parent) as stage_root_str:
+            stage_root = Path(stage_root_str)
+            archive_path = stage_root / ORT_PACKAGE["archiveName"]
+            tree_dir = stage_root / "tree"
+            tree_dir.mkdir()
+            _PREPARE.download_with_retry(
+                ORT_PACKAGE["url"],
+                archive_path,
+                ORT_PACKAGE["archiveSha256"],
+                ORT_PACKAGE["archiveBytes"],
+            )
+            _extract_ort_nuget_package(archive_path, tree_dir, arch)
+            if not _PREPARE.file_matches(tree_dir / f"lib/libonnxruntime.{ORT_VERSION}.dylib", ORT_LIBRARY[arch]):
+                raise ValueError("ONNX Runtime library SHA-256 mismatch")
+            tree_dir.rename(runtime)
 
 
 def main(argv: list[str] | None = None):
@@ -285,23 +545,35 @@ def main(argv: list[str] | None = None):
     if "blind_rgb" not in manifest:
         raise ValueError("The CI model must include the generic RGB denoiser")
     is_v2 = manifest.get("protocol") == _PACKAGE.V2_PROTOCOL
+    if explicit_model_dir is None:
+        _touch_dir(model.parent)
     values = {"RAWLAB_DUALDN": "1", "RAWLAB_DUALDN_MODEL_DIR": str(model.resolve()), "RAWLAB_DUALDN_MANIFEST_SHA256": expected_manifest}
+    ort_name: str | None = None
     if args.platform == "macos":
         required_bundles = _PACKAGE.V2_COREML_BUNDLES if is_v2 else _PACKAGE.COREML_BUNDLES
         for name in required_bundles:
             if not (model / name).is_dir():
                 raise ValueError(f"Missing Core ML release model: {name}")
-        name = f"onnxruntime-osx-{args.arch}-{ORT_VERSION}"
-        runtime = cache / "onnxruntime" / ORT_VERSION / name
+        ort_name = f"onnxruntime-osx-{args.arch}-{ORT_VERSION}"
+        runtime = cache / "onnxruntime" / ORT_VERSION / ort_name
         if not runtime.exists() and not runtime.is_symlink():
             restore_ort_runtime(runtime, args.arch)
         if not _PREPARE.file_matches(runtime / f"lib/libonnxruntime.{ORT_VERSION}.dylib", ORT_LIBRARY[args.arch]):
             raise ValueError("Cached ONNX Runtime library SHA-256 mismatch")
+        _touch_dir(runtime)
+        _touch_dir(runtime.parent)
         values["RAWLAB_ONNXRUNTIME_ROOT"] = str(runtime.resolve())
     elif is_v2:
         for name in _PACKAGE.V2_ONNX_FILES:
             if not (model / name).is_file():
                 raise ValueError(f"Missing ONNX release model: {name}")
+    if _is_local_slot_cache(cache):
+        prune_ai_cache(
+            cache,
+            keep_manifest=expected_manifest,
+            keep_ort_version=ORT_VERSION if args.platform == "macos" else None,
+            keep_ort_runtime=ort_name,
+        )
     output = os.environ.get("GITHUB_ENV")
     if output:
         with open(output, "a", encoding="utf-8") as stream:
