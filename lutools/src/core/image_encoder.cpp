@@ -431,8 +431,6 @@ ErrorCode ImageEncoder::savePNG(
         if (staging.commit() != AtomicOutputStatus::Ok) return ErrorCode::IOError;
     } catch (const ProcessingCancelled&) {
         throw;
-    } catch (const hdr::Error&) {
-        return ErrorCode::OutOfMemory;
     } catch (const std::bad_alloc&) {
         return ErrorCode::OutOfMemory;
     } catch (...) {

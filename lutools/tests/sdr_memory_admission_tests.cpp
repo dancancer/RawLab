@@ -183,8 +183,43 @@ void testRawProcessorAdmission(const std::string& rawPath) {
         const ErrorCode err = processor.process(options, decoded);
         rawlab::test::require(err == ErrorCode::OutOfMemory,
                               "RAWProcessor::process must return OutOfMemory if output buffer admission rejects");
-        rawlab::test::require(callIdx == 2 && decoded.pixels.empty(),
-                              "RAWProcessor::process must admit output RGB allocation before resizing");
+        rawlab::test::require(callIdx == 2 && decoded.pixels.empty() && decoded.width == 0 && decoded.height == 0,
+                              "RAWProcessor::process must admit output RGB allocation before modifying output");
+    }
+
+    // Reused RAWProcessor: halfSize=true -> halfSize=false and halfSize=true -> halfSize=true
+    // must keep admitting from unmutated full-frame (iwidth, iheight), not LibRaw's mutated sizes.
+    {
+        std::vector<uint64_t> demosaicRequests;
+        static std::vector<uint64_t>* sRequests = nullptr;
+        static uint64_t sCall = 0;
+        sRequests = &demosaicRequests;
+        sCall = 0;
+        SdrMemoryAdmitScope scope([](uint64_t bytes) {
+            if (sCall++ == 0) sRequests->push_back(bytes);
+        });
+
+        RAWProcessOptions halfOpts = options;
+        halfOpts.halfSize = true;
+        ImageData img;
+        sCall = 0;
+        rawlab::test::require(processor.process(halfOpts, img) == ErrorCode::Success,
+                              "first halfSize RAWProcessor::process succeeds");
+        const uint64_t expectedHalf = demosaicRequests.back();
+
+        sCall = 0;
+        rawlab::test::require(processor.process(halfOpts, img) == ErrorCode::Success,
+                              "second halfSize RAWProcessor::process succeeds");
+        rawlab::test::require(demosaicRequests.back() == expectedHalf,
+                              "consecutive halfSize calls must not shrink admitted demosaic bytes");
+
+        sCall = 0;
+        rawlab::test::require(processor.process(options, img) == ErrorCode::Success,
+                              "full-size RAWProcessor::process after halfSize succeeds");
+        const uint64_t expectedFull = sdrFrameBytes(
+            static_cast<uint64_t>(img.width), static_cast<uint64_t>(img.height), 16ull);
+        rawlab::test::require(demosaicRequests.back() >= expectedFull && demosaicRequests.back() > expectedHalf * 2u,
+                              "full-size call after halfSize must admit unmutated full-frame demosaic bytes");
     }
 }
 

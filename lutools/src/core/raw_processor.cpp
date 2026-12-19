@@ -778,14 +778,15 @@ public:
         const bool sharpenSource = options.captureSharpening && !effectiveHalfSize && !replacement &&
             detail::captureSharpeningSource(bayerSource_, xTransSource_, fujiRotate_);
 
-        const auto& preSizes = rawProcessor_->imgdata.sizes;
-        if (preSizes.iwidth > 0 && preSizes.iheight > 0) {
+        const int baseW = fullIWidth_ > 0 ? fullIWidth_ : rawProcessor_->imgdata.sizes.iwidth;
+        const int baseH = fullIHeight_ > 0 ? fullIHeight_ : rawProcessor_->imgdata.sizes.iheight;
+        if (baseW > 0 && baseH > 0) {
             const uint64_t decW = effectiveHalfSize
-                ? (static_cast<uint64_t>(preSizes.iwidth) + 1u) / 2u
-                : static_cast<uint64_t>(preSizes.iwidth);
+                ? (static_cast<uint64_t>(baseW) + 1u) / 2u
+                : static_cast<uint64_t>(baseW);
             const uint64_t decH = effectiveHalfSize
-                ? (static_cast<uint64_t>(preSizes.iheight) + 1u) / 2u
-                : static_cast<uint64_t>(preSizes.iheight);
+                ? (static_cast<uint64_t>(baseH) + 1u) / 2u
+                : static_cast<uint64_t>(baseH);
             const uint64_t demosaicBpp = (dualDemosaicApplies(options.bayerDemosaic) && !effectiveHalfSize) ? 24ull : 16ull;
             try {
                 admitSdrMemory(sdrFrameBytes(decW, decH, demosaicBpp));
@@ -888,16 +889,18 @@ public:
         }
 
         const int flip = data.sizes.flip;
-        output.width = (flip & 4) ? height : width;
-        output.height = (flip & 4) ? width : height;
+        const int outW = (flip & 4) ? height : width;
+        const int outH = (flip & 4) ? width : height;
         try {
             admitSdrMemory(sdrFrameBytes(
-                static_cast<uint64_t>(output.width),
-                static_cast<uint64_t>(output.height),
+                static_cast<uint64_t>(outW),
+                static_cast<uint64_t>(outH),
                 sizeof(RGB)));
         } catch (const hdr::Error&) {
             return ErrorCode::OutOfMemory;
         }
+        output.width = outW;
+        output.height = outH;
         output.pixels.resize(static_cast<size_t>(output.width)*output.height);
         ColorSpace target = options.outputAdobe ? ColorSpace::AdobeRGB :
             (options.outputAces ? ColorSpace::ACES2065_1 : ColorSpace::sRGB);
@@ -1993,6 +1996,7 @@ private:
         identificationCameraWB_ = false;
         identificationAutoWB_ = false;
         width_ = height_ = 0;
+        fullIWidth_ = fullIHeight_ = 0;
         nativeOutputSize_ = {};
         cameraMake_.clear();
         cameraModel_.clear();
@@ -2112,6 +2116,8 @@ private:
         monochromeSource_ = data.idata.colors == 1;
         width_ = data.sizes.width;
         height_ = data.sizes.height;
+        fullIWidth_ = data.sizes.iwidth;
+        fullIHeight_ = data.sizes.iheight;
         // Save the oriented canvas while LibRaw still has the full-resolution source geometry.
         int channels = 0, bits = 0;
         rawProcessor_->get_mem_image_format(&nativeOutputSize_.first, &nativeOutputSize_.second, &channels, &bits);
@@ -2350,6 +2356,8 @@ private:
     LensCorrectionReport lensReport_;
     int width_ = 0;
     int height_ = 0;
+    int fullIWidth_ = 0;
+    int fullIHeight_ = 0;
     std::pair<int, int> nativeOutputSize_{};
     ColorSpace outputSpace_ = ColorSpace::sRGB;
     float previewExposureEV_ = 0;

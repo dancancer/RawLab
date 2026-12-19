@@ -323,7 +323,10 @@ RenderStatus Pipeline::writeOutputBuffer(
     size_t stride = static_cast<size_t>(image.width) * channels;
     size_t total = stride * static_cast<size_t>(image.height);
     try {
-        admitSdrMemory(static_cast<uint64_t>(total));
+        admitSdrMemory(sdrFrameBytes(
+            image.width > 0 ? static_cast<uint64_t>(image.width) : 0u,
+            image.height > 0 ? static_cast<uint64_t>(image.height) : 0u,
+            static_cast<uint64_t>(channels)));
     } catch (const hdr::Error&) {
         return RenderStatus::OutOfMemory;
     }

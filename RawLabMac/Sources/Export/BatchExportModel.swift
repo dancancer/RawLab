@@ -768,7 +768,8 @@ final class BatchExportModel {
                let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
                let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
                w > 0, h > 0 {
-                maxPixels = max(maxPixels, UInt64(w) * UInt64(h))
+                let (pixels, overflow) = UInt64(w).multipliedReportingOverflow(by: UInt64(h))
+                maxPixels = max(maxPixels, overflow ? UInt64.max : pixels)
             } else if candidate.size > 0 {
                 // 无法读取头的 RAW（如部分 .iiq）按 ≥1 B/px 保守折算为像素数上界。
                 maxPixels = max(maxPixels, candidate.size)

@@ -3882,8 +3882,16 @@ bool renderPhotoMetalImpl(
 #if TARGET_OS_IPHONE
         const size_t bandBudget = budget;
 #else
-        const size_t bandBudget = sony2fuji::metalSdrBandBytes(
+        size_t bandBudget = sony2fuji::metalSdrBandBytes(
             budget, std::max({srcRowBytes, workRowBytes, dstRowBytes}), halo);
+        if (resizeFirst && workHeight > 0 && srcHeight > workHeight) {
+            const auto minWork = range(0, 1, workHeight, dstHeight, halo);
+            const auto minUpload = range(minWork.first, minWork.second - minWork.first, srcHeight, workHeight, 0);
+            const size_t minUploadRows = static_cast<size_t>(minUpload.second - minUpload.first);
+            const size_t minUploadBytes = (srcRowBytes > 0 && minUploadRows > budget / srcRowBytes)
+                ? budget : minUploadRows * srcRowBytes;
+            bandBudget = std::min(budget, std::max(bandBudget, minUploadBytes));
+        }
 #endif
         // 复用少量固定上限缓冲区，避免桌面 100 MP+ 图片按 1 GiB/缓冲分配最多 6 GiB 驻留内存。
         id<MTLBuffer> uploaded = makeBuffer(context.device, std::min(bandBudget, size_t(srcHeight) * srcRowBytes));
