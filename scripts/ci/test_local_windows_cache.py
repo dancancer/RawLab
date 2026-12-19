@@ -346,7 +346,8 @@ class LocalWindowsCacheTests(unittest.TestCase):
     def test_deep_path_over_260_chars_saves_restores_and_prunes_cleanly(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            ci_root = root / "slot1"
+            # Pad ci_root so cached_deep deterministically exceeds 260 chars even with short TMPDIR=/tmp.
+            ci_root = root / ("slot1_" + "x" * 40)
             ci_root.mkdir()
             ws = root / "ws"
             ws2 = root / "ws2"
@@ -376,7 +377,7 @@ class LocalWindowsCacheTests(unittest.TestCase):
                     self._run(["restore", "--bucket", "native", "--key", "deep-3", "--path", "build/windows-native/_deps", "--workspace", str(ws2)], env),
                     0,
                 )
-                restored = cache._win_long_path((ws2 / deep_rel).resolve())
+                restored = cache._win_long_path(ws2 / deep_rel)
                 with open(restored, encoding="utf-8") as handle:
                     self.assertEqual(handle.read(), "stamp")
                 # Confirm the cached path genuinely exceeded 260 chars and deep-1 was pruned cleanly.
@@ -389,6 +390,33 @@ class LocalWindowsCacheTests(unittest.TestCase):
                 cache._rmtree_force(ci_root)
                 cache._rmtree_force(ws)
                 cache._rmtree_force(ws2)
+
+    def test_rmtree_force_and_copy_entry_do_not_dereference_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            victim = root / "victim"
+            victim.mkdir()
+            keep = victim / "keep.txt"
+            keep.write_text("important", encoding="utf-8")
+            dir_link = root / "dir_link"
+            try:
+                os.symlink(victim, dir_link, target_is_directory=True)
+            except OSError as exc:
+                self.skipTest(f"symlink creation unavailable: {exc}")
+
+            # Removing a symlink to a directory must unlink only the symlink, preserving victim/keep.txt.
+            cache._rmtree_force(dir_link)
+            self.assertFalse(dir_link.exists() or dir_link.is_symlink())
+            self.assertTrue(keep.is_file())
+            self.assertEqual(keep.read_text(encoding="utf-8"), "important")
+
+            # Copying a symlink entry must preserve the symlink rather than dereferencing it.
+            src_link = root / "src_link"
+            dst_link = root / "dst_link"
+            os.symlink(keep, src_link)
+            self.assertTrue(cache._copy_entry(src_link, dst_link, {}))
+            self.assertTrue(dst_link.is_symlink())
+            self.assertEqual(os.readlink(dst_link).removeprefix("\\\\?\\"), str(keep))
 
     def test_rejects_missing_ci_root_and_path_traversal(self):
         with tempfile.TemporaryDirectory() as tmp:

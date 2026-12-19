@@ -40,8 +40,8 @@ def _normalize_key(key: str) -> str:
 
 
 def _win_long_path(path: Path | str) -> str:
-    """Return an extended-length Windows path so >259-char trees survive LongPathsEnabled=0."""
-    text = str(path)
+    """Return an extended-length Windows path without dereferencing symlinks."""
+    text = os.path.abspath(os.fspath(path))
     if os.name != "nt":
         return text
     return _format_win_long_path(text)
@@ -110,10 +110,21 @@ def _entry_digest(key: str) -> str:
 
 
 def _rmtree_force(path: Path) -> None:
-    target_str = _win_long_path(path.resolve(strict=False))
+    target_str = _win_long_path(path)
     if not os.path.lexists(target_str):
         return
-    if os.path.islink(target_str) or not os.path.isdir(target_str):
+    if os.path.islink(target_str):
+        try:
+            os.unlink(target_str)
+        except PermissionError:
+            if os.name == "nt":
+                os.rmdir(target_str)
+            else:
+                raise
+        except FileNotFoundError:
+            pass
+        return
+    if not os.path.isdir(target_str):
         try:
             os.chmod(target_str, stat.S_IWRITE | stat.S_IREAD)
         except OSError:
@@ -138,8 +149,8 @@ def _rmtree_force(path: Path) -> None:
 
 
 def _replace_with_retry(src: Path, dst: Path) -> None:
-    src_str = _win_long_path(src.resolve(strict=False))
-    dst_str = _win_long_path(dst.resolve(strict=False))
+    src_str = _win_long_path(src)
+    dst_str = _win_long_path(dst)
     attempts = len(REPLACE_RETRY_DELAYS) + 1
     for attempt in range(attempts):
         try:
@@ -159,7 +170,7 @@ def _robocopy_threads(env: dict[str, str]) -> int:
 
 
 def _copy_dir(src: Path, dst: Path, env: dict[str, str]) -> None:
-    dst.mkdir(parents=True, exist_ok=True)
+    os.makedirs(_win_long_path(dst), exist_ok=True)
     if os.name == "nt":
         src_arg = str(src).rstrip("\\")
         dst_arg = str(dst).rstrip("\\")
@@ -195,7 +206,7 @@ def _copy_dir(src: Path, dst: Path, env: dict[str, str]) -> None:
 
 
 def _copy_entry(src: Path, dst: Path, env: dict[str, str]) -> bool:
-    src_str = _win_long_path(src.resolve(strict=False))
+    src_str = _win_long_path(src)
     if not os.path.lexists(src_str):
         return False
     # Clean any existing destination (directory, read-only file, or symlink) before copying.
@@ -203,8 +214,8 @@ def _copy_entry(src: Path, dst: Path, env: dict[str, str]) -> bool:
     if os.path.isdir(src_str) and not os.path.islink(src_str):
         _copy_dir(src, dst, env)
         return True
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    dst_str = _win_long_path(dst.resolve(strict=False))
+    os.makedirs(_win_long_path(dst.parent), exist_ok=True)
+    dst_str = _win_long_path(dst)
     if os.path.islink(src_str):
         os.symlink(os.readlink(src_str), dst_str)
     else:
