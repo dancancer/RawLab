@@ -63,6 +63,7 @@
 }
 -keep class com.rawlab.android.engine.HDRProcessingException {
     <init>(int, int, int);
+    <init>(int, int, int, boolean, long, long, java.lang.String, java.lang.String);
 }
 -keep class com.rawlab.android.looks.DcpCompilationException {
     <init>(int);

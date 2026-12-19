@@ -4433,8 +4433,20 @@
     "hdr_memory": {
       "file": "editor_strings.xml",
       "formats": [],
-      "source": "内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。",
+      "source": "内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。",
       "types": []
+    },
+    "hdr_memory_shortfall": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s",
+        "%2$s"
+      ],
+      "source": "内存不足（需要 {0}，当前可用 {1}），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。",
+      "types": [
+        "s",
+        "s"
+      ]
     },
     "hdr_not_hdr": {
       "file": "editor_strings.xml",

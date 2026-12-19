@@ -807,6 +807,12 @@ internal static partial class Native
     internal static extern int sony2fuji_hdr_export_sdr_v2(
         ref HDRImagePair image, ref HDRSdrExportConfigV2 config, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRDiagnostic diagnostic);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern void sony2fuji_hdr_release_pair(ref HDRImagePair image);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_get_last_memory_shortfall(
+        out ulong outNeededBytes, out ulong outAvailableBytes);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_format_memory_pair(
+        ulong neededBytes, ulong availableBytes,
+        [Out] byte[] outNeeded, uint neededCapacity,
+        [Out] byte[] outAvailable, uint availableCapacity);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_probe_look(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRLookInfo info, ref HDRDiagnostic diagnostic);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)]

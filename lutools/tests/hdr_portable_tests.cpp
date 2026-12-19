@@ -609,6 +609,99 @@ int main(int argc, const char* argv[]) {
             require(sony2fuji_hdr_get_last_memory_shortfall(&lastNeeded, &lastAvailable) == 0 &&
                     lastNeeded == 0 && lastAvailable == 0,
                 "portable memory shortfall getter returns 0 when no shortfall was recorded");
+
+            // Direct C FFI boundary() shortfall recording and reset verification on portable adapter.
+            sony2fuji_session* boundarySession = nullptr;
+            require(sony2fuji_session_create(&boundarySession) == SONY2FUJI_STATUS_OK,
+                "portable boundary shortfall test session creation failed");
+            struct BoundarySessionGuard {
+                sony2fuji_session* s;
+                ~BoundarySessionGuard() { if (s) sony2fuji_session_destroy(s); }
+            } boundaryGuard{boundarySession};
+            sony2fuji_gpu_config cpuCfg{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(cpuCfg), SONY2FUJI_GPU_OFF};
+            require(sony2fuji_session_set_gpu_config(boundarySession, &cpuCfg) == SONY2FUJI_STATUS_OK,
+                "portable boundary shortfall test GPU config failed");
+            const auto boundaryScratch = root / "boundary-shortfall-scratch";
+            std::filesystem::create_directories(boundaryScratch);
+            const auto boundaryMeta = root / "boundary-shortfall-meta.jpg";
+            write(boundaryMeta, original);
+            const auto boundaryOut = root / "boundary-shortfall-out.jpg";
+            const std::string metaPath = boundaryMeta.u8string();
+            const std::string scratchPath = boundaryScratch.u8string();
+            const std::string outPath = boundaryOut.u8string();
+            auto metaInfo = init<sony2fuji_hdr_source_info_v1>();
+            auto boundaryDiag = init<sony2fuji_hdr_diagnostic_v1>();
+            require(sony2fuji_hdr_probe(metaPath.c_str(), &metaInfo, &boundaryDiag) == SONY2FUJI_STATUS_OK,
+                "portable boundary shortfall fixture probe failed");
+            auto stream = init<sony2fuji_hdr_stream_source_v1>();
+            stream.native_width = metaInfo.width;
+            stream.native_height = metaInfo.height;
+            stream.orientation_applied = 1;
+            stream.source_intent = SONY2FUJI_INTENT_FINAL;
+            stream.decode_revision = 1;
+            stream.decoder_identifier = "portable-boundary-shortfall";
+            std::copy_n(metaInfo.source_sha256, 32, stream.source_sha256);
+            stream.finish_decode = [](void*) -> sony2fuji_status { return SONY2FUJI_STATUS_OK; };
+            auto req = init<sony2fuji_hdr_request_v1>();
+            req.hdr_processing_version = 1;
+            req.intent = SONY2FUJI_INTENT_FINAL;
+            req.temperature = 6500;
+            req.crop_width = 1;
+            req.crop_height = 1;
+            auto expCfg = init<sony2fuji_hdr_export_config_v1>();
+            expCfg.jpeg_quality = 90;
+            expCfg.base_color = SONY2FUJI_HDR_COLOR_SRGB;
+            expCfg.metadata_policy = SONY2FUJI_HDR_METADATA_ISO_XMP;
+            expCfg.metadata_source_path = metaPath.c_str();
+            std::copy_n(metaInfo.source_sha256, 32, expCfg.source_sha256);
+            auto streamRes = init<sony2fuji_hdr_stream_result_v1>();
+
+            stream.read_rows = [](void*, uint32_t, uint32_t, uint32_t, float*) -> sony2fuji_status {
+                sony2fuji::hdr::admitMemory(UINT64_MAX);
+                return SONY2FUJI_STATUS_OK;
+            };
+            require(sony2fuji_hdr_export_stream(boundarySession, &stream, &req, &expCfg, 1,
+                        scratchPath.c_str(), outPath.c_str(), &streamRes, &boundaryDiag) == SONY2FUJI_STATUS_OUT_OF_MEMORY &&
+                    boundaryDiag.reason == SONY2FUJI_HDR_REASON_OUT_OF_MEMORY,
+                "portable FFI boundary must map admitMemory shortfall to OUT_OF_MEMORY");
+            lastNeeded = 0; lastAvailable = 0;
+            require(sony2fuji_hdr_get_last_memory_shortfall(&lastNeeded, &lastAvailable) == 1 &&
+                    lastNeeded == UINT64_MAX && lastNeeded > lastAvailable,
+                "portable FFI boundary must record needed/available shortfall bytes");
+
+            stream.read_rows = [](void*, uint32_t, uint32_t, uint32_t, float*) -> sony2fuji_status {
+                return SONY2FUJI_STATUS_OUT_OF_MEMORY;
+            };
+            streamRes = init<sony2fuji_hdr_stream_result_v1>();
+            boundaryDiag = init<sony2fuji_hdr_diagnostic_v1>();
+            require(sony2fuji_hdr_export_stream(boundarySession, &stream, &req, &expCfg, 1,
+                        scratchPath.c_str(), outPath.c_str(), &streamRes, &boundaryDiag) == SONY2FUJI_STATUS_OUT_OF_MEMORY &&
+                    boundaryDiag.reason == SONY2FUJI_HDR_REASON_OUT_OF_MEMORY,
+                "portable non-budget stream OOM must report OUT_OF_MEMORY");
+            lastNeeded = 1; lastAvailable = 2;
+            require(sony2fuji_hdr_get_last_memory_shortfall(&lastNeeded, &lastAvailable) == 0 &&
+                    lastNeeded == 0 && lastAvailable == 0,
+                "portable FFI boundary must reset shortfall on non-budget OOM calls");
+
+            stream.read_rows = [](void*, uint32_t, uint32_t, uint32_t, float*) -> sony2fuji_status {
+                sony2fuji::hdr::admitMemory(UINT64_MAX);
+                return SONY2FUJI_STATUS_OK;
+            };
+            streamRes = init<sony2fuji_hdr_stream_result_v1>();
+            boundaryDiag = init<sony2fuji_hdr_diagnostic_v1>();
+            require(sony2fuji_hdr_export_stream(boundarySession, &stream, &req, &expCfg, 1,
+                        scratchPath.c_str(), outPath.c_str(), &streamRes, &boundaryDiag) == SONY2FUJI_STATUS_OUT_OF_MEMORY &&
+                    sony2fuji_hdr_get_last_memory_shortfall(&lastNeeded, &lastAvailable) == 1,
+                "portable FFI boundary must re-record shortfall before reset check");
+            uint32_t geomW = 0, geomH = 0;
+            boundaryDiag = init<sony2fuji_hdr_diagnostic_v1>();
+            require(sony2fuji_hdr_geometry_size(64, 48, &req, &geomW, &geomH, &boundaryDiag) == SONY2FUJI_STATUS_OK &&
+                    geomW == 64 && geomH == 48,
+                "portable non-OOM geometry call after shortfall failed");
+            lastNeeded = 1; lastAvailable = 2;
+            require(sony2fuji_hdr_get_last_memory_shortfall(&lastNeeded, &lastAvailable) == 0 &&
+                    lastNeeded == 0 && lastAvailable == 0,
+                "portable FFI boundary must reset shortfall on subsequent non-OOM call");
         }
         if (argc==2) {
             options.intent=SONY2FUJI_INTENT_PREVIEW; options.long_edge=512;

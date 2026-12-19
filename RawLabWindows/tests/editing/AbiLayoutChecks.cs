@@ -100,9 +100,9 @@ internal static class AbiLayoutChecks
         "sony2fuji_hdr_export_stream_json",
         "sony2fuji_hdr_export_tiled",
         "sony2fuji_hdr_export_tiled_json",
-        "sony2fuji_hdr_format_memory_pair",
+        // "sony2fuji_hdr_format_memory_pair" bound in Native.cs
         "sony2fuji_hdr_geometry_size",
-        "sony2fuji_hdr_get_last_memory_shortfall",
+        // "sony2fuji_hdr_get_last_memory_shortfall" bound in Native.cs
         "sony2fuji_hdr_heif_export_available",
         "sony2fuji_hdr_probe_apple_proraw",
         "sony2fuji_hdr_probe_camera_raw",
