@@ -17,4 +17,13 @@ RenderStatus deriveAgentScopes(
     sony2fuji_agent_scopes& out
 );
 
+// 暗房助手探针的唯一采样入口：固定使用 kAgentProbeRadiusNorm 并返回核心计算的 Rec.709 luma。
+RenderStatus sampleAgentProbe(
+    const PixelBufferView& view,
+    float normX,
+    float normY,
+    int32_t isSkin,
+    sony2fuji_agent_probe_result& out
+);
+
 } // namespace sony2fuji

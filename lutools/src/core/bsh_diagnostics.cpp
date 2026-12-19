@@ -17,6 +17,9 @@ namespace sony2fuji {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
+constexpr double kLumaR = 0.2126;
+constexpr double kLumaG = 0.7152;
+constexpr double kLumaB = 0.0722;
 
 struct HslChannelDef {
     sony2fuji_hsl_channel id;
@@ -232,7 +235,7 @@ RenderStatus diagnosePixelBuffer(
                 double r = 0.0, g = 0.0, b = 0.0;
                 decodePixelRgb(row + static_cast<size_t>(x) * bpp, bitDepth, r, g, b);
 
-                const double lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                const double lum = kLumaR * r + kLumaG * g + kLumaB * b;
                 acc.lumaSum += lum;
                 lumas[rowOutBase + rx] = lum;
 
@@ -463,7 +466,8 @@ RenderStatus sampleRegionBshBuffer(
     float normX,
     float normY,
     float radiusNorm,
-    sony2fuji_bsh_sample_result& out
+    sony2fuji_bsh_sample_result& out,
+    double* outLuma
 ) {
     uint32_t channels = 0;
     uint32_t bitDepth = 0;
@@ -554,6 +558,9 @@ RenderStatus sampleRegionBshBuffer(
     out.rgb_8bit[1] = static_cast<uint32_t>(std::clamp<int64_t>(static_cast<int64_t>(roundHalfEven(mg * 255.0)), 0, 255));
     out.rgb_8bit[2] = static_cast<uint32_t>(std::clamp<int64_t>(static_cast<int64_t>(roundHalfEven(mb * 255.0)), 0, 255));
     out.nearest_hsl_channel = nearestHslChannel(static_cast<double>(out.hsb[0]));
+    if (outLuma != nullptr) {
+        *outLuma = kLumaR * mr + kLumaG * mg + kLumaB * mb;
+    }
     return RenderStatus::Ok;
 }
 

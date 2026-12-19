@@ -1099,13 +1099,99 @@ public struct AgentScopeAnchorSample: Equatable, Sendable {
 }
 
 public enum AgentBshAnalyzer {
+    /// Parses optional `anchors` from a `get_scopes` RPC request, matching Windows field names (`id`, `norm_x`, `norm_y`, `kind`).
+    public static func parseScopeAnchorRequests(from params: [String: Any]) -> [AgentRegionAnchor] {
+        guard let rawAnchors = params["anchors"] as? [Any] else { return [] }
+        var result: [AgentRegionAnchor] = []
+        var index = 0
+        for item in rawAnchors {
+            guard let dict = item as? [String: Any] else { continue }
+            index += 1
+            let id = (dict["id"] as? String) ?? "anchor_\(index)"
+            let nx = finiteOrRawNumber(dict["norm_x"]) ?? 0.5
+            let ny = finiteOrRawNumber(dict["norm_y"]) ?? 0.5
+            let kind = (dict["kind"] as? String) ?? "sample"
+            result.append(AgentRegionAnchor(
+                id: id, x: nx, y: ny,
+                r: 0, g: 0, b: 0, luma: 0, hueDeg: 0, satPct: 0,
+                kind: kind
+            ))
+        }
+        return result
+    }
+
+    private static func finiteOrRawNumber(_ value: Any?) -> Double? {
+        guard let value else { return nil }
+        if let d = value as? Double { return d }
+        if let n = value as? NSNumber {
+            if CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
+            return n.doubleValue
+        }
+        return nil
+    }
+
+    /// Samples probes via the single-source core entry (`sony2fuji_sample_agent_probe`).
+    /// Failed probes are skipped while `probeIndex` preserves the caller's original index.
+    public static func sampleAgentProbes(
+        _ anchors: [AgentRegionAnchor],
+        in buffer: ScopesPixelBuffer
+    ) -> [AgentScopeAnchorSample] {
+        guard !anchors.isEmpty else { return [] }
+        return buffer.data.withUnsafeBytes { rawBuf in
+            guard let basePtr = rawBuf.baseAddress else { return [] }
+            var s2fBuf = sony2fuji_buffer(
+                data: UnsafeMutableRawPointer(mutating: basePtr),
+                size_bytes: rawBuf.count,
+                width: UInt32(buffer.width),
+                height: UInt32(buffer.height),
+                stride_bytes: UInt32(buffer.bytesPerRow),
+                pixel_format: buffer.pixelFormat
+            )
+            var samples: [AgentScopeAnchorSample] = []
+            samples.reserveCapacity(anchors.count)
+            for (index, anchor) in anchors.enumerated() {
+                let isSkin = anchor.kind.caseInsensitiveCompare("skin") == .orderedSame
+                var probe = sony2fuji_agent_probe_result()
+                probe.version = SONY2FUJI_AGENT_PROBE_VERSION
+                probe.struct_size = UInt32(MemoryLayout<sony2fuji_agent_probe_result>.size)
+                let st = sony2fuji_sample_agent_probe(
+                    &s2fBuf,
+                    Float(anchor.x),
+                    Float(anchor.y),
+                    isSkin ? 1 : 0,
+                    &probe
+                )
+                guard st == SONY2FUJI_STATUS_OK else { continue }
+                samples.append(AgentScopeAnchorSample(
+                    hueDeg: probe.anchor.hue_deg,
+                    saturationPct: probe.anchor.saturation_pct,
+                    brightnessPct: probe.anchor.brightness_pct,
+                    luma: probe.anchor.luma,
+                    isSkin: probe.anchor.is_skin != 0,
+                    probeIndex: index
+                ))
+            }
+            return samples
+        }
+    }
+
     /// rgbBins 为核心 sony2fuji_analyze_image 的 768 项通道直方图；为空时不输出直方图。
+    /// 仅解码一次 ScopesPixelBuffer，同时供全图诊断与核心探针采样使用。
     public static func analyze(
         cgImage: CGImage,
         rgbBins: [UInt32]? = nil,
-        anchors: [AgentScopeAnchorSample] = []
+        probeAnchors: [AgentRegionAnchor] = []
     ) -> AgentScopesMetrics? {
         guard let buffer = ScopesPixelBuffer(cgImage: cgImage) else { return nil }
+        let samples = sampleAgentProbes(probeAnchors, in: buffer)
+        return analyze(buffer: buffer, rgbBins: rgbBins, anchors: samples)
+    }
+
+    public static func analyze(
+        buffer: ScopesPixelBuffer,
+        rgbBins: [UInt32]? = nil,
+        anchors: [AgentScopeAnchorSample] = []
+    ) -> AgentScopesMetrics? {
         var opts = sony2fuji_bsh_diagnose_options()
         opts.version = SONY2FUJI_BSH_DIAGNOSIS_VERSION
         opts.struct_size = UInt32(MemoryLayout<sony2fuji_bsh_diagnose_options>.size)

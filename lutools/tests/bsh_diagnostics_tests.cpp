@@ -1,3 +1,4 @@
+#include "core/agent_policy.generated.h"
 #include "core/bsh_diagnostics.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
@@ -87,6 +88,13 @@ sony2fuji_agent_scopes initAgentScopes() {
     s.version = SONY2FUJI_AGENT_SCOPES_VERSION;
     s.struct_size = sizeof(s);
     return s;
+}
+
+sony2fuji_agent_probe_result initAgentProbeResult() {
+    sony2fuji_agent_probe_result r{};
+    r.version = SONY2FUJI_AGENT_PROBE_VERSION;
+    r.struct_size = sizeof(r);
+    return r;
 }
 
 const char* skinSourceName(sony2fuji_agent_skin_source source) {
@@ -228,6 +236,106 @@ int runAgentScopesGuards() {
     REQUIRE(out.histogram_bin_count == SONY2FUJI_AGENT_HISTOGRAM_BINS);
     REQUIRE(out.histogram[0] == std::numeric_limits<uint32_t>::max());
     REQUIRE(out.skin_source == SONY2FUJI_AGENT_SKIN_PROBE_SAMPLE && out.skin_anchor_index == 0);
+    return 0;
+}
+
+int runAgentProbeAndPolicyTests() {
+    // Generated C++ policy constants must match Shared/specs/agent-policy-v1.json exactly.
+    {
+        std::ifstream stream(SONY2FUJI_AGENT_POLICY_SPEC);
+        REQUIRE(stream.good());
+        const auto spec = nlohmann::json::parse(stream);
+        REQUIRE(std::abs(static_cast<double>(sony2fuji::kAgentProbeRadiusNorm) - spec.at("probe_radius_norm").get<double>()) < 1e-6);
+        const auto& conv = spec.at("convergence_policy");
+        REQUIRE(sony2fuji::kAgentNominalMaxPlanSteps == conv.at("nominal_max_plan_steps").get<int>());
+        REQUIRE(sony2fuji::kAgentMaxAutoConvergenceSteps == conv.at("max_auto_convergence_steps").get<int>());
+        const auto& triggers = conv.at("triggers");
+        REQUIRE(sony2fuji::kAgentHighlightClipThresholdPct == triggers.at("highlight_clip_pct_gt").get<double>());
+        REQUIRE(sony2fuji::kAgentOversatThresholdPct == triggers.at("oversat_pct_gt").get<double>());
+    }
+
+    // Canonical 0.015 long-edge probe differs sharply from a 3x3 patch and computes Rec.709 luma in lutools.
+    {
+        const uint32_t w = 401, h = 401; // round(0.015 * 401) = 6 -> 13x13 = 169 samples (vs 3x3 = 9)
+        std::vector<uint8_t> px(static_cast<size_t>(w) * h * 4, 255);
+        for (uint32_t y = 0; y < h; ++y) {
+            for (uint32_t x = 0; x < w; ++x) {
+                const size_t off = (static_cast<size_t>(y) * w + x) * 4u;
+                const bool inCenter3x3 = (x >= 199 && x <= 201 && y >= 199 && y <= 201);
+                if (inCenter3x3) {
+                    px[off + 0] = 0; px[off + 1] = 255; px[off + 2] = 0;
+                } else {
+                    px[off + 0] = 0; px[off + 1] = 0; px[off + 2] = 255;
+                }
+            }
+        }
+        auto buf = makeRgba8Buffer(px, w, h, w * 4);
+
+        auto probe = initAgentProbeResult();
+        REQUIRE(sony2fuji_sample_agent_probe(&buf, 0.5f, 0.5f, 1, &probe) == SONY2FUJI_STATUS_OK);
+        REQUIRE(probe.version == SONY2FUJI_AGENT_PROBE_VERSION);
+        REQUIRE(probe.struct_size == sizeof(probe));
+        REQUIRE(probe.sample_count == 169u);
+        REQUIRE(probe.nearest_hsl_channel == SONY2FUJI_HSL_CHANNEL_BLUE);
+        REQUIRE(probe.anchor.is_skin == 1 && probe.anchor.reserved == 0);
+
+        // Must match sony2fuji_sample_region_bsh with kAgentProbeRadiusNorm exactly.
+        sony2fuji_bsh_sample_query q{
+            SONY2FUJI_BSH_SAMPLE_VERSION, sizeof(q), 0.5f, 0.5f, sony2fuji::kAgentProbeRadiusNorm, 0
+        };
+        auto bsh = initSampleResult();
+        REQUIRE(sony2fuji_sample_region_bsh(&buf, &q, &bsh) == SONY2FUJI_STATUS_OK);
+        REQUIRE(probe.sample_count == bsh.sample_count);
+        REQUIRE(probe.rgb_8bit[0] == bsh.rgb_8bit[0]);
+        REQUIRE(probe.rgb_8bit[1] == bsh.rgb_8bit[1]);
+        REQUIRE(probe.rgb_8bit[2] == bsh.rgb_8bit[2]);
+        REQUIRE(probe.anchor.hue_deg == static_cast<double>(bsh.hsb[0]));
+        REQUIRE(probe.anchor.saturation_pct == static_cast<double>(bsh.hsb[1]));
+        REQUIRE(probe.anchor.brightness_pct == static_cast<double>(bsh.hsb[2]));
+
+        const double expectedG = 9.0 / 169.0;
+        const double expectedB = 160.0 / 169.0;
+        const double expectedLuma = 0.7152 * expectedG + 0.0722 * expectedB;
+        REQUIRE(std::abs(probe.anchor.luma - expectedLuma) < 1e-6);
+
+        // Feeding explicit skin probe into derive_agent_scopes yields explicit_anchor.
+        auto diag = initDiag();
+        auto scopes = initAgentScopes();
+        REQUIRE(sony2fuji_derive_agent_scopes(&diag, &probe.anchor, 1, nullptr, &scopes) == SONY2FUJI_STATUS_OK);
+        REQUIRE(scopes.skin_source == SONY2FUJI_AGENT_SKIN_EXPLICIT_ANCHOR);
+        REQUIRE(scopes.skin_anchor_index == 0);
+
+        // Guard checks.
+        REQUIRE(sony2fuji_sample_agent_probe(nullptr, 0.5f, 0.5f, 0, &probe) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+        REQUIRE(sony2fuji_sample_agent_probe(&buf, 0.5f, 0.5f, 0, nullptr) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+        REQUIRE(sony2fuji_sample_agent_probe(&buf, -0.01f, 0.5f, 0, &probe) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+        REQUIRE(sony2fuji_sample_agent_probe(&buf, 0.5f, 1.01f, 0, &probe) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+        REQUIRE(sony2fuji_sample_agent_probe(&buf, std::numeric_limits<float>::quiet_NaN(), 0.5f, 0, &probe) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+        REQUIRE(sony2fuji_sample_agent_probe(&buf, 0.5f, 0.5f, 2, &probe) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+        auto badProbe = initAgentProbeResult();
+        badProbe.version = 99;
+        REQUIRE(sony2fuji_sample_agent_probe(&buf, 0.5f, 0.5f, 0, &badProbe) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+        badProbe = initAgentProbeResult();
+        badProbe.struct_size -= 4;
+        REQUIRE(sony2fuji_sample_agent_probe(&buf, 0.5f, 0.5f, 0, &badProbe) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    }
+
+    // Core Rec.709 luma exactness on non-gray uniform patch.
+    {
+        const uint32_t w = 8, h = 8;
+        std::vector<uint8_t> px(w * h * 4, 255);
+        for (size_t i = 0; i < w * h; ++i) {
+            px[i * 4 + 0] = 210;
+            px[i * 4 + 1] = 140;
+            px[i * 4 + 2] = 90;
+        }
+        auto buf = makeRgba8Buffer(px, w, h, w * 4);
+        auto probe = initAgentProbeResult();
+        REQUIRE(sony2fuji_sample_agent_probe(&buf, 0.5f, 0.5f, 0, &probe) == SONY2FUJI_STATUS_OK);
+        const double expectedLuma = 0.2126 * (210.0 / 255.0) + 0.7152 * (140.0 / 255.0) + 0.0722 * (90.0 / 255.0);
+        REQUIRE(std::abs(probe.anchor.luma - expectedLuma) < 1e-12);
+        REQUIRE(probe.rgb_8bit[0] == 210u && probe.rgb_8bit[1] == 140u && probe.rgb_8bit[2] == 90u);
+    }
     return 0;
 }
 
@@ -548,7 +656,7 @@ int main() {
         REQUIRE(std::abs(int(got16) - int(expected16)) <= 1);
     }
 
-    if (runAgentScopesGuards() != 0 || runAgentScopesFixture() != 0) {
+    if (runAgentScopesGuards() != 0 || runAgentScopesFixture() != 0 || runAgentProbeAndPolicyTests() != 0) {
         return 1;
     }
 

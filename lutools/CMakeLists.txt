@@ -659,7 +659,9 @@ if(BUILD_TESTING AND NOT IOS AND NOT ANDROID)
         NAME bsh_diagnostics
         SOURCES tests/bsh_diagnostics_tests.cpp
         INCLUDES third_party
-        DEFINES SONY2FUJI_AGENT_SCOPES_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/../Shared/fixtures/agent-scope-metrics-v1.json"
+        DEFINES
+            SONY2FUJI_AGENT_SCOPES_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/../Shared/fixtures/agent-scope-metrics-v1.json"
+            SONY2FUJI_AGENT_POLICY_SPEC="${CMAKE_CURRENT_SOURCE_DIR}/../Shared/specs/agent-policy-v1.json"
         LIBRARIES sony2fuji_core
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )

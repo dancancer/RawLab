@@ -269,6 +269,32 @@ public final class InspectionSamplerCache: @unchecked Sendable {
         return status == SONY2FUJI_STATUS_OK ? InspectionColorSample(native: sample) : nil
     }
 
+    /// Samples a Darkroom Assistant probe via the single-source core entry (`kAgentProbeRadiusNorm` + core Rec.709 luma).
+    public func sampleAgentProbe(_ cgImage: CGImage, atNormalized point: CGPoint, isSkin: Bool = false) -> sony2fuji_agent_probe_result? {
+        guard point.x.isFinite, point.y.isFinite,
+              let buf = buffer(for: cgImage) else {
+            return nil
+        }
+        var out = sony2fuji_agent_probe_result()
+        out.version = SONY2FUJI_AGENT_PROBE_VERSION
+        out.struct_size = UInt32(MemoryLayout<sony2fuji_agent_probe_result>.size)
+        let nx = Float(min(1.0, max(0.0, point.x)))
+        let ny = Float(min(1.0, max(0.0, point.y)))
+        let status = buf.bytes.withUnsafeBytes { rawPtr -> sony2fuji_status in
+            guard let ptr = rawPtr.baseAddress else { return SONY2FUJI_STATUS_INVALID_ARGUMENT }
+            var nativeBuf = sony2fuji_buffer(
+                data: UnsafeMutableRawPointer(mutating: ptr),
+                size_bytes: buf.bytes.count,
+                width: UInt32(buf.width),
+                height: UInt32(buf.height),
+                stride_bytes: UInt32(buf.bytesPerRow),
+                pixel_format: SONY2FUJI_PIXEL_RGBA8
+            )
+            return sony2fuji_sample_agent_probe(&nativeBuf, nx, ny, isSkin ? 1 : 0, &out)
+        }
+        return status == SONY2FUJI_STATUS_OK ? out : nil
+    }
+
     fileprivate func buffer(for cgImage: CGImage) -> RGBA8PixelBuffer? {
         let key = ObjectIdentifier(cgImage)
         lock.lock()

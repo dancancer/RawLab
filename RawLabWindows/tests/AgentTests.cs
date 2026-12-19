@@ -515,6 +515,75 @@ public sealed class AgentTests
 
     [Fact]
     [Trait("Category", "Model")]
+    public void AgentPolicy_MatchesSharedSpecAndConvergenceBoundaries()
+    {
+        var specPath = Path.Combine(FindRepoRoot(), "Shared", "specs", "agent-policy-v1.json");
+        using var doc = JsonDocument.Parse(File.ReadAllText(specPath));
+        var root = doc.RootElement;
+        var conv = root.GetProperty("convergence_policy");
+        var triggers = conv.GetProperty("triggers");
+
+        var expectedRadius = root.GetProperty("probe_radius_norm").GetDouble();
+        var expectedMaxPlan = conv.GetProperty("nominal_max_plan_steps").GetInt32();
+        var expectedMaxConv = conv.GetProperty("max_auto_convergence_steps").GetInt32();
+        var expectedHi = triggers.GetProperty("highlight_clip_pct_gt").GetDouble();
+        var expectedSat = triggers.GetProperty("oversat_pct_gt").GetDouble();
+
+        Assert.Equal(expectedRadius, AgentPolicy.ProbeRadiusNorm);
+        Assert.Equal(expectedRadius, new AgentRegionAnchor("p", 0.5, 0.5).RadiusNorm);
+        Assert.Equal(expectedMaxPlan, DarkroomAgentOrchestrator.MaxReasoningSteps);
+        Assert.Equal(expectedMaxConv, DarkroomAgentOrchestrator.MaxConvergencePasses);
+        Assert.Equal(expectedHi, AgentPolicy.HighlightClipThresholdPct);
+        Assert.Equal(expectedSat, AgentPolicy.OversatThresholdPct);
+
+        AgentScopesMetrics MakeScopes(double hi, double sat) => new(
+            Width: 1, Height: 1, MeanLuma01: 0.5, LumaP05: 0.1, LumaP50: 0.5, LumaP95: 0.9,
+            DynamicSpread: 0.8, ShadowCrushPct: 0.0, HighlightClipPct: hi,
+            ChannelClipHighAnyPct: 0.0, OversatPct: sat, MeanSatPct: 10.0, P95SatPct: 20.0,
+            ROverG: 1.0, BOverG: 1.0, CastHint: "balanced", Histogram: [],
+            SkinAnchor: new AgentSkinAnchorMetrics(false, 0, 0, true), Anchors: [],
+            BlacksPct: 0, ShadowsPct: 0, MidtonesPct: 100, LightsPct: 0, HighlightsPct: 0);
+
+        Assert.False(MakeScopes(expectedHi, expectedSat).HasRemainingAnomaly);
+        Assert.True(MakeScopes(expectedHi + 0.01, expectedSat).HasRemainingAnomaly);
+        Assert.True(MakeScopes(expectedHi, expectedSat + 0.01).HasRemainingAnomaly);
+    }
+
+    [Fact]
+    [Trait("Category", "Native")]
+    [Trait("Suite", "default")]
+    public void ScopeProbe_UsesCanonicalCoreRadiusAndLuma()
+    {
+        Assert.True(Native.IsNativeLibraryAvailable(), "Native sony2fuji.dll must be loadable for probe sampling.");
+        const int size = 401; // round(0.015 * 401) = 6 -> 13x13 = 169 samples (vs 3x3 = 9)
+        var rgba = new byte[size * size * 4];
+        for (var y = 0; y < size; y++)
+        {
+            for (var x = 0; x < size; x++)
+            {
+                var off = (y * size + x) * 4;
+                var inCenter3x3 = x >= 199 && x <= 201 && y >= 199 && y <= 201;
+                rgba[off + 0] = 0;
+                rgba[off + 1] = inCenter3x3 ? (byte)255 : (byte)0;
+                rgba[off + 2] = inCenter3x3 ? (byte)0 : (byte)255;
+                rgba[off + 3] = 255;
+            }
+        }
+
+        var metrics = AgentBshAnalyzer.DiagnoseRgba8(
+            rgba, size, size, size * 4, null,
+            [new AgentRegionAnchor("center_skin", 0.5, 0.5, "skin")]);
+
+        var sample = Assert.Single(metrics.Anchors);
+        var expectedLuma = 0.7152 * (9.0 / 169.0) + 0.0722 * (160.0 / 169.0);
+        Assert.Equal("blue", sample.NearestHslChannel);
+        Assert.InRange(Math.Abs(sample.Luma - expectedLuma), 0.0, 1e-6);
+        Assert.Equal("explicit_anchor", metrics.SkinAnchor.Source);
+        Assert.Equal(0, metrics.SkinAnchor.AnchorIndex);
+    }
+
+    [Fact]
+    [Trait("Category", "Model")]
     public async Task DarkroomReplayFixture_AllFiveCasesMatchContractAndGuardrails()
     {
         var repoRoot = FindRepoRoot();

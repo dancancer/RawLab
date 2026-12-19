@@ -893,7 +893,7 @@ typedef enum sony2fuji_agent_skin_source {
     SONY2FUJI_AGENT_SKIN_ORANGE_HSL = 3       // 橙色 HSL 通道统计兜底
 } sony2fuji_agent_skin_source;
 
-// 一个画布探针的颜色样本，取自 sony2fuji_sample_region_bsh 或 sony2fuji_inspection_sample_patch。
+// 一个画布探针的颜色样本，取自 sony2fuji_sample_agent_probe。
 typedef struct sony2fuji_agent_anchor_sample {
     double hue_deg;        // HSB 色相 [0, 360)
     double saturation_pct; // HSB 饱和度 [0, 100]
@@ -932,6 +932,29 @@ sony2fuji_status sony2fuji_derive_agent_scopes(
     uint32_t anchor_count,
     const uint32_t* rgb_bins,
     sony2fuji_agent_scopes* out_scopes
+);
+
+#define SONY2FUJI_AGENT_PROBE_VERSION 1u
+
+// 暗房助手探针采样结果：采样半径与 Rec.709 亮度计算都在核心完成。
+typedef struct sony2fuji_agent_probe_result {
+    uint32_t version;     // SONY2FUJI_AGENT_PROBE_VERSION
+    uint32_t struct_size; // >= sizeof(sony2fuji_agent_probe_result)
+    uint32_t sample_count;
+    sony2fuji_hsl_channel nearest_hsl_channel;
+    uint32_t rgb_8bit[3];
+    uint32_t reserved;
+    sony2fuji_agent_anchor_sample anchor;
+} sony2fuji_agent_probe_result;
+
+// 使用核心唯一的探针半径（agent_policy.generated.h）在 sRGB RGB8/RGBA8/RGBA16 缓冲上
+// 采样暗房助手探针，并直接返回带 Rec.709 luma 的 sony2fuji_agent_anchor_sample。
+sony2fuji_status sony2fuji_sample_agent_probe(
+    const sony2fuji_buffer* image,
+    float norm_x,
+    float norm_y,
+    int32_t is_skin,
+    sony2fuji_agent_probe_result* out_result
 );
 
 // Does not change request v2 layout. The mode participates in the RAW cache key.
