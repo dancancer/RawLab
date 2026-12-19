@@ -1,7 +1,8 @@
 # Sony 无线联机拍摄
 
-日期：2026-11-10。版本：2。状态：Android 原生入口、单一会话 owner、原件回传与持久恢复已接入；正式联机端到端设备验收尚未全部完成。
-设计基线：`d821615e2318b2806032aaefd56376e81afbc5e7`。
+- **日期**：2026-11-10（设计基线 `d821615e`）
+- **实现位置**：`RawLabAndroid/app/src/main/java/com/rawlab/android/camera/`（包含 `SonyCameraConnection.kt`、`CameraImportViewModel.kt` 及 `protocol/SonyTetherSession.java`）
+- **状态**：Android 原生入口、单一会话 owner、原件回传与持久恢复已接入；正式联机端到端设备验收按实际机身/固件单独记录。
 
 ## 目标与范围
 

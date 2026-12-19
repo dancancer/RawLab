@@ -110,19 +110,20 @@ All drivers operate exclusively through user-facing CLI, MCP stdio JSON-RPC, pub
   ```bash
   python3 -m tests.e2e_perf --phase post_opt --build-dir lutools/build-macos --tiers 1,2,3,4 --win-profiles 207,125
   ```
-- **Build & Run Reproducible Benchmarks (`bench/`)**:
+- **Build & Run Reproducible Benchmarks (`bench/`, `R-PERF-2`)**:
   ```bash
   bash tests/e2e_perf/bench/build_bench.sh
   python3 -m tests.e2e_perf bench --target mac --mode baseline --json-out .cache/tmp/e2e_perf/mac_bench.json
+  python3 -m tests.e2e_perf bench --target compare --help
   ```
-  See [before_baseline_1b2a7ca0c.md](bench/before_baseline_1b2a7ca0c.md) for the captured `1b2a7ca0c` baseline.
+  See [before_baseline_1b2a7ca0c.md](bench/before_baseline_1b2a7ca0c.md) for the captured `1b2a7ca0c` baseline and [scripts/perf/compare_bench.py](../../scripts/perf/compare_bench.py) for `R-PERF-2` A/B regression comparison.
 
 ---
 
 ## 6. CI Contract Guardrails
 
-1. Only [test_e2e_contracts.py](test_e2e_contracts.py) uses the `test_*.py` naming pattern so `python -m pytest -v` passes on Ubuntu `contracts` CI without native binaries (`scripts/ci/test_python_discovery.py`). E2E suites use `suites/suite_*.py` via [pytest_e2e.ini](pytest_e2e.ini).
+1. Only [test_e2e_contracts.py](test_e2e_contracts.py) and [test_compare_bench.py](test_compare_bench.py) use the `test_*.py` naming pattern so `python3 -m pytest -v` passes on Linux `contracts` CI without native binaries (`scripts/ci/test_python_discovery.py`). E2E suites use `suites/suite_*.py` via [pytest_e2e.ini](pytest_e2e.ini).
 2. Zero workstation home paths (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`) anywhere under `tests/e2e_perf/` (`scripts/ci/test_repo_paths.py`).
-3. Zero E2E files added to `lutools/tests/`, `RawLabMac/tests/`, `RawLab/tests/`, `Shared/tests/`, or `RawLabWindows/tests/`.
+3. Zero E2E files added to `lutools/tests/`, `RawLabMac/tests/`, `RawLab/tests/`, `Shared/tests/`, or `RawLabWindows/tests/` (`R-ROT-4` `test_directory_topology.py`).
 4. Zero `Shared/RawLabKit/*.swift` references in any `.sh` script (`scripts/ci/test_apple_shell_ownership.py`).
-5. Zero edits to [pyproject.toml](../../pyproject.toml), [ci.yml](../../.github/workflows/ci.yml), [adjustment-fields-v1.json](../../Shared/specs/adjustment-fields-v1.json) `divergence_policy`, or `scripts/ci/` contract assertions (`scripts/specs/generate.py` remains byte-identical).
+5. Zero edits to [pyproject.toml](../../pyproject.toml), [ci.yml](../../.github/workflows/ci.yml), [adjustment-fields-v1.json](../../Shared/specs/adjustment-fields-v1.json) `divergence_policy`, or `scripts/ci/` contract assertions (`R-GOV-1` `test_contract_monotonicity.py`).

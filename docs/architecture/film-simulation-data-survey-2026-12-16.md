@@ -189,10 +189,10 @@ RawLab 是 GPL-3.0-only，附有例外条款，见 [许可与归属](../referenc
 - SMPTE 的 APD 表格、NegPy 的 Frontier 扫描表。
 - film-lab 的观感结论。它自己说明"观感证据是一个人的判断"，只有一卷 5207 实拍底片作参照，多数型号没有逐款审看；Analog 采用时要自己逐款目视验收。
 
-## 7. 开发计划
+## 7. 并行轨道状态
 
-计划分 O1 引擎并入和 A0 到 A6 七步，已写进 [路线图](roadmap.md) 的第 2 节和第 5 节"并行轨道 · Analog 开源并入与胶片光谱引擎"。每一步开工前另写详细计划。
+调研规划的 O1 引擎并入与 A0 / A1 / A5 / A6（来源清单、23 份矢量与位图手册数字化、洁净包 `Shared/AnalogAssets/` 与 `scripts/ci/test_a6_license_audit.py` 自动化审计）已完成并入；A2–A4 逐层空间引擎与物理颗粒标定按 [路线图](roadmap.md) 后续演进推进。
 
 ## 8. 资料留存
 
-调研时用到的上游许可证原文、声明文件，以及 AlcedoStudio 的三份计划，已存档在本机缓存目录 `.cache/shared/alcedo-reference-2026-12/film-data/`（该目录不进仓库）。
+调研使用的上游许可证原文与参考声明存档于本机共享缓存 `.cache/shared/alcedo-reference-2026-12/film-data/`（不入仓库）。

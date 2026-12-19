@@ -1,5 +1,7 @@
 # 故障诊断日志录制与上传契约
 
+> **权威实现**：核心日志脱敏与归档在 `lutools/src/domain/store/diagnostics.{h,cpp}` 与 `lutools/src/ffi/domain_c.cpp`（`sony2fuji_diag_*`）；客户端桥接见 [DiagnosticCenter.swift](../../Shared/RawLabKit/DiagnosticCenter.swift) 与 [DiagnosticSessionStore.cs](../../RawLabWindows/Core/DiagnosticSessionStore.cs)。
+
 ## 目标与隐私边界
 
 四端（macOS、iOS、Android、Windows）提供统一的**手动开启、有界录制、用户主动交付**排障机制，辅助定位导入失败、显影异常、GPU 回退、AI 降噪报错与导出问题：

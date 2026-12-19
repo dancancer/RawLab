@@ -1,46 +1,46 @@
 # `lutools` 8-Layer Unidirectional Architecture & Decoupling Spec
 
-> **Baseline**: `origin/development` @ `d3d64356f` (PR #1002)
-> **Scope**: `lutools/src/` (426 files = 425 C/C++/ObjC++ source & header files + `analog/CMakeLists.txt`)
-> **Verification script**: `python3 lutools/tools/verify_arch_dag_map.py`
+> **Status**: Implemented and enforced at `origin/development` (`edd9823ce`, `PR-6A` / `PR-7`).
+> **Scope**: `lutools/src/` (508 files across 8 unidirectional layers + independent `analog/` plugin).
+> **Verification**: `python3 lutools/tools/verify_arch_dag_map.py --strict` (`508/508` bijection, `1300/1300` DAG-clean `#include` edges, `0` transitional exceptions) and `R-ROT-2` (`scripts/ci/test_architecture_boundaries.py`).
 
-This document defines the target 8-layer unidirectional `#include` DAG for `lutools/src/`, the independent `analog/` plugin boundary, the four decoupling sinks (`Sink 1..4`) plus intra-`core/` splits required to reach zero cycles, the complete 426-file `git mv` mapping table, and the repo-wide path-sync inventory for `PR-6A` and `PR-7`.
-
----
-
-## 1. Verified Current `#include` Baseline (`d3d64356f`)
-
-Current `lutools/src/` layout holds 426 files across 7 flat directories: `core/` (243), `gpu/` (81), `ai/` (37), `ffi/` (25), `analog/` (17: 16 code + 1 `CMakeLists.txt`), `platform/` (15), `cli/` (8).
-
-Automated static scanning (`lutools/tools/verify_arch_dag_map.py`) confirms 5 cross-directory cycle / layer-skip clusters on `d3d64356f`:
-
-| Violation Cluster | Observed Edges | Root Cause |
-| --- | --- | --- |
-| `core <-> gpu` | `33` vs `87` | `core` includes pure planning/budget headers (`gpu_memory_budget.h`, `stage_footprint.h`, `chroma_guided_strips.h`), dual-target shader math headers (`photo_log_shader.h`, `photo_tone_curve_shader.h`, `photo_tone_shader.h`), and backend dispatch headers (`denoise.h`, `hdr_gpu.h`, `photo_gpu.h`, `compute_denoise.h`, `metal_sharpen.h`, `filter_render_scope.h`, `gles_photo.h`, `d3d11_photo.h`, `eaw_gpu.h`); `gpu/metal_photo.mm:28` also carries a dead `#include "core/pipeline_runtime.h"`. |
-| `platform <-> core` & `platform -> gpu` | `35` vs `16`, plus `2` | `platform/` holds both OS primitives (`file_lock`, `utf8_nfc`, `hdr_heif`) and codec-coupled image decoders (`display_image*`, `hdr_image*`, `hdr_metadata*`) that pull in `core/` codecs and `gpu/gpu_memory_budget.h`. |
-| `core <-> ai` & `ai -> gpu` | `6` vs `12`, plus `3` | `core/pipeline_*` dispatches to `ai/ai_session.h` and `ai/directml_device.h`; `ai/` pulls base primitives (`parallel_pixels.h`, `sha256.h`, `cpu_executor.h`, `processing_cancellation.h`, `atomic_output_transaction.h`), `photo_rendering.h`, `gpu/simulated_vram.h` (2x), and `gpu/dxgi_adapter_policy.h` (1x). |
-| `ffi -> gpu` | `6` | `ffi/session_render_ffi.cpp` & `ffi/sony2fuji_buffer_c.cpp` include `gpu/image_stats.h`; `ffi/capabilities_ffi.cpp` directly includes `gpu/{photo_gpu,gles_photo,d3d11_photo}.h`; `ffi/sony2fuji_hdr.cpp` directly includes `gpu/hdr_gpu.h`. |
-| `analog -> gpu` + CMake reach-around | `2` + `WIN32` sources | `analog/gpu/d3d11_analog.cpp` includes `gpu/d3d11_allocator.h`, `analog/gpu/metal_analog.mm` includes `../../gpu/metal_texture_limits.h`, and `analog/CMakeLists.txt` compiles `../gpu/d3d11_allocator.cpp` & `../gpu/gpu_memory_budget.cpp` directly on `WIN32`. |
-
-Additionally, projecting the target 8-layer split onto `core/` surfaces 36 total transitional `#include` edges on `d3d64356f` (detailed in Section 3.5), every one of which maps cleanly to `Sink 1..4` or the `PR-6A`/`PR-7` header splits.
+This document specifies the 8-layer unidirectional `#include` DAG for `lutools/src/`, the isolated `analog/` plugin boundary, the four decoupling sinks (`Sink 1..4`) that eliminated cross-directory cycles, and the complete 508-file bijection table enforced by `verify_arch_dag_map.py --strict`.
 
 ---
 
-## 2. Target 8-Layer Unidirectional DAG & `analog/` Plugin Contract
+## 1. Architecture Overview & Layer Counts
 
-Every `#include` under `lutools/src/` MUST point strictly downward (same-layer or lower-ranked layer) or to frozen public headers under `lutools/include/`.
+`lutools/src/` previously held 7 flat directories with 5 cross-directory cycle clusters (`core <-> gpu`, `platform <-> core/gpu`, `core <-> ai -> gpu`, `ffi -> gpu`, and `analog -> gpu`). `PR-6A` and `PR-7` reorganized the codebase into 8 strict downward layers plus the static `analog/` plugin (`508` files total, `0` transitional exceptions):
+
+| Layer / Module | Directory | File Count | Primary Responsibility |
+| --- | --- | ---: | --- |
+| **Layer 1** | `lutools/src/base/` | 34 | Allocators, thread-pool executor, cancellation, pixel buffers, SHA-256, GPU VRAM budget POD, CPU `ImageStats` |
+| **Layer 2** | `lutools/src/platform/` | 7 | OS file locks, host page size, host memory admission, UTF-8 NFC normalization |
+| **Layer 3** | `lutools/src/codecs/` | 62 | RAW (`LibRaw` / DNG SDK / `X3F`), raster (`display_image*`, TIFF/JPEG/PNG/XMP), and HDR/GainMap/MPF/HEIF codecs |
+| **Layer 4** | `lutools/src/domain/` | 135 | Cohesive domain logic (`color`, `tone`, `geometry`, `effects`, `hdr`, `gpu_plan`, `recipe`, `store`) |
+| **Layer 5** | `lutools/src/backends/` | 163 | Execution backends: `cpu_hwy` (10), `gpu/common` (39), `gpu/metal` (32), `gpu/gles` (23), `gpu/d3d11` (22), `ai` (37) |
+| **Plugin** | `lutools/src/analog/` | 17 | Independent `GPL-3.0-only` static analog film & optics engine (`rawlab_analog`) |
+| **Layer 6** | `lutools/src/pipeline/` | 50 | SDR (`pipeline/sdr/`, 36), HDR (`pipeline/hdr/`, 10), and Sony Wi-Fi PTP/IP tether (`pipeline/tether/`, 4) orchestration |
+| **Layer 7** | `lutools/src/ffi/` | 28 | Frozen C ABI entrypoints (`sony2fuji_c.h`, `sony2fuji_hdr.h`) and exception boundaries |
+| **Layer 8** | `lutools/src/cli/` | 12 | `sony2fuji` CLI & `--worker` shell consuming `lutools/include/sony2fuji/` public headers only |
+
+---
+
+## 2. 8-Layer Unidirectional DAG & `analog/` Plugin Contract
+
+Every `#include` under `lutools/src/` MUST point strictly downward (same-layer or lower-ranked layer) or to public headers under `lutools/include/`. Enforced mechanically by `lutools/tools/verify_arch_dag_map.py --strict` (`TRANSITIONAL_BASELINE_EXCEPTIONS` is empty).
 
 ```mermaid
 flowchart TD
-    L8["Layer 8: cli/ (8 files)"] --> INC["include/sony2fuji/ (Public C ABI & CLI Headers)"]
-    L7["Layer 7: ffi/ (25 files)"] --> L6["Layer 6: pipeline/ (46 files)"]
-    L6 --> L5["Layer 5: backends/ (122 files: cpu_hwy, gpu, ai)"]
-    L6 --> AN["Plugin: analog/ (17 files, entry header only)"]
-    L6 --> L4["Layer 4: domain/ (129 files)"]
-    L6 --> L3["Layer 3: codecs/ (47 files)"]
+    L8["Layer 8: cli/ (12)"] --> INC["include/sony2fuji/ (Public C ABI & CLI Headers)"]
+    L7["Layer 7: ffi/ (28)"] --> L6["Layer 6: pipeline/ (50)"]
+    L6 --> L5["Layer 5: backends/ (163: cpu_hwy, gpu, ai)"]
+    L6 --> AN["Plugin: analog/ (17, analog_engine_entry.h only)"]
+    L6 --> L4["Layer 4: domain/ (135)"]
+    L6 --> L3["Layer 3: codecs/ (62)"]
     L5 --> L4
-    L5 --> L2["Layer 2: platform/ (8 files)"]
-    L5 --> L1["Layer 1: base/ (24 files)"]
+    L5 --> L2["Layer 2: platform/ (7)"]
+    L5 --> L1["Layer 1: base/ (34)"]
     AN --> GPUC["backends/gpu/common/"]
     AN --> L1
     AN --> INC
@@ -55,108 +55,73 @@ flowchart TD
 
 ### 2.1 Strict Layer Dependency Matrix
 
-| Layer / Module | Target Files | Allowed `#include` Targets | Explicitly Forbidden |
-| --- | --- | --- | --- |
-| **Layer 1: `base/`** | 24 | `include/`, `base/`, C++17 STL / OS threads | `platform/`, `codecs/`, `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/`, GPU/codec SDKs |
-| **Layer 2: `platform/`** | 8 | `include/`, `base/`, `platform/` | `codecs/`, `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
-| **Layer 3: `codecs/`** | 47 | `include/`, `base/`, `platform/`, `codecs/` | `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
-| **Layer 4: `domain/`** | 129 | `include/`, `base/`, `platform/`, `codecs/` (metadata/format types only), `domain/` | `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
-| **Layer 5: `backends/`** | 122 | `include/`, `base/`, `platform/`, `domain/`, `backends/` | `codecs/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
-| **Plugin: `analog/`** | 17 | `include/`, `base/`, `backends/gpu/common/`, `analog/` | `platform/`, `codecs/`, `domain/`, `backends/cpu_hwy/`, `backends/ai/`, `backends/gpu/{metal,gles,d3d11}/`, `pipeline/`, `ffi/`, `cli/` |
-| **Layer 6: `pipeline/`** | 46 | `include/`, `base/`, `platform/`, `codecs/`, `domain/`, `backends/`, `analog/analog_engine_entry.h`, `pipeline/` | `analog/` internal headers, `ffi/`, `cli/` |
-| **Layer 7: `ffi/`** | 25 | `include/`, `base/`, `platform/`, `codecs/`, `domain/`, `pipeline/`, `ffi/` | `backends/`, `analog/`, `cli/` |
-| **Layer 8: `cli/`** | 8 | `include/sony2fuji/`, `cli/` local headers, `nlohmann/` | All private `lutools/src/{base,platform,codecs,domain,backends,analog,pipeline,ffi}/` |
+| Layer / Module | Files | Allowed `#include` Targets | Explicitly Forbidden |
+| --- | ---: | --- | --- |
+| **Layer 1: `base/`** | 34 | `include/`, `base/`, C++17 STL / OS threads | `platform/`, `codecs/`, `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/`, GPU/codec SDKs |
+| **Layer 2: `platform/`** | 7 | `include/`, `base/`, `platform/` | `codecs/`, `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
+| **Layer 3: `codecs/`** | 62 | `include/`, `base/`, `platform/`, `codecs/` | `domain/`, `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
+| **Layer 4: `domain/`** | 135 | `include/`, `base/`, `platform/`, `codecs/`, `domain/` | `backends/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
+| **Layer 5: `backends/`** | 163 | `include/`, `base/`, `platform/`, `domain/`, `backends/` | `codecs/`, `analog/`, `pipeline/`, `ffi/`, `cli/` |
+| **Plugin: `analog/`** | 17 | `include/`, `base/`, `backends/gpu/common/`, `analog/` | `platform/`, `codecs/`, `domain/`, `backends/{cpu_hwy,ai,gpu/{metal,gles,d3d11}}/`, `pipeline/`, `ffi/`, `cli/` |
+| **Layer 6: `pipeline/`** | 50 | `include/`, `base/`, `platform/`, `codecs/`, `domain/`, `backends/`, `analog/analog_engine_entry.h`, `pipeline/` | `analog/` internal headers, `ffi/`, `cli/` |
+| **Layer 7: `ffi/`** | 28 | `include/`, `base/`, `platform/`, `codecs/`, `domain/`, `pipeline/`, `ffi/` | `backends/`, `analog/`, `cli/` |
+| **Layer 8: `cli/`** | 12 | `include/sony2fuji/`, `cli/` local headers, `nlohmann/` | All private `lutools/src/{base,platform,codecs,domain,backends,analog,pipeline,ffi}/` |
 
-### 2.2 Subdirectory Topology (`domain/` and `backends/`)
+### 2.2 Subdirectory Topology (`codecs/`, `domain/`, `backends/`, `pipeline/`)
 
-- `domain/` (129 files across 8 cohesive domains, each well below the 40-file directory cap):
-  - `domain/gpu_plan/` (7): `gpu_admission` stays in `pipeline/`, while `gpu_execution_plan.*`, `gpu_execution_report.h`, `photo_gpu_stages.*`, `stage_footprint.h`, `chroma_guided_strips.h` form the GPU VRAM planning model.
-  - `domain/recipe/` (20): `edit_recipe_*`, `render_params.*`, `params_binary_tlv.*`, `adjustment_*`, `agent_*`, `bsh_diagnostics.*`, `processing_migration.*`, `analog_internal.h`.
-  - `domain/store/` (20): `edit_store_*`, `gui_store_*`, `batch_journal.*`, `diagnostics.*`, `ai_model_package.*`.
-  - `domain/color/` (34): `color_converter`, `dcp_*`, `camera_input_profile`, `lut_*`, `photo_{color,calibration,bw_mixer,point_color,selective_color,color_grading,gamut,lut,lut_contract,rendering}`, `white_balance.*`, `hsl_probe.*`, `scopes.*`.
-  - `domain/tone/` (6): `photo_basic_controls_v3.*`, `photo_tone_controls.*`, `photo_tone_curve.*` (+ `photo_tone_math.h`, `photo_tone_curve_math.h` in `PR-6A`).
+Every directory stays within the `R-ROT-4` 40-file cap (`scripts/ci/test_directory_topology.py`):
+
+- `codecs/` (62): `codecs/hdr/` (16), `codecs/raster/` (21), `codecs/raw/` (25).
+- `domain/` (135):
+  - `domain/gpu_plan/` (7): VRAM tier planner (`gpu_execution_plan.*`, `photo_gpu_stages.*`, `stage_footprint.h`, `chroma_guided_strips.h`).
+  - `domain/recipe/` (23): `edit_recipe_*`, `render_params.*`, `params_binary_tlv.*`, `adjustment_*`, `agent_*`, `bsh_diagnostics.*`, `processing_migration.*`, `analog_internal.h`.
+  - `domain/store/` (25): `edit_store_*`, `gui_store_*`, `batch_journal.*`, `diagnostics.*`, `ai_model_package.*`.
+  - `domain/color/` (33): `color_converter`, `dcp_*`, `camera_input_profile`, `lut_*`, `photo_{color,calibration,bw_mixer,point_color,selective_color,color_grading,gamut,log_math,lut,lut_contract,rendering}`, `white_balance.*`, `hsl_probe.*`, `scopes.*`.
+  - `domain/tone/` (8): `photo_basic_controls_v3.*`, `photo_tone_controls.*`, `photo_tone_curve.*`, `photo_tone_math.h`, `photo_tone_curve_math.h`.
   - `domain/geometry/` (11): `photo_geometry.*`, `inspection_overlay.*`, `display_lens_correction.*`, `lens_correction.cpp`, `raw_focus_point.*`, `viewport_pyramid.*`.
-  - `domain/effects/` (26): `photo_{atmosphere,defringe,effects,film_optics,local_masks,sharpen_v2,spot_heal}.*`, `capture_sharpening.*`, `dual_demosaic_weight.*`, `noise_model.*`, `{chroma_denoise,wavelet_denoise,wavelet_cache,wavelet_tile,denoise_tiling,eaw_denoise_impl}.h`.
-  - `domain/hdr/` (5): `hdr_detail.h`, `hdr_display.h`, `hdr_look.*`, `hdr_resample.h` (+ `hdr_rendering_types.h` / `hdr_pipeline_types.h` split in `PR-6A`).
-- `backends/` (122 files):
-  - `backends/cpu_hwy/` (11): `simd_hwy.*`, `simd_float.h`, `lut_hwy.*`, `photo_color_hwy.*`, `eaw_hwy.*`, `hdr_hwy.*`.
-  - `backends/gpu/common/` (35): `photo_gpu.h`, `hdr_gpu.*`, `denoise.*`, `compute_denoise.*`, `eaw_gpu.*`, `lut_gpu*`, `filter_{buffer_pool,render_scope}.h`, `device_retry.h`, `d3d11_allocator.*`, `dxgi_adapter_policy.h`, `metal_texture_limits.h`, `metal_library_loader.h`, `photo_bands.h`, `prelook_bands.h`, `hdr_gpu_bands.h`, and shared `*shader*.h`.
-  - `backends/gpu/metal/` (18): `metal_*` + `photo_metal_shaders.h` (+ `metal_stats.h` extracted from `image_stats.h` in `PR-6A`/`PR-7`).
-  - `backends/gpu/gles/` (11): `gles_*`.
-  - `backends/gpu/d3d11/` (10): `d3d11_*` (excluding `d3d11_allocator.*` which sits in `backends/gpu/common/`).
-  - `backends/ai/` (37): `ai_*`, `dualdn_*`, `ansel_*`, `onnx_graph.*`, `coreml_graph*`, `directml_device*`, `model_*`, `noise_profile.*`, `raw_noise_estimate.cpp`, `scene_rgb_adapter.*`, `cache_reader.h`, `windows_file_changes.h`.
+  - `domain/effects/` (22): `photo_{atmosphere,defringe,effects,film_optics,local_masks,sharpen_v2,spot_heal}.*`, `noise_model.*`, `{chroma_denoise,wavelet_denoise,wavelet_cache,wavelet_tile,denoise_tiling,eaw_denoise_impl}.h`.
+  - `domain/hdr/` (6): `hdr_detail.h`, `hdr_display.h`, `hdr_look.*`, `hdr_rendering_types.h`, `hdr_pipeline_types.h`.
+- `backends/` (163):
+  - `backends/cpu_hwy/` (10): `simd_hwy.*`, `lut_hwy.*`, `photo_color_hwy.*`, `eaw_hwy.*`, `hdr_hwy.*`.
+  - `backends/gpu/common/` (39): shared GPU interfaces (`photo_gpu.h`, `hdr_gpu.*`, `denoise.*`, `compute_denoise.*`, `eaw_gpu.*`, `lut_gpu*`), allocators/policies (`d3d11_allocator.*`, `dxgi_adapter_policy.*`, `metal_texture_limits.h`, `metal_library_loader.h`), band planners, and shared `*shader*.h`.
+  - `backends/gpu/metal/` (32): `metal_*`, `photo_metal_shaders.h`, `metal_stats.*`.
+  - `backends/gpu/gles/` (23): `gles_*`.
+  - `backends/gpu/d3d11/` (22): `d3d11_*` (excluding `d3d11_allocator.*` in `backends/gpu/common/`).
+  - `backends/ai/` (37): `ai_*`, `dualdn_*`, `ansel_*`, `onnx_graph.*`, `coreml_graph*`, `directml_device*`, `model_*`, `noise_profile.*`, `raw_noise_estimate.cpp`, `scene_rgb_adapter.*`.
+- `pipeline/` (50): `pipeline/sdr/` (36), `pipeline/hdr/` (10), `pipeline/tether/` (4).
 
 ### 2.3 `analog/` Independent Plugin Contract
 
-`lutools/src/analog/` (17 files) remains an independent static `OBJECT`/`STATIC` library built via `lutools/src/analog/CMakeLists.txt` (`RAWLAB_ANALOG_LINKED=1` in `sony2fuji_core_objects`).
+`lutools/src/analog/` (17 files) compiles as an independent static library (`rawlab_analog`) via `lutools/src/analog/CMakeLists.txt` (`RAWLAB_ANALOG_LINKED=1` in `sony2fuji_core_objects`).
 - Allowed headers: `lutools/include/sony2fuji/**`, `lutools/src/base/**`, `lutools/src/backends/gpu/common/**`, and `lutools/src/analog/**`.
-- Exposed entry to `pipeline/`: `analog/analog_engine_entry.h` only (loaded by `pipeline/analog_loader.*` and `pipeline/analog_registry.cpp`).
-- Forbidden: reaching into `platform/`, `codecs/`, `domain/`, `backends/gpu/{metal,gles,d3d11}/`, `backends/ai/`, `backends/cpu_hwy/`, `pipeline/`, `ffi/`, or `cli/`.
+- Sole entry exposed to `pipeline/`: `analog/analog_engine_entry.h` (consumed by `pipeline/sdr/analog_loader.*` and `pipeline/sdr/analog_registry.cpp`).
+- Forbidden: `platform/`, `codecs/`, `domain/`, `backends/{cpu_hwy,ai,gpu/{metal,gles,d3d11}}/`, `pipeline/`, `ffi/`, or `cli/`.
 
 ---
 
-## 3. Decoupling Design (`Sink 1..4` & `PR-6A`/`PR-7` Splits)
+## 3. Decoupling Rationale (`Sink 1..4`)
 
-### 3.1 Sink 1 — GPU Planning & Stats Contracts (`gpu/` -> `base/` & `domain/gpu_plan/`)
+To eliminate all cycles without runtime overhead or duplicate math, four structural sinks were applied:
 
-1. **`gpu_memory_budget.{h,cpp}` + `simulated_vram.h` -> `base/`**:
-   - `base/gpu_memory_budget.h` keeps `struct IDXGIAdapter;` forward declaration under `#if defined(_WIN32)` with zero `<dxgi1_4.h>` or `<wrl/client.h>` includes.
-   - `queryD3D11AdapterMemory(IDXGIAdapter*)` (currently lines 19-22 & DXGI query implementation in `gpu/gpu_memory_budget.cpp`) moves into `backends/gpu/common/dxgi_adapter_policy.cpp` (or `backends/gpu/d3d11/d3d11_adapter_query.cpp`), leaving `base/gpu_memory_budget.cpp` 100% free of GPU SDK headers.
-   - `platform/`, `codecs/`, `domain/`, `backends/`, and `analog/` all include `base/gpu_memory_budget.h` directly.
-2. **`stage_footprint.h` + `chroma_guided_strips.h` -> `domain/gpu_plan/`**:
-   - Pure constexpr tables with zero GPU API dependencies; eliminates `core/gpu_execution_plan.*` and `core/photo_gpu_stages.h` upward edges into `gpu/`.
-3. **`image_stats.{h,cpp}` Split (`base/` vs `backends/gpu/metal/`)**:
-   - `ImageStats` POD struct + `computeImageStatsCPU(...)` move to `base/image_stats.{h,cpp}` (depends solely on `base/pixel_buffer.h` + `base/parallel_pixels.h`).
-   - `MetalImageStatsJob`, `computeImageStatsMetal*`, `encodeImageStatsMetalTexture`, `readImageStatsMetalJob` move to `backends/gpu/metal/metal_stats.h` (implemented in `backends/gpu/metal/metal_stats.mm`).
-   - `ffi/session_render_ffi.cpp` only consumes `ImageStats` POD via `base/image_stats.h`; `ffi/sony2fuji_buffer_c.cpp` calls `base/image_stats.h` for CPU analysis and routes its `computeImageStatsMetal(...)` call through a thin `pipeline/` dispatch helper, removing all `ffi -> gpu` edges.
-
-### 3.2 Sink 2 — `platform/` vs `codecs/` Clean Split
-
-1. **Pure OS & Host Memory Admission stay in `platform/`**:
-   - `file_lock.{h,cpp}`, `utf8_nfc.h`, `hdr_heif.{h,cpp}`, `hdr_heif_color.{h,cpp}` remain in `platform/`.
-   - Extract `formatMemoryUnit`, `formatMemoryPair`, `hdr::Error`, `throwOutOfMemory`, `admitMemory`, `admitStreamingMemory`, and `availableMemoryTestOverride` from `platform/hdr_image*` into `platform/host_memory_budget.{h,cpp}`; `platform/sdr_memory_admission.h` then includes `platform/host_memory_budget.h` instead of `codecs/hdr_image.h`.
-2. **Image/Container Codecs relocate to `codecs/`**:
-   - `display_image.h`, `display_image.cpp`, `display_image_windows.cpp`, `hdr_image.h`, `hdr_image_apple.mm`, `hdr_image_portable.cpp`, `hdr_metadata.{h,cpp}` move into `codecs/`.
-   - Move `HDRQuality` and `HDRImagePair` into `base/hdr_types.h`, and move `HDRRowSource` + `openJPEGRows` out of `hdr_stream.h` into `codecs/hdr_jpeg.h` (or `codecs/hdr_row_source.h`). Then `codecs/hdr_image.h`, `codecs/hdr_jpeg.h`, and `codecs/proraw_source.h` depend solely on `base/` and `platform/`, never `domain/` or `pipeline/`.
-   - Decouple `platform/hdr_heif.cpp` from `codecs/hdr_metadata.h` by passing an extracted `base/` EXIF/ICC/XMP metadata POD struct (or relocating `hdr_heif*` to `codecs/` if HEIF codec parsing expands).
-
-### 3.3 Sink 3 — `analog/` Decoupling from `gpu/` Internals
-
-1. Relocate `gpu/d3d11_allocator.{h,cpp}` and `gpu/metal_texture_limits.h` into `backends/gpu/common/`.
-2. Update `analog/gpu/d3d11_analog.cpp` to include `"backends/gpu/common/d3d11_allocator.h"` (retaining `d3d11CreateBuffer`, `d3d11CreateTexture2D`, `d3d11CreateTexture3D` calls required by `scripts/ci/test_d3d11_vram_allocator.py`) and `analog/gpu/metal_analog.mm` to include `"backends/gpu/common/metal_texture_limits.h"`.
-3. In `lutools/src/analog/CMakeLists.txt` (`PR-6A`/`PR-7`), remove the `../gpu/d3d11_allocator.cpp` & `../gpu/gpu_memory_budget.cpp` reach-around `target_sources` and `target_include_directories(... "..")`. Instead, link/consume a small `rawlab_gpu_common` `OBJECT`/`STATIC` library providing `base/gpu_memory_budget.cpp` + `backends/gpu/common/d3d11_allocator.cpp`, and expose include paths strictly to `lutools/include/`, `lutools/src/base/`, and `lutools/src/backends/gpu/common/`.
-
-### 3.4 Sink 4 — Dual-Target Math Split, Dead Include Removal & `pipeline/` Facades
-
-1. **Dead Include Removal (`PR-6A`/`PR-7` ONLY — untouched in `PR-0`)**:
-   - Remove unused `#include "core/pipeline_runtime.h"` in `gpu/metal_photo.mm:28` (and unused `#include "core/photo_pipeline_stages.h"` in `gpu/gles_photo.cpp:13`).
-2. **Dual-Target CPU+Shader Math Split**:
-   - Extract pure inline C++/Metal/HLSL/GLSL math bodies from `gpu/photo_log_shader.h` -> `domain/color/photo_log_math.h`, `gpu/photo_tone_curve_shader.h` -> `domain/tone/photo_tone_curve_math.h`, and `gpu/photo_tone_shader.h` -> `domain/tone/photo_tone_math.h`.
-   - `domain/color/color_converter.cpp`, `domain/color/photo_lut.h`, `domain/effects/photo_local_masks.cpp`, and `pipeline/photo_pipeline_post_look.cpp` include the `domain/` math headers; `backends/gpu/common/*_shader.h` `#include` those same `domain/` math headers so single-source math is preserved.
-3. **`pipeline/` Dispatch & `ffi/` Facades**:
-   - Move `pipeline_*.cpp`, `pipeline_runtime.h`, `pipeline_*_cache.h`, `photo_pipeline_*`, `hdr_pipeline.*`, `hdr_stream.*`, `gpu_admission.*`, and GPU-dispatching implementations (`chroma_denoise.cpp`, `noise_aware_sharpen.cpp`, `wavelet_denoise.cpp`, `hdr_detail.cpp`, `hdr_display.cpp`, `hdr_rendering.cpp`) into `pipeline/`.
-   - Extract pure HDR recipe/ROI parameter structs (`HDRToneOptions`, `HDRColorOptions`, `HDRRenditionOptions`, `HDRRenderOptions`, `HDRRoiSpec`) out of `hdr_rendering.h` / `hdr_pipeline.h` into `domain/hdr/hdr_rendering_types.h` (and `hdr_gpu.h` uses `domain/hdr/hdr_rendering_types.h`), resolving `backends/gpu/common/hdr_gpu.h`, `domain/recipe/edit_recipe_params.h`, and `domain/color/hsl_probe.cpp`.
-   - Add `pipeline/gpu_capabilities.{h,cpp}` and `pipeline/hdr_gpu_facade.{h,cpp}` so `ffi/capabilities_ffi.cpp` and `ffi/sony2fuji_hdr.cpp` never include `backends/gpu/*`.
-4. **`PR-6A` `raw_processor.cpp` & `cpu_hwy` Boundary Cleanups**:
-   - Split post-demosaic DSP calls (`capture_sharpening`, `dual_demosaic_weight`, `white_balance`, `photo_rendering::sceneExposureEV`) out of `codecs/raw_processor.cpp` into `pipeline/pipeline_raw.cpp` (or sink pure gain math to `base/`), eliminating `codecs -> domain`.
-   - Sink stateless SIMD strip/row-convolution primitives (`simd_float.h`, `simd_hwy.{h,cpp}`, `hdr_hwy.{h,cpp}` or a `base/simd_ops.h` abstraction) to `base/` (or dispatch via `pipeline/`) so `codecs/` (`rendered_dng.cpp`, `hdr_jpeg.cpp`) and `domain/` (`photo_atmosphere.cpp`, `photo_defringe.cpp`, `photo_sharpen_v2.cpp`, `bsh_diagnostics.cpp`, `hdr_resample.h`) carry zero `-> backends/cpu_hwy/` edges.
-
-### 3.5 Complete Transitional Baseline Exceptions (36 Edges on `d3d64356f`)
-
-`lutools/tools/verify_arch_dag_map.py` accounts for exactly these 36 baseline `#include` edges (and fails non-zero on any other upward/forbidden edge):
-- **Sink 2 (`platform -> codecs`, 4)**: `platform/hdr_heif.h -> hdr_image.h`, `platform/hdr_heif_color.cpp -> hdr_image.h`, `platform/hdr_heif.cpp -> hdr_metadata.h`, `platform/sdr_memory_admission.h -> hdr_image.h`.
-- **Sink 4 dead includes (`gpu -> pipeline`, 2)**: `gpu/metal_photo.mm:28 -> pipeline_runtime.h`, `gpu/gles_photo.cpp:13 -> photo_pipeline_stages.h`.
-- **Sink 4 dual-target math (`domain -> gpu`, 4)**: `color_converter.cpp -> photo_log_shader.h`, `photo_lut.h -> photo_log_shader.h`, `photo_local_masks.cpp -> photo_tone_curve_shader.h` & `photo_tone_shader.h`.
-- **Sink 4 `ffi -> gpu` (4)**: `capabilities_ffi.cpp -> photo_gpu.h`, `gles_photo.h`, `d3d11_photo.h`; `sony2fuji_hdr.cpp -> hdr_gpu.h`.
-- **HDR types/stream split (`gpu/domain/codecs -> pipeline`, 9)**: `hdr_gpu.h -> hdr_rendering.h`, `hdr_image.h -> hdr_rendering.h` & `hdr_stream.h`, `hdr_jpeg.h -> hdr_rendering.h`, `hdr_jpeg.cpp -> hdr_stream.h`, `proraw_source.h -> hdr_stream.h`, `hsl_probe.cpp -> hdr_rendering.h`, `edit_recipe_params.h -> hdr_pipeline.h` & `hdr_rendering.h`.
-- **RAW/Codec -> Domain split (`codecs -> domain`, 6)**: `raw_processor.cpp -> {photo_rendering.h, white_balance.h, capture_sharpening.h, dual_demosaic_weight.h}`, `raw_processor_dual.h -> dual_demosaic_weight.h`, `hdr_jpeg.cpp -> hdr_resample.h`.
-- **Stateless SIMD / CPU-Hwy split (`codecs/domain -> backends/cpu_hwy`, 7)**: `rendered_dng.cpp -> simd_float.h`, `photo_atmosphere.cpp -> simd_float.h`, `photo_defringe.cpp -> simd_float.h`, `photo_sharpen_v2.cpp -> simd_float.h`, `bsh_diagnostics.cpp -> simd_float.h`, `hdr_jpeg.cpp -> hdr_hwy.h`, `hdr_resample.h -> hdr_hwy.h`.
+1. **Sink 1 — GPU Planning & Stats (`gpu/` -> `base/` & `domain/gpu_plan/`)**:
+   - `gpu_memory_budget.{h,cpp}` and `simulated_vram.h` moved to `base/` with `struct IDXGIAdapter;` forward-declared only; DXGI adapter querying lives in `backends/gpu/common/dxgi_adapter_policy.cpp`.
+   - Pure constexpr footprint tables (`stage_footprint.h`, `chroma_guided_strips.h`) moved to `domain/gpu_plan/`.
+   - `ImageStats` POD and `computeImageStatsCPU` moved to `base/image_stats.{h,cpp}`; Metal stats kernels split to `backends/gpu/metal/metal_stats.{h,mm}`.
+2. **Sink 2 — `platform/` vs `codecs/` Separation**:
+   - Pure OS/host admission (`file_lock.*`, `utf8_nfc.h`, `host_page_size.h`, `host_memory_budget.*`, `sdr_memory_admission.h`) stays in `platform/`.
+   - Container codecs (`display_image*`, `hdr_image*`, `hdr_heif*`, `hdr_metadata.*`, `hdr_jpeg.*`, `hdr_row_source.h`) live in `codecs/`; shared PODs (`hdr_types.h`, `geometry_types.h`, `hdr_sdr_bridge.*`) sank to `base/`.
+3. **Sink 3 — `analog/` Isolation**:
+   - `d3d11_allocator.{h,cpp}` and `metal_texture_limits.h` live in `backends/gpu/common/`; `lutools/src/analog/CMakeLists.txt` consumes `rawlab_gpu_common` (`base/gpu_memory_budget.cpp` + `backends/gpu/common/d3d11_allocator.cpp`) with include roots restricted to `include/`, `base/`, and `backends/gpu/common/`.
+4. **Sink 4 — Dual-Target Math, Dispatch Facades & SIMD Abstraction**:
+   - Shared CPU/GPU inline math lives once in `domain/color/photo_log_math.h`, `domain/tone/photo_tone_curve_math.h`, and `domain/tone/photo_tone_math.h`, included by both `domain/` and `backends/gpu/common/*_shader.h`.
+   - Pure SIMD dispatch headers (`simd_ops.h`, `simd_float.h`, `hdr_simd_ops.h`) live in `base/` and are implemented by `backends/cpu_hwy/`, eliminating `codecs/domain -> backends/` edges.
+   - `pipeline/sdr/gpu_capabilities.{h,cpp}` and `pipeline/hdr/hdr_gpu_facade.{h,cpp}` wrap GPU queries for `ffi/` so `ffi/` never includes `backends/gpu/`.
 
 ---
 
-## 4. Complete File-by-File `git mv` Mapping Table (426 Files)
+## 4. Complete File-by-File Bijection Table (508 Files)
 
-Every file currently under `lutools/src/` (425 code files + `analog/CMakeLists.txt` = 426 files) is mapped below 1-to-1.
+Every file under `lutools/src/` (507 C/C++/ObjC++ files + `analog/CMakeLists.txt` = 508 files) is mapped below 1-to-1 and checked by `python3 lutools/tools/verify_arch_dag_map.py --strict`.
 
 | Current Path | Target Path | Layer | Notes |
 | --- | --- | --- | --- |
@@ -671,65 +636,12 @@ Every file currently under `lutools/src/` (425 code files + `analog/CMakeLists.t
 
 ---
 
-## 5. Complete Path-Sync Inventory (`PR-6A` & `PR-7` Lockstep Updates)
+## 5. Synchronized Consumers & CI Enforcement
 
-When `PR-6A` and `PR-7` execute the physical `git mv` of `lutools/src/`, every consumer below MUST be updated in the same PR so CI contracts, generators, native builds, and cross-platform tests remain green.
+All build systems, generators, and contract suites are aligned to the 8-layer `lutools/src/` layout and guarded in CI:
 
-### 5.1 `scripts/ci/` Contract & Governance Scripts (18+ Files)
-
-| Script | Coupled Symbols / Hardcoded Paths | Required Sync Action (`PR-6A` / `PR-7`) |
-| --- | --- | --- |
-| `scripts/ci/test_d3d11_shader_ceilings.py` | `PRODUCTION_SOURCES` (`d3d11_{photo,denoise,hdr}.cpp`, `analog/gpu/d3d11_analog.cpp`), `COMPILER_SOURCES` (`d3d11_shader_cache.h`), `D3D11_PHOTO_SHADER`, `HDR_COMMON_SHADER`, `HDR_DIALECT_SHADERS`, `SCANNED_TREES` | Update `lutools/src/gpu/*` -> `lutools/src/backends/gpu/{common,d3d11,metal,gles}/*` (keep `analog/gpu/` unchanged). |
-| `scripts/ci/test_d3d11_vram_allocator.py` | `ALLOCATOR` (`lutools/src/gpu/d3d11_allocator.cpp`), `ROUTED_BACKENDS` (`d3d11_{photo,hdr,denoise}.cpp`, `analog/gpu/d3d11_analog.cpp`), `test_texture3d_wrapper_is_used` | Update `ALLOCATOR` -> `backends/gpu/common/d3d11_allocator.cpp` and `ROUTED_BACKENDS` -> `backends/gpu/d3d11/*`. |
-| `scripts/ci/test_metal_precompile.py` | Invokes `lutools/cmake/generate_metal_libraries.py` and checks `lutools/CMakeLists.txt` Metal `DEPENDS` block | Keep Metal `DEPENDS` paths in `lutools/CMakeLists.txt` synced to `src/backends/gpu/{common,metal}/*shader*.h`. |
-| `scripts/ci/test_input_format_parity.py` | `read_repo_text("lutools/src/core/diagnostics.cpp")`, `"lutools/src/core/raw_focus_point.cpp"`, `"lutools/src/platform/display_image_windows.cpp"`, `"lutools/src/cli/agent_commands.cpp"` | Update to `domain/store/diagnostics.cpp`, `domain/geometry/raw_focus_point.cpp`, `codecs/display_image_windows.cpp` (`cli/agent_commands.cpp` unchanged). |
-| `scripts/ci/test_tlv_tag_tables.py` | `CPP_HEADER = ROOT / "lutools/src/core/params_binary_tlv.h"` | Update to `lutools/src/domain/recipe/params_binary_tlv.h`. |
-| `scripts/ci/test_abi_header_freeze.py` | `PIPELINE_AI_CPP = ROOT / "lutools/src/core/pipeline_ai.cpp"` | Update to `lutools/src/pipeline/pipeline_ai.cpp`. |
-| `scripts/ci/test_mcp_protocol_contract.py` | `"lutools/src/core/edit_store_sqlite.cpp"` (locking audit), `CLI_AGENT_CPP` (`lutools/src/cli/agent_commands.cpp`) | Update `edit_store_sqlite.cpp` -> `lutools/src/domain/store/edit_store_sqlite.cpp`. |
-| `scripts/ci/test_cli_layering.py` | `FORBIDDEN_PRIVATE_PREFIXES = ("core/", "platform/", "gpu/", "ffi/")` | Expand to `("base/", "platform/", "codecs/", "domain/", "backends/", "analog/", "pipeline/", "ffi/", "core/", "gpu/", "ai/")`. |
-| `scripts/ci/test_single_param_channel.py` | `"lutools/src/cli"` allow-list & mutation test path (`agent_commands.cpp`) | Keep `lutools/src/cli` unchanged; verify after any `agent_commands` split. |
-| `scripts/ci/test_a6_license_audit.py` | Audits `Shared/AnalogAssets`, `tools/film-data/`, `Shared/strings/` | No `lutools/src/` path coupling; verify clean pass alongside `test_analog_open_source.py`. |
-| `scripts/ci/test_analog_open_source.py` | Scans `lutools/src/` text files and checks `add_subdirectory(src/analog)` + `RAWLAB_ANALOG_LINKED=1` in `lutools/CMakeLists.txt` | Keep `src/analog` static wiring intact in `lutools/CMakeLists.txt` and `analog/CMakeLists.txt`. |
-| `scripts/ci/affected_platforms.py` | `D3D11_BUILD_INPUT_PREFIXES` (`lutools/src/core/`, `lutools/src/gpu/`, `lutools/src/analog/gpu/`), `D3D11_SHADER_DIRECTORIES` (`lutools/src/gpu`, `lutools/src/analog/gpu`) | Update to `lutools/src/{base,platform,codecs,domain,backends,pipeline,ffi}/`, `lutools/src/backends/gpu/{common,d3d11}`, and `lutools/src/analog/gpu`. |
-| `scripts/ci/test_affected_platforms.py` | Hardcoded fixture paths `lutools/src/core/*`, `lutools/src/gpu/*`, `lutools/src/ai/*`, `lutools/src/analog/gpu/*` | Sync test fixture paths to new 8-layer paths (`pipeline/pipeline.cpp`, `backends/gpu/d3d11/d3d11_photo.cpp`, `backends/ai/directml_device.cpp`, etc.). |
-| `scripts/ci/test_mutation_anchors.py` | Copies `lutools/src/cli/` for CLI mutation tests; guards `scripts/ci/` contract tests | Update only if `cli/` helper filenames change; add `test_architecture_boundaries.py` anchor in `PR-2`/`PR-6A`. |
-| `scripts/ci/test_native_cache.py` | `self.assertNotIn("lutools/src/core/raw_processor.cpp", inputs)` | Update assertion to `"lutools/src/codecs/raw_processor.cpp"`. |
-| `scripts/ci/check_ctest_inventory.py` | Scans `lutools/tests/*.cpp` (no `lutools/src/` hardcoded path, enforces CTest registration) | Keep `lutools/tests/` `.cpp`/`.mm` inventory synced if any GPU/core test files are added/split. |
-| `scripts/ci/test_cpp_portability_guards.py` | Scans `lutools/tests/` `#ifdef SONY2FUJI_ENABLE_METAL` guards | No `lutools/src/` path coupling; ensure test `#include` updates preserve portability guards. |
-| `scripts/ci/test_repo_governance_hygiene.py` | Syncs `.github/CODEOWNERS` & `.github/PULL_REQUEST_TEMPLATE.md` (`CODEOWNERS` retired in `PR-2`) | Update `CODEOWNERS` `/lutools/src/gpu/*shader*` if not yet retired, or retired via `PR-2` before `PR-6A`. |
-
-### 5.2 `lutools/` Build, CMake, Shaders & Tests
-
-| File / Area | Coupled Paths / Symbols | Required Sync Action (`PR-6A` / `PR-7`) |
-| --- | --- | --- |
-| `lutools/CMakeLists.txt` | `rawlab_cpu_executor` (`src/core/cpu_executor.cpp`), `CORE_SOURCES` (`src/core/*`, `src/platform/*`, `src/gpu/*`, `src/ffi/*`), `RAWLAB_ARG_SOURCES MATCHES` regex (`L63`), Metal `DEPENDS` (`src/gpu/*shader*.h`, `L288-304`), `metal_*.mm` `COMPILE_FLAGS`, `d3d11_*.cpp`, `gles_*.cpp`, `noise_aware_sharpen.cpp` & `hdr_display.cpp` `-ffp-contract=off` | Update all source/header paths to `{base,platform,codecs,domain/*,backends/{cpu_hwy,gpu/*},pipeline,ffi}/...`; update `L63` regex to `src/(base|platform|codecs|domain|backends|pipeline)/`. |
-| `lutools/cmake/ai-denoise.cmake` | `src/ai/*.cpp` and `src/ai/coreml_graph.mm` (`rawlab_dualdn_core`, `rawlab_dualdn_runtime`) | Update `src/ai/...` -> `src/backends/ai/...`. |
-| `lutools/cmake/generate_metal_libraries.py` | `write_stub_cpp` & `write_library_cpp` emit `#include "gpu/metal_embedded_libraries.h"`; invokes `tools/dump_metal_shaders.cpp` | Update `#include` to `"backends/gpu/metal/metal_embedded_libraries.h"`. |
-| `lutools/tools/dump_metal_shaders.cpp` | `#include "gpu/*shader*.h"` (10 headers) | Update to `"backends/gpu/metal/*"` and `"backends/gpu/common/photo_film_optics_shader.h"`. |
-| `lutools/tools/lut_contract_probe.cpp` | `#include "core/photo_lut_contract.h"` (`L2`) | Update to `"domain/color/photo_lut_contract.h"`. |
-| `lutools/src/analog/CMakeLists.txt` | `WIN32` reach-around `../gpu/d3d11_allocator.cpp`, `../gpu/gpu_memory_budget.cpp`, `target_include_directories(..)` | Consume `rawlab_gpu_common` (`base/gpu_memory_budget.cpp` + `backends/gpu/common/d3d11_allocator.cpp`) with include dirs restricted to `include/`, `base/`, `backends/gpu/common/`. |
-| `lutools/tests/check_gles_shader.py` & `test_check_gles_shader.py` & `gles_shader_source.cpp` | `CPP_LITERAL_PROGRAMS`, `FILTER_PROGRAMS`, `SHADER_SOURCE_HELPERS`, `VARIABLE_CALLS`, `SHARED_PREAMBLES` (`src/gpu/gles_*.cpp`, `src/gpu/gles_*_shader.h`, `src/gpu/gles_program_cache.h`) | Update `src/gpu/...` -> `src/backends/gpu/gles/...` and `src/backends/gpu/common/gles_...` (exact path per `gles_photo_shader.h` in `gles/`). |
-| `lutools/tests/analog_engine_validate_shaders.py` | Validates `lutools/src/analog/gpu/*` and `lutools/src/gpu/*` shader headers | Update `src/gpu/` references -> `src/backends/gpu/`. |
-| `lutools/tests/hdr_codec/CMakeLists.txt` & `lutools/tests/hdr_codec/run.py` | `../../src/core/{hdr_*,jpeg_mpf,proraw_source,tiff_ifd,...}` and `../../src/platform/{hdr_*,file_lock}` | Update paths to `../../src/{base,platform,codecs,domain/hdr,pipeline}/...`. |
-| `lutools/tests/*.{cpp,mm,h}` | Direct `#include "core/..."`, `"gpu/..."`, `"platform/..."`, `"ai/..."` across ~130 test files | Update `#include` paths (or provide transitional forwarding/rewrites in `PR-6A`/`PR-7`). |
-
-### 5.3 Spec Generators, Release Gates, Native Shells & E2E Perf
-
-| Consumer | Coupled Paths / Symbols | Required Sync Action (`PR-6A` / `PR-7`) |
-| --- | --- | --- |
-| `scripts/specs/generate.py` | `CPP_CORE_REL = "lutools/src/core/adjustment_field_spec.generated.h"` + `(root / "lutools/src/core").is_dir()` (`L21, L1499`) | Update to `"lutools/src/domain/recipe/adjustment_field_spec.generated.h"` and check `lutools/src/domain/recipe`. |
-| `scripts/specs/generate_agent_policy.py` | `CPP_REL = "lutools/src/core/agent_policy.generated.h"` (`L16`) | Update to `"lutools/src/domain/recipe/agent_policy.generated.h"`. |
-| `scripts/release/tests/test_gate_windows_vram.py` | `SIMULATED_VRAM_H = ROOT / "lutools/src/gpu/simulated_vram.h"` (`L16`) | Update to `ROOT / "lutools/src/base/simulated_vram.h"`. |
-| `RawLabWindows/native/CMakeLists.txt` | `set_property(SOURCE "${REPO}/lutools/src/core/raw_processor.cpp" ...)` (`L42`) | Update to `"${REPO}/lutools/src/codecs/raw_processor.cpp"`. |
-| `RawLabWindows/Rendering/HDR/CMakeLists.txt` | `lutools/src/gpu/d3d11_allocator.cpp`, `lutools/src/gpu/gpu_memory_budget.cpp` (`L2-3`) | Update to `backends/gpu/common/d3d11_allocator.cpp` & `base/gpu_memory_budget.cpp`. |
-| `RawLabWindows/tests/native/d3d11/CMakeLists.txt` | 20+ explicit `lutools/src/{core,gpu}/...` source paths + `target_include_directories` | Update all source entries to `{base,domain/*,backends/gpu/{common,d3d11},pipeline}/...`. |
-| `RawLabWindows/tests/native/denoise_probe.cpp` | Legacy relative include `../../../lutools/src/ffi/sony2fuji_c.cpp` | Verify/sync if probe still compiled on Windows. |
-| `RawLabAndroid/app/build.gradle.kts` | 50+ `File(repoRoot, "lutools/src/{core,platform,gpu}/...")` entries | Update all entries to `{base,platform,codecs,domain/*,backends/gpu/{common,gles},pipeline}/...`. |
-| `RawLabAndroid/app/src/main/cpp/{CMakeLists.txt,jni_sdr.cpp,png16_color.h}` | `#include "../../../../../lutools/src/core/{file_path.h,raster_icc_color.h}"` | Update to `codecs/file_path.h` & `codecs/raster_icc_color.h`. |
-| `RawLabAndroid/tests/{check-cpu-build.py,test_check_cpu_build.py,gles-lut.sh,jni-session-lock.sh,ndk-targets/CMakeLists.txt,host_jni/libraw/libraw_types.h}` | Explicit `lutools/src/{core,gpu}/...` compile paths (`wavelet_denoise.cpp`, `gles_lut.cpp`, `gles_photo.cpp`, `cpu_executor.cpp`, `gpu_memory_budget.cpp`, `file_detect.cpp`, etc.) | Update every path to `{base,codecs,domain/*,backends/gpu/{common,gles},pipeline}/...`. |
-| `RawLabAndroid/app/src/main/java/com/rawlab/android/engine/NativeMemoryHintBridge.kt` & `AdjustmentPresetStoreTest.kt` | Comments referencing `lutools/src/gpu/gpu_memory_budget.cpp` & `lutools/src/platform/file_lock.cpp` | Refresh doc comment in `NativeMemoryHintBridge.kt` (`base/gpu_memory_budget.cpp`). |
-| `RawLabMac/tests/{dcp-compiler,folder-drop,mac-inspection-suite}.sh` | Direct clang++ compiles of `lutools/src/core/file_detect.cpp` and `$ROOT/lutools/src/$source.cpp` | Update `core/file_detect.cpp` -> `codecs/file_detect.cpp` and `$source` list to new subdirs. |
-| `RawLab/tests/{edit-memory,ios-inspection-suite,snapshot-reference,system-open,viewing-canvas,xmp-import,lib/ios-harness}.sh` | Direct clang++ compiles of `lutools/src/core/file_detect.cpp` and `$ROOT/lutools/src/$source.cpp` | Update `core/file_detect.cpp` -> `codecs/file_detect.cpp` and `$source` list to new subdirs. |
-| `Shared/RawLabKit/MetalTextureLimits.swift` | Doc comment (`L9`) referencing `lutools/src/gpu/metal_texture_limits.h` | Refresh doc comment to `lutools/src/backends/gpu/common/metal_texture_limits.h`. |
-| `tests/e2e_perf/{bench/build_bench.sh,catalog.py,config.py,suites/suite_tier*.py}` | Reads/checks `lutools/src/core`, `lutools/src/gpu/{metal_photo.mm,metal_stats.mm}`, `lutools/src/ai/*`, `cpu_executor.h`, `simd_hwy.cpp`, `hdr_rendering.cpp`, `bsh_diagnostics.cpp` | Update all paths to `{base,domain/*,backends/{cpu_hwy,gpu/*,ai},pipeline}/...`. |
-| `.github/CODEOWNERS` | Protects `/lutools/src/gpu/*shader*` | Retired in `PR-2` (replaced by `R-GOV-1`); if still active before `PR-6A`, keep glob aligned. |
+- **DAG & Boundary Gates (`R-ROT-2`)**: `lutools/tools/verify_arch_dag_map.py --strict` and `scripts/ci/test_architecture_boundaries.py` enforce 100% file bijection and zero upward/cyclic `#include` edges, plus `experiments/` isolation and single-source math.
+- **Directory & File-Size Gates (`R-ROT-4` / `R-ROT-1`)**: `scripts/ci/test_directory_topology.py` caps directories at 40 direct files, and `scripts/ci/test_source_size_ratchet.py` caps source files at 800 lines and functions at 150 lines.
+- **Layering & Shader Guards**: `scripts/ci/test_cli_layering.py` prevents `lutools/src/cli/` from including private `lutools/src/{base,platform,codecs,domain,backends,analog,pipeline,ffi}/` headers; `scripts/ci/test_d3d11_shader_ceilings.py`, `scripts/ci/test_d3d11_vram_allocator.py`, `scripts/ci/test_metal_precompile.py`, `lutools/tests/check_gles_shader.py`, and `lutools/tests/analog_engine_validate_shaders.py` enforce backend shader contracts under `lutools/src/backends/gpu/{common,metal,gles,d3d11}/` and `lutools/src/analog/gpu/`.
+- **High-Risk Governance (`R-GOV-1`)**: Changes to shader headers, public C ABI headers, and CI contract ratchets are protected by `scripts/ci/high_risk_paths.py` and `scripts/ci/test_contract_monotonicity.py`.
+- **Cross-Platform Builds**: `lutools/CMakeLists.txt`, `lutools/cmake/ai-denoise.cmake`, `lutools/src/analog/CMakeLists.txt`, `RawLabWindows/native/CMakeLists.txt`, `RawLabWindows/Rendering/HDR/CMakeLists.txt`, `RawLabAndroid/app/build.gradle.kts`, and `scripts/specs/generate*.py` consume the 8-layer paths directly.

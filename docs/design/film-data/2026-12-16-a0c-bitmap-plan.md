@@ -1,8 +1,8 @@
-# A0c 位图图表数字化采样方案（待审批，未执行）
+# A0c 位图图表数字化采样规格
 
 - **日期**：2026-12-16
-- **前置依赖**：A0a（已合入）与 A0b（10 份矢量手册已完成数字化与交叉核对）
-- **状态**：**仅设计方案，等待用户批准后再启动 A0c 实现**
+- **状态**：**已实施落地**（实现见 `tools/film-data/film_data/bitmap.py` 与 `bitmap_extract.py`，配套单测在 `tools/film-data/tests/`，并已产出对应 `tools/film-data/data/*.json`）。下文保留四类位图数据源的采样设计、DPI 容差模型与数据源约定。
+- **前置依赖**：A0a 与 A0b（矢量手册数字化与交叉核对）
 - **许可与合规红线**：
   - 仅使用 MIT / BSD / Apache-2.0 协议的依赖：`pdfminer.six`（MIT）、`Pillow`（HPND/MIT-like）、`numpy`（BSD）、`scipy`（BSD）、`scikit-image`（BSD）；**严禁使用 PyMuPDF（AGPL）**。
   - **严禁**引用 `spektrafilm`（`agx-emulsion`）、SMPTE ST 2065 APD/ADX 或 `fispec` 数值作为数据来源。
@@ -125,6 +125,3 @@ A0c 覆盖 **11 份纯位图手册 + 1 份混合手册（`fujifilm-af3-036e` 的
    - 与 `alcedo-film-lab`、`spectral_film_lut` 比对 Vision3 50D/200T/250D/500T、2383、Velvia 50、Provia 100F、Acros 100 II 等。
    - **额外矢量旧版交叉核对**：使用已缓存在 `.cache/shared/film-data/pdfs/` 的 2015 年 Vision3 矢量手册及 2010 年 Ilford HP5+/Delta 400 矢量手册作为**纯交叉核对参照系**（仅报告差异，严禁将 2010/2015 矢量数据替代 2018/2026 权威数据源）。若 2026/2018 位图与 2015/2010 矢量在有效区内偏差超出密度 `0.05` 或对数感光度 `0.10`，逐项人工核查是否为版本修订差异或提取偏差。
 3. **单测覆盖**：围绕 Group 1–4 合成带 JPEG 压缩/网格交叉/分色蒙版/600 DPI 虚线骨架的测试图像，确保每个分支均可稳定回归测试。
-4. **待用户决策确认项**：
-   - 确认是否批准以上 Group 1–4 提取方案与 `pdf-bitmap` 独立容差策略；
-   - 确认 Crystal Archive Type CA 特征曲线在 A0c 留空、延后至 A1 用显式 `inferred_rules` 处理。

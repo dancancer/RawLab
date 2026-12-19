@@ -1,5 +1,7 @@
 # Native CUBE/VLT color contracts
 
+> **Implementation**: Contract parser, compatibility inspector, and evaluator in [lut_compatibility.cpp](../../../lutools/src/domain/color/lut_compatibility.cpp), [photo_lut_contract.h](../../../lutools/src/domain/color/photo_lut_contract.h), and [lut_parser.cpp](../../../lutools/src/domain/color/lut_parser.cpp); C ABI in [lut_compatibility_c.cpp](../../../lutools/src/ffi/lut_compatibility_c.cpp); offline CLI in [lutools/lutprep](../../../lutools/lutprep/__main__.py) and [lut_contract_probe.cpp](../../../lutools/tools/lut_contract_probe.cpp).
+
 RawLab converts its input to the LUT author's documented input, evaluates the
 original table, and converts the documented output to display-sRGB. It never
 infers colors from a filename, camera name, `TITLE` or `#LUMIXPHOTOSTYLE`. XMP

@@ -1,5 +1,7 @@
 # RUM 基础统计与功能打点
 
+> **权威实现**：客户端统一开关与传输层位于 [RUMConfiguration.swift](../../Shared/RawLabKit/Diagnostics/RUMConfiguration.swift) / [UsageAnalytics.swift](../../Shared/RawLabKit/Diagnostics/UsageAnalytics.swift)、[RumConfiguration.cs](../../RawLabWindows/Core/Diagnostics/RumConfiguration.cs) / [UsageAnalytics.cs](../../RawLabWindows/Core/Diagnostics/UsageAnalytics.cs) 与 [rum-sdk.env](../../RawLabAndroid/scripts/rum-sdk.env)，严禁将统计代码置入 `lutools` C++ 核心。
+
 ## 目标与边界
 
 使用阿里云 CMS2.0 RUM 中国区，统计基本使用量和少量功能使用次数，不做留存、用户画像、广告归因或会话回放。2026-10-16 已用 macOS 官方 SDK 验证大陆电信直连的单条自定义事件进入上海 SLS。该结果不代表所有运营商或四端均已验证。
