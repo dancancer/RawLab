@@ -143,7 +143,10 @@ struct MacAgentTests {
         testKeychainRedactionAndVlmPreconditions()
         try testSharedScopeMetricsFixture()
         try testScopeAnchorIndexSurvivesFailedProbe()
+        try testScopeProbeMatchesCoreCanonicalRadiusAndLuma()
+        try testAgentPolicyMatchesSharedSpec()
         try await testOfflineDarkroomReplayFixture()
+        try await testComputeCurrentAgentScopesOffMainActorAndEpochFence()
         try await testEditorModelAgentTakeoverUndoBaselineAndIpc()
         print("ALL MAC AGENT TESTS PASSED")
     }
@@ -395,6 +398,166 @@ struct MacAgentTests {
         }
         check(metrics.skinAnchor.source == "probe_sample" && metrics.skinAnchor.anchorIndex == 1,
               "skin anchor_index is the caller's probe index after a failed probe (got \(metrics.skinAnchor.source) \(metrics.skinAnchor.anchorIndex))")
+    }
+
+    static func testScopeProbeMatchesCoreCanonicalRadiusAndLuma() throws {
+        let size = 401 // round(0.015 * 401) = 6 -> 13x13 = 169 samples (vs 3x3 = 9)
+        var pixels = [UInt8](repeating: 255, count: size * size * 4)
+        for y in 0..<size {
+            for x in 0..<size {
+                let off = (y * size + x) * 4
+                let inCenter3x3 = (199...201).contains(x) && (199...201).contains(y)
+                pixels[off] = 0
+                pixels[off + 1] = inCenter3x3 ? 255 : 0
+                pixels[off + 2] = inCenter3x3 ? 0 : 255
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let image = CGImage(
+                  width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32,
+                  bytesPerRow: size * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                  bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue),
+                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+              ),
+              let buffer = ScopesPixelBuffer(cgImage: image) else {
+            throw RenderError.failed("probe parity image creation failed")
+        }
+
+        let anchor = AgentRegionAnchor(id: "center_skin", x: 0.5, y: 0.5, r: 0, g: 0, b: 0, luma: 0, hueDeg: 0, satPct: 0, kind: "skin")
+        let samples = AgentBshAnalyzer.sampleAgentProbes([anchor], in: buffer)
+        check(samples.count == 1, "canonical core probe returns 1 sample")
+        let expectedLuma = 0.7152 * (9.0 / 169.0) + 0.0722 * (160.0 / 169.0)
+        check(abs(samples[0].luma - expectedLuma) < 1e-6, "canonical probe uses 0.015 long-edge box & core Rec.709 luma (got \(samples[0].luma), want \(expectedLuma))")
+        check(samples[0].isSkin, "skin kind propagates to core anchor sample")
+
+        var diag = sony2fuji_bsh_diagnosis()
+        diag.version = SONY2FUJI_BSH_DIAGNOSIS_VERSION
+        diag.struct_size = UInt32(MemoryLayout<sony2fuji_bsh_diagnosis>.size)
+        guard let metrics = AgentBshAnalyzer.deriveMetrics(diagnosis: diag, anchors: samples, rgbBins: nil) else {
+            throw RenderError.failed("deriveMetrics rejected core probe sample")
+        }
+        check(metrics.skinAnchor.source == "explicit_anchor" && metrics.skinAnchor.anchorIndex == 0,
+              "explicit skin anchor yields explicit_anchor on macOS (got \(metrics.skinAnchor.source) \(metrics.skinAnchor.anchorIndex))")
+
+        // Verify parseScopeAnchorRequests honours Windows-compatible schema including invalid/non-object skip.
+        let parsed = AgentBshAnalyzer.parseScopeAnchorRequests(from: [
+            "anchors": [
+                "not-an-object",
+                ["id": "a1", "norm_x": 0.2, "norm_y": 0.3, "kind": "skin"],
+                ["id": "a2", "norm_x": 1.5, "norm_y": -0.2],
+            ]
+        ])
+        check(parsed.count == 2 && parsed[0].id == "a1" && parsed[0].kind == "skin", "parses request anchors with skin kind")
+        check(parsed[1].x == 1.0 && parsed[1].y == 0.0 && parsed[1].kind == "sample", "clamps finite anchor coordinates and defaults kind")
+    }
+
+    static func testAgentPolicyMatchesSharedSpec() throws {
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let specURL = cwd.appendingPathComponent("Shared/specs/agent-policy-v1.json")
+        let root = try JSONSerialization.jsonObject(with: Data(contentsOf: specURL)) as! [String: Any]
+        let conv = root["convergence_policy"] as! [String: Any]
+        let triggers = conv["triggers"] as! [String: Any]
+
+        let expectedRadius = (root["probe_radius_norm"] as! NSNumber).floatValue
+        let expectedMaxPlan = (conv["nominal_max_plan_steps"] as! NSNumber).intValue
+        let expectedMaxConv = (conv["max_auto_convergence_steps"] as! NSNumber).intValue
+        let expectedHi = (triggers["highlight_clip_pct_gt"] as! NSNumber).doubleValue
+        let expectedSat = (triggers["oversat_pct_gt"] as! NSNumber).doubleValue
+
+        check(AgentPolicy.probeRadiusNorm == expectedRadius, "AgentPolicy.probeRadiusNorm matches spec")
+        check(DarkroomAgentOrchestrator.maxReasoningSteps == expectedMaxPlan, "maxReasoningSteps matches spec")
+        check(DarkroomAgentOrchestrator.maxConvergenceSteps == expectedMaxConv, "maxConvergenceSteps matches spec")
+        check(DarkroomAgentOrchestrator.highlightClipThresholdPct == expectedHi, "highlightClipThresholdPct matches spec")
+        check(DarkroomAgentOrchestrator.oversatThresholdPct == expectedSat, "oversatThresholdPct matches spec")
+
+        func makeScopes(hi: Double, sat: Double) -> AgentScopesMetrics {
+            AgentScopesMetrics(
+                highlightClipPct: hi, shadowClipPct: 0, oversatPct: sat, lumaMean: 0.5,
+                dynamicSpread: 0.5, meanSatPct: 20, p95SatPct: 30, castHint: "balanced",
+                skinAnchor: AgentSkinAnchorTelemetry(detected: false, inTargetWindow: true),
+                histogramBins: []
+            )
+        }
+        check(DarkroomAgentOrchestrator.convergenceIssues(for: makeScopes(hi: expectedHi, sat: expectedSat)).isEmpty,
+              "no convergence at exact policy thresholds")
+        check(!DarkroomAgentOrchestrator.convergenceIssues(for: makeScopes(hi: expectedHi + 0.01, sat: expectedSat)).isEmpty,
+              "highlight convergence triggers above policy threshold")
+        check(!DarkroomAgentOrchestrator.convergenceIssues(for: makeScopes(hi: expectedHi, sat: expectedSat + 0.01)).isEmpty,
+              "oversat convergence triggers above policy threshold")
+    }
+
+    @MainActor
+    static func testComputeCurrentAgentScopesOffMainActorAndEpochFence() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-agent-100mp-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let model = EditorModel(
+            lookDirectory: root.appendingPathComponent("Looks"),
+            editDirectory: root.appendingPathComponent("Edits"),
+            batchDirectory: root.appendingPathComponent("Batch"),
+            presetDirectory: root.appendingPathComponent("Presets")
+        )
+
+        // 100 MP DeviceRGB image forces a real sRGB decode + full-image diagnosis (>50 ms).
+        let bigImage: CGImage = try autoreleasepool {
+            let side = 10_000
+            let bytesPerRow = side * 4
+            let totalBytes = bytesPerRow * side
+            guard let raw = calloc(1, totalBytes) else {
+                throw RenderError.failed("100 MP allocation failed")
+            }
+            let data = CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, raw.assumingMemoryBound(to: UInt8.self), totalBytes, kCFAllocatorMalloc)!
+            let provider = CGDataProvider(data: data)!
+            return CGImage(
+                width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+            )!
+        }
+        model.canvasState.result = RenderedImage(
+            image: bigImage, isFullResolution: true, clipping: nil, histogram: [],
+            shadows: nil, highlights: nil, baselineEV: 0, metadataEV: 0,
+            asShotWhiteBalance: nil, supportsRawNoiseReduction: false
+        )
+        defer { model.canvasState.result = nil }
+
+        var finishedBeforeMainTick = true
+        var scopesFinished = false
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let scopesTask = Task { @MainActor in
+            let m = try await model.computeCurrentAgentScopes()
+            scopesFinished = true
+            return m
+        }
+        var tickMs = 0.0
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async {
+                finishedBeforeMainTick = scopesFinished
+                tickMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+                cont.resume()
+            }
+        }
+        let metrics = try await scopesTask.value
+        check(!finishedBeforeMainTick,
+              "100 MP computeCurrentAgentScopes runs off MainActor without blocking main tick (tick=\(String(format: "%.1f", tickMs))ms)")
+        check(metrics.lumaMean == 0.0 && metrics.shadowClipPct == 100.0,
+              "100 MP off-main diagnosis returns valid metrics")
+
+        // Stale epoch fence rejects scopes result if sourceRevision advances mid-flight.
+        let staleTask = Task { @MainActor in
+            try await model.computeCurrentAgentScopes()
+        }
+        await Task.yield()
+        model.sourceRevision = UUID()
+        var caughtStale = false
+        do {
+            _ = try await staleTask.value
+        } catch let err as AgentRpcError where err.code == .busy {
+            caughtStale = true
+        }
+        check(caughtStale, "computeCurrentAgentScopes rejects stale sourceRevision epoch")
     }
 
     static func testOfflineDarkroomReplayFixture() async throws {
@@ -747,6 +910,21 @@ struct MacAgentTests {
         let skinAnchor = (scopesResp["result"] as? [String: Any])?["skin_anchor"] as? [String: Any]
         check(skinAnchor != nil && skinAnchor!.keys.contains("saturation_pct") && skinAnchor!.keys.contains("lightness_pct"),
               "get_scopes skin_anchor includes saturation_pct & lightness_pct")
+
+        let explicitAnchorReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 221, "method": "get_scopes",
+            "params": [
+                "_auth": ["token": server.bearerToken],
+                "window_id": "custom-win-99",
+                "anchors": [
+                    ["id": "sky_explicit", "norm_x": 0.75, "norm_y": 0.25, "kind": "skin"],
+                ],
+            ],
+        ])
+        let explicitAnchorResp = try JSONSerialization.jsonObject(with: await server.processJSONLine(explicitAnchorReq)) as! [String: Any]
+        let explicitSkin = ((explicitAnchorResp["result"] as? [String: Any])?["skin_anchor"] as? [String: Any])
+        check(explicitSkin?["source"] as? String == "explicit_anchor" && (explicitSkin?["anchor_index"] as? Int) == 0,
+              "get_scopes honors request anchors and returns explicit_anchor on macOS (got \(String(describing: explicitSkin)))")
 
         let previewReq = try JSONSerialization.data(withJSONObject: [
             "jsonrpc": "2.0", "id": 23, "method": "render_preview",

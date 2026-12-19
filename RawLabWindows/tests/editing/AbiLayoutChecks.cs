@@ -1474,6 +1474,18 @@ internal static class AbiLayoutChecks
                 ["reserved"] = nameof(Native.AgentScopes.Reserved),
                 ["histogram"] = nameof(Native.AgentScopes.Histogram),
             }),
+        ["sony2fuji_agent_probe_result"] = new(
+            typeof(Native.AgentProbeResult),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.AgentProbeResult.Version),
+                ["struct_size"] = nameof(Native.AgentProbeResult.StructSize),
+                ["sample_count"] = nameof(Native.AgentProbeResult.SampleCount),
+                ["nearest_hsl_channel"] = nameof(Native.AgentProbeResult.NearestHslChannel),
+                ["rgb_8bit"] = nameof(Native.AgentProbeResult.Rgb8Bit),
+                ["reserved"] = nameof(Native.AgentProbeResult.Reserved),
+                ["anchor"] = nameof(Native.AgentProbeResult.Anchor),
+            }),
     };
 
     private static void Check(bool condition, string message)

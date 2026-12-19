@@ -594,6 +594,19 @@ int main() {
             },
         },
         {
+            "sony2fuji_agent_probe_result",
+            sizeof(sony2fuji_agent_probe_result),
+            {
+                ABI_FIELD(sony2fuji_agent_probe_result, version),
+                ABI_FIELD(sony2fuji_agent_probe_result, struct_size),
+                ABI_FIELD(sony2fuji_agent_probe_result, sample_count),
+                ABI_FIELD(sony2fuji_agent_probe_result, nearest_hsl_channel),
+                ABI_FIELD(sony2fuji_agent_probe_result, rgb_8bit),
+                ABI_FIELD(sony2fuji_agent_probe_result, reserved),
+                ABI_FIELD(sony2fuji_agent_probe_result, anchor),
+            },
+        },
+        {
             "sony2fuji_raw_source_info_v1",
             sizeof(sony2fuji_raw_source_info_v1),
             {
