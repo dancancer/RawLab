@@ -376,8 +376,9 @@ struct XmpImportTests {
         check(mixedInspection.report.kind == .parametricPreset, "mixed XMP detected as parametricPreset")
         check(mixedInspection.displayName == "暖调胶片预设", "crs:Name wins for parametric preset")
         check(mixedInspection.report.hasRawOnlyWhiteBalance, "Custom Temperature/Tint marks RAW-only WB")
-        check(mixedInspection.report.localizedWarnings.contains(where: { $0.contains("RAW") }),
-              "RAW-only white balance emits localized warning")
+        check(mixedInspection.report.warningItems.contains { $0.code == "raw_only_white_balance" } &&
+              mixedInspection.report.localizedWarnings.contains(where: { $0.contains("RAW") }),
+              "RAW-only white balance emits structured localized warning")
         check(mixedInspection.report.presetPayload?[.highlights] == .number(0.8),
               "Highlights2012=-80 maps to inverted protocol +0.8")
         check(mixedInspection.report.skippedItems.contains { $0.reason == "unsupported_adobe_camera_profile" && !$0.localizedReason.isEmpty },
@@ -399,7 +400,8 @@ struct XmpImportTests {
               "AdjustmentTransferSummary formats inverted highlights back to +60%")
 
         let dcInspection = try XmpImportNative.inspect(fileAt: dcTitlePreset)
-        check(dcInspection.displayName == "DC Title 预设", "dc:title fallback resolves when crs:Name absent")
+        check(dcInspection.report.dcTitle == "DC Title 预设" && dcInspection.displayName == "DC Title 预设",
+              "dc:title fallback comes from core report when crs:Name absent")
 
         let stemInspection = try XmpImportNative.inspect(fileAt: stemOnlyPreset)
         check(stemInspection.displayName == "FilenameStemLook", "filename stem fallback resolves when crs:Name and dc:title absent")
@@ -435,7 +437,9 @@ struct XmpImportTests {
         let compatConversion = try XmpImportNative.convertEnhancedProfile(fileAt: enhancedRgb)
         check(compatConversion.report.kind == .enhancedProfile, "RGBTable XMP converts as enhancedProfile")
         check(compatConversion.report.cubeContractState == 8, "Converted .cube reports SONY2FUJI_LUT_APPROXIMATE_BASE (8)")
-        check(compatConversion.report.localizedWarnings.count >= 1, "Companion crs:Parameters emits localized warning")
+        check(compatConversion.report.warningItems.contains { $0.code == "enhanced_profile_companion_parameters" } &&
+              compatConversion.report.localizedWarnings.count >= 1,
+              "Companion crs:Parameters emits structured localized warning")
 
         let unconfirmedCube = root.appendingPathComponent("unconfirmed-compat.cube")
         try compatConversion.cubeData.write(to: unconfirmedCube)
