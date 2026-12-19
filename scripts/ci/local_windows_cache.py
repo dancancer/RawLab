@@ -22,12 +22,38 @@ import time
 
 BUCKET_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 COMPLETE_MARKER = ".complete"
-PAYLOAD_DIR = "payload"
+STORE_SUBDIR = "lc"
+PAYLOAD_DIR = "p"
 DEFAULT_KEEP = 2
+REPLACE_RETRY_DELAYS = (0.1, 0.2, 0.4, 0.8, 1.6)
 
 
 def _parse_bool(value: str | None) -> bool:
     return (value or "").strip().lower() in ("1", "true", "yes")
+
+
+def _normalize_key(key: str) -> str:
+    normalized = key.strip()
+    if not normalized:
+        raise ValueError("Cache key must not be empty")
+    return normalized
+
+
+def _win_long_path(path: Path | str) -> str:
+    """Return an extended-length Windows path so >259-char trees survive LongPathsEnabled=0."""
+    text = str(path)
+    if os.name != "nt":
+        return text
+    return _format_win_long_path(text)
+
+
+def _format_win_long_path(text: str) -> str:
+    """Pure Windows extended-length path formatter (testable on any OS)."""
+    if text.startswith("\\\\?\\"):
+        return text
+    if text.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + text[2:]
+    return "\\\\?\\" + text
 
 
 def _require_ci_root(env: dict[str, str]) -> Path:
@@ -42,7 +68,7 @@ def _require_ci_root(env: dict[str, str]) -> Path:
         raise ValueError(
             f"RAWLAB_CI_ROOT must be an existing absolute directory, got: {raw!r}"
         )
-    return root
+    return root.resolve()
 
 
 def _validate_bucket(bucket: str) -> str:
@@ -80,38 +106,54 @@ def _validate_relative_paths(workspace: Path, raw_paths: list[str]) -> list[Path
 
 
 def _entry_digest(key: str) -> str:
-    if not key.strip():
-        raise ValueError("Cache key must not be empty")
-    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(_normalize_key(key).encode("utf-8")).hexdigest()[:16]
 
 
 def _rmtree_force(path: Path) -> None:
-    if not path.exists() and not path.is_symlink():
+    target_str = _win_long_path(path.resolve(strict=False))
+    if not os.path.lexists(target_str):
         return
-    if path.is_file() or path.is_symlink():
+    if os.path.islink(target_str) or not os.path.isdir(target_str):
         try:
-            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+            os.chmod(target_str, stat.S_IWRITE | stat.S_IREAD)
         except OSError:
             pass
-        path.unlink(missing_ok=True)
+        try:
+            os.unlink(target_str)
+        except FileNotFoundError:
+            pass
         return
 
-    def _on_error(func, target, _exc):
+    def _on_error(func, failed_target, _exc):
         try:
-            os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+            os.chmod(failed_target, stat.S_IWRITE | stat.S_IREAD)
         except OSError:
             pass
-        func(target)
+        func(failed_target)
 
     if sys.version_info >= (3, 12):
-        shutil.rmtree(path, onexc=_on_error)
+        shutil.rmtree(target_str, onexc=_on_error)
     else:
-        shutil.rmtree(path, onerror=_on_error)
+        shutil.rmtree(target_str, onerror=_on_error)
+
+
+def _replace_with_retry(src: Path, dst: Path) -> None:
+    src_str = _win_long_path(src.resolve(strict=False))
+    dst_str = _win_long_path(dst.resolve(strict=False))
+    attempts = len(REPLACE_RETRY_DELAYS) + 1
+    for attempt in range(attempts):
+        try:
+            os.replace(src_str, dst_str)
+            return
+        except PermissionError:
+            if attempt >= len(REPLACE_RETRY_DELAYS):
+                raise
+            time.sleep(REPLACE_RETRY_DELAYS[attempt])
 
 
 def _robocopy_threads(env: dict[str, str]) -> int:
     raw = env.get("RAWLAB_CI_JOBS", "").strip()
-    if raw.isdigit():
+    if raw.isascii() and raw.isdigit():
         return max(1, min(16, int(raw)))
     return 8
 
@@ -142,8 +184,8 @@ def _copy_dir(src: Path, dst: Path, env: dict[str, str]) -> None:
             "/NP",
         ]
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-        # Robocopy exit codes 0-7 indicate success; >= 8 indicates failure.
-        if proc.returncode >= 8:
+        # Robocopy exit codes 0-7 indicate success; anything outside [0, 7] is failure.
+        if not (0 <= proc.returncode < 8):
             raise RuntimeError(
                 f"robocopy failed ({proc.returncode}) copying {src} -> {dst}:\n"
                 f"{proc.stdout}\n{proc.stderr}"
@@ -153,18 +195,20 @@ def _copy_dir(src: Path, dst: Path, env: dict[str, str]) -> None:
 
 
 def _copy_entry(src: Path, dst: Path, env: dict[str, str]) -> bool:
-    if not src.exists() and not src.is_symlink():
+    src_str = _win_long_path(src.resolve(strict=False))
+    if not os.path.lexists(src_str):
         return False
-    if src.is_dir() and not src.is_symlink():
+    # Clean any existing destination (directory, read-only file, or symlink) before copying.
+    _rmtree_force(dst)
+    if os.path.isdir(src_str) and not os.path.islink(src_str):
         _copy_dir(src, dst, env)
         return True
     dst.parent.mkdir(parents=True, exist_ok=True)
-    if dst.exists() or dst.is_symlink():
-        dst.unlink()
-    if src.is_symlink():
-        os.symlink(os.readlink(src), dst)
+    dst_str = _win_long_path(dst.resolve(strict=False))
+    if os.path.islink(src_str):
+        os.symlink(os.readlink(src_str), dst_str)
     else:
-        shutil.copy2(src, dst)
+        shutil.copy2(src_str, dst_str)
     return True
 
 
@@ -181,7 +225,7 @@ def _prune_bucket(bucket_dir: Path, keep: int) -> None:
         return
     complete_entries: list[tuple[float, Path]] = []
     for child in bucket_dir.iterdir():
-        if child.name.startswith((".staging-", ".old-")):
+        if child.name.startswith((".s-", ".o-")):
             _rmtree_force(child)
             continue
         marker = child / COMPLETE_MARKER
@@ -206,12 +250,13 @@ def restore_cache(
     cold: bool,
     env: dict[str, str],
 ) -> bool:
+    normalized_key = _normalize_key(key)
     if cold:
         print(f"Local cache ({bucket}): skipping restore for cold build.")
         _write_github_output(env, "cache-hit", "false")
         return False
 
-    entry = ci_root / "local-cache" / bucket / _entry_digest(key)
+    entry = ci_root / STORE_SUBDIR / bucket / _entry_digest(normalized_key)
     marker = entry / COMPLETE_MARKER
     payload = entry / PAYLOAD_DIR
     if not marker.is_file() or not payload.is_dir():
@@ -220,7 +265,7 @@ def restore_cache(
         return False
 
     stored_key = marker.read_text(encoding="utf-8").strip()
-    if stored_key != key:
+    if stored_key != normalized_key:
         print(f"Local cache ({bucket}) key mismatch at {entry}; treating as miss.")
         _write_github_output(env, "cache-hit", "false")
         return False
@@ -257,12 +302,13 @@ def save_cache(
     keep: int,
     env: dict[str, str],
 ) -> bool:
-    bucket_dir = ci_root / "local-cache" / bucket
+    normalized_key = _normalize_key(key)
+    bucket_dir = ci_root / STORE_SUBDIR / bucket
     bucket_dir.mkdir(parents=True, exist_ok=True)
-    digest = _entry_digest(key)
+    digest = _entry_digest(normalized_key)
     entry = bucket_dir / digest
-    staging = bucket_dir / f".staging-{digest}-{os.getpid()}"
-    old = bucket_dir / f".old-{digest}-{os.getpid()}"
+    staging = bucket_dir / f".s-{os.getpid()}"
+    old = bucket_dir / f".o-{os.getpid()}"
 
     _rmtree_force(staging)
     _rmtree_force(old)
@@ -278,15 +324,15 @@ def save_cache(
             print(f"Local cache ({bucket}): no paths existed to save; skipping.")
             _rmtree_force(staging)
             return False
-        (staging / COMPLETE_MARKER).write_text(f"{key}\n", encoding="utf-8")
-        if entry.exists():
-            os.replace(entry, old)
-        os.replace(staging, entry)
+        (staging / COMPLETE_MARKER).write_text(f"{normalized_key}\n", encoding="utf-8")
+        if entry.exists() or entry.is_symlink():
+            _replace_with_retry(entry, old)
+        _replace_with_retry(staging, entry)
     except Exception:
         _rmtree_force(staging)
-        if old.exists() and not entry.exists():
+        if (old.exists() or old.is_symlink()) and not (entry.exists() or entry.is_symlink()):
             try:
-                os.replace(old, entry)
+                _replace_with_retry(old, entry)
             except OSError:
                 pass
         raise

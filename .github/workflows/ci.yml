@@ -651,6 +651,7 @@ jobs:
           }
           $clang = if ($env:CI_RUNNER_ENVIRONMENT -eq 'self-hosted') { $env:RAWLAB_CI_LIBCLANG_DIR } else { "$tools/libclang" }
           if (!(Test-Path "$clang/clang/native/libclang.dll")) {
+            if (Test-Path $clang) { Remove-Item -Recurse -Force $clang }
             python -m pip install --target $clang libclang==18.1.1
             if ($LASTEXITCODE) { throw 'Cannot prepare libclang' }
           }
@@ -1055,6 +1056,7 @@ jobs:
             Invoke-Checked python @('-m', 'pip', 'install', '-r', 'lutools/requirements-lutprep.txt')
             $clang = $env:RAWLAB_CI_LIBCLANG_DIR
             if (!(Test-Path "$clang/clang/native/libclang.dll")) {
+              if (Test-Path $clang) { Remove-Item -Recurse -Force $clang }
               Invoke-Checked python @('-m', 'pip', 'install', '--target', $clang, 'libclang==18.1.1')
             }
             $env:LIBCLANG_PATH = "$clang/clang/native"

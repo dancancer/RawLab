@@ -618,6 +618,35 @@ class WorkflowContractTests(unittest.TestCase):
                     self.assertIn("steps.native-local.outputs.cache-hit == 'true'", cache_hit_expr)
                 self.assertLess(steps.index(restore), steps.index(build))
                 self.assertLess(steps.index(build), steps.index(save))
+                if name == "windows":
+                    local_restores = [s for s in steps if s.get("id") == "native-local"]
+                    self.assertEqual(len(local_restores), 1)
+                    local_restore = local_restores[0]
+                    self.assertEqual(_strip_expr(local_restore["if"]),
+                                     f"runner.environment == 'self-hosted' && {NATIVE_BUILD_IF[name]}")
+                    self.assertNotIn("continue-on-error", local_restore)
+                    self.assertIn("local_windows_cache.py restore", local_restore["run"])
+                    self.assertLess(steps.index(local_restore), steps.index(build))
+                    local_saves = [s for s in steps if "local_windows_cache.py save" in s.get("run", "")]
+                    self.assertEqual(len(local_saves), 1)
+                    local_save = local_saves[0]
+                    self.assertLess(steps.index(build), steps.index(local_save))
+                    local_save_if = _strip_expr(local_save["if"])
+                    base_local_ctx = {
+                        "_success": True,
+                        "runner": {"environment": "self-hosted"},
+                        "needs": {"changes": {"outputs": {"build": "true"}}},
+                        "github": {"repository": "dancancer/RawLab", "event_name": "push", "event": {}},
+                        "steps": {"native-local": {"outcome": "success", "outputs": {"cache-hit": "false"}}},
+                    }
+                    self.assertTrue(_gha_truthy(_eval_gha_expr(local_save_if, base_local_ctx)))
+                    self.assertFalse(_gha_truthy(_eval_gha_expr(local_save_if, {**base_local_ctx, "runner": {"environment": "github-hosted"}})))
+                    self.assertFalse(_gha_truthy(_eval_gha_expr(local_save_if, {**base_local_ctx, "needs": {"changes": {"outputs": {"build": "false"}}}})))
+                    self.assertFalse(_gha_truthy(_eval_gha_expr(local_save_if, {**base_local_ctx, "_success": False})))
+                    self.assertFalse(_gha_truthy(_eval_gha_expr(local_save_if, {
+                        **base_local_ctx,
+                        "steps": {"native-local": {"outcome": "success", "outputs": {"cache-hit": "true"}}},
+                    })))
 
                 extra_restores = [s for s in restores if s is not restore]
                 for extra in extra_restores:
@@ -1043,6 +1072,7 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_fork_pull_requests_never_save_caches(self):
         save_steps = []
+        local_save_steps = []
         for job_name, job in self.workflow["jobs"].items():
             for step in job["steps"]:
                 uses = step.get("uses", "")
@@ -1052,64 +1082,77 @@ class WorkflowContractTests(unittest.TestCase):
                     self.fail(f"{job_name}: {uses} must not configure built-in cache")
                 if uses.startswith("actions/cache/save@"):
                     save_steps.append((job_name, step))
+                if "local_windows_cache.py save" in step.get("run", ""):
+                    local_save_steps.append((job_name, step))
 
         self.assertGreaterEqual(len(save_steps), 12)
+        self.assertEqual(len(local_save_steps), 3)
         base_steps = {
             "assets-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
             "native-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
+            "native-local": {"outcome": "success", "outputs": {"cache-hit": "false"}},
             "dep-archives-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
             "gradle-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
             "pip-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
             "cargo-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
             "x3f-rust-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
+            "x3f-rust-local": {"outcome": "success", "outputs": {"cache-hit": "false"}},
             "swiftpm-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
             "source-archives-cache": {"outcome": "success", "outputs": {"cache-hit": "false"}},
         }
         base_matrix = {"suite": "all"}
-        for job_name, step in save_steps:
-            with self.subTest(job=job_name, step=step.get("name")):
-                expr = _strip_expr(step["if"])
-                fork_ctx = {
-                    "_success": True,
-                    "github": {
-                        "repository": "dancancer/RawLab",
-                        "event_name": "pull_request",
-                        "event": {"pull_request": {"head": {"repo": {"full_name": "contributor/RawLab"}}}},
-                    },
-                    "steps": base_steps,
-                    "matrix": base_matrix,
-                    # Fork runs are always hosted; SwiftPM saves are hosted-only (local slot cache).
-                    "runner": {"environment": "github-hosted"},
-                }
-                deleted_fork_ctx = {
-                    **fork_ctx,
-                    "github": {
-                        "repository": "dancancer/RawLab",
-                        "event_name": "pull_request",
-                        "event": {"pull_request": {"head": {"repo": None}}},
-                    },
-                }
-                internal_pr_ctx = {
-                    **fork_ctx,
-                    "github": {
-                        "repository": "dancancer/RawLab",
-                        "event_name": "pull_request",
-                        "event": {"pull_request": {"head": {"repo": {"full_name": "dancancer/RawLab"}}}},
-                    },
-                }
-                push_ctx = {
-                    **fork_ctx,
-                    "github": {"repository": "dancancer/RawLab", "event_name": "push", "event": {}},
-                }
-                dispatch_ctx = {
-                    **fork_ctx,
-                    "github": {"repository": "dancancer/RawLab", "event_name": "workflow_dispatch", "event": {}},
-                }
-                self.assertFalse(_gha_truthy(_eval_gha_expr(expr, fork_ctx)))
-                self.assertFalse(_gha_truthy(_eval_gha_expr(expr, deleted_fork_ctx)))
-                self.assertTrue(_gha_truthy(_eval_gha_expr(expr, internal_pr_ctx)))
-                self.assertTrue(_gha_truthy(_eval_gha_expr(expr, push_ctx)))
-                self.assertTrue(_gha_truthy(_eval_gha_expr(expr, dispatch_ctx)))
+        base_needs = {"changes": {"outputs": {"build": "true"}}}
+        for kind, target_steps, active_env, inactive_env in (
+            ("hosted", save_steps, "github-hosted", None),
+            ("local", local_save_steps, "self-hosted", "github-hosted"),
+        ):
+            for job_name, step in target_steps:
+                with self.subTest(kind=kind, job=job_name, step=step.get("name")):
+                    expr = _strip_expr(step["if"])
+                    fork_ctx = {
+                        "_success": True,
+                        "github": {
+                            "repository": "dancancer/RawLab",
+                            "event_name": "pull_request",
+                            "event": {"pull_request": {"head": {"repo": {"full_name": "contributor/RawLab"}}}},
+                        },
+                        "needs": base_needs,
+                        "steps": base_steps,
+                        "matrix": base_matrix,
+                        "runner": {"environment": active_env},
+                    }
+                    deleted_fork_ctx = {
+                        **fork_ctx,
+                        "github": {
+                            "repository": "dancancer/RawLab",
+                            "event_name": "pull_request",
+                            "event": {"pull_request": {"head": {"repo": None}}},
+                        },
+                    }
+                    internal_pr_ctx = {
+                        **fork_ctx,
+                        "github": {
+                            "repository": "dancancer/RawLab",
+                            "event_name": "pull_request",
+                            "event": {"pull_request": {"head": {"repo": {"full_name": "dancancer/RawLab"}}}},
+                        },
+                    }
+                    push_ctx = {
+                        **fork_ctx,
+                        "github": {"repository": "dancancer/RawLab", "event_name": "push", "event": {}},
+                    }
+                    dispatch_ctx = {
+                        **fork_ctx,
+                        "github": {"repository": "dancancer/RawLab", "event_name": "workflow_dispatch", "event": {}},
+                    }
+                    self.assertFalse(_gha_truthy(_eval_gha_expr(expr, fork_ctx)))
+                    self.assertFalse(_gha_truthy(_eval_gha_expr(expr, deleted_fork_ctx)))
+                    self.assertTrue(_gha_truthy(_eval_gha_expr(expr, internal_pr_ctx)))
+                    self.assertTrue(_gha_truthy(_eval_gha_expr(expr, push_ctx)))
+                    self.assertTrue(_gha_truthy(_eval_gha_expr(expr, dispatch_ctx)))
+                    if inactive_env is not None:
+                        self.assertFalse(_gha_truthy(_eval_gha_expr(expr, {**push_ctx, "runner": {"environment": inactive_env}})))
+                        self.assertFalse(_gha_truthy(_eval_gha_expr(expr, {**push_ctx, "_success": False})))
 
     def test_edited_pull_requests_only_rerun_on_base_change(self):
         pr_cfg = self.workflow["on"]["pull_request"]
@@ -1520,10 +1563,25 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(_strip_expr(restore_step.get("if", "")), "runner.environment == 'self-hosted'")
             self.assertIn("local_windows_cache.py restore", restore_step["run"])
             self.assertNotIn("continue-on-error", restore_step)
-        for save_step in local_saves:
+        for save_step, step_id in zip(local_saves, ("native-local", "x3f-rust-local")):
             save_if = _strip_expr(save_step.get("if", ""))
-            self.assertIn("runner.environment == 'self-hosted'", save_if)
-            self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", save_if)
+            ctx = {
+                "_success": True,
+                "runner": {"environment": "self-hosted"},
+                "github": {"repository": "dancancer/RawLab", "event_name": "push", "event": {}},
+                "steps": {step_id: {"outcome": "success", "outputs": {"cache-hit": "false"}}},
+            }
+            self.assertTrue(_gha_truthy(_eval_gha_expr(save_if, ctx)))
+            self.assertFalse(_gha_truthy(_eval_gha_expr(save_if, {**ctx, "runner": {"environment": "github-hosted"}})))
+            self.assertFalse(_gha_truthy(_eval_gha_expr(save_if, {**ctx, "_success": False})))
+            self.assertFalse(_gha_truthy(_eval_gha_expr(save_if, {
+                **ctx,
+                "steps": {step_id: {"outcome": "success", "outputs": {"cache-hit": "true"}}},
+            })))
+            self.assertFalse(_gha_truthy(_eval_gha_expr(save_if, {
+                **ctx,
+                "steps": {step_id: {"outcome": "failure", "outputs": {"cache-hit": "false"}}},
+            })))
 
         builds = [s for s in steps if "RawLabWindows/native" in s.get("run", "")]
         self.assertEqual(len(builds), 1)
