@@ -440,7 +440,6 @@
     <string name="message_output_storage_failed">"输出存储失败：%1$s"</string>
     <string name="message_photo_gallery">"照片图库"</string>
     <string name="message_png16_decode_limit">"16 位 PNG 超过 3200 万像素解码上限。"</string>
-    <string name="message_tiff16_decode_limit">"16 位 TIFF 超过 3200 万像素解码上限。"</string>
     <string name="message_preparing">"正在准备"</string>
     <string name="message_processing">"正在导出"</string>
     <string name="message_remove">"移除"</string>
@@ -465,6 +464,7 @@
     <string name="message_temperature">"色温"</string>
     <string name="message_the_previous_save_result_is_uncertain_check">"上次保存结果不确定，请先核对图库或输出目录。"</string>
     <string name="message_the_task_source_or_look_file_is">"任务使用的外观文件不可用，请重新创建任务。"</string>
+    <string name="message_tiff16_decode_limit">"16 位 TIFF 超过 3200 万像素解码上限。"</string>
     <string name="message_tint">"色调"</string>
     <string name="message_unable_to_read_batch_task">"无法读取上次批量任务：%1$s"</string>
     <string name="message_unable_to_read_file">"无法读取文件"</string>

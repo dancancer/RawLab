@@ -440,7 +440,6 @@
     <string name="message_output_storage_failed">"出力の保存に失敗しました: %1$s"</string>
     <string name="message_photo_gallery">"フォトギャラリー"</string>
     <string name="message_png16_decode_limit">"16ビットPNGはデコード上限の3200万画素を超えています。"</string>
-    <string name="message_tiff16_decode_limit">"16ビットTIFFはデコード上限の3200万画素を超えています。"</string>
     <string name="message_preparing">"準備中"</string>
     <string name="message_processing">"書き出し中"</string>
     <string name="message_remove">"削除"</string>
@@ -465,6 +464,7 @@
     <string name="message_temperature">"色温度"</string>
     <string name="message_the_previous_save_result_is_uncertain_check">"前回の保存結果を確認できません。先にギャラリーまたは出力フォルダを確認してください。"</string>
     <string name="message_the_task_source_or_look_file_is">"タスクで使うルックファイルを利用できません。タスクを作成し直してください。"</string>
+    <string name="message_tiff16_decode_limit">"16ビットTIFFはデコード上限の3200万画素を超えています。"</string>
     <string name="message_tint">"色かぶり"</string>
     <string name="message_unable_to_read_batch_task">"前回の一括書き出しを読み込めません: %1$s"</string>
     <string name="message_unable_to_read_file">"ファイルを読み込めません"</string>

@@ -440,7 +440,6 @@
     <string name="message_output_storage_failed">"Error al guardar la salida: %1$s"</string>
     <string name="message_photo_gallery">"Galería de fotos"</string>
     <string name="message_png16_decode_limit">"El PNG de 16 bits supera el límite de decodificación de 32 MP."</string>
-    <string name="message_tiff16_decode_limit">"El TIFF de 16 bits supera el límite de decodificación de 32 MP."</string>
     <string name="message_preparing">"Preparando"</string>
     <string name="message_processing">"Exportando"</string>
     <string name="message_remove">"Quitar"</string>
@@ -465,6 +464,7 @@
     <string name="message_temperature">"Temperatura"</string>
     <string name="message_the_previous_save_result_is_uncertain_check">"El resultado del guardado anterior es incierto. Comprueba primero la galería o la carpeta de salida."</string>
     <string name="message_the_task_source_or_look_file_is">"El archivo de look que usa la tarea no está disponible. Vuelve a crear la tarea."</string>
+    <string name="message_tiff16_decode_limit">"El TIFF de 16 bits supera el límite de decodificación de 32 MP."</string>
     <string name="message_tint">"Matiz"</string>
     <string name="message_unable_to_read_batch_task">"No se puede leer la última tarea por lotes: %1$s"</string>
     <string name="message_unable_to_read_file">"No se puede leer el archivo"</string>
