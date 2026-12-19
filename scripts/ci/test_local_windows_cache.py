@@ -7,6 +7,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -443,6 +444,418 @@ class LocalWindowsCacheTests(unittest.TestCase):
                 self._run(
                     ["restore", "--bucket", "../bad", "--key", "k", "--path", "out", "--workspace", str(ws)],
                     {"RAWLAB_CI_ROOT": str(ci_root)},
+                ),
+                0,
+            )
+
+    def test_warm_build_tree_hit_skips_copy_consumes_stamp_and_recovers_on_cancel(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ci_root = root / "slot1"
+            ci_root.mkdir()
+            ws = root / "ws"
+            warm = ws / "build/windows-native"
+            (warm / "_deps/lib").mkdir(parents=True)
+            (warm / "core/x3f-rust").mkdir(parents=True)
+            (warm / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Release\n", encoding="utf-8")
+            (warm / "_deps/lib/foo.lib").write_bytes(b"warm-lib")
+            (warm / "core/x3f-rust/rawlab_x3f.lib").write_bytes(b"warm-rust")
+
+            native_key = "native-deps-v1-windows-x86_64-1111222233334444"
+            x3f_key = "rawlab-x3f-rust-v1-Windows-local-1.99.1-aaaa"
+            gh_out = root / "gh_out"
+            env = {
+                "RAWLAB_CI_ROOT": str(ci_root),
+                "GITHUB_OUTPUT": str(gh_out),
+                "CACHE_PATHS": "build/windows-native/_deps\nbuild/windows-native/hdr-codec\n",
+            }
+            # Also save backup lc entries for both native and x3f-rust.
+            self.assertEqual(
+                self._run(
+                    ["save", "--bucket", "native", "--key", native_key, "--paths-env", "CACHE_PATHS", "--workspace", str(ws)],
+                    env,
+                ),
+                0,
+            )
+            self.assertEqual(
+                self._run(
+                    ["save", "--bucket", "x3f-rust", "--key", x3f_key, "--path", "build/windows-native/core/x3f-rust", "--workspace", str(ws)],
+                    env,
+                ),
+                0,
+            )
+            # Stamp warm tree for both native and x3f-rust.
+            self.assertEqual(
+                self._run(
+                    [
+                        "stamp", "--bucket", "native", "--key", native_key, "--paths-env", "CACHE_PATHS",
+                        "--warm-dir", "build/windows-native", "--warm-scope", "windows-batch-selection",
+                        "--workspace", str(ws),
+                    ],
+                    env,
+                ),
+                0,
+            )
+            self.assertEqual(
+                self._run(
+                    [
+                        "stamp", "--bucket", "x3f-rust", "--key", x3f_key, "--path", "build/windows-native/core/x3f-rust",
+                        "--warm-dir", "build/windows-native", "--warm-scope", "windows-batch-selection",
+                        "--workspace", str(ws),
+                    ],
+                    env,
+                ),
+                0,
+            )
+
+            # Warm hit must not call _copy_entry, must keep files in place, and must consume the stamp before build.
+            gh_out.unlink(missing_ok=True)
+            with mock.patch.object(cache, "_copy_entry", side_effect=AssertionError("warm hit must not copy")):
+                self.assertEqual(
+                    self._run(
+                        [
+                            "restore", "--bucket", "native", "--key", native_key, "--paths-env", "CACHE_PATHS",
+                            "--warm-dir", "build/windows-native", "--warm-scope", "windows-batch-selection",
+                            "--workspace", str(ws),
+                        ],
+                        env,
+                    ),
+                    0,
+                )
+            self.assertEqual(self._read_outputs(gh_out), {"cache-hit": "true", "warm-hit": "true"})
+            self.assertFalse((warm / ".rawlab-warm-tree-native.json").exists())
+            self.assertEqual((warm / "_deps/lib/foo.lib").read_bytes(), b"warm-lib")
+
+            gh_out.unlink(missing_ok=True)
+            with mock.patch.object(cache, "_copy_entry", side_effect=AssertionError("warm x3f hit must not copy")):
+                self.assertEqual(
+                    self._run(
+                        [
+                            "restore", "--bucket", "x3f-rust", "--key", x3f_key, "--path", "build/windows-native/core/x3f-rust",
+                            "--warm-dir", "build/windows-native", "--warm-scope", "windows-batch-selection",
+                            "--workspace", str(ws),
+                        ],
+                        env,
+                    ),
+                    0,
+                )
+            self.assertEqual(self._read_outputs(gh_out), {"cache-hit": "true", "warm-hit": "true"})
+            self.assertFalse((warm / ".rawlab-warm-tree-x3f-rust.json").exists())
+
+            # Simulate a cancelled/failed build (leftover partial file, no stamp): next run must clear warm dir and restore from lc.
+            (warm / "partial.obj").write_bytes(b"corrupt")
+            gh_out.unlink(missing_ok=True)
+            self.assertEqual(
+                self._run(
+                    [
+                        "restore", "--bucket", "native", "--key", native_key, "--paths-env", "CACHE_PATHS",
+                        "--warm-dir", "build/windows-native", "--warm-scope", "windows-batch-selection",
+                        "--workspace", str(ws),
+                    ],
+                    env,
+                ),
+                0,
+            )
+            self.assertEqual(self._read_outputs(gh_out), {"cache-hit": "true"})
+            self.assertFalse((warm / "partial.obj").exists())
+            self.assertFalse((warm / "CMakeCache.txt").exists())
+            self.assertEqual((warm / "_deps/lib/foo.lib").read_bytes(), b"warm-lib")
+
+    def test_warm_build_tree_invalidates_on_key_scope_cold_and_isolates_x3f_miss(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ci_root = root / "slot1"
+            ci_root.mkdir()
+            ws = root / "ws"
+            warm = ws / "build/windows-native"
+            gh_out = root / "gh_out"
+            env = {
+                "RAWLAB_CI_ROOT": str(ci_root),
+                "GITHUB_OUTPUT": str(gh_out),
+                "CACHE_PATHS": "build/windows-native/_deps\n",
+            }
+
+            def populate_and_stamp(native_key="nk1", x3f_key="xk1", scope="windows-batch-selection"):
+                cache._rmtree_force(warm)
+                (warm / "_deps").mkdir(parents=True)
+                (warm / "core/x3f-rust").mkdir(parents=True)
+                (warm / "CMakeCache.txt").write_text("ok\n", encoding="utf-8")
+                (warm / "_deps/keep.lib").write_bytes(b"ok")
+                (warm / "core/x3f-rust/old.rlib").write_bytes(b"old")
+                self.assertEqual(
+                    self._run(
+                        ["stamp", "--bucket", "native", "--key", native_key, "--paths-env", "CACHE_PATHS",
+                         "--warm-dir", "build/windows-native", "--warm-scope", scope, "--workspace", str(ws)],
+                        env,
+                    ),
+                    0,
+                )
+                self.assertEqual(
+                    self._run(
+                        ["stamp", "--bucket", "x3f-rust", "--key", x3f_key, "--path", "build/windows-native/core/x3f-rust",
+                         "--warm-dir", "build/windows-native", "--warm-scope", scope, "--workspace", str(ws)],
+                        env,
+                    ),
+                    0,
+                )
+
+            # 1. Changing x3f key while native key matches keeps warm native tree and clears only core/x3f-rust.
+            populate_and_stamp("nk1", "xk1", "windows-batch-selection")
+            self.assertEqual(
+                self._run(
+                    ["save", "--bucket", "native", "--key", "nk1", "--paths-env", "CACHE_PATHS", "--workspace", str(ws)],
+                    env,
+                ),
+                0,
+            )
+            gh_out.unlink(missing_ok=True)
+            self.assertEqual(
+                self._run(
+                    ["restore", "--bucket", "native", "--key", "nk1", "--paths-env", "CACHE_PATHS",
+                     "--warm-dir", "build/windows-native", "--warm-scope", "windows-batch-selection", "--workspace", str(ws)],
+                    env,
+                ),
+                0,
+            )
+            self.assertEqual(self._read_outputs(gh_out), {"cache-hit": "true", "warm-hit": "true"})
+            gh_out.unlink(missing_ok=True)
+            self.assertEqual(
+                self._run(
+                    ["restore", "--bucket", "x3f-rust", "--key", "xk2", "--path", "build/windows-native/core/x3f-rust",
+                     "--warm-dir", "build/windows-native", "--warm-scope", "windows-batch-selection", "--workspace", str(ws)],
+                    env,
+                ),
+                0,
+            )
+            self.assertEqual(self._read_outputs(gh_out), {"cache-hit": "false"})
+            self.assertTrue((warm / "_deps/keep.lib").is_file())
+            self.assertFalse((warm / "core/x3f-rust").exists())
+
+            # 1b. Warm hit without an lc/ backup keeps the warm tree (zero copy) but reports cache-hit=false
+            # so a subsequent green run backfills lc/ instead of starving local store backups permanently.
+            populate_and_stamp("nk-nobackup", "xk-nobackup", "windows-batch-selection")
+            gh_out.unlink(missing_ok=True)
+            with mock.patch.object(cache, "_copy_entry", side_effect=AssertionError("warm backfill hit must not copy")):
+                self.assertEqual(
+                    self._run(
+                        ["restore", "--bucket", "native", "--key", "nk-nobackup", "--paths-env", "CACHE_PATHS",
+                         "--warm-dir", "build/windows-native", "--warm-scope", "windows-batch-selection", "--workspace", str(ws)],
+                        env,
+                    ),
+                    0,
+                )
+            self.assertEqual(self._read_outputs(gh_out), {"cache-hit": "false", "warm-hit": "true"})
+            self.assertTrue((warm / "_deps/keep.lib").is_file())
+            self.assertTrue((warm / "CMakeCache.txt").is_file())
+
+            # 1c. Native warm hit + x3f-rust warm miss -> lc/x3f-rust hit must bump restored rawlab_x3f.lib
+            # mtime newer than warm sony2fuji.dll so MSBuild relinks instead of keeping Branch B's Rust binary.
+            populate_and_stamp("nk1", "xk-branch-a", "windows-batch-selection")
+            x3f_lib = warm / "core/x3f-rust/rawlab_x3f.lib"
+            x3f_lib.write_bytes(b"branch-a-rust")
+            t1 = time.time() - 600.0
+            os.utime(x3f_lib, (t1, t1))
+            self.assertEqual(
+                self._run(
+                    ["save", "--bucket", "x3f-rust", "--key", "xk-branch-a", "--path", "build/windows-native/core/x3f-rust",
+                     "--workspace", str(ws)],
+                    env,
+                ),
+                0,
+            )
+            # Now simulate Branch B building and stamping newer sony2fuji.dll at T2 > T1.
+            populate_and_stamp("nk1", "xk-branch-b", "windows-batch-selection")
+            dll = warm / "core/Release/sony2fuji.dll"
+            dll.parent.mkdir(parents=True, exist_ok=True)
+            dll.write_bytes(b"branch-b-dll")
+            t2 = time.time() - 60.0
+            os.utime(dll, (t2, t2))
+            # Return to Branch A: native hits warm tree, x3f-rust misses warm stamp and restores from lc/x3f-rust.
+            gh_out.unlink(missing_ok=True)
+            self.assertEqual(
+                self._run(
+                    ["restore", "--bucket", "native", "--key", "nk1", "--paths-env", "CACHE_PATHS",
+                     "--warm-dir", "build/windows-native", "--warm-scope", "windows-batch-selection", "--workspace", str(ws)],
+                    env,
+                ),
+                0,
+            )
+            self.assertEqual(self._read_outputs(gh_out), {"cache-hit": "true", "warm-hit": "true"})
+            gh_out.unlink(missing_ok=True)
+            self.assertEqual(
+                self._run(
+                    ["restore", "--bucket", "x3f-rust", "--key", "xk-branch-a", "--path", "build/windows-native/core/x3f-rust",
+                     "--warm-dir", "build/windows-native", "--warm-scope", "windows-batch-selection", "--workspace", str(ws)],
+                    env,
+                ),
+                0,
+            )
+            self.assertEqual(self._read_outputs(gh_out), {"cache-hit": "true"})
+            self.assertEqual(x3f_lib.read_bytes(), b"branch-a-rust")
+            self.assertGreater(x3f_lib.stat().st_mtime, dll.stat().st_mtime)
+
+            # 1d. Corrupted stamp JSON fails closed as warm miss and clears stale warm dir.
+            populate_and_stamp("nk1", "xk1", "windows-batch-selection")
+            (warm / ".rawlab-warm-tree-native.json").write_text("{corrupt json", encoding="utf-8")
+            gh_out.unlink(missing_ok=True)
+            self.assertEqual(
+                self._run(
+                    ["restore", "--bucket", "native", "--key", "nk1", "--paths-env", "CACHE_PATHS",
+                     "--warm-dir", "build/windows-native", "--warm-scope", "windows-batch-selection", "--workspace", str(ws)],
+                    env,
+                ),
+                0,
+            )
+            self.assertEqual(self._read_outputs(gh_out), {"cache-hit": "true"})
+            self.assertFalse((warm / "CMakeCache.txt").exists())
+
+            # 1e. Symlinked warm_dir (outside or inside workspace) and symlinked stamp never dereference targets.
+            outside = root / "outside_target"
+            outside.mkdir()
+            sentinel = outside / "keep.txt"
+            sentinel.write_text("safe", encoding="utf-8")
+            sibling = ws / "sibling_target"
+            sibling.mkdir(parents=True, exist_ok=True)
+            sibling_keep = sibling / "keep.txt"
+            sibling_keep.write_text("sibling-safe", encoding="utf-8")
+            cache._rmtree_force(warm)
+            warm.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.symlink(outside, warm, target_is_directory=True)
+            except OSError:
+                pass
+            else:
+                # Symlink escaping workspace fails closed on both stamp and restore.
+                self.assertNotEqual(
+                    self._run(
+                        ["stamp", "--bucket", "native", "--key", "nk1", "--paths-env", "CACHE_PATHS",
+                         "--warm-dir", "build/windows-native", "--warm-scope", "windows-batch-selection", "--workspace", str(ws)],
+                        env,
+                    ),
+                    0,
+                )
+                self.assertNotEqual(
+                    self._run(
+                        ["restore", "--bucket", "native", "--key", "nk1", "--paths-env", "CACHE_PATHS",
+                         "--warm-dir", "build/windows-native", "--warm-scope", "windows-batch-selection", "--workspace", str(ws)],
+                        env,
+                    ),
+                    0,
+                )
+                self.assertTrue(sentinel.is_file())
+                self.assertEqual(sentinel.read_text(encoding="utf-8"), "safe")
+
+                # In-workspace symlinked warm_dir is rejected by stamp and unlinked (not dereferenced) by restore.
+                cache._rmtree_force(warm)
+                os.symlink(sibling, warm, target_is_directory=True)
+                self.assertNotEqual(
+                    self._run(
+                        ["stamp", "--bucket", "native", "--key", "nk1", "--paths-env", "CACHE_PATHS",
+                         "--warm-dir", "build/windows-native", "--warm-scope", "windows-batch-selection", "--workspace", str(ws)],
+                        env,
+                    ),
+                    0,
+                )
+                gh_out.unlink(missing_ok=True)
+                self.assertEqual(
+                    self._run(
+                        ["restore", "--bucket", "native", "--key", "nk1", "--paths-env", "CACHE_PATHS",
+                         "--warm-dir", "build/windows-native", "--warm-scope", "windows-batch-selection", "--workspace", str(ws)],
+                        env,
+                    ),
+                    0,
+                )
+                self.assertTrue(sibling_keep.is_file())
+                self.assertEqual(sibling_keep.read_text(encoding="utf-8"), "sibling-safe")
+
+                # Symlinked stamp file is ignored as a warm miss without modifying the link target.
+                populate_and_stamp("nk1", "xk1", "windows-batch-selection")
+                stamp_file = warm / ".rawlab-warm-tree-native.json"
+                outside_stamp = outside / "stamp.json"
+                outside_stamp.write_text(stamp_file.read_text(encoding="utf-8"), encoding="utf-8")
+                stamp_file.unlink()
+                os.symlink(outside_stamp, stamp_file)
+                gh_out.unlink(missing_ok=True)
+                self.assertEqual(
+                    self._run(
+                        ["restore", "--bucket", "native", "--key", "nk1", "--paths-env", "CACHE_PATHS",
+                         "--warm-dir", "build/windows-native", "--warm-scope", "windows-batch-selection", "--workspace", str(ws)],
+                        env,
+                    ),
+                    0,
+                )
+                self.assertEqual(self._read_outputs(gh_out), {"cache-hit": "true"})
+                self.assertFalse((warm / "CMakeCache.txt").exists())
+                self.assertTrue(outside_stamp.is_file())
+
+            # 1f. Transient PermissionError in _rmtree_force recovers via retry.
+            transient_file = root / "transient.tmp"
+            transient_file.write_text("x", encoding="utf-8")
+            real_unlink = os.unlink
+            unlink_calls = {"n": 0}
+
+            def flaky_unlink(p):
+                unlink_calls["n"] += 1
+                if unlink_calls["n"] == 1:
+                    raise PermissionError("transient Defender lock on unlink")
+                return real_unlink(p)
+
+            with mock.patch.object(cache, "REPLACE_RETRY_DELAYS", (0.0, 0.0)), mock.patch("os.unlink", side_effect=flaky_unlink):
+                cache._rmtree_force(transient_file)
+            self.assertEqual(unlink_calls["n"], 2)
+            self.assertFalse(transient_file.exists())
+
+            # 2. Scope mismatch (windows vs windows-batch-selection) wipes warm dir cleanly.
+            populate_and_stamp("nk-scope", "xk1", "windows-batch-selection")
+            gh_out.unlink(missing_ok=True)
+            self.assertEqual(
+                self._run(
+                    ["restore", "--bucket", "native", "--key", "nk-scope", "--paths-env", "CACHE_PATHS",
+                     "--warm-dir", "build/windows-native", "--warm-scope", "windows-default", "--workspace", str(ws)],
+                    env,
+                ),
+                0,
+            )
+            self.assertEqual(self._read_outputs(gh_out), {"cache-hit": "false"})
+            self.assertFalse(warm.exists())
+
+            # 3. Cold build wipes warm dir and reports cache-hit=false.
+            populate_and_stamp("nk1", "xk1", "windows-batch-selection")
+            gh_out.unlink(missing_ok=True)
+            self.assertEqual(
+                self._run(
+                    ["restore", "--bucket", "native", "--key", "nk1", "--paths-env", "CACHE_PATHS", "--cold", "true",
+                     "--warm-dir", "build/windows-native", "--warm-scope", "windows-batch-selection", "--workspace", str(ws)],
+                    env,
+                ),
+                0,
+            )
+            self.assertEqual(self._read_outputs(gh_out), {"cache-hit": "false"})
+            self.assertFalse(warm.exists())
+
+            # 4. Stamp validation: rejects missing CMakeCache.txt, missing scope, or traversal warm-dir.
+            (warm / "_deps").mkdir(parents=True)
+            self.assertNotEqual(
+                self._run(
+                    ["stamp", "--bucket", "native", "--key", "nk1", "--paths-env", "CACHE_PATHS",
+                     "--warm-dir", "build/windows-native", "--warm-scope", "windows-batch-selection", "--workspace", str(ws)],
+                    env,
+                ),
+                0,
+            )
+            self.assertNotEqual(
+                self._run(
+                    ["stamp", "--bucket", "native", "--key", "nk1", "--paths-env", "CACHE_PATHS",
+                     "--warm-dir", "../escape", "--warm-scope", "windows", "--workspace", str(ws)],
+                    env,
+                ),
+                0,
+            )
+            self.assertNotEqual(
+                self._run(
+                    ["restore", "--bucket", "native", "--key", "nk1", "--paths-env", "CACHE_PATHS",
+                     "--warm-dir", "build/windows-native", "--workspace", str(ws)],
+                    env,
                 ),
                 0,
             )

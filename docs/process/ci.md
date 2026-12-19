@@ -203,9 +203,19 @@ runner config at a time.
   and download caches (`PIP_CACHE_DIR`, `RAWLAB_ASSET_CACHE`, `RAWLAB_SOURCE_ARCHIVE_CACHE`,
   `RAWLAB_LENS_SOURCE_CACHE`, `RAWLAB_HDR_SOURCE_CACHE`, `RAWLAB_CI_LIBCLANG_DIR`, `.NET`) live
   under the slot's `RAWLAB_CI_ROOT`, Cargo/rustup stay in the launcher's `CARGO_HOME`/`RUSTUP_HOME`,
-  and workspace build outputs (`native-cache` and `x3f-rust-cache`) are restored/saved locally
-  through `scripts/ci/local_windows_cache.py` (keyed by exact hash with a `.complete` marker,
-  keeping the 2 most recently used keys per bucket, respecting `cold == 'true'`). Windows pool
+  and workspace build outputs (`native-cache`, including `hdr-codec`, and `x3f-rust-cache`) are
+  restored/saved locally through `scripts/ci/local_windows_cache.py` (keyed by exact hash with a
+  `.complete` marker, keeping the 2 most recently used keys per bucket, respecting `cold == 'true'`).
+  On non-cold local runs, `windows` and `windows-batch-selection` keep `build/windows-native` warm
+  across jobs on the same slot (`actions/checkout` with `clean: false` followed by
+  `git -c core.longpaths=true clean -ffdx -e /build/windows-native/`), gated by a per-scope
+  exact-key stamp that is removed before building and re-written only after a successful build;
+  any key/scope mismatch, interrupted build, or `cold == 'true'` wipes `build/windows-native` and
+  falls back to the local cache store (and warm hits without a matching local-store backup keep
+  the warm tree while letting `save` backfill the store; `x3f-rust` warm-miss restores bump file
+  mtimes so MSBuild relinks). `RawLabWindows/build-exiftool.ps1` also reuses
+  `RAWLAB_SOURCE_ARCHIVE_CACHE` (with a lock file, 60 s download timeout, and SHA-256 verification
+  before atomic move). Windows pool
   hosts also need Windows Developer Mode enabled (for non-admin symlink tests in `Windows models`)
   and an active NTFS USN change journal on the CI data volume (`fsutil usn createjournal`).
 - **`bash` on the Mac mini is 3.2**: the hook shell folder (`shell/bash -> /bin/bash`) is first on

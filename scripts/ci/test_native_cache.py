@@ -294,6 +294,25 @@ class NativeCacheTests(unittest.TestCase):
                 selected = self.cache.selected_files(root, self.cache.cache_paths(platform, "arm64"))
                 self.assertEqual({str(path.relative_to(root)) for path in selected}, set(included))
 
+    def test_windows_cache_includes_third_party_hdr_codec_but_excludes_first_party_hdr_display(self):
+        included = [
+            "build/windows-native/hdr-codec/lib/uhdr-static.lib",
+            "build/windows-native/hdr-codec/heif/libheif/Release/heif.lib",
+            "build/windows-native/hdr-codec/de265/libde265/Release/libde265.lib",
+        ]
+        excluded = [
+            "build/windows-native/hdr-display-build/Release/rawlab_hdr_display.lib",
+            "build/windows-native/core/Release/sony2fuji.dll",
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for relative in included + excluded:
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            selected = self.cache.selected_files(root, self.cache.cache_paths("windows", "x86_64"))
+            self.assertEqual({path.relative_to(root).as_posix() for path in selected}, set(included))
+
 
 class DependencyArchiveKeyTests(unittest.TestCase):
     """归档缓存键只随下载归档 (URL, SHA256) pin 集合变化，与 toolchain 键解耦。"""

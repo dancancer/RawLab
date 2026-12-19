@@ -77,7 +77,52 @@ if($PSCommandPath){
     Assert-WindowsPowerShell51Parse $PSCommandPath 'BuildScriptChecks.ps1'
     if(@([IO.File]::ReadAllBytes($PSCommandPath) | Where-Object {$_ -gt 127}).Count -gt 0){throw 'Keep BuildScriptChecks.ps1 ASCII-safe for Windows PowerShell 5.1.'}
 }
-Write-Output 'PASS smoke-windows-gpu.ps1 and BuildScriptChecks.ps1 parse under Windows PowerShell 5.1 and stay ASCII-safe.'
+$exifToolScript = Join-Path (Split-Path $BuildScript -Parent) 'build-exiftool.ps1'
+if(!(Test-Path -LiteralPath $exifToolScript -PathType Leaf)){throw "Missing build-exiftool.ps1: $exifToolScript"}
+$etTokens=$null; $etErrors=$null
+$etAst=[Management.Automation.Language.Parser]::ParseFile($exifToolScript,[ref]$etTokens,[ref]$etErrors)
+if($etErrors.Count -gt 0){throw "build-exiftool.ps1 parsing failed: $etErrors"}
+Assert-WindowsPowerShell51Parse $exifToolScript 'build-exiftool.ps1'
+if(@([IO.File]::ReadAllBytes($exifToolScript) | Where-Object {$_ -gt 127}).Count -gt 0){throw 'Keep build-exiftool.ps1 ASCII-safe for Windows PowerShell 5.1.'}
+foreach($etFnName in @('Resolve-ExifToolCacheDir','Test-ExifToolArchive','Enter-ExifToolArchiveLock')){
+    $etFn=@($etAst.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $etFnName},$true))
+    if($etFn.Count -ne 1){throw "build-exiftool.ps1 must define $etFnName once."}
+    . ([scriptblock]::Create($etFn[0].Extent.Text))
+}
+$defaultCache = Resolve-ExifToolCacheDir 'C:\repo' ''
+if($defaultCache -ne (Join-Path 'C:\repo' 'build/tools')){throw "Default ExifTool cache dir mismatch: $defaultCache"}
+$blankCache = Resolve-ExifToolCacheDir 'C:\repo' '   '
+if($blankCache -ne (Join-Path 'C:\repo' 'build/tools')){throw "Blank ExifTool cache dir mismatch: $blankCache"}
+$customCache = Resolve-ExifToolCacheDir 'C:\repo' '  E:\RawLabCI\source-archives  '
+if($customCache -ne 'E:\RawLabCI\source-archives'){throw "Custom RAWLAB_SOURCE_ARCHIVE_CACHE dir mismatch: $customCache"}
+$iwrCalls=@($etAst.FindAll({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Invoke-WebRequest'},$true))
+if($iwrCalls.Count -ne 1 -or !$iwrCalls[0].Extent.Text.Contains('-TimeoutSec')){throw 'build-exiftool.ps1 Invoke-WebRequest must bound network hangs with -TimeoutSec.'}
+$etTryFinally=@($etAst.FindAll({param($n) $n -is [Management.Automation.Language.TryStatementAst] -and $null -ne $n.Finally},$true))
+if($etTryFinally.Count -lt 2){throw 'build-exiftool.ps1 must release its archive lock and clean up temp downloads in finally blocks.'}
+$etProbeDir = Join-Path ([IO.Path]::GetTempPath()) ('rawlab-exiftool-check-' + [guid]::NewGuid().ToString('N'))
+try {
+    New-Item -ItemType Directory -Force $etProbeDir | Out-Null
+    $probeArchive = Join-Path $etProbeDir 'sample.zip'
+    if(Test-ExifToolArchive $probeArchive '0000'){throw 'Test-ExifToolArchive must return false for missing files.'}
+    [IO.File]::WriteAllText($probeArchive, 'sample-payload')
+    $goodHash = (Get-FileHash -LiteralPath $probeArchive -Algorithm SHA256).Hash
+    if(!(Test-ExifToolArchive $probeArchive $goodHash)){throw 'Test-ExifToolArchive must return true for matching SHA-256.'}
+    if(Test-ExifToolArchive $probeArchive ('0' * 64)){throw 'Test-ExifToolArchive must reject mismatched SHA-256.'}
+    $probeLockPath = Join-Path $etProbeDir 'sample.zip.lock'
+    $heldLock = Enter-ExifToolArchiveLock $probeLockPath 5
+    try {
+        $contended = $false
+        try { [void](Enter-ExifToolArchiveLock $probeLockPath 0) } catch { $contended = $true }
+        if(!$contended){throw 'Enter-ExifToolArchiveLock must block concurrent acquisition while held.'}
+    } finally {
+        $heldLock.Dispose()
+    }
+    $reacquired = Enter-ExifToolArchiveLock $probeLockPath 5
+    $reacquired.Dispose()
+} finally {
+    Remove-Item -LiteralPath $etProbeDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+Write-Output 'PASS smoke-windows-gpu.ps1, BuildScriptChecks.ps1, and build-exiftool.ps1 parse under Windows PowerShell 5.1 and stay ASCII-safe.'
 # The release package carries the pinned RUM SDK: build.ps1 and the project must pin the same archive.
 $pins=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$rumSdkSha256'},$true))
 $projectPin=([xml](Get-Content -LiteralPath $RumTargets -Raw)).Project.PropertyGroup.RawLabRumSdkZipSha256 | Where-Object { $_ } | Select-Object -First 1
