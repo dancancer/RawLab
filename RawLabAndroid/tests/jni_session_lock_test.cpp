@@ -59,6 +59,8 @@ jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeSampleHsl(
     JNIEnv*, jclass, jlong, jlong, jstring, jint, jlong, jlong, jfloat, jfloat, jlong);
 void JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportProRAW(
     JNIEnv*, jclass, jlong, jstring, jstring, jint, jboolean, jbyteArray, jstring, jstring, jlong, jobject, jint, jint);
+void JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportRasterStream(
+    JNIEnv*, jclass, jlong, jstring, jstring, jint, jboolean, jbyteArray, jstring, jstring, jlong, jobject, jint, jint);
 jfloatArray JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativePlane(JNIEnv*, jclass, jlong, jboolean);
 jlong JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRetain(JNIEnv*, jclass, jlong);
 jint JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeAnalyzePairLuminance(JNIEnv*, jclass, jlong, jintArray, jfloatArray);
@@ -1805,6 +1807,14 @@ sony2fuji_status sony2fuji_hdr_export_proraw_json(sony2fuji_session* s, const ch
     if (!edit_state_json || !*edit_state_json) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
     return SONY2FUJI_STATUS_OK;
 }
+sony2fuji_status sony2fuji_hdr_export_raster_stream_json(sony2fuji_session* s, const char*,
+    const sony2fuji_hdr_render_options_v1*, const char* edit_state_json,
+    const sony2fuji_hdr_export_config_v1*, uint32_t, const char*, const char*,
+    sony2fuji_hdr_stream_result_v1*, sony2fuji_hdr_diagnostic_v1*) {
+    SessionCallScope scope(s);
+    if (!edit_state_json || !*edit_state_json) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    return SONY2FUJI_STATUS_OK;
+}
 sony2fuji_status sony2fuji_hdr_render_json(sony2fuji_session* s, const sony2fuji_hdr_image_pair_v1* source,
     const sony2fuji_hdr_render_options_v1* options, const char* edit_state_json,
     sony2fuji_hdr_image_pair_v1* result, sony2fuji_hdr_diagnostic_v1*) {
@@ -2889,6 +2899,11 @@ void testCachedJniFieldAndClassLookups() {
         env.ptr(), nullptr, s, makeJString("in.dng"), makeJString(hdrJson), 0, JNI_TRUE, fp,
         makeJString("/tmp"), makeJString("/tmp/out.jpg"), -1, nullptr, 0, 95);
     require(!consumeException().active, "nativeExportProRAW failed");
+
+    Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportRasterStream(
+        env.ptr(), nullptr, s, makeJString("in.jpg"), makeJString(hdrJson), 0, JNI_TRUE, fp,
+        makeJString("/tmp"), makeJString("/tmp/out-raster.jpg"), -1, nullptr, 0, 95);
+    require(!consumeException().active, "nativeExportRasterStream failed");
 
     require(gFindClassCalls.load(std::memory_order_relaxed) == findBefore,
         "Cached jclass refs must eliminate repeat FindClass calls");

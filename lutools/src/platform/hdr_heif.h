@@ -5,6 +5,8 @@
 namespace sony2fuji::hdr {
 HDRSourceInfo probeHEIF(const void* data,size_t size);
 DecodedImage decodeHEIF(const void* data,size_t size,uint32_t longEdge);
+HDRRowSource openHEIFRows(std::shared_ptr<std::vector<uint8_t>> bytes,
+    std::function<void()> onFinish = {});
 std::vector<uint8_t> heifExif(const void* data,size_t size);
 
 struct DecodedSDRImage {

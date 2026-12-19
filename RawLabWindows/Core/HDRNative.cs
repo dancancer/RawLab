@@ -27,6 +27,7 @@ internal static class HDRNative
 {
     internal const int StatusOk = 0;
     internal const int StatusUnsupported = 2;
+    internal const int StatusOutOfMemory = Native.StatusOutOfMemory;
     internal const int StatusCancelled = 7;
     internal const uint ReasonOutOfMemory = 10;
     internal const uint ReasonNotHDR = 16;
@@ -545,6 +546,52 @@ internal static class HDRNative
         var diagnostic = Diagnostic();
         commitTracker?.Invalidate();
         var status = Native.sony2fuji_hdr_export_proraw_json(session, sourcePath, ref execOptions, editStateJson, ref config,
+            keepHdr ? 1u : 0u, EnsureTemporaryRoot(temporaryRoot), destination, ref result, ref diagnostic);
+        if (status == StatusCancelled) throw new OperationCanceledException();
+        if (status != StatusOk) throw CreateException(status, diagnostic);
+        return result;
+    }
+
+    internal static bool IsOutOfMemory(HDRSourceException ex) =>
+        ex.Status == StatusOutOfMemory || ex.Reason == ReasonOutOfMemory;
+
+    internal static void ExecuteRasterHdrExportWithStreamingFallback(
+        Action runInMemory,
+        Action clearCacheAndStream)
+    {
+        try
+        {
+            runInMemory();
+        }
+        catch (HDRSourceException ex) when (IsOutOfMemory(ex))
+        {
+            clearCacheAndStream();
+        }
+    }
+
+    internal static Native.HDRStreamResult ExportRasterStream(Native.Session session, string sourcePath, HDRSettings settings,
+        string destination, byte[] sha256, bool keepHdr, uint longEdge = 0, string? lookDirectory = null,
+        uint quality = ExportJpegQuality.Default, string? temporaryRoot = null,
+        OutputSharpening outputSharpening = OutputSharpening.Off,
+        ParamsBinaryTlv.SessionCommitTracker? commitTracker = null,
+        bool includeLocation = false, bool includeSerialNumbers = false)
+    {
+        if (longEdge > 65535) throw new ArgumentOutOfRangeException(nameof(longEdge));
+        if (sha256.Length != 32) throw new ArgumentException("A frozen SHA-256 digest is required.", nameof(sha256));
+        var clampedQuality = (uint)ExportJpegQuality.Clamp(checked((int)Math.Clamp(quality, 1u, 100u)));
+        var execOptions = RenderOptions(HDRIntent.Final, longEdge);
+        var editStateJson = settings.ToCanonicalEditStateJson(lookDirectory, outputSharpening);
+        var config = new Native.HDRExportConfig {
+            Version = 1, StructSize = (uint)Marshal.SizeOf<Native.HDRExportConfig>(), JpegQuality = clampedQuality,
+            BaseColor = ColorSrgb, MetadataPolicy = MetadataIsoXmp | PrivacyMetadataPolicy(includeLocation, includeSerialNumbers),
+            MetadataSourcePath = sourcePath, SourceSha256 = sha256.ToArray()
+        };
+        var result = new Native.HDRStreamResult {
+            Version = 1, StructSize = (uint)Marshal.SizeOf<Native.HDRStreamResult>()
+        };
+        var diagnostic = Diagnostic();
+        commitTracker?.Invalidate();
+        var status = Native.sony2fuji_hdr_export_raster_stream_json(session, sourcePath, ref execOptions, editStateJson, ref config,
             keepHdr ? 1u : 0u, EnsureTemporaryRoot(temporaryRoot), destination, ref result, ref diagnostic);
         if (status == StatusCancelled) throw new OperationCanceledException();
         if (status != StatusOk) throw CreateException(status, diagnostic);

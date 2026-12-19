@@ -1,4 +1,5 @@
 #include "platform/hdr_image.h"
+#include "platform/hdr_metadata.h"
 #include "sony2fuji/pixel_limits.h"
 #include "core/atomic_output_transaction.h"
 #include "core/hdr_jpeg.h"
@@ -842,6 +843,7 @@ CGImageRef sdrImage(const ImageData& image,bool sixteenBit,bool deriveSdr = fals
 } // namespace
 
 static uint64_t availableMemory() {
+    if (auto* overrideFn = availableMemoryTestOverride) return overrideFn();
     uint64_t available=0;
 #if TARGET_OS_IPHONE
     available=os_proc_available_memory();
@@ -1273,11 +1275,10 @@ HDRRowSource openRasterRows(const char* path, const uint8_t expectedSHA[32], Str
     }
     @autoreleasepool {
         if (@available(macOS 15.0, iOS 18.0, *)) {
-            if (!expectedSHA || std::all_of(expectedSHA, expectedSHA + 32, [](uint8_t value) { return value == 0; })) {
-                error(RenderStatus::InvalidArgument, kHdrReasonSourceChanged, "HDR source differs from the frozen file");
-            }
+            const bool hasExpected = expectedSHA && std::any_of(expectedSHA, expectedSHA + 32,
+                [](uint8_t value) { return value != 0; });
             File file; open(file, path);
-            if (std::memcmp(file.info.sourceSha256, expectedSHA, 32) != 0)
+            if (hasExpected && std::memcmp(file.info.sourceSha256, expectedSHA, 32) != 0)
                 error(RenderStatus::InvalidArgument, kHdrReasonSourceChanged, "HDR source differs from the frozen file");
             pinFile(file, pin);
             struct Reader {
@@ -1286,10 +1287,16 @@ HDRRowSource openRasterRows(const char* path, const uint8_t expectedSHA[32], Str
                 CIContext* context = nil;
                 NSData* compressed = nil;
                 uint32_t width = 0, height = 0, orientation = 1;
+                uint32_t protocol = 0, colorDescription = 0;
+                float headroom = 1.0f;
                 bool fallback = false;
-                std::unique_ptr<ImageData> jpeg;
+                std::optional<HDRRowSource> jpegRows;
                 void release() {
-                    [context clearCaches]; context = nil; high = nil; low = nil; compressed = nil; jpeg.reset();
+                    if (jpegRows && jpegRows->finish) {
+                        try { jpegRows->finish(); } catch (...) {}
+                    }
+                    jpegRows.reset();
+                    [context clearCaches]; context = nil; high = nil; low = nil; compressed = nil;
                 }
                 ~Reader() { release(); }
             };
@@ -1299,6 +1306,9 @@ HDRRowSource openRasterRows(const char* path, const uint8_t expectedSHA[32], Str
             require(reader->high && reader->low && CGRectEqualToRect(reader->high.extent, reader->low.extent),
                 kHdrReasonMalformedAux, "HDR/SDR canvases differ");
             reader->orientation = file.info.orientation;
+            reader->protocol = file.info.protocol;
+            reader->colorDescription = file.info.colorDescription;
+            reader->headroom = file.info.contentHeadroom;
             reader->width = file.info.orientation >= 5 ? file.info.height : file.info.width;
             reader->height = file.info.orientation >= 5 ? file.info.width : file.info.height;
             require(reader->high.extent.size.width == reader->width && reader->high.extent.size.height == reader->height,
@@ -1322,24 +1332,20 @@ HDRRowSource openRasterRows(const char* path, const uint8_t expectedSHA[32], Str
                     if (!output || !count || count > 256 || first > reader->height || count > reader->height - first)
                         throw std::invalid_argument("Invalid complete HDR source row range");
                     if (hdr && reader->fallback) {
-                        if (!reader->jpeg) {
-                            admitMemory(uint64_t(reader->width) * reader->height * sizeof(RGB) + (64ull << 20));
-                            reader->jpeg = std::make_unique<ImageData>(decodeJPEG(reader->compressed.bytes, reader->compressed.length));
-                            GeometryOptions geometry;
-                            switch (reader->orientation) {
-                                case 2: geometry.flip_horizontal = true; break;
-                                case 3: geometry.quarter_turns = 2; break;
-                                case 4: geometry.flip_vertical = true; break;
-                                case 5: geometry.quarter_turns = 1; geometry.flip_horizontal = true; break;
-                                case 6: geometry.quarter_turns = 1; break;
-                                case 7: geometry.quarter_turns = 1; geometry.flip_vertical = true; break;
-                                case 8: geometry.quarter_turns = 3; break;
-                            }
-                            require(applyGeometry(*reader->jpeg, geometry) == ErrorCode::Success &&
-                                uint32_t(reader->jpeg->width) == reader->width && uint32_t(reader->jpeg->height) == reader->height,
+                        if (!reader->jpegRows) {
+                            const auto* ptr = static_cast<const uint8_t*>(reader->compressed.bytes);
+                            auto owned = std::make_shared<std::vector<uint8_t>>(ptr, ptr + reader->compressed.length);
+                            reader->jpegRows = openJPEGRows(std::move(owned), reader->orientation, reader->protocol,
+                                reader->headroom, AppleGainMapMetadata{}, reader->colorDescription);
+                            require(reader->jpegRows->width == reader->width && reader->jpegRows->height == reader->height,
                                 kHdrReasonInvalidBuffer, "JPEG fallback and SDR canvases disagree");
+                            reader->compressed = nil;
                         }
-                        std::copy_n(reader->jpeg->pixels.data() + size_t(first) * reader->width, size_t(count) * reader->width, output);
+                        reader->jpegRows->read(true, first, count, output);
+                        if (first + count == reader->height && reader->jpegRows->finish) {
+                            reader->jpegRows->finish();
+                            reader->jpegRows.reset();
+                        }
                     } else pixelRows(reader->context, hdr ? reader->high : reader->low, reader->width, reader->height, first, count, output);
                 }
             };

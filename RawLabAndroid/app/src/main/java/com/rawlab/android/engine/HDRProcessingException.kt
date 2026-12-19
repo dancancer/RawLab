@@ -37,6 +37,14 @@ class HDRProcessingException(
     )
 
     companion object {
+        const val STATUS_OUT_OF_MEMORY = 5
+        const val REASON_OUT_OF_MEMORY = 10
+
+        fun isOutOfMemory(error: Throwable): Boolean =
+            error is OutOfMemoryError ||
+                (error is HDRProcessingException &&
+                    (error.status == STATUS_OUT_OF_MEMORY || error.reason == REASON_OUT_OF_MEMORY))
+
         private fun message(
             status: Int,
             reason: Int,

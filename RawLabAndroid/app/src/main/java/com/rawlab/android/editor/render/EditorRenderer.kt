@@ -376,6 +376,23 @@ internal class EditorRenderer(
             includeSerialNumbers: Boolean,
         ) = exportProRAW(file, info, edits, output, keepHDR, edge, cancellationGeneration, lookDirectory,
             progress, outputSharpening, includeLocation, includeSerialNumbers)
+        fun exportRasterStream(
+            file: File,
+            info: HDRSourceInfo,
+            edits: EditSettings,
+            output: File,
+            keepHDR: Boolean,
+            edge: Int,
+            cancellationGeneration: Long = -1L,
+            lookDirectory: File? = null,
+            progress: HDRProgressListener? = null,
+            outputSharpening: OutputSharpening = OutputSharpening.OFF,
+            jpegQuality: Int = com.rawlab.android.format.ExportJpegQuality.DEFAULT,
+            includeLocation: Boolean = false,
+            includeSerialNumbers: Boolean = false,
+        ) {
+            error("exportRasterStream unsupported")
+        }
         fun sessionHandle(): Long = 0L
     }
 
@@ -825,6 +842,22 @@ internal class EditorRenderer(
             includeLocation: Boolean,
             includeSerialNumbers: Boolean,
         ) = native.exportProRAW(file, info, edits, output, keepHDR, edge, cancellationGeneration, lookDirectory,
+            progress, outputSharpening, jpegQuality, includeLocation, includeSerialNumbers)
+        override fun exportRasterStream(
+            file: File,
+            info: HDRSourceInfo,
+            edits: EditSettings,
+            output: File,
+            keepHDR: Boolean,
+            edge: Int,
+            cancellationGeneration: Long,
+            lookDirectory: File?,
+            progress: HDRProgressListener?,
+            outputSharpening: OutputSharpening,
+            jpegQuality: Int,
+            includeLocation: Boolean,
+            includeSerialNumbers: Boolean,
+        ) = native.exportRasterStream(file, info, edits, output, keepHDR, edge, cancellationGeneration, lookDirectory,
             progress, outputSharpening, jpegQuality, includeLocation, includeSerialNumbers)
         override fun sessionHandle(): Long = native.sessionHandle()
         override fun close() = native.close()
@@ -1491,35 +1524,60 @@ internal class EditorRenderer(
         }
         val settings = (work.edits.hdr ?: HDRSettings(mode = com.rawlab.android.settings.HDRMode.SDR))
             .copy(geometry = work.edits.geometry)
-        val decodeProgress = hdrProgressAdapter(work, 0f, 0.45f)
-        val rawDetail = effectiveHdrRawDetail(info, work.edits)
-        val source = if (info.isCameraRaw) native.decodeHDRCamera(work.photo.file, info, 0, generation,
-            settings.cameraSettings, storage.hdrCameraProfileDirectory, decodeProgress, rawDetail)
-            else hdrBridge.decodeGainMap(work.photo.file, info, 0, sessionHandle, generation, decodeProgress)
-        onExportProgress(work, 0.45f)
-        val rendered = try {
-            native.renderHDR(source, settings, work.longEdge ?: 0, generation, storage.hdrLookDirectory,
-                hdrProgressAdapter(work, 0.45f, 0.72f), work.outputSharpening)
-        } finally { source.close() }
-        onExportProgress(work, 0.72f)
         val output = storage.temporaryOutput(work.format)
         try {
-            val metadataSource = work.photo.hdrSource?.takeUnless { it.isCameraRaw && !it.isProRAW }?.let { work.photo.file }
-            val encodeProgress = hdrProgressAdapter(work, 0.72f, 0.96f)
-            if (work.format == ExportFormat.HDR_JPEG)
-                hdrBridge.exportJpeg(rendered, metadataSource, output, sessionHandle, generation, encodeProgress,
-                    work.includeLocation, work.includeSerialNumbers, work.jpegQuality)
-            else hdrBridge.exportSdr(rendered, metadataSource, output, work.format.nativeValue, sessionHandle, generation, encodeProgress,
-                work.format != ExportFormat.DNG && work.includeLocation,
-                work.format != ExportFormat.DNG && work.includeSerialNumbers,
-                work.jpegQuality)
+            val canStreamRaster = work.format == ExportFormat.HDR_JPEG && !info.isCameraRaw && !info.isProRAW
+            try {
+                val decodeProgress = hdrProgressAdapter(work, 0f, 0.45f)
+                val rawDetail = effectiveHdrRawDetail(info, work.edits)
+                val source = if (info.isCameraRaw) native.decodeHDRCamera(work.photo.file, info, 0, generation,
+                    settings.cameraSettings, storage.hdrCameraProfileDirectory, decodeProgress, rawDetail)
+                    else hdrBridge.decodeGainMap(work.photo.file, info, 0, sessionHandle, generation, decodeProgress)
+                onExportProgress(work, 0.45f)
+                val rendered = try {
+                    native.renderHDR(source, settings, work.longEdge ?: 0, generation, storage.hdrLookDirectory,
+                        hdrProgressAdapter(work, 0.45f, 0.72f), work.outputSharpening)
+                } finally { source.close() }
+                onExportProgress(work, 0.72f)
+                try {
+                    val metadataSource = work.photo.hdrSource?.takeUnless { it.isCameraRaw && !it.isProRAW }?.let { work.photo.file }
+                    val encodeProgress = hdrProgressAdapter(work, 0.72f, 0.96f)
+                    if (work.format == ExportFormat.HDR_JPEG)
+                        hdrBridge.exportJpeg(rendered, metadataSource, output, sessionHandle, generation, encodeProgress,
+                            work.includeLocation, work.includeSerialNumbers, work.jpegQuality)
+                    else hdrBridge.exportSdr(rendered, metadataSource, output, work.format.nativeValue, sessionHandle, generation, encodeProgress,
+                        work.format != ExportFormat.DNG && work.includeLocation,
+                        work.format != ExportFormat.DNG && work.includeSerialNumbers,
+                        work.jpegQuality)
+                } finally {
+                    rendered.close()
+                }
+            } catch (error: Throwable) {
+                if (!canStreamRaster || !com.rawlab.android.engine.HDRProcessingException.isOutOfMemory(error)) throw error
+                hdrBridge.clearCache()
+                native.exportRasterStream(
+                    work.photo.file,
+                    info,
+                    work.edits,
+                    output,
+                    true,
+                    work.longEdge ?: 0,
+                    generation,
+                    storage.hdrLookDirectory,
+                    hdrProgressAdapter(work, 0f, 0.96f),
+                    work.outputSharpening,
+                    work.jpegQuality,
+                    work.includeLocation,
+                    work.includeSerialNumbers,
+                )
+            }
             onExportProgress(work, 0.96f)
             // Q12: 输出文件写盘即已过提交点；迟到的取消不删文件，按「已完成」收尾。
             if (work.destination == null) storage.saveAlbum(output, work.format)
             else storage.saveDocument(output, work.destination, work.photo.uri)
             onExportProgress(work, 1f)
         } finally {
-            rendered.close(); output.delete()
+            output.delete()
         }
         WorkResult.Export
     }

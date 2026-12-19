@@ -2106,6 +2106,45 @@ sony2fuji_status sony2fuji_hdr_export_proraw_json(
     });
 }
 
+sony2fuji_status sony2fuji_hdr_export_raster_stream_json(
+    sony2fuji_session* sessionHandle,
+    const char* sourceFile,
+    const sony2fuji_hdr_render_options_v1* exec_options,
+    const char* edit_state_json,
+    const sony2fuji_hdr_export_config_v1* config,
+    uint32_t keepHDR,
+    const char* temporaryRoot,
+    const char* file,
+    sony2fuji_hdr_stream_result_v1* result,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+) {
+    return boundary(diagnostic, [&] {
+        header(config, SONY2FUJI_HDR_FIELD_EXPORT);
+        header(result, SONY2FUJI_HDR_FIELD_RESULT);
+        if (overlaps(config, sizeof(*config), result, sizeof(*result)) ||
+            (exec_options && overlaps(exec_options, sizeof(*exec_options), result, sizeof(*result)))) {
+            fail(SONY2FUJI_HDR_REASON_INVALID_BUFFER, SONY2FUJI_HDR_FIELD_RESULT, "Raster stream result aliases input");
+        }
+        clearOutput(result);
+        requirePath(file);
+        requirePath(temporaryRoot);
+        requirePath(sourceFile);
+        requirePath(config->metadata_source_path);
+        SessionLease session;
+        requireCpuSession(sessionHandle, session, "Streamed HDR raster export is CPU only");
+        std::string lookPath;
+        const auto options = buildHdrRenderOptionsFromJson(exec_options, edit_state_json, &session, true, &lookPath);
+        if (keepHDR > 1) fail(SONY2FUJI_HDR_REASON_INVALID_ARGUMENT, SONY2FUJI_HDR_FIELD_EXPORT, "Invalid raster stream export configuration");
+        const ProcessingCancellationScope cancellation(hdrSessionCancellation(session));
+        const HdrProgressScope progress(hdrSessionProgress(session));
+        reportHdrProgress(0, 1000);
+        const auto exported = hdr::exportRasterStream(sourceFile, options, lookPath, toCoreExportConfig(*config),
+                                                      keepHDR != 0, temporaryRoot, file);
+        reportHdrProgress(1000, 1000);
+        finishStreamExport(result, exported.stream, exported.nativeWidth, exported.nativeHeight, exported.decodeRevision, session);
+    });
+}
+
 sony2fuji_status sony2fuji_hdr_export_apple_proraw_json(
     sony2fuji_session* sessionHandle,
     const char* sourceFile,

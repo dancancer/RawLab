@@ -379,6 +379,36 @@ Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportProRAW(JNIEnv* env, j
     } catch (...) { handleHdrException(env, "Not enough memory for ProRAW export"); }
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportRasterStream(JNIEnv* env, jclass, jlong sessionId,
+    jstring path, jstring editStateJson, jint edge, jboolean keepHDR, jbyteArray fingerprint,
+    jstring temporaryRoot, jstring outputPath, jlong cancellationGeneration, jobject progressListener,
+    jint metadataPrivacyFlags, jint jpegQuality) {
+    try {
+        if (!fingerprint || env->GetArrayLength(fingerprint) != 32) throw std::invalid_argument("Invalid raster stream export fingerprint");
+        if (jpegQuality < 1 || jpegQuality > 100) throw std::invalid_argument("Invalid JPEG quality");
+        UtfChars source(env, path), json(env, editStateJson), temporary(env, temporaryRoot), output(env, outputPath);
+        if (!source.chars || !*source.chars || !json.chars || !*json.chars) throw std::invalid_argument("Invalid raster stream export request");
+        const auto execOptions = makeHdrRenderOptions(SONY2FUJI_INTENT_FINAL, edge);
+        SessionGuard guard(sessionId);
+        CancellationScope cancellation(guard.session(), cancellationGeneration);
+        ProgressScope progress(guard.get(), env, progressListener);
+        if (cancellation.isCancelled()) throw NativeStatusError(SONY2FUJI_STATUS_CANCELLED);
+        sony2fuji_hdr_export_config_v1 config{SONY2FUJI_HDR_VERSION, sizeof(config), static_cast<uint32_t>(jpegQuality),
+            SONY2FUJI_HDR_COLOR_DISPLAY_P3,
+            SONY2FUJI_HDR_METADATA_ISO_XMP | hdrPrivacyPolicy(metadataPrivacyFlags),
+            source.chars, {}};
+        env->GetByteArrayRegion(fingerprint, 0, 32, reinterpret_cast<jbyte*>(config.source_sha256));
+        if (env->ExceptionCheck()) return;
+        sony2fuji_hdr_stream_result_v1 result{SONY2FUJI_HDR_VERSION, sizeof(result)};
+        sony2fuji_hdr_diagnostic_v1 diagnostic{SONY2FUJI_HDR_VERSION, sizeof(diagnostic)};
+        const auto status = sony2fuji_hdr_export_raster_stream_json(guard.get(), source.chars, &execOptions, json.chars,
+            &config, keepHDR ? 1u : 0u, temporary.chars, output.chars, &result, &diagnostic);
+        if (status == SONY2FUJI_STATUS_CANCELLED) throw NativeStatusError(status);
+        if (status != SONY2FUJI_STATUS_OK) throw HDRStatusError(status, diagnostic);
+    } catch (...) { handleHdrException(env, "Not enough memory for HDR export"); }
+}
+
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_rawlab_android_engine_NativeHDRBridge_nativeRender(JNIEnv* env, jclass, jlong sessionId, jlong sourceId,
     jstring editStateJson, jint edge, jlong cancellationGeneration, jobject progressListener) {

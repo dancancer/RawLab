@@ -43,5 +43,13 @@ uint64_t streamScratchBytes(uint32_t width, uint32_t height, const HDRRenderOpti
 HDRStreamResult encodeStream(const HDRRowSource& source, const HDRRenderOptions& options,
     bool hdr, uint32_t quality, uint32_t baseColor, const std::filesystem::path& temporaryRoot,
     const std::function<JPEGTransformBase(uint32_t width, uint32_t height)>& makeTransformBase = {});
+
+// Row-streaming HDR JPEG decoder (ISO 21496-1, XMP, ISO+XMP, Apple gain maps).
+// Releases compressed bytes and decoder state in finish() before downstream encoding.
+HDRRowSource openJPEGRows(std::shared_ptr<std::vector<uint8_t>> bytes,
+    uint32_t orientation, uint32_t protocol,
+    float headroom, const AppleGainMapMetadata& apple,
+    uint32_t declaredColor,
+    std::function<void()> onFinish = {});
 }
 }

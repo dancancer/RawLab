@@ -858,6 +858,21 @@ sony2fuji_status sony2fuji_hdr_render_export_sdr_json(
     sony2fuji_hdr_diagnostic_v1* diagnostic
 );
 
+/* Stream an HDR raster file (HDR JPEG / HDR HEIF) directly through row decoding
+   and the Ultra HDR JPEG encoder without retaining full-resolution float planes. */
+sony2fuji_status sony2fuji_hdr_export_raster_stream_json(
+    sony2fuji_session* session,
+    const char* source_path,
+    const sony2fuji_hdr_render_options_v1* exec_options,
+    const char* edit_state_json,
+    const sony2fuji_hdr_export_config_v1* config,
+    uint32_t keep_hdr,
+    const char* temporary_root,
+    const char* path,
+    sony2fuji_hdr_stream_result_v1* result,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+);
+
 #ifdef __cplusplus
 }
 #endif

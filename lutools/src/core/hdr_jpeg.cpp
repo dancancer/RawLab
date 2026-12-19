@@ -1,4 +1,5 @@
 #include "core/hdr_jpeg.h"
+#include "core/hdr_stream.h"
 #include "sony2fuji/pixel_limits.h"
 #include "core/hdr_half.h"
 #include "core/hdr_hwy.h"
@@ -6,17 +7,20 @@
 #include "core/hdr_resample.h"
 #include "core/hdr_srgb_lut.h"
 #include "core/parallel_pixels.h"
+#include "core/processing_cancellation.h"
 #include "platform/hdr_image.h"
 #include "platform/hdr_metadata.h"
 #include <ultrahdr_api.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <deque>
 #include <memory>
 #include <csetjmp>
 #include <cstdlib>
 #include <jpeglib.h>
 #include <jerror.h>
+#include <ultrahdr/gainmapmath.h>
 #include <ultrahdr/jpegr.h>
 #include <ultrahdr/jpegdecoderhelper.h>
 #include <ultrahdr/icc.h>
@@ -791,5 +795,656 @@ std::vector<uint8_t> encodeJPEGInputs(uint32_t width, uint32_t height, uint32_t 
         });
     }
     return finishEncodeJPEG(enc, quality, headroom, transformBase);
+}
+
+namespace {
+
+class JpegScanlineStream {
+    jpeg_decompress_struct codec_{};
+    JPEGError err_{};
+    bool created_ = false;
+    bool started_ = false;
+    bool isYcbcr_ = false;
+    uint32_t width_ = 0;
+    uint32_t height_ = 0;
+    uint32_t components_ = 0;
+    uint32_t nextRow_ = 0;
+
+public:
+    JpegScanlineStream() = default;
+    JpegScanlineStream(const JpegScanlineStream&) = delete;
+    JpegScanlineStream& operator=(const JpegScanlineStream&) = delete;
+    ~JpegScanlineStream() { close(); }
+
+    void close() noexcept {
+        if (created_) {
+            jpeg_destroy_decompress(&codec_);
+            created_ = false;
+            started_ = false;
+        }
+        width_ = height_ = components_ = nextRow_ = 0;
+    }
+
+    void open(const uint8_t* bytes, size_t size, bool monochrome, bool fancyUpsampling, bool keepYcbcr = false) {
+        close();
+        if (!bytes || !size) throw std::runtime_error("Empty JPEG stream");
+        codec_.err = jpeg_std_error(&err_.manager);
+        err_.manager.error_exit = [](j_common_ptr p) {
+            std::longjmp(reinterpret_cast<JPEGError*>(p->err)->jump, 1);
+        };
+        if (setjmp(err_.jump)) {
+            close();
+            throw std::runtime_error("Cannot open streaming JPEG decompressor");
+        }
+        jpeg_create_decompress(&codec_);
+        created_ = true;
+        jpeg_mem_src(&codec_, bytes, size);
+        jpeg_read_header(&codec_, TRUE);
+        if (!codec_.image_width || !codec_.image_height ||
+            uint64_t(codec_.image_width) * codec_.image_height > kMaxSourcePixels) {
+            close();
+            throw std::invalid_argument("JPEG dimensions exceed source budget");
+        }
+        const bool ycbcr = !monochrome && keepYcbcr && codec_.jpeg_color_space == JCS_YCbCr;
+        codec_.out_color_space = monochrome ? JCS_GRAYSCALE : (ycbcr ? JCS_YCbCr : JCS_RGB);
+        codec_.dct_method = JDCT_ISLOW;
+        codec_.do_fancy_upsampling = fancyUpsampling ? TRUE : FALSE;
+        jpeg_calc_output_dimensions(&codec_);
+        if (jpeg_has_multiple_scans(&codec_)) {
+            const uint64_t coeffs = uint64_t(codec_.image_width) * codec_.image_height *
+                                    codec_.num_components * 2 + 262144;
+            admitStreamingMemory(coeffs);
+        }
+        jpeg_start_decompress(&codec_);
+        started_ = true;
+        width_ = codec_.output_width;
+        height_ = codec_.output_height;
+        components_ = uint32_t(codec_.output_components);
+        isYcbcr_ = ycbcr;
+        nextRow_ = 0;
+    }
+
+    void readRow(uint8_t* dst) {
+        if (!started_ || nextRow_ >= height_) {
+            throw std::runtime_error("JPEG scanline stream read past end");
+        }
+        if (setjmp(err_.jump)) {
+            close();
+            throw std::runtime_error("Truncated JPEG scanline");
+        }
+        JSAMPROW line = dst;
+        if (!jpeg_read_scanlines(&codec_, &line, 1)) {
+            close();
+            throw std::runtime_error("Truncated JPEG scanline");
+        }
+        ++nextRow_;
+        if (nextRow_ == height_) {
+            jpeg_finish_decompress(&codec_);
+            started_ = false;
+        }
+    }
+
+    uint32_t width() const noexcept { return width_; }
+    uint32_t height() const noexcept { return height_; }
+    uint32_t components() const noexcept { return components_; }
+    uint32_t nextRow() const noexcept { return nextRow_; }
+    bool isYcbcr() const noexcept { return isYcbcr_; }
+    bool active() const noexcept { return created_; }
+};
+
+class GainRowWindow {
+    struct Entry {
+        uint32_t row = 0;
+        std::vector<uint8_t> data;
+    };
+    JpegScanlineStream stream_;
+    std::deque<Entry> rows_;
+    size_t rowBytes_ = 0;
+
+public:
+    void open(const uint8_t* bytes, size_t size, bool monochrome) {
+        close();
+        stream_.open(bytes, size, monochrome, false);
+        rowBytes_ = size_t(stream_.width()) * stream_.components();
+    }
+
+    void close() noexcept {
+        rows_.clear();
+        stream_.close();
+        rowBytes_ = 0;
+    }
+
+    void ensureRange(uint32_t minY, uint32_t maxY) {
+        while (!rows_.empty() && rows_.front().row < minY) {
+            rows_.pop_front();
+        }
+        while (stream_.nextRow() <= maxY && stream_.nextRow() < stream_.height()) {
+            const uint32_t y = stream_.nextRow();
+            std::vector<uint8_t> buf(rowBytes_);
+            stream_.readRow(buf.data());
+            if (y >= minY) {
+                rows_.push_back({y, std::move(buf)});
+            }
+        }
+    }
+
+    const uint8_t* row(uint32_t y) const {
+        if (rows_.empty() || y < rows_.front().row || y > rows_.back().row) {
+            throw std::runtime_error("Gain-map row outside sliding window");
+        }
+        return rows_[size_t(y - rows_.front().row)].data.data();
+    }
+};
+
+inline std::pair<uint32_t, uint32_t> inverseOrientCoord(
+    uint32_t ox, uint32_t oy, uint32_t bw, uint32_t bh, uint32_t orientation) noexcept {
+    switch (orientation) {
+        case 2: return {bw - 1 - ox, oy};
+        case 3: return {bw - 1 - ox, bh - 1 - oy};
+        case 4: return {ox, bh - 1 - oy};
+        case 5: return {oy, ox};
+        case 6: return {oy, bh - 1 - ox};
+        case 7: return {bw - 1 - oy, bh - 1 - ox};
+        case 8: return {bw - 1 - oy, ox};
+        default: return {ox, oy};
+    }
+}
+
+struct JpegRowStreamState {
+    std::vector<uint8_t> baseBytes;
+    std::vector<uint8_t> gainBytes;
+    uint32_t bw = 0, bh = 0, gw = 0, gh = 0, gc = 0;
+    uint32_t outW = 0, outH = 0, orientation = 1;
+    bool appleLinear = false;
+    float appleHeadroom = 1.0f;
+    uhdr_color_gamut_t baseGamut = UHDR_CG_BT_709;
+    uhdr_color_gamut_t hdrGamut = UHDR_CG_BT_709;
+    ultrahdr::uhdr_gainmap_metadata_ext_t metadata{"1.0"};
+    std::unique_ptr<ultrahdr::GainLUT> gainLUT;
+    ultrahdr::ColorTransformFn sdrGamutFn = nullptr;
+    ultrahdr::ColorTransformFn hdrGamutFn = nullptr;
+    bool aspectMatch = true;
+    bool integerScale = false;
+    float scaleX = 1.0f;
+    float scaleY = 1.0f;
+    int scaleRnd = 1;
+    std::unique_ptr<ultrahdr::ShepardsIDW> idwTable;
+    std::array<float, 256> srgbLinear{};
+    std::array<float, 256> inverse709{};
+
+    // Streaming state (orientation 1 or 2)
+    JpegScanlineStream baseStream;
+    GainRowWindow gainWindow;
+    int activePass = -1; // -1 none, 1 hdr, 0 sdr
+    uint32_t expectedNextRow = 0;
+
+    // Compact 8-bit buffers (orientation 3..8)
+    std::vector<uint8_t> compactBase;
+    std::vector<uint8_t> compactGain;
+    bool compactBaseYcbcr = false;
+    int compactPassLoaded = -1; // -1 none, 1 hdr, 0 sdr
+
+    std::function<void()> onFinish;
+
+    void release() noexcept {
+        baseStream.close();
+        gainWindow.close();
+        std::vector<uint8_t>().swap(compactBase);
+        std::vector<uint8_t>().swap(compactGain);
+        std::vector<uint8_t>().swap(baseBytes);
+        std::vector<uint8_t>().swap(gainBytes);
+        compactPassLoaded = -1;
+        activePass = -1;
+    }
+    ~JpegRowStreamState() { release(); }
+
+    template <class RowFn>
+    ultrahdr::Color evalIsoHdr(uint32_t sx, uint32_t sy, const uint8_t* px8, bool isYcbcr, const RowFn& gainRow) const {
+        ultrahdr::Color rgbSdr;
+        if (isYcbcr) {
+            const ultrahdr::Color yuv{{{
+                static_cast<float>(px8[0]) * (1.0f / 255.0f),
+                static_cast<float>(int(px8[1]) - 128) * (1.0f / 255.0f),
+                static_cast<float>(int(px8[2]) - 128) * (1.0f / 255.0f)
+            }}};
+            rgbSdr = ultrahdr::srgbInvOetfLUT(ultrahdr::p3YuvToRgb(yuv));
+        } else {
+            rgbSdr = ultrahdr::Color{{{srgbLinear[px8[0]], srgbLinear[px8[1]], srgbLinear[px8[2]]}}};
+        }
+        rgbSdr = sdrGamutFn(rgbSdr);
+        auto mapU8 = [](uint8_t v) { return static_cast<float>(v) / 255.0f; };
+        ultrahdr::Color rgbHdr{};
+        if (gc == 1) {
+            float gain = 0.0f;
+            if (aspectMatch && integerScale) {
+                const size_t xl = std::min<size_t>(sx / size_t(scaleRnd), gw - 1);
+                const size_t xu = std::min<size_t>(xl + 1, gw - 1);
+                const size_t yl = std::min<size_t>(sy / size_t(scaleRnd), gh - 1);
+                const size_t yu = std::min<size_t>(yl + 1, gh - 1);
+                const uint8_t* rl = gainRow(uint32_t(yl));
+                const uint8_t* ru = (yu == yl) ? rl : gainRow(uint32_t(yu));
+                const float e1 = mapU8(rl[xl]), e2 = mapU8(ru[xl]), e3 = mapU8(rl[xu]), e4 = mapU8(ru[xu]);
+                const size_t ox = sx % size_t(scaleRnd), oy = sy % size_t(scaleRnd);
+                float* w = idwTable->mWeights;
+                if (xl == xu && yl == yu) w = idwTable->mWeightsC;
+                else if (xl == xu) w = idwTable->mWeightsNR;
+                else if (yl == yu) w = idwTable->mWeightsNB;
+                w += oy * size_t(scaleRnd) * 4 + ox * 4;
+                gain = e1 * w[0] + e2 * w[1] + e3 * w[2] + e4 * w[3];
+            } else {
+                const float xm = float(sx) / scaleX;
+                const float ym = float(sy) / (aspectMatch ? scaleX : scaleY);
+                const size_t xl = std::min<size_t>(size_t(std::floor(xm)), gw - 1);
+                const size_t xu = std::min<size_t>(xl + 1, gw - 1);
+                const size_t yl = std::min<size_t>(size_t(std::floor(ym)), gh - 1);
+                const size_t yu = std::min<size_t>(yl + 1, gh - 1);
+                const uint8_t* rl = gainRow(uint32_t(yl));
+                const uint8_t* ru = (yu == yl) ? rl : gainRow(uint32_t(yu));
+                const float e1 = mapU8(rl[xl]), e2 = mapU8(ru[xl]), e3 = mapU8(rl[xu]), e4 = mapU8(ru[xu]);
+                auto dist = [](float dx, float dy) { return std::sqrt(dx * dx + dy * dy); };
+                const float d1 = dist(xm - float(xl), ym - float(yl));
+                const float d2 = dist(xm - float(xl), ym - float(yu));
+                const float d3 = dist(xm - float(xu), ym - float(yl));
+                const float d4 = dist(xm - float(xu), ym - float(yu));
+                if (d1 == 0.0f) gain = e1;
+                else if (d2 == 0.0f) gain = e2;
+                else if (d3 == 0.0f) gain = e3;
+                else if (d4 == 0.0f) gain = e4;
+                else {
+                    const float w1 = 1.0f / d1, w2 = 1.0f / d2, w3 = 1.0f / d3, w4 = 1.0f / d4;
+                    const float tot = w1 + w2 + w3 + w4;
+                    gain = e1 * (w1 / tot) + e2 * (w2 / tot) + e3 * (w3 / tot) + e4 * (w4 / tot);
+                }
+            }
+            rgbHdr = ultrahdr::applyGainLUT(rgbSdr, gain, *gainLUT, const_cast<ultrahdr::uhdr_gainmap_metadata_ext_t*>(&metadata));
+        } else {
+            ultrahdr::Color gain{};
+            if (aspectMatch && integerScale) {
+                const size_t xl = std::min<size_t>(sx / size_t(scaleRnd), gw - 1);
+                const size_t xu = std::min<size_t>(xl + 1, gw - 1);
+                const size_t yl = std::min<size_t>(sy / size_t(scaleRnd), gh - 1);
+                const size_t yu = std::min<size_t>(yl + 1, gh - 1);
+                const uint8_t* rl = gainRow(uint32_t(yl));
+                const uint8_t* ru = (yu == yl) ? rl : gainRow(uint32_t(yu));
+                auto px = [&](const uint8_t* r, size_t c) {
+                    return ultrahdr::Color{{{mapU8(r[c * 3]), mapU8(r[c * 3 + 1]), mapU8(r[c * 3 + 2])}}};
+                };
+                const auto c1 = px(rl, xl), c2 = px(ru, xl), c3 = px(rl, xu), c4 = px(ru, xu);
+                const size_t ox = sx % size_t(scaleRnd), oy = sy % size_t(scaleRnd);
+                float* w = idwTable->mWeights;
+                if (xl == xu && yl == yu) w = idwTable->mWeightsC;
+                else if (xl == xu) w = idwTable->mWeightsNR;
+                else if (yl == yu) w = idwTable->mWeightsNB;
+                w += oy * size_t(scaleRnd) * 4 + ox * 4;
+                gain = c1 * w[0] + c2 * w[1] + c3 * w[2] + c4 * w[3];
+            } else {
+                const float xm = float(sx) / scaleX;
+                const float ym = float(sy) / (aspectMatch ? scaleX : scaleY);
+                const size_t xl = std::min<size_t>(size_t(std::floor(xm)), gw - 1);
+                const size_t xu = std::min<size_t>(xl + 1, gw - 1);
+                const size_t yl = std::min<size_t>(size_t(std::floor(ym)), gh - 1);
+                const size_t yu = std::min<size_t>(yl + 1, gh - 1);
+                const uint8_t* rl = gainRow(uint32_t(yl));
+                const uint8_t* ru = (yu == yl) ? rl : gainRow(uint32_t(yu));
+                auto px = [&](const uint8_t* r, size_t c) {
+                    return ultrahdr::Color{{{mapU8(r[c * 3]), mapU8(r[c * 3 + 1]), mapU8(r[c * 3 + 2])}}};
+                };
+                const auto c1 = px(rl, xl), c2 = px(ru, xl), c3 = px(rl, xu), c4 = px(ru, xu);
+                auto dist = [](float dx, float dy) { return std::sqrt(dx * dx + dy * dy); };
+                const float d1 = dist(xm - float(xl), ym - float(yl));
+                const float d2 = dist(xm - float(xl), ym - float(yu));
+                const float d3 = dist(xm - float(xu), ym - float(yl));
+                const float d4 = dist(xm - float(xu), ym - float(yu));
+                if (d1 == 0.0f) gain = c1;
+                else if (d2 == 0.0f) gain = c2;
+                else if (d3 == 0.0f) gain = c3;
+                else if (d4 == 0.0f) gain = c4;
+                else {
+                    const float w1 = 1.0f / d1, w2 = 1.0f / d2, w3 = 1.0f / d3, w4 = 1.0f / d4;
+                    const float tot = w1 + w2 + w3 + w4;
+                    gain = c1 * (w1 / tot) + c2 * (w2 / tot) + c3 * (w3 / tot) + c4 * (w4 / tot);
+                }
+            }
+            rgbHdr = ultrahdr::applyGainLUT(rgbSdr, gain, *gainLUT, const_cast<ultrahdr::uhdr_gainmap_metadata_ext_t*>(&metadata));
+        }
+        rgbHdr = hdrGamutFn(rgbHdr);
+        rgbHdr = ultrahdr::clampPixelFloatLinear(rgbHdr);
+        const uint64_t f16 = ultrahdr::colorToRgbaF16(rgbHdr);
+        uint16_t h[4];
+        std::memcpy(h, &f16, sizeof(h));
+        return ultrahdr::Color{{{halfToFloat(h[0]), halfToFloat(h[1]), halfToFloat(h[2])}}};
+    }
+
+    template <class RowFn>
+    RGB evalHdrPixel(uint32_t sx, uint32_t sy, const uint8_t* px8, bool isYcbcr, const RowFn& gainRow) const {
+        if (!appleLinear) {
+            const auto hdrColor = evalIsoHdr(sx, sy, px8, isYcbcr, gainRow);
+            return toSRGB({hdrColor.r, hdrColor.g, hdrColor.b}, hdrGamut);
+        }
+        const RGB sdr = toSRGB({srgbLinear[px8[0]], srgbLinear[px8[1]], srgbLinear[px8[2]]}, baseGamut);
+        const float g = sampleResample(int(sx), int(sy), int(gw), int(gh), int(bw), int(bh),
+            [&](int gx, int gy) -> RGB {
+                const float v = inverse709[gainRow(uint32_t(gy))[gx]];
+                return {v, v, v};
+            }).r;
+        const float boost = 1.0f + (appleHeadroom - 1.0f) * g;
+        return {sdr.r * boost, sdr.g * boost, sdr.b * boost};
+    }
+
+    RGB evalSdrPixel(const uint8_t* px8, bool isYcbcr = false) const {
+        if (isYcbcr) {
+            const ultrahdr::Color yuv{{{
+                static_cast<float>(px8[0]) * (1.0f / 255.0f),
+                static_cast<float>(int(px8[1]) - 128) * (1.0f / 255.0f),
+                static_cast<float>(int(px8[2]) - 128) * (1.0f / 255.0f)
+            }}};
+            const auto rgb = ultrahdr::p3YuvToRgb(yuv);
+            const auto r8 = uint8_t(std::clamp(int(std::lround(rgb.r * 255.0f)), 0, 255));
+            const auto g8 = uint8_t(std::clamp(int(std::lround(rgb.g * 255.0f)), 0, 255));
+            const auto b8 = uint8_t(std::clamp(int(std::lround(rgb.b * 255.0f)), 0, 255));
+            return toSRGB({srgbLinear[r8], srgbLinear[g8], srgbLinear[b8]}, baseGamut);
+        }
+        return toSRGB({srgbLinear[px8[0]], srgbLinear[px8[1]], srgbLinear[px8[2]]}, baseGamut);
+    }
+
+    std::pair<uint32_t, uint32_t> gainRowRange(uint32_t sy) const noexcept {
+        if (!appleLinear) {
+            if (aspectMatch && integerScale) {
+                const uint32_t yl = std::min<uint32_t>(sy / uint32_t(scaleRnd), gh - 1);
+                return {yl, std::min<uint32_t>(yl + 1, gh - 1)};
+            }
+            const float ym = float(sy) / (aspectMatch ? scaleX : scaleY);
+            const uint32_t yl = std::min<uint32_t>(uint32_t(std::floor(ym)), gh - 1);
+            return {yl, std::min<uint32_t>(yl + 1, gh - 1)};
+        }
+        if (bh < gh) {
+            const uint64_t top = uint64_t(sy) * gh;
+            const uint64_t bottom = uint64_t(sy + 1) * gh;
+            const uint32_t y0 = uint32_t(top / bh);
+            const uint32_t y1 = uint32_t((bottom - 1) / bh);
+            return {y0, std::min<uint32_t>(y1, gh - 1)};
+        }
+        if (bh == gh) return {sy, sy};
+        const double yMap = gh > 1 ? std::clamp(double(sy) * (gh - 1) / (bh - 1), 0.0, double(gh - 1)) : 0.0;
+        const uint32_t y0 = uint32_t(yMap);
+        return {y0, std::min<uint32_t>(y0 + 1, gh - 1)};
+    }
+
+    void loadCompactIfNeeded(bool hdr) {
+        const int wantPass = hdr ? 1 : 0;
+        if (compactPassLoaded == wantPass) return;
+        const uint64_t baseSizeBytes = uint64_t(bw) * bh * 3;
+        const uint64_t gainSizeBytes = hdr ? uint64_t(gw) * gh * gc : 0;
+        if (compactBase.empty()) {
+            admitStreamingMemory(baseSizeBytes + gainSizeBytes + (32ull << 20));
+        }
+        // Pass 2 (SDR) decodes directly to RGB with fancy upsampling, matching decodeSDRJPEG bit-for-bit,
+        // reusing the compactBase allocation after pass 1 already freed compactGain.
+        if (compactPassLoaded != -1 && !hdr && !compactBaseYcbcr) {
+            compactPassLoaded = 0;
+            return;
+        }
+        {
+            JpegScanlineStream s;
+            s.open(baseBytes.data(), baseBytes.size(), false, appleLinear || !hdr, !appleLinear && hdr);
+            if (s.width() != bw || s.height() != bh || s.components() != 3) {
+                throw Error(RenderStatus::ProcessingError, kHdrReasonInvalidBuffer, kHdrFieldSource,
+                            "HDR JPEG base canvas mismatch");
+            }
+            compactBaseYcbcr = s.isYcbcr();
+            compactBase.resize(size_t(baseSizeBytes));
+            for (uint32_t y = 0; y < bh; ++y) {
+                if ((y & 63u) == 0) checkProcessingCancellation();
+                s.readRow(compactBase.data() + size_t(y) * bw * 3);
+            }
+        }
+        if (hdr) {
+            JpegScanlineStream gs;
+            gs.open(gainBytes.data(), gainBytes.size(), gc == 1, false);
+            if (gs.width() != gw || gs.height() != gh || gs.components() != gc) {
+                throw Error(RenderStatus::ProcessingError, kHdrReasonInvalidBuffer, kHdrFieldSource,
+                            "HDR JPEG gain-map canvas mismatch");
+            }
+            compactGain.resize(size_t(gainSizeBytes));
+            for (uint32_t y = 0; y < gh; ++y) {
+                if ((y & 63u) == 0) checkProcessingCancellation();
+                gs.readRow(compactGain.data() + size_t(y) * gw * gc);
+            }
+        }
+        compactPassLoaded = wantPass;
+    }
+};
+
+} // namespace
+
+HDRRowSource openJPEGRows(std::shared_ptr<std::vector<uint8_t>> bytes,
+                          uint32_t orientation, uint32_t protocol,
+                          float headroom, const AppleGainMapMetadata& apple,
+                          uint32_t declaredColor,
+                          std::function<void()> onFinish) {
+    if (!bytes || bytes->empty()) {
+        throw Error(RenderStatus::IoError, kHdrReasonInputIo, kHdrFieldPath, "Empty HDR JPEG source");
+    }
+    const uint32_t normOrientation = (orientation >= 1 && orientation <= 8) ? orientation : 1;
+    auto parts = jpegParts(bytes->data(), bytes->size());
+    if (parts.base.empty() || parts.gain.empty()) {
+        throw Error(RenderStatus::ProcessingError, kHdrReasonMalformedAux, kHdrFieldSource,
+                    "Incomplete HDR JPEG primary or gain map");
+    }
+
+    ultrahdr::JpegDecoderHelper baseParser, gainParser;
+    checked(baseParser.parseImage(parts.base.data(), parts.base.size()));
+    checked(gainParser.parseImage(parts.gain.data(), parts.gain.size()));
+    const uint32_t bw = baseParser.getDecompressedImageWidth();
+    const uint32_t bh = baseParser.getDecompressedImageHeight();
+    const uint32_t gw = gainParser.getDecompressedImageWidth();
+    const uint32_t gh = gainParser.getDecompressedImageHeight();
+    const uint32_t gc = gainParser.getNumComponentsInImage();
+    if (!bw || !bh || uint64_t(bw) * bh > kMaxSourcePixels ||
+        !gw || !gh || uint64_t(gw) * gh > kMaxSourcePixels) {
+        throw std::invalid_argument("Ultra HDR JPEG dimensions exceed source budget");
+    }
+    if (!baseParser.getICCSize() && declaredColor != kHdrColorSrgb) {
+        throw Error(RenderStatus::Unsupported, kHdrReasonUnsupportedColor, kHdrFieldSource,
+                    "Missing HDR JPEG RGB profile");
+    }
+    const auto baseGamut = baseParser.getICCSize()
+        ? ultrahdr::IccHelper::readIccColorGamut(baseParser.getICCPtr(), baseParser.getICCSize())
+        : UHDR_CG_BT_709;
+    if (baseGamut == UHDR_CG_UNSPECIFIED) {
+        throw Error(RenderStatus::Unsupported, kHdrReasonUnsupportedColor, kHdrFieldSource,
+                    "Unsupported HDR JPEG base color profile");
+    }
+
+    auto state = std::make_shared<JpegRowStreamState>();
+    state->baseBytes = std::move(parts.base);
+    state->gainBytes = std::move(parts.gain);
+    state->bw = bw;
+    state->bh = bh;
+    state->gw = gw;
+    state->gh = gh;
+    state->gc = gc;
+    state->orientation = normOrientation;
+    state->outW = normOrientation >= 5 ? bh : bw;
+    state->outH = normOrientation >= 5 ? bw : bh;
+    state->baseGamut = baseGamut;
+    state->onFinish = std::move(onFinish);
+
+    for (size_t i = 0; i < 256; ++i) {
+        const float v = float(i) / 255.0f;
+        state->srgbLinear[i] = v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+        state->inverse709[i] = v < 0.081f ? v / 4.5f : std::pow((v + 0.099f) / 1.099f, 1.0f / 0.45f);
+    }
+
+    if (protocol == kHdrProtocolApple && !apple.logarithmic) {
+        if (gc != 1 || !std::isfinite(headroom) || headroom < 1.0f) {
+            throw std::invalid_argument("Invalid Apple JPEG gain map");
+        }
+        state->appleLinear = true;
+        state->appleHeadroom = headroom;
+    } else {
+        uhdr_gainmap_metadata_t desc{};
+        if (protocol == kHdrProtocolApple) {
+            if (gc != 1 || !std::isfinite(headroom) || headroom < 1.0f) {
+                throw std::invalid_argument("Invalid Apple JPEG gain map");
+            }
+            desc.hdr_capacity_min = 1.0f;
+            desc.hdr_capacity_max = headroom;
+            desc.use_base_cg = 1;
+            for (int c = 0; c < 3; ++c) {
+                desc.min_content_boost[c] = apple.minBoost;
+                desc.max_content_boost[c] = apple.maxBoost;
+                desc.gamma[c] = apple.gamma;
+                desc.offset_sdr[c] = apple.offsetSDR;
+                desc.offset_hdr[c] = apple.offsetHDR;
+            }
+            state->hdrGamut = baseGamut;
+        } else {
+            if (gc != 1 && gc != 3) {
+                throw Error(RenderStatus::ProcessingError, kHdrReasonMalformedAux, kHdrFieldSource,
+                            "Unsupported HDR JPEG gain-map components");
+            }
+            auto dec = decoder(bytes->data(), bytes->size(), false);
+            const auto* metaPtr = uhdr_dec_get_gainmap_metadata(dec.get());
+            if (!metaPtr) {
+                throw Error(RenderStatus::ProcessingError, kHdrReasonMalformedAux, kHdrFieldSource,
+                            "Missing Ultra HDR gain-map metadata");
+            }
+            desc = *metaPtr;
+            const auto parsedGainCg = gainParser.getICCSize()
+                ? ultrahdr::IccHelper::readIccColorGamut(gainParser.getICCPtr(), gainParser.getICCSize())
+                : UHDR_CG_UNSPECIFIED;
+            state->hdrGamut = (parsedGainCg == UHDR_CG_UNSPECIFIED) ? baseGamut : parsedGainCg;
+        }
+        state->metadata = ultrahdr::uhdr_gainmap_metadata_ext_t(desc, "1.0");
+        state->sdrGamutFn = state->metadata.use_base_cg
+            ? ultrahdr::identityConversion
+            : ultrahdr::getGamutConversionFn(state->hdrGamut, baseGamut);
+        state->hdrGamutFn = state->metadata.use_base_cg
+            ? ultrahdr::getGamutConversionFn(state->hdrGamut, baseGamut)
+            : ultrahdr::identityConversion;
+        if (!state->sdrGamutFn || !state->hdrGamutFn) {
+            throw Error(RenderStatus::Unsupported, kHdrReasonUnsupportedColor, kHdrFieldSource,
+                        "Unsupported HDR JPEG gamut conversion");
+        }
+        state->gainLUT = std::make_unique<ultrahdr::GainLUT>(&state->metadata, 1.0f);
+        const float primaryAspect = float(bw) / float(bh);
+        const float gainAspect = float(gw) / float(gh);
+        state->aspectMatch = (std::fabs(primaryAspect - gainAspect) / primaryAspect) <= 0.01f;
+        state->scaleX = float(bw) / float(gw);
+        state->scaleY = float(bh) / float(gh);
+        if (state->aspectMatch) {
+            state->integerScale = (state->scaleX == std::floor(state->scaleX));
+            state->scaleRnd = std::max(1, int(std::roundf(state->scaleX)));
+            if (state->integerScale) {
+                state->idwTable = std::make_unique<ultrahdr::ShepardsIDW>(state->scaleRnd);
+            }
+        }
+    }
+    // Release full container buffer now that primary & gain JPEG slices are separated.
+    bytes.reset();
+
+    HDRRowSource rows;
+    rows.width = state->outW;
+    rows.height = state->outH;
+    rows.read = [state](bool hdr, uint32_t first, uint32_t count, RGB* output) {
+        checkProcessingCancellation();
+        if (!output || !count || count > 256 || first > state->outH || count > state->outH - first) {
+            throw std::invalid_argument("Invalid complete HDR JPEG source row range");
+        }
+        if (state->baseBytes.empty()) {
+            throw std::runtime_error("HDR JPEG row source already finished");
+        }
+        if (state->orientation <= 2) {
+            const int wantPass = hdr ? 1 : 0;
+            if (state->activePass != wantPass || first != state->expectedNextRow) {
+                if (first != 0) {
+                    throw std::invalid_argument("HDR JPEG row stream must start from row 0");
+                }
+                state->baseStream.close();
+                state->gainWindow.close();
+                state->baseStream.open(state->baseBytes.data(), state->baseBytes.size(), false, state->appleLinear || !hdr, !state->appleLinear && hdr);
+                if (state->baseStream.width() != state->bw || state->baseStream.height() != state->bh ||
+                    state->baseStream.components() != 3) {
+                    throw Error(RenderStatus::ProcessingError, kHdrReasonInvalidBuffer, kHdrFieldSource,
+                                "HDR JPEG base canvas mismatch");
+                }
+                if (hdr) {
+                    state->gainWindow.open(state->gainBytes.data(), state->gainBytes.size(), state->gc == 1);
+                }
+                state->activePass = wantPass;
+                state->expectedNextRow = 0;
+            }
+            const bool flipH = (state->orientation == 2);
+            const bool streamYcbcr = state->baseStream.isYcbcr();
+            std::vector<uint8_t> baseRow(size_t(state->bw) * 3);
+            for (uint32_t i = 0; i < count; ++i) {
+                checkProcessingCancellation();
+                const uint32_t sy = first + i;
+                state->baseStream.readRow(baseRow.data());
+                RGB* dstRow = output + size_t(i) * state->bw;
+                if (hdr) {
+                    const auto [minGy, maxGy] = state->gainRowRange(sy);
+                    state->gainWindow.ensureRange(minGy, maxGy);
+                    auto gainRowFn = [&](uint32_t gy) { return state->gainWindow.row(gy); };
+                    for (uint32_t sx = 0; sx < state->bw; ++sx) {
+                        const uint32_t ox = flipH ? (state->bw - 1 - sx) : sx;
+                        dstRow[ox] = state->evalHdrPixel(sx, sy, baseRow.data() + size_t(sx) * 3, streamYcbcr, gainRowFn);
+                    }
+                } else {
+                    for (uint32_t sx = 0; sx < state->bw; ++sx) {
+                        const uint32_t ox = flipH ? (state->bw - 1 - sx) : sx;
+                        dstRow[ox] = state->evalSdrPixel(baseRow.data() + size_t(sx) * 3, streamYcbcr);
+                    }
+                }
+            }
+            state->expectedNextRow = first + count;
+            if (state->expectedNextRow == state->outH) {
+                state->baseStream.close();
+                state->gainWindow.close();
+                if (hdr) std::vector<uint8_t>().swap(state->gainBytes);
+                state->activePass = -1;
+            }
+            return;
+        }
+
+        // Oriented 3..8: compact 8-bit buffers (3 B/px base + 1..3 B/px gain released after pass 1).
+        state->loadCompactIfNeeded(hdr);
+        if (hdr && state->compactGain.empty()) {
+            throw std::runtime_error("HDR JPEG gain-map buffer already released");
+        }
+        auto gainRowFn = [&](uint32_t gy) {
+            return state->compactGain.data() + size_t(gy) * state->gw * state->gc;
+        };
+        parallelRowRanges(int(count), int(state->outW), [&](int r0, int r1) {
+            for (int r = r0; r < r1; ++r) {
+                const uint32_t oy = first + uint32_t(r);
+                RGB* dstRow = output + size_t(r) * state->outW;
+                if (hdr) {
+                    for (uint32_t ox = 0; ox < state->outW; ++ox) {
+                        const auto [sx, sy] = inverseOrientCoord(ox, oy, state->bw, state->bh, state->orientation);
+                        const uint8_t* rgb8 = state->compactBase.data() + (size_t(sy) * state->bw + sx) * 3;
+                        dstRow[ox] = state->evalHdrPixel(sx, sy, rgb8, state->compactBaseYcbcr, gainRowFn);
+                    }
+                } else {
+                    for (uint32_t ox = 0; ox < state->outW; ++ox) {
+                        const auto [sx, sy] = inverseOrientCoord(ox, oy, state->bw, state->bh, state->orientation);
+                        const uint8_t* rgb8 = state->compactBase.data() + (size_t(sy) * state->bw + sx) * 3;
+                        dstRow[ox] = state->evalSdrPixel(rgb8, state->compactBaseYcbcr);
+                    }
+                }
+            }
+        });
+        if (hdr && first + count == state->outH) {
+            std::vector<uint8_t>().swap(state->compactGain);
+            std::vector<uint8_t>().swap(state->gainBytes);
+        }
+    };
+    rows.finish = [state] {
+        auto finishCb = std::move(state->onFinish);
+        state->release();
+        if (finishCb) finishCb();
+    };
+    return rows;
 }
 } // namespace sony2fuji::hdr

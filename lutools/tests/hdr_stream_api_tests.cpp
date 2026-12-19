@@ -70,7 +70,6 @@ int main(int argc, char* argv[]) {
         {
             hdr::StreamSourcePin pin;
             uint64_t revision = 7;
-            const uint8_t digest[32]{};
             const hdr::HDRStreamFiles files;
             const sony2fuji::HDRExportConfig config{};
             auto unsupported = [&](auto operation, uint32_t field) {
@@ -84,7 +83,6 @@ int main(int argc, char* argv[]) {
                 throw std::runtime_error("Portable tiled adapter reported success");
             };
             const auto absent = (directory / "unsupported-source").u8string();
-            unsupported([&] { (void)hdr::openRasterRows(absent.c_str(), digest, pin, revision); }, SONY2FUJI_HDR_FIELD_PATH);
             unsupported([&] { hdr::freezeStreamSourceFile(absent.c_str(), pin); }, SONY2FUJI_HDR_FIELD_PATH);
             unsupported([&] { hdr::verifyStreamSource(pin); }, SONY2FUJI_HDR_FIELD_PATH);
             unsupported([&] { hdr::publishTiledHEIF(files, config, absent.c_str(), pin); }, SONY2FUJI_HDR_FIELD_EXPORT);

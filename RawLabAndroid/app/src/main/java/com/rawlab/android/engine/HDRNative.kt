@@ -324,6 +324,21 @@ internal object NativeHDRBridge {
             com.rawlab.android.format.ExportJpegQuality.clamped(jpegQuality))
     }
 
+    fun exportRasterStream(processor: Long, file: File, info: HDRSourceInfo, settings: HDRSettings,
+        output: File, keepHDR: Boolean, edge: Int, cancellationGeneration: Long, lookDirectory: File?,
+        progress: HDRProgressListener? = null, outputSharpening: OutputSharpening = OutputSharpening.OFF,
+        jpegQuality: Int = com.rawlab.android.format.ExportJpegQuality.DEFAULT,
+        includeLocation: Boolean = false, includeSerialNumbers: Boolean = false) {
+        require(!info.isCameraRaw && !info.isProRAW && edge in 0..65535)
+        HDRSourceCache.clear()
+        val json = settings.toHdrSessionStateJson(lookDirectory = lookDirectory, outputSharpening = outputSharpening)
+        val fingerprint = info.fingerprint.takeIf { it.size == 32 } ?: ByteArray(32)
+        nativeExportRasterStream(processor, file.absolutePath, json, edge, keepHDR, fingerprint,
+            requireNotNull(output.parentFile).absolutePath, output.absolutePath, cancellationGeneration, progress,
+            privacyFlags(includeLocation, includeSerialNumbers),
+            com.rawlab.android.format.ExportJpegQuality.clamped(jpegQuality))
+    }
+
     @JvmStatic
     private external fun nativeProbe(path: String): HDRSourceInfo?
     @JvmStatic
@@ -342,6 +357,10 @@ internal object NativeHDRBridge {
         proRAW: Boolean, temporaryRoot: String, editStateJson: String?, progress: HDRProgressListener?): Long
     @JvmStatic
     private external fun nativeExportProRAW(session: Long, path: String, editStateJson: String, edge: Int,
+        keepHDR: Boolean, fingerprint: ByteArray, temporaryRoot: String, output: String,
+        cancellationGeneration: Long, progress: HDRProgressListener?, metadataPrivacyFlags: Int, jpegQuality: Int)
+    @JvmStatic
+    private external fun nativeExportRasterStream(session: Long, path: String, editStateJson: String, edge: Int,
         keepHDR: Boolean, fingerprint: ByteArray, temporaryRoot: String, output: String,
         cancellationGeneration: Long, progress: HDRProgressListener?, metadataPrivacyFlags: Int, jpegQuality: Int)
     @JvmStatic

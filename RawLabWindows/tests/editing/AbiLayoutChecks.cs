@@ -339,6 +339,7 @@ internal static class AbiLayoutChecks
         Mirror("SONY2FUJI_STATUS_CANCELLED", Native.StatusCancelled),
         Mirror("SONY2FUJI_STATUS_OK", HDRNative.StatusOk),
         Mirror("SONY2FUJI_STATUS_UNSUPPORTED", HDRNative.StatusUnsupported),
+        Mirror("SONY2FUJI_STATUS_OUT_OF_MEMORY", HDRNative.StatusOutOfMemory),
         Mirror("SONY2FUJI_STATUS_CANCELLED", HDRNative.StatusCancelled),
         Mirror("SONY2FUJI_PIXEL_RGBA8", Native.PixelFormatRgba8),
         Mirror("SONY2FUJI_PIXEL_RGBA16", Native.PixelFormatRgba16),
