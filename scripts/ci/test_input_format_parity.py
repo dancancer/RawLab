@@ -781,7 +781,7 @@ class InputFormatParityTests(unittest.TestCase):
             read_repo_text("RawLabAndroid/app/src/main/java/com/rawlab/android/diagnostics/DiagnosticCenter.kt")
         )
         violations: list[str] = []
-        if not CANONICAL_PHOTO_EXTENSIONS.issubset(android_allowed) or android_allowed != CANONICAL_PHOTO_EXTENSIONS:
+        if android_allowed != CANONICAL_PHOTO_EXTENSIONS:
             violations.append(
                 f"DiagnosticCenter.allowedExtensions missing={sorted(CANONICAL_PHOTO_EXTENSIONS - android_allowed)} "
                 f"extra={sorted(android_allowed - CANONICAL_PHOTO_EXTENSIONS)}"
@@ -797,7 +797,7 @@ class InputFormatParityTests(unittest.TestCase):
             read_repo_text("RawLabWindows/Core/DiagnosticSessionStore.cs")
         )
         violations: list[str] = []
-        if not CANONICAL_PHOTO_EXTENSIONS.issubset(win_allowed) or win_allowed != CANONICAL_PHOTO_EXTENSIONS:
+        if win_allowed != CANONICAL_PHOTO_EXTENSIONS:
             violations.append(
                 f"DiagnosticSessionStore.AllowedExtensions missing={sorted(CANONICAL_PHOTO_EXTENSIONS - win_allowed)} "
                 f"extra={sorted(win_allowed - CANONICAL_PHOTO_EXTENSIONS)}"
@@ -969,6 +969,20 @@ class InputFormatParityTests(unittest.TestCase):
         self.assertEqual(parse_apple_hdr_source_extensions(valid_hdr_swift), CANONICAL_GAIN_MAP_HDR_EXTENSIONS)
         mutated_hdr_swift = valid_hdr_swift.replace(', "hif"', "")
         self.assertNotEqual(parse_apple_hdr_source_extensions(mutated_hdr_swift), CANONICAL_GAIN_MAP_HDR_EXTENSIONS)
+
+        store_text = read_repo_text("RawLabAndroid/app/src/main/java/com/rawlab/android/photo/SystemPhotoStore.kt")
+        self.assertNotEqual(
+            check_android_system_photo_store_retention(store_text.replace("|tif|name)", "|name)")),
+            [],
+        )
+        lut_kt = read_repo_text("RawLabAndroid/app/src/main/java/com/rawlab/android/editor/ui/LUTCompatibilityDialog.kt")
+        self.assertNotEqual(
+            check_android_lut_reference_picker(lut_kt.replace('arrayOf("*/*")', 'arrayOf("image/jpeg", "image/png")')),
+            [],
+        )
+        diag_cpp = read_repo_text("lutools/src/core/diagnostics.cpp")
+        allowed_mut, _ = parse_core_diagnostics_extensions(diag_cpp.replace('"hif",', ""))
+        self.assertNotEqual(allowed_mut, CANONICAL_PHOTO_EXTENSIONS)
 
 
 if __name__ == "__main__":

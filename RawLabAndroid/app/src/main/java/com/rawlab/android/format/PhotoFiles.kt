@@ -62,9 +62,10 @@ internal object PhotoFiles {
             RandomAccessFile(file, "r").use { raf ->
                 val fileLen = raf.length()
                 if (fileLen < 8L) return false
+                val headerRead = minOf(16L, fileLen).toInt()
                 val header = ByteArray(16)
-                val headerRead = raf.read(header, 0, minOf(16L, fileLen).toInt())
-                if (headerRead < 8 || !isTiffHeader(header.copyOf(headerRead))) return false
+                raf.readFully(header, 0, headerRead)
+                if (!isTiffHeader(header.copyOf(headerRead))) return false
                 val littleEndian = header[0] == 73.toByte()
                 fun u16(buf: ByteArray, off: Int): Int {
                     val b0 = buf[off].toInt() and 0xFF

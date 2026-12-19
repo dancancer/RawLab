@@ -6,6 +6,12 @@
 #include "tiff_ifd.h"
 #endif
 
+#if __has_include("sony2fuji/pixel_limits.h")
+#include "sony2fuji/pixel_limits.h"
+#else
+#include "../../include/sony2fuji/pixel_limits.h"
+#endif
+
 #include <tiffio.h>
 
 #include <algorithm>
@@ -44,7 +50,7 @@ struct TiffRasterInfo {
     std::vector<uint8_t> iccProfile;
 };
 
-inline constexpr uint64_t kMaxTiffPixels = 128000000ULL;
+inline constexpr uint64_t kMaxTiffPixels = sony2fuji::kMaxMobileRasterPixels;
 inline constexpr uint64_t kMaxTiff16Pixels = 32000000ULL;
 inline constexpr const char* kTiff16TooLargeMessage = "16-bit TIFF exceeds the 32 MP decode limit";
 
@@ -53,6 +59,62 @@ namespace tiff_detail {
 inline constexpr size_t kMaxMetadataChunkBytes = 32u * 1024u * 1024u;
 inline constexpr size_t kMaxIccBytes = 16u * 1024u * 1024u;
 inline constexpr size_t kMinIccBytes = 128u;
+inline constexpr uint64_t kMaxTileSide = static_cast<uint64_t>(sony2fuji::kMaxTiffSide);
+inline constexpr uint64_t kMaxTilePixels = 16ULL * 1024ULL * 1024ULL;
+inline constexpr uint64_t kMaxTileBuffersBytes = 256ULL * 1024ULL * 1024ULL;
+inline constexpr uint64_t kMaxStripBuffersBytes = 512ULL * 1024ULL * 1024ULL;
+
+struct ValidatedTileLayout {
+    uint32_t tileW = 0;
+    uint32_t tileH = 0;
+    tmsize_t tileSize = 0;
+    tmsize_t tileRowBytes = 0;
+};
+
+inline ValidatedTileLayout readValidatedTileLayout(
+    TIFF* tif, int planes, size_t samplesPerPlane, size_t bytesPerSample) {
+    uint32_t tileW = 0, tileH = 0;
+    if (!TIFFGetField(tif, TIFFTAG_TILEWIDTH, &tileW) ||
+        !TIFFGetField(tif, TIFFTAG_TILELENGTH, &tileH) ||
+        tileW == 0 || tileH == 0 ||
+        static_cast<uint64_t>(tileW) > kMaxTileSide ||
+        static_cast<uint64_t>(tileH) > kMaxTileSide ||
+        static_cast<uint64_t>(tileW) * static_cast<uint64_t>(tileH) > kMaxTilePixels) {
+        throw std::runtime_error("Invalid TIFF tile dimensions");
+    }
+    const tmsize_t tileSize = TIFFTileSize(tif);
+    const tmsize_t tileRowBytes = TIFFTileRowSize(tif);
+    const uint64_t minRowBytes = static_cast<uint64_t>(tileW) * samplesPerPlane * bytesPerSample;
+    if (tileSize <= 0 || tileRowBytes <= 0 ||
+        static_cast<uint64_t>(tileRowBytes) < minRowBytes ||
+        static_cast<uint64_t>(tileSize) > kMaxTileBuffersBytes / static_cast<uint64_t>(planes)) {
+        throw std::runtime_error("Invalid TIFF tile size");
+    }
+    return ValidatedTileLayout{tileW, tileH, tileSize, tileRowBytes};
+}
+
+struct ValidatedStripLayout {
+    int rowsPerStrip = 0;
+    tmsize_t stripSize = 0;
+    tmsize_t scanlineBytes = 0;
+};
+
+inline ValidatedStripLayout readValidatedStripLayout(
+    TIFF* tif, int imageWidth, int imageHeight, int planes, size_t samplesPerPlane, size_t bytesPerSample) {
+    uint32_t rawRowsPerStrip = 0;
+    TIFFGetFieldDefaulted(tif, TIFFTAG_ROWSPERSTRIP, &rawRowsPerStrip);
+    const int rowsPerStrip = (rawRowsPerStrip == 0 || rawRowsPerStrip > static_cast<uint32_t>(imageHeight))
+        ? imageHeight : static_cast<int>(rawRowsPerStrip);
+    const tmsize_t stripSize = TIFFStripSize(tif);
+    const tmsize_t scanlineBytes = TIFFScanlineSize(tif);
+    const uint64_t minScanlineBytes = static_cast<uint64_t>(imageWidth) * samplesPerPlane * bytesPerSample;
+    if (stripSize <= 0 || scanlineBytes <= 0 ||
+        static_cast<uint64_t>(scanlineBytes) < minScanlineBytes ||
+        static_cast<uint64_t>(stripSize) > kMaxStripBuffersBytes / static_cast<uint64_t>(planes)) {
+        throw std::runtime_error("Invalid TIFF strip size");
+    }
+    return ValidatedStripLayout{rowsPerStrip, stripSize, scanlineBytes};
+}
 
 inline std::unique_ptr<TIFF, decltype(&TIFFClose)> openLibTiff(const char* path) {
     std::unique_ptr<TIFFOpenOptions, decltype(&TIFFOpenOptionsFree)> options(
@@ -256,23 +318,18 @@ inline void decodeFull(const char* path, const TiffRasterInfo& info, size_t byte
     std::array<std::vector<uint8_t>, 4> bufs;
 
     if (TIFFIsTiled(tif.get())) {
-        uint32_t tileW = 0, tileH = 0;
-        if (!TIFFGetField(tif.get(), TIFFTAG_TILEWIDTH, &tileW) ||
-            !TIFFGetField(tif.get(), TIFFTAG_TILELENGTH, &tileH) || tileW == 0 || tileH == 0) {
-            throw std::runtime_error("Invalid TIFF tile dimensions");
-        }
-        const tmsize_t tileSize = TIFFTileSize(tif.get());
-        const tmsize_t tileRowBytes = TIFFTileRowSize(tif.get());
-        if (tileSize <= 0 || tileRowBytes < static_cast<tmsize_t>(static_cast<size_t>(tileW) * samplesPerPlane * bytesPerSample))
-            throw std::runtime_error("Invalid TIFF tile size");
-        for (int p = 0; p < planes; ++p) bufs[p].resize(static_cast<size_t>(tileSize));
-        for (uint32_t ty = 0; ty < static_cast<uint32_t>(info.height); ty += tileH) {
-            const int validH = std::min<int>(static_cast<int>(tileH), info.height - static_cast<int>(ty));
-            for (uint32_t tx = 0; tx < static_cast<uint32_t>(info.width); tx += tileW) {
-                const int validW = std::min<int>(static_cast<int>(tileW), info.width - static_cast<int>(tx));
+        const auto tile = readValidatedTileLayout(tif.get(), planes, samplesPerPlane, bytesPerSample);
+        for (int p = 0; p < planes; ++p) bufs[p].resize(static_cast<size_t>(tile.tileSize));
+        for (uint64_t ty = 0; ty < static_cast<uint64_t>(info.height); ty += tile.tileH) {
+            const int validH = static_cast<int>(
+                std::min<uint64_t>(tile.tileH, static_cast<uint64_t>(info.height) - ty));
+            for (uint64_t tx = 0; tx < static_cast<uint64_t>(info.width); tx += tile.tileW) {
+                const int validW = static_cast<int>(
+                    std::min<uint64_t>(tile.tileW, static_cast<uint64_t>(info.width) - tx));
                 for (int p = 0; p < planes; ++p) {
-                    const ttile_t tile = TIFFComputeTile(tif.get(), tx, ty, 0, static_cast<uint16_t>(p));
-                    if (TIFFReadEncodedTile(tif.get(), tile, bufs[p].data(), tileSize) < tileSize)
+                    const ttile_t tileIdx = TIFFComputeTile(
+                        tif.get(), static_cast<uint32_t>(tx), static_cast<uint32_t>(ty), 0, static_cast<uint16_t>(p));
+                    if (TIFFReadEncodedTile(tif.get(), tileIdx, bufs[p].data(), tile.tileSize) < tile.tileSize)
                         throw std::runtime_error("Truncated TIFF tile");
                 }
                 for (int ry = 0; ry < validH; ++ry) {
@@ -280,7 +337,7 @@ inline void decodeFull(const char* path, const TiffRasterInfo& info, size_t byte
                     for (int rx = 0; rx < validW; ++rx) {
                         int dx = 0, dy = 0;
                         mapOrientedCoords(static_cast<int>(tx) + rx, y, info.width, info.height, info.orientation, dx, dy);
-                        writePixel(bufs, planes, static_cast<size_t>(tileRowBytes), ry, rx, dx, dy);
+                        writePixel(bufs, planes, static_cast<size_t>(tile.tileRowBytes), ry, rx, dx, dy);
                     }
                 }
             }
@@ -288,22 +345,16 @@ inline void decodeFull(const char* path, const TiffRasterInfo& info, size_t byte
         return;
     }
 
-    uint32_t rawRowsPerStrip = 0;
-    TIFFGetFieldDefaulted(tif.get(), TIFFTAG_ROWSPERSTRIP, &rawRowsPerStrip);
-    const int rowsPerStrip = (rawRowsPerStrip == 0 || rawRowsPerStrip > static_cast<uint32_t>(info.height))
-        ? info.height : static_cast<int>(rawRowsPerStrip);
-    const tmsize_t stripSize = TIFFStripSize(tif.get());
-    const tmsize_t scanlineBytes = TIFFScanlineSize(tif.get());
-    if (stripSize <= 0 || scanlineBytes < static_cast<tmsize_t>(static_cast<size_t>(info.width) * samplesPerPlane * bytesPerSample))
-        throw std::runtime_error("Invalid TIFF strip size");
-    for (int p = 0; p < planes; ++p) bufs[p].resize(static_cast<size_t>(stripSize));
+    const auto strip = readValidatedStripLayout(
+        tif.get(), info.width, info.height, planes, samplesPerPlane, bytesPerSample);
+    for (int p = 0; p < planes; ++p) bufs[p].resize(static_cast<size_t>(strip.stripSize));
 
-    for (int y0 = 0; y0 < info.height; y0 += rowsPerStrip) {
-        const int rowsInStrip = std::min<int>(rowsPerStrip, info.height - y0);
-        const size_t expectedBytes = static_cast<size_t>(rowsInStrip) * static_cast<size_t>(scanlineBytes);
+    for (int y0 = 0; y0 < info.height; y0 += strip.rowsPerStrip) {
+        const int rowsInStrip = std::min<int>(strip.rowsPerStrip, info.height - y0);
+        const size_t expectedBytes = static_cast<size_t>(rowsInStrip) * static_cast<size_t>(strip.scanlineBytes);
         for (int p = 0; p < planes; ++p) {
-            const tstrip_t strip = TIFFComputeStrip(tif.get(), static_cast<uint32_t>(y0), static_cast<uint16_t>(p));
-            if (TIFFReadEncodedStrip(tif.get(), strip, bufs[p].data(), stripSize) < static_cast<tmsize_t>(expectedBytes))
+            const tstrip_t stripIdx = TIFFComputeStrip(tif.get(), static_cast<uint32_t>(y0), static_cast<uint16_t>(p));
+            if (TIFFReadEncodedStrip(tif.get(), stripIdx, bufs[p].data(), strip.stripSize) < static_cast<tmsize_t>(expectedBytes))
                 throw std::runtime_error("Truncated TIFF strip");
         }
         for (int r = 0; r < rowsInStrip; ++r) {
@@ -311,7 +362,7 @@ inline void decodeFull(const char* path, const TiffRasterInfo& info, size_t byte
             for (int x = 0; x < info.width; ++x) {
                 int dx = 0, dy = 0;
                 mapOrientedCoords(x, y, info.width, info.height, info.orientation, dx, dy);
-                writePixel(bufs, planes, static_cast<size_t>(scanlineBytes), r, x, dx, dy);
+                writePixel(bufs, planes, static_cast<size_t>(strip.scanlineBytes), r, x, dx, dy);
             }
         }
     }
@@ -571,9 +622,15 @@ inline TiffRasterInfo inspectTiff(const char* path) {
         lh != static_cast<uint32_t>(info.height)) {
         throw std::runtime_error("Invalid TIFF dimensions");
     }
-    const tmsize_t unitBytes = TIFFIsTiled(tif.get()) ? TIFFTileSize(tif.get()) : TIFFStripSize(tif.get());
-    if (unitBytes <= 0)
-        throw std::runtime_error("Invalid TIFF strip or tile layout");
+    const int planes = info.planarConfig == PLANARCONFIG_SEPARATE ? info.samplesPerPixel : 1;
+    const size_t samplesPerPlane = info.planarConfig == PLANARCONFIG_SEPARATE ? 1u : static_cast<size_t>(info.samplesPerPixel);
+    const size_t bytesPerSample = info.bitDepth == 16 ? 2u : 1u;
+    if (TIFFIsTiled(tif.get())) {
+        (void)tiff_detail::readValidatedTileLayout(tif.get(), planes, samplesPerPlane, bytesPerSample);
+    } else {
+        (void)tiff_detail::readValidatedStripLayout(
+            tif.get(), info.width, info.height, planes, samplesPerPlane, bytesPerSample);
+    }
 
     return info;
 }
@@ -664,38 +721,30 @@ inline void decodeTiffThumbnail8(
     };
 
     if (TIFFIsTiled(tif.get())) {
-        uint32_t tileW = 0, tileH = 0;
-        if (!TIFFGetField(tif.get(), TIFFTAG_TILEWIDTH, &tileW) ||
-            !TIFFGetField(tif.get(), TIFFTAG_TILELENGTH, &tileH) ||
-            tileW == 0 || tileH == 0) {
-            throw std::runtime_error("Invalid TIFF tile dimensions");
-        }
-        const tmsize_t tileSize = TIFFTileSize(tif.get());
-        const tmsize_t tileRowBytes = TIFFTileRowSize(tif.get());
-        if (tileSize <= 0 ||
-            tileRowBytes < static_cast<tmsize_t>(static_cast<size_t>(tileW) * samplesPerPlane * bytesPerSample)) {
-            throw std::runtime_error("Invalid TIFF tile size");
-        }
-        for (int p = 0; p < planes; ++p) bufs[p].resize(static_cast<size_t>(tileSize));
+        const auto tile = tiff_detail::readValidatedTileLayout(tif.get(), planes, samplesPerPlane, bytesPerSample);
+        for (int p = 0; p < planes; ++p) bufs[p].resize(static_cast<size_t>(tile.tileSize));
 
         size_t rBegin = 0;
         while (rBegin < rowTargets.size()) {
-            const uint32_t ty = (static_cast<uint32_t>(rowTargets[rBegin].first) / tileH) * tileH;
-            const int tyEnd = std::min<int>(info.height, static_cast<int>(ty + tileH));
+            const uint64_t ty = (static_cast<uint64_t>(rowTargets[rBegin].first) / tile.tileH) * tile.tileH;
+            const int tyEnd = static_cast<int>(
+                std::min<uint64_t>(static_cast<uint64_t>(info.height), ty + tile.tileH));
             size_t rEnd = rBegin;
             while (rEnd < rowTargets.size() && rowTargets[rEnd].first < tyEnd) ++rEnd;
 
             size_t cBegin = 0;
             while (cBegin < colTargets.size()) {
-                const uint32_t tx = (static_cast<uint32_t>(colTargets[cBegin].first) / tileW) * tileW;
-                const int txEnd = std::min<int>(info.width, static_cast<int>(tx + tileW));
+                const uint64_t tx = (static_cast<uint64_t>(colTargets[cBegin].first) / tile.tileW) * tile.tileW;
+                const int txEnd = static_cast<int>(
+                    std::min<uint64_t>(static_cast<uint64_t>(info.width), tx + tile.tileW));
                 const int validW = txEnd - static_cast<int>(tx);
                 size_t cEnd = cBegin;
                 while (cEnd < colTargets.size() && colTargets[cEnd].first < txEnd) ++cEnd;
 
                 for (int p = 0; p < planes; ++p) {
-                    const ttile_t tile = TIFFComputeTile(tif.get(), tx, ty, 0, static_cast<uint16_t>(p));
-                    if (TIFFReadEncodedTile(tif.get(), tile, bufs[p].data(), tileSize) < tileSize)
+                    const ttile_t tileIdx = TIFFComputeTile(
+                        tif.get(), static_cast<uint32_t>(tx), static_cast<uint32_t>(ty), 0, static_cast<uint16_t>(p));
+                    if (TIFFReadEncodedTile(tif.get(), tileIdx, bufs[p].data(), tile.tileSize) < tile.tileSize)
                         throw std::runtime_error("Truncated TIFF tile");
                 }
                 int lastCheckedSy = -1;
@@ -705,14 +754,14 @@ inline void decodeTiffThumbnail8(
                     if (sy != lastCheckedSy) {
                         tiff_detail::verifyRowOpaque(
                             bufs, planes, info.samplesPerPixel, info.bitDepth,
-                            static_cast<size_t>(tileRowBytes), ry, validW);
+                            static_cast<size_t>(tile.tileRowBytes), ry, validW);
                         lastCheckedSy = sy;
                     }
                     for (size_t ci = cBegin; ci < cEnd; ++ci) {
                         const int rx = colTargets[ci].first - static_cast<int>(tx);
                         const int dstX = transposed ? rowTargets[ri].second : colTargets[ci].second;
                         const int dstY = transposed ? colTargets[ci].second : rowTargets[ri].second;
-                        writeSampleFromBuf(static_cast<size_t>(tileRowBytes), ry, rx, dstX, dstY);
+                        writeSampleFromBuf(static_cast<size_t>(tile.tileRowBytes), ry, rx, dstX, dstY);
                     }
                 }
                 cBegin = cEnd;
@@ -722,16 +771,11 @@ inline void decodeTiffThumbnail8(
         return;
     }
 
-    uint32_t rawRowsPerStrip = 0;
-    TIFFGetFieldDefaulted(tif.get(), TIFFTAG_ROWSPERSTRIP, &rawRowsPerStrip);
-    const int rowsPerStrip = (rawRowsPerStrip == 0 || rawRowsPerStrip > static_cast<uint32_t>(info.height))
-        ? info.height : static_cast<int>(rawRowsPerStrip);
-    const tmsize_t stripSize = TIFFStripSize(tif.get());
-    const tmsize_t scanlineBytes = TIFFScanlineSize(tif.get());
-    if (stripSize <= 0 ||
-        scanlineBytes < static_cast<tmsize_t>(static_cast<size_t>(info.width) * samplesPerPlane * bytesPerSample)) {
-        throw std::runtime_error("Invalid TIFF strip size");
-    }
+    const auto strip = tiff_detail::readValidatedStripLayout(
+        tif.get(), info.width, info.height, planes, samplesPerPlane, bytesPerSample);
+    const int rowsPerStrip = strip.rowsPerStrip;
+    const tmsize_t stripSize = strip.stripSize;
+    const tmsize_t scanlineBytes = strip.scanlineBytes;
     for (int p = 0; p < planes; ++p) bufs[p].resize(static_cast<size_t>(stripSize));
 
     size_t rBegin = 0;

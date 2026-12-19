@@ -644,6 +644,65 @@ void testMultiIfdAndRejectionContracts(const std::filesystem::path& dir) {
         writeBytesToFile(nonIccColor, buildMinimalHeaderTiff(10, 10, 8, true));
         expectRejects([&] { rawlab::inspectTiff(nonIccColor.string().c_str()); },
             "reject non-ICC WhitePoint tag without ICC profile", "Image color space is not supported");
+
+        auto buildTiledBombTiff = [&](uint32_t tileW, uint32_t tileH, uint16_t bps) {
+            constexpr size_t kEntryCount = 10u;
+            Bytes b(8u + 2u + kEntryCount * 12u + 4u + 16u, 0);
+            b[0] = b[1] = 'I';
+            putInt(b, 2, 42, 2, true);
+            putInt(b, 4, 8, 4, true);
+            putInt(b, 8, kEntryCount, 2, true);
+            const size_t bpsOff = 8u + 2u + kEntryCount * 12u + 4u;
+            putInt(b, bpsOff + 0, bps, 2, true);
+            putInt(b, bpsOff + 2, bps, 2, true);
+            putInt(b, bpsOff + 4, bps, 2, true);
+            const uint32_t dataOff = static_cast<uint32_t>(bpsOff + 8u);
+            size_t p = 10u;
+            auto putE = [&](uint16_t tag, uint16_t type, uint32_t count, uint32_t val) {
+                putInt(b, p, tag, 2, true);
+                putInt(b, p + 2, type, 2, true);
+                putInt(b, p + 4, count, 4, true);
+                putInt(b, p + 8, val, (type == 3 && count == 1) ? 2 : 4, true);
+                p += 12u;
+            };
+            putE(256, 4, 1, 1);
+            putE(257, 4, 1, 1);
+            putE(258, 3, 3, static_cast<uint32_t>(bpsOff));
+            putE(259, 3, 1, 1);
+            putE(262, 3, 1, 2);
+            putE(277, 3, 1, 3);
+            putE(322, 4, 1, tileW);
+            putE(323, 4, 1, tileH);
+            putE(324, 4, 1, dataOff);
+            putE(325, 4, 1, 6);
+            return b;
+        };
+
+        for (const auto& bomb : {
+            std::pair<uint32_t, uint32_t>{32768u, 32768u},
+            std::pair<uint32_t, uint32_t>{0x80000000u, 16u},
+        }) {
+            const auto bomb8 = dir / ("tile-bomb-8-" + std::to_string(bomb.first) + ".tif");
+            writeBytesToFile(bomb8, buildTiledBombTiff(bomb.first, bomb.second, 8));
+            expectRejects([&] { rawlab::inspectTiff(bomb8.string().c_str()); },
+                "reject oversized tiled TIFF in inspectTiff", "Invalid TIFF tile");
+            rawlab::TiffRasterInfo forged8{};
+            forged8.width = forged8.height = forged8.orientedWidth = forged8.orientedHeight = 1;
+            forged8.bitDepth = 8;
+            forged8.samplesPerPixel = 3;
+            std::array<uint8_t, 4> dst{};
+            expectRejects([&] { rawlab::decodeTiff8(bomb8.string().c_str(), forged8, dst.data(), 4); },
+                "reject oversized tiled TIFF in decodeTiff8", "Invalid TIFF tile");
+            expectRejects([&] { rawlab::decodeTiffThumbnail8(bomb8.string().c_str(), forged8, 1, 1, dst.data(), 4); },
+                "reject oversized tiled TIFF in decodeTiffThumbnail8", "Invalid TIFF tile");
+
+            const auto bomb16 = dir / ("tile-bomb-16-" + std::to_string(bomb.first) + ".tif");
+            writeBytesToFile(bomb16, buildTiledBombTiff(bomb.first, bomb.second, 16));
+            rawlab::TiffRasterInfo forged16 = forged8;
+            forged16.bitDepth = 16;
+            expectRejects([&] { rawlab::decodeTiff16(bomb16.string().c_str(), forged16); },
+                "reject oversized tiled TIFF in decodeTiff16", "Invalid TIFF tile");
+        }
     }
 
     for (int bitDepth : {8, 16}) {

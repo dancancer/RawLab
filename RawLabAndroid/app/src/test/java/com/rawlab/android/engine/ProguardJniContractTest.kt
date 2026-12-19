@@ -68,6 +68,7 @@ class ProguardJniContractTest {
             "com.rawlab.android.engine.ToneCurveSampling",
             "com.rawlab.android.raster.NativeMpf",
             "com.rawlab.android.raster.NativePng16",
+            "com.rawlab.android.raster.NativeTiff",
             "com.rawlab.android.editor.inspection.InspectionNative",
             "com.rawlab.android.editor.canvas.ViewportNative",
             "com.rawlab.android.camera.SonyCameraNative",
