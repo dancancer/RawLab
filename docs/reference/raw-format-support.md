@@ -1,8 +1,8 @@
 # RAW 格式支持与上游回移植
 
-RawLab 使用 LibRaw 0.22.2-Release 的 ABI 和数据布局，并通过
-[`patch-libraw.cmake`](../../lutools/cmake/patch-libraw.cmake) 在四个平台应用相同的解码与相机元数据修正。
-普通 JPEG/PNG/TIFF 使用平台图像解码器；Windows 普通 SDR HEIF/HEIC 使用随包 libheif 解码并转换为显示 sRGB；启用 LibRaw 的 JPEG 依赖专门用于 RAW 容器里的 JPEG 编码。
+RawLab 使用 LibRaw `0.22.2-Release` 的 ABI 和数据布局（配置清单见 [lutools/cmake/libraw/manifest.json](../../lutools/cmake/libraw/manifest.json)），并通过
+[`patch-libraw.cmake`](../../lutools/cmake/patch-libraw.cmake) 在四个平台应用相同的解码与相机元数据修正；解码封装位于 `lutools/src/codecs/raw/`（`raw_processor*.cpp`、`x3f_processor.*`、`proraw_source.*`）。
+普通 JPEG/PNG/TIFF 使用平台图像解码器（`lutools/src/codecs/raster/display_image*.cpp`）；Windows 普通 SDR HEIF/HEIC 使用随包 `libheif` 解码并转换为显示 sRGB；启用 LibRaw 的 JPEG 依赖专门用于 RAW 容器里的 JPEG 编码。
 
 ## 固定源码来源
 

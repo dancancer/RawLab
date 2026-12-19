@@ -1,7 +1,8 @@
 # 按 RAW 输入能力选择 AI 降噪路径
 
-桌面 Mac/Windows 共用同一个 AI 入口，按输入能力选择下述路径。模型为可选实验资源，
-不随普通构建提供；移动端尚未接入。处理不修改原始 RAW，现有编辑记录兼容。
+> **实现位置**：Bayer 噪声估计与通用 RGB 适配位于 `lutools/src/backends/ai/`（`raw_noise_estimate.cpp`、`noise_profile.*`、`scene_rgb_adapter.*`、`dualdn_*`）及 `lutools/src/pipeline/sdr/pipeline_ai.cpp`。
+
+桌面 Mac/Windows 共用同一套 AI 入口，按输入能力与噪声估计置信度自动选择下述路线；模型为按需下载的非商用外置资源（[Shared/ai-models/catalog.json](../../Shared/ai-models/catalog.json)），移动端尚未接入。处理不修改原始 RAW，现有编辑记录保持兼容。
 
 ## 目标与取舍
 
@@ -49,7 +50,7 @@ DualDn 保留原有 RAW/RGB 两级缓存，WB 变化复用 RAW；RGB 修正使�
 payload，不与 Bayer override 混用。准备结果选择确定路线；读取完整缓存确定实际路线。
 不完整输出不得发布，失败的 DualDn 推理不得被 RGB 结果掩盖。
 
-共享缓存和输入上限统一为 200,000,000 像素（`lutools/include/sony2fuji/pixel_limits.h`），不承诺所有设备都能处理该上限。
+共享缓存和输入上限统一为 200,000,000 像素（[pixel_limits.h](../../lutools/include/sony2fuji/pixel_limits.h)），实际可用上限受设备显存与内存准入约束。
 
 ## 通用 RGB 模型
 
@@ -150,7 +151,7 @@ DualDn 的 RAW/RGB 两阶段依赖关系继续保留；通用 RGB 缓存使用�
   准备失败后进入 failed，不以重试循环掩盖原始失败。
 - 源文件读取、解码不支持、内存不足分别保留现有 IO、unsupported、OOM 类别；
   解码成功但输出非有限属于处理失败，不发布部分结果。
-- 后端失败遵守 Auto → 同模型 CPU 重跑；Force 明确失败。CPU 再失败则进入 failed。
+- 硬件后端失败不回退 CPU 神经网络推理（`Auto` 与 `Force` 均直接报错，`CPU` 枚举返回 `UNSUPPORTED`），符合 `lutools` 硬件 GPU 专用例外契约（[dualdn-inline-denoise.md](dualdn-inline-denoise.md)）。
 - 取消沿用当前取消状态。首次开启尚未成功时不保存 enabled；已有 enabled=true 的
   记录在资源缺失、失败或取消时保持原值，阻止过期预览/导出，用户可关闭 AI 恢复普通处理。
 

@@ -1,7 +1,8 @@
 # ADR-2026-11-19：RawLab Owner 架构与工程改造决策
 
 - **裁定日期**：2026-11-19
-- **参考基线**：`origin/development` @ `6f1cbb89d`
+- **参考基线**：`origin/development` @ `6f1cbb89d`（历史裁定基线）
+- **实施状态（`edd9823ce`）**：W0–W3 核心改造项已全部落地并由 `R-ROT-1..4`、`R-GOV-1`、`R-PERF-1..2` 与 8 层 `lutools` DAG 守卫固化；下文保留裁定时的基线事实与决策理由，其中 `CODEOWNERS` 已按演进接续为 [high_risk_paths.py](../../scripts/ci/high_risk_paths.py)（`R-GOV-1`）。
 - **取代文档**：整改路线图（2026-11-13） (`docs/archive/architecture/remediation-roadmap-2026-11-13.md` in git history `079a60a7b`)
 
 ## 1. 背景与根因（R1–R6）

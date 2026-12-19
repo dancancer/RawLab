@@ -1,12 +1,6 @@
 # Bundled RawLab Looks
 
-Status on 2026-12-10: all 24 bundled SDR looks in
-[Shared/BundledLooks](../../Shared/BundledLooks/) (`EKTAR 100 RawLab edition`
-plus the 23 `RawLab_look_*_sRGB_v1` stocks) and `HDR Silver` / `HDR Silver Master`
-are independently authored RawLab resources distributed under `GPL-3.0-only`.
-The 23 `RawLab_look_*_sRGB_v1` tables are clean-room synthesized at 33³ by
-[generate-cleanroom-kodak-luts.py](../../scripts/luts/generate-cleanroom-kodak-luts.py),
-and all previously unconfirmed third-party LUT tables have been removed.
+All 24 bundled SDR looks in [Shared/BundledLooks](../../Shared/BundledLooks/) (`EKTAR 100 RawLab edition` plus 23 `RawLab_look_*_sRGB_v1` stocks) and `HDR Silver` / `HDR Silver Master` are independently authored RawLab resources distributed under `GPL-3.0-only`. The 23 `RawLab_look_*_sRGB_v1` tables are clean-room synthesized at 33³ by [generate-cleanroom-kodak-luts.py](../../scripts/luts/generate-cleanroom-kodak-luts.py).
 
 ## Inventory and Identity
 

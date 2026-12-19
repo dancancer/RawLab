@@ -1,6 +1,6 @@
-# film-data：胶片与相纸数据的来源清单和自行数字化
+# film-data：胶片、相纸与柔光数据的来源清单、数字化与烘焙
 
-这个目录把 Analog 用到的胶片、相纸曲线从厂商数据手册里自行数字化，并记录每个数值的出处。详细计划见 [A0 来源登记与自行数字化](../../docs/design/film-data/2026-12-16-a0-source-registry-and-digitization.md)。
+这个目录把 Analog 用到的胶片与相纸曲线从厂商数据手册自行数字化、登记每项数值的出处，并烘焙生成 `Shared/AnalogAssets/` 下的洁净二进制资产与清单。设计与采样规则见 [A0 来源登记与自行数字化](../../docs/design/film-data/2026-12-16-a0-source-registry-and-digitization.md) 与 [A0c 位图采样规格](../../docs/design/film-data/2026-12-16-a0c-bitmap-plan.md)。
 
 ## 规则
 
@@ -19,9 +19,12 @@
 uv run --project tools/film-data --frozen python -m film_data check       # 校验来源清单、图表定义和数据出处
 uv run --project tools/film-data --frozen python -m film_data check --reproduce   # 另外用缓存的手册重新数字化，和 data/ 逐字节比较
 uv run --project tools/film-data --frozen python -m film_data fetch       # 下载手册到本机缓存（可指定 doc_id）
-uv run --project tools/film-data --frozen python -m film_data digitize    # 数字化，写 data/ 和叠图
+uv run --project tools/film-data --frozen python -m film_data digitize    # 数字化（pdf-vector / pdf-bitmap），写 data/ 和叠图
 uv run --project tools/film-data --frozen python -m film_data crosscheck \
   --film-lab <alcedo-film-lab 克隆> --spectral-film-lut <spectral_film_lut 克隆>
+uv run --project tools/film-data --frozen python -m film_data bake-diffusion  # 生成 diffusion_catalog.roptics 与清单
+uv run --project tools/film-data --frozen python -m film_data bake-film       # 烘焙 film_pack_v4.rfilm 与清单
+uv run --project tools/film-data --frozen python -m film_data bake-all        # 一键生成全量 Shared/AnalogAssets/ 产物
 uv run --project tools/film-data --frozen python -m unittest discover -s tools/film-data/tests -v
 ```
 
@@ -37,9 +40,10 @@ uv run --project tools/film-data --frozen python -m unittest discover -s tools/f
 | 路径 | 内容 |
 | --- | --- |
 | `sources.json` | 来源清单，每份文档一条 |
-| `charts/<doc_id>.json` | 图表定义，手写 |
+| `engine_constants.json` | 引擎光学/光谱常数分类与溯源清单（由 `scripts/ci/test_a6_license_audit.py` 校验） |
+| `charts/<doc_id>.json` | 图表定义，手写（含矢量与位图图表） |
 | `data/<material_id>.json` | 数字化结果，由 `digitize` 生成，不要手改；`data/` 里不能放别的文件或子目录 |
-| `film_data/` | 工具代码：`registry`、`fetch`、`pdfvec`、`calibrate`、`digitize`、`overlay`、`crosscheck`、`provenance` |
+| `film_data/` | Python 包：`registry`、`fetch`、`pdfvec`、`bitmap`、`bitmap_extract`、`calibrate`、`digitize`、`overlay`、`crosscheck`、`provenance`、`standards`、`spectral_prior`、`spectral_model`、`calibration_tables`、`pack_v4`、`diffusion_bake` |
 | `tests/` | 单元测试；测试用的 PDF 在测试里现场生成，不依赖真实手册 |
 
 ### 来源清单 `sources.json`
