@@ -36,7 +36,7 @@ RAWLAB_ARCH="$arch" MACOSX_DEPLOYMENT_TARGET=14.0 \
 
 ## 3. 核心能力与处理管线
 
-- **处理版本与显影默认**：新 RAW 编辑默认采用 **Processing v4**（`rawlab/4/standard`、`ProcessingVersion::FrontEndV4`：噪声自适应 AAHD+VNG 双去马赛克、前段捕获锐化 `raw_detail`、`OkLCh_LMSReg` 色域压缩）；旧 `v1`–`v3` 记录保持位精确，`v2`/`v3` 使用分块 CPU C5 降噪（`Force` GPU 拒绝 C5 请求）。支持 X3F `normal-v1` 与旧版伪红外切换（见 [X3F 显影契约](../lutools/docs/x3f-rendering.md)）。
+- **处理版本与显影默认**：新 RAW 编辑默认采用 **Processing v4**（`rawlab/4/standard`、`ProcessingVersion::FrontEndV4`：噪声自适应 AAHD+VNG 双去马赛克、前段捕获锐化 `raw_detail`、`OkLCh_LMSReg` 色域压缩）；旧 `v1`–`v3` 记录保持位精确，`v2`/`v3` 使用分块 CPU C5 降噪（`Force` GPU 拒绝 C5 请求）。支持 X3F `normal-v1`（覆盖 Sigma Classic `DP1`/`DP1S`/`DP1X`/`DP2`/`DP2S`/`DP2X`/`SD9`/`SD10`/`SD14`/`SD15`、Merrill 含初代 `SD1` 与 Quattro 全系，并提供扩展线性高光余量；非 Sigma Foveon 如 `Polaroid x530` 默认旧版模式，见 [X3F 显影契约](../lutools/docs/x3f-rendering.md)）。
 - **外观、DCP 与 XMP**：内置 **24 个自研清洁室胶片外观**（`GPL-3.0-only`，见 [`Shared/BundledLooks/NOTICE.md`](../Shared/BundledLooks/NOTICE.md)）与 **14 个大师配方**（`Shared/master-recipes.json`），胶片强度 `0–200%`（默认 `100%`）。支持多选导入兼容 CUBE（含 BT.709 输出的 Fuji F-Log/F-Log2/F-Log2C）、RLOOK v1/v2 与单光源 D65 DCP（后台由共享 C++ 核心编译为托管 RLOOK，保存于 `~/Library/Application Support/RawLab/Looks`）；支持 [DCP 相机输入配置文件](../lutools/docs/camera-input-profile.md) 与只读 `.xmp` 预设 / Enhanced Profile 单向导入（无 sidecar 回写）。
 - **色彩、白平衡与曝光基准**：曝光在线性域执行；白平衡默认“拍摄时设置”（由相机增益与校准矩阵反推 `2000–50000 K` / `±150` 色调，非固定 6500 K）。默认“标准显影”（`+0.7 EV` + DNG `BaselineExposure`），可切换“匹配内嵌预览”或“传感器基准”。
 - **编辑工作区与参考对比**：左侧目录树仅解码内嵌缩略图；底部圆形工具栏可调整高度并收起/恢复；支持中性/结果/参考照片并排与滑动对比（含命名编辑快照与双直方图）、视口内只读 RAW 对焦点叠层、局部蒙版与污点修复（SDR）、独立几何顺序（旋转 → 翻转 → 中心内接拉直 → 百分比裁切）与镜头畸变/色差矫正（见 [跨平台镜头说明](../docs/reference/platforms/lens-correction.md)）。

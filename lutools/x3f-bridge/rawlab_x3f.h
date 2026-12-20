@@ -26,7 +26,7 @@ void rawlab_x3f_set_max_threads(uint32_t max_threads);
 rawlab_x3f_cancel_token* rawlab_x3f_cancel_create(void);
 void rawlab_x3f_cancel(const rawlab_x3f_cancel_token* token);
 void rawlab_x3f_cancel_free(rawlab_x3f_cancel_token* token);
-// pipeline: 0 = DP1S calibrated response, 1 = native AsShot, 2 = Merrill SPP.
+// pipeline: 0 = Classic scene-linear calibrated response, 1 = native Quattro AsShot, 2 = Merrill SPP with native fallback.
 // Returns 0 on success, 1 on invalid arguments, 3 on decode failure, 4 on cancellation.
 int32_t rawlab_x3f_decode(rawlab_x3f_handle* handle, const char* path,
                          uint32_t pipeline, uint32_t orientation,

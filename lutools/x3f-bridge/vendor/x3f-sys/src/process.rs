@@ -406,6 +406,7 @@ pub unsafe extern "C" fn get_black_level(
             || model == b"SIGMA DP2 Merrill"
             || model == b"SIGMA DP3 Merrill"
             || model == b"SIGMA SD1 Merrill"
+            || model == b"SIGMA SD1"
         {
             use_[RIGHT] = false;
         }
@@ -1225,7 +1226,11 @@ unsafe fn is_merrill_model(x3f: *mut x3f_t) -> bool {
     let model = unsafe { CStr::from_ptr(cammodel) }.to_bytes();
     matches!(
         model,
-        b"SIGMA DP1 Merrill" | b"SIGMA DP2 Merrill" | b"SIGMA DP3 Merrill" | b"SIGMA SD1 Merrill"
+        b"SIGMA DP1 Merrill"
+            | b"SIGMA DP2 Merrill"
+            | b"SIGMA DP3 Merrill"
+            | b"SIGMA SD1 Merrill"
+            | b"SIGMA SD1"
     )
 }
 
@@ -1242,7 +1247,7 @@ pub(crate) unsafe fn merrill_count_scale(x3f: *mut x3f_t) -> Option<f64> {
     }
     // GatherParams @0xb312c: SD1 process 2.0.x divides WB by 0.55; DP doubles it.
     match unsafe { CStr::from_ptr(model) }.to_bytes() {
-        b"SIGMA SD1 Merrill" => Some(1.0 / 0.55),
+        b"SIGMA SD1 Merrill" | b"SIGMA SD1" => Some(1.0 / 0.55),
         b"SIGMA DP1 Merrill" | b"SIGMA DP2 Merrill" | b"SIGMA DP3 Merrill" => Some(2.0),
         _ => None,
     }
@@ -1889,6 +1894,7 @@ pub unsafe extern "C" fn x3f_get_digital_iso_gain(x3f: *mut x3f_t, gain: *mut f6
                     | b"SIGMA DP2 Merrill"
                     | b"SIGMA DP3 Merrill"
                     | b"SIGMA SD1 Merrill"
+                    | b"SIGMA SD1"
             )
         } else {
             false
@@ -2080,7 +2086,7 @@ unsafe fn merrill_request_gain(
         return None;
     }
     let divide = match unsafe { CStr::from_ptr(model) }.to_bytes() {
-        b"SIGMA SD1 Merrill" => true,
+        b"SIGMA SD1 Merrill" | b"SIGMA SD1" => true,
         b"SIGMA DP1 Merrill" | b"SIGMA DP2 Merrill" | b"SIGMA DP3 Merrill" => false,
         _ => return None,
     };
@@ -8269,6 +8275,8 @@ mod tests {
                     assert_eq!(merrill_count_scale(&mut x3f), Some(2.0));
                 }
                 (*model).value_utf8 = c"SIGMA SD1 Merrill".as_ptr() as *mut _;
+                assert_eq!(merrill_count_scale(&mut x3f), Some(1.0 / 0.55));
+                (*model).value_utf8 = c"SIGMA SD1".as_ptr() as *mut _;
                 assert_eq!(merrill_count_scale(&mut x3f), Some(1.0 / 0.55));
                 (*model).value_utf8 = c"Unknown".as_ptr() as *mut _;
                 assert_eq!(merrill_count_scale(&mut x3f), None);

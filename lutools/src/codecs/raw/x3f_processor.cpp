@@ -23,9 +23,32 @@ namespace sony2fuji {
 #ifdef SONY2FUJI_ENABLE_X3F
 namespace {
 std::optional<uint32_t> x3fPipelineForModel(const std::string& model) {
-    if (model == "DP1S" || model == "SIGMA DP1S") return 0;
-    if (model.find("Merrill") != std::string::npos) return 2;
-    if (model.find("Quattro") != std::string::npos || model.find("quattro") != std::string::npos) return 1;
+    std::string upper;
+    upper.reserve(model.size());
+    for (unsigned char c : model) {
+        upper.push_back(static_cast<char>(std::toupper(c)));
+    }
+    const auto trim = [](std::string& s) {
+        const auto first = s.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) {
+            s.clear();
+            return;
+        }
+        const auto last = s.find_last_not_of(" \t\r\n");
+        s = s.substr(first, last - first + 1);
+    };
+    trim(upper);
+    if (upper.rfind("SIGMA ", 0) == 0) {
+        upper.erase(0, 6);
+        trim(upper);
+    }
+    if (upper.find("MERRILL") != std::string::npos || upper == "SD1") return 2;
+    if (upper.find("QUATTRO") != std::string::npos) return 1;
+    if (upper == "DP1" || upper == "DP1S" || upper == "DP1X" ||
+        upper == "DP2" || upper == "DP2S" || upper == "DP2X" ||
+        upper == "SD9" || upper == "SD10" || upper == "SD14" || upper == "SD15") {
+        return 0;
+    }
     return std::nullopt;
 }
 
@@ -126,7 +149,7 @@ ErrorCode X3fProcessor::process(const std::string& path, const std::string& mode
         if (result == 4) throw ProcessingCancelled();
         checkProcessingCancellation();
         if (result != 0) { error_ = rawlab_x3f_error(handle); return ErrorCode::ProcessingError; }
-        if (!decoded.pixels || decoded.encoding != 1 || decoded.width == 0 || decoded.height == 0 ||
+        if (!decoded.pixels || (decoded.encoding != 1 && decoded.encoding != 2) || decoded.width == 0 || decoded.height == 0 ||
             uint64_t(decoded.width) * decoded.height > kMaxSourcePixels ||
             decoded.sample_count != uint64_t(decoded.width) * decoded.height * 3 ||
             decoded.orientation < 1 || decoded.orientation > 8) {
@@ -135,6 +158,7 @@ ErrorCode X3fProcessor::process(const std::string& path, const std::string& mode
         }
         const int width = decoded.width, height = decoded.height;
         const bool transpose = decoded.orientation >= 5;
+        const bool extendedLinear = decoded.encoding == 2;
         ImageData image(transpose ? height : width, transpose ? width : height);
         parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
             for (size_t index = first; index < last; ++index) {
@@ -150,9 +174,13 @@ ErrorCode X3fProcessor::process(const std::string& path, const std::string& mode
                     case 8: sx = width - 1 - y; sy = x; break;
                 }
                 const auto* p = decoded.pixels + (size_t(sy) * width + sx) * 3;
-                image.at(x, y) = RGB(GammaConverter::removeSRGBGamma(std::clamp(p[0], 0.0f, 1.0f)),
-                    GammaConverter::removeSRGBGamma(std::clamp(p[1], 0.0f, 1.0f)),
-                    GammaConverter::removeSRGBGamma(std::clamp(p[2], 0.0f, 1.0f)));
+                if (extendedLinear) {
+                    image.at(x, y) = RGB(std::max(p[0], 0.0f), std::max(p[1], 0.0f), std::max(p[2], 0.0f));
+                } else {
+                    image.at(x, y) = RGB(GammaConverter::removeSRGBGamma(std::clamp(p[0], 0.0f, 1.0f)),
+                        GammaConverter::removeSRGBGamma(std::clamp(p[1], 0.0f, 1.0f)),
+                        GammaConverter::removeSRGBGamma(std::clamp(p[2], 0.0f, 1.0f)));
+                }
             }
         });
         base_ = std::move(image);
@@ -171,8 +199,9 @@ ErrorCode X3fProcessor::process(const std::string& path, const std::string& mode
             pixel = RGB(pixel.r * gain, pixel.g * gain, pixel.b * gain);
             if (options.outputLinear) pixel = ColorConverter::applyMatrix(pixel, matrix);
             else {
-                pixel = RGB(GammaConverter::applySRGBGamma(pixel.r), GammaConverter::applySRGBGamma(pixel.g),
-                            GammaConverter::applySRGBGamma(pixel.b));
+                pixel = RGB(GammaConverter::applySRGBGamma(std::clamp(pixel.r, 0.0f, 1.0f)),
+                            GammaConverter::applySRGBGamma(std::clamp(pixel.g, 0.0f, 1.0f)),
+                            GammaConverter::applySRGBGamma(std::clamp(pixel.b, 0.0f, 1.0f)));
                 if (options.outputBitsPerSample == 8) pixel = RGB(std::round(pixel.r * 255) / 255,
                     std::round(pixel.g * 255) / 255, std::round(pixel.b * 255) / 255);
             }

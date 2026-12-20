@@ -55,7 +55,7 @@ RawLab 是全离线跨平台原生 RAW 与 HDR 暗房软件，原片始终只读
 ### 支持的输入格式
 
 - **主流相机 RAW**：Sony（含 ARW6 / α7 V / α1 II）、Fujifilm、Canon（含 EOS R50 V / PowerShot V1 / R6 III）、Nikon（含 Nikon HE）、Panasonic、Pentax、Hasselblad、DJI DNG、Apple ProRAW、有损/JXL DNG 及 LibRaw 0.22.2 支持机型（[RAW 格式支持清单](../reference/raw-format-support.md)）。
-- **Sigma Foveon X3F**：DP1 / DP1S / SD14 / SD15、Merrill 与 Quattro 常规显影（含 DP1S 完整 `[-2.0, +2.0]` SPP 高光范围与 macOS 一键旧版重试）及内嵌缩略图快速浏览（[X3F 显影说明](../../lutools/docs/x3f-rendering.md)）。
+- **Sigma Foveon X3F**：Sigma Classic（`DP1`/`DP1S`/`DP1X`/`DP2`/`DP2S`/`DP2X`/`SD9`/`SD10`/`SD14`/`SD15`）、Merrill（含初代 `SD1`）与 Quattro 全系常规显影（含扩展线性高光余量与 macOS 一键旧版重试；非 Sigma Foveon 如 `Polaroid x530` 默认旧版模式）及内嵌缩略图快速浏览（[X3F 显影说明](../../lutools/docs/x3f-rendering.md)）。
 - **手机 HDR 与日常照片**：手机增益图 HDR JPEG / HEIF，及普通 JPEG、16 位 PNG、TIFF、HEIF / HEIC。
 
 ### 四端原生能力对照
@@ -524,6 +524,7 @@ RawLab 是全离线跨平台原生 RAW 与 HDR 暗房软件，原片始终只读
 | Android 连接 WPA3 相机热点弹出二次确认 | 扫描缓存未命中时的系统安全确认 | 点击 **连接 / 允许** 完成配对 |
 | iOS 连接新款 Sony 相机（如 α7 V）SSH 认证失败 | iOS 无线联机处于 **预览状态** | 优先使用 Android 无线工作流，或读卡器导入 iOS |
 | 老款 DP1 / DP1S X3F 高光或参数被拒 | 旧版高光范围差异 | 升级 `v0.18.0`（完整 `[-2.0, +2.0]` DP1S 范围与 Mac 一键 **使用旧版显影并重试**） |
+| Sigma X3F 在 `-2 EV` 下比 SPP 同参数更亮、反差更柔和 | SPP 在陡峭反差 S 曲线前做曝光缩放（暗部/中间调约降 `-2.6 ~ -2.9 EV`）；RawLab 缓存 `EV 0` 扩展线性输出并在其后执行精确线性缩放（`-2.00 EV = 0.25x`）以实现免重解码实时编辑 | 属于预期行为，且溢出白点之上的高光细节仍由扩展线性余量保留；如需贴近 SPP 更重反差的 `-2 EV` 观感，可微增对比度（或配合高光/阴影将曝光再拉低 `~0.5–0.8 EV`） |
 
 ---
 

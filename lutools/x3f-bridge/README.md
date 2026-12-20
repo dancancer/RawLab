@@ -21,18 +21,17 @@ Static Rust C-ABI bridge crate (`lutools/x3f-bridge/`) exposing pinned Sigma Fov
 | `rawlab_x3f_create()` / `rawlab_x3f_free()` | Allocates/frees handle; `pixels` and `rawlab_x3f_error()` string stay handle-owned until the next decode or free |
 | `rawlab_x3f_set_max_threads(uint32_t max_threads)` | Configures `bounded_rayon_pool` budget (default `clamp(threads, 1, 8)`, or `SONY2FUJI_MAX_THREADS` up to `64`) |
 | `rawlab_x3f_cancel_create()` / `rawlab_x3f_cancel()` / `rawlab_x3f_cancel_free()` | Atomic cooperative cancellation token shared across decode threads |
-| `rawlab_x3f_decode(handle, path, pipeline, orientation, cancel, output)` | `pipeline`: `0` = DP1S calibrated, `1` = native AsShot (Quattro), `2` = Merrill SPP. Returns `0` OK, `1` invalid args, `3` decode error, `4` cancelled (`output.pixels == NULL`) |
+| `rawlab_x3f_decode(handle, path, pipeline, orientation, cancel, output)` | `pipeline`: `0` = Classic scene-linear calibrated, `1` = native Quattro AsShot (with CAMF sRGB fallback), `2` = Merrill SPP (incl. `SD1`, with native/CAMF fallback). Returns `0` OK, `1` invalid args, `3` decode error, `4` cancelled (`output.pixels == NULL`) |
 
 `rawlab_x3f_image::encoding` is strictly disambiguated:
 - `1`: display-encoded sRGB (`f32`)
-- `2`: extended-linear sRGB (`f32`)
+- `2`: extended-linear sRGB (`f32`, `[0, 16]` with C¹-smooth highlight headroom via `highlight_extend.rs`)
 
 ## 3. Bundled Calibration Profiles & Integrity Hashes
 
 | Profile File | Pipeline | Expected SHA-256 |
 | :--- | :--- | :--- |
-| [`profiles/dp1s-v1.json`](profiles/dp1s-v1.json) | `0` (DP1S) | `58e8a18434fb62173948df987f9c6d164604fb73fb2156a9e10b5aa6c3341fbb` |
-| [`profiles/quattro-neutral-v1.json`](profiles/quattro-neutral-v1.json) | `1` (Quattro) | `0d92e29df3752a7a73788f8e5c5b9bee9a9d91d01b4204779f420fb23ef2c986` |
+| [`profiles/dp1s-v1.json`](profiles/dp1s-v1.json) | `0` (Classic) | `58e8a18434fb62173948df987f9c6d164604fb73fb2156a9e10b5aa6c3341fbb` |
 
 ## 4. Build, Packaging & Tests
 

@@ -192,6 +192,40 @@ fn fmt_setting_value(v: f64) -> String {
     }
 }
 
+fn profile() -> Result<&'static Profile, String> {
+    static PROFILE: OnceLock<Result<Profile, String>> = OnceLock::new();
+    PROFILE
+        .get_or_init(|| {
+            serde_json::from_str(include_str!("../profiles/dp1s-v1.json"))
+                .map_err(|e| format!("Invalid bundled DP1S profile: {e}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+pub fn scene_gain(s: &SavedSettings) -> Result<[f64; 3], String> {
+    if !s.exposure.is_finite()
+        || s.color_adjustment
+            .iter()
+            .any(|v| !v.is_finite() || *v <= 0.0)
+    {
+        return Err("Invalid saved X3F exposure gain".into());
+    }
+    let p = profile()?;
+    let exposure = s.exposure.clamp(-8.0, 8.0);
+    let mut gain = [0_f64; 3];
+    for c in 0..3 {
+        let color: f64 = (0..3)
+            .map(|k| p.color_log_gain_matrix[c][k] * s.color_adjustment[k].log2())
+            .sum();
+        gain[c] = (color + exposure).exp2();
+        if !gain[c].is_finite() {
+            return Err("Invalid saved X3F exposure gain".into());
+        }
+    }
+    Ok(gain)
+}
+
 pub fn render(
     scene: &[f32],
     width: usize,
@@ -215,74 +249,46 @@ pub fn render(
     {
         return Err("Invalid DP1S scene pixels".into());
     }
-    let mut unsupported = Vec::new();
-    if s.white_balance == "Monochrome" {
-        unsupported.push("white_balance=Monochrome".to_string());
-    }
-    if !s.unknown.is_empty() {
-        let items: Vec<String> = s
-            .unknown
-            .iter()
-            .map(|(k, v)| format!("({}, {})", k, fmt_setting_value(*v)))
-            .collect();
-        unsupported.push(format!("unknown=[{}]", items.join(", ")));
-    }
-    if !s.sharpness.is_finite() || s.sharpness != 0.0 {
-        unsupported.push(format!("sharpness={}", fmt_setting_value(s.sharpness)));
-    }
+    let mut invalid = Vec::new();
     for (name, v) in [
+        ("exposure", s.exposure),
         ("contrast", s.contrast),
         ("shadow", s.shadow),
+        ("highlight", s.highlight),
         ("saturation", s.saturation),
+        ("fill_light", s.fill_light),
     ] {
-        if !v.is_finite() || v.abs() > 0.500001 {
-            unsupported.push(format!("{name}={}", fmt_setting_value(v)));
+        if !v.is_finite() {
+            invalid.push(format!("{name}={}", fmt_setting_value(v)));
         }
-    }
-    if !s.highlight.is_finite() || s.highlight.abs() > 2.000001 {
-        unsupported.push(format!("highlight={}", fmt_setting_value(s.highlight)));
-    }
-    if !s.fill_light.is_finite() || !(-0.500001..=0.600001).contains(&s.fill_light) {
-        unsupported.push(format!("fill_light={}", fmt_setting_value(s.fill_light)));
-    }
-    if !s.exposure.is_finite() || s.exposure.abs() > 8.0 {
-        unsupported.push(format!("exposure={}", fmt_setting_value(s.exposure)));
     }
     if s.color_adjustment
         .iter()
         .any(|v| !v.is_finite() || *v <= 0.0)
     {
-        unsupported.push(format!(
+        invalid.push(format!(
             "color_adjustment=[{}, {}, {}]",
             fmt_setting_value(s.color_adjustment[0]),
             fmt_setting_value(s.color_adjustment[1]),
             fmt_setting_value(s.color_adjustment[2])
         ));
     }
-    if !unsupported.is_empty() {
+    if !invalid.is_empty() {
         return Err(format!(
-            "This X3F contains saved adjustments outside the supported DP1S profile ({}); use legacy mode or reset those settings in a separate copy",
-            unsupported.join(", ")
+            "Invalid Classic X3F saved settings ({})",
+            invalid.join(", ")
         ));
     }
-    static PROFILE: OnceLock<Result<Profile, String>> = OnceLock::new();
-    let p = PROFILE
-        .get_or_init(|| {
-            serde_json::from_str(include_str!("../profiles/dp1s-v1.json"))
-                .map_err(|e| format!("Invalid bundled DP1S profile: {e}"))
-        })
-        .as_ref()
-        .map_err(Clone::clone)?;
-    let mut gain = [0_f64; 3];
-    for c in 0..3 {
-        let color: f64 = (0..3)
-            .map(|k| p.color_log_gain_matrix[c][k] * s.color_adjustment[k].log2())
-            .sum();
-        gain[c] = (color + s.exposure).exp2();
-        if !gain[c].is_finite() {
-            return Err("Invalid saved X3F exposure gain".into());
-        }
-    }
+    // Clamp finite saved adjustments to the monotone/calibrated domain instead of
+    // rejecting valid Classic X3F files; saved sharpness and unknown extension slots
+    // are ignored because RawLab provides its own sharpening and tone pipeline.
+    let contrast = s.contrast.clamp(-0.5, 0.5);
+    let shadow = s.shadow.clamp(-0.5, 0.5);
+    let highlight = s.highlight.clamp(-2.0, 2.0);
+    let saturation = s.saturation.clamp(-2.0, 2.0);
+    let fill_light = s.fill_light.clamp(-0.5, 0.6);
+    let p = profile()?;
+    let gain = scene_gain(s)?;
     let mut image = Vec::new();
     image
         .try_reserve_exact(width * height)
@@ -300,7 +306,7 @@ pub fn render(
     for name in &p.tone_order {
         check()?;
         if name == "highlight" {
-            let eff = s.highlight + iso_offset;
+            let eff = highlight + iso_offset;
             if eff == 0.0 {
                 continue;
             }
@@ -316,8 +322,8 @@ pub fn render(
             continue;
         }
         let amount = match name.as_str() {
-            "contrast" => s.contrast,
-            "shadow" => s.shadow,
+            "contrast" => contrast,
+            "shadow" => shadow,
             _ => return Err("Invalid bundled DP1S control order".into()),
         };
         if amount == 0.0 {
@@ -339,7 +345,7 @@ pub fn render(
             }
         }
     }
-    if s.saturation != 0.0 {
+    if saturation != 0.0 {
         for (i, rgb) in image.iter_mut().enumerate() {
             if i % width == 0 {
                 check()?;
@@ -347,7 +353,7 @@ pub fn render(
             let linear = rgb.map(srgb_decode);
             let luma = linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
             for c in 0..3 {
-                rgb[c] = srgb_encode(luma + (1.0 + 0.5 * s.saturation) * (linear[c] - luma));
+                rgb[c] = srgb_encode(luma + (1.0 + 0.5 * saturation) * (linear[c] - luma));
             }
         }
     }
@@ -356,7 +362,7 @@ pub fn render(
             *v = v.clamp(0.0, 1.0);
         }
     }
-    if s.fill_light != 0.0 {
+    if fill_light != 0.0 {
         check()?;
         let luma: Vec<f64> = image
             .iter()
@@ -367,7 +373,7 @@ pub fn render(
             })
             .collect();
         let local = box_mean(&luma, width, height, p.fill.scale);
-        let amount = s.fill_light;
+        let amount = fill_light;
         for (i, rgb) in image.iter_mut().enumerate() {
             if i % width == 0 {
                 check()?;
@@ -520,21 +526,112 @@ mod tests {
             }
         }
 
-        let cases: Vec<(SavedSettings, &str)> = vec![
-            (
-                SavedSettings {
-                    highlight: -2.1,
+        // Saved sharpness, Monochrome WB, unknown extension slots, and out-of-range
+        // finite sliders must render cleanly (clamped to safe bounds) instead of failing.
+        for settings in [
+            SavedSettings {
+                sharpness: -0.4,
+                ..base_settings()
+            },
+            SavedSettings {
+                sharpness: 0.4,
+                shadow: -0.6,
+                ..base_settings()
+            },
+            SavedSettings {
+                white_balance: "Monochrome".into(),
+                unknown: vec![(13, 0.5)],
+                ..base_settings()
+            },
+            SavedSettings {
+                saturation: 1.5,
+                ..base_settings()
+            },
+        ] {
+            let out = render(&scene, 2, 2, &settings, Some(200.0), &AtomicBool::new(false))
+                .expect("valid Classic saved settings should render");
+            assert!(out.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+        }
+        assert_eq!(
+            render(
+                &scene,
+                2,
+                2,
+                &SavedSettings {
+                    contrast: 0.8,
                     ..base_settings()
                 },
-                "highlight=-2.1",
-            ),
-            (
-                SavedSettings {
-                    highlight: 2.1,
+                Some(200.0),
+                &AtomicBool::new(false)
+            )
+            .unwrap(),
+            render(
+                &scene,
+                2,
+                2,
+                &SavedSettings {
+                    contrast: 0.5,
                     ..base_settings()
                 },
-                "highlight=2.1",
-            ),
+                Some(200.0),
+                &AtomicBool::new(false)
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            render(
+                &scene,
+                2,
+                2,
+                &SavedSettings {
+                    highlight: -2.5,
+                    ..base_settings()
+                },
+                Some(200.0),
+                &AtomicBool::new(false)
+            )
+            .unwrap(),
+            render(
+                &scene,
+                2,
+                2,
+                &SavedSettings {
+                    highlight: -2.0,
+                    ..base_settings()
+                },
+                Some(200.0),
+                &AtomicBool::new(false)
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            render(
+                &scene,
+                2,
+                2,
+                &SavedSettings {
+                    fill_light: 1.0,
+                    ..base_settings()
+                },
+                Some(200.0),
+                &AtomicBool::new(false)
+            )
+            .unwrap(),
+            render(
+                &scene,
+                2,
+                2,
+                &SavedSettings {
+                    fill_light: 0.6,
+                    ..base_settings()
+                },
+                Some(200.0),
+                &AtomicBool::new(false)
+            )
+            .unwrap()
+        );
+
+        let corrupt_cases: Vec<(SavedSettings, &str)> = vec![
             (
                 SavedSettings {
                     highlight: f64::NAN,
@@ -544,32 +641,18 @@ mod tests {
             ),
             (
                 SavedSettings {
-                    contrast: 0.6,
+                    color_adjustment: [0.0, 1.0, 1.0],
                     ..base_settings()
                 },
-                "contrast=0.6",
-            ),
-            (
-                SavedSettings {
-                    white_balance: "Monochrome".into(),
-                    ..base_settings()
-                },
-                "white_balance=Monochrome",
-            ),
-            (
-                SavedSettings {
-                    unknown: vec![(13, 0.5)],
-                    ..base_settings()
-                },
-                "unknown=[(13, 0.5)]",
+                "color_adjustment=[0, 1, 1]",
             ),
         ];
-        for (settings, expected_detail) in cases {
+        for (settings, expected_detail) in corrupt_cases {
             let err = render(&scene, 2, 2, &settings, Some(200.0), &AtomicBool::new(false))
-                .expect_err("out-of-range settings must be rejected");
+                .expect_err("corrupt non-finite/non-positive settings must be rejected");
             assert!(
-                err.contains(expected_detail) && err.contains("use legacy mode"),
-                "expected '{expected_detail}' and legacy guidance in error: {err}"
+                err.contains(expected_detail),
+                "expected '{expected_detail}' in error: {err}"
             );
         }
     }

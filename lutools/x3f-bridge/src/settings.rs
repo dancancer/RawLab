@@ -19,7 +19,7 @@ pub struct SavedSettings {
 }
 
 pub fn parse(data: &[u8]) -> Result<SavedSettings, String> {
-    parse_settings(data, false)
+    parse_settings(data, true)
 }
 
 pub fn parse_merrill(data: &[u8]) -> Result<SavedSettings, String> {
@@ -27,7 +27,7 @@ pub fn parse_merrill(data: &[u8]) -> Result<SavedSettings, String> {
 }
 
 fn parse_settings(data: &[u8], skip_unknown: bool) -> Result<SavedSettings, String> {
-    if data.len() < 8 || &data[..4] != b"FOVb" {
+    if data.len() < 40 || &data[..4] != b"FOVb" {
         return Err("Truncated or invalid X3F header".into());
     }
     let word = |offset| u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap());
@@ -35,7 +35,21 @@ fn parse_settings(data: &[u8], skip_unknown: bool) -> Result<SavedSettings, Stri
         0x20001 | 0x20002 => (72, 32),
         0x20003 => (104, 32),
         0x30000 => (104, 64),
-        _ => return Err("Unsupported X3F saved-settings layout".into()),
+        _ => {
+            // Older/extended X3F headers without the standard saved-settings block
+            // retain basic dimensions and rotation with neutral saved adjustments.
+            let rotation = match word(36) {
+                r @ (0 | 90 | 180 | 270) => r,
+                _ => 0,
+            };
+            return Ok(SavedSettings {
+                width: word(28),
+                height: word(32),
+                rotation,
+                color_adjustment: [1.0; 3],
+                ..Default::default()
+            });
+        }
     };
     if data.len() < types + count * 5 {
         return Err("Truncated X3F saved settings".into());
@@ -53,7 +67,7 @@ fn parse_settings(data: &[u8], skip_unknown: bool) -> Result<SavedSettings, Stri
         return Err("Invalid saved X3F rotation".into());
     }
     let wb = data[40..72].split(|v| *v == 0).next().unwrap();
-    if wb.is_empty() || wb.len() == 32 || !wb.is_ascii() {
+    if wb.len() == 32 || !wb.is_ascii() {
         return Err("Invalid saved X3F white balance".into());
     }
     s.white_balance = String::from_utf8(wb.to_vec()).unwrap();
@@ -181,13 +195,24 @@ mod tests {
     }
 
     #[test]
-    fn unknown_nonzero_controls_are_retained_for_explicit_rejection() {
+    fn unknown_nonzero_controls_are_skipped_per_spec() {
         let mut data = header();
         data[72] = 31;
         data[104..108].copy_from_slice(&0.75_f32.to_le_bytes());
-        assert_eq!(parse(&data).unwrap().unknown, vec![(31, 0.75)]);
+        assert!(parse(&data).unwrap().unknown.is_empty());
+        data[72] = 1;
         data[104..108].copy_from_slice(&0x7f800000_u32.to_le_bytes());
         assert!(parse(&data).unwrap_err().contains("Nonfinite"));
+    }
+
+    #[test]
+    fn legacy_v20_classic_header_falls_back_to_neutral_settings() {
+        let mut data = header();
+        data[4..8].copy_from_slice(&0x20000_u32.to_le_bytes());
+        let s = parse(&data[..40]).expect("v2.0 Classic header should use neutral settings");
+        assert_eq!((s.width, s.height, s.rotation), (2640, 1760, 90));
+        assert_eq!(s.color_adjustment, [1.0; 3]);
+        assert_eq!(s.exposure, 0.0);
     }
 
     #[test]

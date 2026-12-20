@@ -55,7 +55,7 @@ RawLab is an offline, native RAW and HDR photo editor. Originals stay untouched 
 ### Supported Inputs
 
 - **Camera RAW**: Sony (including ARW6 / α7 V / α1 II), Fujifilm, Canon (including EOS R50 V / PowerShot V1 / R6 III), Nikon (including Nikon HE), Panasonic, Pentax, Hasselblad, DJI DNG, Apple ProRAW, lossy/JXL DNG, and cameras supported by LibRaw 0.22.2 ([RAW Format Support](../reference/raw-format-support.md)).
-- **Sigma Foveon X3F**: Normal development (including full `[-2.0, +2.0]` SPP highlight range on DP1S and macOS one-click legacy retry) plus fast embedded previews for DP1 / DP1S / SD14 / SD15, Merrill, and Quattro ([X3F Rendering](../../lutools/docs/x3f-rendering.md)).
+- **Sigma Foveon X3F**: Normal development with extended-linear highlight headroom and macOS one-click legacy retry across Sigma Classic (`DP1`/`DP1S`/`DP1X`/`DP2`/`DP2S`/`DP2X`/`SD9`/`SD10`/`SD14`/`SD15`), Merrill (including original `SD1`), and Quattro (`Polaroid x530` stays in Legacy mode), plus fast embedded previews ([X3F Rendering](../../lutools/docs/x3f-rendering.md)).
 - **Phone HDR & Standard Photos**: Gain-map HDR JPEG/HEIF, plus SDR JPEG, 16-bit PNG, TIFF, and HEIF/HEIC.
 
 ### Cross-Platform Capability Matrix
@@ -524,6 +524,7 @@ Edits, named snapshots, and presets are stored locally in SQLite 3.54.1 WAL data
 | Android extra Wi-Fi dialog on Sony WPA3 hotspot | System confirmation on scan cache miss | Tap **Connect / Allow** once |
 | iOS SSH auth fails on newer Sony bodies (e.g. α7 V) | iOS wireless tethering is in **Preview** | Use Android for full wireless workflow or transfer via card reader |
 | Classic DP1 / DP1S X3F clipped highlights or strict rejection | Legacy X3F highlight range differences | Update to `v0.18.0` (full `[-2.0, +2.0]` DP1S range + one-click macOS **Use Legacy Develop & Retry**) |
+| Sigma X3F at `-2 EV` looks brighter and softer-contrast than SPP at `-2 EV` | SPP scales exposure before its steep contrast S-curve (`~-2.6` to `-2.9 EV` in shadows/midtones); RawLab caches the `EV 0` extended-linear output and applies exact `2^ev` scaling (`0.25x` at `-2 EV`) afterward for zero-redecode editing | Expected behavior; highlight detail above white is preserved via extended-linear headroom. Pair negative Exposure with slight Contrast (or pull Exposure `~0.5–0.8 EV` further with Highlights/Shadows) to match SPP |
 
 ---
 
