@@ -1063,22 +1063,12 @@ bool computeInputProfileWhiteBalance(
         temperature < 2000.0 || temperature > 50000.0 || std::abs(tint) > 150.0) {
         return false;
     }
-    const WhitePoint wp = temperatureWhitePoint(temperature, tint);
-    const Vector xyz = xyToXyz(wp);
     const Matrix cm = interpolatedColorMatrix(profile, temperature);
-    double rawMul[3]{};
-    for (int c = 0; c < 3; ++c) {
-        const double resp = cm[c * 3 + 0] * xyz[0] + cm[c * 3 + 1] * xyz[1] + cm[c * 3 + 2] * xyz[2];
-        if (!std::isfinite(resp)) return false;
-        rawMul[c] = 1.0 / std::max(resp, 1e-4);
-    }
-    const double green = rawMul[1];
-    if (!std::isfinite(green) || green <= 0.0) return false;
-    for (int c = 0; c < 3; ++c) {
-        multipliers[c] = static_cast<float>(rawMul[c] / green);
-    }
-    multipliers[3] = 1.0f;
-    return true;
+    const std::array<std::array<double, 3>, 3> xyzToCamera{{
+        {cm[0], cm[1], cm[2]},
+        {cm[3], cm[4], cm[5]},
+        {cm[6], cm[7], cm[8]}}};
+    return CameraWhiteBalance{}.multipliers(temperature, tint, multipliers, &xyzToCamera);
 }
 
 std::optional<ResolvedInputTransform> resolveInputTransform(

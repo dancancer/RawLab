@@ -77,6 +77,57 @@ Matrix dngMatrix(const libraw_data_t& raw, int index) {
     }
     return result;
 }
+constexpr double kIsothermZFloor = 0.002;
+constexpr double kIsothermZKnee = 0.015;
+constexpr double kMaxRelativeChannelGain = 12.0;
+constexpr double kKneeRelativeChannelGain = 6.0;
+constexpr double kMinGreenRowScale = 0.02;
+constexpr double kKneeGreenRowScale = 0.05;
+
+double softFloor(double x, double floorValue, double kneeValue) {
+    if (x >= kneeValue) return x;
+    const double span = kneeValue - floorValue;
+    return floorValue + (span * span) / (span + (kneeValue - x));
+}
+
+double softCeil(double x, double ceilValue, double kneeValue) {
+    if (x <= kneeValue) return x;
+    const double span = ceilValue - kneeValue;
+    return ceilValue - (span * span) / (span + (x - kneeValue));
+}
+
+WhitePoint physicalTemperatureWhitePoint(double temperature, double tint) {
+    const double r = 1e6 / std::clamp(temperature, 2000.0, 50000.0);
+    const double offset = tint / -3000;
+    int i = 0;
+    while (i < 29 && r >= table[i + 1].r) ++i;
+    const auto& a = table[i];
+    const auto& b = table[i + 1];
+    const double f = (b.r - r) / (b.r - a.r);
+    const auto da = direction(a.slope);
+    const auto db = direction(b.slope);
+    const double duRaw = f * da[0] + (1 - f) * db[0];
+    const double dvRaw = f * da[1] + (1 - f) * db[1];
+    const double length = std::hypot(duRaw, dvRaw);
+    const double u0 = f * a.u + (1 - f) * b.u;
+    const double v0 = f * a.v + (1 - f) * b.v;
+    double u = u0 + offset * duRaw / length;
+    double v = v0 + offset * dvRaw / length;
+    const double w = 2.0 - 0.5 * u - 5.0 * v;
+    if (w < kIsothermZKnee) {
+        const double du = duRaw / length;
+        const double dv = dvRaw / length;
+        const double w0 = 2.0 - 0.5 * u0 - 5.0 * v0;
+        const double rate = 0.5 * du + 5.0 * dv;
+        if (std::abs(rate) > 1e-12) {
+            const double wEff = softFloor(w, kIsothermZFloor, kIsothermZKnee);
+            const double offsetEff = (w0 - wEff) / rate;
+            u = u0 + offsetEff * du;
+            v = v0 + offsetEff * dv;
+        }
+    }
+    return {1.5 * u / (u - 4 * v + 2), v / (u - 4 * v + 2)};
+}
 }
 
 WhitePoint temperatureWhitePoint(double temperature, double tint) {
@@ -189,20 +240,46 @@ bool CameraWhiteBalance::solveTemperatureTint(const std::array<double,3>& neutra
 }
 
 bool CameraWhiteBalance::multipliers(double temperature, double tint, float output[4], const Matrix* profileMatrix) const {
-    if ((!profileMatrix && !valid_) || !std::isfinite(temperature) || !std::isfinite(tint) ||
-        temperature<2000 || temperature>50000 || std::abs(tint)>150) return false;
-    const auto xy=temperatureWhitePoint(temperature,tint);
-    const std::array<double,3> xyz={xy.x/xy.y,1,(1-xy.x-xy.y)/xy.y};
-    const auto m=profileMatrix ? *profileMatrix : matrix(temperature);
-    for (int c=0;c<3;++c) {
-        double response=0;
-        for (int j=0;j<3;++j) response+=m[c][j]*xyz[j];
-        if (!std::isfinite(response)) return false;
-        output[c]=1/std::max(response,1e-4);
+    if (!output || (!profileMatrix && !valid_) || !std::isfinite(temperature) || !std::isfinite(tint) ||
+        temperature < 2000 || temperature > 50000 || std::abs(tint) > 150) return false;
+    const auto m = profileMatrix ? *profileMatrix : matrix(temperature);
+    if (profileMatrix && !validMatrix(m)) return false;
+    const auto xy = physicalTemperatureWhitePoint(temperature, tint);
+    if (!std::isfinite(xy.x) || !std::isfinite(xy.y) || xy.x <= 0.0 || xy.y <= 0.0) return false;
+    const std::array<double, 3> xyz = {xy.x / xy.y, 1.0, (1.0 - xy.x - xy.y) / xy.y};
+    std::array<double, 3> response{};
+    for (int c = 0; c < 3; ++c) {
+        for (int j = 0; j < 3; ++j) response[c] += m[c][j] * xyz[j];
+        if (!std::isfinite(response[c])) return false;
     }
-    const float green=output[1];
-    for (int c=0;c<3;++c) output[c]/=green;
-    output[3]=1;
+    const double greenRowNorm = std::sqrt(
+        m[1][0] * m[1][0] + m[1][1] * m[1][1] + m[1][2] * m[1][2]);
+    if (!std::isfinite(greenRowNorm) || greenRowNorm <= 0.0) return false;
+    double greenRef = response[1];
+    if (greenRef < kKneeGreenRowScale * greenRowNorm) {
+        greenRef = greenRowNorm * softFloor(
+            greenRef / greenRowNorm, kMinGreenRowScale, kKneeGreenRowScale);
+    }
+    constexpr double kMinRelativeResponse = 1.0 / kMaxRelativeChannelGain;
+    constexpr double kKneeRelativeResponse = 1.0 / kKneeRelativeChannelGain;
+    std::array<double, 3> regResponse = response;
+    regResponse[1] = greenRef;
+    for (int c : {0, 2}) {
+        const double ratio = response[c] / greenRef;
+        if (ratio < kKneeRelativeResponse) {
+            regResponse[c] = greenRef * softFloor(ratio, kMinRelativeResponse, kKneeRelativeResponse);
+        } else if (ratio > kKneeRelativeChannelGain) {
+            regResponse[c] = greenRef * softCeil(ratio, kMaxRelativeChannelGain, kKneeRelativeChannelGain);
+        }
+    }
+    for (int c = 0; c < 3; ++c) {
+        if (!std::isfinite(regResponse[c]) || regResponse[c] <= 0.0) return false;
+        output[c] = static_cast<float>(1.0 / regResponse[c]);
+    }
+    const float green = output[1];
+    if (!std::isfinite(green) || green <= 0.0f) return false;
+    for (int c = 0; c < 3; ++c) output[c] /= green;
+    output[3] = 1.0f;
     return true;
 }
 }

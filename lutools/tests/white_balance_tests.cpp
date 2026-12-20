@@ -29,8 +29,8 @@ void writeSyntheticCfaDng(
     int height,
     const std::vector<uint8_t>& cfaPlaneColor,
     const std::array<uint8_t, 4>& cfaPattern,
-    const std::array<int32_t, 12>* colorMatrix1,
-    const std::array<double, 4>* asShotNeutral,
+    const std::vector<int32_t>* colorMatrix1,
+    const std::vector<double>* asShotNeutral,
     const std::array<double, 4>& channelLevels,
     const std::string& modelName
 ) {
@@ -200,13 +200,13 @@ void runFourColorCfaWhiteBalanceTests() {
     constexpr int W = 64, H = 48;
     const std::vector<uint8_t> cmygPlaneVec = {4, 1, 3, 5};
     const std::array<uint8_t, 4> cmygPattern = {4, 1, 3, 5};
-    const std::array<int32_t, 12> cmygMatrix = {
+    const std::vector<int32_t> cmygMatrix = {
         16480, -8706,  2793,
         -9693, 18760,   416,
         -4568,  8360,  5494,
         11356,  1694, -2285
     };
-    const std::array<double, 4> cmygNeutral = {0.5, 1.0, 0.75, 0.6};
+    const std::vector<double> cmygNeutral = {0.5, 1.0, 0.75, 0.6};
     const std::array<double, 4> cmygRawLevels = {
         0.35 * cmygNeutral[0], 0.35 * cmygNeutral[1], 0.35 * cmygNeutral[2], 0.35 * cmygNeutral[3]
     };
@@ -356,13 +356,13 @@ void runFourColorCfaWhiteBalanceTests() {
     {
         const std::vector<uint8_t> rgbePlaneVec = {0, 1, 2, 3};
         const std::array<uint8_t, 4> rgbePattern = {0, 1, 2, 3};
-        const std::array<int32_t, 12> rgbeMatrix = {
+        const std::vector<int32_t> rgbeMatrix = {
              7924, -1910,  -777,
             -8226, 15459,  2998,
             -1517,  2199,  6818,
             -7242, 11401,  3481
         };
-        const std::array<double, 4> rgbeNeutral = {0.55, 1.0, 0.65, 0.85};
+        const std::vector<double> rgbeNeutral = {0.55, 1.0, 0.65, 0.85};
         const std::array<double, 4> rgbeLevels = {
             0.35 * rgbeNeutral[0], 0.35 * rgbeNeutral[1], 0.35 * rgbeNeutral[2], 0.35 * rgbeNeutral[3]
         };
@@ -526,6 +526,270 @@ void runFourColorCfaWhiteBalanceTests() {
         sony2fuji::ImageData unusedImg;
         checkPass(uncal3.process(tempOpts, unusedImg) == sony2fuji::ErrorCode::InvalidFormat,
                   "Uncalibrated 3-color Bayer DNG still rejects Temperature WB with InvalidFormat");
+    }
+}
+
+void runSingleMatrixLowKelvinOverflowTests() {
+    constexpr double kK10dMatrix[3][3] = {
+        { 0.9679, -0.2965, -0.0811},
+        {-0.8622,  1.6514,  0.2182},
+        {-0.0975,  0.0883,  0.9793}
+    };
+    constexpr float kK10dCamMul[4] = {8768.0f, 8192.0f, 24224.0f, 8192.0f};
+
+    auto k10dRaw = std::make_unique<libraw_data_t>();
+    k10dRaw->idata.colors = 3;
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) k10dRaw->color.cam_xyz[r][c] = static_cast<float>(kK10dMatrix[r][c]);
+    }
+    for (int c = 0; c < 4; ++c) k10dRaw->color.cam_mul[c] = kK10dCamMul[c];
+
+    sony2fuji::CameraWhiteBalance k10dWb(*k10dRaw);
+    checkPass(k10dWb.available(), "Single-matrix Pentax K10D calibration is available");
+    const auto asShot = k10dWb.asShot();
+    checkPass(std::abs(asShot.temperature - 2827.0) < 15.0 && std::abs(asShot.tint - 13.4) < 1.0,
+              "Single-matrix Pentax K10D as-shot solves near 2827K / +13.4");
+    {
+        float asShotGains[4]{};
+        checkPass(k10dWb.multipliers(asShot.temperature, asShot.tint, asShotGains),
+                  "Pentax K10D computes multipliers at as-shot Kelvin/tint");
+        const float expectedR = kK10dCamMul[0] / kK10dCamMul[1];
+        const float expectedB = kK10dCamMul[2] / kK10dCamMul[1];
+        checkPass(std::abs(asShotGains[0] - expectedR) / expectedR < 0.005f &&
+                      std::abs(asShotGains[1] - 1.0f) < 1e-6f &&
+                      std::abs(asShotGains[2] - expectedB) / expectedB < 0.005f,
+                  "Pentax K10D as-shot multipliers match cam_mul within 0.5 percent");
+    }
+
+    const std::array<double, 10> gridTemps = {
+        2000.0, 2200.0, 2400.0, 2827.0, 3500.0, 5000.0, 6500.0, 10000.0, 25000.0, 50000.0
+    };
+    const std::array<double, 12> gridTints = {
+        -150.0, -100.0, -50.0, -20.0, 0.0, 13.0, 25.0, 35.0, 50.0, 79.0, 100.0, 150.0
+    };
+    bool allFiniteAndBounded = true;
+    float maxObservedGain = 0.0f;
+    for (double temp : gridTemps) {
+        for (double tint : gridTints) {
+            float g[4]{};
+            if (!k10dWb.multipliers(temp, tint, g)) {
+                allFiniteAndBounded = false;
+                continue;
+            }
+            for (int c = 0; c < 4; ++c) {
+                if (!std::isfinite(g[c]) || g[c] <= 0.0f) allFiniteAndBounded = false;
+            }
+            if (std::abs(g[1] - 1.0f) > 1e-6f || std::abs(g[3] - 1.0f) > 1e-6f) allFiniteAndBounded = false;
+            for (int c : {0, 2}) {
+                maxObservedGain = std::max(maxObservedGain, std::max(g[c], 1.0f / g[c]));
+                if (!(g[c] > 1.0f / 12.0f && g[c] < 12.0f)) allFiniteAndBounded = false;
+            }
+        }
+    }
+    checkPass(allFiniteAndBounded,
+              ("Pentax K10D boundary grid multipliers stay finite and bounded within (1/12, 12); max=" +
+               std::to_string(maxObservedGain)).c_str());
+
+    for (double temp : {2000.0, 2400.0, 2827.0}) {
+        bool strictlyIncreasing = true;
+        float maxRelStep = 0.0f;
+        float prevR = 0.0f, prevB = 0.0f;
+        for (int ti = -150; ti <= 150; ++ti) {
+            float g[4]{};
+            if (!k10dWb.multipliers(temp, static_cast<double>(ti), g)) {
+                strictlyIncreasing = false;
+                break;
+            }
+            if (ti > -150) {
+                if (!(g[0] > prevR && g[2] > prevB)) strictlyIncreasing = false;
+                maxRelStep = std::max(maxRelStep, std::abs(g[0] - prevR) / prevR);
+                maxRelStep = std::max(maxRelStep, std::abs(g[2] - prevB) / prevB);
+            }
+            prevR = g[0];
+            prevB = g[2];
+        }
+        checkPass(strictlyIncreasing && maxRelStep < 0.08f,
+                  ("Pentax K10D tint sweep at " + std::to_string(int(temp)) +
+                   "K is strictly monotonic and smooth; maxRelStep=" + std::to_string(maxRelStep)).c_str());
+    }
+
+    for (double tint : {0.0, 13.0, 35.0, 79.0, 150.0}) {
+        bool kelvinMonotonic = true;
+        float prevR = std::numeric_limits<float>::infinity();
+        float prevB = 0.0f;
+        for (double temp : {5000.0, 3500.0, 2827.0, 2400.0, 2200.0, 2000.0}) {
+            float g[4]{};
+            if (!k10dWb.multipliers(temp, tint, g) || !(g[0] < prevR && g[2] > prevB)) {
+                kelvinMonotonic = false;
+            }
+            prevR = g[0];
+            prevB = g[2];
+        }
+        checkPass(kelvinMonotonic,
+                  ("Pentax K10D Kelvin cooling sweep at tint " + std::to_string(int(tint)) +
+                   " strictly decreases R gain and increases B gain").c_str());
+    }
+
+    for (const auto& pt : std::array<sony2fuji::TemperatureTint, 4>{{{2827.0, 13.0}, {2400.0, 13.0}, {5200.0, 12.0}, {6500.0, 0.0}}}) {
+        float g[4]{};
+        sony2fuji::TemperatureTint solved{};
+        const bool ok = k10dWb.multipliers(pt.temperature, pt.tint, g) &&
+            k10dWb.solveTemperatureTint({1.0 / g[0], 1.0, 1.0 / g[2]}, solved);
+        checkPass(ok && std::abs(solved.temperature - pt.temperature) < 15.0 && std::abs(solved.tint - pt.tint) < 0.5,
+                  "Pentax K10D normal interior WB round-trips through solveTemperatureTint");
+    }
+    for (double tint : {35.0, 79.0, 150.0}) {
+        float g[4]{};
+        sony2fuji::TemperatureTint solved{};
+        const bool ok = k10dWb.multipliers(2000.0, tint, g) &&
+            k10dWb.solveTemperatureTint({1.0 / g[0], 1.0, 1.0 / g[2]}, solved);
+        checkPass(ok && std::isfinite(solved.temperature) && std::isfinite(solved.tint) && solved.temperature > 0.0,
+                  "Pentax K10D regularized 2000K high-tint neutral still solves cleanly");
+    }
+
+    std::filesystem::path tempDir;
+    {
+        std::random_device rd;
+        const auto base = std::filesystem::temp_directory_path();
+        for (int attempt = 0; attempt < 16; ++attempt) {
+            const uint64_t nonce = (uint64_t(rd()) << 32) ^ uint64_t(rd());
+            const auto candidate = base /
+                ("rawtools-k10d-wb-" +
+                 std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+                 "-" + std::to_string(nonce));
+            std::error_code ec;
+            if (std::filesystem::create_directory(candidate, ec) && !ec) {
+                tempDir = candidate;
+                break;
+            }
+        }
+    }
+    checkPass(!tempDir.empty(), "Create unique temp directory for single-matrix K10D DNG WB tests");
+    struct TempCleanup {
+        std::filesystem::path dir;
+        ~TempCleanup() { if (!dir.empty()) { std::error_code ec; std::filesystem::remove_all(dir, ec); } }
+    } cleanup{tempDir};
+
+    constexpr int W = 64, H = 48;
+    const std::vector<uint8_t> rggbPlanes = {0, 1, 2};
+    const std::array<uint8_t, 4> rggbPattern = {0, 1, 1, 2};
+    const std::vector<int32_t> k10dCm1 = {
+         9679, -2965,  -811,
+        -8622, 16514,  2182,
+         -975,   883,  9793
+    };
+    const std::vector<double> k10dAsn = {8192.0 / 8768.0, 1.0, 8192.0 / 24224.0};
+    const std::array<double, 4> midtoneLevels = {
+        0.15 * k10dAsn[0], 0.15 * k10dAsn[1], 0.15 * k10dAsn[2], 0.0
+    };
+    const auto dngPath = tempDir / "synthetic-k10d.dng";
+    writeSyntheticCfaDng(dngPath, W, H, rggbPlanes, rggbPattern, &k10dCm1, &k10dAsn, midtoneLevels, "PentaxK10DLike");
+    const std::string dngPathStr = dngPath.u8string();
+
+    struct RenderStats {
+        double meanLuma = 0.0;
+        double meanR = 0.0;
+        double meanG = 0.0;
+        double meanB = 0.0;
+        double blowoutPct = 100.0;
+    };
+    auto measureRender = [&](sony2fuji_session* s, const sony2fuji_request& req, const char* label) {
+        sony2fuji_buffer buf{};
+        const auto st = sony2fuji_process(s, &req, &buf);
+        checkPass(st == SONY2FUJI_STATUS_OK && buf.data != nullptr && buf.width > 0 && buf.height > 0, label);
+        RenderStats stats{};
+        if (st == SONY2FUJI_STATUS_OK && buf.data && buf.width > 0 && buf.height > 0) {
+            const auto* bytes = static_cast<const uint8_t*>(buf.data);
+            const int bw = static_cast<int>(buf.width);
+            const int bh = static_cast<int>(buf.height);
+            const int x0 = std::max(1, bw / 4);
+            const int x1 = std::max(x0 + 1, bw - x0);
+            const int y0 = std::max(1, bh / 4);
+            const int y1 = std::max(y0 + 1, bh - y0);
+            double sumL = 0.0, sumR = 0.0, sumG = 0.0, sumB = 0.0;
+            int blown = 0, count = 0;
+            for (int y = y0; y < y1; ++y) {
+                for (int x = x0; x < x1; ++x) {
+                    const size_t off = size_t(y) * buf.stride_bytes + size_t(x) * 3;
+                    const double r = bytes[off] / 255.0;
+                    const double g = bytes[off + 1] / 255.0;
+                    const double b = bytes[off + 2] / 255.0;
+                    sumR += r; sumG += g; sumB += b;
+                    sumL += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                    if (std::max({bytes[off], bytes[off + 1], bytes[off + 2]}) >= 250) ++blown;
+                    ++count;
+                }
+            }
+            if (count > 0) {
+                stats.meanLuma = sumL / count;
+                stats.meanR = sumR / count;
+                stats.meanG = sumG / count;
+                stats.meanB = sumB / count;
+                stats.blowoutPct = 100.0 * double(blown) / double(count);
+            }
+        }
+        sony2fuji_release_buffer(&buf);
+        return stats;
+    };
+
+    const std::array<std::pair<float, float>, 5> sweepPoints = {{
+        {2827.0f, 13.0f}, {2400.0f, 35.0f}, {2000.0f, 35.0f}, {2000.0f, 79.0f}, {2000.0f, 150.0f}
+    }};
+
+    for (int mode = 0; mode < 3; ++mode) {
+        sony2fuji_session* session = nullptr;
+        checkPass(sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK && session != nullptr,
+                  "Create session for synthetic K10D overflow test");
+        sony2fuji_gpu_config gpu{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(gpu), SONY2FUJI_GPU_OFF};
+        checkPass(sony2fuji_session_set_gpu_config(session, &gpu) == SONY2FUJI_STATUS_OK &&
+                      sony2fuji_session_set_raw_exposure_mode(session, SONY2FUJI_EXPOSURE_SCENE) == SONY2FUJI_STATUS_OK,
+                  "Configure synthetic K10D session");
+        if (mode == 1) {
+            checkPass(sony2fuji_session_set_interactive_preview(session, 1) == SONY2FUJI_STATUS_OK,
+                      "Enable interactive preview WB shortcut for synthetic K10D");
+        } else if (mode == 2) {
+            const std::string json =
+                R"({"schema_version":25,"processing":{"family":"rawlab","version":4,"quality":"standard"},"input":{"path":")" +
+                dngPathStr +
+                R"(","type":"raw"},"edits":{"exposure":{"mode":"scene","ev":0.0,"brightness":1.0},"white_balance":{"mode":"camera"},"input_profile":{"source":"dng_embedded","dng_profile_index":0}},"output":{"path":"out.png","format":"png","size":{"mode":"native"}}})";
+            checkPass(sony2fuji_apply_params(session, json.c_str()) == SONY2FUJI_STATUS_OK,
+                      "Apply v4 dng_embedded input profile for synthetic K10D");
+        }
+
+        sony2fuji_request req{};
+        req.version = SONY2FUJI_REQUEST_VERSION;
+        req.struct_size = sizeof(req);
+        req.input_type = SONY2FUJI_INPUT_RAW;
+        req.input_path = dngPathStr.c_str();
+        req.wb_mode = SONY2FUJI_WB_CAMERA;
+        req.temperature = 6500.0f;
+        req.tint = 0.0f;
+        req.brightness = req.contrast = req.saturation = 1.0f;
+        req.intent = mode == 1 ? SONY2FUJI_INTENT_PREVIEW : SONY2FUJI_INTENT_FINAL;
+        req.size_mode = SONY2FUJI_SIZE_NATIVE;
+        req.output_target = SONY2FUJI_TARGET_BUFFER;
+        req.output_format = SONY2FUJI_OUTPUT_RGB8;
+
+        (void)measureRender(session, req, "Synthetic K10D Camera WB baseline renders");
+
+        double brAt2827 = 0.0;
+        double brAt2000 = 0.0;
+        for (const auto& pt : sweepPoints) {
+            req.wb_mode = SONY2FUJI_WB_TEMPERATURE;
+            req.temperature = pt.first;
+            req.tint = pt.second;
+            const std::string label = "Synthetic K10D mode " + std::to_string(mode) + " at " +
+                std::to_string(int(pt.first)) + "K/" + std::to_string(int(pt.second));
+            const auto stats = measureRender(session, req, label.c_str());
+            checkPass(stats.meanLuma > 0.15 && stats.meanLuma < 0.75 && stats.blowoutPct == 0.0,
+                      (label + " stays controlled (luma=" + std::to_string(stats.meanLuma) +
+                       ", blowoutPct=" + std::to_string(stats.blowoutPct) + ")").c_str());
+            if (pt.first == 2827.0f && pt.second == 13.0f) brAt2827 = stats.meanB / std::max(1e-6, stats.meanR);
+            if (pt.first == 2000.0f && pt.second == 35.0f) brAt2000 = stats.meanB / std::max(1e-6, stats.meanR);
+        }
+        checkPass(brAt2000 > brAt2827,
+                  ("Synthetic K10D mode " + std::to_string(mode) + " renders cooler B/R at 2000K/+35 than 2827K/+13").c_str());
+        sony2fuji_session_destroy(session);
     }
 }
 
@@ -873,6 +1137,7 @@ int main(int argc,char** argv) {
         sony2fuji_session_destroy(fullSession);
     }
     runFourColorCfaWhiteBalanceTests();
+    runSingleMatrixLowKelvinOverflowTests();
     if (argc<2) return rawlab::test::exitCode();
     if (rawlab::test::failureCount()) return 1;
     const char* rawPath=nullptr;
