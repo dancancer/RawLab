@@ -283,6 +283,21 @@ public enum AgentV25ParameterMapper {
         public let clampedOrScrubbedFields: [String]
     }
 
+    public static func resolveDiffNumericTarget(fieldID: String, current: Double, input: Double) -> Double {
+        if fieldID == "color.white_balance.temperature_kelvin" {
+            if current >= 2000.0 && input >= 2000.0 && input <= 50000.0 {
+                return input
+            }
+        } else if fieldID == "effects.halation.threshold"
+            || fieldID == "effects.bloom.threshold"
+            || fieldID == "detail.sharpening.masking" {
+            if current >= 50.0 && input >= 40.0 && input <= 98.0 && (current + input) > 99.0 {
+                return input
+            }
+        }
+        return current + input
+    }
+
     public static func sanitizeAndClampChangesWithReport(
         _ rawChanges: [String: Any],
         mode: String = "diff",
@@ -336,7 +351,7 @@ public enum AgentV25ParameterMapper {
                     range = desc.macosUI.closedRange ?? desc.macosModel.closedRange ?? desc.protocolSpec.closedRange
                 }
                 let cur = nextState[fieldID]?.numberValue ?? desc.macosUI.defaultValue.numberValue ?? 0.0
-                var target = (mode == "diff") ? (cur + num) : num
+                var target = (mode == "diff") ? resolveDiffNumericTarget(fieldID: fieldID, current: cur, input: num) : num
                 var wasClamped = false
                 if let range {
                     if target < range.lowerBound {

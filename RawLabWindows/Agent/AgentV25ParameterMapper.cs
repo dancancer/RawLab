@@ -220,6 +220,21 @@ public static partial class AgentV25ParameterMapper
         };
     }
 
+    public static double ResolveDiffNumericTarget(string fieldId, double current, double input)
+    {
+        if (string.Equals(fieldId, "color.white_balance.temperature_kelvin", StringComparison.Ordinal))
+        {
+            if (current >= 2000.0 && input >= 2000.0 && input <= 50000.0)
+                return input;
+        }
+        else if (fieldId is "effects.halation.threshold" or "effects.bloom.threshold" or "detail.sharpening.masking")
+        {
+            if (current >= 50.0 && input >= 40.0 && input <= 98.0 && (current + input) > 99.0)
+                return input;
+        }
+        return current + input;
+    }
+
     public static AgentClampSanitizeReport SanitizeAndClampChangesWithReport(
         IReadOnlyDictionary<string, object?> rawChanges,
         string mode,
@@ -319,7 +334,7 @@ public static partial class AgentV25ParameterMapper
                 currentUiState.TryGetValue(key, out var currObj) &&
                 TryGetFiniteDouble(currObj, out var currVal))
             {
-                targetVal = currVal + numericVal;
+                targetVal = ResolveDiffNumericTarget(key, currVal, numericVal);
             }
 
             if (uiMin.HasValue && uiMax.HasValue)

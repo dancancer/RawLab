@@ -37,7 +37,7 @@ public enum DarkroomSkillGuide {
     5. Weber-Fechner grayness paradox: lifting shadows blindly without a true dark toe anchor creates haze. For flat midtone-clumped histograms, apply a 4-corner stretch (tone.black_point / tone.white_point) before gentle dehaze.
     6. Skin anchor window (when skin is present): target H 16-38 deg, S 18-48%, B 42-78% (East Asian natural: H 20-30, S 22-36, B 58-72; Cold-White airy: H 18-26, S 14-26, B 68-80). Prefer color.point_color variance (+15..+35) over blurring.
     7. Hard anti-patterns: NEVER subtract yellow from color.selective_color blacks (turns deep shadows blue-purple); keep whites tweaks gentle (<=+-6, relative method); avoid heavy negative clarity (< -20) for softness (use subtle effects.bloom instead); protect smooth skin/sky with detail.sharpening.luminance_v2=true and masking 60-85; avoid slamming blue HSL luminance to prevent edge halos; keep color.grading.shadows.luminance within -8..+8; keep custom curves mutually exclusive with light.s_curve.
-    8. Use UI units strictly (negative light.highlights RECOVER highlights; positive light.shadows LIFT shadows). Prefer 3-6 targeted levers per pass and stop when converged.
+    8. Use UI units strictly (negative light.highlights RECOVER highlights; positive light.shadows LIFT shadows). In mode="diff", every number is a signed DELTA added to current_parameters: pass small Kelvin offsets (e.g. -350..+350, NEVER a full Kelvin value like 5600) for color.white_balance.temperature_kelvin, and omit non-zero-default thresholds (effects.halation.threshold default 75, effects.bloom.threshold default 70) unless shifting by a small delta (-5..+5) — or use mode="absolute" for exact targets. Prefer 3-6 targeted levers per pass and stop when converged.
     """
 
     private static let playbooks: [DarkroomSkillProfile: String] = [
@@ -46,7 +46,7 @@ public enum DarkroomSkillGuide {
         - Exposure for cheek B 62-72%, light.highlights -25..-45, light.shadows +15..+30, light.curve.apply_to_luminosity=true.
         - HSL: red h:+4..+8 s:-8..-14 l:+2..+6; orange h:-2..+2 s:-4..-10 l:+6..+12; mute yellow/green slightly.
         - Optional color.point_color on skin anchor (variance +15..+30); cool shadows (205 deg, sat 2-4), warm highlights (42 deg, sat 2-4).
-        - Use effects.bloom.amount 6-12 (threshold 76) and detail.sharpening.luminance_v2=true with masking 65-80.
+        - Use effects.bloom.amount +6..+12 (default threshold 70 is already ideal; omit threshold in diff mode or shift -4..+6) and detail.sharpening.luminance_v2=true with masking 65-80.
         """,
         .landscapeDepth: """
         SCENE PROFILE [landscape_depth]: Atmospheric landscape & spatial depth.
@@ -66,14 +66,14 @@ public enum DarkroomSkillGuide {
         SCENE PROFILE [analog_film]: Analog emulsion & optical film character.
         - Contrast +6..+16, highlights -25..-45, shadows +8..+20, matte curve toe [0, 0.025] and soft shoulder [1, 0.96].
         - Selective Color (relative): subtle warm whites (yellow +4..+8), cool cyan blacks (+3..+6, NEVER -yellow).
-        - Film optics: effects.halation.amount 10-24 (threshold 72-82), effects.bloom.amount 8-16, grain amount 14-28 (tone_curve=negative_asymmetric, format_preset=135).
+        - Film optics: effects.halation.amount +10..+22 (default threshold 75 is already set; omit threshold in diff mode or shift -5..+5), effects.bloom.amount +6..+14, grain amount +12..+24 (tone_curve=negative_asymmetric, format_preset=135).
         """,
         .nightCinema: """
         SCENE PROFILE [night_cinema]: Night cinema & neon mood.
         - Clamp neon highlight cores (-50..-80), keep deep ambiance rich (tone.black_point -4..0, contrast +10..+22, shadows +10..+30).
         - Calibration: blue_hue -18..-32, blue_saturation +10..+24, green_hue +10..+25.
         - Grading: cyan shadows (195-215 deg, sat 10-18), tungsten or magenta highlights (28-48 or 320-340 deg, sat 8-14), balance -15.
-        - Iconic halation (18-36, threshold 66-76) and wavelet chroma denoising.
+        - Iconic halation (+10..+24; default threshold 75 is already set, omit threshold in diff mode or shift -5..+5) and restrained shadow lift (+12..+28) keeping dusk/night depth grounded.
         """,
         .monochromeZen: """
         SCENE PROFILE [monochrome_zen]: Minimalist monochrome silver & Wabi-Sabi tone discipline.
@@ -128,10 +128,10 @@ public enum DarkroomSkillGuide {
             hints.append("Low dynamic spread (hazy midtone clump): apply 4-corner stretch (tone.black_point/tone.white_point) before gentle dehaze.")
         }
         if !scopes.castHint.isEmpty && scopes.castHint != "balanced" && scopes.castHint != "insufficient_neutrals" {
-            hints.append("Neutral cast hint: \(scopes.castHint). Correct white balance/tint before creative grading.")
+            hints.append("Color balance reading: \(scopes.castHint). Only neutralize unwanted casts on neutral/skin surfaces with small WB offsets (<= +-400K); preserve intentional scene mood such as blue-hour twilight sky, golden sunset, or neon night.")
         }
         if scopes.skinAnchor.detected && !scopes.skinAnchor.inTargetWindow {
-            hints.append("Skin anchor outside target HSB window (H:16-38, S:18-48%, B:42-78%). Prioritize cheek recovery.")
+            hints.append("Warm/skin probe outside portrait HSB window (H:16-38, S:18-48%, B:42-78%): ONLY recover into portrait cheek brightness if a real human face/skin is visible in the preview image; for non-portrait scenes (streetlights, architecture, sunset), ignore portrait cheek brightness targets.")
         }
         return hints
     }
@@ -188,7 +188,7 @@ public enum DarkroomSkillGuide {
             sections.append("USER CUSTOM SKILL OVERRIDE:\n\(capped)")
         }
         if isConvergence {
-            sections.append("CONVERGENCE PASS: Previous pass left clipping, oversaturation, or skin out of window. Make small surgical corrections.")
+            sections.append("CONVERGENCE PASS: Previous pass left clipping, oversaturation, or a warm/skin probe out of window. Make small surgical corrections. If no human face/skin is visible in the preview image, do NOT brighten the scene just to satisfy portrait cheek targets — only fix real highlight clipping or oversaturation.")
         }
         sections.append("""
         RESPONSE CONTRACT:

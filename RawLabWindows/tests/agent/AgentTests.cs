@@ -916,6 +916,50 @@ public sealed class AgentTests
         Assert.True(parsed.Changes.ContainsKey("light.highlights"));
     }
 
+    [Fact]
+    [Trait("Category", "Model")]
+    public void DiffModeDisambiguatesAbsoluteKelvinAndThresholdTargets()
+    {
+        var current = new Dictionary<string, object?>
+        {
+            ["color.white_balance.temperature_kelvin"] = 6046.0,
+            ["effects.halation.threshold"] = 75.0,
+            ["effects.bloom.threshold"] = 70.0,
+            ["detail.sharpening.masking"] = 72.0
+        };
+        var report = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
+            new Dictionary<string, object?>
+            {
+                ["color.white_balance.temperature_kelvin"] = 6350.0,
+                ["effects.halation.threshold"] = 76.0,
+                ["effects.bloom.threshold"] = 72.0,
+                ["detail.sharpening.masking"] = 72.0
+            },
+            mode: "diff",
+            currentUiState: current,
+            isHdrEditing: false);
+
+        Assert.Empty(report.ClampedFields);
+        Assert.Equal(304.0, Convert.ToDouble(report.SanitizedChanges["color.white_balance.temperature_kelvin"]), 4);
+        Assert.Equal(1.0, Convert.ToDouble(report.SanitizedChanges["effects.halation.threshold"]), 4);
+        Assert.Equal(2.0, Convert.ToDouble(report.SanitizedChanges["effects.bloom.threshold"]), 4);
+        Assert.Equal(0.0, Convert.ToDouble(report.SanitizedChanges["detail.sharpening.masking"]), 4);
+
+        var deltaReport = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
+            new Dictionary<string, object?>
+            {
+                ["color.white_balance.temperature_kelvin"] = 700.0,
+                ["effects.halation.threshold"] = -8.0,
+                ["effects.bloom.threshold"] = 120.0
+            },
+            mode: "diff",
+            currentUiState: current,
+            isHdrEditing: false);
+        Assert.Equal(700.0, Convert.ToDouble(deltaReport.SanitizedChanges["color.white_balance.temperature_kelvin"]), 4);
+        Assert.Equal(-8.0, Convert.ToDouble(deltaReport.SanitizedChanges["effects.halation.threshold"]), 4);
+        Assert.Contains("effects.bloom.threshold", deltaReport.ClampedFields);
+    }
+
     private static Dictionary<string, object?> ParseObjectToDict(JsonElement obj)
     {
         var dict = new Dictionary<string, object?>(StringComparer.Ordinal);

@@ -211,6 +211,43 @@ struct MacAgentTests {
               "diff mode adds exposure delta (0.8 - 0.25 = 0.55)")
         check(abs((diffReport.nextUIState["color.white_balance.temperature_kelvin"]?.numberValue ?? 0) - 6100.0) < 1e-6,
               "diff mode adds kelvin delta (5400 + 700 = 6100)")
+
+        let targetReport = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
+            [
+                "color.white_balance.temperature_kelvin": 6350.0,
+                "effects.halation.threshold": 76.0,
+                "effects.bloom.threshold": 72.0,
+                "detail.sharpening.masking": 72.0,
+            ],
+            mode: "diff",
+            currentUIState: [
+                "color.white_balance.temperature_kelvin": .number(6046.0),
+                "effects.halation.threshold": .number(75.0),
+                "effects.bloom.threshold": .number(70.0),
+                "detail.sharpening.masking": .number(72.0),
+            ],
+            isHDREditing: false
+        )
+        check(targetReport.clampedOrScrubbedFields.isEmpty, "diff mode disambiguates absolute Kelvin/threshold targets without clamping")
+        check(abs((targetReport.nextUIState["color.white_balance.temperature_kelvin"]?.numberValue ?? 0) - 6350.0) < 1e-6,
+              "diff mode treats >=2000K input as target Kelvin (6350, not 12396)")
+        check(abs((targetReport.sanitizedChanges["color.white_balance.temperature_kelvin"]?.numberValue ?? 0) - 304.0) < 1e-6,
+              "diff mode converts target Kelvin to signed delta (+304)")
+        check(abs((targetReport.nextUIState["effects.halation.threshold"]?.numberValue ?? 0) - 76.0) < 1e-6
+              && abs((targetReport.nextUIState["effects.bloom.threshold"]?.numberValue ?? 0) - 72.0) < 1e-6
+              && abs((targetReport.nextUIState["detail.sharpening.masking"]?.numberValue ?? 0) - 72.0) < 1e-6,
+              "diff mode treats overflowing 40..98 threshold/masking inputs as target values")
+
+        let deltaClampReport = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
+            ["effects.halation.threshold": -8.0, "effects.bloom.threshold": 120.0],
+            mode: "diff",
+            currentUIState: ["effects.halation.threshold": .number(75.0), "effects.bloom.threshold": .number(70.0)],
+            isHDREditing: false
+        )
+        check(abs((deltaClampReport.nextUIState["effects.halation.threshold"]?.numberValue ?? 0) - 67.0) < 1e-6,
+              "diff mode preserves signed negative threshold delta (75 - 8 = 67)")
+        check(deltaClampReport.clampedOrScrubbedFields.contains("effects.bloom.threshold"),
+              "diff mode still clamps genuine out-of-range threshold values (>98)")
     }
 
     static func testDarkroomSkillAndV25AdvancedMapper() throws {

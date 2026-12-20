@@ -32,7 +32,7 @@ _CORE_RULES = (
     "5. Weber-Fechner grayness paradox: lifting shadows blindly without a true dark toe anchor creates washed-out haze. For midtone-clumped flat histograms, apply a 4-corner stretch (black_point + white_point) before gentle dehaze.\n"
     "6. Skin anchor window (when skin is present): target H 16-38 deg, S 18-48%, B 42-78% (East Asian natural: H 20-30, S 22-36, B 58-72; Cold-White airy: H 18-26, S 14-26, B 68-80). Prefer point_color variance (+15..+35) over blurring.\n"
     "7. Hard anti-patterns: NEVER subtract yellow from selective_color blacks (turns deep shadows blue-purple); keep selective_color whites tweaks gentle (<=+-6, relative mode); avoid heavy negative clarity (< -20) for softness (use subtle bloom instead); protect smooth skin/sky with detail.sharpening.luminance_v2=true and masking 60-85; avoid slamming blue HSL luminance to prevent edge halos; never rely on extreme negative color_grading.shadows.luminance (keep within -8..+8); keep custom curves mutually exclusive with s_curve.\n"
-    "8. Use UI units strictly (negative highlights RECOVER highlights; positive shadows LIFT shadows). Prefer 3-6 targeted levers per pass and stop when converged."
+    "8. Use UI units strictly (negative highlights RECOVER highlights; positive shadows LIFT shadows). In mode='diff', every numeric value is a signed DELTA added to current_ui_state: pass small Kelvin offsets (e.g. -350..+350, NEVER a full Kelvin value like 5600) for color.white_balance.temperature_kelvin, and omit non-zero-default thresholds (halation.threshold default 75, bloom.threshold default 70) unless shifting by a small delta (-5..+5) — or use mode='absolute' for exact targets. Prefer 3-6 targeted levers per pass and stop when converged."
 )
 
 _PROFILE_PLAYBOOKS: dict[str, str] = {
@@ -41,7 +41,7 @@ _PROFILE_PLAYBOOKS: dict[str, str] = {
         "- Exposure for cheek B 62-72%, highlights -25..-45, shadows +15..+30, curve.apply_to_luminosity=true.\n"
         "- HSL: red h:+4..+8 s:-8..-14 l:+2..+6; orange h:-2..+2 s:-4..-10 l:+6..+12; yellow/green slightly muted.\n"
         "- Optional point_color on skin anchor with variance +15..+30; gentle shadows cool (205 deg, sat 2-4), highlights warm (42 deg, sat 2-4).\n"
-        "- Use bloom (amount 6-12, threshold 76) and detail.sharpening.luminance_v2=true with masking 65-80."
+        "- Use bloom (amount +6..+12; default threshold 70 is already ideal, omit threshold in diff mode or shift -4..+6) and detail.sharpening.luminance_v2=true with masking 65-80."
     ),
     "landscape_depth": (
         "SCENE PROFILE [landscape_depth]: Atmospheric landscape & spatial depth.\n"
@@ -61,14 +61,14 @@ _PROFILE_PLAYBOOKS: dict[str, str] = {
         "SCENE PROFILE [analog_film]: Analog emulsion & optical film character.\n"
         "- Contrast +6..+16, highlights -25..-45, shadows +8..+20, matte curve toe [0, 0.025] and soft shoulder [1, 0.96].\n"
         "- Selective Color (relative): subtle warm whites (yellow +4..+8), cool cyan blacks (+3..+6, NEVER -yellow).\n"
-        "- Film optics: halation (amount 10-24, threshold 72-82), bloom (8-16), grain (amount 14-28, tone_curve=negative_asymmetric, format_preset=135)."
+        "- Film optics: halation (amount +10..+22; default threshold 75 is already set, omit threshold in diff mode or shift -5..+5), bloom (+6..+14), grain (amount +12..+24, tone_curve=negative_asymmetric, format_preset=135)."
     ),
     "night_cinema": (
         "SCENE PROFILE [night_cinema]: Night cinema & neon mood.\n"
         "- Clamp neon highlight cores (-50..-80), keep deep ambiance rich (black_point -4..0, contrast +10..+22, shadows +10..+30).\n"
         "- Calibration: blue_hue -18..-32, blue_saturation +10..+24, green_hue +10..+25.\n"
         "- Grading: cyan shadows (195-215 deg, sat 10-18), tungsten or magenta highlights (28-48 or 320-340 deg, sat 8-14), balance -15.\n"
-        "- Iconic halation (18-36, threshold 66-76) and wavelet chroma denoising."
+        "- Iconic halation (+10..+24; default threshold 75 is already set, omit threshold in diff mode or shift -5..+5) and restrained shadow lift (+12..+28) keeping dusk/night depth grounded."
     ),
     "monochrome_zen": (
         "SCENE PROFILE [monochrome_zen]: Minimalist monochrome silver & Song/Wabi-Sabi tone discipline.\n"
@@ -147,10 +147,10 @@ def compute_scope_cues(scopes: dict[str, Any] | None) -> list[str]:
         cues.append("Flat low-contrast haze (Weber-Fechner grayness): anchor blacks & whites before creative color.")
     cast = scopes.get("cast_hint")
     if isinstance(cast, str) and cast not in ("", "balanced", "insufficient_neutrals"):
-        cues.append(f"Neutral cast hint: {cast}. Correct WB/tint before creative grading.")
+        cues.append(f"Color balance reading: {cast}. Only neutralize unwanted casts on neutral/skin surfaces with small WB offsets (<= +-400K); preserve intentional scene mood such as blue-hour twilight sky, golden sunset, or neon night.")
     skin = scopes.get("skin_anchor")
-    if isinstance(skin, dict) and skin.get("in_window") is False:
-        cues.append("Skin anchor outside target HSB window (H:16-38, S:18-48%, B:42-78%). Prioritize cheek recovery.")
+    if isinstance(skin, dict) and (skin.get("in_window") is False or (skin.get("detected") is True and skin.get("in_target_window") is False)):
+        cues.append("Warm/skin probe outside portrait HSB window (H:16-38, S:18-48%, B:42-78%): ONLY recover into portrait cheek brightness if a real human face/skin is visible in the preview image; for non-portrait scenes (streetlights, architecture, sunset), ignore portrait cheek brightness targets.")
     return cues
 
 
@@ -214,8 +214,9 @@ def build_darkroom_system_prompt(
         sections.append(f"USER CUSTOM SKILL OVERRIDE:\n{clean}")
     if convergence_requested:
         sections.append(
-            "CONVERGENCE PASS: Previous pass left clipping, oversaturation, or skin out of window. "
-            "Make small surgical corrections (do not restart the grade)."
+            "CONVERGENCE PASS: Previous pass left clipping, oversaturation, or a warm/skin probe out of window. "
+            "Make small surgical corrections (do not restart the grade). If no human face/skin is visible in the preview image, "
+            "do NOT brighten the scene just to satisfy portrait cheek targets — only fix real highlight clipping or oversaturation."
         )
     sections.append(_V25_OUTPUT_CONTRACT)
     return "\n\n".join(sections)
@@ -271,3 +272,21 @@ def is_text_only_image_rejection(error_message: str) -> bool:
 def strip_thinking_blocks(raw: str) -> str:
     """Remove <think>...</think> reasoning blocks emitted by reasoning models."""
     return _THINK_BLOCK_RE.sub("", raw or "").strip()
+
+
+_THRESHOLD_MASK_TARGET_FIELDS = frozenset({
+    "effects.halation.threshold",
+    "effects.bloom.threshold",
+    "detail.sharpening.masking",
+})
+
+
+def resolve_diff_numeric_target(field_id: str, current_val: float, input_val: float) -> float:
+    """Resolve target numeric value in diff mode, disambiguating unambiguous absolute targets from LLMs."""
+    if field_id == "color.white_balance.temperature_kelvin":
+        if current_val >= 2000.0 and 2000.0 <= input_val <= 50000.0:
+            return input_val
+    elif field_id in _THRESHOLD_MASK_TARGET_FIELDS:
+        if current_val >= 50.0 and 40.0 <= input_val <= 98.0 and (current_val + input_val) > 99.0:
+            return input_val
+    return current_val + input_val

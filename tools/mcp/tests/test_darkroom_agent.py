@@ -601,6 +601,52 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(seen[0][1]["messages"][1]["content"], list)
         self.assertIsInstance(seen[1][1]["messages"][1]["content"], str)
 
+    def test_diff_mode_disambiguates_absolute_kelvin_and_threshold_targets(self) -> None:
+        sanitized, next_ui, clamped = sanitize_and_clamp_changes(
+            changes={
+                "color.white_balance.temperature_kelvin": 6350.0,
+                "effects.halation.threshold": 76.0,
+                "effects.bloom.threshold": 72.0,
+                "detail.sharpening.masking": 72.0,
+            },
+            mode="diff",
+            current_ui_state={
+                "color.white_balance.temperature_kelvin": 6046.0,
+                "effects.halation.threshold": 75.0,
+                "effects.bloom.threshold": 70.0,
+                "detail.sharpening.masking": 72.0,
+            },
+        )
+        self.assertEqual(clamped, [])
+        self.assertAlmostEqual(next_ui["color.white_balance.temperature_kelvin"], 6350.0, places=4)
+        self.assertAlmostEqual(sanitized["color.white_balance.temperature_kelvin"], 304.0, places=4)
+        self.assertAlmostEqual(next_ui["effects.halation.threshold"], 76.0, places=4)
+        self.assertAlmostEqual(sanitized["effects.halation.threshold"], 1.0, places=4)
+        self.assertAlmostEqual(next_ui["effects.bloom.threshold"], 72.0, places=4)
+        self.assertAlmostEqual(sanitized["effects.bloom.threshold"], 2.0, places=4)
+        self.assertAlmostEqual(next_ui["detail.sharpening.masking"], 72.0, places=4)
+        self.assertAlmostEqual(sanitized["detail.sharpening.masking"], 0.0, places=4)
+
+        # Signed small deltas and genuine out-of-range clamps remain intact.
+        delta_san, delta_next, delta_clamped = sanitize_and_clamp_changes(
+            changes={
+                "color.white_balance.temperature_kelvin": 700.0,
+                "effects.halation.threshold": -8.0,
+                "effects.bloom.threshold": 120.0,
+            },
+            mode="diff",
+            current_ui_state={
+                "color.white_balance.temperature_kelvin": 5400.0,
+                "effects.halation.threshold": 75.0,
+                "effects.bloom.threshold": 70.0,
+            },
+        )
+        self.assertAlmostEqual(delta_next["color.white_balance.temperature_kelvin"], 6100.0, places=4)
+        self.assertAlmostEqual(delta_san["color.white_balance.temperature_kelvin"], 700.0, places=4)
+        self.assertAlmostEqual(delta_next["effects.halation.threshold"], 67.0, places=4)
+        self.assertAlmostEqual(delta_next["effects.bloom.threshold"], 100.0, places=4)
+        self.assertEqual(delta_clamped, ["effects.bloom.threshold"])
+
 
 if __name__ == "__main__":
     unittest.main()
