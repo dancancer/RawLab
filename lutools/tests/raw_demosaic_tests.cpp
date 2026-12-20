@@ -96,7 +96,6 @@ ImageData process(RAWProcessor& processor, const RAWProcessOptions& options) {
     return image;
 }
 
-// ---- v4 capture sharpening (WP2 D-W2-5/6/7) ----
 
 bool identical(const ImageData& a, const ImageData& b) {
     if (a.width != b.width || a.height != b.height || a.pixels.size() != b.pixels.size()) return false;
@@ -119,7 +118,6 @@ struct TempFile {
 };
 
 // LibRaw 自己判定的高光混合像素（highlight=2：任一通道大于 65535·min pre_mul），在混合前记录。
-// 旧版过曝保护用的就是这组像素；测试用它证明暖色区落在旧门槛之上。
 std::vector<uint8_t>* gBlendSet = nullptr;
 void recordBlendSet(void* context) {
     const auto& data = static_cast<LibRaw*>(context)->imgdata;
@@ -159,7 +157,6 @@ std::vector<uint8_t> blendSet(const std::string& path, int& width, int& height) 
     return set;
 }
 
-// 合成 DNG 的白电平 65535、黑电平 0：按 maximum − 0.5% ×（maximum − black）算出的最低饱和码。
 constexpr uint16_t kSaturationCode = 65208;
 static_assert(200 * int64_t(kSaturationCode) + 65535 >= 200 * int64_t(65535) &&
               200 * int64_t(kSaturationCode - 1) + 65535 < 200 * int64_t(65535), "margin code");
@@ -173,8 +170,6 @@ struct ClipGuardResult {
     size_t saturated = 0, guarded = 0, region = 0, regionBlended = 0, regionChanged = 0;
 };
 
-// 写出 CFA、v4 开/关各解码一次：报告的过曝像素必须正好是 3×3 邻域内有饱和样本的像素，外扩 3 像素内逐位不变，
-// 远处纹理照常锐化；另统计左侧区域内部（离边界 8 像素以上）被锐化的像素。
 // 处理器在临时文件之后构造、先析构：Windows 上文件仍被打开时删不掉。
 ClipGuardResult checkClipGuard(const std::string& name, const std::vector<uint16_t>& cfa, int width, int height,
                                int regionEnd, bool withBlend) {
@@ -249,7 +244,7 @@ void geometryGuardCase(const std::string& name, const std::vector<rawlab::qualit
     namespace q = rawlab::quality;
     using q::detail::TiffTag;
     constexpr int kTop = 1, kLeft = 1, kActive = 257, kRawW = kActive + 1, kRawH = kActive + 1;
-    constexpr int kMargin = 2, kVisible = kActive - 1;  // LibRaw 调整后的边距与可见尺寸
+    constexpr int kMargin = 2, kVisible = kActive - 1;
     auto saturationCode = [](uint32_t black) { return uint32_t((199 * 65535u + black + 199) / 200); };
     std::vector<uint16_t> raw(size_t(kRawW) * kRawH, 65535);
     std::vector<uint8_t> saturatedSample(size_t(kVisible) * kVisible, 0);
@@ -257,8 +252,8 @@ void geometryGuardCase(const std::string& name, const std::vector<rawlab::qualit
         const uint32_t black = libRawBlack(y, x);
         const uint32_t code = saturationCode(black);
         uint32_t value = black + 9000 + 3000 * ((x / 7 + y / 5) % 3);
-        if (x >= 16 && x < 112 && y >= 16 && y < 240) value = code;            // 正好饱和
-        else if (x >= 144 && x < 240 && y >= 16 && y < 240) value = code - 1;  // 差 1 个码
+        if (x >= 16 && x < 112 && y >= 16 && y < 240) value = code;
+        else if (x >= 144 && x < 240 && y >= 16 && y < 240) value = code - 1;
         saturatedSample[size_t(y) * kVisible + x] = value >= code;
         raw[size_t(y + kMargin) * kRawW + x + kMargin] = uint16_t(value);
     }
@@ -338,7 +333,6 @@ void sensorGeometryGuardChecks() {
 void captureSharpeningChecks(const std::string& linearPath) {
     namespace q = rawlab::quality;
     captureSharpeningScope();
-    // ISO 6400 量级的自然纹理，足够噪声模型取到平坦样块。
     TempFile texture("texture.dng");
     const auto scene = q::noisyCfaScene(q::detail::naturalTexture(), 7711);
     q::writeCfaDng(texture.path, q::mosaicRggb(scene, q::kAsShotNeutral), scene.width, scene.height);
@@ -395,13 +389,10 @@ void captureSharpeningChecks(const std::string& linearPath) {
     const auto aiPlain = process(processor, aiOff);
     requirePass(identical(process(processor, aiOn), aiPlain) && !processor.getCaptureSharpeningReport().eligible,
                 "an active AI Bayer replacement skips the stage");
-    // AI 强度为 0 时替换不改像素，但 AI 仍是细节阶段：同样不锐化，输出就是普通 v4 解码。
     replacement.blend = 0;
     requirePass(identical(process(processor, aiOn), off) && !processor.getCaptureSharpeningReport().eligible,
                 "an AI Bayer replacement at strength 0 also skips the stage");
 
-    // 过曝保护只看传感器真实饱和。场景一：左侧暖色纹理平衡后 R > 1，落在 LibRaw 高光混合门槛之上，但原始样本都
-    // 低于白电平，必须照常锐化；右侧圆盘的原始样本全部达到白电平。
     const auto base = q::detail::naturalTexture();
     const int width = base.width, height = base.height;
     constexpr int kWarmEnd = 112;
@@ -416,7 +407,6 @@ void captureSharpeningChecks(const std::string& linearPath) {
         const double t = base.balanced[i][size_t(c)] / q::kMaxSceneBalanced;
         const double balanced = x < kWarmEnd ? kWarmLow[size_t(c)] + kWarmSpan[size_t(c)] * t : base.balanced[i][size_t(c)];
         const double raw = balanced * q::kAsShotNeutral[size_t(c)];
-        // 未饱和区域的样本上限 0.95，饱和样本只来自圆盘。
         cfa[i] = q::detail::encodeSample(std::clamp(raw + std::sqrt(kNoiseA * raw + kNoiseB) * noise.normal(), 0., .95));
     }
     const auto warm = checkClipGuard("clipped.dng", cfa, width, height, kWarmEnd, true);
@@ -424,8 +414,6 @@ void captureSharpeningChecks(const std::string& linearPath) {
     requirePass(warm.regionBlended * 10 >= warm.region * 9, "the warm region is above LibRaw's highlight blend threshold");
     requirePass(warm.regionChanged > 1000, "bright unclipped colours above the blend threshold are sharpened");
 
-    // 场景二：右侧圆盘停在 maximum 之下的平台码（像索尼有损压缩把饱和解成 16372），落在 0.5% 余量内，必须保护；
-    // 左侧明亮纹理的样本最高只到余量下沿之下一个码，必须照常锐化。
     constexpr uint16_t kPlateau = 65490, kBelowMargin = kSaturationCode - 1;
     constexpr double kLowNoiseA = (.006 * .006 - .001 * .001) / .18, kLowNoiseB = .001 * .001;
     double brightest = 0;
@@ -452,7 +440,6 @@ void captureSharpeningChecks(const std::string& linearPath) {
                 !processor.getCaptureSharpeningReport().eligible, "LinearRaw is out of scope and byte-identical");
 }
 
-// No SuperCCD sample is available, so the quality choice is checked below the decoder.
 void qualitySelectionChecks() {
     using detail::libRawBayerQuality;
     requirePass(libRawBayerQuality(true, false, BayerDemosaicMethod::AAHD) == 12, "ordinary Bayer AAHD sends user_qual 12");

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Unit tests for the GLES shader inventory scan in lutools/tests/check_gles_shader.py (#958)."""
 
 from __future__ import annotations
 
@@ -45,8 +44,6 @@ class GlesShaderInventoryTests(unittest.TestCase):
                     mock.patch.object(check_gles_shader, "FILTER_PROGRAMS", filter_programs or {}):
                 return check_gles_shader.check_inventory(root, programs)
 
-    # --- Item 1: Allowlist match count ---
-
     def test_variable_calls_allowlist_rejects_duplicate_wrapper_with_same_call_text(self) -> None:
         base_source = (
             'const char* kDemoShader = R"glsl(#version 310 es\n'
@@ -74,7 +71,6 @@ class GlesShaderInventoryTests(unittest.TestCase):
         self.assertEqual(call_sites, 2)
         self.assertEqual(version_sources, 1)
 
-        # Adding a second wrapper with the same call text must not silently reuse the allowlist entry.
         duplicate_wrapper = (
             base_source
             + 'GLuint makePreludeProgram(const char* label, const std::string& sourceText) {\n'
@@ -150,8 +146,6 @@ class GlesShaderInventoryTests(unittest.TestCase):
             variable_calls={'src/backends/gpu/gles/gles_photo_context.cpp: makeProgram("missing", source)': "stale"},
         )
         self.assertEqual(errors, ['stale VARIABLE_CALLS entry: src/backends/gpu/gles/gles_photo_context.cpp: makeProgram("missing", source)'])
-
-    # --- Item 2: Function-returned #version sources ---
 
     def test_function_returned_version_source_matches_expression_key(self) -> None:
         header = (
@@ -239,8 +233,6 @@ class GlesShaderInventoryTests(unittest.TestCase):
             ["src/backends/gpu/gles/branch.h:2: cannot tell which constant or function owns this #version source"],
         )
 
-    # --- Item 3: Comments and string literals ---
-
     def test_comments_and_string_literals_do_not_trigger_false_positives(self) -> None:
         base = (
             'const char* kRawShader = R"glsl(#version 310 es\n'
@@ -327,23 +319,23 @@ class GlesShaderInventoryTests(unittest.TestCase):
 
     def test_line_numbers_preserved_after_multiline_comments_and_strings(self) -> None:
         source = (
-            '/* line 1\n'                                               # line 1
-            ' * line 2: #version 310 es\n'                              # line 2
-            ' * line 3: makeProgram("ignored", kIgnored);\n'            # line 3
-            ' */\n'                                                     # line 4
-            'const char* kDoc = R"doc(\n'                               # line 5
-            'compileProgram() inside raw string\n'                      # line 6
-            ')doc";\n'                                                  # line 7
-            '// don\'t drop line numbers\n'                             # line 8
-            'void init() {\n'                                           # line 9
-            '    makeProgram("unchecked_prog", kUnchecked);\n'          # line 10
-            '}\n'                                                       # line 11
-            'const char* kUncheckedRaw = R"glsl(#version 310 es\n'      # line 12
-            'void main() {}\n'                                          # line 13
-            ')glsl";\n'                                                 # line 14
-            'const char* kUncheckedEscaped =\n'                         # line 15
-            '    "#version 310 es\\n"\n'                                # line 16
-            '    "void main() {}\\n";\n'                                # line 17
+            '/* line 1\n'
+            ' * line 2: #version 310 es\n'
+            ' * line 3: makeProgram("ignored", kIgnored);\n'
+            ' */\n'
+            'const char* kDoc = R"doc(\n'
+            'compileProgram() inside raw string\n'
+            ')doc";\n'
+            '// don\'t drop line numbers\n'
+            'void init() {\n'
+            '    makeProgram("unchecked_prog", kUnchecked);\n'
+            '}\n'
+            'const char* kUncheckedRaw = R"glsl(#version 310 es\n'
+            'void main() {}\n'
+            ')glsl";\n'
+            'const char* kUncheckedEscaped =\n'
+            '    "#version 310 es\\n"\n'
+            '    "void main() {}\\n";\n'
         )
         errors, call_sites, version_sources = self._run_inventory(
             {"src/backends/gpu/gles/lines.cpp": source},

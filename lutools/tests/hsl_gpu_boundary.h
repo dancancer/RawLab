@@ -10,7 +10,6 @@ namespace rawlabtest {
 template<class Render>
 bool hslGpuBoundary(Render render) {
     using namespace sony2fuji;
-    // 反解中性显示曲线；contrast=2 后在 HSL 入口产生明确的负值和大于 1 的值。
     const auto sceneValue = [](float displayed) {
         const float encoded = (displayed + .5f) * .5f;
         const float linear = encoded <= .04045f ? encoded / 12.92f :

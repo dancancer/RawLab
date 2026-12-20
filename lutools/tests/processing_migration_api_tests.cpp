@@ -46,7 +46,6 @@ int main() {
             "zero-edit v2 safely migrates to v3");
         require(result.rgb_rmse == 0 && render(session, request) == original,
             "probe does not change the source session or its pixels");
-        // v3 and v4 already use basic controls v3: the v3 migration must neither refit nor downgrade them.
         for (const auto version : {SONY2FUJI_PROCESSING_BASIC_V3, SONY2FUJI_PROCESSING_FRONTEND_V4}) {
             require(sony2fuji_session_set_processing_version(session, version) == SONY2FUJI_STATUS_OK, "v3/v4");
             require(sony2fuji_session_migrate_processing(session, &request, &result) == SONY2FUJI_STATUS_OK &&

@@ -60,7 +60,6 @@ uint32_t total(const Stats& s) {
 }
 
 void testLuminanceStatistics() {
-    // 灰阶 0、1、2、4：EV 依次落在 -8 截断档、0 EV、+1 EV、+2 EV。
     std::vector<float> gray{0, 0, 0, 1, 1, 1, 2, 2, 2, 4, 4, 4};
     auto s = analyze(plane(gray, 4, 1));
     check(s.status == SONY2FUJI_STATUS_OK, "analyze succeeds on finite gray ramp");
@@ -70,7 +69,6 @@ void testLuminanceStatistics() {
     check(s.above == 2, "above_white counts luminance strictly greater than 1");
     check(s.peak == 4.0f, "peak luminance is the brightest pixel");
 
-    // 负亮度与极暗值落在 0 档，>= 2^8 落在 255 档；全暗时峰值保持 1。
     std::vector<float> extremes{-1, 0, 0, 0.001f, 0.001f, 0.001f, 256, 256, 256, 3000, 3000, 3000};
     s = analyze(plane(extremes, 4, 1));
     check(s.status == SONY2FUJI_STATUS_OK && s.bins[0] == 2 && s.bins[255] == 2 && total(s) == 4,
@@ -79,7 +77,6 @@ void testLuminanceStatistics() {
     s = analyze(plane(dark, 3, 2));
     check(s.status == SONY2FUJI_STATUS_OK && s.peak == 1.0f && s.above == 0, "peak never drops below 1");
 
-    // 行尾填充（含 NaN）不参与统计，证明按 stride 取行。
     std::vector<float> padded{2, 2, 2, kNaN, 8, 8, 8, kNaN};
     s = analyze(plane(padded, 1, 2, 4));
     check(s.status == SONY2FUJI_STATUS_OK && s.bins[144] == 1 && s.bins[176] == 1 && s.peak == 8.0f,
@@ -119,8 +116,6 @@ void testStatisticsRejectsInvalidBuffers() {
     bad = base; bad.height = 3; bad.stride_bytes = std::numeric_limits<uint64_t>::max() / 2;
     bad.size_bytes = std::numeric_limits<uint64_t>::max();
     check(analyze(bad).status == SONY2FUJI_STATUS_INVALID_ARGUMENT, "overflowing stride arithmetic rejected");
-    // 2 亿像素上限在读像素之前拒绝；size_bytes 虚报也不会越界读取。3x66666667 正好多一个像素，
-    // C ABI 无法核实缓冲区真实大小，上限一旦放过它就会去读这块并不存在的 2.4 GB。
     bad = base; bad.width = 3; bad.height = 66666667; bad.stride_bytes = 3ull * 12;
     bad.size_bytes = bad.stride_bytes * bad.height;
     check(analyze(bad).status == SONY2FUJI_STATUS_INVALID_ARGUMENT, "200,000,001 pixels rejected");
@@ -167,7 +162,6 @@ void testDisplayMapping() {
     out = display16(hdr, &sdr, 2, 4, 0, status);
     check(status == SONY2FUJI_STATUS_OK && pixelIs(out, 0, 2, 2, 2), "shoulder maps content peak onto display headroom");
 
-    // 参考白以下不受肩部影响；肩部把内容峰值 8 压到屏幕容量 4。
     std::vector<float> ramp{0.5f, 0.5f, 0.5f, 8, 8, 8};
     std::vector<float> ramSdr(6, 0.25f);
     auto rampHdr = plane(ramp, 2, 1);
@@ -176,7 +170,6 @@ void testDisplayMapping() {
     check(status == SONY2FUJI_STATUS_OK && pixelIs(out, 0, 0.5f, 0.5f, 0.5f) && pixelIs(out, 1, 4, 4, 4),
           "shoulder keeps values below white and lands the peak on the display");
 
-    // SDR 默认不夹取（Android 现有行为）；CLAMP_SDR 与 P3 复现 Apple 的显示约定。
     std::vector<float> wide{1.5f, -0.25f, 0.5f};
     auto wideSdr = plane(wide, 1, 1);
     out = display16(hdr, &wideSdr, 4, 4, SONY2FUJI_HDR_DISPLAY_SDR, status);
@@ -196,7 +189,6 @@ void testDisplayMapping() {
 }
 
 void testFalseColor() {
-    // 亮度 0（阴影）、0.5（中间调）、1.5（参考白以上）、3（超出屏幕容量 2）。
     std::vector<float> bands{0, 0, 0, 0.5f, 0.5f, 0.5f, 1.5f, 1.5f, 1.5f, 3, 3, 3};
     auto hdr = plane(bands, 4, 1);
     sony2fuji_status status;
@@ -205,7 +197,6 @@ void testFalseColor() {
           pixelIs(out, 2, 1, 0.6f, 0) && pixelIs(out, 3, 1, 0, 0.35f),
           "false-color bands ignore P3 and SDR and need no SDR plane");
 
-    // Windows WPF 回退：sRGB 编码的不透明 BGRA8，与原 C# 常量逐字节一致。
     std::vector<uint8_t> bgra(4 * 4 + 8, 0x5a);
     status = sony2fuji_hdr_display_into(&hdr, nullptr, 2, 1,
         SONY2FUJI_HDR_DISPLAY_FALSE_COLOR | SONY2FUJI_HDR_DISPLAY_BGRA8_SRGB, bgra.data(), bgra.size(), 16);
@@ -235,7 +226,6 @@ void testDisplayOutputLimitsAndLayout() {
     check(status == SONY2FUJI_STATUS_OK && bgra[2] == 255 && bgra[0] == 255 && bgra[3] == 255,
           "BGRA8 encodes out-of-range SDR values by clamping");
 
-    // 输出行距大于一行时，行尾填充保持原样。
     std::vector<float> two(12, 0.5f);
     auto twoHdr = plane(two, 2, 2);
     std::vector<uint16_t> strided(2 * 10, 0x1234);
@@ -318,7 +308,6 @@ void testFlagCombinations() {
     };
     constexpr uint32_t sdrFlag = SONY2FUJI_HDR_DISPLAY_SDR, falseColor = SONY2FUJI_HDR_DISPLAY_FALSE_COLOR;
     constexpr uint32_t p3 = SONY2FUJI_HDR_DISPLAY_P3, clamp = SONY2FUJI_HDR_DISPLAY_CLAMP_SDR;
-    // RGBA16F 下四个呈现标志任意组合都有确定含义（各端现有调用都在其中）。
     bool all = true;
     for (uint32_t flags = 0; flags < 16; ++flags) all = all && rgba16(flags, &sdr) == SONY2FUJI_STATUS_OK;
     check(all, "every RGBA16F combination of SDR, FALSE_COLOR, P3 and CLAMP_SDR is accepted");
@@ -330,7 +319,6 @@ void testFlagCombinations() {
           "P3 values under sRGB BGRA8 encoding are rejected");
     check(bgra8(0, &sdr) == SONY2FUJI_STATUS_INVALID_ARGUMENT && bgra8(clamp, &sdr) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
           "BGRA8 without SDR or FALSE_COLOR (extended HDR in 8 bits) is rejected");
-    // 假色是 HDR 平面的监看视图：带不带 SDR、P3、CLAMP_SDR 结果相同。
     rgba16(falseColor, &sdr);
     const auto plain = out16;
     rgba16(falseColor | sdrFlag | p3 | clamp, &sdr);
@@ -338,8 +326,6 @@ void testFlagCombinations() {
           "false color ignores the presentation flags");
 }
 
-// 肩部 y -> 1 + (y - 1) / (1 + a (y - 1))，a = (c - h) / ((h - 1)(c - 1))：除端点外还锁定中间点，
-// 换成线性压缩或其他曲线都会失败。
 void testShoulderCurve() {
     const double c = 8, h = 4, a = (c - h) / ((h - 1) * (c - 1));
     const std::vector<float> ys{1.25f, 1.5f, 2, 3, 4, 5, 6, 7, 8};
@@ -357,14 +343,13 @@ void testShoulderCurve() {
         onCurve = std::fabs(actual - expected) <= expected * 0.001 && out[i * 4] == out[i * 4 + 1] &&
                   out[i * 4] == out[i * 4 + 2];
         const double slope = (actual - previous) / (ys[i] - (i ? ys[i - 1] : 1.0));
-        onCurve = onCurve && slope < previousSlope; // 凹函数：斜率随亮度单调下降
+        onCurve = onCurve && slope < previousSlope;
         previous = actual; previousSlope = slope;
     }
     check(onCurve, "shoulder follows 1 + (y-1)/(1 + a(y-1)) at intermediate points, gray stays gray");
     check(std::fabs(sony2fuji::hdr::halfToFloat(out[2 * 4]) - 1.84) < 0.002 &&
           std::fabs(sony2fuji::hdr::halfToFloat(out[4 * 4]) - 32.0 / 11.0) < 0.003,
           "shoulder maps 2 -> 1.84 and 4 -> 32/11 for content 8 on a display of 4");
-    // 色度比例保持：彩色像素按同一亮度比例缩放。
     std::vector<float> color{6, 3, 1.5f};
     std::vector<float> colorSdr(3, 0.5f);
     auto colorSdrPlane = plane(colorSdr, 1, 1);
@@ -379,8 +364,6 @@ uint32_t hexBits(const nlohmann::json& value) {
     return uint32_t(std::stoul(value.get<std::string>(), nullptr, 16));
 }
 
-// Metal 对照金标只存一份（Shared/fixtures/hdr-display-goldens-v1.json），RawLabMac 与 RawLab 的
-// HDRCanvasTests.swift 读同一文件；核心逻辑变化会在这里先失败，提醒重新生成该文件。
 void testMetalParityGoldens() {
     std::ifstream stream(SONY2FUJI_HDR_DISPLAY_GOLDENS);
     check(stream.good(), "Metal parity goldens file exists");
@@ -423,7 +406,6 @@ void testMetalParityGoldens() {
 }
 
 void testParallelDeterminismAndFailurePrecedence() {
-    // 512x256 = 131,072 像素，超过 parallelRowRanges 的 65,536 并行门槛，覆盖多线程路径。
     constexpr uint32_t kW = 512, kH = 256;
     std::vector<float> hdrValues(size_t(kW) * kH * 3);
     std::vector<float> sdrValues(size_t(kW) * kH * 3);
@@ -489,10 +471,9 @@ void testParallelDeterminismAndFailurePrecedence() {
     }
 #endif
 
-    // 混合错误在并行行分块下仍保持首行优先的确定性返回码。
     auto mixedA = hdrValues;
-    mixedA[(size_t(12) * kW + 7) * 3] = 70000.0f;   // Unrepresentable 在前
-    mixedA[(size_t(200) * kW + 9) * 3] = kNaN;       // NonFinite 在后
+    mixedA[(size_t(12) * kW + 7) * 3] = 70000.0f;
+    mixedA[(size_t(200) * kW + 9) * 3] = kNaN;
     const auto mixedABuf = plane(mixedA, kW, kH);
     std::vector<uint8_t> scratch(size_t(kW) * kH * 8);
     check(sony2fuji_hdr_display_into(&mixedABuf, &sdrBuf, 4.0f, 4.0f, 0,
@@ -500,15 +481,15 @@ void testParallelDeterminismAndFailurePrecedence() {
           "parallel mapDisplay preserves earlier-row Unrepresentable precedence over later-row NonFinite");
 
     auto mixedB = hdrValues;
-    mixedB[(size_t(12) * kW + 7) * 3] = kNaN;        // NonFinite 在前
-    mixedB[(size_t(200) * kW + 9) * 3] = 70000.0f;   // Unrepresentable 在后
+    mixedB[(size_t(12) * kW + 7) * 3] = kNaN;
+    mixedB[(size_t(200) * kW + 9) * 3] = 70000.0f;
     const auto mixedBBuf = plane(mixedB, kW, kH);
     check(sony2fuji_hdr_display_into(&mixedBBuf, &sdrBuf, 4.0f, 4.0f, 0,
           scratch.data(), scratch.size(), size_t(kW) * 8) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
           "parallel mapDisplay preserves earlier-row NonFinite precedence over later-row Unrepresentable");
 }
 
-} // namespace
+}
 
 int main() {
     try {

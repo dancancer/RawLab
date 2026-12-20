@@ -531,7 +531,6 @@ void testSdrSnapshotParity(const fs::path& dngPath) {
             std::memcmp(&rJson, &rBin, sizeof(rJson)) == 0,
         "SDR HSL probe committed must match JSON probe", __FILE__, __LINE__);
 
-    // Camera WB normalization: Camera mode forces temperatureKelvin = 6500, tint = 0 even if tags carried numbers.
     tlv::FrameBuilder wbNormBuilder(tlv::FrameOp::FullSnapshot, tlv::FrameMode::Sdr);
     wbNormBuilder.addU32(tlv::Tag::WbMode, 0u);
     wbNormBuilder.addF32(tlv::Tag::WbTempKelvin, 4800.0f);
@@ -654,7 +653,6 @@ void testHdrSnapshotAndCommittedEntrypointsParity(const fs::path& tempDir, const
     SessionGuard sessBin, sessJson;
     require(sony2fuji_session_set_processing_version(sessBin.ptr, SONY2FUJI_PROCESSING_BASIC_V3) == SONY2FUJI_STATUS_OK,
         "set legacy SDR processing version failed", __FILE__, __LINE__);
-    // Legacy SDR-only sony2fuji_apply_params must still reject HDR JSON!
     require(sony2fuji_apply_params(sessJson.ptr, hdrJson.c_str()) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
         "legacy sony2fuji_apply_params must still reject HDR JSON", __FILE__, __LINE__);
 
@@ -673,7 +671,6 @@ void testHdrSnapshotAndCommittedEntrypointsParity(const fs::path& tempDir, const
     auto diagBin = hdrInit<sony2fuji_hdr_diagnostic_v1>();
     auto diagJson = hdrInit<sony2fuji_hdr_diagnostic_v1>();
 
-    // 1. render_committed vs render_json
     HdrSourcePair src;
     HdrPairGuard outBin, outJson;
     require(sony2fuji_hdr_render_committed(sessBin.ptr, &src.pair, &execOpts, &outBin.value, &diagBin) == SONY2FUJI_STATUS_OK &&
@@ -685,7 +682,6 @@ void testHdrSnapshotAndCommittedEntrypointsParity(const fs::path& tempDir, const
             std::memcmp(outBin.value.sdr.data, outJson.value.sdr.data, outBin.value.sdr.size_bytes) == 0,
         "HDR render_committed must match render_json bit-for-bit", __FILE__, __LINE__);
 
-    // 2. render_roi_committed vs render_roi_json
     auto roi = hdrInit<sony2fuji_hdr_roi_v1>();
     roi.norm_x0 = 0.0; roi.norm_y0 = 0.0; roi.norm_x1 = 1.0; roi.norm_y1 = 1.0;
     auto roiResBin = hdrInit<sony2fuji_hdr_roi_result_v1>();
@@ -699,14 +695,12 @@ void testHdrSnapshotAndCommittedEntrypointsParity(const fs::path& tempDir, const
             std::memcmp(outBin.value.hdr.data, outJson.value.hdr.data, outBin.value.hdr.size_bytes) == 0,
         "HDR render_roi_committed must match render_roi_json bit-for-bit", __FILE__, __LINE__);
 
-    // 3. geometry_size_committed vs geometry_size_json
     uint32_t wBin = 0, hBin = 0, wJson = 0, hJson = 0;
     require(sony2fuji_hdr_geometry_size_committed(sessBin.ptr, 4000, 3000, &execOpts, &wBin, &hBin, &diagBin) == SONY2FUJI_STATUS_OK &&
             sony2fuji_hdr_geometry_size_json(4000, 3000, &execOpts, hdrJson.c_str(), &wJson, &hJson, &diagJson) == SONY2FUJI_STATUS_OK &&
             wBin == wJson && hBin == hJson && wBin > 0 && hBin > 0,
         "HDR geometry_size_committed must match geometry_size_json", __FILE__, __LINE__);
 
-    // 4. roi_source_bounds_committed vs roi_source_bounds_json
     auto boundsBin = hdrInit<sony2fuji_hdr_roi_source_bounds_v1>();
     auto boundsJson = hdrInit<sony2fuji_hdr_roi_source_bounds_v1>();
     require(sony2fuji_hdr_roi_source_bounds_committed(sessBin.ptr, 4000, 3000, &execOpts, &roi, &boundsBin, &diagBin) == SONY2FUJI_STATUS_OK &&
@@ -714,7 +708,6 @@ void testHdrSnapshotAndCommittedEntrypointsParity(const fs::path& tempDir, const
             std::memcmp(&boundsBin, &boundsJson, sizeof(boundsBin)) == 0,
         "HDR roi_source_bounds_committed must match roi_source_bounds_json", __FILE__, __LINE__);
 
-    // 5. create_hsl_probe_committed vs create_hsl_probe_json
     HslProbeGuard probeBin, probeJson;
     require(sony2fuji_hdr_create_hsl_probe_committed(sessBin.ptr, &src.pair, &execOpts, 7, 11, &probeBin.ptr, &diagBin) == SONY2FUJI_STATUS_OK &&
             sony2fuji_hdr_create_hsl_probe_json(sessJson.ptr, &src.pair, &execOpts, hdrJson.c_str(), 7, 11, &probeJson.ptr, &diagJson) == SONY2FUJI_STATUS_OK,
@@ -728,7 +721,6 @@ void testHdrSnapshotAndCommittedEntrypointsParity(const fs::path& tempDir, const
             std::memcmp(&prBin, &prJson, sizeof(prBin)) == 0,
         "HDR create_hsl_probe_committed must match _json", __FILE__, __LINE__);
 
-    // 6. decode_camera_raw_committed vs decode_camera_raw_json
     const std::string dngStr = dngPath.string();
     auto decOpts = hdrInit<sony2fuji_hdr_decode_options_v1>();
     decOpts.intent = SONY2FUJI_INTENT_FINAL;
@@ -739,7 +731,6 @@ void testHdrSnapshotAndCommittedEntrypointsParity(const fs::path& tempDir, const
             std::memcmp(outBin.value.hdr.data, outJson.value.hdr.data, outBin.value.hdr.size_bytes) == 0,
         "HDR decode_camera_raw_committed must match _json bit-for-bit", __FILE__, __LINE__);
 
-    // 7. render_camera_raw_roi_committed vs render_camera_raw_roi_json
     outBin.reset(); outJson.reset();
     roiResBin = hdrInit<sony2fuji_hdr_roi_result_v1>();
     roiResJson = hdrInit<sony2fuji_hdr_roi_result_v1>();
@@ -751,7 +742,6 @@ void testHdrSnapshotAndCommittedEntrypointsParity(const fs::path& tempDir, const
             std::memcmp(outBin.value.hdr.data, outJson.value.hdr.data, outBin.value.hdr.size_bytes) == 0,
         "HDR render_camera_raw_roi_committed must match _json bit-for-bit", __FILE__, __LINE__);
 
-    // 8. render_file_roi_committed vs render_file_roi_json (using an exported ISO/XMP HDR JPEG)
     const fs::path hdrJpeg = tempDir / "hdr_sample.jpg";
     HdrPairGuard exportSrc;
     {
@@ -789,7 +779,6 @@ void testHdrJsonUnificationCrossModeAndGpuForce(const fs::path& dngPath) {
     auto diag = hdrInit<sony2fuji_hdr_diagnostic_v1>();
     const std::string dngStr = dngPath.string();
 
-    // 1. Fresh session with !hasCommittedEditState: *_json(nullptr) falls back to default HDR; *_committed fails with NOT_HDR.
     {
         SessionGuard fresh;
         HdrPairGuard out;
@@ -804,7 +793,6 @@ void testHdrJsonUnificationCrossModeAndGpuForce(const fs::path& dngPath) {
                 diag.reason == SONY2FUJI_HDR_REASON_NOT_HDR,
             "hdr_render_committed on uncommitted session must return NOT_HDR", __FILE__, __LINE__);
 
-        // Calling hdr_render_json with explicit HDR JSON commits state into session, so subsequent nullptr & *_committed match it!
         const std::string hdrLiftJson = Json({
             {"schema_version", 19},
             {"processing", {{"family", "rawlab_hdr"}, {"version", 10}, {"quality", "standard"}}},
@@ -825,7 +813,6 @@ void testHdrJsonUnificationCrossModeAndGpuForce(const fs::path& dngPath) {
             "hdr_render_json(nullptr) and hdr_render_committed must match previously committed HDR JSON", __FILE__, __LINE__);
     }
 
-    // 2. Session with committed SDR state rejects *_json(nullptr) and all 8 *_committed with NOT_HDR.
     {
         SessionGuard sdrSess;
         tlv::FrameBuilder b(tlv::FrameOp::FullSnapshot, tlv::FrameMode::Sdr);
@@ -857,7 +844,6 @@ void testHdrJsonUnificationCrossModeAndGpuForce(const fs::path& dngPath) {
         expectNotHdr(sony2fuji_hdr_create_hsl_probe_committed(sdrSess.ptr, &src.pair, &execOpts, 1, 1, &probe.ptr, &diag), "create_hsl_probe_committed");
     }
 
-    // 3. Session with committed HDR state rejects SDR committed render & probes; GPU_FORCE rejects all 8 HDR *_committed.
     {
         SessionGuard hdrGpuForce(SONY2FUJI_GPU_FORCE);
         tlv::FrameBuilder b(tlv::FrameOp::FullSnapshot, tlv::FrameMode::Hdr);
@@ -914,7 +900,6 @@ void testHdrJsonUnificationCrossModeAndGpuForce(const fs::path& dngPath) {
 void testIncrementalPatchesSnapshotResetAndRoiCache(const fs::path& dngPath) {
     using namespace sony2fuji;
 
-    // 1. SDR incremental patch accumulation vs FullSnapshot reset
     {
         SessionGuard s;
         tlv::FrameBuilder snap1(tlv::FrameOp::FullSnapshot, tlv::FrameMode::Sdr);
@@ -948,7 +933,6 @@ void testIncrementalPatchesSnapshotResetAndRoiCache(const fs::path& dngPath) {
                 revSt == 2,
             "incremental SDR patch did not accumulate/nullify fields properly", __FILE__, __LINE__);
 
-        // FullSnapshot with only ExposureEv must reset contrast, hsl, etc. back to defaults.
         tlv::FrameBuilder snapReset(tlv::FrameOp::FullSnapshot, tlv::FrameMode::Sdr);
         snapReset.addF32(tlv::Tag::ExposureEv, -0.5f);
         const auto f3 = snapReset.build();
@@ -963,7 +947,6 @@ void testIncrementalPatchesSnapshotResetAndRoiCache(const fs::path& dngPath) {
             "FullSnapshot failed to reset previously patched fields to defaults", __FILE__, __LINE__);
     }
 
-    // 2. hdrRoiCache preservation across HDR post-dev slider patches vs invalidation on CameraDevelopment change
     {
         SessionGuard s;
         tlv::FrameBuilder initHdr(tlv::FrameOp::FullSnapshot, tlv::FrameMode::Hdr);
@@ -987,7 +970,6 @@ void testIncrementalPatchesSnapshotResetAndRoiCache(const fs::path& dngPath) {
         const void* cachedPixelsPtr = inspectRoiCachePixels(s.ptr);
         require(cachedPixelsPtr != nullptr, "hdrRoiCache was not populated", __FILE__, __LINE__);
 
-        // Slider patches must preserve hdrRoiCache and NOT re-decode RAW!
         const float evSteps[] = {0.8f, 1.5f, -0.4f};
         HdrPairGuard prevOut;
         for (float ev : evSteps) {
@@ -1012,7 +994,6 @@ void testIncrementalPatchesSnapshotResetAndRoiCache(const fs::path& dngPath) {
             outPatch.value = hdrInit<sony2fuji_hdr_image_pair_v1>();
         }
 
-        // Changing CameraDevelopment must invalidate cameraRaw cache and re-decode!
         tlv::FrameBuilder camPatch(tlv::FrameOp::IncrementalPatch, tlv::FrameMode::Hdr);
         camPatch.addU32(tlv::Tag::HdrCamDevWbMode, SONY2FUJI_HDR_CAMERA_WB_TEMPERATURE);
         camPatch.addF32(tlv::Tag::HdrCamDevTemperature, 4800.0f);
@@ -1091,7 +1072,7 @@ void testTransactionalRollbackAndMalformedFrames() {
     }
     {
         auto badRecCount = baseBytes;
-        badRecCount[8] += 1; // record_count mismatch
+        badRecCount[8] += 1;
         expectRollback(badRecCount, "record_count mismatch");
     }
     {
@@ -1153,7 +1134,6 @@ void testTransactionalRollbackAndMalformedFrames() {
         expectRollback(b.build(), "out-of-range exposure");
     }
     {
-        // First record valid, later records violate holistic mutual exclusion (Custom curve + nonzero sCurve).
         tlv::FrameBuilder b(tlv::FrameOp::IncrementalPatch, tlv::FrameMode::Sdr);
         b.addF32(tlv::Tag::ExposureEv, 1.8f);
         ToneCurveConfig c;
@@ -1216,7 +1196,6 @@ void testTransactionalRollbackAndMalformedFrames() {
     }
     {
         SessionGuard fresh;
-        // Invalid IncrementalPatch on uncommitted session must stay uncommitted.
         tlv::FrameBuilder badPatch(tlv::FrameOp::IncrementalPatch, tlv::FrameMode::Sdr);
         badPatch.addF32(tlv::Tag::ExposureEv, 25.0f);
         const auto badSt = sony2fuji_apply_params_binary(fresh.ptr, badPatch.build().data(), badPatch.build().size());
@@ -1226,7 +1205,6 @@ void testTransactionalRollbackAndMalformedFrames() {
         require(badSt == SONY2FUJI_STATUS_INVALID_ARGUMENT && !hasFresh && revFresh == 0,
             "invalid IncrementalPatch on uncommitted session must fail and stay uncommitted", __FILE__, __LINE__);
 
-        // Valid IncrementalPatch on uncommitted session initializes from canonical defaults for ModeKind.
         tlv::FrameBuilder b(tlv::FrameOp::IncrementalPatch, tlv::FrameMode::Sdr);
         b.addF32(tlv::Tag::ExposureEv, 1.0f);
         const auto st = sony2fuji_apply_params_binary(fresh.ptr, b.build().data(), b.build().size());
@@ -1235,7 +1213,6 @@ void testTransactionalRollbackAndMalformedFrames() {
             "valid IncrementalPatch on uncommitted session must initialize from canonical defaults", __FILE__, __LINE__);
     }
     {
-        // JSON transactional rollback as well.
         const auto st = sony2fuji_apply_params_json(s.ptr, "{bad json");
         uint64_t revCur = 0;
         inspectCommitted(s.ptr, nullptr, &revCur);
@@ -1245,7 +1222,7 @@ void testTransactionalRollbackAndMalformedFrames() {
     }
 }
 
-} // namespace
+}
 
 TEST_MAIN(
     TempDir dir;

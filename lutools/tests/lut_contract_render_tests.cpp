@@ -342,7 +342,6 @@ int main() {
         }
     }
     {
-        // k159: 纯几何小图预览（仅裁剪/旋转，无 neighborhood）同样不得上变换。
         sony2fuji_session* geomSession = nullptr;
         check(sony2fuji_session_create(&geomSession) == SONY2FUJI_STATUS_OK && geomSession != nullptr,
               "Create session for small raster pure geometry preview check");
@@ -381,7 +380,6 @@ int main() {
                       rotateBuf.size_bytes == 19u * 13u * 3u,
                   "Small raster preview with rotate-only geometry clamps preview_long_edge to native 19x13 without upscaling");
             sony2fuji_release_buffer(&rotateBuf);
-            // 封顶基准是裁剪旋转后的 native 长边（17x11），不是源长边。
             sony2fuji_geometry_config cropRotate{SONY2FUJI_GEOMETRY_CONFIG_VERSION, sizeof(cropRotate),
                 0.1f, 0.1f, 0.8f, 0.8f, 2, 0, 0, 0};
             check(sony2fuji_session_set_geometry(geomSession, &cropRotate) == SONY2FUJI_STATUS_OK,
@@ -392,7 +390,6 @@ int main() {
                       cropBuf.size_bytes == 17u * 11u * 3u,
                   "Cropped small raster preview clamps to post-crop native 17x11 without upscaling");
             sony2fuji_release_buffer(&cropBuf);
-            // 显式语义不动：FINAL 的 EXACT 与 FIT_LONG_EDGE 仍允许上变换。
             geomReq.intent = SONY2FUJI_INTENT_FINAL;
             geomReq.size_mode = SONY2FUJI_SIZE_EXACT;
             geomReq.target_width = 64;

@@ -190,9 +190,7 @@ void concurrentMetalPoolStress() {
         }
     };
 
-    // Phase 1: concurrent normal returns + concurrent releaseIdle().
     runPhase(0);
-    // Phase 2: concurrent normal + early-return non-finite failures + releaseIdle().
     runPhase(5);
 
     reset();
@@ -206,7 +204,6 @@ void concurrentMetalPoolStress() {
 }
 }
 
-// 仅独立测试目标启用；真实 command 完成后污染其读回缓冲，不替换 finite 检查。
 namespace sony2fuji {
 void testNoiseAwareSharpenReadback(float* values, size_t count) {
     const int n = readbacks.fetch_add(1, std::memory_order_relaxed) + 1;

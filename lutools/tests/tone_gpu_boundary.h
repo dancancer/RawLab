@@ -46,4 +46,4 @@ bool toneGpuBoundary(Render render) {
     std::cout<<"Tone endpoint/vibrance CPU/GPU float max="<<maximum<<'\n';
     return maximum<=5e-5f;
 }
-} // namespace rawlabtest
+}

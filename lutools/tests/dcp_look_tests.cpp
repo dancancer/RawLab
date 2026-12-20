@@ -74,7 +74,6 @@ void replaceKeepingMtime(const fs::path& path, const Bytes& bytes) {
     staging += ".tmp";
     save(staging, bytes);
     fs::last_write_time(staging, modified);
-    // Match staged look imports without depending on ctime clock granularity.
     fs::rename(staging, path);
 }
 
@@ -262,8 +261,6 @@ void photoTests(const fs::path& root) {
           "PHOTO Force returns UNSUPPORTED without a GPU DCP backend");
 #endif
     sony2fuji_release_buffer(&output);
-    // Regression: switching DCP A -> nullptr (neutral/.cube) -> DCP A on the same GPU session
-    // must reset cachedDcp and re-upload uniforms instead of rendering zeroed DCP uniforms.
     if (forced == SONY2FUJI_STATUS_OK) {
         std::array<unsigned char, 3> firstGpu{}, secondGpu{}, clearGpu{};
         request.lut_path = path.c_str(); request.lut_strength = 1;
@@ -395,7 +392,6 @@ void metalTests(const fs::path& root) {
         }
         std::cout << "DCP HSL max float difference=" << maximum << " stage=" << stageMaximum << '\n';
         checkPass(stageMaximum <= 5e-5, "Metal HSL/effects stages match their CPU reference");
-        // Float DCP rounding propagates through the nonlinear HSL stage.
         checkPass(maximum <= 1e-4, "DCP HSL precedes effects within the combined float tolerance");
     }
 }

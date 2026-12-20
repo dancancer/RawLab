@@ -5,7 +5,6 @@
 #include <cmath>
 #include <memory>
 
-/* df4dc03 的函数体原样保留；仅测试使用，不随优化更新。 */
 namespace sony2fuji::look_oracle {
 class LUT3D {
 public:
@@ -26,52 +25,21 @@ class LUTApplicator {
 public:
     explicit LUTApplicator(std::shared_ptr<LUT3D> lut);
 
-    /**
-     * @brief 应用 LUT 到单个像素
-     * @param input 输入 RGB 值 (范围 [0, 1])
-     * @return 输出 RGB 值
-     */
     RGB apply(const RGB& input) const;
 
-    /**
-     * @brief 应用 LUT 到整张图像
-     * @param image 输入/输出图像数据
-     * @return 错误码
-     */
     ErrorCode applyToImage(ImageData& image) const;
 
-    /**
-     * @brief 应用 LUT 到图像 (in-place)
-     * @param input 输入图像
-     * @param output 输出图像
-     * @return 错误码
-     */
     ErrorCode applyToImage(const ImageData& input, ImageData& output) const;
 
 private:
     std::shared_ptr<LUT3D> lut_;
 
-    /**
-     * @brief 三线性插值
-     * @param r, g, b 归一化的输入颜色值 [0, 1]
-     * @return 插值后的 RGB 值
-     */
-    /* 原样 oracle 保留 NaN 强转；仅豁免其已知检查，生产路径不豁免。 */
-#if defined(__clang__)
-    __attribute__((no_sanitize("float-cast-overflow")))
-#endif
     RGB trilinearInterpolate(float r, float g, float b) const;
 
-    /**
-     * @brief 线性插值辅助函数
-     */
     static float lerp(float a, float b, float t) {
         return a + t * (b - a);
     }
 
-    /**
-     * @brief RGB 线性插值
-     */
     static RGB lerpRGB(const RGB& a, const RGB& b, float t) {
         return RGB(
             lerp(a.r, b.r, t),
@@ -95,4 +63,4 @@ inline float neutralDisplay(float linear) {
     const float shoulder=(1-gray)/gray*std::pow(gray/linear,1.5f);
     return GammaConverter::applySRGBGamma(1/(1+shoulder));
 }
-} // namespace sony2fuji::look_oracle
+}

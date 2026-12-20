@@ -106,7 +106,7 @@ struct IfdEntrySpec {
     uint16_t tag = 0;
     uint16_t type = 0;
     uint32_t count = 0;
-    std::vector<uint8_t> payload; // if <= 4 bytes, packed inline; else written via appendBytes
+    std::vector<uint8_t> payload;
     bool isAbsoluteOffset = false;
     uint32_t directValue = 0;
 };
@@ -123,7 +123,7 @@ public:
             buf_.push_back('M');
         }
         pushU16(buf_, magic, le_);
-        pushU32(buf_, 0, le_); // IFD0 offset placeholder at byte 4
+        pushU32(buf_, 0, le_);
     }
 
     bool littleEndian() const { return le_; }
@@ -278,9 +278,6 @@ IfdEntrySpec makeOffsetEntry(uint16_t tag, uint16_t type, uint32_t offset) {
     return IfdEntrySpec{tag, type, 1, {}, true, offset};
 }
 
-// Builds a synthetic DNG with optional EXIF tags, IFD1 JPEG thumbnail, and MakerNotes blob.
-// The MakerNotes blob may contain internal offsets relative to `makerNoteBaseOffset`.
-// For file-relative MakerNotes (base=0), build using `buildDngWithRawIfd` and a two-pass builder.
 struct DngBuildOptions {
     std::string make = "RawLab";
     std::string model = "SynthCam";
@@ -295,12 +292,11 @@ struct DngBuildOptions {
     uint32_t thumbH = 0;
     std::vector<IfdEntrySpec> extraIfd0Entries;
     std::vector<IfdEntrySpec> extraExifEntries;
-    std::vector<uint8_t> makerNoteBlob; // exact 0x927c payload if non-empty
+    std::vector<uint8_t> makerNoteBlob;
 };
 
 std::vector<uint8_t> buildSyntheticDng(const DngBuildOptions& opt) {
     TiffWriter tw(true);
-    // Reserve dummy pixel strip + minimal padding
     const uint32_t stripOff = tw.append(std::vector<uint8_t>(64, 0x11));
 
     // Reserve at least 16 bytes before MakerNote so LibRaw parse_makernote's fseek(-12) stays in-bounds
@@ -309,7 +305,6 @@ std::vector<uint8_t> buildSyntheticDng(const DngBuildOptions& opt) {
     std::vector<IfdEntrySpec> exifEntries = opt.extraExifEntries;
     if (!opt.makerNoteBlob.empty()) {
         const uint32_t mnOff = tw.append(opt.makerNoteBlob);
-        // Append trailing zero guard bytes in case LibRaw reads slightly past short MakerNote payloads
         tw.append(std::vector<uint8_t>(64, 0));
         exifEntries.push_back(IfdEntrySpec{
             0x927cu, kTypeUndefined, static_cast<uint32_t>(opt.makerNoteBlob.size()), {}, true, mnOff
@@ -325,8 +320,8 @@ std::vector<uint8_t> buildSyntheticDng(const DngBuildOptions& opt) {
     ifd0.push_back(makeLongEntry(256, {opt.width}));
     ifd0.push_back(makeLongEntry(257, {opt.height}));
     ifd0.push_back(makeShortEntry(258, {12}));
-    ifd0.push_back(makeShortEntry(259, {1}));     // Uncompressed
-    ifd0.push_back(makeShortEntry(262, {34892})); // LinearRaw
+    ifd0.push_back(makeShortEntry(259, {1}));
+    ifd0.push_back(makeShortEntry(262, {34892}));
     ifd0.push_back(makeAsciiEntry(271, opt.make));
     ifd0.push_back(makeAsciiEntry(272, opt.model));
     ifd0.push_back(makeOffsetEntry(273, kTypeLong, stripOff));
@@ -335,7 +330,7 @@ std::vector<uint8_t> buildSyntheticDng(const DngBuildOptions& opt) {
     ifd0.push_back(makeLongEntry(278, {opt.height}));
     ifd0.push_back(makeLongEntry(279, {64}));
     ifd0.push_back(makeShortEntry(284, {1}));
-    ifd0.push_back(IfdEntrySpec{50706, kTypeByte, 4, {1, 4, 0, 0}, false, 0}); // DNGVersion 1.4.0.0
+    ifd0.push_back(IfdEntrySpec{50706, kTypeByte, 4, {1, 4, 0, 0}, false, 0});
     if (opt.hasDefaultCrop) {
         ifd0.push_back(makeLongEntry(50719, {opt.defaultCropOrigin[0], opt.defaultCropOrigin[1]}));
         ifd0.push_back(makeLongEntry(50720, {opt.defaultCropSize[0], opt.defaultCropSize[1]}));
@@ -352,14 +347,13 @@ std::vector<uint8_t> buildSyntheticDng(const DngBuildOptions& opt) {
     tw.setIfd0(ifd0Off);
 
     if (opt.hasThumbnail) {
-        // Minimal JPEG header SOI+EOI for thumbnail IFD
         const uint32_t jpgOff = tw.append({0xff, 0xd8, 0xff, 0xd9});
         std::vector<IfdEntrySpec> ifd1;
         ifd1.push_back(makeLongEntry(256, {opt.thumbW}));
         ifd1.push_back(makeLongEntry(257, {opt.thumbH}));
         ifd1.push_back(makeShortEntry(258, {8, 8, 8}));
-        ifd1.push_back(makeShortEntry(259, {6})); // JPEG
-        ifd1.push_back(makeShortEntry(262, {6})); // YCbCr
+        ifd1.push_back(makeShortEntry(259, {6}));
+        ifd1.push_back(makeShortEntry(262, {6}));
         ifd1.push_back(makeShortEntry(277, {3}));
         ifd1.push_back(makeOffsetEntry(513, kTypeLong, jpgOff));
         ifd1.push_back(makeLongEntry(514, {4}));
@@ -370,8 +364,6 @@ std::vector<uint8_t> buildSyntheticDng(const DngBuildOptions& opt) {
     return tw.data();
 }
 
-// Helper for file-relative MakerNote IFDs (Sony, Canon, Ricoh, Panasonic) where tiff_get(base=0)
-// resolves out-of-line payloads relative to file offset 0.
 struct MnTagSpec {
     uint16_t tag = 0;
     uint16_t type = 0;
@@ -387,7 +379,6 @@ std::vector<uint8_t> buildDngWithFileRelativeMakerNote(
     std::sort(mnTags.begin(), mnTags.end(), [](const MnTagSpec& a, const MnTagSpec& b) {
         return a.tag < b.tag;
     });
-    // First compute MakerNote size: header + 2 (count) + 12*N + 4 (next) + out-of-line payloads
     size_t mnBodySize = mnHeader.size() + 2u + mnTags.size() * 12u + 4u;
     size_t mnPayloadsSize = 0;
     for (const auto& t : mnTags) {
@@ -397,14 +388,9 @@ std::vector<uint8_t> buildDngWithFileRelativeMakerNote(
     }
     const size_t totalMnSize = mnBodySize + mnPayloadsSize;
 
-    // Build DNG once with placeholder MakerNote of exact size to learn its file offset!
     opt.makerNoteBlob.assign(totalMnSize, 0);
     std::vector<uint8_t> bytes = buildSyntheticDng(opt);
 
-    // Find mnOff by locating the 0x927c entry? Better: build deterministically with TiffWriter directly,
-    // or locate placeholder offset! Let's find the offset cleanly:
-    // In buildSyntheticDng: 8-byte header + 64-byte strip + 32-byte padding = offset 104!
-    // Let's verify exact offset by checking where the 0x927c entry points, or write a small helper.
     const size_t mnOff = 8u + 64u + 32u;
     std::vector<uint8_t> mn(totalMnSize, 0);
     std::memcpy(mn.data(), mnHeader.data(), mnHeader.size());
@@ -441,8 +427,6 @@ std::vector<uint8_t> buildDngWithFileRelativeMakerNote(
     return bytes;
 }
 
-// Helper for self-contained TIFF-based MakerNotes where offsets are relative to a header inside MakerNote
-// (Nikon, Fujifilm, Olympus, Pentax).
 std::vector<uint8_t> buildRelativeMakerNote(
     const std::vector<uint8_t>& prefix,
     uint32_t baseOffsetInPrefix,
@@ -450,9 +434,7 @@ std::vector<uint8_t> buildRelativeMakerNote(
     bool le = true
 ) {
     TiffWriter inner(le);
-    // Replace inner's 8-byte header with prefix, keeping baseOffsetInPrefix as relativeBase
     inner.data() = prefix;
-    // Pad to even if needed
     const uint32_t ifdOff = inner.writeIfdBeforePayloads(entries, 0, baseOffsetInPrefix);
     (void)ifdOff;
     return inner.data();
@@ -504,7 +486,7 @@ std::vector<uint8_t> buildCanonAfInfo2(
     const uint16_t totalBytes = static_cast<uint16_t>((8u + 4u * numPts + bitmask.size()) * 2u);
     std::vector<uint8_t> out;
     pushU16(out, totalBytes, le);
-    pushU16(out, 0, le); // afMode
+    pushU16(out, 0, le);
     pushU16(out, numPts, le);
     pushU16(out, validPts, le);
     pushU16(out, imgW, le);
@@ -592,7 +574,6 @@ std::vector<uint8_t> buildNikonMakerNote(
     uint16_t cropTop,
     bool includeCollision004d = false
 ) {
-    // Header: "Nikon\0\x02\0\0\0" (10 bytes), then TIFF header at offset 10 ("II*\0" + off=8)
     std::vector<uint8_t> prefix = {'N', 'i', 'k', 'o', 'n', 0, 2, 0, 0, 0, 'I', 'I', 42, 0, 8, 0, 0, 0};
     std::vector<IfdEntrySpec> entries;
     entries.push_back(makeAsciiEntry(0x0007u, focusModeAscii));
@@ -618,7 +599,6 @@ std::vector<uint8_t> buildMinimalJpegWithPanasonicExif(
     uint32_t focusModeCount = 1u,
     bool forceOobFocusModeOffset = false
 ) {
-    // Build inner TIFF starting at byte 0 of APP1 Exif payload
     TiffWriter tw(true);
     const uint32_t mnOff = 8u;
     const uint16_t entryCount = includeAfPoint ? 2u : 1u;
@@ -676,7 +656,7 @@ std::vector<uint8_t> buildMinimalJpegWithPanasonicExif(
 
     std::vector<uint8_t> jpeg = {0xff, 0xd8, 0xff, 0xe1};
     const uint16_t segLen = static_cast<uint16_t>(2u + 6u + tw.data().size());
-    pushU16(jpeg, segLen, false); // JPEG APP1 length is big-endian
+    pushU16(jpeg, segLen, false);
     const char exifHdr[6] = {'E', 'x', 'i', 'f', 0, 0};
     jpeg.insert(jpeg.end(), exifHdr, exifHdr + 6);
     jpeg.insert(jpeg.end(), tw.data().begin(), tw.data().end());
@@ -686,7 +666,6 @@ std::vector<uint8_t> buildMinimalJpegWithPanasonicExif(
 }
 
 std::vector<uint8_t> minimalPng() {
-    // Valid 1x1 RGB PNG
     return {
         0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
         0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -701,7 +680,6 @@ std::vector<uint8_t> minimalPng() {
 }
 
 void testSonyExtraction(const fs::path& dir) {
-    // 1. FocusLocation (0x2027) + AF (0x201b = 2)
     {
         DngBuildOptions opt;
         opt.make = "SONY";
@@ -728,7 +706,6 @@ void testSonyExtraction(const fs::path& dir) {
         checkNear(info.norm_y, 2336.5 / 4672.0, 1e-12, "Sony FocusLocation norm_y");
     }
 
-    // 2. FlexibleSpotPosition (0x201d) fallback on 640x480 grid when FocusLocation[0]==0
     {
         DngBuildOptions opt;
         opt.make = "SONY";
@@ -740,7 +717,7 @@ void testSonyExtraction(const fs::path& dir) {
             {'S', 'O', 'N', 'Y', ' ', 'D', 'S', 'C', ' ', 0, 0, 0},
             {
                 {0x201bu, kTypeByte, 1, {3}},
-                {0x201cu, kTypeByte, 1, {3}}, // FlexibleSpot
+                {0x201cu, kTypeByte, 1, {3}},
                 {0x201du, kTypeShort, 2, u16Payload({160, 360})}
             }
         );
@@ -753,7 +730,6 @@ void testSonyExtraction(const fs::path& dir) {
         checkNear(info.norm_y, 360.5 / 480.0, 1e-12, "Sony FlexibleSpot norm_y");
     }
 
-    // 3. MF rejection even when FocusLocation carries stale cursor coords
     {
         DngBuildOptions opt;
         opt.make = "SONY";
@@ -764,7 +740,7 @@ void testSonyExtraction(const fs::path& dir) {
             opt,
             {'S', 'O', 'N', 'Y', ' ', 'D', 'S', 'C', ' ', 0, 0, 0},
             {
-                {0x201bu, kTypeByte, 1, {0}}, // LIBRAW_SONY_FOCUSMODE_MF
+                {0x201bu, kTypeByte, 1, {0}},
                 {0x2027u, kTypeShort, 4, u16Payload({7008, 4672, 3500, 2300})}
             }
         );
@@ -779,14 +755,12 @@ void testSonyExtraction(const fs::path& dir) {
 }
 
 void testCanonExtraction(const fs::path& dir) {
-    // Canon CameraSettings (tag 0x0001): word[7] is FocusMode (0=OneShot AF, 3=MF, 6=MF)
     auto canonCamSettings = [](uint16_t focusMode) {
         std::vector<uint16_t> words(24, 0);
         words[7] = focusMode;
         return u16Payload(words);
     };
 
-    // 1. Tag 0x0012 (AFInfo) with scalar areaW/areaH, crop scaling (imgW < afW), and +Y up flip
     {
         DngBuildOptions opt;
         opt.make = "Canon";
@@ -795,12 +769,12 @@ void testCanonExtraction(const fs::path& dir) {
         opt.height = 3332;
         const auto af1 = buildCanonAfInfo1(
             2, 2,
-            5000, 3332, // cropped image dimensions < afW/afH
+            5000, 3332,
             8000, 5332,
-            200, 150,   // scalar areaW, areaH
+            200, 150,
             {500, 500},
-            {500, -500}, // first active bit is pt=0 (+500 up -> v < 0.5)
-            {0x0001u}    // only pt=0 active
+            {500, -500},
+            {0x0001u}
         );
         const auto bytes = buildDngWithFileRelativeMakerNote(
             opt, {},
@@ -821,7 +795,6 @@ void testCanonExtraction(const fs::path& dir) {
         checkNear(info.norm_height, 150.0 / 3332.0, 1e-12, "Canon 0x0012 scalar height");
     }
 
-    // 2. Tag 0x0026 & 0x003c (AFInfo2) with multi-bit union bounding box
     for (uint16_t tag : {uint16_t(0x0026u), uint16_t(0x003cu)}) {
         DngBuildOptions opt;
         opt.make = "Canon";
@@ -836,7 +809,7 @@ void testCanonExtraction(const fs::path& dir) {
             {100, 100, 200},
             {-100, 100, 2000},
             {200, -200, 0},
-            {0x0003u} // pt 0 and pt 1 active; pt 2 inactive
+            {0x0003u}
         );
         const auto bytes = buildDngWithFileRelativeMakerNote(
             opt, {},
@@ -850,14 +823,12 @@ void testCanonExtraction(const fs::path& dir) {
         const auto info = inspectFile(p);
         require(info.available == 1 && info.source == SONY2FUJI_FOCUS_SOURCE_CANON_AF_INFO, "Canon AFInfo2 available");
         require(info.has_box == 1, "Canon AFInfo2 has union box");
-        // Union of [-100-50, +100+50] = [-150, +150] -> width=300; [+200+50, -200-50] -> height=500
         checkNear(info.norm_x, 0.5, 1e-12, "Canon AFInfo2 union center x");
         checkNear(info.norm_y, 0.5, 1e-12, "Canon AFInfo2 union center y");
         checkNear(info.norm_width, 300.0 / 8192.0, 1e-12, "Canon AFInfo2 union width");
         checkNear(info.norm_height, 500.0 / 5464.0, 1e-12, "Canon AFInfo2 union height");
     }
 
-    // 3. Canon MF (FocusMode 3 and 6)
     for (uint16_t mfMode : {uint16_t(3), uint16_t(6)}) {
         DngBuildOptions opt;
         opt.make = "Canon";
@@ -881,7 +852,6 @@ void testCanonExtraction(const fs::path& dir) {
 }
 
 void testNikonExtraction(const fs::path& dir) {
-    // 1. v300 (len >= 50, afW at body byte 38)
     {
         DngBuildOptions opt;
         opt.make = "NIKON CORPORATION";
@@ -902,15 +872,12 @@ void testNikonExtraction(const fs::path& dir) {
         checkNear(info.norm_height, 200.0 / 4024.0, 1e-12, "Nikon v300 norm_height");
     }
 
-    // 2. v400 with SensorHighSpeedCrop (pre-cropped raw_width < fullRawW, e.g. Z50_2 1:1)
     {
         DngBuildOptions opt;
         opt.make = "NIKON CORPORATION";
         opt.model = "NIKON Z50_2";
-        opt.width = 3712; // pre-cropped active width
+        opt.width = 3712;
         opt.height = 3712;
-        // fullRawW = max(3712, 5600) = 5600; afW = 5568; 0.5*(5600 - 5568) = 16
-        // cleft = 944 -> cropOffX = 944 - 16 = 928; ctop = 0 -> cropOffY = 0
         const auto af = buildNikonAfInfo2("0400", 70, 58, 5568, 3712, 2784, 1856, 180, 180);
         opt.makerNoteBlob = buildNikonMakerNote("AF-C  ", af, true, 3712, 3712, 5600, 3712, 944, 0);
         const fs::path p = dir / "nikon_v400_crop.dng";
@@ -921,7 +888,6 @@ void testNikonExtraction(const fs::path& dir) {
         checkNear(info.norm_y, 1856.5 / 3712.0, 1e-12, "Nikon v400 pre-cropped norm_y");
     }
 
-    // 3. v400 with full raw buffer (raw_width >= fullRawW) + DefaultCropOrigin margin
     {
         DngBuildOptions opt;
         opt.make = "NIKON CORPORATION";
@@ -931,9 +897,8 @@ void testNikonExtraction(const fs::path& dir) {
         opt.hasDefaultCrop = true;
         opt.defaultCropOrigin[0] = 16;
         opt.defaultCropOrigin[1] = 10;
-        opt.defaultCropSize[0] = 5400; // DX crop inside full 8280x5520 buffer
+        opt.defaultCropSize[0] = 5400;
         opt.defaultCropSize[1] = 3600;
-        // fullRawW = 8280, afW = 8256 -> 0.5*(8280 - 8256) = 12; left_margin=16 -> cropOffX = 16 - 12 = 4
         const auto af = buildNikonAfInfo2("0401", 70, 58, 8256, 5504, 2704, 1810, 0, 0);
         opt.makerNoteBlob = buildNikonMakerNote("AF-A  ", af, true, 5400, 3600, 8280, 5520, 1440, 960);
         const fs::path p = dir / "nikon_v401_fullraw.dng";
@@ -944,7 +909,6 @@ void testNikonExtraction(const fs::path& dir) {
         checkNear(info.norm_y, (1810.5 - 2.0) / 3600.0, 1e-12, "Nikon full-raw cropOffY");
     }
 
-    // 4. Nikon MF ("MANUAL" / "mf-c")
     for (const std::string& modeStr : {"MANUAL", "mf-c  "}) {
         DngBuildOptions opt;
         opt.make = "NIKON CORPORATION";
@@ -970,7 +934,6 @@ void testFujiExtraction(const fs::path& dir) {
         }, true);
     };
 
-    // 1. Valid FocusPixel in thumbnail.twidth x theight + EXIF orientation 8 (flip=5)
     {
         DngBuildOptions opt;
         opt.make = "FUJIFILM";
@@ -988,13 +951,10 @@ void testFujiExtraction(const fs::path& dir) {
         require(info.available == 1 && info.source == SONY2FUJI_FOCUS_SOURCE_FUJI_FOCUS_PIXEL, "Fuji FocusPixel available");
         require(info.raw_flip == 5 && info.exif_orientation == 8, "Fuji orientation=8 -> flip=5");
         require(info.oriented_source_width == 5152 && info.oriented_source_height == 7728, "Fuji oriented swapped dimensions");
-        // Stage A: u = 1104.5/4416, v = 736.5/2944
-        // flip=5 (1 | 4): su = 1 - u, then swap(su, sv) -> norm_x = v, norm_y = 1 - u
         checkNear(info.norm_x, 736.5 / 2944.0, 1e-12, "Fuji flip=5 norm_x");
         checkNear(info.norm_y, 1.0 - 1104.5 / 4416.0, 1e-12, "Fuji flip=5 norm_y");
     }
 
-    // 2. 0xffff sentinel -> NO_AF_METADATA
     {
         DngBuildOptions opt;
         opt.make = "FUJIFILM";
@@ -1009,7 +969,6 @@ void testFujiExtraction(const fs::path& dir) {
         require(info.available == 0 && info.status == SONY2FUJI_FOCUS_POINT_NO_AF_METADATA, "Fuji 0xffff sentinel rejected");
     }
 
-    // 3. MF (FocusMode == 1) -> MANUAL_FOCUS
     {
         DngBuildOptions opt;
         opt.make = "FUJIFILM";
@@ -1024,7 +983,6 @@ void testFujiExtraction(const fs::path& dir) {
         require(info.available == 0 && info.status == SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS, "Fuji MF rejected");
     }
 
-    // 4. Missing thumbnail (twidth == 0) must NOT fall back to sizes.width x sizes.height
     {
         DngBuildOptions opt;
         opt.make = "FUJIFILM";
@@ -1041,8 +999,6 @@ void testFujiExtraction(const fs::path& dir) {
 void testOlympusExtraction(const fs::path& dir) {
     auto buildOlympusMn = [](const std::vector<IfdEntrySpec>& camSettingsEntries,
                              const std::vector<IfdEntrySpec>& focusInfoEntries = {}) {
-        // Header "OLYMPUS\0II\x03\x00" (12 bytes), base = 0
-        // Top MakerNote IFD has 0x2020 (CameraSettings) and optionally 0x2050 (FocusInfo)
         TiffWriter mn(true);
         mn.data() = {'O', 'L', 'Y', 'M', 'P', 'U', 'S', 0, 'I', 'I', 3, 0};
         const size_t topEntryCount = focusInfoEntries.empty() ? 1u : 2u;
@@ -1070,17 +1026,16 @@ void testOlympusExtraction(const fs::path& dir) {
         return mn.data();
     };
 
-    // 1. Truncated 0x0305 len == 2 (overread protection) with percentage values
     {
         DngBuildOptions opt;
         opt.make = "OLYMPUS CORPORATION";
         opt.model = "E-M1MarkII";
         opt.makerNoteBlob = buildOlympusMn(
             {
-                makeShortEntry(0x0301u, {2}), // S-AF
+                makeShortEntry(0x0301u, {2}),
                 IfdEntrySpec{0x0305u, kTypeRational, 2, rationalPayload({{35, 1}, {72, 1}}), false, 0}
             },
-            {makeShortEntry(0x0209u, {1})} // AutoFocus = 1
+            {makeShortEntry(0x0209u, {1})}
         );
         const fs::path p = dir / "olympus_0305_len2.dng";
         writeBytes(p, buildSyntheticDng(opt));
@@ -1091,7 +1046,6 @@ void testOlympusExtraction(const fs::path& dir) {
         checkNear(info.norm_y, 0.72, 1e-12, "Olympus 0x0305 len=2 y");
     }
 
-    // 2. Fallback 0x0304 AFAreas LONG byte unpacking
     {
         const uint32_t packed = (51u << 24) | (102u << 16) | (153u << 8) | 204u;
         DngBuildOptions opt;
@@ -1115,7 +1069,6 @@ void testOlympusExtraction(const fs::path& dir) {
         checkNear(info.norm_height, (204.0 - 102.0) / 255.0, 1e-12, "Olympus 0x0304 h");
     }
 
-    // 3. Olympus MF (AutoFocus == 0 via 0x2050:0x0209, and FocusMode[0] == 1 with zero coords)
     {
         DngBuildOptions opt;
         opt.make = "OLYMPUS CORPORATION";
@@ -1125,7 +1078,7 @@ void testOlympusExtraction(const fs::path& dir) {
                 makeShortEntry(0x0301u, {1}),
                 IfdEntrySpec{0x0305u, kTypeRational, 2, rationalPayload({{50, 1}, {50, 1}}), false, 0}
             },
-            {makeShortEntry(0x0209u, {0})} // AutoFocus = 0 (MF)
+            {makeShortEntry(0x0209u, {0})}
         );
         const fs::path p = dir / "olympus_mf.dng";
         writeBytes(p, buildSyntheticDng(opt));
@@ -1145,7 +1098,6 @@ void testOlympusExtraction(const fs::path& dir) {
 }
 
 void testPentaxRicohExtraction(const fs::path& dir) {
-    // 1. Ricoh GR III with CroppedImageWidth/Height
     {
         DngBuildOptions opt;
         opt.make = "RICOH IMAGING COMPANY, LTD.";
@@ -1154,13 +1106,13 @@ void testPentaxRicohExtraction(const fs::path& dir) {
             opt,
             {'R', 'i', 'c', 'o', 'h', 0, 0, 0},
             {
-                {0x1200u, kTypeShort, 1, u16Payload({1})},     // AFStatus = locked
-                {0x1203u, kTypeLong, 1, u32Payload({1200})},   // AFAreaXPosition
-                {0x1204u, kTypeLong, 1, u32Payload({900})},    // AFAreaYPosition
-                {0x1601u, kTypeLong, 1, u32Payload({6000})},   // SensorWidth
-                {0x1602u, kTypeLong, 1, u32Payload({4000})},   // SensorHeight
-                {0x1603u, kTypeLong, 1, u32Payload({4800})},   // CroppedImageWidth
-                {0x1604u, kTypeLong, 1, u32Payload({3200})}    // CroppedImageHeight
+                {0x1200u, kTypeShort, 1, u16Payload({1})},
+                {0x1203u, kTypeLong, 1, u32Payload({1200})},
+                {0x1204u, kTypeLong, 1, u32Payload({900})},
+                {0x1601u, kTypeLong, 1, u32Payload({6000})},
+                {0x1602u, kTypeLong, 1, u32Payload({4000})},
+                {0x1603u, kTypeLong, 1, u32Payload({4800})},
+                {0x1604u, kTypeLong, 1, u32Payload({3200})}
             }
         );
         const fs::path p = dir / "ricoh_gr3.dng";
@@ -1172,15 +1124,14 @@ void testPentaxRicohExtraction(const fs::path& dir) {
         checkNear(info.norm_y, 900.5 / 3200.0, 1e-12, "Ricoh crop-scaled norm_y");
     }
 
-    // 2. Pentax DSLR -> UNSUPPORTED_FORMAT (and tag 0x004d does not collide with Panasonic)
     {
         DngBuildOptions opt;
         opt.make = "PENTAX";
         opt.model = "PENTAX K-1";
         std::vector<uint8_t> prefix = {'P', 'E', 'N', 'T', 'A', 'X', ' ', 0, 'I', 'I'};
         opt.makerNoteBlob = buildRelativeMakerNote(prefix, 0u, {
-            makeShortEntry(0x000du, {0}),     // AF-S
-            makeLongEntry(0x000fu, {1}),      // AFPointsInFocus
+            makeShortEntry(0x000du, {0}),
+            makeLongEntry(0x000fu, {1}),
             IfdEntrySpec{0x004du, kTypeRational, 2, rationalPayload({{515, 1024}, {567, 1024}}), false, 0}
         }, true);
         const fs::path p = dir / "pentax_k1.dng";
@@ -1192,7 +1143,6 @@ void testPentaxRicohExtraction(const fs::path& dir) {
 }
 
 void testPanasonicExtraction(const fs::path& dir) {
-    // 1. MakerNote 0x004d + 0x0007 != 2
     {
         DngBuildOptions opt;
         opt.make = "Panasonic";
@@ -1213,7 +1163,6 @@ void testPanasonicExtraction(const fs::path& dir) {
         checkNear(info.norm_y, 567.0 / 1024.0, 1e-12, "Panasonic norm_y");
     }
 
-    // 2. RW2-style JpgFromRaw (0x002e -> 0x3002e via PanasonicRaw tag 0x0001="0100")
     {
         DngBuildOptions opt;
         opt.make = "Panasonic";
@@ -1229,7 +1178,6 @@ void testPanasonicExtraction(const fs::path& dir) {
         checkNear(info.norm_y, 0.7, 1e-12, "Panasonic JpgFromRaw norm_y");
     }
 
-    // 3. Panasonic MF (0x0007 == 2)
     {
         DngBuildOptions opt;
         opt.make = "Panasonic";
@@ -1248,7 +1196,6 @@ void testPanasonicExtraction(const fs::path& dir) {
         require(info.available == 0 && info.status == SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS, "Panasonic MF rejected");
     }
 
-    // 4. Panasonic Auto (0x0007 == 1 or 3) with absent 0x004d -> NO_AF_METADATA + AUTO
     for (uint16_t fm : {uint16_t(1), uint16_t(3)}) {
         {
             DngBuildOptions opt;
@@ -1286,7 +1233,6 @@ void testPanasonicExtraction(const fs::path& dir) {
         }
     }
 
-    // 5. Panasonic 0x0007 SHORT with elemCount == 4 (in-bounds out-of-line MF=2 & OOB valOrOff ignored cleanly)
     {
         DngBuildOptions opt;
         opt.make = "Panasonic";
@@ -1337,7 +1283,6 @@ void testPanasonicExtraction(const fs::path& dir) {
                 "Panasonic MakerNote SHORT[4] MF=2 detected");
     }
 
-    // 6. Nikon with tag 0x004d must NOT be misparsed as Panasonic
     {
         DngBuildOptions opt;
         opt.make = "NIKON CORPORATION";
@@ -1351,7 +1296,6 @@ void testPanasonicExtraction(const fs::path& dir) {
 }
 
 void testExifSubjectAreaAndEdgeCases(const fs::path& dir) {
-    // 1. SubjectArea len == 2 (point)
     {
         DngBuildOptions opt;
         opt.make = "Apple";
@@ -1368,7 +1312,6 @@ void testExifSubjectAreaAndEdgeCases(const fs::path& dir) {
         checkNear(info.norm_y, 1500.5 / 3024.0, 1e-12, "SubjectArea len=2 y");
     }
 
-    // 2. SubjectArea len == 3 (circle -> square box)
     {
         DngBuildOptions opt;
         opt.make = "Apple";
@@ -1384,7 +1327,6 @@ void testExifSubjectAreaAndEdgeCases(const fs::path& dir) {
         checkNear(info.norm_height, 400.0 / 3000.0, 1e-12, "SubjectArea len=3 height");
     }
 
-    // 3. SubjectArea len == 4 with PixelXDimension == raw_width + DefaultCropOrigin margin subtraction
     {
         DngBuildOptions opt;
         opt.make = "Apple";
@@ -1409,7 +1351,6 @@ void testExifSubjectAreaAndEdgeCases(const fs::path& dir) {
         checkNear(info.norm_height, 160.0 / 2976.0, 1e-12, "SubjectArea crop height");
     }
 
-    // 4. Degenerate zero-area SubjectArea len == 4 (DxO ONE style: 160, 62, 0, 0) rejected
     {
         DngBuildOptions opt;
         opt.make = "DxO";
@@ -1424,7 +1365,6 @@ void testExifSubjectAreaAndEdgeCases(const fs::path& dir) {
                 "Degenerate zero-area SubjectArea rejected");
     }
 
-    // 5. Non-RAW raster PNG -> OK + NOT_RAW
     {
         const fs::path pngPath = dir / "raster.png";
         writeBytes(pngPath, minimalPng());
@@ -1432,7 +1372,6 @@ void testExifSubjectAreaAndEdgeCases(const fs::path& dir) {
         require(info.available == 0 && info.status == SONY2FUJI_FOCUS_POINT_NOT_RAW, "PNG returns NOT_RAW");
     }
 
-    // 6. Invalid ABI args & non-existent file
     {
         sony2fuji_focus_point_info bad = initInfoQuery();
         bad.version = 99;
@@ -1455,7 +1394,6 @@ void testExifSubjectAreaAndEdgeCases(const fs::path& dir) {
 }
 
 void testProjectionAndLensSubpixel(const fs::path& dir) {
-    // 1. unavailable info -> OK, visible == 0, still computes output_width/height
     {
         sony2fuji_focus_point_info info = initInfoQuery();
         info.available = 0;
@@ -1469,7 +1407,6 @@ void testProjectionAndLensSubpixel(const fs::path& dir) {
         require(proj.output_width == 300 && proj.output_height == 400, "Unavailable projection computes rotated output size");
     }
 
-    // 2. NULL geometry & perspective -> identity; OUTSIDE_CROP -> visible = 0
     {
         sony2fuji_focus_point_info info = initInfoQuery();
         info.available = 1;
@@ -1494,7 +1431,6 @@ void testProjectionAndLensSubpixel(const fs::path& dir) {
         require(proj.visible == 0, "Focus point outside crop sets visible=0");
     }
 
-    // 3. Stage D parity vs geometrySourceNormToOutputNorm across crop + rotate + flip + straighten + perspective
     {
         sony2fuji_focus_point_info info = initInfoQuery();
         info.available = 1;
@@ -1529,7 +1465,6 @@ void testProjectionAndLensSubpixel(const fs::path& dir) {
         checkNear(proj.norm_y, expectedY, 1e-12, "Stage D norm_y parity");
     }
 
-    // 4. Projection ABI validation errors
     {
         sony2fuji_focus_point_info info = initInfoQuery();
         info.available = 1;
@@ -1547,7 +1482,6 @@ void testProjectionAndLensSubpixel(const fs::path& dir) {
                 "non-zero reserved1 rejected");
     }
 
-    // 5. Stage C inverse (raw_flip 0..7) -> Stage B LensCorrectionTransform::mapSubpixel (< 1e-3 px) -> Stage C forward -> Stage D
     {
         auto db = sony2fuji::LensCorrectionDatabase::load(TEST_FIXTURE_DIR "/lenses.xml");
         if (db && sony2fuji::LensCorrectionDatabase::available()) {
@@ -1568,7 +1502,6 @@ void testProjectionAndLensSubpixel(const fs::path& dir) {
             sony2fuji::LensCorrectionTransform xform(db, meta, lopt, static_cast<int>(activeW), static_cast<int>(activeH), 3);
             require(xform.hasGeometry(), "Fixture lens transform has geometry");
 
-            // Ground-truth undistorted pixel in Stage A unoriented space
             const double gtOutPx = 215.25;
             const double gtOutPy = 165.75;
             float distSrcPx = 0.f, distSrcPy = 0.f;
@@ -1601,7 +1534,6 @@ void testProjectionAndLensSubpixel(const fs::path& dir) {
                         "Stage B+C projection succeeds");
                 require(proj.visible, "Stage B+C projection visible");
 
-                // Invert Stage C forward to inspect recovered Stage A undistorted pixel
                 double recU = proj.normX;
                 double recV = proj.normY;
                 if (flip & 4) std::swap(recU, recV);
@@ -1618,7 +1550,6 @@ void testProjectionAndLensSubpixel(const fs::path& dir) {
         }
     }
 
-    // 6. Concurrent session render non-contention via sony2fuji_session_project_focus_point
     {
         const fs::path srcDng = dir / "linear-lens-copy.dng";
         std::error_code ec;
@@ -1635,7 +1566,7 @@ void testProjectionAndLensSubpixel(const fs::path& dir) {
             sony2fuji_focus_point_info fpInfo = initInfoQuery();
             fpInfo.available = 1;
             fpInfo.status = SONY2FUJI_FOCUS_POINT_AVAILABLE;
-            fpInfo.oriented_source_width = 24; // linear-lens.dng is 32x24 with orientation 6 (flip=6)
+            fpInfo.oriented_source_width = 24;
             fpInfo.oriented_source_height = 32;
             fpInfo.norm_x = 0.25;
             fpInfo.norm_y = 0.30;
@@ -1704,35 +1635,35 @@ void testExternalRawDirIfConfigured() {
         sony2fuji_focus_point_source expectedSource;
     };
     const std::vector<ExpectedSample> expectations = {
-        {"73c79f", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_SONY_FOCUS_LOCATION},   // ILCE-7M4
-        {"071398", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_SONY_FOCUS_LOCATION},   // ILCE-7CM2
-        {"190bfa", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_SONY_FOCUS_LOCATION},   // ILCE-7CM2 flip=5
-        {"04d24d", false, SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS, SONY2FUJI_FOCUS_SOURCE_NONE},              // ILCE-7M4 MF
-        {"e5a40d", false, SONY2FUJI_FOCUS_POINT_NO_AF_METADATA, SONY2FUJI_FOCUS_SOURCE_NONE},            // ILCE-7M2 no AF
-        {"21430c", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_CANON_AF_INFO},         // EOS R5
-        {"27da44", false, SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS, SONY2FUJI_FOCUS_SOURCE_NONE},              // EOS R5 II MF
-        {"c07934", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_NIKON_AF_INFO},         // Z 6
-        {"9ae734", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_NIKON_AF_INFO},         // Z6_3
-        {"9d2d24", false, SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS, SONY2FUJI_FOCUS_SOURCE_NONE},              // Z50_2 MF
-        {"99b2a5", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_NIKON_AF_INFO},         // Z50_2 1:1 crop
-        {"fe88cd", false, SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS, SONY2FUJI_FOCUS_SOURCE_NONE},              // Z 8 MF
-        {"78ddcc", false, SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS, SONY2FUJI_FOCUS_SOURCE_NONE},              // Z5_2 MF
-        {"88cd0b", false, SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS, SONY2FUJI_FOCUS_SOURCE_NONE},              // D850 MF
-        {"b2a067", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_FUJI_FOCUS_PIXEL},      // X-T5
-        {"1f8049", false, SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS, SONY2FUJI_FOCUS_SOURCE_NONE},              // X-T5 MF
-        {"0028b9", false, SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS, SONY2FUJI_FOCUS_SOURCE_NONE},              // DC-GH7 MF
-        {"0ecdc8", false, SONY2FUJI_FOCUS_POINT_NO_AF_METADATA, SONY2FUJI_FOCUS_SOURCE_NONE},            // DJI PP-101
-        {"17fea9", false, SONY2FUJI_FOCUS_POINT_NO_AF_METADATA, SONY2FUJI_FOCUS_SOURCE_NONE},            // Leica Q3 43
-        {"354cf3", false, SONY2FUJI_FOCUS_POINT_NO_AF_METADATA, SONY2FUJI_FOCUS_SOURCE_NONE},            // Zeiss ZX1
-        {"3da0fe", false, SONY2FUJI_FOCUS_POINT_NO_AF_METADATA, SONY2FUJI_FOCUS_SOURCE_NONE},            // Samsung NX1
-        {"2dc0bb", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_CANON_AF_INFO},         // EOS R10
-        {"b3c08a", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_CANON_AF_INFO},         // EOS R5 Mark II
-        {"caeadb", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_FUJI_FOCUS_PIXEL},      // X-H2 flip=6
-        {"7f19c7", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_FUJI_FOCUS_PIXEL},      // X100VI flip=5
-        {"3615c8", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_PANASONIC_AF},          // DC-S5
-        {"dd4bc1", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_PANASONIC_AF},          // DC-G9M2
-        {"26be5e", false, SONY2FUJI_FOCUS_POINT_NO_AF_METADATA, SONY2FUJI_FOCUS_SOURCE_NONE},            // Leica M10
-        {"a71f98", false, SONY2FUJI_FOCUS_POINT_NO_AF_METADATA, SONY2FUJI_FOCUS_SOURCE_NONE},            // Leica Q2
+        {"73c79f", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_SONY_FOCUS_LOCATION},
+        {"071398", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_SONY_FOCUS_LOCATION},
+        {"190bfa", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_SONY_FOCUS_LOCATION},
+        {"04d24d", false, SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS, SONY2FUJI_FOCUS_SOURCE_NONE},
+        {"e5a40d", false, SONY2FUJI_FOCUS_POINT_NO_AF_METADATA, SONY2FUJI_FOCUS_SOURCE_NONE},
+        {"21430c", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_CANON_AF_INFO},
+        {"27da44", false, SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS, SONY2FUJI_FOCUS_SOURCE_NONE},
+        {"c07934", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_NIKON_AF_INFO},
+        {"9ae734", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_NIKON_AF_INFO},
+        {"9d2d24", false, SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS, SONY2FUJI_FOCUS_SOURCE_NONE},
+        {"99b2a5", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_NIKON_AF_INFO},
+        {"fe88cd", false, SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS, SONY2FUJI_FOCUS_SOURCE_NONE},
+        {"78ddcc", false, SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS, SONY2FUJI_FOCUS_SOURCE_NONE},
+        {"88cd0b", false, SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS, SONY2FUJI_FOCUS_SOURCE_NONE},
+        {"b2a067", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_FUJI_FOCUS_PIXEL},
+        {"1f8049", false, SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS, SONY2FUJI_FOCUS_SOURCE_NONE},
+        {"0028b9", false, SONY2FUJI_FOCUS_POINT_MANUAL_FOCUS, SONY2FUJI_FOCUS_SOURCE_NONE},
+        {"0ecdc8", false, SONY2FUJI_FOCUS_POINT_NO_AF_METADATA, SONY2FUJI_FOCUS_SOURCE_NONE},
+        {"17fea9", false, SONY2FUJI_FOCUS_POINT_NO_AF_METADATA, SONY2FUJI_FOCUS_SOURCE_NONE},
+        {"354cf3", false, SONY2FUJI_FOCUS_POINT_NO_AF_METADATA, SONY2FUJI_FOCUS_SOURCE_NONE},
+        {"3da0fe", false, SONY2FUJI_FOCUS_POINT_NO_AF_METADATA, SONY2FUJI_FOCUS_SOURCE_NONE},
+        {"2dc0bb", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_CANON_AF_INFO},
+        {"b3c08a", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_CANON_AF_INFO},
+        {"caeadb", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_FUJI_FOCUS_PIXEL},
+        {"7f19c7", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_FUJI_FOCUS_PIXEL},
+        {"3615c8", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_PANASONIC_AF},
+        {"dd4bc1", true, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_PANASONIC_AF},
+        {"26be5e", false, SONY2FUJI_FOCUS_POINT_NO_AF_METADATA, SONY2FUJI_FOCUS_SOURCE_NONE},
+        {"a71f98", false, SONY2FUJI_FOCUS_POINT_NO_AF_METADATA, SONY2FUJI_FOCUS_SOURCE_NONE},
     };
 
     size_t checkedFiles = 0;
@@ -1770,7 +1701,7 @@ void testExternalRawDirIfConfigured() {
               << matchedExpectations << " verified fixtures)\n";
 }
 
-} // namespace
+}
 
 RAWLAB_TEST_MAIN(
     TempDir tmp("raw_focus_point_test");

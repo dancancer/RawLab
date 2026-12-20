@@ -140,7 +140,6 @@ static void referenceVectors() {
 
 static void v2LuminanceGlobalBlendingBalance() {
     using sony2fuji::ColorGradingWheel;
-    // 1. Zero-value bypass: non-zero hues + non-default blending/balance, all sat=0 & lum=0 -> bit-exact identity
     ColorGradingOptions zeroBypass;
     zeroBypass.wheels={ColorGradingWheel{223,0,0},ColorGradingWheel{111,0,0},ColorGradingWheel{35,0,0}};
     zeroBypass.global=ColorGradingWheel{180,0,0};
@@ -150,7 +149,6 @@ static void v2LuminanceGlobalBlendingBalance() {
         require(exact(applyColorGrading(p,zeroBypass),p),"v2 zero bypass must leave pixels bit-identical");
     }
 
-    // 2. Neutral v2 fields preserve v1 output bit-exact
     const auto v1=split();
     for (const auto p : {RGB(.12f,.22f,.38f),RGB(.45f,.5f,.55f),RGB(.85f,.75f,.6f)}) {
         auto v2Neutral=v1;
@@ -160,7 +158,6 @@ static void v2LuminanceGlobalBlendingBalance() {
         require(exact(applyColorGrading(p,v2Neutral),applyColorGrading(p,v1)),"default blending=50/balance=0/global=0 must match v1 bit-for-bit");
     }
 
-    // 3. Per-zone luminance affects target zone direction monotonically while leaving untouched zero-weight zone unchanged
     const float dark=encoded(.1),bright=encoded(.9),middle=encoded(.5);
     ColorGradingOptions shadowBright; shadowBright.wheels[0]={0,0,70};
     ColorGradingOptions shadowDark; shadowDark.wheels[0]={0,0,-70};
@@ -172,14 +169,12 @@ static void v2LuminanceGlobalBlendingBalance() {
     require(luminance(applyColorGrading(RGB(bright,bright,bright),highlightBright)) > luminance(RGB(bright,bright,bright)),"positive highlight luminance brightens highlights");
     require(exact(applyColorGrading(RGB(dark,dark,dark),highlightBright),RGB(dark,dark,dark)),"highlight luminance leaves zero-weight darks untouched");
 
-    // 4. Global wheel applies hue/saturation/luminance across shadows, midtones, and highlights smoothly
     ColorGradingOptions globalWarm; globalWarm.global={35,55,25};
     for (const float v : {dark,middle,bright}) {
         const auto out=applyColorGrading(RGB(v,v,v),globalWarm);
         require(out.r > out.b && luminance(out) > luminance(RGB(v,v,v)),"global wheel tints and shifts luminance across all regions");
     }
 
-    // 5. Blending & Balance shift zone weights while summing to 1
     auto previous=colorGradingWeights(0,20,0);
     for (int i=0;i<=1000;++i) {
         const auto wTight=colorGradingWeights(i/1000.f,10,-40);

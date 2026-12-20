@@ -46,8 +46,8 @@ void testMetalSdrBandBytes() {
     rawlab::test::require(metalSdrBandBytes(0u, kGfxRowBytes, 31u) == 0u,
                           "zero resident budget returns zero band budget");
 
-    constexpr size_t kWideRowBytes = 1024u * 1024u; // 1 MiB/row
-    constexpr uint32_t kWideHalo = 20u;             // (2 * 20 + 4) = 44 MiB > 32 MiB
+    constexpr size_t kWideRowBytes = 1024u * 1024u;
+    constexpr uint32_t kWideHalo = 20u;
     rawlab::test::require(metalSdrBandBytes(kGiB, kWideRowBytes, kWideHalo) == 44u * kMiB,
                           "extreme wide row + halo expands band to fit one output row plus halo");
     rawlab::test::require(metalSdrBandBytes(40u * kMiB, kWideRowBytes, kWideHalo) == 40u * kMiB,
@@ -95,7 +95,6 @@ void testPipelineBufferLoadAndWriteAdmission() {
     params.outputTarget = RenderOutputTarget::Buffer;
     params.outputFormat = RenderOutputFormat::RGBA8;
 
-    // 1) loadBufferImage needs 512*512*12 = 3 MiB; reject at 1 MiB.
     {
         resetHook(1024u * 1024u);
         SdrMemoryAdmitScope scope(&scopedTestAdmit);
@@ -107,7 +106,6 @@ void testPipelineBufferLoadAndWriteAdmission() {
                               "loadBufferImage must admit width*height*sizeof(RGB) bytes");
     }
 
-    // 2) Allow loadBufferImage (call 1: 3 MiB) but reject writeOutputBuffer (call 2: 512*512*4 = 1 MiB).
     {
         static int callIdx = 0;
         callIdx = 0;
@@ -126,7 +124,6 @@ void testPipelineBufferLoadAndWriteAdmission() {
                               "writeOutputBuffer must admit output buffer size");
     }
 
-    // 3) Reject ImageEncoder::saveJPEG (512*512*3 = 768 KiB) at 512 KiB.
     {
         resetHook(512u * 1024u);
         SdrMemoryAdmitScope scope(&scopedTestAdmit);
@@ -153,7 +150,6 @@ void testRawProcessorAdmission(const std::string& rawPath) {
     options.outputLinear = true;
     options.outputAdobe = true;
 
-    // Reject before dcraw_process() with a tiny 1 KiB limit.
     {
         resetHook(1024u);
         SdrMemoryAdmitScope scope(&scopedTestAdmit);
@@ -167,9 +163,7 @@ void testRawProcessorAdmission(const std::string& rawPath) {
                               "RAWProcessor::process must leave output empty when rejected");
     }
 
-    // Reject at second admission (output.pixels resize, smaller than demosaic peak) when first passes.
     {
-        // First admit succeeds (no throw), second admit (output RGB) throws.
         static int callIdx = 0;
         callIdx = 0;
         SdrMemoryAdmitScope scope([](uint64_t bytes) {
@@ -187,8 +181,6 @@ void testRawProcessorAdmission(const std::string& rawPath) {
                               "RAWProcessor::process must admit output RGB allocation before modifying output");
     }
 
-    // Reused RAWProcessor: halfSize=true -> halfSize=false and halfSize=true -> halfSize=true
-    // must keep admitting from unmutated full-frame (iwidth, iheight), not LibRaw's mutated sizes.
     {
         std::vector<uint64_t> demosaicRequests;
         static std::vector<uint64_t>* sRequests = nullptr;
@@ -233,7 +225,6 @@ void testPipelineLoadRawCacheAdmission(const std::string& rawPath) {
     params.outputTarget = RenderOutputTarget::Buffer;
     params.outputFormat = RenderOutputFormat::RGB8;
 
-    // Allow demosaic (1) and decoded output (2), reject rawCache copy (3).
     static int callIdx = 0;
     callIdx = 0;
     SdrMemoryAdmitScope scope([](uint64_t) {
@@ -250,7 +241,7 @@ void testPipelineLoadRawCacheAdmission(const std::string& rawPath) {
                           "Pipeline::loadRawImage must invoke admission before rawCache.assignCopy");
 }
 
-} // namespace
+}
 
 int main() {
     testMetalSdrBandBytes();

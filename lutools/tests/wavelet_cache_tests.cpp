@@ -85,7 +85,6 @@ static void checkPreviewExposureRoundTrip(const char* path, bool viewport, bool 
               << ", analysis hits=" << after.analysisHits - before.analysisHits
               << ", different bytes=" << differences << std::endl;
     assert(restored == expected);
-    // 切换 FBDD 后第一次色温渲染已经按新档位的锚点曝光，所以之后只要强度不变、结果放得进缓存，就该复用。
     if (strengthChange) {
         assert(after.outputHits == before.outputHits);
         assert(after.filterRuns == before.filterRuns + 1);
@@ -183,8 +182,6 @@ DngTag tagRationals(uint16_t tag, uint16_t type, const std::vector<std::pair<int
     return e;
 }
 
-// Writes a self-contained 128x96 Bayer CFA DNG with an uncompressed 16x16 8-bit RGB preview in SubIFD0.
-// Fixed-size uncompressed preview bytes allow in-place brightness updates without changing file size/inode.
 SyntheticPreviewDng writeSyntheticPreviewDng(
     const std::filesystem::path& path, const std::vector<uint16_t>& cfa, int rawW, int rawH, uint8_t thumbGray
 ) {
@@ -292,8 +289,6 @@ SyntheticPreviewDng writeSyntheticPreviewDng(
     return {path, thumbOffset, thumbBytes};
 }
 
-// Deterministic noisy Bayer CFA with skewed luma/chroma texture so LibRaw FBDD 0, 1, and 2
-// measurably shift the preview-matched median EV without needing external camera RAW fixtures.
 std::vector<uint16_t> makeNoisyAnchorCfa(int w, int h) {
     std::mt19937_64 rng(0x5241574c41423831ULL);
     std::vector<uint16_t> cfa(size_t(w) * size_t(h));
@@ -301,7 +296,6 @@ std::vector<uint16_t> makeNoisyAnchorCfa(int w, int h) {
         for (int x = 0; x < w; ++x) {
             const int c = (y & 1) == 0 ? ((x & 1) == 0 ? 0 : 1) : ((x & 1) == 0 ? 1 : 2);
             const double u = double(rng() >> 11) * (1.0 / 9007199254740992.0);
-            // Skewed impulse + channel-imbalanced high-frequency texture shifts median under both luma and chroma FBDD.
             const int base = (c == 1) ? 760 : (c == 0 ? 520 : 610);
             const int stripe = (((x >> 1) ^ (y >> 1)) & 1) ? (c == 1 ? 180 : -110) : (c == 0 ? 220 : -90);
             const int impulse = (u > 0.72) ? int(900.0 * (u - 0.72) / 0.28) : int(-220.0 * u);
@@ -343,12 +337,10 @@ void checkResidentFbddAnchorConsistency(const std::filesystem::path& dir) {
     const float ev1 = measureAsShotEv(1);
     const float ev2 = measureAsShotEv(2);
     std::cout << "Synthetic FBDD preview EV: nr0=" << ev0 << ", nr1=" << ev1 << ", nr2=" << ev2 << std::endl;
-    // Confirm embedded preview exposure matching ran (not scene +0.7 fallback) and FBDD shifts EV.
     assert(std::abs(ev0 - 0.7f) > 0.05f);
     assert(std::abs(ev0 - ev1) > 1e-4f);
     assert(std::abs(ev2 - ev1) > 1e-4f);
 
-    // 1. Fresh TEMPERATURE render at FBDD=1 must match as-shot FBDD=1 EV (catches anchorOptions.rawNoiseReduction=0).
     {
         sony2fuji_session* tempFirst = nullptr;
         assert(sony2fuji_session_create(&tempFirst) == SONY2FUJI_STATUS_OK);
@@ -373,7 +365,6 @@ void checkResidentFbddAnchorConsistency(const std::filesystem::path& dir) {
         assert(std::abs(evTempFirst - ev1) < 1e-5f);
         sony2fuji_session_destroy(tempFirst);
 
-        // 2. Switching FBDD 0->1 and 2->1 before TEMPERATURE must re-estimate anchor (catches missing ":nr:" in key).
         for (int initialFbdd : {0, 2}) {
             sony2fuji_session* switched = nullptr;
             assert(sony2fuji_session_create(&switched) == SONY2FUJI_STATUS_OK);
@@ -397,15 +388,12 @@ void checkResidentFbddAnchorConsistency(const std::filesystem::path& dir) {
         }
     }
 
-    // 3. Also run the full preview-exposure wavelet round-trip matrix on the synthetic fixture.
     checkPreviewExposureRoundTrip(pathStr.c_str(), true, false, 2);
     checkPreviewExposureRoundTrip(pathStr.c_str(), true, true, 2);
     checkPreviewExposureRoundTrip(pathStr.c_str(), false, false, 2);
     checkPreviewExposureRoundTrip(pathStr.c_str(), true, false, 0);
 }
 
-// Verifies pipeline_render.cpp's ":baseline:" key component invalidates cached wavelet output
-// when rawCache.baselineEv changes while rawCache.rawKey stays bit-identical.
 void checkWaveletCacheInvalidatesOnBaselineChange(const std::filesystem::path& dir, bool viewport) {
     const std::string tag = viewport ? "vp" : "exact";
     const auto cfa = makeNoisyAnchorCfa(128, 96);
@@ -414,7 +402,6 @@ void checkWaveletCacheInvalidatesOnBaselineChange(const std::filesystem::path& d
     const auto origStamp = std::filesystem::last_write_time(target.path);
     const auto origSize = std::filesystem::file_size(target.path);
 
-    // 8 eviction DNGs match PreviewExposureCache::Impl::kMaxEntries == 8.
     std::vector<std::string> evictPaths;
     evictPaths.reserve(8);
     const std::vector<uint16_t> flatCfa(size_t(128) * 96, 900);
@@ -453,19 +440,16 @@ void checkWaveletCacheInvalidatesOnBaselineChange(const std::filesystem::path& d
         return pixels;
     };
     auto evictPreviewAndRawCaches = [&]() {
-        // Disable wavelet while evicting PreviewExposureCache + rawCache so waveletCache retains target's slot.
         assert(sony2fuji_session_set_wavelet_denoise(session, &wlOff) == SONY2FUJI_STATUS_OK);
         for (const auto& ep : evictPaths) (void)render(session, ep.c_str());
         assert(sony2fuji_session_set_wavelet_denoise(session, &wlOn) == SONY2FUJI_STATUS_OK);
     };
 
-    // Populate waveletCache slot for target at thumbGray=70.
     assert(sony2fuji_session_set_wavelet_denoise(session, &wlOn) == SONY2FUJI_STATUS_OK);
     const auto firstPixels = render(session, targetPath.c_str());
     float ev1 = 0, meta = 0;
     assert(sony2fuji_session_get_raw_exposure(session, &ev1, &meta) == SONY2FUJI_STATUS_OK);
 
-    // Control: after evicting preview+raw caches with unchanged thumbnail, waveletCache MUST still hit.
     evictPreviewAndRawCaches();
     const auto beforeControl = waveletCacheDiagnostics(session);
     const auto controlPixels = render(session, targetPath.c_str());
@@ -474,8 +458,6 @@ void checkWaveletCacheInvalidatesOnBaselineChange(const std::filesystem::path& d
     assert(afterControl.outputHits == beforeControl.outputHits + 1);
     assert(afterControl.filterRuns == beforeControl.filterRuns);
 
-    // Evict caches again (also closing target's file handle before in-place patch), then patch thumbnail 70->180
-    // in-place while restoring mtime so rawCache.rawKey stays identical and only baselineEv changes.
     evictPreviewAndRawCaches();
     {
         std::fstream patch(target.path, std::ios::binary | std::ios::in | std::ios::out);
@@ -512,7 +494,7 @@ void checkWaveletCacheInvalidatesOnBaselineChange(const std::filesystem::path& d
     sony2fuji_session_destroy(session);
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     WaveletRenderCache small(256);

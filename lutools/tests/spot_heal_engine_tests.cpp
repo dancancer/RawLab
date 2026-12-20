@@ -179,7 +179,6 @@ void testCapsAndValidation() {
     totalPts.items.push_back(extraPt);
     require(!totalPts.valid(), "8194 total stroke points must fail", __FILE__, __LINE__);
 
-    // Atomic pipeline rollback via applyEditState: invalid SpotHealOptions fails cleanly without clobbering committed state
     sony2fuji::Pipeline pipe;
     pipe.setGpuConfig(sony2fuji::GpuMode::Off);
     sony2fuji::CanonicalEditState validState;
@@ -194,7 +193,7 @@ void testCapsAndValidation() {
     require(pipe.applyEditState(validState) == sony2fuji::RenderStatus::Ok, "applyEditState valid SpotHeal", __FILE__, __LINE__);
 
     sony2fuji::CanonicalEditState invalidState = validState;
-    invalidState.spotHeal = opts; // 129 items
+    invalidState.spotHeal = opts;
     require(pipe.applyEditState(invalidState) == sony2fuji::RenderStatus::InvalidArgument,
         "129 items rejected by applyEditState", __FILE__, __LINE__);
     sony2fuji::CanonicalEditState committed;
@@ -234,7 +233,6 @@ void testCloneHealAutoStrokeAndMultiStep() {
     paintCircle(base, 0.25f, 0.50f, 0.03f, sony2fuji::RGB(0.95f, 0.10f, 0.10f));
     paintCircle(base, 0.75f, 0.50f, 0.04f, sony2fuji::RGB(0.10f, 0.90f, 0.10f));
 
-    // Clone from right dark region (0.85, 0.20) to left dot (0.25, 0.50)
     sony2fuji::ImageData cloned = base;
     sony2fuji::SpotHealOptions cloneOpts;
     sony2fuji::SpotHealItem cloneItem;
@@ -252,7 +250,6 @@ void testCloneHealAutoStrokeAndMultiStep() {
     const auto clonedCenter = cloned.at(static_cast<int>(0.25f * W), static_cast<int>(0.50f * H));
     require(clonedCenter.r < 0.30f && clonedCenter.b < 0.20f, "Clone copies dark source directly", __FILE__, __LINE__);
 
-    // Heal from dark region (0.85, 0.20) to bright left dot (0.25, 0.50): adapts tone to bright left surround!
     sony2fuji::ImageData healed = base;
     cloneOpts.items[0].mode = sony2fuji::SpotHealMode::Heal;
     sony2fuji::applySpotHeal(healed, cloneOpts);
@@ -260,7 +257,6 @@ void testCloneHealAutoStrokeAndMultiStep() {
     require(healedCenter.r > 0.60f && healedCenter.g > 0.60f && healedCenter.b > 0.60f,
         "Heal color-transfers dark source to match bright surround seamlessly", __FILE__, __LINE__);
 
-    // Auto search avoids green dot & picks clean dark patch for target (0.75, 0.50)
     sony2fuji::ImageData autoImg = base;
     sony2fuji::SpotHealOptions autoOpts;
     sony2fuji::SpotHealItem autoItem;
@@ -278,7 +274,6 @@ void testCloneHealAutoStrokeAndMultiStep() {
     require(autoCenter.g < 0.35f && autoCenter.r < 0.35f,
         "Auto Heal removes bright green spot cleanly", __FILE__, __LINE__);
 
-    // Stroke capsule Manual anchor rule: C = item.target even for Stroke, plus sequential overlap
     sony2fuji::ImageData strokeImg = base;
     sony2fuji::SpotHealOptions strokeOpts;
     sony2fuji::SpotHealItem stItem;
@@ -329,7 +324,6 @@ void testStageOrderingAndBypass() {
     cleanPipe.setGpuConfig(sony2fuji::GpuMode::Off);
     const auto cleanOut = renderBuffer(cleanPipe, cleanState, cleanRgb, W, H);
 
-    // Spot heal removes bright dot BEFORE BasicToneV3 field synthesis -> no dark shadow halo around healed spot!
     sony2fuji::CanonicalEditState healState = cleanState;
     sony2fuji::SpotHealItem item;
     item.id = "spot-before-basic";
@@ -347,7 +341,6 @@ void testStageOrderingAndBypass() {
     require(maxRgb8Diff(cleanOut, healedOut) <= 1,
         "SpotHeal runs before BasicToneV3 so erased highlight leaves zero BasicTone halo", __FILE__, __LINE__);
 
-    // Zero-overhead bypass: disabled or zero-opacity item gives 0 DN diff from empty SpotHeal
     sony2fuji::Pipeline bypassPipe;
     bypassPipe.setGpuConfig(sony2fuji::GpuMode::Off);
     sony2fuji::CanonicalEditState offState = healState;
@@ -512,7 +505,6 @@ void testDistantRoiChainedHealsAndPhotoSwitchCache() {
     const auto roiCenter = roiOut.at(static_cast<int>(0.88f * W) - 900, static_cast<int>(0.88f * H) - 675);
     require(roiCenter.r > 0.70f && roiCenter.b < 0.25f, "Chained distant clone transferred orange pixel to ROI", __FILE__, __LINE__);
 
-    // Photo switch cache eviction on identically-sized DisplayBuffer inputs!
     const int SW = 128, SH = 96;
     const auto photo1 = makeRgb8Buffer(SW, SH, [](int x, int y) {
         const float u = (x + 0.5f) / 128.0f;
@@ -562,15 +554,12 @@ void testFullGeometryMatrixAndRoiAlignment() {
     const auto rgb = makeRgb8Buffer(W, H, [&](int x, int y) {
         const float u = (x + 0.5f) / W;
         const float v = (y + 0.5f) / H;
-        // Distinct orange swatch at cleanSource
         if (std::abs(u - cleanSource.x) < 0.08f && std::abs(v - cleanSource.y) < 0.08f) {
             return sony2fuji::RGB(0.88f, 0.30f, 0.12f);
         }
-        // Bright cyan blemish at circleTarget
         if (std::hypot(u - circleTarget.x, v - circleTarget.y) < 0.035f) {
             return sony2fuji::RGB(0.10f, 0.92f, 0.92f);
         }
-        // Bright magenta blemish along strokePts
         for (const auto& pt : strokePts) {
             if (std::hypot(u - pt.x, v - pt.y) < 0.025f) {
                 return sony2fuji::RGB(0.95f, 0.10f, 0.90f);
@@ -637,7 +626,6 @@ void testFullGeometryMatrixAndRoiAlignment() {
         require(expCircleOut.x > 0.05f && expCircleOut.x < 0.95f && expCircleOut.y > 0.05f && expCircleOut.y < 0.95f,
             "Projected circle lies inside cropped output", __FILE__, __LINE__);
 
-        // Case 1: Clone Manual Circle + Stroke (verifies <= 1 px alignment across scales + distant ROI)
         sony2fuji::CanonicalEditState state;
         state.geometry = geom;
         sony2fuji::SpotHealItem cItem;
@@ -682,14 +670,12 @@ void testFullGeometryMatrixAndRoiAlignment() {
                 std::abs(lv - expCircleOut.y) * lowOut.height <= 1.0f,
             "Low preview within <= 1 px", __FILE__, __LINE__);
 
-        // Verify Auto Stroke Heal removed the magenta blemish along the stroke in fullOut & medOut
         const int sxFull = std::clamp(static_cast<int>(expStrokeMidOut.x * fullOut.width), 0, fullOut.width - 1);
         const int syFull = std::clamp(static_cast<int>(expStrokeMidOut.y * fullOut.height), 0, fullOut.height - 1);
         const auto healedStrokePx = fullOut.at(sxFull, syFull);
         require(!(healedStrokePx.r > 0.70f && healedStrokePx.b > 0.70f && healedStrokePx.g < 0.30f),
             "Auto Stroke Heal under 90/270 + flip + perspective + non-square crop removed magenta blemish", __FILE__, __LINE__);
 
-        // 1:1 ViewportROI tightly centered around expCircleOut so cleanSource is completely outside srcRect!
         const double rx0 = std::clamp(double(expCircleOut.x) - 0.18, 0.0, 0.64);
         const double ry0 = std::clamp(double(expCircleOut.y) - 0.18, 0.0, 0.64);
         const double rx1 = std::min(1.0, rx0 + 0.36);
@@ -716,7 +702,6 @@ void testFullGeometryMatrixAndRoiAlignment() {
 }
 
 void testDistantRoiWaveletDisplayChainedAndRaw() {
-    // 1. DisplayBuffer + waveletActive + Distant Heal/Clone/Stroke/Auto vs Full Export
     {
         const int W = 900;
         const int H = 720;
@@ -792,7 +777,6 @@ void testDistantRoiWaveletDisplayChainedAndRaw() {
             std::to_string(maxDiff) + ")", __FILE__, __LINE__);
     }
 
-    // 2. Chained overlapping heals straddling srcRect boundary where auxPatchSet is required (expandW > 512)
     {
         const int W = 1600;
         const int H = 1200;
@@ -805,7 +789,6 @@ void testDistantRoiWaveletDisplayChainedAndRaw() {
         });
 
         sony2fuji::CanonicalEditState state;
-        // i0 completely outside srcRect [0.75..1.0]^2
         sony2fuji::SpotHealItem i0;
         i0.id = "chain-0";
         i0.mode = sony2fuji::SpotHealMode::Clone;
@@ -813,10 +796,9 @@ void testDistantRoiWaveletDisplayChainedAndRaw() {
         i0.radius = 0.05f;
         i0.feather = 0.0f;
         i0.target = {0.12f, 0.88f};
-        i0.source = {0.12f, 0.12f}; // orange -> (0.12, 0.88)
+        i0.source = {0.12f, 0.12f};
         state.spotHeal.items.push_back(i0);
 
-        // i1 straddles srcRect.x0 boundary (0.75 * 1600 = 1200; target 0.73 * 1600 = 1168, rPx = 64 -> [1104..1232])
         sony2fuji::SpotHealItem i1;
         i1.id = "chain-1-straddle";
         i1.mode = sony2fuji::SpotHealMode::Clone;
@@ -824,10 +806,9 @@ void testDistantRoiWaveletDisplayChainedAndRaw() {
         i1.radius = 0.04f;
         i1.feather = 15.0f;
         i1.target = {0.73f, 0.88f};
-        i1.source = {0.12f, 0.88f}; // reads i0's orange output!
+        i1.source = {0.12f, 0.88f};
         state.spotHeal.items.push_back(i1);
 
-        // i2 inside srcRect reading across straddled region (0.71, 0.88) which is outside srcRect and overlaps i1!
         sony2fuji::SpotHealItem i2;
         i2.id = "chain-2-cross-boundary";
         i2.mode = sony2fuji::SpotHealMode::Clone;
@@ -838,7 +819,6 @@ void testDistantRoiWaveletDisplayChainedAndRaw() {
         i2.source = {0.71f, 0.88f};
         state.spotHeal.items.push_back(i2);
 
-        // i3 distant Heal mode inside srcRect
         sony2fuji::SpotHealItem i3;
         i3.id = "chain-3-heal";
         i3.mode = sony2fuji::SpotHealMode::Heal;
@@ -870,11 +850,6 @@ void testDistantRoiWaveletDisplayChainedAndRaw() {
             std::to_string(maxDiff) + ")", __FILE__, __LINE__);
     }
 
-    // 3. Real Raw DNG (DJI_20250602164503_0444_D.DNG) + distant ViewportROI vs Full Export
-    // Verify SpotHeal on real Raw DNG (wavelet off) matches Full Export <= 2 DN,
-    // and when wavelet is active, verify distant patchRect extraction/SpotHeal produces no regression
-    // beyond any baseline wavelet ROI delta (e.g. compare ROI(spotHeal=1) vs Full(spotHeal=1) inside healed circle
-    // against baseline ROI(spotHeal=0) vs Full(spotHeal=0)).
     const std::filesystem::path rawPath =
         std::filesystem::path(__FILE__).parent_path().parent_path() / "examples" / "DJI_20250602164503_0444_D.DNG";
     if (std::filesystem::exists(rawPath)) {
@@ -942,7 +917,6 @@ void testDistantRoiWaveletDisplayChainedAndRaw() {
             }
         };
 
-        // Raw + distant SpotHeal (no wavelet): strict <= 2 DN across entire ROI
         {
             sony2fuji::ImageData fullRaw, roiRaw;
             sony2fuji::Pipeline::ViewportRoiResult meta{};
@@ -963,8 +937,6 @@ void testDistantRoiWaveletDisplayChainedAndRaw() {
                 __FILE__, __LINE__);
         }
 
-        // Raw + waveletActive + distant Clone: verify cloned core (0.88, 0.88) matches source (0.12, 0.12)
-        // in both Full and ROI, and compare wavelet ROI vs Full inside healed core
         {
             sony2fuji::ImageData fullWaveClone, roiWaveClone;
             sony2fuji::Pipeline::ViewportRoiResult meta{};
@@ -1049,7 +1021,6 @@ void testStageOrderingCalibrationToneCurveAndLegacyBypass() {
         "SpotHeal before Calibration+BasicToneV3+ToneCurve prevents halo/color mismatch (healDiff=" +
         std::to_string(stageDiff) + ", cloneDiff=" + std::to_string(cloneDiff) + ")", __FILE__, __LINE__);
 
-    // Legacy recipe zero-overhead bypass (0 DN diff)
     sony2fuji::CanonicalEditState legacyEmpty;
     legacyEmpty.processingVersion = sony2fuji::ProcessingVersion::Legacy;
     legacyEmpty.contrast = 1.25f;
@@ -1075,7 +1046,6 @@ void testStageOrderingCalibrationToneCurveAndLegacyBypass() {
 }
 
 void testSerializationCapsAndWbCacheInvalidation() {
-    // 1. 128 items & 8192 total points JSON v22 + RFB1 TLV round-trip & 129-item / 257-pt rejection
     sony2fuji::CanonicalEditState maxState;
     maxState.processingVersion = sony2fuji::ProcessingVersion::BasicV3;
     for (size_t i = 0; i < 32; ++i) {
@@ -1116,7 +1086,6 @@ void testSerializationCapsAndWbCacheInvalidation() {
         "128-item SpotHeal RFB1 TLV round-trip succeeds: " + tlvErr, __FILE__, __LINE__);
     require(decodedState.spotHeal == maxState.spotHeal, "RFB1 TLV SpotHeal exact equality", __FILE__, __LINE__);
 
-    // JSON v22 acceptance of 128 items & rejection of 129 items / 257-point stroke
     nlohmann::json baseDoc = {
         {"schema_version", 22},
         {"edits", {
@@ -1178,7 +1147,6 @@ void testSerializationCapsAndWbCacheInvalidation() {
     require(!sony2fuji::parseCanonicalEditState(overPts.dump(), dummyParsed, parseErr, sessionOpts),
         "JSON v22 rejects 257-point stroke", __FILE__, __LINE__);
 
-    // 2. Interactive RAW WB shortcut cache invalidation check with Auto SpotHeal
     const std::filesystem::path bayerDng =
         std::filesystem::path(__FILE__).parent_path() / "fixtures" / "bayer-demosaic.dng";
     if (std::filesystem::exists(bayerDng)) {
@@ -1224,7 +1192,6 @@ void testSerializationCapsAndWbCacheInvalidation() {
         require(interactivePipe.rawDecodeCount() == decCountBeforeShortcut,
             "WB shortcut preserved rawDecodeCount", __FILE__, __LINE__);
 
-        // Compare against a pipeline with identical anchored 2800K rawCache but NO stale 2800K SpotHealResolvedCache!
         sony2fuji::Pipeline freshSpotPipe;
         freshSpotPipe.setGpuConfig(sony2fuji::GpuMode::Off);
         freshSpotPipe.setInteractivePreview(true);
@@ -1244,9 +1211,6 @@ void testSerializationCapsAndWbCacheInvalidation() {
             "Interactive RAW WB shortcut updates SpotHealResolvedCache without stale Auto offsets (diff=" +
             std::to_string(wbDiff) + ")", __FILE__, __LINE__);
 
-        // Guard against trivial pass: verify 2800K vs 9000K actually resolve different Auto offsets
-        // on {0.3, 0.5}, and keeping the stale 2800K offset at 9000K under wbMatrixShortcut would
-        // visibly diverge from coolCached.
         {
             require(freshSpotPipe.applyEditState(stNoSpot) == sony2fuji::RenderStatus::Ok,
                 "freshSpotPipe applyEditState no-spot for non-triviality check", __FILE__, __LINE__);
@@ -1303,7 +1267,6 @@ void testSerializationCapsAndWbCacheInvalidation() {
                 std::to_string(staleDiff) + ")", __FILE__, __LINE__);
         }
 
-        // Also verify non-shortcut WB scrub (settled Preview -> fresh decode) matches fresh Pipeline to 0 DN
         sony2fuji::Pipeline settledPipe;
         settledPipe.setGpuConfig(sony2fuji::GpuMode::Off);
         require(settledPipe.applyEditState(st) == sony2fuji::RenderStatus::Ok, "settled applyEditState", __FILE__, __LINE__);
@@ -1326,11 +1289,6 @@ void testSerializationCapsAndWbCacheInvalidation() {
 }
 
 void testStage3SpotHealBeforeMaskOverlayFullAndRoi() {
-    // Revert-to-red regression (#801/#779):
-    // renderMaskOverlayWithOptions::runStages1to4 must apply Stage [3] applySpotHeal
-    // BEFORE Stage 4 BasicToneV3 / calibration / ColorRange mask evaluation on BOTH
-    // full-frame (viewport_roi disabled) and zoomed ROI (viewport_roi enabled, including
-    // cross-boundary manual source patches outside ROI and Auto source resolution).
     const int W = 96;
     const int H = 64;
     auto rgb8 = makeRgb8Buffer(W, H, [&](int x, int y) -> sony2fuji::RGB {
@@ -1340,10 +1298,8 @@ void testStage3SpotHealBeforeMaskOverlayFullAndRoi() {
         const float dx = (u - 0.75f) * static_cast<float>(W) / ref;
         const float dy = (v - 0.50f) * static_cast<float>(H) / ref;
         if (std::sqrt(dx * dx + dy * dy) <= 0.055f) {
-            // Distinct saturated red blemish cluster inside right half (x ~ 72, y ~ 32)
             return sony2fuji::RGB(0.80f, 0.08f, 0.08f);
         }
-        // Uniform neutral bright background
         return sony2fuji::RGB(0.85f, 0.85f, 0.85f);
     });
 
@@ -1451,7 +1407,6 @@ void testStage3SpotHealBeforeMaskOverlayFullAndRoi() {
                 {"target", {{"x", 0.75}, {"y", 0.50}}}
             };
             if (std::string(spotSourceMode) == "manual") {
-                // Cross-boundary source far outside right-half ROI [0.55, 1.0]
                 item["source"] = {{"x", 0.15}, {"y", 0.50}};
             }
             doc["edits"]["spot_heal"] = {{"items", nlohmann::json::array({item})}};
@@ -1459,7 +1414,6 @@ void testStage3SpotHealBeforeMaskOverlayFullAndRoi() {
         return doc.dump();
     };
 
-    // Baseline check without SpotHeal: ColorRange selects the red blemish strongly
     const uint8_t unhealedFull = sampleOverlayAlphaAtCenter(makeRecipe("manual", false, false), false);
     const uint8_t unhealedRoi = sampleOverlayAlphaAtCenter(makeRecipe("manual", false, false), true);
     require(unhealedFull >= 200u && unhealedRoi >= 200u,
@@ -1467,7 +1421,6 @@ void testStage3SpotHealBeforeMaskOverlayFullAndRoi() {
         std::to_string(unhealedFull) + ", roi=" + std::to_string(unhealedRoi) + ")",
         __FILE__, __LINE__);
 
-    // 1. Manual cross-boundary SpotHeal (source outside ROI) heals blemish before Stage 4 ColorRange
     const uint8_t manualFull = sampleOverlayAlphaAtCenter(makeRecipe("manual", true, false), false);
     const uint8_t manualRoi = sampleOverlayAlphaAtCenter(makeRecipe("manual", true, false), true);
     require(manualFull <= 10u,
@@ -1477,7 +1430,6 @@ void testStage3SpotHealBeforeMaskOverlayFullAndRoi() {
         "Zoomed ROI overlay after cross-boundary manual SpotHeal must have near-zero weight on healed blemish (alpha=" +
         std::to_string(manualRoi) + ")", __FILE__, __LINE__);
 
-    // 2. Auto SpotHeal + BasicToneV3 + CameraCalibration must resolve Auto anchor & heal before Stage 4
     const uint8_t autoFull = sampleOverlayAlphaAtCenter(makeRecipe("auto", true, true), false);
     const uint8_t autoRoi = sampleOverlayAlphaAtCenter(makeRecipe("auto", true, true), true);
     require(autoFull <= 10u,
@@ -1488,7 +1440,7 @@ void testStage3SpotHealBeforeMaskOverlayFullAndRoi() {
         std::to_string(autoRoi) + ")", __FILE__, __LINE__);
 }
 
-} // namespace
+}
 
 int main() {
     testCapsAndValidation();

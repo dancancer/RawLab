@@ -144,14 +144,11 @@ void assertResidentGpuReport(const Pipeline& pipe, const char* context) {
         std::string(context) + ": expected non-zero work dimensions");
 }
 
-// (a) Standard recipe under normal budget hits T0 Resident with zero silent degradation / CPU fallback,
-//     plus fail-closed negative checks for GpuMode::Off and constrained SONY2FUJI_SIMULATED_VRAM_BYTES.
 void testRequirementA_T0ResidentAndNegativeGuards(
     const std::string& bayerDng,
     const std::string& linearDng,
     const std::string& lutPath
 ) {
-    // Negative guard: GpuMode::Off must report Cpu + GpuDisabled + !planned (never fake Resident).
     {
         Pipeline cpuPipe;
         cpuPipe.setGpuConfig(GpuMode::Off);
@@ -173,7 +170,6 @@ void testRequirementA_T0ResidentAndNegativeGuards(
 
 #if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
     for (const GpuMode mode : {GpuMode::Auto, GpuMode::Force}) {
-        // Bayer DNG + LUT + BasicV3
         {
             Pipeline pipe;
             pipe.setGpuConfig(mode);
@@ -186,7 +182,6 @@ void testRequirementA_T0ResidentAndNegativeGuards(
             assertResidentGpuReport(pipe, "bayer-demosaic.dng standard recipe");
         }
 
-        // Linear DNG + BasicV3
         {
             Pipeline pipe;
             pipe.setGpuConfig(mode);
@@ -197,7 +192,6 @@ void testRequirementA_T0ResidentAndNegativeGuards(
             assertResidentGpuReport(pipe, "linear-uncompressed.dng standard recipe");
         }
 
-        // Synthetic display buffer
         {
             const std::vector<uint8_t> rgba = makeSyntheticRgba8(128, 96);
             Pipeline pipe;
@@ -224,7 +218,6 @@ void testRequirementA_T0ResidentAndNegativeGuards(
         }
     }
 
-    // ROI dispatch path also reports Resident & planned == true.
     {
         Pipeline roiPipe;
         roiPipe.setGpuConfig(GpuMode::Force);
@@ -236,9 +229,6 @@ void testRequirementA_T0ResidentAndNegativeGuards(
         assertResidentGpuReport(roiPipe, "ROI standard recipe");
     }
 
-    // Negative / fail-closed tier step-down under constrained SONY2FUJI_SIMULATED_VRAM_BYTES:
-    // 1024x1400 RGB float (~17.2 MB) exceeds the 16 MiB simulated budget floor on Metal/D3D11/GLES,
-    // proving execution report reflects real non-T0 step-down rather than faking Resident.
     {
         ScopedEnvVar vram("SONY2FUJI_SIMULATED_VRAM_BYTES", "16777216");
         const std::vector<uint8_t> bigRgba = makeSyntheticRgba8(1024, 1400);
@@ -272,12 +262,10 @@ void testRequirementA_T0ResidentAndNegativeGuards(
 #endif
 }
 
-// (b-i) EV / exposure / brightness / look-strength drag
 void testRequirementBI_ExposureLookStrengthDrag(
     const std::string& bayerDng,
     const std::string& lutPath
 ) {
-    // Case 1: cached RAW + BasicToneV3 (CPU + GPU)
     auto runBasicToneDrag = [&](GpuMode mode) {
         Pipeline pipe;
         pipe.setGpuConfig(mode);
@@ -328,7 +316,6 @@ void testRequirementBI_ExposureLookStrengthDrag(
             }
         }
 
-        // Self-verifying mutation check: changing WB invalidates RAW cache and increments both rawDecodeCount & demosaicCount.
         auto wbChanged = makeRawPreviewParams(bayerDng, 0.1f, 1.0f, lutPath, 0.8f, -0.35f, 0.25f);
         wbChanged.wbMode = RenderWhiteBalanceMode::Temperature;
         wbChanged.temperature = 4200.0f;
@@ -341,7 +328,6 @@ void testRequirementBI_ExposureLookStrengthDrag(
     runBasicToneDrag(GpuMode::Off);
     runBasicToneDrag(GpuMode::Auto);
 
-    // Case 2: cached RAW + wavelet denoising (C5V2 under BasicV3)
     if (waveletDenoiseAvailable()) {
         auto runWaveletDrag = [&](GpuMode mode) {
             Pipeline pipe;
@@ -395,7 +381,6 @@ void testRequirementBI_ExposureLookStrengthDrag(
     }
 }
 
-// (b-ii) Post-atmosphere drag (fixed exposure & look-strength): all 6 counters delta == 0
 void testRequirementBII_PostAtmosphereDrag(
     const std::string& bayerDng,
     const std::string& lutPath
@@ -404,8 +389,6 @@ void testRequirementBII_PostAtmosphereDrag(
         const bool expectGpu = (mode == GpuMode::Auto && rawlabtest::nativeGpuAvailable());
         const bool useWavelet = (mode == GpuMode::Auto && waveletDenoiseAvailable());
 
-        // Sub-case 1: Post-dehaze controls (contrast / saturation / dehaze / toneCurve / hsl / colorGrading)
-        // with dehaze + basicTone (+ wavelet on GPU) active and fixed exposure/look-strength.
         {
             Pipeline pipe;
             pipe.setGpuConfig(mode);
@@ -441,7 +424,6 @@ void testRequirementBII_PostAtmosphereDrag(
                 require(wav0 == 1u, "b-ii sub1 initial wavelet filterRuns must be 1 (got " + std::to_string(wav0) + ")");
             }
 
-            // Step 1: drag dehaze + contrast + saturation
             require(pipe.setAtmosphere(AtmosphereOptions{0.0f, 0.65f, 0.0f}) == RenderStatus::Ok, "b-ii dehaze drag");
             auto p1 = base;
             p1.contrast = 1.25f;
@@ -452,7 +434,6 @@ void testRequirementBII_PostAtmosphereDrag(
                     "b-ii sub1 step1 must stay on native GPU backend");
             }
 
-            // Step 2: drag toneCurve + HSL + colorGrading
             ToneCurveConfig curve;
             curve.mode = ToneCurveMode::Custom;
             curve.count = 4;
@@ -483,7 +464,6 @@ void testRequirementBII_PostAtmosphereDrag(
             require(pipe.waveletCacheDiagnostics().filterRuns == wav0, "b-ii sub1 delta(wavelet filterRuns) != 0");
         }
 
-        // Sub-case 2: Atmosphere tail drag (clarity + texture + sharpening) with dehaze + clarity + basicTone (+ wavelet on GPU) active
         {
             Pipeline pipe;
             pipe.setGpuConfig(mode);
@@ -542,7 +522,6 @@ void testRequirementBII_PostAtmosphereDrag(
     runPostAtmosphere(GpuMode::Auto);
 }
 
-// (d) includeClipping: false allocates zero clipping masks across CPU, C FFI, and Metal GPU
 void testRequirementD_ZeroClippingAllocation() {
     constexpr uint32_t W = 64;
     constexpr uint32_t H = 48;
@@ -570,7 +549,6 @@ void testRequirementD_ZeroClippingAllocation() {
         cpuNoClip.highlights == cpuWithClip.highlights,
         "CPU stats must match regardless of includeClipping");
 
-    // C FFI: sony2fuji_analyze_image(..., nullptr, ...)
     const sony2fuji_buffer ffiBuf{
         const_cast<uint8_t*>(rgba.data()),
         rgba.size(),
@@ -621,7 +599,7 @@ void testRequirementD_ZeroClippingAllocation() {
 #endif
 }
 
-} // namespace
+}
 
 int main() {
     try {

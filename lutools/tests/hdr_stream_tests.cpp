@@ -57,8 +57,6 @@ void interruptSDRJPEGAfterGrowth() {
 
     bool cancel = false, cancelled = false;
     uint32_t rowsRead = 0;
-    // One scope per encode: the cancellation latch belongs to the scope's operation, so a
-    // fired pulse must not leak into the following rejection/recovery encodes.
     try {
         ProcessingCancellationScope cancellation({[](void* context) { return *static_cast<bool*>(context) ? 1 : 0; }, &cancel});
         (void)hdr::encodeSDRJPEGRows(width, height, 100, [&](uint32_t y) {
@@ -214,7 +212,6 @@ int main(int argc, char* argv[]) {
                         hdr::storage::File pixels(high ? files.hdr : files.sdr);
                         std::vector<RGB> row(plane.width);
                         require(pixels.size() == plane.pixels.size() * sizeof(RGB), "Tiled output file is incomplete");
-                        // HEIF 会随机索取区域，反向读取同时验证尾块和稳定的全局坐标。
                         for (int y = plane.height - 1; y >= 0; --y) {
                             pixels.read(uint64_t(y) * row.size() * sizeof(RGB), row.data(), row.size() * sizeof(RGB));
                             require(std::memcmp(row.data(), plane.pixels.data() + size_t(y) * plane.width, row.size() * sizeof(RGB)) == 0,

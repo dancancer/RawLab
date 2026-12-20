@@ -42,4 +42,4 @@ bool curveGpuBoundary(Render render) {
     std::cout << "Tone curve CPU/GPU float max=" << maximum << '\n';
     return maximum<=5e-6;
 }
-} // namespace rawlabtest
+}

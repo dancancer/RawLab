@@ -19,7 +19,7 @@ bool throwsOutOfRange(Fn&& fn) {
     }
 }
 
-} // namespace
+}
 
 TEST_MAIN({
     using sony2fuji::ImageData;
@@ -30,9 +30,6 @@ TEST_MAIN({
     img.at(1, 1) = RGB(4.0f, 5.0f, 6.0f);
     const ImageData& cimg = img;
 
-    // Test (2, 0) FIRST with RAWLAB_REQUIRE: flattened index 0 * 2 + 2 = 2 < pixels.size() (4),
-    // so reverting to assert-only under NDEBUG silently reads pixels[2] with no UB/crash
-    // and deterministically fails before reaching negative-index checks.
     RAWLAB_REQUIRE(throwsOutOfRange([&]() -> RGB& { return img.at(2, 0); }),
                    "non-const at(2, 0) throws std::out_of_range under NDEBUG");
     RAWLAB_REQUIRE(throwsOutOfRange([&]() -> const RGB& { return cimg.at(2, 0); }),
@@ -60,13 +57,11 @@ TEST_MAIN({
     RAWLAB_CHECK(throwsOutOfRange([&]() -> const RGB& { return cempty.at(0, 0); }),
                  "const empty ImageData(0, 0).at(0, 0) throws std::out_of_range");
 
-    // Verify valid coordinates work properly in both non-const and const overloads.
     RAWLAB_CHECK(cimg.at(0, 0).r == 1.0f && cimg.at(0, 0).g == 2.0f && cimg.at(0, 0).b == 3.0f,
                  "valid const at(0, 0) reads expected pixel");
     RAWLAB_CHECK(cimg.at(1, 1).r == 4.0f && cimg.at(1, 1).g == 5.0f && cimg.at(1, 1).b == 6.0f,
                  "valid const at(1, 1) reads expected pixel");
 
-    // Inconsistent width/height vs pixels.size() must also throw std::out_of_range.
     ImageData inconsistent(2, 2);
     inconsistent.width = 10;
     const ImageData& cinconsistent = inconsistent;

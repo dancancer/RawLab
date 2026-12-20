@@ -121,7 +121,7 @@ void rawWaveletTest(const char* path) {
     std::cout << "PASS RAW geometry reduced wavelet cache cannot serve exact requests\n";
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     try {

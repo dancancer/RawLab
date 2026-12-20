@@ -97,7 +97,6 @@ sony2fuji::ImageData makeColorfulTestImage(int width, int height) {
             const size_t idx = size_t(y) * width + x;
             const float fx = static_cast<float>(x) / std::max(1, width - 1);
             const float fy = static_cast<float>(y) / std::max(1, height - 1);
-            // Cover shadows, midtones, speculars and distinct hue sectors for HSL/grading branches.
             const int sector = (y * width + x) % 6;
             sony2fuji::RGB p;
             if (sector == 0) p = {0.04f + 0.50f * fx, 0.02f + 0.06f * fy, 0.01f + 0.04f * fy};
@@ -399,7 +398,6 @@ void testPixelAndTextureContract() {
     auto req = makeBaseRequest(6, 4);
     sony2fuji::ImageData output;
 
-    // Deliberately pre-set GL_UNPACK_ALIGNMENT = 8 to catch missing GL_UNPACK_ALIGNMENT = 1 reset before glTexImage3D.
     glPixelStorei(GL_UNPACK_ALIGNMENT, 8);
     const bool flogOk = renderer.render(input, sony2fuji::ColorSpace::sRGB, toParams(req, flogLut), 6, 4, 1, output);
     const auto& stats = rawlabtest::glesVmStats();
@@ -424,7 +422,6 @@ void testPixelAndTextureContract() {
           "GLES sRGB LUT upload preserves GL_UNPACK_ALIGNMENT = 1 (got " +
           std::to_string(stats.lastTexUnpackAlignment) + ")");
 
-    // Contract rejections.
     sony2fuji::ImageData badInput = input;
     badInput.pixels.pop_back();
     checkPass(!renderer.render(badInput, sony2fuji::ColorSpace::sRGB, toParams(req), 6, 4, 0, output),
@@ -505,7 +502,7 @@ void testShaderBranchesPixelParity() {
         bool useCustomCurve;
         bool useToneControls;
         bool useHsl;
-        int colorGradingMode; // 0=none, 1=v1, 2=v2
+        int colorGradingMode;
     };
 
     const std::vector<CaseSpec> cases = {
@@ -557,7 +554,6 @@ void testShaderBranchesPixelParity() {
     checkPass(maxPixelDiff(gradingV2Out, gradingV1Out) > 0.05f,
               "ColorGrading v2 uniforms produce distinct GLES output vs v1");
 
-    // Verify SRGB branch genuinely differs from neutral (no-op LUT bypass would fail).
     {
         auto reqLut = makeBaseRequest(8, 6);
         reqLut.lut_strength = 1.f;
@@ -571,8 +567,6 @@ void testShaderBranchesPixelParity() {
               "sRGB LUT produces distinct look vs neutral (delta=" + std::to_string(branchDelta) + ")");
     }
 
-    // Tone Curve v2 GLES SPIR-V VM parity checks: unpinned endpoints, R/G/B channel curves,
-    // Luminosity mode with gamut clamp, 4-band parametric composite, and inactive bypass.
     {
         auto reqV2 = makeBaseRequest(8, 6);
         const sony2fuji::ToneCurve freeMaster(
@@ -599,7 +593,6 @@ void testShaderBranchesPixelParity() {
                 ") maxDiff=" + std::to_string(diff));
         }
 
-        // Verify unpinned endpoints hit exact y0 at black (0,0,0) and y1 at specular (1e8)
         sony2fuji::ImageData endpointInput(2, 1);
         endpointInput.pixels = {{0.f, 0.f, 0.f}, {1e8f, 1e8f, 1e8f}};
         auto epReq = makeBaseRequest(2, 1);
@@ -613,7 +606,6 @@ void testShaderBranchesPixelParity() {
             std::abs(epOut.pixels[1].r - 0.88f) <= 1e-5f,
             "GLES unpinned endpoints evaluate exactly to y0=0.12 and y1=0.88");
 
-        // Combined Tone Curve v2 (unpinned + Luminosity + Parametric + RGB) + Color Grading v2 (zone lum + Global + Blending + Balance)
         const auto combinedDiff = [&]() {
             sony2fuji::ImageData gpuCombined;
             const bool ok = renderer.render(
@@ -637,7 +629,6 @@ void testResizeStagesEffectsAndMultiBand() {
     const auto input = makeColorfulTestImage(8, 6);
     const sony2fuji::RGB wb{1.0f, 1.0f, 1.0f};
 
-    // 1. PREVIEW cache + reuse (revision = 77), then revision = 78.
     auto req = makeBaseRequest(8, 6);
     req.intent = SONY2FUJI_INTENT_PREVIEW;
     req.contrast = 1.3f;
@@ -662,7 +653,6 @@ void testResizeStagesEffectsAndMultiBand() {
     const auto cpuPrev2 = cpuRenderPhoto(input, sony2fuji::ColorSpace::sRGB, req, flogLut, wb, 4, 3, {}, {}, {}, {}, {});
     checkPass(maxPixelDiff(prev2, cpuPrev2) <= 2e-4f, "PREVIEW cached rev=77 reflects updated exposure");
 
-    // 2. FINAL resize evaluates at native resolution then resizes (must match CPU FINAL & differ from PREVIEW).
     req.intent = SONY2FUJI_INTENT_FINAL;
     checkPass(renderer.render(input, sony2fuji::ColorSpace::sRGB, toParams(req, flogLut, wb), 4, 3, 77, finalOut),
           "FINAL resized render succeeds");
@@ -670,7 +660,6 @@ void testResizeStagesEffectsAndMultiBand() {
     checkPass(maxPixelDiff(finalOut, cpuFinal) <= 2e-4f, "FINAL resized matches CPU evaluate-then-resize");
     checkPass(maxPixelDiff(finalOut, prev2) > 1e-3f, "FINAL and PREVIEW resize ordering produce measurably different pixels");
 
-    // 3. PreserveSourceResolution + PhotoEffects + stage 4 resize.
     sony2fuji::PhotoEffectsOptions fx;
     fx.vignetteAmount = -35.f;
     fx.grainAmount = 30.f;
@@ -681,7 +670,6 @@ void testResizeStagesEffectsAndMultiBand() {
     const float fxDiff = maxPixelDiff(fxOut, cpuFx);
     checkPass(fxDiff <= 3e-4f, "GLES gpuPhotoEffects + resize parity maxDiff=" + std::to_string(fxDiff));
 
-    // 4. Multi-band tiling under tight GL_MAX_SHADER_STORAGE_BLOCK_SIZE (4096 bytes) on FINAL resize!
     {
         const auto savedCfg = rawlabtest::glesVmConfig();
         rawlabtest::glesVmConfig().maxSsboBytes = 4096;
@@ -708,9 +696,6 @@ void testChromaDenoiseUsesWorkingBands() {
     rawlabtest::glesVmStats().resetCounters();
     sony2fuji::GlesPhotoRenderer renderer;
 
-    // 128 x 384 yields 12 flat 64x64 tiles (>= 8 required by chroma_denoise estimator).
-    // applyChromaDenoise full-frame guided SSBO `a` = 128 * 384 * 17 * 4 = 3,342,336 bytes.
-    // applyChromaDenoiseWorking limits bands to <= 256 rows -> max SSBO `a` = 128 * 256 * 17 * 4 = 2,228,224 bytes.
     constexpr int W = 128, H = 384;
     sony2fuji::ImageData noisy(W, H);
     std::mt19937 rng(8421);
@@ -730,7 +715,6 @@ void testChromaDenoiseUsesWorkingBands() {
           "GLES chroma denoise runs bounded working bands instead of full frame (maxSsboBytes=" +
           std::to_string(maxSsbo) + ")");
 
-    // Verify denoised pixels match CPU applyChromaDenoiseWorking reference.
     sony2fuji::ImageData cpuRef = cpuRenderPhoto(noisy, sony2fuji::ColorSpace::sRGB, req, nullptr, {1.f, 1.f, 1.f}, W, H, {}, {}, {}, {}, {});
     const auto err = sony2fuji::applyChromaDenoiseWorking(cpuRef, 1, nullptr, sony2fuji::GpuMode::Off);
     checkPass(err == sony2fuji::ErrorCode::Success, "CPU applyChromaDenoiseWorking reference succeeds");
@@ -835,7 +819,6 @@ void testBasicV3AndToneFieldParity() {
         {baseSrgb[2][0], baseSrgb[2][1], baseSrgb[2][2] * 0.90f}
     }};
 
-    // 1. PREVIEW mode with early resize + BasicToneV3 field built on target size.
     {
         params.intent = sony2fuji::RenderIntent::Preview;
         auto previewInput = bilinearResize(input, 16, 12);
@@ -849,7 +832,6 @@ void testBasicV3AndToneFieldParity() {
         checkPass(ok && diff <= 3e-4f, "GLES BasicV3 PREVIEW parity maxDiff=" + std::to_string(diff));
     }
 
-    // 2. Negative blackPoint, positive whitePoint, negative vibrance.
     {
         params.toneControls.blackPoint = -0.4f;
         params.toneControls.whitePoint = 0.5f;
@@ -867,7 +849,6 @@ void testBasicV3AndToneFieldParity() {
         checkPass(ok && diff <= 3e-4f, "GLES BasicV3 FINAL parity maxDiff=" + std::to_string(diff));
     }
 
-    // 3. Multi-band FINAL tiling under 4096-byte SSBO limit with active BasicToneV3 field (24*16*8 = 3072 <= 4096).
     {
         const auto savedCfg = rawlabtest::glesVmConfig();
         rawlabtest::glesVmConfig().maxSsboBytes = 4096;
@@ -884,7 +865,6 @@ void testBasicV3AndToneFieldParity() {
         checkPass(diff <= 3e-4f, "GLES BasicV3 multi-band FINAL parity maxDiff=" + std::to_string(diff));
     }
 
-    // 4. Combined BasicV3 + Tone Curve v2 (Parametric + Luminosity + R/B channels) + Color Grading v2 (5 zones + blending + balance)
     {
         auto combo = params;
         combo.customCurve = sony2fuji::ToneCurve(
@@ -906,7 +886,6 @@ void testBasicV3AndToneFieldParity() {
             auto c = combo;
             c.curveApplyToLuminosity = lumMode;
             sony2fuji::ImageData img = cpuRenderBasicV3(input, sony2fuji::ColorSpace::AdobeRGB, c, 24, 16, 24, 16);
-            // Re-run cleanly from neutral+BasicTone+LUT+BW+CurveV2+Contrast/Sat+Vibrance+GradingV2 to match pipeline stage order
             const auto toSrgb = c.hasCustomToSrgb ? c.customToSrgb :
                 sony2fuji::ColorConverter::getConversionMatrix(sony2fuji::ColorSpace::AdobeRGB, sony2fuji::ColorSpace::sRGB);
             const float expScale = std::exp2(c.exposureEV);
@@ -1355,7 +1334,6 @@ void testDisplayInputAndViewportRoiGlesParity() {
     rawlabtest::glesVmStats().resetCounters();
     sony2fuji::GlesPhotoRenderer renderer;
 
-    // 1. DisplayInput (JPEG/sRGB base transfer) parity: no LUT, sRGB LUT, FLog2 LUT, and DCP @ 0.6 strength.
     {
         const int w = 24, h = 16;
         const auto input = makeColorfulTestImage(w, h);
@@ -1456,7 +1434,6 @@ void testDisplayInputAndViewportRoiGlesParity() {
         checkDisplayLook("DCP .rlook @ 0.60", nullptr, dcp, 0.60f);
     }
 
-    // 2. ViewportROI (global precomputed fields + roiMap UV/global coordinates) parity in GLES SPIR-V VM.
     {
         const int fullW = 96, fullH = 64;
         sony2fuji::ImageData full(fullW, fullH);
@@ -1465,7 +1442,6 @@ void testDisplayInputAndViewportRoiGlesParity() {
                 float r = 0.08f + 0.75f * float(x) / (fullW - 1);
                 float g = 0.06f + 0.65f * float(y) / (fullH - 1);
                 float b = 0.12f + 0.40f * std::sin(float(x) * 0.25f) * std::cos(float(y) * 0.21f);
-                // Put bright specular highlight OUTSIDE the ROI tile (top-left) to test global guide sampling!
                 if (x < 16 && y < 14) {
                     r = 1.6f; g = 1.4f; b = 1.2f;
                 }
@@ -1480,7 +1456,6 @@ void testDisplayInputAndViewportRoiGlesParity() {
 
         const sony2fuji::SubRectMap roiMap{fullW, fullH, double(x0), double(y0), double(tileW), double(tileH)};
 
-        // Build global guide fields from full canvas (mirrors processPreviewRoi guide pass).
         sony2fuji::ImageData guide = full;
         const sony2fuji::BasicToneV3 basicTone{0.55f, 0.50f};
         auto basicField = std::make_shared<sony2fuji::BasicToneV3Field>(
@@ -1537,7 +1512,6 @@ void testDisplayInputAndViewportRoiGlesParity() {
         sony2fuji::ImageData gpuRoi;
         const bool okRoi = renderer.render(tile, sony2fuji::ColorSpace::sRGB, params, tileW, tileH, 0, gpuRoi);
 
-        // Compare against exact CPU ROI tile chain.
         sony2fuji::ImageData cpuRef = tile;
         sony2fuji::applyBasicToneV3WithField(cpuRef, basicTone, *basicField, roiMap);
         for (auto& p : cpuRef.pixels) {
@@ -1554,7 +1528,6 @@ void testDisplayInputAndViewportRoiGlesParity() {
         sony2fuji::applyFilmOpticsWithField(cpuRef, *opticsField, optics, roiMap);
         sony2fuji::applyPhotoEffectsROI(cpuRef, params.effects, roiMap);
 
-        // Also render WITHOUT roiMap to prove roiMap actively changes UV/vignette/grain coordinates!
         params.roiMap = {};
         sony2fuji::ImageData gpuNoRoi;
         const bool okNoRoi = renderer.render(tile, sony2fuji::ColorSpace::sRGB, params, tileW, tileH, 0, gpuNoRoi);
@@ -1642,7 +1615,6 @@ void testT1bGlesUnifiedContextAndResidency() {
     checkPass(diff1 <= (2.0f / 255.0f),
               "T1-B GLES resident full-stack first render matches CPU reference (maxDiff=" + std::to_string(diff1) + ")");
 
-    // Slider drag with same revision: 0 extra source uploads, +1 final readback, still 1 EGLContext.
     params.exposureEV = 0.65f;
     params.filmOptics.halationAmount = 60.0f;
     params.effects.vignetteAmount = -40.0f;
@@ -1656,7 +1628,6 @@ void testT1bGlesUnifiedContextAndResidency() {
     checkPass(diff2 <= (2.0f / 255.0f),
               "T1-B GLES resident slider drag matches CPU reference (maxDiff=" + std::to_string(diff2) + ")");
 
-    // Dehaze + Clarity with DehazeAnalysis cache reuse.
     sony2fuji::DehazeAnalysis dehazeCache{};
     params.dehazeCache = &dehazeCache;
     params.atmosphere.dehaze = 0.35f;
@@ -1677,7 +1648,6 @@ void testT1bGlesUnifiedContextAndResidency() {
     checkPass(dehazeCache.builds == 1 && renderer.sourceUploadCount() == 1,
               "T1-B GLES Dehaze slider tweak reuses DehazeAnalysis cache");
 
-    // releaseSourceCache() cleanly invalidates cached source SSBO so next render re-uploads.
     renderer.releaseSourceCache();
     sony2fuji::ImageData out5;
     checkPass(renderer.render(input, sony2fuji::ColorSpace::sRGB, params, w, h, 101, out5),
@@ -1691,7 +1661,6 @@ void testSpotHealGlesParity() {
     sony2fuji::GlesPhotoRenderer renderer;
     const uint32_t w = 64u, h = 48u;
     auto input = makeColorfulTestImage(static_cast<int>(w), static_cast<int>(h));
-    // Add clean green patch and bright dust spot
     for (uint32_t y = 0; y < h; ++y) {
         for (uint32_t x = 0; x < w; ++x) {
             const float u = (x + 0.5f) / w;
@@ -1747,7 +1716,6 @@ void testSpotHealGlesParity() {
     const auto glesRes = renderer.renderWithOutcome(input, sony2fuji::ColorSpace::sRGB, params, w, h, 77u, glesOut);
     checkPass(glesRes.succeeded(), "GLES SpotHeal SPIR-V VM render succeeded");
 
-    // Compute matching CPU reference
     sony2fuji::ImageData cpuRef = input;
     const float expScale = std::exp2(params.exposureEV);
     for (auto& px : cpuRef.pixels) {
@@ -1780,13 +1748,11 @@ void testSpotHealGlesParity() {
     checkPass(maxDnDiff <= 2,
               "GLES SpotHeal+BasicToneV3+Calibration matches CPU within <= 2 DN (maxDnDiff=" + std::to_string(maxDnDiff) + ")");
 
-    // Workspace release & re-render
     renderer.releaseWorkspace();
     sony2fuji::ImageData glesOut2;
     checkPass(renderer.render(input, sony2fuji::ColorSpace::sRGB, params, w, h, 77u, glesOut2),
               "GLES SpotHeal re-render after releaseWorkspace succeeds");
 
-    // Multi-item chained overlap (count > 1 ping-pong bbox sync) + distant ROI auxPatches parity
     {
         sony2fuji::SpotHealOptions chainSh;
         sony2fuji::SpotHealItem c0;
@@ -1874,7 +1840,6 @@ void testSpotHealGlesParity() {
                   std::to_string(roiMaxDn) + ")");
     }
 
-    // Non-resident (!fullResident) rejection for SpotHeal before cpuFallbackBasicField
     rawlabtest::glesVmConfig().maxSsboBytes = 4096;
     sony2fuji::GlesPhotoRenderer ovRenderer;
     sony2fuji::ImageData ovOut;
@@ -1901,14 +1866,13 @@ void testLocalMasksGlesParity() {
             float g = std::clamp(0.12f + 0.45f * v - chk, 0.01f, 1.3f);
             float b = std::clamp(0.08f + 0.48f * (1.0f - u), 0.01f, 1.2f);
             if (x > w * 3 / 4 && y < h / 4) {
-                r = 2.4f; g = 1.9f; b = 1.6f; // highlight headroom > 1.0
+                r = 2.4f; g = 1.9f; b = 1.6f;
             }
             input.at(x, y) = sony2fuji::RGB(r, g, b);
         }
     }
 
     sony2fuji::LocalMaskStackOptions stack;
-    // Layer 0: Linear + Radial(midpoint) Subtract + LowSatProtect Subtract + all pointwise ops + custom curve
     {
         sony2fuji::LocalMaskLayer l0;
         l0.id = "gles_pt";
@@ -1944,7 +1908,6 @@ void testLocalMasksGlesParity() {
         l0.adjustments.toneCurve.points[2] = {1.0, 0.98};
         stack.layers.push_back(l0);
     }
-    // Layer 1: Edge-Aware Brush(autoMask + erase) + LuminanceRange Intersect + ColorRange + all spatial ops
     {
         sony2fuji::LocalMaskLayer l1;
         l1.id = "gles_sp";
@@ -1976,7 +1939,6 @@ void testLocalMasksGlesParity() {
         l1.adjustments.sharpening = 0.50f;
         stack.layers.push_back(l1);
     }
-    // Layer 2: Inverted empty-component layer
     {
         sony2fuji::LocalMaskLayer l2;
         l2.id = "gles_inv_empty";
@@ -2018,7 +1980,6 @@ void testLocalMasksGlesParity() {
     checkPass(diff <= (2.0f / 255.0f),
               "GLES SPIR-V VM local masks 6-comp/16-op parity maxDiff=" + std::to_string(diff));
 
-    // ViewportROI parity with precomputed global LocalMaskPreparedAnchors
     const int x0 = 14, y0 = 10, tw = 24, th = 18;
     sony2fuji::ImageData roiTile(tw, th);
     for (int y = 0; y < th; ++y)
@@ -2040,7 +2001,6 @@ void testLocalMasksGlesParity() {
     checkPass(okRoi && roiDiff <= (2.0f / 255.0f),
               "GLES SPIR-V VM local masks ViewportROI parity maxDiff=" + std::to_string(roiDiff));
 
-    // Zero-overhead bypass parity when disabled
     sony2fuji::RenderParams emptyParams = params;
     emptyParams.localMasks.layers.clear();
     sony2fuji::ImageData gpuEmpty;
@@ -2161,7 +2121,6 @@ void testCombinedSpotHealAndLocalMasksGlesParity() {
     checkPass(maxDnDiff <= 2,
               "GLES combined SpotHeal[3]+LocalMasks[6] matches CPU within <= 2 DN (maxDnDiff=" + std::to_string(maxDnDiff) + ")");
 
-    // Ensure LocalMasks actually executed alongside SpotHeal (non-trivial diff vs SpotHeal-only)
     sony2fuji::RenderParams shOnly = params;
     shOnly.localMasks.layers.clear();
     sony2fuji::ImageData glesShOnly;
@@ -2212,7 +2171,6 @@ void testFrontEndV4SceneGamutCompression() {
     checkPass(okV4 && diffSingle <= 5e-5f,
               "GLES FrontEndV4 single-stage scene gamut compression parity <= 5e-5 maxDiff=" + std::to_string(diffSingle));
 
-    // Confirm v3 stays unchanged on the same out-of-gamut grid.
     sony2fuji::RenderParams paramsV3 = paramsV4;
     paramsV3.processingVersion = sony2fuji::ProcessingVersion::BasicV3;
     sony2fuji::ImageData gpuV3;
@@ -2324,14 +2282,13 @@ void testFrontEndV4AppendixUnboundedClamps() {
 void testWideGamutExportGlesParity() {
     constexpr uint32_t W = 16, H = 16;
     sony2fuji::ImageData input(static_cast<int>(W), static_cast<int>(H));
-    // Include out-of-sRGB-in-P3/Adobe/ProPhoto linear values plus neutral/skin in-gamut values.
     const std::array<sony2fuji::RGB, 6> samples = {{
-        {0.95f, -0.04f, -0.02f}, // P3 crimson (negative G/B in linear sRGB)
-        {-0.06f, 0.85f, 0.12f},  // P3/Adobe emerald green
-        {-0.05f, 0.45f, 0.92f},  // Adobe/ProPhoto cyan-blue
-        {0.85f, -0.03f, 0.72f},  // P3/ProPhoto magenta
-        {0.35f, 0.20f, 0.14f},   // BT.709 skin tone
-        {0.25f, 0.25f, 0.25f}    // Neutral gray
+        {0.95f, -0.04f, -0.02f},
+        {-0.06f, 0.85f, 0.12f},
+        {-0.05f, 0.45f, 0.92f},
+        {0.85f, -0.03f, 0.72f},
+        {0.35f, 0.20f, 0.14f},
+        {0.25f, 0.25f, 0.25f}
     }};
     for (uint32_t y = 0; y < H; ++y) {
         for (uint32_t x = 0; x < W; ++x) {
@@ -2368,13 +2325,11 @@ void testWideGamutExportGlesParity() {
         rp.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
         rp.outputFormat = sony2fuji::RenderOutputFormat::RGB8;
 
-        // CPU reference matching target-gamut v4 stages + target-luma output sharpening
         const sony2fuji::TargetGamut tg = sony2fuji::targetGamutFromExportColorSpace(cs);
         const auto lumaC = sony2fuji::targetGamutLumaCoeffs(tg);
         sony2fuji::ImageData cpuWorking = input;
         for (sony2fuji::RGB& pixel : cpuWorking.pixels) {
             pixel = sony2fuji::neutralDisplayFromLinearSrgb(pixel, true, tg);
-            // #13 Luminosity curve using target-gamut luma coeffs
             const float pr = sony2fuji::decodeSrgbWorkingTrc(pixel.r);
             const float pg = sony2fuji::decodeSrgbWorkingTrc(pixel.g);
             const float pb = sony2fuji::decodeSrgbWorkingTrc(pixel.b);
@@ -2410,7 +2365,6 @@ void testWideGamutExportGlesParity() {
                      lum + (pixel.g - lum) * rp.saturation,
                      lum + (pixel.b - lum) * rp.saturation};
         }
-        // #26 Output sharpening (Standard = 0.40) using target-gamut luma coeffs
         {
             std::vector<float> yBuf(size_t(W) * H);
             for (size_t i = 0; i < cpuWorking.pixels.size(); ++i) {
@@ -2453,7 +2407,6 @@ void testWideGamutExportGlesParity() {
                   std::string("GLES wide-gamut working parity [") + csName +
                   "] maxDiff=" + std::to_string(workDiff));
 
-        // Direct GPU RGB8 TPDF Target TRC parity (especially Adobe 563/256 & ProPhoto ROMM TRC)
         sony2fuji::OwnedPixelBuffer gpuDirect{};
         sony2fuji::RenderParams rpDirect = rp;
         rpDirect.directOutBuffer = &gpuDirect;
@@ -2486,8 +2439,6 @@ void testWideGamutExportGlesParity() {
                   "] maxDn=" + std::to_string(maxDn));
     }
 
-    // 2. #21 Chroma Denoise wide-gamut unbounded parity & BasicV3 sRGB [0,1]-clamped lock
-    // Use 256x128 flat tiles (8 64x64 tiles, >= 8 required by chroma noise estimator).
     {
         constexpr uint32_t CW = 256, CH = 128;
         sony2fuji::ImageData noisyWg(static_cast<int>(CW), static_cast<int>(CH));
@@ -2504,7 +2455,6 @@ void testWideGamutExportGlesParity() {
             }
         }
 
-        // 2a. FrontEndV4 chromaDenoise=1 across all 4 export color spaces (allowUnbounded=true)
         for (sony2fuji::ExportColorSpace cs : {
                  sony2fuji::ExportColorSpace::sRGB,
                  sony2fuji::ExportColorSpace::DisplayP3,
@@ -2527,7 +2477,7 @@ void testWideGamutExportGlesParity() {
             }
             sony2fuji::ChromaDenoiseDiagnostics diag{};
             const auto err = sony2fuji::applyChromaDenoiseWorking(
-                cpuRef, 1, &diag, sony2fuji::GpuMode::Off, cs, /*allowUnbounded=*/true);
+                cpuRef, 1, &diag, sony2fuji::GpuMode::Off, cs, true);
             checkPass(err == sony2fuji::ErrorCode::Success && diag.confidence > 0.f && diag.flatTiles >= 8 && diag.applied,
                       std::string("CPU chroma denoise wide-gamut applied [") + csName + "]");
 
@@ -2560,7 +2510,6 @@ void testWideGamutExportGlesParity() {
                       "] maxDiff=" + std::to_string(diff));
         }
 
-        // 2b. BasicV3 + sRGB + saturation=1.75 + chromaDenoise=1 MUST keep strict [0,1] clamp
         {
             sony2fuji::RenderParams rp;
             rp.inputType = sony2fuji::RenderInputType::Raw;
@@ -2583,7 +2532,7 @@ void testWideGamutExportGlesParity() {
                     lum + (px.b - lum) * rp.saturation};
             }
             const auto err = sony2fuji::applyChromaDenoiseWorking(
-                cpuRef, 1, nullptr, sony2fuji::GpuMode::Off, sony2fuji::ExportColorSpace::sRGB, /*allowUnbounded=*/false);
+                cpuRef, 1, nullptr, sony2fuji::GpuMode::Off, sony2fuji::ExportColorSpace::sRGB, false);
             checkPass(err == sony2fuji::ErrorCode::Success, "CPU BasicV3 sRGB chroma denoise reference succeeds");
 
             sony2fuji::ImageData gpuOut;
@@ -2601,7 +2550,6 @@ void testWideGamutExportGlesParity() {
         }
     }
 
-    // 3. Dehaze + wide gamut (DisplayP3 & ProPhotoRGB) CPU vs GLES parity
     for (sony2fuji::ExportColorSpace cs : {
              sony2fuji::ExportColorSpace::DisplayP3,
              sony2fuji::ExportColorSpace::ProPhotoRGB}) {
@@ -2643,7 +2591,6 @@ void testWideGamutExportGlesParity() {
                   "] maxDiff=" + std::to_string(diff));
     }
 
-    // 4. Analog Film + Exposure + Calibration + Dehaze + wide gamut (exercises GLES evalPhase == 6)
     {
         struct AnalogCleanup {
             ~AnalogCleanup() { sony2fuji_unregister_analog_extension(); }
@@ -2728,12 +2675,10 @@ void testWideGamutExportGlesParity() {
             for (sony2fuji::RGB& px : cpuRef.pixels) {
                 px = sony2fuji::applyCameraCalibrationPixel(
                     {px.r * expScale, px.g * expScale, px.b * expScale}, prepCal);
-                // Display-sRGB Analog Film output
                 px = {
                     std::clamp(px.r * 1.12f, 0.f, 1.f),
                     std::clamp(px.g * 0.92f + 0.04f, 0.f, 1.f),
                     std::clamp(px.b * 0.85f, 0.f, 1.f)};
-                // Convert Display-sRGB -> targetGamut before Dehaze (evalPhase == 6)
                 const sony2fuji::RGB lin(
                     sony2fuji::decodeSrgbWorkingTrc(px.r),
                     sony2fuji::decodeSrgbWorkingTrc(px.g),
@@ -2904,8 +2849,6 @@ void testConsolidatedEvaluateAndWideGamutLutResizeParity() {
         };
     };
 
-    // 1. Wide-gamut (DisplayP3 & ProPhotoRGB) with both sRGB->sRGB LUT (roles 0u/1u/2u + display gamut convert)
-    //    and F-Log2->F-Log2 LUT (roles 0u/2u + log output decode) at resized FINAL (stage == 2, 4-tap) & PREVIEW (stage == 3).
     uint64_t rev = 900u;
     struct LutCase {
         const char* label;
@@ -2954,7 +2897,6 @@ void testConsolidatedEvaluateAndWideGamutLutResizeParity() {
         }
     }
 
-    // 2. DCP look with shared baseDisplay at resized FINAL (stage == 2, 4-tap) and PREVIEW (stage == 3)
     for (bool isPreview : {false, true}) {
         sony2fuji::RenderParams rp;
         rp.inputType = sony2fuji::RenderInputType::Raw;
@@ -2988,9 +2930,6 @@ void testConsolidatedEvaluateAndWideGamutLutResizeParity() {
 }
 
 void testPreLookBandedT2GlesParity() {
-    // #933 G4：GLES T2 前段分带（局部蒙版 / 污点修复）。64x128 (98,304 B) 在 64 KiB SSBO 上限下
-    // 走非驻留多带路径，验证与 T0 及 CPU 在视口容差（max <= 2 DN, mean <= 0.35 DN）内一致，
-    // 且单块 SSBO 不超限、T2->T0 复用一致、带间取消不泄漏。
     constexpr int W = 64;
     constexpr int H = 128;
     constexpr size_t kTightBlock = 64u * 1024u;
@@ -3153,7 +3092,6 @@ void testPreLookBandedT2GlesParity() {
                       " maxBuf=" + std::to_string(maxBuf));
         }
 
-        // T2 -> T0 复用 + 带间取消零泄漏。
         sony2fuji::ImageData smallIn = makeColorfulTestImage(24, 24);
         sony2fuji::ImageData smallOut;
         const auto t0Reuse = rT2.renderWithOutcome(smallIn, sony2fuji::ColorSpace::sRGB, maskParams, 24, 24, 0, smallOut);
@@ -3185,7 +3123,7 @@ void testPreLookBandedT2GlesParity() {
     rawlabtest::glesVmConfig() = savedCfg;
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "--hardware-gles") {

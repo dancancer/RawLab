@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace sony2fuji::test_analog {
@@ -217,7 +218,7 @@ inline bool writeSyntheticFilmPack(const std::filesystem::path& path) {
     constexpr uint32_t kLutSize = 9u;
     constexpr uint32_t kUniqueStockLuts = 5u;
     constexpr uint32_t kPrintCount = 2u;
-    constexpr uint32_t kPackFlagsLinearSrgb = 1u | 2u; // PrintLinearSrgb | ExtSpatialGrain
+    constexpr uint32_t kPackFlagsLinearSrgb = 1u | 2u;
 
     const char magic[4] = {'R', 'F', 'L', 'M'};
     writeBytes(out, magic, 4);
@@ -243,27 +244,23 @@ inline bool writeSyntheticFilmPack(const std::filesystem::path& path) {
     }
 
     std::vector<std::vector<float>> stockLuts(kUniqueStockLuts);
-    // Stock LUT 0: analytic warm negative S-curve
     stockLuts[0] = writeAnalyticLut3D(out, static_cast<int>(kLutSize), [](float r, float g, float b, float& orv, float& ogv, float& obv) {
         auto sc = [](float x) { return x * x * (3.0f - 2.0f * x); };
         orv = std::clamp(sc(r) * 0.96f + 0.03f, 0.0f, 1.0f);
         ogv = std::clamp(sc(g) * 0.94f + 0.02f, 0.0f, 1.0f);
         obv = std::clamp(sc(b) * 0.90f + 0.01f, 0.0f, 1.0f);
     });
-    // Stock LUT 1: analytic cool negative S-curve
     stockLuts[1] = writeAnalyticLut3D(out, static_cast<int>(kLutSize), [](float r, float g, float b, float& orv, float& ogv, float& obv) {
         auto sc = [](float x) { return x * x * (3.0f - 2.0f * x); };
         orv = std::clamp(sc(r) * 0.90f + 0.01f, 0.0f, 1.0f);
         ogv = std::clamp(sc(g) * 0.95f + 0.02f, 0.0f, 1.0f);
         obv = std::clamp(sc(b) * 0.97f + 0.03f, 0.0f, 1.0f);
     });
-    // Stock LUT 2: analytic monochrome luma curve (strictly achromatic R == G == B)
     stockLuts[2] = writeAnalyticLut3D(out, static_cast<int>(kLutSize), [](float r, float g, float b, float& orv, float& ogv, float& obv) {
         const float y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
         const float c = y * y * (3.0f - 2.0f * y);
         orv = ogv = obv = c;
     });
-    // Stock LUT 3: analytic high-contrast reversal curve
     stockLuts[3] = writeAnalyticLut3D(out, static_cast<int>(kLutSize), [](float r, float g, float b, float& orv, float& ogv, float& obv) {
         auto rc = [](float x) {
             const float s = x * x * (3.0f - 2.0f * x);
@@ -273,8 +270,6 @@ inline bool writeSyntheticFilmPack(const std::filesystem::path& path) {
         ogv = rc(g);
         obv = rc(b);
     });
-    // Stock LUT 4: realistic asymmetric D_min + off-diagonal dye crosstalk + dual-slope H&D curve
-    // (mirrors real C-41 stocks with asymmetric R/G/B D_min, non-0.479 cMid, and inter-channel dye coupling)
     stockLuts[4] = writeAnalyticLut3D(out, static_cast<int>(kLutSize), [](float r, float g, float b, float& orv, float& ogv, float& obv) {
         auto acctToLogE = [](float u) noexcept -> float {
             float lin = 0.0f;
@@ -289,7 +284,6 @@ inline bool writeSyntheticFilmPack(const std::filesystem::path& path) {
             const float t = std::clamp((le + 0.5f) / 1.0f, 0.0f, 1.0f);
             const float w = t * t * (3.0f - 2.0f * t);
             const float g = gSh + (gHi - gSh) * w;
-            // Soft toe above dMin + soft shoulder near 0.96
             const float raw = dMid + (g / 2.40f) * le;
             const float toe = dMin + std::log1p(std::exp(18.0f * (raw - dMin))) / 18.0f;
             return std::clamp(toe - 0.08f * std::max(0.0f, toe - 0.86f), dMin, 0.97f);
@@ -297,18 +291,15 @@ inline bool writeSyntheticFilmPack(const std::filesystem::path& path) {
         const float leR = acctToLogE(r);
         const float leG = acctToLogE(g);
         const float leB = acctToLogE(b);
-        // Raw coupler-modulated density channels (asymmetric D_min & non-0.479 cMid)
         const float dr0 = hd(leR, 0.194f, 0.525f, 0.62f, 0.78f);
         const float dg0 = hd(leG, 0.090f, 0.445f, 0.66f, 0.82f);
         const float db0 = hd(leB, 0.167f, 0.505f, 0.64f, 0.80f);
-        // Subtle inter-channel dye/coupler crosstalk preserving exact neutral gray
         const float mean0 = (dr0 + dg0 + db0) * (1.0f / 3.0f);
         orv = std::clamp(dr0 + 0.07f * (dg0 - mean0) - 0.03f * (db0 - mean0), 0.0f, 1.0f);
         ogv = std::clamp(dg0 - 0.04f * (dr0 - mean0) + 0.05f * (db0 - mean0), 0.0f, 1.0f);
         obv = std::clamp(db0 + 0.03f * (dr0 - mean0) + 0.06f * (dg0 - mean0), 0.0f, 1.0f);
     });
 
-    // 2 Print LUTs (linear sRGB output; neutral per-channel monotonic curves so monochrome remains strictly achromatic)
     writeFixedString(out, "Synthetic Print", 32);
     writeAnalyticLut3D(out, static_cast<int>(kLutSize), [](float r, float g, float b, float& orv, float& ogv, float& obv) {
         auto pr = [](float x) { return std::clamp(0.02f + 0.96f * std::pow(x, 0.95f), 0.0f, 1.0f); };
@@ -324,21 +315,19 @@ inline bool writeSyntheticFilmPack(const std::filesystem::path& path) {
         obv = pr(b);
     });
 
-    // EXT1 v1 trailer (A2 u'v' tables + spatial MTF/Halation/DIR/RAW WB, A3 negative scan, A4 grain curves)
     const char extMagic[4] = {'E', 'X', 'T', '1'};
     constexpr uint32_t kUvGridN = 16u;
-    constexpr uint32_t kUvTableCount = 2u; // 0 = color emulsion, 1 = panchromatic B&W
+    constexpr uint32_t kUvTableCount = 2u;
     constexpr float kUvScaleMax = 32.0f;
     constexpr float kGrainAnchor = 0.00705f;
     writeBytes(out, extMagic, 4);
-    writePod<uint32_t>(out, 1u); // ext_ver
+    writePod<uint32_t>(out, 1u);
     writePod<uint32_t>(out, kUvGridN);
     writePod<uint32_t>(out, kUvTableCount);
     writePod<float>(out, kUvScaleMax);
     writePod<float>(out, kGrainAnchor);
 
     {
-        // Table 0: smooth XYZ->Rec.2020 chromaticity table with subtle emulsion tilt away from D65 (float16)
         std::vector<uint16_t> uvColor(static_cast<size_t>(kUvGridN) * kUvGridN * 3u, 0u);
         std::vector<uint16_t> uvMono(static_cast<size_t>(kUvGridN) * kUvGridN * 3u, 0u);
         for (uint32_t iy = 0; iy < kUvGridN; ++iy) {
@@ -370,90 +359,114 @@ inline bool writeSyntheticFilmPack(const std::filesystem::path& path) {
         writeBytes(out, uvMono.data(), uvMono.size() * sizeof(uint16_t));
     }
 
+    struct SyntheticFilmExtPayload {
+        float mtfSigmaMm[3]{};
+        float mtfStrength = 0.0f;
+        float halSigmaMm[3]{};
+        float halWeightsR[3]{};
+        float halSigmaGMul = 0.0f;
+        float halWeightsG[3]{};
+        float halBlueLeak = 0.0f;
+        float dirStrength = 0.0f;
+        float dirRadiusMm = 0.0f;
+        float dirInterlayer[3]{};
+        float grainRms48um = 0.0f;
+        float grainChMul[3]{};
+        float grainClump = 0.0f;
+        float grainChroma = 0.0f;
+        float grainCurvesRgb[3][16]{};
+        float cctMiredSlope[3]{};
+        float dMin41[41]{};
+        float dyeY41[41]{};
+        float dyeM41[41]{};
+        float dyeC41[41]{};
+        float scanGrayDyesRgb[3]{};
+        float scanGammaShRgb[3]{};
+        float scanGammaRgb[3]{};
+        float scanGrayNormD[3]{};
+        float scanBlackNormD[3]{};
+    };
+    static_assert(sizeof(SyntheticFilmExtPayload) == 256u * sizeof(float));
+    static_assert(std::is_trivially_copyable_v<SyntheticFilmExtPayload>);
+
     for (const auto& s : stocks) {
         const bool isFallbackStock = (std::string(s.name) == "Synthetic Neg 160");
         const uint32_t uvIdx = isFallbackStock ? 0xFFFFFFFFu : (s.isBw ? 1u : 0u);
         writePod<uint32_t>(out, uvIdx);
-        std::array<float, 256> f{};
+        SyntheticFilmExtPayload ext{};
         if (isFallbackStock) {
-            // Deliberately keep Synthetic Neg 160 as an A4-only fallback stock (!hasUvTable, !mtf, !hasExtHal, !dir, !hasExtScan)
-            f[7] = 1.0f;  // hal_weights_r[0]
-            f[10] = 1.0f; // hal_sigma_g_mul
-            f[17] = 1.0f; // dir_interlayer[0]
+            ext.halWeightsR[0] = 1.0f;
+            ext.halSigmaGMul = 1.0f;
+            ext.dirInterlayer[0] = 1.0f;
         } else {
-            // A2 optical MTF (mm), emulsion halation (mm), DIR inhibition, and RAW shooting WB mired slope
             if (s.isBw) {
-                f[0] = 0.0038f; f[1] = 0.0038f; f[2] = 0.0038f;
+                ext.mtfSigmaMm[0] = 0.0038f; ext.mtfSigmaMm[1] = 0.0038f; ext.mtfSigmaMm[2] = 0.0038f;
             } else {
-                f[0] = 0.0056f; f[1] = 0.0042f; f[2] = 0.0028f;
+                ext.mtfSigmaMm[0] = 0.0056f; ext.mtfSigmaMm[1] = 0.0042f; ext.mtfSigmaMm[2] = 0.0028f;
             }
-            f[3] = 0.36f; // mtf_strength
+            ext.mtfStrength = 0.36f;
             if (s.unbackedHal) {
-                f[4] = 0.080f; f[5] = 0.240f; f[6] = 0.620f;
+                ext.halSigmaMm[0] = 0.080f; ext.halSigmaMm[1] = 0.240f; ext.halSigmaMm[2] = 0.620f;
             } else {
-                f[4] = 0.055f; f[5] = 0.165f; f[6] = 0.420f;
+                ext.halSigmaMm[0] = 0.055f; ext.halSigmaMm[1] = 0.165f; ext.halSigmaMm[2] = 0.420f;
             }
-            f[7] = 0.50f; f[8] = 0.34f; f[9] = 0.16f;
-            f[10] = 1.58f;
+            ext.halWeightsR[0] = 0.50f; ext.halWeightsR[1] = 0.34f; ext.halWeightsR[2] = 0.16f;
+            ext.halSigmaGMul = 1.58f;
             const float gRatio = s.isBw ? 0.0f : s.halDefaultAmber;
-            f[11] = gRatio; f[12] = gRatio; f[13] = gRatio;
-            f[14] = s.isBw ? 0.0f : 0.06f;
-            f[15] = (s.isBw || s.isReversal) ? 0.0f : 0.16f;
-            f[16] = 0.055f;
-            f[17] = 0.76f; f[18] = 0.16f; f[19] = 0.08f;
+            ext.halWeightsG[0] = gRatio; ext.halWeightsG[1] = gRatio; ext.halWeightsG[2] = gRatio;
+            ext.halBlueLeak = s.isBw ? 0.0f : 0.06f;
+            ext.dirStrength = (s.isBw || s.isReversal) ? 0.0f : 0.16f;
+            ext.dirRadiusMm = 0.055f;
+            ext.dirInterlayer[0] = 0.76f; ext.dirInterlayer[1] = 0.16f; ext.dirInterlayer[2] = 0.08f;
             if (!s.isBw) {
-                f[74] = 0.22f; f[75] = 0.0f; f[76] = 0.03f;
+                ext.cctMiredSlope[0] = 0.22f; ext.cctMiredSlope[1] = 0.0f; ext.cctMiredSlope[2] = 0.03f;
             }
         }
-        // A4 grain metadata & 16-knot RGB density curves
-        f[20] = 9.0f * s.grainFactor;
-        f[21] = s.isBw ? 1.0f : 0.92f;
-        f[22] = s.isBw ? 1.0f : 0.94f;
-        f[23] = s.isBw ? 1.0f : 1.28f;
-        f[24] = s.isBw ? 0.28f : 0.24f;
-        f[25] = s.isBw ? 0.0f : (s.isReversal ? 0.34f : 0.38f);
+        ext.grainRms48um = 9.0f * s.grainFactor;
+        ext.grainChMul[0] = s.isBw ? 1.0f : 0.92f;
+        ext.grainChMul[1] = s.isBw ? 1.0f : 0.94f;
+        ext.grainChMul[2] = s.isBw ? 1.0f : 1.28f;
+        ext.grainClump = s.isBw ? 0.28f : 0.24f;
+        ext.grainChroma = s.isBw ? 0.0f : (s.isReversal ? 0.34f : 0.38f);
         for (int c = 0; c < 3; ++c) {
             for (int k = 0; k < 16; ++k) {
                 const float d = static_cast<float>(k) / 15.0f;
                 if (s.isReversal) {
                     const float e = 0.75f + 0.45f * std::exp(-std::pow((d - 0.38f) / 0.28f, 2.0f)) -
                                     0.62f * std::pow(std::clamp((d - 0.58f) / 0.42f, 0.0f, 1.0f), 1.3f);
-                    f[26 + c * 16 + k] = std::clamp(e, 0.08f, 1.45f);
+                    ext.grainCurvesRgb[c][k] = std::clamp(e, 0.08f, 1.45f);
                 } else if (s.isBw) {
                     const float e = 0.78f + 0.38f * std::exp(-std::pow((d - 0.42f) / 0.32f, 2.0f)) -
                                     0.24f * std::clamp((d - 0.65f) / 0.35f, 0.0f, 1.0f);
-                    f[26 + c * 16 + k] = std::clamp(e, 0.50f, 1.35f);
+                    ext.grainCurvesRgb[c][k] = std::clamp(e, 0.50f, 1.35f);
                 } else {
                     const float e = 0.92f + 0.36f * std::exp(-std::pow((d - 0.28f) / 0.24f, 2.0f)) -
                                     0.34f * std::pow(std::clamp((d - 0.52f) / 0.48f, 0.0f, 1.0f), 1.15f);
-                    f[26 + c * 16 + k] = std::clamp(e, 0.45f, 1.50f);
+                    ext.grainCurvesRgb[c][k] = std::clamp(e, 0.45f, 1.50f);
                 }
             }
         }
-        // A3 negative-scan spectra & dual-slope Cineon calibration in f[77..255].
-        // Deliberately leave "Synthetic Neg 160" (useC2C=true) zeroed so tests cover the A4-only !hasExtScan fallback!
         if (std::string(s.name) != "Synthetic Neg 160") {
             for (int i = 0; i < 41; ++i) {
                 const float lam = 380.0f + 10.0f * static_cast<float>(i);
                 if (s.isBw) {
-                    f[77 + i] = 0.14f;
-                    f[118 + i] = 1.0f;
-                    f[159 + i] = 1.0f;
-                    f[200 + i] = 1.0f;
+                    ext.dMin41[i] = 0.14f;
+                    ext.dyeY41[i] = 1.0f;
+                    ext.dyeM41[i] = 1.0f;
+                    ext.dyeC41[i] = 1.0f;
                 } else {
-                    // Realistic non-diagonal Kodak-like dye spectra with secondary absorption tails
                     const auto gauss = [](float x, float mu, float sig) noexcept {
                         const float z = (x - mu) / sig;
                         return std::exp(-0.5f * z * z);
                     };
-                    f[77 + i] = 0.22f + 0.56f * gauss(lam, 450.0f, 46.0f) + 0.16f * gauss(lam, 525.0f, 38.0f);
-                    f[118 + i] = 0.96f * gauss(lam, 445.0f, 34.0f) + 0.14f * gauss(lam, 515.0f, 32.0f);
-                    f[159 + i] = 0.96f * gauss(lam, 545.0f, 34.0f) + 0.24f * gauss(lam, 440.0f, 36.0f) + 0.08f * gauss(lam, 625.0f, 30.0f);
-                    f[200 + i] = 0.95f * gauss(lam, 655.0f, 38.0f) + 0.22f * gauss(lam, 540.0f, 40.0f) + 0.12f * gauss(lam, 445.0f, 35.0f);
+                    ext.dMin41[i] = 0.22f + 0.56f * gauss(lam, 450.0f, 46.0f) + 0.16f * gauss(lam, 525.0f, 38.0f);
+                    ext.dyeY41[i] = 0.96f * gauss(lam, 445.0f, 34.0f) + 0.14f * gauss(lam, 515.0f, 32.0f);
+                    ext.dyeM41[i] = 0.96f * gauss(lam, 545.0f, 34.0f) + 0.24f * gauss(lam, 440.0f, 36.0f) + 0.08f * gauss(lam, 625.0f, 30.0f);
+                    ext.dyeC41[i] = 0.95f * gauss(lam, 655.0f, 38.0f) + 0.22f * gauss(lam, 540.0f, 40.0f) + 0.12f * gauss(lam, 445.0f, 35.0f);
                 }
             }
             const float gDye = s.isBw ? 0.55f : 0.85f;
-            f[241] = gDye; f[242] = gDye; f[243] = gDye;
+            ext.scanGrayDyesRgb[0] = gDye; ext.scanGrayDyesRgb[1] = gDye; ext.scanGrayDyesRgb[2] = gDye;
 
             const auto& lut = stockLuts[s.lutIndex];
             auto atNeutral = [&](float x) {
@@ -486,19 +499,19 @@ inline bool writeSyntheticFilmPack(const std::filesystem::path& path) {
                 const double slopeHi = (wHi[0] * uHi[0] * (c360[k] - cMid[k]) +
                                         wHi[1] * uHi[1] * (c590[k] - cMid[k]) +
                                         wHi[2] * uHi[2] * (c900[k] - cMid[k])) / denHi;
-                f[244 + k] = static_cast<float>(std::clamp(slopeSh * 2.40, 0.25, 2.20));
-                f[247 + k] = static_cast<float>(std::clamp(slopeHi * 2.40, 0.25, 2.20));
-                f[250 + k] = cMid[k];
-                f[253 + k] = blk;
+                ext.scanGammaShRgb[k] = static_cast<float>(std::clamp(slopeSh * 2.40, 0.25, 2.20));
+                ext.scanGammaRgb[k] = static_cast<float>(std::clamp(slopeHi * 2.40, 0.25, 2.20));
+                ext.scanGrayNormD[k] = cMid[k];
+                ext.scanBlackNormD[k] = blk;
             }
         }
-        writeBytes(out, f.data(), f.size() * sizeof(float));
+        writePod(out, ext);
     }
 
     return static_cast<bool>(out);
 }
 
-} // namespace detail
+}
 
 class ScopedSyntheticAnalogAssets {
 public:
@@ -535,4 +548,4 @@ private:
     int32_t setDirStatus_ = RAWLAB_ANALOG_UNAVAILABLE;
 };
 
-} // namespace sony2fuji::test_analog
+}

@@ -46,8 +46,6 @@ uint8_t revByte(uint8_t b) {
     return r;
 }
 
-// Encodes a tile whose decoded 16-bit samples are all equal to `value` (512..1023)
-// using code `0` (len 1 -> delta 0) and code `10` (len 2, huff_index 10 -> +10-bit value).
 std::vector<uint8_t> encodeConstantTile(uint16_t width, uint16_t height, uint16_t value, uint32_t& outBits) {
     require(value >= 512 && value <= 1023, "synthetic tile value must fit 10-bit positive code");
     std::vector<uint8_t> bits;
@@ -67,7 +65,6 @@ std::vector<uint8_t> encodeConstantTile(uint16_t width, uint16_t height, uint16_
 
     const uint32_t totalSamples = uint32_t(width) * uint32_t(height);
     require(totalSamples >= 4, "synthetic tile needs at least one 2x2 quad");
-    // Seed all 4 Bayer positions of the first 2x2 quad; subsequent quads emit delta 0.
     for (int i = 0; i < 4; ++i) {
         pushBits(0b10u, 2);
         pushBits(value, 10);
@@ -136,11 +133,8 @@ std::vector<uint8_t> buildSyntheticRw2(const Rw2Options& opt) {
 
     std::vector<uint8_t> tag40;
     appendU16(tag40, 17);
-    // Index 0: code '0' (len 1), zero shift -> delta 0.
     appendU16(tag40, 1); appendU16(tag40, 0);
-    // Indices 1..9: unused 10-bit all-ones prefix so they never match '0' or '10'.
     for (int i = 1; i <= 9; ++i) { appendU16(tag40, 10); appendU16(tag40, 0x3ffu); }
-    // Index 10: code '10' (len 2), zero shift -> 10-bit magnitude delta.
     appendU16(tag40, 2); appendU16(tag40, 0b10u);
     for (int i = 11; i < 17; ++i) { appendU16(tag40, 10); appendU16(tag40, 0x3ffu); }
 
@@ -314,17 +308,15 @@ void verifyNegative(const char* label, const Rw2Options& opt, int expectedStatus
     }
     std::cout << "PASS " << label << " (status=" << status << ")\n";
 }
-} // namespace
+}
 
 int main() {
     try {
-        // Single-row fast path plus multi-row layouts up to the 12-tile Format-8 table limit.
         verifyGrid("single-row-3x1", 3, 1, {16, 12, 8}, {24});
         verifyGrid("multi-row-2x2", 2, 2, {16, 12}, {14, 12});
         verifyGrid("s1rm2-shape-4x2", 4, 2, {16, 12, 8, 20}, {16, 12});
         verifyGrid("max-grid-4x3", 4, 3, {8, 12, 8, 10}, {8, 10, 12});
 
-        // Layouts outside the Format-8 parser's supported 5x5 / 12-tile table report unsupported format.
         verifyNegative("unsupported-6x1-cols",
             Rw2Options{48, 24, 6, 1, makeGrid(5, 1, {8, 8, 8, 8, 8}, {24})},
             LIBRAW_FILE_UNSUPPORTED);
@@ -335,7 +327,6 @@ int main() {
             Rw2Options{32, 32, 4, 4, makeGrid(4, 2, {8, 8, 8, 8}, {16, 16}), false, 0, true},
             LIBRAW_FILE_UNSUPPORTED);
 
-        // Corrupt multi-row headers and out-of-bounds offsets fail as corrupt I/O data.
         auto badTop = makeGrid(2, 2, {12, 12}, {12, 12});
         badTop[2].packedTop = 4;
         verifyNegative("corrupt-packed-top-mismatch",

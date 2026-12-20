@@ -183,7 +183,6 @@ void testGrayscaleRampAndColStats() {
         }
     }
 
-    // Center of 129x129 vectorscope is (64, 64)
     for (uint32_t y = 0; y < 129; ++y) {
         for (uint32_t x = 0; x < 129; ++x) {
             const float expected = (x == 64 && y == 64) ? 1.0f : 0.0f;
@@ -202,7 +201,6 @@ void testGrayscaleRampAndColStats() {
         requireNear(colStats[col].mean_luma, expected, 1e-5, "colStats mean");
     }
 
-    // Also verify vertical column quantiles with asymmetric 11-row column [0..10] / 10.
     const uint32_t vh = 11;
     const uint32_t vw = 4;
     std::vector<uint8_t> vrgb(static_cast<size_t>(vw) * vh * 3u);
@@ -237,8 +235,6 @@ void testGrayscaleRampAndColStats() {
 }
 
 void testPrimariesColorCheckerAndRatio() {
-    // 4x1 image with 3 Red pixels (255,0,0) and 1 Blue pixel (0,0,255):
-    // Checks 3:1 density ratio and exact primary target positions on Vectorscope + Parade.
     const uint32_t w = 4;
     const uint32_t h = 1;
     const std::vector<uint8_t> rgb = {
@@ -278,22 +274,20 @@ void testPrimariesColorCheckerAndRatio() {
     requireNear(vec[static_cast<size_t>(blueTargetY) * 256u + blueTargetX], 1.0 / 3.0, 1e-6,
                 "Blue target bin has exact 1/3 density relative to Red");
 
-    // Verify all 6 100% and 75% targets match Rec.709 math and skin-tone line is 123 deg.
     const double dx = static_cast<double>(res.skin_line_x1) - static_cast<double>(res.skin_line_x0);
     const double dy = static_cast<double>(res.skin_line_y0) - static_cast<double>(res.skin_line_y1);
     const double angleDeg = std::atan2(dy, dx) * (180.0 / 3.14159265358979323846);
     requireNear(angleDeg, 123.0, 1e-4, "skin-tone I-line angle is 123 degrees in (Cb, Cr)");
     requireNear(std::hypot(dx, dy), 0.5, 1e-5, "skin-tone line reaches radius 0.5");
 
-    // ColorChecker patches: Neutral 5, Light Skin, Foliage, Blue Sky.
     struct Patch { uint8_t r, g, b; };
     const std::array<Patch, 6> patches = {{
-        {122, 122, 121}, // Neutral 5
-        {194, 150, 130}, // Light Skin
-        {87,  108, 67},  // Foliage
-        {98,  122, 157}, // Blue Sky
-        {175, 54,  60},  // Red
-        {231, 199, 31},  // Yellow
+        {122, 122, 121},
+        {194, 150, 130},
+        {87,  108, 67},
+        {98,  122, 157},
+        {175, 54,  60},
+        {231, 199, 31},
     }};
     for (size_t i = 0; i < patches.size(); ++i) {
         sony2fuji_scope_probe_result_v1 p{};
@@ -313,7 +307,6 @@ void testPrimariesColorCheckerAndRatio() {
         requireNear(p.vectorscope_x, 0.5 + expectedCb * 0.8, 1e-5, "ColorChecker vx");
         requireNear(p.vectorscope_y, 0.5 - expectedCr * 0.8, 1e-5, "ColorChecker vy");
         if (i == 1) {
-            // Light skin patch must fall near the 123 deg skin-tone line (within +/-10 deg).
             const double skinAngle = std::atan2(p.cr, p.cb) * (180.0 / 3.14159265358979323846);
             require(std::abs(skinAngle - 123.0) < 10.0, "Light Skin patch aligns with skin-tone line");
         }
@@ -321,7 +314,6 @@ void testPrimariesColorCheckerAndRatio() {
 }
 
 void testPixelFormatParityAndSmallImageUpsample() {
-    // 6x4 test image with distinct colored quadrants + non-tight row stride.
     const uint32_t w = 6;
     const uint32_t h = 4;
     std::vector<uint8_t> rgb(static_cast<size_t>(w) * h * 3u);
@@ -346,7 +338,7 @@ void testPixelFormatParityAndSmallImageUpsample() {
 
         auto cfg = makeDefaultConfig();
         cfg.flags |= SONY2FUJI_SCOPES_WAVEFORM_STATS;
-        cfg.waveform_cols = 32; // Intentionally larger than w=6 to test small-width coverage!
+        cfg.waveform_cols = 32;
         cfg.waveform_rows = 64;
         cfg.parade_cols = 32;
         cfg.parade_rows = 64;
@@ -372,7 +364,6 @@ void testPixelFormatParityAndSmallImageUpsample() {
     sony2fuji_scopes_result_v1 resRef{};
     runFormat(SONY2FUJI_PIXEL_RGB8, 5, wfRef, prRef, pgRef, pbRef, vecRef, statsRef, resRef);
 
-    // Every column 0..31 must be populated even when image width is 6 < 32.
     for (uint32_t col = 0; col < 32; ++col) {
         require(statsRef[col].max_luma >= statsRef[col].min_luma && statsRef[col].mean_luma > 0.0f,
                 "small-width image fills every waveform column without gaps");
@@ -402,24 +393,18 @@ void testPixelFormatParityAndSmallImageUpsample() {
 }
 
 void testAnchorsAndToneCurveLocus() {
-    // 5x5 image with distinct corners and center.
     const uint32_t w = 5;
     const uint32_t h = 5;
     std::vector<uint8_t> rgb(static_cast<size_t>(w) * h * 3u, 128);
-    // Top-left (0,0): dark (51, 51, 51) -> 0.2
     rgb[0] = 51; rgb[1] = 51; rgb[2] = 51;
-    // Top-right (4,0): pure red (255, 0, 0)
     rgb[(4) * 3 + 0] = 255; rgb[(4) * 3 + 1] = 0; rgb[(4) * 3 + 2] = 0;
-    // Bottom-left (0,4): pure green (0, 255, 0)
     rgb[(4 * 5) * 3 + 0] = 0; rgb[(4 * 5) * 3 + 1] = 255; rgb[(4 * 5) * 3 + 2] = 0;
-    // Bottom-right (4,4): bright (204, 204, 204) -> 0.8
     rgb[(4 * 5 + 4) * 3 + 0] = 204; rgb[(4 * 5 + 4) * 3 + 1] = 204; rgb[(4 * 5 + 4) * 3 + 2] = 204;
 
     sony2fuji_buffer buf{};
     auto storage = makeBufferFromRgb8(rgb, w, h, SONY2FUJI_PIXEL_BGRA8, 0, buf);
     buf.data = storage.data();
 
-    // Custom tone curve v2: lift midtones on Master (0.5 -> 0.72), adjust Red/Blue.
     sony2fuji_tone_curve_set_v2_config tc{};
     tc.version = SONY2FUJI_TONE_CURVE_SET_V2_CONFIG_VERSION;
     tc.struct_size = sizeof(tc);
@@ -447,7 +432,6 @@ void testAnchorsAndToneCurveLocus() {
     tc.parametric.split_midtone = 0.50f;
     tc.parametric.split_highlight = 0.75f;
 
-    // Probes-only call (flags == 0) with 4 anchors + 1 live probe
     sony2fuji_scopes_config_v1 cfg{};
     cfg.version = SONY2FUJI_SCOPES_CONFIG_VERSION;
     cfg.struct_size = sizeof(cfg);
@@ -459,7 +443,7 @@ void testAnchorsAndToneCurveLocus() {
     cfg.anchors[1] = {1.0f, 0.0f, 0u, 1u};
     cfg.anchors[2] = {0.0f, 1.0f, 0u, 1u};
     cfg.anchors[3] = {1.0f, 1.0f, 0u, 1u};
-    cfg.live_probe = {0.5f, 0.5f, 1u, 1u}; // 3x3 around (2,2), all 128
+    cfg.live_probe = {0.5f, 0.5f, 1u, 1u};
 
     sony2fuji_scopes_result_v1 res{};
     res.version = SONY2FUJI_SCOPES_RESULT_VERSION;
@@ -478,7 +462,6 @@ void testAnchorsAndToneCurveLocus() {
     requireNear(res.live_probe.waveform_y, 128.0 / 255.0, 1e-5, "live probe waveform_y");
     requireNear(res.live_probe.tone_curve_y[0], 128.0 / 255.0, 1e-5, "OUTPUT mode y matches pixel");
 
-    // Verify invert/eval consistency against sony2fuji_sample_tone_curve_v2!
     const double masterInX = static_cast<double>(res.live_probe.tone_curve_x[0]);
     double evalMasterOut = 0.0;
     require(sony2fuji_sample_tone_curve_v2(&tc.curves[0], &tc.parametric, &masterInX, &evalMasterOut, 1) ==
@@ -495,7 +478,6 @@ void testAnchorsAndToneCurveLocus() {
     requireNear(evalRedOut, res.live_probe.tone_curve_y[1], 1e-4,
                 "ToneCurve OUTPUT mode red channel inverse satisfies f(x) == y");
 
-    // Verify INPUT mode forward evaluation matches sony2fuji_sample_tone_curve_v2!
     cfg.tone_curve_sample_mode = SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_IS_INPUT;
     require(sony2fuji_compute_scopes(&buf, &cfg, &res) == SONY2FUJI_STATUS_OK,
             "INPUT mode compute_scopes succeeds");
@@ -508,7 +490,6 @@ void testAnchorsAndToneCurveLocus() {
     requireNear(res.live_probe.tone_curve_y[0], expectedForward, 1e-5,
                 "INPUT mode y equals sample_tone_curve_v2(x)");
 
-    // Inactive anchor slot zeroes out its result cleanly.
     cfg.anchor_count = 2;
     cfg.anchors[1].active = 0;
     require(sony2fuji_compute_scopes(&buf, &cfg, &res) == SONY2FUJI_STATUS_OK,
@@ -519,7 +500,6 @@ void testAnchorsAndToneCurveLocus() {
 }
 
 void testConcurrencyAndLargeParallelBuffer() {
-    // 512x256 (>65k pixels -> exercises parallelRowRanges multi-partition path).
     const uint32_t w = 512;
     const uint32_t h = 256;
     std::vector<uint8_t> rgb(static_cast<size_t>(w) * h * 3u);
@@ -677,7 +657,7 @@ void testInvalidArgumentsAndErrorPaths() {
     }
     {
         auto badRes = res;
-        badRes.parade_g = res.parade_r; // Overlapping output arrays
+        badRes.parade_g = res.parade_r;
         require(sony2fuji_compute_scopes(&buf, &cfg, &badRes) == SONY2FUJI_STATUS_INVALID_ARGUMENT, "overlapping outputs");
     }
     {
@@ -715,15 +695,13 @@ void requirePremultipliedBgraParity(
 }
 
 void testRenderTraceLumaWaveformAndParade() {
-    // 1. Luma Waveform: vertical flip (density row 0 = bottom -> output row rows-1),
-    // exact colour/alpha ramp, clamping, non-finite/non-positive zeroing, and PBGRA8 parity.
     const uint32_t wfCols = 4;
     const uint32_t wfRows = 3;
     std::vector<float> wf(wfCols * wfRows, 0.0f);
-    wf[0u * wfCols + 0u] = 1.0f;                                  // bottom-left -> outRow 2, col 0
-    wf[2u * wfCols + 3u] = 0.5f;                                  // top-right -> outRow 0, col 3
-    wf[1u * wfCols + 1u] = 2.5f;                                  // clamped to 1.0 -> outRow 1, col 1
-    wf[1u * wfCols + 2u] = -0.25f;                                // negative -> transparent
+    wf[0u * wfCols + 0u] = 1.0f;
+    wf[2u * wfCols + 3u] = 0.5f;
+    wf[1u * wfCols + 1u] = 2.5f;
+    wf[1u * wfCols + 2u] = -0.25f;
     wf[0u * wfCols + 1u] = std::numeric_limits<float>::quiet_NaN();
     wf[0u * wfCols + 2u] = std::numeric_limits<float>::infinity();
 
@@ -752,11 +730,9 @@ void testRenderTraceLumaWaveformAndParade() {
                 std::to_string(buf[off + 2]) + "," + std::to_string(buf[off + 3]) + ")");
     };
 
-    // Peak (v=1.0) at outRow=2, col=0 and clamped (v=2.5) at outRow=1, col=1
     checkPx(wfRgba, wfCols, 0, 2, 225, 255, 215, 255, "waveform peak bottom-left flipped");
     checkPx(wfRgba, wfCols, 1, 1, 225, 255, 215, 255, "waveform >1.0 clamped to peak");
 
-    // Mid density (v=0.5) at outRow=0, col=3
     const double lifted05 = std::pow(0.5, 0.45);
     checkPx(wfRgba, wfCols, 3, 0,
             static_cast<uint8_t>(std::llround(40.0 + 185.0 * lifted05)),
@@ -765,23 +741,21 @@ void testRenderTraceLumaWaveformAndParade() {
             static_cast<uint8_t>(std::llround(90.0 + 165.0 * lifted05)),
             "waveform 0.5 gamma lift");
 
-    // Zero, negative, NaN, and +inf cells must be cleared to transparent (0,0,0,0)
     checkPx(wfRgba, wfCols, 0, 0, 0, 0, 0, 0, "waveform zero cell cleared");
     checkPx(wfRgba, wfCols, 2, 1, 0, 0, 0, 0, "waveform negative cell cleared");
     checkPx(wfRgba, wfCols, 1, 2, 0, 0, 0, 0, "waveform NaN cell cleared");
     checkPx(wfRgba, wfCols, 2, 2, 0, 0, 0, 0, "waveform inf cell cleared");
     requirePremultipliedBgraParity(wfRgba, wfPbgra, "waveform");
 
-    // 2. RGB Parade: 3 side-by-side panels (width * 3), vertical flip, distinct R/G/B hues
     const uint32_t pdCols = 2;
     const uint32_t pdRows = 2;
     const uint32_t pdTotalCols = pdCols * 3u;
     std::vector<float> pr(pdCols * pdRows, 0.0f);
     std::vector<float> pg(pdCols * pdRows, 0.0f);
     std::vector<float> pb(pdCols * pdRows, 0.0f);
-    pr[0u * pdCols + 0u] = 1.0f; // R panel, bottom-left -> outRow 1, x=0
-    pg[1u * pdCols + 1u] = 0.5f; // G panel, top-right -> outRow 0, x=3
-    pb[0u * pdCols + 1u] = 1.0f; // B panel, bottom-right -> outRow 1, x=5
+    pr[0u * pdCols + 0u] = 1.0f;
+    pg[1u * pdCols + 1u] = 0.5f;
+    pb[0u * pdCols + 1u] = 1.0f;
 
     std::vector<uint8_t> pdRgba(pdTotalCols * pdRows * 4u, 0xAAu);
     std::vector<uint8_t> pdPbgra(pdTotalCols * pdRows * 4u, 0xBBu);
@@ -815,7 +789,6 @@ void testRenderTraceLumaWaveformAndParade() {
 }
 
 void testRenderTraceVectorscopeRec709PrimariesAndNeutral() {
-    // Obtain canonical Rec.709 targets via sony2fuji_compute_scopes
     std::vector<uint8_t> dummyPx(16u * 4u, 128u);
     sony2fuji_buffer dummyBuf{dummyPx.data(), dummyPx.size(), 4, 4, 16, SONY2FUJI_PIXEL_RGBA8};
     sony2fuji_scopes_config_v1 cfg{};
@@ -827,12 +800,11 @@ void testRenderTraceVectorscopeRec709PrimariesAndNeutral() {
     require(sony2fuji_compute_scopes(&dummyBuf, &cfg, &metaRes) == SONY2FUJI_STATUS_OK,
             "compute_scopes graticule metadata succeeds");
 
-    // Odd size 129 puts exact neutral (cb=0, cr=0) at pixel center (64, 64).
     const uint32_t size = 129;
     std::vector<float> vec(size * size, 0.0f);
-    vec[64u * size + 64u] = 1.0f;  // neutral center, peak density
-    vec[64u * size + 63u] = 0.15f; // near-center low density (gain test)
-    vec[64u * size + 65u] = 0.50f; // near-center mid density (gain test)
+    vec[64u * size + 64u] = 1.0f;
+    vec[64u * size + 63u] = 0.15f;
+    vec[64u * size + 65u] = 0.50f;
 
     std::array<std::pair<uint32_t, uint32_t>, 6> targetBins{};
     for (size_t i = 0; i < 6; ++i) {
@@ -865,21 +837,18 @@ void testRenderTraceVectorscopeRec709PrimariesAndNeutral() {
         return rgba.data() + (static_cast<size_t>(y) * size + x) * 4u;
     };
 
-    // Neutral center: exact neutral gray/white (R == G == B) and peak alpha 255.
     const uint8_t* center = at(64, 64);
     const uint8_t expectedNeutral = static_cast<uint8_t>(std::llround((0.72 * (1.0 - 0.70 * 0.35) + 0.70 * 0.35) * 255.0));
     require(center[0] == expectedNeutral && center[1] == expectedNeutral &&
             center[2] == expectedNeutral && center[3] == 255u,
             "vectorscope neutral center has exact neutral tint and alpha=255");
 
-    // Monotonic density gain (v=0.15 < v=0.50 < v=1.0) increases alpha strictly.
     const uint8_t alphaLow = at(63, 64)[3];
     const uint8_t alphaMid = at(65, 64)[3];
     const uint8_t alphaPeak = at(64, 64)[3];
     require(alphaLow > 115u && alphaLow < alphaMid && alphaMid < alphaPeak && alphaPeak == 255u,
             "vectorscope density gain monotonically lifts alpha");
 
-    // Verify all 6 Rec.709 primaries/secondaries carry their expected chromatic hue dominance.
     const uint8_t* redPx = at(targetBins[0].first, targetBins[0].second);
     const uint8_t* yelPx = at(targetBins[1].first, targetBins[1].second);
     const uint8_t* grnPx = at(targetBins[2].first, targetBins[2].second);
@@ -900,7 +869,6 @@ void testRenderTraceVectorscopeRec709PrimariesAndNeutral() {
     require(magPx[0] > magPx[1] + 50u && magPx[2] > magPx[1] + 50u && magPx[3] == 255u,
             "vectorscope Magenta target has R,B >> G");
 
-    // Empty cell cleared cleanly from pre-filled 0xEE.
     const uint8_t* emptyPx = at(0, 0);
     require(emptyPx[0] == 0u && emptyPx[1] == 0u && emptyPx[2] == 0u && emptyPx[3] == 0u,
             "vectorscope unpopulated cell is transparent");
@@ -1001,7 +969,7 @@ void testRenderTraceInvalidArguments() {
             "render_trace rejects overlapping parade plane1/out");
 }
 
-} // namespace
+}
 
 int main() {
     testGrayscaleRampAndColStats();

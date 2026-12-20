@@ -5,7 +5,6 @@
 #include <string>
 #include <unistd.h>
 
-// 替身只实现初始化使用的消息，测试不要求宿主机有 Metal 硬件。
 @interface LutInitDevice : NSObject
 - (id<MTLCommandQueue>)newCommandQueue;
 - (id<MTLLibrary>)newLibraryWithSource:(NSString*)source options:(MTLCompileOptions*)options error:(NSError**)error;
@@ -129,7 +128,6 @@ static id<MTLDevice> createTestDevice() {
     return deviceAttempts == 1 ? nil : (id<MTLDevice>)[LutInitDevice new];
 }
 
-// 仅此测试翻译单元替换设备工厂，直接执行真实私有初始化代码，不改变公共 ABI。
 #define MTLCreateSystemDefaultDevice createTestDevice
 #include "../src/backends/gpu/metal/metal_lut.mm"
 #undef MTLCreateSystemDefaultDevice

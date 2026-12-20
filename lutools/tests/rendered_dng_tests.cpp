@@ -922,8 +922,7 @@ void testMidwriteFailure(const std::filesystem::path& directory) {
 
 void testLargeParallelStripAndNonFiniteTail(const std::filesystem::path& directory) {
     using sony2fuji::ErrorCode;
-    // > 65536 pixels exercises parallel validImage, 64-row LinearRaw strips, and 1:1 full-size JPEG preview strips.
-    constexpr int w = 320, h = 259; // 4 full 64-row strips + 3-row tail strip
+    constexpr int w = 320, h = 259;
     sony2fuji::ImageData image(w, h);
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
@@ -967,7 +966,7 @@ void testLargeParallelStripAndNonFiniteTail(const std::filesystem::path& directo
               "Large parallel validImage rejects tail NaN pixel");
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     const auto directory = testDirectory();

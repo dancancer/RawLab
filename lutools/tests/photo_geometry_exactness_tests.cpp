@@ -31,7 +31,6 @@ float unit() {
 ImageData input(int width, int height) {
     ImageData image(width, height);
     for (auto& pixel : image.pixels) {
-        /* 覆盖负值、超白及不同指数，避免渐变掩盖插值舍入差异。 */
         auto value = [] {
             const float fraction = unit() - .5f;
             const int exponent = int(randomBits() % 32) - 12;
@@ -150,7 +149,7 @@ void exceptionalPixels() {
     matrix(source);
 }
 
-} // namespace
+}
 
 int main() {
     try {
@@ -169,7 +168,6 @@ int main() {
                 compare(source, options);
             }
         }
-        /* 大画布的坐标舍入及分块尾部也必须覆盖。 */
         const auto large = input(1601, 1067);
         for (int turns = 0; turns < 4; ++turns) for (int flips = 0; flips < 4; ++flips) {
             GeometryOptions options;

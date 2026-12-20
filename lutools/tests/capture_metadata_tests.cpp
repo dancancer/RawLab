@@ -121,7 +121,6 @@ IfdEntrySpec srationalEntry(uint16_t tag, std::initializer_list<std::pair<int32_
     return e;
 }
 
-// Serializes one classic LE IFD starting at `baseOffset` into `out`, returning bytes written.
 std::vector<uint8_t> buildClassicIfdBlock(uint32_t baseOffset, const std::vector<IfdEntrySpec>& entries, uint32_t nextIfd = 0) {
     std::vector<uint8_t> out;
     const uint32_t tableSize = 2u + static_cast<uint32_t>(entries.size()) * 12u + 4u;
@@ -164,7 +163,7 @@ nlohmann::json extractJson(const fs::path& filePath) {
 }
 
 void writeSparseClassicTiffBeyond48MiB(const fs::path& path, bool unicodeUserComment) {
-    constexpr uint32_t kIfd0Offset = 52u * 1024u * 1024u; // 52 MiB (> 48 MiB)
+    constexpr uint32_t kIfd0Offset = 52u * 1024u * 1024u;
     constexpr uint64_t kFileSize = 60ULL * 1024ULL * 1024ULL;
 
     std::vector<uint8_t> userCommentBytes;
@@ -252,8 +251,6 @@ void writeSparseClassicTiffBeyond48MiB(const fs::path& path, bool unicodeUserCom
         rationalEntry(0x001F, {{35, 10}}),
     };
 
-    // Reserve IFD0 layout first to compute ExifIFD & GPSIFD offsets.
-    // Include Latin-1 copyright sign (0xA9) to verify UTF-8 sanitization in JSON output.
     const std::string latin1Copyright = std::string("\xA9") + " 2026 Studio";
     auto makeIfd0 = [&](uint32_t exifOff, uint32_t gpsOff) {
         return std::vector<IfdEntrySpec>{
@@ -300,9 +297,9 @@ void writeSparseClassicTiffBeyond48MiB(const fs::path& path, bool unicodeUserCom
 
 void testSparseTiffBeyond48MiB(const TempDir& dir) {
     const fs::path sparsePath = dir.path / "tail_beyond_48m.tif";
-    writeSparseClassicTiffBeyond48MiB(sparsePath, /*unicodeUserComment=*/false);
+    writeSparseClassicTiffBeyond48MiB(sparsePath, false);
 
-    const auto meta = sony2fuji::extractTiffCaptureMetadata(sparsePath, /*includeXmp=*/false);
+    const auto meta = sony2fuji::extractTiffCaptureMetadata(sparsePath, false);
     CHECK(meta.make == "SparseCam", "Make mismatch");
     CHECK(meta.model == "SC-150MP", "Model mismatch");
     CHECK(meta.hasOrientation && meta.orientation == 6, "Orientation mismatch");
@@ -405,12 +402,10 @@ void testSparseTiffBeyond48MiB(const TempDir& dir) {
     CHECK(j.at("GPSDifferential") == "1", "JSON GPSDifferential mismatch");
     CHECK(j.at("GPSHPositioningError") == "35/10", "JSON GPSHPositioningError mismatch");
 
-    // Also verify UNICODE UTF-16 UserComment decoding.
     const fs::path unicodePath = dir.path / "unicode_comment.tif";
-    writeSparseClassicTiffBeyond48MiB(unicodePath, /*unicodeUserComment=*/true);
+    writeSparseClassicTiffBeyond48MiB(unicodePath, true);
     CHECK(extractJson(unicodePath).at("UserComment") == "Hi!", "UNICODE UserComment mismatch");
 
-    // Verify out-of-range (> INT_MAX) finite GPSTimeStamp rationals clamp in double without float-to-int UB.
     const fs::path hugeGpsTsPath = dir.path / "huge_gps_ts.tif";
     {
         const auto probe0 = buildClassicIfdBlock(8, {longEntry(0x8825, 0)});
@@ -431,7 +426,6 @@ void testSparseTiffBeyond48MiB(const TempDir& dir) {
 }
 
 void testBigTiffBeyond48MiBAndContainers(const TempDir& dir) {
-    // 1. BigTIFF (magic 43) with IFD0 & ExifIFD placed at 52 MiB.
     const fs::path bigTiffPath = dir.path / "big_beyond_48m.btf";
     constexpr uint64_t kIfd0 = 52ULL * 1024ULL * 1024ULL;
     constexpr uint64_t kFileSize = 54ULL * 1024ULL * 1024ULL;
@@ -441,7 +435,6 @@ void testBigTiffBeyond48MiBAndContainers(const TempDir& dir) {
     std::vector<uint8_t> block;
     const uint64_t exifOff = kIfd0 + 8 + 2 * 20 + 8;
     const uint64_t serialOff = exifOff + 8 + 1 * 20 + 8;
-    // IFD0: 2 entries (Make inline <=8, ExifIFD pointer)
     pushLE64(block, 2);
     pushLE16(block, 0x010F); pushLE16(block, 2); pushLE64(block, makeStr.size() + 1u);
     {
@@ -451,7 +444,6 @@ void testBigTiffBeyond48MiBAndContainers(const TempDir& dir) {
     }
     pushLE16(block, 0x8769); pushLE16(block, 16); pushLE64(block, 1); pushLE64(block, exifOff);
     pushLE64(block, 0);
-    // ExifIFD: 1 entry (LensSerialNumber out-of-line >8)
     pushLE64(block, 1);
     pushLE16(block, 0xA435); pushLE16(block, 2); pushLE64(block, serialStr.size() + 1u); pushLE64(block, serialOff);
     pushLE64(block, 0);
@@ -477,7 +469,6 @@ void testBigTiffBeyond48MiBAndContainers(const TempDir& dir) {
     CHECK(bigJson.at("Make") == "BigCam", "BigTIFF Make mismatch");
     CHECK(bigJson.at("LensSerialNumber") == "BIG-LENS-42", "BigTIFF LensSerialNumber mismatch");
 
-    // 2. CR3 container with CMT1 (IFD0) + CMT2 (direct ExifIFD) + CMT4 (direct GPS IFD).
     auto box = [](const char type[4], const std::vector<uint8_t>& payload) {
         std::vector<uint8_t> b;
         pushBE32(b, static_cast<uint32_t>(8u + payload.size()));
@@ -520,7 +511,6 @@ void testBigTiffBeyond48MiBAndContainers(const TempDir& dir) {
     CHECK(cr3Json.at("LensSerialNumber") == "CR3-LENS-77", "CR3 LensSerialNumber mismatch");
     CHECK(cr3Json.at("GPSLatitudeRef") == "S" && cr3Json.at("GPSDateStamp") == "2026:01:02", "CR3 GPS mismatch");
 
-    // 3. RAF container wrapping a JPEG with APP1 EXIF.
     const auto exifTiff = [&]() {
         const auto probe0 = buildClassicIfdBlock(8, {asciiEntry(0x010F, "FUJIFILM"), longEntry(0x8769, 0)});
         const uint32_t exifOff = 8u + static_cast<uint32_t>(probe0.size());
@@ -573,7 +563,6 @@ fs::path findRealRawGateDir() {
         fs::path p(envDir);
         if (fs::is_directory(p)) return p;
     }
-    // Check shared cache relative to source tree or parent worktree root.
     const std::vector<fs::path> candidates = {
         fs::path(TEST_REPO_ROOT) / ".cache/shared/raw-gate-2026-12",
         fs::path(TEST_REPO_ROOT).parent_path().parent_path() / "rawtools/.cache/shared/raw-gate-2026-12",
@@ -601,7 +590,6 @@ void testRealLargeRawGateSamples() {
         return;
     }
 
-    // 1. 2471 Pentax K-1 pixel-shift PEF (175.8 MB; SubIFD at ~46.5 MB before ExifIFD)
     const auto pef = extractJson(pefPath);
     CHECK(pef.at("Make") == "RICOH IMAGING COMPANY, LTD.", "2471 Make mismatch");
     CHECK(pef.at("Model") == "PENTAX K-1", "2471 Model mismatch");
@@ -630,7 +618,6 @@ void testRealLargeRawGateSamples() {
     CHECK(pef.at("GPSVersionID").get<std::string>() == std::string("\x02\x03\x00\x00", 4), "2471 GPSVersionID mismatch");
     std::cout << "2471 extracted tags (" << pef.size() << "): " << pef.dump() << "\n";
 
-    // 2. 3900 Phase One IQ4 150MP IIQ (168.4 MB; IFD0 at 168.38 MB, ExifIFD at 168.40 MB)
     const auto iiq = extractJson(iiqPath);
     CHECK(iiq.at("Make") == "Phase One", "3900 Make mismatch");
     CHECK(iiq.at("Model") == "IQ4 150MP", "3900 Model mismatch");
@@ -651,7 +638,7 @@ void testRealLargeRawGateSamples() {
     std::cout << "3900 extracted tags (" << iiq.size() << "): " << iiq.dump() << "\n";
 }
 
-} // namespace
+}
 
 int main() {
     try {

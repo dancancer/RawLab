@@ -18,16 +18,11 @@ import shutil
 import subprocess
 import tempfile
 
-# One ceiling table, in bytes of `spirv-opt -O` output. The default applies to every program not
-# listed; it sits above the largest current program other than photo_compute (photo_local_masks,
-# ~82.5 KB) and well below the pre-#904 chroma program. photo_compute keeps the ceiling it got in
-# 0.17.1. Raise an entry only together with a cold-compile check on an Adreno/Mali device.
 DEFAULT_MAX_OPT_BYTES = 96 * 1024
 MAX_OPT_BYTES = {
     'photo_compute': 256 * 1024,
 }
 
-# Programs whose whole source is a string-literal constant in a GLES .cpp file: name -> (file, constant, stage).
 CPP_LITERAL_PROGRAMS = {
     'analog_upload': ('src/backends/gpu/gles/gles_photo_context.cpp', 'kAnalogUploadShader', 'comp'),
     'analog_readback': ('src/backends/gpu/gles/gles_photo_context.cpp', 'kAnalogReadbackShader', 'comp'),
@@ -42,16 +37,11 @@ CPP_LITERAL_PROGRAMS = {
     'lut3d': ('src/backends/gpu/gles/gles_lut.cpp', 'kComputeShaderSource', 'comp'),
 }
 
-# Filter programs: <prefix constant in the .cpp> + exported filter body + main() literal in the .cpp.
 FILTER_PROGRAMS = {
     'photo_filter': ('src/backends/gpu/gles/gles_photo_context.cpp', 'kGlesFilterPrefix'),
     'denoise': ('src/backends/gpu/gles/gles_denoise.cpp', 'prefix'),
 }
 
-# Every function in lutools/src that turns GLSL into a GL program: name -> (label argument index or None,
-# source argument indices). A call's label (string literal, or an indexed array of string literals) or,
-# without a label, its source constants must name checked programs, and its source argument must be the
-# expression the checked program was built from.
 COMPILE_FUNCTIONS = {
     'makeProgram': (0, (1,)),
     'compileProgram': (0, (1,)),
@@ -60,16 +50,12 @@ COMPILE_FUNCTIONS = {
     'makeGraphicsProgram': (None, (0, 1)),
     'compileHdrGraphicsProgram': (None, (0, 1)),
 }
-# The only functions allowed to hand GLSL text to the driver (glShaderSource / glCreateShaderProgramv); any
-# other such call is a compile path this script would miss.
 SHADER_SOURCE_HELPERS = {
     'src/analog/gpu/gles_analog.cpp': 'compileComputeProgram',
     'src/backends/gpu/gles/gles_hdr_surface.cpp': 'compileHdrGraphicsProgram',
     'src/backends/gpu/gles/gles_photo_surface.cpp': 'makeGraphicsProgram',
     'src/backends/gpu/gles/gles_program_cache.h': 'compileAndLinkComputeProgramCached',
 }
-# Reviewed call sites whose label or source is a variable; each must match exactly once,
-# keyed `file: function(label, source)`.
 VARIABLE_CALLS = {
     'src/backends/gpu/gles/gles_photo_context.cpp: compileAndLinkComputeProgramCached(label, sourceText.c_str())':
         'body of makeProgram(), whose call sites are inventoried',
@@ -82,8 +68,6 @@ VARIABLE_CALLS = {
     'src/backends/gpu/gles/gles_denoise.cpp: compileAndLinkComputeProgramCached(kProgramNames[k], src.c_str())':
         'src is glesEawShaderSource(kernel k); the exporter writes every GlesEawKernel',
 }
-# `#version ... es` preambles that several programs share instead of being one program's source;
-# each must match exactly once.
 SHARED_PREAMBLES = {
     'src/analog/gpu/gles_analog_shaders.h: kGlesAnalogCommonPrefix': 'every analog_* kernel',
     'src/backends/gpu/gles/gles_eaw_shader.h: kCommon': 'every eaw_* kernel (glesEawShaderSource)',
@@ -93,8 +77,6 @@ SHARED_PREAMBLES = {
 SOURCE_SUFFIXES = {'.c', '.cc', '.cpp', '.h', '.hpp', '.inl', '.m', '.mm'}
 STRING_LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 _NON_FUNCTION_KEYWORDS = frozenset({'if', 'for', 'while', 'switch', 'catch'})
-# Owner patterns anchored right before the `#version` string literal (after stripping C/C++ comments):
-# constants/variables yield `name`, functions yield `name()` to match `expression_key()`.
 VERSION_OWNERS = (
     (re.compile(r'\b(\w+)\s*(?:\[[^\]]*\])?\s*=\s*(?:std::string(?:_view)?\s*\(\s*)?\Z'), ''),
     (re.compile(r'\b(\w+)\s*\([^()]*\)\s*(?:(?:const|noexcept)\s*)*\{\s*return\s+(?:std::string(?:_view)?\s*\(\s*)?\Z'),
@@ -142,7 +124,6 @@ def extract_function_body(source: str, signature_prefix: str) -> str:
 
 
 def parse_cpp_string(text: str, pos: int, label: str) -> str:
-    """Concatenate the adjacent C++ string literals (raw or escaped) that start at text[pos]."""
     pieces = []
     while True:
         while pos < len(text) and text[pos].isspace():
@@ -219,7 +200,6 @@ def add_program(programs: dict, name: str, source: str, stage: str, origin) -> N
 
 
 def expression_key(expression: str) -> str:
-    """Whitespace-free source expression without `.c_str()` and call arguments: `f(stage)` -> `f()`."""
     key = re.sub(r'\.c_str\(\)$', '', re.sub(r'\s+', '', expression))
     return re.sub(r'\(.*\)$', '()', key)
 
@@ -239,13 +219,6 @@ def _decode_cpp_escaped(body: str) -> str:
 
 
 def scan_cpp(text: str) -> tuple:
-    """Return `(no_comments, masked, string_literals)` with identical offsets and line numbers.
-
-    - `no_comments`: C/C++ `//` and `/* ... */` comments replaced with spaces (preserving newlines).
-    - `masked`: comments, string literals (ordinary and raw), and char literals replaced with spaces
-      (preserving newlines).
-    - `string_literals`: `(start, end, decoded_text)` for each adjacent-concatenated C++ string literal.
-    """
     no_comments_parts = []
     masked_parts = []
     string_literals = []
@@ -276,7 +249,7 @@ def scan_cpp(text: str) -> tuple:
             else:
                 string_literals.append([start, end, [decoded]])
             between_strings_blank = True
-        else:  # char literal
+        else:
             no_comments_parts.append(token)
             masked_parts.append(_blank_preserving_newlines(token))
             between_strings_blank = False
@@ -290,7 +263,6 @@ def scan_cpp(text: str) -> tuple:
 
 
 def version_owner(before: str):
-    """Name of the constant (`kFoo`) or function (`foo()`) that owns the `#version` literal after `before`."""
     for pattern, suffix in VERSION_OWNERS:
         found = pattern.search(before)
         if found:
@@ -302,7 +274,6 @@ def version_owner(before: str):
 
 
 def call_arguments(no_comments: str, masked: str, pos: int, where: str) -> list:
-    """Top-level arguments, whitespace-collapsed, of the call whose '(' ends just before pos."""
     arguments, depth, start = [], 0, pos
     while pos < len(masked):
         ch = masked[pos]
@@ -323,7 +294,6 @@ def call_arguments(no_comments: str, masked: str, pos: int, where: str) -> list:
 
 
 def string_array(sources: dict, scanned: dict, relative: str, name: str):
-    """Names in `name[...] = {"a", "b"}` (calling file first); None unless every element is a string literal."""
     pattern = re.compile(r'\b' + re.escape(name) + r'\s*\[[^\]]*\]\s*=\s*\{')
     candidates = [relative] + [c for c in sorted(sources) if c != relative]
     for candidate in candidates:
@@ -351,10 +321,6 @@ def enclosing_function(masked: str, pos: int) -> str:
 
 
 def check_inventory(root: Path, programs: dict) -> tuple:
-    """Map every GLES compile path and `#version ... es` source in lutools/src onto `programs`.
-
-    Returns (errors, compile call sites, #version sources).
-    """
     sources = {path.relative_to(root).as_posix(): path.read_text(encoding='utf-8', errors='replace')
                for path in sorted((root / 'src').rglob('*')) if path.suffix in SOURCE_SUFFIXES and path.is_file()}
     scanned = {relative: scan_cpp(text) for relative, text in sources.items() if _INVENTORY_HINT.search(text)}
@@ -376,7 +342,7 @@ def check_inventory(root: Path, programs: dict) -> tuple:
                 shader_source_calls.setdefault(relative, []).append(enclosing_function(masked, match.start()))
                 continue
             if re.search(r'\bGLuint\s+\Z', masked[max(0, match.start() - 400):match.start()]):
-                continue  # the helper's own definition
+                continue
             arguments = call_arguments(no_comments, masked, match.end(), where)
             call_sites += 1
             label_index, source_indices = COMPILE_FUNCTIONS[function]
@@ -464,7 +430,6 @@ def main(argv=None) -> None:
     if not args.validator:
         parser.error('glslangValidator is required for offline GLES validation')
     if not args.spirv_opt:
-        # Homebrew and Vulkan SDK installs put spirv-opt next to glslangValidator.
         sibling = Path(args.validator).with_name('spirv-opt' + ('.exe' if os.name == 'nt' else ''))
         args.spirv_opt = str(sibling) if sibling.is_file() else None
     if not args.spirv_opt:
@@ -478,7 +443,6 @@ def main(argv=None) -> None:
         exported = output / 'exported'
         exported.mkdir()
         subprocess.run([str(exporter), str(exported)], check=True)
-        # name -> (source, shader stage, expression the product passes as its source, or None for filters)
         programs = {}
         for line in (exported / 'programs.tsv').read_text(encoding='utf-8').splitlines():
             name, expression = line.split('\t')
@@ -505,7 +469,6 @@ def main(argv=None) -> None:
             shader.write_text(source_text, encoding='utf-8')
             raw_spv = output / f'{name}.spv'
             opt_spv = output / f'{name}.opt.spv'
-            # Plain ESSL validation first (what the driver front end sees), then the SPIR-V used for sizing.
             for command in ([args.validator, '-S', stage, str(shader)],
                             [args.validator, '-G', '--auto-map-locations', '-S', stage, '-o', str(raw_spv), str(shader)],
                             [args.spirv_opt, '-O', str(raw_spv), '-o', str(opt_spv)]):

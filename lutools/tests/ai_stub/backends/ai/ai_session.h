@@ -116,4 +116,4 @@ public:
     RAWBayerOverride loadHDRBayer(const std::string&, const RAWBayerSource&) { return {}; }
 };
 
-} // namespace sony2fuji::ai
+}

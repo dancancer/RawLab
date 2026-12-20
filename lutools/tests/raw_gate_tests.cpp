@@ -1,6 +1,3 @@
-// 发布门禁：逐个打开 tests/fixtures/raw-gate-samples.json 里的罕见格式与超大 RAW，
-// 走与客户端相同的 C API 会话渲染预览并原尺寸导出 JPEG。样片不入库；未提供样片目录时跳过（77），
-// 提供了目录却缺样片、大小或 SHA-256 不符时判失败，不静默跳过。
 #include "base/sha256.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include <nlohmann/json.hpp>
@@ -86,7 +83,6 @@ struct RemoveOnExit {
     }
 };
 
-// 抽样检查画面不是常数（全黑、全白或未写入）。
 int sampledRange(const unsigned char* pixels, size_t pixelCount, int channels) {
     int lo = 255, hi = 0;
     const size_t step = std::max<size_t>(1, pixelCount / 65536);
@@ -108,7 +104,6 @@ sony2fuji_request baseRequest(const std::string& path) {
     return request;
 }
 
-// 结果攒成一行最后输出：核心库会往 stdout 打印保存提示，逐段输出会把门禁行拆开。
 void runSample(const nlohmann::json& sample, const fs::path& raw, sony2fuji_gpu_mode mode, std::ostringstream& line) {
     line << "RAW_GATE id=" << sample["id"] << " camera=\"" << sample["camera"].get<std::string>() << "\"";
     if (fs::file_size(raw) != sample["bytes"].get<uintmax_t>()) throw GateFailure("sample", "size differs from manifest");
@@ -138,7 +133,6 @@ void runSample(const nlohmann::json& sample, const fs::path& raw, sony2fuji_gpu_
     const auto output = outputDir / ("raw-gate-" + sample["id"].dump() + ".jpg");
     const auto outputPath = output.u8string();
     fs::remove(output);
-    // 导出失败或后续核对抛出时也要删掉临时 JPEG（超大样片单张可达数十 MB）；指定了输出目录则保留供排查。
     const RemoveOnExit cleanup{keepDirectory ? fs::path() : output};
     request = baseRequest(rawPath);
     request.intent = SONY2FUJI_INTENT_FINAL;
@@ -152,7 +146,6 @@ void runSample(const nlohmann::json& sample, const fs::path& raw, sony2fuji_gpu_
     std::unique_ptr<unsigned char, void (*)(void*)> pixels(
         stbi_load(outputPath.c_str(), &width, &height, &channels, 3), stbi_image_free);
     if (!pixels) throw GateFailure("export", "JPEG does not decode");
-    // 原尺寸导出须与预览同宽高比，且像素数接近 raw.pixls.us 登记的百万像素（防止误走半尺寸解码）。
     const double aspect = double(width) / height, previewAspect = double(preview.width) / preview.height;
     const double megapixels = double(width) * height / 1e6;
     const double ratio = megapixels / sample["megapixels"].get<double>();

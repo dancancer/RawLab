@@ -82,7 +82,6 @@ int main() {
         try { (void)serializeEditRecipe(v18AsV17); } catch (const std::invalid_argument&) { v17SerializeRejected=true; }
         require(v17SerializeRejected,"v17 serialization rejects free endpoint X");
 
-        // 已发布的 v17 只放开端点 y：端点 x 内移必须升级到 v18，旧版本不会误读新数据。
         auto v17=v18; v17["schema_version"]=17;
         require(!parseEditRecipe(v17.dump(),recipe,error),"v17 rejects free master endpoint X");
         auto v17Channel=v17; v17Channel["edits"]["tone"]["curve"]["points"]={{0,0.12},{0.5,0.52},{1,0.88}};

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Static guard against HLSL/GLSL/MSL reserved keyword collisions in shared shader bodies."""
 
 from __future__ import annotations
 
@@ -11,18 +10,13 @@ import unittest
 SRC_DIR = Path(__file__).resolve().parents[1] / "src"
 GPU_DIR = SRC_DIR / "backends" / "gpu"
 
-# Keywords across HLSL (cs_5_0), GLSL ES 3.10, and Metal that must never be used
-# as user identifiers in cross-dialect shared shader templates/macros.
 FORBIDDEN_SHADER_IDENTIFIERS = frozenset({
-    # HLSL interpolation / geometry / type / parameter modifiers
     "linear", "centroid", "nointerpolation", "noperspective", "sample",
     "point", "line", "lineadj", "triangle", "triangleadj",
     "in", "out", "inout", "half", "matrix", "vector", "texture", "sampler",
     "snorm", "unorm", "precise", "groupshared", "shared", "uniform",
-    # GLSL ES 3.10 qualifiers / reserved words
     "attribute", "varying", "buffer", "coherent", "restrict", "readonly", "writeonly",
     "flat", "smooth", "patch", "discard", "input", "output", "filter",
-    # Metal address space / shader qualifiers
     "device", "constant", "thread", "threadgroup", "kernel", "vertex", "fragment",
 })
 

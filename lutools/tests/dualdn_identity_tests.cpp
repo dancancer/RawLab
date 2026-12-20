@@ -1,4 +1,3 @@
-// 只在此测试翻译单元包裹真实文件摘要，生产代码不增加计数器或替代读路径。
 #define sha256File realSha256File
 #include "../src/backends/ai/model_sha256.cpp"
 #undef sha256File
@@ -51,7 +50,6 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("rapid preserved-time overwrite reused a cached digest");
             previous = current;
         }
-        // 模型路径常排在 AppData 下；不断打开照片不能使已校验模型的指纹失效。
         std::vector<fs::path> models;
         std::vector<std::string> stamps;
         for (int i = 0; i < 7; ++i) {
@@ -78,7 +76,6 @@ int main(int argc, char** argv) {
             if (sourceIdentityKey(hot.string()) != hotKey || fileReads != before)
                 throw std::runtime_error("Frequently rendered photo was evicted instead of the least recently used photo");
         }
-        // 非 USN 卷 packageStamp() 每帧逐个模型文件调用退路：stat 身份不变时整文件摘要必须只读一次。
         {
             struct FallbackGuard {
                 FallbackGuard() { forceMetadataFallbackForTests(true); }
@@ -138,8 +135,6 @@ int main(int argc, char** argv) {
             std::error_code linkError;
             fs::create_symlink(targetA, link, linkError);
             if (!linkError) {
-                // 退路槽以 canonical 路径为键：先取 targetA 的干净基准摘要（此时槽未受污染），再用满 LRU filler
-                // 逐出该槽，link 查询才会重新整文件哈希，切链钩子获得真实的哈希中途污染窗口。
                 const auto readsBeforeLink = fileReads;
                 const auto clean = sourceMetadataKey(targetA.string());
                 if (fileReads != readsBeforeLink + 1)

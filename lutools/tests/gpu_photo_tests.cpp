@@ -241,7 +241,7 @@ void compareForcedCase(sony2fuji_session* cpuSession, sony2fuji_session* gpuSess
     sony2fuji_release_buffer(&gpu);
 }
 
-} // namespace
+}
 
 int main() {
     const auto* enableGpu = std::getenv("SONY2FUJI_TEST_GPU");
@@ -323,8 +323,6 @@ int main() {
     const auto baseline = baseRequest(pixels, 4, 2);
 
     {
-        // C10/P2-15：带/阶段边界的取消必须以 ProcessingCancelled 逃出 GPU 后端，
-        // 不能被通用 catch 吞成 false（否则 Auto 静默回退 CPU 重跑、Force 误报 GPU 失败）。
         auto cancelRequest = baseline;
         cancelRequest.noise_reduction = 0.4f;
         const auto input = toLinearImage(pixels, 4, 2);
@@ -347,7 +345,6 @@ int main() {
             }, &remaining};
         };
 
-        // 场景 A：首个阶段/带边界即取消——输出尚未发布。
         sony2fuji::ImageData earlyOut;
         bool earlyCancelled = false;
         {
@@ -359,8 +356,6 @@ int main() {
         checkPass(earlyCancelled && earlyOut.pixels.empty(),
               "cancelled photo render escapes the GPU backend instead of reporting a GPU failure");
 
-        // 场景 B：阶段间取消——4096×480 至少跨两个 16 MiB 预算带，第 2 个检查点落在
-        // 首个带/阶段完成之后；取消后复用同一渲染器必须仍然健康（D3D11 不 reset impl_）。
         const std::vector<unsigned char> tallPixels(size_t(4096) * 480 * 3, 96);
         auto tallRequest = baseRequest(tallPixels, 4096, 480);
         tallRequest.noise_reduction = 0.4f;
@@ -453,7 +448,6 @@ int main() {
     sony2fuji_gpu_config config{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(config), SONY2FUJI_GPU_FORCE};
     sony2fuji_session_set_gpu_config(forced, &config);
     {
-        // 旧版降噪是固定 3x3 像素邻域：GPU 默认预览须在源分辨率执行，结果与导出一致。
         std::vector<unsigned char> detail(16 * 16 * 3);
         for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x) for (int c = 0; c < 3; ++c)
             detail[(y * 16 + x) * 3 + c] = static_cast<unsigned char>((x * 37 + y * 19 + c * 23) % 220 + 10);
@@ -521,7 +515,6 @@ int main() {
             request.target_height = preview ? 65 : 257;
             request.contrast = 1.15f; request.saturation = 0.85f;
             request.shadows = 0.2f; request.highlights = -0.25f;
-            // Include both the unsharpened early-resize guard and the detail/effects ordering.
             request.sharpening = withLUT ? 0.7f : 0;
             compareForcedCase(session, forced, request, "photo effects " + std::to_string(index) +
                 (withLUT ? " with LUT" : " neutral") + (preview ? " resized preview" : " native final"));
@@ -601,8 +594,6 @@ int main() {
     }
     compareForcedCase(session, forced, baseline, "HSL reset restores the existing GPU path");
 
-    // Tone Curve v2 Force GPU parity checks: unpinned endpoints, Luminosity mode (including gamut clamp),
-    // 4-band parametric curve, independent R/G/B channel curves, and exact identity bypass.
     {
         std::vector<unsigned char> vividPixels = {
             0, 0, 0,
@@ -629,7 +620,6 @@ int main() {
         v2.parametric.split_midtone = 0.50f;
         v2.parametric.split_highlight = 0.75f;
 
-        // Unpinned endpoints + parametric + RGB channels
         v2.curves[0].mode = SONY2FUJI_CURVE_CUSTOM;
         v2.curves[0].count = 3;
         v2.curves[0].points[0] = {0.0, 0.12};
@@ -661,7 +651,6 @@ int main() {
         }
         compareForcedCase(session, forced, v2Req, "Tone curve v2 Luminosity mode + gamut clamp + R/B channels");
 
-        // Combined Tone Curve v2 + Color Grading v2 (zone luminance + global + blending + balance) on CPU vs GPU
         sony2fuji_color_grading_v2_config gv2{};
         gv2.version = SONY2FUJI_COLOR_GRADING_V2_CONFIG_VERSION;
         gv2.struct_size = sizeof(gv2);
@@ -685,7 +674,6 @@ int main() {
             sony2fuji_session_set_color_grading_v2(target, &resetGv2);
         }
 
-        // Exact zero-value bypass with out-of-range working residuals (<0 and >1)
         sony2fuji::ImageData residualInput(4, 1);
         residualInput.pixels = {
             {-0.2f, 0.5f, 1.3f},
@@ -729,7 +717,6 @@ int main() {
         }
         const auto srgbLutPath = makePhotoLUT("sRGB", "Display");
         {
-            // makePhotoLUT writes FLog header unless overridden; write an explicit sRGB LUT for BasicV3 parity.
             std::ofstream file(srgbLutPath);
             file << "# Gamma: sRGB to sRGB\n# Gamut: ITUR BT709 to ITUR BT709\n"
                  << "LUT_3D_SIZE 2\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n";
@@ -754,7 +741,6 @@ int main() {
                 std::string("BasicV3 GPU vs CPU ") + (preview ? "PREVIEW" : "FINAL"));
         }
 
-        // Combined BasicV3 + Tone Curve v2 + Color Grading v2 GPU vs CPU parity
         sony2fuji_tone_curve_set_v2_config v2{};
         v2.version = SONY2FUJI_TONE_CURVE_SET_V2_CONFIG_VERSION;
         v2.struct_size = sizeof(v2);
@@ -805,7 +791,6 @@ int main() {
         compareForcedCase(session, forced, v3Req,
             "Combined BasicV3 + Tone Curve v2 (Luminosity + Parametric + R) + Color Grading v2 GPU vs CPU");
 
-        // Prove CPU master-recipe fusion path (applyPostLookStages) actively applies v2 grading and parametric/luminosity curves
         auto renderCpu = [&](sony2fuji_session* s) {
             sony2fuji_buffer buf{};
             checkPass(sony2fuji_process(s, &v3Req, &buf) == SONY2FUJI_STATUS_OK, "CPU BasicV3 fusion render succeeds");
@@ -816,7 +801,6 @@ int main() {
         };
         const auto cpuFullV2 = renderCpu(session);
 
-        // V1-equivalent grading (drops global, zone luminance, blending!=50, balance!=0) must differ on CPU
         auto gv1Equiv = gv2;
         gv1Equiv.shadows_luminance = gv1Equiv.midtones_luminance = gv1Equiv.highlights_luminance = 0.0f;
         gv1Equiv.global_hue = gv1Equiv.global_saturation = gv1Equiv.global_luminance = 0.0f;
@@ -828,7 +812,6 @@ int main() {
         checkPass(cpuFullV2 != cpuV1Grading,
             "BasicV3 CPU fusion path applies v2 5-zone Color Grading (global/luminance/blending/balance)");
 
-        // Restoring full gv2 but disabling parametric + luminosity must differ on CPU
         checkPass(sony2fuji_session_set_color_grading_v2(session, &gv2) == SONY2FUJI_STATUS_OK,
             "restore v2 grading setter");
         auto v2NoParamNoLum = v2;
@@ -841,7 +824,6 @@ int main() {
         checkPass(cpuFullV2 != cpuNoParamNoLum,
             "BasicV3 CPU fusion path applies Parametric + Luminosity Tone Curve v2");
 
-        // Restore full v2 curves (RGB mode) and compare GPU vs CPU
         v2.apply_to_luminosity = 0;
         for (auto* target : {session, forced}) {
             checkPass(sony2fuji_session_set_tone_curves_v2(target, &v2) == SONY2FUJI_STATUS_OK,
@@ -878,7 +860,6 @@ int main() {
 
 #if defined(SONY2FUJI_ENABLE_METAL)
     {
-        // T1-A: Metal 全驻留 + 单 CommandBuffer + 视口源缓存与 GPU 源缓冲跨滑杆复用。
         const std::string rawFixture =
             (std::filesystem::path(__FILE__).parent_path() / "fixtures" / "bayer-demosaic.dng").u8string();
         sony2fuji::Pipeline gpuPipe;
@@ -953,7 +934,6 @@ int main() {
         checkPass(gpuPipe.metalCommandBuffers() == 1,
             "T1-A full-stack incl. Halation+Bloom+Texture+SharpenV2+Effects commits exactly 1 MTLCommandBuffer");
 
-        // 模拟滑杆拖动：改曝光、对比度、光晕与暗角，不重算视口降采样、不重传 GPU 源缓冲，仅 +1 CommandBuffer。
         rp.exposureEV = 0.7f;
         rp.contrast = 1.2f;
         fo.halationAmount = 55.0f;
@@ -978,7 +958,6 @@ int main() {
         checkPass(gpuPipe.metalCommandBuffers() == 2,
             "T1-A slider edit commits exactly 1 additional MTLCommandBuffer");
 
-        // 叠加 Dehaze + Clarity：保持零额外源上传，零拷贝 Unified Memory 分析且缓存 DehazeAnalysis。
         atm.dehaze = 0.45f;
         atm.clarity = 0.35f;
         for (auto* p : {&gpuPipe, &cpuPipe}) p->setAtmosphere(atm);
@@ -1001,7 +980,6 @@ int main() {
         checkPass(gpuPipe.process(rp, &gpuOut4) == sony2fuji::RenderStatus::Ok && gpuPipe.dehazeAnalysisBuilds() == 1,
             "T1-A Dehaze slider tweak reuses DehazeAnalysis cache on resident Metal path");
 
-        // 视口尺寸变化必须干净失效并重建视口缓存与 GPU 源缓冲。
         rp.previewLongEdge = 16;
         sony2fuji::OwnedPixelBuffer gpuOut5, cpuOut5;
         checkPass(gpuPipe.process(rp, &gpuOut5) == sony2fuji::RenderStatus::Ok &&
@@ -1012,8 +990,6 @@ int main() {
             "T1-A viewport size change invalidates and rebuilds viewport & Metal source caches (maxDiff=" +
                 std::to_string(diff5) + ")");
 
-        // B1 回归：interactivePreview=true + viewportPreview=true + BasicV3 (highlights/shadows!=0) 且
-        // previewLongEdge 恰好等于 half-size RAW 长边（64px for 128x96），走 gpuSourceIsFullRaw 分支不得报 ProcessingError。
         {
             sony2fuji::Pipeline b1Cpu, b1Auto, b1Force;
             b1Cpu.setGpuConfig(sony2fuji::GpuMode::Off);
@@ -1053,7 +1029,6 @@ int main() {
                     std::to_string(b1DiffAuto) + ", force=" + std::to_string(b1DiffForce) + ")");
         }
 
-        // B2 回归：Final 导出与 Raw->Buffer 切图必须回收 Metal 源缓冲与工作区，避免百 MB 级常驻泄漏。
         {
             checkPass(gpuPipe.metalSourceCacheBytes() > 0 && gpuPipe.metalWorkspaceBytes() > 0,
                 "B2 preview render populates Metal source cache and workspace before export");
@@ -1070,7 +1045,6 @@ int main() {
             checkPass(gpuPipe.metalSourceCacheBytes() == 0 && gpuPipe.metalWorkspaceBytes() == 0,
                 "B2 Final export reclaims Metal source cache and workspace buffers");
 
-            // 切回 Preview 再次驻留，然后切换为 Buffer 输入：前一张 RAW 缓存与 Metal 源/工作区须同步回收。
             sony2fuji::OwnedPixelBuffer prevAgainOut;
             checkPass(gpuPipe.process(rp, &prevAgainOut) == sony2fuji::RenderStatus::Ok &&
                       gpuPipe.metalSourceCacheBytes() > 0 && gpuPipe.metalWorkspaceBytes() > 0,
@@ -1092,7 +1066,6 @@ int main() {
             sony2fuji::OwnedPixelBuffer bufOut;
             checkPass(gpuPipe.process(bufRp, &bufOut) == sony2fuji::RenderStatus::Ok,
                 "B2 switching RAW session to Buffer input succeeds");
-            // 再次切回原 RAW 必须重新解码（证明切到 Buffer 时已释放旧 RAW 缓存）。
             sony2fuji::OwnedPixelBuffer rawAfterSwitchOut;
             checkPass(gpuPipe.process(rp, &rawAfterSwitchOut) == sony2fuji::RenderStatus::Ok &&
                       gpuPipe.rawDecodeCount() == decodesBeforeSwitch + 1,
@@ -1101,8 +1074,6 @@ int main() {
     }
 #endif
     {
-        // GPU Dehaze 必须复用 Pipeline::dehazeAnalysis_ 缓存：仅改 dehaze 强度或后段对比度不重算暗通道分析，
-        // 改变前段曝光时才失效重建，且与 CPU 输出误差在 2/255 内。
         constexpr uint32_t kW = 64, kH = 48;
         std::vector<unsigned char> hazePixels(size_t(kW) * kH * 3);
         for (uint32_t y = 0; y < kH; ++y) {

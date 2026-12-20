@@ -126,7 +126,6 @@ CIImage* decodeHDR(NSData* data) HDR_AVAILABLE {
         CFRelease(source);
         return result;
     }
-    // 默认读取只返回 SDR 底图，HDR 主图必须显式展开增益图。
     return [CIImage imageWithData:data options:@{kCIImageApplyOrientationProperty: @YES, kCIImageExpandToHDR: @YES}];
 }
 
@@ -249,7 +248,7 @@ void inspectExternal(const char* path) HDR_AVAILABLE {
     require(headroom > 1 && meanDifference > 0.001, "external gain map did not produce a distinct HDR representation");
 }
 
-} // namespace
+}
 
 #if RAWLAB_HDR_DEVICE_APP
 int rawlabHDRCodecMain(int argc, const char* argv[]) {

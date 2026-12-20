@@ -1,6 +1,3 @@
-# -*- coding: utf-8 -*-
-"""Compile the production RAII blocks without stubbing unrelated render APIs."""
-
 from pathlib import Path
 import sys
 

@@ -27,9 +27,8 @@ namespace {
 thread_local size_t failAllocationBytes = 0;
 int injectedAllocations = 0;
 
-} // namespace
+}
 
-// 仅在此独立测试可执行文件内按目标字节数注入分配异常，验证 RAII 异常路径恢复。
 void* operator new(std::size_t size) {
     if (failAllocationBytes != 0 && size == failAllocationBytes) {
         failAllocationBytes = 0;
@@ -48,7 +47,6 @@ void operator delete(void* value, std::size_t) noexcept { std::free(value); }
 void operator delete[](void* value, std::size_t) noexcept { std::free(value); }
 
 #ifdef SONY2FUJI_FAKE_EGL_GLES
-// 宿主机无 EGL/GLES 运行时时使用替身，仅验证上下文绑定/恢复与单线程归属约束，不代表真机 GLES 硬件验证。
 namespace {
 
 struct FakeContextData {
@@ -77,7 +75,6 @@ struct FakeEglDriver {
     bool failTexImage3D = false;
     bool failUnmap = false;
     size_t dispatchCount = 0;
-    // 非零时让第 N 次派发返回 GL 错误，用于瓦片级失败注入。
     size_t failDispatchAfter = 0;
     EGLContext lastDeletedResourceContext = EGL_NO_CONTEXT;
 };
@@ -112,7 +109,7 @@ FakeContextData* activeContext() {
     return it == drv.contexts.end() ? nullptr : &it->second;
 }
 
-} // namespace
+}
 
 extern "C" {
 
@@ -504,8 +501,8 @@ void glDispatchCompute(GLuint, GLuint, GLuint) {
 
 void glMemoryBarrier(GLbitfield) {}
 
-} // extern "C"
-#endif // SONY2FUJI_FAKE_EGL_GLES
+}
+#endif
 
 namespace {
 
@@ -641,7 +638,7 @@ void requireImagesClose(const ImageData& a, const ImageData& b, float tol, const
     require(maxDiff <= tol, label);
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     using namespace sony2fuji;
@@ -654,10 +651,8 @@ int main(int argc, char** argv) {
     const ImageData source = makeTestImage(64, 8);
     ImageData cpuRef = source;
     require(applyLUTWithConfig(lut3, cpuRef, {GpuMode::Off}) == ErrorCode::Success, "CPU reference render");
-    // 调用方 API 选择：桌面 EGL 与 FAKE 替身优先桌面 GL API，保持 API 恢复断言的区分度。
     // Android libEGL 不提供 EGL_OPENGL_API，绑定返回 EGL_FALSE+EGL_BAD_PARAMETER；按 EGL 规范
     // 回落为显式选择 GLES API（真机线程默认客户端 API 即 ES，此绑定等价且不破坏恢复语义）。
-    // 其他错误码仍视为硬失败，避免静默降级造成真机假绿。
     if (eglBindAPI(EGL_OPENGL_API) != EGL_TRUE) {
         require(eglGetError() == EGL_BAD_PARAMETER && eglBindAPI(EGL_OPENGL_ES_API) == EGL_TRUE,
                 "start initialization with desktop GL API selected (GLES API fallback on libEGL)");
@@ -692,7 +687,6 @@ int main(int argc, char** argv) {
 
     if (initRetryMode) {
 #ifdef SONY2FUJI_FAKE_EGL_GLES
-        // G-N3：瞬时初始化失败不得被永久缓存——故障窗口过后的下一次调用必须重试初始化。
         driver().minorVersion = 0;
         ImageData first = source;
         require(applyLUTWithConfig(lut3, first, {GpuMode::Force}) == ErrorCode::Unsupported,
@@ -705,7 +699,7 @@ int main(int argc, char** argv) {
         requireImagesClose(cpuRef, automatic, 1e-6f, "Auto CPU fallback during fault matches reference");
 
         const auto failedContexts = driver().contexts.size();
-        driver().minorVersion = 1;  // 故障窗口过去
+        driver().minorVersion = 1;
         ImageData second = source;
         require(applyLUTWithConfig(lut3, second, {GpuMode::Force}) == ErrorCode::Success,
                 "second Force retries init instead of returning the cached failure");
@@ -723,7 +717,6 @@ int main(int argc, char** argv) {
 #endif
     }
 
-    // 1. 无当前上下文的调用线程：首次初始化 + 执行后必须解绑回 EGL_NO_CONTEXT。
     {
         const auto before = captureEglState();
         require(before.context == EGL_NO_CONTEXT, "initial thread has EGL_NO_CONTEXT");
@@ -742,7 +735,6 @@ int main(int argc, char** argv) {
         requireSameState(before, after, "unbound thread EGL display/surfaces/API restored");
     }
 
-    // 1a. 自定义输入域：归一化仍走暂存拷贝（CPU 回退可见原始像素），输出与 CPU 参考一致。
     {
         auto domainLut = makeTestLut(3, "DOMAIN_MIN 0.15 0.2 0.1\nDOMAIN_MAX 0.85 0.8 0.9\n");
         ImageData domainForced = source;
@@ -756,12 +748,9 @@ int main(int argc, char** argv) {
     }
 
 #ifdef SONY2FUJI_FAKE_EGL_GLES
-    // 1b. 单位域多瓦片失败语义：瓦片只有在完整成功后才提交回写；Auto 回退只补未提交
-    // 尾部（不二次套 LUT），未提交任何瓦片的 Force 失败不留痕（含越界源像素）。
-    // fake 上限：1024 组 × 256 线程 = 262144 px/瓦片。
     {
         constexpr size_t kTilePixels = 262144;
-        ImageData multi(static_cast<int>(kTilePixels + 5), 1);  // 不可整除的尾块
+        ImageData multi(static_cast<int>(kTilePixels + 5), 1);
         for (size_t i = 0; i < multi.pixels.size(); ++i) {
             const float a = float((i * 37 + 11) % 100) / 100;
             multi.pixels[i] = RGB(i == 0 ? 1.7f : a, i == 1 ? -0.3f : 1 - a, a * 0.5f);
@@ -771,7 +760,6 @@ int main(int argc, char** argv) {
         require(applyLUTWithConfig(unitLut, multiRef, {GpuMode::Off}) == ErrorCode::Success,
                 "Unit-domain multi-tile CPU reference renders");
 
-        // Force：第 2 块派发失败——首块已提交，尾部必须原样未写。
         driver().dispatchCount = 0;
         driver().failDispatchAfter = 2;
         ImageData multiForced = multi;
@@ -793,7 +781,6 @@ int main(int argc, char** argv) {
         }
         require(headCommitted, "Committed first tile matches CPU reference");
 
-        // Auto：同一故障——已提交头部 + CPU 补齐尾部，整图仍等于 CPU 参考（无二次 LUT）。
         driver().dispatchCount = 0;
         driver().failDispatchAfter = 2;
         ImageData multiAuto = multi;
@@ -803,7 +790,6 @@ int main(int argc, char** argv) {
         requireImagesClose(multiRef, multiAuto, 2e-5f,
                            "Unit-domain Auto fallback recomputes only the uncommitted tail");
 
-        // Force：unmap 失败发生在提交之前——整图逐位原样，越界像素未被原地钳制。
         ImageData unmapped = multi;
         require(applyLUTWithConfig(unitLut, unmapped, {GpuMode::Force}) == ErrorCode::Success,
                 "Unit-domain Force succeeds without faults");
@@ -820,7 +806,6 @@ int main(int argc, char** argv) {
         }
         require(unmapUntouched, "Force failure before first commit leaves source pixels untouched");
 
-        // 提交水位契约：第 2 块失败后 completedPixels 恰为首块整块像素数。
         ImageData marked = multi;
         driver().dispatchCount = 0;
         driver().failDispatchAfter = 2;
@@ -830,9 +815,8 @@ int main(int argc, char** argv) {
         require(glesFailed && glesCompleted == kTilePixels,
                 "applyLutGles reports the committed watermark on mid-tile failure");
     }
-#endif // SONY2FUJI_FAKE_EGL_GLES
+#endif
 
-    // 2. 调用线程已有独立 draw/read surface 的 EGLContext：正常路径与提前失败路径都恢复原上下文。
     {
         CallerEglScope caller;
         require(caller.initialize(), "create caller EGL context with distinct draw/read surfaces");
@@ -858,13 +842,11 @@ int main(int argc, char** argv) {
         requireSameState(before, captureEglState(),
                          "eglGetCurrentContext restored after Auto success");
 
-        // 提前返回失败路径（空像素输入直接走 applyLutGles 内部 pixel_count == 0 分支）。
         ImageData empty;
         require(!applyLutGles(*lut3, empty), "applyLutGles rejects empty image");
         requireSameState(before, captureEglState(),
                          "eglGetCurrentContext restored on early return inside applyLutGles");
 
-        // 异常路径：在 Binding 已切到 GlesContext 后，createLutTexture 分配抛出 std::bad_alloc。
         ImageData throwing = source;
         injectedAllocations = 0;
         failAllocationBytes = static_cast<size_t>(5 * 5 * 5) * 4 * sizeof(float);
@@ -881,7 +863,6 @@ int main(int argc, char** argv) {
                          "RAII Binding restores caller EGL context on exception unwind");
 
 #ifdef SONY2FUJI_FAKE_EGL_GLES
-        // eglMakeCurrent 失败路径（bound == false）：不得破坏调用方原本已绑定的上下文。
         driver().failNextMakeCurrent = true;
         ImageData bindFail = source;
         require(applyLUTWithConfig(lut3, bindFail, {GpuMode::Force}) == ErrorCode::ProcessingError,
@@ -889,7 +870,6 @@ int main(int argc, char** argv) {
         requireSameState(before, captureEglState(),
                          "failed Binding leaves caller EGL context untouched");
 
-        // 纹理创建 GL 错误与 unmap 失败路径：保持原有错误码并恢复调用方上下文。
         driver().failTexImage3D = true;
         ImageData texFail = source;
         require(applyLUTWithConfig(lut3, texFail, {GpuMode::Force}) == ErrorCode::ProcessingError,
@@ -912,7 +892,6 @@ int main(int argc, char** argv) {
 #endif
     }
 
-    // 3. 无上下文线程上的异常路径，以及跨线程复用单例 GlesContext（若前序线程未解绑则会触发 EGL_BAD_ACCESS）。
     {
         require(eglGetCurrentContext() == EGL_NO_CONTEXT, "caller scope cleaned up to EGL_NO_CONTEXT");
         ImageData throwing = source;

@@ -41,8 +41,6 @@
 
 using namespace sony2fuji;
 
-// 在测试侧注入归档失败：代理把消息转给真实的 Metal 对象，只让指定的一步失败，
-// 管线仍由真实设备创建，所以能验证"归档失败时管线照样可用"。生产代码里没有钩子。
 static NSString* const kInjectedArchiveFaultDomain = @"RawLabInjectedArchiveFault";
 
 static NSError* injectedArchiveFault(NSInteger code, NSString* what) {
@@ -186,7 +184,6 @@ static MTLComputePipelineDescriptor* unwrapProxyBinaryArchives(MTLComputePipelin
 }
 @end
 
-// Minimal mock Metal objects for GPU-independent archive key origin-wiring and pruning tests.
 @interface RawLabOriginMockArch : NSObject
 @property (nonatomic, copy) NSString* name;
 @end
@@ -296,8 +293,6 @@ ImageData makeTestFloatImage(int width, int height) {
     return img;
 }
 void testLazyOptionalMetalLibraryLoading() {
-    // Must run before any spatial/effects/dcp/filmOptics GPU pass in this process so cold startup
-    // behavior on default RAW open is verified: only photo_core should compile on a neutral render.
     const PhotoGpuCapabilities baseCaps = queryMetalPhotoCapabilities(64u, 64u);
     require(baseCaps.compiled && baseCaps.ready, "Core Metal photo capabilities must be ready");
     require(MetalPhotoRenderer::loadedLibraryMask() == kMetalLibCore,
@@ -376,7 +371,6 @@ struct EnvVarGuard {
 struct TempArchiveDirGuard {
     std::filesystem::path dir;
     explicit TempArchiveDirGuard(const std::string& tag) {
-        // 带进程号：同一台机器上多个工作树同时跑本测试时不会共用目录。
         dir = std::filesystem::temp_directory_path() /
             ("rawlab_wave3a_metal_arch_" + std::to_string(getpid()) + "_" + tag);
         std::error_code ec;
@@ -428,7 +422,6 @@ void testZeroCopyRawCacheAndGpuFields(const std::string& rawPath) {
     std::cout << "Wave3A BasicToneV3Field zero-copy GPU parity maxDiff=" << btDiff1 << " DN\n";
     require(btDiff1 <= 2, "BasicToneV3Field GPU/CPU parity <= 2 DN");
 
-    // Drag exposureEV: BasicToneV3Field base stays cached on GPU (buildCount remains 1).
     rp.exposureEV = -0.85f;
     OwnedPixelBuffer gpuOut2, cpuOut2;
     require(gpuPipe.process(rp, &gpuOut2) == RenderStatus::Ok, "GPU BasicV3 exposure drag");
@@ -438,7 +431,6 @@ void testZeroCopyRawCacheAndGpuFields(const std::string& rawPath) {
         std::to_string(gpuPipe.basicToneFieldBuildCount()) + ")");
     require(maxBufferDiff(gpuOut2, cpuOut2) <= 2, "Exposure-derived BasicToneV3Field <= 2 DN");
 
-    // GPU Dehaze + Clarity in one command buffer without mid-pipeline readbacks/flushes.
     require(gpuPipe.setAtmosphere(AtmosphereOptions{0.65f, 0.55f, 0.0f}) == RenderStatus::Ok, "setAtmo");
     require(cpuPipe.setAtmosphere(AtmosphereOptions{0.65f, 0.55f, 0.0f}) == RenderStatus::Ok, "cpu setAtmo");
     const uint64_t cmdBeforeAtmo = gpuPipe.metalCommandBuffers();
@@ -453,7 +445,6 @@ void testZeroCopyRawCacheAndGpuFields(const std::string& rawPath) {
     std::cout << "Wave3A Dehaze+Clarity resident Metal parity maxDiff=" << atmoDiff1 << " DN\n";
     require(atmoDiff1 <= 2, "Dehaze+Clarity GPU/CPU parity <= 2 DN");
 
-    // Clarity-only drag reuses BOTH DehazeAnalysis & ClarityField on GPU.
     require(gpuPipe.setAtmosphere(AtmosphereOptions{0.25f, 0.55f, 0.0f}) == RenderStatus::Ok, "setAtmo 2");
     require(cpuPipe.setAtmosphere(AtmosphereOptions{0.25f, 0.55f, 0.0f}) == RenderStatus::Ok, "cpu setAtmo 2");
     OwnedPixelBuffer gpuAtmo2, cpuAtmo2;
@@ -463,7 +454,6 @@ void testZeroCopyRawCacheAndGpuFields(const std::string& rawPath) {
         "Clarity-only slider drag reuses both Dehaze & Clarity GPU caches");
     require(maxBufferDiff(gpuAtmo2, cpuAtmo2) <= 2, "Reused Dehaze+Clarity <= 2 DN");
 
-    // Dehaze drag reuses DehazeAnalysis (1) and invalidates ClarityField (2, since dehaze precedes clarity).
     require(gpuPipe.setAtmosphere(AtmosphereOptions{0.25f, 0.80f, 0.0f}) == RenderStatus::Ok, "setAtmo 3");
     require(cpuPipe.setAtmosphere(AtmosphereOptions{0.25f, 0.80f, 0.0f}) == RenderStatus::Ok, "cpu setAtmo 3");
     OwnedPixelBuffer gpuAtmo3, cpuAtmo3;
@@ -473,7 +463,6 @@ void testZeroCopyRawCacheAndGpuFields(const std::string& rawPath) {
         "Dehaze drag reuses DehazeAnalysis (1) and rebuilds ClarityField (2)");
     require(maxBufferDiff(gpuAtmo3, cpuAtmo3) <= 2, "Dehaze drag Clarity rebuild <= 2 DN");
 
-    // Unaligned ImageData span falls back cleanly without zero-copy and produces identical result.
     ImageData src = makeTestFloatImage(64, 48);
     MetalPhotoRenderer renderer;
     RenderParams rpBuf;
@@ -512,8 +501,6 @@ void testFusedMetalChromaDenoise() {
         require(renderer.commandBufferCount() == cmdsBefore + 1,
             "Fused Metal chroma denoise used exactly 1 MTLCommandBuffer (mode=" + std::to_string(mode) + ")");
 
-        // Obtain exact GPU pre-chroma display-sRGB input by rendering bypass on the same MetalPhotoRenderer,
-        // then run CPU applyChromaDenoiseWorking on that exact image so the parity test isolates chromaDenoise!
         RenderParams rpBypass;
         rpBypass.inputType = RenderInputType::Buffer;
         rpBypass.intent = RenderIntent::Final;
@@ -533,9 +520,6 @@ void testFusedMetalChromaDenoise() {
     }
 }
 
-// #936：宽于约 7476 px 的图，guided 暂存按 16 MiB 只放得下不足 2×halo 行，分条却按带 halo 的行数读写，
-// 越过缓冲末尾后同一输入每次结果都不同。用高噪声宽图确认两次结果逐字节一致且与 CPU 一致。
-// 底色不能是中性灰：越界读回 0 时（如开启 shader validation）色度被清零，在灰底上恰好像“降噪干净”。
 void testFusedMetalChromaDenoiseWideImageIsDeterministic() {
     constexpr int kWidth = 8192;
     constexpr int kHeight = 160;
@@ -574,7 +558,6 @@ void testFusedMetalChromaDenoiseWideImageIsDeterministic() {
         const float maxDiff = maxImageFloatDiff(first, cpuOut);
         std::cout << "Wave3A Fused Metal ChromaDenoise wide " << kWidth << "x" << kHeight << " mode=" << mode
                   << " float maxDiff=" << maxDiff << '\n';
-        // 滤波真正生效时 GPU 与 OpenCV guided 的浮点差约 3e-3（窄图同样如此，与本缺陷无关），沿用 GLES 色度对照的 5e-3。
         require(maxDiff <= 5e-3f, "Wide fused Metal chroma denoise float parity <= 5e-3 (got " +
             std::to_string(maxDiff) + ")");
     }
@@ -584,7 +567,6 @@ void testMetalGeometrySharpenAndDirectReadback() {
     ImageData input = makeTestFloatImage(120, 90);
     MetalPhotoRenderer renderer;
 
-    // 1. Identity geometry bypass parity <= 1e-5
     RenderParams bypassRp;
     bypassRp.inputType = RenderInputType::Buffer;
     bypassRp.intent = RenderIntent::Final;
@@ -601,7 +583,6 @@ void testMetalGeometrySharpenAndDirectReadback() {
     std::cout << "Wave3A Metal Geometry bypass maxDiff=" << geomBypassDiff << '\n';
     require(geomBypassDiff <= 1e-5f, "Bypass matches <= 1e-5");
 
-    // 2. Non-trivial geometry (rotate + flip + crop + straighten + perspective) float parity <= 4e-5
     GeometryOptions geom;
     geom.crop_x = 0.1f;
     geom.crop_y = 0.125f;
@@ -633,7 +614,6 @@ void testMetalGeometrySharpenAndDirectReadback() {
     require(geomFloatDiff <= 4e-5f,
         "Metal geometry float parity <= 4e-5 (got " + std::to_string(geomFloatDiff) + ")");
 
-    // 3. Full Pipeline Force with Geometry + OutputSharpening::Standard + TPDF RGB8/RGBA8 direct readback
     std::vector<uint8_t> srcBytes(static_cast<size_t>(input.width) * input.height * 3u);
     for (size_t i = 0; i < input.pixels.size(); ++i) {
         srcBytes[i * 3 + 0] = static_cast<uint8_t>(std::lround(std::clamp(input.pixels[i].r, 0.0f, 1.0f) * 255.0f));
@@ -697,7 +677,6 @@ std::string describeArchiveState(const MetalLibraryLoadResult& loaded) {
     return text;
 }
 
-// 归档失败时管线必须照样能算：探针核函数把每个元素加 1。
 void requireProbeComputes(id<MTLDevice> device, id<MTLComputePipelineState> pipeline, const std::string& label) {
     constexpr NSUInteger count = 64;
     id<MTLBuffer> buffer = [device newBufferWithLength:count * sizeof(float) options:MTLResourceStorageModeShared];
@@ -737,9 +716,6 @@ struct ArchiveRoundTripReport {
     std::string state;
 };
 
-// 真实 Apple GPU：创建 → 加入管线 → 写盘 → 再从磁盘加载，每一步都必须成功。
-// 虚拟化显卡：任何一步都可以失败，但降级必须干净——失败步骤有记录、管线照样能算、
-// 归档路径上不留文件、commitMetalBinaryArchive 只返回 false。
 ArchiveRoundTripReport runArchiveRoundTrip(id<MTLDevice> realDevice, ArchivePolicy policy, ArchiveFault fault,
     const std::string& tag) {
     TempArchiveDirGuard tempDir(tag);
@@ -819,7 +795,6 @@ ArchiveRoundTripReport runArchiveRoundTrip(id<MTLDevice> realDevice, ArchivePoli
     return {MetalArchiveStep::None, secondState};
 }
 
-// 能力判断本身的单元测试：已知设备名和虚拟机信号的组合。
 void testVirtualizedMetalDeviceClassification() {
     using rawlabtest::isVirtualizedMetalDevice;
     require(isVirtualizedMetalDevice("Apple Paravirtual device", true),
@@ -836,20 +811,18 @@ void testVirtualizedMetalDeviceClassification() {
     }
 }
 
-// 在本机真实设备上注入每一步失败：真实 GPU 的判定必须变红，虚拟设备的判定必须报告干净降级。
 void testInjectedArchiveFaultsDegradeCleanly(id<MTLDevice> device, bool virtualDevice) {
     struct FaultCase {
         ArchiveFault fault;
         MetalArchiveStep step;
         const char* tag;
-        NSString* errorDomain;  // nil：该步骤没有 NSError
+        NSString* errorDomain;
     };
     const FaultCase cases[] = {
         {ArchiveFault::Create, MetalArchiveStep::Create, "fault-create", kInjectedArchiveFaultDomain},
         {ArchiveFault::ResolveUrl, MetalArchiveStep::ResolveUrl, "fault-url", nil},
         {ArchiveFault::AddFunctions, MetalArchiveStep::AddFunctions, "fault-add", kInjectedArchiveFaultDomain},
         {ArchiveFault::Serialize, MetalArchiveStep::Serialize, "fault-serialize", kInjectedArchiveFaultDomain},
-        // 真实失败而非注入：归档目录被同名普通文件占住。
         {ArchiveFault::DirectoryIsFile, MetalArchiveStep::Serialize, "fault-dir-is-file", NSPOSIXErrorDomain},
     };
     for (const auto& c : cases) {
@@ -862,7 +835,6 @@ void testInjectedArchiveFaultsDegradeCleanly(id<MTLDevice> device, bool virtualD
         }
         require(!strictFailure.empty(),
             std::string(c.tag) + ": injected archive failure must fail the real-GPU round trip");
-        // 虚拟化显卡上更早的真实步骤可能先失败，那时只要求失败被报告出来。
         require(virtualDevice || strictFailure.find(stepText) != std::string::npos,
             std::string(c.tag) + ": real-GPU failure names the failing step: " + strictFailure);
 
@@ -898,8 +870,6 @@ void noteVirtualArchiveOutcome(const std::string& deviceName, const ArchiveRound
 }
 
 void testStrictCompileOptionsMatchPrecompiledLibraries() {
-    // generate_metal_libraries.py builds the strict libraries with -fno-fast-math, which selects the
-    // precise fp32 functions. The source fallback must ask for the same, or exports differ by a few DN.
     if (@available(macOS 15.0, iOS 18.0, *)) {
         MTLCompileOptions* strict = createSafeMetalCompileOptions(true);
         require(strict.mathMode == MTLMathModeSafe, "Strict source fallback uses MTLMathModeSafe");
@@ -912,8 +882,6 @@ void testStrictCompileOptionsMatchPrecompiledLibraries() {
 }
 
 void testArchiveKeyTracksLibraryOriginAndCompileOptions() {
-    // Archives loaded from disk are never added to, so a key that ignores where the library came
-    // from would keep reusing a 0.17.x runtime-compiled archive that misses on every launch.
     const char* src = "kernel void probe() {}";
     const uint8_t blobA[] = {1, 2, 3, 4};
     const uint8_t blobB[] = {1, 2, 3, 5};
@@ -936,9 +904,6 @@ void testArchiveKeyTracksLibraryOriginAndCompileOptions() {
 }
 
 void testArchiveKeyOriginWiringAndMockPruning() {
-    // Verify loadMetalLibraryWithFallback() actually wires embeddedBytes/embeddedSize into
-    // computeMetalArchiveKey() iff usedPrecompiled is true (catches regressions where the call
-    // site always passes nullptr/0 or always passes embeddedBytes even after source fallback).
     TempArchiveDirGuard tempDir("origin-wiring");
     EnvVarGuard envGuard("RAWLAB_METAL_ARCHIVE_DIR", tempDir.dir.string());
     EnvVarGuard valGuard("MTL_SHADER_VALIDATION", "0");
@@ -985,9 +950,6 @@ void testArchiveKeyOriginWiringAndMockPruning() {
             [loadedSource.archiveURL.lastPathComponent isEqualToString:expectedSourceURL.lastPathComponent],
         "Origin wiring: empty embedded bytes use source-origin archive key");
 
-    // Verify commitMetalBinaryArchive() prunes stale same-library *.metallibarchive files only after
-    // a successful save, leaving other libraries (including prefix collisions), non-archives,
-    // directories, and the newly written archive untouched.
     TempArchiveDirGuard pruneDir("mock-prune");
     EnvVarGuard pruneEnv("RAWLAB_METAL_ARCHIVE_DIR", pruneDir.dir.string());
     const auto stale1 = pruneDir.dir / "origin_probe_00000000000000000000000000000001.metallibarchive";
@@ -1031,7 +993,6 @@ void testArchiveKeyOriginWiringAndMockPruning() {
             std::filesystem::is_symlink(matchingDanglingSymlink),
         "Mock pruning: symlinks matching the archive filename pattern survived");
 
-    // Upgrade to blobB: previous real archive writtenA must be pruned while writtenB survives.
     auto okSaveB = loadMetalLibraryWithFallback(dev, "origin_probe", blobB, sizeof(blobB), src, opts);
     okSaveB.archiveDirty = true;
     require(commitMetalBinaryArchive(okSaveB), "Mock pruning: second version serialize returns true");
@@ -1043,7 +1004,6 @@ void testArchiveKeyOriginWiringAndMockPruning() {
 }
 
 void testRealGpuOriginWiringAndPruning(id<MTLDevice> device, bool virtualDevice) {
-    // 1. Real GPU embedded-library origin wiring check when precompiled libraries are embedded.
     if (hasEmbeddedMetalLibraries()) {
         TempArchiveDirGuard tempDir("real-origin");
         EnvVarGuard envGuard("RAWLAB_METAL_ARCHIVE_DIR", tempDir.dir.string());
@@ -1058,7 +1018,6 @@ void testRealGpuOriginWiringAndPruning(id<MTLDevice> device, bool virtualDevice)
             "Real GPU origin wiring: precompiled and source loads select distinct archive URLs");
     }
 
-    // 2. Real GPU stale archive pruning check through commitMetalBinaryArchive().
     TempArchiveDirGuard pruneDir("real-prune");
     EnvVarGuard envGuard("RAWLAB_METAL_ARCHIVE_DIR", pruneDir.dir.string());
     const auto stale1 = pruneDir.dir / "wave3a_probe_00000000000000000000000000000001.metallibarchive";
@@ -1072,7 +1031,6 @@ void testRealGpuOriginWiringAndPruning(id<MTLDevice> device, bool virtualDevice)
     std::ofstream(symlinkTarget) << "keep-target";
     std::filesystem::create_symlink(symlinkTarget, matchingSymlink);
 
-    // Failed serialize via proxy must not prune.
     RawLabFaultyArchiveDevice* failSerDev = [[RawLabFaultyArchiveDevice alloc] initWithDevice:device
                                                                                    failCreate:NO
                                                                                       failAdd:NO
@@ -1084,7 +1042,6 @@ void testRealGpuOriginWiringAndPruning(id<MTLDevice> device, bool virtualDevice)
     require(!commitMetalBinaryArchive(failedLoad), "Real GPU pruning: injected serialize failure returns false");
     require(std::filesystem::exists(stale1), "Real GPU pruning: failed serialize keeps stale archive");
 
-    // Successful save prunes stale same-library archive and keeps other libraries.
     auto loadV1 = loadMetalLibraryWithFallback(device, "wave3a_probe", nullptr, 0,
         kArchiveProbeSource, createSafeMetalCompileOptions(true));
     require(makeMetalComputePipeline(device, loadV1, @"wave3aProbe") != nil,
@@ -1101,7 +1058,6 @@ void testRealGpuOriginWiringAndPruning(id<MTLDevice> device, bool virtualDevice)
                 std::filesystem::is_symlink(matchingSymlink) && std::filesystem::exists(symlinkTarget),
             "Real GPU pruning: v1 commit kept prefix-collision, other-library, and symlink entries");
 
-        // Second save with different compile options writes a new key and prunes v1.
         auto loadV2 = loadMetalLibraryWithFallback(device, "wave3a_probe", nullptr, 0,
             kArchiveProbeSource, createSafeMetalCompileOptions(false));
         require(makeMetalComputePipeline(device, loadV2, @"wave3aProbe") != nil,
@@ -1120,8 +1076,6 @@ void testRealGpuOriginWiringAndPruning(id<MTLDevice> device, bool virtualDevice)
     }
 }
 
-// #933 G4：Metal T2 前段分带（局部蒙版 / 污点修复）。SONY2FUJI_SIMULATED_VRAM_BYTES 把 Metal 预算压到 16 MiB，
-// 1024x1400（17.2 MB）不再整幅常驻；T2 输出须与同一进程未压预算的 T0 输出在视口容差内一致。
 class ScopedSimulatedVram {
 public:
     explicit ScopedSimulatedVram(const char* bytes) {
@@ -1282,7 +1236,6 @@ SpotHealOptions makePreLookBandSpotHeal() {
     return sh;
 }
 
-// 渲染期间轮询 MTLDevice.currentAllocatedSize，取峰值增量（只作上界证据）。
 size_t renderWithPeakAllocation(MetalPhotoRenderer& renderer, const ImageData& input, const RenderParams& params,
                                 uint64_t revision, ImageData& output, GpuRenderOutcome& outcome) {
     id<MTLDevice> device = (__bridge id<MTLDevice>)renderer.metalDeviceHandle();
@@ -1330,7 +1283,6 @@ void testMetalPreLookBandedT2MatchesT0() {
     bothParams.basicToneGpuAfterCalibration = true;
     bothParams.calibration.redHue = 10.0f;
     bothParams.calibration.blueSaturation = 15.0f;
-    // 场景输入（RAW 链路）：basicToneGpuAfterCalibration=false + Calibration + BasicToneV3 + SpotHeal + LocalMasks + Dehaze。
     RenderParams sceneParams{};
     sceneParams.intent = RenderIntent::Final;
     sceneParams.displayInput = false;
@@ -1347,7 +1299,6 @@ void testMetalPreLookBandedT2MatchesT0() {
     sceneParams.spotHeal = healParams.spotHeal;
     sceneParams.localMasks = maskParams.localMasks;
 
-    // 视口 ROI（与 pipeline_roi 预览块同构）：外层 SubRectMap + 预采样锚点，叠加带内 composeBandSubRectMap。
     RenderParams roiParams = maskParams;
     roiParams.roiMap = SubRectMap{2048, 2800, 512.0, 700.0, double(W), double(H)};
     const LocalMaskPreparedAnchors roiAnchors =
@@ -1372,7 +1323,7 @@ void testMetalPreLookBandedT2MatchesT0() {
         }
     }
 
-    ScopedSimulatedVram simulated("201326592");  // 192 MiB -> 16 MiB Metal 单缓冲预算
+    ScopedSimulatedVram simulated("201326592");
     MetalPhotoRenderer renderer;
     for (size_t i = 0; i < std::size(cases); ++i) {
         ImageData t2;
@@ -1381,7 +1332,6 @@ void testMetalPreLookBandedT2MatchesT0() {
         require(outcome.succeeded(), std::string("G4 Metal T2 ") + cases[i].name + " failed: " + outcome.message);
         require(!renderer.lastRenderResident(), std::string("G4 Metal ") + cases[i].name + " must run T2 banded");
         std::cout << "G4 Metal T2 " << cases[i].name << " peakAllocDelta=" << peak << " frameBytes=" << frameBytes << '\n';
-        // 空间局部蒙版分带最多 5 块带缓冲（ping/pong/work0/work1/aux），每块 <= 16 MiB（受模拟 VRAM 约束）。
         const size_t maxExpectedPeak = 5u * (16u * 1024u * 1024u) + 4u * 1024u * 1024u;
         require(peak <= maxExpectedPeak, std::string("G4 Metal T2 ") + cases[i].name + " exceeded banded memory bound");
         const DnStats stats = compareDn(t2, t0[i], std::string("T2-vs-T0 ") + cases[i].name);
@@ -1389,7 +1339,6 @@ void testMetalPreLookBandedT2MatchesT0() {
             std::string("G4 Metal T2 ") + cases[i].name + " differs from T0 beyond viewport tolerance");
     }
 
-    // CPU 参考链（与 D3D11 T2 测试同一构造）：显示输入、无外观，局部蒙版 / 污点修复后按 sRGB 工作 TRC 编码。
     auto encodeDisplaySrgb = [](ImageData& img) {
         for (auto& px : img.pixels) px = {encodeSrgbWorkingTrc(px.r), encodeSrgbWorkingTrc(px.g), encodeSrgbWorkingTrc(px.b)};
     };
@@ -1416,7 +1365,6 @@ void testMetalPreLookBandedT2MatchesT0() {
     const DnStats healCpuStats = compareDn(healT2, healCpu, "T2-vs-CPU spot heal");
     require(healCpuStats.maxDn <= 2 && healCpuStats.meanDn <= 0.35, "G4 Metal T2 spot heal differs from CPU");
 
-    // T2 -> T0 -> T2 同一会话复用一致性。
     const ImageData smallIn = makePreLookBandInput(64, 48);
     ImageData smallReused, smallFresh;
     require(renderer.renderWithOutcome(smallIn, ColorSpace::sRGB, maskParams, 64, 48, 0, smallReused).succeeded() &&
@@ -1429,7 +1377,6 @@ void testMetalPreLookBandedT2MatchesT0() {
         require(reuseStats.maxDn <= 2 && reuseStats.meanDn <= 0.35, "G4 Metal T2->T0 reuse differs from fresh T0");
     }
 
-    // 带间取消：抛出 ProcessingCancelled 且不发布输出；同一渲染器随后恢复。
     int polls = 0;
     ImageData cancelled;
     bool caught = false;
@@ -1486,13 +1433,11 @@ void testPersistentBinaryArchiveAndConcurrentFilters() {
             "Device without Metal architecture skips persistent MTLBinaryArchive safely");
     }
 
-    // Verify Renderer precompile metadata query matches host MetalToolchain availability safely.
     MetalPhotoRenderer renderer;
     const bool hasPre = renderer.hasPrecompiledLibrary();
     std::cout << "Wave3A Precompiled .metallib embedded=" << (hasPre ? "true" : "false")
               << ", runtime usedPrecompiled=" << (renderer.lastUsedPrecompiledLibrary() ? "true" : "false") << '\n';
 
-    // Concurrent ScopedFilterContext execution across 2 threads (no global denoise mutex serialization).
     constexpr int w = 64, h = 64;
     std::vector<float> guide(w * h * 3, 0.5f), srcPlane(w * h * 2, 0.25f);
     for (int i = 0; i < w * h; ++i) {
@@ -1527,10 +1472,9 @@ void testPersistentBinaryArchiveAndConcurrentFilters() {
     }
 }
 
-} // namespace
+}
 
 int main() {
-    // Option checks need no GPU, so they also run where the GPU tests below are skipped.
     try {
         testStrictCompileOptionsMatchPrecompiledLibraries();
         testArchiveKeyTracksLibraryOriginAndCompileOptions();

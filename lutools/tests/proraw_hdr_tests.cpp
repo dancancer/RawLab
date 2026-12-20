@@ -47,7 +47,6 @@ void verifySDRJPEG(const std::vector<uint8_t>& bytes, uint32_t width, uint32_t h
     jpeg_finish_decompress(&decoder); jpeg_destroy_decompress(&decoder);
 }
 #ifdef SONY2FUJI_TEST_DNGSDK
-// 使用 SDK 原生内存图像作独立基准，校验磁盘块的裁切、旋转和像素类型语义。
 HDRImagePair reference(const char* path, uint32_t edge) {
     const auto nativePath = std::filesystem::u8path(path);
     dng_file_stream stream(nativePath.c_str());
@@ -90,7 +89,6 @@ void writeJXLCopy(const char* path, const std::filesystem::path& output) {
         AutoPtr<dng_negative> negative(host.Make_dng_negative());
         negative->Parse(host, stream, info); negative->PostParse(host, stream, info);
         negative->ReadStage1Image(host, stream, info);
-        // 读取时不保留旧 JPEG 压缩数据；建立 Stage2 前启用保存，以保留原始线性化表和 Stage1。
         host.SetSaveDNGVersion(dngVersion_SaveDefault); host.SetSaveLinearDNG(false); host.SetKeepOriginalFile(false);
         negative->SynchronizeMetadata(); negative->BuildStage2Image(host); negative->BuildStage3Image(host);
         dng_image_writer writer; negative->LosslessCompressJXL(host, writer, false);
@@ -143,7 +141,6 @@ int main(int argc, char** argv) {
                 for (const auto& file : std::filesystem::directory_iterator(monitor.path)) {
                     if (file.path().filename().string().find("RawLab-HDR-") == 0) monitor.began = true;
                 }
-                // 旧实现会开始解码；立即中止，避免测试本身占满受限卷。
                 return monitor.began;
             }, &monitor);
             auto request = initialized<sony2fuji_hdr_request_v1>();
@@ -332,7 +329,6 @@ int main(int argc, char** argv) {
             std::cout << "ProRAW real-source byte-identical HDR/SDR stream, C ABI publication and source protection passed\n";
         }
         if (std::getenv("RAWLAB_TEST_PRORAW_NATIVE_EXPORT")) {
-            // 清除完整配对参考图，单独执行产品使用的原生分块入口。
             decoded.pixels = HDRImagePair{};
             auto request = initialized<sony2fuji_hdr_request_v1>();
             request.hdr_processing_version = 1; request.intent = SONY2FUJI_INTENT_FINAL;

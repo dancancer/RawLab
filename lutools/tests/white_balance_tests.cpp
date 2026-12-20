@@ -198,8 +198,7 @@ void runFourColorCfaWhiteBalanceTests() {
     } cleanup{tempDir};
 
     constexpr int W = 64, H = 48;
-    // Ideal XYZ->MGCY matrix (M=0.5R+0.5B, G=G, C=0.5G+0.5B, Y=0.5R+0.5G) with unequal channel sensitivities.
-    const std::vector<uint8_t> cmygPlaneVec = {4, 1, 3, 5}; // M, G, C, Y
+    const std::vector<uint8_t> cmygPlaneVec = {4, 1, 3, 5};
     const std::array<uint8_t, 4> cmygPattern = {4, 1, 3, 5};
     const std::array<int32_t, 12> cmygMatrix = {
         16480, -8706,  2793,
@@ -215,7 +214,6 @@ void runFourColorCfaWhiteBalanceTests() {
     writeSyntheticCfaDng(cmygPath, W, H, cmygPlaneVec, cmygPattern, &cmygMatrix, &cmygNeutral, cmygRawLevels, "FourColorCmyg");
     const std::string cmygPathStr = cmygPath.u8string();
 
-    // Verify LibRaw identifies this fixture as 4-color CFA.
     {
         LibRaw probe;
         checkPass(probe.open_file(cmygPathStr.c_str()) == LIBRAW_SUCCESS, "LibRaw opens synthetic CMYG DNG");
@@ -253,7 +251,6 @@ void runFourColorCfaWhiteBalanceTests() {
                   label);
     };
 
-    // 1. Direct RAWProcessor checks on CMYG 4-color CFA.
     {
         sony2fuji::RAWProcessor raw;
         checkPass(raw.loadFile(cmygPathStr) == sony2fuji::ErrorCode::Success, "RAWProcessor loads synthetic CMYG DNG");
@@ -281,7 +278,6 @@ void runFourColorCfaWhiteBalanceTests() {
         checkNeutralGrayCenter(tempImg, "4-color CMYG Temperature WB preserves valid balanced color (not flat 1,1,1,1 cast)");
         checkPass(imageMatchesExact(tempImg, camImg), "4-color CMYG Temperature WB matches Camera WB bit-for-bit");
 
-        // Half-size interactive decode and v4 front-end options under Temperature WB also match Camera WB.
         sony2fuji::RAWProcessOptions halfCamOpts = camOpts;
         halfCamOpts.halfSize = true;
         sony2fuji::RAWProcessOptions halfTempOpts = tempOpts;
@@ -301,7 +297,6 @@ void runFourColorCfaWhiteBalanceTests() {
                       imageMatchesExact(v4TempImg, camImg),
                   "4-color CMYG v4 DualAAHDVNG + captureSharpening Temperature WB matches Camera WB");
 
-        // Daylight WB (all WB mode flags false, as used by Relative WB pre-decode) succeeds cleanly.
         sony2fuji::RAWProcessOptions daylightOpts = camOpts;
         daylightOpts.useCameraWhiteBalance = false;
         sony2fuji::ImageData daylightImg;
@@ -309,7 +304,6 @@ void runFourColorCfaWhiteBalanceTests() {
                       daylightImg.width == W && daylightImg.height == H,
                   "4-color CMYG daylight WB succeeds");
 
-        // Invalid temperature / tint values are still rejected on 4-color CFA.
         sony2fuji::RAWProcessOptions badTempOpts = tempOpts;
         badTempOpts.temperature = 1000.0f;
         sony2fuji::ImageData unusedImg;
@@ -324,7 +318,6 @@ void runFourColorCfaWhiteBalanceTests() {
         checkPass(raw.process(badTempOpts, unusedImg) == sony2fuji::ErrorCode::InvalidFormat,
                   "4-color CMYG rejects NaN Kelvin under Temperature WB");
 
-        // Custom WB and Auto WB work cleanly, and switching Custom -> Temperature -> Auto -> Camera restores exact Camera WB.
         sony2fuji::RAWProcessOptions customOpts = camOpts;
         customOpts.useCameraWhiteBalance = false;
         customOpts.useCustomWhiteBalance = true;
@@ -360,9 +353,8 @@ void runFourColorCfaWhiteBalanceTests() {
                   "4-color CMYG Temperature/Camera round-trip after Auto WB matches original Camera WB");
     }
 
-    // 2. RGBE 4-color CFA DNG (Sony DSC-F828 ColorMatrix1) and CMYG without AsShotNeutral.
     {
-        const std::vector<uint8_t> rgbePlaneVec = {0, 1, 2, 3}; // R, G, B, E
+        const std::vector<uint8_t> rgbePlaneVec = {0, 1, 2, 3};
         const std::array<uint8_t, 4> rgbePattern = {0, 1, 2, 3};
         const std::array<int32_t, 12> rgbeMatrix = {
              7924, -1910,  -777,
@@ -393,7 +385,6 @@ void runFourColorCfaWhiteBalanceTests() {
                   "RGBE 4-color Temperature WB succeeds and matches Camera WB");
         checkNeutralGrayCenter(rgbeTemp, "RGBE 4-color Temperature WB renders balanced neutral gray");
 
-        // CMYG without AsShotNeutral (cam_mul[0] == 0 -> LibRaw auto-WB fallback).
         const auto noAsnPath = tempDir / "synthetic-cmyg-no-asn.dng";
         writeSyntheticCfaDng(noAsnPath, W, H, cmygPlaneVec, cmygPattern, &cmygMatrix, nullptr, cmygRawLevels, "FourColorCmygNoAsn");
         sony2fuji::RAWProcessor noAsnRaw;
@@ -414,7 +405,6 @@ void runFourColorCfaWhiteBalanceTests() {
                   "4-color CMYG without AsShotNeutral succeeds under Temperature WB");
     }
 
-    // 3. C ABI Pipeline session checks on 4-color CMYG across WB modes and resolveRecipeWhiteBalance.
     {
         sony2fuji_session* session = nullptr;
         checkPass(sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK && session != nullptr,
@@ -488,7 +478,6 @@ void runFourColorCfaWhiteBalanceTests() {
         const auto relWarmBuf = renderRgb(relWarmReq, "C ABI 4-color CMYG Camera WB + relative Kelvin shift renders");
         checkPass(relWarmBuf != relNeutralBuf, "C ABI 4-color CMYG Camera WB + relative Kelvin adjusts linear RGB warmth");
 
-        // WB probe reports Unavailable on uncalibrated 4-color CFA.
         const sony2fuji_wb_probe_query probeQ{SONY2FUJI_WB_PROBE_VERSION, sizeof(probeQ), 0.5f, 0.5f, 3, 0};
         sony2fuji_wb_probe_result probeRes{};
         probeRes.version = SONY2FUJI_WB_PROBE_VERSION;
@@ -497,7 +486,6 @@ void runFourColorCfaWhiteBalanceTests() {
                       probeRes.availability == SONY2FUJI_WB_PROBE_UNAVAILABLE,
                   "C ABI 4-color CMYG WB probe reports UNAVAILABLE");
 
-        // resolve_recipe_wb returns UNSUPPORTED when active recipe needs calibrated as-shot WB, OK when inactive.
         sony2fuji_recipe_wb_request rwb{};
         rwb.version = SONY2FUJI_RECIPE_WB_REQUEST_VERSION;
         rwb.struct_size = sizeof(rwb);
@@ -521,7 +509,6 @@ void runFourColorCfaWhiteBalanceTests() {
         sony2fuji_session_destroy(session);
     }
 
-    // 4. Negative regression guard: uncalibrated 3-color Bayer DNG still rejects Temperature WB.
     {
         const auto uncal3Path = tempDir / "synthetic-uncal-3color.dng";
         writeSyntheticCfaDng(uncal3Path, W, H, {0, 1, 2}, {0, 1, 1, 2}, nullptr, nullptr,
@@ -542,7 +529,7 @@ void runFourColorCfaWhiteBalanceTests() {
     }
 }
 
-} // namespace
+}
 int main(int argc,char** argv) {
     for (double temperature:{2000.,2500.,5000.,6500.,10000.,50000.}) {
         const auto xy=sony2fuji::temperatureWhitePoint(temperature,20);
@@ -597,7 +584,6 @@ int main(int argc,char** argv) {
     checkPass(!missingNeutral.multipliers(1000,0,gains,&profile),
           "A supplied profile does not bypass custom WB parameter validation");
 
-    // solveTemperatureTint inverse check against CameraWhiteBalance::multipliers
     {
         float targetGains[4]{};
         checkPass(synthetic.multipliers(5200.0, 12.0, targetGains), "Compute forward gains at 5200K/+12");
@@ -609,12 +595,10 @@ int main(int argc,char** argv) {
                   "solveTemperatureTint recovers 5200K / +12 within tolerance");
     }
 
-    // SDR Raster Relative WB + WB Eyedropper on DisplayBuffer + Auto Exposure + Zero Bypass
     {
         sony2fuji_session* rasterSession = nullptr;
         checkPass(sony2fuji_session_create(&rasterSession) == SONY2FUJI_STATUS_OK && rasterSession != nullptr,
                   "Create session for raster WB tests");
-        // 8x8 raster image: left warm/bluish neutralizable patch, top-right overexposed clipped pixels, mixed patch at x=0.5,y=0.25
         constexpr int W = 8, H = 8;
         std::vector<uint8_t> img(size_t(W) * H * 4, 0);
         for (int y = 0; y < H; ++y) {
@@ -659,7 +643,6 @@ int main(int argc,char** argv) {
         applyRasterRelativeWb(6500.0, 0.0);
         checkPass(renderRaster(rReq) == noneOut, "Raster Relative 6500K/0 tint zero-bypass matches neutral bit-identical");
 
-        // Probe warm gray card at center (0.25, 0.5)
         sony2fuji_wb_probe_query q{SONY2FUJI_WB_PROBE_VERSION, sizeof(q), 0.25f, 0.5f, 3, 0};
         sony2fuji_wb_probe_result res{};
         res.version = SONY2FUJI_WB_PROBE_VERSION; res.struct_size = sizeof(res);
@@ -667,7 +650,6 @@ int main(int argc,char** argv) {
         checkPass(res.availability == SONY2FUJI_WB_PROBE_AVAILABLE && res.valid_pixel_count == 9 && res.temperature < 6500.f,
                   "Warm cast resolves cooler neutralizing relative Kelvin");
 
-        // Apply solved relative WB -> pixels neutralize
         applyRasterRelativeWb(res.temperature, res.tint);
         const auto neutralized = renderRaster(rReq);
         checkPass(neutralized != noneOut, "Relative WB changes SDR raster output");
@@ -679,12 +661,10 @@ int main(int argc,char** argv) {
             const int dgb = std::abs(int(neutralized[idx + 1]) - int(neutralized[idx + 2]));
             checkPass(drg <= 2 && dgb <= 2, "Applying raster WB probe neutralizes warm patch");
         }
-        // Verify auto exposure accepts Relative WB on raster
         float autoEv = 0;
         checkPass(sony2fuji_session_estimate_auto_exposure(rasterSession, &rReq, &autoEv) == SONY2FUJI_STATUS_OK,
                   "estimateAutoExposure accepts Relative WB on raster");
 
-        // All-clipped top-right corner returns OVEREXPOSED
         sony2fuji_wb_probe_query qClip{SONY2FUJI_WB_PROBE_VERSION, sizeof(qClip), 0.85f, 0.1f, 3, 0};
         sony2fuji_wb_probe_result resClip{};
         resClip.version = SONY2FUJI_WB_PROBE_VERSION; resClip.struct_size = sizeof(resClip);
@@ -692,7 +672,6 @@ int main(int argc,char** argv) {
                   resClip.availability == SONY2FUJI_WB_PROBE_OVEREXPOSED && resClip.valid_pixel_count == 0,
                   "All-clipped 3x3 patch returns OVEREXPOSED");
 
-        // Partial-clipped patch around (4/7, 1/7) returns AVAILABLE with reduced valid_pixel_count
         sony2fuji_wb_probe_query qPartial{SONY2FUJI_WB_PROBE_VERSION, sizeof(qPartial), 0.57f, 0.18f, 3, 0};
         sony2fuji_wb_probe_result resPartial{};
         resPartial.version = SONY2FUJI_WB_PROBE_VERSION; resPartial.struct_size = sizeof(resPartial);
@@ -701,7 +680,6 @@ int main(int argc,char** argv) {
                   resPartial.valid_pixel_count > 0 && resPartial.rejected_overexposed_count > 0,
                   "Partially clipped 3x3 patch filters out clipped pixels while remaining AVAILABLE");
 
-        // Post-geometry coordinate mapping: after quarter_turns=1, clipped top-right corner moves to bottom-right!
         sony2fuji_geometry_config geom{};
         geom.version = SONY2FUJI_GEOMETRY_CONFIG_VERSION; geom.struct_size = sizeof(geom);
         geom.crop_width = 1.0f; geom.crop_height = 1.0f; geom.quarter_turns = 1;
@@ -715,7 +693,6 @@ int main(int argc,char** argv) {
         sony2fuji_session_destroy(rasterSession);
     }
 
-    // 吸管取的是预览上那几个像素覆盖的整块，而不是全分辨率里的一个小点。
     {
         sony2fuji_session* speckSession = nullptr;
         checkPass(sony2fuji_session_create(&speckSession) == SONY2FUJI_STATUS_OK && speckSession != nullptr,
@@ -763,9 +740,6 @@ int main(int argc,char** argv) {
         sony2fuji_session_destroy(speckSession);
     }
     {
-        // 35x200 缩到长边 20 时目标为 4x20（横向比例 35/4=8.75，纵向比例 200/20=10）；
-        // 3x3 窗口横向半宽 floor(1.5*8.75)=13（27 列）、纵向半高 floor(1.5*10)=15（31 行），两轴均未被边长封顶。
-        // 若退化为统一取 max(scaleX, scaleY)=10，横向会扩成 31 列（961 像素）而失败；取 min 则纵向缩成 27 行（729 像素）而失败。
         sony2fuji_session* tallSession = nullptr;
         checkPass(sony2fuji_session_create(&tallSession) == SONY2FUJI_STATUS_OK && tallSession != nullptr,
                   "Create session for per-axis WB probe image");
@@ -790,7 +764,6 @@ int main(int argc,char** argv) {
         sony2fuji_session_destroy(tallSession);
     }
     {
-        // 窗口半径大于图宽时只能取到这一列；5x5 窗口在 1 像素宽的图上不能越界。
         sony2fuji_session* columnSession = nullptr;
         checkPass(sony2fuji_session_create(&columnSession) == SONY2FUJI_STATUS_OK && columnSession != nullptr,
                   "Create session for one-column WB probe image");
@@ -815,8 +788,6 @@ int main(int argc,char** argv) {
         sony2fuji_session_destroy(columnSession);
     }
     {
-        // 半尺寸交互 RAW 缓存（64x48 对应 128x96 原图）上，Native / LimitLongEdge 应按全尺寸目标换算，
-        // 避免窗口放大到承诺输出像素的两倍；常规 FitLongEdge 保持不变。
         std::filesystem::path tempDir;
         {
             std::random_device rd;
@@ -870,30 +841,24 @@ int main(int argc,char** argv) {
         r.intent = SONY2FUJI_INTENT_PREVIEW; r.size_mode = SONY2FUJI_SIZE_NATIVE; r.preview_long_edge = 0;
         r.output_target = SONY2FUJI_TARGET_BUFFER; r.output_format = SONY2FUJI_OUTPUT_RGB8;
 
-        // Native 5x5 on 64x48 proxy for 128x96 native: scale=0.5 -> reach=floor(2.5*0.5)=1 -> 3x3=9 (not 5x5=25).
         checkPass(runRawProbe(halfSession, r, 5).valid_pixel_count == 9,
                   "Half-size RAW cache scales Native 5x5 WB probe against full native size");
-        // Native 3x3 on 64x48 proxy: scale=0.5 -> reach=floor(1.5*0.5)=0 -> 1x1=1 (not 3x3=9).
         checkPass(runRawProbe(halfSession, r, 3).valid_pixel_count == 1,
                   "Half-size RAW cache scales Native 3x3 WB probe against full native size");
-        // LimitLongEdge 96 (between half 64 and native 128) with 5x5: target=96x72, scale=64/96=2/3 -> reach=floor(2.5*2/3)=1 -> 3x3=9 (not 5x5=25).
         auto limitReq = r;
         limitReq.size_mode = SONY2FUJI_SIZE_LIMIT_LONG_EDGE; limitReq.long_edge = 96; limitReq.preview_long_edge = 0;
         checkPass(runRawProbe(halfSession, limitReq, 5).valid_pixel_count == 9,
                   "Half-size RAW cache computes LimitLongEdge target from full native size");
-        // FINAL Native ignores leftover preview_long_edge even when reusing the half-size cache.
         auto finalReq = r;
         finalReq.intent = SONY2FUJI_INTENT_FINAL; finalReq.preview_long_edge = 32;
         checkPass(runRawProbe(halfSession, finalReq, 5).valid_pixel_count == 9,
                   "Half-size RAW cache keeps FINAL Native scaling when preview_long_edge is set");
-        // FitLongEdge 32 (below half 64) with 3x3: target=32x24, scale=64/32=2 -> reach=floor(1.5*2)=3 -> 7x7=49 (unchanged).
         auto fitReq = r;
         fitReq.size_mode = SONY2FUJI_SIZE_FIT_LONG_EDGE; fitReq.long_edge = 32; fitReq.preview_long_edge = 32;
         checkPass(runRawProbe(halfSession, fitReq, 3).valid_pixel_count == 49,
                   "Half-size RAW cache preserves FitLongEdge WB probe window");
         sony2fuji_session_destroy(halfSession);
 
-        // Full-resolution RAW cache (interactive_preview=0): Native 5x5 stays 25, Native 3x3 stays 9, FitLongEdge 32 stays 13x13=169.
         sony2fuji_session* fullSession = nullptr;
         checkPass(sony2fuji_session_create(&fullSession) == SONY2FUJI_STATUS_OK && fullSession != nullptr,
                   "Create session for full-size RAW WB probe");
@@ -1000,7 +965,6 @@ int main(int argc,char** argv) {
     sony2fuji_session_get_raw_exposure(session,&customBaseline,&metadata);
     checkPass(std::abs(baseline-customBaseline)<1e-5,"White balance leaves preview-matched exposure anchored to as-shot");
 
-    // Calibrated RAW WB eyedropper: sample at (0.5, 0.5), apply solved (temperature, tint), verify neutralization and idempotence
     {
         sony2fuji_session_set_raw_exposure_mode(session, SONY2FUJI_EXPOSURE_SCENE);
         request.size_mode = SONY2FUJI_SIZE_FIT_LONG_EDGE;

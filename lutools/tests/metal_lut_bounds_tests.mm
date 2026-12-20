@@ -215,7 +215,6 @@ int main() {
         "0 0 1\n1 0 1\n0 1 1\n1 1 1\n");
     require(loaded == sony2fuji::ErrorCode::Success, "2x2x2 LUT loads from memory");
 
-    // 1. Baseline positive: single pixel succeeds via mock device.
     resetCounters();
     gFailBufferAlloc = false;
     sony2fuji::RGB pixel(0.25f, 0.5f, 0.75f);
@@ -226,7 +225,6 @@ int main() {
     require(gTextureCreations == 1 && gBufferCreations == 1 && gDispatches == 1 && gLastGridWidth == 1,
             "baseline creates 1 texture, 1 buffer, and dispatches 1 grid thread");
 
-    // 2. Entry guard > UINT32_MAX: rejects upfront before creating texture/buffer (and no OOB read).
     resetCounters();
     gFailBufferAlloc = true;
     completed = 999;
@@ -237,13 +235,11 @@ int main() {
     require(gTextureCreations == 0 && gBufferCreations == 0 && gDispatches == 0,
             "applyLutMetalPixels rejects > UINT32_MAX before creating Metal texture/buffer");
 
-    // Zero pixel count and nullptr pixels must also be rejected cleanly.
     require(!sony2fuji::applyLutMetalPixels(lut, &pixel, 0, &completed),
             "applyLutMetalPixels rejects pixel_count == 0");
     require(!sony2fuji::applyLutMetalPixels(lut, nullptr, 1, &completed),
             "applyLutMetalPixels rejects null pixels");
 
-    // 3. runCompute guard > UINT32_MAX (including UINT32_MAX + 2 which would truncate to 1 in uint32_t).
     resetCounters();
     gFailBufferAlloc = false;
     MetalContext* ctx = getMetalContext();
@@ -259,7 +255,6 @@ int main() {
     require(gParamsBufferCreations == 0 && gDispatches == 0,
             "runCompute rejection allocates no params buffer and performs no dispatch");
 
-    // 4. Degenerate maxBufferLength < sizeof(RGB) yields tile_pixels == 0 and returns false cleanly.
     resetCounters();
     gMockMaxBufferLength = 4;
     require(!sony2fuji::applyLutMetalPixels(lut, &pixel, 1, &completed),

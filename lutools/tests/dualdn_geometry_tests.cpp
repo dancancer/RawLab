@@ -87,7 +87,6 @@ int main() {
             if (field == 4) mismatch.black[3] = 511;
             rejects<std::invalid_argument>([&] { selectNoiseProfile(mismatch); });
         }
-        // Regression test: extractReflectedTilePlane matches element-wise reflectIndex across corners and clipped edges.
         {
             const int w = 9, h = 7, side = 8, halo = 3;
             std::vector<float> plane(size_t(w) * h);

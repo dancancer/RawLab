@@ -59,7 +59,6 @@ static void tonalOrderAndDetail() {
 }
 
 static void contrastResponse() {
-    // 两张真实 RAW 的 Lightroom 端点观测范围；只约束响应形状，不声称像素等价。
     for (const auto& anchor : {std::pair<float, float>{.075f, .165f}, {.15f, .25f}, {.3f, .37f},
                                {.5f, .5f}, {.7f, .625f}, {.85f, .76f}, {.925f, .85f}}) {
         require(std::abs(basicContrastV3(anchor.first, -1) - anchor.second) < .04f,

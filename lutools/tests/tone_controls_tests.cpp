@@ -53,7 +53,6 @@ static void identityAndValidation() {
 }
 
 static void endpointDirectionAndMonotonicity() {
-    // 独立推导的旧 .25 反例：正确 .20 输出不会反转 .15 和 .20。
     const ToneControlsOptions lift{1,0,0}, lowerWhite{0,-1,0};
     require(std::abs(applyBlackWhite(RGB(.15f,.15f,.15f),lift).r - .2712828f) < 1e-6f, "black reference .15");
     require(std::abs(applyBlackWhite(RGB(.20f,.20f,.20f),lift).r - .2787172f) < 1e-6f, "black reference .20");

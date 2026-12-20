@@ -1,9 +1,5 @@
 #pragma once
 
-// RAW front-end quality metrics on decoded linear sRGB. Definitions follow the
-// 2026-12 evaluation scripts (score_demosaic.py, score_highlight.py,
-// noisy_demosaic.py) but read the linear decoder output instead of rendered
-// files, so no tone curve or display transform takes part.
 
 #include "sony2fuji/common.h"
 
@@ -33,10 +29,6 @@ struct NoiseScore {
     double lumaRmse, chromaRmse, blotchRmse;
 };
 
-// Perceptual weighting for every metric: the sRGB OETF extended without a
-// clamp, mirrored for negatives and continued above 1. The decoder output is
-// unbounded linear sRGB, so out-of-gamut negatives and super-white
-// over-reconstruction must stay visible instead of collapsing onto 0 or 1.
 inline double encodeSrgb(double linear) {
     const double magnitude = std::abs(linear);
     const double encoded =
@@ -63,8 +55,6 @@ struct Plane {
     std::vector<double> values;
 };
 
-// Every public metric goes through here, so a NaN or infinity in any decode
-// fails loudly instead of being hidden by min/max or the encoding.
 inline void requireUsable(const sony2fuji::ImageData& image, const char* what) {
     if (image.width <= 2 * kMetricBorder || image.height <= 2 * kMetricBorder ||
         image.pixels.size() != size_t(image.width) * size_t(image.height))
@@ -72,7 +62,6 @@ inline void requireUsable(const sony2fuji::ImageData& image, const char* what) {
     if (!allFinite(image)) throw std::runtime_error(std::string(what) + " contains a non-finite pixel");
 }
 
-// Never crop to fit: a size mismatch means the two decodes are not comparable.
 inline void requireSameSize(const sony2fuji::ImageData& a, const sony2fuji::ImageData& b, const char* what) {
     requireUsable(a, what);
     requireUsable(b, what);
@@ -107,14 +96,11 @@ inline bool interior(int x, int y, int width, int height) {
     return x >= kMetricBorder && y >= kMetricBorder && x < width - kMetricBorder && y < height - kMetricBorder;
 }
 
-// Reflect-101 borders (edge sample not repeated), matching OpenCV's default.
 inline int reflect101(int i, int n) {
     while (i < 0 || i >= n) i = i < 0 ? -i : 2 * (n - 1) - i;
     return i;
 }
 
-// Separable Gaussian with a 4-sigma radius, as cv2.GaussianBlur(sigma) uses for
-// floating-point images.
 inline Plane gaussianBlur(const Plane& plane, double sigma) {
     const int radius = int(std::ceil(4.0 * sigma));
     if (plane.width <= radius || plane.height <= radius)
@@ -144,7 +130,6 @@ inline Plane gaussianBlur(const Plane& plane, double sigma) {
     return out;
 }
 
-// Square box dilation; the window is clipped at the image edge.
 inline std::vector<uint8_t> dilate(const std::vector<uint8_t>& mask, int width, int height, int size) {
     const int radius = size / 2;
     std::vector<uint8_t> rows(mask.size(), 0), out(mask.size(), 0);
@@ -189,10 +174,8 @@ inline double meanSaturation(const sony2fuji::ImageData& image) {
     return sum / double(count);
 }
 
-}  // namespace metrics_detail
+}
 
-// Demosaic error relative to the bilinear baseline (score_demosaic.py): MSE of
-// the encoded CFA decode against the LinearRaw truth, over the same for bilinear.
 inline DemosaicScore demosaicScore(const sony2fuji::ImageData& cfaDecode, const sony2fuji::ImageData& truthDecode,
                                    const sony2fuji::ImageData& bilinearDecode) {
     using namespace metrics_detail;
@@ -217,8 +200,6 @@ inline DemosaicScore demosaicScore(const sony2fuji::ImageData& cfaDecode, const 
     return {all / baseAll, lumaSum / baseLuma, chromaSum / baseChroma};
 }
 
-// Highlight reconstruction inside the clipped area (score_highlight.py). The
-// mask holds one byte per pixel, non-zero where the pushed CFA sample clipped.
 inline HighlightScore highlightScore(const sony2fuji::ImageData& clipDecodeScaled,
                                      const sony2fuji::ImageData& refDecode, const std::vector<uint8_t>& clipMaskPx) {
     using namespace metrics_detail;
@@ -270,8 +251,6 @@ inline HighlightScore highlightScore(const sony2fuji::ImageData& clipDecodeScale
     const Rgb meanChroma{chromaError[0] / n, chromaError[1] / n, chromaError[2] / n};
     const double covariance = hrc / n - (hr / n) * (hc / n);
     const double refVariance = hrr / n - (hr / n) * (hr / n), clipVariance = hcc / n - (hc / n) * (hc / n);
-    // A textureless reference makes the correlation meaningless; report NaN so
-    // the gate's finiteness check fails instead of locking a fake number.
     const double detail = std::sqrt(std::max(0.0, refVariance)) > 1e-6 && clipVariance > 0
         ? covariance / std::sqrt(refVariance * clipVariance)
         : std::nan("");
@@ -279,8 +258,6 @@ inline HighlightScore highlightScore(const sony2fuji::ImageData& clipDecodeScale
             lumaError / n * 100, detail, std::sqrt(outsideError / (3.0 * double(outside))) * 100};
 }
 
-// Saturation lost by exposing to the right: the bright decode against the dim
-// decode scaled back by 4x, both measured on linear RGB.
 inline double ettrSaturationLossPct(const sony2fuji::ImageData& bright, const sony2fuji::ImageData& dimTimes4) {
     metrics_detail::requireSameSize(bright, dimTimes4, "ETTR bright vs dim");
     const double reference = metrics_detail::meanSaturation(dimTimes4);
@@ -288,8 +265,6 @@ inline double ettrSaturationLossPct(const sony2fuji::ImageData& bright, const so
     return (1.0 - metrics_detail::meanSaturation(bright) / reference) * 100;
 }
 
-// High-ISO demosaic noise against the clean LinearRaw truth (noisy_demosaic.py):
-// luma and chroma RMS, plus chroma blurred with sigma 4 for low-frequency blotches.
 inline NoiseScore noiseScore(const sony2fuji::ImageData& noisyDecode, const sony2fuji::ImageData& cleanTruthDecode) {
     using namespace metrics_detail;
     requireSameSize(noisyDecode, cleanTruthDecode, "noise vs clean truth");
@@ -317,14 +292,11 @@ inline NoiseScore noiseScore(const sony2fuji::ImageData& noisyDecode, const sony
 }
 
 struct EdgeScore {
-    double mtf50 = 0;          // cycles per pixel
-    double overshootPct = 0;   // of the step, bright side
-    double undershootPct = 0;  // of the step, dark side
+    double mtf50 = 0;
+    double overshootPct = 0;
+    double undershootPct = 0;
 };
 
-// Slanted-edge sharpness on linear BT.709 luminance (the WP2 probe's wp2metrics.edge_metrics): edge-spread
-// function in 0.25 px bins within 16 px of the edge line (64 px margins), Hamming-windowed line-spread
-// function, DFT zero-padded to 4096 bins; MTF50 by linear interpolation.
 inline EdgeScore edgeScore(const sony2fuji::ImageData& image, double angleDeg, double cx, double cy) {
     metrics_detail::requireUsable(image, "edge");
     constexpr double pi = 3.14159265358979323846, step = .25;
@@ -400,11 +372,6 @@ inline EdgeScore edgeScore(const sony2fuji::ImageData& image, double angleDeg, d
     throw std::runtime_error("edge MTF never falls below 0.5");
 }
 
-// Maze metric of the v4 dual-demosaic prototype (B2): axis anisotropy of the linear chroma residual on a
-// flat noisy patch. For c in {R-G, B-G}: r = c - G3(c); gx, gy central differences (reflect-101);
-// J = G1.5 of [gx^2, gx*gy, gy^2]; A_c = mean((Jxx - Jyy)^2) / mean(4 Jxy^2) over the patch interior
-// (8 px border); the result is (A_RG + A_BG) / 2. Isotropic noise gives about 0.6; AAHD's per-pixel
-// horizontal/vertical choice leaves axis-aligned chroma worms at about 3x VNG.
 inline double chromaAxisAnisotropy(const sony2fuji::ImageData& image, int x0, int y0, int width, int height) {
     metrics_detail::requireUsable(image, "flat patch");
     if (x0 < 0 || y0 < 0 || width <= 2 * kMetricBorder || height <= 2 * kMetricBorder || x0 + width > image.width ||
@@ -449,7 +416,6 @@ inline double chromaAxisAnisotropy(const sony2fuji::ImageData& image, int x0, in
     return total / 2;
 }
 
-// Standard deviation of linear BT.709 luminance in a rectangle.
 inline double lumaStd(const sony2fuji::ImageData& image, int x0, int y0, int width, int height) {
     metrics_detail::requireUsable(image, "flat patch");
     if (x0 < 0 || y0 < 0 || width < 2 || height < 2 || x0 + width > image.width || y0 + height > image.height)
@@ -466,4 +432,4 @@ inline double lumaStd(const sony2fuji::ImageData& image, int x0, int y0, int wid
     return std::sqrt(std::max(0.0, squares / n - mean * mean));
 }
 
-}  // namespace rawlab::quality
+}

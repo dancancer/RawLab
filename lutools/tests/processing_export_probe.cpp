@@ -18,7 +18,6 @@ int main(int argc, char** argv) {
         std::unique_ptr<sony2fuji_session, decltype(&sony2fuji_session_destroy)> session(pointer, sony2fuji_session_destroy);
         const int version = std::stoi(argv[3]);
 #if defined(RAWLAB_LEGACY_REFERENCE)
-        // 同一探针可链接到 v0.8.2；发布版尚无版本 setter，只允许测旧基准。
         if (version != 1) throw std::runtime_error("released reference only supports processing 1");
 #else
         requireOk(sony2fuji_session_set_processing_version(pointer, static_cast<sony2fuji_processing_version>(version)));

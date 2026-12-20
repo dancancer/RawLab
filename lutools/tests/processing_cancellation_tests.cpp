@@ -33,8 +33,6 @@
 
 namespace {
 
-// Matches every staging name the encoders can leave behind: the POSIX mkstemp
-// patterns contain ".rawlab-", and GetTempFileNameW emits "<prefix>####.tmp".
 #ifndef _WIN32
 unsigned fileMode(const std::filesystem::path& path) {
     struct stat info{};
@@ -55,7 +53,7 @@ bool isStagingFile(const std::filesystem::path& path) {
     return false;
 }
 
-} // namespace
+}
 
 int main() {
     int failures = 0;
@@ -200,9 +198,6 @@ int main() {
         sony2fuji::GammaConverter::applyFLog2ToImage(image, options);
     });
 #if defined(SONY2FUJI_ENABLE_WAVELET_DENOISE) || defined(SONY2FUJI_ENABLE_CHROMA_DENOISE)
-    // Denoise tile loops honour the callback at the next tile boundary and never
-    // publish a half-denoised image. Flat fixtures would exit early (LowNoise or
-    // confidence==0), so these use the same noisy-synth recipes as the denoise tests.
     std::mt19937 denoiseRng(20261114u);
     auto countdown = +[](void* context) -> int32_t {
         return static_cast<std::atomic<int>*>(context)->fetch_sub(1) <= 1;
@@ -213,8 +208,6 @@ int main() {
 #endif
 #if defined(SONY2FUJI_ENABLE_WAVELET_DENOISE)
     {
-        // The C5 path analyses and filters in 512px tiles on the calling thread;
-        // polling must stop the run mid-image (3rd tile) instead of after it.
         sony2fuji::ImageData image(800, 600);
         std::normal_distribution<float> noise(0.f, .014f);
         for (auto& p : image.pixels) p = {.18f + noise(denoiseRng), .18f + noise(denoiseRng), .18f + noise(denoiseRng)};
@@ -231,8 +224,6 @@ int main() {
         }
         check(interrupted, "Wavelet denoise stops inside its tile loop");
         check(unchanged(image, pristine), "Cancelled wavelet denoise publishes no partial pixels");
-        // The Legacy path filters through cv::parallel_for_ tiles; workers must exit
-        // at their next tile and only the calling thread may throw.
         sony2fuji::ImageData legacy(1280, 720);
         for (auto& p : legacy.pixels) p = {.18f + noise(denoiseRng), .18f + noise(denoiseRng), .18f + noise(denoiseRng)};
         const auto legacyPristine = legacy.pixels;
@@ -253,8 +244,6 @@ int main() {
 #endif
 #if defined(SONY2FUJI_ENABLE_CHROMA_DENOISE)
     {
-        // Guided chroma runs in independent 768px tiles; cancelling on the third
-        // tile must throw before the Lab image is converted back to the RGB view.
         sony2fuji::ImageData image(1600, 800);
         std::normal_distribution<float> noise(0.f, .025f);
         for (auto& p : image.pixels) p = {.45f + noise(denoiseRng), .45f + noise(denoiseRng), .45f + noise(denoiseRng)};
@@ -268,8 +257,6 @@ int main() {
         }
         check(interrupted, "Chroma denoise stops inside its guided tile loop");
         check(unchanged(image, pristine), "Cancelled chroma denoise publishes no partial pixels");
-        // The working-graph entry (Metal band pipeline) keeps its partial bands;
-        // the contract there is that the caller discards the image on failure.
         sony2fuji::ImageData working(1600, 800);
         working.pixels = pristine;
         std::atomic<int> workingRemaining{3};
@@ -282,8 +269,6 @@ int main() {
         check(interrupted, "Working chroma denoise stops at a band boundary for the caller to discard");
     }
 #endif
-    // FINAL exports honour the callback and never publish a partial file. The destination is
-    // pre-populated so "cancelled" can be distinguished from "wrote a fresh file".
     {
         const auto root = std::filesystem::temp_directory_path() /
             ("rawlab-cancel-final-" + std::to_string(RAWLAB_TEST_GETPID()));
@@ -357,9 +342,6 @@ int main() {
                 check(stagingResidue(root) == 0, "Cancelled FINAL export removes its staging file");
             }
 
-            // Cancel as soon as the encoder has staged bytes but has not replaced the target yet. This
-            // is the commit point: it holds for every format without depending on a poll count, and it
-            // fails (export completes, target replaced) when the encoder skips its final check.
             {
                 writeFile(target, existing);
                 struct StagingWatch { std::filesystem::path directory; };
@@ -387,8 +369,6 @@ int main() {
             }
 
 #ifndef _WIN32
-            // Overwriting must keep the destination's permissions instead of resetting them.
-            // Fix the umask so a regression cannot coincidentally produce 0640.
             const auto overwriteUmask = ::umask(022);
             (void)::chmod(target.c_str(), 0640);
 #endif
@@ -425,9 +405,6 @@ int main() {
                   std::equal(exportCase.magic.begin(), exportCase.magic.end(), written.begin()),
                 "A completed FINAL export replaces the target with the encoded file");
             {
-                // Flip cancellation to true right as execution passes the pre-rename commit point
-                // (the N-th staging poll observed during a full export): once committed, late
-                // cancellation must neither delete the file nor alter OK status.
                 writeFile(target, existing);
                 struct PostCommitFlip {
                     std::filesystem::path directory;
@@ -483,9 +460,6 @@ int main() {
                 "A new export honours umask like a plain write");
             exportRequest.output_path = targetPath.c_str();
             std::filesystem::remove(fresh);
-            // The mode copy must not read through a destination symbolic link: the published
-            // regular file receives the default `0666 & ~umask` mode, and the linked file
-            // keeps its own permissions and contents.
             const auto anchor = root / (std::string("link-anchor-") + exportCase.name);
             writeFile(anchor, existing);
             check(::chmod(anchor.c_str(), 0600) == 0, "Cannot set symlink anchor permissions");
@@ -512,11 +486,6 @@ int main() {
             std::filesystem::remove(anchor, cleanupError);
 #endif
         }
-        // Foreign-name protection (P3-02): stagingSuffix() is deterministic
-        // ("<pid>-<counter>"), so the test can pre-create exactly the names the next
-        // create() will try. The encoder must retry past every collision and must never
-        // truncate or delete a file it did not create. The same assertions hold on the
-        // Windows gate, where CREATE_NEW replaces the O_EXCL loop.
         {
             const std::string pidPart = [] {
                 const std::string probe = sony2fuji::stagingSuffix();
@@ -541,7 +510,6 @@ int main() {
                 sony2fuji_session_set_cancellation_callback(session, nullptr, nullptr);
                 long plantedNext = 0;
                 auto plantForeign = [&]() {
-                    // Consume one suffix with the probe, then plant the next three names.
                     const std::string probe = sony2fuji::stagingSuffix();
                     const long next = std::stol(probe.substr(probe.find('-') + 1)) + 1;
                     plantedNext = next;
@@ -562,17 +530,11 @@ int main() {
                     }
                     return true;
                 };
-                // 1) Success path: three collisions, the fourth candidate is created, and
-                // the published file is ours while the foreign trio keeps its bytes.
                 auto planted = plantForeign();
                 writeFile(target, existing);
                 sony2fuji_buffer exportedOk{};
                 const auto okStatus = sony2fuji_process(session, &exportRequest, &exportedOk);
                 sony2fuji_release_buffer(&exportedOk);
-                // The publish is real (not a vacuous green): create() consumed exactly
-                // four suffixes — three planted collisions plus its own name — so the
-                // counter advanced from `plantedNext` by 4. A probe now reports the next
-                // available number, which must be plantedNext + 4.
                 const long afterOk = [] {
                     const std::string probe = sony2fuji::stagingSuffix();
                     return std::stol(probe.substr(probe.find('-') + 1));
@@ -580,17 +542,8 @@ int main() {
                 check(okStatus == SONY2FUJI_STATUS_OK && foreignIntact(planted) &&
                           stagingResidue(dir) == 3 && afterOk == plantedNext + 4,
                       (std::string("Export retries past planted foreign staging names (") + foreignCase.label + ")").c_str());
-                // 2) Cancelled export: the staging file it did create is removed, while the
-                // foreign trio is left completely untouched. Cancellation must fire only
-                // after create() has retried past the planted trio and built its OWN
-                // staging file, otherwise this anchor is vacuous — a poll that returns 1
-                // from the first checkpoint would cancel before the encoder ever stages,
-                // so there would be nothing of its own to remove (fake green).
                 planted = plantForeign();
                 writeFile(target, existing);
-                // With both planted generations present the directory holds exactly this
-                // many staging-pattern foreign files; the export's own staging is number
-                // baseline + 1 and is what makes the watch fire.
                 struct StagingWatch {
                     std::filesystem::path directory;
                     int baseline;
@@ -606,7 +559,7 @@ int main() {
                     }
                     if (staged > watch.baseline) {
                         watch.stagedOwn.store(true, std::memory_order_release);
-                        return 1; // cancel at the commit point, with the own staging present
+                        return 1;
                     }
                     return 0;
                 }, &watch);
@@ -617,19 +570,15 @@ int main() {
                 check(cancelledStatus == SONY2FUJI_STATUS_CANCELLED &&
                           watch.stagedOwn.load(std::memory_order_acquire) &&
                           readFile(target) == existing && foreignIntact(planted) &&
-                          // Both planted generations remain and the export's own staging
-                          // file is gone: residue is back to the pre-export baseline.
                           stagingResidue(dir) == watch.baseline,
                     (std::string("Cancelled export removes only its own staging file among foreign names (") + foreignCase.label + ")").c_str());
                 std::filesystem::remove_all(dir, cleanupError);
             }
         }
-        // Large (>= 30 MP) FINAL PNG and JPEG exports must check cancellation inside the encoding
-        // loop so mid-encode cancellation returns CANCELLED promptly without publishing any output.
         {
             constexpr uint32_t kSourceSide = 256;
             constexpr uint32_t kLargeWidth = 6200;
-            constexpr uint32_t kLargeHeight = 5000; // 31.0 MP
+            constexpr uint32_t kLargeHeight = 5000;
             std::vector<unsigned char> texturedPixels(kSourceSide * kSourceSide * 3);
             for (uint32_t y = 0; y < kSourceSide; ++y) {
                 for (uint32_t x = 0; x < kSourceSide; ++x) {
@@ -715,10 +664,9 @@ int main() {
                 check(!std::filesystem::exists(freshTarget) && stagingResidue(root) == 0, cleanLabel.c_str());
                 check(triggeredMidEncode && cancelLatencyMs >= 0.0 && cancelLatencyMs < 1000.0, latencyLabel.c_str());
 
-                // Verify intra-encode checkpoints do not alter encoded SDR output bytes.
                 sony2fuji_request parityRequest = largeRequest;
                 parityRequest.target_width = 640;
-                parityRequest.target_height = 512; // 327,680 px: exercises multiple intra-encode checkpoints
+                parityRequest.target_height = 512;
                 sony2fuji_buffer baseOut{};
                 const auto baseStatus = sony2fuji_process(session, &parityRequest, &baseOut);
                 sony2fuji_release_buffer(&baseOut);
@@ -743,11 +691,9 @@ int main() {
                     parityLabel.c_str());
             }
         }
-        // Non-sticky (one-shot) cancellation callback: returning non-zero once and 0 on all subsequent
-        // polls must latch into CANCELLED across JPEG, PNG, and DNG encoders without publishing a file.
         {
             constexpr uint32_t kLatchW = 320;
-            constexpr uint32_t kLatchH = 256; // 81,920 px: 5 JPEG quantize blocks (16384 px) and >=65536 px for PNG/DNG
+            constexpr uint32_t kLatchH = 256;
             std::vector<unsigned char> latchInput(static_cast<size_t>(kLatchW) * kLatchH * 3u);
             sony2fuji::ImageData latchImage(static_cast<int>(kLatchW), static_cast<int>(kLatchH));
             for (uint32_t y = 0; y < kLatchH; ++y) {
@@ -787,7 +733,6 @@ int main() {
                 latchReq.output_format = fmt.ffiFormat;
                 latchReq.output_path = latchPath.c_str();
 
-                // 1) Direct encoder: measure total encoder checkpoints, then fire a single non-zero pulse at poll #1 and every checkpoint.
                 std::filesystem::remove(latchTarget, cleanupError);
                 std::atomic<int> directCount{0};
                 {
@@ -826,10 +771,6 @@ int main() {
                     fmt.label + " encoder checkpoint and leaves no output file";
                 check(allDirectLatched, directLatchLabel.c_str());
 
-                // The return-value encoder API has no Cancelled value, so cancellation must
-                // leave through the ProcessingCancelled type itself: a direct C++ caller
-                // observes the cancellation semantics unchanged, never a generic
-                // ErrorCode (P3-03, C-N10).
                 {
                     const auto typeTarget = root / fmt.filename;
                     const std::string typePath = typeTarget.u8string();
@@ -840,11 +781,11 @@ int main() {
                     bool returnedWithoutCancellation = false;
                     try {
                         (void)sony2fuji::ImageEncoder::saveImage(latchImage, typePath, fmt.coreFormat, 98);
-                        returnedWithoutCancellation = true; // cancellation came back as a code
+                        returnedWithoutCancellation = true;
                     } catch (const sony2fuji::ProcessingCancelled&) {
                         cancelledTypePreserved = true;
                     } catch (const std::exception&) {
-                        returnedWithoutCancellation = true; // a wrapped exception loses the type too
+                        returnedWithoutCancellation = true;
                     }
                     check(cancelledTypePreserved && !returnedWithoutCancellation &&
                               !std::filesystem::exists(typeTarget) && stagingResidue(root) == 0,
@@ -852,8 +793,6 @@ int main() {
                     std::filesystem::remove(typeTarget, cleanupError);
                 }
 
-                // 2) C ABI sony2fuji_process: fire one non-zero pulse at every poll 1..total,
-                // including the pre-encoder parallel pixel stages.
                 struct TracePolls {
                     std::filesystem::path directory;
                     std::atomic<int> calls{0};
@@ -884,9 +823,6 @@ int main() {
                 const int totalFfiPolls = trace.calls.load();
                 const int stagingStart = trace.firstStagingPoll.load();
 
-                // 覆盖全部中间轮询点（含编码器窗口之前的并行像素阶段，如 applyPhotoLook 的
-                // parallelPixelRanges）：非粘性 one-shot 脉冲在这些点必须被锁存成 CANCELLED，
-                // 否则被跳过的像素块会被静默落盘成坏文件并返回 OK。
                 std::vector<int> targetPolls;
                 targetPolls.reserve(static_cast<size_t>(totalFfiPolls));
                 for (int p = 1; p <= totalFfiPolls; ++p) targetPolls.push_back(p);
@@ -915,8 +851,6 @@ int main() {
                 check(allFfiLatched, ffiLatchLabel.c_str());
             }
         }
-        // A PREVIEW request that writes a file keeps ignoring the callback: the gate covers
-        // buffer targets and FINAL renders, not preview exports.
         {
             const auto previewTarget = root / "preview-target.jpg";
             const std::string previewPath = previewTarget.u8string();
@@ -932,7 +866,6 @@ int main() {
             check(previewStatus == SONY2FUJI_STATUS_OK && std::filesystem::exists(previewTarget),
                 "A PREVIEW file export still ignores the cancellation callback");
         }
-        // FINAL into a buffer is cancellable and never publishes partial pixels.
         {
             sony2fuji_request bufferRequest = request;
             bufferRequest.intent = SONY2FUJI_INTENT_FINAL;

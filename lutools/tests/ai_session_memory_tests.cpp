@@ -346,7 +346,7 @@ std::vector<uint8_t> onnxValueInfo(const std::string& name, const std::vector<in
         appendFieldBytes(shapeProto, 1, dim);
     }
     std::vector<uint8_t> tensorType;
-    appendFieldVarint(tensorType, 1, 1); // TensorProto::FLOAT == 1
+    appendFieldVarint(tensorType, 1, 1);
     appendFieldBytes(tensorType, 2, shapeProto);
     std::vector<uint8_t> typeProto;
     appendFieldBytes(typeProto, 1, tensorType);
@@ -357,11 +357,10 @@ std::vector<uint8_t> onnxValueInfo(const std::string& name, const std::vector<in
 }
 
 std::vector<uint8_t> buildIspOnnx(int tileSize) {
-    // Minimal ONNX ModelProto: Concat(axis=1, [mosaic, mosaic, mosaic]) -> encoded_rgb
     std::vector<uint8_t> attr;
     appendFieldString(attr, 1, "axis");
     appendFieldVarint(attr, 3, 1);
-    appendFieldVarint(attr, 20, 2); // AttributeProto::INT == 2
+    appendFieldVarint(attr, 20, 2);
 
     std::vector<uint8_t> node;
     appendFieldString(node, 1, "mosaic");
@@ -391,7 +390,6 @@ std::vector<uint8_t> buildIspOnnx(int tileSize) {
 }
 
 std::vector<uint8_t> buildRgbOnnx(int tileSize) {
-    // Minimal ONNX ModelProto: Add(skip_rgb, noise_rgb) -> denoised_rgb
     std::vector<uint8_t> node;
     appendFieldString(node, 1, "skip_rgb");
     appendFieldString(node, 1, "noise_rgb");
@@ -426,7 +424,7 @@ std::vector<uint8_t> mapEntry(const std::string& key, const std::vector<uint8_t>
 
 std::vector<uint8_t> makeNamedValueType(const std::string& name, const std::vector<int64_t>& shape) {
     std::vector<uint8_t> tensorType;
-    appendFieldVarint(tensorType, 1, 11); // FLOAT32
+    appendFieldVarint(tensorType, 1, 11);
     appendFieldVarint(tensorType, 2, shape.size());
     for (int64_t d : shape) {
         std::vector<uint8_t> constantDim;
@@ -446,7 +444,7 @@ std::vector<uint8_t> makeNamedValueType(const std::string& name, const std::vect
 std::vector<uint8_t> makeFeatureDescription(const std::string& name, const std::vector<int64_t>& shape) {
     std::vector<uint8_t> arrayType;
     for (int64_t d : shape) appendFieldVarint(arrayType, 1, static_cast<uint64_t>(d));
-    appendFieldVarint(arrayType, 2, 65568); // FLOAT32
+    appendFieldVarint(arrayType, 2, 65568);
     std::vector<uint8_t> featureType;
     appendFieldBytes(featureType, 5, arrayType);
     std::vector<uint8_t> desc;
@@ -591,7 +589,7 @@ void createBayerExecutablePackage(const std::filesystem::path& modelDir) {
     std::ofstream(modelDir / "manifest.json", std::ios::binary) << manifest.dump();
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     namespace fs = std::filesystem;
@@ -609,7 +607,6 @@ int main(int argc, char** argv) {
         const fs::path cacheDir = root / "cache";
         createSyntheticPackage(modelDir);
 
-        // 1. End-to-end Pipeline::process residency check (SceneRGB cache + DNG fixture).
         {
             using namespace sony2fuji;
             using namespace sony2fuji::ai;
@@ -684,7 +681,6 @@ int main(int argc, char** argv) {
             }
         }
 
-        // 2. prepare() must release stale loaded_ on entry (before Phase::Loading 0/1 callback returns).
         {
             using namespace sony2fuji;
             using namespace sony2fuji::ai;
@@ -728,7 +724,6 @@ int main(int argc, char** argv) {
                     "AISession::prepare did not release stale resident result on entry");
         }
 
-        // 3. Large 4096x4096 (16.77MP) Bayer takeResult() peak RSS & release gate.
         {
             using namespace sony2fuji;
             using namespace sony2fuji::ai;
@@ -742,8 +737,8 @@ int main(int argc, char** argv) {
             constexpr int kWidth = 4096;
             constexpr int kHeight = 4096;
             constexpr size_t kPixels = static_cast<size_t>(kWidth) * static_cast<size_t>(kHeight);
-            constexpr uint64_t kRawBytes = kPixels * sizeof(float); // 64 MiB
-            constexpr uint64_t kRgbBytes = kPixels * sizeof(RGB);   // 192 MiB
+            constexpr uint64_t kRawBytes = kPixels * sizeof(float);
+            constexpr uint64_t kRgbBytes = kPixels * sizeof(RGB);
             constexpr uint64_t kMiB = 1024ULL * 1024ULL;
 
             const fs::path largeSource = root / "large_4096.raw";
@@ -783,7 +778,7 @@ int main(int argc, char** argv) {
 
                 const uint64_t postLoadRss = peakRssBytes();
                 const uint64_t rssDelta = postLoadRss > baselineRss ? (postLoadRss - baselineRss) : 0;
-                const uint64_t budget = kRawBytes + kRgbBytes + 64 * kMiB; // 256 MiB + 64 MiB = 320 MiB
+                const uint64_t budget = kRawBytes + kRgbBytes + 64 * kMiB;
                 std::cout << "16.77MP takeResult Bayer: baseline_rss=" << baselineRss
                           << " post_rss=" << postLoadRss
                           << " rss_delta_mib=" << (double(rssDelta) / double(kMiB))
@@ -809,10 +804,6 @@ int main(int argc, char** argv) {
 #endif
         }
 
-        // 4. Deterministic Bayer RGB cache-miss AISession::prepare() regression (#546).
-        // Exercises `useBayer == true` with `.rawcache` present and `.rgbcache` missing so
-        // `denoiseRgb` runs and `cache.store(rgbKey, CacheKind::RGB, correction.width, correction.height, ...)`
-        // executes after `source = {};` clears `source.width`/`source.height`.
         {
             using namespace sony2fuji;
             using namespace sony2fuji::ai;

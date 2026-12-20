@@ -85,8 +85,6 @@ int main(int argc, char** argv) {
         config={SONY2FUJI_TONE_CONTROLS_CONFIG_VERSION,sizeof(config),0,0,0};
         require(sony2fuji_session_set_tone_controls(session,&config)==SONY2FUJI_STATUS_OK,"clear reused session");
         require(render(session,request)==original,"next photo never inherits cleared tone state");
-        // Legacy contrast can exceed SDR before HSL. A tiny vibrance change must
-        // not discard that working residual and suddenly change HSL's result.
         const std::vector<uint8_t> saturated{250,40,40};
         auto combined=requestFor(saturated); combined.contrast=1.8f;
         sony2fuji_hsl_config hsl{SONY2FUJI_HSL_CONFIG_VERSION,sizeof(hsl),{},{},{}};

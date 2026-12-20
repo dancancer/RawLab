@@ -30,7 +30,6 @@ int main(int argc, char** argv) {
         const auto key = rawCacheKey(raw.string(), std::string(64, 'a'), 0);
         require(rawCacheKey(raw.string(), std::string(64, 'a'), 0, true) != key,
                 "different Sony crop references shared the same AI cache key");
-        // 固定旧版身份，证明升级估计器后不能再读取之前误估噪声生成的三个缓存。
         const auto legacyIdentity = std::string("{\"backend\":0,\"decoder\":\"rawlab-bayer-v2\",\"model\":\"")+
             std::string(64,'a')+"\",\"noise\":\"rawlab-bayer-noise-v2:haar-mad-v1:sony-ilce-7cm2-20261022-bce08d93bc36\","+
             "\"protocol\":\"rawlab-dualdn-v1\",\"source\":\""+sourceIdentityKey(raw.string())+"\"}";
@@ -175,7 +174,6 @@ int main(int argc, char** argv) {
                     "loadRGBCorrection did not match planar RGB cache");
             require(cache.verify(sceneKey, CacheKind::SceneRGB, 0, 0),
                     "streaming verify rejected valid SceneRGB cache");
-            // Streaming Sha256 chunk boundary parity
             const std::array<size_t, 5> splitSizes = {1, 63, 64, 65, 131079};
             for (size_t sz : splitSizes) {
                 std::vector<uint8_t> bytes(sz);

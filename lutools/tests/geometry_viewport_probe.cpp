@@ -131,7 +131,6 @@ struct Comparison {
             const double psnr = m.squared ? 10 * std::log10(255. * 255. * m.count / m.squared) : INFINITY;
             std::cout << "BASE " << (mode ? "GPU" : "CPU") << " exact=" << m.exact << " reduced=" << m.approximate
                       << " changed=" << m.changed << " max=" << m.maximum << " mean_abs=" << mean << " PSNR=" << psnr << " dB\n";
-            /* 平滑测试图允许低分辨率裁剪边缘的一像素偏差，不接受大面积色调改变。 */
             require(m.maximum <= 32 && mean <= 2 && psnr >= 38, "viewport error exceeds smooth-fixture bound");
             require(m.changed > 0, "geometry viewport still bypassed");
         }
@@ -252,7 +251,7 @@ void bench(const char* raw, int edge, sony2fuji_gpu_mode mode) {
     }
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     try {

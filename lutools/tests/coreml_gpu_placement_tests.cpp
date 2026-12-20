@@ -17,7 +17,6 @@ void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
-// Minimal protobuf wire encoder for Core ML specificationVersion=8 MLProgram models.
 void appendVarint(std::vector<uint8_t>& out, uint64_t value) {
     while (true) {
         uint8_t byte = static_cast<uint8_t>(value & 0x7f);
@@ -60,7 +59,6 @@ std::vector<uint8_t> mapEntry(const std::string& key, const std::vector<uint8_t>
 }
 
 std::vector<uint8_t> makeNamedValueType(const std::string& name, const std::vector<int64_t>& shape) {
-    // MILSpec.DataType::FLOAT32 == 11
     std::vector<uint8_t> tensorType;
     appendFieldVarint(tensorType, 1, 11);
     appendFieldVarint(tensorType, 2, shape.size());
@@ -80,7 +78,6 @@ std::vector<uint8_t> makeNamedValueType(const std::string& name, const std::vect
 }
 
 std::vector<uint8_t> makeFeatureDescription(const std::string& name, const std::vector<int64_t>& shape) {
-    // CoreML.Specification.ArrayFeatureType::FLOAT32 == 65568
     std::vector<uint8_t> arrayType;
     for (int64_t d : shape) {
         appendFieldVarint(arrayType, 1, static_cast<uint64_t>(d));
@@ -200,7 +197,7 @@ void requireRejectedOutsideGpu(Fn&& fn, const char* context) {
             (std::string(context) + ": error missing 'outside the GPU': " + message).c_str());
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     namespace fs = std::filesystem;
@@ -251,8 +248,6 @@ int main(int argc, char** argv) {
                 "NetworkGraph(Backend::CoreML)");
         }
 
-        // Malformed/empty .mlmodelc directory lacking regular coremldata.bin must throw
-        // std::runtime_error cleanly rather than letting MLComputePlan SIGABRT.
         {
             const auto emptyDir = root / "empty.mlmodelc";
             require(fs::create_directories(emptyDir), "cannot create empty.mlmodelc fixture");

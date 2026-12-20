@@ -1,4 +1,3 @@
-"""HDR CLI integration with a synthetic source in an isolated directory."""
 import argparse
 import copy
 import hashlib
@@ -191,7 +190,6 @@ class HDRAgent(unittest.TestCase):
             self.assertIn(9, caps["recipe_versions"])
             color_recipe = root / "color.json"
             color_document = copy.deepcopy(tone_document)
-            # The +1 EV comparison clips the fixture's white patch in SDR.
             color_document["edits"]["exposure"]["ev"] = 0
             color_recipe.write_text(json.dumps(color_document), encoding="utf-8")
             reference_preview = root / "color-reference.png"

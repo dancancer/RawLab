@@ -49,4 +49,4 @@ bool gradingGpuBoundary(Render render) {
     std::cout<<"Color grading CPU/GPU float max="<<maximum<<'\n';
     return maximum<=5e-6f;
 }
-} // namespace rawlabtest
+}

@@ -1,9 +1,3 @@
-// 超过旧 128 MP 上限的整幅照片门禁（#933）：用真实大图走一遍客户端会调用的 C ABI 流程。
-// 用法：large_photo_gate_tests hdr <大图> <通用 RAW>          HDR 解码、编辑、内存内 Ultra HDR JPEG 导出、SDR 原尺寸导出
-//       large_photo_gate_tests ai <大图> <通用 RAW> <模型包>   SDR AI 与 HDR AI（需要 Core ML 或 DirectML 硬件）
-// 优先用显式给出的大图（SONY2FUJI_TEST_LARGE_RAW），它不超过 128 MP 时直接失败；没有大图时，
-// 通用 RAW（SONY2FUJI_TEST_RAW）超过 128 MP 才使用，否则以 77 跳过。Windows 远程验证只能上传
-// 通用 RAW，所以靠这条退路运行。
 #include "sony2fuji/pixel_limits.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
@@ -44,7 +38,6 @@ using Clock = std::chrono::steady_clock;
 long long elapsedMs(Clock::time_point start) {
     return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count();
 }
-// 进程峰值内存（MiB）。各阶段依次运行，所以只能说明"到这一步为止的最高值"。
 double peakMiB() {
 #if defined(_WIN32)
     PROCESS_MEMORY_COUNTERS counters{};
@@ -80,7 +73,6 @@ struct TemporaryDirectory {
     ~TemporaryDirectory() { std::error_code error; std::filesystem::remove_all(path, error); }
 };
 
-// 只读 JPEG 帧头里的尺寸，不解码像素。
 std::pair<uint32_t, uint32_t> jpegSize(const std::filesystem::path& path) {
     std::ifstream file(path, std::ios::binary);
     std::vector<uint8_t> head(1 << 20);
@@ -141,7 +133,6 @@ void sdrNativeExport(const std::string& raw, const std::filesystem::path& direct
     require(status == SONY2FUJI_STATUS_OK, std::string(step) + " failed: status " + std::to_string(status) +
             (sony2fuji_session_get_ai_error(session)[0] ? std::string(", ") + sony2fuji_session_get_ai_error(session) : ""));
     const auto size = jpegSize(std::filesystem::u8path(output));
-    // SDR 与 HDR 的默认裁切可能差几行，这里只确认输出仍是超过旧上限的原尺寸。
     require(uint64_t(size.first) * size.second > kFormerCap &&
             uint64_t(size.first) * size.second <= sony2fuji::kMaxSourcePixels,
             std::string(step) + " wrote " + std::to_string(size.first) + "x" + std::to_string(size.second));
@@ -180,7 +171,6 @@ int hdrGate(const std::string& raw) {
     report("HDR edit", start);
     sony2fuji_hdr_release_pair(&source.value);
 
-    // 内存内 Ultra HDR JPEG 导出要过动态准入；内存不够的机器必须干净地报告内存不足（#933 H3 再接流式兜底）。
     const auto output = (directory.path / "large.jpg").u8string();
     auto exportConfig = init<sony2fuji_hdr_export_config_v1>();
     exportConfig.base_color = SONY2FUJI_HDR_COLOR_SRGB;
@@ -262,7 +252,6 @@ int aiGate(const std::string& raw, const std::string& package) {
     return 0;
 }
 
-// 通用 RAW 只有在相机 RAW HDR 能识别且超过旧上限时才拿来当门禁照片。
 bool aboveFormerCap(const std::string& raw) {
     auto info = init<sony2fuji_hdr_source_info_v1>();
     auto diagnostic = init<sony2fuji_hdr_diagnostic_v1>();

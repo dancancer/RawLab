@@ -76,7 +76,6 @@ EGLBoolean eglMakeCurrent(EGLDisplay value, EGLSurface newDraw, EGLSurface newRe
 }
 }
 
-// 仅提供 Binding 所依赖的类型；RAII 实现由构建步骤从三个生产文件原样提取。
 using sony2fuji::FilterContext;
 struct GlesContext {
     EGLDisplay display;
@@ -132,7 +131,6 @@ int main(int argc, char** argv) {
                     require(calls == expected, "unbind GLES before restoring caller API and nonempty context");
                 }
                 require(invalidApiBinds == 0, "never pass EGL_NONE to eglBindAPI");
-                // EGL_NONE 不是可恢复的 API；成功切到 ES 后保留 ES 选择，但不得残留 context。
                 const EGLenum expectedApi = selected != EGL_NONE || failure == 1 ? selected : EGL_OPENGL_ES_API;
                 require(api == expectedApi, "restore valid caller API");
                 const auto& state = current(api);

@@ -1,4 +1,3 @@
-"""Metadata-only RAW info regressions using read-only fixtures and temporary files."""
 import argparse
 import json
 import math
@@ -206,7 +205,6 @@ class RawInfoCLI(unittest.TestCase):
             with self.subTest(name=name):
                 result = self.envelope(self.run_cli("--info", path, "--json"))["result"]
                 self.assert_metadata(result, path)
-                # Fixture storage is 32x24 with orientation 6; rendered 24x32 is not predicted.
                 self.assertEqual(result["identified_size"], {"width": 32, "height": 24, "orientation": 6})
                 self.assertEqual(result["camera"]["make"], "RawLab")
                 self.assertIsNone(result["capture"]["baseline_exposure_ev"])
@@ -229,8 +227,6 @@ class RawInfoCLI(unittest.TestCase):
         self.assertIsNone(result["capture"]["shutter_seconds"])
 
     def test_explicit_zero_baseline_is_not_missing(self):
-        # Append a replacement IFD plus a BaselineExposure SRATIONAL 0/1 to a
-        # temporary synthetic copy; existing offsets and source pixels stay intact.
         original = self.fixture("linear-uncompressed.dng").read_bytes()
         self.assertEqual(original[:4], b"II\x2a\0")
         offset = struct.unpack_from("<I", original, 4)[0]
@@ -358,7 +354,6 @@ class RawInfoCLI(unittest.TestCase):
         self.assertEqual(fp["status"], "available")
         self.assertEqual(fp["source"], "exif_subject_area")
         self.assertEqual(fp["oriented_source_size"], {"width": 24, "height": 32})
-        # Storage is 32x24 with orientation 6 (flip=6: sv=1-v, swap(su,sv))
         self.assertAlmostEqual(fp["point"]["x"], 1.0 - 12.5 / 24.0, places=6)
         self.assertAlmostEqual(fp["point"]["y"], 16.5 / 32.0, places=6)
         self.assertAlmostEqual(fp["box"]["width"], 6.0 / 24.0, places=6)
@@ -366,7 +361,6 @@ class RawInfoCLI(unittest.TestCase):
 
     def test_deflate_bayer_dng_info_and_focus_point(self):
         # Deflate-compressed (Compression=8) 16-bit Bayer DNG requires Adobe DNG SDK to unpack;
-        # CLI --info and focus-point inspection must succeed through the unified RAW open path.
         w, h = 64, 48
         raw = b"".join(struct.pack("<H", 1024 + ((x * 7 + y * 11) % 2048)) for y in range(h) for x in range(w))
         payload = zlib.compress(raw)

@@ -55,7 +55,7 @@ void measure(const ImageData& source, const Case& entry) {
               << samples[2] << ',' << samples.front() << ',' << samples.back() << ',' << checksum << std::endl;
 }
 
-} // namespace
+}
 
 int main() {
     try {

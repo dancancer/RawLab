@@ -161,7 +161,6 @@ void writeSyntheticBayerDng(const fs::path& path, const fs::path& scratchDir, co
     std::vector<uint8_t> rawUncompressed(static_cast<size_t>(rawW) * rawH * 2u);
     for (int y = 0; y < rawH; ++y) {
         for (int x = 0; x < rawW; ++x) {
-            // Mid-tone textured Bayer gradient plus a localized super-white highlight block for HDR headroom > 1.
             uint16_t val = static_cast<uint16_t>(900 + ((x * 23 + y * 31) % 3600));
             if (x >= rawW / 3 && x < (2 * rawW) / 3 && y >= rawH / 3 && y < (2 * rawH) / 3) {
                 val = 15200u;
@@ -185,10 +184,10 @@ void writeSyntheticBayerDng(const fs::path& path, const fs::path& scratchDir, co
         entryU32(257, {static_cast<uint32_t>(rawH)}),
         entryU16(258, {16}),
         entryU16(259, {spec.compression}),
-        entryU16(262, {32803}), // CFA
+        entryU16(262, {32803}),
         entryAscii(271, "RawLab"),
         entryAscii(272, spec.model),
-        entryU32(273, {0}), // StripOffsets patched below
+        entryU32(273, {0}),
         entryU16(274, {1}),
         entryU16(277, {1}),
         entryU32(278, {static_cast<uint32_t>(rawH)}),
@@ -196,12 +195,12 @@ void writeSyntheticBayerDng(const fs::path& path, const fs::path& scratchDir, co
         entryU16(284, {1}),
     };
     if (spec.withThumbnail) {
-        ifd0.push_back(entryU32(330, {0})); // SubIFDs patched below
+        ifd0.push_back(entryU32(330, {0}));
     }
     ifd0.push_back(entryU16(33421, {2, 2}));
     ifd0.push_back(entryBytes(33422, 1, {0, 1, 1, 2}));
     if (spec.withExif) {
-        ifd0.push_back(entryU32(0x8769u, {0})); // ExifIFD patched below
+        ifd0.push_back(entryU32(0x8769u, {0}));
     }
     ifd0.push_back(entryBytes(50706, 1, {1, 4, 0, 0}));
     ifd0.push_back(entryBytes(50707, 1, {1, 4, 0, 0}));
@@ -217,8 +216,8 @@ void writeSyntheticBayerDng(const fs::path& path, const fs::path& scratchDir, co
         {0, 10000}, {0, 10000}, {10000, 10000}
     }));
     ifd0.push_back(entryRationals(50728, 5, {{950, 1000}, {1000, 1000}, {1089, 1000}}));
-    ifd0.push_back(entryRationals(50730, 10, {{1, 2}})); // BaselineExposure = +0.5 EV
-    ifd0.push_back(entryU16(50778, {21}));               // CalibrationIlluminant1 = D65
+    ifd0.push_back(entryRationals(50730, 10, {{1, 2}}));
+    ifd0.push_back(entryU16(50778, {21}));
     ifd0.push_back(entryU32(50829, {0u, 0u, static_cast<uint32_t>(rawH), static_cast<uint32_t>(rawW)}));
 
     auto sortEntries = [](std::vector<TiffEntry>& entries) {
@@ -249,13 +248,13 @@ void writeSyntheticBayerDng(const fs::path& path, const fs::path& scratchDir, co
     std::vector<TiffEntry> exifIfd;
     if (spec.withExif) {
         exifIfd = {
-            entryRationals(0x829Au, 5, {{1, 125}}),          // ExposureTime = 1/125s
-            entryRationals(0x829Du, 5, {{28, 10}}),          // FNumber = f/2.8
-            entryU16(0x8827u, {400}),                        // ISO = 400
-            entryRationals(0x920Au, 5, {{50, 1}}),           // FocalLength = 50mm
-            entryU16(0x9214u, {static_cast<uint16_t>(rawW / 2), static_cast<uint16_t>(rawH / 2), 16, 12}), // SubjectArea
-            entryU16(0xA405u, {50}),                         // FocalLengthIn35mmFilm = 50
-            entryAscii(0xA434u, "RawLab 50mm f/2.8"),        // LensModel
+            entryRationals(0x829Au, 5, {{1, 125}}),
+            entryRationals(0x829Du, 5, {{28, 10}}),
+            entryU16(0x8827u, {400}),
+            entryRationals(0x920Au, 5, {{50, 1}}),
+            entryU16(0x9214u, {static_cast<uint16_t>(rawW / 2), static_cast<uint16_t>(rawH / 2), 16, 12}),
+            entryU16(0xA405u, {50}),
+            entryAscii(0xA434u, "RawLab 50mm f/2.8"),
         };
         sortEntries(exifIfd);
     }
@@ -348,8 +347,6 @@ void writeSyntheticBayerDng(const fs::path& path, const fs::path& scratchDir, co
     require(out.good(), "failed to write synthetic DNG: " + path.u8string());
 }
 
-// LibRaw subclass whose open_datastream rejects DNGs with LIBRAW_FILE_UNSUPPORTED unless
-// LIBRAW_DNG_ALL, kDngSdkRawOptions, and a non-null dnghost are attached.
 class SdkOnlyDngLibRaw final : public LibRaw {
 public:
     bool recycleOnReject = false;
@@ -389,7 +386,6 @@ void testOpenHelperRetryMemoAndNonDng(const fs::path& dir) {
     const std::string pathStr = dngPath.u8string();
 
     if (isDngSdkEnabled()) {
-        // 1. Cold open: native attempt returns LIBRAW_FILE_UNSUPPORTED on DNG -> retries with LIBRAW_DNG_ALL + host.
         RawDngHostPtr host;
         auto raw = std::make_unique<SdkOnlyDngLibRaw>();
         int beforeRetryCalls = 0;
@@ -413,7 +409,6 @@ void testOpenHelperRetryMemoAndNonDng(const fs::path& dir) {
         raw->set_dng_host(nullptr);
         raw.reset();
 
-        // 2. Warm open on the same file: goes straight to SDK via memo (single open, zero failed attempt).
         auto rawWarm = std::make_unique<SdkOnlyDngLibRaw>();
         int warmBeforeRetry = 0;
         RawOpenOptions warmOpts;
@@ -433,7 +428,6 @@ void testOpenHelperRetryMemoAndNonDng(const fs::path& dir) {
         rawWarm->set_dng_host(nullptr);
         rawWarm.reset();
 
-        // 3. Replacing the file at the same path invalidates the file-identity memo key.
         // Also simulate LibRaw calling recycle() on LIBRAW_FILE_UNSUPPORTED (wiping dng_version to 0):
         // openRawFile must still sniff the TIFF DNGVersion tag (50706) and retry with DNG SDK.
         SyntheticDngSpec bigger = spec;
@@ -453,7 +447,6 @@ void testOpenHelperRetryMemoAndNonDng(const fs::path& dir) {
             rawRecycled->set_dng_host(nullptr);
         }
 
-        // 4. Non-DNG unsupported input (valid JPEG) must NOT retry with DNG SDK or pollute the memo.
         const fs::path junkPath = dir / "not-a-raw.jpg";
         const auto junkJpeg = makeSyntheticJpegBytes(dir, 32, 24);
         {
@@ -480,7 +473,6 @@ void testAllMetadataAndThumbnailCallSites(const fs::path& dir, const fs::path& d
     const std::string pathStr = deflateDngPath.u8string();
     clearDngSdkMemoForTesting();
 
-    // 1. Identification metadata (CLI/MCP --info core entry point)
     {
         const auto before = rawOpenDiagnostics();
         RawIdentificationMetadata meta;
@@ -500,7 +492,6 @@ void testAllMetadataAndThumbnailCallSites(const fs::path& dir, const fs::path& d
                 "inspectIdentificationMetadata lost BaselineExposure");
     }
 
-    // 2. Focus point inspection (core + C ABI)
     {
         const auto before = rawOpenDiagnostics();
         RawFocusPointInfo fp{};
@@ -521,7 +512,6 @@ void testAllMetadataAndThumbnailCallSites(const fs::path& dir, const fs::path& d
                 "C ABI focus point inspection failed");
     }
 
-    // 3. Embedded preview luminance (preview_exposure.cpp thumbnail open)
     {
         const auto before = rawOpenDiagnostics();
         const auto lum = loadPreviewLuminance(pathStr);
@@ -533,7 +523,6 @@ void testAllMetadataAndThumbnailCallSites(const fs::path& dir, const fs::path& d
                 "loadPreviewLuminance produced flat/non-finite samples");
     }
 
-    // 4. ScopedRaw + openRawFile + unpack_thumb (Windows thumbnail.cpp / Android jni_sdr.cpp pattern)
     {
         const auto before = rawOpenDiagnostics();
         ScopedRaw scoped;
@@ -547,7 +536,6 @@ void testAllMetadataAndThumbnailCallSites(const fs::path& dir, const fs::path& d
                 "extracted embedded thumbnail is invalid");
     }
 
-    // 5. Lens metadata (raw_processor.cpp::readLensMetadata)
     {
         const auto before = rawOpenDiagnostics();
         LensMetadata lens;
@@ -559,7 +547,6 @@ void testAllMetadataAndThumbnailCallSites(const fs::path& dir, const fs::path& d
                 "readLensMetadata lost lens/focal/aperture fields");
     }
 
-    // 6. Output size probe (raw_processor.cpp::probeOutputSize)
     {
         const auto before = rawOpenDiagnostics();
         uint32_t w = 0, h = 0;
@@ -570,7 +557,6 @@ void testAllMetadataAndThumbnailCallSites(const fs::path& dir, const fs::path& d
         require(w == 128 && h == 96, "probeOutputSize returned wrong dimensions");
     }
 
-    // 7. Export EXIF augmentation (tiff_metadata.cpp::extractTiffCaptureMetadata)
     {
         const auto before = rawOpenDiagnostics();
         const TiffCaptureMetadata cap = extractTiffCaptureMetadata(deflateDngPath);
@@ -581,7 +567,6 @@ void testAllMetadataAndThumbnailCallSites(const fs::path& dir, const fs::path& d
                 "extractTiffCaptureMetadata lost capture/lens fields");
     }
 
-    // 8. Sony framing probe (raw_processor.cpp::sonyFramingChanged)
     {
         const auto before = rawOpenDiagnostics();
         bool changed = true;
@@ -600,7 +585,6 @@ void testHdrUnpackRetryAndCleanUnsupported(const fs::path& dir, const fs::path& 
     require(isDngSdkEnabled(), "SONY2FUJI_ENABLE_DNGSDK build must report isDngSdkEnabled() == true");
     const std::string pathStr = deflateDngPath.u8string();
 
-    // 1. HDR OFF (SDR C ABI session preview + native)
     {
         clearDngSdkMemoForTesting();
         sony2fuji_session* session = nullptr;
@@ -624,8 +608,6 @@ void testHdrUnpackRetryAndCleanUnsupported(const fs::path& dir, const fs::path& 
         sony2fuji_release_buffer(&buf);
     }
 
-    // 2. HDR ON (COLD: must succeed via unpackInspectedCameraHDR DNG SDK retry!)
-    // On baseline 4296b7dc5, unpackInspectedCameraHDR() lacks DNG SDK retry so this fails.
     {
         clearDngSdkMemoForTesting();
         auto info = initAbi<sony2fuji_hdr_source_info_v1>();
@@ -651,7 +633,6 @@ void testHdrUnpackRetryAndCleanUnsupported(const fs::path& dir, const fs::path& 
         require(fileRememberedNeedsDngSdk(pathStr),
                 "successful HDR DNG SDK unpack must memoize file identity");
 
-        // Warm HDR PREVIEW on the same file: must hit memo on inspectCameraHDR and need ZERO unpack retries!
         auto prevOpts = initAbi<sony2fuji_hdr_decode_options_v1>();
         prevOpts.intent = SONY2FUJI_INTENT_PREVIEW;
         prevOpts.long_edge = 64;
@@ -666,7 +647,6 @@ void testHdrUnpackRetryAndCleanUnsupported(const fs::path& dir, const fs::path& 
         require(warmAfter.dngSdkUnpackRetries == warmBefore.dngSdkUnpackRetries,
                 "warm HDR decode must not trigger a redundant unpack retry");
 
-        // HDR gain-map JPEG export must also succeed.
         auto expCfg = initAbi<sony2fuji_hdr_export_config_v1>();
         expCfg.base_color = SONY2FUJI_HDR_COLOR_SRGB;
         expCfg.metadata_policy = SONY2FUJI_HDR_METADATA_ISO_XMP;
@@ -674,7 +654,6 @@ void testHdrUnpackRetryAndCleanUnsupported(const fs::path& dir, const fs::path& 
         const std::string outJpg = (dir / "deflate-hdr.jpg").u8string();
         require(sony2fuji_hdr_export_jpeg(&finalPair.value, &expCfg, outJpg.c_str(), &diagnostic) == SONY2FUJI_STATUS_OK,
                 "HDR gain-map JPEG export failed on deflate Bayer DNG");
-        // Warm HDR with custom temperature WB: exercises ensureIdentificationMode() via memo with single open.
         auto dev = initAbi<sony2fuji_hdr_camera_development_v1>();
         dev.white_balance = SONY2FUJI_HDR_CAMERA_WB_TEMPERATURE;
         dev.temperature = 7200.0f;
@@ -690,7 +669,6 @@ void testHdrUnpackRetryAndCleanUnsupported(const fs::path& dir, const fs::path& 
                 "warm HDR temperature WB decode must not trigger an unpack retry");
     }
 
-    // 3. Unsupported HDR DNG (JXL LinearRaw): probe and decode cleanly report UNSUPPORTED.
     {
         const std::string jxlPath = fixtureDir + "/linear-jxl-stage3-lens.dng";
         require(fs::is_regular_file(fs::u8path(jxlPath)), "missing fixture: " + jxlPath);
@@ -705,7 +683,6 @@ void testHdrUnpackRetryAndCleanUnsupported(const fs::path& dir, const fs::path& 
                     SONY2FUJI_STATUS_UNSUPPORTED && !rejected.value.owner_token,
                 "JXL LinearRaw DNG HDR decode must cleanly fail without publishing pixels");
 
-        // Even after JXL DNG is memoized as needing DNG SDK, probeOutputSize must still defer post-decode.
         rememberFileNeedsDngSdk(jxlPath);
         uint32_t jxlW = 0, jxlH = 0;
         require(RAWProcessor::probeOutputSize(jxlPath, false, jxlW, jxlH) == ProbeSizeResult::DeferredPostDecode,
@@ -716,7 +693,6 @@ void testHdrUnpackRetryAndCleanUnsupported(const fs::path& dir, const fs::path& 
 }
 
 void testWbSwitchNoDoubleDecode(const fs::path& deflateDngPath, const std::string& fixtureDir) {
-    // 1. Deflate Bayer DNG: cold load retries once, then WB-mode switches take 1 open + 0 unpack retries.
     {
         clearDngSdkMemoForTesting();
         const std::string pathStr = deflateDngPath.u8string();
@@ -762,7 +738,6 @@ void testWbSwitchNoDoubleDecode(const fs::path& deflateDngPath, const std::strin
                 "custom WB had no visible effect");
     }
 
-    // 2. JXL DNG fixture: WB-mode switches also decode once via memo and stay pixel-identical.
     {
         const std::string jxlPath = fixtureDir + "/linear-jxl-channel-levels.dng";
         require(fs::is_regular_file(fs::u8path(jxlPath)), "missing fixture: " + jxlPath);
@@ -807,7 +782,6 @@ void testThreadSafetyAndBoundedMemo(const fs::path& dir, const fs::path& deflate
     plainSpec.model = "PlainConcurrent";
     writeSyntheticBayerDng(plainPath, dir, plainSpec);
 
-    // Concurrent multi-thread open/memo stress test.
     std::atomic<int> failures{0};
     std::vector<std::thread> threads;
     const std::string deflateStr = deflateDngPath.u8string();
@@ -834,7 +808,6 @@ void testThreadSafetyAndBoundedMemo(const fs::path& dir, const fs::path& deflate
     for (auto& th : threads) th.join();
     require(failures.load() == 0, "concurrent open/memo stress failed");
 
-    // Bounded LRU eviction check (>256 distinct files evicts the oldest entry).
     if (isDngSdkEnabled()) {
         clearDngSdkMemoForTesting();
         const fs::path lruDir = dir / "lru";
@@ -867,8 +840,6 @@ void testExternalRawGateSamples(const fs::path& gateDir) {
         {"1824-Pentax_-_KP_-_14bit_3_2_.DNG", true, true},
         {"2471-Pentax_-_K-1_-_14bit_3_2_.PEF", true, true},
         {"2584-Panasonic_-_DC-G9_-_4_3.RW2", true, true},
-        // 7081 embeds an Adobe RGB (preview_colorspace=3) preview; exposure metering intentionally skips >2,
-        // while direct thumbnail extraction (Windows/Android path) still extracts the embedded JPEG.
         {"7081-Pentax_-_K-3_Mark_III_Monochrome_-_14bit_3_2_.DNG", false, false},
         {"974-Leica_-_M_Monochrom_-_16bit_3_2_.DNG", false, true},
     };
@@ -877,14 +848,12 @@ void testExternalRawGateSamples(const fs::path& gateDir) {
         require(fs::is_regular_file(rawPath), "missing requested raw-gate sample: " + rawPath.u8string());
         const std::string pathStr = rawPath.u8string();
 
-        // 1. --info identification metadata
         RawIdentificationMetadata meta;
         require(RAWProcessor::inspectIdentificationMetadata(pathStr, meta) == ErrorCode::Success &&
                     !meta.cameraMake.empty() && !meta.cameraModel.empty() &&
                     meta.identifiedWidth > 0 && meta.identifiedHeight > 0,
                 std::string("inspectIdentificationMetadata failed on ") + sample.filename);
 
-        // 2. Focus point inspection
         sony2fuji_focus_point_info fp{};
         fp.version = SONY2FUJI_FOCUS_POINT_INFO_VERSION;
         fp.struct_size = sizeof(fp);
@@ -892,7 +861,6 @@ void testExternalRawGateSamples(const fs::path& gateDir) {
                     fp.oriented_source_width > 0 && fp.oriented_source_height > 0,
                 std::string("focus point inspection failed on ") + sample.filename);
 
-        // 3. Embedded thumbnail (both preview_exposure and Windows/Android unpack_thumb path)
         const auto lum = loadPreviewLuminance(pathStr);
         if (sample.expectPreviewMetering) {
             require(lum.size() == 128u * 128u, std::string("loadPreviewLuminance failed on ") + sample.filename);
@@ -909,7 +877,6 @@ void testExternalRawGateSamples(const fs::path& gateDir) {
             require(thumb && thumb->data_size > 0, std::string("empty thumbnail on ") + sample.filename);
         }
 
-        // 4. Lens metadata, size probe, and TIFF export EXIF
         LensMetadata lens;
         require(RAWProcessor::readLensMetadata(pathStr, lens) == ErrorCode::Success &&
                     !lens.cameraMake.empty() && !lens.cameraModel.empty(),
@@ -922,7 +889,6 @@ void testExternalRawGateSamples(const fs::path& gateDir) {
         require(!cap.make.empty() && !cap.model.empty(),
                 std::string("extractTiffCaptureMetadata failed on ") + sample.filename);
 
-        // 5. HDR OFF (SDR C ABI preview)
         {
             sony2fuji_session* session = nullptr;
             require(sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK, "create session");
@@ -946,7 +912,6 @@ void testExternalRawGateSamples(const fs::path& gateDir) {
             sony2fuji_release_buffer(&buf);
         }
 
-        // 6. HDR ON (probe + preview decode on Bayer RAWs; clean UNSUPPORTED on monochrome DNGs)
         {
             auto info = initAbi<sony2fuji_hdr_source_info_v1>();
             auto diagnostic = initAbi<sony2fuji_hdr_diagnostic_v1>();
@@ -975,7 +940,7 @@ void testExternalRawGateSamples(const fs::path& gateDir) {
     }
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     try {

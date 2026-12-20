@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Independent binary64 reference for one-pixel atmospheric model boundary cases.
-
-For a one-pixel image both minimum and guided filters reduce to their input;
-this directly checks the model constants, signed mode and gamut mapping.
-Spatial behavior is covered separately by atmosphere_tests.cpp.
-"""
 import json
 from pathlib import Path
 
