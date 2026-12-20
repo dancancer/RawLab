@@ -261,7 +261,6 @@ final class PhotoScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogn
     func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) { cancelCanvasGestures() }
 
     private func publishViewport(forceCommit: Bool = false) {
-        // 布局切换先改变 bounds，旧 geometry 此时不能反算新的查看中心。
         guard !updatingGeometry, previousSize == bounds.size, let geometry, geometry.fitScale > 0, zoomScale > 0 else { return }
         sharedViewport = PhotoViewport(relativeScale: zoomScale / geometry.fitScale,
                                       focus: CGPoint(x: (contentOffset.x + bounds.width / 2) / (geometry.imageSize.width * zoomScale),
@@ -403,11 +402,9 @@ final class PhotoScrollView: UIScrollView, UIScrollViewDelegate, UIGestureRecogn
             DispatchQueue.main.async { [weak self] in self?.onPreviewSizeChange?(edge) }
             return
         }
-        // HDR 渲染请求取整张源图的尺寸，查看缩放仍以交付像素为准。
         let edge = previewNativeSize.map { pixels in
             let native = PhotoZoomGeometry(pixels: pixels, viewport: bounds.size, displayScale: displayScale,
                                            margin: photoMargin ? PhotoZoomGeometry.defaultMargin : 0)
-            // 100% 小于 Fit 时仍用 Fit 的请求，避免重渲染改变当前的像素比例。
             let relativeScale = max(1, zoomScale / geometry.fitScale)
             return native.previewLongEdge(scale: native.fitScale * relativeScale, limit: previewLongEdgeLimit)
         } ?? geometry.previewLongEdge(scale: zoomScale, limit: previewLongEdgeLimit)

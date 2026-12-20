@@ -602,7 +602,6 @@ final class PhotoCanvasView: UIView {
 
     func place(_ label: UILabel, in rect: CGRect, trailing: Bool, avoiding exclusion: CGRect = .zero) {
         guard !rect.isEmpty else { label.frame = .zero; return }
-        // 照片注释保留完整名称，字号随 caption 增长至 17pt；小照片不低于 13pt。
         let preferred = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traitCollection)
         let pointSize = min(17, max(13, preferred.pointSize))
         var font = preferred.withSize(pointSize)

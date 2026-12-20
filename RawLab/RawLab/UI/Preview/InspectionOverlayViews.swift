@@ -75,7 +75,6 @@ final class PhotoHoldRecognizer: UILongPressGestureRecognizer {
     override func reset() { origin = nil; super.reset() }
 }
 
-// 只观察窗口内触点，不识别或抢占控件；第二触点即使落在 toolbar 也结束 hold。
 final class PhotoTouchMonitor: UIGestureRecognizer {
     var onMultipleTouches: (() -> Void)?
     override init(target: Any?, action: Selector?) {

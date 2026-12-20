@@ -249,7 +249,6 @@ final class EditorModel {
     @ObservationIgnored var resetReturnTool: EditorAdjustmentTool?
     @ObservationIgnored var resetReturnGeometryTab: MacGeometryTab?
     @ObservationIgnored var resetSource: URL?
-    // 运行时解码源能力（不落盘）：仅在核心报告支持捕获锐化（Bayer / X-Trans）时显示 RAW 细节优化开关。
     var rawSourceSupportsDetail: Bool? = nil
     @ObservationIgnored var geometryDraftEntryResult: RenderedImage?
     @ObservationIgnored var geometryDraftEntryNeutral: RenderedImage?
@@ -288,7 +287,6 @@ final class EditorModel {
     var aiDebounce: DispatchWorkItem?
     var aiManuallyRequested = false
     var aiRequiresExplicitRetry = false
-    // 全窗口串行化，避免多个整图推理同时争用内存。
     static let aiQueue = DispatchQueue(label: "rawlab.ai.prepare", qos: .utility)
     static let sharedAIModelManager = AIModelPackageManager(
         store: RenderEngine.aiModelStore,
@@ -358,7 +356,6 @@ final class EditorModel {
             focusPointEngineLock.withLock { _focusPointEngine = engine }
         }
     }
-    // 仅在渲染队列访问：记录由 EditorModel 自行创建的默认引擎，避免外部/测试注入的自定义配置引擎被静默替换。
     @ObservationIgnored var managedEngineID: ObjectIdentifier?
     @ObservationIgnored private let engineConfigLock = NSLock()
     @ObservationIgnored private var _desiredEngineGPUMode: sony2fuji_gpu_mode = MacGPUModePreference.current().coreMode
@@ -368,9 +365,7 @@ final class EditorModel {
     func setDesiredEngineGPUMode(_ mode: sony2fuji_gpu_mode) {
         engineConfigLock.withLock { _desiredEngineGPUMode = mode }
     }
-    // 与请求调度器一样，仅主线程访问。
     @ObservationIgnored var exactPreviewCache = MacExactPreviewCache()
-    // 仅渲染队列读写；主线程使用已发布的来源身份。
     @ObservationIgnored var acceptedOriginalSource: MacReferenceSource?
     @ObservationIgnored var originalCache: (key: MacNeutralReferenceKey, frame: RenderedImage)?
     @ObservationIgnored var geometryReferenceCache: (key: MacNeutralReferenceKey, frame: RenderedImage)?

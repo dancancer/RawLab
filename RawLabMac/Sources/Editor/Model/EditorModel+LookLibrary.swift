@@ -33,7 +33,6 @@ extension EditorModel {
     func recordSavedLookChange(from previous: MacPhotoEditState?, to saved: MacPhotoEditState) {
         guard saved.settings.masterRecipeID == nil, saved.filmID != previous?.filmID else { return }
         recentLooks.record(saved.filmID ?? "", available: readableLookBrowserIDs)
-        // 最近使用是界面偏好；偏好写入失败不能把已保存的照片报告为失败。
         try? recentLooks.save(to: recentLooksURL)
     }
 
@@ -283,7 +282,6 @@ extension EditorModel {
         lookLibraryBusy = true
         lookImportReport = nil
         let source = sourceRevision, revision = editRevision
-        // 与渲染共用串行队列，移除外观时不会删除正在读取的文件。
         queue.async { [weak self] in
             do {
                 let previousLooks = Dictionary(uniqueKeysWithValues: library.looks.map { ($0.id, library.url(for: $0)) })

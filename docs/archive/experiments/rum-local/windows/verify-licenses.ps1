@@ -1,9 +1,3 @@
-# ---------------------------------------------------------------------------
-# Check a built Windows package: packaged notices must match the source tree,
-# and the RUM SDK must match the build mode. A default release package carries
-# exactly one app-local alibabacloud_rum.dll with the pinned 0.4.4 hash; an
-# offline package (build.ps1 -NoRumSdk) carries none.
-# ---------------------------------------------------------------------------
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Package,

@@ -20,7 +20,6 @@ public final class SerialUsageTransport: UsageAnalyticsTransport, UsageTransport
     private var retired = false
     private let allowsRestart: Bool
     public var hasFailed: Bool { lock.lock(); defer { lock.unlock() }; return failed }
-    // SDK 状态只在 queue 上访问；撤回标记由调用线程立即更新。
     private var running = false
     private var closeFailed = false
     private var countedLaunch = false
@@ -38,7 +37,6 @@ public final class SerialUsageTransport: UsageAnalyticsTransport, UsageTransport
             guard accepts(token) else { return }
             do {
                 try backend.start(); running = true
-                // 异步启动被撤回时不计启动；只在真实 SDK 就绪后记录一次。
                 if accepts(token), !countedLaunch {
                     backend.record(.appStarted); countedLaunch = true
                 }
@@ -82,7 +80,6 @@ public final class SerialUsageTransport: UsageAnalyticsTransport, UsageTransport
             }
         }
     }
-    // 仅供独立验证器/退出协调使用，禁止在界面线程等待。
     public func waitUntilIdle() { queue.sync {} }
     public func whenIdle(_ completion: @escaping () -> Void) { queue.async(execute: completion) }
     private func accepts(_ token: Int) -> Bool {

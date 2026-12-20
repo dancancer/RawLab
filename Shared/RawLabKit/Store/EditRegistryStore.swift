@@ -388,7 +388,6 @@ public final class EditRegistryStore<Schema: EditRegistrySchema>: @unchecked Sen
         }) ?? 0
     }
 
-    // MARK: - Ordered Async Commit Queue
 
     public var hasPendingCommits: Bool {
         pendingLock.lock(); defer { pendingLock.unlock() }
@@ -592,7 +591,6 @@ public final class EditRegistryStore<Schema: EditRegistrySchema>: @unchecked Sen
         pendingLock.unlock()
     }
 
-    // MARK: - Envelope Codec & Filesystem Helpers
 
     private static func decodeEnvelope(from data: Data) throws -> EditRegistryEnvelope {
         let fail = { Schema.rootCorruptError(underlying: CocoaError(.fileReadCorruptFile)) }

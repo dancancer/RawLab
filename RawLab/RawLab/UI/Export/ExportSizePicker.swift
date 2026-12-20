@@ -40,7 +40,6 @@ struct ExportSizePicker: View {
             }
 
             if customSelected {
-                // 占位文字在填入数字后就不显示了，读屏名称要单独给
                 TextField(L10n.text("长边"), text: $customText)
                     .accessibilityLabel(L10n.text("导出长边像素"))
                     .accessibilityHint(L10n.text("请输入 1–65535 之间的像素数"))
@@ -290,7 +289,6 @@ struct ExportSizeSheet: View {
     var body: some View {
         let _ = localizationLocale
         NavigationStack {
-            // 标题放在表单顶部而不是导航栏：夹在"取消""导出"之间时，德语、法语等会被截成"…"
             Form {
                 Section {
                     ExportSizePicker(longEdge: $longEdge) { sizeIsValid = $0 }

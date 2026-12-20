@@ -99,7 +99,6 @@ public final class ExternalStoreFileWatcher: @unchecked Sendable {
                 paths.append(filePath)
             }
 
-            // Watch parent directory if present, otherwise walk up to nearest existing ancestor.
             var cursor = URL(fileURLWithPath: filePath).deletingLastPathComponent()
             while cursor.path != "/" {
                 let candidate = cursor.resolvingSymlinksInPath().standardizedFileURL.path

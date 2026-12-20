@@ -148,7 +148,6 @@ extension EditorModel {
         inspectionReferenceLiveSample()?.luminance
     }
 
-    // MARK: - Transient RAW Focus Point Inspection & Projection
 
     var cachedFocusPointInfo: FocusPointInfo? {
         get { documentState.cachedFocusPointInfo }

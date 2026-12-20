@@ -1,5 +1,3 @@
-"""Visual diagnostics, not a measured color-chart reproduction test."""
-
 import colorsys
 import json
 from pathlib import Path

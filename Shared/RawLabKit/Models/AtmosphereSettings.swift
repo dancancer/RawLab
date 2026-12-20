@@ -1,6 +1,5 @@
 import Foundation
 
-// 界面和保存使用 [-100,100]，仅在原生渲染和 Agent 边界换算。
 public struct AtmosphereSettings: Codable, Equatable, Hashable {
     public var clarity = 0.0
     public var dehaze = 0.0

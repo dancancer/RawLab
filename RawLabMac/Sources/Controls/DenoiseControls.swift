@@ -466,7 +466,6 @@ struct MacAIModelLicenseSheet: View {
     }
 
     private var licenseDirectoryURL: URL? {
-        // 去内置模型发布包中 Licenses/DualDn 只放运行时许可；优先打开已下载的模型目录，未下载时再回退到应用内目录。
         if let installedDirectory, FileManager.default.fileExists(atPath: installedDirectory.path) {
             return installedDirectory
         }

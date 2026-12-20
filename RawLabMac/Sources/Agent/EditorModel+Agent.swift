@@ -78,7 +78,6 @@ extension EditorModel: AgentWindowRpcHandler {
         agentIpcServer?.markWindowActive()
     }
 
-    // MARK: - Inspection Anchor Helpers for #784 (Up to 4 canvas color probes)
 
     @MainActor
     public func collectAgentAnchorSpecs() -> [AgentRegionAnchor] {
@@ -124,7 +123,6 @@ extension EditorModel: AgentWindowRpcHandler {
         return result
     }
 
-    // MARK: - Single-Source-of-Math Scopes + Offscreen Zero-Write Preview
 
     @MainActor
     public func computeCurrentAgentScopes(requestedAnchors: [AgentRegionAnchor]? = nil) async throws -> AgentScopesMetrics {
@@ -249,14 +247,11 @@ extension EditorModel: AgentWindowRpcHandler {
         return data as Data
     }
 
-    /// 把渲染统计里的 3×256 通道计数还原成核心 768 项布局；亮度合成交给核心。
     private static func channelHistogramBins(_ channels: [[Double]]?) -> [UInt32]? {
         guard let channels, channels.count == 3, channels.allSatisfy({ $0.count == 256 }) else { return nil }
         return channels.flatMap { $0.map { UInt32(clamping: Int($0)) } }
     }
 
-    /// 探针在被分析的同一张图上经核心 sony2fuji_sample_agent_probe 取样；
-    /// 取样失败的探针被跳过，probeIndex 记下原始下标，线上的 anchor_index 不会因此错位。
     static func agentScopeAnchorSamples(_ anchors: [AgentRegionAnchor], in image: CGImage) -> [AgentScopeAnchorSample] {
         guard !anchors.isEmpty, let buffer = ScopesPixelBuffer(cgImage: image) else { return [] }
         return AgentBshAnalyzer.sampleAgentProbes(anchors, in: buffer)
@@ -275,7 +270,6 @@ extension EditorModel: AgentWindowRpcHandler {
         return data as Data
     }
 
-    // MARK: - Atomic Agent Mutation (Provenance + Pre-Session Baseline Snapshot + 1-Step Atomic Undo)
 
     @MainActor
     @discardableResult
@@ -297,7 +291,6 @@ extension EditorModel: AgentWindowRpcHandler {
             throw AgentRpcError(code: .busy, message: "Editor is currently busy or in geometry draft")
         }
 
-        // Validate provenance per agent-ipc-v1.json
         let noteCodepoints = sourceNote.unicodeScalars.count
         guard noteCodepoints <= 512,
               !sourceNote.unicodeScalars.contains(where: { $0.value == 0 }) else {
@@ -455,7 +448,6 @@ extension EditorModel: AgentWindowRpcHandler {
         return restored
     }
 
-    // MARK: - #784 Darkroom Assistant Execution, Zero-Write Preview, Preset Save & Atomic Undo
 
     @MainActor
     public func runDarkroomAssistant(
@@ -477,7 +469,6 @@ extension EditorModel: AgentWindowRpcHandler {
             let config = agentController.settingsStore.vlmConfig
             let key = try? agentController.settingsStore.loadAPIKey(for: config.providerKind)
             let preflightClient = HttpAgentVlmClient(config: config, apiKey: key)
-            // Validate offlineOnly / loopback / API key BEFORE prompting for cloud upload consent!
             try preflightClient.validatePreconditions(willUploadImage: false)
             if config.providerKind.isCloud && !config.cloudUploadConsentGranted {
                 let consentOK = await agentController.requestCloudUploadConsentIfNeeded()
@@ -569,7 +560,6 @@ extension EditorModel: AgentWindowRpcHandler {
             asShotWB: settings.asShotWhiteBalance
         )
 
-        // Zero-write live canvas preview until user clicks Apply!
         agentController.setPreviewOverride(settings: targetSettings, filmID: targetFilmID)
         schedule(forceExact: true)
 
@@ -645,7 +635,6 @@ extension EditorModel: AgentWindowRpcHandler {
         return preset
     }
 
-    // MARK: - AgentWindowRpcHandler (JSON-RPC 2.0 Dispatch)
 
     public func handleAgentRpc(method: String, params: [String: Any]) async throws -> [String: Any] {
         switch method {

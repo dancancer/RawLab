@@ -8,7 +8,6 @@ public extension X3fMode {
 
 public extension ProcessingIdentity {
     var core: sony2fuji_processing_version {
-        // 解码只接受 1–4，逐个映射，不把未知版本静默当成 v3。
         switch version {
         case 1: return SONY2FUJI_PROCESSING_LEGACY
         case 2: return SONY2FUJI_PROCESSING_C5_V2
@@ -125,7 +124,6 @@ public extension Adjustments {
         }
         request.contrast = values.contrast
         request.saturation = values.saturation
-        // The core's positive highlight value compresses light; UI positive brightens.
         request.highlights = values.highlights
         request.shadows = values.shadows
         request.tone_curve = values.toneCurve

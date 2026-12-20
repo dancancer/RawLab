@@ -95,7 +95,6 @@ extension ContentView {
                         requestSingleExport(.renderedDNG)
                     }
                     .disabled(!viewModel.hasImage || editorBusy || viewModel.previewRendering || viewModel.previewResizePending || viewModel.previewFailed || !viewModel.isLookAvailable(for: settings))
-                    // 同时只有一个批量任务：已有任务时只给"查看"，不再并列一个同样打开旧任务的新建入口
                     if batchModel == nil {
                         Button(L10n.text("使用当前调整批量导出…"), action: openBatchExport)
                             .disabled(!viewModel.hasImage || editorBusy || viewModel.previewRendering || viewModel.previewResizePending || viewModel.previewFailed || !viewModel.isLookAvailable(for: settings))
@@ -201,7 +200,6 @@ extension ContentView {
             } label: {
                 Image(systemName: "ellipsis")
             }
-            // 菜单里不止隐私设置（还有"从文件导入"），读屏名称按通用的"更多"
             .accessibilityLabel(L10n.text("更多")).help(L10n.text("更多"))
             .accessibilityIdentifier("editor.privacy")
         }

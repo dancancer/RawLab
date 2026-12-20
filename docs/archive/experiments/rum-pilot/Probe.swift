@@ -54,7 +54,6 @@ struct RUMPilotProbe {
         alibabacloud_rum_options_set_auto_curl_tracking(options, 0)
         alibabacloud_rum_options_set_auto_cef_tracking(options, 0)
 
-        // SDK 关闭可能等待网络；超时会硬退出，缓存由父脚本统一清理。
         alarm(60)
         defer { alarm(0) }
         guard alibabacloud_rum_init(options) == 0 else {

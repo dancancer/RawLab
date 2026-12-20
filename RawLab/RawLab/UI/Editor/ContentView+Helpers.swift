@@ -560,7 +560,6 @@ extension ContentView {
         do {
             legacy = try store.unverifiedAssetEdit(for: identity)
         } catch is UnusableEditRecordError {
-            // 坏旧版资产记录交给 importImage 走单条恢复弹窗，不在入口处提前中断。
             return false
         }
         guard let legacy else { return false }
@@ -758,7 +757,6 @@ extension ContentView {
                         viewModel.reportError(error, operation: .photoExport, stage: "savePhotoLibrary")
                     } else if success {
                         UsageAnalytics.shared.record(.exportCompleted)
-                        // Q6（B1）：保存照片图库成功 = 真实外部出口，登记源照片内容标识。
                         ExportEvidenceStore.shared.record(contentIdentifier: viewModel.sourceIdentity?.contentIdentifier)
                         viewModel.statusMessage = L10n.text("已保存到照片。")
                     } else {

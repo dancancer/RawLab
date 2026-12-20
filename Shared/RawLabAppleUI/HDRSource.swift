@@ -232,8 +232,6 @@ struct HDRSourceInfo {
             let declaresAppleGainMap = !declaresISO && ["urn:com:apple:photo:2020:aux:hdrgainmap", "http://ns.apple.com/HDRGainMap/1.0/"].contains {
                 data?.range(of: Data($0.utf8)) != nil
             }
-            // SDR 加载器仍拒绝 Apple 辅助增益图，预检不能把它当作可导出的基图。
-            // ImageIO 未返回辅助数据时也保留容器内 Apple 声明的严格诊断。
             if appleAuxiliary == nil && !declaresAppleGainMap {
                 onSDRFallback()
                 return nil

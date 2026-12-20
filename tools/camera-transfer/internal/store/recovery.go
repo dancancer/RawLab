@@ -43,7 +43,6 @@ func (s *Store) validate() error {
 }
 
 func (s *Store) persist() error {
-	// 仅保留最近的终态记录；活跃事务始终保留，以便恢复未完成的发布。
 	if len(s.data.Attempts) > 128 {
 		retained := make([]*Attempt, 0, 128)
 		for i, a := range s.data.Attempts {
@@ -134,12 +133,9 @@ func (s *Store) recover() error {
 				a.State = "interrupted"
 			}
 		}
-		// 终态落盘与 Receive 的 defer 之间也可能退出；裁剪清单前清理每个已登记 partial。
 		if err := os.Remove(s.partialPath(a.ID)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("clean registered partial: %w", err)
 		}
 	}
-	// Unreferenced complete files are deliberately retained. They are never imported
-	// without a manifest; the user can recover them explicitly through the file picker.
 	return nil
 }

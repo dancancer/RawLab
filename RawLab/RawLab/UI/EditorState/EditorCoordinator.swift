@@ -80,8 +80,6 @@ struct FileExportRequest: Identifiable {
     let successMessage: String?
     let cancelMessage: String?
     var recordsPhotoExport = true
-    // Q6（B1）：另存成功后要登记的导出证据（源照片内容标识，如相机原件 digest）；
-    // 空数组表示该导出与相机原件账本无关（如错误日志）。
     var evidenceIdentifiers: [String] = []
 }
 
@@ -347,7 +345,6 @@ final class EditorCoordinator {
         var showingSnapshots = false
         var showingReferenceRecentPicker = false
 
-        // MARK: - XMP Look & Preset Import
         var pendingXmpLookImport: EditorOpaquePresentation?
         var confirmedXmpLookImport: Bool?
         var pendingXmpParametricRoute: EditorOpaquePresentation?
@@ -432,7 +429,6 @@ final class EditorCoordinator {
     @ObservationIgnored nonisolated(unsafe) private var focusPointMemoryWarningObserver: NSObjectProtocol?
 #endif
 
-    // MARK: - Recent photos & legacy asset edit state
     var showingRecentPhotos: Bool {
         get { documentState.showingRecentPhotos }
         set { documentState.showingRecentPhotos = newValue }
@@ -471,7 +467,6 @@ final class EditorCoordinator {
     }
     @ObservationIgnored var legacyAssetEditDecision: CheckedContinuation<Bool?, Never>?
 
-    // MARK: - Settings, tool navigation & workspace draft state
     var settings: RawSettings {
         get { settingsState.settings }
         set { settingsState.settings = newValue }
@@ -589,7 +584,6 @@ final class EditorCoordinator {
         set { settingsState.adjustmentFine = newValue }
     }
 
-    // MARK: - Geometry, lens, HSL, grading, slider & reset state
     var isImporting: Bool {
         get { statusState.isImporting }
         set { statusState.isImporting = newValue }
@@ -821,7 +815,6 @@ final class EditorCoordinator {
         set { statusState.autoExposing = newValue }
     }
 
-    // MARK: - Camera, photo/document/look import & look management modals
     var showingCameraWorkspace: Bool {
         get { documentState.showingCameraWorkspace }
         set { documentState.showingCameraWorkspace = newValue }
@@ -882,7 +875,6 @@ final class EditorCoordinator {
         set { documentState.confirmedDCPImportOptions = newValue }
     }
 
-    // MARK: - XMP Look & Preset Import
     var pendingXmpLookImport: EditorOpaquePresentation? {
         get { documentState.pendingXmpLookImport }
         set { documentState.pendingXmpLookImport = newValue }
@@ -941,7 +933,6 @@ final class EditorCoordinator {
         }
     }
 
-    // MARK: - Processing context, adjustment transfer, presets, batch & export modals
     var showingProcessingContext: Bool {
         get { documentState.showingProcessingContext }
         set { documentState.showingProcessingContext = newValue }

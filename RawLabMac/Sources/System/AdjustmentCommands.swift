@@ -2,7 +2,6 @@ import RawLabKit
 import AppKit
 import SwiftUI
 
-// 文本框的 UndoManager 拥有输入草稿；只有离开文本编辑器才路由到照片历史。
 final class AdjustmentTextUndoObserver: ObservableObject {
     @Published private(set) var revision = 0
     private var tokens: [NSObjectProtocol] = []

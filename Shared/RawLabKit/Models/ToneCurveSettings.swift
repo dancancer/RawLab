@@ -81,7 +81,6 @@ public struct ToneCurveShape: Equatable, Hashable, Codable, Sendable {
         var previous = 0.0
         for index in result.points.indices {
             let point = points[index]
-            // 放大相对恒等线的偏移；极端手动曲线仍保持端点和明暗单调性。
             let rawY: Double
             if index == 0 {
                 rawY = point.y * strength

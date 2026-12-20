@@ -192,7 +192,6 @@ struct IOSSpotHealWorkspaceView: View {
         .padding(.horizontal, 12)
     }
 
-    // MARK: - Bindings
 
     private var modeBinding: Binding<SpotHealMode> {
         Binding(

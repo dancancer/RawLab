@@ -1,4 +1,3 @@
-// 原型行为检查；与可直达界面的截图矩阵分别计数，不证明原生功能。
 const assert = require("node:assert/strict");
 
 async function reviewRegressions(browser, base) {

@@ -13,7 +13,6 @@ from .calibrate import LABEL_MIN_MATCHED, axis_tolerance
 from .digitize import MONOTONIC_NOISE, VALUE_DECIMALS, axis_quantity_errors, monotonic_check, monotonic_exception_errors
 from .registry import ID_PATTERN, validate_registry
 
-# 上游项目、fispec 与 SMPTE ST 2065 的数值不能作为出处；在来源清单和数据文件里出现都算违规
 FORBIDDEN_SOURCES = (
     "alcedo-film-lab",
     "film-lab",
@@ -26,8 +25,6 @@ FORBIDDEN_SOURCES = (
     "agx_emulsion",
     "fispec",
 )
-# 只拦 ST 2065（ACES 的 APD、ADX 等），SMPTE 的其他标准可以提到。
-# 数据文件里满是数值，"0.2065" 这类小数不能算成 2065，所以前面不能是数字或小数点
 ST_2065_PATTERNS = (
     re.compile(r"\bst[\s_.-]*2065(?!\d)"),
     re.compile(r"(?<![\d.])2065-\d"),
@@ -69,7 +66,6 @@ def find_pdfs(project_dir: Path) -> list[Path]:
 
 
 def _tick_label_errors(check) -> list[str]:
-    """Each axis either had its printed tick labels confirmed, or records why it was not checked."""
     if not isinstance(check, dict) or set(check) != {"x", "y"}:
         return ["tick_labels must have exactly the axes x and y"]
     errors = []
@@ -95,7 +91,6 @@ def _tick_label_errors(check) -> list[str]:
 
 
 def _monotonic_errors(kind: str, curve: dict, decreasing: bool = False, noise_floor: float | None = None) -> list[str]:
-    """Re-check the shape rule on the stored values, including any exception's cap and reason."""
     exception = curve.get("monotonic_exception")
     if exception is not None:
         errors = monotonic_exception_errors(kind, exception)
@@ -203,7 +198,6 @@ def check_project(project_dir: Path) -> list[str]:
             errors.append(f"sources.json: {doc['id']} refers to '{hit}'; not allowed as a source")
     data_dir = project_dir / "data"
     for path in sorted(data_dir.iterdir()) if data_dir.is_dir() else []:
-        # data/ 只放 digitize 生成的 <material_id>.json；别的文件不受出处检查，不能混进来
         if path.is_dir():
             errors.append(f"data/{path.name}/: subdirectories are not allowed in data/")
         elif path.suffix != ".json" or not ID_PATTERN.match(path.stem):

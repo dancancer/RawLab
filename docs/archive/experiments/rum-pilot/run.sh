@@ -40,7 +40,6 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-# 每次从已校验的归档解包，避免复用被修改或不完整的动态库。
 unzip -q "$CACHE/sdk.zip" 'AlibabaCloud_RUM_macOS_0.4.4/*' -d "$OUT"
 SDK_DIR="$OUT/AlibabaCloud_RUM_macOS_$VERSION"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Library/Developer/CommandLineTools}"

@@ -203,7 +203,6 @@ public final class ErrorDiagnostics: @unchecked Sendable {
             try? directory.setResourceValues(values)
             try encode(entries).write(to: journal, options: .atomic)
         } catch {
-            // A storage failure must leave the in-memory report available for this session.
         }
     }
 

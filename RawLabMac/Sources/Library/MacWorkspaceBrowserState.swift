@@ -108,7 +108,6 @@ final class MacWorkspaceBrowserState: ObservableObject {
 
     func includes(_ url: URL) -> Bool { checked.contains(url) }
 
-    // A double-click opens the photo and restores the marks from before its first click.
     func activate(_ url: URL, in ordered: [URL], extending: Bool, mouseClickCount: Int?) -> Bool {
         if let mouseClickCount, mouseClickCount >= 2 {
             if let previousMouseSelection, previousMouseSelection.photo == url {

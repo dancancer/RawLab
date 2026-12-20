@@ -1,9 +1,6 @@
 import RawLabKit
 import SwiftUI
 
-/// A drag owns its entry rectangle and coordinate system. Preview replacement,
-/// aspect changes, and external edits invalidate it instead of replaying an old
-/// translation against the new canvas.
 struct MacCropDragSession {
     let handle: MacCropHandle
     let baseline: GeometrySettings
@@ -47,8 +44,6 @@ struct MacCropDragSession {
     }
 }
 
-/// A discrete edit interrupts the current pointer gesture without allowing its
-/// remaining cumulative translations to create another baseline.
 struct MacCropPointerState {
     var session: MacCropDragSession?
     private(set) var ignoresCurrentGesture = false
@@ -160,8 +155,6 @@ struct MacCropOverlay: View {
         .onChange(of: previewIdentity) { _, _ in invalidateIfNeeded() }
         .onChange(of: editable) { _, value in
             if !value { finishDrag() }
-            // Removing the interactive layer cancels its recognizer. A newly
-            // mounted layer must be allowed to begin a fresh gesture.
             pointer.endGesture()
         }
         .onDisappear { finishDrag(); pointer.endGesture() }
@@ -247,7 +240,6 @@ struct MacCropOverlay: View {
         let result = pointer.discreteAdjustment(settings: settings, imageBounds: imageBounds, canvasSize: canvasSize,
             aspectRatio: aspectRatio, previewIdentity: previewIdentity, handle: handle, translation: translation)
         onChange?(result)
-        // Keyboard and accessibility adjustments are discrete exact edits.
         onEditingChanged?(false)
     }
 

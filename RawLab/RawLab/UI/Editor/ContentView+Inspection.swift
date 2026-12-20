@@ -246,7 +246,6 @@ extension ContentView {
         inspectionReferenceLiveSample?.luminance
     }
 
-    // MARK: - Transient RAW Focus Point Inspection & Projection
 
     func setFocusPointOverlayEnabled(_ enabled: Bool) {
         coordinator.inspection.focusPointOverlayEnabled = enabled

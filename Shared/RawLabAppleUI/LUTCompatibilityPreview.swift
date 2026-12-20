@@ -7,8 +7,6 @@ import UniformTypeIdentifiers
 
 struct LUTPreviewSource {
     let name: String
-    /* 本地常规文件（非跨进程流、非安全作用域一次性 URL）：向导会话期间直接只读引用该路径，
-     不再把 30–100 MB 原片整片拷进临时目录；文件生命周期由 copyTo 闭包或调用方持有的令牌保证。 */
     let localURL: URL?
     let copyTo: (URL) throws -> Void
     init(name: String, localURL: URL? = nil, copyTo: @escaping (URL) throws -> Void) {
@@ -98,8 +96,6 @@ struct LUTPreviewFrame {
     }
 }
 
-// 仅由串行预览队列使用；源文件副本与 native 会话一起释放。
-// 引用模式（localURL）的临时目录只含 look 副本；原片保持原位，随 worker 释放的只有引用。
 final class LUTPreviewWorker {
     let directory: URL
     let sourceURL: URL
@@ -123,7 +119,6 @@ final class LUTPreviewWorker {
             if source.localURL == nil { try source.copyTo(sourceURL) }
             if displayInput {
                 if let info = try HDRSourceInfo.probe(sourceURL) {
-                    // 向导只使用原片的 SDR 映射；先限制解码尺寸，转换后立即释放 HDR 双图。
                     let pair = try HDRImage.decode(sourceURL, info: info, intent: SONY2FUJI_INTENT_PREVIEW, longEdge: 512)
                     let image = try HDRPresentation.makeSDRImage(pair)
                     guard let bytes = image.dataProvider?.data else { throw HDRDisplayFailure.invalidBuffer }

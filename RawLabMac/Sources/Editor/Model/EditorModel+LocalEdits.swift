@@ -341,7 +341,6 @@ extension EditorModel {
             if layer.components.isEmpty {
                 selectedMaskComponentID = nil
             } else if let cid = selectedMaskComponentID, layer.components.contains(where: { $0.id == cid }) {
-                // Keep existing component selection.
             } else {
                 selectedMaskComponentID = layer.components[0].id
             }
@@ -354,7 +353,6 @@ extension EditorModel {
         if items.isEmpty {
             selectedSpotHealID = nil
         } else if let sid = selectedSpotHealID, items.contains(where: { $0.id == sid }) {
-            // Keep existing spot selection.
         } else {
             selectedSpotHealID = items.last?.id
         }

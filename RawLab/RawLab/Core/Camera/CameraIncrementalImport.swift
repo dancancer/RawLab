@@ -36,7 +36,6 @@ struct CameraJPEGOptions: Codable, Equatable {
 struct CameraIncrementalPlan: Codable {
     let format: CameraImportFormat
     let jpeg: CameraJPEGOptions
-    // Older manifests used one boundary for both formats.
     let boundary: CameraImportBoundary?
     var owner: UUID?
     var boundaries: [String: CameraImportBoundary]?

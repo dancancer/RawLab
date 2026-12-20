@@ -136,10 +136,6 @@ final class RenderEngine {
         sony2fuji_session_destroy(oldSession)
     }
 
-    /// `referenceLongEdge` 仅用于 `edge == nil` 的中性基准帧：使用 `PREVIEW` 意图
-    /// （`preview_long_edge = 0`、`interactive_preview = 0`、`viewport_preview = 0`）加
-    /// 「只降不放大」的 `SIZE_LIMIT_LONG_EDGE` 长边封顶（Q8），在 >10.67 MP 原片上保留核内 RAW 缓存；
-    /// `edge != nil` 的按需预览不受影响。
     func render(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, output: URL? = nil, stageOutput: Bool = true, interactive: Bool = false, exportLongEdge: Int? = nil, viewportPreview: Bool = false, referenceLongEdge: Int? = nil, exportFormat: ExportFormat? = nil, outputSharpening: OutputSharpening = .off, tiffCompression: TiffCompression = .deflate, exportColorSpace: ExportColorSpace = .sRGB, jpegQuality: Int = ExportJPEGQuality.defaultQuality, includeLocation: Bool = false, includeSerialNumbers: Bool = false, includeStatistics: Bool = true, includeClipping: Bool = true) throws -> RenderedImage? {
         if settings.isHDREditing {
             return try renderHDR(url, settings: settings, edge: edge, output: output, longEdge: exportLongEdge,
@@ -165,9 +161,6 @@ final class RenderEngine {
         var stagingURL: URL?
         var destinationURL = output
         if let output, stageOutput, (resolvedFormat ?? ExportFormat.forOutput(output)) != .renderedDNG {
-            // 核心层的覆盖保护检查的是真实输出；暂存重定向后它只会看到全新暂存文件，
-            // 因此创建暂存前先在真实目标上复核「目标已存在且与原片/外观是同一路径或别名」，
-            // 命中时映射到与核心一致的 INVALID_ARGUMENT 覆盖保护错误。
             try Self.rejectSourceOverwrite(output, input: url, look: lut)
             if let ip = plan.settings.inputProfile, ip.source == .dcpFile,
                let dcpURL = CameraInputProfileStore.resolveURLIfValid(for: ip, in: inputProfileDirectory) {
@@ -330,7 +323,6 @@ final class RenderEngine {
             let targetURL = destinationURL ?? output
             let finalFormat = resolvedFormat ?? ExportFormat.forOutput(targetURL)
             if finalFormat != .renderedDNG && finalFormat != .tiff {
-                // 核心已成功解码；ImageIO 不识别的 RAW 仍写入输出尺寸和方向，不捏造拍摄 EXIF。
                 let fallback: [CFString: Any]? = Self.isRasterInput(url) ? nil : [:]
                 let colorSpace: ExportColorSpace = finalFormat.supportsExportColorSpace ? exportColorSpace : .sRGB
                 if usesCustomMetadataPreserver {
@@ -347,7 +339,6 @@ final class RenderEngine {
                 }
             }
             if let stagingURL {
-                // 发布前复核（TOCTOU）：元数据补写期间真实目标可能被换成原片/外观的别名，不得静默覆盖。
                 try Self.rejectSourceOverwrite(output, input: url, look: lut)
                 if let ip = plan.settings.inputProfile, ip.source == .dcpFile,
                    let dcpURL = CameraInputProfileStore.resolveURLIfValid(for: ip, in: inputProfileDirectory) {
@@ -396,8 +387,6 @@ final class RenderEngine {
         }
         let statistics = includeStatistics ? statisticsProvider(&buffer, includeClipping) : nil
         let image = try Self.wrapRGBABuffer(&buffer)
-        // Q8：被长边上限降过样的参考帧如实标记为非原生帧；参考缓存的键不含面板
-        // 尺寸（见 EditorModel+Rendering），面板变化直接命中封顶基准，不靠此标志兜底。
         let nativeLongEdge = max(Int(nativeWidth), Int(nativeHeight))
         let referenceDownsampled = edge == nil && referenceLongEdge.map { nativeLongEdge > $0 } == true
         return RenderedImage(image: image, isFullResolution: edge == nil && !referenceDownsampled, clipping: statistics?.clipping, histogram: statistics?.histogram ?? [],

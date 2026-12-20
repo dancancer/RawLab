@@ -168,14 +168,11 @@ func (c *Camera) listContents(ctx context.Context, slot uint32, max int) ([]Asse
 		if err != nil {
 			return nil, err
 		}
-		entries, err := decodeContents(b, slot)
+		pageData, err := decodeContents(b, slot)
 		if err != nil {
 			return nil, err
 		}
-		r = reader{data: b}
-		r.take(144)
-		pageCount := r.u32()
-		for _, a := range entries {
+		for _, a := range pageData.assets {
 			key := [2]uint32{a.content, uint32(a.file)}
 			if seen[key] {
 				continue
@@ -190,13 +187,13 @@ func (c *Camera) listContents(ctx context.Context, slot uint32, max int) ([]Asse
 				assets = append(assets, a)
 			}
 		}
-		if pageCount < 100 {
+		if pageData.itemCount < 100 {
 			return assets, nil
 		}
-		if len(entries) == 0 || entries[len(entries)-1].createdMS <= after {
+		if !pageData.hasNextCursor || pageData.nextCursor <= after {
 			return nil, errors.New("Sony list cursor did not advance; listing incomplete")
 		}
-		after = entries[len(entries)-1].createdMS
+		after = pageData.nextCursor
 	}
 	return nil, errors.New("Sony listing exceeds page budget")
 }
@@ -236,7 +233,6 @@ func (c *Camera) Download(ctx context.Context, a Asset, w io.Writer, limit int64
 		}
 		return nil
 	}
-	// New Sony contents reads do not enter SetContentsTransferMode or change settings.
 	var offset int64
 	for offset < a.Size {
 		want := min(int64(4<<20), a.Size-offset)
@@ -253,7 +249,6 @@ func (c *Camera) Download(ctx context.Context, a Asset, w io.Writer, limit int64
 		}
 		offset += n
 	}
-	// 在发布原件前复核同一会话的 locator 与元数据，拒绝换卡或删除后重用的对象。
 	current, err := c.listContents(ctx, a.Storage, a.listingLimit)
 	if err != nil {
 		return err

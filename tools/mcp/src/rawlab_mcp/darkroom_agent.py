@@ -101,7 +101,6 @@ class VlmProviderConfig:
                     "permission_denied",
                 )
             return
-        # Cloud BYOK providers
         if self.offline_only:
             raise AdapterError(
                 f"Cloud VLM provider '{self.provider}' is blocked when offline_only=True",
@@ -736,7 +735,6 @@ class DarkroomAgentOrchestrator:
             for step_idx in range(1, self.max_plan_steps + self.max_convergence_steps + 1):
                 self._check_cancelled()
 
-                # Stop once normal plan steps are exhausted unless a bounded convergence step is required.
                 if not convergence_needed and result.plan_steps_executed >= self.max_plan_steps:
                     break
                 if convergence_needed and result.convergence_steps_executed >= self.max_convergence_steps:
@@ -806,7 +804,6 @@ class DarkroomAgentOrchestrator:
 
                 is_conv = bool(convergence_needed or turn.get("is_convergence_step", False))
                 if is_conv and result.convergence_steps_executed >= self.max_convergence_steps:
-                    # Enforce max-1 convergence strictly
                     break
 
                 mode = str(turn.get("mode") or "diff")
@@ -878,7 +875,6 @@ class DarkroomAgentOrchestrator:
                 })
 
                 if is_conv:
-                    # Yield cleanly after at most 1 auto-convergence step
                     break
                 convergence_needed, convergence_reasons = needs_auto_convergence(scopes)
                 if not convergence_needed:

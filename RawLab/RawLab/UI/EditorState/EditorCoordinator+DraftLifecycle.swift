@@ -4,7 +4,6 @@ import RawLabKit
 import SwiftUI
 
 extension EditorCoordinator {
-    // MARK: - Draft & tool navigation transitions
 
     func syncGeometryDraft() {
         guard var draft = workspaceDraft, draft.tool == .geometry || draft.tool == .lens else { return }
@@ -502,7 +501,6 @@ extension EditorCoordinator {
         }
     }
 
-    // MARK: - Reset workflow
 
     func prepareEditorReset(_ scope: EditorAdjustmentScope) -> EditorResetPreparation {
         guard let backend else { return .blocked(.sourceNotReady) }

@@ -85,7 +85,6 @@ public final class AgentSessionController {
     public var statusMessage: String? = nil
     public var errorMessage: String? = nil
 
-    // Non-persisted zero-write live preview recipe for Darkroom Assistant
     public var assistantPreviewSettings: Adjustments? = nil
     public var assistantPreviewFilmID: String? = nil
     public var isAssistantPreviewActive: Bool = false
@@ -99,9 +98,7 @@ public final class AgentSessionController {
     private var activeTasks: [String: Task<Void, Never>] = [:]
     private var activeCancellationFlags: [String: LockedCancellationFlag] = [:]
 
-    /// Test hook only: when non-nil, resolves first-takeover confirmation automatically without blocking UI.
     public var autoTakeoverDecisionForTesting: Bool? = nil
-    /// Test hook only: timeout seconds for confirmation modal (default 60s).
     public var confirmationTimeoutSeconds: TimeInterval = 60.0
 
     public init(
@@ -193,7 +190,6 @@ public final class AgentSessionController {
             }
         }
 
-        // Wait sequentially if another prompt is already showing
         if pendingTakeoverConfirmation != nil {
             throw AgentRpcError(
                 code: .busy,

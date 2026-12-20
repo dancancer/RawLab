@@ -1,4 +1,3 @@
-// 连续操作回归；只验证浏览器内存中的设计状态，不连接原生应用。
 const assert = require("node:assert/strict");
 async function reviewFollowup(browser, base) {
   const checks = [];
@@ -14,7 +13,6 @@ async function reviewFollowup(browser, base) {
       await page.goto(
         `${base}preview.html?platform=${platform}&scene=${scene}`,
       );
-      // 初始化完成后再读全局模型；load 返回不替代可操作画面的就绪条件。
       await page.locator(".native-app").waitFor({ state: "attached" });
     };
     const click = (id) => page.locator(`[data-iter="${id}"]`).click();

@@ -532,7 +532,6 @@ func verifyPreLockPerformSyncAndUnknownFields(scratchRoot: URL) throws -> Counte
         try gate.interceptWrite(data: data, url: url)
     })
 
-    // Seed record + inject unknown wrapper/provenance/state fields in JSON mode (sqlStore == nil).
     _ = try store.saveState(identity: identity, state: makeState(ev: 0.25))
     let editsURL = storeDir.appendingPathComponent("edits.json")
     var root = try JSONSerialization.jsonObject(with: Data(contentsOf: editsURL)) as! [String: Any]
@@ -552,7 +551,6 @@ func verifyPreLockPerformSyncAndUnknownFields(scratchRoot: URL) throws -> Counte
     let prov = EditProvenance(sourceKind: .agentMCP, sourceNote: "sync", sourceTimestampMs: 99)
     _ = try reopened.saveState(identity: identity, state: makeState(ev: 0.5), provenance: prov)
 
-    // Pre-lock failure followed by performSync(clearingFailedKeys:) and writeData fault propagation.
     gate.injectFault(forEV: 0.75)
     try reopened.enqueueSaveState(identity: identity, state: makeState(ev: 0.75), chainIfUndeliveredFailure: true)
     reopened.waitForPendingIO()

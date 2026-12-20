@@ -1,4 +1,3 @@
-// Stable screen IDs are the review/deep-link contract, not application routing.
 window.RawLabDesignScreens = [
   {
     id: "import",
@@ -200,7 +199,6 @@ window.RawLabDesignScreens = [
     source: "共用 SVG 语义图标与 Web 原型组件",
   },
 ];
-// 持续保留迭代追踪关系；只有实际有画面的状态才加入可直达目录。
 window.RawLabDesign.iterationDesigns = [
   {
     iteration: "ITER-03",
@@ -380,7 +378,6 @@ for (const [id, title, kind] of [
   ];
   RawLabDesign.iterationStateKinds[id] = kind;
 }
-// The review selector is generated from this inventory, so a screen cannot silently disappear.
 RawLabDesignScreens.forEach((screen) =>
   screen.states.forEach((id) => {
     if (!RawLabDesign.descriptions[id])
@@ -523,7 +520,6 @@ RawLabDesign.descriptions["wb-unavailable"] = [
   ["手动色温与色调不可用", "其他可用调整仍可进入"],
 ];
 
-// r6：上述待补项已有独立正常/异常/恢复稿，保持待评审状态。
 RawLabDesignScreens.push(...RawLabDesign.iterationScenes);
 Object.assign(RawLabDesign.flowTitles, RawLabDesign.iterationFlowTitles);
 for (const design of RawLabDesign.iterationDesigns) {

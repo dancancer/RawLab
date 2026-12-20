@@ -84,7 +84,6 @@ struct HDRRenditionSlider: NSViewRepresentable {
     }
 }
 
-/// Custom `NSSlider` subclass that swallows single-click track jumps on double-click and delegates resets directly.
 final class HDRRenditionAppKitSlider: NSSlider {
     private static let dragThreshold: CGFloat = 5
 

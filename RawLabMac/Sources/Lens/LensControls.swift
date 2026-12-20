@@ -22,8 +22,6 @@ struct LensControls: View {
     }
 }
 
-/// The same workspace can be rendered with an immutable catalog fixture for
-/// offscreen layout checks without opening an editor or changing a saved edit.
 struct LensDraftWorkspace: View {
     @Environment(\.locale) private var localizationLocale
     let settings: LensCorrectionSettings
@@ -218,8 +216,6 @@ struct LensDraftWorkspace: View {
     }
 }
 
-/// Measure labels with their actual column widths, including long localized
-/// captions, then place both sections at the top of the available workspace.
 private struct LensWorkspaceLayout: Layout {
     private let identityWidth: CGFloat = 300
     private let horizontalGap: CGFloat = 20

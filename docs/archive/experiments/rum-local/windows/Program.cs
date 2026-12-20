@@ -2,14 +2,6 @@ using System.Reflection;
 using System.Security.Cryptography;
 using RawLab.Windows;
 
-// ┌──────────────────────────────────────────────────────────────────────┐
-// │ Windows 实网验证探针                                                  │
-// │                                                                      │
-// │ 用与正式包相同的统计代码和正式配置（env=PROD），发送 5 条带               │
-// │ validation_run 标记的合成事件。同意值与安装标识放在私有临时目录，        │
-// │ 不读写用户的 RawLab 配置。发送前要求操作者确认用量上限与直连网络；        │
-// │ 云端是否入库由 readback 回读确认，探针本身不下结论。                     │
-// └──────────────────────────────────────────────────────────────────────┘
 if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess) return Fail("Run the probe on Windows x64.");
 if (Environment.GetEnvironmentVariable("RAWLAB_RUM_LIMIT_VERIFIED") != "1" ||
     Environment.GetEnvironmentVariable("RAWLAB_RUM_NETWORK") != "china-telecom")
@@ -30,7 +22,6 @@ if (!closed) return Fail("The SDK close did not finish within 20 seconds; no cle
 Console.WriteLine("PASS: Windows production RUM probe waited 15 seconds and closed the SDK.");
 return 0;
 
-// ─── app_started 会启动 SDK；没启动就不再发其余 4 条，也不声称已提交 ───
 static async Task<int> SendFiveEvents(UsageAnalytics analytics, RumConfiguration configuration, string version)
 {
     if (!await analytics.SetConsentAsync(true)) return Fail("Probe consent could not be enabled.");
@@ -46,7 +37,6 @@ static async Task<int> SendFiveEvents(UsageAnalytics analytics, RumConfiguration
     return 0;
 }
 
-// ─── 只加载与构建时固定哈希一致的 SDK ───
 static bool SdkMatchesPin()
 {
     var pin = typeof(UsageAnalytics).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()

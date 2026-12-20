@@ -1,5 +1,4 @@
 #!/bin/bash
-# Isolate dependency binaries by minimum OS and architecture; share verified archives only.
 _RAWLAB_BUILD_ENV_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "$_RAWLAB_BUILD_ENV_ROOT/scripts/ci/apple-sdk-env.sh" || return $?
 RAWLAB_DEPS_BASE="$ROOT/build/macos-deps/$MACOSX_DEPLOYMENT_TARGET"

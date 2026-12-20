@@ -10,15 +10,12 @@ public enum AdjustmentTransferError: Error, Equatable {
     case unrepresentable(String)
 }
 
-// Q3/Q4 粘贴提示：本平台不支持的键收到非 0 值时忽略并提示；处理版本与来源不同
-// 时沿用目标处理版本并提示。两种情况都不拒绝粘贴，也不改动目标的其它字段。
 public enum AdjustmentTransferNotice: Equatable, Hashable {
     case ignoredRawDenoise
     case ignoredPostRGBDenoise
     case ignoredTargetDenoise
     case retainedTargetProcessingVersion
 
-    // 共享场景 fixture（adjustment-transfer-scenarios-v1.json expect.notices）的稳定标识。
     public var fixtureId: String {
         switch self {
         case .ignoredRawDenoise: return "ignored_raw_denoise"
@@ -28,7 +25,6 @@ public enum AdjustmentTransferNotice: Equatable, Hashable {
         }
     }
 
-    // 文案键登记在 Shared/strings；同一次粘贴把去重后的提示合并为一条一次性提示。
     public var promptKey: String {
         switch self {
         case .ignoredRawDenoise: return "已忽略旧版 RAW 降噪（FBDD）"

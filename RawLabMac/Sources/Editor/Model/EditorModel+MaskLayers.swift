@@ -3,7 +3,6 @@ import RawLabKit
 import RawLabNative
 
 extension EditorModel {
-    // MARK: - Mask Layer & Component Operations
 
     static func makeLocalID() -> String {
         UUID().uuidString.lowercased()
@@ -90,7 +89,6 @@ extension EditorModel {
         guard let layer = settings.localMaskSettings.layers.first(where: { $0.id == id }) else { return }
         selectedMaskLayerID = layer.id
         if let cid = selectedMaskComponentID, layer.components.contains(where: { $0.id == cid }) {
-            // Keep selected component if it belongs to this layer.
         } else {
             selectedMaskComponentID = layer.components.first?.id
         }

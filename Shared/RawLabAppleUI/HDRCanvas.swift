@@ -246,8 +246,6 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
             let digest = entry.dropFirst(prefix.count).dropLast(suffix.count)
             guard isLowerHexArchiveDigest(digest) else { continue }
             let fullPath = dirURL.appendingPathComponent(entry).path
-            // Only delete regular files; attributesOfItem(atPath:) does not follow symlinks,
-            // so symlinks, directories, and special files matching the pattern are preserved.
             guard let attrs = try? fm.attributesOfItem(atPath: fullPath),
                   (attrs[.type] as? FileAttributeType) == .typeRegular else { continue }
             try? fm.removeItem(atPath: fullPath)
@@ -269,9 +267,6 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
         try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
         guard isUsableArchiveDirectory(baseDir) else { return nil }
         var fingerprint = Data("\(archiveLibraryName)\n\(Self.metalSource)\n\(device.name)\n\(ProcessInfo.processInfo.operatingSystemVersionString)\n".utf8)
-        // Same rule as computeMetalArchiveKey(): an archive only serves the library binary it was
-        // built from and is not added to once loaded, so key on the origin (0.17.x had no
-        // HDRCanvas.metallib and compiled from source) and on the precompiled bytes.
         if let precompiledLibrary {
             fingerprint.append(Data("precompiled\n".utf8))
             fingerprint.append(precompiledLibrary)
@@ -447,7 +442,6 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
                     try archive.serialize(to: url)
                     Self.pruneStaleArchives(keeping: url)
                 } catch {
-                    // Binary archive is an optional acceleration cache.
                 }
             }
         }
@@ -579,7 +573,6 @@ final class HDRCanvasRenderer: NSObject, MTKViewDelegate {
         return replacement
     }
 
-    /// Executes the exact Metal compute pipeline and reads back the `.rgba16Float` output bytes for parity verification.
     static func metalRGBA16F(linear: HDRLinearDisplayImage, parameters: HDRDisplayParameters, device: MTLDevice) throws -> Data {
         guard let queue = device.makeCommandQueue() else { throw HDRDisplayFailure.invalidBuffer }
         let library = try device.makeLibrary(source: metalSource, options: nil)

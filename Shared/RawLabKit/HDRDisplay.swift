@@ -166,8 +166,19 @@ public struct PhotoDetailOverlay {
 }
 
 public enum IOSurfaceDisplaySupport {
-    public static let rgba8PixelFormatCode: Int32 = 0x52474241 // 'RGBA'
-    public static let bgra8PixelFormatCode: Int32 = 0x42475241 // 'BGRA'
+    public static func fourCC(_ code: StaticString) -> Int32 {
+        precondition(code.utf8CodeUnitCount == 4, "FourCC must be 4 ASCII bytes")
+        return code.withUTF8Buffer { bytes in
+            (Int32(bytes[0]) << 24) |
+            (Int32(bytes[1]) << 16) |
+            (Int32(bytes[2]) << 8) |
+            Int32(bytes[3])
+        }
+    }
+
+    public static let rgba16FPixelFormatCode: Int32 = fourCC("RGhA")
+    public static let rgba8PixelFormatCode: Int32 = fourCC("RGBA")
+    public static let bgra8PixelFormatCode: Int32 = fourCC("BGRA")
 
     public static func makeSurfaceFrame(width: Int, height: Int, pixelFormatCode: Int32 = rgba8PixelFormatCode, corePixelFormat: UInt32 = 1) -> IOSurfaceFrame? {
         guard width > 0, height > 0 else { return nil }

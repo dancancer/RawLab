@@ -1,4 +1,3 @@
-// Prototype screens only: no application data, network, file writes or installation.
 window.RawLabDesignFlows = (() => {
   let active = null,
     context = null,
@@ -30,7 +29,6 @@ window.RawLabDesignFlows = (() => {
   const link = (id, text, value = "") =>
     `<button class="flow-row" data-flow="${id}"><span>${text}</span><span class="muted">${value}${context.icon("next")}</span></button>`;
   const note = (text) => `<p class="flow-note">${text}</p>`;
-  // 设置类的开 / 关统一使用开关组件；照片多选和“已核对”确认仍是勾选框。
   const toggle = (label, attrs, checked, hint = "") =>
     `<label class="flow-toggle"><span>${label}${hint ? `<small>${hint}</small>` : ""}</span><input type="checkbox" role="switch" class="switch" ${attrs} ${checked ? "checked" : ""}></label>`;
   const error = (title, text) =>
@@ -71,7 +69,6 @@ window.RawLabDesignFlows = (() => {
   function sizeControls() {
     return `<label class="flow-field">导出尺寸<select data-flow-field="size"><option value="native" ${size === "native" ? "selected" : ""}>原始分辨率</option>${[2048, 3000, 4096].map((n) => `<option ${size == n ? "selected" : ""}>${n}</option>`).join("")}<option value="custom" ${size === "custom" ? "selected" : ""}>自定义长边</option></select></label>${size === "custom" ? '<label class="flow-field">长边像素<input type="number" min="1" max="65535" value="5000" aria-label="长边像素"></label>' : ""}<div class="flow-static"><span>输出像素</span><strong>${outputPixels()}（示例）</strong></div>`;
   }
-  // 示例照片 7952 × 5304；按长边缩放，便于确认导出前的实际尺寸。
   function outputPixels() {
     const edge =
       size === "native" ? 7952 : size === "custom" ? 5000 : Number(size);
@@ -273,7 +270,6 @@ window.RawLabDesignFlows = (() => {
         );
     } else if (active === "batch-confirm") {
       body = `<div class="batch-layout"><section class="batch-targets"><div class="flow-section-title"><h3>${selected.size} 张目标照片</h3>${action("batch-edit-selection", "更改")}</div>${[...selected].map((i) => `<div class="flow-job-row">${context.photoMarkup("job-thumbnail", photos[i])}<button class="flow-link" data-inspect-target="${i}">${photos[i]}<small>查看效果</small></button><button class="icon remove-target" data-remove-target="${i}" aria-label="移除${photos[i]}">${context.icon("close")}</button></div>`).join("")}</section><section class="batch-output">${sourceSummary()}${formatControls()}</section></div>${note("仅用于本次导出，保留各照片原有调整；每张照片使用自己的拍摄元数据。")}`;
-      // 桌面窗口保留“取消”结束整个流程；移动端由标题栏返回与系统手势处理。
       footer =
         (context.mobile ? "" : action("close", "取消")) +
         action(
@@ -434,7 +430,6 @@ window.RawLabDesignFlows = (() => {
     }
     return { body, footer, sub };
   }
-  // 有上一级时只显示返回；顶层界面只显示关闭，两者不同时出现。
   function parentOf(id) {
     if (RawLabIteration.hasFlow(id)) return RawLabIteration.parentOf(id);
     if (["system-picker", "destination"].includes(id)) return pickerReturn;
@@ -472,7 +467,6 @@ window.RawLabDesignFlows = (() => {
     const { body, sub } = result;
     let footer = result.footer;
     const parent = parentOf(active);
-    // 移动端顶层界面由标题栏关闭；桌面窗口用底部按钮和 Esc 关闭，不再重复右上角关闭。
     if (ctx.mobile && !parent)
       footer = footer.replace(
         /<button class="secondary" data-flow-action="close"[^>]*>[^<]*<\/button>/g,

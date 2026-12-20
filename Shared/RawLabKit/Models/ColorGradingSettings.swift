@@ -24,7 +24,6 @@ public struct ColorGradingWheel: Codable, Equatable, Hashable {
             saturation.isFinite && sub.saturationRange.contains(saturation) &&
             luminance.isFinite && sub.luminanceRange.contains(luminance)
     }
-    // 用户输入允许端点 360；模型、复制与 native 均使用 [0,360)。
     public static func inputHue(_ value: Double) -> Double? {
         guard value.isFinite, (0...360).contains(value) else { return nil }
         return value == 360 ? 0 : value
@@ -69,7 +68,6 @@ public struct ColorGradingSettings: Codable, Equatable, Hashable {
     public var global = ColorGradingWheel()
     public var blending = 50.0
     public var balance = 0.0
-    // 待用 hue 仍属于编辑记录，不能按渲染 identity 丢弃。
     public var isDefault: Bool {
         ColorGradingZone.allCases.allSatisfy { self[$0].isDefault } &&
             global.isDefault && blending == 50.0 && balance == 0.0

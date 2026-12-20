@@ -296,7 +296,6 @@ struct IOSCameraImportPreferences: Codable {
             let owner = callbackOwner
             if bytes.isEmpty {
                 pendingThumbnails.remove(cacheKey)
-                // 失败只拉黑当前文件本身，不拉黑共享 cacheKey，允许同组 RAW+JPEG 的另一张继续尝试。
                 unavailableThumbnails.insert(assetKey)
             } else {
                 Task { [weak self] in
@@ -501,15 +500,11 @@ struct IOSCameraImportPreferences: Codable {
             }
         }
     }
-    // Q6：相机保存位置页的手动清理入口，回传被清理的原件数与释放字节。
     @Published private(set) var cleaningOriginals = false
     @Published private(set) var lastOriginalsCleanup: (originals: Int, freedBytes: UInt64)?
     @Published private(set) var originalsCleanupFailed = false
     var storedOriginalsCount: Int { manifest.originals.count }
     var storedOriginalsBytes: UInt64 { manifest.originals.reduce(0) { $0 + $1.size } }
-    // 证据采集（ExportEvidenceStore 持久账本读取）由 App 启动时注入 provider，在 backend 队列
-    // 上执行；「已导出」= 保存图库 / Files 另存 / 渲染 DNG / 批量导出成功后登记的内容标识
-    // （打开过编辑器不算——RecentPhotoStore 是会被淘汰的 LRU）。模型测试不注入 = 无证据。
     static var exportedContentIdentifiersProvider: () -> Set<String> = { [] }
     func pruneExportedOriginals() {
         guard !cleaningOriginals else { return }
@@ -754,7 +749,6 @@ struct IOSCameraImportPreferences: Codable {
         }
     }
 
-    /// 手动选片按拍摄时间倒序（最新拍摄在前）；同时间戳与无时间戳均按原始枚举逆序并在最后补齐无时间项。
     static func manualBrowseOrder(_ assets: [CameraRemoteAsset]) -> [CameraRemoteAsset] {
         assets.enumerated()
             .map { index, asset in (asset: asset, date: asset.snapshot.captureDate, index: index) }

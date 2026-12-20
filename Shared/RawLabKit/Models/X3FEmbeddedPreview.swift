@@ -3,9 +3,19 @@ import Foundation
 import ImageIO
 
 public enum X3FEmbeddedPreview {
-    private static let fovbMagic: UInt32 = 0x6256_4F46 // "FOVb"
-    private static let secdMagic: UInt32 = 0x6443_4553 // "SECd"
-    private static let seciMagic: UInt32 = 0x6943_4553 // "SECi"
+    private static func fourCCLE(_ code: StaticString) -> UInt32 {
+        precondition(code.utf8CodeUnitCount == 4, "FourCC must be 4 ASCII bytes")
+        return code.withUTF8Buffer { bytes in
+            UInt32(bytes[0]) |
+            (UInt32(bytes[1]) << 8) |
+            (UInt32(bytes[2]) << 16) |
+            (UInt32(bytes[3]) << 24)
+        }
+    }
+
+    private static let fovbMagic: UInt32 = fourCCLE("FOVb")
+    private static let secdMagic: UInt32 = fourCCLE("SECd")
+    private static let seciMagic: UInt32 = fourCCLE("SECi")
     private static let version21: UInt32 = (2 << 16) + 1
     private static let version23: UInt32 = (2 << 16) + 3
     private static let version30: UInt32 = 3 << 16
@@ -61,9 +71,9 @@ public enum X3FEmbeddedPreview {
             var end: UInt64 = 40
             if version >= version21 {
                 let extCount: UInt64 = version >= version30 ? 64 : 32
-                end += 32 // white_balance
+                end += 32
                 if version >= version23 {
-                    end += 32 // color_mode
+                    end += 32
                 }
                 end += extCount + extCount * 4
             }
@@ -280,7 +290,6 @@ public enum X3FEmbeddedPreview {
         ctx.interpolationQuality = .high
         switch normRot {
         case 90:
-            // 90° clockwise in top-down image space == -90° in CGContext bottom-left coordinates
             ctx.translateBy(x: 0, y: CGFloat(outH))
             ctx.rotate(by: -.pi / 2)
         case 180:

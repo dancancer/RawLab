@@ -1,7 +1,6 @@
 import Foundation
 import RawLabKit
 
-// Workspace-only state; never part of a photo edit or recipe.
 enum MacCompareMode: Equatable { case sideBySide, wipe }
 
 enum MacCompareSource: Equatable {

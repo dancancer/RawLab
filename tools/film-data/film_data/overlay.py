@@ -12,7 +12,6 @@ from .pdfvec import VectorPath
 SCALE = 4.0
 MARGIN_PT = 14.0
 CURVE_COLORS = ("#1f5fd6", "#0f9d58", "#d0021b", "#8e44ad", "#e67e22")
-# 标签里带颜色名时用对应的颜色画，免得蓝线标成 red 之类的误读
 NAMED_COLORS = {"red": "#d0021b", "green": "#0f9d58", "blue": "#1f5fd6", "cyan": "#0097a7", "magenta": "#c2185b", "yellow": "#b8860b"}
 
 
@@ -72,7 +71,6 @@ def render_svg(result) -> str:
         f'<text x="8" y="46" font-size="11">printed tick labels: x {escape(label_summary(calib.x.label_check))}, '
         f"y {escape(label_summary(calib.y.label_check))}</text>",
     ]
-    # 框内其他路径（网格、刻度、文字轮廓）画成浅灰，便于对照原图
     for path in result.other_paths:
         bx0, by0, bx1, by1 = path.bbox()
         if bx1 < left or bx0 > right or by1 < bottom or by0 > top:

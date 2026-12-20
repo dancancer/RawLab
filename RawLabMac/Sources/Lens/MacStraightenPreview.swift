@@ -1,6 +1,5 @@
 import SwiftUI
 
-// 编辑时保留未拉直的底图；裁切坐标仍以 Core 的内接安全画布为准。
 struct MacStraightenPreview {
     let source: CGSize
     let degrees: Double

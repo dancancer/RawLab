@@ -24,7 +24,6 @@ public enum ExportMetadata {
             throw Failure.unreadableSource
         }
         var exif = original[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
-        // These describe the sensor, old encoding or coordinates, not the rendered image.
         for key in [kCGImagePropertyExifMakerNote, kCGImagePropertyExifCFAPattern,
                     kCGImagePropertyExifComponentsConfiguration, kCGImagePropertyExifCompressedBitsPerPixel,
                     kCGImagePropertyExifSubjectArea, kCGImagePropertyExifSubjectLocation] {
@@ -176,11 +175,6 @@ public enum ExportMetadata {
             throw Failure.invalidDestination
         }
         if type as String == "public.png" {
-            // 核心层 savePNG 已完成 16-bit 像素编码（逐块 deflate，无元数据）。为约 2KB 的 EXIF 走
-            // AddImageFromSource 会把 150MB 级成片整读解码+重压缩一遍，而像素一个字节都不会变。
-            // 改为在 1×1 载体上让 ImageIO 编出标准 eXIf chunk（typed 有理数/数组/GPS 语义不变），
-            // 重写 TIFF 载荷中的像素尺寸为真实输出后整块插到首个 IDAT 之前——IDAT 字节流原样保留，
-            // 零解码、零重压缩。
             if let exifPayload = pngExifChunk(values: values, width: width, height: height, exportColorSpace: exportColorSpace) {
                 try splicePNGChunk(exifPayload, type: "eXIf", into: rendered)
                 pngExifSpliceCount += 1
@@ -228,13 +222,7 @@ public enum ExportMetadata {
         try output.write(to: rendered, options: .atomic)
     }
 
-    // 冻结：禁新增字节级解析（Mac PNG 导出仍由 RawLabMac 在 sony2fuji_process
-    // 之后调用 ExportMetadata.preserve，核心 C ABI 尚未透传编码期 eXIf，故此路径仍活且语义必要；
-    // 保留现有 1×1 载体 + 原位改尺寸字段 + eXIf 块拼接与回退路径，待后续 C ABI 收敛编码期 eXIf 后再整体退役）。
 
-    /// 在 1×1 载体上把拍摄参数编成 ImageIO 标准 eXIf chunk 数据（TIFF 块），并把其中的像素尺寸
-    /// 改写为真实输出尺寸（ImageIO 会按载体 1×1 覆盖 ExifImageWidth/Height 与 TIFF ImageWidth/Length）。
-    /// 载体拿不到 eXIf chunk 或 TIFF 载荷解析失败时返回 nil，触发整读重压缩回退。
     private static func pngExifChunk(values: [CFString: Any], width: Int, height: Int,
                                      exportColorSpace: ExportColorSpace = .sRGB) -> Data? {
         let spaceName: CFString = {
@@ -280,9 +268,6 @@ public enum ExportMetadata {
         return nil
     }
 
-    /// 把完整 chunk（长度+类型+载荷+CRC）插到首个 IDAT 之前（PNG 规范要求 eXIf 位于 IHDR 之后、
-    /// 首个 IDAT 之前），并丢弃已存在的 IDAT 前 eXIf——重复补写幂等、不产生第二个 eXIf。
-    /// 载荷尺寸已被改写，CRC 按 type+载荷 重算；IDAT 与其后所有字节原样平移。
     private static func splicePNGChunk(_ payload: Data, type: String, into url: URL) throws {
         var file = try Data(contentsOf: url)
         var insertAt: Int?
@@ -329,8 +314,6 @@ public enum ExportMetadata {
         return crc ^ 0xFFFF_FFFF
     }
 
-    /// 把 eXIf TIFF 载荷中的像素尺寸改写为真实输出：TIFF0 的 ImageWidth/ImageLength（256/257）
-    /// 尽力改写，Exif 子 IFD 的 ExifImageWidth/Height（0xA002/0xA003）必须改写成功，否则判失败回退。
     private static func patchExifPixelDimensions(_ payload: inout [UInt8], width: Int, height: Int) -> Bool {
         guard payload.count >= 8 else { return false }
         let little: Bool
@@ -356,13 +339,11 @@ public enum ExportMetadata {
             return nil
         }
         func setNumber(_ entry: Int, _ value: Int) -> Bool {
-            // TIFF IFD 条目布局 tag(2)+type(2)+count(4)+value(4)：count 是 32 位字段。
             guard let type = u16(entry + 2), let count = u32(entry + 4), count == 1, entry + 12 <= payload.count else {
                 return false
             }
             let stored: [UInt8]
             if type == 3, value >= 0, value <= 0xFFFF {
-                // SHORT 占值字段前两字节（按 TIFF 字节序），其余补零。
                 stored = little ? [UInt8(value & 0xFF), UInt8(value >> 8), 0, 0]
                     : [UInt8(value >> 8), UInt8(value & 0xFF), 0, 0]
             } else if type == 4, value >= 0, value <= 0xFFFF_FFFF {

@@ -52,8 +52,13 @@ public struct AgentRegionAnchor: Equatable, Codable, Sendable {
 }
 
 public struct DarkroomStepTrace: Equatable, Sendable {
+    public enum Phase: String, Equatable, Sendable {
+        case reasoning
+        case convergence
+    }
+
     public let stepIndex: Int
-    public let phase: String // "reasoning" | "convergence"
+    public let phase: String
     public let summary: String
     public let reasoning: String
     public let proposedChanges: [String: JSONValue]
@@ -168,7 +173,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
     public static func packTelemetryJSON(
         userPrompt: String,
         stepIndex: Int,
-        phase: String,
+        phase: DarkroomStepTrace.Phase,
         scopes: AgentScopesMetrics,
         anchors: [AgentRegionAnchor],
         currentParameters: [String: JSONValue],
@@ -178,7 +183,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
         var obj: [String: JSONValue] = [
             "user_prompt": .string(userPrompt),
             "step": .number(Double(stepIndex)),
-            "phase": .string(phase),
+            "phase": .string(phase.rawValue),
             "units": .string("ui"),
             "scopes": .object(scopes.toJSONObject()),
             "region_anchors": .array(clampedAnchors.map { .object($0.toJSONObject()) }),
@@ -250,7 +255,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             let telemetry = Self.packTelemetryJSON(
                 userPrompt: userPrompt,
                 stepIndex: idx,
-                phase: "reasoning",
+                phase: .reasoning,
                 scopes: scopes,
                 anchors: anchors,
                 currentParameters: currentParams
@@ -287,7 +292,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
 
             traces.append(DarkroomStepTrace(
                 stepIndex: idx,
-                phase: "reasoning",
+                phase: DarkroomStepTrace.Phase.reasoning.rawValue,
                 summary: response.stepSummary,
                 reasoning: response.reasoning,
                 proposedChanges: report.sanitizedChanges,
@@ -305,7 +310,6 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             }
         }
 
-        // Bounded max 1 auto-convergence step when scopes cross clipping/oversaturation/skin thresholds
         var convergenceTriggered = false
         let issues = Self.convergenceIssues(for: scopes)
         if !issues.isEmpty {
@@ -322,7 +326,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             let telemetry = Self.packTelemetryJSON(
                 userPrompt: userPrompt,
                 stepIndex: convStep,
-                phase: "convergence",
+                phase: .convergence,
                 scopes: scopes,
                 anchors: anchors,
                 currentParameters: currentParams,
@@ -360,7 +364,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
 
             traces.append(DarkroomStepTrace(
                 stepIndex: convStep,
-                phase: "convergence",
+                phase: DarkroomStepTrace.Phase.convergence.rawValue,
                 summary: response.stepSummary,
                 reasoning: response.reasoning,
                 proposedChanges: report.sanitizedChanges,

@@ -181,13 +181,9 @@ struct PhotoViewport: Equatable {
         let fit = min(width / source.width, height / source.height)
         let pixels = (pixelMode ? max(width, height) : fit * sourceEdge * magnification) * max(1, displayScale)
         guard pixels.isFinite else { return 2000 }
-        // 按小档位取整，窗口微调不会不断产生新的渲染尺寸。整幅预览要整张放进一个 GPU 纹理，
-        // 长边不超过纹理上限：超大照片继续放大时显示放大后的预览（略软），细节交给瓦片。
         let demand = Int(min(sourceEdge, max(1, ceil(pixels / 64) * 64)))
         return MetalTextureLimits.displayPreviewLongEdge(demand)
     }
-    /// 整张图此刻在屏幕上的显示长边（设备像素），不超过原图。白平衡吸管按它换算取样范围：
-    /// 实际像素模式下预览只渲染画布大小，细节靠瓦片显示，屏幕上一个像素仍对应一个源像素乘放大倍数。
     func displayedLongEdge(canvas: CGSize, displayScale: CGFloat, source: CGSize, margin: CGFloat = 12) -> Int {
         let width = max(1, canvas.width - 2 * margin), height = max(1, canvas.height - 2 * margin)
         let sourceEdge = max(source.width, source.height)

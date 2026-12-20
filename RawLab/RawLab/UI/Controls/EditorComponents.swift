@@ -114,7 +114,6 @@ struct FloatingHistogram: View {
         .foregroundStyle(.white)
         .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
         .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.12), lineWidth: 1) }
-        // 短画布或辅助字号无法容纳图表时，完整内容在原生浮层中展开。
         .popover(isPresented: Binding(get: { expanded && usesPopover }, set: { expanded = $0 }),
                  attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
             VStack(spacing: 12) {

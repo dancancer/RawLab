@@ -229,7 +229,6 @@ public struct DesktopInspectorExpansionState: Equatable, Sendable {
                 navigation.expandedGroup = primaryGroup
                 if let primaryGroup {
                     if navigation.tool.group == primaryGroup && expandedTools.contains(navigation.tool) {
-                        // Keep current primary tool.
                     } else if let firstOpen = primaryGroup.tools.first(where: { expandedTools.contains($0) }) {
                         navigation.tool = firstOpen
                     } else {

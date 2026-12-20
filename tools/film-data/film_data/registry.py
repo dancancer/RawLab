@@ -74,7 +74,6 @@ def validate_document(doc: Any) -> list[str]:
     if doc["kind"] not in KINDS:
         errors.append(f"{name}: kind must be one of {', '.join(KINDS)}")
     elif doc["kind"] == "secondary":
-        # 二手数据必须有人明确批准，批准记录随条目保存
         if not _nonempty_str(doc.get("approved_by")):
             errors.append(f"{name}: a secondary source needs 'approved_by'")
         if not _is_date(doc.get("approved_on")):

@@ -228,7 +228,6 @@ struct PreviewStatistics {
         var black: UInt32 = 0, white: UInt32 = 0
         var mask = sony2fuji_buffer()
         defer { sony2fuji_release_buffer(&mask) }
-        // 显示像素已在 CPU；统计失败不改变照片渲染的 GPU 模式或丢弃照片。
         let status: sony2fuji_status
         if includeClipping {
             status = sony2fuji_analyze_image(&buffer, SONY2FUJI_GPU_OFF, &bins, &black, &white, &mask)
@@ -311,19 +310,13 @@ enum MacGPUModePreference: String, CaseIterable, Identifiable, Sendable {
 }
 
 extension RenderEngine {
-    /// 覆盖保护复核：真实输出与原片或外观是同一文件（标准化同路径、符号链接或硬链接别名）时，
-    /// 抛出与核心层拒绝覆盖一致的 INVALID_ARGUMENT 保护错误，绝不静默覆盖损毁原片。
     static func rejectSourceOverwrite(_ output: URL, input: URL, look: URL?) throws {
         if RenderError.aliases(input, output) || (look.map { RenderError.aliases($0, output) } ?? false) {
             throw RenderError.processing(SONY2FUJI_STATUS_INVALID_ARGUMENT, input: input, look: look, output: output)
         }
     }
 
-    /// 与核心层发布语义一致（output_file_mode.h + raw_processor.cpp）：覆盖已存在的普通文件时
-    /// 保留目标文件原有 POSIX 权限位，并以单次 rename 原子发布；目标为符号链接时替换链接本身，
-    /// 不跟随写穿；失败统一映射为 RenderError.outputIO，不留裸 CocoaError。
     static func publish(staging: URL, to output: URL) throws {
-        // 与核心一致：跟随符号链接 stat；目标已是普通文件时把其权限位带到暂存文件再发布。
         if let attributes = try? FileManager.default.attributesOfItem(atPath: output.path),
            attributes[.type] as? FileAttributeType == .typeRegular,
            let mode = attributes[.posixPermissions] as? NSNumber {
@@ -452,9 +445,6 @@ extension RenderEngine {
         init(_ shouldCancel: @escaping () -> Bool) { self.shouldCancel = shouldCancel }
     }
 
-    /// 批量导出 Stage 1 预解码：使用与 `render(..., output:)` 一致的显影会话参数预热
-    /// 本引擎的 RAW 缓存或栅格显示缓存，使 Stage 2 直接命中已解码帧，避免二次解码。
-    /// 非取消错误留给 Stage 2 `render()` 产出权威错误诊断。
     func predecodeForBatch(_ url: URL, settings: Adjustments, exportFormat: ExportFormat? = nil,
                            shouldCancel: (() -> Bool)? = nil) throws {
         if shouldCancel?() == true { throw RenderError.aiCancelled }
@@ -532,7 +522,6 @@ extension RenderEngine {
 
     func resolvedRenderSettings(_ url: URL, settings: Adjustments) throws -> ResolvedRenderSettings {
         if Self.isRasterInput(url) {
-            // 批量可混合两类输入；相机专属状态不解释成普通图像的 RGB 白平衡或镜头参数。
             return ResolvedRenderSettings(settings: settings.resolvedForRaster, whiteBalance: nil)
         }
         guard settings.masterRecipe != nil else {
@@ -629,10 +618,6 @@ extension RenderEngine {
             options.size_mode = SONY2FUJI_SIZE_LIMIT_LONG_EDGE
             options.long_edge = UInt32(exportLongEdge)
         }
-        // Q8：中性参考帧只按长边上限降采样、绝不放大（SIZE_LIMIT_LONG_EDGE），
-        // 但它仍是编辑器内部预览对照帧（output == nil），使用 PREVIEW 意图（preview_long_edge = 0、
-        // interactive_preview = 0、viewport_preview = 0），避免核心层在 >10.67 MP 原片
-        // 渲染结束后清空 rawCache / rawProcessor / Metal GPU 纹理导致紧随其后的 neutral/result 重复全尺寸解码。
         if edge == nil, let referenceLongEdge {
             guard output == nil, (1...65535).contains(referenceLongEdge) else {
                 throw RenderError.failed(L10n.text("导出长边必须为 1-65535 像素。"))
@@ -642,8 +627,6 @@ extension RenderEngine {
             options.long_edge = UInt32(referenceLongEdge)
         }
         if let edge { options.preview_long_edge = UInt32(edge) }
-        // Core enforces full-resolution RAW decode whenever geometry/atmosphere is active
-        // while keeping the WB matrix shortcut on warm full-res RAW caches.
         options.interactive_preview = interactive && output == nil ? 1 : 0
         options.viewport_preview = viewportPreview && edge != nil && output == nil ? 1 : 0
         options.output_target = output == nil ? SONY2FUJI_TARGET_BUFFER : SONY2FUJI_TARGET_FILE

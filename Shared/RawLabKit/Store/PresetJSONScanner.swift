@@ -1,8 +1,5 @@
 import Foundation
 
-// P2-16 三端共享的严格 JSON 语法合同：拒绝尾逗号、注释、重复键、非标准数字。
-// 语法层失败由调用方映射为整库错误；条目子树问题（hasDuplicateKey）只降级单条。
-// 与 Android StrictJSON / Windows JsonDocument 拒绝语义保持一致。
 
 public enum PresetJSONError: Error { case invalid }
 
@@ -18,7 +15,6 @@ public enum PresetJSONValue {
 public struct PresetJSONNode {
     public let value: PresetJSONValue
     public let range: Range<Int>
-    // 自身或后代对象存在重复键；文件级检查只看根对象 ownDuplicate。
     public let hasDuplicateKey: Bool
 }
 
@@ -108,7 +104,6 @@ public enum PresetJSONScanner {
         return PresetJSONNode(value: value, range: start..<index, hasDuplicateKey: false)
     }
 
-    // 标准 JSON 数字：-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?；拒绝前导零、+.5、1.、1e。
     private static func isValidNumber(_ literal: String) -> Bool {
         var rest = literal[...]
         if rest.first == "-" { rest = rest.dropFirst() }
@@ -138,7 +133,7 @@ public enum PresetJSONScanner {
     }
 
     private static func parseString(_ bytes: [UInt8], _ index: inout Int) throws -> String {
-        index += 1 // 开引号
+        index += 1
         var out = ""
         while index < bytes.count {
             let byte = bytes[index]
@@ -172,7 +167,6 @@ public enum PresetJSONScanner {
                     }
                     index += 1
                     if (0xD800...0xDBFF).contains(code) {
-                        // 高代理项必须紧跟 \uDC00–\uDFFF 低代理项组成一个标量。
                         guard index + 5 < bytes.count, bytes[index] == 0x5C, bytes[index + 1] == 0x75 else { throw PresetJSONError.invalid }
                         var low: UInt32 = 0
                         for offset in 2..<6 {
@@ -191,7 +185,7 @@ public enum PresetJSONScanner {
                         out.unicodeScalars.append(scalar)
                         index += 6
                     } else if (0xDC00...0xDFFF).contains(code) {
-                        throw PresetJSONError.invalid // 落单的低代理项
+                        throw PresetJSONError.invalid
                     } else {
                         guard let scalar = Unicode.Scalar(code) else { throw PresetJSONError.invalid }
                         out.unicodeScalars.append(scalar)
@@ -207,6 +201,6 @@ public enum PresetJSONScanner {
                 out += String(decoding: bytes[runStart..<index], as: UTF8.self)
             }
         }
-        throw PresetJSONError.invalid // 未闭合字符串
+        throw PresetJSONError.invalid
     }
 }

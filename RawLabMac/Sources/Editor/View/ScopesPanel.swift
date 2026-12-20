@@ -504,7 +504,6 @@ private struct VectorscopeScopePlot: View {
             axes.addLine(to: CGPoint(x: scopeRect.midX, y: scopeRect.maxY))
             context.stroke(axes, with: .color(.white.opacity(0.10)), lineWidth: 0.75)
 
-            // 123 deg skin-tone line
             let sx0 = scopeRect.minX + skinLineStart.x * scopeRect.width
             let sy0 = scopeRect.minY + skinLineStart.y * scopeRect.height
             let sx1 = scopeRect.minX + skinLineEnd.x * scopeRect.width
@@ -518,7 +517,6 @@ private struct VectorscopeScopePlot: View {
                 style: StrokeStyle(lineWidth: 1, dash: [3, 2])
             )
 
-            // Rec.709 75% and 100% target boxes
             let targetColors: [Color] = [
                 Color(red: 0.95, green: 0.38, blue: 0.36),
                 Color(red: 0.92, green: 0.85, blue: 0.35),

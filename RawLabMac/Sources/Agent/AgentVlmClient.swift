@@ -351,7 +351,6 @@ public final class HttpAgentVlmClient: AgentVlmClientProtocol, @unchecked Sendab
     }
 }
 
-/// Deterministic offline mock client driven by scripted planner responses (0 outbound network calls).
 public final class MockScriptedVlmClient: AgentVlmClientProtocol, @unchecked Sendable {
     private let lock = NSLock()
     private let turns: [AgentVlmPlannerResponse]

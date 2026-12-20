@@ -29,7 +29,6 @@ public enum HDRAdjustmentTransfer {
     public static func batchPayload(settings: HDRSettings,identifier: String,processingVersion: Int,
                              targetIsHDR: Bool) throws -> AdjustmentTransferPayload {
         var fields = Field.hdrSupported(version: settings.processingVersion)
-        // 中性的相对 WB 对其他处理家族没有操作；非中性值仍交给 prepare 全量拒绝。
         if !targetIsHDR && settings.temperature==6500 && settings.tint==0 {
             fields.subtract([.hdrTemperature,.hdrTint])
         }
@@ -114,11 +113,9 @@ public enum HDRAdjustmentTransfer {
         let previous = values(target)
         for (field, key) in scalarKeys {
             guard var number = payload[field]?.number else { continue }
-            // 带配方的普通来源复制的是配方逻辑值；与普通目标一致，按来源强度换算为实际贡献。
             if let scale = payload.source.recipe?.strength, scale != 1 {
                 number = field == .contrast || field == .saturation ? 1 + (number - 1) * scale : number * scale
             }
-            // 规范化百分比往返会有 Double 舍入；相同逻辑值保持原快照，避免空历史事务。
             if .number(number) == previous[field.rawValue] { continue }
             switch field {
             case .contrast, .saturation: result[keyPath: key] = (number - 1) * 100
@@ -189,7 +186,6 @@ public enum HDRAdjustmentTransfer {
         return result
     }
 
-    // 公共逻辑值可应用到既有模式；相对 WB 没有可转换成 RAW 绝对 WB 的隐式规则。
     public static func legacyPayload(_ payload: AdjustmentTransferPayload) throws -> AdjustmentTransferPayload {
         try payload.validate()
         if !payload.source.isHDR { return payload }

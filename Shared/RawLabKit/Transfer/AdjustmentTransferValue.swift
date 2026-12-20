@@ -1,6 +1,5 @@
 import Foundation
 
-// 这是逻辑 payload 的 JSON 值，不是 native snapshot 或渲染 recipe。
 public enum AdjustmentTransferValue: Codable, Equatable {
     case number(Double), string(String), boolean(Bool), object([String: Self]), array([Self]), null
 
@@ -444,7 +443,6 @@ public extension BwMixerChannelWeights {
     }
 }
 
-// 曲线和色轮在完整复制时保留逻辑值；部分复制只转换一次实际效果。
 public enum AdjustmentTransferRefinement {
     public typealias Value = AdjustmentTransferValue
     public typealias Field = AdjustmentTransferField

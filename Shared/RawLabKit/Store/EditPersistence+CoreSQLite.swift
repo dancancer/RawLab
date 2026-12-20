@@ -1,7 +1,6 @@
 import Foundation
 
 extension EditPersistence {
-    // MARK: - iOS Core SQLite Helpers
 
     func runCustomWriteHook() throws {
         guard let customWriteHook else { return }
@@ -218,7 +217,6 @@ extension EditPersistence {
         return try coreRecord(identity, sqlStore: sqlStore)
     }
 
-    // MARK: - iOS Edit Snapshots
 
     public func listSnapshots(for photoKey: String, rendition: EditSnapshotRendition) throws -> EditSnapshotListResult {
         guard let sqlStore else { throw EditSnapshotError.storeUnavailable }

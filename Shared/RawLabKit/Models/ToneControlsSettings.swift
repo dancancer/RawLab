@@ -1,6 +1,5 @@
 import Foundation
 
-// UI 与选择性复制保留 [-100,100]；仅在 native/Agent 边界换算。
 public struct ToneControlsSettings: Codable, Equatable, Hashable {
     public var blackPoint = 0.0
     public var whitePoint = 0.0

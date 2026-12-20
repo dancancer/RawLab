@@ -61,7 +61,6 @@ enum RenderError: LocalizedError, BatchRenderError {
             }
             return .failed(L10n.text("不支持此照片、外观或处理方式。请检查文件兼容性和处理设置。"))
         case SONY2FUJI_STATUS_INVALID_ARGUMENT:
-            // 原生层仍负责拒绝覆盖；这里只区分覆盖保护和其他参数错误。
             if let input, let output, aliases(input, output) || look.map({ aliases($0, output) }) == true {
                 return .failed(L10n.text("不能覆盖原始文件。"))
             }

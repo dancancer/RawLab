@@ -2,7 +2,6 @@
 # requires-python = ">=3.12"
 # dependencies = ["numpy==2.4.1", "pillow==12.1.0", "tifffile==2026.3.3", "imagecodecs"]
 # ///
-"""Read-only scan analysis; only reduced, ICC-converted previews are written."""
 
 import argparse
 import ctypes as ct
@@ -105,7 +104,6 @@ def main():
             rgb = to_srgb(sampled, profile)
         target = thumbs / f"{path.stem}.jpg"
         save_rgb(rgb, target)
-        # Border exclusion is for descriptive statistics, not a fitted color mapping.
         dy, dx = max(1, rgb.shape[0] // 20), max(1, rgb.shape[1] // 20)
         crop = np.clip(rgb[dy:-dy, dx:-dx], 0, 1)
         luminance = crop @ np.array([0.2126, 0.7152, 0.0722])

@@ -136,8 +136,6 @@ public enum DiagnosticReportID {
 }
 
 public enum DiagnosticRedactor {
-    // Matches directory segments (allowing single spaces inside folder names, never crossing ` /` or `:`)
-    // followed by a final file/leaf segment (including spaced filenames ending in an extension).
     private static let pathTailPattern =
         #"(?:[\\/](?:[^\s\\/\r\n"'<>:*?|](?:[^\r\n\\/"'<>:*?|]{0,80}?[^\s\\/\r\n"'<>:*?|])?[\\/])*(?:[^\s\\/\r\n"'<>:*?|][^\r\n\\/"'<>:*?|]{0,120}?\.[A-Za-z0-9]{1,10}\b|[^\s\\/\r\n"'<>()\[\]{}:*?|]*))?"#
 
@@ -240,7 +238,6 @@ public enum DiagnosticRedactor {
     }
 }
 
-// MARK: - Alibaba Cloud SLS WebTracking Configuration & Upload
 
 public enum DiagnosticUploadError: Error, Equatable, Sendable {
     case emptyDiagnostics
@@ -427,7 +424,6 @@ public struct URLSessionDiagnosticUploadTransport: DiagnosticUploadTransport {
     }
 }
 
-// MARK: - Bounded Local Diagnostic Session Store
 
 public final class DiagnosticSessionStore: @unchecked Sendable {
     public static let defaultLeaseDuration: TimeInterval = 30 * 60
@@ -806,7 +802,6 @@ public final class DiagnosticSessionStore: @unchecked Sendable {
         }
     }
 
-    // MARK: - Private Storage Helpers
 
     private var leaseURL: URL { directory.appendingPathComponent("recording-lease.json") }
     private var breadcrumbsURL: URL { directory.appendingPathComponent("session-active.jsonl") }
@@ -937,7 +932,6 @@ public final class DiagnosticSessionStore: @unchecked Sendable {
                 try JSONEncoder().encode(meta).write(to: metaURL, options: .atomic)
             }
         } catch {
-            // Keep in-memory breadcrumbs available for the current session even if disk write fails.
         }
     }
 
@@ -1015,7 +1009,6 @@ public final class DiagnosticSessionStore: @unchecked Sendable {
     }
 }
 
-// MARK: - Observable UI Coordinator (Shared by macOS & iOS)
 
 @MainActor
 public final class DiagnosticCenter: ObservableObject {
@@ -1138,8 +1131,6 @@ public final class DiagnosticCenter: ObservableObject {
         do {
             let store = self.store
             let (bundle, payload) = try await Task.detached(priority: .utility) {
-                // Only consume/rotate pendingReportID after upload succeeds so failed retries keep the same ID,
-                // while a later upload after new errors mints a fresh reportID.
                 let bundle = try store.buildReportBundle(userNote: userNote, stopActiveRecording: true, consumeReportID: false)
                 let payload = try SLSDiagnosticPayload.build(bundle: bundle)
                 return (bundle, payload)

@@ -18,9 +18,6 @@ private final class BatchCancellation {
     func cancel() { lock.lock(); value = true; let progress = progress; lock.unlock(); progress?.cancel() }
 }
 
-/// Bounded engine pool coordinating Stage 1 RAW decode handoff into Stage 2 develop/encode.
-/// Enforcing `budget.maxInFlight <= capacity` prevents resource-ordering deadlocks with
-/// `MacBatchExportRunner`'s ordered Stage 1 -> Stage 2 handoff gates while capping peak RSS.
 private final class BatchPipelineEnginePool: @unchecked Sendable {
     private let lock = NSLock()
     private let permit: DispatchSemaphore
@@ -592,7 +589,6 @@ final class BatchExportModel {
         }
         guard job.selectedCount > 0 else { error = L10n.text("尚未选择照片"); return false }
         guard job.outputDirectory != nil else { error = L10n.text("选择输出文件夹"); return false }
-        // 渲染队列先排空已取消的预览，避免同一引擎并发使用或 AI 预览挡住导出。
         closePreview()
         cancelPendingX3fProbes()
         let cancellation = BatchCancellation()
@@ -752,7 +748,6 @@ final class BatchExportModel {
     }
 
     private static func maxEstimatedBatchPixelCount(for items: [MacBatchExportItem]) -> UInt64? {
-        // 每种扩展名只探测字节数最大的候选文件（最多 3 次头探测），避免大批量启动前逐张读取。
         var largestByExt: [String: (url: URL, size: UInt64)] = [:]
         for item in items {
             let ext = item.input.pathExtension.lowercased()
@@ -771,7 +766,6 @@ final class BatchExportModel {
                 let (pixels, overflow) = UInt64(w).multipliedReportingOverflow(by: UInt64(h))
                 maxPixels = max(maxPixels, overflow ? UInt64.max : pixels)
             } else if candidate.size > 0 {
-                // 无法读取头的 RAW（如部分 .iiq）按 ≥1 B/px 保守折算为像素数上界。
                 maxPixels = max(maxPixels, candidate.size)
             }
         }

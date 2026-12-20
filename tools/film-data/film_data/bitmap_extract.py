@@ -30,8 +30,8 @@ class ExtractedImage:
     colorspace: str
     bits_per_component: int
     image_mask: bool
-    rgb: np.ndarray  # (H, W, 3) uint8, white background
-    mask: np.ndarray | None = None  # (H, W) bool True = ink foreground for 1-bit layers
+    rgb: np.ndarray
+    mask: np.ndarray | None = None
 
     def metadata(self) -> dict:
         return {

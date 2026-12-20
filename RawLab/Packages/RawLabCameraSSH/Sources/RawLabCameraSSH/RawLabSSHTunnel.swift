@@ -333,7 +333,6 @@ private final class ProbeServerAuthDelegate: NIOSSHClientServerAuthenticationDel
             fingerprint: parsed.fingerprint,
             keyType: parsed.keyType
         )
-        // Always fail before userauth so probing never sends credentials.
         validationCompletePromise.fail(ProbeCapturedError(probe: probe))
     }
 }

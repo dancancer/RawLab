@@ -4,7 +4,6 @@ import RawLabKit
 import RawLabNative
 import RawLabNativeTypes
 
-// MARK: - JSON Value & JSON-RPC 2.0 Envelopes
 
 public enum JSONValue: Equatable, Hashable, Sendable, Codable {
     case null
@@ -258,7 +257,6 @@ public struct AgentJumpCheckResult: Equatable, Sendable {
     )
 }
 
-// MARK: - Guardrails & Bidirectional v25 UI <-> Adjustments Mapper
 
 public enum AgentV25ParameterMapper {
     public static let maxLargeJumpExposureEV = 2.0
@@ -902,7 +900,6 @@ public enum AgentV25ParameterMapper {
             let clamped = decoded.canonicalClamped()
             return clamped.isValid ? clamped : nil
         }
-        // Fallback: support simplified mask_stack layer descriptors
         if let dict = obj as? [String: Any], let rawLayers = dict["layers"] as? [[String: Any]] {
             var layers: [LocalMaskLayer] = []
             for (idx, layerDict) in rawLayers.prefix(LocalMaskLimits.maxLayers).enumerated() {
@@ -962,7 +959,6 @@ public enum AgentV25ParameterMapper {
     }
 }
 
-// MARK: - Single-Source-of-Math B-S-H + Scopes Telemetry
 
 public struct AgentSkinAnchorTelemetry: Equatable, Codable, Sendable {
     public var detected: Bool
@@ -1251,7 +1247,6 @@ public enum AgentBshAnalyzer {
     }
 
     /// rgbBins 为核心 sony2fuji_analyze_image 的 768 项通道直方图；为空时不输出直方图。
-    /// 仅解码一次 ScopesPixelBuffer，同时供全图诊断与核心探针采样使用。
     public static func analyze(
         cgImage: CGImage,
         rgbBins: [UInt32]? = nil,
@@ -1293,8 +1288,6 @@ public enum AgentBshAnalyzer {
         return deriveMetrics(diagnosis: diag, anchors: anchors, rgbBins: rgbBins)
     }
 
-    /// 指标推导（高光裁切、肤色锚点与窗口、亮度直方图）全部由核心
-    /// sony2fuji_derive_agent_scopes 完成，这里只做字段搬运。
     public static func deriveMetrics(
         diagnosis: sony2fuji_bsh_diagnosis,
         anchors: [AgentScopeAnchorSample],

@@ -185,7 +185,6 @@ public final class IOSBatchSelection: ObservableObject {
     }
 }
 
-// 预检与复制使用主线程固化的集合值，后台不直接读取 ObservableObject 的可变字典。
 public struct IOSCollectionExportInput {
     public let selection: [String]
     public let photos: [String: IOSCollectionPhoto]

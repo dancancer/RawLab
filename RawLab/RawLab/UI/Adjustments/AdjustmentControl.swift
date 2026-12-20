@@ -127,8 +127,7 @@ struct AdjustmentControl: View {
 
     private var rulerHeight: CGFloat {
         guard dynamicTypeSize.isAccessibilitySize else { return 44 }
-        // 原生标尺的刻度文字从 y=47 开始绘制，辅助字号需要容纳完整行高。
-        return max(76, 47 + ceil(UIFont.preferredFont(forTextStyle: .caption2).lineHeight))
+        return max(76, AdjustmentRuler.majorLabelTop + ceil(UIFont.preferredFont(forTextStyle: .caption2).lineHeight))
     }
 
     private var ruler: some View {
@@ -193,7 +192,6 @@ struct AdjustmentControl: View {
         format.minimumFractionDigits = 2
         format.maximumFractionDigits = 2
         if number(range.upperBound).hasPrefix("+") { format.positivePrefix = "+" }
-        // 保留范围内完整数字及历史小数的空间，避免符号或位数变化挤动名称和标尺。
         let widths = [range.lowerBound, range.upperBound, defaultValue].map { bound in
             let text = format.string(from: NSNumber(value: bound * displayScale)) ?? number(bound)
             let formatted = (text as NSString).size(withAttributes: [.font: font]).width
@@ -242,7 +240,6 @@ private struct AdjustmentResetGesture: ViewModifier {
     }
 }
 
-// MARK: - One shared event gate; native pickers retain system feedback
 
 enum AdjustmentFeedback {
     private static var lastEvent = -Double.infinity
