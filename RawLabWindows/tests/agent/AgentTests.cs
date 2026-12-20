@@ -744,6 +744,157 @@ public sealed class AgentTests
         }
     }
 
+    [Fact]
+    [Trait("Category", "Model")]
+    public void DarkroomSkillGuideAndSettingsPersistenceWork()
+    {
+        Assert.Equal(7, DarkroomSkillProfile.All.Count);
+        Assert.Equal(DarkroomSkillProfile.MonochromeZen, DarkroomSkillGuide.InferEffectiveProfile("auto", "黑白禅意风光"));
+        Assert.Equal(DarkroomSkillProfile.NightCinema, DarkroomSkillGuide.InferEffectiveProfile("auto", "Night neon cyberpunk"));
+        Assert.Equal(DarkroomSkillProfile.JapaneseAiry, DarkroomSkillGuide.InferEffectiveProfile("auto", "日系青空通透"));
+        Assert.Equal(DarkroomSkillProfile.AnalogFilm, DarkroomSkillGuide.InferEffectiveProfile("auto", "Vintage Portra film"));
+        Assert.Equal(DarkroomSkillProfile.PortraitSkin, DarkroomSkillGuide.InferEffectiveProfile("auto", "Soft portrait skin"));
+        Assert.Equal(DarkroomSkillProfile.LandscapeDepth, DarkroomSkillGuide.InferEffectiveProfile("auto", "雪山日落"));
+        Assert.Equal(
+            DarkroomSkillProfile.PortraitSkin,
+            DarkroomSkillGuide.InferEffectiveProfile("auto", "fix lighting", [new AgentRegionAnchor("a1", 0.5, 0.5, "skin")]));
+        Assert.Equal(DarkroomSkillProfile.NightCinema, DarkroomSkillGuide.InferEffectiveProfile("night_cinema", "portrait"));
+
+        var md = "---\nname: test\n---\n\n# Custom Tone\nKeep toe grounded.";
+        Assert.Equal("# Custom Tone\nKeep toe grounded.", DarkroomSkillGuide.StripYamlFrontmatter(md));
+        var prompt = DarkroomSkillGuide.BuildSystemPrompt(DarkroomSkillProfile.PortraitSkin, "portrait", null, md, isConvergence: true);
+        Assert.Contains("CORE B->S->H DARKROOM RULES", prompt);
+        Assert.Contains("SCENE PROFILE [portrait_skin]", prompt);
+        Assert.Contains("# Custom Tone", prompt);
+        Assert.DoesNotContain("name: test", prompt);
+        Assert.Contains("CONVERGENCE PASS", prompt);
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "rawlab-win-skill-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var badPath = Path.Combine(tempDir, "bad.md");
+            File.WriteAllBytes(badPath, [0x23, 0x20, 0x00, 0x61]);
+            Assert.Throws<InvalidDataException>(() => DarkroomSkillGuide.LoadCustomSkillMarkdown(badPath));
+
+            var goodPath = Path.Combine(tempDir, "good.md");
+            File.WriteAllText(goodPath, md);
+            var store = new DarkroomAgentSettingsStore(tempDir, new InMemoryAgentSecretStore());
+            store.SkillProfile = DarkroomSkillProfile.JapaneseAiry;
+            store.CustomSkillPath = goodPath;
+
+            var reloaded = new DarkroomAgentSettingsStore(tempDir, new InMemoryAgentSecretStore());
+            Assert.Equal(DarkroomSkillProfile.JapaneseAiry, reloaded.SkillProfile);
+            Assert.Equal(goodPath, reloaded.CustomSkillPath);
+            Assert.Contains("Keep toe grounded.", reloaded.LoadActiveCustomSkillMarkdown());
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Model")]
+    public void V25AdvancedMapperRoundTripsAndScrubsInvalidEnums()
+    {
+        var settings = new Adjustments();
+        string? filmId = null;
+        var changes = new Dictionary<string, object?>
+        {
+            ["color.calibration.red_hue"] = 12.0,
+            ["color.calibration.blue_saturation"] = 18.0,
+            ["color.grading.shadows"] = new Dictionary<string, object?> { ["hue"] = 212.0, ["saturation"] = 14.0, ["luminance"] = -4.0 },
+            ["color.grading.global"] = new Dictionary<string, object?> { ["hue"] = 42.0, ["saturation"] = 6.0, ["luminance"] = 2.0 },
+            ["color.grading.blending"] = 12.0,
+            ["color.grading.balance"] = -12.0,
+            ["light.curve.apply_to_luminosity"] = true,
+            ["light.curve.parametric"] = new Dictionary<string, object?> { ["highlights"] = -18.0, ["shadows"] = 16.0, ["split_shadow"] = 0.22, ["split_midtone"] = 0.50, ["split_highlight"] = 0.78 },
+            ["color.point_color"] = new Dictionary<string, object?>
+            {
+                ["swatches"] = new[]
+                {
+                    new Dictionary<string, object?> { ["src_hue"] = 24.0, ["src_saturation"] = 0.32, ["src_luminance"] = 0.65, ["variance"] = 22.0 }
+                }
+            },
+            ["color.selective_color"] = new Dictionary<string, object?>
+            {
+                ["method"] = "relative",
+                ["bands"] = new Dictionary<string, object?>
+                {
+                    ["whites"] = new Dictionary<string, object?> { ["yellow"] = 4.0 },
+                    ["blacks"] = new Dictionary<string, object?> { ["cyan"] = 3.0 }
+                }
+            },
+            ["color.bw.enabled"] = true,
+            ["color.bw.mixer"] = new Dictionary<string, object?> { ["blue"] = -45.0, ["orange"] = 18.0 },
+            ["effects.grain.tone_curve"] = "negative_asymmetric",
+            ["effects.grain.format_preset"] = "135",
+            ["effects.halation.amount"] = 16.0,
+            ["effects.bloom.amount"] = 10.0,
+            ["geometry.lens.defringe_purple_amount"] = 4.0,
+            ["local.masks"] = new[]
+            {
+                new Dictionary<string, object?>
+                {
+                    ["id"] = "mist-1",
+                    ["name"] = "Mist Band",
+                    ["components"] = new object[]
+                    {
+                        new Dictionary<string, object?> { ["kind"] = "luminance_range", ["low"] = 0.55, ["high"] = 0.95 },
+                        new Dictionary<string, object?> { ["kind"] = "low_sat_protect", ["op"] = "subtract", ["threshold"] = 0.3, ["strength"] = 80.0 }
+                    },
+                    ["adjustments"] = new Dictionary<string, object?> { ["dehaze"] = 12.0, ["highlights"] = -20.0 }
+                }
+            }
+        };
+
+        var curUi = AgentV25ParameterMapper.SnapshotUIState(settings, filmId);
+        var badReport = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
+            new Dictionary<string, object?> { ["effects.grain.tone_curve"] = "bogus_curve", ["effects.grain.format_preset"] = "70mm" },
+            "diff", curUi, isHdrEditing: false);
+        Assert.Contains("effects.grain.tone_curve", badReport.ScrubbedFields);
+        Assert.Contains("effects.grain.format_preset", badReport.ScrubbedFields);
+
+        var applied = AgentV25ParameterMapper.ApplyChanges(changes, settings, ref filmId, mode: "diff", units: "ui");
+        Assert.Contains("color.calibration.red_hue", applied);
+        Assert.Contains("color.point_color", applied);
+        Assert.Contains("color.selective_color", applied);
+        Assert.Contains("color.bw.mixer", applied);
+        Assert.Contains("local.masks", applied);
+
+        Assert.Equal(12.0, settings.Calibration.RedHue);
+        Assert.Equal(18.0, settings.Calibration.BlueSaturation);
+        Assert.Equal(212.0, settings.ColorGrading.Shadows.Hue);
+        Assert.Equal(-4.0, settings.ColorGrading.Shadows.Luminance);
+        Assert.Equal(6.0, settings.ColorGrading.Global.Saturation);
+        Assert.Equal(62.0, settings.ColorGrading.Blending);
+        Assert.Equal(-12.0, settings.ColorGrading.Balance);
+        Assert.True(settings.Curve.ApplyToLuminosity);
+        Assert.Equal(-18.0, settings.Curve.Parametric.Highlights);
+        Assert.Single(settings.PointColor.Swatches);
+        Assert.Equal(22.0, settings.PointColor.Swatches[0].Variance);
+        Assert.Equal(4.0, settings.SelectiveColor.Bands.Whites.Yellow);
+        Assert.Equal(3.0, settings.SelectiveColor.Bands.Blacks.Cyan);
+        Assert.True(settings.BwMixer.Enabled);
+        Assert.Equal(-45.0, settings.BwMixer.Mixer.Blue);
+        Assert.Equal(GrainToneCurve.NegativeAsymmetric, settings.Effects.GrainToneCurve);
+        Assert.Equal(GrainFormatPreset.Film135, settings.Effects.GrainFormatPreset);
+        Assert.Equal(16.0, settings.FilmOptics.HalationAmount);
+        Assert.Equal(10.0, settings.FilmOptics.BloomAmount);
+        Assert.Equal(4.0, settings.Lens.DefringePurpleAmount);
+        Assert.Single(settings.LocalMasks.Layers);
+        Assert.Equal(2, settings.LocalMasks.Layers[0].Components.Count);
+        Assert.Equal(LocalMaskComponentKind.LuminanceRange, settings.LocalMasks.Layers[0].Components[0].Kind);
+        Assert.Equal(LocalMaskComponentKind.LowSatProtect, settings.LocalMasks.Layers[0].Components[1].Kind);
+
+        var snap = AgentV25ParameterMapper.SnapshotUIState(settings, filmId);
+        Assert.Equal("negative_asymmetric", snap["effects.grain.tone_curve"]);
+        Assert.Equal("135", snap["effects.grain.format_preset"]);
+        Assert.Equal(true, snap["light.curve.apply_to_luminosity"]);
+        Assert.Equal(true, snap["color.bw.enabled"]);
+    }
+
     private static Dictionary<string, object?> ParseObjectToDict(JsonElement obj)
     {
         var dict = new Dictionary<string, object?>(StringComparer.Ordinal);

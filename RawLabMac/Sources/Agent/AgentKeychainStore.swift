@@ -204,6 +204,8 @@ public final class DarkroomAgentSettingsStore {
         public static let model = "agent.vlm.model"
         public static let offlineOnly = "agent.vlm.offlineOnly"
         public static let cloudUploadConsentGranted = "agent.vlm.cloudUploadConsentGranted"
+        public static let skillProfile = "rawlab.agent.skillProfile"
+        public static let customSkillPath = "rawlab.agent.customSkillPath"
     }
 
     private let defaults: UserDefaults
@@ -226,6 +228,12 @@ public final class DarkroomAgentSettingsStore {
     }
     public var cloudUploadConsentGranted: Bool {
         didSet { defaults.set(cloudUploadConsentGranted, forKey: Keys.cloudUploadConsentGranted) }
+    }
+    public var skillProfile: DarkroomSkillProfile {
+        didSet { defaults.set(skillProfile.rawValue, forKey: Keys.skillProfile) }
+    }
+    public var customSkillPath: String {
+        didSet { defaults.set(customSkillPath, forKey: Keys.customSkillPath) }
     }
 
     public init(
@@ -252,6 +260,15 @@ public final class DarkroomAgentSettingsStore {
             self.offlineOnly = defaults.bool(forKey: Keys.offlineOnly)
         }
         self.cloudUploadConsentGranted = defaults.bool(forKey: Keys.cloudUploadConsentGranted)
+        let rawSkill = defaults.string(forKey: Keys.skillProfile) ?? DarkroomSkillProfile.auto.rawValue
+        self.skillProfile = DarkroomSkillProfile(rawValue: rawSkill) ?? .auto
+        self.customSkillPath = defaults.string(forKey: Keys.customSkillPath) ?? ""
+    }
+
+    public func loadActiveCustomSkillMarkdown() -> String? {
+        let trimmed = customSkillPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return try? DarkroomSkillGuide.loadCustomSkillMarkdown(from: trimmed)
     }
 
     public var vlmConfig: AgentVlmProviderConfig {

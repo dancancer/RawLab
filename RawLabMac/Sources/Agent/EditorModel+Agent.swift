@@ -540,12 +540,16 @@ extension EditorModel: AgentWindowRpcHandler {
         )
 
         let orchestrator = DarkroomAgentOrchestrator(vlmClient: resolvedClient)
+        let skillProfile = agentController.settingsStore.skillProfile
+        let customSkillMD = agentController.settingsStore.loadActiveCustomSkillMarkdown()
         let runResult = try await orchestrator.run(
             userPrompt: prompt,
             anchors: anchors,
             adapter: adapter,
             initialPreviewJPEGBase64: initialPreview.encodedBase64,
-            confirmLargeJump: confirmLargeJump
+            confirmLargeJump: confirmLargeJump,
+            skillProfile: skillProfile,
+            customSkillMarkdown: customSkillMD
         )
 
         var targetSettings = settings

@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Media.Imaging;
+using Microsoft.Win32;
 using RawLab.Windows.Agent;
 
 namespace RawLab.Windows;
@@ -69,6 +70,29 @@ public partial class MainWindow : IAgentWindowRpcHandler
             DarkroomAssistantHost.DiscardZeroWritePreviewRequested += DiscardZeroWritePreview;
             DarkroomAssistantHost.SaveProposalAsPresetRequested += SaveAssistantProposalAsPreset;
             DarkroomAssistantHost.UndoAssistantEditRequested += UndoLastAssistantEdit;
+            DarkroomAssistantHost.SkillProfileSelected += profile =>
+            {
+                agentSettingsStore.SkillProfile = profile;
+                RefreshAssistantPanel();
+            };
+            DarkroomAssistantHost.AttachCustomSkillRequested += () =>
+            {
+                var dlg = new OpenFileDialog
+                {
+                    Filter = "Markdown (*.md;*.markdown)|*.md;*.markdown|Text (*.txt)|*.txt|All (*.*)|*.*",
+                    Title = Loc.Text("自定义技能文件")
+                };
+                if (dlg.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dlg.FileName))
+                {
+                    agentSettingsStore.CustomSkillPath = dlg.FileName;
+                    RefreshAssistantPanel();
+                }
+            };
+            DarkroomAssistantHost.ClearCustomSkillRequested += () =>
+            {
+                agentSettingsStore.CustomSkillPath = "";
+                RefreshAssistantPanel();
+            };
         }
 
         if (startIpcServer)
@@ -308,6 +332,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
                     agentController.RecordStep(sessionId, trace.Reasoning, "assistant.step", trace.AppliedChanges.Keys.ToList());
                     RefreshAssistantPanel();
                 }),
+                skillProfile: agentSettingsStore.SkillProfile,
+                customSkillMarkdown: agentSettingsStore.LoadActiveCustomSkillMarkdown(),
                 cancellationToken: ct);
 
             lastAssistantResult = result;

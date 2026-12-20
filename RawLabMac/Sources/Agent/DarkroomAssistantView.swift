@@ -128,6 +128,8 @@ struct DarkroomAssistantView: View {
                 )
             }
 
+            skillSelectorRow
+
             HStack(spacing: 8) {
                 Button {
                     runAssistant()
@@ -173,6 +175,51 @@ struct DarkroomAssistantView: View {
             RoundedRectangle(cornerRadius: 8)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         )
+    }
+
+    private var skillSelectorRow: some View {
+        let store = model.agentController.settingsStore
+        return HStack(spacing: 6) {
+            Picker(L10n.text("调色技能"), selection: Binding(
+                get: { store.skillProfile },
+                set: { store.skillProfile = $0 }
+            )) {
+                ForEach(DarkroomSkillProfile.allCases) { profile in
+                    Text(profile.localizedTitle).tag(profile)
+                }
+            }
+            .labelsHidden()
+            .controlSize(.small)
+            .accessibilityIdentifier("assistant.skillPicker")
+
+            Button {
+                if let path = DarkroomSkillFilePicker.pickMarkdownFile() {
+                    store.customSkillPath = path
+                }
+            } label: {
+                Image(systemName: store.customSkillPath.isEmpty ? "doc.badge.plus" : "doc.text.fill")
+                    .font(.caption)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help(store.customSkillPath.isEmpty
+                  ? L10n.text("选择技能 (.md)…")
+                  : URL(fileURLWithPath: store.customSkillPath).lastPathComponent)
+            .accessibilityIdentifier("assistant.customSkillButton")
+
+            if !store.customSkillPath.isEmpty {
+                Button {
+                    store.customSkillPath = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help(L10n.text("移除自定义技能"))
+                .accessibilityIdentifier("assistant.clearCustomSkillButton")
+            }
+        }
     }
 
     private func quickSuggestionChip(_ label: String, prompt: String) -> some View {

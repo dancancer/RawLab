@@ -30,6 +30,14 @@ from rawlab_mcp.darkroom_agent import (  # noqa: E402
     redact_secrets,
     sanitize_and_clamp_changes,
 )
+from rawlab_mcp.darkroom_skill import (  # noqa: E402
+    SKILL_PROFILES,
+    build_darkroom_system_prompt,
+    enrich_telemetry_with_skill,
+    infer_effective_skill_profile,
+    load_custom_skill_markdown,
+    strip_yaml_frontmatter,
+)
 from rawlab_mcp.errors import AdapterError  # noqa: E402
 from rawlab_mcp.ipc_client import IpcClientError  # noqa: E402
 
@@ -445,6 +453,78 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(payload["zero_write_previews_executed"], 1)
             self.assertEqual(payload["undo_steps_to_initial"], 1)
             self.assertAlmostEqual(payload["final_ui_state"]["light.exposure"], 0.6, places=6)
+
+    async def test_darkroom_skill_profiles_prompts_and_custom_markdown(self) -> None:
+        self.assertEqual(len(SKILL_PROFILES), 7)
+        self.assertEqual(infer_effective_skill_profile("auto", "黑白禅意风光"), "monochrome_zen")
+        self.assertEqual(infer_effective_skill_profile("auto", "Night neon street"), "night_cinema")
+        self.assertEqual(infer_effective_skill_profile("auto", "日系青空通透"), "japanese_airy")
+        self.assertEqual(infer_effective_skill_profile("auto", "Vintage Portra grain"), "analog_film")
+        self.assertEqual(infer_effective_skill_profile("auto", "Soft portrait cheek skin"), "portrait_skin")
+        self.assertEqual(infer_effective_skill_profile("auto", "雪山日落"), "landscape_depth")
+        self.assertEqual(
+            infer_effective_skill_profile("auto", "adjust gently", [RegionAnchor(0.5, 0.5, "face")]),
+            "portrait_skin",
+        )
+        self.assertEqual(infer_effective_skill_profile("night_cinema", "portrait"), "night_cinema")
+
+        frontmatter_md = "---\nname: my-skill\ndescription: demo\n---\n\n# Keep Highlights Soft\nUse bloom 8."
+        self.assertEqual(strip_yaml_frontmatter(frontmatter_md), "# Keep Highlights Soft\nUse bloom 8.")
+        prompt = build_darkroom_system_prompt(
+            requested_profile="portrait_skin",
+            custom_skill_markdown=frontmatter_md,
+            convergence_requested=True,
+        )
+        self.assertIn("CORE B->S->H DARKROOM RULES", prompt)
+        self.assertIn("SCENE PROFILE [portrait_skin]", prompt)
+        self.assertIn("NEVER subtract yellow from selective_color blacks", prompt)
+        self.assertIn("# Keep Highlights Soft", prompt)
+        self.assertNotIn("description: demo", prompt)
+        self.assertIn("CONVERGENCE PASS", prompt)
+
+        telemetry = {"scopes": {"highlight_clip_pct": 2.4, "oversat_pct": 1.8, "mids_pct": 80.0, "cast_hint": "cool", "skin_anchor": {"in_window": False}}}
+        enriched = enrich_telemetry_with_skill(telemetry, requested_profile="auto", intent="日系青空")
+        self.assertEqual(enriched["skill_profile"], "japanese_airy")
+        self.assertTrue(len(enriched["scope_hints"]) >= 3)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            nul_file = root / "bad.md"
+            nul_file.write_bytes(b"# title\x00bad")
+            with self.assertRaises(ValueError):
+                load_custom_skill_markdown(nul_file)
+            empty_file = root / "empty.md"
+            empty_file.write_text("---\nname: empty\n---\n   ", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_custom_skill_markdown(empty_file)
+            good_file = root / "style.md"
+            good_file.write_text(frontmatter_md, encoding="utf-8")
+            self.assertIn("Use bloom 8.", load_custom_skill_markdown(good_file))
+
+            # Validate custom_skill_path read-root enforcement through CliAdapter.darkroom_assist
+            from rawlab_mcp.adapter import CliAdapter
+            from rawlab_mcp.config import ServerConfig
+
+            read_root = root / "read"
+            write_root = root / "write"
+            read_root.mkdir()
+            write_root.mkdir()
+            outside = root / "outside.md"
+            outside.write_text("# Outside\nrule", encoding="utf-8")
+            fake_cli = root / "cli.py"
+            fake_cli.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            os.chmod(fake_cli, 0o755)
+            cfg = ServerConfig(cli=fake_cli, read_roots=(read_root,), write_roots=(write_root,), enable_takeover=True)
+            adapter = CliAdapter(cfg)
+            env_res = await adapter.darkroom_assist(
+                intent="test",
+                endpoint="http://127.0.0.1:11434/v1/chat/completions",
+                custom_skill_path=str(outside),
+            )
+            self.assertFalse(env_res.ok)
+            self.assertIsNotNone(env_res.error)
+            self.assertEqual(env_res.error.code, "invalid_argument")
+            self.assertIn("allowed read root", env_res.error.message)
 
 
 if __name__ == "__main__":

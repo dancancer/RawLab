@@ -75,7 +75,7 @@
     <string name="analog_output_mode">"Mode de sortie"</string>
     <string name="analog_output_mode_negative_scan">"Scan négatif"</string>
     <string name="analog_output_mode_print">"Tirage labo"</string>
-    <string name="analog_print_auto">"Correspondance automatique"</string>
+    <string name="analog_print_auto">"Automatique"</string>
     <string name="analog_print_none">"Sans papier de tirage (Négatif direct)"</string>
     <string name="analog_print_profile">"Papier de tirage"</string>
     <string name="analog_recovery_radius">"Rayon de récupération"</string>

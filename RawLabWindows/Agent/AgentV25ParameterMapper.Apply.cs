@@ -64,14 +64,16 @@ public static partial class AgentV25ParameterMapper
             return true;
         }
 
-        return false;
+        return IsAdvancedFieldWhitelisted(key, out uiMin, out uiMax, out hdrSupported);
     }
 
     private static bool IsBooleanField(string key) =>
-        key is "detail.sharpening.luminance_v2" or "detail.denoise.enabled" or "looks.optical_diffusion.enabled" or "looks.film_emulsion.enabled";
+        key is "detail.sharpening.luminance_v2" or "detail.denoise.enabled" or "looks.optical_diffusion.enabled" or "looks.film_emulsion.enabled" ||
+        IsAdvancedBooleanField(key);
 
     private static bool IsEnumOrReferenceField(string key) =>
-        key is "light.exposure_mode" or "color.white_balance.mode" or "looks.reference";
+        key is "light.exposure_mode" or "color.white_balance.mode" or "looks.reference" ||
+        IsAdvancedEnumOrObjectField(key);
 
     private static bool ApplyScalarField(string key, double value, bool isDiff, bool isProtocol, Adjustments settings)
     {
@@ -241,7 +243,7 @@ public static partial class AgentV25ParameterMapper
             }
         }
 
-        return false;
+        return TryApplyAdvancedScalarField(key, value, isDiff, settings);
     }
 
     private static void SetStandardParameter(

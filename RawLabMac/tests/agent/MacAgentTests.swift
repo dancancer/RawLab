@@ -135,6 +135,7 @@ struct MacAgentTests {
     @MainActor
     static func runAllTests() async throws {
         testV25MapperAndGuardrails()
+        try testDarkroomSkillAndV25AdvancedMapper()
         testKeychainRedactionAndVlmPreconditions()
         try testSharedScopeMetricsFixture()
         try testScopeAnchorIndexSurvivesFailedProbe()
@@ -210,6 +211,102 @@ struct MacAgentTests {
               "diff mode adds exposure delta (0.8 - 0.25 = 0.55)")
         check(abs((diffReport.nextUIState["color.white_balance.temperature_kelvin"]?.numberValue ?? 0) - 6100.0) < 1e-6,
               "diff mode adds kelvin delta (5400 + 700 = 6100)")
+    }
+
+    static func testDarkroomSkillAndV25AdvancedMapper() throws {
+        func cjk(_ hex: String) -> String {
+            String(hex.split(separator: "-").compactMap { UInt32($0, radix: 16).flatMap(UnicodeScalar.init) }.map(Character.init))
+        }
+        check(DarkroomSkillProfile.allCases.count == 7, "DarkroomSkillProfile has 7 profiles")
+        check(DarkroomSkillGuide.inferEffectiveProfile(requested: .auto, intent: cjk("9ed1-767d-7985-610f"), anchors: []) == .monochromeZen, "infers monochromeZen from zh prompt")
+        check(DarkroomSkillGuide.inferEffectiveProfile(requested: .auto, intent: "Night neon street", anchors: []) == .nightCinema, "infers nightCinema from en prompt")
+        check(DarkroomSkillGuide.inferEffectiveProfile(requested: .auto, intent: cjk("65e5-7cfb-9752-7a7a"), anchors: []) == .japaneseAiry, "infers japaneseAiry from zh prompt")
+        check(DarkroomSkillGuide.inferEffectiveProfile(requested: .auto, intent: "Vintage Portra film", anchors: []) == .analogFilm, "infers analogFilm from en prompt")
+        check(DarkroomSkillGuide.inferEffectiveProfile(requested: .auto, intent: "Soft portrait skin", anchors: []) == .portraitSkin, "infers portraitSkin from en prompt")
+        check(DarkroomSkillGuide.inferEffectiveProfile(requested: .auto, intent: cjk("96ea-5c71-65e5-843d"), anchors: []) == .landscapeDepth, "infers landscapeDepth from zh prompt")
+        let skinAnchor = AgentRegionAnchor(id: "a1", x: 0.5, y: 0.5, r: 210, g: 155, b: 125, luma: 0.65, hueDeg: 24, satPct: 30, kind: "skin")
+        check(DarkroomSkillGuide.inferEffectiveProfile(requested: .auto, intent: "fix lighting", anchors: [skinAnchor]) == .portraitSkin, "infers portraitSkin from skin anchor")
+        check(DarkroomSkillGuide.inferEffectiveProfile(requested: .nightCinema, intent: "portrait", anchors: []) == .nightCinema, "explicit profile overrides auto inference")
+
+        let md = "---\nname: mac-demo\n---\n\n# Keep Highlights Soft\nUse bloom 8."
+        check(DarkroomSkillGuide.stripYAMLFrontmatter(md) == "# Keep Highlights Soft\nUse bloom 8.", "strips YAML frontmatter")
+        let prompt = DarkroomSkillGuide.buildSystemPrompt(requestedProfile: .portraitSkin, intent: "portrait", anchors: [], customSkillMarkdown: md, isConvergence: true)
+        check(prompt.contains("CORE B->S->H DARKROOM RULES"), "prompt includes core B->S->H rules")
+        check(prompt.contains("SCENE PROFILE [portrait_skin]"), "prompt includes selected scene profile")
+        check(prompt.contains("# Keep Highlights Soft") && !prompt.contains("name: mac-demo"), "prompt embeds custom markdown without frontmatter")
+        check(prompt.contains("CONVERGENCE PASS"), "prompt includes convergence pass directive")
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-mac-skill-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let nulURL = tempDir.appendingPathComponent("bad.md")
+        try Data([0x23, 0x20, 0x00, 0x61]).write(to: nulURL)
+        var rejectedNul = false
+        do { _ = try DarkroomSkillGuide.loadCustomSkillMarkdown(from: nulURL.path) } catch { rejectedNul = true }
+        check(rejectedNul, "loadCustomSkillMarkdown rejects NUL bytes")
+
+        let goodURL = tempDir.appendingPathComponent("good.md")
+        try md.write(to: goodURL, atomically: true, encoding: .utf8)
+        let suiteName = "com.rawlab.agent.skill.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = DarkroomAgentSettingsStore(defaults: defaults, secretStore: InMemoryAgentSecretStore())
+        store.skillProfile = .japaneseAiry
+        store.customSkillPath = goodURL.path
+        let reloaded = DarkroomAgentSettingsStore(defaults: defaults, secretStore: InMemoryAgentSecretStore())
+        check(reloaded.skillProfile == .japaneseAiry && reloaded.customSkillPath == goodURL.path, "DarkroomAgentSettingsStore persists skillProfile and customSkillPath")
+        check(reloaded.loadActiveCustomSkillMarkdown()?.contains("Use bloom 8.") == true, "loadActiveCustomSkillMarkdown loads stripped markdown")
+
+        var settings = Adjustments()
+        var filmID = ""
+        let changes: [String: Any] = [
+            "color.calibration.red_hue": 12.0,
+            "color.calibration.blue_saturation": 18.0,
+            "color.grading.shadows": ["hue": 212.0, "saturation": 14.0, "luminance": -4.0],
+            "color.grading.global": ["hue": 42.0, "saturation": 6.0, "luminance": 2.0],
+            "color.grading.blending": 12.0,
+            "color.grading.balance": -12.0,
+            "light.curve.apply_to_luminosity": true,
+            "light.curve.parametric": ["highlights": -18.0, "shadows": 16.0, "split_shadow": 0.22, "split_midtone": 0.50, "split_highlight": 0.78],
+            "color.point_color": ["swatches": [["src_hue": 24.0, "src_saturation": 0.32, "src_luminance": 0.65, "variance": 22.0]]],
+            "color.selective_color": ["method": "relative", "bands": ["whites": ["yellow": 4.0], "blacks": ["cyan": 3.0]]],
+            "color.bw.enabled": true,
+            "color.bw.mixer": ["blue": -45.0, "orange": 18.0],
+            "effects.grain.tone_curve": "negative_asymmetric",
+            "effects.grain.format_preset": "135",
+            "effects.halation.amount": 16.0,
+            "effects.bloom.amount": 10.0,
+            "geometry.lens.defringe_purple_amount": 4.0,
+            "local.masks": [[
+                "id": "mist-1",
+                "name": "Mist Band",
+                "components": [
+                    ["kind": "luminance_range", "low": 0.55, "high": 0.95],
+                    ["kind": "low_sat_protect", "op": "subtract", "threshold": 0.3, "strength": 80.0],
+                ],
+                "adjustments": ["dehaze": 12.0, "highlights": -20.0],
+            ]],
+        ]
+        try AgentV25ParameterMapper.applyChanges(changes, to: &settings, filmID: &filmID, films: [], mode: "diff", units: "ui")
+        check(settings.calibrationSettings.redHue == 12.0 && settings.calibrationSettings.blueSaturation == 18.0, "v25 calibration applied")
+        check(settings.gradingSettings.shadows.hue == 212.0 && settings.gradingSettings.shadows.luminance == -4.0, "v25 grading shadows wheel applied")
+        check(settings.gradingSettings.global.saturation == 6.0 && settings.gradingSettings.blending == 62.0 && settings.gradingSettings.balance == -12.0, "v25 grading global/blending/balance applied")
+        check(settings.curveSettings.applyToLuminosity && settings.curveSettings.parametric.highlights == -18.0, "v25 curve luminosity + parametric applied")
+        check(settings.pointColorSettings.swatches.count == 1 && settings.pointColorSettings.swatches[0].variance == 22.0, "v25 point_color applied")
+        check(settings.selectiveColorSettings.bands.whites.yellow == 4.0 && settings.selectiveColorSettings.bands.blacks.cyan == 3.0, "v25 selective_color applied")
+        check(settings.bwMixerSettings.enabled && settings.bwMixerSettings.mixer.blue == -45.0, "v25 bw enabled + mixer applied")
+        check(settings.effectSettings.grainToneCurve == .negativeAsymmetric && settings.effectSettings.grainFormatPreset == .film135, "v25 grain tone_curve + format_preset applied")
+        check(settings.filmOpticsSettings.halationAmount == 16.0 && settings.filmOpticsSettings.bloomAmount == 10.0, "v25 halation + bloom applied")
+        check(settings.lensCorrection?.defringePurpleAmount == 4.0, "v25 defringe applied")
+        check(settings.localMaskSettings.layers.count == 1 && settings.localMaskSettings.layers[0].components.count == 2, "v25 shorthand local.masks with 2 components applied")
+        check(abs(settings.localMaskSettings.layers[0].adjustments.highlights - 0.20) < 1e-6, "v25 shorthand mask UI highlights -20 maps to +0.20 model")
+
+        let snap = AgentV25ParameterMapper.snapshotUIState(from: settings, filmID: nil, activePhotoPath: nil, windowID: "w", isRaw: true)
+        let ui = snap["state_ui"]?.objectValue ?? [:]
+        check(ui["effects.grain.tone_curve"] == .string("negative_asymmetric"), "snapshot includes grain tone_curve")
+        check(ui["effects.grain.format_preset"] == .string("135"), "snapshot includes grain format_preset")
+        check(ui["light.curve.apply_to_luminosity"] == .bool(true), "snapshot includes curve apply_to_luminosity")
+        check(ui["color.bw.enabled"] == .bool(true), "snapshot includes bw.enabled")
     }
 
     static func testKeychainRedactionAndVlmPreconditions() {

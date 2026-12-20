@@ -2423,6 +2423,14 @@
     "ja": "内蔵",
     "zh-Hans": "内置"
   },
+  "内置 B→S→H 影调与色彩知识库，可按场景切换流派或挂载本地 Markdown 技能文件指导调色。": {
+    "de": "Integrierte B→S→H-Ton- und Farbwissensbasis. Wählen Sie eine Szene oder laden Sie eine lokale Markdown-Skill-Datei.",
+    "en": "Built-in B→S→H tone and color knowledge base. Switch scene profiles or attach a local Markdown skill file to guide grading.",
+    "es": "Base integrada de tono y color B→S→H. Cambia de perfil de escena o adjunta un archivo Markdown local para guiar el ajuste.",
+    "fr": "Base intégrée de tonalité et couleur B→S→H. Changez de profil de scène ou joignez un fichier Markdown local pour guider l'étalonnage.",
+    "ja": "内蔵の B→S→H 階調・色彩知識ベースです。シーン別に切り替えるか、ローカルの Markdown スキルファイルを指定できます。",
+    "zh-Hans": "内置 B→S→H 影调与色彩知识库，可按场景切换流派或挂载本地 Markdown 技能文件指导调色。"
+  },
   "冲印暗房调色 (Lab)": {
     "de": "Labor-Farbabstimmung (Lab)",
     "en": "Lab Print Color",
@@ -3487,6 +3495,14 @@
     "ja": "調整をコピー…",
     "zh-Hans": "复制调整…"
   },
+  "复古胶片": {
+    "de": "Analogfilm",
+    "en": "Analog Film",
+    "es": "Película analógica",
+    "fr": "Film argentique",
+    "ja": "クラシックフィルム",
+    "zh-Hans": "复古胶片"
+  },
   "外观": {
     "de": "Looks",
     "en": "Looks",
@@ -3614,6 +3630,14 @@
     "fr": "Courbe à points ({0} points)",
     "ja": "ポイントカーブ（{0}点）",
     "zh-Hans": "多点曲线（{0} 个控制点）"
+  },
+  "夜景霓虹": {
+    "de": "Nachtkino",
+    "en": "Night Cinema",
+    "es": "Cine nocturno",
+    "fr": "Cinéma nocturne",
+    "ja": "夜景シネマ",
+    "zh-Hans": "夜景霓虹"
   },
   "大小": {
     "de": "Größe",
@@ -6871,6 +6895,14 @@
     "ja": "日系の透明感ある水光肌、空気感のある青シアン、広がりのあるシャドウと柔らかなハイライト",
     "zh-Hans": "日系通透水光肌，空气感透明青蓝，暗部大面积展开与柔润高光"
   },
+  "日系青空": {
+    "de": "Japanisch Hell",
+    "en": "Japanese Airy",
+    "es": "Aire japonés",
+    "fr": "Ciel japonais",
+    "ja": "日系クリアブルー",
+    "zh-Hans": "日系青空"
+  },
   "日系青空 · 高调日光": {
     "de": "Japanischer blauer Himmel · High-Key-Tageslicht",
     "en": "Japanese blue sky · high-key daylight",
@@ -7582,6 +7614,14 @@
     "fr": "Aucun objectif trouvé",
     "ja": "レンズが見つかりません",
     "zh-Hans": "未找到镜头"
+  },
+  "未挂载自定义技能（使用内置暗房知识库）": {
+    "de": "Kein eigener Skill geladen (integrierte Dunkelkammer-Wissensbasis aktiv)",
+    "en": "No custom skill attached (using built-in darkroom knowledge base)",
+    "es": "Sin skill personalizado (usando la base integrada de cuarto oscuro)",
+    "fr": "Aucun skill personnalisé (base intégrée de chambre noire active)",
+    "ja": "カスタムスキル未設定（内蔵ダークルーム知識ベースを使用）",
+    "zh-Hans": "未挂载自定义技能（使用内置暗房知识库）"
   },
   "未编辑": {
     "de": "Unbearbeitet",
@@ -8999,6 +9039,14 @@
     "ja": "選択を解除",
     "zh-Hans": "清空选择"
   },
+  "清透人像": {
+    "de": "Klares Porträt",
+    "en": "Clean Portrait",
+    "es": "Retrato limpio",
+    "fr": "Portrait lumineux",
+    "ja": "透明感ポートレート",
+    "zh-Hans": "清透人像"
+  },
   "清除": {
     "de": "Löschen",
     "en": "Clear",
@@ -9903,6 +9951,14 @@
     "ja": "ルックを削除…",
     "zh-Hans": "移除外观…"
   },
+  "移除自定义技能": {
+    "de": "Eigenen Skill entfernen",
+    "en": "Remove Custom Skill",
+    "es": "Quitar skill personalizado",
+    "fr": "Retirer le skill personnalisé",
+    "ja": "カスタムスキルを外す",
+    "zh-Hans": "移除自定义技能"
+  },
   "移除锚点 {0}": {
     "de": "Anker {0} entfernen",
     "en": "Remove Anchor {0}",
@@ -10576,11 +10632,11 @@
     "zh-Hans": "自动下载并在退出时安装"
   },
   "自动匹配": {
-    "de": "Automatische Zuordnung",
-    "en": "Automatic Matching",
-    "es": "Coincidencia automática",
-    "fr": "Correspondance automatique",
-    "ja": "自動マッチング",
+    "de": "Automatisch",
+    "en": "Auto Match",
+    "es": "Automático",
+    "fr": "Automatique",
+    "ja": "自動マッチ",
     "zh-Hans": "自动匹配"
   },
   "自动安装默认关闭。安装前会保存已提交的编辑，并等待草稿和任务处理完成。": {
@@ -10678,6 +10734,14 @@
     "fr": "Personnalisé",
     "ja": "カスタム",
     "zh-Hans": "自定义"
+  },
+  "自定义技能文件": {
+    "de": "Benutzerdefinierte Skill-Datei",
+    "en": "Custom Skill File",
+    "es": "Archivo de skill personalizado",
+    "fr": "Fichier skill personnalisé",
+    "ja": "カスタムスキルファイル",
+    "zh-Hans": "自定义技能文件"
   },
   "自由": {
     "de": "Frei",
@@ -11623,6 +11687,22 @@
     "ja": "編集スナップショット",
     "zh-Hans": "调色快照"
   },
+  "调色技能": {
+    "de": "Farb-Skill",
+    "en": "Grading Skill",
+    "es": "Skill de color",
+    "fr": "Skill d'étalonnage",
+    "ja": "カラーグレーディングスキル",
+    "zh-Hans": "调色技能"
+  },
+  "调色技能与知识库": {
+    "de": "Farb-Skill & Wissensdatenbank",
+    "en": "Grading Skill & Knowledge Base",
+    "es": "Skill de color y base de conocimientos",
+    "fr": "Skill d'étalonnage et base de connaissances",
+    "ja": "グレーディングスキルと知識ベース",
+    "zh-Hans": "调色技能与知识库"
+  },
   "负片扫描": {
     "de": "Negativ-Scan",
     "en": "Negative Scan",
@@ -12054,6 +12134,14 @@
     "fr": "Sélectionner les photos à exporter",
     "ja": "書き出す写真を選択",
     "zh-Hans": "选择待导出的照片"
+  },
+  "选择技能 (.md)…": {
+    "de": "Skill wählen (.md)…",
+    "en": "Choose Skill (.md)…",
+    "es": "Elegir skill (.md)…",
+    "fr": "Choisir un skill (.md)…",
+    "ja": "スキルを選択 (.md)…",
+    "zh-Hans": "选择技能 (.md)…"
   },
   "选择曲线文件…": {
     "de": "Kurvendatei auswählen…",
@@ -13239,6 +13327,14 @@
     "ja": "カラー範囲",
     "zh-Hans": "颜色范围"
   },
+  "风光透视": {
+    "de": "Landschaftstiefe",
+    "en": "Landscape Depth",
+    "es": "Profundidad paisaje",
+    "fr": "Paysage profond",
+    "ja": "風景・奥行き",
+    "zh-Hans": "风光透视"
+  },
   "饱和度": {
     "de": "Sättigung",
     "en": "Saturation",
@@ -13478,6 +13574,14 @@
     "fr": "Mélange N&B",
     "ja": "白黒ミックス",
     "zh-Hans": "黑白混合"
+  },
+  "黑白禅意": {
+    "de": "Schwarzweiß-Zen",
+    "en": "Monochrome Zen",
+    "es": "Zen monocromo",
+    "fr": "Noir & blanc zen",
+    "ja": "モノクロ禅",
+    "zh-Hans": "黑白禅意"
   },
   "黑白银盐": {
     "de": "S/W-Silberfilm",

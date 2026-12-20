@@ -177,11 +177,15 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
         scopes: AgentScopesMetrics,
         anchors: [AgentRegionAnchor],
         currentParameters: [String: JSONValue],
-        convergenceIssues: [String] = []
+        convergenceIssues: [String] = [],
+        skillProfile: DarkroomSkillProfile = .auto
     ) -> String {
         let clampedAnchors = Array(anchors.prefix(InspectionAnchor.maxCount))
+        let effectiveSkill = DarkroomSkillGuide.inferEffectiveProfile(requested: skillProfile, intent: userPrompt, anchors: clampedAnchors)
+        let scopeHints = DarkroomSkillGuide.scopeHints(from: scopes)
         var obj: [String: JSONValue] = [
             "user_prompt": .string(userPrompt),
+            "skill_profile": .string(effectiveSkill.rawValue),
             "step": .number(Double(stepIndex)),
             "phase": .string(phase.rawValue),
             "units": .string("ui"),
@@ -196,6 +200,9 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
                 "max_anchors": .number(Double(InspectionAnchor.maxCount)),
             ]),
         ]
+        if !scopeHints.isEmpty {
+            obj["scope_hints"] = .array(scopeHints.map(JSONValue.string))
+        }
         if !convergenceIssues.isEmpty {
             obj["convergence_issues"] = .array(convergenceIssues.map(JSONValue.string))
         }
@@ -211,7 +218,9 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
         anchors: [AgentRegionAnchor],
         adapter: DarkroomEnvironmentAdapter,
         initialPreviewJPEGBase64: String? = nil,
-        confirmLargeJump: Bool = false
+        confirmLargeJump: Bool = false,
+        skillProfile: DarkroomSkillProfile = .auto,
+        customSkillMarkdown: String? = nil
     ) async throws -> DarkroomAgentRunResult {
         try checkCancellation(adapter)
         let isHDR = await adapter.isHDREditing()
@@ -219,28 +228,25 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
         let currentState = await adapter.currentStateUI()
         let initialParams = (currentState["state_ui"]?.objectValue) ?? (currentState["parameters"]?.objectValue) ?? [:]
         var currentParams = initialParams
-
         var scopes = try await adapter.currentScopes()
         var previewB64 = initialPreviewJPEGBase64
-        var touchedKeys = Set<String>()
-        var allClampedFields = Set<String>()
+        var touchedKeys = Set<String>(), allClampedFields = Set<String>()
         var effectiveConfirmJump = confirmLargeJump
         var traces: [DarkroomStepTrace] = []
         var stepNumber = 0
-
-        func computeNetDiff() -> [String: JSONValue] {
-            var diff: [String: JSONValue] = [:]
-            for k in touchedKeys {
-                guard let nextVal = currentParams[k] else { continue }
-                if let nextNum = nextVal.numberValue {
-                    let baseNum = initialParams[k]?.numberValue ?? AdjustmentFieldSpec.v25ParametersById[k]?.macosUI.defaultValue.numberValue ?? 0.0
-                    diff[k] = .number(((nextNum - baseNum) * 1_000_000).rounded() / 1_000_000)
-                } else {
-                    diff[k] = nextVal
-                }
-            }
-            return diff
-        }
+        let planPrompt = DarkroomSkillGuide.buildSystemPrompt(
+            requestedProfile: skillProfile,
+            intent: userPrompt,
+            anchors: anchors,
+            customSkillMarkdown: customSkillMarkdown
+        )
+        let convPrompt = DarkroomSkillGuide.buildSystemPrompt(
+            requestedProfile: skillProfile,
+            intent: userPrompt,
+            anchors: anchors,
+            customSkillMarkdown: customSkillMarkdown,
+            isConvergence: true
+        )
 
         for idx in 1...maxReasoningSteps {
             try checkCancellation(adapter)
@@ -258,20 +264,18 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
                 phase: .reasoning,
                 scopes: scopes,
                 anchors: anchors,
-                currentParameters: currentParams
+                currentParameters: currentParams,
+                skillProfile: skillProfile
             )
             let response = try await vlmClient.planNextStep(
                 input: AgentVlmTurnInput(
-                    systemPrompt: Self.systemPrompt,
+                    systemPrompt: planPrompt,
                     telemetryJSON: telemetry,
                     previewJPEGBase64: previewB64
                 )
             )
             try checkCancellation(adapter)
-            if response.confirmLargeJump {
-                effectiveConfirmJump = true
-            }
-
+            if response.confirmLargeJump { effectiveConfirmJump = true }
             let report = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
                 response.changes.mapValues(\.foundationObject),
                 mode: response.mode,
@@ -282,8 +286,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             allClampedFields.formUnion(report.clampedOrScrubbedFields)
             currentParams = report.nextUIState
             touchedKeys.formUnion(report.sanitizedChanges.keys)
-
-            let netDiff = computeNetDiff()
+            let netDiff = Self.computeNetDiff(touchedKeys: touchedKeys, initialParams: initialParams, currentParams: currentParams)
             let previewResult = try await adapter.renderZeroWritePreview(netDiff)
             scopes = previewResult.scopes
             if let nextB64 = previewResult.jpegBase64 {
@@ -323,39 +326,15 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
                 status: .running
             ))
 
-            let telemetry = Self.packTelemetryJSON(
-                userPrompt: userPrompt,
-                stepIndex: convStep,
-                phase: .convergence,
-                scopes: scopes,
-                anchors: anchors,
-                currentParameters: currentParams,
-                convergenceIssues: issues
-            )
-            let response = try await vlmClient.planNextStep(
-                input: AgentVlmTurnInput(
-                    systemPrompt: Self.systemPrompt,
-                    telemetryJSON: telemetry,
-                    previewJPEGBase64: previewB64
-                )
-            )
+            let telemetry = Self.packTelemetryJSON(userPrompt: userPrompt, stepIndex: convStep, phase: .convergence, scopes: scopes, anchors: anchors, currentParameters: currentParams, convergenceIssues: issues, skillProfile: skillProfile)
+            let response = try await vlmClient.planNextStep(input: AgentVlmTurnInput(systemPrompt: convPrompt, telemetryJSON: telemetry, previewJPEGBase64: previewB64))
             try checkCancellation(adapter)
-            if response.confirmLargeJump {
-                effectiveConfirmJump = true
-            }
-
-            let report = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
-                response.changes.mapValues(\.foundationObject),
-                mode: response.mode,
-                currentUIState: currentParams,
-                isHDREditing: isHDR,
-                allowLocalMasks: true
-            )
+            if response.confirmLargeJump { effectiveConfirmJump = true }
+            let report = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(response.changes.mapValues(\.foundationObject), mode: response.mode, currentUIState: currentParams, isHDREditing: isHDR, allowLocalMasks: true)
             allClampedFields.formUnion(report.clampedOrScrubbedFields)
             currentParams = report.nextUIState
             touchedKeys.formUnion(report.sanitizedChanges.keys)
-
-            let netDiff = computeNetDiff()
+            let netDiff = Self.computeNetDiff(touchedKeys: touchedKeys, initialParams: initialParams, currentParams: currentParams)
             let previewResult = try await adapter.renderZeroWritePreview(netDiff)
             scopes = previewResult.scopes
             if let nextB64 = previewResult.jpegBase64 {
@@ -378,7 +357,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             ))
         }
 
-        let finalDiff = computeNetDiff()
+        let finalDiff = Self.computeNetDiff(touchedKeys: touchedKeys, initialParams: initialParams, currentParams: currentParams)
         let jumpCheck = AgentV25ParameterMapper.checkLargeJump(
             changes: finalDiff,
             mode: "diff",
@@ -396,6 +375,18 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             zeroWrite: true,
             previewJPEGBase64: previewB64
         )
+    }
+
+    private static func computeNetDiff(touchedKeys: Set<String>, initialParams: [String: JSONValue], currentParams: [String: JSONValue]) -> [String: JSONValue] {
+        var diff: [String: JSONValue] = [:]
+        for k in touchedKeys {
+            guard let nextVal = currentParams[k] else { continue }
+            if let nextNum = nextVal.numberValue {
+                let baseNum = initialParams[k]?.numberValue ?? AdjustmentFieldSpec.v25ParametersById[k]?.macosUI.defaultValue.numberValue ?? 0.0
+                diff[k] = .number(((nextNum - baseNum) * 1_000_000).rounded() / 1_000_000)
+            } else { diff[k] = nextVal }
+        }
+        return diff
     }
 
     private func checkCancellation(_ adapter: DarkroomEnvironmentAdapter) throws {

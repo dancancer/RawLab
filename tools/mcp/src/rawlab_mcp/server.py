@@ -388,6 +388,10 @@ class DarkroomAssistArguments(TakeoverWindowArguments):
     upload_consent_granted: bool = Field(default=False, description="Explicit first-upload consent flag for cloud VLM providers")
     region_anchors: list[dict[str, Any]] | None = Field(default=None, max_length=4, description="Up to 4 normalized {x, y, label} region anchors")
     confirm_large_jump: bool = Field(default=False, description="Explicit confirmation for |ΔEV| > 2.0 or |Δshadows| > 55.0")
+    skill_profile: Literal[
+        "auto", "portrait_skin", "landscape_depth", "japanese_airy", "analog_film", "night_cinema", "monochrome_zen"
+    ] = Field(default="auto", description="Built-in B->S->H darkroom grading skill scene profile")
+    custom_skill_path: str | None = Field(default=None, description="Optional path to a custom Markdown skill file within an allowed read root")
 
 
 TAKEOVER_TOOL_SPECS = {

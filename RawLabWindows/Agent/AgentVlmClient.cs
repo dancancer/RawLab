@@ -39,7 +39,10 @@ public sealed record AgentVlmPlanRequest(
     IReadOnlyDictionary<string, object?> NetDiffSinceStart,
     bool IsHdrEditing,
     AgentVlmProviderConfig ProviderConfig,
-    string? ApiKey);
+    string? ApiKey,
+    IReadOnlyList<AgentRegionAnchor>? Anchors = null,
+    string? SkillProfile = null,
+    string? CustomSkillMarkdown = null);
 
 public sealed record AgentVlmPlannerResponse(
     string Reasoning,
@@ -118,9 +121,11 @@ public sealed class HttpAgentVlmClient : IAgentVlmClient
         }
 
         var promptText = BuildPromptText(request);
+        var systemInstruction = DarkroomSkillGuide.BuildSystemPrompt(
+            request.SkillProfile, request.UserGoal, request.Anchors, request.CustomSkillMarkdown, request.IsConvergencePass);
         var b64Jpeg = Convert.ToBase64String(request.PreviewJpegBytes);
 
-        using var message = BuildHttpRequest(request.ProviderConfig, request.ApiKey, promptText, b64Jpeg);
+        using var message = BuildHttpRequest(request.ProviderConfig, request.ApiKey, systemInstruction, promptText, b64Jpeg);
         try
         {
             using var response = await httpClient.SendAsync(message, cancellationToken).ConfigureAwait(false);
@@ -152,13 +157,10 @@ public sealed class HttpAgentVlmClient : IAgentVlmClient
     private static HttpRequestMessage BuildHttpRequest(
         AgentVlmProviderConfig config,
         string? apiKey,
+        string systemInstruction,
         string promptText,
         string b64Jpeg)
     {
-        var systemInstruction =
-            "You are RawLab's Darkroom Assistant. Analyze the current preview image and quantitative B->S->H scopes, " +
-            "then respond ONLY with a JSON object matching {\"reasoning\": string, \"mode\": \"diff\"|\"absolute\", \"done\": bool, \"changes\": { <v25_field>: number|bool|object }}. " +
-            "Do not exceed reasonable adjustments and respect highlight clipping and skin tone balance.";
 
         HttpRequestMessage req;
         switch (config.ProviderKind)
@@ -251,10 +253,14 @@ public sealed class HttpAgentVlmClient : IAgentVlmClient
             ["max_steps"] = req.MaxSteps,
             ["is_convergence_pass"] = req.IsConvergencePass,
             ["rendition"] = req.IsHdrEditing ? "hdr" : "sdr",
+            ["skill_profile"] = DarkroomSkillGuide.InferEffectiveProfile(req.SkillProfile, req.UserGoal, req.Anchors),
+            ["scope_hints"] = DarkroomSkillGuide.ComputeScopeHints(req.Scopes),
             ["scopes"] = req.Scopes.ToDictionary(),
             ["current_ui_params"] = req.CurrentUiParams,
             ["net_diff_since_start"] = req.NetDiffSinceStart
         };
+        if (req.Anchors is { Count: > 0 })
+            payload["region_anchors"] = req.Anchors.Select(a => new { id = a.Id, x = a.NormX, y = a.NormY, kind = a.Kind }).ToArray();
         return JsonSerializer.Serialize(payload);
     }
 
