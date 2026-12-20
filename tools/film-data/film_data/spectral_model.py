@@ -14,6 +14,13 @@ from scipy.optimize import nnls
 from . import DATA_DIR
 from .spectral_prior import M_REC2020_TO_XYZ, UV_MAX, UV_MIN, ReflectancePriorTable
 from .standards import StandardTables, daylight_illuminant, planckian_illuminant
+from .tone_monotonicity import (
+    apply_full_log_h_shaping,
+    apply_tone_and_chroma_with_context,
+    enforce_monotonic_lut3d,
+    eval_monotonic_tone_curve,
+    smoothstep,
+)
 
 
 def acescct_to_linear(c: np.ndarray) -> np.ndarray:
@@ -131,6 +138,7 @@ class FilmMaterialData:
     char_y: np.ndarray
     is_reversal: bool = False
     is_bw: bool = False
+    char_floor: tuple[float, ...] | None = None
     inferred_rules: list[str] = field(default_factory=list)
     mtf_curves: dict[str, tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)
     granularity_curves: dict[str, tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)
@@ -269,6 +277,12 @@ def load_color_material(
     else:
         raise ValueError(f"{material_id}: missing isolated dye curves and no template provided")
 
+    char_floor: tuple[float, ...] | None = None
+    if is_rev:
+        t_min = np.power(10.0, -d_min)
+        d_min_sa = -np.log10(np.maximum(t_min @ tables.status_a[:, [2, 1, 0]], 1e-12))
+        char_floor = tuple(min(float(v), float(char_y[-1, i])) for i, v in enumerate(d_min_sa))
+
     return FilmMaterialData(
         material_id=material_id,
         product=doc["product"],
@@ -281,6 +295,7 @@ def load_color_material(
         char_y=char_y,
         is_reversal=is_rev,
         is_bw=False,
+        char_floor=char_floor,
         inferred_rules=rules,
         mtf_curves=_load_optional_chart_curves(doc, "mtf"),
         granularity_curves=_load_optional_chart_curves(doc, "granularity"),
@@ -336,15 +351,31 @@ def eval_characteristic(mat: FilmMaterialData, log_h: np.ndarray) -> np.ndarray:
         lh = log_h[..., ch]
         val = np.interp(lh, mat.char_x, y, left=y[0], right=y[-1])
         if not mat.is_reversal:
-            slope = max(0.0, float((y[-1] - y[-min(15, len(y))]) / max(mat.char_x[-1] - mat.char_x[-min(15, len(y))], 0.05)))
+            s15 = float((y[-1] - y[-min(15, len(y))]) / max(mat.char_x[-1] - mat.char_x[-min(15, len(y))], 0.05))
+            if mat.material_type == "paper":
+                slope = max(0.0, s15)
+                span = 0.12
+            else:
+                s45 = float((y[-1] - y[-min(45, len(y))]) / max(mat.char_x[-1] - mat.char_x[-min(45, len(y))], 0.05))
+                slope = max(0.12, s15, 0.65 * s45)
+                span = max(0.85, 2.65 - float(y[-1] - y[0]))
             hi = lh > x1
             if np.any(hi) and slope > 1e-4:
-                val = np.where(hi, y[-1] + 0.12 * np.tanh((lh - x1) * slope / 0.12), val)
+                val = np.where(hi, y[-1] + span * np.tanh((lh - x1) * slope / span), val)
         else:
             slope = max(0.0, float((y[0] - y[min(15, len(y) - 1)]) / max(mat.char_x[min(15, len(y) - 1)] - mat.char_x[0], 0.05)))
             lo = lh < x0
             if np.any(lo) and slope > 1e-4:
                 val = np.where(lo, y[0] + 0.12 * np.tanh((x0 - lh) * slope / 0.12), val)
+            hi = lh > x1
+            d_floor = min(float(y[-1]), float(mat.char_floor[ch])) if (mat.char_floor is not None and ch < len(mat.char_floor)) else float(y[-1])
+            bleach_room = max(0.0, float(y[-1]) - d_floor)
+            if np.any(hi) and bleach_room > 1e-4:
+                slope_hi = max(
+                    0.08,
+                    float((y[-min(15, len(y))] - y[-1]) / max(mat.char_x[-1] - mat.char_x[-min(15, len(y))], 0.05)),
+                )
+                val = np.where(hi, y[-1] - bleach_room * np.tanh((lh - x1) * slope_hi / bleach_room), val)
         out[..., ch] = val
     return out
 
@@ -405,6 +436,9 @@ def _apply_point_inhibition(
 ) -> np.ndarray:
     if np.allclose(dir_matrix, 0.0):
         return log_h_raw
+    rel = np.clip(log_h_raw - log_h_neutral_curve[None, :], -6.0, 8.0)
+    soft_max_rel = np.log(np.mean(np.exp(6.0 * rel), axis=-1, keepdims=True)) / 6.0
+    w_dir = 1.0 - smoothstep(0.95, 1.75, soft_max_rel)
     lh = log_h_raw.copy()
     for _ in range(steps):
         d_cur = eval_characteristic(mat, lh)
@@ -414,7 +448,7 @@ def _apply_point_inhibition(
         d_neu = eval_characteristic(mat, np.repeat(lh_avg, 3, axis=-1))
         net_neu = np.maximum(d_neu - d_min_ch[None, :], 0.0)
         delta = net_cur - net_neu
-        inhibit = delta @ dir_matrix.T
+        inhibit = (delta @ dir_matrix.T) * w_dir
         lh = 0.5 * lh + 0.5 * (log_h_raw - inhibit)
     return lh
 
@@ -472,44 +506,15 @@ def _apply_tone_and_chroma_shaping(
     mid_log_h: np.ndarray,
     cfg: StockBakeConfig,
 ) -> np.ndarray:
-    out = log_h_raw
-    if cfg.tone_knots_lh is not None:
-        knots = np.asarray(cfg.tone_knots_lh, dtype=np.float64)
-        knot_x = TONE_LOG_H_KNOTS_13 if knots.shape[-1] == len(TONE_LOG_H_KNOTS_13) else TONE_LOG_H_KNOTS
-        dx = out - mid_log_h[None, :]
-        if knots.ndim == 2 and knots.shape[0] == 3:
-            shifted = np.empty_like(out)
-            for ch in range(3):
-                pchip = PchipInterpolator(knot_x, knots[ch], extrapolate=True)
-                shifted[:, ch] = out[:, ch] + pchip(np.clip(dx[:, ch], -2.2, 2.2))
-            out = shifted
-        else:
-            pchip = PchipInterpolator(knot_x, knots, extrapolate=True)
-            m_lum = np.clip(np.mean(dx, axis=-1, keepdims=True), -2.2, 2.2)
-            out = out + pchip(m_lum)
-    if cfg.chroma_interlayer is not None:
-        w = np.asarray(cfg.chroma_interlayer, dtype=np.float64)
-        dx = out - mid_log_h[None, :]
-        m_lum = np.clip(np.mean(dx, axis=-1, keepdims=True), -1.5, 1.5)
-        c = np.clip(dx - m_lum, -2.0, 2.0)
-        cols = [
-            c[:, 0], c[:, 1], c[:, 2],
-            m_lum[:, 0] * c[:, 0], m_lum[:, 0] * c[:, 1], m_lum[:, 0] * c[:, 2],
-            c[:, 0] ** 2, c[:, 1] ** 2, c[:, 2] ** 2,
-            c[:, 0] * c[:, 1], c[:, 1] * c[:, 2], c[:, 2] * c[:, 0],
-        ]
-        if w.shape[1] >= 25:
-            cols.extend([
-                c[:, 0] ** 3, c[:, 1] ** 3, c[:, 2] ** 3, c[:, 0] * c[:, 1] * c[:, 2],
-                m_lum[:, 0] * (c[:, 0] ** 2), m_lum[:, 0] * (c[:, 1] ** 2), m_lum[:, 0] * (c[:, 2] ** 2),
-                m_lum[:, 0] * c[:, 0] * c[:, 1], m_lum[:, 0] * c[:, 1] * c[:, 2], m_lum[:, 0] * c[:, 2] * c[:, 0],
-                (m_lum[:, 0] ** 2) * c[:, 0], (m_lum[:, 0] ** 2) * c[:, 1], (m_lum[:, 0] ** 2) * c[:, 2],
-            ])
-        feats = np.column_stack(cols)
-        delta = feats @ w.T
-        scale = 0.95 if w.shape[1] >= 25 else 0.90
-        out = out + scale * np.tanh(delta / scale)
-    return out
+    row_sums = (
+        np.sum(np.asarray(cfg.log_h_matrix, dtype=np.float64), axis=1)
+        if cfg.log_h_matrix is not None
+        else np.ones(3, dtype=np.float64)
+    )
+    ch_off = np.asarray(cfg.channel_offset, dtype=np.float64)
+    return apply_tone_and_chroma_with_context(
+        log_h_raw, mid_log_h, cfg, TONE_LOG_H_KNOTS, TONE_LOG_H_KNOTS_13, row_sums, ch_off
+    )
 
 
 D_PRINT_MID = 1.15
@@ -562,15 +567,9 @@ def bake_color_negative_stock_lut(
         q_raw = np.maximum(radiance @ sens_eff, 1e-12) * layer_gain[None, :]
     log_h_raw = np.log10(q_raw)
 
-    if abs(cfg.gamma_scale - 1.0) > 1e-4 or any(abs(g - 1.0) > 1e-4 for g in cfg.channel_gamma):
-        cg = np.asarray(cfg.channel_gamma, dtype=np.float64)[None, :]
-        log_h_raw = target_mid_log_h[None, :] + (log_h_raw - target_mid_log_h[None, :]) * (cfg.gamma_scale * cg)
-    if cfg.log_h_matrix is not None:
-        m_lh = np.asarray(cfg.log_h_matrix, dtype=np.float64)
-        log_h_raw = target_mid_log_h[None, :] + ((log_h_raw - target_mid_log_h[None, :]) @ m_lh.T)
-    if any(abs(o) > 1e-5 for o in cfg.channel_offset):
-        log_h_raw = log_h_raw + np.asarray(cfg.channel_offset, dtype=np.float64)[None, :]
-    log_h_raw = _apply_tone_and_chroma_shaping(log_h_raw, target_mid_log_h, cfg)
+    log_h_raw = apply_full_log_h_shaping(
+        log_h_raw, target_mid_log_h, cfg, TONE_LOG_H_KNOTS, TONE_LOG_H_KNOTS_13
+    )
 
     s = cfg.dir_strength
     dir_mat = np.array(
@@ -619,7 +618,7 @@ def bake_color_negative_stock_lut(
         net_pd_rgb = net_pd_rgb + hi_t * bias
 
     norm_density = np.clip(net_pd_rgb / D_PRINT_SPAN, 0.0, 1.0)
-    lut = norm_density.reshape(lut_size, lut_size, lut_size, 3)
+    lut = enforce_monotonic_lut3d(norm_density.reshape(lut_size, lut_size, lut_size, 3))
     meta = {
         "stock": cfg.stock_id,
         "display_name": cfg.display_name,
@@ -687,15 +686,9 @@ def bake_reversal_stock_lut(
         refl = prior.reconstruct_rec2020(rgb2020)
         q_raw = np.maximum((refl * illum[None, :]) @ sens_eff, 1e-12) * layer_gain[None, :]
     log_h_raw = np.log10(q_raw)
-    if abs(cfg.gamma_scale - 1.0) > 1e-4 or any(abs(g - 1.0) > 1e-4 for g in cfg.channel_gamma):
-        cg = np.asarray(cfg.channel_gamma, dtype=np.float64)[None, :]
-        log_h_raw = mid_log_h[None, :] + (log_h_raw - mid_log_h[None, :]) * (cfg.gamma_scale * cg)
-    if cfg.log_h_matrix is not None:
-        m_lh = np.asarray(cfg.log_h_matrix, dtype=np.float64)
-        log_h_raw = mid_log_h[None, :] + ((log_h_raw - mid_log_h[None, :]) @ m_lh.T)
-    if any(abs(o) > 1e-5 for o in cfg.channel_offset):
-        log_h_raw = log_h_raw + np.asarray(cfg.channel_offset, dtype=np.float64)[None, :]
-    log_h_raw = _apply_tone_and_chroma_shaping(log_h_raw, mid_log_h, cfg)
+    log_h_raw = apply_full_log_h_shaping(
+        log_h_raw, mid_log_h, cfg, TONE_LOG_H_KNOTS, TONE_LOG_H_KNOTS_13
+    )
     if cfg.stock_id == "Velvia 100" and cfg.log_h_matrix is None:
         log_h_raw[:, 0] = mid_log_h[0] + (log_h_raw[:, 0] - mid_log_h[0]) * 0.88
         log_h_raw[:, 1] = log_h_raw[:, 1] + 0.018
@@ -719,7 +712,7 @@ def bake_reversal_stock_lut(
         1.5,
     )
     norm_trans_rgb = np.clip(1.0 - dye_amounts[:, [2, 1, 0]] / max_dyes[[2, 1, 0]][None, :], 0.0, 1.0)
-    lut = norm_trans_rgb.reshape(lut_size, lut_size, lut_size, 3)
+    lut = enforce_monotonic_lut3d(norm_trans_rgb.reshape(lut_size, lut_size, lut_size, 3))
     meta = {
         "stock": cfg.stock_id,
         "display_name": cfg.display_name,
@@ -767,9 +760,9 @@ def bake_bw_stock_lut(
             q_raw = (1.0 - float(alpha)) * q_raw + float(alpha) * q_panchrom
     log_h = np.log10(q_raw)
     if cfg.tone_knots_lh is not None:
-        pchip = PchipInterpolator(TONE_LOG_H_KNOTS, np.asarray(cfg.tone_knots_lh, dtype=np.float64), extrapolate=True)
-        m_lum = np.clip(log_h - target_mid_log_h, -2.2, 2.2)
-        log_h = log_h + pchip(m_lum)
+        dx = (log_h - target_mid_log_h)[:, 0]
+        knots_1d = np.asarray(cfg.tone_knots_lh, dtype=np.float64)
+        log_h = (target_mid_log_h + eval_monotonic_tone_curve(dx, TONE_LOG_H_KNOTS, knots_1d))[:, None]
     d_silver = eval_characteristic(mat, log_h)[:, 0]
 
     d_gray = float(eval_characteristic(mat, np.array([[target_mid_log_h]]))[0, 0])
@@ -777,15 +770,20 @@ def bake_bw_stock_lut(
     d_span = max(float(np.max(mat.char_y)) - d_min_s, 1.0)
     rel = (d_silver - d_gray) / d_span * (1.10 * cfg.gamma_scale)
     if cfg.toe_lift > 0.0:
-        toe_w = np.exp(-np.maximum(d_silver - d_min_s, 0.0) / 0.35)
-        rel = rel + cfg.toe_lift * toe_w * 0.55
+        d_grid = np.linspace(d_min_s, float(np.max(mat.char_y)) + 2.0, 2048, dtype=np.float64)
+        rel_grid = (
+            (d_grid - d_gray) / d_span * (1.10 * cfg.gamma_scale)
+            + cfg.toe_lift * np.exp(-(d_grid - d_min_s) / 0.35) * 0.55
+        )
+        rel_mono = np.minimum.accumulate(rel_grid[::-1])[::-1]
+        rel = np.interp(d_silver, d_grid, rel_mono)
     if cfg.gamma_scale <= 1.25:
         rel = np.where(rel > 0.36, 0.36 + 0.24 * np.tanh((rel - 0.36) / 0.28), rel)
     else:
         rel = np.where(rel > 0.50, 0.50 + 0.28 * np.tanh((rel - 0.50) / 0.28), rel)
     norm_d = np.clip(rel + (D_PRINT_MID / D_PRINT_SPAN), 0.0, 1.0)
     rgb_achrom = np.repeat(norm_d[:, None], 3, axis=1)
-    lut = rgb_achrom.reshape(lut_size, lut_size, lut_size, 3)
+    lut = enforce_monotonic_lut3d(rgb_achrom.reshape(lut_size, lut_size, lut_size, 3), achromatic=True)
     meta = {
         "stock": cfg.stock_id,
         "display_name": cfg.display_name,
