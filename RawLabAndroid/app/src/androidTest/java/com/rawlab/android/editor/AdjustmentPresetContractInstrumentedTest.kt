@@ -72,8 +72,6 @@ class AdjustmentPresetContractInstrumentedTest {
     }
 
     @Test fun strictJsonRejectsDuplicateKeysCommentsAndTrailingCommasThatAndroidOrgJsonAccepts() {
-        // Prove Android's built-in org.json is lenient on device (accepts comments, overwrites duplicate keys,
-        // and turns array trailing commas into a silent trailing null) while StrictJSON-guarded codecs reject them.
         assertEquals(2, JSONObject("""{/*comment*/"a":1,"a":2}""").getInt("a"))
         assertEquals(3, JSONArray("""[1,2,]""").length())
 

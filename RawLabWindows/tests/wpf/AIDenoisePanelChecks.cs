@@ -11,6 +11,8 @@ using RawLab.Windows;
 
 internal static class AIDenoisePanelChecks
 {
+    private const int GpuModeCpuSelectedIndex = 1;
+
     internal static void Run(string output,Action<bool,string> check)
     {
         var app=Application.Current ?? TestWindowState.CreateApplication();
@@ -80,7 +82,6 @@ internal static class AIDenoisePanelChecks
         check(((StackPanel)panel.FindName("AISurface")).Visibility == Visibility.Collapsed,
             "AI strength slider stays hidden inside HDR mode");
 
-        // On-demand AI model package panel states, button enablement, and single-click dispatch
         panel.Refresh(DenoiseSettings.Clean);
         var modelSection = (StackPanel)panel.FindName("AIModelSection");
         var modelProgress = (ProgressBar)panel.FindName("AIModelProgress");
@@ -103,7 +104,6 @@ internal static class AIDenoisePanelChecks
         const ulong archiveBytes = 294_125_075UL;
         const ulong unpackedBytes = 333_603_381UL;
 
-        // 1. NotInstalled
         panel.RefreshAI(true, false, false, new(AIDenoiseStatus.Idle),
             modelState: AIModelPackageState.NotInstalled(archiveBytes, unpackedBytes), canDownloadModel: true);
         check(modelSection.Visibility == Visibility.Visible &&
@@ -118,12 +118,10 @@ internal static class AIDenoisePanelChecks
         licenseBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         check(licenseClicks == 1, "Clicking License dispatches license dialog request");
 
-        // Export busy disables download button
         panel.RefreshAI(true, false, false, new(AIDenoiseStatus.Idle),
             modelState: AIModelPackageState.NotInstalled(archiveBytes, unpackedBytes), canDownloadModel: false);
         check(!downloadBtn.IsEnabled, "Download button disables while export is active");
 
-        // 2. Downloading
         panel.RefreshAI(true, false, false, new(AIDenoiseStatus.Idle),
             modelState: AIModelPackageState.Downloading(147_062_537UL, archiveBytes, unpackedBytes));
         check(modelProgress.Visibility == Visibility.Visible && !modelProgress.IsIndeterminate &&
@@ -135,7 +133,6 @@ internal static class AIDenoisePanelChecks
         cancelBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         check(cancelClicks == 1, "Clicking Cancel during download dispatches cancel request");
 
-        // 3. Verifying
         panel.RefreshAI(true, false, false, new(AIDenoiseStatus.Idle),
             modelState: AIModelPackageState.Verifying(archiveBytes, unpackedBytes));
         check(modelProgress.Visibility == Visibility.Visible && modelProgress.IsIndeterminate &&
@@ -143,7 +140,6 @@ internal static class AIDenoisePanelChecks
               cancelBtn.Visibility == Visibility.Visible,
             "Verifying state shows indeterminate progress, verifying text, and cancel button");
 
-        // 4. Installing
         panel.RefreshAI(true, false, false, new(AIDenoiseStatus.Idle),
             modelState: AIModelPackageState.Installing(archiveBytes, unpackedBytes));
         check(modelProgress.Visibility == Visibility.Visible && modelProgress.IsIndeterminate &&
@@ -151,7 +147,6 @@ internal static class AIDenoisePanelChecks
               cancelBtn.Visibility == Visibility.Visible,
             "Installing state shows indeterminate progress, installing text, and cancel button");
 
-        // 5. Cancelled
         panel.RefreshAI(true, false, false, new(AIDenoiseStatus.Idle),
             modelState: AIModelPackageState.Cancelled(archiveBytes, unpackedBytes), canDownloadModel: true);
         check(modelStatus.Text.Contains(Loc.Text("已取消下载 AI 降噪模型。"), StringComparison.Ordinal) &&
@@ -159,7 +154,6 @@ internal static class AIDenoisePanelChecks
               downloadBtn.Visibility == Visibility.Visible && downloadBtn.IsEnabled,
             "Cancelled state shows cancelled notice, archive size, and re-enabled download button");
 
-        // 6. Failed
         var httpErr = new AIModelPackageException(AIModelPackageErrorCode.HttpNotFound, httpStatusCode: 404);
         panel.RefreshAI(true, false, false, new(AIDenoiseStatus.Idle),
             modelState: AIModelPackageState.Failed(httpErr, archiveBytes, unpackedBytes), canDownloadModel: true);
@@ -171,7 +165,6 @@ internal static class AIDenoisePanelChecks
         retryBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         check(downloadClicks == 2, "Clicking Retry dispatches exactly one download request");
 
-        // 7. Installed (Downloaded) — shows status and license link without a remove button in the adjustment panel
         var downloadedSource = new AIModelDirectorySource(AIModelDirectoryKind.Downloaded, Path.Combine(output, "fake-model"));
         panel.RefreshAI(true, false, true, new(AIDenoiseStatus.Idle),
             modelState: AIModelPackageState.Installed(downloadedSource, unpackedBytes), canDownloadModel: true);
@@ -181,7 +174,6 @@ internal static class AIDenoisePanelChecks
               licenseBtn.Visibility == Visibility.Visible,
             "Downloaded installed state shows status and license link without remove button in DenoisePanel");
 
-        // 7b. Failed removal while package remains intact stays Installed with error text and no download-retry button
         var removeErr = new AIModelPackageException(AIModelPackageErrorCode.RemoveFailed, "in use");
         panel.RefreshAI(true, false, true, new(AIDenoiseStatus.Idle),
             modelState: AIModelPackageState.Installed(downloadedSource, unpackedBytes, removeErr), canDownloadModel: true);
@@ -191,7 +183,6 @@ internal static class AIDenoisePanelChecks
               retryBtn.Visibility == Visibility.Collapsed,
             "Failed removal while package remains intact shows error text without any download retry button");
 
-        // 8. Installed (Bundled / Override) and Unavailable (including missing DirectML hardware) hide download management
         panel.RefreshAI(true, false, true, new(AIDenoiseStatus.Idle),
             modelState: AIModelPackageState.Installed(new AIModelDirectorySource(AIModelDirectoryKind.Bundled, output), unpackedBytes));
         check(modelSection.Visibility == Visibility.Collapsed, "Bundled model hides download management section");
@@ -211,19 +202,14 @@ internal static class AIDenoisePanelChecks
               ((TextBlock)panel.FindName("AIStatus")).Text == hardwareHint,
             "Already-downloaded models display installed status and license notice when DirectML hardware becomes unavailable");
 
-        // 8b. Batch export effect inspection ("查看应用后的效果") blocks model removal via Busy/BusyChanged
         VerifyBatchInspectGuardsModelRemoval(output, check);
 
-        // 8c. Single-photo export works immediately after install/removal and preserves GpuMode + AI device on engine recreation
         VerifySinglePhotoExportAfterModelChangeAndEngineConfig(output, check);
 
-        // 8d. Cancelled AI job still unwinding in native code keeps removal blocked until Completion finishes
         VerifyCancelledAIJobCompletionGuardsModelRemoval(output, check);
 
-        // 8e. Thumbnail AI preparation read error clears IsPreparingAI and notifies false
         VerifyEditedPhotoPreviewAIReadErrorClearsPreparingFlag(output, check);
 
-        // 9. License text fallbacks when nothing is bundled
         var emptyDir = Path.Combine(output, "empty-license-probe-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(emptyDir);
         try {
@@ -244,7 +230,6 @@ internal static class AIDenoisePanelChecks
             if (Directory.Exists(emptyDir)) Directory.Delete(emptyDir, true);
         }
 
-        // 10. Multi-language real child-control layout fit & state screenshots for all visible model states
         try {
             const double panelWidth = 360;
             foreach (var language in new[] { "zh-Hans", "en", "de", "fr", "ja", "es" }) {
@@ -419,14 +404,13 @@ internal static class AIDenoisePanelChecks
                     else window.Dispatcher.BeginInvoke(action);
                 });
             window.SetAIModelManagerForTests(manager);
-            window.GpuMode.SelectedIndex = 1; // CPU mode (0) — non-default!
+            window.GpuMode.SelectedIndex = GpuModeCpuSelectedIndex;
             window.AiPreferenceValue = new AIGpuPreference { DeviceID = "pnp:test-adapter-1" };
             window.OpenFile(sampleImage);
             WaitUntilOnDispatcher(() => window.ExactReady && window.CurrentResult != null, TimeSpan.FromSeconds(15));
             check(!window.Settings.ActiveAIDenoise && window.EngineInstance != null,
                 "Photo opens ready with AI off and an active engine");
 
-            // (a) Remove downloaded model -> OnAIModelInstallStateChanged disposes engine (engine == null) without rescheduling when AI is off; ExportPhoto must still produce the file.
             check(window.TryRemoveDownloadedAIModelForTests(), "Removing downloaded model succeeds");
             DrainDispatcher();
             check(window.EngineInstance == null, "Model removal releases old engine before deletion");
@@ -441,15 +425,13 @@ internal static class AIDenoisePanelChecks
                   window.EngineInstance.CurrentAIDeviceID == "pnp:test-adapter-1",
                 "Lazily recreated engine after model removal preserves requested GPU mode and AI device");
 
-            // (b) Simulate model directory changing while engine is still held (e.g., install finished while scheduler was busy):
-            // recreate on ExportPhoto must pick up the new model directory AND preserve requested GPU mode + AI device.
             Directory.CreateDirectory(installedDir);
             File.WriteAllBytes(Path.Combine(installedDir, "manifest.json"), manifestBytes);
             manager.Refresh();
             var engineBefore = window.EngineInstance!;
             check(!string.Equals(engineBefore.CurrentAIModelDirectory, installedDir, StringComparison.OrdinalIgnoreCase),
                 "Existing engine still points to pre-install model directory before export");
-            window.GpuMode.SelectedIndex = 1; // CPU (0)
+            window.GpuMode.SelectedIndex = GpuModeCpuSelectedIndex;
             window.AiPreferenceValue = new AIGpuPreference { DeviceID = "pnp:test-adapter-2" };
             var exportAfterDirChange = Path.Combine(root, "exported-after-dir-change.jpg");
             var exportTask2 = window.ExportPhoto(ExportFormat.Jpeg, exportAfterDirChange);
@@ -533,7 +515,6 @@ internal static class AIDenoisePanelChecks
                 check(!window.CanRemoveDownloadedAIModelForTests,
                     "Running AI job disables model removal");
 
-                // Cancel flips job.State.IsRunning to false immediately while native worker is still unwinding!
                 job.Cancel();
                 DrainDispatcher();
                 check(!job.State.IsRunning && !job.Completion.IsCompleted,
@@ -582,7 +563,6 @@ internal static class AIDenoisePanelChecks
             var notifications = new List<bool>();
             var validateHookCalled = false;
             previews.AIPreparationChanged += active => { lock (notifications) notifications.Add(active); };
-            // Delete the original right after validation passes so AIDenoiseIdentity.Read throws a real FileNotFoundException.
             previews.ValidateAIInputHook = (path, _, _, _) => {
                 validateHookCalled = true;
                 File.Delete(path);

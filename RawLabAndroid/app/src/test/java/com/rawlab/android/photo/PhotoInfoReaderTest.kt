@@ -35,19 +35,15 @@ class PhotoInfoReaderTest {
             val rotated = File(dir, "rotated.tif").also { writeOrientedTiff(it, orientation = 6) }
             val text: (Int) -> String = { id -> "text($id)" }
             val format: (Int, String) -> String = { id, arg -> "format($id,$arg)" }
-            // JVM 上注入文案回调，确保回退方向保护时失败在下面的 assertNull，而不是提前因未初始化 AppStrings 崩溃。
             assertEquals("format(${R.string.message_rotated},90)", PhotoInfoReader.read(rotated, text = text, format = format).orientationCorrection)
-            // 整读时尺寸是 SubIFD 里主图的。
             val full = PhotoInfoReader.read(whole, text = text, format = format)
             assertEquals(6000, full.originalWidth)
             assertEquals(4000, full.originalHeight)
             assertNull(full.orientationCorrection)
-            // 夹具要能复现问题：主图在读取上限之后，截断读取拿到的是 IFD0 小预览图的尺寸和方向。
             val raw = SourceExif.readTags(cut, "test")
             assertTrue(raw.truncated)
             assertEquals(256, raw.getAttributeInt(ExifInterface.TAG_IMAGE_WIDTH, 0))
             assertEquals(6, raw.getAttributeInt(ExifInterface.TAG_ORIENTATION, 0))
-            // 照片信息不显示这些值；读到的相机照常显示。
             val truncated = PhotoInfoReader.read(cut, text = text, format = format)
             assertEquals("TestMake Test Model", truncated.camera)
             assertNull(truncated.originalWidth)

@@ -3,8 +3,6 @@ using System.Text.Json;
 
 namespace RawLab.Windows;
 
-// 测试工具：生产 UI 没有复制配方入口，只有 tests 的 Agent
-// 配方回归调用；因此它不编译进 app target，作为 RenderEngine 的测试侧扩展留在 tests。
 internal static class AgentRecipeTestTool
 {
     internal static string AgentRecipe(this RenderEngine engine,string path,Adjustments settings,string? look,string output,int? longEdge=null)

@@ -7,8 +7,6 @@ using System.Windows.Media.Imaging;
 using RawLab.Windows;
 using Xunit;
 
-// CopySDROnly 行为测试：导出尾趟等 SDR-only 消费者不得再为 HDR 平面分配第二份
-// 整幅 float[]（LOH）；校验契约与 CopyPair 对齐（撤掉别名或漏检形状都能变红）。
 internal static class HDRDisplayChecks
 {
     private static Native.HDRBuffer Buffer(GCHandle handle, uint width, uint height) => new()
@@ -26,7 +24,7 @@ internal static class HDRDisplayChecks
 
     internal static void Run(Action<bool, string> check)
     {
-        var hdrValues = Enumerable.Range(0, 12).Select(i => 2f + i).ToArray();        // 与 SDR 明显不同的像素
+        var hdrValues = Enumerable.Range(0, 12).Select(i => 2f + i).ToArray();
         var sdrValues = Enumerable.Range(0, 12).Select(i => i * 0.05f).ToArray();
         var hdrPin = GCHandle.Alloc(hdrValues, GCHandleType.Pinned);
         var sdrPin = GCHandle.Alloc(sdrValues, GCHandleType.Pinned);
@@ -159,13 +157,12 @@ public sealed class HDRDisplayTests
             -0.5f, 0f, 0.0005f, 0.0031308f, 0.0031309f, 0.02f, 0.05f, 0.18f,
             0.35f, 0.5f, 0.75f, 0.999f, 1.0f, 1.5f, 4.0f
         ];
-        // 11 * 7 = 77 pixels = 231 floats -> exercises SIMD chunks AND scalar tail.
         var image = MakeImage(11, 7, i =>
         {
             var p = i / 3;
-            if (p == 0) return 0f;     // pure black shadow pixel
-            if (p == 1) return 1.2f;   // pure white highlight pixel
-            if (p == 2) return i % 3 == 0 ? 1.0f : 0.25f; // single-channel highlight
+            if (p == 0) return 0f;
+            if (p == 1) return 1.2f;
+            if (p == 2) return i % 3 == 0 ? 1.0f : 0.25f;
             return samples[i % samples.Length];
         });
 
@@ -208,7 +205,6 @@ public sealed class HDRDisplayTests
         Assert.NotNull(standaloneStats.Clipping);
         Assert.Equal(CopyBgraBytes(standaloneStats.Clipping!), CopyBgraBytes(singlePass.Clipping!));
 
-        // Verify 768-bin histogram matches actual Bitmap pixels bit-for-bit.
         var pixelBins = new uint[768];
         for (var o = 0; o < singlePassBgra.Length; o += 4)
         {
@@ -224,7 +220,7 @@ public sealed class HDRDisplayTests
     [Trait("Suite", "hdr-look-import")]
     public void NonFiniteValuesThrowInvalidDataExceptionInSimdAlignedAndTailPositions()
     {
-        var floatCount = Vector<float>.Count * 3 * 2 + 6; // guaranteed aligned + tail
+        var floatCount = Vector<float>.Count * 3 * 2 + 6;
         var width = floatCount / 3;
         foreach (var bad in new[] { float.NaN, float.PositiveInfinity, float.NegativeInfinity })
         foreach (var badIndex in new[] { 0, floatCount - 1 })
@@ -236,7 +232,6 @@ public sealed class HDRDisplayTests
             Assert.Throws<InvalidDataException>(() => HDRDisplay.Statistics(image, clipping: false));
             Assert.Throws<InvalidDataException>(() => HDRDisplay.Analyze(image));
 
-            // Also verify CopyPair (both tight stride and padded stride) rejects non-finite floats.
             var paddedWidth = width;
             var paddedHeight = 2;
             var strideFloats = paddedWidth * 3 + 2;
@@ -284,10 +279,10 @@ public sealed class HDRDisplayTests
     {
         var image = new HDRFloatImage(4, 1, 48,
         [
-            3.0f, 3.0f, 3.0f,       // > headroom (2.0)
-            1.5f, 1.5f, 1.5f,       // > 1.0
-            0.005f, 0.005f, 0.005f, // <= 0.01
-            0.25f, 0.25f, 0.25f     // mid
+            3.0f, 3.0f, 3.0f,
+            1.5f, 1.5f, 1.5f,
+            0.005f, 0.005f, 0.005f,
+            0.25f, 0.25f, 0.25f
         ], 2.0f, 1);
 
         var bitmap = HDRDisplay.FalseColor(image, 2.0f);

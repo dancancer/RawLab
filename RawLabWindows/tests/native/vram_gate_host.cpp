@@ -1,12 +1,3 @@
-// Release-gate driver for scripts/release/gate-windows-vram.ps1. Runs one full-resolution
-// export through the same C ABI calls RawLab for Windows makes (RenderEngine / HDRNative /
-// RenderEngine.AIDenoise) with GPU rendering forced, and prints one JSON line. The gate script
-// samples this process's GPU memory counters; one flow per process keeps the samples attributable.
-//
-//   vram_gate_host photo RECIPE INPUT OUTPUT
-//   vram_gate_host photo-auto RECIPE INPUT OUTPUT   (GPU Auto: reports the backend that really ran)
-//   vram_gate_host hdr   RECIPE INPUT OUTPUT
-//   vram_gate_host ai    RECIPE INPUT OUTPUT MODEL_DIR CACHE_DIR
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 
@@ -105,12 +96,14 @@ long long fileSize(const std::string& path) {
     return file ? static_cast<long long>(file.tellg()) : -1;
 }
 
-// Frame size from the first SOFn marker, so the gate can show the export kept full resolution.
 bool jpegSize(const std::string& path, int& width, int& height) {
     std::ifstream file(path, std::ios::binary);
     auto byte = [&file]() { return file.get(); };
-    // Two statements: the operands of | are unsequenced, so the high byte must be read first.
-    auto word = [&byte]() { const int high = byte(); return (high << 8) | byte(); };
+    auto word = [&byte]() {
+        const int high = byte();
+        const int low = byte();
+        return (high << 8) | low;
+    };
     if (byte() != 0xFF || byte() != 0xD8) return false;
     while (file) {
         int marker = byte();
@@ -145,7 +138,6 @@ sony2fuji_render_options_v1 exportOptions(const std::string& input, const std::s
     return options;
 }
 
-// SDR export as RenderEngine does it: commit the edit state, then render the committed state to a file.
 void renderSdr(sony2fuji_session* session, const std::string& recipe, const std::string& input,
     const std::string& output, Report& report) {
     report.stage = "apply_params";
@@ -202,7 +194,6 @@ void runAi(sony2fuji_session* session, const std::string& recipe, const std::str
     if (!diagnostics.empty()) report.aiDiagnostics = diagnostics;
     if (report.status != SONY2FUJI_STATUS_OK) { report.error = text(sony2fuji_session_get_ai_error(session)); return; }
     renderSdr(session, recipe, input, output, report);
-    // AI denoise has no CPU network; the SDR stages after it must also have run on D3D11.
     report.gpuExecuted = report.gpuExecuted && report.aiBackend.find("DirectML") != std::string::npos &&
         report.aiBackend.find("CPU") == std::string::npos;
 }
@@ -219,9 +210,6 @@ sony2fuji_status setGpuMode(sony2fuji_session* session, sony2fuji_gpu_mode mode)
     return sony2fuji_session_set_gpu_config(session, &gpu);
 }
 
-// HDR export as the agent CLI and HDRNative do it: full-resolution decode, render, ISO/XMP JPEG.
-// Camera RAW HDR development is CPU only and rejects a Force session, so only the render runs
-// under Force; the session then records the backend that rendered.
 void runHdr(sony2fuji_session* session, const std::string& recipe, const std::string& input,
     const std::string& output, Report& report) {
     auto diagnostic = hdrStruct<sony2fuji_hdr_diagnostic_v1>();
@@ -267,7 +255,7 @@ void runHdr(sony2fuji_session* session, const std::string& recipe, const std::st
     sony2fuji_hdr_release_pair(&source);
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     Report report;

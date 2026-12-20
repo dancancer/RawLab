@@ -19,7 +19,6 @@ internal static class ExportMetadataChecks
         using var stream=File.Create(path); encoder.Save(stream);
     }
 
-    // Compare encoded image data, independently of the metadata reader.
     private static byte[] ImageData(string path)
     {
         var bytes=File.ReadAllBytes(path);

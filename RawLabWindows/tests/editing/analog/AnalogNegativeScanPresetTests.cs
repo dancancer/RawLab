@@ -16,11 +16,9 @@ public sealed class AnalogNegativeScanPresetTests
             Assert.Equal(preset.Id, AnalogNegativeScanPreset.SelectionId(preset.Settings));
         }
 
-        // Within 1e-4 threshold still resolves to the matching preset
         var near = new AnalogNegativeScanSettings(ExposureEv: 0.7 + 5e-5);
         Assert.Equal("exposure_plus_07", AnalogNegativeScanPreset.SelectionId(near));
 
-        // Beyond 1e-4 falls back to custom
         var custom = new AnalogNegativeScanSettings(ExposureEv: 0.7 + 5e-4);
         Assert.Equal(AnalogNegativeScanPreset.CustomId, AnalogNegativeScanPreset.SelectionId(custom));
     }

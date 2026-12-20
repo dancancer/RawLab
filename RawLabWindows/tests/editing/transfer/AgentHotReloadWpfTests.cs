@@ -69,13 +69,11 @@ public sealed class AgentHotReloadWpfTests
                 window.GpuMode.SelectedIndex = 1;
                 window.Show();
 
-            // Verify IsolateForTests hooks PhotoPreviews and restarts ExternalStoreWatcher on isolated paths
             TestWindowState.Isolate(window, out2);
             var previews = window.PhotoPreviewsForTests();
             Assert.NotNull(previews);
             Assert.Same(window.EditStoreInstance, previews!.Store);
 
-            // External edits.json write while no photo is open (file == null) still executes cleanly without throwing
             var externalEditsStore = new EditStore(window.Paths.EditsDirectory);
             var externalPresetStore = new AdjustmentPresetStore(window.Paths.PresetsDirectory);
             var identity = OriginalIdentity.Read(photo);
@@ -84,13 +82,11 @@ public sealed class AgentHotReloadWpfTests
             externalEditsStore.SaveState(identity, new SavedEdit(identity, initialExt.Capture(), null));
             window.HandleExternalEditsFileChangeForTests();
 
-            // Open photo -> picks up 0.35 EV
             window.OpenFile(photo);
             PumpUntil(() => window.ExactReady && !window.SchedulerBusy, TimeSpan.FromSeconds(30));
             Assert.Equal(0.35, window.Settings[Parameter.Exposure], precision: 6);
             Assert.False(window.HasActiveExternalReloadBannerForTests);
 
-            // 1. Clean external update auto-reloads via ExternalStoreWatcher & is 1-step Undoable
             var ext1 = new Adjustments { ExposureMode = 2 };
             ext1.Set(Parameter.Exposure, 0.95);
             ext1.Set(Parameter.Contrast, 1.2);
@@ -109,7 +105,6 @@ public sealed class AgentHotReloadWpfTests
             window.RunPhotoHistoryForTests(undo: false);
             Assert.Equal(0.95, window.Settings[Parameter.Exposure], precision: 6);
 
-            // 2. Dirty manual draft protection -> banner shown, sliders untouched
             window.Interacting = true;
             window.Settings.Set(Parameter.Exposure, -0.75);
             window.MarkEditedForTests();
@@ -122,12 +117,10 @@ public sealed class AgentHotReloadWpfTests
             PumpUntil(() => window.HasActiveExternalReloadBannerForTests, TimeSpan.FromSeconds(6));
             Assert.Equal(-0.75, window.Settings[Parameter.Exposure], precision: 6);
 
-            // 3. Keep Manual Draft dismisses banner and preserves -0.75
             window.KeepManualDraftOnExternalUpdateForTests();
             Assert.False(window.HasActiveExternalReloadBannerForTests);
             Assert.Equal(-0.75, window.Settings[Parameter.Exposure], precision: 6);
 
-            // 4. Subsequent external update re-surfaces banner; Reload Sliders applies and is 1-step Undoable
             Thread.Sleep(30);
             var ext3 = new Adjustments { ExposureMode = 2 };
             ext3.Set(Parameter.Exposure, 1.65);
@@ -142,7 +135,6 @@ public sealed class AgentHotReloadWpfTests
             window.RunPhotoHistoryForTests(undo: true);
             Assert.Equal(0.95, window.Settings[Parameter.Exposure], precision: 6);
 
-            // 5. External presets.json update is handled cleanly without errors
             var ctx = new AdjustmentTransferContext(photo, IsRaw: false, AvailableLookIDs: new System.Collections.Generic.HashSet<string>());
             var payload = AdjustmentTransfer.Capture(
                 AdjustmentScope.Custom([AdjustmentField.Exposure]),

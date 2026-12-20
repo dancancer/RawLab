@@ -87,7 +87,6 @@ class InspectionNativeTest {
             assertEquals((240.5 / 640.0), info.normX, 1e-4)
             assertEquals((160.5 / 480.0), info.normY, 1e-4)
 
-            // Identity projection
             val idProj = FocusPointNative.project(info, GeometrySettings())
             assertNotNull(idProj)
             assertTrue(idProj!!.visible)
@@ -95,7 +94,6 @@ class InspectionNativeTest {
             assertEquals(info.normX, idProj.normX, 1e-4)
             assertEquals(info.normY, idProj.normY, 1e-4)
 
-            // 90 deg clockwise rotation: (x, y) -> (1 - y, x)
             val rotProj = FocusPointNative.project(info, GeometrySettings(quarterTurns = 1))
             assertNotNull(rotProj)
             assertTrue(rotProj!!.visible)
@@ -104,12 +102,10 @@ class InspectionNativeTest {
             assertEquals(480, rotProj.outputWidth)
             assertEquals(640, rotProj.outputHeight)
 
-            // Cropped out -> visible == false
             val outsideProj = FocusPointNative.project(info, GeometrySettings(cropX = 0.6f, cropY = 0.6f, cropWidth = 0.35f, cropHeight = 0.35f))
             assertNotNull(outsideProj)
             assertFalse(outsideProj!!.visible)
 
-            // Session projection with live NativeProcessor handle
             NativeProcessor(NativeProcessor.CPU).use { processor ->
                 val sessProj = FocusPointNative.project(processor.sessionHandle(), dngFile, info, GeometrySettings())
                 assertNotNull(sessProj)
@@ -118,7 +114,6 @@ class InspectionNativeTest {
                 assertEquals(info.normY, sessProj.normY, 1e-4)
             }
 
-            // Non-RAW PNG -> honest NOT_RAW
             val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
             pngFile.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
             val nonRaw = FocusPointNative.inspect(pngFile)
@@ -206,20 +201,19 @@ class InspectionNativeTest {
             return ifdOff
         }
 
-        // TIFF LE header
         out.write('I'.code)
         out.write('I'.code)
         u16(42)
-        u32(0) // IFD0 offset placeholder at byte 4
+        u32(0)
 
         val stripOff = out.size()
         out.write(ByteArray(64) { 0x11 })
 
         val exifIfdOff = writeIfd(
             listOf(
-                Entry(0x9214, 3, 4, payload = u16Bytes(cx, cy, bw, bh)), // SubjectArea
-                Entry(0xa002, 4, 1, direct = width), // PixelXDimension
-                Entry(0xa003, 4, 1, direct = height), // PixelYDimension
+                Entry(0x9214, 3, 4, payload = u16Bytes(cx, cy, bw, bh)),
+                Entry(0xa002, 4, 1, direct = width),
+                Entry(0xa003, 4, 1, direct = height),
             ),
         )
         val ifd0Off = writeIfd(

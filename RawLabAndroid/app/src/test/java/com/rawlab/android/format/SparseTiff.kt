@@ -5,11 +5,6 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/**
- * 稀疏的小端 TIFF，用来模拟大 RAW 的元数据布局而不真的占用磁盘：IFD0 带 Make、Model、可选的 SubIFD 指针
- * 和 Exif IFD 指针；Exif IFD 带曝光时间 1/250、光圈 5.6、ISO 100、拍摄时间 2026:12:18 10:20:30 +08:00。
- * 这些都在 ifd0Offset 开始的一小段里，其余部分用 setLength 撑出稀疏的零。
- */
 internal object SparseTiff {
     const val CAPTURE_TIME = "2026:12:18 10:20:30"
     const val CAPTURE_OFFSET = "+08:00"
@@ -56,10 +51,6 @@ internal object SparseTiff {
         }
     }
 
-    /**
-     * DNG 式布局：IFD0 是 256×171、方向 6 的小预览图（带 Make、Model），SubIFD 指针指向 6000×4000 的主图。
-     * ExifInterface 整读后按尺寸把主图换到前面；读到上限就停时跳过这一步，尺寸和方向就成了预览图的。
-     */
     fun writeDngLayout(file: File, length: Long, mainImageIfdOffset: Long) {
         val block = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
         val make = "TestMake\u0000".toByteArray(Charsets.US_ASCII)
@@ -96,11 +87,7 @@ internal object SparseTiff {
         }
     }
 
-    /**
-     * 拍摄标签都在开头，下一个 IFD 却在“当前 Java 堆上限 + 16 MiB”处，像大 RAW 一样：直接用
-     * ExifInterface(file) 读会把到那里为止的字节全缓存进堆而 OutOfMemoryError，经有上限的入口读则只丢掉
-     * 那个 IFD。ExifInterface 按有符号 32 位读下一个 IFD 的偏移，测试 JVM 的堆必须小于 2 GiB（Gradle 默认 512 MiB）。
-     */
+    // ExifInterface 按有符号 32 位读下一个 IFD 的偏移，测试 JVM 的堆必须小于 2 GiB（Gradle 默认 512 MiB）。
     fun writeWithNextIfdBeyondHeap(file: File) {
         val beyond = Runtime.getRuntime().maxMemory() + (16L shl 20)
         check(beyond < Int.MAX_VALUE) { "Test JVM heap ${Runtime.getRuntime().maxMemory() shr 20} MiB is too large for a TIFF offset" }

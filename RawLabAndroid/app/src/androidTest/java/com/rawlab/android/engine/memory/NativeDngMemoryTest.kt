@@ -115,7 +115,6 @@ class NativeDngMemoryTest {
             args.getString("dngMemoryBudgetBytes")?.toLong()?.let {
                 assertTrue("Native heap sample ${peak.get()} exceeds $it bytes", peak.get() <= it)
             }
-            // VmHWM 由内核保留，避免把采样间隔内的短暂 RSS 峰值漏掉。
             val rssPeak = maxOf(peakRss.get(), kib(File("/proc/self/status").readLines(), "VmHWM")) * 1024
             args.getString("dngMemoryRssBudgetBytes")?.toLong()?.let {
                 assertTrue("RSS high-water mark $rssPeak exceeds $it bytes", rssPeak <= it)

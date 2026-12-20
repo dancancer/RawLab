@@ -124,7 +124,6 @@ public sealed class ProcessingV4UiTests
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy, TimeSpan.FromSeconds(45));
                 Assert.False(window.RenderFailed);
 
-                // 1. Default v4 + RAW detail ON
                 Assert.Equal(ProcessingIdentity.V4, window.Settings.Processing);
                 Assert.True(window.Settings.RawDetail);
                 Assert.Equal(3, window.ProcessingVersion.SelectedIndex);
@@ -134,7 +133,6 @@ public sealed class ProcessingV4UiTests
                 Assert.Equal(Loc.Text("恢复镜头和传感器损失的细节，让焦内更清晰。"), window.RawDetailCaption.Text);
                 CapturePopupIfRequested(window, "1-v4-detail-on.png");
 
-                // 2. Toggle RAW detail OFF
                 window.RawDetailCheck.IsChecked = false;
                 window.RawDetailCheck.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy && !window.Settings.RawDetail, TimeSpan.FromSeconds(45));
@@ -143,7 +141,6 @@ public sealed class ProcessingV4UiTests
                 Assert.Equal(false, window.RawDetailCheck.IsChecked);
                 CapturePopupIfRequested(window, "2-v4-detail-off.png");
 
-                // 3. AI denoise active disables RAW detail toggle and switches caption
                 window.Settings.AIDenoiseEnabled = true;
                 window.RefreshControlsForTests();
                 Assert.Equal(Visibility.Visible, window.RawDetailPanel.Visibility);
@@ -154,7 +151,6 @@ public sealed class ProcessingV4UiTests
                 window.RefreshControlsForTests();
                 Assert.True(window.RawDetailCheck.IsEnabled);
 
-                // 4. Switch to v3 -> hides RAW detail toggle and resets RawDetail=true
                 Assert.True(window.SaveEditsForTests());
                 window.ProcessingVersion.SelectedIndex = 2;
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy && window.Settings.Processing == ProcessingIdentity.V3, TimeSpan.FromSeconds(45));
@@ -164,7 +160,6 @@ public sealed class ProcessingV4UiTests
                 CapturePopupIfRequested(window, "4-v3.png");
                 Assert.True(window.SaveEditsForTests());
 
-                // 5. Undo restores v4 + RawDetail=false and shows toggle again
                 window.RunPhotoHistoryForTests(undo: true);
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy && window.Settings.Processing == ProcessingIdentity.V4, TimeSpan.FromSeconds(45));
                 Assert.False(window.RenderFailed);
@@ -206,13 +201,11 @@ public sealed class ProcessingV4UiTests
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy, TimeSpan.FromSeconds(45));
                 Assert.False(window.RenderFailed);
 
-                // Enable Camera RAW HDR editing
                 window.ProcessingHdrEditCheck.IsChecked = true;
                 window.ProcessingHdrEditCheck.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 PumpUntil(() => window.Settings.IsHDREditing && window.ExactReady && !window.SchedulerBusy, TimeSpan.FromSeconds(60));
                 Assert.False(window.RenderFailed);
 
-                // 1. Camera RAW HDR default v4 + RAW detail ON; SDR-only panel stays collapsed
                 Assert.Equal(Visibility.Visible, window.HdrProcessingPanel.Visibility);
                 Assert.Equal(Visibility.Visible, window.ProcessingVersionPanel.Visibility);
                 Assert.Equal(Visibility.Collapsed, window.SdrProcessingPanel.Visibility);
@@ -225,7 +218,6 @@ public sealed class ProcessingV4UiTests
                 Assert.Equal(Loc.Text("恢复镜头和传感器损失的细节，让焦内更清晰。"), window.RawDetailCaption.Text);
                 CapturePopupIfRequested(window, "1-cam-hdr-v4-on.png", "RAWLAB_HDR_V4_SCREENSHOT_DIR");
 
-                // 2. Toggle RAW detail OFF in Camera RAW HDR v4
                 window.RawDetailCheck.IsChecked = false;
                 window.RawDetailCheck.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy && !window.Settings.RawDetail, TimeSpan.FromSeconds(60));
@@ -234,7 +226,6 @@ public sealed class ProcessingV4UiTests
                 Assert.Equal(false, window.RawDetailCheck.IsChecked);
                 CapturePopupIfRequested(window, "2-cam-hdr-v4-off.png", "RAWLAB_HDR_V4_SCREENSHOT_DIR");
 
-                // 3. HDR Camera AI denoise disables RAW detail toggle and switches caption
                 window.Settings.HDRCameraAIEnabled = true;
                 window.RefreshControlsForTests();
                 Assert.Equal(Visibility.Visible, window.RawDetailPanel.Visibility);
@@ -245,7 +236,6 @@ public sealed class ProcessingV4UiTests
                 window.RefreshControlsForTests();
                 Assert.True(window.RawDetailCheck.IsEnabled);
 
-                // 4. Switch to v3 in Camera RAW HDR -> hides RAW detail toggle and resets RawDetail=true
                 Assert.True(window.SaveEditsForTests());
                 window.ProcessingVersion.SelectedIndex = 2;
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy && window.Settings.Processing == ProcessingIdentity.V3, TimeSpan.FromSeconds(60));
@@ -256,7 +246,6 @@ public sealed class ProcessingV4UiTests
                 CapturePopupIfRequested(window, "4-cam-hdr-v3.png", "RAWLAB_HDR_V4_SCREENSHOT_DIR");
                 Assert.True(window.SaveEditsForTests());
 
-                // 5. Undo restores v4 + RawDetail=false while staying in HDR mode
                 window.RunPhotoHistoryForTests(undo: true);
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy && window.Settings.Processing == ProcessingIdentity.V4, TimeSpan.FromSeconds(60));
                 Assert.False(window.RenderFailed);

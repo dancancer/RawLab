@@ -333,7 +333,6 @@ internal static class CanonicalEditRecipeChecks
               v21Json["edits"]!["film_emulsion"]!["format"]!.GetValue<string>() == "120",
             "RawLab Analog lossless pass-through preserves optical_diffusion & film_emulsion and emits schema_version 21");
 
-        // Legacy trademarked diffusion alias must also round-trip losslessly for saved edits.
         var legacyAnalogSnapshot = new Adjustments
         {
             OpticalDiffusionJson = """{"enabled":true,"family":"Black Pro-Mist","preset":"Quarter","intensity":0.85}"""
@@ -342,7 +341,6 @@ internal static class CanonicalEditRecipeChecks
         Check(legacyV21Json["edits"]!["optical_diffusion"]!["family"]!.GetValue<string>() == "Black Pro-Mist",
             "RawLab Analog lossless pass-through preserves legacy optical_diffusion family aliases");
 
-        // Semantic JSON equality: indented / reordered JSON must compare equal in AdjustmentSnapshot.SameAs.
         using var prettyDoc = System.Text.Json.JsonDocument.Parse("""
         {
           "intensity": 0.85,
@@ -354,7 +352,6 @@ internal static class CanonicalEditRecipeChecks
         var prettySnapshot = analogSnapshot with { OpticalDiffusion = prettyDoc.RootElement.Clone() };
         Check(analogSnapshot.SameAs(prettySnapshot), "AdjustmentSnapshot.SameAs ignores whitespace and key order for Analog JSON");
 
-        // Explicit JSON null decodes to null; non-object Analog JSON fails eagerly in FromSnapshot.
         using var nullDoc = System.Text.Json.JsonDocument.Parse("null");
         var nullRestored = Adjustments.FromSnapshot(analogSnapshot with { OpticalDiffusion = nullDoc.RootElement.Clone() });
         Check(nullRestored.OpticalDiffusionJson == null, "Explicit JSON null opticalDiffusion decodes cleanly to null");
@@ -366,7 +363,6 @@ internal static class CanonicalEditRecipeChecks
         catch (System.IO.InvalidDataException) { rejectedBadAnalog = true; }
         Check(rejectedBadAnalog, "Adjustments.FromSnapshot eagerly rejects non-object Analog JSON");
 
-        // Typed AnalogSettings round-trip: preserves all 9 valid v21 formats, iso=0.0, and unknown keys.
         using var extFilmDoc = System.Text.Json.JsonDocument.Parse("""
             {"enabled":true,"stock":"500T","format":"6x7","strength":0.8,"grain":{"enabled":true,"iso":0.0},"future_field":"keep"}
             """);
@@ -378,7 +374,6 @@ internal static class CanonicalEditRecipeChecks
               roundTrippedFilm.GetProperty("future_field").GetString() == "keep",
             "FilmEmulsionSettings.ToJsonElement preserves unknown fields and extended formats");
 
-        // EditorAdjustmentRules Looks group modification + reset symmetry with Analog.
         var editId = new OriginalIdentity("sample.ARW", 1234, 5678, 5678);
         var analogEdit = new SavedEdit(editId, analogSnapshot, null);
         var looksScope = new EditorResetScope(EditorResetKind.Group, EditorAdjustmentGroup.Looks);
@@ -392,7 +387,6 @@ internal static class CanonicalEditRecipeChecks
               !EditorAdjustmentRules.IsModified(looksScope, resetCand.Candidate, analogAvailable: true),
             "Resetting Looks group clears OpticalDiffusion and FilmEmulsion cleanly");
 
-        // Toggling default Analog settings on then off normalizes back to null while preserving unknown keys.
         var enabledDiffEl = (OpticalDiffusionSettings.Default with { Enabled = true }).ToNormalizedJsonElement();
         Check(enabledDiffEl.HasValue, "Enabled OpticalDiffusion serializes to non-null JSON");
         var toggledOffDiff = OpticalDiffusionSettings.FromJson(enabledDiffEl) with { Enabled = false };

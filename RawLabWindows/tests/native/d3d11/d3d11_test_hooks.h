@@ -29,4 +29,4 @@ inline void createDevice(Microsoft::WRL::ComPtr<ID3D11Device>& device,
         D3D11_SDK_VERSION, &device, nullptr, &context)))
         throw std::runtime_error("WARP device creation failed");
 }
-} // namespace sony2fuji::d3d11_test
+}

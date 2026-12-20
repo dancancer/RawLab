@@ -52,7 +52,6 @@ int main() {
             for (int i = 0; i < 24; ++i) held.push_back(device->allocate(kNineMiBFloats));
             held.clear();
         }
-        // 调用结束只按最近调用峰值保留，下一次同样的分块调用不再新建缓冲；渲染结束才收回到 64 MiB。
         const size_t retained = d3d11_test::idleFilterFloats;
         require(retained > kFixedIdleFloats && retained <= 24 * kNineMiBFloats,
             "C21: D3D11 idle pool exceeds the recent call peak after context release");

@@ -57,7 +57,6 @@ class RumUsageAnalyticsTransportTest {
         assertTrue(transport.awaitIdle(5_000))
     }
 
-    // x86_64 缺 librum-native-core.so 一类的失败：只让本进程不可用，不崩溃、不改写同意值
     @Test
     fun nativeStartFailureMarksUsageUnavailableWithoutTouchingConsent() {
         val sdk = RecordingRumSDKClient(startFailure = UnsatisfiedLinkError("dlopen failed: librum-native-core.so"))

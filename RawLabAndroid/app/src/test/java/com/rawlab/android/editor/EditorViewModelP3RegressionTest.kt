@@ -24,7 +24,6 @@ class EditorViewModelP3RegressionTest {
                     harness.app.getSharedPreferencesThreadCalls.none { (_, thread) -> thread == "test-vm-main" },
                 )
                 val vm = EditorViewModel(harness.app, harness.createDependencies())
-                // Constructing EditorViewModel must not eagerly call getSharedPreferences on the main thread.
                 assertTrue(
                     "Unexpected eager main-thread getSharedPreferences during VM construction: ${harness.app.getSharedPreferencesThreadCalls}",
                     harness.app.getSharedPreferencesThreadCalls.none { (_, thread) -> thread == "test-vm-main" },
@@ -76,29 +75,24 @@ class EditorViewModelP3RegressionTest {
         assertEquals(6, manifest.pendingCount())
         assertFalse(manifest.isReleased())
 
-        // 1. One fewer participant (5 of 6) must NOT close storage.
         val five = participants.take(5)
         five.forEach { assertFalse(manifest.release(it)) }
         assertEquals(1, manifest.pendingCount())
         assertEquals(0, closes.get())
 
-        // 2. Duplicate release of an already-released participant (total 6 calls, still 1 missing) must NOT close storage!
         assertFalse(manifest.release(five.first()))
         assertEquals(1, manifest.pendingCount())
         assertEquals(0, closes.get())
 
-        // 3. Unknown participant must be ignored.
         assertFalse(manifest.release("unknownQueue"))
         assertEquals(0, closes.get())
 
-        // 4. Releasing the 6th unique participant closes storage exactly once.
         val last = participants.last()
         assertTrue(manifest.release(last))
         assertEquals(0, manifest.pendingCount())
         assertTrue(manifest.isReleased())
         assertEquals(1, closes.get())
 
-        // 5. One more trigger after release must NOT close storage a second time.
         assertFalse(manifest.release(last))
         assertFalse(manifest.release(five.first()))
         assertEquals(1, closes.get())
@@ -149,16 +143,12 @@ class EditorViewModelP3RegressionTest {
                 harness.onMain { model.importPhoto(uriA) }
                 harness.awaitState(model) { it.canExport }
 
-                // Start an interactive slider drag on photo A.
                 harness.onMain { model.edit(model.state.value.edits.copy(exposure = 0.4f), interactive = true) }
                 harness.awaitState(model) { !it.rendering }
 
-                // Start switching to photo B (still importing, so acceptSource(B) hasn't run yet).
                 harness.onMain { model.importPhoto(uriB) }
                 assertTrue(enteredB.await(5, TimeUnit.SECONDS))
 
-                // If anything tries to begin an interactive adjustment for photo B against A's active interaction,
-                // EditorAdjustmentHistory.begin() must reject with PhotoChangedException, never fake SAVED.
                 val photoB = com.rawlab.android.photo.ImportedPhoto(uriB, "p3_33_b.raw", File(uriB.path!!))
                 val historyField = EditorViewModel::class.java.getDeclaredField("adjustmentHistory").apply { isAccessible = true }
                 val history = historyField.get(model) as EditorAdjustmentHistory

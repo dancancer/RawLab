@@ -296,7 +296,6 @@ public sealed class XmpImportChecks
                 lookDir,
                 validateLook: _ => new LookValidation(LookFormat.Cube, 0, true, Native.LutColorApproximateBase));
 
-            // .cube/.vlt guard against unconfirmed #RawLabCompatibility: remains enforced
             var guardEx = Assert.Throws<LookLibraryException>(() => library.ImportLook(compatCube));
             Assert.Equal(LookLibraryError.MissingReference, guardEx.Error);
 
@@ -305,7 +304,6 @@ public sealed class XmpImportChecks
                 XmpImporter.ParseReportJson(SampleEnhancedReportJson("Kodak Ektar XMP")),
                 "Kodak Ektar XMP");
 
-            // Unconfirmed XMP Enhanced Profile call rejects
             var unconfirmedEx = Assert.Throws<LookLibraryException>(() =>
                 library.ImportEnhancedProfileXmp(xmpPath, conversion, confirmed: false));
             Assert.Equal(LookLibraryError.MissingReference, unconfirmedEx.Error);
@@ -326,7 +324,6 @@ public sealed class XmpImportChecks
             Assert.Equal(8, persisted.CompatibilityMode);
             Assert.True(persisted.AppearanceUnverified);
 
-            // Fallback to dc:title and stem
             var dcXmpPath = Path.Combine(sourceDir, "FallbackStem.xmp");
             File.WriteAllBytes(dcXmpPath, xmpBytes);
             var dcConversion = new XmpEnhancedProfileConversion(
@@ -345,7 +342,6 @@ public sealed class XmpImportChecks
             var stemImported = library.ImportEnhancedProfileXmp(dcXmpPath, stemConversion, confirmed: true);
             Assert.Equal("FallbackStem", stemImported.Name);
 
-            // Zero-sidecar invariant in source directory
             var filesAfter = Directory.GetFiles(sourceDir).Select(p => Path.GetFileName(p)!).Order().ToArray();
             Assert.Equal(["CompatGuard.cube", "FallbackStem.xmp", "KodakEktar.xmp"], filesAfter);
             Assert.Equal(sourceHashBefore, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(xmpPath))));
@@ -554,10 +550,20 @@ public sealed class XmpNativeChecks
     {
         using var ms = new MemoryStream();
         using var bw = new BinaryWriter(ms);
-        const uint divisions = 2;
-        bw.Write(1u); // btt_RGBTable
-        bw.Write(1u); // version
-        bw.Write(3u); // 3D
+        const uint tableTypeRgb = 1u;
+        const uint tableVersion = 1u;
+        const uint dimensions3D = 3u;
+        const uint divisions = 2u;
+        const uint primariesSrgb = 0u;
+        const uint gammaSrgb = 1u;
+        const uint gamutClip = 0u;
+        const double minAmount = 0.0;
+        const double maxAmount = 2.0;
+        const uint flagsNone = 0u;
+
+        bw.Write(tableTypeRgb);
+        bw.Write(tableVersion);
+        bw.Write(dimensions3D);
         bw.Write(divisions);
         ushort[] nop = [0, 65535];
         for (var r = 0; r < 2; r++)
@@ -575,12 +581,12 @@ public sealed class XmpNativeChecks
                 }
             }
         }
-        bw.Write(0u); // primaries_sRGB
-        bw.Write(1u); // gamma_sRGB
-        bw.Write(0u); // gamut_Clip
-        bw.Write(0.0);
-        bw.Write(2.0);
-        bw.Write(0u);
+        bw.Write(primariesSrgb);
+        bw.Write(gammaSrgb);
+        bw.Write(gamutClip);
+        bw.Write(minAmount);
+        bw.Write(maxAmount);
+        bw.Write(flagsNone);
         return ms.ToArray();
     }
 
@@ -698,11 +704,9 @@ public sealed class XmpNativeChecks
             Assert.Equal(8, look.CompatibilityMode);
             Assert.True(look.AppearanceUnverified);
 
-            // Re-importing the managed .cube directly without compatibility must still reject
             var guardEx = Assert.Throws<LookLibraryException>(() => lookLib.ImportLook(look.Path));
             Assert.Equal(LookLibraryError.MissingReference, guardEx.Error);
 
-            // Zero-sidecar assertion
             var filesAfter = Directory.GetFiles(sourceDir).Select(p => Path.GetFileName(p)!).Order().ToArray();
             Assert.Equal(["BadXXE.xmp", "IgnoredStem.xmp", "KodakEktar.xmp", "WarmFilm.xmp"], filesAfter);
             Assert.Equal(paramHashBefore, Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(paramPath))));

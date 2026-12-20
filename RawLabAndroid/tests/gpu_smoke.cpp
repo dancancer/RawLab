@@ -254,7 +254,6 @@ int main(int argc, char** argv) {
     require(combinedGPU == render(forced, request, true), "combined grain is deterministic");
     compare(combinedCPU, render(automatic, request, true), "combined Auto uses GLES");
 
-    // Wave 3C (F12 + F10): GLES Force/Auto geometry+perspective+crop, odd-width RGB8/RGBA8 TPDF readback, BasicV3 exposure cache
     {
         Session gCpu(SONY2FUJI_GPU_OFF), gForced(SONY2FUJI_GPU_FORCE), gAuto(SONY2FUJI_GPU_AUTO);
         sony2fuji_geometry_config geomCfg{SONY2FUJI_GEOMETRY_CONFIG_VERSION, sizeof(geomCfg),
@@ -295,7 +294,6 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Wave 3D (F13): GLES C5 6-level EAW wavelet Force & Auto vs CPU parity
     {
         Session c5Cpu(SONY2FUJI_GPU_OFF), c5Force(SONY2FUJI_GPU_FORCE), c5Auto(SONY2FUJI_GPU_AUTO);
         sony2fuji_wavelet_denoise_config c5Wavelet{SONY2FUJI_WAVELET_DENOISE_CONFIG_VERSION, sizeof(c5Wavelet), 1, 40.0f, 65.0f, 75.0f};
@@ -346,7 +344,6 @@ int main(int argc, char** argv) {
     request.size_mode = SONY2FUJI_SIZE_NATIVE;
     request.output_target = SONY2FUJI_TARGET_BUFFER; request.output_format = SONY2FUJI_OUTPUT_RGBA8;
     compare(render(cpu, request, false), render(forced, request, true), "RAW combined HSL/effects/wavelet/chroma preview");
-    // 基础 RAW/代理测试不继承上面的持久化滤镜状态。
     for (Session* completed : {&cpu, &forced}) {
         sony2fuji_session_destroy(completed->value);
         completed->value = nullptr;

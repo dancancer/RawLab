@@ -184,16 +184,13 @@ class SdrHardwareBufferLifecycleTest {
             val edits = EditSettings(exposure = 0.5f)
             val work = Work.Preview(photo, edits, interactive = false, gpuMode = NativeProcessor.AUTO, preferHardwareBuffer = true)
             renderer.perform(work, RenderCancellation())
-            // Second work hits cached neutral reference (original) so only film renders again on JVM host
             renderer.perform(work, RenderCancellation())
             assertEquals(3, previewCalls)
             assertEquals(listOf(true, true, true), preferHwObserved)
 
-            // Memory trim / photo switch clears both previews AND neutral ReferenceFrame
             renderer.releaseDecodedRaster()
             assertEquals(1, releaseCacheCalls)
 
-            // Next preview must re-render BOTH neutral and film, while CPU mode forces preferHw = false
             renderer.perform(work.copy(gpuMode = NativeProcessor.CPU), RenderCancellation())
             assertEquals(5, previewCalls)
             assertEquals(listOf(true, true, true, false, false), preferHwObserved)

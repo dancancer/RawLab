@@ -108,7 +108,6 @@ class PhotoZoomTest {
         assertEquals(0.23f, req.overscanRect.y0, 0.001f)
         assertEquals(0.77f, req.overscanRect.y1, 0.001f)
 
-        // Active detail request hysteresis keeps request alive down to 0.85 * baseScale.
         val hysteresisScale = baseScale * 0.92f
         assertNull(large.detailRequest(PhotoZoom(hysteresisScale), baseLongEdge, active = false))
         assertNotNull(large.detailRequest(PhotoZoom(hysteresisScale), baseLongEdge, active = true))
@@ -117,7 +116,6 @@ class PhotoZoomTest {
     @Test fun detailTileDstRectUsesUnclippedFullImageGeometryAndPreservesAspectRatio() {
         val portrait = PhotoViewport(6000f, 4000f, 1080f, 2000f)
 
-        // Partial zoom: horizontally overflows viewport while vertically letterboxed.
         val partialZoom = PhotoZoom(0.35f)
         val partialFull = photoFullImageRect(portrait, partialZoom)
         assertEquals(PhotoImageRect(-510f, 300f, 1590f, 1700f), partialFull)
@@ -138,7 +136,6 @@ class PhotoZoomTest {
         assertEquals(717, dst10.width)
         assertEquals(717, dst10.height)
 
-        // 100% zoom with pan: both axes overflow viewport.
         val pannedZoom = PhotoZoom(1.0f, 120f, -80f)
         val pannedFull = photoFullImageRect(portrait, pannedZoom)
         assertEquals(6000f, pannedFull.width, 0.001f)
@@ -150,7 +147,6 @@ class PhotoZoomTest {
         assertEquals(1024, centerDst.width)
         assertEquals(1024, centerDst.height)
 
-        // Off-screen tile returns null.
         val offscreenTile = NormalizedRect(0f, 0f, 1024f / 6000f, 1024f / 4000f)
         assertNull(detailTileDstRect(pannedFull, offscreenTile, portrait.width, portrait.height))
     }

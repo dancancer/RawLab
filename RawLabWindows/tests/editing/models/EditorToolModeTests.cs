@@ -222,7 +222,6 @@ public sealed class EditorToolModeTests
         Assert.True(EditorAdjustmentRules.IsModified(halationScope, saved));
         Assert.True(EditorAdjustmentRules.IsModified(bloomScope, saved));
 
-        // Resetting Grain leaves Halation and Bloom untouched
         var afterGrain = EditorAdjustmentRules.PrepareReset(grainScope, saved);
         Assert.Equal(EditorResetStatus.Ready, afterGrain.Status);
         Assert.False(EditorAdjustmentRules.IsModified(grainScope, afterGrain.Candidate!));
@@ -231,28 +230,24 @@ public sealed class EditorToolModeTests
         Assert.Equal(45, afterGrain.Candidate!.Settings.FilmOptics!.HalationAmount);
         Assert.Equal(25, afterGrain.Candidate!.Settings.FilmOptics!.BloomAmount);
 
-        // Resetting Halation leaves Bloom untouched
         var afterHalation = EditorAdjustmentRules.PrepareReset(halationScope, afterGrain.Candidate!);
         Assert.Equal(EditorResetStatus.Ready, afterHalation.Status);
         Assert.False(EditorAdjustmentRules.IsModified(halationScope, afterHalation.Candidate!));
         Assert.True(EditorAdjustmentRules.IsModified(bloomScope, afterHalation.Candidate!));
         Assert.Equal(25, afterHalation.Candidate!.Settings.FilmOptics!.BloomAmount);
 
-        // Resetting Bloom clears remaining FilmOptics and Effects group modification
         var afterBloom = EditorAdjustmentRules.PrepareReset(bloomScope, afterHalation.Candidate!);
         Assert.Equal(EditorResetStatus.Ready, afterBloom.Status);
         Assert.Null(afterBloom.Candidate!.Settings.FilmOptics);
         Assert.False(EditorAdjustmentRules.IsModified(bloomScope, afterBloom.Candidate!));
         Assert.False(EditorAdjustmentRules.IsModified(effectsGroupScope, afterBloom.Candidate!));
 
-        // Effects group reset clears Grain + Halation + Bloom together
         var groupReset = EditorAdjustmentRules.PrepareReset(effectsGroupScope, saved);
         Assert.Equal(EditorResetStatus.Ready, groupReset.Status);
         Assert.True(groupReset.RequiresConfirmation);
         Assert.Null(groupReset.Candidate!.Settings.FilmOptics);
         Assert.False(EditorAdjustmentRules.IsModified(effectsGroupScope, groupReset.Candidate!));
 
-        // HDR editing disables Halation/Bloom modification and preserves dormant SDR FilmOptics
         adj.HDR = new HDRSettings { Mode = HDRMode.Hdr };
         Assert.True(adj.IsPhotoEffectToolDefault(PhotoEffectTool.Halation));
         Assert.True(adj.IsPhotoEffectToolDefault(PhotoEffectTool.Bloom));

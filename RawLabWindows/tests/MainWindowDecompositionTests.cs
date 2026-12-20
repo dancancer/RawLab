@@ -94,7 +94,6 @@ public sealed class MainWindowDecompositionTests
             var saveTimerStopped = false;
             var saveQueued = false;
 
-            // Begin edit gesture, mutate exposure, then cancel -> reverts cleanly
             controller.BeginEditGesture(
                 transformActive: false,
                 cancelPreviousGesture: () => { },
@@ -116,7 +115,7 @@ public sealed class MainWindowDecompositionTests
 
             Assert.True(noticeCleared);
             Assert.True(saveTimerStopped);
-            Assert.False(saveQueued); // interacting == true defers save
+            Assert.False(saveQueued);
             Assert.True(controller.EditDirty);
 
             var refreshed = false;
@@ -136,7 +135,6 @@ public sealed class MainWindowDecompositionTests
             Assert.False(controller.EditDirty);
             Assert.Equal(0.4, controller.Settings[Parameter.Exposure], precision: 6);
 
-            // Commit an edit synchronously -> EditDirty clears and disk state updates
             controller.Settings.Set(Parameter.Exposure, 0.85);
             controller.MarkEdited(false, () => { }, () => { }, () => { }, () => { }, () => { }, () => { });
             var savedOk = controller.SaveEditsSync(
@@ -152,7 +150,6 @@ public sealed class MainWindowDecompositionTests
             Assert.False(controller.EditDirty);
             Assert.Equal(0.85, store.ReadState(photo).Edit!.Settings.Restore()[Parameter.Exposure], precision: 6);
 
-            // External edits change while clean -> AutoReload
             var ext1 = new Adjustments { ExposureMode = 2 };
             ext1.Set(Parameter.Exposure, 1.35);
             var disk1 = new PhotoEditState(identity, new SavedEdit(identity, ext1.Capture(), null));
@@ -164,7 +161,6 @@ public sealed class MainWindowDecompositionTests
             Assert.False(cleanReload.BannerState.Visible);
             Assert.NotNull(cleanReload.AdoptedRecord);
 
-            // External edits change while manual draft dirty -> shows banner and keeps draft
             controller.Settings.Set(Parameter.Exposure, -0.5);
             controller.MarkEdited(false, () => { }, () => { }, () => { }, () => { }, () => { }, () => { });
             var ext2 = new Adjustments { ExposureMode = 2 };
@@ -180,7 +176,6 @@ public sealed class MainWindowDecompositionTests
             controller.KeepManualDraftOnExternalUpdate();
             Assert.False(controller.Persistence.ExternalReloadBanner.Visible);
 
-            // IsolatePaths rebinds store cleanly
             var paths2 = AppPaths.CreateIsolated(Path.Combine(root, "p2"));
             Directory.CreateDirectory(paths2.Root);
             File.WriteAllText(paths2.UsageSettingsPath, "{\"Enabled\":false}");
@@ -234,7 +229,6 @@ public sealed class MainWindowDecompositionTests
         };
         preview.ClippingOverlay = (resultBitmap, maskBitmap);
 
-        // Normal viewing without inspection overlay must pass through W5.0 DisplayImage directly
         var normalDisplays = preview.ResolveViewingFrameDisplays(
             hasFile: true,
             isClosing: false,
@@ -252,9 +246,8 @@ public sealed class MainWindowDecompositionTests
         Assert.Same(neutralDisplaySource, normalDisplays.ComparisonDisplay);
         Assert.Same(maskBitmap, normalDisplays.ResultClipping);
         Assert.Same(maskBitmap, normalDisplays.NeutralClipping);
-        Assert.Null(preview.OpeningPreview); // cleared once result != null
+        Assert.Null(preview.OpeningPreview);
 
-        // Inspection overlay active must route through overlay generator (BitmapSource path)
         var overlayDisplays = preview.ResolveViewingFrameDisplays(
             hasFile: true,
             isClosing: false,
@@ -269,7 +262,6 @@ public sealed class MainWindowDecompositionTests
 
         Assert.Same(overlayBitmap, overlayDisplays.ResultDisplay);
 
-        // Sharpen mask preview overrides result display and suppresses clipping overlay
         preview.SharpenMaskPreviewActive = true;
         preview.SharpenMaskOverlay = (resultBitmap, sharpenBitmap, 1.5, 40.0);
         var sharpenDisplays = preview.ResolveViewingFrameDisplays(
@@ -288,7 +280,6 @@ public sealed class MainWindowDecompositionTests
         Assert.Null(sharpenDisplays.ResultClipping);
         Assert.False(sharpenDisplays.NeedSharpenMaskRefresh);
 
-        // New source reset clears result, neutral, overlays, and restores 2000 default edge
         preview.ResetForNewSource(placeholder);
         Assert.Null(preview.Result);
         Assert.Null(preview.NeutralResult);
@@ -296,7 +287,6 @@ public sealed class MainWindowDecompositionTests
         Assert.Equal(2000, preview.PreviewLongEdge);
         Assert.False(preview.SharpenMaskPreviewActive);
 
-        // Dispose must be idempotent across FinishClose() and Window.Closed
         preview.Dispose();
         preview.Dispose();
         preview.InvalidateHDRFalseColor();
@@ -329,7 +319,6 @@ public sealed class MainWindowDecompositionTests
             Assert.Equal(EditorToolMode.Parameter, inspector.ToolMode);
             Assert.Equal(EditorAdjustmentGroup.Light, inspector.ExpandedGroup);
 
-            // Quick preset active -> EndTransformToolState keeps Looks group expanded
             inspector.QuickPresetsVisible = true;
             inspector.QuickPreset = new QuickPresetState(QuickPresetPhase.Preparing);
             inspector.TransferPreparing = true;
@@ -344,7 +333,6 @@ public sealed class MainWindowDecompositionTests
             Assert.False(inspector.TransferPreparing);
             Assert.Equal(QuickPresetPhase.Idle, inspector.QuickPreset.Phase);
 
-            // Film filtering & recent look recording
             var fakeLut = Path.Combine(root, "CustomFilm.cube");
             File.WriteAllText(fakeLut, "# test lut");
             inspector.Films.Add(new FilmEntry("中性", null, null));
@@ -357,7 +345,6 @@ public sealed class MainWindowDecompositionTests
             inspector.RecordRecentLook(null, fakeLut);
             Assert.Contains(fakeLut, inspector.RecentLooks.IDs);
 
-            // HDR active look title & non-100% strength suffix in InspectorLook footer
             var hdrNeutral = new Adjustments { HDR = new HDRSettings { Mode = HDRMode.Hdr } };
             Assert.Equal(Loc.Text("中性"), inspector.LookTitle(hdrNeutral, fakeLut));
             Assert.Equal(Loc.Text("中性"), inspector.InspectorLookTitle(hdrNeutral, fakeLut));
@@ -412,7 +399,6 @@ public sealed class MainWindowDecompositionTests
         Assert.Equal(1, inspectionRefreshed);
         Assert.Empty(deactivated);
 
-        // Switching to WhiteBalance must deactivate HslTarget first
         canvas.ActivateCanvasProbe(
             CanvasProbeMode.WhiteBalance,
             mode => deactivated.Add(mode),
@@ -423,12 +409,10 @@ public sealed class MainWindowDecompositionTests
         Assert.False(canvas.CanvasProbes.IsHslTarget);
         Assert.Equal([CanvasProbeMode.HslTarget], deactivated);
 
-        // Escape consumes active probe
         Assert.True(canvas.TryHandleCanvasProbeEscape(mode => deactivated.Add(mode)));
         Assert.Equal(CanvasProbeMode.None, canvas.CanvasProbes.ActiveMode);
         Assert.False(canvas.TryHandleCanvasProbeEscape(mode => deactivated.Add(mode)));
 
-        // EffectiveInspectionSourceSize honors SourceNativeSize without native P/Invoke and returns null without source/result
         Assert.Null(canvas.EffectiveInspectionSourceSize(null, new Adjustments()));
         canvas.SourceNativeSize = (4000, 3000);
         Assert.Equal((4000, 3000), canvas.EffectiveInspectionSourceSize(null, new Adjustments()));
@@ -480,7 +464,6 @@ public sealed class MainWindowDecompositionTests
             Assert.Equal(260, workspace.WorkspaceLayout.LibraryWidth);
             Assert.Equal(320, workspace.WorkspaceLayout.InspectorWidth);
 
-            // Compact width does not overwrite persisted widths
             workspace.SaveWorkspaceWidth(900, libraryPane: true, columnWidth: 180);
             Assert.Equal(260, workspace.WorkspaceLayout.LibraryWidth);
 
@@ -547,7 +530,6 @@ public sealed class MainWindowDecompositionTests
         }
         Assert.True(checkedHandlers >= 170, $"Expected >= 170 XAML event handlers, verified {checkedHandlers}");
 
-        // Verify critical test seams and controller-backed properties/methods on MainWindow
         var requiredMembers = new[]
         {
             "Paths", "EditStoreInstance", "BatchJournalInstance", "PresetStoreInstance", "LibraryInstance",
@@ -588,7 +570,6 @@ public sealed class MainWindowDecompositionTests
             Assert.True(members.Contains(member), $"Required MainWindow seam/member '{member}' is missing.");
         }
 
-        // Verify all 6 controller types exist under RawLab.Windows
         var assembly = mainWindowType.Assembly;
         foreach (var controllerName in new[]
         {
@@ -603,7 +584,6 @@ public sealed class MainWindowDecompositionTests
             Assert.NotNull(assembly.GetType(controllerName));
         }
 
-        // Verify LocalMaskToolButton & SpotHealToolButton host 18x18 Grid with EditorIcon + AdjustmentRing
         foreach (var (buttonName, ringName, iconKind, automationId) in new[]
         {
             ("LocalMaskToolButton", "LocalMaskToolRing", "LocalMask", "tool.localMasks"),
@@ -619,13 +599,11 @@ public sealed class MainWindowDecompositionTests
             Assert.Contains(grid.Elements(), e => e.Name.LocalName == "EditorIcon" && (string?)e.Attribute("Kind") == iconKind);
         }
 
-        // Verify clickable InspectorLookButton footer preserves InspectorLook element
         var lookBtn = doc.Descendants().Single(e => (string?)e.Attribute(xNs + "Name") == "InspectorLookButton");
         Assert.Equal("InspectorLookClicked", (string?)lookBtn.Attribute("Click"));
         Assert.Equal("inspector.activeLook", (string?)lookBtn.Attributes().Single(a => a.Name.LocalName is "AutomationProperties.AutomationId" or "AutomationId"));
         Assert.Contains(lookBtn.Descendants(), e => (string?)e.Attribute(xNs + "Name") == "InspectorLook");
 
-        // Verify GroupsHeaderBar hosts Groups alongside top-right InspectorExpansionModeButton, and LocalMaskToolButton + SpotHealToolButton live inside Tools under the unified Local category
         var dockHeader = doc.Descendants().Single(e => (string?)e.Attribute(xNs + "Name") == "DockHeader");
         var groupsHeaderBar = dockHeader.Elements().Single(e => (string?)e.Attribute(xNs + "Name") == "GroupsHeaderBar");
         Assert.Contains(groupsHeaderBar.Descendants(), e => (string?)e.Attribute(xNs + "Name") == "Groups");
@@ -634,7 +612,6 @@ public sealed class MainWindowDecompositionTests
         Assert.Contains(toolsPanel.Elements(), e => (string?)e.Attribute(xNs + "Name") == "LocalMaskToolButton");
         Assert.Contains(toolsPanel.Elements(), e => (string?)e.Attribute(xNs + "Name") == "SpotHealToolButton");
 
-        // Verify EditorIcon.Shapes contains distinct LocalMask, SpotHeal, Halation & Bloom geometries
         var shapesField = typeof(EditorIcon).GetField("Shapes", BindingFlags.NonPublic | BindingFlags.Static);
         Assert.NotNull(shapesField);
         var shapes = (System.Collections.IDictionary)shapesField!.GetValue(null)!;
@@ -729,8 +706,6 @@ public sealed class MainWindowDecompositionTests
             Assert.Contains("editPersistence", report.RecentErrorsJson, StringComparison.Ordinal);
             Assert.Contains("repairLegacyNormalX3fOnOpen", report.RecentErrorsJson, StringComparison.Ordinal);
 
-            // External edits notification while disk still holds the un-repaired legacy record must neither
-            // resurrect stale X3F flags nor raise a spurious reload banner (clean or with unsaved manual draft).
             var rawUnrepairedOnDisk = seedStore.ReadState(x3fPath);
             var cleanNoop = controller.EvaluateExternalEditsRecord(
                 rawUnrepairedOnDisk,
@@ -750,8 +725,6 @@ public sealed class MainWindowDecompositionTests
             Assert.Equal(ExternalReloadAction.None, dirtyNoop.Action);
             Assert.False(dirtyNoop.BannerState.Visible);
 
-            // Genuine external exposure change on a still-broken legacy X3F record reloads exposure
-            // while keeping AIDenoiseEnabled and Lens switches repaired in memory.
             var externalBroken = broken.Clone();
             externalBroken.Set(Parameter.Exposure, 0.25);
             var externalBrokenRecord = new PhotoEditState(identity, new SavedEdit(identity, externalBroken.Capture(), null));

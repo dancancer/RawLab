@@ -128,7 +128,6 @@ public sealed class AgentTests
                 return Task.FromResult(true);
             }
 
-            // 1. OfflineOnly blocks cloud provider before consent dialog
             var cloudOfflineErr = await Assert.ThrowsAsync<AgentVlmClientException>(() =>
                 orchestrator.RunAsync(
                     "brighten",
@@ -145,7 +144,6 @@ public sealed class AgentTests
             Assert.Equal(AgentVlmFailureKind.OfflineModeBlocksCloud, cloudOfflineErr.Kind);
             Assert.Equal(0, consentPrompted);
 
-            // 2. Non-loopback host rejected for OfflineLocal
             var nonLoopbackErr = await Assert.ThrowsAsync<AgentVlmClientException>(() =>
                 orchestrator.RunAsync(
                     "brighten",
@@ -162,7 +160,6 @@ public sealed class AgentTests
             Assert.Equal(AgentVlmFailureKind.OfflineProviderRequiresLoopback, nonLoopbackErr.Kind);
             Assert.Equal(0, consentPrompted);
 
-            // 3. Missing API key rejected BEFORE cloud upload consent modal
             var missingKeyErr = await Assert.ThrowsAsync<AgentVlmClientException>(() =>
                 orchestrator.RunAsync(
                     "brighten",
@@ -232,28 +229,23 @@ public sealed class AgentTests
                 AutoTakeoverDecisionForTesting = true
             };
 
-            // Start external takeover
             await controller.RequestTakeoverApprovalIfNeededAsync("ext-1", AgentSessionSourceKind.Mcp, "MCP Client");
             Assert.True(controller.IsTakeoverLocked);
 
-            // Second external session throws Busy (-32015)
             var busyExt = await Assert.ThrowsAsync<AgentRpcException>(() =>
                 controller.RequestTakeoverApprovalIfNeededAsync("ext-2", AgentSessionSourceKind.Cli, "CLI"));
             Assert.Equal(AgentIpcErrorCode.Busy, busyExt.Code);
 
-            // Native assistant throws Busy (-32015)
             var busyNative = Assert.Throws<AgentRpcException>(() =>
                 controller.BeginNativeAssistantSession("asst-1", "Assistant"));
             Assert.Equal(AgentIpcErrorCode.Busy, busyNative.Code);
 
-            // Stop active takeover immediately revokes session
             controller.StopActiveTakeover();
             Assert.False(controller.IsTakeoverLocked);
             Assert.True(controller.IsSessionRevoked("ext-1"));
             var revoked = Assert.Throws<AgentRpcException>(() => controller.ThrowIfRevoked("ext-1"));
             Assert.Equal(AgentIpcErrorCode.UserRevoked, revoked.Code);
 
-            // Denied first-takeover modal also records UserRevoked
             controller.AutoTakeoverDecisionForTesting = false;
             var denied = await Assert.ThrowsAsync<AgentRpcException>(() =>
                 controller.RequestTakeoverApprovalIfNeededAsync("ext-denied", AgentSessionSourceKind.Mcp, "Denied"));
@@ -300,7 +292,6 @@ public sealed class AgentTests
             using var reader = new StreamReader(client, new UTF8Encoding(false), leaveOpen: true);
             await using var writer = new StreamWriter(client, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
 
-            // 1. Missing token fails with -32011 permission_denied + error.data.reason
             await writer.WriteLineAsync(JsonSerializer.Serialize(new
             {
                 jsonrpc = "2.0",
@@ -314,7 +305,6 @@ public sealed class AgentTests
             Assert.Equal("permission_denied", unauthErr.GetProperty("data").GetProperty("reason").GetString());
             Assert.Equal("win-e2e-01", unauthErr.GetProperty("data").GetProperty("window_id").GetString());
 
-            // 2. Disabled external takeover also rejects with -32011 permission_denied
             settings.IpcTakeoverEnabled = false;
             await writer.WriteLineAsync(JsonSerializer.Serialize(new
             {
@@ -328,7 +318,6 @@ public sealed class AgentTests
             Assert.Equal("permission_denied", disabledResp.GetProperty("error").GetProperty("data").GetProperty("reason").GetString());
             settings.IpcTakeoverEnabled = true;
 
-            // 2. Valid _auth token succeeds for capabilities, get_state, apply_edits, render_preview, get_scopes, release
             await writer.WriteLineAsync(JsonSerializer.Serialize(new
             {
                 jsonrpc = "2.0",
@@ -379,7 +368,6 @@ public sealed class AgentTests
         }
     }
 
-    // 与 lutools / Mac 消费同一份 Shared/fixtures/agent-scope-metrics-v1.json，逐字段比对 get_scopes 输出。
     [Fact]
     [Trait("Category", "Native")]
     [Trait("Suite", "default")]
@@ -482,7 +470,6 @@ public sealed class AgentTests
         }
     }
 
-    // 前一个探针取样失败（坐标非有限）被跳过后，线上 anchor_index 仍是调用方的原始下标，而不是核心看到的压缩下标。
     [Fact]
     [Trait("Category", "Native")]
     [Trait("Suite", "default")]
@@ -493,7 +480,6 @@ public sealed class AgentTests
         var rgba = new byte[size * size * 4];
         for (var i = 0; i < rgba.Length; i += 4)
         {
-            // HSB 约 25°/35%/65%：在肤色门限内
             rgba[i] = 166;
             rgba[i + 1] = 132;
             rgba[i + 2] = 108;
@@ -555,7 +541,7 @@ public sealed class AgentTests
     public void ScopeProbe_UsesCanonicalCoreRadiusAndLuma()
     {
         Assert.True(Native.IsNativeLibraryAvailable(), "Native sony2fuji.dll must be loadable for probe sampling.");
-        const int size = 401; // round(0.015 * 401) = 6 -> 13x13 = 169 samples (vs 3x3 = 9)
+        const int size = 401;
         var rgba = new byte[size * size * 4];
         for (var y = 0; y < size; y++)
         {
@@ -742,7 +728,6 @@ public sealed class AgentTests
                 }
             }
 
-            // Also verify orchestrator executes convergence pass max=1 cleanly when anomaly present
             var vlm = new MockScriptedVlmClient(
             [
                 new AgentVlmPlannerResponse("Step 1 brighten", new Dictionary<string, object?> { ["light.exposure"] = 0.5 }, "diff", Done: false),

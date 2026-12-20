@@ -38,7 +38,6 @@ public sealed class InspectionSuiteTests
         Assert.True(session.HandleEscape());
         Assert.Equal(InspectionOverlayMode.None, session.Overlay);
 
-        // Zero CanonicalEditRecipe pollution
         var settings = new Adjustments
         {
             Geometry = new GeometrySettings(0.1, 0.1, 0.8, 0.8, QuarterTurns: 1),
@@ -79,7 +78,6 @@ public sealed class InspectionSuiteTests
         Assert.Equal(0.0, gray.SaturationPct, 3);
         Assert.InRange(gray.Luminance, 128.0 / 255.0 - 1e-4, 128.0 / 255.0 + 1e-4);
 
-        // 3x3 BGRA32 box sampling: left half (100,100,100), right half (200,100,50)
         const int w = 4, h = 4, stride = w * 4;
         var buf = new byte[stride * h];
         for (var y = 0; y < h; y++)
@@ -231,7 +229,6 @@ public sealed class InspectionSuiteTests
                 Assert.Equal((byte)128, graySample.Value.G);
                 Assert.Equal((byte)128, graySample.Value.B);
             }
-            // Source bitmap & export bytes remain untouched
             Assert.Equal(baselinePng, EncodePng(source));
             Assert.Equal(baselineJpeg, EncodeJpeg(source));
         }
@@ -418,7 +415,6 @@ public sealed class InspectionSuiteTests
         Assert.True(firstStarted.Wait(TimeSpan.FromSeconds(5)));
         Assert.True(controller.FocusPointLoading);
 
-        // Simulate photo switch before photoA completes
         currentFile = "photoB.dng";
         currentOpenRev = 2;
         controller.ResetForNewSource();
@@ -441,11 +437,9 @@ public sealed class InspectionSuiteTests
             Thread.Sleep(10);
         }
 
-        // Stale completion for photoA must be discarded
         Assert.Null(controller.CachedFocusPointInfo);
         Assert.Equal(-1, controller.CachedFocusPointOpenRevision);
 
-        // Now inspect photoB cleanly
         controller.Inspection.FocusPointOverlayEnabled = true;
         controller.RequestFocusPointInspection(
             file: "photoB.dng",
@@ -486,12 +480,10 @@ public sealed class InspectionSuiteTests
         Assert.Equal(FocusPointStatus.ManualFocus, controller.FocusPointUnavailableStatus("photoB.dng", 2, dummyResult, settings, null));
         Assert.Null(controller.ActiveFocusPointProjection("photoB.dng", 2, dummyResult, settings, null));
 
-        // Hidden under InspectionOverlayMode
         controller.Inspection.SelectOverlay(InspectionOverlayMode.NeutralGray50);
         Assert.Null(controller.FocusPointUnavailableStatus("photoB.dng", 2, dummyResult, settings, null));
         controller.Inspection.SelectOverlay(InspectionOverlayMode.None);
 
-        // Memory pressure clearing drops cached info
         controller.ClearFocusPointCache();
         Assert.Null(controller.CachedFocusPointInfo);
         Assert.Equal(-1, controller.CachedFocusPointOpenRevision);
@@ -553,12 +545,10 @@ public sealed class InspectionSuiteTests
         canvas.InspectionOverlayActive = false;
         Assert.True(canvas.InspectionDrawingForTests!.Children.Count > 0);
 
-        // Point-only reticle renders cleanly when visible
         canvas.SetFocusPointProjection(new FocusPointProjection(
             Visible: true, HasBox: false, NormX: 0.4, NormY: 0.6, OutputWidth: 400, OutputHeight: 300));
         Assert.True(canvas.InspectionDrawingForTests!.Children.Count > 0);
 
-        // Invisible projection renders nothing
         canvas.SetFocusPointProjection(boxProjection with { Visible = false });
         Assert.True(canvas.InspectionDrawingForTests == null || canvas.InspectionDrawingForTests.Children.Count == 0);
     }
@@ -601,7 +591,6 @@ public sealed class InspectionSuiteTests
             Assert.False(pngInfo.Available);
             Assert.Equal(FocusPointStatus.NotRaw, pngInfo.Status);
 
-            // Geometry projection parity
             var idProj = InspectionNative.ProjectFocusPoint(afInfo, new GeometrySettings());
             Assert.NotNull(idProj);
             Assert.True(idProj!.Value.Visible);

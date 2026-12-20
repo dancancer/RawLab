@@ -11,8 +11,6 @@ static class PreviewFallbackChecks
 
     public static void Run()
     {
-        // Non-fatal preview decode/render exceptions must degrade cleanly instead of
-        // leaking past narrow catch whitelists into the exit modal dialog.
         Check(PreviewFallback.ShouldDegrade(new OverflowException("Integer overflow in buffer size")),
             "OverflowException must be handled via preview degradation fallback");
         Check(PreviewFallback.ShouldDegrade(new ObjectDisposedException("NativeSession")),
@@ -37,8 +35,6 @@ static class PreviewFallbackChecks
         Check(!PreviewFallback.IsFileIdentityFailure(new OutOfMemoryException()),
             "Fatal OOM must not be masked as a file-identity read error");
 
-        // Embedded preview fallback must catch OverflowException/ObjectDisposedException/FormatException
-        // and invoke logging callback, returning fallback (null, 0, 0).
         Exception? recordedFallback = null;
         var embeddedFallbackCount = 0;
         var sentinel = ("placeholder", 0, 0);
@@ -60,7 +56,6 @@ static class PreviewFallbackChecks
         }
         Check(embeddedFallbackCount == 4, "Each embedded decode exception invoked fallback once");
 
-        // Fatal OOM propagates instead of returning degraded fallback.
         var oomPropagated = false;
         try
         {
@@ -72,8 +67,6 @@ static class PreviewFallbackChecks
         }
         Check(oomPropagated, "ExecuteEmbedded propagates fatal OutOfMemoryException");
 
-        // Main preview degradation keeps prior image / embedded placeholder, disables exact export,
-        // keeps retry recoverable, and exposes visible failure message.
         var afterResultOverflow = PreviewFallback.DegradeMainPreview(
             new OverflowException("Preview overflow at 6000x4000"),
             hasPreviousResult: true,
@@ -101,16 +94,12 @@ static class PreviewFallbackChecks
               PreviewFallback.ShouldShowOpeningPlaceholderOnNeutral(renderFailed: false),
             "Failed render does not expose opening placeholder on comparison neutral canvas");
 
-        // Current render ticket failure must still degrade cleanly when
-        // CurrentViewSource becomes null (deleted / Win32Exception) or replaced (!SameFile) mid-render.
         Check(PreviewFallback.ResolveMainPreviewDisposition(
                 current: true, sameOpenFile: true, sameRenderInputs: false, sameSource: false,
                 previewDeferred: false, aiRunning: false, alreadyFailed: false, hasFailure: true) ==
               MainPreviewDisposition.DegradeWithError,
             "Current ticket error with missing/replaced source must still degrade instead of stalling in Developing");
 
-        // When render returns without failure but CurrentViewSource disappeared or changed (!SameFile),
-        // Pump must not publish stale pixels AND must transition out of Developing into failed/unupdated state.
         Check(PreviewFallback.ResolveMainPreviewDisposition(
                 current: true, sameOpenFile: true, sameRenderInputs: false, sameSource: false,
                 previewDeferred: false, aiRunning: false, alreadyFailed: false, hasFailure: false) ==

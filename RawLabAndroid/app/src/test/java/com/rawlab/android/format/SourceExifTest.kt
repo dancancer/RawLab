@@ -14,7 +14,6 @@ class SourceExifTest {
         val file = java.io.File.createTempFile("rawlab-source-exif", ".tif")
         try {
             SparseTiff.writeWithNextIfdBeyondHeap(file)
-            // 夹具本身直接整读会耗尽堆。下面各调用点的测试靠它区分新旧读法。
             assertThrows(OutOfMemoryError::class.java) { ExifInterface(file) }
             val exif = SourceExif.readTags(file, "test")
             assertEquals("TestMake", exif.getAttribute(ExifInterface.TAG_MAKE))
@@ -31,8 +30,6 @@ class SourceExifTest {
     @Test fun tagsWithinTheFirst16MiBAreKeptButAReadNeverReaches32MiB() {
         val dir = java.nio.file.Files.createTempDirectory("rawlab-source-limit").toFile()
         try {
-            // 约定的是可观察的行为，不是内部常量：前 16 MiB 内的标签直接由 ExifInterface 读出且不触发原生回退；
-            // 32 MiB 处的 IFD 不会进入 ExifInterface 的 Java 堆缓冲，但 readTags 会经原生寻址补齐拍摄标签。
             val near = java.io.File(dir, "near.tif").also { SparseTiff.write(it, length = 80L shl 20, ifd0Offset = (16L shl 20) - 4096, nextIfdOffset = 0) }
             val far = java.io.File(dir, "far.tif").also { SparseTiff.write(it, length = 80L shl 20, ifd0Offset = 32L shl 20, nextIfdOffset = 0) }
             val kept = SourceExif.readTags(near, "test") { error("non-truncated read must not invoke native fallback") }
@@ -72,9 +69,7 @@ class SourceExifTest {
             assertTrue(firstInside.await(30, seconds))
             b = worker { secondStarted.countDown(); SourceExif.read(second, "test") { secondInside.set(true) } }
             assertTrue(secondStarted.await(30, seconds))
-            // 小文件不排队：第一个大文件还没读完，小文件照样读完。
             assertEquals("TestMake", SourceExif.read(small, "test") { it.getAttribute(ExifInterface.TAG_MAKE) })
-            // 第二个大文件要等第一个读完；截断读取在 JVM 上十几毫秒，1 秒内没进回调说明它在排队。
             b.join(1000)
             assertFalse("second oversized read ran while the first was still open", secondInside.get())
             releaseFirst.countDown()
@@ -120,7 +115,6 @@ class SourceExifTest {
             }.apply { start() }
             assertTrue(firstInside.await(30, seconds))
 
-            // 排队中的 SourceExif.read 被中断时立即抛出 CancellationException、保留中断标志、且不执行回调。
             val readStarted = CountDownLatch(1)
             val readBlockRan = AtomicBoolean(false)
             val readFailure = AtomicReference<Throwable?>(null)
@@ -146,7 +140,6 @@ class SourceExifTest {
             assertTrue("interrupt status should be preserved", readInterruptPreserved.get())
             assertFalse("cancelled queued read must not execute block", readBlockRan.get())
 
-            // readTagsOrNull 也不能把排队取消吞成 null。
             val tagsStarted = CountDownLatch(1)
             val tagsFailure = AtomicReference<Throwable?>(null)
             queuedTags = Thread {
@@ -167,7 +160,6 @@ class SourceExifTest {
             assertFalse("queued readTagsOrNull did not abort promptly on interrupt", queuedTags.isAlive)
             assertTrue("expected CancellationException from readTagsOrNull, got ${tagsFailure.get()}", tagsFailure.get() is CancellationException)
 
-            // 释放首位后，全局许可既没泄漏也没多释放：后续大文件读取仍按单许可串行并成功读出标签。
             releaseFirst.countDown()
             holder.join(30_000)
             assertFalse(holder.isAlive)

@@ -177,8 +177,6 @@ internal static class UpdateStoreChecks
 
     private static void RollbackCompatibility(Action<bool, string> check)
     {
-        // Q13 回滚兼容：新版写入旧版读不懂的枚举值时降级为 Idle，不锁编辑区；
-        // 真正的损坏与安装证据仍走显式存储修复。
         var root = Path.Combine(Path.GetTempPath(), "rawlab-rollback-compat-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -253,7 +251,6 @@ internal static class UpdateStoreChecks
             rejected = false; try { evidenceStore.Load(false); } catch (InvalidDataException) { rejected = true; }
             check(rejected, "Evidence combo keeps the storage gate instead of downgrading to idle");
 
-            // 未知枚举与安装证据并存时不得进入「删备份」的降级分支
             store.Save(Prepared());
             Patch(json => { var pending = json["PendingUpdate"]!.AsObject();
                 pending["Phase"] = (int)UpdatePhase.Installing; pending["Choice"] = 99; pending["BackupPath"] = "pending-backup"; pending["PreviousVersion"] = "0.8.2"; });
@@ -272,7 +269,6 @@ internal static class UpdateStoreChecks
             rejected = false; try { store.Load(false); } catch (InvalidDataException) { rejected = true; }
             check(rejected, "Future choice over a Failed(Installing) record keeps the recovery gate");
 
-            // 结构完整性先于降级判定：未知枚举不得掩盖损坏
             store.Save(Prepared());
             Patch(json => { json["PendingUpdate"]!["Phase"] = 99; json["PendingUpdate"]!["Progress"] = 2.5; });
             rejected = false; try { store.Load(false); } catch (InvalidDataException) { rejected = true; }
@@ -289,7 +285,6 @@ internal static class UpdateStoreChecks
             check(incomplete.Contains("Incomplete update failure", StringComparison.Ordinal),
                 "Failed phase with a missing failure record is not masked by a future choice downgrade");
 
-            // 未知 Phase/Stage 不得按「已知非安装」放行孤儿备份
             foreach (var slot in new[] { "Phase", "FailureStage" })
             {
                 var gate = new UpdateStore(Path.Combine(root, "gate-" + slot)); Directory.CreateDirectory(gate.DirectoryPath);
@@ -304,9 +299,6 @@ internal static class UpdateStoreChecks
                 check(rejected, "Unknown " + slot + " is not treated as known-non-installation when backups exist");
             }
 
-            // Load 与 RepairableState 对磁盘备份/恢复证据必须对称：
-            // 结构完整且含未知枚举（但新版本省去或改名 JSON 备份字段）+ 盘上存在 Backups/Recoveries/recovery-in-progress.json 时，
-            // Load 不得降级为 Idle（否则启动后 DiscardUnreferencedBackups(null) 静默删备份）。
             static bool Rejected(Action action) { try { action(); return false; } catch (InvalidDataException) { return true; } }
             foreach (var slot in new[] { "Phase", "Choice", "FailureStage" })
             {
@@ -357,7 +349,6 @@ internal static class UpdateStoreChecks
                 check(rejected, "Unknown Choice is not treated as known-non-installation when backups exist");
             }
             {
-                // 已完成恢复的 RecoveryReceipt 与未发布 .staging-* 临时目录不得在非安装未知枚举下误锁编辑或阻断状态修复。
                 var histRoot = Path.Combine(root, "completed-recovery-enum");
                 var histStore = new UpdateStore(Path.Combine(histRoot, "Updates")); Directory.CreateDirectory(histStore.DirectoryPath);
                 var histEdits = Path.Combine(histRoot, "Edits"); Directory.CreateDirectory(histEdits);
@@ -388,7 +379,6 @@ internal static class UpdateStoreChecks
                     histStore.RepairState(repairableRecovered).RecoveryReceipt == histReceipt && Directory.Exists(histReceipt),
                     "Verified completed RecoveryReceipt allows preference repair on unknown enum without losing receipt link");
 
-                // 负向边界：未引用的另一 Recoveries 目录或失效 receipt 仍必须拒绝降级并阻断重建。
                 File.WriteAllText(histStore.StatePath, recoveredNode.ToJsonString());
                 var unreferencedRecovery = Path.Combine(histStore.DirectoryPath, "Recoveries", Guid.NewGuid().ToString("N"), "original", "Edits");
                 Directory.CreateDirectory(unreferencedRecovery);
@@ -424,7 +414,6 @@ internal static class UpdateStoreChecks
                 check(repairableStaging != null && repairableStaging.Length > 0,
                     "Unpublished staging backup directories do not block RepairableState on unknown enum");
 
-                // 负向边界：若同目录出现未知文件 Backups/prior，仍拒绝。
                 Directory.CreateDirectory(Path.Combine(stagingStore.DirectoryPath, "Backups", "prior"));
                 File.WriteAllText(stagingStore.StatePath, stagingNode.ToJsonString());
                 check(Rejected(() => stagingStore.Load(false)),

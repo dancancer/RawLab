@@ -37,7 +37,6 @@ class BatchExportTest {
                     dispose = { disposed = true })
                 return Triple(published, disposed, result.rows.single().status)
             }
-            // 提交点之前取消：native 导出在发布前检查点抛 CANCELLED → 本行 CANCELLED、不发布。
             val (earlyPublished, earlyDisposed, earlyStatus) = runJob(
                 { _, _ -> throw com.rawlab.android.engine.NativeProcessingException(
                     com.rawlab.android.engine.NativeProcessingException.CANCELLED, "cancelled in native") },
@@ -46,7 +45,6 @@ class BatchExportTest {
             assertFalse(earlyPublished)
             assertFalse(earlyDisposed)
             assertEquals(BatchRowStatus.CANCELLED, earlyStatus)
-            // Q12：render 正常返回 ⇒ 本行已过提交点；迟到的取消不删已渲染文件，继续发布并释放临时载荷。
             var cancelled = false
             val (published, disposed, status) = runJob({ _, _ -> cancelled = true; "output" }, { cancelled })
             assertTrue(published)
@@ -74,7 +72,6 @@ class BatchExportTest {
             val restored = journal.load(job.id)!!
             assertEquals(BatchSettingsMode.PER_TARGET_FROZEN, restored.settingsMode)
             assertEquals(listOf(.5f), exposures)
-            // Q12：第 0 行 render 正常返回（已过提交点）后取消才翻转 → 该行发布并按成功收尾；剩余行 CANCELLED。
             assertEquals(listOf(BatchRowStatus.SUCCESS, BatchRowStatus.CANCELLED, BatchRowStatus.CANCELLED),
                 restored.rows.map { it.status })
             assertEquals(3, restored.rows.map { it.outputName }.distinct().size)
@@ -83,7 +80,6 @@ class BatchExportTest {
                 if (target.id == "1") error("Retry me")
             }, write = { _, _, _ -> }, journal = journal)
             assertEquals(listOf(.5f, 1f, 1.5f), exposures)
-            // 一个取消项不能混入“只重试失败”调度。
             val retry = failed.withRows(failed.rows.map { if (it.id == "2") it.copy(status = BatchRowStatus.CANCELLED) else it })
             val pending = failed.withRows(failed.rows.map { if (it.id == "2") it.copy(status = BatchRowStatus.PENDING) else it })
             val cancelledRetry = BatchRunner.retryFailed(pending, render = { _, _ -> Unit }, write = { _, _, _ -> }, shouldCancel = { true })
@@ -257,7 +253,6 @@ class BatchExportTest {
     @Test fun sourceIoFailureStaysPerTargetButOutputIoStopsBatch() {
         val sourceFailure = asBatchOutputFailure(NativeProcessingException(NativeProcessingException.IO_ERROR, "source missing"))
         assertTrue(sourceFailure is NativeProcessingException)
-        // 界面文案来自 Android 资源，JVM 上没有；这里只验证路由与原因保留
         val describe = { detail: String -> "output: $detail" }
         val outputFailure = asBatchOutputFailure(NativeProcessingException(NativeProcessingException.OUTPUT_IO_ERROR, "disk full"), describe)
         assertTrue(outputFailure is BatchGlobalFailure)
@@ -607,7 +602,6 @@ class BatchExportTest {
                 assertEquals(1, updatedCount)
                 assertEquals(BatchRowStatus.SUCCESS, journal.load(job.id)!!.rows.single().status)
 
-                // 已全部 SUCCESS 的任务在 discardDraftOrCompleted 中于 ioScope 清理 journal，不阻塞调用线程。
                 val rootJob = kotlinx.coroutines.Job()
                 var closed = false
                 val completedDeferred = discardBatchDraftOrCompleted(
@@ -622,7 +616,6 @@ class BatchExportTest {
                 assertTrue(closed)
                 assertFalse(journal.contains(job.id))
 
-                // 未持久化的草稿也会在 ioScope 异步清理目录。
                 val draftDir = File(journalRoot, "draft-job").apply { mkdirs() }
                 val draftRootJob = kotlinx.coroutines.Job()
                 val draftJob = BatchJob(
@@ -686,7 +679,6 @@ class BatchExportTest {
                 assertFalse(closed)
                 assertTrue(journal.contains(job.id))
 
-                // 后续用户显式 discard() 仍能正常触发清理与关闭。
                 val explicit = discardBatchAfterWork(
                     initialJobId = job.id,
                     journalRoot = journalRoot,

@@ -15,9 +15,6 @@ class VersionedEditPersistenceTest {
         try { block(directory) } finally { directory.deleteRecursively() }
     }
 
-    // stat 短路上线后的既定契约（票 perf/edit-ledger-cache）：缓存读取信任 (lastModified,length)；
-    // 同长度、mtime 复原的 in-place 外部覆写走快路径返回快照（接受的弱化窗口，Android stat API 仅此两维），
-    // 长度或 mtime 任一变化（含 rename 替换与跨实例保存）仍必须被重读观察到。
     @Test fun cachedReadsReuseSnapshotForSameSizePreservedTimeOverwriteAndDetectChangedSizeOverwrite() = inStore { directory ->
         val identity = PhotoIdentity("a"); val store = EditStore(directory)
         store.save(identity, EditSettings(exposure = .5f))
@@ -25,7 +22,6 @@ class VersionedEditPersistenceTest {
         assertEquals(.5f, store.readState(identity, isX3f = false).settings!!.exposure)
         assertEquals(readsAfterSave, store.fileReadCount)
 
-        // External instance mutating SQLite WAL bumps notify_seq -> cached snapshot invalidated cleanly.
         EditStore(directory).save(identity, EditSettings(exposure = .95f))
         assertEquals(.95f, store.readState(identity, isX3f = false).settings!!.exposure)
         assertEquals(readsAfterSave + 1, store.fileReadCount)
@@ -119,7 +115,6 @@ class VersionedEditPersistenceTest {
         seedStore.commitProcessingMigration(seedStore.readState(healthyA, isX3f = false), EditSettings(exposure = .6f, processing = ProcessingIdentity.V3), quality)
         seedStore.commitProcessingMigration(seedStore.readState(brokenProcessing, isX3f = false), EditSettings(exposure = .6f, processing = ProcessingIdentity.V3), quality)
 
-        // Stage a legacy edits.properties with both broken records and migrate cleanly into a fresh SQLite store
         val keyA = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(healthyA.value.toByteArray())
         val keyB = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(healthyB.value.toByteArray())
         val keyFuture = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(brokenProcessing.value.toByteArray())
@@ -158,7 +153,6 @@ class VersionedEditPersistenceTest {
         assertThrows(UnusableEditRecordException::class.java) { reopened.save(brokenProcessing, EditSettings()) }
         assertThrows(UnusableEditRecordException::class.java) { reopened.reset(brokenProcessing) }
 
-        // D1/b: Saving another photo preserves both broken entries in SQLite unusable_blob.
         reopened.save(healthyB, EditSettings(exposure = 1.25f))
         val snapAfterHealthy = org.json.JSONObject(StoreNativeLayout.withStore(migDir) { StoreNative.nativeEditsExportSnapshot(it) })
         assertTrue(org.json.JSONObject(snapAfterHealthy.getJSONObject("unusable").getString(brokenProcessing.value))
@@ -169,7 +163,6 @@ class VersionedEditPersistenceTest {
         assertNotNull(EditStore(migDir).processingMigration(healthyA))
         assertNotNull(EditStore(migDir).processingMigration(brokenProcessing))
 
-        // D3/c: resetToUnmodified clears ONLY the target photo's record and migration receipt.
         val session = com.rawlab.android.adjustments.AdjustmentTransferSession(reopened)
         val cleared = session.resetToUnmodified(brokenProcessing)
         assertNull(cleared.settings)
@@ -183,7 +176,6 @@ class VersionedEditPersistenceTest {
         assertTrue(snapAfterReset.getJSONObject("records").has(brokenSubSetting.value))
         assertThrows(UnusableEditRecordException::class.java) { reopened.readState(brokenSubSetting, isX3f = false) }
 
-        // Recovered photo can be edited and saved again normally.
         reopened.save(brokenProcessing, EditSettings(exposure = .35f))
         assertEquals(.35f, EditStore(migDir).readState(brokenProcessing, isX3f = false).settings?.exposure)
     }
@@ -201,7 +193,6 @@ class VersionedEditPersistenceTest {
             assertTrue(File(fDir, "Edits").listFiles().orEmpty().none { ".corrupt-" in it.name })
         }
 
-        // Corrupt SQLite WAL database files quarantine to Edits/edits.db.corrupt-* and recover cleanly.
         val qDir = File(root, "corrupt-db").apply { mkdirs() }
         val editsSub = File(qDir, "Edits").apply { mkdirs() }
         val dbFile = File(editsSub, "edits.db")
@@ -244,14 +235,12 @@ class VersionedEditPersistenceTest {
         File(editsSub, "edits.db-shm").delete()
         dbFile.writeBytes(payload)
 
-        // Warm instance clears stale cache and quarantines once
         assertNull(warmStore.readState(identity, isX3f = false).settings)
         assertNull(warmStore.load(identity))
         val firstArchive = warmStore.lastQuarantinedPath
         assertNotNull(firstArchive)
         assertArrayEquals(payload, File(editsSub, firstArchive!!).readBytes())
 
-        // Concurrent readers hitting a new corrupt DB quarantine without losing recovery
         File(editsSub, "edits.db-wal").delete()
         File(editsSub, "edits.db-shm").delete()
         dbFile.writeBytes(payload)

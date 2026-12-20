@@ -20,7 +20,6 @@ import org.junit.rules.RuleChain
 import java.io.File
 import java.util.UUID
 
-/** 旋转、深色模式等配置变化会重建 Activity；用户在面板里做到一半的选择必须跟着回来。 */
 class SessionStateRestorationUiTest {
     private val compose = createAndroidComposeRule<MainActivity>()
     @get:Rule val rule = RuleChain.outerRule(LanguageTestRule("zh-Hans")).around(ForegroundTestRule()).around(compose)
@@ -53,14 +52,12 @@ class SessionStateRestorationUiTest {
             recreate()
 
             compose.onNodeWithTag("adjustment-transfer-root").assertExists()
-            // 分组展开只是查看状态，重建后重新展开再核对勾选。
             compose.onNodeWithTag("adjustment-group-light").performScrollTo().performClick()
             compose.onNodeWithTag("adjustment-field-light.exposure").performScrollTo().assertIsOn()
             compose.onNodeWithTag("adjustment-field-light.contrast").performScrollTo().assertIsOff()
             compose.onNodeWithTag("adjustment-copy-confirm").performScrollTo().performClick()
             compose.runOnIdle { assertEquals(setOf(AdjustmentField.EXPOSURE), model.adjustmentClipboard!!.fields) }
 
-            // 粘贴面板的预检随重建作废，刻意不恢复。
             compose.openWorkbenchMenuItem("adjustment-menu-paste")
             compose.onNodeWithTag("adjustment-transfer-root").assertExists()
             recreate()

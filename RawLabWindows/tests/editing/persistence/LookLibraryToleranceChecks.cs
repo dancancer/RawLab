@@ -44,7 +44,6 @@ internal static class LookLibraryToleranceChecks
         }
     }
 
-    // 分支 1：「1 坏 + N 好」逐条容错、ID 占用、写回字节兼容（unreadable 排有效条目后）与精确删除。
     private static void MixedOneBadAndManyGood(string directory)
     {
         Directory.CreateDirectory(directory);
@@ -72,7 +71,6 @@ internal static class LookLibraryToleranceChecks
         var badFileName = badId + ".cube";
         File.WriteAllText(Path.Combine(directory, badFileName), "future-lut");
 
-        // 含未知字段与 \u00e9 转义的坏条目插在有效条目之前，验证重读隔离且写回时退至有效条目之后并逐字节保留原文。
         var badJson = "{\"Id\":\"" + badId + "\",\"Name\":\"Future\\u00e9\",\"FileName\":\"" + badFileName + "\",\"SourceName\":\"future.cube\",\"Format\":99,\"FormatVersion\":0,\"FutureField\":\"caf\\u00e9\"}";
         var originalJson = File.ReadAllText(registryPath);
         var looksStart = originalJson.IndexOf("\"Looks\": [", StringComparison.Ordinal);
@@ -90,7 +88,6 @@ internal static class LookLibraryToleranceChecks
         Check(unreadable.Id == badId && unreadable.Name == "Future\u00e9" && unreadable.FileName == badFileName && unreadable.Json == badJson,
             "unreadable look retains best-effort identity, name, file name, and exact raw JSON");
 
-        // 重命名与新增导入：写回必须保留原文，且坏条目排在所有有效条目之后，旧版格式字段顺序一致。
         reloaded.RenamePath(goodA.Path, "Alpha Renamed");
         var goodCId = Guid.NewGuid().ToString("D");
         var ids = new Queue<string>([badId, badId, goodCId]);
@@ -116,7 +113,6 @@ internal static class LookLibraryToleranceChecks
                 "valid looks precede unreadable entries in persisted registry array");
         }
 
-        // 若 ID 生成器持续碰撞坏条目 ID，拒绝覆盖并报错。
         var alwaysCollides = new LookLibrary(
             directory,
             compileDcp: _ => Encoding.ASCII.GetBytes("RLOOKDCP"),
@@ -124,7 +120,6 @@ internal static class LookLibraryToleranceChecks
             makeId: () => badId);
         Reject(() => alwaysCollides.ImportLook(sourceC), "exhausted ID collision against unreadable entry", LookLibraryError.InvalidRegistry);
 
-        // 删除坏条目后清理关联孤立文件、保留有效条目，且回到旧版完全可读结构。
         idChecked.RemoveUnreadable(unreadable);
         Check(idChecked.ListUnreadable().Count == 0 && !File.Exists(Path.Combine(directory, badFileName)),
             "removing unreadable look deletes its entry and unreferenced file");
@@ -142,7 +137,6 @@ internal static class LookLibraryToleranceChecks
         var valid = library.ImportLook(source);
         var registryPath = Path.Combine(directory, "registry.json");
 
-        // 同 ID 坏条目、两个共用真实磁盘 <guid>.cube 的重复非法 ID 坏条目、以及非对象坏条目共存。
         var sharedBadId = Guid.NewGuid().ToString("D");
         var sharedBadFileName = sharedBadId + ".cube";
         var sharedBadPath = Path.Combine(directory, sharedBadFileName);
@@ -178,7 +172,6 @@ internal static class LookLibraryToleranceChecks
             "deleting last unreadable reference removes the orphaned guid cube on disk");
     }
 
-    // 路径越界、非 GUID 同目录外部 LUT、ADS 语法、非规范大括号 GUID 与单条孤立 UTF-16 代理转义（\uD800）。
     private static void PathSafetyAndSurrogates(string directory)
     {
         Directory.CreateDirectory(directory);
@@ -240,7 +233,6 @@ internal static class LookLibraryToleranceChecks
             "removing path-unsafe and non-GUID unreadable entries never deletes external files or registry.json");
     }
 
-    // 分支 2：文件级整体损坏（语法、根结构、未知/重复根键、版本、有效条目重复 ID、非法外部别名、根级孤立代理对）仍整库报错且保留原字节。
     private static void FileLevelFailuresPreserveBytes(string directory)
     {
         Directory.CreateDirectory(directory);

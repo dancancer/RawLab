@@ -300,7 +300,6 @@ internal static class X3fModeResetChecks
             });
             var session = new AdjustmentTransferSession(store);
 
-            // 1) Open repairs disk record without adding undo history, leaves photo unmarked as modified, and does not write on reopen.
             var loadedFlagsOnly = store.ReadState(flagsOnlyX3f);
             var restoredFlagsOnly = loadedFlagsOnly.Edit!.Settings.Restore();
             var repairedFlagsOnly = session.RepairLegacyNormalX3f(loadedFlagsOnly, restoredFlagsOnly);
@@ -324,7 +323,6 @@ internal static class X3fModeResetChecks
             Check(writes == 1 && secondOpenResult.SameAs(repairedFlagsOnly),
                 "Reopening an already repaired X3F record does not write to disk");
 
-            // 2) CAS concurrency check refuses overwriting a newer concurrent edit, and later user Undo stops at the repaired baseline.
             var staleLoaded = store.ReadState(editedX3f);
             var staleSettings = staleLoaded.Edit!.Settings.Restore();
             var concurrentSettings = staleLoaded.Edit.Settings.Restore();
@@ -373,7 +371,6 @@ internal static class X3fModeResetChecks
                   session.PhotoHistoryID(editedX3f, undo: true) == null,
                 "Undoing user edit returns to repaired baseline and never resurrects broken X3F flags");
 
-            // 3) Record needing BOTH X3F repair AND processing migration: repair persists first, then migration commits against repaired baseline.
             var loadedMigrate = store.ReadState(migrateX3f);
             Check(!ProcessingMigration.ShouldAttempt(loadedMigrate.Edit!, store.ReadProcessingMigration(migrateX3f)),
                 "Incompatible AI flag would block processing migration before X3F repair");
@@ -492,7 +489,6 @@ internal static class X3fModeResetChecks
                 AtomicJson.Write(path, value);
             });
 
-            // 1) Thumbnail preview read-only path (EditedPhotoPreviewKey.ReadState / PrepareState / IsEdited / Create).
             var previewFlagsOnly = EditedPhotoPreviewKey.ReadState(store, unopenedFlagsOnlyX3f);
             Check(!EditedPhotoPreviewKey.IsEdited(previewFlagsOnly),
                 "Thumbnail read-only state does not mark flags-only old X3F record as edited");
@@ -509,7 +505,6 @@ internal static class X3fModeResetChecks
                   previewKey == EditedPhotoPreviewKey.Create(EditedPhotoPreviewKey.PrepareState(store.ReadState(unopenedEditedX3f)), null),
                 "Thumbnail cache key and RequireCurrent comparison succeed without AI manifest or disk mutation");
 
-            // 2) Collection export read-only path (BatchSelectionExport.Prepare / Freeze).
             var selection = new BatchSelectionSession();
             selection.Add([unopenedEditedX3f, unopenedFlagsOnlyX3f]);
             var journal = new BatchJournal(Path.Combine(root, "collection-batch"));
@@ -560,7 +555,6 @@ internal static class X3fModeResetChecks
                 "Collection export freezes repaired settings in memory");
             journal.Discard(frozenCollectionJob);
 
-            // 3) HDR uniform batch target preparation read-only path (BatchHDRPreparation.Prepare).
             var hdrSourceSettings = new Adjustments
             {
                 HDR = new HDRSettings { Mode = HDRMode.Hdr, Exposure = 0.5 },
@@ -582,7 +576,6 @@ internal static class X3fModeResetChecks
                   Math.Abs(hdrTargetFrozen.Settings.Values[(int)Parameter.Exposure] - 0.5) < 1e-6,
                 "HDR batch target preparation repairs unopened normal X3F target in memory");
 
-            // 4) Paste target validation read-only path (defaults.RepairLegacyNormalX3f + CreateLensProbe).
             var pasteTargetDefaults = store.ReadState(unopenedEditedX3f).Edit!.Settings.Restore();
             Check(pasteTargetDefaults.RepairLegacyNormalX3f(unopenedEditedX3f) &&
                   !pasteTargetDefaults.AIDenoiseEnabled &&
@@ -653,8 +646,6 @@ internal static class X3fModeResetChecks
             });
             var session = new AdjustmentTransferSession(store);
 
-            // 1) Concurrent write during open still has broken normal X3F flags + v2 processing:
-            //    reload repairs the concurrent record on disk and keeps Record, Settings and session in sync.
             var repairLoadCalls = 0;
             var (reloadedRepairedRecord, reloadedRepairedSettings, reloadedRepairedError) = session.RepairLegacyNormalX3fOnOpen(
                 raceNeedsRepairX3f,
@@ -733,8 +724,6 @@ internal static class X3fModeResetChecks
                   session.UndoPhoto(raceNeedsRepairX3f).Single().Saved!.SameAs(migratedState),
                 "Subsequent migration and user saves use the synchronized CAS-reloaded baseline");
 
-            // 2) Concurrent write during open already cleared incompatible X3F flags:
-            //    reload adopts the clean concurrent record without an extra disk write.
             var cleanLoadCalls = 0;
             var writesAfterCleanConcurrent = 0;
             var (reloadedCleanRecord, reloadedCleanSettings, reloadedCleanError) = session.RepairLegacyNormalX3fOnOpen(
@@ -833,7 +822,6 @@ internal static class X3fModeResetChecks
             });
             var session = new AdjustmentTransferSession(store);
 
-            // 1) IOException and UnauthorizedAccessException degrade gracefully without aborting open.
             foreach (var failure in new Exception[] { new IOException("disk full"), new UnauthorizedAccessException("read-only edit store") })
             {
                 injectedFailure = failure;
@@ -859,7 +847,6 @@ internal static class X3fModeResetChecks
                     $"Open repair write failure ({failure.GetType().Name}) keeps repaired in-memory record and leaves disk untouched");
             }
 
-            // 2) Originally-null Lens block stays null when open repair write fails.
             injectedFailure = new IOException("disk full");
             var nullLensResult = session.RepairLegacyNormalX3fOnOpen(nullLensX3f);
             Check(nullLensResult.WriteError is IOException &&
@@ -868,7 +855,6 @@ internal static class X3fModeResetChecks
                   nullLensResult.Record.Edit is { Settings: { AIDenoiseEnabled: false, Lens: null } },
                 "Open repair write failure preserves null Lens block in memory");
 
-            // 3) Exhausted CAS retries degrade gracefully instead of aborting open.
             injectedFailure = new AdjustmentOperationExpiredException();
             var casLoadCalls = 0;
             var casResult = session.RepairLegacyNormalX3fOnOpen(brokenX3f, path =>
@@ -883,7 +869,6 @@ internal static class X3fModeResetChecks
                   !casResult.Settings.Lens.Enabled,
                 "Exhausted CAS retries during X3F open repair degrade gracefully after 3 attempts");
 
-            // 4) UnusableEditRecordException and PhotoChangedException still propagate.
             foreach (var fatal in new Exception[] { new UnusableEditRecordException("corrupt"), new PhotoChangedException() })
             {
                 injectedFailure = fatal;
@@ -899,7 +884,6 @@ internal static class X3fModeResetChecks
                 Check(threw, $"Open repair write must rethrow {fatal.GetType().Name}");
             }
 
-            // 5) Real JSON read-only lock file degrades cleanly without throwing (always runs via non-"Edits" dir).
             var jsonEditDir = Path.Combine(root, "json-edits");
             var jsonSeedStore = new EditStore(jsonEditDir);
             Check(!jsonSeedStore.IsNativeSqliteBacked,
@@ -918,7 +902,6 @@ internal static class X3fModeResetChecks
             File.SetAttributes(lockPath, FileAttributes.Normal);
             lockPath = string.Empty;
 
-            // 6) Once writable again, a subsequent user edit persists repaired flags and Undo restores repaired baseline.
             injectedFailure = new IOException("temporary full");
             var degraded = session.RepairLegacyNormalX3fOnOpen(brokenX3f);
             injectedFailure = null;
@@ -1011,7 +994,6 @@ internal static class X3fModeResetChecks
             var x3fTarget = BuildTarget(unopenedX3f);
             var sourceEdit = store.ReadState(sourceArw).Edit!;
 
-            // 1) Paste (Scope.All, including WaveletDenoise and lens fields) onto unopened old normal X3F record.
             var pastePayload = session.Copy(AdjustmentScope.All, sourceEdit, new AdjustmentTransferContext(sourceArw, true));
             var preparedPaste = session.Prepare(pastePayload, [x3fTarget], AdjustmentHistoryAction.Paste);
             var pasteTargetResult = preparedPaste.Targets.Single();
@@ -1041,7 +1023,6 @@ internal static class X3fModeResetChecks
                   Math.Abs(pasteTargetResult.Candidate.Settings.Values[(int)Parameter.Exposure] - 0.9) < 1e-6,
                 "AdjustmentTransferSession.Prepare repairs unopened normal X3F target in memory for Paste");
 
-            // 2) Apply Preset (WaveletDenoise + LensAutoCrop + Exposure, preserving target's saved lens profile) onto unopened old normal X3F record.
             var presetSourceSettings = new Adjustments
             {
                 Denoise = DenoiseSettings.Detail,
@@ -1069,7 +1050,6 @@ internal static class X3fModeResetChecks
                   Math.Abs(presetTargetResult.Candidate.Settings.Values[(int)Parameter.Exposure] + 0.4) < 1e-6,
                 "AdjustmentTransferSession.Prepare repairs unopened normal X3F target in memory for Preset");
 
-            // 3) Collection Synchronize onto unopened old normal X3F record.
             var preparedSync = session.Prepare(
                 presetPayload,
                 [BuildTarget(sourceArw), x3fTarget],
@@ -1090,7 +1070,6 @@ internal static class X3fModeResetChecks
                   },
                 "AdjustmentTransferSession.Prepare repairs unopened normal X3F target in memory for Synchronize");
 
-            // 4) Active lens switch in payload is still rejected on unopened normal X3F target.
             var activeLensPayload = new AdjustmentPayload(
                 new("source", true, 3),
                 new Dictionary<F, System.Text.Json.JsonElement> { [F.LensDistortion] = Value(true) });
@@ -1105,7 +1084,6 @@ internal static class X3fModeResetChecks
                   store.ReadState(unopenedX3f).Edit!.Settings is { AIDenoiseEnabled: true, Lens: { Distortion: true } },
                 "AdjustmentTransferSession.Prepare leaves unopened X3F record untouched on disk across Paste, Preset and Synchronize");
 
-            // 5) Applying and undoing a prepared transfer on the unopened X3F target uses the repaired baseline.
             Check(session.Apply(preparedPreset).Single().Status == AdjustmentStatus.Applied,
                 "Applying prepared preset to unopened normal X3F target succeeds");
             var undonePreset = session.UndoTransaction(preparedPreset.ID).Single();

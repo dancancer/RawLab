@@ -129,7 +129,6 @@ public sealed class CameraInputProfileProtocolTests
         var dcpPath = $"/profiles/{ValidSha}.dcp";
         var sDcp = ParamsBinaryTlv.SdrSnapshot.FromSdr(dcpSettings, isRaster: false, inputProfilePath: dcpPath);
 
-        // Full snapshot includes SchemaVersion=25, X3fMode=0, and tags 0x000E..0x0014
         var fullByTag = new Dictionary<ushort, ParsedRecord>();
         foreach (var rec in ParseRecords(sDcp.EncodeFullSnapshot()))
             fullByTag[rec.Tag] = rec;
@@ -140,7 +139,6 @@ public sealed class CameraInputProfileProtocolTests
         Assert.Equal(ValidSha, Encoding.UTF8.GetString(fullByTag[(ushort)ParamsBinaryTlv.Tag.InputProfileSha256].Payload));
         Assert.Equal(3u, U32(fullByTag[(ushort)ParamsBinaryTlv.Tag.InputProfileFlags]));
 
-        // 0 -> 1
         var p0to1 = new Dictionary<ushort, ParsedRecord>();
         foreach (var rec in ParseRecords(sDcp.EncodeIncrementalPatch(sBase)))
             p0to1[rec.Tag] = rec;
@@ -149,7 +147,6 @@ public sealed class CameraInputProfileProtocolTests
         Assert.Equal(1u, U32(p0to1[(ushort)ParamsBinaryTlv.Tag.InputProfileSource]));
         Assert.Equal(dcpPath, Encoding.UTF8.GetString(p0to1[(ushort)ParamsBinaryTlv.Tag.InputProfilePath].Payload));
 
-        // Flag-only toggle emits only InputProfileFlags
         var dcpCurve = dcpSettings.Clone();
         dcpCurve.InputProfile = dcp with { ToneCurve = true };
         var sDcpCurve = ParamsBinaryTlv.SdrSnapshot.FromSdr(dcpCurve, isRaster: false, inputProfilePath: dcpPath);
@@ -158,7 +155,6 @@ public sealed class CameraInputProfileProtocolTests
         Assert.Equal((ushort)ParamsBinaryTlv.Tag.InputProfileFlags, pFlag[0].Tag);
         Assert.Equal(7u, U32(pFlag[0]));
 
-        // 1 -> 2 clears InputProfilePath via null flag and emits InputProfileDngIndex
         var dngSettings = baseSettings.Clone();
         dngSettings.InputProfile = new CameraInputProfileSettings
         {
@@ -176,7 +172,6 @@ public sealed class CameraInputProfileProtocolTests
         Assert.Equal(4u, U32(p1to2[(ushort)ParamsBinaryTlv.Tag.InputProfileDngIndex]));
         Assert.Equal(ParamsBinaryTlv.FlagIsNull, p1to2[(ushort)ParamsBinaryTlv.Tag.InputProfilePath].Flags & ParamsBinaryTlv.FlagIsNull);
 
-        // 2 -> 1 sets Source=1, Path, Sha256
         var p2to1 = new Dictionary<ushort, ParsedRecord>();
         foreach (var rec in ParseRecords(sDcpCurve.EncodeIncrementalPatch(sDng)))
             p2to1[rec.Tag] = rec;
@@ -184,7 +179,6 @@ public sealed class CameraInputProfileProtocolTests
         Assert.Equal(dcpPath, Encoding.UTF8.GetString(p2to1[(ushort)ParamsBinaryTlv.Tag.InputProfilePath].Payload));
         Assert.Equal(ValidSha, Encoding.UTF8.GetString(p2to1[(ushort)ParamsBinaryTlv.Tag.InputProfileSha256].Payload));
 
-        // !=0 -> 0 resets InputProfileSource=0 and restores SchemaVersion & X3fMode
         var p1to0 = new Dictionary<ushort, ParsedRecord>();
         foreach (var rec in ParseRecords(sBase.EncodeIncrementalPatch(sDcp)))
             p1to0[rec.Tag] = rec;

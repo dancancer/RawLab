@@ -29,8 +29,6 @@ internal static class UnhandledExceptionWindowChecks
 
         try
         {
-            // 1. Early startup ShutdownMode guard: closing a transient dialog before MainWindow exists
-            //    must not trigger OnLastWindowClose Shutdown(0) ahead of coordinator Shutdown(1).
             check(app.ShutdownMode == ShutdownMode.OnExplicitShutdown,
                 "App constructor sets OnExplicitShutdown before hooks or windows");
             var probe = new Window { Width = 120, Height = 80, ShowInTaskbar = false, WindowStyle = WindowStyle.None, Opacity = 0 };
@@ -40,8 +38,6 @@ internal static class UnhandledExceptionWindowChecks
             check(observedExitCode == null,
                 "Closing transient window before MainWindow does not prematurely shut down App with code 0");
 
-            // 2. Real async void -> BrowseFolder unhandled exception -> App.OnDispatcherUnhandledException ->
-            //    ShowUnhandledExceptionDialog ("继续编辑") -> readingFolder & heading recover cleanly.
             var paths = TestWindowState.CreateIsolatedPaths(root);
             window = new MainWindow(paths, TestWindowState.CreateDisabledAnalytics(paths), aiDiagnostics: diagnostics);
             window.UpdateNotice.Visibility = Visibility.Collapsed;
@@ -105,9 +101,6 @@ internal static class UnhandledExceptionWindowChecks
             check(window.FolderBreadcrumb.Text == "LibraryRoot",
                 "Folder browser remains operable after unhandled BrowseFolder exception");
 
-            // 3. PumpEmbedded FormatException / COMException fallback:
-            //    When embedded preview decoding throws FormatException, PumpEmbedded must catch,
-            //    log and degrade to no-preview without propagating an unhandled exception to AppDispatcher.
             var embeddedFallbackLogged = false;
             using var traceListener = new FallbackTraceListener(line => {
                 if (line.Contains("Embedded preview fallback")) embeddedFallbackLogged = true;
@@ -124,16 +117,12 @@ internal static class UnhandledExceptionWindowChecks
                 check(window.OpeningPreview == null,
                     "Embedded preview degrades to no preview state upon FormatException");
 
-                // 3b. ReadEmbeddedPreviewCore & PumpEmbedded OverflowException fallback:
                 var embeddedOverflowFallback = RenderEngine.ReadEmbeddedPreviewCore(
                     () => throw new OverflowException("Simulated integer overflow in embedded buffer size"),
                     dummyPhoto);
                 check(embeddedOverflowFallback.Image == null && embeddedOverflowFallback.Width == 0 && embeddedOverflowFallback.Height == 0,
                     "RenderEngine.ReadEmbeddedPreviewCore degrades OverflowException without propagating to caller");
 
-                // 3c. Main preview RenderPreviewHook OverflowException fallback:
-                //     - With prior rendered frame: preserves pixels (no blank screen), shows error & RetryButton, recovers cleanly.
-                //     - On initial open with embedded placeholder: keeps embedded fallback, does not crash or allow export.
                 var validResultBitmap = BitmapSource.Create(16, 16, 96, 96, PixelFormats.Pbgra32, null, new byte[16 * 16 * 4], 16 * 4);
                 validResultBitmap.Freeze();
                 var dummyBins = new uint[768];
@@ -170,7 +159,6 @@ internal static class UnhandledExceptionWindowChecks
                       window.RetryButton.Visibility != Visibility.Visible,
                     "Clicking Retry recovers main preview cleanly after OverflowException");
 
-                // Initial open: embedded preview arrives, then main preview throws OverflowException -> degrades cleanly without blank screen.
                 var embeddedPlaceholder = BitmapSource.Create(16, 16, 96, 96, PixelFormats.Pbgra32, null, new byte[16 * 16 * 4], 16 * 4);
                 embeddedPlaceholder.Freeze();
                 window.ReadEmbeddedPreviewHook = _ => new EmbeddedPreview(embeddedPlaceholder, 16, 16);
@@ -189,9 +177,6 @@ internal static class UnhandledExceptionWindowChecks
                       window.Status.Text.Contains("Initial open main preview overflow", StringComparison.Ordinal),
                     "Initial open OverflowException keeps embedded fallback on ResultCanvas without crashing or allowing export");
 
-                // 3d. File disappears / CurrentViewSource becomes null while main preview is in-flight:
-                //     - With Win32Exception failure: still calls ApplyMainPreviewFailure instead of hanging on "正在显影…".
-                //     - With failure == null (stale finished render after file deleted): transitions out of "正在显影…" to "预览未更新".
                 var vanishPhoto = Path.Combine(root, "vanish-during-render.png");
                 File.WriteAllBytes(vanishPhoto, [9, 8, 7, 6]);
                 window.ReadEmbeddedPreviewHook = _ => new EmbeddedPreview(null, 0, 0);
@@ -239,8 +224,6 @@ internal static class UnhandledExceptionWindowChecks
                 window.RenderPreviewHook = null;
             }
 
-            // 4. Early startup unhandled exception (startupCompleted == false, no MainWindow):
-            //    hides Continue button and exits with code 1 instead of OnLastWindowClose code 0.
             window.Close();
             window = null;
             app.MainWindow = null;

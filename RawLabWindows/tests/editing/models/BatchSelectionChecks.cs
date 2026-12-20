@@ -7,7 +7,6 @@ static class BatchSelectionChecks
     static extern bool CreateHardLink(string link, string existing, IntPtr unused);
     static void Check(bool condition,string message) { if(!condition)throw new Exception(message); }
     static void Rejected(Action action,string message) { try { action(); }catch { return; }throw new Exception(message); }
-    // 在独立的非线程池线程上执行并转抛异常，让线程归属断言不受测试宿主所在线程影响。
     static void RunOnDedicatedThread(Action action) => RunOnDedicatedThread(()=>{ action(); return 0; });
     static T RunOnDedicatedThread<T>(Func<T> func)
     {
@@ -106,10 +105,6 @@ static class BatchSelectionChecks
 
             review=exporter.Prepare(selection,[],ExportFormat.Png,1024,output,_=>null);
             job=exporter.Freeze(selection,review,_=>null);
-            // 线程锚点：冻结核心（前后双遍全集重验 + look 副本拷贝）整体离开调用线程（异步路径经 Task.Run 调度同一核心）。
-            // 撤掉修复（Freeze 在调用线程内联完成重验与拷贝）时派发用例记录的线程 ID 等于调用线程，断言必红；内联用例防止探针恒真假绿。
-            // xUnit 自身在线程池线程上执行：调用线程若是池线程，内联用例的 IsThreadPoolThread 也为 true（假红），
-            // Task.Run 的任务还可能被等待方内联到同一池线程（假绿）。因此两段都放到独立的非池线程上，并同时比对线程 ID。
             RunOnDedicatedThread(()=>{
                 var callerThread=Environment.CurrentManagedThreadId;
                 Check(!Thread.CurrentThread.IsThreadPoolThread,"Freeze thread anchors run on a dedicated non-pool thread");
@@ -165,8 +160,6 @@ static class BatchSelectionChecks
             Check(!unavailable.Prepare(selection,[targetKey],ExportFormat.Png,512,output,_=>null).Ready,"Collection preflight reports unavailable AI capability");
             File.Delete(target);selection.RefreshFailures();Check(selection.Failures.ContainsKey(targetKey),"Missing input remains marked per photo");
 
-            // Re-adding an existing photo reconciles only its own failure status in place
-            // without running a full O(N) RefreshFailures() sweep across unrelated collection items.
             var extraA=Path.Combine(root,"extra-a.raw");var extraB=Path.Combine(root,"extra-b.raw");
             var extraBackup=Path.Combine(root,"extra-a.bak");
             var initiallyMissing=Path.Combine(root,"missing-first.raw");
@@ -176,27 +169,22 @@ static class BatchSelectionChecks
             var keyA=scoped.Photos[0].ID;var keyB=scoped.Photos[1].ID;var keyMissing=scoped.Photos[2].ID;
             Check(scoped.Failures.ContainsKey(keyMissing),"Missing incoming photo records failure");
 
-            // 1) Delete B quietly, delete A via move-aside, then Add([extraA]):
-            //    A is marked failed in place with no duplicate row; B stays untouched (no full RefreshFailures).
             File.Delete(extraB);
             File.Move(extraA,extraBackup);
             scoped.Add([extraA]);
             Check(scoped.Photos.Count==3 && scoped.Failures.ContainsKey(keyA) && !scoped.Failures.ContainsKey(keyB),
                 "Add reconciles missing existing photo in place without full collection scan or duplicate rows");
 
-            // 2) Move exact same file back to extraA, then Add([extraA]): clears failure for keyA in place.
             File.Move(extraBackup,extraA);
             scoped.Add([extraA]);
             Check(scoped.Photos.Count==3 && !scoped.Failures.ContainsKey(keyA),
                 "Add clears recovered failure for existing photo in place");
 
-            // 3) Overwrite extraA in place with changed size, then Add([extraA]): marks PhotoChangedException failure.
             File.WriteAllText(extraA,"extra-a-modified-longer-payload");
             scoped.Add([extraA]);
             Check(scoped.Photos.Count==3 && scoped.Failures.ContainsKey(keyA),
                 "Add marks content-replaced existing photo as failed in place");
 
-            // 4) Recreate initially-missing photo and re-add: upgrades sentinel row in place and clears failure.
             File.WriteAllText(initiallyMissing,"now-present");
             scoped.Add([initiallyMissing]);
             var upgraded=scoped.Photos.Single(p=>StringComparer.OrdinalIgnoreCase.Equals(p.Path,Path.GetFullPath(initiallyMissing)));
@@ -256,7 +244,6 @@ static class BatchSelectionChecks
             var selectionIDs=selection.SelectedPhotos.Select(photo=>photo.ID).ToList();
             Check(review.Ready && review.Rows.Count==2,"New 2-photo review with look copies is ready");
 
-            // Case 1: FreezeAsync fails validateBeforeCommit before saving journal.
             var aborted=false;
             try {
                 exporter.FreezeAsync(review,selectionIDs,_=>null,
@@ -275,7 +262,6 @@ static class BatchSelectionChecks
             Check(filesAfterAbort.SequenceEqual(expectedOldFiles,StringComparer.OrdinalIgnoreCase),
                 "Failed validateBeforeCommit leaves zero newly copied look files in journal directory");
 
-            // Case 2: job.json marked ReadOnly causes journal.Save inside Commit to fail.
             File.SetAttributes(jobPath,FileAttributes.ReadOnly);
             try {
                 var saveFailed=false;
@@ -298,14 +284,12 @@ static class BatchSelectionChecks
             Check(filesAfterSaveFailure.SequenceEqual(expectedOldFiles,StringComparer.OrdinalIgnoreCase),
                 "Failed journal.Save leaves zero newly copied look files in journal directory");
 
-            // Transaction guards: Disposed rejects Commit; duplicate Commit rejects; successful FreezeAsync commits new job and releases old look copy.
             var disposedTransaction=exporter.FreezeCore(review,selectionIDs,_=>null);
             disposedTransaction.Dispose();
             var threwDisposed=false;
             try { disposedTransaction.Commit(); }catch(ObjectDisposedException) { threwDisposed=true; }
             Check(threwDisposed,"Disposed FrozenCollectionExport rejects Commit");
 
-            // 生产路径锚点同样放到独立非池线程：xUnit 池线程上等待时 Task.Run 可能被内联到调用线程而假绿。
             var stages=new System.Collections.Concurrent.ConcurrentQueue<(string Stage,bool Pool,int Thread)>();
             var (committedJob,freezeCaller)=RunOnDedicatedThread(()=>(exporter.FreezeAsync(review,selectionIDs,_=>null,
                 observeStage:stage=>stages.Enqueue((stage,Thread.CurrentThread.IsThreadPoolThread,Environment.CurrentManagedThreadId))).GetAwaiter().GetResult(),

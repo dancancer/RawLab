@@ -3,9 +3,6 @@ using System.Reflection;
 using RawLab.Windows;
 using RawLab.Windows.Tests;
 
-// ExifTool stay_open 会话的行为测试：用 EditWorkflow.Tests 自身重启为
-// --exif-stub 替身进程实现协议，不依赖打包的 ExifTool.exe（真机 ExifTool
-// 由 RawLabWindows.Tests 的 ExportMetadataChecks 覆盖）。
 internal static class ExifToolSessionChecks
 {
     private static void Check(bool condition, string message)
@@ -13,8 +10,6 @@ internal static class ExifToolSessionChecks
         if (!condition) throw new Exception(message);
     }
 
-    // 替身主循环：stdin 一行一参数；-execute<seq> 收尾一条命令，回显
-    // -echo3 文本（替换 ${status}）后打印 {ready<seq>}；EOF 且仍有挂起参数 = 单次模式。
     internal static void StubMain(string[] args)
     {
         var marker = args.Length > 1 ? args[1] : "exif-stub-calls.log";
@@ -85,7 +80,6 @@ internal static class ExifToolSessionChecks
             ExifToolSession.LauncherForTests = Launch;
             try
             {
-                // 1) 会话启动失败 → 本张回退单次调用，不拖垮导出。
                 failNextStartup = true;
                 Check(ExifToolSession.Run(["-fake-out"]).Trim() == "OUTLINE",
                     "Session startup failure falls back to a single ExifTool call");
@@ -93,7 +87,6 @@ internal static class ExifToolSessionChecks
                     "Fallback actually executed one ExifTool process");
                 failNextStartup = false;
 
-                // 2) 会话按 -config/-stay_open/-@ 契约启动，命令输出干净（RC 标记不混入结果）。
                 Check(ExifToolSession.Run(["-fake-out"]) == "OUTLINE", "Session command returns its stdout before the ready marker");
                 var startArgs = captured;
                 Check(ExifToolSession.Run(["-plain"]) == string.Empty, "Silent command returns empty result");
@@ -102,7 +95,6 @@ internal static class ExifToolSessionChecks
                     startArgs.Contains("-@") && startArgs.Contains("-"),
                     "Session starts one stay_open piped ExifTool process");
 
-                // 3) 两张照片共用一个进程；退出码非零抛错但会话存活可继续。
                 var failed = false;
                 try { ExifToolSession.Run(["-fake-fail", "-fake-out"]); }
                 catch (IOException ex)
@@ -117,7 +109,6 @@ internal static class ExifToolSessionChecks
                 Check(reused.Count == 4 && reused.All(pid => pid == reused[0]),
                     "Four commands share one stay_open process without restart");
 
-                // 4) 超时：本张在预算内失败并清理管道，下一张照片换新进程，不挂整批。
                 ExifToolSession.CommandTimeoutMilliseconds = 200;
                 var clock = Stopwatch.StartNew();
                 var timedOut = false;
@@ -134,14 +125,12 @@ internal static class ExifToolSessionChecks
                     "Timeout retires the stalled process so the next photo gets a fresh ExifTool");
                 ExifToolSession.CommandTimeoutMilliseconds = 60_000;
 
-                // 5) 进程中途退出 → 本张自愈（透明重启或 EOF 重发一次），下一张照片正常。
                 Check(ExifToolSession.Run(["-fake-die", "-fake-out"]) == "OUTLINE", "Dying command still returns its acknowledged output");
                 Check(ExifToolSession.Run(["-fake-out"]) == "OUTLINE", "Dead session transparently restarts on the next photo");
                 var afterDie = SessionPids(marker);
                 Check(afterDie.Count == 8 && afterDie[^1] != afterDie[^2],
                     "Mid-life exit is healed by a fresh ExifTool process, not a stuck pipe");
 
-                // 6) 会话协议护栏：参数里禁止再塞 -execute。
                 try
                 {
                     ExifToolSession.Run(["-execute"]);

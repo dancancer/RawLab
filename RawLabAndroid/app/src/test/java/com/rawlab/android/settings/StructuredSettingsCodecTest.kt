@@ -34,21 +34,18 @@ class StructuredSettingsCodecTest {
         assertFalse(org.json.JSONObject(encodedV3.removePrefix("v3:")).getJSONObject("settings").has("rawDetail"))
         assertEquals(encodedV3, StructuredSettingsCodec.encode(StructuredSettingsCodec.decode(encodedV3, "photo_edit"), "photo_edit"))
 
-        // Stale rawDetail:false on non-v4 repairs to true.
         val staleV3Json = org.json.JSONObject(encodedV3.removePrefix("v3:"))
         staleV3Json.getJSONObject("settings").put("rawDetail", false)
         val repaired = StructuredSettingsCodec.decode("v3:$staleV3Json", "photo_edit")
         assertEquals(ProcessingIdentity.V3, repaired.processing)
         assertTrue(repaired.rawDetail)
 
-        // Non-boolean rawDetail is rejected.
         for (bad in listOf("0", "\"false\"", "null")) {
             val invalid = encodedV4Off.replace("\"rawDetail\":false", "\"rawDetail\":$bad")
             assertNotEquals(encodedV4Off, invalid)
             assertThrows(Exception::class.java) { StructuredSettingsCodec.decode(invalid, "photo_edit") }
         }
 
-        // CanonicalStateCodec & SQLite EditStore round-trip.
         val directory = Files.createTempDirectory("rawlab-rawdetail-store").toFile()
         try {
             val store = EditStore(directory)

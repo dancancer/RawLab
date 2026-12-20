@@ -60,7 +60,6 @@ class HDRBatchCancellationTest {
         }
         val originalBytes = targetFile.readBytes()
         val entered = CountDownLatch(1); val release = CountDownLatch(1); val armed = AtomicBoolean(false)
-        // 只暂停真实的预检文件读取；启动界面时已进入 PREPARING，不会被缩略图读取抢先触发。
         val targetInput = object : File(targetFile.path) {
             override fun getPath(): String {
                 if (armed.compareAndSet(true, false)) {
@@ -98,7 +97,6 @@ class HDRBatchCancellationTest {
             if (forBackground) compose.runOnUiThread { batch.cancel(forBackground = true) }
             else compose.onNodeWithText(AppStrings.text(R.string.cancel)).performClick()
             assertTrue(batch.state.value.stopping)
-            // 后到的生命周期/用户取消不能覆盖首次停止原因。
             compose.runOnUiThread { batch.cancel(forBackground = !forBackground) }
             release.countDown()
             compose.waitUntil(30_000) { batch.state.value.phase != BatchPhase.PREPARING && outcomes.isNotEmpty() }

@@ -14,7 +14,6 @@ internal static class DefaultIsolationChecks
         var caseIndex = 0;
         foreach (var status in new[] { BatchStatus.Running, BatchStatus.Publishing })
         {
-            // Prove these fixtures exercise the actual recovery cleanup, not inert JSON.
             var control = Create("control-" + (int)status, status);
             var recovered = control.Journal.Load()!;
             check(!File.Exists(control.Staging) && recovered.Interrupted,

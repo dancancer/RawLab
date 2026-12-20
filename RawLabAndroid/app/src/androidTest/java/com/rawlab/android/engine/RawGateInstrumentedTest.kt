@@ -16,11 +16,6 @@ import java.io.File
 import java.security.MessageDigest
 import kotlin.math.abs
 
-/**
- * 发布门禁：在实体 GPU 设备上用应用的 NativeProcessor 打开一个罕见格式或超大 RAW，
- * 渲染 1280 预览并原尺寸导出 JPEG。只由 scripts/release/raw_gate.py 逐个样片、逐个 GPU 模式单独启动，
- * 普通 connectedAndroidTest 没有样片参数时跳过。样片缺失、校验不符或任何一步失败都判失败。
- */
 @RunWith(AndroidJUnit4::class)
 class RawGateInstrumentedTest {
     @Test fun opensPreviewsAndExportsSampleOnDeviceGpu() {
@@ -45,7 +40,6 @@ class RawGateInstrumentedTest {
             check(input.isFile) { "sample missing: ${input.path}" }
             check(input.length() == args.getString("rawGateBytes")?.toLong()) { "size differs from manifest" }
             check(sha256(input) == args.getString("rawGateSha256")) { "SHA-256 differs from manifest" }
-            // 相册缩略图走单独的 LibRaw 打开路径（jni_sdr.cpp），缺失时相册改用渲染预览，只记录不判失败。
             val thumbnail = NativeProcessor.extractEmbeddedThumbnail(input, 512)
             line.append(" thumbnail=").append(thumbnail?.let { "${it.width}x${it.height}" } ?: "none")
             thumbnail?.recycle()
@@ -71,7 +65,6 @@ class RawGateInstrumentedTest {
                 check(abs(bounds.outWidth.toDouble() / bounds.outHeight / (frame.width.toDouble() / frame.height) - 1) <= .01) {
                     "export aspect differs from preview"
                 }
-                // 低于登记像素 80% 视为没有原尺寸导出（例如误走半尺寸解码）。
                 check(ratio >= .8) { "export is not full size" }
                 val sampled = BitmapFactory.decodeFile(output.path, BitmapFactory.Options().apply { inSampleSize = 8 })
                     ?: error("export JPEG does not decode")
@@ -123,7 +116,6 @@ class RawGateInstrumentedTest {
         digest().joinToString("") { "%02x".format(it) }
     }
 
-    // VmHWM 是进程 RSS 峰值，大样片的内存压力以此为准。
     private fun peakRssMb(): Long = File("/proc/self/status").readLines()
         .firstOrNull { it.startsWith("VmHWM:") }?.substringAfter(':')?.trim()?.substringBefore(' ')?.toLongOrNull()
         ?.div(1024) ?: -1

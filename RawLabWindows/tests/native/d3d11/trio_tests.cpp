@@ -114,7 +114,6 @@ void diagnostics() {
     ImageData input(17, 19), output;
     for (auto& p : input.pixels) p = RGB(.2f, .3f, .4f);
 
-    // 1. Oversized image with nativeFilters must return Unsupported before pw/ph dispatch.
     ImageData oversized;
     oversized.width = 65536;
     oversized.height = 1;
@@ -127,8 +126,6 @@ void diagnostics() {
             !oversizedOutcome.message.empty(),
         "65536-wide nativeFilters render must return Unsupported with diagnostic message");
 
-    // 2. Device OOM step-down (#933 G5): E_OUTOFMEMORY steps down T0 -> T1 -> T2 -> T3 (max 2 retries),
-    //    preserves pixel output across tiers, keeps the device healthy, and reports VramBudget when exhausted.
     {
         struct ScopedOomTiers {
             explicit ScopedOomTiers(const char* v) { _putenv_s("SONY2FUJI_SIMULATED_DEVICE_OOM_TIERS", v); }
@@ -184,8 +181,6 @@ void diagnostics() {
         }
     }
 
-    // 3. Device removal during render must report ProcessingError / DeviceError with non-empty message,
-    //    and subsequent render during cooldown must report ProcessingError / Cooldown.
     require(renderer.renderWithOutcome(input, ColorSpace::sRGB, makeParams(), 17, 19, 0, output).succeeded(),
         "healthy WARP render must succeed before device removal check");
     require(!renderer.isHardwareAdapter(),

@@ -25,10 +25,8 @@ public sealed class ProcessingV4ModelTests
 
         settings.RawDetail = false;
         Assert.False(settings.RawDetail);
-        // Keeping v4 preserves RawDetail = false.
         settings.Processing = ProcessingIdentity.V4;
         Assert.False(settings.RawDetail);
-        // Leaving v4 auto-resets RawDetail = true.
         settings.Processing = ProcessingIdentity.V3;
         Assert.Equal(ProcessingIdentity.V3, settings.Processing);
         Assert.True(settings.RawDetail);
@@ -57,14 +55,12 @@ public sealed class ProcessingV4ModelTests
         }
         Assert.False(snapOff.SameAs(snapOn));
 
-        // Stale RawDetail:false on v3 repairs to true.
         var v3Node = JsonSerializer.SerializeToNode(new Adjustments { Processing = ProcessingIdentity.V3 }.Capture())!.AsObject();
         v3Node["RawDetail"] = false;
         var staleSnap = v3Node.Deserialize<AdjustmentSnapshot>()!;
         Assert.True(staleSnap.EffectiveRawDetail);
         Assert.True(staleSnap.Restore().RawDetail);
 
-        // Non-boolean RawDetail is rejected.
         var badNode = JsonSerializer.SerializeToNode(snapOff)!.AsObject();
         badNode["RawDetail"] = "off";
         Assert.Throws<JsonException>(() => badNode.Deserialize<AdjustmentSnapshot>());
@@ -80,13 +76,11 @@ public sealed class ProcessingV4ModelTests
         Assert.True(EditorAdjustmentRules.CanToggleRawDetail(isRawSource: true, isX3fSource: false, v4Off, locked: false));
         Assert.False(EditorAdjustmentRules.CanToggleRawDetail(isRawSource: true, isX3fSource: false, v4Off, locked: true));
 
-        // AI denoise keeps toggle visible but disables interaction.
         var v4Ai = v4Off.Clone();
         v4Ai.AIDenoiseEnabled = true;
         Assert.True(EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource: true, isX3fSource: false, v4Ai));
         Assert.False(EditorAdjustmentRules.CanToggleRawDetail(isRawSource: true, isX3fSource: false, v4Ai, locked: false));
 
-        // Raster, X3F, non-Camera-RAW HDR, and v3 hide the toggle.
         Assert.False(EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource: false, isX3fSource: false, v4Off));
         Assert.False(EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource: true, isX3fSource: true, v4Off));
         var hdr = v4Off.Clone();
@@ -108,7 +102,6 @@ public sealed class ProcessingV4ModelTests
         Assert.True(EditorAdjustmentRules.ShowsProcessingVersionPicker(isRawSource: true, isX3fSource: false, hdrV3, isCameraRawHDR: true));
         Assert.False(EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource: true, isX3fSource: false, hdrV3, sourceSupportsRawDetail: true, isCameraRawHDR: true));
 
-        // RawDetail=false is identity, not counted as modified, and preserved across Reset All.
         var id = new OriginalIdentity("detail.arw", 1, 2, 3);
         var all = new EditorResetScope(EditorResetKind.All);
         Assert.Equal(EditorResetStatus.NoChange, EditorAdjustmentRules.PrepareReset(all, new SavedEdit(id, v4Off.Capture(), null)).Status);
@@ -145,19 +138,16 @@ public sealed class ProcessingV4ModelTests
         Assert.True(NeutralReference.Matches(refKey, id, ProcessingIdentity.V4, new GeometrySettings(), new LensSettings(), 640, rawDetail: false));
         Assert.False(NeutralReference.Matches(refKey, id, ProcessingIdentity.V4, new GeometrySettings(), new LensSettings(), 640, rawDetail: true));
 
-        // AdjustmentPayload accepts v4 and rejects v5.
         var validV4 = """{"payload_version":1,"scope_version":1,"source":{"identifier":"a","is_raw":true,"processing_version":4},"values":{"light.exposure":0.75}}""";
         var parsedV4 = AdjustmentPayload.Parse(validV4);
         Assert.Equal(4, parsedV4.Source.ProcessingVersion);
         var invalidV5 = validV4.Replace("\"processing_version\":4", "\"processing_version\":5");
         Assert.Throws<AdjustmentTransferException>(() => AdjustmentPayload.Parse(invalidV5));
 
-        // PreviewCapture detects uncommitted RawDetail change as draft.
         var ctx = new AdjustmentTransferContext("ref.arw", IsRaw: true);
         Assert.Throws<AdjustmentTransferException>(() =>
             AdjustmentTransfer.PreviewCapture(AdjustmentScope.All, new SavedEdit(id, v4Off.Capture(), null), new SavedEdit(id, v4On.Capture(), null), ctx));
 
-        // Prepare from v4+off onto v3 retains target v3 with RawDetail == true.
         var v3Target = new SavedEdit(id, new Adjustments { Processing = ProcessingIdentity.V3 }.Capture(), null);
         var notices = new List<AdjustmentTransferNotice>();
         var applied = AdjustmentTransfer.Prepare(parsedV4, v3Target, ctx with { OnTransferNotice = notices.Add });

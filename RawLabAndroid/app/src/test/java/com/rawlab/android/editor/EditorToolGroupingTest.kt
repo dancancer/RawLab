@@ -68,7 +68,6 @@ class EditorToolGroupingTest {
         assertEquals(0f, recipeReset.tint)
     }
 
-    // 工具条上每个可见工具都有自己的图标（“强度”和“HSL”曾共用同一个滑杆图标）
     @Test fun everyVisibleToolHasItsOwnIcon() {
         val icons = editorToolOrder.map { editorToolIcons[it] }
         assertEquals(editorToolOrder.filterIndexed { i, _ -> icons.indexOf(icons[i]) != i }.toString(), icons.size, icons.toSet().size)
@@ -92,7 +91,6 @@ class EditorToolGroupingTest {
         assertEquals(35f, projectedGrain.editingEffects.grainAmount)
         assertEquals(GrainToneCurve.NEGATIVE_ASYMMETRIC, projectedGrain.editingEffects.grainToneCurve)
         assertEquals(GrainFormatPreset.FILM_120, projectedGrain.editingEffects.grainFormatPreset)
-        // Grain draft projection must NOT piggyback filmOptics
         assertEquals(12f, projectedGrain.filmOptics.halationAmount)
         assertEquals(8f, projectedGrain.filmOptics.bloomAmount)
 

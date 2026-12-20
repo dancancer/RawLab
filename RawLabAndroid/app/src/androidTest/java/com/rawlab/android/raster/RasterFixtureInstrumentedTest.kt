@@ -58,8 +58,6 @@ class RasterFixtureInstrumentedTest {
             NativeProcessor(NativeProcessor.CPU).use { processor ->
                 for ((name, colorSpace) in fixtures) {
                     val input = File(root, name)
-                    // setPixel(int) accepts an sRGB packed color and converts it into the
-                    // bitmap's color space. Keep that exact bitmap as the reference source.
                     val referenceBitmap = gradientBitmap(11, 7, colorSpace)
                     try {
                         writeBitmap(input, referenceBitmap, Bitmap.CompressFormat.PNG)

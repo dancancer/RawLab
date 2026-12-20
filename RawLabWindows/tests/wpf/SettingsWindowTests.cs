@@ -69,7 +69,6 @@ public sealed class SettingsWindowTests
                 mainWindow = TestWindowState.CreateIsolatedWindow(root);
                 mainWindow.Show();
 
-                // 1. Verify Ctrl+, KeyBinding is registered and executable when zero photos are open
                 Assert.Null(mainWindow.CurrentFile);
                 var ctrlCommaBinding = mainWindow.InputBindings.OfType<KeyBinding>()
                     .SingleOrDefault(kb => kb.Key == Key.OemComma && kb.Modifiers == ModifierKeys.Control);
@@ -91,7 +90,6 @@ public sealed class SettingsWindowTests
                 ctrlCommaBinding.Command.Execute(null);
                 Assert.True(openedViaShortcut);
 
-                // 2. Verify all preserved & new AutomationIds, cache cleanup, and empty-state AI model download/remove
                 var cacheDir = Path.Combine(root, "edited-previews");
                 Directory.CreateDirectory(cacheDir);
                 var cachedFile = Path.Combine(cacheDir, new string('c', 64) + ".preview");
@@ -184,7 +182,6 @@ public sealed class SettingsWindowTests
                     expansionCombo.SelectedIndex = 2;
                     Assert.Equal(InspectorExpansionMode.MultiByType, settings.ExpansionMode);
 
-                    // Storage & Cache category cleanup (async size computation & single-pass off-UI-thread clear)
                     settings.SelectedCategoryIndex = 2;
                     var cacheSize = LogicalDescendants(settings).OfType<TextBlock>()
                         .Single(tb => AutomationProperties.GetAutomationId(tb) == "settings.cacheSize");
@@ -205,8 +202,6 @@ public sealed class SettingsWindowTests
                     Assert.Equal(Visibility.Visible, cacheFeedback.Visibility);
                     Assert.Equal(Loc.Text("已清理缓存。"), cacheFeedback.Text);
 
-                    // Performance & AI category: download & remove AI model without any open photo,
-                    // including post-confirmation TOCTOU re-check when background AI becomes busy during dialog
                     settings.SelectedCategoryIndex = 1;
                     var aiGpuBox = LogicalDescendants(settings).OfType<ComboBox>()
                         .Single(cb => AutomationProperties.GetAutomationId(cb) == "settings.aiGpu");
@@ -223,7 +218,6 @@ public sealed class SettingsWindowTests
                     Assert.True(removeBtn.IsEnabled);
                     Assert.True(aiGpuBox.IsEnabled);
 
-                    // Simulate background AI task starting while the modal confirmation dialog is open: removal must abort!
                     becomeBusyDuringNextConfirm = true;
                     removeBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Assert.Equal(1, confirmPrompts);
@@ -232,7 +226,6 @@ public sealed class SettingsWindowTests
                     Assert.False(aiGpuBox.IsEnabled);
                     Assert.False(removeBtn.IsEnabled);
 
-                    // Once background AI completes and window reactivates, controls re-enable and removal succeeds
                     liveAiBusy = false;
                     settings.SimulateActivatedForTests();
                     WpfTestHost.PumpUntil(() => aiGpuBox.IsEnabled && removeBtn.IsEnabled);

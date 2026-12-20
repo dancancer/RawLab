@@ -129,13 +129,11 @@ public sealed class LocalMaskAndSpotHealTests
         richMasks.Validate();
         richHeal.Validate();
 
-        // Structural equality check
         var roundTripMasks = JsonSerializer.Deserialize<LocalMaskStackSettings>(JsonSerializer.Serialize(richMasks));
         var roundTripHeal = JsonSerializer.Deserialize<SpotHealSettings>(JsonSerializer.Serialize(richHeal));
         Assert.Equal(richMasks, roundTripMasks);
         Assert.Equal(richHeal, roundTripHeal);
 
-        // Reject invalid ranges / limits
         Assert.Throws<InvalidDataException>(() => new LocalMaskAdjustments(ExposureEv: 4.1).Validate());
         Assert.Throws<InvalidDataException>(() => new LocalMaskAdjustments(HueShift: 180.5).Validate());
         Assert.Throws<InvalidDataException>(() => new LocalMaskColorRangeParams(SrcHue: 360.0).Validate());
@@ -175,7 +173,6 @@ public sealed class LocalMaskAndSpotHealTests
         Assert.Null(v22HealRoot["edits"]!["local_masks"]);
         Assert.NotNull(v22HealRoot["edits"]!["spot_heal"]);
 
-        // Stage-4 probe JSON strips post-Stage-4 blocks including HSL/PointColor/LocalMasks while preserving SpotHeal
         withMasks.Hsl = withMasks.Hsl.WithValue(0, 0, 25);
         withMasks.SpotHeal = BuildRichSpotHeal();
         var stage4 = JsonNode.Parse(CanonicalEditRecipe.EncodeStage4ProbeState(withMasks, isRaster: false))!.AsObject();
@@ -223,13 +220,11 @@ public sealed class LocalMaskAndSpotHealTests
             new[] { (ushort)ParamsBinaryTlv.Tag.SchemaVersion, (ushort)ParamsBinaryTlv.Tag.LocalMasks, (ushort)ParamsBinaryTlv.Tag.SpotHeal },
             ReadTagIds(patchAdd));
 
-        // Clearing back to default emits null blobs on incremental patch
         var patchClear = s0.EncodeIncrementalPatch(s1);
         var clearRecords = ReadRecords(patchClear);
         Assert.Contains(clearRecords, r => r.Tag == (ushort)ParamsBinaryTlv.Tag.LocalMasks && (r.Flags & ParamsBinaryTlv.FlagIsNull) != 0);
         Assert.Contains(clearRecords, r => r.Tag == (ushort)ParamsBinaryTlv.Tag.SpotHeal && (r.Flags & ParamsBinaryTlv.FlagIsNull) != 0);
 
-        // HDR FrameBuilder must reject local masks & spot heal tags
         var hdrFb = new ParamsBinaryTlv.FrameBuilder(ParamsBinaryTlv.FrameOp.FullSnapshot, ParamsBinaryTlv.FrameMode.Hdr);
         Assert.Throws<InvalidOperationException>(() => hdrFb.AddLocalMasks(BuildRichMaskStack()));
         Assert.Throws<InvalidOperationException>(() => hdrFb.AddSpotHeal(BuildRichSpotHeal()));
@@ -254,7 +249,6 @@ public sealed class LocalMaskAndSpotHealTests
         srcSettings.Set(Parameter.Exposure, 0.75);
         var srcEdit = new SavedEdit(id, srcSettings.Capture(), null);
 
-        // Default / All / Modified omit local_masks & spot_heal
         var stdPayload = AdjustmentTransfer.Capture(AdjustmentScope.Standard, srcEdit, ctx);
         Assert.Null(stdPayload.LocalMasks);
         Assert.Null(stdPayload.SpotHeal);
@@ -262,7 +256,6 @@ public sealed class LocalMaskAndSpotHealTests
         Assert.False(stdRoot.ContainsKey("local_masks"));
         Assert.False(stdRoot.ContainsKey("spot_heal"));
 
-        // Explicit mask-only custom scope succeeds and omits EmptyScope error
         var masksOnlyScope = AdjustmentScope.Custom([], includeMasks: true, includeHeal: false);
         var masksPayload = AdjustmentTransfer.Capture(masksOnlyScope, srcEdit, ctx);
         Assert.NotNull(masksPayload.LocalMasks);
@@ -270,21 +263,18 @@ public sealed class LocalMaskAndSpotHealTests
         var reparsed = AdjustmentPayload.Parse(masksPayload.ToJson());
         Assert.Equal(masksPayload.LocalMasks, reparsed.LocalMasks);
 
-        // Applying mask-only payload mutates SDR target cleanly
         var sdrTarget = new SavedEdit(id, new Adjustments().Capture(), null);
         var applied = AdjustmentTransfer.Prepare(reparsed, sdrTarget, ctx);
         Assert.Equal(reparsed.LocalMasks, applied.Settings.LocalMasks);
         Assert.InRange(Math.Abs(applied.Settings.LocalMasks!.Layers[0].Adjustments.Contrast - 0.35), 0.0, 1e-6);
         Assert.Equal(srcSettings.LocalMasks.Layers[0].Adjustments.ExposureEv, applied.Settings.LocalMasks.Layers[0].Adjustments.ExposureEv);
 
-        // HDR target must reject local_masks / spot_heal with Incompatible
         var hdrTargetSettings = new Adjustments();
         hdrTargetSettings.SetHDRMode(true, sourceIsHDR: true, cameraRaw: false);
         var hdrTarget = new SavedEdit(new OriginalIdentity("hdr.jpg", 1, 2, 3), hdrTargetSettings.Capture(), null);
         var err = Assert.Throws<AdjustmentTransferException>(() => AdjustmentTransfer.Prepare(reparsed, hdrTarget, new AdjustmentTransferContext("target", false)));
         Assert.Equal(AdjustmentFailure.Incompatible, err.Failure);
 
-        // Summary formatting
         var maskSummary = new AdjustmentSummary(masksPayload);
         Assert.True(maskSummary.IncludesMasks);
         Assert.False(maskSummary.IncludesHeal);
@@ -302,7 +292,6 @@ public sealed class LocalMaskAndSpotHealTests
         Assert.True(summary.IncludesHeal);
         Assert.Equal(2, summary.Count);
 
-        // Scope editor checkboxes must remain unchecked by default across default, all, modified, and custom
         RunSta(() =>
         {
             var editor = new AdjustmentScopeEditor("test", hdr: false);
@@ -338,7 +327,6 @@ public sealed class LocalMaskAndSpotHealTests
             var settings = new Adjustments { LocalMasks = BuildRichMaskStack(), SpotHeal = BuildRichSpotHeal() };
             store.Save(photo, settings.Capture(), null);
 
-            // Inject unknown root, SavedEdit, and AdjustmentSnapshot properties plus stale SchemaVersion: 22
             var editsPath = Path.Combine(dir, "edits.json");
             var registryNode = JsonNode.Parse(File.ReadAllText(editsPath))!.AsObject();
             registryNode["FutureRegistryMeta"] = "keep-root";
@@ -358,7 +346,6 @@ public sealed class LocalMaskAndSpotHealTests
             Assert.Equal(settings.LocalMasks, loaded!.Settings.LocalMasks);
             Assert.Equal(settings.SpotHeal, loaded.Settings.SpotHeal);
 
-            // Mutate & re-save, verifying unknown fields remain preserved on disk
             settings.Set(Parameter.Exposure, 0.5);
             reopened.Save(photo, settings.Capture(), null);
 
@@ -368,7 +355,6 @@ public sealed class LocalMaskAndSpotHealTests
             Assert.Equal(42, diskAfter["Records"]![key]!["FutureRecordProp"]!.GetValue<int>());
             Assert.Equal("keep-snapshot", diskAfter["Records"]![key]!["Settings"]!["FutureSnapshotProp"]!.GetValue<string>());
 
-            // Clearing LocalMasks and SpotHeal must drop stale SchemaVersion while preserving unknown fields
             settings.LocalMasks = new LocalMaskStackSettings();
             settings.SpotHeal = new SpotHealSettings();
             reopened.Save(photo, settings.Capture(), null);
@@ -405,7 +391,6 @@ public sealed class LocalMaskAndSpotHealTests
         Assert.Equal(longSpotStroke[0], decSpot[0]);
         Assert.Equal(longSpotStroke[^1], decSpot[^1]);
 
-        // Display/sRGB pure blue -> Hue 240, Sat 1, Brightness 1, Rec709 Luma = 0.0722
         var blue = RenderEngine.ConvertLinearStage4Rgb(0f, 0f, 1f);
         Assert.Equal(HslTargetAvailability.Available, blue.Availability);
         Assert.InRange(blue.HueDeg, 239.9, 240.1);
@@ -413,19 +398,16 @@ public sealed class LocalMaskAndSpotHealTests
         Assert.InRange(blue.Brightness, 0.999, 1.0);
         Assert.InRange(blue.Rec709Luminance, 0.0721, 0.0723);
 
-        // Display/sRGB mid-gray (0.5) must NOT receive duplicate linear-to-sRGB gamma (~0.735)
         var midGray = RenderEngine.ConvertLinearStage4Rgb(0.5f, 0.5f, 0.5f);
         Assert.InRange(midGray.Brightness, 0.499, 0.501);
         Assert.InRange(midGray.Rec709Luminance, 0.499, 0.501);
 
-        // 1:1 overlay resolution must treat PreviewLongEdge <= 0 as 1600
         Assert.Equal(1600, MainWindow.ResolveMaskOverlayEdge(0));
         Assert.Equal(1600, MainWindow.ResolveMaskOverlayEdge(-1));
         Assert.Equal(256, MainWindow.ResolveMaskOverlayEdge(128));
         Assert.Equal(1024, MainWindow.ResolveMaskOverlayEdge(1024));
         Assert.Equal(1600, MainWindow.ResolveMaskOverlayEdge(2400));
 
-        // Jacobian extrapolation outside [0, 1]^2 must extrapolate affine geometry instead of falling back to identity
         static (double X, double Y)? ClampedAffineMapper(double x, double y) =>
             x is < 0.0 or > 1.0 || y is < 0.0 or > 1.0
                 ? null
@@ -436,7 +418,6 @@ public sealed class LocalMaskAndSpotHealTests
         Assert.InRange(extrapolated!.Value.X, 1.1199, 1.1201);
         Assert.InRange(extrapolated.Value.Y, -0.0701, -0.0699);
 
-        // Probe coordinator exclusively toggles mask range modes
         var probes = new CanvasProbeCoordinator();
         Assert.True(probes.Activate(CanvasProbeMode.MaskLuminanceRange).Changed);
         Assert.True(probes.IsMaskLuminanceRange);
@@ -482,12 +463,10 @@ public sealed class LocalMaskAndSpotHealTests
         using var doc = JsonDocument.Parse(json);
         var edits = doc.RootElement.GetProperty("edits");
 
-        // Look/LUT and MasterRecipe must be stripped
         Assert.False(edits.TryGetProperty("master_recipe", out _));
         var look = edits.GetProperty("look");
         Assert.Equal(JsonValueKind.Null, look.GetProperty("path").ValueKind);
 
-        // Stage 5+ tone/color/effects/masks must be neutral/stripped
         var tone = edits.GetProperty("tone");
         Assert.Equal(1.0, tone.GetProperty("contrast").GetDouble(), 6);
         Assert.Equal(1.0, tone.GetProperty("saturation").GetDouble(), 6);
@@ -512,7 +491,6 @@ public sealed class LocalMaskAndSpotHealTests
         Assert.All(edits.GetProperty("hsl").GetProperty("hue").EnumerateArray(), e => Assert.Equal(0.0, e.GetDouble(), 6));
         Assert.False(edits.TryGetProperty("local_masks", out _));
 
-        // Stage 1-4 and SpotHeal must be preserved
         Assert.InRange(Math.Abs(edits.GetProperty("exposure").GetProperty("ev").GetDouble() - 1.15), 0.0, 1e-6);
         Assert.InRange(Math.Abs(tone.GetProperty("highlights").GetDouble() - (-0.35)), 0.0, 1e-6);
         Assert.InRange(Math.Abs(tone.GetProperty("shadows").GetDouble() - 0.40), 0.0, 1e-6);
@@ -540,8 +518,7 @@ public sealed class LocalMaskAndSpotHealTests
             Assert.Equal(0, maskPanel.SelectedLayerIndex);
             Assert.Equal(0, maskPanel.SelectedComponentIndex);
 
-            // Component opacity ParameterRow must be bound and update selected component opacity
-            maskPanel.SelectLayerAndComponent(0, 1); // c-rad has opacity 80%
+            maskPanel.SelectLayerAndComponent(0, 1);
             var compOpacityRow = WpfTestHost.Descendants<ParameterRow>(maskPanel)
                 .Single(r => AutomationProperties.GetAutomationId(r) == "mask.component.opacity");
             Assert.Equal(Visibility.Visible, compOpacityRow.Visibility);
@@ -551,7 +528,6 @@ public sealed class LocalMaskAndSpotHealTests
             Assert.NotNull(latestStack);
             Assert.Equal(65.0, latestStack!.Layers[0].Components[1].Opacity);
 
-            // Modified layers/components must carry non-color modified indicator (" •" + ItemStatus)
             maskPanel.Refresh(latestStack, "photo.arw", hdrEditing: false);
             var layerTexts = WpfTestHost.Descendants<TextBlock>(maskPanel).Select(t => t.Text).ToArray();
             Assert.Contains(layerTexts, t => t.Contains(" •"));
@@ -566,7 +542,6 @@ public sealed class LocalMaskAndSpotHealTests
             Assert.Equal(45.0, maskPanel.ActiveBrushFeather);
             maskPanel.Refresh(masks, "photo.arw", hdrEditing: true);
 
-            // Jacobian geometry projection with native library outside [0, 1]^2 must be non-identity
             var rotatedCrop = new GeometrySettings(CropX: 0.1, CropY: 0.1, CropWidth: 0.8, CropHeight: 0.8, QuarterTurns: 1);
             var extOut = LocalMaskCanvasMath.SourceNormToOutputNorm(1.2, -0.1, 1000, 800, rotatedCrop);
             Assert.True(double.IsFinite(extOut.OutX) && double.IsFinite(extOut.OutY));

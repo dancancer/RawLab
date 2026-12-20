@@ -94,7 +94,6 @@ class RestoredLookGpuModeTest {
         stream.bufferedReader().readLines().filter { it.startsWith("missingLookValidationBackend=") }
     }
 
-    // 崩溃后无法调用 ViewModel.close；编辑记录和随机工作副本也必须属于已登记的 fixture。
     private class OwnedApplication(context: Context, private val root: File) : Application() {
         init { attachBaseContext(context) }
         override fun getFilesDir() = File(root, "files").apply { mkdirs() }

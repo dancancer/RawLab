@@ -368,7 +368,6 @@ public sealed class EditSaveQueueTests
                         });
                 }
 
-                // Commit 1 starts slow write on background worker
                 currentEditRevision = 1;
                 editDirty = true;
                 var (b1, d1) = session.PrepareEditCommit(currentRecord!, MakeEdit(identity, 0.5));
@@ -387,7 +386,6 @@ public sealed class EditSaveQueueTests
 
                 Assert.True(write1Entered.Wait(TimeSpan.FromSeconds(5)));
 
-                // Commit 2 queued behind in-flight commit 1 (cannot coalesce with commit 1)
                 currentEditRevision = 2;
                 editDirty = true;
                 var (b2, d2) = session.PrepareEditCommit(currentRecord!, MakeEdit(identity, 1.25));
@@ -404,7 +402,6 @@ public sealed class EditSaveQueueTests
                 commitQueue.Enqueue(commit2);
                 commit2.CompletionTask = CompleteAsync(commit2);
 
-                // Unblock worker and synchronously flush + drain BEFORE SerialSynchronizationContext pumps continuations
                 allowWrite1.Set();
                 queue.FlushAsync().GetAwaiter().GetResult();
                 var drainedOk = commitQueue.ApplyPending(
@@ -436,7 +433,6 @@ public sealed class EditSaveQueueTests
                 Assert.Equal(1.25, currentRecord!.Edit!.Settings.Restore()[Parameter.Exposure]);
                 Assert.Equal(2, session.Transactions.Count);
 
-                // Pump SerialSynchronizationContext so commit1 and commit2 continuations run
                 var pumped = false;
                 SynchronizationContext.Current!.Post(_ => pumped = true, null);
                 while (!pumped) await Task.Yield();
@@ -527,7 +523,6 @@ public sealed class EditSaveQueueTests
                     return commitQueue.ApplyResult(commit, IsPhoto, IsRev, Applied, Failed);
                 }
 
-                // Case A: Synchronous drain after commit 1 fails and commit 2 succeeds
                 currentEditRevision = 1;
                 editDirty = true;
                 var (b1, d1) = session.PrepareEditCommit(currentRecord!, MakeEdit(identity, 0.5));
@@ -560,7 +555,6 @@ public sealed class EditSaveQueueTests
                 Assert.Equal("调整已保存", saveNotice);
                 Assert.False(retryVisible);
 
-                // Case B: Async continuation of older failed commit 3 arrives while newer commit 4 is in flight
                 using var writeAsync1Entered = new ManualResetEventSlim(false);
                 using var allowAsyncWrite1 = new ManualResetEventSlim(false);
                 using var writeAsync2Entered = new ManualResetEventSlim(false);

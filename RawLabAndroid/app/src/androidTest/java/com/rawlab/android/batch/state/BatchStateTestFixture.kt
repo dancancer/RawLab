@@ -39,7 +39,6 @@ import org.junit.Assert.*
 
 internal fun CountDownLatch.awaitBatch() { assertTrue("Batch latch timed out", await(30, TimeUnit.SECONDS)) }
 
-// factory 无法暂停读改写窗口；这里只拦截真实 Flow 写入，model、runner 和日志照常执行。
 @OptIn(kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi::class)
 internal class GatedBatchState(
     private val delegate: MutableStateFlow<BatchExportState>,

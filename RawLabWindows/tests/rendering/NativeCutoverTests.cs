@@ -129,7 +129,6 @@ public sealed class NativeCutoverTests
             var captured = AdjustmentTransfer.Capture(AdjustmentScope.All, sourceEdit, sdrCtx);
             var prepared = AdjustmentTransfer.Prepare(captured, targetEdit, sdrCtx);
             Assert.NotNull(prepared);
-            // Revert-to-red anchor for HDR paste onto a neutral HDRSettings (ProcessingVersion == 1).
             var hdrChannels = new ToneCurveSettings(channels: new ToneCurveChannels(
                 new ToneCurveShape(ToneCurveMode.Custom, [new(0, 0), new(0.5, 0.6), new(1, 1)]),
                 new(), new()));
@@ -146,10 +145,8 @@ public sealed class NativeCutoverTests
             var hdrCaptured = AdjustmentTransfer.Capture(AdjustmentScope.Modified, hdrSourceEdit, hdrCtx);
             var hdrPrepared = AdjustmentTransfer.Prepare(hdrCaptured, hdrTargetEdit, hdrCtx);
             Assert.Equal(hdrChannels, hdrPrepared.Settings.HDR!.ToneSettings.Curve);
-            // Revert-to-red anchor for duplicate object keys inside native-validated payload JSON.
             Assert.Throws<AdjustmentTransferException>(() => AdjustmentPayload.Parse(
                 """{"payload_version":1,"scope_version":1,"source":{"identifier":"dup.arw","is_raw":true,"processing_version":3},"values":{"light.exposure":1.25,"light.exposure":1.25}}"""));
-            // Revert-to-red anchor for falling back to target snapshot AsShotTemperature/AsShotTint when context.CameraWhiteBalance is null.
             var recipe = MasterRecipe.All[0];
             var recipeSrc = new Adjustments();
             recipeSrc.ApplyMasterRecipe(recipe);
@@ -226,19 +223,19 @@ public sealed class NativeCutoverTests
             {
                 Version = 1,
                 StructSize = (uint)Marshal.SizeOf<Native.RenderOptions>(),
-                InputType = 2, // DISPLAY_BUFFER
+                InputType = 2,
                 InputPixels = pin.AddrOfPinnedObject(),
                 InputWidth = width,
                 InputHeight = height,
                 InputPixelFormat = Native.PixelFormatRgba8,
-                InputColorSpace = 0, // sRGB
+                InputColorSpace = 0,
                 Intent = 0,
                 SizeMode = 3,
                 PreviewLongEdge = width,
                 InteractivePreview = 1,
                 ViewportPreview = 1,
                 OutputTarget = 1,
-                OutputFormat = 3, // RGBA8
+                OutputFormat = 3,
                 JpegQuality = 95
             };
 
@@ -257,7 +254,6 @@ public sealed class NativeCutoverTests
                 Native.sony2fuji_release_buffer(ref outBuf);
             }
 
-            // Interactive drag emits RFB1 incremental patch.
             var dragged = settings.Clone();
             dragged.Set(Parameter.Exposure, 1.0);
             tracker.CommitSdr(session, dragged, isRaster: true, includeDenoise: true, OutputSharpening.Off, lutPath: null, interactive: true);
@@ -274,7 +270,6 @@ public sealed class NativeCutoverTests
                 Native.sony2fuji_release_buffer(ref draggedBuf);
             }
 
-            // Malformed RFB1 frame must fail and leave committed session state intact.
             byte[] badFrame = [(byte)'B', (byte)'A', (byte)'D', (byte)'!', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
             Assert.NotEqual(0, Native.sony2fuji_apply_params_binary(session, badFrame, (nuint)badFrame.Length));
 
@@ -289,12 +284,10 @@ public sealed class NativeCutoverTests
                 Native.sony2fuji_release_buffer(ref afterRollback);
             }
 
-            // Verify HSL probe committed endpoint.
             Native.Check(Native.sony2fuji_session_create_hsl_probe_committed(session, ref options, 1, 1, out var probe), session);
             try { Assert.NotEqual(IntPtr.Zero, probe); }
             finally { if (probe != IntPtr.Zero) Native.sony2fuji_hsl_probe_destroy(probe); }
 
-            // Verify HDR geometry size committed endpoint.
             var (gw, gh) = HDRNative.GeometrySize(100, 80, new GeometrySettings { QuarterTurns = 1 });
             Assert.Equal(80u, gw);
             Assert.Equal(100u, gh);
@@ -339,19 +332,19 @@ public sealed class NativeCutoverTests
             {
                 Version = 1,
                 StructSize = (uint)Marshal.SizeOf<Native.RenderOptions>(),
-                InputType = 2, // DISPLAY_BUFFER
+                InputType = 2,
                 InputPixels = pin.AddrOfPinnedObject(),
                 InputWidth = width,
                 InputHeight = height,
                 InputPixelFormat = Native.PixelFormatRgba8,
-                InputColorSpace = 0, // sRGB
+                InputColorSpace = 0,
                 Intent = 0,
                 SizeMode = 3,
                 PreviewLongEdge = width,
                 InteractivePreview = 1,
                 ViewportPreview = 1,
                 OutputTarget = 1,
-                OutputFormat = 3, // RGBA8
+                OutputFormat = 3,
                 JpegQuality = 95
             };
 
@@ -369,7 +362,6 @@ public sealed class NativeCutoverTests
                 Native.sony2fuji_release_buffer(ref baseBuf);
             }
 
-            // Schema 17 (ApplyToLuminosity=true) previously failed validation when 33-pt curve was truncated to 16 pts.
             var curved = neutral.Clone();
             curved.Curve = new ToneCurveSettings(ToneCurveMode.Custom, points, applyToLuminosity: true);
             tracker.CommitSdr(session, curved, isRaster: true, includeDenoise: true, OutputSharpening.Off, lutPath: null, interactive: true);
@@ -388,7 +380,6 @@ public sealed class NativeCutoverTests
             }
             Assert.True(curvedR > baselineR + 10, $"Expected 33-pt lifted tone curve to brighten mid-gray (baseline={baselineR}, curved={curvedR}).");
 
-            // FullSnapshot with 33-point curve at Schema 17 must also apply cleanly.
             var full33 = ParamsBinaryTlv.SdrSnapshot.FromSdr(curved, isRaster: true).EncodeFullSnapshot();
             Assert.Equal(0, Native.sony2fuji_apply_params_binary(session, full33, (nuint)full33.Length));
         }
@@ -459,10 +450,8 @@ public sealed class NativeCutoverTests
             using var engine = new RenderEngine(0, appPaths: paths);
             _ = engine.Render(rawPath, exp175, null, 128, interactive: false, statistics: false, clipping: false);
 
-            // Force DecodeCameraRaw to run again on the same RenderEngine session.
             HDRSourceCache.Clear();
 
-            // Interactive Contrast-only change must preserve ExposureEv = 1.75 after DecodeCameraRaw.
             var afterDecode = engine.Render(rawPath, exp175Contrast20, null, 128, interactive: true, statistics: false, clipping: false)!;
             var afterDecodeLum = MeanHdrLuminance(afterDecode);
             Assert.True(Math.Abs(afterDecodeLum - refExp175Lum) < 1e-3,
@@ -470,7 +459,6 @@ public sealed class NativeCutoverTests
             Assert.True(afterDecodeLum > zeroExpLum * 2.5,
                 $"Expected ExposureEv=1.75 luminance ({afterDecodeLum}) to remain well above ExposureEv=0.0 ({zeroExpLum}).");
 
-            // Subsequent cached interactive drag emits IncrementalPatch and still preserves ExposureEv=1.75.
             var patchesBefore = engine.CommitTracker.BinaryPatchesSent;
             var afterPatch = engine.Render(rawPath, exp175Contrast25, null, 128, interactive: true, statistics: false, clipping: false)!;
             Assert.True(engine.CommitTracker.BinaryPatchesSent > patchesBefore);
@@ -497,7 +485,6 @@ public sealed class NativeCutoverTests
             var photo = Path.Combine(root, "snap.arw");
             File.WriteAllBytes(photo, [1, 2, 3, 4]);
 
-            // 1. Initialize edits.db with zero edit_records and one snapshot (legacy_migrated="1", no edits.json yet).
             string createdId;
             Assert.Equal(0, Native.sony2fuji_store_open(root, Native.StorePlatformWindows, out var nativeStore));
             try
@@ -532,10 +519,8 @@ public sealed class NativeCutoverTests
                 Native.sony2fuji_store_close(nativeStore);
             }
 
-            // 2. Place an unmigrated edits.json (without .migrated) so OpenNativeStoreWithRecovery checks IsNativeEditsDbEmpty.
             File.WriteAllText(Path.Combine(editsDir, "edits.json"), """{"Version":1,"Records":{}}""");
 
-            // 3. Opening EditStore must preserve edits.db and its snapshot instead of wiping it as empty.
             using var editStore = new EditStore(editsDir);
             Assert.True(editStore.IsNativeSqliteBacked);
 

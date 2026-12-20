@@ -5,8 +5,6 @@ using Xunit;
 
 namespace RawLab.Windows.Tests;
 
-// C++ 存储层（edit_store_sqlite.cpp / gui_store.cpp）读写 PascalCase 的 OpticalDiffusion / FilmEmulsion；
-// Windows 侧键名必须一致，否则跨进程同步丢数、无法关闭 Analog。
 [Trait("Category", "Model")]
 public sealed class AnalogEditPersistenceTests
 {
@@ -33,7 +31,6 @@ public sealed class AnalogEditPersistenceTests
         Assert.Contains("FilmEmulsion", keys);
         Assert.DoesNotContain("opticalDiffusion", keys);
         Assert.DoesNotContain("filmEmulsion", keys);
-        // 每个序列化键都必须被 KnownSnapshotKeys 识别，否则 MergePreservedUnknownProperties 会把它当未知字段复活。
         Assert.All(keys, key => Assert.Contains(key, EditStore.KnownSnapshotKeys));
     }
 

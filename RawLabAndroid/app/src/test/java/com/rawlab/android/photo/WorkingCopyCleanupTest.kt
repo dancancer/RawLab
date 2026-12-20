@@ -46,7 +46,6 @@ class WorkingCopyCleanupTest {
             val job = BatchJob(BatchSourceSnapshot(PhotoIdentity("source"), failed.resolve("inputs/source.raw"), EditSettings()),
                 listOf(BatchTarget(PhotoIdentity("target"), failed.resolve("inputs/source.raw"), "photo.raw")), id = failed.name)
             journal.save(job.withRows(job.rows.map { it.copy(status = BatchRowStatus.FAILED) }))
-            // 有快照即保留，即使快照引用的文件不在该目录内。
             val cancelled = jobDirectory()
             val elsewhere = external.resolve("keep.raw")
             val cancelledJob = BatchJob(BatchSourceSnapshot(PhotoIdentity("source"), elsewhere, EditSettings()),
@@ -61,7 +60,6 @@ class WorkingCopyCleanupTest {
             val linkedPreview = File(cache, "lut-preview-${UUID.randomUUID()}").also { Files.createSymbolicLink(it.toPath(), external.toPath()) }
             val siblingLinkedPreview = File(cache, "lut-preview-${UUID.randomUUID()}").also { Files.createSymbolicLink(it.toPath(), lutLookalike.toPath()) }
 
-            // 读不出的快照会让清理整体保守退出，先单独确认它保住了全部任务目录。
             WorkingCopyCleanup.atProcessStart(cache, jobs)
             assertFalse(lutPreview.exists()); assertTrue(orphanJob.exists()); assertTrue(unreadable.exists())
 
@@ -156,7 +154,6 @@ class WorkingCopyCleanupTest {
 
             com.rawlab.android.scheduleStartupCleanup(files, cache) { task -> queued += task }
 
-            // 调度阶段不在调用线程（冷启动主线程）扫描或删除目录。
             assertEquals(1, queued.size)
             assertTrue(orphan.exists())
             assertTrue(active.exists())

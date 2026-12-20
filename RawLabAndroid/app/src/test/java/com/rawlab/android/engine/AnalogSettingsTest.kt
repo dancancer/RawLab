@@ -91,7 +91,6 @@ class AnalogSettingsTest {
         assertTrue(filmToggledOff.isDefault(filmEnabledJson))
         assertNull(filmToggledOff.toNormalizedJson(filmEnabledJson))
 
-        // Unknown future fields must prevent collapsing to null so cross-version edits stay lossless.
         val futureDiff = """{"enabled":false,"future_diff_flag":true}"""
         val parsedFutureDiff = OpticalDiffusionSettings.fromJson(futureDiff)
         assertFalse(parsedFutureDiff.isDefault(futureDiff))
@@ -211,7 +210,6 @@ class AnalogSettingsTest {
         assertEquals("Portra 400", appliedFilm.stock)
         assertFalse(appliedFilm.grain.enabled)
 
-        // Pasting explicit disabled default objects must normalize back to null so Capture(Modified) stays clean.
         val disabledPayload = AdjustmentPayload(
             source,
             mapOf(
@@ -296,14 +294,12 @@ class AnalogSettingsTest {
     @Test
     fun looksGroupDotIgnoresAnalogWithoutEngine() {
         val scope = EditorResetScope.Group(EditorAdjustmentGroup.LOOKS)
-        // enabled=false 但参数非默认，也不能让“外观”亮起。
         val dormant = EditSettings(opticalDiffusionJson = OpticalDiffusionSettings(enabled = false, intensity = 1.7).toJson())
         fun ctx(available: Boolean) = EditorResetContext(PhotoInputKind.RAW, EditSettings(), analogAvailable = available)
         assertFalse(EditorAdjustmentRules.isModified(scope, analogEdits, ctx(false)))
         assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.All, analogEdits, ctx(false)))
         assertFalse(EditorAdjustmentRules.isModified(scope, dormant, ctx(false)))
         assertTrue(EditorAdjustmentRules.isModified(scope, analogEdits, ctx(true)))
-        // 其他外观参数仍然生效，且复位不改动已存的 Analog 数据。
         val mixed = analogEdits.copy(strength = 0.5f)
         assertTrue(EditorAdjustmentRules.isModified(scope, mixed, ctx(false)))
         val ready = EditorAdjustmentRules.prepareReset(scope, mixed, ctx(false)) as EditorResetResult.Ready

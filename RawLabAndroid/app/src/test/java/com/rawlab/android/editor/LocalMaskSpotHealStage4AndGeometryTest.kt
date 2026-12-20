@@ -68,7 +68,6 @@ class LocalMaskSpotHealStage4AndGeometryTest {
         )
 
         val stage4 = stage4ProbeSettings(rich, PhotoInputKind.RAW)
-        // Stage 1-4 preserved
         assertEquals(0.8f, stage4.exposure)
         assertEquals(-0.3f, stage4.highlights)
         assertEquals(0.4f, stage4.shadows)
@@ -81,7 +80,6 @@ class LocalMaskSpotHealStage4AndGeometryTest {
         assertEquals(rich.denoise, stage4.denoise)
         assertEquals(spot, stage4.spotHeal)
 
-        // Post-Stage-4 stripped
         assertEquals("neutral", stage4.film)
         assertNull(stage4.recipeID)
         assertEquals(1f, stage4.strength)
@@ -108,7 +106,6 @@ class LocalMaskSpotHealStage4AndGeometryTest {
     }
 
     @Test fun stage4ProbeKeepsOpticalDiffusionAndStripsFilmEmulsion() {
-        // Hook 1 (光学柔光) 在 Stage 4 之前，Hook 2 (胶片显影) 在其之后。
         val diffusion = """{"enabled":true,"intensity":1.0}"""
         val emulsion = """{"enabled":true,"stock":"portra400"}"""
         val stage4 = stage4ProbeSettings(
@@ -177,12 +174,10 @@ class LocalMaskSpotHealStage4AndGeometryTest {
     }
 
     @Test fun radialMidFactorAndPortraitEdgeSpotHealRadiusMatchNativeGeometry() {
-        // Radial midFactor = inner + (1 - inner) * midNorm
         assertEquals(0.75f, MaskGeometryMath.radialMidFactor(feather = 50f, midpoint = 50f), 1e-5f)
         assertEquals(0.30f, MaskGeometryMath.radialMidFactor(feather = 100f, midpoint = 30f), 1e-5f)
         assertEquals(1.00f, MaskGeometryMath.radialMidFactor(feather = 0f, midpoint = 20f), 1e-5f)
 
-        // Portrait 1000x2000: normalized radius 0.1 == 200px == 0.2 * srcW
         assertEquals(0.2f, MaskGeometryMath.spotHealSourceRadiusDx(0.1f, srcW = 1000, srcH = 2000), 1e-6f)
         val portraitPx = MaskGeometryMath.spotHealRadiusPx(
             target = MaskPoint(0.95f, 0.5f),
@@ -192,7 +187,6 @@ class LocalMaskSpotHealStage4AndGeometryTest {
             srcH = 2000,
             minPx = 6f,
         ) { pt ->
-            // Linear canvas projection valid only inside [0, 1]^2
             if (pt.x in 0f..1f && pt.y in 0f..1f) Offset(pt.x * 1000f, pt.y * 2000f) else null
         }
         assertEquals(200f, portraitPx, 1e-3f)

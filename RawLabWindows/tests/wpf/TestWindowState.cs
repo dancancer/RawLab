@@ -73,7 +73,6 @@ internal static class TestWindowState
     internal static void Isolate(MainWindow window,string output,HttpClient? updatesClient=null,string? editDirectory=null)
     {
         var paths=CreateIsolatedPaths(output);
-        // 统计默认开启；测试窗口显式写入私有的“关闭”，既不沿用默认同意，也不生成安装标识
         var analytics=CreateDisabledAnalytics(paths);
         window.IsolateForTests(paths,analytics,editDirectory);
     }

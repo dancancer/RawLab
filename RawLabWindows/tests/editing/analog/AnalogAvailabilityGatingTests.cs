@@ -5,7 +5,6 @@ using Xunit;
 
 namespace RawLab.Windows.Tests;
 
-// 开源构建（没有 Analog 引擎）不暴露物理柔光镜 / 胶片显影；有引擎时行为不变。
 [Trait("Category", "Model")]
 public sealed class AnalogAvailabilityGatingTests
 {
@@ -101,7 +100,6 @@ public sealed class AnalogAvailabilityGatingTests
     [Fact]
     public void DormantAnalogParametersDoNotMarkLooksGroupModifiedWithoutEngine()
     {
-        // enabled=false 但参数非默认：仍属于“休眠”的 Analog 数据。
         var settings = new Adjustments().Capture() with { OpticalDiffusion = Diffusion(1.25, enabled: false), FilmEmulsion = Emulsion(0.8, enabled: false) };
         var edit = new SavedEdit(Identity, settings, null);
         var looks = new EditorResetScope(EditorResetKind.Group, EditorAdjustmentGroup.Looks);
@@ -146,7 +144,6 @@ public sealed class AnalogAvailabilityGatingTests
             Assert.Equal(edit.Settings.OpticalDiffusion?.GetRawText(), off.Candidate!.Settings.OpticalDiffusion?.GetRawText());
             Assert.Equal(edit.Settings.FilmEmulsion?.GetRawText(), off.Candidate.Settings.FilmEmulsion?.GetRawText());
         }
-        // 只有 Analog 数据：无引擎时外观组复位无事可做；有引擎时被清掉。
         var analogOnly = DormantAnalogEdit();
         var looks = new EditorResetScope(EditorResetKind.Group, EditorAdjustmentGroup.Looks);
         Assert.Equal(EditorResetStatus.NoChange, EditorAdjustmentRules.PrepareReset(looks, analogOnly, analogAvailable: false).Status);

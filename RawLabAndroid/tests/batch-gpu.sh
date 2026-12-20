@@ -1,6 +1,5 @@
 #!/bin/bash
 set -euo pipefail
-# 显式设备和独立 invocation，失败后也先 force-stop，再用新进程清理。
 OUT="${1:?Pass an artifact directory}"
 shift
 DEVICE="${ANDROID_SERIAL:?Set the task-owned device serial}"

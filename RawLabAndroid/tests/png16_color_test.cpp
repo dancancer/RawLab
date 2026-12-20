@@ -99,7 +99,6 @@ static Bytes makeMft2LutTag(bool forward) {
     return tag;
 }
 
-// Pure A2B0+B2A0 LUT-based RGB ICC profile (no rXYZ/gXYZ/bXYZ/rTRC/gTRC/bTRC fallback tags).
 static Bytes makePureA2B0LutProfile() {
     Bytes desc{'d', 'e', 's', 'c', 0, 0, 0, 0};
     const char name[] = "RawLab A2B0 P3";
@@ -155,7 +154,6 @@ static void expectsFailure(F operation) {
 }
 
 int main() {
-    // 1. Exhaustive 65536-sample precision check on parametric Display P3 -> sRGB (RGBA16 & RGB16, <= 1 LSB).
     std::vector<uint16_t> pixels(65536 * 4);
     const std::array<float, 9> p3ToSrgb{1.2249401f, -0.0420569f, -0.0196376f,
         -0.2249402f, 1.0420571f, -0.0786361f, 0.0f, 0.0f, 1.0982735f};
@@ -199,7 +197,6 @@ int main() {
                 assert(rgb16[p * 3 + c] == rgba16[p * 4 + c]);
     }
 
-    // 2. End-to-end 16-bit PNG with pure A2B0 LUT ICC profile (no matrix/TRC fallback) vs desktop display_image.
     const Bytes a2b0Icc = makePureA2B0LutProfile();
     {
         rawlab::detail::ScopedCmsProfile check(cmsOpenProfileFromMem(a2b0Icc.data(), static_cast<cmsUInt32Number>(a2b0Icc.size())));
@@ -274,7 +271,6 @@ int main() {
         assert(std::abs(int(decoded.get()[i]) - int(expectedDesktopDisplayImage[i])) <= 6);
     }
 
-    // 3. Reject malformed, non-RGB, DeviceLink, and HDR ICC profiles.
     uint16_t dummy[4] = {1000, 2000, 3000, 65535};
     expectsFailure([&] { rawlab::convertPng16ToSrgb(dummy, 1, nullptr, 0); });
     expectsFailure([&] { rawlab::convertPng16ToSrgb(dummy, 1, a2b0Icc.data(), 64); });

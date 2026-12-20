@@ -50,7 +50,6 @@ class XmpImportTest {
         assertTrue(payload.source.isRaw)
         assertEquals(0.75, payload[AdjustmentField.EXPOSURE]!!.number!!, 1e-6)
         assertEquals(1.25, payload[AdjustmentField.CONTRAST]!!.number!!, 1e-6)
-        // Adobe Highlights -80 (recover) -> RawLab protocol +0.8 (inverted sign).
         assertEquals(0.8, payload[AdjustmentField.HIGHLIGHTS]!!.number!!, 1e-6)
         assertEquals(0.4, payload[AdjustmentField.SHADOWS]!!.number!!, 1e-6)
         assertEquals("temperature", payload[AdjustmentField.WHITE_BALANCE_MODE]?.text)
@@ -67,7 +66,6 @@ class XmpImportTest {
         assertTrue(result.report.skippedItems.any { it.key == "crs:UnknownFutureTag" && it.reason == "unsupported_xmp_tag" })
         assertTrue(result.report.skippedItems.all { it.localizedReason().isNotBlank() })
 
-        // Positive Adobe Highlights +60 -> RawLab protocol -0.6.
         val positiveHighlights = wrapXmp(
             """
             crs:ProcessVersion="15.4"
@@ -250,7 +248,6 @@ class XmpImportTest {
         }
         val library = LookLibrary(libraryDir, approximateValidator)
 
-        // Existing guard for raw .cube files carrying #RawLabCompatibility: remains enforced.
         assertThrows(LUTColorContractException::class.java) {
             library.importLook(conversion.cubeData.inputStream(), "unconfirmed.cube")
         }
@@ -267,7 +264,6 @@ class XmpImportTest {
         assertEquals(8, reloaded.compatibilityMode)
         assertTrue(reloaded.appearanceUnverified)
 
-        // EditorState & LookBrowser preserve compatibilityMode=8 and appearanceUnverified.
         val loadedEntries = LookLibraryEntries.load(LookLibrary(libraryDir, approximateValidator))
         val editorState = com.rawlab.android.editor.EditorStateReducer.looksLoaded(
             com.rawlab.android.editor.EditorState(),
@@ -280,7 +276,6 @@ class XmpImportTest {
         assertEquals(listOf(imported.id), browsed.map { it.look.id })
         assertEquals(8, browsed.single().look.compatibilityMode)
 
-        // Zero-sidecar invariant: source .xmp and its directory remain untouched.
         assertEquals(listOf("film-chrome.xmp"), sourceDir.listFiles()!!.map { it.name })
         assertEquals(initialSha, sha256Hex(sourceFile.readBytes()))
         assertEquals(initialMtime, sourceFile.lastModified())
@@ -314,7 +309,6 @@ class XmpImportTest {
         assertEquals(0.5, reloaded.payload[AdjustmentField.HIGHLIGHTS]!!.number!!, 1e-6)
         assertEquals(15.0, reloaded.payload[AdjustmentField.CLARITY]!!.number!!, 1e-6)
 
-        // Zero-sidecar invariant.
         assertEquals(listOf("warm-portra.xmp"), sourceDir.listFiles()!!.map { it.name })
         assertEquals(initialSha, sha256Hex(sourceFile.readBytes()))
     }
@@ -345,9 +339,9 @@ class XmpImportTest {
 
     private fun buildIdentityRgbTableBytes(divisions: Int): ByteArray {
         val buf = ByteBuffer.allocate(4096).order(ByteOrder.LITTLE_ENDIAN)
-        buf.putInt(1) // btt_RGBTable
-        buf.putInt(1) // version 1
-        buf.putInt(3) // 3D
+        buf.putInt(1)
+        buf.putInt(1)
+        buf.putInt(3)
         buf.putInt(divisions)
         val count = divisions * divisions * divisions
         for (i in 0 until count) {
@@ -355,9 +349,9 @@ class XmpImportTest {
             buf.putShort(0)
             buf.putShort(0)
         }
-        buf.putInt(0) // primaries_sRGB
-        buf.putInt(1) // gamma_sRGB
-        buf.putInt(0) // gamut
+        buf.putInt(0)
+        buf.putInt(1)
+        buf.putInt(0)
         buf.putDouble(0.0)
         buf.putDouble(2.0)
         buf.putInt(0)

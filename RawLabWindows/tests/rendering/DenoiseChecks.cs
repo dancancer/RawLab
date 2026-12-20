@@ -47,7 +47,6 @@ internal static class DenoiseChecks
         }
         using var engine=new RenderEngine(0);
         var settings=new Adjustments();
-        // 任意真实照片可能不足八个平坦图块；非零滤波由上面的受控 RAW 保证。
         const int appliedEdge=1600;
         var off=engine.RenderPreview(raw,settings,null,appliedEdge,false,true,false);
         settings.Denoise=DenoiseSettings.Clean;
@@ -108,7 +107,6 @@ internal static class DenoiseChecks
             { rejectedNoGpu=true; }
             Check(rejectedNoGpu,"Force GPU rejects active C5 when no hardware adapter is available");
         }
-        // Steep custom curve (3 * dy / dx = 30 > 16) exceeds the GPU Bezier derivative bound on all hosts.
         var steepCurve=settings.Clone();
         steepCurve.Curve=ToneCurveSettings.Identity.Inserting(0.05,0.5);
         var steepRejected=false;

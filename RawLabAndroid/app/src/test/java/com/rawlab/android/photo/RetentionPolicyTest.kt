@@ -8,8 +8,6 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
-// Q6 保留策略的 JVM 回归：批量产物 30 天/100 条双条件先到先清；
-// 联机记录 90 天且进行中（ACTIVE）不删（A2 验收）。
 class RetentionPolicyTest {
     private val now = 1_763_000_000_000L
     private val day = RetentionPolicy.days(1)
@@ -42,7 +40,7 @@ class RetentionPolicyTest {
     @Test fun batchArtifactsReclaimOnlyTheOldestAtOneHundredAndOne() {
         val root = Files.createTempDirectory("rawlab-retention-count").toFile()
         try {
-            val ids = (0..100).map { batchEntry(root, (it + 1).toLong() * 1_000L) }  // 最后一条最旧
+            val ids = (0..100).map { batchEntry(root, (it + 1).toLong() * 1_000L) }
             val reclaimed = RetentionPolicy.reclaimBatchArtifacts(root, now)
             assertEquals(listOf(ids.last().toString()), reclaimed)
             assertEquals(100, root.listFiles()!!.count { it.name.endsWith(".properties") })
@@ -86,7 +84,6 @@ class RetentionPolicyTest {
         File(root, "${UUID.randomUUID()}.json").apply {
             writeText(body ?: JSONObject().put("version", 1).put("camera", "c").put("profile", "p")
                 .put("time", createdAt).put("status", status).put("baseline", JSONArray()).put("batches", JSONArray()).toString())
-            // 真实文件的 mtime ≈ 最后一次状态写入；测试与 createdAt 对齐以便通过主线程预筛。
             setLastModified(createdAt)
         }
 
@@ -128,8 +125,6 @@ class RetentionPolicyTest {
     @Test fun recentlyRewrittenOldRunSurvivesMainThreadPrefilter() {
         val root = Files.createTempDirectory("rawlab-tether-prefilter").toFile()
         try {
-            // Should 4：mtime 预筛在主线程跳过「刚写过」的文件——超过 90 天才 ENDED 的长会话
-            // 宁可晚 90 天再清，也不在 onCreate 解析大 JSON、更不误删。
             val justEnded = tetherRun(root, now - RetentionPolicy.days(100), "ENDED")
             justEnded.setLastModified(now - day)
             assertEquals(0, RetentionPolicy.reclaimTetherRecords(root, now))

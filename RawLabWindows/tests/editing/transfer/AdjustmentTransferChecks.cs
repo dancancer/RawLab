@@ -31,7 +31,6 @@ internal static class AdjustmentTransferChecks
     private static void Reject(Action action,string message)
     {try {action();}catch(AdjustmentTransferException){return;}throw new Exception(message);}
     private static readonly OriginalIdentity Identity=new("test.arw",1,2,3);
-    // 共享场景夹具覆盖 Analog 字段，按“有引擎”的完整字段集校验；无引擎的过滤见 AnalogAvailabilityGatingTests。
     private static readonly AdjustmentTransferContext Context=new("source",true,AnalogAvailable:true);
     private static SavedEdit Edit(Adjustments? value=null,string? look=null)=>new(Identity,(value ?? new()).Capture(),look);
     private static AdjustmentPayload Payload(params (F Field,object? Value)[] values)=>new(new("source",true,2),values.ToDictionary(p=>p.Field,p=>Value(p.Value)));
@@ -91,7 +90,6 @@ internal static class AdjustmentTransferChecks
     }
     private sealed record ScenarioDiff(string Key, string Summary);
     private sealed record ScenarioDivergence(string LedgerId, string Reason, IReadOnlySet<string> ExpectedKeys);
-    // 显式例外清单：未登记的分歧（或同一场景出现清单外的字段差异）必红；已修复项仍留在此表也必红（棘轮只减不增）。
     private static readonly IReadOnlyDictionary<string, ScenarioDivergence> KnownScenarioDivergences =
         new Dictionary<string, ScenarioDivergence>();
     private static void Scenarios() => Scenarios("Shared/fixtures/adjustment-transfer-scenarios-v1.json", checkKnownDivergences: true);
@@ -217,7 +215,6 @@ internal static class AdjustmentTransferChecks
 
         var payload = AdjustmentPayload.Parse(scenario.GetProperty("payload").GetRawText());
         Check(SamePayload(payload, AdjustmentPayload.Parse(payload.ToJson())), $"Scenario {id}: payload round-trip");
-        // S3：收集 prepare 期间的忽略/版本提示，与 fixture 声明按集合比较。
         var scenarioNotices = new List<AdjustmentTransferNotice>();
         var expectSpec = scenario.TryGetProperty("platform_expect", out var platformExpect) &&
                          platformExpect.ValueKind == JsonValueKind.Object &&
@@ -380,7 +377,6 @@ internal static class AdjustmentTransferChecks
                 var frozen=AdjustmentPayload.Parse(AdjustmentTransfer.Capture(scope,Edit(source),Context).ToJson());
                 var applied=AdjustmentTransfer.Prepare(frozen,Edit(previous),raster);
                 var actual=AdjustmentTransferValues.Values(applied,raster);var expected=AdjustmentTransferValues.Values(Edit(direct),raster);
-                // Windows 百分比渲染中途转 Float；对比度/饱和度回算有既有舍入，WB 等其他逻辑值仍精确比较。
                 Check(actual.All(pair=>pair.Key is F.Contrast or F.Saturation
                     ? Math.Abs(Number(pair.Value)!.Value-Number(expected[pair.Key])!.Value)<1e-6
                     : Same(pair.Value,expected[pair.Key])),"Builtin RAW recipe matches direct raster application: "+recipe.Id);
@@ -579,7 +575,6 @@ internal static class AdjustmentTransferChecks
         Check(Prepare(Payload((F.PostRGBDenoise,.1)),context:Context with {OnTransferNotice=postNotices.Add}).Settings.SameAs(Edit(null).Settings),
             "nonzero post RGB is ignored with a notice instead of rejecting");
         Check(postNotices.Contains(AdjustmentTransferNotice.IgnoredPostRGBDenoise),"ignored post RGB reports a one-time prompt");
-        // Q4：来源处理版本（v2）低于目标（v3）不拒绝，沿用目标处理版本并一次性提示。
         var versionNotices=new List<AdjustmentTransferNotice>();
         Check(Prepare(Payload((F.Exposure,1.25)),context:Context with {OnTransferNotice=versionNotices.Add}).Settings.Restore()[Parameter.Exposure]==1.25,
             "stale source processing version pastes through instead of rejecting");
@@ -644,7 +639,6 @@ internal static class AdjustmentTransferChecks
             throw new Exception(message);
         }
 
-        // (a) Pasting global wheel across different v4 recipe strengths preserves rendered global wheel.
         var source = MakeV4(0.5, new(180, 40, 20));
         var target = MakeV4(2.0);
         var globalPayload = Copy(source, F.GradingGlobal);
@@ -654,14 +648,12 @@ internal static class AdjustmentTransferChecks
         Check(pastedGlobal.RenderGrading.Global == new ColorGradingWheel(180, 20, 10),
             "Cross-strength global grading paste preserves rendered global wheel");
 
-        // (b) Pasting only recipe strength preserves target's rendered global wheel.
         var strengthOnly = Prepare(Payload((F.Strength, 2.0)), source, recipeContext).Settings.Restore();
         Check(strengthOnly[Parameter.Strength] == 2.0 &&
               strengthOnly.ColorGrading.Global == new ColorGradingWheel(180, 10, 5) &&
               strengthOnly.RenderGrading.Global == new ColorGradingWheel(180, 20, 10),
             "Strength-only paste preserves target rendered global wheel");
 
-        // (c) Full v4 recipe paste carries the logical global wheel unchanged at strength 0 and clamped strength 2.0.
         foreach (var (strength, wheel) in new[] { (0.0, new ColorGradingWheel(180, 20, 10)), (2.0, new ColorGradingWheel(180, 80, 60)) })
         {
             var fullSource = MakeV4(strength, wheel);
@@ -673,7 +665,6 @@ internal static class AdjustmentTransferChecks
                 "Full v4 recipe paste carries logical global wheel unchanged at strength " + strength);
         }
 
-        // (d) Unrepresentable global wheel requests fail with Unrepresentable("color.grading.global"), matching zone wheels.
         var zeroTarget = MakeV4(0.0);
         var neutralGlobal = new Adjustments { ColorGrading = new() { Global = new(180, 20, 10) } };
         RejectUnrepresentableGlobal(() => Prepare(Copy(neutralGlobal, F.GradingGlobal), zeroTarget, recipeContext),
@@ -696,7 +687,6 @@ internal static class AdjustmentTransferChecks
         RejectUnrepresentableGlobal(() => Prepare(Copy(highSat, F.GradingGlobal), halfTarget, recipeContext),
             "Out-of-range global wheel inversion is unrepresentable");
 
-        // (e) Endpoint overshoot rounding (69.0 / 0.69 = 100.00000000000001) clamps to limit and accepts when exact rendering matches.
         var source69 = MakeV4(0.69, new(180, 100, 0));
         source69.ColorGrading = source69.ColorGrading with { Shadows = new(180, 100, -100) };
         var target69 = MakeV4(0.69);
@@ -728,7 +718,6 @@ internal static class AdjustmentTransferChecks
         Reject(() => Prepare(Copy(highShadowSat, F.GradingShadows), halfTarget, recipeContext),
             "Out-of-range shadows wheel inversion (60 at 0.5) stays unrepresentable");
 
-        // Parametric curve (0.69 -> 0.69, highlights = 100, shadows = -100) and custom curve (0.002 -> 0.002, y = 1.0) endpoint overshoots.
         var paramSource = MakeV4(0.69);
         paramSource.Curve = new(paramSource.Curve.Mode, paramSource.Curve.Points, paramSource.Curve.Channels,
             paramSource.Curve.ApplyToLuminosity, new(100, 0, 0, -100));
@@ -755,7 +744,6 @@ internal static class AdjustmentTransferChecks
         Reject(() => Prepare(Copy(badCurve, F.Curve), halfTarget, recipeContext),
             "Out-of-range custom curve inversion stays unrepresentable");
 
-        // Scalars, HSL, v4 refinement scalars, and relative tint endpoint overshoots.
         var scalar69Source = MakeV4(0.69);
         scalar69Source.Hsl = scalar69Source.Hsl.WithValue(0, 0, 100.0);
         scalar69Source.ToneControls = scalar69Source.ToneControls with { BlackPoint = 100.0 };
@@ -799,7 +787,6 @@ internal static class AdjustmentTransferChecks
         Check(pastedTint[Parameter.Tint] == 150.0 && pastedTint.Request("", null, 0, null).Tint == 8.15f,
             "Same-strength 0.001 relative tint endpoint stores 150.0 and renders 8.15");
 
-        // Out-of-range guards per family remain rejected as Unrepresentable with today's exact detail strings.
         var badScalarSource = MakeV4(1.0);
         badScalarSource.Set(Parameter.Exposure, 3.0);
         badScalarSource.Set(Parameter.Contrast, 0.0);
@@ -826,8 +813,6 @@ internal static class AdjustmentTransferChecks
                  (Native.IsNativeLibraryAvailable() && ex.Detail == badField.ID()))) { }
         }
 
-        // Android Float32 slider-endpoint strengths (63%, 126%, 153%) paste cleanly onto Double-storing clients
-        // whenever an exact Float32 render match exists, storing the exact endpoint or float-solved Double.
         var android63Payload = new AdjustmentPayload(
             new AdjustmentSource("android-63.ARW", true, 3, new AdjustmentRecipeContext(recipe.Id, 0.6299999952316284, 4)),
             new Dictionary<F, JsonElement> { [F.Exposure] = Value(5.0) });
@@ -858,7 +843,6 @@ internal static class AdjustmentTransferChecks
               (float)(pasted153.Values[(int)Parameter.Exposure] * 1.53) == (float)(5.0 * 1.5299999713897705),
             $"Android 153% exposure=5.0 onto 1.53 target must match exact Float32 render (got {pasted153.Values[(int)Parameter.Exposure]:R})");
 
-        // Boundary guard: at 9%, f32(0.09) > 0.09 produces wanted=0.450000018f > f32(5.0 * 0.09)=0.449999988f (genuinely out of render range).
         var android9Payload = new AdjustmentPayload(
             new AdjustmentSource("android-9.ARW", true, 3, new AdjustmentRecipeContext(recipe.Id, 0.09000000357627869, 4)),
             new Dictionary<F, JsonElement> { [F.Exposure] = Value(5.0) });
@@ -904,7 +888,6 @@ internal static class AdjustmentTransferChecks
         Check(effective.SequenceEqual(dualNotices),
             "EffectiveNotices collects distinct notices only from valid applied and unchanged targets");
 
-        // 弹窗在重开或新一轮预检产生结果前，即使存在旧提示也不得展示。
         Check(!AdjustmentPasteNoticeDisplay.ShowsInDialog(notices, hasPasteResults: false),
             "Dialog hides stale notices before the current batch produces paste results");
         Check(AdjustmentPasteNoticeDisplay.ShowsInDialog(notices, hasPasteResults: true),
@@ -912,7 +895,6 @@ internal static class AdjustmentTransferChecks
         Check(!AdjustmentPasteNoticeDisplay.ShowsInDialog([], hasPasteResults: true),
             "Dialog keeps notice row hidden when current batch has no notices");
 
-        // 非当前图批量粘贴 / Unchanged 粘贴不挂起后续渲染提示，避免污染切图或滑杆拖拽。
         var nonCurrentBatch = AdjustmentTransferNoticeState.Prepare(notices, AdjustmentTransferNoticeOrigin.Dialog, appliedCurrentPhoto: false, openRevision: 10, editRevision: 20);
         Check(!nonCurrentBatch.HasPendingRenderNotice,
             "Non-current batch paste does not arm a pending render notice");
@@ -927,7 +909,6 @@ internal static class AdjustmentTransferChecks
         Check(leakedSlider.Count == 0 && !afterSliderDrag.HasPendingRenderNotice,
             "Unchanged paste never pollutes subsequent slider drag renders");
 
-        // 当前 RAW 粘贴：瞬态 Refine / 缩放防抖帧仅保留读取、不提前消费，确保 ~200ms 后的最终帧不丢失提示。
         var currentRaw = AdjustmentTransferNoticeState.Prepare(notices, AdjustmentTransferNoticeOrigin.QuickPreset, appliedCurrentPhoto: true, openRevision: 10, editRevision: 20);
         Check(currentRaw.HasPendingRenderNotice,
             "Current RAW apply arms pending transfer notice for its settled render");
@@ -938,7 +919,6 @@ internal static class AdjustmentTransferChecks
         Check(onSettled.SequenceEqual(notices) && !afterSettled.HasPendingRenderNotice && !afterSettled.HasNotices,
             "Settled RAW render consumes the preserved transfer notice once and clears pending state");
 
-        // prepare / invalidate / dispose（关面板/关弹窗）/ 换图 / 手动编辑清理契约。
         var armedDialog = AdjustmentTransferNoticeState.Prepare(notices, AdjustmentTransferNoticeOrigin.Dialog, appliedCurrentPhoto: true, openRevision: 10, editRevision: 20);
         Check(!armedDialog.Invalidate().HasNotices && !armedDialog.Invalidate().HasPendingRenderNotice,
             "Prepare invalidation clears lingering transfer notices");
@@ -954,14 +934,12 @@ internal static class AdjustmentTransferChecks
         Check(!reopenedPhotoState.HasNotices && leakedReopen.Count == 0,
             "Cleared source-switch notice never surfaces on the next photo render");
 
-        // 稳态帧后的横幅引用保持与弹窗/早退编辑生命周期：
         Func<string> cleanPreview = () => "预览 1200 × 800 · photo.ARW";
         Func<IReadOnlyList<AdjustmentTransferNotice>, Func<string>> makeBanner =
             list => () => string.Join("；", list.Select(n => n.PromptKey()));
         Func<Func<string>, IReadOnlyList<AdjustmentTransferNotice>, Func<string>> makeCombined =
             (preview, list) => () => preview() + "；" + string.Join("；", list.Select(n => n.PromptKey()));
 
-        // 1) 稳态帧落地后关闭 QuickPresets：ActiveBanner 不得被 Pump 清空，CloseQuickPresets 必须恢复干净预览文案。
         var quickShow = AdjustmentTransferNoticeBannerState.Empty with { LastPreviewStatus = cleanPreview };
         var showResult = quickShow.Show(notices, AdjustmentTransferNoticeOrigin.QuickPreset, appliedCurrentPhoto: true,
             openRevision: 10, editRevision: 20, currentLocalizedStatus: cleanPreview, makeBannerStatus: makeBanner);
@@ -977,12 +955,10 @@ internal static class AdjustmentTransferChecks
         Check(disposeAfterSettled.NextState.ActiveBanner == null && ReferenceEquals(disposeAfterSettled.StatusToApply, cleanPreview),
             "Closing quick presets after a settled RAW render restores clean preview status");
 
-        // 2) 稳态帧落地后触发早退编辑（如 AIResultReady==false 或 Transform 切换）未重写 SetStatus 时：AfterUserEdit 必须恢复干净预览文案。
         var earlyExitEdit = afterSettledBanner.AfterUserEdit(currentLocalizedStatus: settledStatus);
         Check(earlyExitEdit.NextState.ActiveBanner == null && ReferenceEquals(earlyExitEdit.StatusToApply, cleanPreview),
             "Early-exit user edit after a settled RAW render clears the status banner back to clean preview status");
 
-        // 3) Dialog 来源由 AdjustmentResultDialog 承载，主窗状态栏不得重复写横幅或挂起渲染交付。
         var dialogBase = AdjustmentTransferNoticeBannerState.Empty with { LastPreviewStatus = cleanPreview };
         var dialogShow = dialogBase.Show(notices, AdjustmentTransferNoticeOrigin.Dialog, appliedCurrentPhoto: true,
             openRevision: 10, editRevision: 20, currentLocalizedStatus: cleanPreview, makeBannerStatus: makeBanner);
@@ -997,7 +973,6 @@ internal static class AdjustmentTransferChecks
         Check(afterDialogClose.NextState.ActiveBanner == null && afterDialogClose.StatusToApply == null,
             "Closing result dialog leaves MainWindow preview status clean");
 
-        // 4) 进入/取消几何镜头草稿前（editRevision 未变化）触发 AfterUserEdit：待交付提示必须立即清零。
         var pendingBeforeTransform = showResult.NextState.AfterUserEdit(currentLocalizedStatus: showResult.StatusToApply);
         var (afterTransformRender, transformStatus) = pendingBeforeTransform.NextState.DeliverRender(
             frameOpenRevision: 10, currentEditRevision: 20, isSettledFrame: true,

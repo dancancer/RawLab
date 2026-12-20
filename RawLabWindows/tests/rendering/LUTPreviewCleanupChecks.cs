@@ -3,7 +3,6 @@ using RawLab.Windows;
 
 internal static class LUTPreviewCleanupChecks
 {
-    // 相机“保护”过的照片拷到电脑后带只读属性：LUT 预览换照片后仍能生成，关闭后不留整张照片的副本。
     internal static void Run(string output, string raw, string lut, Action<bool,string> check)
     {
         var directory = Path.Combine(output, "lut-preview-read-only"); Directory.CreateDirectory(directory);

@@ -19,7 +19,7 @@ public sealed class ParamsBinaryTlvTests
         Assert.Equal((byte)'B', fullFrame[2]);
         Assert.Equal((byte)'1', fullFrame[3]);
         Assert.Equal(ParamsBinaryTlv.WireVersion, BinaryPrimitives.ReadUInt16LittleEndian(fullFrame.AsSpan(4, 2)));
-        Assert.Equal(0, BinaryPrimitives.ReadUInt16LittleEndian(fullFrame.AsSpan(6, 2))); // FullSnapshot + Sdr
+        Assert.Equal(0, BinaryPrimitives.ReadUInt16LittleEndian(fullFrame.AsSpan(6, 2)));
         var fullCount = BinaryPrimitives.ReadUInt32LittleEndian(fullFrame.AsSpan(8, 4));
         var payloadBytes = BinaryPrimitives.ReadUInt32LittleEndian(fullFrame.AsSpan(12, 4));
         Assert.Equal((uint)(fullFrame.Length - ParamsBinaryTlv.FrameHeaderBytes), payloadBytes);
@@ -31,7 +31,7 @@ public sealed class ParamsBinaryTlvTests
         var s1 = ParamsBinaryTlv.SdrSnapshot.FromSdr(dragged, isRaster: false);
         var patchFrame = s1.EncodeIncrementalPatch(s0);
 
-        Assert.Equal(1, BinaryPrimitives.ReadUInt16LittleEndian(patchFrame.AsSpan(6, 2))); // IncrementalPatch + Sdr
+        Assert.Equal(1, BinaryPrimitives.ReadUInt16LittleEndian(patchFrame.AsSpan(6, 2)));
         var patchCount = BinaryPrimitives.ReadUInt32LittleEndian(patchFrame.AsSpan(8, 4));
         Assert.Equal(2u, patchCount);
 
@@ -45,7 +45,7 @@ public sealed class ParamsBinaryTlvTests
         var baseHdr = new HDRSettings { Tone = new HDRToneSettings(), Color = new HDRColorSettings() };
         var h0 = ParamsBinaryTlv.HdrSnapshot.FromHdr(baseHdr);
         var hdrFull = h0.EncodeFullSnapshot();
-        Assert.Equal(4, BinaryPrimitives.ReadUInt16LittleEndian(hdrFull.AsSpan(6, 2))); // FullSnapshot + Hdr
+        Assert.Equal(4, BinaryPrimitives.ReadUInt16LittleEndian(hdrFull.AsSpan(6, 2)));
 
         var editedHsl = new HslSettings();
         for (int i = 0; i < 8; i++)
@@ -53,7 +53,7 @@ public sealed class ParamsBinaryTlvTests
         var h1 = ParamsBinaryTlv.HdrSnapshot.FromHdr(baseHdr.WithColor(new HDRColorSettings { Hsl = editedHsl }));
         var hdrPatch = h1.EncodeIncrementalPatch(h0);
 
-        Assert.Equal(5, BinaryPrimitives.ReadUInt16LittleEndian(hdrPatch.AsSpan(6, 2))); // IncrementalPatch + Hdr
+        Assert.Equal(5, BinaryPrimitives.ReadUInt16LittleEndian(hdrPatch.AsSpan(6, 2)));
         var tags = ReadTags(hdrPatch);
         Assert.Single(tags);
         Assert.Equal((ushort)ParamsBinaryTlv.Tag.HslAll, tags[0]);
@@ -133,7 +133,6 @@ public sealed class ParamsBinaryTlvTests
         var sV3On = ParamsBinaryTlv.SdrSnapshot.FromSdr(v3On, isRaster: false);
         var sRasterOff = ParamsBinaryTlv.SdrSnapshot.FromSdr(v4Off, isRaster: true);
 
-        // Full snapshots: v4+off emits SchemaVersion=23 + RawDetail=0; v4+on, v3, raster omit RawDetail.
         var fullV4Off = sV4Off.EncodeFullSnapshot();
         Assert.Equal(23u, ReadU32(fullV4Off, ParamsBinaryTlv.Tag.SchemaVersion));
         Assert.Equal(4u, ReadU32(fullV4Off, ParamsBinaryTlv.Tag.ProcessingVersion));
@@ -151,7 +150,6 @@ public sealed class ParamsBinaryTlvTests
         var fullRasterOff = sRasterOff.EncodeFullSnapshot();
         Assert.DoesNotContain((ushort)ParamsBinaryTlv.Tag.RawDetail, ReadTags(fullRasterOff));
 
-        // Incremental patches: v4+on -> v4+off (0), v4+off -> v4+on (1), v4+off -> v3 (ProcessingVersion=3 + RawDetail=1).
         var patchOnToOff = sV4Off.EncodeIncrementalPatch(sV4On);
         Assert.Equal(0u, ReadU32(patchOnToOff, ParamsBinaryTlv.Tag.RawDetail));
 
@@ -162,11 +160,9 @@ public sealed class ParamsBinaryTlvTests
         Assert.Equal(3u, ReadU32(patchOffToV3, ParamsBinaryTlv.Tag.ProcessingVersion));
         Assert.Equal(1u, ReadU32(patchOffToV3, ParamsBinaryTlv.Tag.RawDetail));
 
-        // HDR frame rejects SDR-only Tag.RawDetail.
         var hdrFb = new ParamsBinaryTlv.FrameBuilder(ParamsBinaryTlv.FrameOp.IncrementalPatch, ParamsBinaryTlv.FrameMode.Hdr);
         Assert.Throws<InvalidOperationException>(() => hdrFb.AddU32(ParamsBinaryTlv.Tag.RawDetail, 0u));
 
-        // HdrCamDevRawDetail (0x080F) is HDR-only and camera_development-scoped.
         Assert.Equal((ushort)0x080F, (ushort)ParamsBinaryTlv.Tag.HdrCamDevRawDetail);
         Assert.True(ParamsBinaryTlv.IsHdrOnlyTag(ParamsBinaryTlv.Tag.HdrCamDevRawDetail));
         Assert.True(ParamsBinaryTlv.IsCamDevFieldTag(ParamsBinaryTlv.Tag.HdrCamDevRawDetail));
@@ -176,7 +172,6 @@ public sealed class ParamsBinaryTlvTests
         camDevFalseFb.AddBool(ParamsBinaryTlv.Tag.HdrCamDevPresent, false);
         Assert.Throws<InvalidOperationException>(() => camDevFalseFb.AddU32(ParamsBinaryTlv.Tag.HdrCamDevRawDetail, 0u));
 
-        // Canonical JSON: root-level "raw_detail":"off" + schema_version=23 only for non-raster v4+off.
         using (var docOff = System.Text.Json.JsonDocument.Parse(CanonicalEditRecipe.EncodeState(v4Off, isRaster: false)))
         {
             Assert.Equal(23, docOff.RootElement.GetProperty("schema_version").GetInt32());
@@ -194,7 +189,6 @@ public sealed class ParamsBinaryTlvTests
             Assert.False(docRaster.RootElement.TryGetProperty("raw_detail", out _));
         }
 
-        // HDR camera development and processing-only helpers support v1..v4 (clamping >4 to 4) and emit raw_detail="off" only on v4.
         using (var hdrCam = System.Text.Json.JsonDocument.Parse(HDRSettings.ToCameraDevelopmentEditStateJson(4, new HDRCameraDevelopmentSettings(), useAi: false)))
         {
             Assert.Equal(4, hdrCam.RootElement.GetProperty("camera_development").GetProperty("processing_version").GetInt32());

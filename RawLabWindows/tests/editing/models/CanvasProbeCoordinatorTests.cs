@@ -121,7 +121,6 @@ public sealed class CanvasProbeCoordinatorTests
         Assert.False(idle.Changed);
         Assert.Equal(CanvasProbeMode.None, idle.ActiveMode);
 
-        // 窗口失活等瞬时取消必须退出白平衡与点颜色吸管。
         foreach (var eyedropper in new[] { CanvasProbeMode.WhiteBalance, CanvasProbeMode.PointColor })
         {
             coordinator.Activate(eyedropper);
@@ -134,7 +133,6 @@ public sealed class CanvasProbeCoordinatorTests
             AssertExactlyActive(coordinator, CanvasProbeMode.None);
         }
 
-        // HSL 与曲线目标调整保持模式开启，仅由宿主取消在途拖动/采样。
         foreach (var target in new[] { CanvasProbeMode.HslTarget, CanvasProbeMode.CurveTarget })
         {
             coordinator.Activate(target);
@@ -244,7 +242,6 @@ public sealed class CanvasProbeCoordinatorTests
         var insideSource = controller.Inspection.PinAnchor(0.5, 0.5)!.Value;
         var outsideSource = controller.Inspection.PinAnchor(0.05, 0.05)!.Value;
 
-        // Cross-photo external reference maps via active output [0, 1]^2; cropped-out anchor returns null.
         var externalRef = ReferenceSourceKind.ExternalImage("C:\\ref\\external.png");
         var extInside = controller.InspectionReferenceDisplayPoint(
             insideSource, externalRef, null, null, null, activeSettings);
@@ -256,7 +253,6 @@ public sealed class CanvasProbeCoordinatorTests
             outsideSource, externalRef, null, null, null, activeSettings);
         Assert.Null(extOutside);
 
-        // Snapshot reference projects through snapshot's own geometrySettings even when cropped out on active.
         var snapRef = ReferenceSourceKind.Snapshot("11111111-1111-4111-8111-111111111111", "Uncropped");
         var snapOutside = controller.InspectionReferenceDisplayPoint(
             outsideSource, snapRef, (4000, 3000), snapshotGeom, null, activeSettings);
@@ -308,8 +304,6 @@ public sealed class CanvasProbeCoordinatorTests
         {
             SourceNativeSize = (1000, 1000)
         };
-        // Snapshot: uncropped, unrotated 16x16 bitmap with distinct quadrant colors (TL=red, TR=green, BL=blue, BR=yellow)
-        // 16x16 guarantees 3x3 inspection patch (radiusPixels=1) stays purely inside each quadrant.
         const int dim = 16;
         var pixels = new byte[dim * dim * 4];
         for (int y = 0; y < dim; y++)
@@ -321,10 +315,10 @@ public sealed class CanvasProbeCoordinatorTests
                 bool bottom = y >= dim / 2;
                 (byte b, byte g, byte r) = (bottom, right) switch
                 {
-                    (false, false) => ((byte)20, (byte)20, (byte)230),   // Red
-                    (false, true) => ((byte)30, (byte)220, (byte)30),   // Green
-                    (true, false) => ((byte)230, (byte)40, (byte)20),   // Blue
-                    (true, true) => ((byte)20, (byte)230, (byte)230),   // Yellow
+                    (false, false) => ((byte)20, (byte)20, (byte)230),
+                    (false, true) => ((byte)30, (byte)220, (byte)30),
+                    (true, false) => ((byte)230, (byte)40, (byte)20),
+                    (true, true) => ((byte)20, (byte)230, (byte)230),
                 };
                 pixels[i] = b;
                 pixels[i + 1] = g;
@@ -344,8 +338,6 @@ public sealed class CanvasProbeCoordinatorTests
         var refFrame = new RenderedImage(snapBmp, null, new uint[768], 0, 0, 0f, null, 0, NativeWidth: dim, NativeHeight: dim);
         var snapRef = ReferenceSourceKind.Snapshot("22222222-2222-4222-8222-222222222222", "Rotated");
 
-        // Active is cropped to bottom-right quadrant [0.55..0.95, 0.55..0.95] (Yellow in uncropped source).
-        // Snapshot is rotated 90 degrees (QuarterTurns=1, full crop).
         var activeSettings = new Adjustments
         {
             Geometry = new GeometrySettings(CropX: 0.55, CropY: 0.55, CropWidth: 0.4, CropHeight: 0.4)
@@ -361,11 +353,8 @@ public sealed class CanvasProbeCoordinatorTests
 
         Assert.NotNull(expectedViaCore);
         Assert.Equal(expectedViaCore, actualRefLive);
-        // Active (0.1, 0.1) in crop [0.55..0.95] projects far from raw (0.1, 0.1)
         Assert.True(Math.Abs(actualRefLive!.Value.X - 0.1) > 0.2 && Math.Abs(actualRefLive.Value.Y - 0.1) > 0.2);
 
-        // Verify uncropped-source color at projected coordinate vs raw (0.1, 0.1):
-        // Active cropped to [0.65..0.95]^2; hovering (0.25, 0.25) -> source (0.725, 0.725) strictly interior to Yellow BR quadrant.
         var croppedQuadSettings = new Adjustments
         {
             Geometry = new GeometrySettings(CropX: 0.65, CropY: 0.65, CropWidth: 0.3, CropHeight: 0.3)
@@ -378,7 +367,6 @@ public sealed class CanvasProbeCoordinatorTests
         Assert.True(projectedSample!.Value.G > 200 && projectedSample.Value.R > 200 && projectedSample.Value.B < 50,
             $"Expected Yellow BR quadrant via projected snapshot coordinate, got R={projectedSample.Value.R} G={projectedSample.Value.G} B={projectedSample.Value.B}");
 
-        // Hovering on reference pane (NeutralCanvas) in snapshot mode maps reference output -> source -> active output.
         var activeWithSubCrop = new Adjustments
         {
             Geometry = new GeometrySettings(CropX: 0.5, CropY: 0.5, CropWidth: 0.5, CropHeight: 0.5)
@@ -389,7 +377,6 @@ public sealed class CanvasProbeCoordinatorTests
         Assert.InRange(controller.Inspection.LiveOutputPoint!.Value.X, 0.49, 0.51);
         Assert.InRange(controller.Inspection.LiveOutputPoint.Value.Y, 0.49, 0.51);
 
-        // Hovering a region on snapshot that is cropped out on active sets Active LiveOutputPoint to null while keeping reference crosshair at (0.1, 0.1).
         Assert.True(controller.UpdateReferenceInspectionHover(
             new System.Windows.Point(0.1, 0.1), snapRef, (1000, 1000), uncroppedSnapGeom, activeFrame, activeWithSubCrop));
         Assert.Null(controller.Inspection.LiveOutputPoint);

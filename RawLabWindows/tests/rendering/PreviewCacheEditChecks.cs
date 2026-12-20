@@ -3,8 +3,6 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using RawLab.Windows;
 
-// 预览缓存键必须覆盖渲染器实际消费的每个编辑字段：先缓存一张基线帧，再逐项只改一个字段做同尺寸非交互预览，
-// 结果必须是新渲染且与全新引擎的渲染逐像素一致，不能把基线帧当作该编辑的结果返回。
 internal static class PreviewCacheEditChecks
 {
     internal static void Run(string repo,string raw,Action<bool,string> check)
@@ -38,7 +36,6 @@ internal static class PreviewCacheEditChecks
         finally { Directory.Delete(directory,true); }
     }
 
-    // 基线带传统锐化和颗粒，使只改 v2 锐化参数或颗粒预设的编辑也会改变像素。
     private static Adjustments Baseline()
     {
         var settings=new Adjustments { Effects=new(GrainAmount:40) };

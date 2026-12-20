@@ -32,7 +32,6 @@ import java.io.File
 import kotlin.math.abs
 
 class EditorCurveTargetTest {
-    // Smooth monotonic surrogate for Shadows +80 parametric lift: parametric(0.2000) == 0.2860.
     private fun parametricLift(x: Double): Double =
         (x + 0.086 * (1.0 - ((x - 0.2) / 0.8).let { it * it }) * (4.0 * x * (1.0 - x) / 0.64))
             .coerceIn(0.0, 1.0)
@@ -78,7 +77,6 @@ class EditorCurveTargetTest {
             val holder = EditorHslEyedropperStateHolder(
                 session = session,
                 sampleCurve = { settings, channel ->
-                    // Sample combined curve pointCurve(parametric(x)) when RGB parametric is active.
                     val shape = settings.shape(channel)
                     (0..256).map { i ->
                         val x = i / 256.0
@@ -87,7 +85,6 @@ class EditorCurveTargetTest {
                         } else {
                             x
                         }
-                        // Identity point curve [0, 0.5, 1] maps afterParam -> afterParam.
                         require(shape.points.all { abs(it.x - it.y) < 1e-12 })
                         ToneCurvePoint(x, afterParam)
                     }
@@ -100,7 +97,6 @@ class EditorCurveTargetTest {
             holder.recordAcceptedPreview(previewWork, baseEdits, 1L, 1L)
             holder.setEnabled(true)
 
-            // Click on a shadow pixel whose post-parametric output luminance is 0.2860 (xIn == 0.2000).
             val yOut = parametricLift(0.2)
             assertEquals(0.286, yOut, 1e-6)
             holder.begin(0.4f, 0.6f)
@@ -118,12 +114,10 @@ class EditorCurveTargetTest {
             val updatedCurve = session.mutable.value.visibleEdits.curve
             assertEquals(4, updatedCurve.points.size)
             val inserted = updatedCurve.points[1]
-            // Point must land at (parametric(0.2), yOut) == (0.286, 0.286) with zero jump on click!
             assertEquals(yOut, inserted.x, 1e-3)
             assertEquals(yOut, inserted.y, 1e-3)
             assertEquals("Zero curve distortion on click before drag", inserted.x, inserted.y, 1e-3)
 
-            // Dragging on Red channel must NOT apply RGB parametricEvaluator.
             val redCallsBefore = parametricCalls
             holder.setCurveChannel(ToneCurveChannel.RED)
             holder.begin(0.4f, 0.6f)

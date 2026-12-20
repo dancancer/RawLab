@@ -169,7 +169,6 @@ internal static class EditedPhotoPreviewChecks
                 return store.SaveState(state.Identity, new(state.Identity, settings.Capture(), null));
             }
 
-            // 1. Batch reuse across consecutive concurrent thumbnails + queue-drain idle release + direct non-statistics call.
             var r1 = MakePhoto("batch-1.jpg");
             var r2 = MakePhoto("batch-2.jpg");
             gate.Arm("batch-1.jpg");
@@ -186,13 +185,11 @@ internal static class EditedPhotoPreviewChecks
                   factory.Calls.All(c => c.Edge == EditedPhotoPreviewKey.Edge && !c.Interactive && !c.Statistics && !c.Clipping && c.ViewportPreview),
                 "EditedPhotoPreviews invokes direct non-statistics, non-clipping viewportPreview render without RenderPreview/previewCache");
 
-            // Wave 2 after queue drained must build a fresh engine and release it on drain.
             var r3 = MakePhoto("wave2-1.jpg");
             _ = await previews.ImageAsync(r3, null, 2, "", CancellationToken.None).ConfigureAwait(false);
             Check(previews.EngineBuildCount == 2 && factory.CreatedCount == 2 && factory.DisposedCount == 2 && !previews.HasCachedEngine,
                 "Wave 2 after queue-drain release builds a fresh render session and disposes it when idle");
 
-            // 2. SetPaused(true) mid-render never disposes in-flight, disposes immediately after active render completes, and forces rebuild on resume.
             var r4 = MakePhoto("pause-1.jpg");
             var r5 = MakePhoto("pause-2.jpg");
             var buildsBeforePause = previews.EngineBuildCount;
@@ -212,13 +209,11 @@ internal static class EditedPhotoPreviewChecks
             Check(previews.EngineBuildCount == buildsBeforePause + 2 && !previews.HasCachedEngine && factory.LiveCount == 0,
                 "Resuming after SetPaused builds a fresh render session for queued thumbnails and disposes on drain");
 
-            // Calling SetPaused(true) while already idle is a safe no-op.
             previews.SetPaused(true);
             previews.SetPaused(false);
             Check(!factory.DoubleDisposed && factory.LiveCount == 0,
                 "SetPaused(true) while idle does not double-dispose");
 
-            // 3. Memory pressure reclamation mid-batch disposes engine between consecutive items.
             var r6 = MakePhoto("pressure-1.jpg");
             var r7 = MakePhoto("pressure-2.jpg");
             var buildsBeforePressure = previews.EngineBuildCount;
@@ -233,7 +228,6 @@ internal static class EditedPhotoPreviewChecks
             Check(previews.EngineBuildCount == buildsBeforePressure + 2 && !previews.HasCachedEngine && factory.LiveCount == 0,
                 "Memory pressure forces disposal of cached render session between consecutive batch thumbnails");
 
-            // 4. ReclaimEngineNow() mid-render defers disposal until active render finishes, then forces rebuild.
             var r8 = MakePhoto("reclaim-1.jpg");
             var r9 = MakePhoto("reclaim-2.jpg");
             var buildsBeforeReclaim = previews.EngineBuildCount;

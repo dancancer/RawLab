@@ -49,18 +49,15 @@ class CameraPreviewPipelineTest {
         Thread.sleep(15)
         cache.put("k2", second)
         Thread.sleep(15)
-        // 触发 k1 命中以刷新其 LRU 时间戳，使 k2 成为最旧项。
         assertArrayEquals(first, cache.get("k1"))
         Thread.sleep(15)
         cache.put("k3", third)
 
-        // 新建实例验证磁盘持久化与 LRU 淘汰结果。
         val reopened = CameraPreviewDiskCache(dir, maxBytes = 250L, maxEntryBytes = 200)
         assertArrayEquals(first, reopened.get("k1"))
         assertNull(reopened.get("k2"))
         assertArrayEquals(third, reopened.get("k3"))
 
-        // 超过单条上限的字节不落盘。
         reopened.put("oversized", ByteArray(201) { 9 })
         assertNull(reopened.get("oversized"))
     }
@@ -85,7 +82,6 @@ class CameraPreviewPipelineTest {
         val second = async { scheduler.fetch("t2", highPriority = false) { order.add("t2"); byteArrayOf(2) } }
         val third = async { scheduler.fetch("t3", highPriority = false) { order.add("t3"); byteArrayOf(3) } }
         val large = async { scheduler.fetch("big", highPriority = true) { order.add("big"); byteArrayOf(9) } }
-        // 确保排队全部入栈后再放行。
         delay(30)
         gate.complete(Unit)
 
@@ -169,7 +165,6 @@ class CameraPreviewPipelineTest {
             override fun write(uri: String, source: java.io.File) {
                 if (uri == "content://test/1") {
                     firstWriteEntered.countDown()
-                    // 撤掉流水线发布时，第 2 张不会在第 1 张 write 期间开始下载，此处必定超时失败。
                     assertTrue("Expected second download to overlap with first MediaStore write",
                         secondDownloadStarted.await(5, java.util.concurrent.TimeUnit.SECONDS))
                 }
@@ -215,7 +210,6 @@ class CameraPreviewPipelineTest {
         assertEquals(2, completed.savedCount)
         assertTrue("Expected all .part files cleaned up", tempDir.listFiles().orEmpty().isEmpty())
 
-        // 模拟崩溃残留 slot 1 临时文件，验证 recover/load 均会清理。
         val orphanSlot = store.partial(job.id, 1)
         orphanSlot.writeBytes(raw1)
         assertTrue(orphanSlot.isFile)
@@ -236,7 +230,6 @@ class CameraPreviewPipelineTest {
             items = listOf(CameraImportItem(p1), CameraImportItem(p2), CameraImportItem(p3)),
         )
 
-        // 1) 同步落盘边界：p1 下载完后立即保存，再开始 p2，总字节绝不重复累加，也不会回跳。
         var syncState = CameraImportState(transferring = true, job = initialJob, jobs = listOf(initialJob))
         val syncSamples = mutableListOf<Long>()
         fun recordSync() { syncSamples += syncState.transferredBytes(syncState.job!!) }
@@ -254,7 +247,6 @@ class CameraPreviewPipelineTest {
 
         assertEquals(listOf(16_000_000L, 40_000_000L, 40_000_000L, 40_000_000L, 45_000_000L), syncSamples)
 
-        // 2) 异步落盘流水线边界：p1 还在后台 publish 时 p2 已开始从 0 下载，总进度保持单调不回跳。
         var asyncState = CameraImportState(transferring = true, job = initialJob, jobs = listOf(initialJob))
         val asyncSamples = mutableListOf<Long>()
         fun recordAsync() { asyncSamples += asyncState.transferredBytes(asyncState.job!!) }
@@ -262,7 +254,6 @@ class CameraPreviewPipelineTest {
         asyncState = asyncState.withTransferProgress(p1.key, 40_000_000L); recordAsync()
         asyncState = asyncState.withTransferProgress(p2.key, 0L); recordAsync()
         asyncState = asyncState.withTransferProgress(p2.key, 8_000_000L); recordAsync()
-        // p1 后台落盘完成
         asyncState = asyncState.withUpdatedJob(p1SavedJob); recordAsync()
         asyncState = asyncState.withTransferProgress(p2.key, 40_000_000L); recordAsync()
         asyncState = asyncState.withTransferProgress(p3.key, 0L); recordAsync()
@@ -356,7 +347,6 @@ class CameraPreviewPipelineTest {
         assertNotNull("Fatal ENOSPC from p1 publish must not be swallowed", thrown)
         assertTrue("Expected ENOSPC fatal error, got: ${thrown?.message}", thrown?.message?.contains("ENOSPC") == true)
         assertFalse("Must not continue to photo 3 after fatal publish error", p3Downloaded.get())
-        // 验证 p1 写入的 WAL prepared 锚没有被旧 latest 覆盖截断。
         val walFile = File(journalDir, "${job.id}.wal")
         assertTrue("Expected p1 WAL anchor preserved on fatal publish error", walFile.isFile && walFile.length() > 0L)
         val merged = store.mergedView(job.id)
@@ -433,7 +423,6 @@ class CameraPreviewPipelineTest {
                     sha256(payload)
                 })
             } catch (_: java.io.IOException) {
-                // expected interruption exception
             } finally {
                 callerReturnedAfterPublishDone.set(p1PublishCompleted.get())
                 callerInterruptedRestored.set(Thread.interrupted())
@@ -462,13 +451,12 @@ class CameraPreviewPipelineTest {
             scheduler.fetch("k-shared", highPriority = false) {
                 staleStarted.complete(Unit)
                 gate.await()
-                null // 模拟旧代次 loader 返回 null
+                null
             }
         }
         staleStarted.await()
         scheduler.cancelAll()
 
-        // 即使旧条目仍在阻塞，重连后的新请求不得合并到旧条目，必须触发新 loader。
         val freshBytes = byteArrayOf(7, 8, 9)
         val freshCall = async {
             scheduler.fetch("k-shared", highPriority = false) { freshBytes }
@@ -477,7 +465,6 @@ class CameraPreviewPipelineTest {
         assertNull(staleCall.await())
         assertArrayEquals(freshBytes, freshCall.await())
 
-        // loader 自身抛出 CancellationException（但 scope 未取消）不得卡死后续队列。
         val afterGate = kotlinx.coroutines.CompletableDeferred<Unit>()
         val firstStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
         val cancellingCall = async {

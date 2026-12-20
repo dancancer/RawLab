@@ -52,7 +52,6 @@ internal static class TempCleanupTests
         var expiredVerify = CreateDirectoryWithFile(tempRoot, "rawlab-update-verify-0123456789abcdef0123456789abcdef", "RawLab.exe", expired);
         var freshPreview = CreateDirectoryWithFile(tempRoot, "RawLab-LUT-preview-fedcba9876543210fedcba9876543210", "source.ARW", recent);
 
-        // 顶层目录最后写入时间已过期，但子目录内文件仍在保留期内：必须保留。
         var nestedFresh = Path.Combine(tempRoot, "RawLab-LUT-preview-nestedfresh000000000000000000");
         var nestedSub = Path.Combine(nestedFresh, "sub");
         Directory.CreateDirectory(nestedSub);
@@ -176,7 +175,6 @@ internal static class TempCleanupTests
         Check(!Directory.Exists(deadDir) && !Directory.Exists(recycledDir),
             "expired temporary directories from dead or recycled PIDs are removed");
 
-        // 也验证默认的真实操作系统进程检查路径：当前进程存活保留，不存在的 PID 删除。
         var realDead = Path.Combine(tempRoot, "RawLab-LUT-preview-realdead000000000000000000");
         Directory.CreateDirectory(realDead);
         File.WriteAllText(Path.Combine(realDead, TempCleanup.OwnerMarkerFileName), "-1\n1");
@@ -222,7 +220,6 @@ internal static class TempCleanupTests
             Directory.SetLastWriteTimeUtc(recentRun, recent);
             Directory.SetLastWriteTimeUtc(sdkStore, expired);
 
-            // SDK 正在使用时，启动清扫绝不能删除正在使用的缓存目录内容。
             TempCleanup.SweepStartup(
                 Path.Combine(workDir, "empty-temp"),
                 expectedCache,
@@ -236,7 +233,6 @@ internal static class TempCleanupTests
         Check(Directory.Exists(expectedCache) && File.Exists(recentFile),
             "normal SDK stop retains the fixed cache directory and recent unsent cache");
 
-        // 第二次启动：先跑启动清扫，再启动新的 transport，验证复用同一固定目录且只清掉过期残留。
         TempCleanup.SweepStartup(
             Path.Combine(workDir, "empty-temp"),
             expectedCache,
@@ -279,7 +275,6 @@ internal static class TempCleanupTests
             File.SetLastWriteTimeUtc(protectedFile, expired);
         }
 
-        // 1) 上一进程被杀留下的单张导出 staging 文件（通过死亡进程 lease 记录在下次启动立即清理）
         var crashedTemp = TempCleanup.CreateExportStagingPath(Path.Combine(outputDir, "out.jpg"), "jpg");
         File.WriteAllText(crashedTemp, "partial-jpeg");
         File.SetLastWriteTimeUtc(crashedTemp, recent);
@@ -288,18 +283,15 @@ internal static class TempCleanupTests
             Path.Combine(leaseDir, "dead.json"),
             $"{{\"StagingPath\":{System.Text.Json.JsonSerializer.Serialize(Path.GetFullPath(crashedTemp))},\"ProcessId\":-1,\"StartTicks\":1}}");
 
-        // 2) 被篡改指向用户文件的异常 lease：必须拒绝删除用户文件并清理坏记录
         var tamperedLease = Path.Combine(leaseDir, "tampered.json");
         File.WriteAllText(
             tamperedLease,
             $"{{\"StagingPath\":{System.Text.Json.JsonSerializer.Serialize(Path.GetFullPath(userJpg))},\"ProcessId\":-1,\"StartTicks\":1}}");
 
-        // 3) 正在运行实例持有的单张导出 staging 文件：必须保留，释放后自动清理
         var liveTemp = TempCleanup.CreateExportStagingPath(Path.Combine(outputDir, "live.png"), "png");
         File.WriteAllText(liveTemp, "in-progress-png");
         var liveLease = TempCleanup.BeginExportStaging(liveTemp, leaseDir);
 
-        // 4) 旧版本未写 lease 的残留：仅清超过保留期的 .rawlab-<32hex>.<ext>，保留未过期的
         var legacyExpired = TempCleanup.CreateExportStagingPath(Path.Combine(outputDir, "old.dng"), "dng");
         File.WriteAllText(legacyExpired, "old-dng");
         File.SetLastWriteTimeUtc(legacyExpired, expired);
@@ -335,8 +327,6 @@ internal static class TempCleanupTests
         var now = DateTime.UtcNow;
         var expired = now - TimeSpan.FromHours(30);
 
-        // 内层逐目录隔离：不经外层兜底直接调用 SweepTempDirectories——枚举器依次给出
-        // [已过期目录, 坏重解析点目录, 已过期目录]，随后 MoveNext 抛异常。
         var firstGood = CreateDirectoryWithFile(tempRoot, "RawLab-LUT-preview-first00000000000000000000", "source.ARW", expired);
         var badTarget = Path.Combine(sandbox, "badlink-target");
         Directory.CreateDirectory(badTarget);
@@ -359,8 +349,6 @@ internal static class TempCleanupTests
         Check(Directory.Exists(badLink) && File.Exists(Path.Combine(badTarget, "precious.bin")),
             "the faulty reparse-point directory is skipped without following it into its target");
 
-        // 外层兜底 + 不回滚已完成的清扫：MoveNext 中途抛 UnauthorizedAccessException 的桩
-        // 经 SweepStartup 永不外抛，且异常前已处理的过期目录确实被删除。
         var survivor = CreateDirectoryWithFile(tempRoot, "RawLab-LUT-preview-survivor0000000000000000", "source.ARW", expired);
         IEnumerable<DirectoryInfo> FaultyDirectoryEnumerator(string _)
         {
@@ -384,7 +372,6 @@ internal static class TempCleanupTests
             enumerateFiles: FaultyFileEnumerator);
         Check(!Directory.Exists(survivor), "startup sweep keeps work completed before a mid-enumeration failure");
 
-        // 致命异常必须穿透外层兜底原样外抛，而不是被静默吞掉。
         var oomEscaped = false;
         try
         {

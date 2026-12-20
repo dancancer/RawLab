@@ -311,15 +311,10 @@ class AdjustmentHistoryInstrumentedTest {
         assertEquals(saved, edits.readState(identity, isX3f = false))
     }
 
-    // HSL 草稿期内发生过真实视口边长变化后，渲染收尾按已记录边长的同边长重试
-    // 不得被误判为视口变化而 cancelHslTarget 清空取色样本；
-    // 草稿关闭后提交预览仍须按草稿期记录的边长收敛。
     @Test fun hslSamplingStaysUsableAfterViewportEdgeChangeDuringHslDraft() = withModel { model, edits, identity ->
         val before = edits.readState(identity, isX3f = false)
         main {
             model.beginDraft(AdjustmentGroup.HSL)
-            // 真实视口变化：草稿分支只记录 requestedPreviewLongEdge，previewLongEdge 保持旧值。
-            // fixture 为 96×64，640 上限恒真；64 才迫使提交预览真实降档收敛。
             model.updatePreviewSize(64)
             model.setHslTargetEnabled(true)
             model.beginHslTarget(.5f, .5f)
@@ -327,7 +322,6 @@ class AdjustmentHistoryInstrumentedTest {
             model.endHslTarget()
         }
         await(model) { !model.hslTarget.value.waiting && it.draftReady && !it.visibleEdits.hsl.isIdentity }
-        // 以主线程消息序作 happens-before 屏障，确保 await 观察到的那次 accept() 尾部已执行完。
         main { assertTrue("A same-edge retry at render completion must keep the HSL sample usable",
             model.hslTarget.value.sample?.usable == true) }
         val sampled = model.state.value.visibleEdits.hsl
@@ -616,7 +610,6 @@ class AdjustmentHistoryInstrumentedTest {
             assertNull(model.adjustmentClipboard)
         }
     }
-
 
     @Test fun presetCaptureUsesSessionStateAfterExternalDiskEdit() = withModel { model, edits, identity ->
         main { model.edit(model.state.value.edits.copy(exposure = .4f)) }

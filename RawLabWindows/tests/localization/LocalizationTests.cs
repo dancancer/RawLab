@@ -34,10 +34,11 @@ public sealed class LocalizationTests
             }
             finally { if (Directory.Exists(nestedSources)) Directory.Delete(nestedSources, true); }
             foreach (var (argument, composed) in new[] {
-                ("\"暗角强度\"", false), ("titles[i + 1]", false), ("recipe?.Subtitle ?? \"中性直出\"", false),
+                ("\"暗角强度\"", false), ("@\"\"\"a\"\" + b\"", false), ("titles[i + 1]", false), ("recipe?.Subtitle ?? \"中性直出\"", false),
                 ("selected ? \"暗角\" : \"颗粒\"", false), ("(spec.IsVignette ? \"暗角\" : \"颗粒\")+titles[(int)spec.Id]", true),
                 ("\"重置\"+name", true), ("(\"重置\" + name)", true), ("$\"重置{name}\"", true), ("string.Concat(a, b)", true) })
                 Check(StaticKeyChecks.IsComposed(argument) == composed, "Composed-key scanner classifies " + argument);
+            Check(StaticKeyChecks.Literals("@\"\"\"a\"\" + b\"").Single() == "\"a\" + b", "Verbatim string unescapes doubled quotes");
             var keyArguments = StaticKeyChecks.Arguments(StaticKeyChecks.SourceDirectory()).ToList();
             var composedKeys = keyArguments.Where(argument => StaticKeyChecks.IsComposed(argument.Text))
                 .Select(argument => "\n  " + argument.Location + ": " + argument.Text).ToList();

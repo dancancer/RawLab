@@ -9,7 +9,6 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.nio.ShortBuffer
 
-/** HDR 统计与显示映射经 JNI 调用共享核心；这里锚定绑定、标志位与按行段映射的可见结果。 */
 class HDRDisplayNativeTest {
     private fun frame(width: Int, height: Int, hdr: Float, sdr: Float, contentHeadroom: Float) = HDRPreviewFrame(
         width, height, FloatArray(width * height * 3) { hdr }, FloatArray(width * height * 3) { sdr },
@@ -47,7 +46,6 @@ class HDRDisplayNativeTest {
 
     @Test
     fun bitmapMapsEveryRowBandThroughTheSharedCore() {
-        // 40 行跨越多个行段，SDR 模式与肩部映射都覆盖全部像素。
         val hdr = frame(3, 40, 4f, .5f, 4f)
         assertEveryPixel(halves(requireNotNull(HDRBitmapAdapter.bitmap(hdr, HDRDisplayParameters(8f, HDRPreviewMode.SDR)))),
             0x3800, 0x3800, 0x3800)

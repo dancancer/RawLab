@@ -96,8 +96,6 @@ internal static class RasterChecks
                 check(geomUnsupported,"Direct Force GPU on raster with active geometry reports Force GPU unsupported when no adapter is available");
             }
 
-            // Steep custom tone curve (3 * dy / dx = 30 > 16) exceeds GPU Bezier derivative bound and
-            // must remain strictly rejected under Force GPU on all hosts.
             var steepCurveUnsupported=false;
             var steepCurveSettings=new Adjustments{Curve=ToneCurveSettings.Identity.Inserting(0.05,0.5)};
             try{forced.Render(png,steepCurveSettings,null,32,statistics:false,clipping:false);}
@@ -167,8 +165,6 @@ internal static class RasterChecks
                     var fullMean=fullSum/(sourceWidth*sourceHeight);
                     var thumbMean=thumbSum/(thumbnail.Image.PixelWidth*thumbnail.Image.PixelHeight);
                     Console.WriteLine($"{Path.GetFileName(source)} edge={edge} BGRA channel={c} primary mean={fullMean:F4} thumbnail mean={thumbMean:F4}");
-                    // 7 像素缩略图的盒子宽度不是图案周期的整数倍，均值会有约 2 的取样偏差；
-                    // 通道顺序错误时偏差在 27 以上，阈值 4 仍能区分。
                     colorsMatch&=Math.Abs(fullMean-thumbMean)<=4;
                 }
                 check(colorsMatch,"Generated TIFF/PNG16 thumbnail remains an 8-bit bitmap with correct channel order");

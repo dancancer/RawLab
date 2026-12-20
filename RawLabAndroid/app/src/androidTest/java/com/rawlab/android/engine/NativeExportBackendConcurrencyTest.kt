@@ -40,7 +40,6 @@ class NativeExportBackendConcurrencyTest {
             instrumentation.context.assets.open("sample.RAW").use { from -> input.outputStream().use { from.copyTo(it) } }
             val output = object : File(root, "export.jpg") {
                 override fun toPath(): java.nio.file.Path {
-                    // executeExport 在 renderToStaging 与 preserveMetadata 完成后再通过 output.toPath() 原子发布。
                     val staged = root.listFiles { _, name ->
                         name.startsWith(".export.jpg.") && name.endsWith(".part.jpg")
                     }?.singleOrNull()

@@ -94,13 +94,11 @@ class MasterRecipePreviewControllerTest {
                 },
             )
 
-            // Picker closed -> zero renders even with SDR photo loaded.
             controller.updateContext(photo, EditSettings(), NativeProcessor.AUTO, canRender = true)
             Thread.sleep(50)
             assertTrue(renderedIds.isEmpty())
             assertTrue(controller.previews.value.isEmpty())
 
-            // Open picker -> renders all 14 recipes sequentially on worker thread at edge=192.
             controller.setPickerVisible(true)
             awaitCondition { controller.previews.value.size == 14 }
 
@@ -110,10 +108,8 @@ class MasterRecipePreviewControllerTest {
                 "All recipe thumbnails must render off the main thread: $renderedThreads",
                 renderedThreads.all { it.startsWith("recipe-test-worker") && !it.startsWith("recipe-test-main") },
             )
-            // Progressive publishing: each subsequent recipe sees the prior recipes already published.
             assertEquals((0 until 14).toList(), observedProgressSizes.toList())
 
-            // Clicking recipes or adjusting tone/HSL/strength does NOT invalidate or re-render.
             val beforeCount = renderedIds.size
             controller.updateContext(
                 photo,
@@ -219,11 +215,9 @@ class MasterRecipePreviewControllerTest {
             controller.setPickerVisible(true)
             assertTrue(enteredFirst.await(5, TimeUnit.SECONDS))
 
-            // Photo switch bumps generation and clears immediately while recipe #1 is mid-render.
             controller.onPhotoSwitch()
             assertTrue(controller.previews.value.isEmpty())
 
-            // Allow blocked recipe #1 to finish returning its stale Bitmap.
             releaseFirst.countDown()
             Thread.sleep(100)
 
@@ -277,13 +271,11 @@ class MasterRecipePreviewControllerTest {
             assertTrue(enteredSecond.await(5, TimeUnit.SECONDS))
             awaitCondition { controller.previews.value.size == 1 }
 
-            // Close picker mid-loop -> cancels in-flight work; recipe #2's late result must NOT publish.
             controller.setPickerVisible(false)
             releaseSecond.countDown()
             Thread.sleep(80)
             assertEquals(setOf(catalog[0].id), controller.previews.value.keys)
 
-            // Re-open picker on the same baseline -> resumes recipes #2..#4 without re-rendering #1.
             controller.setPickerVisible(true)
             awaitCondition { controller.previews.value.size == 4 }
             assertEquals(1, renderedIds.count { it == catalog[0].id })
@@ -457,21 +449,17 @@ class MasterRecipePreviewControllerTest {
                     fakeEngine
                 },
             )
-            // First: main canvas preview initializes the single RenderEngine session.
             renderer.perform(
                 Work.Preview(photo, EditSettings(), interactive = false, gpuMode = NativeProcessor.AUTO, includeNeutral = false),
                 RenderCancellation(),
             )
             assertEquals(1, engineCreations.get())
 
-            // Second: recipe thumbnail reuses the exact same RenderEngine (zero second RAW session).
-            // Use neutral film (recipeID = null) so storage.lookPath doesn't require Android AssetManager in JVM test.
             val thumb = renderer.renderRecipeThumbnail(photo, EditSettings(film = "neutral"), NativeProcessor.AUTO)
             assertNotNull(thumb)
             assertEquals(1, engineCreations.get())
             assertEquals(Triple(192, true, false), previewCalls.last())
 
-            // Third: shouldContinue = false aborts before invoking native preview.
             val countBeforeCancel = previewCalls.size
             assertNull(
                 renderer.renderRecipeThumbnail(
@@ -483,7 +471,6 @@ class MasterRecipePreviewControllerTest {
             )
             assertEquals(countBeforeCancel, previewCalls.size)
 
-            // Fourth: close prevents subsequent thumbnail renders cleanly.
             renderer.close()
             assertNull(renderer.renderRecipeThumbnail(photo, EditSettings(film = "neutral"), NativeProcessor.AUTO))
             assertEquals(countBeforeCancel, previewCalls.size)
@@ -557,7 +544,6 @@ class MasterRecipePreviewControllerTest {
                 masterRecipePreviewDebounceMs = 0L,
             )
             try {
-                // 1) Import photo A and open Master Recipe picker -> renders all 14 thumbnails.
                 harness.onMain { model.importPhoto(uriA) }
                 harness.awaitState(model) { it.photo?.uri == uriA && it.canExport }
                 assertTrue(model.masterRecipePreviews.value.isEmpty())
@@ -566,7 +552,6 @@ class MasterRecipePreviewControllerTest {
                 awaitCondition { model.masterRecipePreviews.value.size == 14 }
                 assertEquals(14, renderCalls.size)
 
-                // 2) Switching recipes & editing tone keeps cache warm (zero extra thumbnail renders).
                 harness.onMain {
                     model.edit(model.state.value.edits.applyRecipe(catalog.first()))
                 }
@@ -575,7 +560,6 @@ class MasterRecipePreviewControllerTest {
                 assertEquals(14, renderCalls.size)
                 assertEquals(14, model.masterRecipePreviews.value.size)
 
-                // 3) Memory pressure (onTrimMemory) IMMEDIATELY clears cache back to emptyMap (Direction 1 fallback).
                 @Suppress("DEPRECATION")
                 harness.onMain { harness.app.dispatchTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) }
                 assertTrue(
@@ -583,14 +567,12 @@ class MasterRecipePreviewControllerTest {
                     model.masterRecipePreviews.value.isEmpty(),
                 )
 
-                // Re-opening picker re-populates thumbnails cleanly.
                 harness.onMain {
                     model.setMasterRecipePickerVisible(false)
                     model.setMasterRecipePickerVisible(true)
                 }
                 awaitCondition { model.masterRecipePreviews.value.size == 14 }
 
-                // 4) Entering HDR editing mode IMMEDIATELY clears cache and stays empty in HDR mode.
                 harness.onMain { model.setHDRMode(true) }
                 assertTrue(
                     "Entering HDR editing mode must immediately clear recipe previews",
@@ -600,12 +582,10 @@ class MasterRecipePreviewControllerTest {
                 Thread.sleep(40)
                 assertTrue(model.masterRecipePreviews.value.isEmpty())
 
-                // Exit HDR back to SDR -> picker still visible so SDR previews regenerate.
                 harness.onMain { model.setHDRMode(false) }
                 harness.awaitState(model) { !it.edits.isHDREditing && it.canExport }
                 awaitCondition { model.masterRecipePreviews.value.size == 14 }
 
-                // 5) Photo switch (A -> B) IMMEDIATELY clears cache BEFORE photo B finishes decoding!
                 harness.onMain { model.importPhoto(uriB) }
                 assertTrue(importBEntered.await(5, TimeUnit.SECONDS))
                 assertTrue(
@@ -613,7 +593,6 @@ class MasterRecipePreviewControllerTest {
                     model.masterRecipePreviews.value.isEmpty(),
                 )
 
-                // Release photo B import -> fresh thumbnails render for photo B.
                 importBRelease.countDown()
                 harness.awaitState(model) { it.photo?.uri == uriB && it.canExport }
                 awaitCondition {
@@ -621,7 +600,6 @@ class MasterRecipePreviewControllerTest {
                         renderCalls.count { (name, _) -> name == fileB.name } == 14
                 }
 
-                // 6) Geometry baseline edit invalidates and refreshes thumbnails cleanly.
                 val beforeCropCount = renderCalls.size
                 harness.onMain {
                     model.edit(
@@ -633,11 +611,9 @@ class MasterRecipePreviewControllerTest {
                 harness.awaitState(model) { !it.edits.geometry.isIdentity && it.canExport }
                 awaitCondition { renderCalls.size == beforeCropCount + 14 && model.masterRecipePreviews.value.size == 14 }
 
-                // 7) onLowMemory also immediately clears cache.
                 harness.onMain { harness.app.dispatchLowMemory() }
                 assertTrue(model.masterRecipePreviews.value.isEmpty())
 
-                // Re-populate and verify onCleared() clears cache immediately.
                 harness.onMain {
                     model.setMasterRecipePickerVisible(false)
                     model.setMasterRecipePickerVisible(true)

@@ -108,7 +108,6 @@ void nativeFilters(bool resize) {
     }
     std::cout << "native shared filters maxDiff=" << maximum << '\n';
     require(maximum <= 2e-4f, "C6: shared noise/sharpen/effects chain differs from CPU");
-    // Second slider render with same revision must reuse cached source (0 extra uploads, +1 readback).
     ImageData output2;
     require(renderer.render(input, ColorSpace::sRGB, params, width, height, 51, output2),
         "T1-B: second resident native filter render failed");
@@ -149,7 +148,6 @@ void residentFilmOpticsAndAtmosphere() {
     DehazeAnalysis dehazeCache;
     params.dehazeCache = &dehazeCache;
 
-    // CPU reference: neutral -> dehaze -> clarity -> filmOptics (halation + bloom).
     applyDehaze(expected, params.atmosphere.dehaze, nullptr, 96, 64, params.processingVersion);
     applyClarity(expected, params.atmosphere.clarity, 96, 64, params.processingVersion);
     applyFilmOptics(expected, params.filmOptics);
@@ -178,7 +176,6 @@ void residentFilmOpticsAndAtmosphere() {
     std::cout << "resident FilmOptics(hal+bloom)+Dehaze+Clarity maxDiff=" << maximum << '\n';
     require(maximum <= 2e-3f, "T1-B: resident FilmOptics + Atmosphere differs from CPU");
 
-    // Second render tweaking dehaze only must reuse source cache AND dehazeCache.
     params.atmosphere.dehaze = 0.55f;
     ImageData output2;
     require(renderer.render(input, ColorSpace::sRGB, params, 96, 64, 77, output2),
@@ -186,7 +183,6 @@ void residentFilmOpticsAndAtmosphere() {
     require(renderer.sourceUploadCount() == 1 && renderer.readbackCount() == 2 && dehazeCache.builds == 1,
         "T1-B: repeated FilmOptics + Atmosphere render must reuse cached source and dehaze analysis");
 
-    // Releasing workspace + source cache must cleanly allow fresh re-allocation on next render.
     renderer.releaseWorkspace();
     renderer.releaseSourceCache();
     ImageData output3;
@@ -196,8 +192,6 @@ void residentFilmOpticsAndAtmosphere() {
         "T1-B: render after cache release must re-upload source cleanly");
 }
 void dcpAfterWorkspaceRelease() {
-    // Build a minimal valid RLOOKDCP v2 look (identity matrices, non-zero tone curve) so
-    // an unbound/zeroed dcpData SRV after releaseWorkspace() immediately collapses output to black.
     std::vector<unsigned char> blob;
     blob.reserve(56 + 19 * 8 + 4097 * 8);
     const char magic[8] = {'R','L','O','O','K','D','C','P'};
@@ -210,16 +204,16 @@ void dcpAfterWorkspaceRelease() {
         std::memcpy(&bits, &v, sizeof(bits));
         for (int i = 0; i < 8; ++i) blob.push_back(static_cast<unsigned char>((bits >> (i * 8)) & 0xFFu));
     };
-    appendU32(2u);    // version = 2
-    appendU32(0u);    // flags = 0
-    for (int i = 0; i < 4; ++i) appendU32(0u); // optional look table (empty)
-    appendU32(4097u); // toneCount
-    appendU32(0u);    // metadataSize
-    for (int i = 0; i < 4; ++i) appendU32(0u); // optional calibration table (empty)
+    appendU32(2u);
+    appendU32(0u);
+    for (int i = 0; i < 4; ++i) appendU32(0u);
+    appendU32(4097u);
+    appendU32(0u);
+    for (int i = 0; i < 4; ++i) appendU32(0u);
     const double identity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-    for (double v : identity) appendF64(v); // input matrix
-    for (double v : identity) appendF64(v); // output matrix
-    appendF64(1.0);                         // exposure
+    for (double v : identity) appendF64(v);
+    for (double v : identity) appendF64(v);
+    appendF64(1.0);
     for (int i = 0; i < 4097; ++i) {
         appendF64(std::pow(static_cast<double>(i) / 4096.0, 0.75));
     }
@@ -270,7 +264,6 @@ void dcpAfterWorkspaceRelease() {
     require(maxLuma > 0.3f && cpuDiff <= 2e-3f,
         "B2-followup: initial DCP render differs from CPU DcpLook::apply");
 
-    // Simulate post-export / input-switch workspace release, then re-render with the SAME DcpLook instance.
     renderer.releaseWorkspace();
     require(renderer.render(input, ColorSpace::sRGB, params, 64, 48, 91, secondOut),
         "B2-followup: DCP render after releaseWorkspace failed");
@@ -312,7 +305,7 @@ void cacheTransitions() {
     params.exposureEV = 1;
     run(65, 49, 41); verify(2);
     params.exposureEV = 0;
-    run(1024, 1367, 41); // 超过分带阈值，最后两行只上传原图末尾的少数行。
+    run(1024, 1367, 41);
     run(65, 49, 41); verify(1);
     for (auto& p : input.pixels) p = {.13f, .27f, .41f};
     run(65, 49, 42); verify(1);
@@ -337,7 +330,6 @@ void compareStats(const ImageData& actual, const ImageData& expected, int& maxDn
     meanDn = actual.pixels.empty() ? 0.0 : double(sum) / double(actual.pixels.size() * 3u);
 }
 void localMasksAndSpotHealBanded() {
-    // 1024x1400 RGB float = 17.2 MB > 16 MiB 默认单缓冲上限，在 WARP 上稳定触发多带 T2 执行与跨带源采样。
     constexpr int W = 1024;
     constexpr int H = 1400;
     ImageData input(W, H);
@@ -355,7 +347,6 @@ void localMasksAndSpotHealBanded() {
         }
     }
 
-    // 1. 多层局部蒙版：两层连续非空间（验证合并为一趟）+ 空间（去雾+降噪+清晰度+纹理+锐化+自动蒙版笔刷）+ 紧包围盒径向层。
     LocalMaskStackOptions masks;
     {
         LocalMaskLayer l0;
@@ -444,7 +435,6 @@ void localMasksAndSpotHealBanded() {
               << " largestBuffer=" << d3d11_test::largestPhotoBuffer << '\n';
     require(maxDn <= 2 && meanDn <= 0.35, "G4: T2 banded local masks differs from CPU beyond tolerance");
 
-    // 2. 重叠污点修复 + 远端跨带源（target y=0.85, source y=0.10，相距 1050 px 强制走 SpotHealAuxPatch）+ Auto 源。
     SpotHealOptions sh;
     {
         SpotHealItem i0;
@@ -510,7 +500,6 @@ void localMasksAndSpotHealBanded() {
               << " largestBuffer=" << d3d11_test::largestPhotoBuffer << '\n';
     require(maxDn <= 2 && meanDn <= 0.35, "G4: T2 banded spot heal differs from CPU beyond tolerance");
 
-    // 3. T2 -> T0 -> T2 复用一致性 + 中途取消零泄漏（均核对逐像素一致）。
     ImageData smallIn(64, 48), smallOut, freshSmallOut;
     for (int y = 0; y < 48; ++y) {
         const float v = (y + 0.5f) / 48.0f;
