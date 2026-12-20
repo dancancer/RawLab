@@ -32,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 import zipfile
 
 SOURCE_PATHS = ['RawLabWindows', 'lutools', 'RawLabMac/Resources', 'Shared', 'LICENSE',
@@ -49,12 +50,11 @@ SYNTHETIC_RAW_FIXTURES = {
 }
 MANIFEST_NAME = '.rawlab-remote-manifest.json'
 PENDING_NAME = '.rawlab-remote-manifest.pending.json'
-LEGACY_LIST_NAME = 'source-files.json'  # written by the pre-manifest build-remote.py
+LEGACY_LIST_NAME = 'source-files.json'
 PLAN_NAME = '.rawlab-sync-plan.json'
 DEFAULT_PROFILES = Path.home() / '.config/rawlab/windows-verify-hosts.json'
 PROFILE_KEYS = {'description', 'host', 'port', 'proxy_jump', 'identity', 'known_hosts', 'pwsh', 'dotnet_dir',
                 'python', 'workspace', 'path_prepend', 'env'}
-# Everything interpolated into the remote PowerShell is validated against these first.
 # Allow-lists, not deny-lists: PowerShell also treats Unicode quotes (U+2018..U+201B) as quotes.
 SAFE_REMOTE_PATH = re.compile(r'^[A-Za-z]:[/\\][A-Za-z0-9_.()/\\ -]*$')
 SAFE_ENV_VALUE = re.compile(r'^[A-Za-z0-9_.,:;=+@%()/\\ -]*$')
@@ -63,12 +63,19 @@ SAFE_ENV_NAME = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 SAFE_FILTER = re.compile(r'^[A-Za-z0-9_.*+?^$()\[\]|-]+$')
 SAFE_SUITE = re.compile(r'^[A-Za-z0-9_.,-]+$')
 
-# 与 RumSdk.targets 的 RawLabRumSdkZipSha256 一致（测试会核对）
-RUM_SDK_SHA256 = 'bfa05c0718a57eb7e94c9494499bd3c84305a3cc39b76d6a9096667553928994'
+def read_rum_sdk_sha256():
+    targets = Path(__file__).resolve().with_name('RumSdk.targets')
+    root = ET.parse(targets).getroot()
+    pins = [node.text.strip() for node in root.iter('RawLabRumSdkZipSha256') if node.text and node.text.strip()]
+    if len(pins) != 1:
+        raise SystemExit(f'Expected 1 RawLabRumSdkZipSha256 in {targets}, found {len(pins)}')
+    return pins[0]
+
+
+RUM_SDK_SHA256 = read_rum_sdk_sha256()
 
 
 def rum_sdk_cache(root):
-    """主工作区共享缓存里的 Windows RUM SDK 归档；worktree 也指向主工作区"""
     common = subprocess.run(['git', '-C', str(root), 'rev-parse', '--path-format=absolute', '--git-common-dir'],
                             capture_output=True, text=True)
     main = Path(common.stdout.strip()).parent if common.returncode == 0 else root
@@ -76,8 +83,6 @@ def rum_sdk_cache(root):
 
 
 def rum_build_args(no_rum_sdk, archive, incoming):
-    """build.ps1 的统计 SDK 参数和要上传的本地归档。本地没有缓存时不传参数，
-    由远端 build.ps1 从供应商固定地址下载并校验；离线包显式 -NoRumSdk"""
     if no_rum_sdk:
         return '-NoRumSdk', None
     if not archive.is_file():
@@ -88,13 +93,11 @@ def rum_build_args(no_rum_sdk, archive, incoming):
 
 
 def lut_asset_files(root):
-    """Externalized LUT files (gitignored, materialized by scripts/assets/prepare.py) the Windows build needs."""
     manifest = json.loads((root / 'Shared/assets-manifest.json').read_text(encoding='utf-8'))
     return [entry['path'] for entry in manifest['groups']['luts']['files']]
 
 
 def ensure_lut_assets(root):
-    """Materialize LUT assets from the shared local cache so the remote host never downloads them."""
     missing = [name for name in lut_asset_files(root) if not (root / name).is_file()]
     if missing:
         result = subprocess.run([sys.executable, str(root / 'scripts/assets/prepare.py'), '--group', 'luts',
@@ -122,11 +125,6 @@ def local_manifest(root, files):
 
 
 def sync_plan(local, remote, trusted=True):
-    """Files to upload and remote files to delete.
-
-    An untrusted remote set (no manifest yet, an interrupted run, the legacy file list, or
-    --full-sync) still drives deletions, but every local file is uploaded again.
-    """
     if trusted:
         changed = sorted(name for name, digest in local.items() if remote.get(name) != digest)
     else:
@@ -136,7 +134,6 @@ def sync_plan(local, remote, trusted=True):
 
 
 def package_changes(root, archive, local, changed, removed, base='none', known=None):
-    """Changed files plus the plan; `base` fingerprints the remote state the plan was computed from."""
     plan = {'changed': changed, 'removed': removed, 'manifest': local, 'base': base,
             'known': sorted(set(known or ()) | set(local))}
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as package:
@@ -146,7 +143,6 @@ def package_changes(root, archive, local, changed, removed, base='none', known=N
 
 
 def package_source(root, archive):
-    """Full source package: every file is new against an empty remote manifest."""
     files = source_files(root)
     local = local_manifest(root, files)
     changed, removed = sync_plan(local, {})
@@ -178,7 +174,6 @@ def parse_env(pairs):
 
 
 def resolve_settings(args, profile):
-    """CLI values override the profile; returns validated connection and remote tool settings."""
     def pick(option, key, default=None):
         value = getattr(args, option)
         return value if value is not None else profile.get(key, default)
@@ -263,7 +258,6 @@ def environment_block(settings):
         lines.append(f'$env:{name} = {ps_quote(value)}')
     dotnet = f"{settings['dotnet_dir']}/dotnet.exe" if settings['dotnet_dir'] else 'dotnet'
     lines.append(f'$dotnet = {ps_quote(dotnet)}')
-    # Without a configured SDK let build.ps1 pick its own (build/tools/dotnet first, then PATH).
     # Hashtable splatting binds by name; an array would bind '-DotNet' positionally as a value.
     lines.append('$dotnetArgs = ' + ('@{ DotNet = $dotnet }' if settings['dotnet_dir'] else '@{}'))
     lines.append(f"$python = {ps_quote(settings['python'] or '')}")
@@ -360,7 +354,6 @@ function Get-RawLabState {
 
 
 def verify_script(settings, incoming, models, ctest_filter, v08_suite, raw_name, ai_denoise=False):
-    """PowerShell for --verify: incremental sync, isolated app data, requested checks, cleanup."""
     phases = []
     if models:
         phases.append(r"""
@@ -439,7 +432,6 @@ Write-Output ("PASS: remote verification in {{0:N0}} s; temporary directory remo
 
 
 def build_script(settings, incoming, rum_args, test_args, ai_denoise=False):
-    """PowerShell for the default build: incremental sync, build.ps1, package the app for download."""
     python_arg = '-Python $python' if settings['python'] else ''
     ai_arg = '-AIDenoise' if ai_denoise else ''
     return f"""
@@ -462,11 +454,6 @@ Write-Output 'PASS: Windows build and artifact packaging'
 
 
 def parse_remote_manifest(output):
-    """Decode `<kind> <base64>` from the remote read; return (paths, trusted, base token).
-
-    trusted: the manifest of a completed sync (hashes valid). pending: an interrupted sync's
-    path set. legacy: the old tool's file list. All three still drive deletions.
-    """
     line = next((item.strip() for item in output.splitlines() if item.strip()), '')
     if not line:
         return {}, True, 'none'
@@ -555,7 +542,6 @@ def validate_args(parser, args):
 
 
 def run_remote(settings, script, log_path, incoming):
-    """Copy the script to the host, run it, stream output to the terminal and a log file; return the status."""
     local = log_path.parent / 'remote.ps1'
     # UTF-8 with BOM: Windows PowerShell 5.1 reads BOM-less files in the legacy code page.
     local.write_bytes(b'\xef\xbb\xbf' + ("$ProgressPreference = 'SilentlyContinue'\n" + script).encode('utf-8'))
@@ -590,7 +576,6 @@ def main(argv=None):
     print(f'Sync to {settings["workspace"]}: {len(changed)} changed, {len(removed)} removed, '
           f'{len(files) - len(changed)} unchanged of {len(files)} files', flush=True)
 
-    # Verify mode keeps nothing in the repository; build mode keeps its artifacts and log as before.
     staging = tempfile.TemporaryDirectory(prefix='rawlab-remote-') if args.verify else None
     output = Path(staging.name) if staging else root / 'build/windows-remote' / stamp
     output.mkdir(parents=True, exist_ok=True)

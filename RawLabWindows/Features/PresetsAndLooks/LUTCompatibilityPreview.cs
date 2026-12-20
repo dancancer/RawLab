@@ -50,7 +50,7 @@ internal sealed class LUTPreviewWorker : IDisposable
     internal bool DisplayInput { get; }
     internal LUTPreviewWorker(string look, string photo)
     {
-        session = NewSession(); source = photo; // 本地常规路径：只读引用原片，不再整片拷贝 30–100MB 到临时目录。
+        session = NewSession(); source = photo;
         lut = Path.Combine(directory, "look" + Path.GetExtension(look)); DisplayInput = PhotoInput.IsRaster(photo);
         try {
             Directory.CreateDirectory(directory); TempCleanup.WriteOwnerMarker(directory); CopyWritable(look, lut);
@@ -147,13 +147,11 @@ internal sealed class LUTPreviewWorker : IDisposable
     {
         if (hdrDisplay == null) Native.sony2fuji_release_buffer(ref display);
         hdrDisplay?.Dispose(); hdrDisplay = null; session.Dispose();
-        // 只吞掉临时目录的清理失败；预览本身的错误由调用方照常抛出。
         try { if (Directory.Exists(directory)) TempCleanup.TryDeleteDirectoryTree(new DirectoryInfo(directory)); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 }
 
-// 关闭后排队释放资源；正在运行的 native 调用不会因窗口关闭而失去文件或会话。
 internal sealed class LUTPreviewService : IDisposable
 {
     private readonly ConcurrentExclusiveSchedulerPair scheduler = new(TaskScheduler.Default, 1);

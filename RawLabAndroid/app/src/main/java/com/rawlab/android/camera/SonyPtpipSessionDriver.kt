@@ -27,14 +27,6 @@ internal data class SonyPtpipListedAsset(
     val kind: String,
 )
 
-/**
- * Thin OS Socket driver over lutools' unified Sony PTP/IP session state machine (`SonySessionNative`).
- * Sockets serve strictly as byte transports driven by `SonySessionNative.nativeStep`.
- *
- * Production `SonyMobileSession` / `SonyLegacyImportSession` / `SonyTetherSession` driver cutover
- * is deferred pending streaming C ABI download/getters and physical Sony camera hardware verification
- * (while `sony2fuji_sony_{ptpip,ssh,import}_*` primitives are wired in production).
- */
 internal class SonyPtpipSessionDriver(
     purpose: Int,
     guid: UUID,

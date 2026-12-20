@@ -70,8 +70,6 @@ internal sealed record ManagedLook(
     public int CompatibilityMode { get; init; }
 }
 
-// 本版本读不懂的条目（通常由更新版本写入或单条元数据损坏）：其余外观照常可用；
-// 原文 Json 在任何写回中逐字节透传，Id 仍用于避免新导入条目与它冲突。
 internal sealed record UnreadableLook(string? Id, string? Name, string? FileName, string Json);
 
 internal sealed class LookLibrary
@@ -233,8 +231,6 @@ internal sealed class LookLibrary
         }
     }
 
-    // 显式确认后导入 Adobe Enhanced Profile（.xmp -> 已转换 .cube，强制 CompatibilityMode=8 / AppearanceUnverified=true）。
-    // 保留 .cube/.vlt 对未确认 #RawLabCompatibility: 的拒绝守卫；绝不在源 .xmp 或照片旁写 sidecar。
     internal ManagedLook ImportEnhancedProfileXmp(
         string source,
         XmpEnhancedProfileConversion? conversion = null,
@@ -356,7 +352,6 @@ internal sealed class LookLibrary
         return identity;
     }
 
-    // Used when a valid imported look cannot be rendered by the active RAW.
     internal void Remove(ManagedLook look)
     {
         lock (writeGate)
@@ -513,7 +508,6 @@ internal sealed class LookLibrary
         "AppearanceUnverified", "CompatibilityMode"
     ];
 
-    // 单条外观读不懂只隔离这一条；注册表本身（语法、版本、未知根键、重复身份、外部别名）出错仍让整个库失败。
     private static ManagedLook? DecodeItem(JsonElement item)
     {
         if (item.ValueKind != JsonValueKind.Object) return null;

@@ -63,7 +63,6 @@ internal object PhotoFiles {
         NativeFileDetect.detectFile(file, null, null)?.let { detected ->
             return detected.container == NativeFileDetect.CONTAINER_DNG
         }
-        // Host JVM unit-test fallback only (librawlab-jni is not loaded on macOS/Linux JVM tests).
         return try {
             RandomAccessFile(file, "r").use { raf ->
                 val fileLen = raf.length()
@@ -154,10 +153,6 @@ internal object PhotoFiles {
         return null
     }
 
-    /**
-     * Content-aware classification used at import/retain/preview/batch-resume time when file bytes are available.
-     * Routes through core `sony2fuji_detect_file_kind` via JNI on Android devices (with a JVM fallback for host unit tests).
-     */
     fun classifyFile(file: File, name: String, mime: String?): PhotoInputKind? {
         if (!file.isFile) return null
         NativeFileDetect.detectFile(file, name, mime)?.let { detected ->
@@ -180,11 +175,6 @@ internal object PhotoFiles {
         return sniffNonTiffPrefixKind(prefix) ?: kind(name, mime)
     }
 
-    /**
-     * Content-aware classification for a `file://` or `content://` URI (e.g. gallery edited previews).
-     * Routes through core `lutools` via `NativeFileDetect.detectBytes` on the 64-byte prefix and,
-     * for ambiguous/truncated TIFFs (`UNKNOWN/TIFF`), inspects the `ParcelFileDescriptor` natively via `pread`.
-     */
     fun classifyUri(resolver: ContentResolver, uri: Uri, name: String, mime: String?): PhotoInputKind? {
         if (uri.scheme == "file") {
             val file = uri.path?.let(::File)

@@ -27,14 +27,12 @@ internal sealed partial class RenderEngine
             var effectiveInputProfile = !isRaster && !PhotoInput.IsX3f(path) && !settings.IsHDREditing && settings.Processing.Version == 4 && !inputProfileDegraded
                 ? settings.InputProfile
                 : null;
-            // 与 PrepareExecution 为预览生成的编码一致：同一已解析配方设置、栅格判定和 LUT 路径。
             var editState = preparedRecipe is { } resolved
                 ? CanonicalEditRecipe.EncodeState(resolved.Settings, isRaster, lutPath: lut, inputProfilePath: previewInputProfilePath, includeInputProfile: previewIncludeInputProfile)
                 : null;
             var key = new PreviewKey(editState, settings.HDR, settings.ProRAWDecodeVersion, gpuMode, rawStamp, lutStamp, sourceFingerprint, effectiveRawDetail);
             var fingerprintChanged = lastSourceFingerprint != sourceFingerprint;
             lastSourceFingerprint = sourceFingerprint;
-            // HDR previews have a 2000px ceiling, including the viewport's native-size request.
             var cacheEdge = settings.IsHDREditing && sourceFingerprint != null ? HDRPreviewEdge(edge) : edge;
             var cacheKey = (key, cacheEdge);
             var resized = lastPreviewEdge > 0 && lastPreviewEdge != cacheEdge;
@@ -115,7 +113,6 @@ internal sealed partial class RenderEngine
         var fileReplaced = sourceStamp is { } previous &&
             ((previous.Raw.Path == rawStamp.Path && previous.Raw != rawStamp) ||
              (previous.Lut?.Path == lutStamp?.Path && previous.Lut != lutStamp));
-        // Replaced files must invalidate the native decoded data as well as WPF frames.
         if (fileReplaced)
         {
             if (sourceStamp!.Value.Raw != rawStamp) { Native.sony2fuji_release_buffer(ref displayInput); inputStamp = null; }
@@ -151,7 +148,6 @@ internal sealed partial class RenderEngine
         Action? renderStarted,
         Func<bool>? shouldCancel)
     {
-        // AI 模型或磁盘结果可在 WPF 帧之外变化，必须经过 native 的完整性与身份检查。
         PreviewFrame? cached = null;
         if (!settings.ActiveAIDenoise && !inputProfileDegraded)
         {
@@ -208,7 +204,6 @@ internal sealed partial class RenderEngine
 
     internal static BitmapSource CreateClippingMask(BitmapSource image)
     {
-        // 高光/黑位分类与 HDR 路径、完整渲染共用核心 sony2fuji_analyze_image 的遮罩，不在 C# 重算。
         var (pixels, width, height, stride) = ExtractBGRA8Preview(image);
         var pin = GCHandle.Alloc(pixels, GCHandleType.Pinned);
         Native.Buffer mask = default;
@@ -259,7 +254,7 @@ internal sealed partial class RenderEngine
                     Width = (uint)width,
                     Height = (uint)height,
                     Stride = (uint)stride,
-                    PixelFormat = 3 // SONY2FUJI_PIXEL_BGRA8
+                    PixelFormat = Native.PixelFormatBgra8
                 };
                 Native.CheckWithoutSession(Native.sony2fuji_render_sharpen_mask_preview(
                     ref src, (float)radius, (float)masking, out outMask));

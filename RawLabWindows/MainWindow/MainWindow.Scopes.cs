@@ -135,9 +135,8 @@ public partial class MainWindow
         {
             workspaceController.ScopesPreferenceStore.Save(scopesPreferences);
         }
-        catch
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
         {
-            // Ignore transient preference write failures without blocking editing.
         }
     }
 

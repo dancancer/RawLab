@@ -16,6 +16,13 @@ internal static class ParamsBinaryTlv
 
     internal const byte FlagIsNull = 0x01;
     private const ushort ModeKindHdrBit = 0x0004;
+    private const uint LocalMasksBlobVersion = 1u;
+    private const uint SpotHealBlobVersion = 1u;
+    private const uint WbModeAsShot = 0u;
+    private const uint WbModeCustom = 3u;
+    private const uint WbModeRasterRelative = 4u;
+    private const uint HdrInputTypeGainMap = 0u;
+    private const uint HdrBaseColorLinear = 1u;
 
     internal enum FrameOp : ushort
     {
@@ -42,7 +49,6 @@ internal static class ParamsBinaryTlv
 
     internal enum Tag : ushort
     {
-        // 0x0001-0x001F: Header & IO / Recipe Metadata
         SchemaVersion = 0x0001,
         ProcessingVersion = 0x0002,
         X3fMode = 0x0003,
@@ -64,7 +70,6 @@ internal static class ParamsBinaryTlv
         InputProfileDngIndex = 0x0013,
         InputProfileFlags = 0x0014,
 
-        // 0x0100-0x011F: Looks & Master Recipe
         LookPath = 0x0100,
         LookStrength = 0x0101,
         MasterRecipeActive = 0x0102,
@@ -74,7 +79,6 @@ internal static class ParamsBinaryTlv
         MasterRecipeTint = 0x0106,
         MasterRecipeWbPolicy = 0x0107,
 
-        // 0x0200-0x021F: Light & Tone Curves
         ExposureEv = 0x0200,
         ExposureMode = 0x0201,
         Brightness = 0x0202,
@@ -92,7 +96,6 @@ internal static class ParamsBinaryTlv
         ToneWhitePoint = 0x020E,
         ColorVibrance = 0x020F,
 
-        // 0x0300-0x035F: Color, WB, Grading, Calibration, Point/Selective/BW
         WbMode = 0x0300,
         WbTempKelvin = 0x0301,
         WbTint = 0x0302,
@@ -146,7 +149,6 @@ internal static class ParamsBinaryTlv
         BwEnabled = 0x033A,
         BwMixer = 0x033B,
 
-        // 0x0400-0x042F: Effects, Atmosphere & Film Optics
         VignetteAmount = 0x0400,
         VignetteMidpoint = 0x0401,
         VignetteRoundness = 0x0402,
@@ -169,7 +171,6 @@ internal static class ParamsBinaryTlv
         BloomThreshold = 0x0415,
         BloomRadius = 0x0416,
 
-        // 0x0500-0x051F: Detail & Denoise
         Sharpening = 0x0500,
         SharpenV2Luminance = 0x0501,
         SharpenV2Radius = 0x0502,
@@ -181,7 +182,6 @@ internal static class ParamsBinaryTlv
         AiDenoiseBlend = 0x0508,
         AiDenoiseMode = 0x0509,
 
-        // 0x0600-0x062F: Geometry, Lens Correction & Defringe
         CropX = 0x0600,
         CropY = 0x0601,
         CropWidth = 0x0602,
@@ -203,7 +203,6 @@ internal static class ParamsBinaryTlv
         DefringeGreenAmount = 0x0617,
         DefringeGreenHue = 0x0618,
 
-        // 0x0700-0x07FF: HDR Settings (HDR-only)
         HdrProcessingVersion = 0x0700,
         HdrInputType = 0x0701,
         HdrRelativeTemp = 0x0702,
@@ -220,7 +219,6 @@ internal static class ParamsBinaryTlv
         HdrOutputEnabled = 0x070D,
         HdrBaseColor = 0x070E,
 
-        // 0x0800-0x081F: HDR Camera Development (HDR-only)
         HdrCamDevPresent = 0x0800,
         HdrCamDevWbMode = 0x0801,
         HdrCamDevTemperature = 0x0802,
@@ -238,7 +236,6 @@ internal static class ParamsBinaryTlv
         HdrCamDevProcessingVersion = 0x080E,
         HdrCamDevRawDetail = 0x080F,
 
-        // 0x0A00-0x0A1F: Wave 2 Local Masks & Spot Heal (SDR-only)
         LocalMasks = 0x0A00,
         SpotHeal = 0x0A01
     }
@@ -499,7 +496,7 @@ internal static class ParamsBinaryTlv
         {
             masks.Validate();
             var buf = new List<byte>(256);
-            WriteU32(buf, 1u); // kLocalMasksBlobVersion
+            WriteU32(buf, LocalMasksBlobVersion);
             WriteU32(buf, checked((uint)masks.Layers.Count));
             foreach (var layer in masks.Layers)
             {
@@ -626,7 +623,7 @@ internal static class ParamsBinaryTlv
         {
             spot.Validate();
             var buf = new List<byte>(128);
-            WriteU32(buf, 1u); // kSpotHealBlobVersion
+            WriteU32(buf, SpotHealBlobVersion);
             WriteU32(buf, checked((uint)spot.Items.Count));
             foreach (var item in spot.Items)
             {
@@ -940,13 +937,13 @@ internal static class ParamsBinaryTlv
             {
                 if (rasterRelativeActive)
                 {
-                    wbMode = 4u; // Relative
+                    wbMode = WbModeRasterRelative;
                     wbTemp = (float)settings[Parameter.Temperature];
                     wbTint = (float)settings[Parameter.Tint];
                 }
                 else
                 {
-                    wbMode = 0u; // Neutral / Camera
+                    wbMode = WbModeAsShot;
                     wbTemp = 6500.0f;
                     wbTint = 0.0f;
                 }
@@ -956,7 +953,7 @@ internal static class ParamsBinaryTlv
                 var customWb = !settings.CameraWhiteBalance;
                 var strength = Math.Clamp(settings[Parameter.Strength], 0.0, 2.0);
                 var tint = settings[Parameter.Tint];
-                wbMode = 0u; // Camera
+                wbMode = WbModeAsShot;
                 wbTemp = 6500.0f;
                 wbTint = 0.0f;
                 masterActive = true;
@@ -967,13 +964,13 @@ internal static class ParamsBinaryTlv
             }
             else if (!settings.CameraWhiteBalance)
             {
-                wbMode = 3u; // Temperature
+                wbMode = WbModeCustom;
                 wbTemp = (float)settings[Parameter.Temperature];
                 wbTint = (float)settings[Parameter.Tint];
             }
             else
             {
-                wbMode = 0u; // Camera
+                wbMode = WbModeAsShot;
                 wbTemp = 6500.0f;
                 wbTint = 0.0f;
             }
@@ -1357,7 +1354,6 @@ internal static class ParamsBinaryTlv
             if (GradingBlending != prev.GradingBlending) fb.AddF32(Tag.GradingBlending, GradingBlending);
             if (GradingBalance != prev.GradingBalance) fb.AddF32(Tag.GradingBalance, GradingBalance);
 
-            // Mutual exclusion: emit HslAll if >= 8 channels changed, otherwise changed individual tags.
             int hslChanged = 0;
             for (int i = 0; i < 24; i++)
                 if (Hsl24[i] != prev.Hsl24[i]) hslChanged++;
@@ -1553,7 +1549,7 @@ internal static class ParamsBinaryTlv
             return new HdrSnapshot(
                 SchemaVersion: schemaVersion,
                 HdrProcessingVersion: (uint)effectiveVersion,
-                HdrInputType: 0u, // hdr_raster
+                HdrInputType: HdrInputTypeGainMap,
                 LookPath: lookPath,
                 HdrLookSha256: lookSha,
                 LookStrength: effectiveVersion >= 7 ? (float)look.Strength : 1.0f,
@@ -1678,7 +1674,7 @@ internal static class ParamsBinaryTlv
             if (HdrLookSha256 == null) fb.AddNull(Tag.HdrLookSha256, ValueType.Utf8);
             else fb.AddUtf8(Tag.HdrLookSha256, HdrLookSha256);
             fb.AddBool(Tag.HdrOutputEnabled, true);
-            fb.AddU32(Tag.HdrBaseColor, 1u); // Srgb
+            fb.AddU32(Tag.HdrBaseColor, HdrBaseColorLinear);
             fb.AddBool(Tag.HdrCamDevPresent, false);
             return fb.Build();
         }

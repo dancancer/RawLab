@@ -66,10 +66,6 @@ internal object MasterRecipePreviewPlanner {
         }
     }
 
-    /**
-     * Strips heavy or unrelated post-stages and applies [recipe] on top of the baseline
-     * development parameters (custom WB temperature, exposure mode, geometry, lens, processing, X3F mode).
-     */
     fun previewSettings(base: EditSettings, recipe: MasterRecipe): EditSettings {
         val cleaned = EditSettings(
             customWb = base.customWb,

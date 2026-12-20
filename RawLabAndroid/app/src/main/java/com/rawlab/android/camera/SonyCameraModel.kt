@@ -22,7 +22,6 @@ internal enum class SonyCameraModel(val model: String, val firmware: String) {
             it != UNKNOWN && it.model == model && it.firmware == firmware
         } ?: UNKNOWN
 
-        /** 用户选择当前 Wi-Fi 后按真实 BSSID 隔离任务；相机身份和能力由协议握手确认。 */
         fun networkIdentity(ssid: String?, bssid: String?): String? {
             val name = ssid?.removeSurrounding("\"") ?: return null
             if (name.isBlank() || name == "<unknown ssid>") return null

@@ -9,7 +9,6 @@ data class HDRDisplayParameters(val headroom: Float, val mode: HDRPreviewMode = 
 
 data class HDRStatistics(val bins: IntArray, val aboveWhite: Int, val headroom: Float, val pixels: Int) {
     companion object {
-        /** 亮度直方图、参考白以上像素数与峰值由共享核心计算（sony2fuji_hdr_analyze_luminance）。 */
         fun analyze(values: FloatArray, width: Int, height: Int, stride: Int): HDRStatistics {
             val bins = IntArray(256)
             val peak = FloatArray(1)

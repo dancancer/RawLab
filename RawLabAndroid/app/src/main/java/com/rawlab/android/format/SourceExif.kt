@@ -20,15 +20,9 @@ import java.util.concurrent.Semaphore
  * 文件就只剩少数 IFD0 标签（也读不到内嵌缩略图），这时记一条诊断。
  */
 internal object SourceExif {
-    /**
-     * 解析 [file] 的 EXIF 并在文件仍打开时执行 [block]：ExifInterface 的缩略图字节是之后按文件描述符读的，
-     * 要取缩略图就得在 [block] 里取。解析失败照常抛出（包括 OutOfMemoryError），由调用方按各自语义兜底。
-     * 超过上限的文件逐个排队读，[block] 里不能再读另一个超过上限的文件。
-     */
     fun <T> read(file: File, purpose: String, block: (ExifInterface) -> T): T =
         parse(file, purpose) { exif, _ -> block(exif) }
 
-    /** 只读标签。返回的 [SourceTags] 不能取缩略图，要缩略图用 [read]。 */
     fun readTags(file: File, purpose: String): SourceTags =
         readTags(file, purpose, ::readNativeCaptureTags)
 
@@ -58,7 +52,6 @@ internal object SourceExif {
     private fun readNativeCaptureTags(file: File): Map<String, String>? =
         NativeProcessor.extractCaptureMetadata(file)
 
-    /** 与 [readTags] 相同，但读取失败（包括 OutOfMemoryError）都当作“没有元数据”；排队等待被取消时照常抛出。 */
     fun readTagsOrNull(file: File, purpose: String): SourceTags? =
         try {
             readTags(file, purpose)
@@ -72,9 +65,6 @@ internal object SourceExif {
     private fun <T> parse(file: File, purpose: String, block: (ExifInterface, Boolean) -> T): T {
         val length = file.length()
         if (length <= READ_LIMIT) return block(ExifInterface(file), false)
-        // 每次截断读取都有几十 MB 的堆峰值。批量列表在 IO 线程上并发读缩略图，几行同时读大文件时峰值会叠加，
-        // OOM 可能落到别的线程（包括 UI 线程）上；排队逐个读，用时间换内存。小文件不排队。
-        // 可中断等待：协程取消或线程中断时立即放弃排队，不再执行本次大文件读取，也不持有或泄漏许可。
         try {
             oversizedReads.acquire()
         } catch (interrupted: InterruptedException) {
@@ -92,9 +82,6 @@ internal object SourceExif {
         }
     }
 
-    // 固定值，不按堆大小算：标签能不能读全取决于文件布局，不该因机型而变。29 个样本里有 24 个超过 16 MiB，
-    // 用 16 MiB 和 32 MiB 读到的标签完全相同，读不全的只有上面两种文件。缓冲区按两倍扩容到约 20 MB，
-    // 连同等待 GC 的旧数组，平板（256 MiB 堆）上一次截断读取的堆峰值实测约 41 MiB（32 MiB 上限时约 80 MiB）。
     private const val READ_LIMIT = 16L shl 20
     private val oversizedReads = Semaphore(1)
 
@@ -114,19 +101,12 @@ internal object SourceExif {
     private const val TAG = "SourceExif"
 }
 
-/**
- * 解析完、文件已经关闭后留下的源文件标签。只提供读标签的方法，故意不提供缩略图：超过上限的文件经流读取，
- * 返回时流已关闭，ExifInterface 再取缩略图会得到 null（getThumbnail）或抛 NullPointerException
- * （getThumbnailBitmap）。要缩略图用 [SourceExif.read]，在回调里取。
- */
 internal class SourceTags(
     private val exif: ExifInterface,
     val truncated: Boolean,
     private val lensSerialNumber: String? = null,
     private val nativeTags: Map<String, String> = emptyMap(),
 ) {
-    // truncated：ExifInterface 读到上限就停了。上限之后的拍摄/GPS 标签由原生核心按随机寻址补齐，
-    // 但 ExifInterface 跳过了解析收尾（按尺寸挑出主图、改正尺寸），图像尺寸和方向仍不能当作原图的值。
     fun getAttribute(tag: String): String? {
         if (tag == ExifInterface.TAG_LIGHT_SOURCE) {
             nativeTags[tag]?.let { return it }
@@ -178,8 +158,6 @@ internal class SourceTags(
 internal class BoundedFileInputStream(file: File, private val limit: Long) : FileInputStream(file) {
     private var position = 0L
 
-    // BufferedInputStream 按缓冲区容量预读，请求越过上限不代表真的需要那些字节；
-    // 只有在上限处还要读、因而拿到截断造成的 EOF 时才算读不全。
     var reachedLimit = false
         private set
 

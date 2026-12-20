@@ -74,7 +74,6 @@ internal fun GeometryCropCanvas(pair: PreviewPair, value: GeometrySettings, edit
             detectDragGestures(onDragStart = { point ->
                 val crop = current.rect(image)
                 val handles = listOf(crop.topLeft, crop.topRight, crop.bottomLeft, crop.bottomRight)
-                // Tiny crops use numeric controls rather than overlapping handle hit regions.
                 corner = if (crop.width >= 56.dp.toPx() && crop.height >= 56.dp.toPx())
                     handles.indices.minByOrNull { (handles[it] - point).getDistance() }
                         ?.takeIf { abs(point.x - handles[it].x) <= 24.dp.toPx() && abs(point.y - handles[it].y) <= 24.dp.toPx() } ?: -1 else -1
@@ -131,7 +130,6 @@ private class GeometryProjection(pair: PreviewPair, geometry: GeometrySettings) 
         setTranslate(-source.centerX(), -source.centerY())
         postRotate(geometry.quarterTurns * 90f)
         postScale(if (geometry.flipHorizontal) -1f else 1f, if (geometry.flipVertical) -1f else 1f)
-        // 正向投影与共享核心的逆采样对应，透视轴取旋转、翻转后的画布。
         postConcat(Matrix().apply {
             setValues(floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f,
                 -.5f * geometry.perspectiveHorizontal / width, -.5f * geometry.perspectiveVertical / height, 1f))

@@ -8,11 +8,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
-/**
- * Local Material vector definitions for the 64 extended-only icons used by RawLab,
- * allowing the release and debug builds to depend only on `material-icons-core`
- * instead of the 34 MB `material-icons-extended` AAR.
- */
 internal object AppIcons {
     object Outlined {
         private var _aspectRatio: ImageVector? = null
@@ -2407,7 +2402,6 @@ internal object AppIcons {
         val Halation: ImageVector
             get() = _halation ?: materialIcon("Outlined.Halation", autoMirrored = false) {
                 path(fill = SolidColor(Color.Black)) {
-                    // Outer halo ring
                     moveTo(12.0f, 4.0f)
                     curveTo(7.58f, 4.0f, 4.0f, 7.58f, 4.0f, 12.0f)
                     reflectiveCurveToRelative(3.58f, 8.0f, 8.0f, 8.0f)
@@ -2422,7 +2416,6 @@ internal object AppIcons {
                     close()
                 }
                 path(fill = SolidColor(Color.Black)) {
-                    // Bright core + cardinal halo rays
                     moveTo(12.0f, 9.0f)
                     curveToRelative(-1.66f, 0.0f, -3.0f, 1.34f, -3.0f, 3.0f)
                     reflectiveCurveToRelative(1.34f, 3.0f, 3.0f, 3.0f)
@@ -2455,7 +2448,6 @@ internal object AppIcons {
         val Bloom: ImageVector
             get() = _bloom ?: materialIcon("Outlined.Bloom", autoMirrored = false) {
                 path(fill = SolidColor(Color.Black)) {
-                    // Main soft 4-point diffuse glow star + secondary accent sparkle
                     moveTo(11.0f, 3.0f)
                     lineToRelative(1.75f, 4.75f)
                     lineTo(17.5f, 9.5f)

@@ -121,8 +121,6 @@ internal static class CanonicalEditRecipe
             }
         }
 
-        // Preserve Stage 1-4 (Exposure, WhiteBalance, Calibration, Highlights, Shadows, Defringe/Lens,
-        // SpotHeal, Geometry, Denoise) while stripping Look/LUT and Stage 5+ tone/color/effects/masks.
         var renderedCalibration = settings.RenderCalibration;
         snap = snap with
         {
@@ -136,7 +134,6 @@ internal static class CanonicalEditRecipe
             ColorGrading = null,
             Effects = null,
             FilmOptics = null,
-            // film_emulsion 是 Stage 4 之后的 Hook 2；optical_diffusion 是 Stage 4 之前的 Hook 1，探针要保留。
             FilmEmulsion = null,
             Curve = null,
             ToneControls = null,

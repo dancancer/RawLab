@@ -5,7 +5,6 @@ import com.rawlab.android.json.parseStrictJSONObject
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** 本端照片与 batch 各自标识格式；不复用选择性 transfer payload 的版本。 */
 internal object StructuredSettingsCodec {
     fun encode(s: EditSettings, format: String): String {
         require(format in setOf("photo_edit", "batch_settings"))

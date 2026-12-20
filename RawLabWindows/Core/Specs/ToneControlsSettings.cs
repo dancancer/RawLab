@@ -2,7 +2,6 @@ using System.Text.Json.Serialization;
 
 namespace RawLab.Windows;
 
-// 独立扩展对象不改变十项 Parameter/Values 的既有索引。
 public enum ToneControlParameter { BlackPoint, WhitePoint, Vibrance }
 public sealed record ToneControlSpec(ToneControlParameter Id, string Title, string Group)
 {

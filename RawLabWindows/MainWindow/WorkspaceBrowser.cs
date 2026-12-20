@@ -106,7 +106,7 @@ public partial class MainWindow
         async Task Cache()
         {
             try { await previews.AcceptAsync(documentController.CurrentEditRecord.Copy(), result.Image, documentController.Lut, resources, RequestedAIBackend, workspaceController.AiPreference.DeviceID); }
-            catch { /* 缩略图缓存不能影响编辑结果。 */ }
+            catch (Exception ex) when (ex is OperationCanceledException or AdjustmentOperationExpiredException or IOException or UnauthorizedAccessException) { }
         }
     }
 

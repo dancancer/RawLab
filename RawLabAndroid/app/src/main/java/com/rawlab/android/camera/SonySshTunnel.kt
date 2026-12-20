@@ -126,7 +126,6 @@ internal fun probeSshHostKey(
                         keyType = parseSshKeyAlgorithm(key),
                     )
                 }
-                // Reject before userauth so no credentials or auth requests leave the client.
                 return HostKeyRepository.NOT_INCLUDED
             }
 
@@ -580,7 +579,6 @@ internal class SonySshTunnel private constructor(
                 // 必须在 connect 之前设置：握手读超时由 connect(timeoutMs) 控制，认证后 JSch 先把这里的间隔装到
                 // socket 上再启动读线程，首个空闲读就会按 keepAliveMs 发送 keepalive@openssh.com。connect 返回后
                 // 再设置会与读线程竞态：它可能已带着旧超时阻塞在首次 read 中，首个 keepalive 被推迟，相机端按空闲断开。
-                // 连续 KEEPALIVE_COUNT_MAX 次无任何回应才判定断开。
                 serverAliveCountMax = KEEPALIVE_COUNT_MAX
                 setServerAliveInterval(keepAliveMs)
                 // 不预设 session.setPassword(password)：统一经 UserInfo / UIKeyboardInteractive 按 passwordSubmitted

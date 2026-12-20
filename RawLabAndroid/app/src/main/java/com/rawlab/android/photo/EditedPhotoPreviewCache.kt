@@ -37,7 +37,6 @@ internal object EditedPhotoPreviewKey {
         OpticalDiffusionSettings.fromJson(settings.opticalDiffusionJson).enabled ||
             FilmEmulsionSettings.fromJson(settings.filmEmulsionJson).enabled
 
-    /** 引擎可用性只影响含已启用 Analog 的照片；其他照片的键保持不变。 */
     fun create(source: String, settings: EditSettings, resources: String, edge: Int = EDGE, rendererVersion: Int = 1,
         analogAvailable: Boolean = com.rawlab.android.engine.AnalogBridge.isAvailable()): String {
         val hash = MessageDigest.getInstance("SHA-256")
@@ -111,9 +110,6 @@ internal class EditedPhotoPreviewCache(
     companion object {
         private val shared = HashMap<Pair<String, Int>, EditedPhotoPreviewCache>()
 
-        // 生产默认缓存目录会被同进程的多个 EditedPhotoPreviews 实例共用（EditorViewModel 常驻实例 + AlbumScreen remember 实例），
-        // 索引与淘汰预算必须进程内唯一，否则跨实例写入假未命中（重复重渲 RAW）且容量上限翻倍；锁共享表本身而非各实例。
-        // 单测继续用直接构造（自定义 directory/fileSystem）保持相互隔离。
         @Synchronized
         fun shared(directory: File, maximumEntries: Int = 256, maximumBytes: Long = 64 * 1024 * 1024,
                    fileSystem: PreviewCacheFileSystem = PreviewCacheFileSystem.Default): EditedPhotoPreviewCache =
@@ -131,7 +127,6 @@ internal class EditedPhotoPreviewCache(
             index.remove(key)
             totalBytes -= size
             // 断电半写会留下"SOI 头完整、尾截断"的 JPEG，BitmapFactory 按 kIncompleteInput 当成功返回非空残图；
-            // SOI/EOI 不齐即判未命中并删除坏条目，让调用方重渲后原子覆盖，而不是残图永久驻留。
             if (bytes != null) fileSystem.delete(target)
             return null
         }
@@ -209,7 +204,6 @@ internal class EditedPhotoPreviewCache(
     private fun isValidKey(key: String): Boolean =
         key.length == 64 && key.all { it in '0'..'9' || it in 'a'..'f' }
 
-    // 缓存载荷契约是完整 JPEG（唯一生产者 Bitmap.compress JPEG）：首 SOI、尾 EOI，缺一视为未完成写入。
     private fun isCompleteJpeg(bytes: ByteArray): Boolean =
         bytes.size >= 4 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() &&
             bytes[bytes.size - 2] == 0xFF.toByte() && bytes[bytes.size - 1] == 0xD9.toByte()

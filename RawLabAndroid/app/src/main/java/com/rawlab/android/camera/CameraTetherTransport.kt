@@ -22,7 +22,6 @@ internal data class CameraTetherParameterReadback(val values: List<CameraTetherP
 internal data class CameraTetherFocusResult(val readback: CameraTetherParameterReadback, val focusLocked: Boolean)
 internal data class CameraTetherParameterWrite(val confirmed: Boolean, val readback: CameraTetherParameterReadback)
 
-/** 一个调度器独占此对象；只有停止操作可从其他线程调用。 */
 internal class CameraTetherTransport(
     private val factory: SocketFactory,
     private val address: InetAddress,
@@ -231,7 +230,6 @@ internal class CameraTetherTransport(
 internal const val LEGACY_BASELINE_ANCHOR_LIMIT = 8
 internal class CameraTetherSettingsException : IOException("Camera must save to card in single-shot mode")
 
-/** 手机回传可能是 2M 图；仅同名同尺寸的唯一对象参与额外摘要比对，卡内枚举始终是原件来源。 */
 internal fun hostDigestsForCard(host: List<CameraHostOriginal>, photos: List<CameraPhoto>): Map<String, String> =
     host.mapNotNull { original ->
         photos.singleOrNull { it.name == original.name && it.size == original.size }?.let { it.key to original.digest }

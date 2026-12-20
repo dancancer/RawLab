@@ -56,7 +56,6 @@ internal fun RgbHistogramOverlay(histogram: RgbHistogram?, before: Boolean, visi
             IntOffset((anchorBounds.right - popupContentSize.width).coerceIn(margin, maxOf(margin, windowSize.width - popupContentSize.width - margin)),
                 (anchorBounds.bottom + margin).coerceIn(margin, maxOf(margin, windowSize.height - popupContentSize.height - margin)))
     } }
-    // 折叠状态属于查看选项；纯预览暂时移除浮层，不改变该选项。
     if (visible) Box(modifier) {
         if (showToggle) IconButton(onClick = { change(!expanded) }, modifier = Modifier.size(48.dp)
             .background(Color.Black.copy(alpha = .65f), CircleShape).testTag("rgb-histogram-toggle")

@@ -101,7 +101,6 @@ internal object RasterImageDecoder {
                 throw IOException("HDR gain maps are not supported")
             if (info.mayContainAlpha && !isOpaque(bitmap)) throw IOException("Transparent PNG is not supported")
             oriented = orient(bitmap, file)
-            // 像素保留在 Bitmap 的原生内存，由 JNI 在处理期间锁定；不复制到受 Java 堆限制的整图数组。
             return DecodedRaster(oriented)
         } catch (error: Throwable) {
             oriented?.recycle()
@@ -110,7 +109,6 @@ internal object RasterImageDecoder {
     }
 
     private fun decodeHEIF(file: File): DecodedRaster {
-        // 只有原生探测确认 NOT_HDR 后才允许平台解码器处理普通 HEIF。
         if (com.rawlab.android.engine.NativeHDRBridge.probe(file) != null)
             throw IOException("HDR sources require the HDR decoder")
         if (Build.VERSION.SDK_INT < 28) throw IOException("SDR HEIF requires Android 9 or later")
@@ -161,7 +159,7 @@ internal object RasterImageDecoder {
     }
 
     private fun isSupportedSdrColorSpace(space: ColorSpace?): Boolean {
-        if (space == null || space.isSrgb) return true // Untagged RGB assumes sRGB.
+        if (space == null || space.isSrgb) return true
         if (space.model != ColorSpace.Model.RGB) return false
         val name = space.name.lowercase()
         if (name.contains("pq") || name.contains("hlg") || name.contains("extended") ||

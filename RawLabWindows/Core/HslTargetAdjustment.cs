@@ -17,7 +17,6 @@ internal sealed class HslTargetSample
     internal static HslTargetSample Unavailable(HslTargetRevision revision,HslTargetAvailability reason)=>new(revision,reason,[],[],true);
 }
 
-// 异步取色保留最后位移；整次拖动始终从同一份逻辑 HSL 和权重计算。
 internal sealed class HslTargetInteraction
 {
     private sealed class Pending(ulong token,HslSettings before,int axis,HslTargetRevision revision)

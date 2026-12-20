@@ -350,7 +350,6 @@ public sealed class MasterRecipePreviewCoordinator<TImage> : IDisposable where T
         }
         catch (OperationCanceledException)
         {
-            // Expected when yielding or switching photos/baselines/HDR/closing.
         }
         catch (Exception ex)
         {

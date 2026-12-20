@@ -1,9 +1,5 @@
 namespace RawLab.Windows;
 
-/// <summary>
-/// WPF-free observable state machine for on-demand AI model download, verification, installation, and removal.
-/// Never starts network work implicitly; only explicit user actions trigger downloads.
-/// </summary>
 internal sealed class AIModelPackageManager
 {
     private readonly object gate = new();
@@ -57,9 +53,6 @@ internal sealed class AIModelPackageManager
         NotifyStateChanged(next);
     }
 
-    /// <summary>
-    /// 仅由用户显式点击“下载模型”或“重试”触发。
-    /// </summary>
     internal void StartDownload()
     {
         AIModelPackageDescriptor? maybeDescriptor = null;
@@ -162,7 +155,6 @@ internal sealed class AIModelPackageManager
                     activeCancellation = null;
                     if (mapped.Code == AIModelPackageErrorCode.Cancelled || cancellation.IsCancellationRequested)
                     {
-                        // 取消若发生在最终原子改名窗口内，以磁盘真实结果为准，不误报已取消。
                         if (Store.ResolveModelDirectory(overrideProvider(), bundledProvider()) is { } resolved)
                         {
                             finalState = AIModelPackageState.Installed(resolved, descriptor.UnpackedBytes);

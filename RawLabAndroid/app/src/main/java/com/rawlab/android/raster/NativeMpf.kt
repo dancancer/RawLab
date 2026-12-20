@@ -2,7 +2,6 @@ package com.rawlab.android.raster
 
 import java.io.File
 
-/** Shared native MPF validation for JPEG containers with indexed auxiliary images. */
 internal object NativeMpf {
     init { System.loadLibrary("rawlab-jni") }
 

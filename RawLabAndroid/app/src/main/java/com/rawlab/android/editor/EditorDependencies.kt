@@ -100,7 +100,6 @@ internal class DefaultEditorPreviewCacheSink(application: Application) : EditorP
     override fun close() = previews.close()
 }
 
-/** 按显式参与方清单追踪存储释放，只有全部登记节点都释放后才关闭共享 PhotoStorage（P3-32）。 */
 internal class StorageReleaseManifest(
     participants: Set<String>,
     private val onReleaseAll: () -> Unit,

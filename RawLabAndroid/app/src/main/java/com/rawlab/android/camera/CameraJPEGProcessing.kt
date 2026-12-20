@@ -26,7 +26,6 @@ internal class CameraJPEGGainMapAdjustmentException(
 internal class CameraJPEGMemoryException(cause: Throwable? = null) :
     IOException("Insufficient memory to adjust camera JPEG", cause)
 
-/** JPEG processing happens only after the source has been downloaded and hashed. */
 internal object CameraJPEGProcessing {
     fun process(context: Context, source: File, destination: File, options: CameraJPEGOptions): CameraProcessedFile =
         processWithProbe(source, destination, options, ::nativeGainMapProbe) { systemBitmapBudget(context) }
@@ -49,8 +48,6 @@ internal object CameraJPEGProcessing {
         if (requiredBitmapBytes(bounds.outWidth, bounds.outHeight, sample, targetWidth, targetHeight) > memoryBudget())
             throw CameraJPEGMemoryException()
         val decode = BitmapFactory.Options().apply {
-            // Avoid decoding needlessly large source bitmaps while keeping a final
-            // exact scale pass for the requested long edge.
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
@@ -74,7 +71,6 @@ internal object CameraJPEGProcessing {
         } catch (error: OutOfMemoryError) { throw CameraJPEGMemoryException(error) }
     }
 
-    /** 只占用低内存阈值之上一半的系统可用内存，给相册、预览与系统留出余量。 */
     internal fun bitmapBudget(availableBytes: Long, thresholdBytes: Long, lowMemory: Boolean): Long =
         if (lowMemory) 0L else (availableBytes - thresholdBytes).coerceAtLeast(0L) / 2
 
@@ -104,7 +100,6 @@ internal object CameraJPEGProcessing {
         if (gainMap != null) throw CameraJPEGGainMapAdjustmentException(gainMap.protocol)
     }
 
-    /** Check the file signature before invoking the native gain-map probe. */
     internal fun probeGainMap(source: File, gainMapProbe: (File) -> HDRSourceInfo?): HDRSourceInfo? {
         if (!HDRSourceInfo.mayContainGainMap(source)) return null
         return gainMapProbe(source)

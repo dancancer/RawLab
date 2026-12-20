@@ -11,7 +11,6 @@ import com.rawlab.android.format.SourceExif
 import com.rawlab.android.format.SourceTags
 import com.rawlab.android.i18n.AppStrings
 
-/** Metadata shown by the editor without decoding the RAW image. */
 internal data class PhotoInfo(
     val fileName: String,
     val captureTime: String? = null,
@@ -27,7 +26,6 @@ internal data class PhotoInfo(
 )
 
 internal object PhotoInfoReader {
-    // 编辑器打开的 RAW 可能有一两百 MB，经有上限的入口读取；读不出来时照片信息只显示文件名，其余字段显示为缺失。
     fun read(
         file: File,
         fileName: String = file.name,

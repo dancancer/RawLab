@@ -364,7 +364,6 @@ public sealed class ToneCurveCanvas : FrameworkElement
         var selectedBorder = new Pen(Brushes.Black, 1.2);
         var normalBorder = new Pen(Brushes.White, 1.2);
 
-        // First draw guide lines so markers/badges always remain crisp on top.
         foreach (var locus in scopeLoci)
         {
             var raw = locus.Probe.ToneCurvePointFor(channel);
@@ -386,7 +385,6 @@ public sealed class ToneCurveCanvas : FrameworkElement
             }
         }
 
-        // Draw pinned anchor numbered badges (non-selected first, selected on top), then live ring.
         DrawPinnedLoci(dc, scopeLoci, selectedOnly: false, typeface, dpiScale, selectedFill, normalFill, selectedBorder, normalBorder);
         DrawPinnedLoci(dc, scopeLoci, selectedOnly: true, typeface, dpiScale, selectedFill, normalFill, selectedBorder, normalBorder);
 

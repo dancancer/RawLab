@@ -9,8 +9,6 @@ internal sealed class HDRSourceLease(HDRPairOwner owner, Action release) : IDisp
     public void Dispose() => Interlocked.Exchange(ref cleanup, null)?.Invoke();
 }
 
-// 只缓存不可变的解码源；所有 RenderEngine 共用预算，正在使用的 owner 由 lease 保活。
-// 解码在 Gate 锁外进行，并按 key 去重（single-flight），避免阻塞其他键的读取、释放与清理。
 internal static class HDRSourceCache
 {
     internal delegate HDRPairOwner DecodeDelegate(
@@ -195,7 +193,6 @@ internal static class HDRSourceCache
                 }
                 catch (OperationCanceledException)
                 {
-                    // Leader may have been cancelled via its own session token; retry independently.
                     continue;
                 }
 

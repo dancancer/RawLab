@@ -370,7 +370,6 @@ internal sealed class ToolPaletteBuilder
         localMaskSummaryBlock = StyleInspectorToolWithSummaryKey(localMaskCategory, "localMasks");
         spotHealSummaryBlock = StyleInspectorToolWithSummaryKey(spotHealCategory, "spotHeal");
 
-        // 同一描述表决定工具顺序、默认工具与重置范围。
         toolsPanel.Children.Clear();
         foreach (var group in Enum.GetValues<EditorAdjustmentGroup>())
         {
@@ -1065,7 +1064,6 @@ internal sealed class ToolPaletteBuilder
             controls.Button.Visibility = !inlineSingle && tool != EditorAdjustmentTool.Strength && inspector.IsGroupExpanded(EditorAdjustmentRules.GroupFor(tool))
                 ? Visibility.Visible
                 : Visibility.Collapsed;
-            // 导航刷新沿用镜头面板的输入约束，避免重新启用普通图片的 RAW 工具。
             controls.Button.IsEnabled = hasFile && !exporting && (tool != EditorAdjustmentTool.Lens || lensEnabled) &&
                 (!hdrEditing || InspectorExpansionRules.IsToolAvailableInHdr(tool));
             var modified = ModifiedTool(tool);

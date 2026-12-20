@@ -5,7 +5,7 @@
 
 namespace {
 using rawlab::jni::LocalRef;
-}  // namespace
+}
 
 extern "C" JNIEXPORT jlongArray JNICALL
 Java_com_rawlab_android_engine_NativeProcessor_nativeEstimateJpegFileSize(

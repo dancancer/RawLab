@@ -107,7 +107,6 @@ internal fun EditorTool(
         5 -> Triple((edits.contrast - 1f) * 100f, 0f, -100f..100f)
         6 -> if (edits.editingCurve.mode == com.rawlab.android.settings.ToneCurveMode.LEGACY) Triple(edits.editingCurveStrength * 100f, 0f, -100f..100f) else null
         7 -> Triple((edits.saturation - 1f) * 100f, 0f, -100f..100f)
-        // Temperature and tint share one entry; keep the legacy tint slot for restored UI state only.
         9 -> Triple(edits.tint, if (edits.recipeID != null) 0f else state.preview?.tint ?: edits.tint, -150f..150f)
         10 -> Triple(edits.editingSharpening * 100f, 0f, 0f..200f)
         18 -> Triple(edits.editingBlackPoint, 0f, -100f..100f)

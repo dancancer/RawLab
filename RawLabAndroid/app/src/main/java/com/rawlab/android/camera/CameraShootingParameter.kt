@@ -109,7 +109,6 @@ internal fun mapViewfinderTapToCameraGrid(
     )
 }
 
-/** 保留相机枚举中的完整 raw 值；显示换算不参与写入。 */
 internal fun formatCameraParameter(code: Int, value: Long, auto: String = "Auto"): String = when (code) {
     0xd20d -> {
         val numerator = value ushr 16 and 0xffff

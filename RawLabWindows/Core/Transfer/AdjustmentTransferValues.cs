@@ -191,7 +191,6 @@ internal static class AdjustmentTransferValues
         s = s.Normalized();
         double N(F f,double fallback)=>Number(p[f]) ?? fallback;
         bool B(F f,bool fallback)=>Boolean(p[f]) ?? fallback;
-        // Q3：Windows 的 SDR 管线不建模这两个键，收到非 0 值忽略并提示，不再拒绝。
         foreach(var field in new[]{F.RawDenoise,F.PostRGBDenoise})
             if(p[field]!=null && Number(p[field])!=0) context.OnTransferNotice?.Invoke(field==F.RawDenoise ? AdjustmentTransferNotice.IgnoredRawDenoise : AdjustmentTransferNotice.IgnoredPostRGBDenoise);
         if(p[F.ChromaDenoise]!=null) {
@@ -203,7 +202,6 @@ internal static class AdjustmentTransferValues
         if(p[F.WaveletDenoise] is {} wavelet) {
             var d=Null(wavelet) ? new DenoiseSettings() : new(Boolean(wavelet.GetProperty("enabled"))!.Value,
                 Number(wavelet.GetProperty("luma"))!.Value,Number(wavelet.GetProperty("chroma"))!.Value,Number(wavelet.GetProperty("coarse"))!.Value);
-            // AI 运行时传统降噪不生效，连零值也不覆盖关闭 AI 后要恢复的存量参数。
             if(s.AIDenoiseEnabled) {
                 if(d!=new DenoiseSettings() || !Null(wavelet) && Text(wavelet.GetProperty("preset"))!="detail")
                     context.OnTransferNotice?.Invoke(AdjustmentTransferNotice.IgnoredTargetDenoise);

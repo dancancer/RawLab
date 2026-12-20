@@ -28,12 +28,10 @@ public sealed record AdjustmentHistoryPart(Guid ID,Guid? PriorHead,OriginalIdent
 public sealed record AdjustmentHistoryTransaction(Guid ID,AdjustmentHistoryAction Action,IReadOnlySet<AdjustmentField> Fields,IReadOnlyList<AdjustmentHistoryPart> Parts);
 internal readonly record struct OpenX3fRepairResult(PhotoEditState Record,Adjustments Settings,Exception? WriteError=null);
 
-// 编辑器线程拥有提交与历史；prepare 可在独立资源队列运行，不修改会话。
 public sealed class AdjustmentTransferSession(EditStore store)
 {
     private readonly Dictionary<Guid,Dictionary<string,AdjustmentOutcome>> outcomes=[];
     private readonly Dictionary<string,PhotoEditState> knownRecords=new(StringComparer.OrdinalIgnoreCase);
-    // 预检可在后台读取；代次只标记本会话的编辑，不写入磁盘。
     private readonly ConcurrentDictionary<string,long> editGenerations=new(StringComparer.OrdinalIgnoreCase);
     public long EditGeneration(string path)=>editGenerations.GetValueOrDefault(Path.GetFullPath(path));
     private readonly Dictionary<string,Guid?> heads=new(StringComparer.OrdinalIgnoreCase);

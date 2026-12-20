@@ -22,8 +22,6 @@ public partial class PhotoEffectsPanel : UserControl
         settings.GrainRoughness != 50 ||
         (!isHdrEditing && settings.GrainToneCurve != GrainToneCurve.Legacy);
 
-    // 每个参数行的完整翻译键，按 PhotoEffectParameter 顺序：行标题、读屏名、重置按钮、数值框
-    // 键全部是字面量，目录检查能逐个核对；不在运行时拼接
     private sealed record RowKeys(string Title,string Name,string Reset,string Number);
     private static readonly RowKeys[] keys=[
         new("强度","暗角强度","重置暗角强度","暗角强度数值"),
@@ -150,8 +148,6 @@ public partial class PhotoEffectsPanel : UserControl
         }
         syncing=false;
     }
-    // The row names come from Loc.Text inside Refresh and the panel refresh is gated on tool selection,
-    // so a language switch alone leaves them stale; re-apply the current state like the sibling panels do.
     public void RefreshLanguage()=>Refresh(value,tool,filmOptics,hdrEditing);
     private void Publish(PhotoEffectsSettings next,bool dragging=false){Refresh(next,tool,filmOptics,hdrEditing);Changed?.Invoke(value,dragging);}
     private void PublishOptics(FilmOpticsSettings next,bool dragging=false){Refresh(value,tool,next,hdrEditing);FilmOpticsChanged?.Invoke(filmOptics,dragging);}

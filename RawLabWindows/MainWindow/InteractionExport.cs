@@ -218,7 +218,6 @@ public partial class MainWindow
 
     private void KeyPressed(object sender, KeyEventArgs e)
     {
-        // 编辑区已禁用；让横幅和菜单继续收到 Tab、Enter、空格等标准导航键。
         if (UpdateInstallationActive) return;
         var focused = Keyboard.FocusedElement as DependencyObject;
         var source = e.OriginalSource as DependencyObject;
@@ -775,7 +774,6 @@ public partial class MainWindow
         var gpuMode = RequestedGpuMode;
         var aiDevice = workspaceController.AiPreference.DeviceID;
         var lastBackend = 0;
-        // Render to a sibling temporary file, then replace only after encoding succeeds.
         var temp = TempCleanup.CreateExportStagingPath(destination, format.Suffix());
         var stagingDirectory = exportStagingDirectory;
         var size = documentController.ExportLongEdge;
@@ -890,7 +888,6 @@ public partial class MainWindow
 
     private async void FinishClose()
     {
-        // 关闭时不再启动排队预览，只等待实际运行的 worker 释放引擎。
         if (documentController.CloseFinished || documentController.AnalyticsDisposed ||
             previewController.Scheduler.Active != null || documentController.Exporting ||
             !workspaceController.AiJob.Completion.IsCompleted) return;

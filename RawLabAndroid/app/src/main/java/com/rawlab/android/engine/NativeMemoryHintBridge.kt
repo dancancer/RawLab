@@ -5,11 +5,6 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.os.SystemClock
 
-/**
- * 极薄的 Android 内存提示桥接：
- * 仅把系统原始 ActivityManager.MemoryInfo 与 ComponentCallbacks2.onTrimMemory 数值传给原生 lutools，
- * 不在 Kotlin 侧重复任何预算比例、余量推导或准入公式（单源公式在 lutools/src/base/gpu_memory_budget.cpp）。
- */
 internal data class AndroidMemorySnapshot(
     val availMemBytes: Long,
     val thresholdBytes: Long,
@@ -143,7 +138,6 @@ internal object MemoryHintBridge {
         }
         val snapshot = runCatching { snapshotProvider(context) }.getOrNull() ?: return
         synchronized(lock) {
-            // 若采样期间触发了新的 onTrimMemory/onLowMemory，丢弃旧快照避免覆盖紧急压力信号。
             if (pressureEpoch != observedEpoch) return
             nativeOps.setMemoryHint(
                 availMemBytes = snapshot.availMemBytes,

@@ -4,7 +4,6 @@ public sealed record EditorTransformContext(TransformTool Tool, GeometrySettings
 public sealed record EditorResetContext(string? Lut, long TransformGeneration, EditorTransformContext? Draft = null,
     bool InvalidGeometryInput = false);
 
-// 同步提交也固定源身份和完整元数据，不能仅依赖显影或编辑版本。
 public sealed class EditorEditSource
 {
     private readonly string file;

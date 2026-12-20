@@ -15,7 +15,6 @@ public sealed class ParameterRow : Grid
 {
     public ParameterSlider Slider { get; } = new() { Minimum=0,Maximum=1 };
     public ParameterNumberBox Number { get; } = new() { MinHeight=26,Padding=new Thickness(5,2,5,2),VerticalContentAlignment=VerticalAlignment.Center };
-    // 保留对象供旧调用方设置可访问名称；实际入口由语义菜单和名称/轨道双击提供。
     public Button ResetButton { get; } = new() { Visibility=Visibility.Collapsed };
     private readonly TextBlock label=new(){TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center};
     private readonly TextBlock unit=new(){VerticalAlignment=VerticalAlignment.Center};

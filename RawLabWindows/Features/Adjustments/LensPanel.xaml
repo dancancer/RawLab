@@ -27,7 +27,7 @@
    <Border Background="{DynamicResource PopupSurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="1" Padding="8" CornerRadius="4" Width="320">
     <StackPanel>
      <TextBox x:Name="Search" TextChanged="SearchChanged" Margin="0,0,0,8" AutomationProperties.Name="{DynamicResource '搜索镜头'}"/>
-     <ListBox x:Name="Profiles" MaxHeight="260" SelectionChanged="ProfileChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="{DynamicResource '镜头配置'}">
+     <ListBox x:Name="Profiles" MaxHeight="260" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="{DynamicResource '镜头配置'}">
       <ListBox.ItemTemplate><DataTemplate><StackPanel Margin="3,4"><TextBlock Text="{Binding Title}" TextWrapping="Wrap"/><TextBlock Text="{Binding Calibration}" FontSize="11"/></StackPanel></DataTemplate></ListBox.ItemTemplate>
      </ListBox>
      <TextBlock x:Name="EmptyText" Text="{DynamicResource '未找到镜头'}" Foreground="{DynamicResource Muted}" Margin="4" Visibility="Collapsed"/>

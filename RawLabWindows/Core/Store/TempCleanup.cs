@@ -25,12 +25,6 @@ internal sealed class ExportStagingLease : IDisposable
     }
 }
 
-// Windows 临时目录、统计固定缓存与单张导出 staging 文件的生命周期清理：
-// 1. 系统临时目录：仅扫描本应用明确拥有的目录前缀，保留期内一律不动；
-//    超出保留期后，若有 .rawlab-owner 标记且所属进程仍存活则继续保留；
-//    旧版无进程标记的残留目录无法反查所属实例，统一按保留期边界清扫。
-// 2. 重解析点保护：顶层或子级符号链接 / NTFS junction 一律不递归跟随。
-// 3. 只读清理：删除本应用拥有的过期文件与目录前先移除 ReadOnly 属性。
 internal static class TempCleanup
 {
     internal static readonly TimeSpan DefaultRetention = TimeSpan.FromHours(24);
@@ -158,8 +152,6 @@ internal static class TempCleanup
                 if (IsReparsePoint(directory)) continue;
                 if (!TryGetLatestWriteTimeUtc(directory, 0, out var latestWriteUtc)) continue;
                 if (utcNow - latestWriteUtc < retention) continue;
-                // 有进程标记时核实 PID 与启动时间，避免误删跨天运行的另一实例；
-                // 旧版残留目录没有进程标记，无法可靠关联进程，只按保留期清扫。
                 if (IsTrackedOwnerAlive(directory, isProcessAlive)) continue;
                 TryDeleteDirectoryTree(directory);
             }
@@ -229,7 +221,6 @@ internal static class TempCleanup
     internal static string CreateExportStagingPath(string destination, string suffix) =>
         Path.Combine(Path.GetDirectoryName(destination)!, ".rawlab-" + Guid.NewGuid().ToString("N") + "." + suffix);
 
-    // 仅匹配单张导出自己的 .rawlab-<32位小写hex>.(jpg|png|dng)，排除用户文件与批量导出的双 GUID 临时文件。
     internal static bool IsExportStagingFileName(string fileName)
     {
         if (string.IsNullOrEmpty(fileName) || !fileName.StartsWith(".rawlab-", StringComparison.Ordinal))
@@ -326,7 +317,6 @@ internal static class TempCleanup
                 var parent = Path.GetDirectoryName(record.StagingPath);
                 if (string.IsNullOrEmpty(parent) || !Directory.Exists(parent))
                 {
-                    // 外接盘尚未挂载时保留保留期内的记录以便下次重连清扫；过期后再移除记录本身。
                     if (utcNow - lease.LastWriteTimeUtc >= retention)
                         TryDeleteFileIfOrdinary(lease.FullName);
                     continue;
@@ -522,7 +512,6 @@ internal static class TempCleanup
             if (dirAttributes == (FileAttributes)(-1)) return;
             if ((dirAttributes & FileAttributes.ReparsePoint) != 0 || directory.LinkTarget != null)
             {
-                // 顶层候选目录若本身是重解析点绝不触碰；子级重解析点只删链接自身，绝不进入目标目录。
                 if (depth > 0) directory.Delete(recursive: false);
                 return;
             }

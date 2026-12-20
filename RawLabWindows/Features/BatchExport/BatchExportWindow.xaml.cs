@@ -248,7 +248,6 @@ public partial class BatchExportWindow : Window
     }
     private static BatchItem ApplyFormatValidation(BatchItem item, ExportFormat format)
     {
-        // 只有通过文件和解码检查的 SDR 项才会记录格式冲突。
         if (item.HDRJpegIncompatible != true) return item;
         return format == ExportFormat.HdrJpeg
             ? item with {ValidationError=Loc.Text("HDR JPEG 需要启用 HDR 编辑。"),Selected=false}
@@ -638,7 +637,6 @@ public partial class BatchExportWindow : Window
                             engine.SetCancellation(cancellation.Token);
                             try { engine.PrepareAI(input,settings,progress); cancellation.Token.ThrowIfCancellationRequested(); }
                             finally {
-                                // 取消只中止 AI 准备；成片导出必须完成当前项。
                                 engine.SetCancellation(CancellationToken.None);
                                 Dispatcher.BeginInvoke(new Action(()=>{aiProgress=null;Refresh();}));
                             }

@@ -94,8 +94,6 @@ internal fun CameraQrScannerDialog(
 
     LaunchedEffect(boundCamera, previewView) {
         val camera = boundCamera ?: return@LaunchedEffect
-        // Periodically meter AF + AE on the center framing box so backlit camera LCDs
-        // don't blow out against a darker room and small QR codes stay tack-sharp.
         delay(250)
         while (true) {
             val width = previewView.width
@@ -161,8 +159,6 @@ internal fun CameraQrScannerDialog(
                     val preview = Preview.Builder().build().also {
                         it.surfaceProvider = previewView.surfaceProvider
                     }
-                    // Prefer 1080p/720p YUV frames instead of CameraX's 640x480 default so small
-                    // camera LCD QR codes have enough pixels per module to decode on the first frame.
                     val resolutionSelector = ResolutionSelector.Builder()
                         .setResolutionStrategy(
                             ResolutionStrategy(
@@ -232,7 +228,6 @@ internal fun CameraQrScannerDialog(
                 factory = { previewView },
                 modifier = Modifier.fillMaxSize(),
             )
-            // Center framing box matching the center AF/AE metering point and primary QR ROI.
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -357,8 +352,6 @@ private class QrFrameAnalyzer(
             val packed = extractLuminance(yPlane, width, height)
             frameCount++
 
-            // 1. Center square ROI matching the viewfinder box (eliminates dark surrounding room
-            //    so local and global thresholding lock onto the bright camera LCD QR code).
             val minSide = minOf(width, height)
             val roiSide = (minSide * 0.72f).toInt().coerceAtLeast(1)
             val roiLeft = (width - roiSide) / 2
@@ -374,7 +367,6 @@ private class QrFrameAnalyzer(
                 false,
             )
 
-            // 2. Full frame fallback when the QR code sits closer or slightly off-center.
             val fullSource = PlanarYUVLuminanceSource(
                 packed,
                 width,
@@ -405,7 +397,6 @@ private class QrFrameAnalyzer(
                 }
             }
         } catch (_: Throwable) {
-            // Ignore transient frame decode issues and continue scanning.
         } finally {
             image.close()
         }

@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import java.io.File
 
-/** SDK 的文件、数据库与偏好全部落在应用私有的 rum-sdk 目录与 rum_sdk_ 前缀下，关闭统计时整体删除 */
 internal class RumIsolatedContext(base: Context) : ContextWrapper(base.applicationContext ?: base) {
     private val preferenceNames = mutableSetOf<String>()
     private val preferenceLock = Any()

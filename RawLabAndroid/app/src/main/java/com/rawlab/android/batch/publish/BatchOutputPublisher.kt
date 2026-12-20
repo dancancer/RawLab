@@ -24,7 +24,6 @@ import java.io.Closeable
 import java.io.File
 import java.io.IOException
 
-// 批量输出：Stage 1 解码准备、Stage 2 显影渲染、Stage 3 并发发布与唯一命名锁
 internal class BatchOutputPublisher(
     private val context: Context,
     private val storage: PhotoStorage,

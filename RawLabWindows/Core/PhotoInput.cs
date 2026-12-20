@@ -35,8 +35,6 @@ internal static class PhotoInput
             kind is Native.FileKind.Raw or Native.FileKind.Raster;
     }
 
-    // Matches macOS DirectoryContents.read: admit known photo extensions without I/O,
-    // skip non-image extensions (.txt/.json/.xmp/etc.) without I/O, and sniff only extensionless files once.
     internal static bool IsDirectoryImageCandidate(string path)
     {
         if (HasKnownImageExtension(path)) return true;
@@ -80,8 +78,6 @@ internal static class PhotoInput
             ext.Equals("jpeg", StringComparison.OrdinalIgnoreCase);
     }
 
-    // A probe result other than NOT_HDR is deliberately surfaced to the caller;
-    // malformed gain-map metadata must never silently become an SDR import.
     internal static HDRProbeState ProbeHDR(string path, out HDRSourceInfo? info)
     {
         if (!IsHDRContainer(path)) { info = null; return HDRProbeState.NotHDR; }
@@ -100,9 +96,6 @@ internal static class PhotoInput
 
     private static HDRProbeState ProbeCameraRawUncached(string path, out HDRSourceInfo? info, int processingVersion)
     {
-        // DNG may be Apple ProRAW or an ordinary Bayer/linear RAW. Probe the
-        // strict ProRAW identity first; a normal DNG then follows the existing
-        // camera-RAW HDR path without being promoted by its extension.
         if (Path.GetExtension(path).Equals(".dng", StringComparison.OrdinalIgnoreCase) ||
             (TryDetectFileKind(path, out _, out var container) && container == Native.FileContainer.Dng))
         {
@@ -124,8 +117,6 @@ internal static class PhotoInput
         if(!IsRaster(path))return value;
         var prepared=value.Clone();
         prepared.ExposureMode=2;
-        // HDR relative white balance is independent from the legacy raster WB;
-        // preparing a raster input must not reset an active HDR record.
         if (!prepared.IsHDREditing) {
             var keepRasterRelativeWb = prepared.CameraWhiteBalance && prepared.AsShot == null && prepared.MasterRecipeID == null;
             if (keepRasterRelativeWb) prepared.ClearAsShotWhiteBalance();

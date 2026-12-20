@@ -15,7 +15,6 @@ public sealed class UpdateRunLease : IDisposable
         { throw new IOException("other_instance", error); }
         try
         {
-            // 新版只以锁选主；进程扫描仅阻止尚不认识 run.lock 的旧 ZIP 写同一份数据。
             using var current = Process.GetCurrentProcess();
             foreach (var process in Process.GetProcessesByName("RawLab"))
             {

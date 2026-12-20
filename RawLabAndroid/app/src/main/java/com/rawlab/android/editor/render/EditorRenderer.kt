@@ -37,9 +37,6 @@ import java.io.Closeable
 import java.io.File
 import java.util.IdentityHashMap
 
-// 编辑器的渲染执行：只在渲染队列的线程上调用。
-// 缓存原图与几何对比图；原生处理器懒创建，队列释放时关闭。
-
 internal class EditorRenderer(
     private val storage: PhotoStorage,
     private val restore: (PhotoIdentity, Boolean) -> PhotoEditState?,
@@ -1123,7 +1120,6 @@ internal class EditorRenderer(
         }
     }
 
-    // 托管文件从解析路径到 native 读取完成期间不能被另一队列删除。
     private fun perform(work: Work, generation: Long = -1L): WorkResult = synchronized(storage) { when (work) {
         is Work.Import -> {
             val photo = work.retained ?: storage.import(work.uri)
@@ -1224,8 +1220,6 @@ internal class EditorRenderer(
                     work.format, work.longEdge, work.photo.inputKind, generation, work.outputSharpening,
                     work.tiffCompression, work.exportColorSpace, work.jpegQuality,
                     work.includeLocation, work.includeSerialNumbers)
-                // Q12: native.export 正常返回即已过提交点（提交点前的取消在 export 内抛 CANCELLED）。
-                // 提交点之后迟到的取消不删已渲染文件，继续入库/写文档并按「已完成」收尾。
                 if (work.destination == null) storage.saveAlbum(output, work.format)
                 else storage.saveDocument(output, work.destination, work.photo.uri)
             } finally { output.delete() }
@@ -1265,7 +1259,6 @@ internal class EditorRenderer(
         val source = FileStamp.read(work.photo.file)
         val lutStamp = lut?.let { FileStamp.read(it) }
         val inputProfileStamp = resolvedInputProfileFile?.let { FileStamp.read(it) }
-        // 拍摄白平衡的显示值会随首帧回填；配方的相对色调与普通照片的相对白平衡仍是渲染输入。
         val edits = when {
             work.edits.customWb -> work.edits
             work.photo.inputKind == PhotoInputKind.RASTER && work.edits.recipeID == null -> work.edits
@@ -1309,7 +1302,6 @@ internal class EditorRenderer(
                 }
             }
         }
-        // 原图由现有参考缓存持有。其他共用的对照帧只计算一次实际分配。
         original?.second?.bitmap?.let(bitmaps::remove)
         return bitmaps.keys.sumOf { it.allocationByteCount.toLong() } +
             planes.keys.sumOf { it.size.toLong() * Float.SIZE_BYTES } +
@@ -1513,7 +1505,6 @@ internal class EditorRenderer(
                     work.includeSerialNumbers,
                 )
                 onExportProgress(work, 0.96f)
-                // Q12: exportProRAW 返回 ⇒ 输出文件已过提交点；迟到的取消不删文件，按「已完成」收尾。
                 if (work.destination == null) storage.saveAlbum(output, work.format)
                 else storage.saveDocument(output, work.destination, work.photo.uri)
                 onExportProgress(work, 1f)
@@ -1570,7 +1561,6 @@ internal class EditorRenderer(
                 )
             }
             onExportProgress(work, 0.96f)
-            // Q12: 输出文件写盘即已过提交点；迟到的取消不删文件，按「已完成」收尾。
             if (work.destination == null) storage.saveAlbum(output, work.format)
             else storage.saveDocument(output, work.destination, work.photo.uri)
             onExportProgress(work, 1f)

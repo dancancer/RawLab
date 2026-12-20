@@ -39,11 +39,6 @@ internal data class EditSaveResult(val state: EditSaveState, val error: Throwabl
 }
 
 internal class EditorEditStore(private val directory: File, private val createStore: (File) -> EditStore = { EditStore(it) }) {
-    /**
-     * 不可变配对快照（A-N1）：`store` 与 `adjustmentSession` 只随快照成对重建，整对原子替换。
-     * 读者单次观测（一次 handles.get()）要么是旧配对、要么是新配对，不存在 (新 store, 旧 session)
-     * 或 available 而 session 为 null 的跨字段撕裂；跨方法的两次观测允许跨越一次 reopen，与旧实现一致。
-     */
     private data class Handles(val store: EditStore?, val adjustmentSession: AdjustmentTransferSession?)
 
     private val handles = AtomicReference(Handles(null, null))

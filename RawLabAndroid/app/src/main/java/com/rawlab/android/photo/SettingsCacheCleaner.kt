@@ -147,8 +147,6 @@ internal object SettingsCacheCleaner {
         val cacheRoot = canonicalDirectoryPath(cacheDir) ?: return emptyList()
         val discovered = ArrayList<ImportedCopyCandidate>()
 
-        // Step 1: Enumerate disk files FIRST so any concurrent import/retain started before or during listFiles()
-        // is guaranteed to be visible in the live registries read in Step 2 (eliminating snapshot-then-listFiles TOCTOU).
         for (child in cacheDir.listFiles().orEmpty()) {
             if (!RAWLAB_WORKING_DIR.matches(child.name)) continue
             val subRoot = canonicalOwnedSubdirectory(child, cacheRoot) ?: continue
@@ -174,7 +172,6 @@ internal object SettingsCacheCleaner {
         afterDiskEnumeration?.invoke()
         if (discovered.isEmpty()) return emptyList()
 
-        // Step 2: Read live active/protected registries AFTER disk enumeration.
         val protectedPaths = resolveProtectedPaths(journalRoot, protectedFiles) ?: return emptyList()
         val activePreviewDirs = EditedPhotoPreviews.activeWorkingDirectories()
         val retainingSystemPhoto = SystemPhotoStore.isRetaining()

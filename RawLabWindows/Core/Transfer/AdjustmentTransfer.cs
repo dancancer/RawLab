@@ -4,8 +4,6 @@ using static RawLab.Windows.AdjustmentPayload;
 
 namespace RawLab.Windows;
 
-// Q3/Q4 粘贴提示：本平台不支持的键收到非 0 值时忽略并提示；处理版本与来源不同
-// 时沿用目标处理版本并提示。两种情况都不拒绝粘贴，也不改动目标的其它字段。
 public enum AdjustmentTransferNotice
 {
     IgnoredRawDenoise,
@@ -16,7 +14,6 @@ public enum AdjustmentTransferNotice
 
 public static class AdjustmentTransferNoticeExtensions
 {
-    // 共享场景 fixture（adjustment-transfer-scenarios-v1.json expect.notices）的稳定标识。
     public static string FixtureId(this AdjustmentTransferNotice notice) => notice switch
     {
         AdjustmentTransferNotice.IgnoredRawDenoise => "ignored_raw_denoise",
@@ -26,7 +23,6 @@ public static class AdjustmentTransferNoticeExtensions
         _ => throw new ArgumentOutOfRangeException(nameof(notice))
     };
 
-    // 文案键登记在 Shared/strings；同一次粘贴把去重后的提示合并为一条一次性提示。
     public static string PromptKey(this AdjustmentTransferNotice notice)=>notice switch
     {
         AdjustmentTransferNotice.IgnoredRawDenoise=>"已忽略旧版 RAW 降噪（FBDD）",
@@ -181,7 +177,6 @@ public sealed record AdjustmentTransferContext(string Identifier,bool IsRaw,
     Action<Adjustments>? ValidateHDRCamera=null,Action<AdjustmentTransferNotice>? OnTransferNotice=null,
     string? HdrLooksDirectory = null, bool? AnalogAvailable = null)
 {
-    // null 表示按运行时引擎可用性；测试可显式注入。
     internal bool AnalogEnabled => AnalogAvailable ?? AnalogBridge.IsAvailable;
     internal bool SupportsHDRCameraDevelopment => IsRaw && SupportsCameraHDR && !IsProRAW;
 }
@@ -289,7 +284,6 @@ public static class AdjustmentTransfer
     }
     public static SavedEdit Prepare(AdjustmentPayload payload,SavedEdit target,AdjustmentTransferContext context)
     {
-        // 没有引擎时不套用 Analog 字段，目标照片上已有的值保持不动。
         if(!context.AnalogEnabled) payload=payload.WithoutAnalog();
         try { return PrepareChecked(payload,target,context); }
         catch(AdjustmentTransferException) {throw;}
@@ -389,24 +383,16 @@ public static class AdjustmentTransfer
         if (root.TryGetProperty("status", out var statusEl) && statusEl.GetString() == "unchanged")
             return storedTarget;
 
-        // Reconcile the target snapshot onto Windows model fields using the C ABI validated result.
-        return ApplyNativeStateToSdrTarget(p, target, storedTarget, context, root.GetProperty("state"));
+        return ApplyNativeStateToSdrTarget(p, storedTarget, context);
     }
 
     private static SavedEdit ApplyNativeStateToSdrTarget(
         AdjustmentPayload sourcePayload,
-        SavedEdit normalizedTarget,
         SavedEdit storedTarget,
-        AdjustmentTransferContext context,
-        JsonElement nativeState)
+        AdjustmentTransferContext context)
     {
-        // Note: OnTransferNotice already fired from C ABI above; suppress duplicate notice invocation in local apply.
         var suppressedContext = context with { OnTransferNotice = null };
-        var result = PrepareCheckedLocal(sourcePayload, storedTarget, suppressedContext);
-        // Verify returned state scalars stay aligned with native C ABI output.
-        if (nativeState.TryGetProperty("light.exposure", out var expEl) && expEl.TryGetDouble(out _))
-            _ = result.Settings;
-        return result;
+        return PrepareCheckedLocal(sourcePayload, storedTarget, suppressedContext);
     }
 
     private static SavedEdit PrepareCheckedLocal(AdjustmentPayload p, SavedEdit target, AdjustmentTransferContext context)
@@ -425,7 +411,6 @@ public static class AdjustmentTransfer
         var storedTarget=target;
         _ = storedTarget.Settings.Restore();
         target = target with { Settings = target.Settings.Normalized() };
-        // Q4：来源与目标处理版本不同不拒绝，沿用目标处理版本并一次性提示。
         if(p.Source.ProcessingVersion!=storedTarget.Settings.Processing.Version) context.OnTransferNotice?.Invoke(AdjustmentTransferNotice.RetainedTargetProcessingVersion);
         if(context.IsRaw && context.CameraWhiteBalance is {} calibration) {
             var calibrated=target.Settings.Restore();calibrated.ResolveWhiteBalance(calibration);target=target with {Settings=calibrated.Capture()};
@@ -460,7 +445,6 @@ public static class AdjustmentTransfer
         foreach(var field in fields) if(EffectiveNumbers(s)[field]!=Expected(field)) s=AssignEffective(s,field,Expected(field));
         s=AdjustmentTransferWB.Apply(p,target.Settings,s,context,fullRecipe,changed);
         if(Text(p[F.ExposureMode]) is {} mode && (p.Source.IsRaw || !context.IsRaw)) {
-            // 普通图片没有 RAW 曝光基准：其 sensor 占位值不改变 RAW 目标；普通目标始终保持 sensor。
             s=s with {ExposureMode=!context.IsRaw ? 2 : Array.IndexOf(new[]{"scene","preview","sensor"},mode)};
         }
         s=AdjustmentTransferValues.ApplyObjects(p,s,context);
@@ -547,7 +531,6 @@ public static class AdjustmentTransfer
         if(TryClamped(logical) is {} clampedLogical) return clampedLogical;
         var candidate=AdjustmentTransferValues.SetLogical(s,field,logical);
         if(EffectiveNumbers(candidate)[field]==value) return candidate;
-        // Windows 在百分比运算中间转为 Float；尝试相邻请求桶，最终仍以真实 request 完全相等为准。
         var native=field.HslIndex()!=null || AdjustmentTransferValues.ToneFields.ContainsKey(field) ||
             AdjustmentTransferValues.AtmosphereFields.ContainsKey(field) || AdjustmentTransferValues.V5ExtraScalars.Contains(field)
             ? logical : candidate.Values[(int)AdjustmentTransferValues.Scalars[field]];

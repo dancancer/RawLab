@@ -2,9 +2,6 @@ using System.IO;
 
 namespace RawLab.Windows;
 
-// Camera RAW probing deliberately does not hash or unpack the source. The
-// stamp is therefore part of the managed cache identity until decode returns
-// the actual SHA-256 digest.
 internal sealed record HDRFileStamp(long Length, long Modified, long Created)
 {
     internal static HDRFileStamp Read(string path)
@@ -36,8 +33,6 @@ public sealed record HDRSourceInfo(
     internal bool SupportsRawDetail { get; init; }
     internal int CameraProcessingVersion { get; init; } = 3;
 
-    // Camera RAW and ProRAW probes do not hash or unpack the source. Keep the
-    // file stamp in the preview cache key until decode returns the SHA-256.
     internal HDRFileStamp? CameraStamp { get; init; }
     internal string CacheIdentity => IsCameraRaw
         ? $"camera:{CameraStamp?.Length}:{CameraStamp?.Modified}:{CameraStamp?.Created}:{CameraProcessingVersion}"

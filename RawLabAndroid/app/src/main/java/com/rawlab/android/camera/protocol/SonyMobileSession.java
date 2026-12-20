@@ -9,11 +9,9 @@ import java.util.*;
 import javax.net.SocketFactory;
 import com.rawlab.android.camera.SonyCameraNative;
 
-/** 手机直连模式的有界 PTP/IP 实验客户端；与 PC Remote SSH profile 分开验证。 */
 public final class SonyMobileSession implements CameraMediaSession {
     public interface Reporter { void report(String message); }
     public interface Progress { void transferred(long bytes, long total); }
-    /** 相机完整结束了本次事务，预览不可用等响应不会破坏后续报文边界。 */
     public static final class ResponseException extends CameraMediaSession.PhotoTransferException {
         public final int operation, code;
         public ResponseException(int operation, int code) {
@@ -282,7 +280,6 @@ public final class SonyMobileSession implements CameraMediaSession {
                         }
                     );
                 } catch (ResponseException rejected) {
-                    // 仅对参数/尺寸类拒绝（0x201D/0x2006/0x2002）尝试 4 MiB 回退；且只在 4 MiB 重试真正成功后才持久降级。
                     if (!retryingWithFallback
                         && chunkReceived[0] == 0
                         && size > FALLBACK_DOWNLOAD_CHUNK_BYTES
@@ -390,7 +387,6 @@ public final class SonyMobileSession implements CameraMediaSession {
                     throw new IOException("Camera read interrupted", interrupted);
                 }
             } catch (IOException failure) {
-                // 读取中断或报文错误后，流中可能仍有旧事务数据，不能再复用任一通道。
                 close();
                 throw failure;
             }

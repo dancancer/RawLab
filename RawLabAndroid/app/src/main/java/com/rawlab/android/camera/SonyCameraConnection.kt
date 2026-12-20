@@ -22,7 +22,6 @@ import java.util.UUID
 
 internal data class CameraCandidate(val id: String, val name: String)
 
-/** 只管理 Android BLE/Wi-Fi 连接；PTP、凭据持久化、进程绑网和解绑不在此处。 */
 internal class SonyCameraConnection internal constructor(
     context: Context,
     private val listener: Listener,
@@ -41,9 +40,7 @@ internal class SonyCameraConnection internal constructor(
     interface Listener {
         fun onCandidates(items: List<CameraCandidate>)
         fun onStage(stage: Stage)
-        /** 相机未提供 Sony BLE 自动拉起 Wi-Fi 服务，已自动切换至手动 Wi-Fi 引导。 */
         fun onManualWifiFallback() {}
-        /** 上层用返回 Network 的 socketFactory 连接相机 TCP 15740。 */
         fun onConnected(network: Network, address: InetAddress, cameraId: String)
         fun onFailure(reason: Failure)
     }
@@ -252,12 +249,10 @@ internal class SonyCameraConnection internal constructor(
         platform.post { beginOperation(); setStage(Stage.MANUAL_WIFI) }
     }
 
-    /** Joins the camera Wi-Fi hotspot directly using credentials scanned from its QR code. */
     fun connectWithWifiCredentials(ssid: String, password: String, modelHint: String? = null) {
         platform.post { connectWithWifiCredentialsOnMain(ssid, password, modelHint) }
     }
 
-    /** 手动连接当前 Wi-Fi，以协议握手确认相机能力，不根据 SSID 推断机型。 */
     fun useLegacyWifi() {
         platform.post {
             beginOperation()
@@ -269,7 +264,6 @@ internal class SonyCameraConnection internal constructor(
         }
     }
 
-    /** 释放当前 BLE/Wi-Fi 资源，但保留 Android 系统配对关系。 */
     override fun close() {
         val release = {
             generation++

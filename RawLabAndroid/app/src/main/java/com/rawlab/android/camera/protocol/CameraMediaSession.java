@@ -7,7 +7,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/** 选片导入只持有媒体接口，不具备拍摄或更改相机设置的入口。 */
 public interface CameraMediaSession extends Closeable {
     int MAX_LISTED_PHOTOS = 10000;
 
@@ -16,7 +15,6 @@ public interface CameraMediaSession extends Closeable {
     }
     enum FailureKind { ITEM, SOURCE_CHANGED, TRANSIENT_READ, SESSION }
 
-    /** 只把完整响应中的可重试读取归类为瞬态；写操作不能盲目重放。 */
     static FailureKind responseFailureKind(int operation, int code) {
         if (code == 0x2003 || code == 0x2004) return FailureKind.SESSION;
         boolean read = operation == 0x1001 || operation == 0x1004 || operation == 0x1007
@@ -27,7 +25,6 @@ public interface CameraMediaSession extends Closeable {
         return FailureKind.ITEM;
     }
 
-    /** 单张内容错误、来源变化、瞬态读取和会话错误分别处理，文案仅用于展示。 */
     class PhotoTransferException extends IOException {
         private final FailureKind kind;
         public PhotoTransferException(String message) { this(FailureKind.ITEM, message); }

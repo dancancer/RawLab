@@ -19,7 +19,6 @@ internal object DomainNative {
     const val STATUS_OUT_OF_MEMORY = 5
     const val STATUS_OUTPUT_IO_ERROR = 6
 
-    // AdjustmentTransfer / HDRAdjustmentTransfer / AdjustmentSummary
     @JvmStatic external fun nativeTransferValidateJson(payloadJson: String): String
     @JvmStatic external fun nativeTransferCaptureJson(requestJson: String): String
     @JvmStatic external fun nativeTransferPrepareJson(payloadJson: String, targetJson: String): String
@@ -29,12 +28,10 @@ internal object DomainNative {
     @JvmStatic external fun nativeTransferSummarizeJson(payloadJson: String): String
     @JvmStatic external fun nativeTransferRefinementScaleJson(fieldId: String, valueJson: String, strength: Double): String
 
-    // CanonicalEditRecipe
     @JvmStatic external fun nativeEditRecipeValidateJson(recipeJson: String)
     @JvmStatic external fun nativeEditRecipeCanonicalizeJson(recipeJson: String): String
     @JvmStatic external fun nativeEditRecipeToTransferPayloadJson(recipeJson: String): String
 
-    // BatchJournal
     @JvmStatic external fun nativeBatchJournalOpen(directory: String): Long
     @JvmStatic external fun nativeBatchJournalClose(handle: Long)
     @JvmStatic external fun nativeBatchJournalValidateJobJson(jobJson: String): String
@@ -48,7 +45,6 @@ internal object DomainNative {
     @JvmStatic external fun nativeBatchJournalDiscard(handle: Long, jobId: String)
     @JvmStatic external fun nativeBatchJournalLastError(handle: Long): String
 
-    // DiagnosticCenter
     @JvmStatic external fun nativeDiagGenerateReportId(epochSeconds: Long): String
     @JvmStatic external fun nativeDiagIsValidReportId(reportId: String): Boolean
     @JvmStatic external fun nativeDiagRedactText(input: String, maxLength: Int, extraPathsJson: String?): String

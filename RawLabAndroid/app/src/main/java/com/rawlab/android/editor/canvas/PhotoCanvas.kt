@@ -114,7 +114,6 @@ class PhotoCanvasState {
                 when {
                     saved.size == 1 -> if (saved[0].isFinite()) split = saved[0].coerceIn(0f, 1f)
                     saved.size == 8 && saved.all { it.isFinite() } && (1..5).all { saved[it] > 0f } -> {
-                        // 已发布版本存的是照片/窗口尺寸与像素缩放，不是 canonical 的倍率和焦点。
                         split = saved[0].coerceIn(0f, 1f)
                         val area = PhotoViewport(saved[1], saved[2], saved[3], saved[4])
                         viewport = area
@@ -425,11 +424,9 @@ internal fun PhotoCanvas(
                             val labels = if (paneLabel != null) listOf(paneLabel) else listOf(leftPaneLabel, rightPaneLabel)
                             val labelStyle = MaterialTheme.typography.labelSmall
                             val measurer = rememberTextMeasurer()
-                            // 底部两角被撤销与对比操作条占用，标签贴画面顶部；短照片放不下两条完整文案时分居上下两行。
                             val separateRows = paneLabel == null && labels.sumOf { measurer.measure(it, labelStyle).size.width } +
                                 with(androidx.compose.ui.platform.LocalDensity.current) { 32.dp.toPx() } > image.width
                             val labelPadding = if (separateRows) 0.dp else 4.dp
-                            // 滑动对比的“调整后”在右上角，会落到对比方式按钮（距顶 8–56dp）下面时让到按钮下方。
                             val afterTop = with(androidx.compose.ui.platform.LocalDensity.current) {
                                 if (paneLabel == null && !separateRows && image.right > area.width - 60.dp.toPx())
                                     (60.dp.toPx() - image.top).coerceAtLeast(0f).toDp() else 0.dp
@@ -470,7 +467,6 @@ internal fun PhotoCanvas(
                 if (hslTarget == null && wbProbe == null && pointColorProbe == null && viewingEnabled && !compare) add(CustomAccessibilityAction(holdAction) { hold(!holdingBefore); true })
             }
         }) {
-            // 手势接收层只包住照片，保证跨 pane 的两指仍在同一命中链；控件叠层保持优先。
             val activeSrcSize = InspectionGeometryMapper.inferSourceSize(pair.nativeWidth, pair.nativeHeight, pair.renderedGeometry)
             val inspectionHit: (Offset) -> Offset? = { point ->
                 val inLeftPane = sideBySide && activeReference != null && refFrame != null &&
@@ -559,7 +555,6 @@ internal fun PhotoCanvas(
                 }.onGloballyPositioned { labelBounds["bottom-overlay"] = it.boundsInWindow() }) { bottomOverlay() }
                 if (effectiveCompare) {
                     var menu by remember { mutableStateOf(false) }
-                    // 贴右上角并带底色；直方图与 HDR 监看在对比时让到它下方（见各自的 top）。
                     Box(Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp)) {
                         IconButton(onClick = { menu = true }, Modifier.size(48.dp)
                             .background(Color.Black.copy(alpha = .65f), CircleShape).testTag("comparison-mode")) {
@@ -1062,7 +1057,6 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         val origin = paneOrigin(down.position)
-        // 同一次手势跨界时仍保留首次落下的 pane，不能中途更换坐标原点。
         val origins = mutableMapOf(down.id to origin)
         val downPosition = down.position - origin
         val image = photoImageRect(area, state.view.project(area))
@@ -1166,7 +1160,6 @@ private suspend fun PointerInputScope.photoGestures(state: PhotoCanvasState, are
                 if (fingers == 0 && (activeProbe != null || activePointProbe != null) && !transformed && !dragging) {
                     val sampled = probeDownPoint
                     if (activeProbe != null) {
-                        // 放大看细节时基础预览不跟着变大，取样范围要按屏幕上的实际显示尺寸换算。
                         if (sampled != null) activeProbe.sample(sampled.x, sampled.y, area.displayedLongEdge(state.view.project(area).scale))
                         else activeProbe.reject()
                     } else if (activePointProbe != null) {

@@ -22,7 +22,6 @@ class ToneCurveShape(val mode: ToneCurveMode = ToneCurveMode.LEGACY, points: Lis
     val isDefault get() = mode == ToneCurveMode.LEGACY
     val hasUnpinnedEndpoints get() = mode == ToneCurveMode.CUSTOM && points.size >= 2 &&
         (points.first().x != 0.0 || points.first().y != 0.0 || points.last().x != 1.0 || points.last().y != 1.0)
-    /** 端点 x 内移需要 SDR 配方 v18 / HDR 处理 v10；已发布的 v17 / v9 只放开端点 y。 */
     val hasFreeEndpointX get() = mode == ToneCurveMode.CUSTOM && points.size >= 2 &&
         (points.first().x != 0.0 || points.last().x != 1.0)
     val isIdentity get() = isDefault || (!hasUnpinnedEndpoints && points.all { it.x == it.y })

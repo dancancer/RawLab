@@ -22,7 +22,6 @@ object NativeLookValidator : LookValidator {
 
 class InvalidLookException(message: String, cause: Throwable? = null) : IllegalArgumentException(message, cause)
 
-// 读不懂的外观条目：保留原 key 组的后缀到值映射（重写时可原样放回），只隔离自己（P2-16）。
 data class UnreadableLook(val keys: Map<String, String>) {
     val id: String? get() = keys["id"]
     val name: String? get() = keys["name"]
@@ -252,10 +251,6 @@ class LookLibrary(
 
     fun listUnreadable(): List<UnreadableLook> = locked { readRegistry().unreadable }
 
-    // 删除读不懂的条目：按 key 组只删单条；实体文件须文件名安全（无分隔符与 ..、扩展名白名单、
-    // 前缀为 UUID）且不被任何存活条目引用才清理，防止误删有效外观文件或 registry 自身。
-    // 大小写不敏感/casefold 卷上归属判重必须折叠大小写（与 Windows 的 OrdinalIgnoreCase 一致），
-    // `<id>.CUBE` 与 `<id>.cube` 是同一个实体文件。
     fun removeUnreadable(look: UnreadableLook) = locked {
         val state = readRegistry()
         val index = state.unreadable.indexOfFirst { it.keys == look.keys }
@@ -284,7 +279,6 @@ class LookLibrary(
         ?: throw NoSuchElementException("Unknown managed look: ${id}")
 
     private fun <T> locked(block: () -> T): T = synchronized(monitor) {
-        // 文件锁会随 owner 进程退出释放，不能清理另一个仍在导入的实例。
         RandomAccessFile(File(root, ".lock"), "rw").use { file ->
             file.channel.use { channel -> channel.lock().use {
                 recoverInterruptedImports()
@@ -294,7 +288,6 @@ class LookLibrary(
     }
 
     private fun recoverInterruptedImports() {
-        // 损坏索引时先报错并保留全部事务，不把未知归属当成未提交。
         val state = readRegistry()
         val committed = state.entries.mapTo(mutableSetOf()) { it.look.id }
         for (unreadable in state.unreadable) {
@@ -335,7 +328,6 @@ class LookLibrary(
             val count = properties.getProperty("count")?.toIntOrNull()
                 ?: throw IOException("Missing look registry count")
             require(count >= 0) { "Invalid look registry count" }
-            // P2-16：条目级损坏只降级这一条；文件级失败（版本、count、有效条目重名 ID）仍让整库不可用。
             val entries = mutableListOf<RegistryEntry>()
             val unreadable = mutableListOf<UnreadableLook>()
             for (index in 0 until count) {
@@ -406,7 +398,6 @@ class LookLibrary(
                     entry.validatedSize?.let { setProperty(prefix + "validatedSize", it.toString()) }
                     entry.validatedModified?.let { setProperty(prefix + "validatedModified", it.toString()) }
                 }
-                // 坏条目原文 key 组排在有效条目之后，序号顺延，删除前逐字保留。
                 unreadable.forEachIndexed { offset, look ->
                     val prefix = "item.${entries.size + offset}."
                     look.keys.forEach { (suffix, value) -> setProperty(prefix + suffix, value) }

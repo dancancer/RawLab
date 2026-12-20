@@ -16,7 +16,6 @@ internal sealed class AdjustmentSummary
 
     internal AdjustmentSummary(AdjustmentPayload payload, CultureInfo? culture = null, Func<string, string>? text = null, bool? analogAvailable = null)
     {
-        // 已保存的预设可能只含 Analog 字段；没有引擎时只在视图层隐藏，不重建 payload（重建会校验并对空范围抛 EmptyScope）。
         this.payload = payload; hideAnalog = !(analogAvailable ?? AnalogBridge.IsAvailable); this.culture = culture ?? CultureInfo.GetCultureInfo(Loc.Language); this.text = text ?? Loc.Text;
     }
 
@@ -192,7 +191,6 @@ internal sealed class AdjustmentSummary
 
     private static IReadOnlyList<F> FieldOrder()
     {
-        // 摘要顺序与共享合同一致，既有 enum ordinal 和持久化目录保持不变。
         var fields = Enum.GetValues<F>().ToList();
         void MoveAfter(F anchor, params F[] moved) {
             foreach (var field in moved) fields.Remove(field);

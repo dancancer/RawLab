@@ -9,7 +9,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.Properties
 
-/** 未应用草稿独立于照片历史；原始 URI、内容指纹和已提交快照均匹配才可恢复。 */
 internal class EditorDraftStore(private val directory: File) {
     private val file get() = File(directory, "active.properties")
 

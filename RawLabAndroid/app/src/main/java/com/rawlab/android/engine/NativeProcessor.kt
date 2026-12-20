@@ -42,7 +42,6 @@ import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CancellationException
 
-// 原生层对外观文件的识别结果：格式与 RLOOK 版本
 enum class LookFormat(val extension: String) {
     UNKNOWN(""), CUBE("cube"), RLOOK("rlook"), VLT("vlt");
 
@@ -491,7 +490,6 @@ class NativeProcessor(
         return result
     }
 
-    // 仅供独立兼容预览实例使用，固定基础处理，不接触编辑器的调整或外观库。
     @Synchronized
     fun previewCompatibility(input: File, inputKind: PhotoInputKind, lut: File?, configuration: String?): NativeFrame {
         check(handle != 0L)
@@ -552,7 +550,6 @@ class NativeProcessor(
         y: Float,
         windowSize: Int = 3,
         cancellationGeneration: Long = -1L,
-        // 大于 0 时只用来换算取样范围；栅格仍按 edge 解码，避免为一次取样重新解码大图。
         probeEdge: Int = 0,
     ): WbProbeSample {
         check(handle != 0L) { "Processor is closed" }
@@ -917,7 +914,6 @@ class NativeProcessor(
 
     internal fun sessionHandle(): Long = handle
 
-    // 取消不能等待 preview 的 Java monitor 或 native session 渲染锁。
     internal fun cancellationGeneration(): Long = nativeCancellationGeneration(handle)
     internal fun cancelPreview() { nativeCancelPreview(handle) }
 
@@ -1567,7 +1563,6 @@ internal fun stage4ProbeSettings(
         curve = com.rawlab.android.settings.ToneCurveSettings(),
         localMasks = com.rawlab.android.settings.LocalMaskStackSettings(),
         spotHeal = settings.spotHeal,
-        // 胶片显影（Hook 2）在 Stage 4 之后；光学柔光（Hook 1）在其之前，需保留。
         filmEmulsionJson = null,
     )
 }

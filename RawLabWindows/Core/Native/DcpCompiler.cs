@@ -35,7 +35,6 @@ internal readonly record struct DcpImportOptions(byte[]? ToneCurveJson, bool Omi
 
 internal static class DcpCompiler
 {
-    // These limits are part of the shared import contract, not a Windows UI limit.
     internal const long MaxSourceBytes = 128L * 1024 * 1024;
     internal const long MaxOutputBytes = 64L * 1024 * 1024;
     internal const long MaxToneCurveJsonBytes = 1024L * 1024;
@@ -95,7 +94,6 @@ internal static class DcpCompiler
         }
         finally
         {
-            // The native side owns the output allocation on every return path.
             Native.ReleaseBlob(ref blob);
         }
     }

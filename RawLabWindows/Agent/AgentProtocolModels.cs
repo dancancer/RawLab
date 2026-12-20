@@ -338,7 +338,6 @@ public static class AgentBshAnalyzer
             if (st != Native.StatusOk)
                 throw new InvalidOperationException($"sony2fuji_diagnose_image failed with status {st}.");
 
-            // 取样失败的探针不传给核心；ProbeIndex 记下调用方的原始下标，线上 anchor_index 不会因此错位。
             var sampledAnchors = new List<(AgentAnchorSampleMetrics Sample, bool IsSkin, int ProbeIndex)>();
             if (anchors is { Count: > 0 })
             {
@@ -375,9 +374,6 @@ public static class AgentBshAnalyzer
         }
     }
 
-    // 高光裁切、肤色锚点与窗口、亮度直方图都由核心 sony2fuji_derive_agent_scopes 推导，这里只搬运字段。
-    // histogram 只在是核心 768 项通道直方图时传入；否则输出空直方图，不再自行合成。
-    // 核心返回的是 anchors 里的下标，输出前换回 ProbeIndex（调用方探针列表里的原始下标）。
     internal static AgentScopesMetrics DeriveMetrics(
         Native.BshDiagnosis diag,
         int width,

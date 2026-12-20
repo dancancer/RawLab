@@ -6,7 +6,6 @@ import com.rawlab.android.i18n.AppStrings
 import java.io.File
 import java.util.concurrent.Executor
 
-/** 进程入口：在任何界面、ViewModel 或测试运行之前，把界面文字所需的 Application 交给 AppStrings */
 class RawLabApplication : Application() {
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
@@ -42,8 +41,6 @@ class RawLabApplication : Application() {
 }
 
 internal fun runStartupCleanup(filesDir: File, cacheDir: File) {
-    // Q6 保留回收：批量产物 30 天/100 条、联机记录 90 天；相机原件只留手动入口。
-    // 先于 WorkingCopyCleanup 执行，使被回收条目释放的工作副本在同一启动中一并清理。
     com.rawlab.android.photo.RetentionPolicy.reclaimBatchArtifacts(File(filesDir, "RawLab/BatchJobs"))
     com.rawlab.android.photo.RetentionPolicy.reclaimTetherRecords(File(filesDir, "camera-tether-runs"))
     com.rawlab.android.photo.WorkingCopyCleanup.atProcessStart(

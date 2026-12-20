@@ -225,7 +225,6 @@ public sealed partial class PhotoCanvas
     private static readonly Pen InspectionReticleHaloPen = CreateFrozenInspectionPen(InspectionReticleHaloBrush, 3.0);
     private static readonly Pen InspectionReticleStrokePen = CreateFrozenInspectionPen(InspectionReticleStrokeBrush, 1.4);
 
-    // Distinct AF green (#3DEB73), visually separated from yellow (#FFD60A) live-sampling reticle.
     private static readonly SolidColorBrush FocusPointHaloBrush = CreateFrozenInspectionBrush(Color.FromArgb(184, 0, 0, 0));
     private static readonly SolidColorBrush FocusPointStrokeBrush = CreateFrozenInspectionBrush(Color.FromRgb(61, 235, 115));
     private static readonly SolidColorBrush FocusPointBoxStrokeBrush = CreateFrozenInspectionBrush(Color.FromArgb(166, 61, 235, 115));

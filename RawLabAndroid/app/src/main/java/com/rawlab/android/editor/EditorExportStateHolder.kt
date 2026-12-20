@@ -156,7 +156,6 @@ internal class EditorExportStateHolder(
         session.emit(EditorSessionEvent.ExportCompleted(late = false))
     }
 
-    // Q12: A late cancel after the commit point still completes the export and keeps the rendered file.
     fun onLateExportCompleted(result: WorkResult) {
         result.discardOwnedInput()
         if (result is WorkResult.Export && !session.disposed) {

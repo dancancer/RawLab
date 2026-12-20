@@ -231,7 +231,6 @@ public partial class MainWindow
             }
             else
             {
-                // Dormant HDR preservation (G5): SDR snapshot apply never clobbers dormant HDR settings.
                 var dormantHdr = expected.Edit?.Settings.HDR ?? documentController.Settings.HDR;
                 var targetSettings = targetEdit.Settings with
                 {
@@ -443,8 +442,6 @@ public partial class MainWindow
             aiDevice,
             engine =>
             {
-                // Strictly read-only: NEVER call SaveState, Save, ResetToUnmodified,
-                // RepairLegacyNormalX3fOnOpen, or CommitProcessingMigration for any reference image.
                 SavedEdit? savedEdit = null;
                 if (store != null)
                 {

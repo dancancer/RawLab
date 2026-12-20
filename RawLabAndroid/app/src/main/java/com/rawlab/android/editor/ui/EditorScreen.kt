@@ -69,6 +69,8 @@ import com.rawlab.android.editor.controls.LocalAdjustmentFocus
 import com.rawlab.android.editor.controls.LocalAdjustmentHapticGate
 import com.rawlab.android.editor.controls.LocalEditorHaptics
 import com.rawlab.android.editor.controls.NumericControl
+import com.rawlab.android.editor.controls.EDITOR_BOTTOM_DOCK_VERTICAL_INSET
+import com.rawlab.android.editor.controls.EDITOR_SIDE_DOCK_VERTICAL_INSET
 import com.rawlab.android.editor.controls.editorUsesSideDock
 import com.rawlab.android.editor.controls.editorDockLayout
 import com.rawlab.android.geometry.GeometryRatio
@@ -313,7 +315,6 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
     val requestReset: (EditorResetScope) -> Unit = { scope ->
         if (!pendingAll) {
             if (scope == EditorResetScope.All) {
-                // 中性且未改动的草稿原地保持，避免离开/重进产生额外预览。
                 if (state.draft?.changed == true || EditorAdjustmentRules.isModified(scope, state.edits, state.resetContext())) {
                     leave { pendingAll = true; prepareAllWhenReady = true }
                     pendingAll = true
@@ -915,7 +916,6 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             }
         }
     }
-    // 纯预览与横竖布局只移动/暂不测量同一面板，保留 fine、滚动和本地输入状态。
     val retainedDock = remember { movableContentOf<Modifier, Boolean, Boolean> { modifier, side, compact -> currentDock(modifier, side, compact) } }
     Scaffold(modifier = Modifier.pointerInput(targetMode) {
         if (targetMode) awaitPointerEventScope {
@@ -1094,8 +1094,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
             val density = LocalDensity.current
             val wide = editorUsesSideDock(maxWidth.value, maxHeight.value, density.fontScale)
-            // 顶部进度区与底部分隔线不属于照片/面板可分配高度。
-            val availableDockHeight = maxHeight.value - if (wide) 4f else 5f
+            val availableDockHeight = maxHeight.value - if (wide) EDITOR_SIDE_DOCK_VERTICAL_INSET else EDITOR_BOTTOM_DOCK_VERTICAL_INSET
             val dockLayout = editorDockLayout(availableDockHeight, density.fontScale, wide, expanded)
             val homeGroup = EditorAdjustmentRules.groupFor(tool) ?: EditorAdjustmentGroup.LOOKS
             val homeItemCount = mobileEditorTools(homeGroup).size + if (homeGroup == EditorAdjustmentGroup.LOOKS) 1 else 0
@@ -1345,7 +1344,6 @@ internal fun HDRCameraDevelopmentRows(settings: HDRCameraDevelopmentSettings, en
         }
     }
     Row {
-        // 只复位草稿；点「应用」后沿用既有预检与提交流程。
         TextButton(onClick = { changeDraft(HDRCameraDevelopmentSettings()) }, enabled = enabled && !draft.isDefault,
             modifier = Modifier.testTag("hdr-camera-reset")) {
             Text(stringResource(R.string.editor_reset_confirm))

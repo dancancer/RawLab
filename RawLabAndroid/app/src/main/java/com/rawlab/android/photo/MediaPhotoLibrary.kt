@@ -18,7 +18,6 @@ import java.security.MessageDigest
 
 internal class MediaPhotoChanged : IOException("The original photo has changed")
 
-/** 只登记内容摘要和媒体 URI，不保存第二份原件。 */
 internal class MediaPhotoLibrary(private val context: Context) : MediaPhotoAccess {
     private val resolver = context.contentResolver
     private val sources by lazy { context.getSharedPreferences("camera-media-sources", Context.MODE_PRIVATE) }
@@ -36,7 +35,6 @@ internal class MediaPhotoLibrary(private val context: Context) : MediaPhotoAcces
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
         val uri = resolver.insert(collection(), values) ?: throw IOException("Cannot create camera photo")
-        // 插入成功后进程可能先退出；恢复时通过自有 pending 标记清理尚未登记的行。
         return inspect(uri.toString()) ?: throw IOException("Cannot read created camera photo")
     }
 
@@ -119,7 +117,6 @@ internal class MediaPhotoLibrary(private val context: Context) : MediaPhotoAcces
         orphanUris.forEach(::deletePending)
     }
 
-    /** 聚合相册可以使用别名；只有本功能登记的行改用具体卷身份，旧照片编辑键不变。 */
     fun canonicalIfKnown(volume: String?, id: Long): Uri? {
         if (Build.VERSION.SDK_INT < 29 || volume != MediaStore.VOLUME_EXTERNAL_PRIMARY || id <= 0) return null
         val uri = ContentUris.withAppendedId(collection(), id)

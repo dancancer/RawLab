@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Verify an Android release APK by performing clean cold starts on an emulator.
-# Refuses physical devices by default to avoid uninstalling user installs/data.
 set -euo pipefail
 
 usage() {
@@ -368,7 +366,6 @@ elif [[ -z "$SERIAL" ]]; then
   fi
 fi
 
-# Clean install ensures APK signature changes or stale install state cannot mask startup bugs.
 "${ADB_CMD[@]}" -s "$SERIAL" uninstall "$PACKAGE" >/dev/null 2>&1 || true
 "${ADB_CMD[@]}" -s "$SERIAL" install -r "$APK" >/dev/null
 

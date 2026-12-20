@@ -31,7 +31,6 @@ enum class GeometryCropCorner { TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT }
 object GeometryCropMath {
     const val MIN_EDGE = .04f
 
-    /** A preset grows from the full canvas around the current center, avoiding cumulative shrink. */
     fun preset(value: GeometrySettings, physicalAspect: Float?, canvasAspect: Float): GeometrySettings {
         val normalizedAspect = normalizedAspect(physicalAspect, canvasAspect) ?: return value
         val centerX = value.cropX.toDouble() + value.cropWidth / 2.0
@@ -48,7 +47,6 @@ object GeometryCropMath {
         )
     }
 
-    /** Refit an existing crop after a canvas change without enlarging its selected area. */
     fun refit(value: GeometrySettings, physicalAspect: Float?, canvasAspect: Float): GeometrySettings {
         val normalizedAspect = normalizedAspect(physicalAspect, canvasAspect) ?: return value
         val centerX = value.cropX.toDouble() + value.cropWidth / 2.0
@@ -77,7 +75,6 @@ object GeometryCropMath {
         )
     }
 
-    /** Resize from a fixed gesture baseline; the opposite corner remains anchored. */
     fun resize(
         baseline: GeometrySettings,
         corner: GeometryCropCorner,
@@ -104,12 +101,10 @@ object GeometryCropMath {
             width = desiredWidth.coerceIn(min(MIN_EDGE.toDouble(), maximumWidth), maximumWidth)
             height = desiredHeight.coerceIn(min(MIN_EDGE.toDouble(), maximumHeight), maximumHeight)
         } else {
-            // Project the dragged corner onto the ratio line in physical canvas coordinates.
             val ratio = physicalAspect!!.toDouble()
             val projectedHeight = (ratio * desiredWidth * canvasAspect + desiredHeight) / (ratio * ratio + 1.0)
             val maximum = min(maximumHeight, maximumWidth / normalizedAspect)
             val minimum = max(MIN_EDGE.toDouble(), MIN_EDGE / normalizedAspect)
-            // A legacy crop or extreme ratio may leave less room than MIN_EDGE at its fixed anchor.
             height = projectedHeight.coerceIn(min(minimum, maximum), maximum)
             width = height * normalizedAspect
         }

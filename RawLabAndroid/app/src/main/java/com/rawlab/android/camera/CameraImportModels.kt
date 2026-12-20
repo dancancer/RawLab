@@ -45,7 +45,6 @@ internal data class CameraImportState(
     val preparing: Boolean = false,
     val currentKey: String? = null,
     val currentBytes: Long = 0,
-    // 按照片 key 追踪“已下载但尚未完成落盘保存”的在途字节，避免保存瞬间重复计数或异步流水线切换时进度条回跳。
     val inFlightBytes: Map<String, Long> = emptyMap(),
     val destination: CameraImportDestination = CameraImportDestination(),
     val model: SonyCameraModel = SonyCameraModel.UNKNOWN,
@@ -66,7 +65,6 @@ internal data class CameraImportState(
     val closing: Boolean = false,
     val cardSavingConfirmed: Boolean = false,
     val accessAuth: CameraAccessAuthPrompt? = null,
-    // 读不出的导入记录（隔离日志的 id）：界面可查看详情或确认放弃。
     val unreadableLogs: List<String> = emptyList(),
 ) {
     fun transferredBytes(job: CameraImportJob): Long {

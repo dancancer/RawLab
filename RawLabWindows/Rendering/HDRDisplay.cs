@@ -6,7 +6,6 @@ using System.Windows.Media.Imaging;
 
 namespace RawLab.Windows;
 
-// 浮点图用于 HDR swap chain，WPF bitmap 用于独立的 SDR 回退和假色监看。
 internal sealed record HDRFloatImage(int Width, int Height, int StrideBytes, float[] RGB, float ContentHeadroom, uint HeadroomKind);
 internal sealed record HDRRenderedPair(HDRFloatImage HDR, HDRFloatImage SDR, uint NativeWidth, uint NativeHeight,
     uint OutputNativeWidth, uint OutputNativeHeight, bool IsProxy, byte[] SourceSha256)
@@ -67,7 +66,6 @@ internal static class HDRDisplay
         var target = GCHandle.Alloc(bytes, GCHandleType.Pinned);
         try
         {
-            // 假色分档与 sRGB 编码在共享核心；按行段调用以保留逐段取消。
             for (var row = 0; row < height; row += FalseColorRowBand)
             {
                 cancellation.ThrowIfCancellationRequested();
@@ -89,7 +87,6 @@ internal static class HDRDisplay
         return bitmap;
     }
 
-    // 紧密排列的 RGB32F 平面上 [firstRow, firstRow + rows) 行的线性 sRGB 视图；data 须已钉住。
     private static Native.HDRBuffer FloatBuffer(HDRFloatImage image, IntPtr data, int firstRow, int rows)
     {
         var rowBytes = checked((ulong)image.Width * 12);
@@ -121,9 +118,6 @@ internal static class HDRDisplay
             pair.IsProxy != 0, pair.SourceSha256?.ToArray() ?? []);
     }
 
-    // 导出尾趟/输入喂图/缩略图等只消费 SDR 平面：仅克隆一份 float[]，省掉整幅 HDR 平面
-    // （42MP 量级即每处约 0.5GB 的 LOH 分配与随后的即弃回收）。HDR 槽位别名到同一份拷贝，
-    // 需要 HDR 语义（Statistics、FalseColor、swap chain）的消费者必须继续用 CopyPair。
     internal static HDRRenderedPair CopySDROnly(Native.HDRImagePair pair)
     {
         if (!IsReadable(pair.Hdr) || !IsReadable(pair.Sdr)) throw new InvalidDataException("Invalid HDR float buffer");

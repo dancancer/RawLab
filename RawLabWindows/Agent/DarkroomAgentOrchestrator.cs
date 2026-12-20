@@ -69,7 +69,6 @@ public sealed class DarkroomAgentOrchestrator
         var boundedMaxSteps = Math.Clamp(maxSteps, 1, MaxReasoningSteps);
         var activeAnchors = anchors ?? [];
 
-        // Validate preconditions BEFORE asking for cloud upload consent!
         HttpAgentVlmClient.ValidatePreconditions(providerConfig, apiKey);
 
         var effectiveConfig = providerConfig;

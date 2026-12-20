@@ -130,7 +130,6 @@ internal object SystemPhotoStore {
         )
     }
 
-    /** 仅由用户在设置中手动触发，只删除本应用拥有的 `<sha256>.<ext>` 与 `<sha256>.name` 副本文件。 */
     @Synchronized
     fun clearRetainedCopies(directory: File): RetainedCopiesSummary {
         val files = listRetainedCopyFiles(directory)
@@ -245,7 +244,6 @@ internal object SystemPhotoStore {
             Files.move(source.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
             return
         } catch (_: AtomicMoveNotSupportedException) {
-            // 下面的隐藏 part 文件路径位于长期目录，可在跨文件系统时原子替换。
         } catch (_: FileSystemException) {
             // Android 的 cacheDir 与 filesDir 可能属于不同挂载点。
         }

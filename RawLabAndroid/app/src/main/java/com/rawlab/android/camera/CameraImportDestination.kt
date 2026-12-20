@@ -22,7 +22,6 @@ internal data class CameraCaptureDate(val localTime: LocalDateTime, val offset: 
             if (!value.matches(Regex("[0-9]{4}:[0-9]{2}:[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}"))) return null
             val local = runCatching { LocalDateTime.parse(value, originalFormat) }.getOrNull() ?: return null
             if (local.year !in 1..9999) return null
-            // 日期始终采用原片的当地字段；offset 只用于有明确时区时登记媒体时间。
             val zone = offset?.trim()?.takeIf { it.matches(Regex("[+-][0-9]{2}:[0-9]{2}")) }
                 ?.let { runCatching { ZoneOffset.of(it) }.getOrNull() }
             return CameraCaptureDate(local, zone)

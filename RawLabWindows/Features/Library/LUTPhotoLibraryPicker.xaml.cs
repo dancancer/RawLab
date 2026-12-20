@@ -13,7 +13,6 @@ internal partial class LUTPhotoLibraryPicker : Window
     internal LUTPhotoLibraryPicker(Window owner, IReadOnlyList<string> folders)
     {
         InitializeComponent(); Owner = owner; Title = Loc.Text("从照片库选择");
-        // 独立目录节点拥有自己的展开、选择和缩略图状态，不改主窗口照片库。
         Photos.ItemsSource = folders.Select(path => new LibraryEntry(path, true) { IsExpanded = true }).ToArray();
         if (folders.Count == 0) Notice.Text = Loc.Text("照片库为空，请先在主窗口添加照片目录。");
         Closed += (_, _) => {

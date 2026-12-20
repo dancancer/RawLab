@@ -16,8 +16,6 @@ internal readonly record struct CanvasProbeTransition(
     CanvasProbeMode ActiveMode,
     bool Changed);
 
-// 单一真源管理 MainWindow 四路互斥画布取色/目标调整模式；
-// 取样监视的 Pin 模式继续由 InspectionSessionState 独占，不做双向镜像。
 internal sealed class CanvasProbeCoordinator
 {
     private CanvasProbeMode activeMode = CanvasProbeMode.None;
@@ -33,7 +31,6 @@ internal sealed class CanvasProbeCoordinator
     internal bool IsMaskRange => activeMode is CanvasProbeMode.MaskLuminanceRange or CanvasProbeMode.MaskColorRange;
     internal bool AnyActive => activeMode != CanvasProbeMode.None;
 
-    // 任意画布取色或目标拖动模式激活时，均阻止按住“查看调整前”，与 macOS 客户端一致。
     internal bool BlocksBeforeHold => activeMode is
         CanvasProbeMode.HslTarget or
         CanvasProbeMode.CurveTarget or
@@ -42,8 +39,6 @@ internal sealed class CanvasProbeCoordinator
         CanvasProbeMode.MaskLuminanceRange or
         CanvasProbeMode.MaskColorRange;
 
-    // 白平衡与点颜色/蒙版范围吸管是一次性取色模式，在窗口失活、切图、缩放或取消参数输入时直接退出；
-    // HSL 与曲线目标调整是持久拖动模式，这些场景仅取消在途拖动/采样，保持模式开启。
     internal bool ExitsOnInputCancel => activeMode is
         CanvasProbeMode.WhiteBalance or
         CanvasProbeMode.PointColor or
@@ -94,7 +89,6 @@ internal sealed class CanvasProbeCoordinator
             : new(activeMode, activeMode, Changed: false);
     }
 
-    // Esc 优先退出当前激活的四路画布探测之一；未激活时返回 false，交由后续链路（含 InspectionSessionState）处理。
     internal bool TryConsumeEscape(out CanvasProbeTransition transition)
     {
         if (activeMode == CanvasProbeMode.None)

@@ -6,7 +6,6 @@ import kotlin.math.roundToInt
 
 enum class ComparisonMode { SIDE_BY_SIDE, WIPE }
 
-/** 工作区会话状态，不属于照片编辑记录。 */
 data class PhotoViewOptions(
     val comparisonEnabled: Boolean = false,
     val preferredMode: ComparisonMode = ComparisonMode.SIDE_BY_SIDE,

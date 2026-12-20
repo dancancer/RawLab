@@ -38,7 +38,6 @@ internal fun debugCameraLog(message: String) {
     }
 }
 
-/** 相机能完整应答（含错误响应码）即视为会话仍在；只有已关闭或传输层异常才算断开。 */
 internal fun pingCameraSession(opened: CameraMediaSession?): Boolean {
     if (opened == null) return true
     if (!opened.isOpen) return false
@@ -348,7 +347,6 @@ internal suspend fun runCameraLegacyListingBatches(
                 context = mapOf("totalHandles" to handles.size.toString(), "photoCount" to accumulated.size.toString(), "owner" to owner),
             )
         } else {
-            // 让出执行切片，使首屏缩略图与手动导入能立即插队获取 sessionLock。
             yield()
         }
     }
@@ -392,7 +390,6 @@ internal suspend fun fetchAndDecodeCameraPreview(
             } catch (_: SonyMobileSession.ResponseException) {
                 null
             } catch (_: IOException) {
-                // 缩略图离屏会取消调用方，但致命错误后的连接状态仍必须同步到主线程。
                 withContext(NonCancellable + Dispatchers.Main.immediate) {
                     if (generation == currentGeneration()) onDisconnected()
                 }
@@ -406,7 +403,6 @@ internal suspend fun fetchAndDecodeCameraPreview(
     } ?: return null
     if (generation != currentGeneration()) return null
     memoryCache.get(cacheKey)?.let { return it }
-    // 解码与缩放移出 sessionLock：让下一张 0x923e 立即发起，不让 Wi-Fi 等待 CPU 解码。
     val bitmap = withContext(Dispatchers.Default) { decodeCameraPreview(bytes, large) }
     return if (generation == currentGeneration() && bitmap != null) {
         memoryCache.put(cacheKey, bitmap)
@@ -490,7 +486,6 @@ internal fun computeCameraIncrementalScan(snapshot: CameraImportState, cameraId:
     )
 }
 
-/** 相机预览按容器方向解码；不下载或显影原件来生成浏览图。 */
 internal fun decodeCameraPreview(bytes: ByteArray, large: Boolean, pixelBudget: Long = 100_000_000): Bitmap? {
     if (Build.VERSION.SDK_INT < 28) return null
     return runCatching {
