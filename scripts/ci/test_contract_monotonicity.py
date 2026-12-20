@@ -443,6 +443,23 @@ def _check_numeric_map_monotonic(rel: str, section: str, base_map: dict, cur_map
     return errors
 
 
+def _check_timeout_ceilings_monotonic(rel: str, section: str, base_map: dict, cur_map: dict) -> list[str]:
+    errors: list[str] = []
+    removed = sorted(set(base_map) - set(cur_map))
+    if removed:
+        errors.append(f"{rel} [{section}]: cannot remove timeout ceiling keys {removed}")
+    for key, cur_val in sorted(cur_map.items()):
+        if not _is_number(cur_val) or not (0 < cur_val <= 1500.0):
+            errors.append(f"{rel} [{section}]: expected numeric timeout in (0, 1500] for {key!r}")
+    for key in sorted(set(cur_map) & set(base_map)):
+        if not _is_number(base_map[key]):
+            errors.append(f"{rel} [{section}]: expected numeric watermark for {key!r}")
+            continue
+        if _is_number(cur_map[key]) and cur_map[key] > base_map[key]:
+            errors.append(f"{rel} [{section}]: watermark increased for {key!r}: {base_map[key]} -> {cur_map[key]}")
+    return errors
+
+
 def _check_ratchet_json(
     rel: str,
     base_doc: dict,
@@ -634,9 +651,14 @@ def _check_python_ledgers(rel: str, base_src: str, cur_src: str) -> list[str]:
             if added:
                 errors.append(f"{rel} [KNOWN_EXCEPTIONS]: cannot add new exemptions {added}")
         elif rel == "scripts/ci/check_ctest_inventory.py":
-            base_t = _extract_module_constant(base_src, "TIMEOUT_CEILINGS", rel)
+            try:
+                base_t = _extract_module_constant(base_src, "TIMEOUT_CEILINGS", rel)
+            except ValueError as exc:
+                if str(exc) != f"{rel}: missing constant TIMEOUT_CEILINGS":
+                    raise
+                base_t = {}
             cur_t = _extract_module_constant(cur_src, "TIMEOUT_CEILINGS", rel)
-            errors.extend(_check_numeric_map_monotonic(rel, "TIMEOUT_CEILINGS", base_t, cur_t))
+            errors.extend(_check_timeout_ceilings_monotonic(rel, "TIMEOUT_CEILINGS", base_t, cur_t))
             base_n = _extract_module_constant(base_src, "NON_CTEST_OR_HELPER_SOURCES", rel)
             cur_n = _extract_module_constant(cur_src, "NON_CTEST_OR_HELPER_SOURCES", rel)
             added_n = sorted(set(cur_n) - set(base_n))
@@ -1004,6 +1026,72 @@ class ContractMonotonicityTests(unittest.TestCase):
                 'TIMEOUT_CEILINGS = {"a": 1}\nTIMEOUT_CEILINGS["b"] = 999\nNON_CTEST_OR_HELPER_SOURCES = {}\n',
             ),
             ["scripts/ci/check_ctest_inventory.py: forbidden subscript mutation of TIMEOUT_CEILINGS"],
+        )
+        self.assertEqual(
+            _check_python_ledgers(
+                "scripts/ci/check_ctest_inventory.py",
+                "NON_CTEST_OR_HELPER_SOURCES = {}\n",
+                'TIMEOUT_CEILINGS = {"d3d11_shader": 120.0}\nNON_CTEST_OR_HELPER_SOURCES = {}\n',
+            ),
+            [],
+        )
+        self.assertEqual(
+            _check_python_ledgers(
+                "scripts/ci/check_ctest_inventory.py",
+                'TIMEOUT_CEILINGS = {"d3d11_shader": 120.0}\nNON_CTEST_OR_HELPER_SOURCES = {}\n',
+                'TIMEOUT_CEILINGS = {"d3d11_shader": 120.0, "gles_shader": 300.0}\nNON_CTEST_OR_HELPER_SOURCES = {}\n',
+            ),
+            [],
+        )
+        self.assertTrue(
+            any(
+                "1500" in err
+                for err in _check_python_ledgers(
+                    "scripts/ci/check_ctest_inventory.py",
+                    'TIMEOUT_CEILINGS = {"d3d11_shader": 120.0}\nNON_CTEST_OR_HELPER_SOURCES = {}\n',
+                    'TIMEOUT_CEILINGS = {"d3d11_shader": 120.0, "gles_shader": 1501.0}\nNON_CTEST_OR_HELPER_SOURCES = {}\n',
+                )
+            )
+        )
+        self.assertTrue(
+            any(
+                "1500" in err
+                for err in _check_python_ledgers(
+                    "scripts/ci/check_ctest_inventory.py",
+                    'TIMEOUT_CEILINGS = {"d3d11_shader": 120.0}\nNON_CTEST_OR_HELPER_SOURCES = {}\n',
+                    'TIMEOUT_CEILINGS = {"d3d11_shader": 120.0, "gles_shader": 0}\nNON_CTEST_OR_HELPER_SOURCES = {}\n',
+                )
+            )
+        )
+        self.assertTrue(
+            any(
+                "cannot remove" in err
+                for err in _check_python_ledgers(
+                    "scripts/ci/check_ctest_inventory.py",
+                    'TIMEOUT_CEILINGS = {"d3d11_shader": 120.0}\nNON_CTEST_OR_HELPER_SOURCES = {}\n',
+                    "TIMEOUT_CEILINGS = {}\nNON_CTEST_OR_HELPER_SOURCES = {}\n",
+                )
+            )
+        )
+        self.assertTrue(
+            any(
+                "watermark increased" in err
+                for err in _check_python_ledgers(
+                    "scripts/ci/check_ctest_inventory.py",
+                    'TIMEOUT_CEILINGS = {"d3d11_shader": 120.0}\nNON_CTEST_OR_HELPER_SOURCES = {}\n',
+                    'TIMEOUT_CEILINGS = {"d3d11_shader": 121.0}\nNON_CTEST_OR_HELPER_SOURCES = {}\n',
+                )
+            )
+        )
+        self.assertTrue(
+            any(
+                "missing constant" in err
+                for err in _check_python_ledgers(
+                    "scripts/ci/check_ctest_inventory.py",
+                    'TIMEOUT_CEILINGS = {"d3d11_shader": 120.0}\nNON_CTEST_OR_HELPER_SOURCES = {}\n',
+                    "NON_CTEST_OR_HELPER_SOURCES = {}\n",
+                )
+            )
         )
 
     def test_pyproject_and_runner_cap_hardening(self) -> None:

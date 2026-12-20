@@ -1,5 +1,6 @@
 #pragma once
 
+#include <libraw/libraw.h>
 #include "sony2fuji/raw_processor.h"
 #include "codecs/raw/raw_processor_roi.h"
 #include "codecs/raw/raw_processor_dual.h"
@@ -9,7 +10,6 @@
 #include "codecs/raw/file_path.h"
 #include "codecs/raw/x3f_processor.h"
 #include "base/processing_cancellation.h"
-#include <libraw/libraw.h>
 #include <algorithm>
 #include <array>
 #include <cstdint>

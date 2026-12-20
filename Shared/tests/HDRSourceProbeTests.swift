@@ -78,12 +78,14 @@ enum HDRSourceProbeTests {
 
     private static func outOfMemoryProbeAttachesShortfall() throws {
         let url = URL(fileURLWithPath: "/probe-oom.jpg")
-        let neededBytes: UInt64 = 6144 * 1024 * 1024
-        let availableBytes: UInt64 = 3072 * 1024 * 1024
-        simulatedShortfall = (needed: neededBytes, available: availableBytes)
-        defer { simulatedShortfall = nil }
+        let neededBytes: UInt64 = 768 * 1024 * 1024
+        let availableBytes: UInt64 = 512 * 1024 * 1024
         do {
-            _ = try HDRSourceInfo.probe(url, supportsHDR: true) { _, _, diagnostic in
+            _ = try HDRSourceInfo.probe(url, supportsHDR: true, shortfallReader: { outNeeded, outAvailable in
+                outNeeded?.pointee = neededBytes
+                outAvailable?.pointee = availableBytes
+                return 1
+            }) { _, _, diagnostic in
                 diagnostic!.pointee.reason = UInt32(SONY2FUJI_HDR_REASON_OUT_OF_MEMORY)
                 return SONY2FUJI_STATUS_OUT_OF_MEMORY
             }
@@ -91,8 +93,8 @@ enum HDRSourceProbeTests {
         } catch let error as HDRNativeError {
             let desc = error.errorDescription ?? ""
             try require(error.neededBytes == neededBytes && error.availableBytes == availableBytes &&
-                        error.neededLabel == "6144 MiB" && error.availableLabel == "3072 MiB" &&
-                        desc.contains("6144 MiB") && desc.contains("3072 MiB") &&
+                        error.neededLabel == "768 MiB" && error.availableLabel == "512 MiB" &&
+                        desc.contains("768 MiB") && desc.contains("512 MiB") &&
                         desc.contains("SDR") && desc.contains("尺寸"),
                         "OOM probe attaches shortfall counts and actionable description: \(desc)")
         }

@@ -1,4 +1,7 @@
 #pragma once
+#if (defined(_MSC_VER) || defined(__INTEL_COMPILER)) && !defined(LIBRAW_WIN32_DLLDEFS)
+#define LIBRAW_WIN32_DLLDEFS
+#endif
 #include <libraw/libraw_types.h>
 #include <array>
 

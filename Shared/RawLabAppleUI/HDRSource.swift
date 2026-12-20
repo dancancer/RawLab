@@ -61,13 +61,16 @@ struct HDRSourceInfo {
     static let proRAWDecodeVersion = 1
     static let proRAWPreviewLimit = 2048
 
-    static func nativeError(status: sony2fuji_status, diagnostic: sony2fuji_hdr_diagnostic_v1) -> HDRNativeError {
+    typealias MemoryShortfallReader = (UnsafeMutablePointer<UInt64>?, UnsafeMutablePointer<UInt64>?) -> Int32
+
+    static func nativeError(status: sony2fuji_status, diagnostic: sony2fuji_hdr_diagnostic_v1,
+                            shortfallReader: MemoryShortfallReader = sony2fuji_hdr_get_last_memory_shortfall) -> HDRNativeError {
         guard diagnostic.reason == UInt32(SONY2FUJI_HDR_REASON_OUT_OF_MEMORY) else {
             return HDRNativeError(status: status, reason: diagnostic.reason, field: diagnostic.field)
         }
         var needed: UInt64 = 0
         var available: UInt64 = 0
-        guard sony2fuji_hdr_get_last_memory_shortfall(&needed, &available) != 0 else {
+        guard shortfallReader(&needed, &available) != 0 else {
             return HDRNativeError(status: status, reason: diagnostic.reason, field: diagnostic.field)
         }
         var neededBuf = [CChar](repeating: 0, count: 64)
@@ -208,6 +211,7 @@ struct HDRSourceInfo {
 
     static func probe(_ url: URL, onSDRFallback: () -> Void = {}, supportsHDR: Bool = systemSupportsHDR,
                       allowSDRFallback: Bool = true,
+                      shortfallReader: MemoryShortfallReader,
                       nativeProbe: NativeProbe = sony2fuji_hdr_probe) throws -> HDRSourceInfo? {
         let detected = PhotoInputClassification.detect(url)
         if detected?.kind == .raw { return nil }
@@ -238,6 +242,15 @@ struct HDRSourceInfo {
             }
         }
         #endif
-        throw Self.nativeError(status: status, diagnostic: diagnostic)
+        throw Self.nativeError(status: status, diagnostic: diagnostic, shortfallReader: shortfallReader)
+    }
+
+    static func probe(_ url: URL, onSDRFallback: () -> Void = {}, supportsHDR: Bool = systemSupportsHDR,
+                      allowSDRFallback: Bool = true,
+                      nativeProbe: NativeProbe = sony2fuji_hdr_probe) throws -> HDRSourceInfo? {
+        try probe(url, onSDRFallback: onSDRFallback, supportsHDR: supportsHDR,
+                  allowSDRFallback: allowSDRFallback,
+                  shortfallReader: sony2fuji_hdr_get_last_memory_shortfall,
+                  nativeProbe: nativeProbe)
     }
 }
