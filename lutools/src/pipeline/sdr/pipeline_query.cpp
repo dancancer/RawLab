@@ -17,8 +17,6 @@
 namespace sony2fuji {
 namespace {
 
-// 与 PipelineRenderEngine 给 local_ 赋值的规则一致：基础色调场只在 v3 控件下生效，几何在 GPU 上做，
-// Analog 先换成渲染时实际使用的选项。
 void finishPhotoGpuQueryParams(RenderParams& params, ProcessingVersion processingVersion) {
     params.basicV3 = usesBasicV3Controls(processingVersion);
     params.basicTone = params.basicV3 ? BasicToneV3{-params.highlights, params.shadows} : BasicToneV3{};
@@ -26,12 +24,11 @@ void finishPhotoGpuQueryParams(RenderParams& params, ProcessingVersion processin
     params.analog = analogOptionsForRender(params.analog);
 }
 
-} // namespace
+}
 
 RenderParams photoGpuQueryParams(const PipelineEditState& state) {
     RenderParams params;
     if (state.hasCommittedEditState) {
-        // 锐化与高光/阴影随每次渲染的参数传入，会话里只有提交过的编辑状态记着它们。
         params.sharpening = state.committedEditState.sharpening;
         params.highlights = state.committedEditState.highlights;
         params.shadows = state.committedEditState.shadows;
@@ -229,11 +226,11 @@ RenderStatus Pipeline::prepareStatefulParams(
         CanonicalEditState parsed;
         std::string error;
         if (!parseCanonicalEditState(
-                editStateJson, parsed, error, {RecipeParseMode::SessionState, /*allowRasterLensCorrection=*/true}) ||
+                editStateJson, parsed, error, {RecipeParseMode::SessionState, true}) ||
             parsed.isHdr) {
             return RenderStatus::InvalidArgument;
         }
-        const RenderStatus applyStatus = applyEditState(parsed, /*preserveUnsetAiBlend=*/false);
+        const RenderStatus applyStatus = applyEditState(parsed, false);
         if (applyStatus != RenderStatus::Ok) {
             return applyStatus;
         }
@@ -479,7 +476,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
         CanonicalEditState parsed;
         std::string error;
         if (!parseCanonicalEditState(
-                editStateJson, parsed, error, {RecipeParseMode::SessionState, /*allowRasterLensCorrection=*/true})) {
+                editStateJson, parsed, error, {RecipeParseMode::SessionState, true})) {
             return RenderStatus::InvalidArgument;
         }
         if (parsed.isHdr) {
@@ -526,8 +523,6 @@ RenderStatus Pipeline::supportsFastFullResGpu(
     if (isNormalX3f(effectiveInputPath.c_str(), x3f)) {
         return RenderStatus::Ok;
     }
-    // Chroma denoise, geometry, and C5 wavelet (pv >= C5V2) execute on GPU; only legacy V1
-    // wavelet (or builds without wavelet support) and non-GPU curves fall back to CPU.
     const bool legacyWaveletCpuOnly =
         wavelet.active() && (pv == ProcessingVersion::Legacy || !waveletDenoiseAvailable());
     if (legacyWaveletCpuOnly || !masterCurveGpuSupported || !channelCurvesGpuSupported || !localMasksCurveGpuSupported) {
@@ -659,7 +654,6 @@ RenderStatus Pipeline::supportsFastFullResGpu(
         return RenderStatus::Ok;
     }
     if (hasPreLookLinearStages) {
-        // 与渲染器同一个阶段推导（photo_gpu_stages.h），整幅尺寸，不含缩放；T0 整幅常驻或 T1 部分常驻均支持。
         const GpuStageSet stages = photoGpuStages(stageParams, false);
         const bool canExecute = (runtime_ && runtime_->d3dRenderer)
             ? runtime_->d3dRenderer->supportsExecutionPlan(gpuCheckW, gpuCheckH, stages)
@@ -675,4 +669,4 @@ RenderStatus Pipeline::supportsFastFullResGpu(
 #endif
 }
 
-} // namespace sony2fuji
+}

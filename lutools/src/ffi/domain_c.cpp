@@ -165,7 +165,7 @@ std::map<std::string, std::string> parseStringMapJson(const char* jsonText) {
     return out;
 }
 
-} // namespace
+}
 
 sony2fuji_status sony2fuji_transfer_validate_json(
     const char* payload_json,

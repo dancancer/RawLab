@@ -50,4 +50,4 @@ inline bool glesLostDevice(const std::exception& error) {
     return false;
 }
 
-} // namespace sony2fuji
+}

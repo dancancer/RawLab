@@ -107,6 +107,6 @@ bool runMetalPlanePipeline(
     int& outFailureKind,
     bool& outUnsupported);
 
-} // namespace sony2fuji::hdr::detail
+}
 
-#endif // __APPLE__
+#endif

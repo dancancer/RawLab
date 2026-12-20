@@ -175,7 +175,6 @@ sony2fuji::ErrorCode initContext(GlesContext& context) {
         group_size < GLint(kWorkgroup) || groups <= 0 || block_size < GLint64(sizeof(sony2fuji::RGB))) {
         return sony2fuji::ErrorCode::Unsupported;
     }
-    // 先限制字节数，避免整张大图超过 SSBO 上限，也避免窄平台上的乘法溢出。
     const size_t tile_bytes = static_cast<size_t>(std::min<GLint64>(block_size, kTileBytes));
     context.tile_pixels = static_cast<size_t>(std::min<uint64_t>(
         tile_bytes / sizeof(sony2fuji::RGB), uint64_t(groups) * kWorkgroup));
@@ -223,7 +222,6 @@ GlesContext* getGlesContext(sony2fuji::ErrorCode& status) {
     static thread_local ThreadOwnedGlesContext tlsContext;
     GlesContext& context = tlsContext.value;
     status = sony2fuji::ErrorCode::Success;
-    // Thread-local context needs no global gles_mutex. 失败不缓存，下一次调用即可重试并释放失败尝试的资源。
     if (!context.ready) {
         status = initContext(context);
         if (status != sony2fuji::ErrorCode::Success) {
@@ -353,8 +351,6 @@ ErrorCode applyLutGlesStatus(const LUT3D& lut, ImageData& image, size_t* complet
                  nullptr,
                  GL_DYNAMIC_DRAW);
 
-    // 瓦片只有完整成功（计算 + 读回 + unmap 全部通过）才提交回写；host 侧复用一块
-    // 瓦片大小的回读暂存，失败的瓦片连同之后的尾部留给调用方（Auto 回退只补尾部）。
     std::vector<sony2fuji::RGB> readback(tile_pixels);
     bool ok = glGetError() == GL_NO_ERROR && ssbo != 0;
     for (size_t offset = 0; ok && offset < pixel_count; offset += tile_pixels) {

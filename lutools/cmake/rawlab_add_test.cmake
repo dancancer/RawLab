@@ -70,8 +70,6 @@ function(rawlab_add_test)
         set(target_name "${ARG_NAME}_tests")
     endif()
 
-    # Collect raw ARGV indices for COMMAND and ARGS so empty-string arguments
-    # such as "${SONY2FUJI_TEST_RAW}" are preserved verbatim in add_test().
     set(all_keywords
         NAME TARGET SKIP_RETURN_CODE TIMEOUT
         SOURCES COMMAND ARGS INCLUDES INCLUDES_BEFORE

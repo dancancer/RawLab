@@ -235,7 +235,7 @@ void runFileStreamExportJson(
     finishStreamExport(result, exported.first, exported.second.nativeWidth, exported.second.nativeHeight,
                        exported.second.revision, session);
 }
-} // namespace
+}
 
 extern "C" {
 sony2fuji_status sony2fuji_hdr_export_proraw(
@@ -668,4 +668,4 @@ sony2fuji_status sony2fuji_hdr_export_apple_proraw_json(
 #endif
     });
 }
-} // extern "C"
+}

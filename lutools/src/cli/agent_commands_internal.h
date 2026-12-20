@@ -81,7 +81,6 @@ struct WorkerSessionState {
     );
 };
 
-// Core diagnostics must not contaminate the machine-readable stdout document.
 class DiagnosticsToStderr {
 public:
     DiagnosticsToStderr() : previous_(std::cout.rdbuf(std::cerr.rdbuf())) {}
@@ -256,5 +255,5 @@ int handleTakeoverCommand(const AgentCommandOptions& opts);
 int handleStoreCommand(const AgentCommandOptions& opts);
 int handleRenderOrRecipeCommand(const AgentCommandOptions& opts, WorkerSessionState* workerSession);
 
-} // namespace cli_detail
-} // namespace sony2fuji
+}
+}

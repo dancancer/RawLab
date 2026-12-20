@@ -263,4 +263,4 @@ sony2fuji_status focusStateResolveRender(
     sony2fuji_sony_focus_render_decision& out_decision
 ) noexcept;
 
-} // namespace sony2fuji::sony
+}

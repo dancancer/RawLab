@@ -32,7 +32,7 @@ bool toCoreExportColorSpace(uint32_t value, sony2fuji::ExportColorSpace& out) no
     }
 }
 
-} // namespace
+}
 
 extern "C" {
 
@@ -119,4 +119,4 @@ sony2fuji_status sony2fuji_estimate_jpeg_file_size(
     }
 }
 
-} // extern "C"
+}

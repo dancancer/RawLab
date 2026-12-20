@@ -13,7 +13,6 @@
 #include <mutex>
 #include <stdexcept>
 
-// 逐步舍入须与客户端原实现及 GPU 着色器一致：禁止编译器把乘加合并为 FMA。
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #elif defined(_MSC_VER)
@@ -35,7 +34,6 @@ inline bool finite3(const float* p) {
     return std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]);
 }
 
-// D65 线性 sRGB -> 线性 Display P3，保留灰轴；与 HDRCanvas 的 Metal 内核相同的常数。
 inline void toDisplayP3(float* v) {
     const float r = v[0], g = v[1], b = v[2];
     v[0] = 0.8224619687143623f * r + 0.17753803128563775f * g;
@@ -43,7 +41,7 @@ inline void toDisplayP3(float* v) {
     v[2] = 0.01708263072112004f * r + 0.07239744066396347f * g + 0.9105199286149166f * b;
 }
 
-} // namespace
+}
 
 bool analyzeLuminance(const float* rgb, uint32_t width, uint32_t height, size_t rowStride,
                       LuminanceStatistics& out) {
@@ -79,7 +77,6 @@ bool analyzeLuminance(const float* rgb, uint32_t width, uint32_t height, size_t 
                     nonFinite.store(true, std::memory_order_relaxed);
                     return;
                 }
-                // 双精度与 Mac 参考实现逐位一致；有限 float 的加权和在 double 下不会溢出。
                 const double lum = 0.2126 * double(p[0]) + 0.7152 * double(p[1]) + 0.0722 * double(p[2]);
                 const double ev = lum > 0 ? std::log2(lum) : kMinimumEV;
                 const double clamped = std::min(kMaximumEV, std::max(kMinimumEV, ev));
@@ -123,7 +120,6 @@ DisplayResult mapDisplay(const DisplayPlanes& planes, float displayHeadroom, flo
     const bool p3 = (flags & kDisplayP3) != 0;
     const bool clampSdr = (flags & kDisplayClampSdr) != 0;
     const bool bgra8 = (flags & kDisplayBgra8Srgb) != 0;
-    // 肩部保持参考白与该点一阶导数，仅把内容峰值压到当前屏幕容量。
     const bool shoulder = showHdr && c > h;
     const float a = shoulder ? (c - h) / ((h - 1.0f) * (c - 1.0f)) : 0.0f;
 
@@ -202,4 +198,4 @@ DisplayResult mapDisplay(const DisplayPlanes& planes, float displayHeadroom, flo
     return (failed & 3u) == 1u ? DisplayResult::NonFinite : DisplayResult::Unrepresentable;
 }
 
-} // namespace sony2fuji::hdr
+}

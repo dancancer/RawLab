@@ -29,7 +29,7 @@ bool prepareHdrLookLutBuffer(
     return true;
 }
 
-} // namespace
+}
 
 bool metalHdrAvailable() noexcept {
     @autoreleasepool {
@@ -253,6 +253,6 @@ uint64_t metalHdrBandedDispatchCount() noexcept {
     return sharedMetalContext().bandedDispatches.load(std::memory_order_relaxed);
 }
 
-} // namespace sony2fuji::hdr::detail
+}
 
-#endif // __APPLE__
+#endif

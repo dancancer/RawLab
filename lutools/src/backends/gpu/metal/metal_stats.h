@@ -15,9 +15,6 @@ struct MetalImageStatsJob {
 #if defined(SONY2FUJI_ENABLE_METAL)
 bool computeImageStatsMetal(const PixelBufferView& buffer, ImageStats& output, bool includeClipping = true);
 
-// Runs stats on a GPU-resident MTLTexture using the caller's active MTLCommandQueue (if provided,
-// otherwise the shared Metal stats queue). Skips allocating/writing the clipping mask buffer when
-// includeClipping == false.
 bool computeImageStatsMetalResident(
     void* mtlCommandQueue,
     void* mtlTexture,
@@ -27,8 +24,6 @@ bool computeImageStatsMetalResident(
     ImageStats& output
 );
 
-// Two-phase encoder/reader so callers (e.g. MetalPhotoRenderer) can encode stats directly onto an
-// in-flight MTLCommandBuffer before commit/waitUntilCompleted.
 bool encodeImageStatsMetalTexture(
     void* mtlDevice,
     void* mtlCommandBuffer,
@@ -57,4 +52,4 @@ inline bool readImageStatsMetalJob(const MetalImageStatsJob&, ImageStats&) {
 }
 #endif
 
-} // namespace sony2fuji
+}

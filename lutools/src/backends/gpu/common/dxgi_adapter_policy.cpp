@@ -25,5 +25,5 @@ D3D11AdapterMemory queryD3D11AdapterMemory(IDXGIAdapter* adapter) noexcept {
     return memory;
 }
 
-} // namespace sony2fuji
+}
 #endif

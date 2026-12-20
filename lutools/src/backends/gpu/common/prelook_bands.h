@@ -1,9 +1,5 @@
 #pragma once
 
-// GLES / Metal 前段线性阶段（污点修复、局部蒙版）的 T2 主机分带编排。
-// 带规划、带内 ROI 合成与跨带污点源切片与 D3D11 T2 逐项一致，后端只负责
-// “上传一带 → 跑既有着色器 → 读回输出行”。全部数学仍走 core/ 与既有描述符打包函数。
-
 #include "domain/geometry/photo_geometry.h"
 #include "domain/effects/photo_local_masks.h"
 #include "domain/effects/photo_spot_heal.h"
@@ -25,8 +21,6 @@
 
 namespace sony2fuji::prelook_bands {
 
-// 后端分带上限：baseBandBytes 为常规单带字节，maxBufferBytes 为单资源上限（0 = 不限），
-// dispatchLimit 为单次调度可覆盖的像素数上限。
 struct BandLimits {
     size_t baseBandBytes = kPhotoTileBytes;
     size_t maxBufferBytes = 0;
@@ -44,7 +38,6 @@ inline uint32_t localMaskLayerBandHalo(const LocalMaskGpuLayerDispatchMeta& meta
     return h;
 }
 
-// 单带缓冲上限：至少装下上下 halo（含 PhotoBands 额外 2 行）+ 32 输出行，与 gpu_execution_plan 一致。
 inline size_t preLookBandLimit(uint32_t width, uint32_t height, uint32_t halo, size_t baseBytes) noexcept {
     const size_t rowBytes = static_cast<size_t>(width) * sizeof(RGB);
     const size_t minRows = std::min<size_t>(
@@ -54,7 +47,6 @@ inline size_t preLookBandLimit(uint32_t width, uint32_t height, uint32_t halo, s
     return std::max(baseBytes, haloBytes);
 }
 
-// PhotoBands 只按输出行约束调度；整带（含上下 halo）一次调度，因此先扣除 halo 行。
 inline size_t preLookDispatchLimit(uint32_t width, uint32_t halo, size_t dispatchLimit) noexcept {
     const size_t padPixels = static_cast<size_t>(2u * halo + 4u) * width;
     return dispatchLimit > padPixels + width ? dispatchLimit - padPixels : static_cast<size_t>(width);
@@ -66,7 +58,6 @@ inline void checkBandLimit(size_t bandLimit, const BandLimits& limits, const cha
     }
 }
 
-// 自动源选择需要的低分辨率引导图与 T0 路径同一构造（矩阵 + 曝光/白平衡，无校准）。
 inline const std::vector<ResolvedSpotHealItem>* resolveSpotHealItems(
     const GpuSourceSpan& input,
     const ColorConverter::Matrix3x3& toSrgb,
@@ -100,8 +91,6 @@ inline const std::vector<ResolvedSpotHealItem>* resolveSpotHealItems(
     return &localResolved;
 }
 
-// 一带局部蒙版：后端把 source（bandRows 行整宽）上传，按 pack 执行 [layerBegin, layerEnd) 层，
-// 再把带内第 outRowOffset 行起的 outRows 行读回 out。capacityPixels 为本组最大带像素数。
 struct LocalMaskBandJob {
     const RGB* source = nullptr;
     uint32_t width = 0u;
@@ -116,7 +105,6 @@ struct LocalMaskBandJob {
     size_t capacityPixels = 0u;
 };
 
-// 连续非空间层合并为一趟（halo = 0），空间层逐层按精确半径和分带；每组只处理蒙版纵向包围盒内的行。
 template <typename RunBand>
 void runLocalMasksBanded(ImageData& host, const RenderParams& params, const BandLimits& limits, RunBand&& runBand) {
     const uint32_t pw = static_cast<uint32_t>(host.width);
@@ -231,8 +219,6 @@ void runLocalMasksBanded(ImageData& host, const RenderParams& params, const Band
     }
 }
 
-// 一带污点修复：后端上传 source（bandRows 行整宽）、packed 描述符与辅助块，按 item 的带内包围盒
-// 跑单点修复（passKind 3），再把带内第 outRowOffset 行起的 outRows 行（整宽）读回 out。
 struct SpotHealBandJob {
     const RGB* source = nullptr;
     uint32_t width = 0u;
@@ -245,7 +231,6 @@ struct SpotHealBandJob {
     size_t capacityPixels = 0u;
 };
 
-// 逐个修复点按目标包围盒分带；远端源区域从已含前序修复点的主机图切片成 SpotHealAuxPatch。
 template <typename RunBand>
 void runSpotHealBanded(
     ImageData& host,
@@ -289,7 +274,6 @@ void runSpotHealBanded(
         const uint32_t halo = static_cast<uint32_t>(spotHealItemHaloPx(item, fullWorkWInt, fullWorkHInt));
         const size_t bandLimit = preLookBandLimit(pw, ph, halo, limits.baseBandBytes);
         checkBandLimit(bandLimit, limits, "Spot heal");
-        // 依据源采样宽度约束单带输出行数，保证超大半径下辅助切片同样有界。
         const double uMin = outerOffX + ((static_cast<double>(gi.bboxX0) + 0.5) / pw) * outerScaleX;
         const double uMax = outerOffX + ((static_cast<double>(gi.bboxX1) - 0.5) / pw) * outerScaleX;
         const double srcUMin = std::clamp(uMin + res.du - gi.rBgU - 2.0 * invFullW, 0.0, 1.0);
@@ -387,4 +371,4 @@ void runSpotHealBanded(
     }
 }
 
-} // namespace sony2fuji::prelook_bands
+}

@@ -209,8 +209,6 @@ void drawHdrDisplaySurface(
     ComPtr<ID3D11RenderTargetView> rtv;
     checked(ctx.device->CreateRenderTargetView(drawTex.Get(), nullptr, &rtv));
 
-    // 上传和绘制前先确认未取消：已取消的请求不应再改写共享表面；
-    // 下面的围栏等待在 GPU 已完成时一次都不轮询，不能单靠它观察取消。
     checkProcessingCancellation();
     const size_t count = static_cast<size_t>(width) * height;
     const uint32_t initFlags[4]{0xFFFFFFFFu, 0xFFFFFFFFu, 0u, 0u};
@@ -281,7 +279,7 @@ void drawHdrDisplaySurface(
     outcome = {true, true, HdrGpuBackend::D3D11, {}};
 }
 
-} // namespace
+}
 
 bool d3d11HdrAnalyzeLuminance(
     const float* packedRgb, uint32_t width, uint32_t height,
@@ -453,7 +451,6 @@ bool d3d11HdrMapDisplaySurface(
                 ctx, width, height, expectedFormat, surface, sharedTex, texDesc, outcome)) {
             return false;
         }
-        // 共享表面没有分带路径：整幅 HDR/SDR 上传（及 RT 不可绑定时的中间纹理）放不进额度就拒绝。
         const bool drawsIntoShared = (texDesc.BindFlags & D3D11_BIND_RENDER_TARGET) != 0u;
         admitHdrFootprint(ctx, [&](const HdrBandBudget&) {
             return hdrDisplaySurfaceFootprint(width, height, drawsIntoShared ? 0u : (bgra8 ? 4u : 8u));
@@ -480,6 +477,6 @@ bool d3d11HdrMapDisplaySurface(
     }
 }
 
-} // namespace sony2fuji::hdr::detail
+}
 
-#endif // SONY2FUJI_ENABLE_D3D11
+#endif

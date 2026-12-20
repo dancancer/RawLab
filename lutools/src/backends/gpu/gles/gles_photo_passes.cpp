@@ -50,7 +50,7 @@ GlesGeomCanvas buildGlesGeomCanvas(uint32_t srcW, uint32_t srcH, const GeometryO
     return res;
 }
 
-} // namespace gles_photo_detail
+}
 
 using namespace gles_photo_detail;
 
@@ -683,4 +683,4 @@ bool GlesPhotoContext::runFilmOpticsResident(int srcIdx, int dstIdx, uint32_t w,
     return true;
 }
 
-} // namespace sony2fuji
+}

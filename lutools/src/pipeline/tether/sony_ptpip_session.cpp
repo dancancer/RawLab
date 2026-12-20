@@ -120,7 +120,7 @@ uint64_t defaultClockMs() noexcept {
             std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
-} // namespace
+}
 
 std::optional<SshFingerprintResult> parseOpenSshPublicKeyFingerprint(const std::string& openSshPublicKey) {
     size_t i = 0;
@@ -1622,4 +1622,4 @@ bool runPtpipWorkflow(
     return false;
 }
 
-} // namespace sony2fuji::sony
+}

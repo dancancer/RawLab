@@ -347,6 +347,6 @@ void dispatch1D(
     checkGL();
 }
 
-} // namespace sony2fuji::hdr::detail
+}
 
-#endif // SONY2FUJI_ENABLE_GLES
+#endif

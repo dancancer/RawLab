@@ -8,12 +8,6 @@
 
 namespace sony2fuji {
 
-// Explicit pixel/texel memory layout contract for OpenGL ES 3.1 compute photo rendering:
-// 1. Storage buffers at bindings 0..2 exchange tightly packed linear float32 RGB triplets
-//    (3 * 4 = 12 bytes per pixel; no padding channel between pixels or rows).
-// 2. The 3D look LUT texture at unit 0 uses GL_RGBA32F / GL_RGBA / GL_FLOAT (16 bytes per texel)
-//    with explicit GL_UNPACK_ALIGNMENT = 1 and GL_NEAREST / GL_CLAMP_TO_EDGE while
-//    gles_photo_shader.h performs manual trilinear interpolation in shader code.
 struct GlesPhotoPixelContract {
     static constexpr size_t kSsboChannels = 3;
     static constexpr size_t kSsboPixelBytes = kSsboChannels * sizeof(float);
@@ -42,4 +36,4 @@ inline bool validGlesLut3DContract(const LUT3D& lut, int maxTexture3DSize, size_
     return uploadedFloatCount == voxels * GlesPhotoPixelContract::kLutChannels;
 }
 
-} // namespace sony2fuji
+}

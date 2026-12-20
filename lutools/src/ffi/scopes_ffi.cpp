@@ -97,7 +97,7 @@ bool validOutBufferNoOverlap(
     return true;
 }
 
-} // namespace
+}
 
 extern "C" {
 
@@ -302,4 +302,4 @@ sony2fuji_status sony2fuji_scopes_render_trace(
         out_size_bytes));
 }
 
-} // extern "C"
+}

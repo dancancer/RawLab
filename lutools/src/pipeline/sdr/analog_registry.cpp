@@ -19,7 +19,6 @@ struct AnalogRegistry {
     bool registered = false;
     bool engineResolved = false;
     rawlab_analog_v1 provider{};
-    // 只属于内置静态链接引擎；外部注册的提供者没有对应的设置函数。
     sony2fuji::AnalogSetAssetsDirFn setAssetsDir = nullptr;
 };
 
@@ -36,7 +35,6 @@ void logEngineLoadFailure(const std::string& reason) {
 #endif
 }
 
-// 只解析一次，之后不再重试；先注册的提供者已把 engineResolved 置位，加载器不会覆盖它。
 void ensureEngineResolvedLocked(AnalogRegistry& r) {
     if (r.engineResolved) return;
     r.engineResolved = true;
@@ -59,7 +57,6 @@ bool copyActiveProvider(rawlab_analog_v1& out) {
     return true;
 }
 
-// 不触发引擎解析：引擎还没解析说明从未运行过，不会有绑在任何设备上的对象。
 bool copyResolvedProvider(rawlab_analog_v1& out) {
     auto& r = registry();
     std::lock_guard<std::recursive_mutex> lock(r.mutex);
@@ -108,7 +105,7 @@ rawlab_analog_film_exec_v1 makeFilmExec(
     return exec;
 }
 
-} // namespace
+}
 
 extern "C" int32_t sony2fuji_register_analog_extension(const rawlab_analog_v1* provider) {
     if (!provider || sony2fuji::validateAnalogProvider(*provider) != nullptr) {
@@ -558,4 +555,4 @@ RenderStatus runAnalogFilmD3d11(
     return mapAnalogStatus(p.run_film_d3d11(p.context, &view, &exec));
 }
 
-} // namespace sony2fuji
+}

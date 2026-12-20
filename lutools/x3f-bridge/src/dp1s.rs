@@ -105,7 +105,6 @@ fn response(input: &[f32], gain: &[f64; 3], p: &Profile) -> [f64; 3] {
             }
         }
     }
-    // 冻结原型在基础响应后保存 float32；后续色调计算使用 double。
     out.map(|v| v as f32 as f64)
 }
 

@@ -46,7 +46,6 @@ bool imageFilter(FilterDevice& device, const ImageData& source, FilterParams par
     ImageData result(source.width, source.height);
     params.width = source.width; params.height = source.height;
     const size_t rowFloats = size_t(source.width) * 3;
-    // Independent effects need no halo; a detail pass needs one source row each side.
     const bool detail = params.stage == static_cast<uint32_t>(FilterStage::Detail);
     const size_t maxRows = 8 * 1024 * 1024 / (rowFloats * sizeof(float));
     if (maxRows <= 2) {
@@ -238,7 +237,7 @@ bool compositeFilmOpticsBands(
     image = std::move(result);
     return true;
 }
-} // namespace
+}
 
 bool computeWaveletFilter(FilterDevice& device, const float* input, int width, int height,
                           const WaveletFilterSettings& settings, float* output) {
@@ -462,7 +461,6 @@ void beginFilterRender() noexcept {
 
 bool endFilterRender() noexcept {
     --gThreadFilterRenders;
-    // 两个渲染同时结束时，只有让计数清零的那个负责收回进程级设备。
     return gActiveFilterRenders.fetch_sub(1, std::memory_order_acq_rel) == 1;
 }
 
@@ -470,4 +468,4 @@ bool otherFilterRendersActive() noexcept {
     return gActiveFilterRenders.load(std::memory_order_acquire) > gThreadFilterRenders;
 }
 
-} // namespace sony2fuji
+}

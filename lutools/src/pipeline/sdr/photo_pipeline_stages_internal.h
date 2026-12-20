@@ -161,5 +161,5 @@ void applyFusedSpatialTail(
     bool unbounded = false
 );
 
-} // namespace pipeline_stages_detail
-} // namespace sony2fuji
+}
+}

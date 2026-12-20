@@ -23,8 +23,6 @@ constexpr size_t kMaxLanes = 64;
 
 template <class D, class V>
 HWY_INLINE V FastAccurateExp2(D d, V x) {
-    // 1-ULP SIMD exp2(x) over [-126, 128) using extended-precision ln(2) split,
-    // preserving overflow (+Inf for x >= 128), underflow (0 for x < -126), and NaN.
     const auto kMinExp = hn::Set(d, -126.0f);
     const auto kMaxSafeExp = hn::Set(d, 127.9f);
     const auto kOverflowExp = hn::Set(d, 128.0f);
@@ -64,7 +62,6 @@ HWY_INLINE V FastAccurateExp2(D d, V x) {
 
 template <class D, class V>
 HWY_INLINE V LuminanceVec(D d, V r, V g, V b) {
-    // Non-FMA left-to-right addition matching `(.2126f * r + .7152f * g) + .0722f * b`.
     const auto kR = hn::Set(d, 0.2126f);
     const auto kG = hn::Set(d, 0.7152f);
     const auto kB = hn::Set(d, 0.0722f);
@@ -109,7 +106,6 @@ HWY_INLINE hn::VFromD<hn::Rebind<uint8_t, D>> SrgbFloatToUInt8Vec(D d, V value) 
     const auto vInv24 = hn::Set(d, 1.0f / 2.4f);
     const auto v255 = hn::Set(d, 255.0f);
 
-    // Clamp NaN/<=0 to 0 and >=1 to 1 (`Gt(NaN, 0)` is false -> becomes 0).
     const auto clamped = hn::IfThenElse(hn::Gt(value, vZero), hn::Min(value, vOne), vZero);
     const auto low = hn::Mul(clamped, v1292);
     const auto safeLin = hn::Max(clamped, vKnee);
@@ -790,7 +786,7 @@ void EncodeSdrRowRgb8Impl(const RGB* src, uint8_t* dstRgb8, int width) {
     }
 }
 
-} // namespace sony2fuji::hdr_hwy::HWY_NAMESPACE
+}
 HWY_AFTER_NAMESPACE();
 
 #if HWY_ONCE
@@ -902,5 +898,5 @@ void encodeSdrRowRgb8(const RGB* src, uint8_t* dstRgb8, int width) noexcept {
     HWY_DYNAMIC_DISPATCH(EncodeSdrRowRgb8Impl)(src, dstRgb8, width);
 }
 
-} // namespace sony2fuji::hdr_hwy
+}
 #endif

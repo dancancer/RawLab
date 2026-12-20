@@ -34,12 +34,10 @@ struct SharpenBuffer final : public sony2fuji::FilterBuffer {
     id<MTLBuffer> mtlBuffer = nil;
 };
 
-// context() 第一次调用会创建 Metal 设备并编译着色器；空闲回收只处理已经用过的上下文。
 std::atomic<bool> contextUsed{false};
 
 Context& context() {
     contextUsed.store(true, std::memory_order_release);
-    // Process-lifetime GPU singleton: skip __cxa_atexit teardown racing background queues.
     static auto* const valuePtr = new Context();
     Context& value = *valuePtr;
     static std::once_flag once;
@@ -199,7 +197,7 @@ bool filter(const float* rgb, const float* luma, const float* residual, const fl
     std::memcpy(output, values, 3 * bytes);
     return true;
 }
-} // namespace
+}
 
 namespace sony2fuji {
 bool metalNoiseAwareSharpen(const float* rgb, const float* luma, const float* residual,

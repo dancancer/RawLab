@@ -52,7 +52,7 @@ bool mapAnalogBandedError(RenderStatus st, const char* stageName, GpuRenderOutco
     return false;
 }
 
-} // namespace
+}
 
 void D3D11PhotoRenderer::Impl::applyDehazeBanded(
     ImageData& img, const RenderParams& params, uint32_t bpw, uint32_t bph, int diagSrcW, int diagSrcH) {
@@ -153,7 +153,6 @@ bool D3D11PhotoRenderer::Impl::runPartialResidentPreLook(
     const uint32_t stageMode = setup.earlyResize ? 0u : 4u;
     const uint32_t analogPurpose = (params.intent == RenderIntent::Preview)
         ? RAWLAB_ANALOG_PURPOSE_PREVIEW : RAWLAB_ANALOG_PURPOSE_EXPORT;
-    // RAII 守卫：无论正常完成、扩散报错返回还是取消/异常抛出，退出前段作用域立即释放全部整幅前段显存。
     struct PreLookGuard {
         Impl& impl;
         ~PreLookGuard() noexcept {
@@ -229,7 +228,6 @@ bool D3D11PhotoRenderer::Impl::renderPartialResidentPath(
     releaseTransientAnalysisAndProxyBuffers();
     const size_t workBytes = setup.processingCount * sizeof(RGB);
     if (processing[0].bytes > workBytes) processing[0] = {};
-    // runStage2BandedInto 期间同时占用 tileSource + bandOut，先释放 processing[1] 避免叠加旧槽。
     processing[1] = {};
     if (localMaskWork0.bytes > workBytes) localMaskWork0 = {};
     if (localMaskWork1.bytes > workBytes) localMaskWork1 = {};
@@ -263,7 +261,7 @@ bool D3D11PhotoRenderer::Impl::renderPartialResidentPath(
             const auto st = runAnalogFilmD3d11(
                 device.Get(), context.Get(), analogLinear.srv.Get(), analogDisplay.uav.Get(),
                 static_cast<int>(pw), static_cast<int>(ph), diagSrcW, diagSrcH, params.roiMap,
-                params.analog, params.displayInput, analogPurpose, /*seed=*/0u);
+                params.analog, params.displayInput, analogPurpose, 0u);
             if (!mapAnalogBandedError(st, "Direct3D 11 RawLab Analog film emulation failed", outcome)) {
                 OutputDebugStringA(outcome.message.c_str());
                 return false;
@@ -428,7 +426,7 @@ bool D3D11PhotoRenderer::Impl::runBandedPreLookStages(
             const auto st = runAnalogFilmD3d11(
                 device.Get(), context.Get(), analogLinear.srv.Get(), analogDisplay.uav.Get(),
                 static_cast<int>(bpw), static_cast<int>(bph), diagSrcW, diagSrcH, params.roiMap,
-                params.analog, params.displayInput, analogPurpose, /*seed=*/0u);
+                params.analog, params.displayInput, analogPurpose, 0u);
             if (!mapAnalogBandedError(st, "Direct3D 11 RawLab Analog film emulation failed", outcome)) {
                 OutputDebugStringA(outcome.message.c_str());
                 return false;
@@ -517,7 +515,7 @@ bool D3D11PhotoRenderer::Impl::runBandedNativeAnalogStages(
             const auto st = runAnalogFilmD3d11(
                 device.Get(), context.Get(), analogLinear.srv.Get(), analogDisplay.uav.Get(),
                 static_cast<int>(bpw), static_cast<int>(bph), diagSrcW, diagSrcH, params.roiMap,
-                params.analog, params.displayInput, analogPurpose, /*seed=*/0u);
+                params.analog, params.displayInput, analogPurpose, 0u);
             if (!mapAnalogBandedError(st, "Direct3D 11 RawLab Analog film emulation failed", outcome)) {
                 OutputDebugStringA(outcome.message.c_str());
                 return false;
@@ -656,4 +654,4 @@ bool D3D11PhotoRenderer::Impl::renderBandedPath(
     return true;
 }
 
-} // namespace sony2fuji
+}

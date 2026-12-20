@@ -55,15 +55,10 @@ bool validateLayouts(const std::vector<StructLayout>& structs) {
     return true;
 }
 
-} // namespace
+}
 
 int main() {
-    // Ordering contract for byte-identical regeneration:
-    // 1. Complete structs from sony2fuji_c.h in header declaration order.
-    // 2. Complete structs from sony2fuji_hdr.h in header declaration order.
-    // 3. Fields within each struct in C declaration order.
     const std::vector<StructLayout> structs = {
-        // lutools/include/sony2fuji/ffi/sony2fuji_c.h
         {
             "sony2fuji_blob",
             sizeof(sony2fuji_blob),
@@ -1254,7 +1249,6 @@ int main() {
             },
         },
 
-        // lutools/include/sony2fuji/ffi/sony2fuji_hdr.h
         {
             "sony2fuji_hdr_diagnostic_v1",
             sizeof(sony2fuji_hdr_diagnostic_v1),

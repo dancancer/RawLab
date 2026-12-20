@@ -119,7 +119,7 @@ cv::Mat filterCpu(const cv::Mat& source, const cv::Mat& luma, const cv::Mat& res
     }
     return result;
 }
-} // namespace
+}
 #endif
 
 namespace sony2fuji {
@@ -173,7 +173,6 @@ ErrorCode applyNoiseAwareSharpen(ImageData& image, float amount, NoiseAwareSharp
         cv::Mat noise;
         cv::resize(sigma.mul(sigma), noise, source.size(), 0, 0, cv::INTER_LINEAR);
         cv::Mat destination(image.height, image.width, CV_32FC3, output.pixels.data());
-        // 空间依赖最多 8 像素；只分块滤波，MAD 及噪声插值始终按整幅图计算。
         constexpr int tile = 768, halo = 8;
         for (int y = 0; y < image.height; y += tile) for (int x = 0; x < image.width; x += tile) {
             const cv::Rect center(x, y, std::min(tile, image.width - x), std::min(tile, image.height - y));

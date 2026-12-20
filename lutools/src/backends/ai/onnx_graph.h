@@ -19,7 +19,6 @@ struct GraphSignature {
 };
 GraphSignature graphSignature(GraphKind kind, int tileSize);
 
-// 会话由后台任务单线程持有；只接受固定协议中的图。
 class OnnxGraph {
 public:
     static constexpr int kRingSlots = 4;
@@ -40,4 +39,4 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace sony2fuji::ai
+}

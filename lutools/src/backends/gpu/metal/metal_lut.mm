@@ -46,12 +46,10 @@ bool initContext(MetalContext& context) {
 }
 
 MetalContext* getMetalContext() {
-    // Process-lifetime GPU singleton: skip __cxa_atexit teardown racing background queues.
     static auto* const contextPtr = new MetalContext();
     static auto* const mutexPtr = new std::mutex();
     MetalContext& context = *contextPtr;
     std::lock_guard<std::mutex> lock(*mutexPtr);
-    // 失败不缓存比 TTL 少一套计时状态；只发布完整上下文，失败的 ARC 资源随候选对象释放。
     if (!context.ready) {
         MetalContext candidate;
         if (!initContext(candidate)) {
@@ -92,7 +90,6 @@ id<MTLTexture> createLutTexture(MetalContext& context, const sony2fuji::LUT3D& l
     return texture;
 }
 
-// 与 GLES 路径一致的瓦片大小：GPU 暂存缓冲上限固定，不随整幅尺寸膨胀。
 constexpr size_t kLutTileBytes = 16ull * 1024 * 1024;
 
 id<MTLBuffer> createParamsBuffer(MetalContext& context, uint32_t pixel_count, uint32_t lut_size) {
@@ -176,10 +173,6 @@ bool applyLutMetalPixels(
                 if (!lut_texture) {
                     return false;
                 }
-                // 与 GLES 路径一致的瓦片大小（并受设备 maxBufferLength 约束）：上传/回写
-                // 仍是两次整幅 memcpy，但 GPU 暂存峰值从整幅（可达数百 MiB）降到固定瓦片。
-                // 每个瓦片只有在计算成功后才回写；completedPixels 报告已完整提交的像素数，
-                // 供 Auto 回退只补未提交尾部，失败调用方也不会对未提交像素读到半截结果。
                 const size_t tile_pixels = std::min({
                     pixel_count,
                     kLutTileBytes / sizeof(RGB),

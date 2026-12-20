@@ -133,4 +133,4 @@ size_t Pipeline::metalWorkspaceBytes() const noexcept {
 #endif
 }
 
-} // namespace sony2fuji
+}

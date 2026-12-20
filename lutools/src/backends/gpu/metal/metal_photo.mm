@@ -188,7 +188,6 @@ bool setupBufferSizesAndTier(PhotoRenderState& state) {
         ? static_cast<uint64_t>(state.workBytes) * 2u : static_cast<uint64_t>(state.budget);
     state.localReport.budgetBytes = static_cast<uint64_t>(state.budget);
 #endif
-    // 非常驻时前段线性阶段（污点修复、局部蒙版）走 T2 主机分带（见 runPreLookBanded）。
     if (!state.fullResident && state.surfaceTexture != nil) {
         return state.failWith(GpuFailureKind::Unsupported,
             GpuBackendFault::UnsupportedCapability,
@@ -197,7 +196,7 @@ bool setupBufferSizesAndTier(PhotoRenderState& state) {
     return true;
 }
 
-} // namespace
+}
 
 bool preparePhotoRenderState(PhotoRenderState& state) {
     return validateAndInitPipelines(state) &&
@@ -207,7 +206,7 @@ bool preparePhotoRenderState(PhotoRenderState& state) {
         setupBufferSizesAndTier(state);
 }
 
-} // namespace sony2fuji::metal_photo
+}
 
 namespace sony2fuji {
 
@@ -409,8 +408,6 @@ bool renderPhotoMetal(
                 result = metal_photo::renderPhotoMetalImpl(
                     GpuSourceSpan::fromImageData(input), inputSpace, params, targetWidth, targetHeight, output, outcome);
             } catch (const ProcessingCancelled&) {
-                // 取消不是渲染失败：在 catch(...) 之前原样重抛（对齐 gles_photo 的先例），
-                // 否则 Auto 会把它当成 GPU 失败静默回退 CPU 重跑整张图。
                 throw;
             } catch (const std::bad_alloc&) {
                 throw;
@@ -495,7 +492,7 @@ PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t width, uint32_t height
     }
 }
 
-} // namespace sony2fuji
+}
 
 #else
 
@@ -542,6 +539,6 @@ PhotoGpuCapabilities queryMetalPhotoCapabilities(uint32_t, uint32_t, uint32_t) n
     return {};
 }
 
-} // namespace sony2fuji
+}
 
 #endif

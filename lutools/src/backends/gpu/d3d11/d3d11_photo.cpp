@@ -130,7 +130,7 @@ bool openSharedPhotoSurface(
     return true;
 }
 
-} // namespace
+}
 
 void D3D11PhotoRenderer::Impl::prepareShaderParams(
     const GpuSourceSpan& input, ColorSpace inputSpace, const RenderParams& params,
@@ -647,4 +647,4 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
     }
 }
 
-} // namespace sony2fuji
+}

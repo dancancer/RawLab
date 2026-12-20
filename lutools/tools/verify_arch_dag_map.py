@@ -60,7 +60,6 @@ INCLUDE_RE = re.compile(r'^\s*#\s*include\s*"([^"]+)"')
 COMMENT_BLOCK_RE = re.compile(r"/\*[\s\S]*?\*/")
 STRING_OR_COMMENT_LINE_RE = re.compile(r"//[^\n]*")
 
-# Transitional baseline edges retired in PR-6A (must remain empty).
 TRANSITIONAL_BASELINE_EXCEPTIONS: dict[tuple[str, str], str] = {}
 
 
@@ -180,7 +179,6 @@ def run_verification(strict: bool = False) -> dict:
     if missing_on_disk:
         bijection_errors.append(f"Mapped files missing from disk ({len(missing_on_disk)}): {missing_on_disk}")
 
-    # Only check includes when bijection for mapped files holds cleanly on disk
     resolved_edges = 0
     dag_ok_edges = 0
     transitional_edges: list[dict] = []

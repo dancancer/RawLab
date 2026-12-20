@@ -61,7 +61,7 @@ D3DGeomCanvas buildD3DGeomCanvas(uint32_t srcW, uint32_t srcH, const GeometryOpt
     return res;
 }
 
-} // namespace d3d11_detail
+}
 
 void D3D11PhotoRenderer::Impl::dispatchFilterRgb(
     FilterParams fp, Buffer& srcRgb, Buffer* srcFloatB, Buffer& dstRgb) {
@@ -633,4 +633,4 @@ void D3D11PhotoRenderer::Impl::runGeometryResident(Buffer& srcBuf, Buffer& dstBu
     checked(d3d11DeviceStatus(*device.Get()));
 }
 
-} // namespace sony2fuji
+}

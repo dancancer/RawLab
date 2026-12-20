@@ -27,7 +27,6 @@ struct PreparedDenoise {
     bool isSceneRGB() const { return !scene.values.empty(); }
 };
 
-// 与渲染 session 一样由一个工作线程持有。跨 session 只共享原子完成的磁盘缓存。
 class AISession {
 public:
     explicit AISession(std::function<std::string(Backend)> runtimeVersion = {})
@@ -60,7 +59,8 @@ private:
     PreparedDenoise loadPreparedResult(const std::string& path, const RAWProcessOptions& options,
                                        const RAWBayerSource* metadata, const std::string& sourceIdentity,
                                        std::string& resolvedKey);
-    void ensurePackage();
+    void ensureModelPackage();
+    void ensureRuntimeIdentity();
     std::string runtimeVersion(bool refreshDevice = false);
     std::string packageStamp() const;
     std::string modelDirectory_, cacheDirectory_, stamp_, runtimeDigest_, runtimeIdentity_, loadedKey_;
@@ -75,4 +75,4 @@ private:
     PreparedDenoise loaded_;
     size_t trackedResidentBytes_ = 0;
 };
-} // namespace sony2fuji::ai
+}

@@ -34,16 +34,10 @@ from export import RawHead, RgbHead, load_model as load_dualdn_model, sha256
 from export_restormer import load_model as load_restormer_model
 
 
-# ---------------------------------------------------------------------------
-# Algebraically exact graph rewrites for Restormer / DualDn
-# ---------------------------------------------------------------------------
 
 class FastBiasFreeLN(nn.Module):
-    """Pure-NCHW BiasFree LayerNorm: exact match to Restormer BiasFree_LayerNorm.
-
-    NOTE: Restormer's BiasFree_LayerNorm computes var(-1, unbiased=False) and
-    divides x (NOT x - mu) by sqrt(var + 1e-5) * weight.
-    """
+    # NOTE: Restormer's BiasFree_LayerNorm computes var(-1, unbiased=False) and
+    # divides x (NOT x - mu) by sqrt(var + 1e-5) * weight.
 
     def __init__(self, orig_ln: nn.Module) -> None:
         super().__init__()
@@ -58,7 +52,6 @@ class FastBiasFreeLN(nn.Module):
 
 
 class FastGDFN(nn.Module):
-    """Split-channel GDFN: halves peak activation tensor size (680ch -> 2x340ch)."""
 
     def __init__(self, orig_ffn: nn.Module) -> None:
         super().__init__()
@@ -94,9 +87,6 @@ def patch_restormer_inplace(module: nn.Module) -> None:
             patch_restormer_inplace(child)
 
 
-# ---------------------------------------------------------------------------
-# Official Megvii NAFNet architecture (MIT License, pure-NCHW for CoreML/ORT)
-# ---------------------------------------------------------------------------
 
 class LayerNorm2d(nn.Module):
     def __init__(self, channels: int, eps: float = 1e-6) -> None:
@@ -218,9 +208,6 @@ def load_nafnet_model(weights_path: Path, width: int) -> NAFNet:
     return model
 
 
-# ---------------------------------------------------------------------------
-# Export & Parity Helpers
-# ---------------------------------------------------------------------------
 
 def dir_files_manifest(directory: Path) -> dict:
     files = []
@@ -340,9 +327,6 @@ def export_one_graph(
     return record
 
 
-# ---------------------------------------------------------------------------
-# Target Builders
-# ---------------------------------------------------------------------------
 
 def export_dualdn_opt(size: int, out_root: Path, dualdn_src: Path, dualdn_weights: Path, export_onnx: bool) -> None:
     dest = out_root / f"dualdn_opt_fp16_{size}"
@@ -352,7 +336,6 @@ def export_dualdn_opt(size: int, out_root: Path, dualdn_src: Path, dualdn_weight
     raw_head = RawHead(model).eval()
     rgb_head = RgbHead(model).eval()
 
-    # Verify exact FP32 rewrite equivalence before patching
     g = torch.Generator().manual_seed(20261212)
     x_raw_chk = torch.rand((1, 4, 128, 128), generator=g) * 0.8 + 0.01
     k_chk, b_chk = torch.tensor([1.824e-3]), torch.tensor([5.15e-6])
@@ -494,8 +477,6 @@ def export_nafnet_opt(width: int, size: int, out_root: Path, weights_path: Path,
     if dest.exists():
         shutil.rmtree(dest)
     model = load_nafnet_model(weights_path, width=width)
-    # Realistic noisy image (smooth gradient + high-contrast box + Gaussian noise)
-    # so wide models (width=64) stay in-distribution and do not saturate FP16 LayerNorm variance.
     yy, xx = np.meshgrid(np.linspace(0.0, 1.0, size, dtype=np.float32),
                          np.linspace(0.0, 1.0, size, dtype=np.float32), indexing="ij")
     clean = np.stack([0.2 + 0.4 * xx, 0.3 + 0.3 * yy, 0.25 + 0.25 * (xx + yy) * 0.5], axis=0)
@@ -565,7 +546,6 @@ def export_v2_package(
     nafnet_weights: Path,
     export_onnx: bool,
 ) -> None:
-    """Export unified Scheme-1 `rawlab-ai-denoise-v2` source package."""
     if dest.exists():
         shutil.rmtree(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -583,12 +563,10 @@ def export_v2_package(
     with tempfile.TemporaryDirectory(prefix=".rawlab-ai-v2-", dir=dest.parent) as td:
         tmp = Path(td)
 
-        # 1. Licenses
         shutil.copyfile(ansel_license_src, tmp / "Ansel-LICENSE.txt")
         shutil.copyfile(dualdn_license_src, tmp / "DualDn-LICENSE.txt")
         (tmp / "NAFNet-LICENSE.txt").write_text(NAFNET_MIT_LICENSE, encoding="utf-8")
 
-        # 2. Ansel MSUNet Large FP16-480 (coarse_bayer 120, coarse_xtrans 80, fine 480)
         ansel_model, _ = load_model_from_anselnn(ansel_weights)
         g_ansel = torch.Generator().manual_seed(20261214)
         x_cb = torch.cat([
@@ -622,7 +600,6 @@ def export_v2_package(
         )
         del ansel_model
 
-        # 3. DualDn RAW-Only FP16-320 (Stage-1 only, NCHW BiasFreeLN + Split GDFN)
         dualdn_model, _ = load_dualdn_model(dualdn_src, dualdn_weights)
         raw_head = RawHead(dualdn_model).eval()
         g_raw = torch.Generator().manual_seed(20261212)
@@ -641,7 +618,6 @@ def export_v2_package(
         )
         del raw_head, dualdn_model
 
-        # 4. NAFNet-SIDD-width32 FP16-512 (Scene RGB / Non-CFA)
         nafnet_model = load_nafnet_model(nafnet_weights, width=32)
         yy, xx = np.meshgrid(np.linspace(0.0, 1.0, 512, dtype=np.float32),
                              np.linspace(0.0, 1.0, 512, dtype=np.float32), indexing="ij")

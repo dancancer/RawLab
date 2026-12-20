@@ -45,7 +45,7 @@ id<MTLBuffer> makePreLookBandBuffer(id<MTLDevice> device, size_t bytes) {
     return buffer;
 }
 
-} // namespace
+}
 
 const char* encodeMetalLocalMaskLayers(
     id<MTLComputeCommandEncoder> encoder,
@@ -589,7 +589,7 @@ bool runPreLookBanded(PhotoRenderState& state, ImageData& work) {
             (__bridge void*)context.device, (__bridge void*)context.queue,
             (__bridge void*)analogLinear, (__bridge void*)analogDisplay,
             work.width, work.height, state.diagSrcW, state.diagSrcH, renderParams.roiMap,
-            renderParams.analog, renderParams.displayInput, state.analogPurpose, /*seed=*/0u);
+            renderParams.analog, renderParams.displayInput, state.analogPurpose, 0u);
         if (!mapAnalogGpuError(state, st, "Metal RawLab Analog film emulation failed")) return false;
         std::memcpy(work.pixels.data(), analogDisplay.contents, state.workBytes);
         if (renderParams.exportColorSpace != ExportColorSpace::sRGB) {
@@ -600,6 +600,6 @@ bool runPreLookBanded(PhotoRenderState& state, ImageData& work) {
     return runBands(state, GpuSourceSpan::fromImageData(work), work, false, kStageBaseLook);
 }
 
-} // namespace sony2fuji::metal_photo
+}
 
-#endif // __APPLE__
+#endif

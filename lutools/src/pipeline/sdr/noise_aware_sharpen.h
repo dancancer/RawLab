@@ -15,9 +15,7 @@ struct NoiseAwareSharpenDiagnostics {
 };
 
 bool noiseAwareSharpenAvailable();
-// 内部实验入口，不接入现有锐化参数。正强度先裁至 SDR，0 保留原始浮点值。
-// amount 属于 [0, 2]，是受限端点的线性混合；失败不修改 image。
 ErrorCode applyNoiseAwareSharpen(ImageData& image, float amount,
     NoiseAwareSharpenDiagnostics* diagnostics = nullptr, GpuMode gpuMode = GpuMode::Off);
 
-} // namespace sony2fuji
+}

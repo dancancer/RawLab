@@ -50,7 +50,7 @@ void buildSpotHealBandAuxSlice(
     }
 }
 
-} // namespace
+}
 
 void D3D11PhotoRenderer::Impl::ensureStagingBytes(size_t bytes) {
     if (stagingBytes >= bytes) return;
@@ -97,7 +97,6 @@ void D3D11PhotoRenderer::Impl::setLut(const std::shared_ptr<LUT3D>& lut) {
     std::vector<RGB> values;
     values.reserve(static_cast<size_t>(n) * n * n);
     for (int b = 0; b < n; ++b) for (int g = 0; g < n; ++g) for (int r = 0; r < n; ++r) values.push_back(lut->getValue(r, g, b));
-    // 分配失败时设备仍可复用，但旧 LUT 缓冲可能已释放，缓存标识也必须失效。
     cachedLut.reset();
     allocate(film, values.size(), false);
     write(film, values.data(), values.size());
@@ -156,8 +155,6 @@ bool D3D11PhotoRenderer::Impl::hasDcpInvalid() {
 void D3D11PhotoRenderer::Impl::dispatch(Buffer& input, Buffer& output, Parameters params, uint32_t stage,
     uint32_t sw, uint32_t sh, uint32_t dw, uint32_t dh,
     uint32_t sourceRow, uint32_t outputRow, uint32_t rows, uint32_t evalPhase) {
-    // 阶段边界即安全边界（对齐 gles_photo）：每次 GPU 提交前轮询一次，取消时上一阶段的
-    // 结果仍在临时缓冲，output 直到末尾 read 才发布，重抛不会留下半成品。
     checkProcessingCancellation();
     if (!rows) rows = dh;
     allocate(output, static_cast<size_t>(dw) * rows, true);
@@ -195,7 +192,6 @@ void D3D11PhotoRenderer::Impl::readRange(Buffer& buffer, size_t offsetPixels, RG
 }
 
 void D3D11PhotoRenderer::Impl::read(Buffer& buffer, RGB* output, size_t count) {
-    // 读回同样是阶段边界：取消时不启动这次 CPU 拷贝，output 保持未发布。
     readRange(buffer, 0u, output, count);
 }
 
@@ -517,4 +513,4 @@ void D3D11PhotoRenderer::Impl::runSpotHealBanded(
     }
 }
 
-} // namespace sony2fuji
+}

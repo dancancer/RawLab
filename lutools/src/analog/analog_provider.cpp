@@ -428,7 +428,7 @@ int32_t filmGlesCb(void*, const rawlab_analog_gles_view_v1* view, const rawlab_a
 }
 #endif
 
-} // namespace
+}
 
 void decodeDiffusionFlags(uint32_t packed, uint32_t version, DiffusionRecord& rec) noexcept {
     rec.flags = packed & 0x00FFFFFFu;
@@ -626,7 +626,7 @@ inline const char* resolveLegacyDiffusionPreset(uint64_t h) noexcept {
     }
 }
 
-} // namespace
+}
 
 const DiffusionRecord* AssetStore::findDiffusion(const std::string& family, const std::string& preset) const noexcept {
     for (const auto& r : diffusionPresets) {
@@ -689,7 +689,7 @@ inline void rowNormalizeOrIdentity(double m[3][3]) noexcept {
     }
 }
 
-} // namespace
+}
 
 NegativeScanKernelParams buildNegativeScanKernelParams(
     const StockEntry& stock,
@@ -702,7 +702,6 @@ NegativeScanKernelParams buildNegativeScanKernelParams(
     out.isMonochrome = stock.isMonochrome;
     out.autoWbSmallerCast = (scan.autoWb == ScanAutoWbMode::SmallerCast);
 
-    // Resolve 41-band film spectra and calibrated Smooth Dual-Slope Cineon anchors.
     std::array<float, kScanGridCount> dMin{}, dyeY{}, dyeM{}, dyeC{};
     std::array<float, 3> grayDyesRgb{
         stock.isMonochrome ? 0.55f : 0.85f,
@@ -751,7 +750,6 @@ NegativeScanKernelParams buildNegativeScanKernelParams(
                 dyeC[i] = 0.95f * std::exp(-0.5f * ((lam - 655.0f) / 40.0f) * ((lam - 655.0f) / 40.0f));
             }
         }
-        // On-the-fly fallback for legacy v3 or A4-only packs without f[77..255] populated.
         const bool lutOk = (stockLut != nullptr && stockLut->size >= 2 &&
                             stockLut->rgb.size() >= static_cast<size_t>(stockLut->size) *
                                 static_cast<size_t>(stockLut->size) * static_cast<size_t>(stockLut->size) * 3u);
@@ -873,7 +871,6 @@ NegativeScanKernelParams buildNegativeScanKernelParams(
             jCur[k][1] = (evalBandDensity(curW[k], gC, gM + eps, gY) - evalBandDensity(curW[k], gC, gM - eps, gY)) / (2.0 * eps);
             jCur[k][2] = (evalBandDensity(curW[k], gC, gM, gY + eps) - evalBandDensity(curW[k], gC, gM, gY - eps)) / (2.0 * eps);
         }
-        // Luminance-neutral wavelength balance shift so narrow/broad FWHM preserves 18% mid-gray brightness.
         const float dShiftLuma = 0.2126f * dShift[0] + 0.7152f * dShift[1] + 0.0722f * dShift[2];
         for (int k = 0; k < 3; ++k) dShift[k] -= dShiftLuma;
 
@@ -1073,7 +1070,7 @@ const AssetStore* loadAssetStore() {
     return nullptr;
 }
 
-} // namespace rawlab::analog
+}
 
 extern "C" void rawlab_analog_set_assets_dir(const char* dir) {
     std::lock_guard<std::mutex> lock(rawlab::analog::customAssetsDirMutex());

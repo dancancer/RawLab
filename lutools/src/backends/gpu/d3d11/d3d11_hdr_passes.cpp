@@ -528,7 +528,7 @@ void runD3D11PlanePipelineResident(
     ctx.context->Flush();
 }
 
-} // namespace
+}
 
 void runD3D11DetailPasses(
     D3D11HdrContext& ctx,
@@ -605,6 +605,6 @@ void runD3D11PlanePipeline(
         ctx, srcPlane, reusableDstPlane, options, plan, lutBuf, outEditedHeadroom, outPlane);
 }
 
-} // namespace sony2fuji::hdr::detail
+}
 
-#endif // SONY2FUJI_ENABLE_D3D11
+#endif

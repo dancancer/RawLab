@@ -30,7 +30,6 @@ struct LUTCacheState {
 };
 
 LUTCacheState& lutCacheState() {
-    // Process-lifetime GPU texture cache: skip __cxa_atexit teardown racing background queues.
     static auto* const state = new LUTCacheState();
     return *state;
 }
@@ -41,7 +40,6 @@ struct DcpCacheState {
 };
 
 DcpCacheState& dcpCacheState() {
-    // Process-lifetime GPU buffer cache: skip __cxa_atexit teardown racing background queues.
     static auto* const state = new DcpCacheState();
     return *state;
 }
@@ -243,7 +241,7 @@ bool runFilmOpticsProxyBuild(
     return true;
 }
 
-} // namespace
+}
 
 id<MTLBuffer> makeBuffer(id<MTLDevice> device, size_t length) {
     if (length == 0 || length > std::numeric_limits<NSUInteger>::max()) return nil;
@@ -682,6 +680,6 @@ bool finalizeResidentOutput(
     return true;
 }
 
-} // namespace sony2fuji::metal_photo
+}
 
-#endif // __APPLE__
+#endif

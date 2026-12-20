@@ -62,7 +62,7 @@ enum class GpuFallbackReason : int32_t {
     DeviceError = 12,
     FilterError = 13,
     UnsupportedCapability = 14,
-    VramBudget = 15  // 没有放得下的 GPU 执行层级（含运行期设备显存不足、降级重试用尽）
+    VramBudget = 15
 };
 
 enum class LookFormat : int32_t {
@@ -174,7 +174,6 @@ public:
         uint32_t count
     );
 
-    // Atomic edit-state application (replaces all edit-state fields transactionally)
     RenderStatus applyParams(const char* recipeJson);
     RenderStatus applyParams(const CanonicalSdrRecipe& recipe);
     RenderStatus applyEditState(const CanonicalEditState& state, bool preserveUnsetAiBlend = false);
@@ -230,7 +229,6 @@ public:
     void didRenderBackend(RenderBackend backend) noexcept;
     UnsupportedReason unsupportedReason() const noexcept;
     GpuFallbackReason gpuFallbackReason() const noexcept;
-    // 最近一次渲染的 GPU 执行层级诊断；只有经过执行计划器的后端（目前是 D3D11）会填写。
     GpuExecutionReport gpuExecutionReport() const noexcept;
     const std::string& gpuError() const noexcept;
     uint64_t rawDecodeCount() const noexcept;
@@ -312,8 +310,6 @@ public:
 
     bool aiEnabled() const noexcept;
     uint8_t aiDenoiseMode() const noexcept;
-    // v4 capture sharpening for this pipeline's renders: processing version 4, raw_detail on and AI denoise off.
-    // The single predicate for the decode options of AI preparation and of rendering and for the decode cache key.
     bool captureSharpeningActive() const noexcept;
     RenderStatus setAiDevice(const char* deviceId);
     std::string aiDiagnosticsJson() const;
@@ -476,7 +472,6 @@ private:
         ImageData* outImage = nullptr
     );
 
-    // Cache lifecycle across pipeline_helpers.cpp / pipeline_raw.cpp / pipeline_io.cpp.
     uint64_t computeSourceIdentityKey(const RenderParams& params, ColorSpace cs, bool isLinear) const;
     uint64_t computeGuideAppearanceKey(const RenderParams& params, const RGB& wb, float exposure) const;
     void syncSourceIdentityKey(uint64_t key);
@@ -554,4 +549,4 @@ private:
     std::shared_ptr<PipelineFieldCaches> fieldCaches_;
 };
 
-} // namespace sony2fuji
+}

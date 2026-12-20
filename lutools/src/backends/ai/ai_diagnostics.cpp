@@ -57,7 +57,7 @@ void AIDiagnostics::log(int severity, const std::string& category, const std::st
         std::lock_guard<std::mutex> lock(mutex_);
         if (logs_.size() >= 64) { logs_.pop_front(); ++dropped_; }
         logs_.push_back({severity,category.substr(0,128),std::move(text)});
-    } catch (...) { /* 诊断分配失败不能替换原始 GPU 错误或逃出运行库的 C 回调。 */ }
+    } catch (...) {  }
 }
 void AIDiagnostics::failure(int status, const std::string& error) noexcept {
     try { field("native_status",static_cast<uint64_t>(status)); field("native_error",error); }

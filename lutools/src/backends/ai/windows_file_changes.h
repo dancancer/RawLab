@@ -58,7 +58,6 @@ public:
     bool valid() {
         if (file_.load() == INVALID_HANDLE_VALUE || !pending_) return false;
         if (!directory_) return registered_ && WaitForSingleObject(event_, 0) == WAIT_TIMEOUT;
-        // 同一次查询先消费已有的通知批次；目录持续变化时放弃复用，避免无限轮询。
         for (int batch = 0; batch < 8; ++batch) {
             if (WaitForSingleObject(event_, 0) == WAIT_TIMEOUT) return true;
             DWORD bytes = 0;
@@ -109,7 +108,6 @@ inline std::optional<uint64_t> fileChangeGeneration(const std::filesystem::path&
     struct Entry { std::unique_ptr<FileChangeLease> lease; uint64_t used; };
     static std::mutex mutex;
     static uint64_t generation = 0, access = 0;
-    // 模型文件随进程保留，不与逐张打开的照片争夺租约；照片按最近使用时间淘汰。
     static std::map<std::filesystem::path, Entry> modelLeases, photoLeases;
     std::lock_guard<std::mutex> lock(mutex);
     auto& leases = model ? modelLeases : photoLeases;
@@ -124,7 +122,6 @@ inline std::optional<uint64_t> fileChangeGeneration(const std::filesystem::path&
     }
     auto lease = std::make_unique<FileChangeLease>(path, ++generation);
     if (!lease->valid()) return std::nullopt;
-    // 新文件无法建立租约时保留已有条目，不能让一次失败逐出仍然有效的照片。
     if (found == leases.end() && !model && leases.size() >= 128) {
         const auto oldest = std::min_element(leases.begin(), leases.end(),
             [](const auto& left, const auto& right) { return left.second.used < right.second.used; });

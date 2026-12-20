@@ -4,9 +4,6 @@
 
 namespace sony2fuji::hdr::detail {
 
-// Shared stage drivers: own band iteration, cancellation polling, host slicing, and multi-stage
-// buffer lifecycle so D3D11, GLES, and Metal supply only upload/dispatch/readback callbacks.
-
 template <typename OnInvalid, typename DispatchBand>
 inline bool runHdrBandedSpatial(
     const HdrBandPlan& plan,
@@ -322,4 +319,4 @@ inline bool runHdrBandedPlanePipeline(
     return true;
 }
 
-} // namespace sony2fuji::hdr::detail
+}

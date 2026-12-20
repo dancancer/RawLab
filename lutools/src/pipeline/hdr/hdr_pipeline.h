@@ -26,7 +26,7 @@ namespace sony2fuji {
 class HDRLook;
 struct RAWBayerOverride;
 struct RAWBayerSource;
-} // namespace sony2fuji
+}
 
 namespace sony2fuji::hdr {
 
@@ -87,7 +87,6 @@ struct OwnedPairRecord {
     uint32_t sourceHeadroomKind = kHdrHeadroomUnknown;
     ExportSourceMetadata meta;
     PairSnapshot published;
-    // Lazy camera-RAW SDR materialization (immutable once populated; never alters `published`).
     mutable std::mutex sdrMutex;
     mutable ImageData materializedSdr;
     mutable float materializedSdrHeadroom = 0.0f;
@@ -136,7 +135,6 @@ void exportImagePairHEIF(const HDRImagePair& pixels, const ExportSourceMetadata&
 void exportImagePairSDR(const HDRImagePair& pixels, const ExportSourceMetadata& meta,
                         const HDRSdrExportConfig& config, const char* targetFile);
 
-// Single-plane render-and-export helpers: never retain edited HDR and SDR full-size planes simultaneously.
 void renderAndExportJPEG(const HDRImagePair& source, const ExportSourceMetadata& meta,
                          const HDRRenderOptions& options, const HDRExportConfig& config,
                          const char* targetFile, float* outEditedHeadroom = nullptr);
@@ -263,4 +261,4 @@ TiledExportOutput exportTiledStream(const TiledSourceInput& input, const char* s
                                     const char* temporaryRoot, const char* targetFile);
 #endif
 
-} // namespace sony2fuji::hdr
+}

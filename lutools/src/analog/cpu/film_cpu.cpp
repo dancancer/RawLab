@@ -74,7 +74,6 @@ inline Vec3 sampleUvExposureTable(
     const float qr = bilerp(c00.r, c10.r, c01.r, c11.r);
     const float qg = bilerp(c00.g, c10.g, c01.g, c11.g);
     const float qb = bilerp(c00.b, c10.b, c01.b, c11.b);
-    // Exact runtime D65 smooth neutral anchor (sigma = 0.0025) prevents 192x192 bilinear drift on neutral grays.
     const float du = u - 0.19783001f;
     const float dv = v - 0.46831999f;
     const float neutralBlend = std::exp(-(du * du + dv * dv) * (1.0f / (0.0025f * 0.0025f)));
@@ -144,8 +143,6 @@ inline Vec3 sampleHalfBilinear(
     const std::vector<float>& halfBuf,
     int hw,
     int hh,
-    int /*fullW*/,
-    int /*fullH*/,
     int x,
     int y
 ) noexcept {
@@ -256,13 +253,12 @@ void applyHalfResDirInhibition(
     const float w0 = interlayer[0];
     const float wCross = 0.35f * (interlayer[1] + interlayer[2]);
 
-    // Pass 1: Jacobi step on half-res blurred local inhibitor
     downsampleHalfRepeated(densRgb, w, h, halfTmp, halfSrc);
     blurSeparableRgb(halfSrc.data(), halfBlur.data(), hw, hh, halfSigmaPx, EdgeMode::Repeated);
     parallelRows(h, [&](int y0, int y1) {
         for (int y = y0; y < y1; ++y) {
             for (int x = 0; x < w; ++x) {
-                const Vec3 b = sampleHalfBilinear(halfBlur, hw, hh, w, h, x, y);
+                const Vec3 b = sampleHalfBilinear(halfBlur, hw, hh, x, y);
                 const size_t idx = (static_cast<size_t>(y) * w + x) * 3u;
                 const float dr = densRgb[idx + 0] - b.r;
                 const float dg = densRgb[idx + 1] - b.g;
@@ -274,13 +270,12 @@ void applyHalfResDirInhibition(
         }
     });
 
-    // Pass 2: Second-order refinement from D1
     downsampleHalfRepeated(d1, w, h, halfTmp, halfSrc);
     blurSeparableRgb(halfSrc.data(), halfBlur.data(), hw, hh, std::max(0.5f, halfSigmaPx * 0.7f), EdgeMode::Repeated);
     parallelRows(h, [&](int y0, int y1) {
         for (int y = y0; y < y1; ++y) {
             for (int x = 0; x < w; ++x) {
-                const Vec3 b = sampleHalfBilinear(halfBlur, hw, hh, w, h, x, y);
+                const Vec3 b = sampleHalfBilinear(halfBlur, hw, hh, x, y);
                 const size_t idx = (static_cast<size_t>(y) * w + x) * 3u;
                 const float dr = d1[idx + 0] - b.r;
                 const float dg = d1[idx + 1] - b.g;
@@ -316,7 +311,6 @@ inline float decodeSceneEvU8(uint8_t q) noexcept {
     return -7.0f + (static_cast<float>(q) * (12.0f / 255.0f));
 }
 
-// Pure-integer deterministic PCG3D dye-cloud grain (CPU/GPU bit-exact family)
 inline std::array<uint32_t, 3> pcg3d(uint32_t x, uint32_t y, uint32_t z) noexcept {
     x = x * 1664525u + 1013904223u;
     y = y * 1664525u + 1013904223u;
@@ -420,7 +414,6 @@ void applyLinearEmulsionHalation(
     const int ch = (h + div - 1) / div;
     lastHalationCanvasMaxDimStorage().store(std::max(cw, ch), std::memory_order_relaxed);
 
-    // Direct full-res pierce reduction into <=2048px unified spatial canvas (matching GPU PierceToCanvas).
     std::vector<float> canvas(static_cast<size_t>(cw) * static_cast<size_t>(ch) * 3u, 0.0f);
     parallelRows(ch, [&](int cy0, int cy1) {
         for (int cy = cy0; cy < cy1; ++cy) {
@@ -537,7 +530,6 @@ void applyChemicalAcutance(std::vector<float>& densRgb, int w, int h, float amou
     for (size_t i = 0; i < densRgb.size(); ++i) hi[i] = densRgb[i] - blurred[i];
 
     if (ringing > 1e-4f && w > 1 && h > 1) {
-        // Half-resolution ringing blur matching Metal/D3D11/GLES 1:1.
         const int hw = std::max(1, (w + 1) / 2);
         const int hh = std::max(1, (h + 1) / 2);
         std::vector<float> halfTmp(static_cast<size_t>(hw) * h * 3u);
@@ -548,7 +540,7 @@ void applyChemicalAcutance(std::vector<float>& densRgb, int w, int h, float amou
         parallelRows(h, [&](int y0, int y1) {
             for (int y = y0; y < y1; ++y) {
                 for (int x = 0; x < w; ++x) {
-                    const Vec3 hb = sampleHalfBilinear(halfBlur, hw, hh, w, h, x, y);
+                    const Vec3 hb = sampleHalfBilinear(halfBlur, hw, hh, x, y);
                     const size_t idx = (static_cast<size_t>(y) * w + x) * 3u;
                     hi[idx + 0] += ringing * (hi[idx + 0] - hb.r);
                     hi[idx + 1] += ringing * (hi[idx + 1] - hb.g);
@@ -566,7 +558,7 @@ void applyChemicalAcutance(std::vector<float>& densRgb, int w, int h, float amou
     }
 }
 
-} // namespace
+}
 
 int32_t runFilmCpuImpl(
     const rawlab_analog_linear_view_v1* linearIn,
@@ -763,7 +755,6 @@ int32_t runFilmCpuImpl(
                     const float tr = fine.r * fEff + clump.r * cEff;
                     const float tg = fine.g * fEff + clump.g * cEff;
                     const float tb = fine.b * fEff + clump.b * cEff;
-                    // ITU-R BT.601 luma weighting for neutral silver-halide grain component.
                     const float shared = 0.299f * tr + 0.587f * tg + 0.114f * tb;
 
                     const float gr = isMono ? shared : (shared + (tr - shared) * localChroma) * sp.chMul[0];
@@ -912,4 +903,4 @@ int32_t runFilmCpuImpl(
     return RAWLAB_ANALOG_OK;
 }
 
-} // namespace rawlab::analog
+}

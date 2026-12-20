@@ -251,7 +251,7 @@ void populateHdrEffectsParams(const HDRRenderOptions& options, HdrGpuRenderPlan&
     fx.extra[0] = plan.peakLimit;
 }
 
-} // namespace
+}
 
 bool hdrGpuSupportsRenderOptions(const HDRRenderOptions& options, std::string* unsupportedReason) {
     if (options.processingVersion >= kHdrProcessingLookVersion && options.look && options.lookStrength > 0.0f) {
@@ -464,4 +464,4 @@ HdrGpuRenderPlan buildHdrGpuRenderPlan(
     return plan;
 }
 
-} // namespace sony2fuji::hdr
+}

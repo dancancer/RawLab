@@ -278,8 +278,6 @@ class DCPProfile:
         if np.any(camera_white <= 0) or np.any(forward_white <= 0):
             raise ValueError("DCP matrices must map their reference whites to positive channels")
         forward = np.diag((PROPHOTO_TO_XYZ @ np.ones(3)) / forward_white) @ forward
-        # Reconstruct white-relative donor camera values from common XYZ, not target RAW channels.
-        # Normalizing virtual camera values and its WB white by max(camera_white) cancels that scale.
         matrix = (np.linalg.inv(PROPHOTO_TO_XYZ) @ forward @ np.diag(1 / camera_white)
                   @ color @ SRGB_TO_XYZ)
         if not np.all(np.isfinite(matrix)):

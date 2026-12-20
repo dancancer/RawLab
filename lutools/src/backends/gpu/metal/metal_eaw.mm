@@ -81,7 +81,6 @@ EawPipelineSet buildEawPipelines(id<MTLDevice> device, id<MTLCommandQueue> queue
 }
 
 EawPipelineSet& sharedEawPipelines() {
-    // Process-lifetime GPU singleton: skip __cxa_atexit teardown racing background queues.
     static auto* const valuePtr = new EawPipelineSet();
     EawPipelineSet& value = *valuePtr;
     static std::once_flag once;
@@ -428,7 +427,7 @@ private:
     sony2fuji::FilterBufferPool pool_;
 };
 
-} // namespace
+}
 
 namespace sony2fuji {
 
@@ -436,4 +435,4 @@ std::unique_ptr<EawDevice> createMetalEawDevice(void* nativeDevice, void* native
     return std::make_unique<MetalEawDevice>(nativeDevice, nativeQueue);
 }
 
-} // namespace sony2fuji
+}

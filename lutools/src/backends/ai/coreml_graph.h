@@ -2,7 +2,6 @@
 #include "backends/ai/onnx_graph.h"
 
 namespace sony2fuji::ai {
-// RAW/RGB 原生 float32 MLProgram。Core ML 可调度 CPU/GPU；ISP 不经过此类。
 class CoreMLGraph {
 public:
     static constexpr int kRingSlots = 4;

@@ -371,7 +371,6 @@ static int runMain(int argc, char* argv[]) {
             arg == "--takeover" || arg == "--worker" ||
             (i == 1 && (arg == "--recipe" || arg == "--lens-database" || arg == "--print-recipe" || arg == "--input")))
             return runAgentCommands(argc, argv);
-        // Legacy option values may themselves be filenames such as "--json".
         if (arg == "-o" || arg == "--output" || arg == "-l" || arg == "--lut" ||
             arg == "-q" || arg == "--quality" || arg == "--raw-exposure" || arg == "--gpu" ||
             arg == "--exposure" || arg == "--brightness" ||

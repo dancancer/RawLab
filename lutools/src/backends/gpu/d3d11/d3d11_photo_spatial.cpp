@@ -31,7 +31,7 @@ void fillChromaGaussianHalfWeights(float sigma, int radius, float weights[7][4])
     }
 }
 
-} // namespace d3d11_detail
+}
 
 void D3D11PhotoRenderer::Impl::uploadSpField(const std::vector<float>* data) {
     if (data && !data->empty()) {
@@ -574,7 +574,6 @@ void D3D11PhotoRenderer::Impl::dispatchChromaGuidedStrips(
     const D3DChromaGpuParams& cp, size_t guidedBufBytes,
     Buffer& gBuf, Buffer& inAb, Buffer& outDelta,
     uint32_t gW, uint32_t gH, uint32_t radius, uint32_t isCoarse) {
-    // 分条必须装进 guided 暂存：宽图上 16 MiB 不足一条带 halo 的分条时，会越过缓冲末尾读写。
     const bool planned = chroma_gpu::forEachGuidedStrip(guidedBufBytes, gW, gH, radius,
         [&](const chroma_gpu::GuidedStrip& strip) {
         const uint32_t tRows = strip.outRows;
@@ -699,4 +698,4 @@ void D3D11PhotoRenderer::Impl::runChromaDenoiseGpu(
       dispatchChroma(chromaLabToRgbShader.Get(), cp, s, u, total, false); }
 }
 
-} // namespace sony2fuji
+}

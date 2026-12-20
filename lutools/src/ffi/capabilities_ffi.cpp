@@ -17,7 +17,6 @@ using sony2fuji::ffi_detail::toCoreGpuMode;
 using sony2fuji::ffi_detail::toCoreParametricCurveConfig;
 using sony2fuji::ffi_detail::toCoreToneCurveConfig;
 
-// The getters cast core enums straight to the C ABI values.
 static_assert(static_cast<int>(sony2fuji::GpuFallbackReason::VramBudget) == SONY2FUJI_GPU_FALLBACK_VRAM_BUDGET);
 static_assert(static_cast<int>(sony2fuji::GpuExecutionTier::Resident) == SONY2FUJI_GPU_TIER_RESIDENT);
 static_assert(static_cast<int>(sony2fuji::GpuExecutionTier::PartialResident) == SONY2FUJI_GPU_TIER_PARTIAL_RESIDENT);

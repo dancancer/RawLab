@@ -460,7 +460,7 @@ bool runMetalDisplaySurfaceFull(
     return true;
 }
 
-} // namespace
+}
 
 bool metalHdrAnalyzeLuminance(
     const float* packedRgb, uint32_t width, uint32_t height,
@@ -575,6 +575,6 @@ bool metalHdrMapDisplaySurface(
     }
 }
 
-} // namespace sony2fuji::hdr::detail
+}
 
-#endif // __APPLE__
+#endif

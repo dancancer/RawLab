@@ -356,11 +356,11 @@ RenderStatus Pipeline::applyParams(const char* recipeJson) {
         CanonicalEditState parsed;
         std::string error;
         if (!parseCanonicalEditState(
-                recipeJson, parsed, error, {RecipeParseMode::SessionState, /*allowRasterLensCorrection=*/true}) ||
+                recipeJson, parsed, error, {RecipeParseMode::SessionState, true}) ||
             parsed.isHdr) {
             return RenderStatus::InvalidArgument;
         }
-        return applyEditState(parsed, /*preserveUnsetAiBlend=*/true);
+        return applyEditState(parsed, true);
     } catch (const std::bad_alloc&) {
         return RenderStatus::OutOfMemory;
     } catch (...) {
@@ -432,7 +432,7 @@ RenderStatus Pipeline::applyParams(const CanonicalSdrRecipe& recipe) {
     state.localMasks = recipe.localMasks;
     state.spotHeal = recipe.spotHeal;
     state.inputProfile = recipe.inputProfile;
-    return applyEditState(state, /*preserveUnsetAiBlend=*/true);
+    return applyEditState(state, true);
 }
 
 RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool preserveUnsetAiBlend) {
@@ -458,7 +458,6 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
             return RenderStatus::Unsupported;
         }
 
-        // All validations passed; commit atomically without touching runtime/hardware/metadata config.
         std::lock_guard<std::mutex> lock(stateMutex_);
         if (state_->processingVersion != state.processingVersion) {
             fieldCaches_->dehazeAnalysis = {};
@@ -565,13 +564,13 @@ RenderStatus Pipeline::applyEditStateJson(const char* editStateJson) {
         CanonicalEditState parsed;
         std::string error;
         if (!parseCanonicalEditState(
-                editStateJson, parsed, error, {RecipeParseMode::SessionState, /*allowRasterLensCorrection=*/true})) {
+                editStateJson, parsed, error, {RecipeParseMode::SessionState, true})) {
             return RenderStatus::InvalidArgument;
         }
         if (parsed.isHdr) {
             return applyEditStateHdr(parsed);
         }
-        return applyEditState(parsed, /*preserveUnsetAiBlend=*/true);
+        return applyEditState(parsed, true);
     } catch (const std::bad_alloc&) {
         return RenderStatus::OutOfMemory;
     } catch (...) {
@@ -649,7 +648,7 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
         };
 
         if (op == tlv::FrameOp::FullSnapshot) {
-            return applyEditState(candidate, /*preserveUnsetAiBlend=*/false);
+            return applyEditState(candidate, false);
         }
 
         ValidatedSdrEditState validated{};
@@ -743,4 +742,4 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
     }
 }
 
-} // namespace sony2fuji
+}

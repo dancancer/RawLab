@@ -24,7 +24,6 @@ float sigma(const std::vector<float>& values) {
 }
 
 bool hasSpatialStructure(const std::vector<float>& detail) {
-    // 单个间隔可能落在周期信号的相关零点；保留二维邻域并检查多个间隔。
     constexpr std::array<std::array<int,2>,4> directions{{{1,0},{0,1},{1,1},{1,-1}}};
     for (const auto& direction : directions) for (int lag = 1; lag <= 4; ++lag) {
         const int dx = direction[0]*lag, dy = direction[1]*lag;
@@ -57,12 +56,10 @@ std::vector<Sample> sampleNoise(const RAWBayerSource& source) {
                 float v[4];
                 for (int dy = 0; dy < 2; ++dy) for (int dx = 0; dx < 2; ++dx) {
                     const auto dn = source.pixels[size_t(top + py + y * 4 + dy * 2) * source.width + left + px + x * 4 + dx * 2];
-                    // 黑位以下的读出噪声保留；只剔除 ADC 下限和接近白位的截断区域。
                     clipped += dn == 0 || dn >= source.white - range * .01f;
                     v[dy * 2 + dx] = (dn - black) / range;
                 }
                 means[y * 16 + x] = (v[0] + v[1] + v[2] + v[3]) * .25f;
-                // 系数平方和为 1，方差仍是原始同相位像素方差。
                 detail.push_back((v[0] - v[1] - v[2] + v[3]) * .5f);
             }
             if (clipped > 10) continue;
@@ -114,7 +111,6 @@ std::vector<Sample> sampleXTransNoise(const RAWBayerSource& source) {
                 coarse.push_back((means[y * 8 + x] - means[y * 8 + x + 1] -
                     means[(y + 1) * 8 + x] + means[(y + 1) * 8 + x + 1]) * .5f);
             if (sigma(coarse) > spread * .9f) continue;
-            // 2D lag-1..2 autocorrelation guard on 8x8 detail grid
             bool structured = false;
             constexpr std::array<std::array<int, 2>, 4> dirs{{{1, 0}, {0, 1}, {1, 1}, {1, -1}}};
             for (const auto& dir : dirs) {

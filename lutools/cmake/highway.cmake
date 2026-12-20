@@ -1,9 +1,5 @@
 include_guard(GLOBAL)
 
-# Google Highway SIMD library, reused from the already-pinned DNG SDK archive
-# (libjxl/libjxl/third_party/highway) so no additional dependency archive pin is introduced.
-# Built static with runtime dynamic dispatch (foreach_target.h + HWY_DYNAMIC_DISPATCH),
-# without enabling global -mavx2 or /arch:AVX2 compiler flags.
 if(NOT TARGET hwy)
     set(RAWLAB_DNG_SOURCE_ONLY ON)
     include("${CMAKE_CURRENT_LIST_DIR}/dng-sdk.cmake")

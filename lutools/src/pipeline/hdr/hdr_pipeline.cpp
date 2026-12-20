@@ -117,8 +117,6 @@ void exportSDRDNG(const ImageData& plane, bool deriveSdr, uint32_t quality, cons
             fail(kHdrReasonSourceChanged, kHdrFieldExport, "HDR metadata source changed");
         }
     }
-    // 既有 DNG writer 消费显示编码 sRGB，并自行转成中性的 16 位整数 LinearRaw。
-    // 只烘焙 SDR 呈现，不给成片复制来源相机的 RAW 白平衡/校准标签；按行零拷贝编码免去全图副本。
     std::vector<RGB> row(static_cast<size_t>(plane.width));
     const uint32_t sdrWidth = static_cast<uint32_t>(plane.width);
     const uint32_t sdrHeight = static_cast<uint32_t>(plane.height);
@@ -269,13 +267,13 @@ void streamPairToJPEG(const HDRImagePair& source, const HDRRenderOptions& option
         auto makeTransform = [&](uint32_t w, uint32_t h) {
             return makeStreamBaseTransform(config, w, h, targetFile, pin);
         };
-        encoded = encodeStream(rows, options, /*hdr=*/true,
+        encoded = encodeStream(rows, options, true,
                                config.jpegQuality ? config.jpegQuality : 95,
                                config.baseColor, scratchRoot, makeTransform);
     }
     reportHdrProgress(950, 1000);
-    publishStreamJPEG(std::move(encoded.jpeg), encoded.width, encoded.height, config, /*hdr=*/true,
-                      targetFile, pin, /*baseMetadataApplied=*/true);
+    publishStreamJPEG(std::move(encoded.jpeg), encoded.width, encoded.height, config, true,
+                      targetFile, pin, true);
     if (outEditedHeadroom) {
         *outEditedHeadroom = encoded.editedHeadroom;
     }
@@ -284,7 +282,7 @@ void streamPairToJPEG(const HDRImagePair& source, const HDRRenderOptions& option
     reportHdrProgress(1000, 1000);
 }
 
-} // namespace
+}
 
 void validateHeadroomIdentity(float value, uint32_t kind, uint32_t field) {
     if (!std::isfinite(value) || kind > kHdrHeadroomMeasured || (kind == 0 ? value != 0.0f : value < 1.0f)) {
@@ -404,7 +402,6 @@ std::shared_ptr<OwnedPairRecord> acquirePairRecord(const PairSnapshot& snapshot)
             exp.sourceSha256 != snapshot.sourceSha256) {
             fail(kHdrReasonInvalidBuffer, kHdrFieldSource, "Owned HDR pair was modified");
         }
-        // 已发布的不可变 owned pair 在构造与渲染时已完成全像素有限性及规格校验，免去重复 288M float 扫描。
         return owned;
     }
     validatePairInputs(snapshot.hdr, snapshot.sdr, snapshot.identity);
@@ -636,18 +633,12 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
         const uint64_t developedPixels = raw.halfSize
             ? uint64_t((width + 1) / 2) * ((height + 1) / 2)
             : uint64_t(width) * height;
-        // The mosaic still unpacks at sensor size. LibRaw's working RGBA16
-        // and the float RGB development are smaller in half-size mode.
-        // HDR AI holds the mosaic, sensor backup, and on-demand highlight-ROI reference.
         const uint64_t xTransSourceCopy = !raw.halfSize && !processor.supportsNoiseReduction()
             ? developedPixels * 8 : 0;
-        // v4 双去马赛克在插值期间多存一份插值前图像（仅普通三色 Bayer 启用；X-Trans 走 xTransSourceCopy）。
         const uint64_t dualDemosaicCopy = !raw.halfSize &&
             raw.bayerDemosaic == BayerDemosaicMethod::DualAAHDVNG &&
             processor.supportsDualDemosaicSource()
             ? developedPixels * 8 : 0;
-        // v4 捕获锐化在去马赛克结束、释放双插值暂存之后，且在 output.pixels 分配之前运行；
-        // 按 capture_sharpening.cpp 的位图与条带缓冲区上限独立核算两阶段峰值。
         uint64_t captureSharpeningBytes = 0;
         if (raw.captureSharpening && !raw.halfSize && processor.supportsCameraHDRCaptureSharpening()) {
             const uint64_t clipMaskBytes = ((uint64_t(width) + 7u) / 8u) * uint64_t(height);
@@ -673,8 +664,6 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
         }
         pair.nativeWidth = static_cast<uint32_t>(width);
         pair.nativeHeight = static_cast<uint32_t>(height);
-        // Camera RAW HDR v1 anchors reference white at one quarter of the
-        // baseline-adjusted scene scale, with two stops above diffuse white.
         raw.exposure = (useMetadataExposure ? processor.getMetadataExposureEV() : 0.0f) + 2.0f;
         if (spec.useAi) {
             RAWBayerSource bayer;
@@ -1584,4 +1573,4 @@ TiledExportOutput exportTiledStream(const TiledSourceInput& input, const char* s
 }
 #endif
 
-} // namespace sony2fuji::hdr
+}

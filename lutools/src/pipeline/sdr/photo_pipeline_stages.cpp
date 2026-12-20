@@ -69,7 +69,7 @@ RGB applyTint(const RGB& base, float tint) {
     return normalizeWhiteBalance(base.r, g, base.b);
 }
 
-} // namespace
+}
 
 RGB whiteBalanceForTempTint(float temperature, float tint) {
     if (temperature <= 0.0f) {
@@ -203,13 +203,9 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     const float dehaze = params.atmosphere.dehaze;
     const float clarity = params.atmosphere.clarity;
     const bool filmOptics = params.filmOptics.active();
-    // 引导图依次产出 Basic、去雾、清晰度和胶片光学场；最后一个所需场之后的阶段不必运行。
     const bool guideNeedsLook = dehaze != 0.0f || clarity != 0.0f || filmOptics;
     const bool guideNeedsPostLook = clarity != 0.0f || filmOptics;
 
-    // Basic v3 分析场的取样位置见 color-contract「Rendering Order」：RAW 与线性缓冲取矩阵与曝光/白平衡
-    // 之后、相机校准之前的亮度，与 processImpl 预建、GPU 着色器读取的场同一函数；显示参考缓冲
-    // 从不预建场、只走 CPU，沿用校准之后的像素。
     const bool spotHealActive = params.spotHeal.active();
     const bool hasPreLook = params.hasPreLookLinearStages();
     const bool preLookDefersBasicTone = spotHealActive;
@@ -220,7 +216,6 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     const bool buildField = basicToneActive && (guide || !basicField);
     BasicToneV3Field& ownField = guide ? *pass.basicFieldOut : chainField;
     if (buildField && !fieldAfterCalibration && !preLookDefersBasicTone) {
-        // 链条不套矩阵时按单位阵取亮度，与下面进入校准的像素逐位一致。
         static const ColorConverter::Matrix3x3 identity{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
         ownField = buildBasicToneV3Field(image, pass.applyMatrix ? pass.toSrgb : identity, pass.exposureWB,
             pass.analysisWidth, pass.analysisHeight);
@@ -430,7 +425,6 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         const uint32_t analogPurpose = (params.intent == RenderIntent::Preview)
             ? RAWLAB_ANALOG_PURPOSE_PREVIEW
             : RAWLAB_ANALOG_PURPOSE_EXPORT;
-        // Scheme A physical order: RAW Exposure/WB + SpotHeal + Calibration/BasicToneV3 -> Hook 1 Optical Diffusion -> Defringe -> LocalMasks -> Hook 2 Film Emulsion.
         const int analogFullW = tile ? pass.roiMap.fullWidth : (pass.analysisWidth > 0 ? pass.analysisWidth : image.width);
         const int analogFullH = tile ? pass.roiMap.fullHeight : (pass.analysisHeight > 0 ? pass.analysisHeight : image.height);
         if (params.analog.diffusionEnabled) {
@@ -470,7 +464,7 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                 analogFullW,
                 analogFullH,
                 guide ? SubRectMap{} : pass.roiMap,
-                pass.displayInput, analogPurpose, /*seed=*/0u);
+                pass.displayInput, analogPurpose, 0u);
             if (status == RenderStatus::Ok && targetGamut != TargetGamut::sRGB) {
                 const auto& toTarget = srgbToTargetMatrix(targetGamut);
                 parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
@@ -549,7 +543,6 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         checkProcessingCancellation();
         if (chromaResult != ErrorCode::Success) return mapErrorCode(chromaResult);
     }
-    // 纹理半径按整图对角线换算：整图用当前尺寸，瓦片按 roiMap 折算到整图，引导图用画布尺寸。
     int textureWidth = image.width;
     int textureHeight = image.height;
     if (tile) {
@@ -646,4 +639,4 @@ RenderStatus loadLUT(
     return RenderStatus::Ok;
 }
 
-} // namespace sony2fuji
+}

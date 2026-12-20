@@ -51,7 +51,6 @@ Json envelope(const std::string& command, const Json& result, const Json& error)
 }
 
 std::string machineJson(const Json& value) {
-    // Invalid bytes in an argv/OS diagnostic still produce a valid JSON error.
     return value.dump(-1, ' ', false, Json::error_handler_t::replace);
 }
 
@@ -166,7 +165,6 @@ bool rasterPath(const std::string& path) {
 bool rawPath(const std::string& path) {
     auto extension = std::filesystem::u8path(path).extension().u8string();
     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
-    // 与 Mac 文件库的 RAW 后缀表一致，避免把 TIFF 结构 RAW 的 IFD0 缩略图当作原图。
     static const char* extensions[] = {".arw", ".arq", ".dng", ".nef", ".nrw", ".cr2", ".cr3", ".crw", ".raf",
         ".rw2", ".rwl", ".orf", ".pef", ".srw", ".raw", ".3fr", ".fff", ".iiq", ".mos", ".srf", ".sr2",
         ".mrw", ".kdc", ".dcr", ".erf", ".x3f"};
@@ -296,9 +294,6 @@ HDRCommandResult renderHDR(
     const std::string requiredLensDb = (settings.inputType == "raw") ? lensDatabase : std::string();
     result.status = acquireCliSession(workerSession, requiredLensDb, hasGpuOverride, gpuMode, ownedSession, sessionPtr);
     if (result.status != SONY2FUJI_STATUS_OK) return result;
-    // 编辑参数只经 canonical 配方 JSON 进入 HDR 核心，不再拼冻结的 sony2fuji_hdr_request_v* 嵌套结构。
-    // 输出路径与格式不参与 HDR 渲染参数；`--input --analyze` 的内存配方没有输出路径，且 schema 6
-    // 只能序列化 hdr_jpeg，这里只为通过序列化校验补占位。
     EditRecipe stateSource = recipe;
     if (stateSource.outputPath.empty()) stateSource.outputPath = "unused-analyze.png";
     if (stateSource.schemaVersion < 14) stateSource.hdr->hdrOutput = true;
@@ -618,8 +613,8 @@ int runWorkerLoop(int argc, char* argv[]) {
     return 0;
 }
 
-} // namespace
-} // namespace cli_detail
+}
+}
 
 int runAgentCommands(int argc, char* argv[]) {
     for (int i = 1; i < argc; ++i) {
@@ -629,4 +624,4 @@ int runAgentCommands(int argc, char* argv[]) {
     }
     return cli_detail::runAgentCommand(argc, argv, nullptr);
 }
-} // namespace sony2fuji
+}

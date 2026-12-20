@@ -318,7 +318,7 @@ bool encodeResidentFilmOpticsProxy(
                tmpBuf, 0, glowBuf, dstGlowOffset, coreBuf, 0, totalPx);
 }
 
-} // namespace
+}
 
 bool dispatchSpatialKernel(
     id<MTLComputeCommandEncoder> encoder,
@@ -707,6 +707,6 @@ bool encodeResidentSharpenAndEffects(PhotoRenderState& state) {
     return true;
 }
 
-} // namespace sony2fuji::metal_photo
+}
 
-#endif // __APPLE__
+#endif

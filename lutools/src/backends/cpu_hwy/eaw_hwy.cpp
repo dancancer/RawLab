@@ -16,7 +16,6 @@ namespace hn = hwy::HWY_NAMESPACE;
 
 template <class D, class V>
 HWY_INLINE V FastAccurateExp2(D d, V x) {
-    // 1-ULP SIMD exp2(x) for x in [-126, 0] using extended-precision ln(2) split.
     const auto kLowerBound = hn::Set(d, -126.0f);
     const auto qf = hn::Round(x);
     const hn::Rebind<int32_t, D> di32;
@@ -265,7 +264,7 @@ void transform3x3Impl(
     }
 }
 
-} // namespace sony2fuji::eaw_hwy::HWY_NAMESPACE
+}
 HWY_AFTER_NAMESPACE();
 
 #if HWY_ONCE
@@ -328,5 +327,5 @@ void transform3x3(
     HWY_DYNAMIC_DISPATCH(transform3x3Impl)(src, dst, pixelCount, matrix);
 }
 
-} // namespace sony2fuji::eaw_hwy
+}
 #endif

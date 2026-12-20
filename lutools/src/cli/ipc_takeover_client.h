@@ -654,5 +654,5 @@ inline IpcCallResult callWindowTakeover(
     return out;
 }
 
-} // namespace cli_ipc
-} // namespace sony2fuji
+}
+}

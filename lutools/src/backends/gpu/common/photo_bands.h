@@ -10,9 +10,6 @@ namespace sony2fuji {
 inline constexpr size_t kPhotoTileBytes = 16 * 1024 * 1024;
 inline constexpr size_t kMetalDesktopBandBytes = 32 * 1024 * 1024;
 
-// 分带工作缓冲上限与整幅常驻预算解耦：桌面 Metal 在 100 MP+ 图片上不再按 1 GiB/缓冲
-// 分配最多 6 个分带缓冲（最高 6 GiB）。实测 GFX100S/IQ4 上 32 MiB 处于速度-内存拐点（最多 192 MiB，
-// 16 MiB 在 151 MP 上因 halo 重算慢约 11%）；超宽单行或大 halo 时仅抬高到可容纳一行及 halo。
 inline constexpr size_t metalSdrBandBytes(
     size_t residentBudgetBytes,
     size_t maxRowBytes,
@@ -35,7 +32,6 @@ struct PhotoBand {
     uint32_t rows, first, last;
 };
 
-// GLES 和 D3D11 共用输出分带与双线性采样 halo 决策；尺寸始终为整图坐标。
 class PhotoBands {
 public:
     PhotoBands(uint32_t sourceWidth, uint32_t sourceHeight, uint32_t width, uint32_t height,
@@ -52,7 +48,6 @@ public:
 
     PhotoBand at(uint32_t row, uint32_t halo = 0) const {
         auto rows = std::min(maxRows_, height_ - row);
-        // 两边各多读一行，覆盖 CPU/GPU 浮点舍入在双线性采样边界上的差异；空间滤波另加 halo 行。
         const uint32_t padBefore = 1u + halo;
         const uint32_t padAfter = 2u + halo;
         const uint32_t scaledStart = uint32_t(float(row) * scale_);
@@ -73,4 +68,4 @@ private:
     float scale_;
 };
 
-} // namespace sony2fuji
+}

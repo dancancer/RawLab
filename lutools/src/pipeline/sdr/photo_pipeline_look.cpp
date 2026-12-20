@@ -242,7 +242,7 @@ void PreparedPhotoLook::applyCpuChunk(
     }
 }
 
-} // namespace pipeline_stages_detail
+}
 
 RenderStatus applyPhotoLook(
     ImageData& image,
@@ -354,7 +354,6 @@ RenderStatus applyPhotoLook(
         ImageData base;
         if (srgbLookInput) {
             if (targetGamut == TargetGamut::sRGB) {
-                // sRGB 输入 LUT 直接编码工作像素，编码后再取混合基准，省一次整幅回拷。
                 encodeInPlace(working.pixels, TargetGamut::sRGB);
                 base = working;
             } else {
@@ -414,4 +413,4 @@ RenderStatus applyPhotoLook(
     return render(image);
 }
 
-} // namespace sony2fuji
+}

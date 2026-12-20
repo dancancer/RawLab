@@ -89,7 +89,6 @@ PackedBayer packBayer(const BayerFrame& frame) {
     packed.channels = 4;
     const size_t plane = pixelCount(packed.width, packed.height);
     packed.values.resize(4 * plane);
-    // 传感器坐标反射保持奇偶相位；输入下限沿用已验证协议，上限不裁切。
     for (int c = 0; c < 4; ++c) for (int y = 0; y < packed.height; ++y) {
         const int row = reflectIndex(2 * y + c / 2 - result.offsetY, frame.height);
         for (int x = 0; x < packed.width; ++x) {
@@ -176,4 +175,4 @@ Tensor runTiles(const Tensor& input, TileGeometry geometry, int outputChannels,
     return output;
 }
 
-} // namespace sony2fuji::ai
+}

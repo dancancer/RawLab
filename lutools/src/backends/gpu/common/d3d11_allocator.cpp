@@ -7,9 +7,7 @@
 namespace sony2fuji {
 namespace {
 
-// {5C0E7A51-2B7D-4C1E-9F3A-6D2B8E41A933}
 constexpr GUID kLedgerGuid = {0x5c0e7a51, 0x2b7d, 0x4c1e, {0x9f, 0x3a, 0x6d, 0x2b, 0x8e, 0x41, 0xa9, 0x33}};
-// {A3F1C2D4-7E58-4B09-8C6A-1F2E3D4C5933}
 constexpr GUID kTokenGuid = {0xa3f1c2d4, 0x7e58, 0x4b09, {0x8c, 0x6a, 0x1f, 0x2e, 0x3d, 0x4c, 0x59, 0x33}};
 
 // 最小的 COM 对象：设备和资源的私有数据只接受 IUnknown，释放时机由 D3D11 管理。
@@ -42,7 +40,6 @@ public:
     GpuMemoryLedger ledger;
 };
 
-// 挂在资源上；资源销毁时 D3D11 释放它，析构里把字节扣回账本。
 class AllocationToken final : public RefCounted {
 public:
     AllocationToken(LedgerHolder* holder, uint64_t bytes, bool deviceLocal) noexcept
@@ -63,7 +60,6 @@ private:
 
 LedgerHolder* ledgerHolder(ID3D11Device* device) noexcept {
     if (!device) return nullptr;
-    // 同一设备可能被多个线程第一次使用（照片和 HDR 各自的工作线程），取或建要串行。
     static std::mutex mutex;
     std::lock_guard<std::mutex> lock(mutex);
     IUnknown* existing = nullptr;
@@ -86,7 +82,6 @@ void track(ID3D11Device* device, ID3D11DeviceChild* resource, uint64_t bytes, bo
     if (!holder || !resource) return;
     auto* token = new (std::nothrow) AllocationToken(holder, bytes, deviceLocal);
     if (!token) return;
-    // 挂不上时 token 在下面的 Release 里析构，账本随即扣回，不会多记。
     resource->SetPrivateDataInterface(kTokenGuid, token);
     token->Release();
 }
@@ -123,7 +118,7 @@ uint32_t formatBytes(DXGI_FORMAT format) noexcept {
     }
 }
 
-} // namespace
+}
 
 uint64_t d3d11ResourceBytes(const D3D11_BUFFER_DESC& desc) noexcept {
     return desc.ByteWidth;
@@ -190,4 +185,4 @@ GpuMemoryLedger* d3d11DeviceLedger(ID3D11Device* device) noexcept {
     return holder ? &holder->ledger : nullptr;
 }
 
-} // namespace sony2fuji
+}

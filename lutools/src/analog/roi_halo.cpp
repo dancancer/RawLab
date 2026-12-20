@@ -122,7 +122,7 @@ int32_t filmReachPx(const rawlab_analog_halo_query_v1& q, int64_t& out) {
     return RAWLAB_ANALOG_OK;
 }
 
-} // namespace
+}
 
 int32_t queryRoiHaloPx(const rawlab_analog_halo_query_v1* query, int32_t* outHaloPx) {
     if (!query || !outHaloPx || query->struct_size != sizeof(rawlab_analog_halo_query_v1)) {
@@ -146,4 +146,4 @@ int32_t queryRoiHaloPx(const rawlab_analog_halo_query_v1* query, int32_t* outHal
     return RAWLAB_ANALOG_OK;
 }
 
-} // namespace rawlab::analog
+}

@@ -34,7 +34,6 @@ RenderStatus Pipeline::createHslProbe(
     if (params.outputTarget != RenderOutputTarget::Buffer) {
         return RenderStatus::InvalidArgument;
     }
-    // 分析明确使用 CPU；不改写 gpu_config（避免来回失效 wavelet 缓存），且已发布渲染元信息不泄漏。
     struct Restore {
         PipelineFieldCaches& caches;
         RenderBackend backend;
@@ -59,7 +58,6 @@ RenderStatus Pipeline::createHslProbe(
 
     try {
         beginAiOperation("hsl_probe");
-        // 探针只接受缓冲区目标，因此始终处于可取消范围内。
         ProcessingCancellationScope scope(fieldCaches_->cancellation);
         HslProbeData probe;
         OwnedPixelBuffer unused{};
@@ -196,7 +194,6 @@ RenderStatus Pipeline::migrateProcessing(const RenderParams& params, ProcessingM
     try {
         ProcessingCancellationScope scope(fieldCaches_->cancellation);
         checkProcessingCancellation();
-        // 只复制配置，不共享会变化的 RAW、降噪、GPU 或去朦胧缓存。
         Pipeline worker;
         worker.copyConfigurationFrom(*this);
         auto local = params;
@@ -221,7 +218,6 @@ RenderStatus Pipeline::migrateProcessing(const RenderParams& params, ProcessingM
             bool framingChanged = false;
             const auto status = RAWProcessor::sonyFramingChanged(local.inputPath, framingChanged);
             if (status != ErrorCode::Success) return mapErrorCode(status);
-            // A color fit cannot change the reference frame of a saved crop.
             if (framingChanged) return RenderStatus::Unsupported;
         }
         uint32_t evaluations = 0;
@@ -256,14 +252,12 @@ RenderStatus Pipeline::migrateProcessing(const RenderParams& params, ProcessingM
         auto fitted = initial;
         MigrationQuality quality;
         auto disposition = MigrationDisposition::Unchanged;
-        // 迁移目标固定为 v3，直到客户端切换到 v4；已用 v3 基础调节的 v3/v4 不换算也不降级。
         const bool migrates = !usesBasicV3Controls(state_->processingVersion);
         if (migrates) {
             const auto reference = render(initial, state_->processingVersion, false);
             fitted = fitMigrationParameters(initial, reference, [&](const auto& values) {
                 return render(values, ProcessingVersion::BasicV3, false);
             });
-            // 低清搜索仅产生候选。验收重新处理完整源图，包含原尺寸局部细节。
             const auto exactReference = render(initial, state_->processingVersion, true);
             quality = migrationQuality(exactReference,
                 render(fitted, ProcessingVersion::BasicV3, true, &exactReference));
@@ -302,11 +296,6 @@ struct ProbeWindow {
     int x0 = 0, x1 = -1, y0 = 0, y1 = -1, stepX = 1, stepY = 1;
 };
 
-// 吸管窗口按调用方请求输出尺寸下的像素计：缩小预览上的一个像素对应全分辨率里的一整块，两个方向各按各的比例。
-// 目标输出尺寸按全分辨率（含几何变换后的原生尺寸）计算，再换算到当前采样缓存的像素尺度，
-// 这样半尺寸交互 RAW 代理在 Native / LimitLongEdge / 高倍率 FitLongEdge 下不会把窗口放大两倍，
-// 同时不改变常规 FitLongEdge 或全尺寸缓存的行为。
-// 每个方向最多取 kMaxSamplesPerAxis 个点，目标尺寸极小时也不会同步遍历整张图。
 ProbeWindow probeWindow(const RenderParams& request, int half, int cx, int cy,
                         int width, int height, int nativeWidth, int nativeHeight) {
     constexpr int64_t kMaxSamplesPerAxis = 128;
@@ -320,7 +309,6 @@ ProbeWindow probeWindow(const RenderParams& request, int half, int cx, int cy,
         scaleY = double(height) / std::min<double>(targetHeight, refHeight);
     }
     auto axis = [&](double scale, int center, int extent, int& first, int& last, int& step) {
-        // 半径可能大于图像边长（如 5x5 窗口遇到 1 像素宽），先取下限再按边长封顶，不能交给上下限颠倒的 clamp。
         const auto reach = static_cast<int64_t>(std::min(std::max(0.0, std::floor((half + 0.5) * scale)), double(extent)));
         first = static_cast<int>(std::max<int64_t>(0, int64_t(center) - reach));
         last = static_cast<int>(std::min<int64_t>(int64_t(extent) - 1, int64_t(center) + reach));
@@ -333,7 +321,7 @@ ProbeWindow probeWindow(const RenderParams& request, int half, int cx, int cy,
     return window;
 }
 
-} // namespace
+}
 
 RenderStatus Pipeline::sampleWbProbe(
     const RenderParams& params,
@@ -347,7 +335,6 @@ RenderStatus Pipeline::sampleWbProbe(
     RenderParams local = params;
     local.outputTarget = RenderOutputTarget::Buffer;
     local.outputPath.clear();
-    // 取样范围按调用方真正的输出尺寸算；下面改成 Preview 只为复用预览 RAW 缓存。
     const RenderParams sizing = local;
     local.intent = RenderIntent::Preview;
     const RenderStatus valid = validateRenderParams(local, true);
@@ -462,7 +449,6 @@ RenderStatus Pipeline::sampleWbProbe(
             return RenderStatus::Ok;
         }
 
-        // DisplayBuffer (SDR raster)
         ImageData image;
         ColorSpace space = ColorSpace::sRGB;
         bool isLinear = false;
@@ -755,7 +741,6 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 if (usedCachedRaw) analogFocal35mm = rawCache_->rawFocal35mm;
             }
             if (!usedCachedRaw) {
-                // Decode RAW read-only without mutating rawCache_.
                 RAWProcessor localProc(sony2fuji::usesLegacySonyCrop(stateSnap.processingVersion));
                 const auto loaded = localProc.loadFile(local.inputPath, stateSnap.x3fMode);
                 if (loaded != ErrorCode::Success) return mapErrorCode(loaded);
@@ -781,7 +766,6 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 analogFocal35mm = localProc.getFocalLength35mm();
             }
         } else {
-            // Read-only buffer / DisplayBuffer load: NEVER evict rawCache_ or viewportRawCache.
             ColorSpace bufSpace = ColorSpace::sRGB;
             bool bufLinear = false;
             const RenderStatus loadSt = loadBufferImage(local, srcFullImage, &bufSpace, &bufLinear);
@@ -913,7 +897,6 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
             if (basicToneActive && activeBasic && !activeBasic->empty()) {
                 applyBasicToneV3WithField(work, basicTone, *activeBasic, roiMap);
             }
-            // 与真实管线同序：Hook 1（物理柔光镜）在去紫边和局部蒙版之前；Hook 2 在 Stage 4 之后，叠层不需要。
             if (analog.diffusionEnabled) {
                 const RenderStatus diffStatus = runAnalogDiffusionCpu(
                     work, analog, aW, aH, roiMap, analogFocal35mm, displayInput, RAWLAB_ANALOG_PURPOSE_PREVIEW);
@@ -949,7 +932,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 resolveSpotHealSources(ImageData{}, spotHeal, SubRectMap{}, resolvedSpotHeal);
             }
 
-            const bool localMasksNeedGuide = stateSnap.localMasks.needsGuide(/*forOverlay=*/true);
+            const bool localMasksNeedGuide = stateSnap.localMasks.needsGuide(true);
             const bool needGuide = basicToneActive || localMasksNeedGuide || (spotHealActive && spotHealHasAuto);
             BasicToneV3Field guideBasicField;
             LocalMaskPreparedAnchors guideAnchors;
@@ -969,7 +952,7 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
                 if (guideStatus != RenderStatus::Ok) return guideStatus;
                 if (localMasksNeedGuide) {
                     guideAnchors = prepareLocalMaskAnchors(
-                        guideImg, stateSnap.localMasks, nullptr, /*includeInactiveAdjustments=*/true);
+                        guideImg, stateSnap.localMasks, nullptr, true);
                 }
             }
 
@@ -1325,4 +1308,4 @@ RenderStatus Pipeline::renderMaskOverlayWithOptions(
     }
 }
 
-} // namespace sony2fuji
+}

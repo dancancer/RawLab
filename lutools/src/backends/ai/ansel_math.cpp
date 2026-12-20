@@ -8,8 +8,6 @@ namespace sony2fuji::ai {
 namespace {
 
 constexpr std::array<float, 5> gaussianKernel5x5Sigma12() noexcept {
-    // exp(-d^2 / (2 * 1.2^2)) normalized to sum = 1.0
-    // d = -2, -1, 0, 1, 2
     return {0.061359615f, 0.24477023f, 0.38774031f, 0.24477023f, 0.061359615f};
 }
 
@@ -85,7 +83,7 @@ void downsample2xWeighted(const float* srcVal, const float* srcCnt, int w, int h
     }
 }
 
-} // namespace
+}
 
 int reflectPhaseIndex(int u, int dim, int period) noexcept {
     if (dim <= 0) return 0;
@@ -210,9 +208,6 @@ void computeOverlapGridAndWeights1D(int dim, int tile, int halo,
 
 namespace {
 
-// Empirical Wiener stabilization on the coarsest (64x) mosaic mean plane:
-// anchors flat low-frequency regions to the unbiased noisy mean while preserving
-// denoised structure wherever local contrast exceeds the expected noise variance.
 void stabilizeCoarseFloor(const float* noisyMean, const float* predMean,
                           int width, int height, float floorNoiseVar,
                           float* scratchBlur, float* scratchSq, float* stabilizedOut) noexcept {
@@ -231,8 +226,6 @@ void stabilizeCoarseFloor(const float* noisyMean, const float* predMean,
     }
 }
 
-// Empirical Wiener octave-band blend between the denoised and noisy detail bands
-// relative to the 2x-upsampled parent scale.
 void blendWienerOctaveBand(const float* noisyMean, const float* predMean,
                            const float* parentNoisy, const float* parentPred, const float* parentFused,
                            int parentW, int parentH, float bandNoiseVar,
@@ -261,7 +254,7 @@ void blendWienerOctaveBand(const float* noisyMean, const float* predMean,
     }
 }
 
-} // namespace
+}
 
 void fuseLowBandsInPlace(std::vector<float>& pred, const RAWBayerSource& source,
                          const NoiseParameters& noise, float sigmaScale) {
@@ -281,7 +274,6 @@ void fuseLowBandsInPlace(std::vector<float>& pred, const RAWBayerSource& source,
     const size_t p32 = size_t(h32) * size_t(w32);
     const size_t p64 = size_t(h64) * size_t(w64);
 
-    // Build 16x per-channel count-weighted averages of the noisy and denoised mosaics.
     std::vector<float> noisy16(3 * p16, 0.0f), pred16(3 * p16, 0.0f), count16(3 * p16, 0.0f);
     std::array<double, 3> sumVar{0.0, 0.0, 0.0};
     std::array<double, 3> totalSamples{0.0, 0.0, 0.0};
@@ -371,7 +363,6 @@ void fuseLowBandsInPlace(std::vector<float>& pred, const RAWBayerSource& source,
         }
     }
 
-    // Apply 16x bilinear low-frequency correction in-place onto the denoised mosaic.
     parallelRowRanges(H, W, [&](int firstRow, int lastRow) {
         for (int y = firstRow; y < lastRow; ++y) {
             const float sy = (float(y) + 0.5f) * (1.0f / 16.0f) - 0.5f;
@@ -387,4 +378,4 @@ void fuseLowBandsInPlace(std::vector<float>& pred, const RAWBayerSource& source,
     });
 }
 
-} // namespace sony2fuji::ai
+}

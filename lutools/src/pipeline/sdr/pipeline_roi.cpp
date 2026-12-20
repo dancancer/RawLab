@@ -182,9 +182,6 @@ RenderStatus Pipeline::processPreviewRoi(
         nonWaveletHalo += computeSpotHealRoiHalo(state_->spotHeal, canvasW, canvasH);
     }
     nonWaveletHalo += computeLocalMaskRoiHalo(state_->localMasks, canvasW, canvasH);
-    // 渲染时生效的 Analog 选项（没有引擎时两个阶段已按未启用处理）。Hook 1/2 的大半径柔光、光晕
-    // 会读到视口外，按引擎报告的支撑半径多留一圈。引擎按查询给出的全画幅尺寸报告渲染像素：
-    // 块按画布像素 1:1 渲染时传画布尺寸，结果直接就是画布像素；块要缩小时见下方的换算。
     const AnalogOptions roiAnalog = analogOptionsForRender(
         (state_->hasCommittedEditState || !state_->analog.isDefault() || local.analog.isDefault())
             ? state_->analog : local.analog);
@@ -203,9 +200,6 @@ RenderStatus Pipeline::processPreviewRoi(
     auto srcRect = computeGeometrySourceBounds(canvasW, canvasH, state_->geometry,
         plan.ox0, plan.oy0, plan.ox1, plan.oy1, halo);
     if (srcRect.empty()) return RenderStatus::InvalidArgument;
-    // When a large (>6 MP) ROI will be downsampled by candidateDownsampledScale before running
-    // working-space wavelet and spatial filters, inflate the source-pixel halo by 1/workScale so
-    // the post-resize working patch retains the full wavelet support radius without edge bleed.
     if (waveletActive && candidateDownsampledScale < 0.999 &&
         uint64_t(srcRect.width()) * uint64_t(srcRect.height()) > 6000000ULL) {
         const int scaledHalo = static_cast<int>(std::ceil(
@@ -217,10 +211,6 @@ RenderStatus Pipeline::processPreviewRoi(
             if (srcRect.empty()) return RenderStatus::InvalidArgument;
         }
     }
-    // 块超过 6 MP 时会先按 candidateDownsampledScale 缩小，Hook 1/2 跑在缩小后的块上（CPU 链和 GPU 后端都是）。
-    // 引擎里以渲染像素计的项（高光恢复半径、锐度半径等）要按缩小后的全画幅尺寸查询，再按 1/比例 换回画布像素，
-    // 与画布尺度的结果取大。判定与下方 tileWorkScale 相同；污点修复合并源区域时只接受不超过 6 MP 的矩形，
-    // 不会让块跨过这个阈值。
     if (roiAnalog.active() && computeWorkScale(srcRect) < 0.999) {
         const double workScale = candidateDownsampledScale;
         const int workW = std::max(1, static_cast<int>(std::lround(static_cast<double>(canvasW) * workScale)));
@@ -426,7 +416,6 @@ RenderStatus Pipeline::processPreviewRoi(
                 ColorConverter().convertImage(guideImage, gSpace, ColorSpace::sRGB);
             }
 
-            // 链条会改写传入的参数（Basic 影调后归零高光/阴影），引导图用副本运行。
             RenderParams guideParams = local;
             CpuStagePass guidePass = roiPass;
             guidePass.kind = CpuStagePass::Kind::RoiGuide;
@@ -773,8 +762,6 @@ RenderStatus Pipeline::processPreviewRoi(
         fullDisplayImage = ImageData{};
     }
 
-    // Bound large intermediate ROI work patches (e.g. slight zoom on ultra-high-MP sensors)
-    // while keeping strict 1:1 source pixels whenever close to or beyond 1:1 magnification.
     if (tileWorkScale < 0.999) {
         const uint32_t wW = std::max(1u, static_cast<uint32_t>(std::lround(image.width * tileWorkScale)));
         const uint32_t wH = std::max(1u, static_cast<uint32_t>(std::lround(image.height * tileWorkScale)));
@@ -971,4 +958,4 @@ RenderStatus Pipeline::processPreviewRoi(
     return status;
 }
 
-} // namespace sony2fuji
+}

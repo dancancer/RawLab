@@ -81,8 +81,6 @@ bool Pipeline::aiEnabled() const noexcept {
 }
 
 bool Pipeline::captureSharpeningActive() const noexcept {
-    // AI 降噪开启时（Bayer 替换与场景 RGB 两条路线、任何强度，包括 0）不做捕获锐化：AI 输出就是细节阶段，
-    // AI 的结果缓存也不按 raw_detail 区分。准备、渲染与整幅解码缓存的键都只用这一个判定，避免两边不一致。
     return state_ && usesCaptureSharpening(state_->processingVersion) && state_->rawDetail && !aiEnabled();
 }
 
@@ -209,8 +207,6 @@ RenderStatus Pipeline::prepareAi(const RenderParams& params, const AiProgressCal
     }
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
     if (!runtime_ || !runtime_->ai) return RenderStatus::InvalidArgument;
-    // AI 降噪只在硬件后端运行、不回退 CPU，但取消语义走公共 ProcessingCancellationScope 链：
-    // 会话级回调在此安装，tile/阶段边界经锁存短路（对齐 HDR 路径 hdrSessionPrepareCameraAI 的口径）。
     ProcessingCancellationScope cancellation(fieldCaches_ ? fieldCaches_->cancellation : ProcessingCancellation{});
     auto local = params;
     local.outputTarget = RenderOutputTarget::Buffer;
@@ -223,7 +219,6 @@ RenderStatus Pipeline::prepareAi(const RenderParams& params, const AiProgressCal
         return status;
     };
     try {
-        // 入口预检（对齐 sony2fuji_hdr.cpp 安装 scope 后立即 check 的口径）：已取消则不再解析镜头库。
         processingCancellation.check();
         if (state_ && state_->lensCorrection.active()) ensureLensDatabase();
         runtime_->ai->setMode(state_ && state_->aiDenoiseMode == 1 ? ai::Mode::Quality : ai::Mode::Fast);
@@ -239,7 +234,6 @@ RenderStatus Pipeline::prepareAi(const RenderParams& params, const AiProgressCal
             });
         return RenderStatus::Ok;
     } catch (const ProcessingCancelled&) {
-        // 取消不是处理失败：在通用 catch 之前放行，语义与 ai::Cancelled 相同。
         return RenderStatus::Cancelled;
     } catch (const ai::Cancelled& error) {
         runtime_->ai->lastError = error.what();
@@ -312,7 +306,7 @@ decltype(auto) withHdrCameraAi(PipelineRuntimeState* runtime, Job job) {
 }
 #endif
 
-} // namespace
+}
 
 void Pipeline::prepareHdrCameraAi(const char* path, uint64_t fileBytes, const AiProgressCallback& progress) {
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
@@ -333,7 +327,6 @@ void Pipeline::prepareHdrCameraAi(const char* path, uint64_t fileBytes, const Ai
             auto status = processor.inspectCameraHDR(path, width, height, sensorPixels);
             if (status == ErrorCode::InvalidFormat) throw ai::Unsupported("Unsupported Bayer RAW for HDR AI");
             if (status != ErrorCode::Success) throw ai::DecodeError(status, "Cannot open Bayer RAW for HDR AI");
-            // Sensor buffers, packed tensors and the largest model tile can overlap during preparation.
             hdr::admitMemory(fileBytes + sensorPixels * 24 + (256ull << 20));
             status = processor.unpackInspectedCameraHDR();
             if (status == ErrorCode::Success) status = processor.readBayerSource(RAWProcessOptions{}, source);
@@ -383,4 +376,4 @@ RAWBayerOverride Pipeline::loadHdrCameraAi(const std::string& key, const RAWBaye
 #endif
 }
 
-} // namespace sony2fuji
+}

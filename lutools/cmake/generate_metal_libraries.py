@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""Compile embedded `.metallib` binaries when `xcrun -sdk <sdk> metal` is available,
-or emit a clean fallback stub (`embeddedMetalLibraryData` -> nullptr) when absent.
-
-`--require` (release builds) turns every fallback into a build failure; `--probe` only checks
-that the Metal Toolchain can compile for the SDK (used by scripts/release/preflight.sh).
-`--swift-metal-source` precompiles the `metalSource` literal of a Swift file (HDRCanvas) into a
-standalone `.metallib` for the app bundle, with the same toolchain resolution and `--require` rules."""
 
 from __future__ import annotations
 
@@ -34,7 +27,6 @@ LIBRARY_NAMES = [
 
 CORE_REQUIRE_SWITCH = "SONY2FUJI_REQUIRE_EMBEDDED_METAL=ON"
 SWIFT_REQUIRE_SWITCH = "RAWLAB_RELEASE=1"
-# 与 Shared/RawLabAppleUI/HDRCanvas.swift 的写法对应：运行时 makeLibrary(source:) 编译的就是这段字面量。
 SWIFT_METAL_LITERAL = re.compile(r'private static let metalSource = """\n(.*?)\n\s*"""', re.S)
 
 INSTALL_HINT = (
@@ -48,8 +40,6 @@ SELECT_XCODE_HINT = (
 
 
 class MetalUnavailable(Exception):
-    """Precompiled libraries cannot be produced; `reason` is recorded in the stub header."""
-
     def __init__(self, reason: str, detail: str = "") -> None:
         super().__init__(reason)
         self.reason = reason
@@ -66,17 +56,10 @@ def xcrun_finds_metal(env: dict[str, str]) -> bool:
 
 
 def metal_environment() -> dict[str, str]:
-    """Environment for `xcrun metal` / `xcrun metallib`.
-
-    RawLabMac/build.sh points DEVELOPER_DIR at CommandLineTools for the C++/Swift build, but
-    CommandLineTools ships no metal compiler; the Metal step then uses the Xcode selected by
-    xcode-select, which is where the Metal Toolchain component is installed.
-    """
     env = dict(os.environ)
     if "DEVELOPER_DIR" in env and not xcrun_finds_metal(env):
         selected = {key: value for key, value in env.items() if key != "DEVELOPER_DIR"}
         if xcrun_finds_metal(selected):
-            # 只在回退时打印一行，正式构建日志里能查到 Metal 实际用的是哪个 Xcode。
             sys.stderr.write(
                 f"note: DEVELOPER_DIR={env['DEVELOPER_DIR']} has no metal compiler; compiling Metal with the "
                 f"xcode-select developer dir {selected_developer_dir() or '(xcode-select default)'}\n"
@@ -86,7 +69,6 @@ def metal_environment() -> dict[str, str]:
 
 
 def selected_developer_dir() -> str | None:
-    """`xcode-select -p` ignoring DEVELOPER_DIR, or None when it cannot be queried."""
     env = {key: value for key, value in os.environ.items() if key != "DEVELOPER_DIR"}
     try:
         res = subprocess.run(["xcode-select", "-p"], env=env, stdout=subprocess.PIPE,
@@ -98,7 +80,6 @@ def selected_developer_dir() -> str | None:
 
 
 def install_hint() -> str:
-    # xcode-select 也指向 CommandLineTools 时，回退也找不到 metal；光装工具链不够，还得选中完整 Xcode。
     selected = selected_developer_dir()
     if selected and "CommandLineTools" in selected and not xcrun_finds_metal(dict(os.environ)):
         return f"{INSTALL_HINT}; {SELECT_XCODE_HINT}"
@@ -135,7 +116,6 @@ def last_line(text: str) -> str:
 
 
 def probe_metal_toolchain(sdk: str, deployment_target: str | None, env: dict[str, str]) -> None:
-    """Raise MetalUnavailable unless a minimal kernel compiles and links for `sdk`."""
     reason = f"MetalToolchain unavailable for sdk={sdk}"
     try:
         with tempfile.TemporaryDirectory() as tmp:
@@ -159,7 +139,6 @@ def probe_metal_toolchain(sdk: str, deployment_target: str | None, env: dict[str
 def compile_libraries(
     source_dir: Path, sdk: str, deployment_target: str | None, tmp_path: Path
 ) -> tuple[dict[str, bytes], list[str]]:
-    """Return the compiled metallib blobs and the reasons any library was left out."""
     env = metal_environment()
     probe_metal_toolchain(sdk, deployment_target, env)
     host_env = host_tool_environment()
@@ -217,8 +196,6 @@ def compile_libraries(
 
 
 def write_generated(output_cpp: Path, text: str) -> None:
-    # 核心对象库和几个 Metal 测试目标都把这份文件列为源文件，Makefile 下会并发生成；
-    # 先写临时文件再原子替换，其他目标不会读到写了一半的源文件。
     output_cpp.parent.mkdir(parents=True, exist_ok=True)
     temporary = output_cpp.with_name(f"{output_cpp.name}.{os.getpid()}.tmp")
     temporary.write_text(text)
@@ -281,7 +258,6 @@ def report_required_failure(
     subject: str = "embedded Metal libraries",
     switch: str = CORE_REQUIRE_SWITCH,
 ) -> int:
-    # 删除旧的生成结果：否则下一次增量构建会把之前开发构建留下的桩当成最新产物直接链接进发布包。
     if output is not None:
         output.unlink(missing_ok=True)
     sys.stderr.write(f"error: release builds require {subject} ({switch}), but {reason}.\n")
@@ -351,7 +327,6 @@ def compile_swift_metallib(
     deployment_target: str | None,
     require: bool = False,
 ) -> int:
-    """Precompile the `metalSource` literal of `swift_source` into the standalone library `output`."""
     try:
         try:
             match = SWIFT_METAL_LITERAL.search(swift_source.read_text(encoding="utf-8"))
@@ -380,7 +355,6 @@ def compile_swift_metallib(
         except OSError as error:
             raise MetalUnavailable(f"could not build {output.name}", str(error)) from error
     except MetalUnavailable as unavailable:
-        # 旧产物对应的是旧的着色器源码，不能留在包里冒充新的。
         output.unlink(missing_ok=True)
         if require:
             return report_required_failure(None, unavailable.reason, [unavailable.detail],

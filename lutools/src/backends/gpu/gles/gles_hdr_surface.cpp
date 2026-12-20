@@ -271,7 +271,7 @@ void waitHdrSurfaceFence(GlesHdrContext& ctx) {
     checkGL();
 }
 
-} // namespace
+}
 
 GlesHdrHwExt probeHdrHwExt(EGLDisplay display) noexcept {
     GlesHdrHwExt ext;
@@ -310,7 +310,7 @@ GlesHdrHwExt probeHdrHwExt(EGLDisplay display) noexcept {
     ext.supported = true;
     return ext;
 }
-#endif // __ANDROID__
+#endif
 
 bool glesHdrMapDisplaySurface(
     const RGB* packedHdr, const RGB* packedSdr, uint32_t width, uint32_t height,
@@ -444,6 +444,6 @@ bool glesHdrMapDisplaySurface(
 #endif
 }
 
-} // namespace sony2fuji::hdr::detail
+}
 
-#endif // SONY2FUJI_ENABLE_GLES
+#endif

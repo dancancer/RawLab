@@ -57,7 +57,6 @@ std::atomic<bool> metadataFallbackForced{false};
 SourceMetadata sourceMetadata(const std::filesystem::path& path, bool model = false) {
     const bool forced = model && metadataFallbackForced.load(std::memory_order_relaxed);
 #ifdef _WIN32
-    // 允许其他程序同时打开写句柄；变更租约与摘要前后校验负责检测实际修改。
     const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot identify AI source file");
@@ -90,9 +89,6 @@ SourceMetadata sourceMetadata(const std::filesystem::path& path, bool model = fa
 
 namespace {
 struct MetadataFallbackEntry { std::string stamp, key; uint64_t used; };
-// 非 USN 卷（无变更通知）退路要整文件哈希；packageStamp() 每帧对每个模型文件调用本函数，
-// 单槽会被逐文件轮转打穿，故沿用 sourceIdentityKey 的有界 LRU 形态，按 stat 身份
-// （卷/索引/创建/修改/变更时间与字节数构成的 stamp）复用完整摘要；stat 身份变化即回退全量哈希。
 std::mutex metadataFallbackMutex;
 std::map<std::string, MetadataFallbackEntry> metadataFallback;
 uint64_t metadataFallbackAccess = 0;
@@ -105,8 +101,6 @@ void forceMetadataFallbackForTests(bool enabled) {
 std::string sourceMetadataKey(const std::string& path) {
     const auto file = std::filesystem::canonical(std::filesystem::u8path(path));
     const auto metadata = sourceMetadata(file, true);
-    // 可建立变更租约（或 POSIX 正常 stat）时直接复用元数据快照；无通知卷退路仅用于只读模型文件，
-    // 在整文件哈希前后 stat 一致时按 stat 身份缓存摘要（无 ChangeTime 卷同秒同尺寸保 mtime 改写不在检测范围内）。
     if (metadata.cacheable) return metadata.stamp();
     const auto canonicalPath = file.u8string();
     std::lock_guard<std::mutex> lock(metadataFallbackMutex);
@@ -150,7 +144,6 @@ std::string sourceIdentityKey(const std::string& path, void (*checkpoint)()) {
     if (after.identity != metadata.identity || after.changed != metadata.changed ||
         (metadata.cacheable && (after.sequence != metadata.sequence || !after.cacheable)))
         throw std::runtime_error("AI source changed while computing its identity");
-    // ctime/ChangeTime 只触发摘要刷新，权限和标签变化不改变最终照片身份。
     const auto key = digestJson({metadata.identity, content});
     if (found == cache.end() && cache.size() >= 128) {
         const auto oldest = std::min_element(cache.begin(), cache.end(),
@@ -255,7 +248,7 @@ void touchCacheEntry(const std::filesystem::path& file) noexcept {
     std::error_code ignored;
     std::filesystem::last_write_time(file, std::filesystem::file_time_type::clock::now(), ignored);
 }
-} // namespace
+}
 
 DenoiseCache::DenoiseCache(std::string directory) : directory_(std::move(directory)) {
     const uint16_t endian = 1;
@@ -439,4 +432,4 @@ void DenoiseCache::prune(uint64_t byteLimit, const std::set<std::string>& protec
         if (std::filesystem::remove(entry.path, error)) bytes -= entry.bytes;
     }
 }
-} // namespace sony2fuji::ai
+}

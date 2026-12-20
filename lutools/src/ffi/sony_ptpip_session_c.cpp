@@ -53,7 +53,7 @@ sony2fuji_sony_session_action mapStepAction(sony2fuji::sony::SessionStepAction a
     return SONY2FUJI_SONY_SESSION_ACTION_ERROR;
 }
 
-} // namespace
+}
 
 extern "C" {
 
@@ -442,4 +442,4 @@ sony2fuji_status sony2fuji_sony_import_bind_listing_json(
     }
 }
 
-} // extern "C"
+}

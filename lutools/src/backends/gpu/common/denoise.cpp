@@ -52,7 +52,6 @@ struct ComputeContext {
 #endif
     }
 };
-// GLES 的构造会创建设备；空闲回收只处理已经用过的进程级设备。
 std::atomic<bool> computeContextUsed{false};
 ComputeContext& computeContext() {
     static ComputeContext context;
@@ -272,7 +271,7 @@ bool compute(Operation operation) {
     return false;
 #endif
 }
-} // namespace
+}
 
 bool gpuWaveletFilter(FilterDevice& device, const float* input, int width, int height,
                       const WaveletFilterSettings& settings, float* output) {

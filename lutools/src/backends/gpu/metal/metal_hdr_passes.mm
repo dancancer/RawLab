@@ -709,7 +709,7 @@ bool finalizeMetalPlaneResult(
     return true;
 }
 
-} // namespace
+}
 
 bool runMetalPlanePipeline(
     MetalHdrContext& ctx,
@@ -784,6 +784,6 @@ bool runMetalPlanePipeline(
                                     outEditedHeadroom, outPlane, outErr, outFailureKind);
 }
 
-} // namespace sony2fuji::hdr::detail
+}
 
-#endif // __APPLE__
+#endif

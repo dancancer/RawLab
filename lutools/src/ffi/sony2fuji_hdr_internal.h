@@ -143,7 +143,6 @@ inline hdr::BufferViewDescriptor toBufferDescriptor(const sony2fuji_hdr_buffer_v
 }
 
 inline hdr::PairSnapshot toPairSnapshot(const sony2fuji_hdr_image_pair_v1* p) {
-    // C/Swift 调用方的结构 padding 没有约定，不能 memcmp 整个公开结构。
     hdr::PairSnapshot snap{p->owner_token, toBufferDescriptor(p->hdr, SONY2FUJI_HDR_FIELD_HDR_BUFFER),
         toBufferDescriptor(p->sdr, SONY2FUJI_HDR_FIELD_SDR_BUFFER),
         {p->native_width, p->native_height, p->output_native_width, p->output_native_height, p->orientation_applied,
@@ -594,7 +593,6 @@ inline bool validateHdrFloatSourceFor8Bit(const sony2fuji_hdr_buffer_v1* source,
     return true;
 }
 
-// 显示统计与映射按 float 索引行，因此另需 4 字节对齐与像素数上限（kMaxSourcePixels）。
 inline bool validateHdrDisplayPlane(const sony2fuji_hdr_buffer_v1* plane, sony2fuji_status& outError) noexcept {
     if (!plane) {
         outError = SONY2FUJI_STATUS_INVALID_ARGUMENT;
@@ -609,4 +607,4 @@ inline bool validateHdrDisplayPlane(const sony2fuji_hdr_buffer_v1* plane, sony2f
     return true;
 }
 
-} // namespace sony2fuji::hdr_ffi
+}

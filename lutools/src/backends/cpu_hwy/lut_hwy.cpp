@@ -51,7 +51,7 @@ void applyLutTrilinearImpl(
     const DF df;
     const DI di;
     const size_t lanes = hn::Lanes(df);
-    constexpr size_t kMaxLanes = 64; // Supports up to 2048-bit float vectors cleanly.
+    constexpr size_t kMaxLanes = 64;
 
     const auto vZero = hn::Zero(df);
     const auto vOne = hn::Set(df, 1.0f);
@@ -70,7 +70,6 @@ void applyLutTrilinearImpl(
 
     auto normalizeClamp = [&](auto v, auto vLow, auto vInv) {
         auto u = unitDomain ? v : hn::Mul(hn::Sub(v, vLow), vInv);
-        // Preserve NaN propagation while clamping finite values into [0, 1].
         const auto notLtZero = hn::Not(hn::Lt(u, vZero));
         const auto notGtOne = hn::Not(hn::Gt(u, vOne));
         u = hn::IfThenElse(notLtZero, u, vZero);
@@ -109,7 +108,6 @@ void applyLutTrilinearImpl(
         const auto fg = hn::Mul(vg, vMaxCoord);
         const auto fb = hn::Mul(vb, vMaxCoord);
 
-        // Safe floor indices clamped to [0, lutSize - 1] (NaN -> 0 for safe table read; NaN survives in dr/dg/db).
         const auto safeFr = hn::IfThenElse(hn::Ge(fr, vZero), hn::Min(fr, vMaxCoord), vZero);
         const auto safeFg = hn::IfThenElse(hn::Ge(fg, vZero), hn::Min(fg, vMaxCoord), vZero);
         const auto safeFb = hn::IfThenElse(hn::Ge(fb, vZero), hn::Min(fb, vMaxCoord), vZero);
@@ -185,7 +183,6 @@ void applyLutTrilinearImpl(
             processSimdChunk(src + i, dst + i);
         }
         if (i < count) {
-            // Pad trailing < lanes elements so every pixel executes identical SIMD/FMA math regardless of chunk size.
             const size_t rem = count - i;
             HWY_ALIGN RGB tmpSrc[kMaxLanes]{};
             HWY_ALIGN RGB tmpDst[kMaxLanes]{};
@@ -247,7 +244,6 @@ void applyLutTetrahedralImpl(
 
     auto normalizeClamp = [&](auto v, auto vLow, auto vInv) {
         auto u = unitDomain ? v : hn::Mul(hn::Sub(v, vLow), vInv);
-        // Preserve NaN propagation while clamping finite values and +/-Inf into [0, 1].
         const auto notLtZero = hn::Not(hn::Lt(u, vZero));
         const auto notGtOne = hn::Not(hn::Gt(u, vOne));
         u = hn::IfThenElse(notLtZero, u, vZero);
@@ -283,7 +279,6 @@ void applyLutTetrahedralImpl(
         const auto fgCoord = hn::Mul(vg, vMaxCoord);
         const auto fbCoord = hn::Mul(vb, vMaxCoord);
 
-        // Safe floor indices clamped to [0, lutSize - 1] so NaN lanes read valid table[0] without UB.
         const auto safeFr = hn::IfThenElse(hn::Ge(frCoord, vZero), hn::Min(frCoord, vMaxCoord), vZero);
         const auto safeFg = hn::IfThenElse(hn::Ge(fgCoord, vZero), hn::Min(fgCoord, vMaxCoord), vZero);
         const auto safeFb = hn::IfThenElse(hn::Ge(fbCoord, vZero), hn::Min(fbCoord, vMaxCoord), vZero);
@@ -302,7 +297,6 @@ void applyLutTetrahedralImpl(
 
         const auto idx0 = hn::Add(hn::Mul(hn::Add(hn::Mul(b0, vSizeIdx), g0), vSizeIdx), r0);
 
-        // Branchless sort network for (dr, dg, db) -> (wMax, wMid, wMin) and step offsets (s0, s1, s2).
         const auto rg = hn::Gt(dr, dg);
         const auto abMax = hn::IfThenElse(rg, dr, dg);
         const auto abMin = hn::IfThenElse(rg, dg, dr);
@@ -364,7 +358,6 @@ void applyLutTetrahedralImpl(
             processSimdChunk(src + i, dst + i);
         }
         if (i < count) {
-            // Pad trailing < lanes elements so every pixel executes identical SIMD/FMA math regardless of chunk size.
             const size_t rem = count - i;
             HWY_ALIGN RGB tmpSrc[kMaxLanes]{};
             HWY_ALIGN RGB tmpDst[kMaxLanes]{};
@@ -389,7 +382,7 @@ void applyLutTetrahedralImpl(
     }
 }
 
-} // namespace sony2fuji::lut_hwy::HWY_NAMESPACE
+}
 HWY_AFTER_NAMESPACE();
 
 #if HWY_ONCE
@@ -427,5 +420,5 @@ void applyLutBuffer(
     }
 }
 
-} // namespace sony2fuji::lut_hwy
+}
 #endif

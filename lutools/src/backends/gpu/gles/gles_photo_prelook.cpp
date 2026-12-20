@@ -46,7 +46,6 @@ void GlesPhotoContext::dispatchSpotHeal(uint32_t passKind, uint32_t itemIdx, uin
     checkGL();
 }
 
-// GLES T2 分带污点修复：复用既有着色器与 prelook_bands 编排，退出作用域释放带 SSBO。
 void GlesPhotoContext::runSpotHealBanded(ImageData& host, const GpuSourceSpan& input,
                                                 const ColorConverter::Matrix3x3& toSrgb, const RGB& exposureWb,
                                                 const RenderParams& params) {
@@ -252,7 +251,6 @@ void GlesPhotoContext::runLocalMasksResident(int& curIdx, uint32_t w, uint32_t h
     }
 }
 
-// GLES T2 分带局部蒙版：复用既有着色器与 prelook_bands 编排，退出作用域释放带 SSBO。
 void GlesPhotoContext::runLocalMasksBanded(ImageData& host, const RenderParams& params) {
     ensureLocalMaskPrograms();
     struct BandGuard {
@@ -297,4 +295,4 @@ void GlesPhotoContext::runLocalMasksBanded(ImageData& host, const RenderParams& 
     });
 }
 
-} // namespace sony2fuji
+}

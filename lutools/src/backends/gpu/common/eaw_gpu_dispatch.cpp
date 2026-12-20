@@ -164,7 +164,7 @@ bool dispatchEawAnalyzeTile(
             *bufs.coarseBuf, *bufs.nextBuf, bufs.detailBuf.get(), nullptr,
             region.width, region.height, nextRegion.width, nextRegion.height,
             offsetX, offsetY, step, invVar[scale],
-            0, 0, 0, 0, zeroThresh, 1u /* writeDetail */);
+            0, 0, 0, 0, zeroThresh, 1u );
 
         const int centerOffX = center.x - nextRegion.x;
         const int centerOffY = center.y - nextRegion.y;
@@ -307,9 +307,9 @@ bool dispatchEawFilterTile(
         const int offsetY = nextRegion.y - region.y;
         const int restoredOffX = restoredRegion.x - nextRegion.x;
         const int restoredOffY = restoredRegion.y - nextRegion.y;
-        uint32_t flags = 2u; // accumFiltered
-        if (scale == 0) flags |= 4u; // resetFiltered
-        if (scale == kEawDepth - 1) flags |= 8u; // addCoarse
+        uint32_t flags = 2u;
+        if (scale == 0) flags |= 4u;
+        if (scale == kEawDepth - 1) flags |= 8u;
 
         dev.dispatchFilterScale(
             *bufs.coarseBuf, *bufs.nextBuf, nullptr, bufs.filteredBuf.get(),
@@ -357,9 +357,9 @@ bool dispatchEawFilterTile(
     return dev.endBatch();
 }
 
-#endif // SONY2FUJI_ENABLE_METAL || SONY2FUJI_ENABLE_GLES || SONY2FUJI_ENABLE_D3D11
+#endif
 
-} // namespace
+}
 
 #if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
 
@@ -527,6 +527,6 @@ bool runEawFilterDevice(
     return true;
 }
 
-#endif // SONY2FUJI_ENABLE_METAL || SONY2FUJI_ENABLE_GLES || SONY2FUJI_ENABLE_D3D11
+#endif
 
-} // namespace sony2fuji::detail
+}

@@ -28,7 +28,6 @@ for slice in ios-arm64 ios-arm64_x86_64-simulator; do
     for symbol in session_set_x3f_mode session_x3f_error x3f_available analog_available; do
         nm -gU "$binary" | grep -F "_sony2fuji_$symbol" >/dev/null
     done
-    # A6: framework must carry verified Shared/AnalogAssets v4/v3 files and never legacy v3.
     cmp "$ROOT/../Shared/AnalogAssets/film_pack_v4.rfilm" "$(dirname "$binary")/AnalogAssets/film_pack_v4.rfilm"
     cmp "$ROOT/../Shared/AnalogAssets/diffusion_catalog.roptics" "$(dirname "$binary")/AnalogAssets/diffusion_catalog.roptics"
     if [ -e "$(dirname "$binary")/AnalogAssets/film_pack_v3.rfilm" ]; then

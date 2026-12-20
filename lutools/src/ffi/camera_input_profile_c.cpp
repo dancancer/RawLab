@@ -91,7 +91,7 @@ sony2fuji_status assignUtf8Blob(const std::string& text, sony2fuji_blob* outBlob
     return SONY2FUJI_STATUS_OK;
 }
 
-} // namespace
+}
 
 extern "C" {
 
@@ -212,4 +212,4 @@ sony2fuji_status sony2fuji_list_dng_embedded_profiles(
     }
 }
 
-} // extern "C"
+}

@@ -66,29 +66,29 @@ struct alignas(16) DiffCompCB {
 static_assert(sizeof(DiffCompCB) == 96);
 
 struct alignas(16) FilmPrepCB {
-    uint32_t u0[4]{}; // width, height, hasUvTable, uvGridN
-    float f0[4]{};    // userExpScale, rawWbGainR, rawWbGainG, rawWbGainB
+    uint32_t u0[4]{};
+    float f0[4]{};
 };
 static_assert(sizeof(FilmPrepCB) == 32);
 
 struct alignas(16) MtfBlurCB {
-    int32_t dims[4]{}; // width, height, radius, 0
-    float cfg[4]{};    // mtfStrength, 0, 0, 0
+    int32_t dims[4]{};
+    float cfg[4]{};
     float weights[17][4]{};
 };
 static_assert(sizeof(MtfBlurCB) == 304);
 
 struct alignas(16) FilmPierceCanvasCB {
-    uint32_t u0[4]{}; // srcWidth, srcHeight, dstWidth, dstHeight
-    uint32_t u1[4]{}; // canvasDiv, 0, 0, 0
-    float f0[4]{};    // halThreshold, halKnee, 0, 0
+    uint32_t u0[4]{};
+    uint32_t u1[4]{};
+    float f0[4]{};
 };
 static_assert(sizeof(FilmPierceCanvasCB) == 48);
 
 struct alignas(16) HalCompCB {
-    uint32_t u0[4]{};     // width, height, 0, 0
-    float redW[4]{};      // wR0, wR1, wR2, amount
-    float greenW[4]{};    // wG0, wG1, wG2, blueLeak
+    uint32_t u0[4]{};
+    float redW[4]{};
+    float greenW[4]{};
     float uvR[3][4]{};
     float uvG[3][4]{};
     float pad[8]{};
@@ -96,8 +96,8 @@ struct alignas(16) HalCompCB {
 static_assert(sizeof(HalCompCB) == 176);
 
 struct alignas(16) DirStepCB {
-    uint32_t u0[4]{}; // width, height, 0, 0
-    float f0[4]{};    // dirStrength, w0, wCross, blendOrig
+    uint32_t u0[4]{};
+    float f0[4]{};
 };
 static_assert(sizeof(DirStepCB) == 32);
 
@@ -109,8 +109,8 @@ struct alignas(16) StockGrainCB {
     float f1[4]{};
     float f2[4]{};
     float f3[4]{};
-    float f4[4]{};  // roiOriginX, roiStepX, roiDenomX, 0 (ViewFrame)
-    float f5[4]{};  // roiOriginY, roiStepY, roiDenomY, 0
+    float f4[4]{};
+    float f5[4]{};
     float grainCurves[48]{};
 };
 static_assert(sizeof(StockGrainCB) == 336);
@@ -122,7 +122,7 @@ struct alignas(16) AcutanceCB {
 static_assert(sizeof(AcutanceCB) == 32);
 
 struct alignas(16) ScanAutoWbCB {
-    uint32_t u0[4]{}; // width, height, isV4, isMono
+    uint32_t u0[4]{};
     float scanRow0[4]{};
     float scanRow1[4]{};
     float scanRow2[4]{};
@@ -135,10 +135,10 @@ struct alignas(16) ScanAutoWbCB {
 static_assert(sizeof(ScanAutoWbCB) == 144);
 
 struct alignas(16) FilmFinishCB {
-    uint32_t u0[4]{}; // width, height, hasVib, hasDen
-    uint32_t u1[4]{}; // hasSep, hasPrint, displayInput, outputMode
-    uint32_t u2[4]{}; // useAutoWb, isMonochrome, 0, 0
-    float f0[4]{};    // absVib, absDen, absSep, strength
+    uint32_t u0[4]{};
+    uint32_t u1[4]{};
+    uint32_t u2[4]{};
+    float f0[4]{};
     float scanRow0[4]{};
     float scanRow1[4]{};
     float scanRow2[4]{};
@@ -182,7 +182,7 @@ void unbindAll(ID3D11DeviceContext* ctx) noexcept {
     ctx->CSSetShader(nullptr, nullptr, 0);
 }
 
-constexpr int kMaxD3d11AnalogTexDim = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION; // 16384
+constexpr int kMaxD3d11AnalogTexDim = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
 
 bool makeTex2D(ID3D11Device* dev, int w, int h, Tex2D& out) {
     out = {};
@@ -748,7 +748,7 @@ bool runSeparableBlurWithScratch(
     return true;
 }
 
-} // namespace
+}
 
 int32_t runDiffusionD3d11Impl(
     const rawlab_analog_d3d11_view_v1* view,
@@ -787,7 +787,6 @@ int32_t runDiffusionD3d11Impl(
 
     const int w = view->width;
     const int h = view->height;
-    // A viewport render scales the PSF from the full frame, not from the (padded) viewport.
     const ViewFrame frame = viewFrame(*view);
     const float sigmaFactor = diffusionSigmaFactor(std::max(frame.frameWidth, frame.frameHeight), p.focalMm);
 
@@ -849,7 +848,6 @@ int32_t runDiffusionD3d11Impl(
     Tex2D scatterBase;
     if (!makeTex2D(dev, w, h, scatterBase)) return RAWLAB_ANALOG_OUT_OF_MEMORY;
 
-    // Pass 1: highlight scatter source
     ScatterCB sc{};
     sc.u0[0] = static_cast<uint32_t>(w);
     sc.u0[1] = static_cast<uint32_t>(h);
@@ -871,13 +869,11 @@ int32_t runDiffusionD3d11Impl(
         unbindAll(ctx);
     }
 
-    // Pass 2: mip pyramid
     std::vector<Tex2D> mips;
     if (!buildDownsampleMips(dev, ctx, st, scatterBase, maxLevelNeeded + 1, p.edgeMode, mips)) {
         return RAWLAB_ANALOG_OUT_OF_MEMORY;
     }
 
-    // Pass 3: per-scale separable Gaussian blur
     std::array<Tex2D, 4> scaleTex{st.dummyTex2D, st.dummyTex2D, st.dummyTex2D, st.dummyTex2D};
     uint32_t sameSizeMask = 0u;
     for (size_t k = 0; k < plan.size(); ++k) {
@@ -890,7 +886,6 @@ int32_t runDiffusionD3d11Impl(
         scaleTex[k] = std::move(blurred);
     }
 
-    // Pass 4: energy-conserving composite in-place via linUav
     DiffCompCB cp{};
     cp.dims[0] = static_cast<uint32_t>(w);
     cp.dims[1] = static_cast<uint32_t>(h);
@@ -1026,7 +1021,6 @@ int32_t runFilmD3d11Impl(
     const bool runAcutance = p.acutanceEnabled && p.acutanceAmount > 1e-4f;
     const bool needThirdTex = sp.mtfActive || sp.halActive || sp.dirActive || runAcutance;
 
-    // Strictly bounded <= 3 full-size float4 (RGBA32F) intermediate textures.
     int fullResTexCount = 0;
     Tex2D texA, texB, texC;
     if (!makeFloat4Tex2D(dev, w, h, texA, fullResTexCount) ||
@@ -1045,7 +1039,6 @@ int32_t runFilmD3d11Impl(
         return RAWLAB_ANALOG_OUT_OF_MEMORY;
     }
 
-    // Pass 1: exposure prep (192x192 u'v' spectral table + D65 neutral anchor + RAW shooting WB) -> texA
     FilmPrepCB fp{};
     fp.u0[0] = static_cast<uint32_t>(w);
     fp.u0[1] = static_cast<uint32_t>(h);
@@ -1068,7 +1061,6 @@ int32_t runFilmD3d11Impl(
         unbindAll(ctx);
     }
 
-    // Pass 1B: per-layer exponential optical MTF (texA -> texC -> texB, swap texA<->texB)
     if (sp.mtfActive) {
         const MtfBlurCB mp = makeMtfBlurCB(w, h, sp.mtfSigmaPx, sp.mtfStrength);
         ctx->UpdateSubresource(st.cb304.Get(), 0, nullptr, &mp, 0, 0);
@@ -1095,7 +1087,6 @@ int32_t runFilmD3d11Impl(
         std::swap(texA, texB);
     }
 
-    // Pass 2: scene-linear multi-scale halation on <=2048px unified spatial canvas (texA -> canvasTex -> texC, swap texA<->texC)
     if (sp.halActive) {
         const int div = halationCanvasDivisor(frameMaxPx, w, h);
         const int cw = (w + div - 1) / div;
@@ -1186,7 +1177,6 @@ int32_t runFilmD3d11Impl(
         std::swap(texA, texC);
     }
 
-    // Pass 3: Stock 33^3 tetrahedral LUT + cct_to_cineon + 3-way coupled PCG3D grain (texA -> texB)
     StockGrainCB sg{};
     sg.u0[0] = static_cast<uint32_t>(w);
     sg.u0[1] = static_cast<uint32_t>(h);
@@ -1240,7 +1230,6 @@ int32_t runFilmD3d11Impl(
         unbindAll(ctx);
     }
 
-    // Pass 3B: Half-resolution 2-pass DIR adjacency inhibition (texB -> half0/1 -> texC -> half0/1 -> texA, swap texB<->texA)
     if (sp.dirActive && w > 1 && h > 1) {
         const float wCross = 0.35f * (sp.dirInterlayer[1] + sp.dirInterlayer[2]);
         if (!runDownsampleOnce(dev, ctx, st, texB, half0, EdgeMode::Repeated)) return RAWLAB_ANALOG_OUT_OF_MEMORY;
@@ -1292,7 +1281,6 @@ int32_t runFilmD3d11Impl(
         std::swap(texB, texA);
     }
 
-    // Pass 4: optional chemical acutance in density domain reusing texA & texC (<=3 full-res RGBA32F)
     if (runAcutance) {
         runSeparableBlurWithScratch(ctx, st, texB, texC, texA, std::max(0.4f, p.acutanceRadius), EdgeMode::Repeated);
         AcutanceCB ap{};
@@ -1339,7 +1327,6 @@ int32_t runFilmD3d11Impl(
     }
     const Tex2D& finalDensityTex = texB;
 
-    // Pass 4.5: optional Negative Scan smaller_cast Auto-WB (16x16 grid reduction, decoupled from Exp/CMY)
     NegativeScanKernelParams scanKernel{};
     if (useNegScan) {
         scanKernel = buildNegativeScanKernelParams(*stock, stockExt, &stockLut, &store->cctToCineon, p.negativeScan);
@@ -1376,7 +1363,6 @@ int32_t runFilmD3d11Impl(
         }
     }
 
-    // Pass 5: Lab + Print/NegativeScan + Rec.709 + Neutral strength blend -> outUav
     FilmFinishCB fin{};
     fin.u0[0] = static_cast<uint32_t>(w);
     fin.u0[1] = static_cast<uint32_t>(h);
@@ -1430,8 +1416,6 @@ void trimD3d11AnalogMemory() noexcept {
 void releaseD3d11AnalogDevice(void* d3dDevice) noexcept {
     auto& st = d3dState();
     std::lock_guard<std::mutex> lock(st.mutex);
-    // Shaders, constant buffers, textures and LUTs all belong to the one cached device, and the cache holds a
-    // reference to it; drop them only when that is the device being released.
     if (st.device && st.device.Get() == static_cast<ID3D11Device*>(d3dDevice)) st.resetAllLocked();
 }
 
@@ -1441,6 +1425,6 @@ void* d3d11AnalogCachedDevice() noexcept {
     return st.device.Get();
 }
 
-} // namespace rawlab::analog
+}
 
 #endif

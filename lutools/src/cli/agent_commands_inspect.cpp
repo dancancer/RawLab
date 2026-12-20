@@ -89,7 +89,7 @@ Json buildV25CapabilitiesJson() {
     };
 }
 
-} // namespace
+}
 
 int handleCapabilitiesCommand(const AgentCommandOptions& opts) {
     if (!opts.recipeFile.empty() || !opts.inputFile.empty() || opts.printRecipe || opts.printTransfer ||
@@ -414,7 +414,6 @@ int loadAndResolveRecipeFile(
         return 0;
     }
     if (opts.printTransfer) {
-        // 走客户端同一个 C ABI 入口，拒绝时的状态和原因（如 unsupported_version）与之一致。
         sony2fuji_blob payload{}, failure{};
         const auto status = sony2fuji_edit_recipe_to_transfer_payload_json(document.c_str(), &payload, &failure);
         auto take = [](sony2fuji_blob& blob) {
@@ -477,7 +476,6 @@ int buildNeutralAnalyzeRecipe(const AgentCommandOptions& opts, EditRecipe& recip
     recipe.inputPath = absolute;
     recipe.outputFormat = SONY2FUJI_OUTPUT_PNG;
     recipe.outputLongEdge = opts.previewEdge;
-    // 新建 SDR 编辑与四端客户端一致，仍为 v3；v4 未发布，客户端切换时再改默认。
     if (useHdr) {
         recipe.schemaVersion = 6;
         recipe.hdr.emplace();
@@ -530,7 +528,7 @@ int validateOutputNoOverwrite(
     return 0;
 }
 
-} // namespace
+}
 
 int prepareRenderRecipe(
     const AgentCommandOptions& opts,
@@ -559,5 +557,5 @@ int prepareRenderRecipe(
     return 0;
 }
 
-} // namespace cli_detail
-} // namespace sony2fuji
+}
+}

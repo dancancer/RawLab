@@ -32,11 +32,10 @@ void compileShaderEntry(
     checked(device->CreateComputeShader(bytecode.data(), bytecode.size(), nullptr, &outShader));
 }
 
-} // namespace
+}
 
 D3D11PhotoRenderer::Impl::~Impl() {
     if (device) {
-        // 只释放引擎里绑在本会话设备上的对象；进程级 trim 会清掉其他会话的缓存。
         analogReleaseGpuDevice(RAWLAB_ANALOG_GPU_D3D11, device.Get());
     }
 }
@@ -69,7 +68,6 @@ void D3D11PhotoRenderer::Impl::initialize() {
     });
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
     for (const auto& adapter : adapters) {
-        // Hardware adapters only. WARP is never reported as GPU acceleration.
         if (SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
             D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 1, D3D11_SDK_VERSION, &device, nullptr, &context))) {
             budgetAdapter = adapter;
@@ -514,4 +512,4 @@ void D3D11PhotoRenderer::Impl::releaseWorkspace() noexcept {
     trimDxgi();
 }
 
-} // namespace sony2fuji
+}

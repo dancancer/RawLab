@@ -9,18 +9,15 @@ GpuAdmission rejectForceGpu(GpuAdmission admission) noexcept {
     return admission;
 }
 
-} // namespace
+}
 
 GpuAdmission admitGpuBeforeLook(const GpuAdmissionFacts& facts) noexcept {
     const auto& f = facts.features;
     const auto effectiveMode = facts.cpuAnalysis ? GpuMode::Off : facts.gpuMode;
     const bool force = effectiveMode == GpuMode::Force;
-    // 回退原因只描述真正会尝试 GPU 的渲染：CPU 分析渲染和 Off 都不记录。
     const bool reportsFallback = !facts.cpuAnalysis && facts.gpuMode != GpuMode::Off;
     GpuAdmission admission;
 
-    // 1. 显示输入（DisplayBuffer 与普通 X3F）的非 GPU 约束（RAW FBDD 降噪 / 不支持的镜头校正）
-    //    在任何 GPU 模式下都必须于输入阶段拒绝，并保留上一次的 lastBackend_。
     if (facts.displayInput && (facts.rawNoiseReduction || facts.unsupportedDisplayLens)) {
         if (facts.normalX3f) {
             admission.x3fError = facts.rawNoiseReduction ? X3fAdmissionError::RawNoiseReduction
@@ -30,7 +27,6 @@ GpuAdmission admitGpuBeforeLook(const GpuAdmissionFacts& facts) noexcept {
         admission.rejectedAtInput = true;
         return admission;
     }
-    // 2. 普通 X3F 仍沿用 CPU 参考滤镜路径；DisplayBuffer（JPEG/PNG/HEIC/TIFF）在有 GPU 后端时准入 GPU。
     if (facts.normalX3f) {
         if (force) {
             admission.x3fError = X3fAdmissionError::ForceGpu;
@@ -111,7 +107,6 @@ GpuAdmission admitGpuAfterLook(const GpuAdmissionFacts& facts, GpuAdmission admi
     } else {
         admission.sessionGpuPipeline = !admission.cpuOnlyStages && facts.gpuMode != GpuMode::Off;
     }
-    // 普通 X3F 仍沿用 CPU 参考路径；DisplayBuffer 与 ViewportROI 在有 GPU 后端时准入 GPU。
     if (facts.normalX3f) admission.sessionGpuPipeline = false;
     if (look.lutRequiresCpu) {
         reportIfFirst(GpuFallbackReason::LutContract);
@@ -139,4 +134,4 @@ const char* x3fAdmissionErrorText(X3fAdmissionError error) noexcept {
     return "";
 }
 
-} // namespace sony2fuji
+}

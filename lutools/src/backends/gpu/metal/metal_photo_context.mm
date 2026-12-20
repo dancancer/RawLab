@@ -108,7 +108,7 @@ void populatePhotoBasicToneField(PhotoParams& params, uint32_t srcWidth, uint32_
     params.basicShadows = bt ? std::clamp(renderParams.basicTone.shadows, -1.0f, 1.0f) : 0.0f;
 }
 
-} // namespace
+}
 
 bool validateAndInitPipelines(PhotoRenderState& state) {
     if (!state.inputSpan.valid() || state.targetWidth == 0 || state.targetHeight == 0 ||
@@ -225,7 +225,6 @@ bool setupBudgetAndLookBuffers(PhotoRenderState& state) {
     state.localReport.workHeight = iosPlan.workHeight;
     state.localReport.plannedPeakBytes = iosPlan.plannedPeakBytes;
     state.localReport.budgetBytes = state.iosBudget.residentBudgetBytes;
-    // 在任何 Metal 缓冲/纹理/DCP/LUT 分配之前先行准入，避免 os_proc_available_memory()==0 时误报 DeviceError。
     if (state.iosBudget.residentBudgetBytes == 0u || state.iosBudget.bandBudgetBytes == 0u ||
         iosPlan.tier == GpuExecutionTier::Unsupported) {
         return state.failWith(GpuFailureKind::Unsupported,
@@ -338,8 +337,6 @@ bool setupColorMatricesAndBasicField(PhotoRenderState& state) {
 }
 
 MetalContext& metalContext() {
-    // Process-lifetime GPU singleton: skip __cxa_atexit teardown so exit() cannot
-    // release ARC Metal objects while background render queues are still running.
     static auto* const contextPtr = new MetalContext();
     MetalContext& context = *contextPtr;
     static std::once_flag once;
@@ -576,8 +573,6 @@ size_t metalBandBudget(id<MTLDevice> device) {
     const size_t maxLen = static_cast<size_t>(device.maxBufferLength);
     size_t target = 1024u * 1024u * 1024u;
     constexpr uint64_t kRecDivisor = 12u;
-    // SONY2FUJI_SIMULATED_VRAM_BYTES（仅测试用）同样约束 Metal 工作集，
-    // 让大内存机器复现小显存设备的 T0/T2 选择。
     const uint64_t rec = capVramBytes(
         static_cast<uint64_t>(device.recommendedMaxWorkingSetSize), simulatedVramBytes());
     if (rec > 0) {
@@ -701,6 +696,6 @@ PhotoParams makeParams(
     return params;
 }
 
-} // namespace sony2fuji::metal_photo
+}
 
-#endif // __APPLE__
+#endif

@@ -80,7 +80,7 @@ struct GlesHdrHwExt {
 };
 
 GlesHdrHwExt probeHdrHwExt(EGLDisplay display) noexcept;
-#endif // __ANDROID__
+#endif
 
 struct Binding {
     EGLDisplay previousDisplay = EGL_NO_DISPLAY;
@@ -219,6 +219,6 @@ void runGlesPlanePipeline(
     const HDRRenderOptions& options, const HdrGpuRenderPlan& plan, const GlesBuffer& lutBuf,
     float* outEditedHeadroom, ImageData& outPlane);
 
-} // namespace sony2fuji::hdr::detail
+}
 
-#endif // SONY2FUJI_ENABLE_GLES
+#endif

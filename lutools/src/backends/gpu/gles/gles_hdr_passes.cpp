@@ -302,7 +302,7 @@ void runGlesPlanePipelineBanded(
         srcPlane, reusableDstPlane, options, plan, budget, outEditedHeadroom, outPlane, ops);
 }
 
-} // namespace
+}
 
 void runGlesDetailBanded(
     GlesHdrContext& ctx,
@@ -559,6 +559,6 @@ void runGlesPlanePipeline(
     }
 }
 
-} // namespace sony2fuji::hdr::detail
+}
 
-#endif // SONY2FUJI_ENABLE_GLES
+#endif

@@ -5,8 +5,6 @@
 
 namespace sony2fuji::lut_hwy {
 
-// Batch 3D LUT interpolation (trilinear or tetrahedral) with domain normalization
-// and optional VLT coordinate remapping. `src` and `dst` may alias (`src == dst`).
 void applyLutBuffer(
     const RGB* table,
     int lutSize,
@@ -19,4 +17,4 @@ void applyLutBuffer(
     size_t count
 ) noexcept;
 
-} // namespace sony2fuji::lut_hwy
+}

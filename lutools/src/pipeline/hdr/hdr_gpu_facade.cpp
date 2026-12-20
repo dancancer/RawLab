@@ -18,7 +18,7 @@ HdrFacadeBackend toFacadeBackend(HdrGpuBackend backend) noexcept {
     return HdrFacadeBackend::None;
 }
 
-} // namespace
+}
 
 ScopedHdrGpuModeFacade::ScopedHdrGpuModeFacade(GpuMode mode) noexcept {
     static_assert(sizeof(ScopedHdrGpuMode) <= sizeof(storage_));
@@ -60,4 +60,4 @@ bool mapHdrDisplaySurfaceFacade(
     return ok;
 }
 
-} // namespace sony2fuji::hdr
+}

@@ -32,5 +32,5 @@ std::string appleBundleAnalogAssetsDir() {
     }
 }
 
-} // namespace rawlab::analog
+}
 #endif

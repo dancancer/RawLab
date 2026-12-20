@@ -57,7 +57,6 @@ NetworkGraph::NetworkGraph(const ModelPackage& package, GraphKind kind, Backend 
     if (requested != Backend::CoreML && requested != Backend::Auto && requested != Backend::DirectML)
         throw std::invalid_argument("CPU AI denoising is not supported; a hardware GPU is required");
     const int size = tileSizeFor(package, kind);
-    // 官方 ISP 是确定性的预处理，神经网络仅允许平台 GPU，不提供 CPU 推理或回退。
     if (kind == GraphKind::ISP) {
         const auto& onnxPath = onnxPathFor(package, kind);
         if (onnxPath.empty()) throw std::runtime_error("ISP AI model is not installed");

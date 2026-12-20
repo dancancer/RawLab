@@ -53,7 +53,7 @@ void packFloatRowsToRgb(
     }
 }
 
-} // namespace
+}
 
 ScopedHdrGpuMode::ScopedHdrGpuMode(GpuMode mode) noexcept
     : hadPrevious_(gHasThreadGpuMode), previous_(gThreadGpuMode) {
@@ -141,7 +141,6 @@ bool hdrGpuRenderPair(
     }
     const bool lazySdr = source.sdr.pixels.empty() && source.derivedSdr;
     if (reusableSource && lazySdr) {
-        // Materialize before HDR runs in case the backend reuses reusableSource->hdr in place.
         reusableSource->sdr = materializeCameraSdr(source.hdr);
         reusableSource->derivedSdr = false;
     }
@@ -489,4 +488,4 @@ bool hdrGpuMapDisplaySurface(
     return ok;
 }
 
-} // namespace sony2fuji::hdr
+}

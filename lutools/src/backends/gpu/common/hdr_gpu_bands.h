@@ -176,7 +176,6 @@ inline void hdrGatherIntGeomBand(
     }
 }
 
-// Unified HDR GPU budget and banding admission shared across D3D11, GLES, and Metal.
 struct HdrBandBudget {
     size_t residentBudgetBytes = kHdrBandBytes;
     size_t maxBufferBytes = kHdrBandBytes;
@@ -197,13 +196,10 @@ inline bool hdrShouldBand(
            largestBufferBytes > static_cast<uint64_t>(budget.maxBufferBytes);
 }
 
-// Whole-frame resident footprint of one HDR GPU entry point (D3D11 hands it to the shared planner).
-// totalBytes/largestBytes match what hdrShouldBand compares, preserving each backend's resident/banded
-// choice whenever the device budget has room.
 struct HdrResidentBytes {
     uint64_t totalBytes = 0;
     uint64_t largestBytes = 0;
-    uint64_t extraBytes = 0;  // also live on the device but not compared by the rule (peak partials, draw target)
+    uint64_t extraBytes = 0;
 };
 
 inline uint64_t hdrPixelCount(int width, int height) noexcept {
@@ -259,8 +255,6 @@ inline HdrResidentBytes hdrDisplayResidentBytes(
     return HdrResidentBytes{rgbBytes * 2u + outputBytes, std::max(rgbBytes, outputBytes), 0u};
 }
 
-// drawTargetBytesPerPixel: D3D11 allocates its own render target when the shared texture is not
-// render-target bindable (4 B/px BGRA8/RGBA8, 8 B/px RGBA16F); 0 when it draws straight into it.
 inline HdrResidentBytes hdrDisplaySurfaceResidentBytes(
     uint32_t width, uint32_t height, uint32_t drawTargetBytesPerPixel = 0u) noexcept {
     const uint64_t count = static_cast<uint64_t>(width) * height;
@@ -396,10 +390,6 @@ inline HdrBandPlan planHdrDisplayBands(
     return plan;
 }
 
-// Plans bands for symmetric-halo stages (Detail, including halo==0 dehaze-only, and OutputSharpen).
-// Fits (rows + 2*halo) inside budget.bandBytes when possible, while keeping a minimum output
-// band height of 2*halo (so halo overhead stays <= 50% and large-halo stages like 102 MP clarity
-// do not collapse to thousands of tiny bands), always clamped to budget.maxBufferBytes.
 inline HdrBandPlan planHdrHaloBands(
     uint32_t width, uint32_t height, uint32_t halo, const HdrBandBudget& budget) {
     HdrBandPlan plan;
@@ -426,7 +416,6 @@ inline HdrBandPlan planHdrHaloBands(
             static_cast<uint64_t>(y0) + rows - 1u + halo));
         uint32_t srcRows = srcLast - srcFirst + 1u;
         if (static_cast<uint64_t>(srcRows) > hardMaxRows) {
-            // Exact clamp to hard device buffer limit (maxSrcEnd < height - 1 is implied here).
             const uint64_t maxSrcEnd = static_cast<uint64_t>(srcFirst) + hardMaxRows - 1u;
             if (maxSrcEnd < static_cast<uint64_t>(y0) + halo) {
                 return HdrBandPlan::invalid("HDR halo band exceeds device single-buffer limit");
@@ -568,8 +557,6 @@ inline HdrBandPlan planHdrGeomBands(const HdrGeomGpuParams& gp, const HdrBandBud
             const uint32_t fitSoft = (static_cast<uint64_t>(singleSpan) <= softLimit)
                 ? searchMaxRows(y0, maxTry, softLimit)
                 : 0u;
-            // Like halo stages, avoid collapsing rotated/perspective bands to 1 row when
-            // single-row source span already approaches/exceeds bandBytes; stay within hardMaxSrcRows.
             const uint32_t minGeomRows = std::min<uint32_t>(maxTry, std::max<uint32_t>(1u, singleSpan));
             rows = std::max(fitSoft, minGeomRows);
             hdrGeomBandSourceRange(gp, y0, rows, srcFirst, srcLast);
@@ -594,13 +581,7 @@ inline HdrBandPlan planHdrGeomBands(const HdrGeomGpuParams& gp, const HdrBandBud
     return plan;
 }
 
-// Footprint handed to the shared GPU planner (core/gpu_execution_plan.h).
-// The banded side is the peak of the band buffers one entry point (or, for the plane pipeline, its
-// largest stage) holds at once. Banded stages pre-size to maxSrcRows/maxDstRows on the first band and
-// flush between stages so deferred D3D11 destruction does not stack stages. Every figure also carries
-// kHdrFixedDeviceBytes (look table, constant buffers, flags, histogram).
-
-inline constexpr uint64_t kHdrNoBandPlan = UINT64_MAX;  // band plan invalid: no banded tier
+inline constexpr uint64_t kHdrNoBandPlan = UINT64_MAX;
 
 struct HdrBandBuffers {
     uint64_t peakBytes = 0;
@@ -728,19 +709,16 @@ inline GpuFootprintTotals hdrDisplayFootprint(
     return hdrFootprintTotals(hdrDisplayResidentBytes(width, height, dstStride, pixelRowBytes), banded);
 }
 
-// The shared-surface display has no banded path.
 inline GpuFootprintTotals hdrDisplaySurfaceFootprint(
     uint32_t width, uint32_t height, uint32_t drawTargetBytesPerPixel) noexcept {
     return hdrFootprintTotals(hdrDisplaySurfaceResidentBytes(width, height, drawTargetBytesPerPixel), {}, false);
 }
 
-// Band sizes for a planner budget: the per-backend override (SONY2FUJI_*_HDR_BUDGET_BYTES) has
-// already lowered legacyResidentBufferBytes, which also shrinks the band target.
 inline HdrBandBudget hdrBandBudgetFor(const GpuMemoryBudget& budget) noexcept {
     return makeHdrBandBudget(static_cast<size_t>(budget.legacyResidentBufferBytes),
         static_cast<size_t>(std::min<uint64_t>(budget.maxBufferBytes, SIZE_MAX)));
 }
 
-} // namespace sony2fuji::hdr::detail
+}
 
 #include "backends/gpu/common/hdr_gpu_band_runners.h"

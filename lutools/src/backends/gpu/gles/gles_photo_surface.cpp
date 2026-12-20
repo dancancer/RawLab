@@ -154,7 +154,7 @@ GLuint makeGraphicsProgram(const char* vertSrc, const char* fragSrc) {
     return prog;
 }
 
-} // namespace
+}
 
 GlesHwBufferExt probeGlesHwBufferExt(EGLDisplay display) noexcept {
     GlesHwBufferExt ext;
@@ -193,9 +193,9 @@ GlesHwBufferExt probeGlesHwBufferExt(EGLDisplay display) noexcept {
     ext.supported = true;
     return ext;
 }
-#endif // __ANDROID__
+#endif
 
-} // namespace gles_photo_detail
+}
 
 using namespace gles_photo_detail;
 
@@ -468,17 +468,18 @@ void GlesPhotoContext::writeSurfaceRgba8FromSsbo(int, uint32_t, uint32_t, const 
                                                        GpuRenderStatsRequest*) {
     throw GpuCapabilityLimitError("GLES AHardwareBuffer surface output is only supported on Android");
 }
-#endif // __ANDROID__
+#endif
 
 bool glesSupportsHardwareBufferSurface() noexcept {
 #ifdef __ANDROID__
+    enum class HwBufferProbeState : uint8_t { Unprobed, Unsupported, Supported };
     static std::mutex probeMutex;
-    static std::atomic<int> cached{-1}; // -1 unknown, 0 false, 1 true
-    int val = cached.load(std::memory_order_acquire);
-    if (val >= 0) return val == 1;
+    static std::atomic<HwBufferProbeState> cached{HwBufferProbeState::Unprobed};
+    auto state = cached.load(std::memory_order_acquire);
+    if (state != HwBufferProbeState::Unprobed) return state == HwBufferProbeState::Supported;
     std::lock_guard<std::mutex> lock(probeMutex);
-    val = cached.load(std::memory_order_relaxed);
-    if (val >= 0) return val == 1;
+    state = cached.load(std::memory_order_relaxed);
+    if (state != HwBufferProbeState::Unprobed) return state == HwBufferProbeState::Supported;
     bool supported = false;
     try {
         EGLDisplay dpy = sharedDisplay();
@@ -515,11 +516,12 @@ bool glesSupportsHardwareBufferSurface() noexcept {
     } catch (...) {
         supported = false;
     }
-    cached.store(supported ? 1 : 0, std::memory_order_release);
+    cached.store(supported ? HwBufferProbeState::Supported : HwBufferProbeState::Unsupported,
+                 std::memory_order_release);
     return supported;
 #else
     return false;
 #endif
 }
 
-} // namespace sony2fuji
+}
