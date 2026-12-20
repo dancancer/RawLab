@@ -2,11 +2,11 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-Current release: [v0.17.2, build 34](releases/v0.17/v0.17.2.md). Published packages, checksums, and provenance live on [GitHub Releases](https://github.com/dancancer/RawLab/releases).
+Current release: [v0.18.0, build 35](releases/v0.18/v0.18.0.md). Published packages, checksums, and provenance live on [GitHub Releases](https://github.com/dancancer/RawLab/releases).
 
 ## Guides
 
-- [User manual (v0.17.2)](guides/user-manual.md) · [简体中文用户操作手册](guides/user-manual.zh-CN.md)
+- [User manual (v0.18.0)](guides/user-manual.md) · [简体中文用户操作手册](guides/user-manual.zh-CN.md)
 - [Installation and published packages](guides/installation.md)
 - [iPhone installation](guides/ios-installation.md) · [简体中文安装指南](guides/ios-installation.zh-CN.md)
 - Clients: [macOS](../RawLabMac/README.md) · [Windows](../RawLabWindows/README.md) · [Android](../RawLabAndroid/README.md) · [iOS build](../lutools/platform/ios/README.md)
@@ -27,7 +27,7 @@ Current release: [v0.17.2, build 34](releases/v0.17/v0.17.2.md). Published packa
 
 ## Architecture & Design
 
-- [Architecture baseline (synced to `edd9823ce` / 0.17.2)](architecture/baseline.md): layered topology, frozen C ABI (`RFB1` TLV / store / GPU surface), SQLite WAL persistence, MCP protocol, and CI contracts
+- [Architecture baseline (synced to `3904b70bd` / 0.18.0)](architecture/baseline.md): layered topology, frozen C ABI (`RFB1` TLV / store / GPU surface), SQLite WAL persistence, MCP protocol, and CI contracts
 - Core architecture: [8-layer DAG (`lutools`)](architecture/lutools-8layer-dag.md) · [DualDn inline denoise](architecture/dualdn-inline-denoise.md) · [RAW / AI format routing](architecture/raw-ai-format-routing.md) · [Master recipes](architecture/master-recipes.md) · [Large-file refactoring plan (2026-12-16)](architecture/large-file-refactoring-plan-2026-12-16.md)
 - Decisions & roadmap: [Owner transformation ADR (2026-11-19)](architecture/adr-2026-11-19-owner-transformation.md) · [Working color space ADR (2026-12-11)](architecture/adr-2026-12-11-working-color-space.md) · [Product roadmap](architecture/roadmap.md) · [Film simulation data survey (2026-12-16)](architecture/film-simulation-data-survey-2026-12-16.md)
 - Design & IPC: [Agent IPC v1](design/agent-ipc-v1.md) · [Sony Wi-Fi photo transfer](design/camera-transfer/sony-wifi-design.md) · [Wireless tethering](design/camera-transfer/wireless-tethering.md) · [Experimental desktop transfer tool](../tools/camera-transfer/README.md)
@@ -39,6 +39,7 @@ Current release: [v0.17.2, build 34](releases/v0.17/v0.17.2.md). Published packa
 
 | Line | Release Notes |
 | --- | --- |
+| 0.18 | [0.18.0](releases/v0.18/v0.18.0.md) |
 | 0.17 | [0.17.2](releases/v0.17/v0.17.2.md) · [0.17.1](releases/v0.17/v0.17.1.md) · [0.17.0](releases/v0.17/v0.17.0.md) |
 | 0.16 | [0.16.1](releases/v0.16/v0.16.1.md) · [0.16.0](releases/v0.16/v0.16.0.md) |
 | 0.15 | [0.15.1](releases/v0.15/v0.15.1.md) · [0.15.0](releases/v0.15/v0.15.0.md) |

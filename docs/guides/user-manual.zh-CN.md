@@ -1,8 +1,8 @@
-# RawLab 用户操作手册（v0.17.2）
+# RawLab 用户操作手册（v0.18.0）
 
 [简体中文](user-manual.zh-CN.md) | [English](user-manual.md) | [在线交互式手册（GitHub Pages）](https://dancancer.github.io/RawLab/zh/) | [官方网站](https://raw-lab.io/zh/)
 
-> 面向 **RawLab v0.17.2（Build 34）** 用户，覆盖 macOS、Windows、iPhone / iPad 与 Android 原生客户端：快速上手、支持格式、处理版本 v4、胶片外观、色彩分级、AI 降噪 v2、局部蒙版、命名快照、广色域导出、Sony 无线联机、实战案例、设置排错、快捷键及 CLI/MCP 自动化。
+> 面向 **RawLab v0.18.0（Build 35）** 用户，覆盖 macOS、Windows、iPhone / iPad 与 Android 原生客户端：快速上手、支持格式、处理版本 v4、胶片外观、RawLab Analog 暗房与负片扫描、色彩分级、专业示波器、AI 降噪 v2、局部蒙版、命名快照、导出隐私、广色域导出、Sony 无线联机、实战案例、设置排错、快捷键及 CLI/MCP 自动化。
 
 ---
 
@@ -78,11 +78,11 @@ RawLab 是全离线跨平台原生 RAW 与 HDR 暗房软件，原片始终只读
 
 <!-- manual-meta: id="installation" tag="入门指南" difficulty="beginner" -->
 
-从 [官网下载页](https://raw-lab.io/zh/download/) 或 [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest) 获取官方 `0.17.2` 安装包与 `SHA256SUMS.txt` 校验文件。详情见 [安装与分发说明](installation.md)。
+从 [官网下载页](https://raw-lab.io/zh/download/) 或 [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest) 获取官方 `0.18.0` 安装包与 `SHA256SUMS.txt` 校验文件。详情见 [安装与分发说明](installation.md)。
 
 ### macOS（macOS 14+，HDR 编辑需 macOS 15+）
 
-1. 下载 `RawLab-Mac-0.17.2-arm64.zip`（Apple Silicon）或 `RawLab-Mac-0.17.2-x86_64.zip`（Intel）。
+1. 下载 `RawLab-Mac-0.18.0-arm64.zip`（Apple Silicon）或 `RawLab-Mac-0.18.0-x86_64.zip`（Intel）。
 2. 解压后将 `RawLab Mac.app` 移至用户可写目录（如 `/Applications`）。
 3. 首次启动若被拦截，前往 **系统设置 → 隐私与安全性** 点击 **仍要打开**。
 
@@ -91,19 +91,19 @@ RawLab 是全离线跨平台原生 RAW 与 HDR 暗房软件，原片始终只读
 ### Windows（Windows 10 / 11 x64）
 
 1. **推荐**：运行 `RawLab.Desktop-stable-Setup.exe`，支持 P-256 验签自动更新。
-2. **便携版**：解压 `RawLab-Windows-0.17.2-x64.zip` 并保持目录完整，运行 `RawLab.exe`（需手动更新）。
+2. **便携版**：解压 `RawLab-Windows-0.18.0-x64.zip` 并保持目录完整，运行 `RawLab.exe`（需手动更新）。
 3. 若弹出 SmartScreen 提示，点击 **更多信息 → 仍要运行**。
 
 ### Android（Android 8.0+，ARM64 / x86_64）
 
-1. 下载安装正式签名 `RawLab-Android-0.17.2.apk`。
+1. 下载安装正式签名 `RawLab-Android-0.18.0.apk`。
 2. 后续正式 APK 沿用同一签名，可直接覆盖升级。
 
 > **警告**：正式 APK 无法覆盖本地编译的 Debug 包；请先导出重要成片与配方，卸载 Debug 包后再安装正式版。
 
 ### iPhone / iPad（iOS 18+）
 
-官方发布未签名包 `RawLab-iOS-0.17.2-unsigned.ipa`，请按 [iPhone / iPad 自签名安装指南](ios-installation.zh-CN.md) 用个人账号签名安装。
+官方发布未签名包 `RawLab-iOS-0.18.0-unsigned.ipa`，请按 [iPhone / iPad 自签名安装指南](ios-installation.zh-CN.md) 用个人账号签名安装。
 
 ---
 
@@ -372,7 +372,7 @@ RawLab 是全离线跨平台原生 RAW 与 HDR 暗房软件，原片始终只读
 
 无需读卡器，手机通过 Wi-Fi 直连 Sony 相机选片导图或实时联机取景。
 
-> **平台状态说明**：**Android 端正式支持**（已实测 α7C II 固件 2.00 与 ZV-E10）；**iOS 端为预览状态**（尚无真机实测，详见 [0.17.2 发布说明](../releases/v0.17/v0.17.2.md) 与 [0.17.0 发布说明](../releases/v0.17/v0.17.0.md)）。
+> **平台状态说明**：**Android 端正式支持**（已实测 α7C II 固件 2.00 与 ZV-E10）；**iOS 端为预览状态**（尚无真机实测，详见 [0.18.0 发布说明](../releases/v0.18/v0.18.0.md) 与 [0.17.0 发布说明](../releases/v0.17/v0.17.0.md)）。
 
 ### 步骤一：扫码无线连接
 
@@ -508,7 +508,7 @@ RawLab 是全离线跨平台原生 RAW 与 HDR 暗房软件，原片始终只读
 - **Windows**：`%LOCALAPPDATA%\RawLab\`
 - **Android / iOS**：应用私有沙盒目录
 
-> **注意**：Edit JSON 按实际启用的功能输出最低兼容 `schema_version`（0.17.2 特性最高至 `v25` 涵盖 `raw_detail`、广色域/TIFF 与 DCP `input_profile`；`v26` 覆盖 Analog 负片扫描）。
+> **注意**：Edit JSON 按实际启用的功能输出最低兼容 `schema_version`（`0.18.0` 最高至 `v26`，涵盖 `raw_detail` v23、广色域/TIFF v24、DCP `input_profile` v25 与 Analog 负片扫描 v26）。
 
 ### 常见问题与故障排查
 
@@ -523,7 +523,7 @@ RawLab 是全离线跨平台原生 RAW 与 HDR 暗房软件，原片始终只读
 | Android 无法直接覆盖安装新版 APK | 本机装有不同签名的 Debug 包 | 先导出成片与配方，卸载 Debug 包后再装正式版 |
 | Android 连接 WPA3 相机热点弹出二次确认 | 扫描缓存未命中时的系统安全确认 | 点击 **连接 / 允许** 完成配对 |
 | iOS 连接新款 Sony 相机（如 α7 V）SSH 认证失败 | iOS 无线联机处于 **预览状态** | 优先使用 Android 无线工作流，或读卡器导入 iOS |
-| 老款 DP1 / DP1S X3F 高光或参数被拒 | 旧版高光范围差异 | 升级 `v0.17.2`（完整 `[-2.0, +2.0]` DP1S 范围与 Mac 一键 **使用旧版显影并重试**） |
+| 老款 DP1 / DP1S X3F 高光或参数被拒 | 旧版高光范围差异 | 升级 `v0.18.0`（完整 `[-2.0, +2.0]` DP1S 范围与 Mac 一键 **使用旧版显影并重试**） |
 
 ---
 

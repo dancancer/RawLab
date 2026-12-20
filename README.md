@@ -22,7 +22,7 @@
   <a href="https://raw-lab.io"><b>Website</b></a> ·
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>Download</b></a> ·
   <a href="docs/guides/user-manual.md">User Manual</a> ·
-  <a href="docs/releases/v0.17/v0.17.2.md">What's new in 0.17.2</a> ·
+  <a href="docs/releases/v0.18/v0.18.0.md">What's new in 0.18.0</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="docs/README.zh-CN.md">简体中文</a>
@@ -36,21 +36,21 @@
 
 - **Four native clients, one bit-consistent C++17 core.** SwiftUI/AppKit (macOS), WPF (Windows), SwiftUI (iOS/iPadOS), and Jetpack Compose (Android) share Metal, Direct3D 11, and OpenGL ES 3.1 compute backends with automatic CPU fallback.
 - **RAW Processing v4, HDR & wide-gamut color science.** Develops Bayer/X-Trans RAW, Sigma Foveon X3F, Apple ProRAW, gain-map HDR, and 16-bit PNG/TIFF with Processing v4 (`rawlab/4/standard`), scene-linear DCP input profiles, Tone Curve v2, Color Grading v2, and ICC-embedded `sRGB` / `Display P3` / `Adobe RGB (1998)` / `ProPhoto RGB` export.
-- **Transparent film aesthetics + spectral Analog track.** Ships **24 clean-room bundled looks** (`GPL-3.0-only`), **14 v5 white-box master recipes** (`0–200%` strength), Halation, Bloom, Negative Asymmetric Grain (`135`/`120`), and `.cube`/`.rlook`/`.dcp`/`.xmp` import. **RawLab Analog** is merging directly into `lutools` under `GPL-3.0-only` from manufacturer-datasheet curves ([roadmap](docs/architecture/roadmap.md) · [data survey](docs/architecture/film-simulation-data-survey-2026-12-16.md)).
-- **Local retouching & hardware-GPU AI denoise.** SDR **Mask Stack v1** (up to `16 × 16` layers/components, 120 fps brush, 16 local operators), **Spot Heal / Clone v1** (`128` items), linear-light wavelet NR, and desktop **AI Denoise v2** (`Fast` Ansel + `Quality` DualDn RAW + NAFNet on Apple Silicon Core ML / Windows DirectML).
-- **Offline, private & automation-ready.** `GPL-3.0-only` with zero accounts or cloud uploads, read-only originals, SQLite 3.54.1 WAL storage (`edits.db` v2 / `presets.db`), `sony2fuji` CLI, Edit JSON up to schema `v25` (`v26` Analog negative scan), and `rawlab_mcp` (`10` default + `8` gui-sync + `8` takeover tools).
+- **Transparent film aesthetics + RawLab Analog.** Ships **24 clean-room bundled looks** (`GPL-3.0-only`), **14 v5 white-box master recipes** (`0–200%` strength), **RawLab Analog** (`lutools/src/analog/`, `20` stocks, `10` print papers, `22` optical diffusion presets, and `8` Negative Scan quick presets), Halation, Bloom, Negative Asymmetric Grain (`135`/`120`), and `.cube`/`.rlook`/`.dcp`/`.xmp` import ([roadmap](docs/architecture/roadmap.md) · [data survey](docs/architecture/film-simulation-data-survey-2026-12-16.md)).
+- **Local retouching, scopes, Darkroom Assistant & AI denoise.** SDR **Mask Stack v1** (up to `16 × 16` layers/components, 120 fps brush, 16 local operators), **Spot Heal / Clone v1** (`128` items), Waveform/Parade/Vectorscope Pro Scopes (macOS/Windows), desktop VLM Darkroom Assistant & local IPC takeover, linear-light wavelet NR, and desktop **AI Denoise v2** (`Fast` Ansel + `Quality` DualDn RAW + NAFNet on Apple Silicon Core ML / Windows DirectML).
+- **Offline, private & automation-ready.** `GPL-3.0-only` with zero accounts or cloud uploads, read-only originals, default-stripped GPS/serial export privacy toggles, SQLite 3.54.1 WAL storage (`edits.db` v2 / `presets.db`), `sony2fuji` CLI, Edit JSON up to schema `v26`, and `rawlab_mcp` (`10` default + `8` gui-sync + `8` takeover tools).
 
-## What's new in 0.17
+## What's new in 0.18
 
 | Area | Highlights |
 | --- | --- |
-| **RAW v4, Working Gamut & DCP** | Noise-adaptive dual AAHD+VNG demosaic, `raw_detail` capture sharpening, Camera RAW HDR v4, scene-side `OkLCh_LMSReg` gamut compression, and scene-linear DCP profiles across all four clients. |
-| **Wide-Gamut & 16-bit TIFF** | ICC-embedded `sRGB`, `Display P3`, `Adobe RGB (1998)`, and `ProPhoto RGB` SDR export plus `16-bit` lossless compressed TIFF (`Deflate`/`LZW`, `< 4 GiB` guard) across all clients, CLI, and MCP. |
-| **Snapshots & Reference Split** | Unlimited SDR/HDR Named Edit Snapshots in `edits.db` (`schema_version = 2`) with single-step Undo restore; Side-by-Side / Wipe split comparison with dual histograms and `RGB + HSB` vector probes. |
-| **RAW Focus Point & XMP Import** | View-only LibRaw `0.22.2` AF point / `AFInfo` / `SubjectArea` overlay aligned through geometry; one-way read-only `.xmp` preset & Enhanced Profile import (zero sidecar writeback). |
-| **AI Denoise v2 & X3F Parity** | Dual-mode GPU AI denoise (`Fast` Ansel + `Quality` DualDn RAW + NAFNet, `~124 MB` Mac / `~249 MB` Windows), deterministic half-size X-Trans decoding, full `[-2.0, +2.0]` DP1S X3F highlights, and `0.17.1`–`0.17.2` high-ISO GPU chroma NR / shader fixes. |
+| **RawLab Analog & Negative Scan** | Static `GPL-3.0-only` spectral film & optical diffusion engine on Metal/D3D11/GLES 3.1/CPU (`<= 2048 px` spatial canvas, `20` stocks, `10` print papers, `22` diffusion presets, trademark-free names), physical **Negative Scan** (`edit-json-v26`), and `8` quick presets across all four clients. |
+| **Darkroom Assistant & IPC Takeover** | Built-in VLM Darkroom Assistant (local Ollama/LM Studio default + opt-in BYOK cloud), `agent-ipc-v1` JSON-RPC 2.0 desktop takeover (UDS / Named Pipe), consent modal, zero-write previews, and Stop/Undo (`user_revoked`). |
+| **Pro Scopes & Export Privacy** | Single-source `lutools` Waveform, RGB Parade & Vectorscope with 4-anchor Tone Curve sync (macOS/Windows); default-stripped GPS/serial export toggles (incl. Android `0xA435`), compact Android format picker, JPEG quality (`1–100`) & size estimation. |
+| **200 MP, VRAM Planner & Formats** | `200 MP` source cap, tiered GPU memory planner (`T1`/`T2` banded masks & heal, runtime OOM step-down), content-based file detection, Android 8/16-bit raster TIFF, Panasonic `DC-S1RM2` (`177 MP`) Format-8 decoding, and bounded native large-RAW metadata. |
+| **Core DAG & Governance** | 8-layer unidirectional `lutools` DAG, symmetric GPU backend splits, `R-GOV-1` / `R-ROT-1/2/4` ratchets, `R-PERF-1/2` gates, and Windows `8 GB` VRAM / Android GPU release gates. |
 
-Official `0.17.2` packages are open-source (OSS) builds. See [0.17.2](docs/releases/v0.17/v0.17.2.md), [0.17.1](docs/releases/v0.17/v0.17.1.md), and [0.17.0](docs/releases/v0.17/v0.17.0.md) release notes for compatibility boundaries and validation limits.
+Official `0.18.0` packages are open-source (OSS) builds bundling clean-room `Shared/AnalogAssets/`. See [0.18.0](docs/releases/v0.18/v0.18.0.md), [0.17.2](docs/releases/v0.17/v0.17.2.md), and [0.17.0](docs/releases/v0.17/v0.17.0.md) release notes for compatibility boundaries and validation limits.
 
 ## Screenshots
 
@@ -140,7 +140,7 @@ Official `0.17.2` packages are open-source (OSS) builds. See [0.17.2](docs/relea
 
 - **24 clean-room bundled looks** (`GPL-3.0-only`) and **14 v5 white-box master recipes** (`0–200%` strength, lossless detachment, `192px` live previews).
 - Custom `.cube`/`.rlook`/`.dcp` import, one-way read-only **Adobe `.xmp` preset & Enhanced Profile** import (zero sidecar writeback), search, categories, Recent list, and cross-client selective sync with diff previews.
-- **RawLab Analog spectral track *(in progress)***: open `GPL-3.0-only` physical film & optics engine merging into `lutools` ([roadmap](docs/architecture/roadmap.md)).
+- **RawLab Analog Darkroom**: Open `GPL-3.0-only` physical film & optical diffusion engine statically linked into `lutools` (`20` stocks, `10` print papers, `22` diffusion presets, Print and physical Negative Scan with `8` quick presets; [roadmap](docs/architecture/roadmap.md)).
 
 </details>
 
@@ -173,7 +173,7 @@ Official `0.17.2` packages are open-source (OSS) builds. See [0.17.2](docs/relea
 <summary><b>For developers</b></summary>
 
 - Shared C++17 core (Metal, D3D11, GLES 3.1, CPU fallback), frozen C ABI (`RFB1` TLV), and SQLite 3.54.1 WAL (`edits.db` / `presets.db`).
-- `sony2fuji` CLI (`--analyze`, `--sample`, `--print-transfer`, `gui_store`), Edit JSON up to **schema `v25`/`v26`** ([edit-json.md](lutools/docs/edit-json.md)), desktop hot-reload (`rawlab-transfer-v1.json`), and [`rawlab_mcp`](tools/mcp/README.md) (`10` default read/render tools, `8` `--enable-gui-sync` tools, `8` `--enable-takeover` tools).
+- `sony2fuji` CLI (`--analyze`, `--sample`, `--print-transfer`, `gui_store`), Edit JSON up to **schema `v26`** ([edit-json.md](lutools/docs/edit-json.md)), desktop hot-reload (`rawlab-transfer-v1.json`), and [`rawlab_mcp`](tools/mcp/README.md) (`10` default read/render tools, `8` `--enable-gui-sync` tools, `8` `--enable-takeover` tools).
 - Contracts: [color contract](lutools/docs/color-contract.md) and [DCP input calibration](lutools/docs/camera-input-profile.md).
 
 </details>
@@ -203,9 +203,9 @@ Platform guides: [macOS](RawLabMac/README.md) · [Windows](RawLabWindows/README.
 
 ## Documentation
 
-- [User manual (v0.17.2)](docs/guides/user-manual.md) ([简体中文](docs/guides/user-manual.zh-CN.md))
+- [User manual (v0.18.0)](docs/guides/user-manual.md) ([简体中文](docs/guides/user-manual.zh-CN.md))
 - [Documentation index](docs/README.md) · [Website maintenance guide](docs/process/website-release-guide.md)
-- [Release notes (v0.17.2)](docs/releases/v0.17/v0.17.2.md) · [Changelog](CHANGELOG.md) · [RAW format support](docs/reference/raw-format-support.md)
+- [Release notes (v0.18.0)](docs/releases/v0.18/v0.18.0.md) · [Changelog](CHANGELOG.md) · [RAW format support](docs/reference/raw-format-support.md)
 - [Product roadmap (Chinese)](docs/architecture/roadmap.md) · [Film simulation data survey](docs/architecture/film-simulation-data-survey-2026-12-16.md)
 
 ## Contributing

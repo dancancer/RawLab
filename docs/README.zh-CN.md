@@ -22,7 +22,7 @@
   <a href="https://raw-lab.io/zh/"><b>官网</b></a> ·
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>下载</b></a> ·
   <a href="guides/user-manual.zh-CN.md">用户操作手册</a> ·
-  <a href="releases/v0.17/v0.17.2.md">0.17.2 发布说明</a> ·
+  <a href="releases/v0.18/v0.18.0.md">0.18.0 发布说明</a> ·
   <a href="README.md">文档索引</a> ·
   <a href="../CHANGELOG.md">更新日志</a> ·
   <a href="../README.md">English</a>
@@ -36,21 +36,21 @@
 
 - **四端原生应用，同一套同核同色引擎。** macOS（SwiftUI/AppKit）、Windows（WPF）、iOS/iPadOS（SwiftUI）与 Android（Jetpack Compose）共用 C++17 核心与 **Metal / Direct3D 11 / OpenGL ES 3.1** 硬件加速（保留 CPU 自动回退）。
 - **RAW 处理 v4、HDR 与广色域色彩科学。** 非破坏显影相机 RAW、适马 X3F、Apple ProRAW、增益图 HDR 与 16 位 PNG/TIFF，默认处理版本 `v4`（`rawlab/4/standard`），配备场景线性 DCP 校准、色调曲线 v2、色彩分级 v2，及真 ICC 嵌入的 **`sRGB` / `Display P3` / `Adobe RGB (1998)` / `ProPhoto RGB`** 导出。
-- **开源胶片美学与光谱引擎演进。** 内置 **24 款纯原创开源胶片模拟**（`GPL-3.0-only`）、**14 款 v5 白盒大师配方**（`0–200%` 强度缩放）、光晕（Halation）、柔光（Bloom）、负片非对称颗粒（`135`/`120`），支持 `.cube`/`.rlook`/`.dcp`/`.xmp` 导入。**RawLab Analog** 正按 `GPL-3.0-only` 并入 `lutools`，直接基于厂商技术手册数字化曲线（[演进路线图](architecture/roadmap.md) · [数据来源调研](architecture/film-simulation-data-survey-2026-12-16.md)）。
-- **局部精修与硬件 GPU AI 降噪。** SDR **Mask Stack v1**（`16 × 16` 层/子组件、120fps 边缘感知画笔、16 项局部算子）、**Spot Heal / Clone v1**（`128` 处）、线性光域小波降噪，以及桌面端硬件 GPU **AI 降噪 v2**（`Fast` Ansel + `Quality` DualDn RAW + NAFNet）。
-- **离线隐私与自动化就绪。** `GPL-3.0-only` 开源无账号无云上传，原片只读，SQLite 3.54.1 WAL 持久化（`edits.db` v2 / `presets.db`），提供 `sony2fuji` CLI、Schema `v25`/`v26` Edit JSON 与 `rawlab_mcp`（`10` 个默认 + `8` 个 gui-sync + `8` 个接管工具）。
+- **开源胶片美学与 RawLab Analog 暗房。** 内置 **24 款纯原创开源胶片模拟**（`GPL-3.0-only`）、**14 款 v5 白盒大师配方**（`0–200%` 强度缩放）、**RawLab Analog**（`lutools/src/analog/`，`20` 款胶片、`10` 款相纸、`22` 款光学柔光与 `8` 种负片扫描快捷模式）、光晕（Halation）、柔光（Bloom）、负片非对称颗粒（`135`/`120`），支持 `.cube`/`.rlook`/`.dcp`/`.xmp` 导入（[演进路线图](architecture/roadmap.md) · [数据来源调研](architecture/film-simulation-data-survey-2026-12-16.md)）。
+- **局部精修、示波器、暗房助手与 AI 降噪。** SDR **Mask Stack v1**（`16 × 16` 层/子组件、120fps 边缘感知画笔、16 项局部算子）、**Spot Heal / Clone v1**（`128` 处）、专业波形/分量/矢量示波器（macOS/Windows）、桌面 VLM 暗房助手与本地 IPC 接管、线性光域小波降噪，以及桌面端硬件 GPU **AI 降噪 v2**（`Fast` Ansel + `Quality` DualDn RAW + NAFNet）。
+- **离线隐私与自动化就绪。** `GPL-3.0-only` 开源无账号无云上传，原片只读，导出默认剥离 GPS 与序列号并支持隐私开关，SQLite 3.54.1 WAL 持久化（`edits.db` v2 / `presets.db`），提供 `sony2fuji` CLI、Schema `v26` Edit JSON 与 `rawlab_mcp`（`10` 个默认 + `8` 个 gui-sync + `8` 个接管工具）。
 
-## 0.17 新特性
+## 0.18 新特性
 
 | 模块 | 核心更新 |
 | --- | --- |
-| **RAW v4、工作色域与 DCP** | 并行分条 AAHD+VNG 混合去马赛克、`raw_detail` 前端锐化、相机 RAW HDR v4、`OkLCh_LMSReg` 保色相软压缩与四端场景线性 DCP 输入配置。 |
-| **广色域与 16 位无损 TIFF** | `sRGB`、`Display P3`、`Adobe RGB (1998)`、`ProPhoto RGB` 真 ICC 导出，及全端/CLI/MCP 同步支持的 `16-bit` 无损压缩 TIFF（`Deflate`/`LZW`、`< 4 GiB` 预检）。 |
-| **命名快照与参考对照** | `edits.db`（`schema_version = 2`）无限 SDR/HDR 命名快照与单步撤销；并排/卷帘**参考样片对照**、双直方图与跨图 `RGB + HSB` 矢量探针。 |
-| **RAW 对焦点与 XMP 导入** | LibRaw `0.22.2` 只读 AF 对焦点叠加（随几何变换对齐）；`pugixml` v1.15 支持 `.xmp` 预设与 Enhanced Profile 单向导入（零 sidecar 回写）。 |
-| **AI 降噪 v2 与 X3F 补齐** | 双模式硬件 GPU AI 降噪（`Fast` Ansel + `Quality` DualDn RAW + NAFNet，Mac 约 `124 MB` / Windows 约 `249 MB`）、半尺寸 X-Trans 修复、DP1S X3F 全范围高光及 `0.17.1`–`0.17.2` 高感 GPU 彩噪/着色器修复。 |
+| **RawLab Analog 与负片扫描** | 静态并入 `GPL-3.0-only` 光谱胶片与光学柔光引擎（Metal/D3D11/GLES 3.1/CPU，`<= 2048 px` 统一空间画布，`20` 款胶片、`10` 款相纸、`22` 款柔光、无商标显示名）、物理 **负片扫描**（`edit-json-v26`）与四端 `8` 种快捷模式。 |
+| **暗房助手与桌面 IPC 接管** | 内置 VLM 暗房助手（默认本地 Ollama/LM Studio + 可选 BYOK 云端）、`agent-ipc-v1` JSON-RPC 2.0 本地接管（UDS / Named Pipe）、知情弹窗、零落盘试看与一键停止/撤销（`user_revoked`）。 |
+| **专业示波器与导出隐私** | `lutools` 单源波形图、RGB 分量图与矢量示波器（macOS/Windows 4 锚点曲线联动）；四端导出默认剥离 GPS/序列号并提供开关（含 Android `0xA435`）、紧凑 Android 格式选择、JPEG 质量（`1–100`）与异步体积估算。 |
+| **200 MP、显存规划与格式** | 源图上限升至 `200 MP`，分层 GPU 显存预算规划（`T1`/`T2` 分条蒙版与污点修复、运行时 OOM 降档重试），核心内容探测、Android 8/16 位光栅 TIFF、松下 `DC-S1RM2`（`177 MP`）Format-8 解码与超大 RAW 有界原生元数据。 |
+| **核心 DAG 与治理门禁** | `lutools` 8 层单向 DAG 与 GPU 后端对称拆分、`R-GOV-1` / `R-ROT-1/2/4` 棘轮、`R-PERF-1/2` 门禁及 Windows `8 GB` 显存 / Android 实体 GPU 发布门禁。 |
 
-官方 `0.17.2` 为纯开源（OSS）构建；完整兼容边界与已知限制见 [v0.17.2](releases/v0.17/v0.17.2.md)、[v0.17.1](releases/v0.17/v0.17.1.md) 与 [v0.17.0](releases/v0.17/v0.17.0.md) 发布说明。
+官方 `0.18.0` 为纯开源（OSS）构建并内置洁净室 `Shared/AnalogAssets/`；完整兼容边界与已知限制见 [v0.18.0](releases/v0.18/v0.18.0.md)、[v0.17.2](releases/v0.17/v0.17.2.md) 与 [v0.17.0](releases/v0.17/v0.17.0.md) 发布说明。
 
 ## 界面预览
 
@@ -140,7 +140,7 @@
 
 - **24 款纯原创开源胶片模拟**（`GPL-3.0-only`）与 **14 款 v5 白盒大师配方**（`0–200%` 强度缩放、无损拆解微调、`192px` 实时预览）。
 - 支持 `.cube`/`.rlook`/`.dcp` 导入、**Adobe `.xmp` 预设与 Enhanced Profile 单向只读导入**（零 sidecar 回写）、分类搜索、最近使用及跨端差值预览同步。
-- **RawLab Analog 光谱引擎（并入中）**：`GPL-3.0-only` 物理胶片与光学引擎直接并入 `lutools`（[演进路线图](architecture/roadmap.md)）。
+- **RawLab Analog 光学暗房**：静态并入 `lutools` 的 `GPL-3.0-only` 物理胶片与光学柔光引擎（`20` 款胶片、`10` 款相纸、`22` 款柔光、暗房印片与物理负片扫描及 `8` 种快捷模式，[演进路线图](architecture/roadmap.md)）。
 
 </details>
 
@@ -173,7 +173,7 @@
 <summary><b>面向开发者与自动化</b></summary>
 
 - 共享 C++17 核心（Metal / D3D11 / GLES 3.1 + CPU 回退）、冻结 C ABI（`RFB1` TLV）与 SQLite 3.54.1 WAL（`edits.db` / `presets.db`）。
-- `sony2fuji` CLI（`--analyze`、`--sample`、`--print-transfer`、`gui_store`）、最高 **Schema `v25`/`v26`** Edit JSON（[edit-json.md](../lutools/docs/edit-json.md)）、桌面热重载（`rawlab-transfer-v1.json`）与 [`rawlab_mcp`](../tools/mcp/README.md)（`10` 个默认只读/渲染工具、`8` 个 `--enable-gui-sync` 工具、`8` 个 `--enable-takeover` 工具）。
+- `sony2fuji` CLI（`--analyze`、`--sample`、`--print-transfer`、`gui_store`）、最高 **Schema `v26`** Edit JSON（[edit-json.md](../lutools/docs/edit-json.md)）、桌面热重载（`rawlab-transfer-v1.json`）与 [`rawlab_mcp`](../tools/mcp/README.md)（`10` 个默认只读/渲染工具、`8` 个 `--enable-gui-sync` 工具、`8` 个 `--enable-takeover` 工具）。
 - 契约：[色彩与渲染契约](../lutools/docs/color-contract.md) · [DCP 输入校准契约](../lutools/docs/camera-input-profile.md)。
 
 </details>
@@ -203,7 +203,7 @@ bash lutools/build.sh ios                           # iOS 核心框架，随后�
 
 ## 相关文档与架构资料
 
-- [用户操作手册（v0.17.2）](guides/user-manual.zh-CN.md)（[English](guides/user-manual.md)） · [架构基线（同步 `edd9823ce` / 0.17.2）](architecture/baseline.md) · [总文档索引](README.md) · [v0.17.2 发布说明（构建 34）](releases/v0.17/v0.17.2.md) · [更新日志](../CHANGELOG.md)
+- [用户操作手册（v0.18.0）](guides/user-manual.zh-CN.md)（[English](guides/user-manual.md)） · [架构基线（同步 `3904b70bd` / 0.18.0）](architecture/baseline.md) · [总文档索引](README.md) · [v0.18.0 发布说明（构建 35）](releases/v0.18/v0.18.0.md) · [更新日志](../CHANGELOG.md)
 - [RAW 格式支持](reference/raw-format-support.md) · [格式契约](reference/formats/) · [镜头校正](reference/platforms/lens-correction.md) · [LUT 来源审计](luts/README.md)
 - [产品路线图](architecture/roadmap.md) · [胶片模拟数据调研](architecture/film-simulation-data-survey-2026-12-16.md)（历史路线图与设计原型见 git 历史 `079a60a7b`）
 

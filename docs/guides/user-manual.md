@@ -1,8 +1,8 @@
-# RawLab User Manual (v0.17.2)
+# RawLab User Manual (v0.18.0)
 
 [English](user-manual.md) | [简体中文](user-manual.zh-CN.md) | [Interactive Online Manual (GitHub Pages)](https://dancancer.github.io/RawLab/en/) | [Official Website](https://raw-lab.io)
 
-> Guide for **RawLab v0.17.2 (Build 34)** on macOS, Windows, iPhone, iPad, and Android: quick start, supported formats, Processing v4, film looks, color grading, AI denoise v2, local masks, snapshots, wide-gamut export, Sony Wi-Fi tethering, workflows, settings, shortcuts, and CLI/MCP automation.
+> Guide for **RawLab v0.18.0 (Build 35)** on macOS, Windows, iPhone, iPad, and Android: quick start, supported formats, Processing v4, film looks, RawLab Analog darkroom & negative scan, color grading, Pro Scopes, AI denoise v2, local masks, snapshots, export privacy, wide-gamut export, Sony Wi-Fi tethering, workflows, settings, shortcuts, and CLI/MCP automation.
 
 ---
 
@@ -78,11 +78,11 @@ RawLab is an offline, native RAW and HDR photo editor. Originals stay untouched 
 
 <!-- manual-meta: id="installation" tag="Getting Started" difficulty="beginner" -->
 
-Download official `0.17.2` packages and `SHA256SUMS.txt` from the [Official Download Page](https://raw-lab.io/download/) or [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest). See [Installation Guide](installation.md) for checksums and licenses.
+Download official `0.18.0` packages and `SHA256SUMS.txt` from the [Official Download Page](https://raw-lab.io/download/) or [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest). See [Installation Guide](installation.md) for checksums and licenses.
 
 ### macOS (macOS 14+, macOS 15+ for HDR)
 
-1. Download `RawLab-Mac-0.17.2-arm64.zip` (Apple Silicon) or `RawLab-Mac-0.17.2-x86_64.zip` (Intel).
+1. Download `RawLab-Mac-0.18.0-arm64.zip` (Apple Silicon) or `RawLab-Mac-0.18.0-x86_64.zip` (Intel).
 2. Unzip and move `RawLab Mac.app` to a user-writable folder such as `/Applications`.
 3. If blocked on first launch, open **System Settings → Privacy & Security** and click **Open Anyway**.
 
@@ -91,19 +91,19 @@ Download official `0.17.2` packages and `SHA256SUMS.txt` from the [Official Down
 ### Windows (Windows 10 / 11 x64)
 
 1. **Recommended**: Run `RawLab.Desktop-stable-Setup.exe` for per-user install with P-256 signed auto-updates.
-2. **Portable ZIP**: Extract `RawLab-Windows-0.17.2-x64.zip`, keep the entire folder intact, and launch `RawLab.exe` (manual updates).
+2. **Portable ZIP**: Extract `RawLab-Windows-0.18.0-x64.zip`, keep the entire folder intact, and launch `RawLab.exe` (manual updates).
 3. If SmartScreen appears, click **More info → Run anyway**.
 
 ### Android (Android 8.0+, ARM64 / x86_64)
 
-1. Download and install the release-signed `RawLab-Android-0.17.2.apk`.
+1. Download and install the release-signed `RawLab-Android-0.18.0.apk`.
 2. Future release APKs share the same signing key for in-place upgrades.
 
 > **Warning**: Release APKs cannot overwrite a locally compiled Debug APK. Export important edits first, uninstall the debug build, then install the release APK.
 
 ### iPhone / iPad (iOS 18+)
 
-RawLab publishes an unsigned IPA (`RawLab-iOS-0.17.2-unsigned.ipa`). Follow the [iPhone Installation Guide](ios-installation.md) to sign and install it with your own Apple Account.
+RawLab publishes an unsigned IPA (`RawLab-iOS-0.18.0-unsigned.ipa`). Follow the [iPhone Installation Guide](ios-installation.md) to sign and install it with your own Apple Account.
 
 ---
 
@@ -372,7 +372,7 @@ All comparison modes, snapshots, focus overlays, and visual analyzers are strict
 
 Transfer RAWs straight from a Sony camera to your phone without a card reader, or tether live view on location.
 
-> **Platform Status**: **Officially supported on Android** (verified on α7C II fw 2.00 and ZV-E10); **Preview on iOS** (untested on physical camera hardware; see [0.17.2 Release Notes](../releases/v0.17/v0.17.2.md) and [0.17.0 Release Notes](../releases/v0.17/v0.17.0.md)).
+> **Platform Status**: **Officially supported on Android** (verified on α7C II fw 2.00 and ZV-E10); **Preview on iOS** (untested on physical camera hardware; see [0.18.0 Release Notes](../releases/v0.18/v0.18.0.md) and [0.17.0 Release Notes](../releases/v0.17/v0.17.0.md)).
 
 ### Step 1: Pair via QR Code
 
@@ -508,7 +508,7 @@ Edits, named snapshots, and presets are stored locally in SQLite 3.54.1 WAL data
 - **Windows**: `%LOCALAPPDATA%\RawLab\`
 - **Android / iOS**: App private sandbox storage
 
-> **Note**: Edit JSON recipes always emit the lowest compatible `schema_version` needed for active features (up to `v25` for 0.17.2 features such as `raw_detail`, wide-gamut/TIFF export, and DCP `input_profile`; `v26` for Analog negative scan).
+> **Note**: Edit JSON recipes always emit the lowest compatible `schema_version` needed for active features (up to `v26` in `0.18.0`, covering `raw_detail` v23, wide-gamut/TIFF export v24, DCP `input_profile` v25, and Analog negative scan v26).
 
 ### Troubleshooting Matrix
 
@@ -523,7 +523,7 @@ Edits, named snapshots, and presets are stored locally in SQLite 3.54.1 WAL data
 | Android refuses release APK over existing app | Existing app is a differently signed Debug build | Export finished work, uninstall debug build, then install release APK |
 | Android extra Wi-Fi dialog on Sony WPA3 hotspot | System confirmation on scan cache miss | Tap **Connect / Allow** once |
 | iOS SSH auth fails on newer Sony bodies (e.g. α7 V) | iOS wireless tethering is in **Preview** | Use Android for full wireless workflow or transfer via card reader |
-| Classic DP1 / DP1S X3F clipped highlights or strict rejection | Legacy X3F highlight range differences | Update to `v0.17.2` (full `[-2.0, +2.0]` DP1S range + one-click macOS **Use Legacy Develop & Retry**) |
+| Classic DP1 / DP1S X3F clipped highlights or strict rejection | Legacy X3F highlight range differences | Update to `v0.18.0` (full `[-2.0, +2.0]` DP1S range + one-click macOS **Use Legacy Develop & Retry**) |
 
 ---
 

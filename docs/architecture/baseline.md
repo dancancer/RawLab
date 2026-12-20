@@ -1,6 +1,6 @@
 # RawLab 架构基线（Architecture Baseline）
 
-> **对齐基线**：`origin/development` @ `edd9823ce`（`v0.17.2` / build `34`，见 [Shared/version.json](../../Shared/version.json)）。
+> **对齐基线**：`origin/development` @ `3904b70bd`（`v0.18.0` / build `35`，见 [Shared/version.json](../../Shared/version.json)）。
 >
 > **维护原则**：本文档仅阐述跨模块架构边界、运行时数据流与权威契约入口；枚举字段、版本号与测试清单以仓内机器可读规格及 `scripts/ci/` 契约测试为唯一真源。
 

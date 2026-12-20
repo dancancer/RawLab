@@ -282,7 +282,21 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         XCTAssertTrue(detailSwitch.waitForExistence(timeout: 8), editor.app.debugDescription)
         editor.waitForCondition(timeout: 8) { (detailSwitch.value as? String) == "1" }
 
+        let hdrSwitchReset = editor.app.switches["hdr.editMode"].firstMatch
+        XCTAssertTrue(hdrSwitchReset.waitForExistence(timeout: 5), editor.app.debugDescription)
+        if (hdrSwitchReset.value as? String) == "1" {
+            let innerReset = hdrSwitchReset.switches.firstMatch
+            if innerReset.exists {
+                innerReset.tap()
+            } else {
+                hdrSwitchReset.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+            }
+            editor.waitForCondition(timeout: 15) { (hdrSwitchReset.value as? String) == "0" }
+        }
         editor.closeProcessingSettings()
+        if editor.app.buttons["editor.draft.cancel"].waitForExistence(timeout: 3) {
+            editor.cancelDraft()
+        }
     }
 
     func testAnalogDarkroomOutputModeAndNoticesSmoke() throws {

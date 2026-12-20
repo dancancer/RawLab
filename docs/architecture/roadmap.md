@@ -1,6 +1,6 @@
 # RawLab 产品与技术演进路线图（`v0.18.0` → `v1.0.0`）
 
-> **同步基线**：`origin/development` @ `edd9823ce`（**`v0.17.2`，build `34`**，见 [version.json](../../Shared/version.json)、[v0.17.2.md](../releases/v0.17/v0.17.2.md)、[baseline.md](baseline.md)）。
+> **同步基线**：`origin/development` @ `3904b70bd`（**`v0.18.0`，build `35`**，见 [version.json](../../Shared/version.json)、[v0.18.0.md](../releases/v0.18/v0.18.0.md)、[baseline.md](baseline.md)）。
 >
 > **动态追踪**：实时任务状态与逐 PR 验收证据统一维护在 GitHub Milestones / Issues（`#776`–`#786`）。
 >
@@ -13,21 +13,21 @@
 ```mermaid
 flowchart LR
     V172["v0.15.0 – v0.17.2 已发布\nGPU全驻留 · Mask Stack v1 · FrontEndV4\nDCP输入 · 广色域/16-bit TIFF · 快照 · 对焦点/XMP · AI降噪v2"]
-    V180["v0.18.0 智能暗房\nAgent Mode v1 & 窗口协同\n(Mac / Win 先行)"]
+    V180["v0.18.0 已就绪\nAnalog O1+A0–A6 & 负片扫描\n暗房助手/IPC · 专业示波器 · 200MP/显存规划"]
     V190["v0.19.0 AI 蒙版\n语义与人像五官\n+ 三维景深蒙版"]
     V100["v1.0.0 旗舰收官\nAI 2x 超分 + HDR 齐平\n+ 多相机定量校准"]
     V172 --> V180 --> V190 --> V100
-    ANA["并行轨道 · Analog\nO1/A0/A1/A5/A6 已并仓\nA2–A4 逐层空间引擎待推进"]
-    V172 -.-> ANA
+    ANA["并行轨道 · Analog\nO1/A0–A6 已并仓\n扫描仪风格模拟待评估"]
+    V180 -.-> ANA
 ```
 
 | 里程碑 | 状态 | 追踪 Issue | 核心交付 / 规划摘要 |
 | :--- | :--- | :--- | :--- |
 | **`v0.15.0`–`v0.17.2`** | **已发布** | [#776](https://github.com/dancancer/RawLab/issues/776)–[#783](https://github.com/dancancer/RawLab/issues/783) | 全驻留 GPU + SQLite WAL + `RFB1` TLV；`Mask Stack v1` + `Spot Heal v1`；`FrontEndV4`（AAHD+VNG、捕获锐化、场景端 `OkLCh_LMSReg` 色域压缩）、DCP 输入配置、广色域 & `16-bit` TIFF、命名快照与样片对照、RAW 对焦点 Phase 1、XMP 只读导入 Phase 1、`rawlab-ai-denoise-v2` |
-| **`v0.18.0`** | 规划中 | [#784](https://github.com/dancancer/RawLab/issues/784) | 原生智能暗房助手 v1（macOS / Windows 先行），BYOK 云端 + 本地离线 VLM，联动全局 + `Mask Stack v1`、来源标记与 `agent-ipc-v1` 窗口接管协议 |
+| **`v0.18.0`** | **待发版就绪** | [#784](https://github.com/dancancer/RawLab/issues/784) | RawLab Analog（`O1` + `A0`–`A6`、`20` 胶片 / `10` 相纸 / `22` 柔光 / 物理负片扫描 `edit-json-v26` 与 `8` 快捷模式）；原生智能暗房助手 v1（BYOK + 本地 VLM）与 `agent-ipc-v1` 窗口接管；专业示波器与 4 锚点曲线联动；导出隐私开关与 JPEG 质量/体积估算；`200 MP` 上限与分层 GPU 显存预算规划；8 层 DAG 与 `R-GOV-1` / `R-ROT` / `R-PERF` 门禁 |
 | **`v0.19.0`** | 规划中 | [#785](https://github.com/dancancer/RawLab/issues/785) | 硬件加速专用 `Mask Stack v2`（5 类通用语义 + 6 类人像五官）+ 多摄/单目 `16-bit` 深度蒙版 + AI 蒙版随编辑记录持久化 |
 | **`v1.0.0`** | 规划中 | [#786](https://github.com/dancancer/RawLab/issues/786) | AI 2× 分块超分（硬件 GPU 专用）+ HDR 算子齐平 + 多品牌相机同场景定量 `ΔE` 校准门禁 |
-| **并行轨道 · Analog** | O1/A0/A1/A5/A6 已并仓；A2–A4 待推进 | — | `lutools/src/analog/`（`GPL-3.0-only`）、[tools/film-data/](../../tools/film-data/README.md) 自行数字化与 `Shared/AnalogAssets/` 洁净资产已落地；后续按需推进 A2（逐层光晕/DIR 抑制）、A3（负片直扫）、A4（物理颗粒锚点） |
+| **并行轨道 · Analog** | O1/A0–A6 已并仓 | — | `lutools/src/analog/`（`GPL-3.0-only`）、[tools/film-data/](../../tools/film-data/README.md) 自行数字化、`Shared/AnalogAssets/` 洁净资产、A2 逐层空间光扩散、A3 负片扫描（`v26`）与 A4 颗粒物理锚点均已合入；后续按需评估扫描仪/扫描软件风格模拟 |
 
 ---
 
@@ -45,7 +45,7 @@ flowchart LR
   - **命名快照**（`edits.db` `schema_version = 2`）与**只读参考样片分屏对照**；
   - **RAW 对焦点显示 Phase 1** 与 **Adobe `.xmp` 只读导入 Phase 1**；
   - **AI 降噪 v2**（`rawlab-ai-denoise-v2` 双模式硬件 GPU 推理）。
-- **并行轨道已并仓底座（`O1` / `A0` / `A1` / `A5` / `A6`）**：`lutools/src/analog/` 静态并入核心并清除历史授权校验（[test_analog_open_source.py](../../scripts/ci/test_analog_open_source.py)）；`tools/film-data/` 完成 23 份矢量与位图手册数字化、`Shared/AnalogAssets/`（`film_pack_v4.rfilm` / `diffusion_catalog.roptics`）通过 [test_a6_license_audit.py](../../scripts/ci/test_a6_license_audit.py) 全量溯源与零商标审计。
+- **已并仓底座与 `v0.18.0` 收口（`O1` / `A0`–`A6` / `#784` / `#933`）**：`lutools/src/analog/` 静态并入核心并清除历史授权校验（[test_analog_open_source.py](../../scripts/ci/test_analog_open_source.py)）；`tools/film-data/` 完成 23 份厂商手册数字化、`Shared/AnalogAssets/`（`film_pack_v4.rfilm` / `diffusion_catalog.roptics`）通过 [test_a6_license_audit.py](../../scripts/ci/test_a6_license_audit.py) 全量溯源与零商标审计；`A2` 逐层空间 GPU/CPU 光扩散、`A3` 物理负片扫描（`edit-json-v26` 与 `8` 快捷模式）、`A4` 颗粒锚点、`#784` 暗房助手与 `agent-ipc-v1` 接管、专业示波器、导出隐私开关与 `200 MP` 分层显存预算规划均已合入 `development`。
 
 ---
 
@@ -75,14 +75,14 @@ flowchart LR
 
 | 候选项 | 关联阶段 | 规模 | 准则与状态 |
 | :--- | :--- | :--- | :--- |
-| 导出隐私选项（GPS 开关 + 默认剥离机身/镜头序列号） | 不限版本 | 小 | 四端统一导出字段与预设，覆盖全部导出格式 |
-| 专业示波器与取色联动（波形图、RGB 分量图、矢量示波器） | 不限版本 | 中 | 像素统计收敛在 `lutools` 后台线程，遵循切图清缓存；Mac 先行 |
+| 导出隐私选项（GPS 开关 + 默认剥离机身/镜头序列号） | 已合入 `v0.18.0` | 小 | 四端统一导出字段与预设，覆盖全部导出格式（含 Android `0xA435`） |
+| 专业示波器与取色联动（波形图、RGB 分量图、矢量示波器） | 已合入 `v0.18.0` | 中 | 像素统计收敛在 `lutools` 后台线程，macOS/Windows 已交付 4 锚点曲线联动 |
 | LMMSE 去马赛克评估 | 画质算法评估 | 中 | 基于 Zhang & Wu (2005) 与现行 v4 `AAHD+VNG` 做 200% 对比原型 |
 | 高光重建：局部截断高斯估计评估 | 画质算法评估 | 中到大 | 优先候选（Zhang & Brainard, 2004），开工前复核专利状态并做 200% 对比 |
 | 保色相统一显示变换评估 | `v1.0.0` | 大 | 评估以亮度映射原型替代分通道显示曲线及 SDR/HDR 统一变换的可行性 |
 | 局部调整算子补齐 | `Mask Stack` 后续 | 每项中等 | 不引入节点式调色图；按需补齐并评估三端 GPU 多 Pass 开销 |
 | 编辑历史存盘 | 不限版本 | 中 | 若立项则采用有限长度线性历史写入 `edits.db`，不做复杂版本树 |
-| Analog 暗房界面联动 & 扫描仪/扫描软件风格模拟 | `A1`–`A3` / 未来独立项目 | 中到中大 | 200% 并排对比原型先行；预设保持无商标描述性命名 |
+| 常见负片扫描设备与扫描软件风格模拟评估（先出 200% 对比原型再决策） | 未来独立项目 | 中到中大 | 200% 并排对比原型先行；预设保持无商标描述性命名 |
 
 ---
 
