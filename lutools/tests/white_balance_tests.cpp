@@ -215,9 +215,9 @@ void runFourColorCfaWhiteBalanceTests() {
     const std::string cmygPathStr = cmygPath.u8string();
 
     {
-        LibRaw probe;
-        checkPass(probe.open_file(cmygPathStr.c_str()) == LIBRAW_SUCCESS, "LibRaw opens synthetic CMYG DNG");
-        checkPass(probe.imgdata.idata.colors == 4, "Synthetic CMYG DNG has idata.colors == 4");
+        auto probe = std::make_unique<LibRaw>();
+        checkPass(probe->open_file(cmygPathStr.c_str()) == LIBRAW_SUCCESS, "LibRaw opens synthetic CMYG DNG");
+        checkPass(probe->imgdata.idata.colors == 4, "Synthetic CMYG DNG has idata.colors == 4");
     }
 
     auto imageMatchesExact = [](const sony2fuji::ImageData& a, const sony2fuji::ImageData& b) {
@@ -750,7 +750,7 @@ void runSingleMatrixLowKelvinOverflowTests() {
         } else if (mode == 2) {
             const std::string json =
                 R"({"schema_version":25,"processing":{"family":"rawlab","version":4,"quality":"standard"},"input":{"path":")" +
-                dngPathStr +
+                dngPath.generic_u8string() +
                 R"(","type":"raw"},"edits":{"exposure":{"mode":"scene","ev":0.0,"brightness":1.0},"white_balance":{"mode":"camera"},"input_profile":{"source":"dng_embedded","dng_profile_index":0}},"output":{"path":"out.png","format":"png","size":{"mode":"native"}}})";
             checkPass(sony2fuji_apply_params(session, json.c_str()) == SONY2FUJI_STATUS_OK,
                       "Apply v4 dng_embedded input profile for synthetic K10D");
@@ -1163,9 +1163,9 @@ int main(int argc,char** argv) {
     } else {
         return 2;
     }
-    LibRaw calibration;
-    checkPass(calibration.open_file(rawPath)==LIBRAW_SUCCESS,"Read camera matrix fixture");
-    sony2fuji::CameraWhiteBalance camera(calibration.imgdata);
+    auto calibration = std::make_unique<LibRaw>();
+    checkPass(calibration->open_file(rawPath)==LIBRAW_SUCCESS,"Read camera matrix fixture");
+    sony2fuji::CameraWhiteBalance camera(calibration->imgdata);
     for (double temperature:{2000.,50000.}) for (double tint:{-150.,150.}) {
         float gains[4]{};
         checkPass(camera.multipliers(temperature,tint,gains),"Slider endpoints produce usable camera gains");

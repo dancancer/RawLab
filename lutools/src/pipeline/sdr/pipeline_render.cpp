@@ -850,62 +850,56 @@ void PipelineRenderEngine::ensureCpuBasicToneField() {
     local_.basicToneFieldBuildCounter = nullptr;
 
     const bool canScaleExposure = std::isfinite(scalarExposure) && scalarExposure > 0.0f;
-    const bool cacheBasicField = local_.inputType == RenderInputType::Raw && !waveletActive && !geometryActive && canScaleExposure;
+    const bool cacheScaleableBasicField = local_.inputType == RenderInputType::Raw && !waveletActive && !geometryActive && canScaleExposure;
+    const bool cacheWaveletBasicField = local_.inputType == RenderInputType::Raw && waveletActive && (!fastWavelet_ || viewportPreview_) && !geometryActive;
+    const bool cacheBasicField = cacheScaleableBasicField || cacheWaveletBasicField;
     std::string fieldKey;
     if (cacheBasicField) {
         auto appendFloatBits = [&](float value) {
-            uint32_t bits = 0;
-            std::memcpy(&bits, &value, sizeof(bits));
-            fieldKey.push_back(':');
-            fieldKey += std::to_string(bits);
+            uint32_t bits = 0; std::memcpy(&bits, &value, sizeof(bits));
+            fieldKey.push_back(':'); fieldKey += std::to_string(bits);
         };
         fieldKey = rawCache.rawKey + ":dec:" + std::to_string(rawCache.rawDecodeCount) +
             ":src:" + std::to_string(fieldW) + "x" + std::to_string(fieldH) +
             ":atm:" + std::to_string(atmosphereSourceWidth_) + "x" + std::to_string(atmosphereSourceHeight_);
-        for (const auto& row : fieldToSrgb)
-            for (float v : row) appendFloatBits(v);
-        appendFloatBits(unitWB.r);
-        appendFloatBits(unitWB.g);
-        appendFloatBits(unitWB.b);
+        for (const auto& row : fieldToSrgb) for (float v : row) appendFloatBits(v);
+        if (cacheScaleableBasicField) {
+            appendFloatBits(unitWB.r); appendFloatBits(unitWB.g); appendFloatBits(unitWB.b);
+        } else {
+            appendFloatBits(exposureWB.r); appendFloatBits(exposureWB.g); appendFloatBits(exposureWB.b);
+            fieldKey += ":wav:" + std::to_string(caches.waveletCache.diagnostics.filterRuns) +
+                ":vp:" + (viewportPreview_ ? "1" : "0") + ":we:" + (state.waveletDenoise.enabled ? "1" : "0") +
+                ":wpv:" + std::to_string(static_cast<int>(state.waveletDenoise.processingVersion));
+            appendFloatBits(rawCache.baselineEv); appendFloatBits(state.waveletDenoise.luma);
+            appendFloatBits(state.waveletDenoise.chroma); appendFloatBits(state.waveletDenoise.coarse);
+        }
     }
     auto resolveDerivedExposure = [&](const std::shared_ptr<const BasicToneV3Field>& baseField) -> std::shared_ptr<const BasicToneV3Field> {
-        if (std::abs(scalarExposure - 1.0f) <= 1e-7f) {
-            return baseField;
-        }
-        const float clampedExposure = std::max(scalarExposure, 1e-7f);
-        const float log2Exposure = std::log2(clampedExposure);
-        if (std::abs(log2Exposure) <= 1e-7f) {
-            return baseField;
-        }
-        uint32_t exposureBits = 0;
-        std::memcpy(&exposureBits, &log2Exposure, sizeof(exposureBits));
-        if (caches.basicToneFieldCache.hasDerivedExposure &&
-            caches.basicToneFieldCache.derivedField &&
-            caches.basicToneFieldCache.derivedExposureBits == exposureBits) {
-            return caches.basicToneFieldCache.derivedField;
-        }
+        if (std::abs(scalarExposure - 1.0f) <= 1e-7f) return baseField;
+        const float log2Exposure = std::log2(std::max(scalarExposure, 1e-7f));
+        if (std::abs(log2Exposure) <= 1e-7f) return baseField;
+        uint32_t exposureBits = 0; std::memcpy(&exposureBits, &log2Exposure, sizeof(exposureBits));
+        if (caches.basicToneFieldCache.hasDerivedExposure && caches.basicToneFieldCache.derivedField &&
+            caches.basicToneFieldCache.derivedExposureBits == exposureBits) return caches.basicToneFieldCache.derivedField;
         auto derived = std::make_shared<BasicToneV3Field>();
-        derived->width = baseField->width;
-        derived->height = baseField->height;
-        derived->slope = baseField->slope;
-        derived->intercept.resize(baseField->intercept.size());
+        derived->width = baseField->width; derived->height = baseField->height; derived->slope = baseField->slope;
         const size_t count = baseField->intercept.size();
+        derived->intercept.resize(count);
         const float* baseIntercept = baseField->intercept.data();
         const float* baseSlope = baseField->slope.data();
         float* dstIntercept = derived->intercept.data();
-        for (size_t i = 0; i < count; ++i) {
-            dstIntercept[i] = baseIntercept[i] + log2Exposure * (1.0f - baseSlope[i]);
-        }
+        for (size_t i = 0; i < count; ++i) dstIntercept[i] = baseIntercept[i] + log2Exposure * (1.0f - baseSlope[i]);
         caches.basicToneFieldCache.hasDerivedExposure = true;
         caches.basicToneFieldCache.derivedExposureBits = exposureBits;
         caches.basicToneFieldCache.derivedField = derived;
         return derived;
     };
     if (cacheBasicField && caches.basicToneFieldCache.baseField && caches.basicToneFieldCache.baseKey == fieldKey) {
-        local_.basicToneField = resolveDerivedExposure(caches.basicToneFieldCache.baseField);
+        local_.basicToneField = cacheScaleableBasicField
+            ? resolveDerivedExposure(caches.basicToneFieldCache.baseField) : caches.basicToneFieldCache.baseField;
     } else {
         std::shared_ptr<BasicToneV3Field> computed;
-        const RGB buildWb = cacheBasicField ? unitWB : exposureWB;
+        const RGB buildWb = cacheScaleableBasicField ? unitWB : exposureWB;
         if (fieldAfterCalibration) {
             const PreparedCameraCalibration prepCal = prepareCameraCalibration(state.cameraCalibration);
             auto applyCal = [](const RGB& p, const void* ctx) -> RGB {
@@ -913,12 +907,10 @@ void PipelineRenderEngine::ensureCpuBasicToneField() {
             };
             computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
                 fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb,
-                prepCal.active ? +applyCal : nullptr, &prepCal,
-                atmosphereSourceWidth_, atmosphereSourceHeight_));
+                prepCal.active ? +applyCal : nullptr, &prepCal, atmosphereSourceWidth_, atmosphereSourceHeight_));
         } else {
             computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
-                fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb,
-                atmosphereSourceWidth_, atmosphereSourceHeight_));
+                fieldPixels, fieldW, fieldH, fieldToSrgb, buildWb, atmosphereSourceWidth_, atmosphereSourceHeight_));
         }
         ++caches.basicToneFieldBuildCount;
         if (cacheBasicField) {
@@ -927,7 +919,8 @@ void PipelineRenderEngine::ensureCpuBasicToneField() {
             caches.basicToneFieldCache.hasDerivedExposure = false;
             caches.basicToneFieldCache.derivedExposureBits = 0;
             caches.basicToneFieldCache.derivedField.reset();
-            local_.basicToneField = resolveDerivedExposure(caches.basicToneFieldCache.baseField);
+            local_.basicToneField = cacheScaleableBasicField
+                ? resolveDerivedExposure(caches.basicToneFieldCache.baseField) : caches.basicToneFieldCache.baseField;
         } else {
             local_.basicToneField = std::move(computed);
         }

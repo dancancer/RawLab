@@ -19,19 +19,12 @@ func unusedCameraProbe(_ path: UnsafePointer<CChar>?, _ processing: sony2fuji_pr
     fatalError("camera RAW probe must be injected")
 }
 
-var simulatedShortfall: (needed: UInt64, available: UInt64)?
-
 @_cdecl("sony2fuji_hdr_get_last_memory_shortfall")
 func unusedMemoryShortfall(_ outNeeded: UnsafeMutablePointer<UInt64>?,
                            _ outAvailable: UnsafeMutablePointer<UInt64>?) -> Int32 {
-    guard let simulatedShortfall else {
-        outNeeded?.pointee = 0
-        outAvailable?.pointee = 0
-        return 0
-    }
-    outNeeded?.pointee = simulatedShortfall.needed
-    outAvailable?.pointee = simulatedShortfall.available
-    return 1
+    outNeeded?.pointee = 0
+    outAvailable?.pointee = 0
+    return 0
 }
 
 @_cdecl("sony2fuji_hdr_format_memory_pair")

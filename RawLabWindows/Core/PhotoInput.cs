@@ -52,9 +52,13 @@ internal static class PhotoInput
 
     internal static bool IsX3f(string? path)
     {
+        var hasX3fExt = string.Equals(Path.GetExtension(path), ".x3f", StringComparison.OrdinalIgnoreCase);
         if (TryDetectFileKind(path, out var kind, out var container) && kind != Native.FileKind.Unknown)
-            return container == Native.FileContainer.X3f;
-        return string.Equals(Path.GetExtension(path), ".x3f", StringComparison.OrdinalIgnoreCase);
+        {
+            if (kind == Native.FileKind.Raster) return false;
+            return container == Native.FileContainer.X3f || hasX3fExt;
+        }
+        return hasX3fExt;
     }
 
     internal static bool IsNormalX3f(string? path, Adjustments settings) => IsX3f(path) && settings.X3fMode == X3fMode.Normal;

@@ -76,8 +76,9 @@ const char* encodeMetalLocalMaskLayers(
         [encoder setBuffer:(aBuf ? aBuf : sBuf) offset:0 atIndex:3];
         [encoder setBuffer:descBuf offset:0 atIndex:4];
         const NSUInteger tg = std::min<NSUInteger>(256, maxT);
-        [encoder dispatchThreads:MTLSizeMake(static_cast<NSUInteger>(count), 1, 1)
-            threadsPerThreadgroup:MTLSizeMake(tg, 1, 1)];
+        const NSUInteger groups = (static_cast<NSUInteger>(count) + tg - 1u) / tg;
+        [encoder dispatchThreadgroups:MTLSizeMake(groups, 1, 1)
+                threadsPerThreadgroup:MTLSizeMake(tg, 1, 1)];
         return true;
     };
     auto makeLm = [&](uint32_t layerIdx, LocalMaskGpuPassMode mode,
@@ -320,8 +321,9 @@ bool encodeResidentLocalMasks(PhotoRenderState& state) {
         [state.activeEnc setBytes:&spAnchor length:sizeof(spAnchor) atIndex:0];
         [state.activeEnc setBuffer:state.current offset:0 atIndex:1];
         [state.activeEnc setBuffer:lmDescBuf offset:0 atIndex:2];
-        [state.activeEnc dispatchThreads:MTLSizeMake(static_cast<NSUInteger>(lmPack.totalPoints), 1, 1)
-                   threadsPerThreadgroup:MTLSizeMake(tg, 1, 1)];
+        const NSUInteger groups = (static_cast<NSUInteger>(lmPack.totalPoints) + tg - 1u) / tg;
+        [state.activeEnc dispatchThreadgroups:MTLSizeMake(groups, 1, 1)
+                        threadsPerThreadgroup:MTLSizeMake(tg, 1, 1)];
     }
     id<MTLBuffer> lmWork0 = nil, lmWork1 = nil, lmAux = nil;
     if (lmPack.anySpatialOps) {
