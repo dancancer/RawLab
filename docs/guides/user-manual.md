@@ -63,11 +63,14 @@ RawLab is an offline, native RAW and HDR photo editor. Originals stay untouched 
 | Capability | macOS (Apple Silicon) | macOS (Intel) | Windows (x64) | Android | iPhone / iPad |
 | --- | --- | --- | --- | --- | --- |
 | Processing v4 (`rawlab/4/standard`), DCP profiles, color science & curves | Yes | Yes | Yes | Yes | Yes |
+| **RawLab Analog** physical darkroom (20 stocks, 22 diffusion presets, Negative Scan w/ 8 presets) | Yes (Metal) | Yes | Yes (D3D11) | Yes (GLES 3.1) | Yes (Metal) |
 | Local `Mask Stack v1` & `Spot Heal v1` (SDR) | Yes (Metal) | Yes | Yes (D3D11) | Yes (GLES 3.1) | Yes (Metal) |
-| Hardware GPU acceleration (CPU fallback) | Metal | Metal | Direct3D 11 | OpenGL ES 3.1 | Metal |
+| Desktop Pro Scopes (Waveform / RGB Parade / Vectorscope + 4 curve probes) | Yes | Yes | Yes | Not included | Not included |
+| Darkroom Assistant (local VLM / opt-in BYOK) & Local IPC Takeover | Yes (`0600` UDS) | Yes (`0600` UDS) | Yes (Named Pipe) | Reserved | Reserved |
+| Hardware GPU acceleration (tiered VRAM planner & CPU fallback; up to 200 MP, 128 MP Android bitmap) | Metal | Metal | Direct3D 11 | OpenGL ES 3.1 | Metal |
 | Hardware GPU AI Denoise v2 (on-demand) | Yes (Core ML, ~124 MB) | **Not included** | Yes (DirectML, ~249 MB) | Not included | Not included |
 | Custom `.cube` / `.rlook` / `.dcp` / `.xmp` import | Yes | Yes | Yes | Yes | No file picker yet |
-| Wide-gamut ICC export (`sRGB`/`P3`/`Adobe RGB`/`ProPhoto`) & 16-bit TIFF | Yes | Yes | Yes | Yes | Yes |
+| Wide-gamut ICC export (`sRGB`/`P3`/`Adobe RGB`/`ProPhoto`), 16-bit TIFF, privacy toggles & JPEG size estimate | Yes | Yes | Yes | Yes | Yes |
 | HDR editing & compatible export | macOS 15+ (HDR JPEG / HEIF) | macOS 15+ (HDR JPEG / HEIF) | Yes (HDR JPEG) | Yes (HDR JPEG) | iOS 18+ (HDR JPEG / HEIF) |
 | Sony Wi-Fi import & live tethering | Experimental CLI | Experimental CLI | Not included | **Supported** | **Preview** |
 | In-app automatic updates | Sparkle (EdDSA) | Sparkle (EdDSA) | Velopack Setup (P-256) | Manual APK | Manual re-signed IPA |
@@ -165,6 +168,21 @@ Choosing a look or master recipe early anchors the color pipeline before fine-tu
 ![RawLab for Mac Looks panel with film simulations, search, strength slider, and custom LUT import](../images/manual/mac-look-en.jpg)
 *Figure 5-1: Looks inspector combining bundled film looks, category filtering, search, 0–200% strength scaling, and `+` custom import.*
 
+### RawLab Analog Physical Film Darkroom & Negative Scan
+
+RawLab `0.18.0` compiles the open-source (`GPL-3.0-only`) **RawLab Analog** spectral film darkroom directly into all four native clients, `sony2fuji` CLI, and `rawlab_mcp`, using offline spectral tables digitized from **23 manufacturer datasheets**:
+
+1. **20 Spectral Emulsions & 10 Print/Viewing Profiles**:
+   - **Color Negative (8)**: `Portra 160`, `Portra 400`, `Portra 800`, `Gold 200`, `Ektar 100`, `ColorPlus 200`, `800T Unbacked`, and `400D Unbacked`.
+   - **Cinema Negative (4)**: `50D`, `200T`, `250D`, and `500T`.
+   - **Reversal Slide (4)**: `Velvia 50`, `Velvia 100`, `Provia 100F`, and `Ektachrome 100` calibrated for D50 lightbox viewing.
+   - **Silver-Gelatin B&W (4)**: `Tri-X 400`, `HP5 400`, `Delta 400`, and `Acros 100II` paired with Ilford Multigrade FB Classic paper.
+   - Monotonic dye-density highlight roll-off holds across the full exposure range so direct sun discs and specular water reflections compress smoothly without magenta or pink inversion.
+2. **Switch Output Mode: Optical Paper Print vs. Narrowband Negative Scan**:
+   - **Paper Print** develops color and cinema negatives through optical print paper profiles (such as Kodak Endura Premier, Fujifilm Crystal Archive, Vision 2383, and Premier 2393) with characteristic S-curves and deep paper toes.
+   - **Negative Scan** reads the same negative under narrowband `650 nm` (red), `545 nm` (green), and `450 nm` (blue) scanner light with adjustable bandwidth, **Auto Cast Balance** (orange mask removal), **Scan Exposure**, **Scan Contrast**, and **Cyan / Magenta / Yellow** filtration sliders.
+   - Pick from **8 starting Negative Scan presets** for fast lab-scan baselines; nudging any slider automatically switches the preset state to **Custom** without losing your edits.
+
 ### Importing `.cube`, `.rlook`, `.dcp` & Read-Only `.xmp`
 
 1. Choose **File → Import Look…** (or tap Import on mobile) to load `.cube` LUTs, `.rlook` compiled profiles ([Universal LUT Contract](../reference/formats/universal-lut.md), [Native DCP Look](../reference/formats/native-dcp-look.md)), or scene-linear **`.dcp` Camera Input Profiles** ([DCP Contract](../../lutools/docs/camera-input-profile.md)) for RAW Processing v4+.
@@ -217,8 +235,9 @@ Choosing a look or master recipe early anchors the color pipeline before fine-tu
 ### Effects & Film Optics
 
 1. **Micro-Contrast**: **Texture** (fine surface detail), **Clarity** (midtone contrast), **Dehaze** (atmospheric haze).
-2. **Halation & Bloom**: **Halation** models warm red-orange emulsion scatter around bright lights; **Bloom** softens harsh specular highlights.
-3. **Negative Asymmetric Grain**: **`135`** and **`120`** presets plus Amount, Size, and Roughness concentrated naturally in midtones and shadows.
+2. **Frame-Proportional Film-Base Red Halation**: Models red light passing through unbacked tungsten cinema emulsions and reflecting off the film base back into the red-sensitive layer. The spatial diffusion pyramid normalizes radius relative to the full frame so live previews and 24–60 MP exports match in halo scale across Metal, Direct3D 11, OpenGL ES 3.1, and CPU.
+3. **Five Parametric Optical Diffusion Families (22 Presets)**: Trademark-free optical scatter filters covering **Shadow-Retaining Mist** (softens point highlights while preserving deep blacks), **Pure Veil Mist** (restrained atmospheric scatter), **Sparkle Highlight Veil** (tight flare around bright specular points), **Classic Soft Focus** (subtle spherical-aberration softness), and **Warm Edge Soft** (subtle amber edge glow), alongside classic **Bloom**.
+4. **Datasheet-Anchored Silver Grain (8 Film Formats)**: Anchored to `48 μm` aperture datasheet granularity measurements with luminance, chroma, and density coupling across **`8mm`**, **`16mm`**, **`35mm`**, **`120`**, **`645`**, **`65mm`**, **`6×7`**, and **`4×5`** formats, plus classic `135`/`120` asymmetric grain controls.
 
 ![RawLab for Mac Film Optics showing Halation, Bloom, and Negative Asymmetric Grain](../images/readme/mac-film-optics-en.jpg)
 *Figure 7-1: Halation, Bloom, and Negative Asymmetric Grain add analog light behavior.*
@@ -332,7 +351,12 @@ All comparison modes, snapshots, focus overlays, and visual analyzers are strict
 | **50% Neutral Gray Rest Layer** | `Shift+G` | Reset eye white-balance adaptation during long grading sessions |
 | **Photo Info Overlay** | `I` | Cycle camera, lens, exposure metadata, and dimensions |
 | **Histogram & RGB/HSB Sampling** | View → Histogram / Canvas Probe | Read live `RGB + HSB`, histogram luma cursor, and pin up to **4 geometry-tracking anchors** |
+| **Desktop Pro Scopes (macOS & Windows)** | Pro Scopes panel | Live **Waveform**, **RGB Parade**, and **Vectorscope** synced with up to **4 pinned Tone Curve probes** to inspect channel separation, highlight roll-off, and skin/chroma vectors |
 | **Five Visual Overlays** | Inspection Menu | Value Sketch, Warm/Cool B&W Contrast, Oversaturation Heatmap, Skin Hue Amplifier, and 50% Neutral Gray |
+
+### Desktop Pro Scopes & 4-Anchor Tone Curve Probes
+
+On **macOS** and **Windows**, open the **Pro Scopes** panel to monitor **Waveform** (horizontal luminance distribution), **RGB Parade** (side-by-side red, green, and blue channel balance), and **Vectorscope** (hue angle and chroma saturation). Pin up to **4 sample anchors** directly on the canvas; as you shape **Tone Curve v2**, all four probes track luminance and RGB separation live so highlight roll-off and neutral stonework stay quantitatively verified.
 
 ---
 
@@ -363,6 +387,13 @@ All comparison modes, snapshots, focus overlays, and visual analyzers are strict
 | **HDR JPEG / HDR HEIF** | Preserves HDR gain maps (HDR HEIF on supported macOS/iOS) with SDR fallback |
 
 > **Tip**: Export at original resolution or a target long edge with post-resize **Output Sharpening** (`Off` / `Low` / `Standard` / `High`). Every export preserves EXIF/XMP metadata and stages through a temporary file for atomic replacement.
+
+### Export Privacy Controls & Live JPEG Size Estimation
+
+All four native clients ship privacy-by-default export controls and live file-size sizing:
+
+1. **Strip GPS & Serial Numbers by Default**: Exported JPEG, PNG, and TIFF files strip GPS coordinates and camera/lens serial/owner tags by default. Enable **Include Location** or **Include Serial Numbers** explicitly per export when needed (Android also preserves EXIF `0xA435` `LensSerialNumber` when enabled).
+2. **JPEG Quality (`1–100`) & Live Size Estimate**: Drag the JPEG quality slider from `1` to `100` to see an asynchronous native estimate of the final encoded file size before writing to disk. Android also uses a compact unified export format selector.
 
 ---
 
@@ -402,7 +433,7 @@ Transfer RAWs straight from a Sony camera to your phone without a card reader, o
 
 <!-- manual-meta: id="workflows-examples" tag="Workflows" difficulty="intermediate" -->
 
-Seven end-to-end recipes scaled from quick edits to multi-stage finishing.
+Eight end-to-end recipes scaled from quick edits to multi-stage finishing.
 
 ### Workflow 1: 5-Minute Travel RAW to Film Look (Beginner)
 
@@ -479,6 +510,21 @@ Seven end-to-end recipes scaled from quick edits to multi-stage finishing.
   3. Export **HDR JPEG** (or **HDR HEIF** on macOS/iOS).
 - **Scripted CLI**: Export Edit JSON from desktop and render headlessly with `sony2fuji` (Section 16).
 
+### Workflow 8: Physical Film Darkroom, Negative Scan & Darkroom Assistant (Intermediate)
+
+**Goal**: Compare Optical Paper Print vs. Narrowband Negative Scan on a calibrated RAW, or run the desktop Darkroom Assistant safely from an unedited `0 EV` RAW.
+
+- **Physical Film Darkroom & Negative Scan**:
+  1. Calibrate baseline exposure, white balance, and horizon first so analog density responds predictably.
+  2. Enable **RawLab Analog**, select `Portra 400` or `800T Unbacked`, and choose your film format (`35mm`, `120`, etc.).
+  3. Toggle **Output Mode** between **Paper Print** (e.g. `Endura Premier`) and **Negative Scan**, try one of the **8 starting presets**, then nudge **Scan Exposure**, **Contrast**, or **CMY filtration** (the preset switches to **Custom** automatically).
+  4. For night scenes, add **Film-Base Halation** or a **Shadow-Retaining Mist / Sparkle Highlight Veil** diffusion preset and check **Pro Scopes** on desktop.
+- **Desktop Darkroom Assistant (macOS & Windows)**:
+  1. Start from an unedited `0 EV` RAW and pin up to 3–4 canvas anchors on key highlight, subject, and shadow regions.
+  2. Open **Darkroom Assistant**, enter your grading goal, and click **Generate Plan**. RawLab automatically saves a **0 EV baseline undo snapshot** before touching any slider.
+  3. Watch the live step-by-step reasoning trace (tone → color → film texture) in zero-write preview; large exposure or shadow jumps prompt for confirmation, conflicting sliders lock safely, and **Stop** returns immediate control at any moment.
+  4. Review with the `50/50` split compare, then **Apply** (retaining one-click Undo back to `0 EV`).
+
 ---
 
 ## 14. Global Settings, Local Storage, Privacy & Troubleshooting
@@ -496,7 +542,9 @@ Seven end-to-end recipes scaled from quick edits to multi-stage finishing.
    - **Anonymous Usage Analytics (RUM)**: Opt-out anytime; never collects pixels, previews, filenames, paths, or EXIF ([RUM Contract](../reference/rum-analytics.md)).
    - **Diagnostic Logging**: **Off by default**; 30-minute lease redacting local paths and media filenames ([Diagnostic Logging Contract](../reference/diagnostic-logging.md)).
    - **Software Updates (Desktop)**: Auto-checks on by default; optional install on quit.
-5. **Smart Assistant**: Houses **Darkroom Assistant** (offline local VLM via Ollama/LM Studio by default, or opt-in BYOK cloud providers with explicit consent) and **External Agent Takeover (Local IPC)** over `0600`-permission Unix domain sockets / Named Pipes (zero TCP, confirmation prompt before takeover, instant stop anytime).
+5. **Smart Assistant (Desktop; reserved on mobile)**:
+   - **Darkroom Assistant**: Connects to local offline VLM servers (**Ollama** or **LM Studio**) by default so RAW photos and previews never leave your machine. Optional BYOK cloud providers require explicit upload confirmation and store API keys in the OS keychain.
+   - **External Agent Takeover (`agent-ipc-v1`)**: Runs strictly over local `0600`-permission Unix domain sockets (macOS) or current-user Named Pipes (Windows) with zero TCP ports, first-session consent prompt, zero-write preview proposals, and instant Stop/Undo (`user_revoked`).
 
 ![RawLab for Mac unified 5-tab Global Settings window showing Performance and AI controls](../images/manual/mac-settings-en.jpg)
 *Figure 14-1: Press `Cmd+,` (or `Ctrl+,` on Windows) to open unified Global Settings across General, Performance & AI, Storage & Cache, Privacy & Updates, and Smart Assistant.*
@@ -525,6 +573,8 @@ Edits, named snapshots, and presets are stored locally in SQLite 3.54.1 WAL data
 | iOS SSH auth fails on newer Sony bodies (e.g. α7 V) | iOS wireless tethering is in **Preview** | Use Android for full wireless workflow or transfer via card reader |
 | Classic DP1 / DP1S X3F clipped highlights or strict rejection | Legacy X3F highlight range differences | Update to `v0.18.0` (full `[-2.0, +2.0]` DP1S range + one-click macOS **Use Legacy Develop & Retry**) |
 | Sigma X3F at `-2 EV` looks brighter and softer-contrast than SPP at `-2 EV` | SPP scales exposure before its steep contrast S-curve (`~-2.6` to `-2.9 EV` in shadows/midtones); RawLab caches the `EV 0` extended-linear output and applies exact `2^ev` scaling (`0.25x` at `-2 EV`) afterward for zero-redecode editing | Expected behavior; highlight detail above white is preserved via extended-linear headroom. Pair negative Exposure with slight Contrast (or pull Exposure `~0.5–0.8 EV` further with Highlights/Shadows) to match SPP |
+| Negative Scan preset label changes to **Custom** | Any manual change to scan exposure, contrast, auto cast balance, or CMY filtration detaches from the named preset | Expected behavior; re-select any of the 8 starting presets anytime to reset scanner defaults |
+| Very large photo (`100–200 MP`) renders in bands or steps down GPU tier | Shared GPU memory budget planner switched to `T1`/`T2` banded mode or stepped down to prevent VRAM exhaustion | Expected under **GPU Auto**; keep **GPU Auto** enabled (switching to **Force GPU** will reject jobs exceeding VRAM) |
 
 ---
 

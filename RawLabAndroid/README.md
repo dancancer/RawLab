@@ -1,14 +1,14 @@
 # RawLab Android
 
-原生 Kotlin / Jetpack Compose RAW 编辑器，通过 JNI 复用共享 `lutools` C++17 显影核心。预编译 APK 与发布说明见 [v0.17.2 发布说明](../docs/releases/v0.17/v0.17.2.md) 与 [安装指南](../docs/guides/installation.md)。
+原生 Kotlin / Jetpack Compose RAW 编辑器，通过 JNI 复用共享 `lutools` C++17 显影核心。预编译 APK 与发布说明见 [v0.18.0 发布说明](../docs/releases/v0.18/v0.18.0.md) 与 [安装指南](../docs/guides/installation.md)。
 
 ## 1. 核心能力与处理契约
 
-- **处理版本与色彩**：新 RAW 编辑默认使用 **`rawlab/4/standard`**（`ProcessingVersion::FrontEndV4`），已有 `v1`–`v3` 记录保持原身份；HDR 曝光范围 `±4 EV`。支持 [DCP 相机输入配置文件](../lutools/docs/camera-input-profile.md)、X3F `normal-v1`/旧版切换（[X3F 契约](../lutools/docs/x3f-rendering.md)）、**24 个自研清洁室胶片外观**（[`Shared/BundledLooks/NOTICE.md`](../Shared/BundledLooks/NOTICE.md)）与 **14 个大师配方**（强度 `0–200%`）。
+- **处理版本、物理胶片暗房与色彩**：新 RAW 编辑默认使用 **`rawlab/4/standard`**（`ProcessingVersion::FrontEndV4`），已有 `v1`–`v3` 记录保持原身份；HDR 曝光范围 `±4 EV`。支持 [DCP 相机输入配置文件](../lutools/docs/camera-input-profile.md)、Sigma Classic/Merrill/Quattro 全系带扩展线性高光余量的 X3F `normal-v1`/旧版切换（[X3F 契约](../lutools/docs/x3f-rendering.md)）、**RawLab Analog** 物理胶片暗房（`20` 款全量程高光单调的光谱乳剂、`10` 款相纸、`5` 族 `22` 档柔光、`8` 种画幅颗粒及带 `8` 套快捷预设的物理负片直扫，`edit-json-v26`）、**24 个自研清洁室胶片外观**（[`Shared/BundledLooks/NOTICE.md`](../Shared/BundledLooks/NOTICE.md)）与 **14 个大师配方**（强度 `0–200%`）。
 - **外观管理与导入**：支持多选导入 CUBE（含 BT.709 输出 Fuji F-Log/F-Log2/F-Log2C）、RLOOK v1/v2 与 `.dcp`（JNI 前限 `128 MiB`，native 编译为托管 RLOOK 限 `64 MiB`，保存于 `filesDir/looks`；RLOOK 在 Android 走 CPU）；支持只读 `.xmp` 预设 / Enhanced Profile 单向导入（无 sidecar 回写）。
 - **相机导入与无线联机**：基于 Sony 蓝牙发现/Wi-Fi 热点接入的「从相机导入」（支持按拍摄日期归档至 `Pictures/RawLab/Camera/YYYY-MM-DD/` 与内容去重）及共享相机会话的「联机拍摄」（实时取景、快门触发与 ARW/JPEG 接收；合约见 [无线联机拍摄设计](../docs/design/camera-transfer/wireless-tethering.md)）。已实测 Sony α7C II（2.00）与初代 ZV-E10（2.02）。
 - **相册、编辑与手机 HDR**：应用内相册（支持 Android 14+ 部分照片授权与 1–6 列/方形或原比例切换）、选择性复制粘贴与会话撤销/重做、几何变换（旋转/翻转 → ±100% 透视 → ±45° 拉直 → 裁切）、镜头畸变/色差矫正（[跨平台说明](../docs/reference/platforms/lens-correction.md)）、参考照片分屏对比、只读 RAW 对焦点叠层、局部蒙版/污点修复（SDR）、gain-map HDR JPEG/HEIF（API 34+ 硬件 FP16 显示，否则降级 SDR）与 Apple ProRAW 显式 HDR（DNG SDK 分块导出）。
-- **导出与硬件加速**：支持全分辨率 JPEG（quality 95）、16-bit PNG、**16-bit 无损压缩 TIFF**（Deflate/LZW，流式写出）与 **渲染型 DNG 1.4**；SDR 导出色域支持 `sRGB`、`Display P3`、`Adobe RGB (1998)` 与 `ProPhoto RGB`。GLES 3.1 默认 `Auto`（失败回退 CPU；`Force` 拒绝不支持的阶段如 C5/几何/HDR）。完整语义见 [色彩处理契约](../lutools/docs/color-contract.md)。
+- **导出隐私与硬件加速**：配备紧凑导出格式选择器，支持全分辨率 JPEG（质量 `1–100` 与异步原生体积预估）、16-bit PNG、**16-bit 无损压缩 TIFF**（Deflate/LZW，流式写出）与 **渲染型 DNG 1.4**；SDR 导出色域支持 `sRGB`、`Display P3`、`Adobe RGB (1998)` 与 `ProPhoto RGB`，默认剥离 GPS 定位与机身/镜头序列号并提供显式保留开关（含 EXIF `0xA435` `LensSerialNumber` 保留）。新增 8/16 位光栅 TIFF 解码、内容格式探测与超大 RAW 有界原生元数据读取。GLES 3.1 默认 `Auto`（色度降噪拆分为 `<= 256 KiB` SPIR-V 分阶段程序，支持 `T2` 分条蒙版/污点修复与 OOM 降档回退 CPU；`Force` 拒绝不支持的阶段如 C5/几何/HDR）。完整语义见 [色彩处理契约](../lutools/docs/color-contract.md)。
 
 ## 2. 构建与签名发布
 

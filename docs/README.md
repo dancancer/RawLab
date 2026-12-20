@@ -6,7 +6,7 @@ Current release: [v0.18.0, build 35](releases/v0.18/v0.18.0.md). Published packa
 
 ## Guides
 
-- [User manual (v0.18.0)](guides/user-manual.md) · [简体中文用户操作手册](guides/user-manual.zh-CN.md)
+- [User manual (v0.18.0)](guides/user-manual.md) · [简体中文用户操作手册](guides/user-manual.zh-CN.md) · [0.18 Technical Deep Dive](https://raw-lab.io/blog/rawlab-0-18/) ([简体中文](https://raw-lab.io/zh/blog/rawlab-0-18/))
 - [Installation and published packages](guides/installation.md)
 - [iPhone installation](guides/ios-installation.md) · [简体中文安装指南](guides/ios-installation.zh-CN.md)
 - Clients: [macOS](../RawLabMac/README.md) · [Windows](../RawLabWindows/README.md) · [Android](../RawLabAndroid/README.md) · [iOS build](../lutools/platform/ios/README.md)

@@ -1,6 +1,6 @@
 # RawLab Windows
 
-原生 WPF / .NET 8 Windows x64 客户端，复用共享 `lutools` C++17 / LibRaw 显影管线。支持 Windows 10/11 x64，默认启用 Direct3D 11 硬件加速（失败自动回退 CPU）。源码目录划分为 `RawLabWindows/{App,Features,MainWindow,Rendering,Core/*,scripts,tests}`；预编译安装程序与校验和见 [v0.17.2 发布说明](../docs/releases/v0.17/v0.17.2.md) 与 [安装指南](../docs/guides/installation.md)。
+原生 WPF / .NET 8 Windows x64 客户端，复用共享 `lutools` C++17 / LibRaw 显影管线。支持 Windows 10/11 x64，默认启用 Direct3D 11 硬件加速（失败自动回退 CPU）。源码目录划分为 `RawLabWindows/{App,Features,MainWindow,Rendering,Core/*,scripts,tests}`；预编译安装程序与校验和见 [v0.18.0 发布说明](../docs/releases/v0.18/v0.18.0.md) 与 [安装指南](../docs/guides/installation.md)。
 
 ## 1. 发行包、更新与依赖边界
 
@@ -52,9 +52,9 @@ python3 RawLabWindows/build-remote.py --profile <name> --verify --v08-only batch
 
 ## 3. 功能与硬件加速
 
-- **处理默认与色彩**：新 RAW 编辑默认使用 **Processing v4**（`rawlab/4/standard`），支持 [DCP 相机输入配置文件](../lutools/docs/camera-input-profile.md)、X3F `normal-v1` / 旧版切换（[X3F 契约](../lutools/docs/x3f-rendering.md)）、**24 个自研清洁室胶片外观**（[`Shared/BundledLooks/NOTICE.md`](../Shared/BundledLooks/NOTICE.md)）与 **14 个大师配方**（`Shared/master-recipes.json`，强度 `0–200%`），支持 CUBE/RLOOK/DCP 多选导入、只读 `.xmp` 单向导入、参考照片分屏/滑动对比、命名编辑快照（SQLite WAL）、视口只读 RAW 对焦点叠层与镜头畸变/色差矫正（[跨平台说明](../docs/reference/platforms/lens-correction.md)）。
+- **处理默认、物理胶片暗房与色彩**：新 RAW 编辑默认使用 **Processing v4**（`rawlab/4/standard`），支持 [DCP 相机输入配置文件](../lutools/docs/camera-input-profile.md)、Sigma Classic/Merrill/Quattro 全系带扩展线性高光余量的 X3F `normal-v1` / 旧版切换（[X3F 契约](../lutools/docs/x3f-rendering.md)）、**RawLab Analog** 物理胶片暗房（`20` 款全量程高光单调的光谱乳剂、`10` 款相纸、`5` 族 `22` 档柔光、`8` 种画幅颗粒及带 `8` 套快捷预设的物理负片直扫，`edit-json-v26`）、**24 个自研清洁室胶片外观**（[`Shared/BundledLooks/NOTICE.md`](../Shared/BundledLooks/NOTICE.md)）与 **14 个大师配方**（`Shared/master-recipes.json`，强度 `0–200%`），支持 CUBE/RLOOK/DCP 多选导入、只读 `.xmp` 单向导入、实时 **专业示波器（波形图 / RGB 分量图 / 矢量示波器 + 4 点曲线探针）**、内置 **VLM 暗房助手**与 `agent-ipc-v1` 当前用户 Named Pipe 接管、参考照片分屏/滑动对比、命名编辑快照（SQLite WAL）、视口只读 RAW 对焦点叠层与镜头畸变/色差矫正（[跨平台说明](../docs/reference/platforms/lens-correction.md)）。
 - **手机 HDR 与 ProRAW**：支持 gain-map HDR JPEG/HEIF（新原片默认 HDR 编辑，D3D11 FP16 scRGB 硬件显示需 HDR 显示器支持，SDR/RDP 自动降级）；Apple ProRAW 默认 SDR，显式开启 HDR 后使用 portable DNG 解码器。
-- **输入、导出与性能**：支持 RAW、8/16-bit SDR JPEG/PNG/经典 TIFF 及 SDR HEIF/HEIC（上限 2 亿像素）。导出支持全分辨率 JPEG、16-bit PNG、**16-bit 无损压缩 TIFF**（Deflate/LZW）与 **渲染型 DNG 1.4**；SDR 色域支持 `sRGB`、`Display P3`、`Adobe RGB (1998)`、`ProPhoto RGB`。精确预览缓存上限 `256 MiB`；选中照片先复用内嵌预览，再补齐 `1000 px` 快速预览与视口/原尺寸精确图。
+- **输入、导出隐私与性能**：支持 RAW、8/16-bit SDR JPEG/PNG/经典 TIFF 及 SDR HEIF/HEIC（上限 2 亿像素，核心基于文件内容探测格式）。导出支持全分辨率 JPEG（质量 `1–100` 与异步原生体积预估）、16-bit PNG、**16-bit 无损压缩 TIFF**（Deflate/LZW）与 **渲染型 DNG 1.4**；SDR 色域支持 `sRGB`、`Display P3`、`Adobe RGB (1998)`、`ProPhoto RGB`，默认剥离 GPS 定位与机身/镜头序列号并提供显式保留开关。配备共享 D3D11 显存预算账本与 `T1`/`T2` 分条蒙版和污点修复；精确预览缓存上限 `256 MiB`；选中照片先复用内嵌预览，再补齐 `1000 px` 快速预览与视口/原尺寸精确图。
 - **Direct3D 11 计算管线**：D3D11 加速矩阵、线性曝光、F-Log2、3D LUT（含 sRGB→sRGB CUBE）、强度、明暗/色彩、细节、暗角/颗粒、小波/引导滤波及双线性缩放（可用 `RAWLAB_DISABLE_D3D11=1` 测试 `Auto` 回退与 `Force` 拒绝）。RAW 解包、白平衡、去马赛克、高光重建、几何、直方图与文件编码保留在 CPU。完整语义见 [色彩处理契约](../lutools/docs/color-contract.md)。
 - **快捷键**：`Ctrl+O` 打开、`F` 适合窗口、`1` 实际像素、`+/-` 缩放、双击画布切换适合/100%。
 
