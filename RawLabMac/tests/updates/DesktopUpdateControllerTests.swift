@@ -248,7 +248,6 @@ enum ParameterValueField { static var hasPendingInputs = false }
             currentVersion: "0.8.2", currentBuild: "14", now: { time })
         reopened.check(manual: false)
         check(adapter.checks == 2 && reopened.state.phase == .checking, "Failed check retries automatically the next day after reopening")
-        // Simulate the process exiting before a check callback arrives.
         time.addTimeInterval(86401)
         let afterInterruption = FakeUpdateAdapter()
         let interrupted = DesktopUpdateController(adapter: afterInterruption, gate: UpdateInstallGate(), store: store,
@@ -559,8 +558,6 @@ enum ParameterValueField { static var hasPendingInputs = false }
             Set(codes.values).count == 4,
             "Startup health check failure codes distinguish presets, looks, edits and journal data causes")
 
-        // #531: 60s 1Hz update gate polling performs <= 1 disk read when presets.json and Looks/registry.json are unchanged,
-        // and immediately detects deletion, replacement, and corruption.
         let pollRoot = root.appendingPathComponent("poll-cache")
         let pollPresets = pollRoot.appendingPathComponent("Presets"), pollLooks = pollRoot.appendingPathComponent("Looks")
         try FileManager.default.createDirectory(at: pollPresets, withIntermediateDirectories: true)

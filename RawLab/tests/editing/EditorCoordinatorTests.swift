@@ -4,8 +4,6 @@ import PhotosUI
 import RawLabKit
 import SwiftUI
 
-// Minimal RawEditorViewModel/Sony2FujiProcessor host declarations so the real
-// EditorResetTransaction.swift compiles in the macOS model runner alongside EditorCoordinator.
 enum Sony2FujiProcessor {
     struct RawWhiteBalance: Equatable {
         let temperature: Double
@@ -295,12 +293,10 @@ struct EditorCoordinatorTests {
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let coordinator = EditorCoordinator(backend: backend, draftStoreProvider: { EditorToolDraftStore(directory: tempDir) })
 
-        // 1. Group navigation in overview vs active draft
         coordinator.selectEditorGroup(.color)
         check(coordinator.selectedGroup == .color && !coordinator.isEditorDraftActive,
               "selectEditorGroup switches group in overview")
 
-        // 2. Selecting geometry initializes draft and clears aspect state
         coordinator.geometryAspectPreset = .square
         coordinator.geometryLockedRatio = 1.0
         coordinator.geometryAspectSwapped = true
@@ -311,17 +307,14 @@ struct EditorCoordinatorTests {
               coordinator.geometryDraft == coordinator.settings.geometrySettings && !coordinator.isEditorDraftChanged,
               "selectEditorTool(.geometry) initializes geometry workspace cleanly")
 
-        // Group selection blocked while active draft workspace is open
         coordinator.selectEditorGroup(.light)
         check(coordinator.selectedGroup == .geometry, "selectEditorGroup is blocked while tool workspace is active")
 
-        // 3. Unchanged draft switches directly without draftExitPresented
         coordinator.selectEditorTool(.adjustment(.exposure))
         check(!coordinator.draftExitPresented && coordinator.currentEditorTool == .adjustment(.exposure) &&
               !coordinator.geometrySelected && coordinator.toolWorkspaceOpen,
               "Unchanged draft switches tools directly without exit confirmation")
 
-        // 4. Modified draft prompts confirmation, cancelDraftNavigation preserves draft & clears destination
         coordinator.workingSettings.exposure = 1.25
         check(coordinator.isEditorDraftChanged, "Editing workingSettings marks draft changed")
         coordinator.selectEditorTool(.adjustment(.contrast))
@@ -334,14 +327,12 @@ struct EditorCoordinatorTests {
               coordinator.workingSettings.exposure == 1.25 && coordinator.currentEditorTool == .adjustment(.exposure),
               "cancelDraftNavigation clears destination while preserving modified draft")
 
-        // 5. Discarding dirty draft switches to destination and leaves committed settings unchanged
         coordinator.selectEditorTool(.adjustment(.contrast))
         coordinator.finishDraftNavigation(apply: false)
         check(!coordinator.draftExitPresented && coordinator.currentEditorTool == .adjustment(.contrast) &&
               coordinator.settings.exposure == 0 && !coordinator.isEditorDraftChanged,
               "finishDraftNavigation(apply: false) discards dirty draft and opens destination")
 
-        // 6. Applying dirty draft commits via backend and clears failure state
         coordinator.workingSettings.contrast = 1.35
         coordinator.selectEditorTool(.lens)
         coordinator.finishDraftNavigation(apply: true)
@@ -350,7 +341,6 @@ struct EditorCoordinatorTests {
               backend.savedSettingsHistory.last?.contrast == coordinator.settings.contrast,
               "finishDraftNavigation(apply: true) commits draft and transitions to .lens")
 
-        // 7. Failed draft save preserves draft, destination, and committed settings
         coordinator.lensDraft?.lensCorrection = LensCorrectionSettings(distortion: true, tca: true, autoCrop: false)
         backend.draftSaveShouldSucceed = false
         coordinator.selectEditorTool(.film)
@@ -359,14 +349,12 @@ struct EditorCoordinatorTests {
               coordinator.isEditorDraftChanged && coordinator.settings.lensCorrection == nil,
               "Failed saveDraft keeps pendingToolSelection, draft, and committed settings")
 
-        // Retry succeeds once disk recovers
         backend.draftSaveShouldSucceed = true
         coordinator.retryEditorSave()
         check(coordinator.pendingToolSelection == nil && coordinator.currentEditorTool == .film &&
               coordinator.settings.lensCorrection?.distortion == true,
               "retryEditorSave commits failed draft and completes pending navigation")
 
-        // 8. Undo/redo within workspace draft
         coordinator.selectEditorTool(.adjustment(.exposure))
         coordinator.workingSettings.exposure = 0.5
         coordinator.workingSettings.exposure = 1.0
@@ -375,7 +363,6 @@ struct EditorCoordinatorTests {
         coordinator.redoEditorDraft()
         check(abs(coordinator.workingSettings.exposure - 1.0) < 0.0001, "redoEditorDraft restores local draft edit")
 
-        // 9. HDR transition clears SDR-only v0.14 color science tool selection and eyedropper
         coordinator.selectEditorTool(.pointColor)
         coordinator.finishDraftNavigation(apply: false)
         coordinator.pointColorEyedropperEnabled = true
@@ -399,7 +386,6 @@ struct EditorCoordinatorTests {
         check(coordinator.selectedGroup == .color && !coordinator.toolWorkspaceOpen,
               "selectEditorGroup stays in overview without opening a tool workspace")
 
-        // New source clears recipe picker, active workspace, and pending modal state
         coordinator.selectEditorTool(.recipe)
         coordinator.gradingGlobalSelected = true
         coordinator.draftExitPresented = true
@@ -419,13 +405,11 @@ struct EditorCoordinatorTests {
         coordinator.selectEditorTool(.geometry)
         coordinator.geometryDraft?.quarterTurns = 1
 
-        // Resetting .all while a draft is open is blocked with draftConflict
         coordinator.requestEditorReset(.all)
         check(!coordinator.resetConfirmationPresented && coordinator.preparedReset == nil &&
               backend.statusMessage == EditorResetBlock.draftConflict.message,
               "requestEditorReset(.all) during active draft is blocked with draftConflict")
 
-        // Resetting committed state shows confirmation and applies only upon confirmEditorReset
         coordinator.cancelEditorDraft()
         coordinator.requestEditorReset(.all)
         check(coordinator.resetConfirmationPresented && coordinator.preparedReset != nil &&
@@ -443,7 +427,6 @@ struct EditorCoordinatorTests {
         check(coordinator.settings.exposure == 0 && coordinator.preparedReset == nil,
               "confirmEditorReset resets settings to default")
 
-        // Stale reset rejection reports error message
         coordinator.settings.exposure = 0.75
         coordinator.requestEditorReset(.all)
         backend.commitResetShouldSucceed = false
@@ -458,14 +441,12 @@ struct EditorCoordinatorTests {
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let coordinator = EditorCoordinator(backend: backend, draftStoreProvider: { EditorToolDraftStore(directory: tempDir) })
 
-        // 1. Clean subtool draft auto-closes when opening copy/paste/history
         coordinator.selectEditorTool(.adjustment(.contrast))
         coordinator.requestAdjustmentAction(.copy)
         check(!coordinator.toolWorkspaceOpen && !coordinator.isEditorDraftActive &&
               coordinator.adjustmentSheet == .copy && !backend.hasAdjustmentDraft,
               "Clean subtool draft closes cleanly and opens .copy sheet")
 
-        // 2. Modified subtool draft prompts before opening paste sheet
         coordinator.adjustmentSheet = nil
         coordinator.selectEditorTool(.adjustment(.contrast))
         coordinator.workingSettings.contrast = 1.4
@@ -478,7 +459,6 @@ struct EditorCoordinatorTests {
               coordinator.pendingAdjustmentAction == nil,
               "Discarding dirty draft opens pending .paste sheet")
 
-        // 3. Preset library queued action and returnToPresetLibrary round-trip
         let payload = try! AdjustmentTransferPayload(
             source: AdjustmentTransferSource(identifier: "coord-test-photo", isRaw: true, processingVersion: 1, recipe: nil),
             values: ["light.exposure": .number(0.5)]
@@ -498,7 +478,6 @@ struct EditorCoordinatorTests {
               coordinator.applyingPreset == nil,
               "Dismissing presetApply returns to .presets library")
 
-        // 4. Quick presets open/close & single preset apply
         coordinator.adjustmentSheet = nil
         coordinator.selectEditorTool(.adjustment(.contrast))
         coordinator.workingSettings.contrast = 1.25
@@ -510,7 +489,6 @@ struct EditorCoordinatorTests {
         coordinator.closeQuickPresets()
         check(!backend.quickPresetsVisible, "closeQuickPresets delegates to backend")
 
-        // 5. Look rename modal transitions
         coordinator.beginLookRename(id: "custom-look", name: "Old Name")
         check(coordinator.showingLookRename && coordinator.renamingLook?.id == "custom-look",
               "beginLookRename presents look rename alert")
@@ -520,7 +498,6 @@ struct EditorCoordinatorTests {
               backend.renamedLooks.count == 1 && backend.renamedLooks[0].name == "New Name",
               "completeLookRename delegates renameLook and dismisses alert")
 
-        // 5b. Look deletion preserves committed and draft photo settings (matches Mac)
         let deleteBackend = MockCoordinatorBackend()
         let deleteTempDir = FileManager.default.temporaryDirectory.appendingPathComponent("coord-del-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: deleteTempDir) }
@@ -550,7 +527,6 @@ struct EditorCoordinatorTests {
         check(deleteCoordinator.editorBusy, "isUpdatingLooks marks editorBusy true")
         deleteBackend.isUpdatingLooks = false
 
-        // 6. Recent photos, camera, processing context, privacy modals
         coordinator.showRecentPhotos()
         check(coordinator.showingRecentPhotos, "showRecentPhotos opens recent photos sheet")
         coordinator.showingRecentPhotos = false
@@ -589,13 +565,11 @@ struct EditorCoordinatorTests {
             releaseImportedFile: { releasedURLs.append($0) }
         )
 
-        // File & look import routing
         coordinator.requestEditorImport(file: true)
         check(coordinator.documentImportKind == .photo && coordinator.showingDocumentImporter && !coordinator.showingPhotoImporter,
               "requestEditorImport(file: true) opens document importer for photo")
         coordinator.showingDocumentImporter = false
 
-        // Look import allowed in overview or .film, blocked in other tools
         coordinator.selectEditorTool(.adjustment(.exposure))
         coordinator.requestLookImport()
         check(!coordinator.showingDocumentImporter, "requestLookImport is blocked during non-film active tool draft")
@@ -606,7 +580,6 @@ struct EditorCoordinatorTests {
         coordinator.showingDocumentImporter = false
         coordinator.finishEditorTool()
 
-        // Single export & batch selection close clean draft
         coordinator.selectEditorTool(.adjustment(.contrast))
         coordinator.workingSettings.contrast = 1.2
         coordinator.requestSingleExport(.renderedDNG)
@@ -627,7 +600,6 @@ struct EditorCoordinatorTests {
               "openBatchSelection appends current photo and opens collection sheet")
         coordinator.showingBatchSelection = false
 
-        // Collection navigation prompt on dirty draft
         coordinator.selectEditorTool(.adjustment(.exposure))
         coordinator.workingSettings.exposure = 0.8
         coordinator.requestCollectionNavigation(.returnToCollection)
@@ -638,7 +610,6 @@ struct EditorCoordinatorTests {
               coordinator.settings.exposure == 0,
               "finishDraftNavigation(apply: false) returns to collection without committing dirty draft")
 
-        // System photo drop/open cancel releases URLs
         let dropped = URL(fileURLWithPath: "/tmp/dropped-\(UUID().uuidString).arw")
         coordinator.pendingSystemPhotoURLs = [[dropped]]
         var skippedCallbackCalled = false
@@ -646,7 +617,6 @@ struct EditorCoordinatorTests {
         check(coordinator.pendingSystemPhotoURLs.isEmpty && releasedURLs == [dropped] && !skippedCallbackCalled,
               "cancelDraftNavigation releases skipped system photo URLs immediately")
 
-        // Scene phase background cancels running batch, HDR export, quick presets, and temporary viewing
         let batch = MockBatchHandle(isRunning: true)
         coordinator.batchExportHandle = batch
         coordinator.photoViewing.beginHolding(isDraft: false)
@@ -669,7 +639,6 @@ struct EditorCoordinatorTests {
         coordinator.syncGeometryDraft()
         coordinator.preserveEditorDraft()
 
-        // Reset in-memory coordinator state and restore from temp draft store
         coordinator.resetForNewSource()
         check(!coordinator.toolWorkspaceOpen && coordinator.geometryDraft == nil, "resetForNewSource clears in-memory draft")
 
@@ -716,7 +685,6 @@ struct EditorCoordinatorTests {
     }
 
     static func testLoadingPresentationAndProgressMath() {
-        // 1. Indeterminate progress bar stays bounded in 0...1 and advances across phases
         let phases = [0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0]
         for phase in phases {
             let seg = IndeterminateProgressMath.segment(forPhase: phase)
@@ -740,39 +708,33 @@ struct EditorCoordinatorTests {
         let nonFinite = IndeterminateProgressMath.segment(elapsed: .nan)
         check(nonFinite.lowerBound == 0 && nonFinite.upperBound == 0, "NaN elapsed resets cleanly to 0...0")
 
-        // 2. Idle empty & loaded states
         let idleEmpty = resolveLoading(hasImage: false)
         check(!idleEmpty.showsTopProgressLine && !idleEmpty.showsEmptyCanvasLoading &&
               idleEmpty.topBannerMessageKey == nil && idleEmpty.delayedBannerKey == nil,
               "idle empty state hides progress line and loading card")
 
-        // 3. Initial RAW open hides empty buttons, shows empty loading card & top bar
         let initialOpen = resolveLoading(hasImage: false, isImporting: true)
         check(initialOpen.showsTopProgressLine && initialOpen.showsEmptyCanvasLoading &&
               initialOpen.topBannerMessageKey == nil && !initialOpen.showsTopBannerImmediately &&
               initialOpen.progressAccessibilityKey == "正在导入照片…",
               "initial RAW open shows empty-canvas loading and top bar without duplicate top pill")
 
-        // Fallback viewModel busy open also triggers empty loading state
         let fallbackBusyOpen = resolveLoading(hasImage: false, isViewModelBusy: true)
         check(fallbackBusyOpen.showsTopProgressLine && fallbackBusyOpen.showsEmptyCanvasLoading &&
               fallbackBusyOpen.progressAccessibilityKey == "正在导入照片…",
               "viewModel busy without active export triggers empty-canvas photo opening loading")
 
-        // 4. Cold-launch look loading does NOT hide the empty-state UI
         let coldLookLoad = resolveLoading(hasImage: false, isLoadingLUTs: true)
         check(coldLookLoad.showsTopProgressLine && !coldLookLoad.showsEmptyCanvasLoading &&
               coldLookLoad.topBannerMessageKey == nil && coldLookLoad.progressAccessibilityKey == "正在加载胶片",
               "cold-launch look loading animates top bar without hiding empty state buttons")
 
-        // 5. Opening second RAW keeps existing canvas visible and shows immediate top banner
         let secondOpen = resolveLoading(hasImage: true, isImporting: true, previewRendering: true)
         check(secondOpen.showsTopProgressLine && !secondOpen.showsEmptyCanvasLoading &&
               secondOpen.topBannerMessageKey == "正在导入照片…" && secondOpen.showsTopBannerImmediately &&
               secondOpen.delayedBannerKey == nil,
               "opening second RAW shows immediate importing pill and top bar")
 
-        // 6. Slider scrub keeps top bar without banner; released/slow render shows delayed banner
         let scrubbing = resolveLoading(hasImage: true, previewRendering: true, isAdjustingSlider: true)
         check(scrubbing.showsTopProgressLine && scrubbing.topBannerMessageKey == nil && scrubbing.delayedBannerKey == nil,
               "active slider scrubbing suppresses banner popup while keeping top progress bar")
@@ -786,7 +748,6 @@ struct EditorCoordinatorTests {
         check(resizePending.showsTopProgressLine && resizePending.delayedBannerKey == "正在显影…",
               "previewResizePending activates top progress bar and delayed rendering banner")
 
-        // 7. Camera HDR preflight, look import, processing match, auto exposure
         let preflight = resolveLoading(hasImage: true, isViewModelBusy: true, cameraHDRPreflight: true)
         check(preflight.showsTopProgressLine && !preflight.showsEmptyCanvasLoading &&
               preflight.topBannerMessageKey == "正在显影…" && preflight.showsTopBannerImmediately,
@@ -812,7 +773,6 @@ struct EditorCoordinatorTests {
               !autoExpose.showsTopBannerImmediately && autoExpose.delayedBannerKey == "正在处理",
               "autoExposing activates top bar and delayed processing banner")
 
-        // 8. Export / save precedence & batch export
         let hdrExport = resolveLoading(hasImage: true, isViewModelBusy: true, isExportingHDR: true, previewRendering: true)
         check(hdrExport.showsTopProgressLine && hdrExport.topBannerMessageKey == nil &&
               hdrExport.delayedBannerKey == nil && hdrExport.progressAccessibilityKey == "正在导出",
@@ -833,7 +793,6 @@ struct EditorCoordinatorTests {
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let coordinator = EditorCoordinator(backend: backend, draftStoreProvider: { EditorToolDraftStore(directory: tempDir) })
 
-        // 1. Normal-mode X3F disables WB eyedropper even when rawWhiteBalance reports 6500K/0
         backend.isRawSource = true
         backend.isRasterSource = false
         backend.isX3fSource = true
@@ -844,12 +803,10 @@ struct EditorCoordinatorTests {
         check(!coordinator.canUseWBProbe && !coordinator.wbProbeActive,
               "normal-mode X3F disables WB probe entry and active probe even with 6500K/0 rawWhiteBalance")
 
-        // 2. Switching X3F to legacy mode immediately re-enables WB eyedropper when raw WB is present
         coordinator.settings.x3fMode = .legacy
         check(coordinator.canUseWBProbe && coordinator.wbProbeActive,
               "legacy-mode X3F enables WB probe entry and active probe when rawWhiteBalance is present")
 
-        // Switching back to normal mode via handleSettingsChange disables entry and clears active eyedropper
         coordinator.wbProbeNotice = .outside
         coordinator.settings.x3fMode = .normal
         coordinator.handleSettingsChange(coordinator.settings)
@@ -857,13 +814,11 @@ struct EditorCoordinatorTests {
               !coordinator.wbEyedropperEnabled && coordinator.wbProbeNotice == nil,
               "switching X3F back to normal mode disables WB probe and clears active eyedropper state")
 
-        // Legacy-mode X3F still requires rawWhiteBalance
         coordinator.settings.x3fMode = .legacy
         backend.cameraWhiteBalance = nil
         check(!coordinator.canUseWBProbe,
               "legacy-mode X3F without rawWhiteBalance disables WB probe")
 
-        // 3. Other RAW with rawWhiteBalance stays available even with default x3fMode (.normal)
         backend.isX3fSource = false
         backend.cameraWhiteBalance = (5500, 0, true)
         coordinator.settings.x3fMode = .normal
@@ -874,7 +829,6 @@ struct EditorCoordinatorTests {
         check(!coordinator.canUseWBProbe,
               "non-X3F RAW without rawWhiteBalance disables WB probe")
 
-        // 4. Raster without locked master recipe stays available; locked recipe disables it (including in draft)
         backend.isRawSource = false
         backend.isRasterSource = true
         backend.cameraWhiteBalance = nil
@@ -889,7 +843,6 @@ struct EditorCoordinatorTests {
               "raster with locked master recipe in workingSettings disables WB probe")
         coordinator.cancelEditorDraft()
 
-        // 5. Never available in HDR editing (both raster and RAW)
         coordinator.settings.hdr = HDRSettings()
         check(coordinator.workingSettings.isHDREditing && !coordinator.canUseWBProbe,
               "HDR editing on raster disables WB probe")
@@ -899,7 +852,6 @@ struct EditorCoordinatorTests {
         check(coordinator.workingSettings.isHDREditing && !coordinator.canUseWBProbe,
               "HDR editing on RAW disables WB probe")
 
-        // 6. Unavailable with no source or detached backend
         coordinator.settings.hdr = nil
         backend.isRawSource = false
         backend.isRasterSource = false
@@ -938,19 +890,16 @@ struct EditorCoordinatorTests {
                 canvasInvalidated.count += 1
             }
 
-            // Unrelated slice mutations (statusState, exportState, toolState) must not invalidate settingsState or canvasState.
             coordinator.showToolNotice("notice")
             coordinator.showingBatchExport = true
             coordinator.hslTargetEnabled = true
             check(settingsInvalidated.count == 0, "unrelated slice mutations do not invalidate EditorCoordinator.settingsState")
             check(canvasInvalidated.count == 0, "unrelated slice mutations do not invalidate EditorCoordinator.canvasState")
 
-            // Mutate canvas slice only -> invalidates canvasState ONLY.
             coordinator.photoViewport.relativeScale = 2.0
             check(canvasInvalidated.count == 1, "canvasState mutation notifies canvasState tracker")
             check(settingsInvalidated.count == 0, "canvasState mutation does not spuriously invalidate settingsState")
 
-            // Mutate settings slice -> invalidates settingsState ONLY.
             coordinator.settings.exposure = 0.35
             check(settingsInvalidated.count == 1, "settingsState mutation notifies settingsState tracker")
         }
@@ -964,7 +913,6 @@ struct EditorCoordinatorTests {
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let coordinator = EditorCoordinator(backend: backend, draftStoreProvider: { EditorToolDraftStore(directory: tempDir) })
 
-        // 1. Open .localMasks -> edits in draft, cancel discards without touching settings/save
         coordinator.selectWorkspaceTool(.localMasks)
         check(coordinator.localMasksSelected && !coordinator.spotHealSelected &&
               coordinator.localGroupSelected && coordinator.toolWorkspaceOpen &&
@@ -997,7 +945,6 @@ struct EditorCoordinatorTests {
               coordinator.settings.localMaskSettings.isEmpty && backend.savedSettingsHistory.isEmpty,
               "cancelEditorDraft discards local mask edits without modifying committed settings or history")
 
-        // 2. Re-enter and Apply -> single committed transaction
         coordinator.selectWorkspaceTool(.localMasks)
         coordinator.workingSettings.localMaskSettings = LocalMaskStackSettings(layers: [layer])
         coordinator.applyEditorDraft()
@@ -1006,7 +953,6 @@ struct EditorCoordinatorTests {
               abs(coordinator.settings.localMaskSettings.layers[0].adjustments.exposureEv - 1.5) < 1e-6,
               "applyEditorDraft commits local mask stack atomically")
 
-        // 3. Spot Heal workspace + local reset
         coordinator.selectWorkspaceTool(.spotHeal)
         check(coordinator.spotHealSelected && coordinator.currentWorkspaceTool == .spotHeal,
               "selectWorkspaceTool(.spotHeal) opens Spot Heal workspace")
@@ -1025,7 +971,6 @@ struct EditorCoordinatorTests {
         check(coordinator.settings.spotHealSettings.isEmpty,
               "confirmEditorReset clears Spot Heal items after local reset confirmation")
 
-        // 4. HDR disables local mask & spot heal entry and clears active local workspace
         coordinator.selectWorkspaceTool(.localMasks)
         coordinator.maskOverlayVisible = true
         coordinator.maskRangeEyedropperActive = true
@@ -1042,7 +987,6 @@ struct EditorCoordinatorTests {
         check(!coordinator.localMasksSelected && !coordinator.toolWorkspaceOpen && backend.statusMessage != nil,
               "selectWorkspaceTool(.localMasks) refuses HDR photo cleanly")
 
-        // 5. resetForNewSource clears local overlay/tool state
         coordinator.settings.hdr = nil
         coordinator.maskOverlayVisible = true
         coordinator.maskRangeEyedropperActive = true
@@ -1055,7 +999,6 @@ struct EditorCoordinatorTests {
               !coordinator.localGroupSelected,
               "resetForNewSource clears all mask overlay, probe, local group, and selection state")
 
-        // 6. Wave B: dedicated Local group tab, .allLocal group reset, and promoted .halation / .bloom drafts
         coordinator.selectLocalEditorGroup()
         check(coordinator.localGroupSelected, "selectLocalEditorGroup activates dedicated Local group")
         coordinator.selectEditorGroup(.effects)
@@ -1097,7 +1040,6 @@ struct EditorCoordinatorTests {
               coordinator.settings.filmOpticsSettings.bloomAmount == 0,
               "Cancelling .bloom draft preserves committed .halation without cross-clobbering")
 
-        // 7. Missing-look degradation blocks Copy Adjustments and Preset Save while allowing History
         backend.lookAvailable = false
         coordinator.adjustmentSheet = nil
         coordinator.requestAdjustmentAction(.copy)
@@ -1116,7 +1058,6 @@ struct EditorCoordinatorTests {
               "Restoring look availability re-enables coordinator.requestAdjustmentAction(.copy)")
         coordinator.adjustmentSheet = nil
 
-        // 8. v5 master recipe draft projection preserves calibration, selectiveColor, filmOptics, and grain (without clobbering vignette)
         var v5Base = RawSettings.default
         v5Base.setExactEditingEffect(.vignetteAmount, to: -22)
         coordinator.settings = v5Base
@@ -1139,7 +1080,6 @@ struct EditorCoordinatorTests {
               coordinator.workingSettings.effectSettings.vignetteAmount == -22,
               "Applying v5 master recipe in .recipe draft projects calibration, selectiveColor, filmOptics, and grain while preserving vignette")
 
-        // Switching to a second v5 recipe without halation/grain in the same draft must clear the first recipe's filmOptics/grain
         var switchSakai = coordinator.workingSettings
         switchSakai.applyMasterRecipe(sakai)
         coordinator.workingSettings = switchSakai
@@ -1149,7 +1089,6 @@ struct EditorCoordinatorTests {
               coordinator.workingSettings.effectSettings.vignetteAmount == -22,
               "Switching between v5 recipes inside one .recipe draft does not leak prior recipe's filmOptics or grain")
 
-        // Re-select CineStill 800T, commit, set strength=0.5, then detach via .film draft and verify scaled v5 values survive
         var reapplyCinestill = coordinator.workingSettings
         reapplyCinestill.applyMasterRecipe(cinestill)
         coordinator.workingSettings = reapplyCinestill
@@ -1191,7 +1130,6 @@ struct EditorCoordinatorTests {
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let coordinator = EditorCoordinator(backend: backend, draftStoreProvider: { EditorToolDraftStore(directory: tempDir) })
 
-        // 1. Fresh v4 RAW shows enabled processing version picker and enabled RAW detail toggle
         backend.isRawSource = true
         backend.isRasterSource = false
         backend.isX3fSource = false
@@ -1209,7 +1147,6 @@ struct EditorCoordinatorTests {
         check(coordinator.showsRawDetailToggle && coordinator.canToggleRawDetail,
               "v4 RAW shows enabled RAW detail toggle")
 
-        // 2. Turning RAW detail off mutates settings and dispatches save + final preview via handleSettingsChange
         backend.savedSettingsHistory.removeAll()
         backend.previewUpdates.removeAll()
         coordinator.setRawDetail(false)
@@ -1220,7 +1157,6 @@ struct EditorCoordinatorTests {
               backend.previewUpdates.last?.settings.rawDetail == false,
               "handleSettingsChange saves RAW detail off and requests final preview")
 
-        // 3. AI denoise keeps toggle visible but disabled and ignores mutations
         coordinator.settings.aiDenoiseEnabled = true
         check(coordinator.showsRawDetailToggle && !coordinator.canToggleRawDetail,
               "AI denoise keeps RAW detail toggle visible but disabled")
@@ -1228,7 +1164,6 @@ struct EditorCoordinatorTests {
         check(!coordinator.settings.rawDetail, "Disabled RAW detail toggle ignores setRawDetail(true)")
         coordinator.settings.aiDenoiseEnabled = false
 
-        // 4. Draft lock & busy lock disable both picker and toggle
         coordinator.selectEditorTool(.geometry)
         check(coordinator.isEditorDraftActive &&
               !coordinator.canChangeProcessingVersion &&
@@ -1249,7 +1184,6 @@ struct EditorCoordinatorTests {
               "Processing picker and RAW detail toggle ignore changes while editor is busy")
         backend.isBusy = false
 
-        // 5. Switching v4 + detail off -> v3 resets rawDetail to on in the same mutation and hides toggle
         backend.savedSettingsHistory.removeAll()
         backend.previewUpdates.removeAll()
         coordinator.selectProcessingVersion(.v3)
@@ -1263,7 +1197,6 @@ struct EditorCoordinatorTests {
               backend.previewUpdates.last?.quality == .final,
               "Switching to v3 saves v3+detail-on and requests final preview")
 
-        // 6. Visibility exclusions: v1, v2, HDR editing, X3F (normal & legacy), raster
         coordinator.selectProcessingVersion(.legacy)
         check(coordinator.showsProcessingVersionPicker && !coordinator.showsRawDetailToggle,
               "v1 hides RAW detail toggle")
@@ -1354,7 +1287,6 @@ struct EditorCoordinatorTests {
               coordinator.settings.inputProfile?.toneCurve == true,
               "inputProfile toggle mutations update sub-flags")
 
-        // Reset All preserves inputProfile as processing identity
         coordinator.settings.exposure = 1.2
         let resetPrep = EditorAdjustmentRules.prepareReset(
             .all,
@@ -1368,7 +1300,6 @@ struct EditorCoordinatorTests {
             check(false, "Reset All must produce candidate preserving camera input profile identity")
         }
 
-        // Locked while busy or draft active
         backend.isBusy = true
         check(coordinator.showsCameraInputProfileControls && !coordinator.canEditCameraInputProfile,
               "Busy editor keeps input profile controls visible but disabled")
@@ -1376,18 +1307,15 @@ struct EditorCoordinatorTests {
         check(coordinator.settings.inputProfile != nil, "Disabled input profile ignores selectEmbeddedMatrixInputProfile")
         backend.isBusy = false
 
-        // Embedded matrix clears inputProfile
         coordinator.selectEmbeddedMatrixInputProfile()
         check(coordinator.settings.inputProfile == nil, "selectEmbeddedMatrixInputProfile clears inputProfile")
 
-        // Switching v4 -> v3 clears inputProfile and hides controls
         coordinator.applyCameraInputProfile(dcp)
         coordinator.selectProcessingVersion(.v3)
         check(coordinator.settings.inputProfile == nil && !coordinator.showsCameraInputProfileControls,
               "Switching v4 to v3 clears inputProfile and hides camera input profile controls")
         coordinator.selectProcessingVersion(.v4)
 
-        // Exclusions: HDR, X3F, raster, unsupported CFA
         coordinator.settings.hdr = HDRSettings()
         coordinator.settings.hdr?.mode = .hdr
         check(!coordinator.showsCameraInputProfileControls && !coordinator.canEditCameraInputProfile,

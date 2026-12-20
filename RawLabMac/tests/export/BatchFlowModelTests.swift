@@ -11,7 +11,6 @@ enum BatchFlowModelTests {
         CGImageDestinationAddImageFromSource(destination, source, 0, nil)
         try require(CGImageDestinationFinalize(destination), "unedited fallback fixture is generated")
         var data = try Data(contentsOf: photo)
-        // 旧系统探测由注入模拟；ISO 声明使再次调用系统探测无法悄悄当作普通 JPEG 通过。
         data.append(Data("urn:iso:std:iso:ts:21496:-1".utf8))
         try data.write(to: photo)
         let model = EditorModel(lookDirectory: directory.appendingPathComponent("looks"),
@@ -101,7 +100,6 @@ enum BatchFlowModelTests {
         try require(batch.start(), "SDR fallback batch starts")
         try wait { !batch.running }
         try require(batch.job.succeededCount == 1, "SDR fallback batch exports successfully")
-        // 重新打开同一张已渲染的照片会直接复用当前结果；先切到另一张，才能读取外部写入的 HDR 记录。
         let other = directory.appendingPathComponent("other.jpg")
         try FileManager.default.copyItem(at: photo, to: other)
         model.open(other); try BatchSelectionModelTests.rendered(model)
@@ -302,7 +300,6 @@ enum BatchFlowModelTests {
         }
         let normal = directory.appendingPathComponent("normal.X3F")
         let legacy = directory.appendingPathComponent("legacy.X3F")
-        // 预检只验证文件身份和已保存设置；这里不触发 RAW 解码。
         for file in [normal, legacy] { try Data("FOVb snapshot fixture".utf8).write(to: file) }
         let model = EditorModel(lookDirectory: directory.appendingPathComponent("looks"),
             editDirectory: directory.appendingPathComponent("edits"), batchDirectory: directory.appendingPathComponent("batch"),
@@ -316,8 +313,6 @@ enum BatchFlowModelTests {
         legacySettings.x3fMode = .legacy; legacySettings.aiDenoiseEnabled = false
         legacySettings.lensCorrection = LensCorrectionSettings(distortion: true, tca: true, vignetting: true)
         try model.editStore!.save(legacy, state: MacPhotoEditState(settings: legacySettings, filmID: ""))
-        // Legacy normal-X3F records with AI/lens enabled are repaired in memory during collection preflight;
-        // the legacy-mode X3F sibling remains untouched, while direct normal-mode AI validation still refuses.
         let review = try model.prepareCollectionExport(skipping: [], format: .png, longEdge: nil, directory: directory)
         try require(review.ready &&
                     review.snapshots.map { $0.settings.x3fMode } == [.normal, .legacy] &&
@@ -399,7 +394,6 @@ enum BatchFlowModelTests {
                     noticeBatch.notice(for: failedNoticeItem) == nil,
                     "legacy X3F and validation-failed X3F items do not show the normal AI omission notice")
 
-        // #496: Probe failure surfaces a visible localized notice instead of silently caching nil.
         let brokenProbeFile = directory.appendingPathComponent("broken-probe.X3F")
         try Data("FOVb-broken-probe".utf8).write(to: brokenProbeFile)
         let brokenProbeItem = try MacBatchExportItem(url: brokenProbeFile)
@@ -430,7 +424,6 @@ enum BatchFlowModelTests {
         try require(recordedFailureProbes == 1,
                     "failed X3F probe does not synchronously re-probe on main thread during repeated notice reads")
 
-        // #496: Removing or cancelling an in-flight probe discards late completions safely.
         let enteredCancelProbe = DispatchSemaphore(value: 0)
         let releaseCancelProbe = DispatchSemaphore(value: 0)
         let cancelProbeItem = try MacBatchExportItem(url: normal)
@@ -539,8 +532,6 @@ enum BatchFlowModelTests {
         return CGImageSourceCreateImageAtIndex(source, 0, nil)!.dataProvider!.data! as Data
     }
 
-    // 线程锚点：后台预检完成后，冻结（前后双遍全集重验 + 每目标 look 副本拷贝）全部在后台队列执行；
-    // 撤掉修复（冻结回到主线程）时每个阶段的 onMain 记为 true，本断言必红。
     static func freezeStagesOffMain(root: URL, fixture: URL) throws {
         let directory = root.appendingPathComponent("freeze-thread")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

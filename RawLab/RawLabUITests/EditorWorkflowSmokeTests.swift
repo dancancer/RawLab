@@ -166,7 +166,6 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         let detailCaption = editor.app.staticTexts["processing.rawDetail.caption"].firstMatch
         XCTAssertTrue(detailCaption.waitForExistence(timeout: 5), editor.app.debugDescription)
 
-        // Toggle RAW detail off
         let innerSwitch = detailSwitch.switches.firstMatch
         if innerSwitch.exists {
             innerSwitch.tap()
@@ -175,14 +174,12 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         }
         editor.waitForCondition(timeout: 5) { (detailSwitch.value as? String) == "0" }
 
-        // Switch processing version from v4+off to v3 -> toggle hides
         versionPicker.tap()
         let v3Option = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["Processing v3", "处理 v3"])).firstMatch
         XCTAssertTrue(v3Option.waitForExistence(timeout: 5), editor.app.debugDescription)
         v3Option.tap()
         editor.waitForCondition(timeout: 5) { !detailSwitch.exists }
 
-        // Switch back to v4 -> toggle reappears reset to on
         versionPicker.tap()
         let v4Option = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["Processing v4", "处理 v4"])).firstMatch
         XCTAssertTrue(v4Option.waitForExistence(timeout: 5), editor.app.debugDescription)
@@ -213,7 +210,6 @@ final class EditorWorkflowSmokeTests: XCTestCase {
                     editor.app.buttons.matching(NSPredicate(format: "label CONTAINS 'HDR RAW'")).firstMatch.exists
                 )
             }
-            // activateHDRMode opens the exposure draft tool directly; close sheet, cancel draft, then reopen sheet.
             editor.closeProcessingSettings()
             if editor.app.buttons["adjustment.value"].waitForExistence(timeout: 5) {
                 editor.cancelDraft()
@@ -222,7 +218,6 @@ final class EditorWorkflowSmokeTests: XCTestCase {
             editor.openProcessingSettings()
         }
 
-        // Expand sheet to large detent so HDR 编辑, HDR RAW, 处理版本, and RAW 细节优化 are all visible together.
         let grabber = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["表单控制柄", "Sheet grabber"])).firstMatch
         if grabber.exists {
             grabber.tap()
@@ -255,7 +250,6 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         shotOn.lifetime = .keepAlways
         add(shotOn)
 
-        // Toggle RAW detail off in Camera RAW HDR v4
         let innerSwitch = detailSwitch.switches.firstMatch
         if innerSwitch.exists {
             innerSwitch.tap()
@@ -269,7 +263,6 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         shotOff.lifetime = .keepAlways
         add(shotOff)
 
-        // Switch processing version from v4+off to v3 -> toggle hides while picker stays visible
         versionPicker.tap()
         let v3Option = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["Processing v3", "处理 v3"])).firstMatch
         XCTAssertTrue(v3Option.waitForExistence(timeout: 5), editor.app.debugDescription)
@@ -282,7 +275,6 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         shotV3.lifetime = .keepAlways
         add(shotV3)
 
-        // Switch back to v4 -> toggle reappears reset to on
         versionPicker.tap()
         let v4Option = editor.app.buttons.matching(NSPredicate(format: "label IN %@", ["Processing v4", "处理 v4"])).firstMatch
         XCTAssertTrue(v4Option.waitForExistence(timeout: 5), editor.app.debugDescription)

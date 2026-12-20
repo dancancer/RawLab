@@ -175,7 +175,6 @@ import Darwin
             var invalid = valid
             var geometry = invalid.geometrySettings
             geometry[keyPath: parameter.keyPath] = value
-            // Change basic geometry too: validation must precede either native setter.
             geometry.quarterTurns = 1
             invalid.geometry = geometry
             try reject("render rejects invalid \(parameter.rawValue) together with simultaneous geometry changes") {
@@ -189,7 +188,6 @@ import Darwin
         try check(bytes(recovered.image) == bytes(expected.image), "valid perspective remains renderable after invalid configurations")
         let identityEV = try cpu.autoExposure(raw, settings: Adjustments())
         let perspectiveEV = try cpu.autoExposure(raw, settings: valid)
-        // Auto exposure meters color before geometry; its EV is not evidence of a visual transform.
         try check(identityEV.isFinite && perspectiveEV.isFinite && abs(identityEV - perspectiveEV) < 1e-6,
                   "auto exposure accepts perspective settings and retains the core metering semantics")
     }

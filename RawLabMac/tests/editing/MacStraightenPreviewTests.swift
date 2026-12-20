@@ -187,7 +187,6 @@ struct MacStraightenPreviewTests {
         guard !visibleCrop.isEmpty else {
             throw Failure(description: "\(previewCase.name): crop is outside the captured viewport")
         }
-        /* 平移后的裁切可能超出视口；只比较截图与最终图中对应的可见区域。 */
         let expectedCrop = CGRect(
             x: (visibleCrop.minX - capturedCrop.minX) / capturedCrop.width * CGFloat(expected.image.width),
             y: (visibleCrop.minY - capturedCrop.minY) / capturedCrop.height * CGFloat(expected.image.height),
@@ -296,7 +295,6 @@ struct MacStraightenPreviewTests {
         currentViewport.focus = CGPoint(x: 0.5 - pan.width / (safe.width * factor), y: 0.5 - pan.height / (safe.height * factor))
         let pendingGeometry = mode == .pending ? geometry : nil
         var cropSettings: GeometrySettings? = mode == .pending ? nil : geometry
-        /* 全画布选区保留相同旋转和缩放，让参考采样区域没有遮罩或网格。 */
         if mode == .plain {
             cropSettings?.cropX = 0; cropSettings?.cropY = 0
             cropSettings?.cropWidth = 1; cropSettings?.cropHeight = 1

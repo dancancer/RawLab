@@ -1,5 +1,4 @@
 #!/bin/bash
-# P2-01 (S1): 持久化编辑记录 golden fixture (Shared/fixtures/edit-records-v1.json) macOS 模型层测试。
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 source "$ROOT/RawLabMac/tests/lib/compile.sh"

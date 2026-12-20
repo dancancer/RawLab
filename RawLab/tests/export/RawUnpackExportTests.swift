@@ -76,7 +76,6 @@ struct RawUnpackExportTests {
         let outDir = URL(fileURLWithPath: args[2], isDirectory: true)
         try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 
-        // 1. Header-only dimensions query must not trigger RAWProcessor::loadFile pixel unpack.
         rawlabCounterReset()
         let dims = rawURL.path.withCString { rawlab_get_raw_dimensions($0) }
         var counts = UnpackCounts.current()
@@ -89,7 +88,6 @@ struct RawUnpackExportTests {
         check(emptyDims.width == 0 && emptyDims.height == 0 && UnpackCounts.current().totalUnpack == 0,
               "empty path dimensions return 0x0 with 0 unpacks")
 
-        // 2. RAW file kind probe must route through shared C API sony2fuji_session_inspect_lens.
         rawlabCounterReset()
         let kind = rawURL.path.withCString { rawlab_probe_raw_file($0) }
         counts = UnpackCounts.current()
@@ -108,7 +106,6 @@ struct RawUnpackExportTests {
         check(notRawKind == RAWLAB_FILE_NOT_RAW && counts.cInspectLens >= 1 && counts.bridgeLensCpp == 0,
               "non-RAW probe returns RAWLAB_FILE_NOT_RAW via C API")
 
-        // 3. exportDNG (native and long-edge scaled) unpacks RAW at most once.
         let processor = Sony2FujiProcessor(gpuMode: SONY2FUJI_GPU_OFF)
         let dngNativeURL = outDir.appendingPathComponent("native.dng")
         rawlabCounterReset()
@@ -119,7 +116,6 @@ struct RawUnpackExportTests {
         check(counts.bridgeLoad == 0 && counts.bridgeInspect == 0 && counts.coreDecode == 1 && counts.totalUnpack == 1,
               "native exportDNG unpacks exactly once (bridgeLoad=\(counts.bridgeLoad) coreDecode=\(counts.coreDecode) total=\(counts.totalUnpack))")
 
-        // Probe the exported non-Sony DNG via shared C API -> RAWLAB_FILE_RAW.
         rawlabCounterReset()
         let dngKind = dngNativeURL.path.withCString { rawlab_probe_raw_file($0) }
         counts = UnpackCounts.current()
@@ -135,7 +131,6 @@ struct RawUnpackExportTests {
         check(counts.bridgeLoad == 0 && counts.bridgeInspect == 0 && counts.coreDecode == 1 && counts.totalUnpack == 1,
               "scaled exportDNG unpacks exactly once (total=\(counts.totalUnpack))")
 
-        // 4. processRaw (native export & preview) unpacks RAW exactly once.
         rawlabCounterReset()
         let nativeResult = try Sony2FujiProcessor(gpuMode: SONY2FUJI_GPU_OFF).processRaw(
             url: rawURL, settings: .default, previewLongEdge: nil, lutURL: nil)
@@ -155,7 +150,6 @@ struct RawUnpackExportTests {
         check(counts.bridgeLoad == 0 && counts.bridgeInspect == 0 && counts.coreDecode == 1 && counts.totalUnpack == 1,
               "preview processRaw unpacks exactly once (total=\(counts.totalUnpack))")
 
-        // 5. Warm sampleHSL reuses preview session (0 unpacks); cold sampleHSL on another RAW unpacks once.
         let validSampleAvailabilities: [HSLTargetAvailability] = [.available, .nearGray]
         rawlabCounterReset()
         let warmHSL = try previewProcessor.sampleHSL(
@@ -177,7 +171,6 @@ struct RawUnpackExportTests {
         check(counts.bridgeLoad == 0 && counts.bridgeInspect == 0 && counts.coreDecode == 1 && counts.totalUnpack == 1,
               "cold sampleHSL unpacks exactly once (total=\(counts.totalUnpack))")
 
-        // 6. Missing RAW file preserves NSFileReadNoSuchFileError with zero unpacks.
         let missingURL = outDir.appendingPathComponent("missing.arw")
         let errProcessor = Sony2FujiProcessor(gpuMode: SONY2FUJI_GPU_OFF)
         checkMissingFileError("processRaw") {

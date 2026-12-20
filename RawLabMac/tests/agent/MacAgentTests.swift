@@ -31,17 +31,14 @@ private func makeRichFixturePNG(at url: URL) throws {
         for x in 0..<width {
             let off = (y * width + x) * 4
             if x < width / 2 {
-                // Warm skin patch
                 pixels[off] = 212
                 pixels[off + 1] = 152
                 pixels[off + 2] = 122
             } else if y < height / 2 {
-                // Bright sky highlight
                 pixels[off] = 238
                 pixels[off + 1] = 242
                 pixels[off + 2] = 250
             } else {
-                // Foliage
                 pixels[off] = 68
                 pixels[off + 1] = 172
                 pixels[off + 2] = 82
@@ -124,7 +121,6 @@ struct MacAgentTests {
             batchDirectory: scratch.appendingPathComponent("Batch"),
             presetDirectory: scratch.appendingPathComponent("Presets")
         )
-        // Use isolated settings store on controller
         model.agentController.autoTakeoverDecisionForTesting = true
         model.open(photoURL)
         _ = await waitUntil(20.0) { !model.busy && model.result != nil }
@@ -133,7 +129,6 @@ struct MacAgentTests {
         print("READY \(ipcDir.path)")
         fflush(stdout)
         _ = store
-        // Keep running until SIGTERM/SIGINT from test harness
         try await Task.sleep(for: .seconds(60))
     }
 
@@ -153,11 +148,11 @@ struct MacAgentTests {
 
     static func testV25MapperAndGuardrails() {
         let raw: [String: Any] = [
-            "light.exposure": 12.0, // > 5.0 -> clamped to 5.0
-            "light.contrast": "NaN", // non-finite string -> scrubbed
-            "light.highlights": Double.infinity, // Inf -> scrubbed
-            "light.shadows": -150.0, // < -100.0 -> clamped to -100.0
-            "unknown.field": 1.0, // unknown -> dropped
+            "light.exposure": 12.0,
+            "light.contrast": "NaN",
+            "light.highlights": Double.infinity,
+            "light.shadows": -150.0,
+            "unknown.field": 1.0,
             "detail.denoise.post_rgb": 25.0,
         ]
         let cleaned = AgentV25ParameterMapper.sanitizeAndClampChanges(raw, isHDREditing: false)
@@ -186,7 +181,6 @@ struct MacAgentTests {
         )
         check(!safeJump.requiresConfirmation, "allows moderate adjustments without jump confirmation")
 
-        // mode == "diff" vs mode == "absolute" on checkLargeJump and sanitizeAndClampChangesWithReport
         var warmSettings = Adjustments()
         warmSettings.exposure = 1.8
         let diffJumpSafe = AgentV25ParameterMapper.checkLargeJump(
@@ -273,7 +267,6 @@ struct MacAgentTests {
         check(hitConsentError, "cloud upload requires explicit user consent")
     }
 
-    /// 与 lutools / Windows 消费同一份 Shared/fixtures/agent-scope-metrics-v1.json，逐字段比对 get_scopes 输出。
     static func testSharedScopeMetricsFixture() throws {
         let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         let data = try Data(contentsOf: cwd.appendingPathComponent("Shared/fixtures/agent-scope-metrics-v1.json"))
@@ -356,13 +349,11 @@ struct MacAgentTests {
         }
     }
 
-    /// 前一个探针取样失败（坐标非有限）被跳过后，线上 anchor_index 仍是调用方的原始下标，而不是核心看到的压缩下标。
     static func testScopeAnchorIndexSurvivesFailedProbe() throws {
         let width = 16
         let height = 16
         var pixels = [UInt8](repeating: 255, count: width * height * 4)
         for off in stride(from: 0, to: pixels.count, by: 4) {
-            // HSB 约 25°/35%/65%：在肤色门限内
             pixels[off] = 166
             pixels[off + 1] = 132
             pixels[off + 2] = 108
@@ -383,7 +374,6 @@ struct MacAgentTests {
               ) else {
             throw RenderError.failed("skin probe image creation failed")
         }
-        // 初始化会把坐标夹到 0..1，这里在初始化后写入 NaN，模拟取样失败的探针。
         var failed = AgentRegionAnchor(id: "anchor_1", x: 0.5, y: 0.5, r: 0, g: 0, b: 0, luma: 0, hueDeg: 0, satPct: 0)
         failed.x = .nan
         let skin = AgentRegionAnchor(id: "anchor_2", x: 0.5, y: 0.5, r: 0, g: 0, b: 0, luma: 0, hueDeg: 0, satPct: 0)
@@ -401,7 +391,7 @@ struct MacAgentTests {
     }
 
     static func testScopeProbeMatchesCoreCanonicalRadiusAndLuma() throws {
-        let size = 401 // round(0.015 * 401) = 6 -> 13x13 = 169 samples (vs 3x3 = 9)
+        let size = 401
         var pixels = [UInt8](repeating: 255, count: size * size * 4)
         for y in 0..<size {
             for x in 0..<size {
@@ -439,7 +429,6 @@ struct MacAgentTests {
         check(metrics.skinAnchor.source == "explicit_anchor" && metrics.skinAnchor.anchorIndex == 0,
               "explicit skin anchor yields explicit_anchor on macOS (got \(metrics.skinAnchor.source) \(metrics.skinAnchor.anchorIndex))")
 
-        // Verify parseScopeAnchorRequests honours Windows-compatible schema including invalid/non-object skip.
         let parsed = AgentBshAnalyzer.parseScopeAnchorRequests(from: [
             "anchors": [
                 "not-an-object",
@@ -499,7 +488,6 @@ struct MacAgentTests {
             presetDirectory: root.appendingPathComponent("Presets")
         )
 
-        // 100 MP DeviceRGB image forces a real sRGB decode + full-image diagnosis (>50 ms).
         let bigImage: CGImage = try autoreleasepool {
             let side = 10_000
             let bytesPerRow = side * 4
@@ -545,7 +533,6 @@ struct MacAgentTests {
         check(metrics.lumaMean == 0.0 && metrics.shadowClipPct == 100.0,
               "100 MP off-main diagnosis returns valid metrics")
 
-        // Stale epoch fence rejects scopes result if sourceRevision advances mid-flight.
         let staleTask = Task { @MainActor in
             try await model.computeCurrentAgentScopes()
         }
@@ -660,7 +647,6 @@ struct MacAgentTests {
                     return (scopes: box.scopes[i], jpegBase64: nil)
                 }
             )
-            // Verify zero-write render_preview override turns do not mutate baseline settings
             for ov in previewTurns {
                 _ = try await adapter.renderZeroWritePreview(ov)
             }
@@ -773,12 +759,10 @@ struct MacAgentTests {
         let settled = await waitUntil(20.0) { !model.busy && model.result != nil }
         check(settled, "EditorModel opens and renders fixture (busy=\(model.busy), result=\(model.result != nil), error=\(model.error ?? "nil"))")
 
-        // Pin up to 4 anchors
         _ = model.pinInspectionAnchor(atOutputPoint: CGPoint(x: 0.25, y: 0.5))
         _ = model.pinInspectionAnchor(atOutputPoint: CGPoint(x: 0.75, y: 0.25))
         check(model.collectAgentRegionAnchors().count == 2, "collects InspectionAnchor probes")
 
-        // 1. Offline #784 Darkroom Assistant with zero-write preview + Mask Stack v1 + 1-step atomic Undo + Save Preset
         let maskLayer = LocalMaskLayer(
             id: "mask-1",
             name: "Subject Radial",
@@ -830,12 +814,10 @@ struct MacAgentTests {
         let preset = try model.saveDarkroomProposalAsPreset(proposal, name: "Agent Portrait Lift")
         check(preset.name == "Agent Portrait Lift", "Saves Darkroom Assistant proposal as reusable preset")
 
-        // Single-step atomic Undo reverts both scalar exposure/shadows AND Mask Stack v1!
         model.undoAdjustment()
         check(abs(model.settings.exposure - 0.0) < 1e-6 && model.settings.localMaskSettings.layers.isEmpty,
               "Single-step atomic Undo reverts exposure + Mask Stack v1")
 
-        // 2. Real UDS IPC server + permission_denied + user_revoked + apply_edits + restoreBeforeAgentEdit
         let shortIPC = URL(fileURLWithPath: "/tmp/rl-mac-ipc-\(getpid())", isDirectory: true)
         try FileManager.default.createDirectory(at: shortIPC, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: shortIPC) }
@@ -848,7 +830,6 @@ struct MacAgentTests {
         }
         check(model.agentController.windowID == "custom-win-99", "startAgentIpcServerIfNeeded honors passed windowID")
 
-        // offlineOnly blocks before triggering cloud upload consent modal
         model.agentController.settingsStore.offlineOnly = true
         model.agentController.settingsStore.providerKind = .openAICompatible
         model.agentController.settingsStore.endpointURL = "https://api.openai.com/v1"
@@ -868,7 +849,6 @@ struct MacAgentTests {
         check((discAttrs[.posixPermissions] as? Int) == 0o600, "Discovery file has 0600 permissions")
         check((sockAttrs[.posixPermissions] as? Int) == 0o600, "UDS socket has 0600 permissions")
 
-        // Test toggle off -> permission_denied (-32011)
         model.agentController.settingsStore.ipcTakeoverEnabled = false
         let deniedReq = try JSONSerialization.data(withJSONObject: [
             "jsonrpc": "2.0", "id": 1, "method": "get_state",
@@ -878,7 +858,6 @@ struct MacAgentTests {
         check(((deniedResp["error"] as? [String: Any])?["code"] as? Int) == -32011, "IPC returns permission_denied when disabled")
         model.agentController.settingsStore.ipcTakeoverEnabled = true
 
-        // Test first takeover denied -> user_revoked (-32010)
         model.agentController.autoTakeoverDecisionForTesting = false
         let revokeReq = try JSONSerialization.data(withJSONObject: [
             "jsonrpc": "2.0", "id": 2, "method": "apply_edits",
@@ -892,7 +871,6 @@ struct MacAgentTests {
         let revokeResp = try JSONSerialization.jsonObject(with: await server.processJSONLine(revokeReq)) as! [String: Any]
         check(((revokeResp["error"] as? [String: Any])?["code"] as? Int) == -32010, "First takeover Deny returns user_revoked (-32010)")
 
-        // Wire parity checks for get_state, render_preview (max_edge_px + mask_stack), get_scopes (skin_anchor), apply_edits without session_id + top-level mask_stack
         let stateReq = try JSONSerialization.data(withJSONObject: [
             "jsonrpc": "2.0", "id": 21, "method": "get_state",
             "params": ["_auth": ["token": server.bearerToken], "window_id": "custom-win-99"],
@@ -947,7 +925,6 @@ struct MacAgentTests {
         check(((previewResult?["width"] as? Int) ?? 999) <= 128 && ((previewResult?["height"] as? Int) ?? 999) <= 128,
               "render_preview respects max_edge_px")
 
-        // Test takeover allowed -> locks all mutating controls, supports omitted session_id & top-level mask_stack
         model.agentController.autoTakeoverDecisionForTesting = true
         let allowReq = try JSONSerialization.data(withJSONObject: [
             "jsonrpc": "2.0", "id": 3, "method": "apply_edits",
@@ -972,8 +949,7 @@ struct MacAgentTests {
         check(!model.canApplySettings && !model.canExport && !model.canUndoAdjustment && !model.canRedoAdjustment && !model.canResetAllAdjustments && !model.canAutoExposure,
               "canApplySettings, canExport, undo/redo, reset, and auto-exposure lock during takeover")
 
-        // Photo switch and assistant run blocked during active external takeover
-        model.open(photo) // should be ignored cleanly without crashing or changing session
+        model.open(photo)
         check(model.isAgentTakeoverLocked, "open(_:) is ignored during takeover")
         var assistantBlocked = false
         do {
@@ -983,7 +959,6 @@ struct MacAgentTests {
         }
         check(assistantBlocked, "runDarkroomAssistant blocked with session_busy during external takeover")
 
-        // Stop button -> unlocks & populates Recent Agent Edit Banner -> Restore before agent edit!
         model.agentController.stopActiveTakeover()
         check(!model.isAgentTakeoverLocked, "Stop Takeover immediately unlocks controls")
         check(model.agentController.recentAgentEditBanner != nil, "Recent Agent Edit Banner shown after Stop/Release")

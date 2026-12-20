@@ -93,8 +93,6 @@ enum AIDenoiseRecoveryChecks {
             print("PASS: \(msg)")
         }
 
-        // 1) Hardware/OS gate: sony2fuji_ai_hardware_available() == false hides download, blocks canStartAI,
-        //    and reports hardware reason before missing-model in validateAIInput & configureAI.
         do {
             RenderEngine.aiHardwareAvailableProvider = { false }
             defer { RenderEngine.aiHardwareAvailableProvider = savedHardwareProvider }
@@ -163,8 +161,6 @@ enum AIDenoiseRecoveryChecks {
             try FileManager.default.removeItem(at: installedDir)
         }
 
-        // 2a) Model-layer active reader guards: cancelled editor AI, standalone thumbnail AI render (no EditorView),
-        //     and closed batch effect preview all block canRemoveDownloadedAIModel & removeDownloadedAIModel() until exit.
         do {
             RenderEngine.aiHardwareAvailableProvider = { true }
             let installedDir = try installSyntheticPackage()
@@ -186,8 +182,6 @@ enum AIDenoiseRecoveryChecks {
             editor.file = raw
             try assertTrue(editor.canRemoveDownloadedAIModel, "Idle editor allows removing downloaded AI model")
 
-            // (i) Cancelled editor AI still executing on aiQueue
-            // 设置 settings.aiDenoiseEnabled = true，使 cancelAIDenoise 不会触发普通预览 busy，确保真正命中模型层 reader 守卫。
             editor.updatingMetadata = true
             editor.settings.aiDenoiseEnabled = true
             editor.updatingMetadata = false
@@ -212,7 +206,6 @@ enum AIDenoiseRecoveryChecks {
             editor.settings.aiDenoiseEnabled = false
             editor.updatingMetadata = false
 
-            // (ii) Standalone MacEditedPhotoPreviews AI thumbnail render (no EditorView!)
             let thumbEditsDir = root.appendingPathComponent("thumb-edits", isDirectory: true)
             let thumbStore = try MacEditPersistence(directory: thumbEditsDir)
             var thumbAI = Adjustments(); thumbAI.aiDenoiseEnabled = true
@@ -251,7 +244,6 @@ enum AIDenoiseRecoveryChecks {
             try wait("Removal unblocks once thumbnail AI render exits") { editor.canRemoveDownloadedAIModel }
             thumbTask.cancel()
 
-            // (iii) Closed batch effect preview still executing on batch queue
             var batchSettings = Adjustments(); batchSettings.aiDenoiseEnabled = true
             var batchJob = MacBatchExportJob(source: raw, settings: batchSettings, look: nil, lookName: "Neutral")
             let batchItem = try MacBatchExportItem(url: raw)
@@ -282,7 +274,6 @@ enum AIDenoiseRecoveryChecks {
             try FileManager.default.removeItem(at: installedDir)
         }
 
-        // 4) Custom injected RenderEngine is preserved across launchNextRender; managed engine updates on directory change.
         do {
             let customModelA = root.appendingPathComponent("custom-a", isDirectory: true)
             let customModelB = root.appendingPathComponent("custom-b", isDirectory: true)
@@ -328,8 +319,6 @@ enum AIDenoiseRecoveryChecks {
             RenderEngine.aiModelOverrideDirectory = nil
         }
 
-        // 5) Removing model when current photo has aiState == .ready resets .ready, blocks stale export,
-        //    and reinstalling triggers re-preparation automatically.
         do {
             RenderEngine.aiHardwareAvailableProvider = { true }
             _ = try installSyntheticPackage()
@@ -380,7 +369,6 @@ enum AIDenoiseRecoveryChecks {
             try isolatedStore.removeInstalledPackages()
         }
 
-        // 6) Batch draft stale "model not downloaded" validation error clears automatically on model install and on re-add.
         if RenderEngine.aiAvailable {
             RenderEngine.aiHardwareAvailableProvider = { true }
             RenderEngine.aiModelOverrideDirectory = nil
@@ -415,7 +403,6 @@ enum AIDenoiseRecoveryChecks {
                            !batch.job.items[0].selected,
                            "Uninstalled model marks batch draft item unselected with missing-model error")
 
-            // Install model -> manager transition triggers batch.revalidateAfterAIModelInstall()
             _ = try installSyntheticPackage()
             manager.refresh()
             try wait("Batch draft item clears stale error and becomes selected after model install") {
@@ -423,7 +410,6 @@ enum AIDenoiseRecoveryChecks {
             }
             editor.batch = nil
 
-            // Also verify direct re-add clears a stale validationError
             try isolatedStore.removeInstalledPackages()
             let batch2 = BatchExportModel(
                 job: MacBatchExportJob(source: raw, settings: aiSettings, look: nil, lookName: "Neutral"),
@@ -442,7 +428,6 @@ enum AIDenoiseRecoveryChecks {
             try isolatedStore.removeInstalledPackages()
         }
 
-        // Non-blocking 1: BatchSelection collection preflight validates HDR camera AI too (uses activeAIDenoise).
         do {
             RenderEngine.aiHardwareAvailableProvider = { true }
             RenderEngine.aiModelOverrideDirectory = nil

@@ -1,6 +1,3 @@
-// CUA acceptance helper for the live Simplified Chinese crop workspace with
-// precise controls expanded. Feed a fresh, full app.getAXState() result; this
-// does not replace native input or verify VoiceOver announcements.
 function checkCropAccessibility(state) {
     if (typeof state !== "string" || !state.startsWith("Window:")) {
         throw new Error("Expected a fresh full CUA native AX dump, not a diff or snapshot model");

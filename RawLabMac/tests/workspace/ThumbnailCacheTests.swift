@@ -6,8 +6,6 @@ import Darwin
 import Foundation
 import ImageIO
 
-// Standalone model stub for RenderEngine / AIPreparation so MacEditedPhotoPreviews
-// can be tested deterministically without linking the C++ ISP static libraries.
 final class AIPreparation: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
@@ -194,7 +192,6 @@ struct ThumbnailCacheTests {
         check(second === first, "Second fetch returns identical cached NSImage instance")
         check(thumbnails.decodeCount == 1, "Second fetch hits NSCache without re-decoding")
 
-        // Concurrent requests for the same cold key coalesce into a single decode.
         let photo2 = dir.appendingPathComponent("concurrent.png")
         try writePNG(to: photo2, red: 0.6)
         async let concurrentA = thumbnails.image(for: photo2)
@@ -203,7 +200,6 @@ struct ThumbnailCacheTests {
         check(resA != nil && resA === resB, "Concurrent requests share decoded image")
         check(thumbnails.decodeCount == 2, "Concurrent requests decode cold photo only once")
 
-        // Symlink to same file resolves to the same canonical cache key and hits without re-decoding.
         let symlink = dir.appendingPathComponent("alias.png")
         try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: photo)
         let viaSymlink = await thumbnails.image(for: symlink)
@@ -249,7 +245,6 @@ struct ThumbnailCacheTests {
         check(thumbnails.cachedImage(for: editedV1) === editedImage, "Edited entry stored under distinct key")
         check(thumbnails.cachedImage(for: editedV2) == nil, "Different adjustment revision misses cache")
 
-        // Verify pixel-byte cost estimation and NSCache totalCostLimit eviction.
         let singleCost = PhotoThumbnails.imageCost(rawImage)
         check(singleCost >= 180 * 135 * 4, "Image cost reflects uncompressed RGBA pixel bytes (\(singleCost))")
 
@@ -282,24 +277,20 @@ struct ThumbnailCacheTests {
         let thumbnails = PhotoThumbnails()
         let previews = MacEditedPhotoPreviews(editDirectory: editsDir, cacheDirectory: diskCacheDir, thumbnails: thumbnails)
 
-        // 1. Prime unedited thumbnail first (as WorkspacePhotoTile does before edits).
         let initialRecord = try await previews.record(for: photo)
         check(!MacPhotoPreviewPlan.isEdited(initialRecord), "Initially unedited")
         let uneditedImg = await previews.originalImage(for: photo, identity: initialRecord.identity)
         check(uneditedImg != nil && thumbnails.decodeCount == 1, "Unedited thumbnail decoded once")
         check(previews.cachedThumbnail(for: photo)?.isEdited == false, "Active presentation tracks unedited thumbnail")
 
-        // 2. Commit edit v1 (exposure = +1.0): EditPersistence automatically invalidates without manual calls.
         let revisionBeforeV1 = previews.revision
         var settingsV1 = Adjustments(); settingsV1.exposureMode = .sensor; settingsV1.exposure = 1.0
         let outcomeV1 = session.commitEdit(expected: initialRecord, state: MacPhotoEditState(settings: settingsV1, filmID: ""))
         check(outcomeV1.status == .applied, "Edit v1 committed")
         check(previews.revision > revisionBeforeV1, "Edit v1 automatically advances preview revision")
 
-        // Active unedited presentation must not masquerade as current after automatic edit invalidation.
         check(previews.cachedThumbnail(for: photo) == nil, "Edit invalidation clears stale unedited active presentation")
 
-        // 3. Render edited preview v1 once; second fetch (simulating view rebuild) must hit memory NSCache.
         let recordV1 = try await previews.record(for: photo)
         check(MacPhotoPreviewPlan.isEdited(recordV1), "Record v1 is edited")
         let planV1 = try MacPhotoPreviewPlan(record: recordV1, films: [])
@@ -311,7 +302,6 @@ struct ThumbnailCacheTests {
               "Cold edited preview renders and decodes once")
         check(renderedV1First !== uneditedImg, "Edited thumbnail is distinct from unedited thumbnail")
 
-        // Delete disk preview cache to prove subsequent rebuild hits in-memory NSCache rather than disk.
         try? FileManager.default.removeItem(at: diskCacheDir)
 
         let rebuildPresentation = previews.cachedThumbnail(for: photo)
@@ -325,7 +315,6 @@ struct ThumbnailCacheTests {
         check(RenderEngine.renderCalls == 1 && statsAfterSecond.renders == 1 && statsAfterSecond.diskReads == 0 && statsAfterSecond.decodes == 1,
               "Second fetch performs zero RAW renders, zero disk reads, and zero PNG decodes")
 
-        // 4. Edit again to v2 (exposure = +2.2): v1 must be automatically evicted from NSCache without manual calls.
         let revisionBeforeV2 = previews.revision
         var settingsV2 = settingsV1; settingsV2.exposure = 2.2
         let outcomeV2 = session.commitEdit(expected: recordV1, state: MacPhotoEditState(settings: settingsV2, filmID: ""))
@@ -344,7 +333,6 @@ struct ThumbnailCacheTests {
         check(RenderEngine.renderCalls == 2, "Edit v2 renders updated preview once")
         check(thumbnails.cachedImage(for: keyV2) === renderedV2, "Edit v2 stored in NSCache")
 
-        // 5. Reset to unmodified: v2 must be automatically evicted without manual calls; unedited entry stays valid.
         let revisionBeforeReset = previews.revision
         let cleared = try session.resetToUnmodified(photo)
         check(cleared.state == nil, "Reset cleared persisted state")
@@ -402,7 +390,6 @@ struct ThumbnailCacheTests {
         }
 
         let gate = DecodeGate()
-        // Enable observesEditPersistence to match PhotoThumbnails.shared alongside MacEditedPhotoPreviews.
         let thumbnails = PhotoThumbnails(observesEditPersistence: true) { url, maxPixelSize in
             gate.interceptIfNeeded(for: url)
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
@@ -418,7 +405,6 @@ struct ThumbnailCacheTests {
         let session = AdjustmentTransferSession(store: store)
         let previews = MacEditedPhotoPreviews(editDirectory: editsDir, cacheDirectory: diskCacheDir, thumbnails: thumbnails)
 
-        // Case A: First edit committed AND edited thumbnail stored while pre-edit originalImage decode is in flight.
         let photo1 = dir.appendingPathComponent("race-after-render.png")
         try writePNG(to: photo1, red: 0.15)
         let path1 = PhotoThumbnailCacheKey.canonicalPath(for: photo1)
@@ -434,7 +420,6 @@ struct ThumbnailCacheTests {
         var iter1 = enteredStream1.makeAsyncIterator()
         _ = await iter1.next()
 
-        // Commit the very first edit (before beginEditedRender or store has ever run for path1).
         var settings1 = Adjustments(); settings1.exposureMode = .sensor; settings1.exposure = 1.4
         let state1 = MacPhotoEditState(settings: settings1, filmID: "")
         let commit1 = session.commitEdit(expected: initial1, state: state1)
@@ -444,7 +429,6 @@ struct ThumbnailCacheTests {
         check(thumbnails.editedInvalidationCount == 1 && previews.editedInvalidationCount == 1,
               "First edit advances invalidation counters once even with dual persistence observers")
 
-        // Verify idempotency: duplicate notifications / reconcile calls for the same edit state must not re-advance.
         let editedRecord1 = commit1.saved!
         let rev1 = MacEditPersistence.editedRevision(for: state1, atPath: path1, analogAvailable: true)!
         let editedRev1 = PhotoThumbnails.EditedRevision(
@@ -473,12 +457,10 @@ struct ThumbnailCacheTests {
         check(thumbnails.editedInvalidationCount == 1 && previews.editedInvalidationCount == 1,
               "Duplicate notifications for same edit do not increment invalidation counts")
 
-        // Render and store edited preview while unedited decode is still blocked in flight.
         let editedImg1 = try await previews.image(for: editedRecord1)
         check(previews.cachedThumbnail(for: photo1)?.image === editedImg1 && previews.cachedThumbnail(for: photo1)?.isEdited == true,
               "Edited thumbnail active at generation 1 before in-flight original decode finishes")
 
-        // Release in-flight unedited decode captured at generation 0; it must NOT overwrite activeKeys.
         release1.signal()
         let lateOriginalImg1 = await inFlightOriginal1.value
         check(lateOriginalImg1 != nil && lateOriginalImg1 !== editedImg1, "In-flight unedited decode completed")
@@ -493,7 +475,6 @@ struct ThumbnailCacheTests {
         check(tile1.thumbnail === editedImg1 && tile1.edited && tile1.adjustedThumbnail && tile1.notice == nil,
               "Tile refresh keeps displaying edited image after late pre-edit decode")
 
-        // Case B: Unedited WorkspacePhotoTileState.refresh starts decode, first edit commits, late decode finishes before edited render, then tile refreshes.
         let photo2 = dir.appendingPathComponent("race-before-render.png")
         try writePNG(to: photo2, red: 0.55)
         let path2 = PhotoThumbnailCacheKey.canonicalPath(for: photo2)
@@ -526,7 +507,6 @@ struct ThumbnailCacheTests {
         check(tile2.edited && tile2.adjustedThumbnail && tile2.thumbnail != nil && tile2.thumbnail !== cachedUnedited2 && tile2.notice == nil,
               "Tile ultimately displays edited image instead of pre-edit original")
 
-        // Case C: Re-entering edited state after reset while a post-reset unedited decode is in flight.
         let cleared2 = try session.resetToUnmodified(photo2)
         check(cleared2.state == nil && thumbnails.editGeneration(forPath: path2) == 2,
               "Reset advances editGeneration to 2")
@@ -551,7 +531,6 @@ struct ThumbnailCacheTests {
         check(previews.cachedThumbnail(for: photo2)?.image === editedImg3 && previews.cachedThumbnail(for: photo2)?.isEdited == true,
               "Post-reset in-flight unedited decode cannot overwrite newly re-edited presentation")
 
-        // Case D: Same-name file replacement (idA -> idB) + invalidate(for:) (.invalidated) + recommitting identical edit parameters (R1).
         let photo3 = dir.appendingPathComponent("same-name-replaced.png")
         try writePNG(to: photo3, width: 360, height: 240, red: 0.25)
         let path3 = PhotoThumbnailCacheKey.canonicalPath(for: photo3)
@@ -568,7 +547,6 @@ struct ThumbnailCacheTests {
         check(previews.cachedThumbnail(for: photo3)?.image === editedImgA && previews.cachedThumbnail(for: photo3)?.isEdited == true,
               "idA edited thumbnail cached as active")
 
-        // Replace photo3 on disk at the same path with new file identity idB != idA; watchedFileDidChange / invalidate(for:) marks old state invalidated.
         try writePNG(to: photo3, width: 420, height: 280, red: 0.75)
         let unmodifiedB = try store.readState(for: photo3)
         let idB = unmodifiedB.identity
@@ -598,7 +576,6 @@ struct ThumbnailCacheTests {
         check(thumbnails.editedInvalidationCount == thumbInvBeforeB + 1 && previews.editedInvalidationCount == previewInvBeforeB + 1,
               "Replacement edit advances invalidation counters once")
 
-        // Duplicate notifications for (idB, R1) remain idempotent.
         let editedRevB = PhotoThumbnails.EditedRevision(identity: idB.thumbnailFileIdentity, revision: rev3)
         NotificationCenter.default.post(
             name: MacEditPersistence.didChangeRecordsNotification,
@@ -637,7 +614,6 @@ struct ThumbnailCacheTests {
         check(tileB.thumbnail === editedImgB && tileB.edited && tileB.adjustedThumbnail && tileB.notice == nil,
               "Tile refresh keeps displaying idB edited thumbnail")
 
-        // Case E: Unwatched same-name replacement (idB -> idC, no prior invalidate) + recommitting identical edit parameters (R1).
         try writePNG(to: photo3, width: 480, height: 320, red: 0.45)
         let unmodifiedC = try store.readState(for: photo3)
         let idC = unmodifiedC.identity
@@ -690,7 +666,6 @@ struct ThumbnailCacheTests {
             let release = DispatchSemaphore(value: 0)
             defer { release.signal(); onEnter.finish() }
             let thumbnails = PhotoThumbnails(observesEditPersistence: usesNotification) { url, maxPixelSize in
-                // 先解码 idB 的实际像素，再阻塞交付，确保同名替换发生在解码完成之后。
                 let source = CGImageSourceCreateWithURL(url as CFURL, nil)
                 let cgImage = source.flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -710,14 +685,12 @@ struct ThumbnailCacheTests {
             var iterator = entered.makeAsyncIterator()
             _ = await iterator.next()
 
-            // 不调用 record(for:) 或 invalidate(for:)，让通知或首次渲染先追踪新身份。
             try writePNG(to: photo, width: 480, height: 320, red: 0.75)
             let idC = try store.readState(for: photo).identity
             check(idC != idB, "CASE_E_MN9 \(route): same-name replacement changes file identity")
             var settings = Adjustments(); settings.exposureMode = .sensor; settings.exposure = 1.4
             try store.save(photo, state: MacPhotoEditState(settings: settings, filmID: ""))
             let savedC = try store.readState(for: photo)
-            // render-seed 在保存之后才创建预览服务，确保它没有收到持久化通知。
             let previews = observingPreviews ?? MacEditedPhotoPreviews(
                 editDirectory: editsDir, cacheDirectory: diskCacheDir, thumbnails: thumbnails
             )
@@ -766,7 +739,6 @@ struct ThumbnailCacheTests {
         let initial = try await previews.record(for: photo)
         let uneditedImg = await previews.originalImage(for: photo, identity: initial.identity)!
 
-        // Commit edited state and render edited tile.
         var editedSettings = Adjustments(); editedSettings.exposureMode = .sensor; editedSettings.exposure = 1.5
         let editOutcome = session.commitEdit(expected: initial, state: MacPhotoEditState(settings: editedSettings, filmID: ""))
         check(editOutcome.status == .applied, "Initial edit committed")
@@ -778,7 +750,6 @@ struct ThumbnailCacheTests {
         let thumbInvalidationsBeforeReset = thumbnails.editedInvalidationCount
         let previewInvalidationsBeforeReset = previews.editedInvalidationCount
 
-        // Reset by committing neutral Adjustments (same as EditorModel Reset All via commitAdjustment).
         var neutralSettings = Adjustments(); neutralSettings.exposureMode = .sensor
         let neutralOutcome = session.commitEdit(expected: editOutcome.saved!, state: MacPhotoEditState(settings: neutralSettings, filmID: ""))
         check(neutralOutcome.status == .applied, "Neutral reset state committed")
@@ -787,14 +758,12 @@ struct ThumbnailCacheTests {
         check(previews.editedInvalidationCount == previewInvalidationsBeforeReset + 1,
               "Reset invalidates MacEditedPhotoPreviews edited presentation exactly once")
 
-        // Tile refreshes immediately to unedited thumbnail and records activeKeys[path] with isEdited = false.
         await tile.refresh(url: photo, previews: previews)
         check(!tile.edited && !tile.adjustedThumbnail && tile.thumbnail === uneditedImg,
               "Tile refreshes back to cached unedited thumbnail")
         check(previews.cachedThumbnail(for: photo)?.image === uneditedImg && previews.cachedThumbnail(for: photo)?.isEdited == false,
               "Unedited active presentation registered before late exact-frame callback")
 
-        // Simulate late debounced .exact frame completion and duplicate invalidation calls on the neutral record.
         let neutralFrame = try RenderEngine().render(photo, settings: neutralSettings, lut: nil, edge: 256)!.image
         previews.accept(record: neutralOutcome.saved!, image: neutralFrame)
         previews.invalidateEdited(for: photo)
@@ -805,7 +774,6 @@ struct ThumbnailCacheTests {
         check(previews.editedInvalidationCount == previewInvalidationsBeforeReset + 1,
               "Late exact frame / duplicate invalidation does not re-invalidate MacEditedPhotoPreviews")
 
-        // View rebuild (WorkspacePhotoTile.onAppear) must synchronously hit unedited thumbnail without nil flash.
         var rebuiltTile = WorkspacePhotoTileState()
         rebuiltTile.appear(url: photo, previews: previews)
         check(rebuiltTile.thumbnail === uneditedImg && !rebuiltTile.edited && !rebuiltTile.adjustedThumbnail,
@@ -836,7 +804,6 @@ struct ThumbnailCacheTests {
         let initial = try await previews.record(for: photo)
         let uneditedImg = await previews.originalImage(for: photo, identity: initial.identity)!
 
-        // Apply custom look and render mounted tile.
         var lookSettings = Adjustments(); lookSettings.exposureMode = .sensor
         let lookCommit = session.commitEdit(expected: initial, state: MacPhotoEditState(settings: lookSettings, filmID: film.id))
         check(lookCommit.status == .applied, "Look edit committed")
@@ -850,14 +817,12 @@ struct ThumbnailCacheTests {
               "Mounted tile displays custom look edited thumbnail")
         check(thumbnails.cachedImage(for: lookKey) === oldLookImg, "Look edited thumbnail cached")
 
-        // Remove the look (mirroring EditorModel.removeLook deleting LUT file and updating films).
         try FileManager.default.removeItem(at: lut)
         previews.films = []
 
         check(thumbnails.cachedImage(for: lookKey) == nil, "Removing look invalidates cached edited thumbnail")
         check(previews.cachedThumbnail(for: photo) == nil, "Removing look clears synchronous edited presentation")
 
-        // Both a mounted tile and a freshly rebuilt tile must drop oldLookImg and fall back to original + notice.
         await mountedTile.refresh(url: photo, previews: previews)
         check(mountedTile.thumbnail !== oldLookImg && mountedTile.thumbnail === uneditedImg,
               "Mounted tile no longer displays removed look's stale thumbnail")
@@ -871,7 +836,6 @@ struct ThumbnailCacheTests {
         check(rebuiltTile.thumbnail !== oldLookImg && rebuiltTile.thumbnail === uneditedImg && !rebuiltTile.adjustedThumbnail && rebuiltTile.notice == "预览未更新",
               "Rebuilt tile after look removal shows original fallback instead of stale look thumbnail")
 
-        // Also verify render failure on an exposure-edited photo clears stale edited thumbnail.
         var expSettings = Adjustments(); expSettings.exposureMode = .sensor; expSettings.exposure = 1.0
         let expCommit = session.commitEdit(expected: lookCommit.saved!, state: MacPhotoEditState(settings: expSettings, filmID: ""))
         check(expCommit.status == .applied, "Exposure edit committed")
@@ -913,7 +877,6 @@ struct ThumbnailCacheTests {
         let previews = MacEditedPhotoPreviews(editDirectory: editsDir, cacheDirectory: diskCacheDir, thumbnails: thumbnails)
         previews.films = [film]
 
-        // Render both edited thumbnails (without registering resourceWatches for corruptPhoto).
         let matchedRec = try MacEditPersistence(directory: editsDir).readState(for: matchedPhoto)
         let corruptRec = try MacEditPersistence(directory: editsDir).readState(for: corruptPhoto)
         _ = try await previews.image(for: matchedRec)
@@ -921,7 +884,6 @@ struct ThumbnailCacheTests {
         check(previews.cachedThumbnail(for: matchedPhoto) != nil && previews.cachedThumbnail(for: corruptPhoto) != nil,
               "#495 setup: both edited thumbnails are cached")
 
-        // Corrupt corruptPhoto's record on disk in edits.json before changing films.
         let editsFile = editsDir.appendingPathComponent("edits.json")
         var doc = try JSONSerialization.jsonObject(with: try Data(contentsOf: editsFile)) as! [String: Any]
         var records = doc["records"] as! [String: Any]
@@ -932,7 +894,6 @@ struct ThumbnailCacheTests {
         try FileManager.default.removeItem(at: lut)
         previews.films = []
 
-        // Wait for background Task.detached film scan to complete.
         for _ in 0..<200 where previews.isScanningFilmChanges {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
@@ -970,7 +931,6 @@ struct ThumbnailCacheTests {
         check(PhotoThumbnails.shared.cachedImage(for: keyA) === imgA1, "Folder A entry cached")
         check(PhotoThumbnails.shared.cachedImage(for: keyB) === imgB1, "Sibling folder entry cached")
 
-        // PhotoFolder.refresh() invalidates only entries under dirA, not dirA-sibling.
         let folder = PhotoFolder(dirA)
         await withCheckedContinuation { continuation in folder.load { continuation.resume() } }
         folder.refresh()
@@ -983,7 +943,6 @@ struct ThumbnailCacheTests {
         check(imgA2 != nil && PhotoThumbnails.shared.decodeCount == beforeCount + 3,
               "Fetching after folder refresh decodes fresh thumbnail once")
 
-        // Verify directory invalidation during an in-flight decode isolates post-refresh callers and caches the fresh decode.
         let largePhoto = dirA.appendingPathComponent("inflight.png")
         try writePNG(to: largePhoto, width: 2400, height: 1600, red: 0.5)
         let isolated = PhotoThumbnails()
@@ -1019,7 +978,6 @@ struct ThumbnailCacheTests {
         let thumbnails = PhotoThumbnails()
         let previews = MacEditedPhotoPreviews(editDirectory: editsDir, cacheDirectory: diskCacheDir, thumbnails: thumbnails)
 
-        // Seed edits.json before the measured commit so reads traverse an existing registry file.
         let seedRecord = try await previews.record(for: photos[visibleCount - 1])
         var seedSettings = Adjustments(); seedSettings.exposureMode = .sensor; seedSettings.exposure = 0.25
         let seedOutcome = session.commitEdit(expected: seedRecord, state: MacPhotoEditState(settings: seedSettings, filmID: ""))
@@ -1030,7 +988,6 @@ struct ThumbnailCacheTests {
             await tiles[idx].refresh(url: photos[idx], previews: previews)
         }
 
-        // Measure total readRegistry disk parses caused by one commit plus refreshing all N visible tiles.
         let targetBefore = try await previews.record(for: photos[0])
         let readsBeforeCommit = MacEditPersistence.registryDiskReadCount(forDirectory: editsDir)
         var editSettings = Adjustments(); editSettings.exposureMode = .sensor; editSettings.exposure = 1.1
@@ -1040,7 +997,6 @@ struct ThumbnailCacheTests {
         for idx in 0..<visibleCount {
             await tiles[idx].refresh(url: photos[idx], previews: previews)
         }
-        // Re-check cached thumbnail lookup (simulates SwiftUI tile rebuild checking isCurrent).
         if let updatedRecord = outcome.saved {
             let hit = await previews.cachedImage(for: updatedRecord)
             check(hit === tiles[0].thumbnail, "Cached thumbnail returned for edited tile")
@@ -1049,7 +1005,6 @@ struct ThumbnailCacheTests {
         check(readsDelta <= visibleCount + 1,
               "Single commit plus refreshing \(visibleCount) visible tiles performed \(readsDelta) readRegistry disk parses (limit \(visibleCount + 1))")
 
-        // Cross-instance consistency and external edits.json overwrite/corruption invalidation.
         let reopened = try MacEditPersistence(directory: editsDir)
         let reopenedState = try reopened.state(for: photos[0])
         check(reopenedState?.settings.exposure == 1.1, "Separate EditPersistence instance observes committed state")
@@ -1087,7 +1042,6 @@ struct ThumbnailCacheTests {
               reopenedAfterCorrupt == nil,
               "On-disk corrupt edits.json invalidates cache, quarantines archive, and recovers empty")
 
-        // External deletion of edits.json on an already-warmed instance must invalidate cache.
         let deleteDir = dir.appendingPathComponent("external-delete", isDirectory: true)
         let deleteStore = try MacEditPersistence(directory: deleteDir)
         try deleteStore.save(photos[0], state: MacPhotoEditState(settings: externalSettings, filmID: ""))
@@ -1103,7 +1057,6 @@ struct ThumbnailCacheTests {
         check(afterDelete == nil,
               "External edits.json deletion invalidates already-warmed instance")
 
-        // Corrupt edits.json throwing in RegistryCache.load must invalidate & evict rather than promote/occupy an LRU slot.
         let corruptLruRoot = dir.appendingPathComponent("corrupt-lru", isDirectory: true)
         let capCount = MacEditPersistence.registryCacheCapacity
         let corruptDir = corruptLruRoot.appendingPathComponent("corrupt-slot", isDirectory: true)
@@ -1120,7 +1073,6 @@ struct ThumbnailCacheTests {
             healthyDirs.append(hDir)
             healthyStores.append(hStore)
         }
-        // Corrupt corruptDir (oldest slot); must remove from cache without touching/promoting it.
         try Data("{\"version\":1,\"records\":{".utf8).write(to: corruptDir.appendingPathComponent("edits.json"))
         _ = try? corruptStore.state(for: photos[0])
         let extraHealthyDir = corruptLruRoot.appendingPathComponent("healthy-extra", isDirectory: true)
@@ -1133,7 +1085,6 @@ struct ThumbnailCacheTests {
         check(oldestHealthyReadsDelta == 0,
               "Throwing on corrupt registry must evict corrupt entry instead of occupying/promoting LRU slot (healthy-0 disk reads delta=\(oldestHealthyReadsDelta))")
 
-        // Symlink switching (dirA <-> dirB) when both targets exist and remain unchanged.
         let symRoot = dir.appendingPathComponent("symlink-switch", isDirectory: true)
         let symDirA = symRoot.appendingPathComponent("dirA", isDirectory: true)
         let symDirB = symRoot.appendingPathComponent("dirB", isDirectory: true)
@@ -1161,7 +1112,6 @@ struct ThumbnailCacheTests {
         check(symAfterSwitchA?.settings.exposure == 1.2,
               "Symlink switch dirB -> dirA observes dirA without stale dirB cache hit")
 
-        // Atomic write replacing an edits.json symlink must invalidate both old and new resolved paths.
         let atomicTargetDir = symRoot.appendingPathComponent("atomic-target", isDirectory: true)
         let atomicLinkDir = symRoot.appendingPathComponent("atomic-link", isDirectory: true)
         try FileManager.default.createDirectory(at: atomicLinkDir, withIntermediateDirectories: true)
@@ -1184,7 +1134,6 @@ struct ThumbnailCacheTests {
         check(atomicTargetAfter?.settings.exposure == 1.3,
               "Old symlink target retains its own uncorrupted state")
 
-        // Bounded LRU eviction for EditPersistence registry cache (capacity == 32).
         let cap = MacEditPersistence.registryCacheCapacity
         check(cap == 32, "EditPersistence registry cache cap is bounded (\(cap))")
         let lruDirsRoot = dir.appendingPathComponent("registry-lru", isDirectory: true)
@@ -1207,7 +1156,6 @@ struct ThumbnailCacheTests {
         check(MacEditPersistence.registryDiskReadCount(forDirectory: lruDirs[0]) == oldestReadsBefore + 1,
               "Oldest directory was evicted once EditPersistence registry cache reached capacity \(cap)")
 
-        // isEditorBusy coalescing: settled previews trigger 0 refreshes; deferred busy refresh triggers 1.
         let busyRevBefore = previews.revision
         previews.isEditorBusy = true
         previews.isEditorBusy = false
@@ -1262,11 +1210,9 @@ struct ThumbnailCacheTests {
         check(outcome.status == .applied, "LUT edit committed")
         let editedRecord = outcome.saved!
 
-        // Warm once for the initial LUT file state.
         let plan1 = try MacPhotoPreviewPlan(record: editedRecord, films: [film])
         let hashesAfterWarm = MacPhotoPreviewPlan.resourceHashCount
 
-        // Stat fingerprint hit must trigger 0 SHA256 calls across plan, isCurrent, record, cachedImage, and image.
         let plan2 = try MacPhotoPreviewPlan(record: editedRecord, films: [film])
         check(plan2.key == plan1.key, "Repeated preview plan produces identical key")
         let planCurrent = try plan2.isCurrent(in: store, films: [film])
@@ -1277,7 +1223,6 @@ struct ThumbnailCacheTests {
         let hashesOnHit = MacPhotoPreviewPlan.resourceHashCount - hashesAfterWarm
         check(hashesOnHit == 0, "Stat fingerprint hit performed \(hashesOnHit) LUT SHA256 hashes (expected 0)")
 
-        // Modifying LUT mtime only must invalidate and re-hash once.
         let futureDate = Date().addingTimeInterval(12)
         try FileManager.default.setAttributes([.modificationDate: futureDate], ofItemAtPath: lut.path)
         let hashesBeforeMtime = MacPhotoPreviewPlan.resourceHashCount
@@ -1290,7 +1235,6 @@ struct ThumbnailCacheTests {
         check(MacPhotoPreviewPlan.resourceHashCount - hashesBeforeMtimeHit == 0,
               "Subsequent plan after mtime update hits cache with 0 SHA256 calls")
 
-        // Replacing LUT with same byte length must invalidate and re-hash once.
         let sameLenA = Data("LUT_CONTENT_0001\n".utf8)
         let sameLenB = Data("LUT_CONTENT_0002\n".utf8)
         try sameLenA.write(to: lut)
@@ -1301,14 +1245,12 @@ struct ThumbnailCacheTests {
         check(MacPhotoPreviewPlan.resourceHashCount - hashesBeforeSameLen == 1 && planSameLenB.key != planSameLenA.key,
               "Same-size LUT content replacement invalidates cache and updates plan key")
 
-        // Modifying LUT size must invalidate and re-hash once.
         try Data("LUT_CONTENT_LONGER_0003\n".utf8).write(to: lut)
         let hashesBeforeSize = MacPhotoPreviewPlan.resourceHashCount
         let planAfterSize = try MacPhotoPreviewPlan(record: editedRecord, films: [film])
         check(MacPhotoPreviewPlan.resourceHashCount - hashesBeforeSize == 1 && planAfterSize.key != planSameLenB.key,
               "LUT size change re-hashes once and updates plan key")
 
-        // Deleting LUT invalidates and throws; recreating re-hashes cleanly.
         try FileManager.default.removeItem(at: lut)
         var missingThrew = false
         do { _ = try MacPhotoPreviewPlan(record: editedRecord, films: [film]) }
@@ -1320,7 +1262,6 @@ struct ThumbnailCacheTests {
         check(MacPhotoPreviewPlan.resourceHashCount - hashesBeforeRecreate == 1,
               "Recreated LUT re-hashes once")
 
-        // Symlink swap to different target with identical byte count invalidates and re-hashes.
         let targetA = dir.appendingPathComponent("sym-a.cube")
         let targetB = dir.appendingPathComponent("sym-b.cube")
         let symlink = dir.appendingPathComponent("sym-link.cube")
@@ -1337,7 +1278,6 @@ struct ThumbnailCacheTests {
         check(MacPhotoPreviewPlan.resourceHashCount - hashesBeforeSymSwap == 1 && symPlanB.key != symPlanA.key,
               "Symlink target swap invalidates cache and changes plan key")
 
-        // HDR look .cube verification + fingerprint share one hash miss and 0 hits afterward.
         let hdrLooksDir = dir.appendingPathComponent("hdr-looks", isDirectory: true)
         try FileManager.default.createDirectory(at: hdrLooksDir, withIntermediateDirectories: true)
         let hdrLUTData = Data("#HDR LUT\n0 0 0\n1 1 1\n".utf8)
@@ -1364,7 +1304,6 @@ struct ThumbnailCacheTests {
         catch { hdrTamperRejected = true }
         check(hdrTamperRejected, "Modified HDR look .cube invalidates cache and rejects mismatched hash")
 
-        // Bounded LRU eviction test (small unit instance with cap == 2).
         let smallCache = MacResourceDigestCache(maximumEntries: 2)
         let lru1 = dir.appendingPathComponent("lru-1.cube")
         let lru2 = dir.appendingPathComponent("lru-2.cube")
@@ -1374,15 +1313,14 @@ struct ThumbnailCacheTests {
         try Data("LUT-3".utf8).write(to: lru3)
         _ = try smallCache.fingerprintDigest(for: lru1)
         _ = try smallCache.fingerprintDigest(for: lru2)
-        _ = try smallCache.fingerprintDigest(for: lru1) // lru1 becomes MRU, lru2 becomes LRU
-        _ = try smallCache.fingerprintDigest(for: lru3) // evicts lru2
+        _ = try smallCache.fingerprintDigest(for: lru1)
+        _ = try smallCache.fingerprintDigest(for: lru3)
         check(smallCache.entryCount == 2 && smallCache.sha256Count == 3, "Bounded LRU stays capped at maximumEntries == 2")
         _ = try smallCache.fingerprintDigest(for: lru1)
         check(smallCache.sha256Count == 3, "Recently used entry hits without re-hashing")
         _ = try smallCache.fingerprintDigest(for: lru2)
         check(smallCache.sha256Count == 4, "Evicted LRU entry re-hashes on next access")
 
-        // #335 stat guard: concurrent modification during read must never cache stale bytes under old/mismatched stat.
         let unstableCache = MacResourceDigestCache(maximumEntries: 4)
         let racingLUT = dir.appendingPathComponent("racing.cube")
         try Data("V1_INITIAL".utf8).write(to: racingLUT)
@@ -1414,7 +1352,6 @@ struct ThumbnailCacheTests {
         })
         check(alwaysMutatingCache.entryCount == 0, "Continuously mutating file is never cached with mismatched stat")
 
-        // Production singleton capacity bound check (cap == 128).
         let sharedCap = MacResourceDigestCache.shared.maximumEntries
         check(sharedCap == 128, "Production resource digest cache has finite cap (\(sharedCap))")
         let capDir = dir.appendingPathComponent("shared-cap", isDirectory: true)
@@ -1429,7 +1366,6 @@ struct ThumbnailCacheTests {
         check(MacResourceDigestCache.shared.entryCount <= sharedCap,
               "Shared resource digest cache remains bounded at \(MacResourceDigestCache.shared.entryCount) <= \(sharedCap)")
 
-        // M-N9: In-flight file generation change must discard stale decoded image for waiters too.
         final class DecodeGate: @unchecked Sendable {
             private let lock = NSLock()
             private var callCount = 0
@@ -1481,7 +1417,6 @@ struct ThumbnailCacheTests {
         check(freshResult != nil && racingThumbnails.decodeCount == 2 && freshRed.map { abs($0 - 0.9) < 0.05 } == true,
               "M-N9: subsequent request after invalidation decodes fresh file bytes (red=\(String(describing: freshRed)))")
 
-        // M-N9 (B1): invalidateStaleEntries must also advance fileGenerations when only inFlight holds the old identity.
         let staleFile = dir.appendingPathComponent("mn9-stale-inflight.png")
         try writePNG(to: staleFile, width: 120, height: 80, red: 0.1)
         let oldKey = PhotoThumbnailCacheKey(uneditedFileAt: staleFile)!
@@ -1543,7 +1478,6 @@ struct ThumbnailCacheTests {
                 kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
                 kCGImageSourceShouldCache: false
             ]
-            // Simulate macOS updating st_atimespec when reading the file during thumbnail decode.
             var times = [
                 timespec(tv_sec: 0, tv_nsec: Int(UTIME_NOW)),
                 timespec(tv_sec: 0, tv_nsec: Int(UTIME_OMIT))
@@ -1592,14 +1526,12 @@ struct ThumbnailCacheTests {
         check(thumbnails.decodeCount == 1,
               "Watched photo decodes exactly once without self-cancellation (decodeCount=\(thumbnails.decodeCount))")
 
-        // Writing an unrelated sibling file in the same directory must not trigger a refresh.
         let unrelated = dir.appendingPathComponent("unrelated.tmp")
         try Data("noise".utf8).write(to: unrelated)
         try await Task.sleep(nanoseconds: 150_000_000)
         check(previews.revision == 0,
               "Unrelated directory write does not trigger preview refresh (rev=\(previews.revision))")
 
-        // Replacing the watched photo atomically must invalidate and render the updated bytes.
         let revBeforeReplace = previews.revision
         try writePNG(to: photo, width: 120, height: 80, red: 0.9)
         let replaceDeadline = Date().addingTimeInterval(2.0)
@@ -1810,7 +1742,6 @@ struct ThumbnailCacheTests {
             NSColor.systemBlue.setFill(); rect.fill(); return true
         }.cgImage(forProposedRect: nil, context: nil, hints: nil)!
 
-        // Production wiring: no injected aiModelDirectory; resolver is consulted dynamically.
         let previews = MacEditedPhotoPreviews(
             editDirectory: editsDir,
             cacheDirectory: cacheDir,
@@ -1830,7 +1761,6 @@ struct ThumbnailCacheTests {
         catch { threwWithoutModel = true }
         check(threwWithoutModel, "AI preview plan fails closed when neither bundled nor downloaded model exists")
 
-        // Installing a downloaded model notifies previews to refresh and lets plan/render succeed dynamically.
         let revBeforeInstall = previews.revision
         RenderEngine.resolvedAIModelDirectory = modelA
         NotificationCenter.default.post(name: RenderEngine.aiModelAvailabilityDidChangeNotification, object: nil)
@@ -1842,7 +1772,6 @@ struct ThumbnailCacheTests {
             try await Task.sleep(nanoseconds: 5_000_000)
         }
         check(renderGate.hasEntered, "AI thumbnail entered renderThumbnail after prepareAI")
-        // Even after prepareAI finished and cleared aiPreparationProgress, isRunningAIThumbnail keeps removal guarded through render.
         check(previews.isRunningAIThumbnail, "isRunningAIThumbnail stays true through renderThumbnail after prepareAI completes")
         renderGate.releaseRender.signal()
         _ = try await renderTask.value
@@ -1850,7 +1779,6 @@ struct ThumbnailCacheTests {
         let statsA = await previews.renderStats()
         check(statsA.renders == 1, "First render with downloaded model A succeeded (renders=\(statsA.renders))")
 
-        // Switching the resolved model package must change the cache key and avoid reusing model A's thumbnail.
         let revBeforeSwap = previews.revision
         RenderEngine.resolvedAIModelDirectory = modelB
         NotificationCenter.default.post(name: RenderEngine.aiModelAvailabilityDidChangeNotification, object: nil)
@@ -1863,7 +1791,6 @@ struct ThumbnailCacheTests {
         let statsB = await previews.renderStats()
         check(statsB.renders == 2, "Model B rendered fresh thumbnail instead of reusing model A (renders=\(statsB.renders))")
 
-        // Removing the model refreshes previews and causes subsequent plans to fail closed again.
         let revBeforeRemove = previews.revision
         RenderEngine.resolvedAIModelDirectory = nil
         NotificationCenter.default.post(name: RenderEngine.aiModelAvailabilityDidChangeNotification, object: nil)
@@ -1873,27 +1800,26 @@ struct ThumbnailCacheTests {
         catch { threwAfterRemove = true }
         check(threwAfterRemove, "AI preview plan fails closed again after model removal")
 
-        // Verify PhotoThumbnails decodes embedded FOVb .x3f thumbnails when ImageIO returns nil
         let x3fFile = dir.appendingPathComponent("sigma-thumb.x3f")
         var x3fData = Data("FOVb".utf8)
         func appendLE32(_ v: UInt32) {
             var le = v.littleEndian
             withUnsafeBytes(of: &le) { x3fData.append(contentsOf: $0) }
         }
-        appendLE32(0x0002_0000) // version 2.0 (40-byte header)
-        x3fData.append(Data(repeating: 0, count: 16)) // unique ID
-        appendLE32(0) // mark bits
-        appendLE32(24) // columns
-        appendLE32(16) // rows
-        appendLE32(90) // 90 CW rotation -> decoded 16x24
+        appendLE32(0x0002_0000)
+        x3fData.append(Data(repeating: 0, count: 16))
+        appendLE32(0)
+        appendLE32(24)
+        appendLE32(16)
+        appendLE32(90)
         let seciOffset = UInt32(x3fData.count)
         x3fData.append(Data("SECi".utf8))
         appendLE32(0x0002_0000)
-        appendLE32(2) // preview
-        appendLE32(3) // uncompressed RGB24
-        appendLE32(12) // width
-        appendLE32(8) // height
-        appendLE32(36) // rowSize
+        appendLE32(2)
+        appendLE32(3)
+        appendLE32(12)
+        appendLE32(8)
+        appendLE32(36)
         x3fData.append(Data(repeating: 180, count: 12 * 8 * 3))
         let seciLength = UInt32(x3fData.count) - seciOffset
         let secdOffset = UInt32(x3fData.count)
@@ -1912,8 +1838,6 @@ struct ThumbnailCacheTests {
         check(decodedX3fThumb != nil && Int(decodedX3fThumb!.size.width) == 8 && Int(decodedX3fThumb!.size.height) == 12,
               "PhotoThumbnails falls back to X3FEmbeddedPreview and applies FOVb 90° rotation for .x3f files")
 
-        // H7-macOS: MacEditedPhotoPreviews shares the exact EditedPhotoPreviewCache instance (and NSLock) with MacEditedPreviewCacheStore,
-        // and awaited clearing purges disk + in-memory edited entries atomically before sizeBytes() is queried.
         let sharedCacheDir = dir.appendingPathComponent("shared-lock-cache")
         let sharedThumbs = PhotoThumbnails()
         let sharedPreviews = MacEditedPhotoPreviews(

@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Host the production ruler under the editor's disabled contract
 
 private final class RulerState: ObservableObject {
     @Published var locked = false
@@ -55,7 +54,6 @@ private struct RulerHost: View {
     }
 }
 
-// MARK: - Method-level observations, separate from real XCTest event delivery
 
 private final class RulerProbe {
     private func ruler(in view: UIView) -> AdjustmentRulerView? {
@@ -103,7 +101,6 @@ private final class RulerProbe {
     }
 }
 
-// MARK: - Standalone UIKit lifecycle, separate from the product app
 
 final class RulerEnabledAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,

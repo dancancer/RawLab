@@ -145,7 +145,6 @@ struct ViewingRenderTests {
         check(cacheModel.detailOverlay == nil, "clearing raster detail request clears detailOverlay")
         print("PASS: post-import ROI detail scheduling is not self-cancelled")
 
-        // M4: Gesture arbitrator, handle hit-testing, stroke decimation, and async mask overlay + cache cleanup
         var arbPinch = MaskGestureArbitrator(touchSlop: 5.0)
         check(arbPinch.touchesBegan(activeTouchCount: 1, point: CGPoint(x: 100, y: 100), canBegin: true) == .none,
               "single touch enters tentative phase without emitting stroke dot")
@@ -211,8 +210,6 @@ struct ViewingRenderTests {
         check(cacheModel.canvasState.localMaskOverlayImage == nil,
               "didReceiveMemoryWarningNotification clears localMaskOverlayImage and cache")
 
-        // M4 regression: PhotoMaskToolRecognizer quick-tap (< 55ms, within 5pt slop) coalesces .began -> .ended
-        // in UIKit, so PhotoCanvasView.maskToolGestured must still fire BOTH begin and end callbacks.
         final class SyntheticMaskTouch: UITouch {
             var fixedLocation: CGPoint
             var currentPhase: UITouch.Phase
@@ -289,7 +286,6 @@ struct ViewingRenderTests {
               "pendingBeginPoint is cleared after coalesced quick tap")
         quickTapCanvas.maskToolRecognizer.reset()
 
-        // Verify a normal drag that already delivered .began does NOT double-fire begin on .ended
         recordedEvents.removeAll()
         let dragTouch = SyntheticMaskTouch(location: photoCenter, phase: .began)
         let dragEvent = SyntheticMaskEvent(touches: [dragTouch])
@@ -374,7 +370,6 @@ struct ViewingRenderTests {
         }
         print("PASS: neutral pixels and key follow committed crop/lens/demand, not draft crop or user exposure; empty stats remain empty")
         let accepted = model.previewImage!
-        // A raster can reload from its source even when both in-memory buffers are gone.
         model.sourceFile = nil
         model.draftBuffer = nil
         model.draftPreviewBuffer = nil
@@ -606,7 +601,6 @@ struct ViewingRenderTests {
             crop.cropX = (1 - fraction) / 2; crop.cropY = crop.cropX
             crop.cropWidth = fraction; crop.cropHeight = fraction
             crop.quarterTurns = 1
-            // 视口按旋转后的源图比例留出 1280 px，宽高颠倒会在窄边先触顶。
             let viewportScale = CGFloat(limit) / (3 * CGFloat(sourceEdge))
             let viewport = CGSize(width: (CGFloat(source.nativeHeight) * viewportScale).rounded(.up),
                                   height: (CGFloat(source.nativeWidth) * viewportScale).rounded(.up))

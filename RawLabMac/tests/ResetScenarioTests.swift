@@ -1,11 +1,6 @@
 import RawLabKit
 import Foundation
 
-/// V-RESET：macOS 消费共享重置场景向量 `reset-scenarios-v1.json`。
-/// 种子经 `MacAdjustmentTransfer.prepare` 写入，重置走生产入口
-/// `EditorAdjustmentRules.prepareReset`，观察通道复用 `MacAdjustmentTransfer.capture` 的
-/// wire JSON 序列化值；不再本地解析 `@spec_default`，真实序列化分歧显式登记进
-/// `knownResetDivergences`。
 @main
 struct ResetScenarioTests {
     struct ResetDiff {
@@ -28,13 +23,8 @@ struct ResetScenarioTests {
         MacPhotoEditState(settings: settings, filmID: film, masterRecipeID: settings.masterRecipeID)
     }
 
-    /// 棘轮上限按 `(scenario, field)` 计数，只减不增：
-    /// 1) 去除 `@spec_default` 后按实线基线为 macOS 4 条字段级表示分歧（2 场景 × 2 字段，见下文 `P2-23`）；
-    /// 2) 收口计划（`P2-23` / `S1`）：Mac SDR `Adjustments` 消解 `chromaNoiseReduction` / `waveletNoiseReduction`
-    ///    置 nil 序列化（改为显式默认 `0` 与关闭对象）后，按 `4 -> 2 -> 0` 或 `4 -> 0` 下降；禁止上调上限或留存已修复项。
     static let maxKnownFieldDivergences = 0
 
-    /// 显式例外清单（逐条精确到 `(scenario, field)`）：未登记的分歧或清单外字段差异必红；已修复仍留档也必红。
     static let knownResetDivergences: [String: ResetDivergence] = [:]
 
     static func main() throws {

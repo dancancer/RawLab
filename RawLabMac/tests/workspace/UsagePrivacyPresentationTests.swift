@@ -10,7 +10,6 @@ import SwiftUI
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        // 1. Validate compact slim AboutView
         let aboutView = NSHostingView(rootView: AboutView(currentVersion: "0.5.0"))
         let aboutSize = aboutView.fittingSize
         guard aboutSize.width >= 360, aboutSize.height > 150, aboutSize.height < 320 else {
@@ -40,7 +39,6 @@ import SwiftUI
             throw CocoaError(.validationMissingMandatoryProperty)
         }
 
-        // 2. Validate MacPrivacyAndDiagnosticsSettingsSection
         let privacyView = NSHostingView(
             rootView: MacPrivacyAndDiagnosticsSettingsSection()
                 .padding(24)

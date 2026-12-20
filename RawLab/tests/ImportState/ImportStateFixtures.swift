@@ -5,8 +5,6 @@ import UIKit
 
 enum TestFailure: Error { case message(String) }
 
-/// Captures work after decoding/rendering. Only the test's main thread releases
-/// its publications, so lateness is controlled without delaying production IO.
 final class ResultCollector {
     private let condition = NSCondition()
     private var deliveries: [() -> Void] = []
@@ -39,7 +37,6 @@ final class ResultCollector {
     }
 }
 
-/// These are externally visible source/pixel/settings values, not request IDs.
 struct PublishedContent: Equatable {
     let url: URL?
     let identity: PhotoIdentity?
@@ -125,8 +122,6 @@ struct Fixture {
     }
 }
 
-/// The condition is used only by detached test tasks; it never blocks the main
-/// thread while awaiting work that itself needs the main queue.
 final class AsyncLoaderProbe {
     private let condition = NSCondition()
     private var continuation: CheckedContinuation<PhotoImportSource, Error>?

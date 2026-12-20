@@ -166,7 +166,6 @@ struct PreviewPerformanceTests {
             _ = try run("manual-final", mode: name, processor: makeProcessor(mode), settings: manual, lut: lut, final: true)
             try check(try pixels(name, "release-final") == pixels(name, "manual-final"),
                       "\(name): FINAL after interactive matches independent manually expanded recipe")
-            // Compare the pre-interactive settings used while switching source URLs.
             var earlierManual = manual; earlierManual.exposure -= 0.2 * settings.recipeScale
             _ = try run("manual-source-switch", mode: name, processor: makeProcessor(mode), settings: earlierManual, lut: lut)
             try check(try pixels(name, "recipe-other-url") == pixels(name, "manual-source-switch") &&

@@ -14,12 +14,10 @@ struct CameraFocusControllerTests {
         var notifications = 0
         controller.onStateChanged = { notifications += 1 }
 
-        // 1. Initial state
         try check(!controller.focusBusy && !controller.tapFocusLocked && controller.tapFocusPoint == nil &&
                   controller.renderContent(left: 0, top: 0, fittedWidth: 430, fittedHeight: 286, propertiesFocusLocked: false) == .none,
                   "Initial CameraFocusController state renders .none")
 
-        // 2. Tap starts focusBusy and renders unlocked tapReticle without starting 1.8s timer
         let tap1 = UUID()
         controller.beginTapFocus(id: tap1, u: 0.5, v: 0.5, x: 320, y: 240)
         try check(controller.focusBusy && controller.tapFocusPoint?.id == tap1 && clock.pendingScheduledCount == 0,
@@ -28,13 +26,11 @@ struct CameraFocusControllerTests {
         try check(controller.tapFocusPoint?.id == tap1 && controller.focusBusy,
                   "Advancing virtual clock while focusBusy does not expire tap reticle")
 
-        // 3. Live frames arriving during focusBusy are suppressed
         let trackFrame = CameraLiveViewFrame(kind: .tracking, cx: 0.5, cy: 0.5, width: 0.10, height: 0.127, focused: true)
         controller.onLiveFrame([trackFrame], imageWidth: 430, imageHeight: 286)
         try check(controller.liveViewFrames.isEmpty && controller.tapFocusPoint?.id == tap1,
                   "Live frames suppressed while focusBusy=true")
 
-        // 4. Focus succeeds & locks -> schedules 1800ms expiry; 1799ms stays visible, 1800ms clears
         controller.onFocusFinished(succeeded: true, focusLocked: true)
         try check(!controller.focusBusy && controller.tapFocusLocked && clock.pendingScheduledCount == 1,
                   "Focus finish schedules single 1800ms virtual-clock deadline")
@@ -47,7 +43,6 @@ struct CameraFocusControllerTests {
         clock.advance(byMillis: 1_799)
         try check(controller.tapFocusPoint?.id == tap1, "Tap reticle remains visible at 1799ms")
 
-        // 5. Re-tap supersedes previous generation so old 1800ms deadline cannot clear new tap
         let tap2 = UUID()
         controller.beginTapFocus(id: tap2, u: 0.25, v: 0.25, x: 160, y: 120)
         clock.advance(byMillis: 1)
@@ -60,7 +55,6 @@ struct CameraFocusControllerTests {
                   controller.renderContent(left: 0, top: 0, fittedWidth: 430, fittedHeight: 286, propertiesFocusLocked: false) == .none,
                   "Tap reticle expires cleanly at exact 1800ms virtual clock")
 
-        // 6. Live frames replace tap reticle and learn normalized square ratio
         let tap3 = UUID()
         controller.beginTapFocus(id: tap3, u: 0.5, v: 0.5, x: 320, y: 240)
         controller.onFocusFinished(succeeded: true, focusLocked: true)
@@ -74,7 +68,6 @@ struct CameraFocusControllerTests {
             try check(false, "Expected .frames render content")
         }
 
-        // 7. Subsequent tap uses learned square ratio; full reset clears learned ratio
         let tap4 = UUID()
         controller.beginTapFocus(id: tap4, u: 0.5, v: 0.5, x: 320, y: 240)
         controller.onFocusFinished(succeeded: true, focusLocked: false)
@@ -86,7 +79,6 @@ struct CameraFocusControllerTests {
             try check(false, "Expected learned tapReticle")
         }
 
-        // 8. Properties & capture/param & failure & reset transitions
         controller.onProperties(canCancelTouchFocus: true, focusLocked: false, focusFailed: false)
         controller.onFocusFinished(succeeded: true, focusLocked: true)
         controller.onProperties(canCancelTouchFocus: false, focusLocked: false, focusFailed: false)

@@ -105,7 +105,6 @@ struct PresentationTests {
             check(NSImage(systemSymbolName: tool.symbol, accessibilityDescription: nil) != nil,
                   "Native symbol exists for \(tool.rawValue)")
         }
-        // 取范围的一半，避免曝光范围调整后断言失效（00aa7e20 把 ±4 EV 扩到 ±5 EV）。
         let exposure = AdjustmentParameter.exposure.spec
         check(exposure.progress(for: exposure.range.lowerBound / 2) == -0.5,
               "Negative adjustments use counterclockwise signed progress")

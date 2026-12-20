@@ -8,7 +8,6 @@ enum StraightenPreviewFixtures {
             throw RenderError.failed("Missing fixture source")
         }
         let ratio = Double(source.nativeWidth ?? source.image.width) / Double(source.nativeHeight ?? source.image.height)
-        /* 从同一 RAW 生成横竖夹具，避免方图漏掉视口裁剪，也不依赖系统的扩展名类型注册。 */
         return try [("landscape", 1.5), ("portrait", 2.0 / 3)].map { name, targetRatio in
             var geometry = GeometrySettings()
             geometry.cropWidth = min(1, targetRatio / ratio)

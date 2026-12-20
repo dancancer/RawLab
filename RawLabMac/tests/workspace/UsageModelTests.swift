@@ -8,7 +8,6 @@ import UniformTypeIdentifiers
         if !value() { fputs("FAIL: \(message)\n", stderr); exit(1) }
     }
     static func waitForRender(_ model: EditorModel, success: Bool) {
-        // Include the debounce interval, not only an already-running request.
         RunLoop.main.run(until: Date().addingTimeInterval(0.4))
         let deadline = Date().addingTimeInterval(120)
         while model.busy && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }

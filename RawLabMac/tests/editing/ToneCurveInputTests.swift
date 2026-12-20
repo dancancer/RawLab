@@ -41,7 +41,6 @@ import SwiftUI
             fatalError("Endpoint horizontal nudge must move x while retaining y and focus")
         }
 
-        // Verify double-click / double-tap, drag-out-of-bounds, and right-click / Control-click deletion semantics.
         var clock: TimeInterval = 10.0
         let session = ToneCurveInputSession(now: { clock })
         var sessionCurve = ToneCurveSettings.identity
@@ -62,7 +61,6 @@ import SwiftUI
             cancel: {}
         ))
 
-        // 1. Accidental double-click on empty curve space must insert once on Click 1 and NOT delete on Click 2.
         guard session.begin(x: 0.5, y: 0.55, toleranceX: 0.06, toleranceY: 0.06) else {
             fatalError("First click on empty curve space must start insertion gesture")
         }
@@ -79,7 +77,6 @@ import SwiftUI
             fatalError("Newly inserted point must survive accidental double-click on empty space")
         }
 
-        // 2. Double-clicking an existing interior point deletes it cleanly.
         clock += 1.0
         guard session.begin(x: 0.5, y: 0.55, toleranceX: 0.06, toleranceY: 0.06) else {
             fatalError("First click on existing interior point must select and arm double-tap delete")
@@ -91,7 +88,6 @@ import SwiftUI
             fatalError("Second click within double-tap window on existing interior point must delete it")
         }
 
-        // 3. Double-clicking endpoints must NEVER delete endpoints.
         clock += 1.0
         _ = session.begin(x: 0.0, y: 0.0, toleranceX: 0.06, toleranceY: 0.06)
         session.end()
@@ -102,7 +98,6 @@ import SwiftUI
             fatalError("Endpoints must never be deleted by double-click")
         }
 
-        // 4. Dragging an interior point significantly (> 0.02) disarms quick-second-click deletion.
         sessionCurve = ToneCurveSettings.identity.inserting(x: 0.4, y: 0.4)
         clock += 1.0
         _ = session.begin(x: 0.4, y: 0.4, toleranceX: 0.06, toleranceY: 0.06)
@@ -115,7 +110,6 @@ import SwiftUI
             fatalError("Quick click after significant drag must not delete moved point")
         }
 
-        // 5. Drag-out-of-bounds previews deletion, dragging back in restores the point, releasing outside commits deletion.
         clock += 1.0
         _ = session.begin(x: 0.4, y: 0.65, toleranceX: 0.06, toleranceY: 0.06)
         session.move(x: 0.4, y: -0.20)
@@ -132,7 +126,6 @@ import SwiftUI
             fatalError("Releasing outside bounds must commit interior point deletion")
         }
 
-        // 6. Dragging an endpoint outside bounds clamps without deleting.
         clock += 1.0
         _ = session.begin(x: 0.0, y: 0.0, toleranceX: 0.06, toleranceY: 0.06)
         session.move(x: -0.30, y: -0.30)
@@ -141,7 +134,6 @@ import SwiftUI
             fatalError("Dragging endpoint outside bounds must clamp to [0, 1] without deleting")
         }
 
-        // 7. Right-click and Control-click on ToneCurveInputView delete interior points directly.
         var viewCurve = ToneCurveSettings.identity.inserting(x: 0.3, y: 0.3).inserting(x: 0.7, y: 0.7)
         var viewCommits = 0
         input.session.configure(.init(
@@ -170,7 +162,6 @@ import SwiftUI
             fatalError("Control-clicking interior point must delete it immediately")
         }
 
-        // 8. SwiftUI ToneCurveCanvas UI hierarchy: point view mounts ToneCurveInputView, parametric view suppresses it.
         var hostedCurve = ToneCurveSettings(
             mode: .custom,
             points: [.init(x: 0, y: 0), .init(x: 0.5, y: 0.6), .init(x: 1, y: 1)],

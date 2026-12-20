@@ -3,8 +3,6 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// This subset target uses a model stub only to typecheck the production
-/// adapter. Snapshots render immutable workspace/catalog fixtures directly.
 @Observable
 final class EditorModel {
     var lensDraftSettings = LensCorrectionSettings()
@@ -65,8 +63,6 @@ struct MacLensDraftPresentationTests {
             throw RenderError.failed("Cannot create lens fixture bitmap")
         }
         host.cacheDisplay(in: host.bounds, to: bitmap)
-        // Snapshot bitmaps follow the test window's backing resolution (Retina is 2×);
-        // assert against the backing size, like the sibling presentation suites do.
         let backingSize = window.convertToBacking(host.bounds).size
         guard bitmap.pixelsWide == Int(backingSize.width), bitmap.pixelsHigh == Int(backingSize.height),
               let data = bitmap.representation(using: .png, properties: [:]) else {

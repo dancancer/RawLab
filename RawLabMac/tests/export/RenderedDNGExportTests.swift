@@ -83,7 +83,6 @@ import ImageIO
                 print("PASS: \(label), ImageIO decode, single/batch exact DNG match, original unchanged")
             }
         }
-        // atmosphere（clarity/dehaze）已准入 Metal GPU；Auto DNG 导出走 Metal 并与 CPU 在显示容差内一致。
         var atmosphereSettings = settings
         atmosphereSettings.clarity = 15
         let cpuEngine = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
@@ -116,7 +115,6 @@ import ImageIO
             throw RenderError.failed("DNG Auto atmosphere Metal export mismatch (backend=\(autoEngine.lastBackend), max=\(atmosphereDelta))")
         }
         print("PASS: atmosphere DNG Auto executes on Metal and matches CPU (max \(atmosphereDelta)/255)")
-        // 陡峭自定义曲线（3 * dy / dx = 30 > 16）超出 GPU Bezier 导数上限，Auto 须诚实回退 CPU 且独立会话与 OFF 逐字节一致。
         var fallbackSettings = atmosphereSettings
         fallbackSettings.curveSettings = .identity.inserting(x: 0.05, y: 0.5)
         let fallbackCPU = output.appendingPathComponent("fallback-cpu-1536.dng")

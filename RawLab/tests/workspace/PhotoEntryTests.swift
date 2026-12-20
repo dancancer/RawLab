@@ -69,7 +69,6 @@ import SwiftUI
     static func restoredPhotoEdit(_ root: URL, processor: Sony2FujiProcessor,
                                   buffer: Sony2FujiProcessor.Buffer) throws {
         let source = root.appendingPathComponent("library-original.jpg")
-        // 用代码生成普通照片，验证真实导入路径使用带内容哈希的相册身份。
         let data = try processor.makeJPEGData(from: buffer, sourceURL: root.appendingPathComponent("decoded-original.x3f"),
                                               orientation: .up, quality: 0.92)
         try data.write(to: source)

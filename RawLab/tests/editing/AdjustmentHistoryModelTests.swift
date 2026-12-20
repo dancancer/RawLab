@@ -135,7 +135,6 @@ struct AdjustmentHistoryModelTests {
     private static func storageRecovery(directory: URL) throws {
         let store = try EditPersistence(directory: directory.appendingPathComponent("recovered-store"))
         let identity = PhotoIdentity(resourceIdentifier: "recovered-photo")
-        // SDR 对比度保存为倍率，界面上的 +12 对应 1.12。
         var saved = RawSettings.default; saved.exposure = 0.7; saved.contrast = 1.12
         try store.save(identity, state: PhotoEditState(settings: saved))
         let model = RawEditorViewModel(editPersistence: store)
@@ -188,7 +187,6 @@ struct AdjustmentHistoryModelTests {
         model.failedDraftSource = model.editorEditSource
         model.hasAdjustmentDraft = true
         model.editSaveState = .failed("injected draft failure")
-        // 放弃失败草稿会重新排入普通保存；恢复已保存参数必须取消它。
         model.discardDraftSaveFailure(settings: pending)
         let restored = try model.restoreCommittedSettings()
         try check(restored == saved && model.pendingSettings == nil && model.editSaveWork == nil &&
@@ -434,7 +432,6 @@ struct AdjustmentHistoryModelTests {
         while pendingLens == nil && Date() < lensDeadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
         guard let lensResult = pendingLens else { throw NSError(domain: "lens preflight timed out", code: 1) }
         let lensOperation = try lensResult.get()
-        // #203 起栅格图允许保留未启用校正的手动镜头资料，只在请求校正时才要求真实标定。
         try check(lensOperation.targets.first?.error == nil,
                   "an inactive manual lens profile does not block a raster target")
         let lensOutcome = model.applyAdjustmentPaste(lensOperation, skipping: [])
@@ -444,7 +441,6 @@ struct AdjustmentHistoryModelTests {
                   afterLens.state?.settings.lensSettings.isEnabled == false,
                   "raster keeps an inactive manual profile without claiming correction")
 
-        // #510: Metadata-only preflight (0 full pixel decodes) + hoisted O(looks) look checks.
         let largeJPEG = directory.appendingPathComponent("preflight-large.jpg")
         let largeImage = UIGraphicsImageRenderer(size: CGSize(width: 1600, height: 1200), format: format).image { ctx in
             UIColor.red.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 1600, height: 1200))
@@ -480,7 +476,6 @@ struct AdjustmentHistoryModelTests {
         try check(rawlabPreflightCounterLookAccess() == Int32(lookCount),
                   "look readability is hoisted O(looks)=\(lookCount) across \(targetPhotos.count) targets (got \(rawlabPreflightCounterLookAccess()))")
 
-        // Active lens request on raster targets uses inspect_lens_metadata_v2 with 0 pixel decodes.
         let activeLensPayload = try AdjustmentTransferPayload(
             source: .init(identifier: "raw-source", isRaw: true, processingVersion: 2, recipe: nil),
             values: ["geometry.lens.distortion": .boolean(true)])
@@ -498,7 +493,6 @@ struct AdjustmentHistoryModelTests {
                   rawlabPreflightCounterInspectLensMetadata() == 2,
                   "raster lens preflight uses inspect_lens_metadata_v2 with 0 pixel decodes (process=\(rawlabPreflightCounterProcess()) loadDisplay=\(rawlabPreflightCounterLoadDisplayImage()) inspectMeta=\(rawlabPreflightCounterInspectLensMetadata()))")
 
-        // Corrupt RAW fails preflight with 0 full decodes.
         let corruptID = PhotoIdentity(resourceIdentifier: "corrupt-raw-target")
         rawlabPreflightCounterReset()
         var corruptRes: Result<IOSPreparedAdjustmentTransfer, Error>?
@@ -534,7 +528,6 @@ struct AdjustmentHistoryModelTests {
 
     }
 
-    /// 复位走宿主入口（RawEditorViewModel 的复位事务）：没有 Analog 引擎时已保存的 Analog 数据必须原样保留。
     private static func analogResetHostChecks(directory: URL) throws {
         defer { RawEditorViewModel.analogAvailabilityOverride = nil }
         for available in [false, true] {
@@ -623,7 +616,6 @@ struct AdjustmentHistoryModelTests {
                   (try store.processingMigration(for: identity)?.status) == .migrated,
                   "partial group reset keeps processingMigrationReceipt in memory and on disk")
 
-        // Active interaction cancelled after a pending full-reset intent must clear pendingResetMigrationClear and not leak to manual zeroing.
         try check(model.beginAdjustmentInteraction(settings: partialCandidate.settings), "interaction begins before cancel-leak check")
         let cancelRev = UUID()
         guard case .prepared(let cancelledReset) = model.prepareReset(.all, settings: partialCandidate.settings, revision: cancelRev, draft: draft),
@@ -643,7 +635,6 @@ struct AdjustmentHistoryModelTests {
                   (try store.processingMigration(for: identity)?.status) == .migrated,
                   "manual zeroing after cancelAdjustmentInteraction does not clear processingMigrationReceipt")
 
-        // Failed full reset -> restoreCommittedSettings (discard) -> partial reset must also preserve the receipt.
         var lightOnly = manualNeutral; lightOnly.exposure = 0.45
         model.queueSettingsSave(lightOnly)
         try check(model.saveCurrentSettings(lightOnly), "re-apply single-group edit before failed-reset discard check")
@@ -815,7 +806,6 @@ struct AdjustmentHistoryModelTests {
     }
 
     private static func processingV4PickerAndRawDetailChecks(directory: URL) throws {
-        // Part A: ViewModel + EditPersistence + AdjustmentHistory (always runs)
         let store = try EditPersistence(directory: directory.appendingPathComponent("processing-v4-history"))
         let model = RawEditorViewModel(editPersistence: store)
         let dummyRaw = directory.appendingPathComponent("v4-picker-dummy.dng")
@@ -840,7 +830,6 @@ struct AdjustmentHistoryModelTests {
                   model.adjustmentSession?.transactions.count == 1,
                   "turning RAW detail off saves v4+off and records a history transaction")
 
-        // Switch v4+off -> v3: didSet resets rawDetail to true in the same mutation
         settings.processing = .v3
         try check(settings.rawDetail, "switching from v4+off to v3 resets rawDetail to on in the same mutation")
         model.queueSettingsSave(settings)
@@ -850,7 +839,6 @@ struct AdjustmentHistoryModelTests {
                   model.adjustmentSession?.transactions.count == 2,
                   "switching to v3 saves v3+detail-on and records a second history transaction")
 
-        // Undo v4->v3 restores v4 with previous rawDetail == false
         let undoPicker = model.performAdjustmentHistory(undo: true)
         try check(undoPicker.count == 1 && undoPicker[0].status == .applied &&
                   model.adjustmentRestoredSettings?.processing == .v4 &&
@@ -881,7 +869,6 @@ struct AdjustmentHistoryModelTests {
         try check(savedV3.state?.settings.processing == .v3 && savedV3.state?.settings.rawDetail == true,
                   "saved v3 photo stays v3 when read back")
 
-        // Part B: Real RAW render & export (runs when RAWLAB_TEST_RAW is provided)
         if let rawPath = ProcessInfo.processInfo.environment["RAWLAB_TEST_RAW"], !rawPath.isEmpty {
             let rawURL = URL(fileURLWithPath: rawPath)
             let realStore = try EditPersistence(directory: directory.appendingPathComponent("processing-v4-real-raw"))

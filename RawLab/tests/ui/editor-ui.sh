@@ -33,7 +33,6 @@ xcodebuild test -project "$ROOT/RawLab/RawLab.xcodeproj" -scheme RawLab \
     -derivedDataPath "$OUT/DerivedData" -resultBundlePath "$OUT/EditorUITests.xcresult" \
     -parallel-testing-enabled NO -only-testing:RawLabUITests/EditorWorkflowSmokeTests \
     > "$OUT/EditorUITests.log" 2>&1
-# Verify new simulator files from the host; the UI runner needs no Photos access.
 sqlite3 -readonly -json "$DB" \
     "SELECT Z_PK, ZDIRECTORY, ZFILENAME, ZWIDTH, ZHEIGHT FROM ZASSET WHERE Z_PK > $BEFORE AND ZUNIFORMTYPEIDENTIFIER = 'public.jpeg' ORDER BY Z_PK;" \
     > "$OUT/exported-assets.json"

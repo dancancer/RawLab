@@ -1,6 +1,3 @@
-// Command sony-incremental-fixture is a synthetic Sony PTP/IP responder for
-// the iOS simulator integration test. It binds only to loopback and never
-// talks to a real camera.
 package main
 
 import (
@@ -145,7 +142,6 @@ func (s *responder) serve(connection net.Conn, connectionID int) {
 			case firstTether:
 				sessionAssets = sessionAssets[:1]
 			case s.tetherScenario == "swap":
-				// Same camera, handles, name, size and time. Only the original bytes changed.
 				raw := append([]byte(nil), sessionAssets[0].bytes...)
 				raw[len(raw)-1] ^= 1
 				sessionAssets[0].bytes = raw
@@ -158,8 +154,6 @@ func (s *responder) serve(connection net.Conn, connectionID int) {
 			}
 		}
 		s.mu.Unlock()
-		// PTP/IP InitCommandRequest -> InitCommandAck. The app only consumes the
-		// connection number, but the remaining fields keep the wire shape real.
 		ack := append(u32(7), make([]byte, 16)...)
 		ack = append(ack, []byte{'S', 0, 'o', 0, 'n', 0, 'y', 0, 0, 0, 0, 0, 1, 0}...)
 		writePacket(connection, 2, ack)
@@ -188,7 +182,6 @@ func (s *responder) serve(connection net.Conn, connectionID int) {
 			return
 		}
 		writePacket(connection, 4, nil)
-		// The camera event channel is idle. Tethering discovers new files by polling.
 		_, _ = io.Copy(io.Discard, connection)
 	}
 }
@@ -279,8 +272,6 @@ func (s *responder) handle(connection net.Conn, request request, sessionAssets [
 			}
 			s.mu.Unlock()
 			if failJPEG {
-				// Force the first JPEG to fail after the ARW has been saved. The
-				// next PTP/IP session receives it normally.
 				return false
 			}
 		}
@@ -326,8 +317,8 @@ func contentsPage(assets []asset) []byte {
 			appendU64(&result, captureMillis)
 		}
 		result = append(result, make([]byte, 12)...)
-		appendU32(&result, 0) // no shot marks
-		appendU32(&result, 1) // one still representation
+		appendU32(&result, 0)
+		appendU32(&result, 1)
 		appendU32(&result, candidate.file)
 		path := []byte("A:/DCIM/100MSDCF/" + candidate.name)
 		appendU32(&result, uint32(len(path)+1))
@@ -336,9 +327,9 @@ func contentsPage(assets []asset) []byte {
 		appendU32(&result, 0xb101)
 		appendU64(&result, uint64(len(candidate.bytes)))
 		result = append(result, make([]byte, 32)...)
-		appendU32(&result, 0) // representation metadata extension
-		appendU32(&result, 0) // video=false
-		appendU32(&result, 0) // audio=false
+		appendU32(&result, 0)
+		appendU32(&result, 0)
+		appendU32(&result, 0)
 	}
 	return result
 }
@@ -358,8 +349,6 @@ func appendPTPString(target *[]byte, value string) {
 func data(connection net.Conn, request request, payload []byte) {
 	start := append(u32(request.id), u64(uint64(len(payload)))...)
 	writePacket(connection, 9, start)
-	// Deliberately split data into two packets and small writes to exercise the
-	// simulator's short-read path as well as PTP/IP's start/data/end sequence.
 	middle := len(payload) / 2
 	writePacket(connection, 10, append(u32(request.id), payload[:middle]...))
 	writePacket(connection, 12, append(u32(request.id), payload[middle:]...))

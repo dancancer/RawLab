@@ -6,7 +6,6 @@ rawlab_mac_test_init
 source "$ROOT/RawLabMac/tests/rendering/core-link.sh"
 DEPENDENCY_PREFIX="$RAWLAB_DEPENDENCY_PREFIX"
 LINK_PACKAGES=(libraw_r rawlab-dng-sdk libtiff-4)
-# A focused geometry build may disable these optional processing stages.
 for package in opencv4 wavelib lensfun; do
     if pkg-config --exists "$package"; then LINK_PACKAGES+=("$package"); fi
 done

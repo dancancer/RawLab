@@ -317,12 +317,10 @@ struct RasterExportTests {
     }
 
     private static func boundedLargeRasterPreviewAndExport(_ fixture: RasterExportFixture) throws {
-        // Isolate import + single-export decode counts from background ROI detail prewarm.
         let wasPrewarmEnabled = fixture.model.viewportEngine.detailPrewarmEnabled
         fixture.model.viewportEngine.detailPrewarmEnabled = false
         defer { fixture.model.viewportEngine.detailPrewarmEnabled = wasPrewarmEnabled }
 
-        // 1. Small raster export reuses draftBuffer with 0 loadDisplayImage calls.
         let small = fixture.directory.appendingPathComponent("small-reuse.jpg")
         try RasterExportFixture.writeRaster(small, orientation: 1)
         try fixture.importRaster(small)
@@ -333,7 +331,6 @@ struct RasterExportTests {
         try check(rawlabRasterCounterLoadDisplayImage() == 0,
                   "small raster JPEG+DNG export reuses draftBuffer with 0 loadDisplayImage calls (got \(rawlabRasterCounterLoadDisplayImage()))")
 
-        // 2. Large 2000x1500 JPEG uses bounded ImageIO thumbnail (0 full-res decodes) and exports full 2000x1500 once.
         let largeJPEG = fixture.directory.appendingPathComponent("large-2000x1500.jpg")
         try writeLargeImage(largeJPEG, width: 2000, height: 1500)
         rawlabRasterCounterReset()
@@ -360,7 +357,6 @@ struct RasterExportTests {
         try check(dngDims?.0 == 2000 && dngDims?.1 == 1500 && dngLoads == 1,
                   "large DNG export produces full 2000x1500 output with 1 loadDisplayImage call (dims=\(String(describing: dngDims)) loads=\(dngLoads))")
 
-        // 3. Rotated Display-P3 JPEG (1500x2000 with orientation 6 -> oriented 2000x1500).
         let p3Rotated = fixture.directory.appendingPathComponent("p3-rotated.jpg")
         try writeLargeImage(p3Rotated, width: 1500, height: 2000, orientation: 6, colorSpaceName: CGColorSpace.displayP3)
         rawlabRasterCounterReset()
@@ -373,7 +369,6 @@ struct RasterExportTests {
         try check(p3ExportDims?.0 == 2000 && p3ExportDims?.1 == 1500,
                   "rotated Display-P3 JPEG exports full upright 2000x1500")
 
-        // 4. Large 16-bit opaque PNG (1600x1200) bounds resident draftBuffer to 1280px proxy and exports full 1600x1200.
         let large16PNG = fixture.directory.appendingPathComponent("large-16bit.png")
         try writeLargeImage(large16PNG, width: 1600, height: 1200, bitsPerComponent: 16)
         try fixture.importRaster(large16PNG)
@@ -385,7 +380,6 @@ struct RasterExportTests {
         try check(png16DNGDims?.0 == 1600 && png16DNGDims?.1 == 1200,
                   "16-bit PNG DNG export produces full 1600x1200 (dims=\(String(describing: png16DNGDims)))")
 
-        // 4b. Small 16-bit PNG (<= 1280px) marks hasFullBitDepth=false and reloads 16-bit via loadDisplayImage on export.
         let small16PNG = fixture.directory.appendingPathComponent("small-16bit.png")
         try writeLargeImage(small16PNG, width: 160, height: 120, bitsPerComponent: 16)
         try fixture.importRaster(small16PNG)
@@ -399,7 +393,6 @@ struct RasterExportTests {
                   rawlabRasterCounterLoadDisplayImage() == 1,
                   "16-bit <= 1280px PNG DNG export reloads full 16-bit buffer via loadDisplayImage")
 
-        // 5. Transparent PNG (alpha=128) is rejected by bounded preview decode too.
         let alphaPNG = fixture.directory.appendingPathComponent("transparent.png")
         try writeLargeImage(alphaPNG, width: 1600, height: 1200, alpha: 128)
         var alphaRejected = false

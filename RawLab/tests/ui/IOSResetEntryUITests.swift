@@ -178,15 +178,9 @@ private struct ResetControlHostView: View {
         defer { window.contentView = nil; window.close() }
         try await settle(host)
 
-        // 本体的 30 条表示层/模型断言不依赖辅助功能授权，必须无条件真跑（Q14，
-        // docs/process/ci.md），闸不得抢跑遮蔽真实模型失败；只有两处 `if axTrusted`
-        // 分支受 AX 状态影响。三态在 run() 末尾统一判定（形态同 ax-gate.sh，契约由
-        // scripts/ci/test_ax_gate.py 顺序锁定）：AX 在场全跑；无 AX 且设
-        // RAWLAB_REQUIRE_AX 则 FAIL exit 1；无 AX 未设档则 SKIP+::warning:: exit 0。
         let axTrusted = AXIsProcessTrusted()
         let appElement = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
 
-        // 1. 一级总览态：重置当前分组 + 重置全部调整入口存在、本地化文案与可用状态正确
         let initialOverview = try requirePresentation(
             hostModel.presentation,
             "Missing Level 1 editor.reset presentation in overview state"
@@ -270,7 +264,6 @@ private struct ResetControlHostView: View {
         try check(afterAll.settings.saturation == 1 && viewModel.pendingResetMigrationClear != nil,
                   "Reset All clears remaining adjustments and reaches pendingResetMigrationClear")
 
-        // HDR 模式下仅显示映射改动时，「重置全部调整」仍可达且可用
         var hdrEdited = neutral
         var hdr = HDRSettings()
         hdr.mode = .hdr
@@ -307,7 +300,6 @@ private struct ResetControlHostView: View {
             throw Failure.assertion("HDR rendition group reset requires confirmation and resets HDR rendition settings")
         }
 
-        // 2. 工具工作区打开（草稿态）：单工具重置可用；跨分组/全部重置被阻止并返回准确的草稿提示
         var draftBase = neutral
         draftBase.exposure = 0.5
         draftBase.saturation = 1.3
@@ -373,7 +365,6 @@ private struct ResetControlHostView: View {
         }
         viewModel.hasImage = true
 
-        // 3. 非草稿态下 .group(.geometry) 可执行，且保留 .tool(.geometry)/.tool(.lens) 草稿态约束
         var geoEdited = neutral
         geoEdited.exposure = 0.4
         geoEdited.geometrySettings.quarterTurns = 1
@@ -413,7 +404,6 @@ private struct ResetControlHostView: View {
                   afterGeo.settings.exposure == 0.4,
                   "Non-draft .group(.geometry) resets both geometry and lens while preserving other groups")
 
-        // 4. 二级工具态 HSL 与颜色分级：单色/单分区与全部 HSL/全部分级双项菜单可用且能正确执行
         var hslEdited = neutral
         hslEdited.hslSettings.set(.hue, channel: 0, value: 25)
         hslEdited.hslSettings.set(.saturation, channel: 4, value: -30)
@@ -601,17 +591,11 @@ private struct ResetControlHostView: View {
                   "Modified spotHeal workspace enables editor.draft.reset with .spotHeal scope")
 
         if !axTrusted {
-            // 闸的 FAIL 与 SKIP 在末尾同位二选一，且必须发生在 30 条模型断言全部真跑
-            // 之后（#318 二审核 Blocking：前置 FAIL 会遮蔽真实模型失败）：设了
-            // RAWLAB_REQUIRE_AX 即 throw，main 打 FAIL 行并 exit 1；未设档则打
-            // 固定 SKIP+::warning::（与 ax-gate.sh 逐字同源，apple-models.sh
-            // 不变量 7 白名单按整行精确匹配），exit 0。
             guard (ProcessInfo.processInfo.environment["RAWLAB_REQUIRE_AX"] ?? "").isEmpty else {
                 throw Failure.assertion("RAWLAB_REQUIRE_AX is set but accessibility is not granted; the AX checks cannot run")
             }
             let notice = "SKIP: accessibility is not trusted here; the AX checks did not run"
             print(notice)
-            // CI 上与 GitHub Actions 的注解语法一致；本地普通终端只会多一行 ::warning::。
             print("::warning::" + notice)
         }
     }

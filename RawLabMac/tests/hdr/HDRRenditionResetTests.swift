@@ -139,7 +139,6 @@ private struct FullControlsProbeView: View {
         defer { window.contentView = nil; window.close() }
         try await settle(host)
 
-        // 1. 默认状态：表示模型携带 hdr.rendition.reset 与本地化「重置」文案，默认态禁用
         let initial = model.controls.resetPresentation
         try check(initial.identifier == "hdr.rendition.reset",
                   "Reset control uses accessibilityIdentifier hdr.rendition.reset")
@@ -148,7 +147,6 @@ private struct FullControlsProbeView: View {
         try check(!initial.isEnabled,
                   "Reset presentation is disabled when rendition settings are default")
 
-        // 2. 无 AX 环境下真实 NSHostingView 视图树断言：物化 NSButton 尺寸非空、默认禁用且点击无副作用
         let defaultButton = try requireResetButton(in: host)
         try check(!defaultButton.isHidden && defaultButton.frame.width > 12 && defaultButton.frame.height > 10 &&
                   host.fittingSize.width > defaultButton.frame.width,
@@ -159,7 +157,6 @@ private struct FullControlsProbeView: View {
         try check(model.writes == 0,
                   "Disabled reset NSButton ignores performClick")
 
-        // 3. 四项中任意单项改动后，表示模型与真实 NSButton 同步切换为启用态
         for (name, mutate) in [
             ("peakLimitEV", { (s: inout HDRRenditionSettings) in s.peakLimitEV = 1.5 }),
             ("sdrExposureEV", { (s: inout HDRRenditionSettings) in s.sdrExposureEV = -0.8 }),
@@ -176,7 +173,6 @@ private struct FullControlsProbeView: View {
                       "Reset presentation and materialized NSButton enable when \(name) is modified")
         }
 
-        // 4. 四项同时改动后穿透真实 NSButton.performClick(nil)：走通 onReset -> reset() -> 共享绑定单次写回并回到禁用态
         var combined = HDRRenditionSettings()
         combined.peakLimitEV = 2.4
         combined.sdrExposureEV = -1.2
@@ -199,7 +195,6 @@ private struct FullControlsProbeView: View {
         try check(!model.controls.resetPresentation.isEnabled && !afterResetButton.isEnabled,
                   "Materialized reset NSButton returns to disabled state after reset")
 
-        // 5. 单项重置契约与拖拽保护：编辑中（isEditing: true）不触发单项重置；非编辑中仅恢复对应字段
         for (name, keyPath) in [
             ("peakLimitEV", \HDRRenditionSettings.peakLimitEV),
             ("sdrExposureEV", \.sdrExposureEV),
@@ -222,7 +217,6 @@ private struct FullControlsProbeView: View {
                       "Single rendition reset keeps sibling fields intact for \(name)")
         }
 
-        // 6. 展开 DisclosureGroup 物化真实滑杆轨道，供后续双击/拖拽行为回归使用
         let expandedModel = RenditionResetHostModel()
         expandedModel.initiallyExpanded = true
         expandedModel.settings = combined
@@ -239,7 +233,6 @@ private struct FullControlsProbeView: View {
         try check(trackViews.count == 4,
                   "Expanded HDRRenditionControls materializes four slider track controls (tracks=\(trackViews.count))")
 
-        // 7. 行为回归：真实鼠标双击滑杆轨道恢复默认且吞掉单击坐标跳变，拖拽保护保持完整
         expandedModel.voiceOverOverride = false
         expandedModel.settings = combined
         expandedModel.writes = 0
@@ -282,7 +275,6 @@ private struct FullControlsProbeView: View {
         try check(expandedModel.settings.peakLimitEV > 3.0 && expandedModel.editingLog == [true, false],
                   "Dragging peakLimit slider track updates value smoothly and brackets editing state")
 
-        // Intentional single-click on track commits cleanly once doubleClickInterval elapses
         expandedModel.voiceOverOverride = false
         expandedModel.settings = HDRRenditionSettings()
         expandedModel.writes = 0
@@ -295,7 +287,6 @@ private struct FullControlsProbeView: View {
         try check(expandedModel.settings.peakLimitEV > 3.5 && expandedModel.writes == 1 && expandedModel.editingLog == [true, false],
                   "Single-clicking peakLimit slider track seeks to clicked coordinate after doubleClickInterval")
 
-        // 8. 查找 micro-drag 空窗：第 1 击 3pt 微滑 + 第 2 击不得拆两条历史记录（只写 1 次并回 0）；真实 >= 8pt 拖拽后紧接点击不得误重置
         expandedModel.settings = combined
         expandedModel.writes = 0
         expandedModel.editingLog = []

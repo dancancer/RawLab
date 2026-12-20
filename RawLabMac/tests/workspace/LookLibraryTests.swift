@@ -176,7 +176,6 @@ struct LookLibraryTests {
         rejects("corrupt registry is reported rather than replaced with empty state") { _ = try LookLibrary(directory: brokenDirectory) }
         check(try Data(contentsOf: brokenRegistry) == brokenBytes, "corrupt registry remains available for recovery")
 
-        // P2-16 “1 坏 + 2 好”：单条目损坏只降级这一条，原文保留并可精确删除。
         let mixedDirectory = root.appendingPathComponent("mixed-looks", isDirectory: true)
         try manager.createDirectory(at: mixedDirectory, withIntermediateDirectories: true)
         let mixed = try LookLibrary(directory: mixedDirectory)
@@ -205,7 +204,6 @@ struct LookLibraryTests {
               "bad look can be removed and the library keeps the readable looks")
         rejects("already removed bad look needs a fresh confirmation") { try reloadedMixed.remove(badRecord) }
 
-        // 真实 UserLook 持久化使用 camelCase "fileName"（JSONSerialization 编码坏条目）及 fileName=nil 场景。
         let camelID = UUID().uuidString
         let camelFile = mixedDirectory.appendingPathComponent("\(camelID).rlook")
         try Data("future camel look".utf8).write(to: camelFile)
@@ -234,7 +232,6 @@ struct LookLibraryTests {
         check(camelReloaded.unreadableLooks.isEmpty && camelReloaded.looks.map(\.id) == [keepNative.id, keepCube.id],
               "removing fileName=nil bad entry leaves healthy looks intact")
 
-        // 红锚点 B3：坏条目的 file_name 可能恰好指向存活文件——删除前须校验安全路径与文件归属。
         let ownershipDirectory = root.appendingPathComponent("ownership-looks", isDirectory: true)
         try manager.createDirectory(at: ownershipDirectory, withIntermediateDirectories: true)
         let ownership = try LookLibrary(directory: ownershipDirectory)
@@ -243,9 +240,6 @@ struct LookLibraryTests {
         let owned = try ownership.importLook(from: ownedSource)
         let orphanName = "11111111-2222-3333-4444-555555555555.cube"
         try Data("orphan".utf8).write(to: ownershipDirectory.appendingPathComponent(orphanName))
-        // r2 红锚点 B3/S5：APFS 默认大小写不敏感——坏条目 file_name 的大小写变体指向同一实体
-        // 文件，归属判重必须折叠大小写（Windows #314 同用 OrdinalIgnoreCase）；共享文件只在
-        // 最后一条引用删除后清理；非 UUID 遗留名、同名目录与 registry 自身不得被顺带删除。
         let sharedName = "9f1e2d3c-4b5a-4678-9abc-def012345678.cube"
         let dirName = "5a4b3c2d-1e6f-4789-abcd-ef0123456789.cube"
         try Data("shared".utf8).write(to: ownershipDirectory.appendingPathComponent(sharedName))
@@ -338,8 +332,6 @@ struct LookLibraryTests {
         check(afterCommit.looks.isEmpty && !manager.fileExists(atPath: stagedRemoval.path), "restart finishes a removal whose registry commit already succeeded")
         check(manager.fileExists(atPath: unrelated.path), "removal recovery ignores files without a managed UUID")
 
-        // r2 红锚点 B3：大小写不敏感卷上 `.remove-<小写id>.cube` 属于存活条目 `<大写id>.cube`，
-        // 重启必须恢复而非按「无主」删除。
         let caseDirectory = root.appendingPathComponent("recovery-case", isDirectory: true)
         let caseRecovering = try LookLibrary(directory: caseDirectory)
         let caseLook = try caseRecovering.importLook(from: native)
@@ -387,7 +379,6 @@ struct LookLibraryTests {
         rejects("failed DCP index installation rolls back converted bytes") { _ = try rollback.importLook(from: dcpSource) }
         check(try manager.contentsOfDirectory(atPath: rollbackDirectory.path) == ["registry.json"], "DCP index failure leaves no converted file behind")
 
-        // XMP Enhanced Profile confirmed import & preserved .cube guard
         let xmpSource = root.appendingPathComponent("EnhancedLook.xmp")
         let xmpHeader = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\" crs:Name=\"Test XMP\"/></rdf:RDF></x:xmpmeta>"
         try xmpHeader.write(to: xmpSource, atomically: true, encoding: .utf8)

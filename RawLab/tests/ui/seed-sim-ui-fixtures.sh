@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# Seed the simulator fixtures the EditorUITests / EditorV4UITests suites expect:
-#   - Photos library: the named DJI DNG (importPhoto taps it in the system picker)
-#   - Files local storage Downloads: the same DNG (importRAWFile) plus a small
-#     RawLabFilesFixture.png raster (EditorV4 testFilesPicker…)
-# Prerequisite: the Files app must have opened at least once so the LocalStorage
-# AppGroup exists; this script launches com.apple.DocumentsApp to materialize it.
-# Usage: IOS_SIMULATOR_UDID=<udid> bash RawLab/tests/ui/seed-sim-ui-fixtures.sh
 set -euo pipefail
 repo_root="$(cd "$(dirname "$0")/../../.." && pwd)"
 udid="${IOS_SIMULATOR_UDID:-$(xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}' | head -1)}"
@@ -16,7 +9,6 @@ if [ -z "${RAWLAB_TEST_RAW:-}" ] && [ ! -f "$raw" ] && [ -f "$repo_root/scripts/
 fi
 [ -f "$raw" ] || { echo "Missing RAW fixture: $raw" >&2; exit 1; }
 
-# The Files picker needs the Files app to have materialized its local storage once.
 python3 - "$udid" "$raw" <<'PY'
 import plistlib, shutil, struct, subprocess, sys, time, uuid, zlib
 from pathlib import Path
@@ -66,7 +58,6 @@ if downloads is None:
 downloads.mkdir(parents=True, exist_ok=True)
 shutil.copyfile(raw, downloads / raw.name)
 
-# Minimal valid 2x2 PNG raster so the Files picker always finds the named fixture.
 def chunk(tag, body):
     return struct.pack('>I', len(body)) + tag + body + struct.pack('>I', zlib.crc32(tag + body) & 0xffffffff)
 rows = zlib.compress(b''.join(b'\x00' + bytes([80 + 40 * x, 120, 200 - 40 * x]) * 2 for x in range(2)))
@@ -76,7 +67,6 @@ rows = zlib.compress(b''.join(b'\x00' + bytes([80 + 40 * x, 120, 200 - 40 * x]) 
 print(f'Seeded Files Downloads: {downloads}')
 PY
 
-# Photos-library seed for the system picker (importPhoto ranks the named DNG first).
 if [ "${RAWLAB_SKIP_PHOTOS_SEED:-0}" != "1" ]; then
     xcrun simctl addmedia "$udid" "$raw"
     echo "Seeded Photos library: $raw"

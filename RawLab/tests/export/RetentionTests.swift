@@ -1,8 +1,6 @@
 import RawLabKit
 import Foundation
 
-// Q6 保留策略（批量产物 30 天/100 条，双条件先到先清）的独立模型测试。
-// 运行：bash RawLab/tests/export/retention.sh
 @main struct RetentionTests {
     static func check(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         guard condition() else { throw NSError(domain: "RetentionTests", code: 1,
@@ -19,8 +17,6 @@ import Foundation
         try exportEvidenceRegistry()
     }
 
-    // Q6（B1）：导出证据账本——只有真实外部出口成功后登记；持久、幂等；
-    // 「打开过」（不登记）不构成证据；账本读不出来时返回空集（宁漏删）。
     private static func exportEvidenceRegistry() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-evidence-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -40,7 +36,6 @@ import Foundation
         try check(ExportEvidenceStore(url: file).exportedContentIdentifiers()
                       == [String(repeating: "a", count: 64), String(repeating: "b", count: 64)],
                   "Later exports append without dropping or duplicating earlier evidence")
-        // 账本目录不可建：登记留在内存（宁漏登记），下一次成功落盘继续携带。
         let blockedParent = root.appendingPathComponent("blocked")
         try Data("x".utf8).write(to: blockedParent)
         let blocked = ExportEvidenceStore(url: blockedParent.appendingPathComponent("ExportEvidence.json"))
@@ -50,8 +45,6 @@ import Foundation
         try Data("{ hal".utf8).write(to: file, options: .atomic)
         try check(ExportEvidenceStore(url: file).exportedContentIdentifiers().isEmpty,
                   "An unreadable ledger yields no evidence, so cleanup only under-deletes")
-        // 渲染型 DNG：渲染落沙盒不算导出，picker 确认后才按行记账（红锚：saveJournal
-        // 无条件登记时，取消另存的行也已入账）。
         let pickerURL = URL(fileURLWithPath: "/tmp/rendered.dng")
         let candidates = [
             ExportEvidenceStore.EvidenceCandidate(contentIdentifier: String(repeating: "d", count: 64),
@@ -102,7 +95,6 @@ import Foundation
         }
     }
 
-    // 31 天删、30 天留：双条件之一按天数，恰好 30 天（边界内）保留。
     private static func batchArtifactAgeBoundary() throws {
         let fixture = try Fixture("age")
         let now = Date(timeIntervalSince1970: 1_700_000_000)
@@ -118,7 +110,6 @@ import Foundation
                   "Journal records follow the same 30-day line with a one-day margin")
     }
 
-    // 101 条时最旧删、100 条不动：双条件之二按条数，按时间排序保留最近 100 条。
     private static func batchArtifactCountBoundary() throws {
         let fixture = try Fixture("count")
         let now = Date(timeIntervalSince1970: 1_700_000_000)
@@ -137,8 +128,6 @@ import Foundation
         try check(reclaimed == 0, "Exactly 100 entries remain untouched")
     }
 
-    // 一个任务条目 = Exports/<uuid> 目录 + journal <uuid>.json（含 <uuid>/inputs 输入副本）。
-    // 同一 id 同进同退；已关闭任务留下的独立产物目录也能被独立清退。
     private static func batchArtifactGroupedEntry() throws {
         let fixture = try Fixture("group")
         let now = Date(timeIntervalSince1970: 1_700_000_000)
@@ -161,7 +150,6 @@ import Foundation
         try check(FileManager.default.fileExists(atPath: sidecar.path), "Non-UUID files in the journal root are never swept")
     }
 
-    // 先到先清：条目数未满 100 时天数条件独立生效；两条件互不等待。
     private static func batchArtifactBothConditions() throws {
         let fixture = try Fixture("both")
         let now = Date(timeIntervalSince1970: 1_700_000_000)
@@ -173,8 +161,6 @@ import Foundation
                   "Ten 35-day-old artifacts are reclaimed below the count cap while fresh entries stay")
     }
 
-    // 回归：真实渲染型 DNG 导出先建 Exports/<uuid>/（定格 creationDate），随后写入 .dng 推进目录 modificationDate > creationDate，
-    // discard 删除 journal 后仅留独立产物目录；超过 30 天后仍能被回收（撤掉按 part 快照 mtime 复核必红）。
     private static func batchArtifactReclaimsPopulatedStandaloneExport() throws {
         let fixture = try Fixture("populated-export")
         defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -196,8 +182,6 @@ import Foundation
                   "A populated standalone export directory with mtime > ctime is reclaimed after 30 days")
     }
 
-    // 竞态回归：后台清扫尚未结束时，首屏恢复同 ID 任务（原子重写 journal + 写入 inputs，或标记为活跃保护），
-    // 清扫结束后该任务的 journal 与 inputs 仍存在（撤掉删除前复核必红）。
     private static func batchArtifactSkipsRecoveredJobDuringSweep() throws {
         let fixture = try Fixture("race")
         defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -247,8 +231,6 @@ import Foundation
         }
 
         enteredRace.wait()
-        // 模拟清扫期间恢复同 ID 任务：resumedID 原子重写 journal 并写入新 input；
-        // protectedID 走未重写 journal 的直接恢复路径并登记活跃保护。
         try Data("{\"resumed\":true}".utf8).write(to: resumedJournal, options: .atomic)
         try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: resumedJournal.path)
         let newInputFile = resumedInputs.appendingPathComponent("resumed.raw")

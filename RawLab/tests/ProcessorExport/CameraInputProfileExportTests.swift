@@ -82,7 +82,6 @@ extension ProcessorExportTests {
         check(listed.contains { $0.sha256 == installed.settings.sha256 },
               "iOS listImportedProfiles returns installed DCP")
 
-        // Mismatched camera model is rejected
         let wrongDcp = tmpDir.appendingPathComponent("wrong.dcp")
         try makeSyntheticDcp(cameraModel: "Other Camera Model", profileName: "Wrong",
                              cm1: [1, 0, 0, 0, 1, 0, 0, 0, 1]).write(to: wrongDcp)
@@ -94,7 +93,6 @@ extension ProcessorExportTests {
         }
         check(mismatchRejected, "iOS mismatched camera model DCP rejected with cameraModelMismatch")
 
-        // Active DCP alters rendered pixels vs embedded matrix
         let processor = Sony2FujiProcessor(gpuMode: SONY2FUJI_GPU_OFF, inputProfileDirectory: storeDir)
         var baseSettings = RawSettings.default
         baseSettings.processing = .v4
@@ -105,7 +103,6 @@ extension ProcessorExportTests {
         check(baseResult.buffer.data != dcpResult.buffer.data,
               "iOS active non-identity DCP alters rendered pixels vs embedded matrix")
 
-        // Overwrite protection rejects exportPNG & exportDNG targeting the managed DCP file
         let storedURL = try CameraInputProfileStore.verifiedURL(for: installed.settings, in: storeDir)
         var pngOverwriteRejected = false
         do {
@@ -127,7 +124,6 @@ extension ProcessorExportTests {
         }
         check(dngOverwriteRejected, "iOS exportDNG rejects overwriting managed DCP asset")
 
-        // Tampered DCP is rejected with hashMismatch on export, degrades cleanly on preview
         try Data("tampered-dcp-bytes".utf8).write(to: storedURL, options: .atomic)
         let degradedOnTamper = try processor.processRaw(url: bayerDng, settings: dcpSettings, previewLongEdge: 64, lutURL: nil)
         check(degradedOnTamper.buffer.data == baseResult.buffer.data,
@@ -140,7 +136,6 @@ extension ProcessorExportTests {
         }
         check(tamperExportRejected, "iOS tampered DCP hard-fails full RAW export")
 
-        // Missing DCP degrades cleanly in preview, hard-fails full export, exportPNG, exportDNG
         var missingSettings = RawSettings.default
         missingSettings.processing = .v4
         missingSettings.inputProfile = CameraInputProfileSettings(

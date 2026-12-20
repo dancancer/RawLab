@@ -32,7 +32,6 @@ private func check(_ value: @autoclosure () -> Bool, _ message: String) {
               "Lens correction invalidates prepared scene RGB")
         let editor = EditorModel(lookDirectory: root.appendingPathComponent("looks"),
             editDirectory: root.appendingPathComponent("edits"), batchDirectory: root.appendingPathComponent("batch"))
-        // 隔离任务发布逻辑；真实 native preview/export 在下方独立验证。
         editor.debounceTimer?.cancel(); editor.debounceTimer = nil
         editor.file = first
         var started = 0

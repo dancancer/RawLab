@@ -37,7 +37,6 @@ struct ExportMetadataTests {
         return count
     }
 
-    /// 全部 IDAT chunk 的载荷拼接：chunk 拼接路径必须逐字节保留，重压缩路径必然改变它。
     static func idatPayload(_ url: URL) throws -> Data {
         let data = try Data(contentsOf: url)
         var payload = Data(), offset = 8
@@ -148,13 +147,11 @@ struct ExportMetadataTests {
             check(pixels(destination) == before && decoded(destination).bitsPerComponent == bits,
                   "\(suffix) metadata attachment preserves decoded pixels and bit depth")
             if suffix == "png" {
-                // 性能契约：PNG 补写走 eXIf chunk 拼接——零像素解码/重压缩；撤修复回退重编码必红。
                 check(ExportMetadata.pngExifSpliceCount == splicesBefore + 1 &&
                       ExportMetadata.pngPixelReencodeCount == reencodesBefore,
                       "png metadata attachment splices one eXIf chunk without any pixel re-encode")
                 check(try idatPayload(destination) == idatBefore,
                       "png IDAT pixel stream survives metadata attachment byte-for-byte")
-                // 幂等：重复补写只替换既有 eXIf，不产生第二个，也不触碰 IDAT。
                 try ExportMetadata.preserve(from: original, in: destination)
                 check(try countPNGChunks(destination, "eXIf") == 1 &&
                       idatPayload(destination) == idatBefore,
@@ -239,20 +236,17 @@ struct ExportMetadataTests {
             let leftovers = dirEntries.filter { $0.hasPrefix(".rawlab-") }
             check(leftovers.isEmpty, "\(suffix) no .rawlab-* staging files remain in destination directory after failure")
 
-            // 成功导出路径：补写元数据成功时原子替换目标文件，旧字节更新且同目录无暂存残留
             engine.metadataPreserver = { source, destination, fallback in
                 try ExportMetadata.preserve(from: source, in: destination, fallbackSourceProperties: fallback)
             }
             _ = try engine.render(sourceImage, settings: Adjustments(), lut: nil, edge: nil, output: targetURL)
             let updatedBytes = try Data(contentsOf: targetURL)
             check(updatedBytes != oldBytes && !updatedBytes.isEmpty, "\(suffix) target file is updated when export succeeds")
-            // 源片 3×2、EXIF 方向 6：成片像素转正为 2×3，EXIF 尺寸描述转正后的成片
             verifyCapture(properties(targetURL), orientation: 1, width: 2, height: 3)
             let successEntries = try FileManager.default.contentsOfDirectory(atPath: stagingDir.path)
             let successLeftovers = successEntries.filter { $0.hasPrefix(".rawlab-") }
             check(successLeftovers.isEmpty, "\(suffix) no .rawlab-* staging files remain after successful export")
 
-            // 目标文件原本不存在时元数据注入失败：目标文件不被创建，且无暂存残留
             let nonExistentTarget = stagingDir.appendingPathComponent("non-existent-target.\(suffix)")
             engine.metadataPreserver = { _, _, _ in
                 throw InjectedPreserveFailure()
@@ -269,7 +263,6 @@ struct ExportMetadataTests {
             let nonExistentLeftovers = nonExistentEntries.filter { $0.hasPrefix(".rawlab-") }
             check(nonExistentLeftovers.isEmpty, "\(suffix) no .rawlab-* staging files remain after failed non-existent target export")
 
-            // Should-3 锚点：rename 发布覆盖已存在普通文件时保留目标 POSIX 权限位（对齐 #242/#261 核心契约）
             engine.metadataPreserver = { source, destination, fallback in
                 try ExportMetadata.preserve(from: source, in: destination, fallbackSourceProperties: fallback)
             }
@@ -281,7 +274,6 @@ struct ExportMetadataTests {
             check(privateMode.map { $0.int32Value & 0o777 } == 0o600,
                   "\(suffix) publishing over a 0600 target keeps its POSIX permission bits")
 
-            // Should-3 锚点：目标为指向无关文件的符号链接时替换链接本身，不跟随写穿
             let linkBehind = stagingDir.appendingPathComponent("behind-link.\(suffix)")
             let linkBehindBytes = Data("LINK_BEHIND_BEFORE_EXPORT".utf8)
             try linkBehindBytes.write(to: linkBehind)
@@ -294,7 +286,6 @@ struct ExportMetadataTests {
             check(lstat(symlinkTarget.path, &symlinkInfo) == 0 && (symlinkInfo.st_mode & S_IFMT) == S_IFREG,
                   "\(suffix) export replaces the symlink itself instead of failing")
 
-            // Should-3 锚点：悬空符号链接不再触发 moveItem 已存在冲突（旧 fileExists 分支缺陷）
             let danglingTarget = stagingDir.appendingPathComponent("dangling-target.\(suffix)")
             try FileManager.default.createSymbolicLink(at: danglingTarget,
                                                        withDestinationURL: stagingDir.appendingPathComponent("missing-behind.\(suffix)"))
@@ -303,7 +294,6 @@ struct ExportMetadataTests {
             check(lstat(danglingTarget.path, &danglingInfo) == 0 && (danglingInfo.st_mode & S_IFMT) == S_IFREG,
                   "\(suffix) dangling symlink target publishes as a regular file")
 
-            // Note-5 锚点：替换发布失败（目标是已存在目录）时报既有 outputIO 错误且无 .rawlab-* 残留
             let occupiedDir = stagingDir.appendingPathComponent("occupied-dir.\(suffix)")
             try FileManager.default.createDirectory(at: occupiedDir, withIntermediateDirectories: false)
             var publishFailed = false
@@ -320,8 +310,6 @@ struct ExportMetadataTests {
                   "\(suffix) no .rawlab-* staging files remain after publish failure")
         }
 
-        // Must-1 锚点：目标已存在且与原片是同一文件（含硬链接别名）时，导出被覆盖保护拒绝，
-        // 绝不静默替换损毁原片（暂存重定向不得击穿核心的「不能覆盖原始文件」语义）。
         let engine = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
         let sourceBytes = try Data(contentsOf: sourceImage)
         for (label, output) in [("same file", sourceImage),
@@ -358,7 +346,6 @@ struct ExportMetadataTests {
         } else {
             print("SKIP: set RAWLAB_TEST_METADATA_RAW to verify an extensionless RAW with unreadable ImageIO metadata")
         }
-        // 防空跑：缺样片是显式失败而不是 exit 0 的静默 SKIP（docs/process/ci.md：SKIP 记为门禁失败）。
         let raw = ProcessInfo.processInfo.environment["RAWLAB_TEST_RAW"].map { URL(fileURLWithPath: $0) } ??
             root.appendingPathComponent("lutools/examples/DSC06251.ARW")
         guard FileManager.default.fileExists(atPath: raw.path) else {
@@ -439,7 +426,6 @@ struct ExportMetadataTests {
     }
 
     static func tiffAndWideGamutChecks(raw: URL, originalEXIF: [CFString: Any], output: URL) throws {
-        // 16-bit TIFF (Deflate + LZW) skips metadataPreserver and retains EXIF/ICC from lutools
         let guardedEngine = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
         guardedEngine.metadataPreserver = { _, _, _ in
             throw InjectedPreserveFailure()
@@ -465,7 +451,6 @@ struct ExportMetadataTests {
             check(img.colorSpace?.name != CGColorSpace.sRGB, "\(name) embeds non-sRGB ICC profile")
         }
 
-        // Wide-gamut JPEG & PNG preserve ICC profile from lutools & mark EXIF ColorSpace 65535
         let engine = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
         for (space, tagName) in [(ExportColorSpace.displayP3, "p3"),
                                 (ExportColorSpace.adobeRGB, "adobe"),

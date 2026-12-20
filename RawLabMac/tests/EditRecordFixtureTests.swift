@@ -1,8 +1,6 @@
 import RawLabKit
 import Foundation
 
-/// P2-01 (S1): macOS 消费共享持久化编辑记录 fixture `Shared/fixtures/edit-records-v1.json`。
-/// 登记当前真行为差异前先跑红锚；不静默修改实现或压低 fixture 期望以迎合现实现状。
 struct EditRecordDivergence {
     let ledgerId: String
     let reason: String
@@ -42,7 +40,6 @@ private func approx(_ a: Double, _ b: Double, tol: Double = 1e-4) -> Bool {
     abs(a - b) <= tol
 }
 
-// Divergence ledger (populated ONLY after observing red anchors)
 private let maxKnownEditRecordDivergences = 0
 
 private let knownEditRecordDivergences: [String: EditRecordDivergence] = [:]
@@ -992,7 +989,6 @@ struct Harness {
             }
         }
 
-        // 1. Roundtrip records
         for rec in recordsList {
             let id = rec["id"] as! String
             let scenarioID = "roundtrip:\(id)"
@@ -1021,7 +1017,6 @@ struct Harness {
             }
         }
 
-        // 2. X1 Unknown field scenarios (Two-Tier)
         let unknownList = fixture["unknown_field_scenarios"] as! [[String: Any]]
         for sc in unknownList {
             let id = sc["id"] as! String
@@ -1091,7 +1086,6 @@ struct Harness {
             }
         }
 
-        // 3. Cross-version compatibility scenarios
         let compatList = fixture["compatibility_scenarios"] as! [[String: Any]]
         for sc in compatList {
             let id = sc["id"] as! String
@@ -1297,7 +1291,6 @@ struct Harness {
             }
         }
 
-        // 4. Boundary rejection scenarios
         let boundaryList = fixture["boundary_scenarios"] as! [[String: Any]]
         for sc in boundaryList {
             let id = sc["id"] as! String
@@ -1377,15 +1370,12 @@ struct Harness {
             }
         }
 
-        // 5. 写后缓存自 refresh（H-03 镜像 iOS #398）：写成功用换 inode 后的新指纹原地更新条目，
-        //    写失败仍自废。红锚：撤修复（写后整体 invalidate）→ 写后紧接读的磁盘读次数 +2 而非 +1，必红。
         do {
             let (refreshStore, refreshDir, _) = try makeStore(tempRoot: tempRoot, name: "cache-refresh")
             let refreshURL = try touchPhoto(tempRoot, name: "cache-refresh.DNG")
             let refreshState = MacPhotoEditState(settings: Adjustments(), filmID: "")
             try refreshStore.save(refreshURL, state: refreshState)
             _ = try refreshStore.state(for: refreshURL)
-            // save 对相同 state 跳过写盘：红锚必须用变化的 state 才能触发一次真实写。
             var changedAdjustments = Adjustments()
             changedAdjustments.exposureMode = .sensor
             changedAdjustments.exposure = 0.25

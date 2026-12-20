@@ -13,5 +13,4 @@ rawlab_mac_swiftc "${RAWLABNATIVE_SWIFTC_FLAGS[@]}" -parse-as-library -O \
     -framework Metal -o "$OUT/look-library"
 "$OUT/look-library"
 
-# 同时验证 UI 使用的编辑器状态和持久化删除链路。
 bash "$ROOT/RawLabMac/tests/workspace/look-import-model.sh"

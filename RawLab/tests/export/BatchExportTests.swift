@@ -1,7 +1,6 @@
 import RawLabKit
 import Foundation
 
-// 独立模型不加载原生资源；相机配置资产由 hdr-batch 原生测试覆盖。
 enum HDRCameraProfileAssetStore {
     @discardableResult static func url(for profile: HDRCameraProfile) throws -> URL { fatalError("unexpected native camera profile") }
 }
@@ -21,7 +20,6 @@ struct BatchExportTests {
         print("PASS: \(message)")
     }
 
-    // 调整摘要：每个参数只列一次，名称沿用编辑器，数值格式随界面语言（德语用逗号）
     static func checkSettingsSummary() {
         UserDefaults.standard.register(defaults: [L10n.preferenceKey: "de"])
         defer { UserDefaults.standard.register(defaults: [L10n.preferenceKey: "system"]) }
@@ -43,7 +41,6 @@ struct BatchExportTests {
         let curveRows = BatchSettingsSummary.details(settings)
         check(curveRows.contains { $0.value == "0,25 → 0,46" }, "Batch curve summary limits localized coordinates to two decimals")
         check(settings.curveSettings.points[1].x == 0.25123456789, "Formatting a summary preserves curve precision")
-        // 目录里"关闭"是关闭按钮（Close / Schließen），关着的开关要用"停用"（Off / Aus），与 Mac 一致
         check(value("降噪") == L10n.text("停用") && value("畸变矫正") == L10n.text("停用"),
               "switched-off settings read Off rather than the Close button's label")
         var hdr=RawSettings.default; hdr.exposure = -2; hdr.hdr=HDRSettings(); hdr.hdr?.exposure=1
@@ -398,7 +395,6 @@ struct BatchExportTests {
             },
             write: { file, name, _, checkpoint in
                 try BatchFileWriter.write(file: file, outputName: name, jobID: job.id) { identifier in
-                    // 让真实 checkpoint 写入失败，同时允许后续中断状态保存成功。
                     try FileManager.default.moveItem(at: journalDirectory, to: parkedDirectory)
                     defer { try! FileManager.default.moveItem(at: parkedDirectory, to: journalDirectory) }
                     try checkpoint(identifier)
@@ -618,12 +614,10 @@ private func checkCorruptJobIsolation(_ root: URL) throws {
     validJob.status = .failed
     try journal.save(validJob)
 
-    // Write a truncated/garbled job file
     let corruptID = UUID()
     let corruptFile = journal.directory.appendingPathComponent("\(corruptID.uuidString).json")
     try Data("{\"id\": \"corrupt\", \"version\": truncated...".utf8).write(to: corruptFile)
 
-    // pendingJobs() must still return valid job, isolate the corrupt file, and not fail
     let pending = try journal.pendingJobs()
     BatchExportTests.check(pending.count == 1 && pending.first?.id == validJob.id,
                            "pendingJobs isolates corrupt job and returns valid job")
@@ -634,7 +628,6 @@ private func checkCorruptJobIsolation(_ root: URL) throws {
     BatchExportTests.check(quarantinedFiles.count == 1,
                            "corrupt job file quarantined with timestamp")
 
-    // Subsequent save must succeed
     var nextJob = BatchExportJob(id: UUID(), source: source,
                                  targets: [BatchTarget(identity: identity, sourceURL: input, displayName: "isolation-source.ARW")],
                                  outputFormat: .jpeg, longEdge: 2048)
@@ -644,8 +637,6 @@ private func checkCorruptJobIsolation(_ root: URL) throws {
     BatchExportTests.check(reloaded.count == 2,
                            "subsequent save succeeds after corrupt job isolation")
 
-    // The corrupt journal must be isolated even when no scan moved it out of the way first:
-    // save with the SAME id goes through load(id:) → quarantine → atomic overwrite.
     let sameID = UUID()
     try Data("{\"id\": \"half-written\", \"targets\": [truncated".utf8).write(
         to: journal.directory.appendingPathComponent("\(sameID.uuidString).json"))
@@ -662,7 +653,6 @@ private func checkCorruptJobIsolation(_ root: URL) throws {
     BatchExportTests.check(sameIDReloaded == sameIDJob,
                            "save overwrites the isolated corrupt journal with the new record")
 
-    // A quarantine rename failure must not be swallowed into a silent overwrite of the corrupt record.
     let lockedStore = try BatchJournalStore(directory: root.appendingPathComponent("corrupt-isolation-locked", isDirectory: true))
     let stuckID = UUID()
     let stuckFile = lockedStore.directory.appendingPathComponent("\(stuckID.uuidString).json")
@@ -683,7 +673,6 @@ private func checkCorruptJobIsolation(_ root: URL) throws {
     BatchExportTests.check(renameFailureSurfaced && stuckStillActive,
                            "pendingJobs reports quarantine rename failures instead of leaving the corrupt record to be overwritten")
 
-    // A good but unreadable record (0o000) must surface the read I/O instead of being quarantined and overwritten.
     let unreadableStore = try BatchJournalStore(directory: root.appendingPathComponent("corrupt-isolation-unreadable", isDirectory: true))
     var healthyJob = BatchExportJob(id: UUID(), source: source,
                                     targets: [BatchTarget(identity: identity, sourceURL: input, displayName: "isolation-source.ARW")],
@@ -732,7 +721,6 @@ private func checkJournalWriteAmplification(_ root: URL) throws {
     }
     let record = journal.directory.appendingPathComponent("\(id.uuidString).json")
 
-    // 稳态写入：每任务首写整读一次，之后靠本进程 APFS stat 指纹（dev+ino+size+mtime_ns+ctime_ns）跳过整读回（撤跳过逻辑必红）。
     try journal.save(job(3000))
     try journal.save(job(2048))
     try journal.save(job(1024))
@@ -740,10 +728,7 @@ private func checkJournalWriteAmplification(_ root: URL) throws {
     let newest = try journal.load(id: id)?.longEdge
     BatchExportTests.check(newest == 1024, "skipped re-reads still persist the newest job")
 
-    // 外部改动检测：**同字节长度**、无 sleep 的未来版本覆写必须触发重读并 fail-closed，不得被静默覆盖
-    // （同 inode 原地等长覆写让 size-only 指纹失效，只能靠 mtime_ns/ctime_ns 纳秒变化识别；整读回都去掉必红）。
     let beforeBytes = try Data(contentsOf: record)
-    // 顶层键按 sortedKeys 排序后 "version" 位于最后一个 `"version":` 出现处（source/targets 内嵌 version 都在其前）。
     let marker = [UInt8]("\"version\":".utf8)
     let bytes = [UInt8](beforeBytes)
     var matchAt = -1
@@ -768,10 +753,8 @@ private func checkJournalWriteAmplification(_ root: URL) throws {
     BatchExportTests.check(rejected && untouchedBytes == futureBytes && journal.diskReloads == 2,
                            "an externally replaced future-version journal triggers exactly one reload and fails closed")
 
-    // 回归：写入中途被杀留下完整旧文件与游离 tmp → 重启 load 仍整份恢复（processing→pending、running→interrupted）不误判损坏。
     var crashed = job(2048, status: .running)
     crashed.targets[0].status = .processing
-    // 上一段拒绝后磁盘仍是未来版本外壳；先把"进程被杀前最后一次成功写出的完整旧文件"放回盘上。
     try JSONEncoder().encode(crashed).write(to: record)
     try journal.save(crashed)
     try Data("stray".utf8).write(to: journal.directory.appendingPathComponent("\(id.uuidString).json.tmp-stray"))
@@ -808,8 +791,6 @@ private func checkFutureJournalRefusesQuarantine(_ root: URL) throws {
         return try JSONSerialization.data(withJSONObject: object)
     }
 
-    // A good record written by a newer build (unknown higher journal version) must throw,
-    // stay on its active path, and block save — never be renamed away as corrupt.
     try rewritten { $0["version"] = 99 }.write(to: record)
     var pendingRejected = false
     do { _ = try journal.pendingJobs() } catch { pendingRejected = true }
@@ -824,7 +805,6 @@ private func checkFutureJournalRefusesQuarantine(_ root: URL) throws {
     let untouched = try JSONSerialization.jsonObject(with: Data(contentsOf: record)) as? [String: Any]
     BatchExportTests.check((untouched?["version"] as? Int) == 99, "rejected save leaves the future record untouched")
 
-    // Deeper path: a future processing identity inside source.settings must be recognized as future too.
     try rewritten { object in
         var sourceObject = object["source"] as? [String: Any] ?? [:]
         var settings = sourceObject["settings"] as? [String: Any] ?? [:]
@@ -837,8 +817,6 @@ private func checkFutureJournalRefusesQuarantine(_ root: URL) throws {
     BatchExportTests.check(deepRejected && FileManager.default.fileExists(atPath: record.path),
                            "load refuses to quarantine a journal with a future processing version")
 
-    // v9/v10 HDR settings (hasV2Extensions) are supported: a corrupted v9/v10 journal must quarantine,
-    // while v10+ hdr_processing_version or v11+ record_version must fail-closed without quarantine.
     var v9HDR = HDRSettings()
     v9HDR.colorSettings.grading.blending = 75
     BatchExportTests.check(v9HDR.processingVersion == 9 && v9HDR.recordVersion == 10,
@@ -1102,7 +1080,6 @@ private func checkTiffAndWideGamutBatchModel(root: URL, source: BatchSourceSnaps
         "ExportColorSpace.available gates wide gamut by HDR and format capability"
     )
 
-    // Verify Info.plist declares public.tiff and tif/tiff extensions for document export/import consistency.
     let plistURL = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
         .deletingLastPathComponent()
@@ -1118,7 +1095,6 @@ private func checkTiffAndWideGamutBatchModel(root: URL, source: BatchSourceSnaps
         "iOS Info.plist declares public.tiff and .tif/.tiff extensions"
     )
 
-    // Verify ExportMetadata.preserve skips .tif/.tiff without touching bytes or failing on non-ImageIO payload.
     let fakeTif = root.appendingPathComponent("skip-metadata.tif")
     let fakeSrc = root.appendingPathComponent("skip-source.ARW")
     let fakeBytes = Data("II*\0fake-tiff-bytes".utf8)
@@ -1129,7 +1105,6 @@ private func checkTiffAndWideGamutBatchModel(root: URL, source: BatchSourceSnaps
     try BatchExportTests.require(afterTifBytes == fakeBytes,
                                  "ExportMetadata.preserve skips .tif files without modifying bytes")
 
-    // Verify BatchExportJob + BatchJournalStore round-trips tiff_compression and color_space.
     let tiffJournal = try BatchJournalStore(directory: root.appendingPathComponent("tiff-wide-journal", isDirectory: true))
     let tiffJob = BatchExportJob(
         source: source,
@@ -1156,7 +1131,6 @@ private func checkTiffAndWideGamutBatchModel(root: URL, source: BatchSourceSnaps
         "16-bit TIFF LZW + Display P3 batch job round-trips through iOS BatchJournalStore"
     )
 
-    // Verify wide-gamut JPEG job round-trip and per-target frozen mismatch rejection.
     let wideJpegJob = BatchExportJob(
         source: source,
         targets: [target],

@@ -72,7 +72,6 @@ import Foundation
         check(viewport.previewLongEdge(canvas: canvas, displayScale: 2, source: source, margin: 0) >= viewport.previewLongEdge(canvas: canvas, displayScale: 2, source: source), "removing margin changes only viewport demand and keeps a complete fit")
         viewport.fit(); check(viewport.focus == CGPoint(x: 0.5, y: 0.5), "fit resets photo focus")
 
-        // Lightroom zoom floor & Space/Tab helpers
         var lr = PhotoViewport()
         check(!lr.isZoomed(fitRatio: 2.5), "Fit viewport reports isZoomed == false")
         lr.zoomClampedToFit(by: 0.5, fitRatio: 2.5)
@@ -88,7 +87,6 @@ import Foundation
         check(!lr.pixelMode && lr.magnification == 1 && lr.focus == CGPoint(x: 0.5, y: 0.5) && !lr.isZoomed(fitRatio: 2.5),
               "zooming out past Fit snaps cleanly to Fit and recenters focus")
 
-        // Small image (actualToFitRatio < 1) in 100% pixelMode: not panned/zoomed past canvas, and Zoom Out never enlarges to Fit
         var smallImg = PhotoViewport()
         smallImg.actualPixels(anchor: CGPoint(x: 0.8, y: 0.2))
         check(smallImg.pixelMode && abs(smallImg.effectiveZoom(fitRatio: 0.5) - 0.5) < 1e-6 && !smallImg.isZoomed(fitRatio: 0.5),
@@ -111,7 +109,6 @@ import Foundation
               abs(smallImg.effectiveZoom(fitRatio: 0.5) - 0.5) < 1e-6,
               "Zooming out further clamps at 100% native pixels without snapping up to Fit")
 
-        // Edge-clicked zoom clamps pan/focus so zoomed photos fill the canvas without empty edge bands
         var edgeZoom = PhotoViewport()
         let edgeCanvas = CGSize(width: 1200, height: 800)
         let edgeDisplayed = CGSize(width: 2400, height: 1600)
@@ -160,8 +157,6 @@ import Foundation
         check(base != MacNeutralReferenceKey(source: MacReferenceSource(file, raster: true), settings: settings, edge: 800), "input kind participates in reference identity")
         try Data([1,2]).write(to: file)
         check(identity != MacReferenceSource(file, raster: false), "same path rewritten source invalidates neutral identity")
-        // Q8 cap derivation: two worst-case (square) reference frames with masks at the cap
-        // occupy half the 512 MB exact-preview budget (RGBA8 + 32-bit mask = 8 bytes/pixel/frame).
         check(MacReferenceFramePolicy.longEdgeCap == 4096 &&
               MacReferenceFramePolicy.longEdgeCap * MacReferenceFramePolicy.longEdgeCap * 16 == 512 * 1024 * 1024 / 2,
               "the reference long-edge cap bounds two worst-case frames at half the exact-preview budget")

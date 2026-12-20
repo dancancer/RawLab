@@ -47,7 +47,6 @@ private final class TestLinearHDRImage: HDRLinearDisplayImage {
         }
         self.hdrPixels = hdr
         self.sdrPixels = sdr
-        // 统计由共享核心计算，这里只需要 Metal 内核读取的内容峰值。
         self.statistics = HDRStatistics(bins: [Double](repeating: 0, count: 256), aboveWhite: 0,
                                         headroom: contentHeadroom, pixels: width * height)
         let rgba = [UInt8](repeating: 255, count: width * height * 4)
@@ -252,12 +251,10 @@ private final class SlowRGBA16FSpy: HDRDisplayImage {
             HDRCanvasTesting.onDraw = nil
         }
 
-        // 1. Quantized headroom
         try check(HDRDisplayState.quantizedHeadroom(1.0) == 1.0, "iOS quantizedHeadroom preserves 1.0")
         try check(HDRDisplayState.quantizedHeadroom(1.002) == 1.0, "iOS quantizedHeadroom rounds 1.002 down to 1.0")
         try check(HDRDisplayState.quantizedHeadroom(1.003) == 1.005, "iOS quantizedHeadroom rounds 1.003 up to 1.005")
 
-        // 2. Host HDRCanvas in UIHostingController
         var simulatedHeadroom = 2.0
         HDRCanvasTesting.isActiveOverride = { true }
         HDRCanvasTesting.headroomOverride = { simulatedHeadroom }
@@ -287,7 +284,6 @@ private final class SlowRGBA16FSpy: HDRDisplayImage {
         pumpMain(seconds: 0.4)
         try check(mtk.drawCallCount == 0, "iOS idle HDRCanvas produces 0 draw calls over 0.4s (actual: \(mtk.drawCallCount))")
 
-        // Mode & falseColor triggers
         mtk.resetDrawCallCount()
         state.mode = .sdr
         try check(waitUntil {
@@ -305,7 +301,6 @@ private final class SlowRGBA16FSpy: HDRDisplayImage {
             return mtk.drawCallCount >= 1
         }, "iOS changing state.falseColor triggers a redraw")
 
-        // Fallback spy off-main-thread + headroom quantization
         let spy = SpyFallbackHDRImage()
         state.mode = .automatic
         state.falseColor = false
@@ -335,8 +330,6 @@ private final class SlowRGBA16FSpy: HDRDisplayImage {
             return spy.callSnapshot.count > callsBeforeJitter && mtk.drawCallCount >= 1
         }, "iOS UIScreen.brightnessDidChangeNotification with headroom change triggers re-prepare and redraw")
 
-        // Metal compute parity on iOS. Pixels and goldens come from
-        // Shared/fixtures/hdr-display-goldens-v1.json, which the core test checks bit-exact.
         let device = MTLCreateSystemDefaultDevice()!
         let goldens = try HDRDisplayGoldenSet.load("ios")
         let parityImage = try TestLinearHDRImage(width: goldens.pixelCount, height: 1, hdrValues: goldens.hdr,
@@ -359,7 +352,6 @@ private final class SlowRGBA16FSpy: HDRDisplayImage {
             }
         }
 
-        // #506 Stale-generation concurrency race (.automatic -> .sdr [blocked] -> .automatic)
         simulatedHeadroom = 2.0
         let raceState = HDRDisplayState()
         let slowSpy = SlowRGBA16FSpy()
@@ -402,7 +394,6 @@ private final class SlowRGBA16FSpy: HDRDisplayImage {
         try check(callsBeforeRelease == 2 && callsAfter == 2 && drawsBeforeRelease == 0 && drawsAfter == 0,
                   "iOS stale .sdr completion after .automatic cache hit does not overwrite or redraw (calls=\(callsBeforeRelease)->\(callsAfter), draws=\(drawsBeforeRelease)->\(drawsAfter))")
 
-        // Metal architecture guard: simulator always disables precompiled/archive; public arch check rejects nil/empty/Unknown without trapping.
         #if targetEnvironment(simulator)
         try check(!HDRCanvasRenderer.allowsPrecompiledAndArchive(for: device),
                   "iOS Simulator always skips precompiled metallib and binary archive")

@@ -273,8 +273,6 @@ struct RenderSchedulingTests {
               "RFB1 interactive atmosphere render matches canonical JSON pixels and differs from neutral")
     }
 
-    // 真实核心接受 Swift 编码的 raw_detail：v4 关闭的快照、关 → v3 / 关 → 开的补丁和会话 JSON；
-    // 反向对照证明核心确实在校验（v3 + 关闭被拒绝）。
     private static func rawDetailNativeChannels() {
         var session: OpaquePointer?
         check(sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK && session != nil,
@@ -363,7 +361,6 @@ struct RenderSchedulingTests {
         var settings = Adjustments()
         settings.exposure = 0.25
 
-        // Warm dimension cache on first render, then verify zero-copy IOSurface + GPU stats + F3 clipping
         _ = try? autoEngine.render(url, settings: settings, lut: nil, edge: 64, includeClipping: false)
         settings.exposure = 0.5
         guard let noClipFrame = try? autoEngine.render(url, settings: settings, lut: nil, edge: 64, includeClipping: false),

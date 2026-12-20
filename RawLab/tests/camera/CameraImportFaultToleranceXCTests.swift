@@ -125,11 +125,9 @@ final class CameraImportFaultToleranceXCTests: XCTestCase {
         vc.loadViewIfNeeded()
         vc.view.frame = CGRect(x: 0, y: 0, width: 1024, height: 768)
         vc.viewWillAppear(false)
-        // Layout before async configure completes: connection is still nil.
         vc.viewDidLayoutSubviews()
         XCTAssertTrue(connection.assignedAngles.isEmpty)
 
-        // Complete async configure on session queue, then main orientation sync, then start.
         while !pendingSessionWork.isEmpty || !pendingMainWork.isEmpty {
             if !pendingSessionWork.isEmpty {
                 pendingSessionWork.removeFirst()()
@@ -140,35 +138,29 @@ final class CameraImportFaultToleranceXCTests: XCTestCase {
         XCTAssertEqual(connection.videoRotationAngle, 180)
         XCTAssertEqual(events, ["configured", "started:180"])
 
-        // 180-degree landscape flip without changing bounds size.
         orientation = .landscapeRight
         vc.viewDidLayoutSubviews()
         XCTAssertEqual(connection.videoRotationAngle, 0)
 
-        // iPad upside-down portrait.
         orientation = .portraitUpsideDown
         vc.viewIsAppearing(false)
         XCTAssertEqual(connection.videoRotationAngle, 270)
 
-        // Unknown orientation leaves angle unchanged.
         orientation = .unknown
         vc.updatePreviewOrientation()
         XCTAssertEqual(connection.videoRotationAngle, 270)
 
-        // Detached from window must not apply detached 0-degree angle.
         attached = false
         coordinatorAngle = 0
         vc.updatePreviewOrientation()
         XCTAssertEqual(connection.videoRotationAngle, 270)
 
-        // Attached coordinator angle takes precedence over interface orientation fallback.
         attached = true
         orientation = .portrait
         coordinatorAngle = 0
         vc.updatePreviewOrientation()
         XCTAssertEqual(connection.videoRotationAngle, 0)
 
-        // Unsupported rotation angle is skipped without writing.
         connection.supportedAngles = [0, 90]
         coordinatorAngle = 180
         vc.updatePreviewOrientation()
@@ -212,7 +204,6 @@ final class CameraImportFaultToleranceXCTests: XCTestCase {
         XCTAssertEqual(configureCount, 1)
         XCTAssertEqual(startCount, 1)
 
-        // Interactive pull-down dismissal started and cancelled (viewDidDisappear never fires).
         vc.viewWillDisappear(true)
         XCTAssertFalse(vc.handleScannedPayload("WIFI:T:WPA;S:DIRECT-ab12:ILCE-7CM2;P:pass1234;;"),
                        "Mid-dismiss drag must ignore stray QR payloads")
@@ -222,7 +213,6 @@ final class CameraImportFaultToleranceXCTests: XCTestCase {
         XCTAssertTrue(running, "Preview session must remain/resume running after cancelled pull-down dismissal")
         XCTAssertEqual(stopCount, 0)
 
-        // Completed dismissal stops session; subsequent reopen restarts without reconfiguring.
         vc.viewWillDisappear(true)
         vc.viewDidDisappear(true)
         XCTAssertFalse(running)
@@ -232,7 +222,6 @@ final class CameraImportFaultToleranceXCTests: XCTestCase {
         XCTAssertEqual(configureCount, 1)
         XCTAssertEqual(startCount, 2)
 
-        // Delivered QR stops session and prevents viewWillAppear from restarting it.
         XCTAssertTrue(vc.handleScannedPayload("WIFI:T:WPA;S:DIRECT-ab12:ILCE-7CM2;P:pass1234;;"))
         XCTAssertEqual(scanned.count, 1)
         XCTAssertFalse(running)
@@ -240,7 +229,6 @@ final class CameraImportFaultToleranceXCTests: XCTestCase {
         XCTAssertFalse(running, "Delivered QR scanner must not restart on reappear")
         XCTAssertEqual(unavailableCount, 0)
 
-        // Failed configuration reports unavailable once and does not retry on reappear.
         let unavailableVC = QRScannerViewController()
         var failedConfigures = 0
         var failedCallbacks = 0

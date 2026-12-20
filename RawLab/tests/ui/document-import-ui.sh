@@ -39,12 +39,10 @@ for target in targets:
     shutil.copytree(original, app)
     info_path = app / 'Info.plist'
     info = plistlib.loads(info_path.read_bytes())
-    # 只在测试副本开启文件共享，供真实 Files 窗口读取生成的测试文件。
     info.update(UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True)
     info_path.write_bytes(plistlib.dumps(info))
     subprocess.run(['codesign', '--force', '--deep', '--sign', '-', str(app)], check=True)
     device = os.environ['IOS_SIMULATOR_UDID']
-    # 专用模拟器每轮重装 app 和 runner，避免保留上一轮已加载的测试代码与外观库。
     for bundle_id in [target['TestHostBundleIdentifier'], info['CFBundleIdentifier']]:
         subprocess.run(['xcrun', 'simctl', 'terminate', device, bundle_id],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

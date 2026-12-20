@@ -39,7 +39,6 @@ cmp "$ROOT/LICENSE-RAWLAB-ANALOG-EXCEPTION" "$APP/Contents/Resources/Licenses/Ra
 for notice in GLib-COPYING PCRE2-LICENCE proxy-libintl-COPYING zlib-LICENSE; do
     test -f "$APP/Contents/Resources/Licenses/Lensfun/$notice"
 done
-# 静态链接进应用的第三方代码：libultrahdr 自带的 image_io/modp_b64 与 Adobe 署名，OpenCV 编入的第三方代码
 for notice in libultrahdr/image_io-LICENSE libultrahdr/modp_b64-LICENSE libultrahdr/adobe-hdr-gain-map-NOTICE \
         libspng-LICENSE.txt OpenCV/SoftFloat-COPYING.txt OpenCV/mscr-chi_table_LICENSE.txt OpenCV/zlib-LICENSE \
         OpenCV/contrib-LICENSE OpenCV/guided-filter-LICENSE; do
@@ -104,7 +103,6 @@ for binary in "$APP/Contents/MacOS/RawLabMac" "$APP"/Contents/Frameworks/*.dylib
 done
 codesign --verify --deep --strict "$APP"
 bash "$ROOT/RawLabMac/tests/updates/sparkle-bundle.sh" "$APP"
-# 使用统计 SDK：带与不带必须和构建方式一致，不能悄悄缺失或混入
 if [ -n "${RAWLAB_RUM_EXPECTED:-}" ]; then
     linked=0
     otool -L "$APP/Contents/MacOS/RawLabMac" | grep -F '@rpath/libalibabacloud_rum.dylib' >/dev/null && linked=1
@@ -116,7 +114,6 @@ if [ -n "${RAWLAB_RUM_EXPECTED:-}" ]; then
     test -f "$APP/Contents/Resources/Licenses/libcurl-COPYING.txt"
 fi
 cmp "$ROOT/RawLabMac/Resources/ThirdPartyNotices.md" "$APP/Contents/Resources/Licenses/ThirdPartyNotices.md"
-# A6: bundle must include exact Shared/AnalogAssets v4/v3 files and never legacy v3 or standalone engine dylib.
 cmp "$ROOT/Shared/AnalogAssets/film_pack_v4.rfilm" "$APP/Contents/Resources/AnalogAssets/film_pack_v4.rfilm"
 cmp "$ROOT/Shared/AnalogAssets/diffusion_catalog.roptics" "$APP/Contents/Resources/AnalogAssets/diffusion_catalog.roptics"
 if [ -e "$APP/Contents/Resources/AnalogAssets/film_pack_v3.rfilm" ]; then

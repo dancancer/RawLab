@@ -184,7 +184,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
     }
 
     static func asyncCommitCollectionExportChecks(root: URL, fixture: URL) throws {
-        // Probe 1A: Pre-drain async save failure on ioQueue must not leak optimistic edit into prepare/freeze.
         do {
             let dir = root.appendingPathComponent("probe-1a-predrain")
             let outputDir = dir.appendingPathComponent("output")
@@ -229,7 +228,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
             try check(model.resolveCollectionDraft(id, apply: false) && !model.dirty && model.settings.exposure == 0,
                 "Probe 1A: discarding rolled-back draft restores clean disk state")
 
-            // Verify freezeCollectionExport also flushes pre-drain failure even against an existing ready review.
             model.settings.exposure = 1.35
             try check(model.saveEditsAsync(), "Probe 1A setup: second saveEditsAsync enqueues optimistically")
             model.editStore?.waitForPendingIO()
@@ -245,7 +243,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                 "Probe 1A: rejected freeze writes no batch journal and preserves rollback state")
         }
 
-        // Probe 1B: In-flight async save failure racing startCollectionExport must flush and refuse to freeze/export.
         do {
             let dir = root.appendingPathComponent("probe-1b-inflight")
             let outputDir = dir.appendingPathComponent("output")
@@ -282,7 +279,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
             try check(enteredWrite.wait(timeout: .now() + 5) == .success,
                 "Probe 1B setup: ioQueue write is in-flight")
 
-            // Release ioQueue failure from background thread shortly after startCollectionExport is invoked.
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.05) {
                 releaseWrite.signal()
             }
@@ -305,7 +301,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                 "Probe 1B: startCollectionExport flushes in-flight async failure and never freezes/exports optimistic edit")
         }
 
-        // Probe 1C: Healthy in-flight async commit settles cleanly before startCollectionExport, and skipping a dirty photo still works.
         do {
             let dir = root.appendingPathComponent("probe-1c-healthy-and-skip")
             let outputDir = dir.appendingPathComponent("output")

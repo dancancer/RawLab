@@ -105,7 +105,6 @@ func runIOSInspectionSuite() throws {
     check(!coordinator.inspection.monitorEnabled, "iOS coordinator inspection starts disabled")
     check(coordinator.inspection.overlay == .none, "iOS coordinator overlay starts .none")
 
-    // 1. Crosshair drag + 4 pinned anchors + geometry remapping
     coordinator.inspection.monitorEnabled = true
     coordinator.inspection.liveOutputPoint = CGPoint(x: 0.3, y: 0.7)
     let sourceSize = CGSize(width: 3000, height: 2000)
@@ -140,7 +139,6 @@ func runIOSInspectionSuite() throws {
     check(remapped != nil && abs(remapped!.x - 0.3) < 1e-4 && abs(remapped!.y - 0.7) < 1e-4,
           "iOS source->output anchor remapping round-trips accurately")
 
-    // 2. View-end-stage overlays + 1-tap 50% gray toggle
     let beforeImg = makeCGImage(width: 12, height: 12) { _, _ in (110, 110, 110) }
     let afterImg = makeCGImage(width: 12, height: 12) { x, _ in x < 6 ? (215, 130, 105) : (50, 180, 230) }
     let beforeSample = InspectionSamplerCache.shared.sample(beforeImg, atNormalized: CGPoint(x: 0.2, y: 0.5))
@@ -162,7 +160,6 @@ func runIOSInspectionSuite() throws {
     coordinator.inspection.toggleNeutralGray50()
     check(coordinator.inspection.overlay == .oversaturationHeatmap, "iOS 1-tap 50% gray toggle restores previous overlay")
 
-    // 3. Zero PhotoEditState / Export Byte-Identity across all 5 Overlays
     var raw = RawSettings.default
     raw.exposure = 0.35
     raw.geometrySettings = geom
@@ -185,7 +182,6 @@ func runIOSInspectionSuite() throws {
         check(curPng == basePng, "iOS export PNG byte-identical with overlay \(mode.rawValue)")
     }
 
-    // 4. Reset on source change + cache clear & async overlay render
     coordinator.resetForNewSource()
     check(coordinator.inspection.anchors.isEmpty && coordinator.inspection.overlay == .none && coordinator.inspection.liveOutputPoint == nil,
           "resetForNewSource clears inspection anchors, overlay, and live point")
@@ -218,7 +214,6 @@ func runIOSInspectionSuite() throws {
     check(InspectionOverlayRenderer.shared.entryCount == 0 && InspectionSamplerCache.shared.entryCount == 0,
           "second clear() leaves caches empty")
 
-    // 5. Transient focus point state, cache clearing, and honest unavailable status keys (LibRaw-free)
     check(!coordinator.inspection.focusPointOverlayEnabled,
           "iOS coordinator focusPointOverlayEnabled starts false")
     check(coordinator.focusPointInfo == nil && coordinator.focusPointSourceRevision == nil && !coordinator.focusPointLoading,

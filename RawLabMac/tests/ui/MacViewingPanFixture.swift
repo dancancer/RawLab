@@ -1,8 +1,6 @@
 import AppKit
 import SwiftUI
 
-// Visible native-input fixture uses the production PhotoCanvas and its real viewport binding.
-// The harness interrupts the first real pan via key-window resignation, then CUA drags again.
 final class MacViewingPanFixtureState: ObservableObject {
     @Published var viewport = PhotoViewport()
     let frame: RenderedImage

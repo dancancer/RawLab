@@ -55,7 +55,6 @@ private func rendered(_ model: EditorModel) throws {
         model.open(photo)
         try rendered(model)
 
-        // 1. Export & Import Transfer JSON (including 1-step Undo and AI denoise field scoping)
         model.prepareAIOperation = { _, _, _ in }
         model.settings.exposure = 0.55
         model.settings.contrast = 1.12
@@ -78,7 +77,6 @@ private func rendered(_ model: EditorModel) throws {
         model.undoAdjustment()
         try check(abs(model.settings.exposure - (-0.25)) < 1e-6, "importing transfer JSON is 1-step undoable")
 
-        // 2. Self-write suppression: saving through EditorModel must NOT trigger external reload banner or extra undo step
         let txCountBeforeSelfSave = model.adjustmentSession?.transactions.count ?? 0
         model.settings.exposure = 0.3
         model.edited()
@@ -88,7 +86,6 @@ private func rendered(_ model: EditorModel) throws {
         try check((model.adjustmentSession?.transactions.count ?? 0) == txCountBeforeSelfSave + 1,
                   "self-write creates only normal edit transaction without spurious reload transaction")
 
-        // 3. Clean auto-reload via DispatchSource file watcher + 1-step Cmd+Z Undo
         let externalStore = try MacEditPersistence(directory: editDir)
         let identity = try OriginalFileIdentity(photo)
         var extAdj1 = Adjustments()
@@ -106,11 +103,9 @@ private func rendered(_ model: EditorModel) throws {
         try check(abs(model.settings.exposure - 0.3) < 1e-6,
                   "external auto-reload is 1-step undoable")
 
-        // Redo back to 0.95 or save clean baseline for draft protection test
         model.redoAdjustment()
         try check(abs(model.settings.exposure - 0.95) < 1e-6, "external reload redo restores 0.95")
 
-        // 4. Unsaved manual draft protection: external update MUST NOT overwrite unsaved sliders
         model.setInteracting(true)
         model.settings.exposure = -0.85
         model.edited()
@@ -127,12 +122,10 @@ private func rendered(_ model: EditorModel) throws {
         try check(abs(model.settings.exposure - (-0.85)) < 1e-6,
                   "unsaved manual draft sliders are preserved when external update arrives")
 
-        // Dismiss with "Keep Current Manual Draft"
         model.keepCurrentManualDraftOnExternalUpdate()
         try check(!model.hasActiveExternalReloadBanner && abs(model.settings.exposure - (-0.85)) < 1e-6,
                   "keeping manual draft dismisses banner while keeping -0.85")
 
-        // Another external update re-surfaces banner, then "Reload Sliders" adopts and is 1-step undoable
         Thread.sleep(forTimeInterval: 0.05)
         var extAdj3 = Adjustments()
         extAdj3.exposureMode = .sensor
@@ -151,7 +144,6 @@ private func rendered(_ model: EditorModel) throws {
         try check(abs(model.settings.exposure - 0.95) < 1e-6,
                   "Reload Sliders action is 1-step undoable")
 
-        // 5. External presets.json watch updates presetLibraryRevision
         let initialPresetRev = model.presetLibraryRevision
         let externalPresetStore = AdjustmentPresetStore(directory: presetDir)
         let context = model.adjustmentTransferContext(for: photo)
@@ -164,7 +156,6 @@ private func rendered(_ model: EditorModel) throws {
         let presetNotified = waitUntil(3.0) { model.presetLibraryRevision > initialPresetRev }
         try check(presetNotified, "external presets.json write bumps presetLibraryRevision")
 
-        // 6. Un-dirtied crop draft -> Keep Manual Draft -> Esc/cancelGeometryDraft re-triggers external check
         model.beginGeometryDraft()
         try check(model.hasUnsavedManualDraft, "un-dirtied geometry draft marks hasUnsavedManualDraft")
         var extAdj4 = Adjustments()
@@ -181,7 +172,6 @@ private func rendered(_ model: EditorModel) throws {
 
         try rendered(model)
 
-        // 7. Live sony2fuji CLI --save-preset & --sync-photo-edit round-trip + hot reload in EditorModel
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -252,7 +242,6 @@ private func rendered(_ model: EditorModel) throws {
                   "EditorModel hot-reloads live CLI --sync-photo-edit update")
         try rendered(model)
 
-        // 7b. Live sony2fuji CLI --save-preset & --sync-photo-edit for all 29 v0.14.0 fields + hot reload in EditorModel
         let v014PresetRevBefore = model.presetLibraryRevision
         let allSelBands: [String: [String: Double]] = [
             "reds": ["cyan": -12.0, "magenta": 6.0, "yellow": 4.0, "black": 0.0],
@@ -353,7 +342,6 @@ private func rendered(_ model: EditorModel) throws {
                   "EditorModel hot-reloads live CLI v0.14.0 --sync-photo-edit update")
         try rendered(model)
 
-        // 8. CanonicalV2 + lutID record upgraded by live sony2fuji --sync-photo-edit remains decodable by MacEditPersistence
         let canonicalPhoto = root.appendingPathComponent("canonical-v2-photo.png")
         let canonicalDest = CGImageDestinationCreateWithURL(canonicalPhoto as CFURL, "public.png" as CFString, 1, nil)!
         CGImageDestinationAddImage(canonicalDest, image, nil)
@@ -398,7 +386,6 @@ private func rendered(_ model: EditorModel) throws {
                   decodedCanonical.state?.filmID == "builtin:astia",
                   "MacEditPersistence decodes CanonicalV2+lutID record after CLI --sync-photo-edit")
 
-        // 9. Overlapping in-flight async save defers reloadFromExternalUpdate until save drains
         let overlapPhoto = root.appendingPathComponent("overlap-photo.png")
         let overlapDest = CGImageDestinationCreateWithURL(overlapPhoto as CFURL, "public.png" as CFString, 1, nil)!
         CGImageDestinationAddImage(overlapDest, image, nil)
@@ -443,7 +430,7 @@ private func rendered(_ model: EditorModel) throws {
         blockLock.lock()
         blockNextWrite = true
         blockLock.unlock()
-        model.setInteracting(false) // triggers saveEditsAsync()
+        model.setInteracting(false)
         try check(writeEntered.wait(timeout: .now() + 3.0) == .success,
                   "in-flight async save entered writeData")
         try check(model.hasPendingEditCommits,

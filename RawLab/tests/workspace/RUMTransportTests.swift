@@ -7,7 +7,6 @@ struct RUMTransportTests {
         guard !RawLabIOSUsageTransport.allowsRestart else {
             fatalError("iOS RUM stop must not be silently restarted in the same process")
         }
-        // 不带 SDK 的构建（调试构建默认如此）必须不可用，即使给了正式配置
         let production = try? RUMConfiguration.production(environment: [:])
         let transport = RawLabIOSUsageTransport.make(configuration: production, deviceID: { UUID().uuidString })
         guard !transport.isAvailable else { fatalError("a build without the SDK must not expose RUM") }

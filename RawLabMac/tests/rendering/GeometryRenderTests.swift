@@ -56,8 +56,6 @@ import Darwin
         var maxMappedDelta = 0
         for y in 0..<height {
             for x in 0..<width {
-                // Clockwise turn followed by horizontal flip transposes pixels.
-                // Coordinate-hashed TPDF 8-bit quantization dithering (-0.498..+0.498 LSB) allows up to 1 DN shift after transpose/crop.
                 let from = (left + x) * baseline.image.bytesPerRow + (top + y) * 4
                 let to = y * native.image.bytesPerRow + x * 4
                 for channel in 0..<4 {
