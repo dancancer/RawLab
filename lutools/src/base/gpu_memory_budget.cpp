@@ -116,7 +116,7 @@ GpuMemoryBudget d3d11MemoryBudget(const D3D11AdapterMemory& adapter, uint64_t si
         available % 100u * kResidentBudgetPercent / 100u;
     budget.bandBudgetBytes = bandBytes;
     budget.maxBufferBytes = d3d11MaxResourceBytes(adapterBytes);
-    budget.legacyResidentBufferBytes = d3d11ResidentBudgetBytes(adapterBytes, bandBytes);
+    budget.legacyResidentBufferBytes = d3d11ResidentBudgetForEffectiveVram(adapterBytes, static_cast<size_t>(bandBytes));
     return budget;
 }
 

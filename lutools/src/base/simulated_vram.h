@@ -69,14 +69,13 @@ inline uint64_t effectiveVramBudget(uint64_t realBudgetBytes) noexcept {
     return capVramBytes(realBudgetBytes, simulatedVramBytes());
 }
 
-constexpr uint64_t d3d11ResidentBudgetBytes(uint64_t vramBytes, uint64_t floorBytes) noexcept {
-    constexpr uint64_t kMaxResidentBytes = uint64_t(1024) * 1024 * 1024;
-    return std::min(std::max(vramBytes / 16u, floorBytes), kMaxResidentBytes);
+inline size_t d3d11ResidentBudgetForEffectiveVram(uint64_t vram, size_t floorBytes) noexcept {
+    return std::clamp(static_cast<size_t>(vram) / 16u, floorBytes, size_t(1024) * 1024 * 1024);
 }
 
 inline size_t d3d11ResidentBudget(uint64_t dedicatedBytes, uint64_t sharedSystemBytes, size_t floorBytes) noexcept {
     const uint64_t vram = effectiveDedicatedVram(dedicatedBytes > 0 ? dedicatedBytes : sharedSystemBytes);
-    return static_cast<size_t>(d3d11ResidentBudgetBytes(vram, static_cast<uint64_t>(floorBytes)));
+    return d3d11ResidentBudgetForEffectiveVram(vram, floorBytes);
 }
 
 }
