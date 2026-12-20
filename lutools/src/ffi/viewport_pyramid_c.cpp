@@ -1,5 +1,5 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/viewport_pyramid.h"
+#include "domain/geometry/viewport_pyramid.h"
 
 #include <cmath>
 #include <cstdint>
@@ -48,7 +48,7 @@ sony2fuji_status writeTileVector(
     return SONY2FUJI_STATUS_OK;
 }
 
-} // namespace
+}
 
 extern "C" {
 
@@ -165,4 +165,4 @@ sony2fuji_status sony2fuji_detail_overlay_covers(
     return SONY2FUJI_STATUS_OK;
 }
 
-} // extern "C"
+}

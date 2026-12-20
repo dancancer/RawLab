@@ -22,8 +22,6 @@ def load_module():
 
 
 class RumSdkArgumentsTest(unittest.TestCase):
-    """远程构建默认带统计 SDK：本地有缓存就上传固定哈希的归档，否则由远端按固定地址下载"""
-
     def setUp(self):
         self.module = load_module()
 
@@ -171,10 +169,8 @@ class ProfileAndConnectionTest(unittest.TestCase):
         self.assertEqual(command[command.index('-i') + 1], str(Path('~/.ssh/example_key').expanduser()))
         self.assertIn(f"UserKnownHostsFile={Path('~/.ssh/example_known_hosts').expanduser()}", command)
         self.assertIn('StrictHostKeyChecking=yes', command)
-        # Works whether the remote login shell is cmd.exe or PowerShell.
         self.assertEqual(command[-1], 'E:/Tools/pwsh/pwsh.exe -NoProfile -NonInteractive -OutputFormat Text '
                                       '-ExecutionPolicy Bypass -EncodedCommand ENCODED')
-        # Full scripts run from a copied file: cmd.exe login shells cap command lines near 8 KB.
         long_script = self.module.verify_script(settings, 'C:/RawLabBuild/incoming/1', True, 'a', 'b', 'f.dng')
         self.assertGreater(len(self.module.encode(long_script)), 8191)
         by_file = self.module.ssh_command(settings, script_file='C:/RawLabBuild/incoming/1/remote.ps1')
@@ -197,7 +193,6 @@ class ProfileAndConnectionTest(unittest.TestCase):
             settings_for(self.module, PROFILE, '--env', 'NOT-VALID=1')
 
     def test_repository_code_carries_no_host_details(self):
-        # Addresses, accounts, jump hosts and key names belong to the private profile file only.
         text = (Path(__file__).resolve().parents[1] / 'build-remote.py').read_text(encoding='utf-8')
         self.assertIsNone(re.search(r'\b\d{1,3}(?:\.\d{1,3}){3}\b', text))
         self.assertNotIn('rawlab_vm100', text)
@@ -233,7 +228,6 @@ class IncrementalSyncTest(unittest.TestCase):
     def test_untrusted_remote_sets_reupload_everything_and_still_remove_stale_files(self):
         local = {'keep.cs': 'a', 'new.cs': 'b'}
         remote = {'keep.cs': 'a', 'Y.cs': None}
-        # pending/legacy sets or --full-sync: hashes are not trusted, deletions still happen.
         self.assertEqual(self.module.sync_plan(local, remote, trusted=False), (['keep.cs', 'new.cs'], ['Y.cs']))
 
     def test_remote_manifest_read_keeps_kind_path_pairs(self):
@@ -311,7 +305,6 @@ class VerifyModeTest(unittest.TestCase):
         self.assertIn("$env:RUSTUP_TOOLCHAIN = '1.99.1'", script)
         self.assertIn("$dotnet = 'E:/Tools/dotnet/dotnet.exe'", script)
         self.assertIn('$dotnetArgs = @{ DotNet = $dotnet }', script)
-        # Without a configured SDK, build.ps1 keeps choosing its own (build/tools/dotnet first).
         bare = settings_for(self.module, {**PROFILE, 'dotnet_dir': None})
         self.assertIn('$dotnetArgs = @{}', self.module.verify_script(bare, 'C:/RawLabBuild/incoming/1', False, 'x', None, ''))
 
@@ -322,7 +315,6 @@ class VerifyModeTest(unittest.TestCase):
         ctest = self.script(ctest_filter='^windows_display_image$')
         self.assertLess(ctest.index('build.ps1'), ctest.index('ctest.exe'))
         self.assertIn("-R '^windows_display_image$'", ctest)
-        # Skipped RAW tests (exit 77) must not pass silently; --raw points them at a fixture.
         self.assertIn("'The following tests did not run'", ctest)
         self.assertIn("if ('') {", ctest)
         with_raw = self.script(ctest_filter='^core$', raw_name='fixture.dng')

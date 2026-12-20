@@ -1,14 +1,14 @@
 #include "test_harness.h"
 #include "sony2fuji/sony2fuji.h"
+#include "sony2fuji/pixel_limits.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/gpu/lut_gpu.h"
-#include "core/preview_exposure.h"
-#include "core/pipeline.h"
-#include "core/quantize_dither.h"
-#include "core/photo_rendering.h"
-#include "core/photo_lut.h"
-#include "core/render_params.h"
-// WR-01 后核心不再编译 stb_image_write 实现；测试保留 stb 作旧实现参考编码器。
+#include "codecs/raw/preview_exposure.h"
+#include "pipeline/sdr/pipeline.h"
+#include "base/quantize_dither.h"
+#include "domain/color/photo_rendering.h"
+#include "domain/color/photo_lut.h"
+#include "domain/recipe/render_params.h"
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #ifdef _WIN32
 #define STBIW_WINDOWS_UTF8
@@ -16,7 +16,7 @@
 #include "stb_image_write.h"
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
-#include "core/processing_cancellation.h"
+#include "base/processing_cancellation.h"
 #include <cerrno>
 #include <cmath>
 #include <csetjmp>
@@ -48,10 +48,10 @@
 #include <pthread.h>
 #endif
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
-#include "ai/dualdn_cache.h"
-#include "ai/model_package.h"
-#include "ai/network_graph.h"
-#include "ai/directml_device.h"
+#include "backends/ai/dualdn_cache.h"
+#include "backends/ai/model_package.h"
+#include "backends/ai/network_graph.h"
+#include "backends/ai/directml_device.h"
 #include <nlohmann/json.hpp>
 #include <optional>
 #endif
@@ -122,7 +122,6 @@ void testFujiLUTs(const std::filesystem::path& dir, sony2fuji_session* session) 
         sony2fuji_release_buffer(&encoded);
         for (const auto& output : inputs) {
             const auto path = (dir / (std::string(input.gamma) + "-" + output.gamma + ".cube")).string();
-            // 表内常量取自原厂公式的独立锚点，不能由被测编码函数生成。
             const bool flog = output.transfer == LUTTransfer::FLog;
             {
                 std::ofstream file(path);
@@ -192,7 +191,6 @@ void testJpegExportWriteSafety(const std::filesystem::path& parentDir, sony2fuji
     const auto jpegDir = parentDir / "jpeg-write-safety";
     std::filesystem::create_directories(jpegDir);
 
-    // Keep pixel count below parallelPixelRanges's 65536 threshold so fork() children stay off libdispatch.
     ImageData noisy(128, 128);
     std::vector<unsigned char> noisyBytes(128 * 128 * 3);
     uint32_t seed = 0x12345678u;
@@ -333,7 +331,6 @@ void testPngEncoderLibspng(const std::filesystem::path& parentDir) {
         return false;
     };
 
-    // 1. 16-bit 渐变图：逐像素无损一致 + 自适应行滤波启用且体积严格优于 row[0]=0 基线
     constexpr int kSize = 256;
     ImageData gradient(kSize, kSize);
     std::vector<uint16_t> expectedRgb(static_cast<size_t>(kSize) * kSize * 3u);
@@ -388,7 +385,6 @@ void testPngEncoderLibspng(const std::filesystem::path& parentDir) {
               "16-bit PNG decoded pixels match source bit-for-bit with default sRGB intent");
     }
 
-    // 撤修复锚点：检查 IDAT 行滤波分布与压缩后体积（去掉自适应滤波会直接变红）
     auto read32 = [&](size_t offset) {
         return (uint32_t(static_cast<unsigned char>(pngBytes[offset])) << 24) |
                (uint32_t(static_cast<unsigned char>(pngBytes[offset + 1])) << 16) |
@@ -425,16 +421,14 @@ void testPngEncoderLibspng(const std::filesystem::path& parentDir) {
     checkPass(nonZeroFilters > 0 && pngBytes.size() < baselineBound,
           "PNG adaptive row filtering is active and beats unfiltered baseline size");
 
-    // 2. 编码期直写 eXIf 块并完整读回
     ImageEncoder::PngMetadata exifMeta;
-    // 最小合法 little-endian TIFF/EXIF 头 + IFD0 (Make="RawLab\0", Orientation=1)
     exifMeta.exif = {
-        'I', 'I', 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00, // TIFF header: II*, IFD0 offset=8
-        0x02, 0x00,                                     // 2 entries
-        0x0F, 0x01, 0x02, 0x00, 0x07, 0x00, 0x00, 0x00, 0x26, 0x00, 0x00, 0x00, // Make (ASCII, count=7, off=0x26)
-        0x12, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // Orientation (SHORT, count=1, val=1)
-        0x00, 0x00, 0x00, 0x00,                         // next IFD = 0
-        'R', 'a', 'w', 'L', 'a', 'b', '\0'              // value at offset 0x26
+        'I', 'I', 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00,
+        0x02, 0x00,
+        0x0F, 0x01, 0x02, 0x00, 0x07, 0x00, 0x00, 0x00, 0x26, 0x00, 0x00, 0x00,
+        0x12, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        'R', 'a', 'w', 'L', 'a', 'b', '\0'
     };
     const auto exifPng = pngDir / "with-exif.png";
     checkPass(ImageEncoder::savePNG(gradient, exifPng.string(), &exifMeta) == ErrorCode::Success,
@@ -452,7 +446,6 @@ void testPngEncoderLibspng(const std::filesystem::path& parentDir) {
         checkPass(ok, "PNG encoding-time eXIf chunk roundtrips byte-for-byte");
     }
 
-    // 3. 编码期直写 iCCP 块且与 sRGB 互斥
     ImageEncoder::PngMetadata iccMeta;
     iccMeta.iccProfileName = "RawLab Test ICC";
     iccMeta.iccProfile.assign(128, 0);
@@ -480,7 +473,6 @@ void testPngEncoderLibspng(const std::filesystem::path& parentDir) {
         checkPass(ok, "PNG encoding-time iCCP chunk roundtrips and omits sRGB");
     }
 
-    // 4. 失败路径不破坏既有目标、不留暂存文件
     const auto invalidTarget = pngDir / "invalid-preserves.png";
     writeTextFile(invalidTarget, "preserve this png");
     ImageData mismatched(2, 2);
@@ -540,8 +532,6 @@ void testPngEncoderLibspng(const std::filesystem::path& parentDir) {
 #endif
 }
 
-// WR-01: libjpeg-turbo 扫描线编码器替换 stb 后，同源内容对旧参考编码器的 PSNR 对齐锚
-// （覆盖 {85, 90, 91, 95}：q<=90 走 4:2:0，q>90 走 4:4:4，锁住 {90, 91} 子采样分界）。
 void testJpegEncoderTurboParity(const std::filesystem::path& parentDir) {
     const auto dir = parentDir / "jpeg-turbo-parity";
     std::filesystem::create_directories(dir);
@@ -570,7 +560,6 @@ void testJpegEncoderTurboParity(const std::filesystem::path& parentDir) {
         return -1;
     };
 
-    // 渐变 + 高频噪声 + 8x8 硬边棋盘 + 下半幅单像素色度棋盘（若 4:4:4 被误强制为 4:2:0 则 PSNR 跌破 40 dB）。
     const int width = 320;
     const int height = 240;
     ImageData image(width, height);
@@ -635,15 +624,13 @@ void testJpegEncoderTurboParity(const std::filesystem::path& parentDir) {
     }
 }
 
-// WR-01: 取消在扫描线边界即时中止且不留 .tmp——旧逐 16KB 写出轮询在本尺寸下
-// 整个编码过程都不会轮询，只能在提交点观测到取消，撤掉修复本锚必红。
 void testJpegExportScanlineCancellation(const std::filesystem::path& parentDir) {
     const auto dir = parentDir / "jpeg-scanline-cancel";
     std::filesystem::create_directories(dir);
     const auto target = dir / "cancelled.jpg";
     writeTextFile(target, "existing target");
 
-    ImageData image(64, 256);  // 16K px：低于并行阈值，转换阶段不产生额外轮询
+    ImageData image(64, 256);
     for (size_t i = 0; i < image.pixels.size(); ++i) {
         image.pixels[i] = RGB(static_cast<float>(i % 64) / 63.0f,
                               static_cast<float>(i / 64) / 255.0f,
@@ -667,6 +654,100 @@ void testJpegExportScanlineCancellation(const std::filesystem::path& parentDir) 
     checkPass(cancelled && polls == 9, "JPEG export cancels at the 9th scanline boundary");
     checkPass(readTextFile(target) == "existing target" && !hasJpegStagingFile(dir),
           "cancelled JPEG export keeps the old target and leaves no staging .tmp");
+}
+
+void testRenderParamsJpegLimit() {
+    static_assert(kMaxJpegSide > 0, "kMaxJpegSide must be positive");
+    const uint32_t maxJpeg = static_cast<uint32_t>(kMaxJpegSide);
+    const uint32_t overJpeg = maxJpeg + 1u;
+
+    RenderParams jpegFile;
+    jpegFile.outputTarget = RenderOutputTarget::File;
+    jpegFile.outputFormat = RenderOutputFormat::JPEG;
+    jpegFile.intent = RenderIntent::Final;
+
+    checkPass(!exceedsOutputTargetCap(jpegFile, maxJpeg, 1u) &&
+              !exceedsOutputTargetCap(jpegFile, 1u, maxJpeg),
+              "exceedsOutputTargetCap accepts kMaxJpegSide on width or height for JPEG file output");
+    checkPass(exceedsOutputTargetCap(jpegFile, overJpeg, 1u) &&
+              exceedsOutputTargetCap(jpegFile, 1u, overJpeg),
+              "exceedsOutputTargetCap rejects kMaxJpegSide + 1 on width or height for JPEG file output");
+
+    RenderParams pngFile = jpegFile;
+    pngFile.outputFormat = RenderOutputFormat::PNG;
+    checkPass(!exceedsOutputTargetCap(pngFile, overJpeg, 1u) &&
+              !exceedsOutputTargetCap(pngFile, 1u, overJpeg),
+              "exceedsOutputTargetCap does not apply kMaxJpegSide to non-JPEG PNG output");
+
+    RenderParams jpegBuffer = jpegFile;
+    jpegBuffer.outputTarget = RenderOutputTarget::Buffer;
+    checkPass(!isJpegFileOutput(jpegBuffer) &&
+              !exceedsOutputTargetCap(jpegBuffer, overJpeg, 1u) &&
+              !exceedsOutputTargetCap(jpegBuffer, 1u, overJpeg),
+              "isJpegFileOutput requires File target and does not apply kMaxJpegSide to Buffer output");
+
+    {
+        RenderParams exact = jpegFile;
+        exact.sizeMode = RenderSizeMode::Exact;
+        exact.targetWidth = maxJpeg;
+        exact.targetHeight = 1u;
+        checkPass(validateRenderParamsSize(exact) == RenderStatus::Ok,
+                  "validateRenderParamsSize(Exact) accepts kMaxJpegSide x 1 JPEG");
+        exact.targetWidth = overJpeg;
+        checkPass(validateRenderParamsSize(exact) == RenderStatus::InvalidArgument,
+                  "validateRenderParamsSize(Exact) rejects (kMaxJpegSide + 1) x 1 JPEG");
+        exact.targetWidth = 1u;
+        exact.targetHeight = maxJpeg;
+        checkPass(validateRenderParamsSize(exact) == RenderStatus::Ok,
+                  "validateRenderParamsSize(Exact) accepts 1 x kMaxJpegSide JPEG");
+        exact.targetHeight = overJpeg;
+        checkPass(validateRenderParamsSize(exact) == RenderStatus::InvalidArgument,
+                  "validateRenderParamsSize(Exact) rejects 1 x (kMaxJpegSide + 1) JPEG");
+
+        RenderParams fitLong = jpegFile;
+        fitLong.sizeMode = RenderSizeMode::FitLongEdge;
+        fitLong.longEdge = maxJpeg;
+        checkPass(validateRenderParamsSize(fitLong) == RenderStatus::Ok,
+                  "validateRenderParamsSize(FitLongEdge) accepts kMaxJpegSide JPEG");
+        fitLong.longEdge = overJpeg;
+        checkPass(validateRenderParamsSize(fitLong) == RenderStatus::InvalidArgument,
+                  "validateRenderParamsSize(FitLongEdge) rejects kMaxJpegSide + 1 JPEG");
+    }
+
+    {
+        uint32_t outW = 0, outH = 0;
+
+        RenderParams nativeJpeg = jpegFile;
+        nativeJpeg.sizeMode = RenderSizeMode::Native;
+        checkPass(computeTargetSize(nativeJpeg, maxJpeg, 1u, &outW, &outH) == RenderStatus::Ok &&
+                  outW == maxJpeg && outH == 1u,
+                  "computeTargetSize(Native) accepts kMaxJpegSide x 1 JPEG");
+        checkPass(computeTargetSize(nativeJpeg, overJpeg, 1u, &outW, &outH) == RenderStatus::InvalidArgument,
+                  "computeTargetSize(Native) rejects (kMaxJpegSide + 1) x 1 JPEG");
+
+        RenderParams fitLong = jpegFile;
+        fitLong.sizeMode = RenderSizeMode::FitLongEdge;
+        fitLong.longEdge = maxJpeg;
+        checkPass(computeTargetSize(fitLong, 100u, 1u, &outW, &outH) == RenderStatus::Ok &&
+                  outW == maxJpeg,
+                  "computeTargetSize(FitLongEdge) accepts kMaxJpegSide JPEG");
+        fitLong.longEdge = overJpeg;
+        checkPass(computeTargetSize(fitLong, 100u, 1u, &outW, &outH) == RenderStatus::InvalidArgument,
+                  "computeTargetSize(FitLongEdge) rejects kMaxJpegSide + 1 JPEG");
+
+        RenderParams limitLong = jpegFile;
+        limitLong.sizeMode = RenderSizeMode::LimitLongEdge;
+        limitLong.longEdge = maxJpeg;
+        checkPass(computeTargetSize(limitLong, overJpeg, 2u, &outW, &outH) == RenderStatus::Ok &&
+                  outW == maxJpeg,
+                  "computeTargetSize(LimitLongEdge) downscales over-cap source to kMaxJpegSide JPEG");
+        limitLong.longEdge = overJpeg;
+        checkPass(computeTargetSize(limitLong, overJpeg, 2u, &outW, &outH) == RenderStatus::InvalidArgument,
+                  "computeTargetSize(LimitLongEdge) rejects over-cap source when longEdge exceeds kMaxJpegSide");
+        checkPass(computeTargetSize(limitLong, maxJpeg, 2u, &outW, &outH) == RenderStatus::Ok &&
+                  outW == maxJpeg && outH == 2u,
+                  "computeTargetSize(LimitLongEdge) keeps kMaxJpegSide source without upscaling");
+    }
 }
 
 int main(int argc, char** argv) {
@@ -837,7 +918,7 @@ int main(int argc, char** argv) {
 
         auto exactCap = request(dngPixels);
         exactCap.size_mode = SONY2FUJI_SIZE_EXACT;
-        exactCap.target_width = exactCap.target_height = 46341u; // 46341^2 = 2,147,488,281 > INT32_MAX
+        exactCap.target_width = exactCap.target_height = 46341u;
         expectRejected(exactCap, "EXACT output above 2.1G pixels is rejected with valid out_buffer");
         exactCap.target_width = exactCap.target_height = 2000000000u;
         expectRejected(exactCap, "EXACT int-overflow output size is rejected with valid out_buffer");
@@ -845,7 +926,7 @@ int main(int argc, char** argv) {
         auto fitLong = request(widePixels);
         fitLong.input_width = 2; fitLong.input_height = 1;
         fitLong.size_mode = SONY2FUJI_SIZE_FIT_LONG_EDGE;
-        fitLong.long_edge = 65537u; // 65537 * 32769 = 2,147,581,953 > INT32_MAX
+        fitLong.long_edge = 65537u;
         expectRejected(fitLong, "FIT_LONG_EDGE output above 2.1G pixels is rejected");
         fitLong.long_edge = 2000000000u;
         expectRejected(fitLong, "FIT_LONG_EDGE extreme long_edge is rejected without UB");
@@ -859,7 +940,7 @@ int main(int argc, char** argv) {
         auto fitShort = request(widePixels);
         fitShort.input_width = 2; fitShort.input_height = 1;
         fitShort.size_mode = SONY2FUJI_SIZE_FIT_SHORT_EDGE;
-        fitShort.short_edge = 32769u; // 65538 * 32769 = 2,147,614,722 > INT32_MAX
+        fitShort.short_edge = 32769u;
         expectRejected(fitShort, "FIT_SHORT_EDGE output above 2.1G pixels is rejected");
         fitShort.short_edge = 2000000000u;
         expectRejected(fitShort, "FIT_SHORT_EDGE extreme short_edge is rejected without UB");
@@ -890,7 +971,6 @@ int main(int argc, char** argv) {
         expectRejected(finalGeom, "FINAL+geometry oversized FIT_LONG_EDGE is rejected before LUT/pixel work", geomSession);
         sony2fuji_session_destroy(geomSession);
 
-        // JPEG 65535 single-edge limit lifted to request validation vs PNG/DNG parity at 100000x100 (10MP <= 2.1G).
         const std::string wideJpegOut = (dir / "wide-100000x100.jpg").string();
         const std::string widePngOut = (dir / "wide-100000x100.png").string();
         const std::string wideDngOut = (dir / "wide-100000x100.dng").string();
@@ -953,7 +1033,6 @@ int main(int argc, char** argv) {
               "EXACT 100000x100 DNG exports cleanly within 2.1G cap");
         std::filesystem::remove(wideDngOut);
 
-        // Header-only / corrupt-payload fixtures for NATIVE pre-decode preflight.
         auto writePngHeaderOnly = [](const std::filesystem::path& target, uint32_t w, uint32_t h) {
             std::ofstream out(target, std::ios::binary);
             const unsigned char sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
@@ -1018,7 +1097,6 @@ int main(int argc, char** argv) {
             out.write(reinterpret_cast<const char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
         };
 
-        // Control: truncated 32x24 DNG passes preflight and fails in decode (not INVALID_ARGUMENT).
         const auto corruptSmallDng = dir / "corrupt-small-32x24.dng";
         writeTruncatedDngHeader(corruptSmallDng, 32, 24);
         const std::string corruptSmallDngStr = corruptSmallDng.string();
@@ -1039,7 +1117,6 @@ int main(int argc, char** argv) {
                   "Control truncated small DNG fails in RAW decode rather than size validation");
         }
 
-        // NATIVE >2.1G (50000x50000 = 2.5GP) rejected BEFORE decode across DNG/RAW, PNG, and JPEG headers.
         const auto hugeDng = dir / "corrupt-huge-50000x50000.dng";
         writeTruncatedDngHeader(hugeDng, 50000u, 50000u);
         const std::string hugeDngStr = hugeDng.string();
@@ -1064,7 +1141,6 @@ int main(int argc, char** argv) {
         hugeJpgReq.lut_strength = 1.0f;
         expectRejected(hugeJpgReq, "NATIVE 50000x50000 corrupt JPEG fails pre-decode size preflight before decode/LUT");
 
-        // NATIVE JPEG >65535 single-edge (70000x100) rejected BEFORE decode on both PNG and TIFF/DNG headers.
         const auto widePngHdr = dir / "corrupt-wide-70000x100.png";
         writePngHeaderOnly(widePngHdr, 70000u, 100u);
         const std::string widePngHdrStr = widePngHdr.string();
@@ -1077,13 +1153,12 @@ int main(int argc, char** argv) {
         expectRejected(nativeWideJpegPng, "NATIVE 70000x100 PNG->JPEG fails pre-decode single-edge preflight");
 
         const auto wideTiffDng = dir / "corrupt-wide-100x70000-orient6.dng";
-        writeTruncatedDngHeader(wideTiffDng, 100u, 70000u); // Orientation=6 transposes to 70000x100
+        writeTruncatedDngHeader(wideTiffDng, 100u, 70000u);
         const std::string wideTiffDngStr = wideTiffDng.string();
         auto nativeWideJpegDng = nativeWideJpegPng;
         nativeWideJpegDng.input_path = wideTiffDngStr.c_str();
         expectRejected(nativeWideJpegDng, "NATIVE 70000x100 TIFF/DNG->JPEG fails pre-decode single-edge preflight");
 
-        // Within-cap >128MP NATIVE (15000x10000 = 150MP and 20000x10000 = 200MP) passes request validation & preflight.
         for (uint32_t w : {15000u, 20000u}) {
             const auto medFmtPng = dir / ("header-" + std::to_string(w) + "x10000.png");
             writePngHeaderOnly(medFmtPng, w, 10000u);
@@ -1105,13 +1180,12 @@ int main(int argc, char** argv) {
                               : "NATIVE 20000x10000 (200MP) JPEG export passes size validation");
         }
 
-        // Also verify 15000x10000 (150MP) NATIVE INPUT_BUFFER passes validateRequest + preflight without 128M rejection.
         sony2fuji_session* cancelProbeSession = nullptr;
         sony2fuji_session_create(&cancelProbeSession);
         int cancelPolls = 0;
         sony2fuji_session_set_cancellation_callback(cancelProbeSession, [](void* ctx) -> int {
             int& count = *static_cast<int*>(ctx);
-            return (++count >= 2) ? 1 : 0; // Poll #1 is before validateRequest; Poll #2 is after validation & preflight.
+            return (++count >= 2) ? 1 : 0;
         }, &cancelPolls);
         auto buf150mp = request(dngPixels);
         buf150mp.input_width = 15000u;
@@ -1125,9 +1199,6 @@ int main(int argc, char** argv) {
         checkPass(probeSt == SONY2FUJI_STATUS_CANCELLED && cancelPolls == 2,
               "NATIVE 15000x10000 (150MP) INPUT_BUFFER passes validation and preflight before pixel allocation");
 
-        // Blocking 1 regression anchor: JXL DNG (Compression=52546, IFD 9000x3000, ActiveArea 3000x3000)
-        // with FIT_SHORT_EDGE=22000 JPEG must defer size preflight to post-decode rather than falling back
-        // to probeTiffHeaderSize on uncropped 9000x3000 (which would compute 66000x22000 > 65535 -> INVALID_ARGUMENT).
         const auto jxlCroppedDng = dir / "jxl-ifd-9000x3000-active-3000x3000.dng";
         {
             std::vector<uint8_t> buf(dngTemplate.begin(), dngTemplate.begin() + 450);
@@ -1186,8 +1257,6 @@ int main(int argc, char** argv) {
               probedW == static_cast<uint32_t>(refNative.first) && probedH == static_cast<uint32_t>(refNative.second),
               "RAWProcessor::probeOutputSize matches decoded native output size on uncompressed DNG fixture");
 
-        // Blocking 1b: normalX3f defers preflight (KeepImageArea differs from LibRaw foveon_data),
-        // whereas legacyX3f probes via LibRaw.
         const auto synthX3f = dir / "synthetic-quattro-5888x3672.x3f";
         {
             std::vector<uint8_t> x3fBytes(104, 0);
@@ -1197,27 +1266,25 @@ int main(int argc, char** argv) {
                 x3fBytes[off + 2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
                 x3fBytes[off + 3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
             };
-            put32le(0, 0x62564F46u);  // "FOVb"
-            put32le(4, 0x00040000u);  // v4.0 (Quattro)
-            put32le(36, 5888u);       // columns
-            put32le(40, 3672u);       // rows
-            put32le(44, 0u);          // rotation
-            // SECi raw image header at offset 48 (28 bytes)
-            put32le(48, 0x69434553u); // "SECi"
-            put32le(52, 0x00020000u); // v2.0
-            put32le(56, 1u);          // image type: RAW
-            put32le(60, 0x23u);       // format: X3F_IMAGE_RAW_QUATTRO (0x00010023)
+            put32le(0, 0x62564F46u);
+            put32le(4, 0x00040000u);
+            put32le(36, 5888u);
+            put32le(40, 3672u);
+            put32le(44, 0u);
+            put32le(48, 0x69434553u);
+            put32le(52, 0x00020000u);
+            put32le(56, 1u);
+            put32le(60, 0x23u);
             put32le(64, 5888u);
             put32le(68, 3672u);
             put32le(72, 0u);
-            // SECd directory at offset 76 (24 bytes) + 4-byte footer at offset 100
-            put32le(76, 0x64434553u); // "SECd"
-            put32le(80, 0x00020000u); // v2.0
-            put32le(84, 1u);          // 1 directory entry
-            put32le(88, 48u);         // entry offset
-            put32le(92, 28u);         // entry size
-            put32le(96, 0x46414D49u); // "IMAG"
-            put32le(100, 76u);        // directory offset at EOF-4
+            put32le(76, 0x64434553u);
+            put32le(80, 0x00020000u);
+            put32le(84, 1u);
+            put32le(88, 48u);
+            put32le(92, 28u);
+            put32le(96, 0x46414D49u);
+            put32le(100, 76u);
             std::ofstream out(synthX3f, std::ios::binary);
             out.write(reinterpret_cast<const char*>(x3fBytes.data()), static_cast<std::streamsize>(x3fBytes.size()));
         }
@@ -1237,7 +1304,7 @@ int main(int argc, char** argv) {
             x3fShortReq.output_format = SONY2FUJI_OUTPUT_JPEG;
             x3fShortReq.output_path = wideJpegOut.c_str();
             x3fShortReq.size_mode = SONY2FUJI_SIZE_FIT_SHORT_EDGE;
-            x3fShortReq.short_edge = 43640u; // 5424x3616 -> 65460 <= 65535, vs LibRaw -> >65535
+            x3fShortReq.short_edge = 43640u;
             const auto normalX3fSt = sony2fuji_process(x3fSession, &x3fShortReq, nullptr);
             checkPass(normalX3fSt != SONY2FUJI_STATUS_OK && normalX3fSt != SONY2FUJI_STATUS_INVALID_ARGUMENT,
                   "normalX3f FIT_SHORT_EDGE=43640 JPEG skips LibRaw preflight without false rejection");
@@ -1249,7 +1316,6 @@ int main(int argc, char** argv) {
             sony2fuji_session_destroy(x3fSession);
         }
 
-        // SHOULD-FIX 3: Plain TIFF header probing (BigTIFF=43, big-endian MM, SubIFDs, DefaultCropSize + den==0, OOB offsets).
         auto append16 = [](std::vector<uint8_t>& b, uint16_t v, bool le) {
             if (le) { b.push_back(uint8_t(v & 0xFFu)); b.push_back(uint8_t((v >> 8) & 0xFFu)); }
             else { b.push_back(uint8_t((v >> 8) & 0xFFu)); b.push_back(uint8_t(v & 0xFFu)); }
@@ -1271,15 +1337,14 @@ int main(int argc, char** argv) {
             out.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
         };
 
-        // BigTIFF (magic=43, 8-byte offsets, 20-byte IFD entries): 50000x50000 rejected pre-decode.
         const auto bigTiffPath = dir / "bigtiff-50000x50000.tiff";
         {
             std::vector<uint8_t> b = {'I', 'I'};
             append16(b, 43u, true);
             append16(b, 8u, true);
             append16(b, 0u, true);
-            append64(b, 16ull, true); // IFD0 offset
-            append64(b, 2ull, true);  // 2 entries
+            append64(b, 16ull, true);
+            append64(b, 2ull, true);
             append16(b, 256u, true); append16(b, 4u, true); append64(b, 1ull, true); append64(b, 50000ull, true);
             append16(b, 257u, true); append16(b, 4u, true); append64(b, 1ull, true); append64(b, 50000ull, true);
             append64(b, 0ull, true);
@@ -1291,7 +1356,6 @@ int main(int argc, char** argv) {
         bigTiffReq.lut_strength = 1.0f;
         expectRejected(bigTiffReq, "BigTIFF (magic=43) 50000x50000 fails pre-decode size preflight");
 
-        // Big-endian MM classic TIFF (100x70000 with Orientation=6 -> 70000x100) rejected pre-decode for JPEG.
         const auto mmTiffPath = dir / "mm-100x70000-orient6.tiff";
         {
             std::vector<uint8_t> b = {'M', 'M'};
@@ -1301,7 +1365,7 @@ int main(int argc, char** argv) {
             append16(b, 256u, false); append16(b, 4u, false); append32(b, 1u, false); append32(b, 100u, false);
             append16(b, 257u, false); append16(b, 4u, false); append32(b, 1u, false); append32(b, 70000u, false);
             append16(b, 274u, false); append16(b, 3u, false); append32(b, 1u, false);
-            append16(b, 6u, false); append16(b, 0u, false); // Big-endian inline SHORT sits in upper 2 bytes
+            append16(b, 6u, false); append16(b, 0u, false);
             append32(b, 0u, false);
             writeBytesFile(mmTiffPath, b);
         }
@@ -1310,21 +1374,19 @@ int main(int argc, char** argv) {
         mmJpegReq.input_path = mmTiffStr.c_str();
         expectRejected(mmJpegReq, "Big-endian MM TIFF (100x70000, Orientation=6) fails pre-decode JPEG single-edge preflight");
 
-        // SubIFDs (tag=330): IFD0 is 160x120 thumbnail (NewSubfileType=1), SubIFD0 is 50000x50000 primary (NewSubfileType=0).
         const auto subIfdTiffPath = dir / "subifds-primary-50000x50000.tiff";
         {
             std::vector<uint8_t> b = {'I', 'I'};
             append16(b, 42u, true);
             append32(b, 8u, true);
-            append16(b, 4u, true); // IFD0: 8 + 2 + 4*12 + 4 = 62 -> SubIFD0 at offset 62
-            append16(b, 254u, true); append16(b, 4u, true); append32(b, 1u, true); append32(b, 1u, true); // reduced-res
+            append16(b, 4u, true);
+            append16(b, 254u, true); append16(b, 4u, true); append32(b, 1u, true); append32(b, 1u, true);
             append16(b, 256u, true); append16(b, 4u, true); append32(b, 1u, true); append32(b, 160u, true);
             append16(b, 257u, true); append16(b, 4u, true); append32(b, 1u, true); append32(b, 120u, true);
             append16(b, 330u, true); append16(b, 4u, true); append32(b, 1u, true); append32(b, 62u, true);
             append32(b, 0u, true);
-            // SubIFD0 at offset 62
             append16(b, 3u, true);
-            append16(b, 254u, true); append16(b, 4u, true); append32(b, 1u, true); append32(b, 0u, true); // full-res
+            append16(b, 254u, true); append16(b, 4u, true); append32(b, 1u, true); append32(b, 0u, true);
             append16(b, 256u, true); append16(b, 4u, true); append32(b, 1u, true); append32(b, 50000u, true);
             append16(b, 257u, true); append16(b, 4u, true); append32(b, 1u, true); append32(b, 50000u, true);
             append32(b, 0u, true);
@@ -1335,17 +1397,15 @@ int main(int argc, char** argv) {
         subIfdReq.input_path = subIfdTiffStr.c_str();
         expectRejected(subIfdReq, "SubIFDs primary IFD (50000x50000) overrides IFD0 thumbnail and fails pre-decode preflight");
 
-        // DefaultCropSize (tag=50720, RATIONAL): valid {60000/1, 100/1} overrides 70000x100 IFD; den==0 falls back safely.
         auto writeCropRationalTiff = [&](const std::filesystem::path& target, uint32_t denH) {
             std::vector<uint8_t> b = {'I', 'I'};
             append16(b, 42u, true);
             append32(b, 8u, true);
-            append16(b, 3u, true); // IFD0 ends at 8 + 2 + 3*12 + 4 = 50
+            append16(b, 3u, true);
             append16(b, 256u, true); append16(b, 4u, true); append32(b, 1u, true); append32(b, 70000u, true);
             append16(b, 257u, true); append16(b, 4u, true); append32(b, 1u, true); append32(b, 100u, true);
             append16(b, 50720u, true); append16(b, 5u, true); append32(b, 2u, true); append32(b, 50u, true);
             append32(b, 0u, true);
-            // Two RATIONALs at offset 50: width = 60000/1, height = 100/denH
             append32(b, 60000u, true); append32(b, 1u, true);
             append32(b, 100u, true); append32(b, denH, true);
             writeBytesFile(target, b);
@@ -1367,7 +1427,6 @@ int main(int argc, char** argv) {
         zeroDenJpegReq.input_path = zeroDenCropTiffStr.c_str();
         expectRejected(zeroDenJpegReq, "DefaultCropSize RATIONAL with den==0 safely falls back to 70000x100 IFD and rejects");
 
-        // Out-of-bounds TIFF offsets degrade/fall back safely without crash or huge allocation.
         const auto oobRootTiff = dir / "tiff-oob-root.tiff";
         {
             std::vector<uint8_t> b = {'I', 'I'};
@@ -1393,7 +1452,7 @@ int main(int argc, char** argv) {
             append16(b, 257u, true); append16(b, 4u, true); append32(b, 1u, true); append32(b, 50000u, true);
             append16(b, 330u, true); append16(b, 4u, true); append32(b, 4u, true); append32(b, 0x7FFFFFF0u, true);
             append16(b, 50720u, true); append16(b, 5u, true); append32(b, 2u, true); append32(b, 0x7FFFFFF0u, true);
-            append32(b, 0x7FFFFFF0u, true); // OOB nextIfd as well
+            append32(b, 0x7FFFFFF0u, true);
             writeBytesFile(oobChildTiff, b);
         }
         const std::string oobChildTiffStr = oobChildTiff.string();
@@ -1401,7 +1460,6 @@ int main(int argc, char** argv) {
         oobChildReq.input_path = oobChildTiffStr.c_str();
         expectRejected(oobChildReq, "TIFF with OOB SubIFDs/DefaultCropSize/nextIfd offsets preserves valid IFD0 preflight");
 
-        // WP-03 (3b): Plain TIFF fallback traverses nextIfdOffset chain across dual-IFD TIFFs (IFD0 thumbnail + IFD1 primary and vice versa).
         {
             auto writeDualMainIfdTiff = [&](const std::filesystem::path& target,
                                             uint32_t subfile0, uint32_t w0, uint32_t h0,
@@ -1410,13 +1468,11 @@ int main(int argc, char** argv) {
                 std::vector<uint8_t> b = {'I', 'I'};
                 append16(b, 42u, true);
                 append32(b, 8u, true);
-                // IFD0 at offset 8: 2 + 3*12 + 4 = 42 bytes -> IFD1 at offset 50
                 append16(b, 3u, true);
                 append16(b, 254u, true); append16(b, 4u, true); append32(b, 1u, true); append32(b, subfile0, true);
                 append16(b, 256u, true); append16(b, 4u, true); append32(b, 1u, true); append32(b, w0, true);
                 append16(b, 257u, true); append16(b, 4u, true); append32(b, 1u, true); append32(b, h0, true);
-                append32(b, 50u, true); // nextIfdOffset -> IFD1
-                // IFD1 at offset 50
+                append32(b, 50u, true);
                 append16(b, 3u, true);
                 append16(b, 254u, true); append16(b, 4u, true); append32(b, 1u, true); append32(b, subfile1, true);
                 append16(b, 256u, true); append16(b, 4u, true); append32(b, 1u, true); append32(b, w1, true);
@@ -1440,7 +1496,7 @@ int main(int argc, char** argv) {
             wideThumbSquareReq.output_format = SONY2FUJI_OUTPUT_JPEG;
             wideThumbSquareReq.output_path = wideJpegOut.c_str();
             wideThumbSquareReq.size_mode = SONY2FUJI_SIZE_FIT_SHORT_EDGE;
-            wideThumbSquareReq.short_edge = 20000u; // IFD0 160x40 -> 80000x20000 (reject); IFD1 3000x3000 -> 20000x20000 (OK)
+            wideThumbSquareReq.short_edge = 20000u;
             checkPass(sony2fuji_process(session, &wideThumbSquareReq, nullptr) == SONY2FUJI_STATUS_UNSUPPORTED,
                   "Dual-IFD TIFF (IFD0 160x40 thumbnail + IFD1 3000x3000 primary) probes IFD1 aspect instead of false rejection");
 
@@ -1472,12 +1528,12 @@ int main(int argc, char** argv) {
                 append16(b, 43u, true);
                 append16(b, 8u, true);
                 append16(b, 0u, true);
-                append64(b, 16ull, true); // IFD0 offset = 16; IFD0 size = 8 + 3*20 + 8 = 76 -> IFD1 offset = 92
+                append64(b, 16ull, true);
                 append64(b, 3ull, true);
                 append16(b, 254u, true); append16(b, 4u, true); append64(b, 1ull, true); append64(b, 1ull, true);
                 append16(b, 256u, true); append16(b, 4u, true); append64(b, 1ull, true); append64(b, 160ull, true);
                 append16(b, 257u, true); append16(b, 4u, true); append64(b, 1ull, true); append64(b, 120ull, true);
-                append64(b, 92ull, true); // 8-byte nextIfdOffset -> IFD1
+                append64(b, 92ull, true);
                 append64(b, 3ull, true);
                 append16(b, 254u, true); append16(b, 4u, true); append64(b, 1ull, true); append64(b, 0ull, true);
                 append16(b, 256u, true); append16(b, 4u, true); append64(b, 1ull, true); append64(b, 50000ull, true);
@@ -1491,14 +1547,13 @@ int main(int argc, char** argv) {
             expectRejected(dualBigReq, "Dual-IFD BigTIFF traverses 8-byte nextIfdOffset to IFD1 primary");
         }
 
-        // SHOULD-FIX 1: parseExifOrientation must require count == 1 and accept SHORT(3)/LONG(4), mapping 0 -> 1.
         auto writeExifOrientJpg = [&](const std::filesystem::path& target, uint32_t orientCount, uint32_t orientValOrOffset, uint16_t orientType = 3u) {
             std::vector<uint8_t> b = {0xFF, 0xD8, 0xFF, 0xE1};
             std::vector<uint8_t> app1 = {'E', 'x', 'i', 'f', 0x00, 0x00, 'I', 'I'};
             append16(app1, 42u, true);
             append32(app1, 8u, true);
             append16(app1, 1u, true);
-            append16(app1, 0x0112u, true); // Orientation tag
+            append16(app1, 0x0112u, true);
             append16(app1, orientType, true);
             append32(app1, orientCount, true);
             append32(app1, orientValOrOffset, true);
@@ -1508,8 +1563,8 @@ int main(int argc, char** argv) {
             b.insert(b.end(), app1.begin(), app1.end());
             const uint8_t sofAndSos[] = {
                 0xFF, 0xC0, 0x00, 0x0B, 0x08,
-                static_cast<uint8_t>(1000u >> 8), static_cast<uint8_t>(1000u & 0xFFu), // height = 1000
-                static_cast<uint8_t>(2000u >> 8), static_cast<uint8_t>(2000u & 0xFFu), // width = 2000
+                static_cast<uint8_t>(1000u >> 8), static_cast<uint8_t>(1000u & 0xFFu),
+                static_cast<uint8_t>(2000u >> 8), static_cast<uint8_t>(2000u & 0xFFu),
                 0x01, 0x11, 0x00,
                 0xFF, 0xDA, 0x00, 0x02
             };
@@ -1520,10 +1575,10 @@ int main(int argc, char** argv) {
         const auto exifCount1Jpg = dir / "jpeg-exif-orient-count1-2000x1000.jpg";
         const auto exifLong8Jpg = dir / "jpeg-exif-orient-long8-2000x1000.jpg";
         const auto exifLong0Jpg = dir / "jpeg-exif-orient-long0-2000x1000.jpg";
-        writeExifOrientJpg(exifCount3Jpg, 3u, 8u, 3u); // count=3, valueOffset=8 -> must NOT be read as Orientation=8
-        writeExifOrientJpg(exifCount1Jpg, 1u, 8u, 3u); // count=1, inline SHORT=8 -> true Orientation=8 transpose
-        writeExifOrientJpg(exifLong8Jpg, 1u, 8u, 4u);  // count=1, inline LONG=8 -> true Orientation=8 transpose
-        writeExifOrientJpg(exifLong0Jpg, 1u, 0u, 4u);  // count=1, inline LONG=0 -> normalized to 1 (no transpose)
+        writeExifOrientJpg(exifCount3Jpg, 3u, 8u, 3u);
+        writeExifOrientJpg(exifCount1Jpg, 1u, 8u, 3u);
+        writeExifOrientJpg(exifLong8Jpg, 1u, 8u, 4u);
+        writeExifOrientJpg(exifLong0Jpg, 1u, 0u, 4u);
         {
             sony2fuji_session* orientSession = nullptr;
             sony2fuji_session_create(&orientSession);
@@ -1539,7 +1594,7 @@ int main(int argc, char** argv) {
             exifReq.output_format = SONY2FUJI_OUTPUT_JPEG;
             exifReq.output_path = wideJpegOut.c_str();
             exifReq.size_mode = SONY2FUJI_SIZE_FIT_SHORT_EDGE;
-            exifReq.short_edge = 40000u; // 2000x1000 -> crop 1000x1000 -> 40000x40000 (OK); transpose -> 500x2000 -> 40000x160000 (INVALID_ARGUMENT)
+            exifReq.short_edge = 40000u;
             const auto exifCount3St = sony2fuji_process(orientSession, &exifReq, nullptr);
             checkPass(exifCount3St != SONY2FUJI_STATUS_OK && exifCount3St != SONY2FUJI_STATUS_INVALID_ARGUMENT,
                   "Exif Orientation with count=3 and offset=8 is ignored instead of transposing 2000x1000");
@@ -1562,8 +1617,6 @@ int main(int argc, char** argv) {
             sony2fuji_session_destroy(orientSession);
         }
 
-        // SHOULD-FIX 2: EXACT and bounded FIT_LONG_EDGE skip source preflight; hot raw_cache session reuses cached size without reopening file;
-        // transient open failures must not poison session->probed_header_* cache.
         {
             const auto oversizeSkipPng = dir / "header-3000000000x100.png";
             writePngHeaderOnly(oversizeSkipPng, 3000000000u, 100u);
@@ -1635,7 +1688,7 @@ int main(int argc, char** argv) {
 
             auto hotShortOversize = warmReq;
             hotShortOversize.size_mode = SONY2FUJI_SIZE_FIT_SHORT_EDGE;
-            hotShortOversize.short_edge = 45000u; // 32x24 -> 60000x45000 = 2.7GP > INT32_MAX (caught from cached header size)
+            hotShortOversize.short_edge = 45000u;
             hotShortOversize.lut_path = absentLut.c_str();
             hotShortOversize.lut_strength = 1.0f;
             sony2fuji_buffer hotOut4{};
@@ -1649,8 +1702,6 @@ int main(int argc, char** argv) {
                   hotShortSt == SONY2FUJI_STATUS_INVALID_ARGUMENT,
                   "Hot raw_cache session reuses cached size without reopening unreadable RAW input");
 
-            // SF-2(a): chmod 0000 transient open failure must NOT poison session->probed_header_key;
-            // after chmod 0644, oversized NATIVE on the same session must still reject pre-decode with INVALID_ARGUMENT.
             const auto transientHugeDng = dir / "transient-unreadable-50000x50000.dng";
             writeTruncatedDngHeader(transientHugeDng, 50000u, 50000u);
             const std::string transientHugeDngStr = transientHugeDng.string();
@@ -1673,8 +1724,6 @@ int main(int argc, char** argv) {
         }
 #endif
 
-        // SF-1: Rendered DNG deterministic Classic TIFF bound (pixelBytes + stripTableBytes + metadataBytes <= 2^32 - 1)
-        // is enforced at request validation and header preflight before decode/rendering.
         {
             const std::string overCapDngOut = (dir / "over-cap-40000x20000.dng").string();
             auto exact800DngRaw = request(nullptr);
@@ -1705,7 +1754,7 @@ int main(int argc, char** argv) {
 
             auto fitLongImpossibleDng = exact800DngRaw;
             fitLongImpossibleDng.size_mode = SONY2FUJI_SIZE_FIT_LONG_EDGE;
-            fitLongImpossibleDng.long_edge = 720000000u; // 720M * 1 * 6 > 4.29GB in both orientations
+            fitLongImpossibleDng.long_edge = 720000000u;
             expectRejected(fitLongImpossibleDng, "FIT_LONG_EDGE >715.82M DNG is rejected at request validation");
 
             const auto square3kPng = dir / "header-3000x3000.png";
@@ -1714,7 +1763,7 @@ int main(int argc, char** argv) {
             auto fitLong30kSquareDng = exact800DngRaw;
             fitLong30kSquareDng.input_path = square3kPngStr.c_str();
             fitLong30kSquareDng.size_mode = SONY2FUJI_SIZE_FIT_LONG_EDGE;
-            fitLong30kSquareDng.long_edge = 30000u; // 30000x30000 * 6 = 5.4GB > Classic TIFF 4.29GB
+            fitLong30kSquareDng.long_edge = 30000u;
             expectRejected(fitLong30kSquareDng, "FIT_LONG_EDGE=30000 DNG on 1:1 header fails pre-decode header preflight");
 
             const auto pano3kPng = dir / "header-3000x1000.png";
@@ -1728,8 +1777,6 @@ int main(int argc, char** argv) {
                   "FIT_LONG_EDGE=30000 DNG on 3:1 header (30000x10000 = 1.8GB) passes Classic TIFF preflight");
         }
 
-        // Blocking 2: 715.8M-2.14G JPEG (40000x20000 = 800MP, rgbBytes = 2.4GB > INT32_MAX, edges <= 65535)
-        // passes validation/preflight and stb_image_write indexes >2GB RGB offsets via size_t without int overflow.
         const auto png800mp = dir / "header-40000x20000.png";
         writePngHeaderOnly(png800mp, 40000u, 20000u);
         const std::string png800mpStr = png800mp.string();
@@ -1767,15 +1814,13 @@ int main(int argc, char** argv) {
 #endif
             constexpr int kBigW = 40000;
             constexpr int kBigH = 20000;
-            constexpr size_t kBigBytes = static_cast<size_t>(kBigW) * static_cast<size_t>(kBigH) * 3u; // 2.4 GB > INT32_MAX
+            constexpr size_t kBigBytes = static_cast<size_t>(kBigW) * static_cast<size_t>(kBigH) * 3u;
             const long sysPage = sysconf(_SC_PAGESIZE);
             const size_t pageSize = sysPage > 0 ? static_cast<size_t>(sysPage) : 4096u;
             const size_t kMapLen = ((kBigBytes + pageSize - 1u) / pageSize) * pageSize;
             const size_t tailStartByte = static_cast<size_t>(kBigH - 16) * static_cast<size_t>(kBigW) * 3u;
             const size_t alignedTailStart = (tailStartByte / pageSize) * pageSize;
 
-            // Reserve 2.4 GB with PROT_NONE (zero commit charge; <2 GB index wrap-around faults immediately),
-            // and mprotect only the page-aligned tail covering the bottom 16 rows as RW.
             errno = 0;
             void* mapped = mmap(nullptr, kMapLen, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
             if (mapped == MAP_FAILED) {
@@ -1797,7 +1842,6 @@ int main(int argc, char** argv) {
                         checkPass(false, "800MP stb_image_write tail mprotect failed with unexpected errno");
                     }
                 } else {
-                    // Populate bottom 16 rows (accessed first when flip_vertically_on_write == 1, where base_p > INT32_MAX).
                     for (int r = kBigH - 16; r < kBigH; ++r) {
                         const size_t rowBase = static_cast<size_t>(r) * static_cast<size_t>(kBigW) * 3u;
                         for (int c = 0; c < 512; ++c) {
@@ -1845,10 +1889,9 @@ int main(int argc, char** argv) {
         }
 #endif
 
-        // NOTE: resizeBilinear/sampleBilinear double precision + clamp for single edge > 2^24 (16,777,216).
         {
-            constexpr uint32_t kWide24A = 16777222u; // srcWidth - 1 = 16777221 (float rounds down to 16777220)
-            constexpr uint32_t kWide24B = 16777220u; // srcWidth - 1 = 16777219 (float rounds up to 16777220 == srcWidth OOB)
+            constexpr uint32_t kWide24A = 16777222u;
+            constexpr uint32_t kWide24B = 16777220u;
             std::vector<unsigned char> linePixels(static_cast<size_t>(kWide24A) * 3u, 0u);
             linePixels[(kWide24A - 1u) * 3u + 0u] = 255u;
             linePixels[(kWide24A - 1u) * 3u + 1u] = 255u;
@@ -1889,10 +1932,6 @@ int main(int argc, char** argv) {
                   "resizeBilinear/sampleBilinear preserves exact endpoint indexing and bounds above 2^24 width");
         }
 
-        // B2 + WP-03 (2): Real JPEG encode anchor at the 65500 libjpeg-turbo ceiling, plus exact
-        // integer half-up scaling at 65500 (127x93467 with FIT_SHORT_EDGE=89 has exact long edge
-        // 93467 * 89 / 127 = 65500 + 63/127 -> 65500, whereas 32-bit float scale 89.0f/127.0f rounds
-        // up to 65500.5 -> 65501 and falsely rejects).
         {
             const auto ceilingDir = dir / "jpeg-65500-ceiling";
             std::filesystem::create_directories(ceilingDir);
@@ -1947,8 +1986,6 @@ int main(int argc, char** argv) {
                     overReq.target_height = wideOrientation ? 1u : overEdge;
                     const auto overSt = sony2fuji_process(preflightSession, &overReq, nullptr);
                     sony2fuji_session_destroy(preflightSession);
-                    // Poll #1 is at processImpl entry before validateRequest; Poll #2 is after preflight,
-                    // right before buffer/RAW unpack. preflightPolls == 1 proves rejection preceded render.
                     checkPass(overSt == SONY2FUJI_STATUS_INVALID_ARGUMENT && preflightPolls == 1 &&
                           !std::filesystem::exists(rejectOutPath) && !hasJpegStagingFile(ceilingDir),
                           "JPEG >65500 single edge is rejected with INVALID_ARGUMENT before render and leaves no .tmp");
@@ -2026,13 +2063,10 @@ int main(int argc, char** argv) {
             const std::string halfUp65501PngStr = halfUp65501Png.string();
             auto halfUpOver = short89Over;
             halfUpOver.input_path = halfUp65501PngStr.c_str();
-            halfUpOver.short_edge = 2u; // 131001 * 2 / 4 = 65500.5 -> half-up rounds to 65501 -> reject
+            halfUpOver.short_edge = 2u;
             expectRejected(halfUpOver, "Exact .5 boundary (4x131001 FIT_SHORT_EDGE=2 -> 65500.5) rounds half-up to 65501 and rejects");
         }
 
-        // WP-03 (3a): JPEG header preflight scans markers under a 4 MiB byte budget instead of a fixed
-        // 4096-marker cap: SOFn behind more than 4096 COM/TEM segments is still hit during preflight,
-        // and only padding beyond the byte budget defers the size check to post-decode.
         {
             auto writePaddedJpeg = [&](const std::filesystem::path& target, size_t paddingMarkers,
                                        bool useTemMarker, uint16_t w, uint16_t h) {
@@ -2041,10 +2075,10 @@ int main(int argc, char** argv) {
                 for (size_t i = 0; i < paddingMarkers; ++i) {
                     if (useTemMarker) {
                         b.push_back(0xFFu);
-                        b.push_back(0x01u); // TEM standalone marker
+                        b.push_back(0x01u);
                     } else {
                         b.push_back(0xFFu);
-                        b.push_back(0xFEu); // COM marker with empty 2-byte length
+                        b.push_back(0xFEu);
                         b.push_back(0x00u);
                         b.push_back(0x02u);
                     }
@@ -2095,14 +2129,10 @@ int main(int argc, char** argv) {
             huge4096Req.input_path = jpg4096HugeStr.c_str();
             expectRejected(huge4096Req, "JPEG with 4096 COM segments reaches SOF0 within the byte budget and rejects in preflight");
 
-            // WP-03 验收：>4096 COM 段的 JPEG 预检必须命中真实主图尺寸（50000x50000 在预检即拒，
-            // 而非延后到 load 才报 UNSUPPORTED）。撤回字节预算改为 4096 标记封顶即红。
             auto huge4097Req = huge4095Req;
             huge4097Req.input_path = jpg4097HugeStr.c_str();
             expectRejected(huge4097Req, "JPEG with >4096 COM segments still hits the real SOFn size in preflight and rejects in preflight");
 
-            // COM padding beyond the 4 MiB scan budget defers the size check instead of scanning forever:
-            // the 50000x50000 SOFn stays unpreflighted and the request reaches load (UNSUPPORTED, not INVALID_ARGUMENT).
             const auto jpgBudgetHuge = dir / "jpeg-1048577-com-then-50000x50000.jpg";
             writePaddedJpeg(jpgBudgetHuge, 1048577u, false, 50000u, 50000u);
             const std::string jpgBudgetHugeStr = jpgBudgetHuge.string();
@@ -2517,7 +2547,6 @@ int main(int argc, char** argv) {
           "Export sizing rejects an empty pixel limit");
     sony2fuji_session_destroy(session);
 
-    // Direct Core Pipeline + RenderParams verification (without C ABI).
     {
         RenderParams defaultParams;
         checkPass(defaultParams.validForGpu() && !defaultParams.needsToneAdjustments(),
@@ -2525,6 +2554,7 @@ int main(int argc, char** argv) {
         RenderParams nanParams = defaultParams;
         nanParams.exposureEV = std::numeric_limits<float>::quiet_NaN();
         checkPass(!nanParams.validForGpu(), "RenderParams::validForGpu rejects non-finite exposureEV");
+        testRenderParamsJpegLimit();
 
         Pipeline pipeline;
         pipeline.setGpuConfig(GpuMode::Off);

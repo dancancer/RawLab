@@ -1,5 +1,4 @@
 #pragma once
-// Auto-generated Unicode 14.0.0 NFC tables (CCC, canonical decompositions, composition pairs).
 #include <algorithm>
 #include <cstdint>
 #include <vector>
@@ -1012,6 +1011,6 @@ inline std::vector<uint32_t> normalizeCodepointsNfc(const std::vector<uint32_t>&
     return out;
 }
 
-} // namespace detail
-} // namespace platform
-} // namespace sony2fuji
+}
+}
+}

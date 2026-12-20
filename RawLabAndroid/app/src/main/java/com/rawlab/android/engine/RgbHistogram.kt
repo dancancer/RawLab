@@ -22,7 +22,6 @@ class RgbHistogram private constructor(val width: Int, val height: Int, private 
             if (width <= 0 || height <= 0 || counts?.size != 768) return null
             val pixels = width.toLong() * height
             if (pixels > 0xffffffffL) return null
-            // JNI IntArray 按位保留 UInt32；转换后只持有 Kotlin 自己的不可变统计。
             val bins = LongArray(768) { counts[it].toLong() and 0xffffffffL }
             if ((0..2).any { channel -> (0..255).sumOf { bins[channel * 256 + it] } != pixels }) return null
             return RgbHistogram(width, height, bins)

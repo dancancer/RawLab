@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Keep the editor's native close action inside the same draft transaction.
 struct MacGeometryWindowGuard: NSViewRepresentable {
     let model: EditorModel
     var onWillClose: (() -> Void)? = nil
@@ -112,7 +111,6 @@ struct MacGeometryWindowGuard: NSViewRepresentable {
 }
 
 @MainActor final class RawLabMacDelegate: NSObject, NSApplicationDelegate {
-    // 退出时最多等统计 SDK 收尾这么久（秒）
     static let usageShutdownLimit: TimeInterval = 3
     weak var model: EditorModel?
     weak var updates: DesktopUpdateController?
@@ -120,13 +118,11 @@ struct MacGeometryWindowGuard: NSViewRepresentable {
     private var pendingOpenRequests: [[URL]] = []
     private var openingPhotos = false
     private var editorWindowRequested = false
-    // 在 Scene 构建时绑定，文档冷启动不必先有窗口内容才能请求首窗。
     var openEditorWindow: (() -> Void)? {
         didSet {
             if !pendingOpenRequests.isEmpty, openPhotos == nil { requestEditorWindow() }
         }
     }
-    // 用户选择留在当前照片也算已处理；只有暂时阻塞或保存失败才保留请求。
     var openPhotos: (([URL], @escaping (Bool) -> Void) -> Void)? {
         didSet { editorWindowRequested = false; retryOpenPhotos() }
     }
@@ -153,7 +149,6 @@ struct MacGeometryWindowGuard: NSViewRepresentable {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        // 冷启动的文件事件可能早于更新检查和编辑器初始化，保留每次请求的多选边界。
         guard !urls.isEmpty else { return }
         pendingOpenRequests.append(urls)
         if openPhotos != nil { editorWindowRequested = false }
@@ -214,7 +209,6 @@ struct MacGeometryWindowGuard: NSViewRepresentable {
             sender?.reply(toApplicationShouldTerminate: true)
         }
         UsageRUM.shutdown { DispatchQueue.main.async(execute: reply) }
-        // 网络失联不允许统计服务阻塞退出；超时视为异常终止，未发出的统计丢弃。
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.usageShutdownLimit, execute: reply)
         return .terminateLater
 #else

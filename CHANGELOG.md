@@ -7,46 +7,43 @@ release notes include assets, installation requirements and validation limits.
 
 ### Added
 
-- **Clean-Room RawLab Analog Darkroom (`A0`–`A6`: `#880`, `#883`, `#885`, `#896`, `#918`, `#919`, `#927`, `#942`, `#943`, `#944`)**:
-  Statically compiled clean-room `lutools/src/analog/` engine (`GPL-3.0-only`,
-  zero standalone dynamic engine binaries) with provenance-verified
-  `Shared/AnalogAssets/` (`film_pack_v4.rfilm`, `diffusion_catalog.roptics`, and
-  manifests from 23 digitized datasheets), 20 spectral film stocks (`display_name` presentation with
-  canonical JSON `name` persistence), 5 trademark-free optical diffusion
-  families, `A2` 3-GPU/CPU spatial optics + `2048px` halation canvas, `A3`
-  physical negative scan (`output_mode`, `edit-json-v26`) with 8 built-in quick
-  presets and `1e-4` `"Custom"` fallback, `A4` digitized RMS/PGI 3-way coupled
-  grain, 4-platform `ThirdPartyNotices` & in-app notice viewers, and
-  `scripts/ci/test_a6_license_audit.py`.
-- **Agent Provenance, Desktop IPC Takeover & Darkroom Assistant (`#784`, `#884`, `#887`, `#893`, `#895`, `#902`, `#922`)**:
-  Track A shared contracts, `v25` self-describing CLI/`rawlab_mcp` specs and
-  provenance writes, `#784` VLM Darkroom Assistant with 4-fold guardrails and
-  single-source `lutools` scope metrics/histograms (`#902`), desktop
-  `AgentSessionController`, local UDS (`#893` macOS) & Named Pipe (`#895`
-  Windows) JSON-RPC IPC takeover, live step traces, zero-write previews, and
-  `user_revoked` Stop/Undo recovery.
-- **Professional Scopes & 4-Anchor Tone Curve Sync (`#889`, `#891`, `#894`)**:
-  Single-source `lutools` Waveform, RGB Parade, and Vectorscope engine + read-only
-  C ABI (`#889`), plus macOS (`#891`) and Windows (`#894`) Pro Scopes panels
-  synchronizing up to 4 live probe anchors across Tone Curve edits.
-- **Export Privacy, Android Compact Format Selector & JPEG Quality/Size Estimation (`#886`, `#892`, `#930`)**:
-  GPS location & camera serial/owner privacy toggles across `lutools` and all
-  four platforms, unified compact Android format selector, cross-platform JPEG
-  quality (`1–100`) with async native encoded-size estimation, and Android 16 MiB
-  bounded RAW export streaming / metadata resilience.
+- **RawLab Analog Open-Source Engine, Clean-Room Assets & Physical Negative Scan (`#872`–`#885`, `#896`, `#918`, `#919`, `#927`, `#942`–`#944`)**: Statically merged `lutools/src/analog/` as `GPL-3.0-only` source without legacy licensing or dynamic libraries; added `tools/film-data/` (`23` manufacturer datasheet definitions and digitized datasets); bundled clean-room `Shared/AnalogAssets/` (`film_pack_v4.rfilm`: `20` stocks + `10` print papers; `diffusion_catalog.roptics` v3: `22` optical diffusion presets) with trademark-free display names and `test_a6_license_audit.py`; added layer-by-layer spatial GPU/CPU optical effects (`<= 2048 px` unified canvas, datasheet grain anchors); added physical **Negative Scan** (`output_mode`, `auto_wb`, narrowband RGB spectra, CMY filters, `edit-json-v26`) and `8` built-in Negative Scan quick presets across all four platforms.
+- **Agent Provenance, Desktop Local IPC Takeover & VLM Darkroom Assistant (`#784`, `#884`, `#887`, `#893`, `#895`, `#902`, `#922`, `#984`)**: Added `edit_provenance`, `v25`/`v26` self-describing CLI/MCP specs, single-source `lutools` darkroom scopes/probe thresholds, `agent-ipc-v1` JSON-RPC 2.0 takeover over `0600` UDS (macOS) and Named Pipe (Windows) with consent confirmation, zero-write previews, Stop/Undo (`user_revoked`), and the built-in VLM Darkroom Assistant (local Ollama/LM Studio default + opt-in BYOK cloud).
+- **Professional Scopes & 4-Anchor Tone Curve Sync (`#889`, `#891`, `#894`, `#912`, `#981`)**: Added single-source `lutools` Waveform, RGB Parade, and Vectorscope computation and trace coloring with macOS and Windows Pro Scopes panels and up to `4` synchronized Tone Curve probe anchors.
+- **Export Privacy, Compact Android Format Selector & JPEG Quality / Size Estimation (`#886`, `#892`, `#926`, `#964`)**: Default-stripped GPS and camera/lens serial/owner tags with opt-in toggles across four platforms (including Android `0xA435` `LensSerialNumber` preservation), compact Android format picker, cross-platform JPEG quality (`1–100`), and asynchronous native size estimation.
+- **200 MP Source Cap, GPU Memory Budget Planner & Tiered Banding (`#907`, `#908`, `#928`, `#933`, `#954`, `#956`, `#960`, `#970`, `#971`, `#986`, `#987`, `#989`–`#992`, `#996`–`#999`, `#1002`)**: Raised source cap to `200 MP`; added shared GPU memory budget planner and D3D11 allocation ledger; `T1` partial residency and `T2` banded local masks/spot heal across Metal, D3D11, and GLES 3.1; runtime device-OOM step-down/retry (fallback reason `15`); `32 MiB` Metal SDR band cap and RAM-aware Mac batch pool; on-demand SDR plane and streaming Ultra HDR JPEG fallback; iOS `os_proc_available_memory` and Android memory hints; needed-vs-available OOM diagnostics across macOS, Windows, and Android.
+- **Content-Based File Detection, Raster TIFF & Release Gates (`#909`, `#910`, `#938`, `#950`, `#959`, `#1000`)**: Wired `lutools` content-based file-type detection across all four clients; added Android 8/16-bit raster TIFF decoding and bounded tiled-TIFF geometry with cross-platform format parity checks; added Windows `8 GB` simulated VRAM gate (`gate-windows-vram.ps1`) and rare-format RAW + Android GPU release gate (`raw_gate.py`).
 
-### Changed & Fixed
+### Changed
 
-- **Platform Reliability, Windows 8 GB VRAM Gate & Track R Splits (`#878`, `#882`, `#888`, `#898`, `#909`, `#914`, `#920`, `#935`, `#938`, `#943`)**:
-  Added `SONY2FUJI_SIMULATED_VRAM_BYTES` and `gate-windows-vram.ps1` (`#909`,
-  `#938`), D3D11 HDR cancellation propagation (`#920`), deterministic Metal
-  binary archive tests on virtual GPUs (`#914`), and cohesive Track R splits for
-  `EditorModel`, `EditorView`, `photo_pipeline_stages`, `AdjustmentTransfer`,
-  and `AnalogDarkroomControls`.
+- **8-Layer `lutools` DAG, Client Reorganizations & Governance Ratchets (`#879`, `#888`, `#898`, `#943`, `#1004`–`#1027`)**: Migrated `lutools/src/` to an 8-layer unidirectional DAG and symmetrically split GPU/Analog backends; introduced `Shared/RawLabAppleUI`, reorganized `RawLabWindows`, and split large client files; retired `.github/CODEOWNERS` in favor of `R-GOV-1` (`test_contract_monotonicity.py` + `high_risk_paths.py`) and enforced `R-ROT-1/2/4`, `R-PERF-1` (`perf_invariants`), and `R-PERF-2` (`compare_bench.py`); completed Diátaxis doc rewrites and comment cleanup.
+- **Core Helper Unifications & CI Runner Speedups (`#913`, `#915`, `#916`, `#948`, `#951`–`#953`, `#955`, `#966`, `#973`, `#977`, `#978`, `#982`, `#983`, `#993`–`#995`, `#1001`, `#1003`)**: Unified HDR band planners, D3D11 shader call sites, `kMaxJpegSide`, XMP extraction, and RFB1 TLV table parity; added local JIT runner pools, warm native caches, D3D11 shader compile ceilings, and `development` tested-tree reuse.
 
-Version `0.18.0`, build `35`. See the
-[release notes](docs/releases/v0.18/v0.18.0.md) for compatibility, known
-issues, and coverage.
+### Fixed
+
+- **Camera RAW, Large-RAW Metadata & X3F/DNG Compatibility (`#906`, `#911`, `#917`, `#923`–`#925`, `#930`, `#931`, `#969`, `#972`, `#974`, `#980`, `#985`, `#988`)**: Backported Panasonic Format-8 multi-row tile decoder (`DC-S1RM2` `177 MP`); added bounded seekable native capture metadata reader and cancellable `16 MiB` `SourceExif` queue on Android; unified LibRaw -> Adobe DNG SDK open fallback, monochrome RAW master-recipe WB, and 4-color CMYG temperature-WB fallback.
+- **GPU Shaders, Concurrency Races & Stability (`#900`, `#903`, `#904`, `#914`, `#920`, `#929`, `#932`, `#934`, `#935`, `#939`, `#940`, `#949`, `#957`, `#963`, `#965`, `#967`, `#968`, `#975`, `#976`, `#1008`)**: Split Android GLES chroma denoise into per-stage programs (`<= 256 KiB` SPIR-V ceiling) and hardened shader inventory allowlists; retained tiled-filter working sets in `FilterBufferPool` and synchronized Metal sharpen lease release; required precompiled Metal libraries in release builds, hardened iOS simulator sysroot matching, and pruned stale `HDRCanvas` archives; rescheduled Android detail tiles post-commit, fixed `INV-5` edit-commit race, propagated D3D11 HDR cancellation, and reset HDR state in `EditorWorkflowSmokeTests.swift`.
+
+## [0.17.2]
+
+### Fixed
+
+- **GPU Chroma Noise Reduction Artifacts on High-ISO Photos (`#936`)**: GPU
+  chroma noise reduction could produce coloured blocks, streaks and white
+  rectangles in exports and previews of high-ISO photos; on macOS the same
+  edit could also render differently from run to run. Affected
+  `0.15.0`–`0.17.1` on macOS and Windows for photos at least `7,477 px` wide
+  when chroma noise is detected and the image is processed on the GPU in one
+  piece, and on Android chroma noise reduction mode `2` previews larger than
+  about `830×830` and exports up to about `5.6 MP`. The
+  Metal and D3D11 guided-filter strip plan read and wrote past its scratch
+  buffer; Metal and D3D11 now share one strip planner
+  (`lutools/src/gpu/chroma_guided_strips.h`) that sizes the scratch for at
+  least one strip plus its halo and refuses instead of overrunning (GPU
+  `Auto` falls back to CPU, `Force` reports an error). On Android the GLES
+  coarse-grid coefficients overflowed a band buffer, which is now sized for
+  the coarse grids. On macOS and Windows, photos narrower than `7,477 px`
+  render exactly as before.
 
 ## [0.17.1]
 

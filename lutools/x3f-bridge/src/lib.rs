@@ -21,6 +21,8 @@ use std::{
 };
 use x3f_core::{DenoiseBackend, SceneLinearOptions};
 
+pub(crate) const MAX_SOURCE_PIXELS: u64 = 200_000_000;
+
 static X3F_MAX_THREADS: AtomicUsize = AtomicUsize::new(0);
 
 fn effective_x3f_threads() -> usize {

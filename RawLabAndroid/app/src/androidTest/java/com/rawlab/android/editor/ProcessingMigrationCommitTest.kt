@@ -55,7 +55,6 @@ class ProcessingMigrationCommitTest {
         val broken = File(context.cacheDir, "broken-import-${UUID.randomUUID()}.png").apply { writeText("not a PNG") }
         val identity = PhotoIdentity(Uri.fromFile(source).toString())
         val store = EditStore(File(context.filesDir, "edits"))
-        // customWb keeps the saved record equal to the KEPT original after preview white-balance publication.
         val original = EditSettings(customWb = true, processing = ProcessingIdentity.C5)
         val quality = ProcessingMigrationQuality(.001f, .003f, .002f, .001f, 20)
         store.save(identity, original)
@@ -78,7 +77,6 @@ class ProcessingMigrationCommitTest {
             val preview = model.state.value.preview
             val edits = model.state.value.edits
             val revision = field(model, "sourceRevision") as Long
-            // Album/picker navigation hides A before importing B; returning after B fails reactivates A.
             main { model.setEditorActive(false); model.importPhoto(Uri.fromFile(broken)) }
             await { model.state.value.operation == Operation.NONE && model.state.value.error != null }
             assertSame("a failed decode still displays A", photo, model.state.value.photo)
@@ -87,7 +85,6 @@ class ProcessingMigrationCommitTest {
             assertTrue(model.state.value.canExport)
             assertEquals("failure must not roll back the stale-work generation", revision + 1, field(model, "sourceRevision"))
             main { model.setEditorActive(true) }
-            // Drain the real migration and commit workers: an erroneous retry must not hide behind an early poll.
             for ((name, queue) in listOf("processingMigrationQueue" to model.processingMigrationQueue, "adjustmentQueue" to (field(model, "adjustmentQueue") as SerialWorkQueue))) {
                 val drained = CountDownLatch(1)
                 queue.submit({}) { drained.countDown() }
@@ -332,7 +329,6 @@ class ProcessingMigrationCommitTest {
             assertEquals(ProcessingMigrationStatus.MIGRATED, model.state.value.processingMigration?.status)
             assertEquals(ProcessingMigrationStatus.MIGRATED, store.processingMigration(identity)?.status)
 
-            // Reset the remaining group via non-All scope so edits reach defaults without Reset All intent.
             main {
                 val colorReset = requireNotNull(model.prepareReset(EditorResetScope.Group(EditorAdjustmentGroup.COLOR)).prepared)
                 assertTrue(model.commitReset(colorReset))
@@ -436,8 +432,6 @@ class ProcessingMigrationCommitTest {
             await { model.state.value.canExport }
             assertEquals(EditSaveState.NONE, model.state.value.saveState)
 
-            // 1) Unsaved/default record (loaded.settings == null): failed pre-export persist keeps edits == restored;
-            //    resolveCollectionDraft(false) must reset FAILED -> NONE and clear saveError.
             val importedFile = requireNotNull(model.state.value.photo).file
             Files.move(importedFile.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING)
             val exportFailedNone = CountDownLatch(1)
@@ -459,8 +453,6 @@ class ProcessingMigrationCommitTest {
             assertNull(model.state.value.saveError)
             assertEquals(revBeforeNoneDiscard + 1, model.state.value.adjustmentRevision)
 
-            // 2) Non-null saved record (loaded.settings != null): failed pre-export persist keeps edits == restored;
-            //    resolveCollectionDraft(false) must reset FAILED -> SAVED and clear saveError.
             main { model.edit(model.state.value.edits.copy(exposure = .5f)) }
             await { model.state.value.canExport && model.state.value.edits.exposure == .5f && model.state.value.saveState == EditSaveState.SAVED }
 

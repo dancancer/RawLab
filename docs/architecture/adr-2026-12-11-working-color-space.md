@@ -4,7 +4,7 @@
 - **状态**：已采纳、定稿并全量实施（PR A `#846` + PR B）。
   - D-1、D-2、D-4、D-5 生效；D-2 两处公式已通过 17 张 RAW（9 基线 + 8 补充）+ 合成边界测量定稿并写回本文，附录 32 处夹值处置已在 CPU / Metal / GLES / D3D11 全量落地。
   - 广色域导出的渲染机制（D-6）只定约束，具体做法由 #782 另行决定。
-- **参考基线**：`origin/development` @ `107b33a7b`
+- **参考基线**：`origin/development` @ `107b33a7b`（`PR-6A`/`PR-7` 8 层重排后，文中历史 `107b33a7b` 基线路径对应关系：`core/photo_rendering.h` / `photo_lut*` / `photo_color*` / `dcp_look*` -> `domain/color/`、`core/photo_local_masks*` / `photo_spot_heal*` / `photo_atmosphere*` / `photo_sharpen_v2*` / `photo_film_optics*` / `photo_effects*` -> `domain/effects/`、`core/photo_tone*` -> `domain/tone/`、`core/photo_pipeline_stages*` / `hdr_pipeline*` / `chroma_denoise.cpp` -> `pipeline/`、`core/raw_processor.cpp` -> `codecs/raw/`、`core/*_hwy.cpp` -> `backends/cpu_hwy/`、`gpu/{metal,gles,d3d11,common}/*` -> `backends/gpu/{metal,gles,d3d11,common}/`、`ai/` -> `backends/ai/`）。
 - **关联**：画质整改 #815（WP3，决策 D2）、广色域导出 #782（`v0.17.0`）、DCP 输入校准（WP4）
 
 ## 1. 问题
@@ -43,6 +43,8 @@
 - Apple ProRAW 解码时把 SDR 平面夹到 [0,1]（`hdr_image_apple.mm:1030, :1237`，仅 ProRAW 路径）。
 
 ### 2.2 测量（9 张实拍样张，CPU，生产解码与生产曲线）
+
+> 注：本节测量数字与下述行号均采自 `107b33a7b` 基线；其 17 张 RAW 与合成边界定稿结论已在 `FrontEndV4`（`v0.17.0`）中全量实施。
 
 **超色域的程度：**
 - 只有彩色玻璃 C1 成片超出 BT.709：有效像素的 6.08%，低通后 3.10%。其中 1.72%（低通后 0.68%）连 Rec.2020 也装不下。

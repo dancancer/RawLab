@@ -64,7 +64,6 @@ final class ViewportRenderEngine {
         detailDebounceWorkItem?.cancel()
     }
 
-    // MARK: - Preview Cache
 
     func previewLUTIdentity(for url: URL?) -> RawEditorViewModel.PreviewLUTFileIdentity? {
         guard let url else { return nil }
@@ -172,7 +171,6 @@ final class ViewportRenderEngine {
         }
     }
 
-    // MARK: - Detail Lifecycle & Memory Reclamation
 
     func setLatestDetailToken(_ token: UUID) {
         renderStateLock.lock()
@@ -392,7 +390,6 @@ final class ViewportRenderEngine {
         scheduleDetailRender(for: request)
     }
 
-    // MARK: - Tile Grid & Store Helpers
 
     private func tileSpecs(for request: PhotoDetailRequest?) -> (visible: [PhotoDetailTileSpec], all: [PhotoDetailTileSpec]) {
         guard let request, let native = viewModel?.viewportNativeSize, native.width > 0, native.height > 0 else {
@@ -777,7 +774,6 @@ final class ViewportRenderEngine {
         return (afterOut.cgImage, beforeCG, afterOut.nativeSize)
     }
 
-    // MARK: - Background Tile / Backing Worker
 
     private func ensureDetailWorkerRunning(for expectedFrameID: UUID) {
         guard let vm = viewModel,
@@ -1200,7 +1196,6 @@ final class ViewportRenderEngine {
                             } catch is CancellationError {
                                 break
                             } catch {
-                                // Ignore; individual before tiles remain available on zoom.
                             }
                         }
                     } else if hasReference, reuseNeutralAsBefore {
@@ -1533,7 +1528,6 @@ final class ViewportRenderEngine {
                         vm.detailOverlay = overlay
                     }
                 } catch {
-                    // ROI errors, cancellation, or OOM degrade quietly to the base preview.
                 }
             }
         }

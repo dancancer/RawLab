@@ -53,7 +53,6 @@ class EditPersistenceTest {
             reopened.reset(identity)
             assertNull(EditStore(directory).load(identity))
 
-            // 独立构造旧版记录于新目录，验证 SQLite 首次打开无损迁移旧 CSV 与扩展字段。
             val legacyDir = Files.createTempDirectory("rawlab-legacy-csv").toFile()
             try {
                 val encoded = java.util.Base64.getUrlEncoder().withoutPadding()
@@ -105,8 +104,6 @@ class EditPersistenceTest {
         } finally { directory.deleteRecursively() }
     }
 
-    // 写成功后就地登记 (mtime,length)：后续读取走 stat 短路复用已解析快照，不再触文件。
-    // 撤掉 write() 里的 cachedStat 登记（回到写后自废语义）此用例必红：load 必须重新全文件读取。
     @Test fun readAfterWriteReusesSnapshotWithoutReReadingFile() {
         val directory = Files.createTempDirectory("rawlab-edit-cache").toFile()
         try {
@@ -117,7 +114,6 @@ class EditPersistenceTest {
             assertEquals(.5f, store.load(identity)?.exposure)
             assertEquals("A read after a successful write must reuse the parsed snapshot",
                 readsAfterSave, store.fileReadCount)
-            // 对照：外部实例改写文件 ⇒ stat 变化，强制恰好一次重读并观察到旧记录仍在。
             EditStore(directory).save(PhotoIdentity("other"), EditSettings(exposure = 1f))
             assertEquals(.5f, store.load(identity)?.exposure)
             assertEquals("An externally modified file must force exactly one re-read",
@@ -132,7 +128,6 @@ class EditPersistenceTest {
             val csvEncoded = java.util.Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(csvIdentity.value.toByteArray(Charsets.UTF_8))
             val propsFile = File(directory, "edits.properties")
-            // Legacy CSV order: strength, exposure, highlights(UI sign), shadows, contrast(delta), toneCurve, saturation(delta), customWb, temp, tint, sharpening
             val props = java.util.Properties().apply {
                 setProperty("record.$csvEncoded.values", "1.0,0.5,-0.4,0.2,0.25,0.0,-0.15,0.0,6500.0,0.0,0.1")
             }

@@ -1,8 +1,8 @@
 package com.rawlab.android.photo
 
+import com.rawlab.android.format.NativeFileDetect
 import com.rawlab.android.format.PhotoFiles
 import com.rawlab.android.format.PhotoInputKind
-import com.rawlab.android.format.RawFiles
 import java.io.ByteArrayInputStream
 import java.io.BufferedInputStream
 import java.io.File
@@ -29,10 +29,9 @@ internal data class RetainedCopiesSummary(
 )
 
 internal object SystemPhotoStore {
-    // 系统分享输入允许到 1 GiB，覆盖约 40MP、304 MiB 的相机 RAW，同时避免无限制占满应用空间。
     const val MAX_BYTES = 1024L * 1024L * 1024L
     private const val HEADER_BYTES = 64
-    private val RETAINED_COPY_NAME = Regex("[0-9a-fA-F]{64}\\.(?:raw|x3f|jpg|png|heic|name)")
+    private val RETAINED_COPY_NAME = Regex("[0-9a-fA-F]{64}\\.(?:raw|x3f|jpg|png|heic|tif|name)")
     private val activeRetains = AtomicInteger(0)
 
     fun isRetaining(): Boolean = activeRetains.get() > 0
@@ -50,20 +49,9 @@ internal object SystemPhotoStore {
 
     private fun retainLocked(directory: File, input: InputStream, name: String, mime: String?,
         temporaryDirectory: File, expectedBytes: Long): File {
-        // 只预读完整头部；大缓冲会在未知内容被拒绝前无谓吞掉几十 KiB。
         val buffered = BufferedInputStream(input, HEADER_BYTES)
         val header = readHeader(buffered)
         val detected = detect(header) ?: throw UnsupportedSystemPhoto()
-        var prefix = header
-        if (detected.requiresRawDeclaration) {
-            val hasRawDeclaration = RawFiles.accepts(name, mime)
-            if (!hasRawDeclaration) {
-                if (PhotoFiles.isTiffOutput(name, mime)) throw UnsupportedSystemPhoto()
-                val extra = PhotoFiles.readPrefix(buffered, PhotoFiles.SNIFF_TIFF_DNG_MAX_BYTES - header.size)
-                if (extra.isNotEmpty()) prefix = header + extra
-                if (!PhotoFiles.hasDngVersionTag(prefix)) throw UnsupportedSystemPhoto()
-            }
-        }
         if (expectedBytes > MAX_BYTES) throw SystemPhotoTooLarge()
 
         directory.mkdirs()
@@ -72,7 +60,7 @@ internal object SystemPhotoStore {
         if (expectedBytes >= 0 && directory.usableSpace < expectedBytes) throw SystemPhotoStorageFull()
         val digest = MessageDigest.getInstance("SHA-256")
         val temporary = try {
-            val replay = SequenceInputStream(ByteArrayInputStream(prefix), buffered)
+            val replay = SequenceInputStream(ByteArrayInputStream(header), buffered)
             WorkingCopy.import(temporaryDirectory, DigestInputStream(replay, digest), safeName(name),
                 maxBytes = MAX_BYTES, expectedBytes = expectedBytes)
         } catch (_: WorkingCopyTooLarge) {
@@ -81,8 +69,17 @@ internal object SystemPhotoStore {
             throw SystemPhotoStorageFull()
         }
         try {
+            val suffix = if (detected.isTiffContainer) {
+                when (PhotoFiles.classifyFile(temporary, name, mime)) {
+                    PhotoInputKind.RAW -> "raw"
+                    PhotoInputKind.RASTER -> "tif"
+                    null -> throw UnsupportedSystemPhoto()
+                }
+            } else {
+                detected.suffix
+            }
             val hash = digest.digest().toHex()
-            val destination = File(directory, "$hash.${detected.suffix}")
+            val destination = File(directory, "$hash.$suffix")
             if (destination.exists()) {
                 validate(destination)
             } else {
@@ -112,7 +109,6 @@ internal object SystemPhotoStore {
         if (digest.digest().toHex() != file.nameWithoutExtension) throw ChangedSystemPhoto()
     }
 
-    /** 进程启动时只清理本功能拥有的缓存文件，避免误删其他缓存或批量任务。与 [retain] 共用实例锁。 */
     @Synchronized
     fun cleanupTemporary(directory: File, storeDirectory: File? = null) {
         directory.listFiles().orEmpty().forEach { file ->
@@ -120,7 +116,7 @@ internal object SystemPhotoStore {
         }
         storeDirectory?.listFiles().orEmpty().forEach { file ->
             if (file.isFile && file.name.matches(Regex("raw-[^.]+\\.(?:input|x3f)")) ||
-                file.isFile && file.name.matches(Regex("\\.[0-9a-fA-F]{64}\\.(?:raw|x3f|jpg|png|heic)\\.part")) ||
+                file.isFile && file.name.matches(Regex("\\.[0-9a-fA-F]{64}\\.(?:raw|x3f|jpg|png|heic|tif)\\.part")) ||
                 file.isFile && file.name.matches(Regex("\\.[0-9a-fA-F]{64}\\.name\\.part"))) file.delete()
         }
     }
@@ -134,7 +130,6 @@ internal object SystemPhotoStore {
         )
     }
 
-    /** 仅由用户在设置中手动触发，只删除本应用拥有的 `<sha256>.<ext>` 与 `<sha256>.name` 副本文件。 */
     @Synchronized
     fun clearRetainedCopies(directory: File): RetainedCopiesSummary {
         val files = listRetainedCopyFiles(directory)
@@ -170,19 +165,37 @@ internal object SystemPhotoStore {
         }
     }
 
-    private data class Detected(val kind: PhotoInputKind, val suffix: String, val requiresRawDeclaration: Boolean = false)
+    private data class Detected(val kind: PhotoInputKind, val suffix: String, val isTiffContainer: Boolean = false)
 
-    private fun detect(header: ByteArray): Detected? = when {
-        header.startsWith("FOVb".toByteArray(Charsets.US_ASCII)) -> Detected(PhotoInputKind.RAW, "x3f")
-        header.startsWith(byteArrayOf(-1, -40, -1)) -> Detected(PhotoInputKind.RASTER, "jpg")
-        header.startsWith(byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)) -> Detected(PhotoInputKind.RASTER, "png")
-        isRaf(header) -> Detected(PhotoInputKind.RAW, "raw")
-        isCrw(header) -> Detected(PhotoInputKind.RAW, "raw")
-        isCr3(header) -> Detected(PhotoInputKind.RAW, "raw")
-        isTiff(header) -> Detected(PhotoInputKind.RAW, "raw", requiresRawDeclaration = true)
-        isSpecialRawTiff(header) -> Detected(PhotoInputKind.RAW, "raw")
-        isHeif(header) -> Detected(PhotoInputKind.RASTER, "heic")
-        else -> null
+    private fun detect(header: ByteArray): Detected? {
+        NativeFileDetect.detectBytes(header, null, null)?.let { native ->
+            return when (native.container) {
+                NativeFileDetect.CONTAINER_X3F -> Detected(PhotoInputKind.RAW, "x3f")
+                NativeFileDetect.CONTAINER_JPEG -> Detected(PhotoInputKind.RASTER, "jpg")
+                NativeFileDetect.CONTAINER_PNG -> Detected(PhotoInputKind.RASTER, "png")
+                NativeFileDetect.CONTAINER_HEIF -> Detected(PhotoInputKind.RASTER, "heic")
+                NativeFileDetect.CONTAINER_RAF,
+                NativeFileDetect.CONTAINER_CRW,
+                NativeFileDetect.CONTAINER_CR3,
+                NativeFileDetect.CONTAINER_SPECIAL_RAW -> Detected(PhotoInputKind.RAW, "raw")
+                NativeFileDetect.CONTAINER_TIFF,
+                NativeFileDetect.CONTAINER_DNG,
+                NativeFileDetect.CONTAINER_RAW_TIFF -> Detected(PhotoInputKind.RAW, "raw", isTiffContainer = true)
+                else -> null
+            }
+        }
+        return when {
+            header.startsWith("FOVb".toByteArray(Charsets.US_ASCII)) -> Detected(PhotoInputKind.RAW, "x3f")
+            header.startsWith(byteArrayOf(-1, -40, -1)) -> Detected(PhotoInputKind.RASTER, "jpg")
+            header.startsWith(byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)) -> Detected(PhotoInputKind.RASTER, "png")
+            isRaf(header) -> Detected(PhotoInputKind.RAW, "raw")
+            isCrw(header) -> Detected(PhotoInputKind.RAW, "raw")
+            isCr3(header) -> Detected(PhotoInputKind.RAW, "raw")
+            isTiff(header) -> Detected(PhotoInputKind.RAW, "raw", isTiffContainer = true)
+            isSpecialRawTiff(header) -> Detected(PhotoInputKind.RAW, "raw")
+            isHeif(header) -> Detected(PhotoInputKind.RASTER, "heic")
+            else -> null
+        }
     }
 
     private fun isRaf(header: ByteArray): Boolean = header.startsWith("FUJIFILMCCD-RAW".toByteArray(Charsets.US_ASCII))
@@ -208,7 +221,7 @@ internal object SystemPhotoStore {
         header.ascii(0, 4) in setOf("IIRO", "IIRS", "IIU\u0000") || header.ascii(0, 4) == "\u0000MRM"
 
     private fun isHeif(header: ByteArray): Boolean = header.size >= 12 && header.ascii(4, 4) == "ftyp" &&
-        header.ascii(8, header.size - 8).chunked(4).any { it in setOf("heic", "heix", "hevc", "hevx", "mif1") }
+        header.ascii(8, header.size - 8).chunked(4).any { it in setOf("heic", "heix", "hevc", "hevx", "mif1", "msf1") }
 
     private fun readHeader(input: InputStream): ByteArray {
         val header = ByteArray(HEADER_BYTES)
@@ -231,7 +244,6 @@ internal object SystemPhotoStore {
             Files.move(source.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
             return
         } catch (_: AtomicMoveNotSupportedException) {
-            // 下面的隐藏 part 文件路径位于长期目录，可在跨文件系统时原子替换。
         } catch (_: FileSystemException) {
             // Android 的 cacheDir 与 filesDir 可能属于不同挂载点。
         }

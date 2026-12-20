@@ -157,7 +157,6 @@ extension EditorModel {
         guard let committedEdit, try OriginalFileIdentity(file) == committedEdit.identity else {
             throw AdjustmentCommitError.photoChanged
         }
-        // 预设保存不能借用 session.copy；剪贴板与库是两个独立用户动作。
         return try MacAdjustmentTransfer.capture(scope: scope, snapshot: editState(settings: settings),
             context: adjustmentTransferContext(for: file))
     }

@@ -9,7 +9,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import org.json.JSONObject;
 
-/** 独立测试 APK/UID 的媒体读取者，不使用目标应用的 ContentResolver。 */
 public class CameraMediaReaderActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);

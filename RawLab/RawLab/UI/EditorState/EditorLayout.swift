@@ -71,7 +71,6 @@ extension ContentView {
         storage.addLayoutManager(layout)
         layout.addTextContainer(container)
         var lines = 0
-        // 回退字形的实际行高可能超过主字体，按真实行数与 usedRect 预留完整文字空间。
         layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: container)) { _, _, _, _, stop in
             lines += 1
             if lines > 2 { stop.pointee = true }

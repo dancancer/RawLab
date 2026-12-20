@@ -1,5 +1,5 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/file_path.h"
+#include "codecs/raw/file_path.h"
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -13,8 +13,9 @@ extern "C" __declspec(dllexport) int rawlab_preview(
     if (width) *width=0;
     if (height) *height=0;
     try {
-        auto raw = std::make_unique<LibRaw>();
-        if (sony2fuji::openRawFile(*raw,path)) return 3;
+        sony2fuji::ScopedRaw scoped;
+        auto& raw = scoped.raw;
+        if (sony2fuji::openRawFile(*raw, path, scoped.dngHost) != LIBRAW_SUCCESS) return 3;
         raw->adjust_to_raw_inset_crop(3);
         const auto& sizes=raw->imgdata.sizes;
         if (width) *width=(sizes.flip & 4) ? sizes.height : sizes.width;

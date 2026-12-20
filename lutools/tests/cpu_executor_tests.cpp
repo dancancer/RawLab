@@ -1,6 +1,6 @@
 #include "test_harness.h"
-#include "core/cpu_executor.h"
-#include "core/parallel_pixels.h"
+#include "base/cpu_executor.h"
+#include "base/parallel_pixels.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
 #include <algorithm>
@@ -156,7 +156,7 @@ void testCancellationAndExceptions() {
         CancelGuard guard(&cancelFlag);
         bool caughtCancel = false;
         try {
-            parallelPixelRanges(131072, [&](size_t begin, size_t /*end*/) {
+            parallelPixelRanges(131072, [&](size_t begin, size_t) {
                 if (begin == 0) {
                     cancelFlag.store(true, std::memory_order_release);
                 }
@@ -169,7 +169,7 @@ void testCancellationAndExceptions() {
 
     bool caughtError = false;
     try {
-        parallelRowRanges(512, 512, [&](int first, int /*last*/) {
+        parallelRowRanges(512, 512, [&](int first, int) {
             if (first == 0) {
                 throw std::runtime_error("synthetic worker failure");
             }
@@ -227,7 +227,7 @@ void testRecommendedConcurrencyContract() {
     }
 }
 
-} // namespace
+}
 
 int main() {
     rawlab::test::resetFailures();

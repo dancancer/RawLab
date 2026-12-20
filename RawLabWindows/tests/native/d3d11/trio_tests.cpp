@@ -1,10 +1,11 @@
-#include "gpu/d3d11_photo.h"
-#include "gpu/compute_denoise.h"
-#include "core/processing_cancellation.h"
+#include "backends/gpu/d3d11/d3d11_photo.h"
+#include "backends/gpu/common/compute_denoise.h"
+#include "base/processing_cancellation.h"
 #include "d3d11_test_hooks.h"
 #undef RGB
 #include <dxgi.h>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <string>
 
@@ -113,7 +114,6 @@ void diagnostics() {
     ImageData input(17, 19), output;
     for (auto& p : input.pixels) p = RGB(.2f, .3f, .4f);
 
-    // 1. Oversized image with nativeFilters must return Unsupported before pw/ph dispatch.
     ImageData oversized;
     oversized.width = 65536;
     oversized.height = 1;
@@ -126,8 +126,61 @@ void diagnostics() {
             !oversizedOutcome.message.empty(),
         "65536-wide nativeFilters render must return Unsupported with diagnostic message");
 
-    // 2. Device removal during render must report ProcessingError / DeviceError with non-empty message,
-    //    and subsequent render during cooldown must report ProcessingError / Cooldown.
+    {
+        struct ScopedOomTiers {
+            explicit ScopedOomTiers(const char* v) { _putenv_s("SONY2FUJI_SIMULATED_DEVICE_OOM_TIERS", v); }
+            ~ScopedOomTiers() { _putenv_s("SONY2FUJI_SIMULATED_DEVICE_OOM_TIERS", ""); }
+        };
+        ImageData outT0, outT1, outT2, outExhausted;
+        require(renderer.renderWithOutcome(input, ColorSpace::sRGB, makeParams(), 17, 19, 0, outT0).succeeded(),
+            "healthy WARP T0 render must succeed");
+        auto rep = renderer.lastExecutionReport();
+        require(rep.planned && rep.tier == GpuExecutionTier::Resident &&
+                rep.plannedTier == GpuExecutionTier::Resident && rep.retries == 0,
+            "clean WARP render reports T0 with 0 retries");
+        {
+            ScopedOomTiers oom("0");
+            require(renderer.renderWithOutcome(input, ColorSpace::sRGB, makeParams(), 17, 19, 0, outT1).succeeded(),
+                "T0 device OOM must step down to T1");
+            rep = renderer.lastExecutionReport();
+            require(rep.planned && rep.tier == GpuExecutionTier::PartialResident &&
+                    rep.plannedTier == GpuExecutionTier::Resident && rep.retries == 1 && rep.bandRows > 0,
+                "T0 OOM report must record T1, planned T0, 1 retry");
+        }
+        {
+            ScopedOomTiers oom("01");
+            require(renderer.renderWithOutcome(input, ColorSpace::sRGB, makeParams(), 17, 19, 0, outT2).succeeded(),
+                "T0+T1 device OOM must step down to T2");
+            rep = renderer.lastExecutionReport();
+            require(rep.planned && rep.tier == GpuExecutionTier::Banded &&
+                    rep.plannedTier == GpuExecutionTier::Resident && rep.retries == 2 && rep.bandRows > 0,
+                "T0+T1 OOM report must record T2, planned T0, 2 retries");
+        }
+        require(outT0.pixels.size() == outT1.pixels.size() && outT0.pixels.size() == outT2.pixels.size(),
+            "step-down tiers must preserve output dimensions");
+        for (size_t i = 0; i < outT0.pixels.size(); ++i) {
+            require(std::abs(outT0.pixels[i].r - outT1.pixels[i].r) <= 1e-4f &&
+                    std::abs(outT0.pixels[i].g - outT1.pixels[i].g) <= 1e-4f &&
+                    std::abs(outT0.pixels[i].b - outT1.pixels[i].b) <= 1e-4f &&
+                    std::abs(outT0.pixels[i].r - outT2.pixels[i].r) <= 1e-4f &&
+                    std::abs(outT0.pixels[i].g - outT2.pixels[i].g) <= 1e-4f &&
+                    std::abs(outT0.pixels[i].b - outT2.pixels[i].b) <= 1e-4f,
+                "step-down T1/T2 pixels must match T0");
+        }
+        {
+            ScopedOomTiers oom("012");
+            const auto oomOut = renderer.renderWithOutcome(
+                input, ColorSpace::sRGB, makeParams(), 17, 19, 0, outExhausted);
+            require(oomOut.failure == GpuFailureKind::Unsupported &&
+                    oomOut.fault == GpuBackendFault::VramBudget && !oomOut.message.empty(),
+                "OOM on T0/T1/T2 must fail with Unsupported / VramBudget");
+            rep = renderer.lastExecutionReport();
+            require(rep.planned && rep.tier == GpuExecutionTier::Unsupported &&
+                    rep.plannedTier == GpuExecutionTier::Resident && rep.retries == 2 && rep.bandRows == 0,
+                "exhausted OOM report must record T3, planned T0, 2 retries");
+        }
+    }
+
     require(renderer.renderWithOutcome(input, ColorSpace::sRGB, makeParams(), 17, 19, 0, output).succeeded(),
         "healthy WARP render must succeed before device removal check");
     require(!renderer.isHardwareAdapter(),

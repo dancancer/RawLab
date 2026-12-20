@@ -182,8 +182,6 @@ public sealed class Adjustments
     public CameraInputProfileSettings? InputProfile { get; set; }
     public X3fMode X3fMode { get; set; } = X3fMode.Normal;
     public HDRSettings? HDR { get; set; }
-    // Null keeps ordinary camera RAW and gain-map records on their existing
-    // paths; ProRAW HDR explicitly pins the portable decoder revision.
     public int? ProRAWDecodeVersion { get; set; }
     public bool IsHDREditing => HDR?.Mode == HDRMode.Hdr;
     public int ExposureMode { get; set; } = 1;
@@ -356,7 +354,6 @@ public sealed class Adjustments
             Effects = renderedEffects,
             CameraWhiteBalance = !isRaw || request.WbMode != 3,
             AsShotTemperature = isRaw ? snapshot.AsShotTemperature : null, AsShotTint = isRaw ? snapshot.AsShotTint : null };
-        // 先验证独立状态可表示，失败时不改动当前编辑。
         var independent = FromSnapshot(snapshot);
         values = independent.values; Hsl = independent.Hsl; ToneControls = independent.ToneControls;
         Atmosphere = independent.Atmosphere; ColorGrading = independent.ColorGrading; Curve = independent.Curve;
@@ -840,8 +837,6 @@ public sealed class Adjustments
             Saturation=(float)(1.0+(this[Parameter.Saturation]-1.0)*scale), Temperature=temperature,
             Tint=tint, Highlights=(float)(this[Parameter.Highlights]*scale),
             Shadows=(float)(this[Parameter.Shadows]*scale),ToneCurve=Curve.Mode == ToneCurveMode.Custom ? 0 : (float)Math.Clamp(this[Parameter.ToneCurve]*RefinementScale,-1,1),Sharpening=(float)this[Parameter.Sharpening],
-            // SizeMode 4 is the shared final long-edge contract. PreviewLongEdge
-            // remains independent and is never used to size an export.
             SizeMode=limitedFinal ? 4 : 3,LongEdge=limitedFinal ? (uint)longEdge!.Value : 0,
             OutputTarget=output == null ? 1 : 0,OutputPath=output,
             OutputFormat=output == null ? 3 : ExportFormatExtensions.FromPath(output).NativeValue(),
@@ -850,7 +845,6 @@ public sealed class Adjustments
     }
 }
 
-// 提交与开启/完成仍在 UI 线程；Revision 可由渲染后台线程无锁读取以检测陈旧任务。
 public sealed class LatestWork<T> where T : class
 {
     public record Ticket(long Id, T Value);

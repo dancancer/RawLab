@@ -72,7 +72,6 @@ class MasterRecipePreviewPlannerTest {
         assertNull(MasterRecipePreviewPlanner.makeKey("photo://1", hdrEdits, PhotoInputKind.RAW))
         assertNull(MasterRecipePreviewPlanner.makeKey("photo://1", hdrEdits, PhotoInputKind.RASTER))
 
-        // Inactive HDR record (SDR mode) still produces a valid SDR thumbnail key.
         val sdrWithHdrRecord = EditSettings(hdr = HDRSettings(mode = HDRMode.SDR))
         assertNotNull(MasterRecipePreviewPlanner.makeKey("photo://1", sdrWithHdrRecord, PhotoInputKind.RAW))
     }
@@ -102,7 +101,6 @@ class MasterRecipePreviewPlannerTest {
             saturation = 1.3f,
             toneCurve = 0.4f,
             tint = 25f,
-            // As-shot display temperature backfill while customWb == false must not invalidate RAW key.
             temperature = 6100f,
             blackPoint = -18f,
             whitePoint = 24f,
@@ -148,7 +146,6 @@ class MasterRecipePreviewPlannerTest {
         val editedKey = requireNotNull(MasterRecipePreviewPlanner.makeKey("photo://a", heavilyEdited, PhotoInputKind.RAW))
         assertEquals(baseKey, editedKey)
 
-        // Switching to a different recipe keeps the exact same key.
         val switchedRecipe = heavilyEdited.copy(recipeID = "cinestill_800t", strength = 0.5f)
         assertEquals(baseKey, MasterRecipePreviewPlanner.makeKey("photo://a", switchedRecipe, PhotoInputKind.RAW))
     }
@@ -305,7 +302,6 @@ class MasterRecipePreviewPlannerTest {
 
         val preview = MasterRecipePreviewPlanner.previewSettings(base, v4Recipe)
 
-        // Heavy and unrelated stages must be stripped.
         assertNull(preview.hdr)
         assertNull(preview.sdrSnapshot)
         assertFalse(preview.denoise.enabled)
@@ -324,7 +320,6 @@ class MasterRecipePreviewPlannerTest {
         assertEquals(0f, preview.texture, 0f)
         assertEquals(0f, preview.toneCurve, 0f)
 
-        // Baseline development settings must be preserved.
         assertTrue(preview.customWb)
         assertEquals(4600f, preview.temperature, 0f)
         assertEquals(0, preview.exposureMode)
@@ -333,7 +328,6 @@ class MasterRecipePreviewPlannerTest {
         assertEquals(ProcessingIdentity.C5, preview.processing)
         assertEquals(X3fMode.LEGACY, preview.x3fMode)
 
-        // Recipe settings must be applied at full strength on neutral film.
         assertEquals("neutral", preview.film)
         assertEquals(v4Recipe.id, preview.recipeID)
         assertEquals(1f, preview.strength, 0f)
@@ -344,7 +338,6 @@ class MasterRecipePreviewPlannerTest {
         assertEquals(v4Recipe.grading, preview.colorGrading)
         assertEquals(v4Recipe.curve, preview.curve)
 
-        // Camera WB base does not leak backfilled display temperature.
         val cameraWbPreview = MasterRecipePreviewPlanner.previewSettings(
             base.copy(customWb = false, temperature = 5300f),
             v4Recipe,

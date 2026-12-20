@@ -1,5 +1,5 @@
 #include "test_harness.h"
-#include "core/photo_geometry.h"
+#include "domain/geometry/photo_geometry.h"
 
 #include <algorithm>
 #include <cmath>
@@ -32,7 +32,6 @@ ImageData gradient(int width = 83, int height = 57) {
     return image;
 }
 
-// A forward permutation is independent of the implementation's inverse map.
 ImageData oriented(const ImageData& source, const GeometryOptions& options) {
     ImageData output(options.quarter_turns % 2 ? source.height : source.width,
         options.quarter_turns % 2 ? source.width : source.height);
@@ -62,7 +61,6 @@ ReferenceCanvas referenceCanvas(int width, int height, const GeometryOptions& op
     const int reducedHeight = std::max(1, int(std::floor(height * k)));
     const double radians = options.straighten_degrees * std::acos(-1.0) / 180;
     const double c = std::cos(radians), s = std::abs(std::sin(radians));
-    // The rotated half-extents must fit inside the perspective-safe rectangle.
     const double scale = std::min((reducedWidth * .5) / (c * reducedWidth * .5 + s * reducedHeight * .5),
         (reducedHeight * .5) / (s * reducedWidth * .5 + c * reducedHeight * .5));
     ReferenceCanvas canvas{};
@@ -85,8 +83,6 @@ Point referencePoint(int x, int y, int width, int height, const ReferenceCanvas&
     const double dx = x - (canvas.width - 1) * .5, dy = y - (canvas.height - 1) * .5;
     const double px = std::cos(radians) * dx + std::sin(radians) * dy;
     const double py = -std::sin(radians) * dx + std::cos(radians) * dy;
-    // Solve the forward projective equations p = q/(1-a*q.x-b*q.y),
-    // rather than reproduce the implementation's inverse denominator.
     const double a = .5 * options.perspective_horizontal / width;
     const double b = .5 * options.perspective_vertical / height;
     const double m00 = 1 + a * px, m01 = b * px;
@@ -235,7 +231,7 @@ void tinyAndValidationTests() {
     }
 }
 
-} // namespace
+}
 
 int main() {
     try {

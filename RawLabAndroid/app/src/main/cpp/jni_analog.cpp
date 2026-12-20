@@ -16,7 +16,7 @@ std::string toStdString(JNIEnv* env, jstring jstr) {
     return out;
 }
 
-} // namespace
+}
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_rawlab_android_engine_NativeAnalogBridge_nativeAvailable(JNIEnv*, jclass) {

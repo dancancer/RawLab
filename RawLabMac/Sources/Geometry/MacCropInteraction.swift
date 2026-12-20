@@ -10,7 +10,6 @@ enum MacCropDirection {
     case left, right, up, down
 }
 
-// Desktop handles use the renderer's normalized, top-down crop coordinates.
 enum MacCropInteraction {
     private static let minimumLength: CGFloat = 0.01
 
@@ -93,8 +92,6 @@ enum MacCropInteraction {
     static func imageBounds(canvasSize: CGSize, renderedSize: CGSize, factor: CGFloat, pan: CGSize) -> CGRect {
         guard valid(canvasSize), valid(renderedSize), factor.isFinite, factor > 0,
               pan.width.isFinite, pan.height.isFinite else { return .zero }
-        // PhotoCanvas supplies its final points-per-rendered-pixel factor,
-        // already including fit, display scale and the viewport's zoom mode.
         let size = CGSize(width: renderedSize.width * factor, height: renderedSize.height * factor)
         let origin = CGPoint(x: (canvasSize.width - size.width) / 2 + pan.width,
                              y: (canvasSize.height - size.height) / 2 + pan.height)
@@ -118,8 +115,6 @@ enum MacCropInteraction {
         return result.width.isFinite && result.height.isFinite ? result : nil
     }
 
-    // Arrow keys move ten screen points; Shift moves one. Conversion through the
-    // visible image bounds keeps the same screen step at every zoom level.
     static func keyboardTranslation(for handle: MacCropHandle, direction: MacCropDirection,
                                     fine: Bool, imageBounds: CGRect) -> CGSize {
         let step: CGFloat = fine ? 1 : 10
@@ -149,8 +144,6 @@ enum MacCropInteraction {
         min(maximum, max(minimum, value))
     }
 
-    // Strict renderer validation uses x + width <= 1, without an epsilon. Keep
-    // the size while moving, then repair only an outward rounding error in size.
     private static func bounded(_ rect: CGRect) -> CGRect? {
         guard rect.minX.isFinite, rect.minY.isFinite, valid(rect.size) else { return nil }
         var width = min(1, rect.width)

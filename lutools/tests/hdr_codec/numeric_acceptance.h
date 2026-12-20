@@ -44,7 +44,6 @@ void numericAcceptance(NSURL* directory) {
         return {.8225929f*p[0]+.1775339f*p[1],.0331995f*p[0]+.9667835f*p[1],
             .0170854f*p[0]+.0723957f*p[1]+.9103015f*p[2]};
     };
-    // JPEG 各协议和 HEIF 用同一 A08 口径：色块内部、排除 2 像素边界、目标原色下的 RGB8。
     auto measure=[&](sony2fuji_hdr_image_pair_v1& actual,uint32_t color,const std::string& label) {
         std::vector<double> ev,rgb;
         for (int y=2;y<height-2;++y) for (int x=2;x<width;++x) {

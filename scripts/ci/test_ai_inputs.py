@@ -1,4 +1,3 @@
-"""Unit and contract tests for scripts/ci/ai-inputs.py and CI replay tensor archive."""
 from __future__ import annotations
 
 import contextlib
@@ -16,6 +15,7 @@ import stat
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 import zipfile
@@ -251,7 +251,6 @@ class CheckedInReplayContractTests(unittest.TestCase):
         self.assertEqual(mac_paths & replay_paths, set())
         self.assertEqual(win_paths & replay_paths, set())
 
-        # Replay tensors must not enter Shared/assets-manifest.json or Shared/ai-models/catalog.json.
         assets_manifest = json.loads((ROOT / "Shared/assets-manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(set(assets_manifest["groups"]), {"luts", "raw"})
         self.assertNotIn("replay-tensors", catalog.get("platforms", {}))
@@ -286,7 +285,6 @@ class CheckedInReplayContractTests(unittest.TestCase):
                     0,
                 )
 
-            # Removing one replay tensor must fail build-replay.
             (source / "raw-b.f32").unlink()
             stderr = io.StringIO()
             with contextlib.redirect_stderr(stderr):
@@ -356,7 +354,7 @@ class AIInputsRestoreTests(unittest.TestCase):
         stdout = io.StringIO()
         clean_env = {
             k: v for k, v in os.environ.items()
-            if k not in ("RAWLAB_AI_SHARED_CACHE", "RAWLAB_DUALDN_MODEL_DIR", "GITHUB_ENV")
+            if k not in ("RAWLAB_AI_SHARED_CACHE", "RAWLAB_DUALDN_MODEL_DIR", "RAWLAB_LOCAL_CACHE", "GITHUB_ENV")
         }
         clean_env.update(env)
         with contextlib.ExitStack() as stack:
@@ -391,14 +389,12 @@ class AIInputsRestoreTests(unittest.TestCase):
         self.assertEqual(values["RAWLAB_DUALDN_MANIFEST_SHA256"], self.manifest_sha)
         self.assertEqual(list(complete.parent.glob(".stage-*")), [])
 
-        # Every file in the assembled tree matches the source complete tree.
         expected_files, _ = PACKAGE._walk_model_tree(self.source)
         actual_files, _ = PACKAGE._walk_model_tree(complete)
         self.assertEqual(set(actual_files), set(expected_files))
         for rel in expected_files:
             self.assertEqual((complete / rel).read_bytes(), (self.source / rel).read_bytes(), rel)
 
-        # macOS arm64 assembles the same single-manifest complete directory (with pre-cached synthetic ORT).
         mac_cache = self.root / "cache-mac"
         ort_root = mac_cache / "onnxruntime/1.23.2"
         ort_name = "onnxruntime-osx-arm64-1.23.2"
@@ -529,7 +525,7 @@ class AIInputsRestoreTests(unittest.TestCase):
         for name in sorted(PACKAGE.SOURCE_ONLY_TEST_TENSORS):
             data = (self.source / name).read_bytes()
             if name == "raw-b.f32":
-                data = b"XXXX"  # same 4-byte size, different content
+                data = b"XXXX"
             specs.append({"name": name, "kind": "file", "data": data})
         crafted_bytes = _write_crafted_tar_gz(specs)
         crafted_sha = hashlib.sha256(crafted_bytes).hexdigest()
@@ -864,7 +860,6 @@ class AIInputsRestoreTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        # Windows v2 restore: ONNX files + 3 licenses, no CoreML bundles.
         win_cache = self.root / "v2-cache-win"
         win_out = self._run_ai_inputs(
             ["--platform", "windows", "--arch", "x86_64"],
@@ -884,7 +879,6 @@ class AIInputsRestoreTests(unittest.TestCase):
         for bundle in PACKAGE.V2_COREML_BUNDLES:
             self.assertFalse((win_complete / bundle).exists(), f"unexpected {bundle} in windows v2 restore")
 
-        # macOS v2 restore: CoreML bundles + 3 licenses, no ONNX files.
         mac_cache = self.root / "v2-cache-mac"
         ort_lib = mac_cache / "onnxruntime" / AI_INPUTS.ORT_VERSION / f"onnxruntime-osx-arm64-{AI_INPUTS.ORT_VERSION}" / f"lib/libonnxruntime.{AI_INPUTS.ORT_VERSION}.dylib"
         ort_lib.parent.mkdir(parents=True)
@@ -911,7 +905,6 @@ class AIInputsRestoreTests(unittest.TestCase):
         for onnx in PACKAGE.V2_ONNX_FILES:
             self.assertFalse((mac_complete / onnx).exists(), f"unexpected {onnx} in macos v2 restore")
 
-        # Tamper rejection: corrupt Windows archive bytes and verify restore fails cleanly.
         tampered_cache = self.root / "v2-cache-tampered"
         orig_bytes = win_archive.read_bytes()
         win_archive.write_bytes(orig_bytes[:-1] + bytes([orig_bytes[-1] ^ 0xFF]))
@@ -929,6 +922,378 @@ class AIInputsRestoreTests(unittest.TestCase):
             )
         self.assertIn(f"/{win_desc['archiveName']}", v2_requests)
         self.assertFalse((tampered_cache / "ai-models" / win_desc["manifestSha256"] / "complete").exists())
+
+    @staticmethod
+    def _set_tree_mtime(path: Path, mtime: float) -> None:
+        if path.is_dir() and not path.is_symlink():
+            for root, dirs, files in os.walk(path, topdown=False, followlinks=False):
+                root_path = Path(root)
+                for name in (*files, *dirs):
+                    target = root_path / name
+                    if not target.is_symlink():
+                        os.utime(target, (mtime, mtime))
+        os.utime(path, (mtime, mtime))
+
+    def test_prune_ai_cache_removes_stale_stages_and_old_versions_safely(self) -> None:
+        now = 1_800_000_000.0
+        stale_stage_time = now - AI_INPUTS.STALE_STAGE_SECONDS - 60
+        recent_stage_time = now - 60
+        old_ver_time = now - AI_INPUTS.UNUSED_CACHE_SECONDS - 60
+        recent_ver_time = now - 60
+        active_manifest = "a" * 64
+        old_manifest = "b" * 64
+        recent_old_manifest = "c" * 64
+        locked_old_manifest = "d" * 64
+        live_stage_old_manifest = "e" * 64
+
+        cache = self.root / "prune-cache"
+        models = cache / "ai-models"
+        active_dir = models / active_manifest
+        (active_dir / "complete").mkdir(parents=True)
+        stale_active_stage = active_dir / ".stage-stale"
+        (stale_active_stage / "nested").mkdir(parents=True)
+        (stale_active_stage / "nested" / "part.bin").write_bytes(b"old")
+        recent_active_stage = active_dir / ".stage-recent"
+        (recent_active_stage / "nested").mkdir(parents=True)
+        (recent_active_stage / "nested" / "part.bin").write_bytes(b"new")
+        marker_locked_stage = active_dir / ".stage-marker-lock"
+        marker_locked_stage.mkdir()
+        (active_dir / ".stage-marker-lock.lock").mkdir()
+        inner_locked_stage = active_dir / ".stage-inner-lock"
+        inner_locked_stage.mkdir()
+        (inner_locked_stage / ".lock").write_bytes(b"")
+        symlink_target = self.root / "outside-stage-target"
+        symlink_target.mkdir()
+        (symlink_target / "keep.txt").write_text("safe", encoding="utf-8")
+        symlink_stage = active_dir / ".stage-symlink"
+        symlink_stage.symlink_to(symlink_target)
+        unrelated_dir = models / "not-a-manifest-sha"
+        unrelated_dir.mkdir()
+        root_stale_stage = models / ".stage-root-stale"
+        root_stale_stage.mkdir()
+
+        old_dir = models / old_manifest
+        (old_dir / "complete").mkdir(parents=True)
+        (old_dir / ".lock").write_bytes(b"")
+        recent_old_dir = models / recent_old_manifest
+        (recent_old_dir / "complete").mkdir(parents=True)
+        recent_old_stale_stage = recent_old_dir / ".stage-stale"
+        recent_old_stale_stage.mkdir()
+        locked_old_dir = models / locked_old_manifest
+        (locked_old_dir / "complete").mkdir(parents=True)
+        (models / f"{locked_old_manifest}.lock").mkdir()
+        live_stage_old_dir = models / live_stage_old_manifest
+        (live_stage_old_dir / "complete").mkdir(parents=True)
+        live_stage_in_old = live_stage_old_dir / ".stage-live"
+        live_stage_in_old.mkdir()
+
+        ort_active = cache / "onnxruntime" / AI_INPUTS.ORT_VERSION
+        keep_rt = ort_active / f"onnxruntime-osx-arm64-{AI_INPUTS.ORT_VERSION}"
+        old_arch_rt = ort_active / f"onnxruntime-osx-x86_64-{AI_INPUTS.ORT_VERSION}"
+        ort_stale_stage = ort_active / ".stage-ort-stale"
+        ort_old_ver = cache / "onnxruntime" / "1.20.0"
+        for path in (keep_rt, old_arch_rt, ort_stale_stage, ort_old_ver):
+            path.mkdir(parents=True)
+
+        for path in (
+            active_dir,
+            stale_active_stage,
+            marker_locked_stage,
+            inner_locked_stage,
+            unrelated_dir,
+            root_stale_stage,
+            old_dir,
+            recent_old_stale_stage,
+            locked_old_dir,
+            live_stage_old_dir,
+            ort_active,
+            keep_rt,
+            old_arch_rt,
+            ort_stale_stage,
+            ort_old_ver,
+        ):
+            self._set_tree_mtime(path, old_ver_time if path in (old_dir, locked_old_dir, live_stage_old_dir, old_arch_rt, ort_old_ver, active_dir, keep_rt, ort_active) else stale_stage_time)
+        self._set_tree_mtime(recent_active_stage, stale_stage_time)
+        os.utime(recent_active_stage / "nested" / "part.bin", (recent_stage_time, recent_stage_time))
+        self._set_tree_mtime(recent_old_dir, recent_ver_time)
+        self._set_tree_mtime(recent_old_stale_stage, stale_stage_time)
+        self._set_tree_mtime(live_stage_in_old, recent_stage_time)
+
+        removed = AI_INPUTS.prune_ai_cache(
+            cache,
+            keep_manifest=active_manifest,
+            keep_ort_version=AI_INPUTS.ORT_VERSION,
+            keep_ort_runtime=keep_rt.name,
+            now=now,
+        )
+        self.assertIn(stale_active_stage, removed)
+        self.assertIn(root_stale_stage, removed)
+        self.assertIn(old_dir, removed)
+        self.assertIn(recent_old_stale_stage, removed)
+        self.assertIn(ort_stale_stage, removed)
+        self.assertIn(old_arch_rt, removed)
+        self.assertIn(ort_old_ver, removed)
+
+        self.assertTrue((active_dir / "complete").is_dir())
+        self.assertFalse(stale_active_stage.exists())
+        self.assertTrue(recent_active_stage.is_dir())
+        self.assertTrue(marker_locked_stage.is_dir())
+        self.assertTrue(inner_locked_stage.is_dir())
+        self.assertTrue(symlink_stage.is_symlink())
+        self.assertTrue((symlink_target / "keep.txt").is_file())
+        self.assertTrue(unrelated_dir.is_dir())
+        self.assertFalse(root_stale_stage.exists())
+        self.assertFalse(old_dir.exists())
+        self.assertTrue((recent_old_dir / "complete").is_dir())
+        self.assertFalse(recent_old_stale_stage.exists())
+        self.assertTrue((locked_old_dir / "complete").is_dir())
+        self.assertTrue((live_stage_old_dir / "complete").is_dir())
+        self.assertTrue(live_stage_in_old.is_dir())
+        self.assertTrue(keep_rt.is_dir())
+        self.assertFalse(old_arch_rt.exists())
+        self.assertFalse(ort_stale_stage.exists())
+        self.assertFalse(ort_old_ver.exists())
+
+    def test_prune_ai_cache_respects_active_flock_and_windows_keeps_ort(self) -> None:
+        if AI_INPUTS.fcntl is None:
+            self.skipTest("flock not available on Windows")
+        now = 1_800_000_000.0
+        old_time = now - AI_INPUTS.UNUSED_CACHE_SECONDS - 60
+        active_manifest = "a" * 64
+        locked_manifest = "f" * 64
+        cache = self.root / "prune-flock-cache"
+        models_root = cache / "ai-models"
+        locked_dir = models_root / locked_manifest
+        locked_stage = locked_dir / ".stage-held"
+        ort_root = cache / "onnxruntime"
+        ort_old = ort_root / "1.20.0"
+        for path in (locked_dir / "complete", locked_stage, ort_old):
+            path.mkdir(parents=True)
+        models_lock = models_root / ".lock"
+        models_lock.write_bytes(b"")
+        ort_lock = ort_root / ".lock"
+        ort_lock.write_bytes(b"")
+        self._set_tree_mtime(locked_dir, old_time)
+        self._set_tree_mtime(ort_old, old_time)
+
+        m_fd = os.open(models_lock, os.O_RDWR)
+        try:
+            AI_INPUTS.fcntl.flock(m_fd, AI_INPUTS.fcntl.LOCK_SH)
+            removed = AI_INPUTS.prune_ai_cache(
+                cache,
+                keep_manifest=active_manifest,
+                keep_ort_version=None,
+                now=now,
+            )
+        finally:
+            AI_INPUTS.fcntl.flock(m_fd, AI_INPUTS.fcntl.LOCK_UN)
+            os.close(m_fd)
+        self.assertEqual(removed, [])
+        self.assertTrue(locked_stage.is_dir())
+        self.assertTrue((locked_dir / "complete").is_dir())
+        self.assertTrue(ort_old.is_dir())
+
+        o_fd = os.open(ort_lock, os.O_RDWR)
+        try:
+            AI_INPUTS.fcntl.flock(o_fd, AI_INPUTS.fcntl.LOCK_SH)
+            removed = AI_INPUTS.prune_ai_cache(
+                cache,
+                keep_manifest=active_manifest,
+                keep_ort_version=AI_INPUTS.ORT_VERSION,
+                now=now,
+            )
+        finally:
+            AI_INPUTS.fcntl.flock(o_fd, AI_INPUTS.fcntl.LOCK_UN)
+            os.close(o_fd)
+        self.assertIn(locked_dir, removed)
+        self.assertNotIn(ort_old, removed)
+        self.assertTrue(ort_old.is_dir())
+
+    def test_restore_and_prune_serialize_without_unlinking_lock(self) -> None:
+        if AI_INPUTS.fcntl is None:
+            self.skipTest("flock not available on Windows")
+        other_manifest = "0" * 64
+
+        cache1 = self.root / "race-absent-lock"
+        model_dir1 = cache1 / "ai-models" / self.manifest_sha / "complete"
+        entered = threading.Event()
+        release = threading.Event()
+        orig_download = AI_INPUTS._PREPARE.download_with_retry
+        errors: list[BaseException] = []
+
+        def paused_download(*args, **kwargs):
+            if not entered.is_set():
+                entered.set()
+                release.wait(timeout=5)
+            return orig_download(*args, **kwargs)
+
+        def run_restore():
+            try:
+                with mock.patch.object(AI_INPUTS, "MANIFEST", self.manifest_sha), \
+                     mock.patch.object(AI_INPUTS, "CATALOG_PATH", self.catalog_path), \
+                     mock.patch.object(AI_INPUTS, "REPLAY_DESCRIPTION_PATH", self.replay_path), \
+                     mock.patch.object(AI_INPUTS._PREPARE.time, "sleep", lambda _s: None), \
+                     mock.patch.object(AI_INPUTS._PREPARE, "download_with_retry", paused_download):
+                    AI_INPUTS.restore_model_package(model_dir1, platform="windows")
+            except BaseException as exc:
+                errors.append(exc)
+
+        thread = threading.Thread(target=run_restore)
+        thread.start()
+        self.assertTrue(entered.wait(timeout=5), "restore did not reach download_with_retry")
+        try:
+            removed = AI_INPUTS.prune_ai_cache(
+                cache1,
+                keep_manifest=other_manifest,
+                max_stage_age_seconds=0,
+                max_unused_age_seconds=0,
+                now=time.time() + 3600,
+            )
+            self.assertEqual(removed, [])
+            self.assertTrue(model_dir1.parent.is_dir())
+            self.assertEqual(len(list(model_dir1.parent.glob(".stage-*"))), 1)
+        finally:
+            release.set()
+            thread.join(timeout=10)
+        self.assertEqual(errors, [])
+        self.assertTrue((model_dir1 / "manifest.json").is_file())
+
+        cache2 = self.root / "race-unlinked-lock"
+        models_root2 = cache2 / "ai-models"
+        model_dir2 = models_root2 / self.manifest_sha / "complete"
+        stale_dir2 = model_dir2.parent
+        stale_dir2.mkdir(parents=True)
+        models_lock2 = models_root2 / ".lock"
+        models_lock2.write_bytes(b"")
+        old_time = time.time() - AI_INPUTS.UNUSED_CACHE_SECONDS - 60
+        self._set_tree_mtime(stale_dir2, old_time)
+        lock_ino_before = os.stat(models_lock2).st_ino
+        orig_flock = AI_INPUTS.fcntl.flock
+        waiting = threading.Event()
+        errors2: list[BaseException] = []
+
+        def tracked_flock(fd, op):
+            if op == AI_INPUTS.fcntl.LOCK_SH:
+                waiting.set()
+            return orig_flock(fd, op)
+
+        def run_blocked_restore():
+            try:
+                with mock.patch.object(AI_INPUTS, "MANIFEST", self.manifest_sha), \
+                     mock.patch.object(AI_INPUTS, "CATALOG_PATH", self.catalog_path), \
+                     mock.patch.object(AI_INPUTS, "REPLAY_DESCRIPTION_PATH", self.replay_path), \
+                     mock.patch.object(AI_INPUTS._PREPARE.time, "sleep", lambda _s: None), \
+                     mock.patch.object(AI_INPUTS.fcntl, "flock", tracked_flock):
+                    AI_INPUTS.restore_model_package(model_dir2, platform="windows")
+            except BaseException as exc:
+                errors2.append(exc)
+
+        fd = os.open(models_lock2, os.O_RDWR)
+        try:
+            orig_flock(fd, AI_INPUTS.fcntl.LOCK_EX)
+            waiter = threading.Thread(target=run_blocked_restore)
+            waiter.start()
+            self.assertTrue(waiting.wait(timeout=5), "restore did not attempt LOCK_SH")
+            time.sleep(0.05)
+            self.assertTrue(waiter.is_alive(), "restore bypassed active LOCK_EX")
+            import shutil as _shutil
+            _shutil.rmtree(stale_dir2)
+            self.assertEqual(os.stat(models_lock2).st_ino, lock_ino_before)
+        finally:
+            orig_flock(fd, AI_INPUTS.fcntl.LOCK_UN)
+            os.close(fd)
+        waiter.join(timeout=10)
+        self.assertEqual(errors2, [])
+        self.assertTrue((model_dir2 / "manifest.json").is_file())
+
+        package_spec, lib_pins = self._serve_synthetic_ort_nupkg("ort-race.nupkg")
+        cache3 = self.root / "race-ort-absent-lock"
+        runtime3 = cache3 / "onnxruntime" / AI_INPUTS.ORT_VERSION / f"onnxruntime-osx-arm64-{AI_INPUTS.ORT_VERSION}"
+        ort_entered = threading.Event()
+        ort_release = threading.Event()
+        ort_errors: list[BaseException] = []
+
+        def paused_ort_download(*args, **kwargs):
+            if not ort_entered.is_set():
+                ort_entered.set()
+                ort_release.wait(timeout=5)
+            return orig_download(*args, **kwargs)
+
+        def run_ort_restore():
+            try:
+                with mock.patch.dict(AI_INPUTS.ORT_PACKAGE, package_spec), \
+                     mock.patch.dict(AI_INPUTS.ORT_LIBRARY, lib_pins), \
+                     mock.patch.object(AI_INPUTS._PREPARE.time, "sleep", lambda _s: None), \
+                     mock.patch.object(AI_INPUTS._PREPARE, "download_with_retry", paused_ort_download):
+                    AI_INPUTS.restore_ort_runtime(runtime3, "arm64")
+            except BaseException as exc:
+                ort_errors.append(exc)
+
+        ort_thread = threading.Thread(target=run_ort_restore)
+        ort_thread.start()
+        self.assertTrue(ort_entered.wait(timeout=5), "ORT restore did not reach download_with_retry")
+        try:
+            removed = AI_INPUTS.prune_ai_cache(
+                cache3,
+                keep_manifest=other_manifest,
+                keep_ort_version="9.9.9",
+                max_stage_age_seconds=0,
+                max_unused_age_seconds=0,
+                now=time.time() + 3600,
+            )
+            self.assertEqual(removed, [])
+            self.assertTrue(runtime3.parent.is_dir())
+            self.assertEqual(len(list(runtime3.parent.glob(".stage-*"))), 1)
+        finally:
+            ort_release.set()
+            ort_thread.join(timeout=10)
+        self.assertEqual(ort_errors, [])
+        self.assertTrue((runtime3 / f"lib/libonnxruntime.{AI_INPUTS.ORT_VERSION}.dylib").is_file())
+
+    def test_is_local_slot_cache_rejects_filesystem_root(self) -> None:
+        root_anchor = Path(os.path.abspath(os.sep))
+        with mock.patch.dict(os.environ, {"RAWLAB_LOCAL_CACHE": str(root_anchor)}, clear=False):
+            self.assertFalse(AI_INPUTS._is_local_slot_cache(root_anchor / "ai"))
+
+    def test_main_prunes_only_for_local_slot_cache(self) -> None:
+        local_slot = self.root / "local-slot"
+        cache = local_slot / "ai"
+        old_manifest = "9" * 64
+        old_dir = cache / "ai-models" / old_manifest
+        (old_dir / "complete").mkdir(parents=True)
+        stale_time = time.time() - AI_INPUTS.UNUSED_CACHE_SECONDS - 120
+        self._set_tree_mtime(old_dir, stale_time)
+
+        ort_root = cache / "onnxruntime" / AI_INPUTS.ORT_VERSION
+        ort_rt = ort_root / f"onnxruntime-osx-arm64-{AI_INPUTS.ORT_VERSION}"
+        ort_lib = ort_rt / f"lib/libonnxruntime.{AI_INPUTS.ORT_VERSION}.dylib"
+        ort_lib.parent.mkdir(parents=True)
+        ort_lib.write_bytes(b"synthetic-ort-dylib")
+        lib_sha = hashlib.sha256(b"synthetic-ort-dylib").hexdigest()
+        ort_stale_stage = ort_root / ".stage-old"
+        ort_stale_stage.mkdir()
+        self._set_tree_mtime(ort_stale_stage, stale_time)
+
+        self._run_ai_inputs(
+            ["--platform", "macos", "--arch", "arm64"],
+            env={"RAWLAB_AI_SHARED_CACHE": str(cache)},
+            extra_patches=(mock.patch.dict(AI_INPUTS.ORT_LIBRARY, {"arm64": lib_sha}),),
+        )
+        self.assertTrue(old_dir.is_dir())
+        self.assertTrue(ort_stale_stage.is_dir())
+
+        self._run_ai_inputs(
+            ["--platform", "macos", "--arch", "arm64"],
+            env={
+                "RAWLAB_LOCAL_CACHE": str(local_slot),
+                "RAWLAB_AI_SHARED_CACHE": str(cache),
+            },
+            extra_patches=(mock.patch.dict(AI_INPUTS.ORT_LIBRARY, {"arm64": lib_sha}),),
+        )
+        self.assertFalse(old_dir.exists())
+        self.assertFalse(ort_stale_stage.exists())
+        self.assertTrue(self._complete_dir(cache).is_dir())
+        self.assertTrue(ort_rt.is_dir())
 
 
 if __name__ == "__main__":

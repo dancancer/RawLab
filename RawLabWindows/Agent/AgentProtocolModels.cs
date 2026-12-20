@@ -259,8 +259,8 @@ public sealed record AgentScopesMetrics(
     };
 
     public bool HasRemainingAnomaly =>
-        HighlightClipPct > 1.5 ||
-        OversatPct > 2.0 ||
+        HighlightClipPct > AgentPolicy.HighlightClipThresholdPct ||
+        OversatPct > AgentPolicy.OversatThresholdPct ||
         (SkinAnchor.Detected && !SkinAnchor.InTargetWindow);
 }
 
@@ -270,7 +270,7 @@ public sealed record AgentRegionAnchor(
     double NormY,
     string Kind = "sample")
 {
-    public double RadiusNorm { get; init; } = 0.015;
+    public double RadiusNorm => AgentPolicy.ProbeRadiusNorm;
 }
 
 public static class AgentBshAnalyzer
@@ -338,7 +338,6 @@ public static class AgentBshAnalyzer
             if (st != Native.StatusOk)
                 throw new InvalidOperationException($"sony2fuji_diagnose_image failed with status {st}.");
 
-            // 取样失败的探针不传给核心；ProbeIndex 记下调用方的原始下标，线上 anchor_index 不会因此错位。
             var sampledAnchors = new List<(AgentAnchorSampleMetrics Sample, bool IsSkin, int ProbeIndex)>();
             if (anchors is { Count: > 0 })
             {
@@ -347,23 +346,22 @@ public static class AgentBshAnalyzer
                     var anchor = anchors[probeIndex];
                     var nx = (float)Math.Clamp(anchor.NormX, 0.0, 1.0);
                     var ny = (float)Math.Clamp(anchor.NormY, 0.0, 1.0);
-                    var query = Native.BshSampleQuery.Create(nx, ny, (float)Math.Clamp(anchor.RadiusNorm, 0.0, 0.25));
-                    var sample = Native.BshSampleResult.Create();
-                    var sSt = Native.sony2fuji_sample_region_bsh(ref buf, ref query, ref sample);
+                    var isSkin = string.Equals(anchor.Kind, "skin", StringComparison.OrdinalIgnoreCase);
+                    var probe = Native.AgentProbeResult.Create();
+                    var sSt = Native.sony2fuji_sample_agent_probe(ref buf, nx, ny, isSkin ? 1 : 0, ref probe);
                     if (sSt == Native.StatusOk)
                     {
-                        var luma = 0.2126 * sample.SrgbRgb[0] + 0.7152 * sample.SrgbRgb[1] + 0.0722 * sample.SrgbRgb[2];
                         var item = new AgentAnchorSampleMetrics(
                             anchor.Id,
                             nx,
                             ny,
-                            luma,
-                            sample.Hsb[0],
-                            sample.Hsb[1],
-                            sample.Hsb[2],
-                            [(int)sample.Rgb8Bit[0], (int)sample.Rgb8Bit[1], (int)sample.Rgb8Bit[2]],
-                            FormatHslChannel(sample.NearestHslChannel));
-                        sampledAnchors.Add((item, string.Equals(anchor.Kind, "skin", StringComparison.OrdinalIgnoreCase), probeIndex));
+                            probe.Anchor.Luma,
+                            probe.Anchor.HueDeg,
+                            probe.Anchor.SaturationPct,
+                            probe.Anchor.BrightnessPct,
+                            [(int)probe.Rgb8Bit[0], (int)probe.Rgb8Bit[1], (int)probe.Rgb8Bit[2]],
+                            FormatHslChannel(probe.NearestHslChannel));
+                        sampledAnchors.Add((item, isSkin, probeIndex));
                     }
                 }
             }
@@ -376,9 +374,6 @@ public static class AgentBshAnalyzer
         }
     }
 
-    // 高光裁切、肤色锚点与窗口、亮度直方图都由核心 sony2fuji_derive_agent_scopes 推导，这里只搬运字段。
-    // histogram 只在是核心 768 项通道直方图时传入；否则输出空直方图，不再自行合成。
-    // 核心返回的是 anchors 里的下标，输出前换回 ProbeIndex（调用方探针列表里的原始下标）。
     internal static AgentScopesMetrics DeriveMetrics(
         Native.BshDiagnosis diag,
         int width,

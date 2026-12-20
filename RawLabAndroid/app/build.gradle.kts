@@ -14,17 +14,9 @@ fun flag(name: String, default: Boolean): Boolean = providers.gradleProperty(nam
     value.toBooleanStrictOrNull() ?: throw GradleException("$name must be true or false")
 }.orElse(default).get()
 
-// ============================================================================
-//  使用统计 SDK 的去留
-//  正式包默认携带阿里云 RUM SDK（env=PROD）；离线打包才显式 -PrawlabRumRelease=false。
-//  Debug 默认不带 SDK；-PrawlabRumLocal=true 是本地验证路径：Debug 带 SDK、env=LOCAL、
-//  独立包名与同意存储、默认不开启（只由探针或手动开关发送）。两个开关互不影响。
-// ============================================================================
 val rawlabRumLocal = flag("rawlabRumLocal", false)
 val rawlabRumRelease = flag("rawlabRumRelease", true)
 
-// 版本与 SHA-256 只写在 scripts/rum-sdk.env（下载脚本同读）；AAR 不进 Git，放主工作区共享缓存，
-// 位置由仓库的 scripts/rum/shared-cache.sh 决定（worktree 里也指向主工作区）
 val rumSdkPin = Properties().apply { rootDir.resolve("scripts/rum-sdk.env").reader().use(::load) }
 val rumSdkVersion: String = rumSdkPin.getProperty("RUM_ANDROID_VERSION")
 val rumSdkSha256: String = rumSdkPin.getProperty("RUM_ANDROID_SHA256")
@@ -35,7 +27,6 @@ val rumCacheRoot = providers.exec {
 fun File.sha256(): String = MessageDigest.getInstance("SHA-256").digest(readBytes())
     .joinToString("") { byte -> "%02x".format(byte) }
 
-// 只在真正需要 SDK 的变体解析依赖时才检查，Debug/CI 不受影响；缺失或不符即失败，不悄悄出没统计的包
 val verifiedRumSdk = provider {
     val aar = File(rumCacheRoot.get(), "android/$rumSdkVersion/alibabacloud-android-rum-sdk-$rumSdkVersion.aar")
     val fetch = "Fetch it with `bash scripts/fetch-rum-sdk.sh`, or build an offline release with -PrawlabRumRelease=false."
@@ -44,7 +35,6 @@ val verifiedRumSdk = provider {
     aar
 }
 
-// 统计的构建差异只有两处：BuildConfig 里的存储/环境/默认值，和 UsageTransportFactory 的来源目录
 fun VariantDimension.usageProfile(preferences: String, environment: String, defaultEnabled: Boolean) {
     buildConfigField("String", "USAGE_PREFERENCES", "\"$preferences\"")
     buildConfigField("String", "RUM_ENVIRONMENT", "\"$environment\"")
@@ -147,7 +137,6 @@ val prepareAssets by tasks.registering(Sync::class) {
     }
     from("src/main/notices") { into("licenses") }
     from(hdrCodecSources.map { it[0] }) { into("licenses/libultrahdr"); include("LICENSE", "LICENSE-*") }
-    // uhdr 静态链接其 third_party/image_io（含 BSD 许可的 modp_b64）；文件名与 lutools/cmake/hdr-codec.cmake 一致
     for ((source, name) in listOf(
         "third_party/image_io/LICENSE" to "image_io-LICENSE",
         "third_party/image_io/src/modp_b64/LICENSE" to "modp_b64-LICENSE",
@@ -201,7 +190,6 @@ android {
     }
     sourceSets["debug"].usageTransport(withSdk = rawlabRumLocal)
     sourceSets["release"].usageTransport(withSdk = rawlabRumRelease)
-    // 实网验证探针要直接调用 SDK 适配层，只随本地验证构建编译
     if (rawlabRumLocal) sourceSets["androidTest"].java.srcDir("src/localAndroidTest/java")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -240,53 +228,61 @@ val compileHostCameraJni by tasks.registering {
     val thirdPartyDir = File(repoRoot, "lutools/third_party")
     val lutoolsCppSources = listOf(
         File(repoRoot, "lutools/src/platform/file_lock.cpp"),
-        File(repoRoot, "lutools/src/core/atomic_output_transaction.cpp"),
-        File(repoRoot, "lutools/src/core/pinned_source_file.cpp"),
-        File(repoRoot, "lutools/src/core/edit_store_android_props.cpp"),
-        File(repoRoot, "lutools/src/core/edit_store_sqlite_raii.cpp"),
-        File(repoRoot, "lutools/src/core/edit_store_legacy_canon.cpp"),
-        File(repoRoot, "lutools/src/core/edit_store_strict_json.cpp"),
-        File(repoRoot, "lutools/src/core/edit_store_sqlite.cpp"),
-        File(repoRoot, "lutools/src/core/edit_store_gui_bridge.cpp"),
-        File(repoRoot, "lutools/src/core/camera_input_profile.cpp"),
-        File(repoRoot, "lutools/src/core/white_balance.cpp"),
-        File(repoRoot, "lutools/src/core/lut_compatibility.cpp"),
-        File(repoRoot, "lutools/src/core/lut_parser.cpp"),
-        File(repoRoot, "lutools/src/core/xmp_import.cpp"),
-        File(repoRoot, "lutools/src/core/cpu_executor.cpp"),
-        File(repoRoot, "lutools/src/core/color_converter.cpp"),
-        File(repoRoot, "lutools/src/core/photo_color.cpp"),
-        File(repoRoot, "lutools/src/core/photo_tone_controls.cpp"),
-        File(repoRoot, "lutools/src/core/photo_atmosphere.cpp"),
-        File(repoRoot, "lutools/src/core/photo_color_grading.cpp"),
-        File(repoRoot, "lutools/src/core/photo_calibration.cpp"),
-        File(repoRoot, "lutools/src/core/photo_point_color.cpp"),
-        File(repoRoot, "lutools/src/core/photo_selective_color.cpp"),
-        File(repoRoot, "lutools/src/core/photo_bw_mixer.cpp"),
-        File(repoRoot, "lutools/src/core/photo_sharpen_v2.cpp"),
-        File(repoRoot, "lutools/src/core/photo_defringe.cpp"),
-        File(repoRoot, "lutools/src/core/photo_local_masks.cpp"),
-        File(repoRoot, "lutools/src/core/photo_spot_heal.cpp"),
-        File(repoRoot, "lutools/src/core/photo_geometry.cpp"),
-        File(repoRoot, "lutools/src/core/photo_effects.cpp"),
-        File(repoRoot, "lutools/src/core/photo_tone_curve.cpp"),
-        File(repoRoot, "lutools/src/core/edit_recipe_json.cpp"),
-        File(repoRoot, "lutools/src/core/edit_recipe_params_convert.cpp"),
-        File(repoRoot, "lutools/src/core/edit_recipe_validate.cpp"),
+        File(repoRoot, "lutools/src/base/atomic_output_transaction.cpp"),
+        File(repoRoot, "lutools/src/base/pinned_source_file.cpp"),
+        File(repoRoot, "lutools/src/domain/store/edit_store_android_props.cpp"),
+        File(repoRoot, "lutools/src/domain/store/edit_store_sqlite_raii.cpp"),
+        File(repoRoot, "lutools/src/domain/store/edit_store_legacy_canon.cpp"),
+        File(repoRoot, "lutools/src/domain/store/edit_store_strict_json.cpp"),
+        File(repoRoot, "lutools/src/domain/store/edit_store_sqlite.cpp"),
+        File(repoRoot, "lutools/src/domain/store/edit_store_sqlite_migrate.cpp"),
+        File(repoRoot, "lutools/src/domain/store/edit_store_sqlite_snapshots.cpp"),
+        File(repoRoot, "lutools/src/domain/store/edit_store_sqlite_presets.cpp"),
+        File(repoRoot, "lutools/src/domain/store/edit_store_sqlite_edits.cpp"),
+        File(repoRoot, "lutools/src/domain/store/edit_store_gui_bridge.cpp"),
+        File(repoRoot, "lutools/src/domain/color/camera_input_profile.cpp"),
+        File(repoRoot, "lutools/src/codecs/raw/white_balance.cpp"),
+        File(repoRoot, "lutools/src/domain/color/lut_compatibility.cpp"),
+        File(repoRoot, "lutools/src/domain/color/lut_parser.cpp"),
+        File(repoRoot, "lutools/src/codecs/raster/xmp_import.cpp"),
+        File(repoRoot, "lutools/src/base/cpu_executor.cpp"),
+        File(repoRoot, "lutools/src/domain/color/color_converter.cpp"),
+        File(repoRoot, "lutools/src/domain/color/photo_color.cpp"),
+        File(repoRoot, "lutools/src/domain/tone/photo_tone_controls.cpp"),
+        File(repoRoot, "lutools/src/domain/effects/photo_atmosphere.cpp"),
+        File(repoRoot, "lutools/src/domain/color/photo_color_grading.cpp"),
+        File(repoRoot, "lutools/src/domain/color/photo_calibration.cpp"),
+        File(repoRoot, "lutools/src/domain/color/photo_point_color.cpp"),
+        File(repoRoot, "lutools/src/domain/color/photo_selective_color.cpp"),
+        File(repoRoot, "lutools/src/domain/color/photo_bw_mixer.cpp"),
+        File(repoRoot, "lutools/src/domain/effects/photo_sharpen_v2.cpp"),
+        File(repoRoot, "lutools/src/domain/effects/photo_defringe.cpp"),
+        File(repoRoot, "lutools/src/domain/effects/photo_local_masks.cpp"),
+        File(repoRoot, "lutools/src/domain/effects/photo_spot_heal.cpp"),
+        File(repoRoot, "lutools/src/domain/geometry/photo_geometry.cpp"),
+        File(repoRoot, "lutools/src/domain/effects/photo_effects.cpp"),
+        File(repoRoot, "lutools/src/domain/tone/photo_tone_curve.cpp"),
+        File(repoRoot, "lutools/src/domain/recipe/edit_recipe_json.cpp"),
+        File(repoRoot, "lutools/src/domain/recipe/edit_recipe_params_convert.cpp"),
+        File(repoRoot, "lutools/src/domain/recipe/edit_recipe_validate.cpp"),
         File(repoRoot, "lutools/src/ffi/edit_recipe.cpp"),
-        File(repoRoot, "lutools/src/core/adjustment_transfer.cpp"),
-        File(repoRoot, "lutools/src/core/ai_model_package.cpp"),
-        File(repoRoot, "lutools/src/core/batch_journal.cpp"),
-        File(repoRoot, "lutools/src/core/diagnostics.cpp"),
-        File(repoRoot, "lutools/src/core/sony_ptpip.cpp"),
-        File(repoRoot, "lutools/src/core/sony_ptpip_session.cpp"),
+        File(repoRoot, "lutools/src/domain/recipe/adjustment_transfer.cpp"),
+        File(repoRoot, "lutools/src/domain/recipe/adjustment_transfer_payload.cpp"),
+        File(repoRoot, "lutools/src/domain/recipe/adjustment_transfer_apply.cpp"),
+        File(repoRoot, "lutools/src/domain/store/ai_model_package.cpp"),
+        File(repoRoot, "lutools/src/domain/store/batch_journal.cpp"),
+        File(repoRoot, "lutools/src/domain/store/diagnostics.cpp"),
+        File(repoRoot, "lutools/src/pipeline/tether/sony_ptpip.cpp"),
+        File(repoRoot, "lutools/src/pipeline/tether/sony_ptpip_session.cpp"),
         File(repoRoot, "lutools/src/ffi/store_c.cpp"),
         File(repoRoot, "lutools/src/ffi/domain_c.cpp"),
         File(repoRoot, "lutools/src/ffi/inspection_c.cpp"),
         File(repoRoot, "lutools/src/ffi/sony_ptpip_c.cpp"),
         File(repoRoot, "lutools/src/ffi/sony_ptpip_session_c.cpp"),
         File(repoRoot, "lutools/src/ffi/xmp_c.cpp"),
-        File(repoRoot, "lutools/src/core/inspection_overlay.cpp"),
+        File(repoRoot, "lutools/src/codecs/raster/tiff_metadata.cpp"),
+        File(repoRoot, "lutools/src/ffi/capture_metadata_c.cpp"),
+        File(repoRoot, "lutools/src/domain/geometry/inspection_overlay.cpp"),
     )
     val hostShimCpp = rootProject.file("tests/host_jni/host_blob_shim.cpp")
     val jniHostSources = listOf(
@@ -298,6 +294,7 @@ val compileHostCameraJni by tasks.registering {
         file("src/main/cpp/jni_sony_session.cpp"),
         file("src/main/cpp/jni_xmp.cpp"),
         file("src/main/cpp/jni_input_profile.cpp"),
+        file("src/main/cpp/jni_capture_metadata.cpp"),
     )
     val jniHeaders = listOf(
         file("src/main/cpp/jni_camera_common.h"),
@@ -418,6 +415,7 @@ val compileHostCameraJni by tasks.registering {
             "-fPIC",
             "-Wall",
             "-Wextra",
+            "-DRAWLAB_TIFF_METADATA_NO_LIBRAW",
         ) + archFlags + listOf(
             "-I${includeDir.absolutePath}",
             "-I${srcDir.absolutePath}",
@@ -458,14 +456,11 @@ tasks.withType<Test>().configureEach {
 }
 
 tasks.named("preBuild").configure { dependsOn(prepareAssets) }
-// Native archives carry Rust and decoder notices; package the notices from the same ABI build.
 for (variant in listOf("Debug", "Release")) {
     tasks.matching { it.name == "merge${variant}Assets" }.configureEach {
         dependsOn("externalNativeBuild$variant")
     }
 }
-// 依赖许可清单作为生成的 assets 源挂到每个应用变体：debug 与 release 的许可对话框都显示它，
-// AGP 把它接到合并 assets 的任务上并带上对生成任务的依赖（lint 不读生成的 assets）；JVM 单元测试不触发它。
 androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(tasks.named("generateLibraryNotices")) { task ->
@@ -500,10 +495,8 @@ dependencies {
     implementation("androidx.camera:camera-view:$cameraXVersion")
     implementation("com.google.zxing:core:3.5.3")
     debugImplementation("androidx.compose.ui:ui-tooling")
-    // Keep ActivityScenario helpers in the debug app instead of launching another package.
     debugImplementation("androidx.test:core:1.6.1")
     testImplementation("junit:junit:4.13.2")
-    // JVM 合同测试使用真实 JSON parser；设备端继续使用 Android 的 org.json。
     testImplementation("org.json:json:20240303")
     testImplementation("org.apache.sshd:sshd-core:2.14.0")
     testImplementation("org.slf4j:slf4j-nop:2.0.16")

@@ -59,6 +59,12 @@ elseif(ANDROID AND SONY2FUJI_ENABLE_GPU)
     target_compile_definitions(rawlab_analog_objects PRIVATE RAWLAB_ANALOG_ENABLE_GLES=1)
 endif()
 
+if(TARGET rawlab_gpu_common)
+    target_link_libraries(rawlab_analog_objects PRIVATE rawlab_gpu_common)
+else()
+    target_include_directories(rawlab_analog_objects PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+endif()
+
 if(MSVC)
     target_compile_options(rawlab_analog_objects PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:/W4 /O2 /utf-8>
@@ -79,13 +85,27 @@ if(CMAKE_GENERATOR STREQUAL "Xcode")
 endif()
 
 target_link_libraries(rawlab_analog PRIVATE Threads::Threads)
+if(TARGET rawlab_gpu_common)
+    target_link_libraries(rawlab_analog PRIVATE rawlab_gpu_common)
+else()
+    target_include_directories(rawlab_analog PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+endif()
 if(APPLE)
     target_link_libraries(rawlab_analog PRIVATE "-framework Foundation")
     if(SONY2FUJI_ENABLE_GPU)
         target_link_libraries(rawlab_analog PRIVATE "-framework Metal")
     endif()
 elseif(WIN32 AND SONY2FUJI_ENABLE_GPU)
-    target_link_libraries(rawlab_analog PRIVATE d3d11 d3dcompiler)
+    if(TARGET rawlab_gpu_common_objects)
+        target_sources(rawlab_analog PRIVATE $<TARGET_OBJECTS:rawlab_gpu_common_objects>)
+    else()
+        target_sources(rawlab_analog PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/../backends/gpu/common/d3d11_allocator.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/../base/gpu_memory_budget.cpp"
+        )
+    endif()
+    target_compile_definitions(rawlab_analog PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+    target_link_libraries(rawlab_analog PRIVATE d3d11 d3dcompiler dxgi)
 elseif(ANDROID)
     if(SONY2FUJI_ENABLE_GPU)
         target_link_libraries(rawlab_analog PRIVATE EGL GLESv3)

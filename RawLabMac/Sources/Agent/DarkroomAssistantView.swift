@@ -12,7 +12,6 @@ struct DarkroomAssistantView: View {
     @State private var showingSavePresetField: Bool = false
     @State private var presetNameDraft: String = ""
 
-    /// Test hook for seeded screenshot state without network calls.
     var seededProposalForPreview: DarkroomAssistantProposal? = nil
 
     private var activeProposal: DarkroomAssistantProposal? {

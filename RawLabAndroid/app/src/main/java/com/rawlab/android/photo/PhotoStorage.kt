@@ -48,6 +48,7 @@ import com.rawlab.android.editor.PendingXmpLook
 import com.rawlab.android.looks.MasterRecipe
 import com.rawlab.android.looks.NativeDcpCompiler
 import com.rawlab.android.looks.NativeLookValidator
+import com.rawlab.android.raster.NativeTiff
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.Film
 import com.rawlab.android.settings.LookChoice
@@ -188,7 +189,34 @@ class PhotoStorage(
         val source = runCatching { knownCameraSource(uri) }.getOrNull() ?: uri
         val localFile = source.takeIf { it.scheme == "file" }?.path?.let(::File)?.takeIf(File::isFile)
         if (localFile != null) {
-            NativeProcessor.extractEmbeddedThumbnail(localFile, size, orientation)
+            val header = localFile.inputStream().use { PhotoFiles.readPrefix(it, 16) }
+            val isTiffRaster = PhotoFiles.isTiffHeader(header) &&
+                !RawFiles.hasExtension(localFile.name) &&
+                !PhotoFiles.hasDngVersionTag(localFile)
+            val tiffThumbnail = if (isTiffRaster) NativeTiff.decodeThumbnail(localFile, size) else null
+            tiffThumbnail ?: NativeProcessor.extractEmbeddedThumbnail(localFile, size, orientation)
+        } else if (isLikelyTiffRasterSource(source)) {
+            directory.mkdirs()
+            val temporary = File.createTempFile("thumb-", ".tif", directory)
+            try {
+                val expectedBytes = WorkingCopy.declaredBytes(resolver, source)
+                resolver.openInputStream(source)?.use { input ->
+                    WorkingCopy.copyTo(
+                        destination = temporary,
+                        input = input,
+                        expectedBytes = expectedBytes,
+                        spaceDirectory = directory,
+                        maxBytes = SystemPhotoStore.MAX_BYTES,
+                    )
+                    if (PhotoFiles.hasDngVersionTag(temporary)) {
+                        NativeProcessor.extractEmbeddedThumbnail(temporary, size, orientation)
+                    } else {
+                        NativeTiff.decodeThumbnail(temporary, size)
+                    }
+                }
+            } finally {
+                temporary.delete()
+            }
         } else if (isLikelyX3fSource(source)) {
             directory.mkdirs()
             val temporary = File.createTempFile("thumb-", ".x3f", directory)
@@ -212,6 +240,19 @@ class PhotoStorage(
         }
     } catch (_: Exception) {
         null
+    }
+
+    private fun isLikelyTiffRasterSource(source: Uri): Boolean {
+        val name = runCatching {
+            resolver.query(source, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        }.getOrNull() ?: source.lastPathSegment?.substringAfterLast('/')
+        if (name != null && RawFiles.hasExtension(name)) return false
+        val mime = runCatching { resolver.getType(source) }.getOrNull()
+        if (mime != null && RawFiles.hasMime(mime)) return false
+        return PhotoFiles.isTiffOutput(name.orEmpty(), mime) ||
+            mime?.equals("image/x-tiff", ignoreCase = true) == true
     }
 
     private fun isLikelyX3fSource(source: Uri): Boolean {
@@ -313,21 +354,22 @@ class PhotoStorage(
         val stream = resolver.openInputStream(source) ?: throw IOException("Cannot open input")
         return stream.use { rawInput ->
             val buffered = BufferedInputStream(rawInput, PhotoFiles.SNIFF_FAST_BYTES)
-            var prefix = PhotoFiles.readPrefix(buffered, PhotoFiles.SNIFF_FAST_BYTES)
-            if (PhotoFiles.isTiffHeader(prefix) && !RawFiles.hasExtension(candidateName) &&
-                !RawFiles.hasMime(mime) && !PhotoFiles.isTiffOutput(candidateName, mime)
-            ) {
-                val extra = PhotoFiles.readPrefix(buffered, PhotoFiles.SNIFF_TIFF_DNG_MAX_BYTES - prefix.size)
-                if (extra.isNotEmpty()) prefix += extra
+            val prefix = PhotoFiles.readPrefix(buffered, PhotoFiles.SNIFF_FAST_BYTES)
+            val precheckedKind = if (PhotoFiles.isTiffHeader(prefix)) {
+                null
+            } else {
+                PhotoFiles.sniffNonTiffPrefixKind(prefix)
+                    ?: PhotoFiles.kind(candidateName, mime)
+                    ?: throw IOException("Selected item is not a supported photo")
             }
-            val inputKind = PhotoFiles.sniffContentKind(prefix, candidateName, mime)
-                ?: PhotoFiles.kind(candidateName, mime)
-                ?: throw IOException("Selected item is not a supported photo")
             val replay = SequenceInputStream(ByteArrayInputStream(prefix), buffered)
             WorkingCopy.importAndPrepare(directory, replay, candidateName, expectedBytes = expectedBytes) { file ->
                 validate()
+                val inputKind = precheckedKind
+                    ?: PhotoFiles.classifyFile(file, candidateName, mime)
+                    ?: throw IOException("Selected item is not a supported photo")
                 val hdrSource = when (inputKind) {
-                    PhotoInputKind.RASTER -> if (HDRSourceInfo.mayContainGainMap(name, mime))
+                    PhotoInputKind.RASTER -> if (HDRSourceInfo.mayContainGainMap(name, mime) || HDRSourceInfo.mayContainGainMap(file))
                         NativeHDRBridge.probe(file) else null
                     PhotoInputKind.RAW -> NativeHDRBridge.probeCameraRaw(file)
                 }

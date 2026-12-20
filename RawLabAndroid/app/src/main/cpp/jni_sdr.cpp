@@ -1,7 +1,8 @@
 #include "jni_internal.h"
+#include "sony2fuji/pixel_limits.h"
 
 #if defined(__ANDROID__)
-#include "../../../../../lutools/src/core/file_path.h"
+#include "../../../../../lutools/src/codecs/raw/file_path.h"
 #endif
 
 #include <algorithm>
@@ -49,7 +50,7 @@ void initJniCache(JNIEnv* env) {
         const Binding bindings[] = {
             {&c.nativeFrame.clazz, "com/rawlab/android/engine/NativeFrame", &c.nativeFrame.ctor, "(IILandroid/graphics/Bitmap;FFI[I)V"},
             {&c.nativeProcessingException.clazz, "com/rawlab/android/engine/NativeProcessingException", &c.nativeProcessingException.ctor, "(ILjava/lang/String;I)V"},
-            {&c.hdrProcessingException.clazz, "com/rawlab/android/engine/HDRProcessingException", &c.hdrProcessingException.ctor, "(III)V"},
+            {&c.hdrProcessingException.clazz, "com/rawlab/android/engine/HDRProcessingException", &c.hdrProcessingException.ctor, "(IIIZJJLjava/lang/String;Ljava/lang/String;)V"},
             {&c.dcpCompilationException.clazz, "com/rawlab/android/looks/DcpCompilationException", &c.dcpCompilationException.ctor, "(I)V"},
             {&c.lutColorContractException.clazz, "com/rawlab/android/engine/LUTColorContractException", &c.lutColorContractException.ctor, "(I)V"},
             {&c.hdrSourceInfo.clazz, "com/rawlab/android/photo/HDRSourceInfo", &c.hdrSourceInfo.ctor, "(IIIIIIFI[BZZI)V"},
@@ -86,7 +87,7 @@ void initJniCache(JNIEnv* env) {
     }
 }
 
-} // namespace
+}
 
 const JniCache& jniCache(JNIEnv* env) {
     std::call_once(gJniCacheOnce, [&] { initJniCache(env); });
@@ -201,7 +202,7 @@ BitmapPixels::BitmapPixels(JNIEnv* e, jobject bitmap, jint width, jint height, j
         return;
     }
     if (format == SONY2FUJI_PIXEL_RGBA16) {
-        if (width <= 0 || height <= 0 || uint64_t(width) * height > 128000000) {
+        if (width <= 0 || height <= 0 || uint64_t(width) * height > sony2fuji::kMaxMobileRasterPixels) {
             throw std::invalid_argument("Invalid display buffer dimensions");
         }
         const auto capacity = env->GetDirectBufferCapacity(bitmap);
@@ -397,7 +398,7 @@ jobject buildNativeFrame(JNIEnv* env, sony2fuji_session* session, const sony2fuj
         kelvin, wbTint, static_cast<jint>(sony2fuji_session_get_last_backend(session)), histogram.get());
 }
 
-} // namespace rawlab::jni
+}
 
 using namespace rawlab::jni;
 
@@ -590,7 +591,6 @@ Java_com_rawlab_android_engine_NativeProcessor_nativeSampleWbProbe(JNIEnv* env, 
         BitmapPixels inputBytes(env, inputPixels, inputWidth, inputHeight, inputPixelFormat);
         auto options = makeRenderOptions(in.chars, inputBytes, inputWidth, inputHeight, inputPixelFormat,
             nullptr, 0, edge, 0, false, edge > 0, nullptr, true);
-        // 取样范围按屏幕显示长边换算，放大到 1:1 时会超过预览的 1600 上限；只改尺寸，不影响栅格输入。
         if (probeEdge < 0 || probeEdge > 65535) throw std::invalid_argument("Invalid probe edge");
         if (probeEdge > 0) options.preview_long_edge = static_cast<uint32_t>(probeEdge);
         sony2fuji_wb_probe_query query{SONY2FUJI_WB_PROBE_VERSION, sizeof(query), x, y,
@@ -738,8 +738,9 @@ Java_com_rawlab_android_engine_NativeProcessor_nativeExtractEmbeddedThumbnail(
         if (!input || !metaOut || env->GetArrayLength(metaOut) < 4) return nullptr;
         UtfChars path(env, input);
         if (!path.chars || !*path.chars) return nullptr;
-        auto raw = std::make_unique<LibRaw>();
-        if (sony2fuji::openRawFile(*raw, path.chars) != LIBRAW_SUCCESS) return nullptr;
+        sony2fuji::ScopedRaw scoped;
+        auto& raw = scoped.raw;
+        if (sony2fuji::openRawFile(*raw, path.chars, scoped.dngHost) != LIBRAW_SUCCESS) return nullptr;
         const int flip = raw->imgdata.sizes.flip;
         if (raw->unpack_thumb() != LIBRAW_SUCCESS) return nullptr;
         std::unique_ptr<libraw_processed_image_t, decltype(&LibRaw::dcraw_clear_mem)>

@@ -7,7 +7,6 @@ import RawLabInspectionNative
 import RawLabNative
 #endif
 
-// MARK: - Canvas Interaction Models
 
 enum MaskCanvasHandleHit: Equatable {
     case linearStart(componentID: String)
@@ -47,7 +46,6 @@ struct MaskCanvasToolInput {
     let cancel: () -> Void
 }
 
-// MARK: - Geometry Projection & Hit Testing (Single Source via GeometryCoordinateMapper)
 
 enum MaskCanvasGeometry {
     static let minimumHandleHitRadiusPoints: CGFloat = 24.0
@@ -284,7 +282,6 @@ enum MaskCanvasGeometry {
     }
 }
 
-// MARK: - Gesture Arbitration State Machine (2-finger pan/zoom vs 1-finger tool)
 
 enum MaskGestureAction: Equatable {
     case none

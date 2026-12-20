@@ -1,5 +1,5 @@
-#include "ai/directml_device.h"
-#include "gpu/dxgi_adapter_policy.h"
+#include "backends/ai/directml_device.h"
+#include "backends/gpu/common/dxgi_adapter_policy.h"
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>

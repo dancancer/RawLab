@@ -10,7 +10,7 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-PAYLOAD = bytes(range(256)) * 2048  # 512 KiB
+PAYLOAD = bytes(range(256)) * 2048
 
 
 class SlowArchive(BaseHTTPRequestHandler):
@@ -18,7 +18,6 @@ class SlowArchive(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Length", str(len(PAYLOAD)))
         self.end_headers()
-        # Slow enough that every concurrent caller is still downloading when the next one starts.
         for start in range(0, len(PAYLOAD), 32768):
             self.wfile.write(PAYLOAD[start:start + 32768])
             self.wfile.flush()

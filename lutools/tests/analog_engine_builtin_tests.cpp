@@ -1,6 +1,6 @@
 #include "sony2fuji/ffi/analog_extension.h"
-#include "core/analog_internal.h"
-#include "core/pipeline.h"
+#include "domain/recipe/analog_internal.h"
+#include "pipeline/sdr/pipeline.h"
 #include "analog_synthetic_assets.h"
 
 #include "nlohmann/json.hpp"
@@ -87,14 +87,12 @@ bool sameBuffer(const sony2fuji::OwnedPixelBuffer& a, const sony2fuji::OwnedPixe
            std::memcmp(a.data, b.data, a.sizeBytes) == 0;
 }
 
-} // namespace
+}
 
 int main() {
-    // 1. Cold start without any assets loaded: engine must cleanly report unavailable.
     uint32_t caps = 0xFFFFFFFFu;
     check(sony2fuji_analog_available(&caps) == 0, "cold start without assets reports available=0");
     check(caps == RAWLAB_ANALOG_CAP_NONE, "cold start clears capabilities to NONE");
-    // Repeat call hits the negative-result cache for the current generation.
     check(sony2fuji_analog_available(&caps) == 0, "repeated negative-cache call still returns 0");
 
     char* missingCatalog = reinterpret_cast<char*>(0x1);
@@ -107,7 +105,6 @@ int main() {
     check(sony2fuji_analog_set_assets_dir("") == RAWLAB_ANALOG_INVALID_ARGUMENT,
           "set_assets_dir(\"\") returns INVALID_ARGUMENT");
 
-    // 2. When no assets are loaded, analog stages are cleanly bypassed -> byte-identical output.
     const int w = 64, h = 48;
     const auto inputRgb = makeTestRgb8(w, h);
     const auto baseNoAssets = renderDisplayWithAnalog(inputRgb, w, h, false);
@@ -115,19 +112,16 @@ int main() {
     check(sameBuffer(baseNoAssets, enabledNoAssets),
           "without assets loaded, enabled analog stages match disabled output byte-for-byte");
 
-    // 3. Setting a missing directory keeps availability at 0 while advancing the generation.
     check(sony2fuji_analog_set_assets_dir("/nonexistent/rawlab/analog/assets/path") == RAWLAB_ANALOG_OK,
           "set_assets_dir accepts valid non-empty string path");
     check(sony2fuji_analog_available(&caps) == 0, "nonexistent assets dir reports available=0");
 
-    // 4. Generating runtime synthetic assets and loading them flips availability to 1.
     sony2fuji::test_analog::ScopedSyntheticAnalogAssets synthAssets;
     check(synthAssets.filesWritten(), "synthetic assets written to temp dir");
     check(synthAssets.setDirStatus() == RAWLAB_ANALOG_OK, "set_assets_dir succeeds for synthetic dir");
     check(sony2fuji_analog_available(&caps) == 1, "synthetic assets invalidate negative cache and become available");
     check((caps & RAWLAB_ANALOG_CAP_CPU) != 0u, "CPU capability is set once assets are loaded");
 
-    // 5. Catalog JSON exposes synthetic diffusion presets, stocks, prints, and formats.
     char* catalogJson = nullptr;
     check(sony2fuji_analog_copy_catalog_json(&catalogJson) == RAWLAB_ANALOG_OK && catalogJson != nullptr,
           "copy_catalog_json returns OK with synthetic assets");
@@ -147,7 +141,6 @@ int main() {
         check(dump.find("Synthetic Neg 160") != std::string::npos, "catalog lists Synthetic Neg 160");
         check(dump.find("800T Halation-Free") != std::string::npos, "catalog exposes non-trademark display_name");
 
-        // Zero trademark strings in loaded diffusion & stock display names
         std::string lowerDump = dump;
         for (char& ch : lowerDump) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         for (const char* tm : {"tiffen", "pro-mist", "promist", "glimmerglass", "glimmer glass", "black satin", "hollywood black magic", "pearlescent", "soft fx", "black frost", "cinestill"}) {
@@ -156,7 +149,6 @@ int main() {
         sony2fuji_analog_free_string(catalogJson);
     }
 
-    // 5b. Zero optical-filter trademark strings inside lutools/src/analog/ sources.
     {
         const auto analogSrcDir = std::filesystem::path(__FILE__).parent_path().parent_path() / "src" / "analog";
         for (const auto& entry : std::filesystem::recursive_directory_iterator(analogSrcDir)) {
@@ -173,13 +165,11 @@ int main() {
         }
     }
 
-    // 6. With synthetic assets loaded, enabled analog stages measurably alter output vs disabled.
     const auto baseWithAssets = renderDisplayWithAnalog(inputRgb, w, h, false);
     const auto enabledWithAssets = renderDisplayWithAnalog(inputRgb, w, h, true);
     check(sameBuffer(baseNoAssets, baseWithAssets), "disabled analog output is unchanged after loading assets");
     check(!sameBuffer(baseWithAssets, enabledWithAssets), "enabled analog with synthetic assets renders an effect");
 
-    // 7. v4 parameterized Lab ops (density, vibrance, separation) and monochrome preservation.
     {
         auto renderLab = [&](const std::string& stock, float vib, float den, float sep) {
             sony2fuji::Pipeline p;
@@ -243,7 +233,6 @@ int main() {
         check(maxDiff <= 1, "B&W monochrome stock stays achromatic under nonzero Lab ops");
     }
 
-    // 8. Legacy diffusion family/preset strings alias cleanly to current descriptive presets.
     {
         auto renderDiff = [&](const std::string& fam, const std::string& pre) {
             sony2fuji::Pipeline p;

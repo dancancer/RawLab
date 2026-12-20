@@ -1,10 +1,8 @@
-// Viewport (ROI) parity on Metal. The reference is the CPU render of the whole frame, cropped to a viewport; the
-// candidate is a Metal render of only that viewport, padded by the engine's ROI halo, with the view's ROI fields set.
 
 #include "analog_engine.h"
 #include "analog_engine_entry.h"
 #include "sony2fuji/ffi/analog_extension.h"
-#include "core/analog_internal.h"
+#include "domain/recipe/analog_internal.h"
 #include "analog_synthetic_assets.h"
 
 #import <Metal/Metal.h>
@@ -50,9 +48,9 @@ struct PixelRect {
 };
 
 const PixelRect kViewports[] = {
-    {640, 416, 256, 192},  // interior: padded buffer has interior edges on both axes
-    {0, 0, 256, 192},      // top-left corner: real frame edges (vignette) inside the padded buffer
-    {901, 613, 211, 157},  // odd size and offset
+    {640, 416, 256, 192},
+    {0, 0, 256, 192},
+    {901, 613, 211, 157},
 };
 
 std::string describe(const PixelRect& r) {
@@ -302,7 +300,7 @@ void checkRelease(const rawlab_analog_v1& provider, id<MTLDevice> dev, id<MTLCom
     check(rawlab::analog::metalAnalogCachedDevice() == (__bridge void*)dev, "Metal cache is rebuilt after release");
 }
 
-} // namespace
+}
 
 int main() {
     sony2fuji::test_analog::ScopedSyntheticAnalogAssets synthAssets;
@@ -334,7 +332,6 @@ int main() {
         checkStages(provider, dev, queue, scene, "A2 spatial film (MTF, halation, grain, DIR, acutance)",
                     Stages{nullptr, a2FilmJson});
 
-        // A2 unaligned-origin ROI parity on virtual 24MP (6000x4000, div=4) where roi_x0=1003, roi_y0=507
         {
             const int roiW = 320, roiH = 240;
             std::vector<float> patch(static_cast<size_t>(roiW) * roiH * 3u);

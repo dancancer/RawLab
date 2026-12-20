@@ -1,4 +1,4 @@
-#include "core/pipeline.h"
+#include "pipeline/sdr/pipeline.h"
 #include "sony2fuji/common.h"
 
 #include <algorithm>
@@ -95,7 +95,6 @@ void verifyCachedMatchesUncached(const std::string& rawPath, GpuMode gpuMode, bo
             std::to_string(maxDiff) + ")");
     }
 
-    // Non-positive brightness is rejected cleanly without corrupting cache state.
     {
         const auto zeroParams = makeParams(rawPath, 0.0f, 0.0f);
         OwnedPixelBuffer cachedBuf;
@@ -108,7 +107,6 @@ void verifyCachedMatchesUncached(const std::string& rawPath, GpuMode gpuMode, bo
             "cache count remains 1 after rejected zero brightness");
     }
 
-    // Changing WB (Relative mode) must invalidate unitWB in baseKey and preserve exact parity.
     {
         const uint64_t buildsBeforeWb = cached.basicToneFieldBuildCount();
         const auto wbParams = makeParams(rawPath, 0.5f, 1.0f, RenderWhiteBalanceMode::Relative, 4200.0f, 18.0f);
@@ -134,7 +132,6 @@ void verifyCachedMatchesUncached(const std::string& rawPath, GpuMode gpuMode, bo
         }
         require(maxDiff <= 1, "Relative WB matches fresh reference");
 
-        // Sweeping exposure at the new Relative WB must reuse the cached unitWB field again.
         const uint64_t buildsAfterWb = cached.basicToneFieldBuildCount();
         const auto wbEv2 = makeParams(rawPath, -1.0f, 1.15f, RenderWhiteBalanceMode::Relative, 4200.0f, 18.0f);
         OwnedPixelBuffer cachedEv2;
@@ -144,7 +141,7 @@ void verifyCachedMatchesUncached(const std::string& rawPath, GpuMode gpuMode, bo
     }
 }
 
-} // namespace
+}
 
 int main() {
     try {

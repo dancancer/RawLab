@@ -37,21 +37,18 @@ class DiagnosticSessionStoreTest {
 
         val enabled = store1.setRecordingEnabled(true)
         assertTrue(enabled.isRecording)
-        // Simulate multiple MainActivity recreations (rotation / language change) in the same process
         repeat(5) {
             assertTrue("Activity recreation in same process must keep recording on", store1.resumeOnLaunch().isRecording)
         }
         store1.recordBreadcrumb(category = "import", stage = "open", message = "Opened RAW", context = mapOf("extension" to "arw"))
         assertTrue(store1.stateSnapshot().breadcrumbCount >= 2)
 
-        // True process relaunch #1 within 30 minutes stays active even across repeated Activity recreations
         nowMs += 60_000L
         val store2 = DiagnosticSessionStore(dir, env, leaseDurationMs = 1_800_000L, clockMs = { nowMs })
         repeat(4) {
             assertTrue(store2.resumeOnLaunch().isRecording)
         }
 
-        // True process relaunch #2 auto-resets switch to off while keeping logs exportable
         nowMs += 60_000L
         val store3 = DiagnosticSessionStore(dir, env, leaseDurationMs = 1_800_000L, clockMs = { nowMs })
         val relaunch2 = store3.resumeOnLaunch()
@@ -124,7 +121,6 @@ class DiagnosticSessionStoreTest {
         assertTrue(allText.contains("<file>.dng"))
         assertTrue(allText.contains("\"extension\": \"unknown\"") || allText.contains("\"extension\":\"unknown\""))
 
-        // Subsequent report after consuming reportID gets a brand-new reportID
         val pkg2 = store.buildReportPackage(stopActiveRecording = false, consumeReportID = true)
         assertNotEquals(pkg1.reportID, pkg2.reportID)
 

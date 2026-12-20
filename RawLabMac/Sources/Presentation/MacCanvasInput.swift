@@ -25,8 +25,6 @@ final class MacContextMenuActionItem: NSMenuItem {
 
 protocol MacPhotoCanvasResponder: AnyObject {}
 
-// Native press recognition keeps the system movement/press thresholds. Crop overlays
-// retain their own input path; this view exists only outside geometry editing.
 struct MacCanvasInput: NSViewRepresentable {
     var imageRect: CGRect
     var excludedRects: [CGRect] = []
@@ -246,7 +244,6 @@ struct MacCanvasInput: NSViewRepresentable {
                       owner.imageRect.width > 0, owner.imageRect.height > 0 else { target.reject(); return }
                 target.begin(CGPoint(x: (point.x-owner.imageRect.minX)/owner.imageRect.width,
                                      y: (point.y-owner.imageRect.minY)/owner.imageRect.height))
-                // 输入预检可能结束字段焦点，完成后再接管拖动，避免取消刚记录的起点。
                 targetOrigin = point; targetFine = event.modifierFlags.contains(.shift)
                 window?.makeFirstResponder(self)
             } else if let owner, owner.pinMode || event.modifierFlags.contains(.option), let pinPoint = normalizedImagePoint(for: event) {

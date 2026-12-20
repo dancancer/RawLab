@@ -71,7 +71,6 @@ class HDRNeutralReferenceTest {
         )
         assertEquals(0f, renderedNeutralSettings.single().exposure, 0f)
 
-        // Changing color/tone/customWB/fbdd reuses both neutral decode and rendered reference.
         val colorChangedEdits = EditSettings(hdr = HDRSettings(
             exposure = 2.0f,
             contrast = 35f,
@@ -83,7 +82,6 @@ class HDRNeutralReferenceTest {
         assertEquals(1, renderedNeutralSettings.size)
         assertEquals(4200f, secondResultCam.temperature, 0f)
 
-        // Changing a lens field invalidates the reference key and triggers a neutral decode with new lens settings.
         val lensChangedEdits = colorChangedEdits.copy(
             hdr = colorChangedEdits.hdr!!.copy(cameraDevelopment = initialCamera.copy(lensTca = true))
         )
@@ -93,7 +91,6 @@ class HDRNeutralReferenceTest {
         assertTrue(decodedNeutralCameras.last().lensTca)
         assertFalse(decodedNeutralCameras.last().customWhiteBalance)
 
-        // Changing geometry invalidates the reference key as well.
         val geometryChangedEdits = lensChangedEdits.copy(geometry = GeometrySettings(quarterTurns = 1))
         val (fourthRef, _) = runRender(geometryChangedEdits)
         assertEquals("ref-3", fourthRef)

@@ -1,10 +1,10 @@
 #include "test_harness.h"
-#include "core/hdr_resample.h"
-#include "core/hdr_rendering.h"
-#include "core/hdr_stream.h"
-#include "core/hdr_storage.h"
-#include "core/hdr_jpeg.h"
-#include "core/hdr_types.h"
+#include "base/hdr_resample.h"
+#include "pipeline/hdr/hdr_rendering.h"
+#include "pipeline/hdr/hdr_stream.h"
+#include "codecs/hdr/hdr_storage.h"
+#include "codecs/hdr/hdr_jpeg.h"
+#include "base/hdr_types.h"
 
 #include <algorithm>
 #include <chrono>
@@ -33,10 +33,6 @@ ImageData makeCheckerboard(int width, int height, float low, float high) {
 }
 
 void testCheckerboardAntiAliasingAllPaths(const fs::path& root) {
-    // 2:1 and non-integer ~2:1 checkerboard downscale across all 3 HDR downscale paths:
-    // 1. hdr::resample
-    // 2. renderHDRPair
-    // 3. hdr::renderStreamFiles / hdr::encodeStream
     for (const auto dims : {std::pair{320, 160}, std::pair{321, 161}}) {
         const int srcW = dims.first, srcH = dims.second;
         const ImageData src = makeCheckerboard(srcW, srcH, 0.0f, 1.0f);
@@ -88,8 +84,6 @@ void testCheckerboardAntiAliasingAllPaths(const fs::path& root) {
 }
 
 void testHDRRangePreservationAnd1DEdgeCases() {
-    // High-frequency stripe with HDR > 1.0 and negative out-of-gamut values:
-    // verifies no [0, 1] clamping and proper prefiltering on non-integer ratio + 1D shapes.
     const ImageData stripes = makeCheckerboard(200, 100, -0.5f, 4.0f);
     const ImageData down = hdr::resample(stripes, 67, 33);
     double sumR = 0.0;
@@ -103,7 +97,6 @@ void testHDRRangePreservationAnd1DEdgeCases() {
     check(std::abs(meanR - 1.75) < 0.05 && minR > 1.0f && maxR < 2.5f,
           "Non-integer HDR downscale averages [-0.5, 4.0] without [0, 1] clamping or aliasing");
 
-    // Pure negative source preserved without clamping
     ImageData allNeg(16, 16);
     std::fill(allNeg.pixels.begin(), allNeg.pixels.end(), RGB(-0.75f, -0.25f, 5.5f));
     const ImageData allNegDown = hdr::resample(allNeg, 5, 5);
@@ -111,7 +104,6 @@ void testHDRRangePreservationAnd1DEdgeCases() {
           std::abs(allNegDown.at(2, 2).b - 5.5f) < 1e-5f,
           "Out-of-gamut negative and super-white HDR values are preserved");
 
-    // 1D downscales & longEdge = 1
     const ImageData row1d = makeCheckerboard(320, 1, 0.0f, 2.0f);
     const ImageData rowDown5 = hdr::resample(row1d, 64, 1);
     check(rowDown5.width == 64 && rowDown5.height == 1 &&
@@ -139,14 +131,12 @@ void testHDRRangePreservationAnd1DEdgeCases() {
           std::abs(oneByOne.at(0, 0).r - 1.75f) < 1e-5f,
           "Downscale to 1x1 averages the entire canvas");
 
-    // Zero / invalid dimension guards
     check(hdr::resample(stripes, 0, 10).pixels.empty() &&
           hdr::resample(ImageData(), 10, 10).pixels.empty(),
           "Zero/empty dimensions return empty ImageData safely");
 }
 
 void testExactOneToOneUpscaleAndMixedAxes() {
-    // 1:1 bit-exactness including -0.0f sign bit, negative, and > 1.0 values
     ImageData src(4, 4);
     for (int y = 0; y < 4; ++y) {
         for (int x = 0; x < 4; ++x) {
@@ -161,7 +151,6 @@ void testExactOneToOneUpscaleAndMixedAxes() {
     check(std::memcmp(same.pixels.data(), src.pixels.data(), src.pixels.size() * sizeof(RGB)) == 0,
           "1:1 hdr::resample preserves exact pixel bits including -0.0f");
 
-    // Upscale (4x4 -> 13x13) matches sampleHDRResize bit-for-bit
     const ImageData up = hdr::resample(src, 13, 13);
     const auto reader = [&](int x, int y) { return src.at(x, y); };
     bool upParity = (up.width == 13 && up.height == 13);
@@ -176,7 +165,6 @@ void testExactOneToOneUpscaleAndMixedAxes() {
           std::abs(up.at(6, 6).g - (1.5f * 2.25f)) < 1e-5f,
           "Upscale edge-aligned corners and midpoint match");
 
-    // Mixed axes: downscale X + upscale Y (100x4 -> 25x12) and upscale X + downscale Y (4x100 -> 12x25)
     ImageData mixedA(100, 4);
     for (int y = 0; y < 4; ++y) {
         for (int x = 0; x < 100; ++x) {
@@ -209,8 +197,6 @@ void testExactOneToOneUpscaleAndMixedAxes() {
 }
 
 void testMultiTileStreamingParity(const fs::path& root) {
-    // 1024x1024 -> 64 tiles of 128x128 (> 32 cachedTiles), exercising LRU eviction
-    // and TileReader last-hit cache across unrotated, rotated, cropped, and detail paths.
     constexpr int W = 1024, H = 1024;
     HDRImagePair pair;
     pair.hdr = ImageData(W, H);
@@ -268,7 +254,7 @@ void testMultiTileStreamingParity(const fs::path& root) {
               "Multi-tile 1024x1024 stream HDR float pixels are bit-identical to renderHDRPair (mode " + std::to_string(mode) + ")");
     }
 }
-} // namespace
+}
 
 int main() {
     const auto root = fs::temp_directory_path() /

@@ -85,7 +85,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
                 discoveryDirectoryOverride: resolvedIpcDir,
                 claimActiveWindowFile: string.IsNullOrWhiteSpace(resolvedIpcDir) || string.Equals(appPaths.Root, AppPaths.Default.Root, StringComparison.OrdinalIgnoreCase));
             try { agentIpcServer.Start(); }
-            catch { /* Never fail window startup if pipe registration encounters an external lock */ }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
         }
         RefreshAgentUiState();
     }
@@ -543,7 +543,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
             {
                 baselineSnapshot = store.EnsurePreAgentBaselineSnapshot(identity, opts, expected.Edit);
                 agentController?.RecordBaselineSnapshot(sessionId, baselineSnapshot);
-                baselineOptions = null; // already created once for this session
+                baselineOptions = null;
             }
             else
             {

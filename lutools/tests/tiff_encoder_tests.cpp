@@ -1,14 +1,15 @@
 #include "test_harness.h"
 
-#include "core/batch_journal.h"
-#include "core/edit_recipe_params.h"
-#include "core/icc_profiles.h"
-#include "core/params_binary_tlv.h"
-#include "core/pipeline.h"
-#include "core/render_params.h"
-#include "core/tiff_encoder.h"
-#include "core/tiff_ifd.h"
-#include "core/tiff_metadata.h"
+#include "domain/store/batch_journal.h"
+#include "domain/recipe/edit_recipe_params.h"
+#include "codecs/raster/icc_profiles.h"
+#include "domain/recipe/params_binary_tlv.h"
+#include "pipeline/sdr/pipeline.h"
+#include "domain/recipe/render_params.h"
+#include "codecs/raster/tiff_encoder.h"
+#include "codecs/raster/tiff_ifd.h"
+#include "codecs/raster/tiff_metadata.h"
+#include "base/gpu_memory_budget.h"
 #include "ffi/session_internal.h"
 #include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
@@ -99,8 +100,6 @@ std::vector<uint8_t> readFileBytes(const fs::path& p) {
     return std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {});
 }
 
-// Builds a minimal valid little-endian TIFF EXIF blob with IFD0 (Make, Model, Orientation=6, ExifIFD, GPSIFD)
-// plus CameraOwnerName (0xA430), BodySerialNumber (0xA431), and LensSerialNumber (0xA435).
 std::vector<uint8_t> buildSyntheticExifTiffBlob() {
     std::vector<uint8_t> buf(768, 0);
     auto put16 = [&](size_t off, uint16_t v) {
@@ -128,21 +127,19 @@ std::vector<uint8_t> buildSyntheticExifTiffBlob() {
     std::memcpy(&buf[106], model.data(), model.size() + 1);
     std::memcpy(&buf[118], dt.data(), dt.size() + 1);
 
-    // IFD0: 6 entries at offset 8 (ends at 86)
     put16(8, 6);
-    putEntry(10 + 0 * 12, 0x010F, 2, 5, 96);    // Make
-    putEntry(10 + 1 * 12, 0x0110, 2, 9, 106);   // Model
-    putEntry(10 + 2 * 12, 0x0112, 3, 1, 6);     // Orientation = 6 (must be forced to 1)
-    putEntry(10 + 3 * 12, 0x0132, 2, 20, 118);  // DateTime
-    putEntry(10 + 4 * 12, 0x8769, 4, 1, 144);   // ExifIFD
-    putEntry(10 + 5 * 12, 0x8825, 4, 1, 420);   // GPSIFD
+    putEntry(10 + 0 * 12, 0x010F, 2, 5, 96);
+    putEntry(10 + 1 * 12, 0x0110, 2, 9, 106);
+    putEntry(10 + 2 * 12, 0x0112, 3, 1, 6);
+    putEntry(10 + 3 * 12, 0x0132, 2, 20, 118);
+    putEntry(10 + 4 * 12, 0x8769, 4, 1, 144);
+    putEntry(10 + 5 * 12, 0x8825, 4, 1, 420);
     put32(10 + 6 * 12, 0);
 
-    // ExifIFD at 144: 8 entries (ends at 144 + 2 + 8*12 + 4 = 246)
     put16(144, 8);
-    put32(256, 1); put32(260, 100); // ExposureTime 1/100
-    put32(264, 28); put32(268, 10); // FNumber 2.8
-    put32(272, 50); put32(276, 1);  // FocalLength 50mm
+    put32(256, 1); put32(260, 100);
+    put32(264, 28); put32(268, 10);
+    put32(272, 50); put32(276, 1);
     const std::string lens = "FE 50mm F1.4 GM";
     const std::string owner = "Fixture Owner";
     const std::string bodySn = "BODY-SN-123";
@@ -153,7 +150,7 @@ std::vector<uint8_t> buildSyntheticExifTiffBlob() {
     std::memcpy(&buf[336], lensSn.data(), lensSn.size() + 1);
     putEntry(146 + 0 * 12, 0x829A, 5, 1, 256);
     putEntry(146 + 1 * 12, 0x829D, 5, 1, 264);
-    putEntry(146 + 2 * 12, 0x8827, 3, 1, 400);  // ISO 400
+    putEntry(146 + 2 * 12, 0x8827, 3, 1, 400);
     putEntry(146 + 3 * 12, 0x920A, 5, 1, 272);
     putEntry(146 + 4 * 12, 0xA430, 2, static_cast<uint32_t>(owner.size() + 1), 304);
     putEntry(146 + 5 * 12, 0xA431, 2, static_cast<uint32_t>(bodySn.size() + 1), 320);
@@ -161,7 +158,6 @@ std::vector<uint8_t> buildSyntheticExifTiffBlob() {
     putEntry(146 + 7 * 12, 0xA435, 2, static_cast<uint32_t>(lensSn.size() + 1), 336);
     put32(146 + 8 * 12, 0);
 
-    // GPSIFD at 420: 4 entries
     put16(420, 4);
     put32(480, 37); put32(484, 1);
     put32(488, 46); put32(492, 1);
@@ -226,12 +222,11 @@ void writeSyntheticPng(const fs::path& path) {
         writeBe32(png, static_cast<uint32_t>(payload.size()));
         png.insert(png.end(), type, type + 4);
         png.insert(png.end(), payload.begin(), payload.end());
-        writeBe32(png, 0); // dummy CRC (not needed for metadata scanner)
+        writeBe32(png, 0);
     };
     addChunk("IHDR", std::vector<uint8_t>(13, 0));
     addChunk("eXIf", buildSyntheticExifTiffBlob());
 
-    // Compressed iTXt XMP chunk.
     const auto xmp = buildSyntheticXmpBytes();
     uLongf compBound = compressBound(static_cast<uLong>(xmp.size()));
     std::vector<uint8_t> comp(compBound);
@@ -241,11 +236,11 @@ void writeSyntheticPng(const fs::path& path) {
     std::vector<uint8_t> itxt;
     const std::string kw = "XML:com.adobe.xmp";
     itxt.insert(itxt.end(), kw.begin(), kw.end());
-    itxt.push_back(0); // NUL
-    itxt.push_back(1); // compressed
-    itxt.push_back(0); // zlib deflate
-    itxt.push_back(0); // empty lang
-    itxt.push_back(0); // empty translated kw
+    itxt.push_back(0);
+    itxt.push_back(1);
+    itxt.push_back(0);
+    itxt.push_back(0);
+    itxt.push_back(0);
     itxt.insert(itxt.end(), comp.begin(), comp.end());
     addChunk("iTXt", itxt);
     addChunk("IEND", {});
@@ -268,13 +263,12 @@ void writeSyntheticBmff(const fs::path& path) {
         return box;
     };
 
-    // Build iinf (v0, 2 infe v2 items)
     auto makeInfe = [](uint16_t id, const char itemType[4], const std::string& contentType) {
-        std::vector<uint8_t> body = {2, 0, 0, 0}; // version=2, flags=0
+        std::vector<uint8_t> body = {2, 0, 0, 0};
         writeBe16(body, id);
-        writeBe16(body, 0); // protection index
+        writeBe16(body, 0);
         body.insert(body.end(), itemType, itemType + 4);
-        body.push_back(0); // item_name
+        body.push_back(0);
         if (!contentType.empty()) {
             body.insert(body.end(), contentType.begin(), contentType.end());
             body.push_back(0);
@@ -294,7 +288,6 @@ void writeSyntheticBmff(const fs::path& path) {
     iinfBody.insert(iinfBody.end(), infe2.begin(), infe2.end());
     auto iinfBox = makeBox("iinf", iinfBody);
 
-    // iloc v0, offSize=4, lenSize=4, baseOffSize=0
     auto buildMetaAndFile = [&](uint32_t exifOff, uint32_t xmpOff) {
         std::vector<uint8_t> ilocBody = {0, 0, 0, 0, 0x44, 0x00};
         writeBe16(ilocBody, 2);
@@ -351,7 +344,7 @@ void writeSyntheticSensorDirtyTiff(const fs::path& path) {
 
 void testLosslessDeflateAndLzwRoundtripAndTags(const TempDir& dir) {
     constexpr uint32_t W = 73;
-    constexpr uint32_t H = 99; // > 32 -> multiple strips with tail strip of 3 rows
+    constexpr uint32_t H = 99;
     std::vector<uint16_t> expected(W * H * 3u);
     std::vector<float> floats(W * H * 3u);
     for (uint32_t y = 0; y < H; ++y) {
@@ -387,7 +380,6 @@ void testLosslessDeflateAndLzwRoundtripAndTags(const TempDir& dir) {
             require(writeTiff16(outPath, W, H, floats.data(), opts, &err) == TiffWriteStatus::Ok,
                     "writeTiff16 failed: " + err, __FILE__, __LINE__);
 
-            // 1. Inspect raw TIFF IFD structure via sony2fuji::tiff::Reader (tiff_ifd.h).
             const auto rawBytes = readFileBytes(outPath);
             require(rawBytes.size() < kClassicTiffHardLimitBytes, "TIFF must be Classic TIFF", __FILE__, __LINE__);
             sony2fuji::tiff::Reader reader(rawBytes.data(), rawBytes.size());
@@ -407,7 +399,6 @@ void testLosslessDeflateAndLzwRoundtripAndTags(const TempDir& dir) {
             require(sawIcc && sawExifIfd && sawGpsIfd && sawXmp && !sawDngTag,
                     "IFD0 must contain ICC, ExifIFD, GPSIFD, XMP and no sensor/DNG tags", __FILE__, __LINE__);
 
-            // 2. Decode pixel strips & verify exact tags via libtiff.
             TIFF* tif = TIFFOpen(outPath.u8string().c_str(), "r");
             require(tif != nullptr, "TIFFOpen read failed", __FILE__, __LINE__);
             uint32_t w = 0, h = 0, rps = 0;
@@ -455,7 +446,6 @@ void testLosslessDeflateAndLzwRoundtripAndTags(const TempDir& dir) {
                     xmpStr.find("tiff:Orientation=\"1\"") != std::string::npos,
                     "XMP Orientation must be sanitized to 1", __FILE__, __LINE__);
 
-            // Decode every strip and check bit-for-bit equality against uint16 expectation.
             const tstrip_t nStrips = TIFFNumberOfStrips(tif);
             std::vector<uint16_t> decoded(W * H * 3u);
             uint8_t* dstBytes = reinterpret_cast<uint8_t*>(decoded.data());
@@ -469,7 +459,6 @@ void testLosslessDeflateAndLzwRoundtripAndTags(const TempDir& dir) {
             require(copiedBytes == decoded.size() * sizeof(uint16_t), "decoded byte count mismatch", __FILE__, __LINE__);
             require(decoded == expected, "16-bit lossless TIFF pixel mismatch", __FILE__, __LINE__);
 
-            // Verify ExifIFD fields.
             uint64_t exifOff = 0, gpsOff = 0;
             require(TIFFGetField(tif, TIFFTAG_EXIFIFD, &exifOff) == 1 && exifOff != 0, "missing EXIFIFD", __FILE__, __LINE__);
             require(TIFFGetField(tif, TIFFTAG_GPSIFD, &gpsOff) == 1 && gpsOff != 0, "missing GPSIFD", __FILE__, __LINE__);
@@ -534,7 +523,6 @@ void testMetadataExtractionContainers(const TempDir& dir) {
     });
     require(!hasDng && orientVal == 1, "Sensor tags must be stripped and Orientation forced to 1", __FILE__, __LINE__);
 
-    // Also test real DNG metadata extraction if example exists.
     const fs::path examplesDir(TEST_EXAMPLES_DIR);
     const fs::path sampleDng = examplesDir / "DJI_20250602164503_0444_D.DNG";
     if (!examplesDir.empty() && fs::exists(sampleDng)) {
@@ -545,7 +533,6 @@ void testMetadataExtractionContainers(const TempDir& dir) {
 }
 
 void testClassicTiff4GbGuardsAndOomAndCancel(const TempDir& dir) {
-    // 1. Pre-write 4 GiB Classic TIFF preflight.
     require(exceedsClassicTiffLimit(50000u, 50000u), "50k x 50k 16-bit RGB must exceed 4 GiB", __FILE__, __LINE__);
     require(!exceedsClassicTiffLimit(1000u, 1000u), "1k x 1k must fit Classic TIFF", __FILE__, __LINE__);
     const fs::path preflightOut = dir.path / "preflight_over4g.tif";
@@ -553,38 +540,35 @@ void testClassicTiff4GbGuardsAndOomAndCancel(const TempDir& dir) {
             "Oversized Classic TIFF must fail preflight with Unsupported", __FILE__, __LINE__);
     require(!fs::exists(preflightOut), "Preflight failure must leave no destination file", __FILE__, __LINE__);
 
-    // 2. Android OOM preflight via androidAvailableMemoryBytesOverride (including 64 MiB safety margin).
     const fs::path oomOut = dir.path / "oom.tif";
     const std::vector<float> px(64 * 64 * 3u, 0.5f);
     TiffWriteOptions oomOpts;
-    oomOpts.androidAvailableMemoryBytesOverride = 79ULL * 1024ULL * 1024ULL; // < 16 MiB min working set + 64 MiB safety margin
+    oomOpts.androidAvailableMemoryBytesOverride = 79ULL * 1024ULL * 1024ULL;
     require(writeTiff16(oomOut, 64u, 64u, px.data(), oomOpts) == TiffWriteStatus::OutOfMemory,
             "Android OOM override below 64 MiB safety margin must return OutOfMemory", __FILE__, __LINE__);
     require(!fs::exists(oomOut), "OOM failure must leave no file", __FILE__, __LINE__);
 
     const fs::path oomOkOut = dir.path / "oom_ok.tif";
-    oomOpts.androidAvailableMemoryBytesOverride = 81ULL * 1024ULL * 1024ULL; // > 16 MiB min working set + 64 MiB margin
+    oomOpts.androidAvailableMemoryBytesOverride = 81ULL * 1024ULL * 1024ULL;
     require(writeTiff16(oomOkOut, 64u, 64u, px.data(), oomOpts) == TiffWriteStatus::Ok,
             "Android OOM override above working set + 64 MiB margin must succeed", __FILE__, __LINE__);
     require(fs::exists(oomOkOut), "Successful write must leave output file", __FILE__, __LINE__);
 
-    // 3. Mid-strip cancellation preserves existing destination file and cleans staging.
     const fs::path cancelOut = dir.path / "cancel_preserve.tif";
     const std::vector<uint8_t> sentinel = {'K', 'E', 'E', 'P'};
     writeFileBytes(cancelOut, sentinel);
-    const std::vector<float> multiStripPx(32 * 96 * 3u, 0.3f); // 3 strips
+    const std::vector<float> multiStripPx(32 * 96 * 3u, 0.3f);
     int polls = 0;
     TiffWriteOptions cancelOpts;
     cancelOpts.cancelRequested = [&]() {
         ++polls;
-        return polls >= 3; // fire during strip 2
+        return polls >= 3;
     };
     require(writeTiff16(cancelOut, 32u, 96u, multiStripPx.data(), cancelOpts) == TiffWriteStatus::Cancelled,
             "Mid-strip cancel must return Cancelled", __FILE__, __LINE__);
     require(readFileBytes(cancelOut) == sentinel,
             "Mid-strip cancel must preserve original destination file", __FILE__, __LINE__);
 
-    // 4. Mid-write strip limit check aborts cleanly when LZW expansion pushes past limitOverride.
     const fs::path midOut = dir.path / "midwrite_over.tif";
     writeFileBytes(midOut, sentinel);
     const auto iccSz = iccProfileBytes(ExportColorSpace::sRGB).size();
@@ -607,7 +591,6 @@ void testClassicTiff4GbGuardsAndOomAndCancel(const TempDir& dir) {
     require(readFileBytes(midOut) == sentinel,
             "Mid-write/pre-commit rejection must preserve original destination", __FILE__, __LINE__);
 
-    // 5. Direct post-close preCommitCheck failure rejects commit cleanly and preserves destination.
     const fs::path preCommitOut = dir.path / "precommit_reject.tif";
     writeFileBytes(preCommitOut, sentinel);
     {
@@ -619,7 +602,6 @@ void testClassicTiff4GbGuardsAndOomAndCancel(const TempDir& dir) {
                 "PreCommitRejected must preserve original destination", __FILE__, __LINE__);
     }
 
-    // Ensure zero leftover staging files in dir.
     for (const auto& entry : fs::directory_iterator(dir.path)) {
         const std::string name = entry.path().filename().u8string();
         require(name.find(".rawlab-tmp") == std::string::npos,
@@ -628,7 +610,6 @@ void testClassicTiff4GbGuardsAndOomAndCancel(const TempDir& dir) {
 }
 
 void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
-    // 1. RenderParams output target validation & capacity cap.
     RenderParams p;
     p.outputTarget = RenderOutputTarget::File;
     p.outputFormat = RenderOutputFormat::TIFF;
@@ -644,7 +625,6 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
     require(validateRenderOutputFormat(p) == RenderStatus::Unsupported, "TIFF Buffer must fail", __FILE__, __LINE__);
     p.outputTarget = RenderOutputTarget::File;
 
-    // 4B Admission Rule: Pipeline / RenderParams / FFI / Recipe accept wide-gamut on non-DNG Final exports.
     for (ExportColorSpace wide : {ExportColorSpace::DisplayP3, ExportColorSpace::AdobeRGB, ExportColorSpace::ProPhotoRGB}) {
         p.exportColorSpace = wide;
         require(validateRenderOutputFormat(p) == RenderStatus::Ok,
@@ -655,7 +635,6 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
     require(validateRenderOutputFormat(p) == RenderStatus::Unsupported,
             "DNG export must still reject non-sRGB in validateRenderOutputFormat", __FILE__, __LINE__);
 
-    // 2. Pipeline end-to-end raster->TIFF write with LZW & sharpening enabled.
     Pipeline pipe;
     pipe.setGpuConfig(GpuMode::Off);
     CanonicalEditState st;
@@ -692,7 +671,6 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
             "Pipeline TIFF must honor LZW compression", __FILE__, __LINE__);
     TIFFClose(ptif);
 
-    // 3. FFI C ABI session render_surface rejects TIFF; TLV 0x000D non-sRGB returns SONY2FUJI_STATUS_UNSUPPORTED.
     sony2fuji_session* sess = nullptr;
     require(sony2fuji_session_create(&sess) == SONY2FUJI_STATUS_OK && sess != nullptr, "session create", __FILE__, __LINE__);
     sony2fuji_gpu_config gcfg{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(gcfg), SONY2FUJI_GPU_OFF};
@@ -718,7 +696,6 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
     require(sony2fuji_session_render_surface(sess, &ro, nullptr, &surf, nullptr, nullptr) == SONY2FUJI_STATUS_UNSUPPORTED,
             "render_surface must reject SONY2FUJI_OUTPUT_TIFF with UNSUPPORTED", __FILE__, __LINE__);
 
-    // RFB1 binary TLV roundtrip + HDR isolation + 4A rejection via C ABI.
     CanonicalEditState snap;
     snap.schemaVersion = 24;
     snap.outputFormat = RenderOutputFormat::TIFF;
@@ -736,14 +713,12 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
             decodedSnap.exportColorSpace == ExportColorSpace::sRGB,
             "TLV v24 TIFF fields roundtrip mismatch", __FILE__, __LINE__);
 
-    // Wire-level TLV supports 0x000D values 0..3; 4B C ABI accepts non-sRGB wide gamuts.
     CanonicalEditState wideSnap = snap;
     wideSnap.exportColorSpace = ExportColorSpace::DisplayP3;
     std::vector<uint8_t> wideBytes = tlv::encodeFullSnapshot(wideSnap);
     require(sony2fuji_apply_params_binary(sess, wideBytes.data(), wideBytes.size()) == SONY2FUJI_STATUS_OK,
             "4B C ABI binary params must accept DisplayP3", __FILE__, __LINE__);
 
-    // HDR TLV rejects TIFF & 0x000C / 0x000D.
     CanonicalEditState hdrSnap;
     hdrSnap.isHdr = true;
     hdrSnap.schemaVersion = 16;
@@ -754,7 +729,6 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
     require(!tlv::decodeEditStateBinaryFrame(hdrBytes.data(), hdrBytes.size(), false, {}, badHdrOut, op, &tlvErr),
             "HDR TLV frame must reject OutputFormat::TIFF", __FILE__, __LINE__);
 
-    // Explicit HDR frame containing Tag::TiffCompression or Tag::ExportColorSpace must be rejected.
     hdrSnap.outputFormat = RenderOutputFormat::JPEG;
     {
         tlv::FrameBuilder fw(tlv::FrameOp::IncrementalPatch, tlv::FrameMode::Hdr);
@@ -773,8 +747,6 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
 
     sony2fuji_session_destroy(sess);
 
-    // 3b. Regression test (Fix 4): sony2fuji_apply_params (recipe JSON) + sony2fuji_process
-    // preserves both Deflate and LZW compression end-to-end through PipelineState.
     for (const auto& [compStr, expectedTag] : std::vector<std::pair<std::string, uint16_t>>{
              {"deflate", static_cast<uint16_t>(COMPRESSION_ADOBE_DEFLATE)},
              {"lzw", static_cast<uint16_t>(COMPRESSION_LZW)},
@@ -832,7 +804,6 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
         sony2fuji_session_destroy(cSess);
     }
 
-    // 4. Recipe JSON v24 + v1..v23 rejection & compat + EditRecipe C++ roundtrip.
     const std::string v24Lzw = R"({
         "schema_version": 24,
         "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
@@ -861,7 +832,6 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
             roundJson.at("output").at("color_space") == "srgb",
             "serialized v24 recipe mismatch", __FILE__, __LINE__);
 
-    // Non-sRGB recipe accepted & roundtripped in 4B (DNG + non-sRGB rejected).
     for (const auto& [csStr, csEnum] : std::vector<std::pair<std::string, sony2fuji_color_space>>{
              {"display_p3", SONY2FUJI_COLOR_DISPLAY_P3},
              {"adobe_rgb", SONY2FUJI_COLOR_ADOBE_RGB},
@@ -896,7 +866,6 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
                 "DNG + non-sRGB recipe must be rejected for " + csStr, __FILE__, __LINE__);
     }
 
-    // v23 rejects format="tiff" and tiff_compression.
     const std::string v23Tiff = R"({
         "schema_version": 23,
         "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
@@ -907,7 +876,6 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
     require(!parseEditRecipe(v23Tiff, parsedRecipe, rErr),
             "schema_version 23 must reject output.format=tiff", __FILE__, __LINE__);
 
-    // 5. BatchJournal TIFF roundtrip & v1/v2 compat & sharpening retention.
     batch::BatchJob job;
     job.version = 3;
     job.id = "0123456789abcdef0123456789abcdef";
@@ -936,9 +904,8 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
             tifAliasJob.tiffCompression == TiffCompression::Deflate,
             "BatchJob tif alias & legacy defaults failed", __FILE__, __LINE__);
 
-    // 6. BatchJournal 4B admission: validate() accepts all valid ExportColorSpace values.
     job.generation = "1";
-    job.validate(); // sRGB OK
+    job.validate();
     for (ExportColorSpace wideCs : {ExportColorSpace::DisplayP3, ExportColorSpace::AdobeRGB, ExportColorSpace::ProPhotoRGB}) {
         auto okJob = job;
         okJob.exportColorSpace = wideCs;
@@ -953,7 +920,6 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
         fs.validate();
     }
 
-    // 7. BatchJournal jpeg_quality persistence, legacy default (95), and effectiveJpegQuality normalization.
     {
         batch::BatchJob jpegJob;
         jpegJob.version = 3;
@@ -981,11 +947,9 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
         require(rtJpeg.jpegQuality == 82 && rtJpeg.rows[0].frozen->jpegQuality == 82,
                 "BatchJob::fromJson jpeg_quality roundtrip mismatch", __FILE__, __LINE__);
 
-        // Legacy journal without jpeg_quality defaults to 95.
         require(tifAliasJob.jpegQuality == 95 && tifAliasJob.effectiveJpegQuality() == 95,
                 "Legacy batch journal without jpeg_quality must default to 95", __FILE__, __LINE__);
 
-        // Non-JPEG format normalizes effectiveJpegQuality to 95 so per_target_frozen mismatch never fails.
         batch::BatchJob pngJob = jpegJob;
         pngJob.outputFormat = batch::BatchOutputFormat::Png;
         pngJob.jpegQuality = 80;
@@ -995,7 +959,6 @@ void testCorePipelineFfiTlvRecipeAnd4AAdmission(const TempDir& dir) {
         require(pngJob.effectiveJpegQuality() == 95,
                 "PNG effectiveJpegQuality must normalize to 95", __FILE__, __LINE__);
 
-        // Out-of-bounds jpeg_quality must fail validation.
         bool threwBadQ = false;
         try {
             auto badQ = jpegJob;
@@ -1012,7 +975,6 @@ void testExportPrivacyAllFormatsAndToggles(const TempDir& dir) {
     const fs::path srcJpeg = dir.path / "privacy_src.jpg";
     writeSyntheticJpeg(srcJpeg);
 
-    // 1. Direct XMP packet sanitization across all 4 toggle combinations.
     const auto rawXmp = buildSyntheticXmpBytes();
     for (bool incLoc : {false, true}) {
         for (bool incSer : {false, true}) {
@@ -1031,7 +993,6 @@ void testExportPrivacyAllFormatsAndToggles(const TempDir& dir) {
         }
     }
 
-    // 2. writeTiff16 across all 4 privacy combinations + session_render TIFF / DNG.
     constexpr uint32_t W = 8, H = 8;
     const std::vector<float> px(W * H * 3u, 0.35f);
 
@@ -1071,7 +1032,6 @@ void testExportPrivacyAllFormatsAndToggles(const TempDir& dir) {
         }
     }
 
-    // 3. C FFI session_render_committed TIFF (all 4 combos) & Rendered DNG (always clean even when flags = both).
     sony2fuji_session* session = nullptr;
     require(sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK && session != nullptr,
             "session create failed", __FILE__, __LINE__);
@@ -1136,7 +1096,6 @@ void testExportPrivacyAllFormatsAndToggles(const TempDir& dir) {
         TIFFClose(tif);
     }
 
-    // Rendered DNG must NEVER carry GPS or serials even if both flags are set!
     const fs::path ffiDng = dir.path / "ffi_rendered.dng";
     const std::string ffiDngStr = ffiDng.string();
     const Json dngRecipeJson = {
@@ -1186,7 +1145,6 @@ void testExportPrivacyAllFormatsAndToggles(const TempDir& dir) {
     TIFFClose(dng);
     sony2fuji_session_destroy(session);
 
-    // 4. BatchJob privacy defaults + JSON roundtrip + rendered_dng clamp.
     batch::BatchJob privacyJob;
     privacyJob.id = "0123456789abcdef0123456789abcde0";
     privacyJob.generation = "1";
@@ -1212,7 +1170,31 @@ void testExportPrivacyAllFormatsAndToggles(const TempDir& dir) {
             "BatchJob rendered_dng must serialize privacy flags as false", __FILE__, __LINE__);
 }
 
-} // namespace
+void testTiffAvailableMemoryHintAndPendingTrim() {
+    struct Cleanup { ~Cleanup() { clearAndroidMemoryHint(); } } cleanup;
+    clearAndroidMemoryHint();
+
+    AndroidMemoryHint hint;
+    hint.valid = true;
+    hint.availMemBytes = 356ULL << 20;
+    hint.thresholdBytes = 256ULL << 20;
+    hint.totalMemBytes = 4ULL << 30;
+    hint.lowMemory = false;
+    hint.trimLevel = 10;
+    setAndroidMemoryHint(hint);
+    const auto fromHint = queryProcessAvailableMemoryBytes();
+    require(fromHint.has_value() && *fromHint == (50ULL << 20),
+            "TIFF queryProcessAvailableMemoryBytes must honor explicit Android hint + trimLevel", __FILE__, __LINE__);
+
+    clearAndroidMemoryHint();
+    setAndroidMemoryTrimLevel(80);
+    const auto fromPending = queryProcessAvailableMemoryBytes();
+    require(fromPending.has_value() && *fromPending == 0ULL,
+            "TIFF queryProcessAvailableMemoryBytes must return 0 on pending TRIM_MEMORY_COMPLETE before any full hint",
+            __FILE__, __LINE__);
+}
+
+}
 
 int main() {
     try {
@@ -1222,6 +1204,7 @@ int main() {
         testClassicTiff4GbGuardsAndOomAndCancel(dir);
         testCorePipelineFfiTlvRecipeAnd4AAdmission(dir);
         testExportPrivacyAllFormatsAndToggles(dir);
+        testTiffAvailableMemoryHintAndPendingTrim();
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "tiff_encoder_tests failed: " << e.what() << "\n";

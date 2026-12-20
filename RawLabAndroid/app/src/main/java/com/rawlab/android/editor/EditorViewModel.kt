@@ -192,6 +192,7 @@ class EditorViewModel internal constructor(
 
     private val memoryCallbacks = object : ComponentCallbacks2 {
         override fun onTrimMemory(level: Int) {
+            com.rawlab.android.engine.MemoryHintBridge.onTrimMemory(level)
             viewport.reclaimMemory(level, keepLastRequest = true)
             com.rawlab.android.engine.AnalogBridge.trimMemory()
             clearTransientCaches()
@@ -199,6 +200,7 @@ class EditorViewModel internal constructor(
         override fun onConfigurationChanged(newConfig: Configuration) = Unit
         @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
         override fun onLowMemory() {
+            com.rawlab.android.engine.MemoryHintBridge.onLowMemory()
             viewport.reclaimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW, keepLastRequest = true)
             com.rawlab.android.engine.AnalogBridge.trimMemory()
             clearTransientCaches()
@@ -230,7 +232,6 @@ class EditorViewModel internal constructor(
     val selectedPointColorSwatch: StateFlow<Int> = selectedPointColorSwatchState.asStateFlow()
     val selectedSelectiveColorBand: StateFlow<Int> = selectedSelectiveColorBandState.asStateFlow()
 
-    // Internal test seams for androidTest and JVM unit tests.
     internal val lookQueue get() = lookHolder.queue
     internal val adjustmentPreparationQueue get() = adjustmentTransferHolder.preparationQueue
     internal val adjustmentOwnedFiles get() = adjustmentTransferHolder.ownedFiles
@@ -960,6 +961,7 @@ class EditorViewModel internal constructor(
         else {
             processingMigrationHolder.resumeDeferredPreviewIfReady()
             processingMigrationHolder.startIfNeeded()
+            viewport.scheduleDetailIfNeeded()
         }
     }
     fun rollbackProcessingMigration() = processingMigrationHolder.rollback()

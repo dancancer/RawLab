@@ -1,12 +1,17 @@
 # RawLab Local Agent IPC v1 & Natural-Language Darkroom (#784) Contract
 
-- Status: Locked (`v0.18.0` / Track A `W0-4`)
+- Status: Protocol Locked (`v0.18.0` / Track A `W0-4`)
+- Implementations:
+  - Desktop IPC & orchestrator: `RawLabMac/Sources/Agent/`, `RawLabWindows/Agent/`
+  - MCP client & darkroom loop: `tools/mcp/src/rawlab_mcp/ipc_client.py`, `tools/mcp/src/rawlab_mcp/darkroom_agent.py`
+  - Single-source scopes derivation: `lutools/src/domain/recipe/agent_scopes.cpp` (`sony2fuji_derive_agent_scopes`)
 - Machine fixtures:
   - [`Shared/fixtures/agent-ipc-v1.json`](../../Shared/fixtures/agent-ipc-v1.json)
   - [`Shared/fixtures/agent-darkroom-replay-v1.json`](../../Shared/fixtures/agent-darkroom-replay-v1.json)
   - [`Shared/fixtures/agent-scope-metrics-v1.json`](../../Shared/fixtures/agent-scope-metrics-v1.json)
 - Single-source parameter spec:
   - [`Shared/specs/adjustment-fields-v1.json`](../../Shared/specs/adjustment-fields-v1.json)
+  - [`Shared/specs/agent-policy-v1.json`](../../Shared/specs/agent-policy-v1.json)
   - [`tools/mcp/src/rawlab_mcp/agent_spec_v25.json`](../../tools/mcp/src/rawlab_mcp/agent_spec_v25.json)
 
 ## 1. Execution Modes

@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import androidx.exifinterface.media.ExifInterface.*
 import com.rawlab.android.diagnostics.DiagnosticRegistry
+import kotlinx.coroutines.CancellationException
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
@@ -43,7 +44,6 @@ internal class ExportPrivacyPreferenceStore(
 }
 
 internal object ExportMetadata {
-    // Only capture metadata belongs on rendered pixels, not RAW layout or preview thumbnails.
     private val captureTags = listOf(
         TAG_MAKE, TAG_MODEL, TAG_ARTIST, TAG_COPYRIGHT, TAG_IMAGE_DESCRIPTION,
         TAG_DATETIME, TAG_DATETIME_ORIGINAL, TAG_DATETIME_DIGITIZED,
@@ -124,23 +124,18 @@ internal object ExportMetadata {
         destination.setAttribute(TAG_COLOR_SPACE, exportColorSpace.exifColorSpaceTag)
         destination.setAttribute(TAG_SOFTWARE, "RawLab")
         destination.saveAttributes()
-        val lensSerial = if (includeSerialNumbers) {
-            source?.getAttribute(TAG_LENS_SERIAL_NUMBER)?.trim()?.takeIf { it.isNotEmpty() }
-        } else {
-            null
-        }
-        if (lensSerial != null) {
-            ExifLensSerialSupport.writeToImage(output, lensSerial)
-        } else {
-            ExifLensSerialSupport.stripFromImage(output)
+        if (includeSerialNumbers) {
+            source?.getAttribute(TAG_LENS_SERIAL_NUMBER)?.let { lensSerial ->
+                ExifLensSerial.write(output, lensSerial)
+            }
         }
     }
 
-    // 调用时像素已经渲染完成，源文件的拍摄信息只是附加内容：读取失败（包括 OutOfMemoryError）
-    // 一律按“没有源元数据”导出，并记进诊断日志，不能让已经成功的导出失败（#923）。
     internal fun readSource(input: File, read: (File) -> SourceTags = { SourceExif.readTags(it, "export") }): SourceTags? =
         try {
             read(input)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Throwable) {
             Log.w(TAG, "Exporting without source capture metadata: ${error.javaClass.simpleName}")
             DiagnosticRegistry.peek()?.recordError(

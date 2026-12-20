@@ -1,4 +1,4 @@
-#include "core/jpeg_mpf.h"
+#include "codecs/hdr/jpeg_mpf.h"
 
 #include <chrono>
 #include <cstdint>
@@ -138,7 +138,6 @@ int main(int argc, char** argv) {
             test.expect(makeMpf(0xa0030000, {0x010002}, littleEndian).bytes, 2, "HD thumbnail in either byte order");
             test.expect(makeMpf(0xa0030000, {0x010002, 0x010001}, littleEndian).bytes, 3, "both thumbnail classes");
             auto shifted = makeMpf(0xa0030000, {0x010002}, littleEndian);
-            // APP1 before MPF moves the TIFF base without changing its internal offsets.
             constexpr size_t shift = 9;
             shifted.bytes.insert(shifted.bytes.begin() + 2, {0xff, 0xe1, 0, 7, 'E', 'x', 'i', 'f', 0});
             put(shifted.bytes, 64 + shift, static_cast<uint32_t>(shifted.primaryEnd + shift), 4, littleEndian);
@@ -196,8 +195,6 @@ int main(int argc, char** argv) {
         put(paddedAux, 80, static_cast<uint32_t>(paddedAux.size() - valid.thumbnailStarts.front()), 4);
         test.expect(paddedAux, 2, "auxiliary JPEG with 64-byte DMA trailing zero padding is allowed");
 
-        // Regression: Apple legacy HDR & UltraHDR v1 use MPF auxiliary type 0x000000 with gain-map
-        // metadata in the auxiliary APP1/APP2 (or GContainer Semantic="GainMap" in primary XMP).
         const std::string xmpPrefix = std::string("http://ns.adobe.com/xap/1.0/") + '\0';
         const auto appleAuxXmp = makeAppSegment(0xe1,
             xmpPrefix + "<rdf:Description xmlns:HDRGainMap=\"http://ns.apple.com/HDRGainMap/1.0/\" HDRGainMap:HDRGainMapVersion=\"131072\"/>");
@@ -253,24 +250,19 @@ int main(int argc, char** argv) {
             put(shrunkApp1, 64 + shift, static_cast<uint32_t>(valid.primaryEnd + shift), 4);
             test.expect(shrunkApp1, 2, "baseline MPF with large APP1 before MPF");
 
-            // Strip 100 bytes from APP1 (exceeding the 17-byte inter-image gap so stale Image 0 size
-            // now overlaps Image 1's start, matching WeChat mmexport behavior).
             const auto exifAfter = makeAppSegment(0xe1, std::string("Exif\0\0", 6) + std::string(20, 'A'));
             shrunkApp1.erase(shrunkApp1.begin() + 2, shrunkApp1.begin() + 2 + static_cast<std::ptrdiff_t>(shift));
             shrunkApp1.insert(shrunkApp1.begin() + 2, exifAfter.begin(), exifAfter.end());
             test.expect(shrunkApp1, 2, "shrunk APP1 leaving stale Image 0 size overlapping auxiliary is allowed");
 
-            // Even if APP1 shrank more than the entire auxiliary tail so stale Image 0 size > fileSize.
             auto stalePastEof = valid.bytes;
             put(stalePastEof, 64, static_cast<uint32_t>(stalePastEof.size() + 4096), 4);
             test.expect(stalePastEof, 2, "stale Image 0 size exceeding fileSize is allowed when real EOI and auxiliaries are valid");
 
-            // Symmetric case: APP1 grew before APP2(MPF) without updating Image 0's declared size.
             auto grownApp1 = valid.bytes;
             grownApp1.insert(grownApp1.begin() + 2, exifAfter.begin(), exifAfter.end());
             test.expect(grownApp1, 2, "grown APP1 leaving real primary EOI past stale Image 0 size is allowed");
 
-            // Real truncation (primary missing EOI) and real auxiliary-to-auxiliary overlap remain rejected.
             auto missingPrimaryEoi = valid.bytes;
             missingPrimaryEoi[valid.primaryEnd - 2] = 0x00;
             missingPrimaryEoi[valid.primaryEnd - 1] = 0x00;
@@ -280,18 +272,17 @@ int main(int argc, char** argv) {
             put(twoAux.bytes, 76 + 16 + 8, static_cast<uint32_t>(twoAux.thumbnailStarts[0] - 10), 4);
             test.expect(twoAux.bytes, -1, "overlapping auxiliary JPEG ranges must still be rejected");
 
-            // Chunk-boundary regression (>192 KiB primary scan with 0xFF 0x00 and EOI 0xFF 0xD9 straddling 64 KiB boundaries).
             auto chunked = makeMpf(0xa0030000, {0x010002});
             const size_t eoiPos = chunked.primaryEnd - 2;
             const size_t targetFirstBoundary = 65535;
             const size_t padBeforeFirstBoundary = targetFirstBoundary - eoiPos;
             Bytes scanPad(padBeforeFirstBoundary, 0x55);
-            scanPad.push_back(0xff); // sits at file offset 65535 (end of first 64 KiB chunk)
-            scanPad.push_back(0x00); // sits at file offset 65536 (start of second 64 KiB chunk)
+            scanPad.push_back(0xff);
+            scanPad.push_back(0x00);
             scanPad.insert(scanPad.end(), 65534, 0x77);
-            scanPad.push_back(0xff); // sits at file offset 131071 (end of second 64 KiB chunk)
-            scanPad.push_back(0xd0); // RST0 at file offset 131072
-            scanPad.insert(scanPad.end(), 65534, 0x33); // places primary EOI 0xFF at 196607 and 0xD9 at 196608
+            scanPad.push_back(0xff);
+            scanPad.push_back(0xd0);
+            scanPad.insert(scanPad.end(), 65534, 0x33);
             chunked.bytes.insert(chunked.bytes.begin() + static_cast<std::ptrdiff_t>(eoiPos), scanPad.begin(), scanPad.end());
             const uint32_t newPrimaryEnd = static_cast<uint32_t>(chunked.primaryEnd + scanPad.size());
             const uint32_t newAuxOffset = static_cast<uint32_t>(chunked.thumbnailStarts[0] + scanPad.size() - 10);

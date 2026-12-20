@@ -116,7 +116,6 @@ func (s *Server) serve(c net.Conn, handler func(net.Conn, Request)) {
 		return
 	}
 	if typ == 1 {
-		// Connection number, responder GUID, UTF-16 name, PTP/IP version.
 		ack := append(U32(7), make([]byte, 16)...)
 		ack = append(ack, []byte{'S', 0, 'o', 0, 'n', 0, 'y', 0, 0, 0, 0, 0, 1, 0}...)
 		Packet(c, 2, ack)
@@ -158,7 +157,6 @@ func U64(v uint64) []byte { b := make([]byte, 8); binary.LittleEndian.PutUint64(
 func Packet(w io.Writer, typ uint32, p []byte) {
 	b := append(U32(uint32(len(p)+8)), U32(typ)...)
 	b = append(b, p...)
-	// Deliberately split headers and payloads to exercise short socket reads.
 	for len(b) > 0 {
 		n := min(3, len(b))
 		if _, err := w.Write(b[:n]); err != nil {

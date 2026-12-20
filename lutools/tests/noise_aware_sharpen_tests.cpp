@@ -1,11 +1,14 @@
-#include "core/noise_aware_sharpen.h"
+#include "pipeline/sdr/noise_aware_sharpen.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <thread>
+#include <vector>
 
 using namespace sony2fuji;
 
@@ -86,14 +89,49 @@ void behavior(GpuMode mode) {
     for (size_t i = 0; i < source.pixels.size(); ++i)
         assert(std::abs(cpu.pixels[i].r - strong.pixels[i].r) <= 2e-6f);
 }
-} // namespace
+
+void concurrentMetal() {
+    const std::vector<ImageData> sources = {edge(131, 65), edge(97, 53)};
+    std::vector<ImageData> references = sources;
+    for (auto& ref : references) {
+        NoiseAwareSharpenDiagnostics info;
+        assert(applyNoiseAwareSharpen(ref, 2, &info, GpuMode::Force) == ErrorCode::Success);
+        assert(info.applied && info.gpuUsed);
+    }
+    constexpr int kThreads = 4;
+    constexpr int kIterations = 8;
+    std::atomic<int> ready{0};
+    std::atomic<bool> go{false};
+    std::vector<std::thread> threads;
+    threads.reserve(kThreads);
+    for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&, t] {
+            ready.fetch_add(1, std::memory_order_acq_rel);
+            while (!go.load(std::memory_order_acquire)) std::this_thread::yield();
+            for (int iter = 0; iter < kIterations; ++iter) {
+                const size_t idx = size_t(t + iter) % sources.size();
+                auto image = sources[idx];
+                NoiseAwareSharpenDiagnostics info;
+                assert(applyNoiseAwareSharpen(image, 2, &info, GpuMode::Force) == ErrorCode::Success);
+                assert(info.applied && info.gpuUsed && identical(image, references[idx]));
+            }
+        });
+    }
+    while (ready.load(std::memory_order_acquire) < kThreads) std::this_thread::yield();
+    go.store(true, std::memory_order_release);
+    for (auto& thread : threads) thread.join();
+}
+}
 
 int main(int argc, char**) {
     validation(); bypass();
 #if defined(SONY2FUJI_ENABLE_CHROMA_DENOISE) || defined(SONY2FUJI_ENABLE_WAVELET_DENOISE)
     assert(noiseAwareSharpenAvailable());
     behavior(GpuMode::Off);
-    if (argc > 1) behavior(GpuMode::Force);
+    if (argc > 1) {
+        behavior(GpuMode::Force);
+        concurrentMetal();
+    }
 // gpu-portability: metal-only applyNoiseAwareSharpen has a GPU path only in Metal (noise_aware_sharpen.cpp); D3D11/GLES sharpen inside their photo pipelines instead
 #ifndef SONY2FUJI_ENABLE_METAL
     auto source = edge(), cpu = source, automatic = source, forced = source;

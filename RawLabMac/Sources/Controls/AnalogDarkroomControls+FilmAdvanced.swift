@@ -3,7 +3,6 @@ import RawLabNative
 import SwiftUI
 
 extension MacAnalogDarkroomControls {
-    // MARK: - Stage 2: Advanced Darkroom Drawer
 
     func filmAdvancedDrawer(isExpanded: Binding<Bool>) -> some View {
         DisclosureGroup(L10n.text("高级暗房参数"), isExpanded: isExpanded) {

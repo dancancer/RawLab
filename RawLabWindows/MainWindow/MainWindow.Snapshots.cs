@@ -231,7 +231,6 @@ public partial class MainWindow
             }
             else
             {
-                // Dormant HDR preservation (G5): SDR snapshot apply never clobbers dormant HDR settings.
                 var dormantHdr = expected.Edit?.Settings.HDR ?? documentController.Settings.HDR;
                 var targetSettings = targetEdit.Settings with
                 {
@@ -285,7 +284,7 @@ public partial class MainWindow
         if (ordered.Count > 0)
         {
             var filtered = ordered
-                .Where(p => !StringComparer.OrdinalIgnoreCase.Equals(p, current) && LibraryEntry.IsImage(p))
+                .Where(p => !StringComparer.OrdinalIgnoreCase.Equals(p, current) && LibraryEntry.IsDirectoryImageCandidate(p))
                 .ToArray();
             if (filtered.Length > 0) return filtered;
         }
@@ -296,7 +295,7 @@ public partial class MainWindow
         {
             return new DirectoryInfo(dir).EnumerateFiles()
                 .Where(child => (child.Attributes & (FileAttributes.Hidden | FileAttributes.ReparsePoint)) == 0)
-                .Where(child => LibraryEntry.IsImage(child.FullName) && !StringComparer.OrdinalIgnoreCase.Equals(child.FullName, current))
+                .Where(child => LibraryEntry.IsDirectoryImageCandidate(child.FullName) && !StringComparer.OrdinalIgnoreCase.Equals(child.FullName, current))
                 .OrderBy(child => child.Name, StringComparer.OrdinalIgnoreCase)
                 .Select(child => child.FullName)
                 .ToArray();
@@ -443,8 +442,6 @@ public partial class MainWindow
             aiDevice,
             engine =>
             {
-                // Strictly read-only: NEVER call SaveState, Save, ResetToUnmodified,
-                // RepairLegacyNormalX3fOnOpen, or CommitProcessingMigration for any reference image.
                 SavedEdit? savedEdit = null;
                 if (store != null)
                 {

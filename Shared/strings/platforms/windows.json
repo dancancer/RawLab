@@ -1261,9 +1261,16 @@
       "formats": [],
       "source": "兼容导入 · 未验证"
     },
-    "内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。": {
+    "内存不足（需要 {0}，当前可用 {1}），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。": {
+      "formats": [
+        "{0}",
+        "{1}"
+      ],
+      "source": "内存不足（需要 {0}，当前可用 {1}），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。"
+    },
+    "内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。": {
       "formats": [],
-      "source": "内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。"
+      "source": "内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。"
     },
     "内存不足，请关闭其他大型应用或使用适合窗口预览。": {
       "formats": [],
@@ -3450,6 +3457,10 @@
     "明暗": {
       "formats": [],
       "source": "明暗"
+    },
+    "显存不足，Direct3D 11 各执行层级都放不下": {
+      "formats": [],
+      "source": "显存不足，Direct3D 11 各执行层级都放不下"
     },
     "显影强度": {
       "formats": [],
@@ -7783,6 +7794,14 @@
       "fr": "Impossible de lire ces réglages. Copiez-les à nouveau.",
       "ja": "この調整を読み取れません。もう一度コピーしてください。",
       "zh-Hans": "无法读取这份调整，请重新复制。"
+    },
+    "显存不足，Direct3D 11 各执行层级都放不下": {
+      "de": "Nicht genug Videospeicher für eine Direct3D-11-Ausführungsstufe",
+      "en": "Not enough video memory for any Direct3D 11 execution tier",
+      "es": "No hay suficiente memoria de vídeo para ningún nivel de ejecución de Direct3D 11",
+      "fr": "Mémoire vidéo insuffisante pour tout niveau d’exécution Direct3D 11",
+      "ja": "どの Direct3D 11 実行階層にもビデオメモリが足りません",
+      "zh-Hans": "显存不足，Direct3D 11 各执行层级都放不下"
     },
     "显示色彩降噪模式必须为 0、1 或 2。": {
       "de": "Der Anzeigefarb-Rauschreduzierungsmodus muss 0, 1 oder 2 sein.",

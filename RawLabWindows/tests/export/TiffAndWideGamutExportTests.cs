@@ -70,7 +70,6 @@ public sealed class TiffAndWideGamutExportTests
                 Assert.Equal(128, Math.Max(frame.PixelWidth, frame.PixelHeight));
             }
 
-            // Wide-gamut JPEG & PNG exports (+ ExifTool ColorSpace=65535 verification)
             var srgbJpeg = Path.Combine(root, "out-srgb.jpg");
             var p3Jpeg = Path.Combine(root, "out-p3.jpg");
             var srgbPng = Path.Combine(root, "out-srgb.png");
@@ -117,7 +116,6 @@ public sealed class TiffAndWideGamutExportTests
             Assert.Equal(65535, ExportMetadataChecks.Read(proPhotoPng).GetProperty("ColorSpace").GetInt32());
             ExportMetadataChecks.Run(Path.Combine(root, "exif"), (ok, msg) => Assert.True(ok, msg));
 
-            // Native BatchJournal RBJ3 + Collection Freeze persistence round-trip for TIFF + LZW + Wide-Gamut
             var journalDir = Path.Combine(root, "batch-journal");
             var journal = new BatchJournal(journalDir);
             var outDir = Path.Combine(root, "batch-out");
@@ -148,7 +146,6 @@ public sealed class TiffAndWideGamutExportTests
             Assert.Equal(ExportColorSpace.DisplayP3, frozenJob.ExportColorSpace);
             journal.Discard(frozenJob);
 
-            // HDR + TIFF explicit rejection
             var hdrSettings = new Adjustments
             {
                 HDR = HDRSettings.Enabling(null, new HDRSettings(), sourceIsHDR: true)

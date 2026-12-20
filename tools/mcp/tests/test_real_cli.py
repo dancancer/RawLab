@@ -377,12 +377,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotEqual(direct.returncode, 0)
             direct_value = json.loads(direct.stdout)
             self.assertFalse(direct_value["ok"])
-            # Contract: lutools/docs/edit-json.md ("JPEG, PNG and DNG encoding all
-            # publish through staged writes, so an output storage failure reports
-            # status 6 (output_io_error) for every format"). 2aa25048 (PR #242)
-            # migrated PNG to staged writes; 3ad54e63 realigned the CLI assertions
-            # and a6ffa929 synced the spec. A missing output parent is such a
-            # storage failure, so the native side reports output_io_error(6).
             self.assertEqual(
                 (direct_value["error"]["code"], direct_value["error"]["status"]),
                 ("output_io_error", 6),
@@ -560,7 +554,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
             shutil.copyfile(ROOT / "lutools/tests/fixtures/linear-uncompressed.dng", raw_photo)
             sibling_photo.write_bytes(b"sibling-jpg")
 
-            # Seed unreadable future preset + retired_ids to verify verbatim preservation
             presets_dir = data_dir / "Presets"
             presets_dir.mkdir(parents=True)
             raw_unreadable = (
@@ -579,7 +572,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 "--enable-gui-sync", "--data-dir", str(data_dir),
             ], env={**os.environ, "PYTHONPATH": str(ROOT / "tools/mcp/src")})
             async with Client(params) as client:
-                # 1. save_preset creates, rejects duplicate without overwrite, then updates
                 created = await client.call_tool("save_preset", {
                     "name": "  Real  Look\u00a0",
                     "values": {"light.exposure": 0.4, "light.curve.apply_to_luminosity": True},
@@ -610,7 +602,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue((presets_dir / "presets.db").is_file())
                 self.assertTrue((presets_dir / ".presets.notify").is_file())
 
-                # 2. HDR v1..v9 validation
                 bad_hdr = await client.call_tool("save_preset", {
                     "name": "Bad HDR v1",
                     "hdr_processing_version": 1,
@@ -631,7 +622,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 })
                 self.assertFalse(ok_hdr9.is_error, str(ok_hdr9))
 
-                # 3. sync_photo_edit end-to-end on desktop OS (or unsupported=4 on Linux)
                 sync_first = await client.call_tool("sync_photo_edit", {
                     "photo_path": str(raw_photo),
                     "adjustments": {"exposure": 0.65, "processing_version": 2},
@@ -650,7 +640,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue((data_dir / "Edits" / ".edits.notify").is_file())
                 edits_doc = json.loads(edits_path.read_text(encoding="utf-8"))
 
-                # Inject unknown field, sibling raw slice, and migration receipt, then update processing_version -> 3
                 sibling_slice = '{"customSibling":123.000,"identity":{"size":11}}'
                 if sys.platform == "darwin":
                     edits_doc["records"][photo_key]["state"]["settings"]["customUntouched"] = "keep-me"
@@ -766,25 +755,22 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
             shutil.copyfile(ROOT / "lutools/tests/fixtures/linear-uncompressed.dng", source)
             sibling_photo.write_bytes(b"sibling")
 
-            # Synthetic portrait with uneven cheek (reddish) and forehead (sallow)
             portrait_png = root / "portrait_skin_variance.png"
             rows = []
             for y in range(24):
                 row = bytearray()
                 for x in range(24):
                     if x < 12:
-                        row.extend((224, 156, 152))  # Reddish cheek sample
+                        row.extend((224, 156, 152))
                     else:
-                        row.extend((214, 184, 136))  # Sallow forehead sample
+                        row.extend((214, 184, 136))
                 rows.append(bytes(row))
             write_png_rgb8(portrait_png, 24, 24, rows)
 
-            # Synthetic monochrome PNG for B&W guidance check
             mono_png = root / "mono_scene.png"
             mono_rows = [bytes([128, 128, 128] * 16) for _ in range(16)]
             write_png_rgb8(mono_png, 16, 16, mono_rows)
 
-            # Build complete v20 SDR recipe covering all 29 v0.14.0 fields
             sel_bands = {
                 b: {"cyan": 0.0, "magenta": 0.0, "yellow": 0.0, "black": 0.0}
                 for b in ("reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks")
@@ -868,7 +854,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
             ], env={**os.environ, "PYTHONPATH": str(ROOT / "tools/mcp/src")})
 
             async with Client(params) as client:
-                # 1. Live diagnose_image on portrait & monochrome PNGs
                 if sys.platform in ("darwin", "win32"):
                     diag_portrait = await client.call_tool("diagnose_image", {
                         "image_path": str(portrait_png),
@@ -889,7 +874,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(m_res["v014_guidance"]["film_and_color"]["monochrome_candidate"])
                     self.assertIn("color.bw.enabled=true", " ".join(m_res["auto_diagnostics"]))
 
-                # 2. save_preset round-trips all 29 v0.14.0 fields from --print-transfer
                 saved = await client.call_tool("save_preset", {
                     "name": "All 29 V20 Fields",
                     "values": transfer_values,
@@ -902,7 +886,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 for k in expected_v014_keys:
                     self.assertIn(k, saved_vals, f"Preset dropped {k}")
 
-                # 3. sync_photo_edit writes all 29 fields & preserves orthogonal + future fields across merge/resets
                 all_29_adjustments = {
                     "processing_version": 3,
                     "texture": 32.5,
@@ -952,7 +935,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(st["photoEffects"]["grainFormatPreset"], "135")
                     self.assertEqual(st["lensCorrection"]["defringePurpleAmount"], 6.5)
 
-                    # Inject orthogonal + future fields alongside untouched verbatim sibling
                     st["hdr"] = {"mode": "hdr", "peakLimit": 2.5}
                     st["aiDenoiseEnabled"] = True
                     st["aiDenoiseStrength"] = 72.0
@@ -985,7 +967,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                     )
                 edits_path.write_text(edits_raw, encoding="utf-8")
 
-                # Partial texture reset + null reset of optional v0.14.0 blocks
                 reset_sync = await client.call_tool("sync_photo_edit", {
                     "photo_path": str(source),
                     "adjustments": {
@@ -1178,7 +1159,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 subprocess.run([CLI, "--recipe", str(recipe), "--json"], capture_output=True, check=True, timeout=120)
                 self.assertEqual((root / "mcp-v22.png").read_bytes(), (root / "cli-v22.png").read_bytes())
 
-                # Reject out-of-range v22 recipe
                 bad_doc = json.loads(json.dumps(doc))
                 bad_doc["edits"]["spot_heal"]["items"][0]["radius"] = 0.0001
                 bad_doc["output"]["path"] = "bad-v22.png"
@@ -1189,7 +1169,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(bad_res.structured_content["error"]["code"], "invalid_recipe")
                 self.assertFalse((root / "bad-v22.png").exists())
 
-                # sync_photo_edit with v22 local_masks + spot_heal + null reset
                 sync_res = await client.call_tool("sync_photo_edit", {
                     "photo_path": str(source),
                     "adjustments": {"local_masks": local_masks, "spot_heal": spot_heal},
@@ -1246,7 +1225,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 for cmd in ("snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete"):
                     self.assertIn(cmd, caps.structured_content["result"]["commands"])
 
-                # Create SDR snapshot (processing v4 + rawDetail=false + dormant hdr stripped)
                 sdr_res = await client.call_tool("create_edit_snapshot", {
                     "photo_key": str(source),
                     "rendition": "sdr",
@@ -1274,7 +1252,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue((data_dir / "Edits" / "edits.db").is_file())
                 self.assertTrue((data_dir / "Edits" / ".edits.notify").is_file())
 
-                # Same name in HDR rendition succeeds independently
                 hdr_res = await client.call_tool("create_edit_snapshot", {
                     "photo_key": str(source),
                     "rendition": "hdr",
@@ -1294,7 +1271,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 hdr_id = hdr_res.structured_content["result"]["snapshot_id"]
                 self.assertNotEqual(hdr_id, sdr_id)
 
-                # Duplicate active name in same rendition fails with invalid_argument
                 dup_res = await client.call_tool("create_edit_snapshot", {
                     "photo_key": str(source),
                     "rendition": "sdr",
@@ -1304,7 +1280,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(dup_res.is_error)
                 self.assertEqual(dup_res.structured_content["error"]["code"], "invalid_argument")
 
-                # List parity against direct CLI
                 list_all = await client.call_tool("list_edit_snapshots", {
                     "photo_key": str(source),
                     "rendition": "",
@@ -1322,7 +1297,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(list_all.structured_content["result"], json.loads(direct_proc.stdout)["result"])
 
-                # Get, rename, delete SDR while preserving HDR
                 got = await client.call_tool("get_edit_snapshot", {"snapshot_id": sdr_id})
                 self.assertFalse(got.is_error, str(got))
                 self.assertTrue(got.structured_content["result"]["found"])
@@ -1543,12 +1517,10 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(25, caps.structured_content["result"]["recipe_versions"])
                 self.assertEqual(caps.structured_content["result"]["camera_input_profile"]["recipe_min_version"], 25)
 
-                # 1. list_dng_embedded_profiles
                 listed = await client.call_tool("list_dng_embedded_profiles", {"dng_path": str(source)})
                 self.assertFalse(listed.is_error, str(listed))
                 self.assertGreaterEqual(len(listed.structured_content["result"]["profiles"]), 1)
 
-                # 2. probe_camera_input_profile (standalone + with matching raw + outside read_root rejection)
                 probed = await client.call_tool("probe_camera_input_profile", {"dcp_path": str(dcp_inside)})
                 self.assertFalse(probed.is_error, str(probed))
                 self.assertEqual(probed.structured_content["result"]["sha256"], dcp_sha)
@@ -1564,7 +1536,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 probed_outside = await client.call_tool("probe_camera_input_profile", {"dcp_path": str(dcp_outside)})
                 self.assertTrue(probed_outside.is_error, "probe outside read_roots must fail")
 
-                # 3. v25 recipe validate + render_preview + read_root enforcement + overwrite protection
                 recipe = root / "recipe_v25.json"
                 preview_png = root / "preview_v25.png"
                 doc = {
@@ -1599,7 +1570,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(ren.is_error, str(ren))
                 self.assertTrue(preview_png.is_file())
 
-                # Reject v25 recipe referencing a .dcp outside read_roots
                 doc_outside = json.loads(json.dumps(doc))
                 doc_outside["edits"]["input_profile"]["path"] = str(dcp_outside)
                 recipe_outside = root / "recipe_v25_outside.json"
@@ -1607,7 +1577,6 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                 val_out = await client.call_tool("validate_recipe", {"recipe_path": str(recipe_outside)})
                 self.assertTrue(val_out.is_error, "v25 recipe with input_profile.path outside read_roots must fail")
 
-                # Reject export overwriting the referenced .dcp
                 doc_overwrite = json.loads(json.dumps(doc))
                 doc_overwrite["output"]["path"] = "profiles/camera.dcp"
                 recipe_overwrite = root / "recipe_v25_overwrite.json"

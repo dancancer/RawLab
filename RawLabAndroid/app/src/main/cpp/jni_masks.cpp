@@ -63,8 +63,8 @@ sony2fuji_status renderMaskOverlayImpl(
     return SONY2FUJI_STATUS_OK;
 }
 
-} // namespace
-} // namespace rawlab::jni
+}
+}
 
 extern "C" JNIEXPORT jobject JNICALL
 Java_com_rawlab_android_engine_NativeProcessor_nativeRenderMaskOverlayCommitted(

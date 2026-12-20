@@ -53,7 +53,6 @@ int main(int argc, char**) {
             {7, 7, 3}, {8, 8, 3}, {17, 259, 3}, {33, 260, 3}, {513, 517, 3},
             {511, 519, 4}, {18, 258, 4}, {512, 1028, 3}, {513, 1029, 4}
         }};
-        // Released LibRaw 0.22.2, before the parallel patch; all active channels, including borders.
         const std::array<uint64_t, 18> expected{{
             8225016403659521555ULL, 15301924655879904435ULL,
             3556318248959150629ULL, 4644455497328818469ULL,

@@ -212,12 +212,10 @@ class CameraImportStoreTest {
         val original = photo("old")
         journal.create("camera", "profile", listOf(original), CameraImportDestination(), hardware)
         val paused = journal.load().single()
-        // 空批次（首拍未登记）不再拒绝续接：由 rebase 逐个核对来源元数据兜底，同名同尺寸的句柄更换视为同一对象。
         val resumed = CameraTetherQueue(store, journal).resume(paused, listOf(original.copy(key = "different-card")), hardware,
             emptyList(), CameraTransferPermit(), { _, _ -> error("There is no original digest to verify") }, {})
         assertEquals(CameraTetherStatus.ACTIVE, resumed.status)
         assertEquals(listOf(original.copy(key = "different-card")), resumed.baseline)
-        // 元数据对不上时，未验证基线仍拒绝续接，落盘的仍是续接成功的记录。
         assertThrows(CameraTetherSourceException::class.java) {
             CameraTetherQueue(store, journal).resume(paused, listOf(original.copy(name = "other.ARW")), hardware,
                 emptyList(), CameraTransferPermit(), { _, _ -> error("There is no original digest to verify") }, {})
@@ -349,9 +347,6 @@ class CameraImportStoreTest {
     @Test fun wrongLengthOrFormatNeverCreatesMediaStreamedDigestTrusted() = withStore { fixture, store ->
         val job = store.create("camera", listOf(photo()), CameraImportDestination())
         val part = store.partial(job.id); part.writeBytes(raw)
-        // (a) 全新发布直接采信流式摘要，不再整读 .partial 重算来抓“谎报摘要”：长度与文件头仍是拒绝门槛，
-        // 谎报摘要由恢复场景 item.digest 交叉校验（见上方 resume CameraImportSourceChanged）与打开路径
-        // savedUris 的整文件强校验兜底（load 命中 savedStat 指纹时信任登记摘要，与 A1 语义一致）。
         val trusted = store.publish(job, 0, part, "0".repeat(64), CameraTransferPermit())
         assertNotNull(trusted.items.single().saved)
         assertEquals("0".repeat(64), trusted.items.single().digest)
@@ -390,7 +385,6 @@ class CameraImportStoreTest {
     }
 
     @Test fun perPhotoImportAppendsWalAnchorsAndMergesSnapshotOnlyAtCompletion() = withStore { fixture, store ->
-        // 两个已完成的历史任务提供跨任务去重视图；重启后由 load 一次性装入内存账本。
         save(store, raw)
         val otherBytes = byteArrayOf(73, 73, 42, 0, 8, 0, 0, 0) + ByteArray(100) { (it + 1).toByte() }
         save(store, otherBytes)
@@ -401,7 +395,6 @@ class CameraImportStoreTest {
         val appends = reopened.walAppends
         val job = reopened.create("camera", listOf(photo("1"), photo("2")), CameraImportDestination())
         var current = job
-        // 内容避开历史摘要：两张都走非复用路径，计数才反映稳态写路径。
         val bytes = listOf(raw.copyOf().also { it[20] = 11 }, raw.copyOf().also { it[20] = 22 })
         bytes.forEachIndexed { index, content ->
             val part = reopened.partial(job.id); part.writeBytes(content)
@@ -411,14 +404,14 @@ class CameraImportStoreTest {
         assertEquals("去重与抽样走内存账本，不再逐张全目录重读", scans, reopened.directoryScans)
         assertEquals("稳态每张零全量重写：仅创建与任务完成各 1 次快照", rewrites + 2, reopened.journalRewrites)
         assertEquals("每张只追加行级锚：非完成张 prepared+saved，完成张 prepared", appends + 3, reopened.walAppends)
-        assertFalse(File(fixture.root, "jobs/${job.id}.wal").exists()) // 完成点合并快照即截断 WAL
+        assertFalse(File(fixture.root, "jobs/${job.id}.wal").exists())
     }
 
     @Test fun truncatedWalTailIsDroppedAndOrphanWalReapedOnLoad() = withStore { fixture, store ->
         val job = save(store)
         val wal = File(fixture.root, "jobs/${job.id}.wal")
         assertFalse("完成快照后 WAL 已截断", wal.exists())
-        wal.writeText("{\"i\":0,\"prepared\":") // 模拟崩溃留下的半行：重放丢弃，快照为准
+        wal.writeText("{\"i\":0,\"prepared\":")
         val recovered = fixture.store().load().single()
         assertEquals(job.id, recovered.id)
         assertNotNull(recovered.items.single().saved)
@@ -437,18 +430,15 @@ class CameraImportStoreTest {
         bytes.forEachIndexed { index, content ->
             val part = store.partial(job.id); part.writeBytes(content)
             current = store.publish(current, index, part, hash(content), CameraTransferPermit())
-            // 第一张的已保存锚行（带当时有效的 savedStat），模拟截断前崩溃的 WAL 残留。
             if (index == 0) staleSavedLine = File(fixture.root, "jobs/${job.id}.wal").readLines().last()
         }
         assertEquals(CameraJobStatus.COMPLETE, current.status)
-        // 同尺寸同 mtime 改写：savedUris 的强校验抓到摘要不符，清掉指纹并落盘新快照。
         val firstUri = current.items[0].saved!!.uri
         val file = fixture.media.file(firstUri)
         val stamp = file.lastModified()
         val tampered = file.readBytes().also { it[0] = (it[0] + 1).toByte() }
         file.writeBytes(tampered); file.setLastModified(stamp)
         assertThrows(CameraLocalSourceChanged::class.java) { store.savedUris(current) }
-        // 快照落盘与 WAL 截断之间崩溃：旧锚行（含无序号的旧 prepared 行）回到 WAL 上。
         File(fixture.root, "jobs/${job.id}.wal").writeText(staleSavedLine + "\n" +
             JSONObject().put("i", 1).put("digest", hash(bytes[1]))
                 .put("prepared", JSONObject().put("uri", current.items[1].saved!!.uri)
@@ -511,7 +501,6 @@ class CameraImportStoreTest {
             { it.appendBytes(ByteArray(8 * 1024 * 1024)) })
         for (damage in damages) withStore { fixture, store ->
             val kept = save(store)
-            // 待发布媒体已登记后中断，随后这份日志变得无法读取。
             fixture.media.failBeforePublish = true
             assertThrows(IOException::class.java) { save(store, raw.copyOf().also { it[20] = 7 }) }
             fixture.media.failBeforePublish = false
@@ -535,7 +524,6 @@ class CameraImportStoreTest {
 
     @Test fun discardedUnreadableJournalStopsProtectingItsPendingMedia() = withStore { fixture, store ->
         val kept = save(store)
-        // 待发布媒体已登记后中断，随后这份日志变得无法读取。
         fixture.media.failBeforePublish = true
         assertThrows(IOException::class.java) { save(store, raw.copyOf().also { it[20] = 7 }) }
         fixture.media.failBeforePublish = false
@@ -547,14 +535,12 @@ class CameraImportStoreTest {
         val reopened = fixture.store()
         assertEquals(listOf(kept.id), reopened.load().map { it.id })
         assertEquals(setOf(damaged), reopened.unreadableJobIds)
-        // 只有隔离集合里的坏记录能被放弃；其它 id 一律拒绝，不碰文件。
         assertFalse(reopened.discardUnreadableJob("not-a-uuid"))
         assertFalse(reopened.discardUnreadableJob(kept.id))
         assertEquals(setOf(damaged), reopened.unreadableJobIds)
         assertTrue(reopened.discardUnreadableJob(damaged))
         assertTrue(reopened.unreadableJobIds.isEmpty())
         assertFalse(journal.exists())
-        // 放弃当时不删媒体；坏记录不再阻塞孤儿清理，下一次 load 回收待发布原件并确认其它任务完好。
         assertTrue(fixture.media.rows.getValue(pending.uri).pending)
         fixture.store().load()
         assertFalse(fixture.media.rows.containsKey(pending.uri))
@@ -615,7 +601,6 @@ class CameraImportStoreTest {
     @Test fun legacyJournalWithoutFingerprintsDigestsEachItemOnceThenTrustsStat() = withStore { fixture, store ->
         val job = save(store)
         val uri = job.items.single().saved!!.uri
-        // 模拟旧版本的历史日志：指纹缺失，首次加载回落整文件摘要。
         store.save(job.copy(items = listOf(job.items.single().copy(savedStat = null))))
         fixture.media.opens = 0
         val warmed = fixture.store().load().single()
@@ -631,12 +616,10 @@ class CameraImportStoreTest {
         val job = save(store)
         val file = fixture.media.file(job.items.single().saved!!.uri)
         val mtime = file.lastModified()
-        // 同 stat 改写：内容变化但 size 与 mtime 复原，stat 指纹抓不到（评审 finding 3 场景）。
         file.writeBytes(ByteArray(raw.size) { ((it * 7 + 3) % 251).toByte() })
         assertTrue(file.setLastModified(mtime))
         val trusted = fixture.store().load().single()
         assertNotNull("load keeps trusting the unchanged fingerprint", trusted.items.single().saved)
-        // 用户点打开：savedUris 整文件强校验拦截，同时必须清掉该条指纹并落盘（自愈前提）。
         assertThrows(CameraLocalSourceChanged::class.java) { store.savedUris(trusted) }
         val healed = fixture.store().load().single()
         assertNull("after strong verification failed the entry must self-heal away from saved", healed.items.single().saved)
@@ -647,7 +630,6 @@ class CameraImportStoreTest {
         val job = save(store)
         val item = job.items.single()
         val recorded = checkNotNull(item.savedStat)
-        // 篡改场景：指纹与当前 stat 一致，但预期校验 size 不同（输出尺寸记录漂移）。
         store.save(job.copy(items = listOf(item.copy(outputSize = recorded.substringBefore(':').toLong() - 1))))
         fixture.media.opens = 0
         val reloaded = fixture.store().load().single()
@@ -917,7 +899,6 @@ class CameraImportStoreTest {
         val rows = linkedMapOf<String, MediaPhoto>()
         var failBeforePublish = false
         var failAfterPublish = false
-        // 计数探针：JVM 里 load 路径的整文件 digest 恰好等于一次 open+全量读，用它数 digest 次数。
         var opens = 0
         // 模拟个别 MediaProvider 在 IS_PENDING 期间就提前回填元数据的机型行为。
         var pendingStatOverride: MediaPhotoStat? = null

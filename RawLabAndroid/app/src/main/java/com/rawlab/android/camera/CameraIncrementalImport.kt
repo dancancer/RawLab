@@ -48,7 +48,6 @@ internal data class CameraImportBoundary(
 internal data class CameraIncrementalPlan(
     val format: CameraImportFormat,
     val jpeg: CameraJPEGOptions = CameraJPEGOptions(),
-    /** Older journals recorded one boundary for both formats. */
     val boundary: CameraImportBoundary? = null,
     val customCutoffMillis: Long? = null,
     val includeUndated: Boolean = false,
@@ -246,14 +245,11 @@ internal class CameraIncrementalScan(
     }
 }
 
-/** A remapped locator is only a download candidate. The store checks its bytes before publishing. */
 internal fun resumeLocatorMap(job: CameraImportJob, current: List<CameraPhoto>, sessionOwner: String?): Map<String, CameraPhoto> {
     val sameSession = sessionOwner != null && job.originalListingOwner == sessionOwner
     if (!sameSession && current.all { it.storageToken != null && it.captureDateMillis != null && it.resumeIdentity == null } &&
         job.items.all { it.digest != null && it.photo.storageToken != null && it.photo.captureDateMillis != null && it.photo.resumeIdentity == null }
     ) {
-        // When all items have structured storage + capture date without legacy opaque handle tokens,
-        // bind directly through SonySessionNative.nativeImportBindListingJson.
         val tokenIds = linkedMapOf<String, Long>()
         fun tok(t: String?): Long = tokenIds.getOrPut(t ?: "unknown") { tokenIds.size.toLong() + 1L }
         val currentMap = hashMapOf<String, CameraPhoto>()
@@ -322,7 +318,6 @@ internal fun resumeLocatorMap(job: CameraImportJob, current: List<CameraPhoto>, 
                 if (!item.photo.matchesSnapshot(photo)) continue
             } else {
                 if (!item.photo.matchesResumeMetadata(photo)) continue
-                // 尚无摘要的队尾只用完整的稳定元数据定位；旧日志缺字段时仍需来源凭据。
                 if (item.digest == null && (item.photo.storageToken == null || item.photo.captureDateMillis == null)) continue
             }
             put(item.photo.key, photo)
@@ -339,12 +334,10 @@ internal fun CameraPhoto.matchesResumeMetadata(observed: CameraPhoto): Boolean =
 
 private val CameraPhoto.legacyMetadataWithoutHandle: String?
     get() {
-        // Legacy resume identity is legacy:storage:handle:format:size:name:created:modified.
         val parts = resumeIdentity?.split(':', limit = 4) ?: return null
         return if (parts.size == 4 && parts[0] == "legacy") "${parts[1]}:${parts[3]}" else null
     }
 
-/** The newest committed plan that advanced each format supplies its checkpoint. */
 internal fun committedIncrementalCheckpoints(jobs: List<CameraImportJob>): Map<CameraImportFormat, CameraImportBoundary> = buildMap {
     jobs.filter { it.committed }.sortedByDescending { it.createdAt }.forEach { job ->
         job.incremental?.checkpoints?.forEach { (kind, checkpoint) -> putIfAbsent(kind, checkpoint) }

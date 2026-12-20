@@ -75,7 +75,7 @@ struct Options {
     bool cameraWhiteBalance = true;
     float exposure = 0.0f;
     float brightness = 1.0f;
-    bool noLut = false;  // 新增：不应用 LUT
+    bool noLut = false;
     sony2fuji_raw_exposure_mode rawExposure = SONY2FUJI_EXPOSURE_SCENE;
     bool hasGpuMode = false;
     sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
@@ -235,13 +235,11 @@ bool parseArguments(int argc, char* argv[], Options& options) {
         }
     }
 
-    // 验证必需参数
     if (options.inputFile.empty() || options.outputFile.empty()) {
         std::cerr << "错误: 缺少必需参数\n";
         return false;
     }
 
-    // 如果不是 --no-lut 模式,则必须提供 LUT 文件
     if (!options.noLut && options.lutFile.empty()) {
         std::cerr << "错误: 请提供 LUT 文件 (-l) 或使用 --no-lut 直接输出\n";
         return false;
@@ -266,7 +264,7 @@ OutputFormat getOutputFormat(const std::string& filename) {
             return OutputFormat::TIFF;
         }
     }
-    return OutputFormat::JPEG;  // 默认
+    return OutputFormat::JPEG;
 }
 
 int processRequest(
@@ -373,7 +371,6 @@ static int runMain(int argc, char* argv[]) {
             arg == "--takeover" || arg == "--worker" ||
             (i == 1 && (arg == "--recipe" || arg == "--lens-database" || arg == "--print-recipe" || arg == "--input")))
             return runAgentCommands(argc, argv);
-        // Legacy option values may themselves be filenames such as "--json".
         if (arg == "-o" || arg == "--output" || arg == "-l" || arg == "--lut" ||
             arg == "-q" || arg == "--quality" || arg == "--raw-exposure" || arg == "--gpu" ||
             arg == "--exposure" || arg == "--brightness" ||

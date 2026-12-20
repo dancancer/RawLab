@@ -32,7 +32,6 @@ data class PhotoViewport(val imageWidth: Float, val imageHeight: Float, val widt
     val maximumScale = max(fitScale * 8f, 4f)
     fun isFit(scale: Float) = abs(scale - fitScale) < fitScale * .001f
 
-    /** 整张图在该缩放下的显示长边（屏幕像素），0 表示算不出；白平衡吸管按它换算取样范围。 */
     fun displayedLongEdge(scale: Float): Int {
         val pixels = max(imageWidth, imageHeight) * scale
         if (!pixels.isFinite() || pixels <= 0f) return 0
@@ -114,7 +113,6 @@ data class PhotoZoom(val scale: Float, val x: Float = 0f, val y: Float = 0f) {
     }
 }
 
-/** 一份照片焦点可投影到不同大小的 pane，不能复用屏幕像素 pan。 */
 data class PhotoViewTransform(val magnification: Float = 1f, val focusX: Float = .5f, val focusY: Float = .5f) {
     fun project(viewport: PhotoViewport): PhotoZoom {
         val scale = (viewport.fitScale * magnification).coerceIn(viewport.minimumScale, viewport.maximumScale)

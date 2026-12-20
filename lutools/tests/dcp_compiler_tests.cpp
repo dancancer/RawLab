@@ -111,8 +111,6 @@ std::vector<std::pair<uint16_t, Tag>> validTags(bool bigEndian = false) {
                         0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1}, bigEndian)},
         {51110, type4({1}, bigEndian)},
     };
-    // The synthetic profile uses an identity ColorMatrix and a ProPhoto
-    // ForwardMatrix, both represented as DCP signed rationals.
     tags.push_back({50722, type10({{1, 1}, {0, 1}, {0, 1}, {0, 1}, {1, 1}, {0, 1},
                                      {0, 1}, {0, 1}, {1, 1}}, bigEndian)});
     return tags;
@@ -296,7 +294,6 @@ void hdrCameraCalibrationTests(const char* source, const char* cameraModel, bool
                 tag.data.push_back(0);
             }
             if (key == 50965) {
-                // sRGB-to-XYZ(D50), alone or after R' = 4R - 3G.
                 tag = shifted
                     ? type10({{17442988,10000000}, {-9231592,10000000}, {1430804,10000000},
                               {8900180,10000000}, {493651,10000000}, {606169,10000000},
@@ -542,8 +539,6 @@ void hdrCameraCalibrationTests(const char* source, const char* cameraModel, bool
                "decode custom WB using the control profile");
         const auto* control = static_cast<const float*>(custom.value.hdr.data);
         const auto* mapped = static_cast<const float*>(changedCustom.value.hdr.data);
-        // The non-diagonal ColorMatrix changes only the red response of the
-        // neutral from X to X+Y. At 6500 K, X/(X+Y) is approximately 0.49.
         for (size_t i = 0; i < custom.value.hdr.size_bytes / sizeof(float); i += 3) {
             expect(control[i] > 0 && std::abs(mapped[i] / control[i] - .49f) < .012f &&
                    std::abs(mapped[i + 1] - control[i + 1]) < 4e-4f &&
@@ -608,7 +603,7 @@ int commandLine(const std::string& sourcePath, const std::string& outputPath) {
     return output ? 0 : 2;
 }
 
-} // namespace
+}
 
 int runMain(int argc, const std::vector<std::string>& arguments) {
     if (argc == 4 && arguments[1] == "--hdr-camera") {

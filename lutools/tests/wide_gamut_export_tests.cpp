@@ -1,14 +1,14 @@
 #include "test_harness.h"
 
-#include "core/chroma_denoise.h"
-#include "core/edit_recipe_params.h"
-#include "core/icc_profiles.h"
-#include "core/photo_gamut.h"
-#include "core/photo_lut_contract.h"
-#include "core/photo_pipeline_stages.h"
-#include "core/pipeline.h"
-#include "core/tiff_ifd.h"
-#include "gpu/d3d11_photo_shader.h"
+#include "domain/effects/chroma_denoise.h"
+#include "domain/recipe/edit_recipe_params.h"
+#include "codecs/raster/icc_profiles.h"
+#include "domain/color/photo_gamut.h"
+#include "domain/color/photo_lut_contract.h"
+#include "pipeline/sdr/photo_pipeline_stages.h"
+#include "pipeline/sdr/pipeline.h"
+#include "codecs/raster/tiff_ifd.h"
+#include "backends/gpu/d3d11/d3d11_photo_shader.h"
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/common.h"
 #include "sony2fuji/dcp_look.h"
@@ -87,7 +87,7 @@ std::set<std::string> readPngChunkTypes(const std::vector<uint8_t>& png) {
 struct DecodedImage {
     uint32_t width = 0;
     uint32_t height = 0;
-    std::vector<RGB> encoded; // [0, 1] in file's native TRC
+    std::vector<RGB> encoded;
     std::vector<uint8_t> icc;
 };
 
@@ -104,7 +104,6 @@ DecodedImage decodeJpegRaw(const fs::path& path) {
     uint8_t* iccPtr = nullptr;
     unsigned int iccLen = 0;
     if (jpeg_read_icc_profile(&cinfo, &iccPtr, &iccLen)) {
-        // freed below
     }
     cinfo.out_color_space = JCS_RGB;
     require(jpeg_start_decompress(&cinfo), "jpeg_start_decompress failed", __FILE__, __LINE__);
@@ -345,7 +344,6 @@ void testZeroDeltaSrgbLock(const TempDir& dir) {
     }
 
     for (ProcessingVersion pv : {ProcessingVersion::Legacy, ProcessingVersion::C5V2, ProcessingVersion::BasicV3}) {
-        // Explicit CPU reference via ImageData + sRGB stage chain vs Pipeline::process(ExportColorSpace::sRGB)
         Pipeline pipeA, pipeB;
         pipeA.setGpuConfig(GpuMode::Off);
         pipeB.setGpuConfig(GpuMode::Off);
@@ -379,12 +377,10 @@ void testZeroDeltaSrgbLock(const TempDir& dir) {
             return rp;
         };
 
-        // Buffer RGB8 exactness
         OwnedPixelBuffer bufA{}, bufB{};
         RenderParams rpBufA = makeReq(RenderOutputTarget::Buffer, RenderOutputFormat::RGB8, {});
         require(pipeA.process(rpBufA, &bufA) == RenderStatus::Ok, "pipeA buffer v1-v3 failed", __FILE__, __LINE__);
 
-        // Without applyEditState (pure legacy RenderParams default sRGB)
         RenderParams rpBufB;
         rpBufB.processingVersion = pv;
         rpBufB.inputType = RenderInputType::Buffer;
@@ -406,7 +402,6 @@ void testZeroDeltaSrgbLock(const TempDir& dir) {
                 std::memcmp(bufA.data, bufB.data, bufA.sizeBytes) == 0,
                 "v1-v3 sRGB buffer zero-delta lock failed", __FILE__, __LINE__);
 
-        // JPEG, PNG, TIFF zero-delta byte check vs independent Pipeline without EditState (for JPEG/PNG)
         for (const auto& [ext, fmt] : std::vector<std::pair<std::string, RenderOutputFormat>>{
                  {".jpg", RenderOutputFormat::JPEG},
                  {".png", RenderOutputFormat::PNG},
@@ -429,16 +424,15 @@ void testZeroDeltaSrgbLock(const TempDir& dir) {
 }
 
 void testOutOfSrgbRetentionAcrossFormats(const TempDir& dir) {
-    // Construct 16x16 ProPhoto linear input with patches strictly inside P3\sRGB, Adobe\sRGB, and ProPhoto\(P3 U Adobe)
     const int W = 16, H = 16;
     const std::vector<RGB> patches = {
-        {0.55f, 0.12f, 0.08f}, // P3 saturated red (out of sRGB, in P3)
-        {0.08f, 0.55f, 0.08f}, // Adobe/P3 saturated green
-        {0.05f, 0.35f, 0.45f}, // Adobe saturated cyan-green
-        {0.02f, 0.50f, 0.02f}, // ProPhoto deep emerald
-        {0.55f, 0.03f, 0.40f}, // ProPhoto saturated magenta
-        {0.02f, 0.25f, 0.65f}, // ProPhoto deep cyan-blue
-        {0.30f, 0.30f, 0.30f}, // Neutral gray
+        {0.55f, 0.12f, 0.08f},
+        {0.08f, 0.55f, 0.08f},
+        {0.05f, 0.35f, 0.45f},
+        {0.02f, 0.50f, 0.02f},
+        {0.55f, 0.03f, 0.40f},
+        {0.02f, 0.25f, 0.65f},
+        {0.30f, 0.30f, 0.30f},
     };
     std::vector<RGB> srcProPhoto(size_t(W) * H);
     for (int y = 0; y < H; ++y) {
@@ -508,8 +502,6 @@ void testOutOfSrgbRetentionAcrossFormats(const TempDir& dir) {
         require(tifDec.exifColorSpace == (cs == ExportColorSpace::sRGB ? 1u : 65535u),
                 "TIFF ExifIFD:ColorSpace mismatch for " + tag, __FILE__, __LINE__);
 
-        // Verify out-of-sRGB retention: decoded linear sRGB MUST contain negative channels on wide-gamut exports,
-        // while sRGB export stays >= 0.0f.
         auto minLinearSrgbChannel = [&](const DecodedImage& d) {
             float m = 1.0f;
             for (const RGB& px : d.encoded) {
@@ -533,20 +525,17 @@ void testOutOfSrgbRetentionAcrossFormats(const TempDir& dir) {
 }
 
 void testBt709InGamutTolerances(const TempDir& dir) {
-    // 24 ColorChecker + 8 SkinTones encoded inside BT.709 / sRGB linear
     const std::vector<RGB> inGamut = {
-        // ColorChecker-24 approx sRGB
         {0.45f, 0.32f, 0.27f}, {0.76f, 0.59f, 0.51f}, {0.38f, 0.48f, 0.62f}, {0.34f, 0.42f, 0.26f},
         {0.52f, 0.50f, 0.69f}, {0.40f, 0.74f, 0.67f}, {0.84f, 0.49f, 0.17f}, {0.31f, 0.36f, 0.65f},
         {0.76f, 0.35f, 0.39f}, {0.37f, 0.24f, 0.42f}, {0.62f, 0.73f, 0.25f}, {0.88f, 0.64f, 0.18f},
         {0.22f, 0.25f, 0.59f}, {0.28f, 0.58f, 0.29f}, {0.69f, 0.20f, 0.24f}, {0.91f, 0.78f, 0.12f},
         {0.73f, 0.33f, 0.58f}, {0.03f, 0.52f, 0.65f}, {0.95f, 0.95f, 0.94f}, {0.78f, 0.78f, 0.78f},
         {0.63f, 0.63f, 0.63f}, {0.48f, 0.48f, 0.48f}, {0.33f, 0.33f, 0.33f}, {0.20f, 0.20f, 0.20f},
-        // SkinTones-8
         {0.85f, 0.71f, 0.63f}, {0.80f, 0.64f, 0.54f}, {0.74f, 0.56f, 0.45f}, {0.66f, 0.48f, 0.37f},
         {0.57f, 0.40f, 0.30f}, {0.47f, 0.32f, 0.23f}, {0.38f, 0.25f, 0.18f}, {0.29f, 0.18f, 0.13f},
     };
-    const int W = 8, H = 4; // 32 patches
+    const int W = 8, H = 4;
     std::vector<uint8_t> rgba16;
     packRgba16(inGamut, rgba16);
 
@@ -613,7 +602,6 @@ void testBt709InGamutTolerances(const TempDir& dir) {
 }
 
 void testAppendixAndCpuVsMetalParity(const TempDir& dir) {
-    // 1. #21 Unbounded + wide-gamut Chroma Denoise CPU & Metal
     if (chromaDenoiseAvailable()) {
         ImageData img(128, 128);
         std::mt19937 rng(42);
@@ -639,7 +627,6 @@ void testAppendixAndCpuVsMetalParity(const TempDir& dir) {
                 "#21 chroma_denoise must preserve <0 and >1 without premature [0,1] clamp", __FILE__, __LINE__);
     }
 
-    // 2. #13 Luminosity curve & #26 Output sharpening use target luma
     auto makeCurveCfg = [](std::initializer_list<ToneCurvePoint> pts) {
         ToneCurveConfig cfg;
         cfg.mode = ToneCurveMode::Custom;
@@ -648,7 +635,6 @@ void testAppendixAndCpuVsMetalParity(const TempDir& dir) {
         for (const auto& pt : pts) cfg.points[idx++] = pt;
         return cfg;
     };
-    // 2. Real DcpLook::apply(..., TargetGamut) & ContractLUTEvaluator wide-gamut retention
     {
         auto pushU32 = [](std::vector<uint8_t>& b, uint32_t v) {
             for (int i = 0; i < 4; ++i) b.push_back(static_cast<uint8_t>((v >> (i * 8)) & 0xFFu));
@@ -666,12 +652,10 @@ void testAppendixAndCpuVsMetalParity(const TempDir& dir) {
 
         std::vector<uint8_t> rlook{'R', 'L', 'O', 'O', 'K', 'D', 'C', 'P'};
         for (uint32_t v : {1u, 0u, 0u, 2u, 2u, 2u, 4097u, 2u}) pushU32(rlook, v);
-        // Identity input matrix
         for (int i = 0; i < 9; ++i) pushF64(rlook, (i % 4 == 0) ? 1.0 : 0.0);
-        // Output matrix producing saturated cyan out-of-sRGB linear sRGB from [0,1] sensor RGB
         const std::array<double, 9> outMat = {1.25, -0.25, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
         for (double v : outMat) pushF64(rlook, v);
-        pushF64(rlook, 1.0); // exposure
+        pushF64(rlook, 1.0);
         for (int i = 0; i < 8; ++i) {
             pushF32(rlook, 0.0f);
             pushF32(rlook, 1.0f);
@@ -694,7 +678,7 @@ void testAppendixAndCpuVsMetalParity(const TempDir& dir) {
             return (tg == TargetGamut::sRGB) ? linTgt : applyGamutMat3(linTgt, targetToSrgbMatrix(tg));
         };
 
-        const RGB camCyan(0.10f, 0.85f, 0.70f); // output matrix yields linear sRGB (-0.1125, 0.85, 0.70)
+        const RGB camCyan(0.10f, 0.85f, 0.70f);
         const RGB dcpSrgb = dispWorkingToLinearSrgb(dcp->apply(camCyan, TargetGamut::sRGB), TargetGamut::sRGB);
         const RGB dcpP3 = dispWorkingToLinearSrgb(dcp->apply(camCyan, TargetGamut::DisplayP3), TargetGamut::DisplayP3);
         const RGB dcpPro = dispWorkingToLinearSrgb(dcp->apply(camCyan, TargetGamut::ProPhotoRGB), TargetGamut::ProPhotoRGB);
@@ -732,7 +716,6 @@ void testAppendixAndCpuVsMetalParity(const TempDir& dir) {
                 __FILE__, __LINE__);
     }
 
-    // 3. CPU vs Metal GPU parity across all 4 color spaces with Tone + LumCurve + Chroma + OutputSharpen
     const fs::path dngPath = fs::path(TEST_FIXTURE_DIR) / "linear-uncompressed.dng";
     require(fs::exists(dngPath), "missing linear-uncompressed.dng fixture", __FILE__, __LINE__);
 
@@ -802,7 +785,6 @@ void testAppendixAndCpuVsMetalParity(const TempDir& dir) {
             }
         }
 
-        // Also RGB8 direct GPU TPDF buffer parity
         Pipeline cpuPipe, gpuPipe;
         cpuPipe.setGpuConfig(GpuMode::Off);
         gpuPipe.setGpuConfig(GpuMode::Force);
@@ -833,7 +815,6 @@ void testAppendixAndCpuVsMetalParity(const TempDir& dir) {
         }
     }
 
-    // 4. D3D11 shader keyword/entry completeness check
     require(kD3DPhotoShader.find("dcpApplyLookPixelForGamut") != std::string::npos &&
             kD3DPhotoShader.find("gmCompressSceneForGamut") != std::string::npos &&
             kD3DPhotoShader.find("tcLuminosityLinearYWithLuma") != std::string::npos &&
@@ -846,16 +827,10 @@ void testAppendixAndCpuVsMetalParity(const TempDir& dir) {
 }
 
 void testV3SrgbChromaDenoiseZeroDelta(const TempDir& dir) {
-    // Regression guard for Gate 2 Critical issue:
-    // BasicV3 (v3) + ExportColorSpace::sRGB + upstream saturation=1.75 + chromaDenoise=1
-    // pushes pixels outside [0,1] prior to chroma denoise. Pre-4B behavior clamped to [0,1]
-    // before OpenCV BGR<->Lab; allowUnbounded=false MUST match pre-4B [0,1]-clamped baseline
-    // with exact 0-delta on CPU and tight parity on Metal.
     constexpr int W = 128;
     constexpr int H = 384;
 
     if (chromaDenoiseAvailable()) {
-        // Direct stage check on [0,1]-exceeding pixels (simulating upstream saturation=1.75).
         ImageData saturatedOutOfRange(W, H);
         std::mt19937 rng(1234);
         std::normal_distribution<float> noise(0.0f, 0.03f);
@@ -877,9 +852,9 @@ void testV3SrgbChromaDenoiseZeroDelta(const TempDir& dir) {
 
         ImageData v3Out = saturatedOutOfRange;
         ChromaDenoiseDiagnostics diagV3{}, diagBase{};
-        require(applyChromaDenoiseWorking(v3Out, 1, &diagV3, GpuMode::Off, ExportColorSpace::sRGB, /*allowUnbounded=*/false) == ErrorCode::Success,
+        require(applyChromaDenoiseWorking(v3Out, 1, &diagV3, GpuMode::Off, ExportColorSpace::sRGB, false) == ErrorCode::Success,
                 "v3 clamped chroma denoise failed", __FILE__, __LINE__);
-        require(applyChromaDenoiseWorking(preClamped, 1, &diagBase, GpuMode::Off, ExportColorSpace::sRGB, /*allowUnbounded=*/false) == ErrorCode::Success,
+        require(applyChromaDenoiseWorking(preClamped, 1, &diagBase, GpuMode::Off, ExportColorSpace::sRGB, false) == ErrorCode::Success,
                 "pre-clamped baseline chroma denoise failed", __FILE__, __LINE__);
         require(diagV3.confidence > 0.0f && diagV3.flatTiles >= 8 && diagV3.applied,
                 "v3 chroma denoise test buffer must trigger noise estimator", __FILE__, __LINE__);
@@ -896,9 +871,8 @@ void testV3SrgbChromaDenoiseZeroDelta(const TempDir& dir) {
         require(minVal >= 0.0f && maxVal <= 1.0f && maxV3Delta == 0.0f,
                 "BasicV3 sRGB chroma denoise must match [0,1]-clamped baseline with exact 0-delta", __FILE__, __LINE__);
 
-        // Verify allowUnbounded=true (FrontEndV4) preserves out-of-[0,1] values rather than clipping.
         ImageData v4Out = saturatedOutOfRange;
-        require(applyChromaDenoiseWorking(v4Out, 1, nullptr, GpuMode::Off, ExportColorSpace::sRGB, /*allowUnbounded=*/true) == ErrorCode::Success,
+        require(applyChromaDenoiseWorking(v4Out, 1, nullptr, GpuMode::Off, ExportColorSpace::sRGB, true) == ErrorCode::Success,
                 "v4 unbounded sRGB chroma denoise failed", __FILE__, __LINE__);
         float minV4 = 10.0f, maxV4 = -10.0f;
         for (const RGB& px : v4Out.pixels) {
@@ -908,9 +882,7 @@ void testV3SrgbChromaDenoiseZeroDelta(const TempDir& dir) {
         require(minV4 < -0.05f && maxV4 > 1.15f,
                 "FrontEndV4 chroma denoise must keep <0 and >1 excursions when allowUnbounded=true", __FILE__, __LINE__);
 
-        // Verify CPU vs Metal parity on identical 128x384 two-tone noisy wide-gamut buffer (FrontEndV4, allowUnbounded=true).
         ImageData v4Metal = v4Out;
-        // Re-create input before CPU denoise:
         ImageData noisyV4(W, H);
         for (size_t i = 0; i < noisyV4.pixels.size(); ++i) {
             const int x = static_cast<int>(i % W);
@@ -938,7 +910,6 @@ void testV3SrgbChromaDenoiseZeroDelta(const TempDir& dir) {
         }
     }
 
-    // End-to-end Pipeline check: BasicV3 + sRGB + saturation=1.75 + chromaDenoise=1 (CPU & Metal).
     std::vector<uint8_t> rgb8(size_t(W) * H * 3u);
     std::mt19937 bufRng(99);
     std::uniform_int_distribution<int> jitter(-8, 8);
@@ -1025,9 +996,6 @@ void testV3SrgbChromaDenoiseZeroDelta(const TempDir& dir) {
 }
 
 void testDehazeAndAnalogFilmWideGamutParity(const TempDir& dir) {
-    // Regression guard for Gate 2 High issue:
-    // Verify Display-sRGB -> targetGamut conversion occurs BEFORE Dehaze on both CPU and Metal
-    // (especially when Analog Film is active).
     const fs::path dngPath = fs::path(TEST_FIXTURE_DIR) / "linear-uncompressed.dng";
     require(fs::exists(dngPath), "missing linear-uncompressed.dng fixture", __FILE__, __LINE__);
 
@@ -1082,7 +1050,6 @@ void testDehazeAndAnalogFilmWideGamutParity(const TempDir& dir) {
         }
     }
 
-    // Analog Film + Dehaze + Wide Gamut parity (verifies GPU converts film display-sRGB -> targetGamut before Dehaze).
     struct AnalogGuard {
         ~AnalogGuard() { sony2fuji_unregister_analog_extension(); }
     } guard;
@@ -1193,7 +1160,7 @@ void testDehazeAndAnalogFilmWideGamutParity(const TempDir& dir) {
     std::cout << "PASS testDehazeAndAnalogFilmWideGamutParity\n";
 }
 
-} // namespace
+}
 
 int main() {
     try {

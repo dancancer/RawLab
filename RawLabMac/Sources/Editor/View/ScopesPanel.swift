@@ -9,11 +9,6 @@ struct ScopesPanel: View {
     @Bindable var model: EditorModel
     @Environment(\.locale) private var localizationLocale
     @State private var draggedCard: ScopeCardKind?
-    @State private var cachedGeneration: UInt64 = 0
-    @State private var cachedSide: ScopeComparisonSide = .after
-    @State private var waveformImage: CGImage?
-    @State private var paradeImage: CGImage?
-    @State private var vectorscopeImage: CGImage?
 
     private var expanded: Bool { model.scopesPanelExpanded }
     private var canInteract: Bool { model.result != nil && model.geometryDraft == nil }
@@ -41,15 +36,6 @@ struct ScopesPanel: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .onChange(of: model.scopesSnapshot?.generation) { _, _ in
-            rebuildTraceImagesIfNeeded()
-        }
-        .onChange(of: model.scopesSnapshot?.side) { _, _ in
-            rebuildTraceImagesIfNeeded()
-        }
-        .onAppear {
-            rebuildTraceImagesIfNeeded()
-        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("scopes.panel")
     }
@@ -312,7 +298,7 @@ struct ScopesPanel: View {
         switch kind {
         case .lumaWaveform:
             LumaWaveformScopePlot(
-                traceImage: waveformImage,
+                traceImage: model.scopesTraceImages?.lumaWaveform,
                 colStats: model.scopesSnapshot?.waveformColStats ?? [],
                 loci: loci
             )
@@ -322,7 +308,7 @@ struct ScopesPanel: View {
 
         case .rgbParade:
             RGBParadeScopePlot(
-                traceImage: paradeImage,
+                traceImage: model.scopesTraceImages?.rgbParade,
                 loci: loci
             )
             .frame(height: 60)
@@ -331,7 +317,7 @@ struct ScopesPanel: View {
 
         case .vectorscope:
             VectorscopeScopePlot(
-                traceImage: vectorscopeImage,
+                traceImage: model.scopesTraceImages?.vectorscope,
                 targets: model.scopesSnapshot?.vectorscopeTargets ?? [],
                 skinLineStart: model.scopesSnapshot?.skinLineStart ?? CGPoint(x: 0.5, y: 0.5),
                 skinLineEnd: model.scopesSnapshot?.skinLineEnd ?? CGPoint(x: 0.5, y: 0.5),
@@ -345,24 +331,6 @@ struct ScopesPanel: View {
 
     private var activeScopeLoci: [ToneCurveScopeLocus] {
         model.toneCurveScopeLoci
-    }
-
-    private func rebuildTraceImagesIfNeeded() {
-        guard let snapshot = model.scopesSnapshot else {
-            waveformImage = nil
-            paradeImage = nil
-            vectorscopeImage = nil
-            cachedGeneration = 0
-            return
-        }
-        if cachedGeneration == snapshot.generation && cachedSide == snapshot.side {
-            return
-        }
-        cachedGeneration = snapshot.generation
-        cachedSide = snapshot.side
-        waveformImage = ScopeTraceImageRenderer.makeLumaWaveformImage(snapshot: snapshot)
-        paradeImage = ScopeTraceImageRenderer.makeRGBParadeImage(snapshot: snapshot)
-        vectorscopeImage = ScopeTraceImageRenderer.makeVectorscopeImage(snapshot: snapshot)
     }
 }
 
@@ -394,7 +362,6 @@ private struct LumaWaveformScopePlot: View {
                 context.draw(Image(decorative: traceImage, scale: 1), in: plotRect)
             }
 
-            // IRE / % graticule
             let levels: [(Double, String)] = [(1.0, "100"), (0.75, "75"), (0.50, "50"), (0.25, "25"), (0.0, "0")]
             for (level, label) in levels {
                 let y = plotRect.maxY - CGFloat(level) * plotRect.height
@@ -408,7 +375,6 @@ private struct LumaWaveformScopePlot: View {
                 context.draw(txt, at: CGPoint(x: 19, y: y), anchor: .trailing)
             }
 
-            // Subtle median trace from column stats
             if colStats.count >= 2 {
                 var medianPath = Path()
                 for (i, stat) in colStats.enumerated() {
@@ -421,7 +387,6 @@ private struct LumaWaveformScopePlot: View {
                 context.stroke(medianPath, with: .color(.white.opacity(0.18)), style: StrokeStyle(lineWidth: 0.8, dash: [2, 2]))
             }
 
-            // Live probe + pinned anchors
             for locus in loci {
                 let px = plotRect.minX + CGFloat(min(1, max(0, locus.probe.waveformX))) * plotRect.width
                 let py = plotRect.maxY - CGFloat(min(1, max(0, locus.probe.waveformY))) * plotRect.height
@@ -520,7 +485,6 @@ private struct VectorscopeScopePlot: View {
                 height: side
             )
 
-            // Clip trace inside circular graticule
             context.drawLayer { layer in
                 layer.clip(to: Path(ellipseIn: scopeRect))
                 if let traceImage {
@@ -528,13 +492,11 @@ private struct VectorscopeScopePlot: View {
                 }
             }
 
-            // 100% outer circle & 75% inner circle
             context.stroke(Path(ellipseIn: scopeRect), with: .color(.white.opacity(0.18)), lineWidth: 1)
             let inset75 = scopeRect.width * 0.125
             let innerRect = scopeRect.insetBy(dx: inset75, dy: inset75)
             context.stroke(Path(ellipseIn: innerRect), with: .color(.white.opacity(0.10)), style: StrokeStyle(lineWidth: 0.75, dash: [3, 3]))
 
-            // Crosshairs
             var axes = Path()
             axes.move(to: CGPoint(x: scopeRect.minX, y: scopeRect.midY))
             axes.addLine(to: CGPoint(x: scopeRect.maxX, y: scopeRect.midY))
@@ -542,7 +504,6 @@ private struct VectorscopeScopePlot: View {
             axes.addLine(to: CGPoint(x: scopeRect.midX, y: scopeRect.maxY))
             context.stroke(axes, with: .color(.white.opacity(0.10)), lineWidth: 0.75)
 
-            // 123 deg skin-tone line
             let sx0 = scopeRect.minX + skinLineStart.x * scopeRect.width
             let sy0 = scopeRect.minY + skinLineStart.y * scopeRect.height
             let sx1 = scopeRect.minX + skinLineEnd.x * scopeRect.width
@@ -556,7 +517,6 @@ private struct VectorscopeScopePlot: View {
                 style: StrokeStyle(lineWidth: 1, dash: [3, 2])
             )
 
-            // Rec.709 75% and 100% target boxes
             let targetColors: [Color] = [
                 Color(red: 0.95, green: 0.38, blue: 0.36),
                 Color(red: 0.92, green: 0.85, blue: 0.35),
@@ -591,7 +551,6 @@ private struct VectorscopeScopePlot: View {
                 )
             }
 
-            // Live probe + pinned anchors
             for locus in loci {
                 let px = scopeRect.minX + CGFloat(min(1, max(0, locus.probe.vectorscopeX))) * scopeRect.width
                 let py = scopeRect.minY + CGFloat(min(1, max(0, locus.probe.vectorscopeY))) * scopeRect.height
@@ -638,148 +597,5 @@ private enum ScopeLocusOverlay {
                 context.draw(text, at: center, anchor: .center)
             }
         }
-    }
-}
-
-enum ScopeTraceImageRenderer {
-    static func makeLumaWaveformImage(snapshot: ScopesSnapshot) -> CGImage? {
-        let cols = snapshot.waveformCols
-        let rows = snapshot.waveformRows
-        guard cols > 0, rows > 0, snapshot.lumaWaveform.count >= cols * rows else { return nil }
-
-        var rgba = Data(count: cols * rows * 4)
-        rgba.withUnsafeMutableBytes { raw in
-            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
-            for outRow in 0..<rows {
-                // Core buffer row 0 = 0.0 (bottom), row rows-1 = 1.0 (top). CGImage row 0 is top.
-                let srcRow = rows - 1 - outRow
-                let srcBase = srcRow * cols
-                let dstBase = outRow * cols * 4
-                for col in 0..<cols {
-                    let v = snapshot.lumaWaveform[srcBase + col]
-                    if v <= 0 { continue }
-                    let lifted = powf(min(1, max(0, v)), 0.45)
-                    let off = dstBase + col * 4
-                    ptr[off] = UInt8(min(255, Int((40 + 185 * lifted).rounded())))
-                    ptr[off + 1] = UInt8(min(255, Int((155 + 100 * lifted).rounded())))
-                    ptr[off + 2] = UInt8(min(255, Int((70 + 145 * lifted).rounded())))
-                    ptr[off + 3] = UInt8(min(255, Int((90 + 165 * lifted).rounded())))
-                }
-            }
-        }
-        return makeCGImage(rgba: rgba, width: cols, height: rows)
-    }
-
-    static func makeRGBParadeImage(snapshot: ScopesSnapshot) -> CGImage? {
-        let cols = snapshot.paradeCols
-        let rows = snapshot.paradeRows
-        let totalCols = cols * 3
-        guard cols > 0, rows > 0,
-              snapshot.paradeR.count >= cols * rows,
-              snapshot.paradeG.count >= cols * rows,
-              snapshot.paradeB.count >= cols * rows else { return nil }
-
-        var rgba = Data(count: totalCols * rows * 4)
-        rgba.withUnsafeMutableBytes { raw in
-            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
-            for outRow in 0..<rows {
-                let srcRow = rows - 1 - outRow
-                let srcBase = srcRow * cols
-                let dstRowBase = outRow * totalCols * 4
-                for col in 0..<cols {
-                    let vr = snapshot.paradeR[srcBase + col]
-                    if vr > 0 {
-                        let lifted = powf(min(1, max(0, vr)), 0.45)
-                        let off = dstRowBase + col * 4
-                        ptr[off] = UInt8(min(255, Int((185 + 70 * lifted).rounded())))
-                        ptr[off + 1] = UInt8(min(255, Int((58 + 140 * lifted).rounded())))
-                        ptr[off + 2] = UInt8(min(255, Int((55 + 135 * lifted).rounded())))
-                        ptr[off + 3] = UInt8(min(255, Int((95 + 160 * lifted).rounded())))
-                    }
-
-                    let vg = snapshot.paradeG[srcBase + col]
-                    if vg > 0 {
-                        let lifted = powf(min(1, max(0, vg)), 0.45)
-                        let off = dstRowBase + (cols + col) * 4
-                        ptr[off] = UInt8(min(255, Int((55 + 145 * lifted).rounded())))
-                        ptr[off + 1] = UInt8(min(255, Int((175 + 80 * lifted).rounded())))
-                        ptr[off + 2] = UInt8(min(255, Int((78 + 130 * lifted).rounded())))
-                        ptr[off + 3] = UInt8(min(255, Int((95 + 160 * lifted).rounded())))
-                    }
-
-                    let vb = snapshot.paradeB[srcBase + col]
-                    if vb > 0 {
-                        let lifted = powf(min(1, max(0, vb)), 0.45)
-                        let off = dstRowBase + (cols * 2 + col) * 4
-                        ptr[off] = UInt8(min(255, Int((60 + 135 * lifted).rounded())))
-                        ptr[off + 1] = UInt8(min(255, Int((125 + 105 * lifted).rounded())))
-                        ptr[off + 2] = UInt8(min(255, Int((205 + 50 * lifted).rounded())))
-                        ptr[off + 3] = UInt8(min(255, Int((95 + 160 * lifted).rounded())))
-                    }
-                }
-            }
-        }
-        return makeCGImage(rgba: rgba, width: totalCols, height: rows)
-    }
-
-    static func makeVectorscopeImage(snapshot: ScopesSnapshot) -> CGImage? {
-        let size = snapshot.vectorscopeSize
-        guard size > 0, snapshot.vectorscope.count >= size * size else { return nil }
-
-        var rgba = Data(count: size * size * 4)
-        let invScale: Float = 1.0 / 0.8
-        rgba.withUnsafeMutableBytes { raw in
-            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
-            for y in 0..<size {
-                let ny = (Float(y) + 0.5) / Float(size)
-                let cr = (0.5 - ny) * invScale
-                let rowBase = y * size
-                for x in 0..<size {
-                    let v = snapshot.vectorscope[rowBase + x]
-                    if v <= 0 { continue }
-                    let nx = (Float(x) + 0.5) / Float(size)
-                    let cb = (nx - 0.5) * invScale
-                    let lifted = powf(min(1, max(0, v)), 0.42)
-
-                    // Rec.709 YCbCr -> RGB chromatic tint centered around Y=0.72
-                    let yBase: Float = 0.72
-                    let rChroma = min(1, max(0, yBase + 1.5748 * cr))
-                    let gChroma = min(1, max(0, yBase - 0.1873 * cb - 0.4681 * cr))
-                    let bChroma = min(1, max(0, yBase + 1.8556 * cb))
-                    let whiteMix = 0.15 + 0.55 * lifted
-                    let r = rChroma * (1 - whiteMix * 0.35) + whiteMix * 0.35
-                    let g = gChroma * (1 - whiteMix * 0.35) + whiteMix * 0.35
-                    let b = bChroma * (1 - whiteMix * 0.35) + whiteMix * 0.35
-
-                    let off = (rowBase + x) * 4
-                    ptr[off] = UInt8(min(255, Int((r * 255).rounded())))
-                    ptr[off + 1] = UInt8(min(255, Int((g * 255).rounded())))
-                    ptr[off + 2] = UInt8(min(255, Int((b * 255).rounded())))
-                    ptr[off + 3] = UInt8(min(255, Int((115 + 140 * lifted).rounded())))
-                }
-            }
-        }
-        return makeCGImage(rgba: rgba, width: size, height: size)
-    }
-
-    private static func makeCGImage(rgba: Data, width: Int, height: Int) -> CGImage? {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let provider = CGDataProvider(data: rgba as CFData) else {
-            return nil
-        }
-        let info = CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.last.rawValue)
-        return CGImage(
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bitsPerPixel: 32,
-            bytesPerRow: width * 4,
-            space: space,
-            bitmapInfo: info,
-            provider: provider,
-            decode: nil,
-            shouldInterpolate: true,
-            intent: .defaultIntent
-        )
     }
 }

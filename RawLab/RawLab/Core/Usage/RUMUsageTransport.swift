@@ -1,7 +1,6 @@
 import RawLabKit
 import Foundation
 
-// 本地验证构建（环境变量配置、独立包名）只能是 Debug；正式构建用 RAWLAB_RUM
 #if RAWLAB_RUM_LOCAL && !DEBUG
 #error("RUM local validation cannot be built for Release")
 #endif
@@ -27,7 +26,6 @@ enum RawLabRUMViewContext {
 }
 
 // 移动 SDK 停止后同进程不能再启动：关闭后重新开启需要重启应用
-// 设备标识由调用方提供（正式为本机随机安装标识，探针为验证标记），不读取任何硬件编号
 enum RawLabIOSUsageTransport {
     static let allowsRestart = false
 

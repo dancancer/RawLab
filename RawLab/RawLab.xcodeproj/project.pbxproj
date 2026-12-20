@@ -250,6 +250,17 @@
 		F40000010000000000000005 /* ContentView+MaskAndHeal.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000005 /* ContentView+MaskAndHeal.swift */; };
 		F40000010000000000000006 /* IOSLocalMasksWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000006 /* IOSLocalMasksWorkspaceView.swift */; };
 		F40000010000000000000007 /* IOSSpotHealWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40000020000000000000007 /* IOSSpotHealWorkspaceView.swift */; };
+		E6B000010000000000000001 /* HDRCanvasRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B000020000000000000001 /* HDRCanvasRenderer.swift */; };
+		E6B000010000000000000002 /* HDRCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B000020000000000000002 /* HDRCanvasView.swift */; };
+		E6B000010000000000000003 /* HDRImageExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B000020000000000000003 /* HDRImageExport.swift */; };
+		E6B000010000000000000004 /* HDRSourceCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B000020000000000000004 /* HDRSourceCache.swift */; };
+		E6B000010000000000000005 /* HDRRenditionMacSlider.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B000020000000000000005 /* HDRRenditionMacSlider.swift */; };
+		E6B000010000000000000006 /* HDRRenditionIOSSlider.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B000020000000000000006 /* HDRRenditionIOSSlider.swift */; };
+		E6B000010000000000000007 /* PhotoCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B000020000000000000007 /* PhotoCanvasView.swift */; };
+		E6B000010000000000000008 /* PhotoCanvasView+Overlays.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B000020000000000000008 /* PhotoCanvasView+Overlays.swift */; };
+		E6B000010000000000000009 /* PhotoScrollView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B000020000000000000009 /* PhotoScrollView.swift */; };
+		E6B00001000000000000000A /* PhotoScrollView+Detail.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B00002000000000000000A /* PhotoScrollView+Detail.swift */; };
+		E6B00001000000000000000B /* InspectionOverlayViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B00002000000000000000B /* InspectionOverlayViews.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -271,10 +282,10 @@
         D00700000000000000000016 /* PhotoHSLTargetInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhotoHSLTargetInput.swift"; path = "RawLab/UI/Preview/PhotoHSLTargetInput.swift"; sourceTree = SOURCE_ROOT; };
         D00700000000000000000015 /* ContentView+HSLTarget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ContentView+HSLTarget.swift"; path = "RawLab/UI/Editor/ContentView+HSLTarget.swift"; sourceTree = SOURCE_ROOT; };
         D00700000000000000000014 /* RawEditorViewModel+HSLTarget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RawEditorViewModel+HSLTarget.swift"; path = "RawLab/Core/ViewModel/RawEditorViewModel+HSLTarget.swift"; sourceTree = SOURCE_ROOT; };
-        D00700000000000000000013 /* HSLTargetControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HSLTargetControls.swift"; path = "../Shared/HSLTargetControls.swift"; sourceTree = SOURCE_ROOT; };
-        D00700000000000000000012 /* HSLTargetNative.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HSLTargetNative.swift; path = "../Shared/HSLTargetNative.swift"; sourceTree = SOURCE_ROOT; };
+        D00700000000000000000013 /* HSLTargetControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HSLTargetControls.swift"; path = "../Shared/RawLabAppleUI/HSLTargetControls.swift"; sourceTree = SOURCE_ROOT; };
+        D00700000000000000000012 /* HSLTargetNative.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HSLTargetNative.swift; path = "../Shared/RawLabAppleUI/HSLTargetNative.swift"; sourceTree = SOURCE_ROOT; };
         D00600000000000000000014 /* ColorGradingControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ColorGradingControls.swift; path = "RawLab/UI/Panels/ColorGradingControls.swift"; sourceTree = SOURCE_ROOT; };
-        D00600000000000000000013 /* ColorGradingWheelControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ColorGradingWheelControl.swift; path = "../Shared/ColorGradingWheelControl.swift"; sourceTree = SOURCE_ROOT; };
+        D00600000000000000000013 /* ColorGradingWheelControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ColorGradingWheelControl.swift; path = "../Shared/RawLabAppleUI/ColorGradingWheelControl.swift"; sourceTree = SOURCE_ROOT; };
         A01400000000000000000011 /* IOSCameraCalibrationControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IOSCameraCalibrationControls.swift; path = "RawLab/UI/Panels/IOSCameraCalibrationControls.swift"; sourceTree = SOURCE_ROOT; };
         A01400000000000000000012 /* IOSPointColorControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IOSPointColorControls.swift; path = "RawLab/UI/Panels/IOSPointColorControls.swift"; sourceTree = SOURCE_ROOT; };
         A01400000000000000000013 /* IOSSelectiveColorControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IOSSelectiveColorControls.swift; path = "RawLab/UI/Panels/IOSSelectiveColorControls.swift"; sourceTree = SOURCE_ROOT; };
@@ -302,8 +313,8 @@
         A8D1A6000000000000000002 /* ErrorDiagnostics+iOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/Core/Persistence/ErrorDiagnostics+iOS.swift"; sourceTree = SOURCE_ROOT; };
         A8CACE000000000000000004 /* ContentView+AutoExposure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/UI/Editor/ContentView+AutoExposure.swift"; sourceTree = SOURCE_ROOT; };
         D01800000000000000000011 /* ProcessorError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Errors/ProcessorError.swift"; sourceTree = "<group>"; };
-        D12000000000000000000013 /* LUTCompatibilityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LUTCompatibilityView.swift; path = "../Shared/LUTCompatibilityView.swift"; sourceTree = SOURCE_ROOT; };
-        D12000000000000000000014 /* LUTCompatibilityPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LUTCompatibilityPreview.swift; path = "../Shared/LUTCompatibilityPreview.swift"; sourceTree = SOURCE_ROOT; };
+        D12000000000000000000013 /* LUTCompatibilityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LUTCompatibilityView.swift; path = "../Shared/RawLabAppleUI/LUTCompatibilityView.swift"; sourceTree = SOURCE_ROOT; };
+        D12000000000000000000014 /* LUTCompatibilityPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LUTCompatibilityPreview.swift; path = "../Shared/RawLabAppleUI/LUTCompatibilityPreview.swift"; sourceTree = SOURCE_ROOT; };
         D12100000000000000000011 /* LookImportCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/Core/Looks/LookImportCoordinator.swift"; sourceTree = SOURCE_ROOT; };
 		D01200000000000000000101 /* catalog.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "catalog.json"; path = "../Shared/BundledLooks/catalog.json"; sourceTree = SOURCE_ROOT; };
 		D01200000000000000000102 /* EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65.cube */ = {isa = PBXFileReference; lastKnownFileType = text; name = "EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65.cube"; path = "../Shared/BundledLooks/EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65.cube"; sourceTree = SOURCE_ROOT; };
@@ -376,7 +387,7 @@
         AB2000000000000000000011 /* master-recipes.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "../Shared/master-recipes.json"; sourceTree = SOURCE_ROOT; };
         AB2000000000000000000012 /* MasterRecipes */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../RawLabMac/Resources/MasterRecipes"; sourceTree = SOURCE_ROOT; };
         AB2000000000000000000013 /* MasterRecipeIcons */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "../RawLabMac/Resources/MasterRecipeIcons"; sourceTree = SOURCE_ROOT; };
-        AB1900000000000000000012 /* HSLMixer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HSLMixer.swift; path = "../Shared/HSLMixer.swift"; sourceTree = SOURCE_ROOT; };
+        AB1900000000000000000012 /* HSLMixer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HSLMixer.swift; path = "../Shared/RawLabAppleUI/HSLMixer.swift"; sourceTree = SOURCE_ROOT; };
 		AB210000000000000000000A /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "en"; path = "en.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		AB210000000000000000000B /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "en"; path = "en.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		AB210000000000000000000C /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
@@ -403,6 +414,11 @@
 			lastKnownFileType = sourcecode.swift;
 			sourceTree = SOURCE_ROOT;
 		};
+		E6B000020000000000000007 /* PhotoCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhotoCanvasView.swift"; path = "RawLab/UI/Preview/PhotoCanvasView.swift"; sourceTree = SOURCE_ROOT; };
+		E6B000020000000000000008 /* PhotoCanvasView+Overlays.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhotoCanvasView+Overlays.swift"; path = "RawLab/UI/Preview/PhotoCanvasView+Overlays.swift"; sourceTree = SOURCE_ROOT; };
+		E6B000020000000000000009 /* PhotoScrollView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhotoScrollView.swift"; path = "RawLab/UI/Preview/PhotoScrollView.swift"; sourceTree = SOURCE_ROOT; };
+		E6B00002000000000000000A /* PhotoScrollView+Detail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhotoScrollView+Detail.swift"; path = "RawLab/UI/Preview/PhotoScrollView+Detail.swift"; sourceTree = SOURCE_ROOT; };
+		E6B00002000000000000000B /* InspectionOverlayViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "InspectionOverlayViews.swift"; path = "RawLab/UI/Preview/InspectionOverlayViews.swift"; sourceTree = SOURCE_ROOT; };
 		AB1500000000000000000001 /* FLog2_to_ACROS_65grid_V.1.00.cube */ = {isa = PBXFileReference; lastKnownFileType = text; name = "FLog2_to_ACROS_65grid_V.1.00.cube"; path = "../lutools/flog-2-new/FLog2_to_ACROS_65grid_V.1.00.cube"; sourceTree = SOURCE_ROOT; };
 		AB1500000000000000000002 /* FLog2_to_ASTIA_65grid_V.1.00.cube */ = {isa = PBXFileReference; lastKnownFileType = text; name = "FLog2_to_ASTIA_65grid_V.1.00.cube"; path = "../lutools/flog-2-new/FLog2_to_ASTIA_65grid_V.1.00.cube"; sourceTree = SOURCE_ROOT; };
 		AB1500000000000000000003 /* FLog2_to_CLASSIC-CHROME_65grid_V.1.00.cube */ = {isa = PBXFileReference; lastKnownFileType = text; name = "FLog2_to_CLASSIC-CHROME_65grid_V.1.00.cube"; path = "../lutools/flog-2-new/FLog2_to_CLASSIC-CHROME_65grid_V.1.00.cube"; sourceTree = SOURCE_ROOT; };
@@ -552,18 +568,24 @@
 			path = "RawLab/UI/Export/ContentView+FileExport.swift";
 			sourceTree = SOURCE_ROOT;
 		};
-        0324C679CADE139F72163211 /* ToneCurveCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ToneCurveCanvas.swift; path = "../Shared/ToneCurveCanvas.swift"; sourceTree = SOURCE_ROOT; };
-        8D20BB7F1FC842F0DA927634 /* ToneCurveEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ToneCurveEditor.swift; path = "../Shared/ToneCurveEditor.swift"; sourceTree = SOURCE_ROOT; };
+        0324C679CADE139F72163211 /* ToneCurveCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ToneCurveCanvas.swift; path = "../Shared/RawLabAppleUI/ToneCurveCanvas.swift"; sourceTree = SOURCE_ROOT; };
+        8D20BB7F1FC842F0DA927634 /* ToneCurveEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ToneCurveEditor.swift; path = "../Shared/RawLabAppleUI/ToneCurveEditor.swift"; sourceTree = SOURCE_ROOT; };
         4BD8A49A9293229AE363C138 /* ToneCurveControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ToneCurveControls.swift; path = "RawLab/UI/Panels/ToneCurveControls.swift"; sourceTree = SOURCE_ROOT; };
-        D14300000000000000000011 /* HDRSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HDRSource.swift; path = "../Shared/Native/HDRSource.swift"; sourceTree = SOURCE_ROOT; };
-        D14600000000000000000011 /* HDRImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HDRImage.swift; path = "../Shared/Native/HDRImage.swift"; sourceTree = SOURCE_ROOT; };
-        D14700000000000000000011 /* HDRPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HDRPresentation.swift; path = "../Shared/Native/HDRPresentation.swift"; sourceTree = SOURCE_ROOT; };
-        D14800000000000000000011 /* HDRCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HDRCanvas.swift; path = "../Shared/Native/HDRCanvas.swift"; sourceTree = SOURCE_ROOT; };
-        D14900000000000000000011 /* HDRMonitoring.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HDRMonitoring.swift; path = "../Shared/Native/HDRMonitoring.swift"; sourceTree = SOURCE_ROOT; };
-		WE1000000000000000000004 /* ViewportNative.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ViewportNative.swift; path = "../Shared/Native/ViewportNative.swift"; sourceTree = SOURCE_ROOT; };
+        D14300000000000000000011 /* HDRSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HDRSource.swift; path = "../Shared/RawLabAppleUI/HDRSource.swift"; sourceTree = SOURCE_ROOT; };
+        D14600000000000000000011 /* HDRImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HDRImage.swift; path = "../Shared/RawLabAppleUI/HDRImage.swift"; sourceTree = SOURCE_ROOT; };
+        D14700000000000000000011 /* HDRPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HDRPresentation.swift; path = "../Shared/RawLabAppleUI/HDRPresentation.swift"; sourceTree = SOURCE_ROOT; };
+        D14800000000000000000011 /* HDRCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HDRCanvas.swift; path = "../Shared/RawLabAppleUI/HDRCanvas.swift"; sourceTree = SOURCE_ROOT; };
+        D14900000000000000000011 /* HDRMonitoring.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HDRMonitoring.swift; path = "../Shared/RawLabAppleUI/HDRMonitoring.swift"; sourceTree = SOURCE_ROOT; };
+		E6B000020000000000000001 /* HDRCanvasRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HDRCanvasRenderer.swift"; path = "../Shared/RawLabAppleUI/HDRCanvasRenderer.swift"; sourceTree = SOURCE_ROOT; };
+		E6B000020000000000000002 /* HDRCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HDRCanvasView.swift"; path = "../Shared/RawLabAppleUI/HDRCanvasView.swift"; sourceTree = SOURCE_ROOT; };
+		E6B000020000000000000003 /* HDRImageExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HDRImageExport.swift"; path = "../Shared/RawLabAppleUI/HDRImageExport.swift"; sourceTree = SOURCE_ROOT; };
+		E6B000020000000000000004 /* HDRSourceCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HDRSourceCache.swift"; path = "../Shared/RawLabAppleUI/HDRSourceCache.swift"; sourceTree = SOURCE_ROOT; };
+		E6B000020000000000000005 /* HDRRenditionMacSlider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HDRRenditionMacSlider.swift"; path = "../Shared/RawLabAppleUI/HDRRenditionMacSlider.swift"; sourceTree = SOURCE_ROOT; };
+		E6B000020000000000000006 /* HDRRenditionIOSSlider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HDRRenditionIOSSlider.swift"; path = "../Shared/RawLabAppleUI/HDRRenditionIOSSlider.swift"; sourceTree = SOURCE_ROOT; };
+		WE1000000000000000000004 /* ViewportNative.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ViewportNative.swift; path = "../Shared/RawLabAppleUI/ViewportNative.swift"; sourceTree = SOURCE_ROOT; };
 		82401F63082E43C6B11A2D97 /* IOSLUTLibrarySelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/Core/Looks/IOSLUTLibrarySelection.swift"; sourceTree = SOURCE_ROOT; };
 		AB5989AB770A48B8B6F7B0B0 /* IOSLUTCompatibilityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/UI/Panels/IOSLUTCompatibilityView.swift"; sourceTree = SOURCE_ROOT; };
-		CFA9E40BC0C5EEE673454CF3 /* ProcessingMigrationNative.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ProcessingMigrationNative.swift"; path = "../Shared/Native/ProcessingMigrationNative.swift"; sourceTree = SOURCE_ROOT; };
+		CFA9E40BC0C5EEE673454CF3 /* ProcessingMigrationNative.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ProcessingMigrationNative.swift"; path = "../Shared/RawLabAppleUI/ProcessingMigrationNative.swift"; sourceTree = SOURCE_ROOT; };
 		8CA9FA3A0CD1617F35B39A4E /* RawEditorViewModel+ProcessingMigration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RawEditorViewModel+ProcessingMigration.swift"; path = "RawLab/Core/ViewModel/RawEditorViewModel+ProcessingMigration.swift"; sourceTree = SOURCE_ROOT; };
 		AD5145FB279D152EA89CD80D /* CameraNetwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraNetwork.swift"; sourceTree = "<group>"; };
 		53627A6503E7BB06434FD338 /* CameraOriginalStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CameraOriginalStore.swift"; sourceTree = "<group>"; };
@@ -764,6 +786,12 @@
 				D14700000000000000000011,
 				D14800000000000000000011,
 				D14900000000000000000011,
+				E6B000020000000000000001 /* HDRCanvasRenderer.swift */,
+				E6B000020000000000000002 /* HDRCanvasView.swift */,
+				E6B000020000000000000003 /* HDRImageExport.swift */,
+				E6B000020000000000000004 /* HDRSourceCache.swift */,
+				E6B000020000000000000005 /* HDRRenditionMacSlider.swift */,
+				E6B000020000000000000006 /* HDRRenditionIOSSlider.swift */,
 				WE1000000000000000000004 /* ViewportNative.swift */,
 				CFA9E40BC0C5EEE673454CF3 /* ProcessingMigrationNative.swift */,
 				D00700000000000000000016,
@@ -1027,6 +1055,11 @@
 			children = (
 				AB1800000000000000000012,
 				AB1800000000000000000011,
+				E6B000020000000000000007 /* PhotoCanvasView.swift */,
+				E6B000020000000000000008 /* PhotoCanvasView+Overlays.swift */,
+				E6B000020000000000000009 /* PhotoScrollView.swift */,
+				E6B00002000000000000000A /* PhotoScrollView+Detail.swift */,
+				E6B00002000000000000000B /* InspectionOverlayViews.swift */,
 			);
 			name = Preview;
 			sourceTree = "<group>";
@@ -1554,6 +1587,17 @@
 				22C5A9E739A2E127D0BA221C,
 				794E01A20D65C985C5B77449,
 				0E6B7E1E203B3E3190BDC7E0,
+				E6B000010000000000000001 /* HDRCanvasRenderer.swift in Sources */,
+				E6B000010000000000000002 /* HDRCanvasView.swift in Sources */,
+				E6B000010000000000000003 /* HDRImageExport.swift in Sources */,
+				E6B000010000000000000004 /* HDRSourceCache.swift in Sources */,
+				E6B000010000000000000005 /* HDRRenditionMacSlider.swift in Sources */,
+				E6B000010000000000000006 /* HDRRenditionIOSSlider.swift in Sources */,
+				E6B000010000000000000007 /* PhotoCanvasView.swift in Sources */,
+				E6B000010000000000000008 /* PhotoCanvasView+Overlays.swift in Sources */,
+				E6B000010000000000000009 /* PhotoScrollView.swift in Sources */,
+				E6B00001000000000000000A /* PhotoScrollView+Detail.swift in Sources */,
+				E6B00001000000000000000B /* InspectionOverlayViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

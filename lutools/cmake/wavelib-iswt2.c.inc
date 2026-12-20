@@ -73,7 +73,6 @@ static void rawlab_iswt2_phases(wt2_object wt, double *wavecoeffs, double *oup) 
 
 		for (phase_h = 0; phase_h < M; ++phase_h) {
 			for (phase_w = 0; phase_w < M; ++phase_w) {
-				/* SWT2 needs all independent row/column phases, not only diagonal phases. */
 				for (phase = 0; phase < 4; ++phase) {
 					phase_start_h = phase_h + (phase / 2) * M;
 					phase_start_w = phase_w + (phase % 2) * M;
@@ -99,7 +98,6 @@ static void rawlab_iswt2_phases(wt2_object wt, double *wavecoeffs, double *oup) 
 							2 * ir, 2 * ic, phase / 2, phase % 2);
 					}
 				}
-				/* Shift each reconstruction then average all four phase combinations. */
 				i1 = 0;
 				for (i = phase_h; i < rows; i += M) {
 					k1 = 0;
@@ -125,13 +123,7 @@ static void rawlab_iswt2_phases(wt2_object wt, double *wavecoeffs, double *oup) 
 	free(oup4);
 }
 
-/* For orthogonal db2, averaging all decimated phases is exactly the transpose
- * filter bank with a factor of 1/2 per axis, including modified coefficients. */
-void iswt2(wt2_object wt, double *wavecoeffs, double *oup) {
-    if (strcmp(wt->wave->wname, "db2") != 0) {
-        rawlab_iswt2_phases(wt, wavecoeffs, oup);
-        return;
-    }
+static void rawlab_iswt2_orthogonal_db2(wt2_object wt, double *wavecoeffs, double *oup) {
     const int rows = wt->rows, cols = wt->cols, taps = wt->wave->lpd_len;
     const size_t count = (size_t)rows * cols;
     double *low = (double*)malloc(count * sizeof(double));
@@ -179,4 +171,12 @@ void iswt2(wt2_object wt, double *wavecoeffs, double *oup) {
         }
     }
     free(low); free(high);
+}
+
+void iswt2(wt2_object wt, double *wavecoeffs, double *oup) {
+    if (strcmp(wt->wave->wname, "db2") == 0) {
+        rawlab_iswt2_orthogonal_db2(wt, wavecoeffs, oup);
+        return;
+    }
+    rawlab_iswt2_phases(wt, wavecoeffs, oup);
 }

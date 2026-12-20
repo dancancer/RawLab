@@ -21,6 +21,9 @@ func assertMacFailureSemantics(_ context: RasterContext, raster: URL, engine: Re
               "decoder I/O errors name file access rather than format support")
     try check(RenderError.displayImage(SONY2FUJI_STATUS_OUT_OF_MEMORY).localizedDescription == "内存不足，无法解码普通图片。",
               "decoder allocation errors identify insufficient memory")
+    let processingOom = RenderError.processing(SONY2FUJI_STATUS_OUT_OF_MEMORY).localizedDescription
+    try check(processingOom.contains("内存不足") && processingOom.contains("缩小"),
+              "processing out-of-memory errors suggest reducing export size: \(processingOom)")
 
     let force = try RenderEngine(gpuMode: SONY2FUJI_GPU_FORCE)
     let forceOut = context.root.appendingPathComponent("force-default-raster.png")
@@ -43,8 +46,6 @@ func assertMacFailureSemantics(_ context: RasterContext, raster: URL, engine: Re
     _ = try engine.render(raster, settings: geomSettings, lut: nil, edge: nil, output: cpuGeomOut)
     try comparePNGClose(cpuGeomOut, forceGeomOut, "raster + geometry CPU/Force Metal")
 
-    // Steep custom tone curve (3 * dy / dx = 30 > 16) exceeds GPU Bezier derivative bound and
-    // must remain strictly rejected under Force GPU with the dedicated localized prompt.
     var steepCurveSettings = Adjustments()
     steepCurveSettings.curveSettings = ToneCurveSettings(
         mode: .custom,

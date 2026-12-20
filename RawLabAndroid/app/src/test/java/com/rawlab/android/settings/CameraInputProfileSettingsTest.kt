@@ -59,11 +59,9 @@ class CameraInputProfileSettingsTest {
         assertEquals(1L or 4L, dng.flagBitmask)
         assertEquals("Embedded Vivid", dng.displayName)
 
-        // Fallback display names when profileName is blank
         assertEquals("DCP (aaaaaaaa)", dcp.copy(profileName = "  ").displayName)
         assertEquals("#3", dng.copy(profileName = null).displayName)
 
-        // Invalid cases
         assertFalse(dcp.copy(sha256 = null).isValid)
         assertFalse(dcp.copy(sha256 = "A".repeat(64)).isValid)
         assertFalse(dcp.copy(sha256 = "a".repeat(63)).isValid)
@@ -95,12 +93,10 @@ class CameraInputProfileSettingsTest {
         assertNull(withProfile.selectProcessingVersion(2).inputProfile)
         assertNull(withProfile.selectProcessingVersion(1).inputProfile)
 
-        // reset() preserves inputProfile (processing-level context, not a slider adjustment)
         val reset = withProfile.reset()
         assertEquals(0f, reset.exposure)
         assertEquals(sampleDcp(), reset.inputProfile)
 
-        // effectiveFor(RASTER) strips inputProfile
         assertNull(withProfile.effectiveFor(PhotoInputKind.RASTER).inputProfile)
         assertEquals(sampleDcp(), withProfile.effectiveFor(PhotoInputKind.RAW).inputProfile)
     }
@@ -119,13 +115,11 @@ class CameraInputProfileSettingsTest {
         assertFalse(EditorAdjustmentRules.showsCameraInputProfileControls(PhotoInputKind.RAW, isX3f = false, edits = v3))
         assertFalse(EditorAdjustmentRules.showsCameraInputProfileControls(PhotoInputKind.RAW, isX3f = false, edits = hdr))
 
-        // Reset All preserves inputProfile on RAW
         val ctx = EditorResetContext(input = PhotoInputKind.RAW, defaults = EditSettings(processing = ProcessingIdentity.V4))
         val resetResult = EditorAdjustmentRules.prepareReset(EditorResetScope.All, v4.copy(exposure = 1.5f), ctx)
         assertTrue(resetResult is com.rawlab.android.editor.EditorResetResult.Ready)
         assertEquals(sampleDcp(), (resetResult as com.rawlab.android.editor.EditorResetResult.Ready).candidate.inputProfile)
 
-        // isModified treats inputProfile-only edits on RASTER as not modified
         val rasterCtx = EditorResetContext(input = PhotoInputKind.RASTER, defaults = EditSettings(processing = ProcessingIdentity.V4))
         assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.All, v4, rasterCtx))
     }
@@ -137,14 +131,12 @@ class CameraInputProfileSettingsTest {
         val decodedDcp = StructuredSettingsCodec.decode(dcpJson, "photo_edit")
         assertEquals(dcpSettings.inputProfile, decodedDcp.inputProfile)
 
-        // Specifically verify integer dngProfileIndex survives parseStrictJSONObject
         val dngSettings = EditSettings(processing = ProcessingIdentity.V4, inputProfile = sampleDng(index = 3))
         val dngJson = StructuredSettingsCodec.encode(dngSettings, "photo_edit")
         val decodedDng = StructuredSettingsCodec.decode(dngJson, "photo_edit")
         assertEquals(dngSettings.inputProfile, decodedDng.inputProfile)
         assertEquals(3, decodedDng.inputProfile?.dngProfileIndex)
 
-        // v3 drops inputProfile silently
         assertTrue(dcpJson.startsWith("v3:"))
         val v3Root = JSONObject(dcpJson.removePrefix("v3:"))
         v3Root.getJSONObject("settings").put(
@@ -154,7 +146,6 @@ class CameraInputProfileSettingsTest {
         val decodedV3 = StructuredSettingsCodec.decode("v3:$v3Root", "photo_edit")
         assertNull(decodedV3.inputProfile)
 
-        // Malformed inputProfile is rejected
         val badRoot = JSONObject(dcpJson.removePrefix("v3:"))
         badRoot.getJSONObject("settings").put(
             "inputProfile",
@@ -177,13 +168,11 @@ class CameraInputProfileSettingsTest {
             assertNotNull(loaded1)
             assertEquals(withDcp.inputProfile, loaded1?.inputProfile)
 
-            // Switch to DNG embedded
             val withDng = withDcp.copy(inputProfile = sampleDng(index = 1))
             store.save(id, withDng)
             val loaded2 = store.readState(id, isX3f = false).settings
             assertEquals(withDng.inputProfile, loaded2?.inputProfile)
 
-            // Clear back to null and verify it does NOT resurrect from unknown-settings bag
             val cleared = withDng.copy(inputProfile = null)
             store.save(id, cleared)
             val loaded3 = store.readState(id, isX3f = false).settings

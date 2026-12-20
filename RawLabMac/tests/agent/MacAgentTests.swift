@@ -1,0 +1,982 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import ImageIO
+import RawLabKit
+import RawLabNative
+import UniformTypeIdentifiers
+
+private func check(_ condition: @autoclosure () -> Bool, _ label: String) {
+    guard condition() else {
+        fputs("FAIL: \(label)\n", stderr)
+        exit(1)
+    }
+    print("PASS: \(label)")
+}
+
+@MainActor
+private func waitUntil(_ timeout: TimeInterval = 20.0, _ condition: () -> Bool) async -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !condition() && Date() < deadline {
+        try? await Task.sleep(nanoseconds: 25_000_000)
+    }
+    return condition()
+}
+
+private func makeRichFixturePNG(at url: URL) throws {
+    let width = 320
+    let height = 240
+    var pixels = [UInt8](repeating: 255, count: width * height * 4)
+    for y in 0..<height {
+        for x in 0..<width {
+            let off = (y * width + x) * 4
+            if x < width / 2 {
+                pixels[off] = 212
+                pixels[off + 1] = 152
+                pixels[off + 2] = 122
+            } else if y < height / 2 {
+                pixels[off] = 238
+                pixels[off + 1] = 242
+                pixels[off + 2] = 250
+            } else {
+                pixels[off] = 68
+                pixels[off + 1] = 172
+                pixels[off + 2] = 82
+            }
+            pixels[off + 3] = 255
+        }
+    }
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    let provider = CGDataProvider(data: Data(pixels) as CFData)!
+    let img = CGImage(
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bitsPerPixel: 32,
+        bytesPerRow: width * 4,
+        space: space,
+        bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue),
+        provider: provider,
+        decode: nil,
+        shouldInterpolate: false,
+        intent: .defaultIntent
+    )!
+    guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+        throw RenderError.failed("PNG destination failed")
+    }
+    CGImageDestinationAddImage(dest, img, nil)
+    guard CGImageDestinationFinalize(dest) else {
+        throw RenderError.failed("PNG finalize failed")
+    }
+}
+
+@main
+struct MacAgentTests {
+    static func main() {
+        setbuf(stdout, nil)
+        setbuf(stderr, nil)
+        let args = CommandLine.arguments
+        if let serveIdx = args.firstIndex(of: "--serve-for-python-e2e"),
+           args.indices.contains(serveIdx + 2) {
+            let ipcDir = URL(fileURLWithPath: args[serveIdx + 1], isDirectory: true)
+            let photoURL = URL(fileURLWithPath: args[serveIdx + 2])
+            let app = NSApplication.shared
+            app.setActivationPolicy(.prohibited)
+            Task { @MainActor in
+                do {
+                    try await serveForPythonE2E(ipcDir: ipcDir, photoURL: photoURL)
+                } catch {
+                    fputs("E2E server error: \(error)\n", stderr)
+                    exit(1)
+                }
+            }
+            app.run()
+            return
+        }
+
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        Task { @MainActor in
+            do {
+                try await runAllTests()
+                exit(0)
+            } catch {
+                fputs("FAIL: \(error)\n", stderr)
+                exit(1)
+            }
+        }
+        app.run()
+    }
+
+    @MainActor
+    static func serveForPythonE2E(ipcDir: URL, photoURL: URL) async throws {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-e2e-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let suiteName = "com.rawlab.agent.e2e.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let store = DarkroomAgentSettingsStore(defaults: defaults, secretStore: InMemoryAgentSecretStore())
+        let model = EditorModel(
+            lookDirectory: scratch.appendingPathComponent("Looks"),
+            editDirectory: scratch.appendingPathComponent("Edits"),
+            batchDirectory: scratch.appendingPathComponent("Batch"),
+            presetDirectory: scratch.appendingPathComponent("Presets")
+        )
+        model.agentController.autoTakeoverDecisionForTesting = true
+        model.open(photoURL)
+        _ = await waitUntil(20.0) { !model.busy && model.result != nil }
+        model.agentController.settingsStore.ipcTakeoverEnabled = true
+        model.startAgentIpcServerIfNeeded(directoryURL: ipcDir, windowID: model.agentController.windowID)
+        print("READY \(ipcDir.path)")
+        fflush(stdout)
+        _ = store
+        try await Task.sleep(for: .seconds(60))
+    }
+
+    @MainActor
+    static func runAllTests() async throws {
+        testV25MapperAndGuardrails()
+        testKeychainRedactionAndVlmPreconditions()
+        try testSharedScopeMetricsFixture()
+        try testScopeAnchorIndexSurvivesFailedProbe()
+        try testScopeProbeMatchesCoreCanonicalRadiusAndLuma()
+        try testAgentPolicyMatchesSharedSpec()
+        try await testOfflineDarkroomReplayFixture()
+        try await testComputeCurrentAgentScopesOffMainActorAndEpochFence()
+        try await testEditorModelAgentTakeoverUndoBaselineAndIpc()
+        print("ALL MAC AGENT TESTS PASSED")
+    }
+
+    static func testV25MapperAndGuardrails() {
+        let raw: [String: Any] = [
+            "light.exposure": 12.0,
+            "light.contrast": "NaN",
+            "light.highlights": Double.infinity,
+            "light.shadows": -150.0,
+            "unknown.field": 1.0,
+            "detail.denoise.post_rgb": 25.0,
+        ]
+        let cleaned = AgentV25ParameterMapper.sanitizeAndClampChanges(raw, isHDREditing: false)
+        check(cleaned["light.exposure"]?.numberValue == 5.0, "clamps exposure to +5.0 EV")
+        check(cleaned["light.contrast"] == nil, "scrubs NaN contrast")
+        check(cleaned["light.highlights"] == nil, "scrubs Inf highlights")
+        check(cleaned["light.shadows"]?.numberValue == -100.0, "clamps shadows to -100.0")
+        check(cleaned["unknown.field"] == nil, "drops unknown parameter")
+
+        let current = Adjustments()
+        let jumpEV = AgentV25ParameterMapper.checkLargeJump(
+            changes: ["light.exposure": .number(2.4)],
+            currentSettings: current
+        )
+        check(jumpEV.requiresConfirmation, "flags |ΔEV| > 2.0 large jump")
+
+        let jumpShadows = AgentV25ParameterMapper.checkLargeJump(
+            changes: ["light.shadows": .number(60.0)],
+            currentSettings: current
+        )
+        check(jumpShadows.requiresConfirmation, "flags |Δshadows| > 55 large jump")
+
+        let safeJump = AgentV25ParameterMapper.checkLargeJump(
+            changes: ["light.exposure": .number(0.8), "light.shadows": .number(25.0)],
+            currentSettings: current
+        )
+        check(!safeJump.requiresConfirmation, "allows moderate adjustments without jump confirmation")
+
+        var warmSettings = Adjustments()
+        warmSettings.exposure = 1.8
+        let diffJumpSafe = AgentV25ParameterMapper.checkLargeJump(
+            changes: ["light.exposure": .number(0.5)],
+            mode: "diff",
+            currentSettings: warmSettings
+        )
+        check(!diffJumpSafe.requiresConfirmation, "diff mode checks |delta| (0.5 <= 2.0), not absolute target (2.3)")
+
+        let diffJumpLarge = AgentV25ParameterMapper.checkLargeJump(
+            changes: ["light.exposure": .number(-2.2)],
+            mode: "diff",
+            currentSettings: warmSettings
+        )
+        check(diffJumpLarge.requiresConfirmation, "diff mode flags |delta| > 2.0")
+
+        let diffReport = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
+            ["light.exposure": -0.25, "color.white_balance.temperature_kelvin": 700.0],
+            mode: "diff",
+            currentUIState: [
+                "light.exposure": .number(0.8),
+                "color.white_balance.temperature_kelvin": .number(5400.0),
+            ],
+            isHDREditing: false
+        )
+        check(abs((diffReport.nextUIState["light.exposure"]?.numberValue ?? 0) - 0.55) < 1e-6,
+              "diff mode adds exposure delta (0.8 - 0.25 = 0.55)")
+        check(abs((diffReport.nextUIState["color.white_balance.temperature_kelvin"]?.numberValue ?? 0) - 6100.0) < 1e-6,
+              "diff mode adds kelvin delta (5400 + 700 = 6100)")
+    }
+
+    static func testKeychainRedactionAndVlmPreconditions() {
+        let suiteName = "com.rawlab.agent.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let memStore = InMemoryAgentSecretStore()
+        let settings = DarkroomAgentSettingsStore(defaults: defaults, secretStore: memStore)
+        check(settings.ipcTakeoverEnabled == true, "IPC takeover defaults ON")
+        check(settings.offlineOnly == true, "local VLM defaults offlineOnly=true")
+
+        try? settings.saveAPIKey("sk-secret-key-987654321", for: .openAICompatible)
+        check((try? settings.loadAPIKey(for: .openAICompatible)) == "sk-secret-key-987654321", "API key saved in secret store")
+        check(defaults.dictionaryRepresentation().values.allSatisfy { String(describing: $0).contains("sk-secret") == false },
+              "API key never persisted in UserDefaults")
+
+        let redacted = AgentSecretRedactor.redact(
+            "Authorization: Bearer sk-secret-key-987654321 failed with x-goog-api-key=AIzaSyAbCdEf1234567890",
+            extraSecrets: ["sk-secret-key-987654321"]
+        )
+        check(!redacted.contains("sk-secret-key-987654321") && !redacted.contains("AIzaSyAbCdEf"),
+              "AgentSecretRedactor strips Bearer, sk-*, and AIza* tokens")
+
+        let cloudBlockedConfig = AgentVlmProviderConfig(
+            providerKind: .openAICompatible,
+            endpointURL: "https://api.openai.com/v1",
+            model: "gpt-4o",
+            offlineOnly: true,
+            cloudUploadConsentGranted: true
+        )
+        let blockedClient = HttpAgentVlmClient(config: cloudBlockedConfig, apiKey: "sk-test-key-123456")
+        var hitOfflineError = false
+        do {
+            try blockedClient.validatePreconditions(willUploadImage: true)
+        } catch AgentVlmClientError.offlineBlocked {
+            hitOfflineError = true
+        } catch {}
+        check(hitOfflineError, "offlineOnly blocks cloud non-loopback endpoint")
+
+        let consentMissingConfig = AgentVlmProviderConfig(
+            providerKind: .anthropic,
+            endpointURL: "https://api.anthropic.com/v1",
+            model: "claude-3-7-sonnet-latest",
+            offlineOnly: false,
+            cloudUploadConsentGranted: false
+        )
+        let consentClient = HttpAgentVlmClient(config: consentMissingConfig, apiKey: "sk-ant-test-123456")
+        var hitConsentError = false
+        do {
+            try consentClient.validatePreconditions(willUploadImage: true)
+        } catch AgentVlmClientError.cloudConsentRequired {
+            hitConsentError = true
+        } catch {}
+        check(hitConsentError, "cloud upload requires explicit user consent")
+    }
+
+    static func testSharedScopeMetricsFixture() throws {
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let data = try Data(contentsOf: cwd.appendingPathComponent("Shared/fixtures/agent-scope-metrics-v1.json"))
+        let root = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        let cases = root["cases"] as! [[String: Any]]
+        check(cases.count >= 9, "Loaded shared agent scope metric cases")
+
+        func number(_ value: Any?) -> Double { (value as? NSNumber)?.doubleValue ?? 0 }
+        func wire(_ value: Any?) -> JSONValue {
+            switch value {
+            case let n as NSNumber where CFGetTypeID(n) == CFBooleanGetTypeID(): return .bool(n.boolValue)
+            case let n as NSNumber: return .number(n.doubleValue)
+            case let str as String: return .string(str)
+            default: return .null
+            }
+        }
+
+        for item in cases {
+            let id = item["id"] as! String
+            let d = item["diagnosis"] as! [String: Any]
+            var diag = sony2fuji_bsh_diagnosis()
+            diag.version = SONY2FUJI_BSH_DIAGNOSIS_VERSION
+            diag.struct_size = UInt32(MemoryLayout<sony2fuji_bsh_diagnosis>.size)
+            diag.white_blowout_pct = Float(number(d["white_blowout_pct"]))
+            diag.channel_clip_high_any_pct = Float(number(d["channel_clip_high_any_pct"]))
+            diag.shadow_crush_pct = Float(number(d["shadow_crush_pct"]))
+            diag.melting_saturation_pct = Float(number(d["melting_saturation_pct"]))
+            diag.mean_luma_0_1 = Float(number(d["mean_luma_0_1"]))
+            let o = d["hsl_orange"] as! [String: Any]
+            diag.hsl_channels.1 = sony2fuji_bsh_hsl_channel_stats(
+                coverage_pct: Float(number(o["coverage_pct"])),
+                mean_hue_deg: Float(number(o["mean_hue_deg"])),
+                mean_sat_pct: Float(number(o["mean_sat_pct"])),
+                mean_brightness_pct: Float(number(o["mean_brightness_pct"])),
+                active: Int32(number(o["active"]))
+            )
+            let anchors = (item["anchors"] as! [[String: Any]]).map { a in
+                AgentScopeAnchorSample(
+                    hueDeg: number(a["hue_deg"]),
+                    saturationPct: number(a["saturation_pct"]),
+                    brightnessPct: number(a["brightness_pct"]),
+                    luma: number(a["luma"]),
+                    isSkin: (a["kind"] as? String) == "skin"
+                )
+            }
+            var rgbBins: [UInt32]?
+            if let sparse = item["rgb_bins"] as? [String: Any] {
+                var bins = [UInt32](repeating: 0, count: 768)
+                for (channel, key) in ["r", "g", "b"].enumerated() {
+                    for (bin, count) in (sparse[key] as? [String: Any]) ?? [:] {
+                        bins[channel * 256 + Int(bin)!] = UInt32(number(count))
+                    }
+                }
+                rgbBins = bins
+            }
+
+            guard let metrics = AgentBshAnalyzer.deriveMetrics(diagnosis: diag, anchors: anchors, rgbBins: rgbBins) else {
+                check(false, "\(id): core derivation succeeded")
+                return
+            }
+            let out = metrics.toJSONObject()
+            let expected = item["expected"] as! [String: Any]
+            for key in ["highlight_clip_pct", "shadow_clip_pct", "oversat_pct", "luma_mean", "channel_clip_high_any_pct"] {
+                check(out[key] == wire(expected[key]), "\(id): \(key) == \(expected[key]!) (got \(String(describing: out[key])))")
+            }
+            guard case .object(let skin)? = out["skin_anchor"] else {
+                check(false, "\(id): skin_anchor object present")
+                return
+            }
+            let expectedSkin = expected["skin_anchor"] as! [String: Any]
+            for (key, value) in expectedSkin {
+                check(skin[key] == wire(value), "\(id): skin_anchor.\(key) == \(value) (got \(String(describing: skin[key])))")
+            }
+            let hist = expected["histogram"] as! [String: Any]
+            var expectedBins = [JSONValue](repeating: .number(0), count: Int(number(hist["bin_count"])))
+            for (bin, count) in (hist["nonzero"] as? [String: Any]) ?? [:] {
+                expectedBins[Int(bin)!] = .number(number(count))
+            }
+            check(out["histogram"] == .array(expectedBins), "\(id): histogram matches shared fixture")
+        }
+    }
+
+    static func testScopeAnchorIndexSurvivesFailedProbe() throws {
+        let width = 16
+        let height = 16
+        var pixels = [UInt8](repeating: 255, count: width * height * 4)
+        for off in stride(from: 0, to: pixels.count, by: 4) {
+            pixels[off] = 166
+            pixels[off + 1] = 132
+            pixels[off + 2] = 108
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let image = CGImage(
+                  width: width,
+                  height: height,
+                  bitsPerComponent: 8,
+                  bitsPerPixel: 32,
+                  bytesPerRow: width * 4,
+                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                  bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue),
+                  provider: provider,
+                  decode: nil,
+                  shouldInterpolate: false,
+                  intent: .defaultIntent
+              ) else {
+            throw RenderError.failed("skin probe image creation failed")
+        }
+        var failed = AgentRegionAnchor(id: "anchor_1", x: 0.5, y: 0.5, r: 0, g: 0, b: 0, luma: 0, hueDeg: 0, satPct: 0)
+        failed.x = .nan
+        let skin = AgentRegionAnchor(id: "anchor_2", x: 0.5, y: 0.5, r: 0, g: 0, b: 0, luma: 0, hueDeg: 0, satPct: 0)
+        let samples = EditorModel.agentScopeAnchorSamples([failed, skin], in: image)
+        check(samples.count == 1 && samples.first?.probeIndex == 1, "failed probe is skipped and the surviving probe keeps caller index 1")
+
+        var diag = sony2fuji_bsh_diagnosis()
+        diag.version = SONY2FUJI_BSH_DIAGNOSIS_VERSION
+        diag.struct_size = UInt32(MemoryLayout<sony2fuji_bsh_diagnosis>.size)
+        guard let metrics = AgentBshAnalyzer.deriveMetrics(diagnosis: diag, anchors: samples, rgbBins: nil) else {
+            throw RenderError.failed("sony2fuji_derive_agent_scopes rejected the probe sample")
+        }
+        check(metrics.skinAnchor.source == "probe_sample" && metrics.skinAnchor.anchorIndex == 1,
+              "skin anchor_index is the caller's probe index after a failed probe (got \(metrics.skinAnchor.source) \(metrics.skinAnchor.anchorIndex))")
+    }
+
+    static func testScopeProbeMatchesCoreCanonicalRadiusAndLuma() throws {
+        let size = 401
+        var pixels = [UInt8](repeating: 255, count: size * size * 4)
+        for y in 0..<size {
+            for x in 0..<size {
+                let off = (y * size + x) * 4
+                let inCenter3x3 = (199...201).contains(x) && (199...201).contains(y)
+                pixels[off] = 0
+                pixels[off + 1] = inCenter3x3 ? 255 : 0
+                pixels[off + 2] = inCenter3x3 ? 0 : 255
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let image = CGImage(
+                  width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32,
+                  bytesPerRow: size * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                  bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue),
+                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+              ),
+              let buffer = ScopesPixelBuffer(cgImage: image) else {
+            throw RenderError.failed("probe parity image creation failed")
+        }
+
+        let anchor = AgentRegionAnchor(id: "center_skin", x: 0.5, y: 0.5, r: 0, g: 0, b: 0, luma: 0, hueDeg: 0, satPct: 0, kind: "skin")
+        let samples = AgentBshAnalyzer.sampleAgentProbes([anchor], in: buffer)
+        check(samples.count == 1, "canonical core probe returns 1 sample")
+        let expectedLuma = 0.7152 * (9.0 / 169.0) + 0.0722 * (160.0 / 169.0)
+        check(abs(samples[0].luma - expectedLuma) < 1e-6, "canonical probe uses 0.015 long-edge box & core Rec.709 luma (got \(samples[0].luma), want \(expectedLuma))")
+        check(samples[0].isSkin, "skin kind propagates to core anchor sample")
+
+        var diag = sony2fuji_bsh_diagnosis()
+        diag.version = SONY2FUJI_BSH_DIAGNOSIS_VERSION
+        diag.struct_size = UInt32(MemoryLayout<sony2fuji_bsh_diagnosis>.size)
+        guard let metrics = AgentBshAnalyzer.deriveMetrics(diagnosis: diag, anchors: samples, rgbBins: nil) else {
+            throw RenderError.failed("deriveMetrics rejected core probe sample")
+        }
+        check(metrics.skinAnchor.source == "explicit_anchor" && metrics.skinAnchor.anchorIndex == 0,
+              "explicit skin anchor yields explicit_anchor on macOS (got \(metrics.skinAnchor.source) \(metrics.skinAnchor.anchorIndex))")
+
+        let parsed = AgentBshAnalyzer.parseScopeAnchorRequests(from: [
+            "anchors": [
+                "not-an-object",
+                ["id": "a1", "norm_x": 0.2, "norm_y": 0.3, "kind": "skin"],
+                ["id": "a2", "norm_x": 1.5, "norm_y": -0.2],
+            ]
+        ])
+        check(parsed.count == 2 && parsed[0].id == "a1" && parsed[0].kind == "skin", "parses request anchors with skin kind")
+        check(parsed[1].x == 1.0 && parsed[1].y == 0.0 && parsed[1].kind == "sample", "clamps finite anchor coordinates and defaults kind")
+    }
+
+    static func testAgentPolicyMatchesSharedSpec() throws {
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let specURL = cwd.appendingPathComponent("Shared/specs/agent-policy-v1.json")
+        let root = try JSONSerialization.jsonObject(with: Data(contentsOf: specURL)) as! [String: Any]
+        let conv = root["convergence_policy"] as! [String: Any]
+        let triggers = conv["triggers"] as! [String: Any]
+
+        let expectedRadius = (root["probe_radius_norm"] as! NSNumber).floatValue
+        let expectedMaxPlan = (conv["nominal_max_plan_steps"] as! NSNumber).intValue
+        let expectedMaxConv = (conv["max_auto_convergence_steps"] as! NSNumber).intValue
+        let expectedHi = (triggers["highlight_clip_pct_gt"] as! NSNumber).doubleValue
+        let expectedSat = (triggers["oversat_pct_gt"] as! NSNumber).doubleValue
+
+        check(AgentPolicy.probeRadiusNorm == expectedRadius, "AgentPolicy.probeRadiusNorm matches spec")
+        check(DarkroomAgentOrchestrator.maxReasoningSteps == expectedMaxPlan, "maxReasoningSteps matches spec")
+        check(DarkroomAgentOrchestrator.maxConvergenceSteps == expectedMaxConv, "maxConvergenceSteps matches spec")
+        check(DarkroomAgentOrchestrator.highlightClipThresholdPct == expectedHi, "highlightClipThresholdPct matches spec")
+        check(DarkroomAgentOrchestrator.oversatThresholdPct == expectedSat, "oversatThresholdPct matches spec")
+
+        func makeScopes(hi: Double, sat: Double) -> AgentScopesMetrics {
+            AgentScopesMetrics(
+                highlightClipPct: hi, shadowClipPct: 0, oversatPct: sat, lumaMean: 0.5,
+                dynamicSpread: 0.5, meanSatPct: 20, p95SatPct: 30, castHint: "balanced",
+                skinAnchor: AgentSkinAnchorTelemetry(detected: false, inTargetWindow: true),
+                histogramBins: []
+            )
+        }
+        check(DarkroomAgentOrchestrator.convergenceIssues(for: makeScopes(hi: expectedHi, sat: expectedSat)).isEmpty,
+              "no convergence at exact policy thresholds")
+        check(!DarkroomAgentOrchestrator.convergenceIssues(for: makeScopes(hi: expectedHi + 0.01, sat: expectedSat)).isEmpty,
+              "highlight convergence triggers above policy threshold")
+        check(!DarkroomAgentOrchestrator.convergenceIssues(for: makeScopes(hi: expectedHi, sat: expectedSat + 0.01)).isEmpty,
+              "oversat convergence triggers above policy threshold")
+    }
+
+    @MainActor
+    static func testComputeCurrentAgentScopesOffMainActorAndEpochFence() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-agent-100mp-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let model = EditorModel(
+            lookDirectory: root.appendingPathComponent("Looks"),
+            editDirectory: root.appendingPathComponent("Edits"),
+            batchDirectory: root.appendingPathComponent("Batch"),
+            presetDirectory: root.appendingPathComponent("Presets")
+        )
+
+        let bigImage: CGImage = try autoreleasepool {
+            let side = 10_000
+            let bytesPerRow = side * 4
+            let totalBytes = bytesPerRow * side
+            guard let raw = calloc(1, totalBytes) else {
+                throw RenderError.failed("100 MP allocation failed")
+            }
+            let data = CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, raw.assumingMemoryBound(to: UInt8.self), totalBytes, kCFAllocatorMalloc)!
+            let provider = CGDataProvider(data: data)!
+            return CGImage(
+                width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+            )!
+        }
+        model.canvasState.result = RenderedImage(
+            image: bigImage, isFullResolution: true, clipping: nil, histogram: [],
+            shadows: nil, highlights: nil, baselineEV: 0, metadataEV: 0,
+            asShotWhiteBalance: nil, supportsRawNoiseReduction: false
+        )
+        defer { model.canvasState.result = nil }
+
+        var finishedBeforeMainTick = true
+        var scopesFinished = false
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let scopesTask = Task { @MainActor in
+            let m = try await model.computeCurrentAgentScopes()
+            scopesFinished = true
+            return m
+        }
+        var tickMs = 0.0
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async {
+                finishedBeforeMainTick = scopesFinished
+                tickMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+                cont.resume()
+            }
+        }
+        let metrics = try await scopesTask.value
+        check(!finishedBeforeMainTick,
+              "100 MP computeCurrentAgentScopes runs off MainActor without blocking main tick (tick=\(String(format: "%.1f", tickMs))ms)")
+        check(metrics.lumaMean == 0.0 && metrics.shadowClipPct == 100.0,
+              "100 MP off-main diagnosis returns valid metrics")
+
+        let staleTask = Task { @MainActor in
+            try await model.computeCurrentAgentScopes()
+        }
+        await Task.yield()
+        model.sourceRevision = UUID()
+        var caughtStale = false
+        do {
+            _ = try await staleTask.value
+        } catch let err as AgentRpcError where err.code == .busy {
+            caughtStale = true
+        }
+        check(caughtStale, "computeCurrentAgentScopes rejects stale sourceRevision epoch")
+    }
+
+    static func testOfflineDarkroomReplayFixture() async throws {
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let fixtureURL = cwd.appendingPathComponent("Shared/fixtures/agent-darkroom-replay-v1.json")
+        let data = try Data(contentsOf: fixtureURL)
+        let root = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        let cases = root["replay_cases"] as! [[String: Any]]
+        check(cases.count == 5, "Loaded all 5 replay cases from agent-darkroom-replay-v1.json")
+
+        for item in cases {
+            let id = item["id"] as! String
+            let photo = item["photo"] as! [String: Any]
+            let initialUI = (photo["initial_ui_state"] as? [String: Any]) ?? [:]
+            let initialScopesDict = (photo["initial_scopes"] as? [String: Any]) ?? [:]
+            let turnsRaw = item["mock_vlm_turns"] as! [[String: Any]]
+            let expected = item["expected"] as! [String: Any]
+
+            var scriptedTurns: [AgentVlmPlannerResponse] = []
+            var stepScopes: [AgentScopesMetrics] = []
+            var confirmJump = false
+            var previewTurns: [[String: JSONValue]] = []
+
+            let actionableTurns = turnsRaw.filter { turn in
+                if let err = turn["expect_error"] as? [String: Any], !err.isEmpty {
+                    return false
+                }
+                if (turn["action"] as? String) == "render_preview" {
+                    if let ov = (turn["adjustments_override"] as? [String: Any])?["changes"] as? [String: Any] {
+                        var ovJSON: [String: JSONValue] = [:]
+                        for (k, v) in ov {
+                            if let jv = JSONValue.from(foundation: v) { ovJSON[k] = jv }
+                        }
+                        previewTurns.append(ovJSON)
+                    }
+                    return false
+                }
+                return true
+            }
+
+            for (idx, turn) in actionableTurns.enumerated() {
+                if let c = turn["confirm_large_jump"] as? Bool, c {
+                    confirmJump = true
+                }
+                var changesDict = (turn["changes"] as? [String: Any])
+                    ?? ((turn["adjustments_override"] as? [String: Any])?["changes"] as? [String: Any])
+                    ?? [:]
+                if let maskArr = turn["mask_stack"] {
+                    changesDict["local.masks"] = maskArr
+                }
+                var changesJSON: [String: JSONValue] = [:]
+                for (k, v) in changesDict {
+                    if let jv = JSONValue.from(foundation: v) {
+                        changesJSON[k] = jv
+                    }
+                }
+                let turnMode = (turn["mode"] as? String) ?? "diff"
+                let nextIsConv = actionableTurns.indices.contains(idx + 1)
+                    && (actionableTurns[idx + 1]["is_convergence_step"] as? Bool == true)
+                let isDone = (idx == actionableTurns.count - 1) || nextIsConv
+                scriptedTurns.append(AgentVlmPlannerResponse(
+                    stepSummary: (turn["action"] as? String) ?? "step",
+                    reasoning: (turn["convergence_reason"] as? String) ?? id,
+                    mode: turnMode,
+                    changes: changesJSON,
+                    done: isDone,
+                    confirmLargeJump: (turn["confirm_large_jump"] as? Bool) ?? false
+                ))
+                if let post = turn["post_scopes"] as? [String: Any] {
+                    stepScopes.append(parseFixtureScopes(post))
+                } else {
+                    stepScopes.append(parseFixtureScopes(initialScopesDict))
+                }
+            }
+
+            let initialMetrics = parseFixtureScopes(initialScopesDict)
+            var initialUIJSON: [String: JSONValue] = [:]
+            for (k, v) in initialUI {
+                if let jv = JSONValue.from(foundation: v) { initialUIJSON[k] = jv }
+            }
+            let frozenInitialUIJSON = initialUIJSON
+            final class ReplayBox: @unchecked Sendable {
+                var idx = 0
+                var settings = Adjustments()
+                let scopes: [AgentScopesMetrics]
+                init(scopes: [AgentScopesMetrics]) { self.scopes = scopes }
+            }
+            let box = ReplayBox(scopes: stepScopes)
+            var dummyFilm = ""
+            try AgentV25ParameterMapper.applyChanges(initialUI, to: &box.settings, filmID: &dummyFilm, films: [], mode: "absolute")
+
+            let adapter = DarkroomEnvironmentAdapter(
+                isHDREditing: { false },
+                currentSettings: { box.settings },
+                currentStateUI: { ["state_ui": .object(frozenInitialUIJSON), "parameters": .object(frozenInitialUIJSON)] },
+                currentScopes: { initialMetrics },
+                renderZeroWritePreview: { _ in
+                    let i = min(box.idx, max(0, box.scopes.count - 1))
+                    box.idx += 1
+                    return (scopes: box.scopes[i], jpegBase64: nil)
+                }
+            )
+            for ov in previewTurns {
+                _ = try await adapter.renderZeroWritePreview(ov)
+            }
+            let mockClient = MockScriptedVlmClient(turns: scriptedTurns)
+            let orchestrator = DarkroomAgentOrchestrator(vlmClient: mockClient)
+            let result = try await orchestrator.run(
+                userPrompt: id,
+                anchors: [],
+                adapter: adapter,
+                confirmLargeJump: confirmJump
+            )
+
+            check(result.zeroWrite, "\(id): zero_write verified")
+            if let expConv = expected["convergence_steps_executed"] as? Int {
+                check((result.convergenceTriggered ? 1 : 0) == expConv, "\(id): convergence_steps_executed == \(expConv)")
+            }
+            if let expFinalUI = expected["final_ui_state"] as? [String: Any] {
+                for (fieldID, expRaw) in expFinalUI {
+                    if let expNum = expRaw as? Double {
+                        let actualNum = result.finalUIState[fieldID]?.numberValue
+                        check(actualNum != nil && abs(actualNum! - expNum) < 1e-4,
+                              "\(id): final_ui_state[\(fieldID)] == \(expNum) (got \(String(describing: actualNum)))")
+                    }
+                }
+            }
+            if let expClamped = expected["clamped_or_scrubbed_fields"] as? [String] {
+                for f in expClamped {
+                    check(result.clampedFields.contains(f), "\(id): clamped_or_scrubbed_fields contains \(f)")
+                }
+            }
+            if id == "mask_stack_v1_and_large_jump_guardrail" {
+                check(result.proposedChanges["local.masks"] != nil, "\(id): preserves mask_stack in local.masks")
+                let unconfirmedMock = MockScriptedVlmClient(turns: [
+                    AgentVlmPlannerResponse(
+                        stepSummary: "apply_edits",
+                        reasoning: "unconfirmed jump test",
+                        mode: "diff",
+                        changes: [
+                            "light.exposure": .number(2.35),
+                            "light.shadows": .number(62.0),
+                        ],
+                        done: true,
+                        confirmLargeJump: false
+                    )
+                ])
+                let unconfirmedOrchestrator = DarkroomAgentOrchestrator(vlmClient: unconfirmedMock)
+                let unconfirmed = try await unconfirmedOrchestrator.run(
+                    userPrompt: id,
+                    anchors: [],
+                    adapter: DarkroomEnvironmentAdapter(
+                        isHDREditing: { false },
+                        currentSettings: { box.settings },
+                        currentStateUI: { ["state_ui": .object(frozenInitialUIJSON), "parameters": .object(frozenInitialUIJSON)] },
+                        currentScopes: { initialMetrics },
+                        renderZeroWritePreview: { _ in (scopes: initialMetrics, jpegBase64: nil) }
+                    ),
+                    confirmLargeJump: false
+                )
+                check(unconfirmed.requiresJumpConfirmation, "\(id): unconfirmed jump requires confirmation")
+            }
+            if id == "finite_and_schema_clamp_and_zero_write_preview" {
+                check(result.finalUIState["light.exposure"]?.numberValue == 5.0, "\(id): exposure clamped to 5.0")
+                check(result.proposedChanges["light.exposure"]?.numberValue == 4.0, "\(id): net diff from initial 1.0 is 4.0")
+                check(result.proposedChanges["light.contrast"] == nil, "\(id): NaN contrast scrubbed")
+            }
+        }
+    }
+
+    private static func parseFixtureScopes(_ dict: [String: Any]) -> AgentScopesMetrics {
+        let skinDict = (dict["skin_anchor"] as? [String: Any]) ?? [:]
+        let detected = (skinDict["detected"] as? Bool) ?? false
+        let skin = AgentSkinAnchorTelemetry(
+            detected: detected,
+            luma: ((skinDict["lightness_pct"] as? Double) ?? 50.0) / 100.0,
+            hueDeg: detected ? (skinDict["hue_deg"] as? Double) : nil,
+            saturationPct: detected ? (skinDict["saturation_pct"] as? Double) : nil,
+            lightnessPct: detected ? (skinDict["lightness_pct"] as? Double) : nil,
+            inTargetWindow: (skinDict["in_target_window"] as? Bool) ?? true
+        )
+        return AgentScopesMetrics(
+            highlightClipPct: (dict["highlight_clip_pct"] as? Double) ?? 0.2,
+            shadowClipPct: (dict["shadow_clip_pct"] as? Double) ?? 0.2,
+            oversatPct: (dict["oversat_pct"] as? Double) ?? 0.2,
+            lumaMean: (dict["luma_mean"] as? Double) ?? 0.5,
+            dynamicSpread: 0.6,
+            meanSatPct: 30.0,
+            p95SatPct: 55.0,
+            castHint: "balanced",
+            skinAnchor: skin,
+            histogramBins: []
+        )
+    }
+
+    @MainActor
+    static func testEditorModelAgentTakeoverUndoBaselineAndIpc() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-agent-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let photo = root.appendingPathComponent("scene.png")
+        try makeRichFixturePNG(at: photo)
+
+        let model = EditorModel(
+            lookDirectory: root.appendingPathComponent("Looks"),
+            editDirectory: root.appendingPathComponent("Edits"),
+            batchDirectory: root.appendingPathComponent("Batch"),
+            presetDirectory: root.appendingPathComponent("Presets")
+        )
+        model.open(photo)
+        let settled = await waitUntil(20.0) { !model.busy && model.result != nil }
+        check(settled, "EditorModel opens and renders fixture (busy=\(model.busy), result=\(model.result != nil), error=\(model.error ?? "nil"))")
+
+        _ = model.pinInspectionAnchor(atOutputPoint: CGPoint(x: 0.25, y: 0.5))
+        _ = model.pinInspectionAnchor(atOutputPoint: CGPoint(x: 0.75, y: 0.25))
+        check(model.collectAgentRegionAnchors().count == 2, "collects InspectionAnchor probes")
+
+        let maskLayer = LocalMaskLayer(
+            id: "mask-1",
+            name: "Subject Radial",
+            enabled: true,
+            inverted: false,
+            components: [
+                LocalMaskComponent(
+                    id: "comp-1",
+                    op: .add,
+                    payload: .radial(LocalMaskRadial(center: .init(x: 0.25, y: 0.5), radiusX: 0.35, radiusY: 0.35, rotationDeg: 0, feather: 50))
+                )
+            ],
+            adjustments: LocalMaskAdjustments(exposureEv: 0.45)
+        )
+        let maskStack = LocalMaskStackSettings(layers: [maskLayer])
+        let maskJSONObj = try JSONSerialization.jsonObject(with: JSONEncoder().encode(maskStack))
+        let maskJSONVal = JSONValue.from(foundation: maskJSONObj)!
+
+        let mockVlm = MockScriptedVlmClient(turns: [
+            AgentVlmPlannerResponse(
+                stepSummary: "Lift shadows + subject radial",
+                reasoning: "Recover underexposed face and lift subject locally",
+                changes: [
+                    "light.exposure": .number(0.65),
+                    "light.shadows": .number(24.0),
+                    "local.masks": maskJSONVal,
+                ],
+                done: true
+            )
+        ])
+
+        let proposal = try await model.runDarkroomAssistant(prompt: "Brighten portrait subject", vlmClient: mockVlm)
+        check(model.agentController.isAssistantPreviewActive, "Zero-write live preview activates without saving")
+        check(abs(model.settings.exposure - 0.0) < 1e-6, "Zero-write preview does not mutate committed model.settings")
+        check(model.editSnapshots.isEmpty, "Zero-write preview creates 0 snapshots before Apply")
+
+        model.toggleAssistantZeroWritePreview(proposal, enabled: false)
+        check(!model.agentController.isAssistantPreviewActive, "Zero-write preview toggles off cleanly")
+        model.toggleAssistantZeroWritePreview(proposal, enabled: true)
+
+        let baseline = try model.applyDarkroomProposal(proposal)
+        check(abs(model.settings.exposure - 0.65) < 1e-6, "Apply commits exposure delta")
+        check(model.settings.localMaskSettings.layers.count == 1, "Apply commits Mask Stack v1")
+        check(model.editSnapshots.contains(where: { $0.snapshotID == baseline.snapshotID }), "Pre-session baseline snapshot created")
+
+        let provenance = try model.editStore?.provenance(for: photo)
+        check(provenance?.sourceKind == .agentAssistant, "Provenance records agent_assistant")
+
+        let preset = try model.saveDarkroomProposalAsPreset(proposal, name: "Agent Portrait Lift")
+        check(preset.name == "Agent Portrait Lift", "Saves Darkroom Assistant proposal as reusable preset")
+
+        model.undoAdjustment()
+        check(abs(model.settings.exposure - 0.0) < 1e-6 && model.settings.localMaskSettings.layers.isEmpty,
+              "Single-step atomic Undo reverts exposure + Mask Stack v1")
+
+        let shortIPC = URL(fileURLWithPath: "/tmp/rl-mac-ipc-\(getpid())", isDirectory: true)
+        try FileManager.default.createDirectory(at: shortIPC, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: shortIPC) }
+
+        model.startAgentIpcServerIfNeeded(directoryURL: shortIPC, windowID: "custom-win-99")
+        defer { model.stopAgentIpcServer() }
+        guard let server = model.agentIpcServer else {
+            check(false, "IPC server started")
+            return
+        }
+        check(model.agentController.windowID == "custom-win-99", "startAgentIpcServerIfNeeded honors passed windowID")
+
+        model.agentController.settingsStore.offlineOnly = true
+        model.agentController.settingsStore.providerKind = .openAICompatible
+        model.agentController.settingsStore.endpointURL = "https://api.openai.com/v1"
+        model.agentController.settingsStore.cloudUploadConsentGranted = false
+        var offlineFailedBeforeConsent = false
+        do {
+            _ = try await model.runDarkroomAssistant(prompt: "Cloud blocked test")
+        } catch AgentVlmClientError.offlineBlocked {
+            offlineFailedBeforeConsent = true
+        } catch {}
+        check(offlineFailedBeforeConsent && model.agentController.pendingCloudUploadConsent == nil,
+              "offlineOnly fails precondition before triggering cloud consent modal")
+        model.agentController.settingsStore.endpointURL = "http://127.0.0.1:11434/v1"
+
+        let discAttrs = try FileManager.default.attributesOfItem(atPath: server.discoveryURL.path)
+        let sockAttrs = try FileManager.default.attributesOfItem(atPath: server.socketURL.path)
+        check((discAttrs[.posixPermissions] as? Int) == 0o600, "Discovery file has 0600 permissions")
+        check((sockAttrs[.posixPermissions] as? Int) == 0o600, "UDS socket has 0600 permissions")
+
+        model.agentController.settingsStore.ipcTakeoverEnabled = false
+        let deniedReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 1, "method": "get_state",
+            "params": ["_auth": ["token": server.bearerToken], "window_id": "custom-win-99"],
+        ])
+        let deniedResp = try JSONSerialization.jsonObject(with: await server.processJSONLine(deniedReq)) as! [String: Any]
+        check(((deniedResp["error"] as? [String: Any])?["code"] as? Int) == -32011, "IPC returns permission_denied when disabled")
+        model.agentController.settingsStore.ipcTakeoverEnabled = true
+
+        model.agentController.autoTakeoverDecisionForTesting = false
+        let revokeReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 2, "method": "apply_edits",
+            "params": [
+                "_auth": ["token": server.bearerToken],
+                "session_id": "sess-denied",
+                "changes": ["light.exposure": 0.4],
+                "provenance": ["source_kind": "agent_mcp", "source_note": "Test deny"],
+            ],
+        ])
+        let revokeResp = try JSONSerialization.jsonObject(with: await server.processJSONLine(revokeReq)) as! [String: Any]
+        check(((revokeResp["error"] as? [String: Any])?["code"] as? Int) == -32010, "First takeover Deny returns user_revoked (-32010)")
+
+        let stateReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 21, "method": "get_state",
+            "params": ["_auth": ["token": server.bearerToken], "window_id": "custom-win-99"],
+        ])
+        let stateResp = try JSONSerialization.jsonObject(with: await server.processJSONLine(stateReq)) as! [String: Any]
+        let stateResult = stateResp["result"] as? [String: Any]
+        check(stateResult?["rendition"] as? String != nil && (stateResult?["state_ui"] as? [String: Any]) != nil,
+              "get_state returns rendition and state_ui")
+
+        let scopesReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 22, "method": "get_scopes",
+            "params": ["_auth": ["token": server.bearerToken], "window_id": "custom-win-99"],
+        ])
+        let scopesResp = try JSONSerialization.jsonObject(with: await server.processJSONLine(scopesReq)) as! [String: Any]
+        let skinAnchor = (scopesResp["result"] as? [String: Any])?["skin_anchor"] as? [String: Any]
+        check(skinAnchor != nil && skinAnchor!.keys.contains("saturation_pct") && skinAnchor!.keys.contains("lightness_pct"),
+              "get_scopes skin_anchor includes saturation_pct & lightness_pct")
+
+        let explicitAnchorReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 221, "method": "get_scopes",
+            "params": [
+                "_auth": ["token": server.bearerToken],
+                "window_id": "custom-win-99",
+                "anchors": [
+                    ["id": "sky_explicit", "norm_x": 0.75, "norm_y": 0.25, "kind": "skin"],
+                ],
+            ],
+        ])
+        let explicitAnchorResp = try JSONSerialization.jsonObject(with: await server.processJSONLine(explicitAnchorReq)) as! [String: Any]
+        let explicitSkin = ((explicitAnchorResp["result"] as? [String: Any])?["skin_anchor"] as? [String: Any])
+        check(explicitSkin?["source"] as? String == "explicit_anchor" && (explicitSkin?["anchor_index"] as? Int) == 0,
+              "get_scopes honors request anchors and returns explicit_anchor on macOS (got \(String(describing: explicitSkin)))")
+
+        let previewReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 23, "method": "render_preview",
+            "params": [
+                "_auth": ["token": server.bearerToken],
+                "window_id": "custom-win-99",
+                "max_edge_px": 128,
+                "adjustments_override": [
+                    "units": "ui",
+                    "changes": ["light.exposure": 0.3],
+                    "mask_stack": [[
+                        "id": "ov-m1", "name": "Preview Radial", "kind": "radial", "enabled": true,
+                        "adjustments": ["light.exposure": 0.25],
+                    ]],
+                ],
+            ],
+        ])
+        let previewResp = try JSONSerialization.jsonObject(with: await server.processJSONLine(previewReq)) as! [String: Any]
+        let previewResult = previewResp["result"] as? [String: Any]
+        check(((previewResult?["width"] as? Int) ?? 999) <= 128 && ((previewResult?["height"] as? Int) ?? 999) <= 128,
+              "render_preview respects max_edge_px")
+
+        model.agentController.autoTakeoverDecisionForTesting = true
+        let allowReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 3, "method": "apply_edits",
+            "params": [
+                "_auth": ["token": server.bearerToken],
+                "mode": "diff",
+                "changes": ["light.exposure": 0.9, "light.highlights": -25.0],
+                "mask_stack": [[
+                    "id": "ipc-m1", "name": "IPC Radial", "kind": "radial", "enabled": true,
+                    "adjustments": ["light.exposure": 0.2],
+                ]],
+                "provenance": ["source_kind": "agent_mcp", "source_note": "IPC highlight recovery"],
+            ],
+        ])
+        let allowResp = try JSONSerialization.jsonObject(with: await server.processJSONLine(allowReq)) as! [String: Any]
+        let allowResult = allowResp["result"] as? [String: Any]
+        check(allowResult?["applied"] as? Bool == true && (allowResult?["session_id"] as? String)?.isEmpty == false,
+              "IPC apply_edits succeeds with omitted session_id + top-level mask_stack")
+        check(model.settings.localMaskSettings.layers.contains(where: { $0.id == "ipc-m1" }),
+              "IPC top-level mask_stack applied to settings")
+        check(model.isAgentTakeoverLocked && model.isExternalTakeoverActive, "Window controls lock during active external takeover")
+        check(!model.canApplySettings && !model.canExport && !model.canUndoAdjustment && !model.canRedoAdjustment && !model.canResetAllAdjustments && !model.canAutoExposure,
+              "canApplySettings, canExport, undo/redo, reset, and auto-exposure lock during takeover")
+
+        model.open(photo)
+        check(model.isAgentTakeoverLocked, "open(_:) is ignored during takeover")
+        var assistantBlocked = false
+        do {
+            _ = try await model.runDarkroomAssistant(prompt: "Should fail during external takeover", vlmClient: mockVlm)
+        } catch let err as AgentRpcError where err.code == .busy {
+            assistantBlocked = true
+        }
+        check(assistantBlocked, "runDarkroomAssistant blocked with session_busy during external takeover")
+
+        model.agentController.stopActiveTakeover()
+        check(!model.isAgentTakeoverLocked, "Stop Takeover immediately unlocks controls")
+        check(model.agentController.recentAgentEditBanner != nil, "Recent Agent Edit Banner shown after Stop/Release")
+
+        let activeSessionID = (allowResult?["session_id"] as? String) ?? "sess-allowed"
+        let afterStopReq = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 4, "method": "apply_edits",
+            "params": [
+                "_auth": ["token": server.bearerToken],
+                "session_id": activeSessionID,
+                "changes": ["light.exposure": 0.2],
+                "provenance": ["source_kind": "agent_mcp", "source_note": "Should be revoked"],
+            ],
+        ])
+        let afterStopResp = try JSONSerialization.jsonObject(with: await server.processJSONLine(afterStopReq)) as! [String: Any]
+        check(((afterStopResp["error"] as? [String: Any])?["code"] as? Int) == -32010, "Revoked session returns user_revoked (-32010)")
+
+        check(model.restoreBeforeAgentEdit(), "Restore before agent edit succeeds")
+        check(abs(model.settings.exposure - 0.0) < 1e-6, "Restore before agent edit restores baseline exposure")
+    }
+}

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Render the fixed external atmosphere set; measurements do not replace visual review."""
 import argparse
 import hashlib
 import io
@@ -108,7 +107,6 @@ def main():
                     "black_fraction": float(np.mean(np.max(values, axis=2) <= 1)),
                     "white_fraction": float(np.mean(np.min(values, axis=2) >= 254)),
                     "luma_horizontal_difference_std": gradient_std})
-                # 100% 中央裁切不缩放，保留细纹/噪声，而非放大缩略图。
                 w, h = min(360, view.width), min(300, view.height)
                 left, top = (view.width - w) // 2, (view.height - h) // 2
                 crops.append(view.crop((left, top, left + w, top + h)))

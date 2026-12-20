@@ -6,9 +6,7 @@ import PhotosUI
 import SwiftUI
 
 extension RawEditorViewModel {
-    /// 开源构建没有 Analog 引擎，前台不暴露物理柔光镜/胶片显影（数据保持原样）。
     var adjustmentAnalogAvailable: Bool { Self.analogAvailabilityOverride ?? AnalogBridge.isAvailable }
-    /// 仅测试用：模拟“已注册 Analog 引擎”的宿主。
     static var analogAvailabilityOverride: Bool?
 
     func adjustmentTransferFields(for settings: RawSettings) -> Set<AdjustmentTransferField> {
@@ -214,8 +212,6 @@ extension RawEditorViewModel {
     func applyAdjustmentPaste(_ operation: IOSPreparedAdjustmentTransfer, skipping: Set<String>) -> [IOSAdjustmentTransferOutcome] {
         let results = adjustmentSession?.apply(operation, skipping: skipping) ?? []
         acceptAdjustmentOutcomes(results)
-        // Q3/Q4：忽略键与处理版本沿用按实际应用结果过滤后呈现：Sheet 路径由粘贴 Sheet 展示，
-        // 快捷预设路径由根视图非阻塞横幅展示（不再经模态 Alert，避免被 Sheet 吞掉或阻塞）。
         transferResultNotices = operation.effectiveNotices(results).map { L10n.text($0.promptKey) }
         if operation.action == .synchronize {
             batchSelection.selection.recordSynchronization(operation.id, changed: results.contains { $0.status == .applied })
@@ -227,7 +223,6 @@ extension RawEditorViewModel {
         let identity = try PhotoIdentity.fallback(for: source.url, resourceIdentifier: item.itemIdentifier)
         guard !source.isRaw, let store = editPersistence else { return identity }
         return await store.resolvingLegacyContent(for: identity) {
-            // 旧入口使用 .current 的 ImagePhotoFile，字节可能与 PhotoKit 原容器不同。
             guard let legacy = try? await PhotoImportFile.loadSource(using: {
                 guard let image = try await item.loadTransferable(type: ImagePhotoFile.self) else {
                     throw PhotoImportError.loadFailed

@@ -148,9 +148,6 @@ def _v5_guidance_recipe(
     }
 
 
-# ============================================================================
-# T3-01: F01 x F10 — basicToneFieldCache_ EV drag + GPU guidance/chromaDenoise
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -275,9 +272,6 @@ def test_t3_01(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-02: F01 x F17 — 60-frame EV/WB drag via binary param channel
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -354,9 +348,6 @@ def test_t3_02(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-03: F01 x F03 — Mac EditorModel EV drag with clipping overlay OFF vs ON
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -455,9 +446,6 @@ def test_t3_03(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-04: F02 x F13 — Android HDR GPU pipeline + direct Bitmap/HardwareBuffer output
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -494,7 +482,7 @@ def test_t3_04(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
 
     jni_cpp = (e2e_config.effective_repo_root / "RawLabAndroid/app/src/main/cpp/jni_hdr_display.cpp").read_text(encoding="utf-8")
     hdr_native_kt = (e2e_config.effective_repo_root / "RawLabAndroid/app/src/main/java/com/rawlab/android/engine/HDRNative.kt").read_text(encoding="utf-8")
-    hdr_render_cpp = (e2e_config.effective_repo_root / "lutools/src/core/hdr_rendering.cpp").read_text(encoding="utf-8")
+    hdr_render_cpp = (e2e_config.effective_repo_root / "lutools/src/pipeline/hdr/hdr_rendering.cpp").read_text(encoding="utf-8")
 
     has_direct_native = (
         ("AndroidBitmap_lockPixels" in jni_cpp or "AHardwareBuffer_lock" in jni_cpp)
@@ -504,7 +492,7 @@ def test_t3_04(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
         "fun displayRows(hdr: FloatArray" in hdr_native_kt and "fun hdrPlane(): FloatArray" in hdr_native_kt
     )
     has_gles_hdr = ("gles" in hdr_render_cpp.lower() and "gpu" in hdr_render_cpp.lower()) or bool(
-        list((e2e_config.effective_repo_root / "lutools/src/gpu").glob("*hdr*"))
+        list((e2e_config.effective_repo_root / "lutools/src/backends/gpu/gles").glob("*hdr*"))
     )
 
     phase.record_metrics(
@@ -527,9 +515,6 @@ def test_t3_04(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-05: F04 x F10 — CLI Auto + MCP persistent worker with chromaDenoise + clarity + dehaze
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -591,9 +576,6 @@ def test_t3_05(e2e_config, cli_driver, cabi_driver, mcp_driver_factory, oracle, 
     )
 
 
-# ============================================================================
-# T3-06: F04 x F15 — MCP --enable-gui-sync persistent worker + unified persistence
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -668,9 +650,6 @@ def test_t3_06(e2e_config, mcp_driver_factory, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-07: F05 x F09 — C5 wavelet parallel tiles across 4 concurrent photos under global pool
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -732,7 +711,7 @@ def test_t3_07(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
     has_pool = any(
         (e2e_config.effective_repo_root / rel).is_file()
         for rel in (
-            "lutools/src/core/cpu_executor.h",
+            "lutools/src/base/cpu_executor.h",
             "lutools/src/core/thread_pool.h",
             "lutools/src/core/global_thread_pool.h",
         )
@@ -759,9 +738,6 @@ def test_t3_07(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
     )
 
 
-# ============================================================================
-# T3-08: F05 x F13 — C5 6-level wavelet compute shaders (Force) vs CPU parallel C5
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -828,9 +804,6 @@ def test_t3_08(e2e_config, cabi_driver, oracle, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-09: F06 x F07 — Strip-mined CPU chain + ToneCurve 1D LUT + Highway + lensfun SIMD
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -893,9 +866,6 @@ def test_t3_09(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
     assert cmp.rmse_u8 <= 0.5
 
 
-# ============================================================================
-# T3-10: F06 x F12 — GPU end-of-pipeline geometry + sharpen + dither vs CPU strip-mined chain
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -969,9 +939,6 @@ def test_t3_10(e2e_config, cabi_driver, oracle, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-11: F07 x F13 — HDR GPU pipeline + libultrahdr Display P3 / BT.2100 GainMap JPEG export
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1033,9 +1000,6 @@ def test_t3_11(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
     )
 
 
-# ============================================================================
-# T3-12: F08 x F09 — Concurrent rendered_dng + bsh_diagnostics + JXL-DNG under global pool
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1083,12 +1047,12 @@ def test_t3_12(e2e_config, cli_driver, cabi_driver, e2e_tmp, phase) -> None:
     has_pool = any(
         (e2e_config.effective_repo_root / rel).is_file()
         for rel in (
-            "lutools/src/core/cpu_executor.h",
+            "lutools/src/base/cpu_executor.h",
             "lutools/src/core/thread_pool.h",
             "lutools/src/core/global_thread_pool.h",
         )
     )
-    bsh_cpp = (e2e_config.effective_repo_root / "lutools/src/core/bsh_diagnostics.cpp").read_text(encoding="utf-8", errors="replace")
+    bsh_cpp = (e2e_config.effective_repo_root / "lutools/src/domain/recipe/bsh_diagnostics.cpp").read_text(encoding="utf-8", errors="replace")
     bsh_parallel = "parallel" in bsh_cpp.lower() or "thread" in bsh_cpp.lower()
 
     phase.record_metrics(
@@ -1111,9 +1075,6 @@ def test_t3_12(e2e_config, cli_driver, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-13: F08 x F14 — Camera RAW HDR AI single demosaic + lock-free parallel hdr_rendering
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1143,10 +1104,10 @@ def test_t3_13(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     repo = e2e_config.effective_repo_root
     ai_srcs = "\n".join(
         (repo / rel).read_text(encoding="utf-8", errors="replace")
-        for rel in ("lutools/src/ai/dualdn_runtime.cpp", "lutools/src/ai/onnx_graph.cpp", "lutools/src/ai/network_graph.cpp")
+        for rel in ("lutools/src/backends/ai/dualdn_runtime.cpp", "lutools/src/backends/ai/onnx_graph.cpp", "lutools/src/backends/ai/network_graph.cpp")
         if (repo / rel).is_file()
     )
-    hdr_rend_cpp = (repo / "lutools/src/core/hdr_rendering.cpp").read_text(encoding="utf-8", errors="replace")
+    hdr_rend_cpp = (repo / "lutools/src/pipeline/hdr/hdr_rendering.cpp").read_text(encoding="utf-8", errors="replace")
     has_double_buf_ai = (
         "RgbSlotStage" in ai_srcs
         or "IoBinding" in ai_srcs
@@ -1172,9 +1133,6 @@ def test_t3_13(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-14: F10 x F11 — Metal rawCache_ BytesNoCopy + .metallib + GPU guidance/chromaDenoise
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1206,8 +1164,8 @@ def test_t3_14(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
         "render-sdr",
         ["--input", str(arw), "--width", "4672", "--height", "7008", "--gpu", "force", "--chroma-mode", "2", "--check-fast-gpu", "--edit-json-file", str(rec_path)],
     )
-    gpu_dir = e2e_config.effective_repo_root / "lutools/src/gpu"
-    metal_mm = (gpu_dir / "metal_photo.mm").read_text(encoding="utf-8", errors="replace")
+    gpu_dir = e2e_config.effective_repo_root / "lutools/src/backends/gpu/metal"
+    metal_mm = (gpu_dir / "metal_photo_resident.mm").read_text(encoding="utf-8", errors="replace")
     metal_gpu_text = "\n".join(
         p.read_text(encoding="utf-8", errors="replace")
         for pat in ("metal*.mm", "metal*.h", "metal*.cpp")
@@ -1229,7 +1187,7 @@ def test_t3_14(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
 
     def _check() -> None:
         assert fast_supported is True
-        assert uses_nocopy, "metal_photo.mm does not use newBufferWithBytesNoCopy:"
+        assert uses_nocopy, "metal_photo_resident.mm does not use newBufferWithBytesNoCopy:"
         assert has_metallib, "Precompiled .metallib not yet wired"
 
     phase.strict_gate(
@@ -1239,9 +1197,6 @@ def test_t3_14(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-15: F11 x F12 — Metal rawCache_ zero-copy + GPU geometry/crop/sharpen/dither
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1285,7 +1240,7 @@ def test_t3_15(e2e_config, cabi_driver, oracle, e2e_tmp, phase) -> None:
 
     r_force = cabi_driver.run("render-sdr", ["--input", str(arw), "--gpu", "force", "--preview-edge", "512", "--edit-json-file", str(recipe)])
     fast_q = cabi_driver.run("render-sdr", ["--input", str(arw), "--gpu", "force", "--check-fast-gpu", "--edit-json-file", str(recipe)])
-    metal_mm = (e2e_config.effective_repo_root / "lutools/src/gpu/metal_photo.mm").read_text(encoding="utf-8", errors="replace")
+    metal_mm = (e2e_config.effective_repo_root / "lutools/src/backends/gpu/metal/metal_photo_resident.mm").read_text(encoding="utf-8", errors="replace")
     uses_nocopy = "newBufferWithBytesNoCopy" in metal_mm
     fast_supported = bool(fast_q.data.get("fast_full_res_gpu_supported"))
 
@@ -1310,9 +1265,6 @@ def test_t3_15(e2e_config, cabi_driver, oracle, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-16: F11 x F18 — Metal fullResident -> IOSurface + CAMetalLayer + metal_stats GPU histogram
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1330,14 +1282,14 @@ def test_t3_16(e2e_config, mac_probe, phase) -> None:
     repo = e2e_config.effective_repo_root
     apple_sources = [
         *list((repo / "RawLabMac/Sources").rglob("*.swift")),
-        *list((repo / "Shared/Native").rglob("*.swift")),
+        *list((repo / "Shared/RawLabAppleUI").rglob("*.swift")),
     ]
     mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
     cabi_hdr = (repo / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")
-    metal_mm = (repo / "lutools/src/gpu/metal_photo.mm").read_text(encoding="utf-8", errors="replace")
+    metal_mm = (repo / "lutools/src/backends/gpu/metal/metal_photo_resident.mm").read_text(encoding="utf-8", errors="replace")
 
     has_iosurface = ("IOSurface" in mac_sources) and ("CAMetalLayer" in mac_sources or "MTKView" in mac_sources)
-    has_gpu_hist = ("sony2fuji_session_render_surface" in cabi_hdr) and (repo / "lutools/src/gpu/metal_stats.mm").is_file()
+    has_gpu_hist = ("sony2fuji_session_render_surface" in cabi_hdr) and (repo / "lutools/src/backends/gpu/metal/metal_stats.mm").is_file()
     uses_nocopy = "newBufferWithBytesNoCopy" in metal_mm
 
     phase.record_metrics(
@@ -1358,9 +1310,6 @@ def test_t3_16(e2e_config, mac_probe, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-17: F12 x F18 — Mac 1:1 ViewportTileCache + active crop/straighten/perspective
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1394,9 +1343,6 @@ def test_t3_17(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
     tile_res, tile_data = mac_probe.run("tile-cache")
     assert pyr.ok and roi_auto.ok and tile_res.ok and tile_data.get("ok")
 
-    # Per PR #766 contract, ViewportROI + active geometry runs applyGeometryROI on CPU under Auto;
-    # verify GPU Force with active geometry on full-frame SDR returns metal/d3d11, while ViewportROI
-    # under Auto + ViewportTileCache + sony2fuji_pyramid_tiles succeeds.
     geo_force = cabi_driver.run(
         "render-sdr",
         ["--input", str(dng), "--gpu", "force", "--edit-json-file", str(geo_recipe)],
@@ -1404,7 +1350,7 @@ def test_t3_17(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
     repo = e2e_config.effective_repo_root
     apple_sources = [
         *list((repo / "RawLabMac/Sources").rglob("*.swift")),
-        *list((repo / "Shared/Native").rglob("*.swift")),
+        *list((repo / "Shared/RawLabAppleUI").rglob("*.swift")),
     ]
     mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
     uses_tile_cache = "ViewportTileCache" in mac_sources and "sony2fuji_pyramid_tiles" in mac_sources
@@ -1421,7 +1367,7 @@ def test_t3_17(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
         assert geo_force.ok and geo_force.data.get("backend") in ("metal", "d3d11"), geo_force.data
         assert roi_auto.ok and roi_auto.data.get("roi_active") is True, roi_auto.data
         assert uses_tile_cache, (
-            "Mac 1:1 inspection (RawLabMac/Sources + Shared/Native) does not wire ViewportTileCache + sony2fuji_pyramid_tiles"
+            "Mac 1:1 inspection (RawLabMac/Sources + Shared/RawLabAppleUI) does not wire ViewportTileCache + sony2fuji_pyramid_tiles"
         )
 
     phase.strict_gate(
@@ -1431,9 +1377,6 @@ def test_t3_17(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-18: F13 x F14 — Camera RAW HDR AI (isp.onnx GPU + DualDn) into HDR GPU pipeline
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1465,7 +1408,7 @@ def test_t3_18(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     repo = e2e_config.effective_repo_root
     ai_srcs = "\n".join(
         (repo / rel).read_text(encoding="utf-8", errors="replace")
-        for rel in ("lutools/src/ai/dualdn_runtime.cpp", "lutools/src/ai/onnx_graph.cpp")
+        for rel in ("lutools/src/backends/ai/dualdn_runtime.cpp", "lutools/src/backends/ai/onnx_graph.cpp")
         if (repo / rel).is_file()
     )
     has_hw_gpu_ai = (
@@ -1497,9 +1440,6 @@ def test_t3_18(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-19: F14 x F19 — 3-stage batch export over 4 RAWs with AI DualDn enabled
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1532,8 +1472,6 @@ def test_t3_19(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
         model_dir = e2e_config.sample_ai_model_dir()
         ai_cache_dir = e2e_config.tmp_root / "ai_cache_mac_batch"
         ai_args = ["--ai-denoise", "--ai-model-dir", str(model_dir), "--ai-cache-dir", str(ai_cache_dir)]
-        # Pre-warm DualDn disk cache per input so serial vs 3-stage pipeline comparison measures
-        # overlapped AI-RAW demosaic + Metal + encode without exceeding single-call cold CoreML budgets.
         for idx, pi in enumerate(input_paths):
             w_res, w_data = mac_probe.run(
                 "batch-export",
@@ -1559,7 +1497,7 @@ def test_t3_19(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
     repo = e2e_config.effective_repo_root
     ai_srcs = "\n".join(
         (repo / rel).read_text(encoding="utf-8", errors="replace")
-        for rel in ("lutools/src/ai/dualdn_runtime.cpp", "lutools/src/ai/onnx_graph.cpp", "lutools/src/ai/network_graph.cpp")
+        for rel in ("lutools/src/backends/ai/dualdn_runtime.cpp", "lutools/src/backends/ai/onnx_graph.cpp", "lutools/src/backends/ai/network_graph.cpp")
         if (repo / rel).is_file()
     )
     has_double_buf = (
@@ -1591,9 +1529,6 @@ def test_t3_19(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-20: F15 x F16 — Legacy 3-format persistence migration + reconciled AdjustmentTransfer round-trip
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1623,7 +1558,6 @@ def test_t3_20(e2e_config, cli_driver, cabi_driver, client_runners, e2e_tmp, pha
     tr_res = cli_driver.print_transfer(tr_recipe)
     assert tr_res.ok and tr_res.envelope is not None
 
-    # Seed Mac camelCase, Windows PascalCase, and Android edits.properties
     mac_dir = e2e_tmp / "mac_store"
     win_dir = e2e_tmp / "win_store"
     and_dir = e2e_tmp / "and_store"
@@ -1729,9 +1663,6 @@ def test_t3_20(e2e_config, cli_driver, cabi_driver, client_runners, e2e_tmp, pha
     )
 
 
-# ============================================================================
-# T3-21: F15 x F19 — 3-stage batch export updating journal + 1000-photo unified store under lock
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1764,7 +1695,6 @@ def test_t3_21(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
         e2e_tmp / "req_1k.json",
         {"data_dir": str(data_dir), "photo_path": str(photo_0), "is_raster": False, "adjustments": {"exposure": 0.35}},
     )
-    # Complete one-time legacy JSON->SQLite migration before measuring concurrent steady-state O(1) writes.
     warm_store = cabi_driver.run("gui-store", ["--input-json", str(req_file), "--repeats", "1"])
     assert warm_store.ok, warm_store.data
 
@@ -1813,9 +1743,6 @@ def test_t3_21(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-22: F16 x F17 — Reconciled adjustment-fields-v1.json mapped through unified session + binary params
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1865,9 +1792,6 @@ def test_t3_22(e2e_config, cabi_driver, client_runners, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-23: F18 x F20 — Mac @Observable EditorModel driving IOSurface + CAMetalLayer + GPU histogram
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1884,12 +1808,12 @@ def test_t3_23(e2e_config, mac_probe, phase) -> None:
     repo = e2e_config.effective_repo_root
     apple_sources = [
         *list((repo / "RawLabMac/Sources").rglob("*.swift")),
-        *list((repo / "Shared/Native").rglob("*.swift")),
+        *list((repo / "Shared/RawLabAppleUI").rglob("*.swift")),
     ]
     mac_sources = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in apple_sources)
     cabi_hdr = (repo / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")
     has_iosurface = ("IOSurface" in mac_sources) and ("CAMetalLayer" in mac_sources or "MTKView" in mac_sources)
-    has_gpu_hist = ("sony2fuji_session_render_surface" in cabi_hdr) and (repo / "lutools/src/gpu/metal_stats.mm").is_file()
+    has_gpu_hist = ("sony2fuji_session_render_surface" in cabi_hdr) and (repo / "lutools/src/backends/gpu/metal/metal_stats.mm").is_file()
 
     phase.record_metrics(
         is_observable=obs_data.get("is_observable"),
@@ -1914,9 +1838,6 @@ def test_t3_23(e2e_config, mac_probe, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-24: F19 x F20 — Windows decomposed MainWindow/Batch controller + 3-stage BatchRunner
-# ============================================================================
 
 
 @pytest.mark.tier3

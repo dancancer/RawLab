@@ -15,7 +15,6 @@ internal class HDRSourceLease(val image: NativeHDRImage, private val release: ()
     override fun close() {if(closed.compareAndSet(false,true))release()}
 }
 
-/** 一个进程共享 source-only 预算；lease 保护正在渲染的不可变双图。 */
 internal object HDRSourceCache {
     private const val BUDGET=128L*1024*1024
     private class Entry(val path: String, val fingerprint: ByteArray, val cameraStamp: HDRSourceInfo.CameraStamp?,

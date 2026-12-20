@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-"""Build deterministic platform archives for DualDn model packages.
-
-The archive description is trusted: it is built alongside the archive and ships inside the signed app.
-The archive bytes are untrusted. Both native downloaders must mirror these rules:
-1. Check archive size, then SHA-256, against the description before decompressing or parsing anything;
-   stop immediately on either mismatch.
-2. After that check, this builder verifies the content as a publish-time self-check and defence in depth.
-3. Clients extract only described members as regular files and directories with safe permissions of
-   their own, ignoring archive modes and owners, into a staging directory. Core package validation is
-   the final gate.
-"""
 from __future__ import annotations
 
 import argparse
@@ -43,8 +32,6 @@ ASSETS_RELEASE_URL_PREFIX = "https://github.com/dancancer/RawLab/releases/downlo
 LICENSE_FILES = ("DualDn-LICENSE.txt", "Restormer-LICENSE.txt")
 V2_PROTOCOL = "rawlab-ai-denoise-v2"
 V2_LICENSE_FILES = ("Ansel-LICENSE.txt", "DualDn-LICENSE.txt", "NAFNet-LICENSE.txt")
-# 平台包完整性是发布规则，不是核心协议：核心把 Core ML 和通用 RGB 模型当作可选项，
-# 缺了它们的包能通过核心校验，却不能在对应平台上运行 AI 降噪。
 ONNX_FILES = ("raw.onnx", "isp.onnx", "rgb.onnx", "blind_rgb.onnx")
 COREML_BUNDLES = ("raw.mlmodelc", "rgb.mlmodelc", "blind_rgb.mlmodelc")
 V2_ONNX_FILES = (
@@ -109,7 +96,6 @@ def _read_manifest(root: Path) -> dict:
 
 
 def _manifest_file_records(manifest: dict) -> dict[str, tuple[int, str]]:
-    """Collect file records without interpreting model protocol fields."""
     records: dict[str, tuple[int, str]] = {}
 
     def add(path: object, record: dict, prefix: str = "") -> None:
@@ -438,8 +424,6 @@ def create_model_archive(tree: Path | str, archive_path: Path | str) -> Path:
 
 
 class _SingleGzipReader:
-    """Streaming reader that checks one gzip member and its trailer."""
-
     def __init__(self, source, max_output_bytes: int | None) -> None:
         self.source, self.max_output_bytes = source, max_output_bytes
         self.decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)

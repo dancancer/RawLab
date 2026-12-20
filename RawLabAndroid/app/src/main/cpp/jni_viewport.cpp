@@ -34,7 +34,7 @@ jdoubleArray packTilesToDoubleArray(JNIEnv* env, const std::vector<sony2fuji_pyr
     return env->ExceptionCheck() ? nullptr : out;
 }
 
-} // namespace
+}
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_rawlab_android_engine_NativeProcessor_nativeSupportsFastFullResGpu(

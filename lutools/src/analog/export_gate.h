@@ -16,4 +16,4 @@ int32_t maxUnlockedMajor() noexcept;
 int32_t checkDiffusionExport(uint32_t purpose, const DiffusionRecord& rec) noexcept;
 int32_t checkFilmExport(uint32_t purpose, const StockEntry& stock, bool usesAdvanced) noexcept;
 
-} // namespace rawlab::analog
+}

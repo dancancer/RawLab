@@ -1,4 +1,3 @@
-// 桌面更新的状态演示，不下载、校验或安装真实应用。
 const assert = require("node:assert/strict");
 async function reviewUpdate(browser, base) {
   const checks = [];
@@ -12,7 +11,6 @@ async function reviewUpdate(browser, base) {
       await page.goto(
         `${base}preview.html?platform=${platform}&scene=${scene}`,
       );
-      // 初始化完成后再读全局模型；load 返回不替代可操作画面的就绪条件。
       await page.locator(".native-app").waitFor({ state: "attached" });
     };
     const action = (id) => page.locator(`[data-action="${id}"]`).last().click();

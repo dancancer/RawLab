@@ -325,7 +325,6 @@ class X3fLegacyRepairTest {
             seedStore.save(legacyId, legacyBroken)
             seedStore.save(arwId, flagsBroken)
 
-            // Thumbnail edited-state helper does not mark flags-only normal X3F as edited, while keeping legacy X3F / non-X3F edited.
             assertFalse(com.rawlab.android.photo.EditedPhotoPreviewKey.isEdited(flagsBroken, PhotoInputKind.RAW, isX3f = true))
             assertTrue(com.rawlab.android.photo.EditedPhotoPreviewKey.isEdited(migrateBroken, PhotoInputKind.RAW, isX3f = true))
             assertTrue(com.rawlab.android.photo.EditedPhotoPreviewKey.isEdited(legacyBroken, PhotoInputKind.RAW, isX3f = true))
@@ -337,7 +336,6 @@ class X3fLegacyRepairTest {
                 com.rawlab.android.io.replaceFileAtomically(from, to)
             }
 
-            // First open writes repaired flags-only X3F once; second open does 0 writes.
             val repairedFlagsResult = store.repairLegacyNormalX3fOnOpen(flagsId, isX3f = true)
             assertTrue(repairedFlagsResult.repaired)
             assertNull(repairedFlagsResult.writeError)
@@ -349,12 +347,10 @@ class X3fLegacyRepairTest {
             assertEquals(repairedFlagsResult.state, reopenedFlagsResult.state)
             assertEquals(1, writes)
 
-            // Legacy X3F and non-X3F do 0 writes on open.
             assertEquals(legacyBroken, store.repairLegacyNormalX3fOnOpen(legacyId, isX3f = true).state.settings)
             assertEquals(flagsBroken, store.repairLegacyNormalX3fOnOpen(arwId, isX3f = false).state.settings)
             assertEquals(1, writes)
 
-            // Repaired v2 normal X3F commits processing migration and rollback restores repaired baseline.
             val repairedMigrate = store.repairLegacyNormalX3fOnOpen(migrateId, isX3f = true).state
             assertEquals(2, writes)
             assertFalse(repairedMigrate.settings!!.lens.enabled)
@@ -432,7 +428,6 @@ class X3fLegacyRepairTest {
             assertTrue(observedSettings.all { !it.lens.enabled })
             assertFalse("Opening X3F photo in editor must write repaired record back to EditStore", store.readState(x3fId, isX3f = false).settings!!.lens.enabled)
 
-            // recoverSource also repairs a broken normal X3F record on disk.
             store.save(x3fId, broken)
             val history = EditorAdjustmentHistory(store, validateSource = { {} })
             history.acceptSource(photo, null)
@@ -466,7 +461,6 @@ class X3fLegacyRepairTest {
                 }
             }
 
-            // 1) EditorRenderer Work.Import still succeeds with repaired settings in memory.
             val fakeEngine = object : EditorRenderer.RenderEngine {
                 override fun close() = Unit
                 override fun setGpuMode(mode: Int) = Unit
@@ -498,13 +492,11 @@ class X3fLegacyRepairTest {
             assertTrue("Disk still holds unrepaired record while writes fail",
                 EditStore(editDir).readState(x3fId, isX3f = false).settings!!.lens.enabled)
 
-            // 2) recoverSource also opens in memory with repaired settings without throwing.
             val history = EditorAdjustmentHistory(failingEditStore, validateSource = { {} })
             history.acceptSource(photo, null)
             val recovered = history.recoverSource(photo)
             assertFalse(recovered.settings!!.lens.enabled)
 
-            // 3) Later user edit once writes recover saves and persists the repaired settings to disk.
             failWrites = false
             val userEdited = recovered.settings!!.copy(exposure = 1.25f)
             val commitResult = history.commit(photo, userEdited)
@@ -536,7 +528,6 @@ class X3fLegacyRepairTest {
             )
             val quality = ProcessingMigrationQuality(0.002f, 0.01f, 0.004f, 0.003f, 8)
 
-            // Seed pre-existing migrated receipts whose original still has stale lens switches ON.
             val savedX3f = store.save(x3fId, staleV2)
             val savedArw = store.save(arwId, staleV2)
             val migratedX3f = store.commitProcessingMigration(savedX3f, migratedV3, quality)

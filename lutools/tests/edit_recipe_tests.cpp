@@ -160,7 +160,6 @@ void outputAndRoundTrip() {
 void legacyRequestParity() {
     const auto recipe = parse(document(R"({"mode":"scene","ev":0.75,"brightness":1.2})", R"(,"look":{"path":"film.cube"})", R"(,"jpeg_quality":98)"));
     const auto actual = recipe.toRequest();
-    // These are the legacy CLI's defaults and assignments, independent of toRequest.
     sony2fuji_request legacy{};
     legacy.version = SONY2FUJI_REQUEST_VERSION;
     legacy.struct_size = sizeof(legacy);
@@ -232,8 +231,6 @@ void completeEdits() {
     for (int version = 1; version <= 3; ++version)
         reject(replaceOnce(v4(R"(,"tone":{})"), "\"schema_version\":4", "\"schema_version\":" + std::to_string(version)),
                "old versions reject new controls", "edits.tone");
-    // profile_id 与 HDR 的 lens_profile 使用同一套约束：长度上限与控制字符。
-    // '\n' 是目录 id 的合成分隔符（maker/model/mount/crop factor），必须放行；其余控制字符拒绝。
     reject(v4(R"(,"lens_correction":{"profile_id":")" + std::string(1025, 'a') + R"("})"),
            "overlong lens profile id", "edits.lens_correction.profile_id");
     reject(v4(R"(,"lens_correction":{"profile_id":"a\u0001b"})"),
@@ -241,7 +238,6 @@ void completeEdits() {
     reject(v4(R"(,"lens_correction":{"profile_id":"a\rb"})"),
            "carriage return in lens profile id", "edits.lens_correction.profile_id");
     parse(v4(R"(,"lens_correction":{"profile_id":")" + std::string(1024, 'a') + R"("})"));
-    // 合成目录 id 必须能通过解析并往返，且解码值逐字保留分隔符（fixture lenses.xml 中匹配镜头的真实 id 形态）。
     const auto composite = parse(v4(R"(,"lens_correction":{"profile_id":"RawLab\nTest 24mm f/2.8\nRawLab Test\n1.000000"})"));
     check(composite.lensProfileId == "RawLab\nTest 24mm f/2.8\nRawLab Test\n1.000000",
           "composite catalog id parses with its newline separators intact");
@@ -250,7 +246,6 @@ void completeEdits() {
 }
 
 
-// HDR lens_profile 与 SDR profile_id 共用 validProfileId：'\n' 是目录 id 的分隔符必须放行，其余控制字符照旧拒绝。
 void hdrLensProfileBounds() {
     const auto parsed = parse(hdrDocument(R"("lens_distortion":true,"lens_profile":"RawLab\nTest 24mm f/2.8\nRawLab Test\n1.000000")"));
     check(parsed.hdr && parsed.hdr->lensProfile == "RawLab\nTest 24mm f/2.8\nRawLab Test\n1.000000",
@@ -392,7 +387,6 @@ void atmosphereCompatibility() {
 }
 
 void v16AndV17Contracts() {
-    // 1. SDR v17 round trip, default omission, raster relative WB, and legacy rejection.
     const std::string sdr17Doc = R"({
         "schema_version": 17,
         "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
@@ -438,7 +432,6 @@ void v16AndV17Contracts() {
     const auto sdr17Saved = sony2fuji::serializeEditRecipe(sdr17);
     check(sameRecipe(parse(sdr17Saved), sdr17), "v17 round trip is idempotent");
 
-    // Default v17 recipe omits all v0.12 additive keys.
     const std::string sdr17DefaultDoc = R"({
         "schema_version": 17,
         "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
@@ -453,11 +446,9 @@ void v16AndV17Contracts() {
           sdr17DefaultSaved.find("luminance") == std::string::npos &&
           sdr17DefaultSaved.find("blending") == std::string::npos, "v17 omits default v0.12 fields");
 
-    // Legacy v5 rejects free endpoints, parametric, apply_to_luminosity, grading v2, output_sharpening, raster relative WB.
     reject(replaceOnce(sdr17Doc, "\"schema_version\": 17", "\"schema_version\": 5"), "v5 rejects v0.12 fields");
     reject(replaceOnce(sdr17Doc, "\"split_midtone\": 0.50", "\"split_midtone\": 0.23"), "v17 rejects split gap < 0.02");
 
-    // 2. HDR v16 round trip & toHDRRenderRequestV9.
     const std::string hdr16Doc = R"({
         "schema_version": 16,
         "processing": {"family": "rawlab_hdr", "version": 9, "quality": "standard"},
@@ -556,7 +547,6 @@ void v20SdrContractsAndStubs() {
     check(saved20.find("\"schema_version\": 20") != std::string::npos, "active v20 emits schema_version 20");
     check(sameRecipe(parse(saved20), sdr20), "v20 round trip is idempotent");
 
-    // Default v20 drops back to <= 18 and omits all v0.14.0 keys.
     const std::string v20Defaults = R"({
         "schema_version": 20,
         "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
@@ -573,7 +563,6 @@ void v20SdrContractsAndStubs() {
           serializedDefault20.find("halation") == std::string::npos,
           "default v20 emits schema_version <= 18 and omits v0.14.0 keys");
 
-    // Legacy v18 rejects v20 fields and serializing v20 features as v18 throws.
     reject(replaceOnce(sdr20Doc, "\"schema_version\": 20", "\"schema_version\": 18"), "v18 rejects v20 fields");
     auto badDowngrade = sdr20;
     badDowngrade.schemaVersion = 18;
@@ -581,7 +570,6 @@ void v20SdrContractsAndStubs() {
     try { (void)sony2fuji::serializeEditRecipe(badDowngrade); } catch (const std::invalid_argument&) { rejectedSerialize = true; }
     check(rejectedSerialize, "serializeEditRecipe rejects schemaVersion < 20 when v0.14.0 features are active");
 
-    // C ABI sharpen mask preview rejects invalid input and returns an owned mask buffer.
     uint8_t dummyPixel[3] = {128, 128, 128};
     sony2fuji_buffer srcBuf{};
     srcBuf.data = dummyPixel;
@@ -606,7 +594,6 @@ void v20SdrContractsAndStubs() {
 }
 
 void v22LocalMasksAndSpotHealContracts() {
-    // 1. Unsupported schema_version (27; 26 adds A3 negative_scan) and v22 fields under schema_version 21 are rejected without mutating destination.
     {
         const std::string doc27 = R"({
             "schema_version": 27,
@@ -640,7 +627,6 @@ void v22LocalMasksAndSpotHealContracts() {
               "v22 local_masks is rejected under schema_version 21 without mutating destination");
     }
 
-    // 2. Full v22 round-trip exercising all 6 mask component kinds, boolean ops, custom curve & spot heal.
     const std::string fullV22 = R"({
         "schema_version": 22,
         "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
@@ -787,7 +773,6 @@ void v22LocalMasksAndSpotHealContracts() {
           sony2fuji::serializeEditRecipe(roundTripped) == emitted,
           "v22 serialize -> parse -> serialize is idempotent: " + err);
 
-    // 3. Lowest-compatible schema emission when v22 stacks are empty.
     {
         sony2fuji::EditRecipe r = parsed;
         r.localMasks.layers.clear();
@@ -802,7 +787,6 @@ void v22LocalMasksAndSpotHealContracts() {
               "empty v22 with active v0.14 texture downgrades to schema_version 20");
     }
 
-    // 4. Reject v22 fields under schema_version 20 (both parse and serialize).
     {
         sony2fuji::EditRecipe tmp;
         check(!sony2fuji::parseEditRecipe(replaceOnce(fullV22, "\"schema_version\": 22", "\"schema_version\": 20"), tmp, err),
@@ -814,7 +798,6 @@ void v22LocalMasksAndSpotHealContracts() {
         check(threw, "serializeEditRecipe rejects schemaVersion 20 when localMasks/spotHeal non-empty");
     }
 
-    // 5. Reject malformed component/spot_heal payloads without mutating destination.
     auto expectReject = [&](const std::string& json, const char* label) {
         sony2fuji::EditRecipe guard;
         guard.exposureEv = -2.5f;
@@ -838,7 +821,6 @@ void v22LocalMasksAndSpotHealContracts() {
     expectReject(replaceOnce(fullV22, "\"shape\": \"circle\",", "\"shape\": \"circle\", \"points\": [{\"x\": 0.1, \"y\": 0.1}, {\"x\": 0.2, \"y\": 0.2}],"),
                  "spot_heal shape=circle rejects points");
 
-    // 5b. Exact double minimum radius bounds and local tone_curve error path.
     {
         std::string minV22 = replaceOnce(fullV22, "\"radius_x\": 0.35, \"radius_y\": 0.22", "\"radius_x\": 0.0001, \"radius_y\": 0.0001");
         minV22 = replaceOnce(minV22, "\"radius\": 0.04,", "\"radius\": 0.0005,");
@@ -868,7 +850,6 @@ void v22LocalMasksAndSpotHealContracts() {
               "local mask tone_curve error reports actual JSON path: " + tcErr);
     }
 
-    // 6. Layer count > 16 rejected on serialize.
     {
         sony2fuji::EditRecipe over = parsed;
         over.localMasks.layers.assign(17, parsed.localMasks.layers[0]);
@@ -877,7 +858,6 @@ void v22LocalMasksAndSpotHealContracts() {
         check(threw, "serializeEditRecipe rejects > 16 mask layers");
     }
 
-    // 7. Single-source C ABI geometry coordinate projection round-trip under crop/turn/flip/straighten/perspective.
     {
         sony2fuji_geometry_config geom{SONY2FUJI_GEOMETRY_CONFIG_VERSION, sizeof(geom),
             0.1f, 0.15f, 0.7f, 0.65f, 1, 1, 0, 4.5f};
@@ -892,7 +872,6 @@ void v22LocalMasksAndSpotHealContracts() {
               "single-source C ABI output <-> source normalized coordinate round-trip stays within 1e-4");
     }
 
-    // 8. v26 negative_scan round-trip & v25 strict rejection.
     {
         const std::string doc26 = R"({
             "schema_version": 26,
@@ -933,7 +912,7 @@ void v22LocalMasksAndSpotHealContracts() {
     }
 }
 
-} // namespace
+}
 
 TEST_MAIN(
     {

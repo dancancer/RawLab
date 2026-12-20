@@ -401,7 +401,7 @@ sony2fuji_status sony2fuji_hdr_encode_rgba8_into(
     uint64_t dst_stride_bytes
 );
 
-// HDR luminance histogram of a linear-sRGB RGB32F buffer (at most 128,000,000 pixels).
+// HDR luminance histogram of a linear-sRGB RGB32F buffer (at most 200,000,000 pixels).
 // Rec.709 luminance is evaluated in double precision and binned over [-8, +8] EV at
 // 16 bins per EV into the caller's SONY2FUJI_HDR_LUMINANCE_BINS counters; luminance <= 0
 // counts in bin 0. above_white counts luminance > 1 and peak_luminance is max(1, luminance)
@@ -433,7 +433,7 @@ typedef enum sony2fuji_hdr_display_flag {
     SONY2FUJI_HDR_DISPLAY_CLAMP_SDR = 8,    // clamp the shown SDR plane to [0, 1]
     SONY2FUJI_HDR_DISPLAY_BGRA8_SRGB = 16   // sRGB-encoded opaque BGRA8 instead of linear RGBA16F (alpha 1)
 } sony2fuji_hdr_display_flag;
-// Maps an HDR/SDR pair of equal size (linear-sRGB RGB32F, at most 128,000,000 pixels) into the
+// Maps an HDR/SDR pair of equal size (linear-sRGB RGB32F, at most 200,000,000 pixels) into the
 // caller's dst: 8 bytes per pixel for RGBA16F, 4 for BGRA8. content_headroom must be finite and
 // >= 1. Invalid arguments or non-finite samples return SONY2FUJI_STATUS_INVALID_ARGUMENT; an
 // RGBA16F channel beyond +-65504 returns SONY2FUJI_STATUS_PROCESSING_ERROR. dst is undefined
@@ -559,6 +559,25 @@ sony2fuji_status sony2fuji_hdr_render_file_roi(sony2fuji_session* session, const
 void sony2fuji_hdr_clear_session_cache(sony2fuji_session* session);
 
 void sony2fuji_hdr_release_pair(sony2fuji_hdr_image_pair_v1* image);
+
+/* Returns 1 and writes the byte counts from the most recent HDR memory-admission
+   failure on the calling thread, or 0 if the last HDR call on this thread did not
+   report a memory shortfall. Both output pointers are optional and zeroed when 0. */
+int32_t sony2fuji_hdr_get_last_memory_shortfall(
+    uint64_t* out_needed_bytes,
+    uint64_t* out_available_bytes
+);
+
+/* Formats a (needed_bytes, available_bytes) memory shortfall pair using canonical
+   binary MiB/GiB units into caller-provided UTF-8 buffers. */
+sony2fuji_status sony2fuji_hdr_format_memory_pair(
+    uint64_t needed_bytes,
+    uint64_t available_bytes,
+    char* out_needed,
+    uint32_t needed_capacity,
+    char* out_available,
+    uint32_t available_capacity
+);
 
 #define SONY2FUJI_HDR_RENDER_OPTIONS_V1_VERSION 1u
 typedef struct sony2fuji_hdr_render_options_v1 {
@@ -787,6 +806,71 @@ sony2fuji_status sony2fuji_hdr_display_surface(
     float content_headroom,
     uint32_t flags,
     const sony2fuji_gpu_surface_desc_v1* target_surface
+);
+
+/* Camera RAW HDR decode with deferred on-demand SDR plane (result->sdr is zeroed until requested). */
+sony2fuji_status sony2fuji_hdr_decode_camera_raw_lazy_json(
+    sony2fuji_session* session,
+    const char* file,
+    const sony2fuji_hdr_decode_options_v1* options,
+    const char* edit_state_json,
+    sony2fuji_hdr_image_pair_v1* result,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+);
+
+/* Materialize or borrow the SDR plane for a pair (thread-safe; lifetime tied to pair->owner_token). */
+sony2fuji_status sony2fuji_hdr_ensure_sdr(
+    const sony2fuji_hdr_image_pair_v1* pair,
+    sony2fuji_hdr_buffer_v1* out_sdr,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+);
+
+/* Render and export directly one plane at a time without retaining both edited full-size planes. */
+sony2fuji_status sony2fuji_hdr_render_export_jpeg_json(
+    sony2fuji_session* session,
+    const sony2fuji_hdr_image_pair_v1* source,
+    const sony2fuji_hdr_render_options_v1* exec_options,
+    const char* edit_state_json,
+    const sony2fuji_hdr_export_config_v1* config,
+    const char* file,
+    float* out_edited_headroom,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+);
+
+sony2fuji_status sony2fuji_hdr_render_export_heif_json(
+    sony2fuji_session* session,
+    const sony2fuji_hdr_image_pair_v1* source,
+    const sony2fuji_hdr_render_options_v1* exec_options,
+    const char* edit_state_json,
+    const sony2fuji_hdr_export_config_v1* config,
+    const char* file,
+    float* out_edited_headroom,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+);
+
+sony2fuji_status sony2fuji_hdr_render_export_sdr_json(
+    sony2fuji_session* session,
+    const sony2fuji_hdr_image_pair_v1* source,
+    const sony2fuji_hdr_render_options_v1* exec_options,
+    const char* edit_state_json,
+    const sony2fuji_hdr_sdr_export_config_v1* config,
+    const char* file,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
+);
+
+/* Stream an HDR raster file (HDR JPEG / HDR HEIF) directly through row decoding
+   and the Ultra HDR JPEG encoder without retaining full-resolution float planes. */
+sony2fuji_status sony2fuji_hdr_export_raster_stream_json(
+    sony2fuji_session* session,
+    const char* source_path,
+    const sony2fuji_hdr_render_options_v1* exec_options,
+    const char* edit_state_json,
+    const sony2fuji_hdr_export_config_v1* config,
+    uint32_t keep_hdr,
+    const char* temporary_root,
+    const char* path,
+    sony2fuji_hdr_stream_result_v1* result,
+    sony2fuji_hdr_diagnostic_v1* diagnostic
 );
 
 #ifdef __cplusplus

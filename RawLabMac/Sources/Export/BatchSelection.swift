@@ -62,7 +62,6 @@ struct MacCollectionExportReview {
     var ready: Bool { !snapshots.isEmpty && rows.allSatisfy { $0.skipped || $0.snapshot != nil } }
 }
 
-// 在主线程固化编辑器输入，后台检查只读取文件与这些值，不访问 SwiftUI 状态。
 struct MacCollectionExportPreparation {
     let selection: [String]
     let photos: [String: MacCollectionPhoto]
@@ -176,15 +175,11 @@ struct MacCollectionExportPreparation {
     }
 }
 
-/// 冻结产物：任务与已写进日志目录的 look 副本（未落盘前由调用方负责释放）。
 struct MacFrozenCollectionExport {
     let job: MacBatchExportJob
     var ownedLooks: [URL] = []
 }
 
-/// 冻结核心：前后双遍全集重验 + 每目标 look 副本拷贝。只读取文件、会话代次与入口固化的
-/// 主线程值（同 MacCollectionExportPreparation 不变量），可在集合导出后台队列执行；
-/// 与 UI 状态的原子性（选择、草稿、修订、批次状态）由主线程在 attachBatch 前复核。
 struct MacCollectionExportFreeze {
     let session: AdjustmentTransferSession
     let drafts: Set<String>

@@ -671,7 +671,6 @@ internal sealed class PreviewRenderCoordinator : IDisposable
         Func<BitmapSource?, BitmapSource?> ensureInspectionOverlayBitmap)
     {
         PrepareHDRFrames();
-        // 占位图只属于当前打开过程，不能充当显影结果或对比参考；主预览失败且无已成片时可作为降级画面保留。
         if (PreviewFallback.ShouldClearOpeningPreview(result != null, hasFile, isClosing))
             openingPreview = null;
 
@@ -681,7 +680,6 @@ internal sealed class PreviewRenderCoordinator : IDisposable
         var hdrFalseColorActive = hdrFalseColor && isHdrEditing;
         var neutralFallback = !referenceMode && PreviewFallback.ShouldShowOpeningPlaceholderOnNeutral(isRenderFailed) ? openingPreview : null;
 
-        // Preserve W5.0 DisplayImage pass-through on Neutral/Result/Comparison when inspection overlay and HDR false-color are inactive.
         ImageSource? neutralDisplay = needReferenceOverlay && isOverlayActive
             ? ensureInspectionOverlayBitmap(getHdrPresentationBitmap(reference) ?? neutralFallback)
             : (hdrFalseColorActive && reference?.HDR?.HDR != null ? (ImageSource?)getHdrPresentationBitmap(reference) : reference?.DisplayImage) ?? neutralFallback;
@@ -1041,7 +1039,6 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                 if (current || afterRenderSource != null)
                 {
                     var probeOutcome = viewSourceState.ApplyProbeResult(work.File, work.OpenRevision, afterRenderSource, work.SourceGeneration);
-                    // 当前渲染已核验渲染前后源文件一致；若排队期间缓存身份曾被瞬时探针清空，立即恢复而不误判不可用。
                     if (current && failure == null && probeOutcome == ViewSourceProbeOutcome.Stale &&
                         CurrentViewSource(currentFile, currentOpenRevision) == null && beforeRenderSource != null && afterRenderSource != null &&
                         beforeRenderSource.SameFile(afterRenderSource))
@@ -1105,8 +1102,6 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                             work.Settings.X3fMode,
                             NeutralReference.HDRCameraSettings(work.Settings.IsHDREditing ? work.Settings.HDR : null),
                             workRawDetail);
-                        // HDR camera rendering has no legacy RAW WB result. Keep the
-                        // dormant SDR AsShot calibration intact across HDR previews.
                         if (!host.IsTransformActive() && rendered.WhiteBalance is { } whiteBalance)
                             currentSettings.ResolveWhiteBalance(whiteBalance);
                         var acceptedSettings = work.Settings.Clone();
@@ -1116,7 +1111,6 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                             work with { Source = frameSource },
                             acceptedSettings.Capture(),
                             new((ulong)currentOpenRevision, (ulong)ticket.Id));
-                        // The core supplies the post-geometry canvas before preview/export resizing.
                         host.SetSyncing(true);
                         try { host.SetViewportSourceSize(rendered.NativeWidth, rendered.NativeHeight); }
                         finally { host.SetSyncing(false); }
@@ -1181,8 +1175,6 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                             host.SetGeometryCanvasSize(rendered.NativeWidth, rendered.NativeHeight);
                         host.RefreshCropDraft();
                     }
-                    // W1（#301 收口）：仅在当前帧满足 OpenRevision/EditRevision 时绑定提示，
-                    // Refine 或待执行缩放预览先保留，直到最终稳态帧消费一次并保持活跃横幅引用待清理。
                     var isSettledFrame = !WillScheduleNextPreview(
                         work, current, failure, currentFile, host.IsInteracting(),
                         host.IsPreviewResizeEnabled(), host.IsSyncing(), host.IsClosing(),
@@ -1207,7 +1199,6 @@ internal sealed class PreviewRenderCoordinator : IDisposable
                     ApplyMainPreviewFailure(null, host);
                 }
             }
-            // A quick RAW proxy shortens the blank wait. Only its exact successor enables export.
             if (current && work.Refine && failure == null && !host.GetRenderFailed() &&
                 work.File == host.GetFile() && !host.IsInteracting())
                 Schedule(host);
@@ -1326,6 +1317,7 @@ internal sealed class PreviewRenderCoordinator : IDisposable
             Native.GpuFallbackReason.DeviceError => Loc.Text("Direct3D 11 设备或着色器执行失败"),
             Native.GpuFallbackReason.FilterError => Loc.Text("Direct3D 11 滤镜执行失败"),
             Native.GpuFallbackReason.UnsupportedCapability => Loc.Text("图像尺寸、纹理或缓冲区超出 Direct3D 11 能力限制"),
+            Native.GpuFallbackReason.VramBudget => Loc.Text("显存不足，Direct3D 11 各执行层级都放不下"),
             _ => null,
         };
         if (reasonText == null)

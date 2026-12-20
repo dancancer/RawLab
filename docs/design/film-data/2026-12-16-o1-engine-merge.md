@@ -1,9 +1,10 @@
-# O1 Analog 引擎并入主仓（详细计划）
+# O1 Analog 引擎并入主仓（历史设计记录）
 
 - **日期**：2026-12-16
-- **上级计划**：[路线图](../../architecture/roadmap.md) 第 5 节"并行轨道 · Analog 开源并入与胶片光谱引擎"的 O1 步
+- **状态**：**已实施并合入 `development`**（随后 `PR-6A`/`PR-7` 将 `lutools/src/{core,gpu}` 重排为 8 层 DAG，`scripts/luts/generate-cleanroom-kodak-luts.py`、`RawLabMac/scripts/` 与 `Shared/AnalogAssets/` 亦已按最新拓扑就位；`CODEOWNERS` 已由 `R-GOV-1` `scripts/ci/high_risk_paths.py` 取代）。下文保留 O1 并入时的基线对照、去除授权链与常量清洗规则，供追溯设计与审计。
+- **上级计划**：[路线图](../../architecture/roadmap.md) 并行轨道 · Analog 开源并入与胶片光谱引擎
 - **基线**：
-  - 主仓 `origin/development` @ `b658ee6d8`；
+  - 主仓 `origin/development` @ `b658ee6d8`（历史并入前基线）；
   - 私有引擎仓库 `rawlab-analog` 的 `origin/main` @ `1baa41c`。文中写成"私仓 `src/...`"的路径都指这个提交。
 - **范围**：
   - 把引擎代码用新提交并入 `lutools`，按 `GPL-3.0-only` 发布：CPU、Metal、D3D11、GLES、ROI 光晕、资源读取和提供者表。

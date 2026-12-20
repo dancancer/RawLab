@@ -110,7 +110,6 @@ struct ParameterValueField: NSViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NumericTextField, context: Context) -> CGSize? {
         let naturalWidth = max(72, (precision.text(value, signed: signed) as NSString).size(withAttributes: [.font: nsView.font!]).width + 24)
-        // 外层参数行已按整个范围预留宽度，原生输入框应使用该槽位而非重新按当前文本缩放。
         return CGSize(width: proposal.width.map { max($0, naturalWidth) } ?? naturalWidth, height: max(26, fontSize + 13))
     }
 
@@ -387,7 +386,6 @@ struct ParameterValueField: NSViewRepresentable {
                 setValidity(true)
                 field.acceptedUntil = event.timestamp + 0.18
                 field.needsDisplay = true
-                // This only clears the transient border; it never schedules a value change.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak field] in field?.needsDisplay = true }
                 return true
             }
@@ -482,7 +480,6 @@ final class NumericTextFieldCell: NSTextFieldCell {
     }
 }
 
-/// The field editor is owned by this cell so focused typing has the same local wheel behavior.
 final class NumericFieldEditor: NSTextView {
     weak var owner: NumericTextField?
 

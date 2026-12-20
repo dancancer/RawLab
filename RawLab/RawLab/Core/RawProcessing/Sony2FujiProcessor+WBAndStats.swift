@@ -117,7 +117,6 @@ extension Sony2FujiProcessor {
         let inputType: sony2fuji_input_type
         let width: UInt32, height: UInt32
         if let url {
-            // 仅确认源文件可读，原生尺寸由单次解包的 sony2fuji_session_render 自行读取。
             _ = try url.checkResourceIsReachable()
             inputType = SONY2FUJI_INPUT_RAW
             width = 0; height = 0
@@ -299,7 +298,6 @@ extension Sony2FujiProcessor {
               buffer.stride <= UInt32.max else { return nil }
         var counts = [UInt32](repeating: 0, count: 768)
         var shadows: UInt32 = 0, highlights: UInt32 = 0
-        // Data 在闭包内持有显示像素；统计独立于照片 GPU 模式，不上传或读取截图。
         let status = buffer.withCBuffer { cBuffer in
             counts.withUnsafeMutableBufferPointer { pointer in
                 sony2fuji_analyze_image(&cBuffer, SONY2FUJI_GPU_OFF, pointer.baseAddress,

@@ -163,8 +163,6 @@ extension RenderEngine {
                 throw RenderError.failed(L10n.text("镜头数据库不可用"))
             }
         } else if let database = Bundle.main.url(forResource: "Lensfun", withExtension: nil) {
-            // 默认内置 Lensfun 数据库在后台并行预热，按需（启用镜头校正或解码后查询镜头目录时）再挂载到会话，
-            // 避免冷启动首图打开前主渲染队列白等 ~140ms XML 全库解析。
             pendingDefaultLensDatabaseURL = database
             Self.warmLensDatabaseIfNeeded(database)
         }

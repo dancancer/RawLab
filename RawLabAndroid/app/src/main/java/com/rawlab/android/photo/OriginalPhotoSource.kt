@@ -10,7 +10,6 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.Base64
 
-/** 身份属于原始 URI；私有预览副本不会随原文件替换而变化，不能独自证明目标仍是同一张照片。 */
 internal object OriginalPhotoSource {
     private sealed interface Stamp {
         data class File(val device: Long, val inode: Long, val size: Long, val seconds: Long, val nanos: Long) : Stamp
@@ -33,7 +32,6 @@ internal object OriginalPhotoSource {
                 if (Build.VERSION.SDK_INT >= 27) stat.st_mtim.tv_sec else stat.st_mtime,
                 if (Build.VERSION.SDK_INT >= 27) stat.st_mtim.tv_nsec else 0L)
         }
-        // 分段文件与流式 provider 没有完整的稳定元数据，退回内容摘要；读取失败阻断保存。
         val digest = MessageDigest.getInstance("SHA-256")
         (resolver.openInputStream(uri) ?: throw IOException("Photo source is unavailable")).use { input ->
             val buffer = ByteArray(64 * 1024)

@@ -2,11 +2,11 @@
 #include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/edit_recipe_transfer.h"
 
-#include "core/adjustment_transfer.h"
-#include "core/ai_model_package.h"
-#include "core/batch_journal.h"
-#include "core/diagnostics.h"
-#include "core/sha256.h"
+#include "domain/recipe/adjustment_transfer.h"
+#include "domain/store/ai_model_package.h"
+#include "domain/store/batch_journal.h"
+#include "domain/store/diagnostics.h"
+#include "base/sha256.h"
 #include "nlohmann/json.hpp"
 #include "platform/file_lock.h"
 
@@ -83,10 +83,8 @@ bool approxEqualJson(const Json& a, const Json& b, double tol = 1e-4) {
 void testAdjustmentTransferAndFixtures() {
     using namespace sony2fuji::transfer;
 
-    // 1. All 117 fields present (115 baseline + looks.optical_diffusion + looks.film_emulsion)
     assert(allTransferFieldIds().size() == 117);
 
-    // 2. D-05 decimal preservation + integer-rejected fractional validation + HDR version gating
     {
         Json v1 = {
             {"payload_version", 1},
@@ -98,7 +96,6 @@ void testAdjustmentTransferAndFixtures() {
         assert(parsed.values.at("light.exposure").get<double>() == 0.35);
         assert(parsed.values.at("color.white_balance.temperature_kelvin").get<double>() == 5250.5);
 
-        // Fractional integer rejection
         Json badInt = v1;
         badInt["values"]["color.white_balance.mode"] = 1.5;
         bool threw = false;
@@ -109,7 +106,6 @@ void testAdjustmentTransferAndFixtures() {
         }
         assert(threw);
 
-        // HDR payload requires payload_version >= 2 and scope_version >= 2
         Json badHdrVer = {
             {"payload_version", 1},
             {"scope_version", 1},
@@ -125,7 +121,6 @@ void testAdjustmentTransferAndFixtures() {
         assert(threw);
     }
 
-    // 3. C ABI transfer_validate, capture, prepare, hdr_prepare, hdr_legacy, summarize, refinement_scale
     {
         Json req = {
             {"identifier", "img-1"},
@@ -151,7 +146,6 @@ void testAdjustmentTransferAndFixtures() {
         assert(payload.at("values").contains("light.exposure"));
         assert(payload.at("values").contains("detail.denoise.post_rgb"));
 
-        // Prepare against raster target: ignores raw denoise, clamps post_rgb to 0 on SDR
         Json targetRaster = {
             {"kind", "sdr_raster"},
             {"processing_version", 3}
@@ -178,7 +172,6 @@ void testAdjustmentTransferAndFixtures() {
         assert(sawRawNotice);
         assert(sawPostRgbNotice);
 
-        // Full RAW master recipe with tint cleared to 0 clears a raster target's previous recipe tint
         {
             const Json recipeRef = {{"kind", "recipe"}, {"id", "hamada_daylight_v2"}};
             Json baseValues = {
@@ -211,7 +204,7 @@ void testAdjustmentTransferAndFixtures() {
             };
             Json rasterTargetValues = baseValues;
             rasterTargetValues["color.white_balance.mode"] = "none";
-            rasterTargetValues["color.white_balance.tint"] = 5.0; // hamada_daylight_v2 default tint delta
+            rasterTargetValues["color.white_balance.tint"] = 5.0;
             const Json rasterTargetWithTint = {
                 {"kind", "sdr_raster"},
                 {"processing_version", 3},
@@ -261,7 +254,6 @@ void testAdjustmentTransferAndFixtures() {
             sony2fuji_release_blob(&recipeErrBlob);
         }
 
-        // Disabled manual lens placeholder round-trips; enabled manual lens placeholder rejects as unrepresentable
         {
             const Json targetRaw = {{"kind", "sdr_raw"}, {"processing_version", 3}, {"lens_valid", true}};
             const Json disabledManual = {
@@ -288,7 +280,6 @@ void testAdjustmentTransferAndFixtures() {
             sony2fuji_release_blob(&lensErr);
         }
 
-        // Unrepresentable grading wheel inversion reports the specific wheel field ID (e.g. color.grading.global)
         {
             const Json globalPayload = {
                 {"payload_version", 1},
@@ -324,14 +315,12 @@ void testAdjustmentTransferAndFixtures() {
             sony2fuji_release_blob(&gErr);
         }
 
-        // Summarize via C ABI
         sony2fuji_blob sumBlob{};
         st = sony2fuji_transfer_summarize_json(blobToString(payloadBlob).c_str(), &sumBlob, &errBlob);
         assert(st == SONY2FUJI_STATUS_OK);
         Json sum = Json::parse(blobToString(sumBlob));
         assert(sum.at("count").get<int>() >= 3);
 
-        // Refinement scale via C ABI: contrast identity is 1.0 -> 1.0 + (1.4 - 1.0)*0.5 = 1.2
         sony2fuji_blob scaledBlob{};
         st = sony2fuji_transfer_refinement_scale_json("light.contrast", "1.4", 0.5, &scaledBlob, &errBlob);
         assert(st == SONY2FUJI_STATUS_OK);
@@ -344,7 +333,6 @@ void testAdjustmentTransferAndFixtures() {
         sony2fuji_release_blob(&errBlob);
     }
 
-    // 4. HDR transfer + legacy conversion via C ABI
     {
         Json hdrPayload = {
             {"payload_version", 2},
@@ -366,12 +354,10 @@ void testAdjustmentTransferAndFixtures() {
         };
         sony2fuji_blob legacyBlob{};
         sony2fuji_blob errBlob{};
-        // hdr.camera_development cannot down-convert to legacy SDR payload
         auto st = sony2fuji_transfer_hdr_legacy_payload_json(hdrPayload.dump().c_str(), &legacyBlob, &errBlob);
         assert(st == SONY2FUJI_STATUS_INVALID_ARGUMENT);
         assert(Json::parse(blobToString(errBlob)).at("reason") == "incompatible");
 
-        // Without HDR-only rendition/camera-dev/relative WB fields, legacy conversion succeeds
         Json hdrConvertible = {
             {"payload_version", 2},
             {"scope_version", 2},
@@ -390,7 +376,6 @@ void testAdjustmentTransferAndFixtures() {
         assert(legacy.at("payload_version") == 1);
         assert(approxEqualJson(legacy.at("values").at("light.exposure"), Json(0.5)));
 
-        // Camera-raw HDR target accepts hdr.camera_development
         Json targetHdr = {{"kind", "hdr"}, {"processing_version", 3}, {"hdr_processing_version", 10}};
         sony2fuji_blob hdrPrepBlob{};
         st = sony2fuji_transfer_hdr_prepare_json(hdrPayload.dump().c_str(), targetHdr.dump().c_str(), 1, &hdrPrepBlob, &errBlob);
@@ -403,7 +388,6 @@ void testAdjustmentTransferAndFixtures() {
         sony2fuji_release_blob(&errBlob);
     }
 
-    // 5. halfUp formatting vectors + Shared/fixtures/adjustment-transfer-decimals-v1.json
     {
         assert(formatHalfUp(0.0, 0, 2, true) == "0");
         assert(formatHalfUp(0.005, 0, 2, false) == "0.01");
@@ -450,7 +434,6 @@ void testAdjustmentTransferAndFixtures() {
         std::cout << "  [OK] decimal fixture scenarios=" << decChecked << " rejected=" << rejChecked << "\n";
     }
 
-    // 6. Run real Shared/fixtures/adjustment-transfer-scenarios-v1.json scenarios
     {
         fs::path scenPath = repoRoot() / "Shared/fixtures/adjustment-transfer-scenarios-v1.json";
         assert(fs::exists(scenPath));
@@ -542,7 +525,6 @@ void testAdjustmentTransferAndFixtures() {
         std::cout << "  [OK] transfer scenario fixture cases: " << checked << "\n";
     }
 
-    // 7. Exact IEEE-754 stored-bit checks for Android Float32 slider-endpoint strength quantization boundaries
     {
         auto makeSeedTarget = [](double targetStrength) {
             return Json{
@@ -604,7 +586,6 @@ void testAdjustmentTransferAndFixtures() {
         std::cout << "  [OK] Android Float32 slider-endpoint exact quantization boundary checks\n";
     }
 
-    // 8. Master recipe settings_version = 5 white-box scaling, selective color inversion & neutral partial look downgrade
     {
         Json v5Bands = Json::object();
         for (const char* b : {"reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks"}) {
@@ -639,10 +620,8 @@ void testAdjustmentTransferAndFixtures() {
         };
         const Json res = prepareTransferJson(v5Payload, neutralTarget);
         assert(res.at("status") == "applied");
-        // Incomplete v5 recipe downgrades look to neutral (no .cube LUT) instead of recipe_lut
         assert(res.at("state").at("looks.reference").at("kind") == "neutral");
         assert(res.at("state").at("looks.reference").at("id").is_null());
-        // All v5 scaled fields materialize cleanly at 0.5x strength
         assert(std::abs(res.at("state").at("effects.texture").get<double>() - 5.0) < 1e-6);
         assert(std::abs(res.at("state").at("color.calibration.blue_hue").get<double>() - (-7.0)) < 1e-6);
         assert(std::abs(res.at("state").at("effects.halation.amount").get<double>() - 10.0) < 1e-6);
@@ -651,7 +630,6 @@ void testAdjustmentTransferAndFixtures() {
         assert(std::abs(res.at("state").at("color.selective_color").at("bands").at("blacks").at("cyan").get<double>() - 4.0) < 1e-6);
         assert(std::abs(res.at("state").at("color.selective_color").at("bands").at("blacks").at("black").get<double>() - 3.0) < 1e-6);
 
-        // Non-zero v5 selective color into a strength=0 v5 target must throw Unrepresentable
         const Json zeroTarget = {
             {"kind", "sdr_raw"},
             {"supports_raw_denoise", true},
@@ -691,8 +669,6 @@ void testAdjustmentTransferAndFixtures() {
         }
         assert(threwZeroSc);
 
-        // Full v5 payload WITHOUT HSL must downgrade to neutral (matching Swift/Kotlin/C# recipeDependencies),
-        // while adding all 24 HSL fields preserves fullRecipe=true and logical values.
         const Json defaultWheel = {{"hue", 0.0}, {"saturation", 0.0}, {"luminance", 0.0}};
         Json v5AllExceptHsl = {
             {"looks.reference", {{"kind", "recipe"}, {"id", "takashi_yasui_zen"}}},
@@ -784,12 +760,10 @@ void testEditRecipeValidationCanonicalizationAndTransfer() {
     }
     assert(errBlob.size_bytes == 0);
 
-    // Invalid recipe fails with error blob
     assert(sony2fuji_edit_recipe_validate_json("{\"schema_version\":999}", &errBlob) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
     assert(errBlob.size_bytes > 0);
     sony2fuji_release_blob(&errBlob);
 
-    // Canonicalize & convert to transfer payload
     sony2fuji_blob canonBlob{};
     assert(sony2fuji_edit_recipe_canonicalize_json(canonical.c_str(), &canonBlob, &errBlob) == SONY2FUJI_STATUS_OK);
     assert(blobToString(canonBlob) == canonical);
@@ -800,7 +774,6 @@ void testEditRecipeValidationCanonicalizationAndTransfer() {
     assert(payload.at("payload_version") == 1);
     assert(payload.at("values").contains("light.exposure"));
 
-    // Also test direct C++ recipeToTransferPayload for HDR recipe (v3 + HDR settings)
     sony2fuji::EditRecipe hdrRecipe;
     hdrRecipe.inputPath = "/photos/DSC00001.ARW";
     hdrRecipe.outputPath = "/photos/DSC00001.hif";
@@ -821,18 +794,15 @@ void testEditRecipeValidationCanonicalizationAndTransfer() {
 void testBatchJournal() {
     using namespace sony2fuji::batch;
 
-    // 1. IEEE 802.3 CRC-32 standard vector: "123456789" -> 0xCBF43926
     const std::string vec = "123456789";
     assert(crc32Ieee(vec) == 0xCBF43926u);
     assert(sony2fuji_batch_journal_crc32(reinterpret_cast<const uint8_t*>(vec.data()), vec.size()) == 0xCBF43926u);
 
-    // 2. RBJ3 magic constant & future journal detection
     assert(kRbj3Magic == 0x52424a33u);
     assert(isUnsupportedFutureJournal("{\"version\":99,\"id\":\"x\"}", kMaxPropertiesJournalVersion));
     assert(!isUnsupportedFutureJournal("{\"version\":3,\"id\":\"x\"}", kMaxPropertiesJournalVersion));
     assert(sony2fuji_batch_journal_is_future_bytes(
                reinterpret_cast<const uint8_t*>("journal.version=9\n"), 18, kMaxPropertiesJournalVersion) == 1);
-    // 客户端从 WP1c 起创建处理 v4：冻结 v4 设置的任务不是“未来版本”，v5 才是。
     {
         auto frozenJob = [](int version) {
             return Json{{"version", 3}, {"id", "x"}, {"rows", {{
@@ -853,7 +823,6 @@ void testBatchJournal() {
         assert(isUnsupportedFutureJournal(v5Props, kMaxPropertiesJournalVersion));
     }
 
-    // 3. RenderedDng forces outputSharpening off; invalid longEdge or non-hex64 sha256 rejected
     {
         Json job = {
             {"version", 3},
@@ -901,7 +870,6 @@ void testBatchJournal() {
         sony2fuji_release_blob(&errBlob);
     }
 
-    // 4. Persistence, RBJ3 row log + truncated tail recovery, PROCESSING/PUBLISHING recovery, all-SUCCEEDED discard, quarantine
     TempDirGuard tmp("batch-journal-test");
     sony2fuji_batch_journal* j = nullptr;
     assert(sony2fuji_batch_journal_open(sony2fuji::platform::pathToUtf8(tmp.path).c_str(), &j) == SONY2FUJI_STATUS_OK);
@@ -930,7 +898,6 @@ void testBatchJournal() {
     job["rows"][2]["status"] = "publishing";
     assert(sony2fuji_batch_journal_record_row_json(j, job.dump().c_str(), 2) == SONY2FUJI_STATUS_OK);
 
-    // Append garbage tail to .rows to simulate crash mid-write
     fs::path rowsFile = tmp.path / "job-crash.rows";
     assert(fs::exists(rowsFile));
     {
@@ -945,17 +912,15 @@ void testBatchJournal() {
     assert(found == 1);
     Json loaded = Json::parse(blobToString(loadedBlob));
     assert(loaded.at("rows")[0].at("status") == "succeeded");
-    assert(loaded.at("rows")[1].at("status") == "pending");            // PROCESSING -> PENDING
-    assert(loaded.at("rows")[2].at("status") == "needs_confirmation"); // PUBLISHING -> NEEDS_CONFIRMATION
+    assert(loaded.at("rows")[1].at("status") == "pending");
+    assert(loaded.at("rows")[2].at("status") == "needs_confirmation");
 
-    // Quarantine moves files with *.corrupt-YYYYMMDDTHHMMSSZ suffix
     sony2fuji_blob qPathsBlob{};
     assert(sony2fuji_batch_journal_quarantine(j, "job-crash", &qPathsBlob) == SONY2FUJI_STATUS_OK);
     Json qPaths = Json::parse(blobToString(qPathsBlob));
     assert(qPaths.is_array() && !qPaths.empty());
     assert(qPaths[0].get<std::string>().find(".corrupt-") != std::string::npos);
 
-    // All-SUCCEEDED auto-discard via pending()
     Json doneJob = job;
     doneJob["id"] = "job-done";
     doneJob["rows"][0]["status"] = "succeeded";
@@ -968,7 +933,6 @@ void testBatchJournal() {
     assert(pendingIds.empty());
     assert(!fs::exists(tmp.path / "job-done.json"));
 
-    // Future journal error without quarantine
     {
         std::ofstream ofs(tmp.path / "job-future.json", std::ios::binary);
         ofs << "{\"version\":99,\"id\":\"job-future\"}";
@@ -989,7 +953,6 @@ void testDiagnostics() {
     const std::string kUsersPrefix = std::string("/") + "Users/";
     const std::string kWinUsersPrefix = std::string("C:\\") + "Users\\";
 
-    // 1. Report ID generator & validator
     sony2fuji_blob idBlob{};
     assert(sony2fuji_diag_generate_report_id(1700000000LL, &idBlob) == SONY2FUJI_STATUS_OK);
     std::string id = blobToString(idBlob);
@@ -998,7 +961,6 @@ void testDiagnostics() {
     assert(sony2fuji_diag_is_valid_report_id("RL-20231114-ZZZZZZZZ") == 0);
     sony2fuji_release_blob(&idBlob);
 
-    // 2. Linear-time redactor: URIs, longest-first extra roots, Windows/UNC, POSIX sensitive paths, 35-ext bare filenames, truncation
     {
         const std::string aliceRoot = kUsersPrefix + "alice";
         std::string extra =
@@ -1017,13 +979,11 @@ void testDiagnostics() {
         assert(red.find("<path>") != std::string::npos);
         assert(red.find("<file>.cr3") != std::string::npos);
 
-        // Truncation suffix
         assert(sony2fuji_diag_redact_text("0123456789abcdef", 10, nullptr, &redBlob) == SONY2FUJI_STATUS_OK);
         assert(blobToString(redBlob) == "0123456789 [truncated]");
         sony2fuji_release_blob(&redBlob);
     }
 
-    // 3. Context allowlist & dyn.* stripping + SLS endpoint & chunked upload payload
     {
         auto cleaned = DiagnosticRedactor::cleanContext({
             {"extension", "ARW"},
@@ -1044,7 +1004,6 @@ void testDiagnostics() {
         sony2fuji_release_blob(&errBlob);
     }
 
-    // 4. Bounded breadcrumb store + bundle + SLS chunked payload
     {
         sony2fuji_diag_store* store = nullptr;
         Json env = {{"platform", "macos"}, {"appVersion", "0.5.1"}, {"build", "510"}};
@@ -1085,7 +1044,6 @@ void testDiagnostics() {
         sony2fuji_diag_store_destroy(store);
     }
 
-    // 5. Small maxBreadcrumbs (< kPreservedHeadCount=10) & tight maxBreadcrumbBytes caps
     {
         DiagnosticEnvironment env{"macos", "0.5.1", "510", "15.0", "Mac"};
         DiagnosticSessionStore smallCountStore(env, 5, kMaxBreadcrumbBytes, 4);
@@ -1097,7 +1055,6 @@ void testDiagnostics() {
         assert(smallCountStore.breadcrumbs().front().seq == 11);
         assert(smallCountStore.breadcrumbs().back().seq == 15);
 
-        // Tight maxBreadcrumbBytes (< 11 entries) must trim below kPreservedHeadCount + 1
         DiagnosticSessionStore tightBytesStore(env, 500, 450, 4);
         for (int i = 0; i < 15; ++i) {
             tightBytesStore.addBreadcrumb("info", "test", "step", "entry_" + std::to_string(i), {}, "2026-12-04T00:00:00Z");
@@ -1107,7 +1064,6 @@ void testDiagnostics() {
         assert(tightBytesStore.breadcrumbCount() > 0 && tightBytesStore.breadcrumbCount() < 10);
         assert(tightBytesStore.droppedBreadcrumbs() == static_cast<int>(15 - tightBytesStore.breadcrumbCount()));
 
-        // Byte cap smaller than a single serialized breadcrumb trims down to 0
         DiagnosticSessionStore tinyBytesStore(env, 5, 16, 4);
         tinyBytesStore.addBreadcrumb("info", "test", "step", "too_large_entry", {}, "2026-12-04T00:00:00Z");
         assert(tinyBytesStore.breadcrumbCount() == 0);
@@ -1119,7 +1075,6 @@ void testDiagnostics() {
 void testAIModelPackageStore() {
     using namespace sony2fuji::ai_models;
 
-    // 1. Validate real Shared/ai-models/catalog.json via C ABI
     {
         fs::path catPath = repoRoot() / "Shared/ai-models/catalog.json";
         assert(fs::exists(catPath));
@@ -1135,13 +1090,11 @@ void testAIModelPackageStore() {
         sony2fuji_release_blob(&errBlob);
     }
 
-    // 2. Reject insecure URL, colon in relative path, case-insensitive collision
     assert(!isSafeRelativePath("foo:bar.bin"));
     assert(!isSafeRelativePath("../escape.bin"));
     assert(!isSafeRelativePath("/abs/path.bin"));
     assert(isSafeRelativePath("weights/model.bin"));
 
-    // 3. Real package directory verification, disk space check, stale .tmp-* cleanup
     TempDirGuard tmp("ai-model-test");
     fs::path pkgDir = tmp.path / "pkg";
     fs::create_directories(pkgDir / "sub");
@@ -1163,7 +1116,6 @@ void testAIModelPackageStore() {
     std::string h2 = sony2fuji::hash::sha256Bytes(f2.data(), f2.size());
     std::string hm = sony2fuji::hash::sha256Bytes(fm.data(), fm.size());
 
-    // Archive file & hash
     fs::path archivePath = tmp.path / "bundle.zip";
     std::string archiveBytes = "FAKEZIP";
     {
@@ -1197,7 +1149,6 @@ void testAIModelPackageStore() {
                sony2fuji::platform::pathToUtf8(pkgDir).c_str(),
                desc.dump().c_str(), 1, &errBlob) == SONY2FUJI_STATUS_OK);
 
-    // Corrupt a file -> VerificationFailed
     {
         std::ofstream o1(w1, std::ios::binary | std::ios::trunc);
         o1 << "TAMPERED-BYTES!";
@@ -1208,7 +1159,6 @@ void testAIModelPackageStore() {
     assert(errBlob.size_bytes > 0);
     sony2fuji_release_blob(&errBlob);
 
-    // Disk space check
     int32_t sufficient = 0;
     uint64_t reqBytes = 0;
     uint64_t availBytes = 0;
@@ -1218,7 +1168,6 @@ void testAIModelPackageStore() {
     assert(sufficient == 1);
     assert(availBytes > 0);
 
-    // Stale .tmp-* cleanup
     fs::create_directories(tmp.path / ".tmp-stage-dir");
     {
         std::ofstream os(tmp.path / ".tmp-orphan.zip", std::ios::binary);
@@ -1236,7 +1185,7 @@ void testAIModelPackageStore() {
     std::cout << "  [OK] AIModelPackageStore catalog/verify/disk-space/temp-cleanup\n";
 }
 
-} // namespace
+}
 
 int main() {
     std::cout << "[F16 Core Consolidation Tests]\n";

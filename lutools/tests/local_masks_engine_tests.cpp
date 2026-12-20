@@ -1,16 +1,16 @@
-#include "core/adjustment_transfer.h"
-#include "core/photo_local_masks.h"
-#include "core/photo_pipeline_stages.h"
-#include "core/photo_point_color.h"
-#include "core/pipeline.h"
-#include "core/pipeline_field_caches.h"
-#include "core/pipeline_state.h"
+#include "domain/recipe/adjustment_transfer.h"
+#include "domain/effects/photo_local_masks.h"
+#include "pipeline/sdr/photo_pipeline_stages.h"
+#include "domain/color/photo_point_color.h"
+#include "pipeline/sdr/pipeline.h"
+#include "pipeline/sdr/pipeline_field_caches.h"
+#include "pipeline/sdr/pipeline_state.h"
 #include "nlohmann/json.hpp"
 #include "platform/file_lock.h"
 #include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/gui_store.h"
-#include "core/params_binary_tlv.h"
+#include "domain/recipe/params_binary_tlv.h"
 
 #include <algorithm>
 #include <array>
@@ -63,12 +63,10 @@ std::vector<uint8_t> makeSolidSrgbBuffer(int w, int h, uint8_t r, uint8_t g, uin
 
 void testSubComponentsAndBooleans() {
     using namespace sony2fuji;
-    // 1. Linear gradient + Radial gradient midpoint + Invert + Subtract + Intersect + Inverted Empty Layer
     const int w = 64, h = 64;
     ImageData base = makeGradientTestImage(w, h);
     for (auto& px : base.pixels) px = RGB(0.2f, 0.2f, 0.2f);
 
-    // Linear gradient top (0,0) -> bottom (0,1), exposureEv = +1.0
     LocalMaskStackOptions linOpts;
     LocalMaskLayer linLayer;
     linLayer.id = "lin";
@@ -86,7 +84,6 @@ void testSubComponentsAndBooleans() {
     applyLocalMasks(linImg, linOpts);
     check(linImg.at(32, 0).r > linImg.at(32, 63).r + 0.15f, "Linear gradient strongest at start and weakest at end");
 
-    // Radial gradient midpoint check: midpoint = 25 shrinks core vs midpoint = 75 pushes 50% outward
     auto runRadialMid = [&](float midpoint) {
         LocalMaskStackOptions opts;
         LocalMaskLayer l;
@@ -104,13 +101,12 @@ void testSubComponentsAndBooleans() {
         opts.layers.push_back(l);
         ImageData img = base;
         applyLocalMasks(img, opts);
-        return img.at(32 + 12, 32).r; // d = 12/64 / 0.4 = 0.46875 in transition band
+        return img.at(32 + 12, 32).r;
     };
     const float rLowMid = runRadialMid(20.0f);
     const float rHighMid = runRadialMid(80.0f);
     check(rHighMid > rLowMid + 0.02f, "Radial midpoint shifts 50% falloff outward");
 
-    // Inverted empty-component layer -> amount * 0.01f everywhere
     LocalMaskStackOptions invEmpty;
     LocalMaskLayer invLayer;
     invLayer.id = "inv_empty";
@@ -123,7 +119,6 @@ void testSubComponentsAndBooleans() {
     check(near(invImg.at(0, 0).r, 0.3f, 0.005f) && near(invImg.at(63, 63).r, 0.3f, 0.005f),
         "Inverted empty-component layer scales uniform adjustment by amount * 0.01");
 
-    // Subtract + Intersect Porter-Duff checks
     LocalMaskStackOptions boolOpts;
     LocalMaskLayer bl;
     bl.id = "bool";
@@ -145,7 +140,6 @@ void testSubComponentsAndBooleans() {
     check(near(boolImg.at(32 + 16, 32).r, 0.4f, 0.01f), "Ring outside subtract retains Add weight");
     check(near(boolImg.at(0, 0).r, 0.2f, 0.002f), "Tight bbox radial zeroed outside bounds");
 
-    // Intersect + comp.inverted breaks tight bbox and produces non-trivial region outside subcomp
     LocalMaskStackOptions interOpts;
     LocalMaskLayer il;
     il.id = "inter";
@@ -167,12 +161,11 @@ void testSubComponentsAndBooleans() {
     check(near(interImg.at(32, 32).r, 0.2f, 0.002f) && near(interImg.at(32 + 16, 32).r, 0.4f, 0.01f),
         "Intersect with inverted radial component preserves donut without tight-bbox error");
 
-    // ColorRange (matches PointColor HSB) + LowSatProtect
     ImageData colorImg(4, 1);
-    colorImg.at(0, 0) = RGB(0.8f, 0.02f, 0.02f); // saturated red
-    colorImg.at(1, 0) = RGB(0.3f, 0.3f, 0.3f);   // neutral gray
-    colorImg.at(2, 0) = RGB(0.02f, 0.8f, 0.02f); // green
-    colorImg.at(3, 0) = RGB(0.02f, 0.02f, 0.8f); // blue
+    colorImg.at(0, 0) = RGB(0.8f, 0.02f, 0.02f);
+    colorImg.at(1, 0) = RGB(0.3f, 0.3f, 0.3f);
+    colorImg.at(2, 0) = RGB(0.02f, 0.8f, 0.02f);
+    colorImg.at(3, 0) = RGB(0.02f, 0.02f, 0.8f);
     LocalMaskStackOptions crOpts;
     LocalMaskLayer crL;
     crL.id = "cr";
@@ -194,7 +187,6 @@ void testSubComponentsAndBooleans() {
     check(near(crOut.at(1, 0).r, 0.3f, 1e-4f), "LowSatProtect leaves neutral gray untouched");
     check(near(crOut.at(2, 0).g, 0.8f, 1e-3f), "ColorRange rejects unrelated hue");
 
-    // Edge-Aware Brush: stroke with autoMask selects similar color and rejects strong edge
     ImageData edgeImg(32, 32);
     for (int y = 0; y < 32; ++y) {
         for (int x = 0; x < 32; ++x) {
@@ -227,12 +219,11 @@ void testSubComponentsAndBooleans() {
     check(brOut.at(17, 16).g < 0.70f, "AutoMask brush rejects cross-edge dissimilar color even within radius");
     check(near(brOut.at(9, 16).r, 0.6f, 0.05f), "Erase stroke punches back inside brush");
 
-    // LuminanceRange sub-component checks (low/high + lowFeather/highFeather transitions)
     ImageData lumImg(4, 1);
-    lumImg.at(0, 0) = RGB(0.005f, 0.005f, 0.005f); // sRGB ~0.064 (below low - lowFeather = 0.25)
-    lumImg.at(1, 0) = RGB(0.07f, 0.07f, 0.07f);    // sRGB ~0.296 (inside lowFeather [0.25, 0.40])
-    lumImg.at(2, 0) = RGB(0.25f, 0.25f, 0.25f);    // sRGB ~0.537 (inside full core [0.40, 0.80])
-    lumImg.at(3, 0) = RGB(0.90f, 0.90f, 0.90f);    // sRGB ~0.955 (above high + highFeather = 0.90)
+    lumImg.at(0, 0) = RGB(0.005f, 0.005f, 0.005f);
+    lumImg.at(1, 0) = RGB(0.07f, 0.07f, 0.07f);
+    lumImg.at(2, 0) = RGB(0.25f, 0.25f, 0.25f);
+    lumImg.at(3, 0) = RGB(0.90f, 0.90f, 0.90f);
     LocalMaskStackOptions lumOpts;
     LocalMaskLayer lumL;
     lumL.id = "lum_only";
@@ -251,7 +242,6 @@ void testSubComponentsAndBooleans() {
     check(near(lumOut.at(2, 0).r, 0.50f, 1e-3f), "LuminanceRange applies full weight inside [low, high]");
     check(near(lumOut.at(3, 0).r, 0.90f, 1e-5f), "LuminanceRange leaves pixels above high+highFeather untouched");
 
-    // Zero-overhead exact bypass when inactive
     LocalMaskStackOptions inactiveOpts;
     LocalMaskLayer disL = linLayer;
     disL.enabled = false;
@@ -270,7 +260,6 @@ void testSubComponentsAndBooleans() {
 
 void test16OperatorsAndExtendedRangeHeadroom() {
     using namespace sony2fuji;
-    // Highlight headroom above 1.0f in working linear space must not be clipped at 1.0f!
     ImageData hdrWork(4, 4);
     for (auto& px : hdrWork.pixels) px = RGB(3.0f, 2.5f, 2.0f);
 
@@ -278,7 +267,7 @@ void test16OperatorsAndExtendedRangeHeadroom() {
     LocalMaskLayer idL;
     idL.id = "neutral_id";
     idL.inverted = true;
-    idL.adjustments.saturation = 0.01f; // minimal active op to engage extended pipeline
+    idL.adjustments.saturation = 0.01f;
     idOpts.layers.push_back(idL);
     ImageData roundtrip = hdrWork;
     applyLocalMasks(roundtrip, idOpts);
@@ -296,7 +285,6 @@ void test16OperatorsAndExtendedRangeHeadroom() {
     check(recovered.at(1, 1).r < hdrWork.at(1, 1).r - 0.5f && recovered.at(1, 1).r > 1.0f,
         "Negative highlights smoothly scales down HDR headroom without flat-top clipping");
 
-    // Exercise all 16 operators on textured gradient image without NaN/Inf and verify non-trivial delta
     ImageData grad = makeGradientTestImage(48, 48);
     for (int y = 0; y < 48; ++y) {
         for (int x = 0; x < 48; ++x) {
@@ -419,17 +407,14 @@ void testMaskOverlayAbiValidationAndIsolation() {
     mo.apply_geometry = 1u;
 
     sony2fuji_buffer outOv{};
-    // Missing committed state must fail cleanly
     check(sony2fuji_session_render_mask_overlay(sess, &ro, &mo, nullptr, &outOv) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
         "renderMaskOverlay rejects missing committed edit state");
 
-    // Commit edit state via render
     sony2fuji_buffer rendered{};
     const auto rSt = sony2fuji_session_render(sess, &ro, stateJson.c_str(), &rendered, nullptr);
     check(rSt == SONY2FUJI_STATUS_OK, "commit edit state via render");
     check(rendered.width == uint32_t(w) && rendered.height == uint32_t(h), "baseline render matches dims");
 
-    // Validation checks: target != buffer, apply_geometry==0 + roi, RGBA16 base, overlap BEFORE zeroing out_overlay
     ro.output_target = SONY2FUJI_TARGET_FILE;
     check(sony2fuji_session_render_mask_overlay(sess, &ro, &mo, nullptr, &outOv) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
         "rejects TARGET_FILE");
@@ -447,7 +432,6 @@ void testMaskOverlayAbiValidationAndIsolation() {
     ro.viewport_roi = nullptr;
     mo.apply_geometry = 1u;
 
-    // Overlap check: sentinels inside base must NOT be clobbered when base == out_overlay or aliased!
     sony2fuji_buffer sentinelBuf{};
     sentinelBuf.data = baseBuf.data();
     sentinelBuf.size_bytes = baseBuf.size();
@@ -459,7 +443,6 @@ void testMaskOverlayAbiValidationAndIsolation() {
         sentinelBuf.data == baseBuf.data() && sentinelBuf.width == uint32_t(w),
         "rejects base_image == out_overlay BEFORE zeroing");
 
-    // Reject RGBA16 base_image
     std::vector<uint16_t> rgba16Buf(size_t(w) * h * 4u, 32768u);
     sony2fuji_buffer base16{};
     base16.data = rgba16Buf.data();
@@ -470,7 +453,6 @@ void testMaskOverlayAbiValidationAndIsolation() {
     check(sony2fuji_session_render_mask_overlay(sess, &ro, &mo, &base16, &outOv) == SONY2FUJI_STATUS_UNSUPPORTED,
         "rejects RGBA16 base_image with UNSUPPORTED");
 
-    // Missing layer_id / out-of-range layer_index
     mo.layer_id = "does_not_exist";
     check(sony2fuji_session_render_mask_overlay(sess, &ro, &mo, nullptr, &outOv) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
         "rejects unknown layer_id");
@@ -479,7 +461,6 @@ void testMaskOverlayAbiValidationAndIsolation() {
     check(sony2fuji_session_render_mask_overlay(sess, &ro, &mo, nullptr, &outOv) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
         "rejects out-of-range layer_index");
 
-    // Layer 0 with inactive adjustments still previews magenta! Base nullptr -> pure RGBA8
     mo.layer_index = 0;
     check(sony2fuji_session_render_mask_overlay(sess, &ro, &mo, nullptr, &outOv) == SONY2FUJI_STATUS_OK,
         "layer 0 with inactive adjustments succeeds");
@@ -493,7 +474,6 @@ void testMaskOverlayAbiValidationAndIsolation() {
     }
     sony2fuji_release_buffer(&outOv);
 
-    // Base RGBA8 preserves original alpha channel & uses layer_id precedence
     std::vector<uint8_t> customAlpha = makeSolidSrgbBuffer(w, h, 80u, 120u, 160u, 4);
     for (int i = 0; i < w * h; ++i) customAlpha[i * 4 + 3] = 200u;
     sony2fuji_buffer customBaseBuf{customAlpha.data(), customAlpha.size(), uint32_t(w), uint32_t(h), uint32_t(w * 4), SONY2FUJI_PIXEL_RGBA8};
@@ -510,9 +490,7 @@ void testMaskOverlayAbiValidationAndIsolation() {
     }
     sony2fuji_release_buffer(&outOv);
 
-    // Domain separation: post-look base_image colors do NOT trick ColorRange/LuminanceRange overlay!
-    std::vector<uint8_t> trickedBase = makeSolidSrgbBuffer(w, h, 255u, 0u, 0u, 4); // bright red look base
-    // Meanwhile input_pixels is neutral gray (128,128,128) -> stage [5] has neutral low saturation, NOT red!
+    std::vector<uint8_t> trickedBase = makeSolidSrgbBuffer(w, h, 255u, 0u, 0u, 4);
     auto grayInput = makeSolidSrgbBuffer(w, h, 128u, 128u, 128u, 4);
     ro.input_pixels = grayInput.data();
     std::string crStateJson = R"json({
@@ -541,7 +519,7 @@ void testMaskOverlayAbiValidationAndIsolation() {
     sony2fuji_buffer baseRedBuf{trickedBase.data(), trickedBase.size(), uint32_t(w), uint32_t(h), uint32_t(w * 4), SONY2FUJI_PIXEL_RGBA8};
     mo.layer_id = nullptr;
     mo.layer_index = 0;
-    mo.tint_r = 0.0f; mo.tint_g = 1.0f; mo.tint_b = 0.0f; // green tint if activated
+    mo.tint_r = 0.0f; mo.tint_g = 1.0f; mo.tint_b = 0.0f;
     check(sony2fuji_session_render_mask_overlay(sess, &ro, &mo, &baseRedBuf, &outOv) == SONY2FUJI_STATUS_OK,
         "overlay domain separation succeeds");
     const auto* sepBytes = static_cast<const uint8_t*>(outOv.data);
@@ -555,16 +533,13 @@ void testMaskOverlayAbiValidationAndIsolation() {
 
 void testPhotoSwitchAndPipelineOrdering() {
     using namespace sony2fuji;
-    // Verify DisplayBuffer photo A -> photo B (identical dims) leaves zero stale localMaskCache
     const int w = 32, h = 32;
     std::vector<uint8_t> photoA(size_t(w) * h * 3u, 0u);
     std::vector<uint8_t> photoB(size_t(w) * h * 3u, 0u);
     for (int i = 0; i < w * h; ++i) {
-        // Photo A is warm red on left edge, dark blue elsewhere
         photoA[i * 3 + 0] = (i % w < 8) ? 220u : 20u;
         photoA[i * 3 + 1] = 20u;
         photoA[i * 3 + 2] = (i % w < 8) ? 20u : 220u;
-        // Photo B is completely bright green everywhere
         photoB[i * 3 + 0] = 20u;
         photoB[i * 3 + 1] = 220u;
         photoB[i * 3 + 2] = 20u;
@@ -609,11 +584,9 @@ void testPhotoSwitchAndPipelineOrdering() {
     const auto stB = pipe.renderWithOptions(opts, maskJson, &outB);
     check(stB == RenderStatus::Ok, "render photo B identical dims");
     const auto* bBytes = static_cast<const uint8_t*>(outB.data);
-    // Pixel (10, 16) is well inside circle radius 0.4 around (0.1, 0.5) on photo B -> green strongly boosted!
     const int idxMid = (16 * w + 10) * 3;
     check(bBytes != nullptr && bBytes[idxMid + 1] > 235u, "Photo switch clears autoMask anchor cache even with identical dimensions");
 
-    // Verify ROI halo additive cap <= 128 and 0 for point-wise ops
     LocalMaskStackOptions ptOnly;
     LocalMaskLayer ptl;
     ptl.id = "pt";
@@ -635,7 +608,6 @@ void testPhotoSwitchAndPipelineOrdering() {
 
 void testGeometryStressPreviewRoiAndExport() {
     using namespace sony2fuji;
-    // Create a crisp asymmetric test image (240x160) with distinct color quadrants & fine checkerboard
     const int w = 240, h = 160;
     std::vector<uint8_t> srcRgb(size_t(w) * h * 3u, 0u);
     for (int y = 0; y < h; ++y) {
@@ -654,8 +626,6 @@ void testGeometryStressPreviewRoiAndExport() {
     }
 
     for (int qTurns : {1, 3}) {
-        // Multi-layer boolean masks (Add/Subtract/Intersect/Invert, incl. inverted empty layer)
-        // under simultaneous quarter_turns, flip_h, flip_v, straighten, perspective, and non-square crop.
         std::string recipe = R"json({
             "schema_version": 22,
             "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
@@ -723,7 +693,6 @@ void testGeometryStressPreviewRoiAndExport() {
         Pipeline pipe;
         pipe.setGpuConfig(GpuMode::Off);
 
-        // 1. Full export (Native, Final)
         Pipeline::RenderExecutionOptions fullOpts{};
         fullOpts.inputType = RenderInputType::DisplayBuffer;
         fullOpts.inputPixels = srcRgb.data();
@@ -742,7 +711,6 @@ void testGeometryStressPreviewRoiAndExport() {
         const int fullH = int(fullOut.height);
         check(fullW > 40 && fullH > 40 && fullW != fullH, "Cropped rotated output has expected non-square dims");
 
-        // 2. Two adjacent 1:1 ViewportROI tiles splitting the output at x = 0.5 (vertical seam!)
         Pipeline::RenderExecutionOptions leftOpts = fullOpts;
         leftOpts.intent = RenderIntent::Preview;
         leftOpts.viewportRoi.enabled = true;
@@ -795,7 +763,6 @@ void testGeometryStressPreviewRoiAndExport() {
         }
         check(maxRoiDiff <= 2, "1:1 ViewportROI tiles match full export within <= 2 DN with zero spatial seam");
 
-        // 3. Low-res preview vs full export <= 1 px alignment check (smooth image + sharp mask edges under extreme geometry)
         {
             std::vector<uint8_t> smoothRgb(size_t(w) * h * 3u, 90u);
             std::string alignRecipe = R"json({
@@ -850,8 +817,6 @@ void testGeometryStressPreviewRoiAndExport() {
             check(pipe.renderWithOptions(alignPrevOpts, alignRecipe.c_str(), &alignPrevOut) == RenderStatus::Ok,
                 "Alignment low-res preview succeeds");
 
-            // Compare mask boundary alignment (threshold midpoint 122 between base 90 and +1.2EV 152):
-            // every foreground/background pixel in preview must match a pixel within +-1 preview px in full export!
             const auto* afBytes = static_cast<const uint8_t*>(alignFullOut.data);
             const auto* apBytes = static_cast<const uint8_t*>(alignPrevOut.data);
             int misalignedPx = 0;
@@ -889,7 +854,6 @@ void testGeometryStressPreviewRoiAndExport() {
             check(misalignedPx == 0, "Low-res preview mask boundary aligns within <= 1 px of full export under extreme geometry");
         }
 
-        // 4. Overlay C ABI parity across Full vs 1:1 ViewportROI under extreme geometry
         sony2fuji_session* sess = nullptr;
         check(sony2fuji_session_create(&sess) == SONY2FUJI_STATUS_OK && sess != nullptr, "create overlay geo session");
         sony2fuji_render_options_v1 ro{};
@@ -954,7 +918,6 @@ void testGeometryStressPreviewRoiAndExport() {
         }
         check(maxOvRoiAlphaDiff <= 2, "Overlay ROI alpha matches full overlay within <= 2 DN");
 
-        // Verify apply_geometry = 0 emits uncropped source dimensions
         ro.viewport_roi = nullptr;
         mo.apply_geometry = 0u;
         sony2fuji_buffer ovUncropped{};
@@ -987,7 +950,6 @@ void testOverlayEdgeCasesAndExportBitIdentity() {
     sony2fuji_session* sess = nullptr;
     check(sony2fuji_session_create(&sess) == SONY2FUJI_STATUS_OK && sess != nullptr, "create edge-case session");
 
-    // 1. HDR state rejection
     sony2fuji_session* hdrSess = nullptr;
     check(sony2fuji_session_create(&hdrSess) == SONY2FUJI_STATUS_OK && hdrSess != nullptr, "create hdr session");
     const char* hdrJson = R"json({
@@ -1029,7 +991,6 @@ void testOverlayEdgeCasesAndExportBitIdentity() {
             "render_mask_overlay rejects committed HDR session");
     }
     sony2fuji_session_destroy(hdrSess);
-    // Reset to valid SDR recipe with active/inactive/union layers + geometry
     const char* sdrJson = R"json({
         "schema_version": 22,
         "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
@@ -1087,7 +1048,6 @@ void testOverlayEdgeCasesAndExportBitIdentity() {
     sony2fuji_buffer preExport{};
     check(sony2fuji_session_render(sess, &ro, sdrJson, &preExport, nullptr) == SONY2FUJI_STATUS_OK,
         "pre-overlay export succeeds");
-    // Quarter turn swaps w=48, h=36 -> outW=36, outH=48
     const uint32_t outW = preExport.width;
     const uint32_t outH = preExport.height;
     check(outW == uint32_t(h) && outH == uint32_t(w), "quarter_turns=1 swaps output dims");
@@ -1096,16 +1056,15 @@ void testOverlayEdgeCasesAndExportBitIdentity() {
     std::memcpy(preBytes.data(), preExport.data, preExport.size_bytes);
     sony2fuji_release_buffer(&preExport);
 
-    // 2. Test RGB8 and BGRA8 base_image with padded stride_bytes!
     const uint32_t paddedStrideBgra = outW * 4u + 16u;
     std::vector<uint8_t> bgraPadded(size_t(outH) * paddedStrideBgra, 0u);
     for (uint32_t y = 0; y < outH; ++y) {
         for (uint32_t x = 0; x < outW; ++x) {
             const size_t p = size_t(y) * paddedStrideBgra + size_t(x) * 4u;
-            bgraPadded[p + 0] = 20u;  // B
-            bgraPadded[p + 1] = 40u;  // G
-            bgraPadded[p + 2] = 60u;  // R
-            bgraPadded[p + 3] = 177u; // A sentinel
+            bgraPadded[p + 0] = 20u;
+            bgraPadded[p + 1] = 40u;
+            bgraPadded[p + 2] = 60u;
+            bgraPadded[p + 3] = 177u;
         }
     }
     sony2fuji_buffer bgraBase{bgraPadded.data(), bgraPadded.size(), outW, outH, paddedStrideBgra, SONY2FUJI_PIXEL_BGRA8};
@@ -1124,13 +1083,11 @@ void testOverlayEdgeCasesAndExportBitIdentity() {
     if (ovBgra.data) {
         const auto* b = static_cast<const uint8_t*>(ovBgra.data);
         const size_t centerIdx = (size_t(outH / 2) * ovBgra.stride_bytes) + size_t(outW / 2) * 4u;
-        // Default magenta (255, 38, 191) -> BGRA = (191, 38, 255, 177) at weight 0.8
         check(b[centerIdx + 2] > b[centerIdx + 0] && b[centerIdx + 3] == 177u,
             "BGRA8 overlay swaps R/B channels properly and preserves alpha=177");
     }
     sony2fuji_release_buffer(&ovBgra);
 
-    // RGB8 base_image
     std::vector<uint8_t> rgbBaseData(size_t(outW) * outH * 3u, 50u);
     sony2fuji_buffer rgbBase{rgbBaseData.data(), rgbBaseData.size(), outW, outH, outW * 3u, SONY2FUJI_PIXEL_RGB8};
     sony2fuji_buffer ovRgb{};
@@ -1139,9 +1096,8 @@ void testOverlayEdgeCasesAndExportBitIdentity() {
     check(ovRgb.pixel_format == SONY2FUJI_PIXEL_RGB8, "RGB8 overlay preserves RGB8 format");
     sony2fuji_release_buffer(&ovRgb);
 
-    // 3. Disabled layer & zero-amount layer & empty layer_id fallback
     mo.layer_id = "";
-    mo.layer_index = 0; // disabled_layer
+    mo.layer_index = 0;
     sony2fuji_buffer ovDis{};
     check(sony2fuji_session_render_mask_overlay(sess, &ro, &mo, nullptr, &ovDis) == SONY2FUJI_STATUS_OK,
         "disabled layer with empty layer_id falls back to layer_index and succeeds with 0 alpha");
@@ -1152,8 +1108,6 @@ void testOverlayEdgeCasesAndExportBitIdentity() {
     }
     sony2fuji_release_buffer(&ovDis);
 
-    // 4. Overlap & invalid base_image checks BEFORE zeroing out_overlay
-    // Place the sony2fuji_buffer struct itself inside input_pixels to verify overlap check fires before zeroing
     std::vector<uint8_t> aliasedInput(srcRgb.size());
     std::memcpy(aliasedInput.data(), srcRgb.data(), srcRgb.size());
     auto* aliasedOut = reinterpret_cast<sony2fuji_buffer*>(aliasedInput.data() + 16);
@@ -1165,14 +1119,12 @@ void testOverlayEdgeCasesAndExportBitIdentity() {
         aliasedOut->data == reinterpret_cast<void*>(0x12345678ULL) && aliasedOut->width == 777u,
         "rejects out_overlay overlapping input_pixels BEFORE zeroing");
 
-    // Also reject base_image->data overlapping input_pixels
     sony2fuji_buffer aliasedBase{aliasedInput.data(), aliasedInput.size(), outW, outH, outW * 3u, SONY2FUJI_PIXEL_RGB8};
     sony2fuji_buffer cleanOut{};
     cleanOut.width = 888u;
     check(sony2fuji_session_render_mask_overlay(sess, &aliasedRo, &mo, &aliasedBase, &cleanOut) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
         "rejects base_image->data overlapping input_pixels");
 
-    // 5. Invalid stride_bytes & dimension mismatch
     sony2fuji_buffer badStride{rgbBaseData.data(), rgbBaseData.size(), outW, outH, outW * 2u, SONY2FUJI_PIXEL_RGB8};
     check(sony2fuji_session_render_mask_overlay(sess, &ro, &mo, &badStride, &ovRgb) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
         "rejects base_image stride_bytes < width * bpp");
@@ -1180,7 +1132,6 @@ void testOverlayEdgeCasesAndExportBitIdentity() {
     check(sony2fuji_session_render_mask_overlay(sess, &ro, &mo, &badDims, &ovRgb) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
         "rejects mismatched base_image dimensions");
 
-    // 6. Post-overlay export MUST be bit-identical to pre-overlay export!
     sony2fuji_buffer postExport{};
     check(sony2fuji_session_render(sess, &ro, sdrJson, &postExport, nullptr) == SONY2FUJI_STATUS_OK,
         "post-overlay export succeeds");
@@ -1190,7 +1141,6 @@ void testOverlayEdgeCasesAndExportBitIdentity() {
     sony2fuji_release_buffer(&postExport);
     sony2fuji_session_destroy(sess);
 
-    // 7. Edge-Aware Brush with empty adjustments ({}) in ViewportROI when anchor point is outside ROI
     {
         const int bw = 64, bh = 64;
         std::vector<uint8_t> splitImg(size_t(bw) * bh * 3u, 0u);
@@ -1284,11 +1234,9 @@ void testOverlayEdgeCasesAndExportBitIdentity() {
         sony2fuji_session_destroy(bSess);
     }
 
-    // 8. DisplayBuffer + ViewportROI + BasicToneV3 overlay regression (Reviewer #1):
-    // BasicToneV3 shadows=+1.0 lifts dark regions above LuminanceRange low=0.25 in both Full & ViewportROI overlays.
     {
         const int bw = 64, bh = 64;
-        std::vector<uint8_t> darkImg(size_t(bw) * bh * 3u, 55u); // sRGB ~0.216 (< 0.25) -> lifted > 0.28 by BasicToneV3 shadows=+1.0
+        std::vector<uint8_t> darkImg(size_t(bw) * bh * 3u, 55u);
         const char* btJson = R"json({
             "schema_version": 22,
             "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
@@ -1361,7 +1309,6 @@ void testOverlayEdgeCasesAndExportBitIdentity() {
         sony2fuji_session_destroy(btSess);
     }
 
-    // 9. BUG-2 regression: interactive half-size RAW preview cache must NOT break subsequent ViewportROI overlay
 #ifdef TEST_FIXTURE_DIR
     {
         const std::string dngPath = std::string(TEST_FIXTURE_DIR) + "/bayer-demosaic.dng";
@@ -1455,7 +1402,6 @@ void testOverlayEdgeCasesAndExportBitIdentity() {
 void testOverflowCapsTlvRollbackAndZeroOverhead() {
     using namespace sony2fuji;
 
-    // 1. 16 layers x 16 components succeeds; 17th layer / 17th component / 129th stroke / 513th point / 32769th total rejects
     LocalMaskStackOptions ok16;
     for (size_t li = 0; li < kLocalMaskMaxLayers; ++li) {
         LocalMaskLayer l;
@@ -1506,7 +1452,6 @@ void testOverflowCapsTlvRollbackAndZeroOverhead() {
     overPts.layers.push_back(sl);
     check(!overPts.valid(), "513th stroke point rejected by valid()");
 
-    // 2. C ABI JSON & TLV atomic rollback on 17th layer
     sony2fuji_session* sess = nullptr;
     check(sony2fuji_session_create(&sess) == SONY2FUJI_STATUS_OK && sess != nullptr, "create rollback session");
     const char* validCommit = R"json({
@@ -1525,7 +1470,6 @@ void testOverflowCapsTlvRollbackAndZeroOverhead() {
     check(sony2fuji_apply_params(sess, json17.c_str()) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
         "17th layer JSON rejected by apply_params");
 
-    // Verify TLV invalid Tag::LocalMasks rejects and preserves prior committed ev=0.5!
     std::vector<uint8_t> tlvBad{'R', 'F', 'B', '1', 1, 0, 0, 0};
     auto appendTlvStr = [&](uint16_t tag, const std::string& val) {
         tlvBad.push_back(uint8_t(tag & 0xFF));
@@ -1547,7 +1491,6 @@ void testOverflowCapsTlvRollbackAndZeroOverhead() {
     check(sony2fuji_apply_params_binary(sess, tlvBad.data(), tlvBad.size()) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
         "17th layer TLV rejected by apply_params_binary");
 
-    // Verify prior state (ev = 0.5) is intact via render comparison
     auto gray = makeSolidSrgbBuffer(16, 16, 100, 100, 100, 3);
     sony2fuji_render_options_v1 ro{};
     ro.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
@@ -1565,13 +1508,11 @@ void testOverflowCapsTlvRollbackAndZeroOverhead() {
     sony2fuji_buffer outAfterReject{};
     check(sony2fuji_session_render(sess, &ro, nullptr, &outAfterReject, nullptr) == SONY2FUJI_STATUS_OK,
         "render after rejected params uses preserved valid state");
-    // Input sRGB 100 with ev=+0.5 becomes ~118; rejected ev=-1.5 would be ~55
     const uint8_t pxAfterReject = outAfterReject.data ? static_cast<const uint8_t*>(outAfterReject.data)[0] : 0u;
     check(pxAfterReject >= 112u && pxAfterReject <= 125u,
         "prior ev=0.5 preserved atomically after rejected JSON/TLV");
     sony2fuji_release_buffer(&outAfterReject);
 
-    // 3. Zero-overhead exact bypass on legacy recipe vs empty/disabled mask stack
     const char* legacyJson = R"json({
         "schema_version": 20,
         "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
@@ -1668,7 +1609,6 @@ void testV22TransferPayloadAndGuiStoreSync() {
         })}
     };
 
-    // 1. Capture omits local_masks & spot_heal by default in all/modified/custom
     for (const char* scope : {"all", "modified"}) {
         const Json capDefault = captureTransferJson({
             {"identifier", "src.arw"},
@@ -1683,7 +1623,6 @@ void testV22TransferPayloadAndGuiStoreSync() {
             "captureTransferJson omits local_masks and spot_heal by default");
     }
 
-    // 2. Opt-in capture with empty values succeeds & summarizes cleanly
     const Json capOptIn = captureTransferJson({
         {"identifier", "src.arw"},
         {"is_raw", true},
@@ -1704,7 +1643,6 @@ void testV22TransferPayloadAndGuiStoreSync() {
     const Json summary = summarizeTransferPayload(parsedOptIn);
     check(summary.at("count").get<int>() == 2, "summarize counts local_masks and spot_heal");
 
-    // 3. prepareTransferJson: SDR applies & detects unchanged, HDR rejects with Incompatible
     const Json sdrTarget = {{"kind", "sdr_raw"}, {"processing_version", 3}};
     const Json prepApplied = prepareTransferJson(capOptIn, sdrTarget);
     check(prepApplied.at("status") == "applied", "SDR target applies masks+heal");
@@ -1734,7 +1672,6 @@ void testV22TransferPayloadAndGuiStoreSync() {
     }
     check(hdrDirectThrew, "prepareHdrTransferJson rejects local_masks/spot_heal with Incompatible");
 
-    // Modified scope with empty masks + include_masks=true omits empty masks and throws EmptyScope
     bool emptyModThrew = false;
     try {
         (void)captureTransferJson({
@@ -1751,7 +1688,6 @@ void testV22TransferPayloadAndGuiStoreSync() {
     }
     check(emptyModThrew, "modified scope with empty masks throws EmptyScope");
 
-    // Invalid bounds rejected in TransferPayload::parseAndValidate
     Json badMasksPayload = capOptIn;
     badMasksPayload["spot_heal"]["items"][0]["radius"] = 0.0001;
     bool badRadiusThrew = false;
@@ -1762,7 +1698,6 @@ void testV22TransferPayloadAndGuiStoreSync() {
     }
     check(badRadiusThrew, "TransferPayload rejects out-of-range spot_heal radius");
 
-    // 4. recipeToTransferPayload emits v22 local_masks/spot_heal at top level
     sony2fuji::EditRecipe v22Recipe;
     v22Recipe.schemaVersion = 22;
     v22Recipe.inputPath = "v22.dng";
@@ -1779,7 +1714,6 @@ void testV22TransferPayloadAndGuiStoreSync() {
         "recipeToTransferPayload emits top-level local_masks and spot_heal");
     (void)TransferPayload::parseAndValidate(rPayload);
 
-    // 5. gui_store::syncPhotoEditFromRequestJson v22 round-trip on Mac & Windows + explicit null reset
     const std::filesystem::path tmpRoot = std::filesystem::temp_directory_path() /
         ("rawlab-gui-v22-" + sony2fuji::platform::generateUuidV4Lowercase());
     std::filesystem::create_directories(tmpRoot);
@@ -1822,7 +1756,6 @@ void testV22TransferPayloadAndGuiStoreSync() {
         return out;
     };
 
-    // Mac round-trip + orthogonal preservation + explicit null reset
     const auto macDir = tmpRoot / "mac-data";
     const auto macOpts = makeOpts(sony2fuji::gui_store::GuiStorePlatform::MacOS);
     const Json syncV22 = {
@@ -1853,7 +1786,6 @@ void testV22TransferPayloadAndGuiStoreSync() {
           !macSettingsAfter.contains("schemaVersion"),
         "Mac reset erases localMasks, spotHeal, and schemaVersion");
 
-    // Windows round-trip + explicit null reset
     const auto winDir = tmpRoot / "win-data";
     const auto winOpts = makeOpts(sony2fuji::gui_store::GuiStorePlatform::Windows);
     Json winSyncV22 = syncV22;
@@ -1876,7 +1808,6 @@ void testV22TransferPayloadAndGuiStoreSync() {
           !winSettingsAfter.contains("SchemaVersion"),
         "Windows reset erases LocalMasks, SpotHeal, and SchemaVersion");
 
-    // Invalid local_masks in gui_store rejected
     Json badGuiSync = syncV22;
     badGuiSync["adjustments"]["local_masks"]["layers"][0]["amount"] = 150.0;
     const auto badGuiRes = sony2fuji::gui_store::syncPhotoEditFromRequestJson(badGuiSync.dump(), macOpts);
@@ -1886,7 +1817,7 @@ void testV22TransferPayloadAndGuiStoreSync() {
     cleanup();
 }
 
-} // namespace
+}
 
 int main() {
     testSubComponentsAndBooleans();

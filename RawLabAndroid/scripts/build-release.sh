@@ -7,14 +7,12 @@ PASSWORD="${RAWLAB_RELEASE_PASSWORD_FILE:?Set the private keystore password file
 ALIAS="${RAWLAB_RELEASE_KEY_ALIAS:-rawlab-android-release}"
 TOOLS="$SDK/build-tools/35.0.0"
 OUTPUT="$ROOT/app/build/outputs/apk/release/RawLab-Android-release.apk"
-# 正式包默认必须带使用统计 SDK（先运行 scripts/fetch-rum-sdk.sh）；只有离线打包才显式设为 false
 RUM="${RAWLAB_RUM_RELEASE:-true}"
 test -r "$KEYSTORE"
 test -r "$PASSWORD"
 python3 "$ROOT/tests/test_rum_jni_class_check.py"
 "$ROOT/gradlew" -p "$ROOT" -PrawlabRumRelease="$RUM" :app:assembleRelease
 UNSIGNED="$ROOT/app/build/outputs/apk/release/app-release-unsigned.apk"
-# A6: APK must bundle clean Shared/AnalogAssets v4/v3 files only and never a separate .so engine.
 python3 - "$UNSIGNED" "$ROOT/.." <<'PY'
 import hashlib, sys, zipfile
 from pathlib import Path

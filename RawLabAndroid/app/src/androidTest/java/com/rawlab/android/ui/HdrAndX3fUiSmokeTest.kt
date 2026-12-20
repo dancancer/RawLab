@@ -124,7 +124,6 @@ class HdrAndX3fUiSmokeTest {
             assertEquals(ProcessingIdentity.V4, model.state.value.edits.processing)
             assertFalse(model.state.value.edits.rawDetail)
 
-            // Switch back to v3, persist, and re-import same file URI to verify v3 stays v3.
             compose.openWorkbenchMenuItem("processing-settings")
             compose.onNodeWithTag("processing.version.3").performScrollTo().performClick()
             compose.onNodeWithText(compose.activity.getString(R.string.confirm)).performClick()
@@ -172,7 +171,6 @@ class HdrAndX3fUiSmokeTest {
             compose.onNodeWithTag("hdr-editing").performScrollTo().performClick()
             compose.waitUntil(30_000) { model.state.value.edits.isHDREditing && !model.state.value.rendering }
 
-            // 1. Camera RAW HDR default v4 + RAW detail ON
             assertEquals(ProcessingIdentity.V4, model.state.value.edits.processing)
             assertTrue(model.state.value.edits.rawDetail)
             compose.onNodeWithTag("processing.version.4").performScrollTo().assertIsSelected()
@@ -180,13 +178,11 @@ class HdrAndX3fUiSmokeTest {
             compose.onNodeWithTag("processing.rawDetail.caption").performScrollTo().assertIsDisplayed()
             captureIfRequested("1-cam-hdr-v4-on.png")
 
-            // 2. Toggle RAW detail OFF in Camera RAW HDR v4
             compose.onNodeWithTag("processing.rawDetail").performScrollTo().performClick()
             compose.waitUntil(30_000) { !model.state.value.edits.rawDetail && !model.state.value.rendering }
             compose.onNodeWithTag("processing.rawDetail").assertIsOff()
             captureIfRequested("2-cam-hdr-v4-off.png")
 
-            // 3. Switch to v3 in Camera RAW HDR -> hides RAW detail and resets rawDetail=true
             compose.onNodeWithTag("processing.version.3").performScrollTo().performClick()
             compose.waitUntil(30_000) {
                 model.state.value.edits.processing == ProcessingIdentity.V3 &&
@@ -196,7 +192,6 @@ class HdrAndX3fUiSmokeTest {
             compose.onNodeWithTag("processing.rawDetail").assertDoesNotExist()
             captureIfRequested("3-cam-hdr-v3.png")
 
-            // 4. Undo restores v4 + rawDetail=false while staying in HDR mode
             compose.onNodeWithText(compose.activity.getString(R.string.confirm)).performClick()
             compose.waitUntilEditorReady(model)
             val undoDone = CountDownLatch(1)
@@ -207,7 +202,6 @@ class HdrAndX3fUiSmokeTest {
             assertEquals(ProcessingIdentity.V4, model.state.value.edits.processing)
             assertFalse(model.state.value.edits.rawDetail)
 
-            // 5. Gain-map raster HDR keeps processing version picker and RAW detail hidden
             if ("apple-legacy-macos26.jpg" in assets) {
                 val gainMap = File(compose.activity.cacheDir, "hdr-gainmap-${UUID.randomUUID()}.jpg")
                 try {

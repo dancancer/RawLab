@@ -4,7 +4,6 @@ import com.rawlab.android.batch.journal.BatchJournal
 import java.io.File
 import java.nio.file.Files
 
-/** 仅在进程入口、创建任何 PhotoStorage 之前调用。无法确认恢复引用时保留全部副本。 */
 internal object WorkingCopyCleanup {
     private val protectedPaths = java.util.concurrent.ConcurrentHashMap.newKeySet<java.nio.file.Path>()
     private const val UUID_HEX = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
@@ -13,7 +12,6 @@ internal object WorkingCopyCleanup {
     private val LUT_PREVIEW_DIRECTORY_PATTERN = Regex("^lut-preview-$UUID_HEX$")
     private val BATCH_JOB_DIRECTORY_PATTERN = Regex("^$UUID_HEX$")
 
-    /** 只删 parent 下直属、非符号链接、且满足 orphan 的目录。 */
     private fun deleteOwnedDirectories(parent: File, orphan: (File, java.nio.file.Path) -> Boolean) {
         val root = try { parent.canonicalFile.toPath() } catch (_: Exception) { return }
         for (directory in parent.listFiles().orEmpty()) {
@@ -53,14 +51,12 @@ internal object WorkingCopyCleanup {
     internal fun cleanTransientExportFiles(directories: Iterable<File>): List<File> =
         transientExportFiles(directories).filter { it.delete() }
 
-    /** 在后台启动清理期间注册新建的工作目录或临时文件，避免与进程入口清理竞态。 */
     fun protect(path: File) {
         try { protectedPaths.add(path.canonicalFile.toPath()) } catch (_: Exception) {}
     }
 
     fun atProcessStart(cache: File, journalRoot: File, exportTempRoots: Iterable<File> = listOf(cache)) {
         cleanTransientExportFiles(exportTempRoots)
-        // LUT 兼容性预览目录只属于单次对话框，进程重启后不再有持有者。
         deleteOwnedDirectories(cache) { directory, _ -> LUT_PREVIEW_DIRECTORY_PATTERN.matches(directory.name) }
         val (paths, root) = synchronized(BatchJournal.rootLock) {
             val protected = try {
@@ -75,7 +71,6 @@ internal object WorkingCopyCleanup {
             } catch (_: Exception) { return@synchronized null }
             val resolvedRoot = cache.canonicalFile.toPath()
             val resolvedPaths = try { protected.map { it.canonicalFile.toPath() } } catch (_: Exception) { return@synchronized null }
-            // 没有快照的任务目录无法恢复；有快照（含失败、取消或读不出的）一律保留供重试。
             deleteOwnedDirectories(journalRoot) { directory, candidate ->
                 BATCH_JOB_DIRECTORY_PATTERN.matches(directory.name) &&
                     !File(journalRoot, "${directory.name}.properties").exists() &&

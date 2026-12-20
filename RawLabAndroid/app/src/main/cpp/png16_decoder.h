@@ -6,18 +6,20 @@
 #include <memory>
 #include <stdexcept>
 #include <spng.h>
+#include "../../../../../lutools/include/sony2fuji/pixel_limits.h"
 
 namespace rawlab {
+inline constexpr uint64_t kMaxPng16DecodePixels = 32'000'000;
 struct Png16Deleter {
     void operator()(uint16_t* pixels) const { std::free(pixels); }
 };
 using Png16Pixels = std::unique_ptr<uint16_t, Png16Deleter>;
 
 inline Png16Pixels decodePng16(const char* path, int width, int height, int orientation) {
-    if (!path || width <= 0 || height <= 0 || uint64_t(width) * height > 128000000 ||
+    if (!path || width <= 0 || height <= 0 || uint64_t(width) * height > sony2fuji::kMaxMobileRasterPixels ||
         orientation < 1 || orientation > 8)
         throw std::invalid_argument("Invalid PNG dimensions or orientation");
-    if (uint64_t(width) * height > 32000000)
+    if (uint64_t(width) * height > kMaxPng16DecodePixels)
         throw std::invalid_argument("16-bit PNG exceeds the 32 MP decode limit");
     const auto check = [](int error) {
         if (error == SPNG_EMEM) throw std::bad_alloc();
@@ -38,8 +40,6 @@ inline Png16Pixels decodePng16(const char* path, int width, int height, int orie
     const size_t count = size_t(width) * height;
     Png16Pixels pixels(static_cast<uint16_t*>(std::malloc(count * 8)));
     if (!pixels) throw std::bad_alloc();
-    // RGBA16 is native-endian, with no gamma or ICC conversion here. Preserve
-    // tRNS as alpha too, so transparent RGB cannot silently become opaque.
     check(spng_decode_image(decoder.get(), pixels.get(), count * 8,
                             SPNG_FMT_RGBA16, SPNG_DECODE_TRNS));
     for (size_t i = 0; i < count; ++i) {
@@ -61,7 +61,6 @@ inline Png16Pixels decodePng16(const char* path, int width, int height, int orie
             case 7: dx = height - 1 - y; dy = width - 1 - x; break;
             case 8: dx = y; dy = width - 1 - x; break;
         }
-        // Apply orientation without changing decoded channel values.
         auto* destination = oriented.get() + (size_t(dy) * outputWidth + dx) * 4;
         std::memcpy(destination, pixels.get() + (size_t(y) * width + x) * 4, 8);
     }

@@ -33,15 +33,12 @@ import com.rawlab.android.ui.EditorSheetSystemBars
 
 internal enum class AdjustmentSheet { COPY, PASTE, HISTORY }
 
-// 粘贴面板的载荷可能是内存中的预设或集合同步快照，预检与结果也随面板销毁而作废，重建后无从还原；
-// 只恢复复制与历史面板，粘贴面板随重建关闭，避免已应用后重新预检又露出“应用”。
 internal val AdjustmentSheetSaver = Saver<AdjustmentSheet?, String>(
     save = { sheet -> sheet?.takeIf { it != AdjustmentSheet.PASTE }?.name },
     restore = { AdjustmentSheet.valueOf(it) },
 )
 private val unfinished = setOf(AdjustmentStatus.BLOCKED, AdjustmentStatus.FAILED, AdjustmentStatus.CONFLICT)
 
-// Q3/Q4 粘贴提示的文案资源（登记于 Shared/strings 的 android 目录）。
 @androidx.annotation.StringRes
 internal fun transferNoticeLabel(notice: AdjustmentTransferNotice): Int = when (notice) {
     AdjustmentTransferNotice.IGNORED_RAW_DENOISE -> R.string.transfer_notice_ignored_raw_denoise
@@ -49,7 +46,6 @@ internal fun transferNoticeLabel(notice: AdjustmentTransferNotice): Int = when (
     AdjustmentTransferNotice.RETAINED_TARGET_PROCESSING_VERSION -> R.string.transfer_notice_processing_version
 }
 
-// Q3/S1：仅聚合实际应用（或确认无需改动）目标的提示；跳过、失败或冲突目标不提示。
 @Composable
 internal fun transferNoticeSummary(prepared: PreparedAdjustmentTransfer?, results: List<AdjustmentOutcome>): String? {
     if (results.isEmpty()) return null
@@ -64,7 +60,6 @@ internal fun AdjustmentTransferSheet(model: EditorViewModel, kind: AdjustmentShe
     focusedHistory: java.util.UUID? = null, onClose: () -> Unit) {
     val editor by model.state.collectAsStateWithLifecycle()
     val transfer by model.adjustmentTransfer.collectAsStateWithLifecycle()
-    // 打开时冻结剪贴板和目标；异步 picker / 预检不能重新读取后来复制的内容。
     val payload = remember { synchronization?.payload ?: preset?.payload ?: model.adjustmentClipboard }
     val sourceName = remember { synchronization?.sourceName ?: preset?.name ?: model.adjustmentClipboardSourceName.orEmpty() }
     var targets by remember { mutableStateOf(synchronization?.targets ?: listOfNotNull(editor.photo?.uri)) }
@@ -162,7 +157,6 @@ internal fun AdjustmentTransferSheet(model: EditorViewModel, kind: AdjustmentShe
                                 transfer.results.count { it.status == AdjustmentStatus.SKIPPED }.toString(), undone.size.toString(),
                                 transfer.results.count { it.status in unfinished }.toString()), Modifier.testTag("adjustment-paste-summary"))
                         }
-                        // Q3/Q4：忽略键与处理版本沿用随实际粘贴结果在结果区一次性展示，不阻塞、不入历史。
                         transferNoticeSummary(prepared, transfer.results)?.let {
                             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.testTag("adjustment-paste-notices"))

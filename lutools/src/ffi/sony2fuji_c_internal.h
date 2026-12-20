@@ -1,11 +1,11 @@
 #pragma once
 
 #include "ffi/session_internal.h"
-#include "core/bsh_diagnostics.h"
-#include "core/edit_recipe_params.h"
-#include "core/hdr_pipeline.h"
-#include "core/hsl_probe.h"
-#include "core/pipeline.h"
+#include "domain/recipe/bsh_diagnostics.h"
+#include "domain/recipe/edit_recipe_params.h"
+#include "pipeline/hdr/hdr_pipeline.h"
+#include "domain/color/hsl_probe.h"
+#include "pipeline/sdr/pipeline.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 
 #include <algorithm>
@@ -224,5 +224,5 @@ inline void writeViewportRoiResult(
     outResult->full_native_height = r.fullNativeHeight;
 }
 
-} // namespace ffi_detail
-} // namespace sony2fuji
+}
+}

@@ -1,5 +1,5 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/photo_color.h"
+#include "domain/color/photo_color.h"
 #include "native_gpu_test_support.h"
 #include <algorithm>
 #include <cmath>
@@ -101,7 +101,6 @@ int main(int argc,char** argv) {
         sony2fuji_session_set_hsl(session,&hsl);sony2fuji_session_set_color_grading(session,&grading);
         uint32_t width,height;const auto before=render(session,request,width,height);
         for(int i=0;i<3;++i)require(std::abs(int(before[i])-int(std::lround(std::clamp(tonedSample.rgb[i],0.f,1.f)*255)))<=1,"probe includes complete upstream tone chain");
-        // 独立彩色网格，整图无 HSL 的渲染是几何与采样结果的外部对照。
         std::vector<uint8_t> grid;for(int y=0;y<32;++y)for(int x=0;x<48;++x){grid.push_back(90+x*3);grid.push_back(10+y*3);grid.push_back(20+(x+y)%40);}
         request=requestFor(grid,48,32);tone={1,sizeof(tone),0,0,0};sony2fuji_session_set_tone_controls(session,&tone);
         for(int turn=0;turn<4;++turn)for(int mirrored=0;mirrored<2;++mirrored)for(int slant=0;slant<2;++slant) {
@@ -147,7 +146,6 @@ int main(int argc,char** argv) {
             request.input_type=SONY2FUJI_INPUT_RAW;request.input_path=rawPath;request.input_pixels=nullptr;request.input_width=request.input_height=0;
             request.preview_long_edge=96;auto raw=capture(session,request);const auto rawSample=sample(raw,.5f,.5f);
             require(rawSample.width>0&&rawSample.height>0&&rawSample.availability!=SONY2FUJI_HSL_PROBE_STALE,"real RAW enters probe chain");
-            // 只破坏临时副本的文件头，保持 cache key；第二次成功证明没有丢弃已解码 RAW。
             struct TemporaryRaw {
                 std::filesystem::path path;
                 ~TemporaryRaw(){std::error_code ignored;std::filesystem::remove(path,ignored);}

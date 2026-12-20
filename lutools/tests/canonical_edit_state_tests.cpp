@@ -1,7 +1,7 @@
 #include "test_harness.h"
 
-#include "core/edit_recipe_params.h"
-#include "core/pipeline.h"
+#include "domain/recipe/edit_recipe_params.h"
+#include "pipeline/sdr/pipeline.h"
 #include "nlohmann/json.hpp"
 #include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
@@ -210,6 +210,111 @@ void writeSyntheticDng(const fs::path& path, bool calibrated,
     require(static_cast<bool>(out), "write temp dng", __FILE__, __LINE__);
 }
 
+void writeSyntheticMonochromeDng(const fs::path& path) {
+    struct TiffEntry {
+        uint16_t tag;
+        uint16_t type;
+        uint32_t count;
+        std::vector<uint8_t> payload;
+    };
+    auto entryU16 = [](uint16_t tag, std::initializer_list<uint16_t> values) {
+        TiffEntry e{tag, 3, static_cast<uint32_t>(values.size()), std::vector<uint8_t>(values.size() * 2)};
+        size_t i = 0;
+        for (uint16_t v : values) { writeU16LE(e.payload, i, v); i += 2; }
+        return e;
+    };
+    auto entryU32 = [](uint16_t tag, std::initializer_list<uint32_t> values) {
+        TiffEntry e{tag, 4, static_cast<uint32_t>(values.size()), std::vector<uint8_t>(values.size() * 4)};
+        size_t i = 0;
+        for (uint32_t v : values) { writeU32LE(e.payload, i, v); i += 4; }
+        return e;
+    };
+    auto entryBytes = [](uint16_t tag, std::initializer_list<uint8_t> values) {
+        return TiffEntry{tag, 1, static_cast<uint32_t>(values.size()), std::vector<uint8_t>(values)};
+    };
+    auto entryAscii = [](uint16_t tag, const std::string& text) {
+        std::vector<uint8_t> bytes(text.begin(), text.end());
+        bytes.push_back(0);
+        return TiffEntry{tag, 2, static_cast<uint32_t>(bytes.size()), std::move(bytes)};
+    };
+    auto entryRationals = [](uint16_t tag, uint16_t type, const std::vector<std::pair<int32_t, int32_t>>& pairs) {
+        TiffEntry e{tag, type, static_cast<uint32_t>(pairs.size()), std::vector<uint8_t>(pairs.size() * 8)};
+        for (size_t i = 0; i < pairs.size(); ++i) {
+            writeU32LE(e.payload, i * 8, static_cast<uint32_t>(pairs[i].first));
+            writeU32LE(e.payload, i * 8 + 4, static_cast<uint32_t>(pairs[i].second));
+        }
+        return e;
+    };
+
+    const int rawW = 64, rawH = 48;
+    std::vector<uint8_t> rawBytes(static_cast<size_t>(rawW) * rawH * 2, 0);
+    for (int y = 0; y < rawH; ++y) {
+        for (int x = 0; x < rawW; ++x) {
+            const uint16_t val = static_cast<uint16_t>(300 + ((x + y) & 31) * 90);
+            writeU16LE(rawBytes, (static_cast<size_t>(y) * rawW + x) * 2, val);
+        }
+    }
+
+    std::vector<TiffEntry> ifd0 = {
+        entryU32(254, {0}),
+        entryU32(256, {static_cast<uint32_t>(rawW)}),
+        entryU32(257, {static_cast<uint32_t>(rawH)}),
+        entryU16(258, {16}),
+        entryU16(259, {1}),
+        entryU16(262, {34892}),
+        entryAscii(271, "RawLab"),
+        entryAscii(272, "MonoCam"),
+        entryU32(273, {0}),
+        entryU16(274, {1}),
+        entryU16(277, {1}),
+        entryU32(278, {static_cast<uint32_t>(rawH)}),
+        entryU32(279, {static_cast<uint32_t>(rawBytes.size())}),
+        entryU16(284, {1}),
+        entryBytes(50706, {1, 4, 0, 0}),
+        entryBytes(50707, {1, 4, 0, 0}),
+        entryAscii(50708, "RawLab MonoCam"),
+        entryU16(50713, {1, 1}),
+        entryRationals(50714, 5, {{64, 1}}),
+        entryU32(50717, {4095}),
+        entryU32(50829, {0, 0, static_cast<uint32_t>(rawH), static_cast<uint32_t>(rawW)}),
+    };
+
+    size_t ifdSize = 2 + ifd0.size() * 12 + 4;
+    for (const auto& e : ifd0) {
+        if (e.payload.size() > 4) ifdSize += (e.payload.size() + 1) & ~size_t(1);
+    }
+    const uint32_t ifdOffset = 8;
+    const uint32_t rawOffset = static_cast<uint32_t>((ifdOffset + ifdSize + 3) & ~size_t(3));
+    for (auto& e : ifd0) {
+        if (e.tag == 273) writeU32LE(e.payload, 0, rawOffset);
+    }
+    std::vector<uint8_t> file(rawOffset + rawBytes.size(), 0);
+    file[0] = 'I'; file[1] = 'I';
+    writeU16LE(file, 2, 42);
+    writeU32LE(file, 4, ifdOffset);
+    writeU16LE(file, ifdOffset, static_cast<uint16_t>(ifd0.size()));
+    uint32_t entryOffset = ifdOffset + 2;
+    uint32_t dataOffset = entryOffset + static_cast<uint32_t>(ifd0.size()) * 12 + 4;
+    for (const auto& e : ifd0) {
+        writeU16LE(file, entryOffset, e.tag);
+        writeU16LE(file, entryOffset + 2, e.type);
+        writeU32LE(file, entryOffset + 4, e.count);
+        if (e.payload.size() <= 4) {
+            std::copy(e.payload.begin(), e.payload.end(), file.begin() + entryOffset + 8);
+        } else {
+            writeU32LE(file, entryOffset + 8, dataOffset);
+            std::copy(e.payload.begin(), e.payload.end(), file.begin() + dataOffset);
+            dataOffset += static_cast<uint32_t>((e.payload.size() + 1) & ~size_t(1));
+        }
+        entryOffset += 12;
+    }
+    std::copy(rawBytes.begin(), rawBytes.end(), file.begin() + rawOffset);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    require(static_cast<bool>(out), "open temp mono dng for write", __FILE__, __LINE__);
+    out.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+    require(static_cast<bool>(out), "write temp mono dng", __FILE__, __LINE__);
+}
+
 std::vector<uint8_t> bufferBytes(const sony2fuji_buffer& buf) {
     const auto* p = static_cast<const uint8_t*>(buf.data);
     return std::vector<uint8_t>(p, p + buf.size_bytes);
@@ -220,7 +325,6 @@ void testOptionalFieldsAndStrictSeparation() {
     std::string err;
     CanonicalEditState state;
 
-    // Minimal processing-only JSON succeeds in SessionState mode without input/output/edits.
     const std::string processingOnly = Json({
         {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}}
     }).dump();
@@ -252,12 +356,10 @@ void testOptionalFieldsAndStrictSeparation() {
             __FILE__, __LINE__);
     }
 
-    // Strict FileRecipe mode still rejects missing input/output/edits.
     CanonicalSdrRecipe sdr;
     require(!parseCanonicalSdrRecipe(processingOnly, sdr, err, false),
         "FileRecipe must continue rejecting missing schema/input/output/edits", __FILE__, __LINE__);
 
-    // SDR session JSON without input/output but with ai_denoise_blend and master_recipe.
     const std::string sdrSession = Json({
         {"schema_version", 17},
         {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
@@ -283,14 +385,12 @@ void testOptionalFieldsAndStrictSeparation() {
             state.masterRecipe.uncalibratedFallback == UncalibratedWbPolicy::FallbackCamera,
         "master_recipe parsed fields mismatch", __FILE__, __LINE__);
 
-    // Reject out-of-range ai_denoise_blend or unknown uncalibrated_fallback.
     const std::string badBlend = Json({
         {"edits", {{"ai_denoise_blend", 1.25}}}
     }).dump();
     require(!parseCanonicalEditState(badBlend, state, err, {RecipeParseMode::SessionState, true}),
         "ai_denoise_blend > 1.0 must fail", __FILE__, __LINE__);
 
-    // Schema-less SessionState JSON containing "input" without "camera_development" must parse cleanly.
     const std::string schemaLessHdrRaster = Json({
         {"input", {{"type", "hdr_raster"}}},
         {"edits", {{"exposure", {{"ev", 0.25}}}}}
@@ -393,7 +493,6 @@ void testSdrParityAndStatelessNonLeakage() {
         {"output", {{"path", "session.png"}, {"format", "png"}, {"output_sharpening", "standard"}, {"size", {{"mode", "native"}}}}}
     }).dump();
 
-    // New session-state JSON: omits input.path and output completely (only input.type for raster relative WB).
     const std::string sessionJson = Json({
         {"schema_version", 17},
         {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
@@ -458,14 +557,12 @@ void testSdrParityAndStatelessNonLeakage() {
             bufferBytes(newBuf.value) == bufferBytes(legacyBuf.value),
         "SDR CanonicalEditState render output must match legacy path byte-for-byte", __FILE__, __LINE__);
 
-    // Re-render with edit_state_json == nullptr must match committed session state identically.
     BufferGuard repeatBuf;
     require(sony2fuji_session_render(newSess.ptr, &opts, nullptr, &repeatBuf.value, nullptr) == SONY2FUJI_STATUS_OK,
         "sony2fuji_session_render with null edit_state_json failed", __FILE__, __LINE__);
     require(bufferBytes(repeatBuf.value) == bufferBytes(legacyBuf.value),
         "Repeat render with null edit_state_json must match committed state", __FILE__, __LINE__);
 
-    // RGBA16 parity check.
     BufferGuard legacyR16, newR16;
     require(sony2fuji_session_render_rgba16(legacySess.ptr, &req, &legacyR16.value) == SONY2FUJI_STATUS_OK &&
             sony2fuji_session_render_rgba16_with_options(newSess.ptr, &opts, nullptr, &newR16.value) == SONY2FUJI_STATUS_OK,
@@ -473,7 +570,6 @@ void testSdrParityAndStatelessNonLeakage() {
     require(bufferBytes(newR16.value) == bufferBytes(legacyR16.value),
         "render_rgba16_with_options must match legacy sony2fuji_session_render_rgba16", __FILE__, __LINE__);
 
-    // Transient viewport_roi & intent non-leakage check.
     sony2fuji_viewport_roi roi{};
     roi.struct_size = sizeof(roi);
     roi.enabled = 1;
@@ -497,7 +593,6 @@ void testSdrParityAndStatelessNonLeakage() {
     require(roiOut.active == 1 && roiBuf.value.width < newBuf.value.width && roiBuf.value.height < newBuf.value.height,
         "transient ROI render must crop output to ROI", __FILE__, __LINE__);
 
-    // Immediate subsequent render WITHOUT viewport_roi must restore full dimensions & inactive ROI.
     BufferGuard afterRoiBuf;
     sony2fuji_viewport_roi_result afterRoiOut{};
     afterRoiOut.struct_size = sizeof(afterRoiOut);
@@ -510,13 +605,12 @@ void testSdrParityAndStatelessNonLeakage() {
 void testMasterRecipeWbInCore(const TempDir& dir) {
     const fs::path calDng = dir.path / "cal.dng";
     const fs::path uncalDng = dir.path / "uncal.dng";
-    writeSyntheticDng(calDng, /*calibrated=*/true, {{{1, 2}, {1, 1}, {2, 3}}});
-    writeSyntheticDng(uncalDng, /*calibrated=*/false, {{{1, 1}, {1, 1}, {1, 1}}});
+    writeSyntheticDng(calDng, true, {{{1, 2}, {1, 1}, {2, 3}}});
+    writeSyntheticDng(uncalDng, false, {{{1, 1}, {1, 1}, {1, 1}}});
 
     const std::string calStr = calDng.string();
     const std::string uncalStr = uncalDng.string();
 
-    // Verify calibrated RAW master_recipe WB parity against legacy resolve_recipe_wb + process.
     SessionGuard legacySess, newSess;
     sony2fuji_recipe_wb_request wbReq{};
     wbReq.version = SONY2FUJI_RECIPE_WB_REQUEST_VERSION;
@@ -596,7 +690,6 @@ void testMasterRecipeWbInCore(const TempDir& dir) {
     require(bufferBytes(newBuf.value) == bufferBytes(legacyBuf.value),
         "closed master_recipe WB render must match legacy pre-resolved WB byte-for-byte", __FILE__, __LINE__);
 
-    // Also exercise auto_exposure_json, wb_probe_json, hsl_probe_json with master_recipe.
     float autoEv = 0.0f;
     require(sony2fuji_session_estimate_auto_exposure_json(newSess.ptr, &rawOpts, nullptr, &autoEv) == SONY2FUJI_STATUS_OK &&
             std::isfinite(autoEv),
@@ -615,7 +708,6 @@ void testMasterRecipeWbInCore(const TempDir& dir) {
             hslProbe.ptr != nullptr,
         "create_hsl_probe_json failed", __FILE__, __LINE__);
 
-    // Uncalibrated DNG: uncalibrated_fallback = "error" -> UNSUPPORTED; "camera" -> OK!
     auto uncalOpts = rawOpts;
     uncalOpts.input_path = uncalStr.c_str();
     BufferGuard uncalFailBuf;
@@ -644,7 +736,6 @@ void testMasterRecipeWbInCore(const TempDir& dir) {
             uncalOkBuf.value.data != nullptr,
         "uncalibrated_fallback=camera must fall back to camera WB cleanly on uncalibrated RAW", __FILE__, __LINE__);
 
-    // Neutral Camera WB baselines for calibrated & uncalibrated DNGs.
     const std::string neutralCamJson = Json({
         {"schema_version", 17},
         {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
@@ -658,7 +749,6 @@ void testMasterRecipeWbInCore(const TempDir& dir) {
             sony2fuji_session_render(newSess.ptr, &uncalOpts, neutralCamJson.c_str(), &uncalNeutralBuf.value, nullptr) == SONY2FUJI_STATUS_OK,
         "neutral Camera WB baseline renders failed", __FILE__, __LINE__);
 
-    // custom_wb=false with strength=0.0, temperature_kelvin=4800.0, tint=16.0 must render neutral Camera WB.
     const std::string zeroStrengthMasterJson = Json({
         {"schema_version", 17},
         {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
@@ -680,7 +770,6 @@ void testMasterRecipeWbInCore(const TempDir& dir) {
             bufferBytes(zeroStrengthBuf.value) == bufferBytes(calNeutralBuf.value),
         "master_recipe custom_wb=false, strength=0.0 must match neutral Camera WB byte-for-byte", __FILE__, __LINE__);
 
-    // custom_wb=false with strength=0.75, temperature_kelvin=4800.0, tint=0.0 must render neutral Camera WB.
     const std::string zeroTintMasterJson = Json({
         {"schema_version", 17},
         {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
@@ -702,7 +791,6 @@ void testMasterRecipeWbInCore(const TempDir& dir) {
             bufferBytes(zeroTintBuf.value) == bufferBytes(calNeutralBuf.value),
         "master_recipe custom_wb=false, tint=0.0 must match neutral Camera WB byte-for-byte", __FILE__, __LINE__);
 
-    // uncalibrated_fallback="camera" with non-default temperature_kelvin=4800.0, tint=16.0 must fall back to neutral Camera WB.
     const std::string uncalNonNeutralFallbackJson = Json({
         {"schema_version", 17},
         {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
@@ -724,7 +812,93 @@ void testMasterRecipeWbInCore(const TempDir& dir) {
             bufferBytes(uncalFallbackNeutralBuf.value) == bufferBytes(uncalNeutralBuf.value),
         "uncalibrated_fallback=camera must normalize temperature/tint to neutral Camera WB", __FILE__, __LINE__);
 
-    // Direct C++ CanonicalEditState with Camera WB without master_recipe must also normalize temperature/tint to (6500, 0).
+    const fs::path monoDng = dir.path / "mono.dng";
+    writeSyntheticMonochromeDng(monoDng);
+    const std::string monoStr = monoDng.string();
+    auto monoOpts = rawOpts;
+    monoOpts.input_path = monoStr.c_str();
+
+    SessionGuard monoColdSess;
+    BufferGuard monoMasterTintBuf;
+    require(sony2fuji_session_render(monoColdSess.ptr, &monoOpts, masterErrJson.c_str(), &monoMasterTintBuf.value, nullptr) == SONY2FUJI_STATUS_OK &&
+            monoMasterTintBuf.value.data != nullptr,
+        "monochrome RAW must render with master_recipe tint even when uncalibrated_fallback=error", __FILE__, __LINE__);
+
+    const std::string masterCustomErrJson = Json({
+        {"schema_version", 17},
+        {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
+        {"edits", {
+            {"exposure", {{"mode", "preview"}, {"ev", 0.0}, {"brightness", 1.0}}},
+            {"white_balance", {{"mode", "camera"}}},
+            {"master_recipe", {
+                {"active", true},
+                {"strength", 1.0},
+                {"custom_wb", true},
+                {"temperature_kelvin", 4800.0},
+                {"tint", 24.0},
+                {"uncalibrated_fallback", "error"}
+            }}
+        }}
+    }).dump();
+    BufferGuard monoMasterCustomBuf;
+    require(sony2fuji_session_render(monoColdSess.ptr, &monoOpts, masterCustomErrJson.c_str(), &monoMasterCustomBuf.value, nullptr) == SONY2FUJI_STATUS_OK &&
+            monoMasterCustomBuf.value.data != nullptr,
+        "monochrome RAW must render with master_recipe custom temp/tint when uncalibrated_fallback=error", __FILE__, __LINE__);
+
+    SessionGuard monoWarmSess;
+    BufferGuard monoNeutralBuf;
+    require(sony2fuji_session_render(monoWarmSess.ptr, &monoOpts, neutralCamJson.c_str(), &monoNeutralBuf.value, nullptr) == SONY2FUJI_STATUS_OK &&
+            monoNeutralBuf.value.data != nullptr,
+        "monochrome RAW neutral Camera WB render failed", __FILE__, __LINE__);
+    const auto monoNeutralBytes = bufferBytes(monoNeutralBuf.value);
+    for (size_t i = 0; i + 3 < monoNeutralBytes.size(); i += 4) {
+        require(monoNeutralBytes[i] == monoNeutralBytes[i + 1] && monoNeutralBytes[i] == monoNeutralBytes[i + 2],
+            "monochrome RAW RGBA output must stay strictly neutral R==G==B", __FILE__, __LINE__);
+    }
+    require(bufferBytes(monoMasterTintBuf.value) == monoNeutralBytes,
+        "monochrome RAW master_recipe tint render must match neutral Camera WB byte-for-byte", __FILE__, __LINE__);
+    require(bufferBytes(monoMasterCustomBuf.value) == monoNeutralBytes,
+        "monochrome RAW master_recipe custom temp/tint render must match neutral Camera WB byte-for-byte", __FILE__, __LINE__);
+
+    BufferGuard monoWarmMasterBuf;
+    require(sony2fuji_session_render(monoWarmSess.ptr, &monoOpts, masterCustomErrJson.c_str(), &monoWarmMasterBuf.value, nullptr) == SONY2FUJI_STATUS_OK &&
+            bufferBytes(monoWarmMasterBuf.value) == monoNeutralBytes,
+        "monochrome RAW master_recipe after render-first must match neutral Camera WB byte-for-byte", __FILE__, __LINE__);
+
+    float monoAutoEv = 0.0f;
+    require(sony2fuji_session_estimate_auto_exposure_json(monoWarmSess.ptr, &monoOpts, nullptr, &monoAutoEv) == SONY2FUJI_STATUS_OK &&
+            std::isfinite(monoAutoEv),
+        "estimate_auto_exposure_json with master_recipe must succeed on monochrome RAW", __FILE__, __LINE__);
+    sony2fuji_wb_probe_result monoWbP{};
+    monoWbP.version = SONY2FUJI_WB_PROBE_VERSION;
+    monoWbP.struct_size = sizeof(monoWbP);
+    require(sony2fuji_session_sample_wb_probe_json(monoWarmSess.ptr, &monoOpts, nullptr, &wbQ, &monoWbP) == SONY2FUJI_STATUS_OK &&
+            monoWbP.availability == SONY2FUJI_WB_PROBE_UNAVAILABLE,
+        "sample_wb_probe_json with master_recipe must succeed gracefully on monochrome RAW", __FILE__, __LINE__);
+    HslProbeGuard monoHslProbe;
+    require(sony2fuji_session_create_hsl_probe_json(monoWarmSess.ptr, &monoOpts, nullptr, 1u, 1u, &monoHslProbe.ptr) == SONY2FUJI_STATUS_OK &&
+            monoHslProbe.ptr != nullptr,
+        "create_hsl_probe_json with master_recipe must succeed on monochrome RAW", __FILE__, __LINE__);
+    {
+        sony2fuji::Pipeline relPipe;
+        relPipe.setGpuConfig(sony2fuji::GpuMode::Off);
+        relPipe.setProcessingVersion(sony2fuji::ProcessingVersion::BasicV3);
+        relPipe.setRawExposureMode(sony2fuji::RawExposureMode::Preview);
+        sony2fuji::RenderParams relParams{};
+        relParams.inputType = sony2fuji::RenderInputType::Raw;
+        relParams.inputPath = monoStr;
+        relParams.wbMode = sony2fuji::RenderWhiteBalanceMode::Relative;
+        relParams.temperature = 4800.0f;
+        relParams.tint = 20.0f;
+        relParams.intent = sony2fuji::RenderIntent::Final;
+        relParams.sizeMode = sony2fuji::RenderSizeMode::Native;
+        relParams.outputTarget = sony2fuji::RenderOutputTarget::Buffer;
+        relParams.outputFormat = sony2fuji::RenderOutputFormat::RGBA8;
+        sony2fuji::OwnedPixelBuffer relBuf{};
+        require(relPipe.process(relParams, &relBuf) == sony2fuji::RenderStatus::Ok && relBuf.data != nullptr,
+            "monochrome RAW with Relative WB mode must not fail", __FILE__, __LINE__);
+    }
+
     {
         sony2fuji::Pipeline directPipe;
         sony2fuji::CanonicalEditState directState{};
@@ -926,14 +1100,12 @@ void testHdrCanonicalEditStateParityAndCameraRaw(const TempDir& dir) {
     SessionGuard hdrSess;
     auto diag = hdrInit<sony2fuji_hdr_diagnostic_v1>();
 
-    // Geometry size parity.
     uint32_t lw = 0, lh = 0, jw = 0, jh = 0;
     require(sony2fuji_hdr_geometry_size(kW, kH, &base1, &lw, &lh, &diag) == SONY2FUJI_STATUS_OK &&
             sony2fuji_hdr_geometry_size_json(kW, kH, nullptr, hdrJson.c_str(), &jw, &jh, &diag) == SONY2FUJI_STATUS_OK &&
             lw == jw && lh == jh,
         "hdr_geometry_size_json parity mismatch", __FILE__, __LINE__);
 
-    // Full render parity.
     HdrPairGuard legacyOut, jsonOut;
     sony2fuji_hdr_render_options_v1 execOpts{SONY2FUJI_HDR_RENDER_OPTIONS_V1_VERSION, sizeof(execOpts), SONY2FUJI_INTENT_FINAL, 0u};
     require(sony2fuji_hdr_render(hdrSess.ptr, &src.value, &base1, &legacyOut.value, &diag) == SONY2FUJI_STATUS_OK &&
@@ -945,7 +1117,6 @@ void testHdrCanonicalEditStateParityAndCameraRaw(const TempDir& dir) {
             std::memcmp(legacyOut.value.sdr.data, jsonOut.value.sdr.data, legacyOut.value.sdr.size_bytes) == 0,
         "hdr_render_json pixels must match legacy hdr_render_v9 bit-for-bit", __FILE__, __LINE__);
 
-    // ROI source bounds + render ROI parity.
     auto roi = hdrInit<sony2fuji_hdr_roi_v1>();
     roi.norm_x0 = 0.2; roi.norm_y0 = 0.2; roi.norm_x1 = 0.8; roi.norm_y1 = 0.8; roi.max_output_long_edge = 128;
     auto lb = hdrInit<sony2fuji_hdr_roi_source_bounds_v1>();
@@ -966,7 +1137,6 @@ void testHdrCanonicalEditStateParityAndCameraRaw(const TempDir& dir) {
     require(std::memcmp(legacyRoiOut.value.hdr.data, jsonRoiOut.value.hdr.data, legacyRoiOut.value.hdr.size_bytes) == 0,
         "hdr_render_roi_json pixels mismatch", __FILE__, __LINE__);
 
-    // HSL probe JSON parity.
     HslProbeGuard lProbe, jProbe;
     require(sony2fuji_hdr_create_hsl_probe(hdrSess.ptr, &src.value, &base1, 1u, 1u, &lProbe.ptr, &diag) == SONY2FUJI_STATUS_OK &&
             sony2fuji_hdr_create_hsl_probe_json(hdrSess.ptr, &src.value, &execOpts, hdrJson.c_str(), 1u, 1u, &jProbe.ptr, &diag) == SONY2FUJI_STATUS_OK,
@@ -978,7 +1148,6 @@ void testHdrCanonicalEditStateParityAndCameraRaw(const TempDir& dir) {
             std::memcmp(hrL.rgb, hrJ.rgb, sizeof(hrL.rgb)) == 0,
         "hdr_create_hsl_probe_json sample mismatch", __FILE__, __LINE__);
 
-    // Camera RAW decode & ROI JSON with camera_development.
     const fs::path hdrDng = dir.path / "hdr_cam.dng";
     writeSyntheticDng(hdrDng, true, {{{1, 2}, {1, 1}, {2, 3}}});
     const std::string hdrDngStr = hdrDng.string();
@@ -1037,7 +1206,6 @@ void testCameraDevelopmentLensFlagsContract(const TempDir& dir) {
             ("parseCanonicalEditState failed for camera_development: " + err).c_str(), __FILE__, __LINE__);
     };
 
-    // 1. Boolean lens_* keys must map to exact C ABI bitmask constants (1=distortion, 2=tca, 4=auto_crop, 8=vignetting).
     parseCamDev({
         {"lens_distortion", false},
         {"lens_tca", false},
@@ -1082,7 +1250,6 @@ void testCameraDevelopmentLensFlagsContract(const TempDir& dir) {
         "all four lens_* flags must map to bits 1|2|4|8 (15)",
         __FILE__, __LINE__);
 
-    // 2. Integer lens_flags must decode bits 4 (auto_crop) and 8 (vignetting) identically to sony2fuji_hdr.h.
     parseCamDev({
         {"lens_flags", SONY2FUJI_HDR_CAMERA_LENS_DISTORTION | SONY2FUJI_HDR_CAMERA_LENS_AUTO_CROP}
     });
@@ -1106,8 +1273,6 @@ void testCameraDevelopmentLensFlagsContract(const TempDir& dir) {
         "integer lens_flags bit 8 must decode as lensVignetting, not lensAutoCrop",
         __FILE__, __LINE__);
 
-    // 3. End-to-end decodeCameraRaw parity: lens_vignetting=true, lens_auto_crop=false must reach lens DB check
-    // (UNSUPPORTED / CAMERA_DEVELOPMENT), NOT fail hdr::decodeCameraRaw validation as invalid autoCrop-only bit 4!
     const fs::path hdrDng = dir.path / "hdr_lens_flags.dng";
     writeSyntheticDng(hdrDng, true, {{{1, 2}, {1, 1}, {2, 3}}});
     const std::string hdrDngStr = hdrDng.string();
@@ -1143,7 +1308,6 @@ void testCameraDevelopmentLensFlagsContract(const TempDir& dir) {
         "decode_camera_raw_json with lens_vignetting=true, lens_auto_crop=false must match legacy VIGNETTING=8",
         __FILE__, __LINE__);
 
-    // 4. wb_mode="as_shot" with non-zero temperature/tint must zero them in toCameraRawDevSpec and match legacy AsShot decode.
     auto devAsShot = hdrInit<sony2fuji_hdr_camera_development_v1>();
     devAsShot.white_balance = SONY2FUJI_HDR_CAMERA_WB_AS_SHOT;
     devAsShot.temperature = 0.0f;
@@ -1184,8 +1348,6 @@ void testCameraDevelopmentLensFlagsContract(const TempDir& dir) {
         "decode_camera_raw_json with wb_mode=as_shot on missing path must match legacy AsShot failure, not INVALID_ARGUMENT",
         __FILE__, __LINE__);
 
-    // 5. lens_profile_id with all lens correction toggles disabled (lensFlags == 0) must clear lensProfileId
-    //    in toCameraRawDevSpec and match legacy zero-lens-flags decode (not INVALID_ARGUMENT).
     const std::string disabledLensWithProfileJson = Json({
         {"camera_development", {
             {"lens_distortion", false},
@@ -1209,7 +1371,6 @@ void testCameraDevelopmentLensFlagsContract(const TempDir& dir) {
         "decode_camera_raw_json with lens_profile_id and disabled lens toggles must match legacy zero-lens-flags decode",
         __FILE__, __LINE__);
 
-    // 6. HDR camera_development.raw_detail SessionState JSON contract (v4-only).
     parseCamDev({{"processing_version", 4}, {"raw_detail", "off"}});
     require(state.hdr.cameraDevelopment.hasProcessingVersion &&
             state.hdr.cameraDevelopment.processingVersion == ProcessingVersion::FrontEndV4 &&
@@ -1253,7 +1414,6 @@ void testFreeEndpointXSessionVersions() {
                 {"channels", {{"green", freeXCurve}}}}}}}}}
         }).dump();
     };
-    // 已发布的 SDR 17 / HDR 处理版本 9 只放开端点 y；客户端会话 JSON 遇到端点 x 内移必须写 18 / 19。
     require(parseCanonicalEditState(sdr(18), state, err, {RecipeParseMode::SessionState, true}) &&
             !state.isHdr && state.schemaVersion == 18 && state.toneCurve.points[0].x == 0.1,
         ("SDR session schema 18 must accept free endpoint X: " + err).c_str(), __FILE__, __LINE__);
@@ -1284,7 +1444,6 @@ void testAiDenoiseModeJsonRoundtripResetsToFast() {
     require(pipe.aiDenoiseMode() == 1,
         "applyEditStateJson(quality) must set aiDenoiseMode to 1", __FILE__, __LINE__);
 
-    // Default fast mode omits "ai_denoise_mode" in CanonicalEditRecipe.swift / CanonicalEditRecipe.cs.
     const std::string fastOmittedJson = Json({
         {"schema_version", 22},
         {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},
@@ -1295,12 +1454,11 @@ void testAiDenoiseModeJsonRoundtripResetsToFast() {
     require(pipe.aiDenoiseMode() == 0,
         "applyEditStateJson(fast omitted) must reset aiDenoiseMode from 1 back to 0", __FILE__, __LINE__);
 
-    // Direct applyEditState(..., preserveUnsetAiBlend=true) must also reset aiDenoiseMode unconditionally.
     CanonicalEditState parsedQuality;
     std::string err;
     require(parseCanonicalEditState(qualityJson.c_str(), parsedQuality, err, {RecipeParseMode::SessionState, true}),
         ("parseCanonicalEditState(quality) failed: " + err).c_str(), __FILE__, __LINE__);
-    require(pipe.applyEditState(parsedQuality, /*preserveUnsetAiBlend=*/true) == RenderStatus::Ok,
+    require(pipe.applyEditState(parsedQuality, true) == RenderStatus::Ok,
         "applyEditState(quality, preserveUnsetAiBlend=true) failed", __FILE__, __LINE__);
     require(pipe.aiDenoiseMode() == 1, "applyEditState(quality) must set aiDenoiseMode=1", __FILE__, __LINE__);
 
@@ -1309,13 +1467,13 @@ void testAiDenoiseModeJsonRoundtripResetsToFast() {
         ("parseCanonicalEditState(fast omitted) failed: " + err).c_str(), __FILE__, __LINE__);
     require(!parsedFast.hasAiDenoiseMode && parsedFast.aiDenoiseMode == 0,
         "omitted ai_denoise_mode must parse as hasAiDenoiseMode=false, aiDenoiseMode=0", __FILE__, __LINE__);
-    require(pipe.applyEditState(parsedFast, /*preserveUnsetAiBlend=*/true) == RenderStatus::Ok,
+    require(pipe.applyEditState(parsedFast, true) == RenderStatus::Ok,
         "applyEditState(fast omitted, preserveUnsetAiBlend=true) failed", __FILE__, __LINE__);
     require(pipe.aiDenoiseMode() == 0,
         "applyEditState(fast omitted, preserveUnsetAiBlend=true) must reset aiDenoiseMode to 0", __FILE__, __LINE__);
 }
 
-} // namespace
+}
 
 TEST_MAIN(
     TempDir dir;

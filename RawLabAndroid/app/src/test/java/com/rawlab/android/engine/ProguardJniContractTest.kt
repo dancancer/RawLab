@@ -51,14 +51,12 @@ class ProguardJniContractTest {
             )
         }
 
-        // Verify NativeFrame keeps both ctor and allocateBitmap
         val nativeFrameBlock: String = Regex("""-keep\s+class\s+com\.rawlab\.android\.engine\.NativeFrame\s*\{([^}]*)\}""")
             .find(proguard)?.groupValues?.get(1)
             ?: error("Missing NativeFrame keep block in proguard-rules.pro")
         assertTrue(nativeFrameBlock.contains("allocateBitmap"))
         assertTrue(nativeFrameBlock.contains("android.graphics.Bitmap"))
 
-        // Verify external fun host classes are preserved
         assertTrue(proguard.contains("native <methods>;"))
         for (host in listOf(
             "com.rawlab.android.engine.NativeProcessor",
@@ -68,6 +66,8 @@ class ProguardJniContractTest {
             "com.rawlab.android.engine.ToneCurveSampling",
             "com.rawlab.android.raster.NativeMpf",
             "com.rawlab.android.raster.NativePng16",
+            "com.rawlab.android.raster.NativeTiff",
+            "com.rawlab.android.format.NativeFileDetect",
             "com.rawlab.android.editor.inspection.InspectionNative",
             "com.rawlab.android.editor.canvas.ViewportNative",
             "com.rawlab.android.camera.SonyCameraNative",

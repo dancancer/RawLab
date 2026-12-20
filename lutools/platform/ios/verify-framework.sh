@@ -28,7 +28,6 @@ for slice in ios-arm64 ios-arm64_x86_64-simulator; do
     for symbol in session_set_x3f_mode session_x3f_error x3f_available analog_available; do
         nm -gU "$binary" | grep -F "_sony2fuji_$symbol" >/dev/null
     done
-    # A6: framework must carry verified Shared/AnalogAssets v4/v3 files and never legacy v3.
     cmp "$ROOT/../Shared/AnalogAssets/film_pack_v4.rfilm" "$(dirname "$binary")/AnalogAssets/film_pack_v4.rfilm"
     cmp "$ROOT/../Shared/AnalogAssets/diffusion_catalog.roptics" "$(dirname "$binary")/AnalogAssets/diffusion_catalog.roptics"
     if [ -e "$(dirname "$binary")/AnalogAssets/film_pack_v3.rfilm" ]; then
@@ -83,4 +82,71 @@ lipo "$FRAMEWORK/ios-arm64/sony2fuji.framework/sony2fuji" -verify_arch arm64
 for arch in arm64 x86_64; do
     lipo "$FRAMEWORK/ios-arm64_x86_64-simulator/sony2fuji.framework/sony2fuji" -verify_arch "$arch"
 done
+
+verify_ios_release_embedded_metal() {
+    local binary="$1"
+    if [ "${RAWLAB_RELEASE:-0}" != 1 ]; then
+        return 0
+    fi
+    if [ ! -f "$binary" ]; then
+        echo "FAIL: ios-arm64 release binary missing for MTLB check: $binary" >&2
+        return 1
+    fi
+    python3 - "$binary" "$ROOT/cmake/generate_metal_libraries.py" <<'PY'
+import importlib.util
+from pathlib import Path
+import struct
+import sys
+
+binary_path = Path(sys.argv[1])
+generator_path = Path(sys.argv[2])
+
+spec = importlib.util.spec_from_file_location("generate_metal_libraries", generator_path)
+if spec is None or spec.loader is None:
+    sys.stderr.write(f"FAIL: could not load {generator_path}\n")
+    sys.exit(1)
+generator = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(generator)
+expected = len(generator.LIBRARY_NAMES)
+
+data = binary_path.read_bytes()
+total = len(data)
+count = 0
+pos = 0
+while True:
+    pos = data.find(b"MTLB", pos)
+    if pos < 0 or pos + 24 > total:
+        break
+    version_flags = struct.unpack_from("<H", data, pos + 4)[0]
+    is_macos = bool(version_flags & 0x8000)
+    format_version = version_flags & 0x7FFF
+    platform_byte = data[pos + 11]
+    # Apple MetalLib header: "MTLB" magic, non-macOS format_version >= 1, optional platform byte
+    # (0x80 | PLATFORM_IOS == 0x82 for iphoneos; rejects macOS 0x81 and simulator 0x87),
+    # and for v1 a uint64 total blob length >= 88 within the binary.
+    platform_ok = (platform_byte & 0x80) == 0 or platform_byte == 0x82
+    if not is_macos and 1 <= format_version <= 16 and platform_ok:
+        if format_version == 1:
+            file_size = struct.unpack_from("<Q", data, pos + 16)[0]
+            if 88 <= file_size <= total - pos:
+                count += 1
+                pos += file_size
+                continue
+        else:
+            count += 1
+            pos += 4
+            continue
+    pos += 4
+
+if count < expected:
+    sys.stderr.write(
+        f"FAIL: ios-arm64 release binary has {count}/{expected} embedded iOS MTLB blobs "
+        f"(RAWLAB_RELEASE=1 requires all precompiled Metal libraries): {binary_path}\n"
+    )
+    sys.exit(1)
+print(f"PASS: ios-arm64 release binary embeds {count}/{expected} iOS MTLB blobs")
+PY
+}
+
+verify_ios_release_embedded_metal "$FRAMEWORK/ios-arm64/sony2fuji.framework/sony2fuji"
 echo "PASS: patched LibRaw, device/simulator slices, licenses and runtime dependencies"

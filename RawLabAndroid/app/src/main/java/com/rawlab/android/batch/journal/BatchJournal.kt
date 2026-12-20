@@ -24,10 +24,6 @@ import java.util.Properties
 import java.util.TimeZone
 import java.util.UUID
 
-// ============================================================================
-//  批量任务日志：快照、增量记录与恢复
-// ============================================================================
-
 class BatchJournal internal constructor(
     private val directory: File,
     private val openLogOutputStream: (File, Boolean) -> OutputStream = { file, append -> FileOutputStream(file, append) },
@@ -42,13 +38,11 @@ class BatchJournal internal constructor(
     internal companion object {
         private const val LOG_MAGIC = 0x52424a33
         const val LOG_TAG = "RawLabBatch"
-        /** 跨实例互斥锁：保护 BatchJobs 目录免于与启动清理/保留回收并发读写。 */
         val rootLock = Any()
     }
     private val generations = mutableMapOf<String, String>()
     private val logStreams = mutableMapOf<String, OutputStream>()
 
-    /** 最近一次隔离移出的文件/目录名，供调用方与诊断核验。 */
     @Volatile
     var lastQuarantinedPaths: List<String> = emptyList()
         private set
@@ -79,12 +73,10 @@ class BatchJournal internal constructor(
     }
 
     fun save(job: BatchJob) = synchronized(rootLock) {
-        // 旧实例不得覆盖另一个版本已经保存的新格式。
         if (contains(job.id)) {
             try {
                 load(job.id)
             } catch (error: Exception) {
-                // 读 I/O 与未来版本原样传播、不动原文件；只有「读得到但坏了」才隔离。
                 if (error !is CorruptBatchJournalEntry) throw error
                 quarantine(job.id, error)
             }
@@ -93,7 +85,6 @@ class BatchJournal internal constructor(
         generations.remove(job.id)
         val generation = UUID.randomUUID().toString()
         replace(journalFile(job.id)) { JournalCodec.snapshot(job, generation).store(it, null) }
-        // 先换快照再换日志，旧代日志不能覆盖新快照。
         replace(logFile(job.id)) { stream ->
             DataOutputStream(stream).apply { writeInt(LOG_MAGIC); writeUTF(generation); flush() }
         }
@@ -131,7 +122,6 @@ class BatchJournal internal constructor(
             stream.flush()
             if (sync) syncOutputStream(stream)
         } catch (error: IOException) {
-            // 追加失败后先重建快照，不能越过残尾继续追加。
             closeLogStream(job.id)
             generations.remove(job.id)
             throw error
@@ -141,8 +131,6 @@ class BatchJournal internal constructor(
     fun load(id: String): BatchJob? = synchronized(rootLock) {
         val snapshotFile = journalFile(id)
         if (!snapshotFile.isFile) return@synchronized null
-        // 「读不了」≠「坏了」：先把整份字节读进内存，读 I/O 失败原样上抛且不动原文件；
-        // 只有内存字节的解析/版本判定才走损坏隔离与未来版本拒绝（对齐 Mac readJob）。
         val snapshotBytes = snapshotFile.readBytes()
         val log = logFile(id)
         val logBytes = if (log.isFile) log.readBytes() else null
@@ -199,7 +187,6 @@ class BatchJournal internal constructor(
         catch (_: UTFDataFormatException) { null }
     }
 
-    /** 行日志的内存游标：按 writeInt/writeUTF 布局精确前进，长度取自 2 字节前缀，不受编码差异影响。 */
     private class LogReader(bytes: ByteArray) {
         private val stream = DataInputStream(ByteArrayInputStream(bytes))
         var remaining = bytes.size
@@ -230,11 +217,6 @@ class BatchJournal internal constructor(
         timeZone = TimeZone.getTimeZone("UTC")
     }.format(Date())
 
-    /**
-     * 把损坏的快照、行日志与任务目录改名移出扫描路径。
-     * 改名失败必须抛出：坏文件留在原位时 save 的原子写会直接覆盖它，破坏「改名可逆可查」。
-     * 返回并记录被移出的名字，便于日志与调用方核验（Should-1 可见性）。
-     */
     @Synchronized
     fun quarantine(id: String, error: Exception? = null): List<String> {
         closeLogStream(id)
@@ -253,7 +235,6 @@ class BatchJournal internal constructor(
         fun isolateFile(file: File) {
             if (!file.isFile) return
             val target = uniqueTarget(file.name)
-            // renameTo 只返回 Boolean，失败不抛：必须自行检查，否则原坏文件会被静默覆盖。
             if (!file.renameTo(target)) throw IOException("Cannot isolate batch journal entry ${file.name}")
             moved += target.name
         }
@@ -286,7 +267,6 @@ class BatchJournal internal constructor(
                         } else job.takeIf { it.rows.isNotEmpty() }?.id
                     }
                 } catch (error: Exception) {
-                    // 读 I/O 与未来版本原样传播；只有「读得到但坏了」才隔离并继续扫描其余待办。
                     if (error !is CorruptBatchJournalEntry) throw error
                     quarantine(id, error)
                     null
@@ -317,9 +297,5 @@ class BatchJournal internal constructor(
     }
 }
 
-/**
- * 「读得到但坏了」的专属标记：调用方只对这类异常做损坏隔离；
- * 读 I/O 失败与未来版本必须原样传播，不动、不覆盖原文件（对齐 Mac/iOS/Windows 边界）。
- */
 private class CorruptBatchJournalEntry(id: String, cause: Exception) :
     Exception("Corrupt batch journal $id (${cause.message ?: cause.javaClass.simpleName})", cause)

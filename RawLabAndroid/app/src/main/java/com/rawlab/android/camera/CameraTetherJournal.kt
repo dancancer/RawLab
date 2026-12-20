@@ -25,7 +25,6 @@ internal sealed interface CameraTetherObservationMode {
     data class Incremental(val afterCursor: Long? = null) : CameraTetherObservationMode
 }
 
-/** 只记录发现与预留任务；原件和发布结果由 CameraImportStore 持有。调用方共用同一存储锁。 */
 internal class CameraTetherJournal(private val directory: File) {
     init { directory.mkdirs() }
 
@@ -47,13 +46,10 @@ internal class CameraTetherJournal(private val directory: File) {
         return updated to batch
     }
 
-    /** 元数据只用于定位候选。队列在保存基线前核对已登记原件的字节；续接后旧连接未确认的快门结果需到机身核对，不再继承。 */
     fun rebase(run: CameraTetherRun, observed: List<CameraPhoto>): CameraTetherRun {
         validate(run)
         val current = checkedListing(observed)
         val listed = current.values.groupBy { it.resumeMetadataKey }
-        // 会话只承诺最近 10000 个对象（trimRecentAssets 按 created/name 降序保留）：满窗口列表才允许更早的基线对象缺席；
-        // 候选存在但不匹配或有歧义一律拒绝，已登记批次的原件无论新旧都必须仍在卡上。窗口标记按新快照刷新。
         val windowed = current.size >= MAX_PHOTOS
         val floor = if (windowed) current.values.minWith(windowOrder) else null
         val reserved = run.batches.drop(run.rebasedBatches).flatMap { it.photos }.map { it.key }.toSet()
@@ -71,15 +67,6 @@ internal class CameraTetherJournal(private val directory: File) {
             status = CameraTetherStatus.ACTIVE, shutterRequestedAt = null, truncatedListing = windowed)
     }
 
-    /**
-     * 全量观测要求历史照片全部仍在当前列表且元数据一致；增量轮询只拉取游标之后的尾部页或新增句柄，
-     * 因此游标之前的历史照片本就不会出现在 `observed` 中，改按增量语义守住同一安全边界：
-     * 1. 新协议（`afterCursor != null`）要求所有 `created > afterCursor` 的尾部锚点仍在本次返回中且快照一致，
-     *    换卡、格式化或删改尾部对象会因尾部锚点缺失/不一致立即报 `CameraTetherSourceException`。
-     * 2. 旧协议已由传输层先经 `0x1007` 一次性核实全部历史照片句柄仍在卡上，再仅对新增句柄查 `0x1008`。
-     * 3. 任何重现的历史 `key` 或被复用的相机对象槽位（`mobile:content:file` / `legacy:storage:handle`）
-     *    若与已记录快照不一致，立即拒绝，不会把被覆写/重用的槽位当成新照片；并校验总对象数不超上限。
-     */
     private fun checkedObservation(run: CameraTetherRun, observed: List<CameraPhoto>, mode: CameraTetherObservationMode): Map<String, CameraPhoto> {
         validate(run)
         val current = checkedListing(observed)
@@ -88,7 +75,6 @@ internal class CameraTetherJournal(private val directory: File) {
             throw CameraMediaSession.PhotoLimitExceededException("Too many camera objects")
         when (mode) {
             is CameraTetherObservationMode.Full -> {
-                // 满窗口列表按 trimRecentAssets 的下界放行更早的基线对象缺席；窗口未成形时缺席仍是来源变化（含快照不一致）。
                 val floor = if (current.size >= MAX_PHOTOS) current.values.minWith(windowOrder) else null
                 if (run.observedPhotos.any { photo -> current[photo.key]?.let { !photo.matchesSnapshot(it) } == true ||
                         current[photo.key] == null && (floor == null || windowOrder.compare(photo, floor) >= 0) })
@@ -120,7 +106,6 @@ internal class CameraTetherJournal(private val directory: File) {
 
     private fun checkedListing(observed: List<CameraPhoto>): Map<String, CameraPhoto> {
         val current = linkedMapOf<String, CameraPhoto>()
-        // 完整校验后再截取批次，不能把批次之后的身份冲突推迟到下一次轮询。
         observed.forEach { photo ->
             validatePhoto(photo)
             val previous = current.putIfAbsent(photo.key, photo)
@@ -130,7 +115,6 @@ internal class CameraTetherJournal(private val directory: File) {
         return current
     }
 
-    /** 逐个解析；读不出的记录原样保留并跳过，不影响其它联机记录。写回失败仍向上报告。 */
     fun load(): List<CameraTetherRun> = directory.listFiles().orEmpty().filter { it.isFile && it.extension == "json" }.mapNotNull { file ->
         val run = try {
             if (!validId(file.nameWithoutExtension) || file.length() > MAX_BYTES) throw IOException("Invalid tether journal file")

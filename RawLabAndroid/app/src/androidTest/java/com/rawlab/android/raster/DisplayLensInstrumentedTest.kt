@@ -67,7 +67,6 @@ class DisplayLensInstrumentedTest {
                     rendered.getPixels(b, 0, rendered.width, 0, 0, rendered.width, rendered.height)
                     val maximum = a.indices.maxOf { i -> listOf(0, 8, 16).maxOf { shift ->
                         kotlin.math.abs((a[i] ushr shift and 255) - (b[i] ushr shift and 255)) } }
-                    // PNG 最终输出保留 16-bit 精度，再转回 Android 8-bit bitmap 时允许一次量化差。
                     assertTrue("Preview and final export maximum channel error=$maximum", maximum <= 1)
                 }
                 finally { preview.recycle(); rendered.recycle() }

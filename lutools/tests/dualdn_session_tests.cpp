@@ -1,7 +1,7 @@
 #define sha256File realSha256File
-#include "../src/ai/model_sha256.cpp"
+#include "../src/backends/ai/model_sha256.cpp"
 #undef sha256File
-#include "ai/ai_session.h"
+#include "backends/ai/ai_session.h"
 #include <nlohmann/json.hpp>
 #include <iostream>
 
@@ -29,8 +29,6 @@ int main(int argc, char** argv) {
         RAWProcessOptions options;
         fileReads = 0;
         const auto initialKey = session.renderKey(source.string(), options);
-        // 进程级包缓存后，session 构造不再整包重哈希：本步只允许 1 次源文件内容读取（源标识）。
-        // 撤掉缓存时此处回升为 validationReads+1，必红。
         require(validationReads > 1 && fileReads == 1, "session preparation must reuse the validated package");
         fileReads = 0;
         require(session.renderKey(source.string(), options) == initialKey && fileReads == 0,

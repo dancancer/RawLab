@@ -1,8 +1,3 @@
-// C8 回归：CPU 非视口预览不得移走大图 RAW 缓存；预览后的导出不得整幅重解码。
-// 解码次数由 sony2fuji_session_get_raw_decode_count 探针给出。内置小图段常跑；
-// 大图段按 *_raw 三态惯例（同 wavelet_exposure_cache）：raw_cache_preview_raw 传
-// SONY2FUJI_TEST_RAW 或 RAWLAB_TEST_RAW，无素材/≤128 MiB 退出 77（ctest Skipped），
-// 显式传入不存在的路径退出 1。
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include <chrono>
 #include <cstdint>
@@ -17,7 +12,6 @@ using Session = std::unique_ptr<sony2fuji_session, decltype(&sony2fuji_session_d
 
 namespace {
 
-// 与 WaveletRenderCache::defaultPreviewBudget 一致（lutools/src/core/wavelet_cache.h）。
 constexpr uint64_t kRawCacheBudgetBytes = 128ull * 1024ull * 1024ull;
 constexpr uint64_t kRGBFloatBytes = 12;
 
@@ -44,8 +38,6 @@ Session makeSession(int viewport, bool wavelet) {
     return session;
 }
 
-// exposure_ev 不参与 RAW 缓存键，调整它模拟滑杆的后续帧。
-// 指针语义：input_path 只引用调用方保活的 C 字符串，request 不得比它活得更久。
 sony2fuji_request makeRequest(const char* path, bool exportFrame, uint32_t long_edge) {
     sony2fuji_request request{};
     request.version = SONY2FUJI_REQUEST_VERSION;
@@ -81,7 +73,6 @@ void expect(const Sample& sample, uint64_t decodes, const std::string& name, std
             " decode(s), got +" + std::to_string(sample.decodes));
 }
 
-// 通用保留段：小图缓存本就走拷贝分支，预览与导出都必须复用同一次解码。
 void retentionChecks(const std::string& path, std::vector<std::string>& failures) {
     auto session = makeSession(0, false);
     auto preview = makeRequest(path.c_str(), false, 0);
@@ -93,9 +84,6 @@ void retentionChecks(const std::string& path, std::vector<std::string>& failures
     expect(render(session.get(), exportFrame), 0, "retention export again", failures);
 }
 
-// C8 验收段（大图）：非视口预览保留缓存，预览后的导出不重解码；
-// 导出完成后释放缓存（下一次导出重新解码），视口预览对照组行为不变，
-// 小波非视口预览同样保留大图缓存。
 void largeRawChecks(const std::string& path, std::vector<std::string>& failures) {
     auto session = makeSession(0, false);
     auto preview = makeRequest(path.c_str(), false, 0);
@@ -123,7 +111,7 @@ void largeRawChecks(const std::string& path, std::vector<std::string>& failures)
     expect(render(wavelet.get(), waveletPreview), 0, "wavelet adjusted preview", failures);
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     try {

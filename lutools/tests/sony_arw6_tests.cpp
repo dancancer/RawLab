@@ -30,7 +30,6 @@ int unpackStatus(const std::vector<unsigned char>& bytes) {
 }
 
 void checkSyntheticStreams() {
-    // 对齐高度与需要保护行的高度都必须仍能完整解码，防止新增边界检查误拒正常码流。
     for (int rows : {32, 18, 50})
         require(unpackStatus(sony_arw6_fixture::tiledArw6(64, rows)) == LIBRAW_SUCCESS,
             "Well-formed synthetic ARW6 tiles must decode");

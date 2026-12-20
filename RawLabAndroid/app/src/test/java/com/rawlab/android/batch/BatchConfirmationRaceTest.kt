@@ -23,7 +23,6 @@ class BatchConfirmationRaceTest {
         val confirm = f.confirmations.launch { f.confirm("row-1", ioDispatcher = saveDispatcher) }
         try {
             saveEntered.awaitChecked()
-            // 真正取消正在确认的 Job；只取消无关 panelScope 不能验证 NonCancellable。
             confirm.cancel()
             val cleanup = f.closeAfter()
             assertFalse("Cleanup must wait for the in-flight save", cleanup.completionLatch().await(200, TimeUnit.MILLISECONDS))

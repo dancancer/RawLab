@@ -1,4 +1,4 @@
-#include "core/adjustment_transfer.h"
+#include "domain/recipe/adjustment_transfer.h"
 #include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/edit_recipe_transfer.h"
 #include "nlohmann/json.hpp"
@@ -35,7 +35,6 @@ int main() {
         require(Json::parse(serializeEditRecipe(recipe)).at("processing") == document.at("processing"),
                 "v4 identity survives normalization");
         {
-            // Clients create v4 since WP1c, so transfer payloads carry 1..4; v5 stays refused instead of downgrading.
             require(recipeToTransferPayload(recipe).at("source").at("processing_version") == 4,
                     "a v4 recipe transfers as v4");
             auto detailOff = recipe;

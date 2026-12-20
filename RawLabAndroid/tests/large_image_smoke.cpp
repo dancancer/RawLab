@@ -123,7 +123,6 @@ int main(int argc, char** argv) {
     request.intent = SONY2FUJI_INTENT_FINAL; request.size_mode = SONY2FUJI_SIZE_NATIVE;
     request.output_target = SONY2FUJI_TARGET_BUFFER; request.output_format = SONY2FUJI_OUTPUT_RGBA8;
     request.jpeg_quality = 95;
-    // display 走完整 GLES DisplayBuffer 路径，同时支持原生 SRGB/F-Log LUT。
     if (source != "display" && !std::getenv("RAWLAB_TEST_NO_HSL")) {
         sony2fuji_hsl_config hsl{SONY2FUJI_HSL_CONFIG_VERSION, sizeof(hsl), {}, {}, {}};
         hsl.hue[4] = 12; hsl.saturation[0] = -20; hsl.lightness[5] = 10;
@@ -149,7 +148,6 @@ int main(int argc, char** argv) {
         uint32_t outputWidth = 0, outputHeight = 0;
         const auto gpu = render(session, request, gpuBackend, count, &outputWidth, &outputHeight);
         compare(expected, gpu, 2, "large image CPU/GPU with adjustments");
-        // GPU/CPU 画质在编码前比较；单独编码已核验的 GPU buffer，检查文件输出是否提交了同一图像。
         if (argc == 5 && !cpuLook) {
             sony2fuji::ImageData reference(static_cast<int>(outputWidth), static_cast<int>(outputHeight));
             require(gpu.size() == reference.pixels.size() * 4, "verified GPU buffer matches RGBA8 dimensions");

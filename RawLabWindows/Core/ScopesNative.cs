@@ -257,6 +257,115 @@ internal static class ScopesNative
         return probeResult.Valid != 0 ? MapProbe(id, normX, 0.5, probeResult) : null;
     }
 
+    internal static byte[] RenderTrace(
+        Native.ScopeTraceKind kind,
+        Native.ScopeTracePixelFormat pixelFormat,
+        int width,
+        int height,
+        float[] plane0,
+        float[]? plane1 = null,
+        float[]? plane2 = null)
+    {
+        ArgumentNullException.ThrowIfNull(plane0);
+        if (width <= 0 || width > 512 || height <= 0 || height > 512)
+        {
+            throw new ArgumentOutOfRangeException(nameof(width), "Scope trace dimensions must be in [1, 512].");
+        }
+
+        var planeCount = checked(width * height);
+        if (plane0.Length < planeCount)
+        {
+            throw new ArgumentException("Primary scope trace plane is smaller than width * height.", nameof(plane0));
+        }
+
+        int outputWidth;
+        switch (kind)
+        {
+            case Native.ScopeTraceKind.LumaWaveform:
+                if (plane1 != null || plane2 != null)
+                {
+                    throw new ArgumentException("Luma waveform trace does not accept secondary planes.");
+                }
+                outputWidth = width;
+                break;
+
+            case Native.ScopeTraceKind.RgbParade:
+                ArgumentNullException.ThrowIfNull(plane1);
+                ArgumentNullException.ThrowIfNull(plane2);
+                if (plane1.Length < planeCount || plane2.Length < planeCount)
+                {
+                    throw new ArgumentException("RGB parade trace planes must be at least width * height.");
+                }
+                outputWidth = checked(width * 3);
+                break;
+
+            case Native.ScopeTraceKind.Vectorscope:
+                if (width != height)
+                {
+                    throw new ArgumentException("Vectorscope trace dimensions must be square.", nameof(height));
+                }
+                if (plane1 != null || plane2 != null)
+                {
+                    throw new ArgumentException("Vectorscope trace does not accept secondary planes.");
+                }
+                outputWidth = width;
+                break;
+
+            default:
+                throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unsupported scope trace kind.");
+        }
+
+        var outBytes = new byte[checked(outputWidth * height * 4)];
+        var handles = new List<GCHandle>(4);
+        try
+        {
+            var h0 = GCHandle.Alloc(plane0, GCHandleType.Pinned);
+            handles.Add(h0);
+            var p1 = IntPtr.Zero;
+            var p2 = IntPtr.Zero;
+            if (plane1 != null)
+            {
+                var h1 = GCHandle.Alloc(plane1, GCHandleType.Pinned);
+                handles.Add(h1);
+                p1 = h1.AddrOfPinnedObject();
+            }
+            if (plane2 != null)
+            {
+                var h2 = GCHandle.Alloc(plane2, GCHandleType.Pinned);
+                handles.Add(h2);
+                p2 = h2.AddrOfPinnedObject();
+            }
+            var hOut = GCHandle.Alloc(outBytes, GCHandleType.Pinned);
+            handles.Add(hOut);
+
+            var status = Native.sony2fuji_scopes_render_trace(
+                kind,
+                pixelFormat,
+                (uint)width,
+                (uint)height,
+                h0.AddrOfPinnedObject(),
+                p1,
+                p2,
+                hOut.AddrOfPinnedObject(),
+                (nuint)outBytes.Length);
+            if (status != 0)
+            {
+                throw new InvalidOperationException($"sony2fuji_scopes_render_trace failed (status {status})");
+            }
+            return outBytes;
+        }
+        finally
+        {
+            for (var i = handles.Count - 1; i >= 0; i--)
+            {
+                if (handles[i].IsAllocated)
+                {
+                    handles[i].Free();
+                }
+            }
+        }
+    }
+
     private static Native.ScopeProbeQueryV1 ToNativeQuery(ScopeProbeQuery query) => new()
     {
         NormX = (float)Math.Clamp(query.NormX, 0.0, 1.0),

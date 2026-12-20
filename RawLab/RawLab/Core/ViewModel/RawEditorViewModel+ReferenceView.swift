@@ -447,8 +447,6 @@ extension RawEditorViewModel {
                     let resolvedIsRaw = isRaw ?? Self.isLikelyRawURL(scopedURL)
                     let resolvedIdentity = readSavedEdits ? (identity ?? (try? PhotoIdentity.fallback(for: scopedURL))) : nil
                     let isX3f = resolvedIsRaw && scopedURL.pathExtension.lowercased() == "x3f"
-                    // Strictly read-only: NEVER call saveState, upsert, repairLegacyNormalX3fOnOpen,
-                    // or commitProcessingMigration for any reference image.
                     let savedState = resolvedIdentity.flatMap { try? store?.readState(for: $0, isX3f: isX3f).state }
                     var refSettings = try savedState?.settings ?? refProc.defaultSettings(for: scopedURL, isRaw: resolvedIsRaw)
                     refSettings.aiDenoiseEnabled = false
@@ -573,7 +571,6 @@ extension RawEditorViewModel {
         }
     }
 
-    // Only called on `referenceQueue`.
     private func ensureReferenceProcessor() -> Sony2FujiProcessor {
         if let existing = referenceProcessor {
             return existing
@@ -586,9 +583,15 @@ extension RawEditorViewModel {
     private static func isLikelyRawURL(_ url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
         let rawExtensions: Set<String> = [
-            "arw", "srf", "sr2", "dng", "cr2", "cr3", "nef", "nrw",
-            "raf", "orf", "rw2", "pef", "srw", "x3f", "3fr", "fff", "iiq", "raw"
+            "3fr", "arq", "arw", "cr2", "cr3", "crw", "dcr", "dng", "erf", "fff",
+            "iiq", "kdc", "mos", "mrw", "nef", "nrw", "orf", "pef", "raf", "raw",
+            "rw2", "rwl", "sr2", "srf", "srw", "x3f"
         ]
+        var kind = SONY2FUJI_FILE_KIND_UNKNOWN
+        if url.path.withCString({ sony2fuji_detect_file_kind($0, nil, nil, &kind, nil) }) == SONY2FUJI_STATUS_OK,
+           kind != SONY2FUJI_FILE_KIND_UNKNOWN {
+            return kind == SONY2FUJI_FILE_KIND_RAW
+        }
         if rawExtensions.contains(ext) { return true }
         let probed = url.path.withCString { rawlab_probe_raw_file($0) }
         return probed == RAWLAB_FILE_SONY_RAW || probed == RAWLAB_FILE_RAW

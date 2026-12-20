@@ -1,4 +1,4 @@
-#include "core/wavelet_cache.h"
+#include "domain/effects/wavelet_cache.h"
 #include "native_gpu_test_support.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include <algorithm>
@@ -90,8 +90,6 @@ TiffEntry entryRationals(uint16_t tag, uint16_t type, const std::vector<std::pai
     return e;
 }
 
-// Writes a 512x512 RGGB Bayer DNG with multiple flat noisy intensity zones so
-// wavelet noise estimation finds >= 8 flat tiles and executes filtering (`applied == true`).
 void writeNoisyBayerDng(const std::filesystem::path& path, int width = 512, int height = 512) {
     std::mt19937 rng(7419);
     std::normal_distribution<float> noise(0.0f, 38.0f);
@@ -289,7 +287,6 @@ void verifySamplingPreservesWaveletCache(
 
     const auto afterProbe1 = sony2fuji::waveletCacheDiagnostics(session.get());
     if (legacyGpu) {
-        // Legacy GPU cached GPU output; CPU HSL probe must run CPU wavelet once reusing analysis without overwriting GPU cache.
         require(afterProbe1.filterRuns == afterFirstRender.filterRuns + 1,
             label + ": Legacy GPU probe did not run CPU wavelet (filterRuns " +
             std::to_string(afterFirstRender.filterRuns) + " -> " + std::to_string(afterProbe1.filterRuns) + ")");
@@ -301,7 +298,6 @@ void verifySamplingPreservesWaveletCache(
         require(afterProbe1.outputHits == afterFirstRender.outputHits,
             label + ": Legacy GPU probe must not hit GPU wavelet output cache");
     } else {
-        // Auto fallback stored (opts, Off, cpuExecuted=true), so CPU probes hit cache directly without recomputing.
         require(afterProbe1.filterRuns == afterFirstRender.filterRuns &&
                 afterProbe1.appliedRuns == afterFirstRender.appliedRuns &&
                 afterProbe1.outputHits == afterFirstRender.outputHits + 1,
@@ -315,8 +311,6 @@ void verifySamplingPreservesWaveletCache(
     require(sony2fuji_session_get_last_backend(session.get()) == renderedBackend,
         label + ": post-sample render backend changed");
     if (legacyAutoFallbackNoGpu) {
-        // Post-sample Auto render still misses the Off fallback entry so GPU recovery can be retried,
-        // then re-stores (opts, Off, cpuExecuted=true) upon CPU fallback.
         require(afterSecondRender.filterRuns == afterProbe1.filterRuns + 2,
             label + ": Auto fallback post-sample render filterRuns mismatch");
         require(afterSecondRender.appliedRuns == afterProbe1.appliedRuns + 1,
@@ -338,7 +332,6 @@ void verifySamplingPreservesWaveletCache(
             std::to_string(afterProbe1.outputHits) + " -> " + std::to_string(afterSecondRender.outputHits) + ")");
     }
 
-    // Second probe -> render cycle confirms cache remains intact across repeated sampling.
     const auto probe2 = createProbe(session.get(), request, 2);
     const auto afterProbe2 = sony2fuji::waveletCacheDiagnostics(session.get());
     const auto thirdPixels = render(session.get(), request);
@@ -477,7 +470,7 @@ void verifyForceClarityProbeDoesNotSpoofForceCache(
     }
 }
 
-} // namespace
+}
 
 int main() {
     try {
@@ -486,7 +479,6 @@ int main() {
         writeNoisyBayerDng(noisySynthetic, 512, 512);
         const std::string synthPath = noisySynthetic.string();
 
-        // Exact (non-viewport) native cache slot on noisy 512x512 Bayer DNG where applied == true.
         verifySamplingPreservesWaveletCache(synthPath.c_str(), false, SONY2FUJI_GPU_OFF,
             SONY2FUJI_PROCESSING_LEGACY, "Synth/Off/Legacy");
         verifySamplingPreservesWaveletCache(synthPath.c_str(), false, SONY2FUJI_GPU_AUTO,
@@ -503,7 +495,6 @@ int main() {
             SONY2FUJI_PROCESSING_C5_V2, "Synth/ProbeFirst/Auto/C5_V2");
         verifyForceClarityProbeDoesNotSpoofForceCache(synthPath.c_str(), false, "Synth/Force/ClarityProbe");
 
-        // Real bundled photo (3072x3072 DJI DNG) via 512px viewport preview so wavelet applied == true.
         const std::filesystem::path djiDng = std::filesystem::path(TEST_EXAMPLES_DIR) / "DJI_20250602164503_0444_D.DNG";
         require(std::filesystem::is_regular_file(djiDng),
             "Missing bundled DJI DNG fixture: " + djiDng.string());

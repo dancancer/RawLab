@@ -164,7 +164,6 @@ public sealed class ScopesPanel : StackPanel
         headerDock.Children.Add(titleStack);
         toggleButton.Content = headerDock;
 
-        // Top bar: collapsible header on left, A/B segmented toggle on right when expanded
         var topRowDock = new DockPanel();
         sidePickerContainer.SetResourceReference(Border.BackgroundProperty, "InputSurface");
         sidePickerContainer.SetResourceReference(Border.BorderBrushProperty, "Outline");
@@ -192,7 +191,6 @@ public sealed class ScopesPanel : StackPanel
         placeholderText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         placeholderCard.Child = placeholderText;
 
-        // Single compact row: pin button + live readout + 1..4 anchor chips + clear button
         anchorStrip.SetResourceReference(Border.BackgroundProperty, "InputSurface");
         anchorStrip.SetResourceReference(Border.BorderBrushProperty, "Outline");
         var stripDock = new DockPanel { LastChildFill = true };
@@ -228,7 +226,6 @@ public sealed class ScopesPanel : StackPanel
         anchorStrip.Child = stripDock;
         activeContent.Children.Add(anchorStrip);
 
-        // Prebuild all 3 scope cards cleanly
         AutomationProperties.SetAutomationId(waveformPlot, "scopes.plot.waveform");
         AutomationProperties.SetAutomationId(paradePlot, "scopes.plot.parade");
         AutomationProperties.SetAutomationId(vectorscopePlot, "scopes.plot.vectorscope");
@@ -403,7 +400,6 @@ public sealed class ScopesPanel : StackPanel
         clearAnchorsButton.Visibility = anchors.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         RebuildAnchorChips();
 
-        // Sync card order, collapse states, and move enablement
         var order = preferences.Order;
         cardsHost.Children.Clear();
         for (var i = 0; i < order.Count; i++)
@@ -419,7 +415,6 @@ public sealed class ScopesPanel : StackPanel
             cardsHost.Children.Add(view.Root);
         }
 
-        // Update plot visuals
         waveformPlot.Update(
             renderedImages?.LumaWaveform,
             snapshot?.WaveformColStats ?? [],

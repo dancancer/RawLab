@@ -1,7 +1,7 @@
 #include "test_harness.h"
 
-#include "core/sha256.h"
-#include "core/xmp_import.h"
+#include "base/sha256.h"
+#include "codecs/raster/xmp_import.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/gui_store.h"
 #include "sony2fuji/lut_parser.h"
@@ -149,8 +149,8 @@ std::vector<uint8_t> buildRgbTableBytes(
     float gBias = 0.0f,
     float bBias = 0.0f) {
     std::vector<uint8_t> raw;
-    pushU32(raw, 1u); // btt_RGBTable
-    pushU32(raw, 1u); // version 1
+    pushU32(raw, 1u);
+    pushU32(raw, 1u);
     pushU32(raw, dimensions);
     pushU32(raw, divisions);
 
@@ -194,9 +194,9 @@ std::vector<uint8_t> buildRgbTableBytes(
     pushU32(raw, primaries);
     pushU32(raw, gamma);
     pushU32(raw, gamut);
-    pushF64(raw, 0.0); // minAmount
-    pushF64(raw, 2.0); // maxAmount
-    pushU32(raw, 0u);  // flags
+    pushF64(raw, 0.0);
+    pushF64(raw, 2.0);
+    pushU32(raw, 0u);
     return raw;
 }
 
@@ -210,7 +210,7 @@ std::vector<uint8_t> buildLookTableBytes(
     float satScale,
     float valScale) {
     std::vector<uint8_t> raw;
-    pushU32(raw, 0u); // btt_LookTable
+    pushU32(raw, 0u);
     pushU32(raw, version);
     pushU32(raw, hueDivs);
     pushU32(raw, satDivs);
@@ -223,10 +223,10 @@ std::vector<uint8_t> buildLookTableBytes(
     }
     pushU32(raw, encoding);
     if (version >= 2u) {
-        pushF64(raw, 0.0); // minAmount
-        pushF64(raw, 2.0); // maxAmount
+        pushF64(raw, 0.0);
+        pushF64(raw, 2.0);
     }
-    pushU32(raw, 0u); // flags
+    pushU32(raw, 0u);
     return raw;
 }
 
@@ -337,21 +337,18 @@ void testParametricPresetAndSqliteBridge() {
     check(isNear(vals.at("color.white_balance.temperature_kelvin").get<double>(), 5600.0), "WB kelvin");
     check(isNear(vals.at("color.white_balance.tint").get<double>(), -14.0), "WB tint");
 
-    // 8-channel HSL
     for (const char* ch : {"red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"}) {
         check(vals.contains(std::string("color.hsl.hue.") + ch), std::string("HSL hue ") + ch);
         check(vals.contains(std::string("color.hsl.saturation.") + ch), std::string("HSL sat ") + ch);
         check(vals.contains(std::string("color.hsl.lightness.") + ch), std::string("HSL lum ") + ch);
     }
 
-    // Color grading + 360 -> 0 wrap
     check(isNear(vals.at("color.grading.shadows").at("hue").get<double>(), 220.0), "grading shadow hue");
     check(isNear(vals.at("color.grading.highlights").at("hue").get<double>(), 0.0), "grading 360 wraps to 0");
     check(isNear(vals.at("color.grading.global").at("saturation").get<double>(), 10.0), "grading global sat");
     check(isNear(vals.at("color.grading.blending").get<double>(), 65.0), "grading blending");
     check(isNear(vals.at("color.grading.balance").get<double>(), -15.0), "grading balance");
 
-    // Calibration, Vignette, Grain, Sharpness, Defringe
     check(isNear(vals.at("color.calibration.shadow_tint").get<double>(), -6.0), "ShadowTint");
     check(isNear(vals.at("color.calibration.blue_saturation").get<double>(), 22.0), "BlueSaturation");
     check(isNear(vals.at("effects.vignette.amount").get<double>(), -35.0), "Vignette amount");
@@ -363,7 +360,6 @@ void testParametricPresetAndSqliteBridge() {
     check(isNear(vals.at("geometry.lens.defringe_purple_hue").get<double>(), 45.0), "partial DefringePurpleHueLo defaults Hi=70 -> 45");
     check(isNear(vals.at("geometry.lens.defringe_green_hue").get<double>(), 55.0), "partial DefringeGreenHueHi defaults Lo=30 -> 55");
 
-    // Parametric defaulted splits & omitted bands
     const Json& param = vals.at("light.curve.parametric");
     check(isNear(param.at("shadows").get<double>(), 16.0), "parametric shadows");
     check(isNear(param.at("darks").get<double>(), 0.0), "parametric darks defaulted 0");
@@ -371,7 +367,6 @@ void testParametricPresetAndSqliteBridge() {
     check(isNear(param.at("split_midtone").get<double>(), 0.50), "parametric split_midtone default 0.50");
     check(isNear(param.at("split_highlight").get<double>(), 0.75), "parametric split_highlight default 0.75");
 
-    // Skipped items & stable reason codes
     check(hasSkippedKeyWithReason(report, "crs:CameraProfile", "unsupported_adobe_camera_profile"), "CameraProfile skipped with stable reason");
     check(hasSkippedKeyWithReason(report, "crs:PostCropVignetteStyle", "unsupported_vignette_style"), "PostCropVignetteStyle skipped");
     check(hasSkippedKeyWithReason(report, "crs:MaskGroupBasedCorrections", "unsupported_local_or_ai_mask"), "MaskGroupBasedCorrections skipped");
@@ -382,7 +377,6 @@ void testParametricPresetAndSqliteBridge() {
     check(report.contains("warnings") && report.at("warnings").is_array() && !report.at("warnings").empty(),
           "temperature WB records warning");
 
-    // SQLite savePresetWithJsonBridge round-trip via gui_store + sony2fuji_presets_get
     const std::string dataDir = (guard.dir / "appdata").u8string();
     const Json saveReq = {
         {"data_dir", dataDir},
@@ -406,7 +400,6 @@ void testParametricPresetAndSqliteBridge() {
     sony2fuji_release_blob(&fetchedBlob);
     check(isNear(fetched.at("payload").at("values").at("light.highlights").get<double>(), 0.8), "SQLite stored inverted highlights");
 
-    // Positive Highlights2012="+60" -> -0.6, WhiteBalance="As Shot" omits WB & sets is_raw=false, SplitToning fallback, channel-only ToneCurvePV2012Red
     const std::string secondaryXml = wrapXmp(
         "    crs:Highlights2012=\"+60\"\n"
         "    crs:WhiteBalance=\"As Shot\"\n"
@@ -435,7 +428,6 @@ void testParametricPresetAndSqliteBridge() {
     check(secVals.at("light.curve").at("points").empty(), "channel-only curve emits empty top-level points");
     check(secVals.at("light.curve").at("channels").at("red").at("mode") == "custom", "red channel custom");
     check(secVals.at("light.curve").at("channels").at("green").at("mode") == "legacy", "green channel legacy");
-    // Round-trip As Shot / non-WB raster preset (is_raw=false, processing_version=3) through SQLite bridge
     const Json secReq = {
         {"data_dir", dataDir},
         {"name", "Secondary Raster Preset"},
@@ -447,7 +439,6 @@ void testParametricPresetAndSqliteBridge() {
     const GuiStoreResult savedSec = savePresetFromRequestJson(secReq.dump());
     check(savedSec.ok, "secondary raster preset saved in SQLite: " + savedSec.message);
 
-    // Named WhiteBalance ("Daylight") even with Temperature is skipped, Custom missing Temp skipped, Incremental* skipped
     const std::string wbEdgeXml = wrapXmp(
         "    crs:Exposure2012=\"8.0\" crs:Sharpness=\"180\" crs:WhiteBalance=\"Daylight\" crs:Temperature=\"5500\"\n"
         "    crs:IncrementalTemperature=\"12\" crs:LuminanceSmoothing=\"25\" crs:LensProfileEnable=\"1\">\n");
@@ -480,14 +471,12 @@ void testParametricPresetAndSqliteBridge() {
     check(hasSkippedKeyWithReason(customNoTempReport, "crs:ProcessVersion", "unsupported_legacy_process_version"),
           "ProcessVersion < 6.7 skipped with unsupported_legacy_process_version");
 
-    // Empty / no-op preset yields preset_payload == null
     const std::string noopXml = wrapXmp("    crs:Version=\"15.0\" crs:HasSettings=\"False\">\n");
     const XmpOutcome noopOut = inspectXmpBytes(noopXml.data(), noopXml.size(), "noop.xmp");
     require(noopOut.ok, "noop XMP inspect failed");
     const Json noopReport = Json::parse(noopOut.value.reportJson);
     check(noopReport.at("preset_payload").is_null(), "empty/no-op preset yields preset_payload == null");
 
-    // Parametric split repair compatibility with SQLite store
     const std::string repairXml = wrapXmp(
         "    crs:ParametricShadows=\"10\"\n"
         "    crs:ParametricShadowSplit=\"80\"\n"
@@ -511,7 +500,6 @@ void testParametricPresetAndSqliteBridge() {
 }
 
 void testSpecSkippedAndCurveEdgeCases() {
-    // 1. Identity ToneCurvePV2012 ([0,0],[255,255]) alone is omitted -> preset_payload == null
     const std::string idCurveXml = wrapXmp(
         "    crs:PresetType=\"Normal\">\n"
         "   <crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurvePV2012>\n");
@@ -520,14 +508,13 @@ void testSpecSkippedAndCurveEdgeCases() {
     check(Json::parse(idCurveOut.value.reportJson).at("preset_payload").is_null(),
           "identity ToneCurvePV2012 omitted -> preset_payload == null");
 
-    // 2. ToneCurvePV2012 > 33 points decimation & overshoot clamping + warning
     std::ostringstream oss;
     oss << "    crs:Exposure2012=\"0.1\">\n   <crs:ToneCurvePV2012><rdf:Seq>";
     for (int i = 0; i <= 36; ++i) {
         const int x = (i * 255) / 36;
         int y = x;
         if (i == 18) y = 220;
-        if (i == 19) y = 180; // overshoot dip
+        if (i == 19) y = 180;
         oss << "<rdf:li>" << x << ", " << y << "</rdf:li>";
     }
     oss << "</rdf:Seq></crs:ToneCurvePV2012>\n";
@@ -540,7 +527,6 @@ void testSpecSkippedAndCurveEdgeCases() {
     check(curveVals.at("light.curve").at("points").size() <= 33u, "decimated curve <= 33 points");
     check(!curveReport.at("warnings").empty(), "decimated/clamped curve records warning");
 
-    // 3. Bare <rdf:Description> without <x:xmpmeta><rdf:RDF> root ancestry is rejected
     const std::string bareDesc = "<rdf:Description xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\" "
                                  "xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\" crs:Exposure2012=\"0.5\"/>";
     const XmpOutcome bareOut = inspectXmpBytes(bareDesc.data(), bareDesc.size(), "bare.xmp");
@@ -548,7 +534,6 @@ void testSpecSkippedAndCurveEdgeCases() {
 }
 
 void testEnhancedProfileRgbAndLookTables() {
-    // 1. RGBTable 1D (sRGB) + 3D across primaries 0..4 (sRGB, AdobeRGB, ProPhoto, Display P3, Rec.2020)
     const std::string fp1d = "0123456789ABCDEF0123456789ABCDEF";
     const std::string z85_1d = encodeCompressedBigTable(buildRgbTableBytes(1u, 16u, 0u, 1u, 0u, 0.05f, -0.02f, 0.01f));
     const std::string xmp1d = wrapXmp(
@@ -568,7 +553,6 @@ void testEnhancedProfileRgbAndLookTables() {
     check(isNear(rep1d.at("default_amount").get<double>(), 0.75), "report default_amount field");
     check(rep1d.contains("warnings") && !rep1d.at("warnings").empty(), "companion crs:Parameters records warning");
 
-    // Verify source_bytes & source_sha256 precede #RawLabCompatibility:
     const size_t compatPos = res1d.value.cubeBytes.find("\n#RawLabCompatibility:");
     require(compatPos != std::string::npos, "missing #RawLabCompatibility marker");
     check(res1d.value.sourceBytes == compatPos, "sourceBytes matches raw cube prefix before #RawLabCompatibility");
@@ -581,7 +565,6 @@ void testEnhancedProfileRgbAndLookTables() {
     check(static_cast<int>(lut1d.contractState()) == 8, "1D .cube has SONY2FUJI_LUT_APPROXIMATE_BASE (8)");
     check(lut1d.getSize() == 33, "1D .cube resampled to 33");
 
-    // Check 3D RGBTable across all 5 primaries (0..4) & gammas (0..4), with wide-gamut push to verify [0,1] clamping
     for (uint32_t prim = 0; prim < 5u; ++prim) {
         const uint32_t gamma = prim;
         const std::string fp3d = "FEDCBA9876543210FEDCBA987654321" + std::to_string(prim);
@@ -612,7 +595,6 @@ void testEnhancedProfileRgbAndLookTables() {
     done_clamp_check:;
     }
 
-    // ROMM Gamma 1.8 (primaries=2 ProPhoto, gamma=2 ROMM 1.8) linear toe < 1/512 identity round-trip
     {
         const std::string fpRomm = "0123456789ABCDEF0123456789ABCDE2";
         const std::string z85Romm = encodeCompressedBigTable(buildRgbTableBytes(1u, 1024u, 2u, 2u, 0u, 0.0f, 0.0f, 0.0f));
@@ -623,12 +605,11 @@ void testEnhancedProfileRgbAndLookTables() {
         require(resRomm.ok, "ROMM 1.8 RGBTable conversion failed");
         LUT3D lutRomm;
         require(lutRomm.loadFromData(resRomm.value.cubeBytes, false) == ErrorCode::Success, "ROMM .cube loads");
-        const RGB dark = lutRomm.getValue(1, 1, 1); // 1/32 = 0.03125 -> linear sRGB ~0.00243 -> ProPhoto toe region
+        const RGB dark = lutRomm.getValue(1, 1, 1);
         check(isNear(dark.r, 1.0f / 32.0f, 2e-3) && isNear(dark.g, 1.0f / 32.0f, 2e-3) && isNear(dark.b, 1.0f / 32.0f, 2e-3),
               "ROMM Gamma 1.8 linear toe (< 1/512) preserves dark identity");
     }
 
-    // 2. LookTable (v1 linear & v2 sRGB encoding in linear ProPhoto RGB D50 HSV)
     for (uint32_t enc = 0; enc < 2u; ++enc) {
         const uint32_t ver = enc + 1u;
         const std::string fpLook = "AABBCCDDEEFF0011223344556677889" + std::to_string(enc);
@@ -684,7 +665,6 @@ void testBlackAndWhitePreset() {
 }
 
 void testMaliciousAndMalformedSecurityInputs() {
-    // 1. XXE <!DOCTYPE / <!ENTITY
     const std::string xxe =
         "<?xml version=\"1.0\"?>\n"
         "<!DOCTYPE foo [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]>\n"
@@ -692,18 +672,15 @@ void testMaliciousAndMalformedSecurityInputs() {
         "<rdf:Description xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\" crs:Name=\"&xxe;\"/></rdf:RDF></x:xmpmeta>";
     check(!inspectXmpBytes(xxe.data(), xxe.size()).ok, "XXE DOCTYPE/ENTITY rejected");
 
-    // 2. Billion Laughs <!ENTITY> expansion
     const std::string billionLaughs =
         "<!DOCTYPE lolz [<!ENTITY lol \"lol\"><!ENTITY lol2 \"&lol;&lol;\">]>"
         "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
         "<rdf:Description/></rdf:RDF></x:xmpmeta>";
     check(!inspectXmpBytes(billionLaughs.data(), billionLaughs.size()).ok, "Billion Laughs rejected");
 
-    // 3. > 16 MiB buffer
     std::string hugeBuf(16u * 1024u * 1024u + 1u, ' ');
     check(!inspectXmpBytes(hugeBuf.data(), hugeBuf.size()).ok, ">16 MiB buffer rejected");
 
-    // 4. Deep nesting (> 64, specifically 6,000 nested tags caught in pre-parse scan before pugixml)
     {
         std::string deep;
         deep.reserve(6000u * 7u + 256u);
@@ -714,7 +691,6 @@ void testMaliciousAndMalformedSecurityInputs() {
               "6,000-deep nesting rejected by pre-parse depth guard without stack overflow");
     }
 
-    // 5. > 4096 attributes
     {
         std::ostringstream oss;
         oss << "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
@@ -726,7 +702,6 @@ void testMaliciousAndMalformedSecurityInputs() {
         check(!attrOut.ok && attrOut.errorKind == XmpErrorKind::SecurityLimit, ">4096 attributes rejected");
     }
 
-    // 6. Z85 > 42 MiB / invalid char / mod 5 == 1
     {
         const std::string fp = "00001111222233334444555566667777";
         auto makeTableXmp = [&](const std::string& payload) {
@@ -738,15 +713,13 @@ void testMaliciousAndMalformedSecurityInputs() {
         const std::string badChar = makeTableXmp("0000<bad");
         check(!inspectXmpBytes(badChar.data(), badChar.size()).ok, "invalid Z85 character rejected");
 
-        const std::string mod5eq1 = makeTableXmp("012345"); // len=6, 6 % 5 == 1
+        const std::string mod5eq1 = makeTableXmp("012345");
         check(!inspectXmpBytes(mod5eq1.data(), mod5eq1.size()).ok, "Z85 len % 5 == 1 rejected");
 
-        // > 42 MiB Z85 (tested via inspectXmpBytes? Wait: total XML limit is 16 MiB, so test Z85 limit if reachable, or truncated table)
         const std::string truncated = makeTableXmp(encodeAdobeZ85({1, 2, 3}));
         check(!inspectXmpBytes(truncated.data(), truncated.size()).ok, "truncated Table_<md5> rejected");
     }
 
-    // 7. Zlib bomb (uncompressedSize > 32 MiB), table size mismatch, corrupt deflate
     {
         const std::string fp = "11112222333344445555666677778888";
         auto makeTableXmp = [&](const std::vector<uint8_t>& compressedWithHdr) {
@@ -756,22 +729,19 @@ void testMaliciousAndMalformedSecurityInputs() {
                 " crs:Table_" + fp + "=\"" + encodeAdobeZ85(compressedWithHdr) + "\"/></crs:Look>\n");
         };
 
-        // Bomb: declares uncompressedSize = 33 MiB
         std::vector<uint8_t> bomb = {0x00, 0x00, 0x10, 0x02, 0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01};
         const std::string bombXml = makeTableXmp(bomb);
         check(!inspectXmpBytes(bombXml.data(), bombXml.size()).ok, "zlib bomb uncompressedSize > 32 MiB rejected");
 
-        // Corrupt deflate stream
         std::vector<uint8_t> corrupt = {0x10, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF};
         const std::string corruptXml = makeTableXmp(corrupt);
         check(!inspectXmpBytes(corruptXml.data(), corruptXml.size()).ok, "corrupt deflate stream rejected");
 
-        // Table size mismatch (declares 3D 64^3 RGBTable in small uncompressed buffer)
         std::vector<uint8_t> mismatchRaw;
-        pushU32(mismatchRaw, 1u);  // RGBTable
-        pushU32(mismatchRaw, 1u);  // v1
-        pushU32(mismatchRaw, 3u);  // 3D
-        pushU32(mismatchRaw, 64u); // 64^3 -> expects > 1.5 MiB
+        pushU32(mismatchRaw, 1u);
+        pushU32(mismatchRaw, 1u);
+        pushU32(mismatchRaw, 3u);
+        pushU32(mismatchRaw, 64u);
         for (int i = 0; i < 32; ++i) mismatchRaw.push_back(0u);
         const std::string mismatchXml = wrapXmp(
             "    crs:PresetType=\"Look\">\n"
@@ -780,7 +750,6 @@ void testMaliciousAndMalformedSecurityInputs() {
         check(!inspectXmpBytes(mismatchXml.data(), mismatchXml.size()).ok, "table byte-size mismatch rejected");
     }
 
-    // 8. Invalid UTF-8 & embedded NUL
     {
         const std::string badUtf8 = "\xFF\xFE<x:xmpmeta/>";
         check(!inspectXmpBytes(badUtf8.data(), badUtf8.size()).ok, "invalid UTF-8 / UTF-16 BOM rejected");
@@ -843,7 +812,6 @@ void testCAbiErrorAndMemoryGuards() {
     sony2fuji_blob cubeBlob{};
     sony2fuji_blob errBlob{};
 
-    // Null arguments
     check(sony2fuji_xmp_inspect_file(nullptr, &kind, &jsonBlob, &errBlob) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
           "null path rejected");
     check(kind == SONY2FUJI_XMP_KIND_UNKNOWN, "kind reset to UNKNOWN on error");
@@ -861,13 +829,11 @@ void testCAbiErrorAndMemoryGuards() {
           "null out_cube_blob rejected");
     sony2fuji_release_blob(&errBlob);
 
-    // Missing file
     const auto missingPath = guard.dir / "does-not-exist.xmp";
     check(sony2fuji_xmp_inspect_file(missingPath.u8string().c_str(), &kind, &jsonBlob, &errBlob) == SONY2FUJI_STATUS_IO_ERROR,
           "missing file returns IO_ERROR");
     sony2fuji_release_blob(&errBlob);
 
-    // Symlink rejection (where supported)
     const auto targetXmp = guard.dir / "real.xmp";
     const auto linkXmp = guard.dir / "link.xmp";
     const std::string paramXml = wrapXmp("    crs:Exposure2012=\"0.5\">\n");
@@ -880,7 +846,6 @@ void testCAbiErrorAndMemoryGuards() {
         sony2fuji_release_blob(&errBlob);
     }
 
-    // Parametric XMP passed to Enhanced Profile converter returns UNSUPPORTED & leaves cube blob empty
     check(sony2fuji_xmp_convert_enhanced_profile_bytes(
               paramXml.data(), paramXml.size(), "param.xmp", &cubeBlob, &jsonBlob, &errBlob) == SONY2FUJI_STATUS_UNSUPPORTED,
           "parametric XMP rejected by convert_enhanced_profile_bytes");
@@ -888,7 +853,6 @@ void testCAbiErrorAndMemoryGuards() {
     sony2fuji_release_blob(&errBlob);
     sony2fuji_release_blob(&jsonBlob);
 
-    // Pre-populated blobs are safely released/replaced on subsequent call
     check(sony2fuji_xmp_inspect_bytes(paramXml.data(), paramXml.size(), "param.xmp", &kind, &jsonBlob, &errBlob) == SONY2FUJI_STATUS_OK,
           "inspect_bytes ok");
     check(kind == SONY2FUJI_XMP_KIND_PARAMETRIC_PRESET, "inspect_bytes kind");
@@ -899,7 +863,6 @@ void testCAbiErrorAndMemoryGuards() {
 }
 
 void testAdversarialSecurityAndBoundaryProbes() {
-    // 1. 50,000-level deep <x> nesting + scanner decoys (comments, CDATA, quoted attributes, mismatched closing tags)
     {
         std::string deep50k;
         deep50k.reserve(50000u * 7u);
@@ -934,7 +897,6 @@ void testAdversarialSecurityAndBoundaryProbes() {
               "50,000 mismatched <a></b> rejected without crash or stack overflow");
     }
 
-    // 2. Mixed-case DOCTYPE / ENTITY & parameter entities
     {
         const std::string mixedDoctype =
             "<!dOcTyPe foo><x:xmpmeta xmlns:x=\"adobe:ns:meta/\">"
@@ -948,7 +910,6 @@ void testAdversarialSecurityAndBoundaryProbes() {
               "parameter entity %foo; in DTD rejected");
     }
 
-    // 3. Z85 32-bit overflow, uncompressedSize=0xFFFFFFFF, integer overflows, NaN/Inf & extreme finite floats
     {
         const std::string fp = "0123456789ABCDEF0123456789ABCDEF";
         auto makeXmp = [&](const std::string& kindAttr, const std::string& z85) {
@@ -958,16 +919,13 @@ void testAdversarialSecurityAndBoundaryProbes() {
                 " crs:Table_" + fp + "=\"" + z85 + "\"/></crs:Look>\n");
         };
 
-        // Z85 group overflow ('#####' -> > UINT32_MAX)
         const std::string z85Overflow = makeXmp("RGBTable", "#####");
         check(!inspectXmpBytes(z85Overflow.data(), z85Overflow.size()).ok, "Z85 32-bit group overflow rejected");
 
-        // uncompressedSize = 0xFFFFFFFF
         const std::vector<uint8_t> maxU32Bomb = {0xFF, 0xFF, 0xFF, 0xFF, 0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01};
         const std::string maxU32Xml = makeXmp("RGBTable", encodeAdobeZ85(maxU32Bomb));
         check(!inspectXmpBytes(maxU32Xml.data(), maxU32Xml.size()).ok, "uncompressedSize=0xFFFFFFFF rejected");
 
-        // RGBTable divisions = 1000 & 0xFFFFFFFF
         for (uint32_t badDiv : {1000u, 0xFFFFFFFFu}) {
             std::vector<uint8_t> raw;
             pushU32(raw, 1u); pushU32(raw, 1u); pushU32(raw, 3u); pushU32(raw, badDiv);
@@ -976,7 +934,6 @@ void testAdversarialSecurityAndBoundaryProbes() {
             check(!inspectXmpBytes(xml.data(), xml.size()).ok, "RGBTable bad divisions rejected");
         }
 
-        // LookTable hue*sat*val overflow
         {
             std::vector<uint8_t> raw;
             pushU32(raw, 0u); pushU32(raw, 2u);
@@ -986,7 +943,6 @@ void testAdversarialSecurityAndBoundaryProbes() {
             check(!inspectXmpBytes(xml.data(), xml.size()).ok, "LookTable hue*sat*val overflow rejected");
         }
 
-        // NaN hueShift inside LookTable rejected
         {
             std::vector<uint8_t> raw;
             pushU32(raw, 0u); pushU32(raw, 2u); pushU32(raw, 1u); pushU32(raw, 2u); pushU32(raw, 1u);
@@ -1000,7 +956,6 @@ void testAdversarialSecurityAndBoundaryProbes() {
             check(!inspectXmpBytes(xml.data(), xml.size()).ok, "NaN hueShift in LookTable rejected");
         }
 
-        // Extreme finite floats in LookTable produce finite clamped .cube (no NaN/Inf)
         {
             std::vector<uint8_t> raw;
             pushU32(raw, 0u); pushU32(raw, 2u); pushU32(raw, 1u); pushU32(raw, 2u); pushU32(raw, 1u);
@@ -1024,11 +979,132 @@ void testAdversarialSecurityAndBoundaryProbes() {
     }
 }
 
+void testDcTitleAndStructuredWarnings() {
+    {
+        const std::string xml = wrapXmp(
+            "    xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n"
+            "    crs:Exposure2012=\"0.25\">\n"
+            "   <dc:title>  Direct &amp; Clean  </dc:title>\n");
+        const XmpOutcome out = inspectXmpBytes(xml.data(), xml.size(), "direct.xmp");
+        require(out.ok, "direct dc:title inspect failed: " + out.errorMessage);
+        const Json report = Json::parse(out.value.reportJson);
+        check(out.value.dcTitle == "Direct & Clean", "XmpImportResult.dcTitle plain unescaped");
+        check(report.at("dc_title") == "Direct & Clean", "report dc_title plain unescaped");
+    }
+
+    {
+        const std::string xml = wrapXmp(
+            "    xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n"
+            "    crs:Name=\"CRS Name Wins\"\n"
+            "    crs:Exposure2012=\"0.10\">\n"
+            "   <dc:title><rdf:Alt>\n"
+            "    <rdf:li xml:lang=\"fr\">   </rdf:li>\n"
+            "    <rdf:li xml:lang=\"en-US\">English Fallback</rdf:li>\n"
+            "    <rdf:li xml:lang=\"x-default\">A &amp; B &lt;Film&gt; &quot;1&quot; &apos;x&apos;</rdf:li>\n"
+            "   </rdf:Alt></dc:title>\n");
+        const XmpOutcome out = inspectXmpBytes(xml.data(), xml.size(), "alt.xmp");
+        require(out.ok, "rdf:Alt dc:title inspect failed: " + out.errorMessage);
+        const Json report = Json::parse(out.value.reportJson);
+        check(report.at("profile_name") == "CRS Name Wins", "profile_name preserved alongside dc_title");
+        check(report.at("dc_title") == "A & B <Film> \"1\" 'x'", "rdf:Alt prefers x-default and unescapes XML entities");
+        check(out.value.dcTitle == "A & B <Film> \"1\" 'x'", "XmpImportResult.dcTitle matches JSON dc_title");
+    }
+
+    {
+        const std::string xmlCase = wrapXmp(
+            "    xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n"
+            "    crs:Exposure2012=\"0.10\">\n"
+            "   <dc:title><rdf:Alt>\n"
+            "    <rdf:li xml:lang=\"ja-JP\">富士フィルム</rdf:li>\n"
+            "    <rdf:li xml:lang=\"X-DEFAULT\">Case Default Title</rdf:li>\n"
+            "   </rdf:Alt></dc:title>\n");
+        const XmpOutcome outCase = inspectXmpBytes(xmlCase.data(), xmlCase.size(), "case.xmp");
+        require(outCase.ok, "case-insensitive X-DEFAULT inspect failed");
+        check(Json::parse(outCase.value.reportJson).at("dc_title") == "Case Default Title",
+              "rdf:Alt matches X-DEFAULT case-insensitively");
+
+        const std::string xmlNoDefault = wrapXmp(
+            "    xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n"
+            "    crs:Exposure2012=\"0.10\">\n"
+            "   <dc:title><rdf:Alt>\n"
+            "    <rdf:li xml:lang=\"en-US\">   </rdf:li>\n"
+            "    <rdf:li xml:lang=\"ja-JP\">富士フィルム</rdf:li>\n"
+            "   </rdf:Alt></dc:title>\n");
+        const XmpOutcome outNoDefault = inspectXmpBytes(xmlNoDefault.data(), xmlNoDefault.size(), "nodef.xmp");
+        require(outNoDefault.ok, "no-default rdf:Alt inspect failed");
+        check(Json::parse(outNoDefault.value.reportJson).at("dc_title") == "富士フィルム",
+              "rdf:Alt without x-default skips whitespace-only li and picks first non-empty");
+    }
+
+    {
+        const std::string xml = wrapXmp("    crs:Exposure2012=\"0.25\">\n");
+        const XmpOutcome out = inspectXmpBytes(xml.data(), xml.size(), "missing.xmp");
+        require(out.ok, "missing dc:title inspect failed");
+        const Json report = Json::parse(out.value.reportJson);
+        check(out.value.dcTitle.empty(), "missing dc:title yields empty XmpImportResult.dcTitle");
+        check(report.contains("dc_title") && report.at("dc_title").is_null(), "missing dc:title yields JSON null");
+    }
+
+    {
+        auto hasWarningCode = [](const Json& report, const std::string& code) -> bool {
+            if (!report.contains("warning_items") || !report.at("warning_items").is_array()) return false;
+            const auto& items = report.at("warning_items");
+            const auto& legacy = report.at("warnings");
+            if (items.size() != legacy.size()) return false;
+            for (size_t i = 0; i < items.size(); ++i) {
+                if (items[i].value("code", "") == code &&
+                    !items[i].value("detail", "").empty() &&
+                    items[i].at("detail") == legacy[i]) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        std::ostringstream oss;
+        oss << "    crs:WhiteBalance=\"Custom\" crs:Temperature=\"5600\" crs:Tint=\"-5\">\n"
+               "   <crs:ToneCurvePV2012><rdf:Seq>";
+        for (int i = 0; i <= 36; ++i) {
+            const int x = (i * 255) / 36;
+            int y = x;
+            if (i == 18) y = 220;
+            if (i == 19) y = 180;
+            oss << "<rdf:li>" << x << ", " << y << "</rdf:li>";
+        }
+        oss << "</rdf:Seq></crs:ToneCurvePV2012>\n";
+        const std::string paramWarnXml = wrapXmp(oss.str());
+        const XmpOutcome paramOut = inspectXmpBytes(paramWarnXml.data(), paramWarnXml.size(), "warns.xmp");
+        require(paramOut.ok, "parametric warnings inspect failed");
+        const Json paramReport = Json::parse(paramOut.value.reportJson);
+        check(hasWarningCode(paramReport, "tone_curve_adjusted_approximate"),
+              "emits structured tone_curve_adjusted_approximate warning");
+        check(hasWarningCode(paramReport, "raw_only_white_balance"),
+              "emits structured raw_only_white_balance warning");
+        check(paramReport.at("warning_items").size() == 2u,
+              "emits exactly 2 warning_items for tone curve + raw WB");
+
+        const std::string fp = "0123456789ABCDEF0123456789ABCDEF";
+        const std::string z85 = encodeCompressedBigTable(buildRgbTableBytes(1u, 8u, 0u, 1u, 0u));
+        const std::string enhancedWarnXml = wrapXmp(
+            "    crs:PresetType=\"Look\">\n"
+            "   <crs:Look>\n"
+            "    <rdf:Description crs:Name=\"Companion\" crs:RGBTable=\"" + fp + "\">\n"
+            "     <crs:Table_" + fp + ">" + z85 + "</crs:Table_" + fp + ">\n"
+            "     <crs:Parameters><rdf:Description crs:Exposure2012=\"0.2\"/></crs:Parameters>\n"
+            "    </rdf:Description>\n"
+            "   </crs:Look>\n");
+        const XmpOutcome enhOut = convertEnhancedProfileBytes(enhancedWarnXml.data(), enhancedWarnXml.size(), "enh.xmp");
+        require(enhOut.ok, "enhanced profile companion warning convert failed");
+        const Json enhReport = Json::parse(enhOut.value.reportJson);
+        check(hasWarningCode(enhReport, "enhanced_profile_companion_parameters"),
+              "emits structured enhanced_profile_companion_parameters warning");
+    }
+}
+
 void testNonWbAndAsShotRasterCompatibility() {
     TempDirGuard guard("rawlab-xmp-raster-wb");
     const std::string dataDir = (guard.dir / "appdata").u8string();
 
-    // Per SPEC_845.md §5.2: source.is_raw is true ONLY when color.white_balance.mode == "temperature"
     const std::string nonWbXml = wrapXmp("    crs:Name=\"NonWB\" crs:Exposure2012=\"0.5\">\n");
     const XmpOutcome nonWbOut = inspectXmpBytes(nonWbXml.data(), nonWbXml.size(), "nonwb.xmp");
     require(nonWbOut.ok, "non-WB XMP inspect ok");
@@ -1036,7 +1112,6 @@ void testNonWbAndAsShotRasterCompatibility() {
     check(nonWbPayload.at("source").at("is_raw") == false,
           "SPEC_845 §5.2: non-WB preset must emit source.is_raw == false");
 
-    // Per SPEC_845.md §5.2: WhiteBalance="As Shot" omits color.white_balance.* and sets is_raw=false so it applies to raster targets
     const std::string asShotXml = wrapXmp("    crs:Name=\"AsShotPreset\" crs:Exposure2012=\"0.5\" crs:WhiteBalance=\"As Shot\">\n");
     const XmpOutcome asShotOut = inspectXmpBytes(asShotXml.data(), asShotXml.size(), "asshot.xmp");
     require(asShotOut.ok, "As Shot XMP inspect ok");
@@ -1058,7 +1133,7 @@ void testNonWbAndAsShotRasterCompatibility() {
     check(savedRaster.ok, "As Shot preset must save cleanly for raster targets (is_raw=false): " + savedRaster.message);
 }
 
-} // namespace
+}
 
 TEST_MAIN(
     testParametricPresetAndSqliteBridge();
@@ -1069,5 +1144,6 @@ TEST_MAIN(
     testZeroSidecarInvariant();
     testCAbiErrorAndMemoryGuards();
     testAdversarialSecurityAndBoundaryProbes();
+    testDcTitleAndStructuredWarnings();
     testNonWbAndAsShotRasterCompatibility();
 )

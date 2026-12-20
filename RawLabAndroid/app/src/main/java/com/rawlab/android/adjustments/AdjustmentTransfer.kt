@@ -14,7 +14,6 @@ data class AdjustmentTransferContext(val identifier: String, val isRaw: Boolean,
     val recipeLegacyTintDefaults: Map<String, Float> = emptyMap(),
     val onTransferNotice: ((AdjustmentTransferNotice) -> Unit)? = null,
     val cameraWhiteBalanceProvider: (() -> Pair<Float, Float>?)? = null,
-    /** 没有注册 Analog 引擎时为 false：复制/套用都不包含物理柔光镜与胶片显影，目标上已有的值保持不动。 */
     val analogAvailable: Boolean = true) {
     val supportsHDRCameraDevelopment get() = isRaw && sourceSupportsCameraHDR && !sourceIsProRAW
 }
@@ -154,7 +153,6 @@ object AdjustmentTransfer {
             .put("lens_valid", true)
             .put("values", DomainTransferNative.valuesJsonObject(originalValues))
         if (context.availableLookIDs.isNotEmpty() || payload[AdjustmentField.LOOK] != null) {
-            // Note: Android checks exact lookup tokens in availableLookIDs ("builtin:id", "recipe:id", or managed id).
             targetDoc.put("available_looks", JSONArray(context.availableLookIDs.toList()))
         }
         val camTemp = context.cameraTemperature
@@ -249,10 +247,8 @@ object AdjustmentTransfer {
             AdjustmentField.entries.filter { it.hslLocation != null }
         fun expected(field: AdjustmentField): Float {
             val value = payload[field]?.number ?: return before[field]!!
-            // 相同逻辑值和配方上下文复用现有 Float 请求，避免把读取本身变成一个微小编辑。
             if (!contextChanged && context.isRaw == payload.source.isRaw && recipe(target) == payload.source.recipe &&
                 payload[field] == originalValues[field]) return before[field]!!
-            // 沿用 Android 原生 Float 缩放计算源期望，避免源 Double 与本端 Float 请求差 1 ULP。
             return nativeSourceEffective(value, field, payload.source.recipe)
         }
         val solvedEffective = hashMapOf<AdjustmentField, Float>()
@@ -276,7 +272,6 @@ object AdjustmentTransfer {
         }
         result = AdjustmentTransferWB.apply(payload, target, result, context, fullRecipe, contextChanged)
         payload[AdjustmentField.EXPOSURE_MODE]?.text?.let { mode ->
-            // 普通图片没有 RAW 曝光基准：其 sensor 占位值不改变 RAW 目标；普通目标始终保持 sensor。
             if (payload.source.isRaw || !context.isRaw) {
                 result = result.copy(exposureMode = if (!context.isRaw) 2 else listOf("scene", "preview", "sensor").indexOf(mode))
             }
@@ -359,7 +354,6 @@ object AdjustmentTransfer {
         val up = Math.nextUp(clamped).takeIf { it <= range.endInclusive }?.canonicalZero()
         val rUp = up?.let(render)
         if (rUp == wanted) return up
-        // 无精确解时，若期望值严格落在合法范围内两个相邻 Float 逻辑值的渲染结果之间，取渲染结果更近者。
         val lo: Float
         val hi: Float
         val rLo: Float
@@ -371,7 +365,6 @@ object AdjustmentTransfer {
             up != null && r0 < wanted && wanted < rUp!! -> {
                 lo = clamped; rLo = r0; hi = up; rHi = rUp
             }
-            // Only 1 + (x - 1) * s fields (contrast/saturation) below 0.5 form multi-Float plateaus; search assumes render is non-decreasing in logical x.
             r0 < wanted -> {
                 val rMax = render(range.endInclusive)
                 if (wanted > rMax) return null
@@ -521,8 +514,6 @@ object AdjustmentTransfer {
         var result = target.synchronizeHDR()
         var hdr = result.hdr ?: throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "hdr.target")
         fun number(field: AdjustmentField): Double? = payload[field]?.number
-        // A17/P1-10：带配方的普通来源复制的是配方逻辑值；与 Shared/HDRAdjustmentTransfer 和 Windows 一致，
-        // 接收端按来源配方强度把五共享标量换算为实际贡献（contrast/saturation 以 1.0 为中性点）。
         val recipeStrength = payload.source.recipe?.strength
         fun scaled(field: AdjustmentField): Double? = number(field)?.let { raw ->
             if (recipeStrength != null && recipeStrength != 1.0 && field in AdjustmentTransferValues.scaled) {

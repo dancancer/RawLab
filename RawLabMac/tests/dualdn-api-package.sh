@@ -1,10 +1,4 @@
 #!/bin/bash
-# Apple Silicon 真实硬件 Core ML AI 门禁（发布前必跑）：以 ORT osx + 正式 DualDn 模型包
-# 配置 AI-ON 构建目录，运行托管 macOS VM 上不适用的三项 Core ML 硬件测试
-# （ai_session_memory、dualdn_native、dualdn_api）。拒绝在非 arm64、虚拟机或缺少
-# 物理 GPU 推理的情况下（含 exit 77 跳过或未触达硬件分支）记为通过。
-# 可传构建目录复用已有 AI-ON 配置（如 lutools/build-macos）。
-# 前置：本工作区已跑过 bash RawLabMac/build.sh（依赖未构建时 cmake 会报找不到 libtiff）。
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
@@ -20,7 +14,6 @@ if [ -n "${RAWLAB_ARCH:-}" ] && [ "$RAWLAB_ARCH" != "arm64" ]; then
 fi
 export RAWLAB_ARCH=arm64
 
-# sysctl 在 /usr/sbin，精简 PATH 下可能找不到；查询失败或输出不是 0 一律拒绝。
 PATH="$PATH:/usr/sbin"
 if ! HV_VMM="$(sysctl -n kern.hv_vmm_present 2>/dev/null)" || [ "$HV_VMM" != "0" ]; then
     echo "error: Core ML AI hardware gate requires bare-metal Apple Silicon (kern.hv_vmm_present=0); got '${HV_VMM:-<error>}'" >&2
@@ -28,7 +21,6 @@ if ! HV_VMM="$(sysctl -n kern.hv_vmm_present 2>/dev/null)" || [ "$HV_VMM" != "0"
 fi
 
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
-# 输入优先用显式注入；缺失时剥掉 GITHUB_ENV 交给 ai-inputs 自解析。
 if [ -z "${RAWLAB_ONNXRUNTIME_ROOT:-}" ] || [ -z "${RAWLAB_DUALDN_MODEL_DIR:-}" ]; then
     AI_INPUTS="$(env -u GITHUB_ENV python3 scripts/ci/ai-inputs.py --platform macos --arch arm64)"
     eval "$(printf '%s' "$AI_INPUTS" | python3 -c 'import json,sys
@@ -40,7 +32,7 @@ fi
 : "${RAWLAB_DUALDN_MODEL_DIR:?RAWLAB_DUALDN_MODEL_DIR (validated DualDn package directory) is required; export it or let scripts/ci/ai-inputs.py resolve it}"
 [ -d "$RAWLAB_ONNXRUNTIME_ROOT" ] || { echo "error: RAWLAB_ONNXRUNTIME_ROOT does not exist: $RAWLAB_ONNXRUNTIME_ROOT" >&2; exit 1; }
 [ -f "$RAWLAB_DUALDN_MODEL_DIR/manifest.json" ] || { echo "error: RAWLAB_DUALDN_MODEL_DIR has no manifest.json: $RAWLAB_DUALDN_MODEL_DIR" >&2; exit 1; }
-source "$ROOT/RawLabMac/build-env.sh"
+source "$ROOT/RawLabMac/scripts/build-env.sh"
 source "$ROOT/RawLabMac/tests/lib/compile.sh"
 
 BUILD="${1:-$ROOT/lutools/build-ai-package}"
@@ -57,8 +49,6 @@ rawlab_mac_make_temp_dir GATE_TMP rawlab-mac-ai-hw-gate
 JUNIT_XML="$GATE_TMP/ctest.xml"
 CTEST_LOG="$GATE_TMP/ctest.log"
 
-# 强制串行执行（覆盖环境 CTEST_PARALLEL_LEVEL）：ai_session_memory 含 16.77MP 峰值 RSS/堆预算门禁，
-# 避免并发叠加内存或争用 GPU。
 ctest --test-dir "$BUILD" --parallel 1 \
     -R '^(ai_session_memory|dualdn_native|dualdn_api)$' \
     --output-on-failure --verbose --no-tests=error \

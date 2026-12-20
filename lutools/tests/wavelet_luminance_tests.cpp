@@ -1,5 +1,4 @@
-// 验证残留噪声形态和物理尺度，不为测试增加公共渲染入口。
-#include "../src/core/wavelet_denoise.cpp"
+#include "../src/pipeline/sdr/wavelet_denoise.cpp"
 #include <iostream>
 #include <random>
 #include <stdexcept>
@@ -78,7 +77,6 @@ void checkFlatNoiseDoesNotClump() {
             <<" coarse fraction="<<before.coarseFraction<<" -> "<<after.coarseFraction<<'\n';
         require(after.rmse<before.rmse*.65,"grain preservation must not bypass luminance noise reduction");
         require(std::abs(after.mean)<.0005,"flat-field luminance must remain unbiased");
-        // C5 的强度取舍允许残余频谱变化，但低频噪声的绝对量仍须降低。
         shapePassed&=after.rmse*after.coarseFraction<before.rmse*before.coarseFraction;
     }
     require(shapePassed,"luminance filtering must reduce absolute coarse noise");
@@ -157,7 +155,6 @@ void checkTiledLuminanceSupport() {
     std::atomic<bool> gpuUsed{false};
     const WaveletDenoiseOptions options{true,10,0,0};
     const auto tiled=filter(transformed,model,options,GpuMode::Off,gpuUsed);
-    // 整幅一次滤波作为参考；覆盖真实 1024 分块接缝、非整除尺寸和图像外沿。
     const auto plane=waveletTilePlane(transformed,{0,0,transformed.cols,transformed.rows},256,64,0);
     const auto whole=filterPlane(plane,model,options,0,GpuMode::Off,gpuUsed);
     double maximum=0;

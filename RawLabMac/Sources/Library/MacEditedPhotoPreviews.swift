@@ -28,7 +28,6 @@ struct MacPhotoPreviewPlan {
     var key: PhotoPreviewCacheKey { core.key }
     var url: URL { URL(fileURLWithPath: record.identity.path) }
 
-    /// 启动时由 App 按 Analog 引擎是否注册写入；没有引擎时角标不计 Analog 参数（与编辑器“已修改”一致，不影响持久化）。
     static var analogAvailable = true
 
     static func isEditedState(_ state: MacPhotoEditState?, atPath path: String) -> Bool {
@@ -176,8 +175,6 @@ private struct MacAcceptedPhotoPreview {
 
     @Published private(set) var revision = 0
     @Published private(set) var aiPreparationProgress: AIPreparationProgress?
-    // 覆盖整个 AI 缩略图执行窗口（含 prepareAI 前的启动窗口与 prepareAI 后的 render 阶段），
-    // 防止在读模型目录或核验缓存期间删除已下载模型。
     @Published private(set) var isRunningAIThumbnail = false
     private var activeAIThumbnailTasks = 0
     @Published var isEditorBusy = false {
@@ -598,7 +595,6 @@ private struct MacAcceptedPhotoPreview {
         }
         guard !invalidatedIDs.isEmpty else { return }
 
-        // Synchronously invalidate currently watched/visible tiles whose look resource URL changed.
         var invalidatedWatched = false
         for (photoURL, watchedResources) in resourceWatches where !watchedResources.isDisjoint(with: invalidatedURLs) {
             if invalidateEdited(atPath: PhotoThumbnailCacheKey.canonicalPath(for: photoURL)) {
@@ -606,7 +602,6 @@ private struct MacAcceptedPhotoPreview {
             }
         }
 
-        // Offload the full edits.json scan + corrupt-record diagnostics off @MainActor.
         filmScanGeneration &+= 1
         let generation = filmScanGeneration
         let directory = editDirectory
@@ -701,7 +696,6 @@ private struct MacAcceptedPhotoPreview {
         guard let existing = watches[url] else { return }
         let path = PhotoThumbnailCacheKey.canonicalPath(for: url)
         let currentFingerprint = FileStatFingerprint(resolvedPath: path)
-        // 忽略仅更新 atime 等未改变文件/目录实质状态的事件（防止读取缩略图触发自刷新死循环）。
         guard currentFingerprint != existing.fingerprint else { return }
         updateOrRebindWatch(url, currentFingerprint: currentFingerprint, previous: existing)
 
@@ -894,7 +888,6 @@ private struct MacAcceptedPhotoPreview {
         let previous = resourceWatches[url] ?? []
         var candidates = resources
         if resources.isEmpty, let state = record.state, edited {
-            // 资源暂时缺失时仍监听其目录，恢复文件后继续更新可见缩略图。
             if let filmID = state.filmID {
                 if let film = films.first(where: { $0.id == filmID || $0.browserID == filmID }) {
                     candidates.append(film.url)
@@ -1164,7 +1157,6 @@ private final class PreviewWorkerQueueState: @unchecked Sendable {
     }
 }
 
-// 独立会话串行显影；任务只来自仍显示的 tile，离屏或修订后的任务会取消。
 private actor MacPhotoPreviewWorker {
     let editDirectory: URL
     let cache: EditedPhotoPreviewCache

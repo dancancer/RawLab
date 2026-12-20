@@ -1,4 +1,3 @@
-// 检查本轮新增原型的关键路径；不连接原生处理、存储或安装。
 const assert = require("node:assert/strict");
 
 async function reviewIteration(browser, base) {
@@ -16,7 +15,6 @@ async function reviewIteration(browser, base) {
       await page.goto(
         `${base}preview.html?platform=${platform}&scene=${scene}`,
       );
-      // 初始化完成后再读全局模型；load 返回不替代可操作画面的就绪条件。
       await page.locator(".native-app").waitFor({ state: "attached" });
     };
     const click = (id) => page.locator(`[data-iter="${id}"]`).click();
@@ -325,7 +323,6 @@ async function reviewIteration(browser, base) {
       await check(
         "batch-undo-keeps-transaction-and-conflict-boundaries",
         async () => {
-          // 使用会改变目标的首次粘贴；重复应用相同值不再生成空历史。
           await goto("paste-result");
           await click("open:paste-targets");
           await page.locator('[data-iter-photo="photo-2"]').uncheck();

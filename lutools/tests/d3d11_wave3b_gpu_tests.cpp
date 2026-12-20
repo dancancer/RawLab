@@ -1,13 +1,13 @@
 #if defined(SONY2FUJI_ENABLE_D3D11)
-#include "core/chroma_denoise.h"
-#include "core/photo_atmosphere.h"
-#include "core/photo_geometry.h"
-#include "core/photo_pipeline_stages.h"
-#include "core/pipeline.h"
-#include "core/quantize_dither.h"
-#include "gpu/compute_denoise.h"
-#include "gpu/d3d11_photo.h"
-#include "gpu/denoise.h"
+#include "domain/effects/chroma_denoise.h"
+#include "domain/effects/photo_atmosphere.h"
+#include "domain/geometry/photo_geometry.h"
+#include "pipeline/sdr/photo_pipeline_stages.h"
+#include "pipeline/sdr/pipeline.h"
+#include "base/quantize_dither.h"
+#include "backends/gpu/common/compute_denoise.h"
+#include "backends/gpu/d3d11/d3d11_photo.h"
+#include "backends/gpu/common/denoise.h"
 #include "native_gpu_test_support.h"
 #include "test_harness.h"
 
@@ -15,8 +15,10 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <iostream>
 #include <memory>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -75,7 +77,6 @@ float maxImageFloatDiff(const ImageData& a, const ImageData& b) {
 }
 
 void testUnifiedDeviceAndOver16MiBResidency() {
-    // 1. Unified ID3D11Device sharing via ScopedFilterContext + concurrent threads (no 2nd device / global mutex).
     D3D11PhotoRenderer renderer;
     ImageData smallImg = makeTestFloatImage(64, 48);
     RenderParams rpSmall;
@@ -122,8 +123,6 @@ void testUnifiedDeviceAndOver16MiBResidency() {
             "Shared-device D3D11 filter output matches standalone output");
     }
 
-    // 2. >16 MiB (>1.4 MP) image stays GPU-resident on discrete GPU & reuses c.source across slider drags!
-    // 1800 x 900 x 12 bytes = 19.44 MiB (> 16 MiB, well under RTX 4090 D 256 MiB resident budget).
     D3D11PhotoRenderer bigRenderer;
     ImageData bigImg = makeTestFloatImage(1800, 900);
     RenderParams rpBig;
@@ -179,7 +178,6 @@ void testD3D11BasicToneFieldAndAtmosphereGpuZeroReadback() {
     require(basicBuilds == 1 && dCache.builds == 1 && cCache.builds == 1,
         "First render builds GPU BasicToneV3, DehazeAnalysis, and ClarityField once");
 
-    // Drag clarity only: BasicToneV3 base field, DehazeAnalysis, AND ClarityField must reuse GPU caches!
     rp.atmosphere.clarity = 0.55f;
     ImageData gpuPreviewClarity;
     require(renderer.renderWithOutcome(input, ColorSpace::sRGB, rp, 160, 120, 7, gpuPreviewClarity).succeeded(),
@@ -187,7 +185,6 @@ void testD3D11BasicToneFieldAndAtmosphereGpuZeroReadback() {
     require(basicBuilds == 1 && dCache.builds == 1 && cCache.builds == 1,
         "Clarity-only slider drag reuses cached GPU BasicToneV3, DehazeAnalysis, and ClarityField");
 
-    // Drag dehaze & exposureEV: BasicToneV3 base field must still reuse cache (exposure only re-evaluates stage 4)!
     rp.atmosphere.dehaze = 0.70f;
     rp.basicToneGpuScalarExposure = 1.25f;
     rp.exposureEV = std::log2(1.25f);
@@ -199,7 +196,6 @@ void testD3D11BasicToneFieldAndAtmosphereGpuZeroReadback() {
     require(renderer.readbackCount() == 3,
         "Preview renders still perform only 1 final readback each");
 
-    // Compare Final GPU Dehaze+Clarity+BasicV3 (fresh revision so Final builds & syncs caches) vs CPU stage reference!
     rp.intent = RenderIntent::Final;
     ImageData gpuFinal;
     require(renderer.renderWithOutcome(input, ColorSpace::sRGB, rp, 160, 120, 8, gpuFinal).succeeded(),
@@ -266,11 +262,54 @@ void testD3D11FusedChromaDenoise() {
     }
 }
 
+void testD3D11FusedChromaDenoiseWideImage() {
+    constexpr int kWidth = 8192;
+    constexpr int kHeight = 160;
+    ImageData input(kWidth, kHeight);
+    std::mt19937 rng(936);
+    std::normal_distribution<float> noise(0.0f, 0.025f);
+    for (auto& p : input.pixels) p = {0.55f + noise(rng), 0.45f + noise(rng), 0.35f + noise(rng)};
+
+    D3D11PhotoRenderer renderer;
+    RenderParams bypass;
+    bypass.inputType = RenderInputType::Buffer;
+    bypass.intent = RenderIntent::Final;
+    bypass.preserveSourceResolution = true;
+    ImageData srgbBase;
+    require(renderer.renderWithOutcome(input, ColorSpace::sRGB, bypass, kWidth, kHeight, 0, srgbBase).succeeded(),
+        "Wide chroma base sRGB render succeeded");
+
+    for (int mode : {1, 2}) {
+        RenderParams rp = bypass;
+        rp.chromaDenoise = mode;
+        ImageData first, second;
+        const auto firstOutcome = renderer.renderWithOutcome(input, ColorSpace::sRGB, rp, kWidth, kHeight, 0, first);
+        require(firstOutcome.succeeded(), "Wide fused D3D11 chroma render succeeded (mode=" + std::to_string(mode) +
+            "): " + firstOutcome.message);
+        require(renderer.lastRenderResident(), "Wide fused D3D11 chroma render stays GPU-resident");
+        require(renderer.renderWithOutcome(input, ColorSpace::sRGB, rp, kWidth, kHeight, 0, second).succeeded(),
+            "Second wide fused D3D11 chroma render succeeded (mode=" + std::to_string(mode) + ")");
+        require(first.pixels.size() == second.pixels.size() &&
+            std::memcmp(first.pixels.data(), second.pixels.data(), first.pixels.size() * sizeof(RGB)) == 0,
+            "Wide fused D3D11 chroma denoise repeats byte for byte (mode=" + std::to_string(mode) + ")");
+
+        ImageData cpuOut = srgbBase;
+        ChromaDenoiseDiagnostics diagnostics;
+        require(applyChromaDenoiseWorking(cpuOut, mode, &diagnostics, GpuMode::Off) == ErrorCode::Success &&
+            diagnostics.applied, "CPU chroma denoise reference applied on the wide noisy image");
+        require(maxImageFloatDiff(cpuOut, srgbBase) > 1e-2f, "Wide noisy image is strong enough to be denoised");
+        const float maxDiff = maxImageFloatDiff(first, cpuOut);
+        std::cout << "Wave3B Fused D3D11 ChromaDenoise wide " << kWidth << "x" << kHeight << " mode=" << mode
+                  << " float maxDiff=" << maxDiff << '\n';
+        require(maxDiff <= 5e-3f, "Wide fused D3D11 chroma denoise float parity <= 5e-3 (got " +
+            std::to_string(maxDiff) + ")");
+    }
+}
+
 void testD3D11GeometrySharpenAndDirectReadback() {
     D3D11PhotoRenderer renderer;
     ImageData input = makeTestFloatImage(120, 90);
 
-    // 1. Identity geometry bypass <= 1e-5f
     RenderParams bypassRp;
     bypassRp.inputType = RenderInputType::Buffer;
     bypassRp.intent = RenderIntent::Final;
@@ -287,7 +326,6 @@ void testD3D11GeometrySharpenAndDirectReadback() {
     std::cout << "Wave3B D3D11 Geometry bypass maxDiff=" << geomBypassDiff << '\n';
     require(geomBypassDiff <= 1e-5f, "Bypass matches <= 1e-5");
 
-    // 2. Non-trivial geometry (crop + quarter turn + flip + straighten + perspective) <= 4e-5f
     GeometryOptions geom;
     geom.crop_x = 0.1f;
     geom.crop_y = 0.125f;
@@ -319,8 +357,6 @@ void testD3D11GeometrySharpenAndDirectReadback() {
     require(geomFloatDiff <= 4e-5f,
         "D3D11 geometry float parity <= 4e-5 (got " + std::to_string(geomFloatDiff) + ")");
 
-    // 3. Full Pipeline Force with Geometry + OutputSharpening::Standard + TPDF RGB8/RGBA8 direct readback
-    // Test both even (120x90) and odd byte-tail (119x89) dimensions!
     for (const auto dims : {std::pair<int, int>{120, 90}, std::pair<int, int>{119, 89}}) {
         ImageData srcImg = makeTestFloatImage(dims.first, dims.second);
         std::vector<uint8_t> srcBytes(static_cast<size_t>(dims.first) * dims.second * 3u);
@@ -368,7 +404,7 @@ void testD3D11GeometrySharpenAndDirectReadback() {
     }
 }
 
-} // namespace
+}
 
 int main() {
     if (!rawlabtest::nativeGpuAvailable() || rawlabtest::nativeBackend != SONY2FUJI_BACKEND_D3D11) {
@@ -379,6 +415,7 @@ int main() {
         testUnifiedDeviceAndOver16MiBResidency();
         testD3D11BasicToneFieldAndAtmosphereGpuZeroReadback();
         testD3D11FusedChromaDenoise();
+        testD3D11FusedChromaDenoiseWideImage();
         testD3D11GeometrySharpenAndDirectReadback();
         std::cout << "PASS: Wave 3B D3D11 unified device, >16 MiB residency, GPU guidance fields, fused chroma denoise, geometry, output sharpening & TPDF uint8 readback\n";
         return 0;

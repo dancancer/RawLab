@@ -1,6 +1,7 @@
 import RawLabKit
 import RawLabNative
 import AppKit
+import ImageIO
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -17,9 +18,6 @@ private final class BatchCancellation {
     func cancel() { lock.lock(); value = true; let progress = progress; lock.unlock(); progress?.cancel() }
 }
 
-/// Bounded engine pool coordinating Stage 1 RAW decode handoff into Stage 2 develop/encode.
-/// Enforcing `budget.maxInFlight <= capacity` prevents resource-ordering deadlocks with
-/// `MacBatchExportRunner`'s ordered Stage 1 -> Stage 2 handoff gates while capping peak RSS.
 private final class BatchPipelineEnginePool: @unchecked Sendable {
     private let lock = NSLock()
     private let permit: DispatchSemaphore
@@ -369,7 +367,7 @@ final class BatchExportModel {
         var added: [MacBatchExportItem] = []
         for url in urls {
             do {
-                guard DirectoryContents.supportedExtensions.contains(url.pathExtension.lowercased()) else {
+                guard DirectoryContents.isSupportedPhotoURL(url) else {
                     throw RenderError.failed(L10n.text("不是支持的图像文件"))
                 }
                 var item = try MacBatchExportItem(url: url)
@@ -591,7 +589,6 @@ final class BatchExportModel {
         }
         guard job.selectedCount > 0 else { error = L10n.text("尚未选择照片"); return false }
         guard job.outputDirectory != nil else { error = L10n.text("选择输出文件夹"); return false }
-        // 渲染队列先排空已取消的预览，避免同一引擎并发使用或 AI 预览挡住导出。
         closePreview()
         cancelPendingX3fProbes()
         let cancellation = BatchCancellation()
@@ -616,9 +613,10 @@ final class BatchExportModel {
                 let runSnapshot=try freezeHDRJob(snapshot,shouldCancel:{ cancellation.cancelled },onQuarantine:recordQuarantine)
                 work=runSnapshot
                 let baseBudget = BatchPipelineBudget.fromCoreExecutor()
-                let eligibleCount = work.items.filter { item in
+                let eligibleItems = work.items.filter { item in
                     item.selected && item.status != .succeeded && (scope != .failed || item.status == .failed)
-                }.count
+                }
+                let eligibleCount = eligibleItems.count
                 let resolvedAIModelDir = RenderEngine.resolvedAIModelDirectory
                 let existingPrimary: RenderEngine? = self.engineLock.withLock {
                     guard let current = self.engine, current.currentAIModelDirectory == resolvedAIModelDir else {
@@ -630,8 +628,13 @@ final class BatchExportModel {
                 }
                 var seededEngines: [RenderEngine] = existingPrimary.map { [$0] } ?? []
                 if eligibleCount > 1, (try? work.validate()) != nil {
-                    let stage1DecodeCap = max(1, min(baseBudget.stage1Concurrency, 2))
-                    let targetPoolSize = min(eligibleCount, stage1DecodeCap + 1)
+                    let maxPixels = Self.maxEstimatedBatchPixelCount(for: eligibleItems)
+                    let targetPoolSize = BatchPipelineBudget.recommendedMacPoolSize(
+                        eligibleCount: eligibleCount,
+                        coreStage1Concurrency: baseBudget.stage1Concurrency,
+                        maxPixelCount: maxPixels,
+                        physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory
+                    )
                     if seededEngines.isEmpty, let first = try? self.makeEngine() {
                         seededEngines.append(first)
                     }
@@ -742,6 +745,31 @@ final class BatchExportModel {
             }
         }
         return true
+    }
+
+    private static func maxEstimatedBatchPixelCount(for items: [MacBatchExportItem]) -> UInt64? {
+        var largestByExt: [String: (url: URL, size: UInt64)] = [:]
+        for item in items {
+            let ext = item.input.pathExtension.lowercased()
+            let size = (try? item.input.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap { $0 > 0 ? UInt64($0) : nil } ?? 0
+            if let existing = largestByExt[ext], existing.size >= size { continue }
+            largestByExt[ext] = (item.input, size)
+        }
+        let candidates = largestByExt.values.sorted { $0.size > $1.size }.prefix(3)
+        var maxPixels: UInt64 = 0
+        for candidate in candidates {
+            if let src = CGImageSourceCreateWithURL(candidate.url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+               let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+               let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+               w > 0, h > 0 {
+                let (pixels, overflow) = UInt64(w).multipliedReportingOverflow(by: UInt64(h))
+                maxPixels = max(maxPixels, overflow ? UInt64.max : pixels)
+            } else if candidate.size > 0 {
+                maxPixels = max(maxPixels, candidate.size)
+            }
+        }
+        return maxPixels > 0 ? maxPixels : nil
     }
 
     private func freezeHDRJob(_ draft: MacBatchExportJob,shouldCancel: () -> Bool,

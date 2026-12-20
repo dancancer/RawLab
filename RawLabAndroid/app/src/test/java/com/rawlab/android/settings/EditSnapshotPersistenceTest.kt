@@ -69,7 +69,6 @@ class EditSnapshotPersistenceTest {
             val photoA = PhotoIdentity("content://media/external/images/media/101")
             val photoB = PhotoIdentity("content://media/external/images/media/102")
 
-            // Empty directory read must return empty without creating storage.
             val initial = store.listSnapshots(photoA, EditSnapshotRendition.SDR)
             assertTrue(initial.snapshots.isEmpty())
             assertTrue(initial.quarantined.isEmpty())
@@ -84,24 +83,21 @@ class EditSnapshotPersistenceTest {
             )
             assertEquals("Warm  Look", sdrCreated.name)
             assertEquals(EditSnapshotRendition.SDR, sdrCreated.rendition)
-            // Canonical V2 SDR payload strips dormant HDR block.
             val payloadSettings = JSONObject(sdrCreated.payloadJson).getJSONObject("settings")
             assertFalse(payloadSettings.has("hdr"))
 
             val hdrCreated = store.createSnapshot(
                 identity = photoA,
                 rendition = EditSnapshotRendition.HDR,
-                name = "Warm  Look", // Same name allowed in different rendition!
+                name = "Warm  Look",
                 edits = activeHdrEdits(),
                 clockMillis = 1_700_000_001_000L,
             )
             assertEquals(EditSnapshotRendition.HDR, hdrCreated.rendition)
             assertTrue(JSONObject(hdrCreated.payloadJson).getJSONObject("settings").has("hdr"))
 
-            // Other photo remains isolated.
             assertTrue(store.listSnapshots(photoB, null).snapshots.isEmpty())
 
-            // Duplicate name inside same (photo, rendition) fails cleanly.
             try {
                 store.createSnapshot(photoA, EditSnapshotRendition.SDR, "Warm  Look", EditSettings())
                 fail("Expected DUPLICATE_NAME")
@@ -109,7 +105,6 @@ class EditSnapshotPersistenceTest {
                 assertEquals(EditSnapshotFailure.DUPLICATE_NAME, err.reason)
             }
 
-            // Empty name fails cleanly.
             try {
                 store.createSnapshot(photoA, EditSnapshotRendition.SDR, "   \t  ", EditSettings())
                 fail("Expected EMPTY_NAME")
@@ -117,7 +112,6 @@ class EditSnapshotPersistenceTest {
                 assertEquals(EditSnapshotFailure.EMPTY_NAME, err.reason)
             }
 
-            // Filtered vs unfiltered listing.
             val sdrList = store.listSnapshots(photoA, EditSnapshotRendition.SDR)
             assertEquals(listOf(sdrCreated.snapshotId), sdrList.snapshots.map { it.snapshotId })
             val hdrList = store.listSnapshots(photoA, EditSnapshotRendition.HDR)
@@ -125,7 +119,6 @@ class EditSnapshotPersistenceTest {
             val allList = store.listSnapshots(photoA, null)
             assertEquals(2, allList.snapshots.size)
 
-            // Get & Rename & Delete
             val fetched = store.getSnapshot(sdrCreated.snapshotId)
             assertNotNull(fetched)
             assertEquals(0.6f, fetched!!.decodeSettings().exposure, 1e-4f)
@@ -156,7 +149,6 @@ class EditSnapshotPersistenceTest {
             val store = EditStore(dir)
             val photo = PhotoIdentity("content://media/external/images/media/202")
             store.save(photo, EditSettings(exposure = 0.25f))
-            // Populate read cache & notify_seq baseline.
             assertEquals(0.25f, store.load(photo)!!.exposure, 1e-4f)
             val seqBefore = store.currentNotifySequence()
 
@@ -189,7 +181,6 @@ class EditSnapshotPersistenceTest {
             assertTrue("Lazy quarantine must advance notifySequence", listed.notifySequence > seqBeforeQuarantineList)
             assertTrue(listed.notifySequence > seqBefore)
 
-            // Direct get on quarantined snapshot fails with CORRUPT_OR_QUARANTINED without harming healthy snapshots or edit records.
             try {
                 store.getSnapshot(corruptId)
                 fail("Expected CORRUPT_OR_QUARANTINED")
@@ -199,7 +190,6 @@ class EditSnapshotPersistenceTest {
             assertEquals(0.4f, store.getSnapshot(healthy.snapshotId)!!.decodeSettings().exposure, 1e-4f)
             assertEquals(0.25f, store.load(photo)!!.exposure, 1e-4f)
 
-            // Deleting quarantined row removes it cleanly.
             assertTrue(store.deleteSnapshot(corruptId))
             assertTrue(store.listSnapshots(photo, EditSnapshotRendition.SDR).quarantined.isEmpty())
         } finally {
@@ -231,26 +221,22 @@ class EditSnapshotPersistenceTest {
             val afterApply = applyOutcome.saved!!.settings!!
             assertEquals("provia", afterApply.film)
             assertEquals(1.1f, afterApply.exposure, 1e-4f)
-            // Dormant HDR preserved across SDR snapshot apply!
             assertEquals(HDRMode.SDR, afterApply.hdr?.mode)
             assertEquals(1.75f, afterApply.hdr?.exposure ?: 0f, 1e-4f)
             assertEquals(1, afterApply.proRAWDecodeVersion)
             assertEquals(AdjustmentHistoryTransaction.Action.SNAPSHOT, session.transactions.single().action)
             assertTrue(session.canUndoPhoto(photo))
 
-            // Single-step Undo restores exact pre-snapshot edits + dormant HDR.
             val undoOutcome = session.undoPhoto(photo).single()
             assertEquals(AdjustmentStatus.APPLIED, undoOutcome.status)
             assertEquals(initialWithDormantHdr, undoOutcome.saved?.settings)
             assertFalse(session.canUndoPhoto(photo))
             assertTrue(session.canRedoPhoto(photo))
 
-            // Single-step Redo reapplies snapshot edits + preserves dormant HDR.
             val redoOutcome = session.redoPhoto(photo).single()
             assertEquals(AdjustmentStatus.APPLIED, redoOutcome.status)
             assertEquals(afterApply, redoOutcome.saved?.settings)
 
-            // Rendition mismatch throws RENDITION_MISMATCH.
             try {
                 snapshot.applyOnto(activeHdrEdits())
                 fail("Expected RENDITION_MISMATCH")

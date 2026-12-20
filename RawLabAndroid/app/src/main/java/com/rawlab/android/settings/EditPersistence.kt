@@ -24,7 +24,6 @@ data class OpenX3fRepairResult(
     val writeError: Throwable? = null,
 )
 
-/** 当前会话看到的照片调整；磁盘不再为调整记录生成 revision。 */
 data class PhotoEditState(val identity: PhotoIdentity, val settings: EditSettings?) {
     fun sameAs(other: PhotoEditState?): Boolean = other != null && identity == other.identity && settings == other.settings
     fun copySettings(): PhotoEditState = copy(settings = settings?.copy())
@@ -480,7 +479,6 @@ class EditStore internal constructor(
                     if (migrationReceipt != null) {
                         StoreNative.nativeEditsUpsertMigration(handle, identity.value, migrationReceipt.encode())
                     } else if (clearProcessingMigration) {
-                        // Clearing migration alongside a non-null save: store updated migration clearance via delete/upsert.
                         StoreNative.nativeEditsDelete(handle, identity.value, writeTombstone = false, clearMigration = true)
                         StoreNative.nativeEditsUpsert(handle, identity.value, recordJson)
                     }

@@ -55,15 +55,10 @@ bool validateLayouts(const std::vector<StructLayout>& structs) {
     return true;
 }
 
-} // namespace
+}
 
 int main() {
-    // Ordering contract for byte-identical regeneration:
-    // 1. Complete structs from sony2fuji_c.h in header declaration order.
-    // 2. Complete structs from sony2fuji_hdr.h in header declaration order.
-    // 3. Fields within each struct in C declaration order.
     const std::vector<StructLayout> structs = {
-        // lutools/include/sony2fuji/ffi/sony2fuji_c.h
         {
             "sony2fuji_blob",
             sizeof(sony2fuji_blob),
@@ -463,6 +458,24 @@ int main() {
             },
         },
         {
+            "sony2fuji_gpu_execution_report_v1",
+            sizeof(sony2fuji_gpu_execution_report_v1),
+            {
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, version),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, struct_size),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, tier),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, planned_tier),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, retries),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, band_height),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, halo_rows),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, work_width),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, work_height),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, reserved),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, planned_peak_bytes),
+                ABI_FIELD(sony2fuji_gpu_execution_report_v1, budget_bytes),
+            },
+        },
+        {
             "sony2fuji_bsh_diagnose_options",
             sizeof(sony2fuji_bsh_diagnose_options),
             {
@@ -591,6 +604,19 @@ int main() {
                 ABI_FIELD(sony2fuji_agent_scopes, histogram_bin_count),
                 ABI_FIELD(sony2fuji_agent_scopes, reserved),
                 ABI_FIELD(sony2fuji_agent_scopes, histogram),
+            },
+        },
+        {
+            "sony2fuji_agent_probe_result",
+            sizeof(sony2fuji_agent_probe_result),
+            {
+                ABI_FIELD(sony2fuji_agent_probe_result, version),
+                ABI_FIELD(sony2fuji_agent_probe_result, struct_size),
+                ABI_FIELD(sony2fuji_agent_probe_result, sample_count),
+                ABI_FIELD(sony2fuji_agent_probe_result, nearest_hsl_channel),
+                ABI_FIELD(sony2fuji_agent_probe_result, rgb_8bit),
+                ABI_FIELD(sony2fuji_agent_probe_result, reserved),
+                ABI_FIELD(sony2fuji_agent_probe_result, anchor),
             },
         },
         {
@@ -1223,7 +1249,6 @@ int main() {
             },
         },
 
-        // lutools/include/sony2fuji/ffi/sony2fuji_hdr.h
         {
             "sony2fuji_hdr_diagnostic_v1",
             sizeof(sony2fuji_hdr_diagnostic_v1),

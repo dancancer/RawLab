@@ -240,7 +240,6 @@ extension EditorView {
                 .accessibilityIdentifier("toolbar.agent.assistant")
                 .disabled(model.file == nil || model.geometryDraft != nil || !showsPhotoWorkspace || model.isExternalTakeoverActive)
             Menu {
-                // 与批量导出的格式选择同名：JPEG、16 位 PNG、DNG · 渲染型
                 ForEach(ExportFormat.available(isHDR:model.settings.isHDREditing)) { format in
                     Button(format.title + "…") { model.export(format: format) }
                         .disabled(!model.canExport)
@@ -427,9 +426,7 @@ extension EditorView {
     }
 }
 
-// ----------------------------------------------------------------------------
-//  工具栏开关的开启状态：macOS 26 的工具栏不理会 .tint，开启时直接把图标染成黄色
-// ----------------------------------------------------------------------------
+// 工具栏开关的开启状态：macOS 26 的工具栏不理会 .tint，开启时直接把图标染成黄色
 extension View {
     @ViewBuilder func activeTint(_ active: Bool) -> some View {
         if active { foregroundStyle(Color.yellow) } else { self }

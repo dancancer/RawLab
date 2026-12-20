@@ -24,18 +24,15 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# (directory, top-level subdirectories that are not production code)
 SCOPES = (
     ("RawLab/RawLab", ()),
     ("RawLabMac/Sources", ()),
     ("RawLabAndroid/app/src/main", ()),
     ("RawLabWindows", ("tests",)),
-    # Shared/fixtures holds test inputs, including abi-layout-v1.json, which names every ABI symbol.
     ("Shared", ("tests", "fixtures")),
     ("lutools/src/cli", ()),
 )
 SOURCE_SUFFIXES = {".swift", ".kt", ".kts", ".java", ".cs", ".c", ".cc", ".cpp", ".h", ".hpp", ".m", ".mm"}
-# Local build output that may sit inside a scope in a developer checkout.
 BUILD_DIR_NAMES = {"bin", "obj", "build", ".build", ".gradle", ".cxx"}
 
 ALLOWED_SESSION_SETTERS = frozenset({
@@ -51,19 +48,10 @@ ALLOWED_SESSION_SETTERS = frozenset({
     "sony2fuji_session_set_viewport_roi",
 })
 
-# (path, symbol) pairs that may keep a frozen-channel reference. Each entry needs a reason, and
-# test_known_exceptions_are_still_needed fails once the reference is gone so the entry is removed.
 KNOWN_EXCEPTIONS = frozenset({
-    # iOS paste-adjustments lens check inspects lenses on the long-lived preview session
-    # (withRawSession(reuse: true)). sony2fuji_apply_params would also reset that session's other
-    # edit state and caches (for example the dehaze analysis). iOS re-applies full params before each
-    # render, so the cost would be cache invalidation rather than lost edits, but the swap is not
-    # state-neutral.
     ("RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+Lens.swift", "sony2fuji_session_set_lens_correction_v2"),
 })
 
-# HDR entry points that take a sony2fuji_hdr_request_v* pointer; each has a `_json` sibling. Matching
-# the function names also catches bindings that declare the request struct under another name (C#).
 FROZEN_HDR_FUNCTIONS = frozenset({
     "sony2fuji_hdr_render",
     "sony2fuji_hdr_render_roi",
@@ -80,7 +68,6 @@ FROZEN_HDR_FUNCTIONS = frozenset({
 SETTER_RE = re.compile(r"\bsony2fuji_session_set_[A-Za-z0-9_]+")
 HDR_REQUEST_RE = re.compile(r"\bsony2fuji_hdr_request_v[0-9]+\b")
 HDR_FUNCTION_RE = re.compile(r"\bsony2fuji_hdr_[A-Za-z0-9_]+")
-# EditRecipe (sony2fuji/edit_recipe.h) helpers that build the nested request structs.
 RECIPE_REQUEST_RE = re.compile(r"\btoHDR(?:Render)?Request(?:V9)?\b")
 
 

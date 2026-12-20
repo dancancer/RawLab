@@ -639,6 +639,38 @@ public struct BatchPipelineBudget: Sendable, Equatable {
         }
         return BatchPipelineBudget(stage1Concurrency: 2, stage2Concurrency: 1, stage3Concurrency: 1, maxInFlight: 4)
     }
+
+    public static func recommendedMacPoolSize(
+        eligibleCount: Int,
+        coreStage1Concurrency: Int,
+        maxPixelCount: UInt64?,
+        physicalMemoryBytes: UInt64
+    ) -> Int {
+        guard eligibleCount > 1 else { return max(0, eligibleCount) }
+        let corePoolCap = max(1, min(coreStage1Concurrency, 2)) + 1
+        guard let pixels = maxPixelCount, pixels > 0, physicalMemoryBytes > 0 else { return 1 }
+
+        let processBudgetBytes = UInt64(Double(physicalMemoryBytes / 2) * 0.65)
+        let hostBytesPerPixel: UInt64 = 42
+        let residentMetalBytesPerPixel: UInt64 = 48
+        let rgbBytesPerPixel: UInt64 = 12
+        let desktopResidentLimitBytes: UInt64 = 1024 * 1024 * 1024
+        let desktopBandPoolBytes: UInt64 = 6 * 32 * 1024 * 1024
+
+        let (rgbBytes, rgbOverflow) = pixels.multipliedReportingOverflow(by: rgbBytesPerPixel)
+        let isResident = !rgbOverflow && rgbBytes <= desktopResidentLimitBytes
+        let perEngineBytes: UInt64
+        if isResident {
+            let (bytes, overflow) = pixels.multipliedReportingOverflow(by: hostBytesPerPixel + residentMetalBytesPerPixel)
+            perEngineBytes = overflow ? UInt64.max : max(1, bytes)
+        } else {
+            let (hostBytes, hostOverflow) = pixels.multipliedReportingOverflow(by: hostBytesPerPixel)
+            let (totalBytes, totalOverflow) = hostBytes.addingReportingOverflow(desktopBandPoolBytes)
+            perEngineBytes = (hostOverflow || totalOverflow) ? UInt64.max : max(1, totalBytes)
+        }
+        let memoryPoolCap = max(1, Int(min(processBudgetBytes / perEngineBytes, UInt64(Int.max))))
+        return max(1, min(eligibleCount, corePoolCap, memoryPoolCap))
+    }
 }
 
 public struct BatchExportRunner {
@@ -923,7 +955,6 @@ public struct BatchExportRunner {
                                             job.targets[idx].outputAssetIdentifier = id
                                             job.targets[idx].outputFileURL = nil
                                         }
-                                        // Checkpoint errors are handled by the caller/writer (e.g. BatchFileWriter -> .uncertain).
                                         try journalStore?.save(job)
                                         didUpdate(job)
                                     }

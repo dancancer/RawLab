@@ -1,5 +1,3 @@
-"""Versioned native DCP stages, without a baked RGB CUBE."""
-
 import json
 import os
 from pathlib import Path

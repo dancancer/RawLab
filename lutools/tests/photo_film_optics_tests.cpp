@@ -1,6 +1,6 @@
-#include "core/photo_effects.h"
-#include "core/photo_film_optics.h"
-#include "core/photo_geometry.h"
+#include "domain/effects/photo_effects.h"
+#include "domain/effects/photo_film_optics.h"
+#include "domain/geometry/photo_geometry.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "native_gpu_test_support.h"
 
@@ -84,12 +84,10 @@ void testHalationEdgeAndNeutralInterior() {
     assert(halo.r > halo.g && halo.g > halo.b);
     assert(halo.r - bg > 0.04f);
 
-    // Distant dark interior must stay strictly neutral with |R - B| == 0.
     const RGB distant = img.at(12, 12);
     assert(std::abs(distant.r - distant.b) == 0.0f);
     assert(distant.r == bg && distant.g == bg && distant.b == bg);
 
-    // Hue shift (-100 crimson -> +100 warm orange-red) increases green/red ratio monotonically.
     opt.halationHue = -100.0f;
     ImageData crimson = makeTarget(320, 240, bg);
     applyFilmOptics(crimson, opt);
@@ -186,7 +184,6 @@ void testNegativeAsymmetricGrainAndPresets() {
         return img;
     };
 
-    // Legacy + Custom must match v0.13 reference formula byte-for-byte.
     PhotoEffectsOptions legacy;
     legacy.grainAmount = 50.0f;
     legacy.grainSize = 25.0f;
@@ -206,7 +203,6 @@ void testNegativeAsymmetricGrainAndPresets() {
     assert(grainToneWeight(0.5f, GrainToneCurve::Legacy) == 1.0f);
     assert(std::abs(grainToneWeight(0.25f, GrainToneCurve::Legacy) - std::sqrt(0.75f)) < 1e-6f);
 
-    // NegativeAsymmetric: highlight L=0.95 stddev < 0.35x shadow L=0.25 and midtone L=0.50 stddev.
     PhotoEffectsOptions asym = legacy;
     asym.grainToneCurve = GrainToneCurve::NegativeAsymmetric;
     ImageData shadowImg = flatPatch(0.25f);
@@ -222,7 +218,6 @@ void testNegativeAsymmetricGrainAndPresets() {
     assert(sdHigh < 0.35 * sdShadow);
     assert(sdHigh < 0.35 * sdMid);
 
-    // Format presets 135 vs 120 vs Custom produce consistent distinct textures.
     PhotoEffectsOptions p135 = asym;
     p135.grainFormatPreset = GrainFormatPreset::Film135;
     PhotoEffectsOptions p120 = asym;
@@ -338,12 +333,10 @@ void testApiParityAndForceGpu() {
     const auto cpuPreview = runWithGpuMode(SONY2FUJI_GPU_OFF, SONY2FUJI_INTENT_PREVIEW);
     assert(cpuFinal != baselineCpu);
 
-    // Reset back to defaults -> exact 0 difference vs baseline.
     assert(sony2fuji_apply_params(session, defaultJson) == SONY2FUJI_STATUS_OK);
     const auto resetCpu = runWithGpuMode(SONY2FUJI_GPU_OFF, SONY2FUJI_INTENT_FINAL);
     assert(resetCpu == baselineCpu);
 
-    // Active Force GPU parity test if a native GPU backend is available.
     if (rawlabtest::nativeGpuAvailable()) {
         assert(sony2fuji_apply_params(session, activeJson) == SONY2FUJI_STATUS_OK);
         const auto gpuFinal = runWithGpuMode(SONY2FUJI_GPU_FORCE, SONY2FUJI_INTENT_FINAL);
@@ -355,7 +348,6 @@ void testApiParityAndForceGpu() {
         }
         assert(maxDiff <= 2);
 
-        // Preview intent Force GPU check too
         const auto gpuPreview = runWithGpuMode(SONY2FUJI_GPU_FORCE, SONY2FUJI_INTENT_PREVIEW);
         assert(sony2fuji_session_get_last_backend(session) == rawlabtest::nativeBackend);
         int maxPrevDiff = 0;
@@ -607,7 +599,7 @@ void testCombinedV014AllFeaturesParity() {
     assert(allPassed);
 }
 
-} // namespace
+}
 
 int main() {
     testHalationEdgeAndNeutralInterior();

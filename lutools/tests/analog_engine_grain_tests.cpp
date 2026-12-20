@@ -1,5 +1,5 @@
 #include "sony2fuji/ffi/analog_extension.h"
-#include "core/photo_pipeline_stages.h"
+#include "pipeline/sdr/photo_pipeline_stages.h"
 #include "analog_synthetic_assets.h"
 
 #include <cmath>
@@ -67,7 +67,7 @@ GrainStats measureGrain(const std::string& stock, const std::string& format, flo
     return {std::sqrt(varL / static_cast<double>(n)), std::sqrt(varC / static_cast<double>(n))};
 }
 
-} // namespace
+}
 
 int main() {
     sony2fuji::test_analog::ScopedSyntheticAnalogAssets synthAssets;

@@ -31,11 +31,22 @@ def _run_bench(argv: list[str]) -> int:
     )
     parser.add_argument(
         "--target",
-        choices=("mac", "win", "mobile", "mcp", "report"),
+        choices=("mac", "win", "mobile", "mcp", "report", "compare"),
         default="mac",
         help="Benchmark runner target (default: mac)",
     )
+    parser.add_argument(
+        "--compare",
+        action="store_true",
+        help="Run R-PERF-2 A/B benchmark comparator (scripts/perf/compare_bench.py)",
+    )
     known, forwarded = parser.parse_known_args(argv)
+
+    if known.compare or known.target == "compare":
+        cmd = [sys.executable, str(repo_root / "scripts/perf/compare_bench.py"), *forwarded]
+        env = {**os.environ, "PYTHONPATH": str(repo_root)}
+        proc = subprocess.run(cmd, cwd=str(repo_root), env=env, check=False)
+        return proc.returncode
 
     target_map = {
         "mac": [sys.executable, str(bench_dir / "run_mac_baseline.py")],

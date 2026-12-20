@@ -1,4 +1,4 @@
-#include "core/preview_exposure.h"
+#include "codecs/raw/preview_exposure.h"
 #include "sony2fuji/raw_processor.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include <libraw/libraw.h>
@@ -97,8 +97,6 @@ std::vector<uint8_t> encodeJpegRgb(int width, int height, uint8_t value, int qua
     return encodeJpegRgbWith(width, height, [value](int, int) { return value; }, quality);
 }
 
-// Asymmetric high-contrast texture across 8x8 MCU blocks where DCT 1/4 or 1/8 scaling
-// strongly biases the median luminance while DCT <= 1/2 stays close to full-size decoding.
 std::vector<uint8_t> encodeNonUniformTexturedJpeg(int width, int height, int quality) {
     return encodeJpegRgbWith(width, height, [width, height](int x, int y) -> uint8_t {
         const bool sparkle = ((x % 9) < 4) && ((y % 9) < 4);
@@ -409,7 +407,7 @@ std::vector<float> sampleRawLuminanceGrid(const std::string& path) {
     return lum;
 }
 
-} // namespace
+}
 
 int main() {
     try {
@@ -419,7 +417,6 @@ int main() {
         writeSyntheticDngWithJpeg(sampleA, 1024, 1024, 110, 265, 90);
         writeSyntheticDngWithJpeg(sampleB, 1024, 1024, 190, 265, 90);
 
-        // 1. Direct loadPreviewLuminance must downscale embedded JPEG instead of full-size decode.
         const auto globalBefore = sony2fuji::previewExposureDiagnostics();
         const auto lum = sony2fuji::loadPreviewLuminance(sampleA.string());
         const auto globalAfter = sony2fuji::previewExposureDiagnostics();
@@ -433,8 +430,6 @@ int main() {
             "embedded JPEG decoded at full size (" + std::to_string(globalAfter.lastJpegDecodedPixels) +
             " == " + std::to_string(globalAfter.lastJpegSourcePixels) + ")");
 
-        // 2. Non-uniform high-contrast textured synthetic sample: EV with DCT scaling must stay within |dEV| <= 0.07
-        // of full-size (scale_denom = 1) decode while still reducing decoded pixels (scale_denom = 2).
         const auto texturedPath = tmp.path / "textured-1200.dng";
         const auto texturedJpg = encodeNonUniformTexturedJpeg(1200, 1200, 92);
         writeSyntheticDng(texturedPath, 1200, 1200, &texturedJpg, 265);
@@ -460,7 +455,6 @@ int main() {
             "expected 1/2 DCT scaling (600x600) for 1200x1200 JPEG, got decodedPixels=" +
             std::to_string(texturedDiag.lastJpegDecodedPixels));
 
-        // 3. Same-session repeated preview exposure matching must not re-open file or re-decode JPEG.
         auto session = makePreviewSession();
         const std::string pathA = sampleA.string();
         const std::string pathB = sampleB.string();
@@ -491,7 +485,6 @@ int main() {
         require(diag2.cacheHits == diag1.cacheHits + 1,
             "repeated preview match did not hit session preview cache on FBDD change");
 
-        // Switch processing_version (destroys RAWProcessor because legacySonyCrop flips!) -> still cache hit.
         require(sony2fuji_session_set_processing_version(session.get(), SONY2FUJI_PROCESSING_BASIC_V3) == SONY2FUJI_STATUS_OK,
             "set BASIC_V3");
         renderPreview(session.get(), reqA);
@@ -500,7 +493,6 @@ int main() {
                 diag3.cacheHits == diag2.cacheHits + 1,
             "processing_version switch re-opened file or re-decoded JPEG instead of hitting session cache");
 
-        // Exposure mode round-trip (PREVIEW -> SENSOR -> PREVIEW) + back to LEGACY / FBDD=0.
         require(sony2fuji_session_set_raw_exposure_mode(session.get(), SONY2FUJI_EXPOSURE_SENSOR) == SONY2FUJI_STATUS_OK,
             "set SENSOR");
         renderPreview(session.get(), reqA);
@@ -519,7 +511,6 @@ int main() {
                 std::abs(evRestored - ev1) < 1e-4f,
             "cached preview exposure EV drifted");
 
-        // Photo A -> B -> A in the same session: B misses once, returning to A hits cache.
         renderPreview(session.get(), reqB);
         const auto diagAfterB = sony2fuji::previewExposureDiagnostics(session.get());
         require(diagAfterB.thumbnailOpens == diag4.thumbnailOpens + 1 &&
@@ -533,7 +524,6 @@ int main() {
                 diagReturnA.cacheHits == diagAfterB.cacheHits + 1,
             "returning to photo A in same session re-opened file or missed cache");
 
-        // 4. Fingerprint invalidation: replace sampleA on disk with brighter embedded JPEG & bumped mtime.
         // 切到 B 释放 A 的 LibRaw 读句柄（Windows 不允许同时截断覆写），保留同一 session 的曝光缓存。
         renderPreview(session.get(), reqB);
         const auto diagBeforeReplacement = sony2fuji::previewExposureDiagnostics(session.get());
@@ -557,9 +547,6 @@ int main() {
             "post-invalidation EV did not reflect brighter embedded JPEG (" +
             std::to_string(ev1) + " -> " + std::to_string(evBrighter) + ")");
 
-        // 5. Negative cache + in-place replacement with JPEG DNG:
-        //    no-preview file opens once, hits negative cache across FBDD switch (opens stay 1),
-        //    and invalidates when replaced in-place by a DNG containing a JPEG preview.
         const auto noPreviewPath = tmp.path / "no-preview.dng";
         writeSyntheticDngWithoutPreview(noPreviewPath, 265);
         auto negSession = makePreviewSession();
@@ -609,7 +596,6 @@ int main() {
             "in-place JPEG replacement EV did not update (" +
             std::to_string(evNegBefore) + " -> " + std::to_string(evNegAfter) + ")");
 
-        // 6. 9-file LRU eviction + recency promotion (kMaxEntries == 8).
         auto lruSession = makePreviewSession();
         std::vector<std::string> lruPaths;
         lruPaths.reserve(9);
@@ -624,12 +610,10 @@ int main() {
         const auto lruFilled = sony2fuji::previewExposureDiagnostics(lruSession.get());
         require(lruFilled.thumbnailOpens == 8 && lruFilled.cacheMisses == 8 && lruFilled.cacheHits == 0,
             "8-entry LRU initial fill counts mismatch");
-        // Re-access lru[0] to promote it to MRU so lru[1] becomes the LRU victim.
         renderPreview(lruSession.get(), makeRequest(lruPaths[0].c_str()));
         const auto lruPromoted = sony2fuji::previewExposureDiagnostics(lruSession.get());
         require(lruPromoted.thumbnailOpens == 8 && lruPromoted.cacheHits == 1,
             "LRU promotion touch on slot 0 did not hit cache");
-        // Insert 9th file lru[8], which must evict lru[1] while retaining lru[0].
         renderPreview(lruSession.get(), makeRequest(lruPaths[8].c_str()));
         const auto lruAfter9 = sony2fuji::previewExposureDiagnostics(lruSession.get());
         require(lruAfter9.thumbnailOpens == 9 && lruAfter9.cacheMisses == 9,
@@ -643,8 +627,6 @@ int main() {
         require(lruCheck1.thumbnailOpens == 10 && lruCheck1.cacheMisses == 10,
             "oldest unpromoted entry lru[1] was not evicted");
 
-        // 7. Corrupt JPEG longjmp safety regression: both corrupt header and truncated scanline data
-        //    must fail cleanly without crashing or poisoning subsequent valid decodes / renders.
         const auto corruptHeaderPath = tmp.path / "corrupt-header.dng";
         const std::vector<uint8_t> corruptHeaderBytes = {0xff, 0xd8, 0xff, 0xff, 0x00, 0x10, 0x42, 0x41, 0x44};
         writeSyntheticDng(corruptHeaderPath, 512, 512, &corruptHeaderBytes, 265);
@@ -668,7 +650,6 @@ int main() {
         require(sony2fuji::previewExposureDiagnostics(corruptSession.get()).jpegDecodes >= 1,
             "session failed to decode valid preview after corrupt JPEG fallback");
 
-        // 8. Real bundled DJI DNG verification (720x720 JPEG): EV tolerance + cache reuse.
         const std::filesystem::path djiDng = std::filesystem::path(TEST_EXAMPLES_DIR) / "DJI_20250602164503_0444_D.DNG";
         require(std::filesystem::is_regular_file(djiDng),
             "Missing bundled DJI DNG fixture: " + djiDng.string());

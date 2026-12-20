@@ -497,7 +497,6 @@ final class BatchExportModel {
                 let failed = recovered.targets.filter { attempted.contains($0.id) && $0.status == .failed }.count
                 DispatchQueue.main.async {
                     self.job = recovered
-                    // 预检没有生成或发布任何目标，保留草稿可编辑，允许改格式/移除不兼容项。
                     self.job.status = preparationFailed ? (cancelled ? .cancelled : .draft) : .interrupted
                     self.job.globalError = message
                     self.validationMessage = message
@@ -581,8 +580,6 @@ final class BatchExportModel {
     func finishFileExport(_ exported: Bool) {
         shouldPresentFileExport = false
         fileExportStatus = exported ? .exported : .cancelled
-        // Q6（B1/B4）：渲染型 DNG 落沙盒不等于导出；用户在 picker 确认另存后才逐行
-        // 登记证据（对齐单张 Files 导出 exported==true 口径），取消/未弹出不记账。
         guard job.outputFormat == .renderedDNG else { return }
         let exportedPaths = Set((fileExportURLs ?? []).map(\.path))
         ExportEvidenceStore.shared.record(contentIdentifiers: ExportEvidenceStore.renderedDNGEvidenceIdentifiers(
@@ -731,8 +728,6 @@ final class BatchExportModel {
 
 
     private func saveJournal() {
-        // Q6（B1）：相册直出的批量导出成功逐条登记进导出证据账本（幂等，succeeded 才登记）；
-        // 渲染型 DNG 落沙盒时不记账，改由 finishFileExport 在 picker 确认另存后登记。
         if job.outputFormat.publishesToPhotos {
             ExportEvidenceStore.shared.record(contentIdentifiers: job.targets
                 .filter { $0.status == .succeeded }.compactMap(\.identity.contentIdentifier))

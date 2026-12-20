@@ -66,7 +66,6 @@ func TestCLITransferVerifyAndExplicitOpen(t *testing.T) {
 	if err != nil || !bytes.Equal(b, raw) {
 		t.Fatal("source bytes changed")
 	}
-	// Verification compares a separate file, not the manifest's cached digest.
 	reference := filepath.Join(t.TempDir(), "reader.ARW")
 	if err = os.WriteFile(reference, raw, 0600); err != nil {
 		t.Fatal(err)

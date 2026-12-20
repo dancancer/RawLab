@@ -1,4 +1,5 @@
 #include "../app/src/main/cpp/jni_internal.h"
+#include "base/gpu_memory_budget.h"
 #include <spng.h>
 #include <lcms2.h>
 
@@ -10,6 +11,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -20,10 +23,17 @@
 #include <thread>
 #include <unordered_map>
 #include <vector>
+#include <fcntl.h>
 #include <unistd.h>
 
 extern "C" {
 jlong JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeCreate(JNIEnv*, jobject, jint);
+void JNICALL Java_com_rawlab_android_engine_NativeMemoryHintBridge_nativeSetMemoryHint(
+    JNIEnv*, jclass, jlong, jlong, jlong, jboolean, jint);
+void JNICALL Java_com_rawlab_android_engine_NativeMemoryHintBridge_nativeSetTrimLevel(
+    JNIEnv*, jclass, jint);
+void JNICALL Java_com_rawlab_android_engine_NativeMemoryHintBridge_nativeClearMemoryHint(
+    JNIEnv*, jclass);
 void JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeDestroy(JNIEnv*, jobject, jlong);
 jlong JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeCancellationGeneration(JNIEnv*, jobject, jlong);
 void JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeCancelPreview(JNIEnv*, jobject, jlong);
@@ -51,12 +61,15 @@ jobject JNICALL Java_com_rawlab_android_raster_NativePng16_nativeDecode(JNIEnv*,
 void JNICALL Java_com_rawlab_android_raster_NativePng16_nativeConvert(JNIEnv*, jobject, jobject, jbyteArray);
 void JNICALL Java_com_rawlab_android_raster_NativePng16_nativeRelease(JNIEnv*, jobject, jobject);
 jint JNICALL Java_com_rawlab_android_raster_NativeMpf_nativeInspectSdrJpegMpf(JNIEnv*, jobject, jstring);
+jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeProbe(JNIEnv*, jclass, jstring);
 jintArray JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeGeometry(JNIEnv*, jclass, jint, jint, jstring);
 jlong JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeDecode(JNIEnv*, jclass, jlong, jstring, jint, jlong, jobject);
 jlong JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRender(JNIEnv*, jclass, jlong, jlong, jstring, jint, jlong, jobject);
 jobject JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeSampleHsl(
     JNIEnv*, jclass, jlong, jlong, jstring, jint, jlong, jlong, jfloat, jfloat, jlong);
 void JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportProRAW(
+    JNIEnv*, jclass, jlong, jstring, jstring, jint, jboolean, jbyteArray, jstring, jstring, jlong, jobject, jint, jint);
+void JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportRasterStream(
     JNIEnv*, jclass, jlong, jstring, jstring, jint, jboolean, jbyteArray, jstring, jstring, jlong, jobject, jint, jint);
 jfloatArray JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativePlane(JNIEnv*, jclass, jlong, jboolean);
 jlong JNICALL Java_com_rawlab_android_engine_NativeHDRBridge_nativeRetain(JNIEnv*, jclass, jlong);
@@ -161,10 +174,6 @@ void require(bool condition, const std::string& message) {
     if (!condition) failTest(message);
 }
 
-// ============================================================================
-//  Thread-safe minimal JNI mock backed by real JDK <jni.h>
-// ============================================================================
-
 enum class FakeObjKind {
     String,
     BooleanArray,
@@ -202,6 +211,11 @@ struct FakeJObject {
     jint intArg = 0;
     jint secondIntArg = 0;
     std::string strArg;
+    bool hasMemoryShortfall = false;
+    jlong neededBytes = 0;
+    jlong availableBytes = 0;
+    std::string neededLabel;
+    std::string availableLabel;
 };
 
 struct FakeMethodId {
@@ -247,6 +261,11 @@ struct ThreadJniException {
     std::string message;
     jint status = 0;
     jint unsupportedReason = 0;
+    bool hasMemoryShortfall = false;
+    jlong neededBytes = 0;
+    jlong availableBytes = 0;
+    std::string neededLabel;
+    std::string availableLabel;
 };
 thread_local ThreadJniException gTlsException;
 
@@ -484,6 +503,13 @@ jobject JNICALL mockNewObjectV(JNIEnv*, jclass clazz, jmethodID method, va_list 
         obj->intArg = va_arg(args, jint);
         obj->secondIntArg = va_arg(args, jint);
         obj->fields["field"].i = va_arg(args, jint);
+        obj->hasMemoryShortfall = va_arg(args, int) != 0;
+        obj->neededBytes = va_arg(args, jlong);
+        obj->availableBytes = va_arg(args, jlong);
+        auto neededStr = va_arg(args, jstring);
+        auto availableStr = va_arg(args, jstring);
+        obj->neededLabel = neededStr ? asFake(neededStr)->text : "";
+        obj->availableLabel = availableStr ? asFake(availableStr)->text : "";
     } else if (cls == "com/rawlab/android/engine/LUTColorContractException") {
         obj->kind = FakeObjKind::Throwable;
         obj->intArg = va_arg(args, jint);
@@ -546,6 +572,11 @@ jint JNICALL mockThrow(JNIEnv*, jthrowable throwable) {
     gTlsException.message = obj ? obj->strArg : "";
     gTlsException.status = obj ? obj->intArg : 0;
     gTlsException.unsupportedReason = obj ? obj->secondIntArg : 0;
+    gTlsException.hasMemoryShortfall = obj ? obj->hasMemoryShortfall : false;
+    gTlsException.neededBytes = obj ? obj->neededBytes : 0;
+    gTlsException.availableBytes = obj ? obj->availableBytes : 0;
+    gTlsException.neededLabel = obj ? obj->neededLabel : "";
+    gTlsException.availableLabel = obj ? obj->availableLabel : "";
     return 0;
 }
 
@@ -842,10 +873,6 @@ RawLabHostBitmapHooks gHostBitmapHooks{
     hostBitmapUnlockPixels,
 };
 
-// ============================================================================
-//  Deterministic Mock State for sony2fuji_* C ABI (ZERO sleeps!)
-// ============================================================================
-
 struct MockSessionState {
     uint64_t id = 0;
     sony2fuji_cancel_callback cancelCb = nullptr;
@@ -877,7 +904,6 @@ int gSessionDestroyCount = 0;
 int gHdrPairReleaseCount = 0;
 std::vector<std::string> gEventLog;
 
-// Deterministic rendezvous controls
 int gTargetConcurrentProcesses = 0;
 int gActiveProcesses = 0;
 int gMaxConcurrentProcesses = 0;
@@ -900,7 +926,6 @@ uint64_t gHoldHdrExportToken = 0;
 bool gHdrExportEntered = false;
 bool gReleaseHdrExport = false;
 
-// Captured C ABI payloads for marshalling verification
 bool gCapturePayloads = false;
 sony2fuji_render_options_v1 gCapturedRenderOptions{};
 std::string gCapturedEditStateJson;
@@ -918,6 +943,14 @@ int32_t gMockMpfResult = 0;
 sony2fuji_status gMockResolveRecipeWbStatus = SONY2FUJI_STATUS_OK;
 sony2fuji_status gMockEffectiveWbStatus = SONY2FUJI_STATUS_OK;
 sony2fuji_status gMockProcessStatus = SONY2FUJI_STATUS_OK;
+sony2fuji_status gMockHdrProbeStatus = SONY2FUJI_STATUS_OK;
+uint32_t gMockHdrProbeReason = 0;
+uint32_t gMockHdrProbeField = 0;
+bool gMockMemoryShortfallValid = false;
+uint64_t gMockMemoryShortfallNeeded = 0;
+uint64_t gMockMemoryShortfallAvailable = 0;
+sony2fuji_status gMockFormatMemoryPairStatus = SONY2FUJI_STATUS_OK;
+int gFormatMemoryPairCalls = 0;
 sony2fuji_status gMockValidateLookStatus = SONY2FUJI_STATUS_OK;
 sony2fuji_lut_color_state gMockLutColorState = SONY2FUJI_LUT_LEGACY_DECLARATION;
 sony2fuji_unsupported_reason gMockUnsupportedReason = SONY2FUJI_UNSUPPORTED_NONE;
@@ -1031,6 +1064,14 @@ void resetMocks() {
     gMockResolveRecipeWbStatus = SONY2FUJI_STATUS_OK;
     gMockEffectiveWbStatus = SONY2FUJI_STATUS_OK;
     gMockProcessStatus = SONY2FUJI_STATUS_OK;
+    gMockHdrProbeStatus = SONY2FUJI_STATUS_OK;
+    gMockHdrProbeReason = 0;
+    gMockHdrProbeField = 0;
+    gMockMemoryShortfallValid = false;
+    gMockMemoryShortfallNeeded = 0;
+    gMockMemoryShortfallAvailable = 0;
+    gMockFormatMemoryPairStatus = SONY2FUJI_STATUS_OK;
+    gFormatMemoryPairCalls = 0;
     gMockValidateLookStatus = SONY2FUJI_STATUS_OK;
     gMockLutColorState = SONY2FUJI_LUT_LEGACY_DECLARATION;
     gMockUnsupportedReason = SONY2FUJI_UNSUPPORTED_NONE;
@@ -1116,7 +1157,7 @@ sony2fuji_status runHdrWithSessionCallbacks(sony2fuji_session* s, Fn&& fn) {
     return status;
 }
 
-} // namespace
+}
 
 struct sony2fuji_session {
     uint64_t magic = 0x53455353;
@@ -1532,6 +1573,10 @@ sony2fuji_status sony2fuji_x3f_default_mode(const char*, sony2fuji_x3f_mode* m) 
     *m = SONY2FUJI_X3F_NORMAL;
     return SONY2FUJI_STATUS_OK;
 }
+sony2fuji_status sony2fuji_extract_capture_metadata_json(const char*, sony2fuji_blob* out_json_blob) {
+    sony2fuji_release_blob(out_json_blob);
+    return SONY2FUJI_STATUS_OK;
+}
 sony2fuji_status sony2fuji_analyze_image(const sony2fuji_buffer* buffer, sony2fuji_gpu_mode, uint32_t* counts,
     uint32_t* shadows, uint32_t* highlights, sony2fuji_buffer*) {
     if (buffer && gStallAnalyzeOnWidth > 0 && static_cast<int>(buffer->width) == gStallAnalyzeOnWidth) {
@@ -1624,8 +1669,43 @@ sony2fuji_status sony2fuji_session_project_focus_point(
     return sony2fuji_project_focus_point(info, geometry, perspective, out_projection);
 }
 
-// HDR C API mocks
-sony2fuji_status sony2fuji_hdr_probe(const char*, sony2fuji_hdr_source_info_v1*, sony2fuji_hdr_diagnostic_v1*) {
+sony2fuji_status sony2fuji_hdr_probe(const char*, sony2fuji_hdr_source_info_v1*, sony2fuji_hdr_diagnostic_v1* diagnostic) {
+    if (gMockHdrProbeStatus != SONY2FUJI_STATUS_OK) {
+        if (diagnostic) {
+            diagnostic->reason = gMockHdrProbeReason;
+            diagnostic->field = gMockHdrProbeField;
+        }
+        return gMockHdrProbeStatus;
+    }
+    return SONY2FUJI_STATUS_OK;
+}
+int32_t sony2fuji_hdr_get_last_memory_shortfall(uint64_t* out_needed_bytes, uint64_t* out_available_bytes) {
+    if (!gMockMemoryShortfallValid) {
+        if (out_needed_bytes) *out_needed_bytes = 0;
+        if (out_available_bytes) *out_available_bytes = 0;
+        return 0;
+    }
+    if (out_needed_bytes) *out_needed_bytes = gMockMemoryShortfallNeeded;
+    if (out_available_bytes) *out_available_bytes = gMockMemoryShortfallAvailable;
+    return 1;
+}
+sony2fuji_status sony2fuji_hdr_format_memory_pair(
+    uint64_t needed_bytes, uint64_t available_bytes,
+    char* out_needed, uint32_t needed_capacity,
+    char* out_available, uint32_t available_capacity) {
+    gFormatMemoryPairCalls++;
+    if (gMockFormatMemoryPairStatus != SONY2FUJI_STATUS_OK) return gMockFormatMemoryPairStatus;
+    if (!out_needed || !out_available || needed_capacity == 0 || available_capacity == 0) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    constexpr uint64_t kMiB = 1024ull * 1024ull;
+    const std::string needed = std::to_string(needed_bytes / kMiB) + " MiB";
+    const std::string available = std::to_string(available_bytes / kMiB) + " MiB";
+    if (needed.size() + 1 > needed_capacity || available.size() + 1 > available_capacity) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    std::memcpy(out_needed, needed.c_str(), needed.size() + 1);
+    std::memcpy(out_available, available.c_str(), available.size() + 1);
     return SONY2FUJI_STATUS_OK;
 }
 sony2fuji_status sony2fuji_hdr_probe_camera_raw_with_processing(const char*, sony2fuji_processing_version,
@@ -1719,6 +1799,14 @@ sony2fuji_status sony2fuji_hdr_decode_proraw(sony2fuji_session* s, const char*, 
     return SONY2FUJI_STATUS_OK;
 }
 sony2fuji_status sony2fuji_hdr_export_proraw_json(sony2fuji_session* s, const char*,
+    const sony2fuji_hdr_render_options_v1*, const char* edit_state_json,
+    const sony2fuji_hdr_export_config_v1*, uint32_t, const char*, const char*,
+    sony2fuji_hdr_stream_result_v1*, sony2fuji_hdr_diagnostic_v1*) {
+    SessionCallScope scope(s);
+    if (!edit_state_json || !*edit_state_json) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    return SONY2FUJI_STATUS_OK;
+}
+sony2fuji_status sony2fuji_hdr_export_raster_stream_json(sony2fuji_session* s, const char*,
     const sony2fuji_hdr_render_options_v1*, const char* edit_state_json,
     const sony2fuji_hdr_export_config_v1*, uint32_t, const char*, const char*,
     sony2fuji_hdr_stream_result_v1*, sony2fuji_hdr_diagnostic_v1*) {
@@ -2072,12 +2160,12 @@ void sony2fuji_hdr_release_pair(sony2fuji_hdr_image_pair_v1* image) {
     gCoreCv.notify_all();
 }
 sony2fuji_status sony2fuji_point_color_preview_swatch(
-    float /*src_hue*/,
-    float /*src_saturation*/,
-    float /*src_luminance*/,
-    float /*hue_shift*/,
-    float /*saturation_shift*/,
-    float /*luminance_shift*/,
+    float,
+    float,
+    float,
+    float,
+    float,
+    float,
     float* out_src_rgb,
     float* out_shifted_rgb) {
     if (!out_src_rgb || !out_shifted_rgb) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
@@ -2132,7 +2220,7 @@ sony2fuji_status sony2fuji_render_sharpen_mask_preview(
     return SONY2FUJI_STATUS_OK;
 }
 
-} // extern "C"
+}
 
 namespace {
 
@@ -2165,9 +2253,6 @@ jobject callNativeAutoExposure(JNIEnv* env, jlong id, const std::string& path) {
     return nullptr;
 }
 
-// ----------------------------------------------------------------------------
-// Test 1: Two independent sessions invoke nativeProcess concurrently
-// ----------------------------------------------------------------------------
 void testCrossSessionProcessConcurrency() {
     resetMocks();
     LocalEnv envMain;
@@ -2222,9 +2307,6 @@ void testCrossSessionProcessConcurrency() {
     std::cout << "PASS: testCrossSessionProcessConcurrency (maxConcurrentProcesses=" << gMaxConcurrentProcesses << ")" << std::endl;
 }
 
-// ----------------------------------------------------------------------------
-// Test 2: Post-render histogram analysis on session A does not block session B
-// ----------------------------------------------------------------------------
 void testPostRenderHistogramDoesNotBlockOtherSessions() {
     resetMocks();
     LocalEnv envMain;
@@ -2252,7 +2334,6 @@ void testPostRenderHistogramDoesNotBlockOtherSessions() {
     }
     require(analyzeEntered, "Session 1 did not enter post-render sony2fuji_analyze_image");
 
-    // While session 1 is stalled inside histogram analysis, session 2 + session 3 must finish completely.
     std::atomic<bool> fastWorkDone{false};
     std::thread t2([&] {
         LocalEnv env;
@@ -2295,11 +2376,7 @@ void testPostRenderHistogramDoesNotBlockOtherSessions() {
     std::cout << "PASS: testPostRenderHistogramDoesNotBlockOtherSessions" << std::endl;
 }
 
-// ----------------------------------------------------------------------------
-// Test 3: Close while active + same-session serialization + cross-session non-blocking
-// ----------------------------------------------------------------------------
 void testLifecycleDestroyAndSameSessionSerialization() {
-    // Part A: Same-session serialization & concurrent destroy of busy session without blocking other sessions.
     resetMocks();
     LocalEnv envMain;
     const jlong s1 = Java_com_rawlab_android_engine_NativeProcessor_nativeCreate(envMain.ptr(), nullptr, 0);
@@ -2328,7 +2405,6 @@ void testLifecycleDestroyAndSameSessionSerialization() {
     }
     require(s1EnteredA, "Session 1 did not enter held sony2fuji_process");
 
-    // Same-session second caller queued while s1 is busy -> must serialize cleanly (never >1 inside core!).
     std::atomic<bool> tSameReady{false};
     ThreadJniException exSame{};
     std::thread tSame([&] {
@@ -2341,7 +2417,6 @@ void testLifecycleDestroyAndSameSessionSerialization() {
     while (!tSameReady.load(std::memory_order_acquire)) std::this_thread::yield();
     std::this_thread::yield();
 
-    // Release s1 after tSame is queued against s1's lock; assert strict serialization on s1Ptr.
     {
         std::lock_guard<std::mutex> lock(gCoreMutex);
         gReleaseHeldProcess = true;
@@ -2359,8 +2434,6 @@ void testLifecycleDestroyAndSameSessionSerialization() {
         "Same session suffered concurrent native calls! maxConcurrentCalls=" +
         std::to_string(s1MaxCalls));
 
-    // Part B: Destroy s1 while s1 is actively inside sony2fuji_process -> s1 rejects late entrants & waits
-    // ONLY on s1, while s2 and new session s3 create/process/destroy concurrently!
     {
         std::lock_guard<std::mutex> lock(gCoreMutex);
         gEnteredProcessSessions.clear();
@@ -2391,7 +2464,6 @@ void testLifecycleDestroyAndSameSessionSerialization() {
     });
     ThreadJoiner jDestroy{tDestroy};
 
-    // Wait until nativeDestroy has erased s1 from registry/cancellationStates WITHOUT waiting for tBusy.
     const auto deadline = Clock::now() + std::chrono::milliseconds(1500);
     while (Java_com_rawlab_android_engine_NativeProcessor_nativeCancellationGeneration(envMain.ptr(), nullptr, s1) != -1) {
         if (Clock::now() >= deadline) {
@@ -2416,13 +2488,11 @@ void testLifecycleDestroyAndSameSessionSerialization() {
     }
     require(destroyCountBefore == 0, "sony2fuji_session_destroy ran prematurely while call was still in flight");
 
-    // Late caller on closing session s1 must immediately fail closed without blocking on s1->mutex!
     callNativeProcess(envMain.ptr(), s1, "late.dng", 64, -1);
     auto lateEx = consumeException();
     require(lateEx.active && lateEx.message == "Processor is closed",
         "Late call after nativeDestroy removal must throw Processor is closed immediately");
 
-    // Independent s2 & s3 lifecycle & rendering must work freely while tDestroy is blocked waiting on s1->mutex!
     const jlong s3 = Java_com_rawlab_android_engine_NativeProcessor_nativeCreate(envMain.ptr(), nullptr, 0);
     require(s3 > 0 && !envMain.ptr()->ExceptionCheck(), "nativeCreate failed while s1 destroying");
     jobject f2 = callNativeProcess(envMain.ptr(), s2, "independent.dng", 64, -1);
@@ -2435,7 +2505,6 @@ void testLifecycleDestroyAndSameSessionSerialization() {
     }
     require(destroyCountS3 == 1, "s3 must destroy immediately while s1 is still busy/destroying");
 
-    // Release busy s1; tDestroy must synchronously destroy s1Ptr before returning.
     {
         std::lock_guard<std::mutex> lock(gCoreMutex);
         gReleaseHeldProcess = true;
@@ -2457,9 +2526,6 @@ void testLifecycleDestroyAndSameSessionSerialization() {
     std::cout << "PASS: testLifecycleDestroyAndSameSessionSerialization" << std::endl;
 }
 
-// ----------------------------------------------------------------------------
-// Test 4: Cancellation signals immediately without blocking on session or global mutex
-// ----------------------------------------------------------------------------
 void testCancellationUnderContention() {
     resetMocks();
     LocalEnv envMain;
@@ -2492,7 +2558,6 @@ void testCancellationUnderContention() {
     }
     require(registered, "Session 1 did not register cancellation callback inside sony2fuji_process");
 
-    // Cancel while s1 is held in sony2fuji_process; must return immediately without blocking!
     Java_com_rawlab_android_engine_NativeProcessor_nativeCancelPreview(envMain.ptr(), nullptr, s1);
     require(Java_com_rawlab_android_engine_NativeProcessor_nativeCancellationGeneration(envMain.ptr(), nullptr, s1) == gen + 1,
         "Generation must bump immediately");
@@ -2514,7 +2579,6 @@ void testCancellationUnderContention() {
         ex.status == SONY2FUJI_STATUS_CANCELLED,
         "Cancelled call must throw NativeProcessingException(CANCELLED)");
 
-    // Session stays reusable with the new generation!
     {
         std::lock_guard<std::mutex> lock(gCoreMutex);
         gHoldProcessForSession = nullptr;
@@ -2528,9 +2592,6 @@ void testCancellationUnderContention() {
     std::cout << "PASS: testCancellationUnderContention" << std::endl;
 }
 
-// ----------------------------------------------------------------------------
-// Test 5: Concurrent HDR render across sessions/pairs
-// ----------------------------------------------------------------------------
 void testHdrCrossSessionRenderConcurrency() {
     resetMocks();
     LocalEnv envMain;
@@ -2580,9 +2641,6 @@ void testHdrCrossSessionRenderConcurrency() {
     std::cout << "PASS: testHdrCrossSessionRenderConcurrency (maxConcurrentHdrRenders=" << gMaxConcurrentHdrRenders << ")" << std::endl;
 }
 
-// ----------------------------------------------------------------------------
-// Test 6: Safe concurrent nativeRelease during long HDR export without UAF
-// ----------------------------------------------------------------------------
 void testHdrPairReleaseDuringExportConcurrency() {
     resetMocks();
     LocalEnv envMain;
@@ -2619,7 +2677,6 @@ void testHdrPairReleaseDuringExportConcurrency() {
     }
     require(exportEntered, "nativeExportJpeg did not enter sony2fuji_hdr_export_jpeg");
 
-    // Main thread releases exportPair concurrently WITHOUT blocking on export or causing UAF!
     std::atomic<bool> releaseReturned{false};
     std::thread tRelease([&] {
         LocalEnv env;
@@ -2650,12 +2707,10 @@ void testHdrPairReleaseDuringExportConcurrency() {
     }
     require(relCountDuring == 0, "sony2fuji_hdr_release_pair ran while nativeExportJpeg was still active!");
 
-    // Subsequent lookup must fail immediately with HDR pair is closed.
     Java_com_rawlab_android_engine_NativeHDRBridge_nativeMetadata(envMain.ptr(), nullptr, exportPair);
     auto metaEx = consumeException();
     require(metaEx.active && metaEx.message == "HDR pair is closed", "Released pair must reject new callers immediately");
 
-    // Unblock export; verify clean completion and eventual native pair release.
     {
         std::lock_guard<std::mutex> lock(gCoreMutex);
         gReleaseHdrExport = true;
@@ -2713,7 +2768,6 @@ void testNativePng16LutColorConversion() {
     clearJniRegistries();
     LocalEnv env;
 
-    // Build a pure A2B0 LUT RGB profile via lcms2 (no matrix/TRC fallback tags).
     cmsHPROFILE src = cmsCreateProfilePlaceholder(nullptr);
     cmsSetProfileVersion(src, 2.4);
     cmsSetDeviceClass(src, cmsSigDisplayClass);
@@ -2758,7 +2812,6 @@ void testNativePng16LutColorConversion() {
     require(pixels[0] > 32768 && pixels[3] == 65535 && pixels[4] == 0 && pixels[7] == 65535,
         "A2B0 LUT conversion must map wide-gamut red and preserve alpha/black");
 
-    // Reject odd-sized buffer and malformed ICC bytes via IOException.
     jobject badBuf = mockNewDirectByteBuffer(env.ptr(), pixels.data(), 6);
     Java_com_rawlab_android_raster_NativePng16_nativeConvert(env.ptr(), nullptr, badBuf, jIcc);
     ex = consumeException();
@@ -2778,7 +2831,6 @@ void testCachedJniFieldAndClassLookups() {
     const jlong p = Java_com_rawlab_android_engine_NativeHDRBridge_nativeDecode(env.ptr(), nullptr, 0, makeJString("hdr.jpg"), 0, -1, nullptr);
     require(s > 0 && p > 0 && !consumeException().active, "Setup failed");
 
-    // Warm the lazy JniCache with one call.
     jobject frame1 = callNativeProcess(env.ptr(), s, "warm.dng", 64, -1);
     require(frame1 != nullptr && !consumeException().active, "Warmup nativeProcess failed");
 
@@ -2810,6 +2862,11 @@ void testCachedJniFieldAndClassLookups() {
         env.ptr(), nullptr, s, makeJString("in.dng"), makeJString(hdrJson), 0, JNI_TRUE, fp,
         makeJString("/tmp"), makeJString("/tmp/out.jpg"), -1, nullptr, 0, 95);
     require(!consumeException().active, "nativeExportProRAW failed");
+
+    Java_com_rawlab_android_engine_NativeHDRBridge_nativeExportRasterStream(
+        env.ptr(), nullptr, s, makeJString("in.jpg"), makeJString(hdrJson), 0, JNI_TRUE, fp,
+        makeJString("/tmp"), makeJString("/tmp/out-raster.jpg"), -1, nullptr, 0, 95);
+    require(!consumeException().active, "nativeExportRasterStream failed");
 
     require(gFindClassCalls.load(std::memory_order_relaxed) == findBefore,
         "Cached jclass refs must eliminate repeat FindClass calls");
@@ -2853,7 +2910,6 @@ void testStructuredProcessMarshalling() {
         "Render options mismatch");
     require(asFake(backendOut)->ints[0] == SONY2FUJI_BACKEND_CPU, "backendOut must be populated");
 
-    // Verify nativeMigrateProcessing returns NativeMigrationResult DTO
     jobject mig = Java_com_rawlab_android_engine_NativeProcessor_nativeMigrateProcessing(
         env.ptr(), nullptr, s, makeJString(editJson), makeJString("sample/photo.arw"), nullptr, 0, 0, 0, -1);
     ex = consumeException();
@@ -2866,7 +2922,6 @@ void testStructuredProcessMarshalling() {
             asFake(mig)->fields["contrast"].f == 1.1f,
         "NativeMigrationResult DTO field mismatch");
 
-    // Null/empty editStateJson must throw IllegalArgumentException
     Java_com_rawlab_android_engine_NativeProcessor_nativeProcess(
         env.ptr(), nullptr, s, nullptr, makeJString("sample/photo.arw"),
         nullptr, 0, 0, 0, nullptr, 0, 512, 0, JNI_FALSE, JNI_TRUE, nullptr, -1, nullptr);
@@ -2897,7 +2952,6 @@ void testStructuredHdrMarshalling() {
     require(gCapturedHdrRenderOptions.long_edge == 1024, "HDR render options long_edge mismatch");
     require(gCapturedHdrEditStateJson == hdrJson, "HDR render editStateJson mismatch");
 
-    // Verify nativeSdrBitmap encodes finite pixels into Bitmap via sony2fuji_hdr_encode_rgba8_into
     auto* sdrBmpObj = reinterpret_cast<FakeJObject*>(allocObj(FakeObjKind::Bitmap));
     sdrBmpObj->bitmapWidth = 2;
     sdrBmpObj->bitmapHeight = 2;
@@ -2910,7 +2964,6 @@ void testStructuredHdrMarshalling() {
     require(asFake(sdrBitmap)->bitmapPixels[0] == 128 && asFake(sdrBitmap)->bitmapPixels[3] == 255,
         "sony2fuji_hdr_encode_rgba8_into encoded pixels mismatch");
 
-    // Verify non-finite SDR float rejects via HDRProcessingException
     gInjectNonFiniteSdr = true;
     const jlong badPair = Java_com_rawlab_android_engine_NativeHDRBridge_nativeRender(
         env.ptr(), nullptr, s, p, makeJString(hdrJson), 1024, -1, nullptr);
@@ -2950,7 +3003,6 @@ void testAbiDelegationRecipeWbAndMpf() {
     require(frameFields.at("rawTemperature").f == 6500.f && frameFields.at("rawTint").f == 0.f,
         "NativeFrame WB must come from sony2fuji_session_get_effective_raw_white_balance");
 
-    // Verify LUT validation DTO and LUTColorContractException on invalid LUT color contract
     jobject lookValid = Java_com_rawlab_android_engine_NativeLookBridge_validate(env.ptr(), nullptr, makeJString("ok.cube"));
     ex = consumeException();
     require(lookValid != nullptr && !ex.active &&
@@ -3003,7 +3055,6 @@ void testBitmapBackedPreviewZeroByteArrayAndPaddedStride() {
     LocalEnv env;
     const jlong s = Java_com_rawlab_android_engine_NativeProcessor_nativeCreate(env.ptr(), nullptr, 0);
 
-    // Padded source buffer AND padded Bitmap stride, non-zero pixel pattern.
     gMockProcessBufferStridePaddingBytes = 12;
     gMockBitmapStridePaddingBytes = 20;
     gMockProcessPixelSeed = 17;
@@ -3037,7 +3088,6 @@ void testBitmapBackedPreviewZeroByteArrayAndPaddedStride() {
         }
     }
 
-    // Passing reusableBitmap directly reuses the exact same Bitmap object.
     gMockProcessPixelSeed = 41;
     jobject reusedFrame = callNativeProcess(env.ptr(), s, "padded.dng", 12, -1, bmp);
     ex = consumeException();
@@ -3046,7 +3096,6 @@ void testBitmapBackedPreviewZeroByteArrayAndPaddedStride() {
     require(asFake(reusedFrame)->fields.at("bitmap").l == bmp, "Reusable bitmap must be reused in place");
     require(asFake(bmp)->bitmapPixels[0] == 41, "Reusable bitmap must receive updated pixels");
 
-    // nativeCompatibilityPreview uses Bitmap-backed NativeFrame and routes null vs non-null configuration.
     gCapturePayloads = true;
     gMockProcessPixelSeed = 73;
     const jstring compatJson = makeJString(R"({"processing":{"family":"rawlab","version":3},"edits":{"exposure":{"mode":"scene","ev":0.0},"look":{"path":"look.cube","strength":0.8}}})");
@@ -3096,7 +3145,7 @@ void testBitmapPreviewMidCopyCancellationUnlocksSymmetrically() {
 void testNativePlaneDirectCopyAndMetadataInspection() {
     resetMocks();
     LocalEnv env;
-    gMockHdrPlaneStridePaddingFloats = 6; // padded float stride
+    gMockHdrPlaneStridePaddingFloats = 6;
     const jlong p = Java_com_rawlab_android_engine_NativeHDRBridge_nativeDecode(env.ptr(), nullptr, 0, makeJString("hdr.jpg"), 0, -1, nullptr);
     require(p > 0 && !consumeException().active, "Setup HDR pair failed");
 
@@ -3109,7 +3158,6 @@ void testNativePlaneDirectCopyAndMetadataInspection() {
         "Padded HDR plane row compaction mismatch");
     Java_com_rawlab_android_engine_NativeHDRBridge_nativeRelease(env.ptr(), nullptr, p);
 
-    // Metadata-only lens inspection & recipe WB resolution (0 pixel decode)
     const jlong s = Java_com_rawlab_android_engine_NativeProcessor_nativeCreate(env.ptr(), nullptr, 0);
     gMockLensAppliedDistortion = true;
     gMockLensAppliedTca = false;
@@ -3195,7 +3243,6 @@ void testHdrV9WithoutChannelCurvesInitializesLegacyChannels() {
     require(gCapturedHdrEditStateJson == v9Json && gCapturedHdrRenderOptions.long_edge == 1024, "v9 HDR JSON payload mismatch");
     Java_com_rawlab_android_engine_NativeHDRBridge_nativeRelease(env.ptr(), nullptr, outPair);
 
-    // Verify nativeSampleParametricValue JNI entrypoint
     {
         jdoubleArray paramArr = makeJDoubleArray({10.0, -5.0, 4.0, 20.0, 0.25, 0.50, 0.75});
         const jdouble sampled = Java_com_rawlab_android_engine_ToneCurveSampling_nativeSampleParametricValue(
@@ -3236,7 +3283,6 @@ void testHdrV9GradingV2AndWbProbe() {
             asFake(wbProbe)->fields["validPixelCount"].i == 81,
         "NativeWbProbeResult DTO mismatch");
 
-    // 放大到 1:1 时显示长边超过预览上限，吸管只把它用于取样尺寸。
     jobject zoomed = Java_com_rawlab_android_engine_NativeProcessor_nativeSampleWbProbe(
         env.ptr(), nullptr, s,
         makeJString(R"({"schema_version":17,"processing":{"family":"rawlab","version":3}})"),
@@ -3290,7 +3336,6 @@ void testInspectionJniRoundTripAndPaddedBitmapHooks() {
     resetMocks();
     LocalEnv env;
 
-    // 1. Geometry projection & inferSourceSize via real photo_geometry.cpp + inspection_c.cpp
     jfloatArray srcPt = Java_com_rawlab_android_editor_inspection_InspectionNative_nativeOutputNormToSourceNorm(
         env.ptr(), nullptr, 4000, 3000,
         0.1f, 0.2f, 0.6f, 0.5f, 1, JNI_TRUE, JNI_FALSE, 7.5f, 0.35f, -0.25f,
@@ -3318,7 +3363,6 @@ void testInspectionJniRoundTripAndPaddedBitmapHooks() {
             asFake(inferred)->ints[0] > 0 && asFake(inferred)->ints[1] > 0,
         "nativeInferSourceSize returns positive dimensions");
 
-    // 2. Color & overlay pixel
     jdoubleArray red = Java_com_rawlab_android_editor_inspection_InspectionNative_nativeColorFromRgb(
         env.ptr(), nullptr, 255, 0, 0);
     require(red != nullptr && asFake(red)->doubles.size() == 7, "nativeColorFromRgb returns 7 doubles");
@@ -3329,7 +3373,6 @@ void testInspectionJniRoundTripAndPaddedBitmapHooks() {
         env.ptr(), nullptr, 20, 200, 250, 5);
     require(gray50 == static_cast<jint>(0xff808080u), "nativeOverlayPixel NEUTRAL_GRAY_50");
 
-    // 3. Padded-stride bitmap sampling ((1/3, 0.5) -> R=133) + overlay rendering via RawLabHostBitmapHooks
     const int w = 4;
     const int h = 4;
     const int stride = w * 4 + 8;
@@ -3372,7 +3415,6 @@ void testFocusPointJniRoundTripAndSessionGuard() {
     resetMocks();
     LocalEnv env;
 
-    // 1. Inspect available AF point
     gMockFocusPointInfo = {};
     gMockFocusPointInfo.available = 1;
     gMockFocusPointInfo.status = SONY2FUJI_FOCUS_POINT_AVAILABLE;
@@ -3402,13 +3444,11 @@ void testFocusPointJniRoundTripAndSessionGuard() {
         "nativeInspectRawFocusPoint marshalled all fields");
     require(gCapturedFocusInspectPath == "/tmp/test.arw", "nativeInspectRawFocusPoint forwarded path");
 
-    // Empty path returns null without throwing
     jdoubleArray emptyInspect = Java_com_rawlab_android_editor_inspection_InspectionNative_nativeInspectRawFocusPoint(
         env.ptr(), nullptr, makeJString(""));
     ex = consumeException();
     require(emptyInspect == nullptr && !ex.active, "Empty path returns null");
 
-    // 2. Stateless project focus point (inside crop & outside crop)
     jdoubleArray projIn = Java_com_rawlab_android_editor_inspection_InspectionNative_nativeProjectFocusPoint(
         env.ptr(), nullptr,
         JNI_TRUE, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_SONY_FOCUS_LOCATION, SONY2FUJI_FOCUS_MODE_AUTO,
@@ -3429,7 +3469,6 @@ void testFocusPointJniRoundTripAndSessionGuard() {
     require(projOut != nullptr && asFake(projOut)->doubles[0] == 0.0,
         "nativeProjectFocusPoint reports visible=0 when outside crop");
 
-    // 3. Session project focus point (0L -> null session, active session -> SessionCallScope, destroyed -> throws)
     jdoubleArray sessNull = Java_com_rawlab_android_editor_inspection_InspectionNative_nativeSessionProjectFocusPoint(
         env.ptr(), nullptr, 0L, nullptr,
         JNI_TRUE, SONY2FUJI_FOCUS_POINT_AVAILABLE, SONY2FUJI_FOCUS_SOURCE_SONY_FOCUS_LOCATION, SONY2FUJI_FOCUS_MODE_AUTO,
@@ -3469,7 +3508,6 @@ void testViewportJniRoundTripAndSessionGuard() {
     resetMocks();
     LocalEnv env;
 
-    // 1. nativeSupportsFastFullResGpu SessionGuard + marshalling + null vs json + error handling
     const jlong s = Java_com_rawlab_android_engine_NativeProcessor_nativeCreate(env.ptr(), nullptr, 1);
     require(s > 0 && !consumeException().active, "Failed to create session for viewport JNI test");
 
@@ -3506,7 +3544,6 @@ void testViewportJniRoundTripAndSessionGuard() {
     require(ok == JNI_FALSE && ex.active && ex.className == "java/lang/IllegalArgumentException",
         "nativeSupportsFastFullResGpu rejects destroyed session via SessionGuard");
 
-    // 2. ViewportNative stateless math against REAL lutools viewport_pyramid.cpp + viewport_pyramid_c.cpp
     const double baseScale = 1600.0 / 6000.0;
     require(Java_com_rawlab_android_editor_canvas_ViewportNative_nativePyramidLevel(
                 env.ptr(), nullptr, baseScale * 1.04, baseScale) == -1,
@@ -3620,7 +3657,6 @@ void testHdrDisplayDirectBitmapAndRetain() {
     auto ex = consumeException();
     require(p2 > 0 && p2 != p1 && !ex.active, "nativeRetain returns distinct handle");
 
-    // Releasing original handle must keep retained handle valid.
     Java_com_rawlab_android_engine_NativeHDRBridge_nativeRelease(env.ptr(), nullptr, p1);
     require(gHdrPairReleaseCount == 0, "Original nativeRelease does not destroy retained HdrPairOwner");
 
@@ -3632,7 +3668,6 @@ void testHdrDisplayDirectBitmapAndRetain() {
     require(!ex.active && above >= 2 && asFake(peak)->floats[0] > 1.0f,
         "nativeAnalyzePairLuminance computes stats directly on padded pair without FloatArray");
 
-    // Wrong bitmap format (RGBA_8888) must fail cleanly without locking.
     jobject wrongBmp = makeFakeBitmap(2, 2, 0);
     const jboolean wrongOk = Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayPairBitmap(
         env.ptr(), nullptr, p2, 2.0f, 2.0f, 0, wrongBmp, nullptr);
@@ -3641,7 +3676,6 @@ void testHdrDisplayDirectBitmapAndRetain() {
             asFake(wrongBmp)->bitmapLockCount == 0,
         "nativeDisplayPairBitmap rejects non-RGBA_F16 bitmap");
 
-    // Padded-stride RGBA_F16 direct write preserves padding bytes and unlocks symmetrically.
     jobject f16Bmp = makeFakeF16Bitmap(2, 2, 16);
     const jboolean ok = Java_com_rawlab_android_engine_NativeHDRBridge_nativeDisplayPairBitmap(
         env.ptr(), nullptr, p2, 2.0f, 2.0f, 0, f16Bmp, nullptr);
@@ -3656,11 +3690,9 @@ void testHdrDisplayDirectBitmapAndRetain() {
     require(asFake(f16Bmp)->bitmapPixels[16] == 0xAA,
         "nativeDisplayPairBitmap leaves bitmap row padding bytes untouched");
 
-    // Release retained handle -> HdrPairOwner is finally released.
     Java_com_rawlab_android_engine_NativeHDRBridge_nativeRelease(env.ptr(), nullptr, p2);
     require(gHdrPairReleaseCount == 1, "Releasing retained handle destroys HdrPairOwner");
 
-    // Synthetic float path: 3x40 multi-band cancellation unlocks bitmap symmetrically.
     const int w = 3, h = 40;
     jfloatArray hdrFloats = makeJFloatArray(std::vector<jfloat>(static_cast<size_t>(w) * h * 3, 2.0f));
     jfloatArray sdrFloats = makeJFloatArray(std::vector<jfloat>(static_cast<size_t>(w) * h * 3, 0.5f));
@@ -3677,7 +3709,6 @@ void testHdrDisplayDirectBitmapAndRetain() {
             asFake(cancelBmp)->bitmapLockCount == 1 && asFake(cancelBmp)->bitmapUnlockCount == 1,
         "nativeDisplayFloatBitmap mid-band cancellation stops at band 2, preserves exception, and unlocks bitmap symmetrically");
 
-    // Pair path cancellation also unlocks F16BitmapLock via ExceptionOccurred and preserves pending exception.
     const jlong pCancel = Java_com_rawlab_android_engine_NativeHDRBridge_nativeDecode(
         env.ptr(), nullptr, 0, makeJString("hdr-direct.jpg"), 0, -1, nullptr);
     require(pCancel > 0 && !consumeException().active, "Decode HDR pair for cancellation check");
@@ -3694,7 +3725,6 @@ void testHdrDisplayDirectBitmapAndRetain() {
         "nativeDisplayPairBitmap cancellation preserves pending exception across F16BitmapLock unlock");
     Java_com_rawlab_android_engine_NativeHDRBridge_nativeRelease(env.ptr(), nullptr, pCancel);
 
-    // Unrepresentable value (>65504) returns JNI_FALSE without exception; NaN throws IllegalArgumentException.
     jfloatArray overFloats = makeJFloatArray(std::vector<jfloat>(12, 70000.0f));
     jfloatArray sdrSmall = makeJFloatArray(std::vector<jfloat>(12, 0.5f));
     jobject smallBmp = makeFakeF16Bitmap(2, 2, 0);
@@ -3818,7 +3848,214 @@ void testSdrDisplayHardwareBufferAndConcurrencyJni() {
     std::cout << "PASS: testSdrDisplayHardwareBufferAndConcurrencyJni" << std::endl;
 }
 
-} // namespace
+void testHdrOomMemoryShortfallMarshalling() {
+    resetMocks();
+    LocalEnv env;
+    constexpr uint64_t kMiB = 1024ull * 1024ull;
+
+    gMockHdrProbeStatus = SONY2FUJI_STATUS_OUT_OF_MEMORY;
+    gMockHdrProbeReason = SONY2FUJI_HDR_REASON_OUT_OF_MEMORY;
+    gMockHdrProbeField = SONY2FUJI_HDR_FIELD_PATH;
+    gMockMemoryShortfallValid = true;
+    gMockMemoryShortfallNeeded = 6144ull * kMiB;
+    gMockMemoryShortfallAvailable = 3072ull * kMiB;
+    gFormatMemoryPairCalls = 0;
+
+    jobject res = Java_com_rawlab_android_engine_NativeHDRBridge_nativeProbe(
+        env.ptr(), nullptr, makeJString("/tmp/oom-hdr.jpg"));
+    auto ex = consumeException();
+    require(res == nullptr && ex.active &&
+            ex.className == "com/rawlab/android/engine/HDRProcessingException" &&
+            ex.status == SONY2FUJI_STATUS_OUT_OF_MEMORY &&
+            ex.unsupportedReason == SONY2FUJI_HDR_REASON_OUT_OF_MEMORY &&
+            ex.hasMemoryShortfall &&
+            ex.neededBytes == static_cast<jlong>(6144ull * kMiB) &&
+            ex.availableBytes == static_cast<jlong>(3072ull * kMiB) &&
+            ex.neededLabel == "6144 MiB" && ex.availableLabel == "3072 MiB" &&
+            gFormatMemoryPairCalls == 1,
+        "HDR OOM with shortfall must marshal formatted labels and byte counts via lutools");
+
+    gMockMemoryShortfallValid = false;
+    gFormatMemoryPairCalls = 0;
+    res = Java_com_rawlab_android_engine_NativeHDRBridge_nativeProbe(
+        env.ptr(), nullptr, makeJString("/tmp/oom-hdr-fallback.jpg"));
+    ex = consumeException();
+    require(res == nullptr && ex.active &&
+            ex.className == "com/rawlab/android/engine/HDRProcessingException" &&
+            ex.status == SONY2FUJI_STATUS_OUT_OF_MEMORY &&
+            ex.unsupportedReason == SONY2FUJI_HDR_REASON_OUT_OF_MEMORY &&
+            !ex.hasMemoryShortfall &&
+            ex.neededBytes == 0 && ex.availableBytes == 0 &&
+            ex.neededLabel.empty() && ex.availableLabel.empty() &&
+            gFormatMemoryPairCalls == 0,
+        "HDR OOM without shortfall must marshal fallback with empty labels");
+
+    gMockMemoryShortfallValid = true;
+    gMockFormatMemoryPairStatus = SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    gFormatMemoryPairCalls = 0;
+    res = Java_com_rawlab_android_engine_NativeHDRBridge_nativeProbe(
+        env.ptr(), nullptr, makeJString("/tmp/oom-hdr-format-fail.jpg"));
+    ex = consumeException();
+    require(res == nullptr && ex.active &&
+            ex.className == "com/rawlab/android/engine/HDRProcessingException" &&
+            ex.hasMemoryShortfall &&
+            ex.neededBytes == static_cast<jlong>(6144ull * kMiB) &&
+            ex.availableBytes == static_cast<jlong>(3072ull * kMiB) &&
+            ex.neededLabel.empty() && ex.availableLabel.empty() &&
+            gFormatMemoryPairCalls == 1,
+        "HDR OOM formatter failure must preserve byte counts with empty labels");
+
+    std::cout << "PASS: testHdrOomMemoryShortfallMarshalling" << std::endl;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_rawlab_android_format_NativeFileDetect_nativeDetectFile(
+    JNIEnv* env, jobject, jstring path, jstring hintName, jstring hintMime, jintArray outResult);
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_rawlab_android_format_NativeFileDetect_nativeDetectBytes(
+    JNIEnv* env, jobject, jbyteArray data, jint length, jstring hintName, jstring hintMime, jintArray outResult);
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_rawlab_android_format_NativeFileDetect_nativeDetectFd(
+    JNIEnv* env, jobject, jint fd, jstring hintName, jstring hintMime, jintArray outResult);
+
+void testFileDetectJniRoundTrip() {
+    LocalEnv localEnv;
+    JNIEnv* env = localEnv.ptr();
+    const auto tempDir = std::filesystem::temp_directory_path() / "rawlab_jni_file_detect_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const auto dngPath = tempDir / "10009876";
+    {
+        const size_t ifdOffset = 100000;
+        std::vector<uint8_t> bytes(ifdOffset + 18, 0);
+        bytes[0] = 'I'; bytes[1] = 'I'; bytes[2] = 42; bytes[3] = 0;
+        bytes[4] = static_cast<uint8_t>(ifdOffset & 0xffu);
+        bytes[5] = static_cast<uint8_t>((ifdOffset >> 8) & 0xffu);
+        bytes[6] = static_cast<uint8_t>((ifdOffset >> 16) & 0xffu);
+        bytes[7] = static_cast<uint8_t>((ifdOffset >> 24) & 0xffu);
+        bytes[ifdOffset + 0] = 1; bytes[ifdOffset + 1] = 0;
+        bytes[ifdOffset + 2] = 0x12; bytes[ifdOffset + 3] = 0xc6;
+        bytes[ifdOffset + 4] = 1; bytes[ifdOffset + 5] = 0;
+        bytes[ifdOffset + 6] = 4;
+        bytes[ifdOffset + 10] = 1; bytes[ifdOffset + 11] = 4;
+        std::ofstream out(dngPath, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    {
+        jintArray out = env->NewIntArray(2);
+        jstring p = env->NewStringUTF(dngPath.u8string().c_str());
+        jboolean ok = Java_com_rawlab_android_format_NativeFileDetect_nativeDetectFile(env, nullptr, p, nullptr, nullptr, out);
+        require(ok == JNI_TRUE, "nativeDetectFile succeeds on extensionless DNG");
+        jint res[2]{};
+        env->GetIntArrayRegion(out, 0, 2, res);
+        require(res[0] == SONY2FUJI_FILE_KIND_RAW && res[1] == SONY2FUJI_FILE_CONTAINER_DNG,
+                "nativeDetectFile classifies extensionless EOF-IFD0 DNG as RAW/DNG");
+    }
+
+    const auto jpegAsDngPath = tempDir / "transcoded.DNG";
+    {
+        const uint8_t jpg[] = {0xff, 0xd8, 0xff, 0xe0, 0, 16, 'J', 'F', 'I', 'F', 0, 1};
+        std::ofstream out(jpegAsDngPath, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(jpg), sizeof(jpg));
+    }
+    {
+        jintArray out = env->NewIntArray(2);
+        jstring p = env->NewStringUTF(jpegAsDngPath.u8string().c_str());
+        jstring name = env->NewStringUTF("transcoded.DNG");
+        jstring mime = env->NewStringUTF("image/x-adobe-dng");
+        jboolean ok = Java_com_rawlab_android_format_NativeFileDetect_nativeDetectFile(env, nullptr, p, name, mime, out);
+        require(ok == JNI_TRUE, "nativeDetectFile succeeds on JPEG named .DNG");
+        jint res[2]{};
+        env->GetIntArrayRegion(out, 0, 2, res);
+        require(res[0] == SONY2FUJI_FILE_KIND_RASTER && res[1] == SONY2FUJI_FILE_CONTAINER_JPEG,
+                "nativeDetectFile classifies JPEG named .DNG as RASTER/JPEG");
+    }
+
+    {
+        const uint8_t heif[] = {0, 0, 0, 20, 'f', 't', 'y', 'p', 'm', 's', 'f', '1', 0, 0, 0, 0, 'h', 'e', 'i', 'c'};
+        jbyteArray arr = env->NewByteArray(static_cast<jsize>(sizeof(heif)));
+        env->SetByteArrayRegion(arr, 0, static_cast<jsize>(sizeof(heif)), reinterpret_cast<const jbyte*>(heif));
+        jintArray out = env->NewIntArray(2);
+        jboolean ok = Java_com_rawlab_android_format_NativeFileDetect_nativeDetectBytes(
+            env, nullptr, arr, static_cast<jint>(sizeof(heif)), nullptr, nullptr, out);
+        require(ok == JNI_TRUE, "nativeDetectBytes succeeds on HEIF msf1");
+        jint res[2]{};
+        env->GetIntArrayRegion(out, 0, 2, res);
+        require(res[0] == SONY2FUJI_FILE_KIND_RASTER && res[1] == SONY2FUJI_FILE_CONTAINER_HEIF,
+                "nativeDetectBytes classifies HEIF msf1 as RASTER/HEIF");
+    }
+
+    {
+        const int fd = ::open(dngPath.c_str(), O_RDONLY);
+        require(fd >= 0, "open extensionless DNG fd");
+        require(::lseek(fd, 7, SEEK_SET) == 7, "seek fd to sentinel offset 7");
+        jintArray out = env->NewIntArray(2);
+        jstring name = env->NewStringUTF("disguised.tif");
+        jstring mime = env->NewStringUTF("image/tiff");
+        jboolean ok = Java_com_rawlab_android_format_NativeFileDetect_nativeDetectFd(
+            env, nullptr, static_cast<jint>(fd), name, mime, out);
+        require(ok == JNI_TRUE, "nativeDetectFd succeeds on EOF-IFD0 DNG");
+        jint res[2]{};
+        env->GetIntArrayRegion(out, 0, 2, res);
+        require(res[0] == SONY2FUJI_FILE_KIND_RAW && res[1] == SONY2FUJI_FILE_CONTAINER_DNG,
+                "nativeDetectFd classifies EOF-IFD0 DNG disguised as .tif as RAW/DNG");
+        require(::lseek(fd, 0, SEEK_CUR) == 7, "nativeDetectFd preserves caller fd offset via pread");
+        ::close(fd);
+    }
+    {
+        const auto cr2Path = tempDir / "canon_no_ext";
+        const uint8_t cr2[] = {'I', 'I', 42, 0, 16, 0, 0, 0, 'C', 'R', 2, 0, 0, 0, 0, 0};
+        {
+            std::ofstream out(cr2Path, std::ios::binary);
+            out.write(reinterpret_cast<const char*>(cr2), sizeof(cr2));
+        }
+        const int fd = ::open(cr2Path.c_str(), O_RDONLY);
+        require(fd >= 0, "open extensionless CR2 fd");
+        jintArray out = env->NewIntArray(2);
+        jboolean ok = Java_com_rawlab_android_format_NativeFileDetect_nativeDetectFd(
+            env, nullptr, static_cast<jint>(fd), nullptr, nullptr, out);
+        require(ok == JNI_TRUE, "nativeDetectFd succeeds on extensionless CR2");
+        jint res[2]{};
+        env->GetIntArrayRegion(out, 0, 2, res);
+        require(res[0] == SONY2FUJI_FILE_KIND_RAW && res[1] == SONY2FUJI_FILE_CONTAINER_RAW_TIFF,
+                "nativeDetectFd classifies extensionless CR2 as RAW/RAW_TIFF");
+        ::close(fd);
+    }
+
+    std::filesystem::remove_all(tempDir, ec);
+    std::cout << "PASS: testFileDetectJniRoundTrip" << std::endl;
+}
+
+void testAndroidMemoryHintJniRoundTrip() {
+    Java_com_rawlab_android_engine_NativeMemoryHintBridge_nativeClearMemoryHint(nullptr, nullptr);
+    require(!sony2fuji::currentAndroidMemoryHint().valid, "clear must reset Android memory hint");
+
+    Java_com_rawlab_android_engine_NativeMemoryHintBridge_nativeSetMemoryHint(
+        nullptr, nullptr, 1024LL * 1024 * 1024, 256LL * 1024 * 1024, 6LL * 1024 * 1024 * 1024, JNI_FALSE, 10);
+    auto h = sony2fuji::currentAndroidMemoryHint();
+    require(h.valid && h.availMemBytes == (1024ULL << 20) && h.thresholdBytes == (256ULL << 20) &&
+            h.totalMemBytes == (6ULL << 30) && !h.lowMemory && h.trimLevel == 10,
+        "nativeSetMemoryHint must populate sony2fuji::AndroidMemoryHint accurately");
+
+    Java_com_rawlab_android_engine_NativeMemoryHintBridge_nativeSetTrimLevel(nullptr, nullptr, 15);
+    h = sony2fuji::currentAndroidMemoryHint();
+    require(h.valid && h.trimLevel == 15, "nativeSetTrimLevel must update trimLevel");
+
+    Java_com_rawlab_android_engine_NativeMemoryHintBridge_nativeSetMemoryHint(
+        nullptr, nullptr, -100, -50, -1, JNI_TRUE, -5);
+    h = sony2fuji::currentAndroidMemoryHint();
+    require(h.valid && h.availMemBytes == 0 && h.thresholdBytes == 0 &&
+            h.totalMemBytes == 0 && h.lowMemory && h.trimLevel == 0,
+        "negative JNI inputs must clamp to 0 safely");
+
+    Java_com_rawlab_android_engine_NativeMemoryHintBridge_nativeClearMemoryHint(nullptr, nullptr);
+    require(!sony2fuji::currentAndroidMemoryHint().valid, "final clear must leave hint unset");
+    std::cout << "PASS: testAndroidMemoryHintJniRoundTrip" << std::endl;
+}
+
+}
 
 int main() {
     struct Case {
@@ -3853,6 +4090,9 @@ int main() {
         {"testHdrDisplayDirectBitmapAndRetain", testHdrDisplayDirectBitmapAndRetain},
         {"testParamsCommittedJniRoundTrip", testParamsCommittedJniRoundTrip},
         {"testSdrDisplayHardwareBufferAndConcurrencyJni", testSdrDisplayHardwareBufferAndConcurrencyJni},
+        {"testHdrOomMemoryShortfallMarshalling", testHdrOomMemoryShortfallMarshalling},
+        {"testFileDetectJniRoundTrip", testFileDetectJniRoundTrip},
+        {"testAndroidMemoryHintJniRoundTrip", testAndroidMemoryHintJniRoundTrip},
     };
     int failures = 0;
     for (const auto& c : cases) {

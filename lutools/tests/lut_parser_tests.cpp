@@ -187,7 +187,6 @@ void testSizeDomainAndRowCounts() {
     check(lut.loadFromData(makeIdentityCube(2, "DOMAIN_MAX 1 1 1\nDOMAIN_MAX 1 1 1\n")) == ErrorCode::ParseError,
           "Duplicate DOMAIN_MAX rejected as ParseError");
 
-    // Underflow (7 rows instead of 8) and overflow (9 rows instead of 8)
     const std::string sevenRows = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n";
     check(lut.loadFromData(sevenRows) == ErrorCode::ParseError, "Row count underflow rejected as ParseError");
     check(lut.loadFromData(makeIdentityCube(2) + "1 1 1\n") == ErrorCode::ParseError,
@@ -282,7 +281,7 @@ void test65CubeThroughputSanity() {
           std::abs(lut.getValue(64, 64, 64).b - 1.0f) < 1e-6f,
           "65^3 LUT midpoint and corner values are exact");
 }
-} // namespace
+}
 
 int main() {
     try {

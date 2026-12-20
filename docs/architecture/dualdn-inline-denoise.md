@@ -1,5 +1,7 @@
 # DualDn 在原照片编辑流程中的接入
 
+> **实现位置**：核心推理与桥接实现在 `lutools/src/backends/ai/`（`dualdn_*`、`scene_rgb_adapter.*`、`coreml_graph*`、`directml_device*`、`onnx_graph.*`、`raw_noise_estimate.cpp`），桌面外置模型目录清单见 [Shared/ai-models/catalog.json](../../Shared/ai-models/catalog.json)，模型导出与数值校验入口见 [lutools/tools/dualdn/README.md](../../lutools/tools/dualdn/README.md)。
+
 ## 目标与范围
 
 在原始 RAW 的编辑记录中启用 AI 降噪，原文件不变。用户手动触发一次全尺寸计算，
@@ -163,9 +165,8 @@ Windows 的原片摘要缓存同时使用文件身份和 RH oplock 变更通知�
 
 ## 交付边界
 
-模型权重、RAW 样片、校准原片、缓存、测量输出和本机路径不入库；可复现的导出工具、
-协议、回归测试及必要的标量配置可以入库。产品资源需保留上游来源和许可。
+模型权重、RAW 样片、校准原片、缓存、测量输出和本机路径不入库；可复现的导出工具、协议、回归测试及必要的标量配置随仓库维护。许可边界见 [许可与归属](../reference/licensing.md)。
 DualDn 转换模型保留上游 CC BY-NC 4.0；通用 RGB 的 Restormer 保留 Academic Public License（非商业）。两者不随 RawLab 项目代码改为 GPL。
-自模型外置化后，Apple Silicon Mac 与 Windows 正式发布包仅包含推理运行库（Mac 为 ONNX Runtime 1.23.2 / Core ML，Windows 为 ONNX Runtime DirectML 1.23.0 / DirectML 1.15.4）与 `ai-model-catalog.json`，**不再随安装包打包模型权重**；用户在需要使用 AI 降噪时手动触发一次应用内下载（从早期内置模型版本升级也需下载一次）。外置模型包保留作者与来源、原许可及模型转换说明；这不赋予模型商业使用权，也不授权上传发布包或签名。
+Apple Silicon Mac 与 Windows 正式发布包仅包含推理运行库（Mac 为 ONNX Runtime 1.23.2 / Core ML，Windows 为 ONNX Runtime DirectML 1.23.0 / DirectML 1.15.4）与 `ai-model-catalog.json`，**不再随安装包打包模型权重**；用户在需要使用 AI 降噪时手动触发一次应用内下载（`rawlab-ai-denoise-v2` 双模式：`Fast` Ansel + `Quality` DualDn/Restormer）。外置模型包保留作者与来源、原许可及模型转换说明；这不赋予模型商业使用权，也不授权上传发布包或签名。
 
-发布构建校验固定运行库版本与哈希，并在打包前硬性校验产物不含内置 `AI/DualDn` 且包含 `ai-model-catalog.json`；外置模型压缩包及其解包成员的 SHA-256 固定在 `Shared/ai-models/catalog.json` 中，下载后逐文件校验。非发布构建仍可按需传入本地模型目录随包复制供测试与 CI 使用。系统、硬件、首次计算耗时和包体积以实际发布产物的验收结果为准。
+发布构建校验固定运行库版本与哈希，并在打包前硬性校验产物不含内置模型权重且包含 `ai-model-catalog.json`；外置模型压缩包及其解包成员的 SHA-256 固定在 [Shared/ai-models/catalog.json](../../Shared/ai-models/catalog.json) 中，下载后逐文件校验。非发布构建仍可按需传入本地模型目录供测试与 CI 使用。

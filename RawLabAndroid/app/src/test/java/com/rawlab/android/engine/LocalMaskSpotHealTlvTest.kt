@@ -13,7 +13,7 @@ class LocalMaskSpotHealTlvTest {
         val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         bb.position(8)
         val count = bb.int
-        bb.int // payloadBytes
+        bb.int
         return List(count) {
             val tag = bb.short.toInt() and 0xFFFF
             val valueType = bb.get().toInt() and 0xFF
@@ -72,21 +72,19 @@ class LocalMaskSpotHealTlvTest {
         assertEquals(TlvValueType.BLOB.code, maskRec.valueType)
         assertEquals(0, maskRec.flags)
         val mbb = ByteBuffer.wrap(maskRec.payload).order(ByteOrder.LITTLE_ENDIAN)
-        assertEquals(1, mbb.int) // blobVersion = 1
-        assertEquals(1, mbb.int) // layerCount = 1
+        assertEquals(1, mbb.int)
+        assertEquals(1, mbb.int)
 
         val spotRec = fullRecords.first { it.tag == TlvTag.SPOT_HEAL }
         assertEquals(TlvValueType.BLOB.code, spotRec.valueType)
         val sbb = ByteBuffer.wrap(spotRec.payload).order(ByteOrder.LITTLE_ENDIAN)
-        assertEquals(1, sbb.int) // blobVersion = 1
-        assertEquals(1, sbb.int) // itemCount = 1
+        assertEquals(1, sbb.int)
+        assertEquals(1, sbb.int)
 
-        // Incremental add from empty emits ONLY schema_version + local_masks + spot_heal
         val addPatch = requireNotNull(ParamsBinaryTlv.encodeIncrementalPatch(empty, withV22))
         val addTags = parseRecords(addPatch).map { it.tag }.toSet()
         assertEquals(setOf(TlvTag.SCHEMA_VERSION, TlvTag.LOCAL_MASKS, TlvTag.SPOT_HEAL), addTags)
 
-        // Incremental reset back to empty emits IS_NULL records for local_masks and spot_heal
         val clearPatch = requireNotNull(ParamsBinaryTlv.encodeIncrementalPatch(withV22, empty))
         val clearRecords = parseRecords(clearPatch)
         val clearedMask = clearRecords.first { it.tag == TlvTag.LOCAL_MASKS }
@@ -134,18 +132,18 @@ class LocalMaskSpotHealTlvTest {
         val recs = parseRecords(ParamsBinaryTlv.encodeFullSnapshot(ParamsCanonicalState.fromSdr(autoSpot, isRaster = false)))
         val spotBlob = recs.first { it.tag == TlvTag.SPOT_HEAL }.payload
         val bb = ByteBuffer.wrap(spotBlob).order(ByteOrder.LITTLE_ENDIAN)
-        assertEquals(1, bb.int) // blob version
-        assertEquals(1, bb.int) // item count
+        assertEquals(1, bb.int)
+        assertEquals(1, bb.int)
         val idLen = bb.int
         bb.position(bb.position() + idLen)
-        bb.position(bb.position() + 4) // mode, shape, sourceMode, enabled
-        assertEquals(0.04f, bb.float, 1e-6f) // radius
-        assertEquals(50f, bb.float, 1e-6f) // feather
-        assertEquals(100f, bb.float, 1e-6f) // opacity
-        assertEquals(0.25f, bb.float, 1e-6f) // target.x
-        assertEquals(0.75f, bb.float, 1e-6f) // target.y
-        assertEquals(0.5f, bb.float, 1e-6f) // auto source.x == 0.5f
-        assertEquals(0.5f, bb.float, 1e-6f) // auto source.y == 0.5f
-        assertEquals(0, bb.int) // points count
+        bb.position(bb.position() + 4)
+        assertEquals(0.04f, bb.float, 1e-6f)
+        assertEquals(50f, bb.float, 1e-6f)
+        assertEquals(100f, bb.float, 1e-6f)
+        assertEquals(0.25f, bb.float, 1e-6f)
+        assertEquals(0.75f, bb.float, 1e-6f)
+        assertEquals(0.5f, bb.float, 1e-6f)
+        assertEquals(0.5f, bb.float, 1e-6f)
+        assertEquals(0, bb.int)
     }
 }

@@ -1,4 +1,3 @@
-"""Agent geometry reaches the shared FINAL renderer; fixtures stay read-only."""
 import argparse
 import copy
 import json
@@ -49,7 +48,7 @@ class GeometryCLI(unittest.TestCase):
 
     def test_identity_v1_and_v2_are_identical(self):
         baseline, size, _ = self.render()
-        self.assertEqual(size, (24, 32))  # tracked synthetic fixture is oriented by the core
+        self.assertEqual(size, (24, 32))
         original = baseline.read_bytes()
         self.document["schema_version"] = 1
         output, _, _ = self.render()
@@ -79,7 +78,6 @@ class GeometryCLI(unittest.TestCase):
             "quarter_turns": 1, "straighten_degrees": 30,
             "crop": {"x": .25, "y": .25, "width": .5, "height": .5},
         }
-        # Independent centered rectangle inequality on the 32x24 rotated canvas.
         cosine, sine = math.cos(math.radians(30)), math.sin(math.radians(30))
         scale = min(32 / (32 * cosine + 24 * sine), 24 / (32 * sine + 24 * cosine))
         canvas = (math.floor(32 * scale), math.floor(24 * scale))
@@ -115,7 +113,6 @@ class GeometryCLI(unittest.TestCase):
             "perspective": {"horizontal": .5, "vertical": -.5},
             "crop": {"x": .25, "y": .25, "width": .5, "height": .5},
         }
-        # The two-axis perspective limit keeps 1/(1+.125+.125) of 32x24.
         canvas = (math.floor(32 / 1.25), math.floor(24 / 1.25))
         expected = tuple(math.ceil(n * .75) - math.floor(n * .25) for n in canvas)
         _, size, _ = self.render()

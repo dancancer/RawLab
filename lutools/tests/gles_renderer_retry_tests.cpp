@@ -2,10 +2,10 @@
 #include "gles_spirv_vm.h"
 #include "gles_test_hooks.h"
 
-#include "core/analog_internal.h"
-#include "core/processing_cancellation.h"
-#include "gpu/compute_denoise.h"
-#include "gpu/gles_photo.h"
+#include "domain/recipe/analog_internal.h"
+#include "base/processing_cancellation.h"
+#include "backends/gpu/common/compute_denoise.h"
+#include "backends/gpu/gles/gles_photo.h"
 #include "sony2fuji/lut_parser.h"
 
 #include <chrono>
@@ -101,7 +101,6 @@ void photoTransientGlErrorPreservesContext() {
     const size_t createdBefore = rawlabtest::glesVmStats().createContextCalls;
     const size_t destroyedBefore = rawlabtest::glesVmStats().destroyContextCalls;
 
-    // 瞬态 GL_OUT_OF_MEMORY 不应销毁健康 EGL 上下文，也不应触发重建退避。
     rawlabtest::glesVmConfig().injectNextGlError = GL_OUT_OF_MEMORY;
     require(!renderPhoto(renderer, output), "injected GL_OUT_OF_MEMORY must fail the render");
     require(rawlabtest::glesVmStats().destroyContextCalls == destroyedBefore,
@@ -111,7 +110,6 @@ void photoTransientGlErrorPreservesContext() {
     require(rawlabtest::glesVmStats().createContextCalls == createdBefore,
         "transient GL_OUT_OF_MEMORY triggered unnecessary context rebuild");
 
-    // 取消同样不应销毁健康设备或进入退避。
     try {
         ProcessingCancellationScope scope({[](void*) -> int32_t { return 1; }, nullptr});
         renderPhoto(renderer, output);
@@ -160,7 +158,6 @@ void filterTransientErrorAndContextLoss() {
     const size_t createdBefore = rawlabtest::glesVmStats().createContextCalls;
     const size_t destroyedBefore = rawlabtest::glesVmStats().destroyContextCalls;
 
-    // 瞬态 GL_OUT_OF_MEMORY 不应销毁共享滤镜上下文。
     rawlabtest::glesVmConfig().injectNextGlError = GL_OUT_OF_MEMORY;
     require(!gpuDetailFilter(input, .2f, 0.f), "injected GL_OUT_OF_MEMORY must fail filter");
     require(rawlabtest::glesVmStats().destroyContextCalls == destroyedBefore,
@@ -170,7 +167,6 @@ void filterTransientErrorAndContextLoss() {
     require(rawlabtest::glesVmStats().createContextCalls == createdBefore,
         "transient GL_OUT_OF_MEMORY rebuilt healthy GLES filter context");
 
-    // 不可恢复 EGL_CONTEXT_LOST 应销毁上下文并进入指数退避。
     rawlabtest::glesVmConfig().injectNextMakeCurrentError = EGL_CONTEXT_LOST;
     require(!gpuDetailFilter(input, .2f, 0.f), "EGL_CONTEXT_LOST must fail filter");
     require(rawlabtest::glesVmStats().destroyContextCalls == destroyedBefore + 1,
@@ -194,7 +190,6 @@ void photoResizeOomAndLutOomResetState() {
     require(renderPhotoSize(renderer, 17, 19, output), "initial 17x19 render must succeed");
     const size_t destroysBefore = rawlabtest::glesVmStats().destroyContextCalls;
 
-    // 17x19 -> 33x35 glBufferData OOM 后，capacities[index] 必须归零，否则后续 17x19 误以为缓冲仍有效。
     rawlabtest::glesVmConfig().failNextBufferDataOom = true;
     require(!renderPhotoSize(renderer, 33, 35, output), "33x35 glBufferData OOM must fail");
     require(rawlabtest::glesVmStats().destroyContextCalls == destroysBefore,
@@ -205,7 +200,6 @@ void photoResizeOomAndLutOomResetState() {
     require(rawlabtest::glesVmStats().destroyContextCalls == destroysBefore,
         "17x19 recovery after OOM must not destroy context");
 
-    // 已缓存 A 后切 B，失败的上传会破坏共用纹理；回到 A 也必须重传。
     auto lutA = makeSimpleLut();
     auto lutB = makeSimpleLut(.6f);
     require(renderPhotoSize(renderer, 17, 19, output, lutA), "initial LUT A upload must succeed");
@@ -241,7 +235,6 @@ void photoStickyErrorsAreDrainedAfterNonGlExceptions() {
     const size_t destroysBefore = rawlabtest::glesVmStats().destroyContextCalls;
     const size_t createsBefore = rawlabtest::glesVmStats().createContextCalls;
 
-    // VM 的 lastError 是尚未被 glGetError 消费的粘滞错误；取消先于 upload 的 checkGL 抛出。
     rawlabtest::detail::state().lastError = GL_OUT_OF_MEMORY;
     bool cancelled = false;
     try {
@@ -253,7 +246,6 @@ void photoStickyErrorsAreDrainedAfterNonGlExceptions() {
     require(cancelled, "sticky-error fixture must reach ProcessingCancelled catch");
     require(renderPhoto(renderer, output), "healthy frame after cancellation must not inherit sticky GL error");
 
-    // 尺寸检查先于 glTexImage3D/checkGL，覆盖普通异常 catch 的排空路径。
     rawlabtest::detail::state().lastError = GL_OUT_OF_MEMORY;
     require(!renderPhotoSize(renderer, 17, 19, output, makeSimpleLut()),
         "LUT exceeding device texture limit must fail");
@@ -272,7 +264,6 @@ void readbackMapUnmapErrorsAndStickyDrain() {
     require(renderPhoto(renderer, output), "initial render must succeed");
     const size_t destroysBefore = rawlabtest::glesVmStats().destroyContextCalls;
 
-    // glMapBufferRange 失败且 GL 错误为 GL_CONTEXT_LOST 时，必须识别为设备丢失并销毁上下文。
     rawlabtest::glesVmConfig().failNextMapBufferError = GL_CONTEXT_LOST;
     require(!renderPhoto(renderer, output), "glMapBufferRange GL_CONTEXT_LOST must fail");
     require(rawlabtest::glesVmStats().destroyContextCalls == destroysBefore + 1,
@@ -282,7 +273,6 @@ void readbackMapUnmapErrorsAndStickyDrain() {
     gles_test::now += std::chrono::milliseconds(100);
     require(renderPhoto(renderer, output), "recovered after map GL_CONTEXT_LOST cooldown");
 
-    // glUnmapBuffer 失败但为瞬态 GL_OUT_OF_MEMORY 时，保留上下文并排空粘滞错误，下一次应健康成功。
     const size_t destroysMid = rawlabtest::glesVmStats().destroyContextCalls;
     rawlabtest::glesVmConfig().failNextUnmapBufferError = GL_OUT_OF_MEMORY;
     require(!renderPhoto(renderer, output), "glUnmapBuffer OOM must fail");
@@ -290,7 +280,6 @@ void readbackMapUnmapErrorsAndStickyDrain() {
         "transient glUnmapBuffer OOM must preserve context");
     require(renderPhoto(renderer, output), "healthy render after glUnmapBuffer OOM must succeed");
 
-    // gles_denoise 同理：glMapBufferRange GL_CONTEXT_LOST 销毁并退避，glUnmapBuffer OOM 保留并恢复。
     ImageData filterImg(17, 19);
     for (auto& p : filterImg.pixels) p = RGB(.3f, .4f, .5f);
     require(gpuDetailFilter(filterImg, .2f, 0.f), "initial filter must succeed");
@@ -373,8 +362,6 @@ void glesProbeTrim(void* ctx) {
     ++static_cast<GlesReleaseProbe*>(ctx)->trimCalls;
 }
 
-// 会话销毁时只让引擎释放绑在本会话 EGLContext 上的对象（此时该上下文仍是当前上下文），
-// 不能调用进程级 trim 清掉其他会话的缓存。
 void photoTeardownReleasesOwnContextOnly() {
     rawlabtest::resetGlesVmState();
     rawlabtest::glesVmConfig() = {};
@@ -410,7 +397,7 @@ void photoTeardownReleasesOwnContextOnly() {
     require(probe.trimCalls == 0, "session teardown no longer trims the whole engine");
 }
 
-} // namespace
+}
 
 int main() {
     try {

@@ -4,6 +4,7 @@ import android.content.ComponentCallbacks2
 import com.rawlab.android.editor.AdjustmentGroup
 import com.rawlab.android.editor.EditorDocumentSession
 import com.rawlab.android.editor.EditorSessionEvent
+import com.rawlab.android.editor.EditorState
 import com.rawlab.android.editor.Operation
 import com.rawlab.android.editor.canvas.DetailTileKey
 import com.rawlab.android.editor.canvas.DetailTileSpec
@@ -50,18 +51,20 @@ internal class ViewportRenderEngine(
 
     private val detailRevisions = HashSet<Long>()
     private var detailDebounceJob: Job? = null
+    private var inFlightHdrDetailRequest: ViewportRoiRequest? = null
+    private var scheduledHdrDetailRequest: ViewportRoiRequest? = null
     private var lastNativeSize: Pair<Int, Int>? = null
 
     internal val queue = RenderQueue<Work, WorkResult>(
         session.dependencies.renderGateway::perform,
         { revision, result ->
-            // 结果持有临时输入；即使 ViewModel scope 已取消，也要在主线程完成移交或释放。
             session.dependencies.mainDelivery {
                 session.emit(EditorSessionEvent.RenderResultReceived(revision, result))
                 val isDetail = detailRevisions.remove(revision)
                 if (isDetail) {
                     if (revision == currentRevision) {
                         inFlightDetailTileKey = null
+                        inFlightHdrDetailRequest = null
                         if (!session.disposed && result.isSuccess) {
                             onPreviewAccepted(result)
                         }
@@ -107,10 +110,12 @@ internal class ViewportRenderEngine(
         val submitted = queue.submit(work)
         if (work is Work.DetailPreview) {
             inFlightDetailTileKey = work.tileKey
+            inFlightHdrDetailRequest = if (work.tileKey == null) work.roi else null
             detailRevisions.add(submitted)
             detailRevisions.removeAll { it < submitted - 32 }
         } else {
             inFlightDetailTileKey = null
+            inFlightHdrDetailRequest = null
         }
         if (!continuesInteraction && work !is Work.DetailPreview) {
             progressivePreviewFloor = submitted
@@ -217,28 +222,60 @@ internal class ViewportRenderEngine(
             }
             return
         }
-        scheduleDetailIfNeeded()
+        if (inFlightHdrDetailRequest == request && currentRevision in detailRevisions) {
+            return
+        }
+        if (detailDebounceJob?.isActive == true && scheduledDetailTileKey == null && scheduledHdrDetailRequest == request) {
+            return
+        }
+        scheduleDetailWork(request, tileSpec = null, delayMs = detailDebounceDelayMs)
     }
 
     fun scheduleDetailIfNeeded() {
         val request = lastDetailRequest ?: return
-        if (session.disposed) return
         val current = session.mutable.value
-        val preview = current.preview
-        if (preview != null && preview.hdr == null) {
+        if (!canScheduleDetail(current)) return
+        val preview = current.preview ?: return
+        if (preview.hdr == null) {
             tileCache.syncRevision(session.sourceRevision, session.editRevision)
-            val plan = planDetailTiles(request, preview)
-            if (plan.desired.isNotEmpty()) {
-                val firstMissing = plan.desired.firstOrNull { tileNeedsRender(it.key) } ?: return
-                scheduleDetailWork(request, firstMissing, detailDebounceDelayMs)
+            if (tilePlanner.pyramidLevel(request.zoomScale, request.baseScale) == null) {
+                cancelPendingDetailDebounce()
                 return
             }
+            val plan = planDetailTiles(request, preview)
+            if (plan.desired.isNotEmpty()) {
+                val missing = plan.desired.filter { tileNeedsRender(it.key) }
+                if (missing.isEmpty()) return
+                val missingKeys = missing.mapTo(HashSet(missing.size)) { it.key }
+                if (inFlightDetailTileKey != null && inFlightDetailTileKey in missingKeys) return
+                val nextSpec = missing.first()
+                if (detailDebounceJob?.isActive == true && scheduledDetailTileKey == nextSpec.key) return
+                scheduleDetailWork(request, nextSpec, detailDebounceDelayMs)
+                return
+            }
+            return
         }
+        tileCache.syncRevision(session.sourceRevision, session.editRevision)
+        val edgeLimit = minOf(1280, request.maxOutputLongEdge)
+        if (tileCache.hasHdrCoverage(
+                session.sourceRevision,
+                session.editRevision,
+                request.visibleRect,
+                request.zoomScale,
+                edgeLimit,
+                tilePlanner,
+            )
+        ) {
+            return
+        }
+        if (inFlightHdrDetailRequest == request && currentRevision in detailRevisions) return
+        if (detailDebounceJob?.isActive == true && scheduledDetailTileKey == null && scheduledHdrDetailRequest == request) return
         scheduleDetailWork(request, tileSpec = null, delayMs = detailDebounceDelayMs)
     }
 
     fun handleDetailAccepted(value: WorkResult.DetailPreview) {
         inFlightDetailTileKey = null
+        inFlightHdrDetailRequest = null
         val overlay = value.overlay ?: return
         val req = value.request
         if (req.sourceRevision != session.sourceRevision || req.editRevision != session.editRevision) return
@@ -299,6 +336,7 @@ internal class ViewportRenderEngine(
     private fun clearDetailState(keepRequest: Boolean = false) {
         cancelPendingDetailDebounce()
         inFlightDetailTileKey = null
+        inFlightHdrDetailRequest = null
         if (!keepRequest) {
             lastDetailRequest = null
             detailActive = false
@@ -319,6 +357,7 @@ internal class ViewportRenderEngine(
         detailDebounceJob?.cancel()
         detailDebounceJob = null
         scheduledDetailTileKey = null
+        scheduledHdrDetailRequest = null
     }
 
     private fun planDetailTiles(request: ViewportRoiRequest, preview: PreviewPair): DetailTilePlan {
@@ -384,6 +423,19 @@ internal class ViewportRenderEngine(
         return true
     }
 
+    private fun canScheduleDetail(current: EditorState): Boolean =
+        !session.disposed &&
+            session.editorActive &&
+            current.photo != null &&
+            current.preview != null &&
+            current.controlsEnabled &&
+            current.exact &&
+            !current.rendering &&
+            !current.previewResizePending &&
+            current.operation == Operation.NONE &&
+            current.draft?.group != AdjustmentGroup.GEOMETRY &&
+            !session.actions.isEyedropperWaiting()
+
     private fun scheduleDetailWork(
         request: ViewportRoiRequest,
         tileSpec: DetailTileSpec?,
@@ -392,21 +444,16 @@ internal class ViewportRenderEngine(
         if (session.disposed) return
         detailDebounceJob?.cancel()
         scheduledDetailTileKey = tileSpec?.key
+        scheduledHdrDetailRequest = if (tileSpec == null) request else null
         detailDebounceJob = session.scope.launch {
             if (delayMs > 0L) delay(delayMs)
             detailDebounceJob = null
             scheduledDetailTileKey = null
-            if (session.disposed) return@launch
+            scheduledHdrDetailRequest = null
             val current = session.mutable.value
+            if (!canScheduleDetail(current)) return@launch
             val photo = current.photo ?: return@launch
             val preview = current.preview ?: return@launch
-            if (!current.controlsEnabled || !current.exact || current.rendering ||
-                current.previewResizePending || current.operation != Operation.NONE ||
-                current.draft?.group == AdjustmentGroup.GEOMETRY ||
-                session.actions.isEyedropperWaiting()
-            ) {
-                return@launch
-            }
             val effectiveRoi = if (tileSpec != null) {
                 request.copy(
                     visibleRect = tileSpec.rect,

@@ -42,7 +42,6 @@ internal class ViewportTileCache(
     }
 
     fun touch(orderedSpecs: List<DetailTileSpec>) {
-        // 逆序访问以保证中心可见瓦片留在 LRU 尾部（最后被淘汰）。
         for (spec in orderedSpecs.asReversed()) {
             val key = spec.key
             if (tiles.containsKey(key)) {

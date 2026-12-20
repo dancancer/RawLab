@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Open-source compliance & clean-engine guards for RawLab Analog."""
 
 from __future__ import annotations
 
@@ -36,10 +35,6 @@ FORBIDDEN_TEXT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("fispec", re.compile(r"\bfispec\b", re.IGNORECASE)),
 )
 
-# Files/prefixes intentionally excluded from text token scanning:
-# - Historical design records under docs/design/
-# - The open-source guard tests themselves and film-data provenance deny-list
-# - RawLabMac's regression test that feeds fake legacy env vars to confirm build.sh ignores them
 SKIP_DIR_PARTS = {
     ".git",
     ".cache",
@@ -92,7 +87,6 @@ PACKAGING_FILES = (
     "RawLabAndroid/app/build.gradle.kts",
 )
 
-# Tokens explicitly permitted as negative-assertion constants/checks inside specific CI files
 EXEMPT_TEXT_PATHS = {
     "scripts/ci/test_analog_open_source.py",
     "scripts/ci/test_a6_license_audit.py",
@@ -101,7 +95,6 @@ EXEMPT_TEXT_PATHS = {
     "tools/film-data/tests/test_engine_constants.py",
 }
 
-# Files that document the clean-room exclusion list or verify old env vars are ignored
 EXEMPT_LEGACY_ENV_PATHS = {
     "RawLabMac/tests/test_build_environment.py": {
         "RAWLAB_ANALOG_DIR",
@@ -136,7 +129,6 @@ def scan_analog_open_source(repo_root: Path, *, require_a6_audit: bool = True) -
 
     for dirpath, dirnames, filenames in os.walk(repo_root):
         dir_rel = Path(dirpath).relative_to(repo_root)
-        # Check AnalogAssets before pruning; only Shared/AnalogAssets is permitted (subject to A6 audit).
         for d in dirnames:
             if d == "AnalogAssets":
                 rel_d = (dir_rel / d).as_posix() if dir_rel != Path(".") else d
@@ -146,7 +138,6 @@ def scan_analog_open_source(repo_root: Path, *, require_a6_audit: bool = True) -
             d for d in dirnames
             if not _should_skip_dir_name(d)
         )
-        # Skip historical docs/design/
         if dir_rel == Path("docs"):
             dirnames[:] = [d for d in dirnames if d != "design"]
 
@@ -234,7 +225,6 @@ def test_scanner_catches_binary_assets_hashes_and_forbidden_symbols() -> None:
         assert any("RAWLAB_ANALOG_CAP_PRO" in e for e in errs), errs
         assert any("RAWLAB_ANALOG_ASSETS_DIR" in e for e in errs), errs
 
-    # Verify gated A6 provenance check rejects unverified Shared/AnalogAssets while accepting clean A6 tree
     with tempfile.TemporaryDirectory() as tmp2:
         root2 = Path(tmp2)
         (root2 / "lutools").mkdir()

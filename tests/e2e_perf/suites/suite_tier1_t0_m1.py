@@ -75,9 +75,6 @@ def _run_mac_script_cached(client_runners, e2e_config, script_name: str, work_di
             os.environ["RAWLAB_SWIFTPM_CACHE"] = prev
 
 
-# ============================================================================
-# F01: basicToneFieldCache_ Decoupling (T1-F01-01 .. T1-F01-05)
-# ============================================================================
 
 
 @pytest.mark.tier1
@@ -190,10 +187,6 @@ def test_t1_f01_03(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     ev_off_res = cabi_driver.run_json_payload("drag-loop", ev_off_payload, e2e_tmp)
     assert ev_off_res.ok, ev_off_res.data
 
-    # CPU highlights sweep measures CPU render reference latency (since M3 F10 moved
-    # BasicToneV3Field onto Metal GPU, comparing Metal EV drag against Metal highlights
-    # sweeps both on GPU; compare Metal EV drag against CPU render + verify exact
-    # basicToneFieldBuildCount() == 1 decoupling via basic_tone_field_cache CTest).
     rebuild_off_payload = {
         "input_path": str(arw),
         "gpu": "off",
@@ -308,7 +301,6 @@ def test_t1_f01_05(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) 
     m1, _ = oracle.compute_mean_and_rms_rgb8(b1)
     assert sum(m1) > sum(m0)
 
-    # Also verify bypassing basicToneFieldCache_ after a non-zero highlights/shadows warmup matches fresh renders bit-for-bit.
     dummy = e2e_tmp / "dummy.png"
     payload = {
         "input_path": str(dng),
@@ -330,9 +322,6 @@ def test_t1_f01_05(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) 
     assert res.data["max_diff_vs_ref"] == 0
 
 
-# ============================================================================
-# F02: Android HDR Direct Native Output (T1-F02-01 .. T1-F02-05)
-# ============================================================================
 
 
 @pytest.mark.tier1
@@ -342,7 +331,6 @@ def test_t1_f02_01(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     import struct
 
     golden = json.loads(e2e_config.shared_fixture("hdr-display-goldens-v1.json").read_text(encoding="utf-8"))
-    # Flag constants from sony2fuji_hdr.h: SDR=1, FALSE_COLOR=2, P3=4, CLAMP_SDR=8
     flag_sdr = 1
     flag_false_color = 2
     flag_p3 = 4
@@ -444,7 +432,6 @@ def test_t1_f02_04(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     ref_res = cabi_driver.run("hdr-render", ["--input", str(hdr_jpg), "--gpu", "off"])
     assert ref_res.ok, ref_res.data
 
-    # Also verify band-wise sony2fuji_hdr_display_into reference execution
     disp_payload = {
         "width": 2,
         "height": 1,
@@ -516,9 +503,6 @@ def test_t1_f02_05(e2e_config, cabi_driver, client_runners, phase) -> None:
     )
 
 
-# ============================================================================
-# F03: Mac Conditional Clipping Mask (T1-F03-01 .. T1-F03-05)
-# ============================================================================
 
 
 @pytest.mark.tier1
@@ -627,9 +611,6 @@ def test_t1_f03_05(e2e_config, client_runners, e2e_tmp, phase) -> None:
     assert res.ok, f"histogram.sh failed:\n{res.stdout}\n{res.stderr}"
 
 
-# ============================================================================
-# F04: Desktop/CLI GpuMode::Auto & MCP Session Reuse (T1-F04-01 .. T1-F04-05)
-# ============================================================================
 
 
 @pytest.mark.tier1

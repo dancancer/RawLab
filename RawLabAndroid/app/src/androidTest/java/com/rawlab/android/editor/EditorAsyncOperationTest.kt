@@ -251,7 +251,6 @@ class EditorAsyncOperationTest {
             assertEquals(EditSaveState.SAVED, model.state.value.saveState)
             main { model.closeAdjustmentOperation() }
             release.countDown(); blocker.join(5000)
-            // Drain the queue that owns preparation, then the UI callbacks.
             val preparation = model.adjustmentPreparationQueue
             val drained = CountDownLatch(1); preparation.submit({}) { drained.countDown() }
             assertTrue(drained.await(10, TimeUnit.SECONDS)); main {}

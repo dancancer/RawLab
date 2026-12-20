@@ -14,7 +14,6 @@ import com.rawlab.android.settings.*
 import java.io.File
 import java.util.concurrent.CancellationException
 
-/** HDR 统一批量只读目标记录，转换结果归任务所有，不改变来源或目标的编辑模式。 */
 internal class BatchHDRPreparation(
     private val source: BatchSourceSnapshot,
     private val readRecord: (PhotoIdentity, Boolean) -> PhotoEditState,

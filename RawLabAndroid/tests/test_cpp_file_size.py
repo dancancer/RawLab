@@ -1,9 +1,3 @@
-"""Android JNI C++ sources stay below 800 lines.
-
-Large JNI files mixed protocol, focus and rendering bindings and drew merge conflicts between
-otherwise independent changes (jni_camera.cpp reached 1,098 lines before it was split into
-protocol and focus units). Split by responsibility instead of raising the limit.
-"""
 from pathlib import Path
 import tempfile
 import unittest

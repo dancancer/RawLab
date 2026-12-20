@@ -2,6 +2,7 @@
 #include "native_gpu_test_support.h"
 #include <cassert>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
@@ -87,7 +88,81 @@ void expectFallback(sony2fuji_session* session, const sony2fuji_request& req,
     assert(sony2fuji_session_get_gpu_fallback_reason(session) == expectedForceReason);
 }
 
-} // namespace
+sony2fuji_gpu_execution_report_v1 executionReport(const sony2fuji_session* session) {
+    sony2fuji_gpu_execution_report_v1 report{};
+    report.version = SONY2FUJI_GPU_EXECUTION_REPORT_V1_VERSION;
+    report.struct_size = sizeof(report);
+    report.reserved = 0xDEADBEEFu;
+    assert(sony2fuji_session_get_gpu_execution_report(session, &report) == SONY2FUJI_STATUS_OK);
+    assert(report.version == SONY2FUJI_GPU_EXECUTION_REPORT_V1_VERSION && report.struct_size == sizeof(report));
+    assert(report.reserved == 0u);
+    return report;
+}
+
+void assertNotPlanned(const sony2fuji_gpu_execution_report_v1& report) {
+    assert(report.tier == SONY2FUJI_GPU_TIER_NOT_PLANNED && report.planned_tier == SONY2FUJI_GPU_TIER_NOT_PLANNED);
+    assert(report.retries == 0 && report.band_height == 0 && report.halo_rows == 0 && report.work_width == 0 &&
+           report.planned_peak_bytes == 0 && report.budget_bytes == 0);
+}
+
+#if defined(SONY2FUJI_ENABLE_D3D11)
+void setDeviceOomTiers(const char* value) {
+#if defined(_WIN32)
+    _putenv_s("SONY2FUJI_SIMULATED_DEVICE_OOM_TIERS", value);
+#else
+    if (*value) setenv("SONY2FUJI_SIMULATED_DEVICE_OOM_TIERS", value, 1);
+    else unsetenv("SONY2FUJI_SIMULATED_DEVICE_OOM_TIERS");
+#endif
+}
+
+sony2fuji_status processWithMode(sony2fuji_session* session, const sony2fuji_request& req, sony2fuji_gpu_mode mode) {
+    setGpuMode(session, mode);
+    sony2fuji_buffer out{};
+    const auto status = sony2fuji_process(session, &req, &out);
+    sony2fuji_release_buffer(&out);
+    return status;
+}
+
+void deviceOomStepDown(sony2fuji_session* session, const sony2fuji_request& req) {
+    setDeviceOomTiers("0");
+    assert(processWithMode(session, req, SONY2FUJI_GPU_FORCE) == SONY2FUJI_STATUS_OK);
+    assert(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_D3D11);
+    auto report = executionReport(session);
+    assert(report.tier == SONY2FUJI_GPU_TIER_PARTIAL_RESIDENT && report.planned_tier == SONY2FUJI_GPU_TIER_RESIDENT);
+    assert(report.retries == 1 && report.band_height > 0);
+
+    setDeviceOomTiers("01");
+    assert(processWithMode(session, req, SONY2FUJI_GPU_FORCE) == SONY2FUJI_STATUS_OK);
+    assert(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_D3D11);
+    assert(sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_NONE);
+    report = executionReport(session);
+    assert(report.tier == SONY2FUJI_GPU_TIER_BANDED && report.planned_tier == SONY2FUJI_GPU_TIER_RESIDENT);
+    assert(report.retries == 2 && report.band_height > 0);
+
+    setDeviceOomTiers("012");
+    assert(processWithMode(session, req, SONY2FUJI_GPU_FORCE) == SONY2FUJI_STATUS_UNSUPPORTED);
+    assert(sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_FORCE_GPU);
+    assert(sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_VRAM_BUDGET);
+    report = executionReport(session);
+    assert(report.tier == SONY2FUJI_GPU_TIER_CPU && report.planned_tier == SONY2FUJI_GPU_TIER_RESIDENT);
+    assert(report.retries == 2 && report.band_height == 0);
+
+    assert(processWithMode(session, req, SONY2FUJI_GPU_AUTO) == SONY2FUJI_STATUS_OK);
+    assert(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_CPU);
+    assert(sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_VRAM_BUDGET);
+    assert(sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_NONE);
+    report = executionReport(session);
+    assert(report.tier == SONY2FUJI_GPU_TIER_CPU && report.retries == 2);
+
+    setDeviceOomTiers("");
+    assert(processWithMode(session, req, SONY2FUJI_GPU_FORCE) == SONY2FUJI_STATUS_OK);
+    assert(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_D3D11);
+    report = executionReport(session);
+    assert(report.tier == SONY2FUJI_GPU_TIER_RESIDENT && report.retries == 0);
+}
+#endif
+
+}
 
 int main() {
     assert(sony2fuji_session_get_gpu_fallback_reason(nullptr) == SONY2FUJI_GPU_FALLBACK_NONE);
@@ -106,7 +181,6 @@ int main() {
     const auto bufferReq = makeBufferRequest(pixels, 16, 16, SONY2FUJI_INPUT_BUFFER);
     const auto displayReq = makeBufferRequest(pixels, 16, 16, SONY2FUJI_INPUT_DISPLAY_BUFFER);
 
-    // 1. Display buffer (JPEG/PNG/HEIC/TIFF) runs on GPU when a native backend is available.
 #if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
     {
         setGpuMode(session, SONY2FUJI_GPU_AUTO);
@@ -135,7 +209,6 @@ int main() {
                    "display_input_no_backend");
 #endif
 
-    // 2. BasicV3 tone controls run on GPU when a native backend is available.
     resetAllSessionControls(session);
     {
         sony2fuji_tone_controls_config tc{SONY2FUJI_TONE_CONTROLS_CONFIG_VERSION, sizeof(tc), 0.4f, 0.f, 0.f};
@@ -160,7 +233,6 @@ int main() {
                    reason == SONY2FUJI_GPU_FALLBACK_COOLDOWN);
         }
 #else
-        // 无 GPU 后端时 BasicV3 控件把整条链留在 CPU，回退原因报告具体算子而不是 GPU_DISABLED。
         expectFallback(session, bufferReq,
                        SONY2FUJI_GPU_FALLBACK_BASIC_V3_CONTROLS,
                        SONY2FUJI_GPU_FALLBACK_BASIC_V3_CONTROLS,
@@ -168,7 +240,6 @@ int main() {
 #endif
     }
 
-    // 3. Atmosphere (clarity/dehaze) runs on GPU when a native backend is available.
     resetAllSessionControls(session);
     {
         sony2fuji_atmosphere_config atmo{SONY2FUJI_ATMOSPHERE_CONFIG_VERSION, sizeof(atmo), 0.4f, 0.f};
@@ -200,7 +271,6 @@ int main() {
 #endif
     }
 
-    // 4. GPU-supported channel curves run on native GPU; precision-limited channel curve falls back with CURVES.
     resetAllSessionControls(session);
     {
         sony2fuji_tone_curve_set_config curves{};
@@ -238,7 +308,6 @@ int main() {
                        "curves");
     }
 
-    // 5. C5 wavelet denoise: runs on GPU when native GPU is available; no-GPU build rejects Force with C5_WAVELET.
     resetAllSessionControls(session);
     {
         sony2fuji_wavelet_denoise_config wavelet{};
@@ -284,7 +353,6 @@ int main() {
 #endif
     }
 
-    // 6. Active geometry: Metal/D3D11/GLES support non-ROI geometry on Force GPU; no-GPU rejects with GEOMETRY.
     resetAllSessionControls(session);
     {
         sony2fuji_geometry_config geom{};
@@ -320,7 +388,6 @@ int main() {
 #endif
     }
 
-    // 7. Resetting back to GPU-capable controls clears Force GPU / fallback state.
     resetAllSessionControls(session);
     setGpuMode(session, SONY2FUJI_GPU_AUTO);
     {
@@ -341,7 +408,6 @@ int main() {
         }
     }
 
-    // 8. Non-GPU control diagnostics survive an HSL probe without clearing or leaking errors.
     resetAllSessionControls(session);
     {
         sony2fuji_tone_curve_set_config curves{};
@@ -370,6 +436,50 @@ int main() {
         sony2fuji_hsl_probe_destroy(probe);
         assert(sony2fuji_session_get_gpu_fallback_reason(session) == SONY2FUJI_GPU_FALLBACK_CURVES);
         assert(sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_NONE);
+    }
+
+    {
+        static_assert(SONY2FUJI_GPU_FALLBACK_VRAM_BUDGET == 15, "fallback reason 15 is VRAM budget");
+        sony2fuji_gpu_execution_report_v1 report{};
+        report.version = SONY2FUJI_GPU_EXECUTION_REPORT_V1_VERSION;
+        report.struct_size = sizeof(report);
+        assert(sony2fuji_session_get_gpu_execution_report(nullptr, &report) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+        assert(sony2fuji_session_get_gpu_execution_report(session, nullptr) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+        report.struct_size = sizeof(report) - 1u;
+        assert(sony2fuji_session_get_gpu_execution_report(session, &report) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+        report.struct_size = sizeof(report);
+        report.version = SONY2FUJI_GPU_EXECUTION_REPORT_V1_VERSION + 1u;
+        assert(sony2fuji_session_get_gpu_execution_report(session, &report) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
+
+        assertNotPlanned(executionReport(session));
+        resetAllSessionControls(session);
+        setGpuMode(session, SONY2FUJI_GPU_OFF);
+        sony2fuji_buffer out{};
+        assert(sony2fuji_process(session, &bufferReq, &out) == SONY2FUJI_STATUS_OK);
+        sony2fuji_release_buffer(&out);
+        assertNotPlanned(executionReport(session));
+#if defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES)
+        if (rawlabtest::nativeGpuAvailable()) {
+            setGpuMode(session, SONY2FUJI_GPU_FORCE);
+            assert(sony2fuji_process(session, &bufferReq, &out) == SONY2FUJI_STATUS_OK);
+            sony2fuji_release_buffer(&out);
+            const auto planned = executionReport(session);
+            assert(planned.tier == SONY2FUJI_GPU_TIER_RESIDENT && planned.planned_tier == SONY2FUJI_GPU_TIER_RESIDENT);
+            assert(planned.retries == 0 && planned.band_height == 0 && planned.halo_rows == 0);
+            assert(planned.work_width == 16u && planned.work_height == 16u);
+            assert(planned.planned_peak_bytes > 0 && planned.budget_bytes > 0);
+            sony2fuji_hsl_probe* probe = nullptr;
+            assert(sony2fuji_session_create_hsl_probe(session, &bufferReq, 1, 1, &probe) == SONY2FUJI_STATUS_OK);
+            sony2fuji_hsl_probe_destroy(probe);
+            const auto afterProbe = executionReport(session);
+            assert(afterProbe.tier == planned.tier && afterProbe.planned_tier == planned.planned_tier &&
+                   afterProbe.work_width == planned.work_width &&
+                   afterProbe.planned_peak_bytes == planned.planned_peak_bytes);
+#if defined(SONY2FUJI_ENABLE_D3D11)
+            deviceOomStepDown(session, bufferReq);
+#endif
+        }
+#endif
     }
 
     sony2fuji_session_destroy(session);

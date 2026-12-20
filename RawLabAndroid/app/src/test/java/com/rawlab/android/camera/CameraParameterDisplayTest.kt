@@ -26,21 +26,17 @@ class CameraParameterDisplayTest {
     }
 
     @Test fun viewfinderTapMapsAspectFitGridAndRejectsBarsOrInvalidSizes() {
-        val quarter = mapViewfinderTapToCameraGrid(300f, 150f, 1200f, 600f, 6000, 4000)
-        // 6000x4000 inside 1200x600 is height-limited: rendered rect is 900x600 centered at x=[150, 1050], y=[0, 600].
-        // Tap (300, 150) -> u = (300-150)/900 = 1/6? Wait: let's test an exact 16:9 letterbox/pillarbox or 3:2!
-        assertNotNull(quarter)
-        assertEquals(107, quarter!!.x)
-        assertEquals(120, quarter.y)
+        val sixthXQuarterY = mapViewfinderTapToCameraGrid(300f, 150f, 1200f, 600f, 6000, 4000)
+        assertNotNull(sixthXQuarterY)
+        assertEquals(107, sixthXQuarterY!!.x)
+        assertEquals(120, sixthXQuarterY.y)
 
-        // Exact 4:3 image inside 1200x600 container -> rendered rect is 800x600 at x=[200, 1000], y=[0, 600].
         val pillarQuarter = mapViewfinderTapToCameraGrid(400f, 150f, 1200f, 600f, 4000, 3000)
         assertEquals(160, pillarQuarter?.x)
         assertEquals(120, pillarQuarter?.y)
         assertNull(mapViewfinderTapToCameraGrid(100f, 300f, 1200f, 600f, 4000, 3000))
         assertNull(mapViewfinderTapToCameraGrid(1100f, 300f, 1200f, 600f, 4000, 3000))
 
-        // Letterboxed 3:2 image inside 600x900 container -> rendered rect is 600x400 at x=[0, 600], y=[250, 650].
         assertNull(mapViewfinderTapToCameraGrid(300f, 100f, 600f, 900f, 600, 400))
         val topLeft = mapViewfinderTapToCameraGrid(0f, 250f, 600f, 900f, 600, 400)
         assertEquals(0, topLeft?.x)

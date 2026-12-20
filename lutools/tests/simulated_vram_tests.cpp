@@ -1,11 +1,6 @@
-// SONY2FUJI_SIMULATED_VRAM_BYTES (#909): the 8 GB release-gate switch.
-// Default run: parsing and the sizes derived from it, with the switch unset and set (any platform).
-// --d3d11 [cap]: on a hardware D3D11 adapter, the photo renderer, the HDR context and the DirectML
-// inventory must size from min(real, cap); ctest runs it once unset and once capped, because the HDR
-// context is a process singleton that reads the switch only when it creates its device.
-#include "gpu/simulated_vram.h"
-#include "gpu/photo_bands.h"
-#include "gpu/hdr_gpu_bands.h"
+#include "base/simulated_vram.h"
+#include "backends/gpu/common/photo_bands.h"
+#include "backends/gpu/common/hdr_gpu_bands.h"
 
 #include <cstdint>
 #include <cstdlib>
@@ -16,8 +11,8 @@
 #include <string>
 
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
-#include "gpu/d3d11_photo.h"
-#include "gpu/hdr_gpu.h"
+#include "backends/gpu/d3d11/d3d11_photo.h"
+#include "backends/gpu/common/hdr_gpu.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include <nlohmann/json.hpp>
 #include <dxgi.h>
@@ -53,16 +48,23 @@ void testParsing() {
     require(parseSimulatedVramBytes("-1") == 0, "negative values are rejected");
     require(parseSimulatedVramBytes(" 1") == 0, "whitespace is rejected");
     require(parseSimulatedVramBytes("18446744073709551615") == UINT64_MAX, "largest value parses");
-    // Without the overflow guard these wrap to 1 and 7766279631452241919, never to 0.
     require(parseSimulatedVramBytes("18446744073709551617") == 0, "overflow by one is rejected");
     require(parseSimulatedVramBytes("99999999999999999999") == 0, "a long overflow is rejected");
     require(capVramBytes(48 * kGiB, 0) == 48 * kGiB, "off keeps the real value");
     require(capVramBytes(48 * kGiB, 8 * kGiB) == 8 * kGiB, "a larger card is capped");
     require(capVramBytes(6 * kGiB, 8 * kGiB) == 6 * kGiB, "a smaller card is not raised");
     require(capVramBytes(0, 8 * kGiB) == 0, "an unknown budget stays unknown");
+
+    require(parseSimulatedDeviceOomTiers(nullptr) == 0u, "OOM switch: null is off");
+    require(parseSimulatedDeviceOomTiers("") == 0u, "OOM switch: empty is off");
+    require(parseSimulatedDeviceOomTiers("0") == 0b001u, "OOM switch: T0 only");
+    require(parseSimulatedDeviceOomTiers("01") == 0b011u, "OOM switch: T0 and T1");
+    require(parseSimulatedDeviceOomTiers("210") == 0b111u, "OOM switch: order does not matter");
+    require(parseSimulatedDeviceOomTiers("3") == 0u, "OOM switch: T3 is not a GPU tier");
+    require(parseSimulatedDeviceOomTiers("0,1") == 0u, "OOM switch: separators are rejected, not skipped");
+    require(parseSimulatedDeviceOomTiers("T0") == 0u, "OOM switch: names are rejected");
 }
 
-// A 61 MP frame (9504 x 6336, float RGB) is 722 MB: resident on a 48 GB card, banded on an 8 GB one.
 bool photoFrameResident(size_t budget) {
     return uint64_t(9504) * 6336 * sizeof(RGB) <= budget;
 }
@@ -83,7 +85,6 @@ void testDerivedSizes() {
     require(photo == 512 * kMiB, "8 GiB switch: photo budget is 512 MiB, got " + std::to_string(photo));
     require(hdrBudget == 512 * kMiB, "8 GiB switch: HDR budget is 512 MiB, got " + std::to_string(hdrBudget));
     require(!photoFrameResident(photo), "8 GiB switch: 61 MP frame goes banded");
-    // HDR bands (16-byte rows per pixel at 16352 px wide) halve with the budget.
     const size_t rowBytes = size_t(16352) * 16u;
     require(hdr::detail::bandRowsForBudget(rowBytes, hdrBudget, 10880) * 2u ==
             hdr::detail::bandRowsForBudget(rowBytes, 1 * kGiB, 10880), "8 GiB switch: HDR bands halve");
@@ -133,19 +134,34 @@ int testHardware(uint64_t cap) {
     uint64_t dedicated = 0, shared = 0;
     require(adapterMemory(low, high, dedicated, shared), "renderer adapter is enumerable");
     const uint64_t sizedFrom = capVramBytes(dedicated > 0 ? dedicated : shared, cap);
-    const size_t expectedPhoto = std::clamp<size_t>(size_t(sizedFrom / 16u), kPhotoTileBytes, size_t(kGiB));
     const size_t expectedHdr = std::clamp<size_t>(size_t(sizedFrom / 16u), hdr::detail::kHdrBandBytes, size_t(kGiB));
+    const size_t expectedLegacy = std::clamp<size_t>(size_t(sizedFrom / 16u), kPhotoTileBytes, size_t(kGiB));
+    const GpuMemoryBudget photoBudget = renderer.memoryBudget();
     const size_t photo = renderer.residentBudgetBytes();
     const size_t hdrBudget = hdr::detail::d3d11HdrResidentBudget();
-    std::cout << "adapter dedicated=" << (dedicated >> 20) << " MiB, cap=" << (cap >> 20) << " MiB, photo budget="
-              << (photo >> 20) << " MiB, HDR budget=" << (hdrBudget >> 20) << " MiB" << std::endl;
-    // Every call site is checked before failing, so one red run names each one that ignores the switch.
+    std::cout << "adapter dedicated=" << (dedicated >> 20) << " MiB, cap=" << (cap >> 20) << " MiB, photo device budget="
+              << (photoBudget.deviceBudgetBytes >> 20) << " MiB (source " << int(photoBudget.source)
+              << "), other usage=" << (photoBudget.otherUsageBytes >> 20)
+              << " MiB, photo resident=" << (photo >> 20) << " MiB, max buffer=" << (photoBudget.maxBufferBytes >> 20)
+              << " MiB, legacy per-buffer=" << (photoBudget.legacyResidentBufferBytes >> 20)
+              << " MiB, HDR budget=" << (hdrBudget >> 20) << " MiB" << std::endl;
     std::string failures;
     auto check = [&failures](bool condition, const std::string& message) {
         if (!condition) failures += (failures.empty() ? "" : "; ") + message;
     };
-    check(photo == expectedPhoto, "photo renderer resident budget ignores the switch: " + std::to_string(photo) +
-        " != " + std::to_string(expectedPhoto));
+    check(cap == 0 || (photoBudget.deviceBudgetBytes > 0 && photoBudget.deviceBudgetBytes <= cap),
+        "photo renderer device budget ignores the switch: " + std::to_string(photoBudget.deviceBudgetBytes));
+    const uint64_t available = photoBudget.deviceBudgetBytes > photoBudget.otherUsageBytes
+        ? photoBudget.deviceBudgetBytes - photoBudget.otherUsageBytes : 0u;
+    check(photo == photoBudget.residentBudgetBytes &&
+            photoBudget.residentBudgetBytes == available / 100u * kResidentBudgetPercent +
+                available % 100u * kResidentBudgetPercent / 100u,
+        "photo renderer resident budget is not 80% of the available budget: " + std::to_string(photo));
+    check(photoBudget.maxBufferBytes == d3d11MaxResourceBytes(sizedFrom),
+        "photo renderer single-buffer limit ignores the switch: " + std::to_string(photoBudget.maxBufferBytes));
+    check(photoBudget.legacyResidentBufferBytes == expectedLegacy,
+        "photo renderer legacy per-buffer rule ignores the switch: " +
+            std::to_string(photoBudget.legacyResidentBufferBytes) + " != " + std::to_string(expectedLegacy));
     check(hdrBudget == expectedHdr, "HDR context resident budget ignores the switch: " + std::to_string(hdrBudget) +
         " != " + std::to_string(expectedHdr));
 
@@ -163,7 +179,6 @@ int testHardware(uint64_t cap) {
         std::cout << "DirectML " << device.value("name", std::string()) << ": dedicated=" << (dedicatedAI >> 20)
                   << " MiB, budget=" << (budget >> 20) << " MiB" << std::endl;
         check(cap == 0 || budget <= cap, "DirectML budget ignores the switch: " + std::to_string(budget));
-        // Selection ranks adapters by real dedicated memory; the switch must not reorder them.
         if (device.value("luid", std::string()) == rendererLuid)
             check(dedicatedAI == dedicated, "DirectML dedicated memory used for selection was capped");
     }
@@ -173,7 +188,7 @@ int testHardware(uint64_t cap) {
 }
 #endif
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     try {

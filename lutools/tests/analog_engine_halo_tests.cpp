@@ -1,5 +1,3 @@
-// ROI halo query through the engine's exported provider table: the padding the host adds around a viewport render.
-// The halo grows with every spatial radius parameter and is 0 when neither stage does any spatial work.
 
 #include "analog_engine_entry.h"
 #include "sony2fuji/ffi/analog_extension.h"
@@ -86,8 +84,6 @@ void positiveWhenSpatial() {
     check(hal > 0, "halation halo > 0 (got " + std::to_string(hal) + ")");
     check(acu > 0, "acutance halo > 0 (got " + std::to_string(acu) + ")");
 
-    // Synthetic Diffusion Wide's widest sigma is 18.0 (normalized to 512 px long edge at 50 mm).
-    // The engine truncates its Gaussians at 3 sigma, so the halo must reach at least that far.
     const double widestSigmaPx = 18.0 * (kFullW / 512.0);
     const auto threeSigma = static_cast<int32_t>(std::ceil(3.0 * widestSigmaPx));
     check(diff >= threeSigma, "diffusion halo covers 3 sigma of the widest PSF scale (got " + std::to_string(diff) +
@@ -97,7 +93,6 @@ void positiveWhenSpatial() {
     check(both == diff + hal, "diffusion + film halo is the sum of the two stages (got " + std::to_string(both) +
                                   ", want " + std::to_string(diff + hal) + ")");
 
-    // A2 spatial EXT1 stocks (MTF + DIR + per-stock halation mm + 2048px canvas mip reach)
     const std::string a2Neg400Base = R"({"enabled":true,"stock":"Synthetic Neg 400","format":"35mm","grain":{"enabled":true,"amount":1.0}})";
     const std::string a2Neg400Hal = R"({"enabled":true,"stock":"Synthetic Neg 400","format":"35mm","halation":{"enabled":true,"amount":0.7}})";
     const std::string a2Neg800Hal = R"({"enabled":true,"stock":"Synthetic Neg 800","format":"35mm","halation":{"enabled":true,"amount":0.7}})";
@@ -200,7 +195,7 @@ void threadSafe() {
     check(mismatches.load() == 0, "concurrent halo queries agree (" + std::to_string(mismatches.load()) + " mismatches)");
 }
 
-} // namespace
+}
 
 int main() {
     sony2fuji::test_analog::ScopedSyntheticAnalogAssets synthAssets;

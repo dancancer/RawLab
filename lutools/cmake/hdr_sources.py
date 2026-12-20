@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Prepare pinned read-only codec sources in the primary checkout shared cache."""
 import argparse
 import hashlib
 import json
@@ -18,7 +17,6 @@ MANIFEST = Path(__file__).with_name("hdr-codec-dependencies.json")
 
 @contextmanager
 def source_lock(path):
-    # 同一缓存可被多个平台构建共享；Windows 没有 fcntl。
     with path.open("a+b") as lock:
         if os.name == "nt":
             import msvcrt
@@ -89,7 +87,7 @@ def prepare_source(cache, pin, archive_name, folder):
                 temporary.replace(archive)
                 last_error = None
                 break
-            except Exception as error:  # egress flakes: retry with the partial file removed
+            except Exception as error:
                 last_error = error
                 temporary.unlink(missing_ok=True)
                 if attempt < 3:
@@ -141,7 +139,6 @@ def prepare(cache, portable=False):
 
 
 def prepare_png(cache):
-    # Keep the host JNI gate on the same source pin as the production target.
     cmake = Path(__file__).with_name("raw-png.cmake").read_text()
     pin = {"url": re.search(r"set\(spng_url (https?://[^\s)]+)\)", cmake).group(1),
            "sha256": re.search(r"set\(spng_sha256 ([0-9a-f]{64})\)", cmake).group(1),

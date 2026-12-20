@@ -66,8 +66,6 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
                 "diagnose_image", "list_catalog_looks", "inspect_xmp",
                 "probe_camera_input_profile", "list_dng_embedded_profiles",
             })
-            # v21 is the schema version that carries the Analog fields the adapter accepts; the tool
-            # schema must not tell clients it is reserved.
             by_name = {tool.name: tool for tool in tools}
             for name in ("validate_recipe", "render_preview", "export_photo"):
                 schema_text = (by_name[name].description or "") + json.dumps(by_name[name].input_schema)
@@ -75,7 +73,6 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             recipe_path_doc = by_name["validate_recipe"].input_schema["properties"]["recipe_path"]["description"]
             self.assertIn("optical_diffusion", recipe_path_doc)
             self.assertIn("film_emulsion", recipe_path_doc)
-            # Write/sync tools MUST NOT be exposed or callable by default
             for hidden_tool in (
                 "save_preset", "sync_photo_edit", "import_xmp_preset",
                 "list_edit_snapshots", "get_edit_snapshot", "create_edit_snapshot",

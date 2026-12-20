@@ -14,12 +14,10 @@ private val strictJsonFactory: JsonFactory = JsonFactory.builder()
     .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(64).build())
     .build()
 
-/** 只检查词法与整数元数据；不转换数字，也不为只验证的调用方分配 JSON 树。 */
 internal fun validateStrictJSON(text: String, integerKeys: Set<String> = emptySet()) {
     readStrictJSON(text, integerKeys, materialize = false, strictJsonFactory)
 }
 
-/** 同一轮严格 token 读取直接填充现有对象，调用方无需再次解析原文。 */
 internal fun parseStrictJSONObject(
     text: String,
     integerKeys: Set<String> = emptySet(),

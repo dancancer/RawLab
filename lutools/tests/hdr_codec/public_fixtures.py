@@ -70,7 +70,6 @@ def main():
                     temporary = Path(output.name)
                     output.write(data)
                 temporary.chmod(0o444)
-                # A concurrent collector must not overwrite a newly created original.
                 os.link(temporary, path)
             finally:
                 if temporary:

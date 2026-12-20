@@ -43,7 +43,6 @@ def defined_classes(dex_output: str) -> set[str]:
 
 
 def decode_jni_host_class(symbol: str) -> str:
-    """Decode a `Java_<pkg>_<cls>_<method>[__sig]` symbol into its dotted class name."""
     if not symbol.startswith("Java_"):
         raise ValueError(f"Expected Java_ JNI symbol, got: {symbol}")
     body = symbol[len("Java_") :].split("__", 1)[0]
@@ -79,7 +78,6 @@ def decode_jni_host_class(symbol: str) -> str:
 
 
 def native_jni_classes_from_apk(apk: Path, include_rum: bool = True) -> set[str]:
-    """Discover JNI class references and RawLab native host classes from packaged `.so` files."""
     if not apk.is_file():
         raise ValueError(f"APK file does not exist: {apk}")
     try:

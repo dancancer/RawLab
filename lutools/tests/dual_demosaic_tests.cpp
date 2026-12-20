@@ -1,14 +1,11 @@
-// v4 双去马赛克（AAHD 与 VNG 按照片自身噪声逐像素混合，原型 C4）的直接测试：
-// 权重纯函数（条带、窗口、强边缘外扩），RAWProcessor 的插值回调（端点、平坦区蠕虫纹、低 ISO 纹理、
-// 适用范围、取消、工作线程数），以及 ROI 窗口与整幅解码逐位一致。
 #include "test_harness.h"
 #include "raw_quality_scenes.h"
 #include "raw_frontend_quality_metrics.h"
-#include "core/cpu_executor.h"
-#include "core/dual_demosaic_weight.h"
-#include "core/processing_cancellation.h"
-#include "core/raw_processor_dual.h"
-#include "core/raw_processor_roi.h"
+#include "base/cpu_executor.h"
+#include "codecs/raw/dual_demosaic_weight.h"
+#include "base/processing_cancellation.h"
+#include "codecs/raw/raw_processor_dual.h"
+#include "codecs/raw/raw_processor_roi.h"
 #include "sony2fuji/processing_version.h"
 #include "sony2fuji/raw_processor.h"
 #include <algorithm>
@@ -91,9 +88,7 @@ Traced traced(RAWProcessor& processor, const RAWProcessOptions& opts) {
     return result;
 }
 
-// ---- 合成场景（白平衡后的线性相机 RGB，全部低于 LibRaw 高光混合门槛）----
 
-// 左半是三档中性灰的平坦区（行 0–127、128–255、256– 分别为 0.05 / 0.18 / 0.45），右半是彩色细纹理。
 q::Scene mixedScene(int width, int height) {
     q::Scene scene = q::detail::blankScene("dual_mixed", width, height);
     for (int y = 0; y < height; ++y)
@@ -134,7 +129,6 @@ void writeScene(const TempFile& file, const std::vector<uint16_t>& cfa, int widt
     q::writeCfaDng(file.path, cfa, width, height);
 }
 
-// ---- 显示域与蠕虫纹度量 ----
 
 double luma(const RGB& p) { return .2126 * p.r + .7152 * p.g + .0722 * p.b; }
 
@@ -143,7 +137,6 @@ double srgb(double x) {
     return x <= .0031308 ? 12.92 * x : 1.055 * std::pow(x, 1 / 2.4) - .055;
 }
 
-// 原型 B3 的“纹理像素”：显示亮度（增益 1/P99，sRGB 编码）5×5 局部标准差 ≥ 0.03，去掉 16 像素边。
 std::vector<uint8_t> texturedPixels(const ImageData& vng) {
     std::vector<double> levels;
     for (const auto& p : vng.pixels) levels.push_back(std::max(0.0, luma(p)));
@@ -168,10 +161,7 @@ std::vector<uint8_t> texturedPixels(const ImageData& vng) {
     return textured;
 }
 
-// 原型 B2 的蠕虫纹度量（色度残差的横竖各向异性）用门禁的纯 C++ 实现 rawlab::quality::chromaAxisAnisotropy：
-// 各向同性噪声约 0.6；AAHD 逐像素横/竖选向留下的蠕虫纹约为 VNG 的 3 倍。
 
-// ---- 权重纯函数 ----
 
 dd::NoiseParams unitNoise(float variance) {
     dd::NoiseParams params;
@@ -193,7 +183,6 @@ struct LumaField {
 };
 
 void bandsAreExact() {
-    // 噪声 + 斜边 + 细线，奇数尺寸，覆盖反射边界与不整除的条带。
     LumaField field{301, 217, {}};
     q::DetRng rng(911);
     for (int y = 0; y < field.height; ++y)
@@ -218,7 +207,6 @@ void bandsAreExact() {
                     "weights computed in " + std::to_string(band) + "-row bands equal the whole-frame weights bit for bit");
     }
 
-    // 相机空间混合：同一对 VNG/AAHD，不同条带高度与 1/4 个工作线程，结果逐位相同。
     const int width = 263, height = 199;
     std::vector<uint16_t> vng(size_t(width) * height * 4), aahd(vng.size());
     for (size_t i = 0; i < vng.size(); ++i) {
@@ -249,7 +237,6 @@ void bandsAreExact() {
                         std::to_string(workers) + " worker(s) equals the single-band result");
 }
 
-// C4 的封顶：强边缘的权重只外扩几个像素，与边缘反差无关（原型调整轮：不在灯光周围留一圈 AAHD 纹理）。
 void strongEdgesStayLocal() {
     for (const float contrast : {30.f, 1000.f, 30000.f}) {
         LumaField field{96, 48, {}};
@@ -280,7 +267,6 @@ void strongEdgesStayLocal() {
                 "without a fitted noise model the weight is 1 (AAHD)");
 }
 
-// 非有限参数（NaN、无穷）一律当作不可用：权重恒为 1，混合不碰 AAHD 结果，不把 NaN 带进 16 位取整。
 void nonFiniteParamsAreUnusable() {
     LumaField flat{64, 64, std::vector<float>(64 * 64, .3f)};
     const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
@@ -304,10 +290,7 @@ void nonFiniteParamsAreUnusable() {
     requirePass(true, "NaN or infinite noise parameters give weight 1 and leave the AAHD result untouched");
 }
 
-// ---- RAWProcessor 集成 ----
 
-// 端点：权重为 1 的像素与单独 AAHD 逐位相同，权重为 0 的像素与 VNG（v3）逐位相同；
-// 中间权重的像素在线性输出里也落在两者的线性组合上（混合在相机空间，色彩矩阵是线性的）。
 void blendEndpoints(const std::string& path) {
     RAWProcessor processor;
     require(processor.loadFile(path) == ErrorCode::Success, "load the noisy mixed scene");
@@ -348,7 +331,6 @@ void blendEndpoints(const std::string& path) {
                 "a second decode reuses the photo's noise parameters and gives the same pixels");
 }
 
-// 平坦高感：输出的色度横竖各向异性（原型 B2 度量）不超过 VNG 的 1.10 倍；单独 AAHD 远超这一界限。
 void flatNoiseHasNoMaze() {
     const auto scene = q::noisyCfaScene(q::flatBandsScene(), 6420);
     TempFile file("flat-bands.dng");
@@ -375,8 +357,6 @@ void flatNoiseHasNoMaze() {
     requirePass(dualRatio <= 1.10, "the dual demosaic keeps chroma anisotropy within 1.10x of VNG");
 }
 
-// 无噪声合成纹理：没有可拟合噪声的平坦样块，权重恒为 1，输出与 AAHD 逐位相同；
-// 低 ISO 噪声下纹理像素也几乎全取 AAHD（原型 B3：权重 ≥ 0.95 的纹理像素 ≥ 95%）。
 void textureKeepsAahd() {
     struct Case {
         std::string name;
@@ -414,7 +394,6 @@ void textureKeepsAahd() {
     }
 }
 
-// 只有普通三色 Bayer 的整幅插值会变：半尺寸代理与 LinearRaw 与原来逐位相同。
 void scopeIsBayerInterpolationOnly(const std::string& bayerPath) {
     RAWProcessor processor;
     require(processor.loadFile(bayerPath) == ErrorCode::Success, "load Bayer");
@@ -432,14 +411,11 @@ void scopeIsBayerInterpolationOnly(const std::string& bayerPath) {
                 "LinearRaw keeps LibRaw's own path");
 }
 
-// LibRaw 对多于三色或相邻同色的排列在 user_qual 12 下也走 VNG；双去马赛克照做（不混合、没有参数可估也不报错）。
-// 高光 ROI 路径要求 2×2 内四种 CFA 颜色各一个（RAWBayerSource），这类排列在进入整幅参数预估之前就被拒绝，
-// 所以那里“预估落到 VNG”的分支在现有入口下走不到，代码按“参数不可用、权重 1”处理以防万一。
 void unusualLayoutFallsBackToVng() {
     const auto scene = withNoise(mixedScene(512, 384), .02, .004, 6400);
     TempFile file("rrgb.dng");
     q::detail::writeDng(file.path, scene.width, scene.height, 1, 32803, mosaic(scene),
-                        {q::detail::bytesTag(33422, {0, 0, 1, 2})});  // R R / G B：左右相邻同色
+                        {q::detail::bytesTag(33422, {0, 0, 1, 2})});
     RAWProcessor processor;
     require(processor.loadFile(file.path.u8string()) == ErrorCode::Success, "load the R R / G B layout");
     const auto dual = process(processor, options());
@@ -458,7 +434,6 @@ void unusualLayoutFallsBackToVng() {
 
 int32_t cancelWhenArmed(void* context) { return static_cast<std::atomic<bool>*>(context)->load() ? 1 : 0; }
 
-// 取消：在 VNG、AAHD 或混合阶段取消都抛出 ProcessingCancelled、不留输出；处理器重新加载后结果与新处理器相同。
 void cancellation(const std::string& path) {
     RAWProcessor fresh;
     require(fresh.loadFile(path) == ErrorCode::Success, "load for cancellation");
@@ -499,16 +474,14 @@ void workerCount(const std::string& path) {
     requirePass(identical(decode(1), decode(4)), "1 and 4 workers give byte-identical v4 output");
 }
 
-// ROI 窗口（高光保护的参照解码，LibRaw cropbox）与整幅解码在核心区逐位相同：
-// B 先做一次 AI 替换的整幅解码（原片的噪声参数还不存在），C 先做原片整幅解码（参数已缓存）。
 void roiMatchesFullFrame(const std::string& path, int width, int height) {
     auto opts = options();
-    opts.exposure = -8;  // 原始样本的上界远低于 0.5，只有下面指定的块进入 ROI
+    opts.exposure = -8;
     RAWProcessor reference;
     require(reference.loadFile(path) == ErrorCode::Success, "load full-frame reference");
     const auto full = traced(reference, opts);
 
-    const std::array<std::array<int, 2>, 2> blocks{{{1, 1}, {3, 2}}};  // 一个内部块，一个贴右下角的块
+    const std::array<std::array<int, 2>, 2> blocks{{{1, 1}, {3, 2}}};
     const auto roiDecodes = [&](bool aiFirst, uint64_t& admitted) {
         RAWProcessor processor;
         require(processor.loadFile(path) == ErrorCode::Success, "load ROI processor");
@@ -584,7 +557,7 @@ void roiMatchesFullFrame(const std::string& path, int width, int height) {
     }
 }
 
-} // namespace
+}
 
 int main() {
     try {
@@ -604,7 +577,6 @@ int main() {
         workerCount(path);
         unusualLayoutFallsBackToVng();
 
-        // ROI 场景：每个选中块都含饱和样本与原始值 1 的样本，块内的全局通道极值与整幅相同
         // （AAHD 按解码窗口取通道极值来限幅，这是 cropbox 本身的性质，与双去马赛克无关）。
         auto cfa = mosaic(noisy);
         for (const auto& block : std::array<std::array<int, 2>, 2>{{{1, 1}, {3, 2}}})

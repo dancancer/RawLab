@@ -266,7 +266,8 @@
 "其他" = "Andere";
 "兼容导入" = "Kompatibilitätsimport";
 "兼容导入 · 未验证" = "Kompatibel · Ungeprüft";
-"内存不足，无法完整处理此 HDR 照片。请关闭其他照片后重试。" = "Nicht genügend Speicher für dieses HDR-Foto in voller Auflösung. Schließen Sie andere Fotos und versuchen Sie es erneut.";
+"内存不足（需要 %@，当前可用 %@），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。" = "Nicht genügend Speicher für diesen HDR-Vorgang (benötigt %@, verfügbar %@). Versuchen Sie den Export als SDR oder eine kleinere Größe.";
+"内存不足，无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。" = "Nicht genügend Speicher für diesen HDR-Vorgang. Versuchen Sie den Export als SDR oder eine kleinere Größe.";
 "内存不足，无法解码普通图片。" = "Nicht genügend Speicher zum Dekodieren des Bildes.";
 "内容容量 %@ EV" = "Inhaltsspielraum %@ EV";
 "内嵌矩阵" = "Eingebettete Matrix";

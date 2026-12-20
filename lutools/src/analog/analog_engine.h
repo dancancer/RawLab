@@ -42,8 +42,6 @@ inline int halationCanvasDivisor(float frameMaxPx, int bufW, int bufH) noexcept 
     return div;
 }
 
-// Exact normalized texture UV scale+bias mapping full-resolution pixel (x + 0.5, y + 0.5)
-// into mip level `level` (size mipW x mipH) of a canvas downsampled by `canvasDiv`.
 inline void halationMipUvTransform(
     int canvasDiv,
     int level,
@@ -96,13 +94,13 @@ struct DiffusionRecord {
 
 struct Lut3DData {
     int size = 0;
-    std::vector<float> rgb; // [b][g][r][3] float32
+    std::vector<float> rgb;
 };
 
 struct UvExposureTable {
     int gridN = 0;
     float scaleMax = 32.0f;
-    std::vector<float> rgb; // [v][u][3] float32 per-unit-Y layer exposure [H_R, H_G, H_B]
+    std::vector<float> rgb;
 };
 
 struct StockEntry {
@@ -177,9 +175,6 @@ struct AssetStore {
 
 const AssetStore* loadAssetStore();
 
-// Asset flag words. ROPT packedFlags: bits 0-23 flags, 24-30 since_major, 31 tier=free (v2/v3).
-// RFLM v3/v4 stock flags: 1 use_c2c | 2 is_bw | 4 is_reversal | 8 is_free | 16 unbacked_halation, bits 8-15 since_major.
-// A since_major of 0 (files packed before the field existed) reads as 1.
 void decodeDiffusionFlags(uint32_t packed, uint32_t version, DiffusionRecord& rec) noexcept;
 void decodeStockFlags(uint32_t flags, StockEntry& e) noexcept;
 
@@ -189,7 +184,6 @@ std::string appleBundleAnalogAssetsDir();
 std::vector<std::filesystem::path> windowsAnalogAssetsDirs();
 #endif
 
-// Parsed parameter structs shared between CPU & GPU engines (single source of truth).
 struct ParsedDiffusionParams {
     bool enabled = false;
     std::string family = "Shadow-Retaining Mist";
@@ -202,7 +196,6 @@ struct ParsedDiffusionParams {
     bool recoveryEnabled = false;
     float recoveryRadius = 8.0f;
     float recoverySaturation = 2.0f;
-    // Calibrated in A5: highlight recovery/boost start threshold in linear sRGB/Rec.709.
     float clipStart = 0.94f;
 };
 
@@ -262,7 +255,6 @@ struct ParsedFilmParams {
     FilmOutputMode outputMode = FilmOutputMode::Print;
     ParsedNegativeScanParams negativeScan{};
 
-    // Read-only RAW shooting WB passed at runtime from host RAW cache (never serialized into edits).
     bool hasRawShootingWb = false;
     bool useAsShotSceneIlluminant = false;
     float rawShootingTemp = 5500.0f;
@@ -275,15 +267,13 @@ struct ParsedFilmParams {
 };
 
 struct NegativeScanKernelParams {
-    float scanRow0[4]{1.0f, 0.0f, 0.0f, 1.15f / 2.40f}; // [M00, M01, M02, cMidR]
-    float scanRow1[4]{0.0f, 1.0f, 0.0f, 1.15f / 2.40f}; // [M10, M11, M12, cMidG]
-    float scanRow2[4]{0.0f, 0.0f, 1.0f, 1.15f / 2.40f}; // [M20, M21, M22, cMidB]
+    float scanRow0[4]{1.0f, 0.0f, 0.0f, 1.15f / 2.40f};
+    float scanRow1[4]{0.0f, 1.0f, 0.0f, 1.15f / 2.40f};
+    float scanRow2[4]{0.0f, 0.0f, 1.0f, 1.15f / 2.40f};
     float invGammaHiContrast[3]{1.0f, 1.0f, 1.0f};
     float invGammaShContrast[3]{1.0f, 1.0f, 1.0f};
     float blackFloorRgb[3]{0.008f, 0.008f, 0.008f};
-    // Decoupled gain for Pass 4.5 Auto-WB sampling (includes blackNormGain + wavelength dShift, excludes user Exp/CMY).
     float autoWbScanGainRgb[3]{1.0f, 1.0f, 1.0f};
-    // Full gain for Pass 5 Finish (includes blackNormGain + user exposureEv + luma-neutral CMY + wavelength dShift).
     float scanGainRgb[3]{1.0f, 1.0f, 1.0f};
     bool isMonochrome = false;
     bool autoWbSmallerCast = false;
@@ -384,7 +374,6 @@ inline int wrapIndex(int idx, int limit, EdgeMode mode, float& weightScale) noex
     return m < limit ? m : (period - m);
 }
 
-// Standard film gate short-edge dimensions in mm (35mm 24.0mm reference).
 inline float gateShortEdgeMm(const std::string& format) noexcept {
     if (format == "8mm") return 4.22f;
     if (format == "16mm") return 7.41f;
@@ -394,12 +383,10 @@ inline float gateShortEdgeMm(const std::string& format) noexcept {
     return 24.0f;
 }
 
-// Physical aperture grain amplitude scaling calibrated relative to 35mm (24mm short edge).
 inline float formatGrainAmpScale(float gateMm) noexcept {
     return std::clamp(std::pow(24.0f / std::max(gateMm, 3.0f), 0.36f), 0.60f, 1.85f);
 }
 
-// Physical aperture grain spatial frequency scaling relative to 35mm (24mm short edge).
 inline float formatGrainFreqScale(float gateMm) noexcept {
     return std::clamp(std::pow(std::max(gateMm, 3.0f) / 24.0f, 0.25f), 0.62f, 1.50f);
 }
@@ -472,7 +459,6 @@ inline Vec3 solveSmallerCastAutoWbFromSamples(
     int vegCount = 0;
     int brightCount = 0;
     for (int i = 0; i < count; ++i) {
-        // Decoupled sampling: excludes user exposure_ev & CMY trims while keeping scanner wavelength dShift.
         const Vec3 s = evalNegativeScanNormalizedDensity(densitySamples[i], sp, {1.0f, 1.0f, 1.0f}, true);
         const float mn = std::min({s.r, s.g, s.b});
         const float mx = std::max({s.r, s.g, s.b});
@@ -557,7 +543,6 @@ inline Vec3 solveSmallerCastAutoWbFromSamples(
     return best;
 }
 
-// Calibrated in A5: angular PSF scale relative to 512 px long edge at 50 mm (35 mm equivalent).
 inline float diffusionSigmaFactor(float frameLongEdgePx, float focalMm) noexcept {
     const float clampedFocal = std::clamp(focalMm, 12.0f, 300.0f);
     return (frameLongEdgePx / 512.0f) * (clampedFocal / 50.0f);
@@ -611,7 +596,6 @@ inline Vec3 applyParametricLab(Vec3 c, float labVibrance, float labDensity, floa
     return c;
 }
 
-// Calibrated halation multi-scale PSF weights/sigmas in 1080p 35mm reference pixels.
 inline constexpr float kHalationRedSigmas[3] = {2.4f, 6.8f, 17.5f};
 inline constexpr float kHalationRedWeights[3] = {0.50f, 0.34f, 0.16f};
 inline constexpr float kHalationGreenSigmaMul = 1.58f;
@@ -747,7 +731,6 @@ inline FilmSpatialGrainParams buildFilmSpatialGrainParams(
             }
         }
         if (stock.isMonochrome) {
-            // Single panchromatic silver-halide emulsion: halation exposes R=G=B identically.
             sp.halSigmaGMul = 1.0f;
             sp.halBlueLeak = 1.0f;
             for (int k = 0; k < 3; ++k) {
@@ -944,4 +927,4 @@ void releaseGlesAnalogContext(void* eglContext) noexcept;
 bool glesAnalogHoldsContext(void* eglContext) noexcept;
 #endif
 
-} // namespace rawlab::analog
+}

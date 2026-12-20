@@ -1,4 +1,3 @@
-// 操作生命周期与恢复回归；仅操作四端浏览器设计稿。
 const assert = require("node:assert/strict");
 async function reviewLifecycle(browser, base) {
   const checks = [],
@@ -24,7 +23,6 @@ async function reviewLifecycle(browser, base) {
       await page.goto(
         `${base}preview.html?platform=${platform}&scene=${scene}`,
       );
-      // 初始化完成后再读全局模型；load 返回不替代可操作画面的就绪条件。
       await page.locator(".native-app").waitFor({ state: "attached" });
     };
     const iter = (id) => page.locator(`[data-iter="${id}"]`).click();
@@ -134,7 +132,6 @@ async function reviewLifecycle(browser, base) {
           await more("user-presets");
           await iter("preset:apply:p2");
           await iter("paste:apply");
-          // 预设结果页仍定位本次单张操作；集合入口应定位原同步事务。
           await iter("open:history-batch");
           assert(
             (await page.locator(".history-row").innerText()).includes(
@@ -422,7 +419,6 @@ async function reviewLifecycle(browser, base) {
           await page.locator('[data-flow-action="back"]').click();
           await flow("batch-per-target-export");
           assert(await page.locator('[data-iter="batch:freeze"]').isDisabled());
-          // 空目标确认页提供同一导出操作中的重新选择入口。
           await iter("open:batch-export-targets");
           await page.locator('[data-iter-photo="photo-3"]').check();
           await iter("paste:targets-done");
@@ -587,7 +583,6 @@ async function reviewLifecycle(browser, base) {
           await action("iteration-close");
           await settings();
           await flow("update-install-recovery");
-          // 首次启动失败才提供恢复旧版动作，安装中断保持重试入口。
           await goto("update-restart-failed");
           await iter("open:update-restored");
           await iter("close");

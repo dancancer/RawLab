@@ -35,7 +35,7 @@ class CalibrationTests(unittest.TestCase):
     def test_clean_chart_maps_ticks_onto_labels(self):
         calib = run(Chart())
         self.assertEqual((calib.frame.x0, calib.frame.y0, calib.frame.x1, calib.frame.y1), (100, 400, 400, 600))
-        self.assertEqual(len(calib.x.positions), 7)  # 两条边 + 5 个刻度
+        self.assertEqual(len(calib.x.positions), 7)
         self.assertEqual(len(calib.y.positions), 6)
         self.assertLess(calib.x.max_residual, 1e-6)
         self.assertLess(calib.y.max_residual, 1e-6)
@@ -48,7 +48,6 @@ class CalibrationTests(unittest.TestCase):
         self.assertLess(calib.x.max_residual, 1e-6)
 
     def test_wavelength_tick_moved_beyond_tolerance_fails(self):
-        # 300 pt 对应 300 nm：挪 1.5 pt 就是 1.5 nm，超过 0.5 nm 的容差
         with self.assertRaisesRegex(CalibrationError, "x axis"):
             run(Chart(x_shift={2: 1.5}))
 
@@ -58,12 +57,10 @@ class CalibrationTests(unittest.TestCase):
         self.assertGreater(calib.x.max_residual, 0.1)
 
     def test_density_tick_moved_beyond_tolerance_fails(self):
-        # 200 pt 对应 2.5：挪 1 pt 约 0.0125，超过 0.005 的容差
         with self.assertRaisesRegex(CalibrationError, "y axis"):
             run(Chart(y_shift={1: 1.0}))
 
     def test_wavelength_on_the_y_axis_is_rejected(self):
-        # 挪 20 点约是 0.25 的密度；纵轴若借到波长的 0.5 容差，这个错位就会被放过
         chart = Chart(y_shift={1: 20.0})
         spec = chart.spec()
         spec["y"]["quantity"] = "wavelength"
@@ -103,7 +100,6 @@ class CalibrationTests(unittest.TestCase):
 
         lines = [f"0.5 w {pos(v):.4f} 400 m {pos(v):.4f} 405 l S" for v in ticks[1:-1]]
         lines += ["0.5 w 100 500 m 105 500 l S"]
-        # 印出的刻度数值：x 轴按对数位置，y 轴 0、1、2
         lines += [f"BT /F1 7 Tf {pos(v) - text_width(str(v), 7) / 2:.4f} 390 Td ({v}) Tj ET" for v in ticks]
         lines += [f"BT /F1 7 Tf 88 {400 + 100 * v - 2.5} Td ({v}) Tj ET" for v in (0, 1, 2)]
         content = "0 0 0 RG 1 w 100 400 300 200 re S\n" + "\n".join(lines)
@@ -134,7 +130,6 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual(calib.y.label_check, {"matched": 6, "observations": 6})
 
     def test_axis_range_shifted_by_a_tick_step_fails(self):
-        # 图上印的是 400–700，图表定义写成 450–750：刻度位置照样能拟合，只有印出的数字能发现
         chart = Chart()
         spec = chart.spec()
         spec["x"]["range"] = [450.0, 750.0]

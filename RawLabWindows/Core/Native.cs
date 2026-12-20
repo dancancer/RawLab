@@ -51,6 +51,29 @@ internal static partial class Native
         [MarshalAs(UnmanagedType.LPUTF8Str)] public string ProfilePath;
         [MarshalAs(UnmanagedType.ByValArray, SizeConst = 65, ArraySubType = UnmanagedType.U1)] public byte[] ProfileSha256;
     }
+    internal enum FileKind : int
+    {
+        Unknown = 0,
+        Raw = 1,
+        Raster = 2,
+    }
+
+    internal enum FileContainer : int
+    {
+        Unknown = 0,
+        Jpeg = 1,
+        Png = 2,
+        Heif = 3,
+        Tiff = 4,
+        Dng = 5,
+        X3f = 6,
+        Raf = 7,
+        Crw = 8,
+        Cr3 = 9,
+        RawTiff = 10,
+        SpecialRaw = 11,
+    }
+
     internal const uint CameraInputProfileInfoVersion = 1u;
     internal const uint CameraInputProfileFlagForwardMatrix = 1u;
     internal const uint CameraInputProfileFlagHueSatMap = 2u;
@@ -652,6 +675,7 @@ internal static partial class Native
         DeviceError = 12,
         FilterError = 13,
         UnsupportedCapability = 14,
+        VramBudget = 15,
     }
     internal static string FormatErrorMessage(
         int status,
@@ -706,6 +730,19 @@ internal static partial class Native
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_x3f_available();
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_x3f_default_mode(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string input, out X3fMode mode);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_detect_file_kind(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? hintName,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? hintMime,
+        out FileKind outKind,
+        out FileContainer outContainer);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_detect_bytes_kind(
+        byte[]? data,
+        nuint sizeBytes,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? hintName,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? hintMime,
+        out FileKind outKind,
+        out FileContainer outContainer);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_is_normal_x3f(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? input, X3fMode mode);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern IntPtr sony2fuji_session_x3f_error(Session session);
@@ -766,6 +803,9 @@ internal static partial class Native
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_decode_camera_raw_json(
         Session? session, [MarshalAs(UnmanagedType.LPUTF8Str)] string file, ref HDRDecodeOptions options,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, ref HDRImagePair result, ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_decode_camera_raw_lazy_json(
+        Session? session, [MarshalAs(UnmanagedType.LPUTF8Str)] string file, ref HDRDecodeOptions options,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, ref HDRImagePair result, ref HDRDiagnostic diagnostic);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_probe_camera_profile(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRCameraProfileInfo info, ref HDRDiagnostic diagnostic);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_probe_proraw(
@@ -774,6 +814,11 @@ internal static partial class Native
         Session? session, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRDecodeOptions options,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string temporaryRoot, ref HDRImagePair result, ref HDRDiagnostic diagnostic);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_export_proraw_json(
+        Session session, [MarshalAs(UnmanagedType.LPUTF8Str)] string sourcePath, ref HDRRenderOptions options,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, ref HDRExportConfig config, uint keepHdr,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string temporaryRoot, [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        ref HDRStreamResult result, ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_export_raster_stream_json(
         Session session, [MarshalAs(UnmanagedType.LPUTF8Str)] string sourcePath, ref HDRRenderOptions options,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, ref HDRExportConfig config, uint keepHdr,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string temporaryRoot, [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
@@ -806,7 +851,22 @@ internal static partial class Native
     [DllImport(Dll, EntryPoint = nameof(sony2fuji_hdr_export_sdr), CallingConvention=CallingConvention.Cdecl)]
     internal static extern int sony2fuji_hdr_export_sdr_v2(
         ref HDRImagePair image, ref HDRSdrExportConfigV2 config, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_render_export_jpeg_json(
+        Session session, ref HDRImagePair source, ref HDRRenderOptions execOptions,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, ref HDRExportConfig config,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path, IntPtr outEditedHeadroom, ref HDRDiagnostic diagnostic);
+    [DllImport(Dll, EntryPoint = "sony2fuji_hdr_render_export_sdr_json", CallingConvention=CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_hdr_render_export_sdr_json_v2(
+        Session session, ref HDRImagePair source, ref HDRRenderOptions execOptions,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? editStateJson, ref HDRSdrExportConfigV2 config,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRDiagnostic diagnostic);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern void sony2fuji_hdr_release_pair(ref HDRImagePair image);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_get_last_memory_shortfall(
+        out ulong outNeededBytes, out ulong outAvailableBytes);
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_format_memory_pair(
+        ulong neededBytes, ulong availableBytes,
+        [Out] byte[] outNeeded, uint neededCapacity,
+        [Out] byte[] outAvailable, uint availableCapacity);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_hdr_probe_look(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string path, ref HDRLookInfo info, ref HDRDiagnostic diagnostic);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)]
@@ -913,7 +973,6 @@ internal static partial class Native
         ref PerspectiveConfig perspective,
         ref FocusPointProjection outProjection);
 
-    // RawLab Analog Extension C ABI (host discovery, catalog, GPU cache trim)
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_analog_available(out uint outCapabilities);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
@@ -923,13 +982,11 @@ internal static partial class Native
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void sony2fuji_analog_free_string(IntPtr ptr);
 
-    // ── Native availability & UTF-8 blob helpers ─────────────────────────────────
-
     internal const int StorePlatformWindows = 3;
     internal const uint StoreNotifyDomainEdits = 0;
     internal const uint StoreNotifyDomainPresets = 1;
 
-    private static int s_nativeAvailableState = -1; // -1=unknown, 0=unavailable, 1=available
+    private static int s_nativeAvailableState = -1;
 
     internal static bool IsNativeLibraryAvailable()
     {
@@ -973,8 +1030,6 @@ internal static partial class Native
         return string.IsNullOrWhiteSpace(text) ? fallback : text;
     }
 
-    // ── WP4: Camera Input Profile (DCP / DNG Embedded) ───────────────────────
-
     [DllImport(Dll, EntryPoint = "sony2fuji_probe_camera_input_profile", ExactSpelling = true, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int ProbeCameraInputProfile(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string dcpPath,
@@ -985,8 +1040,6 @@ internal static partial class Native
     internal static extern int ListDngEmbeddedProfiles(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string dngPath,
         ref DcpBlob outJsonBlob);
-
-    // ── Adobe XMP Read-Only Import ────────────────────────────────────────────
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_xmp_inspect_file(
@@ -1019,8 +1072,6 @@ internal static partial class Native
         ref DcpBlob outCubeBlob,
         ref DcpBlob outJsonBlob,
         ref DcpBlob outErrorBlob);
-
-    // ── F15: Unified Store (SQLite WAL + legacy migration + edits + presets) ────
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_store_open(
@@ -1121,8 +1172,6 @@ internal static partial class Native
         IntPtr store,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string snapshotId,
         out int outDeleted);
-
-    // ── F16: Domain Consolidation (Transfer, Recipe, Batch, Diag, AI Model) ─────
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_transfer_validate_json(
@@ -1337,8 +1386,6 @@ internal static partial class Native
         [MarshalAs(UnmanagedType.LPUTF8Str)] string rootDirUtf8,
         ref DcpBlob outRemovedPathsJson);
 
-    // ── F17: Binary TLV + JSON Applied Parameters & Committed Render ───────────
-
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_apply_params_json(
         Session session,
@@ -1430,8 +1477,6 @@ internal static partial class Native
         out IntPtr outProbe,
         ref HDRDiagnostic diagnostic);
 
-    // ── M5: GPU Surface Display, Resident Stats & Bounded Batch Concurrency ──
-
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_gpu_query_surface_caps(
         uint gpuMode,
@@ -1482,8 +1527,6 @@ internal static partial class Native
         float contentHeadroom,
         uint flags,
         ref GpuSurfaceDesc targetSurface);
-
-    // ── Scopes Engine (Luma Waveform, RGB Parade, Vectorscope, Probe Locus) ──
 
     internal const uint ScopesConfigVersion = 1u;
     internal const uint ScopesResultVersion = 1u;
@@ -1655,7 +1698,30 @@ internal static partial class Native
         ScopeToneCurveSampleMode sampleMode,
         ref ScopeProbeResultV1 outProbe);
 
-    // ── Export JPEG File-Size Estimation (Read-Only) ─────────────────────────
+    internal enum ScopeTraceKind : uint
+    {
+        LumaWaveform = 0,
+        RgbParade = 1,
+        Vectorscope = 2,
+    }
+
+    internal enum ScopeTracePixelFormat : uint
+    {
+        Rgba8 = 0,
+        Pbgra8 = 1,
+    }
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_scopes_render_trace(
+        ScopeTraceKind kind,
+        ScopeTracePixelFormat pixelFormat,
+        uint width,
+        uint height,
+        IntPtr plane0,
+        IntPtr plane1,
+        IntPtr plane2,
+        IntPtr outPixels,
+        nuint outSizeBytes);
 
     internal const uint JpegSizeEstimateConfigVersion = 1u;
     internal const uint JpegSizeEstimateResultVersion = 1u;
@@ -1957,7 +2023,6 @@ internal static partial class Native
         };
     }
 
-    // 暗房助手指标只由核心推导；anchors 与 rgbBins 都可为 null。
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int sony2fuji_derive_agent_scopes(
         ref BshDiagnosis diagnosis,
@@ -1965,4 +2030,34 @@ internal static partial class Native
         uint anchorCount,
         [In] uint[]? rgbBins,
         ref AgentScopes outScopes);
+
+    internal const uint AgentProbeVersion = 1u;
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct AgentProbeResult
+    {
+        public uint Version;
+        public uint StructSize;
+        public uint SampleCount;
+        public BshHslChannel NearestHslChannel;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 3)]
+        public uint[] Rgb8Bit;
+        public uint Reserved;
+        public AgentAnchorSample Anchor;
+
+        internal static AgentProbeResult Create() => new()
+        {
+            Version = AgentProbeVersion,
+            StructSize = (uint)Marshal.SizeOf<AgentProbeResult>(),
+            Rgb8Bit = new uint[3]
+        };
+    }
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int sony2fuji_sample_agent_probe(
+        ref Buffer image,
+        float normX,
+        float normY,
+        int isSkin,
+        ref AgentProbeResult outResult);
 }

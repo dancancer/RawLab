@@ -4,7 +4,6 @@ import CryptoKit
 import Darwin
 import Foundation
 
-// MARK: - Catalog & Descriptor
 
 public struct AIModelArchiveEntry: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Equatable, Sendable {
@@ -242,7 +241,6 @@ public struct AIModelCatalog: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - Model Directory Resolution & Errors
 
 public enum AIModelDirectorySource: Equatable, Sendable {
     case override(URL)
@@ -351,7 +349,6 @@ public enum AIModelPackageState: Equatable, Sendable {
     }
 }
 
-// MARK: - Model-Layer Active Reader Guard
 
 /// 模型层活跃读取守卫：追踪所有可能读取已下载模型目录的后台原生操作，
 /// 确保在取消/关闭预览或后台线程真正退出原生调用前禁止删除模型，不依赖 SwiftUI 视图绑定。
@@ -439,7 +436,6 @@ public final class AIModelAccessTracker: @unchecked Sendable {
     }
 }
 
-// MARK: - Cancellation Token
 
 public final class AIModelInstallCancellation: @unchecked Sendable {
     private let lock = NSLock()
@@ -486,7 +482,6 @@ public final class AIModelInstallCancellation: @unchecked Sendable {
     }
 }
 
-// MARK: - Package Store
 
 public final class AIModelPackageStore: @unchecked Sendable {
     public static let defaultDiskSpaceMarginBytes: UInt64 = 64 * 1024 * 1024
@@ -634,7 +629,6 @@ public final class AIModelPackageStore: @unchecked Sendable {
             throw Self.mapFileSystemError(error)
         }
 
-        // 清理上次异常退出或强杀遗留的临时下载/暂存目录。
         cleanupStaleTempItems()
 
         let token = UUID().uuidString.lowercased()
@@ -658,7 +652,6 @@ public final class AIModelPackageStore: @unchecked Sendable {
         if cancellation.isCancelled { throw AIModelPackageError.cancelled }
         onProgress(.verifying)
 
-        // 先验归档字节数，再验归档 SHA-256；任一不符立即终止，绝不解压或解析归档。
         try verifyArchiveFile(at: partURL, descriptor: descriptor, cancellation: cancellation)
 
         if cancellation.isCancelled { throw AIModelPackageError.cancelled }
@@ -713,19 +706,16 @@ public final class AIModelPackageStore: @unchecked Sendable {
         }
         let fileType = st.st_mode & S_IFMT
         if fileType == S_IFDIR {
-            // 先原子改名到同级 .removing-<uuid> 再删除：避免并发读取或中途失败在正式路径留下半删损坏包。
             let removingURL = storageRoot.appendingPathComponent(".removing-\(UUID().uuidString.lowercased())", isDirectory: true)
             guard Darwin.rename(item.path, removingURL.path) == 0 else {
                 throw AIModelPackageError.removeFailed(String(cString: strerror(errno)))
             }
             try removeItemHandler(removingURL)
         } else {
-            // 符号链接与普通文件直接移除条目本身，不跟随符号链接目标。
             try removeItemHandler(item)
         }
     }
 
-    // MARK: - Verification Helpers (internal for direct defense-in-depth tests)
 
     func verifyArchiveFile(
         at archiveURL: URL,
@@ -734,8 +724,6 @@ public final class AIModelPackageStore: @unchecked Sendable {
     ) throws {
         if cancellation.isCancelled { throw AIModelPackageError.cancelled }
         if !cancellation.isCancelled, let backend = RawLabCoreBackends.aiModelPackage {
-            // Check size + cancellation first so large invalid-size archives fail fast without reading bytes,
-            // then run C ABI SHA-256 verification.
             var st = stat()
             guard Darwin.lstat(archiveURL.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
                 throw AIModelPackageError.fileSystemError("Downloaded archive missing")
@@ -852,7 +840,6 @@ public final class AIModelPackageStore: @unchecked Sendable {
                     guard fileType == S_IFDIR else {
                         throw AIModelPackageError.memberVerificationFailed("Expected directory at \(relPath)")
                     }
-                    // 先确保目录可读可遍历，子项处理完再统一设为 0o755。
                     _ = Darwin.chmod(childURL.path, 0o700)
                     try walk(directory: childURL, relativePrefix: relPath)
                     directoriesToChmod.append(childURL)
@@ -897,7 +884,6 @@ public final class AIModelPackageStore: @unchecked Sendable {
         }
     }
 
-    // MARK: - Private Helpers
 
     private func commitStagingDirectory(_ stagingURL: URL, to destination: URL) throws {
         var backupURL: URL?
@@ -1023,7 +1009,6 @@ public final class AIModelPackageStore: @unchecked Sendable {
         } catch {
             throw AIModelPackageError.fileSystemError(error.localizedDescription)
         }
-        // 在子进程真正启动后挂载取消句柄：无论取消发生在 run() 之前还是之后，都能立即 terminate 运行中的 tar。
         cancellation.attach(process: process)
 
         let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
@@ -1149,7 +1134,6 @@ public final class AIModelPackageStore: @unchecked Sendable {
     }
 }
 
-// MARK: - Streaming URLSession Delegate
 
 private final class StreamingDownloadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let partURL: URL
@@ -1386,7 +1370,6 @@ private final class StreamingDownloadDelegate: NSObject, URLSessionDataDelegate,
     }
 }
 
-// MARK: - Observable State Machine (No AppKit/SwiftUI dependency)
 
 public final class AIModelPackageManager: ObservableObject, @unchecked Sendable {
     @Published public private(set) var state: AIModelPackageState = .unavailable
@@ -1497,7 +1480,6 @@ public final class AIModelPackageManager: ObservableObject, @unchecked Sendable 
                     self.activeCancellation = nil
                     self.activeTask = nil
                     if mapped == .cancelled || cancellation.isCancelled {
-                        // 取消若发生在最终原子改名窗口内，以磁盘真实结果为准，不误报已取消。
                         if let resolved = self.store.resolveModelDirectory(
                             override: self.overrideProvider(),
                             bundled: self.bundledProvider()
@@ -1545,7 +1527,6 @@ public final class AIModelPackageManager: ObservableObject, @unchecked Sendable 
             let mapped: AIModelPackageError = (error as? AIModelPackageError) ?? .removeFailed(error.localizedDescription)
             let diskState = computeDiskState()
             if case .installed(let source, let unpackedBytes, _) = diskState {
-                // 模型包仍在磁盘上：保留已安装状态以继续提供删除入口，不把“重试”接到重新下载，也不误报已卸载。
                 state = .installed(source, unpackedBytes: unpackedBytes, removeError: mapped)
             } else if let descriptor = store.descriptor, isRuntimeSupported(), isHardwareAvailable() {
                 state = .failed(mapped, downloadBytes: descriptor.archiveBytes, unpackedBytes: descriptor.unpackedBytes)

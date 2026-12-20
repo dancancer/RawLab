@@ -1,5 +1,5 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/sony_ptpip.h"
+#include "pipeline/tether/sony_ptpip.h"
 
 #include <cmath>
 #include <cstdint>
@@ -204,7 +204,6 @@ void testDeviceInfoAndRemoteDescriptor() {
               info == nullptr,
           "non-Sony vendor rejected as UNSUPPORTED");
 
-    // 0x9202 versions: 0xc8 exact, 0xc8 trailing rejected, 0x12c trailing accepted, 0x190 accepted, 0x64 rejected
     auto buildDesc = [](uint16_t version, bool trailing) {
         std::vector<uint8_t> d;
         appendU16(d, version);
@@ -251,7 +250,6 @@ void testDeviceInfoAndRemoteDescriptor() {
 void testPropertiesAndFocusPolicy() {
     std::vector<uint8_t> p;
     appendU64(p, 5u);
-    // 1. 0xd21e u32 enabled=2 writable=1 form=2 choices=[100,200,400] (table1=[50,100,200,400])
     appendU16(p, 0xd21eu);
     appendU16(p, 6u);
     p.push_back(1u);
@@ -268,7 +266,6 @@ void testPropertiesAndFocusPolicy() {
     appendU32(p, 100u);
     appendU32(p, 200u);
     appendU32(p, 400u);
-    // 2. 0x5010 i16 enabled=1 writable=1 form=1 [-2000, 2000, step=1000]
     appendU16(p, 0x5010u);
     appendU16(p, 3u);
     p.push_back(1u);
@@ -279,7 +276,6 @@ void testPropertiesAndFocusPolicy() {
     appendU16(p, static_cast<uint16_t>(int16_t(-2000)));
     appendU16(p, static_cast<uint16_t>(int16_t(2000)));
     appendU16(p, static_cast<uint16_t>(int16_t(1000)));
-    // 3. 0xd278 text (0xffff)
     appendU16(p, 0xd278u);
     appendU16(p, 0xffffu);
     p.push_back(0u);
@@ -287,7 +283,6 @@ void testPropertiesAndFocusPolicy() {
     appendPtpString(p, "http://localhost:8080/liveviewstream");
     appendPtpString(p, "http://localhost:8080/liveviewstream");
     p.push_back(0u);
-    // 4. 0xd284 u8=1
     appendU16(p, 0xd284u);
     appendU16(p, 2u);
     p.push_back(0u);
@@ -295,7 +290,6 @@ void testPropertiesAndFocusPolicy() {
     p.push_back(1u);
     p.push_back(1u);
     p.push_back(0u);
-    // 5. 0xd213 u8=6 (focus locked)
     appendU16(p, 0xd213u);
     appendU16(p, 2u);
     p.push_back(0u);
@@ -318,13 +312,11 @@ void testPropertiesAndFocusPolicy() {
     check(sony2fuji_sony_property_table_choices_at(table, 0u, choices, 8, &ccount) == SONY2FUJI_STATUS_OK &&
               ccount == 3u,
           "choices_at 0xd21e");
-    // Android mode: only_settable=0 returns [100,200,400] even though enabled=2
     int64_t opts[8]{};
     uint32_t ocount = 0;
     check(sony2fuji_sony_property_options(&iso, choices, ccount, 0, 0, 4096, opts, 8, &ocount) == SONY2FUJI_STATUS_OK &&
               ocount == 3u && opts[0] == 100 && opts[2] == 400,
           "Android options() ignores enabled/writable for form=2");
-    // iOS mode: only_settable=1 returns empty when enabled!=1
     check(sony2fuji_sony_property_options(&iso, choices, ccount, 1, 1, 513, opts, 8, &ocount) == SONY2FUJI_STATUS_OK &&
               ocount == 0u,
           "iOS selectableValues filters disabled property");
@@ -376,18 +368,17 @@ void testContents0x923bAnd0x923cAnd0x1008() {
     check(sony2fuji_sony_parse_slot_photo_count(max_slot.data(), max_slot.size(), &count) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
           "0x923b > 256 KiB rejected");
 
-    // 0x923c mobile page
     std::vector<uint8_t> page(144, 0);
-    appendU32(page, 1u); // entry count
+    appendU32(page, 1u);
     appendU32(page, 0u);
-    appendU32(page, 1001u); // content
+    appendU32(page, 1001u);
     page.insert(page.end(), 20u, 0u);
     appendU64(page, 1700000000000ULL);
     page.insert(page.end(), 36u, 0u);
-    appendU32(page, 0u); // shot marks
-    appendU32(page, 1u); // files
+    appendU32(page, 0u);
+    appendU32(page, 1u);
     const std::string path = "/DCIM/100MSDCF/DSC00001.ARW";
-    appendU32(page, 2u); // file id
+    appendU32(page, 2u);
     appendU32(page, static_cast<uint32_t>(path.size() + 1u));
     page.insert(page.end(), path.begin(), path.end());
     page.push_back(0u);
@@ -417,7 +408,6 @@ void testContents0x923bAnd0x923cAnd0x1008() {
     check(sony2fuji_sony_parse_mobile_page(bad_page.data(), bad_page.size(), &parsed_page) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
           "mobile_page trailing byte rejected");
 
-    // 0x1008 legacy object
     std::vector<uint8_t> leg;
     appendU32(leg, 0x10001u);
     appendU16(leg, 0x3801u);
@@ -545,24 +535,20 @@ void testFocusStateMachine() {
               decision.mode == SONY2FUJI_SONY_FOCUS_RENDER_NONE,
           "initial render is NONE");
 
-    // Tap at t=1000 -> focus_busy=1, tap_active=1, no deadline yet
     check(sony2fuji_sony_focus_state_on_tap(&state, 0.5, 0.5, 320, 240, 1000) == SONY2FUJI_STATUS_OK &&
               state.focus_busy == 1 && state.tap_active == 1 && state.has_pending_deadline == 0,
           "on_tap sets focus_busy=1 without deadline");
     const uint64_t gen1 = state.tap_generation;
 
-    // Live frames arriving while focus_busy=1 are suppressed
     sony2fuji_sony_live_view_frame track{SONY2FUJI_SONY_LIVE_FRAME_TRACKING, 1, 0.5, 0.5, 0.10, 0.127};
     check(sony2fuji_sony_focus_state_on_live_frame(&state, &track, 1, 430, 286) == SONY2FUJI_STATUS_OK &&
               state.has_live_frames == 0 && state.tap_active == 1,
           "live frames suppressed while focus_busy=1");
 
-    // Tick at t=5000 while focus_busy=1 must NOT clear tap_active
     check(sony2fuji_sony_focus_state_on_tick(&state, 5000) == SONY2FUJI_STATUS_OK &&
               state.tap_active == 1,
           "on_tick does not expire while focus_busy=1");
 
-    // Finish focus at t=1200 -> deadline = 3000ms
     check(sony2fuji_sony_focus_state_on_focus_finished(&state, 1, 1, 1200) == SONY2FUJI_STATUS_OK &&
               state.focus_busy == 0 && state.tap_focus_locked == 1 &&
               state.has_pending_deadline == 1 && state.tap_deadline_ms == 3000,
@@ -572,18 +558,14 @@ void testFocusStateMachine() {
               decision.effective_focus_locked == 1,
           "render TAP_RETICLE locked");
 
-    // Tick at 2999 keeps reticle
     check(sony2fuji_sony_focus_state_on_tick(&state, 2999) == SONY2FUJI_STATUS_OK && state.tap_active == 1,
           "reticle stays active at 1799ms");
-    // Stale generation timeout ignored
     check(sony2fuji_sony_focus_state_on_timeout(&state, gen1 - 1, 5000) == SONY2FUJI_STATUS_OK && state.tap_active == 1,
           "stale generation timeout ignored");
-    // Exact 1800ms clears reticle
     check(sony2fuji_sony_focus_state_on_timeout(&state, gen1, 3000) == SONY2FUJI_STATUS_OK &&
               state.tap_active == 0 && state.has_pending_deadline == 0,
           "exact 1800ms expires reticle");
 
-    // New tap + live frame replacement + ratio learning
     check(sony2fuji_sony_focus_state_on_tap(&state, 0.25, 0.25, 160, 120, 3100) == SONY2FUJI_STATUS_OK &&
               sony2fuji_sony_focus_state_on_focus_finished(&state, 1, 0, 3200) == SONY2FUJI_STATUS_OK &&
               sony2fuji_sony_focus_state_on_live_frame(&state, &track, 1, 430, 286) == SONY2FUJI_STATUS_OK,
@@ -594,7 +576,6 @@ void testFocusStateMachine() {
               decision.mode == SONY2FUJI_SONY_FOCUS_RENDER_LIVE_FRAMES,
           "render mode LIVE_FRAMES");
 
-    // Properties cancel drop / focus failed clears tap_focus_locked
     check(sony2fuji_sony_focus_state_on_properties(&state, 1, 0, 0) == SONY2FUJI_STATUS_OK &&
               sony2fuji_sony_focus_state_on_tap(&state, 0.5, 0.5, 320, 240, 4000) == SONY2FUJI_STATUS_OK &&
               sony2fuji_sony_focus_state_on_focus_finished(&state, 1, 1, 4100) == SONY2FUJI_STATUS_OK &&
@@ -603,13 +584,11 @@ void testFocusStateMachine() {
               state.tap_focus_locked == 0,
           "dropping can_cancel clears tap_focus_locked");
 
-    // Capture/param start clears tap_focus_locked
     check(sony2fuji_sony_focus_state_on_focus_finished(&state, 1, 1, 4200) == SONY2FUJI_STATUS_OK &&
               sony2fuji_sony_focus_state_on_capture_or_param_start(&state) == SONY2FUJI_STATUS_OK &&
               state.tap_focus_locked == 0,
           "capture_or_param_start clears tap_focus_locked");
 
-    // Cancel start clears tap_active and live frames
     check(sony2fuji_sony_focus_state_on_cancel_start(&state) == SONY2FUJI_STATUS_OK &&
               state.focus_busy == 1 && state.tap_active == 0 && state.has_live_frames == 0,
           "cancel_start clears active overlays");
@@ -617,7 +596,6 @@ void testFocusStateMachine() {
               state.focus_busy == 0 && state.tap_active == 0,
           "failed focus finish clears focus_busy and tap_active");
 
-    // Live changed off clears overlays while preserving learned ratio; full reset clears learned ratio
     check(sony2fuji_sony_focus_state_on_live_changed(&state, 0) == SONY2FUJI_STATUS_OK &&
               state.has_last_square_ratio == 1 &&
               sony2fuji_sony_focus_state_reset(&state, 0) == SONY2FUJI_STATUS_OK &&
@@ -625,7 +603,7 @@ void testFocusStateMachine() {
           "live_changed preserves learned ratio, reset(0) clears it");
 }
 
-} // namespace
+}
 
 int main() {
     testPtpipFraming();

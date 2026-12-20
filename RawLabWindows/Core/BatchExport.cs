@@ -106,7 +106,6 @@ public sealed class BatchJob
     public string? Look { get; set; }
     public string LookName { get; set; } = "中性";
     public string? OutputDirectory { get; set; }
-    // Png remains for journals written before the explicit output format was added.
     public bool Png { get; set; }
     public ExportFormat? OutputFormat { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
@@ -115,8 +114,6 @@ public sealed class BatchJob
         get => OutputFormat ?? (Png ? ExportFormat.Png : ExportFormat.Jpeg);
         set { OutputFormat = value; Png = value == ExportFormat.Png; Version = Math.Max(Version, 2); }
     }
-    // Null is deliberately the original-size default, including for journals
-    // written by older versions that do not have this property.
     public int? LongEdge { get; set; }
     public OutputSharpening OutputSharpening { get; set; } = OutputSharpening.Off;
     [JsonPropertyName("tiff_compression")] public TiffCompression TiffCompression { get; set; } = TiffCompression.Deflate;
@@ -223,11 +220,9 @@ public sealed class BatchJournal
     public string DirectoryPath { get; }
     private string PathName => Path.Combine(DirectoryPath, "job.json");
     public string? LastQuarantinedPath { get; private set; }
-    // 上次写出后的 stat 快照；仅当卷带 USN 变更记录时才能证明磁盘上仍是本进程写出的那份。
     private WindowsStatSnapshot? writtenStat;
     private readonly object journalLock = new();
     private readonly Dictionary<Guid, string> nativeGenerations = new();
-    // Save() 实际执行整读盘校验的次数（测试锚点：跳过逻辑必须真的跳过）。
     public int DiskReloads { get; private set; }
     public BatchJournal(string directory) => DirectoryPath = directory;
     public void Save(BatchJob job)
@@ -237,9 +232,7 @@ public sealed class BatchJournal
 
     private void SaveLocked(BatchJob job)
     {
-        // 仅当磁盘文件带 USN 独立变化标记且与上次写出的 stat 快照逐字段一致（长度、三时戳、FileID、Usn）才跳过整读回；
         // NTFS 内核时钟以 ~15.6ms tick 印刻时戳，同 tick 等长原地覆写只能靠 USN 识破；
-        // Usn==0（卷未启用 USN Journal）或 stat 不可靠时一律回读，防外部未来版本文件被静默覆盖。
         var trusted = writtenStat is { Usn: > 0 };
         if (!trusted || !WindowsFileIdentity.TryReadStat(PathName, out var current) || current != writtenStat!.Value)
         { DiskReloads++; _ = ReadJobLocked(); }
@@ -315,9 +308,6 @@ public sealed class BatchJournal
         finally { Native.sony2fuji_batch_journal_close(journal); }
     }
 
-    // BatchJournal on Windows tracks a single active job slot (`job.json`).
-    // Discard older GUID-named native snapshots after saving the new active job
-    // without calling `pending_json` (which would inspect and quarantine `job.json`).
     private void DiscardSupersededNativeJobs(IntPtr journal, Guid activeJobId)
     {
         if (!Directory.Exists(DirectoryPath)) return;
@@ -538,8 +528,6 @@ public sealed class BatchJournal
             {
                 try
                 {
-                    // Quarantine legacy/sidecar job.json explicitly BEFORE pending_json, because native
-                    // BatchJournal::pending() silently quarantines corrupt "job.json" without returning "job".
                     if (File.Exists(PathName))
                     {
                         RecordNativeQuarantine(journal, "job");
@@ -600,7 +588,6 @@ public sealed class BatchJournal
             value.ValueKind == JsonValueKind.Object;
     }
 
-    // 「已处理版本」等字段高于本端当前值 = 可识别但更新；不得按损坏隔离后被 Save 覆盖。
     private static bool HasFutureSettings(JsonElement settings)
     {
         if (settings.ValueKind != JsonValueKind.Object) return false;
@@ -688,8 +675,6 @@ public sealed class BatchJournal
         }
     }
 
-    // 与 EditPersistence.IsCorruptEntryException 同一边界：只有内容解析/校验错误才算损坏；
-    // 读不了（I/O、权限、共享冲突）必须原样抛出，避免把合法任务误隔离。
     private static bool IsCorruptBatchEntryException(Exception error) => error is
         JsonException or InvalidDataException or ArgumentException or InvalidOperationException or
         IndexOutOfRangeException or KeyNotFoundException or NullReferenceException or FormatException or
@@ -702,7 +687,6 @@ public sealed class BatchJournal
 
     private BatchJob? ReadJobLocked()
     {
-        // 任何一次读盘（含异常/隔离分支）都使上次写出指纹失效，后续 Save 不得沿用旧快照跳过。
         writtenStat = null;
         LastQuarantinedPath = null;
         if (!File.Exists(PathName))
@@ -715,7 +699,6 @@ public sealed class BatchJournal
             Validate(job);
             if (Native.IsNativeLibraryAvailable())
             {
-                // Merge authoritative row status updates from the native SQLite/journal store when present.
                 if (Native.sony2fuji_batch_journal_open(DirectoryPath, out var journal) == 0 && journal != IntPtr.Zero)
                 {
                     try
@@ -1451,7 +1434,6 @@ public static class BatchRunner
                         if (Volatile.Read(ref fatalError) != null || pipelineAbortCts.IsCancellationRequested)
                             break;
 
-                        // 每张照片不再建删探针文件；目录存在性检查足以在渲染前拦截被移除/弹出的输出盘。
                         if (!Directory.Exists(job.OutputDirectory))
                             throw new OutputWriteException(Loc.Text("无法写入输出目录，请检查访问权限和剩余空间。"));
 

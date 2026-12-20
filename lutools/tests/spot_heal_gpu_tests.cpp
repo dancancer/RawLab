@@ -1,18 +1,18 @@
 #include "test_harness.h"
 
-#include "core/edit_recipe_params.h"
-#include "core/photo_local_masks.h"
-#include "core/photo_spot_heal.h"
-#include "core/pipeline.h"
-#include "core/render_params.h"
-#include "gpu/photo_gpu.h"
-#include "gpu/photo_spot_heal_shader.h"
+#include "domain/recipe/edit_recipe_params.h"
+#include "domain/effects/photo_local_masks.h"
+#include "domain/effects/photo_spot_heal.h"
+#include "pipeline/sdr/pipeline.h"
+#include "domain/recipe/render_params.h"
+#include "backends/gpu/common/photo_gpu.h"
+#include "backends/gpu/common/photo_spot_heal_shader.h"
 
 #if defined(SONY2FUJI_ENABLE_D3D11)
-#include "gpu/d3d11_photo.h"
+#include "backends/gpu/d3d11/d3d11_photo.h"
 #endif
 #if defined(SONY2FUJI_ENABLE_GLES)
-#include "gpu/gles_photo.h"
+#include "backends/gpu/gles/gles_photo.h"
 #endif
 
 #include <algorithm>
@@ -166,7 +166,6 @@ void testPipelineQueryResidentGate() {
         }
     })json";
 
-    // Oversized image beyond any GPU single-buffer resident budget must report supported=false cleanly
     sony2fuji::Pipeline::FastFullResGpuQuery oversized;
     oversized.inputType = sony2fuji::RenderInputType::Raw;
     oversized.inputWidth = 32768u;
@@ -331,7 +330,6 @@ void testMetalParityIfAvailable() {
         "DisplayBuffer SpotHeal+Calib+BasicToneV3+Defringe+Dehaze CPU vs Metal <= 2 DN (got " +
         std::to_string(dispDiff) + ")", __FILE__, __LINE__);
 
-    // Direct distant-ROI aux patch test comparing CPU applySpotHeal vs Metal renderPhotoMetalWithOutcome
     {
         sony2fuji::SpotHealOptions roiSh;
         sony2fuji::SpotHealItem it;
@@ -431,7 +429,6 @@ void testMetalPingPongStageOrderRoiAndLifecycle() {
             it.radius = 0.03f;
             it.feather = 35.0f;
             it.opacity = (i % 5u == 0u) ? 85.0f : 100.0f;
-            // Deliberately create overlapping chains and disjoint regions
             const float tx = (i < 4u) ? (0.46f + 0.02f * static_cast<float>(i)) : (0.15f + 0.055f * static_cast<float>(i % 13u));
             const float ty = (i < 4u) ? (0.48f + 0.01f * static_cast<float>(i)) : (0.15f + 0.07f * static_cast<float>((i / 13u) % 10u));
             it.target = {std::clamp(tx, 0.08f, 0.92f), std::clamp(ty, 0.08f, 0.92f)};
@@ -449,7 +446,6 @@ void testMetalPingPongStageOrderRoiAndLifecycle() {
         return opts;
     };
 
-    // 1. Sequential multi-item ping-pong parity: count = 1, 2, 16, 128 on CPU vs Metal Force
     for (size_t count : {size_t(1), size_t(2), size_t(16), size_t(128)}) {
         sony2fuji::CanonicalEditState st;
         st.processingVersion = sony2fuji::ProcessingVersion::BasicV3;
@@ -502,7 +498,6 @@ void testMetalPingPongStageOrderRoiAndLifecycle() {
             __FILE__, __LINE__);
     }
 
-    // 2. Full-pipeline ViewportROI on Metal (Force) with DisplayBuffer + distant auxPatchSet + Calibration + BasicToneV3 + ToneCurve
     {
         const int RW = 640;
         const int RH = 480;
@@ -530,7 +525,7 @@ void testMetalPingPongStageOrderRoiAndLifecycle() {
         d0.radius = 0.04f;
         d0.feather = 35.0f;
         d0.target = {0.86f, 0.86f};
-        d0.source = {0.12f, 0.12f}; // green corner far outside ROI
+        d0.source = {0.12f, 0.12f};
         st.spotHeal.items.push_back(d0);
 
         sony2fuji::SpotHealItem d1;
@@ -614,7 +609,6 @@ void testMetalPingPongStageOrderRoiAndLifecycle() {
             __FILE__, __LINE__);
     }
 
-    // 3. Metal DisplayBuffer photo switch (same dims, different content) + Dehaze + BasicToneV3 + Auto SpotHeal
     {
         const int SW = 128, SH = 96;
         std::vector<uint8_t> p1(static_cast<size_t>(SW) * SH * 3u);
@@ -625,11 +619,9 @@ void testMetalPingPongStageOrderRoiAndLifecycle() {
                 const float v = (y + 0.5f) / SH;
                 const bool center = std::abs(u - 0.5f) < 0.04f && std::abs(v - 0.5f) < 0.04f;
                 const size_t idx = (static_cast<size_t>(y) * SW + x) * 3u;
-                // Photo 1: bright gray surround with red center
                 p1[idx + 0] = center ? 245 : 70;
                 p1[idx + 1] = center ? 15 : 70;
                 p1[idx + 2] = center ? 15 : 70;
-                // Photo 2: yellow surround with blue center
                 p2[idx + 0] = center ? 15 : 220;
                 p2[idx + 1] = center ? 15 : 220;
                 p2[idx + 2] = center ? 245 : 35;
@@ -675,7 +667,6 @@ void testMetalPingPongStageOrderRoiAndLifecycle() {
         require(c2.r > 0.65f && c2.g > 0.65f && c2.b < 0.35f,
             "Metal DisplayBuffer photo switch invalidated SpotHeal/BasicTone/Dehaze caches", __FILE__, __LINE__);
 
-        // Legacy recipe 0 DN diff on Metal
         sony2fuji::CanonicalEditState legEmpty;
         legEmpty.processingVersion = sony2fuji::ProcessingVersion::Legacy;
         legEmpty.contrast = 1.2f;
@@ -859,7 +850,6 @@ void testSpotHealPlusLocalMasksCombinedPipeline() {
     const auto [cpuSt, cpuFull] = renderFull(fullState, sony2fuji::GpuMode::Off, nullptr);
     require(cpuSt == sony2fuji::RenderStatus::Ok, "Combined CPU full render succeeded", __FILE__, __LINE__);
 
-    // Confirm LocalMasks actually affected the healed target region (non-trivial delta vs SpotHeal-only)
     sony2fuji::CanonicalEditState shOnlyState = fullState;
     shOnlyState.localMasks.layers.clear();
     const auto [shOnlySt, cpuShOnly] = renderFull(shOnlyState, sony2fuji::GpuMode::Off, nullptr);
@@ -867,7 +857,6 @@ void testSpotHealPlusLocalMasksCombinedPipeline() {
     require(maxRgb8Diff(cpuFull, cpuShOnly) >= 15,
         "Combined stage order executes LocalMasks on post-SpotHeal pixels", __FILE__, __LINE__);
 
-    // Native GPU (Metal / D3D11 / GLES) parity when GPU adapter is ready
     sony2fuji::RenderBackend backend = sony2fuji::RenderBackend::Cpu;
     const auto [gpuSt, gpuFull] = renderFull(fullState, sony2fuji::GpuMode::Auto, &backend);
     require(gpuSt == sony2fuji::RenderStatus::Ok, "Combined Auto GPU/CPU render succeeded", __FILE__, __LINE__);
@@ -878,9 +867,6 @@ void testSpotHealPlusLocalMasksCombinedPipeline() {
             __FILE__, __LINE__);
     }
 
-    // ViewportROI with basicToneActive == false && guideNeedsLook == false:
-    // Auto SpotHeal + autoMask Brush LocalMasks MUST still heal guide & sample post-heal anchors,
-    // and toggling SpotHeal sourceMode/enabled MUST invalidate cached ROI localMask anchors.
     sony2fuji::CanonicalEditState roiState;
     roiState.processingVersion = sony2fuji::ProcessingVersion::BasicV3;
     roiState.spotHeal.items = {shItem, shAuto};
@@ -946,7 +932,6 @@ void testSpotHealPlusLocalMasksCombinedPipeline() {
             std::to_string(cropDiff) + ")", __FILE__, __LINE__);
     }
 
-    // Disable SpotHeal on the SAME pipeline instance to verify localMaskCache key invalidation
     sony2fuji::CanonicalEditState roiUnhealed = roiState;
     roiUnhealed.spotHeal.items[0].enabled = false;
     roiUnhealed.spotHeal.items[1].enabled = false;
@@ -978,7 +963,7 @@ void testSpotHealPlusLocalMasksCombinedPipeline() {
     }
 }
 
-} // namespace
+}
 
 int main() {
     testDescriptorPackingAndBudgetCap();

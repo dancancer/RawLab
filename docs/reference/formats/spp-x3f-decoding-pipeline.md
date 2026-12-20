@@ -1,4 +1,6 @@
-# SIGMA Photo Pro (SPP) X3F 文件解码与显影核心流水线逆向分析报告
+# SIGMA Photo Pro (SPP) X3F 文件解码与显影核心流水线逆向参考
+
+> **在 RawLab 中的工程落地**：RawLab 对 Sigma X3F 的支持（含 Classic TRUE / Merrill / Quattro 解码、CAMF 标定与高光肩部保护）实现在 [x3f_processor.cpp](../../../lutools/src/codecs/raw/x3f_processor.cpp)、Rust 桥接层 [lutools/x3f-bridge/](../../../lutools/x3f-bridge/Cargo.toml) 与 [x3f-rendering.md](../../../lutools/docs/x3f-rendering.md)。本文保留官方 SPP 6.8.x 逆向结构参考，用于对照容器格式与物理显影机理。
 
 ## 1. 概述与分析目标
 

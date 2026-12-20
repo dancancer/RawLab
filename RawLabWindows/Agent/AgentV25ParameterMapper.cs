@@ -176,7 +176,6 @@ public static partial class AgentV25ParameterMapper
             ui["hdr.sdr_saturation"] = Math.Round(hdr.RenditionSettings.SdrSaturation, 3);
         }
 
-        // Preserve convenient flat aliases matching darkroom-agent-v1 prompts & replay snapshots
         ui["exposure"] = ui["light.exposure"];
         ui["contrast"] = ui["light.contrast"];
         ui["highlights"] = ui["light.highlights"];
@@ -361,7 +360,6 @@ public static partial class AgentV25ParameterMapper
             currentSettings.LocalMasks.Layers.Count > 0 &&
             !sanitizedChanges.ContainsKey("local.masks"))
         {
-            // Explicit check when replace could drop masks unless preserved/confirmed
             reasons.Add("mask_stack_replace");
         }
 
@@ -475,7 +473,6 @@ public static partial class AgentV25ParameterMapper
                     return true;
                 }
             }
-            // Simplified mask array format: [{ id?, name, kind: "linear"|"radial", ... }]
             var layerArray = json.ValueKind == JsonValueKind.Array
                 ? json
                 : json.ValueKind == JsonValueKind.Object && json.TryGetProperty("masks", out var masksEl) && masksEl.ValueKind == JsonValueKind.Array

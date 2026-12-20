@@ -24,7 +24,6 @@ import com.rawlab.android.batch.BatchRowStatus
 import com.rawlab.android.editor.Operation
 import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.format.ExportFormat
-import com.rawlab.android.format.SourceExif
 import com.rawlab.android.photo.PhotoInfoReader
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.EditStore
@@ -59,19 +58,8 @@ class PhotoInfoExportTest {
         try {
             val source = raw(root, "source.ARW")
             val info = PhotoInfoReader.read(source)
-            val sourceTags = SourceExif.readTags(source, "photoInfoTest")
-            val expectedMake = sourceTags.getAttribute(ExifInterface.TAG_MAKE)?.trim()?.takeIf { it.isNotEmpty() }
-            if (expectedMake != null) {
-                assertTrue(info.camera!!.contains(expectedMake, ignoreCase = true))
-            } else {
-                assertNotNull(info.camera)
-            }
-            if (sourceTags.getAttribute(ExifInterface.TAG_LENS_MAKE) != null ||
-                sourceTags.getAttribute(ExifInterface.TAG_LENS_MODEL) != null
-            ) {
-                assertNotNull(info.lens)
-            }
-            assertNotNull(info.captureTime); assertNotNull(info.shutter)
+            assertTrue(info.camera!!.contains("SONY", ignoreCase = true))
+            assertNotNull(info.lens); assertNotNull(info.captureTime); assertNotNull(info.shutter)
             assertTrue(info.originalWidth!! > 0 && info.originalHeight!! > 0)
             val raster = File(root, "empty.jpg")
             val bitmap = Bitmap.createBitmap(48, 24, Bitmap.Config.ARGB_8888)
@@ -115,7 +103,6 @@ class PhotoInfoExportTest {
             compose.onNodeWithText("2048 px").assertIsDisplayed().performClick()
             compose.onNodeWithText(context.getString(R.string.output_custom_size)).performClick()
             val input = compose.onNodeWithText(context.getString(R.string.output_long_edge))
-            // v0.8 起尺寸无效时禁用的是“导出”确认按钮，保存位置的选项仍可切换
             fun confirm() = compose.onNode(hasText(context.getString(R.string.export)) and hasClickAction())
             for (invalid in listOf("100000", "-2048", "0")) {
                 input.performTextReplacement(invalid)

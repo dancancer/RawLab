@@ -53,10 +53,6 @@ import com.rawlab.android.settings.EditStore
 import com.rawlab.android.settings.X3fMode
 import com.rawlab.android.adjustments.AdjustmentTransferException
 
-// ============================================================================
-//  批量导出界面的状态与生命周期
-// ============================================================================
-
 enum class BatchPhase { SELECTING, PREPARING, RUNNING, CANCELLED, COMPLETE, FAILED }
 
 data class BatchExportState(
@@ -131,7 +127,6 @@ internal class BatchCancellation {
         reason.compareAndSet(null, if (interrupted) UsageBatchOutcome.Interrupted else UsageBatchOutcome.Cancelled)
     }
 
-    // 预检尚未产生 CANCELLED 行，需要直接读取首次停止请求的原因。
     fun cancellationOutcome(): UsageBatchOutcome = reason.get() ?: UsageBatchOutcome.Interrupted
 
     fun outcome(job: BatchJob): UsageBatchOutcome = when {
@@ -523,46 +518,40 @@ class BatchExportModel(
         if (!destination.exists()) {
             val expectedBytes = WorkingCopy.declaredBytes(resolver, uri)
             val rawInput = resolver.openInputStream(uri) ?: throw IOException(AppStrings.text(R.string.message_unable_to_read_file))
-            val buffered = java.io.BufferedInputStream(rawInput, PhotoFiles.SNIFF_FAST_BYTES)
-            var prefix: ByteArray
-            val resolvedKind: PhotoInputKind?
-            try {
-                prefix = PhotoFiles.readPrefix(buffered, PhotoFiles.SNIFF_FAST_BYTES)
-                if (PhotoFiles.isTiffHeader(prefix) && !com.rawlab.android.format.RawFiles.hasExtension(name) &&
-                    !com.rawlab.android.format.RawFiles.hasMime(mime) && !PhotoFiles.isTiffOutput(name, mime)
-                ) {
-                    val extra = PhotoFiles.readPrefix(buffered, PhotoFiles.SNIFF_TIFF_DNG_MAX_BYTES - prefix.size)
-                    if (extra.isNotEmpty()) prefix += extra
+            rawInput.use { stream ->
+                val buffered = java.io.BufferedInputStream(stream, PhotoFiles.SNIFF_FAST_BYTES)
+                val prefix = PhotoFiles.readPrefix(buffered, PhotoFiles.SNIFF_FAST_BYTES)
+                val precheckedKind = if (PhotoFiles.isTiffHeader(prefix)) {
+                    null
+                } else {
+                    PhotoFiles.sniffNonTiffPrefixKind(prefix)
+                        ?: PhotoFiles.kind(name, mime)
+                        ?: throw IOException(AppStrings.text(R.string.message_not_a_supported_raw_file))
                 }
-                resolvedKind = PhotoFiles.sniffContentKind(prefix, name, mime)
-                    ?: PhotoFiles.kind(name, mime)
-            } catch (error: Throwable) {
-                buffered.close()
-                throw error
+                val replay = java.io.SequenceInputStream(java.io.ByteArrayInputStream(prefix), buffered)
+                try {
+                    WorkingCopy.copyTo(
+                        destination = destination,
+                        input = replay,
+                        expectedBytes = expectedBytes,
+                        spaceDirectory = destination.parentFile ?: File("."),
+                    )
+                    val resolvedKind = precheckedKind
+                        ?: PhotoFiles.classifyFile(destination, name, mime)
+                        ?: throw IOException(AppStrings.text(R.string.message_not_a_supported_raw_file))
+                    inputKind = resolvedKind
+                    val candidate = BatchTarget(identity, destination, name, uri.toString(), inputKind)
+                    val x3fMode = if (candidate.isX3f) x3fModeResolver()(candidate) else snapshot.source.settings.x3fMode
+                    obtainProcessor().preview(destination, null, EditSettings(processing = snapshot.source.settings.processing, rawDetail = snapshot.source.settings.rawDetail, x3fMode = x3fMode), 256, false, inputKind)
+                } catch (error: Throwable) {
+                    destination.delete()
+                    throw error
+                }
             }
-            if (resolvedKind == null) {
-                buffered.close()
-                throw IOException(AppStrings.text(R.string.message_not_a_supported_raw_file))
-            }
-            inputKind = resolvedKind
-            val candidate = BatchTarget(identity, destination, name, uri.toString(), inputKind)
-            val replay = java.io.SequenceInputStream(java.io.ByteArrayInputStream(prefix), buffered)
-            try {
-                WorkingCopy.copyTo(
-                    destination = destination,
-                    input = replay,
-                    expectedBytes = expectedBytes,
-                    spaceDirectory = destination.parentFile ?: File("."),
-                )
-                val x3fMode = if (candidate.isX3f) x3fModeResolver()(candidate) else snapshot.source.settings.x3fMode
-                obtainProcessor().preview(destination, null, EditSettings(processing = snapshot.source.settings.processing, rawDetail = snapshot.source.settings.rawDetail, x3fMode = x3fMode), 256, false, inputKind)
-            } catch (error: Exception) { destination.delete(); throw error }
         } else {
-            val resolvedKind = PhotoFiles.kind(name, mime) ?: destination.inputStream().use { existing ->
-                val prefix = PhotoFiles.readPrefix(existing, PhotoFiles.SNIFF_TIFF_DNG_MAX_BYTES)
-                PhotoFiles.sniffContentKind(prefix, name, mime)
-            }
-            inputKind = resolvedKind ?: throw IOException(AppStrings.text(R.string.message_not_a_supported_raw_file))
+            inputKind = PhotoFiles.classifyFile(destination, name, mime)
+                ?: PhotoFiles.kind(name, mime)
+                ?: throw IOException(AppStrings.text(R.string.message_not_a_supported_raw_file))
         }
         val candidate = BatchTarget(identity, destination, name, uri.toString(), inputKind)
         val hdrInfo = com.rawlab.android.engine.NativeHDRBridge.probeSource(destination, inputKind == PhotoInputKind.RAW)
@@ -610,12 +599,10 @@ class BatchExportModel(
     }
 
     suspend fun preview(target: BatchTarget): android.graphics.Bitmap = withContext(Dispatchers.IO) {
-        // 取消对话框不能中断 JNI；所有预览仍由 model 持有，关闭后等它们退出再删输入。
         val work = scope.async(Dispatchers.IO) {
             val snapshot = mutable.value.job
             snapshot.validate()
             if (snapshot.settingsMode == BatchSettingsMode.PER_TARGET_FROZEN) target.frozen!!.verifyFiles(target.sourceFile)
-            // 效果查看先限长再降噪，最终导出仍保留完整质量。
             processorFactory(gpuMode, storage.lensDatabase()).use {
                 val prepared=if(snapshot.settingsMode==BatchSettingsMode.UNIFORM_FROZEN && snapshot.source.settings.isHDREditing)
                     hdrPreparation(snapshot.source).prepare(target,0,snapshot.outputFormat,snapshot.outputLongEdge,snapshot.effectiveOutputSharpening) else target.frozen
@@ -762,7 +749,6 @@ internal suspend fun prepareBatchStart(
     journalRoot: File,
     materialize: (BatchJob) -> BatchJob,
 ): BatchJob {
-    // 确认任务也需要这把锁，必须先等全部已提交确认，再读取最新状态。
     confirmations.awaitPending()
     return confirmations.lock.withLock {
         val materialized = materialize(state.value.job)
@@ -829,8 +815,6 @@ internal fun discardBatchDraftOrCompleted(
     onDiscarding: (CompletableDeferred<Unit>) -> Unit = {},
     closeModel: () -> Unit,
 ): CompletableDeferred<Unit> {
-    // 失败 phase 不代表已持久化；journal 决定副本是否需要保留。
-    // 仅在确实触发清理时通过 onDiscarding 缓存 completion，避免未完成持久化任务的空操作毒化后续 discard()。
     val completion = CompletableDeferred<Unit>()
     ioScope.launch {
         try {
@@ -842,7 +826,6 @@ internal fun discardBatchDraftOrCompleted(
                 }
             }
             if (shouldDiscard) {
-                // running 可能还要拿确认锁，等模型退出时不能持锁。
                 rootJob.join()
                 confirmations.lock.withLock { BatchJournal(journalRoot).discard(initialJobId) }
             }

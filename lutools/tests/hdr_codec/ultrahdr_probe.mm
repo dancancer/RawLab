@@ -28,7 +28,7 @@ bool contains(NSData* data, const char* marker) {
     return std::search(begin, begin + data.length, marker, marker + std::strlen(marker)) != begin + data.length;
 }
 
-} // namespace
+}
 
 NSData* makeUltraHDRJPEG(bool rgb) {
     constexpr unsigned int width = 96, height = 64;
@@ -127,7 +127,6 @@ void checkUltraHDRJPEG(NSData* data, bool rgb) {
         auto* position = begin;
         size_t count = 0;
         while ((position = std::search(position, end, marker, marker + std::strlen(marker))) != end) {
-            // 仅改命名空间一个字节，保持 JPEG/MPF 所有偏移，用于强制另一种协议的解码路径。
             position[0] = 'x';
             position += std::strlen(marker);
             ++count;

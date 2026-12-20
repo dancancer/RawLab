@@ -267,7 +267,6 @@ class BatchTestCleanupInstrumentedTest {
         try {
             val bytes = created.file(root).readBytes()
             library.remove(created.id)
-            // 重建 registry 已提交、文件尚未删除时的磁盘状态。
             created.file(root).writeBytes(bytes)
             cleanup.finish(active = false, cancel = {}, close = {})
             assertFalse(created.file(root).exists())

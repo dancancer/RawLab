@@ -6,7 +6,6 @@ import com.rawlab.android.settings.HDRCameraDevelopmentSettings
 import com.rawlab.android.settings.PhotoIdentity
 import kotlinx.coroutines.CancellationException
 
-// 草稿随 ViewModel 保留，文件选择器期间重建界面也不会丢失导入结果。
 data class HDRCameraPanelDraft(val source: PhotoIdentity, val baseline: HDRCameraDevelopmentSettings,
     val settings: HDRCameraDevelopmentSettings) {
     fun valueFor(source: PhotoIdentity, committed: HDRCameraDevelopmentSettings) =

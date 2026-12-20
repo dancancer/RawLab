@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.Bundle
 import java.util.UUID
 
-/** 只负责把外部分享的 URI 授权完整转交给主界面，不承载编辑状态。 */
 class SystemPhotoForwardActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,7 +65,6 @@ internal object SystemPhotoForwarding {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_GRANT_READ_URI_PERMISSION)
             if (uris.isNotEmpty()) {
-                // 转发前不查询外部 provider 的类型，未授权 URI 的读取失败交给主界面处理。
                 val forwarded = ClipData.newRawUri("RawLab", uris.first())
                 uris.drop(1).forEach { forwarded.addItem(ClipData.Item(it)) }
                 clipData = forwarded

@@ -94,7 +94,6 @@ struct MacSettingsView: View {
         }
     }
 
-    // MARK: - Tab 1: General
 
     private var generalTab: some View {
         ScrollView {
@@ -150,7 +149,6 @@ struct MacSettingsView: View {
         }
     }
 
-    // MARK: - Tab 2: Performance & AI
 
     private var activeAIModelManager: AIModelPackageManager {
         runtime.model?.aiModelManager ?? fallbackAIModelManager
@@ -418,7 +416,6 @@ struct MacSettingsView: View {
         }
     }
 
-    // MARK: - Tab 3: Storage & Cache
 
     private var activeCacheDirectory: URL {
         runtime.model?.editedThumbnailCacheDirectory ?? EditorModel.defaultEditedThumbnailCacheDirectory
@@ -503,7 +500,6 @@ struct MacSettingsView: View {
         }
     }
 
-    // MARK: - Tab 4: Privacy & Updates
 
     private var privacyAndUpdatesTab: some View {
         ScrollView {
@@ -540,7 +536,6 @@ struct MacSettingsView: View {
         }
     }
 
-    // MARK: - Tab 5: Smart Assistant
 
     private var smartAssistantTab: some View {
         @Bindable var settings = agentSettings

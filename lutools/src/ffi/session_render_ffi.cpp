@@ -1,8 +1,8 @@
 #include "ffi/sony2fuji_c_internal.h"
 
-#include "core/photo_sharpen_v2.h"
-#include "core/render_params.h"
-#include "gpu/image_stats.h"
+#include "domain/effects/photo_sharpen_v2.h"
+#include "domain/recipe/render_params.h"
+#include "base/image_stats.h"
 
 #include <algorithm>
 #include <array>
@@ -456,7 +456,7 @@ sony2fuji_status sony2fuji_session_render_rgba16(
         const auto status = lease.raw()->pipeline.processToImageData(params, renderedImage);
         if (status != sony2fuji::RenderStatus::Ok) return toFfiStatus(status);
         sony2fuji::OwnedPixelBuffer rgba16 =
-            sony2fuji::encodeRgba16BufferFromImageData(renderedImage, /*linearToSrgb=*/false);
+            sony2fuji::encodeRgba16BufferFromImageData(renderedImage, false);
         if (!rgba16.data) return SONY2FUJI_STATUS_OUT_OF_MEMORY;
         *out_rgba16 = toFfiBuffer(rgba16);
         return SONY2FUJI_STATUS_OK;
@@ -616,7 +616,7 @@ sony2fuji_status sony2fuji_session_render_rgba16_with_options(
             execOpts, edit_state_json, renderedImage);
         if (status != sony2fuji::RenderStatus::Ok) return toFfiStatus(status);
         sony2fuji::OwnedPixelBuffer rgba16 =
-            sony2fuji::encodeRgba16BufferFromImageData(renderedImage, /*linearToSrgb=*/false);
+            sony2fuji::encodeRgba16BufferFromImageData(renderedImage, false);
         if (!rgba16.data) return SONY2FUJI_STATUS_OUT_OF_MEMORY;
         *out_rgba16 = toFfiBuffer(rgba16);
         return SONY2FUJI_STATUS_OK;

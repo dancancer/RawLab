@@ -70,7 +70,6 @@ public final class SonyMobileSessionTest {
                         concat(SonyMobileSession.u16(0x2019), SonyMobileSession.u32(request.transaction)));
                 else sendData(command, request.transaction, expected, expected.length);
             }
-            // A write/control response must surface immediately, without replaying OpenSession.
             Request open = readRequest(command);
             assertEquals(0x1002, open.operation);
             SonyMobileSession.writePacket(command, 7,
@@ -377,14 +376,12 @@ public final class SonyMobileSessionTest {
         photo2[3] = 0x00;
         List<Integer> requestedSizes = new CopyOnWriteArrayList<>();
         try (FakeServer server = new FakeServer(command -> {
-            // Photo 1: 0x2009 InvalidObjectHandle -> must NOT retry at 4 MiB or downgrade chunk size.
             Request missing = readRequest(command);
             assertEquals(0x923d, missing.operation);
             requestedSizes.add(missing.parameters[4]);
             SonyMobileSession.writePacket(command, 7, concat(SonyMobileSession.u16(0x2009),
                     SonyMobileSession.u32(missing.transaction)));
 
-            // Photo 2: must still request full >4 MiB chunk!
             Request second = readRequest(command);
             assertEquals(0x923d, second.operation);
             requestedSizes.add(second.parameters[4]);
@@ -425,7 +422,6 @@ public final class SonyMobileSessionTest {
         try (FakeServer server = new FakeServer(command -> {
             Request download = readRequest(command);
             assertEquals(0x923d, download.operation);
-            // Send only the 8-byte header of a malformed StartData (type=9) claiming 8192-byte payload.
             byte[] badHeader = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
                     .putInt(8192 + 8).putInt(9).array();
             command.getOutputStream().write(badHeader);
@@ -473,7 +469,6 @@ public final class SonyMobileSessionTest {
             p1.write(photo, 0, firstPartLen);
             SonyMobileSession.writePacket(command, 10, p1.toByteArray());
 
-            // 撤掉流式直写（退回整块 ByteArrayOutputStream 缓冲）时，此门闩必定超时失败。
             assertTrue("Expected streaming write to destination before EndData arrives",
                     firstSliceWritten.await(5, TimeUnit.SECONDS));
 
@@ -578,7 +573,6 @@ public final class SonyMobileSessionTest {
         final List<Long> listAfterCursors = new CopyOnWriteArrayList<>();
 
         try (FakeServer server = new FakeServer(command -> {
-            // 1) download() chunk + post-flush hasAsset()
             Request download = readRequest(command);
             assertEquals(0x923d, download.operation);
             sendData(command, download.transaction, photo, photo.length);
@@ -591,7 +585,6 @@ public final class SonyMobileSessionTest {
             byte[] page = buildContentsRange(cursor1, totalPhotos, 100, photo.length, false);
             sendData(command, listAfterDownload.transaction, page, page.length);
 
-            // 2) tail readRange() + post-tail hasAsset()
             Request tailRead = readRequest(command);
             assertEquals(0x923d, tailRead.operation);
             sendData(command, tailRead.transaction, Arrays.copyOfRange(photo, 64, 128), 64);
@@ -665,8 +658,6 @@ public final class SonyMobileSessionTest {
             assertEquals(0x923d, download.operation);
             sendData(command, download.transaction, photo, photo.length);
 
-            // Exactly 100 newer items (all with created > deletedCreated), so count == 100.
-            // Without `parsed.cursor > target.created`, hasAsset() would scan subsequent pages!
             Request list = readRequest(command);
             assertEquals(0x923c, list.operation);
             long after = Integer.toUnsignedLong(list.parameters[0])
@@ -1164,14 +1155,12 @@ public final class SonyMobileSessionTest {
         byte[] arwPath = "/DCIM/100MSDCF/DSC00001.ARW\0".getBytes("UTF-8");
         return concat(
                 new byte[144], SonyMobileSession.u32(2),
-                // entry 0: JPG
                 SonyMobileSession.u32(1), SonyMobileSession.u32(1), new byte[20],
                 SonyMobileSession.u32((int) created), SonyMobileSession.u32((int) (created >>> 32)),
                 new byte[36], SonyMobileSession.u32(0), SonyMobileSession.u32(1),
                 SonyMobileSession.u32(1), SonyMobileSession.u32(jpgPath.length), jpgPath,
                 SonyMobileSession.u32(0), SonyMobileSession.u32((int) size),
                 SonyMobileSession.u32((int) (size >>> 32)), new byte[32], new byte[12],
-                // entry 1: ARW (same created timestamp)
                 SonyMobileSession.u32(2), SonyMobileSession.u32(1), new byte[20],
                 SonyMobileSession.u32((int) created), SonyMobileSession.u32((int) (created >>> 32)),
                 new byte[36], SonyMobileSession.u32(0), SonyMobileSession.u32(1),
@@ -1186,7 +1175,6 @@ public final class SonyMobileSessionTest {
                 if (requestSeen != null) requestSeen.set(true);
             }
         } catch (SocketException expected) {
-            // Closing the client is the normal end of an idle fake session.
         }
     }
 

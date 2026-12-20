@@ -69,7 +69,6 @@ class CameraConnectionLifecycleTest {
             )
         }
 
-        // Idle auth prompt lets the user read username/password from camera menu across app switches.
         val idleAuth = CameraAccessAuthPrompt("cam-1", fp1, "ssh-ed25519")
         assertFalse(
             shouldStopCameraOnBackground(
@@ -108,7 +107,6 @@ class CameraConnectionLifecycleTest {
     @Test
     fun resolveCameraAccessAuthHandlesDirectPromptSavedAndFingerprintMismatch() {
         runBlocking {
-        // 1. No saved creds, direct works -> Direct (never probes SSH)
         var sshProbed = 0
         val resDirect = resolveCameraAccessAuth(
             cameraId = "cam",
@@ -123,7 +121,6 @@ class CameraConnectionLifecycleTest {
         assertTrue(resDirect is CameraAuthResolution.Direct)
         assertEquals(0, sshProbed)
 
-        // 2. No saved creds, direct refuses, SSH probe succeeds -> PromptAuth
         val resPrompt = resolveCameraAccessAuth(
             cameraId = "cam",
             loadSaved = { null },
@@ -135,7 +132,6 @@ class CameraConnectionLifecycleTest {
         assertFalse(resPrompt.prompt.hasSavedCredentials)
         assertFalse(resPrompt.prompt.fingerprintChanged)
 
-        // 3. No saved creds, UnsupportedCameraException -> Failed(UNSUPPORTED)
         val resUnsupported = resolveCameraAccessAuth(
             cameraId = "cam",
             loadSaved = { null },
@@ -145,7 +141,6 @@ class CameraConnectionLifecycleTest {
         )
         assertEquals(CameraAuthResolution.Failed(SonyCameraConnection.Failure.UNSUPPORTED), resUnsupported)
 
-        // 4. Saved creds, fingerprint mismatch -> PromptAuth(fingerprintChanged=true) WITHOUT sending creds!
         var connectCalls = 0
         val resMismatch = resolveCameraAccessAuth(
             cameraId = "cam",
@@ -163,7 +158,6 @@ class CameraConnectionLifecycleTest {
         assertEquals("u1", resMismatch.prompt.initialUser)
         assertEquals(R.string.camera_auth_fingerprint_changed, resMismatch.prompt.errorMessage)
 
-        // 5. Saved creds, password changed on camera -> SshAuthenticationException -> PromptAuth with error
         val resBadPass = resolveCameraAccessAuth(
             cameraId = "cam",
             loadSaved = { CameraAccessAuthRecord("u1", "old-pass", fp1) },
@@ -175,7 +169,6 @@ class CameraConnectionLifecycleTest {
         assertTrue(resBadPass.prompt.hasSavedCredentials)
         assertEquals(R.string.camera_auth_failed, resBadPass.prompt.errorMessage)
 
-        // 6. Saved creds exist, Access Auth later turned off -> falls back to direct
         var directCalled = 0
         val resFallbackDirect = resolveCameraAccessAuth(
             cameraId = "cam",
@@ -226,7 +219,6 @@ class CameraConnectionLifecycleTest {
             val server = ServerSocket(0, 4, InetAddress.getLoopbackAddress())
             val worker = Thread {
                 try {
-                    // Connection #1: mobile probe (0x1001) -> closed, Connection #2: legacy session.
                     repeat(2) {
                         server.accept().use { command ->
                             val (initType, _) = readPtpPacket(command)
@@ -344,7 +336,6 @@ class CameraConnectionLifecycleTest {
                     assertEquals("DSC00080.ARW", firstChunk.first().name)
                     assertEquals("DSC00056.ARW", firstChunk.last().name)
 
-                    // Newest photo can be downloaded immediately before older card handles are scanned.
                     val downloaded = ByteArrayOutputStream()
                     legacy.download(connected.device, firstChunk.first(), downloaded, null)
                     org.junit.Assert.assertArrayEquals(rawHeader, downloaded.toByteArray())
@@ -389,7 +380,7 @@ class CameraConnectionLifecycleTest {
                             }
                             if (packetType != 6) continue
                             val buf = ByteBuffer.wrap(packetBytes).order(ByteOrder.LITTLE_ENDIAN)
-                            buf.int // phase
+                            buf.int
                             val op = buf.short.toInt() and 0xFFFF
                             val tid = buf.int
                             observedOps += op

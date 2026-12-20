@@ -8,7 +8,7 @@ namespace {
 
 std::atomic<int32_t> gMaxUnlockedMajor{kAllMajorsUnlocked};
 
-} // namespace
+}
 
 void setMaxUnlockedMajor(int32_t major) noexcept {
     gMaxUnlockedMajor.store(std::max<int32_t>(major, 0), std::memory_order_relaxed);
@@ -34,4 +34,4 @@ int32_t checkFilmExport(uint32_t purpose, const StockEntry& stock, bool usesAdva
     return (stockOk && advancedOk) ? RAWLAB_ANALOG_OK : RAWLAB_ANALOG_LICENSE_REQUIRED;
 }
 
-} // namespace rawlab::analog
+}

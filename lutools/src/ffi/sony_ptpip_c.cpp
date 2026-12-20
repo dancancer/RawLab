@@ -1,5 +1,5 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/sony_ptpip.h"
+#include "pipeline/tether/sony_ptpip.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -186,7 +186,7 @@ sony2fuji_status writeTypedVector(
     return SONY2FUJI_STATUS_OK;
 }
 
-} // namespace
+}
 
 extern "C" {
 
@@ -1077,4 +1077,4 @@ sony2fuji_status sony2fuji_sony_focus_state_resolve_render(
         *out_decision);
 }
 
-} // extern "C"
+}

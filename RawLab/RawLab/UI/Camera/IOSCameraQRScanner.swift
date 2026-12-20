@@ -253,7 +253,6 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
                 device.exposureMode = .continuousAutoExposure
             }
         } catch {
-            // Keep default capture configuration when locking fails.
         }
     }
 
@@ -394,7 +393,6 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
                 device.videoZoomFactor = min(1.5, device.activeFormat.videoMaxZoomFactor)
                 device.unlockForConfiguration()
             } catch {
-                // Ignore zoom errors on constrained devices.
             }
         }
         return device

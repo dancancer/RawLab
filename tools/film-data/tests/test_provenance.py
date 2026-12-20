@@ -85,7 +85,6 @@ class ProvenanceTests(unittest.TestCase):
         self.assertEqual(check_project(self.root), [])
 
     def test_upstream_project_as_source_fails(self):
-        # 即使把上游项目登记成已批准的二手来源，也不能作为出处
         upstream = dict(
             DOC,
             id="spectral-film-lut-e6e94c4",
@@ -110,7 +109,6 @@ class ProvenanceTests(unittest.TestCase):
     def test_other_smpte_standards_and_numbers_are_allowed(self):
         for text in ("SMPTE RP 180 densitometry", "SMPTE ST 2084", "values 0.2065, -0.2065, 12065, 2065.5"):
             self.assertIsNone(forbidden_match(text), text)
-        # SMPTE 和 2065 同时出现仍然拦下，但数据里的小数 0.2065 不算 2065
         self.assertIsNotNone(forbidden_match("SMPTE ... [2065, 2066]"))
         self.assertIsNone(forbidden_match("SMPTE RP 180; values 0.2065"))
         self.write_sources([DOC, dict(DOC, id="other-doc", title="Densitometry per SMPTE RP 180", used_for=["maker-film-x"])])
@@ -187,7 +185,6 @@ class ProvenanceTests(unittest.TestCase):
         self.assertTrue(any("falls by 0.0200" in e for e in errors), errors)
         shoulder = {"max_drop": 0.025, "x_from": -0.98, "reason": "drawn shoulder"}
         self.assertEqual(self.characteristic([0.1, 0.3, 0.5, 0.48], shoulder), [])
-        # color_reversal must decrease monotonically
         data = material(curve(max_tick_residual={"x": 0.001, "y": 0.001}))
         data["type"] = "color_reversal"
         chart = data["charts"][0]
@@ -205,7 +202,6 @@ class ProvenanceTests(unittest.TestCase):
         ):
             errors = self.characteristic(falling, exception)
             self.assertTrue(any(fragment in e for e in errors), (exception, errors))
-        # 趾部下凹 0.03，例外从最大值之前开始
         dip = [0.1, 0.3, 0.27, 0.5, 0.6, 0.7, 0.68]
         errors = self.characteristic(dip, {"max_drop": 0.05, "x_from": -1.0, "reason": "r"})
         self.assertTrue(any("before the curve's maximum" in e for e in errors), errors)
@@ -241,7 +237,6 @@ class ReproduceTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         tmp = Path(self.tmp.name)
-        # 缓存放在项目目录外面，否则项目里会有 PDF 文件
         self.root, self.cache = tmp / "project", tmp / "cache"
         (self.root / "charts").mkdir(parents=True)
         self.cache.mkdir()

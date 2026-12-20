@@ -18,8 +18,8 @@ class ReferenceInspectionMappingTest {
     @Test
     fun snapshotReferenceMapsAnchorThroughReferenceGeometryViaLutools() {
         val anchor = InspectionAnchor(id = 1L, sourceX = 0.25f, sourceY = 0.25f)
-        val activeGeo = GeometrySettings() // identity
-        val refGeo = GeometrySettings(quarterTurns = 1) // 90 deg CW rotation in snapshot
+        val activeGeo = GeometrySettings()
+        val refGeo = GeometrySettings(quarterTurns = 1)
         val refTarget = ReferenceInspectionTarget(
             bitmap = TestBitmaps.stub(),
             sourceWidth = 1000,
@@ -44,7 +44,6 @@ class ReferenceInspectionMappingTest {
         )!!
         assertEquals(expectedRefOut.first, actual.first, 1e-4f)
         assertEquals(expectedRefOut.second, actual.second, 1e-4f)
-        // 90 deg CW moves top-left quadrant (0.25, 0.25) -> (0.75, 0.25).
         assertEquals(0.75f, actual.first, 0.02f)
         assertEquals(0.25f, actual.second, 0.02f)
     }
@@ -53,7 +52,6 @@ class ReferenceInspectionMappingTest {
     fun crossPhotoReferenceUsesActiveOutputCoordinatesAndClipsOutOfBounds() {
         val insideAnchor = InspectionAnchor(id = 1L, sourceX = 0.5f, sourceY = 0.5f)
         val outsideAnchor = InspectionAnchor(id = 2L, sourceX = 0.05f, sourceY = 0.05f)
-        // Active photo cropped to center [0.25..0.75] x [0.25..0.75]
         val activeCrop = GeometrySettings(cropX = 0.25f, cropY = 0.25f, cropWidth = 0.5f, cropHeight = 0.5f)
         val crossPhotoTarget = ReferenceInspectionTarget(
             bitmap = TestBitmaps.stub(),
@@ -96,7 +94,6 @@ class ReferenceInspectionMappingTest {
 
     @Test
     fun liveProbeProjectsBetweenActiveAndCroppedRotatedSnapshotInBothDirections() {
-        // Active photo is uncropped (1000x800); snapshot is cropped to [0.2..0.8] x [0.2..0.8] and rotated 90 deg CW.
         val activeGeo = GeometrySettings()
         val snapGeo = GeometrySettings(
             cropX = 0.2f,
@@ -105,7 +102,6 @@ class ReferenceInspectionMappingTest {
             cropHeight = 0.6f,
             quarterTurns = 1,
         )
-        // Snapshot rendered dimensions after 0.6 crop and 90 deg CW rotation: width=480, height=600.
         val snapRef = ReferenceInspectionTarget(
             bitmap = TestBitmaps.stub(),
             sourceWidth = 480,
@@ -114,8 +110,6 @@ class ReferenceInspectionMappingTest {
             isSnapshot = true,
         )
 
-        // Forward: Active (0.2, 0.2) -> Source (0.2, 0.2) -> top-left of crop -> after 90 CW = top-right (1.0, 0.0)?
-        // Pick an interior point: Active (0.35, 0.2) -> Source (0.35, 0.2) -> rel crop ((0.35-0.2)/0.6=0.25, 0.0) -> 90 CW = (1.0, 0.25).
         val forwardEdge = resolveReferenceLiveOutput(
             activeOutX = 0.35f,
             activeOutY = 0.2f,
@@ -128,7 +122,6 @@ class ReferenceInspectionMappingTest {
         assertEquals(1.0f, forwardEdge!!.first, 0.02f)
         assertEquals(0.25f, forwardEdge.second, 0.02f)
 
-        // Interior point round-trip: Active (0.65, 0.35) -> Snapshot -> back to Active via reverse drag mapping.
         val projectedSnap = resolveReferenceLiveOutput(
             activeOutX = 0.65f,
             activeOutY = 0.35f,
@@ -138,7 +131,6 @@ class ReferenceInspectionMappingTest {
             reference = snapRef,
         )
         assertNotNull(projectedSnap)
-        // rel crop before rotation = ((0.65-0.2)/0.6=0.75, (0.35-0.2)/0.6=0.25); 90 deg CW -> (1 - 0.25 = 0.75, 0.75).
         assertEquals(0.75f, projectedSnap!!.first, 0.02f)
         assertEquals(0.75f, projectedSnap.second, 0.02f)
 
@@ -154,7 +146,6 @@ class ReferenceInspectionMappingTest {
         assertEquals(0.65f, reversedActive!!.first, 0.02f)
         assertEquals(0.35f, reversedActive.second, 0.02f)
 
-        // Outside snapshot crop bounds -> returns null rather than clamping to edge.
         assertNull(
             resolveReferenceLiveOutput(
                 activeOutX = 0.05f,
@@ -166,7 +157,6 @@ class ReferenceInspectionMappingTest {
             ),
         )
 
-        // Reverse drag outside cropped active photo returns null.
         val croppedActive = GeometrySettings(cropX = 0.3f, cropY = 0.3f, cropWidth = 0.4f, cropHeight = 0.4f)
         val uncroppedSnap = ReferenceInspectionTarget(
             bitmap = TestBitmaps.stub(),

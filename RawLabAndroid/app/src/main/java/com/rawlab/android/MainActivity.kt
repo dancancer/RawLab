@@ -295,7 +295,6 @@ private fun RawLabApp(
     if (cameraOpen) {
         com.rawlab.android.camera.CameraScreen(camera, model.storage, onBack = { cameraOpen = false; albumFromCamera = false },
             showTask = cameraTaskRequested, onTaskShown = { cameraTaskRequested = false }, onOpen = { uris ->
-            // 原件交接仍走系统导入队列，由编辑器现有草稿门禁决定何时替换画布。
             model.receiveSystemPhotos(uris)
             cameraOpen = false
             albumFromCamera = false
@@ -317,7 +316,6 @@ private fun RawLabApp(
                 onFile = { fileFromCameraAlbum = albumFromCamera; openFile.launch(arrayOf("*/*")) }, initialPhotos = albumPhotoFocus.takeIf { it.isNotEmpty() }?.toSet(),
                 onPhoto = { uri ->
                     if (albumFromCamera) {
-                        // 相机页往返保留草稿；选定本地照片后才进入既有的离开确认。
                         albumFromCamera = false
                         album = false
                         model.receiveSystemPhotos(listOf(uri))
@@ -722,10 +720,6 @@ private fun LicenseDialog(onClose: () -> Unit) {
         confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.confirm)) } })
 }
 
-// 历史面板打开判据（k161 遗留：undo/redo 撞 DRAFT 单槽门控拒收时不得平白弹面板）：
-// 用户主动请求历史恒开；undo/redo 仅在结果出现真实失败（BLOCKED/CONFLICT/FAILED）时开。
-// 门控忙产生的 DRAFT 拒收不是某张照片的历史失败——提示由 ViewModel 走既有 Snackbar
-// （state.message，文案 transfer_draft_message），此处返回 null 保持当前 sheet。
 internal fun adjustmentHistorySheetFor(userRequested: Boolean, results: List<AdjustmentOutcome>): AdjustmentSheet? =
     if (userRequested || results.any { it.status == AdjustmentStatus.BLOCKED || it.status == AdjustmentStatus.CONFLICT ||
         (it.status == AdjustmentStatus.FAILED && (it.error as? AdjustmentTransferException)?.reason != AdjustmentFailure.DRAFT)

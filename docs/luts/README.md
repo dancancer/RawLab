@@ -1,12 +1,6 @@
 # Bundled RawLab Looks
 
-Status on 2026-12-10: all 24 bundled SDR looks in
-[Shared/BundledLooks](../../Shared/BundledLooks/) (`EKTAR 100 RawLab edition`
-plus the 23 `RawLab_look_*_sRGB_v1` stocks) and `HDR Silver` / `HDR Silver Master`
-are independently authored RawLab resources distributed under `GPL-3.0-only`.
-The 23 `RawLab_look_*_sRGB_v1` tables are clean-room synthesized at 33³ by
-[generate-cleanroom-kodak-luts.py](../../Shared/generate-cleanroom-kodak-luts.py),
-and all previously unconfirmed third-party LUT tables have been removed.
+All 24 bundled SDR looks in [Shared/BundledLooks](../../Shared/BundledLooks/) (`EKTAR 100 RawLab edition` plus 23 `RawLab_look_*_sRGB_v1` stocks) and `HDR Silver` / `HDR Silver Master` are independently authored RawLab resources distributed under `GPL-3.0-only`. The 23 `RawLab_look_*_sRGB_v1` tables are clean-room synthesized at 33³ by [generate-cleanroom-kodak-luts.py](../../scripts/luts/generate-cleanroom-kodak-luts.py).
 
 ## Inventory and Identity
 
@@ -70,7 +64,7 @@ then the 3D LUT is evaluated before strength blending. See the
 
 ### Twenty-Three Clean-Room Kodak Sensitometric Looks (33³)
 
-[generate-cleanroom-kodak-luts.py](../../Shared/generate-cleanroom-kodak-luts.py)
+[generate-cleanroom-kodak-luts.py](../../scripts/luts/generate-cleanroom-kodak-luts.py)
 synthesizes all 23 `RawLab_look_*_sRGB_v1.cube` tables deterministically from
 closed-form photochemical equations (`GPL-3.0-only`) without reading, fitting,
 interpolating, or regressing against any third-party LUT payload or external
@@ -109,7 +103,7 @@ display-sRGB print-style looks, not Log-input cinema PFE calibration transforms.
 
 The independently authored Ektar v2 (`EKTAR 100 RawLab edition`) is unchanged.
 SHA-256: `5ddd5c15d8e3ffcebf17c8203a61701d736bbbf7d8d404b4f986e1872fa8cea4`.
-Regenerating [generate.py](../../experiments/ektar100-phuket-v2/generate.py)
+Regenerating [generate.py](../archive/experiments/ektar100-phuket-v2/generate.py)
 reproduces its 65³ F-Log2/F-Gamut CUBE byte-for-byte, reusing
 `RawLabMac/Resources/FilmIcons/ektar-100-phuket.png`.
 
@@ -131,9 +125,9 @@ Run from the repository root. Clean-room Kodak LUT generation and Ektar v2
 require only Python + NumPy and no external third-party source directory:
 
 ```bash
-python3 Shared/generate-cleanroom-kodak-luts.py /tmp/rawlab-cleanroom-kodak
-python3 Shared/generate-cleanroom-kodak-luts.py Shared/BundledLooks --check
-python3 experiments/ektar100-phuket-v2/generate.py --output /tmp/rawlab-ektar-v2.cube
+python3 scripts/luts/generate-cleanroom-kodak-luts.py /tmp/rawlab-cleanroom-kodak
+python3 scripts/luts/generate-cleanroom-kodak-luts.py Shared/BundledLooks --check
+python3 docs/archive/experiments/ektar100-phuket-v2/generate.py --output /tmp/rawlab-ektar-v2.cube
 cmp Shared/BundledLooks/EKTAR_100_Phuket_v2_Strong_FLog2_FGamut_65.cube /tmp/rawlab-ektar-v2.cube
 python3 -m pytest Shared/tests/test_cleanroom_kodak_luts.py Shared/tests/test_bundled_looks.py Shared/tests/test_lut_source_audit.py -v
 ```

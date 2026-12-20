@@ -1,9 +1,10 @@
-# A0 来源登记与自行数字化（详细计划）
+# A0 来源登记与自行数字化（实施记录）
 
 - **日期**：2026-12-16
-- **上级计划**：[路线图](../../architecture/roadmap.md) 第 5 节"并行轨道 · Analog 开源并入与胶片光谱引擎"的 A0 步
+- **状态**：**A0a / A0b 已实施落地**，当前 `tools/film-data/` 已维护 23 份图表定义（`charts/*.json`）与 23 份数字化材料数据（`data/*.json`），CI 门禁已接入 `.github/workflows/ci.yml`；后续基于此数据的烘焙与 A6 许可审计已交付 `Shared/AnalogAssets/`。
+- **上级计划**：[路线图](../../architecture/roadmap.md) 并行轨道 · Analog 开源并入与胶片光谱引擎
 - **调研**：[胶片模拟数据来源与许可调研](../../architecture/film-simulation-data-survey-2026-12-16.md)，第 1 节第 7 点是本计划遵守的取用原则
-- **范围**：建立来源清单和数字化工具，把 Analog 用到的胶片和相纸从厂商数据手册自行数字化。光谱烘焙和资源包格式属于 A1，不在本计划内。
+- **范围**：建立来源清单和数字化工具，把 Analog 用到的胶片和相纸从厂商数据手册自行数字化。光谱烘焙与封装实现见 `tools/film-data/film_data/pack_v4.py` 与 `diffusion_bake.py`。
 
 ## 1. 规则
 

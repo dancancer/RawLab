@@ -12,10 +12,7 @@
 #include <vector>
 
 namespace {
-// 与 aahd_parallel.inc 的默认核心行数、批大小一致；改动几何时需同步。
 constexpr int kCoreRows = 256;
-// rawlab_libraw_set_aahd_core_rows 的测试取值：整幅图一个条带作对照；32 行（不小于光晕）
-// 让同样面积的图多出 8 倍条带边界，光晕不足时更容易暴露。
 constexpr int kSingleBand = 1 << 16;
 constexpr int kNarrowCoreRows = 32;
 
@@ -30,7 +27,6 @@ public:
         imgdata.sizes.height = imgdata.sizes.iheight = height;
         imgdata.idata.colors = colors;
         imgdata.idata.filters = colors == 4 ? 0xb4b4b4b4U : 0x94949494U;
-        // 非对角相机矩阵让 YUV 三个分量都参与方向判定。
         const float camera[3][4] = {{1.1f, -0.2f, 0.05f, 0}, {-0.1f, 1.0f, 0.1f, 0}, {0.02f, -0.3f, 1.2f, 0}};
         std::memcpy(imgdata.color.rgb_cam, camera, sizeof camera);
         imgdata.image = static_cast<ushort (*)[4]>(std::calloc(size_t(width) * height, sizeof(ushort[4])));
@@ -41,9 +37,7 @@ public:
             switch (scene) {
                 case Noise: value = seed & 65535; break;
                 case Flat: value = 12000; break;
-                // 稀疏热/死像素触发 hide_hots 的替换。
                 case HotDead: value = seed % 97 < 3 ? (seed & 1 ? 65000 : 1) : 4000 + int(seed & 1023); break;
-                // 暗部含零值：零值像素不进入通道极值与初值复制。
                 case Shadow: value = int(seed % 48); break;
                 case Stripes: value = ((x / 3 + y / 5) & 1) ? 30000 + int(seed & 255) : 2000 + int(seed & 255); break;
                 case DenseDefects: value = seed % 7 == 0 ? 0 : seed % 5 == 0 ? 60000 : int(seed & 63); break;
@@ -82,14 +76,11 @@ struct Progress {
 struct Shape { int width, height, colors; };
 struct Case { Shape shape; Scene scene; uint32_t seed; };
 
-// 覆盖 2x2 最小尺寸、边界、非 256 整数倍高度、残缺末带、多批次（光晕跨批交接）与三/四色。
 const std::array<Shape, 12> kShapes{{
     {2, 2, 3}, {3, 5, 3}, {7, 7, 3}, {8, 8, 4}, {17, 259, 3}, {33, 300, 4},
     {64, 513, 3}, {65, 767, 4}, {130, 1025, 3}, {511, 519, 4}, {24, 2310, 3}, {21, 2311, 4}
 }};
 
-// 宽图、密集坏点：坏点替换与方向细化沿行级联，最容易越过条带边界。两个种子在 32 行条带下
-// 能检出上下各 12 行（共 19 个差异像素）与 13 行（3 个）的光晕；见 README。
 const std::array<Case, 2> kWideCases{{
     {{2000, 600, 3}, DenseDefects, 0xa2bd7c38U},
     {{2000, 600, 3}, DenseDefects, 0x49c62456U},
@@ -157,7 +148,6 @@ std::vector<std::array<int, 3>> expectedCalls(int height, int workers, int coreR
     return calls;
 }
 
-// 按给定核心行数与 worker 数插值；回调序列同时证明几何开关确实生效。
 std::vector<ushort> interpolate(const Case& test, int coreRows, int workers) {
     rawlab_libraw_set_aahd_core_rows(coreRows == kCoreRows ? 0 : coreRows);
     rawlab_libraw_set_max_threads(workers);
@@ -179,7 +169,6 @@ uint64_t fingerprint(const Case& test, const std::vector<ushort>& pixels) {
     return raw.fingerprint();
 }
 
-// 条带几何与 worker 数都不改变结果：多条带 x 1/2/3/4/7 个 worker 与单条带逐位相同。
 void checkBands(const Case& test, int coreRows, const std::vector<ushort>& reference) {
     for (int workers : {1, 2, 3, 4, 7})
         require(interpolate(test, coreRows, workers) == reference,
@@ -187,7 +176,6 @@ void checkBands(const Case& test, int coreRows, const std::vector<ushort>& refer
                 std::to_string(workers) + " workers): " + label(test));
 }
 
-// 取消发生在批次边界：已完成批次的核心行等于完整结果，其余行保持输入原样。
 void checkCancellation(const Case& test, int workers, const std::vector<ushort>& reference) {
     const Shape& shape = test.shape;
     const auto calls = expectedCalls(shape.height, workers, kCoreRows);
@@ -211,7 +199,6 @@ void checkCancellation(const Case& test, int workers, const std::vector<ushort>&
         require(std::equal(actual.begin() + split, actual.end(), input.begin() + split),
                 "AAHD cancellation touched pending bands: " + label(test));
     }
-    // 取消不留下进程级状态：随后的完整插值仍得到同一结果。
     auto again = std::make_unique<SyntheticRaw>(shape.width, shape.height, shape.colors, test.scene, test.seed);
     again->interpolate();
     require(again->pixelsCopy() == reference, "AAHD differs after cancellation: " + label(test));
@@ -249,7 +236,6 @@ int main(int argc, char**) {
                     "AAHD bands differ from a single band: " + label(wide));
         }
 
-        // CTest 用 OMP_NUM_THREADS 选择单/多 worker；未设置时取 2，保证有多个批次可取消。
         const int defaultWorkers = env_workers();
         const int cancelWorkers = defaultWorkers > 0 ? defaultWorkers : 2;
         for (size_t index = 0; index < cases.size(); ++index)

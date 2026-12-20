@@ -62,13 +62,10 @@ inline bool hostHypervisorPresent() {
     return sysctlbyname("kern.hv_vmm_present", &value, &size, nullptr, 0) == 0 && value != 0;
 }
 
-// 虚拟化显卡：设备名带 Paravirtual，或整台机器在虚拟机里。两个信号相互独立，
-// 设备改名时仍能靠后者识别。真实 Apple GPU 两者都不满足。
 inline bool isVirtualizedMetalDevice(const std::string& deviceName, bool hypervisorPresent) {
     return isParavirtualMetalDeviceName(deviceName) || hypervisorPresent;
 }
 
-// 在 main 开头、任何其他 Metal 调用之前调用。
 inline void waiveShaderValidationOnParavirtualDevice(char** argv) {
     if (const char* waived = std::getenv("RAWLAB_SHADER_VALIDATION_WAIVED")) {
         std::printf("NOTE: Metal shader validation NOT exercised on \"%s\": it reports a false "
@@ -104,9 +101,9 @@ inline void waiveShaderValidationOnParavirtualDevice(char** argv) {
     std::exit(1);
 }
 
-} // namespace rawlabtest
+}
 #else
 namespace rawlabtest {
 inline void waiveShaderValidationOnParavirtualDevice(char**) {}
-} // namespace rawlabtest
+}
 #endif

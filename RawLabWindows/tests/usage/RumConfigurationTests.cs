@@ -1,9 +1,5 @@
 using RawLab.Windows;
 
-// ┌──────────────────────────────────────────────────────────────────────┐
-// │ RUM 接入参数：正式构建写死正式配置（env=PROD），环境变量只能追加验证标记；│
-// │ 本地验证构建的上报目标全部来自环境变量（env=LOCAL）。                    │
-// └──────────────────────────────────────────────────────────────────────┘
 public static class RumConfigurationTests
 {
     private const string Marker = "8a8f1e58-6c76-4c23-aee6-7dca6a0b2f4f";

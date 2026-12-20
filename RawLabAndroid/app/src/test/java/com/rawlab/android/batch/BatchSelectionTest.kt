@@ -363,7 +363,6 @@ class BatchSelectionTest {
             assertEquals(5, decoded.rows.single().target.frozen!!.settings.masterRecipeSettingsVersion)
             assertNull(decoded.rows.single().target.frozen!!.lookFile)
 
-            // v4 recipe still requires a LUT file and fails prepare when resolveLook returns null.
             store.save(target.identity, v5Settings.copy(masterRecipeSettingsVersion = 4))
             val v4Review = exporter.prepare(selection, emptySet(), ExportFormat.JPEG, 2048, null) {}
             assertFalse("v4 recipe must still fail when LUT is unavailable", v4Review.ready)
@@ -453,23 +452,19 @@ class BatchSelectionTest {
                 },
             )
 
-            // Missing DCP blocks prepare
             val missingReview = exporter.prepare(selection, emptySet(), ExportFormat.JPEG, 2048, null) {}
             assertFalse("Missing DCP must block batch prepare", missingReview.ready)
             assertNotNull(missingReview.rows.single().error)
 
-            // Valid DCP passes prepare
             dcpFile.writeBytes(payload)
             val validReview = exporter.prepare(selection, emptySet(), ExportFormat.JPEG, 2048, null) {}
             assertTrue("Valid DCP must pass batch prepare", validReview.ready)
 
-            // Tampering between prepare and freeze fails TOCTOU check in freeze
             dcpFile.appendBytes(byteArrayOf(1))
             assertThrows(IllegalStateException::class.java) {
                 exporter.freeze(selection, validReview) {}
             }
 
-            // DNG embedded profile does not require external file
             val dngProfile = CameraInputProfileSettings(
                 source = CameraInputProfileSource.DNG_EMBEDDED,
                 dngProfileIndex = 0,
@@ -478,7 +473,6 @@ class BatchSelectionTest {
             val dngReview = exporter.prepare(selection, emptySet(), ExportFormat.JPEG, 2048, null) {}
             assertTrue("DNG embedded profile must pass batch prepare", dngReview.ready)
 
-            // BatchSourceSnapshot.settingsFor strips inputProfile on RASTER and X3F targets
             val uniform = EditSettings(processing = ProcessingIdentity.V4, inputProfile = dcpProfile)
             val snapshot = BatchSourceSnapshot(
                 identity = target.identity,

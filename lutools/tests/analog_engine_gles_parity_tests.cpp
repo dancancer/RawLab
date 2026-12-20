@@ -2,8 +2,8 @@
 #include "analog_engine_entry.h"
 #include "export_gate.h"
 #include "sony2fuji/ffi/analog_extension.h"
-#include "core/photo_pipeline_stages.h"
-#include "gpu/gles_photo.h"
+#include "pipeline/sdr/photo_pipeline_stages.h"
+#include "backends/gpu/gles/gles_photo.h"
 #include "analog_synthetic_assets.h"
 
 #include <EGL/egl.h>
@@ -72,7 +72,7 @@ sony2fuji::ImageData runCpu(const sony2fuji::ImageData& src, sony2fuji::RenderPa
     return out;
 }
 
-} // namespace
+}
 
 int main() {
     sony2fuji::test_analog::ScopedSyntheticAnalogAssets synthAssets;
@@ -88,7 +88,6 @@ int main() {
     sony2fuji::GlesPhotoRenderer renderer;
     const auto scene = makeHighDrScene(192, 144);
 
-    // 1. Diffusion-only CPU vs GLES parity.
     {
         sony2fuji::RenderParams params{};
         params.intent = sony2fuji::RenderIntent::Preview;
@@ -108,7 +107,6 @@ int main() {
         check(mae < 0.004, "Diffusion CPU vs GLES MAE < 0.004");
     }
 
-    // 2. Full Analog CPU vs GLES parity + trim_memory determinism.
     {
         sony2fuji::RenderParams params{};
         params.intent = sony2fuji::RenderIntent::Preview;
@@ -140,7 +138,6 @@ int main() {
         const int fullTex = rawlab::analog::lastFilmFullResTexCountStorage().load(std::memory_order_relaxed);
         check(fullTex >= 2 && fullTex <= 3, "GLES A2 full-res RGBA32F pool strictly <= 3");
 
-        // 2B. A2 Odd-Dimension 193x145 + Unified Spatial Canvas 2100x64 + RAW WB parity on GLES
         const auto oddScene = makeHighDrScene(193, 145);
         const auto oddCpu = runCpu(oddScene, params);
         sony2fuji::ImageData oddGpu;
@@ -163,7 +160,6 @@ int main() {
         check(canvasMax == 1050 && canvasMax <= rawlab::analog::kUnifiedSpatialCanvasPx,
               "GLES A2 2100x64 halation canvas max dim == 1050 <= 2048");
 
-        // 2C. RAW WB gating: default white_balanced exact zero-shift & opt-in as_shot miredSlope parity (zero tint shift)
         {
             sony2fuji::ImageData patch(32, 32);
             for (auto& px : patch.pixels) px = {0.22f, 0.22f, 0.22f};
@@ -199,7 +195,6 @@ int main() {
         }
     }
 
-    // 3. Export gate returns LicenseRequired.
     {
         if (provider.set_max_unlocked_major) {
             provider.set_max_unlocked_major(provider.context, 1);
@@ -221,7 +216,6 @@ int main() {
         }
     }
 
-    // 4. Direct GLES 3.1 guards
     {
         EGLDisplay dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
         EGLint maj = 0, min = 0;

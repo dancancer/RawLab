@@ -45,7 +45,6 @@ data class ColorGradingWheel(val hue: Float = 0f, val saturation: Float = 0f, va
         } else null
         fun fromNumbers(hue: Double, saturation: Double, luminance: Double = 0.0): ColorGradingWheel {
             require(valid(hue, saturation, luminance))
-            // 先检查源 Double，再处理合法值在 Float 边界的舍入环回。
             return ColorGradingWheel(
                 hue.toFloat().let { if (it == 360f) 0f else it.canonicalZero() },
                 saturation.toFloat().canonicalZero(),

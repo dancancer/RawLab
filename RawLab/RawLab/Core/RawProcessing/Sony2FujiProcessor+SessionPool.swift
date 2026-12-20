@@ -24,7 +24,6 @@ extension Sony2FujiProcessor {
             lock.lock()
             defer { lock.unlock() }
             if !reuse {
-                // 导出与预览共享这把锁，先释放预览 RAW 再创建临时 session。
                 paramChannel.invalidate()
                 let old = handleLock.withLock { () -> OpaquePointer? in
                     let s = session

@@ -88,7 +88,6 @@ class BatchWorkflowInstrumentedTest {
             assertSame(batch, compose.activity.model.batch.value)
             assertFalse(compose.activity.model.state.value.gpuEnabled)
             compose.onNodeWithText("导出 1 张").assertIsDisplayed()
-            // phase 不覆盖效果预览；图片出现前失败都必须先隔离进程。
             previewPending = true
             val naturalTimeout = InstrumentationRegistry.getArguments().getString("batchPreviewNaturalTimeoutProbe") == "true"
             val blocker = if (naturalTimeout) Thread({

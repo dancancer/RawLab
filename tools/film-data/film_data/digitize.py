@@ -17,9 +17,7 @@ from .registry import ID_PATTERN
 
 CHART_KINDS = ("spectral_sensitivity", "characteristic_curve", "spectral_dye_density", "mtf", "granularity")
 MATERIAL_TYPES = ("color_negative", "color_reversal", "bw_negative", "print_film", "paper")
-# 横轴重采样网格步长：波长 1 nm，曝光量 0.01 log10 lux·s，空间频率 1 cycle/mm
 GRID_STEP = {"wavelength": 1.0, "log_exposure": 0.01, "spatial_frequency": 1.0}
-# 每种图表两根轴允许的物理量。容差由轴和物理量决定，名字不能随意写，否则换个名字就能放宽容差
 AXIS_QUANTITIES = {
     "spectral_sensitivity": {"x": ("wavelength",), "y": ("log_sensitivity",)},
     "characteristic_curve": {"x": ("log_exposure",), "y": ("density",)},
@@ -31,16 +29,11 @@ ORDER_KEYS = ("mean_y", "max_y", "min_y", "x_at_max_y", "y_at_min_x", "min_x", "
 CURVE_FRAME_MARGIN_PT = 1.5
 CURVE_MIN_EXTENT = 0.05
 FRAGMENT_JOIN_PT = 0.15
-# 特性曲线允许的回落：画线本身的抖动，与坐标校准的容差同量级
 MONOTONIC_NOISE = 0.01
-# 图表定义里为某条曲线肩部真实回落开的口子，最多到这个值，并且必须写明原因
 MONOTONIC_EXCEPTION_CAP = 0.05
-# 例外只管曲线最大值之后的回落：x_from 不能早于最大值所在位置超过这个余量（两个 0.01 的网格步长）
 MONOTONIC_EXCEPTION_X_SLACK = 0.02
 VALUE_DECIMALS = 4
 METHOD = "pdf-vector"
-# 图表定义各层允许的键；写错的键会被悄悄忽略（例如 match 里拼错就匹配所有曲线），所以一律拒绝。
-# conditions 照抄手册原文，键不固定
 FILE_KEYS = {"schema_version", "doc_id", "materials", "charts", "notes"}
 MATERIAL_KEYS = {"manufacturer", "product", "type", "density_type", "notes"}
 CHART_KEYS = {
@@ -99,9 +92,6 @@ def match_errors(match, is_bitmap: bool = False) -> list[str]:
     return errors
 
 
-# ---------------------------------------------------------------- chart definitions
-
-
 def validate_chart_file(data: dict, registry: dict[str, dict] | None = None) -> list[str]:
     errors: list[str] = _unknown("chart file", data, FILE_KEYS)
     if data.get("schema_version") != 1:
@@ -135,7 +125,6 @@ def validate_chart_file(data: dict, registry: dict[str, dict] | None = None) -> 
             errors.append("every chart must be an object")
             continue
         cid = chart.get("chart_id", "<missing chart_id>")
-        # chart_id 会拼进叠图的文件名，只允许小写字母、数字和连字符
         if not (isinstance(cid, str) and ID_PATTERN.match(cid)):
             errors.append(f"{cid!r}: chart_id must be lowercase letters, digits and single hyphens")
             continue
@@ -281,9 +270,6 @@ def load_chart_file(path: Path, registry: dict[str, dict] | None = None) -> dict
     return data
 
 
-# ---------------------------------------------------------------- curve extraction
-
-
 def _segment_key(seg: Segment) -> tuple:
     pts = np.round(seg.points, 4)
     forward = tuple(map(tuple, pts))
@@ -344,40 +330,42 @@ def _reverse_subpath(sub: list[Segment]) -> list[Segment]:
     return [Segment(seg.kind, seg.points[::-1].copy()) for seg in reversed(sub)]
 
 
-def _stitch_fragments(
-    paths: list[VectorPath],
-    start_order: int,
-    extra_short: list[VectorPath] | None = None,
-) -> list[VectorPath]:
-    """Chain contiguous stroked fragments that share style and meet at endpoints within FRAGMENT_JOIN_PT.
+@dataclass(frozen=True)
+class _StitchPiece:
+    path: VectorPath
+    subpath: list[Segment]
+    seedable: bool
 
-    When ``extra_short`` is provided (short axis-aligned toe/shoulder segments inside the frame),
-    chains are seeded only from non-structural ``paths`` so isolated ticks or legend marks can never
-    promote themselves, while flat segments directly attached to a curve are absorbed.
-    """
-    groups: dict[tuple, list[tuple[VectorPath, bool]]] = {}
-    for p in paths:
+
+def _stitch_fragments(
+    seed_paths: list[VectorPath],
+    start_order: int,
+    attachable_short_paths: list[VectorPath] | None = None,
+) -> list[VectorPath]:
+    groups: dict[tuple, list[_StitchPiece]] = {}
+    for p in seed_paths:
         key = (p.stroke_color, round(p.line_width, 3), p.dash)
-        groups.setdefault(key, []).append((p, True))
-    for p in extra_short or ():
+        bucket = groups.setdefault(key, [])
+        for sub in p.subpaths:
+            if sub:
+                bucket.append(_StitchPiece(path=p, subpath=sub, seedable=True))
+    for p in attachable_short_paths or ():
         key = (p.stroke_color, round(p.line_width, 3), p.dash)
-        if key in groups:
-            groups[key].append((p, False))
-    stitched: list[VectorPath] = []
-    next_order = start_order
-    for group in groups.values():
-        pieces: list[tuple[VectorPath, list[Segment], bool]] = []
-        for p, seedable in group:
+        bucket = groups.get(key)
+        if bucket is not None:
             for sub in p.subpaths:
                 if sub:
-                    pieces.append((p, sub, seedable))
+                    bucket.append(_StitchPiece(path=p, subpath=sub, seedable=False))
+    stitched: list[VectorPath] = []
+    next_order = start_order
+    for pieces in groups.values():
         used = [False] * len(pieces)
         for i in range(len(pieces)):
-            if used[i] or not pieces[i][2]:
+            if used[i] or not pieces[i].seedable:
                 continue
             used[i] = True
-            proto, first_sub, _ = pieces[i]
-            chain = list(first_sub)
+            proto = pieces[i].path
+            chain = list(pieces[i].subpath)
             changed = True
             while changed:
                 changed = False
@@ -386,7 +374,7 @@ def _stitch_fragments(
                 for j in range(len(pieces)):
                     if used[j]:
                         continue
-                    sub = pieces[j][1]
+                    sub = pieces[j].subpath
                     s_pt = sub[0].points[0]
                     e_pt = sub[-1].points[-1]
                     if np.hypot(*(s_pt - tail)) <= FRAGMENT_JOIN_PT:
@@ -490,7 +478,6 @@ def curve_candidates(paths: list[VectorPath], calib: Calibration, chart: dict | 
     out = []
     for path in in_frame:
         bbox = path.bbox()
-        # 太小的路径是文字里的符号（如度数圈），不是曲线
         if max((bbox[2] - bbox[0]) / fw, (bbox[3] - bbox[1]) / fh) < CURVE_MIN_EXTENT:
             continue
         out.append(path)
@@ -561,9 +548,6 @@ def assign_curves(chart: dict, candidates: list[VectorPath], chart_points: dict[
     return assigned
 
 
-# ---------------------------------------------------------------- resampling
-
-
 def equal_x_jump(x: np.ndarray, y: np.ndarray) -> tuple[float, float]:
     """Largest spread of y among points that share one x, and that x.
 
@@ -593,14 +577,11 @@ def resample(x: np.ndarray, y: np.ndarray, step: float) -> tuple[float, np.ndarr
     """
     x = np.asarray(x, dtype=float)
     y = np.asarray(y, dtype=float)
-    # 近乎竖直的地方画线会往回退一点；记录回退量，排序后对同一 x 只保留第一个点。
-    # 同一 x 上的 y 差别超过纵轴容差时调用方已经报错（equal_x_jump），这里留下的只是同一个点
     backtrack = float(np.max(np.maximum.accumulate(x) - x)) if len(x) else 0.0
     order = np.argsort(x, kind="stable")
     xs, ys = x[order], y[order]
     keep = np.concatenate([[True], np.diff(xs) > 1e-9])
     xs, ys = xs[keep], ys[keep]
-    # 端点离网格点不到百万分之一步时算作落在网格点上（浮点误差），插值端点处取的就是曲线端点
     start_index = math.ceil(xs[0] / step - 1e-6)
     stop_index = math.floor(xs[-1] / step + 1e-6)
     if stop_index < start_index:
@@ -706,9 +687,6 @@ def check_monotonic(
     return check
 
 
-# ---------------------------------------------------------------- one chart
-
-
 @dataclass
 class CurveResult:
     label: str
@@ -758,7 +736,6 @@ def digitize_chart(chart: dict, page: Page, doc_id: str, material_type: str = ""
     for curve in chart["curves"]:
         path = assigned[curve["label"]]
         cx, cy = chart_points[path.order][:, 0], chart_points[path.order][:, 1]
-        # 竖直的一段、子路径之间的空隙和水平回退都在校准空间（log10 或线性）里按轴容差检查
         jump, jump_x = equal_x_jump(cx, cy)
         if jump > calib.y.tolerance:
             raise DigitizeError(
@@ -802,9 +779,6 @@ def digitize_chart(chart: dict, page: Page, doc_id: str, material_type: str = ""
     used = {id(c.path) for c in result.curves}
     result.other_paths = [p for p in paths if id(p) not in used]
     return result
-
-
-# ---------------------------------------------------------------- data files
 
 
 def _round(value: float, decimals: int = 6) -> float:

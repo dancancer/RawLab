@@ -13,12 +13,6 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
-/**
- * V-RESET：Android 消费共享重置场景向量 `reset-scenarios-v1.json`。
- * 种子经 `AdjustmentTransfer.prepare` 写入，重置走生产入口 [EditorAdjustmentRules.prepareReset]，
- * 观察通道复用 [AdjustmentTransfer.capture] 编码后的 wire JSON 载荷；不再在测试层本地解析
- * `@spec_default`，真实现状分歧显式登记进 [knownResetDivergences]。
- */
 class ResetScenarioTest {
     private val fixture = JSONObject(resolveSharedFixture("reset-scenarios-v1.json").readText())
 
@@ -27,13 +21,8 @@ class ResetScenarioTest {
         val expectedKeys: Set<String> get() = fieldReasons.keys
     }
 
-    /**
-     * 棘轮上限按 `(scenario, field)` 计数，只减不增；Android 基线为 0（0 scenario / 0 field divergences），严禁上调。
-     * 收口口径（P2-23 / S1）：仅 Mac 存在 4 条 SDR `detail.denoise` null 序列化分歧，Android 已与规范字面量对齐。
-     */
     private val maxKnownFieldDivergences = 0
 
-    /** 显式例外清单（逐条精确到 `(scenario, field)`）：未登记的分歧或清单外字段差异必红；已修复仍留档也必红。 */
     private val knownResetDivergences: Map<String, ResetDivergence> = emptyMap()
 
     @Test fun resetScenarioFixturesMatchCurrentAndroidDivergences() {
@@ -113,7 +102,6 @@ class ResetScenarioTest {
             ),
         ).let { it.withEditingEffects(it.editingEffects.copy(grainAmount = 30f)) }
 
-        // Grain (13), Halation (35), and Bloom (36) are completely independent in Wave B
         assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Tool(13), combined, context))
         assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Tool(35), combined, context))
         assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Tool(36), combined, context))
@@ -138,10 +126,8 @@ class ResetScenarioTest {
         assertTrue(afterBloomReset.filmOptics.isDefault)
         assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Tool(36), afterBloomReset, context))
         assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Group(EditorAdjustmentGroup.EFFECTS), afterBloomReset, context))
-        // Local tools remain untouched by Effects resets
         assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Group(EditorAdjustmentGroup.LOCAL), afterBloomReset, context))
 
-        // Effects group reset clears Grain + Halation + Bloom together while preserving Local tools
         val effectsGroupReset = EditorAdjustmentRules.prepareReset(EditorResetScope.Group(EditorAdjustmentGroup.EFFECTS), combined, context) as EditorResetResult.Ready
         assertTrue(effectsGroupReset.requiresConfirmation)
         assertEquals(0f, effectsGroupReset.candidate.editingEffects.grainAmount, 0f)
@@ -149,7 +135,6 @@ class ResetScenarioTest {
         assertEquals(1, effectsGroupReset.candidate.localMasks.layers.size)
         assertEquals(1, effectsGroupReset.candidate.spotHeal.items.size)
 
-        // Local group reset clears both Local Masks (33) and Spot Heal (34) with confirmation while preserving Effects
         val localGroupReset = EditorAdjustmentRules.prepareReset(EditorResetScope.Group(EditorAdjustmentGroup.LOCAL), combined, context) as EditorResetResult.Ready
         assertTrue(localGroupReset.requiresConfirmation)
         assertTrue(localGroupReset.candidate.localMasks.isDefault)
@@ -157,7 +142,6 @@ class ResetScenarioTest {
         assertEquals(30f, localGroupReset.candidate.editingEffects.grainAmount, 0f)
         assertEquals(35f, localGroupReset.candidate.filmOptics.halationAmount, 0f)
 
-        // In HDR mode, SDR-only Halation/Bloom/Local stay unmodified and dormant SDR filmOptics survives HDR Grain reset
         val hdrWithDormantOptics = combined.withEditingEffects(combined.editingEffects.copy(grainAmount = 0f)).withHDRMode(true, true)
         assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Tool(13), hdrWithDormantOptics, context))
         assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Tool(35), hdrWithDormantOptics, context))

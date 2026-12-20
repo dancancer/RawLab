@@ -1,6 +1,4 @@
-// 共享平坦样块噪声模型（C5 与 v4 捕获锐化共用）的直接测试。纯 C++ 部分在任何构建中运行；
-// C5 的 OpenCV 版本只在小波降噪构建中测，并检查两种底层运算对同一样块的取舍一致。
-#include "core/noise_model.h"
+#include "domain/effects/noise_model.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -48,7 +46,6 @@ constexpr float kA[3] = {.0010f, .0008f, .0012f};
 constexpr float kB[3] = {4e-5f, 3e-5f, 5e-5f};
 constexpr float kLuma[3] = {.2126f, .7152f, .0722f};
 
-// 交错 RGB 浮点图（行优先）。
 struct Image {
     int width = 0, height = 0;
     std::vector<float> rgb;
@@ -64,13 +61,11 @@ struct Image {
     }
 };
 
-// 768×768：12×12 个样块恰好对齐 64 像素网格，每块一个中性灰阶，噪声按通道独立、方差 a·μ + b。
 Image levelsScene(uint64_t seed) {
     Image image(768, 768);
     FixtureNoise random(seed);
     for (int y = 0; y < image.height; ++y) for (int x = 0; x < image.width; ++x) {
         const int tile = (y / 64) * 12 + x / 64;
-        // 0.01…0.61，按 7 的步长打散，避免亮度与位置相关。
         const float mean = .01f + .6f * float((tile * 7) % 144) / 143.f;
         for (int c = 0; c < 3; ++c) image.at(x, y)[c] = mean + std::sqrt(kA[c] * mean + kB[c]) * random.normal();
     }
@@ -129,7 +124,6 @@ std::vector<float> stripeTile() {
     std::vector<float> tile(nm::kTileValues);
     FixtureNoise random(78);
     for (int i = 0; i < 64 * 64; ++i) {
-        // 周期 3 像素的细纹在 σ=3 平滑后几乎消失，平坦度门放行，只能靠频谱峰剔除。
         const float v = .3f + .05f * float(std::sin(2 * kPi * (i % 64) / 3.0)) + .001f * random.normal();
         for (int c = 0; c < 3; ++c) tile[size_t(i) * 3 + c] = v;
     }
@@ -156,7 +150,6 @@ void periodicTileRejected() {
 }
 
 void blurMatchesGaussianOnImpulse() {
-    // 单点脉冲：输出是归一化的 25 抽头 σ=3 核的外积，总和为 1，中心值等于 g0²。
     std::vector<float> impulse(64 * 64, 0), out(64 * 64);
     impulse[32 * 64 + 32] = 1;
     nm::gaussianBlurTile(impulse.data(), out.data(), 1);
@@ -168,7 +161,6 @@ void blurMatchesGaussianOnImpulse() {
 }
 
 void constantFallbackUsesQuietTiles() {
-    // 每块都有强斜坡：没有平坦样块，退回第 10 百分位亮度残差的常数方差。
     Image image(512, 512);
     FixtureNoise random(79);
     for (int y = 0; y < image.height; ++y) for (int x = 0; x < image.width; ++x) {
@@ -193,7 +185,6 @@ cv::Mat toMat(const Image& image) {
     return mat;
 }
 
-// C5 的 OpenCV 版本：同样的取舍与拟合精度；对同一批样块，两种底层运算接受的样块相同。
 void openCvPathAgrees() {
     const Image image = levelsScene(1201);
     WaveletNoiseEstimateDiagnostics diagnostics;
@@ -215,7 +206,7 @@ void openCvPathAgrees() {
 }
 #endif
 
-} // namespace
+}
 
 int main() {
     try {

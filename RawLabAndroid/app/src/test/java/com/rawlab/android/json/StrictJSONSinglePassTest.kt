@@ -58,7 +58,6 @@ class StrictJSONSinglePassTest {
     }
 
     @Test fun validationOnlyKeepsStandardOverflowingNumbersLexicallyValid() {
-        // Existing Payload/Receipt callers validate syntax before their own numeric/type checks.
         validateStrictJSON("""{"n":1e309}""")
         validateStrictJSON("""{"n":9223372036854775808}""")
         assertThrows(IllegalArgumentException::class.java) {

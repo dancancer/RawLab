@@ -1,12 +1,3 @@
-// Release-gate driver for scripts/release/gate-windows-vram.ps1 (#909). Runs one full-resolution
-// export through the same C ABI calls RawLab for Windows makes (RenderEngine / HDRNative /
-// RenderEngine.AIDenoise) with GPU rendering forced, and prints one JSON line. The gate script
-// samples this process's GPU memory counters; one flow per process keeps the samples attributable.
-//
-//   vram_gate_host photo RECIPE INPUT OUTPUT
-//   vram_gate_host photo-auto RECIPE INPUT OUTPUT   (GPU Auto: reports the backend that really ran)
-//   vram_gate_host hdr   RECIPE INPUT OUTPUT
-//   vram_gate_host ai    RECIPE INPUT OUTPUT MODEL_DIR CACHE_DIR
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_hdr.h"
 
@@ -41,6 +32,18 @@ const char* backendName(sony2fuji_render_backend backend) {
     }
 }
 
+const char* executionTierName(sony2fuji_gpu_execution_tier tier) {
+    switch (tier) {
+    case SONY2FUJI_GPU_TIER_RESIDENT: return "T0";
+    case SONY2FUJI_GPU_TIER_PARTIAL_RESIDENT: return "T1";
+    case SONY2FUJI_GPU_TIER_BANDED: return "T2";
+    case SONY2FUJI_GPU_TIER_CPU: return "T3";
+    case SONY2FUJI_GPU_TIER_NOT_PLANNED:
+    default:
+        return "not_planned";
+    }
+}
+
 std::string text(const char* value) { return value ? value : ""; }
 
 double since(Clock::time_point start) {
@@ -54,6 +57,13 @@ struct Report {
     std::string backend = "none";
     int fallbackReason = -1;
     std::string gpuError;
+    std::string executionTier = "not_planned";
+    std::string plannedTier = "not_planned";
+    uint32_t tierRetries = 0;
+    uint32_t bandHeight = 0;
+    uint32_t haloRows = 0;
+    uint64_t plannedPeakBytes = 0;
+    uint64_t budgetBytes = 0;
     double prepareSeconds = 0, renderSeconds = 0, totalSeconds = 0;
     long long outputBytes = -1;
     int outputWidth = 0, outputHeight = 0;
@@ -63,7 +73,11 @@ struct Report {
                   << ",\"stage\":\"" << stage << "\",\"status\":" << status << ",\"error\":\"" << escape(error)
                   << "\",\"gpu_executed\":" << (gpuExecuted ? "true" : "false") << ",\"backend\":\"" << backend
                   << "\",\"gpu_fallback_reason\":" << fallbackReason << ",\"gpu_error\":\"" << escape(gpuError)
-                  << "\",\"ai_backend\":\"" << escape(aiBackend) << "\",\"ai_diagnostics\":" << aiDiagnostics
+                  << "\",\"execution_tier\":\"" << executionTier << "\",\"planned_tier\":\"" << plannedTier
+                  << "\",\"tier_retries\":" << tierRetries << ",\"band_height\":" << bandHeight
+                  << ",\"halo_rows\":" << haloRows << ",\"planned_peak_bytes\":" << plannedPeakBytes
+                  << ",\"budget_bytes\":" << budgetBytes
+                  << ",\"ai_backend\":\"" << escape(aiBackend) << "\",\"ai_diagnostics\":" << aiDiagnostics
                   << ",\"prepare_seconds\":" << prepareSeconds << ",\"render_seconds\":" << renderSeconds
                   << ",\"total_seconds\":" << totalSeconds << ",\"output_bytes\":" << outputBytes
                   << ",\"output_width\":" << outputWidth << ",\"output_height\":" << outputHeight << "}" << std::endl;
@@ -82,12 +96,14 @@ long long fileSize(const std::string& path) {
     return file ? static_cast<long long>(file.tellg()) : -1;
 }
 
-// Frame size from the first SOFn marker, so the gate can show the export kept full resolution.
 bool jpegSize(const std::string& path, int& width, int& height) {
     std::ifstream file(path, std::ios::binary);
     auto byte = [&file]() { return file.get(); };
-    // Two statements: the operands of | are unsequenced, so the high byte must be read first.
-    auto word = [&byte]() { const int high = byte(); return (high << 8) | byte(); };
+    auto word = [&byte]() {
+        const int high = byte();
+        const int low = byte();
+        return (high << 8) | low;
+    };
     if (byte() != 0xFF || byte() != 0xD8) return false;
     while (file) {
         int marker = byte();
@@ -122,7 +138,6 @@ sony2fuji_render_options_v1 exportOptions(const std::string& input, const std::s
     return options;
 }
 
-// SDR export as RenderEngine does it: commit the edit state, then render the committed state to a file.
 void renderSdr(sony2fuji_session* session, const std::string& recipe, const std::string& input,
     const std::string& output, Report& report) {
     report.stage = "apply_params";
@@ -137,6 +152,18 @@ void renderSdr(sony2fuji_session* session, const std::string& recipe, const std:
     report.backend = backendName(backend);
     report.fallbackReason = static_cast<int>(sony2fuji_session_get_gpu_fallback_reason(session));
     report.gpuError = text(sony2fuji_session_get_gpu_error(session));
+    sony2fuji_gpu_execution_report_v1 execReport{};
+    execReport.version = SONY2FUJI_GPU_EXECUTION_REPORT_V1_VERSION;
+    execReport.struct_size = sizeof(execReport);
+    if (sony2fuji_session_get_gpu_execution_report(session, &execReport) == SONY2FUJI_STATUS_OK) {
+        report.executionTier = executionTierName(execReport.tier);
+        report.plannedTier = executionTierName(execReport.planned_tier);
+        report.tierRetries = execReport.retries;
+        report.bandHeight = execReport.band_height;
+        report.haloRows = execReport.halo_rows;
+        report.plannedPeakBytes = execReport.planned_peak_bytes;
+        report.budgetBytes = execReport.budget_bytes;
+    }
     report.gpuExecuted = report.status == SONY2FUJI_STATUS_OK && backend == SONY2FUJI_BACKEND_D3D11 &&
         report.fallbackReason == SONY2FUJI_GPU_FALLBACK_NONE;
     if (report.status != SONY2FUJI_STATUS_OK) report.error = text(sony2fuji_status_message(report.status));
@@ -167,7 +194,6 @@ void runAi(sony2fuji_session* session, const std::string& recipe, const std::str
     if (!diagnostics.empty()) report.aiDiagnostics = diagnostics;
     if (report.status != SONY2FUJI_STATUS_OK) { report.error = text(sony2fuji_session_get_ai_error(session)); return; }
     renderSdr(session, recipe, input, output, report);
-    // AI denoise has no CPU network; the SDR stages after it must also have run on D3D11.
     report.gpuExecuted = report.gpuExecuted && report.aiBackend.find("DirectML") != std::string::npos &&
         report.aiBackend.find("CPU") == std::string::npos;
 }
@@ -184,9 +210,6 @@ sony2fuji_status setGpuMode(sony2fuji_session* session, sony2fuji_gpu_mode mode)
     return sony2fuji_session_set_gpu_config(session, &gpu);
 }
 
-// HDR export as the agent CLI and HDRNative do it: full-resolution decode, render, ISO/XMP JPEG.
-// Camera RAW HDR development is CPU only and rejects a Force session, so only the render runs
-// under Force; the session then records the backend that rendered.
 void runHdr(sony2fuji_session* session, const std::string& recipe, const std::string& input,
     const std::string& output, Report& report) {
     auto diagnostic = hdrStruct<sony2fuji_hdr_diagnostic_v1>();
@@ -220,6 +243,7 @@ void runHdr(sony2fuji_session* session, const std::string& recipe, const std::st
         config.base_color = SONY2FUJI_HDR_COLOR_DISPLAY_P3;
         config.metadata_policy = SONY2FUJI_HDR_METADATA_ISO_XMP;
         std::copy_n(source.source_sha256, 32, config.source_sha256);
+        sony2fuji_hdr_release_pair(&source);
         report.status = sony2fuji_hdr_export_jpeg(&edited, &config, output.c_str(), &diagnostic);
     }
     if (report.status != SONY2FUJI_STATUS_OK) {
@@ -231,7 +255,7 @@ void runHdr(sony2fuji_session* session, const std::string& recipe, const std::st
     sony2fuji_hdr_release_pair(&source);
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     Report report;

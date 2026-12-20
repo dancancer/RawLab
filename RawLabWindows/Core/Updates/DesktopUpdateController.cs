@@ -594,7 +594,6 @@ public sealed class DesktopUpdateController : INotifyPropertyChanged
                 next.PendingUpdate.PreviousBuild = currentBuild;
                 next.RecoveryReceipt = null;
                 if (!next.PendingUpdate.Installing(attempt)) return false;
-                // 原子替换后的保存异常无法证明磁盘未引用此备份。
                 installationRecorded = true;
                 return true;
             });
@@ -610,8 +609,6 @@ public sealed class DesktopUpdateController : INotifyPropertyChanged
         }
         catch (Exception error)
         {
-            // 进程未拉起时 Install 抛出的 Win32Exception/InvalidOperationException 等启动异常退回就绪阶段的
-            // 普通失败：可继续编辑、可直接重试；只有进程已拉起之后的中断才保留 Installing/RequiresRecovery 语义。
             await FailAsync(error, attempt, !dispatched && State.Phase == UpdatePhase.Installing ? UpdatePhase.ReadyToInstall : State.Phase);
             return false;
         }
@@ -703,10 +700,8 @@ public sealed class DesktopUpdateController : INotifyPropertyChanged
         UpdatePreferences? diskRecord = null;
         return SaveUpdatedAsync(next =>
         {
-            // 磁盘记录停留在 Installing/PendingRestart 时 Cancel 无法回退该阶段；持久化失败必须保留内存中的失败记录。
             diskPhase = preferences.PendingUpdate.Phase;
             persistedDispatch = diskPhase is UpdatePhase.Installing or UpdatePhase.PendingRestart;
-            // 拉起前启动异常会记到更轻的 ReadyToInstall：这是仅当失败记录成功落盘才成立的乐观回退。
             optimisticRollback = persistedDispatch && stage != diskPhase;
             diskRecord = optimisticRollback ? preferences.Copy() : null;
             if (!next.PendingUpdate.Fail(stage, code, detail, attempt)) return false;
@@ -716,9 +711,6 @@ public sealed class DesktopUpdateController : INotifyPropertyChanged
         keepNextOnFailure: _ => persistedDispatch,
         onFailed: () =>
         {
-            // 双故障边界：失败记录也没写进去时磁盘仍停在 Installing/PendingRestart 并绑定备份，
-            // 内存回退为磁盘阶段的失败（保留 BackupPath）以维持 RequiresRecovery/BlocksEditing，
-            // 避免会话内新编辑在下次启动被磁盘旧快照的强制恢复回滚（与 macOS storageBlocksEditing 门禁一致）。
             if (optimisticRollback && diskRecord!.PendingUpdate.Fail(diskPhase, code, detail, attempt))
                 preferences = diskRecord;
         });

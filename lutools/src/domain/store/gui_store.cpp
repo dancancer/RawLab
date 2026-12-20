@@ -1,0 +1,317 @@
+#include "domain/store/gui_store_internal.h"
+
+#include <filesystem>
+#include <unordered_set>
+
+namespace sony2fuji {
+namespace gui_store {
+
+namespace {
+
+using platform::MacFileIdentity;
+using platform::StoreError;
+using platform::WindowsFileIdentity;
+using store::EditStoreSqlite;
+using store::PresetCallbacks;
+using store::StorePlatform;
+using store::dumpCompactJson;
+using store::hdrSupportedFields;
+using store::isStrictIntJson;
+using store::parseStrictJsonObject;
+using store::validateRecipeContext;
+using store::validateTransferValues;
+
+GuiStoreResult makeError(const StoreError& err) {
+    GuiStoreStatus status = GuiStoreStatus::InvalidArgument;
+    switch (err.status) {
+        case 2: status = GuiStoreStatus::InvalidArgument; break;
+        case 3: status = GuiStoreStatus::IoError; break;
+        case 4: status = GuiStoreStatus::Unsupported; break;
+        case 5: status = GuiStoreStatus::OutOfMemory; break;
+        case 6: status = GuiStoreStatus::OutputIoError; break;
+        case 7: status = GuiStoreStatus::Cancelled; break;
+        case 8: status = GuiStoreStatus::AiNotReady; break;
+        default: status = GuiStoreStatus::InvalidArgument; break;
+    }
+    return GuiStoreResult{false, status, err.code, err.what(), ""};
+}
+
+}
+
+
+std::optional<GuiStorePlatform> currentHostPlatform() {
+#if defined(__APPLE__)
+    return GuiStorePlatform::MacOS;
+#elif defined(_WIN32)
+    return GuiStorePlatform::Windows;
+#else
+    return std::nullopt;
+#endif
+}
+
+GuiStoreResult savePresetFromRequestJson(const std::string& requestJson, const GuiStoreOptions& options) {
+    try {
+        const Json req = parseStrictJsonObject(requestJson, 2, "invalid_argument");
+        static const std::unordered_set<std::string> kAllowedReq = {
+            "data_dir", "name", "values", "is_raw", "processing_version",
+            "overwrite", "recipe_context", "hdr_processing_version",
+        };
+        for (const auto& kv : req.items()) {
+            if (kAllowedReq.find(kv.key()) == kAllowedReq.end()) {
+                throw StoreError(2, "invalid_argument", "Unsupported save_preset request field: " + kv.key());
+            }
+        }
+        if (!req.contains("data_dir") || !req.at("data_dir").is_string() || req.at("data_dir").get<std::string>().empty()) {
+            throw StoreError(2, "invalid_argument", "save_preset requires nonempty string 'data_dir'");
+        }
+        if (!req.contains("name") || !req.at("name").is_string()) {
+            throw StoreError(2, "invalid_argument", "save_preset requires string 'name'");
+        }
+        if (!req.contains("values") || !req.at("values").is_object()) {
+            throw StoreError(2, "invalid_argument", "save_preset requires object 'values'");
+        }
+
+        const std::string dataDirStr = req.at("data_dir").get<std::string>();
+        const std::string rawName = req.at("name").get<std::string>();
+        const std::string normalizedName = platform::normalizePresetNameUtf8(rawName);
+        if (normalizedName.empty()) {
+            throw StoreError(2, "invalid_argument", "Preset name cannot be empty");
+        }
+
+        std::optional<int> hdrProcVer;
+        if (req.contains("hdr_processing_version") && !req.at("hdr_processing_version").is_null()) {
+            int64_t hv = 0;
+            if (!isStrictIntJson(req.at("hdr_processing_version"), hv) || hv < 1 || hv > 10) {
+                throw StoreError(2, "invalid_argument", "hdr_processing_version must be 1..10");
+            }
+            hdrProcVer = static_cast<int>(hv);
+        }
+
+        bool effectiveIsRaw = !hdrProcVer.has_value();
+        if (req.contains("is_raw") && !req.at("is_raw").is_null()) {
+            if (!req.at("is_raw").is_boolean()) {
+                throw StoreError(2, "invalid_argument", "is_raw must be a boolean");
+            }
+            effectiveIsRaw = req.at("is_raw").get<bool>();
+        }
+
+        int procVer = 3;
+        if (req.contains("processing_version")) {
+            int64_t pv = 0;
+            if (!isStrictIntJson(req.at("processing_version"), pv) || pv < 1 || pv > 4) {
+                throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, 3, or 4");
+            }
+            procVer = static_cast<int>(pv);
+        }
+
+        bool overwrite = false;
+        if (req.contains("overwrite")) {
+            if (!req.at("overwrite").is_boolean()) {
+                throw StoreError(2, "invalid_argument", "overwrite must be a boolean");
+            }
+            overwrite = req.at("overwrite").get<bool>();
+        }
+
+        Json recipeCtx = nullptr;
+        const Json* recipeCtxPtr = nullptr;
+        if (req.contains("recipe_context") && !req.at("recipe_context").is_null()) {
+            recipeCtx = req.at("recipe_context");
+            validateRecipeContext(recipeCtx);
+            recipeCtxPtr = &recipeCtx;
+        }
+
+        const bool isHdr = hdrProcVer.has_value();
+        const Json& values = req.at("values");
+        validateTransferValues(values, isHdr, hdrProcVer, effectiveIsRaw, recipeCtxPtr);
+
+        const std::filesystem::path dataDir = platform::pathFromUtf8(dataDirStr);
+        const GuiStorePlatform presetPlatform = options.targetPlatform.has_value()
+            ? *options.targetPlatform
+            : currentHostPlatform().value_or(GuiStorePlatform::MacOS);
+        const auto storePlatform = presetPlatform == GuiStorePlatform::Windows
+            ? StorePlatform::Windows
+            : StorePlatform::MacOS;
+        auto store = EditStoreSqlite::openPresetsOnly(dataDir, storePlatform);
+        PresetCallbacks callbacks{options.clockMillis, options.generateUuid};
+        const auto outcome = store->savePresetWithJsonBridge(
+            normalizedName,
+            overwrite,
+            isHdr,
+            hdrProcVer,
+            effectiveIsRaw,
+            procVer,
+            recipeCtx,
+            values,
+            callbacks);
+
+        const Json result = {
+            {"action", outcome.action},
+            {"id", outcome.id},
+            {"name", outcome.name},
+            {"presets_file", platform::pathToUtf8(outcome.presetsJsonPath)},
+        };
+        return GuiStoreResult{true, GuiStoreStatus::Ok, "ok", "", dumpCompactJson(result)};
+    } catch (const StoreError& err) {
+        return makeError(err);
+    } catch (const std::bad_alloc&) {
+        return GuiStoreResult{false, GuiStoreStatus::OutOfMemory, "out_of_memory", "Out of memory", ""};
+    } catch (const std::exception& err) {
+        return GuiStoreResult{false, GuiStoreStatus::InvalidArgument, "invalid_argument", err.what(), ""};
+    }
+}
+
+GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, const GuiStoreOptions& options) {
+    try {
+        const std::optional<GuiStorePlatform> target = options.targetPlatform.has_value()
+            ? options.targetPlatform
+            : currentHostPlatform();
+        if (!target.has_value()) {
+            throw StoreError(4, "unsupported", "sync_photo_edit targets macOS or Windows desktop RawLab");
+        }
+
+        const Json req = parseStrictJsonObject(requestJson, 2, "invalid_argument");
+        static const std::unordered_set<std::string> kAllowedReq = {
+            "data_dir", "photo_path", "adjustments", "is_raster", "film_id", "master_recipe_id",
+            "source_kind", "source_note", "source_timestamp_ms", "provenance",
+            "auto_snapshot", "snapshot_session_id", "snapshot_name",
+        };
+        for (const auto& kv : req.items()) {
+            if (kAllowedReq.find(kv.key()) == kAllowedReq.end()) {
+                throw StoreError(2, "invalid_argument", "Unsupported sync_photo_edit request field: " + kv.key());
+            }
+        }
+        if (!req.contains("data_dir") || !req.at("data_dir").is_string() || req.at("data_dir").get<std::string>().empty()) {
+            throw StoreError(2, "invalid_argument", "sync_photo_edit requires nonempty string 'data_dir'");
+        }
+        if (!req.contains("photo_path") || !req.at("photo_path").is_string() || req.at("photo_path").get<std::string>().empty()) {
+            throw StoreError(2, "invalid_argument", "sync_photo_edit requires nonempty string 'photo_path'");
+        }
+        if (!req.contains("adjustments") || !req.at("adjustments").is_object()) {
+            throw StoreError(2, "invalid_argument", "sync_photo_edit requires object 'adjustments'");
+        }
+        if (!req.contains("is_raster") || !req.at("is_raster").is_boolean()) {
+            throw StoreError(2, "invalid_argument", "sync_photo_edit requires boolean 'is_raster'");
+        }
+
+        std::string filmId;
+        if (req.contains("film_id") && !req.at("film_id").is_null()) {
+            if (!req.at("film_id").is_string()) {
+                throw StoreError(2, "invalid_argument", "film_id must be a string");
+            }
+            filmId = req.at("film_id").get<std::string>();
+        }
+        std::optional<std::string> masterRecipeId;
+        if (req.contains("master_recipe_id") && !req.at("master_recipe_id").is_null()) {
+            if (!req.at("master_recipe_id").is_string() || req.at("master_recipe_id").get<std::string>().empty()) {
+                throw StoreError(2, "invalid_argument", "master_recipe_id must be a nonempty string or null");
+            }
+            masterRecipeId = req.at("master_recipe_id").get<std::string>();
+        }
+
+        const bool isRaster = req.at("is_raster").get<bool>();
+        const int64_t nowMs = platform::currentUnixMillis();
+        const store::EditProvenance prov = store::parseAndValidateEditProvenance(
+            req, store::EditProvenance{"agent_mcp", "", nowMs});
+
+        store::AutoSnapshotOptions autoSnap;
+        autoSnap.enabled = (prov.sourceKind != "user");
+        if (req.contains("auto_snapshot") && !req.at("auto_snapshot").is_null()) {
+            if (!req.at("auto_snapshot").is_boolean()) {
+                throw StoreError(2, "invalid_argument", "auto_snapshot must be a boolean");
+            }
+            autoSnap.enabled = req.at("auto_snapshot").get<bool>();
+        }
+        if (req.contains("snapshot_session_id") && !req.at("snapshot_session_id").is_null()) {
+            if (!req.at("snapshot_session_id").is_string() || req.at("snapshot_session_id").get<std::string>().empty()) {
+                throw StoreError(2, "invalid_argument", "snapshot_session_id must be a nonempty string");
+            }
+            autoSnap.sessionId = req.at("snapshot_session_id").get<std::string>();
+        }
+        if (req.contains("snapshot_name") && !req.at("snapshot_name").is_null()) {
+            if (!req.at("snapshot_name").is_string() || req.at("snapshot_name").get<std::string>().empty()) {
+                throw StoreError(2, "invalid_argument", "snapshot_name must be a nonempty string");
+            }
+            autoSnap.snapshotName = req.at("snapshot_name").get<std::string>();
+        }
+        std::string autoSnapshotId;
+        autoSnap.outSnapshotId = &autoSnapshotId;
+        autoSnap.createdAtMs = prov.sourceTimestampMs > 0 ? prov.sourceTimestampMs : nowMs;
+
+        const ParsedAdjustments parsedAdj = parseAndValidateAdjustments(
+            req.at("adjustments"), isRaster, filmId, masterRecipeId);
+
+        const std::string dataDirStr = req.at("data_dir").get<std::string>();
+        const std::string photoPathStr = req.at("photo_path").get<std::string>();
+
+        GuiStoreFileIdentity identity;
+        if (options.readIdentity) {
+            identity = options.readIdentity(photoPathStr, *target);
+        } else if (*target == GuiStorePlatform::MacOS) {
+            const MacFileIdentity macId = platform::readMacFileIdentity(platform::pathFromUtf8(photoPathStr));
+            identity.path = macId.path;
+            identity.size = macId.size;
+            identity.macModified = macId.modified;
+            identity.macFileNumber = macId.fileNumber;
+        } else {
+            const WindowsFileIdentity winId = platform::readWindowsFileIdentity(platform::pathFromUtf8(photoPathStr));
+            identity.path = winId.path;
+            identity.size = winId.length;
+            identity.winModifiedTicks = winId.modified;
+            identity.winCreatedTicks = winId.created;
+            identity.winFileId = winId.fileId;
+        }
+
+        const std::filesystem::path dataDir = platform::pathFromUtf8(dataDirStr);
+        const std::filesystem::path editsFile = platform::resolveControlledSubpath(dataDir, "Edits", "edits.json");
+        const bool isWindows = (*target == GuiStorePlatform::Windows);
+        auto store = EditStoreSqlite::openEditsOnly(dataDir, isWindows ? StorePlatform::Windows : StorePlatform::MacOS);
+
+        bool hadExisting = false;
+        Json resultMeta;
+        store->syncEditWithJsonBridge(isWindows, identity.path, [&](const EditStoreSqlite::EditSyncBridgeContext& ctx) {
+            if (!isWindows) {
+                Json finalState;
+                auto update = buildMacBridgeUpdate(ctx, identity, parsedAdj, isRaster, hadExisting, finalState);
+                update.provenance = prov;
+                std::string finalFilmId;
+                if (finalState.contains("filmID") && finalState.at("filmID").is_string()) {
+                    finalFilmId = finalState.at("filmID").get<std::string>();
+                }
+                resultMeta = {
+                    {"filmID", finalFilmId},
+                    {"masterRecipeID", finalState.contains("masterRecipeID") ? finalState.at("masterRecipeID") : Json(nullptr)},
+                };
+                return update;
+            }
+            auto update = buildWindowsBridgeUpdate(ctx, identity, parsedAdj, isRaster, hadExisting, resultMeta);
+            update.provenance = prov;
+            return update;
+        }, autoSnap);
+
+        Json result = {
+            {"action", hadExisting ? "updated" : "created"},
+            {"photo_path", identity.path},
+            {"edits_file", platform::pathToUtf8(editsFile)},
+            {"filmID", resultMeta.value("filmID", "")},
+            {"masterRecipeID", resultMeta.value("masterRecipeID", Json(nullptr))},
+            {"source_kind", prov.sourceKind},
+            {"source_note", prov.sourceNote},
+            {"source_timestamp_ms", prov.sourceTimestampMs},
+            {"auto_snapshot_id", autoSnapshotId.empty() ? Json(nullptr) : Json(autoSnapshotId)},
+        };
+        return GuiStoreResult{true, GuiStoreStatus::Ok, "ok", "", dumpCompactJson(result)};
+    } catch (const StoreError& err) {
+        return makeError(err);
+    } catch (const std::bad_alloc&) {
+        return GuiStoreResult{false, GuiStoreStatus::OutOfMemory, "out_of_memory", "Out of memory", ""};
+    } catch (const std::exception& err) {
+        return GuiStoreResult{false, GuiStoreStatus::InvalidArgument, "invalid_argument", err.what(), ""};
+    }
+}
+
+bool isHdrTransferFieldSupported(const std::string& field, int hdrProcessingVersion) {
+    return hdrSupportedFields(hdrProcessingVersion).count(field) != 0;
+}
+
+}
+}

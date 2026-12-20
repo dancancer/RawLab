@@ -122,8 +122,6 @@ internal class EditorImportRecoveryStateHolder(
         session.actions.closeAdjustmentOperation()
         session.actions.resetDraftForImport()
         pendingPhotoImport.begin(PhotoIdentity(uri.toString()))
-        // A remains the displayed photo until B succeeds; its receipt belongs to that same state.
-        // Successful import publishes B and B's receipt together in accept().
         mutable.value = mutable.value.copy(
             operation = Operation.IMPORT,
             exportStep = SingleExportStep.NONE,
@@ -135,7 +133,6 @@ internal class EditorImportRecoveryStateHolder(
             hdrCameraDraft = null,
             previewResizePending = false,
         )
-        // closeAdjustmentOperation 会释放延迟文件，先建立导入保护再移交恢复引用。
         failedX3fImport = null
         failedUnusableImport = null
         val retained = session.actions.collectionPhoto(uri.toString())

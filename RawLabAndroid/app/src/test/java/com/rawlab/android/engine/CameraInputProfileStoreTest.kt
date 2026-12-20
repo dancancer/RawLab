@@ -19,13 +19,6 @@ class CameraInputProfileStoreTest {
         return candidate
     }
 
-    /**
-     * Build a minimal valid little-endian DCP (TIFF with magic 0x4352):
-     * - UniqueCameraModel (50708, ASCII)
-     * - ColorMatrix1 (50721, SRATIONAL x 9 = identity)
-     * - CalibrationIlluminant1 (50778, SHORT = 21 / D65)
-     * - ProfileName (50936, ASCII)
-     */
     private fun buildSyntheticDcp(uniqueCameraModel: String, profileName: String): ByteArray {
         data class Entry(val tag: Int, val type: Int, val count: Int, val inlineOrData: ByteArray)
         val entries = mutableListOf<Entry>()
@@ -34,7 +27,6 @@ class CameraInputProfileStoreTest {
             val bytes = (uniqueCameraModel + "\u0000").toByteArray(Charsets.US_ASCII)
             entries += Entry(50708, 2, bytes.size, bytes)
         }
-        // ColorMatrix1: 9 SRATIONALs (3x3 identity)
         val cm1 = ByteBuffer.allocate(9 * 8).order(ByteOrder.LITTLE_ENDIAN)
         for (i in 0 until 9) {
             val num = if (i % 4 == 0) 10000 else 0
@@ -43,22 +35,18 @@ class CameraInputProfileStoreTest {
         }
         entries += Entry(50721, 10, 9, cm1.array())
 
-        // CalibrationIlluminant1 = 21 (D65)
         val illum = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putShort(21.toShort()).putShort(0).array()
         entries += Entry(50778, 3, 1, illum)
 
-        // ProfileName
         val nameBytes = (profileName + "\u0000").toByteArray(Charsets.US_ASCII)
         entries += Entry(50936, 2, nameBytes.size, nameBytes)
 
         entries.sortBy { it.tag }
 
-        // Header: 8 bytes; IFD: 2 + 12*N + 4 bytes; extra data follows
         val ifdOffset = 8
         val dataStart = ifdOffset + 2 + entries.size * 12 + 4
         val extra = ByteArrayOutputStream()
         val out = ByteBuffer.allocate(dataStart).order(ByteOrder.LITTLE_ENDIAN)
-        // Little-endian TIFF with DCP magic 0x4352
         out.put('I'.code.toByte())
         out.put('I'.code.toByte())
         out.putShort(0x4352.toShort())
@@ -86,7 +74,7 @@ class CameraInputProfileStoreTest {
                 if (extra.size() % 2 != 0) extra.write(0)
             }
         }
-        out.putInt(0) // next IFD offset = 0
+        out.putInt(0)
         return out.array() + extra.toByteArray()
     }
 
@@ -99,7 +87,6 @@ class CameraInputProfileStoreTest {
         val dir = Files.createTempDirectory("dcp-store-test").toFile()
         try {
             val storeDir = File(dir, "CameraInputProfiles")
-            // Matching DCP for bayer-demosaic.dng ("RawLab synthetic Bayer")
             val matchingFile = File(dir, "MatchingTest.dcp").apply {
                 writeBytes(buildSyntheticDcp(uniqueCameraModel = "RawLab synthetic Bayer", profileName = "Matching Test"))
             }
@@ -119,7 +106,6 @@ class CameraInputProfileStoreTest {
             assertEquals(installed.settings.sha256, listed.single().sha256)
             assertEquals("Matching Test", listed.single().displayName)
 
-            // Mismatched camera model against fixture DNG is rejected with CAMERA_MODEL_MISMATCH
             val mismatchedFile = File(dir, "WrongCamera.dcp").apply {
                 writeBytes(buildSyntheticDcp(uniqueCameraModel = "Nonexistent Camera 9000", profileName = "Wrong"))
             }
@@ -132,20 +118,17 @@ class CameraInputProfileStoreTest {
             }
             assertEquals(CameraInputProfileErrorCode.CAMERA_MODEL_MISMATCH, mismatchErr.code)
 
-            // Non-.dcp extension rejected
             val badExt = File(dir, "profile.cube").apply { writeBytes(matchingFile.readBytes()) }
             assertThrows(CameraInputProfileStoreError.NotDcpFile::class.java) {
                 CameraInputProfileStore.installFromFile(sourceFile = badExt, rawFile = dng, directory = storeDir)
             }
 
-            // Tampered DCP triggers HashMismatch and resolveFileIfValid returns null
             installed.file.appendBytes(byteArrayOf(0x55))
             assertThrows(CameraInputProfileStoreError.HashMismatch::class.java) {
                 CameraInputProfileStore.verifiedFile(installed.settings, storeDir)
             }
             assertNull(CameraInputProfileStore.resolveFileIfValid(installed.settings, storeDir))
 
-            // Deleted DCP triggers MissingProfile
             assertTrue(installed.file.delete())
             assertThrows(CameraInputProfileStoreError.MissingProfile::class.java) {
                 CameraInputProfileStore.verifiedFile(installed.settings, storeDir)

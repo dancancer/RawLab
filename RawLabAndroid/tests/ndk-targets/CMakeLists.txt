@@ -10,11 +10,11 @@ get_filename_component(REPO "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 option(RAWLAB_BUILD_GLES_LUT_BINDING_TESTS "Build gles_lut_binding_tests" ON)
 
 add_library(rawlab_gles_lut_core OBJECT
-    "${REPO}/lutools/src/gpu/gles_lut.cpp"
-    "${REPO}/lutools/src/gpu/lut_gpu.cpp"
-    "${REPO}/lutools/src/core/cpu_executor.cpp"
-    "${REPO}/lutools/src/core/lut_applicator.cpp"
-    "${REPO}/lutools/src/core/lut_parser.cpp"
+    "${REPO}/lutools/src/backends/gpu/gles/gles_lut.cpp"
+    "${REPO}/lutools/src/backends/gpu/common/lut_gpu.cpp"
+    "${REPO}/lutools/src/base/cpu_executor.cpp"
+    "${REPO}/lutools/src/domain/color/lut_applicator.cpp"
+    "${REPO}/lutools/src/domain/color/lut_parser.cpp"
 )
 target_include_directories(rawlab_gles_lut_core PRIVATE
     "${REPO}/lutools/include"
@@ -63,10 +63,17 @@ target_link_libraries(rawlab_gles_lut_tests PRIVATE EGL GLESv3)
 add_library(rawlab_gpu_test_objects OBJECT
     "${REPO}/RawLabAndroid/tests/gpu_smoke.cpp"
     "${REPO}/RawLabAndroid/tests/large_image_smoke.cpp"
-    "${REPO}/lutools/src/gpu/gles_photo.cpp"
-    "${REPO}/lutools/src/gpu/gles_denoise.cpp"
-    "${REPO}/lutools/src/gpu/compute_denoise.cpp"
-    "${REPO}/lutools/src/gpu/denoise.cpp"
+    "${REPO}/lutools/src/backends/gpu/gles/gles_photo.cpp"
+    "${REPO}/lutools/src/backends/gpu/gles/gles_photo_context.cpp"
+    "${REPO}/lutools/src/backends/gpu/gles/gles_photo_passes.cpp"
+    "${REPO}/lutools/src/backends/gpu/gles/gles_photo_spatial.cpp"
+    "${REPO}/lutools/src/backends/gpu/gles/gles_photo_prelook.cpp"
+    "${REPO}/lutools/src/backends/gpu/gles/gles_photo_surface.cpp"
+    "${REPO}/lutools/src/backends/gpu/gles/gles_photo_resident.cpp"
+    "${REPO}/lutools/src/backends/gpu/gles/gles_photo_dispatch.cpp"
+    "${REPO}/lutools/src/backends/gpu/gles/gles_denoise.cpp"
+    "${REPO}/lutools/src/backends/gpu/common/compute_denoise.cpp"
+    "${REPO}/lutools/src/backends/gpu/common/denoise.cpp"
 )
 target_include_directories(rawlab_gpu_test_objects PRIVATE
     "${REPO}/lutools/include"

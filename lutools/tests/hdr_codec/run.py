@@ -122,8 +122,10 @@ def main():
               "tests_executed": args.run_tests, "physical_device_acceptance": False,
               "source_sha256": {str(p.relative_to(HERE.parents[1])):digest(p) for p in sorted({
                   *HERE.glob("*.mm"),*HERE.glob("*.cpp"),*HERE.glob("*.py"),HERE/"CMakeLists.txt",HERE/"DeviceInfo.plist.in",
-                  *HERE.parents[1].glob("src/core/hdr_*"),HERE.parents[1]/"src/core/photo_geometry.cpp",
-                  HERE.parents[1]/"src/platform/hdr_image_apple.mm",HERE.parents[1]/"src/platform/hdr_image.h",
+                  *HERE.parents[1].glob("src/codecs/hdr/hdr_*"),*HERE.parents[1].glob("src/domain/hdr/hdr_*"),
+                  *HERE.parents[1].glob("src/pipeline/hdr/hdr_*"),*HERE.parents[1].glob("src/base/hdr_*"),
+                  HERE.parents[1]/"src/domain/geometry/photo_geometry.cpp",
+                  HERE.parents[1]/"src/platform/host_memory_budget.cpp",HERE.parents[1]/"src/platform/host_memory_budget.h",
                   HERE.parents[1]/"include/sony2fuji/ffi/sony2fuji_hdr.h"}) if p.is_file()},
               "fixtures":original_stamps,"public_fixture_attribution":public,"originals_unchanged":input_stamps()==original_stamps,
               "dependency_manifest_sha256": digest(MANIFEST)}

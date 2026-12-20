@@ -1,4 +1,3 @@
-"""Verify Shared/fixtures/abi-layout-v1.json stays synchronized with C ABI headers."""
 import difflib
 import json
 import os
@@ -206,7 +205,6 @@ class AbiLayoutFixtureTests(unittest.TestCase):
         self.assertEqual(cb["params"], ["void*", "int32_t"])
 
     def test_qualified_and_aliased_callback_typedefs_are_extracted(self):
-        """S1 boundary: cv-qualified and second-level alias typedefs must not be skipped."""
         self.assertEqual(self.baseline_result.returncode, 0)
         baseline = json.loads(self.baseline_text)
         with tempfile.TemporaryDirectory(prefix="rawlab-abi-s1pos-") as tmp:
@@ -239,7 +237,6 @@ class AbiLayoutFixtureTests(unittest.TestCase):
             self.assertEqual(by_name[probe]["params"], ["void*"], probe)
 
     def test_non_pointer_and_double_pointer_typedefs_are_rejected(self):
-        """S1 boundary: plain function typedefs and (**fn) typedefs must fail the contract check."""
         self.assertEqual(self.baseline_result.returncode, 0)
         anchor = "typedef int32_t (*sony2fuji_cancel_callback)(void* context);"
         for label, extra in (
@@ -264,7 +261,6 @@ class AbiLayoutFixtureTests(unittest.TestCase):
                 )
 
     def test_inline_function_pointer_field_and_param_are_rejected(self):
-        """S2 boundary: anonymous inline function pointers must go through a named typedef."""
         self.assertEqual(self.baseline_result.returncode, 0)
         mutations = (
             (

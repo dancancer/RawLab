@@ -34,7 +34,6 @@ private final class NativeEditStoreInstance: CoreEditStoreInstance {
             )
         }
         self.store = handle
-        // Warm the Edits domain (EditStoreSqlite::open initializes and migrates both Edits/edits.db and Presets/presets.db).
         _ = try listEdits()
     }
 
@@ -320,7 +319,6 @@ private final class NativePresetStoreInstance: CorePresetStoreInstance {
             )
         }
         self.store = handle
-        // Warm the Presets domain (EditStoreSqlite::open initializes and migrates both Edits/edits.db and Presets/presets.db).
         _ = try listPresets()
     }
 

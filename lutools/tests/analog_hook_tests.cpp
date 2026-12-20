@@ -1,14 +1,14 @@
 #include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/ffi/analog_extension.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/analog_internal.h"
-#include "core/gpu_admission.h"
-#include "core/pipeline.h"
-#include "core/pipeline_field_caches.h"
-#include "core/pipeline_state.h"
-#include "core/photo_pipeline_stages.h"
-#include "core/raw_focal_length.h"
-#include "gpu/photo_gpu.h"
+#include "domain/recipe/analog_internal.h"
+#include "pipeline/sdr/gpu_admission.h"
+#include "pipeline/sdr/pipeline.h"
+#include "pipeline/sdr/pipeline_field_caches.h"
+#include "pipeline/sdr/pipeline_state.h"
+#include "pipeline/sdr/photo_pipeline_stages.h"
+#include "codecs/raw/raw_focal_length.h"
+#include "backends/gpu/common/photo_gpu.h"
 
 #include "nlohmann/json.hpp"
 
@@ -189,14 +189,12 @@ void testRecipeRoundTrip() {
 }
 
 void testHooksOrderAndHostApi() {
-    // Unregister BEFORE any sony2fuji_analog_available() call: engine loading must NOT overwrite it.
     sony2fuji_unregister_analog_extension();
 
     uint32_t caps = 999u;
     assert(sony2fuji_analog_available(&caps) == 0);
     assert(caps == RAWLAB_ANALOG_CAP_NONE);
 
-    // Registration rejects mismatched abi_version, mismatched struct_size, or missing callbacks.
     {
         rawlab_analog_v1 badAbi{};
         badAbi.abi_version = RAWLAB_ANALOG_ABI_VERSION + 1u;
@@ -216,7 +214,6 @@ void testHooksOrderAndHostApi() {
         badGles.run_diffusion_gles = dummyGlesDiffusion;
         assert(sony2fuji_register_analog_extension(&badGles) == RAWLAB_ANALOG_INVALID_ARGUMENT);
         badGles.run_film_gles = dummyGlesFilm;
-        // run_* 回调齐全但缺 ROI 预留边查询，或声明了 GPU 能力却缺按设备释放，都要拒绝。
         assert(sony2fuji_register_analog_extension(&badGles) == RAWLAB_ANALOG_INVALID_ARGUMENT);
         badGles.query_roi_halo_px = zeroRoiHalo;
         assert(sony2fuji_register_analog_extension(&badGles) == RAWLAB_ANALOG_INVALID_ARGUMENT);
@@ -236,7 +233,6 @@ void testHooksOrderAndHostApi() {
         badD3d.release_gpu_device = noopReleaseGpuDevice;
         assert(sony2fuji_register_analog_extension(&badD3d) == RAWLAB_ANALOG_OK);
 
-        // 只有 CPU 能力：缺预留边查询要拒绝；没有 GPU 能力，不需要按设备释放。
         rawlab_analog_v1 cpuOnly{};
         cpuOnly.abi_version = RAWLAB_ANALOG_ABI_VERSION;
         cpuOnly.struct_size = sizeof(cpuOnly);
@@ -266,19 +262,14 @@ void testHooksOrderAndHostApi() {
     pass.analysisWidth = 4;
     pass.analysisHeight = 4;
 
-    // Low-level guard only: pipeline entry points strip enabled hooks when no engine is registered
-    // (see testOpenSourceBuildSkipsEnabledAnalog). An enabled hook that still reaches the chain
-    // without a provider must fail instead of silently dropping Hook 2's display transform.
     assert(sony2fuji::runCpuStageChain(img, params, pass) == sony2fuji::RenderStatus::Unsupported);
 
-    // Disabled Analog bypasses cleanly without any provider.
     sony2fuji::RenderParams disabled = params;
     disabled.analog.diffusionEnabled = false;
     disabled.analog.filmEnabled = false;
     sony2fuji::ImageData imgNeutral = img;
     assert(sony2fuji::runCpuStageChain(imgNeutral, disabled, pass) == sony2fuji::RenderStatus::Ok);
 
-    // Register mock provider.
     MockState mock{};
     rawlab_analog_v1 provider{};
     provider.abi_version = RAWLAB_ANALOG_ABI_VERSION;
@@ -309,7 +300,6 @@ void testHooksOrderAndHostApi() {
     assert(sony2fuji_analog_available(&caps) == 1);
     assert(caps == RAWLAB_ANALOG_CAP_CPU);
 
-    // Host catalog / trim_memory C API round-trip.
     char* cat = nullptr;
     assert(sony2fuji_analog_copy_catalog_json(&cat) == RAWLAB_ANALOG_OK && cat != nullptr);
     assert(std::string(cat).find("Black Pro-Mist") != std::string::npos);
@@ -318,8 +308,6 @@ void testHooksOrderAndHostApi() {
     sony2fuji_analog_trim_memory();
     assert(mock.trimCount == 1);
 
-    // Preview scale parity: CPU pass with preview image (4x4) + full canvas analysisWidth (6000x4000)
-    // must forward full_width=6000, full_height=4000 to match Metal diagSrcW/diagSrcH.
     sony2fuji::CpuStagePass previewScalePass = pass;
     previewScalePass.analysisWidth = 6000;
     previewScalePass.analysisHeight = 4000;
@@ -346,7 +334,6 @@ void testGpuAdmissionWithAnalog() {
     facts.gpuBackendCompiled = true;
     facts.features.analog = true;
 
-    // Without backend GPU capability: Auto falls back to CPU, Force strictly rejects.
     facts.analogGpuSupported = false;
     facts.gpuMode = sony2fuji::GpuMode::Auto;
     auto autoAdm = sony2fuji::admitGpuBeforeLook(facts);
@@ -359,7 +346,6 @@ void testGpuAdmissionWithAnalog() {
     assert(forceAdm.unsupported);
     assert(forceAdm.unsupportedReason == sony2fuji::UnsupportedReason::ForceGpu);
 
-    // With backend GPU capability (e.g., Metal CAP_METAL): both Auto and Force admit GPU pipeline!
     facts.analogGpuSupported = true;
     facts.gpuMode = sony2fuji::GpuMode::Force;
     auto gpuAdm = sony2fuji::admitGpuBeforeLook(facts);
@@ -369,7 +355,6 @@ void testGpuAdmissionWithAnalog() {
 }
 
 void testRecipeValidationAndSerializationErrors() {
-    // Missing required "enabled" must be rejected.
     sony2fuji::EditRecipe parsed;
     std::string error;
     const std::string missingEnabled = R"json({
@@ -386,7 +371,6 @@ void testRecipeValidationAndSerializationErrors() {
     })json";
     assert(!sony2fuji::parseEditRecipe(missingEnabled, parsed, error));
 
-    // Malformed / empty analogJson in serializeEditRecipe must throw std::invalid_argument, never parse_error.
     sony2fuji::EditRecipe bad{};
     bad.schemaVersion = 21u;
     bad.processingVersion = SONY2FUJI_PROCESSING_BASIC_V3;
@@ -419,8 +403,6 @@ void testPipelineCopyConfigSupportsFastGpuAndRasterFocal() {
     cpuProvider.query_roi_halo_px = zeroRoiHalo;
     assert(sony2fuji_register_analog_extension(&cpuProvider) == RAWLAB_ANALOG_OK);
 
-    // 1. Raster renderWithOptions commits edit state (including analog_), must NOT leak stale RAW focal length,
-    //    and migrateProcessing() (which clones worker via copyConfigurationFrom) must preserve analog_!
     sony2fuji::Pipeline src;
     src.setGpuConfig(sony2fuji::GpuMode::Off);
     const std::string analogState = R"json({
@@ -452,7 +434,6 @@ void testPipelineCopyConfigSupportsFastGpuAndRasterFocal() {
     assert(mock.callOrder.size() == 1u && mock.callOrder[0] == "diffusion");
     assert(mock.lastFocal == 0.0f);
 
-    // Display lens metadata focal length should flow cleanly into raster diffusion.
     sony2fuji::LensMetadata meta{};
     meta.focalLength = 35.0f;
     meta.cropFactor = 1.5f;
@@ -461,8 +442,6 @@ void testPipelineCopyConfigSupportsFastGpuAndRasterFocal() {
     assert(src.renderWithOptions(execOpts, analogState.c_str(), &outBuf) == sony2fuji::RenderStatus::Ok);
     assert(std::abs(mock.lastFocal - 52.5f) < 1e-3f);
 
-    // Processing migration clones `worker.copyConfigurationFrom(*this)` with hasCommittedEditState_ == true.
-    // If copyConfigurationFrom drops analog_, the worker never runs diffusion!
     sony2fuji::RenderParams migParams{};
     migParams.inputType = sony2fuji::RenderInputType::DisplayBuffer;
     migParams.inputPixelFormat = sony2fuji::PixelBufferFormat::RGB8;
@@ -479,7 +458,6 @@ void testPipelineCopyConfigSupportsFastGpuAndRasterFocal() {
     assert(migStatus == sony2fuji::RenderStatus::Ok);
     assert(!mock.callOrder.empty() && mock.callOrder[0] == "diffusion");
 
-    // 2. supportsFastFullResGpu checks analog validity, GPU capability, and Metal buffer budget.
     sony2fuji::Pipeline gpuPipe;
     gpuPipe.setGpuConfig(sony2fuji::GpuMode::Auto);
     sony2fuji::Pipeline::FastFullResGpuQuery q{};
@@ -511,14 +489,11 @@ void testPipelineCopyConfigSupportsFastGpuAndRasterFocal() {
         "film_emulsion": { "enabled": true, "stock": "Portra 160", "format": "35mm" }
       }
     })json";
-    // CPU-only provider (no CAP_METAL): supportsFastFullResGpu must return false.
     supported = true;
     assert(gpuPipe.supportsFastFullResGpu(q, validRawAnalog.c_str(), supported) == sony2fuji::RenderStatus::Ok);
     assert(!supported);
 
 #if defined(SONY2FUJI_ENABLE_METAL)
-    // Metal-capable provider: within budget returns true (and film_emulsion suppresses look check!),
-    // while exceeding Metal analog buffer budget returns false.
     rawlab_analog_v1 metalProvider = cpuProvider;
     metalProvider.capabilities = RAWLAB_ANALOG_CAP_CPU | RAWLAB_ANALOG_CAP_METAL;
     metalProvider.run_diffusion_metal = mockDiffusionMetal;
@@ -532,15 +507,13 @@ void testPipelineCopyConfigSupportsFastGpuAndRasterFocal() {
         assert(gpuPipe.supportsFastFullResGpu(q, validRawAnalog.c_str(), supported) == sony2fuji::RenderStatus::Ok);
         assert(supported);
 
-        // Oversized dimensions exceeding analogMaxBufferBytes must report false.
         sony2fuji::Pipeline::FastFullResGpuQuery huge = q;
         huge.inputWidth = 10000;
-        huge.inputHeight = 10000; // 100MP * 12 bytes = 1.2 GB > 512 MiB cap
+        huge.inputHeight = 10000;
         supported = true;
         assert(gpuPipe.supportsFastFullResGpu(huge, validRawAnalog.c_str(), supported) == sony2fuji::RenderStatus::Ok);
         assert(!supported);
 
-        // Metal LicenseRequired & Cancelled outcome propagation.
         sony2fuji::ImageData smallImg(16, 16);
         for (auto& px : smallImg.pixels) px = sony2fuji::RGB(0.2f, 0.2f, 0.2f);
         sony2fuji::RenderParams mp{};
@@ -691,7 +664,6 @@ void testGlesAndD3d11AnalogRegistryWrappers() {
     assert(sony2fuji::analogSupportsGlesGpu());
     assert(sony2fuji::analogSupportsD3d11Gpu());
 
-    // GPU 视图的 ROI 字段与 CPU 视图同义：全画幅像素坐标下的源矩形，未启用时 roi_active = 0。
     const sony2fuji::SubRectMap roi{6000, 4000, 1500.0, 1000.0, 600.0, 400.0};
     const sony2fuji::SubRectMap noRoi{};
     auto sawRoi = [&gm](const sony2fuji::SubRectMap& r) {
@@ -734,7 +706,6 @@ void testGlesAndD3d11AnalogRegistryWrappers() {
     assert(gm.d3dFilmCalls == 1);
     assert(sawRoi(roi));
 
-    // Metal 包装只转发不透明指针，可在任何平台上验证视图字段。
     gm.forcedStatus = RAWLAB_ANALOG_OK;
     gm.lastRoiActive = -1;
     assert(sony2fuji::runAnalogDiffusionMetal(&dummy, &dummy, &dummy, 16, 16, 6000, 4000, roi, opt, 50.0f, false, RAWLAB_ANALOG_PURPOSE_PREVIEW)
@@ -824,13 +795,9 @@ std::string writeTempLookCube() {
            "0.90 0.10 0.80\n"
            "0.20 0.80 0.90\n"
            "1.00 1.00 0.90\n";
-    // 路径要嵌入 JSON 字符串；Windows 的反斜杠会让 JSON 非法，用正斜杠形式。
     return path.generic_string();
 }
 
-// R1: an open-source build (no engine registered) skips enabled optical_diffusion / film_emulsion on
-// every render path and renders exactly as if both were disabled, while the committed session state
-// keeps the fields untouched. A registered engine with a missing entry still fails as before.
 void testOpenSourceBuildSkipsEnabledAnalog() {
     using namespace sony2fuji;
     sony2fuji_unregister_analog_extension();
@@ -883,7 +850,6 @@ void testOpenSourceBuildSkipsEnabledAnalog() {
             std::string(c.name) + ": skipped hooks match disabled output pixel for pixel (look not suppressed)");
     }
 
-    // GPU admission must not degrade or reject the session because of the skipped hooks.
     for (GpuMode mode : {GpuMode::Auto, GpuMode::Force}) {
         const auto opts = rasterRenderOptions(rgb, w, h, RenderIntent::Preview);
         Pipeline offPipe;
@@ -940,8 +906,6 @@ void testOpenSourceBuildSkipsEnabledAnalog() {
         require(withAnalog == withoutAnalog, "fast GPU query ignores skipped Analog hooks");
     }
 
-    // The committed session state keeps both hooks enabled: once an engine registers, a committed-state
-    // render runs them without the client re-sending anything.
     {
         const auto opts = rasterRenderOptions(rgb, w, h, RenderIntent::Preview);
         Pipeline pipe;
@@ -965,7 +929,6 @@ void testOpenSourceBuildSkipsEnabledAnalog() {
         sony2fuji_unregister_analog_extension();
     }
 
-    // A registered engine that lacks the CPU entry keeps failing instead of being skipped.
     {
         rawlab_analog_v1 bare{};
         bare.abi_version = RAWLAB_ANALOG_ABI_VERSION;
@@ -985,9 +948,6 @@ void testOpenSourceBuildSkipsEnabledAnalog() {
     std::filesystem::remove(lookPath, ec);
 }
 
-// Revert-to-red readiness contract: a registered provider whose query_ready() returns 0 must
-// report unavailable and render enabled Analog stages identically to disabled (pixel-for-pixel,
-// without invoking callbacks or suppressing look), then execute once query_ready() returns 1.
 void testRegisteredNotReadyRendersAsDisabled() {
     using namespace sony2fuji;
     sony2fuji_unregister_analog_extension();
@@ -1093,7 +1053,6 @@ void testRegisteredNotReadyRendersAsDisabled() {
         require(withAnalog == withoutAnalog, "not-ready provider does not affect fast GPU query");
     }
 
-    // Committed state while not ready starts executing once query_ready() becomes 1.
     Pipeline committedPipe;
     committedPipe.setGpuConfig(GpuMode::Off);
     const auto prevOpts = rasterRenderOptions(rgb, w, h, RenderIntent::Preview);
@@ -1142,8 +1101,6 @@ int32_t whiteFilmCpu(void* ctx, const rawlab_analog_linear_view_v1* in,
     return RAWLAB_ANALOG_OK;
 }
 
-// Scheme A order: Hook 1 (optical diffusion) runs before LocalMasks (Stage 4), Hook 2 (film emulsion)
-// after it. The mask overlay must evaluate ranges on the same post-Hook-1, pre-Hook-2 image.
 void testMaskOverlayRunsHook1BeforeStage4() {
     using namespace sony2fuji;
     sony2fuji_unregister_analog_extension();
@@ -1247,8 +1204,6 @@ int32_t rotateDiffusionCpu(void* ctx, const rawlab_analog_linear_view_v1* image,
     return RAWLAB_ANALOG_OK;
 }
 
-// The ROI local-mask anchor cache is computed after Hook 1, so toggling optical diffusion or changing
-// its parameters must miss the cache instead of reusing anchors sampled from the old image.
 void testRoiMaskAnchorCacheTracksDiffusion() {
     using namespace sony2fuji;
     sony2fuji_unregister_analog_extension();
@@ -1344,8 +1299,6 @@ void testRoiMaskAnchorCacheTracksDiffusion() {
         "unknown focal length hashes the same regardless of sign");
 }
 
-// Finding 6: without a 35mm-equivalent tag the physical focal length is only usable when LibRaw names a
-// sensor format of known size; otherwise the host reports 0 (ABI: <= 0 means unknown).
 void testRawFocalLength35mmResolution() {
     using sony2fuji::resolveRawFocalLength35mm;
     auto data = std::make_unique<libraw_data_t>();
@@ -1391,7 +1344,6 @@ void testRawFocalLength35mmResolution() {
     require(resolveRawFocalLength35mm(*data) == 0.0f, "non-finite physical focal length reports unknown");
 }
 
-// 以下三个用例各自单独一个进程（CMakeLists 里的 analog_roi_halo / analog_fill_roi / analog_release_device）。
 
 nlohmann::json copyCatalogJson() {
     char* raw = nullptr;
@@ -1466,8 +1418,6 @@ int32_t halo48CatalogJson(void* ctx, char** outJson) {
     return *outJson ? RAWLAB_ANALOG_OK : RAWLAB_ANALOG_OUT_OF_MEMORY;
 }
 
-// 放大预览只渲染视口：只开 Hook 1、其余阶段全是默认值时，管线自身只留 2 像素预留边，
-// 所以 Hook 1 收到的视图应当正好是视口四周各外扩引擎报告的 48 像素（贴边处按画幅裁掉）。
 int runRoiHaloCase() {
     using namespace sony2fuji;
     Halo48State haloState{};
@@ -1554,8 +1504,6 @@ int runRoiHaloCase() {
             label + ": ROI fields give the padded viewport's normalized position in the full frame");
     }
 
-    // 超过 6 MP 的块会先缩小再跑 Hook 1/2：引擎报告的 48 是缩小后块里的渲染像素，宿主要按缩小后的
-    // 全画幅查询，并按 1/比例 换回画布像素多留，否则视口边缘只剩约 48×比例 个渲染像素。
     {
         const std::string label = "downsampled >6 MP viewport";
         const int bigW = 4000;
@@ -1617,7 +1565,6 @@ constexpr bool roiFieldsAtEnd() {
     return offsetof(View, reserved_roi) + sizeof(int32_t) == sizeof(View);
 }
 
-// CPU 视图和三个 GPU 视图共用 fillAnalogRoi：同一个 SubRectMap 在四种视图里得到同样的五个 ROI 字段。
 int runFillRoiCase() {
     using namespace sony2fuji;
     static_assert(roiFieldsAtEnd<rawlab_analog_metal_view_v1>(), "Metal view ROI fields are appended at the end");
@@ -1667,7 +1614,6 @@ void probeTrimMemory(void* ctx) {
     ++static_cast<ReleaseProbe*>(ctx)->trimCalls;
 }
 
-// 会话销毁只释放它自己的设备：按原样转发给引擎，不触发进程级的 trim_memory。
 int runReleaseDeviceCase() {
     using namespace sony2fuji;
     int deviceA = 0;
@@ -1706,7 +1652,6 @@ int runReleaseDeviceCase() {
     sony2fuji_analog_trim_memory();
     require(probe.trimCalls == 1 && probe.releaseCalls == 2, "global trim stays a separate whole-engine call");
 
-    // 只有 CPU 能力的引擎没有释放回调，什么也不转发。
     ReleaseProbe cpuProbe;
     rawlab_analog_v1 cpuOnly{};
     cpuOnly.abi_version = RAWLAB_ANALOG_ABI_VERSION;
@@ -1727,9 +1672,8 @@ int runReleaseDeviceCase() {
     return 0;
 }
 
-} // namespace
+}
 
-// 栅格输入的裁切系数未知时，不能把物理焦距当作 35mm 等效焦距（ABI：<= 0 表示未知）。
 void testRasterDisplayFocal35mm() {
     auto nearly = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
     sony2fuji::PipelineEditState state;

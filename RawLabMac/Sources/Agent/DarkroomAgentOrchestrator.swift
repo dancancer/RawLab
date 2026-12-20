@@ -11,6 +11,7 @@ public struct AgentRegionAnchor: Equatable, Codable, Sendable {
     public var luma: Double
     public var hueDeg: Double
     public var satPct: Double
+    public var kind: String
 
     public init(
         id: String,
@@ -21,17 +22,19 @@ public struct AgentRegionAnchor: Equatable, Codable, Sendable {
         b: UInt8,
         luma: Double,
         hueDeg: Double,
-        satPct: Double
+        satPct: Double,
+        kind: String = "sample"
     ) {
         self.id = id
-        self.x = min(1.0, max(0.0, x))
-        self.y = min(1.0, max(0.0, y))
+        self.x = x.isFinite ? min(1.0, max(0.0, x)) : x
+        self.y = y.isFinite ? min(1.0, max(0.0, y)) : y
         self.r = r
         self.g = g
         self.b = b
         self.luma = luma
         self.hueDeg = hueDeg
         self.satPct = satPct
+        self.kind = kind
     }
 
     public func toJSONObject() -> [String: JSONValue] {
@@ -39,6 +42,7 @@ public struct AgentRegionAnchor: Equatable, Codable, Sendable {
             "id": .string(id),
             "x": .number(x),
             "y": .number(y),
+            "kind": .string(kind),
             "rgb": .array([.number(Double(r)), .number(Double(g)), .number(Double(b))]),
             "luma": .number(luma),
             "hue_deg": .number(hueDeg),
@@ -48,8 +52,13 @@ public struct AgentRegionAnchor: Equatable, Codable, Sendable {
 }
 
 public struct DarkroomStepTrace: Equatable, Sendable {
+    public enum Phase: String, Equatable, Sendable {
+        case reasoning
+        case convergence
+    }
+
     public let stepIndex: Int
-    public let phase: String // "reasoning" | "convergence"
+    public let phase: String
     public let summary: String
     public let reasoning: String
     public let proposedChanges: [String: JSONValue]
@@ -122,17 +131,17 @@ public struct DarkroomEnvironmentAdapter: Sendable {
 }
 
 public final class DarkroomAgentOrchestrator: @unchecked Sendable {
-    public static let maxReasoningSteps = 3
-    public static let maxConvergenceSteps = 1
-    public static let highlightClipThresholdPct = 1.5
-    public static let oversatThresholdPct = 2.0
+    public static let maxReasoningSteps = AgentPolicy.nominalMaxPlanSteps
+    public static let maxConvergenceSteps = AgentPolicy.maxAutoConvergenceSteps
+    public static let highlightClipThresholdPct = AgentPolicy.highlightClipThresholdPct
+    public static let oversatThresholdPct = AgentPolicy.oversatThresholdPct
 
     public static let systemPrompt = """
     You are RawLab's Darkroom Assistant (#784). Propose non-destructive photo adjustments in UI units matching v25 AdjustmentFieldSpec.
     Follow B -> S -> H order: Brightness/Exposure/Tones -> Saturation/Color Balance/Skin -> Hue/Local Contrast/HSL.
     Respond strictly as JSON: {"step_summary": str, "reasoning": str, "changes": {field_id: value}, "done": bool}.
-    Keep highlight_clip_pct <= 1.5, oversat_pct <= 2.0, and skin_anchor.in_target_window == true when skin is detected.
-    Never emit NaN, Infinity, or out-of-range values. Max 3 reasoning steps.
+    Keep highlight_clip_pct <= \(highlightClipThresholdPct), oversat_pct <= \(oversatThresholdPct), and skin_anchor.in_target_window == true when skin is detected.
+    Never emit NaN, Infinity, or out-of-range values. Max \(maxReasoningSteps) reasoning steps.
     """
 
     private let vlmClient: AgentVlmClientProtocol
@@ -164,7 +173,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
     public static func packTelemetryJSON(
         userPrompt: String,
         stepIndex: Int,
-        phase: String,
+        phase: DarkroomStepTrace.Phase,
         scopes: AgentScopesMetrics,
         anchors: [AgentRegionAnchor],
         currentParameters: [String: JSONValue],
@@ -174,7 +183,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
         var obj: [String: JSONValue] = [
             "user_prompt": .string(userPrompt),
             "step": .number(Double(stepIndex)),
-            "phase": .string(phase),
+            "phase": .string(phase.rawValue),
             "units": .string("ui"),
             "scopes": .object(scopes.toJSONObject()),
             "region_anchors": .array(clampedAnchors.map { .object($0.toJSONObject()) }),
@@ -246,7 +255,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             let telemetry = Self.packTelemetryJSON(
                 userPrompt: userPrompt,
                 stepIndex: idx,
-                phase: "reasoning",
+                phase: .reasoning,
                 scopes: scopes,
                 anchors: anchors,
                 currentParameters: currentParams
@@ -283,7 +292,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
 
             traces.append(DarkroomStepTrace(
                 stepIndex: idx,
-                phase: "reasoning",
+                phase: DarkroomStepTrace.Phase.reasoning.rawValue,
                 summary: response.stepSummary,
                 reasoning: response.reasoning,
                 proposedChanges: report.sanitizedChanges,
@@ -301,7 +310,6 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             }
         }
 
-        // Bounded max 1 auto-convergence step when scopes cross clipping/oversaturation/skin thresholds
         var convergenceTriggered = false
         let issues = Self.convergenceIssues(for: scopes)
         if !issues.isEmpty {
@@ -318,7 +326,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
             let telemetry = Self.packTelemetryJSON(
                 userPrompt: userPrompt,
                 stepIndex: convStep,
-                phase: "convergence",
+                phase: .convergence,
                 scopes: scopes,
                 anchors: anchors,
                 currentParameters: currentParams,
@@ -356,7 +364,7 @@ public final class DarkroomAgentOrchestrator: @unchecked Sendable {
 
             traces.append(DarkroomStepTrace(
                 stepIndex: convStep,
-                phase: "convergence",
+                phase: DarkroomStepTrace.Phase.convergence.rawValue,
                 summary: response.stepSummary,
                 reasoning: response.reasoning,
                 proposedChanges: report.sanitizedChanges,

@@ -1,4 +1,3 @@
-"""Contracts for target-built Lensfun/GLib dependency configuration."""
 import argparse
 import ast
 import hashlib
@@ -26,7 +25,6 @@ class LensDependencyContracts(unittest.TestCase):
     ROOT = BUILDER_PATH.parents[2]
 
     def test_android_abis_map_and_reject_unknown(self):
-        """An unsupported ABI must be rejected instead of silently building x86_64."""
         self.assertEqual(BUILDER.android_triple("arm64-v8a"), "aarch64-linux-android")
         self.assertEqual(BUILDER.android_triple("x86_64"), "x86_64-linux-android")
         for arch in ("armeabi-v7a", "x86", ""):
@@ -45,7 +43,6 @@ class LensDependencyContracts(unittest.TestCase):
 
     @staticmethod
     def fake_tool_pins(cache):
-        """Write wheel-shaped archives into cache and pin them like the manifest does."""
         binary = "ninja-1.13.2.data/scripts/" + ("ninja.exe" if os.name == "nt" else "ninja")
         pins = {}
         for name, member in (("meson", "mesonbuild/__init__.py"), ("ninja", binary)):
@@ -142,7 +139,7 @@ class LensDependencyContracts(unittest.TestCase):
         self.assertNotIn("-Dpcre2:default_library=shared", options)
 
     def test_macos_version_check_uses_numeric_components(self):
-        helper = self.ROOT / "RawLabMac" / "build-env.sh"
+        helper = self.ROOT / "RawLabMac" / "scripts" / "build-env.sh"
         cases = {
             ("13.6", "14.0"): True,
             ("14.0", "14.0"): True,
@@ -156,7 +153,7 @@ class LensDependencyContracts(unittest.TestCase):
             with self.subTest(actual=actual, required=required):
                 result = subprocess.run(
                     ["bash", "-c",
-                     'ROOT="$1"; source "$ROOT/RawLabMac/build-env.sh"; '
+                     'ROOT="$1"; source "$ROOT/RawLabMac/scripts/build-env.sh"; '
                      'rawlab_macos_version_at_most "$2" "$3"',
                      "test", str(self.ROOT), actual, required],
                     capture_output=True, text=True,
@@ -186,14 +183,13 @@ class LensDependencyContracts(unittest.TestCase):
         self.assertEqual(len(branches), 1)
         prefix = Path('C:/ci/lens-dependencies/install')
         scope = {'configure': [], 'prefix': prefix}
-        # Exercise the real Windows options without downloading or compiling dependencies.
         options = ast.Module(body=branches[0].body, type_ignores=[])
         exec(compile(options, str(BUILDER_PATH), 'exec'), scope)
         self.assertIn('-DPLATFORM_WINDOWS=ON', scope['configure'])
         self.assertIn('-DCMAKE_INSTALL_DATAROOTDIR=' + str(prefix / 'share'), scope['configure'])
 
     def test_lipo_input_precedes_variadic_architecture_option(self):
-        script = (self.ROOT / "RawLabMac" / "build-lens-dependency.sh").read_text()
+        script = (self.ROOT / "RawLabMac" / "scripts" / "build-lens-dependency.sh").read_text()
         calls = [shlex.split(line) for line in script.splitlines()
                  if line.strip().startswith("lipo ")]
         # Xcode 26 treats every argument after -verify_arch as an architecture.

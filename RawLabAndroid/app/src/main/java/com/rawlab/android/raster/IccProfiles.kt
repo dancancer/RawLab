@@ -5,10 +5,6 @@ import java.util.zip.DataFormatException
 import java.util.zip.Inflater
 import kotlin.math.abs
 
-// ============================================================================
-//  ICC 描述文件的读取与识别（容器结构检查与 iCCP 提取，像素色彩转换交由原生 lcms2）
-// ============================================================================
-
 internal object IccProfiles {
     const val MAX_PROFILE_BYTES = 16 * 1024 * 1024
     private const val ICC_HEADER_BYTES = 128L

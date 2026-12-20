@@ -112,7 +112,6 @@ extension Sony2FujiProcessor {
                 var nativeStats = sony2fuji_image_stats_result_v1()
                 nativeStats.version = UInt32(SONY2FUJI_IMAGE_STATS_RESULT_V1_VERSION)
                 nativeStats.struct_size = UInt32(MemoryLayout<sony2fuji_image_stats_result_v1>.size)
-                // F3 invariant: NEVER request SONY2FUJI_STATS_CLIPPING on iOS surface renders.
                 nativeStats.flags = includeHistogram ? UInt32(SONY2FUJI_STATS_HISTOGRAM.rawValue) : 0
                 defer { sony2fuji_release_buffer(&nativeStats.clipping_mask) }
 
@@ -600,9 +599,6 @@ extension Sony2FujiProcessor {
         guard status == SONY2FUJI_STATUS_OK else {
             throw displayImageFailure(status)
         }
-        // The shared adapter has already validated color/alpha/depth and applied
-        // EXIF orientation. Keep the parameter for source compatibility, but do
-        // not permit a second orientation pass.
         var buffer = try takeBuffer(&native, semantic: .display)
         buffer.sourceLensMetadata = DisplayLensMetadata.read(url)
         return ProcessResult(buffer: buffer, orientation: .up, rawWhiteBalance: nil)
@@ -629,7 +625,6 @@ extension Sony2FujiProcessor {
         guard let cgImage = makeCGImage(from: buffer, colorSpace: exportColorSpace) else {
             throw ProcessorError.rasterDecodeFailed
         }
-        // RAW 已由核心成功解码，ImageIO 不支持其原容器时仍可写出像素。
         return try ExportMetadata.jpegData(image: cgImage, sourceURL: sourceURL,
                                           orientation: orientation ?? .up, quality: quality,
                                           fallbackSourceProperties: sourceIsRaw || sourceURL.pathExtension.lowercased() == "x3f" ? [:] : nil,

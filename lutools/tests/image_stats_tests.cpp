@@ -1,5 +1,5 @@
 #include "test_harness.h"
-#include "gpu/image_stats.h"
+#include "backends/gpu/metal/metal_stats.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
 #include <algorithm>
@@ -361,14 +361,11 @@ void testPublicCAPIInvalidBounds() {
 
 void testComputeHistogramBoundsAndNormalization() {
     {
-        // Valid RGB8 with row padding and tight final row (no trailing padding after last pixel).
         Fixture rgb(3, 2, 3, 5);
         rgb.bind();
-        // Row 0: black (0,0,0), mid (128,128,128), white (255,255,255)
         rgb.pixel(0, 0)[0] = 0;   rgb.pixel(0, 0)[1] = 0;   rgb.pixel(0, 0)[2] = 0;
         rgb.pixel(1, 0)[0] = 128; rgb.pixel(1, 0)[1] = 128; rgb.pixel(1, 0)[2] = 128;
         rgb.pixel(2, 0)[0] = 255; rgb.pixel(2, 0)[1] = 255; rgb.pixel(2, 0)[2] = 255;
-        // Row 1: two black, one white
         rgb.pixel(0, 1)[0] = 0;   rgb.pixel(0, 1)[1] = 0;   rgb.pixel(0, 1)[2] = 0;
         rgb.pixel(1, 1)[0] = 0;   rgb.pixel(1, 1)[1] = 0;   rgb.pixel(1, 1)[2] = 0;
         rgb.pixel(2, 1)[0] = 255; rgb.pixel(2, 1)[1] = 255; rgb.pixel(2, 1)[2] = 255;
@@ -398,7 +395,6 @@ void testComputeHistogramBoundsAndNormalization() {
     }
 
     {
-        // Over-allocated backing storage makes invalid size_bytes / stride_bytes safe under ASan if reverted.
         Fixture fixture(4, 2, 4, 5);
         fixture.bind();
         float bins[8];
@@ -574,7 +570,6 @@ void testMetalConditionalClippingAndBgraParity() {
                   "Metal stats with clipping computes");
         checkPass(sameStats(gpuWithClip, cpuWithClip), "Metal stats with clipping matches CPU parity");
 
-        // BGRA8 Metal buffer stats parity
         Fixture bgra(64, 48, 4, 8);
         for (uint32_t y = 0; y < 48; ++y) {
             for (uint32_t x = 0; x < 64; ++x) {
@@ -603,7 +598,7 @@ void testMetalConditionalClippingAndBgraParity() {
     }
 }
 
-} // namespace
+}
 
 int main() {
     try {

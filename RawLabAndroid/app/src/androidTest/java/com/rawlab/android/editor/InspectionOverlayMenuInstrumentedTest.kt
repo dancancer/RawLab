@@ -120,7 +120,6 @@ class InspectionOverlayMenuInstrumentedTest {
         }
         compose.waitForIdle()
 
-        // Open Warm-Cool BW overlay from the overview top bar menu (matching user's screenshot flow)
         compose.onNodeWithTag("editor-menu").assertIsDisplayed().performClick()
         compose.onNodeWithTag("inspection-overlay-menu").assertIsDisplayed().performClick()
         compose.onNodeWithTag("inspection-overlay-item-warm_cool_bw").assertIsDisplayed().performClick()
@@ -140,7 +139,6 @@ class InspectionOverlayMenuInstrumentedTest {
         assertTrue("Switcher height >= 48dp", switcherBounds.height >= minTouchPx)
         assertTrue("Clear button >= 48x48dp", clearBounds.width >= minTouchPx && clearBounds.height >= minTouchPx)
 
-        // Also enable Sampling Monitor and verify combined stack still never overlaps undo
         compose.onNodeWithTag("editor-menu").performClick()
         compose.onNodeWithTag("inspection-sampling-toggle").assertIsDisplayed().performClick()
         compose.waitForIdle()
@@ -153,13 +151,11 @@ class InspectionOverlayMenuInstrumentedTest {
             hudBounds.bottom <= undoBoundsWithHud.top,
         )
 
-        // Switch overlay directly from the canvas pill without reopening the top menu
         compose.onNodeWithTag("inspection-overlay-switcher").performClick()
         compose.onNodeWithTag("inspection-overlay-item-sketch_luminance").assertIsDisplayed().performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("inspection-overlay-pill").assertIsDisplayed()
 
-        // Clear overlay in 1 tap via the pill's close button
         compose.onNodeWithTag("inspection-overlay-clear").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("inspection-overlay-pill").assertIsNotDisplayed()
@@ -198,7 +194,6 @@ class InspectionOverlayMenuInstrumentedTest {
         }
         compose.waitForIdle()
 
-        // Enable overlay + sampling monitor and pin 2 anchors
         compose.onNodeWithTag("workspace-more").performClick()
         compose.onNodeWithTag("inspection-overlay-menu").performClick()
         compose.onNodeWithTag("inspection-overlay-item-warm_cool_bw").performClick()
@@ -208,7 +203,6 @@ class InspectionOverlayMenuInstrumentedTest {
         compose.onNodeWithTag("inspection-pin-anchor").performClick()
         compose.waitForIdle()
 
-        // 1. Measured onSizeChanged inset: save notice sits above expanded HUD and moves down when anchors collapse
         val expandedHudBounds = compose.onNodeWithTag("inspection-sampling-hud").fetchSemanticsNode().boundsInRoot
         val expandedNoticeBounds = compose.onNodeWithTag("edit-save-notice").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue(
@@ -229,7 +223,6 @@ class InspectionOverlayMenuInstrumentedTest {
             collapsedNoticeBounds.bottom <= collapsedHudBounds.top + 1f,
         )
 
-        // 2. Dragging adjustment slider fades workspaceActions to 32% while keeping overlay pill & sampling card at 100%
         val barPeakBefore = maxLumaInBitmap(compose.onNodeWithTag("workspace-more").captureToImage().asAndroidBitmap())
         compose.onNodeWithTag("adjustment-slider").performTouchInput {
             down(center)
@@ -315,33 +308,27 @@ class InspectionOverlayMenuInstrumentedTest {
         }
         compose.waitForIdle()
 
-        // Initially off -> overlay not shown
         compose.onNodeWithTag("inspection-focus-point-overlay").assertDoesNotExist()
         compose.onNodeWithTag("inspection-focus-point-unavailable").assertDoesNotExist()
 
-        // Toggle on from overview menu -> focus point overlay appears
         compose.onNodeWithTag("editor-menu").performClick()
         compose.onNodeWithTag("inspection-focus-point-toggle").assertIsDisplayed().performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("inspection-focus-point-overlay").assertIsDisplayed()
 
-        // Toggle 50% Neutral Gray -> focus point overlay hidden
         compose.onNodeWithTag("editor-menu").performClick()
         compose.onNodeWithTag("inspection-gray50-menu").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("inspection-focus-point-overlay").assertDoesNotExist()
 
-        // Dismiss 50% Neutral Gray -> focus point overlay returns
         compose.onNodeWithTag("inspection-overlay-clear").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("inspection-focus-point-overlay").assertIsDisplayed()
 
-        // Enter crop draft -> focus point overlay hidden
         draftState.value = AdjustmentDraft(AdjustmentGroup.GEOMETRY, edits, edits)
         compose.waitForIdle()
         compose.onNodeWithTag("inspection-focus-point-overlay").assertDoesNotExist()
 
-        // Exit crop draft & simulate unavailable MF status -> honest unavailable chip shown
         draftState.value = null
         projectionState.value = null
         unavailableState.value = FocusPointStatus.MANUAL_FOCUS

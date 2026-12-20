@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 
-// 工具工作区与主页共用 NavigationStack 根视图，边缘返回必须先经过草稿守卫。
 struct EditorToolBackGesture: UIViewControllerRepresentable {
     let enabled: Bool
     let onBack: () -> Void
@@ -35,7 +34,6 @@ struct EditorToolBackGesture: UIViewControllerRepresentable {
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
             detachGesture()
-            // 监听工作区宿主，才能在画布收到触摸时参与竞争；不添加覆盖画布的触摸层。
             parent?.view.addGestureRecognizer(edgePan)
         }
 
@@ -50,7 +48,6 @@ struct EditorToolBackGesture: UIViewControllerRepresentable {
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-            // 左缘返回先于画布平移／裁切拖动判定；非边缘拖动会立即交还原手势。
             otherGestureRecognizer is UIPanGestureRecognizer && !(otherGestureRecognizer is UIScreenEdgePanGestureRecognizer)
         }
 

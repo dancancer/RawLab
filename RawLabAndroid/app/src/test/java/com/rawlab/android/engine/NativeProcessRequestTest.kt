@@ -95,7 +95,6 @@ class NativeProcessRequestTest {
 
         assertEquals(3.0, edits.getJSONObject("exposure").getDouble("ev"), 1e-6)
         val tone = edits.getJSONObject("tone")
-        // Scaled values (contrast=2.6, saturation=-0.6, highlights=-1.6, shadows=1.5) are clamped by core-clamp!
         assertEquals(2.0, tone.getDouble("contrast"), 1e-6)
         assertEquals(0.0, tone.getDouble("saturation"), 1e-6)
         assertEquals(-1.0, tone.getDouble("highlights"), 1e-6)
@@ -128,7 +127,6 @@ class NativeProcessRequestTest {
         val settings = EditSettings(effects = PhotoEffectsSettings(vignetteAmount = -30f))
             .applyRecipe(recipe)
             .copy(strength = 0.5f)
-        // JSON session state
         val root = JSONObject(settings.toSdrSessionStateJson(isRaster = false, lutPath = null))
         val edits = root.getJSONObject("edits")
         assertTrue(edits.getJSONObject("look").isNull("path"))
@@ -154,7 +152,6 @@ class NativeProcessRequestTest {
         assertEquals(5.0, fx.getJSONObject("bloom").getDouble("amount"), 1e-6)
         assertEquals(80.0, fx.getJSONObject("bloom").getDouble("threshold"), 1e-6)
 
-        // Binary TLV canonical state
         val tlv = ParamsCanonicalState.fromSdr(settings, isRaster = false, lutPath = null)
         fun f32(tag: Int): Float = java.nio.ByteBuffer.wrap(tlv.records.getValue(tag).payload)
             .order(java.nio.ByteOrder.LITTLE_ENDIAN).float

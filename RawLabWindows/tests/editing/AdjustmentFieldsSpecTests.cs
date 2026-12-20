@@ -105,7 +105,6 @@ public sealed class AdjustmentFieldsSpecTests
 
         JsonElement WinModel(string fid) => specById[fid].GetProperty("model").GetProperty("windows");
 
-        // Adjustments + ParameterSpec.All
         var adjustments = new Adjustments();
         var paramBindings = new (Parameter Param, string FieldId)[]
         {
@@ -129,7 +128,6 @@ public sealed class AdjustmentFieldsSpecTests
             Assert.Equal(m.GetProperty("default").GetDouble(), adjustments[param]);
         }
 
-        // PhotoEffectsSettings + PhotoEffectSpec.All
         var effects = new PhotoEffectsSettings();
         var effectBindings = new (PhotoEffectParameter Param, string FieldId)[]
         {
@@ -153,7 +151,6 @@ public sealed class AdjustmentFieldsSpecTests
         }
         Assert.Throws<ArgumentOutOfRangeException>(() => new PhotoEffectsSettings(VignetteMidpoint: -1).NativeConfig());
 
-        // ToneControlsSettings & AtmosphereSettings
         var tone = new ToneControlsSettings();
         Assert.Equal(WinModel("tone.black_point").GetProperty("default").GetDouble(), tone.BlackPoint);
         Assert.Equal(WinModel("tone.white_point").GetProperty("default").GetDouble(), tone.WhitePoint);
@@ -165,7 +162,6 @@ public sealed class AdjustmentFieldsSpecTests
         Assert.Equal(WinModel("effects.dehaze").GetProperty("default").GetDouble(), atmosphere.Dehaze);
         Assert.Throws<ArgumentOutOfRangeException>(() => new AtmosphereSettings(Dehaze: -101).NativeConfig());
 
-        // GeometrySettings
         var geo = new GeometrySettings();
         Assert.Equal(WinModel("geometry.crop.x").GetProperty("default").GetDouble(), geo.CropX);
         Assert.Equal(WinModel("geometry.crop.y").GetProperty("default").GetDouble(), geo.CropY);
@@ -179,7 +175,6 @@ public sealed class AdjustmentFieldsSpecTests
         Assert.Equal(WinModel("geometry.perspective.vertical").GetProperty("default").GetDouble(), geo.PerspectiveVertical);
         Assert.Throws<ArgumentOutOfRangeException>(() => new GeometrySettings(QuarterTurns: 4).NativeConfig());
 
-        // ColorGradingSettings, ToneCurveSettings, DenoiseSettings, HDRSettings + HDRRenditionSpec.All
         var grading = new ColorGradingSettings();
         Assert.True(grading.IsValid);
         Assert.False(new ColorGradingWheel(360, 0).IsValid);
@@ -217,7 +212,6 @@ public sealed class AdjustmentFieldsSpecTests
             Assert.Equal(m.GetProperty("max").GetDouble(), spec.Max);
         }
 
-        // v0.14.0 models & SubFields
         Assert.Equal(WinModel("effects.texture").GetProperty("default").GetDouble(), atmosphere.Texture);
         Assert.Throws<ArgumentOutOfRangeException>(() => new AtmosphereSettings(Texture: 101).NativeConfig());
 
@@ -364,7 +358,6 @@ public sealed class AdjustmentFieldsSpecTests
         Assert.Equal("Portra 400", appliedFilm.Stock);
         Assert.False(appliedFilm.EffectiveGrain.Enabled);
 
-        // Pasting explicit disabled default objects must normalize back to null so Capture(Modified) stays clean.
         var disabledPayload = new AdjustmentPayload(source, new Dictionary<AdjustmentField, JsonElement> {
             [AdjustmentField.OpticalDiffusion] = AdjustmentPayload.Value(new { enabled = false }),
             [AdjustmentField.FilmEmulsion] = AdjustmentPayload.Value(new { enabled = false })

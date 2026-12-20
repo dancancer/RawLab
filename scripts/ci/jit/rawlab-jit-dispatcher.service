@@ -1,0 +1,46 @@
+# systemd unit for the central JIT dispatcher (docs/process/ci.md, "Local runner pools").
+# Phase 1 host: the Proxmox container rawlab-jit (unprivileged Debian 12), which never runs CI.
+# install-lxc-dispatcher.sh installs it as /etc/systemd/system/rawlab-jit-dispatcher.service.
+# The token, the config and the ssh delivery files live in the service account's home
+# /var/lib/rawlab-jit (0700), found from the account database; nothing secret is in this file.
+# Logs go to the journal: journalctl -u rawlab-jit-dispatcher.
+[Unit]
+Description=RawLab JIT dispatcher
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rawlab-jit
+Group=rawlab-jit
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/rawlab-jit/jit_dispatch.py
+Environment=PATH=/usr/bin:/bin
+Environment=LANG=C.UTF-8
+UMask=0077
+Restart=always
+RestartSec=30
+NoNewPrivileges=yes
+# Everything is read-only for the service: its state is in memory and its log is the journal, so
+# no ReadWritePaths. ProtectHome covers /home, /root and /run/user, not /var/lib/rawlab-jit.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

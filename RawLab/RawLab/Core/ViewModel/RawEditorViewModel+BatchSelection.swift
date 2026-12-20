@@ -128,7 +128,6 @@ extension RawEditorViewModel {
                     self.collectionExportPreparing = false
                     switch result {
                     case .success(let value):
-                        // 发布后交接不能被页面取消吞掉；过期请求只取消自动启动权。
                         completed(value.0, value.1, isCurrent())
                     case .failure(let error):
                         if self.collectionExportGeneration == generation {

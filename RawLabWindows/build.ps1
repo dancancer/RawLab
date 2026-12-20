@@ -52,7 +52,6 @@ function Assert-ReleaseAIOutput([string]$PublishDir) {
     }
 }
 function Assert-ReleaseAnalogOutput([string]$PublishDir) {
-    # A6: bundle clean v4/v3 AnalogAssets only; never ship legacy v3 or a separate rawlab_analog.dll.
     $analogDir = Join-Path $PublishDir 'AnalogAssets'
     $engine = Join-Path $PublishDir 'rawlab_analog.dll'
     if (Test-Path -LiteralPath $engine) {
@@ -72,13 +71,6 @@ function Assert-ReleaseAnalogOutput([string]$PublishDir) {
         }
     }
 }
-# ---------------------------------------------------------------------------
-# Aliyun RUM PC SDK 0.4.4 (usage analytics). Release packages carry it by
-# default and report env=PROD. -NoRumSdk builds an offline package without
-# analytics; -RumSdkZip uses a local copy of the vendor archive. Otherwise the
-# archive comes from the main worktree's .cache/shared, downloaded once from
-# the vendor URL. The archive and DLL SHA-256 are pinned; a mismatch fails.
-# ---------------------------------------------------------------------------
 $rumSdkUrl = 'https://rum-sdk.oss-cn-hangzhou.aliyuncs.com/native/AlibabaCloud_RUM_Windows_0.4.4.zip'
 $rumSdkSha256 = 'bfa05c0718a57eb7e94c9494499bd3c84305a3cc39b76d6a9096667553928994'
 function Get-SharedCache {
@@ -123,7 +115,7 @@ if ($enableAi) {
     if (!$OnnxRuntimeRoot) {
         $aiCacheRoot = if ($env:RAWLAB_AI_SHARED_CACHE) { $env:RAWLAB_AI_SHARED_CACHE } else { Get-SharedCache }
         $aiCache = Join-Path $aiCacheRoot 'onnxruntime/windows-directml-1.23.0'
-        $OnnxRuntimeRoot = & "$PSScriptRoot/build-ai-dependencies.ps1" -CacheDirectory $aiCache -Output (Join-Path $aiCache 'installed')
+        $OnnxRuntimeRoot = & "$PSScriptRoot/scripts/build-ai-dependencies.ps1" -CacheDirectory $aiCache -Output (Join-Path $aiCache 'installed')
     }
     $OnnxRuntimeRoot = (Resolve-Path -LiteralPath $OnnxRuntimeRoot).Path
     if ((Get-Content -LiteralPath "$OnnxRuntimeRoot/VERSION_NUMBER" -Raw).Trim() -ne '1.23.0') { throw 'Windows DualDn requires ONNX Runtime DirectML 1.23.0.' }
@@ -140,7 +132,6 @@ if ($enableAi) {
         $DualDnModel = (Resolve-Path -LiteralPath $DualDnModel).Path
         $testPackage = $DualDnModel.Replace('\','/')
     }
-    # Clear cached RAWLAB_DUALDN_TEST_PACKAGE on incremental builds when no model dir is supplied.
     $aiOptions = @('-DSONY2FUJI_ENABLE_AI_DENOISE=ON','-DSONY2FUJI_ENABLE_DIRECTML=ON',"-DONNXRUNTIME_ROOT=$($OnnxRuntimeRoot.Replace('\','/'))","-DRAWLAB_DUALDN_TEST_PACKAGE=$testPackage")
 }
 $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
@@ -150,7 +141,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Cannot initialize the MSVC x64 build environme
 foreach ($line in $environment) {
     if ($line -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process') }
 }
-if (!$Python) { $Python = & "$PSScriptRoot/build-host-python.ps1" -Directory "$repo/build/tools/python-lens" }
+if (!$Python) { $Python = & "$PSScriptRoot/scripts/build-host-python.ps1" -Directory "$repo/build/tools/python-lens" }
 Invoke-Checked $Python @((Join-Path $repo 'scripts/assets/prepare.py'), '--group', 'luts')
 $fixture = ''
 if ($Test) {
@@ -158,7 +149,6 @@ if ($Test) {
     Invoke-Checked $DotNet @('test',"$PSScriptRoot/tests/RawLabWindows.Tests.csproj",'-c','Release','--filter','Suite=updates')
     if (!$RawPath) { $RawPath = (Get-ChildItem -LiteralPath $RawDirectory -File -Filter '*.ARW' | Sort-Object Name | Select-Object -First 1).FullName }
     if (!$RawPath -or !(Test-Path -LiteralPath $RawPath)) { throw 'Supply -RawPath pointing to an external RAW fixture.' }
-    # Test only a local copy; the external photo directory is read-only input.
     $fixtureDir = Join-Path $repo 'build/windows-fixtures'
     New-Item -ItemType Directory -Force $fixtureDir | Out-Null
     $fixture = Join-Path $fixtureDir ('primary' + [IO.Path]::GetExtension($RawPath))
@@ -168,17 +158,16 @@ if ($Test) {
 Invoke-Checked $CMake (@('-S',"$PSScriptRoot/native",'-B',$native,'-A','x64','-DBUILD_TESTING=ON','-DSONY2FUJI_TEST_PORTABLE_HDR=ON',"-DPython3_EXECUTABLE=$Python","-DSONY2FUJI_TEST_RAW=$($fixture.Replace('\','/'))") + $aiOptions)
 Invoke-Checked $CMake @('--build',$native,'--config','Release','--parallel')
 $iconPath=Join-Path $native 'RawLab.ico'
-& "$PSScriptRoot/build-icon.ps1" -Source "$repo/RawLabMac/Resources/AppIcon.png" -Output $iconPath
+& "$PSScriptRoot/scripts/build-icon.ps1" -Source "$repo/RawLabMac/Resources/AppIcon.png" -Output $iconPath
 $publish = @('publish',"$PSScriptRoot/RawLabWindows.csproj",'-c','Release','-r','win-x64','-o',$output,'--self-contained',([bool]$SelfContained).ToString().ToLowerInvariant(),"-p:ApplicationIcon=$iconPath",$rumProperty)
 if ($ReleasePackage) {
     $publish += @("-p:RawLabUpdateTrustFile=$UpdateTrustFile", "-p:Version=$ReleaseVersion", "-p:FileVersion=$ReleaseVersion.$ReleaseBuild", "-p:InformationalVersion=$ReleaseVersion+build.$ReleaseBuild")
 }
 Invoke-Checked $DotNet $publish
 if ((Test-Path -LiteralPath "$output/alibabacloud_rum.dll") -eq [bool]$NoRumSdk) { throw 'The package RUM SDK presence does not match -NoRumSdk.' }
-& "$PSScriptRoot/build-exiftool.ps1" -Output $output
+& "$PSScriptRoot/scripts/build-exiftool.ps1" -Output $output
 Copy-Item "$native/core/Release/sony2fuji.dll", "$native/cli/Release/sony2fuji.exe", "$native/Release/raw.dll" $output -Force
 Copy-Item "$native/hdr-display/Release/rawlab-hdr-display.dll" $output -Force
-# Sync clean A6 Analog assets and remove any legacy v3 pack or standalone engine DLL from incremental output.
 $analogDest = Join-Path $output 'AnalogAssets'
 New-Item -ItemType Directory -Force $analogDest | Out-Null
 $legacyAnalogV3 = Join-Path $analogDest 'film_pack_v3.rfilm'
@@ -194,7 +183,6 @@ if ($enableAi) {
         $env:PATH = "$output;$env:PATH"
         $probe = "$native/bin/Release/dualdn_probe.exe"
         Invoke-Checked $probe @('--validate',$DualDnModel)
-        # Release packages validate -DualDnModel at build time only and never copy weights into the product.
         if ($bundleAiModel) {
             New-Item -ItemType Directory -Force $aiDestination | Out-Null
             $aiManifest = Get-Content -LiteralPath "$DualDnModel/manifest.json" -Raw | ConvertFrom-Json
@@ -203,7 +191,6 @@ if ($enableAi) {
                 foreach ($name in @('ansel_coarse_bayer.onnx','ansel_coarse_xtrans.onnx','ansel_fine.onnx','raw.onnx','blind_rgb.onnx','Ansel-LICENSE.txt','DualDn-LICENSE.txt','NAFNet-LICENSE.txt')) {
                     Copy-Item -LiteralPath "$DualDnModel/$name" $aiDestination -Force
                 }
-                # Windows ships ONNX/DirectML only; omit unbundled Apple Core ML resources from the manifest.
                 foreach ($section in @('ansel','dualdn_raw','blind_rgb')) {
                     if ($aiManifest.PSObject.Properties.Name -contains $section) {
                         $aiManifest.$section.PSObject.Properties.Remove('coreml')
@@ -229,7 +216,6 @@ if ($enableAi) {
 $schemas = Join-Path $output 'AgentSchemas'
 New-Item -ItemType Directory -Force $schemas | Out-Null
 Copy-Item "$repo/lutools/docs/edit-json-v*.schema.json", "$repo/lutools/examples/edit-recipes/complete-v4.json" $schemas -Force
-# Package the compiler runtime app-locally; users do not need Visual Studio.
 $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
 $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 $redist = Get-ChildItem "$vs/VC/Redist/MSVC" -Directory | Where-Object Name -Match '^\d+\.' | Sort-Object Name -Descending | Select-Object -First 1
@@ -283,7 +269,6 @@ if ($Test) {
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $testOut)) { throw 'Cannot resolve the WPF test output directory.' }
     Copy-Item "$native/core/Release/sony2fuji.dll", "$native/Release/raw.dll", "$($crt.FullName)/*.dll", "$($openmp.FullName)/*.dll" $testOut -Force
     Copy-Item "$native/hdr-display/Release/rawlab-hdr-display.dll" $testOut -Force
-    # A test run must not pick up the engine or assets an earlier private build left in the test output.
     foreach ($stale in @("$testOut/rawlab_analog.dll", "$testOut/AnalogAssets")) {
         if (Test-Path -LiteralPath $stale) { Remove-Item -LiteralPath $stale -Recurse -Force }
     }
@@ -304,10 +289,8 @@ if ($Test) {
     Invoke-Checked $DotNet @('test',"$PSScriptRoot/tests/RawLabWindows.Tests.csproj",'-c','Release','--no-build','--filter','Suite=default')
 }
 if ($ReleasePackage) {
-    # Release packages must never bundle AI model weights and must ship the download catalog.
     Assert-ReleaseAIOutput $output
     Assert-ReleaseAnalogOutput $output
-    # Package only after native libraries, runtimes, notices and compiler runtimes are copied.
     $tools = Join-Path (Get-SharedCache) 'velopack/1.2.161/tools'
     if (!(Test-Path -LiteralPath "$tools/vpk.exe")) { Invoke-Checked $DotNet @('tool','install','vpk','--version','1.2.161','--tool-path',$tools) }
     $installed = & $DotNet tool list --tool-path $tools

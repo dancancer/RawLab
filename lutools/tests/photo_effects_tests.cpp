@@ -1,4 +1,4 @@
-#include "core/photo_effects.h"
+#include "domain/effects/photo_effects.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "native_gpu_test_support.h"
 #include <algorithm>
@@ -198,10 +198,10 @@ static void apiTests() {
     const auto viewport = render();
     request.input_width = 128; request.input_height = 96;
     request.intent = SONY2FUJI_INTENT_FINAL;
-    assert(render() == viewport); // Effects run on the reduced source, not before resize.
+    assert(render() == viewport);
     request.input_width = 513; request.input_height = 385;
     request.sharpening = 0;
-    assert(render() == final); // FINAL ignores the opt-in, even when left enabled.
+    assert(render() == final);
     request.intent = SONY2FUJI_INTENT_PREVIEW;
     const auto path = (std::filesystem::temp_directory_path() /
         ("rawlab-viewport-" + std::to_string(reinterpret_cast<uintptr_t>(session)) + ".png")).string();

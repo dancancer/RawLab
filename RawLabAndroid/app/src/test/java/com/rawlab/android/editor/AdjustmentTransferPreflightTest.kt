@@ -218,8 +218,6 @@ class AdjustmentTransferPreflightTest {
             val jpgFile = File(harness.root, "jpg.jpg").apply { writeText("jpg") }
             val rawPhoto = ImportedPhoto(fileUri(rawFile), "raw.dng", rawFile, inputKind = PhotoInputKind.RAW)
             val jpgPhoto = ImportedPhoto(fileUri(jpgFile), "jpg.jpg", jpgFile, inputKind = PhotoInputKind.RASTER)
-            // Target RAW uses a recipe where custom WB tint is relative to camera WB, so WB paste lazily probes once;
-            // non-RAW target never probes camera WB.
             store.save(rawPhoto.identity, EditSettings(recipeID = "classic", tint = 5f))
 
             val prep = EditorAdjustmentPreparation(

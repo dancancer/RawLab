@@ -4,6 +4,7 @@
 #if defined(__APPLE__) && defined(RAWLAB_ANALOG_ENABLE_METAL)
 
 #include "gpu/metal_analog_shaders.h"
+#include "backends/gpu/common/metal_texture_limits.h"
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -20,6 +21,8 @@
 
 namespace rawlab::analog {
 namespace {
+
+using sony2fuji::gpu::maxMetalTex2DDim;
 
 inline float smoothstepHost(float e0, float e1, float x) noexcept {
     const float t = std::clamp((x - e0) / std::max(e1 - e0, 1e-6f), 0.0f, 1.0f);
@@ -147,7 +150,6 @@ struct FilmStockGrainParams {
     float chMulR;
     float chMulG;
     float chMulB;
-    // Full-frame grain coordinates (ViewFrame): u = (roiOriginX + (x + 0.5) * roiStepX) / roiDenomX, same for v.
     float roiOriginX;
     float roiStepX;
     float roiDenomX;
@@ -215,6 +217,17 @@ struct FilmFinishParams {
     Float4 blackFloor_pad;
     Float4 scanGain_pad;
 };
+static_assert(sizeof(BlurParams) == 280);
+static_assert(sizeof(DiffCompositeParams) == 76);
+static_assert(sizeof(FilmPrepParams) == 32);
+static_assert(sizeof(FilmPierceCanvasParams) == 32);
+static_assert(sizeof(MtfBlurParams) == 304);
+static_assert(sizeof(HalationCompositeParams) == 144);
+static_assert(sizeof(FilmStockGrainParams) == 320);
+static_assert(sizeof(DirStepParams) == 32);
+static_assert(sizeof(AcutanceDiffParams) == 16);
+static_assert(sizeof(ScanAutoWbParams) == 144);
+static_assert(sizeof(FilmFinishParams) == 176);
 
 struct MetalAnalogState {
     std::mutex mutex;
@@ -380,7 +393,7 @@ struct MetalAnalogState {
             rgba16[i * 4 + 0] = floatToHalf(lut->rgb[i * 3 + 0]);
             rgba16[i * 4 + 1] = floatToHalf(lut->rgb[i * 3 + 1]);
             rgba16[i * 4 + 2] = floatToHalf(lut->rgb[i * 3 + 2]);
-            rgba16[i * 4 + 3] = 0x3C00u; // 1.0 in fp16
+            rgba16[i * 4 + 3] = 0x3C00u;
         }
         const NSUInteger bytesPerRow = static_cast<NSUInteger>(n) * 4u * sizeof(uint16_t);
         const NSUInteger bytesPerImage = bytesPerRow * static_cast<NSUInteger>(n);
@@ -424,19 +437,6 @@ struct MetalAnalogState {
 MetalAnalogState& metalState() {
     static auto* s = new MetalAnalogState();
     return *s;
-}
-
-int maxMetalTex2DDim(id<MTLDevice> dev) noexcept {
-#if TARGET_OS_OSX
-    (void)dev;
-    return 16384;
-#else
-    if (!dev) return 16384;
-    if (@available(iOS 13.0, *)) {
-        return [dev supportsFamily:MTLGPUFamilyApple3] ? 16384 : 8192;
-    }
-    return 16384;
-#endif
 }
 
 id<MTLTexture> makePrivateTex2D(id<MTLDevice> dev, int w, int h) {
@@ -530,7 +530,6 @@ bool encodeDownsampleOnce(
 
 id<MTLTexture> encodeSeparableBlurWithScratch(
     id<MTLCommandBuffer> cmd,
-    id<MTLDevice> /*dev*/,
     MetalAnalogState& st,
     id<MTLTexture> srcTex,
     id<MTLTexture> tmpTex,
@@ -672,7 +671,7 @@ id<MTLTexture> encodeSeparableBlur(
     return dst;
 }
 
-} // namespace
+}
 
 int32_t runDiffusionMetalImpl(
     const rawlab_analog_metal_view_v1* view,
@@ -721,7 +720,6 @@ int32_t runDiffusionMetalImpl(
 
         const int w = view->width;
         const int h = view->height;
-        // A viewport render scales the PSF from the full frame, not from the (padded) viewport.
         const ViewFrame frame = viewFrame(*view);
         const float sigmaFactor = diffusionSigmaFactor(std::max(frame.frameWidth, frame.frameHeight), p.focalMm);
 
@@ -734,7 +732,6 @@ int32_t runDiffusionMetalImpl(
         std::array<float, 3> totalWeight{0.0f, 0.0f, 0.0f};
         int maxLevelNeeded = 0;
 
-        // Compute mip chain sizes ahead of time so we only build up to maxLevelNeeded.
         std::vector<std::pair<int, int>> mipDims;
         mipDims.emplace_back(w, h);
         for (int lv = 1; lv < 7; ++lv) {
@@ -787,7 +784,6 @@ int32_t runDiffusionMetalImpl(
         id<MTLCommandBuffer> cmd = [queue commandBuffer];
         if (!cmd) return RAWLAB_ANALOG_PROCESSING_ERROR;
 
-        // Pass 1: build highlight scatter source
         ScatterParams sc{};
         sc.width = static_cast<uint32_t>(w);
         sc.height = static_cast<uint32_t>(h);
@@ -808,13 +804,11 @@ int32_t runDiffusionMetalImpl(
             [enc endEncoding];
         }
 
-        // Pass 2: mip pyramid
         std::vector<id<MTLTexture>> mips;
         if (!encodeDownsampleMipChain(cmd, dev, st, scatterBase, maxLevelNeeded + 1, p.edgeMode, mips)) {
             return RAWLAB_ANALOG_OUT_OF_MEMORY;
         }
 
-        // Pass 3: per-scale separable Gaussian blur
         std::array<id<MTLTexture>, 4> scaleTex{st.dummyTex2D, st.dummyTex2D, st.dummyTex2D, st.dummyTex2D};
         uint32_t sameSizeMask = 0u;
         for (size_t k = 0; k < plan.size(); ++k) {
@@ -827,7 +821,6 @@ int32_t runDiffusionMetalImpl(
             }
         }
 
-        // Pass 4: energy-conserving composite into linBuf
         DiffCompositeParams cp{};
         cp.width = static_cast<uint32_t>(w);
         cp.height = static_cast<uint32_t>(h);
@@ -985,7 +978,6 @@ int32_t runFilmMetalImpl(
         const bool runAcutance = p.acutanceEnabled && p.acutanceAmount > 1e-4f;
         const bool needThirdTex = sp.mtfActive || sp.halActive || sp.dirActive || runAcutance;
 
-        // Strictly bounded <= 3 full-size float4 (RGBA32Float) intermediate textures.
         int fullResTexCount = 0;
         id<MTLTexture> texA = makePrivateFloat4Tex2D(dev, w, h, fullResTexCount);
         id<MTLTexture> texB = makePrivateFloat4Tex2D(dev, w, h, fullResTexCount);
@@ -1005,7 +997,6 @@ int32_t runFilmMetalImpl(
         id<MTLCommandBuffer> cmd = [queue commandBuffer];
         if (!cmd) return RAWLAB_ANALOG_PROCESSING_ERROR;
 
-        // Pass 1: exposure prep (192x192 u'v' spectral table + D65 neutral anchor + RAW shooting WB) -> texA
         FilmPrepParams fp{};
         fp.width = static_cast<uint32_t>(w);
         fp.height = static_cast<uint32_t>(h);
@@ -1027,7 +1018,6 @@ int32_t runFilmMetalImpl(
             [enc endEncoding];
         }
 
-        // Pass 1B: per-layer exponential optical MTF (texA -> texC -> texB, swap texA<->texB)
         if (sp.mtfActive) {
             MtfBlurParams mp = makeMtfBlurParams(w, h, sp.mtfSigmaPx, sp.mtfStrength);
             id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoder];
@@ -1048,7 +1038,6 @@ int32_t runFilmMetalImpl(
             std::swap(texA, texB);
         }
 
-        // Pass 2: scene-linear multi-scale halation on <=2048px unified spatial canvas (texA -> canvasTex -> texC, swap texA<->texC)
         if (sp.halActive) {
             const int div = halationCanvasDivisor(frameMaxPx, w, h);
             const int cw = (w + div - 1) / div;
@@ -1131,7 +1120,6 @@ int32_t runFilmMetalImpl(
             std::swap(texA, texC);
         }
 
-        // Pass 3: Stock 33^3 tetrahedral LUT + cct_to_cineon + 3-way coupled PCG3D grain (texA -> texB)
         FilmStockGrainParams sg{};
         sg.width = static_cast<uint32_t>(w);
         sg.height = static_cast<uint32_t>(h);
@@ -1185,11 +1173,10 @@ int32_t runFilmMetalImpl(
             [enc endEncoding];
         }
 
-        // Pass 3B: Half-resolution 2-pass DIR adjacency inhibition (texB -> half0/1 -> texC -> half0/1 -> texA, swap texB<->texA)
         if (sp.dirActive && w > 1 && h > 1) {
             const float wCross = 0.35f * (sp.dirInterlayer[1] + sp.dirInterlayer[2]);
             if (!encodeDownsampleOnce(cmd, dev, st, texB, half0, EdgeMode::Repeated)) return RAWLAB_ANALOG_OUT_OF_MEMORY;
-            if (!encodeSeparableBlurWithScratch(cmd, dev, st, half0, half1, half0, sp.dirHalfSigmaPx, EdgeMode::Repeated)) {
+            if (!encodeSeparableBlurWithScratch(cmd, st, half0, half1, half0, sp.dirHalfSigmaPx, EdgeMode::Repeated)) {
                 return RAWLAB_ANALOG_OUT_OF_MEMORY;
             }
             DirStepParams dp1{static_cast<uint32_t>(w), static_cast<uint32_t>(h), 0u, 0u,
@@ -1207,7 +1194,7 @@ int32_t runFilmMetalImpl(
                 [enc endEncoding];
             }
             if (!encodeDownsampleOnce(cmd, dev, st, texC, half0, EdgeMode::Repeated)) return RAWLAB_ANALOG_OUT_OF_MEMORY;
-            if (!encodeSeparableBlurWithScratch(cmd, dev, st, half0, half1, half0,
+            if (!encodeSeparableBlurWithScratch(cmd, st, half0, half1, half0,
                                                 std::max(0.5f, sp.dirHalfSigmaPx * 0.7f), EdgeMode::Repeated)) {
                 return RAWLAB_ANALOG_OUT_OF_MEMORY;
             }
@@ -1228,9 +1215,8 @@ int32_t runFilmMetalImpl(
             std::swap(texB, texA);
         }
 
-        // Pass 4: optional chemical acutance in density domain reusing texA & texC (<=3 full-res RGBA32F)
         if (runAcutance) {
-            if (!encodeSeparableBlurWithScratch(cmd, dev, st, texB, texC, texA,
+            if (!encodeSeparableBlurWithScratch(cmd, st, texB, texC, texA,
                                                 std::max(0.4f, p.acutanceRadius), EdgeMode::Repeated)) {
                 return RAWLAB_ANALOG_OUT_OF_MEMORY;
             }
@@ -1250,7 +1236,7 @@ int32_t runFilmMetalImpl(
             if (p.acutanceRinging > 1e-4f) {
                 if (w > 1 && h > 1) {
                     if (!encodeDownsampleOnce(cmd, dev, st, texC, half0, EdgeMode::Repeated)) return RAWLAB_ANALOG_OUT_OF_MEMORY;
-                    hiBlur = encodeSeparableBlurWithScratch(cmd, dev, st, half0, half1, half0,
+                    hiBlur = encodeSeparableBlurWithScratch(cmd, st, half0, half1, half0,
                                                             std::max(0.4f, p.acutanceRadius), EdgeMode::Repeated);
                     if (!hiBlur) return RAWLAB_ANALOG_OUT_OF_MEMORY;
                 } else {
@@ -1273,7 +1259,6 @@ int32_t runFilmMetalImpl(
         }
         id<MTLTexture> finalDensityTex = texB;
 
-        // Pass 4.5: optional Negative Scan smaller_cast Auto-WB (16x16 grid reduction, decoupled from Exp/CMY)
         NegativeScanKernelParams scanKernel{};
         if (useNegScan) {
             scanKernel = buildNegativeScanKernelParams(*stock, stockExt, &stockLut, &store->cctToCineon, p.negativeScan);
@@ -1307,7 +1292,6 @@ int32_t runFilmMetalImpl(
             }
         }
 
-        // Pass 5: Lab + Print/NegativeScan + Rec.709 + Neutral strength blend -> outBuf
         FilmFinishParams fin{};
         fin.width = static_cast<uint32_t>(w);
         fin.height = static_cast<uint32_t>(h);
@@ -1371,8 +1355,6 @@ void releaseMetalAnalogDevice(void* mtlDevice) noexcept {
     @autoreleasepool {
         auto& st = metalState();
         std::lock_guard<std::mutex> lock(st.mutex);
-        // Pipelines, dummy textures and LUTs all belong to the one cached device; drop them (and the device
-        // reference) only when that is the device being released.
         if (st.device != nil && (__bridge void*)st.device == mtlDevice) st.resetAllLocked();
     }
 }
@@ -1383,6 +1365,6 @@ void* metalAnalogCachedDevice() noexcept {
     return (__bridge void*)st.device;
 }
 
-} // namespace rawlab::analog
+}
 
 #endif

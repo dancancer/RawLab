@@ -1,4 +1,4 @@
-#include "core/photo_tone_curve.h"
+#include "domain/tone/photo_tone_curve.h"
 #include "nlohmann/json.hpp"
 #include <algorithm>
 #include <cmath>
@@ -40,7 +40,6 @@ int main() {
         auto source=config({{0,0},{.25,.125},{.75,.875},{1,1}});
         curve=ToneCurve(source);
         require(curve.active() && curve.gpuSupported(), "ordinary curve enabled on GPU");
-        // Independent PCHIP: internal slope 27/38, endpoint slope 1/6.
         require(std::abs(curve.evaluate(.125)-(.0625+.03125*(1.0/6-27.0/38)))<1e-14,
             "PCHIP weighted harmonic and one-sided slopes");
         for (uint32_t i=0;i<source.count;++i)
@@ -114,7 +113,6 @@ int main() {
         require(std::abs(curve.evaluate(tiny/2)-1.0625*tiny)<=4*std::numeric_limits<double>::denorm_min(),
             "subnormal PCHIP reference remains accurate");
 
-        // v2: unpinned endpoints (both X and Y)
         const auto matteFade = config({{0.0, 0.12}, {0.5, 0.52}, {1.0, 0.88}});
         require(!validToneCurve(matteFade, ToneCurveEndpoints::Pinned), "v1 rejects unpinned endpoints");
         require(validToneCurve(matteFade, ToneCurveEndpoints::FreeY), "v2 accepts unpinned endpoints");
@@ -162,7 +160,6 @@ int main() {
             require(!validToneCurve(badFree, ToneCurveEndpoints::Free), "v2 still rejects out-of-range or non-monotone endpoints");
         }
 
-        // v2: parametric curve validation, zero-band bypass with custom splits, and strict monotonicity
         ToneCurveParametricConfig zeroCustomSplits{};
         zeroCustomSplits.splitShadow = 0.15f;
         zeroCustomSplits.splitMidtone = 0.40f;
@@ -206,7 +203,6 @@ int main() {
             require(!bad.valid(), "rejects NaN split");
         }
         {
-            // Wave 2B-SDR: Pre-baked 4096-entry ToneCurveLut & ToneCurveParametricLut verification
             const ToneCurve inactiveCurve;
             const ToneCurveLut inactiveLut(inactiveCurve);
             require(!inactiveLut.active, "default ToneCurveLut inactive");
@@ -239,7 +235,6 @@ int main() {
                     smoothLut.apply(-std::numeric_limits<float>::infinity()) == smoothLut.y0,
                     "ToneCurveLut handles +/-Inf endpoints safely");
 
-            // Near-step curve must fall back to exact evaluate(double) rather than quantizing the step
             const ToneCurve steepCurve(config({{0.0, 0.0}, {0.5, 0.0}, {0.5005, 1.0}, {1.0, 1.0}}));
             const ToneCurveLut steepLut(steepCurve);
             require(steepLut.active && !steepLut.useLut, "near-step curve disables 4096 LUT quantization");

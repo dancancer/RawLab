@@ -1,0 +1,448 @@
+#pragma once
+
+#include "sony2fuji/raw_processor.h"
+#include "codecs/raw/raw_processor_roi.h"
+#include "codecs/raw/raw_processor_dual.h"
+#include "codecs/raw/dual_demosaic_weight.h"
+#include "codecs/raw/preview_exposure.h"
+#include "codecs/raw/white_balance.h"
+#include "codecs/raw/file_path.h"
+#include "codecs/raw/x3f_processor.h"
+#include "base/processing_cancellation.h"
+#include <libraw/libraw.h>
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace sony2fuji {
+
+struct CaptureClipMask;
+
+inline constexpr unsigned kLegacySonyCrop = 1u << 31;
+
+inline bool validBayerDemosaic(BayerDemosaicMethod method) {
+    return method == BayerDemosaicMethod::Legacy || method == BayerDemosaicMethod::VNG ||
+        method == BayerDemosaicMethod::DHT || method == BayerDemosaicMethod::AAHD ||
+        method == BayerDemosaicMethod::DualAAHDVNG;
+}
+
+inline ErrorCode decodeError(int ret) {
+    if (ret == LIBRAW_FILE_UNSUPPORTED) return ErrorCode::InvalidFormat;
+    if (ret == LIBRAW_IO_ERROR) return ErrorCode::FileNotFound;
+    if (ret == LIBRAW_UNSUFFICIENT_MEMORY || ret == LIBRAW_MEMPOOL_OVERFLOW) return ErrorCode::OutOfMemory;
+    return ErrorCode::ProcessingError;
+}
+
+class RawCancellationScope {
+    LibRaw& raw_;
+    ProcessingCancellation cancellation_ = processingCancellation;
+    static int progress(void* context, LibRaw_progress, int, int) {
+        return static_cast<ProcessingCancellation*>(context)->cancelled() ? 1 : 0;
+    }
+public:
+    explicit RawCancellationScope(LibRaw& raw) : raw_(raw) {
+        cancellation_.check();
+        raw_.set_progress_handler(progress, &cancellation_);
+    }
+    ~RawCancellationScope() { raw_.set_progress_handler(nullptr, nullptr); }
+};
+
+struct DualDemosaicRun {
+    bool paramsOnly = false;
+    bool haveParams = false;
+    bool fullFrame = true;
+    dual_demosaic::NoiseParams params;
+    bool ran = false, estimated = false, blended = false;
+    dual_demosaic::BlendStats stats;
+};
+
+class RawLabLibRaw final : public LibRaw {
+public:
+    void setDualDemosaic(DualDemosaicRun* run);
+
+private:
+    static void interpolateBayer(void* context);
+    void reportProgress(int step, int steps);
+    void dualInterpolate();
+
+    DualDemosaicRun* dual_ = nullptr;
+};
+
+class DualDemosaicScope {
+public:
+    DualDemosaicScope(RawLabLibRaw& raw, DualDemosaicRun* run) : raw_(raw) { raw_.setDualDemosaic(run); }
+    ~DualDemosaicScope() { raw_.setDualDemosaic(nullptr); }
+    DualDemosaicScope(const DualDemosaicScope&) = delete;
+    DualDemosaicScope& operator=(const DualDemosaicScope&) = delete;
+
+private:
+    RawLabLibRaw& raw_;
+};
+
+struct DualNoiseKey {
+    int cameraWb = 0, autoWb = 0, fbdd = 0;
+    std::array<float, 4> userMul{};
+    bool operator==(const DualNoiseKey& other) const {
+        return cameraWb == other.cameraWb && autoWb == other.autoWb && fbdd == other.fbdd &&
+            std::memcmp(userMul.data(), other.userMul.data(), sizeof(userMul)) == 0;
+    }
+};
+
+class SensorSaturation {
+public:
+    explicit SensorSaturation(const libraw_data_t& data)
+        : color_(data.rawdata.color), cfa_(data.rawdata.iparams), white_(data.rawdata.color.maximum),
+          patternRows_(color_.cblack[4]), patternCols_(color_.cblack[5]) {
+        if (!patternRows_ || !patternCols_) patternRows_ = patternCols_ = 0;
+        if (uint64_t(patternRows_) * patternCols_ > LIBRAW_CBLACK_SIZE - 6) return;
+        int64_t minBlack = *std::min_element(color_.cblack, color_.cblack + 4);
+        if (patternRows_)
+            minBlack += *std::min_element(color_.cblack + 6, color_.cblack + 6 + patternRows_ * patternCols_);
+        minBlack += color_.black;
+        valid_ = white_ > 0 && (cfa_.filters > 1000 || cfa_.filters == 9);
+        lowest_ = (199 * white_ + minBlack + 199) / 200;
+    }
+    bool valid() const { return valid_; }
+    bool operator()(uint16_t sample, int row, int col) const {
+        if (sample < lowest_) return false;
+        const int color = cfa_.filters == 9 ? cfa_.xtrans[row % 6][col % 6]
+                                            : int(cfa_.filters >> ((((row << 1) & 14) | (col & 1)) << 1) & 3);
+        int64_t black = int64_t(color_.black) + color_.cblack[color];
+        if (patternRows_) black += color_.cblack[6 + (row % patternRows_) * patternCols_ + col % patternCols_];
+        return 200 * int64_t(sample) + white_ - black >= 200 * white_;
+    }
+private:
+    const libraw_colordata_t& color_;
+    const libraw_iparams_t& cfa_;
+    int64_t white_;
+    unsigned patternRows_, patternCols_;
+    int64_t lowest_ = 0;
+    bool valid_ = false;
+};
+
+namespace detail {
+DualDemosaicTrace* currentDualDemosaicTrace();
+}
+
+LensMetadata lensMetadata(const LibRaw& processor, bool sdkStage3 = false);
+void configureLibRawConcurrency();
+
+class RAWProcessor::Impl {
+public:
+    explicit Impl(bool legacySonyCrop);
+    ~Impl();
+
+    ErrorCode loadFile(const std::string& filepath, X3fMode mode = X3fMode::Legacy, bool inspectOnly = false);
+    ErrorCode inspectFile(const std::string& filepath);
+    ErrorCode inspectCameraHDR(const std::string& filepath, int& width, int& height, uint64_t& sensorPixels);
+
+    struct ProfileCompatibilitySnapshot {
+        bool valid = false;
+        CameraInputProfileError sourceError = CameraInputProfileError::UnsupportedSource;
+        std::string canonicalModel;
+    };
+
+    static ProfileCompatibilitySnapshot buildProfileCompatibilitySnapshot(const libraw_data_t& data);
+    static bool checkCameraProfileCompatibility(
+        const ProfileCompatibilitySnapshot& snap,
+        std::string_view profileModel,
+        CameraInputProfileError& reason
+    );
+
+    bool supportsHDRCameraProfile(const HDRCameraProfile& profile) const;
+    bool supportsCameraInputProfile(const CameraInputProfile& profile, CameraInputProfileError* reason) const;
+    ErrorCode unpackInspectedCameraHDR();
+
+    ErrorCode process(const RAWProcessOptions& options, ImageData& output);
+    ErrorCode estimatePreviewExposure(const RAWProcessOptions& options, float& outBaselineEV);
+    ErrorCode readBayerSource(const RAWProcessOptions& options, RAWBayerSource& output);
+    bool getBayerMetadata(RAWBayerSource& output) const;
+    ErrorCode readCfaSource(const RAWProcessOptions& options, RAWBayerSource& output);
+    bool getCfaMetadata(RAWBayerSource& output) const;
+
+    int getWidth() const;
+    int getHeight() const;
+    std::pair<int, int> getNativeOutputSize() const;
+    std::string getCameraMake() const;
+    std::string getCameraModel() const;
+    ColorSpace getNativeColorSpace() const;
+    float getPreviewExposureEV() const;
+    float getBaselineExposureEV() const;
+    float getMetadataExposureEV() const;
+    float getFocalLength35mm() const;
+    bool getAsShotWhiteBalance(float& temperature, float& tint) const;
+    bool getAsShotWhiteBalanceMultipliers(float multipliers[3]) const;
+    bool computeTemperatureWhiteBalanceMultipliers(float temperature, float tint, float multipliers[3]) const;
+    bool getLastAppliedWhiteBalanceMultipliers(float multipliers[3]) const;
+    bool getCameraToSrgbMatrix(float matrix[3][3]) const;
+    bool supportsNoiseReduction() const;
+    RawCfaKind getCfaKind() const;
+    bool supportsCaptureSharpeningSource() const;
+    bool supportsCameraHDRCaptureSharpening() const;
+    bool supportsDualDemosaicSource() const;
+    bool isDisplayReferred() const;
+    bool isMonochrome() const;
+    const std::string& getLastError() const;
+    LensCorrectionReport getLensCorrectionReport() const;
+    RAWCaptureSharpeningReport getCaptureSharpeningReport() const;
+    RAWDualDemosaicReport getDualDemosaicReport() const;
+    RAWInputProfileReport getInputProfileReport() const;
+    bool getCameraColorMatrix(float matrix[3][3]) const;
+    bool getLastRgbCam(float matrix[3][3]) const;
+    bool getLastWbUsed(float multipliers[3]) const;
+    bool getWhiteBalanceCalibration(
+        double first[3][3],
+        double second[3][3],
+        double& firstTemperature,
+        double& secondTemperature
+    ) const;
+
+    ErrorCode applyCameraAIHighlightProtectionROI(
+        const RAWProcessOptions& options,
+        ImageData& hdrOutput,
+        const std::function<void(uint64_t)>& admitBytes,
+        detail::BayerHighlightProtectionStats& outStats
+    );
+
+private:
+    static bool validCameraToSrgb(const float matrix[3][3]);
+    static RGB sampleBalancedCameraRGB(
+        const libraw_data_t& data,
+        int width,
+        int height,
+        int channels,
+        float scale,
+        const LensCorrectionTransform& correction,
+        const RAWBayerOverride* replacement,
+        int row,
+        int col,
+        const float* coordinates
+    );
+    static RGB sampleProcessedRGB(
+        const libraw_data_t& data,
+        int width,
+        int height,
+        int channels,
+        const float (*cameraMatrix)[4],
+        float scale,
+        const LensCorrectionTransform& correction,
+        const RAWBayerOverride* replacement,
+        int row,
+        int col,
+        const float* coordinates
+    );
+    float measureBaselineEV(
+        int width,
+        int height,
+        int channels,
+        const float (*cameraMatrix)[4],
+        float scale,
+        const LensCorrectionTransform& correction,
+        const RAWBayerOverride* replacement,
+        const RAWProcessOptions& options,
+        float* outPreviewEV
+    );
+    enum class DcrawWhiteBalanceMode {
+        None,
+        Camera,
+        Auto,
+        Custom,
+    };
+
+    struct DcrawProcessRequest {
+        DcrawWhiteBalanceMode whiteBalance = DcrawWhiteBalanceMode::Camera;
+        std::array<float, 4> multipliers{};
+        bool halfSize = false;
+        int rawNoiseReduction = 0;
+        const RAWBayerOverride* replacement = nullptr;
+        const HDRCameraProfile* cameraProfile = nullptr;
+    };
+
+    ErrorCode runDcrawProcess(
+        const RAWProcessOptions& options,
+        const DcrawProcessRequest& request,
+        int& outWidth,
+        int& outHeight,
+        int& outChannels,
+        float& outGreen
+    );
+
+    ErrorCode validateProcessOptions(const RAWProcessOptions& options) const;
+    ErrorCode processX3fSource(const RAWProcessOptions& options, ImageData& output);
+    ErrorCode resolveProcessWhiteBalance(
+        const RAWProcessOptions& options,
+        const HDRCameraProfile* cameraProfile,
+        const CameraInputProfile* inputProfile,
+        DcrawWhiteBalanceMode& whiteBalance,
+        float multipliers[4]
+    ) const;
+    static bool validateBayerOverride(
+        const RAWProcessOptions& options,
+        const RAWBayerSource& metadata,
+        bool metadataReady,
+        bool autoWB
+    );
+    ErrorCode admitDemosaicMemory(const RAWProcessOptions& options, bool effectiveHalfSize) const;
+    ErrorCode resolveProcessCameraMatrix(
+        const RAWProcessOptions& options,
+        int channels,
+        float green,
+        const HDRCameraProfile* cameraProfile,
+        const CameraInputProfile* inputProfile,
+        const RAWBayerOverride* replacement,
+        float profileMatrix[3][4],
+        const float (*&cameraMatrix)[4],
+        std::optional<ResolvedInputTransform>& resolvedInput
+    );
+    ErrorCode applyProcessCaptureSharpening(
+        bool sharpen,
+        int width,
+        int height,
+        int channels,
+        const float (*cameraMatrix)[4],
+        float scale,
+        CaptureClipMask& clipMask
+    );
+    ErrorCode renderProcessedOutput(
+        const RAWProcessOptions& options,
+        int width,
+        int height,
+        int channels,
+        const float (*cameraMatrix)[4],
+        float scale,
+        float gain,
+        const LensCorrectionTransform& correction,
+        const RAWBayerOverride* replacement,
+        const std::optional<ResolvedInputTransform>& resolvedInput,
+        ImageData& output
+    );
+
+    ErrorCode validateAndPrepareRoiMatrix(
+        const RAWProcessOptions& options,
+        const ImageData& hdrOutput,
+        float profileMatrix[3][4],
+        float rgbCamMatrix[3][4],
+        const float (*&cameraMatrix)[4],
+        float& safetyScale,
+        float& gain
+    ) const;
+    ErrorCode prepareRoiWhiteBalance(
+        const RAWProcessOptions& options,
+        const HDRCameraProfile* cameraProfile,
+        bool& customWB,
+        bool& cameraWB,
+        float multipliers[4]
+    ) const;
+    ErrorCode configureRoiDcrawParams(
+        BayerDemosaicMethod bayerDemosaic,
+        bool fullFrame,
+        int roiLeft,
+        int roiTop,
+        int roiW,
+        int roiH,
+        bool cameraWB,
+        bool customWB,
+        const float multipliers[4]
+    );
+    ErrorCode decodeRoiWindow(DualDemosaicRun* dualRun);
+    ErrorCode prepareRoiDualDemosaic(
+        BayerDemosaicMethod bayerDemosaic,
+        int sensorW,
+        int sensorH,
+        bool hasWindowRoi,
+        bool cameraWB,
+        bool customWB,
+        const float multipliers[4],
+        const std::function<void(uint64_t)>& admitBytes,
+        DualNoiseKey& dualKey,
+        DualDemosaicRun& dualTemplate
+    );
+
+    bool dualDemosaicApplies(BayerDemosaicMethod method) const;
+    DualNoiseKey dualNoiseKey() const;
+    bool useCachedDualNoise(const DualNoiseKey& key, DualDemosaicRun& run) const;
+    void rememberDualNoise(const DualNoiseKey& key, const dual_demosaic::NoiseParams& params);
+    void reportDualDemosaic();
+    void snapshotLastAppliedColor(const libraw_data_t& data, int channels, float green, bool customOverride);
+    void invalidateState();
+    int retryUnpackWithDngSdk(bool cameraWB, bool autoWB);
+    int openAndUnpack(bool cameraWB, bool autoWB, bool unpack = true);
+    int unpackPixels();
+    void snapshotCalibration();
+    void snapshotBayerMetadata();
+    void snapshotCfaMetadata();
+    ErrorCode ensureIdentificationMode(bool cameraWB, bool autoWB);
+
+    // LibRaw 的 SDK 图像释放依赖 host，host 必须比 LibRaw 活得更久。
+    RawDngHostPtr dngHost_;
+    std::unique_ptr<RawLabLibRaw> rawProcessor_;
+    std::unique_ptr<X3fProcessor> x3fProcessor_;
+    PreviewExposureCache localPreviewCache_;
+    bool displayReferred_ = false;
+    std::string lastError_;
+    std::string filepath_;
+    std::string cameraMake_;
+    std::string cameraModel_;
+    std::unique_ptr<CameraWhiteBalance> whiteBalance_;
+    std::array<std::array<float,3>,3> cameraColorMatrix_{};
+    bool cameraColorMatrixValid_ = false;
+    std::array<std::array<float,3>,3> lastRgbCam_{};
+    std::array<float,3> lastWbUsed_{1.0f, 1.0f, 1.0f};
+    bool lastCalibrationValid_ = false;
+    std::array<std::array<float,3>,3> lastDemosaicRgbCam_{};
+    std::array<float,3> lastDemosaicWbUsed_{1.0f, 1.0f, 1.0f};
+    bool lastDemosaicMatrixValid_ = false;
+    std::array<std::array<float,3>,3> cameraToSrgb_{};
+    bool cameraToSrgbValid_ = false;
+    std::array<float, 3> lastAppliedWbMul_{1.0f, 1.0f, 1.0f};
+    bool lastAppliedWbValid_ = false;
+    std::array<float, 3> asShotWbMul_{1.0f, 1.0f, 1.0f};
+    bool asShotWbValid_ = false;
+    bool bayerSource_ = false;
+    bool xTransSource_ = false;
+    bool monochromeSource_ = false;
+    RawCfaKind cfaKind_ = RawCfaKind::Unknown;
+    bool supportsCaptureSharpeningSource_ = false;
+    bool supportsDualDemosaicSource_ = false;
+    RAWCaptureSharpeningReport lastCaptureSharpening_;
+    RAWDualDemosaicReport lastDualDemosaic_;
+    RAWInputProfileReport lastInputProfile_;
+    ProfileCompatibilitySnapshot profileSourceSnapshot_;
+    DualDemosaicRun lastDualRun_;
+    std::vector<std::pair<DualNoiseKey, dual_demosaic::NoiseParams>> dualNoise_;
+    bool sourceReady_ = false;
+    bool cameraHDRInspected_ = false;
+    int inspectedCameraHDRWidth_ = 0;
+    int inspectedCameraHDRHeight_ = 0;
+    bool sourceUnpacked_ = false;
+    bool identificationCameraWB_ = false;
+    bool identificationAutoWB_ = false;
+    bool fujiRotate_ = false;
+    bool sdkStage3_ = false;
+    bool usedDngSdk_ = false;
+    LensCorrectionReport lensReport_;
+    int width_ = 0;
+    int height_ = 0;
+    int fullIWidth_ = 0;
+    int fullIHeight_ = 0;
+    std::pair<int, int> nativeOutputSize_{};
+    ColorSpace outputSpace_ = ColorSpace::sRGB;
+    float previewExposureEV_ = 0;
+    float baselineExposureEV_ = 0;
+    float metadataExposureEV_ = 0;
+    RAWBayerSource bayerMetadata_;
+    std::array<float, 4> bayerDaylightWB_{};
+    bool bayerMetadataReady_ = false;
+    RAWBayerSource cfaMetadata_;
+    std::array<float, 4> cfaDaylightWB_{};
+    bool cfaMetadataReady_ = false;
+};
+
+}

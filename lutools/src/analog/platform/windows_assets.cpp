@@ -32,7 +32,7 @@ std::filesystem::path moduleDir(HMODULE mod) {
     }
 }
 
-} // namespace
+}
 
 std::vector<std::filesystem::path> windowsAnalogAssetsDirs() {
     std::vector<std::filesystem::path> dirs;
@@ -57,6 +57,6 @@ std::vector<std::filesystem::path> windowsAnalogAssetsDirs() {
     return dirs;
 }
 
-} // namespace rawlab::analog
+}
 
 #endif

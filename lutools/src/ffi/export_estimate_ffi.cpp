@@ -1,6 +1,6 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
-#include "core/jpeg_size_estimate.h"
+#include "codecs/raster/jpeg_size_estimate.h"
 #include "ffi/sony2fuji_c_internal.h"
 
 #include <cstring>
@@ -32,7 +32,7 @@ bool toCoreExportColorSpace(uint32_t value, sony2fuji::ExportColorSpace& out) no
     }
 }
 
-} // namespace
+}
 
 extern "C" {
 
@@ -119,4 +119,4 @@ sony2fuji_status sony2fuji_estimate_jpeg_file_size(
     }
 }
 
-} // extern "C"
+}

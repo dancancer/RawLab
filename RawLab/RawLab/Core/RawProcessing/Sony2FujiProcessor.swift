@@ -82,9 +82,6 @@ struct Sony2FujiProcessor {
         surfaceSizes.clear()
     }
 
-    // =========================================================================
-    // Types
-    // =========================================================================
 
     struct ImageMetadata {
         let width: UInt32
@@ -169,9 +166,6 @@ struct Sony2FujiProcessor {
         var supportsRawDetail: Bool = false
     }
 
-    // =========================================================================
-    // Core Processing
-    // =========================================================================
 
     func processRaw(
         url: URL,
@@ -189,7 +183,6 @@ struct Sony2FujiProcessor {
             throw ProcessorError.invalidExportSize
         }
         if cancelled() { throw CancellationError() }
-        // 原生/缩放尺寸由 sony2fuji_process 在同一次 session 解包中确定，避免导出前二次读头/解包。
         _ = try url.checkResourceIsReachable()
         let isInteractivePreview = interactive && previewLongEdge != nil && exportLongEdge == nil
         return try withRawSessionChannel(reuse: previewLongEdge != nil && exportLongEdge == nil) { session, paramChannel in

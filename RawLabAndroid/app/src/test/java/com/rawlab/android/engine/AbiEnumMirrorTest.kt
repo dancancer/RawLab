@@ -19,13 +19,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Kotlin/Java 侧手写的 C ABI 枚举取值经 JNI 原样传给核心，这里对照
- * Shared/fixtures/abi-layout-v1.json 的 enums 段核对，避免取值写错后静默传错。
- */
 class AbiEnumMirrorTest {
-    // 整套镜像某个 C 枚举的客户端枚举：C 取值名去掉前缀即客户端成员名，双向核对。
-    // clientOnly 是不来自核心的客户端成员，unmirrored 是客户端有意不接收的 C 取值。
     private class EnumMirror(
         val cEnum: String,
         val cPrefix: String,
@@ -55,7 +49,6 @@ class AbiEnumMirrorTest {
             ),
         ),
         EnumMirror("sony2fuji_tiff_compression", "SONY2FUJI_TIFF_COMPRESSION_", members<TiffCompression> { it.nativeValue }),
-        // 以下客户端枚举按 ordinal 与核心取值互转。
         EnumMirror(
             "sony2fuji_wb_probe_availability", "SONY2FUJI_WB_PROBE_",
             members<NativeProcessor.WbProbeAvailability> { it.ordinal },
@@ -93,6 +86,7 @@ class AbiEnumMirrorTest {
     private val constantMirrors = listOf(
         ConstantMirror("SONY2FUJI_STATUS_UNSUPPORTED", NativeProcessingException.UNSUPPORTED, "NativeProcessingException.UNSUPPORTED"),
         ConstantMirror("SONY2FUJI_STATUS_IO_ERROR", NativeProcessingException.IO_ERROR, "NativeProcessingException.IO_ERROR"),
+        ConstantMirror("SONY2FUJI_STATUS_OUT_OF_MEMORY", HDRProcessingException.STATUS_OUT_OF_MEMORY, "HDRProcessingException.STATUS_OUT_OF_MEMORY"),
         ConstantMirror("SONY2FUJI_STATUS_OUTPUT_IO_ERROR", NativeProcessingException.OUTPUT_IO_ERROR, "NativeProcessingException.OUTPUT_IO_ERROR"),
         ConstantMirror("SONY2FUJI_STATUS_CANCELLED", NativeProcessingException.CANCELLED, "NativeProcessingException.CANCELLED"),
         ConstantMirror("SONY2FUJI_UNSUPPORTED_NONE", NativeProcessingException.UNSUPPORTED_NONE, "NativeProcessingException.UNSUPPORTED_NONE"),

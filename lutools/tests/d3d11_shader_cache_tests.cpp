@@ -1,5 +1,5 @@
-#include "gpu/d3d11_shader_cache.h"
-#include "core/output_file_mode.h"
+#include "backends/gpu/d3d11/d3d11_shader_cache.h"
+#include "base/output_file_mode.h"
 
 #include <atomic>
 #include <chrono>
@@ -16,7 +16,6 @@ using namespace sony2fuji;
 
 namespace sony2fuji {
 
-// 预热后的 getOrCompile 会直接命中磁盘；压测必须仍走生产覆盖写入路径。
 struct ShaderBytecodeCacheTestAccess {
     static void write(const ShaderBytecodeCache& cache, const ShaderCacheKey& key,
                       const std::vector<uint8_t>& bytecode) {
@@ -24,7 +23,7 @@ struct ShaderBytecodeCacheTestAccess {
     }
 };
 
-} // namespace sony2fuji
+}
 
 namespace {
 
@@ -71,7 +70,6 @@ void inProcessAndCrossProcessCacheHits() {
         require(cache.stats().memoryHits == 1, "expected 1 in-memory cache hit");
     }
 
-    // 模拟跨进程重启：新建缓存实例读取同一磁盘目录，不应再次调用编译器。
     {
         ShaderBytecodeCache restarted(dir.path);
         const auto loaded = restarted.getOrCompile(key, [&]() {
@@ -137,12 +135,10 @@ void keyAndVersionInvalidationAndCorruptionRecovery() {
         cache.getOrCompile(keyA, [&]() { ++compiles; return dxbcA; });
         require(compiles == 1, "initial compile expected");
 
-        // 版本号升级必须失效旧缓存。
         const auto v2Out = cache.getOrCompile(keyV2, [&]() { ++compiles; return dxbcV2; }, 2);
         require(v2Out == dxbcV2 && compiles == 2, "version bump must miss and recompile");
     }
 
-    // 破坏磁盘缓存文件字节后，应安全回退重编并覆盖修复。
     const auto blobFile = dir.path / (keyA.id + ".dxbc");
     require(std::filesystem::exists(blobFile), "expected serialized blob file on disk");
     {
@@ -175,7 +171,6 @@ void diskReadersShareAtomicReplacementHandles() {
     ShaderBytecodeCache seed(dir.path);
     seed.getOrCompile(key, [&]() { return expected; });
 
-    // MoveFileEx 替换期间持有 DELETE 访问；读端也必须允许该共享模式。
     const HANDLE replacement = CreateFileW((dir.path / (key.id + ".dxbc")).c_str(), DELETE,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
         FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -261,7 +256,6 @@ void concurrentWritersAndReadersNeverObserveBrokenBlob() {
         require(entry.path().filename().string().find(".tmp") == std::string::npos,
             "concurrent writers left a temporary shader cache file after join");
     }
-    // 同字节的预写夹具不能证明覆盖成功；旧时间戳必须被每个热键的新文件替换。
     for (const auto& key : hotKeys) {
         require(std::filesystem::last_write_time(dir.path / (key.id + ".dxbc")) >
                     seedTime + std::chrono::hours(1),
@@ -281,7 +275,6 @@ void foreignTempCollisionPreservesExistingTempFile() {
     const std::string pidPart = probe.substr(0, dash);
     const uint64_t nextCounter = std::stoull(probe.substr(dash + 1)) + 1;
 
-    // Plant both the AtomicOutputTransaction next staging name AND the legacy non-exclusive temp name.
     const auto atomicForeign = dir.path / (key.id + ".tmp-" + pidPart + "-" + std::to_string(nextCounter) + ".tmp");
     const auto legacyForeign = dir.path / (key.id + ".tmp." + pidPart + ".0");
     auto writeForeign = [&](const std::filesystem::path& p) {
@@ -310,10 +303,9 @@ void foreignTempCollisionPreservesExistingTempFile() {
         "ShaderBytecodeCache must not truncate or delete a pre-existing legacy temp file");
 }
 
-} // namespace
+}
 
 #if defined(_WIN32)
-// 隔离运行（测试、远端验证）设置 RAWLAB_APPDATA_ROOT 时，着色器缓存必须跟随它，不得写入用户 LOCALAPPDATA。
 void appDataRootOverrideRedirectsShaderCache() {
     wchar_t saved[MAX_PATH]{};
     const DWORD savedLen = GetEnvironmentVariableW(L"RAWLAB_APPDATA_ROOT", saved, MAX_PATH);

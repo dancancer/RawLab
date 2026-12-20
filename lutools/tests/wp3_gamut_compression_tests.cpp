@@ -2,19 +2,19 @@
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/lut_parser.h"
 #include "sony2fuji/processing_version.h"
-#include "core/photo_color_hwy.h"
-#include "core/photo_gamut.h"
-#include "core/photo_lut.h"
-#include "core/photo_lut_contract.h"
-#include "core/photo_pipeline_stages.h"
-#include "core/photo_rendering.h"
-#include "core/render_params.h"
-#include "gpu/photo_gpu.h"
+#include "backends/cpu_hwy/photo_color_hwy.h"
+#include "domain/color/photo_gamut.h"
+#include "domain/color/photo_lut.h"
+#include "domain/color/photo_lut_contract.h"
+#include "pipeline/sdr/photo_pipeline_stages.h"
+#include "domain/color/photo_rendering.h"
+#include "domain/recipe/render_params.h"
+#include "backends/gpu/common/photo_gpu.h"
 #ifdef SONY2FUJI_ENABLE_D3D11
-#include "gpu/d3d11_photo.h"
+#include "backends/gpu/d3d11/d3d11_photo.h"
 #endif
 #ifdef SONY2FUJI_ENABLE_GLES
-#include "gpu/gles_photo.h"
+#include "backends/gpu/gles/gles_photo.h"
 #endif
 
 #include <algorithm>
@@ -113,7 +113,6 @@ std::shared_ptr<LUT3D> makeContractLut(bool rawLabNeutralInput) {
 }
 
 void testOutsideZoneBitIdentityAndNonNegativity() {
-    // 1. In-gamut pixels well outside compression zone (r <= 0.90) must be bit-identical to v3.
     std::vector<RGB> inZone;
     uint32_t rng = 0x12345678u;
     auto nextFloat = [&]() {
@@ -121,7 +120,6 @@ void testOutsideZoneBitIdentityAndNonNegativity() {
         return static_cast<float>((rng >> 8) & 0x00FFFFFFu) / static_cast<float>(0x01000000u);
     };
     for (int i = 0; i < 4096; ++i) {
-        // Generate moderate saturation pixels strictly outside compression zone (min/max >= 0.50).
         const float base = 0.01f + 2.0f * nextFloat();
         const float r = base * (0.55f + 0.45f * nextFloat());
         const float g = base * (0.55f + 0.45f * nextFloat());
@@ -134,7 +132,6 @@ void testOutsideZoneBitIdentityAndNonNegativity() {
     const float bitDiff = maxAbsDiff(v3Out, v4Out);
     checkPass(bitDiff == 0.0f, "Outside compression zone is bit-identical to v3 (diff=" + std::to_string(bitDiff) + ")");
 
-    // 2. Extreme negative / out-of-gamut pixels must produce strictly non-negative RGB before neutralDisplay.
     float minComp = 0.0f;
     size_t compressedCount = 0;
     for (int i = 0; i < 4096; ++i) {
@@ -148,7 +145,6 @@ void testOutsideZoneBitIdentityAndNonNegativity() {
     checkPass(minComp >= 0.0f, "compressSceneGamut outputs strictly non-negative RGB (min=" + std::to_string(minComp) + ")");
     checkPass(compressedCount > 3000, "compressSceneGamut actively compresses out-of-gamut pixels");
 
-    // 3. NaN / Inf safety (must not crash or corrupt finite neighbors).
     const float nan = std::numeric_limits<float>::quiet_NaN();
     const float inf = std::numeric_limits<float>::infinity();
     std::vector<RGB> edge = {
@@ -165,7 +161,6 @@ void testOutsideZoneBitIdentityAndNonNegativity() {
 }
 
 void testYNonPositiveInvariants() {
-    // 1. Continuity across Y = 0 on 4 ramps (red, magenta, dark neutral, blue).
     auto maxRampStep = [](auto makePixel) {
         RGB prev = neutralDisplayRgb(makePixel(0), true);
         float maxStep = 0.0f;
@@ -183,7 +178,6 @@ void testYNonPositiveInvariants() {
     checkPass(stepMag < 0.01f, "Magenta ramp across Y=0 is smooth (maxStep=" + std::to_string(stepMag) + ")");
     checkPass(stepNeu < 0.005f, "Dark neutral ramp across Y=0 is smooth (maxStep=" + std::to_string(stepNeu) + ")");
 
-    // 2. High-chroma red with Y < 0 must NOT collapse to a black hole (L* close to baseline).
     const RGB deepRed(1.2f, -0.45f, 0.0f);
     const float yRed = 0.2126f * deepRed.r + 0.7152f * deepRed.g + 0.0722f * deepRed.b;
     const float baseL = cieLabLFromLinearSrgb(srgbDecodeRgb(neutralDisplayRgb(deepRed, false)));
@@ -191,7 +185,6 @@ void testYNonPositiveInvariants() {
     checkPass(yRed < 0.0f && v4L >= baseL - 0.5f,
               "High-chroma Y<0 red avoids black hole (baseL=" + std::to_string(baseL) + ", v4L=" + std::to_string(v4L) + ")");
 
-    // 3. Sharpened dark edge undershoot (Y <= 0) must not create bright halo (dL <= +1.0 L*).
     const std::array<RGB, 5> undershoots = {
         RGB(-0.04f, -0.04f, -0.04f),
         RGB(0.004f, -0.05f, -0.02f),
@@ -209,7 +202,6 @@ void testYNonPositiveInvariants() {
 }
 
 void testTargetGamutParameterization() {
-    // ADR D-6: verify both sRGB and DisplayP3 target gamuts produce non-negative output and passthrough in-gamut.
     const RGB midGray(0.25f, 0.25f, 0.25f);
     const RGB oog(1.4f, -0.35f, -0.10f);
     for (TargetGamut g : {TargetGamut::sRGB, TargetGamut::DisplayP3, TargetGamut::AdobeRGB}) {
@@ -225,7 +217,6 @@ void testTargetGamutParameterization() {
 }
 
 void testAllCpuCallSitesAndFusedVsGpuTransaction() {
-    // Construct a high-saturation synthetic image (including negative BT.709 channels and Y <= 0).
     constexpr int W = 32, H = 16;
     ImageData src;
     src.width = W;
@@ -243,7 +234,6 @@ void testAllCpuCallSitesAndFusedVsGpuTransaction() {
         }
     }
 
-    // 1. Log decode -> neutral display (Highway SIMD vs renderPhotoLUTOutput).
     ImageData logImg = src;
     for (RGB& p : logImg.pixels) {
         p = RGB(encodePhotoLog(p.r, LUTTransfer::FLog2),
@@ -257,7 +247,6 @@ void testAllCpuCallSitesAndFusedVsGpuTransaction() {
     const float logDiff = maxAbsDiff(logHwy.pixels, logRender.pixels);
     checkPass(logDiff < 2e-5f, "applyLogDecodeAndNeutralDisplay matches renderPhotoLUTOutput in v4 (diff=" + std::to_string(logDiff) + ")");
 
-    // 2. ContractLUTEvaluator (RawLabNeutral input & Scene output) uses v4 compression when enabled.
     auto cRaw = makeContractLut(true);
     auto cScene = makeContractLut(false);
     const RGB testOog(1.1f, -0.35f, 0.05f);
@@ -270,8 +259,6 @@ void testAllCpuCallSitesAndFusedVsGpuTransaction() {
     checkPass(std::abs(sceneV4.g - sceneV3.g) > 1e-3f || std::abs(sceneV4.r - sceneV3.r) > 1e-3f,
               "ContractLUTEvaluator Scene output applies v4 scene gamut compression");
 
-    // 3. ADR D-2 mandatory test: CPU fused path (runCpuStageChain) vs GPU transaction path (applyPhotoLook GpuMode::Auto)
-    // on a high-saturation synthetic image with a 3D LUT at strength 0.65 (blending neutral base + LUT output).
     auto lut = makeIdentityFLog2Lut(17);
     RenderParams params;
     params.inputType = RenderInputType::Raw;
@@ -300,7 +287,6 @@ void testAllCpuCallSitesAndFusedVsGpuTransaction() {
     checkPass(fusedVsTx <= 3e-4f,
               "CPU fused vs GPU transaction v4 parity on high-sat image (maxDiff=" + std::to_string(fusedVsTx) + ")");
 
-    // Also confirm v3 vs v4 actually differ on this high-saturation image!
     ImageData v3Img = src;
     RenderParams pV3 = params;
     pV3.processingVersion = ProcessingVersion::BasicV3;
@@ -310,7 +296,6 @@ void testAllCpuCallSitesAndFusedVsGpuTransaction() {
 }
 
 void testGpuSingleStageParity() {
-    // Build a 32x32 grid covering in-gamut, compression knee, deep OOG, Y <= 0, and dark undershoot.
     constexpr int W = 32, H = 32;
     ImageData input;
     input.width = W;
@@ -331,7 +316,6 @@ void testGpuSingleStageParity() {
         }
     }
 
-    // CPU reference for v4 neutral display (single stage, no matrix/tone).
     std::vector<RGB> cpuV4(input.pixels.size());
     std::vector<RGB> cpuV3(input.pixels.size());
     photo_color_hwy::applyNeutralDisplay(input.pixels.data(), cpuV4.data(), input.pixels.size(), true);
@@ -396,7 +380,7 @@ void testGpuSingleStageParity() {
 #endif
 }
 
-} // namespace
+}
 
 int main() {
     testOutsideZoneBitIdentityAndNonNegativity();

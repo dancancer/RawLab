@@ -248,7 +248,6 @@ internal class EditorDocumentSession(
         }
     }
 
-    // 提交期单槽契约（k161 定性，勿改为"completed 后再解锁"或计数队列）：
     fun <T> commitAdjustments(
         work: () -> T,
         publishBeforeUnlock: Boolean = false,
@@ -272,6 +271,7 @@ internal class EditorDocumentSession(
                         }
                         actions.finishAdjustmentClose()
                         actions.releaseDeferredCollections()
+                        actions.scheduleDetailIfNeeded()
                     }
                 }
             }

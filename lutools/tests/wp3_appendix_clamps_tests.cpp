@@ -1,20 +1,20 @@
 #include "test_harness.h"
 #include "sony2fuji/processing_version.h"
-#include "core/photo_effects.h"
-#include "core/photo_film_optics.h"
-#include "core/photo_local_masks.h"
-#include "core/photo_pipeline_stages.h"
-#include "core/photo_point_color.h"
-#include "core/photo_selective_color.h"
-#include "core/photo_sharpen_v2.h"
-#include "core/photo_spot_heal.h"
-#include "core/render_params.h"
-#include "gpu/photo_gpu.h"
+#include "domain/effects/photo_effects.h"
+#include "domain/effects/photo_film_optics.h"
+#include "domain/effects/photo_local_masks.h"
+#include "pipeline/sdr/photo_pipeline_stages.h"
+#include "domain/color/photo_point_color.h"
+#include "domain/color/photo_selective_color.h"
+#include "domain/effects/photo_sharpen_v2.h"
+#include "domain/effects/photo_spot_heal.h"
+#include "domain/recipe/render_params.h"
+#include "backends/gpu/common/photo_gpu.h"
 #ifdef SONY2FUJI_ENABLE_D3D11
-#include "gpu/d3d11_photo.h"
+#include "backends/gpu/d3d11/d3d11_photo.h"
 #endif
 #ifdef SONY2FUJI_ENABLE_GLES
-#include "gpu/gles_photo.h"
+#include "backends/gpu/gles/gles_photo.h"
 #endif
 
 #include <algorithm>
@@ -69,7 +69,6 @@ ImageData makeDisplayOogGrid(int w = 32, int h = 32) {
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
             const bool hi = ((x + y) & 1) == 0;
-            // Checkerboard with strong edges, negative channels, and super-white channels.
             if (x < w / 2) {
                 img.pixels[static_cast<size_t>(y) * w + x] = hi
                     ? RGB(1.25f, -0.22f, 0.35f)
@@ -112,7 +111,6 @@ void testAppendix2LocalMasks() {
     checkPass(v3.pixels[0].g >= -1e-6f, "#2 Local Masks v3 clips negative channel (g=" + std::to_string(v3.pixels[0].g) + ")");
     checkPass(v4.pixels[0].g < -0.15f, "#2 Local Masks v4 preserves negative channel (g=" + std::to_string(v4.pixels[0].g) + ")");
 
-    // Spatial path (clarity != 0)
     opts.layers[0].adjustments.clarity = 0.25f;
     ImageData v3Sp = src, v4Sp = src;
     applyLocalMasks(v3Sp, opts, false);
@@ -125,13 +123,11 @@ void testAppendix2LocalMasks() {
 void testAppendix3SpotHeal() {
     constexpr int W = 32, H = 32;
     ImageData src(W, H);
-    // Uniform dark/negative background at target, brighter patch at source with a negative dip at center.
     for (int y = 0; y < H; ++y) {
         for (int x = 0; x < W; ++x) {
             src.pixels[static_cast<size_t>(y) * W + x] = RGB(0.10f, -0.12f, 0.05f);
         }
     }
-    // Make target center have negative channel, source center also lower than source ring so dstBg + (srcSample - srcBg) < 0.
     src.pixels[static_cast<size_t>(16) * W + 16] = RGB(0.50f, 0.50f, 0.50f);
     src.pixels[static_cast<size_t>(16) * W + 8] = RGB(0.05f, -0.35f, 0.02f);
 
@@ -160,7 +156,6 @@ void testAppendix3SpotHeal() {
 }
 
 void testAppendix18PointColorAnd19SelectiveColor() {
-    // #18 Point Color
     PointColorOptions pc;
     pc.swatchCount = 1;
     pc.swatches[0].enabled = true;
@@ -178,17 +173,15 @@ void testAppendix18PointColorAnd19SelectiveColor() {
               "#18 Point Color v4 preserves >1 and <0 residuals (r=" + std::to_string(pcV4.r) +
               ", g=" + std::to_string(pcV4.g) + ")");
 
-    // In-gamut pixel must be bit-identical between v3 and v4
     const RGB inGamut(0.85f, 0.20f, 0.15f);
     const RGB pcIn3 = applyPointColorPixel(inGamut, pc, false);
     const RGB pcIn4 = applyPointColorPixel(inGamut, pc, true);
     checkPass(pcIn3.r == pcIn4.r && pcIn3.g == pcIn4.g && pcIn3.b == pcIn4.b,
               "#18 Point Color v4 is bit-identical to v3 inside [0, 1]");
 
-    // #19 Selective Color (Absolute & Relative)
     SelectiveColorOptions sc;
     sc.method = SelectiveColorMethod::Absolute;
-    sc.bands[0].cyan = -30.0f; // Reds: increase red
+    sc.bands[0].cyan = -30.0f;
     sc.bands[0].magenta = 20.0f;
     const RGB scV3 = applySelectiveColorPixel(oog, sc, false);
     const RGB scV4 = applySelectiveColorPixel(oog, sc, true);
@@ -207,7 +200,6 @@ void testAppendix18PointColorAnd19SelectiveColor() {
 void testAppendix22To26DisplayStagesCpu() {
     const ImageData base = makeDisplayOogGrid(32, 32);
 
-    // #23 Sharpen v2
     SharpenV2Options sv2;
     sv2.luminanceV2 = true;
     sv2.radius = 1.0f;
@@ -220,7 +212,6 @@ void testAppendix22To26DisplayStagesCpu() {
     checkPass(minChannel(sv3) >= -1e-6f && maxChannel(sv3) <= 1.0f + 1e-6f, "#23 Sharpen v2 v3 clamps to [0, 1]");
     checkPass(minChannel(sv4) < -0.15f && maxChannel(sv4) > 1.20f, "#23 Sharpen v2 v4 preserves <0 and >1");
 
-    // #24 Film Optics (Halation + Bloom)
     FilmOpticsOptions fo;
     fo.halationAmount = 50.0f;
     fo.halationThreshold = 50.0f;
@@ -237,7 +228,6 @@ void testAppendix22To26DisplayStagesCpu() {
               "#24 Film Optics v4 preserves <0 and >1 (min=" + std::to_string(minChannel(fo4)) +
               ", max=" + std::to_string(maxChannel(fo4)) + ")");
 
-    // #25 Grain
     PhotoEffectsOptions fx;
     fx.grainAmount = 45.0f;
     fx.grainSize = 25.0f;
@@ -249,7 +239,6 @@ void testAppendix22To26DisplayStagesCpu() {
     checkPass(minChannel(fx3) >= -1e-6f && maxChannel(fx3) <= 1.0f + 1e-6f, "#25 Grain v3 clamps to [0, 1]");
     checkPass(minChannel(fx4) < -0.15f && maxChannel(fx4) > 1.20f, "#25 Grain v4 preserves <0 and >1");
 
-    // #26 Output Sharpening
     ImageData os3 = base, os4 = base;
     applyOutputSharpening(os3, OutputSharpening::High, false);
     applyOutputSharpening(os4, OutputSharpening::High, true);
@@ -257,7 +246,6 @@ void testAppendix22To26DisplayStagesCpu() {
     checkPass(minChannel(os3) >= -1e-6f && maxChannel(os3) <= 1.0f + 1e-6f, "#26 Output Sharpening v3 clamps to [0, 1]");
     checkPass(minChannel(os4) < -0.15f && maxChannel(os4) > 1.20f, "#26 Output Sharpening v4 preserves <0 and >1");
 
-    // #22 Legacy Sharpening via runCpuStageChain on DisplayBuffer
     RenderParams pLegV3;
     pLegV3.inputType = RenderInputType::DisplayBuffer;
     pLegV3.processingVersion = ProcessingVersion::BasicV3;
@@ -282,8 +270,6 @@ void testAppendix22To26DisplayStagesCpu() {
 }
 
 void testGpuAppendixUnboundedParity() {
-    // Start from valid [0, 1] linear sRGB checkerboard and use high saturation + contrast
-    // to push display-domain working values strictly < 0 and > 1 before stages #18/#19/#23/#24/#25/#26.
     constexpr int W = 32, H = 32;
     ImageData base(W, H);
     for (int y = 0; y < H; ++y) {
@@ -301,7 +287,6 @@ void testGpuAppendixUnboundedParity() {
         }
     }
 
-    // Combined display-domain stage test (#18 + #19 + #23 + #24 + #25 + #26) on DisplayBuffer.
     RenderParams paramsV4;
     paramsV4.inputType = RenderInputType::DisplayBuffer;
     paramsV4.displayInput = true;
@@ -408,7 +393,7 @@ void testGpuAppendixUnboundedParity() {
 #endif
 }
 
-} // namespace
+}
 
 int main() {
     testAppendix2LocalMasks();

@@ -48,7 +48,6 @@ private struct MacLUTCompatibilityView: View {
 }
 
 private struct LUTPhotoLibraryPicker: View {
-    // 从同一持久化目录列表建立独立视图，浏览和选择不会改变主窗口的照片或展开状态。
     @StateObject private var library = PhotoLibrary()
     @State private var selected: URL?
     let finish: (URL?) -> Void

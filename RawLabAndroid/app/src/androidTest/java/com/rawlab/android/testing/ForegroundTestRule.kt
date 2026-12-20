@@ -11,7 +11,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.util.IdentityHashMap
 import org.junit.rules.ExternalResource
 
-/** 保持本次测试窗口前台可见，不修改设备全局的息屏或锁屏设置。 */
 class ForegroundTestRule : ExternalResource() {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext

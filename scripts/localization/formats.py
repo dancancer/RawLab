@@ -11,7 +11,6 @@ QUOTED = r'"(?:[^"\\]|\\.)*"'
 APPLE_TOKEN = re.compile(r'\s+|/\*.*?\*/|//[^\n]*|(' + QUOTED + r')\s*=\s*(' + QUOTED + r')\s*;', re.S)
 
 
-# ---- 原生文件编码 ----
 
 def apple_quote(value):
     return json.dumps(value, ensure_ascii=False)
@@ -49,7 +48,6 @@ def android_unquote(value):
     return re.sub(r"\\(.)", lambda m: replacements.get(m[1], m[1]), text)
 
 
-# ---- 中性占位符 ----
 
 def normalize(value, style):
     if style == "windows":

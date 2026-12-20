@@ -67,11 +67,10 @@ def load_agent_spec_v25() -> dict:
 MAX_JSON_BYTES = 4 * 1024 * 1024
 IO_ERROR_STATUS = 3
 logger = logging.getLogger(__name__)
-_RASTER_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".bmp", ".heic", ".heif"}
+_RASTER_SUFFIXES = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".bmp", ".heic", ".heif", ".hif"}
 
 
 def _copy_exclusive(staged, destination):
-    """在保留目标文件名的前提下复制已完成的暂存文件。"""
     with staged.open("rb") as source:
         output = destination.open("xb")
         try:
@@ -83,7 +82,6 @@ def _copy_exclusive(staged, destination):
 
 
 async def _publish(staged, destination):
-    """Publish a completed stage without replacing an existing destination."""
     if os.name == "nt":
         # Windows rename fails with FileExistsError instead of replacing the target.
         # Staging is created below the destination's canonical parent, so this is
@@ -354,7 +352,6 @@ class CliAdapter:
             try:
                 process = await asyncio.shield(launch)
             except asyncio.CancelledError:
-                # 取消发生在 spawn 完成之前时，也要回收刚创建的子进程。
                 with anyio.CancelScope(shield=True):
                     process = await launch
                     await self._stop(process)
@@ -459,12 +456,10 @@ class CliAdapter:
         if self.capabilities is None:
             raise AdapterError("CLI negotiation has not completed", "processing_error")
         source = self._read_path(recipe_path, normalize=False)
-        # CLI 自己解析原文件，保留重复键、整数 token、深度等严格格式校验。
         validated = await self._run("validate_recipe", ["--recipe", source.lexical, "--print-recipe", "--json"])
         if not validated.ok:
             raise AdapterError(validated.error.message, validated.error.code, validated.error.status)
         recipe = validated.result
-        # 符号链接 recipe 的相对路径仍以调用方传入目录为准，和 CLI 一致。
         base = source.lexical.parent
         try:
             version = recipe["schema_version"]
@@ -473,7 +468,6 @@ class CliAdapter:
             def reference(value):
                 if not isinstance(value, str) or not value:
                     raise AdapterError("Expected a nonempty recipe path", "invalid_recipe")
-                # CLI 先 lexically_normal，再交给文件系统解析符号链接。
                 return self._lexical_path(value, base, description="recipe path")
 
             image = self._read_path(reference(recipe["input"]["path"]), require_file=not validating)
@@ -482,8 +476,6 @@ class CliAdapter:
             protected = {source.canonical, image.canonical}
             look = recipe.get("edits", {}).get("look")
             if look and look.get("path"):
-                # Let native export preserve its backend error for a missing look;
-                # this still canonical-checks the reference against read roots.
                 look_path = self._read_path(reference(look["path"]), require_file=False)
                 protected.add(look_path.canonical)
                 if not validating:
@@ -1002,7 +994,6 @@ class CliAdapter:
         folder = None
         try:
             if command == "preview":
-                # Reject the public destination before asking the CLI to validate the recipe.
                 self._output_path(preview_output)
             _, recipe, output = await self._recipe(recipe_path, preview_output, validating=command == "validate_recipe")
             if command == "validate_recipe":

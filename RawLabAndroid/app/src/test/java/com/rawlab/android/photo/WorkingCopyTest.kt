@@ -162,7 +162,6 @@ class WorkingCopyTest {
                 )
             }
             assertTrue(failed.exceptionOrNull() is WorkingCopyStorageFull)
-            // Removing one missing file drops remaining missing total to 60 <= 100 (existingDest is skipped).
             com.rawlab.android.batch.preflightBatchInputsSpace(
                 uris = listOf(u1, u3),
                 resolver = resolver,

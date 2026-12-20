@@ -1,14 +1,3 @@
-"""Static guard for GPU-portable C++ tests.
-
-Tests are built with exactly one native GPU backend: Metal (Apple), D3D11 (Windows) or GLES
-(Android). A block guarded only by SONY2FUJI_ENABLE_METAL with an #else/#elif branch sends D3D11
-and GLES builds down that "no Metal" branch, so an expectation written as "no GPU backend" there is
-wrong wherever D3D11 or GLES implements the feature (viewport_pyramid_tests asserted a CPU-only
-capability that Windows D3D11 builds provide; fixed in 338c5e14a). Such blocks must either cover
-D3D11 and GLES in their conditions, or say why the non-Metal branch is right for them:
-
-    #ifdef SONY2FUJI_ENABLE_METAL  // gpu-portability: metal-only <reason the feature has no D3D11/GLES path>
-"""
 from pathlib import Path
 import re
 import unittest
@@ -22,12 +11,10 @@ NEGATED_METAL = re.compile(r"!\s*defined\s*\(?\s*SONY2FUJI_ENABLE_METAL\b")
 
 
 def _without_block_comments(text):
-    # Keep line numbers: replace each /* ... */ with the same number of newlines.
     return re.sub(r"/\*.*?\*/", lambda match: "\n" * match.group(0).count("\n"), text, flags=re.S)
 
 
 def _condition(lines, index):
-    """The directive's condition with `\\` continuations joined and the trailing // comment removed."""
     text = lines[index]
     while text.endswith("\\") and index + 1 < len(lines):
         index += 1
@@ -36,11 +23,6 @@ def _condition(lines, index):
 
 
 def metal_only_branches(text):
-    """Return (line, directive) for unannotated conditionals that leave D3D11/GLES on a "no Metal" path.
-
-    That is a SONY2FUJI_ENABLE_METAL conditional with an #else/#elif branch not covering D3D11 and
-    GLES, or a negated one (#ifndef / !defined) whose only branch is the non-Metal one.
-    """
     lines = text.splitlines()
     code = _without_block_comments(text).splitlines()
     stack, findings = [], []
@@ -64,7 +46,6 @@ def metal_only_branches(text):
             block = stack.pop()
             conditions = " ".join(block["conditions"])
             if block["negated"]:
-                # "#if !METAL && !D3D11 && !GLES" means no GPU backend at all, which is correct.
                 covers_other_gpus = all(re.search(rf"!\s*defined\s*\(?\s*SONY2FUJI_ENABLE_{name}\b", conditions)
                                         for name in ("D3D11", "GLES"))
             else:
@@ -89,7 +70,6 @@ class CppPortabilityGuardTests(unittest.TestCase):
                          + "\n".join(findings))
 
     def test_historic_viewport_pyramid_trap_is_flagged(self):
-        # The pre-338c5e14a shape: the #else asserted "no GPU" and broke on D3D11 builds.
         before = (
             "#ifdef SONY2FUJI_ENABLE_METAL\n"
             '    checkPass(supported == 1, "baseline SDR RAW supports fast full-res Metal GPU");\n'
@@ -113,14 +93,11 @@ class CppPortabilityGuardTests(unittest.TestCase):
             "#ifdef SONY2FUJI_ENABLE_METAL  // gpu-portability: metal-only\na();\n#else\nb();\n#endif\n": 1,
             "#ifdef SONY2FUJI_ENABLE_METAL\n#ifdef OTHER\nx();\n#else\ny();\n#endif\n#endif\n": 0,
             "#ifdef OTHER\n#ifdef SONY2FUJI_ENABLE_METAL\nx();\n#else\ny();\n#endif\n#endif\n": 1,
-            # Single-branch negations still put D3D11/GLES on the "no Metal" path.
             "#ifndef SONY2FUJI_ENABLE_METAL\nexpectUnsupported();\n#endif\n": 1,
             "#if !defined(SONY2FUJI_ENABLE_METAL)\nexpectUnsupported();\n#endif\n": 1,
             "#if !defined(SONY2FUJI_ENABLE_METAL) && !defined(SONY2FUJI_ENABLE_GLES) && !defined(SONY2FUJI_ENABLE_D3D11)\ncpuOnly();\n#endif\n": 0,
-            # Coverage must be real conditions, not text in a comment or a negation.
             "#ifdef SONY2FUJI_ENABLE_METAL // SONY2FUJI_ENABLE_D3D11 SONY2FUJI_ENABLE_GLES\na();\n#else\nb();\n#endif\n": 1,
             "#if defined(SONY2FUJI_ENABLE_METAL) && !defined(SONY2FUJI_ENABLE_D3D11) && !defined(SONY2FUJI_ENABLE_GLES)\na();\n#else\nb();\n#endif\n": 1,
-            # Continuation lines and block comments.
             "#if defined(FOO) || \\\n    defined(SONY2FUJI_ENABLE_METAL)\na();\n#else\nb();\n#endif\n": 1,
             "/*\n#ifdef SONY2FUJI_ENABLE_METAL\n#else\n#endif\n*/\nint x;\n": 0,
         }

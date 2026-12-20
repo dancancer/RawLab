@@ -35,14 +35,15 @@ target_link_libraries(hdr_codec_probe PRIVATE
 set(HDR_ULTRAHDR_SOURCE "" CACHE PATH "Verified libultrahdr 2.0.2 source directory")
 set(HDR_JPEG_PREFIX "" CACHE PATH "Target-specific libjpeg-turbo 3.1.3 static install")
 set(production_sources
-    ../../src/core/hdr_rendering.cpp ../../src/core/photo_geometry.cpp
-    ../../src/core/photo_tone_curve.cpp ../../src/core/photo_color.cpp
-    ../../src/core/photo_color_grading.cpp ../../src/core/color_converter.cpp
-    ../../src/core/photo_effects.cpp ../../src/core/hdr_detail.cpp
-    ../../src/core/hdr_look.cpp ../../src/core/lut_parser.cpp ../../src/core/lut_applicator.cpp
-    ../../src/core/hdr_jpeg.cpp ../../src/core/jpeg_mpf.cpp
-    ../../src/core/pinned_source_file.cpp ../../src/core/atomic_output_transaction.cpp
-    ../../src/core/hdr_storage.cpp ../../src/platform/hdr_image_apple.mm)
+    ../../src/pipeline/hdr/hdr_rendering.cpp ../../src/base/hdr_sdr_bridge.cpp ../../src/domain/geometry/photo_geometry.cpp
+    ../../src/domain/tone/photo_tone_curve.cpp ../../src/domain/color/photo_color.cpp
+    ../../src/domain/color/photo_color_grading.cpp ../../src/domain/color/color_converter.cpp
+    ../../src/domain/effects/photo_effects.cpp ../../src/pipeline/hdr/hdr_detail.cpp
+    ../../src/domain/hdr/hdr_look.cpp ../../src/domain/color/lut_parser.cpp ../../src/domain/color/lut_applicator.cpp
+    ../../src/codecs/hdr/hdr_jpeg.cpp ../../src/codecs/hdr/jpeg_mpf.cpp
+    ../../src/base/pinned_source_file.cpp ../../src/base/atomic_output_transaction.cpp
+    ../../src/codecs/hdr/hdr_storage.cpp ../../src/codecs/hdr/hdr_image_apple.mm
+    ../../src/platform/host_memory_budget.cpp)
 if(HDR_ULTRAHDR_SOURCE)
     if(NOT EXISTS "${HDR_JPEG_PREFIX}/lib/libjpeg.a" OR NOT EXISTS "${HDR_JPEG_PREFIX}/include/jpeglib.h")
         message(FATAL_ERROR "Ultra HDR probe requires an explicit target-specific static JPEG prefix")
@@ -89,15 +90,19 @@ set(HDR_FINAL_FIXTURE "" CACHE FILEPATH "Read-only fixture for full-resolution p
 get_filename_component(HDR_FINAL_FIXTURE_NAME "${HDR_FINAL_FIXTURE}" NAME)
 set(provenance_sources hdr_codec_probe.mm hdr_device_main.mm hdr_native_probe.mm ultrahdr_probe.mm
     ${production_sources}
-    ../../src/core/hdr_rendering.h ../../src/core/hdr_jpeg.h ../../src/core/jpeg_mpf.h
-    ../../src/core/pinned_source_file.h ../../src/core/atomic_output_transaction.h
-    ../../src/core/tiff_ifd.h
-    ../../src/core/output_file_mode.h ../../src/core/resource_file_stamp.h
-    ../../src/core/processing_cancellation.h ../../src/core/sha256.h
-    ../../src/core/hdr_storage.h ../../src/core/hdr_stream.h ../../src/platform/hdr_image.h
-    ../../src/core/photo_geometry.h ../../src/core/photo_tone_curve.h ../../src/core/photo_color.h
-    ../../src/core/photo_color_grading.h ../../src/core/photo_effects.h ../../src/core/hdr_detail.h
-    ../../src/core/hdr_look.h ../../include/sony2fuji/lut_parser.h ../../include/sony2fuji/lut_applicator.h
+    ../../src/pipeline/hdr/hdr_rendering.h ../../src/domain/hdr/hdr_rendering_types.h
+    ../../src/codecs/hdr/hdr_jpeg.h ../../src/codecs/hdr/jpeg_mpf.h
+    ../../include/sony2fuji/pixel_limits.h
+    ../../src/base/pinned_source_file.h ../../src/base/atomic_output_transaction.h
+    ../../src/codecs/raster/tiff_ifd.h
+    ../../src/base/output_file_mode.h ../../src/base/resource_file_stamp.h
+    ../../src/base/processing_cancellation.h ../../src/base/sha256.h
+    ../../src/codecs/hdr/hdr_storage.h ../../src/pipeline/hdr/hdr_stream.h
+    ../../src/codecs/hdr/hdr_row_source.h ../../src/codecs/hdr/hdr_image.h
+    ../../src/platform/host_memory_budget.h ../../src/base/hdr_types.h
+    ../../src/domain/geometry/photo_geometry.h ../../src/domain/tone/photo_tone_curve.h ../../src/domain/color/photo_color.h
+    ../../src/domain/color/photo_color_grading.h ../../src/domain/effects/photo_effects.h ../../src/domain/hdr/hdr_detail.h
+    ../../src/domain/hdr/hdr_look.h ../../include/sony2fuji/lut_parser.h ../../include/sony2fuji/lut_applicator.h
     ../../include/sony2fuji/color_converter.h ../../include/sony2fuji/ffi/sony2fuji_hdr.h
     ../../cmake/hdr-codec-dependencies.json CMakeLists.txt DeviceInfo.plist.in)
 set(provenance "")

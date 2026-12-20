@@ -12,8 +12,6 @@ internal static class AbiLayoutChecks
         string? ElementCStruct = null,
         int ElementBytes = 0);
 
-    // Explicit registration for any C# instance field not directly mapped to a C ABI field
-    // (e.g., manual reserved/padding fields or flattened extension tails), with exact [StartOffset..EndOffset) byte span.
     private sealed record ReservedFieldSpec(
         string ClrField,
         int StartOffset,
@@ -28,14 +26,12 @@ internal static class AbiLayoutChecks
         IReadOnlyList<ReservedFieldSpec>? ReservedFields = null,
         string? FlattenedBaseCStruct = null);
 
-    // C ABI structs defined in the shared headers that intentionally have no mirror inside Native.*:
-    // - sony2fuji_curve_point: flattened into double[66] Points inside Native.ToneCurveConfig.
-    // - sony2fuji_lens_metadata / sony2fuji_lens_profile_v2: corresponding C entrypoints are not bound on Windows.
     private static readonly HashSet<string> UnmappedInNative = new(StringComparer.Ordinal)
     {
         "sony2fuji_curve_point",
         "sony2fuji_detail_coverage_query_v1",
         "sony2fuji_fast_gpu_query_v1",
+        "sony2fuji_gpu_execution_report_v1",
         "sony2fuji_hdr_request_v1",
         "sony2fuji_hdr_request_v2",
         "sony2fuji_hdr_request_v3",
@@ -50,7 +46,6 @@ internal static class AbiLayoutChecks
         "sony2fuji_hdr_roi_v1",
         "sony2fuji_lens_metadata",
         "sony2fuji_lens_profile_v2",
-        // "sony2fuji_mask_overlay_options_v1" mapped below
         "sony2fuji_pyramid_config_v1",
         "sony2fuji_pyramid_tile_v1",
         "sony2fuji_sony_focus_overlay_box",
@@ -70,7 +65,6 @@ internal static class AbiLayoutChecks
         "sony2fuji_viewport_roi_result",
     };
 
-    // Shared C ABI functions declared in sony2fuji_c.h / sony2fuji_hdr.h that Windows intentionally does not bind.
     private static readonly HashSet<string> UnboundAbiFunctions = new(StringComparer.Ordinal)
     {
         "sony2fuji_ai_hardware_available",
@@ -79,6 +73,7 @@ internal static class AbiLayoutChecks
         "sony2fuji_compile_hdr_camera_dcp",
         "sony2fuji_compute_histogram",
         "sony2fuji_detail_overlay_covers",
+        "sony2fuji_extract_capture_metadata_json",
         "sony2fuji_geometry_output_size",
         "sony2fuji_hdr_camera_ai_available",
         "sony2fuji_hdr_clear_session_cache",
@@ -89,6 +84,7 @@ internal static class AbiLayoutChecks
         "sony2fuji_hdr_decode_with_session",
         "sony2fuji_hdr_encode_rgba16",
         "sony2fuji_hdr_encode_rgba8_into",
+        "sony2fuji_hdr_ensure_sdr",
         "sony2fuji_hdr_export_apple_proraw_json",
         "sony2fuji_hdr_export_heif",
         "sony2fuji_hdr_export_heif_with_session",
@@ -106,6 +102,7 @@ internal static class AbiLayoutChecks
         "sony2fuji_hdr_render",
         "sony2fuji_hdr_render_camera_raw_roi",
         "sony2fuji_hdr_render_camera_raw_roi_json",
+        "sony2fuji_hdr_render_export_heif_json",
         "sony2fuji_hdr_render_file_roi",
         "sony2fuji_hdr_render_file_roi_json",
         "sony2fuji_hdr_render_roi",
@@ -121,6 +118,7 @@ internal static class AbiLayoutChecks
         "sony2fuji_sample_tone_curve",
         "sony2fuji_session_create_hsl_probe",
         "sony2fuji_session_estimate_auto_exposure",
+        "sony2fuji_session_get_gpu_execution_report",
         "sony2fuji_session_get_lens_report",
         "sony2fuji_session_get_raw_decode_count",
         "sony2fuji_session_get_raw_noise_reduction_support",
@@ -131,8 +129,6 @@ internal static class AbiLayoutChecks
         "sony2fuji_session_inspect_lens_v2",
         "sony2fuji_session_migrate_processing",
         "sony2fuji_session_prepare_ai",
-        // "sony2fuji_session_project_focus_point" bound in Native.cs
-        // "sony2fuji_session_render_mask_overlay" bound in Native.cs
         "sony2fuji_session_render_rgba16",
         "sony2fuji_session_render_rgba16_with_options",
         "sony2fuji_session_sample_wb_probe",
@@ -256,18 +252,12 @@ internal static class AbiLayoutChecks
         "sony2fuji_status_message",
     };
 
-    // Windows-local exports compiled into sony2fuji.dll (thumbnail.cpp)
-    // rather than declared in the shared C ABI headers.
     private static readonly HashSet<string> LocalNativeEntryPoints = new(StringComparer.Ordinal)
     {
         "rawlab_preview",
         "rawlab_thumbnail",
     };
 
-    // 整套镜像某个 C ABI 枚举的 C# 枚举：按名称双向核对 fixture 的 enums 段。
-    // C 取值名去掉 CPrefix 后转 PascalCase 即 C# 成员名（Renamed 记录例外）；
-    // fixture 新增取值而 C# 未跟上、C# 多出成员、取值不同都会报错。
-    // ClientOnly 是不来自核心的客户端成员。
     private sealed record EnumTypeMirror(
         string CEnum,
         Type ClrType,
@@ -275,7 +265,6 @@ internal static class AbiLayoutChecks
         IReadOnlyDictionary<string, string>? Renamed = null,
         IReadOnlyCollection<string>? ClientOnly = null);
 
-    // 只镜像部分取值的命名常量或映射：逐个核对 C 取值名存在于 fixture 且数值相同。
     private sealed record ConstantMirror(string CName, long Value, string Source);
 
     private static ConstantMirror Mirror(string cName, long value, [CallerArgumentExpression("value")] string source = "")
@@ -313,6 +302,8 @@ internal static class AbiLayoutChecks
         new("sony2fuji_camera_input_profile_error", typeof(Native.CameraInputProfileError), "SONY2FUJI_INPUT_PROFILE_"),
         new("sony2fuji_scopes_flag", typeof(Native.ScopesFlag), "SONY2FUJI_SCOPES_"),
         new("sony2fuji_scope_tone_curve_sample_mode", typeof(Native.ScopeToneCurveSampleMode), "SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_"),
+        new("sony2fuji_scope_trace_kind", typeof(Native.ScopeTraceKind), "SONY2FUJI_SCOPE_TRACE_"),
+        new("sony2fuji_scope_trace_pixel_format", typeof(Native.ScopeTracePixelFormat), "SONY2FUJI_SCOPE_TRACE_PIXEL_"),
         new("sony2fuji_export_color_space", typeof(ExportColorSpace), "SONY2FUJI_EXPORT_COLOR_",
             Renamed: new Dictionary<string, string>(StringComparer.Ordinal)
             {
@@ -320,6 +311,8 @@ internal static class AbiLayoutChecks
             }),
         new("sony2fuji_jpeg_estimate_codec", typeof(Native.JpegEstimateCodec), "SONY2FUJI_ESTIMATE_"),
         new("sony2fuji_agent_skin_source", typeof(Native.AgentSkinSource), "SONY2FUJI_AGENT_SKIN_"),
+        new("sony2fuji_file_kind", typeof(Native.FileKind), "SONY2FUJI_FILE_KIND_"),
+        new("sony2fuji_file_container", typeof(Native.FileContainer), "SONY2FUJI_FILE_CONTAINER_"),
     };
 
     private static readonly ConstantMirror[] ConstantMirrors =
@@ -332,6 +325,7 @@ internal static class AbiLayoutChecks
         Mirror("SONY2FUJI_STATUS_CANCELLED", Native.StatusCancelled),
         Mirror("SONY2FUJI_STATUS_OK", HDRNative.StatusOk),
         Mirror("SONY2FUJI_STATUS_UNSUPPORTED", HDRNative.StatusUnsupported),
+        Mirror("SONY2FUJI_STATUS_OUT_OF_MEMORY", HDRNative.StatusOutOfMemory),
         Mirror("SONY2FUJI_STATUS_CANCELLED", HDRNative.StatusCancelled),
         Mirror("SONY2FUJI_PIXEL_RGBA8", Native.PixelFormatRgba8),
         Mirror("SONY2FUJI_PIXEL_RGBA16", Native.PixelFormatRgba16),
@@ -820,7 +814,6 @@ internal static class AbiLayoutChecks
                 ["reason"] = nameof(Native.HDRDiagnostic.Reason),
                 ["field"] = nameof(Native.HDRDiagnostic.Field),
             }),
-        // Native.HDRSourceInfo flattens sony2fuji_hdr_source_info_v1 (72B prefix) + capabilities tail (76B).
         ["sony2fuji_hdr_source_info_v1"] = new(
             typeof(Native.HDRSourceInfo),
             new Dictionary<string, string>(StringComparer.Ordinal)
@@ -1466,6 +1459,18 @@ internal static class AbiLayoutChecks
                 ["histogram_bin_count"] = nameof(Native.AgentScopes.HistogramBinCount),
                 ["reserved"] = nameof(Native.AgentScopes.Reserved),
                 ["histogram"] = nameof(Native.AgentScopes.Histogram),
+            }),
+        ["sony2fuji_agent_probe_result"] = new(
+            typeof(Native.AgentProbeResult),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["version"] = nameof(Native.AgentProbeResult.Version),
+                ["struct_size"] = nameof(Native.AgentProbeResult.StructSize),
+                ["sample_count"] = nameof(Native.AgentProbeResult.SampleCount),
+                ["nearest_hsl_channel"] = nameof(Native.AgentProbeResult.NearestHslChannel),
+                ["rgb_8bit"] = nameof(Native.AgentProbeResult.Rgb8Bit),
+                ["reserved"] = nameof(Native.AgentProbeResult.Reserved),
+                ["anchor"] = nameof(Native.AgentProbeResult.Anchor),
             }),
     };
 

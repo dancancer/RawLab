@@ -1,4 +1,4 @@
-#include "core/wavelet_denoise.h"
+#include "domain/effects/wavelet_denoise.h"
 #include "processing_reference_fixture.h"
 #include <atomic>
 #include <cstdlib>
@@ -6,7 +6,6 @@
 #include <iostream>
 #include <new>
 
-// 在任何缓存或样本分析成功之前注入分配失败，覆盖公共入口的异常边界。
 static std::atomic<bool> failNextAllocation{false};
 void* operator new(std::size_t size) {
     if (failNextAllocation.exchange(false)) throw std::bad_alloc();

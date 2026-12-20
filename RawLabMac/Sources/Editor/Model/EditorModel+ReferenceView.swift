@@ -212,8 +212,6 @@ extension EditorModel {
             defer { if access { url.stopAccessingSecurityScopedResource() } }
 
             let result = Result<RenderedImage?, Error> {
-                // Strictly read-only: NEVER call upsert, saveEdits, repairLegacyNormalX3fOnOpen,
-                // or commitProcessingMigration for any reference image.
                 let info = try? probeHDR(url, {})
                 let savedState = readSavedEdits ? (try? store?.readState(for: url).state) : nil
                 var refSettings = try savedState?.settings ?? RenderEngine.defaultSettings(
@@ -279,7 +277,6 @@ extension EditorModel {
         }
     }
 
-    // Only called on `referenceQueue`.
     private func ensureReferenceEngine(gpuMode: sony2fuji_gpu_mode) throws -> RenderEngine {
         if let existing = referenceEngine, existing.currentGPUMode == gpuMode {
             return existing

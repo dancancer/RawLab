@@ -117,7 +117,6 @@ def verify_release_version_and_ancestry(repo_root: Path, branch_override: str | 
         if parsed_main is not None:
             released_builds.append(parsed_main[1])
 
-    # Shallow checkouts with neither tags nor origin/main cannot verify historical refs locally.
     if not released_builds and not origin_main_exists:
         return
 
@@ -167,7 +166,6 @@ class SingleSourceVersioningTests(unittest.TestCase):
                 json.dumps({"version": next_version, "build": next_build}, indent=2) + "\n",
                 encoding="utf-8",
             )
-            # Before syncing, --check must fail closed without modifying files.
             pre_check = _run_generator(root, "--check")
             self.assertNotEqual(pre_check.returncode, 0)
             self.assertEqual(
@@ -289,7 +287,6 @@ class SingleSourceVersioningTests(unittest.TestCase):
                 base_env | {"RAWLAB_RELEASE_BUILD": "999"}, root=ROOT
             )
 
-        # CLI validate defaults from Shared/version.json and fails on mismatch.
         ok = subprocess.run(
             [sys.executable, str(ROOT / "scripts/release/macos_config.py"), "validate", "x86_64"],
             env={
@@ -318,7 +315,6 @@ class SingleSourceVersioningTests(unittest.TestCase):
         self.assertNotEqual(mismatch.returncode, 0)
         self.assertIn("Shared/version.json", mismatch.stderr)
 
-        # Windows build.ps1 must stay ASCII-safe (PowerShell 5.1 requirement) and read Shared/version.json.
         build_ps1_bytes = (ROOT / "RawLabWindows/build.ps1").read_bytes()
         self.assertTrue(all(b <= 127 for b in build_ps1_bytes), "RawLabWindows/build.ps1 must stay ASCII-only")
         self.assertIn(b"Shared/version.json", build_ps1_bytes)
@@ -339,7 +335,7 @@ class SingleSourceVersioningTests(unittest.TestCase):
             [
                 "bash",
                 "-c",
-                'set -euo pipefail; source "$ROOT/RawLabMac/release-config.sh"; printf "%s\\n%s\\n" "$RAWLAB_RELEASE_VERSION" "$RAWLAB_RELEASE_BUILD"',
+                'set -euo pipefail; source "$ROOT/RawLabMac/scripts/release-config.sh"; printf "%s\\n%s\\n" "$RAWLAB_RELEASE_VERSION" "$RAWLAB_RELEASE_BUILD"',
             ],
             env=env,
             capture_output=True,
@@ -368,7 +364,6 @@ class SingleSourceVersioningTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="rawlab-ver-gate-") as tmp:
             tmp_path = Path(tmp)
-            # 1. Shallow clone without tags or origin/main passes safely
             shallow = tmp_path / "shallow"
             shallow.mkdir()
             git(shallow, "init")
@@ -379,7 +374,6 @@ class SingleSourceVersioningTests(unittest.TestCase):
             git(shallow, "commit", "-m", "init")
             verify_release_version_and_ancestry(shallow, branch_override="release/0.12.0")
 
-            # 2. Full simulated remote with origin/main (build 22, v0.11.2)
             remote = tmp_path / "remote.git"
             remote.mkdir()
             git(remote, "init", "--bare")
@@ -395,7 +389,6 @@ class SingleSourceVersioningTests(unittest.TestCase):
             git(work, "branch", "-M", "main")
             git(work, "checkout", "-b", "development")
 
-            # Advance main to v0.11.2 (build 22)
             git(work, "checkout", "main")
             write_ver(work, "0.11.2", 22)
             git(work, "commit", "-am", "v0.11.2")
@@ -404,7 +397,6 @@ class SingleSourceVersioningTests(unittest.TestCase):
             git(work, "push", "origin", "main", "development", "--tags")
             git(work, "fetch", "origin", "--tags")
 
-            # Feature branch bumping version > tag without bumping build > 22 fails
             git(work, "checkout", "development")
             git(work, "checkout", "-b", "feature/bump")
             write_ver(work, "0.12.0", 21)
@@ -412,19 +404,16 @@ class SingleSourceVersioningTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, r"Monotonic build gate failed"):
                 verify_release_version_and_ancestry(work, branch_override="feature/bump")
 
-            # Release branch missing origin/main ancestry fails even with build 23
             git(work, "checkout", "-b", "release/0.12.0")
             write_ver(work, "0.12.0", 23)
             git(work, "commit", "-am", "release build 23 without main")
             with self.assertRaisesRegex(AssertionError, r"must include origin/main as an ancestor"):
                 verify_release_version_and_ancestry(work, branch_override="release/0.12.0")
 
-            # Hotfix branch with stale build 22 fails
             with self.assertRaisesRegex(AssertionError, r"Monotonic build gate failed"):
                 write_ver(work, "0.11.3", 22)
                 verify_release_version_and_ancestry(work, branch_override="hotfix/0.11.3")
 
-            # Merging origin/main + build 23 passes cleanly
             write_ver(work, "0.12.0", 23)
             git(work, "merge", "-X", "ours", "--no-ff", "origin/main", "-m", "merge main")
             write_ver(work, "0.12.0", 23)

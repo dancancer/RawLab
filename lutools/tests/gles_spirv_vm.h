@@ -240,7 +240,7 @@ constexpr uint16_t Branch = 249;
 constexpr uint16_t BranchConditional = 250;
 constexpr uint16_t Return = 253;
 constexpr uint16_t ReturnValue = 254;
-} // namespace op
+}
 
 namespace dec {
 constexpr uint32_t BufferBlock = 3;
@@ -248,7 +248,7 @@ constexpr uint32_t ArrayStride = 6;
 constexpr uint32_t BuiltIn = 11;
 constexpr uint32_t Binding = 33;
 constexpr uint32_t Offset = 35;
-} // namespace dec
+}
 
 namespace sc {
 constexpr uint32_t UniformConstant = 0;
@@ -257,7 +257,14 @@ constexpr uint32_t Uniform = 2;
 constexpr uint32_t Workgroup = 4;
 constexpr uint32_t Function = 7;
 constexpr uint32_t StorageBuffer = 12;
-} // namespace sc
+}
+
+namespace builtin {
+constexpr uint32_t WorkgroupId = 26;
+constexpr uint32_t LocalInvocationId = 27;
+constexpr uint32_t GlobalInvocationId = 28;
+constexpr uint32_t LocalInvocationIndex = 29;
+}
 
 namespace glsl450 {
 constexpr uint32_t Round = 1;
@@ -289,7 +296,7 @@ constexpr uint32_t Fma = 50;
 constexpr uint32_t NMin = 79;
 constexpr uint32_t NMax = 80;
 constexpr uint32_t NClamp = 81;
-} // namespace glsl450
+}
 
 struct Val {
     uint32_t type = 0;
@@ -638,7 +645,7 @@ public:
             ptr.n = 4;
             ptr.w[0] = g.storageClass;
             ptr.w[1] = static_cast<uint32_t>(gi);
-            ptr.w[2] = 0; // byteOffset
+            ptr.w[2] = 0;
             ptr.w[3] = g.pointeeType;
             ssa[g.id] = ptr;
         }
@@ -677,7 +684,6 @@ public:
             return;
         }
 
-        // Cooperative barrier-aware execution across all invocations in each workgroup
         struct Frame {
             uint32_t funcId = 0;
             size_t pc = 0;
@@ -886,19 +892,19 @@ private:
         if (slot >= globals.size()) throw std::runtime_error("loadPtr global slot OOB");
         const auto& g = globals[slot];
         if (storage == sc::Input) {
-            if (g.hasBuiltIn && g.builtIn == 26) { // WorkgroupId
+            if (g.hasBuiltIn && g.builtIn == builtin::WorkgroupId) {
                 for (uint32_t k = 0; k < out.n; ++k) out.w[k] = (wordOff + k < 3) ? bindings.wgId[wordOff + k] : 0u;
                 return out;
             }
-            if (g.hasBuiltIn && g.builtIn == 27) { // LocalInvocationId
+            if (g.hasBuiltIn && g.builtIn == builtin::LocalInvocationId) {
                 for (uint32_t k = 0; k < out.n; ++k) out.w[k] = (wordOff + k < 3) ? bindings.localId[wordOff + k] : 0u;
                 return out;
             }
-            if (g.hasBuiltIn && g.builtIn == 28) { // GlobalInvocationId
+            if (g.hasBuiltIn && g.builtIn == builtin::GlobalInvocationId) {
                 for (uint32_t k = 0; k < out.n; ++k) out.w[k] = (wordOff + k < 3) ? gid[wordOff + k] : 0u;
                 return out;
             }
-            if (g.hasBuiltIn && g.builtIn == 29) { // LocalInvocationIndex
+            if (g.hasBuiltIn && g.builtIn == builtin::LocalInvocationIndex) {
                 out.w[0] = bindings.localIndex;
                 return out;
             }
@@ -1501,7 +1507,7 @@ private:
     }
 };
 
-} // namespace spv_vm
+}
 
 #ifdef SONY2FUJI_GLES_VM_IMPLEMENT
 
@@ -1665,7 +1671,7 @@ inline std::vector<uint32_t>* resolveUniformSlot(ProgramObj& p, GLint location, 
     return &p.uniforms[p.locToName[size_t(location)]];
 }
 
-} // namespace detail
+}
 
 inline GlesVmConfig& glesVmConfig() { return detail::state().config; }
 inline GlesVmStats& glesVmStats() { return detail::state().stats; }
@@ -1856,7 +1862,7 @@ void glGetProgramBinary(GLuint program, GLsizei bufSize, GLsizei* length, GLenum
         return;
     }
     auto* out = static_cast<uint32_t*>(binary);
-    out[0] = 0x53505631u; // 'SPV1'
+    out[0] = 0x53505631u;
     out[1] = wordCount;
     std::memcpy(out + 2, it->second.module.words.data(), wordCount * sizeof(uint32_t));
     if (binaryFormat) *binaryFormat = 0x8E20u;
@@ -2232,8 +2238,8 @@ void glDispatchCompute(GLuint gx, GLuint gy, GLuint gz) {
 }
 void glMemoryBarrier(GLbitfield) {}
 
-} // extern "C"
+}
 
-#endif // SONY2FUJI_GLES_VM_IMPLEMENT
+#endif
 
-} // namespace rawlabtest
+}

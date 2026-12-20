@@ -24,11 +24,6 @@ import com.rawlab.android.settings.PhotoEditState
 import com.rawlab.android.settings.PhotoIdentity
 import com.rawlab.android.settings.X3fMode
 
-// ============================================================================
-//  批量导出的数据模型：源快照、目标、行状态与任务
-// ============================================================================
-
-/** 输出端 I/O 失败升级为整批失败；describe 把底层原因变成界面文案（JVM 测试可换成不依赖资源的写法） */
 internal fun asBatchOutputFailure(
     error: Throwable,
     describe: (String) -> String = { AppStrings.format(R.string.message_output_storage_failed, it) },
@@ -111,7 +106,6 @@ data class BatchSourceSnapshot(
     val lookFile: File? = null,
     val inputKind: PhotoInputKind = PhotoInputKind.RAW,
 ) {
-    /** Resolve camera-only state for a target without mutating the frozen source edit. */
     fun settingsFor(targetKind: PhotoInputKind): EditSettings {
         if (inputKind == PhotoInputKind.RAW && targetKind == PhotoInputKind.RASTER)
             return settings.copy(lens = settings.lens.defringeOnly(), inputProfile = null)

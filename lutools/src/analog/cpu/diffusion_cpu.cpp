@@ -17,7 +17,6 @@ inline float luma709(float r, float g, float b) noexcept {
     return std::max(0.0f, 0.2126f * r + 0.7152f * g + 0.0722f * b);
 }
 
-// Separable [1,4,6,4,1]/16 2x downsample for anti-aliased mipmap pyramid.
 MipLevel downsample2x(const MipLevel& src, EdgeMode edge) {
     const int sw = src.width;
     const int sh = src.height;
@@ -103,7 +102,6 @@ void buildHighlightScatterSource(
     const int ring = std::clamp(static_cast<int>(std::lround(recoveryRadius)), 2, 24);
     const float satGain = std::clamp(recoverySaturation, 0.0f, 3.0f);
     const float boostGain = std::exp2(std::clamp(boostStops, 0.0f, 4.0f));
-    // Calibrated smoothstep knee relative to clipStart.
     constexpr float kClipKneeLo = 0.84f;
     constexpr float kNeighborKneeLo = 0.70f;
     constexpr float kNeighborKneeHi = 1.00f;
@@ -165,7 +163,7 @@ void buildHighlightScatterSource(
     });
 }
 
-} // namespace
+}
 
 std::vector<MipLevel> buildMipPyramid(const float* srcRgb, int w, int h, int maxLevels, EdgeMode edge) {
     std::vector<MipLevel> mips;
@@ -402,4 +400,4 @@ int32_t runDiffusionCpuImpl(
     return RAWLAB_ANALOG_OK;
 }
 
-} // namespace rawlab::analog
+}

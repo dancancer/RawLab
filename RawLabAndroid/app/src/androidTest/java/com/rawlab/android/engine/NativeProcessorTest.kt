@@ -375,7 +375,6 @@ class NativeProcessorTest {
             val width = ByteBuffer.wrap(header, 16, 4).int
             val height = ByteBuffer.wrap(header, 20, 4).int
             assertTrue(maxOf(width, height) > 1600)
-            // 独立基准串行执行，避免把两个完整 RAW session 的峰值叠加到测试中。
             NativeProcessor(NativeProcessor.CPU).use { fresh ->
                 fresh.export(input, null, settings, reference, ExportFormat.PNG)
                 fresh.export(input, null, settings.copy(exposure = .35f), jpegReference, ExportFormat.JPEG)

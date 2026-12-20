@@ -464,6 +464,7 @@
     <string name="message_temperature">"Temperature"</string>
     <string name="message_the_previous_save_result_is_uncertain_check">"The previous save result is uncertain. Check the gallery or output directory first."</string>
     <string name="message_the_task_source_or_look_file_is">"The look file used by this task is unavailable. Create the task again."</string>
+    <string name="message_tiff16_decode_limit">"16-bit TIFF exceeds the 32 MP decode limit."</string>
     <string name="message_tint">"Tint"</string>
     <string name="message_unable_to_read_batch_task">"Unable to read last batch task: %1$s"</string>
     <string name="message_unable_to_read_file">"Unable to read file"</string>

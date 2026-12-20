@@ -1,5 +1,3 @@
-"""Read-only source inventory and compilation diagnostics for preset files."""
-
 from collections import Counter
 import os
 from pathlib import Path
@@ -278,7 +276,7 @@ def _compile_status(path, fmt, read_status, diagnostics, metadata, verify_compil
             try:
                 report = compile_dcp(path, output)
                 readback = read_native(output)
-            except Exception as error:  # A corrupt source must not suppress the other entries.
+            except Exception as error:
                 text = _error_text(error, path)
                 return {"status": "blocked" if _is_policy_blocker(text) else "failed",
                         "reason": text}
@@ -310,7 +308,7 @@ def _audit_entry(path, relative_path, verify_compile, input_index, root_label):
     try:
         metadata, diagnostics = _inspect_file(path, fmt)
         read = {"status": "passed"}
-    except Exception as error:  # Keep one bad file from suppressing the rest of a corpus.
+    except Exception as error:
         diagnostics = [_error_text(error, path)]
     entry = {
         "path": relative_path,
@@ -368,7 +366,6 @@ def _invalid_input(path, reason):
 
 
 def audit_sources(paths, verify_compile=False):
-    """Return a deterministic, read-only report for the supplied preset paths."""
     if isinstance(paths, (str, Path)):
         paths = [paths]
     paths = list(paths)
@@ -424,7 +421,6 @@ def audit_sources(paths, verify_compile=False):
 
 
 def invalid_report(error):
-    """Build the JSON body used by the CLI for invalid top-level inputs."""
     return {"version": SCHEMA_VERSION, "entries": [],
             "summary": {"status": "failed", "complete": False, "total": 0,
                         "scan": {"status": "failed", "diagnostics": [_error_text(error)]},

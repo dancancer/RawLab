@@ -27,9 +27,6 @@ def _make_recipe(
     }
 
 
-# ---------------------------------------------------------------------------
-# F05: C5 Wavelet Parallelism & ARM64 Legacy (Boundary & Negative)
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2
@@ -166,9 +163,6 @@ def test_t2_f05_05(cabi_driver, e2e_config, phase):
     phase.record_metrics(status=res.data["status"])
 
 
-# ---------------------------------------------------------------------------
-# F06: Cross-Stage CPU Strip-Mining, applyPhotoLook, ToneCurve 1D LUT
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2
@@ -372,9 +366,6 @@ def test_t2_f06_05(cli_driver, e2e_config, e2e_tmp, phase):
     phase.record_metrics(legacy_rc=res_legacy.returncode, recipe_err=res_rec.envelope["error"]["code"])
 
 
-# ---------------------------------------------------------------------------
-# F07: Google Highway SIMD & 3rd-Party SIMD (Boundary & Negative)
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2
@@ -393,7 +384,7 @@ def test_t2_f07_01(cabi_driver, e2e_config, e2e_tmp, phase):
         "sdr": gold["sdr"],
         "display_headroom": 8.0,
         "content_headroom": content_headroom,
-        "flags": 4 | 8,  # P3 | CLAMP_SDR
+        "flags": 4 | 8,
     }
     res = cabi_driver.run_json_payload("hdr-display", payload, e2e_tmp)
     assert res.ok and res.data["display_status"] == 0
@@ -550,7 +541,7 @@ def test_t2_f07_05(cabi_driver, e2e_config, phase):
     assert items[flog2_cube.name]["validate_status"] == 0 and items[flog2_cube.name]["format"] == 1
     assert items[dcp_rlook.name]["validate_status"] == 0 and items[dcp_rlook.name]["format"] == 2
     assert items[missing_cube.name]["validate_status"] != 0
-    assert items[missing_cube.name]["color_state"] == 6  # SONY2FUJI_LUT_UNREADABLE
+    assert items[missing_cube.name]["color_state"] == 6
     phase.record_metrics(
         srgb_state=items[srgb_cube.name]["color_state"],
         flog2_state=items[flog2_cube.name]["color_state"],
@@ -558,9 +549,6 @@ def test_t2_f07_05(cabi_driver, e2e_config, phase):
     )
 
 
-# ---------------------------------------------------------------------------
-# F08: Remaining CPU ST Loops, HDR Copies/Locks & Mobile LibRaw
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2
@@ -735,9 +723,6 @@ def test_t2_f08_05(cabi_driver, e2e_config, e2e_tmp, phase):
     phase.record_metrics(display_status=r_disp.data["status"], x3f_status=r_x3f.data["status"])
 
 
-# ---------------------------------------------------------------------------
-# F09: Global Thread Pool Unification & Bounded Concurrency
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2
@@ -787,7 +772,6 @@ def test_t2_f09_02(cabi_driver, e2e_config, e2e_tmp, phase):
     phase.record_metrics(max_diff=cmp.max_diff, peak_live_threads_under_max1=peak_threads)
 
     def _check():
-        # Under RAWLAB_MAX_THREADS=1, unified global pool should keep live threads strictly bounded (<= 8 including OS/IO)
         assert peak_threads <= 8, f"RAWLAB_MAX_THREADS=1 ignored; peak_live_threads={peak_threads}"
 
     phase.strict_gate("T2-F09-02", _check, "Global thread pool must honor RAWLAB_MAX_THREADS budget")
@@ -818,7 +802,7 @@ def test_t2_f09_03(cabi_driver, e2e_config, phase):
 @pytest.mark.feature("F09")
 @pytest.mark.parity_always
 def test_t2_f09_04(cli_driver, cabi_driver, e2e_config, e2e_tmp, phase):
-    """T2-F09-04: Huge long_edge=65535 and >128MP ceiling cleanly reject or clamp without abort/OOM."""
+    """T2-F09-04: Huge long_edge=65535 and >200MP ceiling cleanly reject or clamp without abort/OOM."""
     dng = e2e_config.fixture("linear-uncompressed.dng")
     rec_file = e2e_tmp / "huge_edge.json"
     rec_file.write_text(
@@ -833,10 +817,8 @@ def test_t2_f09_04(cli_driver, cabi_driver, e2e_config, e2e_tmp, phase):
     prev_out = e2e_tmp / "prev_65535.png"
     res_prev = cli_driver.preview(rec_file, prev_out, long_edge=65535)
     assert res_prev.ok and res_prev.envelope is not None
-    # limit_long_edge never enlarges beyond native 24x32
     assert res_prev.envelope["result"]["width"] == 24 and res_prev.envelope["result"]["height"] == 32
 
-    # >128MP ceiling in C ABI (16384x16384 = 268MP) must reject cleanly with INVALID_ARGUMENT
     hdr_res = cabi_driver.run_json_payload(
         "hdr-display",
         {"width": 16384, "height": 16384, "hdr": [1.0, 1.0, 1.0], "sdr": [0.5, 0.5, 0.5]},
@@ -844,7 +826,7 @@ def test_t2_f09_04(cli_driver, cabi_driver, e2e_config, e2e_tmp, phase):
     )
     assert hdr_res.returncode == 0 and not hdr_res.ok
     assert hdr_res.data["display_status"] == 1
-    phase.record_metrics(clamped_w=24, clamped_h=32, over_128mp_status=hdr_res.data["display_status"])
+    phase.record_metrics(clamped_w=24, clamped_h=32, over_cap_status=hdr_res.data["display_status"])
 
 
 @pytest.mark.tier2

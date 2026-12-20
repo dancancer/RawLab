@@ -1,5 +1,3 @@
-//! Own the native reader so cancellation reaches decode and processing, without
-//! changing or depending on the private layout of x3f_core::Reader.
 use crate::native_settings::MerrillSettings;
 use std::{ffi::CString, path::Path, ptr, sync::atomic::AtomicBool};
 use x3f_sys::{self as sys, Control};
@@ -114,7 +112,7 @@ pub fn render(
         || image.columns == 0
         || image.rows == 0
         || image.data.is_null()
-        || u64::from(image.columns) * u64::from(image.rows) > 128_000_000
+        || u64::from(image.columns) * u64::from(image.rows) > crate::MAX_SOURCE_PIXELS
         || u64::from(image.row_stride) < u64::from(image.columns) * 3
     {
         return Err(sys::Error::InvalidData("invalid native X3F dimensions"));

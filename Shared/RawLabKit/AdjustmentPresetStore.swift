@@ -3,11 +3,9 @@ import Darwin
 
 public enum AdjustmentPresetError: Error, Equatable {
     case emptyName, corruptLibrary, unsupportedVersion, changed, identityCollision
-    // 同名预设可能只是读不懂的坏条目（拿不到可覆盖对象），因此允许 nil。
     case duplicateName(AdjustmentPreset?)
 }
 
-// 读不懂的条目：只隔离自己，身份尽力保留，原文逐字节留到可以删除为止。
 public struct UnreadablePreset: Equatable {
     public let id: String?
     public let name: String?
@@ -51,7 +49,6 @@ public struct AdjustmentPreset: Codable, Equatable, Identifiable {
     public static func normalizedName(_ name: String) -> String {
         name.trimmingCharacters(in: nameWhitespace).precomposedStringWithCanonicalMapping
     }
-    // 固定跨端 trim 集合，不依赖 Foundation、JVM、.NET 各自的默认空白定义。
     private static let nameWhitespace = CharacterSet(charactersIn:
         "\u{9}\u{A}\u{B}\u{C}\u{D}\u{20}\u{85}\u{A0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}" +
         "\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200A}\u{200B}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}")
@@ -267,13 +264,11 @@ public final class AdjustmentPresetStore {
             var registry = try read()
             let index = try matchingIndex(expected, in: registry)
             registry.presets.remove(at: index)
-            // 坏条目仍占用的 ID 不登记 retired：retired ∩ 条目 ID 会让整库下次读取失效。
             if !registry.unreadable.contains(where: { $0.id == expected.id }) { registry.retiredIDs.append(expected.id) }
             try write(registry)
         }
     }
 
-    // 删除读不懂的条目：按 ID + 原文精确匹配，防止误删同名或同 ID 的另一条。
     public func delete(_ expected: UnreadablePreset) throws {
         if let coreOpenError { throw coreOpenError }
         if let coreStore {
@@ -297,7 +292,6 @@ public final class AdjustmentPresetStore {
             guard let index = registry.unreadable.firstIndex(where: { $0.id == expected.id && $0.json == expected.json })
             else { throw AdjustmentPresetError.changed }
             let removed = registry.unreadable.remove(at: index)
-            // 与 Windows 同守：ID 仍被占用或已在 retired_ids 中都不再追加，重复退休 ID 会废掉整库。
             let stillUsed = registry.presets.contains { $0.id == removed.id } || registry.unreadable.contains { $0.id == removed.id }
             if let id = removed.id, UUID(uuidString: id)?.uuidString.lowercased() == id,
                !stillUsed, !registry.retiredIDs.contains(id) { registry.retiredIDs.append(id) }
@@ -333,7 +327,6 @@ public final class AdjustmentPresetStore {
             try requireAvailableName(name, in: registry, excluding: expected.id)
             if expected.name == name && expected.payload == payload { return expected }
             guard expected.updatedAt < Int64.max else { throw AdjustmentPresetError.corruptLibrary }
-            // 单调时间同时区分短时间内“改名后改回”等旧确认，系统时钟回退也不能复用回执。
             let modified = max(clock(), expected.updatedAt + 1)
             let updated = AdjustmentPreset(id: expected.id, name: name, createdAt: expected.createdAt,
                 updatedAt: modified, payload: payload)
@@ -363,7 +356,6 @@ public final class AdjustmentPresetStore {
         if let existing = registry.presets.first(where: { $0.id != id && $0.name == name }) {
             throw AdjustmentPresetError.duplicateName(existing)
         }
-        // 坏条目的名字保留：宁可提示重名，也不悄悄造出两条同名预设。
         if registry.unreadable.contains(where: { $0.name == name }) { throw AdjustmentPresetError.duplicateName(nil) }
     }
     private func upsertCorePreset(_ coreStore: CorePresetStoreInstance, preset: AdjustmentPreset, overwrite: Bool) throws {
@@ -456,7 +448,6 @@ public final class AdjustmentPresetStore {
         do { root = try PresetJSONScanner.scan(bytes) }
         catch let error as AdjustmentPresetError { throw error }
         catch { throw AdjustmentPresetError.corruptLibrary }
-        // 文件级失败（语法、根结构、版本、retired_ids、有效条目身份冲突）仍让整库不可用。
         guard case let .object(members, ownDuplicate) = root.value, !ownDuplicate else { throw AdjustmentPresetError.corruptLibrary }
         let keys = Set(members.map(\.key))
         guard keys.isSuperset(of: ["registry_version", "presets"]),
@@ -477,7 +468,6 @@ public final class AdjustmentPresetStore {
             guard Set(ids).count == ids.count else { throw AdjustmentPresetError.corruptLibrary }
             registry.retiredIDs = ids
         }
-        // 单条目损坏只降级这一条：跳过并计入 unreadable，其余照常可用。
         for element in elements {
             switch decodeEntry(element, bytes) {
             case let .valid(preset): registry.presets.append(preset)
@@ -521,7 +511,6 @@ public final class AdjustmentPresetStore {
     private func write(_ registry: Registry) throws {
         for preset in registry.presets { try preset.validate() }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-        // 有效条目按现行紧凑格式编码；坏条目以原文拼接在末尾，键序与空白逐字节保留。
         var pieces: [Data] = []
         for preset in registry.presets { pieces.append(try encoder.encode(preset)) }
         for bad in registry.unreadable { pieces.append(Data(bad.json.utf8)) }

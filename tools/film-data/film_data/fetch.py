@@ -60,7 +60,6 @@ def verify_cached(doc: dict, cache_dir: Path) -> Path:
 
 def _urlopen(url: str):
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    # urllib 会读取 https_proxy 环境变量；内网直连失败时可借本机代理重试
     return urllib.request.urlopen(request, timeout=120)
 
 

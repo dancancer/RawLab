@@ -52,7 +52,11 @@ typedef enum sony2fuji_gpu_fallback_reason {
     SONY2FUJI_GPU_FALLBACK_COOLDOWN = 11,
     SONY2FUJI_GPU_FALLBACK_DEVICE_ERROR = 12,
     SONY2FUJI_GPU_FALLBACK_FILTER_ERROR = 13,
-    SONY2FUJI_GPU_FALLBACK_UNSUPPORTED_CAPABILITY = 14
+    SONY2FUJI_GPU_FALLBACK_UNSUPPORTED_CAPABILITY = 14,
+    // No GPU execution tier fits the VRAM budget, including after the runtime device
+    // out-of-memory step-down (T0 -> T1 -> T2) ran out of tiers: Auto renders on the CPU,
+    // Force fails with SONY2FUJI_STATUS_UNSUPPORTED.
+    SONY2FUJI_GPU_FALLBACK_VRAM_BUDGET = 15
 } sony2fuji_gpu_fallback_reason;
 
 // ============================================================================
@@ -66,6 +70,27 @@ typedef enum sony2fuji_input_type {
     // rendering only re-encodes sRGB; no RAW baseline or scene view curve.
     SONY2FUJI_INPUT_DISPLAY_BUFFER = 2
 } sony2fuji_input_type;
+
+typedef enum sony2fuji_file_kind {
+    SONY2FUJI_FILE_KIND_UNKNOWN = 0,
+    SONY2FUJI_FILE_KIND_RAW = 1,
+    SONY2FUJI_FILE_KIND_RASTER = 2
+} sony2fuji_file_kind;
+
+typedef enum sony2fuji_file_container {
+    SONY2FUJI_FILE_CONTAINER_UNKNOWN = 0,
+    SONY2FUJI_FILE_CONTAINER_JPEG = 1,
+    SONY2FUJI_FILE_CONTAINER_PNG = 2,
+    SONY2FUJI_FILE_CONTAINER_HEIF = 3,
+    SONY2FUJI_FILE_CONTAINER_TIFF = 4,
+    SONY2FUJI_FILE_CONTAINER_DNG = 5,
+    SONY2FUJI_FILE_CONTAINER_X3F = 6,
+    SONY2FUJI_FILE_CONTAINER_RAF = 7,
+    SONY2FUJI_FILE_CONTAINER_CRW = 8,
+    SONY2FUJI_FILE_CONTAINER_CR3 = 9,
+    SONY2FUJI_FILE_CONTAINER_RAW_TIFF = 10,
+    SONY2FUJI_FILE_CONTAINER_SPECIAL_RAW = 11
+} sony2fuji_file_container;
 
 typedef enum sony2fuji_pixel_format {
     SONY2FUJI_PIXEL_RGB8 = 0,
@@ -628,6 +653,28 @@ sony2fuji_status sony2fuji_load_display_preview(
 // Inspects a display file for JPEG MPF secondary images (image count > 1 for MPF, 0 for single-image/non-MPF, -1 = error).
 int32_t sony2fuji_inspect_sdr_jpeg_mpf(const char* path);
 
+// Classifies a photo file on disk by content first (magic bytes and TIFF IFD0 DNGVersion tag),
+// using optional UTF-8 hint_name (defaults to path basename) and hint_mime to resolve ambiguous
+// TIFF-container RAWs vs raster TIFFs and extension/MIME fallback. out_container may be NULL.
+sony2fuji_status sony2fuji_detect_file_kind(
+    const char* path,
+    const char* hint_name,
+    const char* hint_mime,
+    sony2fuji_file_kind* out_kind,
+    sony2fuji_file_container* out_container
+);
+
+// Classifies an in-memory buffer or streaming prefix by content. For TIFF prefixes whose IFD0
+// lies beyond size_bytes, returns UNKNOWN/TIFF unless CR2 or a RAW hint already identifies RAW.
+sony2fuji_status sony2fuji_detect_bytes_kind(
+    const void* data,
+    size_t size_bytes,
+    const char* hint_name,
+    const char* hint_mime,
+    sony2fuji_file_kind* out_kind,
+    sony2fuji_file_container* out_container
+);
+
 sony2fuji_status sony2fuji_session_destroy(sony2fuji_session* session);
 
 // Explicit offline XML file/directory; NULL loads the system database. Failed loads preserve state.
@@ -744,6 +791,40 @@ sony2fuji_gpu_fallback_reason sony2fuji_session_get_gpu_fallback_reason(const so
 // UTF-8 diagnostic detail for the last GPU fallback or Force GPU failure on this session.
 // Valid until the next getter call on the calling thread; always returns a non-null string.
 const char* sony2fuji_session_get_gpu_error(const sony2fuji_session* session);
+
+// GPU execution tier of the last render on this session (diagnostics only). The values are the
+// tier numbers T0..T3 of the shared VRAM planner; NOT_PLANNED means the last render did not consult
+// it (GPU off, CPU-only stages, or a backend without tiers yet: today only Direct3D 11 plans tiers).
+typedef enum sony2fuji_gpu_execution_tier {
+    SONY2FUJI_GPU_TIER_RESIDENT = 0,          // T0: whole image resident on the GPU
+    SONY2FUJI_GPU_TIER_PARTIAL_RESIDENT = 1,  // T1: pre-look linear stages resident, the rest in bands
+    SONY2FUJI_GPU_TIER_BANDED = 2,            // T2: GPU bands
+    SONY2FUJI_GPU_TIER_CPU = 3,               // T3: no GPU tier fit; Auto rendered on the CPU, Force failed
+    SONY2FUJI_GPU_TIER_NOT_PLANNED = 4
+} sony2fuji_gpu_execution_tier;
+
+#define SONY2FUJI_GPU_EXECUTION_REPORT_V1_VERSION 1u
+typedef struct sony2fuji_gpu_execution_report_v1 {
+    uint32_t version;      // SONY2FUJI_GPU_EXECUTION_REPORT_V1_VERSION
+    uint32_t struct_size;  // >= sizeof(sony2fuji_gpu_execution_report_v1)
+    sony2fuji_gpu_execution_tier tier;          // Tier the last render finished on (CPU when the GPU did not finish it).
+    sony2fuji_gpu_execution_tier planned_tier;  // Tier chosen up front, before any device out-of-memory retry.
+    uint32_t retries;          // Device out-of-memory step-down retries, 0..2.
+    uint32_t band_height;      // Planned output rows per band for T1/T2; 0 otherwise.
+    uint32_t halo_rows;        // Extra rows read above and below each band for T1/T2; 0 otherwise.
+    uint32_t work_width;       // Processing size the plan was made for.
+    uint32_t work_height;
+    uint32_t reserved;         // Written as 0.
+    uint64_t planned_peak_bytes;  // Planned device-local peak of the last plan.
+    uint64_t budget_bytes;        // Resident VRAM budget the plan used.
+} sony2fuji_gpu_execution_report_v1;
+
+// Fills out_report for the last render on this session. The caller sets version and struct_size;
+// all other fields are written (NOT_PLANNED and zeros when no tier was planned).
+sony2fuji_status sony2fuji_session_get_gpu_execution_report(
+    const sony2fuji_session* session,
+    sony2fuji_gpu_execution_report_v1* out_report
+);
 // RAW decodes stored into this session's cache, including half-size proxy and exposure-anchor decodes.
 // A render that reuses the decoded cache does not increment it, so repeated previews and the export
 // that follows can be checked for re-decoding.
@@ -893,7 +974,7 @@ typedef enum sony2fuji_agent_skin_source {
     SONY2FUJI_AGENT_SKIN_ORANGE_HSL = 3       // 橙色 HSL 通道统计兜底
 } sony2fuji_agent_skin_source;
 
-// 一个画布探针的颜色样本，取自 sony2fuji_sample_region_bsh 或 sony2fuji_inspection_sample_patch。
+// 一个画布探针的颜色样本，取自 sony2fuji_sample_agent_probe。
 typedef struct sony2fuji_agent_anchor_sample {
     double hue_deg;        // HSB 色相 [0, 360)
     double saturation_pct; // HSB 饱和度 [0, 100]
@@ -932,6 +1013,29 @@ sony2fuji_status sony2fuji_derive_agent_scopes(
     uint32_t anchor_count,
     const uint32_t* rgb_bins,
     sony2fuji_agent_scopes* out_scopes
+);
+
+#define SONY2FUJI_AGENT_PROBE_VERSION 1u
+
+// 暗房助手探针采样结果：采样半径与 Rec.709 亮度计算都在核心完成。
+typedef struct sony2fuji_agent_probe_result {
+    uint32_t version;     // SONY2FUJI_AGENT_PROBE_VERSION
+    uint32_t struct_size; // >= sizeof(sony2fuji_agent_probe_result)
+    uint32_t sample_count;
+    sony2fuji_hsl_channel nearest_hsl_channel;
+    uint32_t rgb_8bit[3];
+    uint32_t reserved;
+    sony2fuji_agent_anchor_sample anchor;
+} sony2fuji_agent_probe_result;
+
+// 使用核心唯一的探针半径（agent_policy.generated.h）在 sRGB RGB8/RGBA8/RGBA16 缓冲上
+// 采样暗房助手探针，并直接返回带 Rec.709 luma 的 sony2fuji_agent_anchor_sample。
+sony2fuji_status sony2fuji_sample_agent_probe(
+    const sony2fuji_buffer* image,
+    float norm_x,
+    float norm_y,
+    int32_t is_skin,
+    sony2fuji_agent_probe_result* out_result
 );
 
 // Does not change request v2 layout. The mode participates in the RAW cache key.
@@ -3255,6 +3359,38 @@ sony2fuji_status sony2fuji_scopes_project_rgb(
     sony2fuji_scope_probe_result_v1* out_probe
 );
 
+typedef enum sony2fuji_scope_trace_kind {
+    SONY2FUJI_SCOPE_TRACE_LUMA_WAVEFORM = 0,
+    SONY2FUJI_SCOPE_TRACE_RGB_PARADE    = 1,
+    SONY2FUJI_SCOPE_TRACE_VECTORSCOPE   = 2
+} sony2fuji_scope_trace_kind;
+
+typedef enum sony2fuji_scope_trace_pixel_format {
+    SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8  = 0, /* straight [R, G, B, A], 4 bytes/pixel */
+    SONY2FUJI_SCOPE_TRACE_PIXEL_PBGRA8 = 1  /* premultiplied [B, G, R, A], 4 bytes/pixel */
+} sony2fuji_scope_trace_pixel_format;
+
+/* Stateless, thread-safe colorization of normalized scope density maps into top-down
+   4-byte-per-pixel trace images (RGBA8 or premultiplied BGRA8).
+   - LUMA_WAVEFORM: plane0 = luma_waveform [rows * cols], plane1/plane2 = NULL;
+     output is width * height * 4 bytes (row 0 = top, flipped from density row 0 = bottom).
+   - RGB_PARADE: plane0/1/2 = parade_r/g/b [rows * cols];
+     output is (width * 3) * height * 4 bytes (side-by-side R | G | B, row 0 = top).
+   - VECTORSCOPE: plane0 = vectorscope [size * size] (width == height == size), plane1/2 = NULL;
+     output is width * height * 4 bytes (row 0 = +Cr top).
+   width and height must be in [1, 512]; out_pixels must not overlap input planes. */
+sony2fuji_status sony2fuji_scopes_render_trace(
+    sony2fuji_scope_trace_kind kind,
+    sony2fuji_scope_trace_pixel_format pixel_format,
+    uint32_t width,
+    uint32_t height,
+    const float* plane0,
+    const float* plane1,
+    const float* plane2,
+    uint8_t* out_pixels,
+    size_t out_size_bytes
+);
+
 /* ── Export JPEG File-Size Estimation (Read-Only) ───────────────────────── */
 
 typedef enum sony2fuji_export_color_space {
@@ -3300,6 +3436,19 @@ sony2fuji_status sony2fuji_estimate_jpeg_file_size(
     const sony2fuji_buffer* preview_buffer, // optional (NULL allowed; supports RGB8/RGBA8/BGRA8)
     const sony2fuji_jpeg_size_estimate_config_v1* config,
     sony2fuji_jpeg_size_estimate_result_v1* out_result
+);
+
+/* ── Source Capture Metadata Extraction (Read-Only, Bounded Seekable I/O) ─ */
+
+/* Extracts EXIF/GPS capture metadata from a RAW/DNG/TIFF/JPEG/PNG/WebP/RAF/CR3/HEIF
+   source file using bounded seekable I/O (never buffers full RAW files into memory)
+   as a UTF-8 JSON object mapping standard EXIF tag names (e.g. "Make", "Model",
+   "ExposureTime", "FNumber", "PhotographicSensitivity", "DateTimeOriginal",
+   "LensSerialNumber", "GPSLatitude") to EXIF-formatted string values.
+   Release *out_json_blob via sony2fuji_release_blob. */
+sony2fuji_status sony2fuji_extract_capture_metadata_json(
+    const char* input_path,
+    sony2fuji_blob* out_json_blob
 );
 
 #ifdef __cplusplus

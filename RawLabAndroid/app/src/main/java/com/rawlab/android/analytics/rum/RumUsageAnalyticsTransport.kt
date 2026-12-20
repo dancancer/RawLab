@@ -13,13 +13,6 @@ import com.rawlab.android.analytics.UsageAnalyticsTransport
 import com.rawlab.android.analytics.UsageIssue
 import com.rawlab.android.analytics.UsageRecord
 
-// ============================================================================
-//  RUM 传输层：正式包与本地验证构建共用，本身不依赖 SDK
-//  SDK 调用只经 RumSDKClient（src/rum 里的 AlibabaRumSDKClient），因此调试构建也能编译和测试它。
-//  所有 SDK 调用串行在一个后台线程上，队列有界，不阻塞编辑与渲染；SDK 的文件与偏好隔离在
-//  RumIsolatedContext 里，关闭统计时一并清除。
-// ============================================================================
-
 internal interface RumSDKClient {
     fun start(context: Context, configuration: RumConfiguration, deviceId: String)
     fun record(record: UsageRecord, validationRun: String?)
@@ -37,7 +30,6 @@ internal class RumUsageAnalyticsTransport(
     private val isolatedContext = RumIsolatedContext(appContext)
     private val epoch = AtomicLong(0)
     private val sdkStarted = AtomicBoolean(false)
-    // 供应商 SDK 同进程停止后再启动的行为未经验证：停止后即退役，重新开启需重启应用
     private val retired = AtomicBoolean(false)
     private val resourcesCleaned = AtomicBoolean(false)
     private val restartNotified = AtomicBoolean(false)
@@ -62,7 +54,6 @@ internal class RumUsageAnalyticsTransport(
         issueListener = listener
     }
 
-    // 启动在专用线程上进行；SDK 的任何失败（含 x86_64 缺原生库的 UnsatisfiedLinkError）都只报 START_FAILED
     override fun start(installId: String) {
         check(!retired.get()) { "RUM requires a process restart after stop" }
         if (!isAvailable) return

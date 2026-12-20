@@ -1,4 +1,3 @@
-// Review navigation only. Each workspace remains maintained in its existing source files.
 (() => {
   const root = document.getElementById('rl-mobile-review');
   const editor = root.querySelector('#rl-editor-review');

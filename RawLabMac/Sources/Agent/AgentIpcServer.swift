@@ -77,7 +77,6 @@ public final class AgentIpcServer: @unchecked Sendable {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
         }
 
-        // Prevent SIGPIPE when client disconnects mid-write
         var noSigPipe: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
 
@@ -153,7 +152,6 @@ public final class AgentIpcServer: @unchecked Sendable {
         unlink(socketURL.path)
         unlink(discoveryURL.path)
 
-        // Only remove active.json if it points to this window_id and pid
         if let data = try? Data(contentsOf: activeURL),
            let record = try? JSONDecoder().decode(AgentDiscoveryRecord.self, from: data),
            record.windowID == windowID && record.pid == getpid() {
@@ -165,7 +163,6 @@ public final class AgentIpcServer: @unchecked Sendable {
         stop()
     }
 
-    // MARK: - Discovery & Hygiene
 
     private func writeDiscoveryFilesLocked(markActive: Bool) throws {
         let record = AgentDiscoveryRecord(
@@ -261,7 +258,6 @@ public final class AgentIpcServer: @unchecked Sendable {
         return errno == EPERM
     }
 
-    // MARK: - Socket Accept & Request Dispatch
 
     private func acceptLoop(listenFD: Int32) {
         while true {
@@ -378,7 +374,6 @@ public final class AgentIpcServer: @unchecked Sendable {
 
         var params = (root["params"] as? [String: Any]) ?? [:]
 
-        // Constant-time bearer token check
         let authDict = params["_auth"] as? [String: Any]
         let providedToken = (authDict?["token"] as? String) ?? ""
         guard Self.timingSafeEqual(providedToken, bearerToken) else {
@@ -389,7 +384,6 @@ public final class AgentIpcServer: @unchecked Sendable {
         }
         params.removeValue(forKey: "_auth")
 
-        // Validate window_id if passed explicitly
         if let requestedWindow = params["window_id"] as? String,
            !requestedWindow.isEmpty,
            requestedWindow != windowID {

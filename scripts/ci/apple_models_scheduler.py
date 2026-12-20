@@ -60,7 +60,7 @@ def main(argv=None):
     logs.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)
 
-    running = {}  # index -> Popen
+    running = {}
     stopping = False
 
     def terminate(signum, _frame):
@@ -77,7 +77,6 @@ def main(argv=None):
         suite_tmp.mkdir(parents=True, exist_ok=True)
         environment = dict(os.environ, TMPDIR=str(suite_tmp), RAWLAB_TEST_TMP_DIR=str(suite_tmp))
         with open(logs / f"{index}.log", "wb") as log:
-            # `bash` is resolved from PATH, exactly like the former `exec bash "$suite"`.
             running[index] = subprocess.Popen(["bash", args.suites[index]], stdin=subprocess.DEVNULL,
                                               stdout=log, stderr=subprocess.STDOUT, env=environment)
 
@@ -99,7 +98,6 @@ def main(argv=None):
             log = logs / f"{index}.log"
             write_out(f"[model] {suite}\n".encode())
             write_out(log.read_bytes())
-            # The checker prints the invariant 7 error itself; a non-zero status means a forbidden SKIP.
             if subprocess.run(["/bin/bash", args.checker, "--check-skip", str(log), suite]).returncode != 0:
                 skip_fail = True
                 failures.append(f"{suite} (logged SKIP)")

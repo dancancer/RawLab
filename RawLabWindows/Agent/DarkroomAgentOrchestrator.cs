@@ -42,8 +42,8 @@ public interface IDarkroomEnvironmentAdapter
 
 public sealed class DarkroomAgentOrchestrator
 {
-    public const int MaxReasoningSteps = 3;
-    public const int MaxConvergencePasses = 1;
+    public const int MaxReasoningSteps = AgentPolicy.NominalMaxPlanSteps;
+    public const int MaxConvergencePasses = AgentPolicy.MaxAutoConvergenceSteps;
 
     private readonly IAgentVlmClient vlmClient;
     private readonly IDarkroomEnvironmentAdapter environment;
@@ -69,7 +69,6 @@ public sealed class DarkroomAgentOrchestrator
         var boundedMaxSteps = Math.Clamp(maxSteps, 1, MaxReasoningSteps);
         var activeAnchors = anchors ?? [];
 
-        // Validate preconditions BEFORE asking for cloud upload consent!
         HttpAgentVlmClient.ValidatePreconditions(providerConfig, apiKey);
 
         var effectiveConfig = providerConfig;

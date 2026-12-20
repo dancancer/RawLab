@@ -2,19 +2,24 @@
 #include "test_harness.h"
 #include "gles_spirv_vm.h"
 
-#include "gpu/compute_denoise.h"
-#include "gpu/device_retry.h"
-#include "gpu/filter_buffer_pool.h"
+#include "backends/gpu/common/compute_denoise.h"
+#include "backends/gpu/common/device_retry.h"
+#include "domain/effects/denoise_tiling.h"
+#include "backends/gpu/common/filter_buffer_pool.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <future>
 #include <iostream>
 #include <limits>
 #include <memory>
 #include <new>
+#include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -35,7 +40,7 @@ struct ScopedAllocProbe {
     size_t maxBytes() const { return gAllocProbe.maxBytes; }
 };
 
-} // namespace
+}
 
 void* operator new(std::size_t size) {
     if (gAllocProbe.active && size >= gAllocProbe.minBytes) {
@@ -133,7 +138,6 @@ public:
 };
 
 void testImageFilterBandAndScratchReuse() {
-    // width=4096 -> maxRows = 8 MiB / (4096*12) = 170, band rows = 168 -> 510 rows yields 4 bands.
     sony2fuji::ImageData image(4096, 510);
     for (size_t i = 0; i < image.pixels.size(); ++i) {
         image.pixels[i] = {0.2f, 0.35f, 0.5f};
@@ -146,7 +150,6 @@ void testImageFilterBandAndScratchReuse() {
     size_t largeAllocs = 0;
     bool ok = false;
     {
-        // Each ImageData(4096,510) is 25.07 MB; each of the first 3 band readbacks is ~8.26 MB (>4 MB).
         ScopedAllocProbe probe(4 * 1024 * 1024);
         ok = sony2fuji::computePhotoEffects(dev, image, fx);
         largeAllocs = probe.count();
@@ -168,7 +171,6 @@ void testImageFilterBandAndScratchReuse() {
 }
 
 void testDetailFilterCopiesAndAtomicity() {
-    // 4096 x 200: image = 9,830,400 B (~9.38 MiB); max band = 168*4096*12 = 8,257,536 B (< 9 MB).
     constexpr size_t kFullImageThreshold = 9000000;
     sony2fuji::ImageData base(4096, 200);
     for (size_t i = 0; i < base.pixels.size(); ++i) {
@@ -257,7 +259,6 @@ void testGlesDenoiseBufferPooling() {
               "computeGuidedFilter warmup 64x64 succeeds on GLES SPIR-V VM");
     }
 
-    // Also warm up a 32x32 depth-4 wavelet tile (24 buffers per tile).
     sony2fuji::WaveletFilterSettings wav;
     wav.depth = 4;
     for (int s = 0; s < 4; ++s) wav.thresholdScale[s] = 1.f;
@@ -272,7 +273,6 @@ void testGlesDenoiseBufferPooling() {
               "computeWaveletFilter warmup 32x32 succeeds on GLES SPIR-V VM");
     }
 
-    // Reset GL counters after warmup; repeat identical & smaller edge-band calls must reuse pooled SSBOs.
     rawlabtest::glesVmStats().resetCounters();
     auto [guideEdge, srcEdge] = makePattern(64, 48);
     {
@@ -315,8 +315,8 @@ void testGlesDenoiseBufferPooling() {
 }
 
 void testFilterBufferPoolBudgetAndGlesContextTrim() {
-    constexpr size_t kNineMiBFloats = 9 * 1024 * 1024 / sizeof(float); // 2,359,296 floats = 9 MiB
-    constexpr size_t kBudgetFloats = 16 * 1024 * 1024;                  // 64 MiB
+    constexpr size_t kNineMiBFloats = 9 * 1024 * 1024 / sizeof(float);
+    constexpr size_t kBudgetFloats = 16 * 1024 * 1024;
     {
         sony2fuji::FilterBufferPool pool(kBudgetFloats);
         size_t created = 0;
@@ -338,7 +338,6 @@ void testFilterBufferPoolBudgetAndGlesContextTrim() {
         checkPass(pool.idleFloats() == 24 * kNineMiBFloats,
               "dropping peak leases turns 216 MiB into idle pool entries before trim");
         {
-            // Pool-hit branch for a subsequent small 512x512 request must trim excess idle buffers too.
             auto small = pool.acquire(512 * 512, nullptr,
                 [&](size_t n, const float*) {
                     ++created;
@@ -350,21 +349,23 @@ void testFilterBufferPoolBudgetAndGlesContextTrim() {
             checkPass(created == 24 && pool.idleFloats() <= kBudgetFloats,
                   "FilterBufferPool acquire() hit trims idle pool entries to <= 64 MiB");
         }
+        const size_t idleBeforeTrim = pool.idleFloats();
         pool.trimIdleToBudget();
+        checkPass(pool.idleFloats() == idleBeforeTrim && pool.idleFloats() <= 24 * kNineMiBFloats,
+              "FilterBufferPool trimIdleToBudget() keeps idle within the recent 216 MiB call peak");
+        pool.releaseIdle();
         checkPass(pool.idleFloats() <= kBudgetFloats && pool.entryCount() <= 7,
-              "FilterBufferPool trimIdleToBudget() caps idle memory at <= 64 MiB after peak");
+              "FilterBufferPool releaseIdle() caps idle memory at <= 64 MiB after peak");
     }
 
     {
-        // Regression Case (a): mixed-size hit where bestIndex > 0 has > 64 MiB idle buffers ahead of it
-        // and an active inUse buffer right behind it; vector erase during trim must not alias inUse.
         constexpr size_t kOneMiBFloats = 1024 * 1024 / sizeof(float);
         sony2fuji::FilterBufferPool pool(kBudgetFloats);
 
         std::vector<sony2fuji::FilterBufferPtr> prefixLarge;
         prefixLarge.reserve(8);
         for (int i = 0; i < 8; ++i) {
-            prefixLarge.push_back(pool.acquire(kNineMiBFloats, nullptr, createMockBuffer, writeMockBuffer)); // 8 * 9 MiB = 72 MiB > 64 MiB
+            prefixLarge.push_back(pool.acquire(kNineMiBFloats, nullptr, createMockBuffer, writeMockBuffer));
         }
         std::vector<float> midInit(kOneMiBFloats, 1.25f);
         auto midSmall = pool.acquire(kOneMiBFloats, midInit.data(), createMockBuffer, writeMockBuffer);
@@ -387,7 +388,6 @@ void testFilterBufferPoolBudgetAndGlesContextTrim() {
                                 reusedMock.data[0] == 3.75f &&
                                 inFlightMock.data.size() == kNineMiBFloats &&
                                 inFlightMock.data[0] == 7.5f;
-        // Write through reused Lease after acquire() and ensure dropping reused leaves inFlight intact.
         reusedMock.data[123] = 9.25f;
         reused.reset();
         pool.trimIdleToBudget();
@@ -397,15 +397,13 @@ void testFilterBufferPoolBudgetAndGlesContextTrim() {
     }
 
     {
-        // Regression Case (b): mixed-size hit where bestIndex is at the tail after > 64 MiB idle buffers;
-        // vector erase during trim shifts the tail slot left and must not leave Lease pointing past end.
         constexpr size_t kOneMiBFloats = 1024 * 1024 / sizeof(float);
         sony2fuji::FilterBufferPool pool(kBudgetFloats);
 
         std::vector<sony2fuji::FilterBufferPtr> prefixLarge;
         prefixLarge.reserve(8);
         for (int i = 0; i < 8; ++i) {
-            prefixLarge.push_back(pool.acquire(kNineMiBFloats, nullptr, createMockBuffer, writeMockBuffer)); // 72 MiB > 64 MiB
+            prefixLarge.push_back(pool.acquire(kNineMiBFloats, nullptr, createMockBuffer, writeMockBuffer));
         }
         auto tailSmall = pool.acquire(kOneMiBFloats, nullptr, createMockBuffer, writeMockBuffer);
         const sony2fuji::FilterBuffer* tailRaw = &tailSmall->underlying();
@@ -445,10 +443,15 @@ void testFilterBufferPoolBudgetAndGlesContextTrim() {
                   "GLES pool-hit acquire(512x512) trims excess idle SSBOs while context is bound");
         }
         device->trimPool();
+        checkPass(rawlabtest::glesVmLiveBufferBytes() <= 216ULL * 1024 * 1024 + 4096,
+              "GLES device->trimPool() keeps idle SSBO memory within the recent 216 MiB call peak (got " +
+              std::to_string(rawlabtest::glesVmLiveBufferBytes()) + " bytes)");
+        device->releaseIdleBuffers();
         checkPass(rawlabtest::glesVmLiveBufferBytes() <= 64ULL * 1024 * 1024 + 4096,
-              "GLES device->trimPool() caps idle SSBO memory at <= 64 MiB (got " +
+              "GLES device->releaseIdleBuffers() caps idle SSBO memory at <= 64 MiB (got " +
               std::to_string(rawlabtest::glesVmLiveBufferBytes()) + " bytes)");
     }
+    const size_t createdBeforeRepeat = rawlabtest::glesVmStats().genBufferCalls;
     {
         auto scope = device->activate();
         std::vector<sony2fuji::FilterBufferPtr> peak;
@@ -458,12 +461,32 @@ void testFilterBufferPoolBudgetAndGlesContextTrim() {
         }
         peak.clear();
     }
-    checkPass(rawlabtest::glesVmLiveBufferBytes() <= 64ULL * 1024 * 1024 + 4096,
-          "GLES FilterContext Binding destructor trims idle SSBOs to <= 64 MiB on exit");
+    {
+        auto scope = device->activate();
+        std::vector<sony2fuji::FilterBufferPtr> peak;
+        peak.reserve(24);
+        const size_t createdBefore = rawlabtest::glesVmStats().genBufferCalls;
+        for (int i = 0; i < 24; ++i) {
+            peak.push_back(device->allocate(kNineMiBFloats));
+        }
+        checkPass(rawlabtest::glesVmStats().genBufferCalls == createdBefore,
+              "GLES repeated 24x9 MiB call reuses the SSBOs retained by the previous call");
+        peak.clear();
+    }
+    checkPass(rawlabtest::glesVmStats().genBufferCalls > createdBeforeRepeat &&
+                  rawlabtest::glesVmLiveBufferBytes() <= 216ULL * 1024 * 1024 + 4096,
+          "GLES FilterContext Binding destructor keeps idle SSBOs within the recent call peak on exit");
+    {
+        sony2fuji::FilterExecutionContext renderContext;
+        renderContext.device = std::move(device);
+        sony2fuji::releaseIdleFilterBuffers(renderContext);
+        checkPass(rawlabtest::glesVmLiveBufferBytes() <= 64ULL * 1024 * 1024 + 4096,
+              "releaseIdleFilterBuffers() trims idle SSBOs to <= 64 MiB at render end");
+        device = std::move(renderContext.device);
+    }
     checkPass(rawlabtest::glesVmStats().deleteBuffersWithoutContextCalls == 0,
           "GLES pool glDeleteBuffers only runs while EGL context is active");
     {
-        // Mixed-size tail hit on real GLES FilterDevice within single activate() scope.
         constexpr size_t kOneMiBFloats = 1024 * 1024 / sizeof(float);
         auto mixedDevice = sony2fuji::createGlesFilterDevice();
         checkPass(mixedDevice != nullptr, "createGlesFilterDevice succeeds for mixed-size tail probe");
@@ -489,7 +512,284 @@ void testFilterBufferPoolBudgetAndGlesContextTrim() {
 #endif
 }
 
-} // namespace
+class PooledCountingDevice final : public sony2fuji::FilterDevice {
+public:
+    size_t created = 0;
+    size_t createdFloats = 0;
+
+    std::unique_ptr<sony2fuji::FilterContext> activate() override { return std::make_unique<MockContext>(); }
+    sony2fuji::FilterBufferPtr allocate(size_t count, const float* input = nullptr) override {
+        return pool_.acquire(count, input,
+            [this](size_t n, const float*) -> sony2fuji::FilterBufferPtr {
+                ++created;
+                createdFloats += n;
+                return std::make_unique<sony2fuji::FilterBuffer>();
+            },
+            [](sony2fuji::FilterBuffer&, size_t, const float*) {});
+    }
+    void write(sony2fuji::FilterBuffer&, size_t, const float*) override {}
+    void dispatch(sony2fuji::FilterParams, sony2fuji::FilterBuffer&, sony2fuji::FilterBuffer*,
+                  sony2fuji::FilterBuffer&, sony2fuji::FilterBuffer*) override {}
+    void read(sony2fuji::FilterBuffer&, size_t, float*) override {}
+    void trimPool() override { pool_.trimIdleToBudget(); }
+    void releaseIdleBuffers() override { pool_.releaseIdle(); }
+    size_t idleFloats() const { return pool_.idleFloats(); }
+    std::string createdText() const {
+        return std::to_string(created) + " buffers, " +
+            std::to_string(createdFloats * sizeof(float) / (1024 * 1024)) + " MiB";
+    }
+
+private:
+    sony2fuji::FilterBufferPool pool_;
+};
+
+constexpr int kG9Width = 11552, kG9Height = 8672;
+constexpr size_t kFixedIdleFloats = 16 * 1024 * 1024;
+
+template <class Call>
+void pooledCall(PooledCountingDevice& device, Call&& call) {
+    auto scope = device.activate();
+    call();
+    device.trimPool();
+}
+
+void testChromaGuidedTileSequenceReusesPooledBuffers() {
+    namespace tiling = sony2fuji::denoise_tiling;
+    constexpr int rows = tiling::kChromaRowsPerBand, bandHalo = tiling::kChromaBandHalo;
+    constexpr int tile = tiling::kChromaGuidedTile, tileHalo = tiling::kChromaGuidedHalo;
+    const size_t maxPixels = size_t(tile + 2 * tileHalo) * (rows + 2 * bandHalo);
+    std::vector<float> guide(maxPixels * 3, 0.5f), source(maxPixels * 2, 0.f), output(maxPixels * 2, 0.f);
+    PooledCountingDevice device;
+    size_t calls = 0;
+    bool allOk = true;
+    for (int y = 0; y < kG9Height; y += rows) {
+        const int end = std::min(kG9Height, y + rows);
+        const int bandRows = std::min(kG9Height, end + bandHalo) - std::max(0, y - bandHalo);
+        for (int x = 0; x < kG9Width; x += tile) {
+            const int left = std::max(0, x - tileHalo);
+            const int cols = std::min(kG9Width, x + tile + tileHalo) - left;
+            pooledCall(device, [&] {
+                allOk = sony2fuji::computeGuidedFilter(device, guide.data(), source.data(), cols, bandRows, 8, 0.05f,
+                                                       output.data()) && allOk;
+            });
+            ++calls;
+        }
+    }
+    checkPass(allOk && calls == 1088, "G9M2 chroma guided replay runs 1088 tile calls (got " +
+              std::to_string(calls) + ")");
+    checkPass(device.created <= 16,
+              "FilterBufferPool reuses guided filter buffers across chroma bands (created " + device.createdText() + ")");
+}
+
+struct SwtPlane {
+    int width;
+    int height;
+    int depth;
+    size_t count() const { return size_t(width) * size_t(height); }
+};
+
+std::vector<SwtPlane> legacyCoarseSwtPlanes(int width, int height) {
+    namespace tiling = sony2fuji::denoise_tiling;
+    std::vector<SwtPlane> planes;
+    const int center = tiling::kSwtCoarseTile;
+    for (int y = 0; y < height; y += center) {
+        for (int x = 0; x < width; x += center) {
+            const int w = std::min(center, width - x), h = std::min(center, height - y);
+            for (int c = 0; c < 3; ++c) {
+                const bool coarse = c != 0;
+                const int halo = coarse ? tiling::kSwtCoarseHalo : tiling::kSwtHalo;
+                const int depth = coarse ? tiling::kSwtCoarseLevels : tiling::kSwtLevels;
+                planes.push_back({tiling::waveletTileExtent(w, halo, 1 << depth),
+                                  tiling::waveletTileExtent(h, halo, 1 << depth), depth});
+            }
+        }
+    }
+    return planes;
+}
+
+void testLegacyWaveletComputeSequenceReusesPooledBuffers() {
+    const auto planes = legacyCoarseSwtPlanes(kG9Width, kG9Height);
+    size_t maxCount = 0;
+    for (const auto& plane : planes) maxCount = std::max(maxCount, plane.count());
+    std::vector<float> input(maxCount, 0.25f), output(maxCount, 0.f);
+    PooledCountingDevice device;
+    bool allOk = true;
+    for (const auto& plane : planes) {
+        sony2fuji::WaveletFilterSettings settings;
+        settings.depth = plane.depth;
+        settings.processingVersion = sony2fuji::ProcessingVersion::Legacy;
+        std::fill(std::begin(settings.sigma), std::end(settings.sigma), 1.f);
+        std::fill(std::begin(settings.thresholdScale), std::end(settings.thresholdScale), 1.f);
+        pooledCall(device, [&] {
+            allOk = sony2fuji::computeWaveletFilter(device, input.data(), plane.width, plane.height, settings,
+                                                    output.data()) && allOk;
+        });
+    }
+    checkPass(allOk && planes.size() == 324, "G9M2 Legacy coarse wavelet replay runs 324 plane calls (got " +
+              std::to_string(planes.size()) + ")");
+    checkPass(device.created <= 48,
+              "FilterBufferPool keeps the D3D11/GLES Legacy wavelet working set across tiles (created " +
+              device.createdText() + ")");
+    const size_t retained = device.idleFloats();
+    {
+        auto scope = device.activate();
+        device.releaseIdleBuffers();
+    }
+    checkPass(retained > kFixedIdleFloats && device.idleFloats() <= kFixedIdleFloats,
+              "releaseIdleBuffers() returns the retained wavelet working set (" +
+              std::to_string(retained * sizeof(float) / (1024 * 1024)) + " MiB) to the 64 MiB idle budget");
+}
+
+void testLegacyWaveletMetalSequenceReusesPooledBuffers() {
+    PooledCountingDevice device;
+    for (const auto& plane : legacyCoarseSwtPlanes(kG9Width, kG9Height)) {
+        pooledCall(device, [&] {
+            const size_t count = plane.count();
+            auto source = device.allocate(count), low = device.allocate(count), high = device.allocate(count);
+            auto energy = device.allocate(count), bands = device.allocate(count * size_t(1 + 3 * plane.depth));
+        });
+    }
+    checkPass(device.created <= 12,
+              "FilterBufferPool keeps the Metal Legacy wavelet working set across tiles (created " +
+              device.createdText() + ")");
+}
+
+void testFilterBufferPoolRetentionDecays() {
+    PooledCountingDevice device;
+    constexpr size_t kNineMiBFloats = 9 * 1024 * 1024 / sizeof(float);
+    pooledCall(device, [&] {
+        std::vector<sony2fuji::FilterBufferPtr> held;
+        for (int i = 0; i < 24; ++i) held.push_back(device.allocate(kNineMiBFloats));
+    });
+    const size_t afterPeak = device.idleFloats();
+    for (size_t i = 0; i < sony2fuji::FilterBufferPool::kRecentCalls; ++i) {
+        pooledCall(device, [&] { auto small = device.allocate(1024); });
+    }
+    checkPass(afterPeak == 24 * kNineMiBFloats && device.idleFloats() <= kFixedIdleFloats,
+              "FilterBufferPool keeps a 216 MiB working set for the next call, then decays to <= 64 MiB idle after " +
+              std::to_string(sony2fuji::FilterBufferPool::kRecentCalls) + " small calls");
+}
+
+void testFilterBufferPoolConcurrentAcquireReleaseAndTrim() {
+    constexpr size_t kBudgetFloats = 8192;
+    constexpr size_t kSizes[] = {256, 1024, 2048, 4096};
+    sony2fuji::FilterBufferPool pool(kBudgetFloats);
+
+    constexpr int kWorkers = 4;
+    constexpr int kIterations = 120;
+    std::atomic<int> ready{0};
+    std::atomic<bool> go{false};
+    std::atomic<bool> done{false};
+    std::atomic<size_t> payloadMismatches{0};
+
+    std::vector<std::thread> workers;
+    workers.reserve(kWorkers);
+    for (int w = 0; w < kWorkers; ++w) {
+        workers.emplace_back([&, w] {
+            ready.fetch_add(1, std::memory_order_acq_rel);
+            while (!go.load(std::memory_order_acquire)) std::this_thread::yield();
+            for (int iter = 0; iter < kIterations; ++iter) {
+                const bool earlyReturn = (iter % 5 == 0);
+                std::vector<sony2fuji::FilterBufferPtr> held;
+                std::vector<std::pair<size_t, float>> expected;
+                const int count = earlyReturn ? 2 : 4;
+                held.reserve(static_cast<size_t>(count));
+                expected.reserve(static_cast<size_t>(count));
+                for (int k = 0; k < count; ++k) {
+                    const size_t n = kSizes[size_t(w + iter + k) % 4];
+                    const float marker = static_cast<float>(w * 10000 + iter * 10 + k + 1);
+                    std::vector<float> init(n, marker);
+                    auto lease = pool.acquire(n, init.data(), createMockBuffer, writeMockBuffer);
+                    if (!lease) {
+                        payloadMismatches.fetch_add(1, std::memory_order_relaxed);
+                        continue;
+                    }
+                    held.push_back(std::move(lease));
+                    expected.push_back({n, marker});
+                }
+                std::this_thread::yield();
+                for (size_t k = 0; k < held.size(); ++k) {
+                    const auto& mock = static_cast<const MockBuffer&>(held[k]->underlying());
+                    if (mock.data.size() < expected[k].first ||
+                        mock.data[0] != expected[k].second ||
+                        mock.data[expected[k].first - 1] != expected[k].second) {
+                        payloadMismatches.fetch_add(1, std::memory_order_relaxed);
+                    }
+                }
+                held.clear();
+                if (!earlyReturn) pool.trimIdleToBudget();
+            }
+        });
+    }
+
+    std::thread releaser([&] {
+        while (!go.load(std::memory_order_acquire)) std::this_thread::yield();
+        while (!done.load(std::memory_order_acquire)) {
+            pool.releaseIdle();
+            (void)pool.idleFloats();
+            (void)pool.idleBudgetFloats();
+            (void)pool.entryCount();
+            std::this_thread::yield();
+        }
+    });
+
+    while (ready.load(std::memory_order_acquire) < kWorkers) std::this_thread::yield();
+    go.store(true, std::memory_order_release);
+    for (auto& t : workers) t.join();
+    done.store(true, std::memory_order_release);
+    releaser.join();
+
+    pool.releaseIdle();
+    const bool idleBounded = pool.idleFloats() <= kBudgetFloats;
+
+    sony2fuji::FilterBufferPtr outlived;
+    {
+        sony2fuji::FilterBufferPool ephemeral(1024);
+        std::vector<float> init(128, 3.5f);
+        outlived = ephemeral.acquire(128, init.data(), createMockBuffer, writeMockBuffer);
+    }
+    const bool outlivedIntact = outlived &&
+        static_cast<const MockBuffer&>(outlived->underlying()).data.size() == 128 &&
+        static_cast<const MockBuffer&>(outlived->underlying()).data[0] == 3.5f;
+    outlived.reset();
+
+    sony2fuji::FilterBufferPool failingPool(1024);
+    auto failedLease = failingPool.acquire(
+        64, nullptr,
+        [](size_t, const float*) -> sony2fuji::FilterBufferPtr { return nullptr; },
+        writeMockBuffer);
+    const bool nullCreateClean = !failedLease && failingPool.entryCount() == 0 && failingPool.idleFloats() == 0;
+
+    checkPass(payloadMismatches.load() == 0 && idleBounded && outlivedIntact && nullCreateClean,
+              "FilterBufferPool concurrent acquire/release/trim/releaseIdle is race-free and isolated (mismatches=" +
+              std::to_string(payloadMismatches.load()) + ")");
+}
+
+void testFilterRenderRegistryAcrossThreads() {
+    sony2fuji::beginFilterRender();
+    const bool ownOnly = !sony2fuji::otherFilterRendersActive();
+    std::promise<bool> otherSawMain;
+    std::promise<void> otherStarted, mainChecked;
+    std::promise<bool> otherEndedLast;
+    std::thread other([&] {
+        otherSawMain.set_value(sony2fuji::otherFilterRendersActive());
+        sony2fuji::beginFilterRender();
+        otherStarted.set_value();
+        mainChecked.get_future().wait();
+        otherEndedLast.set_value(sony2fuji::endFilterRender());
+    });
+    otherStarted.get_future().wait();
+    const bool mainSawOther = sony2fuji::otherFilterRendersActive();
+    mainChecked.set_value();
+    const bool otherLast = otherEndedLast.get_future().get();
+    other.join();
+    const bool aloneAgain = !sony2fuji::otherFilterRendersActive();
+    const bool mainLast = sony2fuji::endFilterRender();
+    checkPass(ownOnly && otherSawMain.get_future().get() && mainSawOther && !otherLast && aloneAgain && mainLast,
+              "Filter render registry: own render is not 'other', a concurrent render is, and only the last end clears it");
+}
+
+}
 
 int main() {
     {
@@ -507,10 +807,16 @@ int main() {
         retry.failed(now);
         checkPass(retry.ready(now + std::chrono::milliseconds(100)), "Successful work resets the failure streak");
     }
+    testFilterBufferPoolConcurrentAcquireReleaseAndTrim();
     testImageFilterBandAndScratchReuse();
     testDetailFilterCopiesAndAtomicity();
     testGlesDenoiseBufferPooling();
     testFilterBufferPoolBudgetAndGlesContextTrim();
+    testChromaGuidedTileSequenceReusesPooledBuffers();
+    testLegacyWaveletComputeSequenceReusesPooledBuffers();
+    testLegacyWaveletMetalSequenceReusesPooledBuffers();
+    testFilterBufferPoolRetentionDecays();
+    testFilterRenderRegistryAcrossThreads();
     if (rawlab::test::failureCount() != 0) {
         std::cerr << rawlab::test::failureCount() << " checkPass(s) failed\n";
         return 1;

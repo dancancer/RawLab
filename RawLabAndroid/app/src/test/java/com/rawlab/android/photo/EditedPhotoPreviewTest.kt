@@ -96,11 +96,11 @@ class EditedPhotoPreviewTest {
             cache.write(keyA, jpegBytes(1))
             cache.write(keyB, jpegBytes(2))
             assertEquals(1, listCalls)
-            assertArrayEquals(jpegBytes(1), cache.read(keyA)) // touch keyA -> keyB becomes LRU
+            assertArrayEquals(jpegBytes(1), cache.read(keyA))
             assertEquals(1, readCalls)
-            assertNull(cache.read(keyC)) // miss should not stat/read disk
+            assertNull(cache.read(keyC))
             assertEquals(1, readCalls)
-            cache.write(keyC, jpegBytes(3)) // evicts keyB without re-listing directory
+            cache.write(keyC, jpegBytes(3))
             assertEquals(1, listCalls)
             assertNotNull(cache.read(keyA))
             assertNull(cache.read(keyB))
@@ -134,13 +134,13 @@ class EditedPhotoPreviewTest {
             val editor = EditedPhotoPreviewCache.shared(root, maximumEntries = 2, maximumBytes = 1024, fileSystem = fakeFs)
             val album = EditedPhotoPreviewCache.shared(root, maximumEntries = 2, maximumBytes = 1024, fileSystem = fakeFs)
             assertSame(editor, album)
-            album.read(keyC) // 界面实例先建立索引（此刻目录为空）；编辑器实例之后的写入不能对其永久失明
+            album.read(keyC)
             assertEquals(1, listCalls)
             editor.write(keyA, jpegBytes(1))
-            assertArrayEquals(jpegBytes(1), album.read(keyA)) // A 写 B 读命中，只读盘一次，不触发重渲
+            assertArrayEquals(jpegBytes(1), album.read(keyA))
             assertEquals(1, readCalls)
             editor.write(keyB, jpegBytes(2))
-            album.write(keyC, jpegBytes(3)) // 共享索引执行预算：3 条只留 2 条，不会各实例一套上限（磁盘文件不翻倍）
+            album.write(keyC, jpegBytes(3))
             assertEquals(2, storage.size)
             assertNull(album.read(keyA))
             assertNotNull(editor.read(keyC))
@@ -163,12 +163,11 @@ class EditedPhotoPreviewTest {
             val key = EditedPhotoPreviewKey.create("source-a", settings, "look-a")
             val fileName = "$key.preview"
             val cache = EditedPhotoPreviewCache.shared(root, fileSystem = fakeFs)
-            // 断电半写：SOI 头与部分扫描线已落盘，尾部扫描线与 EOI 缺失（BitmapFactory 会按 kIncompleteInput 返回非空残图）
             storage[fileName] = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x11, 0x22, 0xFF.toByte(), 0xDA.toByte(), 0x33)
-            assertNull(cache.read(key)) // SOI/EOI 不齐判未命中，残图不得当作缓存命中返回
-            assertNull(storage[fileName]) // 坏条目已删除，为重渲的原子覆盖让位
-            cache.write(key, jpegBytes(9)) // 重渲完成后原子覆盖
-            assertArrayEquals(jpegBytes(9), cache.read(key)) // 再次读取为完整图
+            assertNull(cache.read(key))
+            assertNull(storage[fileName])
+            cache.write(key, jpegBytes(9))
+            assertArrayEquals(jpegBytes(9), cache.read(key))
         } finally { root.deleteRecursively() }
     }
     @Test fun successfulSaveAndResetNotifyAllStoreInstances() = runBlocking {
@@ -248,7 +247,6 @@ class EditedPhotoPreviewTest {
             assertEquals(listOf(EditedPhotoPreviewKey.EDGE), previewEdges)
             assertSame(result.pair.result, result.pair.neutral)
 
-            // Editor path (default includeNeutral = true) still renders the 1600px neutral reference + transformed neutral.
             previewEdges.clear()
             renderer.perform(Work.Preview(photo, edits, false, NativeProcessor.AUTO, edge = EditedPhotoPreviewKey.EDGE), RenderCancellation())
             assertTrue("Editor preview must render 1600px neutral reference", neutralPreviewCalls >= 1 && 1600 in previewEdges)
@@ -326,7 +324,6 @@ class EditedPhotoPreviewTest {
             assertEquals(1, resultHdrRenderCalls)
             assertNull(result.pair.hdr)
 
-            // Editor path (includeNeutral = true) renders the neutral HDR reference too.
             renderer.perform(Work.Preview(photo, edits, false, NativeProcessor.AUTO, edge = EditedPhotoPreviewKey.EDGE), RenderCancellation())
             assertEquals(1, neutralHdrRenderCalls)
             assertEquals(2, resultHdrRenderCalls)

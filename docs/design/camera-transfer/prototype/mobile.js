@@ -1,4 +1,3 @@
-// 原型状态完全位于内存中，不发起相机请求或保存凭据。
 const mobileIcons = {
   camera: 'M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
   back: 'm14 5-7 7 7 7',
@@ -308,7 +307,6 @@ class MobileCameraDemo {
     const next=this.state.queue.find(q=>q.status==='pending');
     if(next){next.status='running';return;}
     this.state.phase='complete';clearInterval(this.timer);
-    // 只有用户停留在任务页时显示结果；在编辑器中不抢占正在看的照片。
     if(this.state.screen==='transfer')this.state.screen='result';
   }
   handoff() {

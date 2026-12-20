@@ -1,0 +1,42 @@
+#pragma once
+#include "backends/ai/ai_errors.h"
+#include "backends/ai/ai_diagnostics.h"
+
+#include <memory>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace sony2fuji::ai {
+
+enum class Backend { Cpu = 0, CoreML = 1, Auto = 2, DirectML = 3 };
+enum class GraphKind { Raw, ISP, RGB, BlindRGB, AnselCoarseBayer, AnselCoarseXTrans, AnselFine };
+struct GraphSignature {
+    std::vector<std::string> inputNames;
+    std::string outputName;
+    std::vector<std::vector<int64_t>> inputShapes;
+    std::vector<int64_t> outputShape;
+};
+GraphSignature graphSignature(GraphKind kind, int tileSize);
+
+class OnnxGraph {
+public:
+    static constexpr int kRingSlots = 4;
+
+    OnnxGraph(const std::string& path, GraphKind kind, int tileSize, Backend backend = Backend::Cpu, AIExecution execution = {});
+    ~OnnxGraph();
+    OnnxGraph(const OnnxGraph&) = delete;
+    OnnxGraph& operator=(const OnnxGraph&) = delete;
+    std::vector<float> run(const std::vector<std::vector<float>>& inputs);
+    float* inputSlotData(int slot, size_t inputIndex);
+    const float* runSlot(int slot, const std::vector<const float*>& externalInputs = {});
+    void runInto(const std::vector<const float*>& externalInputs, float* output, int slot = 0);
+    size_t outputElementCount() const noexcept;
+    std::string backend() const;
+    static std::string runtimeVersion();
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+}

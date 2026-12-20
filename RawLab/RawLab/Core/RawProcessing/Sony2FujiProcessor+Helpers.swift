@@ -499,9 +499,6 @@ extension Sony2FujiProcessor {
         request.brightness = 1
         request.contrast = Float(settings.contrast)
         request.saturation = Float(settings.saturation)
-        // Camera WB keeps baseline 6500/0 on the base request for both RAW
-        // (camera gains) and SDR display input (relative WB comes from
-        // applySessionParams / rasterRelativeWbActive_).
         let neutralCameraWB = request.wb_mode == SONY2FUJI_WB_CAMERA &&
             (inputType == SONY2FUJI_INPUT_RAW || displayInput)
         request.temperature = neutralCameraWB
@@ -655,7 +652,6 @@ extension Sony2FujiProcessor {
             released.data = pointer
             sony2fuji_release_buffer(&released)
         })
-        // 保留调用方 defer 的错误路径清理；成功后只由 Data 释放原生内存。
         buffer = sony2fuji_buffer()
         return Buffer(
             data: data,

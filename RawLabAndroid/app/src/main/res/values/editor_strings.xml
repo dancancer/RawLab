@@ -380,7 +380,8 @@
     <string name="hdr_histogram">"HDR Luminance Histogram"</string>
     <string name="hdr_jpeg">"HDR JPEG"</string>
     <string name="hdr_jpeg_description">"Display P3 SDR base + HDR gain map · ISO / XMP"</string>
-    <string name="hdr_memory">"Not enough memory to process this HDR photo at full resolution. Close other photos and try again."</string>
+    <string name="hdr_memory">"Not enough memory for this HDR operation. Try exporting as SDR or using a smaller size."</string>
+    <string name="hdr_memory_shortfall">"Not enough memory for this HDR operation (needs %1$s, %2$s available). Try exporting as SDR or using a smaller size."</string>
     <string name="hdr_not_hdr">"This photo has no editable HDR gain map."</string>
     <string name="hdr_output_failed">"Cannot write the HDR export. Check free space and destination permissions."</string>
     <string name="hdr_peak_limit">"HDR Luminance Limit"</string>

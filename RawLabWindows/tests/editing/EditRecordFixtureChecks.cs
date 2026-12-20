@@ -2,8 +2,6 @@ using RawLab.Windows;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-// P2-01 (S1): Windows 消费共享持久化编辑记录 fixture `Shared/fixtures/edit-records-v1.json`。
-// 登记当前真行为差异前以代码实况逐条核验；不静默修改实现或压低 fixture 期望以迎合现实现状。
 internal static class EditRecordFixtureChecks
 {
     private sealed record EditRecordDivergence(string LedgerId, string Reason, string? ExpectedObservedSubstring = null);
@@ -11,8 +9,6 @@ internal static class EditRecordFixtureChecks
     private sealed class HarnessSetupException(string message) : Exception(message);
     private enum EvalCatchScope { ExpectationOnly, ExpectationOrPersistenceRejection }
 
-    // 棘轮上限只减不增；新增任何分歧、空理由、陈旧条目、观测摘要漂移或突破上限均必红。
-    // 全量 roundtrip/X1/compat/boundary 已收口一致，未知扩展分歧为 0。
     private const int MaxKnownEditRecordDivergences = 0;
 
     private static readonly IReadOnlyDictionary<string, EditRecordDivergence> KnownEditRecordDivergences =
@@ -96,7 +92,6 @@ internal static class EditRecordFixtureChecks
                 }
             }
 
-            // 1. Roundtrip records (setup/save before eval; reload/verify inside eval)
             foreach (var rec in roundtripList)
             {
                 var id = rec.GetProperty("id").GetString()!;
@@ -129,7 +124,6 @@ internal static class EditRecordFixtureChecks
                 });
             }
 
-            // 2. X1 read-side Two-Tier unknown field scenarios
             foreach (var sc in root.GetProperty("unknown_field_scenarios").EnumerateArray())
             {
                 var id = sc.GetProperty("id").GetString()!;
@@ -214,7 +208,6 @@ internal static class EditRecordFixtureChecks
                 });
             }
 
-            // 3. Cross-version compatibility scenarios
             foreach (var sc in root.GetProperty("compatibility_scenarios").EnumerateArray())
             {
                 var id = sc.GetProperty("id").GetString()!;
@@ -479,7 +472,6 @@ internal static class EditRecordFixtureChecks
                 }
             }
 
-            // 4. Boundary rejection scenarios
             foreach (var sc in root.GetProperty("boundary_scenarios").EnumerateArray())
             {
                 var id = sc.GetProperty("id").GetString()!;
@@ -1408,7 +1400,6 @@ internal static class EditRecordFixtureChecks
                 if (hdrCheck.TryGetProperty("hdr.relative_temperature", out var hrt)) Expect(Approx(hdr.Temperature, hrt.GetDouble()), "hdr.temp");
                 if (hdrCheck.TryGetProperty("hdr.relative_tint", out var hrtn)) Expect(Approx(hdr.Tint, hrtn.GetDouble()), "hdr.tint");
 
-                // HDR Tone block
                 if (hdrCheck.TryGetProperty("light.s_curve", out var hsc)) Expect(Approx(hdr.ToneSettings.CurveStrength / 100.0, hsc.GetDouble()), "hdr.s_curve");
                 if (hdrCheck.TryGetProperty("tone.black_point", out var hbp)) Expect(Approx(hdr.ToneSettings.BlackPoint, hbp.GetDouble()), "hdr.black_point");
                 if (hdrCheck.TryGetProperty("tone.white_point", out var hwp)) Expect(Approx(hdr.ToneSettings.WhitePoint, hwp.GetDouble()), "hdr.white_point");
@@ -1418,7 +1409,6 @@ internal static class EditRecordFixtureChecks
                 if (hdrCheck.TryGetProperty("light.curve.parametric", out var hpm))
                     Expect(hdr.ToneSettings.Curve.Parametric == ParseParametric(hpm), "hdr.curve.parametric");
 
-                // HDR Color block
                 if (hdrCheck.TryGetProperty("color.vibrance", out var hvib)) Expect(Approx(hdr.ColorSettings.Vibrance, hvib.GetDouble()), "hdr.vibrance");
                 for (var idx = 0; idx < HslChannels.Length; idx++)
                 {
@@ -1448,13 +1438,11 @@ internal static class EditRecordFixtureChecks
                 if (hdrCheck.TryGetProperty("color.grading.balance", out var hcgba))
                     Expect(Approx(hdr.ColorSettings.Grading.Balance, hcgba.GetDouble()), "hdr.grading.balance");
 
-                // HDR Rendition block
                 if (hdrCheck.TryGetProperty("hdr.peak_limit_ev", out var hpk)) Expect(Approx(hdr.RenditionSettings.PeakLimitEV, hpk.GetDouble()), "hdr.peakLimit");
                 if (hdrCheck.TryGetProperty("hdr.sdr_exposure_ev", out var hse)) Expect(Approx(hdr.RenditionSettings.SdrExposureEV, hse.GetDouble()), "hdr.sdrExp");
                 if (hdrCheck.TryGetProperty("hdr.sdr_contrast", out var hsct)) Expect(Approx(hdr.RenditionSettings.SdrContrast, hsct.GetDouble()), "hdr.sdrContrast");
                 if (hdrCheck.TryGetProperty("hdr.sdr_saturation", out var hssat)) Expect(Approx(hdr.RenditionSettings.SdrSaturation, hssat.GetDouble()), "hdr.sdrSat");
 
-                // HDR Effects block
                 if (hdrCheck.TryGetProperty("effects.vignette.amount", out var hva)) Expect(Approx(hdr.EffectSettings.VignetteAmount, hva.GetDouble()), "hdr.vignette.amount");
                 if (hdrCheck.TryGetProperty("effects.vignette.midpoint", out var hvm)) Expect(Approx(hdr.EffectSettings.VignetteMidpoint, hvm.GetDouble()), "hdr.vignette.midpoint");
                 if (hdrCheck.TryGetProperty("effects.vignette.roundness", out var hvr)) Expect(Approx(hdr.EffectSettings.VignetteRoundness, hvr.GetDouble()), "hdr.vignette.roundness");
@@ -1464,13 +1452,11 @@ internal static class EditRecordFixtureChecks
                 if (hdrCheck.TryGetProperty("effects.grain.size", out var hgs)) Expect(Approx(hdr.EffectSettings.GrainSize, hgs.GetDouble()), "hdr.grain.size");
                 if (hdrCheck.TryGetProperty("effects.grain.roughness", out var hgr)) Expect(Approx(hdr.EffectSettings.GrainRoughness, hgr.GetDouble()), "hdr.grain.roughness");
 
-                // HDR Detail block
                 if (hdrCheck.TryGetProperty("effects.clarity", out var hcl)) Expect(Approx(hdr.DetailSettings.Clarity * 100.0, hcl.GetDouble()), "hdr.clarity");
                 if (hdrCheck.TryGetProperty("effects.dehaze", out var hdh)) Expect(Approx(hdr.DetailSettings.Dehaze * 100.0, hdh.GetDouble()), "hdr.dehaze");
                 if (hdrCheck.TryGetProperty("detail.sharpening", out var hdsh)) Expect(Approx(hdr.DetailSettings.Sharpening, hdsh.GetDouble()), "hdr.sharpening");
                 if (hdrCheck.TryGetProperty("detail.denoise.post_rgb", out var hpr)) Expect(Approx(hdr.DetailSettings.Denoise, hpr.GetDouble()), "hdr.denoise");
 
-                // HDR Look block
                 if (hdrCheck.TryGetProperty("hdr.look", out var hlk) && hlk.ValueKind == JsonValueKind.Object)
                 {
                     Expect(hdr.LookSettings.Sha256 == hlk.GetProperty("sha256").GetString() &&
@@ -1478,7 +1464,6 @@ internal static class EditRecordFixtureChecks
                            Approx(hdr.LookSettings.Strength, hlk.GetProperty("strength").GetDouble()), "hdr.look");
                 }
 
-                // HDR CameraDevelopment block
                 if (hdrCheck.TryGetProperty("hdr.camera_development", out var hcam) && hcam.ValueKind == JsonValueKind.Object)
                 {
                     Expect((hdr.CameraSettings.CustomWhiteBalance ? "temperature" : "as_shot") == hcam.GetProperty("white_balance_mode").GetString(), "hdr.cam.wb");
@@ -1502,7 +1487,6 @@ internal static class EditRecordFixtureChecks
                     }
                 }
 
-                // HDR Geometry block
                 if (hdrCheck.TryGetProperty("geometry.crop.x", out var hgx)) Expect(Approx(hdr.Geometry.CropX, hgx.GetDouble()), "hdr.cropX");
                 if (hdrCheck.TryGetProperty("geometry.crop.y", out var hgy)) Expect(Approx(hdr.Geometry.CropY, hgy.GetDouble()), "hdr.cropY");
                 if (hdrCheck.TryGetProperty("geometry.crop.width", out var hgw)) Expect(Approx(hdr.Geometry.CropWidth, hgw.GetDouble()), "hdr.cropW");

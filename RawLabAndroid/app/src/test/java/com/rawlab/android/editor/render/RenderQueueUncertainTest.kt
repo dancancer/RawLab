@@ -9,9 +9,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class RenderQueueUncertainTest {
-    // Q12/D-07 残留（#309 再次复核第 4 条）：单张导出已过提交点、核心返回发布不确定
-    // （文件可能已落盘）时，cancelExport() 令代次失效不得把它按取消吞掉——消费方必须收到并上屏，
-    // 用户才知道需要去导出目标核对并保留清理入口（不确定 ≠ 取消）。
     @Test fun invalidatedPublicationUncertainFailureIsPublishedNotSwallowed() {
         val started = CountDownLatch(1)
         val resume = CountDownLatch(1)
@@ -30,18 +27,17 @@ class RenderQueueUncertainTest {
         try {
             queue.submit(1)
             assertTrue(started.await(5, TimeUnit.SECONDS))
-            queue.invalidate() // cancelExport() 使代次失效
+            queue.invalidate()
             resume.countDown()
             queue.performAfterPending { drained.countDown() }
             assertTrue(drained.await(5, TimeUnit.SECONDS))
             val result = publishedResults.single()
             val error = assertThrows(BatchPublicationUncertain::class.java) { result.getOrThrow() }
             assertEquals("publication uncertain", error.message)
-            assertEquals(listOf(1L), publishedRevisions.toList()) // 以失效的旧代次上抛，由消费方决定上屏
+            assertEquals(listOf(1L), publishedRevisions.toList())
         } finally { resume.countDown(); queue.close() }
     }
 
-    // 反向保险：代次失效只吞「取消类」结果；取消类不得因上面的修复而开始上抛。
     @Test fun invalidatedCancellationFailuresRemainSwallowed() {
         val startedFirst = CountDownLatch(1); val resumeFirst = CountDownLatch(1)
         val startedSecond = CountDownLatch(1); val resumeSecond = CountDownLatch(1)

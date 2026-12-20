@@ -1,6 +1,6 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
-#include "core/scopes.h"
+#include "domain/color/scopes.h"
 #include "ffi/sony2fuji_c_internal.h"
 
 #include <algorithm>
@@ -97,7 +97,7 @@ bool validOutBufferNoOverlap(
     return true;
 }
 
-} // namespace
+}
 
 extern "C" {
 
@@ -236,4 +236,70 @@ sony2fuji_status sony2fuji_scopes_project_rgb(
     }
 }
 
-} // extern "C"
+sony2fuji_status sony2fuji_scopes_render_trace(
+    sony2fuji_scope_trace_kind kind,
+    sony2fuji_scope_trace_pixel_format pixel_format,
+    uint32_t width,
+    uint32_t height,
+    const float* plane0,
+    const float* plane1,
+    const float* plane2,
+    uint8_t* out_pixels,
+    size_t out_size_bytes
+) {
+    if (pixel_format != SONY2FUJI_SCOPE_TRACE_PIXEL_RGBA8 &&
+        pixel_format != SONY2FUJI_SCOPE_TRACE_PIXEL_PBGRA8) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    if (width == 0 || width > sony2fuji::kScopesMaxDimension ||
+        height == 0 || height > sony2fuji::kScopesMaxDimension ||
+        !plane0 || !out_pixels) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+
+    size_t requiredBytes = 0;
+    if (kind == SONY2FUJI_SCOPE_TRACE_LUMA_WAVEFORM) {
+        if (plane1 != nullptr || plane2 != nullptr) {
+            return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+        }
+        requiredBytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
+    } else if (kind == SONY2FUJI_SCOPE_TRACE_RGB_PARADE) {
+        if (!plane1 || !plane2) {
+            return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+        }
+        requiredBytes = static_cast<size_t>(width) * 3u * static_cast<size_t>(height) * 4u;
+    } else if (kind == SONY2FUJI_SCOPE_TRACE_VECTORSCOPE) {
+        if (width != height || plane1 != nullptr || plane2 != nullptr) {
+            return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+        }
+        requiredBytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
+    } else {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+
+    if (out_size_bytes < requiredBytes) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+
+    const uint64_t planeBytes =
+        static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * sizeof(float);
+    using sony2fuji::ffi_detail::overlapsBytes;
+    if (overlapsBytes(plane0, planeBytes, out_pixels, requiredBytes) ||
+        (plane1 && overlapsBytes(plane1, planeBytes, out_pixels, requiredBytes)) ||
+        (plane2 && overlapsBytes(plane2, planeBytes, out_pixels, requiredBytes))) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+
+    return toFfiStatus(sony2fuji::renderScopeTrace(
+        kind,
+        pixel_format,
+        width,
+        height,
+        plane0,
+        plane1,
+        plane2,
+        out_pixels,
+        out_size_bytes));
+}
+
+}

@@ -66,7 +66,6 @@ internal class EditorBatchStateHolder(
             }
             return
         }
-        // 页面切换沿用存储动作的输入门禁；只在渲染队列上释放完整解码图，保留仍在显示的预览。
         mutable.value = mutable.value.copy(committingAdjustments = true)
         session.actions.performAfterPendingRender {
             val result = runCatching { releaseEditorRasterOperation() }

@@ -25,7 +25,6 @@ from .calibrate import (
 )
 from .pdfvec import DigitizeError
 
-# 物理分辨率推导容差的硬上限：避免低 DPI 图像无限放宽容差掩盖标定错误
 BITMAP_MAX_TOL = {
     "wavelength": 2.5,
     "log_sensitivity": 0.04,
@@ -62,7 +61,7 @@ BITMAP_MATCH_KEYS = {"rgb", "color_tol", "style", "x_range", "y_range", "layer"}
 @dataclass
 class BitmapCurveResult:
     label: str
-    raw_px: np.ndarray  # (N, 2) image pixels (x_col, y_row)
+    raw_px: np.ndarray
     x_start: float
     x_step: float
     values: np.ndarray
@@ -162,10 +161,8 @@ def find_bitmap_frame(neutral_dark: np.ndarray, approx_frame_px: list[float], sn
             raise CalibrationError(f"no bitmap frame edge '{name}' around {target}")
         window = proj[lo:hi]
         cov_win = cov[lo:hi]
-        # 优先取覆盖跨度 > 65% 的真正边框线（避开贴边平直曲线趾部对框边的干扰）
         full_span = np.where(cov_win >= 0.65)[0]
         if len(full_span):
-            # 取其中离目标最近且强度够的边框峰
             best_rel = int(min(full_span, key=lambda idx: abs((lo + idx) - target) - 2.0 * window[idx]))
         else:
             best_rel = int(np.argmax(window))
@@ -222,7 +219,6 @@ def _grid_profile(
             raw = np.maximum.reduce([s.mean(axis=1) for s in strips]) if strips else band.mean(axis=1)
         else:
             raw = band.mean(axis=1)
-    # 减去平滑基线（抑制曲线本身或轻微底色），凸显窄网格/刻度尖峰
     baseline = minimum_filter1d(raw, size=11, mode="nearest")
     return np.maximum(raw - baseline, 0.0)
 
@@ -245,7 +241,6 @@ def fit_bitmap_axis(
     width_px: int,
 ) -> AxisMap:
     prof = _grid_profile(neutral_dark, frame, axis_name, mode, axis.tick_side)
-    # 注意图像行号向下增加，所以 y 轴 lo_val (最小值) 对应 frame.y1，hi_val (最大值) 对应 frame.y0
     edge_lo, edge_hi = (frame.x0, frame.x1) if axis_name == "x" else (frame.y1, frame.y0)
     lo_val, hi_val = axis.to_fit_space(axis.range[0]), axis.to_fit_space(axis.range[1])
     labels_available = axis.label_values()
@@ -264,7 +259,6 @@ def fit_bitmap_axis(
         interior = prof.copy()
         interior[: int(round(lo_px)) + 5] = 0.0
         interior[int(round(hi_px)) - 4 :] = 0.0
-        # 局部极大值筛选，间距至少 8 px
         is_peak = (interior == maximum_filter1d(interior, size=9, mode="nearest")) & (interior > 0.03)
         cand_idx = sorted(np.where(is_peak)[0], key=lambda i: float(interior[i]), reverse=True)
         chosen: list[int] = []
@@ -288,7 +282,6 @@ def fit_bitmap_axis(
         if axis.edge_ticks[1]:
             positions.append(edge_hi)
             labels.append(float(hi_val))
-        # 搜索所有内部标注值对应的局部刻度峰
         snap_base = max(6, int(round((hi_px - lo_px) / 140.0))) if mode == "full" else 7
         seen_idx: list[int] = []
         for val in labels_available:
@@ -380,12 +373,10 @@ def _suppress_grid_ink(
     gx_mode: str = "full",
     gy_mode: str = "full",
 ) -> np.ndarray:
-    """Suppress interior grid lines while keeping curve pixels that cross or run near them."""
     out = ink.copy()
     h, w = out.shape
     fx0, fy0, fx1, fy1 = int(round(frame.x0)), int(round(frame.y0)), int(round(frame.x1)), int(round(frame.y1))
 
-    # 预先标记所有网格线邻带，检测曲线邻接时必须避开正交网格线（防止网格交叉十字误判为曲线）
     grid_pad = max(2, int(round(max(w, h) / 450)))
     all_y_grid = list(y_ticks_px)
     all_x_grid = list(x_ticks_px)
@@ -418,12 +409,10 @@ def _suppress_grid_ink(
     non_grid_ink[: min(h, fy0 + 3), :] = 0.0
     non_grid_ink[max(0, fy1 - 2) :, :] = 0.0
 
-    # 剥离外框线自身墨水厚度（粗框或轻微倾斜的高分扫描框可达 6-9 px），逐列沿连通框边墨迹剥离，避免误采为平顶/平底曲线
     border_lim = max(6, int(round(max(w, h) / 200)))
     for b_col in range(fx0 + 1, min(fx1, fx0 + border_lim)):
         cov = (out[fy0 + 2 : fy1 - 1, b_col] > 0.12).mean() if fy1 - fy0 > 4 else 0.0
         if cov > 0.25 and (b_col <= fx0 + 2 or (out[:, b_col - 1] == 0.0).mean() > 0.90):
-            # 仅清除与左框边连通的垂直墨段
             strip = (out[:, b_col - 1] < 0.05) if b_col > fx0 + 2 else np.ones(h, dtype=bool)
             out[strip, b_col] = np.where(out[strip, b_col] > 0.12, 0.0, out[strip, b_col])
     b_x0 = fx0 + 1
@@ -446,7 +435,6 @@ def _suppress_grid_ink(
     out[:, max(0, fx1 - 1) :] = 0.0
     out[: min(h, fy0 + 2), :] = 0.0
     out[max(0, fy1 - 1) :, :] = 0.0
-    # 清除框四角 4x4 交汇模糊残留
     out[fy0 : min(h, fy0 + 4), fx0 : min(w, fx0 + 4)] = 0.0
     out[fy0 : min(h, fy0 + 4), max(0, fx1 - 3) : fx1 + 1] = 0.0
     out[max(0, fy1 - 3) : fy1 + 1, fx0 : min(w, fx0 + 4)] = 0.0
@@ -470,7 +458,6 @@ def _suppress_grid_ink(
         if r1 <= r0:
             continue
         if gy_mode == "ticks":
-            # 内伸刻度短线仅占框内左右各 15px 边缘带；仅清除边缘刻度条本身，避免干扰内部曲线
             tick_span = min(15, max(4, (fx1 - fx0) // 10))
             out[r0:r1, fx0 + 1 : min(fx1, fx0 + tick_span)] = 0.0
             out[r0:r1, max(fx0, fx1 - tick_span) : fx1] = 0.0
@@ -484,7 +471,6 @@ def _suppress_grid_ink(
                 continue
         g0, g1 = r0, r1
         for col in range(fx0 + 2, fx1 - 1):
-            # 仅保留与网格带上下外缘连续接触的曲线像素段，避免平行接近的曲线保活独立水平网格桩
             top_touch = g0 > 0 and non_grid_ink[g0 - 1, col] >= 0.25
             bot_touch = g1 < h and non_grid_ink[g1, col] >= 0.25
             if not top_touch and not bot_touch:
@@ -519,7 +505,6 @@ def _suppress_grid_ink(
                 weak = gray[:, c0:c1] > thresh
                 out[:, c0:c1][weak] = 0.0
                 continue
-        # 仅对黑色实线网格（col_med 与曲线同暗，无法靠灰度阈值分离）直接剔除窄竖线，避免十字竖须毛刺
         if gray is None or (col_med - dark_ref <= 45.0):
             tight_pad = max(1, grid_pad - 1)
             c0_tight = max(fx0 + 2, int(round(cx)) - tight_pad)
@@ -534,7 +519,6 @@ def _suppress_grid_ink(
 
 
 def _col_clusters(weights: np.ndarray, thresh: float = 0.22) -> list[tuple[float, float, int, int]]:
-    """Return [(y_centroid, mass, r_min, r_max)] for vertical foreground runs in one column."""
     active = np.where(weights >= thresh)[0]
     if len(active) == 0:
         return []
@@ -564,7 +548,6 @@ def _extract_single_curve(weights: np.ndarray, frame: Frame, thresh: float = 0.2
     y_lo = int(math.ceil(frame.y0 + 1.5))
     y_hi = int(math.floor(frame.y1 - 1.5))
     jump_cap = max(28.0, (frame.y1 - frame.y0) * 0.08)
-    # 优先寻找连续强响应主峰列起追（避开框角残点），分别向左右追踪并合并
     cols_c = {
         col: _col_clusters(weights[y_lo : y_hi + 1, col], thresh=thresh)
         for col in range(x0, x1 + 1)
@@ -625,7 +608,6 @@ def _extract_single_curve(weights: np.ndarray, frame: Frame, thresh: float = 0.2
     if len(raw_pts) < 5:
         raise DigitizeError("bitmap single curve extracted fewer than 5 points")
     arr = np.array([(x, y) for x, y, _ in raw_pts], dtype=float)
-    # 若存在孤立离群尖峰（残余文字笔画），用滑动中值过滤显著偏离 >15px 的孤立列
     if len(arr) >= 15:
         med = median_filter(arr[:, 1], size=9, mode="nearest")
         keep = np.abs(arr[:, 1] - med) <= 15.0
@@ -672,14 +654,12 @@ def _step_track_col(
     all_tracks: list[_Track],
     allow_bundle_slots: bool = False,
 ) -> None:
-    """Advance active tracks by one column (direction=+1 or -1), preserving shared bundles & crossings."""
     used_clusters = set()
     assigned_tracks = set()
 
     def _predict_dir(tr: _Track) -> float:
         return tr.last_y + tr.slope * (col - tr.last_col)
 
-    # 先为每条活跃轨迹找距离预测点最近的唯一候选簇，避免上方簇按列表顺序抢走更近下方簇的轨迹
     best_for_track: dict[int, tuple[float, int]] = {}
     for ti, tr in enumerate(active_tracks):
         pred = _predict_dir(tr)
@@ -702,7 +682,6 @@ def _step_track_col(
     for ti, (err, ci) in best_for_track.items():
         contenders.setdefault(ci, []).append((err, ti))
 
-    # 高分多曲线 bundle 重新分叉时，将最外侧轨迹分流到紧邻未认领新分支，避免全员黏在同一束上
     if allow_bundle_slots and (y_hi - y_lo) >= 900:
         unclaimed = [ci for ci in range(len(clusters)) if ci not in contenders]
         for ci_u in unclaimed:
@@ -739,7 +718,6 @@ def _step_track_col(
         else:
             tis = [ti for _, ti in entries]
         if len(tis) >= 2:
-            # 交叉区按各自切线夹逼；若为 bundle 汇聚束或平缓平行曲线汇入共享带，按垂直次序分布于包络带内，消除偏置回跳与提前断线
             slopes = [active_tracks[ti].slope for ti in tis]
             slope_span = max(slopes) - min(slopes)
             use_slots = width >= 7 and (
@@ -766,7 +744,6 @@ def _step_track_col(
                         assigned_tracks.add(id(tr))
                 used_clusters.add(ci)
             else:
-                # 仅在跨曲线交叉时过滤预测落在簇带外侧的虚线邻轨；bundle 汇聚合并允许同向轨进入共享簇
                 if allow_bundle_slots and slope_span < 0.45:
                     crossing = list(tis)
                 else:
@@ -802,7 +779,6 @@ def _step_track_col(
                             assigned_tracks.add(id(tr))
                     used_clusters.add(ci)
 
-    # 其余未交叉轨迹按最近切线预测贪心匹配
     pairs = []
     for ti, tr in enumerate(active_tracks):
         if id(tr) in assigned_tracks:
@@ -814,11 +790,9 @@ def _step_track_col(
             if ci in used_clusters:
                 continue
             in_bundle = allow_bundle_slots and (r_min - 1.0) <= pred <= (r_max + 1.0)
-            # 陡峭下行轨迹到达 V 形谷底时拒绝反向跃迁到上行曲线（不影响波峰顶部自然转折或 bundle 汇合）
             if not in_bundle and len(tr.points) >= 6 and tr.slope >= 1.1 and (yc - tr.last_y) < -2.5:
                 continue
             err = abs(yc - pred)
-            # 已充分拟合且平缓的曲线不向 3.6 px 以外的邻轨跳跃（仅跨 >= 2 px 网格/虚线间隙按 gap 放宽）
             flat_limit = 3.6 + (1.2 * gap if gap >= 2 else 0.0)
             max_err = (max(flat_limit, width * 0.65 + 2.5) if in_bundle else flat_limit) if (len(tr.points) >= 5 and abs(tr.slope) < 0.25) else max(tol_y, width * 0.65 + 2.5)
             if err <= max_err:
@@ -831,7 +805,6 @@ def _step_track_col(
         tr = active_tracks[ti]
         yc, mass, width, r_min, r_max = clusters[ci]
         if ci in used_clusters:
-            # bundle 模式下仅允许真正落入同一共享带（<= 1.0 px）的轨迹共用簇，避免跨越空白区吸到邻轨
             if not (allow_bundle_slots and (r_min - 1.0) <= tr.last_y <= (r_max + 1.0)):
                 continue
             ny = min(float(r_max), max(float(r_min), tr.last_y))
@@ -861,7 +834,6 @@ def _step_track_col(
 def _extract_bundled_monochrome(
     weights: np.ndarray, frame: Frame, expected_n: int, seed_col: int | None = None, thresh: float = 0.22, max_gap_px: int | None = None
 ) -> list[tuple[np.ndarray, float]]:
-    """Trace curves that merge into a shared toe/shoulder by seeding where all N curves are separated."""
     x0 = int(math.ceil(frame.x0 + 1.5))
     x1 = int(math.floor(frame.x1 - 1.5))
     y_lo = int(math.ceil(frame.y0 + 0.8))
@@ -894,7 +866,6 @@ def _extract_bundled_monochrome(
     if len(seed_cls) != expected_n:
         raise DigitizeError(f"bitmap bundle-curve seed_col={seed_col} has {len(seed_cls)} clusters, expected {expected_n}")
 
-    # Seed N tracks at seed_col and trace both rightward and leftward independently
     fwd_tracks = [_Track(points=[(float(seed_col), float(c[0]))], widths=[c[2]], last_col=seed_col, last_y=float(c[0])) for c in seed_cls]
     bwd_tracks = [_Track(points=[(float(seed_col), float(c[0]))], widths=[c[2]], last_col=seed_col, last_y=float(c[0])) for c in seed_cls]
     for k in range(1, 5):
@@ -926,7 +897,6 @@ def _extract_bundled_monochrome(
 def _extract_multi_monochrome(
     weights: np.ndarray, frame: Frame, expected_n: int, max_gap_px: int = 20, thresh: float = 0.22
 ) -> list[tuple[np.ndarray, float]]:
-    """Trace multiple crossing / dashed monochrome curves cleanly via tangent-aware tracking."""
     x0 = int(math.ceil(frame.x0 + 1.5))
     x1 = int(math.floor(frame.x1 - 1.5))
     y_lo = int(math.ceil(frame.y0 + 0.8))
@@ -938,7 +908,6 @@ def _extract_multi_monochrome(
         raw_c = _col_clusters(sub, thresh=thresh)
         clusters = [(c[0] + y_lo, c[1], c[3] - c[2] + 1, c[2] + y_lo, c[3] + y_lo) for c in raw_c if c[1] >= 0.45]
 
-        # 过期未匹配的轨迹停止追踪
         for tr in tracks:
             if tr.active and col - tr.last_col > max_gap_px:
                 tr.active = False
@@ -946,13 +915,11 @@ def _extract_multi_monochrome(
         active_tracks = [tr for tr in tracks if tr.active]
         _step_track_col(active_tracks, clusters, col, +1, y_lo, y_hi, True, tracks)
 
-    # 清理过短碎段，保留最有代表性的候选轨迹（允许较短下游片段先参与同向桥接再做 min_pts 过滤）
     min_pts = max(8, int(0.05 * (x1 - x0)))
     min_frag = max(5, int(0.025 * (x1 - x0)))
     kept = [tr for tr in tracks if len(tr.points) >= min_frag]
     kept.sort(key=lambda t: t.points[0][0])
 
-    # 桥接同向碎片（例如被图例文字或竖网格打断）
     merged: list[_Track] = []
     used = [False] * len(kept)
     for i in range(len(kept)):
@@ -970,7 +937,6 @@ def _extract_multi_monochrome(
                 dx = nxt.points[0][0] - cur.points[-1][0]
                 if -2 <= dx <= max(max_gap_px, 28) and nxt.points[-1][0] > cur.points[-1][0]:
                     y_pred = cur.last_y + cur.slope * max(0.0, dx)
-                    # 只有 cur 尾端与 nxt 首端斜率同向/近似（非 V 形折返两翼）才桥接断点
                     head = nxt.points[: min(6, len(nxt.points))]
                     nxt_head_slope = (
                         float(np.polyfit([p[0] for p in head], [p[1] for p in head], 1)[0])
@@ -994,7 +960,6 @@ def _extract_multi_monochrome(
         if len(cur.points) >= min_pts:
             merged.append(cur)
 
-    # 对在重叠列上几乎完全重合（< 2 px）的克隆轨迹去重，保留更长轨迹，避免交叉克隆挤掉虚线短轨迹
     merged.sort(key=lambda t: len(t.points), reverse=True)
     unique_tracks: list[_Track] = []
     for cand in merged:
@@ -1023,7 +988,6 @@ def _extract_color_curve(rgb: np.ndarray, frame: Frame, target_rgb: list[float],
     sat = (arr.max(axis=-1) - arr.min(axis=-1)) / 255.0
     is_neutral = (tgt.max() - tgt.min()) < 30.0
     if is_neutral:
-        # 黑色/中性曲线：排斥饱和彩色曲线与浅灰背景/网格
         other_min = np.full(dist.shape, 999.0)
         for orgb in other_rgbs:
             o = np.array(orgb, dtype=np.float64)
@@ -1085,12 +1049,10 @@ def digitize_bitmap_chart(chart: dict, pdf_path: Path, doc_id: str, material_typ
     if "strip_solid_seed" not in bm:
         _apply_boxes(boxes_mask, ignore_boxes, frame)
 
-    # 提取曲线原始像素点
     curve_specs = chart["curves"]
     raw_by_label: dict[str, np.ndarray] = {}
     if is_layers:
         layer_map = bm["layers"]["curves"]
-        # 先提取独立主曲线，便于处理汇合并线（coalesce_onto）
         for cs in curve_specs:
             lbl = cs["label"]
             lname = layer_map.get(lbl) or (cs.get("match") or {}).get("layer")
@@ -1110,7 +1072,6 @@ def digitize_bitmap_chart(chart: dict, pdf_path: Path, doc_id: str, material_typ
                     raw_by_label[lbl] = np.vstack([base_pts, tail])
     elif bm.get("curve_mode") == "color" or any("rgb" in (c.get("match") or {}) for c in curve_specs):
         all_rgbs = [c["match"]["rgb"] for c in curve_specs if "match" in c and "rgb" in c["match"]]
-        # 中性曲线需要去除网格干扰
         for cs in curve_specs:
             lbl = cs["label"]
             m = cs.get("match") or {}
@@ -1197,7 +1158,6 @@ def digitize_bitmap_chart(chart: dict, pdf_path: Path, doc_id: str, material_typ
                 )
             else:
                 tracks = _extract_multi_monochrome(ink, frame, len(curve_specs), max_gap_px=int(bm.get("max_gap_px", 20)), thresh=thresh)
-            # 先按 style / x_range match，再用 order_by 排序其余
             free = list(tracks)
             chart_pts_map = {
                 id(t[0]): np.stack([x_map.to_value(t[0][:, 0]), y_map.to_value(t[0][:, 1])], axis=1) for t in tracks
@@ -1270,7 +1230,6 @@ def digitize_bitmap_chart(chart: dict, pdf_path: Path, doc_id: str, material_typ
             cy = 10.0**cy
         x_start, values, check = resample(cx, cy, step)
         if chart["kind"] == "characteristic_curve":
-            # 位图像素量化与陡峭曲线线宽噪声预算严格限制在 BITMAP_MONOTONIC_CAP (0.035) 以内
             p90_dy = float(np.percentile(np.abs(np.diff(pts[:, 1])), 90)) if len(pts) >= 2 else 0.0
             px_noise = min(BITMAP_MONOTONIC_CAP, max(0.020, max(2.0, 6.0 * p90_dy) * abs(y_map.slope)))
             check.update(

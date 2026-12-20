@@ -64,9 +64,6 @@ def _block_means_4x4(rgb_bytes: bytes, width: int, height: int) -> list[list[flo
     return [[s / max(1, cnts[i]) for s in sums[i]] for i in range(16)]
 
 
-# ============================================================================
-# F05: C5 Wavelet Parallelism & ARM64 Legacy (T1-F05-01 .. T1-F05-05)
-# ============================================================================
 
 
 @pytest.mark.tier1
@@ -278,9 +275,6 @@ def test_t1_f05_05(e2e_config, cabi_driver, phase) -> None:
     )
 
 
-# ============================================================================
-# F06: Cross-Stage CPU Strip-Mining, applyPhotoLook, ToneCurve 1D LUT (T1-F06-01 .. T1-F06-05)
-# ============================================================================
 
 
 def _full_spatial_recipe(input_path: Path, out_path: Path) -> dict[str, Any]:
@@ -501,14 +495,13 @@ def test_t1_f06_05(e2e_config, cli_driver, e2e_tmp, phase) -> None:
     )
 
     def _check() -> None:
-        # Verify strip-mined / fused chunked CPU stage chain and tight RSS budget (< 450 MiB total delta)
         assert delta_rss < 450.0, f"Peak RSS delta {delta_rss:.1f} MiB >= 450 MiB"
-        core_dir = e2e_config.effective_repo_root / "lutools/src/core"
-        stages_txt = (core_dir / "photo_pipeline_stages.cpp").read_text(encoding="utf-8")
+        src_dir = e2e_config.effective_repo_root / "lutools/src"
+        stages_txt = (src_dir / "pipeline/sdr/photo_pipeline_stages.cpp").read_text(encoding="utf-8")
         has_strip_or_chunk = (
             ("strip" in stages_txt.lower())
             or ("chunkBuf" in stages_txt and "applyChunk" in stages_txt)
-            or (core_dir / "photo_color_hwy.cpp").is_file()
+            or (src_dir / "backends/cpu_hwy/photo_color_hwy.cpp").is_file()
         )
         assert has_strip_or_chunk, (
             "Cross-stage cache-resident strip-mining / chunk fusion not yet active in photo_pipeline_stages.cpp"
@@ -521,9 +514,6 @@ def test_t1_f06_05(e2e_config, cli_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# F07: Google Highway SIMD & 3rd-Party SIMD (T1-F07-01 .. T1-F07-05)
-# ============================================================================
 
 
 @pytest.mark.tier1
@@ -592,7 +582,6 @@ def test_t1_f07_02(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) 
     res_cli = cli_driver.export(recipe)
     assert res_cli.ok, res_cli.stderr
 
-    # Also test HDR raster Display P3 -> sRGB SDR export via CLI
     hdr_jpg = e2e_config.fixture("hdr/apple-legacy-macos26.jpg")
     hdr_p3_out = e2e_tmp / "hdr_p3.jpg"
     hdr_srgb_out = e2e_tmp / "hdr_srgb.jpg"
@@ -613,7 +602,6 @@ def test_t1_f07_02(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) 
         r = cli_driver.export(r_hdr)
         assert r.ok, r.stderr
 
-    # Compare golden-raster CLI output vs fresh cabi_probe raster render (SONY2FUJI_INPUT_DISPLAY_BUFFER)
     res_cabi = cabi_driver.run(
         "render-sdr",
         [
@@ -706,7 +694,7 @@ def test_t1_f07_04(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
         if recipe.get("edits", {}).get("look", {}).get("path"):
             recipe["edits"]["look"]["path"] = str(e2e_config.fixture(recipe["edits"]["look"]["path"]))
         if recipe.get("input", {}).get("type") == "raster":
-            continue  # exercise raw/DNG golden cases directly via cabi_probe
+            continue
 
         recipe_file = _write_json(e2e_tmp / f"golden_{idx}.json", recipe)
         raw_out = e2e_tmp / f"golden_{idx}.rgb8"
@@ -756,7 +744,7 @@ def test_t1_f07_05(e2e_config, client_runners, phase) -> None:
         (e2e_config.build_dir / "highway/libhwy.a").is_file()
         or "hwy" in nm_res.stdout
         or (repo / "lutools/third_party/highway").is_dir()
-    ) and (repo / "lutools/cmake/highway.cmake").is_file() and (repo / "lutools/src/core/simd_hwy.cpp").is_file()
+    ) and (repo / "lutools/cmake/highway.cmake").is_file() and (repo / "lutools/src/backends/cpu_hwy/simd_hwy.cpp").is_file()
 
     cmake_cache = (e2e_config.build_dir / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
     hdr_codec_cmake = (repo / "lutools/cmake/hdr-codec.cmake").read_text(encoding="utf-8", errors="replace")
@@ -767,8 +755,6 @@ def test_t1_f07_05(e2e_config, client_runners, phase) -> None:
     lens_script = (repo / "lutools/cmake/build-lens-dependencies.py").read_text(encoding="utf-8", errors="replace")
     has_lensfun_simd = ("SONY2FUJI_ENABLE_LENSFUN:BOOL=ON" in cmake_cache) and ("BUILD_FOR_SSE" in lens_script)
 
-    # M2 F7 audited upstream lcms2 FastFloat plugin and documented why LCMS2_WITH_FASTFLOAT=OFF
-    # is kept explicitly due to GPL-3.0-or-later plugin license terms.
     hdr_portable_cmake = (repo / "lutools/cmake/hdr-portable.cmake").read_text(encoding="utf-8", errors="replace")
     has_lcms2_fastfloat_audit = (
         "LCMS2_WITH_FASTFLOAT=OFF" in hdr_portable_cmake
@@ -799,9 +785,6 @@ def test_t1_f07_05(e2e_config, client_runners, phase) -> None:
     )
 
 
-# ============================================================================
-# F08: Remaining CPU ST Loops, HDR Copies/Locks & Mobile LibRaw (T1-F08-01 .. T1-F08-05)
-# ============================================================================
 
 
 @pytest.mark.tier1
@@ -867,7 +850,7 @@ def test_t1_f08_01(e2e_config, cli_driver, e2e_tmp, phase) -> None:
         export_ms=exp_res.wall_ms,
     )
     assert dims["width"] > 0 and dims["height"] > 0
-    assert (dims["width"] > dims["height"]) != (dims0["width"] > dims0["height"])  # 1 quarter_turn inverts orientation
+    assert (dims["width"] > dims["height"]) != (dims0["width"] > dims0["height"])
 
 
 @pytest.mark.tier1
@@ -975,9 +958,6 @@ def test_t1_f08_05(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) 
     phase.record_metrics(raf_w=w, raf_h=h, raf_ms=cli_res.wall_ms, fbdd_status=fbdd_res.data["status"])
 
 
-# ============================================================================
-# F09: Global Thread Pool Unification & Bounded Concurrency (T1-F09-01 .. T1-F09-05)
-# ============================================================================
 
 
 @pytest.mark.tier1
@@ -1028,7 +1008,7 @@ def test_t1_f09_02(e2e_config, cabi_driver, phase) -> None:
     has_global_pool_header = any(
         (e2e_config.effective_repo_root / rel).is_file()
         for rel in (
-            "lutools/src/core/cpu_executor.h",
+            "lutools/src/base/cpu_executor.h",
             "lutools/src/core/thread_pool.h",
             "lutools/src/core/global_thread_pool.h",
         )
@@ -1043,7 +1023,6 @@ def test_t1_f09_02(e2e_config, cabi_driver, phase) -> None:
 
     def _check() -> None:
         assert peak_def <= thread_cap, f"peak_live_threads {peak_def} > {thread_cap}"
-        # Verify global pool budget enforcement (RAWLAB_MAX_THREADS=2 actually constrains concurrent sessions)
         assert peak_cap < peak_def or has_global_pool_header, (
             "Global thread pool unification not active (RAWLAB_MAX_THREADS=2 did not constrain concurrency)"
         )
@@ -1136,7 +1115,7 @@ def test_t1_f09_04(e2e_config, cabi_driver, phase) -> None:
     has_pool = any(
         (e2e_config.effective_repo_root / rel).is_file()
         for rel in (
-            "lutools/src/core/cpu_executor.h",
+            "lutools/src/base/cpu_executor.h",
             "lutools/src/core/thread_pool.h",
             "lutools/src/core/global_thread_pool.h",
         )

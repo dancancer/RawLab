@@ -139,8 +139,6 @@ extension RawEditorViewModel {
         adjustmentInteraction = nil
         adjustmentInteractionRejected = false
         statusMessage = nil
-        // V-UIIOS P1-05：源切换先退役上一张照片的缺资源警告缓存。成功交付站点仍会记录本帧警告；
-        // 出帧前因缺外观或解码错误早退时缓存已作废，下一张照片的相同警告不再被 `.keep` 压制。
         hdrResourceNotice = hdrResourceNotice.afterUndeliveredFrame
         sdrDegradedLookNoticeKey = nil
         isBusy = true
@@ -542,7 +540,6 @@ extension RawEditorViewModel {
         isBusy = false
         if var metadata = editRecordMetadata, let source = editorEditSource,
            metadata.source.file == source.file, metadata.source.identity == source.identity {
-            // 取消的是尚未发布的新导入；当前照片及其完整 metadata 仍归旧记录所有。
             metadata.source = source
             editRecordMetadata = metadata
         }

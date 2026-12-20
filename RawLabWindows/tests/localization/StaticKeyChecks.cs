@@ -1,12 +1,5 @@
 using System.Text.RegularExpressions;
 
-// ┌──────────────────────────────────────────────────────────────────────┐
-// │ 翻译键必须能静态检查                                                  │
-// │                                                                      │
-// │ Loc.Text / Loc.Format 的第一个参数只能是字面量键，或者引用写好整键的表；│
-// │ 拼接、插值、string.Concat/Format/Join 让键在运行时才出现，目录检查     │
-// │ 看不到它，漏翻译时界面只会静悄悄地显示中文。                            │
-// └──────────────────────────────────────────────────────────────────────┘
 internal static class StaticKeyChecks
 {
     private static readonly Regex Call = new(@"\bLoc\.(?:Text|Format)\(");
@@ -33,7 +26,6 @@ internal static class StaticKeyChecks
                 FirstArgument(source, call.Index + call.Length)));
         });
 
-    // ─── 顶层 '+'（下标里的算术除外）、插值字符串或字符串构造方法 ───
     internal static bool IsComposed(string argument)
     {
         if (Builder.IsMatch(argument)) return true;
@@ -49,19 +41,23 @@ internal static class StaticKeyChecks
         return false;
     }
 
-    // ─── 参数里出现的字符串字面量：这些都必须是目录中的键 ───
     internal static IEnumerable<string> Literals(string argument)
     {
         for (var i = 0; i < argument.Length; i++)
         {
             if (argument[i] is not ('"' or '\'')) continue;
             var end = SkipLiteral(argument, i);
-            if (argument[i] == '"') yield return Regex.Unescape(argument[(i + 1)..end]);
+            if (argument[i] == '"')
+            {
+                var content = argument[(i + 1)..end];
+                yield return IsVerbatimString(argument, i)
+                    ? content.Replace("\"\"", "\"")
+                    : Regex.Unescape(content);
+            }
             i = end;
         }
     }
 
-    // ─── 扫描到顶层逗号或右括号为止，跳过字符串与字符字面量 ───
     private static string FirstArgument(string source, int start)
     {
         var depth = 0;
@@ -77,14 +73,27 @@ internal static class StaticKeyChecks
         return source[start..i].Trim();
     }
 
-    // ─── 返回结束引号的位置；逐字字符串的 "" 会被当作相邻的两个字面量 ───
+    private static bool IsVerbatimString(string text, int quoteIndex) =>
+        text[quoteIndex] == '"' &&
+        ((quoteIndex > 0 && text[quoteIndex - 1] == '@') ||
+         (quoteIndex > 1 && text[quoteIndex - 2] == '@' && text[quoteIndex - 1] == '$'));
+
     private static int SkipLiteral(string text, int start)
     {
         var quote = text[start];
-        var verbatim = start > 0 && text[start - 1] == '@';
         var i = start + 1;
+        if (IsVerbatimString(text, start))
+        {
+            for (; i < text.Length; i++)
+            {
+                if (text[i] != '"') continue;
+                if (i + 1 < text.Length && text[i + 1] == '"') { i++; continue; }
+                return i;
+            }
+            return text.Length;
+        }
         for (; i < text.Length && text[i] != quote; i++)
-            if (text[i] == '\\' && !verbatim) i++;
+            if (text[i] == '\\') i++;
         return i;
     }
 

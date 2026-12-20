@@ -16,7 +16,6 @@ from pathlib import Path
 
 import numpy as np
 
-# 提示阈值（计划第 5 节）：超过就要人工看
 DENSITY_THRESHOLD = 0.05
 LOG_SENSITIVITY_THRESHOLD = 0.1
 RESPONSE_THRESHOLD = 5.0
@@ -27,7 +26,6 @@ THRESHOLD = {
     "response": RESPONSE_THRESHOLD,
 }
 
-# 我们的材料 ID → 上游文件
 FILM_LAB_PROFILES = {
     "kodak-portra-160": "profiles/kodak_portra_160.json",
     "kodak-portra-400": "profiles/kodak_portra_400.json",
@@ -76,7 +74,6 @@ SFL_RGB = {
     "spectral_dye_density": ("spectral_density", ["cyan_dye", "magenta_dye", "yellow_dye"]),
 }
 SFL_SINGLE = {"midscale_neutral": "d_ref_sd", "minimum_density": "d_min_sd"}
-# 计划第 5 节要求的上游版本：film-lab 不早于 12137cd，spectral_film_lut 正好是 e6e94c4
 PINNED = {"alcedo-film-lab": ("12137cd", "or-newer"), "spectral_film_lut": ("e6e94c4", "exact")}
 
 
@@ -85,7 +82,7 @@ class Upstream:
     name: str
     revision: str
     source_note: str
-    curves: dict  # (chart kind, label) → (x array, y array)
+    curves: dict
 
 
 def _git(path: Path, *args: str) -> str | None:
@@ -146,7 +143,6 @@ def _film_data_keywords(path: Path) -> dict:
                 try:
                     out[kw.arg] = ast.literal_eval(kw.value)
                 except (ValueError, TypeError, SyntaxError):
-                    # 非字面量的参数（函数调用等）不读，也绝不执行
                     continue
             return out
     raise ValueError(f"{path}: no FilmData(...) call")
@@ -240,7 +236,6 @@ def run_crosscheck(data_dir: Path, film_lab: Path, sfl: Path, out_dir: Path) -> 
                     if key == ("mtf", "visual") and key not in up.curves and ("mtf", "all_layers") in up.curves:
                         key = ("mtf", "all_layers")
                     where = {"material_id": mid, "chart_id": chart["chart_id"], "label": curve["label"], "upstream": up.name}
-                    # 没比上的曲线也要留记录，免得报告看起来比实际核对得多
                     if key not in up.curves:
                         unmatched.append({**where, "reason": "no upstream curve with this chart kind and label"})
                         continue

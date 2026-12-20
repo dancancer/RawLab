@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Pinned extracted sources must remain identical to their verified archive."""
 import hashlib
 import importlib.util
 import io

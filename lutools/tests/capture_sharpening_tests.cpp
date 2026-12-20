@@ -1,8 +1,6 @@
-// v4 捕获锐化阶段的单元测试：合成相机 RGB（单位矩阵相机），检查锐化幅度、过冲、噪声、旁路、
-// 过曝保护、条带与线程无关性和取消语义。整条 v4 解码链路上的门禁在 raw_frontend_quality 中。
-#include "core/capture_sharpening.h"
-#include "core/cpu_executor.h"
-#include "core/processing_cancellation.h"
+#include "codecs/raw/capture_sharpening.h"
+#include "base/cpu_executor.h"
+#include "base/processing_cancellation.h"
 #include "raw_frontend_quality_metrics.h"
 #include <algorithm>
 #include <cmath>
@@ -47,7 +45,7 @@ private:
 
 struct Image {
     int width = 0, height = 0;
-    std::vector<uint16_t> data;  // 4 samples per pixel, LibRaw layout
+    std::vector<uint16_t> data;
     Image(int w, int h) : width(w), height(h), data(size_t(w) * h * 4, 0) {}
     uint16_t (*pixels())[4] { return reinterpret_cast<uint16_t (*)[4]>(data.data()); }
     uint16_t& at(int x, int y, int c) { return data[(size_t(y) * width + x) * 4 + c]; }
@@ -58,7 +56,6 @@ struct Image {
     }
 };
 
-// 单位矩阵相机：camera/65535 即线性 sRGB。
 constexpr float kScale = 1.f / 65535.f;
 const float kIdentity[3][4] = {{kScale, 0, 0, 0}, {0, kScale, 0, 0}, {0, 0, kScale, 0}};
 
@@ -66,7 +63,6 @@ double luminance(const Image& image, int x, int y) {
     return (.2126 * image.at(x, y, 0) + .7152 * image.at(x, y, 1) + .0722 * image.at(x, y, 2)) / 65535.0;
 }
 
-// 斜边：5°，线性 0.05 → 0.5，高斯模糊 sigma（像素），可选独立读出噪声。
 Image slantedEdge(double sigma, double noise, uint64_t seed) {
     Image image(384, 384);
     FixtureNoise random(seed);
@@ -83,7 +79,6 @@ Image slantedEdge(double sigma, double noise, uint64_t seed) {
     return image;
 }
 
-// 与 raw_frontend_quality 门禁同一个斜边度量（raw_frontend_quality_metrics.h）。
 rawlab::quality::EdgeScore edgeMetrics(const Image& image) {
     ImageData linear(image.width, image.height);
     for (int y = 0; y < image.height; ++y) for (int x = 0; x < image.width; ++x)
@@ -100,7 +95,6 @@ CaptureSharpeningStats run(Image& image, const CaptureClipMask* clip = nullptr, 
 }
 
 void edgeGetsSharperWithoutOvershoot() {
-    // 光学 σ0.5 加去马赛克软化，合计约 σ1.0；端到端 AAHD 门禁见 raw_frontend_quality。
     const Image before = slantedEdge(1.0, .0015, 11);
     Image after = before;
     const auto stats = run(after);
@@ -114,7 +108,6 @@ void edgeGetsSharperWithoutOvershoot() {
 }
 
 void flatNoiseIsNotAmplified() {
-    // ISO 6400 量级：0.18 处相对标准差约 9 %，三个平坦灰阶带。
     Image image(768, 384);
     FixtureNoise random(23);
     const double a = .0015, b = 2e-5;
@@ -165,7 +158,6 @@ void outputStaysInRange() {
     const Image source = image;
     run(image);
     for (size_t i = 0; i < image.data.size(); ++i) {
-        // uint16 不会是负数或非有限值；检查没有发生溢出回绕：亮像素不能变成接近 0 的值。
         if (source.data[i] > 60000) require(image.data[i] > 30000, "bright sample wrapped around");
     }
 }
@@ -218,7 +210,6 @@ Image texture(int width, int height, uint64_t seed) {
 }
 
 void bandsAndThreadsDoNotChangePixels() {
-    // 大块过曝跨越多条带的接缝：外扩 3 像素与羽化都不能随条带划分变化。
     Image image = texture(301, 233, 51);
     CaptureClipMask clip;
     clip.reset(image.width, image.height);
@@ -256,7 +247,6 @@ void bandsAndThreadsDoNotChangePixels() {
     require(single.data == full.data && multi.data == full.data, "thread count changed pixels");
 }
 
-// 参数上限（σ 4、10 次迭代、外扩 16 像素）时光晕必须随参数变大，否则条带接缝处与整幅结果不同。
 void bandsMatchAtLargestParameters() {
     Image image = texture(173, 151, 53);
     CaptureClipMask clip;
@@ -286,7 +276,7 @@ void bandsMatchAtLargestParameters() {
 
 struct CountingCancel {
     int calls = 0;
-    int cancelAt = 0;  // 0: never
+    int cancelAt = 0;
     static int32_t callback(void* context) {
         auto* self = static_cast<CountingCancel*>(context);
         ++self->calls;
@@ -336,13 +326,12 @@ void rejectsInvalidInput() {
     wrong.reset(7, 8);
     require(applyCaptureSharpening(image.pixels(), 8, 8, 3, kIdentity, &wrong, {}, &stats) == ErrorCode::InvalidFormat,
             "clip mask size must match");
-    // 小于一个 64×64 噪声样块：没有噪声模型，跳过且不改像素。
     const Image source = image;
     require(applyCaptureSharpening(image.pixels(), 8, 8, 3, kIdentity, nullptr, {}, &stats) == ErrorCode::Success &&
             !stats.applied && image.data == source.data, "tiny image is skipped");
 }
 
-} // namespace
+}
 
 int main() {
     try {

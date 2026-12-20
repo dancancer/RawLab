@@ -1,4 +1,4 @@
-#include "core/photo_geometry.h"
+#include "domain/geometry/photo_geometry.h"
 
 #include <algorithm>
 #include <array>
@@ -55,7 +55,7 @@ void measure(const ImageData& source, const Case& entry) {
               << samples[2] << ',' << samples.front() << ',' << samples.back() << ',' << checksum << std::endl;
 }
 
-} // namespace
+}
 
 int main() {
     try {

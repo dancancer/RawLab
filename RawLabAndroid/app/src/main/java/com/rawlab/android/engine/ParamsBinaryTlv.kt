@@ -367,8 +367,13 @@ internal class TlvFrameBuilder(
     }
 }
 
+private const val LOCAL_MASKS_BLOB_VERSION = 1
+private const val SPOT_HEAL_BLOB_VERSION = 1
+
+internal enum class InputProfileTlvSource(val code: Long) { NONE(0L), DCP_FILE(1L), DNG_EMBEDDED(2L) }
+
 internal data class InputProfileTlvState(
-    val source: Int = 0, // 0=None, 1=DcpFile, 2=DngEmbedded
+    val source: InputProfileTlvSource = InputProfileTlvSource.NONE,
     val path: String? = null,
     val sha256: String? = null,
     val name: String? = null,
@@ -503,13 +508,13 @@ internal class ParamsCanonicalState private constructor(
             }
             val sendsInputProfile = activeInputProfile != null
             val inputProfileTlv = if (activeInputProfile != null) {
-                val srcCode = when (activeInputProfile.source) {
-                    com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE -> 1
-                    com.rawlab.android.settings.CameraInputProfileSource.DNG_EMBEDDED -> 2
+                val src = when (activeInputProfile.source) {
+                    com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE -> InputProfileTlvSource.DCP_FILE
+                    com.rawlab.android.settings.CameraInputProfileSource.DNG_EMBEDDED -> InputProfileTlvSource.DNG_EMBEDDED
                 }
                 InputProfileTlvState(
-                    source = srcCode,
-                    path = if (srcCode == 1) inputProfilePath else null,
+                    source = src,
+                    path = if (src == InputProfileTlvSource.DCP_FILE) inputProfilePath else null,
                     sha256 = activeInputProfile.sha256?.takeIf { it.isNotEmpty() },
                     name = activeInputProfile.profileName?.takeIf { it.isNotEmpty() },
                     cameraModel = activeInputProfile.uniqueCameraModel?.takeIf { it.isNotEmpty() },
@@ -1067,20 +1072,18 @@ internal object ParamsBinaryTlv {
         if (!state.records.containsKey(TlvTag.GRADING_BALANCE)) {
             fb.addBlob(TlvTag.HSL_ALL, encodeHslAll(state.hsl))
         }
-        if (state.mode == TlvMode.SDR && state.inputProfileState.source != 0) {
+        if (state.mode == TlvMode.SDR && state.inputProfileState.source != InputProfileTlvSource.NONE) {
             appendFullInputProfile(fb, state.inputProfileState)
         }
         return fb.build()
     }
 
-    /** Returns null when zero tags changed vs [previous], or an IncrementalPatch frame. */
     fun encodeIncrementalPatch(previous: ParamsCanonicalState, next: ParamsCanonicalState): ByteArray? {
         require(previous.mode == next.mode) {
             "RFB1 incremental patch cannot switch mode (${previous.mode} -> ${next.mode})"
         }
         val fb = TlvFrameBuilder(TlvOp.INCREMENTAL_PATCH, next.mode)
 
-        // 1. Emit changed non-HSL records.
         for ((tag, nextRecord) in next.records) {
             if (next.mode == TlvMode.HDR && tag == TlvTag.HDR_CAMDEV_PRESENT) {
                 if (previous.hdrCamDevPresent != next.hdrCamDevPresent) {
@@ -1115,7 +1118,6 @@ internal object ParamsBinaryTlv {
             appendInputProfilePatch(fb, previous.inputProfileState, next.inputProfileState)
         }
 
-        // 2. Emit HSL changes using individual tags for sparse edits (<= 6), or HSL_ALL for bulk edits.
         val changedHsl = ArrayList<Int>(24)
         for (i in 0 until 24) {
             val prevBits = java.lang.Float.floatToRawIntBits(previous.hsl[i].canonicalZero())
@@ -1149,12 +1151,12 @@ internal object ParamsBinaryTlv {
     }
 
     private fun appendFullInputProfile(fb: TlvFrameBuilder, ip: InputProfileTlvState) {
-        fb.addU32(TlvTag.INPUT_PROFILE_SOURCE, ip.source.toLong())
+        fb.addU32(TlvTag.INPUT_PROFILE_SOURCE, ip.source.code)
         appendNullableUtf8(fb, TlvTag.INPUT_PROFILE_PATH, ip.path)
         appendNullableUtf8(fb, TlvTag.INPUT_PROFILE_SHA256, ip.sha256)
         appendNullableUtf8(fb, TlvTag.INPUT_PROFILE_NAME, ip.name)
         appendNullableUtf8(fb, TlvTag.INPUT_PROFILE_CAMERA_MODEL, ip.cameraModel)
-        if (ip.source == 2) {
+        if (ip.source == InputProfileTlvSource.DNG_EMBEDDED) {
             fb.addU32(TlvTag.INPUT_PROFILE_DNG_INDEX, ip.dngIndex.toLong())
         }
         fb.addU32(TlvTag.INPUT_PROFILE_FLAGS, ip.flags)
@@ -1166,21 +1168,20 @@ internal object ParamsBinaryTlv {
         next: InputProfileTlvState,
     ) {
         if (prev == next) return
-        if (next.source == 0) {
-            // Core clears the entire input_profile struct when InputProfileSource = 0.
-            if (prev.source != 0) {
-                fb.addU32(TlvTag.INPUT_PROFILE_SOURCE, 0L)
+        if (next.source == InputProfileTlvSource.NONE) {
+            if (prev.source != InputProfileTlvSource.NONE) {
+                fb.addU32(TlvTag.INPUT_PROFILE_SOURCE, InputProfileTlvSource.NONE.code)
             }
             return
         }
-        if (prev.source == 0) {
+        if (prev.source == InputProfileTlvSource.NONE) {
             appendFullInputProfile(fb, next)
             return
         }
         if (prev.source != next.source) {
-            fb.addU32(TlvTag.INPUT_PROFILE_SOURCE, next.source.toLong())
+            fb.addU32(TlvTag.INPUT_PROFILE_SOURCE, next.source.code)
         }
-        if (prev.path != next.path || (prev.source == 1 && next.source == 2)) {
+        if (prev.path != next.path || (prev.source == InputProfileTlvSource.DCP_FILE && next.source == InputProfileTlvSource.DNG_EMBEDDED)) {
             appendNullableUtf8(fb, TlvTag.INPUT_PROFILE_PATH, next.path)
         }
         if (prev.sha256 != next.sha256) {
@@ -1192,7 +1193,7 @@ internal object ParamsBinaryTlv {
         if (prev.cameraModel != next.cameraModel) {
             appendNullableUtf8(fb, TlvTag.INPUT_PROFILE_CAMERA_MODEL, next.cameraModel)
         }
-        if (next.source == 2 && (prev.source != 2 || prev.dngIndex != next.dngIndex)) {
+        if (next.source == InputProfileTlvSource.DNG_EMBEDDED && (prev.source != InputProfileTlvSource.DNG_EMBEDDED || prev.dngIndex != next.dngIndex)) {
             fb.addU32(TlvTag.INPUT_PROFILE_DNG_INDEX, next.dngIndex.toLong())
         }
         if (prev.flags != next.flags) {
@@ -1230,7 +1231,7 @@ internal object ParamsBinaryTlv {
             out.write(bytes)
         }
 
-        u32(1) // kLocalMasksBlobVersion = 1u
+        u32(LOCAL_MASKS_BLOB_VERSION)
         u32(clean.layers.size)
         for (layer in clean.layers) {
             label(layer.id, LocalMaskConstants.MAX_ID_BYTES)
@@ -1344,7 +1345,7 @@ internal object ParamsBinaryTlv {
             out.write(bytes)
         }
 
-        u32(1) // kSpotHealBlobVersion = 1u
+        u32(SPOT_HEAL_BLOB_VERSION)
         u32(clean.items.size)
         for (item in clean.items) {
             label(item.id, LocalMaskConstants.MAX_ID_BYTES)
@@ -1378,10 +1379,6 @@ internal object ParamsBinaryTlv {
     }
 }
 
-/**
- * Rollback-safe shadow tracker for the committed canonical state on a native session handle.
- * The shadow is mutated ONLY after the native call returns without throwing.
- */
 internal class ParamsSessionShadow {
     private var committed: ParamsCanonicalState? = null
 

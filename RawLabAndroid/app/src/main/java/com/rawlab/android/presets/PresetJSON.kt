@@ -1,9 +1,5 @@
 package com.rawlab.android.presets
 
-// P2-16 严格 JSON 扫描（与 Shared/PresetJSONScanner.swift、Windows JsonDocument 同一合同）：
-// 拒绝尾逗号、注释、重复键、非标准数字；条目子树内的重复键只降级单条，不再整库报废。
-// 每个节点带原文偏移，坏条目可以按字节透传保留。
-
 internal class PresetScanException : Exception()
 
 internal sealed class JSONScan(val start: Int, val end: Int) {
@@ -29,7 +25,6 @@ internal fun isIntegerLiteral(literal: String): Boolean {
     return digits.isNotEmpty() && digits.all { it in '0'..'9' }
 }
 
-// 条目内任何深度的 created_at/updated_at 都只接受整数字面量（与 Windows/Swift 同语义）。
 internal fun timestampsAreIntegers(node: JSONScan): Boolean = when (node) {
     is JSONScan.Obj -> node.members.all { (key, child) ->
         (key != "created_at" && key != "updated_at" || child is JSONScan.Num && isIntegerLiteral(child.literal)) &&
@@ -155,7 +150,7 @@ private class PresetScanner(private val text: String) {
                             if (low !in 0xDC00..0xDFFF) throw PresetScanException()
                             out.append(String(Character.toChars(0x10000 + ((high - 0xD800) shl 10) + (low - 0xDC00))))
                         } else if (high in 0xDC00..0xDFFF) {
-                            throw PresetScanException() // 落单的低代理项
+                            throw PresetScanException()
                         } else {
                             out.append(high.toChar())
                         }
@@ -168,7 +163,7 @@ private class PresetScanner(private val text: String) {
                 index++
             }
         }
-        throw PresetScanException() // 未闭合字符串
+        throw PresetScanException()
     }
 
     private fun hex4(): Int {
@@ -187,7 +182,6 @@ private class PresetScanner(private val text: String) {
         return code
     }
 
-    // 标准 JSON 数字：-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?；拒绝前导零、+.5、1.、1e。
     private fun isValidNumber(literal: String): Boolean {
         var rest = literal
         if (rest.startsWith("-")) rest = rest.substring(1)

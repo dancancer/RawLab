@@ -1,6 +1,5 @@
 package com.rawlab.android.settings
 
-// 冻结旧记录的写法，仅供 reader 兼容回归，不能通过新 writer 生成旧 fixture。
 fun legacyPipeSettings(settings: EditSettings): String = listOf(
         settings.film, settings.strength, settings.exposure, (-settings.highlights).canonicalZero(), settings.shadows,
         (settings.contrast - 1f).canonicalZero(), settings.toneCurve, (settings.saturation - 1f).canonicalZero(), settings.customWb,

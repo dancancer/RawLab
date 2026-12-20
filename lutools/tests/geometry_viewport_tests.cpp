@@ -1,6 +1,6 @@
 #include "test_harness.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
-#include "core/wavelet_cache.h"
+#include "domain/effects/wavelet_cache.h"
 
 #include <algorithm>
 #include <cmath>
@@ -121,7 +121,7 @@ void rawWaveletTest(const char* path) {
     std::cout << "PASS RAW geometry reduced wavelet cache cannot serve exact requests\n";
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     try {

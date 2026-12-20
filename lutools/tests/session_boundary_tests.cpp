@@ -123,8 +123,6 @@ sony2fuji_hdr_request_v1 makeHdrRequest() {
 }
 
 void testSerialCrossThreadHandoff() {
-    // Legitimate hosts (Swift actors, C# SafeHandle finalizers, Kotlin queues) may
-    // serialize calls across different OS threads and destroy from a finalizer thread.
     sony2fuji_session* session = nullptr;
     std::thread creator([&] {
         require(sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK && session != nullptr,
@@ -246,7 +244,6 @@ void testConcurrentCrossThreadAndDestroyInFlight(bool testDestroyInFlight, bool 
             "concurrent cross-thread hdr_render was not rejected (got status " +
                 std::to_string(hdrStatus) + ")");
 
-        // Also check non-null busy session in optional-session HDR decode entrypoints.
         auto decodeOpts = initHdrStruct<sony2fuji_hdr_decode_options_v1>();
         decodeOpts.intent = SONY2FUJI_INTENT_PREVIEW;
         decodeOpts.long_edge = 64;
@@ -381,7 +378,6 @@ void testDestroyedAndInvalidHandles(bool runUaf, bool runDoubleDestroy, bool run
     }
 
     if (runAba) {
-        // Allocate and keep 64 fresh sessions so naive malloc reuse would overlap 'stale' if unguarded.
         std::vector<sony2fuji_session*> liveSessions;
         liveSessions.reserve(64);
         for (int i = 0; i < 64; ++i) {
@@ -402,7 +398,7 @@ void testDestroyedAndInvalidHandles(bool runUaf, bool runDoubleDestroy, bool run
     }
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     try {

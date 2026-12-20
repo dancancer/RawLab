@@ -1,6 +1,6 @@
 #include "look_photo_oracle.h"
-#include "core/photo_lut.h"
-#include "core/lut_interpolation.h"
+#include "domain/color/photo_lut.h"
+#include "domain/color/lut_interpolation.h"
 #include "sony2fuji/lut_applicator.h"
 #include <cstring>
 #include <filesystem>
@@ -80,7 +80,6 @@ void gammaMatrix() {
                 throw std::runtime_error("Disabled diagnostics must return default statistics");
             }
         }
-    /* 曲线保留 NaN 的位级比较；LUT 的 NaN 传播单独按分类比较。 */
     const uint32_t edges[] = {0, 0x80000000, 1, 0x80000001, 0x7f800000, 0xff800000,
         0x7fc12345, 0xffc54321, 0x7f7fffff, 0xff7fffff};
     for (int i = 0; i < 100000; ++i) {
@@ -117,7 +116,6 @@ struct Temp {
     std::filesystem::path path;
     explicit Temp(std::filesystem::path candidate = std::filesystem::temp_directory_path() /
         ("rawlab-look-exactness-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))) {
-        // 时钟值可能跨进程重复；只有原子创建成功的目录才归本实例清理。
         for (unsigned suffix = 0; suffix < 100; ++suffix) {
             auto attempt = candidate;
             if (suffix) attempt += "-" + std::to_string(suffix);
@@ -213,7 +211,6 @@ void referenceLook(ImageData& image, const oracle::LUTApplicator& lut, LUTTransf
 }
 
 void everyGrid() {
-    /* 所有受支持的 2..256 网格都测核心插值，避免写出数十亿行临时 CUBE。 */
     for (int grid = 2; grid <= 256; ++grid) {
         std::vector<RGB> data(size_t(grid)*grid*grid);
         for (size_t i = 0; i < data.size(); ++i)
@@ -304,7 +301,6 @@ void lutMatrix() {
         if (actualLut.applyToImage(empty) != referenceLut.applyToImage(empty))
             throw std::runtime_error("Empty LUT status differs");
     }
-    /* 低角为负零，其余顶点为正数，让原始权重的零符号可观测。 */
     std::vector<RGB> zeroData(8, RGB(1, 1, 1));
     zeroData[0] = RGB(-0.f, -0.f, -0.f);
     LUTApplicator zeroLut(table(temporary.path / "signed-zero.cube", 2, zeroData, RGB(), RGB(1, 1, 1)));
@@ -324,7 +320,7 @@ void lutMatrix() {
     if (invalid.applyToImage(image) != referenceInvalid.applyToImage(image))
         throw std::runtime_error("Invalid LUT status differs");
 }
-} // namespace
+}
 
 int main(int argc, char** argv) {
     try {

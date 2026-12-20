@@ -1,5 +1,5 @@
 #include "ffi/sony2fuji_c_internal.h"
-#include "core/bsh_diagnostics.h"
+#include "domain/recipe/bsh_diagnostics.h"
 #include "sony2fuji/worker_session.h"
 
 #include <memory>
@@ -24,16 +24,11 @@ struct SessionRegistry {
 };
 
 SessionRegistry& sessionRegistry() {
-    // 进程生命周期内常驻，避免与宿主线程析构顺序竞争。
     static auto* instance = new SessionRegistry();
     return *instance;
 }
 
-} // namespace
-
-// ============================================================================
-// Internal Session Lease & HDR Bridge
-// ============================================================================
+}
 
 bool SessionLease::acquire(const sony2fuji_session* handle, SessionLease& out, bool allowNull) {
     if (!handle) {
@@ -114,7 +109,7 @@ void workerSessionRetainCachesAcrossExactRender(sony2fuji_session* handle, bool 
         if (auto* raw = lease.raw()) raw->pipeline.setRetainCachesAcrossExactRender(enabled);
     }
 }
-}  // namespace sony2fuji
+}
 
 sony2fuji::ProcessingCancellation hdrSessionCancellation(const SessionLease& session) {
     const auto* raw = session.constRaw();
@@ -218,7 +213,7 @@ PreviewExposureDiagnostics previewExposureDiagnostics(const sony2fuji_session* h
     if (!SessionLease::acquire(handle, lease)) return {};
     return lease.constRaw()->pipeline.previewExposureDiagnostics();
 }
-} // namespace sony2fuji
+}
 
 
 sony2fuji_status sony2fuji_session_create(sony2fuji_session** out_session) {

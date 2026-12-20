@@ -5,9 +5,6 @@ import com.rawlab.android.diagnostics.DiagnosticSessionStore
 
 internal class CameraDiagnosticException(message: String) : RuntimeException(message)
 
-/**
- * 相机连接与会话的脱敏诊断桥接：仅记录阶段、状态码与不含 SSID/密码/MAC/IP/文件名的上下文。
- */
 internal object CameraDiagnostics {
     @Volatile
     internal var storeOverride: DiagnosticSessionStore? = null

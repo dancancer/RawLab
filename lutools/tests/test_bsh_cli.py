@@ -1,4 +1,3 @@
-"""CLI --analyze, --sample, and --print-transfer contract and parity tests."""
 import argparse
 import importlib.util
 import json
@@ -11,8 +10,6 @@ import tempfile
 import unittest
 import zlib
 
-# Load rawlab_agent.py from the skill directory when present for direct <0.2% reference parity,
-# and also include a self-contained fallback reference for CI environments without ~/.gemini.
 _SKILL_AGENT = pathlib.Path.home() / ".gemini" / "config" / "skills" / "rawlab-photo-agent" / "scripts" / "rawlab_agent.py"
 if _SKILL_AGENT.is_file():
     _spec = importlib.util.spec_from_file_location("rawlab_agent_ref", _SKILL_AGENT)
@@ -290,7 +287,6 @@ class BshCliTests(unittest.TestCase):
                        "size": {"mode": "limit_long_edge", "long_edge": 256}, "output_sharpening": "low"},
         }), encoding="utf-8")
 
-        # 1. --analyze alone must NOT write output.path
         proc = self.run_cli("--recipe", recipe, "--analyze", "--sample", "0.5,0.5,center", "--sample", "0.2,0.2,skin", "--long-edge", "64", "--json")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertFalse(unused_out.exists())
@@ -303,7 +299,6 @@ class BshCliTests(unittest.TestCase):
         self.assertNotIn("portrait_skin_check", diag["samples"][1])
         self.assertNotIn("auto_diagnostics", diag)
 
-        # 2. Combined --preview + --analyze writes PNG and matches Python reference within <0.2%
         proc2 = self.run_cli("--recipe", recipe, "--preview", preview_png, "--analyze", "--sample", "0.5,0.5,center", "--long-edge", "64", "--json")
         self.assertEqual(proc2.returncode, 0, proc2.stderr)
         self.assertTrue(preview_png.is_file())
@@ -313,7 +308,6 @@ class BshCliTests(unittest.TestCase):
         self.assert_parity(env2["result"]["diagnostics"], ref)
         self.assertEqual(env2["result"]["diagnostics"]["samples"][0]["rgb_8bit"], ref["samples"][0]["rgb_8bit"])
 
-        # 3. --print-transfer produces valid AdjustmentTransferPayload v1 with expected scaling
         pt = self.run_cli("--recipe", recipe, "--print-transfer", "--json")
         self.assertEqual(pt.returncode, 0, pt.stderr)
         pt_env = json.loads(pt.stdout)
@@ -339,9 +333,9 @@ class BshCliTests(unittest.TestCase):
                 row = bytearray()
                 for x in range(32):
                     if x < 16:
-                        row.extend((215, 165, 140)) # East Asian skin tone area
+                        row.extend((215, 165, 140))
                     else:
-                        row.extend((120, 125, 122)) # Neutral area
+                        row.extend((120, 125, 122))
                 rows.append(bytes(row))
             _write_png_rgb8(png, 32, 32, rows)
 
@@ -355,17 +349,14 @@ class BshCliTests(unittest.TestCase):
             self.assertNotIn("portrait_skin_check", env["result"]["samples"][0])
             self.assertNotIn("auto_diagnostics", env["result"])
 
-        # --sample without --analyze fails cleanly
         bad1 = self.run_cli("--recipe", self.root / "missing.json", "--sample", "0.5,0.5", "--json")
         self.assertNotEqual(bad1.returncode, 0)
         self.assertEqual(json.loads(bad1.stdout)["error"]["code"], "invalid_argument")
 
-        # Out-of-range --sample fails cleanly (including negative)
         bad2 = self.run_cli("--input", self.root / "missing.png", "--analyze", "--sample", "-0.1,0.5", "--json")
         self.assertNotEqual(bad2.returncode, 0)
         self.assertEqual(json.loads(bad2.stdout)["error"]["code"], "invalid_argument")
 
-        # Missing --input file returns io_error
         bad3 = self.run_cli("--input", self.root / "missing.png", "--analyze", "--json")
         self.assertNotEqual(bad3.returncode, 0)
         self.assertEqual(json.loads(bad3.stdout)["error"]["code"], "io_error")

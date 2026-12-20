@@ -1,6 +1,6 @@
-#include "ai/coreml_graph.h"
-#include "ai/network_graph.h"
-#include "ai/model_package.h"
+#include "backends/ai/coreml_graph.h"
+#include "backends/ai/network_graph.h"
+#include "backends/ai/model_package.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -127,7 +127,6 @@ int main(int argc, char** argv) {
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << ' ';
                 compare(actual, expected);
             }
-            // Ring-slot zero-copy verification via CoreMLGraph & NetworkGraph across all 4 ring slots.
             CoreMLGraph direct(modelPath, kind, 640);
             for (int slot = 0; slot < CoreMLGraph::kRingSlots; ++slot) {
                 for (size_t idx = 0; idx < inputs.size(); ++idx) {

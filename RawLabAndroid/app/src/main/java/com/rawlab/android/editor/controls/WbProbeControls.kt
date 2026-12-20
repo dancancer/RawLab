@@ -23,7 +23,6 @@ import com.rawlab.android.settings.WbProbeState
 data class WbProbeActions(
     val state: WbProbeState = WbProbeState(),
     val enabled: (Boolean) -> Unit = {},
-    /** 第三个参数是整张图此刻的显示长边（屏幕像素），0 表示未知。 */
     val sample: (Float, Float, Int) -> Unit = { _, _, _ -> },
     val cancel: () -> Unit = {},
     val reject: () -> Unit = {},

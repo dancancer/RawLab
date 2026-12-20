@@ -81,7 +81,6 @@ internal fun NumericControl(label: Int, value: Float, range: ClosedFloatingPoint
     }.coerceIn(range)
     val scale = AdjustmentScale(range, step, baseline, reciprocal, compactPercent = compactNumber)
     val scope = LocalAdjustmentSession.current
-    // 未提交文本只属于打开时的照片、工具、轴、色域和原值；重绑定必须先销毁它。
     val session = remember(scope, label, value, enabled) { Any() }
     val liveSession by rememberUpdatedState(session)
     val update by rememberUpdatedState(onValue)
@@ -114,7 +113,6 @@ internal fun NumericControl(label: Int, value: Float, range: ClosedFloatingPoint
         stateDescription = status
         customActions = if (canReset) listOf(CustomAccessibilityAction(resetLabel) { reset(); true }) else emptyList()
     }.pointerInput(session, touchExploration, canReset) {
-        // 经过默认值时只停用重置识别，不能移除节点并取消同一标尺正在进行的拖动。
         if (!touchExploration && canReset) detectTapGestures(onDoubleTap = { reset() })
     }
     val color = if (modified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
@@ -174,7 +172,6 @@ internal fun NumericControl(label: Int, value: Float, range: ClosedFloatingPoint
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) { number() }
                 } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { name(Modifier.weight(1f)); number() }
             } else {
-                // 所有窗口都让标尺独占整行，数值位数和修改标记不能改变手势坐标。
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { name(Modifier.weight(1f)); number() }
                 track(Modifier.fillMaxWidth())
             }
@@ -228,6 +225,8 @@ internal fun formatAdjustmentReadout(
     return sign + text
 }
 
+private val EDGE_BACK_GUARD = 24.dp
+
 @Composable
 private fun AdjustmentRuler(title: String, value: Float, scale: AdjustmentScale, unit: String, fine: Boolean,
     enabled: Boolean, onValue: (Float, Boolean) -> Unit, resetModifier: Modifier, trackColors: List<Color>?, compact: Boolean = false) {
@@ -256,7 +255,6 @@ private fun AdjustmentRuler(title: String, value: Float, scale: AdjustmentScale,
         progressBarRangeInfo = ProgressBarRangeInfo(value, scale.range)
         if (enabled) setProgress {
             if (!it.isFinite()) false else {
-                // 读屏可能把刚读出的旧非网格原值原样交回；先判断相等，不能先量化。
                 if (it != current) { val next = scale.quantize(it); if (next != current) update(next, false) }
                 true
             }
@@ -265,8 +263,7 @@ private fun AdjustmentRuler(title: String, value: Float, scale: AdjustmentScale,
         if (!enabled) return@pointerInput
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
-            // Leave the system's edge-back region alone and only capture horizontal intent.
-            if (!compact && (down.position.x < 24.dp.toPx() || down.position.x > size.width - 24.dp.toPx())) return@awaitEachGesture
+            if (!compact && (down.position.x < EDGE_BACK_GUARD.toPx() || down.position.x > size.width - EDGE_BACK_GUARD.toPx())) return@awaitEachGesture
             val start = current
             var latest = start
             var changedDuringGesture = false

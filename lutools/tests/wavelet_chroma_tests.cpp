@@ -1,5 +1,4 @@
-// 用已知真值同时约束色斑、彩色纹理和色边，不能靠去饱和或全局模糊通过。
-#include "../src/core/wavelet_denoise.cpp"
+#include "../src/pipeline/sdr/wavelet_denoise.cpp"
 #include <iostream>
 #include <random>
 #include <stdexcept>
@@ -91,7 +90,6 @@ ImageData previousChromaReference(const Fixture& fixture) {
             cv::insertChannel(luma(inside),result,0);
             continue;
         }
-        // 旧版色度参考写死窗口与软阈值，不调用待测的窗口或阈值选择器。
         StationaryWavelet wavelet(plane,6);
         for (int scale=0;scale<6;++scale) for (int direction=0;direction<3;++direction) {
             const int level=6-scale;
@@ -151,7 +149,6 @@ void checkCorrelatedColorNoise() {
 void checkColorTexture() {
     for (unsigned seed:{7919u,20021u}) for (double radius:{1.2,3.}) for (float amplitude:{.025f,.08f}) {
         const auto fixture=makeFixture(seed,radius,1,amplitude);
-        // 低强度验证细节保留；强降噪预设的取舍另由已冻结 C5 参照和噪声测试约束。
         const auto output=filtered(fixture,{true,0,3,5});
         const auto strong=filtered(fixture);
         double strongFine=0;

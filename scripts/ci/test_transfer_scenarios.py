@@ -73,7 +73,6 @@ class TransferScenarioContracts(unittest.TestCase):
             self.assertLessEqual(declared, NOTICES, "unknown notice id in expect notices")
 
     def test_q3_q4_scenarios_declare_per_platform_notice_expectations(self):
-        # Q3/Q4：不支持键忽略与处理版本沿用必须由共享 fixture 显式声明四端提示预期。
         by_id = {scenario["id"]: scenario for scenario in self.scenarios}
         ignored = by_id["raw-source-nonzero-legacy-denoise-pasted"]["expect"]["notices_by_platform"]
         self.assertEqual(set(ignored), PLATFORMS, "Q3 scenario must declare notices for all four platforms")
@@ -101,7 +100,6 @@ class TransferScenarioContracts(unittest.TestCase):
         self.assertEqual(by_id["ai-target-neutral-denoise-preserves-dormant-settings"]["expect"]["notices"], [])
 
     def test_hdr_intensity_scenarios_declare_protocol_expectations(self):
-        # P1① 补票：HDR 强度粘贴向量必须以 v2 payload 消费，并登记跨端 HDR 降级语义。
         by_id = {scenario["id"]: scenario for scenario in self.scenarios}
         for scenario_id in ("hdr-common-scalar-intensity-paste-on-hdr-target",
                             "hdr-rendition-group-paste-on-hdr-target",
@@ -124,7 +122,6 @@ class TransferScenarioContracts(unittest.TestCase):
         self.assertEqual(rejected["expect"], {"status": "rejected", "reason": "incompatible"})
 
     def test_sdr_recipe_strength_paste_on_hdr_declares_nonidentity_conversion(self):
-        # A17/P1-10：v1 带配方源粘到 HDR 目标必须按来源强度对五共享标量做非恒等换算。
         by_id = {scenario["id"]: scenario for scenario in self.scenarios}
         scaled = by_id["sdr-recipe-strength-scalars-paste-on-hdr-target"]
         payload = scaled["payload"]
@@ -148,7 +145,6 @@ class TransferScenarioContracts(unittest.TestCase):
         self.assertEqual(plain["expect"]["values"], plain["payload"]["values"])
 
     def test_post_rgb_is_hdr_only_across_all_platforms(self):
-        # D-02/W-A2a：detail.denoise.post_rgb 四端仅在 HDR 建模；SDR 目标必须忽略非零请求并回吐 0。
         by_id = {scenario["id"]: scenario for scenario in self.scenarios}
         self.assertNotIn("raster-all-preserves-ios-post-rgb-denoise", by_id)
         self.assertNotIn("raster-post-rgb-zero-unchanged-on-ios-raw", by_id)

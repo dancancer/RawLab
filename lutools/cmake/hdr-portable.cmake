@@ -22,7 +22,6 @@ function(rawlab_add_portable_hdr_codecs)
     target_compile_definitions(de265 PUBLIC LIBDE265_STATIC_BUILD)
     set(LIBDE265_INCLUDE_DIR "${de265_source}" CACHE PATH "Pinned HEVC source headers" FORCE)
     set(LIBDE265_LIBRARY de265 CACHE STRING "Pinned HEVC build target" FORCE)
-    # 不改父项目的 BUILD_TESTING cache；只关闭依赖自己的测试。
     set(BUILD_TESTING OFF)
     foreach(option ENABLE_PLUGIN_LOADING WITH_EXAMPLES WITH_GDK_PIXBUF BUILD_DOCUMENTATION
             WITH_LIBSHARPYUV WITH_LIBSHARPYUV_INTERNAL WITH_UNCOMPRESSED_CODEC WITH_HEADER_COMPRESSION
