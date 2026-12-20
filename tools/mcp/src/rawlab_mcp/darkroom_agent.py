@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 
 from .adapter import load_agent_spec_v25
-from .darkroom_skill import build_darkroom_system_prompt, enrich_telemetry_with_skill
+from .darkroom_skill import build_darkroom_system_prompt, enrich_telemetry_with_skill, is_reasoning_openai_model, is_text_only_image_rejection, normalize_openai_chat_url, strip_thinking_blocks
 from .errors import AdapterError
 from .ipc_client import IpcClientError, IpcTakeoverClient
 
@@ -128,7 +128,7 @@ class VlmClient(Protocol):
 
 
 def _extract_json_object(raw_text: str) -> dict[str, Any]:
-    text = raw_text.strip()
+    text = strip_thinking_blocks(raw_text)
     if text.startswith("```"):
         lines = text.splitlines()
         if lines and lines[0].startswith("```"):
@@ -208,29 +208,27 @@ class HttpVlmClient:
         mime = telemetry.get("preview_mime_type") or "image/jpeg"
 
         if self.config.provider in ("openai_compatible", "local_vlm"):
-            user_content: list[dict[str, Any]] = [{"type": "text", "text": user_text}]
-            if isinstance(image_b64, str) and image_b64:
-                user_content.append({
-                    "type": "image_url",
-                    "image_url": {"url": f"data:{mime};base64,{image_b64}"},
-                })
             headers = {"Content-Type": "application/json"}
             if self.config.api_key:
                 headers["Authorization"] = f"Bearer {self.config.api_key}"
-            body = {
-                "model": self.config.model,
-                "temperature": 0.1,
-                "messages": [
-                    {"role": "system", "content": self._build_system_prompt(telemetry, convergence_requested=convergence_requested)},
-                    {"role": "user", "content": user_content},
-                ],
-            }
-            resp = _http_post_json(self.config.endpoint, headers, body, self.config.timeout_s, secrets=self._secrets)
+            url = normalize_openai_chat_url(self.config.endpoint)
+            has_img = isinstance(image_b64, str) and bool(image_b64)
+            sys_prompt = self._build_system_prompt(telemetry, convergence_requested=convergence_requested)
+            user_content: Any = [{"type": "text", "text": user_text}, {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{image_b64}"}}] if has_img else user_text
+            body: dict[str, Any] = {"model": self.config.model, "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_content}]}
+            if not is_reasoning_openai_model(self.config.model):
+                body["temperature"] = 0.1
+            try:
+                resp = _http_post_json(url, headers, body, self.config.timeout_s, secrets=self._secrets)
+            except AdapterError as exc:
+                if not (has_img and is_text_only_image_rejection(str(exc))):
+                    raise
+                body["messages"][1]["content"] = user_text
+                resp = _http_post_json(url, headers, body, self.config.timeout_s, secrets=self._secrets)
             choices = resp.get("choices") or []
             if not choices or not isinstance(choices[0], dict):
                 raise AdapterError("OpenAI-compatible VLM response missing choices", "processing_error")
-            content = (choices[0].get("message") or {}).get("content", "")
-            return _extract_json_object(str(content))
+            return _extract_json_object(str((choices[0].get("message") or {}).get("content", "")))
 
         if self.config.provider == "anthropic":
             user_blocks: list[dict[str, Any]] = []

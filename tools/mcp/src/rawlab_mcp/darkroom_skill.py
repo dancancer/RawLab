@@ -7,7 +7,9 @@ Zero third-party dependencies.
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 SKILL_PROFILES: tuple[str, ...] = (
     "auto",
@@ -232,3 +234,40 @@ def enrich_telemetry_with_skill(
     if cues:
         telemetry["scope_hints"] = cues
     return telemetry
+
+
+_THINK_BLOCK_RE = re.compile(r"(?is)<think\b[^>]*>.*?</think>")
+_HTTP_STATUS_RE = re.compile(r"^VLM HTTP (400|422):\s*(.*)$", re.DOTALL)
+_TEXT_ONLY_HINTS = ("image_url", "multimodal", "vision", "expected a string", "image input")
+
+
+def normalize_openai_chat_url(endpoint: str) -> str:
+    """Normalize an OpenAI-compatible base or full endpoint URL to .../chat/completions."""
+    raw = (endpoint or "").strip()
+    parts = urlsplit(raw)
+    path = parts.path.rstrip("/")
+    if not path:
+        path = "/v1/chat/completions"
+    elif not path.lower().endswith("/chat/completions"):
+        path = f"{path}/chat/completions"
+    return urlunsplit((parts.scheme, parts.netloc, path, parts.query, parts.fragment))
+
+
+def is_reasoning_openai_model(model: str | None) -> bool:
+    """Return True for DeepSeek reasoning models that reject temperature/response_format."""
+    m = (model or "").strip().lower()
+    return "deepseek-reasoner" in m or "deepseek-r1" in m
+
+
+def is_text_only_image_rejection(error_message: str) -> bool:
+    """Return True when an HTTP 400/422 error indicates the server rejected image_url input."""
+    match = _HTTP_STATUS_RE.match((error_message or "").strip())
+    if not match:
+        return False
+    body_lower = match.group(2).lower()
+    return any(hint in body_lower for hint in _TEXT_ONLY_HINTS)
+
+
+def strip_thinking_blocks(raw: str) -> str:
+    """Remove <think>...</think> reasoning blocks emitted by reasoning models."""
+    return _THINK_BLOCK_RE.sub("", raw or "").strip()

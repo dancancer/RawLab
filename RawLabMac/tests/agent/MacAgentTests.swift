@@ -362,6 +362,45 @@ struct MacAgentTests {
             hitConsentError = true
         } catch {}
         check(hitConsentError, "cloud upload requires explicit user consent")
+
+        check(HttpAgentVlmClient.normalizeOpenAIChatURL("https://api.deepseek.com") == "https://api.deepseek.com/v1/chat/completions",
+              "normalizes bare DeepSeek host URL")
+        check(HttpAgentVlmClient.normalizeOpenAIChatURL("https://api.deepseek.com/v1/") == "https://api.deepseek.com/v1/chat/completions",
+              "normalizes DeepSeek /v1/ URL")
+        check(HttpAgentVlmClient.normalizeOpenAIChatURL("https://api.deepseek.com/v1/chat/completions") == "https://api.deepseek.com/v1/chat/completions",
+              "keeps full chat/completions URL")
+        check(HttpAgentVlmClient.isReasoningOpenAIModel("deepseek-reasoner") && HttpAgentVlmClient.isReasoningOpenAIModel("DeepSeek-R1"),
+              "detects DeepSeek reasoning models")
+        check(!HttpAgentVlmClient.isReasoningOpenAIModel("deepseek-chat"),
+              "deepseek-chat is not classified as reasoner")
+
+        let reasonerClient = HttpAgentVlmClient(
+            config: AgentVlmProviderConfig(
+                providerKind: .openAICompatible,
+                endpointURL: "https://api.deepseek.com/v1",
+                model: "deepseek-reasoner",
+                offlineOnly: false,
+                cloudUploadConsentGranted: true
+            ),
+            apiKey: "sk-test-reasoner-123456"
+        )
+        if let req = try? reasonerClient.buildURLRequest(for: AgentVlmTurnInput(systemPrompt: "sys", telemetryJSON: "{}", previewJPEGBase64: "AAAA")),
+           let body = req.httpBody,
+           let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] {
+            check(req.url?.absoluteString == "https://api.deepseek.com/v1/chat/completions",
+                  "reasoner request targets normalized DeepSeek endpoint")
+            check(json["temperature"] == nil && json["response_format"] == nil,
+                  "deepseek-reasoner omits temperature and response_format")
+        } else {
+            check(false, "builds reasoner URLRequest")
+        }
+
+        if let parsed = try? AgentVlmPlannerResponse.parse(fromContent: "<THINK>ignore {\"bad\":1}</THINK>\nHere is JSON:\n```json\n{\"step_summary\":\"recover\",\"reasoning\":\"sky clipped\",\"mode\":\"diff\",\"changes\":{\"light.highlights\":-30},\"done\":true}\n```") {
+            check(parsed.stepSummary == "recover" && parsed.changes["light.highlights"]?.numberValue == -30,
+                  "strips <think> blocks, prose, and markdown fences before JSON parse")
+        } else {
+            check(false, "parses planner JSON after stripping <think> block")
+        }
     }
 
     static func testSharedScopeMetricsFixture() throws {

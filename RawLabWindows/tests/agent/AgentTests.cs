@@ -895,6 +895,27 @@ public sealed class AgentTests
         Assert.Equal(true, snap["color.bw.enabled"]);
     }
 
+    [Fact]
+    [Trait("Category", "Model")]
+    public void DeepSeekUrlNormalizationAndThinkBlockStrippingWork()
+    {
+        Assert.Equal("https://api.deepseek.com/v1/chat/completions", HttpAgentVlmClient.NormalizeOpenAiChatUrl("https://api.deepseek.com"));
+        Assert.Equal("https://api.deepseek.com/v1/chat/completions", HttpAgentVlmClient.NormalizeOpenAiChatUrl("https://api.deepseek.com/"));
+        Assert.Equal("https://api.deepseek.com/v1/chat/completions", HttpAgentVlmClient.NormalizeOpenAiChatUrl("https://api.deepseek.com/v1"));
+        Assert.Equal("https://api.deepseek.com/v1/chat/completions", HttpAgentVlmClient.NormalizeOpenAiChatUrl("https://api.deepseek.com/v1/chat/completions"));
+        Assert.Equal("http://127.0.0.1:11434/v1/chat/completions", HttpAgentVlmClient.NormalizeOpenAiChatUrl("http://127.0.0.1:11434/v1/"));
+        Assert.True(HttpAgentVlmClient.IsReasoningOpenAiModel("deepseek-reasoner"));
+        Assert.False(HttpAgentVlmClient.IsReasoningOpenAiModel("deepseek-chat"));
+        Assert.True(HttpAgentVlmClient.IsTextOnlyImageRejection(System.Net.HttpStatusCode.BadRequest, "image_url unsupported"));
+        Assert.False(HttpAgentVlmClient.IsTextOnlyImageRejection(System.Net.HttpStatusCode.Unauthorized, "invalid key"));
+
+        var parsed = HttpAgentVlmClient.ParsePlannerJson(
+            "<think>\nrough draft {\"wrong\": true}\n</think>\n```json\n{\"reasoning\":\"recover sky\",\"mode\":\"diff\",\"done\":true,\"changes\":{\"light.highlights\":-30}}\n```");
+        Assert.Equal("recover sky", parsed.Reasoning);
+        Assert.True(parsed.Done);
+        Assert.True(parsed.Changes.ContainsKey("light.highlights"));
+    }
+
     private static Dictionary<string, object?> ParseObjectToDict(JsonElement obj)
     {
         var dict = new Dictionary<string, object?>(StringComparer.Ordinal);

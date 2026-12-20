@@ -35,7 +35,11 @@ from rawlab_mcp.darkroom_skill import (  # noqa: E402
     build_darkroom_system_prompt,
     enrich_telemetry_with_skill,
     infer_effective_skill_profile,
+    is_reasoning_openai_model,
+    is_text_only_image_rejection,
     load_custom_skill_markdown,
+    normalize_openai_chat_url,
+    strip_thinking_blocks,
     strip_yaml_frontmatter,
 )
 from rawlab_mcp.errors import AdapterError  # noqa: E402
@@ -525,6 +529,77 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(env_res.error)
             self.assertEqual(env_res.error.code, "invalid_argument")
             self.assertIn("allowed read root", env_res.error.message)
+
+    def test_deepseek_url_normalization_think_stripping_and_text_only_retry(self) -> None:
+        self.assertEqual(normalize_openai_chat_url("https://api.deepseek.com"), "https://api.deepseek.com/v1/chat/completions")
+        self.assertEqual(normalize_openai_chat_url("https://api.deepseek.com/"), "https://api.deepseek.com/v1/chat/completions")
+        self.assertEqual(normalize_openai_chat_url("https://api.deepseek.com/v1"), "https://api.deepseek.com/v1/chat/completions")
+        self.assertEqual(normalize_openai_chat_url("https://api.deepseek.com/v1/"), "https://api.deepseek.com/v1/chat/completions")
+        self.assertEqual(
+            normalize_openai_chat_url("https://api.deepseek.com/v1/chat/completions"),
+            "https://api.deepseek.com/v1/chat/completions",
+        )
+        self.assertEqual(
+            normalize_openai_chat_url("http://127.0.0.1:11434/v1"),
+            "http://127.0.0.1:11434/v1/chat/completions",
+        )
+        self.assertTrue(is_reasoning_openai_model("deepseek-reasoner"))
+        self.assertTrue(is_reasoning_openai_model("DeepSeek-R1-Distill"))
+        self.assertFalse(is_reasoning_openai_model("deepseek-chat"))
+        self.assertTrue(is_text_only_image_rejection('VLM HTTP 400: {"error":"image_url is not supported"}'))
+        self.assertTrue(is_text_only_image_rejection("VLM HTTP 422: expected a string for messages[1].content"))
+        self.assertFalse(is_text_only_image_rejection("VLM HTTP 401: invalid api key"))
+        self.assertEqual(
+            strip_thinking_blocks("<think>\nstep {not json}\n</think>\n```json\n{\"action\":\"done\"}\n```"),
+            "```json\n{\"action\":\"done\"}\n```",
+        )
+
+        seen: list[tuple[str, dict]] = []
+
+        def fake_urlopen(req, timeout=60):
+            payload = json.loads(req.data.decode("utf-8"))
+            seen.append((req.full_url, payload))
+            if len(seen) == 1:
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    400,
+                    "Bad Request",
+                    hdrs=None,
+                    fp=io.BytesIO(b'{"error":{"message":"image_url is not supported"}}'),
+                )
+            body = {
+                "choices": [{
+                    "message": {
+                        "content": '<think>draft {"wrong":1}</think>\n```json\n{"action":"done","changes":{"light.highlights":-20}}\n```'
+                    }
+                }]
+            }
+            resp = io.BytesIO(json.dumps(body).encode("utf-8"))
+            resp.__enter__ = lambda s=resp: s
+            resp.__exit__ = lambda *a: None
+            return resp
+
+        import urllib.error
+
+        telemetry = pack_darkroom_telemetry(intent="recover sky", photo_path="/tmp/a.ARW", preview_image_base64="AAAA")
+        client = HttpVlmClient(VlmProviderConfig(
+            provider="openai_compatible",
+            endpoint="https://api.deepseek.com/v1",
+            model="deepseek-reasoner",
+            api_key="sk-test-deepseek-1234",
+            offline_only=False,
+            upload_consent_granted=True,
+        ))
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            turn = client.next_turn(telemetry, 1, convergence_requested=False)
+
+        self.assertEqual(turn["action"], "done")
+        self.assertEqual(turn["changes"]["light.highlights"], -20)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[0][0], "https://api.deepseek.com/v1/chat/completions")
+        self.assertNotIn("temperature", seen[0][1])
+        self.assertIsInstance(seen[0][1]["messages"][1]["content"], list)
+        self.assertIsInstance(seen[1][1]["messages"][1]["content"], str)
 
 
 if __name__ == "__main__":
