@@ -23,7 +23,7 @@ bool isContentAddressedHDRLook(std::string_view path, std::string_view expectedH
     const auto [grandDir, parent] = split(dir);
     return parent == "HDRLooks" || (parent == "HDR" && (split(grandDir).second == "Looks" || split(grandDir).second == "looks"));
 }
-} // namespace
+}
 
 HDRLook::HDRLook(const std::shared_ptr<LUT3D>& table, std::string fingerprint)
     : sampler_(table), low_(table->domainMin()), high_(table->domainMax()), size_(table->getSize()),
@@ -69,4 +69,4 @@ RGB HDRLook::apply(const RGB& pixel, float strength) const {
         pixel.b + (mapped.b - boundary.b) * strength};
 }
 
-} // namespace sony2fuji
+}

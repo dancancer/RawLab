@@ -83,8 +83,6 @@ bool sampleScaledJpegLuminance(
     if (c.image_width == 0 || c.image_height == 0 ||
         uint64_t(c.image_width) * c.image_height > 64000000) return false;
 
-    // Only 128x128 luminance samples are needed; cap DCT scaling at 1/2 so
-    // coarse block averaging does not shift median preview EV while still saving 75% decoded pixels (50% row memory).
     const uint32_t minDim = std::min(c.image_width, c.image_height);
     c.scale_num = 1;
     c.scale_denom = minDim >= 256 ? 2 : 1;
@@ -171,7 +169,6 @@ std::vector<float> loadPreviewLuminanceWithStats(
         ~PublishGuard() { fn(); }
     } publishGuard{publish};
 
-    // Keep thumbnail failures/recycle separate from the active RAW decoder.
     // LibRaw is larger than a macOS dispatch worker's default stack.
     ScopedRaw scoped;
     auto& raw = scoped.raw;
@@ -231,7 +228,7 @@ std::vector<float> loadPreviewLuminanceWithStats(
     return luminance;
 }
 
-} // namespace
+}
 
 struct PreviewExposureCache::Impl {
     static constexpr size_t kMaxEntries = 8;
@@ -364,9 +361,6 @@ float estimatePreviewExposureEV(std::vector<float> raw, std::vector<float> previ
     prepare(raw);
     prepare(preview);
     if (raw.size()<64 || preview.size()<64) return 0;
-    // Match middle tones, not the white point or the camera's contrast curve.
-    // The median does not require matching orientation/resolution or let a few
-    // specular highlights dominate. Black/clipped references cannot set EV.
     const float source=raw[raw.size()/2], reference=preview[preview.size()/2];
     if (source<=1e-7f || reference<=.0003f || reference>=.95f) return 0;
     if (matched) *matched=true;
@@ -382,4 +376,4 @@ PreviewExposureDiagnostics previewExposureDiagnostics() {
     return globalDiagnosticsState();
 }
 
-} // namespace sony2fuji
+}

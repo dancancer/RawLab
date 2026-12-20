@@ -50,7 +50,6 @@ std::optional<int64_t> parseUpdatedAtMs(const Json& stateObj) {
     const Json& u = stateObj.at("updatedAt");
     if (!isFiniteNumberJson(u)) return std::nullopt;
     const double d = u.get<double>();
-    // CFAbsoluteTime (seconds since 2001-01-01) is typically < 1e10; Unix ms is > 1e12.
     if (std::abs(d) < 1e11) {
         return static_cast<int64_t>(std::llround((d + 978307200.0) * 1000.0));
     }
@@ -76,8 +75,6 @@ bool isSupportedMacOrIosSettings(const Json& settings) {
             return false;
         }
     }
-    // rawDetail 只在关闭时写成 false，必须是布尔值（与 Swift 解码一致，非布尔视为不可读）。
-    // 非 v4 的 false 由规范化按开启读取（见 canonicalizeAppleState），记录仍可用。
     if (settings.contains("rawDetail") && !settings.at("rawDetail").is_boolean()) return false;
     if (settings.contains("inputProfile") && !settings.at("inputProfile").is_null() && !settings.at("inputProfile").is_object()) {
         return false;
@@ -120,7 +117,6 @@ bool isSupportedWindowsSettings(const Json& settings) {
     return true;
 }
 
-// Convert Mac/iOS PhotoEditState into canonical V2 representation + unknown slices map.
 std::pair<Json, Json> canonicalizeAppleState(const Json& stateObj, bool isIos, Json* outUnknownSettings) {
     Json canonical = Json::object();
     Json unknownRecord = Json::object();
@@ -237,8 +233,6 @@ std::pair<Json, Json> canonicalizeAppleState(const Json& stateObj, bool isIos, J
     if (s.contains("schemaVersion") && s.at("schemaVersion").is_null()) {
         s.erase("schemaVersion");
     }
-    // 与 Swift 读取一致：rawDetail:false 只对处理 v4 有效，其他版本（含没有处理块的旧记录）按开启读取。
-    // 规范状态去掉过期键，之后由规范状态写回时不会再带出；原始字节保留在 raw_bridge_slice。
     if (s.contains("rawDetail") && s.at("rawDetail").is_boolean()) {
         int64_t pv = 0;
         const bool v4 = s.contains("processing") && s.at("processing").is_object() &&
@@ -288,7 +282,6 @@ std::pair<Json, Json> canonicalizeAppleState(const Json& stateObj, bool isIos, J
     return {std::move(canonical), std::move(unknownMeta)};
 }
 
-// Convert Windows PascalCase record into canonical state + unknown slices map.
 std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
     Json canonical = Json::object();
     Json unknownRecord = Json::object();
@@ -527,7 +520,6 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
     return {std::move(canonical), std::move(unknownMeta)};
 }
 
-// Convert Android structured v2:/v3: or legacy CSV (11/15/24/49 floats) + legacy suffixes
 std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_map<std::string, std::string>& fields) {
     auto valIt = fields.find("values");
     if (valIt == fields.end()) {
@@ -679,7 +671,6 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
         return {std::move(canonical), std::move(unknownMeta)};
     }
 
-    // Legacy CSV (11, 15, 24, or 49 floats) + optional record.<id>.{film,recipe,lens,geometry,processing}
     std::vector<double> floats;
     {
         const auto items = splitPreserveEmpty(encoded, ',');
@@ -1493,5 +1484,5 @@ Json snapshotEntryToJson(
 }
 
 
-} // namespace store
-} // namespace sony2fuji
+}
+}

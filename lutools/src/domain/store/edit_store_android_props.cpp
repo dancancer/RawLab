@@ -41,7 +41,6 @@ bool decodeBase64UrlNoPad(const std::string& input, std::string& outBytes) {
             outBytes.push_back(static_cast<char>((buf >> bits) & 0xFFu));
         }
     }
-    // Verify unused padding bits are zero (canonical encoding)
     if (bits > 0 && ((buf & ((1u << bits) - 1u)) != 0)) {
         return false;
     }
@@ -195,7 +194,6 @@ std::string decodeJavaPropertiesToken(const std::string& rawLatin1, size_t start
                 const uint32_t cp = 0x10000u + (((hi - 0xD800u) << 10) | (unit - 0xDC00u));
                 appendUtf8Codepoint(out, cp);
             } else {
-                // Replacement or raw; Java Properties passes surrogate code unit if unpaired
                 throw StoreError(6, "output_io_error", "Invalid surrogate escape in edits.properties");
             }
         } else {
@@ -260,7 +258,6 @@ std::string decodeJavaPropertiesToken(const std::string& rawLatin1, size_t start
             if (!utf16Units.empty()) {
                 throw StoreError(6, "output_io_error", "Unpaired high surrogate in edits.properties");
             }
-            // ISO-8859-1 byte maps 1:1 to Unicode codepoint U+0000..U+00FF
             appendUtf8Codepoint(out, static_cast<uint32_t>(b));
             ++i;
         }
@@ -276,7 +273,6 @@ ParsedProperties parseJavaPropertiesLatin1(const std::string& bytes) {
     if (bytes.empty()) {
         throw StoreError(6, "output_io_error", "Empty edits.properties");
     }
-    // Split physical lines (\r\n, \n, \r)
     std::vector<std::string> lines;
     size_t pos = 0;
     while (pos <= bytes.size()) {
@@ -317,7 +313,7 @@ ParsedProperties parseJavaPropertiesLatin1(const std::string& bytes) {
         }
         std::string logical = first.substr(leading);
         while (hasTrailingContinuation(logical) && idx + 1 < lines.size()) {
-            logical.pop_back(); // strip continuation backslash
+            logical.pop_back();
             ++idx;
             const std::string& nextLine = lines[idx];
             size_t nextLead = 0;
@@ -336,7 +332,6 @@ ParsedProperties parseJavaPropertiesLatin1(const std::string& bytes) {
         try {
             key = decodeJavaPropertiesToken(logical, 0, logical.size(), true, afterKey);
         } catch (const StoreError&) {
-            // Isolate a corrupt \uXXXX escape in a record.<id>.<suffix> key rather than aborting the whole file.
             if (logical.rfind("record.", 0) == 0) {
                 size_t rawEnd = 0;
                 while (rawEnd < logical.size() && logical[rawEnd] != '=' && logical[rawEnd] != ':' &&
@@ -394,5 +389,5 @@ ParsedProperties parseJavaPropertiesLatin1(const std::string& bytes) {
 }
 
 
-} // namespace store
-} // namespace sony2fuji
+}
+}

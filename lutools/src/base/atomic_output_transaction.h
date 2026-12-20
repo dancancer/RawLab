@@ -89,4 +89,4 @@ private:
     int lastErrno_ = 0;
 };
 
-} // namespace sony2fuji
+}

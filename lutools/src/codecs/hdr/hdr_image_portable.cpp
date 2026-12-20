@@ -98,8 +98,6 @@ File readFile(const char* name, const uint8_t* expectedSHA256 = nullptr) {
     const bool apple=has(file.bytes,"urn:com:apple:photo:2020:aux:hdrgainmap") ||
         has(file.bytes,"http://ns.apple.com/HDRGainMap/1.0/");
     if (file.jpeg) {
-        // 单流 JPEG（主图完整结束于 EOI 且其后不存在副图 JPEG 码流，例如社交软件压缩剥离了 GainMap 只保留 XMP）
-        // 本质上就是普通可用 SDR 图像，直接归类为 NOT_HDR 交由 SDR 管线导入。
         if ((!xmp && !iso && !apple) || isCompleteSingleStreamJpeg(file.bytes.data(),file.bytes.size())) {
             fail(RenderStatus::Unsupported, kHdrReasonNotHdr, "No HDR gain map");
         }
@@ -280,7 +278,6 @@ void admitMemory(uint64_t additionalBytes) {
     if (!available || additionalBytes > rawBudget)
         throwOutOfMemory("HDR task", additionalBytes, available ? static_cast<uint64_t>(rawBudget) : 0);
 }
-// Mac 上的可移植适配器测试也必须完全覆盖平台符号，不能链接回 Apple 对象。
 void admitStreamingMemory(uint64_t additionalBytes) { admitMemory(additionalBytes); }
 void validateStreamSource(const HDRExportConfig& config, uint32_t width, uint32_t height,
     const char* path, StreamSourcePin& pin) {
@@ -344,7 +341,7 @@ std::vector<uint8_t> buildStreamExif(const char* metadataSourcePath, uint32_t wi
     }
     return captureMetadata(metadataSourcePath, expected, width, height, includeLocation, includeSerialNumbers);
 }
-} // namespace
+}
 
 JPEGTransformBase makeStreamBaseTransform(const HDRExportConfig& config, uint32_t width, uint32_t height,
     const char*, const StreamSourcePin& pin) {
@@ -499,8 +496,6 @@ HDRRowSource openRasterRows(const char* path, const uint8_t expectedSHA[32],
     return rows;
 }
 #if defined(__APPLE__)
-// Keep the portable adapter's symbol closure complete when the Apple-compiled
-// C ABI object also references tiled/Apple-ProRAW export. Never pull the Apple adapter back in.
 HDRSourceInfo probeAppleProRAW(const char*) {
     fail(RenderStatus::Unsupported, kHdrReasonUnsupportedSystem,
         "Apple ProRAW probing is unavailable in the portable adapter");
@@ -645,4 +640,4 @@ void exportSDRPlane(ImageData sdr, const HDRSdrExportConfig& config, const char*
 StreamSourcePin::~StreamSourcePin() {
     delete static_cast<StreamSourcePinImpl*>(impl);
 }
-} // namespace sony2fuji::hdr
+}

@@ -238,7 +238,6 @@ bool tryReadSmallFileSequential(const std::wstring& path, std::vector<uint8_t>& 
     return true;
 }
 
-// 标识符可能内含 '\0'（如 "Exif\0\0"），长度必须显式传入，不能用 strlen。
 bool equalBytes(const uint8_t* data, size_t size, const char* value, size_t length) {
     return size >= length && std::memcmp(data, value, length) == 0;
 }
@@ -361,7 +360,6 @@ void scanPng(BinaryReader& reader, MetadataInfo& info) {
             if (length != 4) fail(sony2fuji::RenderStatus::Unsupported);
             std::array<uint8_t, 4> cicp{};
             reader.readExact(cicp.data(), cicp.size());
-            // 仅放行 SDR cICP（sRGB、Display P3、BT.709）；PQ/HLG 等 HDR cICP 仍拒绝。
             // 非 sRGB 的 cICP 需要配套 iCCP，避免 WIC 在缺 ICC 时按 sRGB 误解释。
             if (cicp == std::array<uint8_t, 4>{1, 13, 0, 1}) {
                 info.explicitSrgb = true;
@@ -467,7 +465,6 @@ void scanJpeg(BinaryReader& reader, const std::wstring& path, const std::vector<
                 info.colorProfileMarker = true;
             if (marker == 0xe2 && containsInsensitive(payload.data(), payload.size(), "urn:iso:std:iso:ts:21496"))
                 primaryGainMap = true;
-            // 长度 6 保证 payload.size() >= 6，下面的 size - 6 不会下溢。
             if (marker == 0xe1 && equalBytes(payload.data(), payload.size(), "Exif\0\0", 6))
                 mergeOrientation(info, parseExifOrientation(payload.data() + 6, payload.size() - 6));
             if (marker == 0xe1 && equalBytes(payload.data(), payload.size(), "http://ns.adobe.com/xap/1.0/\0", 29) &&
@@ -571,7 +568,6 @@ bool hasSigmaTIFFPreview(const sony2fuji::tiff::Reader& reader,
     })) {
         return false;
     }
-    // 与 Apple 一致：只识别 160 像素、同比例、无分页标记的第二 IFD。
     const auto aspectDifference = static_cast<int64_t>(primaryWidth * height) -
         static_cast<int64_t>(primaryHeight * width);
     return depth8 && width > 0 && height > 0 && width < primaryWidth && height < primaryHeight &&
@@ -966,14 +962,12 @@ ColorSource getColorSource(IWICImagingFactory* factory, IWICBitmapFrameDecode* f
         } else if (type == WICColorContextExifColorSpace) {
             UINT exifColorSpace = 0;
             checkHr(context->GetExifColorSpace(&exifColorSpace), sony2fuji::RenderStatus::Unsupported);
-            // EXIF 1 = sRGB，0xFFFF (65535) = Uncalibrated（无 ICC 时与 Apple/Android 一致按 sRGB 处理）。
             exifSrgb |= (exifColorSpace == 1 || exifColorSpace == 0xffffu);
             unsupportedExif |= (exifColorSpace != 1 && exifColorSpace != 0xffffu);
         } else {
             fail(sony2fuji::RenderStatus::Unsupported);
         }
     }
-    // WIC 会同时返回 ICC 和 EXIF 色彩标记；有效 ICC 是实际色彩转换的依据。
     if (!result.context) {
         if (profileMarker || !exifSrgb || unsupportedExif) fail(sony2fuji::RenderStatus::Unsupported);
         return {};
@@ -1134,7 +1128,6 @@ PreparedImage prepareHeifImage(IWICImagingFactory* factory, const char* original
         GUID_WICPixelFormat32bppRGBA, static_cast<UINT>(stride), static_cast<UINT>(total),
         decoded.pixels.data(), &bitmap));
     PreparedImage result;
-    // WIC 已复制输入像素，后续转换不再需要保留解码缓冲。
     std::vector<uint8_t>().swap(decoded.pixels);
     result.orientedWidth = decoded.width;
     result.orientedHeight = decoded.height;
@@ -1411,7 +1404,6 @@ sony2fuji::RenderStatus displayPreviewWindows(const char* path, uint32_t edge,
             IID_PPV_ARGS(&factory)));
         const auto image = prepareImage(factory.Get(), widePath, path, edge);
         sony2fuji::OwnedPixelBuffer local;
-        // 托管缩略图按四字节读取像素，即使不缩放也必须保持 RGBA8。
         copyOutput(factory.Get(), image, edge, false, local);
         if (orientedSourceWidth) *orientedSourceWidth = image.sourceOrientedWidth;
         if (orientedSourceHeight) *orientedSourceHeight = image.sourceOrientedHeight;
@@ -1432,7 +1424,7 @@ sony2fuji::RenderStatus displayPreviewWindows(const char* path, uint32_t edge,
     }
 }
 
-} // namespace
+}
 
 namespace sony2fuji {
 
@@ -1448,4 +1440,4 @@ RenderStatus loadDisplayPreview(const char* path,
     return displayPreviewWindows(path, edge, output, orientedSourceWidth, orientedSourceHeight);
 }
 
-} // namespace sony2fuji
+}

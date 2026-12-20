@@ -101,9 +101,6 @@ const std::vector<uint8_t>& cachedIccProfileBytes(ExportColorSpace cs) {
     }
 }
 
-// libjpeg-turbo 扫描线编码器：写入 EncodedStagingFile 的暂存 FILE（stdio 目标管理器），
-// 取消信号在扫描线边界即时中止（ProcessingCancelled 沿栈展开，析构删 .tmp），
-// ERREXIT 经 setjmp 分类为 IO/内存/处理错误；流式写出，无整帧偏移量索引。
 struct TurboJpegEncoder {
     jpeg_compress_struct codec{};
     jpeg_error_mgr manager{};
@@ -121,7 +118,6 @@ struct TurboJpegEncoder {
         std::longjmp(self->jump, 1);
     }
 
-    // 返回 false 表示 libjpeg 报错：按 outOfMemory 或 FILE 错误位分类。
     bool encode(int width, int height, const uint8_t* data, int quality, ExportColorSpace colorSpace) {
         const auto& icc = cachedIccProfileBytes(colorSpace);
         if (icc.empty()) return false;
@@ -136,10 +132,7 @@ struct TurboJpegEncoder {
         codec.in_color_space = JCS_RGB;
         jpeg_set_defaults(&codec);
         const int effectiveQuality = std::clamp(quality, 1, 100);
-        // 基线表，与旧 stb 写出同语义。
         jpeg_set_quality(&codec, effectiveQuality, TRUE);
-        // stb 参考语义：q<=90 用 4:2:0，q>90 用 4:4:4；对齐采样因子，
-        // 避免高质量导出的色彩细节相对旧管线回退。
         const bool subsample = effectiveQuality <= 90;
         codec.comp_info[0].h_samp_factor = subsample ? 2 : 1;
         codec.comp_info[0].v_samp_factor = subsample ? 2 : 1;
@@ -149,7 +142,6 @@ struct TurboJpegEncoder {
         }
         jpeg_start_compress(&codec, TRUE);
         jpeg_write_icc_profile(&codec, icc.data(), static_cast<unsigned int>(icc.size()));
-        // 行首指针用 size_t 步长：>2GiB 输入缓冲（约 715.8MP 上限 × 3B）无 int 溢出。
         const size_t rowBytes = static_cast<size_t>(width) * 3u;
         while (codec.next_scanline < static_cast<JDIMENSION>(height)) {
             checkProcessingCancellation();
@@ -161,7 +153,7 @@ struct TurboJpegEncoder {
     }
 };
 
-} // namespace
+}
 static_assert(JPEG_MAX_DIMENSION == kMaxJpegSide, "libjpeg-turbo dimension ceiling matches SDR JPEG contract");
 ErrorCode ImageEncoder::saveJPEG(
     const ImageData& image,
@@ -253,7 +245,6 @@ ErrorCode ImageEncoder::saveJPEG(
             if (encoder.outOfMemory) return ErrorCode::OutOfMemory;
             return std::ferror(stagingFile) != 0 ? ErrorCode::IOError : ErrorCode::ProcessingError;
         }
-        // 提交点：编码完成后、替换目标文件之前再看一次取消。
         checkProcessingCancellation();
         if (staging.commit() != AtomicOutputStatus::Ok) {
             std::cerr << "保存 JPEG 失败: " << filepath << std::endl;
@@ -422,7 +413,6 @@ ErrorCode ImageEncoder::savePNG(
         if (std::fflush(stagingFile) != 0 || std::ferror(stagingFile) != 0) {
             return ErrorCode::IOError;
         }
-        // 提交点：编码完成后、替换目标文件之前再看一次取消。
         checkProcessingCancellation();
         if (staging.commit() != AtomicOutputStatus::Ok) return ErrorCode::IOError;
     } catch (const ProcessingCancelled&) {
@@ -436,4 +426,4 @@ ErrorCode ImageEncoder::savePNG(
     return ErrorCode::Success;
 }
 
-} // namespace sony2fuji
+}

@@ -112,7 +112,6 @@ struct LensDatabaseCache {
 };
 
 LensDatabaseCache& lensDatabaseCache() {
-    // Process-lifetime cache intentionally outlives static locals used by caller threads.
     static auto* instance = new LensDatabaseCache();
     return *instance;
 }
@@ -268,7 +267,6 @@ std::shared_ptr<LensCorrectionDatabase> LensCorrectionDatabase::load(const std::
         std::unique_ptr<char, decltype(&lf_free)> xml(lfDatabase::Save(database.GetMounts(),
             database.GetCameras(), database.GetLenses()), &lf_free);
         if (!xml) return std::shared_ptr<LensCorrectionDatabase>{};
-        // 指纹来自实际载入的标定内容；路径和 profile ID 不足以标识系数更新。
         uint64_t hash = 14695981039346656037ULL, bytes = 0;
         for (const auto* p = reinterpret_cast<const unsigned char*>(xml.get()); *p; ++p, ++bytes)
             hash = (hash ^ *p) * 1099511628211ULL;
@@ -359,7 +357,6 @@ struct LensCorrectionTransform::Impl {
         report.appliedVignetting = (applied & LF_MODIFY_VIGNETTING) != 0;
     }
     bool inside() const {
-        // Include all channel footprints, not only the green-channel distortion model.
         alignas(16) float coordinates[6];
         auto valid = [&](int x, int y) {
             modifier->ApplySubpixelGeometryDistortion(float(x), float(y), 1, 1, coordinates);
@@ -491,4 +488,4 @@ float sampleCameraChannel(const uint16_t* pixels, int width, int height, int cha
         ((1 - dx) * at(x0, y1) + dx * at(x1, y1)) * dy;
 }
 
-} // namespace sony2fuji
+}

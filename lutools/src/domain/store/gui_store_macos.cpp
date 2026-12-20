@@ -180,7 +180,6 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
     if (adj.masterRecipeId.has_value()) {
         settings["masterRecipeID"] = *adj.masterRecipeId;
     }
-    // 与 Swift 一致：只在关闭时写 rawDetail:false，开启是默认值不落盘。
     if (adj.rawDetail.has_value() && !*adj.rawDetail) {
         settings["rawDetail"] = false;
     }
@@ -258,7 +257,7 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
 }
 
 
-} // namespace
+}
 
 EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
     const EditStoreSqlite::EditSyncBridgeContext& ctx,
@@ -456,7 +455,6 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
             if (adj.rawDetail.has_value()) {
                 throw StoreError(2, "invalid_argument", "raw_detail off requires a RAW photo at processing_version 4");
             }
-            // 版本改离 v4 时恢复默认开启（与客户端一致），否则核心会拒绝该记录。
             mergedSettings.erase("rawDetail");
         }
         if (ctx.hasMigrationMap && explicitKeys.count("processing") && oldProcVer != newProcVer) {
@@ -506,5 +504,5 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
     return update;
 }
 
-} // namespace gui_store
-} // namespace sony2fuji
+}
+}

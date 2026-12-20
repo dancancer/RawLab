@@ -12,7 +12,7 @@ constexpr std::array<float, kBwMixerChannelCount + 1> kHueCenters = {
     0.0f, 30.0f, 60.0f, 120.0f, 180.0f, 240.0f, 270.0f, 300.0f, 360.0f
 };
 
-} // namespace
+}
 
 bool BwMixerOptions::valid() const {
     for (float w : weights) {
@@ -78,4 +78,4 @@ void applyBwMixer(ImageData& image, const BwMixerOptions& options) {
     });
 }
 
-} // namespace sony2fuji
+}

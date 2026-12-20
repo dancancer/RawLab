@@ -120,7 +120,6 @@ struct TargetCapabilities {
     static TargetCapabilities forPlatform(TargetPlatform platform);
 };
 
-// Refinement scaling/inversion/equivalence for curves, parametric curves, and grading wheels.
 struct Refinement {
     static Json scaleCurve(const Json& curveObj, double strength);
     static Json scaleParametric(const Json& paramObj, double strength);
@@ -136,27 +135,20 @@ struct Refinement {
     static bool equivalent(const std::string& fieldId, const Json& a, const Json& b);
 };
 
-// Validates and parses/prepares a transfer payload against a target descriptor JSON
-// matching Shared/fixtures/adjustment-transfer-scenarios-v1.json ("target" object).
-// Returns JSON: { "status": "applied"|"unchanged", "values": {...}, "effective": {...}, "notices": [...], "payload": {...} }.
 Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc);
 
-// Captures a transfer payload JSON from a canonical snapshot + scope ("all"|"modified"|"custom") + options.
 Json captureTransferJson(const Json& requestDoc);
 
-// HDR helpers
 Json prepareHdrTransferJson(const Json& payloadDoc, const Json& targetDoc, bool cameraRaw);
 Json legacyPayloadFromHdr(const TransferPayload& payload);
 Json captureHdrBatchPayloadJson(const Json& requestDoc);
 
-// Formatting & summary helpers
 std::string formatHalfUp(double value, int minimumFractionDigits = 0, int maximumFractionDigits = 2, bool signedOutput = false);
 Json summarizeTransferPayload(const TransferPayload& payload);
 
-// Field classification helpers
 const std::vector<std::string>& allTransferFieldIds();
 bool isHdrOnlyField(const std::string& fieldId);
 bool isHdrRelativeField(const std::string& fieldId);
 std::string fieldGroup(const std::string& fieldId);
 
-} // namespace sony2fuji::transfer
+}

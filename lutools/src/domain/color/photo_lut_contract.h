@@ -3,7 +3,6 @@
 #include "domain/color/photo_rendering.h"
 
 namespace sony2fuji {
-// 曲线和原色来自 Panasonic V-Log/V-Gamut Rev.1.0、Sony S-Log3 technical summary。
 inline double contractEncode(double x, LUTColorSpace space) {
     switch (space) {
     case LUTColorSpace::SRGB: return x <= .0031308 ? 12.92*x : 1.055*std::pow(x,1/2.4)-.055;

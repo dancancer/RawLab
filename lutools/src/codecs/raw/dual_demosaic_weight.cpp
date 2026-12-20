@@ -18,7 +18,6 @@ struct Kernel {
     std::vector<float> taps;
 };
 
-// 与 OpenCV 的 getGaussianKernel 相同：双精度求值、归一化后转成单精度。
 Kernel gaussian(float sigma) {
     Kernel kernel;
     kernel.radius = gaussianRadius(sigma);
@@ -39,7 +38,6 @@ const Kernel& preKernel() { static const Kernel kernel = gaussian(kPreSigma); re
 const Kernel& windowKernel() { static const Kernel kernel = gaussian(kWindowSigma); return kernel; }
 const Kernel& postKernel() { static const Kernel kernel = gaussian(kPostSigma); return kernel; }
 
-// reflect-101（OpenCV BORDER_REFLECT_101）；短于核半径的图像按周期反射。
 int reflect101(int i, int n) {
     if (i >= 0 && i < n) return i;
     if (n == 1) return 0;
@@ -60,7 +58,6 @@ Rect grow(const Rect& r, int margin, int width, int height) {
             std::min(height, r.y1 + margin)};
 }
 
-// 覆盖整幅坐标里一个矩形的浮点平面。
 struct Plane {
     Rect rect;
     std::vector<float> values;
@@ -83,8 +80,6 @@ void lumaPlane(const LumaSource& luma, const Rect& r, Plane& out) {
     });
 }
 
-// 可分离高斯：src 必须覆盖 dst 外扩半径（在图像内、按 reflect-101 折回）的范围。
-// 每个输出按抽头顺序 k = −r…r 累加，与条带或窗口的划分无关。
 void blur(const Plane& src, const Rect& dst, const Kernel& kernel, int width, int height, Plane& scratch, Plane& out) {
     const int radius = kernel.radius, taps = 2 * radius + 1;
     const Rect rows{dst.x0, std::max(0, dst.y0 - radius), dst.x1, std::min(height, dst.y1 + radius)};
@@ -122,7 +117,6 @@ void blur(const Plane& src, const Rect& dst, const Kernel& kernel, int width, in
     });
 }
 
-// 逐像素归一化梯度能量 (gx² + gy²) / varY(Ys)，未除 kPixel、未封顶；ys 覆盖 dst 外扩 1 像素。
 void energyPlane(const Plane& ys, const Rect& dst, const NoiseParams& params, int width, int height, Plane& out) {
     out.reset(dst);
     parallelRowRanges(dst.height(), dst.width(), [&](int first, int last) {
@@ -165,7 +159,6 @@ void ramp(Plane& energy, float kWindow) {
     });
 }
 
-// 权重流水线；dst 之外的所需范围按 kReach 自动外扩（在图像内）。结果留在 ws.a（覆盖 dst）。
 void weightPlane(const LumaSource& luma, int width, int height, const NoiseParams& params, const Rect& dst,
                  Workspace& ws) {
     const Rect s0 = grow(dst, postKernel().radius, width, height);
@@ -179,8 +172,6 @@ void weightPlane(const LumaSource& luma, int width, int height, const NoiseParam
     blur(ws.a, s0, windowKernel(), width, height, ws.scratch, ws.b);
     ramp(ws.b, params.kWindow);
     blur(ws.b, dst, postKernel(), width, height, ws.scratch, ws.a);
-    // 归一化抽头之和在单精度下不正好是 1：全 1 窗口模糊后约为 1 − 6e-8。离 0 或 1 不到 1e-6 时取端点，
-    // 让“权重为 1”就是 AAHD、“权重为 0”就是 VNG；(1 − w)·65535 < 0.5，混合结果本来就不变。
     parallelRowRanges(dst.height(), dst.width(), [&](int first, int last) {
         const size_t w = size_t(dst.width());
         for (size_t i = size_t(first) * w; i < size_t(last) * w; ++i) {
@@ -190,7 +181,6 @@ void weightPlane(const LumaSource& luma, int width, int height, const NoiseParam
     });
 }
 
-// numpy.median：偶数个取中间两个的平均。
 float median(std::vector<float>& values) {
     if (values.empty()) return 0;
     const size_t middle = values.size() / 2;
@@ -201,7 +191,7 @@ float median(std::vector<float>& values) {
     return float((double(lower) + double(upper)) / 2);
 }
 
-} // namespace
+}
 
 bool usable(const NoiseParams& params) {
     return params.available && std::isfinite(params.a) && std::isfinite(params.b) && std::isfinite(params.kPixel) &&
@@ -249,14 +239,9 @@ NoiseParams estimateNoiseParams(const CameraView& vng) {
     params.flatTiles = fit.flatTiles;
     params.constantFallback = fit.constantFallback;
     params.calibrationTiles = int(fit.flatTileOrigins.size());
-    // 只在噪声模型由平坦样块拟合出来时（至少 8 个，见 noise_model.h）启用混合，标定也只用这些样块。
-    // 常数回退说明照片里找不到足够的纯噪声区（无噪声合成图、满幅纹理、细密图案）：这时最安静的样块或
-    // 少数通过平坦门的样块往往就是纹理，用它们标定会把纹理本身当成噪声（满幅细线、波带片整幅取 VNG），
-    // 所以权重恒为 1，结果就是原来的 AAHD。
     if (!fit.available || fit.constantFallback || fit.flatTileOrigins.empty()) return params;
     const auto& tiles = fit.flatTileOrigins;
 
-    // 标定只需样块周围 kReach 以内的亮度；同一像素的能量与条带计算逐位相同。
     const LumaSource luma = [&](int y, int x0, int x1, float* out) { lumaRow(vng, y, x0, x1, out); };
     const int windowRadius = windowKernel().radius;
     std::vector<Plane> energies(tiles.size());
@@ -329,7 +314,6 @@ void blend(const CameraView& vng, uint16_t (*image)[4], const NoiseParams& param
                     if (wt >= 1.f) continue;
                     for (int c = 0; c < 3; ++c) {
                         const float base = v[x][c];
-                        // 结果落在 VNG 与 AAHD 之间，加 0.5 截断即四舍五入，不会越界。
                         o[x][c] = uint16_t(base + wt * (float(o[x][c]) - base) + .5f);
                     }
                 }
@@ -354,4 +338,4 @@ void blend(const CameraView& vng, uint16_t (*image)[4], const NoiseParams& param
     if (stats) *stats = local;
 }
 
-} // namespace sony2fuji::dual_demosaic
+}

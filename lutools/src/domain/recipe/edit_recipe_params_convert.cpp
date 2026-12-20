@@ -269,4 +269,4 @@ hdr::CameraRawDevelopmentSpec CanonicalEditState::toCameraRawDevSpec(
     return spec;
 }
 
-} // namespace sony2fuji
+}

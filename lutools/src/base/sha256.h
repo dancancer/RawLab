@@ -151,7 +151,7 @@ inline std::string finishDigest(std::array<uint32_t, 8> state, const uint8_t* ta
     return output.str();
 }
 #endif
-} // namespace detail
+}
 
 class Sha256 {
 public:
@@ -315,4 +315,4 @@ inline std::string sha256File(const std::string& path, void (*checkpoint)() = nu
     return detail::finishDigest(state, buffer.data(), remaining, bytes);
 #endif
 }
-} // namespace sony2fuji::hash
+}

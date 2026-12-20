@@ -510,9 +510,6 @@
     "lutools/src/domain/geometry/raw_focus_point.cpp": {
       "projectFocusPoint": 180
     },
-    "lutools/src/domain/gpu_plan/gpu_execution_plan.cpp": {
-      "planGpuExecution": 159
-    },
     "lutools/src/domain/recipe/bsh_diagnostics.cpp": {
       "diagnosePixelBuffer": 308
     },

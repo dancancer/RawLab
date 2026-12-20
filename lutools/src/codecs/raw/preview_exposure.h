@@ -48,10 +48,9 @@ PreviewExposureCache* currentPreviewExposureCache();
 
 bool buildFileIdentityKey(const char* inputPathStr, std::string& outKey);
 
-// Both inputs contain linear-light sRGB luminance samples, including black.
 float estimatePreviewExposureEV(std::vector<float> raw, std::vector<float> preview, bool* matched=nullptr);
 std::vector<float> loadPreviewLuminance(const std::string& path);
 PreviewExposureDiagnostics previewExposureDiagnostics();
 PreviewExposureDiagnostics previewExposureDiagnostics(const sony2fuji_session* session);
 
-} // namespace sony2fuji
+}

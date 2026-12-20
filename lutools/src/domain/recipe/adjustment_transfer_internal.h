@@ -572,8 +572,6 @@ inline double sourceEffectiveScalar(double value, const std::string& id, const s
 }
 
 inline std::pair<double, double> scalarBounds(const std::string& id) {
-    // Wire protocol accepts -20..20 EV, while all four SDR client models validate -5..5 EV
-    // (Shared/specs/adjustment-fields-v1.json: light.exposure.model.*.min/max).
     if (id == "light.exposure") {
         return {-5.0, 5.0};
     }
@@ -681,4 +679,4 @@ Json canonicalLocalMasksToJson(const EditLocalMaskStackConfig& stack);
 Json canonicalSpotHealToJson(const EditSpotHealConfig& heal);
 Json validateAndCanonicalizeV22Section(const Json& section, bool isLocalMasks);
 
-} // namespace sony2fuji::transfer::detail
+}

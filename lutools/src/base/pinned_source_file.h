@@ -84,4 +84,4 @@ void resetSourceHashPassCount();
 void recordSourceHashPass();
 extern void (*sourceReadTestHook)();
 
-} // namespace sony2fuji
+}

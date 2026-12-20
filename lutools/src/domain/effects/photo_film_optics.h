@@ -10,13 +10,13 @@ namespace sony2fuji {
 struct SubRectMap;
 
 struct FilmOpticsOptions {
-    float halationAmount = 0.0f;     // [0, 100]
-    float halationThreshold = 75.0f; // [0, 100]
-    float halationRadius = 35.0f;    // [0, 100]
-    float halationHue = 0.0f;        // [-100, 100]
-    float bloomAmount = 0.0f;        // [0, 100]
-    float bloomThreshold = 70.0f;    // [0, 100]
-    float bloomRadius = 40.0f;       // [0, 100]
+    float halationAmount = 0.0f;
+    float halationThreshold = 75.0f;
+    float halationRadius = 35.0f;
+    float halationHue = 0.0f;
+    float bloomAmount = 0.0f;
+    float bloomThreshold = 70.0f;
+    float bloomRadius = 40.0f;
 
     bool valid() const {
         auto in0100 = [](float v) { return std::isfinite(v) && v >= 0.0f && v <= 100.0f; };
@@ -101,7 +101,7 @@ struct FilmOpticsField {
     std::vector<float> halGlow;
     int bloomWidth = 0;
     int bloomHeight = 0;
-    std::vector<float> bloomGlow; // interleaved RGB (3 floats per proxy texel)
+    std::vector<float> bloomGlow;
 
     bool empty() const { return halGlow.empty() && bloomGlow.empty(); }
 };
@@ -123,4 +123,4 @@ void applyFilmOpticsWithField(
 
 void applyFilmOptics(ImageData& image, const FilmOpticsOptions& options, bool unbounded = false);
 
-} // namespace sony2fuji
+}

@@ -36,7 +36,7 @@ GuiStoreResult makeError(const StoreError& err) {
     return GuiStoreResult{false, status, err.code, err.what(), ""};
 }
 
-} // namespace
+}
 
 
 std::optional<GuiStorePlatform> currentHostPlatform() {
@@ -98,7 +98,6 @@ GuiStoreResult savePresetFromRequestJson(const std::string& requestJson, const G
         int procVer = 3;
         if (req.contains("processing_version")) {
             int64_t pv = 0;
-            // 预设记录的是来源版本；应用时目标保留自己的处理身份，支持 1–4。
             if (!isStrictIntJson(req.at("processing_version"), pv) || pv < 1 || pv > 4) {
                 throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, 3, or 4");
             }
@@ -126,7 +125,6 @@ GuiStoreResult savePresetFromRequestJson(const std::string& requestJson, const G
         validateTransferValues(values, isHdr, hdrProcVer, effectiveIsRaw, recipeCtxPtr);
 
         const std::filesystem::path dataDir = platform::pathFromUtf8(dataDirStr);
-        // 预设库平台默认跟随宿主；调用方（测试）可用 targetPlatform 指定，与 sync_photo_edit 一致。
         const GuiStorePlatform presetPlatform = options.targetPlatform.has_value()
             ? *options.targetPlatform
             : currentHostPlatform().value_or(GuiStorePlatform::MacOS);
@@ -315,5 +313,5 @@ bool isHdrTransferFieldSupported(const std::string& field, int hdrProcessingVers
     return hdrSupportedFields(hdrProcessingVersion).count(field) != 0;
 }
 
-} // namespace gui_store
-} // namespace sony2fuji
+}
+}

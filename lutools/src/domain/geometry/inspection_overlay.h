@@ -48,4 +48,4 @@ RenderStatus renderInspectionOverlay(
     const MutablePixelBufferView& dst
 );
 
-} // namespace sony2fuji
+}

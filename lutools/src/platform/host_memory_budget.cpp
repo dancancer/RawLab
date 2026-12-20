@@ -36,4 +36,4 @@ std::pair<std::string, std::string> formatMemoryPair(uint64_t neededBytes, uint6
     return {std::move(needed), std::move(available)};
 }
 
-} // namespace sony2fuji::hdr
+}

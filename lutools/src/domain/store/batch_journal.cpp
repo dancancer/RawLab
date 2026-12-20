@@ -231,7 +231,6 @@ bool isFuturePropertiesSettingsValue(const std::string& val) {
         } catch (...) {
         }
     }
-    // Pipe-delimited legacy properties format: field 53 is "rawlab,<ver>"
     std::vector<std::string> fields;
     std::stringstream ss(val);
     std::string item;
@@ -288,7 +287,7 @@ bool readLogHeaderGeneration(const std::vector<uint8_t>& bytes, std::string& out
     return true;
 }
 
-} // namespace
+}
 
 bool isLowerHex64(const std::string& value) noexcept {
     if (value.size() != 64) return false;
@@ -1139,4 +1138,4 @@ std::vector<std::string> BatchJournal::pending() {
     return result;
 }
 
-} // namespace sony2fuji::batch
+}

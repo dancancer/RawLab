@@ -13,9 +13,6 @@ namespace sony2fuji {
 
 namespace {
 
-// 条带上下的光晕行数，由参数推出：RL 每次迭代做两次半径 ⌈3σ⌉ 的模糊，条带边缘的截断误差向内传播
-// 2·迭代数·半径 行；细节遮罩（σ=1 模糊、Sobel、再一次 σ=1 模糊）7 行；过曝保护的位图按整幅读取，只有
-// σ=1 羽化在条带内截断，3 行。三者并行，取最大值；默认参数时不少于原来的 32 行，参数上限（σ 4、10 次迭代）时为 240 行。
 int haloRows(const CaptureSharpeningParams& params) {
     const int psfRadius = std::max(1, int(std::ceil(3 * params.sigma)));
     return std::max({32, 2 * params.iterations * psfRadius, 7});
@@ -33,12 +30,10 @@ std::vector<float> gaussianKernel(float sigma) {
     return kernel;
 }
 
-// 高斯（σ=1）后接 Sobel/8 对单位白噪声的梯度幅值均方根：遮罩用它把梯度换算成噪声倍数。
 float detailNoiseResponse(const std::vector<float>& g1) {
     const int r = int(g1.size() / 2);
     const int n = 2 * r + 3;
     std::vector<double> hx(size_t(n) * n, 0);
-    // hx = (g1 ⊗ g1) * sobel_x / 8，sobel_x = [1,2,1]^T ⊗ [-1,0,1]（卷积，方向不影响平方和）。
     const double smooth[3] = {1, 2, 1}, diff[3] = {-1, 0, 1};
     for (int y = -r; y <= r; ++y) for (int x = -r; x <= r; ++x)
         for (int sy = -1; sy <= 1; ++sy) for (int sx = -1; sx <= 1; ++sx)
@@ -70,8 +65,6 @@ struct StoreSum {
     void operator()(float* out, int, int x, float sum) const { out[x] = sum; }
 };
 
-// 可分离卷积；左右按图像边界复制，上下按缓冲区边界复制（缓冲区内部边界只影响光晕行）。
-// finish 在竖向求和后逐像素收尾（默认写入 target），让后续逐点运算并入同一遍，结果不变。
 template <class Finish = StoreSum>
 void separableBlur(const Plane& source, Plane& target, Plane& scratch, const std::vector<float>& kernel,
                    Finish finish = {}) {
@@ -79,7 +72,6 @@ void separableBlur(const Plane& source, Plane& target, Plane& scratch, const std
     scratch.resize(width, rows);
     target.resize(width, rows);
     parallelRowRanges(rows, width, [&](int first, int last) {
-        // 复制边界后按抽头外层、像素内层累加，便于向量化；每个像素的求和顺序仍是 k = -radius..radius。
         std::vector<float> padded(size_t(width + 2 * radius));
         for (int r = first; r < last; ++r) {
             const float* in = source.row(r);
@@ -101,7 +93,6 @@ void separableBlur(const Plane& source, Plane& target, Plane& scratch, const std
             float* out = target.row(r);
             for (int k = -radius; k <= radius; ++k) taps[size_t(k + radius)] = scratch.row(std::clamp(r + k, 0, rows - 1));
             if (radius == 3) {
-                // 常用半径（σ 0.8 与 σ 1）：七个抽头在寄存器里累加，少读写输出行；求和顺序不变。
                 const float k0 = kernel[0], k1 = kernel[1], k2 = kernel[2], k3 = kernel[3], k4 = kernel[4], k5 = kernel[5],
                             k6 = kernel[6];
                 const float *t0 = taps[0], *t1 = taps[1], *t2 = taps[2], *t3 = taps[3], *t4 = taps[4], *t5 = taps[5],
@@ -147,12 +138,10 @@ public:
 
     int bandRows() const {
         if (params_.bandRows > 0) return params_.bandRows;
-        // 5 个浮点平面 ×（条带 + 上下光晕）；默认参数时 61 MP 约 146 行，33 MP 约 221 行。
         const int fit = int((40.0 * 1024 * 1024) / (20.0 * double(width_))) - 2 * halo_;
         return std::clamp(fit, 64, 256);
     }
 
-    // first 之前的光晕行取自上一条带保存的原始亮度，此后的行直接由尚未改写的相机数据计算。
     void loadLuma(int first, int last, int bandStart) {
         luma_.resize(width_, last - first);
         const int savedRows = std::min(bandStart, last) - first;
@@ -170,7 +159,6 @@ public:
         });
     }
 
-    // 过曝保护 h：外扩半径内为 1，外侧按 σ=1 高斯羽化；遮罩乘以 1 - h。结果写入 guard，blurred 作临时平面。
     bool buildGuard(int first, int last, Plane& guard, Plane& blurred) {
         if (!clip_ || clippedPixels_ == 0) return false;
         const int radius = params_.clipGuardRadius, rows = last - first;
@@ -178,7 +166,6 @@ public:
         std::vector<int> reach(size_t(2 * radius + 1));
         for (int dy = -radius; dy <= radius; ++dy)
             reach[size_t(dy + radius)] = int(std::floor(std::sqrt(double(radius * radius - dy * dy)) + 1e-9));
-        // 先对条带涉及的每一行位图按各个横向半径做一次膨胀（0/1 字节），再按圆盘的行组合。
         const int firstSource = std::max(0, first - radius), lastSource = std::min(height_, last + radius);
         const int reaches = radius + 1;
         dilated_.assign(size_t(lastSource - firstSource) * size_t(reaches) * size_t(width_), 0);
@@ -223,7 +210,6 @@ public:
         return true;
     }
 
-    // 只用成员平面（亮度、遮罩、估计、工作、临时），条带之间复用容量，峰值为 5 个平面。
     void buildMask(int first, int last) {
         Plane& smooth = work_;
         separableBlur(luma_, smooth, scratch_, g1_);
@@ -259,7 +245,6 @@ public:
         }
     }
 
-    // u0 = Y；u <- u · G(Y / max(G(u), ε))。比值与乘法并入两次模糊的竖向收尾，逐像素运算与分开写时相同。
     void deconvolve() {
         estimate_.resize(luma_.width, luma_.rows);
         Plane& work = work_;
@@ -276,7 +261,6 @@ public:
     }
 
     void saveLuma(int first, int bandEnd) {
-        // 下一条带上方光晕的原始亮度：本条带最后 halo_ 行，写回前保存。
         savedFirst_ = std::max(first, bandEnd - halo_);
         savedLuma_.resize(width_, bandEnd - savedFirst_);
         for (int y = savedFirst_; y < bandEnd; ++y) std::copy_n(luma_.row(y - first), width_, savedLuma_.row(y - savedFirst_));
@@ -352,7 +336,7 @@ private:
     size_t clippedPixels_ = 0;
 };
 
-} // namespace
+}
 
 ErrorCode applyCaptureSharpening(uint16_t (*image)[4], int width, int height, int channels,
                                  const float cameraToRgb[3][4], const CaptureClipMask* clip,
@@ -369,7 +353,6 @@ ErrorCode applyCaptureSharpening(uint16_t (*image)[4], int width, int height, in
         return ErrorCode::InvalidFormat;
     if (params.iterations == 0) return ErrorCode::Success;
 
-    // 阶段一（可取消，不改像素）：在锐化前的数据上拟合亮度噪声模型，样块选择与 C5 相同。
     const auto noise = noise_model::estimateLumaNoise(width, height, [&](int x0, int y0, float* patch) {
         for (int py = 0; py < 64; ++py) {
             const uint16_t (*pixels)[4] = image + size_t(y0 + py) * size_t(width) + size_t(x0);
@@ -404,7 +387,6 @@ ErrorCode applyCaptureSharpening(uint16_t (*image)[4], int width, int height, in
         stage.deconvolve();
         stage.saveLuma(first, bandEnd);
         if (bands == 0) {
-            // 第一次写回前最后一次响应取消；此后写完全部条带再检查，避免留下半锐化的图像。
             checkProcessingCancellation();
             suppress = std::make_unique<ProcessingCancellationScope>(ProcessingCancellation{});
         }
@@ -423,4 +405,4 @@ ErrorCode applyCaptureSharpening(uint16_t (*image)[4], int width, int height, in
     return ErrorCode::Success;
 }
 
-} // namespace sony2fuji
+}

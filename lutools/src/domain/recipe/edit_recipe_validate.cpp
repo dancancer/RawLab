@@ -234,7 +234,7 @@ bool CanonicalEditState::validateHdr(std::string* error) const {
         }
     }
     try {
-        (void)toHdrRenderOptions(HDRQuality::Final, outputLongEdge, /*loadLook=*/false);
+        (void)toHdrRenderOptions(HDRQuality::Final, outputLongEdge, false);
     } catch (const std::exception& e) {
         return fail(e.what());
     }
@@ -242,4 +242,4 @@ bool CanonicalEditState::validateHdr(std::string* error) const {
     return true;
 }
 
-} // namespace sony2fuji
+}

@@ -9,8 +9,8 @@ namespace {
 
 constexpr uint64_t kChromaPatchBytes = 4096u * 9u * sizeof(float);
 constexpr uint64_t kChromaPatchSideMax = 12u;
-constexpr uint64_t kChromaPatchExtrasBytes = 64u * 1024u;          // chromaTileNoise + chromaProfile
-constexpr uint64_t kDefaultBandBytes = 16u * kFootprintMiB;        // kPhotoTileBytes
+constexpr uint64_t kChromaPatchExtrasBytes = 64u * 1024u;
+constexpr uint64_t kDefaultBandBytes = 16u * kFootprintMiB;
 constexpr uint32_t kBandBuffersBytesPerPixel = 12u;
 constexpr uint64_t kMinPreLookBandOutRows = 32u;
 constexpr uint64_t kBandPadRows = 2u;
@@ -25,7 +25,6 @@ uint64_t pixels(uint32_t width, uint32_t height) noexcept {
     return uint64_t(width) * uint64_t(height);
 }
 
-// 长边缩到 cap 以内后的像素数；整数向上取整，作为上界。
 uint64_t scaledPixels(uint32_t width, uint32_t height, uint32_t cap) noexcept {
     if (width == 0 || height == 0) return 0;
     const uint64_t longSide = std::max(width, height);
@@ -54,7 +53,7 @@ ResolvedSize resolve(const GpuPlanSize& s) noexcept {
     return r;
 }
 
-} // namespace
+}
 
 GpuGroupBytes gpuBufferGroupBytes(GpuBufferGroup group, const GpuPlanSize& planSize) noexcept {
     const auto& fp = gpuBufferFootprint(group);
@@ -72,8 +71,6 @@ GpuGroupBytes gpuBufferGroupBytes(GpuBufferGroup group, const GpuPlanSize& planS
         break;
     case GpuFootprintScale::FilmProxy: count = scaledPixels(s.workW, s.workH, 1024u); break;
     case GpuFootprintScale::ChromaGuided: {
-        // 与 runChromaDenoiseGpu 分配 chromaGuidedA/B 用同一个函数。那里的目标是 min(预算, 16 MiB)，
-        // 这里取 16 MiB 并计入粗尺度遍历，得到上界；宽图至少装下 4 x 半径 + 32 行，可超过 16 MiB。
         const uint64_t perBuffer = chroma_gpu::guidedScratchBytes(
             s.workW, s.workH, true, chroma_gpu::kGuidedTargetBytes);
         return {perBuffer * 2u, perBuffer};
@@ -114,7 +111,6 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
     }
     plan.residentGroups = residentGroups;
     plan.partialResidentGroups = partialGroups;
-    // 旧规则只比较的那些缓冲里最大的一个（见下方 legacyResident）。
     uint64_t legacyLargestBufferBytes = 0;
     uint64_t partialPreLookDeviceBytes = 0;
     uint64_t partialLargestBufferBytes = 0;
@@ -127,11 +123,12 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
         const bool banded = (bandedGroups & gpuGroupBit(group)) != 0;
         if (!resident && !partial && !banded) continue;
         const auto bytes = gpuBufferGroupBytes(group, size);
-        const bool deviceLocal = gpuBufferFootprint(group).deviceLocal;
+        const auto& footprint = gpuBufferFootprint(group);
+        const bool deviceLocal = footprint.deviceLocal;
         if (resident) {
             (deviceLocal ? plan.residentDeviceBytes : plan.hostStagingBytes) += bytes.totalBytes;
             plan.residentLargestBufferBytes = std::max(plan.residentLargestBufferBytes, bytes.largestBytes);
-            if (group != GpuBufferGroup::ChromaGuided)
+            if (footprint.includedInLegacyLargestBuffer)
                 legacyLargestBufferBytes = std::max(legacyLargestBufferBytes, bytes.largestBytes);
         }
         if (partial && deviceLocal) {
@@ -143,9 +140,6 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
             bandedLargestBufferBytes = std::max(bandedLargestBufferBytes, bytes.largestBytes);
         }
     }
-    // 现有分带路径：普通分带最多 4 块（tileSource、processing[0]、spAux1、spAux2）；
-    // 空间局部蒙版分带最多 5 块（processing[0/1]、localMaskWork0/1、localMaskAux）。
-    // 污点修复与空间蒙版分带允许单带扩到至少装下上下 halo（含 PhotoBands 额外 2 行）+ 32 输出行。
     const uint64_t bandBytes = budget.bandBudgetBytes ? budget.bandBudgetBytes : kDefaultBandBytes;
     const ResolvedSize resolved = resolve(size);
     const uint64_t workRowBytes = uint64_t(resolved.workW) * kBandBuffersBytesPerPixel;
@@ -168,8 +162,6 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
     plan.bandedDeviceBytes = bandedFixedDeviceBytes + saturatingMul(bandBufferCount, bandBufBytes);
     const uint64_t bandedMaxSingleBuffer = std::max(
         bandedLargestBufferBytes, hasPreLookBands ? bandBufBytes : bandBytes);
-    // T1 前段常驻峰值 = 前段线性缓冲组 + 流式上传阶段的两个分带（tileSource + bandOut）；
-    // 读回主机线性图并释放前段整幅缓冲后进入后段分带，两者取 max。
     const uint64_t postLookBandedDeviceBytes = bandedFixedDeviceBytes +
         4u * (bandBytes + 2u * uint64_t(postLookHaloRows) * workRowBytes);
     plan.partialResidentDeviceBytes = std::max(partialPreLookDeviceBytes + 2u * bandBytes, postLookBandedDeviceBytes);
@@ -180,17 +172,11 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
     plan.bandRows = workRowBytes == 0 ? 0u : static_cast<uint32_t>(std::clamp<uint64_t>(
         bandBytes / workRowBytes, 1u, std::max<uint64_t>(1u, resolved.workH)));
 
-    // 旧规则逐项比较源图、处理、几何、输出、8 位直出和色度噪声估计块，
-    // 各 <= clamp(显存 / 16, 一个分带, 1 GiB)。登记表里其余缓冲都不超过 16 MiB（一个分带），
-    // 所以按最大缓冲比较与原逐项比较等价。例外是 guided 条带：宽图至少保留 64 行，可超过 16 MiB，
-    // 而旧规则从不比较它，所以这里把它排除在外，能分带的配方才与改动前选得一样。总量和单资源上限仍计入它。
-    // 预算为 0 表示未知（例如 DXGI 报告显存为 0 且 QueryVideoMemoryInfo 不可用），未知的一项不据此放行。
     const bool mobileBudget = isMobileBudgetSource(budget.source);
     const bool legacyResident = budget.legacyResidentBufferBytes > 0 &&
         legacyLargestBufferBytes <= budget.legacyResidentBufferBytes;
     const bool fitsTotal = budget.residentBudgetBytes > 0 && plan.residentDeviceBytes <= budget.residentBudgetBytes;
     const bool fitsBuffer = budget.maxBufferBytes > 0 && plan.residentLargestBufferBytes <= budget.maxBufferBytes;
-    // 运行期设备显存不足后只在 >= minTier 的层级里选；minTier 为 T0 时沿用默认规则。
     const bool allowResident = minTier <= GpuExecutionTier::Resident;
     const bool allowPartial = minTier <= GpuExecutionTier::PartialResident;
     const bool allowBanded = minTier <= GpuExecutionTier::Banded;
@@ -200,8 +186,6 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
         plan.plannedPeakBytes = peak;
         return plan;
     };
-    // 移动端统一内存（iOS jetsam / Android LMK）：常驻总量绝不可绕过 residentBudgetBytes；
-    // 桌面 D3D11 维持原有规则，旧单缓冲常驻判定保持不变。
     const bool fitsResidentRule = mobileBudget
         ? (fitsTotal && fitsBuffer && (!plan.bandable || legacyResident))
         : (legacyResident || (!plan.bandable && fitsTotal && fitsBuffer));
@@ -216,7 +200,6 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
         : (budget.maxBufferBytes == 0 || bandedMaxSingleBuffer <= budget.maxBufferBytes);
     const GpuPlanLimit bandedLimit = (!mobileBudget || fitsTotal)
         ? GpuPlanLimit::LegacyBuffer : GpuPlanLimit::ResidentTotal;
-    // 从 T1 起选（T0 运行期显存不足）时能分带的配方也先试 T1，否则能分带的配方只在 T0 与 T2 之间选。
     if (plan.bandable && minTier != GpuExecutionTier::PartialResident) {
         if (allowBanded && bandedFitsTotal && bandedFitsBuffer) {
             return finish(GpuExecutionTier::Banded, bandedLimit, plan.bandedDeviceBytes);
@@ -224,7 +207,6 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
         return finish(GpuExecutionTier::Unsupported,
             bandedFitsTotal ? GpuPlanLimit::BufferSize : GpuPlanLimit::ResidentTotal, plan.bandedDeviceBytes);
     }
-    // T0 放不下且不含共享纹理输出时，尝试 T1（前段线性阶段常驻、后段分带）。
     const bool partialFitsTotal = budget.residentBudgetBytes > 0 &&
         plan.partialResidentDeviceBytes <= budget.residentBudgetBytes;
     const bool partialFitsBuffer = budget.maxBufferBytes > 0 &&
@@ -235,7 +217,6 @@ GpuExecutionPlan planGpuExecution(GpuStageSet stages, const GpuPlanSize& size,
         return finish(GpuExecutionTier::PartialResident,
             fitsTotal ? GpuPlanLimit::BufferSize : GpuPlanLimit::ResidentTotal, plan.partialResidentDeviceBytes);
     }
-    // 只有从 T1 起选的能分带配方会走到这里：T1 放不下时再试 T2。
     if (plan.bandable && allowBanded && bandedFitsTotal && bandedFitsBuffer) {
         return finish(GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer, plan.bandedDeviceBytes);
     }
@@ -289,8 +270,6 @@ GpuExecutionPlan planGpuFootprint(const GpuFootprintTotals& fp, const GpuMemoryB
     plan.residentDeviceBytes = fp.residentDeviceBytes;
     plan.residentLargestBufferBytes = fp.residentLargestBufferBytes;
     plan.bandedDeviceBytes = fp.bandedDeviceBytes;
-    // 来源未知（DXGI 报告显存为 0 且 QueryVideoMemoryInfo 不可用）时没有可信的总额度，只用旧规则；
-    // 其余来源下额度为 0 也是真实结论（本进程其他占用已超过 DXGI 额度），不放行。
     const bool budgetKnown = budget.source != GpuBudgetSource::Unknown;
     const auto fitsBudget = [&](uint64_t bytes) { return !budgetKnown || bytes <= budget.residentBudgetBytes; };
     const auto fitsBuffer = [&](uint64_t bytes) { return budget.maxBufferBytes > 0 && bytes <= budget.maxBufferBytes; };
@@ -340,4 +319,4 @@ const char* gpuExecutionTierName(GpuExecutionTier tier) noexcept {
     return "unknown";
 }
 
-} // namespace sony2fuji
+}

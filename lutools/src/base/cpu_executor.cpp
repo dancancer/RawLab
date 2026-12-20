@@ -80,7 +80,7 @@ void executeWithChunkStealing(size_t totalChunks, int threads, JobFn&& runChunk)
         workerSlots,
         queue,
         &state,
-        [](void* ctx, size_t /*slot*/) {
+        [](void* ctx, size_t) {
             auto* s = static_cast<AppleState*>(ctx);
             WorkerDepthGuard guard;
             for (;;) {
@@ -118,8 +118,6 @@ void executeWithChunkStealing(size_t totalChunks, int threads, JobFn&& runChunk)
         void dispatch(JobDescriptor& job, int threads) {
             std::unique_lock<std::mutex> acquireLock(acquireMutex_, std::try_to_lock);
             if (!acquireLock.owns_lock()) {
-                // Another top-level caller already owns the bounded worker pool;
-                // execute inline on this caller thread to avoid oversubscription.
                 WorkerDepthGuard guard;
                 runJob(job);
                 return;
@@ -227,7 +225,7 @@ void executeWithChunkStealing(size_t totalChunks, int threads, JobFn&& runChunk)
 #endif
 }
 
-} // namespace
+}
 
 int CpuExecutor::budget() {
     const int testOverride = gTestMaxThreads.load(std::memory_order_acquire);
@@ -259,23 +257,24 @@ int CpuExecutor::aiIntraOpThreads() {
     return std::clamp(effectiveThreads(), 1, kDefaultMaxBudget);
 }
 
-uint32_t CpuExecutor::recommendedConcurrency(uint32_t stageKind) noexcept {
+uint32_t CpuExecutor::recommendedConcurrency(ExecutorStageKind stageKind) noexcept {
     const int total = std::max(1, budget());
     switch (stageKind) {
-        case 1u: { // Decode / I/O stage
+        case ExecutorStageKind::Decode:
+        case ExecutorStageKind::Encode: {
             const int half = std::max(2, total / 2);
             return static_cast<uint32_t>(std::clamp(half, 1, total));
         }
-        case 2u: // GPU / Develop stage
+        case ExecutorStageKind::Develop:
             return 1u;
-        case 3u: { // Encode / Save stage
-            const int half = std::max(2, total / 2);
-            return static_cast<uint32_t>(std::clamp(half, 1, total));
-        }
-        case 0u:
+        case ExecutorStageKind::All:
         default:
             return static_cast<uint32_t>(total);
     }
+}
+
+uint32_t CpuExecutor::recommendedConcurrency(uint32_t stageKind) noexcept {
+    return recommendedConcurrency(static_cast<ExecutorStageKind>(stageKind));
 }
 
 bool CpuExecutor::inWorker() {
@@ -329,4 +328,4 @@ CpuExecutor::ScopedMaxThreads::~ScopedMaxThreads() {
     CpuExecutor::setMaxThreadsForTesting(previous_);
 }
 
-} // namespace sony2fuji
+}

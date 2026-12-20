@@ -208,7 +208,7 @@ bool isTransientWinError(DWORD err) {
 }
 #endif
 
-} // namespace
+}
 
 std::filesystem::path pathFromUtf8(const std::string& utf8) {
 #if defined(_WIN32)
@@ -270,7 +270,7 @@ ScopedFileLock::ScopedFileLock(const std::filesystem::path& lockPath) : impl_(st
         HANDLE h = CreateFileW(
             lockPath.c_str(),
             GENERIC_READ | GENERIC_WRITE,
-            0, // exclusive lock
+            0,
             nullptr,
             OPEN_ALWAYS,
             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
@@ -395,9 +395,6 @@ std::filesystem::path resolveControlledSubpath(
 }
 
 std::string readFileBytes(const std::filesystem::path& path, int errorStatus, const std::string& errorCode) {
-    if (isSymlinkOrReparse(path)) {
-        // Note: input request/photo paths might be symlinks, only controlled paths forbid symlinks via resolveControlledSubpath.
-    }
     std::error_code ec;
     const auto st = std::filesystem::status(path, ec);
     if (ec || !std::filesystem::exists(st)) {
@@ -754,5 +751,5 @@ int64_t currentUnixMillis() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
 }
 
-} // namespace platform
-} // namespace sony2fuji
+}
+}

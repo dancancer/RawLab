@@ -278,7 +278,6 @@ void migrateAppleEditsJsonLocked(
     if (appleRecordsNode == nullptr || appleRecordsNode->kind != JsonNode::Kind::Object || appleRecordsNode->ownDuplicateKey) {
         throw StoreError(6, "output_io_error", "Unsupported or corrupt Apple edits.json");
     }
-    // Inspect first valid record object to disambiguate Mac ({identity, state}) vs iOS (flat PhotoEditState)
     for (const auto& [k, child] : appleRecordsNode->members) {
         (void)k;
         if (child.kind == JsonNode::Kind::Object) {
@@ -527,7 +526,7 @@ void migrateLegacyEditsPropsLocked(
     summary.editsMigrated = true;
 }
 
-} // namespace
+}
 
 void EditStoreSqlite::migrateLegacyEditsInTxLocked() {
     std::error_code ec;
@@ -668,5 +667,5 @@ void EditStoreSqlite::migrateLegacyPresetsInTxLocked() {
     lastSummary_.presetsMigrated = true;
 }
 
-} // namespace store
-} // namespace sony2fuji
+}
+}

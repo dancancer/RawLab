@@ -30,7 +30,6 @@ using Handle = HANDLE;
 const Handle invalid = INVALID_HANDLE_VALUE;
 void close(Handle handle) { if (handle != invalid) CloseHandle(handle); }
 Handle lockMarker(const fs::path& path, bool create) {
-    // 不共享读写，使存活任务的标记无法被另一个回收者打开；允许持有期间重命名/删除。
     auto handle = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_DELETE, nullptr,
         create ? CREATE_NEW : OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (handle == invalid) return invalid;

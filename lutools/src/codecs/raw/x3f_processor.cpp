@@ -156,7 +156,6 @@ ErrorCode X3fProcessor::process(const std::string& path, const std::string& mode
             }
         });
         base_ = std::move(image);
-        // C++ 持有基准后释放 Rust 图像，避免缓存两份完整浮点图。
         rawlab_x3f_free(handle);
         handle_ = rawlab_x3f_create();
     }

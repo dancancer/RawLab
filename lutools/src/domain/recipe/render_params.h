@@ -332,8 +332,6 @@ RenderStatus computeTargetSize(const RenderParams& params,
                                uint32_t* outWidth,
                                uint32_t* outHeight);
 
-// 将 ROI 源矩形映射为整图归一化 UV 变换 (offsetX, offsetY, scaleX, scaleY)；
-// 未开启 ROI 时返回恒等 (0, 0, 1, 1)，保证 GPU 全局场采样与整图路径公式完全一致。
 inline void fillRoiNormalizedRect(const SubRectMap& roiMap, float out[4]) noexcept {
     if (roiMap.active()) {
         const double invW = 1.0 / static_cast<double>(roiMap.fullWidth);
@@ -350,7 +348,6 @@ inline void fillRoiNormalizedRect(const SubRectMap& roiMap, float out[4]) noexce
     }
 }
 
-// 纹理高斯半径按整图对角线换算：整图用工作尺寸，ROI 瓦片按 roiMap 折算回整图尺寸（与 CPU 一致）。
 inline std::pair<int, int> resolveTextureSourceSize(int workW, int workH, const SubRectMap& roiMap) noexcept {
     if (!roiMap.active()) return {workW, workH};
     const int tw = std::max(1, static_cast<int>(std::lround(
@@ -360,4 +357,4 @@ inline std::pair<int, int> resolveTextureSourceSize(int workW, int workH, const 
     return {tw, th};
 }
 
-} // namespace sony2fuji
+}

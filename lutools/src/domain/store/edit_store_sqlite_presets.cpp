@@ -128,7 +128,7 @@ ResolvedPresetMeta resolvePresetIdAndTimestampsLocked(
     return meta;
 }
 
-} // namespace
+}
 
 std::string EditStoreSqlite::upsertPresetJson(const std::string& presetJson, const PresetCallbacks& callbacks) {
     const ParsedPresetUpsertReq parsed = parsePresetUpsertRequest(presetJson);
@@ -324,5 +324,5 @@ void EditStoreSqlite::retirePresetId(const std::string& id) {
     writeNotifyFileLocked(presetsNotifyPath_, seq);
 }
 
-} // namespace store
-} // namespace sony2fuji
+}
+}

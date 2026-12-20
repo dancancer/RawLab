@@ -53,7 +53,6 @@ inline float linLuminance(const RGB& px) {
     return std::max(0.0f, 0.2126f * px.r + 0.7152f * px.g + 0.0722f * px.b);
 }
 
-// thresholdNorm 来自 filmOpticsThresholdNorm()。
 inline float highlightExcess(float sig, float thresholdNorm) {
     const float tn = thresholdNorm;
     const float linThresh = srgbToLin(tn);
@@ -231,7 +230,6 @@ inline RGB sampleProxy3(const float* buf, int width, int height, float fx, float
     };
 }
 
-// hueNorm 来自 filmOpticsHueNorm()。
 inline RGB halationTint(float hueNorm) {
     const float h = hueNorm;
     const float gW = h < 0.0f ? (0.24f + 0.16f * h) : (0.24f + 0.20f * h);
@@ -239,7 +237,7 @@ inline RGB halationTint(float hueNorm) {
     return {1.0f, gW, bW};
 }
 
-} // namespace
+}
 
 FilmOpticsField buildFilmOpticsField(
     const ImageData& guideSrgb,
@@ -262,7 +260,7 @@ FilmOpticsField buildFilmOpticsField(
     if (options.halationAmount > 0.0f) {
         const float halationThresholdNorm = filmOpticsThresholdNorm(options.halationThreshold);
         const auto geom = computeFilmOpticsProxyGeometry(
-            sourceWidth, sourceHeight, options.halationRadius, /*isBloom=*/false,
+            sourceWidth, sourceHeight, options.halationRadius, false,
             sourceWidth == guideW ? 1024 : maxGuideLongEdge);
         field.halWidth = geom.proxyWidth;
         field.halHeight = geom.proxyHeight;
@@ -306,7 +304,7 @@ FilmOpticsField buildFilmOpticsField(
     if (options.bloomAmount > 0.0f) {
         const float bloomThresholdNorm = filmOpticsThresholdNorm(options.bloomThreshold);
         const auto geom = computeFilmOpticsProxyGeometry(
-            sourceWidth, sourceHeight, options.bloomRadius, /*isBloom=*/true,
+            sourceWidth, sourceHeight, options.bloomRadius, true,
             sourceWidth == guideW ? 1024 : maxGuideLongEdge);
         field.bloomWidth = geom.proxyWidth;
         field.bloomHeight = geom.proxyHeight;
@@ -428,4 +426,4 @@ void applyFilmOptics(ImageData& image, const FilmOpticsOptions& options, bool un
     applyFilmOpticsWithField(image, field, options, {}, unbounded);
 }
 
-} // namespace sony2fuji
+}

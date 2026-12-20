@@ -4,7 +4,6 @@
 
 namespace sony2fuji {
 
-// 算法 v1：显示编码 sRGB。两个独立阶段之间保留原 tone/curve/saturation。
 struct ToneControlsOptions {
     float blackPoint = 0;
     float whitePoint = 0;
@@ -19,4 +18,4 @@ RGB applyVibrance(const RGB& pixel, const ToneControlsOptions& options);
 void applyBlackWhite(ImageData& image, const ToneControlsOptions& options);
 void applyVibrance(ImageData& image, const ToneControlsOptions& options);
 
-} // namespace sony2fuji
+}

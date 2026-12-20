@@ -279,12 +279,10 @@ TiffWriteStatus writeTiff16Impl(
         ? options.classicTiffLimitBytesOverride
         : kClassicTiffHardLimitBytes;
 
-    // 1. Pre-write Classic TIFF < 4 GiB preflight.
     if (exceedsClassicTiffLimit(width, height, icc.size(), meta.xmpPacket.size(), options.classicTiffLimitBytesOverride)) {
         return fail(TiffWriteStatus::Unsupported, "Estimated TIFF size exceeds 4 GiB Classic TIFF limit");
     }
 
-    // 2. Android / injectable OOM preflight.
     std::optional<uint64_t> availBytes = options.androidAvailableMemoryBytesOverride;
 #if defined(__ANDROID__) || defined(SONY2FUJI_PLATFORM_ANDROID)
     if (!availBytes.has_value()) {
@@ -417,7 +415,6 @@ TiffWriteStatus writeTiff16Impl(
             return fail(TiffWriteStatus::IoError, "TIFFWriteEncodedStrip failed");
         }
 
-        // Mid-write Classic TIFF size check (< 4 GiB / limit).
         std::error_code sizeEc;
         const uint64_t currentFileBytes = std::filesystem::file_size(tx.stagingPath(), sizeEc);
         if (!sizeEc && currentFileBytes >= limitBytes) {
@@ -498,7 +495,7 @@ TiffWriteStatus writeTiff16Impl(
     }
 }
 
-} // namespace
+}
 
 uint64_t classicTiffPreflightEstimateBytes(
     uint32_t width,
@@ -587,8 +584,6 @@ TiffWriteStatus writeTiff16(
     std::string* outError
 ) {
     if (!rgbFloatInterleaved) {
-        // Still allow preflight failure to report Unsupported/OOM before pixel check when requested,
-        // otherwise invalid argument.
         if (exceedsClassicTiffLimit(width, height, 4096u, 0u, options.classicTiffLimitBytesOverride)) {
             if (outError) *outError = "Estimated TIFF size exceeds Classic TIFF limit";
             return TiffWriteStatus::Unsupported;
@@ -681,4 +676,4 @@ TiffWriteStatus writeTiff16Uint16(
         outError);
 }
 
-} // namespace sony2fuji
+}

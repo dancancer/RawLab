@@ -5,8 +5,6 @@
 
 namespace sony2fuji {
 
-// Deterministic pixel-coordinate-hashed monochrome TPDF dithering in (-0.498, +0.498) LSB.
-// Preserves exact 0 and 255 boundaries with zero noise and keeps 0..255 sRGB integers exact.
 inline uint8_t quantizeFloatToUint8Dithered(float value, uint32_t x, uint32_t y) noexcept {
     if (!(value > 0.0f)) {
         return 0;
@@ -27,4 +25,4 @@ inline uint8_t quantizeFloatToUint8Dithered(float value, uint32_t x, uint32_t y)
     return static_cast<uint8_t>(std::clamp(static_cast<int>(scaled), 0, 255));
 }
 
-} // namespace sony2fuji
+}

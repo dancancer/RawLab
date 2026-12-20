@@ -35,7 +35,7 @@ inline void extractPerceptualLumaRow(const RGB* src, float* dst, int width) noex
     }
 }
 
-} // namespace
+}
 
 bool DefringeOptions::valid() const {
     for (float v : {purpleAmount, greenAmount}) {
@@ -57,7 +57,6 @@ DefringeWeights defringeWeights(const DefringeOptions& options) {
 }
 
 void applyDefringe(ImageData& image, const DefringeOptions& options) {
-    // Exact zero-value bypass when both purple and green amounts are 0.
     if (!options.valid() || !options.active()) return;
     const int w = image.width;
     const int h = image.height;
@@ -65,7 +64,6 @@ void applyDefringe(ImageData& image, const DefringeOptions& options) {
     const size_t count = static_cast<size_t>(w) * static_cast<size_t>(h);
     if (image.pixels.size() != count) return;
 
-    // Separable 7x7 local min/max perceptual luminance detects high-contrast edges cleanly.
     static constexpr int kRadius = 3;
     static constexpr int kTaps = 2 * kRadius + 1;
     static constexpr int kBoundaryRowsPerCut = 2 * kRadius;
@@ -203,4 +201,4 @@ void applyDefringe(ImageData& image, const DefringeOptions& options) {
     });
 }
 
-} // namespace sony2fuji
+}

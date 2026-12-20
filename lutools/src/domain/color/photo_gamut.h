@@ -9,8 +9,6 @@
 
 namespace sony2fuji {
 
-// Both scene-side gamut compression and pre-encode mapping are parameterized
-// by target gamut to support switching target primaries without rewriting either algorithm.
 enum class TargetGamut {
     sRGB = 0,
     DisplayP3 = 1,
@@ -19,8 +17,8 @@ enum class TargetGamut {
 };
 
 struct GamutMatrices {
-    float m1[9];    // target linear RGB -> Oklab LMS
-    float m1Inv[9]; // Oklab LMS -> target linear RGB
+    float m1[9];
+    float m1Inv[9];
 };
 
 inline const GamutMatrices& gamutMatricesFor(TargetGamut gamut) noexcept {
@@ -101,9 +99,6 @@ inline RGB gamutOklabToLinear(float L, float a, float b, const float m1Inv[9]) n
     );
 }
 
-// Exact lower gamut cone boundary ratio s_max(h) = C_max / L where min(targetRGB) = 0.
-// Solves the 3 scalar cubics f_c(s) = w0*(1+s*kl)^3 + w1*(1+s*km)^3 + w2*(1+s*ks)^3 = 0
-// over (0, s_lms] via exact critical-point bracketing + 7-step Halley.
 inline float gamutOkSMax(float ca, float cb, const float m1Inv[9]) noexcept {
     const float kl =  0.3963377774f * ca + 0.2158037573f * cb;
     const float km = -0.1055613458f * ca - 0.0638541728f * cb;
@@ -177,11 +172,8 @@ inline float gamutOkSMax(float ca, float cb, const float m1Inv[9]) noexcept {
     return sBest;
 }
 
-} // namespace detail
+}
 
-// Scene-side gamut compression: OkLCh_LMSReg(th=0.90, p=1.5, u_min=0.93, t0=0.05).
-// Strictly bit-identical outside compression zone (min >= 0 && r <= 0.90), C1 continuous
-// at r = 0.90 and across Y = 0, and maps all finite inputs into target RGB >= 0.
 inline RGB compressSceneGamut(const RGB& p, TargetGamut gamut = TargetGamut::sRGB) noexcept {
     if (!std::isfinite(p.r) || !std::isfinite(p.g) || !std::isfinite(p.b)) {
         return p;
@@ -267,7 +259,6 @@ inline RGB compressSceneGamut(const RGB& p, TargetGamut gamut = TargetGamut::sRG
 
     const float rEff = std::max(r, kTh);
     const float uR = std::min((rEff - kTh) / kOneMinusTh, 1e6f);
-    // rNew = th + (1 - th) * uR / (1 + uR^1.5)^(2/3)
     const float q = detail::gamutCbrtNonNeg(1.0f + uR * std::sqrt(uR));
     const float rNew = kTh + kOneMinusTh * (uR / (q * q));
     const float cNew = rNew * Leff * sMax;
@@ -276,7 +267,6 @@ inline RGB compressSceneGamut(const RGB& p, TargetGamut gamut = TargetGamut::sRG
     return RGB(std::max(mapped.r, 0.0f), std::max(mapped.g, 0.0f), std::max(mapped.b, 0.0f));
 }
 
-// Pre-encode gamut mapping (sRGB retains per-channel [0, 1] clip; parameterized by TargetGamut).
 inline RGB preEncodeGamutMap(const RGB& p, TargetGamut gamut = TargetGamut::sRGB) noexcept {
     (void)gamut;
     auto clamp01 = [](float v) noexcept {
@@ -326,7 +316,6 @@ inline const GamutMat3& srgbToTargetMatrix(TargetGamut gamut) noexcept {
         {0.0f, 1.0f, 0.0f},
         {0.0f, 0.041170489f, 0.958829522f}
     }};
-    // Bradford D65 -> D50 adapted ROMM / ProPhoto RGB
     static constexpr GamutMat3 kProPhotoRgb{{
         {0.529345930f, 0.330072820f, 0.140581265f},
         {0.098374397f, 0.873461008f, 0.028164698f},
@@ -406,7 +395,6 @@ inline std::array<float, 3> targetGamutLumaCoeffs(TargetGamut gamut) noexcept {
     }
 }
 
-// Target RGB -> normalized XYZ_D65 (row sums = 1.0) for Chroma Denoise CIE Lab roundtrip
 inline GamutMat3 targetGamutToXyzD65NormMatrix(TargetGamut gamut) noexcept {
     static constexpr GamutMat3 kSrgbToXyzNorm{{
         {0.412453f / 0.950456f, 0.357580f / 0.950456f, 0.180423f / 0.950456f},
@@ -475,8 +463,6 @@ inline float decodeTargetTrc(float encoded, TargetGamut gamut) noexcept {
     }
 }
 
-// Convert final display-domain working buffer (Target Primaries + sRGB working TRC)
-// into clamped Target ICC TRC for export encoding. Zero-op for sRGB (0-delta lock).
 inline void applyTargetEncodeFromWorkingSrgb(ImageData& image, ExportColorSpace cs) noexcept {
     if (cs == ExportColorSpace::sRGB) {
         return;
@@ -507,4 +493,4 @@ inline void applyTargetEncodeFromWorkingSrgb(ImageData& image, ExportColorSpace 
     }
 }
 
-} // namespace sony2fuji
+}

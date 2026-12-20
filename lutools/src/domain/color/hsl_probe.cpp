@@ -70,4 +70,4 @@ HslProbeSampleResult sampleHslProbe(
     return result;
 }
 
-} // namespace sony2fuji
+}

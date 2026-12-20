@@ -89,7 +89,7 @@ inline bool validInspectionBufferBounds(
     return requiredBytes <= sizeBytes;
 }
 
-} // namespace
+}
 
 void computeInspectionSampleFromRgb(
     uint8_t r,
@@ -395,4 +395,4 @@ RenderStatus renderInspectionOverlay(
     return RenderStatus::Ok;
 }
 
-} // namespace sony2fuji
+}

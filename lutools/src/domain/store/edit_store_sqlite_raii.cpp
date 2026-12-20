@@ -226,5 +226,5 @@ std::string readFileStatSignature(const std::filesystem::path& p, uint64_t& outS
 #endif
 }
 
-} // namespace store
-} // namespace sony2fuji
+}
+}

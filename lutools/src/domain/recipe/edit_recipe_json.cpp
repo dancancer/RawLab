@@ -288,7 +288,6 @@ void readColorGrading(const Json& grading, CanonicalEditState& parsed, bool allo
         float hue = number(wheel, "hue", 0, 0, 360, path);
         if (wheel.at("hue").get<double>() >= 360)
             throw std::invalid_argument(path + ".hue is out of range");
-        // 合法 double 在 float 环回点舍入为 360 时，保持等价的 canonical 0。
         if (hue == 360) hue = 0;
         wheelOut.hue = hue;
         wheelOut.saturation = number(wheel, "saturation", 0, 0, 100, path);
@@ -1297,7 +1296,6 @@ CanonicalEditState parseSdrState(
     if (!sessionMode && version == 7 && parsed.rasterInput)
         throw std::invalid_argument("schema_version 7 requires an X3F raw input");
     if (root.contains("raw_detail")) {
-        // 只有 v4 RAW 有捕获锐化；缺省即开，v1–v3 与栅格输入写出这个字段说明调用方弄错了版本。
         const auto detail = text(root.at("raw_detail"), "raw_detail");
         if (detail != "on" && detail != "off") throw std::invalid_argument("raw_detail must be on or off");
         if (!usesCaptureSharpening(parsed.processingVersion))
@@ -1764,7 +1762,7 @@ CanonicalEditState parseSdrState(
     return parsed;
 }
 
-} // namespace
+}
 
 bool parseCanonicalEditState(
     const std::string& document,
@@ -1853,4 +1851,4 @@ bool parseCanonicalSdrRecipe(
     return true;
 }
 
-} // namespace sony2fuji
+}

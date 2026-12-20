@@ -192,7 +192,6 @@ bool preScanXmlSecurity(std::string_view raw, std::string& outXml, XmpOutcome& o
         return false;
     }
 
-    // Iterative O(n) pre-parse element nesting depth scan before pugixml parses the buffer.
     size_t depth = 0;
     const size_t n = text.size();
     for (size_t i = 0; i < n;) {
@@ -257,7 +256,6 @@ bool preScanXmlSecurity(std::string_view raw, std::string& outXml, XmpOutcome& o
             i = end + 1;
             continue;
         }
-        // Opening or self-closing tag
         size_t j = i + 1;
         char quote = 0;
         char prevNonSpace = 0;
@@ -432,7 +430,6 @@ bool isHex32(std::string_view s) {
     return true;
 }
 
-// Adobe DNG SDK BigTable Z85-variant decoder (strict alphabet + remainder check).
 bool decodeAdobeZ85(std::string_view encoded, std::vector<uint8_t>& outBytes, std::string& outReason) {
     outBytes.clear();
     if (encoded.empty()) {
@@ -599,16 +596,21 @@ private:
     size_t pos_ = 0;
 };
 
+enum class TablePrimaries : uint32_t { Srgb = 0, AdobeRgb = 1, ProPhotoRgb = 2, DisplayP3 = 3, Rec2020 = 4 };
+enum class TableGamma : uint32_t { Linear = 0, Srgb = 1, Gamma18 = 2, Gamma22 = 3, Rec2020 = 4 };
+enum class TableGamut : uint32_t { Clamped = 0, Unbounded = 1 };
+enum class LookTableEncoding : uint32_t { Linear = 0, Srgb = 1 };
+
 struct RgbTableData {
     uint32_t dimensions = 0;
     uint32_t divisions = 0;
-    uint32_t primaries = 0; // 0:sRGB, 1:Adobe, 2:ProPhoto, 3:P3, 4:Rec2020
-    uint32_t gamma = 0;     // 0:Linear, 1:sRGB, 2:1.8, 3:2.2, 4:Rec2020
-    uint32_t gamut = 0;     // 0:clip, 1:extend
+    TablePrimaries primaries = TablePrimaries::Srgb;
+    TableGamma gamma = TableGamma::Linear;
+    TableGamut gamut = TableGamut::Clamped;
     double minAmount = 1.0;
     double maxAmount = 1.0;
     uint32_t flags = 0;
-    std::vector<float> samples; // 3 * N (1D) or 3 * N^3 (3D)
+    std::vector<float> samples;
 };
 
 struct LookDelta {
@@ -621,7 +623,7 @@ struct LookTableData {
     uint32_t hueDivisions = 0;
     uint32_t satDivisions = 0;
     uint32_t valDivisions = 0;
-    uint32_t encoding = 0; // 0:Linear, 1:sRGB
+    LookTableEncoding encoding = LookTableEncoding::Linear;
     double minAmount = 1.0;
     double maxAmount = 1.0;
     uint32_t flags = 0;
@@ -715,13 +717,19 @@ bool parseRgbTable(const std::vector<uint8_t>& data, RgbTableData& out, std::str
         }
     }
 
-    if (!reader.readU32(out.primaries) || out.primaries >= 5u ||
-        !reader.readU32(out.gamma) || out.gamma >= 5u ||
-        !reader.readU32(out.gamut) || out.gamut >= 2u ||
+    uint32_t primariesRaw = 0;
+    uint32_t gammaRaw = 0;
+    uint32_t gamutRaw = 0;
+    if (!reader.readU32(primariesRaw) || primariesRaw >= 5u ||
+        !reader.readU32(gammaRaw) || gammaRaw >= 5u ||
+        !reader.readU32(gamutRaw) || gamutRaw >= 2u ||
         !reader.readF64(out.minAmount) || !reader.readF64(out.maxAmount)) {
         outReason = "Invalid RGBTable color metadata";
         return false;
     }
+    out.primaries = static_cast<TablePrimaries>(primariesRaw);
+    out.gamma = static_cast<TableGamma>(gammaRaw);
+    out.gamut = static_cast<TableGamut>(gamutRaw);
     if (out.minAmount < 0.0 || out.minAmount > 1.0 || out.maxAmount < 1.0) {
         outReason = "Invalid RGBTable amount range";
         return false;
@@ -788,10 +796,12 @@ bool parseLookTable(const std::vector<uint8_t>& data, LookTableData& out, std::s
         }
         out.deltas[static_cast<size_t>(i)] = d;
     }
-    if (!reader.readU32(out.encoding) || out.encoding >= 2u) {
+    uint32_t encodingRaw = 0;
+    if (!reader.readU32(encodingRaw) || encodingRaw >= 2u) {
         outReason = "Unsupported LookTable encoding";
         return false;
     }
+    out.encoding = static_cast<LookTableEncoding>(encodingRaw);
     if (version >= 2u) {
         if (!reader.readF64(out.minAmount) || !reader.readF64(out.maxAmount)) {
             outReason = "Truncated LookTable amount range";
@@ -860,17 +870,17 @@ struct PrimariesSpec {
     double xr, yr, xg, yg, xb, yb, xw, yw;
 };
 
-PrimariesSpec primariesSpecFor(uint32_t primaries) {
+PrimariesSpec primariesSpecFor(TablePrimaries primaries) {
     switch (primaries) {
-        case 1u: // Adobe RGB
+        case TablePrimaries::AdobeRgb:
             return {0.64, 0.33, 0.21, 0.71, 0.15, 0.06, 0.3127, 0.3290};
-        case 2u: // ProPhoto RGB (D50)
+        case TablePrimaries::ProPhotoRgb:
             return {0.734699, 0.265301, 0.159597, 0.840403, 0.036598, 0.000105, 0.345704, 0.358540};
-        case 3u: // Display P3
+        case TablePrimaries::DisplayP3:
             return {0.680, 0.320, 0.265, 0.690, 0.150, 0.060, 0.3127, 0.3290};
-        case 4u: // Rec.2020
+        case TablePrimaries::Rec2020:
             return {0.708, 0.292, 0.170, 0.797, 0.131, 0.046, 0.3127, 0.3290};
-        case 0u: // sRGB
+        case TablePrimaries::Srgb:
         default:
             return {0.64, 0.33, 0.30, 0.60, 0.15, 0.06, 0.3127, 0.3290};
     }
@@ -912,7 +922,7 @@ Mat3 bradfordAdaptation(const Vec3& srcWhite, const Vec3& dstWhite) {
     return matMul(kBradfordInv, matMul(scale, kBradford));
 }
 
-Mat3 buildPrimariesTransform(uint32_t srcPrimaries, uint32_t dstPrimaries) {
+Mat3 buildPrimariesTransform(TablePrimaries srcPrimaries, TablePrimaries dstPrimaries) {
     if (srcPrimaries == dstPrimaries) {
         return {{
             {{1.0, 0.0, 0.0}},
@@ -966,26 +976,26 @@ double linearToRec2020(double c) {
     return alpha * std::pow(c, 0.45) - (alpha - 1.0);
 }
 
-double decodeGamma(uint32_t gamma, double c) {
+double decodeGamma(TableGamma gamma, double c) {
     c = clamp01(c);
     switch (gamma) {
-        case 1u: return srgbToLinear(c);
-        case 2u: return (c < 16.0 / 512.0) ? (c / 16.0) : std::pow(c, 1.8);
-        case 3u: return std::pow(c, 2.2);
-        case 4u: return rec2020ToLinear(c);
-        case 0u:
+        case TableGamma::Srgb: return srgbToLinear(c);
+        case TableGamma::Gamma18: return (c < 16.0 / 512.0) ? (c / 16.0) : std::pow(c, 1.8);
+        case TableGamma::Gamma22: return std::pow(c, 2.2);
+        case TableGamma::Rec2020: return rec2020ToLinear(c);
+        case TableGamma::Linear:
         default: return c;
     }
 }
 
-double encodeGamma(uint32_t gamma, double c) {
+double encodeGamma(TableGamma gamma, double c) {
     c = clamp01(c);
     switch (gamma) {
-        case 1u: return linearToSrgb(c);
-        case 2u: return (c < 1.0 / 512.0) ? (16.0 * c) : std::pow(c, 1.0 / 1.8);
-        case 3u: return std::pow(c, 1.0 / 2.2);
-        case 4u: return linearToRec2020(c);
-        case 0u:
+        case TableGamma::Srgb: return linearToSrgb(c);
+        case TableGamma::Gamma18: return (c < 1.0 / 512.0) ? (16.0 * c) : std::pow(c, 1.0 / 1.8);
+        case TableGamma::Gamma22: return std::pow(c, 1.0 / 2.2);
+        case TableGamma::Rec2020: return linearToRec2020(c);
+        case TableGamma::Linear:
         default: return c;
     }
 }
@@ -1045,7 +1055,7 @@ Vec3 evaluateLookTableSrgb(const LookTableData& table, const Vec3& srgbIn,
     double h = 0.0, s = 0.0, v = 0.0;
     rgbToHsvDng(pp[0], pp[1], pp[2], h, s, v);
 
-    const double vCoord = (table.encoding == 1u) ? linearToSrgb(clamp01(v)) : clamp01(v);
+    const double vCoord = (table.encoding == LookTableEncoding::Srgb) ? linearToSrgb(clamp01(v)) : clamp01(v);
     const double hScale = (table.hueDivisions < 2u) ? 0.0 : (static_cast<double>(table.hueDivisions) / 6.0);
     const double sScale = static_cast<double>(table.satDivisions - 1u);
     const double vScale = static_cast<double>(table.valDivisions - 1u);
@@ -1115,7 +1125,7 @@ Vec3 evaluateLookTableSrgb(const LookTableData& table, const Vec3& srgbIn,
     const double hOut = h + hueShift * (6.0 / 360.0);
     const double sOut = std::min(std::max(0.0, s * satScale), 1.0);
     const double vOutEnc = clamp01(vCoord * valScale);
-    const double vOut = (table.encoding == 1u) ? srgbToLinear(vOutEnc) : vOutEnc;
+    const double vOut = (table.encoding == LookTableEncoding::Srgb) ? srgbToLinear(vOutEnc) : vOutEnc;
 
     Vec3 ppOut{};
     hsvToRgbDng(hOut, sOut, vOut, ppOut[0], ppOut[1], ppOut[2]);
@@ -1127,7 +1137,7 @@ Vec3 evaluateRgbTableSrgb(const RgbTableData& table, const Vec3& srgbIn,
                           const Mat3& srgbToTable, const Mat3& tableToSrgb) {
     const Vec3 linIn = {srgbToLinear(srgbIn[0]), srgbToLinear(srgbIn[1]), srgbToLinear(srgbIn[2])};
     Vec3 tblLin = matMul(srgbToTable, linIn);
-    if (table.gamut == 0u) {
+    if (table.gamut == TableGamut::Clamped) {
         tblLin[0] = clamp01(tblLin[0]);
         tblLin[1] = clamp01(tblLin[1]);
         tblLin[2] = clamp01(tblLin[2]);
@@ -1215,7 +1225,7 @@ struct ParsedEnhancedProfile {
 };
 
 struct RawCrsEntry {
-    std::string key; // local name
+    std::string key;
     bool isList = false;
     std::string scalarValue;
     std::vector<std::string> seqValues;
@@ -1317,10 +1327,10 @@ bool generateCompatibleCube(
     std::string& outSourceSha256,
     uint64_t& outSourceBytes,
     XmpOutcome& outError) {
-    const Mat3 srgbToProPhoto = buildPrimariesTransform(0u, 2u);
-    const Mat3 proPhotoToSrgb = buildPrimariesTransform(2u, 0u);
-    const Mat3 srgbToRgbTbl = profile.hasRgbTable ? buildPrimariesTransform(0u, profile.rgbTable.primaries) : Mat3{};
-    const Mat3 rgbTblToSrgb = profile.hasRgbTable ? buildPrimariesTransform(profile.rgbTable.primaries, 0u) : Mat3{};
+    const Mat3 srgbToProPhoto = buildPrimariesTransform(TablePrimaries::Srgb, TablePrimaries::ProPhotoRgb);
+    const Mat3 proPhotoToSrgb = buildPrimariesTransform(TablePrimaries::ProPhotoRgb, TablePrimaries::Srgb);
+    const Mat3 srgbToRgbTbl = profile.hasRgbTable ? buildPrimariesTransform(TablePrimaries::Srgb, profile.rgbTable.primaries) : Mat3{};
+    const Mat3 rgbTblToSrgb = profile.hasRgbTable ? buildPrimariesTransform(profile.rgbTable.primaries, TablePrimaries::Srgb) : Mat3{};
 
     double amount = profile.lookAmount;
     if (profile.hasRgbTable) {
@@ -1381,7 +1391,6 @@ bool generateCompatibleCube(
         }
     }
 
-    // Compute source_bytes and source_sha256 BEFORE appending #RawLabCompatibility.
     outSourceBytes = static_cast<uint64_t>(rawCube.size());
     outSourceSha256 = hash::sha256Bytes(rawCube.data(), rawCube.size());
 
@@ -1533,7 +1542,6 @@ XmpOutcome runImportPipeline(
     std::unordered_set<std::string> crsPrefixes;
     collectCrsPrefixes(doc, crsPrefixes);
 
-    // Verify <x:xmpmeta> -> <rdf:RDF> -> <rdf:Description> root ancestry
     pugi::xml_node xmpmetaNode;
     for (pugi::xml_node c = doc.first_child(); c; c = c.next_sibling()) {
         if (c.type() != pugi::node_element) continue;
@@ -1562,7 +1570,6 @@ XmpOutcome runImportPipeline(
     std::unordered_map<std::string, std::string> bigTables;
     collectTableEntries(doc, crsPrefixes, bigTables);
 
-    // Inspect top-level crs entries and optional <crs:Look>
     ParsedEnhancedProfile profile;
     std::vector<RawCrsEntry> paramEntries;
     std::string presetName;
@@ -1694,7 +1701,6 @@ XmpOutcome runImportPipeline(
     if (profile.profileName.empty()) profile.profileName = presetName;
     if (profile.groupName.empty()) profile.groupName = groupName;
 
-    // Decode BigTables if LookTable / RGBTable fingerprint is declared
     if (!profile.lookTableFp.empty()) {
         if (!isHex32(profile.lookTableFp)) {
             return makeError(XmpErrorKind::InvalidXml, "invalid_bigtable_fingerprint", "crs:LookTable fingerprint is not 32 hex chars");
@@ -1746,7 +1752,6 @@ XmpOutcome runImportPipeline(
         lookHasNonInlineRef = true;
     }
 
-    // Parse parametric crs:* adjustments
     std::vector<RawCrsEntry> allParamCandidates = paramEntries;
     if (!isEnhancedProfile && !lookParamEntries.empty()) {
         allParamCandidates.insert(allParamCandidates.end(), lookParamEntries.begin(), lookParamEntries.end());
@@ -1799,7 +1804,6 @@ XmpOutcome runImportPipeline(
         }
     }
 
-    // Collect keyed scalar and list maps (last wins if duplicate in Description)
     std::map<std::string, std::string> scalarMap;
     std::map<std::string, std::vector<std::string>> listMap;
     for (const auto& entry : allParamCandidates) {
@@ -1829,7 +1833,6 @@ XmpOutcome runImportPipeline(
         values["light.contrast"] = 1.0 + std::clamp(num, -100.0, 100.0) / 100.0;
     }
     if (hasNonZeroNumber("Highlights2012", num)) {
-        // Highlights2012 uses inverted sign relative to light.highlights.
         values["light.highlights"] = -std::clamp(num, -100.0, 100.0) / 100.0;
     }
     if (hasNonZeroNumber("Shadows2012", num)) {
@@ -1857,7 +1860,6 @@ XmpOutcome runImportPipeline(
         values["color.saturation"] = 1.0 + std::clamp(num, -100.0, 100.0) / 100.0;
     }
 
-    // White balance & relative WB
     if (hasNonZeroNumber("IncrementalTemperature", num) && num != 0.0) {
         addSkipped("IncrementalTemperature", "unsupported_relative_wb", "Non-zero relative IncrementalTemperature is not mapped");
     }
@@ -1870,7 +1872,6 @@ XmpOutcome runImportPipeline(
         const bool hasTint = scalarMap.count("Tint") > 0;
         const std::string wbStr = (wbIt != scalarMap.end()) ? asciiLower(wbIt->second) : std::string{};
         if (wbStr == "as shot") {
-            // Omit color.white_balance.* on As Shot.
         } else if (!wbStr.empty() && wbStr != "custom") {
             addSkipped("WhiteBalance", "unsupported_named_white_balance", "Named WhiteBalance '" + wbIt->second + "' is not mapped into Kelvin/Tint");
         } else if (wbStr == "custom" && !hasTemp) {
@@ -1890,7 +1891,6 @@ XmpOutcome runImportPipeline(
         }
     }
 
-    // HSL (8 channels x 3 axes)
     static constexpr std::array<std::pair<const char*, const char*>, 8> kHslChannels = {{
         {"Red", "red"},
         {"Orange", "orange"},
@@ -1958,7 +1958,6 @@ XmpOutcome runImportPipeline(
         }
     }
 
-    // Color Grading & Split Toning fallback
     auto mapWheel = [&](const char* targetId, const char* hueKey, const char* satKey, const char* lumKey,
                         const char* fallbackHueKey, const char* fallbackSatKey) {
         double h = 0.0, s = 0.0, l = 0.0;
@@ -1992,7 +1991,6 @@ XmpOutcome runImportPipeline(
         values["color.grading.balance"] = std::clamp(num, -100.0, 100.0);
     }
 
-    // Tone curve (PV2012 + channels + parametric)
     {
         Json curveObj;
         bool hasCompositeCurve = false;
@@ -2162,7 +2160,6 @@ XmpOutcome runImportPipeline(
         }
     }
 
-    // Explicit skipped feature checks
     static const std::unordered_set<std::string> kMetadataOnlyKeys = {
         "Version", "ProcessVersion", "HasSettings", "PresetType", "Cluster",
         "UUID", "SupportsAmount", "SupportsColor", "SupportsMonochrome",
@@ -2355,16 +2352,16 @@ XmpOutcome runImportPipeline(
             {"hue_divisions", profile.lookTable.hueDivisions},
             {"sat_divisions", profile.lookTable.satDivisions},
             {"val_divisions", profile.lookTable.valDivisions},
-            {"encoding", profile.lookTable.encoding == 1u ? "srgb" : "linear"},
+            {"encoding", profile.lookTable.encoding == LookTableEncoding::Srgb ? "srgb" : "linear"},
             {"min_amount", profile.lookTable.minAmount},
             {"max_amount", profile.lookTable.maxAmount},
         } : Json(nullptr)},
         {"rgb_table", profile.hasRgbTable ? Json{
             {"dimensions", profile.rgbTable.dimensions},
             {"divisions", profile.rgbTable.divisions},
-            {"primaries", profile.rgbTable.primaries},
-            {"gamma", profile.rgbTable.gamma},
-            {"gamut", profile.rgbTable.gamut},
+            {"primaries", static_cast<uint32_t>(profile.rgbTable.primaries)},
+            {"gamma", static_cast<uint32_t>(profile.rgbTable.gamma)},
+            {"gamut", static_cast<uint32_t>(profile.rgbTable.gamut)},
             {"min_amount", profile.rgbTable.minAmount},
             {"max_amount", profile.rgbTable.maxAmount},
         } : Json(nullptr)},
@@ -2425,7 +2422,7 @@ XmpOutcome readXmpFileBounded(const std::string& path, std::string& outBytes) {
     return ok;
 }
 
-} // namespace
+}
 
 XmpOutcome inspectXmpBytes(const void* data, size_t sizeBytes, const std::string& sourceName) {
     if (!data && sizeBytes > 0) {
@@ -2475,5 +2472,5 @@ XmpOutcome convertEnhancedProfileFile(const std::string& path) {
     return runImportPipeline(raw, name, true);
 }
 
-} // namespace xmp
-} // namespace sony2fuji
+}
+}

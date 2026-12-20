@@ -400,5 +400,5 @@ bool EditStoreSqlite::getProcessingMigration(const std::string& photoKey, std::s
     return found;
 }
 
-} // namespace store
-} // namespace sony2fuji
+}
+}

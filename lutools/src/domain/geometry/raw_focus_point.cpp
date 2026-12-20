@@ -33,13 +33,11 @@ struct CapturedTag {
 };
 
 struct RawTagCapture {
-    // MakerNote captures (interpreted post-open_file once normalized_make is known)
     CapturedTag mnTag0007;
     CapturedTag mnTag004d;
     CapturedTag mnOly0305;
     CapturedTag mnOly0304;
 
-    // EXIF captures
     bool hasSubjectArea = false;
     uint16_t subjectArea[4]{};
     int subjectAreaLen = 0;
@@ -152,7 +150,7 @@ void captureTagBytes(CapturedTag& dst, int tag, int type, int len, unsigned int 
     dst.bytes = std::move(buf);
 }
 
-void makernotesCallback(void* context, int tag, int type, int len, unsigned int ord, void* ifp, INT64 /*base*/) {
+void makernotesCallback(void* context, int tag, int type, int len, unsigned int ord, void* ifp, INT64 ) {
     auto* cap = static_cast<RawTagCapture*>(context);
     if (!cap || !ifp || len <= 0) return;
 
@@ -167,7 +165,7 @@ void makernotesCallback(void* context, int tag, int type, int len, unsigned int 
     }
 }
 
-void exifCallback(void* context, int tag, int type, int len, unsigned int ord, void* ifp, INT64 /*base*/) {
+void exifCallback(void* context, int tag, int type, int len, unsigned int ord, void* ifp, INT64 ) {
     auto* cap = static_cast<RawTagCapture*>(context);
     if (!cap || !ifp || len <= 0) return;
 
@@ -722,7 +720,6 @@ StageACoord parseOlympus(const libraw_data_t& data, const RawTagCapture& cap) {
         }
     }
 
-    // 2. Fallback: 0x0304 AFAreas (LONG)
     if (cap.mnOly0304.present &&
         (cap.mnOly0304.type == LIBRAW_EXIFTAG_TYPE_LONG ||
          cap.mnOly0304.type == LIBRAW_EXIFTAG_TYPE_SLONG ||
@@ -1109,7 +1106,7 @@ bool projectGeometryBoundaryPoint(
     return false;
 }
 
-} // namespace
+}
 
 RenderStatus inspectRawFocusPoint(const std::string& inputPath, RawFocusPointInfo& outInfo) {
     outInfo = RawFocusPointInfo{};
@@ -1193,7 +1190,6 @@ RenderStatus inspectRawFocusPoint(const std::string& inputPath, RawFocusPointInf
             return RenderStatus::Ok;
         }
 
-        // Stage A -> Stage C orientation transform matching raw_processor.cpp:776-780
         double su = stageA.u;
         double sv = stageA.v;
         double sw = stageA.bw;
@@ -1264,7 +1260,6 @@ RenderStatus projectFocusPoint(
     double sh = info.hasBox ? info.normHeight : 0.0;
     bool hasBox = info.hasBox && sw > 0.0 && sh > 0.0;
 
-    // Stage B: Optional lens distortion forward projection in Stage A unoriented space
     if (lensTransform && lensTransform->hasGeometry()) {
         double u = su;
         double v = sv;
@@ -1355,7 +1350,6 @@ RenderStatus projectFocusPoint(
         }
     }
 
-    // Stage D: User GeometryOptions -> Output [0, 1]^2
     const int oW = static_cast<int>(info.orientedSourceWidth);
     const int oH = static_cast<int>(info.orientedSourceHeight);
     double outX = 0.0, outY = 0.0;
@@ -1400,4 +1394,4 @@ RenderStatus projectFocusPoint(
     return RenderStatus::Ok;
 }
 
-} // namespace sony2fuji
+}

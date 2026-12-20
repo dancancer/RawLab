@@ -23,7 +23,6 @@ void EditStoreSqlite::reconcileExternalPresetsJsonLocked() {
         return;
     }
 
-    // Re-validate and reconcile external presets.json edits into SQLite
     SqliteTx tx(presetsDb_);
     execSql(presetsDb_, "DELETE FROM presets; DELETE FROM retired_preset_ids;");
     migrateLegacyPresetsInTxLocked();
@@ -49,7 +48,6 @@ EditStoreSqlite::PresetSaveOutcome EditStoreSqlite::savePresetWithJsonBridge(
     executeWithPresetsCorruptRecoveryLocked([&]() {
         reconcileExternalPresetsJsonLocked();
 
-        // Check collision against unreadable entries (presets.name is NFC-normalized at migration)
         if (!normalizedName.empty()) {
             SqliteStmt st(presetsDb_, "SELECT 1 FROM presets WHERE is_unusable = 1 AND name = ?1 LIMIT 1;");
             st.bindText(1, normalizedName);
@@ -148,7 +146,6 @@ EditStoreSqlite::PresetSaveOutcome EditStoreSqlite::savePresetWithJsonBridge(
             upSt.bindText(5, dumpCompactJson(payload));
             upSt.stepDone(presetsDb_);
 
-            // Project compatible presets.json (readable entries first, unusable entries verbatim at end)
             std::vector<std::string> readableSlices;
             std::vector<std::string> unusableSlices;
             {
@@ -226,7 +223,6 @@ void EditStoreSqlite::reconcileExternalEditsJsonLocked(bool isWindows) {
         return;
     }
 
-    // Validate expected root schema strictly for target platform (Mac or Windows)
     {
         StrictJsonScanner scanner(rawBytes);
         const JsonNode rootNode = scanner.scanRoot();
@@ -442,8 +438,6 @@ void EditStoreSqlite::syncEditWithJsonBridge(
                 upMig.stepDone(editsDb_);
             }
 
-            // Bounded O(1) live-row check: project legacy edits.json compatibility mirror only for
-            // small stores (<= 128 records). Large stores rely solely on O(1) SQLite WAL + .edits.notify.
             bool projectJsonMirror = false;
             {
                 SqliteStmt cntSt(editsDb_,
@@ -453,7 +447,6 @@ void EditStoreSqlite::syncEditWithJsonBridge(
                 }
             }
             if (projectJsonMirror) {
-                // Project compatible edits.json (preserving both usable raw slices and isolated unusable sibling blobs)
                 std::map<std::string, std::string> recordSlices;
                 {
                     SqliteStmt rdSt(editsDb_,
@@ -531,5 +524,5 @@ void EditStoreSqlite::syncEditWithJsonBridge(
 }
 
 
-} // namespace store
-} // namespace sony2fuji
+}
+}

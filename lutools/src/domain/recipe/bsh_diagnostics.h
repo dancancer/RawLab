@@ -56,4 +56,4 @@ RenderStatus encodeDisplay8BufferFromFloatRgb(
     OwnedPixelBuffer& outBuffer
 );
 
-} // namespace sony2fuji
+}

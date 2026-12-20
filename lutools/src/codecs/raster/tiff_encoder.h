@@ -52,13 +52,12 @@ struct TiffWriteOptions {
     AtomicOutputOptions atomicOptions{};
     std::function<bool()> cancelRequested;
     std::optional<uint64_t> androidAvailableMemoryBytesOverride;
-    uint64_t classicTiffLimitBytesOverride = 0; // 0 uses 4 GiB Classic TIFF hard limit.
+    uint64_t classicTiffLimitBytesOverride = 0;
 };
 
 inline constexpr uint32_t kTiffMaxRowsPerStrip = 32u;
-inline constexpr uint64_t kClassicTiffHardLimitBytes = 0x100000000ULL; // 4 GiB
+inline constexpr uint64_t kClassicTiffHardLimitBytes = 0x100000000ULL;
 
-// Conservative uncompressed + header/IFD/ICC/XMP byte estimate for pre-write Classic TIFF preflight.
 uint64_t classicTiffPreflightEstimateBytes(
     uint32_t width,
     uint32_t height,
@@ -72,18 +71,14 @@ bool exceedsClassicTiffLimit(
     size_t xmpBytes = 0u,
     uint64_t limitOverride = 0u) noexcept;
 
-// Working-set estimate used for Android OOM preflight (strip buffer + encoder + metadata).
 uint64_t estimateTiffWriteWorkingSetBytes(
     uint32_t width,
     uint32_t height,
     size_t iccBytes,
     size_t xmpBytes) noexcept;
 
-// Queries Linux/Android /proc/meminfo & /proc/self/status when available.
 std::optional<uint64_t> queryProcessAvailableMemoryBytes();
 
-// Writes a 16-bit/channel RGB Classic TIFF with Deflate/LZW + Horizontal Predictor=2,
-// embedded ICC profile, sanitized EXIF/GPS/XMP, RowsPerStrip <= 32, and atomic staging.
 TiffWriteStatus writeTiff16(
     const std::filesystem::path& outputPath,
     uint32_t width,
@@ -106,4 +101,4 @@ TiffWriteStatus writeTiff16Uint16(
     const TiffWriteOptions& options = {},
     std::string* outError = nullptr);
 
-} // namespace sony2fuji
+}

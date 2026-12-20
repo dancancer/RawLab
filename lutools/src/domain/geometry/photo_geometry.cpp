@@ -41,7 +41,6 @@ Canvas canvasFor(int width, int height, const GeometryOptions& options) {
     canvas.height = std::max(1, static_cast<int>(std::floor(h * scale)));
     canvas.left = static_cast<int>(std::floor(double(options.crop_x) * canvas.width));
     canvas.top = static_cast<int>(std::floor(double(options.crop_y) * canvas.height));
-    // Clamp the small normalized-edge tolerance accepted at Float UI boundaries.
     canvas.right = std::min(canvas.width, std::max(canvas.left + 1,
         static_cast<int>(std::ceil(std::min(1.0,
             double(options.crop_x) + options.crop_width) * canvas.width))));
@@ -70,11 +69,8 @@ RGB interpolate(const RGB& first, const RGB& second, float fraction) {
 }
 
 template<class Reader> RGB sampleBilinear(int width, int height, const Reader& read, Point point) {
-    // Pixels cover half a pixel past their centers. Extend those edge pixels
-    // when the inscribed canvas samples that support; never introduce black.
     const double x = std::clamp(point.x, 0.0, double(width - 1));
     const double y = std::clamp(point.y, 0.0, double(height - 1));
-    // 钳位后非负，截断等同 floor。
     const int left = static_cast<int>(x), top = static_cast<int>(y);
     const int right = std::min(left + 1, width - 1);
     const int bottom = std::min(top + 1, height - 1);
@@ -86,7 +82,6 @@ template<class Reader> RGB sampleBilinear(int width, int height, const Reader& r
 bool tryTransformedPoint(double x, double y, const Canvas& canvas, const GeometryOptions& options, Point& out) {
     const double dy = canvas.top + y - (canvas.height - 1) * .5;
     const double dx = canvas.left + x - (canvas.width - 1) * .5;
-    // 两种存储路径共用乘加顺序，不累加坐标或改用倒数。
     const double rotated_x = canvas.cosine * dx + canvas.sine * dy;
     const double rotated_y = -canvas.sine * dx + canvas.cosine * dy;
     const double denominator = 1 + .25 * options.perspective_horizontal * (2 * rotated_x / canvas.rotated_width) +
@@ -155,7 +150,6 @@ void copyInteger(const ImageData& image, ImageData& result, const Canvas& canvas
         });
         return;
     }
-    // 转置分块，让源图与目标图的局部行留在缓存中；按 32 行条带并行。
     constexpr int kTileEdge = 32;
     const int bandCount = (result.height + kTileEdge - 1) / kTileEdge;
     const int64_t bandCols64 = static_cast<int64_t>(result.width) * kTileEdge;
@@ -188,7 +182,6 @@ void resample(const ImageData& image, ImageData& result, const Canvas& canvas,
             auto* target = result.pixels.data() + size_t(y) * result.width;
             for (int begin = 0; begin < result.width;) {
                 const int count = std::min(int(points.size()), result.width - begin);
-                // 分批计算坐标，让独立除法流水执行。
                 for (int i = 0; i < count; ++i) {
                     points[i] = transformedPoint(begin + i, y, canvas, options);
                 }
@@ -201,7 +194,7 @@ void resample(const ImageData& image, ImageData& result, const Canvas& canvas,
     });
 }
 
-} // namespace
+}
 
 bool GeometryOptions::valid() const {
     return std::isfinite(crop_x) && std::isfinite(crop_y) && std::isfinite(crop_width) &&
@@ -592,7 +585,6 @@ std::pair<int, int> geometryViewportSourceSize(int width, int height,
     if (native.first == 0 || target_width <= 0 || target_height <= 0) return {0, 0};
     if (target_width >= native.first || target_height >= native.second) return {width, height};
     const int edge = std::max(width, height), short_edge = std::min(width, height);
-    /* 裁剪取整并非单调；按缩放顺序检查两个轴的整数边界，不能直接二分。 */
     for (int candidate = 1; candidate <= edge; ++candidate) {
         if (candidate % 64 == 1) checkProcessingCancellation();
         const int first = static_cast<int>(int64_t(short_edge) * (candidate - 1) / edge) + 1;
@@ -645,4 +637,4 @@ ErrorCode applyGeometry(ImageData& image, const GeometryOptions& options) {
     return status;
 }
 
-} // namespace sony2fuji
+}

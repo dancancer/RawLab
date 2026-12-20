@@ -33,6 +33,7 @@
 #include <cstring>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <mutex>
 #include <limits>
 #include <optional>
@@ -108,10 +109,9 @@ struct File {
     }
 };
 
-// 流式导出的源冻结快照（对 hdr_image.h 的 StreamSourcePin::impl 不透明）。
 struct StreamSourcePinImpl {
-    NSData* data = nil;               // validate 时单次读取的源容器
-    CGImageSourceRef source = nullptr; // 与 data 同一解析，publish 复用其元数据
+    NSData* data = nil;
+    CGImageSourceRef source = nullptr;
     NSDictionary* cachedProperties = nil;
     CGImageMetadataRef cachedMetadata = nullptr;
     uint64_t sourceSize = 0;
@@ -423,7 +423,6 @@ void pixelRows(CIContext* context, CIImage* input, int width, int height, int fi
     CGColorSpaceRef color = CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB);
     if (!color) throw std::bad_alloc();
     std::unique_ptr<std::remove_pointer_t<CGColorSpaceRef>, decltype(&CGColorSpaceRelease)> managed(color, CGColorSpaceRelease);
-    // 分条取 CGImage 的上向下存储，避免额外常驻整张 RGBA32F；工作图也是左上起点。
     for (int top = first; top < first + count; top += 128) {
         @autoreleasepool {
             checkProcessingCancellation();
@@ -447,7 +446,6 @@ void pixelRows(CIContext* context, CIImage* input, int width, int height, int fi
                     RGB* dstRow = output + size_t(top + y - first) * width;
                     for (int x = 0; x < width; ++x) {
                         float rgba[4];
-                        // 宽图在 2 亿像素上限下 x*16 可超过 INT32_MAX，偏移按 size_t 计算。
                         std::memcpy(rgba, srcRow + size_t(x) * 16, 16);
                         if (!std::isfinite(rgba[0]) || !std::isfinite(rgba[1]) ||
                             !std::isfinite(rgba[2]) || !std::isfinite(rgba[3])) {
@@ -600,7 +598,6 @@ NSDictionary* buildMetadataFromProperties(
     }
     exif[(__bridge NSString*)kCGImagePropertyExifPixelXDimension]=@(width);
     exif[(__bridge NSString*)kCGImagePropertyExifPixelYDimension]=@(height);
-    // ICC 是颜色解释的权威；Exif 的 uncalibrated 避免将 P3 成片误标为 sRGB。
     exif[(__bridge NSString*)kCGImagePropertyExifColorSpace]=@65535;
     NSDictionary* originalTIFF=original[(__bridge NSString*)kCGImagePropertyTIFFDictionary];
     NSMutableDictionary* tiff=[NSMutableDictionary dictionary];
@@ -724,7 +721,6 @@ void atomicStreamWrite(NSData* data, const char* path, const HDRExportConfig& co
     if (tx.writeAll(data.bytes, data.length, true) != AtomicOutputStatus::Ok)
         error(RenderStatus::OutputIoError, kHdrReasonOutputIo, "Cannot write streamed JPEG output");
     const auto status = tx.commit([&]() {
-        // 发布前再次核对来源；解码完成后的原片替换不能配上旧像素与新 EXIF。
         if (pin.impl) {
             verifyStreamSource(pin);
         } else if (config.metadataSourcePath) {
@@ -822,7 +818,7 @@ CGImageRef sdrImage(const ImageData& image,bool sixteenBit,bool deriveSdr = fals
     CGDataProviderRelease(provider); if (color) CGColorSpaceRelease(color);
     if (!result) throw std::bad_alloc(); return result;
 }
-} // namespace
+}
 
 static uint64_t availableMemory() {
     if (auto* overrideFn = availableMemoryTestOverride) return overrideFn();
@@ -851,7 +847,6 @@ void admitMemory(uint64_t additionalBytes) {
 }
 
 void admitStreamingMemory(uint64_t additionalBytes) {
-    // 提交上一阶段已释放的 allocator 页；不能把仍活跃的预览/解码缓存扣除两次。
     malloc_zone_pressure_relief(nullptr, 0);
     const auto available = availableMemory();
     const auto reserve = std::max<uint64_t>(256ull << 20, available / 5);
@@ -1076,7 +1071,7 @@ DecodedImage decodeAppleProRAWRegion(const char* path, const HDRDecodeOptions* o
     return result;
 }
 
-} // namespace
+}
 
 StreamSourcePin::~StreamSourcePin() {
     delete static_cast<StreamSourcePinImpl*>(this->impl);
@@ -1084,7 +1079,6 @@ StreamSourcePin::~StreamSourcePin() {
 
 void freezeStreamSourceFile(const char* path, StreamSourcePin& pin) {
     @autoreleasepool {
-        // 相机 RAW 不复制原始元数据；仅固定文件身份，不追加 ImageIO 解码能力要求。
         File source;
         if (!path || PinnedSourceFile::pinIdentity(std::filesystem::u8path(path), false, source.pinned) != SourcePinStatus::Ok)
             error(RenderStatus::IoError, kHdrReasonInputIo, "Cannot read camera source identity");
@@ -1342,7 +1336,6 @@ void validateStreamSource(const HDRExportConfig& config, uint32_t width, uint32_
     const char* path, StreamSourcePin& pin) {
     @autoreleasepool {
         differentFile(config.metadataSourcePath, path);
-        // 全零 config.sourceSha256 表示调用方未预冻结：内部自采一次并贯穿发布阶段。
         const bool hasExpected = !std::all_of(config.sourceSha256, config.sourceSha256 + 32,
             [](uint8_t value) { return value == 0; });
         File source;
@@ -1362,7 +1355,6 @@ void validateStreamSource(const HDRExportConfig& config, uint32_t width, uint32_
         if (actualWidth != width || actualHeight != height)
             error(RenderStatus::InvalidArgument, kHdrReasonPreviewSource,
                 "Stream must read the complete oriented source canvas");
-        // 此处冻结一次源；publish 直接复用这份数据与解析，改名前只核对 fstat 快照。
         pinFile(source, pin);
     }
 }
@@ -1441,14 +1433,12 @@ void publishStreamJPEG(std::vector<uint8_t> data, uint32_t width, uint32_t heigh
                 sourceSize = sourceBytes.unsignedLongLongValue;
             }
             if (!(hdr && baseMetadataApplied)) {
-                // 元数据重封装有自己的 compressed/NSData 工作集，不能沿用已结束的 codec 准入。
                 admitStreamingMemory(uint64_t(data.size()) * 8 + sourceSize * 2 + (64ull << 20));
                 File source;
                 NSDictionary* properties = nil;
                 const bool includeLocation = (config.metadataPolicy & kHdrMetadataIncludeLocation) != 0;
                 const bool includeSerialNumbers = (config.metadataPolicy & kHdrMetadataIncludeSerialNumbers) != 0;
                 if (impl) {
-                    // 单次读取贯穿 validate→publish：元数据直接来自冻结的同一 NSData/解析，不再重开重算。
                     source.data = impl->data;
                     source.properties = impl->cachedProperties;
                     source.source = impl->source ? (CGImageSourceRef)CFRetain(impl->source) : nullptr;
@@ -1568,31 +1558,41 @@ void exportJPEGPlanes(uint32_t width, uint32_t height, const JPEGPlaneProducer& 
             return encodeJPEGPlanes(width, height, config.jpegQuality ? config.jpegQuality : 95, config.baseColor, produce, transformBase);
         });
 }
-static CIImage* heifLinearImage(const ImageData& plane, CGColorSpaceRef color, bool hdr, bool deriveSdr = false) HDR_AVAILABLE {
+constexpr float kMinTaggedHdrHeadroom = 1.001f;
+
+enum class HeifLinearPlaneMode {
+    Hdr,
+    SdrDirect,
+    SdrDerivedFromHdr,
+};
+
+static CIImage* heifLinearImage(const ImageData& plane, CGColorSpaceRef color, HeifLinearPlaneMode mode) HDR_AVAILABLE {
+    const bool isHdr = (mode == HeifLinearPlaneMode::Hdr);
+    const bool deriveSdr = (mode == HeifLinearPlaneMode::SdrDerivedFromHdr);
     const size_t bytesPerRow = size_t(plane.width) * sizeof(float) * 4;
     NSMutableData* data = [NSMutableData dataWithLength:bytesPerRow * plane.height];
     if (!data) throw std::bad_alloc();
     auto* pixels = static_cast<float*>(data.mutableBytes);
-    // 以正通道峰值标记 HDR 输入，低于参考白的编辑仍可带增益图。
-    float headroom = hdr ? 1.001f : 1;
-    std::vector<float> rowHeadroom(plane.height > 0 ? size_t(plane.height) : 0, headroom);
+    float maxChannel = isHdr ? kMinTaggedHdrHeadroom : 0.0f;
+    std::vector<float> rowHeadroom(plane.height > 0 ? size_t(plane.height) : 0, maxChannel);
     parallelRowRanges(plane.height, plane.width, [&](int firstRow, int lastRow) {
         for (int y = firstRow; y < lastRow; ++y) {
             float* dst = pixels + size_t(y) * plane.width * 4;
-            float rowMax = headroom;
+            float rowMax = maxChannel;
             for (int x = 0; x < plane.width; ++x) {
                 const auto& raw = plane.pixels[size_t(y) * plane.width + x];
                 const RGB p = deriveSdr ? cameraSdrPixel(raw) : raw;
                 dst[0] = p.r; dst[1] = p.g; dst[2] = p.b; dst[3] = 1;
                 dst += 4;
-                if (hdr) rowMax = std::max({rowMax, p.r, p.g, p.b});
+                if (isHdr) rowMax = std::max({rowMax, p.r, p.g, p.b});
             }
             rowHeadroom[size_t(y)] = rowMax;
         }
     });
-    if (hdr) {
-        for (float value : rowHeadroom) headroom = std::max(headroom, value);
+    if (isHdr) {
+        for (float value : rowHeadroom) maxChannel = std::max(maxChannel, value);
     }
+    const std::optional<float> headroom = isHdr ? std::optional<float>(maxChannel) : std::nullopt;
     auto provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
     if (!provider) throw std::bad_alloc();
     auto pixelsImage = CGImageCreate(plane.width,plane.height,32,128,bytesPerRow,color,
@@ -1600,7 +1600,9 @@ static CIImage* heifLinearImage(const ImageData& plane, CGColorSpaceRef color, b
         provider,nullptr,false,kCGRenderingIntentDefault);
     CGDataProviderRelease(provider);
     if (!pixelsImage) throw std::bad_alloc();
-    auto tagged = headroom > 1 ? CGImageCreateCopyWithContentHeadroom(headroom,pixelsImage) : CGImageRetain(pixelsImage);
+    auto tagged = headroom.has_value()
+        ? CGImageCreateCopyWithContentHeadroom(*headroom, pixelsImage)
+        : CGImageRetain(pixelsImage);
     CGImageRelease(pixelsImage);
     if (!tagged) throw std::bad_alloc();
     CIImage* image = [CIImage imageWithCGImage:tagged];
@@ -1640,7 +1642,7 @@ static NSData* encodeHEIFImages(CIImage* hdr, CIImage* sdr, uint32_t width, uint
         verification.info.width == width && verification.info.height == height &&
         verification.info.orientation == 1 && verification.info.colorDescription == color &&
         [verification.properties[(__bridge NSString*)kCGImagePropertyDepth] unsignedIntValue] == 8 &&
-        (hdr.contentHeadroom <= 1.001f || verification.info.contentHeadroom > 1),
+        (hdr.contentHeadroom <= kMinTaggedHdrHeadroom || verification.info.contentHeadroom > 1),
         kHdrReasonOutputIo, "Encoded HEIF did not retain the expected ISO gain map, geometry or color");
     return data;
 }
@@ -1650,15 +1652,15 @@ static NSData* encodeHEIF(const HDRImagePair& image, NSDictionary* properties, u
     if (!space) throw std::bad_alloc();
     std::unique_ptr<std::remove_pointer_t<CGColorSpaceRef>, decltype(&CGColorSpaceRelease)> linear(space, CGColorSpaceRelease);
     const bool lazySdr = image.sdr.pixels.empty() && image.derivedSdr;
-    return encodeHEIFImages(heifLinearImage(image.hdr, space, true),
-        heifLinearImage(lazySdr ? image.hdr : image.sdr, space, false, lazySdr),
+    return encodeHEIFImages(heifLinearImage(image.hdr, space, HeifLinearPlaneMode::Hdr),
+        heifLinearImage(lazySdr ? image.hdr : image.sdr, space,
+            lazySdr ? HeifLinearPlaneMode::SdrDerivedFromHdr : HeifLinearPlaneMode::SdrDirect),
         uint32_t(image.hdr.width), uint32_t(image.hdr.height), properties, color, quality, false);
 }
 
 static bool probeHEIFExport() HDR_AVAILABLE {
     @autoreleasepool {
         try {
-            // 系统提供编码接口也可能无法读回 ISO 增益图，先用小图验证当前运行环境。
             ProcessingCancellationScope capabilityProbe(ProcessingCancellation{});
             HDRImagePair sample;
             sample.hdr = ImageData(64,64);
@@ -1697,8 +1699,6 @@ static void exportHEIFWithEncode(uint32_t width, uint32_t height, const HDRExpor
             NSData* data = encode(properties);
             reportHdrProgress(900, 1000);
             if (config.metadataSourcePath) {
-                // 编码期间源若被替换/覆写，inode 或 size/mtime/ctime 已变；核对 metadata()
-                // 单次读取时抓取的快照即可，不再整文件重算第二遍摘要。
                 if (!metadataFile.pinned.verifyUnchanged())
                     error(RenderStatus::InvalidArgument, kHdrReasonSourceChanged, "HDR metadata source has changed");
                 differentFile(config.metadataSourcePath,path);
@@ -1731,12 +1731,12 @@ void exportHEIFPlanes(uint32_t width, uint32_t height, const JPEGPlaneProducer& 
                 CIImage* hdrImg = nil;
                 checkProcessingCancellation();
                 produce(true, [&](ImageData hdrPlane) {
-                    hdrImg = heifLinearImage(hdrPlane, space, true);
+                    hdrImg = heifLinearImage(hdrPlane, space, HeifLinearPlaneMode::Hdr);
                 });
                 CIImage* sdrImg = nil;
                 checkProcessingCancellation();
                 produce(false, [&](ImageData sdrPlane) {
-                    sdrImg = heifLinearImage(sdrPlane, space, false);
+                    sdrImg = heifLinearImage(sdrPlane, space, HeifLinearPlaneMode::SdrDirect);
                 });
                 return encodeHEIFImages(hdrImg, sdrImg, width, height, properties, config.baseColor, config.jpegQuality, false);
             }
@@ -1749,7 +1749,6 @@ void publishTiledHEIF(const HDRStreamFiles& image, const HDRExportConfig& config
     @autoreleasepool {
         if (@available(macOS 15.0, iOS 18.0, *)) {
             const uint32_t width = image.result.width, height = image.result.height;
-            // 工作平面由 provider 按块读取；预算仍覆盖目标尺寸的系统编码与增益图缓冲。
             admitStreamingMemory(uint64_t(width) * height * 16 + (128ull << 20));
             const auto* impl = static_cast<const StreamSourcePinImpl*>(pin.impl);
             verifyStreamSource(pin);
@@ -1836,4 +1835,4 @@ void exportSDR(const HDRImagePair& image,const HDRSdrExportConfig& config,const 
 void exportSDRPlane(ImageData sdr,const HDRSdrExportConfig& config,const char* path) {
     exportSDRImpl(sdr, false, config, path);
 }
-} // namespace sony2fuji::hdr
+}

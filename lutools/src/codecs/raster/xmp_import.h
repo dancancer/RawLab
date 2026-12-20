@@ -46,5 +46,5 @@ XmpOutcome inspectXmpFile(const std::string& path);
 XmpOutcome convertEnhancedProfileBytes(const void* data, size_t sizeBytes, const std::string& sourceName = {});
 XmpOutcome convertEnhancedProfileFile(const std::string& path);
 
-} // namespace xmp
-} // namespace sony2fuji
+}
+}

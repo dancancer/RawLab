@@ -223,4 +223,4 @@ MigrationParameters fitMigrationParameters(const MigrationParameters& initial, c
     return best;
 }
 
-} // namespace sony2fuji
+}

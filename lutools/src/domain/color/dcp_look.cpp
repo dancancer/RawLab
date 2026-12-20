@@ -62,7 +62,7 @@ bool tableCells(const DcpTable& table, bool optional, uint64_t& count) {
     return true;
 }
 
-} // namespace
+}
 
 std::shared_ptr<const DcpLook> DcpLook::loadCached(const std::string& path) {
     static ParsedResourceCache<std::shared_ptr<const DcpLook>> cache;
@@ -208,4 +208,4 @@ RGB DcpLook::apply(const RGB& linearSrgb, TargetGamut targetGamut) const {
         targetGamut);
 }
 
-} // namespace sony2fuji
+}

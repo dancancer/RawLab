@@ -43,7 +43,6 @@ enum class ValueType : uint8_t {
 };
 
 enum class Tag : uint16_t {
-    // 0x0001-0x001F: Header & IO / Recipe Metadata
     SchemaVersion = 0x0001,
     ProcessingVersion = 0x0002,
     X3fMode = 0x0003,
@@ -54,11 +53,9 @@ enum class Tag : uint16_t {
     JpegQuality = 0x0008,
     OutputLongEdge = 0x0009,
     OutputSharpening = 0x000A,
-    // v4 RAW 细节优化：U32，0 关、1 开；缺省开，快照只在关闭时写出。
     RawDetail = 0x000B,
     TiffCompression = 0x000C,
     ExportColorSpace = 0x000D,
-    // SDR v4 scene-linear DCP camera input calibration (0x000E-0x0014).
     InputProfileSource = 0x000E,
     InputProfilePath = 0x000F,
     InputProfileSha256 = 0x0010,
@@ -67,7 +64,6 @@ enum class Tag : uint16_t {
     InputProfileDngIndex = 0x0013,
     InputProfileFlags = 0x0014,
 
-    // 0x0100-0x011F: Looks & Master Recipe
     LookPath = 0x0100,
     LookStrength = 0x0101,
     MasterRecipeActive = 0x0102,
@@ -77,7 +73,6 @@ enum class Tag : uint16_t {
     MasterRecipeTint = 0x0106,
     MasterRecipeWbPolicy = 0x0107,
 
-    // 0x0200-0x021F: Light & Tone Curves
     ExposureEv = 0x0200,
     ExposureMode = 0x0201,
     Brightness = 0x0202,
@@ -95,7 +90,6 @@ enum class Tag : uint16_t {
     ToneWhitePoint = 0x020E,
     ColorVibrance = 0x020F,
 
-    // 0x0300-0x035F: Color, WB, Grading, Calibration, Point/Selective/BW
     WbMode = 0x0300,
     WbTempKelvin = 0x0301,
     WbTint = 0x0302,
@@ -149,7 +143,6 @@ enum class Tag : uint16_t {
     BwEnabled = 0x033A,
     BwMixer = 0x033B,
 
-    // 0x0400-0x042F: Effects, Atmosphere & Film Optics
     VignetteAmount = 0x0400,
     VignetteMidpoint = 0x0401,
     VignetteRoundness = 0x0402,
@@ -172,7 +165,6 @@ enum class Tag : uint16_t {
     BloomThreshold = 0x0415,
     BloomRadius = 0x0416,
 
-    // 0x0500-0x051F: Detail & Denoise
     Sharpening = 0x0500,
     SharpenV2Luminance = 0x0501,
     SharpenV2Radius = 0x0502,
@@ -184,7 +176,6 @@ enum class Tag : uint16_t {
     AiDenoiseBlend = 0x0508,
     AiDenoiseMode = 0x0509,
 
-    // 0x0600-0x062F: Geometry, Lens Correction & Defringe
     CropX = 0x0600,
     CropY = 0x0601,
     CropWidth = 0x0602,
@@ -206,7 +197,6 @@ enum class Tag : uint16_t {
     DefringeGreenAmount = 0x0617,
     DefringeGreenHue = 0x0618,
 
-    // 0x0700-0x07FF: HDR Settings (HDR-only)
     HdrProcessingVersion = 0x0700,
     HdrInputType = 0x0701,
     HdrRelativeTemp = 0x0702,
@@ -223,7 +213,6 @@ enum class Tag : uint16_t {
     HdrOutputEnabled = 0x070D,
     HdrBaseColor = 0x070E,
 
-    // 0x0800-0x081F: HDR Camera Development (HDR-only)
     HdrCamDevPresent = 0x0800,
     HdrCamDevWbMode = 0x0801,
     HdrCamDevTemperature = 0x0802,
@@ -241,9 +230,7 @@ enum class Tag : uint16_t {
     HdrCamDevProcessingVersion = 0x080E,
     HdrCamDevRawDetail = 0x080F,
 
-    // 0x0900-0x091F: Reserved for Analog extension
 
-    // 0x0A00-0x0A1F: Local Masking & Spot Heal (SDR v22+, SDR-only)
     LocalMasks = 0x0A00,
     SpotHeal = 0x0A01
 };
@@ -294,4 +281,4 @@ bool decodeEditStateBinaryFrame(
     std::string* error = nullptr
 );
 
-} // namespace sony2fuji::tlv
+}

@@ -19,9 +19,7 @@ struct HDRImagePair {
     bool isProxy = false;
     float sourceHeadroom = 0;
     float editedHeadroom = 0;
-    // 渲染后 SDR 平面的内容亮度峰值（≥1）；渲染尾段无几何/效果/细节时由 edit 融合扫描写出，0 表示未测量。
     float editedSdrHeadroom = 0;
-    // True when sdr is omitted and logically defined as cameraSdrPixel(hdr[i]) (camera RAW HDR sources).
     bool derivedSdr = false;
 };
 
@@ -146,4 +144,4 @@ struct HDRSdrExportConfig {
     uint32_t metadataPolicy = 0;
 };
 
-} // namespace sony2fuji
+}

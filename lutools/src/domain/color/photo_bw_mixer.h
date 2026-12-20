@@ -10,7 +10,6 @@ constexpr size_t kBwMixerChannelCount = 8;
 
 struct BwMixerOptions {
     bool enabled = false;
-    // Order: red, orange, yellow, green, aqua, blue, purple, magenta.
     std::array<float, kBwMixerChannelCount> weights{};
 
     bool valid() const;
@@ -25,4 +24,4 @@ struct BwMixerOptions {
 RGB applyBwMixerPixel(const RGB& pixel, const BwMixerOptions& options);
 void applyBwMixer(ImageData& image, const BwMixerOptions& options);
 
-} // namespace sony2fuji
+}

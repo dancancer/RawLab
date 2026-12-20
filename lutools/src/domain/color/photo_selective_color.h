@@ -15,10 +15,10 @@ enum class SelectiveColorMethod : uint8_t {
 constexpr size_t kSelectiveColorBandCount = 9;
 
 struct SelectiveColorBand {
-    float cyan = 0.0f;    // [-100, 100]
-    float magenta = 0.0f; // [-100, 100]
-    float yellow = 0.0f;  // [-100, 100]
-    float black = 0.0f;   // [-100, 100]
+    float cyan = 0.0f;
+    float magenta = 0.0f;
+    float yellow = 0.0f;
+    float black = 0.0f;
 
     bool valid() const;
     bool active() const {
@@ -33,7 +33,6 @@ struct SelectiveColorBand {
 
 struct SelectiveColorOptions {
     SelectiveColorMethod method = SelectiveColorMethod::Relative;
-    // Order: reds, yellows, greens, cyans, blues, magentas, whites, neutrals, blacks.
     std::array<SelectiveColorBand, kSelectiveColorBandCount> bands{};
 
     bool valid() const;
@@ -48,4 +47,4 @@ struct SelectiveColorOptions {
 RGB applySelectiveColorPixel(const RGB& pixel, const SelectiveColorOptions& options, bool unbounded = false);
 void applySelectiveColor(ImageData& image, const SelectiveColorOptions& options, bool unbounded = false);
 
-} // namespace sony2fuji
+}

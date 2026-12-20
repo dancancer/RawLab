@@ -30,7 +30,6 @@ void finalizeFlatSamples(std::vector<FlatSample>& samples, WaveletNoiseEstimateD
     diagnostics.rejectedStructure += counters.rejectedStructure;
 }
 
-// 仅描述已有样本和拟合，不参与阈值、样本选择或模型求解；残差不是置信概率。
 void describeFit(const std::vector<FlatSample>& samples, const ChannelNoiseFit& model,
                  WaveletNoiseEstimateDiagnostics& diagnostics) {
     diagnostics.fitAvailable = true;
@@ -107,7 +106,6 @@ std::vector<FlatSample> flatSamples(const cv::Mat& rgb, WaveletNoiseEstimateDiag
         checkProcessingCancellation();
         ++diagnostics.candidateTiles;
         cv::Mat patch=rgb(cv::Rect(x,y,std::min(64,rgb.cols-x),std::min(64,rgb.rows-y))).clone();
-        // Calibration uses full 64-pixel tiles, keeping SWT's size contract explicit.
         if (patch.rows<64 || patch.cols<64) { ++diagnostics.rejectedSmall; continue; }
         if (sourceSpace != ColorSpace::sRGB) {
             for (int py = 0; py < patch.rows; ++py) {
@@ -130,4 +128,4 @@ std::vector<FlatSample> flatSamples(const cv::Mat& rgb, WaveletNoiseEstimateDiag
 
 #endif
 
-} // namespace sony2fuji::noise_model
+}

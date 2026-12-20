@@ -77,7 +77,7 @@ bool readEntryBytes(
 }
 
 std::string decodeAsciiTag(uint16_t type, const std::vector<uint8_t>& bytes) {
-    if (type != 2 /* TIFF_ASCII */ || bytes.empty()) return {};
+    if (type != tiff::FieldType::kAscii || bytes.empty()) return {};
     size_t len = std::min(bytes.size(), kMaxStringTagBytes);
     while (len > 0 && bytes[len - 1] == '\0') {
         --len;
@@ -111,10 +111,10 @@ void appendUtf8CodePoint(std::string& out, uint32_t cp) {
 
 std::string decodeExifEncodedTextTag(uint16_t type, const std::vector<uint8_t>& bytes, bool little) {
     if (bytes.empty()) return {};
-    if (type == 2 /* TIFF_ASCII */) {
+    if (type == tiff::FieldType::kAscii) {
         return decodeAsciiTag(type, bytes);
     }
-    if (type != 7 /* TIFF_UNDEFINED */) return {};
+    if (type != tiff::FieldType::kUndefined) return {};
 
     static constexpr uint8_t kAsciiPrefix[8] = {'A', 'S', 'C', 'I', 'I', 0, 0, 0};
     static constexpr uint8_t kUnicodePrefix[8] = {'U', 'N', 'I', 'C', 'O', 'D', 'E', 0};
@@ -175,18 +175,18 @@ std::string decodeExifEncodedTextTag(uint16_t type, const std::vector<uint8_t>& 
 }
 
 bool decodeShortTag(const tiff::Entry& entry, const std::vector<uint8_t>& bytes, bool little, uint16_t& out) {
-    if (entry.type != 3 /* TIFF_SHORT */ || entry.count == 0 || bytes.size() < 2) return false;
+    if (entry.type != tiff::FieldType::kShort || entry.count == 0 || bytes.size() < 2) return false;
     out = readEndian16(bytes.data(), little);
     return true;
 }
 
 bool decodeUnsignedIntTag(const tiff::Entry& entry, const std::vector<uint8_t>& bytes, bool little, uint32_t& out) {
     if (entry.count == 0) return false;
-    if (entry.type == 4 /* TIFF_LONG */ && bytes.size() >= 4) {
+    if (entry.type == tiff::FieldType::kLong && bytes.size() >= 4) {
         out = readEndian32(bytes.data(), little);
         return true;
     }
-    if (entry.type == 3 /* TIFF_SHORT */ && bytes.size() >= 2) {
+    if (entry.type == tiff::FieldType::kShort && bytes.size() >= 2) {
         out = readEndian16(bytes.data(), little);
         return true;
     }
@@ -194,7 +194,7 @@ bool decodeUnsignedIntTag(const tiff::Entry& entry, const std::vector<uint8_t>& 
 }
 
 bool decodeRationalAt(uint16_t type, const std::vector<uint8_t>& bytes, bool little, size_t index, TiffExifRational& out) {
-    if (type != 5 /* TIFF_RATIONAL */) return false;
+    if (type != tiff::FieldType::kRational) return false;
     const size_t offset = index * 8u;
     if (offset + 8u > bytes.size()) return false;
     out.num = readEndian32(bytes.data() + offset, little);
@@ -203,10 +203,10 @@ bool decodeRationalAt(uint16_t type, const std::vector<uint8_t>& bytes, bool lit
 }
 
 bool decodeGpsCoordRationalAt(uint16_t type, const std::vector<uint8_t>& bytes, bool little, size_t index, TiffExifRational& out) {
-    if (type == 5 /* TIFF_RATIONAL */) {
+    if (type == tiff::FieldType::kRational) {
         return decodeRationalAt(type, bytes, little, index, out);
     }
-    if (type == 10 /* TIFF_SRATIONAL */) {
+    if (type == tiff::FieldType::kSRational) {
         const size_t offset = index * 8u;
         if (offset + 8u > bytes.size()) return false;
         const int32_t num = static_cast<int32_t>(readEndian32(bytes.data() + offset, little));
@@ -220,7 +220,7 @@ bool decodeGpsCoordRationalAt(uint16_t type, const std::vector<uint8_t>& bytes, 
 }
 
 bool decodeSRationalAt(uint16_t type, const std::vector<uint8_t>& bytes, bool little, size_t index, TiffExifSRational& out) {
-    if (type != 10 /* TIFF_SRATIONAL */) return false;
+    if (type != tiff::FieldType::kSRational) return false;
     const size_t offset = index * 8u;
     if (offset + 8u > bytes.size()) return false;
     out.num = static_cast<int32_t>(readEndian32(bytes.data() + offset, little));
@@ -231,8 +231,8 @@ bool decodeSRationalAt(uint16_t type, const std::vector<uint8_t>& bytes, bool li
 bool decodePointerOffset(const tiff::Entry& entry, uint64_t& outOffset) {
     const uint64_t count = entry.count64 ? entry.count64 : uint64_t(entry.count);
     if (count != 1) return false;
-    if (entry.type != 4 /* LONG */ && entry.type != 13 /* IFD */ &&
-        entry.type != 16 /* LONG8 */ && entry.type != 18 /* IFD8 */) {
+    if (entry.type != tiff::FieldType::kLong && entry.type != tiff::FieldType::kIfd &&
+        entry.type != tiff::FieldType::kLong8 && entry.type != tiff::FieldType::kIfd8) {
         return false;
     }
     outOffset = entry.value64 ? entry.value64 : uint64_t(entry.value);
@@ -499,7 +499,7 @@ void parseGpsDirectory(const tiff::Reader& reader, const tiff::Directory& dir, T
 
         switch (entry.tag) {
             case 0x0000:
-                if (!gps.hasVersionId && entry.type == 1 /* BYTE */ && bytes.size() >= 4) {
+                if (!gps.hasVersionId && entry.type == tiff::FieldType::kByte && bytes.size() >= 4) {
                     gps.versionId = {bytes[0], bytes[1], bytes[2], bytes[3]};
                     gps.hasVersionId = true;
                 }
@@ -529,7 +529,7 @@ void parseGpsDirectory(const tiff::Reader& reader, const tiff::Directory& dir, T
                 }
                 break;
             case 0x0005:
-                if (!gps.hasAltitudeRef && entry.type == 1 /* BYTE */ && !bytes.empty()) {
+                if (!gps.hasAltitudeRef && entry.type == tiff::FieldType::kByte && !bytes.empty()) {
                     gps.altitudeRef = bytes[0];
                     gps.hasAltitudeRef = true;
                     gps.present = true;
@@ -647,7 +647,6 @@ void parseTiffContainer(tiff::Reader& reader, TiffCaptureMetadata& out, bool all
     uint64_t firstOffset = 0;
     if (!reader.header(firstOffset, true, 42)) {
         if (!allowExtendedMagic) return;
-        // Panasonic RW2 (magic 0x55) / Olympus ORF (magic 0x4F52 / 0x5352)
         if (!reader.header(firstOffset, false, 0x55u) &&
             !reader.header(firstOffset, false, 0x4F52u) &&
             !reader.header(firstOffset, false, 0x5352u)) {
@@ -1036,7 +1035,6 @@ uint64_t readBeVar(const uint8_t* p, uint8_t size) noexcept {
 }
 
 void parseIsoBmffMetadata(std::ifstream& in, uint64_t fileSize, TiffCaptureMetadata& out, bool includeXmp) {
-    // Scan top-level boxes cleanly without reading media data (`mdat`).
     uint64_t cursor = 0;
     uint32_t boxCount = 0;
     while (cursor + 8 <= fileSize && boxCount++ < kMaxBoxesScanned) {
@@ -1064,7 +1062,7 @@ void parseIsoBmffMetadata(std::ifstream& in, uint64_t fileSize, TiffCaptureMetad
             std::vector<BmffItemInfo> items;
             std::vector<std::pair<uint32_t, std::vector<BmffExtent>>> locations;
 
-            size_t pos = 4; // FullBox version + flags
+            size_t pos = 4;
             uint32_t innerBoxes = 0;
             while (pos + 8 <= meta.size() && innerBoxes++ < kMaxBoxesScanned) {
                 uint64_t subSize = readBE32(&meta[pos]);
@@ -1092,7 +1090,7 @@ void parseIsoBmffMetadata(std::ifstream& in, uint64_t fileSize, TiffCaptureMetad
                                 size_t ip = p + 12;
                                 const uint32_t id = (infeVer == 2) ? readBE16(subData + ip) : readBE32(subData + ip);
                                 ip += (infeVer == 2) ? 2u : 4u;
-                                ip += 2u; // item_protection_index
+                                ip += 2u;
                                 if (ip + 4 <= p + infeSize) {
                                     BmffItemInfo info;
                                     info.id = id;
@@ -1145,7 +1143,7 @@ void parseIsoBmffMetadata(std::ifstream& in, uint64_t fileSize, TiffCaptureMetad
                             p += 2;
                         }
                         if (p + 2 + baseOffSize + 2 > subLen) break;
-                        p += 2; // data_reference_index
+                        p += 2;
                         const uint64_t baseOffset = readBeVar(subData + p, baseOffSize);
                         p += baseOffSize;
                         const uint16_t extCount = readBE16(subData + p);
@@ -1351,7 +1349,7 @@ void augmentWithLibRaw(const std::filesystem::path& sourcePath, TiffCaptureMetad
 }
 #endif
 
-} // namespace
+}
 
 void parseTiffExifBlock(const uint8_t* data, size_t size, TiffCaptureMetadata& out) {
     if (!data || size < 8 || size > kMaxExifBlobBytes) return;
@@ -1447,7 +1445,6 @@ std::vector<uint8_t> sanitizeXmpPacket(
     std::string xml(reinterpret_cast<const char*>(data), size);
     if (xml.find('<') == std::string::npos) return {};
 
-    // Normalize <tiff:Orientation>N</tiff:Orientation> -> 1 so rendered pixels always agree with IFD0 Orientation=1.
     size_t searchPos = 0;
     const std::string openTag = "<tiff:Orientation>";
     const std::string closeTag = "</tiff:Orientation>";
@@ -1459,7 +1456,6 @@ std::vector<uint8_t> sanitizeXmpPacket(
         searchPos = valStart + 1 + closeTag.size();
     }
 
-    // Also normalize tiff:Orientation="..." attribute if present.
     searchPos = 0;
     const std::string attr = "tiff:Orientation=";
     while ((searchPos = xml.find(attr, searchPos)) != std::string::npos) {
@@ -1561,10 +1557,9 @@ TiffCaptureMetadata extractTiffCaptureMetadata(const std::filesystem::path& sour
     }
 
 #if !defined(RAWLAB_TIFF_METADATA_NO_LIBRAW)
-    // Augment RAW / DNG / CR3 / RAF / X3F sources using LibRaw without unpacking pixel buffers.
     augmentWithLibRaw(sourcePath, out, includeXmp);
 #endif
     return out;
 }
 
-} // namespace sony2fuji
+}

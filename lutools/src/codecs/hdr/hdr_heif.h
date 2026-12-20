@@ -15,9 +15,6 @@ struct DecodedSDRImage {
     std::vector<uint8_t> pixels;
 };
 
-// Decodes a single opaque, non-gain-map HEIF into oriented display-sRGB RGBA8.
-// HDR gain-map containers are rejected instead of silently downgrading to the
-// SDR base image.
 DecodedSDRImage decodeSDRHEIFBytes(const void* data, size_t size);
 DecodedSDRImage decodeSDRHEIFFile(const char* path);
 }

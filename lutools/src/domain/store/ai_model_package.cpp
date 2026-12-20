@@ -36,7 +36,7 @@ fs::path nearestExistingDirectory(const fs::path& target) {
     return fs::current_path(ec);
 }
 
-} // namespace
+}
 
 bool isValidSha256Hex(const std::string& value) noexcept {
     if (value.size() != 64) return false;
@@ -443,4 +443,4 @@ std::vector<std::string> cleanupStaleTempItems(const fs::path& storageRoot) {
     return removed;
 }
 
-} // namespace sony2fuji::ai_models
+}

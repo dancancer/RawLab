@@ -75,4 +75,4 @@ RenderStatus projectFocusPoint(
     RawFocusPointProjection& outProjection
 );
 
-} // namespace sony2fuji
+}

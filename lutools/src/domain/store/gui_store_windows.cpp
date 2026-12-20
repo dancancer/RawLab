@@ -122,7 +122,7 @@ std::array<double, 10> extractOrMigrateWindowsValues(const Json& existingSetting
 }
 
 
-} // namespace
+}
 
 EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
     const EditStoreSqlite::EditSyncBridgeContext& ctx,
@@ -505,5 +505,5 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
     return update;
 }
 
-} // namespace gui_store
-} // namespace sony2fuji
+}
+}

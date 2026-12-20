@@ -38,7 +38,7 @@ void applyLutBuffer(const RGB* table, int size, const RGB& low, const RGB& high,
     });
 }
 
-} // namespace
+}
 
 LUTApplicator::LUTApplicator(std::shared_ptr<LUT3D> lut)
     : lut_(std::move(lut)) {
@@ -56,7 +56,6 @@ RGB LUTApplicator::apply(const RGB& input) const {
     float b = std::clamp((input.b-low.b)/(high.b-low.b), 0.0f, 1.0f);
 
     if (lut_->isVLT()) {
-        // VLT 的最后一个间隔是 255 个码值；普通 CUBE 的等距坐标会造成偏差。
         r = vltCoordinate(r); g = vltCoordinate(g); b = vltCoordinate(b);
     }
 
@@ -105,4 +104,4 @@ RGB LUTApplicator::trilinearInterpolate(float r, float g, float b) const {
     return detail::interpolateLUT(lut_->data_.data(), lut_->getSize(), r, g, b);
 }
 
-} // namespace sony2fuji
+}

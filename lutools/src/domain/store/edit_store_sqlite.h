@@ -78,7 +78,6 @@ std::string dumpCompactJson(const Json& j);
 void normalizeNegativeZeroJson(Json& j);
 std::string encodeRawMapSorted(const std::map<std::string, std::string>& slices);
 
-// Shared validation helpers used by both gui_store and EditStoreSqlite.
 std::unordered_set<std::string> hdrSupportedFields(int version);
 Json validateToneCurveShape(const Json& obj, const std::string& fieldName);
 void requireHdrCurveEndpoints(const Json& curve, const std::string& fieldName, int hdrProcessingVersion);
@@ -114,16 +113,16 @@ struct StoreMigrationSummary {
 };
 
 struct EditProvenance {
-    std::string sourceKind = "user"; // "user" | "agent_mcp" | "agent_cli" | "agent_assistant"
-    std::string sourceNote;          // UTF-8 <= 512 codepoints, no NUL
-    int64_t sourceTimestampMs = 0;   // >= 0
+    std::string sourceKind = "user";
+    std::string sourceNote;
+    int64_t sourceTimestampMs = 0;
 };
 
 struct AutoSnapshotOptions {
     bool enabled = false;
-    std::string sessionId;      // nonempty -> 1 baseline snapshot per (sessionId, rendition, lookupKey)
-    std::string snapshotName;   // optional override; default "Before agent edit"
-    std::string rendition;      // optional "sdr"|"hdr"; empty -> infer from pre-edit state or "sdr"
+    std::string sessionId;
+    std::string snapshotName;
+    std::string rendition;
     bool isIos = false;
     int64_t createdAtMs = 0;
     std::string* outSnapshotId = nullptr;
@@ -157,12 +156,12 @@ struct PresetCallbacks {
 
 struct EditSnapshotCreateRequest {
     std::string photoKey;
-    std::string rendition;      // "sdr" | "hdr"
+    std::string rendition;
     std::string name;
     int64_t schemaVersion = 0;
     std::string payloadJson;
-    std::optional<std::string> snapshotId; // optional UUIDv4; generated if omitted
-    std::optional<int64_t> createdAtMs;    // optional; currentUnixMillis() if omitted
+    std::optional<std::string> snapshotId;
+    std::optional<int64_t> createdAtMs;
 };
 
 class EditStoreSqlite {
@@ -187,7 +186,6 @@ public:
     StoreMigrationSummary migrateLegacy();
     uint64_t notifySequence(StoreDomain domain);
 
-    // O(1) Edits API (direct SQLite WAL)
     void upsertEdit(const std::string& photoKey, const std::string& recordJson);
     bool getEdit(const std::string& photoKey, bool includeTombstone, EditRecordEntry& outEntry);
     bool deleteEdit(const std::string& photoKey, bool writeTombstone, bool clearMigration);
@@ -197,7 +195,6 @@ public:
     void upsertProcessingMigration(const std::string& photoKey, const std::string& migrationJson);
     bool getProcessingMigration(const std::string& photoKey, std::string& outMigrationJson);
 
-    // O(1) Named Edit Snapshots API (direct SQLite WAL, schema v2+)
     std::string createEditSnapshotJson(const std::string& requestJson, const PresetCallbacks& callbacks = {});
     std::string listEditSnapshotsJson(const std::string& photoKey, const std::string& rendition);
     bool getEditSnapshotJson(const std::string& snapshotId, std::string& outSnapshotJson);
@@ -208,16 +205,12 @@ public:
         const AutoSnapshotOptions& options,
         const PresetCallbacks& callbacks = {});
 
-    // O(1) Presets API (direct SQLite WAL)
     std::string upsertPresetJson(const std::string& presetJson, const PresetCallbacks& callbacks = {});
     bool getPresetJson(const std::string& idOrName, bool byName, std::string& outPresetJson);
     std::string listPresetsJson();
     bool deletePreset(const std::string& id, bool retireId);
     void retirePresetId(const std::string& id);
 
-    // gui_store bridge operations: single ScopedFileLock acquisition, reconciles
-    // external edits.json / presets.json changes if SHA-256 differs, updates SQLite WAL +
-    // notify_seq + .notify stamp, and projects compatible JSON snapshot.
     struct PresetSaveOutcome {
         std::string action;
         std::string id;
@@ -248,7 +241,7 @@ public:
         std::string canonicalStateJson;
         std::string identityJson;
         std::string unknownSlicesJson;
-        std::string rawRecordSlice; // compatible legacy/platform JSON slice for bridge projection
+        std::string rawRecordSlice;
         bool clearMigration = false;
         std::optional<std::string> updatedMigrationJson;
         int64_t updatedAtMs = 0;
@@ -311,5 +304,5 @@ private:
     static std::string makeLookupKey(const std::string& photoKey, StorePlatform platform, bool forceIgnoreCase = false);
 };
 
-} // namespace store
-} // namespace sony2fuji
+}
+}

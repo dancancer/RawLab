@@ -63,7 +63,6 @@ struct TiffGpsMetadata {
 };
 
 struct TiffCaptureMetadata {
-    // IFD0 attribution tags (sensor/tile/strip/thumbnail tags are never copied).
     std::string make;
     std::string model;
     std::string artist;
@@ -73,7 +72,6 @@ struct TiffCaptureMetadata {
     uint16_t orientation = 0;
     bool hasOrientation = false;
 
-    // ExifIFD capture tags.
     TiffExifRational exposureTime{};
     bool hasExposureTime = false;
     TiffExifRational fNumber{};
@@ -150,7 +148,6 @@ struct TiffCaptureMetadata {
 
     TiffGpsMetadata gps;
 
-    // Sanitized UTF-8 XMP packet (bounded <= 4 MiB, normalized Orientation=1).
     std::vector<uint8_t> xmpPacket;
 
     bool hasExifCaptureFields() const noexcept {
@@ -174,22 +171,16 @@ struct TiffCaptureMetadata {
     }
 };
 
-// Bounded pure-C++ EXIF/GPS/XMP extractor for RAW, DNG, TIFF, JPEG, PNG, WebP, RAF, CR3, and HEIF sources.
-// Uses seekable I/O without buffering full RAW files into memory.
-// Returns an empty/default TiffCaptureMetadata if sourcePath is empty, unreadable, or lacks metadata.
 TiffCaptureMetadata extractTiffCaptureMetadata(
     const std::filesystem::path& sourcePath,
     bool includeXmp = true);
 
-// Parses a TIFF EXIF block (beginning with II*\0 or MM\0*) into TiffCaptureMetadata.
 void parseTiffExifBlock(const uint8_t* data, size_t size, TiffCaptureMetadata& out);
 
-// Sanitizes raw XMP XML bytes (rejects oversized/NUL payloads, rewrites tiff:Orientation to 1,
-// and strips GPS/serial/owner tags unless explicitly enabled).
 std::vector<uint8_t> sanitizeXmpPacket(
     const uint8_t* data,
     size_t size,
     bool includeLocation = false,
     bool includeSerialNumbers = false);
 
-} // namespace sony2fuji
+}

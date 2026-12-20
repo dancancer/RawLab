@@ -111,7 +111,6 @@ BasicToneV3Field buildBasicToneV3FieldImpl(const RGB* pixels, int imgW, int imgH
         }
     });
 
-    // 引导滤波仅决定区域权重；最终像素沿自身的线性 RGB 比例变化。
     const int radius = std::max(1, int(std::lround(std::max(width, height) * .025)));
     const auto mean = boxMean(guide, width, height, radius);
     std::vector<float> squared(guide.size()), slope(guide.size()), intercept(guide.size());
@@ -129,7 +128,7 @@ BasicToneV3Field buildBasicToneV3FieldImpl(const RGB* pixels, int imgW, int imgH
     return field;
 }
 
-} // namespace
+}
 
 BasicToneV3Field buildBasicToneV3Field(const RGB* pixels, int imgWidth, int imgHeight, int sourceWidth, int sourceHeight) {
     return buildBasicToneV3FieldImpl(pixels, imgWidth, imgHeight, [](const RGB& pixel) {
@@ -240,7 +239,6 @@ RGB basicVibranceV3(const RGB& pixel, float amount) {
     const float y = luminance(pixel);
     float gain;
     if (amount < 0) {
-        // 鲜艳度的负端保留原本饱和的颜色；完全去色仍由饱和度负责。
         gain = 1 + amount * (.95f - .45f * saturation * saturation);
     } else {
         if (minimum < 0 || maximum > 1) return pixel;
@@ -277,4 +275,4 @@ void applyBasicVibranceV3(ImageData& image, float amount) {
     });
 }
 
-} // namespace sony2fuji
+}

@@ -143,7 +143,6 @@ class DiskImage final : public dng_image {
                         else std::memcpy(logRow, tileRow, copyBytes);
                     }
                 } else {
-                    // 仅对逻辑区域中落入当前物理 tile 的坐标交集逐点搬移，步进更新免除乘法/除法。
                     for (int32 y = area.t; y < area.b; ++y) {
                         int32_t px = 0, py = 0;
                         physicalCoord(y, area.l, px, py);
@@ -334,16 +333,15 @@ struct Source {
         result.container = kHdrContainerProRaw; result.colorDescription = kHdrColorSrgb;
         return result;
     }
-    void develop(const fs::path& root, const uint8_t* expectedSHA256 = nullptr) {
+    void develop(const fs::path& root, const uint8_t* precomputedSha256 = nullptr) {
         const auto& raw = *info.fIFD[info.fMainIndex];
         const uint64_t tileWidth = raw.fTileWidth ? raw.fTileWidth : raw.fImageWidth;
         const uint64_t tileHeight = raw.fTileLength ? raw.fTileLength : raw.fImageLength;
         if (tileWidth > 65535 || tileHeight > 65535) unsupported();
-        // 压缩输入、predictor 额外行和浮点展开；JXL 的其它分配由 Memory 逐次核验。
         admitMemory((96ull << 20) + size + tileWidth * (tileHeight + 1) * raw.fSamplesPerPixel * 8);
         host.storage = std::make_shared<Storage>(root, uint64_t(width) * height);
-        if (expectedSHA256) {
-            std::copy_n(expectedSHA256, digest.size(), digest.begin());
+        if (precomputedSha256) {
+            std::copy_n(precomputedSha256, digest.size(), digest.begin());
         } else {
             const auto hex = hash::sha256File(path.u8string(), checkProcessingCancellation);
             for (size_t i = 0; i < digest.size(); ++i)
@@ -461,10 +459,10 @@ DecodedImage decodeProRAW(const char* path, const HDRDecodeOptions& options, con
     (void)path; (void)options; (void)root; unsupported();
 #endif
 }
-HDRRowSource openProRAW(const char* path, const fs::path& root, const uint8_t expectedSHA256[32]) {
+HDRRowSource openProRAW(const char* path, const fs::path& root, const uint8_t precomputedSha256[32]) {
 #ifdef SONY2FUJI_ENABLE_DNGSDK
     return sdkBoundary([&] {
-        auto source = std::make_shared<Source>(path); source->develop(root, expectedSHA256);
+        auto source = std::make_shared<Source>(path); source->develop(root, precomputedSha256);
         HDRRowSource result; result.width = source->width; result.height = source->height;
         result.read = [source](bool hdr, uint32_t row, uint32_t count, RGB* output) {
             sdkBoundary([&] {
@@ -480,7 +478,7 @@ HDRRowSource openProRAW(const char* path, const fs::path& root, const uint8_t ex
         return result;
     });
 #else
-    (void)path; (void)root; (void)expectedSHA256; unsupported();
+    (void)path; (void)root; (void)precomputedSha256; unsupported();
 #endif
 }
 }

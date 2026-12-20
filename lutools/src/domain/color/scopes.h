@@ -15,7 +15,7 @@ struct ScopeToneCurveSet {
     bool active = false;
     bool applyToLuminosity = false;
     ToneCurveParametric parametric;
-    std::array<ToneCurve, 4> curves{}; // [0]=Master, [1]=Red, [2]=Green, [3]=Blue
+    std::array<ToneCurve, 4> curves{};
 
     double evaluateChannel(size_t channel, double x) const noexcept;
     double invertChannel(size_t channel, double y) const noexcept;
@@ -102,4 +102,4 @@ RenderStatus renderScopeTrace(
     size_t outSizeBytes
 ) noexcept;
 
-} // namespace sony2fuji
+}

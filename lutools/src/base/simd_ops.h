@@ -65,4 +65,4 @@ void blur121RowVertical(
 
 void sum3RowPackedRgb(const float* src, float* dst, int width) noexcept;
 
-} // namespace sony2fuji::simd_hwy
+}

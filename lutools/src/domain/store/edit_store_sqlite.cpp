@@ -349,13 +349,12 @@ bool openAndValidatePresetsDb(
     }
 }
 
-} // namespace
+}
 
 std::unique_ptr<EditStoreSqlite> EditStoreSqlite::open(
     const std::filesystem::path& dataDir,
     StorePlatform platform) {
     auto store = std::unique_ptr<EditStoreSqlite>(new EditStoreSqlite(dataDir, platform));
-    // Validate controlled paths & initialize/migrate both stores cleanly.
     {
         std::lock_guard<std::mutex> lk(store->editsMutex_);
         ScopedFileLock fileLock(store->editsLockPath_);
@@ -716,5 +715,5 @@ uint64_t EditStoreSqlite::notifySequence(StoreDomain domain) {
     return out;
 }
 
-} // namespace store
-} // namespace sony2fuji
+}
+}

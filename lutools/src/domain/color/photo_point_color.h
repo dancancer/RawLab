@@ -10,17 +10,17 @@ namespace sony2fuji {
 constexpr size_t kPointColorMaxSwatches = 8;
 
 struct PointColorSwatch {
-    float srcHue = 0.0f;          // [0, 360)
-    float srcSaturation = 0.0f;   // [0, 1]
-    float srcLuminance = 0.0f;    // [0, 1]
-    float hueShift = 0.0f;        // [-100, 100]
-    float saturationShift = 0.0f; // [-100, 100]
-    float luminanceShift = 0.0f;  // [-100, 100]
-    float variance = 0.0f;        // [-100, 100]
-    float range = 50.0f;          // [0, 100]
-    float hueRange = 50.0f;       // [0, 100]
-    float satRange = 50.0f;       // [0, 100]
-    float lumRange = 50.0f;       // [0, 100]
+    float srcHue = 0.0f;
+    float srcSaturation = 0.0f;
+    float srcLuminance = 0.0f;
+    float hueShift = 0.0f;
+    float saturationShift = 0.0f;
+    float luminanceShift = 0.0f;
+    float variance = 0.0f;
+    float range = 50.0f;
+    float hueRange = 50.0f;
+    float satRange = 50.0f;
+    float lumRange = 50.0f;
     bool enabled = true;
 
     bool valid() const;
@@ -71,4 +71,4 @@ bool pointColorPreviewSwatch(
 RGB applyPointColorPixel(const RGB& pixel, const PointColorOptions& options, bool unbounded = false);
 void applyPointColor(ImageData& image, const PointColorOptions& options, bool unbounded = false);
 
-} // namespace sony2fuji
+}

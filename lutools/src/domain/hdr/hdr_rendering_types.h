@@ -96,4 +96,4 @@ struct HDRRoiSourceBounds {
 void validateHDRRenderOptions(const HDRRenderOptions& options);
 HslColor analyzeHDRColor(const RGB& pixel);
 
-} // namespace sony2fuji
+}

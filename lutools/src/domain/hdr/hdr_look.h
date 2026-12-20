@@ -25,4 +25,4 @@ private:
     std::string fingerprint_;
 };
 
-} // namespace sony2fuji
+}

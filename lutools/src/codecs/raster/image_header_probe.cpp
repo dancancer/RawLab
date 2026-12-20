@@ -52,11 +52,8 @@ ProbeSizeResult probeJpegHeaderSize(std::ifstream& stream, uint32_t& width, uint
     stream.seekg(2, std::ios::beg);
     if (!stream) return ProbeSizeResult::Unsupported;
     uint32_t orientation = 1;
-    // 头预检按字节预算扫描（而非固定标记个数）：>4096 个 COM/TEM 段后的 SOF 仍能在
-    // 预检阶段命中真实主图尺寸，而 0xFF 填充或海量无载荷段也无法用近乎零成本的标记
-    // 绕过尺寸预检。超出预算时延后到解码后再校验（DeferredPostDecode），不虚假拒绝。
-    constexpr uint64_t kMaxHeaderScanBytes = 4ull << 20; // 4 MiB
-    uint64_t scanned = 2; // SOI 已消耗两字节
+    constexpr uint64_t kMaxHeaderScanBytes = 4ull << 20;
+    uint64_t scanned = 2;
     while (scanned < kMaxHeaderScanBytes) {
         int byte = stream.get();
         ++scanned;
@@ -105,7 +102,7 @@ ProbeSizeResult probeJpegHeaderSize(std::ifstream& stream, uint32_t& width, uint
     return ProbeSizeResult::DeferredPostDecode;
 }
 
-bool probeTiffHeaderSize(std::ifstream& stream, const uint8_t* /*head*/, std::streamsize headSize,
+bool probeTiffHeaderSize(std::ifstream& stream, const uint8_t*, std::streamsize headSize,
                          uint64_t fileSize, uint32_t& width, uint32_t& height) {
     if (headSize < 8 || fileSize > std::numeric_limits<size_t>::max()) return false;
     tiff::Reader reader(stream, static_cast<size_t>(fileSize));
@@ -125,7 +122,6 @@ bool probeTiffHeaderSize(std::ifstream& stream, const uint8_t* /*head*/, std::st
 
     constexpr size_t kMaxMainIfds = 64;
     constexpr size_t kMaxSubIfdsPerIfd = 8;
-    // 已解析偏移跨主链与 SubIFDs 共用：多个主 IFD 重复指向同一批 SubIFDs 时不再冗余读取。
     tiff::Traversal traversal(kMaxMainIfds * (1 + kMaxSubIfdsPerIfd));
 
     auto parseIfd = [&](uint64_t offset, unsigned depth, IfdInfo& info) -> bool {
@@ -247,7 +243,7 @@ bool probeTiffHeaderSize(std::ifstream& stream, const uint8_t* /*head*/, std::st
     return width > 0 && height > 0;
 }
 
-} // namespace
+}
 
 bool buildRawSourceIdentityKey(
     const char* inputPathStr,
@@ -316,4 +312,4 @@ ProbeSizeResult probeInputHeaderSize(
         : ProbeSizeResult::Unsupported;
 }
 
-} // namespace sony2fuji
+}

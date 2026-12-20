@@ -13,7 +13,6 @@
 namespace sony2fuji {
 namespace store {
 
-// Android edits.properties helpers (edit_store_android_props.cpp)
 struct ParsedProperties {
     std::map<std::string, std::string> entries;
     std::map<std::string, std::string> malformedEntries;
@@ -30,7 +29,6 @@ double parseStrictFiniteDouble(const std::string& tok, const char* errMsg);
 int64_t parseStrictInt64(const std::string& tok, const char* errMsg);
 ParsedProperties parseJavaPropertiesLatin1(const std::string& bytes);
 
-// Legacy canonicalization & snapshot helpers (edit_store_legacy_canon.cpp)
 std::optional<int64_t> parseUpdatedAtMs(const Json& stateObj);
 bool isSupportedMacOrIosSettings(const Json& settings);
 bool isSupportedWindowsSettings(const Json& settings);
@@ -68,5 +66,5 @@ Json snapshotEntryToJson(
     int64_t createdAt,
     int64_t updatedAt);
 
-} // namespace store
-} // namespace sony2fuji
+}
+}

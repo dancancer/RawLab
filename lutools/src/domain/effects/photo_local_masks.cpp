@@ -242,7 +242,7 @@ inline void resolveSubRectParams(
 struct PreparedBrushAnchorSlice {
     std::vector<float> localStorage;
     const float* data = nullptr;
-    size_t count = 0; // number of float4 entries
+    size_t count = 0;
 };
 
 inline bool componentTightBounds(
@@ -637,7 +637,7 @@ bool toneCurveConfigEqual(const ToneCurveConfig& a, const ToneCurveConfig& b) no
     return true;
 }
 
-} // namespace
+}
 
 bool validLocalEditUtf8(const std::string& text, size_t maxBytes) noexcept {
     if (text.size() > maxBytes) return false;
@@ -653,7 +653,7 @@ bool validLocalEditUtf8(const std::string& text, size_t maxBytes) noexcept {
         size_t extra = 0;
         uint32_t cp = 0;
         if ((c & 0xE0u) == 0xC0u) {
-            if (c < 0xC2u) return false; // overlong
+            if (c < 0xC2u) return false;
             cp = c & 0x1Fu;
             extra = 1;
         } else if ((c & 0xF0u) == 0xE0u) {
@@ -1329,7 +1329,6 @@ void applyLocalMasks(
             continue;
         }
 
-        // Spatial layer: work in [0, 1] extended sRGB base s, preserve baseLin & hr in image.pixels.
         sWork.resize(totalPixels);
         sWorkNext.resize(totalPixels);
 
@@ -1502,7 +1501,6 @@ void applyLocalMasks(
             });
         }
 
-        // Spatial blend back onto image.pixels using unmodified baseLin weights + highlight headroom recovery.
         forEachRowRange(yStart, yEnd, [&](int y) {
             const float v = roiOffsetY + ((static_cast<float>(y) + 0.5f) / static_cast<float>(height)) * roiScaleY;
             RGB* baseRow = image.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(width);
@@ -1589,7 +1587,6 @@ bool evaluateLocalMaskOverlayWeights(
     const float scaleX = fullWorkW / std::max(refDim, 1.0f);
     const float scaleY = fullWorkH / std::max(refDim, 1.0f);
 
-    // Match anchor offsets according to how precomputedAnchors was built (all maskActive layers vs active layers only).
     const bool matchAllMaskActive = (precomputedAnchors != nullptr && precomputedAnchors->includesInactiveAdjustments);
     std::vector<size_t> activePointOffsets(options.layers.size(), 0u);
     std::vector<bool> layerMatchesPrecomputed(options.layers.size(), false);
@@ -1641,4 +1638,4 @@ bool evaluateLocalMaskOverlayWeights(
     return true;
 }
 
-} // namespace sony2fuji
+}

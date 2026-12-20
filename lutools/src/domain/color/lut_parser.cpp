@@ -134,7 +134,6 @@ bool fastParseFloat(const char*& cur, const char* end, float& out) {
                     needsFallback = true;
                 }
             } else {
-                // Leading fractional zeros when mantissa == 0 still shift the decimal point.
                 if (exp10 > -100000) --exp10;
             }
             ++cur;
@@ -294,7 +293,6 @@ ErrorCode LUT3D::loadFromData(const std::string& bytes, bool vlt) {
         const size_t nl = sv.find('\n', pos);
         std::string_view line = (nl == std::string_view::npos) ? sv.substr(pos) : sv.substr(pos, nl - pos);
         pos = (nl == std::string_view::npos) ? sv.size() : nl + 1;
-        // 兼容记录必须是最后一行；原文件的所有字节都在该记录之前。
         if (compatibilityOffset >= 0) return ErrorCode::InvalidFormat;
         bytesRead += line.size() + 1;
         if (bytesRead > 256u * 1024u * 1024u || line.size() > 65536) return ErrorCode::InvalidFormat;
@@ -394,7 +392,6 @@ ErrorCode LUT3D::loadFromData(const std::string& bytes, bool vlt) {
     if (!size_ || values.size() != static_cast<size_t>(size_)*size_*size_ ||
         domainMin_.r >= domainMax_.r || domainMin_.g >= domainMax_.g || domainMin_.b >= domainMax_.b)
         return ErrorCode::ParseError;
-    // CUBE specifies R-fast order, independent of the output color variation.
     data_ = std::move(values);
     if (vlt_ && (!vltHeader || !vltSource)) return ErrorCode::InvalidFormat;
     if (hdrLook) {
@@ -552,7 +549,7 @@ bool readLutBytes(const std::filesystem::path& fsPath, std::string& bytes) {
     return true;
 #endif
 }
-} // namespace
+}
 
 std::shared_ptr<LUT3D> LUTParser::loadLUTCached(const std::string& path) {
     static ParsedResourceCache<std::shared_ptr<LUT3D>> cache;
@@ -563,7 +560,6 @@ std::shared_ptr<LUT3D> LUTParser::loadLUTCached(const std::string& path) {
         cache.evict(path);
         return nullptr;
     }
-    // 文件可能被同大小内容覆盖且时间戳不变；缓存命中必须基于实际字节。
     const auto digest = hash::sha256Bytes(bytes.data(), bytes.size());
     if (auto cached = cache.find(path, digest)) return *cached;
     auto parsed = std::make_shared<LUT3D>();

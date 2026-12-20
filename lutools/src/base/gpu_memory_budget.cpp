@@ -87,7 +87,7 @@ void subtractClamped(std::atomic<uint64_t>& live, uint64_t bytes) noexcept {
     while (!live.compare_exchange_weak(seen, seen > bytes ? seen - bytes : 0u, std::memory_order_relaxed)) {}
 }
 
-} // namespace
+}
 
 uint64_t d3d11MaxResourceBytes(uint64_t adapterBytes) noexcept {
     // D3D11_REQ_RESOURCE_SIZE_IN_MEGABYTES_EXPRESSION_A_TERM = 128, B_TERM = 0.25, C_TERM = 2048。
@@ -101,7 +101,6 @@ GpuMemoryBudget d3d11MemoryBudget(const D3D11AdapterMemory& adapter, uint64_t si
         adapter.dedicatedVideoMemory > 0 ? adapter.dedicatedVideoMemory : adapter.sharedSystemMemory,
         simulatedVramBytes);
     if (adapter.hasVideoMemoryInfo && adapter.localBudget > 0) {
-        // 模拟开关先截断额度，再扣其他占用：等于“同样的进程跑在一块小卡上”，门禁才测得到。
         budget.deviceBudgetBytes = capVramBytes(adapter.localBudget, simulatedVramBytes);
         budget.deviceUsageBytes = adapter.localCurrentUsage;
         budget.otherUsageBytes = adapter.localCurrentUsage > adapter.ledgerLiveBytes
@@ -117,8 +116,7 @@ GpuMemoryBudget d3d11MemoryBudget(const D3D11AdapterMemory& adapter, uint64_t si
         available % 100u * kResidentBudgetPercent / 100u;
     budget.bandBudgetBytes = bandBytes;
     budget.maxBufferBytes = d3d11MaxResourceBytes(adapterBytes);
-    // 与 simulated_vram.h 的 d3d11ResidentBudget 同一公式（那边在函数内读环境变量，这里显式传入模拟值）。
-    budget.legacyResidentBufferBytes = std::min(std::max(adapterBytes / 16u, bandBytes), 1024u * kMiB);
+    budget.legacyResidentBufferBytes = d3d11ResidentBudgetBytes(adapterBytes, bandBytes);
     return budget;
 }
 
@@ -260,7 +258,6 @@ uint64_t procMemInfoAvailableHeadroomBytes(const ProcMemInfo& info) noexcept {
             ? std::numeric_limits<uint64_t>::max()
             : info.memFreeBytes + halfCached;
     }
-    // 无 ActivityManager.MemoryInfo.threshold 时保留与典型 Android LMK 阈值一致的保守余量。
     const uint64_t lmkReserve = info.memTotalBytes > 0u
         ? std::min<uint64_t>(info.memTotalBytes / 16u, 256u * kMiB) : 0u;
     return available > lmkReserve ? available - lmkReserve : 0u;
@@ -434,4 +431,4 @@ void GpuMemoryLedger::resetPeak() noexcept {
     peakHost_.store(liveHost_.load(std::memory_order_relaxed), std::memory_order_relaxed);
 }
 
-} // namespace sony2fuji
+}

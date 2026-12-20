@@ -72,7 +72,7 @@ bool validateBuffer(const sony2fuji::PixelBufferView& buffer, ImageLayout& layou
     return true;
 }
 
-} // namespace
+}
 
 namespace sony2fuji {
 
@@ -153,4 +153,4 @@ bool computeImageStatsCPU(const PixelBufferView& buffer, ImageStats& output, boo
     }
 }
 
-} // namespace sony2fuji
+}

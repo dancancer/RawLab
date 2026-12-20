@@ -142,7 +142,6 @@ std::vector<PixelROI> buildHighlightPixelRois(
     int sensorH,
     uint64_t& totalRoiPixels
 ) {
-    // Coalesce adjacent/nearby active blocks without over-expanding across distant corners.
     bool merged = true;
     while (merged && rois.size() > 1) {
         merged = false;
@@ -286,7 +285,7 @@ void blendHighlightRoiIntoOutput(
         }
     });
 }
-} // namespace
+}
 
 ErrorCode RAWProcessor::Impl::validateAndPrepareRoiMatrix(
     const RAWProcessOptions& options,
@@ -454,10 +453,6 @@ ErrorCode RAWProcessor::Impl::prepareRoiDualDemosaic(
     DualNoiseKey& dualKey,
     DualDemosaicRun& dualTemplate
 ) {
-    // v4 双去马赛克的噪声参数属于整张照片：ROI 窗口复用整幅 VNG 结果上估计的参数，噪声参数与权重与整幅解码
-    // 逐位一致；AAHD 本身按窗口取通道极值限幅（third_party/libraw/README.md 的 Parallel AAHD），这部分沿用已有的
-    // 逐窗口行为。同一白平衡请求还没有参数时，先跑一次整幅 VNG（只估计参数，不跑 AAHD 与混合）。
-    // 目前只有这里（applyCameraAIHighlightProtectionROI）会对 v4 做 ROI 解码；相机 HDR 用版本 1 的去马赛克，走不到。
     const ErrorCode configured = configureRoiDcrawParams(
         bayerDemosaic, true, 0, 0, sensorW, sensorH, cameraWB, customWB, multipliers);
     if (configured != ErrorCode::Success) return configured;
@@ -470,8 +465,6 @@ ErrorCode RAWProcessor::Impl::prepareRoiDualDemosaic(
         const ErrorCode estimated = decodeRoiWindow(&estimate);
         if (estimated != ErrorCode::Success) return estimated;
         rawProcessor_->free_image();
-        // LibRaw 的分派把这张照片交给 VNG（多于三色或排列异常）时没有参数可估：记成不可用（权重 1），
-        // 各窗口同样走 VNG，不当作错误。
         rememberDualNoise(dualKey, estimate.estimated ? estimate.params : dual_demosaic::NoiseParams{});
         useCachedDualNoise(dualKey, dualTemplate);
     }
@@ -550,7 +543,6 @@ ErrorCode RAWProcessor::Impl::applyCameraAIHighlightProtectionROI(
 
     for (const auto& roi : pixelRois) {
         if (admitBytes) {
-            // 双去马赛克多存一份插值前图像（8 字节/像素）。
             admitBytes(uint64_t(roi.roiW) * uint64_t(roi.roiH) * (dual ? 24 : 16));
         }
         const ErrorCode configured = configureRoiDcrawParams(
@@ -580,4 +572,4 @@ ErrorCode RAWProcessor::Impl::applyCameraAIHighlightProtectionROI(
     return ErrorCode::Success;
 }
 
-} // namespace sony2fuji
+}

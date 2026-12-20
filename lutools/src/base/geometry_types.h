@@ -18,4 +18,4 @@ struct RoiSubRect {
 
 bool applyExifOrientation(ImageData& image, uint32_t orientation);
 
-} // namespace sony2fuji
+}
