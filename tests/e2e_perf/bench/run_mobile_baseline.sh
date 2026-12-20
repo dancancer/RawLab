@@ -101,7 +101,6 @@ if [[ "$RUN_ANDROID" == "1" ]]; then
         t1=$(ms_now)
         echo "$((t1 - t0))" > "$RESULT_DIR/android_gles_lut_ms"
 
-        # Configure NDK & build rawlab_gpu_tests / rawlab_large_image_tests if not yet configured
         (cd "$ROOT/RawLabAndroid" && ./gradlew :app:externalNativeBuildDebug --no-daemon)
         CXX_DIR="$(find "$ROOT/RawLabAndroid/app/.cxx/Debug" -name "arm64-v8a" -type d | head -n 1)"
         if [[ -n "$CXX_DIR" ]]; then
@@ -195,8 +194,6 @@ if [[ "$RUN_IOS" == "1" ]]; then
         echo "PASS" > "$RESULT_DIR/ios_preview_perf_status"
     else
         echo "FAILED" > "$RESULT_DIR/ios_preview_perf_status"
-        # Upstream preview-performance.sh at 1b2a7ca0c omits HDR_SWIFT_SOURCES for Sony2FujiProcessor;
-        # run the exact PreviewPerformanceTests binary with HDR_SWIFT_SOURCES so iOS Simulator timings are captured.
         rm -rf "$IOS_PERF_OUT"
         mkdir -p "$IOS_PERF_OUT"
         (

@@ -19,8 +19,6 @@ ASSETS = [
     "appcast-arm64.xml", "appcast-x86_64.xml", "windows-stable.json", "BUILD-PROVENANCE.json",
 ]
 
-# State lives in FAKE_GH_STATE: release.json (draft flag), assets/<name>.json, calls.log,
-# active/ (in-flight uploads) and concurrency.log (in-flight count seen by each upload).
 FAKE_GH = r'''
 import hashlib, json, os, sys, time
 from pathlib import Path
@@ -138,7 +136,6 @@ class UploadDraftReleaseTests(unittest.TestCase):
         self.assertIn(f"error:   {nupkg}", result.stderr)
         self.assertFalse([c for c in self.calls() if c[0] == "api"], "verification must not run after failed uploads")
         self.assertNeverPublished()
-        # Rerunning resumes on the same draft without creating another one.
         retry = self.run_script()
         self.assertEqual(retry.returncode, 0, retry.stdout + retry.stderr)
         self.assertIn("reusing existing draft v9.8.7", retry.stdout)

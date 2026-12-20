@@ -47,8 +47,6 @@ MACOS_COREML_HW_PACKAGE_TESTS: tuple[str, ...] = (
 MACOS_COREML_HW_TESTS: tuple[str, ...] = MACOS_COREML_HW_AI_TESTS + MACOS_COREML_HW_PACKAGE_TESTS
 MACOS_COREML_HW_GATE_CMD = "bash RawLabMac/tests/dualdn-api-package.sh"
 
-# Test source filenames in lutools/tests/ mapped to target executable stem when they differ,
-# or documented as non-CTest probes/benchmarks/helpers/platform-specific targets.
 NON_CTEST_OR_HELPER_SOURCES: dict[str, str] = {
     "denoise_cache_benchmark.cpp": "manual_benchmark_exclude_from_all",
     "denoise_display_probe.cpp": "manual_probe_executable",

@@ -167,7 +167,6 @@ struct MacPerfBench {
             }
             #endif
 
-            // Warmup 3
             for idx in 0..<3 {
                 settings.exposure = 0.1 * Double(idx)
                 _ = try engine.render(url, settings: settings, lut: nil, edge: 2000, includeStatistics: true)
@@ -200,7 +199,6 @@ struct MacPerfBench {
                 noStatsSamples.append(dtNo)
             }
 
-            // Full-res 1:1 render + stats (5 iterations)
             var fullResSamples: [Double] = []
             var fullResStatsOnly: [Double] = []
             var fullW = 0

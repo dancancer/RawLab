@@ -44,12 +44,12 @@ final class X3fEmbeddedPreviewTests: XCTestCase {
         var bytes = Data()
         bytes.append(contentsOf: "FOVb".utf8)
         appendU32LE(version, to: &bytes)
-        bytes.append(Data(repeating: 0, count: 16)) // unique_identifier
+        bytes.append(Data(repeating: 0, count: 16))
 
         if version < (4 << 16) {
-            appendU32LE(0, to: &bytes) // mark_bits
-            appendU32LE(2640, to: &bytes) // columns
-            appendU32LE(1760, to: &bytes) // rows
+            appendU32LE(0, to: &bytes)
+            appendU32LE(2640, to: &bytes)
+            appendU32LE(1760, to: &bytes)
             appendU32LE(rotationDegrees, to: &bytes)
             if version >= ((2 << 16) + 1) {
                 let extCount = version >= (3 << 16) ? 64 : 32
@@ -110,7 +110,6 @@ final class X3fEmbeddedPreviewTests: XCTestCase {
         try container.write(to: url)
 
         let thumb = try XCTUnwrap(X3FEmbeddedPreview.createThumbnail(at: url, maxPixelSize: 180))
-        // 320x200 rotated 90° CW -> portrait (width < height), long edge 180
         XCTAssertEqual(max(thumb.width, thumb.height), 180)
         XCTAssertLessThan(thumb.width, thumb.height)
     }
@@ -120,7 +119,6 @@ final class X3fEmbeddedPreviewTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        // EXIF orientation 6 on 300x180 -> oriented portrait 180x300
         let jpeg = try makeSolidJpeg(width: 300, height: 180, exifOrientation: 6)
         let container = makeX3fContainer(
             version: 4 << 16,

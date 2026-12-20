@@ -1,30 +1,3 @@
-"""Low-privilege launcher for RawLab's local JIT runners (docs/process/ci.md, "Local runner pools").
-
-Runs as the CI account on a pool host and never holds the dispatcher's token. It receives job
-documents from the central dispatcher (scripts/ci/jit_dispatch.py): one single-use runner config,
-the run id it was registered for, a slot and that slot's persistent work folder.
-
-  receive  The ssh forced command of the dispatcher's delivery key: read one job document from
-           stdin, check it against this host's configuration and drop it into the spool.
-  serve    Watch the spool. Each job file is read and deleted at once, checked again, and started
-           in the slot's runner directory (runners_root/slot<N>), emptied and unpacked afresh from
-           a SHA-256-pinned runner archive for every runner. The runner's
-           .env points the job-started hook at the wrapper installed next to this file
-           (job-started.sh or job-started-windows.sh) and at this runner's expectation, so a runner
-           that is handed any other job is stopped before its next step (runner_job_guard.py). The
-           runner starts with only the hook shell folder and system folders on PATH; its jobs'
-           PATH (runner_path) reaches it through .env. One runner per slot at a time; a slot's
-           next runner waits until the previous one has exited, because they share the slot's
-           work folder.
-
-The hook comes from this file's own directory, never from the configuration: the install puts this
-file, the guard and the wrapper in a directory the CI account cannot write (docs/process/ci.md,
-"Installed Files and Accounts"), and `serve` refuses to start otherwise. The runner config travels
-to the runner in ACTIONS_RUNNER_INPUT_JITCONFIG, which the runner reads and removes from its
-environment, so it is never on a command line, in a step's environment or on disk after the job
-file is deleted.
-Self-contained and compatible with Python 3.9 (the root-owned Command Line Tools interpreter).
-"""
 import argparse
 import base64
 import binascii
@@ -54,11 +27,9 @@ JOB_DOCUMENT_KEYS = frozenset({"version", "repository", "pool", "host", "run_id"
                                "work_folder", "encoded_jit_config", "created_at"})
 DOCUMENT_LIMIT = 64 * 1024
 JIT_CONFIG = re.compile(r"^[A-Za-z0-9+/=]{16,32768}$")
-# The files a runner config holds; the runner writes each one into its own directory under its key.
 JIT_CONFIG_FILES = frozenset({".runner", ".credentials", ".credentials_rsaparams"})
 MAX_SLOTS = 16
 DEFAULT_MAX_AGE = 600
-# GitHub stops a job after 6 hours; the backstop adds time for checkout, hooks and log upload.
 DEFAULT_JOB_TIMEOUT = 6 * 3600 + 1800
 KILL_GRACE = 60
 # A slot's runner directory: runners_root/slot<N>. Stable per slot, because macOS asks once per
@@ -69,14 +40,8 @@ SLOT_DIRECTORY = re.compile(r"^slot([1-9][0-9]?)$")
 STALE_STOP_TRIES = 10
 LOG_KEEP_SECONDS = 7 * 86400
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-# Never forwarded to a runner or written to its .env: the hook and JIT input are the launcher's,
-# and no token of any kind belongs on a local runner.
 FORBIDDEN_ENV_PREFIXES = ("RAWLAB_JIT_", "ACTIONS_RUNNER_", "GITHUB_", "RUNNER_")
 FORBIDDEN_ENV_WORDS = ("TOKEN", "SECRET", "PASSWORD", "CREDENTIAL")
-# Also never forwarded or written: what the job-started hook's shell or the dynamic loader acts on
-# before the wrapper's first line runs (startup files, imported options and functions, PS4 under
-# xtrace, preloaded libraries), and PATH/PATHEXT, which decide which shell runs the hook. The
-# launcher sets PATH itself.
 SHELL_ENV_NAMES = frozenset({"PATH", "PATHEXT", "BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "IFS",
                              "CDPATH", "GLOBIGNORE", "MSYS", "CYGWIN", "POSIXLY_CORRECT", "SSH_CLIENT",
                              "SSH2_CLIENT"})
@@ -102,9 +67,6 @@ WINDOWS_GIT_HELPERS = (
     "c:\\program files\\git\\usr\\bin\\env.exe",
     "c:\\program files\\git\\usr\\bin\\cygpath.exe",
 )
-# Well-known Windows administrative SIDs allowed to own or write the launcher, guard, hook and hook
-# shell: BUILTIN\Administrators, NT AUTHORITY\SYSTEM, NT SERVICE\TrustedInstaller. Built-in local
-# Administrator accounts (S-1-5-21-...-500) are also accepted by _is_windows_admin_sid().
 WINDOWS_ADMIN_SIDS = frozenset({
     "S-1-5-32-544",
     "S-1-5-18",
@@ -118,21 +80,17 @@ WINDOWS_ACCESS_ALLOWED_ACE_TYPES = frozenset({
     WINDOWS_ACCESS_ALLOWED_ACE_TYPE,
     WINDOWS_ACCESS_ALLOWED_CALLBACK_ACE_TYPE,
 })
-# ACCESS_DENIED_ACE, ACCESS_DENIED_OBJECT_ACE, ACCESS_DENIED_CALLBACK_ACE,
-# ACCESS_DENIED_CALLBACK_OBJECT_ACE; any other non-allow ACE type fails closed.
 WINDOWS_ACCESS_DENIED_ACE_TYPES = frozenset({0x01, 0x06, 0x0A, 0x0C})
 WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
 WINDOWS_INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF
-# Any NTFS permission that lets an account replace, modify, delete, or change ownership/ACL of a
-# file or directory: GENERIC_ALL, GENERIC_WRITE, WRITE_OWNER, WRITE_DAC, DELETE,
-# FILE_WRITE_ATTRIBUTES, FILE_DELETE_CHILD, FILE_WRITE_EA,
-# FILE_APPEND_DATA/FILE_ADD_SUBDIRECTORY, FILE_WRITE_DATA/FILE_ADD_FILE.
+WINDOWS_TOKEN_QUERY = 0x0008
+WINDOWS_TOKEN_USER = 1
+WINDOWS_SE_FILE_OBJECT = 1
+WINDOWS_OWNER_SECURITY_INFORMATION = 0x00000001
+WINDOWS_DACL_SECURITY_INFORMATION = 0x00000004
+WINDOWS_ACL_SIZE_INFORMATION = 2
 WINDOWS_WRITE_MASK = (0x10000000 | 0x40000000 | 0x00080000 | 0x00040000 | 0x00010000
                       | 0x00000100 | 0x00000040 | 0x00000010 | 0x00000004 | 0x00000002)
-# What the runner itself looks up on the jobs' PATH before the job-started hook has run: the hook's
-# shell, and tar, with which the worker unpacks the job's actions during "Set up job". Each must be
-# the root-owned link of that name in the shell folder (install-mini-owner.sh: shell/bash ->
-# /bin/bash, shell/tar -> /usr/bin/tar), never a planted copy further down PATH.
 POSIX_RUNNER_TOOLS = ("bash", "tar")
 # WhichUtil's list when PATHEXT is unset; the launcher never passes PATHEXT to a runner.
 RUNNER_PATHEXT = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC"
@@ -163,8 +121,6 @@ def _paths(config):
     return ntpath if _windows(config) else posixpath
 
 
-# The slot's persistent cache root (runner_env), which local jobs keep their SwiftPM builds in
-# (.github/workflows/ci.yml, "Use the slot's SwiftPM cache"); one per slot, created like slot_dirs.
 LOCAL_CACHE = "RAWLAB_LOCAL_CACHE"
 
 
@@ -229,7 +185,6 @@ def load_config(path):
     cache = config["runner_env"].get(LOCAL_CACHE)
     if cache is not None and ("{slot}" not in cache or not _absolute(cache, windows)
                               or cache.rstrip("/\\") not in [item.rstrip("/\\") for item in config["slot_dirs"]]):
-        # Two slots run at once; a shared cache folder would be written by both.
         raise ValueError(f"runner_env {LOCAL_CACHE} must be an absolute folder per slot ({{slot}}) that "
                          "slot_dirs also lists, so the launcher creates it")
     return config
@@ -352,8 +307,6 @@ def _leaves(name):
 
 
 def _checked_members(archive):
-    """Python 3.9.6 (the Command Line Tools interpreter) has no tarfile data filter: accept only
-    plain files, directories and links that stay inside the runner directory, without set-id bits."""
     members = []
     for member in archive.getmembers():
         if _leaves(member.name):
@@ -425,10 +378,6 @@ def _is_windows_admin_sid(sid):
 
 
 def _windows_descriptor_problems(path, owner_sid, aces, current_sid=None):
-    """Pure NTFS ownership/DACL check for `path`: must be admin-owned and non-writable by non-admin
-    accounts (including the CI account). `aces` is a list of (ace_type, ace_flags, mask, sid) or
-    None when the object has a NULL DACL (grants Everyone full control). Fails closed on any
-    unsupported non-deny ACE type."""
     problems = []
     if not owner_sid or not _is_windows_admin_sid(owner_sid) or (current_sid and owner_sid == current_sid):
         problems.append(f"{path} is not owned by an administrator ({owner_sid or 'unknown'})")
@@ -453,7 +402,6 @@ def _windows_descriptor_problems(path, owner_sid, aces, current_sid=None):
 
 
 def _is_windows_reparse_point(path):
-    """Whether `path` is an NTFS symlink, directory junction or other reparse point."""
     import ctypes
     from ctypes import wintypes
 
@@ -467,7 +415,6 @@ def _is_windows_reparse_point(path):
 
 
 def _windows_current_user_sid():
-    """Return the string SID of the current process's user account on Windows."""
     import ctypes
     from ctypes import wintypes
 
@@ -490,15 +437,15 @@ def _windows_current_user_sid():
     advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
 
     token = wintypes.HANDLE()
-    if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)):  # TOKEN_QUERY
+    if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), WINDOWS_TOKEN_QUERY, ctypes.byref(token)):
         raise OSError(ctypes.get_last_error(), "OpenProcessToken failed")
     try:
         needed = wintypes.DWORD(0)
-        advapi32.GetTokenInformation(token, 1, None, 0, ctypes.byref(needed))  # TokenUser
+        advapi32.GetTokenInformation(token, WINDOWS_TOKEN_USER, None, 0, ctypes.byref(needed))
         if not needed.value:
             raise OSError(ctypes.get_last_error(), "GetTokenInformation(TokenUser) size failed")
         buf = ctypes.create_string_buffer(needed.value)
-        if not advapi32.GetTokenInformation(token, 1, buf, needed.value, ctypes.byref(needed)):
+        if not advapi32.GetTokenInformation(token, WINDOWS_TOKEN_USER, buf, needed.value, ctypes.byref(needed)):
             raise OSError(ctypes.get_last_error(), "GetTokenInformation(TokenUser) failed")
         user = SidAndAttributes.from_buffer(buf)
         text_ptr = ctypes.c_void_p()
@@ -513,7 +460,6 @@ def _windows_current_user_sid():
 
 
 def _read_windows_security(path):
-    """Return (owner_sid, aces) for `path` on Windows via Win32 GetNamedSecurityInfoW."""
     import ctypes
     from ctypes import wintypes
 
@@ -557,7 +503,7 @@ def _read_windows_security(path):
 
     owner_ptr, dacl_ptr, sd_ptr = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
     status = advapi32.GetNamedSecurityInfoW(
-        path, 1, 0x00000001 | 0x00000004,  # SE_FILE_OBJECT, OWNER | DACL
+        path, WINDOWS_SE_FILE_OBJECT, WINDOWS_OWNER_SECURITY_INFORMATION | WINDOWS_DACL_SECURITY_INFORMATION,
         ctypes.byref(owner_ptr), None, ctypes.byref(dacl_ptr), None, ctypes.byref(sd_ptr))
     if status != 0:
         raise OSError(status, f"GetNamedSecurityInfoW failed for {path}")
@@ -566,7 +512,9 @@ def _read_windows_security(path):
         if not dacl_ptr.value:
             return owner_sid, None
         size_info = AclSizeInfo()
-        if not advapi32.GetAclInformation(dacl_ptr, ctypes.byref(size_info), ctypes.sizeof(size_info), 2):
+        if not advapi32.GetAclInformation(
+            dacl_ptr, ctypes.byref(size_info), ctypes.sizeof(size_info), WINDOWS_ACL_SIZE_INFORMATION
+        ):
             raise OSError(ctypes.get_last_error(), f"GetAclInformation failed for {path}")
         aces = []
         for index in range(size_info.AceCount):
@@ -579,7 +527,6 @@ def _read_windows_security(path):
                 sid = sid_to_string(ctypes.c_void_p(ace_ptr.value + AccessAllowedAce.SidStart.offset))
                 aces.append((header.AceType, header.AceFlags, int(ace.Mask), sid))
             elif header.AceType not in WINDOWS_ACCESS_DENIED_ACE_TYPES:
-                # Preserve any unknown non-deny ACE so _windows_descriptor_problems fails closed.
                 aces.append((header.AceType, header.AceFlags, 0, ""))
         return owner_sid, aces
     finally:
@@ -588,8 +535,6 @@ def _read_windows_security(path):
 
 
 def _windows_acl_problems(path, current_sid=None):
-    """Check on Windows that `path` exists, is not a symlink/junction reparse point, is
-    admin-owned and is not writable by non-admin SIDs."""
     if not os.path.lexists(path):
         return [f"{path} is missing"]
     try:
@@ -671,7 +616,6 @@ def shell_problems(path, windows, shell_directory, uid=None, tool="bash", acl_ch
         except OSError:
             problems.append(f"{item} is missing")
             continue
-        # A symlink's own mode bits mean nothing; its owner and directory do.
         writable_bits = 0 if stat.S_ISLNK(info.st_mode) else info.st_mode & 0o022
         if info.st_uid == uid or writable_bits or os.access(item, os.W_OK):
             problems.append(f"{item} is owned or writable by this account")
@@ -784,11 +728,9 @@ def _remove_tree(path):
 
 
 def _windows_in_use(path):
-    """Whether a Windows runner directory is still in use: a running runner keeps files open in
-    it, so it cannot be renamed. A directory that can be renamed is removed."""
     if not os.path.lexists(path):
         return False
-    _remove_tree(path + ".gone")  # a leftover from an earlier removal would block the rename
+    _remove_tree(path + ".gone")
     try:
         os.rename(path, path + ".gone")
     except OSError:
@@ -801,8 +743,8 @@ class Launcher:
     def __init__(self, config, clock=time.time, popen=subprocess.Popen, run=subprocess.run, log=None,
                  environ=None, hook_wrapper=None, shell_directory=None, uid=None, acl_check=None):
         self.config = config
-        self.uid = uid  # the CI account's uid for the ownership checks; None: this process's
-        self.acl_check = acl_check  # Windows NTFS ownership/ACL check override for tests; None: Win32 on nt
+        self.uid = uid
+        self.acl_check = acl_check
         self.hook_wrapper = hook_wrapper or installed_hook(_windows(config))
         self.shell_directory = shell_directory or installed_shell_directory(_windows(config))
         self.clock = clock
@@ -810,11 +752,10 @@ class Launcher:
         self._run = run
         self.log = log or (lambda message: print(time.strftime("%Y-%m-%dT%H:%M:%S ") + message, flush=True))
         self.environ = os.environ if environ is None else environ
-        self.running = {}   # slot -> {"name", "process" or None, "pid", "deadline", "killed"}
-        self.held = {}      # slot -> [(document, received)] waiting for the slot to free up
+        self.running = {}
+        self.held = {}
         self.unreadable = set()
 
-    # Paths -----------------------------------------------------------------------------------
     def runner_dir(self, slot):
         """The slot's runner directory, the same for every runner of the slot (SLOT_DIRECTORY)."""
         return _paths(self.config).join(self.config["runners_root"], f"slot{int(slot)}")
@@ -826,7 +767,6 @@ class Launcher:
     def log_path(self, name):
         return _paths(self.config).join(self.config["runners_root"], "logs", f"{name}.log")
 
-    # Spool -----------------------------------------------------------------------------------
     def take_spool(self):
         """Read and delete every job file; queue valid ones for their slot."""
         now = self.clock()
@@ -847,7 +787,7 @@ class Launcher:
                     descriptor = os.open(entry.path, flags)
                     with os.fdopen(descriptor, "rb") as stream:
                         data = stream.read(DOCUMENT_LIMIT + 1)
-                os.unlink(entry.path)  # single use: off the disk before anything else happens
+                os.unlink(entry.path)
             except FileNotFoundError:
                 continue
             except OSError as error:
@@ -867,7 +807,6 @@ class Launcher:
                 continue
             self.held.setdefault(document["slot"], []).append((document, now))
 
-    # Runners ---------------------------------------------------------------------------------
     def job_path(self, document):
         """PATH of the runner's jobs and its job-started hook (written to .env): the hook shell
         folder, then runner_path. RuntimeError when the hook could run with a shell the CI account
@@ -883,7 +822,7 @@ class Launcher:
     def runner_environment(self, document):
         """The environment run.sh / run.cmd start with: no PATH folder the CI account owns."""
         windows = _windows(self.config)
-        env = child_environment(self.environ)  # drops PATH, PATHEXT and the shell variables
+        env = child_environment(self.environ)
         env["PATH"] = (";" if windows else ":").join(
             [self.shell_directory, *RUNNER_START_PATH["windows" if windows else "posix"]])
         env["ACTIONS_RUNNER_INPUT_JITCONFIG"] = document["encoded_jit_config"]
@@ -903,10 +842,7 @@ class Launcher:
         return processes
 
     def _stop_processes_in(self, directory):
-        """Kill this account's processes that run something from `directory` (a previous runner of
-        the slot that has not fully exited: its listener, worker or an action's node), and make sure
-        they are gone before the directory is replaced."""
-        needle = directory.rstrip("/") + "/"  # slot1/ must not match slot10/
+        needle = directory.rstrip("/") + "/"
         for attempt in range(STALE_STOP_TRIES):
             pids = [pid for pid, command in self._own_processes() if needle in command and pid != os.getpid()]
             if not pids:
@@ -970,7 +906,6 @@ class Launcher:
         record = {"name": name, "slot": slot, "dir": runner_dir, "hook": hook_dir, "process": process,
                   "pid": process.pid, "deadline": self.clock() + config["job_timeout"], "killed": None}
         try:
-            # The guard finds the runner's process tree through this file.
             _write(_paths(config).join(hook_dir, "pid"), f"{process.pid}\n")
         except BaseException:
             self._kill(record, force=True)
@@ -1013,7 +948,7 @@ class Launcher:
             code = record["process"].returncode if record["process"] is not None else None
             self.log(f"{record['name']} exited ({code if code is not None else 'adopted'}); slot {slot} free")
             if record["process"] is not None and not _windows(self.config):
-                try:  # what the job left in the runner's process group (started as its own session)
+                try:
                     os.killpg(record["pid"], signal.SIGKILL)
                 except (ProcessLookupError, PermissionError):
                     pass
@@ -1200,7 +1135,6 @@ def main(argv=None):
     if args.account and os.name != "nt":
         import pwd
         if pwd.getpwuid(os.getuid()).pw_name != args.account:
-            # The LaunchAgent is installed for every login session; only the CI account's runs it.
             print(f"not {args.account}; nothing to do in this session", file=sys.stderr)
             return 0
     if args.log:

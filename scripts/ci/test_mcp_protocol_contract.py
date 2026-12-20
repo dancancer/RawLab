@@ -126,7 +126,6 @@ def _iter_direct_scope_nodes(scope: ast.AST) -> list[ast.AST]:
     while stack:
         node = stack.pop()
         if isinstance(node, _SCOPE_NODES):
-            # Visit decorators/defaults in the enclosing scope, but keep the nested body isolated.
             stack.extend(getattr(node, "decorator_list", ()))
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 stack.extend(node.args.defaults)
@@ -168,7 +167,6 @@ def _collect_store_path_vars(
 ) -> set[str]:
     """Track variables bound to expressions mentioning `edits.json`/`presets.json` within `scope`."""
     nodes = _iter_direct_scope_nodes(scope) if direct_nodes is None else direct_nodes
-    # Drop inherited names shadowed by a local parameter or local assignment in this scope.
     tainted: set[str] = set(inherited) - _scope_bound_names(scope, nodes)
     changed = True
     while changed:
@@ -231,7 +229,6 @@ def _check_scope_store_writes(
                     mode = kw.value.value
             if any(ch in mode for ch in ("w", "a", "x", "+")):
                 violations.append(f"{rel_path}:{node.lineno}: direct Path.open() write to desktop store")
-    # Recurse into child function/class scopes (class scopes do not lexically expose class attributes to methods).
     child_inherited = inherited if isinstance(scope, ast.ClassDef) else frozenset(tainted_vars)
     stack = list(ast.iter_child_nodes(scope))
     while stack:
@@ -247,7 +244,6 @@ def find_direct_store_writes(rel_path: str, py_text: str) -> list[str]:
     tree = ast.parse(py_text, filename=rel_path)
     violations: list[str] = []
     _check_scope_store_writes(rel_path, tree, frozenset(), violations)
-    # Also forbid fcntl/msvcrt locking in rawlab_mcp since locking lives in lutools/src/core/edit_store_sqlite.cpp.
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -395,7 +391,6 @@ class McpProtocolContractTests(unittest.TestCase):
                 'def outer(d):\n    p = d / "edits.json"\n    def inner():\n        p.write_text("{}")\n',
             )
         )
-        # Same bare variable name in a sibling function or shadowed parameter must not trigger false positives.
         self.assertEqual(
             find_direct_store_writes(
                 "ok.py",

@@ -38,7 +38,6 @@ class StrongerLookTests(unittest.TestCase):
         np.testing.assert_allclose(after[1], before[1], atol=1e-8)
 
     def test_blue_and_green_have_more_color_separation(self):
-        # Moderate chroma probes leave room for enhancement without forcing out-of-gamut colors.
         encoded = look.base.scene_to_log(np.array([[.07, .14, .22], [.13, .22, .1]]))
         before, after = lab(look.base.ektar(encoded)), lab(look.render(encoded))
         ratio = np.linalg.norm(after[:, 1:], axis=1) / np.linalg.norm(before[:, 1:], axis=1)
@@ -60,7 +59,6 @@ class StrongerLookTests(unittest.TestCase):
         scene = np.repeat(np.geomspace(.18 * 2 ** -7, .18 * 2 ** 7, 241)[:, None], 3, axis=1)
         result = look.base.apply_cube(self.table, look.base.scene_to_log(scene))
         steps = np.diff(result, axis=0)
-        # Trilinear interpolation may wobble by less than one 16-bit code near black.
         self.assertGreaterEqual(steps.min(), -1 / 65535)
         self.assertTrue(np.all(result[:-1][np.any(steps < 0, axis=1)] < .001))
         self.assertLess(np.ptp(result, axis=1).max(), .008)

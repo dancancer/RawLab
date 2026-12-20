@@ -41,7 +41,6 @@ class LocalAppleCacheTests(unittest.TestCase):
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_bytes(rel.encode("utf-8"))
 
-            # Preserve .dylib symlinks verbatim across save/restore (critical for macOS install prefixes).
             real_dylib = base / "_deps/libraw_r.23.0.0.dylib"
             link_dylib = base / "_deps/libraw_r.dylib"
             real_dylib.write_bytes(b"dylib")
@@ -76,7 +75,6 @@ class LocalAppleCacheTests(unittest.TestCase):
             self.assertEqual(os.readlink(restored_base / "_deps/libraw_r.dylib"), "libraw_r.23.0.0.dylib")
             self.assertFalse((restored_base / "build/first_party.build").exists())
 
-            # Glob sentinel and glob sub-clear work on versioned iOS build-ios-libraw trees.
             (restored_base / "CMakeCache.txt").write_text("ok\n", encoding="utf-8")
             (restored_base / "x3f-rust").mkdir(parents=True)
             (restored_base / "x3f-rust/lib.a").write_bytes(b"old-ios-rust")
@@ -150,7 +148,6 @@ class LocalAppleCacheTests(unittest.TestCase):
                 "--sub-clear", "lutools/build-macos/x3f-rust-licenses",
             ]
 
-            # 1. Warm hit WITHOUT lc/ backup keeps warm tree (zero copy) but emits cache-hit=false for backfill.
             populate()
             self.assertEqual(
                 self._run(["stamp", "--bucket", "native", "--key", "mk1", "--paths-env", "CACHE_PATHS",
@@ -168,8 +165,6 @@ class LocalAppleCacheTests(unittest.TestCase):
             self.assertTrue((build / "libsony2fuji_core.a").is_file())
             self.assertFalse((build / ".rawlab-warm-tree-native.json").exists())
 
-            # 2. Save to lc/macos-native and re-stamp -> warm hit emits cache-hit=true, warm-hit=true,
-            #    touches .complete for LRU, and changing sub-key (x3f-b or empty) clears x3f-rust/licenses.
             self.assertEqual(
                 self._run(["save", "--bucket", "macos-native", "--key", "mk1", "--paths-env", "CACHE_PATHS", "--workspace", str(ws)], env),
                 0,
@@ -197,7 +192,6 @@ class LocalAppleCacheTests(unittest.TestCase):
             self.assertFalse((build / "x3f-licenses.txt").exists())
             self.assertFalse((build / "x3f-rust-licenses").exists())
 
-            # Empty sub-key on restore when prior stamp had non-empty sub-key must also clear sub-paths.
             populate()
             self.assertEqual(
                 self._run(["stamp", "--bucket", "macos-native", "--key", "mk1", "--paths-env", "CACHE_PATHS",
@@ -213,7 +207,6 @@ class LocalAppleCacheTests(unittest.TestCase):
             self.assertEqual(self._read_outputs(gh_out), {"cache-hit": "true", "warm-hit": "true"})
             self.assertFalse((build / "x3f-rust").exists())
 
-            # 2b. Key mismatch under same scope wipes warm dirs cleanly and reports cache-hit=false for unbacked key.
             populate()
             self.assertEqual(
                 self._run(["stamp", "--bucket", "macos-native", "--key", "mk1", "--paths-env", "CACHE_PATHS",
@@ -230,8 +223,6 @@ class LocalAppleCacheTests(unittest.TestCase):
             self.assertFalse(build.exists())
             self.assertFalse((ws / "build/macos-deps").exists())
 
-            # 3. Cancelled/failed run (stamp already consumed, partial file left): next run clears all warm dirs
-            #    and falls back to lc/macos-native restoring install trees cleanly.
             populate()
             (build / "partial.o").write_bytes(b"corrupt")
             gh_out.unlink(missing_ok=True)
@@ -245,7 +236,6 @@ class LocalAppleCacheTests(unittest.TestCase):
             self.assertEqual((deps / "lib/libraw_r.dylib").read_bytes(), b"libraw")
             self.assertEqual((lens / "lib/liblensfun.a").read_bytes(), b"lensfun")
 
-            # 4. Scope mismatch (ctest -> app) wipes warm dirs and falls back to lc/macos-native.
             populate()
             self.assertEqual(
                 self._run(["stamp", "--bucket", "macos-native", "--key", "mk1", "--paths-env", "CACHE_PATHS",
@@ -263,7 +253,6 @@ class LocalAppleCacheTests(unittest.TestCase):
             self.assertFalse(build.exists())
             self.assertTrue((deps / "lib/libraw_r.dylib").is_file())
 
-            # 5. Cold build wipes warm dirs and reports cache-hit=false.
             populate()
             self.assertEqual(
                 self._run(["stamp", "--bucket", "macos-native", "--key", "mk1", "--paths-env", "CACHE_PATHS",
@@ -281,7 +270,6 @@ class LocalAppleCacheTests(unittest.TestCase):
             self.assertFalse((ws / "build/macos-deps").exists())
             self.assertFalse((ws / "build/lensfun").exists())
 
-            # 6. Corrupted stamp JSON, symlinked stamp/sentinel/warm_dir (in-workspace & escaping), and corrupt .complete.
             populate()
             (build / ".rawlab-warm-tree-macos-native.json").write_text("{corrupt", encoding="utf-8")
             gh_out.unlink(missing_ok=True)
@@ -293,7 +281,6 @@ class LocalAppleCacheTests(unittest.TestCase):
             self.assertEqual(self._read_outputs(gh_out), {"cache-hit": "true"})
             self.assertFalse(build.exists())
 
-            # Symlinked stamp file and symlinked sentinel file must both be treated as warm miss.
             outside = root / "outside_safe"
             outside.mkdir()
             outside_keep = outside / "keep.txt"
@@ -340,7 +327,6 @@ class LocalAppleCacheTests(unittest.TestCase):
             self.assertFalse(build.exists())
             self.assertTrue(outside_cmake.is_file())
 
-            # Escaping symlink warm_dir (outside workspace) fails closed without touching outside target.
             build.parent.mkdir(parents=True, exist_ok=True)
             os.symlink(outside, build)
             self.assertNotEqual(
@@ -351,7 +337,6 @@ class LocalAppleCacheTests(unittest.TestCase):
             self.assertTrue(outside_keep.is_file())
             cache._base._rmtree_force(build)
 
-            # In-workspace symlink warm_dir rejected by stamp and unlinked cleanly by restore.
             sibling = ws / "sibling_keep"
             sibling.mkdir(parents=True, exist_ok=True)
             keep_file = sibling / "keep.txt"
@@ -372,7 +357,6 @@ class LocalAppleCacheTests(unittest.TestCase):
             self.assertTrue(keep_file.is_file())
             self.assertEqual(keep_file.read_text(encoding="utf-8"), "safe")
 
-            # Corrupt (non-UTF-8) .complete marker is treated cleanly as a miss instead of crashing.
             marker_path.write_bytes(b"\xff\xfe\x00invalid")
             gh_out.unlink(missing_ok=True)
             self.assertEqual(
@@ -405,7 +389,6 @@ class LocalAppleCacheTests(unittest.TestCase):
                         self._run(["restore", "--bucket", "macos-native", "--key", "k", "--path", "out", "--workspace", str(ws)], bad_env),
                         0,
                     )
-            # Trailing slash on a valid non-symlink directory is accepted cleanly.
             self.assertEqual(
                 self._run(["restore", "--bucket", "macos-native", "--key", "k", "--path", "out", "--workspace", str(ws)],
                           {"RAWLAB_LOCAL_CACHE": str(real_cache) + "/"}),

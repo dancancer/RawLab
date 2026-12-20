@@ -54,7 +54,6 @@ run_step() {
     started="$(date +%s)"
     printf '\n[preflight] ==> %s\n' "$name"
     # 不能写成 `"$@" || rc=$?`：|| 语境会让步骤函数里的 set -e 整体失效，中途失败被吞掉。
-    # 步骤放进子 shell 单独开 set -e，同时隔离 build-env.sh 导出的环境变量。
     set +e
     ( set -e; "$@" )
     rc=$?
@@ -78,7 +77,6 @@ check_docs() {
     "$PYTHON" -m unittest scripts.ci.test_doc_links
 }
 
-# 发布包必须内嵌预编译 Metal 库；工具链缺失时提示安装命令 xcodebuild -downloadComponent MetalToolchain。
 check_metal_toolchain() {
     local sdk
     for sdk in macosx iphoneos; do
@@ -86,15 +84,12 @@ check_metal_toolchain() {
     done
 }
 
-# 与 RawLabMac/build.sh 的应用 swiftc 调用保持同一组源文件、桥接头、框架与编译条件；
-# scripts/release/tests/test_preflight.py 会核对两边的源文件集合不漂移。
 mac_typecheck() {
     source "$ROOT/RawLabMac/scripts/build-env.sh"
     local sdk sparkle swiftpm_bin
     sdk="$(rawlab_mac_sdk_path)"
     sparkle="$(bash "$ROOT/RawLabMac/scripts/prepare-sparkle.sh")"
     mkdir -p "$CACHE"
-    # 正式包默认带 RUM（RAWLAB_RUM=1），类型检查同样打开，避免 #if RAWLAB_RUM 分支漏检。
     bash "$ROOT/scripts/rum/prepare-macos.sh" "$CACHE/rum-sdk" >/dev/null
     local swiftpm_flags=(--package-path "$ROOT" --scratch-path "$CACHE/swiftpm-$ARCH" -c release --arch "$ARCH"
         -Xswiftc -sdk -Xswiftc "$sdk" -Xswiftc -target -Xswiftc "$ARCH-apple-macosx$MACOSX_DEPLOYMENT_TARGET")

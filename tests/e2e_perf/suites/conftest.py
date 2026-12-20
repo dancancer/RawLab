@@ -32,6 +32,8 @@ from tests.e2e_perf.phase import (
 from tests.e2e_perf.reporters import emit_reports
 
 _CASE_ID_RE = re.compile(r"\b(T[1-4](?:-F\d{2})?-\d{2})\b", re.IGNORECASE)
+_TELEMETRY_KEY = pytest.StashKey[TelemetryStore]()
+_START_TIMES_KEY = pytest.StashKey[dict[str, float]]()
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -47,7 +49,6 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def _infer_case_id(item: pytest.Item) -> str:
-    # 1. Explicit marker or docstring/name match
     for text in (item.name, item.nodeid, getattr(item.obj, "__doc__", "") or ""):
         m = _CASE_ID_RE.search(text.replace("_", "-"))
         if m:
@@ -119,17 +120,17 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    config._rawlab_telemetry = TelemetryStore()  # type: ignore[attr-defined]
-    config._rawlab_start_times = {}  # type: ignore[attr-defined]
+    config.stash[_TELEMETRY_KEY] = TelemetryStore()
+    config.stash[_START_TIMES_KEY] = {}
 
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) -> Iterator[None]:
     if call.when == "call":
-        item.config._rawlab_start_times[item.nodeid] = call.start  # type: ignore[attr-defined]
+        item.config.stash[_START_TIMES_KEY][item.nodeid] = call.start
     outcome = yield
     rep = outcome.get_result()
-    telemetry: TelemetryStore = item.config._rawlab_telemetry  # type: ignore[attr-defined]
+    telemetry: TelemetryStore = item.config.stash[_TELEMETRY_KEY]
 
     if rep.when == "call" or (rep.when == "setup" and rep.outcome != "passed"):
         case_id = _infer_case_id(item)
@@ -196,7 +197,7 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) ->
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    telemetry: TelemetryStore | None = getattr(session.config, "_rawlab_telemetry", None)
+    telemetry: TelemetryStore | None = session.config.stash.get(_TELEMETRY_KEY, None)
     if telemetry is None or not telemetry.entries:
         return
     cfg = resolve_config(
@@ -217,7 +218,6 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     )
 
 
-# ---- Fixtures ----
 
 
 @pytest.fixture(scope="session")
@@ -232,7 +232,7 @@ def e2e_config(pytestconfig: pytest.Config) -> E2EConfig:
 
 @pytest.fixture(scope="session")
 def e2e_telemetry(pytestconfig: pytest.Config) -> TelemetryStore:
-    return pytestconfig._rawlab_telemetry  # type: ignore[attr-defined]
+    return pytestconfig.stash[_TELEMETRY_KEY]
 
 
 @pytest.fixture(scope="session")

@@ -97,15 +97,12 @@ class MutationAnchorTests(unittest.TestCase):
             "scripts/ci/high_risk_paths.py",
             "scripts/ci/affected_platforms.py",
             "scripts/ci/test_affected_platforms.py",
-            # The d3d11_shader selection follows that test's includes, so the sandbox needs the test
-            # and the lutools headers it compiles for the baseline to pass.
             D3D11_SHADER_TEST,
             *sorted(d3d11_shader_test_headers()),
         )
         with tempfile.TemporaryDirectory(prefix="rawlab-mut-affected-") as tmp:
             root = Path(tmp)
             _copy_files(root, files)
-            # Satisfy git grep check in ClassificationTests with a valid shared Mac fixture reference.
             ref_file = root / "RawLab/ref.txt"
             ref_file.parent.mkdir(parents=True, exist_ok=True)
             ref_file.write_text("RawLabMac/tests/DCPTestFixtures.swift\n", encoding="utf-8")
@@ -158,7 +155,6 @@ class MutationAnchorTests(unittest.TestCase):
                 elif src.is_dir():
                     dst.mkdir(parents=True, exist_ok=True)
                 else:
-                    # Touch lightweight placeholders so every real relative target in active docs exists.
                     dst.touch()
             _git_init_and_commit(root)
 
@@ -235,8 +231,6 @@ class MutationAnchorTests(unittest.TestCase):
 
             runner = root / "scripts/ci/apple-models.sh"
             source = runner.read_text(encoding="utf-8")
-            # The scheduler judges every finished suite through this hook; dropping the
-            # invariant 7 call must turn the parallel SKIP regression red.
             old_block = '    fail_on_logged_skip "$2" "$3"\n    exit $?\n'
             self.assertEqual(source.count(old_block), 1)
             runner.write_text(source.replace(old_block, "    exit 0\n", 1), encoding="utf-8")
@@ -288,7 +282,6 @@ class MutationAnchorTests(unittest.TestCase):
             baseline = _run_test_script(test_target, root)
             self.assertEqual(baseline.returncode, 0, baseline.stdout + baseline.stderr)
 
-            # Mutation A: re-coupling lutools/CMakeLists.txt into COMMON_INPUTS must fail RED.
             nc_file = root / "scripts/ci/native_cache.py"
             nc_orig = nc_file.read_text(encoding="utf-8")
             old_line = '    "scripts/ci/native_cache.py", "scripts/ci/requirements.txt",'
@@ -300,7 +293,6 @@ class MutationAnchorTests(unittest.TestCase):
             self.assertIn("test_first_party_cmakelists_edits_preserve_cache_key_across_all_platforms", mutated_a.stdout + mutated_a.stderr)
             nc_file.write_text(nc_orig, encoding="utf-8")
 
-            # Mutation B: dropping lutools/cmake/**/*.cmake from COMMON_INPUTS must fail RED.
             old_cmake_glob = '    "lutools/cmake/**/*.cmake", "lutools/cmake/**/CMakeLists.txt",'
             new_cmake_glob = '    "lutools/cmake/**/CMakeLists.txt",'
             self.assertEqual(nc_orig.count(old_cmake_glob), 1)
@@ -310,7 +302,6 @@ class MutationAnchorTests(unittest.TestCase):
             self.assertIn("test_third_party_cmake_edits_invalidate_cache_key_across_all_platforms", mutated_b.stdout + mutated_b.stderr)
             nc_file.write_text(nc_orig, encoding="utf-8")
 
-            # Mutation C: injecting third-party FetchContent/pkg_check_modules into lutools/CMakeLists.txt must fail RED.
             cm_file = root / "lutools/CMakeLists.txt"
             cm_orig = cm_file.read_text(encoding="utf-8")
             cm_file.write_text(cm_orig + "\npkg_check_modules(BAD REQUIRED libbad)\n", encoding="utf-8")
@@ -333,7 +324,6 @@ class MutationAnchorTests(unittest.TestCase):
             baseline = _run_test_script(test_target, root)
             self.assertEqual(baseline.returncode, 0, baseline.stdout + baseline.stderr)
 
-            # Restoring the removed sticky tone-curve helper must turn the guard red.
             sampling = root / "Shared/RawLabNative/ToneCurveSampling.swift"
             source = sampling.read_text(encoding="utf-8")
             self.assertTrue(source.endswith("    }\n}\n"))
@@ -352,7 +342,6 @@ class MutationAnchorTests(unittest.TestCase):
             self.assertIn("sony2fuji_session_set_tone_curves_v2", mutated.stdout + mutated.stderr)
             sampling.write_text(source, encoding="utf-8")
 
-            # Pointing the CLI back at the struct-taking HDR render entry point must also turn it red.
             agent_cpp = root / "lutools/src/cli/agent_commands.cpp"
             cli_source = agent_cpp.read_text(encoding="utf-8")
             self.assertEqual(cli_source.count("sony2fuji_hdr_render_json("), 1)

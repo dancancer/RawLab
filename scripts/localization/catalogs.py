@@ -12,7 +12,6 @@ ANDROID_DIRS = dict(zip(LANGUAGES, (
 )))
 
 
-# ---- 来源验证 ----
 
 def unique_pairs(pairs):
     result = {}
@@ -102,7 +101,6 @@ def translated(shared, platform, entry, language, client):
     return render(values[language], entry["formats"], style)
 
 
-# ---- 原生资源路径 ----
 
 def output_path(client, language, file=""):
     if client == "android":

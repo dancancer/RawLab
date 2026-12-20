@@ -35,7 +35,6 @@ class ReleaseInputs(unittest.TestCase):
     def test_appcast_and_archive_verify_with_public_key_and_reject_tampering(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); private = root / "private-key.txt"
-            # Test-only key, never installed in the login keychain.
             source = 'import Foundation; import CryptoKit; let k=Curve25519.Signing.PrivateKey(); try Data(k.rawRepresentation.base64EncodedString().utf8).write(to:URL(fileURLWithPath:CommandLine.arguments[1])); print(k.publicKey.rawRepresentation.base64EncodedString())'
             public = subprocess.check_output(["swift", "-e", source, str(private)], text=True).strip()
             private.chmod(0o600)

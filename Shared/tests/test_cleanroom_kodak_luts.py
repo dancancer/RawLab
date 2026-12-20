@@ -1,5 +1,3 @@
-"""Unit, sensitometric physics, and contract tests for clean-room Kodak 33^3 LUTs."""
-
 import hashlib
 import importlib.util
 import json
@@ -13,6 +11,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 GEN_PATH = ROOT / "scripts/luts/generate-cleanroom-kodak-luts.py"
 AUDIT_PATH = ROOT / "scripts/luts/audit-lut-sources.py"
+MODEL_PATH = ROOT / "scripts/luts/cleanroom_kodak_model.py"
+STOCKS_PATH = ROOT / "scripts/luts/cleanroom_kodak_stocks.py"
 
 _gen_spec = importlib.util.spec_from_file_location("cleanroom_kodak", GEN_PATH)
 GEN = importlib.util.module_from_spec(_gen_spec)
@@ -22,14 +22,22 @@ _audit_spec = importlib.util.spec_from_file_location("lut_audit", AUDIT_PATH)
 AUDIT = importlib.util.module_from_spec(_audit_spec)
 _audit_spec.loader.exec_module(AUDIT)
 
+_model_spec = importlib.util.spec_from_file_location("cleanroom_kodak_model", MODEL_PATH)
+MODEL = importlib.util.module_from_spec(_model_spec)
+_model_spec.loader.exec_module(MODEL)
+
+_stocks_spec = importlib.util.spec_from_file_location("cleanroom_kodak_stocks", STOCKS_PATH)
+STOCKS = importlib.util.module_from_spec(_stocks_spec)
+_stocks_spec.loader.exec_module(STOCKS)
+
 
 def _display_luma(srgb: np.ndarray) -> np.ndarray:
-    return GEN.srgb_decode(srgb) @ GEN.REC709_LUMA
+    return MODEL.srgb_decode(srgb) @ MODEL.REC709_LUMA
 
 
 def _mean_patch_chroma(spec, patches: np.ndarray) -> float:
     out_srgb = GEN.evaluate_stock(spec, patches)
-    lab = GEN.linear_to_oklab(GEN.srgb_decode(out_srgb))
+    lab = MODEL.linear_to_oklab(MODEL.srgb_decode(out_srgb))
     return float(np.mean(np.hypot(lab[..., 1], lab[..., 2])))
 
 
@@ -66,7 +74,7 @@ class CleanRoomKodakLutTests(unittest.TestCase):
         self.assertEqual(len(GEN.KODAK_STOCKS), 23)
         self.assertEqual(len({s.id for s in GEN.KODAK_STOCKS}), 23)
         self.assertEqual(len({s.name for s in GEN.KODAK_STOCKS}), 23)
-        self.assertEqual(GEN.STOCKS_BY_ID["RawLab_look_ektar_100_sRGB_v1"].name, "Kodak Ektar 100")
+        self.assertEqual(STOCKS.STOCKS_BY_ID["RawLab_look_ektar_100_sRGB_v1"].name, "Kodak Ektar 100")
 
         with tempfile.TemporaryDirectory(prefix="rawlab-kodak-ut-") as tmp:
             out_dir = Path(tmp)
@@ -74,11 +82,9 @@ class CleanRoomKodakLutTests(unittest.TestCase):
             self.assertEqual(len(reports), 23)
             self.assertEqual(GEN.check_existing(out_dir), [])
 
-            # Re-running without --force must refuse overwriting.
             with self.assertRaises(FileExistsError):
                 GEN.generate_all(out_dir, force=False)
 
-            # Run full shlex CUBE parser audit on representative families; check all 23 reports & headers.
             representative_ids = {
                 "RawLab_look_2383_sRGB_v1",
                 "RawLab_look_portra_400_sRGB_v1",
@@ -119,7 +125,6 @@ class CleanRoomKodakLutTests(unittest.TestCase):
                     f"Grayscale luminance inversion in {spec.id}: min step {diffs.min()}",
                 )
                 self.assertLess(float(luma[0]), 0.01)
-                # Print/C-41 paper D-min highlight roll-off (sRGB ~0.93..0.98) maps to linear Rec.709 ~0.84..0.95.
                 self.assertGreater(float(luma[-1]), 0.84)
 
     def test_monochrome_and_infrared_stocks_obey_spectral_physics(self) -> None:
@@ -136,7 +141,6 @@ class CleanRoomKodakLutTests(unittest.TestCase):
                 np.testing.assert_array_equal(table[..., 0], table[..., 1])
                 np.testing.assert_array_equal(table[..., 1], table[..., 2])
 
-        # BW 400 CN is C-41 chromogenic with a subtle warm RA-4 ivory tone in midtones and clean poles.
         bw400cn = GEN.trilinear_sample(
             self.tables["RawLab_look_bw_400_cn_sRGB_v1"],
             np.array([[0.0, 0.0, 0.0], [0.5, 0.5, 0.5], [1.0, 1.0, 1.0]]),
@@ -146,44 +150,41 @@ class CleanRoomKodakLutTests(unittest.TestCase):
         self.assertLess(float(np.ptp(bw400cn[0])), 0.003)
         self.assertLess(float(np.ptp(bw400cn[2])), 0.003)
 
-        # Kodak HIE Infrared Wood Effect: chlorophyll foliage glows bright, clear blue sky drops dark.
         foliage_and_sky = np.array([[0.26, 0.58, 0.16], [0.16, 0.42, 0.86]])
-        hie_out = GEN.evaluate_stock(GEN.STOCKS_BY_ID["RawLab_look_hie_sRGB_v1"], foliage_and_sky)
-        tmx_out = GEN.evaluate_stock(GEN.STOCKS_BY_ID["RawLab_look_tmax_100_sRGB_v1"], foliage_and_sky)
+        hie_out = GEN.evaluate_stock(STOCKS.STOCKS_BY_ID["RawLab_look_hie_sRGB_v1"], foliage_and_sky)
+        tmx_out = GEN.evaluate_stock(STOCKS.STOCKS_BY_ID["RawLab_look_tmax_100_sRGB_v1"], foliage_and_sky)
         self.assertGreater(float(hie_out[0, 0]), float(tmx_out[0, 0]) + 0.12, "HIE Wood effect must brighten foliage")
         self.assertLess(float(hie_out[1, 0]), float(tmx_out[1, 0]) - 0.12, "HIE red-IR response must darken blue sky")
 
     def test_sensitometric_family_progressions_and_xpro_signature(self) -> None:
         patches = np.array(
             [
-                [0.78, 0.24, 0.22],  # red
-                [0.76, 0.56, 0.46],  # skin
-                [0.82, 0.74, 0.22],  # yellow
-                [0.28, 0.60, 0.26],  # foliage green
-                [0.22, 0.62, 0.72],  # cyan
-                [0.22, 0.42, 0.78],  # sky blue
+                [0.78, 0.24, 0.22],
+                [0.76, 0.56, 0.46],
+                [0.82, 0.74, 0.22],
+                [0.28, 0.60, 0.26],
+                [0.22, 0.62, 0.72],
+                [0.22, 0.42, 0.78],
             ]
         )
-        p160 = GEN.STOCKS_BY_ID["RawLab_look_portra_160_sRGB_v1"]
-        p400 = GEN.STOCKS_BY_ID["RawLab_look_portra_400_sRGB_v1"]
-        p800 = GEN.STOCKS_BY_ID["RawLab_look_portra_800_sRGB_v1"]
-        ektar = GEN.STOCKS_BY_ID["RawLab_look_ektar_100_sRGB_v1"]
-        e100gx = GEN.STOCKS_BY_ID["RawLab_look_e100_gx_sRGB_v1"]
-        e100vs = GEN.STOCKS_BY_ID["RawLab_look_ektachrome_100_vs_sRGB_v1"]
-        ec200 = GEN.STOCKS_BY_ID["RawLab_look_elite_chrome_200_sRGB_v1"]
-        extra100 = GEN.STOCKS_BY_ID["RawLab_look_elite_extracolor_100_sRGB_v1"]
-        k2383 = GEN.STOCKS_BY_ID["RawLab_look_2383_sRGB_v1"]
-        k2393 = GEN.STOCKS_BY_ID["RawLab_look_2393_sRGB_v1"]
-        kr64 = GEN.STOCKS_BY_ID["RawLab_look_kodachrome_64_sRGB_v1"]
+        p160 = STOCKS.STOCKS_BY_ID["RawLab_look_portra_160_sRGB_v1"]
+        p400 = STOCKS.STOCKS_BY_ID["RawLab_look_portra_400_sRGB_v1"]
+        p800 = STOCKS.STOCKS_BY_ID["RawLab_look_portra_800_sRGB_v1"]
+        ektar = STOCKS.STOCKS_BY_ID["RawLab_look_ektar_100_sRGB_v1"]
+        e100gx = STOCKS.STOCKS_BY_ID["RawLab_look_e100_gx_sRGB_v1"]
+        e100vs = STOCKS.STOCKS_BY_ID["RawLab_look_ektachrome_100_vs_sRGB_v1"]
+        ec200 = STOCKS.STOCKS_BY_ID["RawLab_look_elite_chrome_200_sRGB_v1"]
+        extra100 = STOCKS.STOCKS_BY_ID["RawLab_look_elite_extracolor_100_sRGB_v1"]
+        k2383 = STOCKS.STOCKS_BY_ID["RawLab_look_2383_sRGB_v1"]
+        k2393 = STOCKS.STOCKS_BY_ID["RawLab_look_2393_sRGB_v1"]
+        kr64 = STOCKS.STOCKS_BY_ID["RawLab_look_kodachrome_64_sRGB_v1"]
 
-        # Chroma ordering across negative & reversal families.
         self.assertLess(_mean_patch_chroma(p160, patches), _mean_patch_chroma(p400, patches))
         self.assertLess(_mean_patch_chroma(p400, patches), _mean_patch_chroma(ektar, patches))
         self.assertLess(_mean_patch_chroma(e100gx, patches), _mean_patch_chroma(e100vs, patches))
         self.assertLess(_mean_patch_chroma(ec200, patches), _mean_patch_chroma(extra100, patches))
         self.assertLess(_mean_patch_chroma(k2383, patches), _mean_patch_chroma(k2393, patches))
 
-        # Midtone contrast ordering on neutral gray [0.28, 0.72].
         def mid_span(spec) -> float:
             out = GEN.evaluate_stock(spec, np.array([[0.28, 0.28, 0.28], [0.72, 0.72, 0.72]]))
             y = _display_luma(out)
@@ -195,7 +196,6 @@ class CleanRoomKodakLutTests(unittest.TestCase):
         self.assertLess(mid_span(e100gx), mid_span(e100vs))
         self.assertLess(mid_span(k2383), mid_span(k2393))
 
-        # Deep shadow D-max & ISO base-fog floor progressions.
         dark = np.array([[0.0, 0.0, 0.0], [0.06, 0.06, 0.06]])
         self.assertLess(
             float(_display_luma(GEN.evaluate_stock(k2393, dark))[1]),
@@ -205,9 +205,9 @@ class CleanRoomKodakLutTests(unittest.TestCase):
             float(_display_luma(GEN.evaluate_stock(p160, dark))[0]),
             float(_display_luma(GEN.evaluate_stock(p800, dark))[0]),
         )
-        tmx100 = GEN.STOCKS_BY_ID["RawLab_look_tmax_100_sRGB_v1"]
-        tmy400 = GEN.STOCKS_BY_ID["RawLab_look_tmax_400_sRGB_v1"]
-        tmz3200 = GEN.STOCKS_BY_ID["RawLab_look_tmax_3200_sRGB_v1"]
+        tmx100 = STOCKS.STOCKS_BY_ID["RawLab_look_tmax_100_sRGB_v1"]
+        tmy400 = STOCKS.STOCKS_BY_ID["RawLab_look_tmax_400_sRGB_v1"]
+        tmz3200 = STOCKS.STOCKS_BY_ID["RawLab_look_tmax_3200_sRGB_v1"]
         self.assertLess(
             float(_display_luma(GEN.evaluate_stock(tmx100, dark))[0]),
             float(_display_luma(GEN.evaluate_stock(tmy400, dark))[0]),
@@ -217,32 +217,25 @@ class CleanRoomKodakLutTests(unittest.TestCase):
             float(_display_luma(GEN.evaluate_stock(tmz3200, dark))[0]),
         )
 
-        # Kodachrome K-14 has more restrained earthy foliage chroma than Ektachrome 100 VS,
-        # and shifts blue skies toward steel-cerulean cyan-blue rather than royal-violet.
         foliage = patches[3:4]
         self.assertLess(_mean_patch_chroma(kr64, foliage), _mean_patch_chroma(e100vs, foliage) - 0.02)
         sky = patches[5:6]
-        sky_in_lab = GEN.linear_to_oklab(GEN.srgb_decode(sky))[0]
-        sky_kr_lab = GEN.linear_to_oklab(GEN.srgb_decode(GEN.evaluate_stock(kr64, sky)))[0]
+        sky_in_lab = MODEL.linear_to_oklab(MODEL.srgb_decode(sky))[0]
+        sky_kr_lab = MODEL.linear_to_oklab(MODEL.srgb_decode(GEN.evaluate_stock(kr64, sky)))[0]
         sky_in_hue = float(np.rad2deg(np.arctan2(sky_in_lab[2], sky_in_lab[1])) % 360.0)
         sky_kr_hue = float(np.rad2deg(np.arctan2(sky_kr_lab[2], sky_kr_lab[1])) % 360.0)
         self.assertLess(sky_kr_hue, sky_in_hue - 2.0)
 
-        # Portra characteristic subtle film color-cast crossover:
-        # cool cyan-slate/indigo matte shadow fog (B > R) -> celadon-cream midtone (G >= R > B) -> warm ivory highlight (R, G > B).
         p400_gray = GEN.evaluate_stock(p400, np.array([[0.0, 0.0, 0.0], [0.62, 0.62, 0.62], [0.95, 0.95, 0.95]]))
         self.assertGreater(float(p400_gray[0, 2]), float(p400_gray[0, 0]) + 0.008)
         self.assertGreater(float(p400_gray[1, 1]), float(p400_gray[1, 2]) + 0.010)
         self.assertGreater(float(p400_gray[2, 0]), float(p400_gray[2, 2]) + 0.012)
 
-        # Ektar 100 (calibrated to 120 medium-format scans & analog color bias) deepens sky & foliage chroma
-        # above Portra 400 while restraining orange-yellow skin chroma, imparting 120 Ektar's subtle Prussian-cyan
-        # bluish shadow tint (B > G > R in shadows), and rolling highlights into warm film ivory.
         skin = patches[1:2]
         self.assertGreater(_mean_patch_chroma(ektar, sky), _mean_patch_chroma(p400, sky) + 0.012)
         self.assertGreater(_mean_patch_chroma(ektar, foliage), _mean_patch_chroma(p400, foliage) + 0.012)
-        skin_in_lab = GEN.linear_to_oklab(GEN.srgb_decode(skin))[0]
-        skin_ek_lab = GEN.linear_to_oklab(GEN.srgb_decode(GEN.evaluate_stock(ektar, skin)))[0]
+        skin_in_lab = MODEL.linear_to_oklab(MODEL.srgb_decode(skin))[0]
+        skin_ek_lab = MODEL.linear_to_oklab(MODEL.srgb_decode(GEN.evaluate_stock(ektar, skin)))[0]
         skin_hue_delta = abs(float(np.rad2deg(np.angle(np.exp(1j * (
             np.arctan2(skin_ek_lab[2], skin_ek_lab[1]) - np.arctan2(skin_in_lab[2], skin_in_lab[1])
         ))))))
@@ -256,9 +249,8 @@ class CleanRoomKodakLutTests(unittest.TestCase):
         self.assertGreater(float(ektar_gray[2, 1]), float(ektar_gray[2, 2]) + 0.008)
         self.assertLess(float(ektar_gray[2].max()), 0.97)
 
-        # Kodak Elite 100 XPRO cross-process: indigo-teal shadows (B > G > R) and warm golden-apricot highlights (R >= G > B).
         xpro = GEN.evaluate_stock(
-            GEN.STOCKS_BY_ID["RawLab_look_elite_100_xpro_sRGB_v1"],
+            STOCKS.STOCKS_BY_ID["RawLab_look_elite_100_xpro_sRGB_v1"],
             np.array([[0.18, 0.18, 0.18], [0.85, 0.85, 0.85]]),
         )
         self.assertGreater(float(xpro[0, 2]), float(xpro[0, 1]))
@@ -314,19 +306,16 @@ class CleanRoomKodakLutTests(unittest.TestCase):
             target.write_text(original.replace(token, flipped, 1), encoding="utf-8")
             self.assertEqual(GEN.check_existing(out_dir), [])
 
-            # >=3e-8 value drift must fail check_existing.
             target.write_text(original.replace(token, "0.25901159", 1), encoding="utf-8")
             problems = GEN.check_existing(out_dir)
             self.assertEqual(len(problems), 1)
             self.assertIn("Table drift in RawLab_look_portra_160_sRGB_v1.cube", problems[0])
 
-            # CRLF line-ending drift must fail check_existing.
             target.write_bytes(original.replace("\n", "\r\n").encode("utf-8"))
             crlf_problems = GEN.check_existing(out_dir)
             self.assertEqual(len(crlf_problems), 1)
             self.assertIn("LF line endings", crlf_problems[0])
 
-            # Header drift must fail check_existing even when float table is untouched.
             target.write_text(original.replace("#Gamma:sRGB to sRGB", "#Gamma:2.2 to 2.2", 1), encoding="utf-8")
             header_problems = GEN.check_existing(out_dir)
             self.assertEqual(len(header_problems), 1)

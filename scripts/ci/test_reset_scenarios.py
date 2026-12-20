@@ -30,8 +30,6 @@ RUNNERS = {
     "android": ROOT / "RawLabAndroid" / "app" / "src" / "test" / "java" / "com" / "rawlab" / "android" / "adjustments" / "ResetScenarioTest.kt",
     "windows": ROOT / "RawLabWindows" / "tests" / "editing" / "ResetScenarioChecks.cs",
 }
-# Monotonic-decrease ceilings in `(scenario, field)` entries.
-# Closure plan (P2-23 / S1): macos closed 4 -> 0 alongside ios, android, and windows.
 KNOWN_FIELD_CEILINGS = {"macos": 0, "ios": 0, "android": 0, "windows": 0}
 PLATFORMS = {"macos", "ios", "android", "windows"}
 TARGET_KINDS = {"sdr_raw", "hdr"}
@@ -295,7 +293,6 @@ class ResetScenarioContracts(unittest.TestCase):
                 self.assertEqual(set(values) & set(untouched), set(), "expect values and untouched overlap")
 
     def test_expectations_are_explicit_wire_values(self):
-        # 期望值必须是显式 wire 级 JSON 字面量；禁止 @spec_default 等本地展开标记。
         self.assertNotIn("default_source", self.document, "fixture must not declare local spec default_source resolution")
         self.assertFalse(_contains_at_ref(self.document), "fixture must not contain @spec_default or @ references")
         for scenario in self.scenarios:
@@ -337,7 +334,6 @@ class ResetScenarioContracts(unittest.TestCase):
                 self.assertLessEqual(set(scenario.get("platforms", PLATFORMS)), PLATFORMS)
 
     def test_hdr_rendition_scopes_cover_all_platforms(self):
-        # 四端均已落地 hdr_rendition 分组与单项重置入口，相关重置场景必须覆盖全部四个平台。
         for scenario in self.scenarios:
             scope = scenario["scope"]
             if scope.get("group") == "hdr_rendition" or scope.get("field") in HDR_RENDITION_TOOLS:
@@ -387,7 +383,6 @@ class ResetScenarioContracts(unittest.TestCase):
                 self.assertIn("values", seed)
 
     def test_all_reset_raw_pins_the_full_sdr_transfer_surface(self):
-        # all-reset-raw 必须钉住除 hdr-only 外的全部可迁移字段，防止后续加字段悄悄绕过重置契约。
         by_id = {scenario["id"]: scenario for scenario in self.scenarios}
         scenario = by_id["all-reset-raw"]
         expected = self.transferable - self.hdr_only
@@ -408,13 +403,11 @@ class ResetScenarioContracts(unittest.TestCase):
 
     def test_ratchet_and_wire_presence_contracts_detect_regressions(self):
         sources = {platform: path.read_text(encoding="utf-8") for platform, path in RUNNERS.items()}
-        # 1. Increasing macOS ceiling above 0 (upward inflation) must fail.
         bad_mac = dict(sources)
         bad_mac["macos"] = sources["macos"].replace("static let maxKnownFieldDivergences = 0", "static let maxKnownFieldDivergences = 1")
         with self.assertRaisesRegex(AssertionError, r"macos: declared ratchet cap 1"):
             validate_runner_divergences(bad_mac, self.scenarios, KNOWN_FIELD_CEILINGS)
 
-        # 2. Registering any new Windows/iOS/Android divergence (> 0) must fail.
         bad_win = dict(sources)
         bad_win["windows"] = sources["windows"].replace(
             "private static readonly IReadOnlyDictionary<string, ResetDivergence> KnownResetDivergences =\n        new Dictionary<string, ResetDivergence>();",
@@ -423,7 +416,6 @@ class ResetScenarioContracts(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, r"windows: registered field divergence count 1"):
             validate_runner_divergences(bad_win, self.scenarios, KNOWN_FIELD_CEILINGS)
 
-        # 3. Injecting a macOS divergence with blank reason must fail.
         blank_mac = dict(sources)
         blank_mac["macos"] = sources["macos"].replace(
             "static let knownResetDivergences: [String: ResetDivergence] = [:]",
@@ -432,7 +424,6 @@ class ResetScenarioContracts(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, r"reason must not be blank"):
             validate_runner_divergences(blank_mac, self.scenarios, KNOWN_FIELD_CEILINGS)
 
-        # 4. Reverting Windows Same() or removing any wire-presence self-test must fail.
         buggy_win = sources["windows"].replace(
             "if (a == null || b == null) return a == null && b == null;",
             "if (a == null || b == null) return (a == null || a.Value.ValueKind == JsonValueKind.Null) && (b == null || b.Value.ValueKind == JsonValueKind.Null);",

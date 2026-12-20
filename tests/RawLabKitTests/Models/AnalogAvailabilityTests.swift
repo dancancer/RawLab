@@ -2,7 +2,6 @@ import Foundation
 import XCTest
 @testable import RawLabKit
 
-/// 没有注册 Analog 引擎的开源构建：复制/预设/批量不暴露、不改动 Analog 字段，“外观”组不因其亮点，探针按 Hook 顺序剥离。
 final class AnalogAvailabilityTests: XCTestCase {
     private let analog: Set<AdjustmentTransferField> = [.opticalDiffusion, .filmEmulsion]
     private let ctxOn = AdjustmentTransferContext(identifier: "t.ARW", isRaw: true, analogAvailable: true)
@@ -86,7 +85,6 @@ final class AnalogAvailabilityTests: XCTestCase {
         XCTAssertFalse(EditorAdjustmentRules.isModified(scope: .group(.looks), snapshot: snapshot, context: ctxOff))
         XCTAssertTrue(EditorAdjustmentRules.isModified(scope: .all, snapshot: snapshot, context: ctxOn))
         XCTAssertFalse(EditorAdjustmentRules.isModified(scope: .all, snapshot: snapshot, context: ctxOff))
-        // 其他外观改动仍然亮点。
         var other = snapshot; other.settings.exposure = 0.5
         XCTAssertTrue(EditorAdjustmentRules.isModified(scope: .all, snapshot: other, context: ctxOff))
     }
@@ -117,7 +115,6 @@ extension AnalogAvailabilityTests {
         let snapshot = PhotoEditState(settings: s, filmID: "")
         for strict in [true, false] {
             for scope in [EditorAdjustmentScope.group(.looks), .all] {
-                // 只有 Analog 时（外观组）：不可用 = 未修改；其余可有候选。
                 let off = candidate(EditorAdjustmentRules.prepareReset(scope, snapshot: snapshot, context: resetContext(false, strictWB: strict)))
                 let on = try XCTUnwrap(candidate(EditorAdjustmentRules.prepareReset(scope, snapshot: snapshot, context: resetContext(true, strictWB: strict))))
                 XCTAssertTrue(on.settings.isAnalogDefault, "\(scope) strict=\(strict)")
@@ -130,7 +127,6 @@ extension AnalogAvailabilityTests {
                     XCTAssertNil(off, "仅 Analog 参数时外观组复位应为未修改")
                 }
             }
-            // 外观组含 LUT 时：复位 LUT 但保留 Analog。
             let withLut = PhotoEditState(settings: s, filmID: "film")
             let o = try XCTUnwrap(candidate(EditorAdjustmentRules.prepareReset(.group(.looks), snapshot: withLut, context: resetContext(false, strictWB: strict))))
             XCTAssertEqual(o.filmID, "")

@@ -25,11 +25,7 @@ SUPERSEDED = re.compile(r"Canceling since a higher priority waiting request for 
 NOT_ACQUIRED_TITLE = "not acquired by a runner (infrastructure)"
 BOT = "github-actions[bot]"
 AUTOMATIC_EVENTS = ("push", "pull_request")
-# Backstop against loops: the bot check below already stops a re-run from re-running itself, this
-# also bounds the attempts if GitHub ever reported a person as the actor of a bot re-run.
 MAX_RETRIED_ATTEMPT = 3
-# One hosted macOS full run at a time: a re-run must not add a macOS/iOS job while another run's
-# heavy (manual native/build or release full) macOS/iOS job holds the few hosted Apple machines.
 APPLE_JOBS = ("macOS ", "iOS ")
 HEAVY_APPLE_JOBS = tuple(f"{platform}{checks}" for platform in APPLE_JOBS for checks in ("full", "native", "build"))
 CATEGORIES = (
@@ -65,7 +61,6 @@ def classify_jobs(jobs, annotations_of):
         if classify(job, []) is None:
             continue
         category = classify(job, annotations_of(job))
-        # The result job fails because another job did not pass; the other job is the reason.
         if is_result_job(job.get("name", "")) and category != "not_acquired":
             continue
         groups[category].append(job["name"])
@@ -157,7 +152,6 @@ def newer_runs(run, get):
         if item["id"] <= run["id"]:
             continue
         names = {job["name"] for job in get(f"actions/runs/{item['id']}/jobs?per_page=100")["jobs"]}
-        # A title/body edit run sits in its own concurrency group and only reports this head's result again.
         if EDIT_JOB not in names:
             newer.append(item["id"])
     return newer
@@ -206,7 +200,7 @@ def run_summary(env, get):
     """Report why jobs of this attempt did not pass; always exits 0, the verdict stays with verify."""
     try:
         summarize(env, get)
-    except Exception as error:  # noqa: BLE001 - an explanation must never turn a passing CI result red
+    except Exception as error:
         print(f"::warning::Could not classify the jobs that did not pass: {error!r}")
     return 0
 
@@ -218,8 +212,6 @@ def run_retry(event, get, post):
     busy = busy_heavy_apple_runs(run, get) if groups["not_acquired"] else []
     retry, reason = retry_decision(run, groups, [], busy)
     if retry:
-        # Look for newer runs last, right before the request: the re-run joins this run's concurrency
-        # group, so it would cancel a push that arrived while the scans above were running.
         retry, reason = retry_decision(run, groups, newer_runs(run, get), busy)
     print(("Re-run requested: " if retry else "Not re-run: ") + reason)
     write_summary(f"### Hosted CI run {run['id']} attempt {attempt}\n\n"

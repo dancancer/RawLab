@@ -116,7 +116,6 @@ if (-not $WorkRoot) { $WorkRoot = Join-Path ([IO.Path]::GetTempPath()) ("rawlab-
 $failure = $null
 $savedAppDataRoot = [Environment]::GetEnvironmentVariable('RAWLAB_APPDATA_ROOT', 'Process')
 $overrodeAppDataRoot = $false
-# Guards run inside try so a refused run still removes the staged inputs.
 try {
     foreach ($required in @($PackageZip, $DualDnProbe, $ProbeRaw, $CliRaw)) {
         if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Input not found: $required" }
@@ -145,7 +144,6 @@ try {
     $app = Get-ChildItem -LiteralPath $package -Recurse -Filter 'RawLab.exe' | Select-Object -First 1
     if (-not $app) { throw 'RawLab.exe not found in the release ZIP.' }
     $package = $app.DirectoryName
-    # Release packages must never bundle AI model weights and must ship ai-model-catalog.json.
     if (Test-Path -LiteralPath (Join-Path $package 'AI\DualDn')) {
         throw 'Release package must not contain bundled AI\DualDn models.'
     }
@@ -165,7 +163,6 @@ try {
     $probeOut = (Join-Path $WorkRoot 'dualdn-pipeline').TrimEnd('\', '/')
     Invoke-Native $probe ('"{0}" "{1}" "{2}" pipeline directml' -f $probeRawPath, $model, $probeOut) 'dualdn_probe pipeline directml' | Out-Null
     $pipeline = Get-Content -LiteralPath (Join-Path $probeOut 'pipeline.json') -Raw | ConvertFrom-Json
-    # Forced DirectML must not hide a partial CPU/unknown stage behind one DirectML stage.
     $producer = [string]$pipeline.producer
     if ($producer -notmatch 'DirectML' -or $producer -match 'CPU|unknown') { throw "DualDn producer is not DirectML only: $producer" }
     if ($pipeline.raw_fallback -or $pipeline.rgb_fallback) {
@@ -183,7 +180,6 @@ try {
     if ($exifVersion -ne $ExpectedExifTool) { throw "ExifTool $exifVersion, expected $ExpectedExifTool" }
     Pass "ExifTool $exifVersion"
 
-    # Load the DLL in a child process so it is unloaded before the work directory is removed.
     $abiScript = @'
 $ErrorActionPreference = 'Stop'
 $package = $args[0]

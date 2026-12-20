@@ -25,7 +25,6 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         XCTAssertEqual(state.expandedGroups, [.color])
         XCTAssertEqual(state.expandedTools, [.whiteBalance])
 
-        // Multiple sub-items co-expand inside Color.
         XCTAssertTrue(state.toggleTool(.hsl, navigation: &nav, isHDREditing: false))
         XCTAssertTrue(state.toggleTool(.colorGrading, navigation: &nav, isHDREditing: false))
         XCTAssertTrue(state.isToolExpanded(.whiteBalance, navigation: nav))
@@ -33,8 +32,6 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         XCTAssertTrue(state.isToolExpanded(.colorGrading, navigation: nav))
         XCTAssertEqual(state.expandedGroups, [.color])
 
-        // Switching major group to Effects hides Color (returning hidden Color tools so probes cancel)
-        // while keeping Effects as the sole expanded group.
         let hiddenColorTools = state.toggleGroup(.effects, navigation: &nav, isHDREditing: false)
         XCTAssertEqual(hiddenColorTools, [.whiteBalance, .hsl, .colorGrading])
         XCTAssertEqual(state.expandedGroups, [.effects])
@@ -45,7 +42,6 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         XCTAssertTrue(state.toggleTool(.halation, navigation: &nav, isHDREditing: false))
         XCTAssertTrue(state.isToolExpanded(.halation, navigation: nav))
 
-        // Switching back to Color restores the user's co-expanded Color sub-items.
         let hiddenEffectTools = state.toggleGroup(.color, navigation: &nav, isHDREditing: false)
         XCTAssertEqual(hiddenEffectTools, [.clarity, .halation])
         XCTAssertEqual(state.expandedGroups, [.color])
@@ -53,19 +49,16 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         XCTAssertTrue(state.isToolExpanded(.hsl, navigation: nav))
         XCTAssertTrue(state.isToolExpanded(.colorGrading, navigation: nav))
 
-        // Toggling the active major group collapses it.
         let collapsedColor = state.toggleGroup(.color, navigation: &nav, isHDREditing: false)
         XCTAssertEqual(collapsedColor, [.whiteBalance, .hsl, .colorGrading])
         XCTAssertTrue(state.expandedGroups.isEmpty)
         XCTAssertNil(nav.expandedGroup)
 
-        // Re-expanding Color brings back its co-expanded tools, and switching to multiByType keeps only Color's tools live.
         _ = state.toggleGroup(.color, navigation: &nav, isHDREditing: false)
         state.setMode(.multiByType, navigation: &nav, inModalMode: false, isHDREditing: false)
         XCTAssertEqual(state.expandedGroups, [.color])
         XCTAssertEqual(state.expandedTools, [.whiteBalance, .hsl, .colorGrading])
 
-        // Co-expanding Light in multiByType and switching back to groupExclusive narrows to primary group only.
         _ = state.toggleGroup(.light, navigation: &nav, isHDREditing: false)
         XCTAssertTrue(state.toggleTool(.toneCurve, navigation: &nav, isHDREditing: false))
         state.setMode(.groupExclusive, navigation: &nav, inModalMode: false, isHDREditing: false)
@@ -112,7 +105,6 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         XCTAssertEqual(state.expandedGroups, [.looks])
         XCTAssertEqual(state.expandedTools, [.film])
 
-        // Co-expand Looks (film + recipe) with Light, Color, Effects, and Detail.
         XCTAssertTrue(state.toggleTool(.recipe, navigation: &nav, isHDREditing: false))
         _ = state.toggleGroup(.light, navigation: &nav, isHDREditing: false)
         XCTAssertTrue(state.toggleTool(.toneCurve, navigation: &nav, isHDREditing: false))
@@ -144,17 +136,14 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         XCTAssertTrue(state.isToolExpanded(.denoise, navigation: nav))
         XCTAssertTrue(state.isToolExpanded(.sharpening, navigation: nav))
 
-        // Modal-exclusive group cannot be toggled directly into co-expanded set.
         _ = state.toggleGroup(.geometry, navigation: &nav, isHDREditing: false)
         XCTAssertFalse(state.expandedGroups.contains(.geometry))
 
-        // Collapsing a single nested tool leaves siblings and other groups open.
         XCTAssertFalse(state.toggleTool(.hsl, navigation: &nav, isHDREditing: false))
         XCTAssertFalse(state.isToolExpanded(.hsl, navigation: nav))
         XCTAssertTrue(state.isToolExpanded(.whiteBalance, navigation: nav))
         XCTAssertTrue(state.isToolExpanded(.colorGrading, navigation: nav))
 
-        // Collapsing one group returns its previously open tools (so caller can cancel probes) and keeps others.
         let closedColorTools = state.toggleGroup(.color, navigation: &nav, isHDREditing: false)
         XCTAssertEqual(closedColorTools, [.whiteBalance, .colorGrading, .pointColor])
         XCTAssertFalse(state.expandedGroups.contains(.color))
@@ -172,25 +161,21 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         XCTAssertTrue(state.toggleTool(.hsl, navigation: &nav, isHDREditing: false))
         XCTAssertTrue(state.toggleTool(.halation, navigation: &nav, isHDREditing: false))
 
-        // Enter first modal (e.g. Local Masks)
         state.suspendForModal(navigation: nav)
         XCTAssertNotNil(state.suspendedSnapshot)
         XCTAssertFalse(state.isGroupExpanded(.light, navigation: nav, inModalMode: true))
         XCTAssertFalse(state.isToolExpanded(.hsl, navigation: nav, inModalMode: true))
 
-        // Chain into second modal (e.g. Spot Heal -> Geometry): must NOT overwrite original snapshot.
         nav.selectTool(.geometry)
         state.suspendForModal(navigation: nav)
         XCTAssertEqual(state.suspendedSnapshot?.groups, [.light, .color, .effects])
         XCTAssertEqual(state.suspendedSnapshot?.tools, [.exposure, .toneCurve, .whiteBalance, .hsl, .halation])
 
-        // Exiting modal restores original multi-expand state.
         XCTAssertTrue(state.restoreFromModal(navigation: &nav, isHDREditing: false))
         XCTAssertNil(state.suspendedSnapshot)
         XCTAssertEqual(state.expandedGroups, [.light, .color, .effects])
         XCTAssertEqual(state.expandedTools, [.exposure, .toneCurve, .whiteBalance, .hsl, .halation])
 
-        // Entering modal again and exiting via clicking a new co-expandable group restores snapshot + ensures new group.
         state.suspendForModal(navigation: nav)
         state.restoreFromModalAndEnsureGroup(.detail, navigation: &nav, isHDREditing: false)
         XCTAssertEqual(state.expandedGroups, [.light, .color, .effects, .detail])
@@ -203,14 +188,12 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         var state = DesktopInspectorExpansionState.seeded(mode: .multiByType, navigation: nav, isHDREditing: true)
         XCTAssertEqual(state.expandedGroups, [.hdrRendition])
 
-        // Leaving HDR when only hdrRendition was open falls back cleanly to light/exposure.
         state.normalize(navigation: &nav, isHDREditing: false)
         XCTAssertEqual(state.expandedGroups, [.light])
         XCTAssertEqual(state.expandedTools, [.exposure])
         XCTAssertEqual(nav.expandedGroup, .light)
         XCTAssertEqual(nav.tool, .exposure)
 
-        // When entering HDR, SDR-only tools and film optics are pruned from live and suspended states.
         _ = state.toggleGroup(.color, navigation: &nav, isHDREditing: false)
         XCTAssertTrue(state.toggleTool(.pointColor, navigation: &nav, isHDREditing: false))
         XCTAssertTrue(state.toggleTool(.hsl, navigation: &nav, isHDREditing: false))
@@ -225,7 +208,6 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         XCTAssertEqual(state.suspendedSnapshot?.tools.contains(.bloom), false)
         XCTAssertEqual(state.suspendedSnapshot?.tools.contains(.hsl), true)
 
-        // Suspended hdrRendition-only snapshot also normalizes when leaving HDR before modal exit.
         var hdrNav = EditorAdjustmentNavigation(expandedGroup: .hdrRendition, tool: .hdrSDRExposure)
         var hdrState = DesktopInspectorExpansionState.seeded(mode: .multiByType, navigation: hdrNav, isHDREditing: true)
         hdrState.suspendForModal(navigation: hdrNav)
@@ -292,7 +274,6 @@ final class InspectorExpansionPolicyTests: XCTestCase {
     }
 
     func testPrimaryGroupAndToolStayAlignedAcrossHdrSeedNormalizeAndLastToolCollapse() {
-        // 1. Seeding multiByType while inside a modal in HDR with looks active keeps primaryTool in .looks.
         var hdrLooksNav = EditorAdjustmentNavigation(expandedGroup: .looks, tool: .film)
         var modalSeed = DesktopInspectorExpansionState(mode: .exclusive)
         modalSeed.setMode(.multiByType, navigation: &hdrLooksNav, inModalMode: true, isHDREditing: true)
@@ -300,7 +281,6 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         XCTAssertEqual(modalSeed.suspendedSnapshot?.primaryTool.group, .looks)
         XCTAssertEqual(modalSeed.suspendedSnapshot?.tools, [])
 
-        // 2. Leaving HDR when both .looks and .hdrRendition were open aligns navigation.tool & snap.primaryTool with .looks.
         var mixedNav = EditorAdjustmentNavigation(expandedGroup: .looks, tool: .film)
         var mixed = DesktopInspectorExpansionState.seeded(mode: .multiByType, navigation: mixedNav, isHDREditing: true)
         _ = mixed.toggleGroup(.hdrRendition, navigation: &mixedNav, isHDREditing: true)
@@ -313,7 +293,6 @@ final class InspectorExpansionPolicyTests: XCTestCase {
         XCTAssertEqual(mixed.suspendedSnapshot?.primaryGroup, .looks)
         XCTAssertEqual(mixed.suspendedSnapshot?.primaryTool.group, .looks)
 
-        // 3. Collapsing the last open tool in a group shifts navigation to another open group/tool.
         var shiftNav = EditorAdjustmentNavigation(expandedGroup: .light, tool: .exposure)
         var shift = DesktopInspectorExpansionState.seeded(mode: .multiByType, navigation: shiftNav)
         _ = shift.toggleGroup(.color, navigation: &shiftNav, isHDREditing: false)

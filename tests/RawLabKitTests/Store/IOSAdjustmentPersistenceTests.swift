@@ -176,7 +176,6 @@ final class IOSAdjustmentPersistenceTests: XCTestCase {
         var neutralV3 = RawSettings.default; neutralV3.processing = .v3
         let neutralCandidate = PhotoEditState(settings: neutralV3, updatedAt: Date(timeIntervalSince1970: 60))
 
-        // 1. Migrated -> explicit reset commit -> receipt nil -> rollback expired -> reopen still nil.
         let primary = PhotoIdentity(resourceIdentifier: "reset-asset", contentIdentifier: "reset-bytes")
         try store.save(primary, state: original)
         _ = try store.commitProcessingMigration(expected: store.readState(for: primary, isX3f: false), candidate: migrated, quality: quality)
@@ -194,7 +193,6 @@ final class IOSAdjustmentPersistenceTests: XCTestCase {
             XCTFail("Reopened rollback after reset must throw expired")
         } catch AdjustmentCommitError.expired {}
 
-        // Also verify .rolledBack and .kept-only (no primary record) receipts are cleared.
         let rolled = PhotoIdentity(resourceIdentifier: "rolled-asset", contentIdentifier: "rolled-bytes")
         try store.save(rolled, state: original)
         let rolledMigrated = try store.commitProcessingMigration(expected: store.readState(for: rolled, isX3f: false), candidate: migrated, quality: quality)
@@ -218,7 +216,6 @@ final class IOSAdjustmentPersistenceTests: XCTestCase {
             "write(nil) clears a kept-only receipt even when current.state is already nil"
         )
 
-        // 2(a). Same PHAsset (resourceIdentifier) with different bytes (contentIdentifier) keeps its receipt intact.
         let assetV1 = PhotoIdentity(resourceIdentifier: "shared-phasset", contentIdentifier: "bytes-v1")
         let assetV2 = PhotoIdentity(resourceIdentifier: "shared-phasset", contentIdentifier: "bytes-v2")
         let unboundAsset = PhotoIdentity(resourceIdentifier: "shared-phasset")
@@ -243,7 +240,6 @@ final class IOSAdjustmentPersistenceTests: XCTestCase {
         let restoredV2 = try reopenedShared.rollbackProcessingMigration(expected: reopenedShared.readState(for: assetV2, isX3f: false), isX3f: false)
         XCTAssertEqual(restoredV2.state, original, "Sibling PHAsset identity with different bytes can still roll back")
 
-        // 2(b). Independent content:<id> import record keeps its receipt intact under both commitEdit-style and write(nil) resets.
         let contentImport = PhotoIdentity(contentIdentifier: "independent-file-sha")
         let photoSharingContent = PhotoIdentity(resourceIdentifier: "photo-sharing-sha", contentIdentifier: contentImport.contentIdentifier)
         let photoResetNil = PhotoIdentity(resourceIdentifier: "photo-reset-nil", contentIdentifier: contentImport.contentIdentifier)
@@ -409,7 +405,6 @@ final class IOSAdjustmentPersistenceTests: XCTestCase {
         try Data("edited or transcoded picker bytes".utf8).write(to: transferable)
         let originalID = try PhotoIdentity.fallback(for: original)
         let legacyID = try PhotoIdentity.fallback(for: transferable)
-        // JSON 同时验证旧身份兼容性；旧日志没有 legacyContentIdentifier。
         let photo = try JSONDecoder().decode(PhotoIdentity.self, from: JSONSerialization.data(withJSONObject: [
             "resourceIdentifier": "edited-asset", "contentIdentifier": originalID.contentIdentifier!,
             "legacyContentIdentifier": legacyID.contentIdentifier!
@@ -809,7 +804,6 @@ final class IOSAdjustmentPersistenceTests: XCTestCase {
             } catch is UnusableEditRecordError {}
         }
 
-        // High 2: Even during transient storage failure (fallback to lastReadableStore), state(for:) must still throw UnusableEditRecordError.
         let ioBackup = directory.appendingPathExtension("io-backup")
         try FileManager.default.moveItem(at: directory, to: ioBackup)
         try Data("offline".utf8).write(to: directory)
@@ -825,7 +819,6 @@ final class IOSAdjustmentPersistenceTests: XCTestCase {
         try FileManager.default.removeItem(at: directory)
         try FileManager.default.moveItem(at: ioBackup, to: directory)
 
-        // D1/b: Saving another photo preserves broken entries byte-for-byte verbatim on disk.
         var updatedHealthy = RawSettings.default; updatedHealthy.exposure = 1.35
         try reopened.save(healthySibling, state: PhotoEditState(settings: updatedHealthy))
         let diskAfterSave = String(data: try Data(contentsOf: file), encoding: .utf8)!
@@ -835,8 +828,6 @@ final class IOSAdjustmentPersistenceTests: XCTestCase {
             "Saving another photo preserves broken entries verbatim on disk"
         )
 
-        // D3/c + D5/e: resetToUnmodified clears ONLY target editKey record & receipt, adds tombstone,
-        // and preserves both same-PHAsset-other-bytes AND independent content:<id> record + receipt.
         let cleared = try reopened.resetToUnmodified(brokenAssetBytes1)
         XCTAssertTrue(
             try cleared.state == nil &&
@@ -861,7 +852,6 @@ final class IOSAdjustmentPersistenceTests: XCTestCase {
             "Unrelated broken entry remains verbatim after resetting one broken photo"
         )
 
-        // Recovered PhotoKit asset can be edited and saved again normally.
         var recoveredSettings = RawSettings.default; recoveredSettings.exposure = -0.45
         try reopened.save(brokenAssetBytes1, state: PhotoEditState(settings: recoveredSettings))
         XCTAssertEqual(
@@ -870,7 +860,6 @@ final class IOSAdjustmentPersistenceTests: XCTestCase {
             "Recovered photo can save new adjustments normally"
         )
 
-        // Medium 1: Broken legacy asset-only record (photo:<asset-id>) surfaces UnusableEditRecordError and recovers via resetToUnmodified.
         let legacyBrokenDir = directory.appendingPathComponent("legacy-broken-asset")
         try FileManager.default.createDirectory(at: legacyBrokenDir, withIntermediateDirectories: true)
         let legacyBrokenAsset = PhotoIdentity(resourceIdentifier: "legacy-only-asset")
@@ -895,7 +884,6 @@ final class IOSAdjustmentPersistenceTests: XCTestCase {
             "resetToUnmodified tombstones broken legacy photo:<asset-id> record for the recovered photo"
         )
 
-        // D2/d: Future version remains fail-closed, while root-level corruption self-heals via quarantine.
         let futureDir = directory.appendingPathComponent("whole-store-future")
         try FileManager.default.createDirectory(at: futureDir, withIntermediateDirectories: true)
         let futureFile = futureDir.appendingPathComponent("edits.json")

@@ -144,7 +144,6 @@ func TestRecoveryClaimsAlreadyPublishedSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
-	// Simulate the window after rename but before the final manifest commit.
 	manifestPath := filepath.Join(root, "manifest.json")
 	b, _ := os.ReadFile(manifestPath)
 	var m map[string]any
@@ -269,7 +268,6 @@ func TestRecoveryRemovesRegisteredTerminalPartialsWithoutRemovingOriginals(t *te
 				t.Fatal(err)
 			}
 			s.Close()
-			// 模拟终态清单已落盘、Receive 的 defer 尚未清理时退出。
 			if err = os.WriteFile(partial, rawBytes, 0600); err != nil {
 				t.Fatal(err)
 			}

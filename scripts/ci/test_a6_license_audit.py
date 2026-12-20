@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Automated A6 provenance, license, binary header, and trademark audit for Shared/AnalogAssets."""
 
 from __future__ import annotations
 
@@ -206,7 +205,6 @@ def audit_a6_assets(repo_root: Path = ROOT) -> list[str]:
     pack_manifest = json.loads(pack_manifest_path.read_text(encoding="utf-8"))
     diff_manifest = json.loads(diff_manifest_path.read_text(encoding="utf-8"))
 
-    # 1. Exact byte size & SHA-256 verification
     if film_pack.stat().st_size != EXPECTED_FILM_PACK_BYTES:
         errors.append(
             f"film_pack_v4.rfilm byte size {film_pack.stat().st_size} != expected {EXPECTED_FILM_PACK_BYTES}"
@@ -227,7 +225,6 @@ def audit_a6_assets(repo_root: Path = ROOT) -> list[str]:
     if diff_sha != APPROVED_DIFFUSION_SHA256:
         errors.append(f"diffusion_catalog.roptics SHA-256 {diff_sha} != approved {APPROVED_DIFFUSION_SHA256}")
 
-    # 2. Binary header & content parity
     try:
         rflm = _parse_rflm_v4(film_pack)
         expected_meta = {
@@ -292,7 +289,6 @@ def audit_a6_assets(repo_root: Path = ROOT) -> list[str]:
                 if bin_p != man_p.get("print_id"):
                     errors.append(f"Print table mismatch: binary={bin_p} manifest={man_p.get('print_id')}")
 
-    # 3. Manifest -> tools/film-data/{sources.json, engine_constants.json, data/} provenance traceability
     sources_path = repo_root / "tools/film-data/sources.json"
     constants_path = repo_root / "tools/film-data/engine_constants.json"
     data_dir = repo_root / "tools/film-data/data"
@@ -350,7 +346,6 @@ def audit_a6_assets(repo_root: Path = ROOT) -> list[str]:
             elif c.get("classification") not in ("public-standard", "calibrated"):
                 errors.append(f"engine_constants.json {req_const!r} has non-final classification {c.get('classification')!r}")
 
-    # 4. Zero trademark & forbidden identifier scan across manifests, binary strings, and Shared/strings/**
     def scan_text_for_trademarks(label: str, text: str, forbid_cinestill: bool) -> None:
         for tm_label, pat in TRADEMARK_PATTERNS:
             if pat.search(text):
@@ -437,7 +432,6 @@ class A6LicenseAuditTests(unittest.TestCase):
             shutil.copytree(ROOT / "Shared/strings", root / "Shared/strings")
             self.assertEqual(audit_a6_assets(root), [])
 
-            # 1) Tampered display_name with CineStill trademark in pack_manifest.json
             man_path = root / "Shared/AnalogAssets/pack_manifest.json"
             orig_man = man_path.read_text(encoding="utf-8")
             man_path.write_text(orig_man.replace("800T Halation-Free", "CineStill 800T"), encoding="utf-8")
@@ -445,7 +439,6 @@ class A6LicenseAuditTests(unittest.TestCase):
             self.assertTrue(any("CineStill" in e for e in errs), errs)
             man_path.write_text(orig_man, encoding="utf-8")
 
-            # 2) Tampered Shared/strings with Pro-Mist trademark
             common_str = root / "Shared/strings/common/catalog.json"
             orig_str = common_str.read_text(encoding="utf-8")
             common_str.write_text(orig_str.replace("物理柔光镜", "Black Pro-Mist"), encoding="utf-8")
@@ -453,7 +446,6 @@ class A6LicenseAuditTests(unittest.TestCase):
             self.assertTrue(any("Pro-Mist" in e for e in errs), errs)
             common_str.write_text(orig_str, encoding="utf-8")
 
-            # 3) Tampered binary size / checksum
             pack_path = root / "Shared/AnalogAssets/film_pack_v4.rfilm"
             orig_bytes = pack_path.read_bytes()
             pack_path.write_bytes(orig_bytes + b"\x00")
@@ -461,7 +453,6 @@ class A6LicenseAuditTests(unittest.TestCase):
             self.assertTrue(any("byte size" in e for e in errs), errs)
             pack_path.write_bytes(orig_bytes)
 
-            # 4) Banned legacy hash
             (root / "Shared/AnalogAssets/extra.bin").write_bytes(b"banned")
             errs = audit_a6_assets(root)
             self.assertTrue(any("Unexpected file" in e for e in errs), errs)

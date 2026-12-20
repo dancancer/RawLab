@@ -126,19 +126,16 @@ class TerminationTests(unittest.TestCase):
         self.assertEqual(calls, ["x"])
 
     def test_targets_are_the_runner_chain_farthest_first(self):
-        # pid: (parent, command). 50 is the launcher's process (pid file), the root of the runner.
         table = {1: (0, "launchd"), 40: (1, "jit_launcher.py"), 50: (40, "bash"), 60: (50, "bash"),
                  70: (60, "/Volumes/RawLabCI/jit/runners/x/bin/Runner.Listener"),
                  80: (70, "/Volumes/RawLabCI/jit/runners/x/bin/Runner.Worker"), 90: (80, "bash"), 100: (90, "python3")}
         self.assertEqual(guard.runner_targets(table, 100, 50), [80, 50, 60, 70, 90])
-        # Without a usable pid file: the Runner.* ancestors, never the launcher or init.
         self.assertEqual(guard.runner_targets(table, 100, None), [80, 70])
         self.assertEqual(guard.runner_targets(table, 100, 4242), [80, 4242, 70])
         windows = {4: (0, "System"), 500: (4, "cmd.exe"), 600: (500, "Runner.Listener.exe"),
                    700: (600, "Runner.Worker.exe"), 800: (700, "pwsh.exe"), 900: (800, "python.exe")}
         self.assertEqual(guard.runner_targets(windows, 900, 500), [700, 500, 600, 800])
         self.assertEqual(guard.runner_targets(windows, 900, None), [700, 600])
-        # Git for Windows bash.exe wrapper (bin/bash.exe) spawns usr/bin/bash.exe -> python.exe.
         win_bash = {4: (0, "System"), 500: (4, "cmd.exe"), 600: (500, "Runner.Listener.exe"),
                     700: (600, "Runner.Worker.exe"), 800: (700, "bash.exe"), 850: (800, "bash.exe"),
                     900: (850, "python.exe")}
@@ -150,20 +147,15 @@ class TerminationTests(unittest.TestCase):
         self.assertEqual(guard.runner_targets(looped, 100, None), [80])
 
     def test_without_a_pid_file_no_runner_above_this_one_is_targeted(self):
-        # PR #952: on a hosted runner these tests run under its own Runner.Listener and Runner.Worker.
-        # A guard without a pid file must stop at its own runner's listener and never reach them.
         nested = {1: (0, "launchd"), 10: (1, "Runner.Listener"), 20: (10, "Runner.Worker"), 30: (20, "bash"),
                   40: (30, "python3"), 50: (40, "bash"), 60: (50, "bin/Runner.Listener"),
                   70: (60, "bin/Runner.Worker"), 80: (70, "bash"), 90: (80, "python3")}
         self.assertEqual(guard.runner_targets(nested, 90, None), [70, 60])
         self.assertEqual(guard.runner_targets(nested, 90, 4242), [70, 4242, 60])
-        self.assertEqual(guard.runner_targets(nested, 90, 50), [70, 50, 60, 80])  # pid file: unchanged
-        # No listener right above the nearest worker: that worker alone. Walking on to the next
-        # listener would end at the outer runner's.
+        self.assertEqual(guard.runner_targets(nested, 90, 50), [70, 50, 60, 80])
         unlisted = {**nested, 70: (50, "bin/Runner.Worker")}
         del unlisted[60]
         self.assertEqual(guard.runner_targets(unlisted, 90, None), [70])
-        # A listener before any worker: that listener alone, not the outer pair above it.
         no_worker = {**nested, 80: (60, "bash")}
         del no_worker[70]
         self.assertEqual(guard.runner_targets(no_worker, 90, None), [60])
@@ -186,7 +178,7 @@ class TerminationTests(unittest.TestCase):
 
         def fake_terminate(pids):
             terminated.append(list(pids))
-            return [500, 600]  # simulate two PIDs that needed taskkill fallback
+            return [500, 600]
 
         def fake_run(command, **kwargs):
             calls.append(command)
@@ -203,7 +195,6 @@ class TerminationTests(unittest.TestCase):
         for cmd in calls:
             self.assertNotIn("/T", [part.upper() for part in cmd])
             self.assertTrue(cmd[0].lower().endswith("taskkill.exe"), cmd)
-        # If _windows_terminate_pids raises, every target falls back to taskkill /F /PID (no /T).
         calls.clear()
         with mock.patch.object(guard.os, "name", "nt"), \
                 mock.patch.object(guard, "_windows_terminate_pids", side_effect=OSError("kernel32 failed")), \
@@ -229,11 +220,6 @@ class TerminationTests(unittest.TestCase):
             self.assertIsNone(guard.read_runner_pid(""))
 
 
-# Starts argv detached from the test: the Popen child forks a watcher and exits at once, so the
-# watcher (in its own session) is reparented away from this process; the watcher forks the tree's
-# root as the leader of another session, as the launcher starts runners, waits for it and reports
-# "<root pid> <exit code>" through a file. Nothing of the test, and so nothing of a hosted runner
-# running the test, is ever an ancestor of the hook (review round 5, L-1).
 DETACH = r"""
 import os, sys
 status_path, output_path, argv = sys.argv[1], sys.argv[2], sys.argv[3:]
@@ -362,7 +348,7 @@ echo ran > "$OUT/always-step"
         code, output = self.run_tree()
         self.assertEqual(code, 0, output)
         ancestors = (self.out / "ancestors").read_text().split()
-        self.assertGreaterEqual(len(ancestors), 3, ancestors)  # worker, listener, root at least
+        self.assertGreaterEqual(len(ancestors), 3, ancestors)
         self.assertNotIn(str(os.getpid()), ancestors, "the fake runner must run detached from the test")
         self.assertTrue(self.ran("always-step"), output)
         self.assertEqual((self.out / "hook-exit").read_text().strip(), "0")
@@ -380,16 +366,14 @@ echo ran > "$OUT/always-step"
                 for marker in ("always-step", "hook-exit"):
                     self.assertFalse(self.ran(marker), f"{marker} ran after a refusal: {output}")
                 if changes.get("RAWLAB_JIT_EXPECTATION", "") is not None:
-                    self.assertEqual(code, -signal.SIGKILL, output)  # the pid file names the whole tree
+                    self.assertEqual(code, -signal.SIGKILL, output)
                 else:
-                    # No pid file: the worker and its listener, not the launcher's process above them.
                     self.assertFalse(self.ran("worker-exit"), output)
                     self.assertEqual(code, 0, output)
                     self.assertTrue(self.ran("root-continued"), output)
                 self.assert_tree_gone(output)
 
     def test_a_refusal_without_a_pid_file_stops_only_its_own_runner(self):
-        # PR #952: the guard walked past the fake runner into the hosted runner running these tests.
         code, output = self.run_tree(outer=True, RAWLAB_JIT_EXPECTATION=None)
         self.assertIn("::error::Local runner guard", output)
         for marker in ("always-step", "hook-exit", "worker-exit"):
@@ -453,19 +437,15 @@ class WindowsWrapperContractTests(unittest.TestCase):
         self.assertIn("taskkill.exe", text)
         self.assertIn("export MSYS_NO_PATHCONV=1", text)
         self.assertIn("export MSYS2_ARG_CONV_EXCL='*'", text)
-        # No /T tree kill from inside the tree: one process per taskkill /F /PID, Runner.Worker
-        # first, then launcher pid down to hook parent, never self or an outer runner.
         code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
         self.assertNotRegex(code, r"(?i)taskkill[^\n]*/T\b")
         self.assertIn('"$taskkill" /F "${kill_args[@]}"', code)
         self.assertIn('"$taskkill" /F /PID "$runner_pid"', code)
-        # Fallback process walk runs PowerShell ONLY with -NoProfile and a locked system PSModulePath.
         self.assertIn("-NoLogo -NoProfile -NonInteractive -Command", code)
         self.assertIn('PSModulePath="$ps_modules"', code)
         self.assertNotIn("Documents", code)
         for name in guard.PASSED_VARIABLES:
             self.assertIn(f'{name}="${{{name}-}}"', code)
-        # Expand ps_script using bash (or inspect directly) and assert clean PowerShell invariants.
         bash = ("C:\\Program Files\\Git\\bin\\bash.exe" if os.name == "nt" else "/bin/bash")
         self.assertTrue(os.path.isfile(bash), f"missing bash at {bash}")
         syntax = subprocess.run([bash, "-n", str(WINDOWS_WRAPPER)], capture_output=True, text=True, timeout=30)
@@ -502,8 +482,6 @@ class WindowsWrapperContractTests(unittest.TestCase):
         self.assertIn("if ($table.ContainsKey($above) -and $table[$above][1] -match '^Runner\\.Listener(\\.exe)?$') "
                       "{ $targets.Add($above) }", ps)
         self.assertIn("$id -ne $self -and $id -ne $PID", ps)
-        # Pre-open Process handles and kill single processes (no Kill($true) tree kill) in ordered
-        # sequence so Runner.Listener / cmd.exe cannot wake up between kills.
         self.assertIn("[System.Diagnostics.Process]::GetProcessById($id)", ps)
         self.assertIn("$p.Kill()", ps)
         self.assertNotIn("Kill($true)", ps)
@@ -534,7 +512,6 @@ class WindowsWrapperContractTests(unittest.TestCase):
             expectation.write_text(json.dumps(EXPECTED))
             event = root / "event.json"
             event.write_text(json.dumps(PUSH))
-            # Launcher strips BASH_ENV/ENV/SSH_CLIENT; non-interactive bash ignores HOME startup files.
             run_env = {"PATH": "/usr/bin:/bin", "HOME": str(fake_home), **env(),
                        "GITHUB_EVENT_PATH": str(event), "RAWLAB_JIT_EXPECTATION": str(expectation),
                        "ACTIONS_RUNTIME_TOKEN": "runner-secret", "PYTHONPATH": str(root),
@@ -552,7 +529,6 @@ class WindowsWrapperContractTests(unittest.TestCase):
             self.assertLessEqual(set(seen), {"SystemRoot", *guard.PASSED_VARIABLES, "LC_CTYPE", "__CF_USER_TEXT_ENCODING"})
             self.assertEqual(json.loads(Path(str(dump) + ".isolated").read_text()), 1)
             self.assertEqual(json.loads(Path(str(dump) + ".argv").read_text()), [str(expectation)])
-            # Missing Python must fail loudly (exit non-zero and emit error) rather than passing.
             fake_python.unlink()
             missing = subprocess.run(["/bin/bash", "-e", str(hook)], env=run_env, capture_output=True, text=True,
                                      timeout=30)
@@ -577,7 +553,6 @@ class FakeWindowsRunnerTreeTests(unittest.TestCase):
         self.libexec.mkdir()
         shutil.copy(WINDOWS_WRAPPER, self.libexec / "job-started-windows.sh")
         shutil.copy(guard.__file__, self.libexec / "runner_job_guard.py")
-        # Directory junction requires no elevation on Windows and exposes the real python.exe + DLLs.
         self._link_python()
         self.hook_dir = self.directory / "runner.hook"
         self.hook_dir.mkdir()
@@ -705,8 +680,6 @@ class FakeWindowsRunnerTreeTests(unittest.TestCase):
         (self.hook_dir / "pid").unlink(missing_ok=True)
         ready = self.directory / "ready.flag"
         ready.unlink(missing_ok=True)
-        # Filter inherited + poisoned shell variables through jit_launcher.child_environment(), exactly
-        # as the launcher filters every Windows runner's environment.
         base = jit_launcher.child_environment({
             **os.environ,
             "BASH_ENV": str(self.poison_bash_env),
@@ -763,9 +736,6 @@ class FakeWindowsRunnerTreeTests(unittest.TestCase):
         return (self.out / marker).exists()
 
     def test_poisoned_powershell_profile_triggers_ps1_but_never_runs_under_windows_sh_hook(self):
-        # First verify our PowerShell profile trap is live under runner v2.339.1's unsafe `.ps1`
-        # invocation (`pwsh -command ". '<hook>'"` without `-NoProfile`) whenever USERPROFILE
-        # redirects MyDocuments on this host.
         pwsh = shutil.which("pwsh") or ("C:\\Program Files\\PowerShell\\7\\pwsh.exe"
                                         if os.path.isfile("C:\\Program Files\\PowerShell\\7\\pwsh.exe") else None)
         if pwsh:
@@ -783,7 +753,6 @@ class FakeWindowsRunnerTreeTests(unittest.TestCase):
                 self.assertEqual(unsafe.returncode, 0, "poisoned profile exited 0 before the dummy guard ran")
                 self.assertNotIn("GUARD-RAN", unsafe.stdout)
                 self.profile_trap.unlink()
-        # Now run our real .sh hook under Git Bash with the exact same poisoned profiles & traps.
         pid, code, output = self.run_tree()
         self.assertEqual(code, 0, output)
         self.assertFalse(self.profile_trap.exists(), f"PowerShell profile executed: {output}")
@@ -851,8 +820,6 @@ class FakeWindowsRunnerTreeTests(unittest.TestCase):
                 for marker in ("always-step", "hook-exit", "worker-exit", "root-continued"):
                     self.assertFalse(self.ran(marker), f"{marker} ran after {reason}: {output}")
                 self.assert_tree_gone(pid, output)
-        # Fallback without a pid file nested under an outer runner (Python missing): must stop only
-        # the inner Runner.Worker.exe + Runner.Listener.exe and leave the outer runner alive.
         self._unlink_python()
         pid, code, output = self.run_tree(outer=True, write_pid=False, RAWLAB_JIT_EXPECTATION=None)
         self.assertIn("::error::Local runner guard did not accept this job", output)

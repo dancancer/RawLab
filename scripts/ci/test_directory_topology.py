@@ -63,7 +63,6 @@ ALLOWED_TOP_FILES = frozenset({
 })
 
 SUBSYSTEM_ALLOWLISTS: dict[str, tuple[frozenset[str], frozenset[str], bool]] = {
-    # subsystem: (allowed_dirs, permanent_allowed_files, has_shrinking_ledger)
     "lutools": (
         frozenset({
             "F-Log2",
@@ -225,7 +224,6 @@ def validate_directory_topology(root: Path = ROOT, ratchet_path: Path = RATCHET_
             continue
         dir_file_counts["/".join(parent_parts)] += 1
 
-    # Also check empty directories in non-git sandboxes (e.g. mutation anchors)
     if not (root / ".git").exists():
         for entry in root.iterdir():
             if entry.is_dir() and entry.name not in {".git", ".build", ".cache", "__pycache__", "node_modules", "Pods", ".pytest_cache"} and not entry.name.startswith("build"):

@@ -66,13 +66,11 @@ def workflow_identity(root, platform, arch=None):
             rows = macos_matrix("full")
         if not isinstance(rows, list):
             raise ValueError("Unknown native cache matrix source")
-        # Test shards of one architecture build the same dependencies and share one key.
         selected = {json.dumps({name: value for name, value in row.items() if name != "suite"}, sort_keys=True)
                     for row in rows if row.get("arch") == arch}
         if len(selected) != 1:
             raise ValueError(f"Native cache matrix row is missing or ambiguous: {platform}/{arch}")
         matrix["include"] = [json.loads(row) for row in selected]
-    # Keep the complete consumer job and shared build defaults, not unrelated jobs.
     inputs = {"job": job, "env": workflow.get("env", {}), "defaults": workflow.get("defaults", {})}
     return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
 
@@ -83,9 +81,6 @@ def cache_key(platform, arch, inputs, environment):
     return f"native-deps-v1-{platform}-{arch}-{digest}"
 
 
-# configure 期下载的归档集合(URL+SHA256)只随 pin 变化；独立于 toolchain 精确键,
-# 让 actions/cache 的 key 在 ci.yml/工具链抖动时保持命中。cmake pin 成对提取,
-# 缺对即报错——键不得静默缩水。hdr-codec-dependencies.json 是 hdr 归档的 pin 源。
 ARCHIVE_PIN_FILES = ("lutools/cmake/dng-sdk.cmake", "lutools/cmake/tiff-dependencies.cmake",
                      "lutools/cmake/denoise-dependencies.cmake")
 ARCHIVE_MANIFEST_FILES = ("lutools/cmake/hdr-codec-dependencies.json",)

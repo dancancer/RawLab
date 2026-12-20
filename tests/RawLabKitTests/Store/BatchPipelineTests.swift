@@ -169,7 +169,6 @@ final class BatchPipelineTests: XCTestCase {
             XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
         }
 
-        // Mid-queue cancellation: clean temp files and deterministic journal recovery
         let cancelInputs = try makeInputFiles(count: 6)
         let cancelOutDir = temporaryRoot.appendingPathComponent("mac-cancel-out", isDirectory: true)
         try FileManager.default.createDirectory(at: cancelOutDir, withIntermediateDirectories: true)
@@ -222,7 +221,6 @@ final class BatchPipelineTests: XCTestCase {
         for y in 0..<height {
             for x in 0..<width {
                 let o = y * stride + x * 4
-                // BGRA layout: B, G, R, A
                 base[o + 0] = UInt8(30 + x)
                 base[o + 1] = UInt8(60 + y)
                 base[o + 2] = UInt8(200 + x)
@@ -235,7 +233,6 @@ final class BatchPipelineTests: XCTestCase {
         XCTAssertEqual(cgImage.width, width)
         XCTAssertEqual(cgImage.height, height)
         let data = try XCTUnwrap(cgImage.dataProvider?.data as Data?)
-        // Output CGImage is RGBA8: verify pixel (2, 1) -> R=202, G=61, B=32, A=255
         let outOffset = (1 * width + 2) * 4
         XCTAssertEqual(data[outOffset + 0], 202)
         XCTAssertEqual(data[outOffset + 1], 61)

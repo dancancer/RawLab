@@ -70,7 +70,6 @@ def _make_model_tree(root: Path) -> dict:
         },
     }
     (root / "manifest.json").write_text(json.dumps(manifest, separators=(",", ":")) + "\n", encoding="utf-8")
-    # A known source-only test tensor is accepted as input but is not packaged.
     (root / "raw-b.f32").write_bytes(b"synthetic tensor")
     return manifest
 
@@ -196,7 +195,6 @@ class PackageAIModelsTests(unittest.TestCase):
                 ), *PACKAGE.LICENSE_FILES}
                 self.assertEqual(files, expected)
                 self.assertFalse((tree / "raw.mlmodelc/empty").exists())
-                # Protocol field types and unknown graph keys are core semantics, not packer decisions.
                 self.assertIs(json.loads((tree / "manifest.json").read_text())["format_version"], True)
                 self.assertIn("extra_uninterpreted_field", json.loads((tree / "manifest.json").read_text())["graphs"])
 
@@ -395,7 +393,6 @@ pkg.create_model_archive(pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]))
         PACKAGE.validate_model_tree(windows_tree, "windows-x64")
         with self.assertRaisesRegex(ValueError, "macos-arm64 package is missing Core ML model"):
             PACKAGE.validate_model_tree(windows_tree, "macos-arm64")
-        # 已裁成 Windows 形态的目录不能再当作 Mac 包的来源。
         with self.assertRaisesRegex(ValueError, "macos-arm64 package is missing Core ML model"):
             PACKAGE.prepare_model_tree(windows_tree, "macos-arm64", self.root / "mac-from-windows")
 

@@ -71,7 +71,6 @@ final class PhotoPreviewPlanTests: XCTestCase {
         XCTAssertEqual(evaluated.requirements.count, 2)
         XCTAssertTrue(try PhotoPreviewPlan.areResourcesCurrent(evaluated.requirements, digestCache: digestCache))
 
-        // Tampering the HDR look file must fail closed with CocoaError(.fileNoSuchFile).
         try Data("tampered".utf8).write(to: lookURL)
         XCTAssertThrowsError(try PhotoPreviewPlan.evaluateResources(specs, includeFileIdentity: false, digestCache: digestCache)) { error in
             XCTAssertEqual((error as? CocoaError)?.code, .fileNoSuchFile)
@@ -160,7 +159,6 @@ final class PhotoPreviewPlanTests: XCTestCase {
         XCTAssertNil(second.cgImage)
         XCTAssertEqual(second.data, first.data)
 
-        // Becoming stale mid-render must throw AdjustmentCommitError.expired without overwriting cache.
         current = false
         let staleKey = PhotoPreviewCacheKey(identity: Data("id2".utf8), adjustments: Data("adj2".utf8), edge: 128)
         XCTAssertThrowsError(try EditedPhotoPreviewCoordinator.loadOrRenderThumbnail(

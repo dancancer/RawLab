@@ -1,39 +1,16 @@
 #!/bin/bash
-# Owner step on the Mac mini for RawLab's local JIT runners (docs/process/ci.md, "Local runner
-# pools"). Build the archive from the commit to install, from a checkout you trust:
-#
 #   git archive --format=tar -o ~/rawlab-jit-mini.tar <commit> scripts/ci/jit_launcher.py \
 #     scripts/ci/runner_job_guard.py scripts/ci/jit/job-started.sh \
 #     scripts/ci/jit/com.rawlab.jit-launcher.plist scripts/ci/jit/install-mini-owner.sh
 #
-# keep it in your own home folder (the CI account must not be able to write it or any folder above
-# it), and run this script from that same archive, as an admin, once per launcher update:
-#
 #   tar -xOf ~/rawlab-jit-mini.tar scripts/ci/jit/install-mini-owner.sh | \
 #     sudo bash -s -- --commit <40-hex commit> --archive ~/rawlab-jit-mini.tar
-#
-# The script refuses a symlinked archive and one that the CI account could replace (the file or any
-# folder above it), copies it into a fresh root-owned folder and reads only that copy from then on.
-# It prints the SHA-256 of every file, to compare with `git show <commit>:<path> | shasum -a 256` on
-# a checkout you trust.
-# It checks that the archive was made from that commit (git archive records the commit id),
-# installs the launcher, the job-started guard and its wrapper root-owned in
-# /usr/local/libexec/rawlab-jit, links shell/bash there to /bin/bash and shell/tar to /usr/bin/tar
-# (the launcher puts that folder first on every runner's PATH, so neither the hook nor the runner
-# unpacking the job's actions runs a bash or tar the CI account planted further down PATH), and the
-# LaunchAgent root-owned in /Library/LaunchAgents (the CI
-# account can read and run them but not change them), verifies every installed file against the
-# archive by SHA-256 and that the CI account cannot write it, then (re)loads the agent in the CI
-# account's login session. Every action is printed; running it again is harmless.
-# --dry-run checks the archive and prints the plan without changing anything (no sudo needed).
 set -euo pipefail
 umask 022
 
 ACCOUNT=rawlab-ci
 LIBEXEC=/usr/local/libexec/rawlab-jit
 SHELL_DIR=$LIBEXEC/shell
-# root-owned links in SHELL_DIR: name and target. The launcher refuses to start a runner unless the
-# runner's PATH resolves each name to its link here (jit_launcher.py POSIX_RUNNER_TOOLS).
 SHIMS="bash /bin/bash
 tar /usr/bin/tar"
 AGENT=/Library/LaunchAgents/com.rawlab.jit-launcher.plist
@@ -41,7 +18,6 @@ LABEL=com.rawlab.jit-launcher
 LAUNCHCTL=/bin/launchctl
 CONFIG=/Volumes/RawLabCI/jit/launcher.json
 PYTHON=/Library/Developer/CommandLineTools/usr/bin/python3
-# archive member -> installed path and mode
 FILES="scripts/ci/jit_launcher.py $LIBEXEC/jit_launcher.py 644
 scripts/ci/runner_job_guard.py $LIBEXEC/runner_job_guard.py 644
 scripts/ci/jit/job-started.sh $LIBEXEC/job-started.sh 755
@@ -134,11 +110,8 @@ done
 [ ! -L "$archive" ] || die "--archive $archive is a symbolic link; pass the archive itself"
 [ -f "$archive" ] || die "--archive $archive is not a file"
 if [ "$dry_run" = 0 ] && [ "$(id -u)" != 0 ]; then die "run it with sudo"; fi
-# Read through the resolved path only, so no link on the way can be changed after the checks below.
 archive_real="$("$PYTHON" -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$archive")"
 [ -f "$archive_real" ] && [ ! -L "$archive_real" ] || die "$archive_real is not a regular file"
-# The commit id inside an archive is only a label: build the archive yourself and keep it where the
-# CI account cannot replace it, neither the file nor any folder above it.
 if [ "$dry_run" = 0 ] && id "$ACCOUNT" >/dev/null 2>&1; then
   path="$archive_real"
   while :; do
@@ -152,11 +125,9 @@ fi
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
-# From here on only this copy is read: what is verified is what gets installed.
 copy="$stage/archive.tar"
 say "== archive $archive_real (copied to $copy)"
 /bin/cp "$archive_real" "$copy"
-# Unpack only the listed members, by name, after checking the commit the archive was made from.
 printf '%s\n' "$FILES" | "$PYTHON" -I -c '
 import hashlib, os, sys, tarfile
 archive, commit, stage = sys.argv[1:4]
@@ -214,8 +185,6 @@ while read -r tool target; do
     continue
   fi
   if [ "$state" = changed ]; then
-    # Replaced by a rename, never removed first: while the link is missing, the runner would take
-    # the next one on its PATH, from a folder the CI account owns.
     "$PYTHON" -I -c 'import os, sys
 link, target = sys.argv[1], sys.argv[2]
 new = link + ".new"

@@ -36,12 +36,10 @@ final class RecipeStrengthTransferTests: XCTestCase {
         return settings
     }
 
-    // 渲染请求里是 Float；粘贴前后必须是同一个 Float，不留容差。
     private func assertSameRenderFloat(_ actual: Double, _ expected: Double, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(Float(actual), Float(expected), message, file: file, line: line)
     }
 
-    // Defect A: Mac recipe copy/paste (.standard, .all, .modified) at strengths not exactly representable as Float.
     func testMacRecipeFullAndModifiedCopyPasteAcrossNonFloatExactStrengths() throws {
         let recipe = try XCTUnwrap(MasterRecipe.recipe(for: recipeID))
         let strengths = [0.0, 0.01, 0.1, 0.3, 0.351, 0.7, 0.8, 1.3, 1.99, 2.0]
@@ -75,12 +73,10 @@ final class RecipeStrengthTransferTests: XCTestCase {
                     assertSameRenderFloat(actualEffective[field]!, expectedEffective[field]!, "scope \(scope) field \(field.rawValue) at \(strength)")
                 }
 
-                // Same-photo paste remains a no-op and does not rewrite the photo's stored Double strength.
                 let samePhoto = try MacAdjustmentTransfer.prepare(payload: payload, target: macState(source), context: macContext)
                 XCTAssertEqual(samePhoto, macState(source), "same-photo no-op at \(strength)")
             }
 
-            // .modified with custom WB materializes modified recipe fields as an independent LUT while preserving rendered effect.
             var modifiedSource = source
             modifiedSource.whiteBalanceMode = .custom
             modifiedSource.temperature = 5600
@@ -93,7 +89,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
             assertSameRenderFloat(modifiedActual, modifiedExpected, "modified exposure at \(strength)")
         }
 
-        // Independent (non-recipe) look on Mac still preserves exact Double strength.
         var independentSource = Adjustments()
         independentSource.strength = 0.7
         let independentPayload = try MacAdjustmentTransfer.capture(scope: .custom([.strength]), snapshot: macState(independentSource), context: macContext)
@@ -103,7 +98,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
         XCTAssertEqual(pastedIndependent.settings.strength, 0.7)
     }
 
-    // Defect B: Single recipe-scaled field copy/paste across strength pairs on BOTH Mac and iOS wrappers.
     func testSingleRecipeFieldGridPreservesEffectOnMacAndIOS() throws {
         let recipe = try XCTUnwrap(MasterRecipe.recipe(for: recipeID))
         let strengths = [0.1, 0.3, 0.5, 0.7, 0.9, 1.1, 1.8]
@@ -121,12 +115,10 @@ final class RecipeStrengthTransferTests: XCTestCase {
                     target.strength = s2
                     target.exposure = 0
 
-                    // 期望值按 Windows 的算法独立算出：全程 Double，到渲染请求才转 Float。
                     let expectedEffective = e * s1
                     let requiredLogical = expectedEffective / s2
                     let inRange = AdjustmentParameter.exposure.spec.range.contains(requiredLogical)
 
-                    // Mac wrapper
                     let macPayload = try MacAdjustmentTransfer.capture(scope: .custom([.exposure]), snapshot: macState(source), context: macContext)
                     if inRange {
                         let pasted = try MacAdjustmentTransfer.prepare(payload: macPayload, target: macState(target), context: macContext).settings
@@ -139,7 +131,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
                         }
                     }
 
-                    // iOS wrapper
                     let iosPayload = try IOSAdjustmentTransfer.capture(scope: .custom([.exposure]), snapshot: PhotoEditState(settings: source), context: iosContext)
                     if inRange {
                         let pasted = try IOSAdjustmentTransfer.prepare(payload: iosPayload, target: PhotoEditState(settings: target), context: iosContext).settings
@@ -156,7 +147,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
         }
     }
 
-    // Covers the other recipe-scaled fields (pairs that were wrongly rejected before the fix) and genuine rejections.
     func testOtherRecipeScaledFieldsAndGenuineUnrepresentableRejections() throws {
         let recipe = try XCTUnwrap(MasterRecipe.recipe(for: recipeID))
 
@@ -169,7 +159,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
         }
 
         let cases: [CaseSpec] = [
-            // Pairs rejected before the fix: Mac mixed Float/Double scaling, and Float-narrowed scaling on iOS
             .init(field: .exposure, s1: 0.9, s2: 1.1, apply: { $0.exposure = 0.75 }, reset: { $0.exposure = 0 }),
             .init(field: .exposure, s1: 1.8, s2: 1.1, apply: { $0.exposure = 0.75 }, reset: { $0.exposure = 0 }),
             .init(field: .contrast, s1: 0.3, s2: 1.6, apply: { $0.contrast = 0.9 }, reset: { $0.contrast = 1 }),
@@ -221,8 +210,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
             }
         }
 
-        // Genuinely unrepresentable cases MUST still be rejected on both platforms:
-        // 1) Zero target strength with a non-neutral value (including tiny values well above 1e-12).
         for e in [0.4, 1e-5] {
             var source = makeRecipeSettings(recipe, strength: 0.7)
             source.exposure = e
@@ -240,7 +227,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
             }
         }
 
-        // 2) Out-of-range HSL inversion (30 * 0.4 / 0.1 = 120 > 100).
         var hslSource = makeRecipeSettings(recipe, strength: 0.4)
         hslSource.setHSL(.hue, channel: 0, value: 30)
         var hslTarget = hslSource
@@ -256,7 +242,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
         }
     }
 
-    // Cross-client Windows-style Double strength payload pasted onto both Mac and iOS.
     func testDoubleStrengthDesktopPayloadPastesCleanlyOnMacAndIOS() throws {
         let recipe = try XCTUnwrap(MasterRecipe.recipe(for: recipeID))
         for strength in [0.3, 0.7, 1.43] {
@@ -293,7 +278,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
         }
     }
 
-    // Removing a recipe materializes its scaled values; the render request must not move at any one-percent strength.
     func testRemovingRecipeKeepsRenderRequestAtEveryPercentStrength() throws {
         let recipe = try XCTUnwrap(MasterRecipe.recipe(for: recipeID))
         for step in 0...200 {
@@ -321,7 +305,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
     func testGlobalGradingWheelConvertsByRecipeStrengthOnMacAndIOS() throws {
         let recipe = try XCTUnwrap(MasterRecipe.recipe(for: recipeID))
 
-        // (a) Pasting global wheel across different v4 recipe strengths preserves rendered global wheel.
         var source = makeRecipeSettings(recipe, strength: 0.5, version: 4)
         source.gradingSettings.global = ColorGradingWheel(hue: 180, saturation: 40, luminance: 20)
         var target = makeRecipeSettings(recipe, strength: 2.0, version: 4)
@@ -337,7 +320,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
         XCTAssertEqual(iosGlobalPasted.gradingSettings.global, ColorGradingWheel(hue: 180, saturation: 10, luminance: 5))
         XCTAssertEqual(iosGlobalPasted.renderGradingSettings.global, ColorGradingWheel(hue: 180, saturation: 20, luminance: 10))
 
-        // (b) Pasting only recipe strength preserves target's rendered global wheel.
         var strengthSource = Adjustments()
         strengthSource.strength = 2.0
         let macStrengthPayload = try MacAdjustmentTransfer.capture(scope: .custom([.strength]), snapshot: macState(strengthSource), context: macContext)
@@ -352,7 +334,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
         XCTAssertEqual(iosStrengthPasted.gradingSettings.global, ColorGradingWheel(hue: 180, saturation: 10, luminance: 5))
         XCTAssertEqual(iosStrengthPasted.renderGradingSettings.global, ColorGradingWheel(hue: 180, saturation: 20, luminance: 10))
 
-        // (c) Full v4 recipe paste carries the logical global wheel unchanged at strength 0 and clamped strength 2.0.
         var neutralTarget = Adjustments()
         neutralTarget.resolveWhiteBalance(cameraWB)
         for (strength, wheel) in [(0.0, ColorGradingWheel(hue: 180, saturation: 20, luminance: 10)),
@@ -368,7 +349,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
             XCTAssertEqual(iosFullPasted.gradingSettings.global, wheel, "iOS full recipe global wheel at \(strength)")
         }
 
-        // (d) Unrepresentable global wheel requests fail with .unrepresentable("color.grading.global"), matching zone wheels.
         var zeroTarget = makeRecipeSettings(recipe, strength: 0.0, version: 4)
         zeroTarget.gradingSettings.global = ColorGradingWheel()
         var neutralSource = Adjustments()
@@ -382,7 +362,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
             XCTAssertEqual(error as? AdjustmentTransferError, .unrepresentable("color.grading.global"))
         }
 
-        // Strength-only paste to 0 on a target whose only non-neutral scaled edit is the global wheel is also unrepresentable.
         var globalOnlyTarget = Adjustments()
         globalOnlyTarget.resolveWhiteBalance(cameraWB)
         globalOnlyTarget.setTransferRecipe(recipe.id, settingsVersion: 4)
@@ -400,7 +379,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
             XCTAssertEqual(error as? AdjustmentTransferError, .unrepresentable("color.grading.global"))
         }
 
-        // Out-of-range inversion (neutral sat 60 onto v4 strength 0.5 requires 120 > 100).
         var highSatSource = Adjustments()
         highSatSource.gradingSettings.global = ColorGradingWheel(hue: 180, saturation: 60, luminance: 0)
         var halfTarget = makeRecipeSettings(recipe, strength: 0.5, version: 4)
@@ -453,7 +431,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
         XCTAssertEqual(iosAfterWB, AdjustmentTransfer.ResolvedWB(camera: false, temperature: 5200.0, tint: 13.0))
         XCTAssertEqual(iosAfterWB, iosBeforeWB)
 
-        // Round-tripping strength back to 0.5 restores the exact original WB fields.
         var strengthHalf = Adjustments()
         strengthHalf.strength = 0.5
         let macBack = try MacAdjustmentTransfer.prepare(
@@ -474,7 +451,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
         XCTAssertEqual(iosBack.temperature, 6500.0)
         XCTAssertEqual(iosBack.tint, 10.0)
 
-        // Explicit fixed temperature matching camera temperature stays fixed (does not flip back to camera).
         var macFixedTarget = macTarget
         macFixedTarget.whiteBalanceMode = .custom
         macFixedTarget.temperature = 5200.0
@@ -491,7 +467,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
         XCTAssertEqual(iosFixedPasted.temperature, 5200.0)
         XCTAssertEqual(iosFixedPasted.tint, 5.0)
 
-        // Removing the recipe via neutral look still converts recipe tint to fixed temperature WB.
         let neutralLookPayload = try MacAdjustmentTransfer.capture(scope: .custom([.look]), snapshot: macState(Adjustments()), context: macContext)
         let macDetached = try MacAdjustmentTransfer.prepare(payload: neutralLookPayload, target: macState(macTarget), context: macContext).settings
         XCTAssertEqual(macDetached.whiteBalanceMode, .custom)
@@ -508,8 +483,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
     func testGradingWheelAndCurveEndpointOvershootOnMacAndIOS() throws {
         let recipe = try XCTUnwrap(MasterRecipe.recipe(for: recipeID))
 
-        // 1) Same-strength 0.69 -> 0.69: 69.0 / 0.69 = 100.00000000000001 in Double.
-        //    Must clamp candidate to 100 and accept when exact scaled rendering matches 69.
         var source69 = makeRecipeSettings(recipe, strength: 0.69, version: 4)
         source69.gradingSettings.global = ColorGradingWheel(hue: 180, saturation: 100, luminance: 0)
         source69.gradingSettings.shadows = ColorGradingWheel(hue: 180, saturation: 100, luminance: -100)
@@ -540,7 +513,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
             XCTAssertEqual(iosRendered, expectedRendered, "iOS \(field.rawValue) 0.69->0.69 rendered")
         }
 
-        // 2) No-recipe -> 0.69 ({180, 69, 0} onto 0.69) and strength-only 1.0 -> 0.69 preserving unselected global wheel.
         var neutral69 = Adjustments()
         neutral69.gradingSettings.global = ColorGradingWheel(hue: 180, saturation: 69, luminance: 0)
         let macNoRecipe = try MacAdjustmentTransfer.prepare(
@@ -581,7 +553,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
         assertSameRenderFloat(iosStrengthDrop.renderGradingSettings.global.saturation, 69, "iOS strength drop rendered sat")
         assertSameRenderFloat(iosStrengthDrop.renderGradingSettings.global.luminance, 0, "iOS strength drop rendered lum")
 
-        // 3) Guard: genuinely out-of-range 60 at strength 0.5 (quotient 120) must still be rejected.
         var outOfRangeWheel = Adjustments()
         outOfRangeWheel.gradingSettings.global = ColorGradingWheel(hue: 180, saturation: 60, luminance: 0)
         outOfRangeWheel.gradingSettings.shadows = ColorGradingWheel(hue: 180, saturation: 60, luminance: 0)
@@ -599,8 +570,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
             }
         }
 
-        // 4) Identical quotient-overshoot pattern in parametric curve (0.69 -> 0.69, highlights = 100, shadows = -100)
-        //    and custom tone curve (0.002 -> 0.002, interior point (0.5, 1.0)).
         var paramSource = makeRecipeSettings(recipe, strength: 0.69, version: 4)
         paramSource.curveSettings.parametric = ToneCurveParametric(highlights: 100, lights: 0, darks: 0, shadows: -100)
         var paramTarget = makeRecipeSettings(recipe, strength: 0.69, version: 4)
@@ -713,7 +682,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
             assertSameRenderFloat(iosRendered, item.renderedLiteral, "iOS rendered \(item.field.rawValue) at \(item.strength)")
         }
 
-        // Relative tint = 150 at 0.001 -> 0.001 with as-shot (5200, 8): rendered tint = 8.15.
         var tintSource = makeRecipeSettings(recipe, strength: 0.001, version: 4)
         tintSource.tint = 150.0
         var tintTarget = makeRecipeSettings(recipe, strength: 0.001, version: 4)
@@ -768,7 +736,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
             )
         }
 
-        // Relative tint midpoint tie: cam=-24, tint=150, f32(0.139) -> 0.139.
         let tintIosCtx = IOSAdjustmentTransferContext(
             identifier: "tint.ARW",
             isRaw: true,
@@ -798,7 +765,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
         let iosTint = try IOSAdjustmentTransfer.prepare(payload: tintPayload, target: PhotoEditState(settings: tintTarget), context: tintIosCtx).settings
         assertSameRenderFloat(AdjustmentTransfer.renderWB(iosTint, context: tintIosCtx.withIOSCapabilities()).tint, expectedTint, "iOS rendered tint 0.139")
 
-        // Boundary guard: 9% f32(0.09) > 0.09 yields Float32 render strictly above f32(5.0 * 0.09).
         let outOfRangePayload = try AdjustmentTransferPayload(
             source: .init(
                 identifier: "android-9.ARW",
@@ -825,7 +791,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
     func testOutOfRangeRequestsPreserveExactRejectionDetailStringsOnMacAndIOS() throws {
         let recipe = try XCTUnwrap(MasterRecipe.recipe(for: recipeID))
 
-        // Guards: genuinely out-of-range requests per family stay rejected with today's exact detail string.
         struct GuardCase {
             let field: AdjustmentTransferField
             let detail: String
@@ -860,7 +825,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
     func testV5WhiteBoxRecipeFieldsAndSelectiveColorTransferOnMacAndIOS() throws {
         let recipe = try XCTUnwrap(MasterRecipe.recipe(for: recipeID))
 
-        // 1. v5 scaled scalars (texture, calibration, halation/bloom/grain amount) and selectiveColor convert across strengths
         var source = makeRecipeSettings(recipe, strength: 0.5, version: 5)
         source.texture = -20
         source.cameraCalibration = CameraCalibrationSettings(shadowTint: 10, redHue: 16, redSaturation: -12, greenHue: 8, greenSaturation: 14, blueHue: -20, blueSaturation: 18)
@@ -901,7 +865,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
         XCTAssertEqual(iosPasted.effectSettings.grainAmount, 7)
         XCTAssertEqual(iosPasted.effectSettings.vignetteAmount, -15)
 
-        // 2. Non-zero selectiveColor pasted onto v5 target at strength=0 fails as unrepresentable
         var zeroTarget = makeRecipeSettings(recipe, strength: 0.0, version: 5)
         zeroTarget.selectiveColor = nil
         let macSel = try MacAdjustmentTransfer.capture(scope: .custom([.selectiveColor]), snapshot: macState(source), context: macContext)
@@ -913,7 +876,6 @@ final class RecipeStrengthTransferTests: XCTestCase {
             XCTAssertEqual(err as? AdjustmentTransferError, .unrepresentable("color.selective_color"))
         }
 
-        // 3. Full v5 paste preserves recipe identity & all v5 logical controls; partial look downgrades to neutral
         var neutralTarget = Adjustments()
         neutralTarget.resolveWhiteBalance(cameraWB)
         let macFull = try MacAdjustmentTransfer.capture(scope: .all, snapshot: macState(source), context: macContext)

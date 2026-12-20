@@ -1,8 +1,6 @@
 import Foundation
 import RawLabKit
 
-/// Shared/fixtures/hdr-display-goldens-v1.json 中的一组 Metal 对照金标。
-/// lutools/tests/hdr_display_mapping_tests.cpp 按位核对同一文件，金标只在该文件维护。
 struct HDRDisplayGoldenSet {
     struct Case {
         let parameters: HDRDisplayParameters

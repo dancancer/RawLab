@@ -82,7 +82,6 @@ class FakeAPI:
         self.deleted.append(runner_id)
 
     def generate_jitconfig(self, payload):
-        # The request schema the 2026-11-14 probe pinned; anything else is a contract change.
         assert set(payload) == {"name", "runner_group_id", "labels", "work_folder"}, payload
         assert payload["runner_group_id"] == 1 and isinstance(payload["labels"], list) and len(payload["labels"]) == 1
         self.posts.append(payload)
@@ -155,8 +154,6 @@ class PlanTests(unittest.TestCase):
                 self.assertEqual(len(plan.dispatch), wanted)
 
     def test_a_run_of_hosted_jobs_only_is_neither_served_nor_a_reason_to_pause(self):
-        # A development push that reuses a tested tree (affected_platforms mode "reuse") runs only
-        # hosted jobs: selection, contracts, CI result; a pull_request run adds the tested-tree upload.
         reused = run(run_id=RUN - 1, created="2026-12-18T00:59:00Z")
         hosted = [job(["ubuntu-24.04"], status=status, job_id=index)
                   for index, status in enumerate(("completed", "in_progress", "queued", "waiting"), start=11)]
@@ -164,7 +161,6 @@ class PlanTests(unittest.TestCase):
             with self.subTest(pool=name):
                 alone = self.plan([reused], {RUN - 1: hosted}, pool=pool, name=name)
                 self.assertEqual((alone.dispatch, alone.delete, alone.notes), ([], [], []))
-                # It neither pauses the pool nor blocks a routed run queued after it.
                 both = self.plan([reused, run()], {RUN - 1: hosted, RUN: [job([label], job_id=1)]}, pool=pool, name=name)
                 self.assertEqual([(item.run["id"], item.label) for item in both.dispatch], [(RUN, label)])
                 self.assertEqual(both.notes, [])
@@ -179,7 +175,6 @@ class PlanTests(unittest.TestCase):
         plan = self.plan([run(), fork], {RUN: [job([APPLE])], FORK: [job([APPLE], job_id=2)]})
         self.assertEqual(plan.dispatch, [])
         self.assertTrue(any("blocked" in note for note in plan.notes), plan.notes)
-        # The same request from another trusted run blocks too: only a run's own label is served.
         other = run(run_id=RUN + 1)
         plan = self.plan([run(), other], {RUN: [job([APPLE])], RUN + 1: [job([APPLE], job_id=3)]})
         self.assertEqual(plan.dispatch, [])
@@ -197,13 +192,11 @@ class PlanTests(unittest.TestCase):
                 self.assertEqual(not windows.dispatch, windows_paused)
 
     def test_an_untrusted_job_without_labels_pauses_the_pool(self):
-        # `runs-on: {group: ...}` lists no labels, so nothing tells which runners it could take.
         fork = run(run_id=FORK, event="pull_request", head="contributor/RawLab")
         jobs = {RUN: [job([APPLE])], FORK: [job([], job_id=2)]}
         plan = self.plan([run(), fork], jobs)
         self.assertEqual(plan.dispatch, [])
         self.assertTrue(any("lists no labels" in note for note in plan.notes), plan.notes)
-        # A trusted run's job whose labels are not known yet is not foreign.
         jobs = {RUN: [job([APPLE]), job([], job_id=3)]}
         self.assertEqual(len(self.plan([run()], jobs).dispatch), 1)
 
@@ -232,13 +225,9 @@ class PlanTests(unittest.TestCase):
         self.assertEqual((plan.dispatch, plan.delete), ([], []))
         plan = self.plan([run()], {RUN: [job([APPLE])]}, runners=[idle], now=1000 + 900, first_seen=first_seen)
         self.assertEqual(self.deleted(plan), [(8, "idle for 900 s")])
-        # The deleted registration's slot is free again; the launcher holds the new runner until
-        # the old one has exited.
         self.assertEqual([(item.host, item.slot) for item in plan.dispatch], [("mini", 1)])
 
     def test_an_idle_registration_without_a_queued_job_is_deleted_after_the_grace(self):
-        # A trusted run cancelled after its runner registered: nothing may be left listening on
-        # rawlab-apple-<run> (or on the generic labels) for a foreign job to take.
         idle, first_seen, unclaimed = registration(), {}, {}
         for now, deleted in ((1000, []), (1000 + dispatch.UNCLAIMED_GRACE - 1, []),
                              (1000 + dispatch.UNCLAIMED_GRACE, [(8, f"no queued job left for {APPLE}")])):
@@ -249,8 +238,6 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(unclaimed, {})
 
     def test_a_registration_whose_run_has_finished_is_deleted_at_once(self):
-        # Review L-4: a completed or cancelled run is no longer listed among the active runs; its
-        # job will not come back, so its registration goes without waiting out the grace.
         idle = registration()
         other = run(run_id=RUN + 1)
         for runs, jobs in (([], {}), ([other], {RUN + 1: [job([f"rawlab-apple-{RUN + 1}"])]})):
@@ -260,12 +247,9 @@ class PlanTests(unittest.TestCase):
                                  unclaimed=unclaimed, finished={RUN})
                 self.assertEqual(self.deleted(plan), [(8, f"run {RUN} is no longer queued or running")])
                 self.assertEqual(unclaimed, {})
-                # Round-3 review hint 6: missing from the run lists alone may be list lag (the run
-                # just started this runner's job). The registration stays, and keeps its slot.
                 plan = self.plan(runs, jobs, runners=[idle], now=1000, first_seen={idle["name"]: 1000})
                 self.assertEqual(plan.delete, [])
                 self.assertNotIn(("mini", 1), [(item.host, item.slot) for item in plan.dispatch])
-                # It still goes after idle_timeout.
                 plan = self.plan(runs, jobs, runners=[idle], now=1000 + 900, first_seen={idle["name"]: 1000})
                 self.assertEqual(self.deleted(plan), [(8, "idle for 900 s")])
 
@@ -275,7 +259,7 @@ class PlanTests(unittest.TestCase):
         jobs = {RUN: [job([APPLE])]}
         plan = self.plan([run()], jobs, runners=[newer, older], now=1000, first_seen=first_seen, unclaimed=unclaimed)
         self.assertEqual(plan.delete, [])
-        self.assertEqual(set(unclaimed), {newer["name"]})  # one job, two runners: the newer one is surplus
+        self.assertEqual(set(unclaimed), {newer["name"]})
         plan = self.plan([run()], jobs, runners=[newer, older], now=1000 + dispatch.UNCLAIMED_GRACE,
                          first_seen=first_seen, unclaimed=unclaimed)
         self.assertEqual(self.deleted(plan), [(9, f"no queued job left for {APPLE}")])
@@ -305,7 +289,6 @@ class PlanTests(unittest.TestCase):
         busy = registration(busy=True, runner_id=9)
         plan = self.plan([run()], {}, runners=[busy], now=10 ** 9, first_seen={busy["name"]: 0})
         self.assertEqual(plan.delete, [])
-        # The runner list may lag behind the job list: a runner named by an in-progress job is busy.
         idle = registration()
         jobs = {RUN: [job([APPLE], status="in_progress", runner_name=idle["name"])]}
         fork = run(run_id=FORK, event="pull_request", head="contributor/RawLab")
@@ -395,7 +378,6 @@ class QueuePassTests(unittest.TestCase):
         delivery, state = FakeDelivery(), {}
         dispatch.queue_pass(api, self.CONFIG, {("apple", "mini"): delivery}, state, print, 1000.0)
         self.assertEqual([post["labels"] for post in api.posts], [[APPLE], [APPLE]])
-        # The next pass sees the registrations as pending supply even before GitHub lists them.
         dispatch.queue_pass(api, self.CONFIG, {("apple", "mini"): delivery}, state, print, 1010.0)
         self.assertEqual(len(api.posts), 2)
         self.assertEqual(len(delivery.documents), 2)
@@ -425,7 +407,6 @@ class QueuePassTests(unittest.TestCase):
         self.assertEqual(state["pending"], {})
 
     def test_a_run_missing_from_the_lists_is_confirmed_before_its_registration_goes(self):
-        # Round-3 review hint 6: the five run lists can lag; GET /actions/runs/{id} decides.
         idle = registration()
         for status, deleted in (("in_progress", []), ("queued", []), ("completed", [8]),
                                 (urllib.error.HTTPError("u", 404, "Not Found", None, None), [8]),
@@ -439,7 +420,6 @@ class QueuePassTests(unittest.TestCase):
                 self.assertEqual(api.status_reads, [RUN])
                 if isinstance(status, Exception) and deleted == []:
                     self.assertTrue(any(line.startswith(f"ERROR could not read run {RUN}") for line in logs), logs)
-        # Runs in the lists, busy registrations and other pools' registrations cost no lookup.
         busy = registration(busy=True, runner_id=9, slot=2, suffix="fedcba")
         api = FakeAPI(runs=[run()], jobs={RUN: [job([APPLE])]}, runners=[idle, busy,
                                                                          dict(registration(run_id=RUN + 7), busy=True)])
@@ -454,7 +434,7 @@ class QueuePassTests(unittest.TestCase):
         self.assertEqual(state["backoff"], {("apple", "mini"): (1000.0 + dispatch.HOST_BACKOFF, dispatch.HOST_BACKOFF)})
         self.assertTrue(logs[-1].startswith("ERROR "), logs)
         dispatch.queue_pass(api, self.CONFIG, deliveries, state, logs.append, 1030.0)
-        self.assertEqual(len(api.posts), 1)  # backing off: no registration spent
+        self.assertEqual(len(api.posts), 1)
         dispatch.queue_pass(api, self.CONFIG, deliveries, state, logs.append, 1000.0 + dispatch.HOST_BACKOFF)
         self.assertEqual(len(api.posts), 2)
         self.assertEqual(state["backoff"][("apple", "mini")][1], 2 * dispatch.HOST_BACKOFF)
@@ -564,7 +544,7 @@ class TokenAndConfigTests(unittest.TestCase):
             api.delete_runner(5)
         finally:
             dispatch.urllib.request.urlopen = original
-        self.assertEqual(api.last_status, 204)  # what --probe-jit-config prints
+        self.assertEqual(api.last_status, 204)
         self.assertEqual(seen[0].unredirected_hdrs.get("Authorization"), "Bearer secret-value")
         self.assertNotIn("Authorization", seen[0].headers)
 
@@ -598,7 +578,7 @@ class TokenAndConfigTests(unittest.TestCase):
         def missing(method, path, payload):
             raise urllib.error.HTTPError(path, 404, "Not Found", {}, io.BytesIO(b""))
 
-        dispatch.ActionsAPI("t", request=missing).delete_runner(5)  # already gone is fine
+        dispatch.ActionsAPI("t", request=missing).delete_runner(5)
 
     def test_example_and_invalid_configurations(self):
         config = dispatch.load_config(str(ROOT / "scripts/ci/jit/dispatcher.example.json"))
@@ -736,7 +716,6 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(payload, {"name": "rawlab-probe-apple-0a1b2c3d", "runner_group_id": 1,
                                    "labels": ["rawlab-probe-0a1b2c3d"],
                                    "work_folder": "/Volumes/RawLabCI/work-mini/slot1"})
-        # No workflow asks for the label, and queue passes neither serve nor delete the registration.
         self.assertIsNone(dispatch.LOCAL_LABEL.match(payload["labels"][0]))
         self.assertIsNone(dispatch.parse_runner_name(payload["name"]))
         for line in ("generate-jitconfig: HTTP 201",
@@ -786,7 +765,6 @@ class ProbeTests(unittest.TestCase):
     def test_the_probe_uses_the_launcher_installed_next_to_it_and_registers_nothing_without_it(self):
         self.assertEqual(Path(dispatch._launcher_module().__file__).resolve(),
                          Path(dispatch.__file__).resolve().parent / "jit_launcher.py")
-        # The container gets it next to the dispatcher, root-owned like the dispatcher.
         installer = (ROOT / "scripts/ci/jit/install-lxc-dispatcher.sh").read_text()
         self.assertIn("\nscripts/ci/jit_launcher.py $LIBEXEC/jit_launcher.py 644\n", installer)
         self.assertIn("\nLIBEXEC=/usr/local/libexec/rawlab-jit\n", installer)
@@ -803,7 +781,7 @@ class ProbeTests(unittest.TestCase):
             token.chmod(0o600)
             config = Path(directory, "dispatcher.json")
             config.write_text(json.dumps({"repository": REPO, "token_file": str(token),
-                                          "pools": {"apple": apple_pool()}}))  # its ssh files do not exist
+                                          "pools": {"apple": apple_pool()}}))
             api = ProbeAPI()
             made = []
 
@@ -849,7 +827,6 @@ class ServiceFileTests(unittest.TestCase):
         self.assertFalse([key for key in environment if dispatch_env_secret(key)])
 
     def test_the_dispatcher_runs_sandboxed_as_its_own_account(self):
-        # Phase 1: a container that never runs CI; the old LaunchDaemon on the Mac mini is gone.
         self.assertFalse((self.JIT / "com.rawlab.jit-dispatcher.plist").exists())
         unit, lines = self.unit("rawlab-jit-dispatcher.service")
         self.assertEqual(unit["User"], "rawlab-jit")
@@ -857,7 +834,7 @@ class ServiceFileTests(unittest.TestCase):
         for key, value in (("NoNewPrivileges", "yes"), ("ProtectSystem", "strict"), ("ProtectHome", "yes"),
                            ("PrivateTmp", "yes"), ("UMask", "0077"), ("CapabilityBoundingSet", "")):
             self.assertEqual(unit.get(key), value, key)
-        self.assertNotIn("ReadWritePaths", unit)  # state in memory, log in the journal
+        self.assertNotIn("ReadWritePaths", unit)
         self.assertFalse([line for line in lines if line.startswith("Environment=")
                           and (dispatch_env_secret(line) or "HOME=" in line)], lines)
         self.assertNotIn("rawlab-ci", "\n".join(lines))
@@ -872,7 +849,7 @@ class ServiceFileTests(unittest.TestCase):
         # Review L-5: launchd opens these in every login session before the account check, following
         # links on the CI-writable volume; the launcher opens its own log instead.
         self.assertFalse({"StandardOutPath", "StandardErrorPath", "StandardInPath"} & set(agent))
-        self.assertEqual(agent["KeepAlive"], {"SuccessfulExit": False})  # other sessions exit 0 and stay down
+        self.assertEqual(agent["KeepAlive"], {"SuccessfulExit": False})
         launcher_config = json.loads((self.JIT / "launcher-apple.example.json").read_text())
         self.assertEqual(launcher_config["spool"], "/Volumes/RawLabCI/jit/spool")
         unit, _lines = self.unit("rawlab-jit-launcher.service")
@@ -892,14 +869,13 @@ class ServiceFileTests(unittest.TestCase):
             options = line.split(" ssh-ed25519 ")[0]
             self.assertTrue(options.startswith('restrict,from="192.168.88.248",command="'), line)
             self.assertIn("jit_launcher.py receive --config", options)
-        # The Mac mini's forced command pins the same interpreter, launcher and config as the agent.
         self.assertIn(f'command="{self.CLT_PYTHON} -I {self.LIBEXEC}/jit_launcher.py receive --config '
                       f'{self.MINI_CONFIG}" ssh-ed25519 ', lines[0])
         self.assertTrue(lines[0].endswith(" rawlab-jit-deliver-apple"))
         example = json.loads((self.JIT / "dispatcher.example.json").read_text())
         delivery = example["pools"]["apple"]["hosts"][0]["delivery"]
         self.assertEqual((delivery["user"], delivery["host"]), ("rawlab-ci", "192.168.88.179"))
-        self.assertEqual(set(example["pools"]), {"apple"})  # phase 1: the Mac mini only
+        self.assertEqual(set(example["pools"]), {"apple"})
 
 
 class InstallScriptTests(unittest.TestCase):
@@ -942,9 +918,6 @@ class InstallScriptTests(unittest.TestCase):
                 text = (self.JIT / script).read_text()
                 self.assertIn("set -euo pipefail", text)
                 self.assertNotIn("/Users/", text)
-        # The commit id inside an archive is only a label: the owner script runs as root and must not
-        # take an archive the CI account could swap (review T-7: the file or any folder above it),
-        # and reads only its own copy after checking.
         mini = (self.JIT / "install-mini-owner.sh").read_text()
         self.assertIn('  path="$archive_real"\n  while :; do\n'
                       '    if /usr/bin/sudo -u "$ACCOUNT" /bin/test -w "$path"; then', mini)
@@ -1009,7 +982,6 @@ esac
 
     @unittest.skipIf(os.name == "nt", "bash")
     def test_the_agent_is_reloaded_only_after_the_old_one_is_gone_and_must_run(self):
-        # Go-live: a bootstrap right after bootout failed on the mini and left the agent unloaded.
         label, agent = "com.rawlab.jit-launcher", "/Library/LaunchAgents/com.rawlab.jit-launcher.plist"
         recovery = f"launchctl bootstrap gui/$(id -u) {agent}"
         with tempfile.TemporaryDirectory() as directory:
@@ -1017,7 +989,6 @@ esac
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("state = running", result.stdout)
             self.assertEqual([call for call in calls if call.startswith("bootstrap")], [f"bootstrap gui/502 {agent}"])
-            # It waited: the bootstrap comes after the last print that still showed the old service.
             self.assertEqual(calls[:6], [f"bootout gui/502/{label}"] + [f"print gui/502/{label}", "sleep 1"] * 2
                              + [f"print gui/502/{label}"])
         for case, settings in (("no agent loaded before", {"loaded": False}),
@@ -1038,7 +1009,7 @@ esac
             self.assertIn("loaded but not running", result.stderr)
             self.assertIn("state = spawn scheduled", result.stderr)
         mini = (self.JIT / "install-mini-owner.sh").read_text()
-        self.assertIn("\nLAUNCHCTL=/bin/launchctl\n", mini)  # set by the script, not taken from the environment
+        self.assertIn("\nLAUNCHCTL=/bin/launchctl\n", mini)
         self.assertIn('  load_agent "$uid" || exit 1\n', mini)
         self.assertNotIn("/bin/launchctl bootstrap", mini)
 
@@ -1068,7 +1039,6 @@ esac
                 calls = (state / "calls").read_text().splitlines()
                 return res, calls
 
-        # 1. Changing PID on every poll (crash-loop) must fail even though every poll says state = running.
         crash_loop = """
 state="$FAKE_STATE"
 echo "$*" >> "$state/calls"
@@ -1085,9 +1055,8 @@ esac
         self.assertEqual(res.returncode, 1)
         self.assertIn("loaded but not running", res.stderr)
         self.assertIn("stable pid", res.stderr)
-        self.assertEqual(sum(c.startswith("print ") for c in calls), 12)  # 1 wait + 10 polls + 1 diag
+        self.assertEqual(sum(c.startswith("print ") for c in calls), 12)
 
-        # 2. Non-consecutive running readings with same PID must wait until two consecutive matches.
         flaky = """
 state="$FAKE_STATE"
 echo "$*" >> "$state/calls"
@@ -1107,10 +1076,8 @@ esac
         res, calls = run_case(flaky)
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("state = running (pid 42)", res.stdout)
-        # Poll 1: running 42; poll 2: spawn scheduled (resets); poll 3: running 42; poll 4: running 42.
-        self.assertEqual(sum(c.startswith("print ") for c in calls), 5)  # 1 wait + 4 polls
+        self.assertEqual(sum(c.startswith("print ") for c in calls), 5)
 
-        # 3. Single running reading without a PID must never pass.
         no_pid = """
 state="$FAKE_STATE"
 echo "$*" >> "$state/calls"
@@ -1126,7 +1093,6 @@ esac
         self.assertEqual(res.returncode, 1)
         self.assertIn("loaded but not running", res.stderr)
 
-        # 4. bootout failure + still-loaded service + bootstrap failure prints bootout + bootstrap recovery.
         stuck_bootout = """
 state="$FAKE_STATE"
 echo "$*" >> "$state/calls"
@@ -1141,7 +1107,6 @@ esac
         self.assertIn(f"launchctl bootout gui/$(id -u)/{label}", res.stderr)
         self.assertIn(f"launchctl bootstrap gui/$(id -u) {agent}", res.stderr)
 
-        # 5. bootout failure when no service was loaded still prints bootout + bootstrap (not bootstrap-only).
         missing_bootout = """
 state="$FAKE_STATE"
 echo "$*" >> "$state/calls"
@@ -1156,14 +1121,12 @@ esac
         self.assertIn(f"launchctl bootout gui/$(id -u)/{label}", res.stderr)
         self.assertIn(f"launchctl bootstrap gui/$(id -u) {agent}", res.stderr)
 
-        # 6. bootout success + gone confirmed prints bootstrap-only recovery.
         with tempfile.TemporaryDirectory() as directory:
             res, _ = self.load_agent(directory, fail=99, loaded=True)
             self.assertEqual(res.returncode, 1)
             self.assertNotIn("launchctl bootout", res.stderr)
             self.assertIn(f"launchctl bootstrap gui/$(id -u) {agent}", res.stderr)
 
-        # 7. Nested child pid inside a sub-block must not be mistaken for the agent's top-level pid.
         nested_pid = """
 state="$FAKE_STATE"
 echo "$*" >> "$state/calls"
@@ -1185,8 +1148,6 @@ esac
         self.assertIn("stable pid", res.stderr)
 
     def test_the_mini_gets_the_hook_shell_the_launcher_puts_first_on_path(self):
-        # Review L-2: the launcher refuses to start a runner unless the hook's bash is this link.
-        # Round-4 low-1: the same for the tar the worker unpacks the job's actions with.
         mini = (self.JIT / "install-mini-owner.sh").read_text()
         libexec = mini.split("\nLIBEXEC=", 1)[1].split("\n", 1)[0]
         self.assertEqual(libexec, "/usr/local/libexec/rawlab-jit")

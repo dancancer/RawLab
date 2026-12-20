@@ -18,7 +18,6 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 GH="${GH:-gh}"
 PYTHON="${PYTHON:-python3}"
 
-# 内部入口：由 xargs 并发调用，负责单个资产的上传与重试。
 if [ "${1:-}" = "--upload-one" ]; then
     tag="$2"; repo="$3"; attempts="$4"; status_dir="$5"; file="$6"
     name="$(basename "$file")"
@@ -73,11 +72,9 @@ dist="$(cd "$dist" && pwd)"
 if [ "$verify_only" = 0 ]; then
     [ -n "$notes" ] && [ -f "$notes" ] || { echo "--notes-file must name the UTF-8 release notes file" >&2; exit 2; }
 fi
-# 发布仓库只有授权账号可写；显式要求令牌，避免落到默认只读账号上传到一半才报 403。
 [ -n "${GH_TOKEN:-}" ] || { echo 'GH_TOKEN is not set; use GH_TOKEN="$(gh auth token --user dancancer)"' >&2; exit 2; }
 tag="v$version"
 
-# 资产清单与 docs/process/release-packaging-guide.md「标准产物清单」一一对应。
 expected=(
     "RawLab-Mac-$version-arm64.zip"
     "RawLab-Mac-$version-x86_64.zip"
@@ -98,7 +95,6 @@ status_dir=""
 assets_file=""
 trap 'rm -rf ${status_dir:+"$status_dir"} ${assets_file:+"$assets_file"}' EXIT
 
-# ---- 1. 本地核对 ----
 "$PYTHON" - "$dist" "${expected[@]}" <<'PY'
 import hashlib, sys
 from pathlib import Path
@@ -133,7 +129,6 @@ print(f"local: 13/13 assets present, SHA256SUMS.txt 12/12 OK")
 PY
 
 release_state() {
-    # 输出 none / draft / published；同 tag 的 Draft 通过 tag 查询同样可见。
     local out
     if ! out="$("$GH" release view "$tag" --repo "$repo" --json isDraft --jq '.isDraft' 2>&1)"; then
         case "$out" in
@@ -158,7 +153,6 @@ if [ "$state" = published ]; then
     exit 1
 fi
 
-# ---- 2/3. 建空 Draft 并并发上传 ----
 if [ "$verify_only" = 0 ]; then
     if [ "$state" = none ]; then
         "$GH" release create "$tag" --repo "$repo" --verify-tag --draft \
@@ -169,7 +163,6 @@ if [ "$verify_only" = 0 ]; then
     fi
     status_dir="$(mktemp -d "${TMPDIR:-/tmp}/rawlab-upload.XXXXXX")"
     upload_rc=0
-    # 大包先传，缩短并发尾巴。
     for name in "${expected[@]}"; do
         printf '%s\t%s\n' "$(wc -c < "$dist/$name" | tr -d ' ')" "$dist/$name"
     done | sort -rn | cut -f2- | tr '\n' '\0' |
@@ -188,7 +181,6 @@ if [ "$verify_only" = 0 ]; then
     fi
 fi
 
-# ---- 4. API 核验 ----
 [ "$(release_state)" = draft ] || { echo "error: $tag is no longer a draft; refusing to report it verified" >&2; exit 1; }
 release_id="$("$GH" release view "$tag" --repo "$repo" --json databaseId --jq '.databaseId')"
 assets_file="$(mktemp "${TMPDIR:-/tmp}/rawlab-assets.XXXXXX")"

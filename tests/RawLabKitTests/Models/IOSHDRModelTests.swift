@@ -197,7 +197,6 @@ final class IOSHDRModelTests: XCTestCase {
             XCTFail("HDR reset all is not idempotent with dormant SDR")
         }
 
-        // Q5: HDR 显示映射（HDR 亮度上限 + SDR 底图曝光/对比度/饱和度）分组归属、显隐、单重置与重置全部隔离
         XCTAssertEqual(
             EditorAdjustmentRules.tools(.hdrRendition),
             [.hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation],

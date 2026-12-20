@@ -1393,8 +1393,6 @@ def _cpp_double(value: float | int | None) -> str:
 
 
 def _render_cpp_core(doc: dict[str, Any]) -> str:
-    # Only the top-level protocol of transferable fields: what gui_store.cpp's preset validator
-    # reads. Sub-field rules and per-HDR-version support stay hand-written there.
     value_types = {
         "boolean": "Boolean",
         "integer": "Integer",

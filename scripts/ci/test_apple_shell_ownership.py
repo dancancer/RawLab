@@ -1,4 +1,3 @@
-"""Ownership and zero-hand-copied-list contract tests for Apple SPM and shell harnesses."""
 import json
 import os
 from pathlib import Path
@@ -35,7 +34,6 @@ _CI_EXEC_SHELL_SCRIPT_RE = re.compile(
 
 
 def _ci_executed_apple_scripts(workflow_text: str) -> str:
-    """Return only Apple test shell scripts actually executed by workflow run steps (not notice/echo text)."""
     workflow = yaml.load(workflow_text, Loader=yaml.BaseLoader)
     executed: list[str] = []
     for job in (workflow.get("jobs") or {}).values():
@@ -115,11 +113,9 @@ class AppleShellOwnershipTests(unittest.TestCase):
         gate_script = "RawLabMac/tests/dualdn-api-package.sh"
         gate_cmd = f"bash {gate_script}"
 
-        # Non-executing notice text in ci.yml must not count as workflow ownership.
         ci_executed = _ci_executed_apple_scripts((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
         self.assertNotIn(gate_script, ci_executed, "ci.yml notice text must not count as script ownership")
 
-        # Both release documents must name the hardware gate command in their mandatory pre-publish sections.
         packaging_text = (ROOT / "docs/process/release-packaging-guide.md").read_text(encoding="utf-8")
         mac_accept_match = re.search(r"### 4\.1 macOS[\s\S]*?4\. \*\*验收\*\*：([\s\S]*?)(?:\n### |\Z)", packaging_text)
         self.assertIsNotNone(mac_accept_match, "release-packaging-guide.md missing macOS 4. 验收 section")

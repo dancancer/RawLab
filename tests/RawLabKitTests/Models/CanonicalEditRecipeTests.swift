@@ -146,7 +146,6 @@ final class CanonicalEditRecipeTests: XCTestCase {
             ) as? [String: Any])
             return root["schema_version"] as? Int
         }
-        // 已发布的 v17 只放开端点 y；端点 x 内移必须写成 v18，旧客户端按版本拒绝而不是误判数据损坏。
         XCTAssertEqual(try schema(ToneCurveSettings(mode: .custom, points: [.init(x: 0, y: 0.1), .init(x: 1, y: 0.9)])), 17)
         XCTAssertEqual(try schema(ToneCurveSettings(mode: .custom, points: [.init(x: 0.15, y: 0), .init(x: 0.85, y: 1)])), 18)
         XCTAssertEqual(try schema(ToneCurveSettings(mode: .custom, points: [.init(x: 0.1, y: 0.1), .init(x: 0.9, y: 0.9)]), isRaster: true), 18)
@@ -161,7 +160,6 @@ final class CanonicalEditRecipeTests: XCTestCase {
         XCTAssertEqual(hdrRoot["schema_version"] as? Int, 19)
         XCTAssertEqual((hdrRoot["processing"] as? [String: Any])?["version"] as? Int, 10)
 
-        // 预览与导出走会话 JSON；核心按 schema 校验端点，HDR 处理版本 10 必须对应 schema 19。
         let hdrSession = try XCTUnwrap(try JSONSerialization.jsonObject(
             with: XCTUnwrap(CanonicalEditRecipe.hdrSessionStateJSON(settings: hdr).data(using: .utf8))) as? [String: Any])
         XCTAssertEqual(hdrSession["schema_version"] as? Int, 19)
@@ -205,7 +203,6 @@ final class CanonicalEditRecipeTests: XCTestCase {
         XCTAssertEqual(hdrProcessing["version"] as? Int, 9)
         XCTAssertEqual(hdrOutput["output_sharpening"] as? String, "high")
 
-        // Verify ExportMetadata.ensureSRGBICCProfile injects APP2 ICC_PROFILE\0 on bare JPEG and preserves existing APP2
         let minimalJPEG = Data([0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x02, 0xFF, 0xD9])
         let tagged = ExportMetadata.ensureSRGBICCProfile(minimalJPEG)
         let marker = Data([0xFF, 0xE2])

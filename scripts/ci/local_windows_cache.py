@@ -43,7 +43,6 @@ def _normalize_key(key: str) -> str:
 
 
 def _win_long_path(path: Path | str) -> str:
-    """Return an extended-length Windows path without dereferencing symlinks."""
     text = os.path.abspath(os.fspath(path))
     if os.name != "nt":
         return text
@@ -51,7 +50,6 @@ def _win_long_path(path: Path | str) -> str:
 
 
 def _format_win_long_path(text: str) -> str:
-    """Pure Windows extended-length path formatter (testable on any OS)."""
     if text.startswith("\\\\?\\"):
         return text
     if text.startswith("\\\\"):
@@ -88,7 +86,6 @@ def _validate_relative_paths(workspace: Path, raw_paths: list[str]) -> list[Path
         text = raw.strip()
         if not text:
             continue
-        # Reject drive-qualified or absolute paths on any OS.
         if text.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", text):
             raise ValueError(f"Cache path must be workspace-relative: {text!r}")
         rel = Path(*[part for part in re.split(r"[\\/]+", text) if part])
@@ -227,7 +224,6 @@ def _copy_entry(src: Path, dst: Path, env: dict[str, str]) -> bool:
     src_str = _win_long_path(src)
     if not os.path.lexists(src_str):
         return False
-    # Clean any existing destination (directory, read-only file, or symlink/junction) before copying.
     _rmtree_force(dst)
     if os.path.isdir(src_str) and not _is_link_or_junction(src_str):
         _copy_dir(src, dst, env)
@@ -242,7 +238,6 @@ def _copy_entry(src: Path, dst: Path, env: dict[str, str]) -> bool:
 
 
 def _touch_restored_files(target: Path) -> None:
-    """Bump restored regular-file mtimes to now so MSBuild relinks against warm binaries."""
     target_str = _win_long_path(target)
     if not os.path.lexists(target_str) or _is_link_or_junction(target_str):
         return
@@ -376,7 +371,6 @@ def _try_warm_restore(
         _clear_warm_target(workspace, warm_dir, bucket, rel_paths)
         return False
 
-    # Remove the stamp before the build starts so an interrupted or failed build is never reused as warm.
     _rmtree_force(stamp_path)
     marker = _store_entry_matches(ci_root, bucket, normalized_key)
     store_ready = marker is not None
@@ -391,8 +385,6 @@ def _try_warm_restore(
         f"Local cache ({bucket}) warm tree hit{suffix}: keeping {len(present_paths)} path(s) "
         f"in {warm_dir.as_posix()} ({warm_scope}) in {elapsed:.2f}s."
     )
-    # Only report cache-hit=true when the matching lc/<bucket> backup also exists; otherwise
-    # keep the warm tree intact while letting the post-test save step backfill lc/<bucket>.
     _write_github_output(env, "cache-hit", "true" if store_ready else "false")
     _write_github_output(env, "warm-hit", "true")
     return True

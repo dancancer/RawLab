@@ -85,9 +85,6 @@ def _inspect_unified_store_records(data_dir: Path, photo_path: Path) -> tuple[li
     return matched_blobs, total_rows
 
 
-# ============================================================================
-# F15: Unified Persistence & Migration (T1-F15-01 .. T1-F15-05)
-# ============================================================================
 
 
 @pytest.mark.tier1
@@ -398,7 +395,6 @@ def test_t1_f15_05(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
         e2e_tmp / "req_10k.json",
         {"data_dir": str(data_dir), "photo_path": str(photo_0), "is_raster": False, "adjustments": {"exposure": 0.75}},
     )
-    # One-time legacy edits.json -> SQLite migration before measuring steady-state O(1) incremental writes.
     warm = cabi_driver.run("gui-store", ["--input-json", str(req_file), "--repeats", "1"])
     assert warm.ok, warm.data
     cold_migration_ms = float(warm.data["stats"]["median_ms"])
@@ -424,9 +420,6 @@ def test_t1_f15_05(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# F16: RawLabKit & Camera Stack Consolidation + Spec Reconciliation (T1-F16-01 .. T1-F16-05)
-# ============================================================================
 
 
 @pytest.mark.tier1
@@ -569,9 +562,6 @@ def test_t1_f16_05(client_runners, phase) -> None:
             assert wres.ok
 
 
-# ============================================================================
-# F17: pipeline.cpp Decomposition & Unified C ABI + Binary Params (T1-F17-01 .. T1-F17-05)
-# ============================================================================
 
 
 @pytest.mark.tier1

@@ -1,9 +1,3 @@
-"""Single source of truth for high-risk repository paths governed by R-GOV-1.
-
-Replaces the retired `.github/CODEOWNERS` file and shares shader directory rules
-with `scripts/ci/affected_platforms.py`.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -27,7 +21,6 @@ HIGH_RISK_GLOBS: tuple[str, ...] = (
     "lutools/docs/edit-json-*.schema.json",
 )
 
-# Direct-child directories matching former CODEOWNERS `*shader*` globs.
 D3D11_SHADER_DIRECTORIES: tuple[str, ...] = (
     "lutools/src/backends/gpu/common",
     "lutools/src/backends/gpu/metal",

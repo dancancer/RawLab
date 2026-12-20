@@ -67,7 +67,6 @@ final class EditRegistryStoreTests: XCTestCase {
         let storeA = EditRegistryStore<TestSchemaA>(directory: dirA)
         let storeB = EditRegistryStore<TestSchemaB>(directory: dirB)
 
-        // Schema B allows non-existent directory on read; Schema A rejects missing dir.
         XCTAssertTrue(try storeB.readEnvelope().records.isEmpty)
         let missingDir = temporaryRoot.appendingPathComponent("missing", isDirectory: true)
         XCTAssertThrowsError(try EditRegistryStore<TestSchemaA>(directory: missingDir).readEnvelope())
@@ -86,7 +85,6 @@ final class EditRegistryStoreTests: XCTestCase {
         XCTAssertEqual(EditRegistryStore<TestSchemaA>.registryDiskReadCount(forDirectory: dirA), readsABefore)
         XCTAssertEqual(EditRegistryStore<TestSchemaB>.registryDiskReadCount(forDirectory: dirB), readsBBefore)
 
-        // Corrupt store A triggers quarantine and preserves corrupt bytes.
         TestSchemaA.quarantinedCount = 0
         try Data("{corrupt".utf8).write(to: storeA.fileURL)
         let recovered = try storeA.readEnvelope()
@@ -96,7 +94,6 @@ final class EditRegistryStoreTests: XCTestCase {
         XCTAssertNotNil(storeA.consumeQuarantinedError())
         XCTAssertNil(storeA.consumeQuarantinedError())
 
-        // Future version rejects without quarantine.
         let futureBytes = Data("{\"version\":2,\"records\":{}}".utf8)
         try futureBytes.write(to: storeA.fileURL)
         XCTAssertThrowsError(try storeA.readEnvelope())
@@ -108,7 +105,6 @@ final class EditRegistryStoreTests: XCTestCase {
         let dir = temporaryRoot.appendingPathComponent("queue", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
-        // Create stale temp artifacts + one symlink + one regular edits.json
         try Data("{\"version\":1,\"records\":{}}".utf8).write(to: dir.appendingPathComponent("edits.json"))
         try Data("tmp1".utf8).write(to: dir.appendingPathComponent("edits.json.sb-123"))
         try Data("tmp2".utf8).write(to: dir.appendingPathComponent(".dat.nosync999"))

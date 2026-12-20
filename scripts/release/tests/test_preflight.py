@@ -25,8 +25,6 @@ class PreflightTests(unittest.TestCase):
             return result, calls.read_text().splitlines() if calls.exists() else []
 
     def test_failure_inside_a_step_is_not_swallowed_by_later_commands(self):
-        # generate.py --check fails but the following unittest call would succeed: the step
-        # (and the whole preflight) must still fail and later steps must not run.
         result, calls = self.run_with_fake_python("generate.py --check")
         self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
         self.assertIn('error: release preflight step "version" failed with exit code 7', result.stderr)

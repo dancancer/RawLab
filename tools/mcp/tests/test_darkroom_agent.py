@@ -84,7 +84,6 @@ class _ReplayMockBackend:
         }
 
     def render_preview(self, *, target_photo_path=None, max_edge_px=None, format=None, adjustments_override=None) -> dict:
-        # Zero-write guarantee: never touches notify_delta, baseline_snapshot_count, or ui_state
         return {"preview_path": "/tmp/replay-preview.png", "width": 800, "height": 600, "zero_write": True}
 
     def apply_edits(
@@ -140,7 +139,6 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
             for case in fixture["replay_cases"]:
                 with self.subTest(case=case["id"]):
                     turns = case["mock_vlm_turns"]
-                    # Case 4 tests rejected jump on step 1, then confirmed jump on step 2
                     if case["id"] == "mask_stack_v1_and_large_jump_guardrail":
                         backend_reject = _ReplayMockBackend(case)
                         orch_reject = DarkroomAgentOrchestrator(
@@ -153,7 +151,6 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(backend_reject.baseline_snapshot_count, 0)
                         self.assertEqual(backend_reject.notify_delta, 0)
 
-                        # Now run step 2 with confirm_large_jump=True
                         backend = _ReplayMockBackend(case)
                         orch = DarkroomAgentOrchestrator(
                             vlm_client=_ReplayVlmClient([turns[1]]),
@@ -191,7 +188,6 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
                         )
                     if "zero_write_preview_notify_delta" in exp:
                         self.assertEqual(res.zero_write_previews_executed, 1)
-                        # Only the 1 apply_edits mutated the store; render_preview caused 0 writes
                         self.assertEqual(backend.notify_delta, 1)
 
     def test_max_one_convergence_enforced_even_if_scopes_stay_out_of_bounds(self) -> None:
@@ -218,7 +214,6 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
                     "mode": "diff",
                     "units": "ui",
                     "changes": {"light.highlights": -25.0},
-                    # Still > 1.5% after convergence step 1; orchestrator MUST stop after 1 convergence step!
                     "post_scopes": {"highlight_clip_pct": 2.1, "oversat_pct": 0.4, "skin_anchor": {"detected": False}},
                 },
                 {
@@ -239,7 +234,6 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(res.final_ui_state["light.highlights"], -25.0, places=6)
 
     def test_guardrails_telemetry_anchors_cancellation_and_user_revoked(self) -> None:
-        # 1. Telemetry packing rejects > 4 anchors & non-finite coords
         anchors = [RegionAnchor(0.1 * i, 0.2 * i, f"a{i}") for i in range(1, 5)]
         packed = pack_darkroom_telemetry(intent="Balance skin", photo_path="/tmp/a.ARW", region_anchors=anchors)
         self.assertEqual(len(packed["region_anchors"]), 4)
@@ -252,7 +246,6 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(AdapterError):
             RegionAnchor(float("nan"), 0.5).as_dict()
 
-        # 2. Finite scrub + bounds clamp in diff and absolute modes
         sanitized, next_ui, clamped = sanitize_and_clamp_changes(
             changes={"light.exposure": float("inf"), "light.contrast": 999.0, "light.shadows": -500.0},
             mode="diff",
@@ -264,7 +257,6 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(next_ui["light.shadows"], -100.0)
         self.assertEqual(sorted(clamped), ["light.contrast", "light.exposure", "light.shadows"])
 
-        # 3. Large jump callback decline -> user_declined_jump
         case = {
             "session_id": "jump-decline",
             "photo": {"photo_path": "/tmp/a.ARW", "initial_ui_state": {"light.exposure": 0.0}},
@@ -280,7 +272,6 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(declined.error_code, "user_declined_jump")
         self.assertEqual(backend.baseline_snapshot_count, 0)
 
-        # 4. user_revoked / cancel aborts cleanly
         backend.revoke_on_apply = True
         revoked = DarkroomAgentOrchestrator(
             vlm_client=_ReplayVlmClient([{"action": "apply_edits", "mode": "diff", "units": "ui", "changes": {"light.exposure": 0.5}}]),
@@ -297,14 +288,12 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(cancelled.ok)
         self.assertEqual(cancelled.error_code, "user_revoked")
 
-        # 5. Convergence trigger helper checks all 3 conditions
         self.assertFalse(needs_auto_convergence({"highlight_clip_pct": 1.5, "oversat_pct": 2.0, "skin_anchor": {"detected": True, "in_target_window": True}})[0])
         self.assertTrue(needs_auto_convergence({"highlight_clip_pct": 1.6})[0])
         self.assertTrue(needs_auto_convergence({"oversat_pct": 2.1})[0])
         self.assertTrue(needs_auto_convergence({"skin_anchor": {"detected": True, "in_target_window": False}})[0])
 
     def test_vlm_provider_offline_consent_and_secret_redaction(self) -> None:
-        # Offline blocks cloud providers with 0 network calls
         for provider in ("openai_compatible", "anthropic", "gemini"):
             cfg = VlmProviderConfig(
                 provider=provider,
@@ -318,7 +307,6 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
                 cfg.validate()
             self.assertEqual(ctx.exception.code, "permission_denied")
 
-            # Missing upload consent also blocked
             cfg_no_consent = VlmProviderConfig(
                 provider=provider,
                 endpoint="https://api.example.com/v1",
@@ -331,7 +319,6 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
                 cfg_no_consent.validate()
             self.assertEqual(ctx2.exception.code, "permission_denied")
 
-        # local_vlm rejects non-loopback endpoint
         with self.assertRaises(AdapterError) as bad_local:
             VlmProviderConfig(
                 provider="local_vlm",
@@ -340,7 +327,6 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
             ).validate()
         self.assertEqual(bad_local.exception.code, "permission_denied")
 
-        # Secret redaction
         redacted = redact_secrets(
             "Authorization: Bearer tok_secret_999 failed with sk-abc123456789 and AIzaSyDummyKey123456",
             extra_secrets=("my-custom-key",),
@@ -350,7 +336,6 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("AIzaSyDummyKey123456", redacted)
         self.assertEqual(redact_secrets("key=my-custom-key", extra_secrets=("my-custom-key",)), "key=[REDACTED]")
 
-        # Mocked HTTP adapters for Anthropic & Gemini BYOK
         def fake_urlopen(req, timeout=60):
             url = req.full_url
             if "anthropic" in url:
@@ -398,7 +383,6 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
         win.start(write_discovery=True, write_active=True)
         self.addCleanup(win.close)
 
-        # Local loopback VLM server (0 outbound network calls)
         vlm_turns = [
             {"action": "render_preview", "adjustments_override": {"units": "ui", "changes": {"light.exposure": 0.6}}},
             {"action": "apply_edits", "mode": "diff", "units": "ui", "changes": {"light.exposure": 0.6, "light.shadows": 24.0}},

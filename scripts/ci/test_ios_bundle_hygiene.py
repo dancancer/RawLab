@@ -252,7 +252,6 @@ def inspect_ios_bundled_looks_packaging(
                 bundle_rel = f"{dst_prefix}/{name}" if dst_prefix else name
                 packaged.add((bundle_rel, repo_rel))
 
-    # Also ensure no stray unfiltered BundledLooks folder reference exists in PBXFileReference.
     for ref_id, obj in objects.items():
         if isinstance(obj, dict) and obj.get("isa") == "PBXFileReference":
             repo_rel = _resolve_pbx_path(obj, objects, parent_map)

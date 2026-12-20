@@ -260,7 +260,6 @@ final class HDRSettingsTests: XCTestCase {
         let encoded = try JSONEncoder().encode(freeX)
         XCTAssertEqual(try JSONDecoder().decode(HDRSettings.self, from: encoded), freeX)
 
-        // 声称 v9 却带端点 x 内移的记录是不一致数据，必须拒绝而不是静默改写版本号。
         var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
         object["hdr_processing_version"] = 9
         object["record_version"] = 10

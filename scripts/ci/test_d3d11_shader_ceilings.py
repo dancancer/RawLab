@@ -30,21 +30,14 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST_SOURCE = "lutools/tests/d3d11_shader_tests.cpp"
-# lutools files that compile D3D11 shaders at runtime. RawLabWindows/Rendering/HDR/Native.cpp also compiles
-# two small vs/ps entries; they stay out of the lutools test (it must not depend on RawLabWindows sources)
-# and are covered by the hdr_display_shader_warp CTest.
 PRODUCTION_SOURCES = (
     "lutools/src/backends/gpu/d3d11/d3d11_photo_context.cpp",
     "lutools/src/backends/gpu/d3d11/d3d11_denoise.cpp",
     "lutools/src/backends/gpu/d3d11/d3d11_hdr_context.cpp",
     "lutools/src/analog/gpu/d3d11_analog.cpp",
 )
-# Implements compileD3D11Shader on top of D3DCompile; its parameters are resolved at the callers above.
 COMPILER_SOURCES = ("lutools/src/backends/gpu/d3d11/d3d11_shader_cache.h",)
-# Compile sinks and the argument positions of their source name and entry point; D3DCompile2 takes the
-# same leading arguments as D3DCompile.
 SINKS = {"compileD3D11Shader": (0, 2), "D3DCompile": (2, 5), "D3DCompile2": (2, 5)}
-# Any token naming a D3D compiler entry point, also inside a string such as GetProcAddress(lib, "D3DCompile").
 SINK_TOKEN = re.compile(r"\b(?:D3DCompile\w*|compileD3D11Shader)\b")
 SCANNED_TREES = ("lutools/src", "lutools/include")
 SCANNED_SUFFIXES = {".c", ".cc", ".cpp", ".h", ".hpp", ".inl", ".mm"}
@@ -53,9 +46,7 @@ _LOOKBACK = 400
 
 _STRING = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 _NOT_FUNCTIONS = {"if", "for", "while", "switch", "catch", "sizeof", "decltype", "alignof", "static_assert"}
-# Optional explicit template arguments, then the opening parenthesis of a call or definition.
 _CALL_OPEN = re.compile(r"(?:\s*<(?:[^<>;{}()]|<[^<>;{}()]*>)*>)?\s*\(")
-# What may stand between a definition's parameter list and its body.
 _QUALIFIER = re.compile(r"\s*(?:const\b|volatile\b|noexcept\b(?:\s*\([^()]*\))?|override\b|final\b|mutable\b|&&?"
                         r"|->\s*[\w:]+(?:\s*<[^{};]*?>)?[\s*&]*)")
 _BODY = re.compile(r"\s*\{")
@@ -291,7 +282,6 @@ class Source:
 
     def compiled_entries(self) -> list[tuple[str, str]]:
         entries = []
-        # self.text keeps string literals, so "D3DCompile" handed to GetProcAddress is found too.
         for token in SINK_TOKEN.finditer(self.text):
             sink, position = token.group(0), token.start()
             where = f"{self.path} offset {position}"
@@ -369,8 +359,6 @@ class D3D11ShaderCeilingTableTests(unittest.TestCase):
             for path in sorted((ROOT / tree).rglob("*")):
                 if path.suffix in SCANNED_SUFFIXES and path.is_file():
                     text = path.read_text(encoding="utf-8", errors="replace")
-                    # 任何位置的 D3DCompile* 记号都算（字符串里的也算，如 GetProcAddress 的参数），只有注释里的不算。
-                    # 先粗筛再去注释：逐字符去注释很慢，只在可能命中的文件上做。
                     if SINK_TOKEN.search(text) and SINK_TOKEN.search(strip_comments(text)):
                         callers.add(path.relative_to(ROOT).as_posix())
         self.assertEqual(sorted(callers - set(COMPILER_SOURCES)), sorted(PRODUCTION_SOURCES))
@@ -387,7 +375,6 @@ class D3D11ShaderCeilingTableTests(unittest.TestCase):
             (photo, f'compileShaderEntry(device.Get(), newShader, {atmo}, "atmoNew");', [("RawLab atmo shader", "atmoNew")]),
             (photo, 'const auto extra = compileD3D11Shader("RawLab new shader", source, "main", "cs_5_0", 0, checked);',
              [("RawLab new shader", "main")]),
-            # 以下写法曾被误当成「类型名 + 函数声明」或因模板参数漏掉。
             (photo, f'impl_->compileShaderEntry(device.Get(), newShader, {atmo}, "atmoArrow");', [("RawLab atmo shader", "atmoArrow")]),
             (photo, f'this->compileShaderEntry(device.Get(), newShader, {atmo}, "atmoThis");', [("RawLab atmo shader", "atmoThis")]),
             (photo, f'if (ready) {{}} else compileShaderEntry(device.Get(), newShader, {atmo}, "atmoElse");',
@@ -412,7 +399,6 @@ class D3D11ShaderCeilingTableTests(unittest.TestCase):
                          ["compiled at runtime but missing from the ceiling table: "
                           "('KERNEL_FILM_FINISH', 'main')"])
 
-        # A call form the reader does not know fails the contract instead of being skipped.
         for path, code, reason in (
             (photo, 'const auto x = compileD3D11Shader(nameFor(kind), s, "main", "cs_5_0", 0, checked);',
              "teach|cannot resolve"),

@@ -185,7 +185,6 @@ class V25AndTakeoverTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("auto_snapshot", sync_props)
         self.assertIn("snapshot_session_id", sync_props)
 
-        # Provenance validation & forwarding in gui_sync
         photo = self.fixture.input_path
         req = gui_sync._build_sync_photo_edit_request(
             data_dir=self.fixture.root / "appdata",
@@ -238,7 +237,6 @@ class V25AndTakeoverTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(w1.close)
         self.addCleanup(w2.close)
 
-        # Dead PID discovery + orphan socket should be swept cleanly
         dead_sock = ipc_dir / "rawlab-agent-v1-99999999-dead.sock"
         dead_sock.write_text("", encoding="utf-8")
         dead_disc = ipc_dir / "window-dead.json"
@@ -253,7 +251,6 @@ class V25AndTakeoverTests(unittest.IsolatedAsyncioTestCase):
         }), encoding="utf-8")
         os.chmod(dead_disc, 0o600)
 
-        # Multiple live windows without active.json -> ambiguous_window
         with self.assertRaises(IpcClientError) as amb_ctx:
             discover_window_session(ipc_dir=ipc_dir)
         self.assertEqual(amb_ctx.exception.code, "ambiguous_window")
@@ -261,24 +258,20 @@ class V25AndTakeoverTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(dead_disc.exists())
         self.assertFalse(dead_sock.exists())
 
-        # Explicit window_id resolves directly
         chosen = discover_window_session(window_id="win-2", ipc_dir=ipc_dir)
         self.assertEqual(chosen.window_id, "win-2")
         self.assertEqual(len(list_live_windows(ipc_dir=ipc_dir)), 2)
 
-        # Missing window_id -> window_not_found
         with self.assertRaises(IpcClientError) as miss_ctx:
             discover_window_session(window_id="missing-win", ipc_dir=ipc_dir)
         self.assertEqual(miss_ctx.exception.code, "window_not_found")
 
-        # Permission check rejects loose 0644 discovery file
         os.chmod(w1.discovery_path, 0o644)
         with self.assertRaises(IpcClientError) as perm_ctx:
             discover_window_session(window_id="win-1", ipc_dir=ipc_dir)
         self.assertEqual(perm_ctx.exception.code, "permission_denied")
         os.chmod(w1.discovery_path, 0o600)
 
-        # Round-trip all methods + user_revoked / permission_denied / unsupported error propagation
         client = IpcTakeoverClient(ipc_dir=ipc_dir, window_id="win-1")
         self.assertEqual(client.capabilities()["recipe_schema_version"], 25)
         self.assertEqual(client.get_state()["photo_path"], "/tmp/1.ARW")
@@ -303,7 +296,6 @@ class V25AndTakeoverTests(unittest.IsolatedAsyncioTestCase):
             if behavior == "user_revoked":
                 self.assertEqual(err_ctx.exception.rpc_code, -32010)
 
-        # Env override RAWLAB_AGENT_IPC_DIR
         with patch.dict(os.environ, {"RAWLAB_AGENT_IPC_DIR": str(ipc_dir)}):
             env_disc = discover_window_session(window_id="win-1")
             self.assertEqual(env_disc.window_id, "win-1")

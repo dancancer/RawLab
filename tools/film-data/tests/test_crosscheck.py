@@ -105,7 +105,6 @@ class CrosscheckTests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in out.iterdir()), ["crosscheck.json", "crosscheck.md"])
             self.assertEqual(hashlib.sha256(data_file.read_bytes()).hexdigest(), before)
             self.assertEqual(sorted(p.name for p in data.iterdir()), ["kodak-endura-premier.json"])
-            # film-lab 只有青染料：黄染料没比上，要留记录
             self.assertIn(
                 {"material_id": "kodak-endura-premier", "chart_id": "c1", "label": "yellow_dye",
                  "upstream": "alcedo-film-lab", "reason": "no upstream curve with this chart kind and label"},

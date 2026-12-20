@@ -1,4 +1,3 @@
-"""Unit and contract tests for Shared/assets-manifest.json and scripts/assets/prepare.py."""
 from __future__ import annotations
 
 import errno
@@ -68,7 +67,6 @@ class AssetsManifestAndPrepareTests(unittest.TestCase):
                 self.assertRegex(entry["sha256"], r"^[0-9a-f]{64}$")
                 self.assertGreater(entry["bytes"], 0)
 
-        # Verify BundledLooks catalog SHA-256s agree with the externalized asset manifest.
         manifest_by_path = {entry["path"]: entry["sha256"] for entry in luts["files"]}
         catalog = json.loads((ROOT / "Shared/BundledLooks/catalog.json").read_text(encoding="utf-8"))
         self.assertEqual(len(catalog), 24)
@@ -93,7 +91,6 @@ class AssetsManifestAndPrepareTests(unittest.TestCase):
                 cache / "placeholder" / "raw.tar.gz",
                 {"lutools/examples/sample.DNG": payload_b},
             )
-            # Place archives at the canonical <cache>/<archive_sha256>/<archive> location.
             (cache / luts_sha).mkdir(parents=True)
             (cache / raw_sha).mkdir(parents=True)
             (cache / "placeholder" / "luts.tar.gz").replace(cache / luts_sha / "luts.tar.gz")
@@ -131,13 +128,11 @@ class AssetsManifestAndPrepareTests(unittest.TestCase):
             manifest_path.parent.mkdir(parents=True)
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 
-            # Missing files must fail --check.
             self.assertEqual(
                 PREPARE.main(["--group", "all", "--check", "--repo-root", str(repo), "--manifest", str(manifest_path)]),
                 1,
             )
 
-            # Materialize offline without network; also verify EXDEV fallback from os.link to shutil.copy2.
             with mock.patch.dict(os.environ, {"RAWLAB_ASSET_CACHE": str(cache)}), \
                     mock.patch.object(PREPARE.urllib.request, "urlopen", side_effect=AssertionError("network forbidden")), \
                     mock.patch.object(PREPARE.os, "link", side_effect=OSError(errno.EXDEV, "cross-device")):
@@ -153,7 +148,6 @@ class AssetsManifestAndPrepareTests(unittest.TestCase):
                 0,
             )
 
-            # Tampering a materialized file must fail --check and be repaired by re-running prepare.
             (repo / "Shared/BundledLooks/test.cube").write_bytes(b"corrupted")
             self.assertEqual(
                 PREPARE.main(["--group", "luts", "--check", "--repo-root", str(repo), "--manifest", str(manifest_path)]),
@@ -201,7 +195,6 @@ class AssetsManifestAndPrepareTests(unittest.TestCase):
                         "--group", "raw", "--offline", "--quiet",
                         "--repo-root", str(repo), "--manifest", str(manifest_path),
                     ])
-            # Corrupted archive must have been deleted rather than kept.
             self.assertFalse((cache / expected_sha / "bad.tar.gz").exists())
 
     def test_resolve_cache_root_uses_git_common_dir_across_worktrees(self) -> None:
@@ -358,14 +351,12 @@ class AssetsManifestAndPrepareTests(unittest.TestCase):
             self.assertGreaterEqual(mat_file.stat().st_mtime, PREPARE.MIN_PORTABLE_MTIME)
             self.assertGreaterEqual(cached_file.stat().st_mtime, PREPARE.MIN_PORTABLE_MTIME)
 
-            # Real ZIP archiving rejects <1980 timestamps; clamped output must package cleanly.
             zip_out = root / "bundle.zip"
             with zipfile.ZipFile(zip_out, "w") as zf:
                 zf.write(mat_file, arcname="LUTs/epoch0.cube")
                 info = zf.getinfo("LUTs/epoch0.cube")
             self.assertGreaterEqual(info.date_time[:3], (1980, 1, 2))
 
-            # Reset to Unix epoch 0; --check stays read-only, while prepare --offline heals fast-path & cache-hit paths.
             os.utime(cached_file, (0, 0))
             if cached_file.stat().st_ino != mat_file.stat().st_ino:
                 os.utime(mat_file, (0, 0))

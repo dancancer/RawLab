@@ -1,4 +1,3 @@
-"""Platform selection and result-gate regressions."""
 import importlib.util
 import contextlib
 import io
@@ -96,7 +95,6 @@ class ClassificationTests(unittest.TestCase):
                 self.assertEqual(selection.platforms_for(path), set())
 
     def test_other_clients_only_consume_classified_mac_files(self):
-        """Fail when another client starts reading a Mac file that only selects the Mac check."""
         consumers = {"RawLabMac/": ("RawLab/", "RawLabWindows/", "RawLabAndroid/", "lutools/platform/ios/")}
         listed = subprocess.check_output(["git", "grep", "-lE", r"RawLabMac/[A-Za-z]",
                                           "--", *consumers["RawLabMac/"]], cwd=ROOT, text=True).split()
@@ -104,7 +102,6 @@ class ClassificationTests(unittest.TestCase):
                                               "--", *listed], cwd=ROOT, text=True).split()
         for reference in sorted(set(references)):
             with self.subTest(reference=reference):
-                # A reference may name the shared directory itself, without a trailing slash.
                 self.assertTrue(f"{reference.rstrip('/')}/".startswith(selection.SHARED_MAC_PREFIXES)
                                 or reference in selection.MAC_AND_IOS_FILES, reference)
 
@@ -162,7 +159,6 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual((platforms, draft), (set(), True))
 
     def test_edited_pull_request_reselects_only_when_base_changed(self):
-        # Title/body edits never reach select(); main() routes them (EditSelectionOutputTests).
         self.assertTrue(selection.is_description_edit("pull_request", pull(action="edited", changes={"title": {"from": "old"}})))
 
         to_main = pull(base="main", action="edited", changes={"base": {"ref": {"from": "development"}}})
@@ -193,7 +189,6 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(selection.configuration("pull_request", event)["checks"], "full")
 
     def test_external_branch_names_never_trigger_a_release_full_build(self):
-        # 一个 fork 里叫 hotfix/* 的分支不能因为名字就要求发布全量构建。
         for base, head in (("main", "hotfix/crash"), ("development", "release/0.9.0")):
             with self.subTest(base=base, head=head):
                 external = selection.configuration("pull_request", pull(base, head, external=True))
@@ -253,7 +248,6 @@ class SelectionTests(unittest.TestCase):
             self.assertEqual(rows[0], {"runner": "macos-26", "arch": "arm64", "jobs": "2", "suite": "all"})
             for row in rows[1:]:
                 if row["suite"] == "ctest":
-                    # The full gate's CTest row is the arm64 app row's twin: same runner, jobs and cache.
                     self.assertEqual(row, {**rows[0], "suite": "ctest"})
                     continue
                 self.assertEqual(row["runner"], "macos-26-intel")
@@ -265,8 +259,6 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual([(r["arch"], r["suite"]) for r in selection.macos_matrix("build")], [("arm64", "all"), ("x86_64", "build")])
         self.assertEqual([(r["arch"], r["suite"]) for r in selection.macos_matrix("native")],
             [("arm64", "all"), ("x86_64", "core"), ("x86_64", "agent"), ("x86_64", "render")])
-        # The cold full gate builds x86_64 once; one job runs every Intel suite. arm64 CTest runs in its
-        # own core-only row in parallel with the app row.
         self.assertEqual([(r["arch"], r["suite"]) for r in selection.macos_matrix("full")],
             [("arm64", "all"), ("arm64", "ctest"), ("x86_64", "intel")])
 
@@ -310,8 +302,6 @@ class WindowsSchedulingTests(unittest.TestCase):
 
 
 class DescriptionEditTests(unittest.TestCase):
-    """A title/body edit run is the newest run on the head, so it must restate the head's real verdict."""
-
     @staticmethod
     def workflow_run(run_id, status, *jobs, conclusion=None):
         return ({"id": run_id, "status": status, "conclusion": conclusion},
@@ -363,7 +353,6 @@ class DescriptionEditTests(unittest.TestCase):
         later_run = self.workflow_run(150, "completed", self.SELECTED, (selection.RESULT_JOB, "completed", "success"))
         self.assertEqual(self.reference(later_run), "missing")
 
-    # The selection job's name is an expression; a run cancelled before it was named lists it unexpanded.
     UNNAMED = ("${{ github.event_name == 'pull_request' && 'x' || 'y' }}", "completed", "cancelled")
 
     def test_superseded_runs_cancelled_before_start_are_passed_over(self):
@@ -374,8 +363,6 @@ class DescriptionEditTests(unittest.TestCase):
                 self.assertEqual(self.reference(older_pass, cancelled), "success")
 
     def test_runs_that_never_started_otherwise_fail_closed(self):
-        # A fork PR retargeted to main waits for approval (action_required, no jobs); an
-        # approved edit run must not restate the older pass on the previous base.
         older_pass = self.workflow_run(10, "completed", self.SELECTED, (selection.RESULT_JOB, "completed", "success"))
         for conclusion, expected in (("action_required", "not started (action_required)"),
                                      ("startup_failure", "not started (startup_failure)"),
@@ -406,8 +393,6 @@ class DescriptionEditTests(unittest.TestCase):
 
 
 class EditPollingTests(unittest.TestCase):
-    """github_edit_reference against a scripted API and clock; no network."""
-
     PULL = {"number": 42, "head": {"sha": "abc", "ref": "feature/x"}}
 
     def api(self, runs, jobs, error=None):
@@ -469,8 +454,6 @@ class EditPollingTests(unittest.TestCase):
         self.assertEqual(self.poll(get), "success")
 
     def test_a_rerun_attempt_is_fetched_again(self):
-        # Run 11 is first cancelled before start (skipped, its empty job list cached); a rerun
-        # makes attempt 2 the newest automatic result, which must be fetched rather than reused.
         rounds = []
         def runs():
             rounds.append(None)
@@ -500,7 +483,6 @@ class EditPollingTests(unittest.TestCase):
         get, calls = self.api(runs, jobs)
         self.assertEqual(self.poll(get, limit_minutes=60), "success")
         job_calls = [path for path in calls if "/jobs" in path]
-        # Each earlier edit run's jobs are fetched once; afterwards a round costs one runs and one jobs request.
         self.assertEqual(len(job_calls), edits + len(rounds))
         self.assertEqual(len(calls), edits + 2 * len(rounds))
 
@@ -511,8 +493,6 @@ def urllib_error():
 
 
 class EditPollingDefaultTransportTests(unittest.TestCase):
-    """github_edit_reference with its production GitHub client; only urlopen is stubbed, no network."""
-
     PULL = EditPollingTests.PULL
     TOKEN = "fake-token-for-tests"
     ENV = {"GITHUB_API_URL": "https://ghe.example.test/api/v3", "GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": TOKEN}
@@ -520,7 +500,6 @@ class EditPollingDefaultTransportTests(unittest.TestCase):
     def poll(self, urlopen, env=None):
         now = [0.0]
         stdout = io.StringIO()
-        # clear=True: the client may only see what this test puts in the environment.
         with mock.patch.dict(os.environ, env or self.ENV, clear=True), \
                 mock.patch.object(selection.urllib.request, "urlopen", urlopen), \
                 contextlib.redirect_stdout(stdout):
@@ -544,7 +523,6 @@ class EditPollingDefaultTransportTests(unittest.TestCase):
 
     def test_default_client_calls_the_repository_actions_api_with_the_environment_token(self):
         urlopen, requests = self.api("failure")
-        # The verdict comes only from the decoded JSON bodies, so "failure" proves they were parsed.
         self.assertEqual(self.poll(urlopen), "failure")
         self.assertEqual(len(requests), 2)
         for request, timeout in requests:
@@ -592,8 +570,6 @@ class EditPollingDefaultTransportTests(unittest.TestCase):
 
 
 class EditSelectionOutputTests(unittest.TestCase):
-    """The edit path of `select` mode: no checks are selected; only the reused result is reported."""
-
     def outputs(self, event, reference="success"):
         with tempfile.TemporaryDirectory() as directory:
             event_path, output_path = Path(directory, "event.json"), Path(directory, "output")
@@ -635,8 +611,6 @@ class EditSelectionOutputTests(unittest.TestCase):
 
 
 class CoreCtestSelectionTests(unittest.TestCase):
-    """Core-touching automatic models runs add one arm64 core CTest row; nothing else does."""
-
     CORE = ("lutools/src/pipeline/sdr/pipeline.cpp", "lutools/include/sony2fuji_c_api.h", "lutools/tests/viewport_roi_tests.cpp",
             "lutools/CMakeLists.txt", "lutools/cmake/lens-dependencies.json", "lutools/examples/DJI_20250602164503_0444_D.DNG",
             "lutools/docs/edit-json-v3.schema.json", "lutools/x3f-bridge/Cargo.lock", "lutools/lutprep/dcp.py",
@@ -654,14 +628,12 @@ class CoreCtestSelectionTests(unittest.TestCase):
                 "RawLab/RawLab/App.swift", "RawLabWindows/README.md", "RawLabAndroid/app/build.gradle.kts",
                 "Shared/specs/adjustments.json", "Shared/RawLabKit/Edit.swift", "scripts/ci/affected_platforms.py",
                 ".github/workflows/ci.yml", "docs/process/ci.md", "README.md", "tools/mcp/server.py",
-                # RAWLAB_CORE_ONLY skips Sparkle and usage-SDK preparation, so the row never runs these.
                 "RawLabMac/scripts/prepare-sparkle.sh", "scripts/rum/prepare-macos.sh", "scripts/rum/shared-cache.sh")
 
     def test_core_inputs_are_exactly_what_feeds_the_core_ctest_build(self):
         for path in self.CORE:
             with self.subTest(path=path):
                 self.assertTrue(selection.is_core_path(path))
-                # A core change always selects macOS, so the row can never be dropped with its platform.
                 self.assertIn("macos", selection.platforms_for(path))
         for path in self.NOT_CORE:
             with self.subTest(path=path):
@@ -741,7 +713,6 @@ class CoreCtestSelectionTests(unittest.TestCase):
         self.assertEqual(selection.macos_matrix("models", core_ctest=True), [self.ARM, self.CTEST])
         for checks in ("contracts", "models", "build", "native"):
             self.assertNotIn("ctest", [row["suite"] for row in selection.macos_matrix(checks)])
-        # The full gate always carries exactly the same row (not tied to a core change) next to its app row.
         self.assertEqual(selection.macos_matrix("full")[:2], [self.ARM, self.CTEST])
         self.assertEqual([row for row in selection.macos_matrix("full") if row["suite"] == "ctest"], [self.CTEST])
         for checks in ("build", "native", "full"):
@@ -783,7 +754,6 @@ class CoreCtestSelectionTests(unittest.TestCase):
                             ("other runner settings", [full[0], {**ctest[0], "jobs": "3"}, full[2]])):
             with self.subTest(label):
                 self.assertEqual(ctest_errors(rows), ["The full gate's macOS matrix must carry exactly its arm64 CTest row"])
-        # A full gate that does not run macOS has no row to require.
         self.assertEqual(ctest_errors(without, macos="false"), [])
         for checks in ("contracts", "build", "native"):
             with self.subTest(checks=checks):
@@ -945,7 +915,6 @@ class D3D11BuildSelectionTests(unittest.TestCase):
             "lutools/tests/d3d11_shader_tests.cpp": True,
             "RawLabWindows/tests/native/d3d11/CMakeLists.txt": True,
             "RawLabWindows/tests/native/d3d11/check-mutations.ps1": True,
-            # 目录级说明文件不选任何平台，也就不能单独选中这次构建（否则 CI result 会因 Windows job 被跳过而误红）。
             "RawLabWindows/tests/native/d3d11/AGENTS.md": False,
             "lutools/src/domain/effects/AGENTS.md": False,
             "lutools/src/backends/gpu/d3d11/CLAUDE.md": False,
@@ -967,7 +936,6 @@ class D3D11BuildSelectionTests(unittest.TestCase):
         self.assertEqual(mixed["d3d11_build"], "false")
 
     def test_analog_d3d11_shader_header_alone_selects_the_standalone_d3d11_build(self):
-        # 独立 D3D11 工程编译的 d3d11_shader_tests.cpp 包含这个头文件，只改它的 PR 也要构建该工程。
         values = self.outputs("pull_request", pull(action="synchronize"),
                               changed=["lutools/src/analog/gpu/d3d11_analog_shaders.h"])
         self.assertEqual((values["d3d11_build"], values["windows"]), ("true", "true"))
@@ -978,7 +946,6 @@ class D3D11BuildSelectionTests(unittest.TestCase):
         self.assertEqual((automatic["d3d11_build"], automatic["windows"]), ("true", "true"))
         manual = self.outputs("workflow_dispatch", {"inputs": {"platform": "windows", "checks": "models"}})
         self.assertEqual((manual["d3d11_build"], manual["windows"]), ("false", "true"))
-        # 发布与热修复的完整冷门禁保持原有覆盖，不因拿不到差异而附带这一步。
         release = self.outputs("pull_request", pull("main", "release/0.9.0"),
                                changed=["lutools/src/backends/gpu/d3d11/d3d11_photo.cpp"])
         self.assertEqual((release["d3d11_build"], release["windows"]), ("false", "true"))
@@ -999,10 +966,8 @@ class D3D11ShaderSelectionTests(unittest.TestCase):
             "lutools/src/backends/gpu/gles/gles_photo_shader.h": True,
             "lutools/src/analog/gpu/d3d11_analog_shaders.h": True,
             "lutools/tests/d3d11_shader_tests.cpp": True,
-            # 名字不含 shader，但被测试编译：HLSL 前缀和 cbuffer 反射核对的 FilterParams 在这里。
             "lutools/src/backends/gpu/d3d11/d3d11_photo.h": True,
             "lutools/src/backends/gpu/common/compute_denoise.h": True,
-            # 其余只认 high_risk_paths.py 同款 `*shader*` 直属文件：引擎源码、子目录和说明文件都不加这一项。
             "lutools/src/backends/gpu/d3d11/d3d11_photo.cpp": False,
             "lutools/src/analog/gpu/d3d11_analog.cpp": False,
             "lutools/src/backends/gpu/d3d11/nested/extra_shader.h": False,
@@ -1021,13 +986,9 @@ class D3D11ShaderSelectionTests(unittest.TestCase):
                         self.assertEqual((values["windows"], values["checks"], values["mode"]),
                                          ("true", "models", "automatic"))
 
-    # Quoted includes the d3d11_shader target finds outside the checked-in lutools sources: headers of
-    # dependencies fetched at build time (lutools/cmake). An unresolved name must match one of these.
     BUILD_TIME_DEPENDENCY_HEADERS = {"Adobe DNG SDK": re.compile(r"dng_[A-Za-z0-9_]+\.h")}
 
     def test_every_lutools_header_the_shader_test_compiles_selects_it(self):
-        # Resolved independently of the rule, the way the compiler searches for the d3d11_shader target:
-        # the including file's directory, then lutools/include and lutools/src (lutools/CMakeLists.txt).
         root = Path(__file__).resolve().parents[2]
         lutools = root / "lutools"
         third_party = lutools / "third_party"
@@ -1039,21 +1000,17 @@ class D3D11ShaderSelectionTests(unittest.TestCase):
             for name in re.findall(r'(?m)^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', source.read_text(encoding="utf-8")):
                 header = next((base / name for base in (source.parent, *search) if (base / name).is_file()), None)
                 if header is None:
-                    # Pinned third-party headers (nlohmann, sqlite3, pugixml) come from lutools/third_party.
                     pinned = any(path.as_posix().endswith(f"/{name}") for path in third_party.rglob(Path(name).name))
                     fetched = any(pattern.fullmatch(name) for pattern in self.BUILD_TIME_DEPENDENCY_HEADERS.values())
                     if not (pinned or fetched):
                         unexplained.append(f"{source.relative_to(root)}: {name}")
                     continue
                 header = header.resolve()
-                # Third-party code and files outside lutools are not lutools source a change edits.
                 if lutools not in header.parents or third_party in header.parents:
                     continue
                 if header not in compiled:
                     compiled.add(header)
                     pending.append(header)
-        # Angle-bracket includes are system/SDK headers and are not followed. A quoted include the search
-        # does not find must be shown to be third-party or a build-time dependency, never skipped silently.
         self.assertEqual(unexplained, [], "quoted includes of the d3d11_shader test that resolve nowhere")
         headers = sorted(path.relative_to(root).as_posix() for path in compiled)
         self.assertIn("lutools/src/backends/gpu/d3d11/d3d11_photo.h", headers)
@@ -1067,7 +1024,6 @@ class D3D11ShaderSelectionTests(unittest.TestCase):
                                  diff_error=subprocess.CalledProcessError(1, "git"))
         self.assertEqual((automatic["d3d11_shader"], automatic["windows"]), ("true", "true"))
         shader = ["lutools/src/backends/gpu/d3d11/d3d11_photo_shader.h"]
-        # 发布与热修复的完整门禁本就在 Windows native CTest 里跑 d3d11_shader；手动分组按请求执行。
         release = self.outputs("pull_request", pull("main", "release/0.18.0"), changed=shader)
         self.assertEqual((release["d3d11_shader"], release["checks"], release["windows"]), ("false", "full", "true"))
         for checks in ("models", "native", "full"):
@@ -1105,9 +1061,6 @@ class D3D11ShaderSelectionTests(unittest.TestCase):
 
 
 class LocalRunnerRoutingTests(unittest.TestCase):
-    """Local labels reach only trusted automatic models runs and, behind its own switch word, the
-    automatic full gate's arm64 macOS rows; everything else keeps hosted routing."""
-
     OWN = "dancancer/RawLab"
     RUN = "43556316863"
     APPLE = f"rawlab-apple-{RUN}"
@@ -1116,7 +1069,6 @@ class LocalRunnerRoutingTests(unittest.TestCase):
 
     def outputs(self, event_name, event, variable=None, run_id=RUN, repository=OWN, changed=None,
                 ref="refs/heads/feature/x", tested_tree=None):
-        """Run the selection; `tested_tree` is what the tree-reuse lookup finds (run id or None)."""
         with tempfile.TemporaryDirectory() as directory:
             event_path, output_path = Path(directory, "event.json"), Path(directory, "output")
             event_path.write_text(json.dumps(event))
@@ -1131,7 +1083,6 @@ class LocalRunnerRoutingTests(unittest.TestCase):
             argv = sys.argv
             selection.git_changed_files = lambda base: list(self.CHANGED if changed is None else changed)
             selection.github_last_success = lambda event: "base"
-            # Tree reuse (#951) reads the checked-out commit and, for development pushes, the API.
             selection.git_revisions = lambda: ("1" * 40, "m" * 40, "b" * 40)
             selection.git_merge_revisions = lambda: ("1" * 40, "h" * 40)
             selection.github_tree_reference = lambda tree, head, platforms, sub_checks, workflow: (
@@ -1176,7 +1127,6 @@ class LocalRunnerRoutingTests(unittest.TestCase):
         self.assertTrue(all(not runner.startswith("rawlab-") for runner in rows), rows)
 
     def cases(self):
-        """Every event shape the workflow sees, including untrusted ones."""
         return [
             ("push", self.push()),
             ("pull_request", self.same_repo_pull()),
@@ -1207,14 +1157,10 @@ class LocalRunnerRoutingTests(unittest.TestCase):
                 self.assertEqual((windows, ios), (self.WINDOWS, self.APPLE))
                 for row, hosted_row in zip(json.loads(values["macos_matrix"]), json.loads(hosted["macos_matrix"])):
                     self.assertEqual(row, {**hosted_row, "runner": self.APPLE, "jobs": selection.LOCAL_MACOS_JOBS})
-                # Only the runner labels differ: the checks a run selects never depend on where it runs.
                 strip = lambda v: {k: x for k, x in v.items() if k not in ("macos_matrix", "windows_runner", "ios_runner")}
                 self.assertEqual(strip(values), strip(hosted))
 
     def test_a_reused_push_routes_nothing_and_any_other_push_routes_as_before(self):
-        # Tree reuse (#951): a development push whose tree a passing pull_request run verified skips
-        # every platform job. Nothing of it runs on a platform runner, so it asks for no local label
-        # and the JIT dispatcher has nothing of this run to serve or pause for.
         development = "refs/heads/development"
         reused = self.outputs("push", self.push(), variable="apple, windows", ref=development, tested_tree="77")
         self.assertEqual((reused["mode"], reused["reference"]), ("reuse", "77"))
@@ -1229,14 +1175,12 @@ class LocalRunnerRoutingTests(unittest.TestCase):
         needs["changes"]["outputs"] = {**reused, "macos_matrix": json.dumps(rows)}
         self.assertTrue(any("outside the locally routable groups (reuse/models)" in error
                             for error in selection.verify(needs, "push", run_id=self.RUN)))
-        # Without a tested tree, the same push selects and routes exactly as before tree reuse.
         for ref in (development, "refs/heads/feature/x"):
             with self.subTest(ref=ref):
                 values = self.outputs("push", self.push(), variable="apple, windows", ref=ref)
                 self.assertEqual(values["mode"], "automatic")
                 rows, windows, ios = self.labels(values)
                 self.assertEqual((rows, windows, ios), ([self.APPLE, self.APPLE], self.WINDOWS, self.APPLE))
-        # A pull request run that routes locally still records the tree it tested.
         values = self.outputs("pull_request", self.same_repo_pull(), variable="apple")
         self.assertEqual(values["tree"], "1" * 40)
         self.assertEqual(json.loads(values["record"])["platforms"], sorted(selection.PLATFORMS))
@@ -1257,7 +1201,6 @@ class LocalRunnerRoutingTests(unittest.TestCase):
         for case, event in self.full_gates():
             hosted = self.outputs("pull_request", event)
             self.assertEqual(hosted["checks"], "full")
-            # The pool alone keeps the release gate hosted, byte for byte, and so does the word alone.
             for variable in ("apple", "apple,windows", "apple-full", "full", "apple full", "windows,windows-full",
                              "apple-full,windows-full", "apple-fulls", "apple-models"):
                 with self.subTest(case=case, variable=variable):
@@ -1300,22 +1243,14 @@ class LocalRunnerRoutingTests(unittest.TestCase):
                     broken = {**needs, "changes": {"result": "success", "outputs": {**values, field: bad}}}
                     self.assertIn(error, selection.verify(broken, "pull_request", run_id=self.RUN))
 
-    # Every pool and every group switch word: what the table says moves is all that can move.
     EVERYTHING = "apple,windows,apple-full,windows-full"
 
     def group_table(self):
-        """Every group the selector produces, and the jobs it moves to local pools when switched on.
-
-        Widening LOCAL_ROUTED_JOBS flips the matching rows here; the trust tests below do not depend
-        on which groups are routable.
-        """
         release = self.same_repo_pull(base="main", head="release/0.18.0")
         phase1 = {"macos", "ios", "windows"}
         return [
-            # (case, event name, payload, mode, checks, jobs that route locally)
             ("push", "push", self.push(), "automatic", "models", phase1),
             ("same-repository pull request", "pull_request", self.same_repo_pull(), "automatic", "models", phase1),
-            # Phase 2 step 1: only the full gate's arm64 macOS rows; Intel, iOS and Windows stay hosted.
             ("release pull request", "pull_request", release, "automatic", "full", {"macos"}),
             ("hotfix pull request", "pull_request", self.same_repo_pull(head="hotfix/x"), "automatic", "full", {"macos"}),
             *[(f"manual {checks}", "workflow_dispatch", {"inputs": {"platform": "all", "checks": checks}},
@@ -1345,7 +1280,6 @@ class LocalRunnerRoutingTests(unittest.TestCase):
                                         if row["arch"] == "x86_64"))
                     continue
                 self.assert_hosted(values)
-                # The CI result check refuses a local label smuggled into a group outside the table.
                 needs = self.verify_needs(self.outputs("push", self.push(), variable="apple,windows",
                                                        changed=["docs/x.md"]), mode=mode, checks=checks)
                 self.assertTrue(any("outside the locally routable groups" in error
@@ -1354,10 +1288,8 @@ class LocalRunnerRoutingTests(unittest.TestCase):
     def test_untrusted_runs_stay_hosted_with_the_switch_on(self):
         for event_name, event in (
                 ("pull_request", pull(external=True)),
-                ("pull_request", pull()),  # head repository unknown: not proven to be this repository
+                ("pull_request", pull()),
                 ("pull_request", self.same_repo_pull(draft=True)),
-                # Full gates: a fork's hotfix/* branch, a release head not proven to be this
-                # repository, and a draft release pull request.
                 ("pull_request", pull(head="hotfix/x", external=True)),
                 ("pull_request", pull(base="main", head="release/0.18.0")),
                 ("pull_request", self.same_repo_pull(base="main", head="release/0.18.0", draft=True)),
@@ -1460,8 +1392,6 @@ def record_archive(record, name=None):
 
 
 class TreeReuseLookupTests(unittest.TestCase):
-    """github_tree_reference against a scripted API; no network."""
-
     WORKFLOW_ID = 7
     REPOSITORY = "o/r"
 
@@ -1490,10 +1420,6 @@ class TreeReuseLookupTests(unittest.TestCase):
 
     def lookup(self, artifacts, runs=None, records=None, platforms=("macos", "windows"), sub_checks=("core_ctest",),
                get_error=None, download_error=None, merged_head="head3"):
-        """Run the lookup; `artifacts` is a list of pages or a callable returning one page per call.
-
-        The push merged `merged_head`; runs default to head `head<run id>`, so run 3 is that head's run.
-        """
         calls, names = [], []
         runs = runs or {}
         records = records or {}
@@ -1538,7 +1464,6 @@ class TreeReuseLookupTests(unittest.TestCase):
 
     def test_no_record_or_another_tree_is_not_reused(self):
         self.assertEqual(self.lookup([[]])[:2], (None, f"no pull_request run published tree {TREE}"))
-        # The name filter is exact on GitHub; a listing that ignored it must still not match.
         renamed = self.artifact(30, 3, name=selection.TREE_ARTIFACT_PREFIX + OTHER_TREE)
         self.assertIsNone(self.lookup([[renamed]])[0])
         reference, note, _ = self.lookup([[self.artifact(30, 3)]], records={30: record_archive(self.record(3, tree=OTHER_TREE))})
@@ -1560,19 +1485,15 @@ class TreeReuseLookupTests(unittest.TestCase):
         self.assertNotIn("actions/runs/3", calls)
 
     def test_a_record_from_an_unmerged_pull_request_is_rejected(self):
-        # PR 9 is open in this repository, never merged; its run passed under the same workflow id
-        # (its own ci.yml) and published a record for the tree this push happens to have.
         forged = self.artifact(90, 9)
         reference, note, calls = self.lookup([[forged]], records={90: record_archive(
             self.record(9, platforms=list(selection.PLATFORMS), sub_checks=list(selection.SUB_CHECKS)))})
         self.assertIsNone(reference)
         self.assertIn("not a run of the head this push merged", note)
         self.assertNotIn("actions/artifacts/90/zip", calls, "the record of another head is never read")
-        # The run of the head the push merged still vouches for the tree.
         self.assertEqual(self.lookup([[forged, self.artifact(30, 3)]])[0], 3)
 
     def test_unfinished_runs_are_not_reused(self):
-        # A re-run attempt in progress may still carry the previous attempt's conclusion.
         for status in ("queued", "in_progress", "waiting", None):
             for conclusion in (None, "success"):
                 with self.subTest(status=status, conclusion=conclusion):
@@ -1616,7 +1537,6 @@ class TreeReuseLookupTests(unittest.TestCase):
         for fields in ({"platforms": "macos,windows"}, {"platforms": None}, {"sub_checks": [1]}):
             with self.subTest(unreadable=fields):
                 self.assertIsNone(self.lookup([[self.artifact(30, 3)]], records={30: record_archive(self.record(3, **fields))})[0])
-        # A run that checked more than this push selects covers it.
         self.assertEqual(self.lookup([[self.artifact(30, 3)]], platforms=("macos",), sub_checks=())[0], 3)
 
     def test_the_record_must_belong_to_the_run_the_api_reports(self):
@@ -1629,7 +1549,6 @@ class TreeReuseLookupTests(unittest.TestCase):
                 self.assertIsNone(self.lookup([[self.artifact(30, 3)]], records={30: record_archive(self.record(3, **fields))})[0])
 
     def test_a_later_candidate_can_vouch_for_the_tree(self):
-        # A reopened pull request runs the same head on the same base again: same tree, another run.
         artifacts = [[self.artifact(40, 4), self.artifact(30, 3)]]
         reference, _, calls = self.lookup(artifacts, runs={4: self.run_payload(4, conclusion="failure", head_sha="head3")})
         self.assertEqual(reference, 3)
@@ -1699,15 +1618,12 @@ class TreeReuseLookupTests(unittest.TestCase):
         self.assertEqual(pages, list(range(1, selection.TREE_ARTIFACT_PAGES + 1)))
         self.assertEqual(len([path for path in calls if path.startswith("actions/runs/")]), selection.TREE_CANDIDATES)
         self.assertLessEqual(len(calls), 1 + selection.TREE_ARTIFACT_PAGES + 2 * selection.TREE_CANDIDATES)
-        # A short page ends the listing.
         pages.clear()
         self.lookup(lambda page: pages.append(page) or [self.artifact(30, 3)])
         self.assertEqual(pages, [1])
 
 
 class TreeReuseDownloadTransportTests(unittest.TestCase):
-    """_github_download through urllib's real redirect handling, against a local server only."""
-
     def test_the_token_reaches_the_api_but_not_the_storage_redirect(self):
         import http.server
         import threading
@@ -1759,8 +1675,6 @@ class TreeReuseDownloadTransportTests(unittest.TestCase):
 
 
 class TreeReuseEligibilityTests(unittest.TestCase):
-    """Which runs may look up a tested tree at all, and what a pull_request run records."""
-
     MODELS = {"mode": "automatic", "platform": "affected", "checks": "models", "contracts": True}
 
     def blocker(self, event_name="push", ref=selection.REUSE_REF, config=None, platforms=("macos",), cold=False,
@@ -1877,8 +1791,6 @@ class TreeReuseEligibilityTests(unittest.TestCase):
 
 
 class TreeReuseSelectionOutputTests(unittest.TestCase):
-    """The `select` CLI wiring on pushes and pull requests, with git and GitHub stubbed."""
-
     def outputs(self, event_name, event, ref, files, lookup=None, merge=(TREE, "head3")):
         with tempfile.TemporaryDirectory() as directory:
             event_path, output_path = Path(directory, "event.json"), Path(directory, "output")
@@ -1911,7 +1823,6 @@ class TreeReuseSelectionOutputTests(unittest.TestCase):
     def test_a_development_push_reuses_a_run_that_covered_its_own_selection(self):
         values, calls, log = self.outputs("push", {}, selection.REUSE_REF, self.CORE_AND_WINDOWS,
                                              lookup=lambda tree: (77, f"pull_request run 77 verified tree {tree}"))
-        # The lookup asks for exactly what this push would have run.
         self.assertEqual(calls, [(TREE, "head3", set(selection.PLATFORMS), {"core_ctest", "d3d11_build"}, "ci.yml")])
         self.assertEqual({key: values[key] for key in (*selection.PLATFORMS, *selection.SUB_CHECKS)},
                          dict.fromkeys((*selection.PLATFORMS, *selection.SUB_CHECKS), "false"))
@@ -1976,8 +1887,6 @@ class TreeReuseSelectionOutputTests(unittest.TestCase):
 
 
 class TreeReuseVerifyTests(unittest.TestCase):
-    """CI result of a reused push: contracts ran, every platform job stayed skipped, the reference is named."""
-
     def needs(self, **changes):
         outputs = {**{flag: "false" for flag in (*selection.PLATFORMS, *selection.SUB_CHECKS)},
                    "mode": "reuse", "scope": "affected", "checks": "models", "cold": "false", "draft": "false",

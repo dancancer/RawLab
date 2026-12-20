@@ -107,8 +107,6 @@ def parse_fields(text: str) -> dict[str, str]:
 
 
 def run_desktop(build: Path, staging: Path, samples: list[dict], paths: dict) -> dict[int, dict[str, str]]:
-    # 样片目录只经环境变量传给本次 ctest；缓存变量保持为空，构建目录之后照常跳过这些测试，
-    # 不会指向已删除的临时目录。
     subprocess.run(["cmake", "-S", str(ROOT / "lutools"), "-B", str(build), "-DSONY2FUJI_TEST_RAW_GATE_DIRECTORY="],
                    check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["cmake", "--build", str(build), "--target", "raw_gate_tests"], check=True,
@@ -232,8 +230,6 @@ def run_android(device: Device, app_apk: Path, test_apk: Path, samples: list[dic
     finally:
         cleanup_step(device, "force-stop", lambda: device.shell(f"am force-stop {GATE_PACKAGE}", check=False))
         cleanup_step(device, "remove samples", lambda: device.shell(f"rm -rf {remote}", check=False))
-        # 隔离包会多出一个 RawLab 图标和 image/* 打开入口，可能让用户“总是用 RawLab 打开”的默认选择失效，
-        # 所以无论成败、超时都卸掉；测试包依赖应用包，先卸测试包。
         for package in reversed(ISOLATED_PACKAGES):
             uninstall_isolated(device, package)
     return results
@@ -274,7 +270,6 @@ def table(manifest: dict, desktop: dict | None, android: dict | None, modes: lis
         rows.append(row)
     lines = ["| " + " | ".join(r) + " |" for r in rows]
     lines.insert(1, "|" + "---|" * len(header))
-    # 没有公开样片的机型无法补齐，计入判定只会让门禁常红而被忽视；照实列出，不影响 ok。
     for gap in manifest.get("not_covered", []):
         lines.append(f"\nNot covered (no public sample; not part of the verdict): {gap['camera']} - {gap['reason']}")
     return "\n".join(lines), ok

@@ -83,7 +83,6 @@ class FormXObjectTests(unittest.TestCase):
         self.assertEqual(path.dash, ((4.0, 2.0), 0.0))
 
     def test_inherited_width_is_scaled_by_the_form_matrix(self):
-        # 线宽是用户空间长度：外层 3 w，在 2 倍的 Form 里描边，页面上是 6
         (path,) = read("1 0 0 RG 3 w /Fm0 Do", forms={"Fm0": ("0 0 m 10 10 l S", "[2 0 0 2 0 0]")})
         self.assertEqual(path.line_width, 6.0)
 

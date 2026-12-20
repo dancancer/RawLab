@@ -1,28 +1,8 @@
 #!/bin/bash
-# Installs or updates RawLab's JIT dispatcher in its container (docs/process/ci.md, "Local runner
-# pools"). Phase 1 host: the Proxmox container rawlab-jit (unprivileged Debian 12, never runs CI,
-# no sshd). Run as root inside the container, for example from the Proxmox host:
-#
-#   pct push 104 rawlab-jit-dispatcher.tar /root/rawlab-jit-dispatcher.tar
-#   pct exec 104 -- bash -c 'tar -xOf /root/rawlab-jit-dispatcher.tar \
-#       scripts/ci/jit/install-lxc-dispatcher.sh | bash -s -- --commit <commit> \
-#       --archive /root/rawlab-jit-dispatcher.tar'
-#
-# Build the archive from the commit to install (any checkout of this repository):
-#
 #   git archive --format=tar -o rawlab-jit-dispatcher.tar <commit> scripts/ci/jit_dispatch.py \
 #     scripts/ci/jit_launcher.py scripts/ci/jit/rawlab-jit-dispatcher.service \
 #     scripts/ci/jit/dispatcher.example.json scripts/ci/jit/install-lxc-dispatcher.sh
 #
-# It checks that the archive was made from that commit (git archive records the commit id),
-# installs jit_dispatch.py root-owned in /usr/local/libexec/rawlab-jit (with jit_launcher.py, whose
-# runner config check `jit_dispatch.py --probe-jit-config` runs; the service never loads it) and the
-# unit in /etc/systemd/system, verifies them against the archive by SHA-256, writes the example config as
-# ~rawlab-jit/.config/rawlab/jit-dispatcher.json only when there is none, validates the setup as
-# the service account without network (jit_dispatch.py --check: config, token file mode and owner,
-# ssh files; the token is never printed), then enables and restarts the service. Every action is
-# printed; running it again is harmless. --no-start stops before the service is (re)started;
-# --dry-run checks the archive and prints the plan without changing anything (no root needed).
 set -euo pipefail
 umask 022
 
@@ -31,7 +11,6 @@ LIBEXEC=/usr/local/libexec/rawlab-jit
 UNIT=/etc/systemd/system/rawlab-jit-dispatcher.service
 SERVICE=rawlab-jit-dispatcher
 PYTHON=/usr/bin/python3
-# archive member -> installed path and mode (root-owned)
 FILES="scripts/ci/jit_dispatch.py $LIBEXEC/jit_dispatch.py 644
 scripts/ci/jit_launcher.py $LIBEXEC/jit_launcher.py 644
 scripts/ci/jit/rawlab-jit-dispatcher.service $UNIT 644
@@ -62,7 +41,6 @@ fi
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 say "== archive $archive"
-# Unpack only the listed members, by name, after checking the commit the archive was made from.
 printf '%s\n' "$FILES" | "$PYTHON" -I -c '
 import hashlib, os, sys, tarfile
 archive, commit, stage = sys.argv[1:4]

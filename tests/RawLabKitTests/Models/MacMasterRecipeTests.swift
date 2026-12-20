@@ -94,7 +94,6 @@ final class MacMasterRecipeTests: XCTestCase {
     }
 
     func testDefinitionCatalogResourcesAndAllRecipesScaling() throws {
-        // 1. Definition and parameter verification
         let recipe = MasterRecipe.hamadaDaylightV2
         XCTAssertTrue(recipe.id == "hamada_daylight_v2", "Recipe has expected ID")
         XCTAssertTrue(recipe.name == "滨田英明", "Recipe name is 滨田英明")
@@ -251,20 +250,17 @@ final class MacMasterRecipeTests: XCTestCase {
 
     func testAdjustmentsStrengthScalingAndWhiteBalanceClamping() {
         let recipe = MasterRecipe.hamadaDaylightV2
-        // 2. Adjustments and strength scaling verification
         var settings = Adjustments()
         XCTAssertTrue(settings.masterRecipeID == nil, "Default adjustments have no master recipe")
         XCTAssertTrue(settings.masterRecipe == nil, "Default adjustments masterRecipe property is nil")
         XCTAssertTrue(settings.isDefault(.film), "Default adjustments report film group default")
 
-        // Set master recipe
         settings.applyMasterRecipe(recipe)
         XCTAssertTrue(settings.masterRecipe?.id == recipe.id, "Master recipe resolved on adjustments")
         XCTAssertTrue(!settings.isDefault(.film), "Active master recipe marks film group non-default")
 
         var request = sony2fuji_request()
 
-        // Test at default strength 1.0 (100%)
         settings.strength = 1.0
         settings.apply(to: &request)
         XCTAssertTrue(abs(request.exposure_ev - 0.18) < 1e-4, "Strength 1.0 applies +0.18 EV exposure")
@@ -274,7 +270,6 @@ final class MacMasterRecipeTests: XCTestCase {
         XCTAssertTrue(abs(request.saturation - 0.92) < 1e-4, "Strength 1.0 applies 0.92 saturation (-8)")
         XCTAssertTrue(abs(request.tint - 4.0) < 1e-4, "Strength 1.0 applies +4.0 tint")
 
-        // Test at strength 0.5 (50%)
         settings.strength = 0.5
         settings.apply(to: &request)
         XCTAssertTrue(abs(request.exposure_ev - 0.09) < 1e-4, "Strength 0.5 scales exposure to +0.09 EV")
@@ -284,7 +279,6 @@ final class MacMasterRecipeTests: XCTestCase {
         XCTAssertTrue(abs(request.saturation - 0.92 - 0.04) < 1e-4, "Strength 0.5 scales saturation to 0.96")
         XCTAssertTrue(abs(request.tint - 2.0) < 1e-4, "Strength 0.5 scales tint to +2.0")
 
-        // Test at strength 0.0 (0%) - neutral reversion
         settings.strength = 0.0
         settings.apply(to: &request)
         XCTAssertTrue(abs(request.exposure_ev - 0.0) < 1e-4, "Strength 0.0 reverts exposure to 0")
@@ -294,14 +288,12 @@ final class MacMasterRecipeTests: XCTestCase {
         XCTAssertTrue(abs(request.saturation - 1.0) < 1e-4, "Strength 0.0 reverts saturation to 1.0")
         XCTAssertTrue(abs(request.tint - 0.0) < 1e-4, "Strength 0.0 reverts tint to 0")
 
-        // Test at strength 1.5 (150%) - boost
         settings.strength = 1.5
         settings.apply(to: &request)
         XCTAssertTrue(abs(request.exposure_ev - 0.27) < 1e-4, "Strength 1.5 scales exposure to +0.27 EV")
         XCTAssertTrue(abs(request.shadows - 0.39) < 1e-4, "Strength 1.5 scales shadows to +0.39")
         XCTAssertTrue(abs(request.highlights - 0.57) < 1e-4, "Strength 1.5 scales highlights to +0.57")
 
-        // Test user manual adjustments on top of recipe
         settings.strength = 1.0
         settings.exposure = 0.25
         settings.shadows = 0.10
@@ -339,7 +331,6 @@ final class MacMasterRecipeTests: XCTestCase {
         var settings = Adjustments()
         settings.masterRecipeID = recipe.id
 
-        // 3. Reset behavior
         settings.reset(.film)
         XCTAssertTrue(settings.masterRecipeID == nil, "Film group reset clears masterRecipeID")
         XCTAssertTrue(settings.strength == 1.0, "Film group reset restores 100% strength")
@@ -348,14 +339,12 @@ final class MacMasterRecipeTests: XCTestCase {
         settings.resetAll()
         XCTAssertTrue(settings.masterRecipeID == nil, "Reset all clears masterRecipeID")
 
-        // 4. Persistence & Serialization
         let state = MacPhotoEditState(settings: settings, filmID: "some_film", masterRecipeID: recipe.id)
         let data = try JSONEncoder().encode(state)
         let restored = try JSONDecoder().decode(MacPhotoEditState.self, from: data)
         XCTAssertTrue(restored.masterRecipeID == recipe.id, "PhotoEditState encodes and decodes masterRecipeID")
         XCTAssertTrue(restored.filmID == "some_film", "PhotoEditState preserves filmID")
 
-        // Backwards compatibility with legacy JSON lacking masterRecipeID
         let legacyJSON = """
         {
             "settings": {
@@ -381,7 +370,6 @@ final class MacMasterRecipeTests: XCTestCase {
         XCTAssertTrue(legacyRestored.masterRecipeID == nil, "Legacy JSON decodes with masterRecipeID == nil")
         XCTAssertTrue(legacyRestored.filmID == "provia", "Legacy JSON preserves filmID")
 
-        // 5. Mutual exclusivity simulation
         var simSelectedFilmID = "PROVIA"
         var simMasterRecipeID: String? = nil
 
@@ -459,7 +447,6 @@ final class MacMasterRecipeTests: XCTestCase {
             XCTAssertEqual(state.renderEffectSettings.vignetteFeather, 72)
         }
 
-        // Switching from a halation/grain recipe to one without halation resets halation cleanly
         var switched = Adjustments()
         switched.setEffect(.vignetteAmount, to: -30)
         switched.applyMasterRecipe(.cinestill800t)
@@ -469,7 +456,6 @@ final class MacMasterRecipeTests: XCTestCase {
         XCTAssertEqual(switched.filmOpticsSettings.halationAmount, 0, "switching v5 recipe resets prior halation")
         XCTAssertEqual(switched.effectSettings.vignetteAmount, -30, "switching v5 recipe keeps user vignette")
 
-        // Lossless direct recipe removal preserves scaled v5 controls and vignette
         for strength in [0.0, 0.5, 1.5] {
             var source = Adjustments()
             source.setEffect(.vignetteAmount, to: -25)
@@ -492,7 +478,6 @@ final class MacMasterRecipeTests: XCTestCase {
             XCTAssertEqual(removed.effectSettings.vignetteAmount, -25)
         }
 
-        // Legacy v4 records must NOT scale texture, calibration, selectiveColor, filmOptics, or grain
         let v4Recipe = try JSONDecoder().decode(MasterRecipe.self, from: Data(contentsOf: masterRecipeV4URL))
         var legacyV4 = Adjustments()
         legacyV4.applyMasterRecipe(v4Recipe)

@@ -37,9 +37,6 @@ def _preset_req(data_dir: Path, name: str, values: dict, *, overwrite: bool = Fa
     }
 
 
-# ---------------------------------------------------------------------------
-# F15: Unified Persistence & Migration (Boundary & Negative)
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2
@@ -236,7 +233,6 @@ def test_t2_f15_05(cabi_driver, e2e_config, e2e_tmp, phase):
     p1 = e2e_tmp / "photo.dng"
     p1.write_bytes(e2e_config.fixture("linear-uncompressed.dng").read_bytes())
 
-    # Seed legacy edits.json + simulate pre-existing unified store marker
     (edits_dir / "edits.json").write_text(
         json.dumps({"version": 1, "records": {str(canonical_mac_path(p1)): {"state": {"settings": {"exposure": -1.5}}}}}),
         encoding="utf-8",
@@ -267,9 +263,6 @@ def test_t2_f15_05(cabi_driver, e2e_config, e2e_tmp, phase):
     phase.strict_gate("T2-F15-05", _check, "Unified persistence store must exist and ignore stale legacy edits on re-open")
 
 
-# ---------------------------------------------------------------------------
-# F16: RawLabKit & Camera Stack Consolidation + Spec Reconciliation
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2
@@ -353,9 +346,6 @@ def test_t2_f16_05(client_runners, phase):
     phase.record_metrics(swift_ms=res.wall_ms)
 
 
-# ---------------------------------------------------------------------------
-# F17: pipeline.cpp Decomposition & Unified C ABI + Binary Params
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2

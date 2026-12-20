@@ -102,20 +102,18 @@ final class RFB1ParamEncoderV22Tests: XCTestCase {
         let fullFrame = RFB1ParamEncoder.encodeFullSnapshot(snapV22)
         let records = try parseRFB1(fullFrame)
 
-        // Exact byte-by-byte verification of Tag::LocalMasks (0x0A00) matching params_binary_tlv.cpp
         let maskRecord = try XCTUnwrap(records.first { $0.tag == 0x0A00 })
         XCTAssertEqual(maskRecord.valueType, 6)
         XCTAssertEqual(maskRecord.flags, 0)
         var mc = ByteCursor(data: maskRecord.payload)
-        XCTAssertEqual(try mc.readU32(), 1) // kLocalMasksBlobVersion
-        XCTAssertEqual(try mc.readU32(), 1) // layerCount
+        XCTAssertEqual(try mc.readU32(), 1)
+        XCTAssertEqual(try mc.readU32(), 1)
         XCTAssertEqual(try mc.readLabel(), "layer-1")
         XCTAssertEqual(try mc.readLabel(), "Portrait")
-        XCTAssertEqual(try mc.readU8(), 0x01) // enabled=true, inverted=false
+        XCTAssertEqual(try mc.readU8(), 0x01)
         XCTAssertEqual(try mc.readF32(), 90, accuracy: 1e-5)
-        XCTAssertEqual(try mc.readU32(), 6) // 6 components
+        XCTAssertEqual(try mc.readU32(), 6)
 
-        // Component 0: Linear
         XCTAssertEqual(try mc.readLabel(), "c-lin")
         XCTAssertEqual(try mc.readU32(), 0)
         XCTAssertEqual(try mc.readU32(), 0)
@@ -127,11 +125,10 @@ final class RFB1ParamEncoderV22Tests: XCTestCase {
         XCTAssertEqual(try mc.readF32(), 0.9, accuracy: 1e-5)
         XCTAssertEqual(try mc.readF32(), 50, accuracy: 1e-5)
 
-        // Component 1: Radial
         XCTAssertEqual(try mc.readLabel(), "c-rad")
         XCTAssertEqual(try mc.readU32(), 1)
-        XCTAssertEqual(try mc.readU32(), 2) // intersect
-        XCTAssertEqual(try mc.readU8(), 0x03) // enabled + inverted
+        XCTAssertEqual(try mc.readU32(), 2)
+        XCTAssertEqual(try mc.readU8(), 0x03)
         XCTAssertEqual(try mc.readF32(), 75, accuracy: 1e-5)
         XCTAssertEqual(try mc.readF32(), 0.5, accuracy: 1e-5)
         XCTAssertEqual(try mc.readF32(), 0.5, accuracy: 1e-5)
@@ -139,27 +136,25 @@ final class RFB1ParamEncoderV22Tests: XCTestCase {
         XCTAssertEqual(try mc.readF32(), 0.2, accuracy: 1e-5)
         XCTAssertEqual(try mc.readF32(), 30, accuracy: 1e-5)
         XCTAssertEqual(try mc.readF32(), 40, accuracy: 1e-5)
-        XCTAssertEqual(try mc.readF32(), 60, accuracy: 1e-5) // midpoint
+        XCTAssertEqual(try mc.readF32(), 60, accuracy: 1e-5)
 
-        // Component 2: Brush
         XCTAssertEqual(try mc.readLabel(), "c-brush")
         XCTAssertEqual(try mc.readU32(), 2)
         XCTAssertEqual(try mc.readU32(), 0)
         XCTAssertEqual(try mc.readU8(), 0x01)
         XCTAssertEqual(try mc.readF32(), 100, accuracy: 1e-5)
-        XCTAssertEqual(try mc.readU32(), 1) // strokes
+        XCTAssertEqual(try mc.readU32(), 1)
         XCTAssertEqual(try mc.readF32(), 0.03, accuracy: 1e-5)
         XCTAssertEqual(try mc.readF32(), 50, accuracy: 1e-5)
         XCTAssertEqual(try mc.readF32(), 90, accuracy: 1e-5)
         XCTAssertEqual(try mc.readF32(), 85, accuracy: 1e-5)
-        XCTAssertEqual(try mc.readU8(), 0x03) // autoMask + erase
+        XCTAssertEqual(try mc.readU8(), 0x03)
         XCTAssertEqual(try mc.readU32(), 2)
         XCTAssertEqual(try mc.readF32(), 0.3, accuracy: 1e-5)
         XCTAssertEqual(try mc.readF32(), 0.4, accuracy: 1e-5)
         XCTAssertEqual(try mc.readF32(), 0.35, accuracy: 1e-5)
         XCTAssertEqual(try mc.readF32(), 0.42, accuracy: 1e-5)
 
-        // Component 3: LuminanceRange
         XCTAssertEqual(try mc.readLabel(), "c-lum")
         XCTAssertEqual(try mc.readU32(), 3)
         XCTAssertEqual(try mc.readU32(), 2)
@@ -170,7 +165,6 @@ final class RFB1ParamEncoderV22Tests: XCTestCase {
         XCTAssertEqual(try mc.readF32(), 0.1, accuracy: 1e-5)
         XCTAssertEqual(try mc.readF32(), 0.15, accuracy: 1e-5)
 
-        // Component 4: ColorRange
         XCTAssertEqual(try mc.readLabel(), "c-col")
         XCTAssertEqual(try mc.readU32(), 4)
         XCTAssertEqual(try mc.readU32(), 0)
@@ -184,7 +178,6 @@ final class RFB1ParamEncoderV22Tests: XCTestCase {
         XCTAssertEqual(try mc.readF32(), 55, accuracy: 1e-5)
         XCTAssertEqual(try mc.readF32(), 65, accuracy: 1e-5)
 
-        // Component 5: LowSatProtect
         XCTAssertEqual(try mc.readLabel(), "c-lsp")
         XCTAssertEqual(try mc.readU32(), 5)
         XCTAssertEqual(try mc.readU32(), 2)
@@ -194,13 +187,12 @@ final class RFB1ParamEncoderV22Tests: XCTestCase {
         XCTAssertEqual(try mc.readF32(), 0.25, accuracy: 1e-5)
         XCTAssertEqual(try mc.readF32(), 100, accuracy: 1e-5)
 
-        // 15 scalar adjustments + tone curve
         let expectedScalars: [Float] = [0.6, 0.1, -0.2, 0.3, -0.05, 0.05, 10, -5, 0.15, -12, 0.25, 0.2, 0.1, 0.3, 0.4]
         for expected in expectedScalars {
             XCTAssertEqual(try mc.readF32(), expected, accuracy: 1e-5)
         }
-        XCTAssertEqual(try mc.readU32(), 1) // custom curve
-        XCTAssertEqual(try mc.readU32(), 3) // 3 points
+        XCTAssertEqual(try mc.readU32(), 1)
+        XCTAssertEqual(try mc.readU32(), 3)
         XCTAssertEqual(try mc.readF64(), 0.0, accuracy: 1e-9)
         XCTAssertEqual(try mc.readF64(), 0.05, accuracy: 1e-9)
         XCTAssertEqual(try mc.readF64(), 0.5, accuracy: 1e-9)
@@ -209,19 +201,18 @@ final class RFB1ParamEncoderV22Tests: XCTestCase {
         XCTAssertEqual(try mc.readF64(), 0.95, accuracy: 1e-9)
         XCTAssertEqual(mc.offset, maskRecord.payload.count)
 
-        // Exact byte-by-byte verification of Tag::SpotHeal (0x0A01)
         let healRecord = try XCTUnwrap(records.first { $0.tag == 0x0A01 })
         XCTAssertEqual(healRecord.valueType, 6)
         XCTAssertEqual(healRecord.flags, 0)
         var hc = ByteCursor(data: healRecord.payload)
-        XCTAssertEqual(try hc.readU32(), 1) // kSpotHealBlobVersion
-        XCTAssertEqual(try hc.readU32(), 2) // 2 items
+        XCTAssertEqual(try hc.readU32(), 1)
+        XCTAssertEqual(try hc.readU32(), 2)
 
         XCTAssertEqual(try hc.readLabel(), "sp1")
-        XCTAssertEqual(try hc.readU8(), 0) // heal
-        XCTAssertEqual(try hc.readU8(), 0) // circle
-        XCTAssertEqual(try hc.readU8(), 0) // auto
-        XCTAssertEqual(try hc.readU8(), 1) // enabled
+        XCTAssertEqual(try hc.readU8(), 0)
+        XCTAssertEqual(try hc.readU8(), 0)
+        XCTAssertEqual(try hc.readU8(), 0)
+        XCTAssertEqual(try hc.readU8(), 1)
         XCTAssertEqual(try hc.readF32(), 0.015, accuracy: 1e-5)
         XCTAssertEqual(try hc.readF32(), 50, accuracy: 1e-5)
         XCTAssertEqual(try hc.readF32(), 100, accuracy: 1e-5)
@@ -229,13 +220,13 @@ final class RFB1ParamEncoderV22Tests: XCTestCase {
         XCTAssertEqual(try hc.readF32(), 0.4, accuracy: 1e-5)
         XCTAssertEqual(try hc.readF32(), 0.5, accuracy: 1e-5)
         XCTAssertEqual(try hc.readF32(), 0.5, accuracy: 1e-5)
-        XCTAssertEqual(try hc.readU32(), 0) // 0 stroke points
+        XCTAssertEqual(try hc.readU32(), 0)
 
         XCTAssertEqual(try hc.readLabel(), "sp2")
-        XCTAssertEqual(try hc.readU8(), 1) // clone
-        XCTAssertEqual(try hc.readU8(), 1) // stroke
-        XCTAssertEqual(try hc.readU8(), 1) // manual
-        XCTAssertEqual(try hc.readU8(), 0) // disabled
+        XCTAssertEqual(try hc.readU8(), 1)
+        XCTAssertEqual(try hc.readU8(), 1)
+        XCTAssertEqual(try hc.readU8(), 1)
+        XCTAssertEqual(try hc.readU8(), 0)
         XCTAssertEqual(try hc.readF32(), 0.02, accuracy: 1e-5)
         XCTAssertEqual(try hc.readF32(), 40, accuracy: 1e-5)
         XCTAssertEqual(try hc.readF32(), 90, accuracy: 1e-5)
@@ -250,10 +241,8 @@ final class RFB1ParamEncoderV22Tests: XCTestCase {
         XCTAssertEqual(try hc.readF32(), 0.54, accuracy: 1e-5)
         XCTAssertEqual(hc.offset, healRecord.payload.count)
 
-        // Incremental no-op patch returns nil
         XCTAssertNil(RFB1ParamEncoder.encodePatch(from: snapV22, to: snapV22))
 
-        // Clearing localMasks & spotHeal emits IS_NULL records for 0x0A00 & 0x0A01
         var clearedSettings = settings
         clearedSettings.localMaskSettings = .init()
         clearedSettings.spotHealSettings = .init()
@@ -300,7 +289,6 @@ final class RFB1ParamEncoderV22Tests: XCTestCase {
         let rawDetailOff = try XCTUnwrap(fullV4Off.first { $0.tag == 0x080F })
         XCTAssertEqual(readU32LE(rawDetailOff.payload, 0), 0)
 
-        // Transitioning v4+off -> v3 must atomically send both 0x080E=3 and 0x080F=1 in one patch.
         let snapV3 = try RFB1Snapshot.hdr(hdr, inputType: "raw", camera: cam, cameraProcessingVersion: 3, cameraRawDetail: false)
         XCTAssertEqual(snapV3.hdrCamDevProcessingVersion, 3)
         XCTAssertEqual(snapV3.hdrCamDevRawDetail, 1)

@@ -25,9 +25,6 @@ def _parse_trailing_json(stdout: str, fallback: dict) -> dict:
     return fallback
 
 
-# ---------------------------------------------------------------------------
-# F18: Zero-Copy Display Pass-Through & Viewport/Crop Fixes
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2
@@ -146,9 +143,6 @@ def test_t2_f18_05(cabi_driver, phase):
     )
 
 
-# ---------------------------------------------------------------------------
-# F19: 4-Platform 3-Stage Batch Export Pipeline (Boundary & Negative)
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2
@@ -328,9 +322,6 @@ def test_t2_f19_05(mac_probe, e2e_config, e2e_tmp, phase):
     phase.strict_gate("T2-F19-05", _check, "3-stage batch export speedup <= 0.75x serial & bounded RSS <= 2.2x required")
 
 
-# ---------------------------------------------------------------------------
-# F20: Client UI State Decomposition (WPF & Apple @Observable)
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2

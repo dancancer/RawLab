@@ -1,5 +1,3 @@
-"""Contract and codegen freshness tests for Shared/specs/adjustment-fields-v1.json."""
-
 from __future__ import annotations
 
 import copy
@@ -225,7 +223,6 @@ class AdjustmentFieldsSpecTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, r"Unauthorized allowed_expiration_milestones"):
             validate_spec_document(extra_milestone)
 
-        # Adding a new unauthorized divergent field (even by swapping count <= 60) must fail
         new_div = copy.deepcopy(doc)
         old_div = next(f for f in new_div["fields"] if f["field_id"] == "detail.denoise.raw_level")
         old_div["divergence"] = {"has_divergence": False, "categories": []}

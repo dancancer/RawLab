@@ -33,9 +33,6 @@ SWIFT_FILE = ROOT / "Shared/RawLabNativeTypes/RFB1ParamEncoder.swift"
 HSL_CHANNELS = ("Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta")
 HSL_AXES = ("HslHue", "HslSat", "HslLum")
 
-# Kotlin indexes per-channel HSL tags via `HSL_{HUE,SAT,LUM}_RED + (idx % 8)` in
-# `ParamsBinaryTlv.encodeIncrementalPatch`, and Android has no hardware GPU AI denoise
-# (`supports_ai_denoise = false`), so `AI_DENOISE_MODE` is intentionally omitted.
 KOTLIN_ALLOWED_OMISSIONS: frozenset[str] = frozenset(
     {
         *(f"{axis}{channel}" for axis in HSL_AXES for channel in HSL_CHANNELS[1:]),
@@ -43,7 +40,6 @@ KOTLIN_ALLOWED_OMISSIONS: frozenset[str] = frozenset(
     }
 )
 
-# Swift encodes HSL exclusively via the `hslAll` (`0x0328`) blob tag.
 SWIFT_ALLOWED_OMISSIONS: frozenset[str] = frozenset(
     f"{axis}{channel}" for axis in HSL_AXES for channel in HSL_CHANNELS
 )
@@ -827,7 +823,6 @@ class TlvTagTableNegativeSelfTests(unittest.TestCase):
         self.assertEqual(len(kt_violations), 1)
         self.assertIn("conflicting ID", kt_violations[0])
 
-        # Swapping two existing tag IDs must flag both conflicting meanings.
         swapped_swift = SYNTHETIC_SWIFT.replace(
             "case exposureEv = 0x0200\n    case exposureMode = 0x0201",
             "case exposureEv = 0x0201\n    case exposureMode = 0x0200",
@@ -892,7 +887,6 @@ class TlvTagTableNegativeSelfTests(unittest.TestCase):
         self.assertEqual(len(sw_violations), 1)
         self.assertIn("missing tag `SpotHeal`", sw_violations[0])
 
-        # New C++ tag absent from all clients must also fail.
         cpp_with_new = SYNTHETIC_CPP.replace(
             "SpotHeal = 0x0A01",
             "SpotHeal = 0x0A01,\n    AnalogStrength = 0x0900",

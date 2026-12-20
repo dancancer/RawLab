@@ -179,7 +179,6 @@ final class TiffAndColorSpaceTests: XCTestCase {
         XCTAssertEqual(outExif[kCGImagePropertyExifColorSpace] as? Int, 65535)
         XCTAssertEqual(outProps[kCGImagePropertyProfileName] as? String, "Display P3")
 
-        // Wide-gamut PNG preserves wide-gamut ICC profile & eXIf capture date without falsely marking ColorSpace=1 (sRGB)
         let renderedPNG = dir.appendingPathComponent("out.png")
         let destPNG = try XCTUnwrap(CGImageDestinationCreateWithURL(renderedPNG as CFURL, "public.png" as CFString, 1, nil))
         CGImageDestinationAddImage(destPNG, p3Image, nil)
@@ -192,7 +191,6 @@ final class TiffAndColorSpaceTests: XCTestCase {
         XCTAssertNotEqual(pngExif[kCGImagePropertyExifColorSpace] as? Int, 1)
         XCTAssertEqual(pngProps[kCGImagePropertyProfileName] as? String, "Display P3")
 
-        // TIFF must be skipped without rewriting bytes
         let tiffSentinel = dir.appendingPathComponent("sentinel.tif")
         let sentinelBytes = Data("II*\0rawlab-tiff-untouched".utf8)
         try sentinelBytes.write(to: tiffSentinel)
@@ -229,7 +227,6 @@ final class TiffAndColorSpaceTests: XCTestCase {
         XCTAssertEqual(snap.effectiveTiffCompression, .lzw)
         XCTAssertEqual(snap.effectiveExportColorSpace, .proPhotoRGB)
 
-        // DNG clamps color space to sRGB & TIFF compression to deflate
         var dngJob = job
         dngJob.outputFormat = .renderedDNG
         XCTAssertEqual(dngJob.effectiveExportColorSpace, .sRGB)

@@ -23,9 +23,6 @@ generator = importlib.util.module_from_spec(_spec)
 assert _spec.loader is not None
 _spec.loader.exec_module(generator)
 
-# Stand-in for xcrun. FAKE_METAL_MISSING or DEVELOPER_DIR == FAKE_CLT_DIR behaves like a host without
-# the Metal Toolchain; FAKE_METAL_FAIL_LIB makes one shader fail to compile. Like clang, the fake
-# host compiler targets iOS when IPHONEOS_DEPLOYMENT_TARGET is set, and that program cannot run here.
 FAKE_XCRUN = r'''
 import os, sys
 from pathlib import Path
@@ -76,7 +73,6 @@ class MetalGeneratorTests(unittest.TestCase):
         xcrun = tools / "xcrun"
         xcrun.write_text(f"#!{sys.executable}\n{FAKE_XCRUN}")
         xcrun.chmod(0o755)
-        # xcode-select -p 的替身：默认选中完整 Xcode，FAKE_XCODE_SELECT 可改成 CommandLineTools。
         xcode_select = tools / "xcode-select"
         xcode_select.write_text('#!/bin/sh\necho "${FAKE_XCODE_SELECT:-/fake/Xcode.app/Contents/Developer}"\n')
         xcode_select.chmod(0o755)
@@ -102,7 +98,6 @@ class MetalGeneratorTests(unittest.TestCase):
             (self.assertIn if name in names else self.assertNotIn)(f'"{name}"', text)
 
     def test_release_build_fails_and_drops_stale_stub_without_toolchain(self):
-        # 先前开发构建留下的桩不能在发布构建失败后被增量构建当作最新产物链接进包。
         self.assertEqual(self.generate(FAKE_METAL_MISSING="1").returncode, 0)
         self.assertTrue(self.output.is_file())
         result = self.generate("--require", FAKE_METAL_MISSING="1")
@@ -125,7 +120,6 @@ class MetalGeneratorTests(unittest.TestCase):
         self.assertIn(f"Embedded {len(generator.LIBRARY_NAMES)}/{len(generator.LIBRARY_NAMES)}", result.stdout)
 
     def test_ios_script_phase_environment_does_not_break_the_host_shader_dumper(self):
-        # Xcode 脚本阶段导出 IPHONEOS_DEPLOYMENT_TARGET 与 iOS SDKROOT；主机工具必须仍按 macOS 编译运行。
         result = self.generate("--require", sdk="iphoneos",
                                IPHONEOS_DEPLOYMENT_TARGET="18.0", SDKROOT="/fake/iPhoneOS27.1.sdk")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -142,14 +136,12 @@ class MetalGeneratorTests(unittest.TestCase):
         self.assertIn("warning: xcrun metal failed for stats", dev.stderr)
 
     def test_commandlinetools_developer_dir_falls_back_to_selected_xcode(self):
-        # RawLabMac/build.sh 默认 DEVELOPER_DIR=CommandLineTools，那里没有 metal。
         clt = "/fake/CommandLineTools"
         result = self.generate("--require", DEVELOPER_DIR=clt, FAKE_CLT_DIR=clt)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assert_embeds(generator.LIBRARY_NAMES)
 
     def test_fallback_logs_the_developer_dir_it_uses(self):
-        # 正式构建日志里要能查到 Metal 实际用的是哪个 Xcode；不回退时不打印。
         clt = "/fake/CommandLineTools"
         fallback = self.generate("--require", DEVELOPER_DIR=clt, FAKE_CLT_DIR=clt)
         self.assertIn(f"note: DEVELOPER_DIR={clt} has no metal compiler; compiling Metal with the "
@@ -164,7 +156,6 @@ class MetalGeneratorTests(unittest.TestCase):
         self.assertNotEqual(stuck.returncode, 0, stuck.stdout + stuck.stderr)
         self.assertIn("sudo xcode-select -s /Applications/Xcode.app", stuck.stderr)
         self.assertIn(INSTALL_COMMAND, stuck.stderr)
-        # 选中的是完整 Xcode 时只缺工具链组件，不提 xcode-select。
         missing = self.generate("--require", FAKE_METAL_MISSING="1")
         self.assertNotIn("sudo xcode-select", missing.stderr)
 
@@ -188,7 +179,6 @@ class MetalGeneratorTests(unittest.TestCase):
         return result, metallib
 
     def test_swift_metal_source_uses_the_same_toolchain_resolution(self):
-        # HDRCanvas.metallib（RawLabMac/build.sh）与核心库共用 CLT -> xcode-select 的回退，且只取 metalSource 字面量。
         clt = "/fake/CommandLineTools"
         swift = ('final class HDRCanvasRenderer {\n    private static let metalSource = """\n'
                  '    kernel void hdr_tonemap() {}\n    """\n}\n')
@@ -211,7 +201,6 @@ class MetalGeneratorTests(unittest.TestCase):
         self.assertEqual(dev.returncode, 0, dev.stdout + dev.stderr)
         self.assertIn("warning: HDRCanvas.metallib was NOT generated", dev.stderr)
         self.assertFalse(metallib.exists())
-        # 着色器字面量改名或格式变化时不能静默产出空包。
         broken, _ = self.compile_swift("final class HDRCanvasRenderer {}\n", "--require")
         self.assertNotEqual(broken.returncode, 0, broken.stdout + broken.stderr)
         self.assertIn("no `private static let metalSource` literal", broken.stderr)

@@ -1,5 +1,4 @@
 #!/bin/bash
-# Shared SwiftPM RawLabKit build helper for Apple shell test harnesses.
 # Usage:
 #   source "$ROOT/scripts/ci/swiftpm-rawlabkit.sh"
 #   rawlabkit_flags [link|typecheck] <scratch_base> [macos|iphonesimulator] [rum_local:0|1]

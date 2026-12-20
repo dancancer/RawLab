@@ -1,17 +1,3 @@
-# Installs the Windows pool's JIT launcher on a Windows pool host (docs/process/ci.md, "Local
-# runner pools"). Run from an elevated PowerShell on the pool host. -Source is a directory holding
-# a `git archive` of the commit to install, unpacked (scripts\ci\jit_launcher.py,
-# scripts\ci\runner_job_guard.py, scripts\ci\jit\job-started-windows.sh). The files go to
-# C:\RawLabJIT (no whitespace: runner v2.339.1 invokes .sh hooks as `-e {0}` without quotes), where
-# Administrators and SYSTEM have full control and the CI account may only read and run, so a job
-# cannot change what checks the next job. The hook and the launcher run on a Python 3.12 installed
-# for all users into C:\RawLabJIT\python beforehand, and Git for Windows must be installed for all
-# users (C:\Program Files\Git\bin\bash.exe and C:\Program Files\Git\usr\bin\bash.exe): the launcher
-# puts C:\Program Files\Git\bin first on every runner's PATH, so the runner runs the .sh hook with
-# admin-owned non-interactive Git bash (which loads no startup or PowerShell profile scripts).
-# Prints the SHA-256 of every installed file, removes any retired job-started.ps1, then registers
-# the launcher as a startup task of the CI account.
-# The launcher never sees the dispatcher token: job documents arrive through the ssh forced command.
 # ASCII only: Windows PowerShell 5.1 reads BOM-less files in the system code page.
 param(
   [Parameter(Mandatory = $true)][string]$Source,
@@ -42,10 +28,6 @@ foreach ($dir in @($Root, (Join-Path $Root 'python'))) {
     throw "$dir must not be a symbolic link or junction"
   }
 }
-# Replace $Root's DACL cleanly first (stripping inherited and any stale explicit non-admin ACEs)
-# using locale-independent SIDs (*S-1-5-32-544 Administrators, *S-1-5-18 SYSTEM), then copy files,
-# reset inherited ACLs across all children (including pre-existing $Root\python), and finally set
-# ownership on $Root and every installed file to Administrators.
 $adminSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-544'
 $inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
 $cleanAcl = New-Object System.Security.AccessControl.DirectorySecurity
@@ -75,7 +57,6 @@ if ($hookBytes -contains 13) { throw 'job-started-windows.sh must use LF line en
 if ($LASTEXITCODE -ne 0) { throw "icacls /reset failed under $Root" }
 & icacls $Root /setowner '*S-1-5-32-544' /T /C | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "icacls /setowner failed on $Root" }
-# Task Scheduler stores the password to start the task without a logon; RawLab never sees it.
 $credential = Get-Credential -UserName $Account -Message 'Password of the CI account'
 $launcher = Join-Path $Root 'jit_launcher.py'
 $action = New-ScheduledTaskAction -Execute $python -Argument "-I `"$launcher`" serve --config `"$Config`" --log `"$Log`""

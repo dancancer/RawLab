@@ -13,15 +13,11 @@ SHARED_TESTS = ROOT / "Shared/tests"
 COMPILE_LIB = ROOT / "RawLabMac/tests/lib/compile.sh"
 IOS_LIB = ROOT / "RawLab/tests/lib/ios-harness.sh"
 
-# Exact policy rules exposed as pure functions so negative lint tests can verify
-# revert-to-red behavior on synthetic snippets without mutating the repo.
 HARDCODED_SDK_PATTERN = re.compile(r"MacOSX26\.5|/Library/Developer/CommandLineTools/SDKs/MacOSX")
 HARDCODED_TARGET_PATTERN = re.compile(r"macosx(?:26\.0|15\.0|14\.0)\b")
 BARE_SWIFTC_PATTERN = re.compile(r"(?:^|\s)(?:xcrun\s+(?:--sdk\s+\S+\s+)?)?swiftc\b", re.MULTILINE)
 RAW_MKTEMP_PATTERN = re.compile(r"\bmktemp\b")
 UNSAFE_RM_PATTERN = re.compile(r"trap\s+['\"][^'\"]*\brm\s+-r\s")
-# The keychain search list and default keychain belong to the whole account: on the Mac mini, jobs
-# of several runner slots share it and run at once. Tests pass their own keychain explicitly.
 KEYCHAIN_LIST_PATTERN = re.compile(r"\b(?:list-keychains|default-keychain|login-keychain)\b[^\n]*\s-s\b")
 RG_FILES_PATTERN = re.compile(r"\brg\s+--files\b")
 
@@ -148,7 +144,6 @@ class AppleShellHygieneTests(unittest.TestCase):
                     for d in dirs:
                         self.assertFalse(d.exists(), f"Temp directory leaked on exit {exit_code}: {d}")
 
-            # Verify custom cleanup() trap composes with cleanup_fn.
             with self.subTest(lib=lib.name, custom_trap=True):
                 with tempfile.TemporaryDirectory() as marker_parent:
                     marker = Path(marker_parent) / "custom-cleanup-ran"
@@ -188,7 +183,6 @@ class AppleShellHygieneTests(unittest.TestCase):
             }
             base_env["PATH"] = f"{tools}:{base_env['PATH']}"
 
-            # Explicit SDKROOT short-circuits without invoking xcrun
             for helper_rel in ("scripts/ci/apple-sdk-env.sh", "RawLabMac/scripts/build-env.sh"):
                 with self.subTest(helper=helper_rel, case="sdkroot"):
                     res_sdk = subprocess.run(
@@ -208,7 +202,6 @@ class AppleShellHygieneTests(unittest.TestCase):
                     self.assertEqual(res_sdk.stdout.splitlines(), ["/explicit/override.sdk", "arm64-apple-macosx14.0"])
                     self.assertFalse(xcrun_log.exists(), "rawlab_mac_sdk_path should short-circuit SDKROOT without xcrun")
 
-            # MACOSX_DEPLOYMENT_TARGET override works
             res_override = subprocess.run(
                 [
                     "/bin/bash",
@@ -224,7 +217,6 @@ class AppleShellHygieneTests(unittest.TestCase):
             self.assertEqual(res_override.returncode, 0, res_override.stderr)
             self.assertEqual(res_override.stdout.strip(), "x86_64-apple-macosx15.0")
 
-            # Unset SDKROOT under Xcode xcrun must NOT force CLT MacOSX26.5.sdk
             xcode_xcrun = tools / "xcrun"
             xcode_xcrun.write_text(
                 '#!/bin/bash\nprintf "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk\\n"\n'

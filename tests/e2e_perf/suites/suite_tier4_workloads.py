@@ -99,9 +99,6 @@ def _inspect_unified_store_records(data_dir: Path, photo_path: Path) -> tuple[li
     return matched_blobs, total_rows
 
 
-# ============================================================================
-# T4-01: 60-120 Hz Interactive RAW Editing Drag Session
-# ============================================================================
 
 
 @pytest.mark.tier4
@@ -130,7 +127,6 @@ def test_t4_01(e2e_config, cabi_driver, mac_probe, e2e_tmp, phase) -> None:
         }
 
     fixed_wb_steps: list[dict[str, Any]] = []
-    # 20 exposure drag steps (fixed WB -> zero raw re-decodes)
     for i in range(20):
         ev = round(-1.5 + (3.0 * i) / 19.0, 4)
         fixed_wb_steps.append(
@@ -140,12 +136,10 @@ def test_t4_01(e2e_config, cabi_driver, mac_probe, e2e_tmp, phase) -> None:
                 "ref_gpu": "off",
             }
         )
-    # 15 highlights/shadows drag steps (fixed WB)
     for i in range(15):
         hl = round(-0.6 + (1.2 * i) / 14.0, 4)
         sh = round(0.6 - (1.2 * i) / 14.0, 4)
         fixed_wb_steps.append({"edit_json": _recipe(0.25, 5500.0, hl, sh, 1.5)})
-    # 10 straighten drag steps (fixed WB)
     for i in range(10):
         ang = round(-3.0 + (6.0 * i) / 9.0, 4)
         fixed_wb_steps.append(
@@ -156,7 +150,6 @@ def test_t4_01(e2e_config, cabi_driver, mac_probe, e2e_tmp, phase) -> None:
             }
         )
 
-    # 15 WB temperature drag steps
     wb_steps: list[dict[str, Any]] = []
     for i in range(15):
         tk = round(4500.0 + (2500.0 * i) / 14.0, 2)
@@ -249,9 +242,6 @@ def test_t4_01(e2e_config, cabi_driver, mac_probe, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T4-02: Full Creative SDR Development & Multi-Format Export
-# ============================================================================
 
 
 @pytest.mark.tier4
@@ -434,9 +424,6 @@ def test_t4_02(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
     assert cmp_auto_off.rmse_u8 <= 2.0
 
 
-# ============================================================================
-# T4-03: End-to-End HDR + AI DualDn Camera RAW Pipeline
-# ============================================================================
 
 
 @pytest.mark.tier4
@@ -512,7 +499,6 @@ def test_t4_03(e2e_config, cabi_driver, cli_driver, oracle, e2e_tmp, phase) -> N
     assert info_hdr.ok and probe_hdr.ok
     assert float(probe_hdr.data["content_headroom"]) > 1.0
 
-    # Strict GPU HDR + AI probes
     hdr_force = cabi_driver.run(
         "hdr-render",
         ["--input", str(proraw), "--kind", "proraw", "--long-edge", "1024", "--gpu", "force"],
@@ -568,9 +554,6 @@ def test_t4_03(e2e_config, cabi_driver, cli_driver, oracle, e2e_tmp, phase) -> N
     )
 
 
-# ============================================================================
-# T4-04: Multi-Photo 3-Stage Batch Export (Mac + Windows)
-# ============================================================================
 
 
 @pytest.mark.tier4
@@ -600,7 +583,6 @@ def test_t4_04(e2e_config, mac_probe, client_runners, oracle, e2e_tmp, phase) ->
         shutil.copy2(src, dst)
         input_args.extend(["--input", str(dst)])
 
-    # Single-item RSS anchor
     r1, d1 = mac_probe.run(
         "batch-export",
         [
@@ -700,9 +682,6 @@ def test_t4_04(e2e_config, mac_probe, client_runners, oracle, e2e_tmp, phase) ->
     )
 
 
-# ============================================================================
-# T4-05: MCP AI Agent Photo-Editing & GUI-Sync Session
-# ============================================================================
 
 
 @pytest.mark.tier4
@@ -824,9 +803,6 @@ def test_t4_05(e2e_config, cli_driver, mcp_driver_factory, oracle, e2e_tmp, phas
     )
 
 
-# ============================================================================
-# T4-06: Cross-Platform Persistence Migration & Transfer Round-Trip
-# ============================================================================
 
 
 @pytest.mark.tier4
@@ -837,7 +813,6 @@ def test_t4_06(e2e_config, cabi_driver, cli_driver, client_runners, e2e_tmp, pha
     base_dng = e2e_config.fixture("linear-uncompressed.dng")
     dng_size = base_dng.stat().st_size
 
-    # 1. Mac camelCase (500 records)
     mac_dir = e2e_tmp / "mac_500"
     mac_edits = mac_dir / "Edits"
     mac_edits.mkdir(parents=True, exist_ok=True)
@@ -864,7 +839,6 @@ def test_t4_06(e2e_config, cabi_driver, cli_driver, client_runners, e2e_tmp, pha
         }
     _write_json(mac_edits / "edits.json", {"version": 1, "records": mac_records})
 
-    # 2. Windows PascalCase (500 records)
     win_dir = e2e_tmp / "win_500"
     win_edits = win_dir / "Edits"
     win_edits.mkdir(parents=True, exist_ok=True)
@@ -889,7 +863,6 @@ def test_t4_06(e2e_config, cabi_driver, cli_driver, client_runners, e2e_tmp, pha
         }
     _write_json(win_edits / "edits.json", {"Version": 1, "Records": win_records})
 
-    # 3. Android edits.properties (500 records)
     and_dir = e2e_tmp / "and_500"
     and_edits = and_dir / "Edits"
     and_edits.mkdir(parents=True, exist_ok=True)
@@ -915,7 +888,6 @@ def test_t4_06(e2e_config, cabi_driver, cli_driver, client_runners, e2e_tmp, pha
     )
     assert r_mac.ok, r_mac.data
 
-    # Portable transfer & fixture parity across CLI / Apple / Android
     tr_recipe = _write_json(
         e2e_tmp / "tr_recipe.json",
         {
@@ -984,9 +956,6 @@ def test_t4_06(e2e_config, cabi_driver, cli_driver, client_runners, e2e_tmp, pha
     )
 
 
-# ============================================================================
-# T4-07: Mac 1:1 Inspection Loupe + Zero-Copy Display + Overlays
-# ============================================================================
 
 
 @pytest.mark.tier4
@@ -1000,7 +969,6 @@ def test_t4_07(e2e_config, cabi_driver, mac_probe, client_runners, e2e_tmp, phas
     insp = cabi_driver.run("inspection")
     assert pyr.ok and insp.ok
 
-    # Pan across 8 viewport tile ROIs at 1:1
     tile_rois = [
         f"{0.25 * c:.2f},{0.5 * r:.2f},{0.25 * (c + 1):.2f},{0.5 * (r + 1):.2f},1024"
         for r in range(2)
@@ -1065,9 +1033,6 @@ def test_t4_07(e2e_config, cabi_driver, mac_probe, client_runners, e2e_tmp, phas
     )
 
 
-# ============================================================================
-# T4-08: Windows Hardware D3D11 + DirectML (125) vs WARP (207)
-# ============================================================================
 
 
 @pytest.mark.tier4
@@ -1147,9 +1112,6 @@ def test_t4_08(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T4-09: Android Host + NDK + HDR Native + Camera JNI Workflow
-# ============================================================================
 
 
 @pytest.mark.tier4
@@ -1237,9 +1199,6 @@ def test_t4_09(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T4-10: iOS Simulator + Core/RawLabKit + Viewport Tile Workflow
-# ============================================================================
 
 
 @pytest.mark.tier4
@@ -1272,7 +1231,6 @@ def test_t4_10(e2e_config, client_runners, e2e_tmp, phase) -> None:
     swift_res = client_runners.run_swift_test()
     assert swift_res.ok, f"swift test failed:\n{swift_res.stdout[-1500:]}"
 
-    # Verify iOS Simulator build-for-testing compiles cleanly against RawLab.xcodeproj
     derived_dir = e2e_tmp / "ios_derived"
     xb_cmd = [
         "xcodebuild",
@@ -1325,9 +1283,6 @@ def test_t4_10(e2e_config, client_runners, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T4-11: Sigma X3F (normal-v1 + legacy) & JXL-DNG Mixed Library Stress
-# ============================================================================
 
 
 @pytest.mark.tier4
@@ -1361,7 +1316,6 @@ def test_t4_11(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
     assert res_def.data["statuses"] == [0] * 10
     assert res_cap.data["statuses"] == [0] * 10
 
-    # Verify CLI X3F normal-v1 & legacy plus JXL-DNG vs uncompressed DNG parity
     x3f_sample = x3f_candidates[0]
     out_nv1 = e2e_tmp / "x3f_nv1.png"
     out_leg = e2e_tmp / "x3f_leg.png"
@@ -1399,10 +1353,8 @@ def test_t4_11(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
     jxl_cmp = oracle.compare_image_files(out_jxl, out_unc)
     assert jxl_cmp.max_diff == 0
 
-    # Sync edits for all 10 files into an isolated store with zero cross-contamination
     data_dir = e2e_tmp / "mixed_appdata"
     for idx, p in enumerate(all_10):
-        # Create unique copy paths in e2e_tmp if any duplicate fallback paths exist
         copy_p = e2e_tmp / f"lib_{idx:02d}{p.suffix}"
         shutil.copy2(p, copy_p)
         req = _write_json(
@@ -1453,9 +1405,6 @@ def test_t4_11(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
     )
 
 
-# ============================================================================
-# T4-12: Full CI Contract & Regression Shield Gate
-# ============================================================================
 
 
 @pytest.mark.tier4
@@ -1465,7 +1414,6 @@ def test_t4_12(e2e_config, client_runners, e2e_tmp, phase) -> None:
     """T4-12: Full structural CI contract & generator gate (non-recursive; safe inside pytest)."""
     repo = e2e_config.effective_repo_root
 
-    # 1. Spec, localization, version, and catalog --check gates
     gen_checks = [
         "scripts/specs/generate.py",
         "scripts/localization/generate.py",
@@ -1483,7 +1431,6 @@ def test_t4_12(e2e_config, client_runners, e2e_tmp, phase) -> None:
         )
         assert res.returncode == 0, f"{script_rel} --check failed:\n{res.stdout}\n{res.stderr}"
 
-    # 2. CTest inventory check against build_dir
     plat = "macos" if platform.system() == "Darwin" else ("windows" if platform.system() == "Windows" else "linux")
     ctest_inv = subprocess.run(
         [
@@ -1500,7 +1447,6 @@ def test_t4_12(e2e_config, client_runners, e2e_tmp, phase) -> None:
     )
     assert ctest_inv.returncode == 0, f"check_ctest_inventory.py failed:\n{ctest_inv.stdout}\n{ctest_inv.stderr}"
 
-    # 3. ABI layout generator diff check into isolated e2e_tmp
     abi_out = e2e_tmp / "abi-layout-v1.json"
     abi_proc = subprocess.run(
         ["bash", str(e2e_config.shared_fixture("generate-abi-layout.sh"))],
@@ -1516,7 +1462,6 @@ def test_t4_12(e2e_config, client_runners, e2e_tmp, phase) -> None:
         encoding="utf-8"
     ), "Generated ABI layout differs from Shared/fixtures/abi-layout-v1.json"
 
-    # 4. MCP unit test suite (if tools/mcp/tests is present)
     mcp_tests_dir = repo / "tools/mcp/tests"
     mcp_rc = 0
     if mcp_tests_dir.is_dir():
@@ -1537,7 +1482,6 @@ def test_t4_12(e2e_config, client_runners, e2e_tmp, phase) -> None:
         mcp_rc = mcp_proc.returncode
         assert mcp_rc == 0, f"tools/mcp/tests failed:\n{mcp_proc.stdout[-1500:]}\n{mcp_proc.stderr[-1500:]}"
 
-    # 5. Non-recursive CI contract pytest modules (excludes tests/e2e_perf/suites/ to prevent recursive deadlock)
     ci_test_files = [
         "scripts/ci/test_adjustment_fields_spec.py",
         "scripts/ci/test_decimal_transfer_vectors.py",

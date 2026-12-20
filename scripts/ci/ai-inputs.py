@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Locate or restore the pinned noncommercial model package and fetch the desktop runtime."""
 from __future__ import annotations
 
 import argparse
@@ -65,7 +64,6 @@ def digest(path):
 
 
 def _expected_manifest_and_platform(platform: str) -> tuple[str, str, bool]:
-    """Return (expected_manifest_sha256, catalog_platform_key, is_v2_default)."""
     if MANIFEST == V2_MACOS_MANIFEST:
         if platform == "windows":
             return MANIFEST_WINDOWS, "windows-x64", True

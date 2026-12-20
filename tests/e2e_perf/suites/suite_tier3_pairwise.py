@@ -148,9 +148,6 @@ def _v5_guidance_recipe(
     }
 
 
-# ============================================================================
-# T3-01: F01 x F10 — basicToneFieldCache_ EV drag + GPU guidance/chromaDenoise
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -275,9 +272,6 @@ def test_t3_01(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-02: F01 x F17 — 60-frame EV/WB drag via binary param channel
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -354,9 +348,6 @@ def test_t3_02(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-03: F01 x F03 — Mac EditorModel EV drag with clipping overlay OFF vs ON
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -455,9 +446,6 @@ def test_t3_03(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-04: F02 x F13 — Android HDR GPU pipeline + direct Bitmap/HardwareBuffer output
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -527,9 +515,6 @@ def test_t3_04(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-05: F04 x F10 — CLI Auto + MCP persistent worker with chromaDenoise + clarity + dehaze
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -591,9 +576,6 @@ def test_t3_05(e2e_config, cli_driver, cabi_driver, mcp_driver_factory, oracle, 
     )
 
 
-# ============================================================================
-# T3-06: F04 x F15 — MCP --enable-gui-sync persistent worker + unified persistence
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -668,9 +650,6 @@ def test_t3_06(e2e_config, mcp_driver_factory, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-07: F05 x F09 — C5 wavelet parallel tiles across 4 concurrent photos under global pool
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -759,9 +738,6 @@ def test_t3_07(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
     )
 
 
-# ============================================================================
-# T3-08: F05 x F13 — C5 6-level wavelet compute shaders (Force) vs CPU parallel C5
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -828,9 +804,6 @@ def test_t3_08(e2e_config, cabi_driver, oracle, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-09: F06 x F07 — Strip-mined CPU chain + ToneCurve 1D LUT + Highway + lensfun SIMD
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -893,9 +866,6 @@ def test_t3_09(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
     assert cmp.rmse_u8 <= 0.5
 
 
-# ============================================================================
-# T3-10: F06 x F12 — GPU end-of-pipeline geometry + sharpen + dither vs CPU strip-mined chain
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -969,9 +939,6 @@ def test_t3_10(e2e_config, cabi_driver, oracle, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-11: F07 x F13 — HDR GPU pipeline + libultrahdr Display P3 / BT.2100 GainMap JPEG export
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1033,9 +1000,6 @@ def test_t3_11(e2e_config, cli_driver, cabi_driver, oracle, e2e_tmp, phase) -> N
     )
 
 
-# ============================================================================
-# T3-12: F08 x F09 — Concurrent rendered_dng + bsh_diagnostics + JXL-DNG under global pool
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1111,9 +1075,6 @@ def test_t3_12(e2e_config, cli_driver, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-13: F08 x F14 — Camera RAW HDR AI single demosaic + lock-free parallel hdr_rendering
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1172,9 +1133,6 @@ def test_t3_13(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-14: F10 x F11 — Metal rawCache_ BytesNoCopy + .metallib + GPU guidance/chromaDenoise
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1239,9 +1197,6 @@ def test_t3_14(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-15: F11 x F12 — Metal rawCache_ zero-copy + GPU geometry/crop/sharpen/dither
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1310,9 +1265,6 @@ def test_t3_15(e2e_config, cabi_driver, oracle, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-16: F11 x F18 — Metal fullResident -> IOSurface + CAMetalLayer + metal_stats GPU histogram
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1358,9 +1310,6 @@ def test_t3_16(e2e_config, mac_probe, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-17: F12 x F18 — Mac 1:1 ViewportTileCache + active crop/straighten/perspective
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1394,9 +1343,6 @@ def test_t3_17(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
     tile_res, tile_data = mac_probe.run("tile-cache")
     assert pyr.ok and roi_auto.ok and tile_res.ok and tile_data.get("ok")
 
-    # Per PR #766 contract, ViewportROI + active geometry runs applyGeometryROI on CPU under Auto;
-    # verify GPU Force with active geometry on full-frame SDR returns metal/d3d11, while ViewportROI
-    # under Auto + ViewportTileCache + sony2fuji_pyramid_tiles succeeds.
     geo_force = cabi_driver.run(
         "render-sdr",
         ["--input", str(dng), "--gpu", "force", "--edit-json-file", str(geo_recipe)],
@@ -1431,9 +1377,6 @@ def test_t3_17(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-18: F13 x F14 — Camera RAW HDR AI (isp.onnx GPU + DualDn) into HDR GPU pipeline
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1497,9 +1440,6 @@ def test_t3_18(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-19: F14 x F19 — 3-stage batch export over 4 RAWs with AI DualDn enabled
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1532,8 +1472,6 @@ def test_t3_19(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
         model_dir = e2e_config.sample_ai_model_dir()
         ai_cache_dir = e2e_config.tmp_root / "ai_cache_mac_batch"
         ai_args = ["--ai-denoise", "--ai-model-dir", str(model_dir), "--ai-cache-dir", str(ai_cache_dir)]
-        # Pre-warm DualDn disk cache per input so serial vs 3-stage pipeline comparison measures
-        # overlapped AI-RAW demosaic + Metal + encode without exceeding single-call cold CoreML budgets.
         for idx, pi in enumerate(input_paths):
             w_res, w_data = mac_probe.run(
                 "batch-export",
@@ -1591,9 +1529,6 @@ def test_t3_19(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-20: F15 x F16 — Legacy 3-format persistence migration + reconciled AdjustmentTransfer round-trip
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1623,7 +1558,6 @@ def test_t3_20(e2e_config, cli_driver, cabi_driver, client_runners, e2e_tmp, pha
     tr_res = cli_driver.print_transfer(tr_recipe)
     assert tr_res.ok and tr_res.envelope is not None
 
-    # Seed Mac camelCase, Windows PascalCase, and Android edits.properties
     mac_dir = e2e_tmp / "mac_store"
     win_dir = e2e_tmp / "win_store"
     and_dir = e2e_tmp / "and_store"
@@ -1729,9 +1663,6 @@ def test_t3_20(e2e_config, cli_driver, cabi_driver, client_runners, e2e_tmp, pha
     )
 
 
-# ============================================================================
-# T3-21: F15 x F19 — 3-stage batch export updating journal + 1000-photo unified store under lock
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1764,7 +1695,6 @@ def test_t3_21(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
         e2e_tmp / "req_1k.json",
         {"data_dir": str(data_dir), "photo_path": str(photo_0), "is_raster": False, "adjustments": {"exposure": 0.35}},
     )
-    # Complete one-time legacy JSON->SQLite migration before measuring concurrent steady-state O(1) writes.
     warm_store = cabi_driver.run("gui-store", ["--input-json", str(req_file), "--repeats", "1"])
     assert warm_store.ok, warm_store.data
 
@@ -1813,9 +1743,6 @@ def test_t3_21(e2e_config, mac_probe, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-22: F16 x F17 — Reconciled adjustment-fields-v1.json mapped through unified session + binary params
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1865,9 +1792,6 @@ def test_t3_22(e2e_config, cabi_driver, client_runners, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-23: F18 x F20 — Mac @Observable EditorModel driving IOSurface + CAMetalLayer + GPU histogram
-# ============================================================================
 
 
 @pytest.mark.tier3
@@ -1914,9 +1838,6 @@ def test_t3_23(e2e_config, mac_probe, phase) -> None:
     )
 
 
-# ============================================================================
-# T3-24: F19 x F20 — Windows decomposed MainWindow/Batch controller + 3-stage BatchRunner
-# ============================================================================
 
 
 @pytest.mark.tier3

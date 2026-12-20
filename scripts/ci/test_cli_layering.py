@@ -1,5 +1,3 @@
-"""Enforce CLI layering: lutools/src/cli/ may only depend on public sony2fuji/ headers."""
-
 from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
