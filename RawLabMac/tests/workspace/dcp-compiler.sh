@@ -6,7 +6,7 @@ rawlab_mac_test_init
 rawlab_mac_make_temp_dir OUT rawlab-dcp-compiler
 for source in domain/color/dcp_compiler ffi/dcp_compiler_c; do
     rawlab_mac_clangxx -std=c++17 -O2 \
-        -I "$ROOT/lutools/include" -I "$ROOT/lutools/third_party" \
+        -I "$ROOT/lutools/include" -I "$ROOT/lutools/src" -I "$ROOT/lutools/third_party" \
         -c "$ROOT/lutools/src/$source.cpp" -o "$OUT/$(basename "$source").o"
 done
 rawlabnative_flags link "$OUT/swiftpm" macos 0 inspection

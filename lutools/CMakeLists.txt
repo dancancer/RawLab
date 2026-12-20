@@ -21,7 +21,7 @@ if(NOT COMMAND _rawlab_add_test)
         endif()
         cmake_language(EVAL CODE "_rawlab_add_test(${_rawlab_fwd})")
 
-        set(_rawlab_options)
+        set(_rawlab_options RUN_SERIAL)
         set(_rawlab_one_value NAME TARGET SKIP_RETURN_CODE TIMEOUT)
         set(_rawlab_multi_value
             SOURCES COMMAND ARGS INCLUDES INCLUDES_BEFORE

@@ -12,7 +12,7 @@ KEYCHAIN="$(cd "$_KEYCHAIN_DIR_RAW" && pwd -P)/test.keychain-db"
 # 不改用户的钥匙串搜索列表：它是整个账户共用的，mini 上同一账户的多个任务会同时跑。
 # find-identity 和 codesign（含 sign-bundle.sh）都显式指定这个钥匙串，不需要它在搜索列表里。
 cleanup() {
-    security delete-keychain "$KEYCHAIN" >/dev/null 2>&1 || true
+    rawlab_mac_unregister_ephemeral_keychain "$KEYCHAIN"
     rawlab_mac_cleanup_temp_dirs
 }
 trap cleanup EXIT
@@ -25,6 +25,7 @@ openssl pkcs12 -export ${PKCS12_FLAGS[@]+"${PKCS12_FLAGS[@]}"} -macalg sha1 -ink
 security create-keychain -p rawlab-isolated-test "$KEYCHAIN" >/dev/null
 security set-keychain-settings -lut 21600 "$KEYCHAIN"
 security unlock-keychain -p rawlab-isolated-test "$KEYCHAIN"
+rawlab_mac_register_ephemeral_keychain "$KEYCHAIN"
 security import "$STAGE/identity.p12" -k "$KEYCHAIN" -P rawlab -T /usr/bin/codesign >/dev/null
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k rawlab-isolated-test "$KEYCHAIN" >/dev/null
 IDENTITY=$(openssl x509 -in "$STAGE/cert.pem" -fingerprint -sha1 -noout | cut -d= -f2 | tr -d :)

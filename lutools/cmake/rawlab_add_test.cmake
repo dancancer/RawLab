@@ -21,7 +21,7 @@ include_guard(GLOBAL)
 #       [ENVIRONMENT <kv>...]           # Optional ENVIRONMENT test property
 #   )
 function(rawlab_add_test)
-    set(options)
+    set(options RUN_SERIAL)
     set(one_value NAME TARGET SKIP_RETURN_CODE TIMEOUT)
     set(multi_value
         SOURCES COMMAND ARGS INCLUDES INCLUDES_BEFORE
@@ -71,6 +71,7 @@ function(rawlab_add_test)
     endif()
 
     set(all_keywords
+        RUN_SERIAL
         NAME TARGET SKIP_RETURN_CODE TIMEOUT
         SOURCES COMMAND ARGS INCLUDES INCLUDES_BEFORE
         LIBRARIES DEFINES COMPILE_OPTIONS LINK_OPTIONS
@@ -103,6 +104,9 @@ function(rawlab_add_test)
     endif()
     if(DEFINED ARG_TIMEOUT AND NOT "${ARG_TIMEOUT}" STREQUAL "")
         set_tests_properties("${ARG_NAME}" PROPERTIES TIMEOUT "${ARG_TIMEOUT}")
+    endif()
+    if(ARG_RUN_SERIAL)
+        set_tests_properties("${ARG_NAME}" PROPERTIES RUN_SERIAL TRUE)
     endif()
     if(ARG_ENVIRONMENT)
         foreach(_env_entry IN LISTS ARG_ENVIRONMENT)
