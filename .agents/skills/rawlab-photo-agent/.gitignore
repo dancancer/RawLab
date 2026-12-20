@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+*.tmp
+*.png
+*.jpg
+*.jpeg
+*.dng
+!examples/*.json

@@ -283,19 +283,39 @@ public enum AgentV25ParameterMapper {
         public let clampedOrScrubbedFields: [String]
     }
 
+    public static func resolveDiffNumericTarget(fieldID: String, current: Double, input: Double) -> Double {
+        if fieldID == "color.white_balance.temperature_kelvin" {
+            if current >= 2000.0 && input >= 2000.0 && input <= 50000.0 {
+                return input
+            }
+        } else if fieldID == "effects.halation.threshold"
+            || fieldID == "effects.bloom.threshold"
+            || fieldID == "detail.sharpening.masking" {
+            if current >= 50.0 && input >= 40.0 && input <= 98.0 && (current + input) > 99.0 {
+                return input
+            }
+        } else if fieldID == "geometry.crop.width" || fieldID == "geometry.crop.height" {
+            if current >= 50.0 && input >= 10.0 && input <= 99.5 && (current + input) > 100.5 {
+                return input
+            }
+        }
+        return current + input
+    }
+
     public static func sanitizeAndClampChangesWithReport(
         _ rawChanges: [String: Any],
         mode: String = "diff",
         currentUIState: [String: JSONValue],
         isHDREditing: Bool,
-        allowLocalMasks: Bool = true
+        allowLocalMasks: Bool = true, disambiguateDiffTargets: Bool = true
     ) -> ClampReport {
         var sanitized: [String: JSONValue] = [:]
         var nextState = currentUIState
         var clampedFields: [String] = []
         let activeMode = isHDREditing ? "hdr" : "sdr"
 
-        for (fieldID, rawVal) in rawChanges {
+        for (rawFieldID, rawVal) in rawChanges {
+            let fieldID = AgentV25AdvancedMapper.resolveCanonicalFieldID(rawFieldID)
             if fieldID == "local.masks" {
                 guard allowLocalMasks, !isHDREditing else { continue }
                 if let clampedMask = sanitizeLocalMasksJSON(rawVal) {
@@ -335,7 +355,7 @@ public enum AgentV25ParameterMapper {
                     range = desc.macosUI.closedRange ?? desc.macosModel.closedRange ?? desc.protocolSpec.closedRange
                 }
                 let cur = nextState[fieldID]?.numberValue ?? desc.macosUI.defaultValue.numberValue ?? 0.0
-                var target = (mode == "diff") ? (cur + num) : num
+                var target = (mode == "diff") ? (disambiguateDiffTargets ? resolveDiffNumericTarget(fieldID: fieldID, current: cur, input: num) : (cur + num)) : num
                 var wasClamped = false
                 if let range {
                     if target < range.lowerBound {
@@ -414,7 +434,11 @@ public enum AgentV25ParameterMapper {
                     }
                     continue
                 }
-                if let jsonVal = JSONValue.from(foundation: rawVal), case .object = jsonVal {
+                if let adv = AgentV25AdvancedMapper.sanitizeAdvancedObjectField(fieldID, rawVal: rawVal) {
+                    sanitized[fieldID] = adv.value
+                    nextState[fieldID] = adv.value
+                    if adv.clamped { clampedFields.append(fieldID) }
+                } else if let jsonVal = JSONValue.from(foundation: rawVal), case .object = jsonVal {
                     sanitized[fieldID] = jsonVal
                     nextState[fieldID] = jsonVal
                 }
@@ -553,6 +577,7 @@ public enum AgentV25ParameterMapper {
            let maskJSON = JSONValue.from(foundation: maskAny) {
             params["local.masks"] = maskJSON
         }
+        AgentV25AdvancedMapper.mergeAdvancedSnapshot(from: settings, into: &params)
 
         if settings.isHDREditing, let hdr = settings.hdr {
             params["light.exposure"] = .number(hdr.exposure)
@@ -593,7 +618,7 @@ public enum AgentV25ParameterMapper {
         films: [Film],
         mode: String = "diff",
         units: String = "ui",
-        asShotWB: WhiteBalance? = nil
+        asShotWB: WhiteBalance? = nil, disambiguateDiffTargets: Bool = true
     ) throws -> [String] {
         if mode != "diff" && mode != "replace" && mode != "absolute" {
             throw AgentRpcError(code: .invalidParams, message: "Unsupported edit mode: \(mode)")
@@ -638,7 +663,7 @@ public enum AgentV25ParameterMapper {
             mode: mode,
             currentUIState: currentUI,
             isHDREditing: settings.isHDREditing,
-            allowLocalMasks: true
+            allowLocalMasks: true, disambiguateDiffTargets: disambiguateDiffTargets
         )
 
         var normalizedChanges: [String: Any] = [:]
@@ -739,9 +764,7 @@ public enum AgentV25ParameterMapper {
                     settings.tint = clamped
                 }
             case "looks.strength":
-                if let v = numericValue(val) {
-                    settings.strength = min(max(v / 100.0, 0.0), 2.0)
-                }
+                if let v = numericValue(val) { settings.strength = min(max(v / 100.0, 0.0), 2.0) }
             case "looks.reference":
                 if let obj = val as? [String: Any], let kind = obj["kind"] as? String {
                     let refID = obj["id"] as? String
@@ -801,11 +824,7 @@ public enum AgentV25ParameterMapper {
             case "detail.sharpening.masking":
                 if let v = numericValue(val) { settings.applySharpenV2Edit(masking: v) }
             case "color.bw.enabled":
-                if let b = boolValue(val) {
-                    var bw = settings.bwMixerSettings
-                    bw.enabled = b
-                    settings.bwMixerSettings = bw
-                }
+                if let b = boolValue(val) { var bw = settings.bwMixerSettings; bw.enabled = b; settings.bwMixerSettings = bw }
             case "color.calibration.shadow_tint":
                 if let v = numericValue(val) { var c = settings.calibrationSettings; c.shadowTint = min(max(v, -100), 100); settings.calibrationSettings = c }
             case "color.calibration.red_hue":
@@ -833,10 +852,9 @@ public enum AgentV25ParameterMapper {
             case "hdr.peak_limit_ev":
                 if let v = numericValue(val) { settings.hdr?.renditionSettings.peakLimitEV = v }
             case "local.masks":
-                if let decoded = decodeLocalMaskStack(val) {
-                    settings.localMaskSettings = decoded
-                }
+                if let decoded = decodeLocalMaskStack(val) { settings.localMaskSettings = decoded }
             default:
+                if AgentV25AdvancedMapper.applyAdvancedField(fieldID, value: val, to: &settings) { break }
                 if fieldID.hasPrefix("color.hsl.") {
                     let parts = fieldID.split(separator: ".").map(String.init)
                     if parts.count == 4,
@@ -854,6 +872,7 @@ public enum AgentV25ParameterMapper {
                 }
             }
         }
+        AgentV25AdvancedMapper.applyGeometryBatch(from: normalizedChanges, to: &settings)
         return clampReport.clampedOrScrubbedFields
     }
 
@@ -888,54 +907,7 @@ public enum AgentV25ParameterMapper {
     }
 
     public static func decodeLocalMaskStack(_ rawVal: Any) -> LocalMaskStackSettings? {
-        let obj: Any
-        if let arr = rawVal as? [Any] {
-            obj = ["layers": arr]
-        } else {
-            obj = rawVal
-        }
-        if JSONSerialization.isValidJSONObject(obj),
-           let data = try? JSONSerialization.data(withJSONObject: obj),
-           let decoded = try? JSONDecoder().decode(LocalMaskStackSettings.self, from: data) {
-            let clamped = decoded.canonicalClamped()
-            return clamped.isValid ? clamped : nil
-        }
-        if let dict = obj as? [String: Any], let rawLayers = dict["layers"] as? [[String: Any]] {
-            var layers: [LocalMaskLayer] = []
-            for (idx, layerDict) in rawLayers.prefix(LocalMaskLimits.maxLayers).enumerated() {
-                let id = (layerDict["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "mask-\(idx + 1)"
-                let name = (layerDict["name"] as? String) ?? "Mask \(idx + 1)"
-                let enabled = (layerDict["enabled"] as? Bool) ?? true
-                let inverted = (layerDict["inverted"] as? Bool) ?? false
-                let kind = (layerDict["kind"] as? String) ?? "radial"
-                let compPayload: LocalMaskComponentPayload
-                switch kind {
-                case "linear", "linear_gradient":
-                    compPayload = .linear(.init())
-                default:
-                    compPayload = .radial(.init())
-                }
-                var maskAdj = LocalMaskAdjustments()
-                if let adjDict = layerDict["adjustments"] as? [String: Any] {
-                    if let ev = numericValue(adjDict["light.exposure"] ?? adjDict["exposure_ev"] as Any) { maskAdj.exposureEv = min(max(ev, -4.0), 4.0) }
-                    if let sh = numericValue(adjDict["light.shadows"] ?? adjDict["shadows"] as Any) { maskAdj.shadows = min(max(sh / 100.0, -1.0), 1.0) }
-                    if let hl = numericValue(adjDict["light.highlights"] ?? adjDict["highlights"] as Any) { maskAdj.highlights = min(max(hl / 100.0, -1.0), 1.0) }
-                    if let ct = numericValue(adjDict["light.contrast"] ?? adjDict["contrast"] as Any) { maskAdj.contrast = min(max(ct / 100.0, -1.0), 1.0) }
-                    if let sat = numericValue(adjDict["color.saturation"] ?? adjDict["saturation"] as Any) { maskAdj.saturation = min(max(sat / 100.0, -1.0), 1.0) }
-                }
-                layers.append(LocalMaskLayer(
-                    id: id,
-                    name: name,
-                    enabled: enabled,
-                    inverted: inverted,
-                    components: [LocalMaskComponent(id: "\(id)-c1", op: .add, payload: compPayload)],
-                    adjustments: maskAdj
-                ))
-            }
-            let stack = LocalMaskStackSettings(layers: layers).canonicalClamped()
-            return stack.isValid ? stack : nil
-        }
-        return nil
+        AgentV25AdvancedMapper.decodeFlexibleLocalMaskStack(rawVal)
     }
 
     public static func numericValue(_ value: Any) -> Double? {

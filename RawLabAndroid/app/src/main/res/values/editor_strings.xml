@@ -75,7 +75,7 @@
     <string name="analog_output_mode">"Output Mode"</string>
     <string name="analog_output_mode_negative_scan">"Negative Scan"</string>
     <string name="analog_output_mode_print">"Darkroom Print"</string>
-    <string name="analog_print_auto">"Automatic Matching"</string>
+    <string name="analog_print_auto">"Auto Match"</string>
     <string name="analog_print_none">"No Print Paper (Direct Negative)"</string>
     <string name="analog_print_profile">"Print Stock / Paper"</string>
     <string name="analog_recovery_radius">"Recovery Radius"</string>

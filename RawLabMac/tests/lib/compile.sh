@@ -147,6 +147,8 @@ rawlab_mac_editor_model_sources() {
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+Snapshots.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+ReferenceView.swift"
         "$ROOT/RawLabMac/Sources/Agent/AgentProtocolModels.swift"
+        "$ROOT/RawLabMac/Sources/Agent/AgentV25AdvancedMapper.swift"
+        "$ROOT/RawLabMac/Sources/Agent/DarkroomSkillGuide.swift"
         "$ROOT/RawLabMac/Sources/Agent/AgentKeychainStore.swift"
         "$ROOT/RawLabMac/Sources/Agent/AgentVlmClient.swift"
         "$ROOT/RawLabMac/Sources/Agent/DarkroomAgentOrchestrator.swift"

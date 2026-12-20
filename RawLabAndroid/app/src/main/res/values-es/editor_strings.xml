@@ -75,7 +75,7 @@
     <string name="analog_output_mode">"Modo de salida"</string>
     <string name="analog_output_mode_negative_scan">"Escaneo de negativo"</string>
     <string name="analog_output_mode_print">"Copia de laboratorio"</string>
-    <string name="analog_print_auto">"Coincidencia automática"</string>
+    <string name="analog_print_auto">"Automático"</string>
     <string name="analog_print_none">"Sin papel de copia (Negativo directo)"</string>
     <string name="analog_print_profile">"Papel de copia / Print"</string>
     <string name="analog_recovery_radius">"Radio de recuperación"</string>

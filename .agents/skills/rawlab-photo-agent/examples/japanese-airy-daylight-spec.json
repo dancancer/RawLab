@@ -1,0 +1,86 @@
+{
+  "master_recipe": "hamada_daylight_v2",
+  "strength_pct": 78,
+  "exposure_mode": "preview",
+  "exposure_ev": 0.24,
+  "contrast": -6,
+  "highlights": -28,
+  "shadows": 26,
+  "black_point": 2,
+  "white_point": -2,
+  "s_curve": 0,
+  "curve": {
+    "mode": "custom",
+    "apply_to_luminosity": true,
+    "points": [
+      [0.0, 0.015],
+      [0.12, 0.145],
+      [0.42, 0.455],
+      [0.72, 0.75],
+      [0.88, 0.885],
+      [1.0, 0.985]
+    ],
+    "channels": {
+      "blue": {
+        "mode": "custom",
+        "points": [
+          [0.0, 0.012],
+          [0.28, 0.292],
+          [0.68, 0.688],
+          [0.88, 0.87],
+          [1.0, 0.972]
+        ]
+      }
+    }
+  },
+  "saturation": -8,
+  "vibrance": 8,
+  "clarity": -4,
+  "texture": -2,
+  "sharpening": 20,
+  "sharpen_v2": {
+    "luminance_v2": true,
+    "radius": 1.0,
+    "detail": 22,
+    "masking": 60
+  },
+  "calibration": {
+    "green_hue": 10,
+    "green_saturation": -6,
+    "blue_hue": -16,
+    "blue_saturation": -2
+  },
+  "hsl": {
+    "orange": { "h": 1, "s": -3, "l": 5 },
+    "yellow": { "h": 4, "s": -6, "l": 2 },
+    "aqua": { "h": 0, "s": 10, "l": 2 },
+    "blue": { "h": -18, "s": -4, "l": 4 }
+  },
+  "selective_color": {
+    "method": "relative",
+    "bands": {
+      "greens": { "cyan": 4, "magenta": -4, "yellow": 6, "black": -6 },
+      "blues": { "cyan": -6, "magenta": -10, "yellow": -2, "black": -4 },
+      "whites": { "cyan": -2, "magenta": 0, "yellow": 3, "black": 0 }
+    }
+  },
+  "color_grading": {
+    "shadows": { "hue": 200, "saturation": 3, "luminance": 2 },
+    "midtones": { "hue": 35, "saturation": 1, "luminance": 1 },
+    "highlights": { "hue": 44, "saturation": 4, "luminance": 1 },
+    "blending": 60,
+    "balance": 12
+  },
+  "bloom": {
+    "amount": 10,
+    "threshold": 76,
+    "radius": 44
+  },
+  "grain": {
+    "amount": 6,
+    "size": 32,
+    "roughness": 24,
+    "tone_curve": "negative_asymmetric",
+    "format_preset": "120"
+  }
+}

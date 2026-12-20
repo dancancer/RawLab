@@ -1,0 +1,93 @@
+{
+  "look": "PRO-Neg.Std",
+  "strength_pct": 68,
+  "exposure_mode": "preview",
+  "exposure_ev": 0.20,
+  "contrast": 2,
+  "highlights": -32,
+  "shadows": 16,
+  "black_point": -2,
+  "white_point": 8,
+  "s_curve": 0,
+  "curve": {
+    "mode": "custom",
+    "apply_to_luminosity": true,
+    "points": [
+      [0.0, 0.0],
+      [0.08, 0.09],
+      [0.25, 0.26],
+      [0.52, 0.545],
+      [0.82, 0.835],
+      [1.0, 1.0]
+    ],
+    "channels": {
+      "red": {
+        "mode": "custom",
+        "points": [
+          [0.0, 0.0],
+          [0.50, 0.506],
+          [1.0, 1.0]
+        ]
+      },
+      "blue": {
+        "mode": "custom",
+        "points": [
+          [0.0, 0.0],
+          [0.20, 0.205],
+          [0.75, 0.742],
+          [1.0, 1.0]
+        ]
+      }
+    }
+  },
+  "saturation": -8,
+  "vibrance": 12,
+  "clarity": -4,
+  "texture": -2,
+  "sharpening": 18,
+  "sharpen_v2": {
+    "luminance_v2": true,
+    "radius": 1.0,
+    "detail": 20,
+    "masking": 70
+  },
+  "hsl": {
+    "red": { "h": 6, "s": -12, "l": 4 },
+    "orange": { "h": -3, "s": -6, "l": 8 },
+    "yellow": { "h": -6, "s": -14, "l": 0 },
+    "green": { "h": -8, "s": -18, "l": -4 }
+  },
+  "point_color": {
+    "swatches": [
+      {
+        "src_hue": 24,
+        "src_saturation": 0.30,
+        "src_luminance": 0.65,
+        "hue_shift": -2,
+        "saturation_shift": -6,
+        "luminance_shift": 6,
+        "variance": 22,
+        "range": 42
+      }
+    ]
+  },
+  "color_grading": {
+    "shadows": { "hue": 205, "saturation": 2, "luminance": 0 },
+    "midtones": { "hue": 30, "saturation": 0, "luminance": 1 },
+    "highlights": { "hue": 42, "saturation": 3, "luminance": 2 },
+    "blending": 60,
+    "balance": 10
+  },
+  "bloom": {
+    "amount": 8,
+    "threshold": 76,
+    "radius": 42
+  },
+  "vignette": {
+    "amount": -8,
+    "midpoint": 50,
+    "roundness": 0,
+    "feather": 65,
+    "highlights": 15
+  }
+}

@@ -63,7 +63,7 @@ public sealed class DarkroomAgentOrchestrator
         Func<Task<bool>>? requestCloudUploadConsentAsync = null,
         Func<AgentJumpCheckResult, Task<bool>>? confirmLargeJumpAsync = null,
         Action<DarkroomStepTrace>? onStepCompleted = null,
-        int maxSteps = MaxReasoningSteps,
+        int maxSteps = MaxReasoningSteps, string? skillProfile = null, string? customSkillMarkdown = null,
         CancellationToken cancellationToken = default)
     {
         var boundedMaxSteps = Math.Clamp(maxSteps, 1, MaxReasoningSteps);
@@ -113,17 +113,9 @@ public sealed class DarkroomAgentOrchestrator
                 var currentUiState = AgentV25ParameterMapper.SnapshotUIState(workingSettings, workingFilmId);
                 var netDiff = ComputeNetDiff(initialUiState, currentUiState);
                 var planRequest = new AgentVlmPlanRequest(
-                    UserGoal: userGoal,
-                    StepIndex: step,
-                    MaxSteps: boundedMaxSteps,
-                    IsConvergencePass: isConvergence,
-                    PreviewJpegBytes: previewJpeg,
-                    Scopes: currentScopes,
-                    CurrentUiParams: currentUiState,
-                    NetDiffSinceStart: netDiff,
-                    IsHdrEditing: workingSettings.IsHDREditing,
-                    ProviderConfig: effectiveConfig,
-                    ApiKey: apiKey);
+                    userGoal, step, boundedMaxSteps, isConvergence, previewJpeg, currentScopes,
+                    currentUiState, netDiff, workingSettings.IsHDREditing, effectiveConfig, apiKey,
+                    activeAnchors, skillProfile, customSkillMarkdown);
 
                 var plan = await vlmClient.PlanNextStepAsync(planRequest, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
@@ -179,7 +171,7 @@ public sealed class DarkroomAgentOrchestrator
                         films: null,
                         mode: plan.Mode,
                         units: "ui",
-                        preserveLocalMasksOnReplace: true);
+                        preserveLocalMasksOnReplace: true, disambiguateDiffTargets: false);
                 }
 
                 if (hadMasksBefore && !workingSettings.LocalMasks.IsDefault && !report.HasLocalMaskOverride)

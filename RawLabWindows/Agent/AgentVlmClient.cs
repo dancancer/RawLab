@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace RawLab.Windows.Agent;
 
@@ -39,7 +40,10 @@ public sealed record AgentVlmPlanRequest(
     IReadOnlyDictionary<string, object?> NetDiffSinceStart,
     bool IsHdrEditing,
     AgentVlmProviderConfig ProviderConfig,
-    string? ApiKey);
+    string? ApiKey,
+    IReadOnlyList<AgentRegionAnchor>? Anchors = null,
+    string? SkillProfile = null,
+    string? CustomSkillMarkdown = null);
 
 public sealed record AgentVlmPlannerResponse(
     string Reasoning,
@@ -104,6 +108,48 @@ public sealed class HttpAgentVlmClient : IAgentVlmClient
         return IPAddress.TryParse(clean, out var addr) && IPAddress.IsLoopback(addr);
     }
 
+    private static readonly Regex ThinkBlockRegex = new(
+        @"<think\b[^>]*>.*?</think>",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
+
+    public static string NormalizeOpenAiChatUrl(string endpointUrl)
+    {
+        var trimmed = (endpointUrl ?? string.Empty).Trim();
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+            return trimmed;
+
+        var path = uri.AbsolutePath.TrimEnd('/');
+        if (string.IsNullOrEmpty(path))
+            path = "/v1/chat/completions";
+        else if (!path.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
+            path += "/chat/completions";
+
+        var builder = new UriBuilder(uri) { Path = path };
+        return builder.Uri.ToString();
+    }
+
+    public static bool IsReasoningOpenAiModel(string? modelName)
+    {
+        var lower = (modelName ?? string.Empty).Trim().ToLowerInvariant();
+        return lower.Contains("deepseek-reasoner", StringComparison.Ordinal) ||
+               lower.Contains("deepseek-r1", StringComparison.Ordinal);
+    }
+
+    public static bool IsTextOnlyImageRejection(HttpStatusCode statusCode, string rawBody)
+    {
+        if (statusCode != HttpStatusCode.BadRequest && (int)statusCode != 422)
+            return false;
+        var lower = (rawBody ?? string.Empty).ToLowerInvariant();
+        return lower.Contains("image_url", StringComparison.Ordinal) ||
+               lower.Contains("multimodal", StringComparison.Ordinal) ||
+               lower.Contains("vision", StringComparison.Ordinal) ||
+               lower.Contains("expected a string", StringComparison.Ordinal) ||
+               lower.Contains("image input", StringComparison.Ordinal);
+    }
+
+    public static string StripThinkingBlocks(string raw) =>
+        string.IsNullOrEmpty(raw) ? string.Empty : ThinkBlockRegex.Replace(raw, string.Empty).Trim();
+
     public async Task<AgentVlmPlannerResponse> PlanNextStepAsync(
         AgentVlmPlanRequest request,
         CancellationToken cancellationToken = default)
@@ -118,21 +164,40 @@ public sealed class HttpAgentVlmClient : IAgentVlmClient
         }
 
         var promptText = BuildPromptText(request);
-        var b64Jpeg = Convert.ToBase64String(request.PreviewJpegBytes);
+        var systemInstruction = DarkroomSkillGuide.BuildSystemPrompt(
+            request.SkillProfile, request.UserGoal, request.Anchors, request.CustomSkillMarkdown, request.IsConvergencePass);
+        var hasImage = request.PreviewJpegBytes.Length > 0;
+        var b64Jpeg = hasImage ? Convert.ToBase64String(request.PreviewJpegBytes) : "";
+        var isOpenAiLike = request.ProviderConfig.ProviderKind is AgentVlmProviderKind.OpenAICompatible or AgentVlmProviderKind.OfflineLocal;
+        var forceTextOnly = false;
 
-        using var message = BuildHttpRequest(request.ProviderConfig, request.ApiKey, promptText, b64Jpeg);
         try
         {
-            using var response = await httpClient.SendAsync(message, cancellationToken).ConfigureAwait(false);
-            var rawBody = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
+            string rawBody;
+            while (true)
             {
+                using var message = BuildHttpRequest(request.ProviderConfig, request.ApiKey, systemInstruction, promptText, b64Jpeg, forceTextOnly);
+                using var response = await httpClient.SendAsync(message, cancellationToken).ConfigureAwait(false);
+                rawBody = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                if (response.IsSuccessStatusCode)
+                    break;
+                if (isOpenAiLike && hasImage && !forceTextOnly && IsTextOnlyImageRejection(response.StatusCode, rawBody))
+                {
+                    forceTextOnly = true;
+                    continue;
+                }
                 var redacted = AgentSecretRedactor.Redact(rawBody, request.ApiKey);
                 throw new AgentVlmClientException(AgentVlmFailureKind.NetworkFailure,
                     $"VLM HTTP {(int)response.StatusCode}: {Truncate(redacted, 280)}");
             }
-            var assistantText = ExtractAssistantText(request.ProviderConfig.ProviderKind, rawBody);
-            return ParsePlannerJson(assistantText);
+            var (assistantText, reasoningContent) = ExtractAssistantPayload(request.ProviderConfig.ProviderKind, rawBody);
+            var parsed = ParsePlannerJson(assistantText);
+            if (string.IsNullOrWhiteSpace(parsed.Reasoning) && !string.IsNullOrWhiteSpace(reasoningContent))
+            {
+                var trimmedReasoning = reasoningContent.Trim();
+                parsed = parsed with { Reasoning = trimmedReasoning.Length <= 240 ? trimmedReasoning : trimmedReasoning[..240] };
+            }
+            return parsed;
         }
         catch (AgentVlmClientException)
         {
@@ -152,13 +217,11 @@ public sealed class HttpAgentVlmClient : IAgentVlmClient
     private static HttpRequestMessage BuildHttpRequest(
         AgentVlmProviderConfig config,
         string? apiKey,
+        string systemInstruction,
         string promptText,
-        string b64Jpeg)
+        string b64Jpeg,
+        bool forceTextOnly = false)
     {
-        var systemInstruction =
-            "You are RawLab's Darkroom Assistant. Analyze the current preview image and quantitative B->S->H scopes, " +
-            "then respond ONLY with a JSON object matching {\"reasoning\": string, \"mode\": \"diff\"|\"absolute\", \"done\": bool, \"changes\": { <v25_field>: number|bool|object }}. " +
-            "Do not exceed reasonable adjustments and respect highlight clipping and skin tone balance.";
 
         HttpRequestMessage req;
         switch (config.ProviderKind)
@@ -215,27 +278,27 @@ public sealed class HttpAgentVlmClient : IAgentVlmClient
             }
             default:
             {
-                req = new HttpRequestMessage(HttpMethod.Post, config.EndpointUrl);
+                req = new HttpRequestMessage(HttpMethod.Post, NormalizeOpenAiChatUrl(config.EndpointUrl));
                 if (!string.IsNullOrWhiteSpace(apiKey))
                     req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-                var body = new
+                object userContent = !forceTextOnly && !string.IsNullOrEmpty(b64Jpeg)
+                    ? new object[]
+                    {
+                        new { type = "text", text = promptText },
+                        new { type = "image_url", image_url = new { url = "data:image/jpeg;base64," + b64Jpeg } }
+                    }
+                    : promptText;
+                var body = new Dictionary<string, object?>
                 {
-                    model = config.ModelName,
-                    temperature = 0.2,
-                    messages = new object[]
+                    ["model"] = config.ModelName,
+                    ["messages"] = new object[]
                     {
                         new { role = "system", content = systemInstruction },
-                        new
-                        {
-                            role = "user",
-                            content = new object[]
-                            {
-                                new { type = "text", text = promptText },
-                                new { type = "image_url", image_url = new { url = "data:image/jpeg;base64," + b64Jpeg } }
-                            }
-                        }
+                        new { role = "user", content = userContent }
                     }
                 };
+                if (!IsReasoningOpenAiModel(config.ModelName))
+                    body["temperature"] = 0.2;
                 req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
                 return req;
             }
@@ -251,14 +314,18 @@ public sealed class HttpAgentVlmClient : IAgentVlmClient
             ["max_steps"] = req.MaxSteps,
             ["is_convergence_pass"] = req.IsConvergencePass,
             ["rendition"] = req.IsHdrEditing ? "hdr" : "sdr",
+            ["skill_profile"] = DarkroomSkillGuide.InferEffectiveProfile(req.SkillProfile, req.UserGoal, req.Anchors),
+            ["scope_hints"] = DarkroomSkillGuide.ComputeScopeHints(req.Scopes),
             ["scopes"] = req.Scopes.ToDictionary(),
             ["current_ui_params"] = req.CurrentUiParams,
             ["net_diff_since_start"] = req.NetDiffSinceStart
         };
+        if (req.Anchors is { Count: > 0 })
+            payload["region_anchors"] = req.Anchors.Select(a => new { id = a.Id, x = a.NormX, y = a.NormY, kind = a.Kind }).ToArray();
         return JsonSerializer.Serialize(payload);
     }
 
-    private static string ExtractAssistantText(AgentVlmProviderKind kind, string rawBody)
+    private static (string Content, string? ReasoningContent) ExtractAssistantPayload(AgentVlmProviderKind kind, string rawBody)
     {
         using var doc = JsonDocument.Parse(rawBody);
         var root = doc.RootElement;
@@ -270,7 +337,7 @@ public sealed class HttpAgentVlmClient : IAgentVlmClient
                     foreach (var block in content.EnumerateArray())
                     {
                         if (block.TryGetProperty("text", out var txt) && txt.ValueKind == JsonValueKind.String)
-                            return txt.GetString() ?? "";
+                            return (txt.GetString() ?? "", null);
                     }
                 }
                 break;
@@ -283,22 +350,24 @@ public sealed class HttpAgentVlmClient : IAgentVlmClient
                     foreach (var p in parts.EnumerateArray())
                     {
                         if (p.TryGetProperty("text", out var txt) && txt.ValueKind == JsonValueKind.String)
-                            return txt.GetString() ?? "";
+                            return (txt.GetString() ?? "", null);
                     }
                 }
                 break;
             default:
                 if (root.TryGetProperty("choices", out var choices) && choices.ValueKind == JsonValueKind.Array &&
                     choices.GetArrayLength() > 0 &&
-                    choices[0].TryGetProperty("message", out var msg) &&
-                    msg.TryGetProperty("content", out var msgContent) &&
-                    msgContent.ValueKind == JsonValueKind.String)
+                    choices[0].TryGetProperty("message", out var msg))
                 {
-                    return msgContent.GetString() ?? "";
+                    string? reasoning = msg.TryGetProperty("reasoning_content", out var rEl) && rEl.ValueKind == JsonValueKind.String
+                        ? rEl.GetString()
+                        : null;
+                    if (msg.TryGetProperty("content", out var msgContent) && msgContent.ValueKind == JsonValueKind.String)
+                        return (msgContent.GetString() ?? "", reasoning);
                 }
                 break;
         }
-        return rawBody;
+        return (rawBody, null);
     }
 
     public static AgentVlmPlannerResponse ParsePlannerJson(string assistantText)
@@ -337,7 +406,7 @@ public sealed class HttpAgentVlmClient : IAgentVlmClient
     private static string? ExtractJsonObject(string raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
-        var trimmed = raw.Trim();
+        var trimmed = StripThinkingBlocks(raw);
         var start = trimmed.IndexOf('{');
         var end = trimmed.LastIndexOf('}');
         if (start < 0 || end <= start) return null;

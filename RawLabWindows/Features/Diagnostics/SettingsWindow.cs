@@ -493,6 +493,7 @@ public sealed partial class SettingsWindow : Window
         agentClearKeyButton.Content = Loc.Text("清除");
         agentRevokeConsentButton.Content = Loc.Text("撤销上传授权");
         RefreshAgentSettingsSection();
+        RefreshAssistantSkillSection();
 
         cancelButton.Content = Loc.Text("取消");
         applyButton.Content = Loc.Text("应用");

@@ -17,6 +17,7 @@ import urllib.parse
 import urllib.request
 
 from .adapter import load_agent_spec_v25
+from .darkroom_skill import build_darkroom_system_prompt, enrich_telemetry_with_skill, is_reasoning_openai_model, is_text_only_image_rejection, normalize_openai_chat_url, resolve_diff_numeric_target, strip_thinking_blocks
 from .errors import AdapterError
 from .ipc_client import IpcClientError, IpcTakeoverClient
 
@@ -127,7 +128,7 @@ class VlmClient(Protocol):
 
 
 def _extract_json_object(raw_text: str) -> dict[str, Any]:
-    text = raw_text.strip()
+    text = strip_thinking_blocks(raw_text)
     if text.startswith("```"):
         lines = text.splitlines()
         if lines and lines[0].startswith("```"):
@@ -184,19 +185,16 @@ def _http_post_json(
 class HttpVlmClient:
     """Vision LLM adapter supporting OpenAI-compatible (cloud & localhost), Anthropic, and Gemini APIs."""
 
-    def __init__(self, config: VlmProviderConfig):
+    def __init__(self, config: VlmProviderConfig, *, skill_profile: str = "auto", custom_skill_markdown: str | None = None):
         config.validate()
         self.config = config
+        self.skill_profile = skill_profile
+        self.custom_skill_markdown = custom_skill_markdown
         self._secrets = (config.api_key,) if config.api_key else ()
 
-    def _build_system_prompt(self) -> str:
-        return (
-            "You are RawLab #784 Natural-Language Darkroom assistant. "
-            "Respond strictly with ONE JSON object describing the next action: "
-            "{action: 'render_preview'|'apply_edits'|'done', mode: 'diff'|'absolute', units: 'ui', "
-            "changes: {<field_id>: <value>}, mask_stack?: [...], source_note?: string}. "
-            "Express numeric adjustments in desktop UI units."
-        )
+    def _build_system_prompt(self, telemetry: dict[str, Any] | None = None, *, convergence_requested: bool = False) -> str:
+        t = telemetry or {}
+        return build_darkroom_system_prompt(requested_profile=self.skill_profile or t.get("skill_profile"), intent=t.get("intent"), region_anchors=t.get("region_anchors"), custom_skill_markdown=self.custom_skill_markdown, convergence_requested=convergence_requested)
 
     def next_turn(self, telemetry: dict[str, Any], step_index: int, *, convergence_requested: bool) -> dict[str, Any]:
         self.config.validate()
@@ -210,29 +208,27 @@ class HttpVlmClient:
         mime = telemetry.get("preview_mime_type") or "image/jpeg"
 
         if self.config.provider in ("openai_compatible", "local_vlm"):
-            user_content: list[dict[str, Any]] = [{"type": "text", "text": user_text}]
-            if isinstance(image_b64, str) and image_b64:
-                user_content.append({
-                    "type": "image_url",
-                    "image_url": {"url": f"data:{mime};base64,{image_b64}"},
-                })
             headers = {"Content-Type": "application/json"}
             if self.config.api_key:
                 headers["Authorization"] = f"Bearer {self.config.api_key}"
-            body = {
-                "model": self.config.model,
-                "temperature": 0.1,
-                "messages": [
-                    {"role": "system", "content": self._build_system_prompt()},
-                    {"role": "user", "content": user_content},
-                ],
-            }
-            resp = _http_post_json(self.config.endpoint, headers, body, self.config.timeout_s, secrets=self._secrets)
+            url = normalize_openai_chat_url(self.config.endpoint)
+            has_img = isinstance(image_b64, str) and bool(image_b64)
+            sys_prompt = self._build_system_prompt(telemetry, convergence_requested=convergence_requested)
+            user_content: Any = [{"type": "text", "text": user_text}, {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{image_b64}"}}] if has_img else user_text
+            body: dict[str, Any] = {"model": self.config.model, "messages": [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_content}]}
+            if not is_reasoning_openai_model(self.config.model):
+                body["temperature"] = 0.1
+            try:
+                resp = _http_post_json(url, headers, body, self.config.timeout_s, secrets=self._secrets)
+            except AdapterError as exc:
+                if not (has_img and is_text_only_image_rejection(str(exc))):
+                    raise
+                body["messages"][1]["content"] = user_text
+                resp = _http_post_json(url, headers, body, self.config.timeout_s, secrets=self._secrets)
             choices = resp.get("choices") or []
             if not choices or not isinstance(choices[0], dict):
                 raise AdapterError("OpenAI-compatible VLM response missing choices", "processing_error")
-            content = (choices[0].get("message") or {}).get("content", "")
-            return _extract_json_object(str(content))
+            return _extract_json_object(str((choices[0].get("message") or {}).get("content", "")))
 
         if self.config.provider == "anthropic":
             user_blocks: list[dict[str, Any]] = []
@@ -250,7 +246,7 @@ class HttpVlmClient:
             body = {
                 "model": self.config.model,
                 "max_tokens": 1024,
-                "system": self._build_system_prompt(),
+                "system": self._build_system_prompt(telemetry, convergence_requested=convergence_requested),
                 "messages": [{"role": "user", "content": user_blocks}],
             }
             resp = _http_post_json(self.config.endpoint, headers, body, self.config.timeout_s, secrets=self._secrets)
@@ -259,7 +255,7 @@ class HttpVlmClient:
             return _extract_json_object("\n".join(text_parts))
 
         if self.config.provider == "gemini":
-            parts: list[dict[str, Any]] = [{"text": self._build_system_prompt() + "\n" + user_text}]
+            parts: list[dict[str, Any]] = [{"text": self._build_system_prompt(telemetry, convergence_requested=convergence_requested) + "\n" + user_text}]
             if isinstance(image_b64, str) and image_b64:
                 parts.append({"inlineData": {"mimeType": mime, "data": image_b64}})
             url = self.config.endpoint.format(model=self.config.model)
@@ -322,6 +318,7 @@ def pack_darkroom_telemetry(
     preview_image_base64: str | None = None,
     preview_mime_type: str = "image/jpeg",
     spec_v25: dict[str, Any] | None = None,
+    skill_profile: str = "auto",
 ) -> dict[str, Any]:
     """Pack B->S->H full-image + up to 4 region anchor telemetry + UI-unit parameter descriptors."""
     anchors_in = list(region_anchors or [])
@@ -372,7 +369,7 @@ def pack_darkroom_telemetry(
     if preview_image_base64:
         packed["preview_image_base64"] = preview_image_base64
         packed["preview_mime_type"] = preview_mime_type
-    return packed
+    return enrich_telemetry_with_skill(packed, requested_profile=skill_profile, intent=intent, region_anchors=packed_anchors)
 
 
 def _ui_bounds(
@@ -449,9 +446,9 @@ def sanitize_and_clamp_changes(
                 raise AdapterError(f"Field '{fid}' must be numeric", "invalid_argument")
             val = float(raw_val)
             lo, hi = _ui_bounds(desc, rendition=rendition, platform=platform)
-            cur_raw = next_state.get(fid)
+            cur_raw = next_state.get(fid, ((desc.get("ui") or {}).get(platform or ("windows" if os.name == "nt" else "macos")) or {}).get("default", 0.0))
             cur = float(cur_raw) if isinstance(cur_raw, (int, float)) and not isinstance(cur_raw, bool) else 0.0
-            target = (cur + val) if mode == "diff" else val
+            target = resolve_diff_numeric_target(fid, cur, val) if mode == "diff" else val
             was_clamped = False
             if lo is not None and target < lo:
                 target = lo
@@ -704,6 +701,7 @@ class DarkroomAgentOrchestrator:
         region_anchors: list[RegionAnchor | dict[str, Any]] | None = None,
         bsh_diagnostics: dict[str, Any] | None = None,
         confirm_large_jump: bool = False,
+        skill_profile: str = "auto",
     ) -> DarkroomSessionResult:
         if not intent or not isinstance(intent, str):
             raise AdapterError("intent must be a nonempty string", "invalid_argument")
@@ -752,6 +750,7 @@ class DarkroomAgentOrchestrator:
                     preview_image_base64=last_preview_b64,
                     preview_mime_type=last_preview_mime,
                     spec_v25=self.spec_v25,
+                    skill_profile=skill_profile,
                 )
                 turn = self.vlm_client.next_turn(
                     telemetry,
@@ -896,15 +895,10 @@ class DarkroomAgentOrchestrator:
         *,
         intent: str,
         session_id: str,
-        region_anchors: list[RegionAnchor | dict[str, Any]] | None = None,
-        bsh_diagnostics: dict[str, Any] | None = None,
-        confirm_large_jump: bool = False,
+        region_anchors: list[RegionAnchor | dict[str, Any]] | None = None, bsh_diagnostics: dict[str, Any] | None = None,
+        confirm_large_jump: bool = False, skill_profile: str = "auto",
     ) -> DarkroomSessionResult:
         return await asyncio.to_thread(
-            self.run,
-            intent=intent,
-            session_id=session_id,
-            region_anchors=region_anchors,
-            bsh_diagnostics=bsh_diagnostics,
-            confirm_large_jump=confirm_large_jump,
+            self.run, intent=intent, session_id=session_id, region_anchors=region_anchors,
+            bsh_diagnostics=bsh_diagnostics, confirm_large_jump=confirm_large_jump, skill_profile=skill_profile,
         )

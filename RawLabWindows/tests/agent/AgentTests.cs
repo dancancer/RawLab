@@ -744,6 +744,329 @@ public sealed class AgentTests
         }
     }
 
+    [Fact]
+    [Trait("Category", "Model")]
+    public void DarkroomSkillGuideAndSettingsPersistenceWork()
+    {
+        Assert.Equal(7, DarkroomSkillProfile.All.Count);
+        Assert.Equal(DarkroomSkillProfile.MonochromeZen, DarkroomSkillGuide.InferEffectiveProfile("auto", "黑白禅意风光"));
+        Assert.Equal(DarkroomSkillProfile.NightCinema, DarkroomSkillGuide.InferEffectiveProfile("auto", "Night neon cyberpunk"));
+        Assert.Equal(DarkroomSkillProfile.JapaneseAiry, DarkroomSkillGuide.InferEffectiveProfile("auto", "日系青空通透"));
+        Assert.Equal(DarkroomSkillProfile.AnalogFilm, DarkroomSkillGuide.InferEffectiveProfile("auto", "Vintage Portra film"));
+        Assert.Equal(DarkroomSkillProfile.PortraitSkin, DarkroomSkillGuide.InferEffectiveProfile("auto", "Soft portrait skin"));
+        Assert.Equal(DarkroomSkillProfile.LandscapeDepth, DarkroomSkillGuide.InferEffectiveProfile("auto", "雪山日落"));
+        Assert.Equal(
+            DarkroomSkillProfile.PortraitSkin,
+            DarkroomSkillGuide.InferEffectiveProfile("auto", "fix lighting", [new AgentRegionAnchor("a1", 0.5, 0.5, "skin")]));
+        Assert.Equal(DarkroomSkillProfile.NightCinema, DarkroomSkillGuide.InferEffectiveProfile("night_cinema", "portrait"));
+
+        var md = "---\nname: test\n---\n\n# Custom Tone\nKeep toe grounded.";
+        Assert.Equal("# Custom Tone\nKeep toe grounded.", DarkroomSkillGuide.StripYamlFrontmatter(md));
+        var prompt = DarkroomSkillGuide.BuildSystemPrompt(DarkroomSkillProfile.PortraitSkin, "portrait", null, md, isConvergence: true);
+        Assert.Contains("CORE B->S->H DARKROOM RULES", prompt);
+        Assert.Contains("SCENE PROFILE [portrait_skin]", prompt);
+        Assert.Contains("# Custom Tone", prompt);
+        Assert.DoesNotContain("name: test", prompt);
+        Assert.Contains("CONVERGENCE PASS", prompt);
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "rawlab-win-skill-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var badPath = Path.Combine(tempDir, "bad.md");
+            File.WriteAllBytes(badPath, [0x23, 0x20, 0x00, 0x61]);
+            Assert.Throws<InvalidDataException>(() => DarkroomSkillGuide.LoadCustomSkillMarkdown(badPath));
+
+            var goodPath = Path.Combine(tempDir, "good.md");
+            File.WriteAllText(goodPath, md);
+            var store = new DarkroomAgentSettingsStore(tempDir, new InMemoryAgentSecretStore());
+            store.SkillProfile = DarkroomSkillProfile.JapaneseAiry;
+            store.CustomSkillPath = goodPath;
+
+            var reloaded = new DarkroomAgentSettingsStore(tempDir, new InMemoryAgentSecretStore());
+            Assert.Equal(DarkroomSkillProfile.JapaneseAiry, reloaded.SkillProfile);
+            Assert.Equal(goodPath, reloaded.CustomSkillPath);
+            Assert.Contains("Keep toe grounded.", reloaded.LoadActiveCustomSkillMarkdown());
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Model")]
+    public void V25AdvancedMapperRoundTripsAndScrubsInvalidEnums()
+    {
+        var settings = new Adjustments();
+        string? filmId = null;
+        var changes = new Dictionary<string, object?>
+        {
+            ["color.calibration.red_hue"] = 12.0,
+            ["color.calibration.blue_saturation"] = 18.0,
+            ["color.grading.shadows"] = new Dictionary<string, object?> { ["hue"] = 212.0, ["saturation"] = 14.0, ["luminance"] = -4.0 },
+            ["color.grading.global"] = new Dictionary<string, object?> { ["hue"] = 42.0, ["saturation"] = 6.0, ["luminance"] = 2.0 },
+            ["color.grading.blending"] = 12.0,
+            ["color.grading.balance"] = -12.0,
+            ["light.curve.apply_to_luminosity"] = true,
+            ["light.curve.parametric"] = new Dictionary<string, object?> { ["highlights"] = -18.0, ["shadows"] = 16.0, ["split_shadow"] = 0.22, ["split_midtone"] = 0.50, ["split_highlight"] = 0.78 },
+            ["color.point_color"] = new Dictionary<string, object?>
+            {
+                ["swatches"] = new[]
+                {
+                    new Dictionary<string, object?> { ["src_hue"] = 24.0, ["src_saturation"] = 0.32, ["src_luminance"] = 0.65, ["variance"] = 22.0 }
+                }
+            },
+            ["color.selective_color"] = new Dictionary<string, object?>
+            {
+                ["method"] = "relative",
+                ["bands"] = new Dictionary<string, object?>
+                {
+                    ["whites"] = new Dictionary<string, object?> { ["yellow"] = 4.0 },
+                    ["blacks"] = new Dictionary<string, object?> { ["cyan"] = 3.0 }
+                }
+            },
+            ["color.bw.enabled"] = true,
+            ["color.bw.mixer"] = new Dictionary<string, object?> { ["blue"] = -45.0, ["orange"] = 18.0 },
+            ["effects.grain.tone_curve"] = "negative_asymmetric",
+            ["effects.grain.format_preset"] = "135",
+            ["effects.halation.amount"] = 16.0,
+            ["effects.bloom.amount"] = 10.0,
+            ["geometry.lens.defringe_purple_amount"] = 4.0,
+            ["local.masks"] = new[]
+            {
+                new Dictionary<string, object?>
+                {
+                    ["id"] = "mist-1",
+                    ["name"] = "Mist Band",
+                    ["components"] = new object[]
+                    {
+                        new Dictionary<string, object?> { ["kind"] = "luminance_range", ["low"] = 0.55, ["high"] = 0.95 },
+                        new Dictionary<string, object?> { ["kind"] = "low_sat_protect", ["op"] = "subtract", ["threshold"] = 0.3, ["strength"] = 80.0 }
+                    },
+                    ["adjustments"] = new Dictionary<string, object?> { ["dehaze"] = 12.0, ["highlights"] = -20.0 }
+                }
+            }
+        };
+
+        var curUi = AgentV25ParameterMapper.SnapshotUIState(settings, filmId);
+        var badReport = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
+            new Dictionary<string, object?> { ["effects.grain.tone_curve"] = "bogus_curve", ["effects.grain.format_preset"] = "70mm" },
+            "diff", curUi, isHdrEditing: false);
+        Assert.Contains("effects.grain.tone_curve", badReport.ScrubbedFields);
+        Assert.Contains("effects.grain.format_preset", badReport.ScrubbedFields);
+
+        var applied = AgentV25ParameterMapper.ApplyChanges(changes, settings, ref filmId, mode: "diff", units: "ui");
+        Assert.Contains("color.calibration.red_hue", applied);
+        Assert.Contains("color.point_color", applied);
+        Assert.Contains("color.selective_color", applied);
+        Assert.Contains("color.bw.mixer", applied);
+        Assert.Contains("local.masks", applied);
+
+        Assert.Equal(12.0, settings.Calibration.RedHue);
+        Assert.Equal(18.0, settings.Calibration.BlueSaturation);
+        Assert.Equal(212.0, settings.ColorGrading.Shadows.Hue);
+        Assert.Equal(-4.0, settings.ColorGrading.Shadows.Luminance);
+        Assert.Equal(6.0, settings.ColorGrading.Global.Saturation);
+        Assert.Equal(62.0, settings.ColorGrading.Blending);
+        Assert.Equal(-12.0, settings.ColorGrading.Balance);
+        Assert.True(settings.Curve.ApplyToLuminosity);
+        Assert.Equal(-18.0, settings.Curve.Parametric.Highlights);
+        Assert.Single(settings.PointColor.Swatches);
+        Assert.Equal(22.0, settings.PointColor.Swatches[0].Variance);
+        Assert.Equal(4.0, settings.SelectiveColor.Bands.Whites.Yellow);
+        Assert.Equal(3.0, settings.SelectiveColor.Bands.Blacks.Cyan);
+        Assert.True(settings.BwMixer.Enabled);
+        Assert.Equal(-45.0, settings.BwMixer.Mixer.Blue);
+        Assert.Equal(GrainToneCurve.NegativeAsymmetric, settings.Effects.GrainToneCurve);
+        Assert.Equal(GrainFormatPreset.Film135, settings.Effects.GrainFormatPreset);
+        Assert.Equal(16.0, settings.FilmOptics.HalationAmount);
+        Assert.Equal(10.0, settings.FilmOptics.BloomAmount);
+        Assert.Equal(4.0, settings.Lens.DefringePurpleAmount);
+        Assert.Single(settings.LocalMasks.Layers);
+        Assert.Equal(2, settings.LocalMasks.Layers[0].Components.Count);
+        Assert.Equal(LocalMaskComponentKind.LuminanceRange, settings.LocalMasks.Layers[0].Components[0].Kind);
+        Assert.Equal(LocalMaskComponentKind.LowSatProtect, settings.LocalMasks.Layers[0].Components[1].Kind);
+
+        var snap = AgentV25ParameterMapper.SnapshotUIState(settings, filmId);
+        Assert.Equal("negative_asymmetric", snap["effects.grain.tone_curve"]);
+        Assert.Equal("135", snap["effects.grain.format_preset"]);
+        Assert.Equal(true, snap["light.curve.apply_to_luminosity"]);
+        Assert.Equal(true, snap["color.bw.enabled"]);
+    }
+
+    [Fact]
+    [Trait("Category", "Model")]
+    public void DeepSeekUrlNormalizationAndThinkBlockStrippingWork()
+    {
+        Assert.Equal("https://api.deepseek.com/v1/chat/completions", HttpAgentVlmClient.NormalizeOpenAiChatUrl("https://api.deepseek.com"));
+        Assert.Equal("https://api.deepseek.com/v1/chat/completions", HttpAgentVlmClient.NormalizeOpenAiChatUrl("https://api.deepseek.com/"));
+        Assert.Equal("https://api.deepseek.com/v1/chat/completions", HttpAgentVlmClient.NormalizeOpenAiChatUrl("https://api.deepseek.com/v1"));
+        Assert.Equal("https://api.deepseek.com/v1/chat/completions", HttpAgentVlmClient.NormalizeOpenAiChatUrl("https://api.deepseek.com/v1/chat/completions"));
+        Assert.Equal("http://127.0.0.1:11434/v1/chat/completions", HttpAgentVlmClient.NormalizeOpenAiChatUrl("http://127.0.0.1:11434/v1/"));
+        Assert.True(HttpAgentVlmClient.IsReasoningOpenAiModel("deepseek-reasoner"));
+        Assert.False(HttpAgentVlmClient.IsReasoningOpenAiModel("deepseek-chat"));
+        Assert.True(HttpAgentVlmClient.IsTextOnlyImageRejection(System.Net.HttpStatusCode.BadRequest, "image_url unsupported"));
+        Assert.False(HttpAgentVlmClient.IsTextOnlyImageRejection(System.Net.HttpStatusCode.Unauthorized, "invalid key"));
+
+        var parsed = HttpAgentVlmClient.ParsePlannerJson(
+            "<think>\nrough draft {\"wrong\": true}\n</think>\n```json\n{\"reasoning\":\"recover sky\",\"mode\":\"diff\",\"done\":true,\"changes\":{\"light.highlights\":-30}}\n```");
+        Assert.Equal("recover sky", parsed.Reasoning);
+        Assert.True(parsed.Done);
+        Assert.True(parsed.Changes.ContainsKey("light.highlights"));
+    }
+
+    [Fact]
+    [Trait("Category", "Model")]
+    public void DiffModeDisambiguatesAbsoluteKelvinAndThresholdTargets()
+    {
+        var current = new Dictionary<string, object?>
+        {
+            ["color.white_balance.temperature_kelvin"] = 6046.0,
+            ["effects.halation.threshold"] = 75.0,
+            ["effects.bloom.threshold"] = 70.0,
+            ["detail.sharpening.masking"] = 72.0
+        };
+        var report = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
+            new Dictionary<string, object?>
+            {
+                ["color.white_balance.temperature_kelvin"] = 6350.0,
+                ["effects.halation.threshold"] = 76.0,
+                ["effects.bloom.threshold"] = 72.0,
+                ["detail.sharpening.masking"] = 72.0
+            },
+            mode: "diff",
+            currentUiState: current,
+            isHdrEditing: false);
+
+        Assert.Empty(report.ClampedFields);
+        Assert.Equal(304.0, Convert.ToDouble(report.SanitizedChanges["color.white_balance.temperature_kelvin"]), 4);
+        Assert.Equal(1.0, Convert.ToDouble(report.SanitizedChanges["effects.halation.threshold"]), 4);
+        Assert.Equal(2.0, Convert.ToDouble(report.SanitizedChanges["effects.bloom.threshold"]), 4);
+        Assert.Equal(0.0, Convert.ToDouble(report.SanitizedChanges["detail.sharpening.masking"]), 4);
+
+        var deltaReport = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
+            new Dictionary<string, object?>
+            {
+                ["color.white_balance.temperature_kelvin"] = 700.0,
+                ["effects.halation.threshold"] = -8.0,
+                ["effects.bloom.threshold"] = 120.0
+            },
+            mode: "diff",
+            currentUiState: current,
+            isHdrEditing: false);
+        Assert.Equal(700.0, Convert.ToDouble(deltaReport.SanitizedChanges["color.white_balance.temperature_kelvin"]), 4);
+        Assert.Equal(-8.0, Convert.ToDouble(deltaReport.SanitizedChanges["effects.halation.threshold"]), 4);
+        Assert.Contains("effects.bloom.threshold", deltaReport.ClampedFields);
+
+        // Large positive Kelvin warming (> +2000K) must not be double-disambiguated when applying already-sanitized deltas.
+        var wbSettings = new Adjustments();
+        wbSettings.Set(Parameter.Temperature, 5332.0);
+        string? wbFilm = null;
+        var warmReport = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
+            new Dictionary<string, object?> { ["color.white_balance.temperature_kelvin"] = 9750.0 },
+            mode: "diff",
+            currentUiState: new Dictionary<string, object?> { ["color.white_balance.temperature_kelvin"] = 5332.0 },
+            isHdrEditing: false);
+        Assert.Equal(4418.0, Convert.ToDouble(warmReport.SanitizedChanges["color.white_balance.temperature_kelvin"]), 4);
+        AgentV25ParameterMapper.ApplyChanges(
+            warmReport.SanitizedChanges,
+            wbSettings,
+            ref wbFilm,
+            mode: "diff",
+            units: "ui",
+            disambiguateDiffTargets: false);
+        Assert.Equal(9750.0, wbSettings[Parameter.Temperature], 2);
+    }
+
+    [Fact]
+    [Trait("Category", "Model")]
+    public void GeometryV25MapperAndCropDiffDisambiguationWork()
+    {
+        var settings = new Adjustments();
+        string? filmId = null;
+
+        var applied = AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?>
+            {
+                ["geometry.straighten_degrees"] = 24.5,
+                ["geometry.perspective.horizontal"] = 15.0,
+                ["geometry.perspective.vertical"] = -25.0,
+                ["geometry.crop.x"] = 28.0,
+                ["geometry.crop.y"] = 5.0,
+                ["geometry.crop.width"] = 72.0,
+                ["geometry.crop.height"] = -10.0,
+                ["geometry.flip_horizontal"] = true
+            },
+            settings,
+            ref filmId,
+            mode: "diff",
+            units: "ui");
+
+        Assert.Contains("geometry.straighten_degrees", applied);
+        Assert.Contains("geometry.crop.width", applied);
+        Assert.Equal(24.5, settings.Geometry.StraightenDegrees, 3);
+        Assert.Equal(0.15, settings.Geometry.PerspectiveHorizontal, 4);
+        Assert.Equal(-0.25, settings.Geometry.PerspectiveVertical, 4);
+        Assert.Equal(0.28, settings.Geometry.CropX, 4);
+        Assert.Equal(0.05, settings.Geometry.CropY, 4);
+        Assert.Equal(0.72, settings.Geometry.CropWidth, 4);
+        Assert.Equal(0.90, settings.Geometry.CropHeight, 4);
+        Assert.True(settings.Geometry.FlipHorizontal);
+        _ = settings.Geometry.NativeConfig();
+
+        var snap = AgentV25ParameterMapper.SnapshotUIState(settings, filmId);
+        Assert.Equal(24.5, Convert.ToDouble(snap["geometry.straighten_degrees"]), 3);
+        Assert.Equal(72.0, Convert.ToDouble(snap["geometry.crop.width"]), 3);
+        Assert.Equal(-25.0, Convert.ToDouble(snap["geometry.perspective.vertical"]), 3);
+
+        // Reset full-frame crop in absolute mode without stale CropX clamping.
+        AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?>
+            {
+                ["geometry.crop.x"] = 0.0,
+                ["geometry.crop.y"] = 0.0,
+                ["geometry.crop.width"] = 100.0,
+                ["geometry.crop.height"] = 100.0
+            },
+            settings,
+            ref filmId,
+            mode: "absolute",
+            units: "ui");
+        Assert.Equal(0.0, settings.Geometry.CropX, 4);
+        Assert.Equal(1.0, settings.Geometry.CropWidth, 4);
+
+        // Mode replace resets geometry cleanly.
+        AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?> { ["light.exposure"] = 0.25 },
+            settings,
+            ref filmId,
+            mode: "replace",
+            units: "ui");
+        Assert.True(settings.Geometry.IsIdentity);
+
+        // Protocol units round-trip.
+        AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?>
+            {
+                ["geometry.crop.x"] = 0.10,
+                ["geometry.crop.width"] = 0.85,
+                ["geometry.perspective.vertical"] = -0.30
+            },
+            settings,
+            ref filmId,
+            mode: "absolute",
+            units: "protocol");
+        Assert.Equal(0.10, settings.Geometry.CropX, 4);
+        Assert.Equal(0.85, settings.Geometry.CropWidth, 4);
+        Assert.Equal(-0.30, settings.Geometry.PerspectiveVertical, 4);
+        _ = settings.Geometry.NativeConfig();
+
+        var prompt = DarkroomSkillGuide.BuildSystemPrompt(DarkroomSkillProfile.Auto, "level horizon and crop clutter");
+        Assert.Contains("geometry.straighten_degrees", prompt);
+        Assert.Contains("POSITIVE +deg rotates CLOCKWISE", prompt);
+    }
+
     private static Dictionary<string, object?> ParseObjectToDict(JsonElement obj)
     {
         var dict = new Dictionary<string, object?>(StringComparer.Ordinal);

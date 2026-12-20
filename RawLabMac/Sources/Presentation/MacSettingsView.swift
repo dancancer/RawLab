@@ -678,6 +678,9 @@ struct MacSettingsView: View {
                         }
                     }
                 }
+                settingsCard {
+                    MacAgentSkillSettingsSection(settings: settings)
+                }
             }
             .padding(20)
         }

@@ -75,7 +75,7 @@
     <string name="analog_output_mode">"Ausgabemodus"</string>
     <string name="analog_output_mode_negative_scan">"Negativ-Scan"</string>
     <string name="analog_output_mode_print">"Dunkelkammer-Abzug"</string>
-    <string name="analog_print_auto">"Automatische Zuordnung"</string>
+    <string name="analog_print_auto">"Automatisch"</string>
     <string name="analog_print_none">"Kein Abzugspapier (Direktnegativ)"</string>
     <string name="analog_print_profile">"Abzugspapier / Print"</string>
     <string name="analog_recovery_radius">"Wiederherstellungsradius"</string>

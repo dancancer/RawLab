@@ -135,6 +135,8 @@ struct MacAgentTests {
     @MainActor
     static func runAllTests() async throws {
         testV25MapperAndGuardrails()
+        try testDarkroomSkillAndV25AdvancedMapper()
+        try testGeometryV25MapperAndCropDiffDisambiguation()
         testKeychainRedactionAndVlmPreconditions()
         try testSharedScopeMetricsFixture()
         try testScopeAnchorIndexSurvivesFailedProbe()
@@ -210,6 +212,139 @@ struct MacAgentTests {
               "diff mode adds exposure delta (0.8 - 0.25 = 0.55)")
         check(abs((diffReport.nextUIState["color.white_balance.temperature_kelvin"]?.numberValue ?? 0) - 6100.0) < 1e-6,
               "diff mode adds kelvin delta (5400 + 700 = 6100)")
+
+        let targetReport = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
+            [
+                "color.white_balance.temperature_kelvin": 6350.0,
+                "effects.halation.threshold": 76.0,
+                "effects.bloom.threshold": 72.0,
+                "detail.sharpening.masking": 72.0,
+            ],
+            mode: "diff",
+            currentUIState: [
+                "color.white_balance.temperature_kelvin": .number(6046.0),
+                "effects.halation.threshold": .number(75.0),
+                "effects.bloom.threshold": .number(70.0),
+                "detail.sharpening.masking": .number(72.0),
+            ],
+            isHDREditing: false
+        )
+        check(targetReport.clampedOrScrubbedFields.isEmpty, "diff mode disambiguates absolute Kelvin/threshold targets without clamping")
+        check(abs((targetReport.nextUIState["color.white_balance.temperature_kelvin"]?.numberValue ?? 0) - 6350.0) < 1e-6,
+              "diff mode treats >=2000K input as target Kelvin (6350, not 12396)")
+        check(abs((targetReport.sanitizedChanges["color.white_balance.temperature_kelvin"]?.numberValue ?? 0) - 304.0) < 1e-6,
+              "diff mode converts target Kelvin to signed delta (+304)")
+        check(abs((targetReport.nextUIState["effects.halation.threshold"]?.numberValue ?? 0) - 76.0) < 1e-6
+              && abs((targetReport.nextUIState["effects.bloom.threshold"]?.numberValue ?? 0) - 72.0) < 1e-6
+              && abs((targetReport.nextUIState["detail.sharpening.masking"]?.numberValue ?? 0) - 72.0) < 1e-6,
+              "diff mode treats overflowing 40..98 threshold/masking inputs as target values")
+
+        let deltaClampReport = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
+            ["effects.halation.threshold": -8.0, "effects.bloom.threshold": 120.0],
+            mode: "diff",
+            currentUIState: ["effects.halation.threshold": .number(75.0), "effects.bloom.threshold": .number(70.0)],
+            isHDREditing: false
+        )
+        check(abs((deltaClampReport.nextUIState["effects.halation.threshold"]?.numberValue ?? 0) - 67.0) < 1e-6,
+              "diff mode preserves signed negative threshold delta (75 - 8 = 67)")
+        check(deltaClampReport.clampedOrScrubbedFields.contains("effects.bloom.threshold"),
+              "diff mode still clamps genuine out-of-range threshold values (>98)")
+    }
+
+    static func testDarkroomSkillAndV25AdvancedMapper() throws {
+        func cjk(_ hex: String) -> String {
+            String(hex.split(separator: "-").compactMap { UInt32($0, radix: 16).flatMap(UnicodeScalar.init) }.map(Character.init))
+        }
+        check(DarkroomSkillProfile.allCases.count == 7, "DarkroomSkillProfile has 7 profiles")
+        check(DarkroomSkillGuide.inferEffectiveProfile(requested: .auto, intent: cjk("9ed1-767d-7985-610f"), anchors: []) == .monochromeZen, "infers monochromeZen from zh prompt")
+        check(DarkroomSkillGuide.inferEffectiveProfile(requested: .auto, intent: "Night neon street", anchors: []) == .nightCinema, "infers nightCinema from en prompt")
+        check(DarkroomSkillGuide.inferEffectiveProfile(requested: .auto, intent: cjk("65e5-7cfb-9752-7a7a"), anchors: []) == .japaneseAiry, "infers japaneseAiry from zh prompt")
+        check(DarkroomSkillGuide.inferEffectiveProfile(requested: .auto, intent: "Vintage Portra film", anchors: []) == .analogFilm, "infers analogFilm from en prompt")
+        check(DarkroomSkillGuide.inferEffectiveProfile(requested: .auto, intent: "Soft portrait skin", anchors: []) == .portraitSkin, "infers portraitSkin from en prompt")
+        check(DarkroomSkillGuide.inferEffectiveProfile(requested: .auto, intent: cjk("96ea-5c71-65e5-843d"), anchors: []) == .landscapeDepth, "infers landscapeDepth from zh prompt")
+        let skinAnchor = AgentRegionAnchor(id: "a1", x: 0.5, y: 0.5, r: 210, g: 155, b: 125, luma: 0.65, hueDeg: 24, satPct: 30, kind: "skin")
+        check(DarkroomSkillGuide.inferEffectiveProfile(requested: .auto, intent: "fix lighting", anchors: [skinAnchor]) == .portraitSkin, "infers portraitSkin from skin anchor")
+        check(DarkroomSkillGuide.inferEffectiveProfile(requested: .nightCinema, intent: "portrait", anchors: []) == .nightCinema, "explicit profile overrides auto inference")
+
+        let md = "---\nname: mac-demo\n---\n\n# Keep Highlights Soft\nUse bloom 8."
+        check(DarkroomSkillGuide.stripYAMLFrontmatter(md) == "# Keep Highlights Soft\nUse bloom 8.", "strips YAML frontmatter")
+        let prompt = DarkroomSkillGuide.buildSystemPrompt(requestedProfile: .portraitSkin, intent: "portrait", anchors: [], customSkillMarkdown: md, isConvergence: true)
+        check(prompt.contains("CORE B->S->H DARKROOM RULES"), "prompt includes core B->S->H rules")
+        check(prompt.contains("SCENE PROFILE [portrait_skin]"), "prompt includes selected scene profile")
+        check(prompt.contains("# Keep Highlights Soft") && !prompt.contains("name: mac-demo"), "prompt embeds custom markdown without frontmatter")
+        check(prompt.contains("CONVERGENCE PASS"), "prompt includes convergence pass directive")
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-mac-skill-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let nulURL = tempDir.appendingPathComponent("bad.md")
+        try Data([0x23, 0x20, 0x00, 0x61]).write(to: nulURL)
+        var rejectedNul = false
+        do { _ = try DarkroomSkillGuide.loadCustomSkillMarkdown(from: nulURL.path) } catch { rejectedNul = true }
+        check(rejectedNul, "loadCustomSkillMarkdown rejects NUL bytes")
+
+        let goodURL = tempDir.appendingPathComponent("good.md")
+        try md.write(to: goodURL, atomically: true, encoding: .utf8)
+        let suiteName = "com.rawlab.agent.skill.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = DarkroomAgentSettingsStore(defaults: defaults, secretStore: InMemoryAgentSecretStore())
+        store.skillProfile = .japaneseAiry
+        store.customSkillPath = goodURL.path
+        let reloaded = DarkroomAgentSettingsStore(defaults: defaults, secretStore: InMemoryAgentSecretStore())
+        check(reloaded.skillProfile == .japaneseAiry && reloaded.customSkillPath == goodURL.path, "DarkroomAgentSettingsStore persists skillProfile and customSkillPath")
+        check(reloaded.loadActiveCustomSkillMarkdown()?.contains("Use bloom 8.") == true, "loadActiveCustomSkillMarkdown loads stripped markdown")
+
+        var settings = Adjustments()
+        var filmID = ""
+        let changes: [String: Any] = [
+            "color.calibration.red_hue": 12.0,
+            "color.calibration.blue_saturation": 18.0,
+            "color.grading.shadows": ["hue": 212.0, "saturation": 14.0, "luminance": -4.0],
+            "color.grading.global": ["hue": 42.0, "saturation": 6.0, "luminance": 2.0],
+            "color.grading.blending": 12.0,
+            "color.grading.balance": -12.0,
+            "light.curve.apply_to_luminosity": true,
+            "light.curve.parametric": ["highlights": -18.0, "shadows": 16.0, "split_shadow": 0.22, "split_midtone": 0.50, "split_highlight": 0.78],
+            "color.point_color": ["swatches": [["src_hue": 24.0, "src_saturation": 0.32, "src_luminance": 0.65, "variance": 22.0]]],
+            "color.selective_color": ["method": "relative", "bands": ["whites": ["yellow": 4.0], "blacks": ["cyan": 3.0]]],
+            "color.bw.enabled": true,
+            "color.bw.mixer": ["blue": -45.0, "orange": 18.0],
+            "effects.grain.tone_curve": "negative_asymmetric",
+            "effects.grain.format_preset": "135",
+            "effects.halation.amount": 16.0,
+            "effects.bloom.amount": 10.0,
+            "geometry.lens.defringe_purple_amount": 4.0,
+            "local.masks": [[
+                "id": "mist-1",
+                "name": "Mist Band",
+                "components": [
+                    ["kind": "luminance_range", "low": 0.55, "high": 0.95],
+                    ["kind": "low_sat_protect", "op": "subtract", "threshold": 0.3, "strength": 80.0],
+                ],
+                "adjustments": ["dehaze": 12.0, "highlights": -20.0],
+            ]],
+        ]
+        try AgentV25ParameterMapper.applyChanges(changes, to: &settings, filmID: &filmID, films: [], mode: "diff", units: "ui")
+        check(settings.calibrationSettings.redHue == 12.0 && settings.calibrationSettings.blueSaturation == 18.0, "v25 calibration applied")
+        check(settings.gradingSettings.shadows.hue == 212.0 && settings.gradingSettings.shadows.luminance == -4.0, "v25 grading shadows wheel applied")
+        check(settings.gradingSettings.global.saturation == 6.0 && settings.gradingSettings.blending == 62.0 && settings.gradingSettings.balance == -12.0, "v25 grading global/blending/balance applied")
+        check(settings.curveSettings.applyToLuminosity && settings.curveSettings.parametric.highlights == -18.0, "v25 curve luminosity + parametric applied")
+        check(settings.pointColorSettings.swatches.count == 1 && settings.pointColorSettings.swatches[0].variance == 22.0, "v25 point_color applied")
+        check(settings.selectiveColorSettings.bands.whites.yellow == 4.0 && settings.selectiveColorSettings.bands.blacks.cyan == 3.0, "v25 selective_color applied")
+        check(settings.bwMixerSettings.enabled && settings.bwMixerSettings.mixer.blue == -45.0, "v25 bw enabled + mixer applied")
+        check(settings.effectSettings.grainToneCurve == .negativeAsymmetric && settings.effectSettings.grainFormatPreset == .film135, "v25 grain tone_curve + format_preset applied")
+        check(settings.filmOpticsSettings.halationAmount == 16.0 && settings.filmOpticsSettings.bloomAmount == 10.0, "v25 halation + bloom applied")
+        check(settings.lensCorrection?.defringePurpleAmount == 4.0, "v25 defringe applied")
+        check(settings.localMaskSettings.layers.count == 1 && settings.localMaskSettings.layers[0].components.count == 2, "v25 shorthand local.masks with 2 components applied")
+        check(abs(settings.localMaskSettings.layers[0].adjustments.highlights - 0.20) < 1e-6, "v25 shorthand mask UI highlights -20 maps to +0.20 model")
+
+        let snap = AgentV25ParameterMapper.snapshotUIState(from: settings, filmID: nil, activePhotoPath: nil, windowID: "w", isRaw: true)
+        let ui = snap["state_ui"]?.objectValue ?? [:]
+        check(ui["effects.grain.tone_curve"] == .string("negative_asymmetric"), "snapshot includes grain tone_curve")
+        check(ui["effects.grain.format_preset"] == .string("135"), "snapshot includes grain format_preset")
+        check(ui["light.curve.apply_to_luminosity"] == .bool(true), "snapshot includes curve apply_to_luminosity")
+        check(ui["color.bw.enabled"] == .bool(true), "snapshot includes bw.enabled")
     }
 
     static func testKeychainRedactionAndVlmPreconditions() {
@@ -265,6 +400,45 @@ struct MacAgentTests {
             hitConsentError = true
         } catch {}
         check(hitConsentError, "cloud upload requires explicit user consent")
+
+        check(HttpAgentVlmClient.normalizeOpenAIChatURL("https://api.deepseek.com") == "https://api.deepseek.com/v1/chat/completions",
+              "normalizes bare DeepSeek host URL")
+        check(HttpAgentVlmClient.normalizeOpenAIChatURL("https://api.deepseek.com/v1/") == "https://api.deepseek.com/v1/chat/completions",
+              "normalizes DeepSeek /v1/ URL")
+        check(HttpAgentVlmClient.normalizeOpenAIChatURL("https://api.deepseek.com/v1/chat/completions") == "https://api.deepseek.com/v1/chat/completions",
+              "keeps full chat/completions URL")
+        check(HttpAgentVlmClient.isReasoningOpenAIModel("deepseek-reasoner") && HttpAgentVlmClient.isReasoningOpenAIModel("DeepSeek-R1"),
+              "detects DeepSeek reasoning models")
+        check(!HttpAgentVlmClient.isReasoningOpenAIModel("deepseek-chat"),
+              "deepseek-chat is not classified as reasoner")
+
+        let reasonerClient = HttpAgentVlmClient(
+            config: AgentVlmProviderConfig(
+                providerKind: .openAICompatible,
+                endpointURL: "https://api.deepseek.com/v1",
+                model: "deepseek-reasoner",
+                offlineOnly: false,
+                cloudUploadConsentGranted: true
+            ),
+            apiKey: "sk-test-reasoner-123456"
+        )
+        if let req = try? reasonerClient.buildURLRequest(for: AgentVlmTurnInput(systemPrompt: "sys", telemetryJSON: "{}", previewJPEGBase64: "AAAA")),
+           let body = req.httpBody,
+           let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] {
+            check(req.url?.absoluteString == "https://api.deepseek.com/v1/chat/completions",
+                  "reasoner request targets normalized DeepSeek endpoint")
+            check(json["temperature"] == nil && json["response_format"] == nil,
+                  "deepseek-reasoner omits temperature and response_format")
+        } else {
+            check(false, "builds reasoner URLRequest")
+        }
+
+        if let parsed = try? AgentVlmPlannerResponse.parse(fromContent: "<THINK>ignore {\"bad\":1}</THINK>\nHere is JSON:\n```json\n{\"step_summary\":\"recover\",\"reasoning\":\"sky clipped\",\"mode\":\"diff\",\"changes\":{\"light.highlights\":-30},\"done\":true}\n```") {
+            check(parsed.stepSummary == "recover" && parsed.changes["light.highlights"]?.numberValue == -30,
+                  "strips <think> blocks, prose, and markdown fences before JSON parse")
+        } else {
+            check(false, "parses planner JSON after stripping <think> block")
+        }
     }
 
     static func testSharedScopeMetricsFixture() throws {
@@ -978,5 +1152,96 @@ struct MacAgentTests {
 
         check(model.restoreBeforeAgentEdit(), "Restore before agent edit succeeds")
         check(abs(model.settings.exposure - 0.0) < 1e-6, "Restore before agent edit restores baseline exposure")
+    }
+
+    static func testGeometryV25MapperAndCropDiffDisambiguation() throws {
+        var settings = Adjustments()
+        var filmID = ""
+
+        // Diff mode: LLM passes target width=72% alongside negative height=-10% and straighten/perspective.
+        _ = try AgentV25ParameterMapper.applyChanges(
+            [
+                "geometry.straighten_degrees": 24.5,
+                "geometry.perspective.horizontal": 15.0,
+                "geometry.perspective.vertical": -25.0,
+                "geometry.crop.x": 28.0,
+                "geometry.crop.y": 5.0,
+                "geometry.crop.width": 72.0,
+                "geometry.crop.height": -10.0,
+                "geometry.flip_horizontal": true,
+            ],
+            to: &settings,
+            filmID: &filmID,
+            films: [],
+            mode: "diff",
+            units: "ui"
+        )
+        check(settings.geometrySettings.isValid, "geometrySettings valid after diff crop+straighten+perspective")
+        check(abs(settings.geometrySettings.straightenDegrees - 24.5) < 1e-4, "straightenDegrees applied")
+        check(abs(settings.geometrySettings.perspectiveHorizontal - 0.15) < 1e-4, "perspectiveHorizontal scaled /100")
+        check(abs(settings.geometrySettings.perspectiveVertical - (-0.25)) < 1e-4, "perspectiveVertical scaled /100")
+        check(abs(settings.geometrySettings.cropX - 0.28) < 1e-4, "cropX scaled /100")
+        check(abs(settings.geometrySettings.cropY - 0.05) < 1e-4, "cropY scaled /100")
+        check(abs(settings.geometrySettings.cropWidth - 0.72) < 1e-4, "cropWidth target disambiguated in diff mode")
+        check(abs(settings.geometrySettings.cropHeight - 0.90) < 1e-4, "cropHeight negative delta applied in diff mode")
+        check(settings.geometrySettings.flipHorizontal, "flipHorizontal applied")
+
+        let snap = AgentV25ParameterMapper.snapshotUIState(from: settings, filmID: nil, activePhotoPath: nil, windowID: "w1", isRaw: true)["state_ui"]?.objectValue ?? [:]
+        check(abs((snap["geometry.straighten_degrees"]?.numberValue ?? 0) - 24.5) < 1e-3, "snapshot exposes geometry.straighten_degrees")
+        check(abs((snap["geometry.crop.width"]?.numberValue ?? 0) - 72.0) < 1e-3, "snapshot exposes geometry.crop.width in %")
+        check(abs((snap["geometry.perspective.vertical"]?.numberValue ?? 0) - (-25.0)) < 1e-3, "snapshot exposes geometry.perspective.vertical in UI units")
+
+        // Reset crop back to full frame in absolute mode (must not be clamped by stale cropX=0.28).
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["geometry.crop.x": 0.0, "geometry.crop.y": 0.0, "geometry.crop.width": 100.0, "geometry.crop.height": 100.0],
+            to: &settings,
+            filmID: &filmID,
+            films: [],
+            mode: "absolute",
+            units: "ui"
+        )
+        check(settings.geometrySettings.isValid && abs(settings.geometrySettings.cropX) < 1e-6 && abs(settings.geometrySettings.cropWidth - 1.0) < 1e-6,
+              "absolute full-frame crop reset ignores stale cropX")
+
+        // Protocol units round-trip.
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["geometry.crop.x": 0.10, "geometry.crop.width": 0.85, "geometry.perspective.vertical": -0.30],
+            to: &settings,
+            filmID: &filmID,
+            films: [],
+            mode: "absolute",
+            units: "protocol"
+        )
+        check(settings.geometrySettings.isValid && abs(settings.geometrySettings.cropX - 0.10) < 1e-4 && abs(settings.geometrySettings.cropWidth - 0.85) < 1e-4 && abs(settings.geometrySettings.perspectiveVertical - (-0.30)) < 1e-4,
+              "protocol units geometry applied cleanly")
+
+        let prompt = DarkroomSkillGuide.buildSystemPrompt(requestedProfile: .auto, intent: "level horizon and crop clutter")
+        check(prompt.contains("geometry.straighten_degrees") && prompt.contains("POSITIVE +deg rotates CLOCKWISE"),
+              "DarkroomSkillGuide includes composition/geometry rules")
+
+        // Large positive Kelvin warming (> +2000K) must not be double-disambiguated when applying already-sanitized netDiff.
+        var wbSettings = Adjustments()
+        wbSettings.temperature = 5332.0
+        wbSettings.whiteBalanceMode = .custom
+        let firstPass = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
+            ["color.white_balance.temperature_kelvin": 9750.0],
+            mode: "diff",
+            currentUIState: ["color.white_balance.temperature_kelvin": .number(5332.0)],
+            isHDREditing: false
+        )
+        check(abs((firstPass.sanitizedChanges["color.white_balance.temperature_kelvin"]?.numberValue ?? 0) - 4418.0) < 1e-4,
+              "first pass converts 9750K target to +4418K delta")
+        var wbFilm = ""
+        _ = try AgentV25ParameterMapper.applyChanges(
+            firstPass.sanitizedChanges.mapValues(\.foundationObject),
+            to: &wbSettings,
+            filmID: &wbFilm,
+            films: [],
+            mode: "diff",
+            units: "ui",
+            disambiguateDiffTargets: false
+        )
+        check(abs(wbSettings.temperature - 9750.0) < 1e-3,
+              "applying sanitized +4418K delta with disambiguateDiffTargets=false warms 5332K -> 9750K (not 4418K)")
     }
 }

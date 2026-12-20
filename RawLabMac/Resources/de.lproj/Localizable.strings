@@ -317,6 +317,7 @@
 "内容容量 %@ EV" = "Inhaltsspielraum %@ EV";
 "内嵌矩阵" = "Eingebettete Matrix";
 "内置" = "Integriert";
+"内置 B→S→H 影调与色彩知识库，可按场景切换流派或挂载本地 Markdown 技能文件指导调色。" = "Integrierte B→S→H-Ton- und Farbwissensbasis. Wählen Sie eine Szene oder laden Sie eine lokale Markdown-Skill-Datei.";
 "冲印暗房调色 (Lab)" = "Labor-Farbabstimmung (Lab)";
 "冷暖反差黑白" = "Warm/Kalt-SW";
 "减去" = "Subtrahieren";
@@ -451,6 +452,7 @@
 "复制诊断码" = "Code kopieren";
 "复制调整" = "Anpassungen kopieren";
 "复制调整…" = "Anpassungen kopieren…";
+"复古胶片" = "Analogfilm";
 "外观" = "Looks";
 "外观不可用" = "Look nicht verfügbar";
 "外观不可用。" = "Der Look ist nicht verfügbar.";
@@ -466,6 +468,7 @@
 "多点曲线" = "Punktkurve";
 "多点曲线将从直线开始，旧 S 曲线数值会保留。" = "Die Punktkurve beginnt als Gerade. Der S-Kurvenwert bleibt erhalten.";
 "多点曲线（%d 个控制点）" = "Punktkurve (%d Punkte)";
+"夜景霓虹" = "Nachtkino";
 "大小" = "Größe";
 "大师配方" = "Master-Rezept";
 "大师配方外观文件不可用。" = "Die Look-Datei des Master-Rezepts ist nicht verfügbar.";
@@ -871,6 +874,7 @@
 "日志体积超出云端单次上限，请使用「保存到设备」导出诊断包。" = "Das Protokoll überschreitet das Größenlimit für den Cloud-Upload. Verwenden Sie „Auf Gerät speichern“.";
 "日系清透" = "Luftiger Film";
 "日系通透水光肌，空气感透明青蓝，暗部大面积展开与柔润高光" = "Japanisch leuchtende Haut, luftiges transparentes Blaucyan, offene Schatten und weiche Lichter";
+"日系青空" = "Japanisch Hell";
 "日系青空 · 高调日光" = "Japanischer blauer Himmel · High-Key-Tageslicht";
 "旧版" = "Legacy";
 "旧版 FBDD" = "Älteres FBDD";
@@ -953,6 +957,7 @@
 "未找到机身或传感器尺寸信息" = "Kamera- oder Sensorgrößeninformationen fehlen";
 "未找到此快照，可能已被删除。" = "Schnappschuss nicht gefunden. Er wurde möglicherweise gelöscht.";
 "未找到镜头" = "Keine Objektive gefunden";
+"未挂载自定义技能（使用内置暗房知识库）" = "Kein eigener Skill geladen (integrierte Dunkelkammer-Wissensbasis aktiv)";
 "未读取到拍摄参数" = "Aufnahmeparameter nicht verfügbar";
 "未调整" = "Unbearbeitet";
 "未选中" = "Nicht ausgewählt";
@@ -1128,6 +1133,7 @@
 "清理不会删除原照片、编辑参数、预设或已导入的外观。" = "Das Leeren des Caches löscht niemals Originalfotos, Bearbeitungen, Vorgaben oder importierte Looks.";
 "清理缓存" = "Cache leeren";
 "清空选择" = "Auswahl aufheben";
+"清透人像" = "Klares Porträt";
 "清除" = "Löschen";
 "清除搜索" = "Suche löschen";
 "清除日志" = "Protokolle löschen";
@@ -1231,6 +1237,7 @@
 "移除 %@" = "%@ entfernen";
 "移除“%@”？" = "„%@“ entfernen?";
 "移除外观…" = "Look entfernen…";
+"移除自定义技能" = "Eigenen Skill entfernen";
 "移除锚点 %d" = "Anker %d entfernen";
 "稍后提醒" = "Später erinnern";
 "空气清透 · 少女淡蓝" = "Luftige Klarheit · zartes Blau";
@@ -1312,7 +1319,7 @@
 "自动" = "Automatisch";
 "自动 HDR" = "Automatisches HDR";
 "自动下载并在退出时安装" = "Updates automatisch laden und beim Beenden installieren";
-"自动匹配" = "Automatische Zuordnung";
+"自动匹配" = "Automatisch";
 "自动匹配原厂印片" = "Automatisches Originalpapier";
 "自动安装默认关闭。安装前会保存已提交的编辑，并等待草稿和任务处理完成。" = "Die automatische Installation ist standardmäßig deaktiviert. Vor der Installation werden übernommene Bearbeitungen gespeichert und der Abschluss von Entwürfen und Aufgaben abgewartet.";
 "自动更新不可用，请手动下载" = "Automatische Updates sind nicht verfügbar. Bitte laden Sie manuell herunter.";
@@ -1326,6 +1333,7 @@
 "自动调整曝光" = "Belichtung automatisch anpassen";
 "自动（按目标照片）" = "Automatisch (pro Zielfoto)";
 "自定义" = "Benutzerdefiniert";
+"自定义技能文件" = "Benutzerdefinierte Skill-Datei";
 "自由" = "Frei";
 "自适应或专有 Adobe 参数无法映射，已忽略。" = "Adaptive oder proprietäre Adobe-Parameter können nicht abgebildet werden und wurden übersprungen.";
 "致密城市肌理，硬朗大S曲线，浓郁橙青与紫金冷暖对撞" = "Dichte urbane Textur, markante S-Kurve, kräftiger Orange-Cyan- und Violett-Gold-Kontrast";
@@ -1443,6 +1451,8 @@
 "调整裁切边角" = "Zuschnittecke anpassen";
 "调整轴" = "Anpassungsachse";
 "调色快照" = "Bearbeitungsschnappschüsse";
+"调色技能" = "Farb-Skill";
+"调色技能与知识库" = "Farb-Skill & Wissensdatenbank";
 "负片扫描" = "Negativ-Scan";
 "负片欠曝增强" = "Negativ-Schattenverstärkung";
 "负片非对称" = "Negativ asymmetrisch";
@@ -1494,6 +1504,7 @@
 "选择安装时间" = "Installationszeit auswählen";
 "选择待导出的 RAW 照片" = "RAW-Fotos zum Exportieren auswählen";
 "选择待导出的照片" = "Fotos zum Exportieren auswählen";
+"选择技能 (.md)…" = "Skill wählen (.md)…";
 "选择曲线文件…" = "Kurvendatei auswählen…";
 "选择此组" = "Gruppe auswählen";
 "选择照片…" = "Foto auswählen…";
@@ -1635,6 +1646,7 @@
 "颜色接近灰色，无法选择色域。" = "Diese Farbe liegt zu nahe an Grau, um einen Farbbereich auszuwählen.";
 "颜色范围" = "Farbbereich";
 "颜色锚点 %d" = "Farb-Anker %d";
+"风光透视" = "Landschaftstiefe";
 "饱和度" = "Sättigung";
 "饱和度偏移" = "Sättigungsverschiebung";
 "饱和度范围" = "Sättigungsbereich";
@@ -1666,6 +1678,7 @@
 "黑场" = "Schwarzpunkt";
 "黑白" = "Schwarzweiß";
 "黑白混合" = "Schwarzweiß-Mischung";
+"黑白禅意" = "Schwarzweiß-Zen";
 "黑白银盐" = "S/W-Silberfilm";
 "黑色" = "Schwarztöne";
 "黑色 (K)" = "Schwarz (K)";

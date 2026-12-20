@@ -832,14 +832,18 @@ class CliAdapter:
         upload_consent_granted: bool = False,
         region_anchors: list | None = None,
         confirm_large_jump: bool = False,
+        skill_profile: str = "auto",
+        custom_skill_path: str | None = None,
     ):
         command = "darkroom_assist"
         if not self.config.enable_takeover:
             return failure(command, AdapterError("Darkroom assist requires --enable-takeover", "unsupported"))
         from .darkroom_agent import DarkroomAgentOrchestrator, HttpVlmClient, VlmProviderConfig, redact_secrets
+        from .darkroom_skill import resolve_custom_skill_markdown
 
         secrets = (api_key,) if api_key else ()
         try:
+            custom_md = resolve_custom_skill_markdown(custom_skill_path, self._read_path)
             vlm_cfg = VlmProviderConfig(
                 provider=provider,
                 endpoint=endpoint,
@@ -849,7 +853,7 @@ class CliAdapter:
                 upload_consent_granted=upload_consent_granted,
                 timeout_s=self.config.timeout,
             )
-            vlm_client = HttpVlmClient(vlm_cfg)
+            vlm_client = HttpVlmClient(vlm_cfg, skill_profile=skill_profile, custom_skill_markdown=custom_md)
             ipc_backend = self._ipc_client(window_id=window_id)
             orch = DarkroomAgentOrchestrator(
                 vlm_client=vlm_client,
@@ -861,6 +865,7 @@ class CliAdapter:
                 session_id=session_id,
                 region_anchors=region_anchors,
                 confirm_large_jump=confirm_large_jump,
+                skill_profile=skill_profile,
             )
             if not res.ok:
                 return failure(command, AdapterError(res.error_message or "Darkroom assist failed", res.error_code or "processing_error"))

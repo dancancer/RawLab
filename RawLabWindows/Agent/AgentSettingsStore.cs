@@ -292,6 +292,12 @@ public sealed class DarkroomAgentSettingsStore
 
         [JsonPropertyName("api_key_account")]
         public string ApiKeyAccount { get; init; } = "darkroom_vlm_api_key";
+
+        [JsonPropertyName("skill_profile")]
+        public string SkillProfile { get; init; } = DarkroomSkillProfile.Auto;
+
+        [JsonPropertyName("custom_skill_path")]
+        public string CustomSkillPath { get; init; } = "";
     }
 
     private readonly string settingsFilePath;
@@ -325,6 +331,26 @@ public sealed class DarkroomAgentSettingsStore
     {
         get { lock (gate) return current.ZeroWritePreviewDefault; }
         set => Update(d => d with { ZeroWritePreviewDefault = value });
+    }
+
+    public string SkillProfile
+    {
+        get { lock (gate) return DarkroomSkillProfile.Normalize(current.SkillProfile); }
+        set => Update(d => d with { SkillProfile = DarkroomSkillProfile.Normalize(value) });
+    }
+
+    public string CustomSkillPath
+    {
+        get { lock (gate) return current.CustomSkillPath ?? ""; }
+        set => Update(d => d with { CustomSkillPath = (value ?? "").Trim() });
+    }
+
+    public string? LoadActiveCustomSkillMarkdown()
+    {
+        var path = CustomSkillPath;
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        try { return DarkroomSkillGuide.LoadCustomSkillMarkdown(path); }
+        catch { return null; }
     }
 
     public AgentVlmProviderConfig VlmConfig

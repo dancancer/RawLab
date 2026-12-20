@@ -30,6 +30,18 @@ from rawlab_mcp.darkroom_agent import (  # noqa: E402
     redact_secrets,
     sanitize_and_clamp_changes,
 )
+from rawlab_mcp.darkroom_skill import (  # noqa: E402
+    SKILL_PROFILES,
+    build_darkroom_system_prompt,
+    enrich_telemetry_with_skill,
+    infer_effective_skill_profile,
+    is_reasoning_openai_model,
+    is_text_only_image_rejection,
+    load_custom_skill_markdown,
+    normalize_openai_chat_url,
+    strip_thinking_blocks,
+    strip_yaml_frontmatter,
+)
 from rawlab_mcp.errors import AdapterError  # noqa: E402
 from rawlab_mcp.ipc_client import IpcClientError  # noqa: E402
 
@@ -445,6 +457,224 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(payload["zero_write_previews_executed"], 1)
             self.assertEqual(payload["undo_steps_to_initial"], 1)
             self.assertAlmostEqual(payload["final_ui_state"]["light.exposure"], 0.6, places=6)
+
+    async def test_darkroom_skill_profiles_prompts_and_custom_markdown(self) -> None:
+        self.assertEqual(len(SKILL_PROFILES), 7)
+        self.assertEqual(infer_effective_skill_profile("auto", "黑白禅意风光"), "monochrome_zen")
+        self.assertEqual(infer_effective_skill_profile("auto", "Night neon street"), "night_cinema")
+        self.assertEqual(infer_effective_skill_profile("auto", "日系青空通透"), "japanese_airy")
+        self.assertEqual(infer_effective_skill_profile("auto", "Vintage Portra grain"), "analog_film")
+        self.assertEqual(infer_effective_skill_profile("auto", "Soft portrait cheek skin"), "portrait_skin")
+        self.assertEqual(infer_effective_skill_profile("auto", "雪山日落"), "landscape_depth")
+        self.assertEqual(
+            infer_effective_skill_profile("auto", "adjust gently", [RegionAnchor(0.5, 0.5, "face")]),
+            "portrait_skin",
+        )
+        self.assertEqual(infer_effective_skill_profile("night_cinema", "portrait"), "night_cinema")
+
+        frontmatter_md = "---\nname: my-skill\ndescription: demo\n---\n\n# Keep Highlights Soft\nUse bloom 8."
+        self.assertEqual(strip_yaml_frontmatter(frontmatter_md), "# Keep Highlights Soft\nUse bloom 8.")
+        prompt = build_darkroom_system_prompt(
+            requested_profile="portrait_skin",
+            custom_skill_markdown=frontmatter_md,
+            convergence_requested=True,
+        )
+        self.assertIn("CORE B->S->H DARKROOM RULES", prompt)
+        self.assertIn("SCENE PROFILE [portrait_skin]", prompt)
+        self.assertIn("NEVER subtract yellow from selective_color blacks", prompt)
+        self.assertIn("# Keep Highlights Soft", prompt)
+        self.assertNotIn("description: demo", prompt)
+        self.assertIn("CONVERGENCE PASS", prompt)
+
+        telemetry = {"scopes": {"highlight_clip_pct": 2.4, "oversat_pct": 1.8, "mids_pct": 80.0, "cast_hint": "cool", "skin_anchor": {"in_window": False}}}
+        enriched = enrich_telemetry_with_skill(telemetry, requested_profile="auto", intent="日系青空")
+        self.assertEqual(enriched["skill_profile"], "japanese_airy")
+        self.assertTrue(len(enriched["scope_hints"]) >= 3)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            nul_file = root / "bad.md"
+            nul_file.write_bytes(b"# title\x00bad")
+            with self.assertRaises(ValueError):
+                load_custom_skill_markdown(nul_file)
+            empty_file = root / "empty.md"
+            empty_file.write_text("---\nname: empty\n---\n   ", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_custom_skill_markdown(empty_file)
+            good_file = root / "style.md"
+            good_file.write_text(frontmatter_md, encoding="utf-8")
+            self.assertIn("Use bloom 8.", load_custom_skill_markdown(good_file))
+
+            # Validate custom_skill_path read-root enforcement through CliAdapter.darkroom_assist
+            from rawlab_mcp.adapter import CliAdapter
+            from rawlab_mcp.config import ServerConfig
+
+            read_root = root / "read"
+            write_root = root / "write"
+            read_root.mkdir()
+            write_root.mkdir()
+            outside = root / "outside.md"
+            outside.write_text("# Outside\nrule", encoding="utf-8")
+            fake_cli = root / "cli.py"
+            fake_cli.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            os.chmod(fake_cli, 0o755)
+            cfg = ServerConfig(cli=fake_cli, read_roots=(read_root,), write_roots=(write_root,), enable_takeover=True)
+            adapter = CliAdapter(cfg)
+            env_res = await adapter.darkroom_assist(
+                intent="test",
+                endpoint="http://127.0.0.1:11434/v1/chat/completions",
+                custom_skill_path=str(outside),
+            )
+            self.assertFalse(env_res.ok)
+            self.assertIsNotNone(env_res.error)
+            self.assertEqual(env_res.error.code, "invalid_argument")
+            self.assertIn("allowed read root", env_res.error.message)
+
+    def test_deepseek_url_normalization_think_stripping_and_text_only_retry(self) -> None:
+        self.assertEqual(normalize_openai_chat_url("https://api.deepseek.com"), "https://api.deepseek.com/v1/chat/completions")
+        self.assertEqual(normalize_openai_chat_url("https://api.deepseek.com/"), "https://api.deepseek.com/v1/chat/completions")
+        self.assertEqual(normalize_openai_chat_url("https://api.deepseek.com/v1"), "https://api.deepseek.com/v1/chat/completions")
+        self.assertEqual(normalize_openai_chat_url("https://api.deepseek.com/v1/"), "https://api.deepseek.com/v1/chat/completions")
+        self.assertEqual(
+            normalize_openai_chat_url("https://api.deepseek.com/v1/chat/completions"),
+            "https://api.deepseek.com/v1/chat/completions",
+        )
+        self.assertEqual(
+            normalize_openai_chat_url("http://127.0.0.1:11434/v1"),
+            "http://127.0.0.1:11434/v1/chat/completions",
+        )
+        self.assertTrue(is_reasoning_openai_model("deepseek-reasoner"))
+        self.assertTrue(is_reasoning_openai_model("DeepSeek-R1-Distill"))
+        self.assertFalse(is_reasoning_openai_model("deepseek-chat"))
+        self.assertTrue(is_text_only_image_rejection('VLM HTTP 400: {"error":"image_url is not supported"}'))
+        self.assertTrue(is_text_only_image_rejection("VLM HTTP 422: expected a string for messages[1].content"))
+        self.assertFalse(is_text_only_image_rejection("VLM HTTP 401: invalid api key"))
+        self.assertEqual(
+            strip_thinking_blocks("<think>\nstep {not json}\n</think>\n```json\n{\"action\":\"done\"}\n```"),
+            "```json\n{\"action\":\"done\"}\n```",
+        )
+
+        seen: list[tuple[str, dict]] = []
+
+        def fake_urlopen(req, timeout=60):
+            payload = json.loads(req.data.decode("utf-8"))
+            seen.append((req.full_url, payload))
+            if len(seen) == 1:
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    400,
+                    "Bad Request",
+                    hdrs=None,
+                    fp=io.BytesIO(b'{"error":{"message":"image_url is not supported"}}'),
+                )
+            body = {
+                "choices": [{
+                    "message": {
+                        "content": '<think>draft {"wrong":1}</think>\n```json\n{"action":"done","changes":{"light.highlights":-20}}\n```'
+                    }
+                }]
+            }
+            resp = io.BytesIO(json.dumps(body).encode("utf-8"))
+            resp.__enter__ = lambda s=resp: s
+            resp.__exit__ = lambda *a: None
+            return resp
+
+        import urllib.error
+
+        telemetry = pack_darkroom_telemetry(intent="recover sky", photo_path="/tmp/a.ARW", preview_image_base64="AAAA")
+        client = HttpVlmClient(VlmProviderConfig(
+            provider="openai_compatible",
+            endpoint="https://api.deepseek.com/v1",
+            model="deepseek-reasoner",
+            api_key="sk-test-deepseek-1234",
+            offline_only=False,
+            upload_consent_granted=True,
+        ))
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            turn = client.next_turn(telemetry, 1, convergence_requested=False)
+
+        self.assertEqual(turn["action"], "done")
+        self.assertEqual(turn["changes"]["light.highlights"], -20)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[0][0], "https://api.deepseek.com/v1/chat/completions")
+        self.assertNotIn("temperature", seen[0][1])
+        self.assertIsInstance(seen[0][1]["messages"][1]["content"], list)
+        self.assertIsInstance(seen[1][1]["messages"][1]["content"], str)
+
+    def test_diff_mode_disambiguates_absolute_kelvin_and_threshold_targets(self) -> None:
+        sanitized, next_ui, clamped = sanitize_and_clamp_changes(
+            changes={
+                "color.white_balance.temperature_kelvin": 6350.0,
+                "effects.halation.threshold": 76.0,
+                "effects.bloom.threshold": 72.0,
+                "detail.sharpening.masking": 72.0,
+            },
+            mode="diff",
+            current_ui_state={
+                "color.white_balance.temperature_kelvin": 6046.0,
+                "effects.halation.threshold": 75.0,
+                "effects.bloom.threshold": 70.0,
+                "detail.sharpening.masking": 72.0,
+            },
+        )
+        self.assertEqual(clamped, [])
+        self.assertAlmostEqual(next_ui["color.white_balance.temperature_kelvin"], 6350.0, places=4)
+        self.assertAlmostEqual(sanitized["color.white_balance.temperature_kelvin"], 304.0, places=4)
+        self.assertAlmostEqual(next_ui["effects.halation.threshold"], 76.0, places=4)
+        self.assertAlmostEqual(sanitized["effects.halation.threshold"], 1.0, places=4)
+        self.assertAlmostEqual(next_ui["effects.bloom.threshold"], 72.0, places=4)
+        self.assertAlmostEqual(sanitized["effects.bloom.threshold"], 2.0, places=4)
+        self.assertAlmostEqual(next_ui["detail.sharpening.masking"], 72.0, places=4)
+        self.assertAlmostEqual(sanitized["detail.sharpening.masking"], 0.0, places=4)
+
+        # Signed small deltas and genuine out-of-range clamps remain intact.
+        delta_san, delta_next, delta_clamped = sanitize_and_clamp_changes(
+            changes={
+                "color.white_balance.temperature_kelvin": 700.0,
+                "effects.halation.threshold": -8.0,
+                "effects.bloom.threshold": 120.0,
+            },
+            mode="diff",
+            current_ui_state={
+                "color.white_balance.temperature_kelvin": 5400.0,
+                "effects.halation.threshold": 75.0,
+                "effects.bloom.threshold": 70.0,
+            },
+        )
+        self.assertAlmostEqual(delta_next["color.white_balance.temperature_kelvin"], 6100.0, places=4)
+        self.assertAlmostEqual(delta_san["color.white_balance.temperature_kelvin"], 700.0, places=4)
+        self.assertAlmostEqual(delta_next["effects.halation.threshold"], 67.0, places=4)
+        self.assertAlmostEqual(delta_next["effects.bloom.threshold"], 100.0, places=4)
+        self.assertEqual(delta_clamped, ["effects.bloom.threshold"])
+
+    def test_geometry_crop_diff_disambiguation_and_prompt_rules(self) -> None:
+        from rawlab_mcp.darkroom_skill import build_darkroom_system_prompt
+
+        # Both target percentage (width=72 when current=100) and negative delta (height=-12) resolve cleanly.
+        san, nxt, clamped = sanitize_and_clamp_changes(
+            changes={
+                "geometry.straighten_degrees": 18.5,
+                "geometry.perspective.vertical": -22.0,
+                "geometry.crop.x": 28.0,
+                "geometry.crop.width": 72.0,
+                "geometry.crop.height": -12.0,
+            },
+            mode="diff",
+            current_ui_state={},
+        )
+        self.assertEqual(clamped, [])
+        self.assertAlmostEqual(nxt["geometry.straighten_degrees"], 18.5, places=4)
+        self.assertAlmostEqual(nxt["geometry.perspective.vertical"], -22.0, places=4)
+        self.assertAlmostEqual(nxt["geometry.crop.x"], 28.0, places=4)
+        self.assertAlmostEqual(nxt["geometry.crop.width"], 72.0, places=4)
+        self.assertAlmostEqual(san["geometry.crop.width"], -28.0, places=4)
+        self.assertAlmostEqual(nxt["geometry.crop.height"], 88.0, places=4)
+        self.assertAlmostEqual(san["geometry.crop.height"], -12.0, places=4)
+
+        prompt = build_darkroom_system_prompt(requested_profile="auto", intent="fix crooked horizon and crop scaffolding")
+        self.assertIn("geometry.straighten_degrees", prompt)
+        self.assertIn("POSITIVE +deg rotates CLOCKWISE", prompt)
+        self.assertIn("geometry.crop.{x,y,width,height}", prompt)
 
 
 if __name__ == "__main__":

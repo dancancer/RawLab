@@ -25,12 +25,38 @@ public struct AgentVlmPlannerResponse: Equatable, Sendable {
     }
 
     public static func parse(fromContent text: String) throws -> AgentVlmPlannerResponse {
-        let trimmed = stripMarkdownFences(text).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let data = trimmed.data(using: .utf8),
+        let stripped = stripMarkdownFences(stripThinkingBlocks(text)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidate = extractJSONObject(from: stripped) ?? stripped
+        guard let data = candidate.data(using: .utf8),
               let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw AgentVlmClientError.malformedResponse("Model output is not a valid JSON object")
         }
         return fromDictionary(raw)
+    }
+
+    public static func stripThinkingBlocks(_ raw: String) -> String {
+        guard let regex = try? NSRegularExpression(
+            pattern: "<think\\b[^>]*>.*?</think>",
+            options: [.caseInsensitive, .dotMatchesLineSeparators]
+        ) else {
+            return raw
+        }
+        let range = NSRange(raw.startIndex..<raw.endIndex, in: raw)
+        return regex.stringByReplacingMatches(in: raw, options: [], range: range, withTemplate: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func extractJSONObject(from text: String) -> String? {
+        if let data = text.data(using: .utf8),
+           (try? JSONSerialization.jsonObject(with: data)) is [String: Any] {
+            return text
+        }
+        guard let start = text.firstIndex(of: "{"),
+              let end = text.lastIndex(of: "}"),
+              end > start else {
+            return nil
+        }
+        return String(text[start...end])
     }
 
     public static func fromDictionary(_ raw: [String: Any]) -> AgentVlmPlannerResponse {
@@ -163,35 +189,94 @@ public final class HttpAgentVlmClient: AgentVlmClientProtocol, @unchecked Sendab
         }
     }
 
+    public static func normalizeOpenAIChatURL(_ endpoint: String) -> String {
+        let trimmed = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var components = URLComponents(string: trimmed) else {
+            return trimmed
+        }
+        var path = components.path
+        while path.count > 1 && path.hasSuffix("/") {
+            path.removeLast()
+        }
+        if path == "/" {
+            path = ""
+        }
+        if path.isEmpty {
+            path = "/v1/chat/completions"
+        } else if !path.lowercased().hasSuffix("/chat/completions") {
+            path += "/chat/completions"
+        }
+        components.path = path
+        return components.string ?? trimmed
+    }
+
+    public static func isReasoningOpenAIModel(_ model: String) -> Bool {
+        let lower = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower.contains("deepseek-reasoner") || lower.contains("deepseek-r1")
+    }
+
+    public static func isTextOnlyImageRejection(statusCode: Int, body: String) -> Bool {
+        guard statusCode == 400 || statusCode == 422 else { return false }
+        let lower = body.lowercased()
+        return lower.contains("image_url")
+            || lower.contains("multimodal")
+            || lower.contains("vision")
+            || lower.contains("expected a string")
+            || lower.contains("image input")
+    }
+
     public func planNextStep(input: AgentVlmTurnInput) async throws -> AgentVlmPlannerResponse {
         try validatePreconditions(willUploadImage: input.previewJPEGBase64 != nil)
-        let request = try buildURLRequest(for: input)
         let extraSecrets = apiKey.map { [$0] } ?? []
+        let canRetryTextOnly = (config.providerKind == .openAICompatible || config.providerKind == .localVLM)
+            && input.previewJPEGBase64 != nil
+        var forceTextOnly = false
 
         let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch {
-            throw AgentVlmClientError.networkFailure(
-                AgentSecretRedactor.redact(error.localizedDescription, extraSecrets: extraSecrets)
-            )
-        }
+        let http: HTTPURLResponse
+        while true {
+            let request = try buildURLRequest(for: input, forceTextOnly: forceTextOnly)
+            let response: URLResponse
+            let bodyData: Data
+            do {
+                (bodyData, response) = try await session.data(for: request)
+            } catch {
+                throw AgentVlmClientError.networkFailure(
+                    AgentSecretRedactor.redact(error.localizedDescription, extraSecrets: extraSecrets)
+                )
+            }
 
-        guard let http = response as? HTTPURLResponse else {
-            throw AgentVlmClientError.networkFailure("Non-HTTP response received")
-        }
-        guard (200...299).contains(http.statusCode) else {
-            let body = String(data: data, encoding: .utf8) ?? ""
+            guard let httpResp = response as? HTTPURLResponse else {
+                throw AgentVlmClientError.networkFailure("Non-HTTP response received")
+            }
+            if (200...299).contains(httpResp.statusCode) {
+                data = bodyData
+                http = httpResp
+                break
+            }
+            let errBody = String(data: bodyData, encoding: .utf8) ?? ""
+            if canRetryTextOnly && !forceTextOnly && Self.isTextOnlyImageRejection(statusCode: httpResp.statusCode, body: errBody) {
+                forceTextOnly = true
+                continue
+            }
             throw AgentVlmClientError.httpError(
-                http.statusCode,
-                AgentSecretRedactor.redact(String(body.prefix(400)), extraSecrets: extraSecrets)
+                httpResp.statusCode,
+                AgentSecretRedactor.redact(String(errBody.prefix(400)), extraSecrets: extraSecrets)
             )
         }
+        _ = http
 
         do {
-            let text = try extractAssistantText(from: data, provider: config.providerKind)
-            return try AgentVlmPlannerResponse.parse(fromContent: text)
+            let (text, reasoningContent) = try extractAssistantPayload(from: data, provider: config.providerKind)
+            var parsed = try AgentVlmPlannerResponse.parse(fromContent: text)
+            if parsed.reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               let reasoningContent {
+                let cleanReasoning = reasoningContent.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleanReasoning.isEmpty {
+                    parsed.reasoning = String(cleanReasoning.prefix(240))
+                }
+            }
+            return parsed
         } catch let err as AgentVlmClientError {
             throw err
         } catch {
@@ -201,7 +286,7 @@ public final class HttpAgentVlmClient: AgentVlmClientProtocol, @unchecked Sendab
         }
     }
 
-    public func buildURLRequest(for input: AgentVlmTurnInput) throws -> URLRequest {
+    public func buildURLRequest(for input: AgentVlmTurnInput, forceTextOnly: Bool = false) throws -> URLRequest {
         let base = config.endpointURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let url: URL
         let headers: [String: String]
@@ -209,7 +294,8 @@ public final class HttpAgentVlmClient: AgentVlmClientProtocol, @unchecked Sendab
 
         switch config.providerKind {
         case .localVLM, .openAICompatible:
-            guard let built = URL(string: "\(base)/chat/completions") else {
+            let normalized = Self.normalizeOpenAIChatURL(config.endpointURL)
+            guard let built = URL(string: normalized) else {
                 throw AgentVlmClientError.invalidEndpoint("Invalid chat/completions URL")
             }
             url = built
@@ -218,24 +304,27 @@ public final class HttpAgentVlmClient: AgentVlmClientProtocol, @unchecked Sendab
                 h["Authorization"] = "Bearer \(apiKey)"
             }
             headers = h
-            var userContent: [[String: Any]] = [
-                ["type": "text", "text": input.telemetryJSON]
-            ]
-            if let b64 = input.previewJPEGBase64 {
-                userContent.append([
-                    "type": "image_url",
-                    "image_url": ["url": "data:image/jpeg;base64,\(b64)"],
-                ])
+            let userContent: Any
+            if !forceTextOnly, let b64 = input.previewJPEGBase64 {
+                userContent = [
+                    ["type": "text", "text": input.telemetryJSON],
+                    ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64,\(b64)"]],
+                ]
+            } else {
+                userContent = input.telemetryJSON
             }
-            payload = [
+            var body: [String: Any] = [
                 "model": config.model,
-                "temperature": 0.1,
-                "response_format": ["type": "json_object"],
                 "messages": [
                     ["role": "system", "content": input.systemPrompt],
                     ["role": "user", "content": userContent],
                 ],
             ]
+            if !Self.isReasoningOpenAIModel(config.model) {
+                body["temperature"] = 0.1
+                body["response_format"] = ["type": "json_object"]
+            }
+            payload = body
 
         case .anthropic:
             guard let built = URL(string: "\(base)/messages") else {
@@ -311,7 +400,7 @@ public final class HttpAgentVlmClient: AgentVlmClientProtocol, @unchecked Sendab
         return req
     }
 
-    private func extractAssistantText(from data: Data, provider: AgentVlmProviderKind) throws -> String {
+    private func extractAssistantPayload(from data: Data, provider: AgentVlmProviderKind) throws -> (String, String?) {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw AgentVlmClientError.malformedResponse("Response body is not a JSON object")
         }
@@ -322,12 +411,13 @@ public final class HttpAgentVlmClient: AgentVlmClientProtocol, @unchecked Sendab
                   let message = first["message"] as? [String: Any] else {
                 throw AgentVlmClientError.malformedResponse("Missing OpenAI choices[0].message")
             }
+            let reasoningContent = message["reasoning_content"] as? String
             if let content = message["content"] as? String {
-                return content
+                return (content, reasoningContent)
             }
             if let parts = message["content"] as? [[String: Any]],
                let text = parts.compactMap({ $0["text"] as? String }).first {
-                return text
+                return (text, reasoningContent)
             }
             throw AgentVlmClientError.malformedResponse("Empty assistant content in OpenAI response")
 
@@ -336,7 +426,7 @@ public final class HttpAgentVlmClient: AgentVlmClientProtocol, @unchecked Sendab
                   let text = content.first(where: { ($0["type"] as? String) == "text" })?["text"] as? String else {
                 throw AgentVlmClientError.malformedResponse("Missing Anthropic text block")
             }
-            return text
+            return (text, nil)
 
         case .gemini:
             guard let candidates = root["candidates"] as? [[String: Any]],
@@ -346,7 +436,7 @@ public final class HttpAgentVlmClient: AgentVlmClientProtocol, @unchecked Sendab
                   let text = parts.compactMap({ $0["text"] as? String }).first else {
                 throw AgentVlmClientError.malformedResponse("Missing Gemini candidates[0].content.parts[0].text")
             }
-            return text
+            return (text, nil)
         }
     }
 }

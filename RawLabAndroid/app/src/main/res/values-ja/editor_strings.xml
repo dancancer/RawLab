@@ -75,7 +75,7 @@
     <string name="analog_output_mode">"出力モード"</string>
     <string name="analog_output_mode_negative_scan">"ネガスキャン"</string>
     <string name="analog_output_mode_print">"暗室プリント"</string>
-    <string name="analog_print_auto">"自動マッチング"</string>
+    <string name="analog_print_auto">"自動マッチ"</string>
     <string name="analog_print_none">"印画紙なし（ネガ直出し）"</string>
     <string name="analog_print_profile">"印画紙 / プリント"</string>
     <string name="analog_recovery_radius">"復元サンプル半径"</string>

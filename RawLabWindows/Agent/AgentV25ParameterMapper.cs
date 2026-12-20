@@ -58,7 +58,7 @@ public static partial class AgentV25ParameterMapper
     public static string ResolveCanonicalKey(string rawKey)
     {
         var trimmed = rawKey?.Trim() ?? "";
-        return FriendlyAliases.TryGetValue(trimmed, out var canonical) ? canonical : trimmed;
+        return FriendlyAliases.TryGetValue(trimmed, out var canonical) ? canonical : ResolveAdvancedAlias(trimmed);
     }
 
     public static Dictionary<string, object?> SnapshotState(
@@ -176,6 +176,7 @@ public static partial class AgentV25ParameterMapper
             ui["hdr.sdr_saturation"] = Math.Round(hdr.RenditionSettings.SdrSaturation, 3);
         }
 
+        MergeAdvancedSnapshot(s, ui);
         ui["exposure"] = ui["light.exposure"];
         ui["contrast"] = ui["light.contrast"];
         ui["highlights"] = ui["light.highlights"];
@@ -219,12 +220,32 @@ public static partial class AgentV25ParameterMapper
         };
     }
 
+    public static double ResolveDiffNumericTarget(string fieldId, double current, double input)
+    {
+        if (string.Equals(fieldId, "color.white_balance.temperature_kelvin", StringComparison.Ordinal))
+        {
+            if (current >= 2000.0 && input >= 2000.0 && input <= 50000.0)
+                return input;
+        }
+        else if (fieldId is "effects.halation.threshold" or "effects.bloom.threshold" or "detail.sharpening.masking")
+        {
+            if (current >= 50.0 && input >= 40.0 && input <= 98.0 && (current + input) > 99.0)
+                return input;
+        }
+        else if (fieldId is "geometry.crop.width" or "geometry.crop.height")
+        {
+            if (current >= 50.0 && input >= 10.0 && input <= 99.5 && (current + input) > 100.5)
+                return input;
+        }
+        return current + input;
+    }
+
     public static AgentClampSanitizeReport SanitizeAndClampChangesWithReport(
         IReadOnlyDictionary<string, object?> rawChanges,
         string mode,
         IReadOnlyDictionary<string, object?> currentUiState,
         bool isHdrEditing,
-        bool allowLocalMasks = true)
+        bool allowLocalMasks = true, bool disambiguateDiffTargets = true)
     {
         var sanitized = new Dictionary<string, object?>(StringComparer.Ordinal);
         var clamped = new List<string>();
@@ -279,6 +300,15 @@ public static partial class AgentV25ParameterMapper
                 continue;
             }
 
+            if (key is "effects.grain.tone_curve" or "effects.grain.format_preset")
+            {
+                if (TrySanitizeAdvancedObjectField(key, rawVal, out var enumSanitized, out _))
+                    sanitized[key] = enumSanitized;
+                else
+                    scrubbed.Add(rawKey);
+                continue;
+            }
+
             if (rawVal is string strVal && IsEnumOrReferenceField(key))
             {
                 sanitized[key] = strVal;
@@ -288,6 +318,13 @@ public static partial class AgentV25ParameterMapper
             if (key == "looks.reference" && (rawVal == null || rawVal is JsonElement { ValueKind: JsonValueKind.Null or JsonValueKind.Object } || rawVal is IDictionary<string, object?>))
             {
                 sanitized[key] = rawVal;
+                continue;
+            }
+
+            if (TrySanitizeAdvancedObjectField(key, rawVal, out var advSanitized, out var advClamped))
+            {
+                sanitized[key] = advSanitized;
+                if (advClamped) clamped.Add(key);
                 continue;
             }
 
@@ -302,7 +339,7 @@ public static partial class AgentV25ParameterMapper
                 currentUiState.TryGetValue(key, out var currObj) &&
                 TryGetFiniteDouble(currObj, out var currVal))
             {
-                targetVal = currVal + numericVal;
+                targetVal = disambiguateDiffTargets ? ResolveDiffNumericTarget(key, currVal, numericVal) : (currVal + numericVal);
             }
 
             if (uiMin.HasValue && uiMax.HasValue)
@@ -373,7 +410,7 @@ public static partial class AgentV25ParameterMapper
         IReadOnlyList<FilmEntry>? films = null,
         string mode = "diff",
         string units = "ui",
-        bool preserveLocalMasksOnReplace = true)
+        bool preserveLocalMasksOnReplace = true, bool disambiguateDiffTargets = true)
     {
         var currentUi = SnapshotUIState(settings, filmId);
         var report = SanitizeAndClampChangesWithReport(
@@ -381,7 +418,7 @@ public static partial class AgentV25ParameterMapper
             mode,
             currentUi,
             settings.IsHDREditing,
-            allowLocalMasks: true);
+            allowLocalMasks: true, disambiguateDiffTargets: disambiguateDiffTargets);
 
         if (string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase))
         {
@@ -403,6 +440,9 @@ public static partial class AgentV25ParameterMapper
 
         foreach (var (key, value) in report.SanitizedChanges)
         {
+            if (IsGeometryField(key))
+                continue;
+
             if (key == "local.masks" && report.ParsedLocalMasks != null)
             {
                 settings.LocalMasks = report.ParsedLocalMasks.Copy();
@@ -446,6 +486,12 @@ public static partial class AgentV25ParameterMapper
                 continue;
             }
 
+            if (TryApplyAdvancedNonScalarField(key, value, settings))
+            {
+                applied.Add(key);
+                continue;
+            }
+
             if (!TryGetFiniteDouble(value, out var num))
                 continue;
 
@@ -453,113 +499,12 @@ public static partial class AgentV25ParameterMapper
                 applied.Add(key);
         }
 
+        ApplyGeometryBatch(report.SanitizedChanges, isDiff, isProtocol, settings, applied);
         return applied;
     }
 
-    public static bool TryParseLocalMaskStack(object? raw, out LocalMaskStackSettings stack)
-    {
-        stack = new LocalMaskStackSettings();
-        if (raw == null) return true;
-        try
-        {
-            var json = raw is JsonElement el ? el : JsonSerializer.SerializeToElement(raw);
-            if (json.ValueKind == JsonValueKind.Null) return true;
-            if (json.ValueKind == JsonValueKind.Object && json.TryGetProperty("layers", out _))
-            {
-                var parsed = JsonSerializer.Deserialize<LocalMaskStackSettings>(json.GetRawText());
-                if (parsed != null && parsed.IsValid)
-                {
-                    stack = parsed;
-                    return true;
-                }
-            }
-            var layerArray = json.ValueKind == JsonValueKind.Array
-                ? json
-                : json.ValueKind == JsonValueKind.Object && json.TryGetProperty("masks", out var masksEl) && masksEl.ValueKind == JsonValueKind.Array
-                    ? masksEl
-                    : default;
-            if (layerArray.ValueKind == JsonValueKind.Array)
-            {
-                var layers = new List<LocalMaskLayer>();
-                var idx = 0;
-                foreach (var item in layerArray.EnumerateArray())
-                {
-                    if (item.ValueKind != JsonValueKind.Object) continue;
-                    idx++;
-                    var layerId = item.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String
-                        ? idEl.GetString()!
-                        : $"mask-{idx}";
-                    var name = item.TryGetProperty("name", out var nameEl) && nameEl.ValueKind == JsonValueKind.String
-                        ? nameEl.GetString()!
-                        : $"Mask {idx}";
-                    var kindStr = item.TryGetProperty("kind", out var kindEl) && kindEl.ValueKind == JsonValueKind.String
-                        ? kindEl.GetString() ?? "radial"
-                        : "radial";
-                    var enabled = !item.TryGetProperty("enabled", out var enEl) || enEl.ValueKind != JsonValueKind.False;
-                    var inverted = item.TryGetProperty("inverted", out var invEl) && invEl.ValueKind == JsonValueKind.True;
-                    var amount = item.TryGetProperty("amount", out var amtEl) && amtEl.TryGetDouble(out var a) ? Math.Clamp(a, 0, 100) : 100.0;
-
-                    LocalMaskComponent comp;
-                    if (kindStr is "linear" or "linear_gradient")
-                    {
-                        var sx = item.TryGetProperty("start_x", out var sxE) && sxE.TryGetDouble(out var sxV) ? sxV : 0.25;
-                        var sy = item.TryGetProperty("start_y", out var syE) && syE.TryGetDouble(out var syV) ? syV : 0.5;
-                        var ex = item.TryGetProperty("end_x", out var exE) && exE.TryGetDouble(out var exV) ? exV : 0.75;
-                        var ey = item.TryGetProperty("end_y", out var eyE) && eyE.TryGetDouble(out var eyV) ? eyV : 0.5;
-                        var feather = item.TryGetProperty("feather", out var fE) && fE.TryGetDouble(out var fV) ? Math.Clamp(fV, 0, 100) : 50.0;
-                        comp = new LocalMaskComponent(
-                            LocalMaskComponentKind.LinearGradient,
-                            op: LocalMaskOp.Add,
-                            linear: new LocalMaskLinearParams(new(sx, sy), new(ex, ey), feather));
-                    }
-                    else
-                    {
-                        var cx = item.TryGetProperty("center_x", out var cxE) && cxE.TryGetDouble(out var cxV) ? cxV : 0.5;
-                        var cy = item.TryGetProperty("center_y", out var cyE) && cyE.TryGetDouble(out var cyV) ? cyV : 0.5;
-                        var rx = item.TryGetProperty("radius_x", out var rxE) && rxE.TryGetDouble(out var rxV) ? Math.Clamp(rxV, 0.01, 2.0) : 0.25;
-                        var ry = item.TryGetProperty("radius_y", out var ryE) && ryE.TryGetDouble(out var ryV) ? Math.Clamp(ryV, 0.01, 2.0) : 0.25;
-                        var feather = item.TryGetProperty("feather", out var fE) && fE.TryGetDouble(out var fV) ? Math.Clamp(fV, 0, 100) : 50.0;
-                        comp = new LocalMaskComponent(
-                            LocalMaskComponentKind.RadialGradient,
-                            op: LocalMaskOp.Add,
-                            radial: new LocalMaskRadialParams(new(cx, cy), rx, ry, 0, feather, 50));
-                    }
-
-                    var adjEl = item.TryGetProperty("adjustments", out var adjNode) && adjNode.ValueKind == JsonValueKind.Object ? adjNode : item;
-                    double ReadAdj(string k, double min, double max) =>
-                        adjEl.TryGetProperty(k, out var elVal) && elVal.TryGetDouble(out var dv) && double.IsFinite(dv)
-                            ? Math.Clamp(dv, min, max)
-                            : 0.0;
-                    var expAdj = ReadAdj("exposure_ev", -4, 4);
-                    if (expAdj == 0) expAdj = ReadAdj("exposure", -4, 4);
-                    if (expAdj == 0) expAdj = ReadAdj("light.exposure", -4, 4);
-                    var adjs = new LocalMaskAdjustments(
-                        ExposureEv: expAdj,
-                        Contrast: ReadAdj("contrast", -100, 100) / 100.0,
-                        Highlights: -ReadAdj("highlights", -100, 100) / 100.0,
-                        Shadows: ReadAdj("shadows", -100, 100) / 100.0,
-                        BlackPoint: ReadAdj("black_point", -100, 100) / 100.0,
-                        WhitePoint: ReadAdj("white_point", -100, 100) / 100.0,
-                        Temperature: ReadAdj("temperature", -100, 100),
-                        Tint: ReadAdj("tint", -100, 100),
-                        Saturation: ReadAdj("saturation", -100, 100) / 100.0,
-                        Texture: ReadAdj("texture", -100, 100) / 100.0,
-                        Clarity: ReadAdj("clarity", -100, 100) / 100.0,
-                        Dehaze: ReadAdj("dehaze", -100, 100) / 100.0,
-                        Sharpening: ReadAdj("sharpening", -100, 100) / 100.0,
-                        Denoise: ReadAdj("denoise", 0, 100) / 100.0);
-                    layers.Add(new LocalMaskLayer(layerId, name, enabled, inverted, amount, [comp], adjs));
-                }
-                stack = new LocalMaskStackSettings(layers);
-                return stack.IsValid;
-            }
-        }
-        catch
-        {
-            return false;
-        }
-        return false;
-    }
+    public static bool TryParseLocalMaskStack(object? raw, out LocalMaskStackSettings stack) =>
+        TryParseFlexibleLocalMaskStack(raw, out stack);
 
     private static object? SerializeLocalMasksForState(LocalMaskStackSettings stack)
     {

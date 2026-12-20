@@ -32,8 +32,13 @@ public sealed class DarkroomAssistantPanel : Border
     private readonly Button stopButton;
     private readonly WrapPanel quickPromptsPanel;
     private readonly Button[] quickPromptButtons;
+    private readonly TextBlock skillLabel = new();
+    private readonly ComboBox skillCombo = new();
+    private readonly Button customSkillButton = new();
+    private readonly Button clearCustomSkillButton = new();
 
     private bool syncingZeroWrite;
+    private bool syncingSkill;
 
     public event Action? CloseRequested;
     public event Action<string, bool>? RunRequested;
@@ -45,6 +50,9 @@ public sealed class DarkroomAssistantPanel : Border
     public event Action? DiscardZeroWritePreviewRequested;
     public event Action? SaveProposalAsPresetRequested;
     public event Action? UndoAssistantEditRequested;
+    public event Action<string>? SkillProfileSelected;
+    public event Action? AttachCustomSkillRequested;
+    public event Action? ClearCustomSkillRequested;
 
     public string GoalText
     {
@@ -116,6 +124,7 @@ public sealed class DarkroomAssistantPanel : Border
         zeroWriteCheck.Checked += (_, _) => { if (!syncingZeroWrite) ZeroWriteModeChanged?.Invoke(true); };
         zeroWriteCheck.Unchecked += (_, _) => { if (!syncingZeroWrite) ZeroWriteModeChanged?.Invoke(false); };
         controlsBand.Children.Add(zeroWriteCheck);
+        controlsBand.Children.Add(BuildSkillSelectorRow());
 
         var anchorCard = new Border
         {
@@ -321,6 +330,64 @@ public sealed class DarkroomAssistantPanel : Border
         RefreshTexts();
     }
 
+    private Border BuildSkillSelectorRow()
+    {
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(7),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(9, 6, 9, 6),
+            Margin = new Thickness(0, 0, 0, 8)
+        };
+        card.SetResourceReference(BackgroundProperty, "WindowSurface");
+        card.SetResourceReference(BorderBrushProperty, "Outline");
+
+        var stack = new StackPanel();
+        var topRow = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+
+        clearCustomSkillButton.Content = "×";
+        clearCustomSkillButton.Width = 24;
+        clearCustomSkillButton.Height = 22;
+        clearCustomSkillButton.Padding = new Thickness(0);
+        clearCustomSkillButton.Margin = new Thickness(4, 0, 0, 0);
+        clearCustomSkillButton.Visibility = Visibility.Collapsed;
+        clearCustomSkillButton.SetResourceReference(StyleProperty, "QuietButton");
+        AutomationProperties.SetAutomationId(clearCustomSkillButton, "assistant.clearCustomSkillButton");
+        clearCustomSkillButton.Click += (_, _) => ClearCustomSkillRequested?.Invoke();
+        DockPanel.SetDock(clearCustomSkillButton, Dock.Right);
+        topRow.Children.Add(clearCustomSkillButton);
+
+        customSkillButton.Padding = new Thickness(7, 2, 7, 2);
+        customSkillButton.MinHeight = 22;
+        customSkillButton.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+        AutomationProperties.SetAutomationId(customSkillButton, "assistant.customSkillButton");
+        customSkillButton.Click += (_, _) => AttachCustomSkillRequested?.Invoke();
+        DockPanel.SetDock(customSkillButton, Dock.Right);
+        topRow.Children.Add(customSkillButton);
+
+        skillLabel.FontWeight = FontWeights.SemiBold;
+        skillLabel.VerticalAlignment = VerticalAlignment.Center;
+        skillLabel.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+        skillLabel.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        topRow.Children.Add(skillLabel);
+        stack.Children.Add(topRow);
+
+        skillCombo.MinHeight = 24;
+        skillCombo.HorizontalAlignment = HorizontalAlignment.Stretch;
+        skillCombo.SetResourceReference(TextBlock.FontSizeProperty, "EditorCaptionSize");
+        AutomationProperties.SetAutomationId(skillCombo, "assistant.skillPicker");
+        skillCombo.SelectionChanged += (_, _) =>
+        {
+            if (syncingSkill) return;
+            if (skillCombo.SelectedItem is ComboBoxItem item && item.Tag is string profile)
+                SkillProfileSelected?.Invoke(profile);
+        };
+        stack.Children.Add(skillCombo);
+
+        card.Child = stack;
+        return card;
+    }
+
     private Button CreateQuickChip(string automationId)
     {
         var btn = new Button
@@ -354,6 +421,11 @@ public sealed class DarkroomAssistantPanel : Border
         zeroWriteCheck.Content = Loc.Text("零写入实时预览");
         anchorsLabel.Text = Loc.Text("色彩锚点");
         pickAnchorToggle.Content = Loc.Text("点选锚点");
+        skillLabel.Text = Loc.Text("调色技能");
+        customSkillButton.Content = Loc.Text("选择技能 (.md)…");
+        clearCustomSkillButton.ToolTip = Loc.Text("移除自定义技能");
+        AutomationProperties.SetName(clearCustomSkillButton, Loc.Text("移除自定义技能"));
+        AutomationProperties.SetName(skillCombo, Loc.Text("调色技能"));
         reasoningHeading.Text = Loc.Text("推理轨迹");
         emptyTraceHint.Text = Loc.Text("输入调色目标并运行，助手将结合当前预览图与示波器指标分步给出调整。");
         applyProposalButton.Content = Loc.Text("应用方案");
@@ -388,6 +460,8 @@ public sealed class DarkroomAssistantPanel : Border
         syncingZeroWrite = true;
         zeroWriteCheck.IsChecked = settingsStore.ZeroWritePreviewDefault;
         syncingZeroWrite = false;
+
+        UpdateSkillControls(settingsStore, isRunning, isLockedByExternal);
 
         pickAnchorToggle.IsChecked = isPinModeActive;
         pickAnchorToggle.IsEnabled = hasPhoto && !isLockedByExternal;
@@ -514,6 +588,27 @@ public sealed class DarkroomAssistantPanel : Border
         goalInput.IsEnabled = hasPhoto && !isLockedByExternal && !isRunning;
         zeroWriteCheck.IsEnabled = !isRunning && !isLockedByExternal;
         foreach (var chip in quickPromptButtons) chip.IsEnabled = goalInput.IsEnabled;
+    }
+
+    private void UpdateSkillControls(DarkroomAgentSettingsStore settingsStore, bool isRunning, bool isLockedByExternal)
+    {
+        syncingSkill = true;
+        skillCombo.Items.Clear();
+        var activeProfile = DarkroomSkillProfile.Normalize(settingsStore.SkillProfile);
+        foreach (var profile in DarkroomSkillProfile.All)
+        {
+            var item = new ComboBoxItem { Content = DarkroomSkillProfile.GetLocalizedTitle(profile), Tag = profile };
+            skillCombo.Items.Add(item);
+            if (profile == activeProfile) skillCombo.SelectedItem = item;
+        }
+        syncingSkill = false;
+        var customPath = (settingsStore.CustomSkillPath ?? "").Trim();
+        var hasCustomSkill = !string.IsNullOrEmpty(customPath);
+        customSkillButton.ToolTip = hasCustomSkill ? customPath : Loc.Text("未挂载自定义技能（使用内置暗房知识库）");
+        clearCustomSkillButton.Visibility = hasCustomSkill ? Visibility.Visible : Visibility.Collapsed;
+        skillCombo.IsEnabled = !isRunning && !isLockedByExternal;
+        customSkillButton.IsEnabled = !isRunning && !isLockedByExternal;
+        clearCustomSkillButton.IsEnabled = !isRunning && !isLockedByExternal;
     }
 
     private static string FormatParameterValue(object? value) => value switch

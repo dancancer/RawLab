@@ -266,6 +266,7 @@ public sealed partial class SettingsWindow
         modelStack.Children.Add(agentCloudKeySection);
         modelCard.Child = modelStack;
         assistantPanel.Children.Add(modelCard);
+        assistantPanel.Children.Add(BuildAssistantSkillCard());
     }
 
     private Grid BuildAssistantProviderModelRow()
