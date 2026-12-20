@@ -20,6 +20,7 @@
 
 <p align="center">
   <a href="https://raw-lab.io/zh/"><b>官网</b></a> ·
+  <a href="https://raw-lab.io/zh/blog/rawlab-0-18/"><b>0.18 深度解析</b></a> ·
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>下载</b></a> ·
   <a href="guides/user-manual.zh-CN.md">用户操作手册</a> ·
   <a href="releases/v0.18/v0.18.0.md">0.18.0 发布说明</a> ·
@@ -44,10 +45,10 @@
 
 | 模块 | 核心更新 |
 | --- | --- |
-| **RawLab Analog 与负片扫描** | 静态并入 `GPL-3.0-only` 光谱胶片与光学柔光引擎（Metal/D3D11/GLES 3.1/CPU，`<= 2048 px` 统一空间画布，`20` 款胶片、`10` 款相纸、`22` 款柔光、无商标显示名）、物理 **负片扫描**（`edit-json-v26`）与四端 `8` 种快捷模式。 |
+| **RawLab Analog 与负片扫描** | 静态并入 `GPL-3.0-only` 光谱胶片与光学柔光引擎（Metal/D3D11/GLES 3.1/CPU，`<= 2048 px` 统一空间画布，`20` 款基于厂商手册且全量程高光单调滚降的胶片乳剂、`10` 款相纸、`5` 族 `22` 档柔光与 `8` 种画幅颗粒）、物理 **负片扫描**（`edit-json-v26`）与四端 `8` 种快捷模式。 |
 | **暗房助手与桌面 IPC 接管** | 内置 VLM 暗房助手（默认本地 Ollama/LM Studio + 可选 BYOK 云端）、`agent-ipc-v1` JSON-RPC 2.0 本地接管（UDS / Named Pipe）、知情弹窗、零落盘试看与一键停止/撤销（`user_revoked`）。 |
 | **专业示波器与导出隐私** | `lutools` 单源波形图、RGB 分量图与矢量示波器（macOS/Windows 4 锚点曲线联动）；四端导出默认剥离 GPS/序列号并提供开关（含 Android `0xA435`）、紧凑 Android 格式选择、JPEG 质量（`1–100`）与异步体积估算。 |
-| **200 MP、显存规划与格式** | 源图上限升至 `200 MP`，分层 GPU 显存预算规划（`T1`/`T2` 分条蒙版与污点修复、运行时 OOM 降档重试），核心内容探测、Android 8/16 位光栅 TIFF、松下 `DC-S1RM2`（`177 MP`）Format-8 解码与超大 RAW 有界原生元数据。 |
+| **200 MP、显存规划与格式** | 源图上限升至 `200 MP`，分层 GPU 显存预算规划（`T1`/`T2` 分条蒙版与污点修复、运行时 OOM 降档重试），核心内容探测、Android 8/16 位光栅 TIFF、松下 `DC-S1RM2`（`177 MP`）Format-8 解码、Sigma Classic/Merrill/Quattro 全系 X3F `normal-v1` 扩展线性高光余量及超大 RAW 有界原生元数据。 |
 | **核心 DAG 与治理门禁** | `lutools` 8 层单向 DAG 与 GPU 后端对称拆分、`R-GOV-1` / `R-ROT-1/2/4` 棘轮、`R-PERF-1/2` 门禁及 Windows `8 GB` 显存 / Android 实体 GPU 发布门禁。 |
 
 官方 `0.18.0` 为纯开源（OSS）构建并内置洁净室 `Shared/AnalogAssets/`；完整兼容边界与已知限制见 [v0.18.0](releases/v0.18/v0.18.0.md)、[v0.17.2](releases/v0.17/v0.17.2.md) 与 [v0.17.0](releases/v0.17/v0.17.0.md) 发布说明。
@@ -131,7 +132,7 @@
 - **细节与胶片光学**：纹理、亮度锐化 USM v2（边缘蒙版）、紫/绿去边、暗角、光晕、柔光与负片非对称颗粒（`135`/`120`）。
 - **局部精修（SDR）**：**Mask Stack v1**（`16 × 16` 层/子组件、渐变、120fps 边缘画笔、亮度/颜色范围、低饱和保护、布尔合成、16 项局部算子）与 **Spot Heal / Clone v1**（`128` 处、自动纹理寻源与手动锚点）。
 - **降噪**：全端线性光域小波降噪 + 桌面硬件 GPU **AI 降噪 v2**（`Fast` Ansel + `Quality` DualDn RAW + NAFNet，Apple Silicon Core ML 约 `124 MB` / Windows DirectML 约 `249 MB`，无 CPU 神经网络回退，Intel Mac 不含；[非商用模型许可](reference/licensing.md)）。
-- **几何、镜头与 X3F**：畸变/色差/暗角校正、裁切/旋转/拉直/翻转/透视，及 Sigma DP1S/Merrill/Quattro 普通 X3F 显影（[范围说明](../lutools/docs/x3f-rendering.md)）。
+- **几何、镜头与 X3F**：畸变/色差/暗角校正、裁切/旋转/拉直/翻转/透视，以及 Sigma Classic（`DP1`/`DP1S`/`DP1X`/`DP2`/`DP2S`/`DP2X`/`SD9`/`SD10`/`SD14`/`SD15`）、Merrill（含初代 `SD1`）与 Quattro 全系带扩展线性高光余量的常规 X3F 显影（[范围说明](../lutools/docs/x3f-rendering.md)）。
 
 </details>
 
@@ -203,7 +204,7 @@ bash lutools/build.sh ios                           # iOS 核心框架，随后�
 
 ## 相关文档与架构资料
 
-- [用户操作手册（v0.18.0）](guides/user-manual.zh-CN.md)（[English](guides/user-manual.md)） · [架构基线（同步 `3904b70bd` / 0.18.0）](architecture/baseline.md) · [总文档索引](README.md) · [v0.18.0 发布说明（构建 35）](releases/v0.18/v0.18.0.md) · [更新日志](../CHANGELOG.md)
+- [用户操作手册（v0.18.0）](guides/user-manual.zh-CN.md)（[English](guides/user-manual.md)） · [RawLab 0.18 深度技术解析](https://raw-lab.io/zh/blog/rawlab-0-18/)（[English](https://raw-lab.io/blog/rawlab-0-18/)） · [架构基线（同步 `3904b70bd` / 0.18.0）](architecture/baseline.md) · [总文档索引](README.md) · [v0.18.0 发布说明（构建 35）](releases/v0.18/v0.18.0.md) · [更新日志](../CHANGELOG.md)
 - [RAW 格式支持](reference/raw-format-support.md) · [格式契约](reference/formats/) · [镜头校正](reference/platforms/lens-correction.md) · [LUT 来源审计](luts/README.md)
 - [产品路线图](architecture/roadmap.md) · [胶片模拟数据调研](architecture/film-simulation-data-survey-2026-12-16.md)（历史路线图与设计原型见 git 历史 `079a60a7b`）
 

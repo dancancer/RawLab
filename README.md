@@ -20,6 +20,7 @@
 
 <p align="center">
   <a href="https://raw-lab.io"><b>Website</b></a> ·
+  <a href="https://raw-lab.io/blog/rawlab-0-18/"><b>0.18 Deep Dive</b></a> ·
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>Download</b></a> ·
   <a href="docs/guides/user-manual.md">User Manual</a> ·
   <a href="docs/releases/v0.18/v0.18.0.md">What's new in 0.18.0</a> ·
@@ -44,10 +45,10 @@
 
 | Area | Highlights |
 | --- | --- |
-| **RawLab Analog & Negative Scan** | Static `GPL-3.0-only` spectral film & optical diffusion engine on Metal/D3D11/GLES 3.1/CPU (`<= 2048 px` spatial canvas, `20` stocks, `10` print papers, `22` diffusion presets, trademark-free names), physical **Negative Scan** (`edit-json-v26`), and `8` quick presets across all four clients. |
+| **RawLab Analog & Negative Scan** | Static `GPL-3.0-only` spectral film & optical diffusion engine on Metal/D3D11/GLES 3.1/CPU (`<= 2048 px` spatial canvas, `20` datasheet-anchored stocks with full-range monotonic highlight roll-off, `10` print profiles, `22` diffusion presets across `5` families, `8` film format grain scales), physical **Negative Scan** (`edit-json-v26`), and `8` quick presets across all four clients. |
 | **Darkroom Assistant & IPC Takeover** | Built-in VLM Darkroom Assistant (local Ollama/LM Studio default + opt-in BYOK cloud), `agent-ipc-v1` JSON-RPC 2.0 desktop takeover (UDS / Named Pipe), consent modal, zero-write previews, and Stop/Undo (`user_revoked`). |
 | **Pro Scopes & Export Privacy** | Single-source `lutools` Waveform, RGB Parade & Vectorscope with 4-anchor Tone Curve sync (macOS/Windows); default-stripped GPS/serial export toggles (incl. Android `0xA435`), compact Android format picker, JPEG quality (`1–100`) & size estimation. |
-| **200 MP, VRAM Planner & Formats** | `200 MP` source cap, tiered GPU memory planner (`T1`/`T2` banded masks & heal, runtime OOM step-down), content-based file detection, Android 8/16-bit raster TIFF, Panasonic `DC-S1RM2` (`177 MP`) Format-8 decoding, and bounded native large-RAW metadata. |
+| **200 MP, VRAM Planner & Formats** | `200 MP` source cap, tiered GPU memory planner (`T1`/`T2` banded masks & heal, runtime OOM step-down), content-based file detection, Android 8/16-bit raster TIFF, Panasonic `DC-S1RM2` (`177 MP`) Format-8 decoding, full Sigma Classic/Merrill/Quattro X3F `normal-v1` extended-linear highlight headroom, and bounded native large-RAW metadata. |
 | **Core DAG & Governance** | 8-layer unidirectional `lutools` DAG, symmetric GPU backend splits, `R-GOV-1` / `R-ROT-1/2/4` ratchets, `R-PERF-1/2` gates, and Windows `8 GB` VRAM / Android GPU release gates. |
 
 Official `0.18.0` packages are open-source (OSS) builds bundling clean-room `Shared/AnalogAssets/`. See [0.18.0](docs/releases/v0.18/v0.18.0.md), [0.17.2](docs/releases/v0.17/v0.17.2.md), and [0.17.0](docs/releases/v0.17/v0.17.0.md) release notes for compatibility boundaries and validation limits.
@@ -131,7 +132,7 @@ Official `0.18.0` packages are open-source (OSS) builds bundling clean-room `Sha
 - **Detail & Film Optics**: Texture, Luminance USM v2 (edge masking), purple/green Defringe, vignette, Halation, Bloom, and Negative Asymmetric Grain (`135`/`120`).
 - **Local Retouching (SDR)**: **Mask Stack v1** (`16 × 16` layers/components, gradients, 120 fps edge-aware brush, luma/color range, low-sat protect, boolean ops, 16 operators) and **Spot Heal / Clone v1** (`128` items, Auto texture search, manual anchor).
 - **Noise Reduction**: Linear-light wavelet NR (all clients) plus on-demand **AI Denoise v2** (`Fast` Ansel + `Quality` DualDn RAW + NAFNet, `~124 MB` Apple Silicon Core ML / `~249 MB` Windows DirectML, no CPU neural fallback, excluded on Intel macOS; [noncommercial model licenses](docs/reference/licensing.md)).
-- **Geometry, Lens & X3F**: Distortion/TCA/vignetting lens correction, crop/rotate/straighten/flip/perspective, and normal Sigma X3F development for DP1S/Merrill/Quattro ([scope](lutools/docs/x3f-rendering.md)).
+- **Geometry, Lens & X3F**: Distortion/TCA/vignetting lens correction, crop/rotate/straighten/flip/perspective, and normal Sigma X3F development with extended-linear highlight headroom across Classic (`DP1`/`DP1S`/`DP1X`/`DP2`/`DP2S`/`DP2X`/`SD9`/`SD10`/`SD14`/`SD15`), Merrill (including `SD1`), and Quattro ([scope](lutools/docs/x3f-rendering.md)).
 
 </details>
 
@@ -203,7 +204,7 @@ Platform guides: [macOS](RawLabMac/README.md) · [Windows](RawLabWindows/README.
 
 ## Documentation
 
-- [User manual (v0.18.0)](docs/guides/user-manual.md) ([简体中文](docs/guides/user-manual.zh-CN.md))
+- [User manual (v0.18.0)](docs/guides/user-manual.md) ([简体中文](docs/guides/user-manual.zh-CN.md)) · [RawLab 0.18 Technical Deep Dive](https://raw-lab.io/blog/rawlab-0-18/) ([简体中文](https://raw-lab.io/zh/blog/rawlab-0-18/))
 - [Documentation index](docs/README.md) · [Website maintenance guide](docs/process/website-release-guide.md)
 - [Release notes (v0.18.0)](docs/releases/v0.18/v0.18.0.md) · [Changelog](CHANGELOG.md) · [RAW format support](docs/reference/raw-format-support.md)
 - [Product roadmap (Chinese)](docs/architecture/roadmap.md) · [Film simulation data survey](docs/architecture/film-simulation-data-survey-2026-12-16.md)
