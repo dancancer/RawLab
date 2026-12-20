@@ -1,7 +1,6 @@
 #!/bin/bash
 set -euo pipefail
 
-# Duo 的完整屏幕适配取决于构建 SDK，最低部署版本仍为 iOS 18.0。
 if [[ $# == 0 ]]; then set -- iphoneos iphonesimulator; fi
 for sdk in "$@"; do
     if ! version="$(xcrun --sdk "$sdk" --show-sdk-version)"; then

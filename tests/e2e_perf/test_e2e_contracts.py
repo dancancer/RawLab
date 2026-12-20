@@ -244,7 +244,6 @@ class E2EContractsTests(unittest.TestCase):
                 self.assertEqual(cfg_ext.work_dir, expected_tmp / "work")
                 self.assertEqual(cfg_ext.effective_repo_root, expected_ext_root)
                 self.assertEqual(resolve_build_repo_root(cfg_ext), expected_ext_root)
-                # Absent subdirs in external worktree fall back cleanly to repo_root
                 self.assertEqual(cfg_ext.specs_dir, cfg_ext.repo_root / "Shared/specs")
                 self.assertEqual(cfg_ext.shared_fixtures_dir, cfg_ext.repo_root / "Shared/fixtures")
             finally:
@@ -276,7 +275,6 @@ class E2EContractsTests(unittest.TestCase):
         self.assertIn("T1-F01-01", md)
 
     def test_canonical_mac_path_and_effective_repo_assets(self) -> None:
-        # Cross-platform unit check of Darwin /private-prefix stripping semantics
         with mock.patch.object(config_mod.sys, "platform", "darwin"):
             for raw, expected in (
                 ("/private/var", "/var"),
@@ -291,7 +289,6 @@ class E2EContractsTests(unittest.TestCase):
                 with mock.patch.object(Path, "resolve", autospec=True, side_effect=lambda p, r=raw: Path(r)):
                     self.assertEqual(canonical_mac_path(Path(raw)), Path(expected))
 
-        # Live Darwin symlink resolution check (/var, /private/var, /tmp, /private/tmp, /etc)
         if sys.platform == "darwin":
             self.assertEqual(canonical_mac_path(Path("/var")), Path("/var"))
             self.assertEqual(canonical_mac_path(Path("/private/var")), Path("/var"))
@@ -320,7 +317,6 @@ class E2EContractsTests(unittest.TestCase):
                 else:
                     os.environ["RAWLAB_E2E_TMP_ROOT"] = prev_tmp
 
-        # Asset & spec directory resolution prefers effective_repo_root when present
         with tempfile.TemporaryDirectory() as td:
             ext_root = canonical_mac_path(Path(td)) / "ext_wt"
             (ext_root / "lutools/build-macos").mkdir(parents=True)

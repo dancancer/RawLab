@@ -12,7 +12,6 @@ from catalogs import CLIENTS, LANGUAGES, load, output_path
 from formats import android_unquote, normalize, read_apple
 
 
-# ---- 独立解析迁移前后资源 ----
 
 def parse(text, client):
     if client == "android":
@@ -34,7 +33,6 @@ def catalogs(root, base, client, language):
 
 
 def encoded(value):
-    # 用 JSON 字面量保证制表符和换行不破坏 TSV 的一条一行。
     return json.dumps(value, ensure_ascii=False)
 
 
@@ -45,7 +43,6 @@ def write_tsv(path, header, rows):
         writer.writerows(rows)
 
 
-# ---- 键集合、格式与译文来源自证 ----
 
 def audit_client(root, base, client, changes, keysets, baseline):
     counts = {}

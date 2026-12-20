@@ -22,7 +22,6 @@ class WindowsJobEnvironmentTests(unittest.TestCase):
         self.assertEqual(len(configure), 1, f"Configure both Windows runner types before installing tools ({job_name})")
         output = directory / "github-env"
         output.write_text("EXISTING=kept\n", encoding="utf-8")
-        # Only what the test passes: a local runner's .env sets these, the test machine must not.
         inherited = {key: value for key, value in os.environ.items() if not key.startswith("RAWLAB_CI_")}
         result = subprocess.run(
             [PWSH, "-NoProfile", "-NonInteractive", "-Command", configure[0]["run"]],

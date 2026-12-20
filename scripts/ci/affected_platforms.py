@@ -23,16 +23,11 @@ from high_risk_paths import D3D11_SHADER_DIRECTORIES  # noqa: E402
 
 PLATFORMS = ("macos", "windows", "android", "ios")
 CHECK_GROUPS = ("contracts", "models", "build", "native", "full")
-# Pure docs, bookkeeping, experiments, and standalone tools covered by `contracts` only.
-# Unclassified root/misc paths also default to `set()` (`contracts` only) rather than all 4 platforms.
 DOC_PREFIXES = (
     "docs/",
     ".impeccable/",
     "experiments/",
     "tools/camera-transfer/",
-    # `contracts` runs `tools/mcp/tests` on every PR (skipping `test_real_cli.py` when
-    # `RAWLAB_MCP_CLI` is unset); `macos` `native`/`full` and release/hotfix PRs (which
-    # run every platform via `is_release_pull_request()`) cover `mcp-cli-parity`.
     "tools/mcp/",
     ".github/ISSUE_TEMPLATE/",
 )
@@ -44,15 +39,11 @@ DOC_FILES = {
     ".gitignore",
     ".dsh-kanban.json",
     ".github/PULL_REQUEST_TEMPLATE.md",
-    # Governs Python test discovery in `contracts` only; platform jobs do not consume it.
     "pyproject.toml",
 }
 DOC_NAMES = {"AGENTS.md", "CLAUDE.md"}
-# Clients package these notices/schemas even though they live under doc-like paths.
 PACKAGED_DOCS = {"docs/reference/licensing.md", "lutools/third_party/nikon_he/README.md"}
 IOS_PACKAGED_DOCS = {"lutools/platform/ios/ThirdPartyNotices.md"}
-# Mac artwork, recipes and licenses are packaged by every client; iOS compiles one Mac test fixture
-# and sources the shared AX gate (RawLab/tests/ios-reset-entry-ui.sh) from a Mac path.
 SHARED_MAC_PREFIXES = ("RawLabMac/Resources/",)
 MAC_AND_IOS_FILES = {"RawLabMac/tests/DCPTestFixtures.swift", "RawLabMac/tests/ax-gate.sh", "Package.swift"}
 APPLE_SHARED_PREFIXES = ("tests/RawLabKitTests/",)
@@ -61,13 +52,8 @@ CLIENT_DIRECTORIES = {"RawLab/": "ios", "RawLabMac/": "macos",
 CLIENT_FILES = {"global.json": "windows"}
 SHARED_PREFIXES = ("lutools/", "Shared/", "scripts/", "tests/", ".github/workflows/")
 SHARED_FILES = {".gitattributes", "LICENSE", "LICENSE-ALIYUN-RUM-EXCEPTION", "LICENSE-RAWLAB-ANALOG-EXCEPTION", ".github/actionlint.yaml"}
-# Inputs of the core CTest row outside lutools/: looks and externalized assets the tests read,
-# CTest drivers and their Python requirements, the row's Rust and dependency-cache helpers, and
-# the scripts RawLabMac/build.sh runs up to the core build (RAWLAB_CORE_ONLY skips the Sparkle and
-# usage-SDK preparation). lutools/platform/ios/ is iOS framework glue; the iOS job covers it.
 CORE_INPUT_FILES = {
     "Shared/assets-manifest.json", "scripts/assets/prepare.py", "scripts/ci/test_abi_layout.py",
-    # hdr_display_mapping checks these Metal parity goldens bit-exact against the core.
     "Shared/fixtures/hdr-display-goldens-v1.json",
     "scripts/ci/check_ctest_inventory.py", "scripts/ci/requirements.txt", "scripts/ci/apple-sdk-env.sh",
     "scripts/ci/prepare-rust.sh", "scripts/ci/native_cache.py",
@@ -78,8 +64,6 @@ CORE_INPUT_FILES = {
 }
 CORE_INPUT_PREFIXES = ("Shared/BundledLooks/",)
 CORE_EXCLUDED_PREFIXES = ("lutools/platform/ios/",)
-# Trees that RawLabWindows/tests/native/d3d11/CMakeLists.txt compiles or includes from, plus the
-# project's own directory. Deliberately whole trees: a file list would go stale with every include.
 D3D11_BUILD_INPUT_PREFIXES = (
     "RawLabWindows/tests/native/d3d11/",
     "lutools/src/base/",
@@ -92,74 +76,38 @@ D3D11_BUILD_INPUT_PREFIXES = (
     "lutools/src/backends/gpu/",
     "lutools/include/",
     "lutools/third_party/nlohmann/",
-    # d3d11_shader_tests.cpp cold-compiles the Analog kernels from analog/gpu/d3d11_analog_shaders.h.
     "lutools/src/analog/gpu/",
 )
 D3D11_BUILD_INPUT_FILES = {"lutools/tests/d3d11_shader_tests.cpp"}
-# Shader sources whose D3D11 compile time and size the `d3d11_shader` CTest guards (#900).
-# D3D11_SHADER_DIRECTORIES is imported from scripts/ci/high_risk_paths.py (SSOT).
 D3D11_SHADER_TEST = "lutools/tests/d3d11_shader_tests.cpp"
 D3D11_SHADER_FILES = {D3D11_SHADER_TEST}
-# Where the d3d11_shader target finds a quoted include after the including file's own directory
-# (lutools/CMakeLists.txt: the directory's include_directories and the target's INCLUDES src).
 D3D11_SHADER_INCLUDE_DIRS = ("lutools/include", "lutools/src")
 ROOT = Path(__file__).resolve().parents[2]
-# Job names in ci.yml. A description-edit run names its selection job EDIT_JOB, so a later
-# edit run can tell automatic runs (which select checks) from earlier edit runs.
 SELECT_JOB = "Select affected platforms"
 EDIT_JOB = "Reuse the CI result of this head"
 RESULT_JOB = "CI result"
-# The iOS job's hosted label; the selector emits it (or a local label) as `ios_runner`.
 IOS_HOSTED_RUNNER = "xcode-27"
-# Local (self-hosted) runner pools, switched on per pool by the repository variable
-# RAWLAB_LOCAL_RUNNERS (a comma list). A routed job asks for exactly one label that is unique to
-# this run, `rawlab-<pool>-<run id>`, and the JIT dispatcher (scripts/ci/jit_dispatch.py) registers
-# a single-job runner for that label only after GitHub's own run metadata shows a trusted run.
-# Generic labels (self-hosted, rawlab-apple, ...) are never requested. docs/process/ci.md.
 LOCAL_RUNNERS_VARIABLE = "RAWLAB_LOCAL_RUNNERS"
-# Phase 1 pools: apple serves the arm64 macOS rows and iOS, windows the Windows and batch-selection
-# jobs. Android (the linux pool) stays hosted: the LAN intercepts the TLS of the github.com
-# downloads its CMake 3.22 FetchContent needs, so it has no local route yet.
 LOCAL_POOLS = ("apple", "windows")
 LOCAL_LABEL = re.compile(r"^rawlab-(apple|windows|linux)-([1-9][0-9]{0,19})$")
-# Events whose workflow and code come from this repository. A pull request also needs a head in
-# this repository and must not be a draft; everything else keeps today's hosted routing.
 LOCAL_TRUSTED_EVENTS = ("push", "pull_request", "workflow_dispatch", "schedule")
-# The (mode, checks) groups that may use local pools, each with the jobs it may move there: the one
-# rule both the choice and the CI result check read. Phase 1: the ordinary automatic models run
-# moves its arm64 macOS rows, iOS and Windows. Phase 2 step 1: the automatic full gate (a trusted
-# release or hotfix pull request, which reuses an exact native dependency cache) moves only its two
-# arm64 macOS rows, the app row and the CTest row; its Intel row, iOS and Windows stay hosted. Every
-# manual group stays hosted, including the cold full gate (docs/process/ci.md, "Phase 2").
 LOCAL_ROUTED_JOBS = {
     ("automatic", "models"): frozenset({"macos", "ios", "windows"}),
     ("automatic", "full"): frozenset({"macos"}),
 }
 LOCAL_ROUTABLE_GROUPS = frozenset(LOCAL_ROUTED_JOBS)
-# Groups that also need their own word in RAWLAB_LOCAL_RUNNERS next to the pool, `<pool>-<word>`
-# (for example `apple,apple-full`), so the owner can switch them off alone.
 LOCAL_GROUP_SWITCHES = {("automatic", "full"): "full"}
-# The jobs each pool can serve; the macOS job sends only its arm64 rows.
 LOCAL_POOL_JOBS = {"apple": frozenset({"macos", "ios"}), "windows": frozenset({"windows"})}
-# The Mac mini has 12 cores shared by up to three runner slots.
 LOCAL_MACOS_JOBS = "6"
-# A development push may reuse the platform checks of a pull_request run that verified the same
-# git tree (tree_reference). Only that run knows the tree it tested (its merge commit is gone from
-# the run API), so it publishes a record of it as an artifact named after the tree.
 TREE_ARTIFACT_PREFIX = "ci-tested-tree-"
 TREE_RECORD_FILE = "tested-tree.json"
 TREE_RECORD_VERSION = 1
 REUSE_REF = "refs/heads/development"
 SUB_CHECKS = ("core_ctest", "d3d11_build", "d3d11_shader")
-# Bounds of the push-side lookup: artifact pages listed, candidate runs examined, record size.
 TREE_ARTIFACT_PAGES = 2
 TREE_ARTIFACT_PAGE_SIZE = 20
 TREE_CANDIDATES = 5
 TREE_RECORD_BYTES = 64 * 1024
-# Inputs of the exact-key caches (no restore-keys). Pull request runs read caches that development
-# pushes saved, and a reused push saves none, so a push whose diff touches one runs in full. The
-# native dependency keys hash native_cache.py's inputs plus each platform job of ci.yml and the
-# macOS matrix; test_workflow.py keeps this list in step with ci.yml and native_cache.py.
 CACHE_KEY_INPUTS = (
     ".github/workflows/ci.yml", "scripts/ci/affected_platforms.py",
     "Shared/assets-manifest.json", "lutools/x3f-bridge/**",
@@ -178,14 +126,12 @@ CACHE_KEY_INPUTS = (
 def _is_lutools_doc(path):
     if path in {"lutools/README.md", "lutools/PROJECT_SUMMARY.md"}:
         return True
-    # Preserve `lutools/docs/edit-json-v*.schema.json` (packaged by Windows & validated by tests).
     if path.startswith("lutools/docs/") and path.endswith(".md"):
         return True
     if path.startswith("lutools/platform/") and path.endswith("/README.md") and path.count("/") == 3:
         return True
     if path.startswith(("lutools/tools/", "lutools/tests/")) and path.endswith("/README.md"):
         return True
-    # Preserve `lutools/x3f-bridge/licenses/` (packaged by `lutools/x3f-bridge/collect_licenses.py`).
     if (path.startswith("lutools/x3f-bridge/")
             and not path.startswith("lutools/x3f-bridge/licenses/")
             and path.endswith(".md")):
@@ -323,7 +269,6 @@ def is_external_pull_request(pull):
 
 
 def is_release_pull_request(pull):
-    # 外部贡献者的分支名不可信：一个 fork 里的 hotfix/* 不该触发发布全量构建。
     if is_external_pull_request(pull):
         return False
     base, head = pull["base"]["ref"], pull["head"]["ref"]
@@ -348,15 +293,9 @@ def macos_matrix(checks, core_ctest=False):
     if core_ctest and checks != "models":
         raise ValueError("The core CTest row belongs to automatic models runs")
     if checks in ("contracts", "models"):
-        # The ctest row reuses the arm64 dependency cache (its key ignores the suite).
         return [arm, {**arm, "suite": "ctest"}] if core_ctest else [arm]
     if checks == "build":
         return [arm, {**intel, "suite": "build"}]
-    # full builds x86_64 once (running core, agent and render in turn) so cold manual runs
-    # and cache-miss release runs do not repeat dependency/app builds across three Intel shards.
-    # native restores the dependency cache, so its parallel shards stay cheaper in wall time.
-    # The full gate's arm64 CTest (~22 min, the release critical path) runs in its own core-only
-    # row in parallel with the app row, which then skips CTest.
     if checks == "full":
         return [arm, {**arm, "suite": "ctest"}, {**intel, "suite": "intel"}]
     return [arm, *[{**intel, "suite": suite} for suite in ("core", "agent", "render")]]
@@ -468,7 +407,6 @@ def edit_reference(runs, jobs_of, own_id):
                 return None
             if run.get("conclusion") == "cancelled":
                 continue
-            # Never pass through the run's own conclusion: without a CI result job it proves nothing.
             return f"not started ({run.get('conclusion')})"
         if selection["conclusion"] == "skipped":
             continue
@@ -520,7 +458,6 @@ def github_edit_reference(pull, own_id, workflow, get=None, clock=time.monotonic
 
 
 def _glob_regex(pattern):
-    """A hashFiles/pathlib glob as a regex: `**` spans directories, `*` and `?` stay inside one."""
     regex, index = "", 0
     while index < len(pattern):
         if pattern.startswith("**/", index):
@@ -617,7 +554,6 @@ def record_mismatch(record, run, tree, platforms, sub_checks):
         return "tested another tree"
     if record.get("event") != "pull_request" or record.get("mode") != "automatic" or record.get("draft") is not False:
         return "not a ready automatic pull_request selection"
-    # The record comes from the run's own files; the run API is what ties it to that run.
     if record.get("head_sha") != run.get("head_sha"):
         return "record head differs from the run head"
     if record.get("checks") != "models":
@@ -677,7 +613,6 @@ def github_tree_reference(tree, merged_head, platforms, sub_checks, workflow, re
             if why is None:
                 return run_id, f"pull_request run {run_id} verified tree {tree}"
             rejected.append(f"run {run_id}: {why}")
-    # Reuse is only a shortcut: whatever goes wrong (transport, zip, JSON, a field), run the checks.
     except Exception as error:
         note = f"tested-tree lookup failed ({type(error).__name__}: {error})"
         print(f"::warning::{note}; running this push's own checks", flush=True)
@@ -694,7 +629,6 @@ def verify(needs, event_name=None, run_id=None):
     if mode == "edit":
         return _verify_edit(needs, outputs)
     if mode == "reuse":
-        # ("reuse", checks) is never locally routable, so any local label here is an error.
         return _verify_reuse(needs, outputs, event_name) + _verify_local_routes(outputs, mode, outputs.get("checks"),
                                                                                run_id)
     checks = outputs.get("checks")
@@ -744,19 +678,13 @@ def verify(needs, event_name=None, run_id=None):
 
 
 def _verify_core_ctest(needs, outputs, mode, checks):
-    """A core change is only verified by a successful arm64 core CTest row in the macOS job.
-
-    The full gate carries that row whatever changed; no other check group may schedule it.
-    """
     flag = outputs.get("core_ctest", "false")
     try:
         rows = json.loads(outputs.get("macos_matrix") or "[]")
     except ValueError:
         return ["Unreadable macOS matrix"]
-    # A local arm64 row differs from its hosted twin only in runner label and job count.
     ctest_rows = [hosted_row(row) for row in rows if row.get("suite") == "ctest"]
     if flag == "false" and checks == "full":
-        # The full gate always runs arm64 CTest in its own row; the macOS job result covers it.
         if outputs.get("macos") == "true" and ctest_rows != macos_matrix("full")[1:2]:
             return ["The full gate's macOS matrix must carry exactly its arm64 CTest row"]
         return []
@@ -774,7 +702,6 @@ def _verify_core_ctest(needs, outputs, mode, checks):
 
 
 def _verify_d3d11_build(needs, outputs, mode):
-    """A selected standalone D3D11 build is covered by the Windows job result."""
     flag = outputs.get("d3d11_build", "false")
     if flag == "false":
         return []
@@ -788,7 +715,6 @@ def _verify_d3d11_build(needs, outputs, mode):
 
 
 def _verify_d3d11_shader(needs, outputs, mode, checks):
-    """A shader change is only verified by a successful batch-selection job, which runs `d3d11_shader`."""
     flag = outputs.get("d3d11_shader", "false")
     if flag == "false":
         return []
@@ -814,7 +740,6 @@ def _verify_edit(needs, outputs):
 
 
 def _verify_reuse(needs, outputs, event_name):
-    """A development push whose tree a pull_request run verified runs contracts and nothing else."""
     errors = [] if event_name == "push" else [f"Only a push may reuse a tested tree, not {event_name}"]
     if not re.fullmatch(r"[1-9][0-9]*", outputs.get("reference") or ""):
         errors.append("A reused result must name the pull_request run that verified this tree")
@@ -916,7 +841,6 @@ def hosted_row(row):
 
 
 def _verify_local_routes(outputs, mode, checks, run_id):
-    """Local labels appear only where the selector may put them: this run, its pool, arm64, a routable group."""
     try:
         rows = json.loads(outputs.get("macos_matrix") or "[]")
         windows = json.loads(outputs.get("windows_runner") or json.dumps(windows_runner("", False)))
@@ -979,7 +903,6 @@ def tested_tree_outputs(event_name, event, config, platforms, draft, sub_checks,
     try:
         record = tested_tree_record(event_name, event, config, platforms, draft, sub_checks, revisions or git_revisions)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        # The record only saves a later push some work; never fail the selection over it.
         print(f"::warning::Tested tree not recorded: {error}", flush=True)
         return []
     if not record:
@@ -1004,7 +927,6 @@ def reuse_tested_tree(event_name, config, platforms, cold, draft, sub_checks, pa
     """
     blocker = tree_reuse_blocker(event_name, os.environ.get("GITHUB_REF"), config, platforms, cold, draft, paths)
     if blocker:
-        # A push that selected platforms says why it did not look for a tested tree.
         return None, None, f"no tree reuse: {blocker}" if event_name == "push" and platforms else None
     try:
         (tree, merged_head), workflow = (revisions or git_merge_revisions)(), _workflow_file()
@@ -1067,8 +989,6 @@ def main():
     reference, tree, note = reuse_tested_tree(event_name, config, platforms, cold, draft, sub_checks,
                                               diffs[-1] if diffs else None)
     if reference:
-        # A reused push runs no platform job, so it routes nothing: every runner output stays hosted
-        # and the JIT dispatcher sees no local request from this run.
         covered = ", ".join([*(platform for platform in PLATFORMS if platform in platforms), *sorted(sub_checks)])
         write_selection(set(), False, False, f"{note} with {covered}: platform jobs skipped (without reuse: {reason})",
                         event_name, {**config, "mode": "reuse"}, [("reference", reference), ("tree", tree)])

@@ -29,7 +29,6 @@ def strip_ps_non_code(source: str) -> str:
     n = len(source)
     while i < n:
         ch = source[i]
-        # Block comment: <# ... #>
         if ch == "<" and i + 1 < n and source[i + 1] == "#":
             end = source.find("#>", i + 2)
             if end == -1:
@@ -37,7 +36,6 @@ def strip_ps_non_code(source: str) -> str:
             out.append("\n" * source[i : end + 2].count("\n"))
             i = end + 2
             continue
-        # Single-line comment: # ... \n
         if ch == "#":
             end = source.find("\n", i)
             if end == -1:
@@ -45,7 +43,6 @@ def strip_ps_non_code(source: str) -> str:
             out.append("\n")
             i = end + 1
             continue
-        # Here-strings: @'\n...\n'@ or @"\n...\n"@
         if ch == "@" and i + 1 < n and source[i + 1] in ("'", '"'):
             quote = source[i + 1]
             line_end = source.find("\n", i + 2)
@@ -58,7 +55,6 @@ def strip_ps_non_code(source: str) -> str:
                 out.append(" " + "\n" * span.count("\n"))
                 i = end + len(marker)
                 continue
-        # Single-quoted string literal: '...' (with '' escape)
         if ch == "'":
             i += 1
             newlines = 0
@@ -74,8 +70,6 @@ def strip_ps_non_code(source: str) -> str:
                 i += 1
             out.append("''" + "\n" * newlines)
             continue
-        # Double-quoted string literal: "..." (with `" or "" escape; note nested $(...) expressions
-        # inside double quotes are rare in our checks, so we scan linearly across simple quotes).
         if ch == '"':
             i += 1
             newlines = 0
@@ -254,7 +248,6 @@ class PowerShell51CompatibilityTests(unittest.TestCase):
                 if "public static class " not in block:
                     continue
                 with self.subTest(script=path.name, block=idx):
-                    # Strip C# line comments and strings before checking braces and C# 6+ syntax.
                     stripped = re.sub(r"//[^\n]*", "", block)
                     stripped = re.sub(r'@"[^"]*"', '""', stripped)
                     stripped = re.sub(r'"(?:\\.|[^"\\])*"', '""', stripped)
@@ -305,7 +298,6 @@ class GateWindowsVramFollowUpTests(unittest.TestCase):
                 rf"Assert-WindowsPowerShell51Parse\s+{re.escape(script_var)}\b",
                 f"BuildScriptChecks.ps1 must re-parse {script_var} through Windows PowerShell 5.1",
             )
-        # Negative probes for PS 7-only operators must be exercised in BuildScriptChecks.ps1.
         for operator in ("? 1 : 2", "?? 3", "&&"):
             self.assertIn(operator, self.checks)
         # Write-Error output from Windows PowerShell 5.1 wraps at 80/120 columns; summary checks must unwrap newlines.
@@ -313,7 +305,6 @@ class GateWindowsVramFollowUpTests(unittest.TestCase):
         self.assertIn("2 gated run(s) failed (1 labelled with a known issue): 00-mask-k1-sim, 03-mask-g9m2-sim [#928]", self.checks)
 
     def test_item2_known_issue_928_requires_pixels_times_12_exceeding_simulated_resident_budget(self) -> None:
-        # Cross-check simulated resident budget formula against lutools/src/gpu/simulated_vram.h.
         cpp = SIMULATED_VRAM_H.read_text(encoding="utf-8")
         self.assertIn("vram) / 16u, floorBytes, size_t(1024) * 1024 * 1024", cpp)
 
@@ -329,7 +320,6 @@ class GateWindowsVramFollowUpTests(unittest.TestCase):
         self.assertIn("$framePixels -eq 0", resolve_fn)
         self.assertIn("-le [decimal]$residentBudget", resolve_fn)
 
-        # Verify $script:knownIssues opts #928 into the budget check and post-pass resolves dimensions by full path.
         self.assertRegex(
             self.gate,
             r"(?s)\$script:knownIssues\s*=\s*@\(.*?issue\s*=\s*'#928'.*?requires_resident_budget_exceeded\s*=\s*\$true",
@@ -338,30 +328,25 @@ class GateWindowsVramFollowUpTests(unittest.TestCase):
         self.assertIn("$script:framePixelsByPath.ContainsKey($row.raw_path)", self.gate)
 
     def test_item3_auto_rows_are_gated_on_execution_success_and_reference_match_only(self) -> None:
-        # Known flows include photo-auto, mask-auto, heal-auto.
         known_match = re.search(r"\$known\s*=\s*@\(([^)]+)\)", self.gate)
         self.assertIsNotNone(known_match)
         for flow in ("'photo-auto'", "'mask-auto'", "'heal-auto'"):
             self.assertIn(flow, known_match.group(1))
 
         invoke_fn = extract_ps_function(self.gate, "Invoke-GateRun")
-        # $gated must NOT exclude photo-auto anymore.
         self.assertNotIn("$hostFlow -ne 'photo-auto'", invoke_fn)
         self.assertRegex(invoke_fn, r"\$gated\s*=\s*\$simulated\s*-gt\s*0\b")
         self.assertIn("$isAuto = $hostFlow -eq 'photo-auto'", invoke_fn)
 
-        # GPU-backend / VRAM assertions stay guarded by -not $isAuto.
         self.assertRegex(invoke_fn, r"-not\s+\$isAuto\s+-and\s+-not\s+\$result\.gpu_executed")
         self.assertRegex(invoke_fn, r"-not\s+\$isAuto\s+-and\s+\[uint64\]\$watch\[0\]\s*-eq\s*0")
         force_only_block = extract_ps_block(invoke_fn, "if (-not $isAuto)")
         self.assertIn("switchLogged", force_only_block)
         self.assertIn("$watch[3] -eq 0", force_only_block)
         self.assertIn("$CeilingBytes", force_only_block)
-        # Execution failure and non-zero exit code remain ungated by -not $isAuto (checked on Auto too).
         self.assertIn("if ($result -and $result.ok -and $exitCode -ne 0)", invoke_fn)
         self.assertNotIn("if ($result -and $result.ok -and $exitCode -ne 0)", force_only_block)
 
-        # Reference comparison gates Auto sim rows on reference success, size match, and pixel tolerances.
         compare_idx = self.gate.index("Find-AutoReference $row $results")
         compare_block = self.gate[compare_idx : self.gate.index("$summary = [ordered]@{")]
         self.assertIn("-not $reference.pass", compare_block)
@@ -416,8 +401,6 @@ class GateWindowsVramFollowUpTests(unittest.TestCase):
         ):
             self.assertIn(f'\\"{field}\\"', host_cpp, f"vram_gate_host.cpp missing JSON field {field}")
 
-        # Gate script defaults to T0/T1/T2, rejects T3 and not_planned on SDR photo-planned rows
-        # (both Force and Auto), and keeps hdr exempt until HDR integrates with the tier planner.
         self.assertRegex(self.gate, r"\$ExpectedTiers\s*=\s*@\('T0',\s*'T1',\s*'T2'\)")
         invoke_fn = extract_ps_function(self.gate, "Invoke-GateRun")
         self.assertIn("$isPhotoPlanned = $flow -ne 'hdr'", invoke_fn)
@@ -430,7 +413,6 @@ class GateWindowsVramFollowUpTests(unittest.TestCase):
         force_only_block = extract_ps_block(invoke_fn, "if (-not $isAuto)")
         self.assertNotIn("$ExpectedTiers -notcontains", force_only_block)
 
-        # BuildScriptChecks.ps1 exercises passing T2, narrowed -ExpectedTiers on *-auto, and failing T3/not_planned.
         self.assertIn("auto-silent-t3", self.checks)
         self.assertIn("auto-not-planned", self.checks)
         self.assertIn("auto-narrow-t2", self.checks)

@@ -1,4 +1,3 @@
-"""Exercise exact-hit dependency reuse without downloading third-party code."""
 import hashlib
 import json
 import os
@@ -78,7 +77,6 @@ class CachedMacTests(unittest.TestCase):
                          "build-wavelet-dependency.sh", "build-tiff-dependency.sh"):
                 (scripts / "scripts" / name).write_text(f"echo 'Dependency build requested: {name}' >&2\nexit 29\n")
             (scripts / "scripts/build-lens-dependency.sh").write_text("echo 'Lensfun validation retained'\n")
-            # 本测试在产品配置处终止；Sparkle 打包由独立 bundle 检查负责。
             (scripts / "scripts/prepare-sparkle.sh").write_text(
                 "echo 'Sparkle prepared' >&2\nprintf '%s\\n' /unused/Sparkle.framework\n")
             tools = root / "tools"
@@ -146,8 +144,6 @@ class CachedMacTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("cmake"), "CMake is required")
 class CachedSourceArchiveTests(unittest.TestCase):
-    """稳定归档根跨 run 复用；命中归档仍过 SHA256；损坏自动重下；未设环境变量时位置不变。"""
-
     def configure(self, root, build, cache=None):
         environment = dict(os.environ)
         if cache is None:
@@ -189,7 +185,7 @@ class CachedSourceArchiveTests(unittest.TestCase):
         cached = cache / "demo-1.0.tar.gz"
         self.assertTrue(cached.is_file())
         self.assertEqual((self.root / "build-first" / "archive-path.txt").read_text(), str(cached))
-        self.archive.unlink()  # 断网：URL 不再可达，唯一可能来自缓存复用
+        self.archive.unlink()
         result = self.configure(self.root, "build-second", cache=cache)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -199,7 +195,6 @@ class CachedSourceArchiveTests(unittest.TestCase):
         (cache / "demo-1.0.tar.gz").write_text("corrupt")
         result = self.configure(self.root, "build-second", cache=cache)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        # 撤掉"既有归档仍验 SHA"则损坏副本被盲信：内容会保持 corrupt 并通过 configure。
         self.assertEqual((cache / "demo-1.0.tar.gz").read_text(), "payload v1")
 
 

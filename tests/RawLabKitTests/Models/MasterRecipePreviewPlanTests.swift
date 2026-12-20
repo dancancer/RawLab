@@ -34,7 +34,6 @@ final class MasterRecipePreviewPlanTests: XCTestCase {
         let initialKey = MasterRecipePreviewPlan.makeKey(sourceID: "a.ARW", settings: base, isRaw: true)
         XCTAssertNotNil(initialKey)
 
-        // Switching recipes or editing recipe-owned controls must hit the same preview key.
         var edited = base
         edited.applyMasterRecipe(.hamadaDaylightV2)
         edited.strength = 0.45
@@ -49,7 +48,6 @@ final class MasterRecipePreviewPlanTests: XCTestCase {
             "Recipe selection, strength, tone, and color tweaks must not invalidate recipe thumbnail cache"
         )
 
-        // Switching photo, custom WB temperature, geometry, lens, or exposure mode invalidates the key.
         XCTAssertNotEqual(
             MasterRecipePreviewPlan.makeKey(sourceID: "b.ARW", settings: base, isRaw: true),
             initialKey
@@ -169,14 +167,12 @@ final class MasterRecipePreviewPlanTests: XCTestCase {
         XCTAssertEqual(cache.images.count, 14)
         XCTAssertNil(cache.prepare(for: keyA), "Warm cache needs no re-render for same baseline key")
 
-        // Photo switch clears immediately and rejects stale completions from batchA.
         let batchB = cache.prepare(for: keyB)!
         XCTAssertTrue(cache.images.isEmpty, "Switching photo immediately clears prior thumbnails to fall back to static artwork")
         XCTAssertFalse(cache.accept("stale", for: "hamada_daylight_v2", generation: batchA.generation, key: keyA))
         XCTAssertTrue(cache.accept("fresh-b", for: "hamada_daylight_v2", generation: batchB.generation, key: keyB))
         XCTAssertEqual(cache.images["hamada_daylight_v2"], "fresh-b")
 
-        // Memory pressure / HDR clear empties cache and invalidates in-flight batchB.
         cache.clear()
         XCTAssertTrue(cache.images.isEmpty)
         XCTAssertFalse(cache.accept("late-b", for: "takashi_yasui_zen", generation: batchB.generation, key: keyB))

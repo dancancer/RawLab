@@ -72,7 +72,6 @@ final class MacAdjustmentTransferSessionTests: XCTestCase {
         var failFromWrite = Int.max
         var writeCount = 0
         var writeOnMain = false
-        // Latch one numbered write on ioQueue until the test has asserted the optimistic state.
         let enteredBlocked = DispatchSemaphore(value: 0)
         let releaseBlocked = DispatchSemaphore(value: 0)
         var blockWrite = 1
@@ -113,13 +112,12 @@ final class MacAdjustmentTransferSessionTests: XCTestCase {
         XCTAssertTrue(session.flushPendingCommits() && !session.hasPendingCommits, "Flush settles queued commits")
         lock.lock()
         let ranOnMain = writeOnMain
-        blockWrite = 3 // hold E3's write until E4 is queued and the optimistic stack is checked
-        failFromWrite = 3 // fail E3 (and chained E4)
+        blockWrite = 3
+        failFromWrite = 3
         lock.unlock()
         XCTAssertFalse(ranOnMain, "Async edit commits write off the main thread")
         XCTAssertEqual(try MacEditPersistence(directory: dir).state(for: a), state(2), "Ordered writes persist latest revision")
 
-        // Enqueue E3 and E4 where E3 fails -> LIFO rollback removes both E4 and E3 back to state(2).
         var callbacks: [(AdjustmentTransferStatus, Double?)] = []
         let out3 = session.commitEditAsync(expected: out2.saved!, state: state(3), completion: { outcome, rolledBack in
             callbacks.append((outcome.status, rolledBack?.state?.settings.exposure))
@@ -147,9 +145,8 @@ final class MacAdjustmentTransferSessionTests: XCTestCase {
             "Disk retains last committed state(2) after LIFO rollback"
         )
 
-        // E3 succeeds, E4 fails -> LIFO rollback pops only E4 back to state(3).
         lock.lock()
-        failFromWrite = writeCount + 2 // allow next write (E3), fail following write (E4)
+        failFromWrite = writeCount + 2
         lock.unlock()
         let out5 = session.commitEditAsync(expected: session.knownRecord(forPath: initial.identity.path)!, state: state(3))
         _ = session.commitEditAsync(expected: out5.saved!, state: state(4))
@@ -165,8 +162,6 @@ final class MacAdjustmentTransferSessionTests: XCTestCase {
             "Disk preserves confirmed E3 state(3) after E4 rollback"
         )
 
-        // First async commit failure on a photo with pre-existing persisted state & dormant HDR
-        // (knownRecords[path] == nil at start of session) must restore pre-existing state, not nil.
         let preexistingPhoto = root.appendingPathComponent("preexisting-hdr.raw")
         try Data("preexisting".utf8).write(to: preexistingPhoto)
         let preexistingDir = root.appendingPathComponent("preexisting-first-async-fail")
@@ -235,7 +230,6 @@ final class MacAdjustmentTransferSessionTests: XCTestCase {
             "Undoing subsequent edit after first-commit failure restores pre-existing 1.25 state, not nil"
         )
 
-        // 1B-i: A1 fails on ioQueue before RunLoop.main drains -> A2 enqueued on main -> no split-brain.
         let dir1Bi = root.appendingPathComponent("session-1bi")
         var attempts1Bi = 0
         let store1Bi = try MacEditPersistence(directory: dir1Bi, writeData: { data, url in
@@ -259,7 +253,6 @@ final class MacAdjustmentTransferSessionTests: XCTestCase {
             "1B-i pre-drain async failure followed by new commit keeps memory, disk, and history consistent"
         )
 
-        // 1B-ii: A1 fails + A2 chain-fails while B1 pauses ioQueue -> A3 enqueued before RunLoop.main drains -> no split-brain.
         let dir1Bii = root.appendingPathComponent("session-1bii")
         var attempts1Bii = 0
         let a1Entered1Bii = DispatchSemaphore(value: 0)
@@ -806,7 +799,6 @@ final class MacAdjustmentTransferSessionTests: XCTestCase {
             XCTAssertTrue(isExpired(error))
         }
 
-        // Also verify .kept and .rolledBack receipts are cleared by explicit reset intent.
         try store.save(b, state: original)
         let expectedB = try store.readState(for: b)
         let highError = ProcessingMigrationQuality(rgbRMSE: 0.1, p99Error: 0.2, worstTileRMSE: 0.2, detailRMSE: 0.02, evaluations: 80)
@@ -911,7 +903,6 @@ final class MacAdjustmentTransferSessionTests: XCTestCase {
             }
         }
 
-        // D1/b: Saving another photo preserves broken entries verbatim on disk.
         try reopened.save(healthyB, state: state(1.25))
         let diskTextAfterHealthySave = String(data: try Data(contentsOf: file), encoding: .utf8)!
         XCTAssertTrue(
@@ -925,7 +916,6 @@ final class MacAdjustmentTransferSessionTests: XCTestCase {
             "Updated sibling record persists cleanly alongside preserved broken entries"
         )
 
-        // D3/c: resetToUnmodified clears ONLY the target photo's record and migration receipt.
         let cleared = try session.resetToUnmodified(brokenVer)
         let clearedAfter = try reopened.state(for: brokenVer)
         XCTAssertTrue(cleared.state == nil && clearedAfter == nil, "resetToUnmodified removes target photo's broken record")
@@ -946,7 +936,6 @@ final class MacAdjustmentTransferSessionTests: XCTestCase {
             "Recovered photo can save new adjustments normally"
         )
 
-        // D2/d: Future version remains fail-closed, while root-level corruption self-heals via quarantine.
         let futureStoreDir = root.appendingPathComponent("future-whole-store")
         try FileManager.default.createDirectory(at: futureStoreDir, withIntermediateDirectories: true)
         let futureFile = futureStoreDir.appendingPathComponent("edits.json")
@@ -995,7 +984,6 @@ final class MacAdjustmentTransferSessionTests: XCTestCase {
         )
     }
 
-    // Q3/S1 seam：提示按实际应用结果过滤；跳过与预检失败目标不产生误报。
     func testEffectiveNoticesFilter() throws {
         let payload = try AdjustmentTransferPayload(
             source: .init(identifier: "src", isRaw: true, processingVersion: 2, recipe: nil, hdrProcessingVersion: nil),
@@ -1076,8 +1064,6 @@ final class MacAdjustmentTransferSessionTests: XCTestCase {
         c1Release.signal()
         store.waitForPendingIO()
 
-        // C1 is now ioCompleted (.failed) and undelivered. Enqueue C2 and verify onWillEnqueue
-        // runs AFTER C1's failure delivery (rolling C1 back) and BEFORE C2 dispatches write:2 to ioQueue.
         var c2WillEnqueueSawRolledBackBaseline = false
         let out2 = session.commitEditAsync(
             expected: out1.saved!,
@@ -1099,7 +1085,6 @@ final class MacAdjustmentTransferSessionTests: XCTestCase {
         XCTAssertTrue(c1CompletionRolledBack, "C1 pre-drain failure rolls back ledger before C2 enqueues")
         XCTAssertTrue(c2WillEnqueueSawRolledBackBaseline, "C2 onWillEnqueue observes optimistic C2 built on rolled-back nil baseline")
 
-        // Verify .unchanged, .blocked, and validation failures never invoke onWillEnqueue.
         var spuriousCalls = 0
         _ = session.commitEditAsync(expected: out2.saved!, state: state(2.0), onWillEnqueue: { spuriousCalls += 1 })
         _ = session.commitEditAsync(expected: out2.saved!, state: state(3.0), isCurrent: { false }, onWillEnqueue: { spuriousCalls += 1 })

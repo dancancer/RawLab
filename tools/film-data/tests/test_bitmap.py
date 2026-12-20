@@ -36,7 +36,6 @@ def _build_image_pdf(
       filter, decode (optional list[int]), imagemask (optional bool), rect (x, y, w_pt, h_pt).
     """
     objects: list[bytes] = []
-    # 1: Catalog, 2: Pages, 3: Page, 4: Content, 5+: Images (with optional palette objects inline)
     objects.append(b"<< /Type /Catalog /Pages 2 0 R >>")
     objects.append(b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
 
@@ -139,7 +138,6 @@ class BitmapDigitizeTests(unittest.TestCase):
         fx0, fy0, fx1, fy1 = 70, 50, 590, 410
         img = Image.new("RGB", (w, h), (255, 255, 255))
         draw = ImageDraw.Draw(img)
-        # Frame + light gray internal grid lines on linear wavelength (350..750 step 50) & linear density (0..2.0 step 0.5)
         x_ticks = [350, 400, 450, 500, 550, 600, 650, 700, 750]
         y_ticks = [0.0, 0.5, 1.0, 1.5, 2.0]
         for xv in x_ticks[1:-1]:
@@ -150,7 +148,6 @@ class BitmapDigitizeTests(unittest.TestCase):
             draw.line([(fx0, py), (fx1, py)], fill=(140, 140, 140), width=1)
         draw.rectangle([fx0, fy0, fx1, fy1], outline=(0, 0, 0), width=2)
 
-        # Draw 3 distinct RGB curves crossing gray grid lines: Yellow (blue-ish peak at 450), Magenta (540), Cyan (650)
         xs = np.linspace(380.0, 720.0, 400)
         gt_y = 1.4 * np.exp(-0.5 * ((xs - 450.0) / 28.0) ** 2)
         gt_m = 1.1 * np.exp(-0.5 * ((xs - 540.0) / 30.0) ** 2)
@@ -201,7 +198,6 @@ class BitmapDigitizeTests(unittest.TestCase):
             res = digitize_bitmap_chart(chart, pdf_path, "test-doc")
             self.assertLess(res.calibration.x.max_residual, 1.0)
             self.assertLess(res.calibration.y.max_residual, 0.015)
-            # Check recovered Gaussian peaks against ground truth
             by_lbl = {c.label: c for c in res.curves}
             for lbl, true_fn in [("yellow_dye", gt_y), ("magenta_dye", gt_m), ("cyan_dye", gt_c)]:
                 c = by_lbl[lbl]
@@ -212,7 +208,6 @@ class BitmapDigitizeTests(unittest.TestCase):
             svg = render_bitmap_svg(res)
             self.assertIn("polyline", svg)
 
-        # Verify bitmap_tolerance always honors BITMAP_MAX_TOL ceiling
         self.assertLessEqual(bitmap_tolerance("x", "wavelength", 1.5, (150.0, 150.0), 600), BITMAP_MAX_TOL["wavelength"])
         self.assertLessEqual(bitmap_tolerance("y", "density", 0.05, (100.0, 100.0), 400), BITMAP_MAX_TOL["density"])
 
@@ -220,7 +215,6 @@ class BitmapDigitizeTests(unittest.TestCase):
         w, h = 560, 420
         fx0, fy0, fx1, fy1 = 60, 40, 500, 360
 
-        # Frame + ticks (1-bit mask with default /Decode [0 1]: 0=ink)
         im_frame = Image.new("L", (w, h), 255)
         df = ImageDraw.Draw(im_frame)
         df.rectangle([fx0, fy0, fx1, fy1], outline=0, width=2)
@@ -233,7 +227,6 @@ class BitmapDigitizeTests(unittest.TestCase):
             df.line([(fx0, py), (fx0 + 8, py)], fill=0, width=2)
             df.line([(fx1 - 8, py), (fx1, py)], fill=0, width=2)
 
-        # Curve layer A: monotonic rising curve across x=[0..2.5] drawn with inverted Decode [1 0]
         im_a = Image.new("L", (w, h), 255)
         da = ImageDraw.Draw(im_a)
         xs = np.linspace(0.1, 2.4, 240)
@@ -241,7 +234,6 @@ class BitmapDigitizeTests(unittest.TestCase):
         pts_a = [(fx0 + (x / 2.5) * (fx1 - fx0), fy1 - (y / 2.5) * (fy1 - fy0)) for x, y in zip(xs, ys_a)]
         da.line(pts_a, fill=0, width=3)
 
-        # Curve layer B: separate below 1.2, then coalesces onto A for x > 1.3 (drawn only up to x=1.3!)
         im_b = Image.new("L", (w, h), 255)
         db = ImageDraw.Draw(im_b)
         xs_b = xs[xs <= 1.3]
@@ -268,7 +260,7 @@ class BitmapDigitizeTests(unittest.TestCase):
                     "height": h,
                     "bpc": 1,
                     "imagemask": True,
-                    "decode": [1, 0],  # Inverted polarity: bit 1 = ink
+                    "decode": [1, 0],
                     "filter": "FlateDecode",
                     "data": _pack_bits(np.asarray(im_a) < 128, invert=True),
                     "rect": (72.0, 400.0, w * 72.0 / 300.0, h * 72.0 / 300.0),
@@ -293,7 +285,6 @@ class BitmapDigitizeTests(unittest.TestCase):
             ims = {im.name: im for im in extract_page_images(pdf_path, 1)}
             self.assertTrue(ims["Im1"].image_mask)
             self.assertIsNotNone(ims["Im1"].mask)
-            # Invert check: frame interior shouldn't be mostly foreground ink
             self.assertLess(float(ims["Im1"].mask.mean()), 0.05)
 
             chart = _chart_meta(
@@ -313,7 +304,6 @@ class BitmapDigitizeTests(unittest.TestCase):
             )
             res = digitize_bitmap_chart(chart, pdf_path, "test-doc")
             by_lbl = {c.label: c for c in res.curves}
-            # Coalesced grade_2 should extend all the way to x >= 2.3 just like grade_4
             g2_end = by_lbl["grade_2"].x_start + by_lbl["grade_2"].x_step * (len(by_lbl["grade_2"].values) - 1)
             self.assertGreater(g2_end, 2.30)
             self.assertLess(abs(by_lbl["grade_2"].values[-1] - by_lbl["grade_4"].values[-1]), 0.025)
@@ -322,7 +312,6 @@ class BitmapDigitizeTests(unittest.TestCase):
         w, h = 620, 440
         fx0, fy0, fx1, fy1 = 60, 40, 560, 380
 
-        # Case 3a: Solid + dashed crossing monochrome curves on ticks grid
         im_dash = Image.new("L", (w, h), 255)
         dd = ImageDraw.Draw(im_dash)
         dd.rectangle([fx0, fy0, fx1, fy1], outline=0, width=2)
@@ -334,17 +323,15 @@ class BitmapDigitizeTests(unittest.TestCase):
 
         xs = np.linspace(400.0, 700.0, 450)
         y_solid = 0.25 + 1.15 * np.exp(-0.5 * ((xs - 550.0) / 48.0) ** 2)
-        y_dash = 0.10 + 0.90 * ((xs - 400.0) / 300.0)  # linearly crosses the solid Gaussian
+        y_dash = 0.10 + 0.90 * ((xs - 400.0) / 300.0)
         pts_solid = [(fx0 + (x - 400.0) / 300.0 * (fx1 - fx0), fy1 - (y / 2.0) * (fy1 - fy0)) for x, y in zip(xs, y_solid)]
         dd.line(pts_solid, fill=0, width=3)
-        # Draw dashed segments with clean ~13px ink, ~11px gap (duty ~0.55) up to x=700
         for k in range(0, len(xs) - 1, 22):
             hi = min(len(xs), k + 12)
             seg = [(fx0 + (x - 400.0) / 300.0 * (fx1 - fx0), fy1 - (y / 2.0) * (fy1 - fy0)) for x, y in zip(xs[k:hi], y_dash[k:hi])]
             if len(seg) >= 2:
                 dd.line(seg, fill=0, width=3)
 
-        # Case 3b: Monochrome bundled characteristic curves sharing toe (log H = -3..+1)
         im_bun = Image.new("L", (w, h), 255)
         db = ImageDraw.Draw(im_bun)
         db.rectangle([fx0, fy0, fx1, fy1], outline=0, width=2)
@@ -354,7 +341,6 @@ class BitmapDigitizeTests(unittest.TestCase):
             py = fy1 - i / 4.0 * (fy1 - fy0)
             db.line([(fx0, py), (fx0 + 7, py)], fill=0, width=2)
         hx = np.linspace(-2.9, 0.9, 320)
-        # Toe stays tight together for hx < -1.5, fans out to 3 slopes for hx > -1.0
         for gamma in (1.15, 0.85, 0.60):
             hy = 0.22 + gamma * np.logaddexp(0.0, 2.2 * (hx + 1.2)) / 2.2
             pts_h = [(fx0 + (x + 3.0) / 4.0 * (fx1 - fx0), fy1 - (y / 3.0) * (fy1 - fy0)) for x, y in zip(hx, hy)]
@@ -421,7 +407,6 @@ class BitmapDigitizeTests(unittest.TestCase):
             by_b = {c.label: c for c in res_bun.curves}
             self.assertGreater(by_b["blue"].values[-1], by_b["green"].values[-1])
             self.assertGreater(by_b["green"].values[-1], by_b["red"].values[-1])
-            # All 3 must still span back into the shared toe
             self.assertLess(by_b["blue"].x_start, -2.7)
             self.assertLess(by_b["red"].x_start, -2.7)
 
@@ -429,7 +414,6 @@ class BitmapDigitizeTests(unittest.TestCase):
         w, h = 500, 380
         fx0, fy0, fx1, fy1 = 60, 40, 440, 320
 
-        # 4a: Slightly blurred JPEG RGB with outward ticks (ticks_out) and box inside frame masked via mask_boxes
         im_dct = Image.new("RGB", (w, h), (255, 255, 255))
         dj = ImageDraw.Draw(im_dct)
         dj.rectangle([fx0, fy0, fx1, fy1], outline=(0, 0, 0), width=2)
@@ -441,9 +425,7 @@ class BitmapDigitizeTests(unittest.TestCase):
             py = fy1 - i / 4.0 * (fy1 - fy0)
             dj.line([(fx0 - 8, py), (fx0, py)], fill=(0, 0, 0), width=2)
             dj.line([(fx1, py), (fx1 + 8, py)], fill=(0, 0, 0), width=2)
-        # Annotation bar inside chart masked out by mask_boxes
         dj.rectangle([90, 60, 240, 95], outline=(0, 0, 0), width=2)
-        # Characteristic curve (monotonic)
         hx = np.linspace(-2.9, 0.9, 250)
         hy = 0.25 + 1.8 / (1.0 + np.exp(-2.2 * (hx + 1.0)))
         pts_j = [(fx0 + (x + 3.0) / 4.0 * (fx1 - fx0), fy1 - (y / 2.4) * (fy1 - fy0)) for x, y in zip(hx, hy)]
@@ -452,15 +434,12 @@ class BitmapDigitizeTests(unittest.TestCase):
         jpg_buf = io.BytesIO()
         im_dct.save(jpg_buf, format="JPEG", quality=82)
 
-        # 4b: Indexed 4-bit DeviceRGB palette image (Ilford MG RC style)
-        # Palette index 0=white, 1=black, 2=red
         pal_bytes = bytes([255, 255, 255, 0, 0, 0, 210, 30, 30] + [0] * (16 - 3) * 3)
         idx_arr = np.zeros((h, w), dtype=np.uint8)
         idx_arr[fy0 : fy0 + 2, fx0 : fx1 + 1] = 1
         idx_arr[fy1 - 1 : fy1 + 1, fx0 : fx1 + 1] = 1
         idx_arr[fy0 : fy1 + 1, fx0 : fx0 + 2] = 1
         idx_arr[fy0 : fy1 + 1, fx1 - 1 : fx1 + 1] = 1
-        # Ticks inside
         for i in range(1, 4):
             px = int(round(fx0 + i / 4.0 * (fx1 - fx0)))
             idx_arr[fy1 - 7 : fy1, px : px + 2] = 1
@@ -511,7 +490,6 @@ class BitmapDigitizeTests(unittest.TestCase):
             self.assertEqual(ims["Im0"].pdf_filter, "DCTDecode")
             self.assertEqual(ims["Im1"].colorspace, "Indexed")
 
-            # Full end-to-end digitize_document producing material file & validating with check_project
             c_dct = _chart_meta(
                 "g4-dct-char",
                 "characteristic_curve",
@@ -575,21 +553,17 @@ class BitmapDigitizeTests(unittest.TestCase):
             self.assertEqual(check_project(proj), [])
             self.assertTrue(svg_out.exists())
 
-            # Negative provenance assertions for pdf-bitmap limits:
             bad = json.loads((proj / "data" / "test-film.json").read_text(encoding="utf-8"))
-            # 1) Above BITMAP_MAX_TOL must fail check_project
             bad_tol = json.loads(json.dumps(bad))
             bad_tol["charts"][0]["curves"][0]["provenance"]["max_tick_residual"]["y"] = BITMAP_MAX_TOL["density"] + 0.01
             (proj / "data" / "test-film.json").write_text(json.dumps(bad_tol), encoding="utf-8")
             self.assertTrue(any("above tolerance" in e for e in check_project(proj)))
 
-            # 2) Missing source_image must fail check_project
             bad_img = json.loads(json.dumps(bad))
             del bad_img["charts"][0]["curves"][0]["provenance"]["source_image"]
             (proj / "data" / "test-film.json").write_text(json.dumps(bad_img), encoding="utf-8")
             self.assertTrue(any("source_image" in e for e in check_project(proj)))
 
-            # 3) Monotonic drop larger than BITMAP_MONOTONIC_CAP must fail check_project
             bad_mono = json.loads(json.dumps(bad))
             vals = bad_mono["charts"][0]["curves"][0]["values"]
             vals[20] = round(vals[19] - (BITMAP_MONOTONIC_CAP + 0.03), 4)

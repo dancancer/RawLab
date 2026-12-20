@@ -1,15 +1,3 @@
-"""R-GOV-1: Git-diff contract monotonicity guard.
-
-Prevents PRs or local changes from loosening ratchet watermarks, raising known
-divergence ceilings, weakening `divergence_policy`, or expanding exemption
-ledgers relative to the diff base (`RAWLAB_CONTRACT_BASE`, `merge-base`,
-`HEAD^1`, or `HEAD` for uncommitted local edits).
-
-Note on `.github/workflows/ci.yml` (`fetch-depth: 2`): `push` and PR checks rely
-on squash/merge commits so file renames remain atomic `R` entries in `HEAD^..HEAD`
-without requiring deeper history clones.
-"""
-
 from __future__ import annotations
 
 import ast
@@ -197,7 +185,6 @@ def high_risk_changes(repo_root: Path, base_rev: str | None) -> list[str]:
 
 
 def _read_base_texts(repo_root: Path, base_rev: str, rel_paths: list[str]) -> dict[str, str]:
-    """Batch-read file contents from `base_rev` in a single `git cat-file --batch` call."""
     if not rel_paths:
         return {}
     specs = "".join(f"{base_rev}:{rel}\n" for rel in rel_paths).encode("utf-8")
@@ -226,7 +213,7 @@ def _read_base_texts(repo_root: Path, base_rev: str, rel_paths: list[str]) -> di
             continue
         size = int(parts[2])
         payload = raw[pos : pos + size]
-        pos += size + 1  # skip trailing newline
+        pos += size + 1
         results[rel] = payload.decode("utf-8", errors="replace")
     return results
 
@@ -362,14 +349,6 @@ def _is_number(val) -> bool:
 
 
 def _renamed_paths(repo_root: Path, effective_base: str) -> dict[str, str]:
-    """Return {old_path: new_path} renames between `effective_base` and working tree.
-
-    Fail-closed against copy disguises: enables rename + rewrite breaking (`-B`)
-    with unlimited rename limit and 25% similarity WITHOUT `-C` (`--find-copies`),
-    so split+moved files (~36-38% byte similarity) and collision/swap renames
-    (`git rm existing && git mv old existing`, `A <-> B`) track as `R` while
-    duplicated/copied files never inherit old watermarks.
-    """
     proc = subprocess.run(
         [
             "git",
@@ -1069,7 +1048,6 @@ class ContractMonotonicityTests(unittest.TestCase):
                     bad_src,
                 )
                 self.assertTrue(errs, f"Expected failure for {bad_src!r}")
-        # Missing constant in base must fail closed instead of silently returning [].
         self.assertTrue(
             _check_runner_cap(
                 "RawLabWindows/tests/editing/ResetScenarioChecks.cs",
@@ -1089,7 +1067,6 @@ class ContractMonotonicityTests(unittest.TestCase):
                 target.write_text(content, encoding="utf-8")
             base_sha = _git_commit_all(repo, "base")
 
-            # 1. Single-commit repo without origin/development or HEAD^1 fails closed in Hosted CI.
             self.assertIsNone(resolve_diff_base(repo, env={}))
             with self.assertRaisesRegex(AssertionError, r"R-GOV-1 fail-closed"):
                 verify_repository_monotonicity(
@@ -1097,7 +1074,6 @@ class ContractMonotonicityTests(unittest.TestCase):
                     env={"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "pull_request"},
                 )
 
-            # 2. Local HEAD == origin/development with uncommitted edits resolves HEAD (not HEAD^1!).
             subprocess.run(["git", "update-ref", "refs/remotes/origin/development", base_sha], cwd=repo, check=True)
             subprocess.run(["git", "checkout", "-q", "-b", "feature/test"], cwd=repo, check=True)
             ratchet = repo / "scripts/ci/source-size-ratchet.json"
@@ -1112,7 +1088,6 @@ class ContractMonotonicityTests(unittest.TestCase):
             self.assertTrue(any("max_file_lines" in err for err in check_monotonicity(repo, local_base)))
             ratchet.write_text(orig_ratchet, encoding="utf-8")
 
-            # 3. Non-loosening commit (lowering watermarks + retiring stray root file) passes GREEN.
             data = json.loads(orig_ratchet)
             data["oversized_files"]["lutools/src/backends/gpu/metal/metal_photo.mm"] = 1100
             data["oversized_functions"]["lutools/src/backends/gpu/metal/metal_photo.mm"]["render"] = 350
@@ -1127,7 +1102,6 @@ class ContractMonotonicityTests(unittest.TestCase):
             self.assertEqual(check_monotonicity(repo, base), [])
             self.assertIn("scripts/ci/source-size-ratchet.json", high_risk_changes(repo, base))
 
-            # 4. Uncommitted AND committed loosening across every guarded artifact is caught RED.
             mutations: list[tuple[str, str, str]] = [
                 (
                     "scripts/ci/source-size-ratchet.json",
@@ -1274,7 +1248,6 @@ class ContractMonotonicityTests(unittest.TestCase):
                         f"Expected {rel} + {expected_substr!r} in {committed_errs}",
                     )
 
-            # 5. Deleting a guarded ratchet file fails RED; introducing a new one absent at base passes GREEN.
             subprocess.run(["git", "reset", "-q", "--hard", before_sha], cwd=repo, check=True)
             ratchet.unlink()
             delete_errs = check_monotonicity(repo, base)
@@ -1288,7 +1261,6 @@ class ContractMonotonicityTests(unittest.TestCase):
             repo = Path(tmp)
             subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
             files = _synthetic_base_files()
-            # Provide sufficiently distinct multi-line tracked files for 50%+ rename detection (no -C).
             src_body = "".join(f"int f_line_{i}(int x) {{ return x + {i}; }}\n" for i in range(40))
             arch_body = "".join(f"let matrix_row_{i} = [{i}, {i + 1}, {i + 2}]\n" for i in range(30))
             loop_body = "".join(f"let loop_step_{i} = {i} * 2\n" for i in range(30))
@@ -1297,7 +1269,6 @@ class ContractMonotonicityTests(unittest.TestCase):
             collision_new = "".join(f"int new_col_{i}(int v) {{ return v + {i}; }}\n" for i in range(30))
 
             files["lutools/src/core/alpha.cpp"] = src_body
-            # Simulate a split+moved ~33% similarity file (below 50%, >= 25%).
             split_body = "".join(f"int s_line_{i}(int x) {{ return x * {i}; }}\n" for i in range(60))
             files["lutools/src/core/split_moved.cpp"] = split_body
             files["Shared/RawLabKit/ToneCurve.swift"] = arch_body
@@ -1341,7 +1312,6 @@ class ContractMonotonicityTests(unittest.TestCase):
                 path.write_text(content, encoding="utf-8")
             base = _git_commit_all(repo, "base")
 
-            # 1. Pure git mv preserves or lowers watermarks cleanly across source-size and architecture ratchets.
             (repo / "lutools/src/domain").mkdir(parents=True, exist_ok=True)
             subprocess.run(
                 ["git", "mv", "lutools/src/core/alpha.cpp", "lutools/src/domain/alpha.cpp"],
@@ -1402,7 +1372,6 @@ class ContractMonotonicityTests(unittest.TestCase):
             moved_sha = _git_commit_all(repo, "rename files")
             self.assertEqual(check_monotonicity(repo, base), [])
 
-            # 2. Collision mapping takes min(old, new); higher collision watermark or raised renamed watermark fails RED.
             collision_renames = {"lutools/src/core/collision_old.cpp": "lutools/src/domain/collision_new.cpp"}
             ok_collision = json.loads(json.dumps(moved_source_ratchet))
             ok_collision["oversized_files"].pop("lutools/src/core/collision_old.cpp")
@@ -1438,7 +1407,6 @@ class ContractMonotonicityTests(unittest.TestCase):
             self.assertTrue(any("alpha.cpp" in e and "1200 -> 1201" in e for e in errs), errs)
             self.assertTrue(any("renderAlpha" in e and "300 -> 301" in e for e in errs), errs)
 
-            # 3. Copy addition (NO -C) and unrenamed addition both fail RED.
             subprocess.run(["git", "reset", "-q", "--hard", moved_sha], cwd=repo, check=True)
             (repo / "lutools/src/domain/alpha_copy.cpp").write_text(src_body, encoding="utf-8")
             (repo / "lutools/src/domain/brand_new.cpp").write_text("int fresh() { return 1; }\n", encoding="utf-8")
@@ -1457,7 +1425,6 @@ class ContractMonotonicityTests(unittest.TestCase):
             self.assertTrue(any("legacy_color_matrices" in e and "Unrenamed.swift" in e for e in add_errs), add_errs)
 
     def test_rename_chains_swaps_and_git_collision_are_fail_closed(self) -> None:
-        # 1. Pure remap tests for chain (A -> B, B -> C) and swap (A <-> B) across flat & nested maps.
         chain_renames = {"A.cpp": "B.cpp", "B.cpp": "C.cpp"}
         base_flat = {"A.cpp": 900, "B.cpp": 1100, "Untouched.cpp": 850}
         self.assertEqual(
@@ -1484,7 +1451,6 @@ class ContractMonotonicityTests(unittest.TestCase):
             {"B.cpp": {"fnA": 200}, "A.cpp": {"fnB": 300}, "Untouched.cpp": {"fnU": 180}},
         )
 
-        # 2. Real git temporary repo: chained rename (A -> B, B -> C), swap (A <-> B), and collision (`git rm existing && git mv old existing`).
         with tempfile.TemporaryDirectory(prefix="rawlab-rgov1-chain-") as tmp:
             repo = Path(tmp)
             subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
@@ -1526,7 +1492,6 @@ class ContractMonotonicityTests(unittest.TestCase):
                 p.write_text(content, encoding="utf-8")
             base = _git_commit_all(repo, "base")
 
-            # Execute chain (chain_b -> chain_c, chain_a -> chain_b), swap (swap_a <-> swap_b), and collision (`git rm col_existing && git mv col_old col_existing`).
             subprocess.run(["git", "mv", "lutools/src/core/chain_b.cpp", "lutools/src/core/chain_c.cpp"], cwd=repo, check=True)
             subprocess.run(["git", "mv", "lutools/src/core/chain_a.cpp", "lutools/src/core/chain_b.cpp"], cwd=repo, check=True)
             subprocess.run(["git", "mv", "lutools/src/core/swap_a.cpp", "lutools/src/core/swap_tmp.cpp"], cwd=repo, check=True)
@@ -1562,7 +1527,6 @@ class ContractMonotonicityTests(unittest.TestCase):
             _git_commit_all(repo, "apply chain, swap, and collision renames")
             self.assertEqual(check_monotonicity(repo, base), [])
 
-            # Raising any watermark across chain, swap, or real git collision must fail RED.
             bad_ratchet = json.loads(json.dumps(valid_ratchet))
             bad_ratchet["oversized_files"]["lutools/src/core/chain_b.cpp"] = 901
             bad_ratchet["oversized_functions"]["lutools/src/core/chain_c.cpp"]["fnChainB"] = 311

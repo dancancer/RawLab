@@ -79,7 +79,6 @@ IGNORED_WALK_DIRS = {
 }
 IGNORED_FILENAMES = {".DS_Store", "Thumbs.db"}
 
-# Linear-time, non-MULTILINE scanner regexes (buffer prefixed with "\n" when '#' branches are present).
 _C_PLAIN_TOK_RE = re.compile(
     r"//[^\n]*(?:\\\r?\n[^\n]*)*"
     r"|/\*[\s\S]*?\*/"
@@ -433,7 +432,7 @@ def scan_oversized_functions_in_text(rel_path: str, text: str, max_lines: int = 
     if text.count("\n") < max_lines:
         return []
     ext = PurePosixPath(rel_path).suffix.lower()
-    raw_hits: list[tuple[str, int, int]] = []  # (name, lineno_sort_key, length)
+    raw_hits: list[tuple[str, int, int]] = []
 
     if ext == ".py":
         tree = ast.parse(text, filename=rel_path)
@@ -478,7 +477,6 @@ def scan_oversized_functions_in_text(rel_path: str, text: str, max_lines: int = 
                     continue
                 clean_hdr = _blank_header(buf[stmt_start:pos], pat)
                 if ";" in clean_hdr:
-                    # Trim to after the last top-level ';' (outside parens)
                     pdepth = 0
                     last_semi = -1
                     for idx_c, ch in enumerate(clean_hdr):

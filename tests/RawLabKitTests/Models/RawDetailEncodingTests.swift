@@ -4,10 +4,7 @@ import XCTest
 @testable import RawLabKit
 @testable import RawLabNativeTypes
 
-// raw_detail 在三种编码里的形态：只在 v4 RAW 关闭时写（会话/配方 JSON 为 "raw_detail":"off" + schema 23，
-// RFB1 完整快照为标签 0x000B = 0）；补丁在值变化时总是写 0x000B；v3 编码逐字节不变。
 final class RawDetailEncodingTests: XCTestCase {
-    // 改动前（development 367f6c39f）编码器对同一 v3 设置的输出摘要。
     private static let preChangeV3RFB1SHA256 = "5752cae6f6a1f35f4db757230ff0d390f3a4b2e10a7cb677a6601e4e2c756f80"
     private static let preChangeV3SessionSHA256 = "e773473e9689b13bb64b3cef7217d285cba7704f583cb99f7991ea49a883c021"
     private static let preChangeV3RecipeSHA256 = "f48108f4c6f6ead98661fe0f871c8a8afd60e67c702bfb1207eb94814a45ab7d"
@@ -81,7 +78,6 @@ final class RawDetailEncodingTests: XCTestCase {
         let frame = RFB1ParamEncoder.encodeFullSnapshot(snapshot)
         XCTAssertEqual(value(frame, Self.rawDetailTag), .some(0))
         XCTAssertEqual(value(frame, Self.schemaVersionTag), .some(23))
-        // 普通图像不接受 raw_detail，即使设置里残留关闭也不发送。
         let raster = try off.sdrSessionStateJSON(isRaster: true)
         XCTAssertNil(try json(raster)["raw_detail"])
         let rasterFrame = RFB1ParamEncoder.encodeFullSnapshot(try RFB1Snapshot.sdr(off, isRaster: true))

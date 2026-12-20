@@ -24,7 +24,6 @@ spec.loader.exec_module(acquisition)
 
 from affected_platforms import EDIT_JOB, SELECT_JOB  # noqa: E402
 
-# Annotation texts and job shapes copied from the GitHub API for runs of dancancer/RawLab.
 NOT_ACQUIRED = {"annotation_level": "failure",
                 "message": "The job was not acquired by Runner of type hosted even after multiple attempts"}
 CAPACITY = {"annotation_level": "notice",
@@ -51,7 +50,6 @@ PASSING_JOBS = [passed(153981720520, SELECT_JOB), passed(153981818510, "Windows 
                 passed(153981818526, "Android models"), passed(153981818527, "Windows batch-selection"),
                 passed(153981818596, "Contracts and CI policy"), passed(153981818731, "iOS models")]
 
-# Run 49956744192 (push to development): both macOS rows never got a runner, everything else passed.
 NOT_ACQUIRED_RUN = {
     "jobs": [*PASSING_JOBS,
              job(153981818610, "macOS models (arm64, ctest)", "cancelled"),
@@ -60,7 +58,6 @@ NOT_ACQUIRED_RUN = {
     "annotations": {153981818610: [NOT_ACQUIRED, CAPACITY], 153981818614: [NOT_ACQUIRED, CAPACITY],
                     153989352491: [EXIT_1, VERIFY_CANCELLED]},
 }
-# Run 50023804459: a newer push superseded the run while one macOS row was still waiting for a runner.
 SUPERSEDED_RUN = {
     "jobs": [*PASSING_JOBS,
              job(154203849351, "macOS models (arm64, all)", "cancelled"),
@@ -69,7 +66,6 @@ SUPERSEDED_RUN = {
     "annotations": {154203849351: [NOT_ACQUIRED, CAPACITY, CAPACITY],
                     154203849447: [SUPERSEDED, OPERATION_CANCELED, CAPACITY], 154223027990: []},
 }
-# Run 49978885718: a real test failure (metal_wave3a_gpu, #914).
 FAILED_RUN = {
     "jobs": [*PASSING_JOBS,
              passed(154055007100, "macOS models (arm64, all)"),
@@ -100,7 +96,6 @@ class FakeGitHub:
         self.workflow_runs = list(workflow_runs)
         self.paths = []
         self.posts = []
-        # Lets a test change what GitHub reports while the script is still reading it.
         self.before_get = lambda path: None
 
     def get(self, path):
@@ -139,7 +134,6 @@ class ClassificationTests(unittest.TestCase):
 
     def test_only_a_failure_annotation_saying_so_marks_a_job_not_acquired(self):
         cancelled = job(1, "macOS models (arm64, all)", "cancelled")
-        # Zero steps, no runner and a long wait look the same for a job cancelled by hand.
         self.assertEqual(acquisition.classify({**cancelled, "steps": [], "runner_name": ""}, [CAPACITY]), "cancelled")
         self.assertEqual(acquisition.classify(cancelled, [{**NOT_ACQUIRED, "annotation_level": "notice"}]), "cancelled")
         self.assertEqual(acquisition.classify(cancelled, [NOT_ACQUIRED]), "not_acquired")
@@ -149,7 +143,6 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(acquisition.classify(job(1, "x", "failure"), [NOT_ACQUIRED]), "not_acquired")
         self.assertEqual(acquisition.classify(job(1, "x", "failure"), [EXIT_8]), "failure")
         self.assertEqual(acquisition.classify(job(1, "x", "timed_out"), []), "failure")
-        # A newer push cancels the run, whatever else its jobs say.
         self.assertEqual(acquisition.classify(cancelled, [NOT_ACQUIRED, SUPERSEDED]), "superseded")
         for conclusion in ("success", "skipped", "neutral"):
             self.assertIsNone(acquisition.classify(job(1, "x", conclusion), [NOT_ACQUIRED]))
@@ -203,7 +196,6 @@ class RetryDecisionTests(unittest.TestCase):
         self.assertEqual(github.posts, ["actions/runs/49956744192/rerun-failed-jobs"])
         self.assertIn("actions/runs/49956744192/attempts/1/jobs?per_page=100&page=1", github.paths)
 
-        # The re-run attempt is started by the bot; when it is not acquired again it stays red.
         github = FakeGitHub({49956744192: NOT_ACQUIRED_RUN})
         rerun = workflow_run(run_attempt=2, triggering_actor={"login": acquisition.BOT})
         acquisition.run_retry({"workflow_run": rerun}, github.get, github.post)
@@ -270,7 +262,6 @@ class SummaryTests(unittest.TestCase):
            "GITHUB_TRIGGERING_ACTOR": "dancancer"}
 
     def summarize(self, run, env=None):
-        # In the result job the result job itself is still running.
         jobs = [item if item["name"] != "CI result" else job(item["id"], "CI result", None, status="in_progress")
                 for item in run["jobs"]]
         github = FakeGitHub({49956744192: {**run, "jobs": jobs}})

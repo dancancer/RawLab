@@ -117,7 +117,6 @@ class V014BshGuidanceTests(unittest.TestCase):
         self.assertIn("detail.sharpening.luminance_v2", detail["luminance_sharpening"])
 
     def test_film_finish_selective_color_bw_mixer_and_defringe_branches(self):
-        # 1. Monochrome / low-saturation scene -> B&W mixer + negative asymmetric grain
         mono_payload = _base_bsh_payload(
             saturation={
                 "mean_s_pct": 4.2,
@@ -148,7 +147,6 @@ class V014BshGuidanceTests(unittest.TestCase):
         ):
             self.assertIn(ctrl, film["recommended_controls"])
 
-        # 2. High-contrast backlit edges -> halation/bloom + axial defringe guidance
         backlit_payload = _base_bsh_payload(
             luma_zones={
                 "blacks_0_10_pct": 8.0,

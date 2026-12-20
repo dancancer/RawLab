@@ -1,4 +1,3 @@
-"""Exercise model-runner cache ownership and failure propagation without Xcode."""
 import os
 from pathlib import Path
 import shutil
@@ -13,9 +12,6 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# The shared AX gate's fixed honest-skip pair (RawLabMac/tests/ax-gate.sh). The models
-# invariant-7 enforcement lets exactly this wording through, and only for the suites
-# in AX_HONEST_SKIP_SUITES there.
 AX_GATE_SKIP_PAIR = "\n".join((
     "SKIP: accessibility is not trusted here; the AX checks did not run",
     "::warning::SKIP: accessibility is not trusted here; the AX checks did not run",
@@ -23,7 +19,6 @@ AX_GATE_SKIP_PAIR = "\n".join((
 
 
 def fake_tool_script(name):
-    """SDK/pre-check stand-ins; python3 still runs the real scheduler the runner delegates to."""
     if name == "python3":
         return (f'#!/bin/sh\ncase "$1" in *apple_models_scheduler.py) exec "{sys.executable}" "$@" ;; esac\n'
                 'echo /unused/sdk\n')
@@ -154,8 +149,6 @@ exit 0
                     self.assertIn("logged SKIP (forbidden by CI invariant 7)", result.stderr)
 
     def test_ax_gate_honest_skip_passes_for_the_allowlisted_model_suite(self):
-        # The gate scripts joined the models list (ios-reset-entry-ui.sh), so the models
-        # route is the first place invariant 7 meets the gate's designed honest skip.
         root, runner, tools = self._skip_probe_root()
         result = self._run_skip_probe(root, runner, tools, "ios", AX_GATE_SKIP_PAIR,
                                       only_for="RawLab/tests/ios-reset-entry-ui.sh")
@@ -166,8 +159,6 @@ exit 0
                       "the allowed honest skip must not stop the later suites")
 
     def test_ax_gate_skip_wording_outside_the_allowlist_still_fails(self):
-        # The wording itself grants no exemption: logged by non-allowlisted suites (the
-        # global injection hits the first suite of each route), the skip stays red.
         root, runner, tools = self._skip_probe_root()
         for platform in ("macos", "ios"):
             with self.subTest(platform=platform):
@@ -192,8 +183,6 @@ exit 0
                 self.assertIn("logged SKIP (forbidden by CI invariant 7)", result.stderr)
 
     def test_allowlisted_suite_still_fails_on_a_smuggled_second_skip(self):
-        # The allow-list exempts exactly the gate's own pair; a smuggled leading-SKIP
-        # line in the same log keeps the suite red (round-2 review Should-fix 2).
         root, runner, tools = self._skip_probe_root()
         smuggled = AX_GATE_SKIP_PAIR + "\nSKIP: simulated skipped capability"
         result = self._run_skip_probe(root, runner, tools, "ios", smuggled,
@@ -307,7 +296,6 @@ printf 'PASS: %s line 2\n' "$suite"
                 observed_max = max(int(c) for c in counts.read_text().splitlines())
                 self.assertGreaterEqual(observed_max, min_c)
                 self.assertLessEqual(observed_max, max_c)
-                # Verify logs are replayed atomically per suite without interleaving.
                 out_lines = [l for l in result.stdout.splitlines() if l.startswith(("[model] ", "PASS: "))]
                 model_headers = [i for i, l in enumerate(out_lines) if l.startswith("[model] ")]
                 self.assertEqual(len(model_headers), len(lines))
@@ -355,8 +343,6 @@ printf 'PASS: %s line 2\n' "$suite"
         return subprocess.run(["/bin/bash", str(runner), platform], env=env, capture_output=True, text=True)
 
     def test_parallel_failures_name_every_failed_suite_and_exit_code_on_stderr(self):
-        # The first four macOS suites start together, so both failures land before any reap;
-        # stderr must name each failed suite with its own exit code, not just the replayed logs.
         root, runner, tools = self._parallel_probe_root()
         result = self._run_parallel_probe(
             root, runner, tools, "macos", "concurrent",
@@ -425,9 +411,6 @@ printf 'PASS: %s line 2\n' "$suite"
                     self.assertIn("error: Shared/tests/color-grading-interaction.sh logged SKIP (forbidden by CI invariant 7)", result.stderr)
 
     def test_high_concurrency_replay_survives_signals_and_nonblocking_stdout_on_a_full_pipe(self):
-        # The runner's stdout is a pipe drained slowly (like `| tee` in CI), so replay keeps it
-        # full and every write blocks while suites exit at random times and deliver SIGCHLD. macOS
-        # /bin/bash 3.2 builtins failed there with "write error: Interrupted system call".
         root, runner, tools = self._parallel_probe_root()
         child = tools / "bash"
         child.write_text('''#!/bin/bash
@@ -441,8 +424,6 @@ for i in $(seq 1 200); do printf 'PASS: %s line %04d %s\\n' "$suite" "$i" "$(pri
             with self.subTest(attempt=attempt, nonblocking_stdout=nonblocking):
                 read_fd, write_fd = os.pipe()
                 if nonblocking:
-                    # A pipe shared with other writers can be left O_NONBLOCK; writes into the
-                    # full pipe then fail immediately instead of waiting for the reader.
                     os.set_blocking(write_fd, False)
                 process = subprocess.Popen(["/bin/bash", str(runner), "ios"], stdout=write_fd, stderr=subprocess.PIPE,
                     env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "TMPDIR": str(root),
@@ -451,8 +432,6 @@ for i in $(seq 1 200); do printf 'PASS: %s line %04d %s\\n' "$suite" "$i" "$(pri
                 errors = []
                 reader = threading.Thread(target=lambda: errors.append(process.stderr.read()))
                 reader.start()
-                # Real suite exits rarely hit the blocked write; flood the runner's process group
-                # with SIGCHLD (ignored by default, so harmless to correct code) to make it certain.
                 done = threading.Event()
                 def flood():
                     while not done.wait(0.001):

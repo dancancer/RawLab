@@ -27,7 +27,6 @@ FORBIDDEN_PREFIXES = ("build/", "docs/superpowers/", "docs/integration/", ".impe
 FORBIDDEN_LEDGER_MD_RE = re.compile(r"(?:^|/)(?:.*task-table.*|pr\d+-alignment.*)\.md$", re.I)
 BUILD_SUBDIR_RE = re.compile(r"^lutools/build-[^/]+/")
 
-# Explicit non-secret version pin files using `.env` suffix.
 ALLOWED_ENV_FILES = frozenset({"RawLabAndroid/scripts/rum-sdk.env"})
 SECRET_KEY_RE = re.compile(r"(?i)(secret|token|password|api[_-]?key|private[_-]?key|credential)\s*=")
 HIGH_RISK_LINK_RE = re.compile(

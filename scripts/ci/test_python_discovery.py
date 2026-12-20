@@ -29,7 +29,6 @@ def _tracked_python_files() -> list[str]:
         cwd=ROOT,
         text=True,
     ).splitlines()
-    # Include untracked non-ignored local files so new orphans fail before commit.
     untracked = subprocess.check_output(
         ["git", "ls-files", "--others", "--exclude-standard", "*.py"],
         cwd=ROOT,
@@ -59,14 +58,12 @@ class PythonTestDiscoveryContracts(unittest.TestCase):
         )
         self.assertIn("python -m pytest -v", ci_text)
 
-        # Verify every configured testpath exists.
         testpath_dirs = []
         for entry in testpaths:
             path = ROOT / entry
             self.assertTrue(path.is_dir(), f"Configured testpath does not exist: {entry}")
             testpath_dirs.append(Path(entry))
 
-        # Parse explicit `--ignore=...` entries in addopts.
         ignored_files: set[str] = set()
         for opt in pytest_cfg.get("addopts", []):
             if opt.startswith("--ignore="):
@@ -74,7 +71,6 @@ class PythonTestDiscoveryContracts(unittest.TestCase):
                 self.assertTrue((ROOT / rel).is_file(), f"Stale --ignore entry in pyproject.toml: {rel}")
                 ignored_files.add(rel)
 
-        # Every ignored native runner must be wired in CTest or CI directly.
         for rel in sorted(ignored_files):
             name = Path(rel).name
             wired_in_cmake = name in cmake_text
@@ -84,11 +80,9 @@ class PythonTestDiscoveryContracts(unittest.TestCase):
                 f"Ignored test file {rel} is not wired in lutools/CMakeLists.txt, lutools/tests/**/CMakeLists.txt, or ci.yml",
             )
 
-        # Verify the uv-project test suites are wired via uv in ci.yml.
         self.assertIn("uv run --project tools/mcp --frozen python -m unittest discover -s tools/mcp/tests", ci_text)
         self.assertIn("uv run --project tools/film-data --frozen python -m unittest discover -s tools/film-data/tests", ci_text)
 
-        # Check every non-experiments Python test file in the repository.
         all_tests = _tracked_python_tests()
         orphans = []
         for rel in sorted(all_tests):
@@ -106,7 +100,6 @@ class PythonTestDiscoveryContracts(unittest.TestCase):
 
         self.assertEqual(orphans, [], f"Orphan Python test file(s) outside pyproject.toml testpaths: {orphans}")
 
-        # Also guard against hyphenated test filenames silently skipped by pytest.
         hyphenated = [
             rel
             for rel in _tracked_python_files()
@@ -122,7 +115,6 @@ class PythonTestDiscoveryContracts(unittest.TestCase):
             f"Hyphenated Python test file(s) silently skipped by pytest: {hyphenated}",
         )
 
-        # Also guard that every file in RawLabMac/tests/ or lutools/tests/ matching test_*.py is accounted for.
         self.assertFalse(
             re.search(r"(?m)^\s*python\s+lutools/tests/test_", ci_text),
             "ci.yml should invoke unified pytest discovery instead of ad-hoc lutools/tests commands",

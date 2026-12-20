@@ -28,14 +28,12 @@ ACTIONLINT = ROOT / ".github/actionlint.yaml"
 APPLE_MODELS = ROOT / "scripts/ci/apple-models.sh"
 WINDOWS_MODELS = ROOT / "scripts/ci/windows-models.ps1"
 STANDARD_HOSTED_PREFIXES = ("ubuntu-", "windows-", "macos-")
-# Jobs the selector may route to this run's local runner label; every other job is pinned hosted.
 SELECTOR_RUNS_ON = {
     "macos": "${{ matrix.runner }}",
     "windows": "${{ fromJSON(needs.changes.outputs.windows_runner) }}",
     "windows-batch-selection": "${{ fromJSON(needs.changes.outputs.windows_runner) }}",
     "ios": "${{ fromJSON(needs.changes.outputs.ios_runner) }}",
 }
-# The only spellings of "self-hosted" the workflow may contain: runner-environment branches.
 SELF_HOSTED_BRANCHES = (
     "runner.environment == 'self-hosted'",
     '"$CI_RUNNER_ENVIRONMENT" == self-hosted',
@@ -382,8 +380,6 @@ def _ctest_invocations(run_script):
     return invocations
 
 
-# Native build steps run only in build tiers; on macOS also in the arm64 core CTest row that an
-# automatic models run adds when core code changed (affected_platforms.wants_core_ctest).
 NATIVE_BUILD_IF = {platform: "needs.changes.outputs.build == 'true'" for platform in PLATFORMS}
 NATIVE_BUILD_IF["macos"] = "needs.changes.outputs.build == 'true' || matrix.suite == 'ctest'"
 
@@ -421,7 +417,6 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertNotIn("continue-on-error", job)
             for step in job["steps"]:
                 if "continue-on-error" in step:
-                    # Only cache restore steps may soft-fail and fall back to source download.
                     self.assertTrue(step.get("uses", "").startswith("actions/cache/restore@"))
 
     def test_jobs_not_acquired_by_a_runner_are_reported_and_retried_without_changing_the_verdict(self):
@@ -439,7 +434,6 @@ class WorkflowContractTests(unittest.TestCase):
         retry = yaml.load(RETRY.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
         self.assertEqual(retry["on"], {"workflow_run": {"workflows": [self.workflow["name"]], "types": ["completed"]}})
         self.assertEqual(retry["permissions"], {"contents": "read", "actions": "write", "checks": "read"})
-        # Serialized, so two runs finishing together cannot each start a macOS full job.
         self.assertEqual(retry["concurrency"], {"group": "ci-retry", "cancel-in-progress": "false"})
         self.assertEqual(set(retry["jobs"]), {"retry"})
         job = retry["jobs"]["retry"]
@@ -451,7 +445,6 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertLessEqual(int(job["timeout-minutes"]), 10)
         checkout, run = job["steps"]
         self.assertRegex(checkout["uses"], r"^actions/checkout@[0-9a-f]{40}$")
-        # No ref: workflow_run checks out the default branch, never the code of the run it judges.
         self.assertEqual(checkout["with"], {"persist-credentials": "false", "sparse-checkout": "scripts/ci"})
         self.assertEqual(run["run"].strip(), "python3 scripts/ci/runner_acquisition.py retry")
         self.assertEqual(run["env"], {"GITHUB_TOKEN": "${{ github.token }}"})
@@ -483,7 +476,6 @@ class WorkflowContractTests(unittest.TestCase):
                 if name == "changes":
                     self.assertEqual(job["permissions"], {"contents": "read", "actions": "read"})
                 elif name == "result":
-                    # Read-only: the runner-acquisition summary lists this attempt's jobs and annotations.
                     self.assertEqual(job["permissions"], {"contents": "read", "actions": "read", "checks": "read"})
                 else:
                     self.assertNotIn("permissions", job)
@@ -505,7 +497,6 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("self-hosted", windows_runner("pull_request", False, "full"))
 
         result = jobs["result"]
-        # The tested-tree upload only enables a later push's reuse; it never decides this run's result.
         self.assertEqual(_needs_set(result), set(jobs) - {"result", TESTED_TREE_JOB})
         result_if = _strip_expr(result["if"])
         self.assertIn("!cancelled()", result_if)
@@ -541,7 +532,6 @@ class WorkflowContractTests(unittest.TestCase):
             if name == TESTED_TREE_JOB:
                 self.assertEqual(names, [TESTED_TREE_ARTIFACT])
             else:
-                # Only the tested-tree job may publish a record a development push would trust.
                 self.assertFalse([upload for upload in names if upload.startswith(TREE_ARTIFACT_PREFIX)], name)
             if name in ("changes", "result"):
                 self.assertEqual(uploads, [], name)
@@ -764,7 +754,6 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("check-mutations.ps1", automatic["run"])
         self.assertNotIn("continue-on-error", automatic)
         self.assertIn("$LASTEXITCODE", automatic["run"])
-        # 自动步骤只构建：除手动 WARP 步骤外，Windows job 里没有别的步骤（含包装脚本）跑这个工程的回归。
         d3d11_dir = ROOT / "RawLabWindows/tests/native/d3d11"
         self.assertEqual(sorted(path.name for path in d3d11_dir.glob("*.ps1")), ["check-mutations.ps1"])
         for step in steps:
@@ -789,7 +778,6 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotRegex(args, r"\s-L\s")
         self.assertIn("--no-tests=error", args)
         self.assertIn("$LASTEXITCODE", guard["run"])
-        # 只复用本 job 已构建的测试程序：构建步骤必须在前面并且包含 d3d11_shader_tests 目标。
         build = next(step for step in steps if "RawLabWindows/native" in step.get("run", ""))
         self.assertIn("'d3d11_shader_tests'", build["run"])
         self.assertLess(steps.index(build), steps.index(guard))
@@ -813,8 +801,6 @@ class WorkflowContractTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("bash") and os.name != "nt", "POSIX bash")
     def test_local_full_rows_keep_ai_inputs_in_their_slot_cache(self):
-        # Phase 2: both arm64 rows of a local full gate fetch the model package at once on different
-        # slots; a folder per slot on the pool volume keeps them apart and off the system disk.
         step = next(s for s in self.workflow["jobs"]["macos"]["steps"] if "ai-inputs.py" in s.get("run", ""))
         self.assertEqual(step["env"], {"CI_RUNNER_ENVIRONMENT": "${{ runner.environment }}"})
         with tempfile.TemporaryDirectory() as directory:
@@ -834,7 +820,6 @@ class WorkflowContractTests(unittest.TestCase):
                     ("self-hosted", str(Path(directory, "missing")), None)):
                 with self.subTest(environment=environment, cache=cache):
                     seen.write_text("")
-                    # Only what the step needs: nothing from this process's GitHub or runner environment.
                     env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "SEEN": str(seen), "RAWLAB_ARCH": "arm64",
                            "CI_RUNNER_ENVIRONMENT": environment}
                     if cache is not None:
@@ -853,7 +838,6 @@ class WorkflowContractTests(unittest.TestCase):
     def test_batch_selection_is_an_isolated_automatic_job_on_the_windows_route(self):
         job = self.workflow["jobs"]["windows-batch-selection"]
         self.assertIn("changes", _needs_set(job))
-        # Hosted windows-2022 unless the selector gave this run a local Windows label.
         self.assertEqual(job["runs-on"], SELECTOR_RUNS_ON["windows-batch-selection"])
         self.assertEqual(_strip_expr(job["if"]),
                          "needs.changes.outputs.windows == 'true' && "
@@ -875,13 +859,11 @@ class WorkflowContractTests(unittest.TestCase):
                     self.assertEqual(runs_on, SELECTOR_RUNS_ON[name])
                     self.assertIn("changes", _needs_set(job))
                     continue
-                # A literal, single hosted label: no list, no expression, no self-hosted or rawlab- label.
                 self.assertIsInstance(runs_on, str)
                 self.assertTrue(runs_on.startswith(STANDARD_HOSTED_PREFIXES) or runs_on in labels, runs_on)
                 self.assertNotIn("${{", runs_on)
         self.assertEqual(self.workflow["jobs"]["macos"]["strategy"]["matrix"]["include"],
                          "${{ fromJSON(needs.changes.outputs.macos_matrix) }}")
-        # The hosted routes the selector falls back to are the pinned hosted labels.
         self.assertEqual(IOS_HOSTED_RUNNER, "xcode-27")
         self.assertIn(IOS_HOSTED_RUNNER, labels)
         self.assertTrue(windows_runner("push", False, "models").startswith(STANDARD_HOSTED_PREFIXES))
@@ -892,7 +874,6 @@ class WorkflowContractTests(unittest.TestCase):
         for name in SELECTOR_RUNS_ON:
             with self.subTest(job=name):
                 job = self.workflow["jobs"][name]
-                # Inherits the workflow's contents: read; no job-level grant (id-token, write scopes).
                 self.assertNotIn("permissions", job)
                 self.assertNotIn("environment", job)
                 text = yaml.safe_dump(job)
@@ -902,7 +883,6 @@ class WorkflowContractTests(unittest.TestCase):
                 for step in job["steps"]:
                     if step.get("uses", "").startswith("actions/checkout@"):
                         self.assertEqual(step["with"]["persist-credentials"], "false")
-        # The switch reaches only the selection step, as an input to the selector.
         select = next(step for step in self.workflow["jobs"]["changes"]["steps"] if step.get("id") == "select")
         self.assertEqual(select["env"]["RAWLAB_LOCAL_RUNNERS"], "${{ vars.RAWLAB_LOCAL_RUNNERS }}")
         self.assertEqual(self.text.count("vars.RAWLAB_LOCAL_RUNNERS"), 1)
@@ -916,12 +896,10 @@ class WorkflowContractTests(unittest.TestCase):
             for step in self.workflow["jobs"][name]["steps"]:
                 with self.subTest(job=name, step=step.get("name") or step.get("uses")):
                     if step.get("uses", "").startswith("actions/setup-python@"):
-                        # Local runners take Python 3.12 from the runner's PATH (launcher runner_path).
                         self.assertEqual(_strip_expr(step["if"]), "runner.environment == 'github-hosted'")
                     run = step.get("run", "")
                     if "brew install" not in run:
                         continue
-                    # brew runs only in the hosted branch; the CI user does not own Homebrew.
                     self.assertEqual(step["env"]["CI_RUNNER_ENVIRONMENT"], "${{ runner.environment }}")
                     lines = run.splitlines()
                     guard = next(i for i, line in enumerate(lines) if '"$CI_RUNNER_ENVIRONMENT" == self-hosted' in line)
@@ -932,7 +910,6 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_ios_takes_xcode_from_the_runner_env_locally_and_pins_it_hosted(self):
         job = self.workflow["jobs"]["ios"]
-        # A job-level DEVELOPER_DIR would override the CI Xcode a local runner sets in its .env.
         self.assertNotIn("DEVELOPER_DIR", job.get("env", {}))
         steps = job["steps"]
         self.assertTrue(steps[0]["uses"].startswith("actions/checkout@"))
@@ -975,7 +952,6 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(_eval_gha_template(prefix, hosted), "rawlab-x3f-rust-v1-Windows-1.99.1-")
             self.assertEqual(_eval_gha_template(prefix, local), "rawlab-x3f-rust-v1-Windows-local-1.99.1-")
 
-    # Caches whose contents are checked when they are used, so hosted and local runs may share them.
     VERIFIED_CACHES = {
         "rawlab-assets-v1-": "scripts/assets/prepare.py checks every asset's SHA-256",
         "rawlab-source-archives-v1-": "build-env.sh and download-archive.cmake check every archive's SHA-256",
@@ -985,8 +961,6 @@ class WorkflowContractTests(unittest.TestCase):
     }
 
     def test_every_cache_of_a_locally_routable_job_is_separated_or_verified(self):
-        # Review L1: unverified caches (Cargo registry, pip wheels, SwiftPM, Rust builds) written by
-        # a local runner must never be restored by a hosted run, and the other way round.
         seen = 0
         routable = sorted(name for name, job in self.workflow["jobs"].items() if "${{" in str(job.get("runs-on")))
         self.assertEqual(routable, ["ios", "macos", "windows", "windows-batch-selection"])
@@ -1173,8 +1147,6 @@ class WorkflowContractTests(unittest.TestCase):
         pr_cfg = self.workflow["on"]["pull_request"]
         self.assertIn("edited", pr_cfg["types"])
 
-        # Title/body edits run the selection job, which reuses the head's automatic result
-        # under its own name instead of selecting checks (see affected_platforms.edit_reference).
         self.assertNotIn("if", self.workflow["jobs"]["changes"])
         changes_name = _strip_expr(self.workflow["jobs"]["changes"]["name"])
         self.assertEqual(self.workflow["jobs"]["changes"]["outputs"]["reference"], "${{ steps.select.outputs.reference }}")
@@ -1231,8 +1203,6 @@ class WorkflowContractTests(unittest.TestCase):
         for ctx in (base_edit_ctx, sync_ctx, push_ctx, dispatch_ctx):
             self.assertEqual(_eval_gha_expr(changes_name, ctx), SELECT_JOB)
 
-        # With the selection a title/body edit writes (test_affected_platforms.EditSelectionOutputTests),
-        # every check job stays skipped; only the aggregate result runs.
         edit_outputs = {**{platform: "false" for platform in PLATFORMS}, "contracts": "false",
                         "mode": "edit", "checks": "models", "draft": "false", "reference": "success"}
         edit_needs = {"_cancelled": False, "needs": {"changes": {"result": "success", "outputs": edit_outputs}}}
@@ -1274,8 +1244,6 @@ class WorkflowContractTests(unittest.TestCase):
     def test_only_ready_internal_pull_request_selections_publish_their_tested_tree(self):
         jobs = self.workflow["jobs"]
         job = jobs[TESTED_TREE_JOB]
-        # The record upload is never routed: it stays on a pinned hosted label even when this run's
-        # platform jobs ran on local runners, so the dispatcher never sees a request from it.
         self.assertEqual(job["runs-on"], "ubuntu-24.04")
         self.assertNotIn(TESTED_TREE_JOB, SELECTOR_RUNS_ON)
         self.assertEqual(_needs_set(job), {"changes"})
@@ -1321,11 +1289,9 @@ class WorkflowContractTests(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertEqual(_gha_truthy(_eval_gha_expr(_strip_expr(job["if"]), needs)), name == "contracts")
         self.assertTrue(_gha_truthy(_eval_gha_expr(_strip_expr(jobs["result"]["if"]), needs)))
-        # verify reads the reference and tree from the selection outputs and the event from the runner.
         self.assertEqual(jobs["changes"]["outputs"]["reference"], "${{ steps.select.outputs.reference }}")
         verify = next(step for step in jobs["result"]["steps"] if "affected_platforms.py verify" in step.get("run", ""))
         self.assertNotIn("GITHUB_EVENT_NAME", verify.get("env", {}))
-        # The push-side lookup lists artifacts and reads runs with the selection job's read-only token.
         select = next(step for step in jobs["changes"]["steps"] if step.get("id") == "select")
         self.assertEqual(select["env"]["GITHUB_TOKEN"], "${{ github.token }}")
         self.assertEqual(jobs["changes"]["permissions"], {"contents": "read", "actions": "read"})
@@ -1334,7 +1300,6 @@ class WorkflowContractTests(unittest.TestCase):
         import native_cache
         import affected_platforms
 
-        # native_cache keys hash its inputs, each platform job of this workflow and the macOS matrix.
         required = {".github/workflows/ci.yml", "scripts/ci/affected_platforms.py", *native_cache.COMMON_INPUTS,
                     *(pattern for patterns in native_cache.PLATFORM_INPUTS.values() for pattern in patterns)}
         self.assertIs(native_cache.macos_matrix, affected_platforms.macos_matrix)
@@ -1357,8 +1322,6 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(sorted(required - set(CACHE_KEY_INPUTS)), [])
 
     def test_windows_ci_drops_legacy_self_hosted_and_batch_selection_builds_tests(self):
-        # "self-hosted" appears only in runner-environment branches, never as a runs-on label, and no
-        # machine path is baked in: a local runner's CI root comes from its own .env.
         mentions = len(re.findall(r"self-hosted", self.text))
         branches = sum(self.text.count(branch) for branch in SELF_HOSTED_BRANCHES)
         self.assertEqual(mentions, branches, "self-hosted outside a runner-environment branch")
@@ -1569,7 +1532,6 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("restore-keys", by_id["native-cache"]["with"])
         self.assertNotIn("restore-keys", by_id["x3f-rust-cache"]["with"])
 
-        # Local runners skip remote actions/cache and store native + x3f-rust caches per slot under RAWLAB_CI_ROOT.
         local_restores = {s.get("id"): s for s in steps if s.get("id") in ("native-local", "x3f-rust-local")}
         self.assertEqual(set(local_restores), {"native-local", "x3f-rust-local"})
         local_saves = [s for s in steps if "local_windows_cache.py save" in s.get("run", "")]
@@ -1663,14 +1625,11 @@ class WorkflowContractTests(unittest.TestCase):
                 restores = [s for s in steps if s.get("id") == "swiftpm-cache"]
                 self.assertEqual(len(restores), 1)
                 restore = restores[0]
-                # Hosted keys are unchanged; local runners get their own keys, never a per-run label
-                # (one cache per run) nor a hosted cache built with another Xcode and workspace path.
                 prefix = restore["with"]["restore-keys"].strip()
                 self.assertTrue(restore["with"]["key"].startswith(prefix))
                 self.assertEqual(_eval_gha_template(prefix, hosted), hosted_prefix)
                 self.assertEqual(_eval_gha_template(prefix, local), local_prefix)
                 self.assertFalse(local_prefix.startswith(hosted_prefix) or hosted_prefix.startswith(local_prefix))
-                # SwiftPM build directories hold absolute workspace paths: each slot keeps its own.
                 other_prefix = _eval_gha_template(prefix, other_slot)
                 self.assertFalse(other_prefix.startswith(local_prefix) or local_prefix.startswith(other_prefix))
                 saves = [s for s in steps if str(s.get("uses", "")).startswith("actions/cache/save@")
@@ -1678,14 +1637,12 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertEqual([s["with"]["key"] for s in saves], [restore["with"]["key"]])
                 self.assertEqual(saves[0]["with"]["path"], restore["with"]["path"])
                 self.assertEqual(restore["with"]["path"], ".cache/ci/swiftpm")
-                # Go-live: local runners keep the folder in their slot cache under the same key (a key
-                # change starts a new folder) instead of the GitHub cache service.
                 local_steps = [s for s in steps if s.get("id") == "swiftpm-local"]
                 self.assertEqual(len(local_steps), 1)
                 local_step = local_steps[0]
                 self.assertEqual(local_step["env"], {"SWIFTPM_KEY": restore["with"]["key"]})
                 self.assertEqual(local_step["run"], 'bash scripts/ci/local-swiftpm-cache.sh "$SWIFTPM_KEY"')
-                self.assertNotIn("continue-on-error", local_step)  # no RAWLAB_LOCAL_CACHE fails the job
+                self.assertNotIn("continue-on-error", local_step)
                 condition = _strip_expr(restore["if"])
                 self.assertTrue(condition.startswith("runner.environment == 'github-hosted' && ("), condition)
                 self.assertEqual(_strip_expr(local_step["if"]), condition.replace("github-hosted", "self-hosted", 1))
@@ -1698,12 +1655,10 @@ class WorkflowContractTests(unittest.TestCase):
                     value = step["env"]["RAWLAB_CI_SWIFTPM_CACHE"]
                     self.assertEqual(value, "${{ steps.swiftpm-local.outputs.path || '.cache/ci/swiftpm' }}")
                     self.assertLess(steps.index(local_step), steps.index(step))
-                    # Hosted: the local step is skipped and the folder is the one actions/cache restores.
                     self.assertEqual(_eval_gha_template(value, {"steps": {"swiftpm-local": {"outputs": {}}}}),
                                      restore["with"]["path"])
                     self.assertEqual(_eval_gha_template(value, {"steps": {"swiftpm-local": {"outputs": {
                         "path": "/Volumes/RawLabCI/cache/slot1/swiftpm/k"}}}}), "/Volumes/RawLabCI/cache/slot1/swiftpm/k")
-                    # Nothing hard-codes the workspace folder past the variable.
                     self.assertNotIn(".cache/ci/swiftpm", step.get("run", ""))
                 self.assertLess(steps.index(local_step), steps.index(restore))
                 self.assertLess(steps.index(restore), steps.index(model_steps[0]))
@@ -1714,11 +1669,9 @@ class WorkflowContractTests(unittest.TestCase):
         build = next(s for s in steps if "build-framework.sh" in s.get("run", ""))
         self.assertLess(steps.index(models), steps.index(build))
         self.assertEqual(build["env"]["RAWLAB_CI_SWIFTPM_CACHE"], models["env"]["RAWLAB_CI_SWIFTPM_CACHE"])
-        # apple-models.sh 把 RAWLAB_SWIFTPM_CACHE 设为 <RAWLAB_CI_SWIFTPM_CACHE>/deps 后预热模拟器的 SwiftPM 构建。
         self.assertIn('export RAWLAB_SWIFTPM_CACHE="$_ci_swiftpm_cache/deps"', APPLE_MODELS.read_text(encoding="utf-8"))
         run_lines = [line.strip() for line in build["run"].splitlines()]
         index = next(i for i, line in enumerate(run_lines) if "look-import.sh" in line)
-        # The folder is relative on hosted runners and absolute in a local slot cache.
         look_import = run_lines[index - 2:index + 1]
         self.assertEqual(look_import,
                          ['swiftpm_cache="$RAWLAB_CI_SWIFTPM_CACHE"',
@@ -1726,9 +1679,6 @@ class WorkflowContractTests(unittest.TestCase):
                           'env RAWLAB_SWIFTPM_CACHE="$swiftpm_cache/deps" bash RawLab/tests/editing/look-import.sh'])
         self.assertIn('rawlabnative_flags link "$OUT/swiftpm" iphonesimulator 0 all',
                       (ROOT / "RawLab/tests/editing/look-import.sh").read_text(encoding="utf-8"))
-        # 实际执行：models 预热（rawlabkit_flags）与 look-import（rawlabnative_flags，按工作流这一行的环境）
-        # 必须落到同一个 SwiftPM 构建目录，增量构建才能复用。
-        # swift 由 `env -u SDKROOT swift ...` 调用，必须是 PATH 上的可执行桩，不能用 shell 函数。
         swift_stub = textwrap.dedent("""\
             #!/bin/bash
             previous="" scratch=""
@@ -1746,7 +1696,6 @@ class WorkflowContractTests(unittest.TestCase):
                 echo "$scratch" >> "$CALLS"
             fi
             """)
-        # The models step as apple-models.sh does it: a relative folder is under the checkout.
         script = textwrap.dedent("""\
             source "$ROOT/scripts/ci/swiftpm-rawlabkit.sh"
             (
@@ -1895,7 +1844,6 @@ class WorkflowContractTests(unittest.TestCase):
         def run(directory, cache, run_key=key):
             output = Path(directory, "github-output")
             output.write_text("")
-            # Only what the script needs: nothing from the GitHub or runner environment of this process.
             env = {"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": str(output)}
             if cache is not None:
                 env["RAWLAB_LOCAL_CACHE"] = cache
@@ -1911,10 +1859,8 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(output, f"path={folder}\n")
             self.assertTrue(folder.is_dir())
             (folder / "deps").mkdir()
-            # The same key again reuses the folder and what it holds.
             self.assertEqual(run(directory, str(cache))[1], f"path={folder}\n")
             self.assertTrue((folder / "deps").is_dir())
-            # Older keys go, except the most recently used other one.
             siblings = []
             for age, name in ((300, "rawlab-swiftpm-v1-macos-local-old"), (200, "rawlab-swiftpm-v1-macos-local-older"),
                               (100, "rawlab-swiftpm-v1-macos-local-previous")):
@@ -1929,7 +1875,6 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(output, f"path={new_folder}\n")
             self.assertEqual(sorted(path.name for path in (cache / "swiftpm").iterdir()),
                              sorted([new_folder.name, folder.name]))
-            # No usable RAWLAB_LOCAL_CACHE: the job fails instead of building in the checkout.
             for case, value in (("unset", None), ("relative", "cache/slot1"), ("missing", str(Path(directory, "none")))):
                 with self.subTest(case=case):
                     result, output = run(directory, value)
@@ -1940,8 +1885,6 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertFalse(Path(directory, "none").exists())
 
     def test_workflows_pass_actionlint(self):
-        # Contracts runs the pinned actionlint and exports it as RAWLAB_ACTIONLINT; locally use the one
-        # on PATH (`brew install actionlint`) so workflow mistakes surface before a push.
         pinned = re.search(r"actionlint/releases/download/v([0-9.]+)/", self.text).group(1)
         binary = os.environ.get("RAWLAB_ACTIONLINT") or shutil.which("actionlint")
         if not binary:
@@ -1955,7 +1898,6 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, f"actionlint {version}:\n{result.stdout}{result.stderr}")
 
     def test_mac_suite_selection_runs_each_suite_once_per_architecture(self):
-        # Execute the workflow's own in_suite() so the matrix rows and the shell gate cannot drift.
         mac_build = next(s for s in self.workflow["jobs"]["macos"]["steps"] if "RawLabMac/build.sh" in s.get("run", ""))
         match = re.search(r"^ *in_suite\(\) \{(?:[^\n]*\}$|\n.*?^ *\}$)", mac_build["run"], re.S | re.M)
         self.assertIsNotNone(match, "in_suite() must stay a standalone shell function")
@@ -1978,7 +1920,6 @@ class WorkflowContractTests(unittest.TestCase):
                          "the cold full gate must build x86_64 once")
 
     def test_native_and_full_gates_run_ctest_exactly_once_per_architecture(self):
-        # Execute the workflow's build step for every row, so a CTest row and its app row cannot both run CTest.
         for checks in ("native", "full"):
             for arch in ("arm64", "x86_64"):
                 with self.subTest(checks=checks, arch=arch):
@@ -2027,7 +1968,6 @@ class WorkflowContractTests(unittest.TestCase):
         for step in (models, swiftpm):
             self.assertTrue(self._runs(step, self._models_ctx(arm)))
             self.assertFalse(self._runs(step, self._models_ctx(ctest)), "the ctest row runs no models and no SwiftPM")
-        # A local runner takes the same rows from its slot cache instead.
         local = next(step for step in steps if step.get("id") == "swiftpm-local")
         for step in (models, local):
             self.assertTrue(self._runs(step, self._models_ctx(arm, environment="self-hosted")))
@@ -2061,8 +2001,6 @@ class WorkflowContractTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("bash") and os.name != "nt", "POSIX bash")
     def test_local_mac_builds_log_host_memory_and_hosted_builds_do_not(self):
-        # Phase 2: up to three slots share the Mac mini's 16 GB; the log lets the local job count be
-        # tuned from real runs. The sampler belongs to the step and stops with it.
         step = next(s for s in self.workflow["jobs"]["macos"]["steps"] if "RawLabMac/build.sh" in s.get("run", ""))
         self.assertEqual(step["env"]["CI_RUNNER_ENVIRONMENT"], "${{ runner.environment }}")
         for environment in ("self-hosted", "github-hosted"):
@@ -2075,7 +2013,6 @@ class WorkflowContractTests(unittest.TestCase):
                     if environment == "github-hosted":
                         self.assertEqual([c for c in calls if c.startswith("vm_stat")], [])
                         self.assertNotIn("build/ci/macos-vmstat.log", files)
-        # The sampler block alone, waited for so the check does not race the background start.
         block = re.search(r'\n( *if \[\[ "\$CI_RUNNER_ENVIRONMENT" == self-hosted \]\]; then\n(?:.*\n)*? *vm_stat 20 .*\n(?:.*\n)*? *fi\n)',
                           step["run"]).group(1)
         self.assertLess(step["run"].index(block), step["run"].index("git rev-parse HEAD"), "sampling starts before the build")
@@ -2135,7 +2072,6 @@ class WorkflowContractTests(unittest.TestCase):
         inventory = next(i for i, c in enumerate(calls) if "check_ctest_inventory.py" in c)
         self.assertIn("--ci-label ci_macos_arm64", calls[inventory])
         self.assertLess(inventory, calls.index(ctests[0]))
-        # Existing native rows keep the app build and run core CTest exactly once.
         for suite, arch in (("all", "arm64"), ("core", "x86_64"), ("intel", "x86_64")):
             with self.subTest(suite=suite):
                 native = self._run_mac_build(suite, "true", arch)
@@ -2171,7 +2107,7 @@ class WorkflowContractTests(unittest.TestCase):
             build = next(i for i, step in enumerate(steps) if marker in step.get("run", ""))
             prep = names.index("Prepare X3F Rust renderer toolchain")
             caches = [("cargo-cache", "Save Cargo registry and git cache")]
-            if job_name != "windows":  # Windows keeps its dep-archives cache keyed by native_cache.py
+            if job_name != "windows":
                 caches.append(("source-archives-cache", "Save dependency source archives"))
             for cache_id, save_name in caches:
                 with self.subTest(job=job_name, cache=cache_id):
@@ -2249,7 +2185,6 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_macos_hosted_ci_excludes_coreml_hw_ai_gate_with_visible_notice(self):
         mac_steps = self.workflow["jobs"]["macos"]["steps"]
-        # Neither native nor full executes the hardware gate script on hosted macOS runners.
         for step in mac_steps:
             run_text = _non_comment_text(step.get("run", ""))
             self.assertNotRegex(
@@ -2258,13 +2193,11 @@ class WorkflowContractTests(unittest.TestCase):
                 f"hosted macOS step must not execute dualdn-api-package.sh: {step.get('name')}",
             )
 
-        # In macOS arm64 full, check_ctest_inventory.py itself requires AI+package and writes the notice dynamically.
         mac_build = next(s for s in mac_steps if "RawLabMac/build.sh" in s.get("run", ""))
         self.assertEqual(
             _strip_expr(mac_build["env"]["RAWLAB_CI_CHECKS"]),
             "needs.changes.outputs.checks",
         )
-        # The full gate runs arm64 CTest in its own "ctest" row; the app row runs no CTest or inventory.
         full_app_calls = self._run_mac_build("all", "true", "arm64", checks="full")
         self.assertEqual([c for c in full_app_calls if c.startswith("ctest ") or "check_ctest_inventory.py" in c], [])
         full_arm_calls = self._run_mac_build("ctest", "true", "arm64", checks="full")
@@ -2288,7 +2221,6 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertNotIn("--ai-enabled", inv)
                 self.assertNotIn("--ai-package-enabled", inv)
 
-        # The static notice step runs ONLY for hosted macOS arm64 native (full's notice is dynamic from inventory).
         notice_steps = [
             step for step in mac_steps
             if "NOT APPLICABLE ON HOSTED MACOS" in step.get("run", "")
@@ -2320,7 +2252,6 @@ class WorkflowContractTests(unittest.TestCase):
             }
             self.assertFalse(_gha_truthy(_eval_gha_expr(expr, ctx)), (checks, arch))
 
-        # Execute the native notice step body and confirm accurate native wording in log + GITHUB_STEP_SUMMARY.
         with tempfile.TemporaryDirectory() as tmp:
             summary = Path(tmp) / "summary.md"
             res = subprocess.run(
@@ -2380,7 +2311,6 @@ class WorkflowContractTests(unittest.TestCase):
         script_text = script.read_text(encoding="utf-8")
         self.assertIn('PATH="$PATH:/usr/sbin"', script_text)
         self.assertNotIn("|| echo 0", script_text)
-        # 门禁脚本里不留可替换虚拟机判断的测试专用变量。
         self.assertNotIn("RAWLAB_HARDWARE_GATE", script_text)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -2427,7 +2357,6 @@ class WorkflowContractTests(unittest.TestCase):
                         "PASS Saving-phase cancellation publishes no final AI cache\\n"
                     )
                 elif ctest_mode == "skipped_native":
-                    # Match real CTest --output-junit: SKIP_RETURN_CODE=77 emits status="notrun" with <skipped/>.
                     junit_body = (
                         '<testsuite name="ctest">'
                         '<testcase name="ai_session_memory" status="run"/>'
@@ -2510,17 +2439,14 @@ class WorkflowContractTests(unittest.TestCase):
                     text=True,
                 )
 
-            # 1. Refuses non-arm64 host.
             res_x86 = run_gate("x86_64", "0", "pass")
             self.assertNotEqual(res_x86.returncode, 0)
             self.assertIn("arm64", res_x86.stderr)
 
-            # 2. Refuses ambient RAWLAB_ARCH=x86_64 even on arm64 host.
             res_ambient_arch = run_gate("arm64", "0", "pass", extra_env={"RAWLAB_ARCH": "x86_64"})
             self.assertNotEqual(res_ambient_arch.returncode, 0)
             self.assertIn("RAWLAB_ARCH=arm64", res_ambient_arch.stderr)
 
-            # 3. Refuses virtualized macOS VM (kern.hv_vmm_present=1) and sysctl failures/empty output (fail closed).
             res_vm = run_gate("arm64", "1", "pass")
             self.assertNotEqual(res_vm.returncode, 0)
             self.assertIn("kern.hv_vmm_present=0", res_vm.stderr)
@@ -2529,27 +2455,22 @@ class WorkflowContractTests(unittest.TestCase):
             res_sysctl_empty = run_gate("arm64", "", "pass")
             self.assertNotEqual(res_sysctl_empty.returncode, 0)
 
-            # 4. Refuses realistic skipped dualdn_native (status="notrun" + <skipped/>) and reports "skipped".
             res_skip = run_gate("arm64", "0", "skipped_native")
             self.assertNotEqual(res_skip.returncode, 0)
             self.assertIn("skipped", res_skip.stderr)
 
-            # 5. Refuses non-GPU dualdn_api path ("hardware inference NOT REACHED").
             res_nogpu = run_gate("arm64", "0", "no_gpu_api")
             self.assertNotEqual(res_nogpu.returncode, 0)
             self.assertIn("hardware inference NOT REACHED", res_nogpu.stderr)
 
-            # 6. Refuses ai_session_memory without hardware GPU Bayer RGB cache-miss marker.
             res_nogpu_mem = run_gate("arm64", "0", "no_gpu_memory")
             self.assertNotEqual(res_nogpu_mem.returncode, 0)
             self.assertIn("ai_session_memory", res_nogpu_mem.stderr)
 
-            # 7. Refuses partial test execution (missing any of the three).
             res_missing = run_gate("arm64", "0", "missing_one")
             self.assertNotEqual(res_missing.returncode, 0)
             self.assertIn("missing=", res_missing.stderr)
 
-            # 8. Passes on bare-metal Apple Silicon, enforces --parallel 1, and builds/selects exact three.
             res_ok = run_gate("arm64", "0", "pass", extra_env={"CTEST_PARALLEL_LEVEL": "8"})
             self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
             self.assertIn("PASS: Apple Silicon Core ML hardware gate (3/3:", res_ok.stdout)
@@ -2685,7 +2606,6 @@ class WorkflowContractTests(unittest.TestCase):
                 if job_name == "macos":
                     self.assertIn("hashFiles('RawLabMac/scripts/prepare-sparkle.sh')", cfg_step.get("env", {}).get("SPARKLE_KEY", ""))
 
-                # Behaviorally execute Configure Apple local cache paths under POSIX bash 3.2.
                 if shutil.which("bash") and os.name != "nt":
                     with tempfile.TemporaryDirectory() as tmp:
                         root = Path(tmp)
@@ -2698,7 +2618,6 @@ class WorkflowContractTests(unittest.TestCase):
                         base_env = {"PATH": "/usr/bin:/bin", "GITHUB_ENV": str(gh_env)}
                         if job_name == "macos":
                             base_env["SPARKLE_KEY"] = "deadbeef1234"
-                        # Valid path with trailing slash succeeds and populates all expected env vars.
                         res_ok = subprocess.run(
                             ["bash", "-eo", "pipefail", "-c", cfg_step["run"]],
                             env={**base_env, "RAWLAB_LOCAL_CACHE": str(slot_dir) + "/"},
@@ -2715,7 +2634,6 @@ class WorkflowContractTests(unittest.TestCase):
                             self.assertEqual(exported["RAWLAB_SOURCE_CACHE"], str(slot_dir / "macos-sources"))
                             self.assertEqual(exported["RAWLAB_SPARKLE_CACHE"], str(slot_dir / "sparkle/deadbeef1234"))
                             self.assertEqual(exported["RAWLAB_AI_SHARED_CACHE"], str(slot_dir / "ai"))
-                        # Unset, root "/", relative, missing, symlink, and trailing-slash symlink must fail closed.
                         for bad_val in (None, "/", "rel/cache", str(root / "missing"), str(link_dir), str(link_dir) + "/"):
                             bad_env = dict(base_env)
                             if bad_val is not None:
@@ -2727,7 +2645,6 @@ class WorkflowContractTests(unittest.TestCase):
                             self.assertNotEqual(res_bad.returncode, 0, f"{job_name}: accepted bad RAWLAB_LOCAL_CACHE={bad_val!r}")
                             self.assertIn("::error::", res_bad.stdout + res_bad.stderr)
 
-                # Every remote actions/cache restore and save step must skip self-hosted Apple runners.
                 for step in steps:
                     uses = step.get("uses", "")
                     if uses.startswith(("actions/cache/restore@", "actions/cache/save@")):
@@ -2767,7 +2684,6 @@ class WorkflowContractTests(unittest.TestCase):
                 stamp_idx, stamp_step = stamp_steps[0]
                 self.assertGreater(stamp_idx, build_idx)
 
-                # Verify restore, save, and stamp share exact bucket, warm-dir, warm-scope, sentinel, and X3F_KEY.
                 self.assertIn(f"--bucket {expected_bucket}", native_local["run"])
                 self.assertIn(f"--bucket {expected_bucket}", local_save["run"])
                 self.assertIn(f"--bucket {expected_bucket}", stamp_step["run"])

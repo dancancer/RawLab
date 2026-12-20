@@ -61,13 +61,11 @@ final class CanonicalEditRecipeV22Tests: XCTestCase {
         XCTAssertNil(healEdits["local_masks"])
         XCTAssertNotNil(healEdits["spot_heal"])
 
-        // Clearing back to empty drops schema_version back down <= 20
         withMask.localMaskSettings = LocalMaskStackSettings()
         XCTAssertEqual(try parseSchemaVersion(withMask.canonicalParamsJSON(isRaster: false)), 20)
     }
 
     func testEditsJSONRoundTripPreservesLocalMasksSpotHealAndUnknownFields() throws {
-        // iOS EditPersistence edits.json round-trip
         let iosStore = try EditPersistence(directory: tempDir)
         let id = PhotoIdentity(resourceIdentifier: "asset-v22", contentIdentifier: "content-v22")
 
@@ -83,7 +81,6 @@ final class CanonicalEditRecipeV22Tests: XCTestCase {
         XCTAssertEqual(saved.state?.settings.localMaskSettings, initial.localMaskSettings)
         XCTAssertEqual(saved.state?.settings.spotHealSettings, initial.spotHealSettings)
 
-        // Inject unknown keys inside the edits.json record (state + settings) to simulate future/orthogonal slices
         let editsURL = tempDir.appendingPathComponent("edits.json")
         let rawEnvelope = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: editsURL)) as? [String: Any])
         var records = try XCTUnwrap(rawEnvelope["records"] as? [String: [String: Any]])
@@ -98,7 +95,6 @@ final class CanonicalEditRecipeV22Tests: XCTestCase {
         let mutatedData = try JSONSerialization.data(withJSONObject: mutatedEnvelope, options: [.sortedKeys])
         try mutatedData.write(to: editsURL, options: .atomic)
 
-        // Update orthogonal field (exposure) and save again
         var updated = initial
         updated.exposure = 1.25
         _ = try iosStore.saveState(identity: id, state: PhotoEditState(settings: updated))
@@ -115,7 +111,6 @@ final class CanonicalEditRecipeV22Tests: XCTestCase {
         XCTAssertEqual(reloaded.state?.settings.localMaskSettings, initial.localMaskSettings)
         XCTAssertEqual(reloaded.state?.settings.spotHealSettings, initial.spotHealSettings)
 
-        // Mac MacEditPersistence edits.json round-trip + unknown field preservation
         let photoURL = tempDir.appendingPathComponent("sample.ARW")
         try Data("raw".utf8).write(to: photoURL)
         let macDir = tempDir.appendingPathComponent("mac-store", isDirectory: true)
@@ -154,7 +149,6 @@ final class CanonicalEditRecipeV22Tests: XCTestCase {
     }
 
     func testEditsPersistenceDropsStaleSchemaVersion22WhenMasksAndHealClearedWhilePreservingFutureKeys() throws {
-        // iOS EditPersistence: clearing localMasks/spotHeal drops stale "schemaVersion": 22 while preserving "futureV23Key"
         let iosStore = try EditPersistence(directory: tempDir)
         let id = PhotoIdentity(resourceIdentifier: "asset-schema22", contentIdentifier: "content-schema22")
         var settings = Adjustments()
@@ -186,7 +180,6 @@ final class CanonicalEditRecipeV22Tests: XCTestCase {
         XCTAssertNil(afterIOSSettings["spotHeal"])
         XCTAssertEqual(afterIOSSettings["futureV23Key"] as? String, "keep-v23")
 
-        // Mac MacEditPersistence: same stale "schemaVersion": 22 drop + unknown key preservation
         let photoURL = tempDir.appendingPathComponent("schema22.ARW")
         try Data("raw".utf8).write(to: photoURL)
         let macDir = tempDir.appendingPathComponent("mac-schema22", isDirectory: true)

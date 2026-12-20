@@ -31,9 +31,6 @@ ROUTED_BACKENDS = (
     "RawLabWindows/Rendering/HDR/Native.cpp",
 )
 
-# Any reference to a D3D11 allocation method counts, not only "->Create...(" on one line: the method name
-# may be split from its "(" by a newline, called through a member pointer, or be a newer interface's
-# CreateTexture2D1/CreateTexture3D1.
 DIRECT_CREATE_RE = re.compile(r"(?<![A-Za-z0-9_])Create(?:Buffer|Texture[123]D1?)\b")
 _IDENT = re.compile(r"[A-Za-z0-9_]")
 
@@ -126,7 +123,6 @@ class D3D11VramAllocatorTests(unittest.TestCase):
             self.assertRegex(text, r"\bd3d11Create(?:Buffer|Texture2D)\(", rel)
 
     def test_exemptions_still_exist(self) -> None:
-        # A stale exemption would silently widen the contract once the file is routed or moved.
         for rel in NOT_YET_ROUTED:
             text = (ROOT / rel).read_text(encoding="utf-8")
             self.assertTrue(direct_allocations(rel, text), f"{rel} no longer allocates directly; drop the exemption")
@@ -137,13 +133,10 @@ class D3D11VramAllocatorTests(unittest.TestCase):
             "dev->CreateTexture2D(&desc, nullptr, &tex)",
             "device.Get()->CreateTexture3D (&d, &init, &t);",
             "ctx.device->CreateBuffer(&desc, nullptr, &cb);",
-            # Newer device interfaces.
             "device3->CreateTexture2D1(&desc1, nullptr, &tex);",
             "device3->CreateTexture3D1(&desc1, nullptr, &vol);",
-            # The call split across lines.
             "checked(device->CreateBuffer\n    (&desc, nullptr, &buffer));",
             "checked(device->\n    CreateTexture2D(&desc, nullptr, &tex));",
-            # A // inside a string literal does not start a comment.
             'log("see http://example"); device->CreateBuffer(&desc, nullptr, &buffer);',
             "const char* hlsl = R\"(// shader)\"; device->CreateBuffer(&desc, nullptr, &buffer);",
             "/* sized below */ device->CreateTexture2D(&desc, nullptr, &tex);",

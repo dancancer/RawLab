@@ -1,6 +1,4 @@
 #!/bin/bash
-# Shared Apple host SDK and deployment target helpers for macOS and iOS test harnesses.
-# Avoids cross-client sourcing of macOS dependency setup in RawLabMac/build-env.sh.
 
 rawlab_apple_host_env() {
     ARCH="${RAWLAB_ARCH:-$(uname -m)}"

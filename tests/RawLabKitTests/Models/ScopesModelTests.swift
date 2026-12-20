@@ -14,7 +14,6 @@ final class ScopesModelTests: XCTestCase {
         prefs.move(kind: .rgbParade, before: .lumaWaveform)
         XCTAssertEqual(prefs.order, [.rgbParade, .lumaWaveform, .vectorscope])
 
-        // Boundary clamps cleanly
         prefs.move(.rgbParade, offset: -5)
         XCTAssertEqual(prefs.order, [.rgbParade, .lumaWaveform, .vectorscope])
     }

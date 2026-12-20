@@ -31,7 +31,6 @@ final class RUMPCConfigurationTests: XCTestCase {
             "RAWLAB_RUM_APP_ID": "test@123",
             "RAWLAB_RUM_CONFIG_ADDRESS": "https://proj-test.cn-shanghai.log.aliyuncs.com/rum/web/v2",
         ]
-        // 正式配置：写死在应用里，环境变量只能追加合成验证标记，不能改上报目标
         let production = try RUMPCConfiguration.production(environment: valid)
         XCTAssertEqual(production.environment, .production)
         XCTAssertEqual(production.appID, "chrtja4hrt@50261ae2de76a14", "production uses the macOS app")

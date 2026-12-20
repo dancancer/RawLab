@@ -114,7 +114,6 @@ class E2EConfig:
         self.reports_dir.mkdir(parents=True, exist_ok=True)
         self.work_dir.mkdir(parents=True, exist_ok=True)
 
-    # ---- Canonical sample & asset resolvers ----
 
     def sample_dsc06251_arw(self) -> Path:
         local = self.repo_root / "lutools/examples/DSC06251.ARW"

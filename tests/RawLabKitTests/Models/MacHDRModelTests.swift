@@ -322,7 +322,6 @@ final class MacHDRModelTests: XCTestCase {
             "HDR switch did not preserve the SDR effect"
         )
 
-        // Q5: HDR 显示映射（HDR 亮度上限 + SDR 底图曝光/对比度/饱和度）分组重置与单项重置，且不混入相机显影、不破坏既有重置全部语义
         XCTAssertEqual(
             EditorAdjustmentGroup.hdrRendition.tools,
             [.hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation],

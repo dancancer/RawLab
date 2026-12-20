@@ -2,10 +2,7 @@ import Foundation
 import XCTest
 @testable import RawLabKit
 
-// 处理 v4 与 RAW 细节优化（rawDetail）在共享 Swift 模型里的身份语义：新编辑默认 v4、只在关闭时落盘、
-// 版本切离 v4 时恢复开启、复位与中性帧保留，v1–v3 记录字节不变。
 final class ProcessingV4Tests: XCTestCase {
-    // 由改动前的编码器生成（WP1c-Mac 之前的 development 367f6c39f），v3 记录必须逐字节不变。
     private static let preChangeMacV3 = #"{"filmID":"builtin:provia.cube","settings":{"aiDenoiseEnabled":false,"contrast":19.999999999999996,"exposure":0.5,"exposureMode":"匹配内嵌预览","highlights":0,"masterRecipeSettingsVersion":3,"processing":{"family":"rawlab","quality":"standard","version":3},"rawNoiseReduction":0,"saturation":0,"shadows":0,"sharpening":0,"strength":1,"supportsRawNoiseReduction":false,"temperature":6500,"tint":0,"toneCurve":0,"whiteBalanceMode":"拍摄时设置","x3fMode":"normal-v1"}}"#
     private static let preChangeCanonicalV3 = #"{"filmID":"builtin:provia.cube","settings":{"aiDenoiseEnabled":false,"chromaNoiseReduction":0,"contrast":1.2,"exposure":0.5,"exposureMode":"preview","highlights":0,"masterRecipeSettingsVersion":3,"processing":{"family":"rawlab","quality":"standard","version":3},"rawNoiseReduction":0,"saturation":1,"settingsVersion":2,"shadows":0,"sharpening":0,"strength":1,"supportsRawNoiseReduction":false,"temperature":6500,"tint":0,"toneCurve":0,"waveletNoiseReduction":{"chroma":46,"coarse":50,"enabled":false,"luma":0,"preset":"detail"},"whiteBalanceMode":"camera","x3fMode":"normal-v1"}}"#
 
@@ -71,7 +68,6 @@ final class ProcessingV4Tests: XCTestCase {
         v3.contrast = 1.2
         XCTAssertEqual(try encode(v3, legacyV1: true), Self.preChangeMacV3)
         XCTAssertEqual(try encode(v3, legacyV1: false), Self.preChangeCanonicalV3)
-        // 旧记录（没有 rawDetail 键）读回后再保存，字节不变。
         XCTAssertEqual(try encode(try decode(Self.preChangeMacV3).settings, legacyV1: true), Self.preChangeMacV3)
         XCTAssertEqual(try encode(try decode(Self.preChangeCanonicalV3).settings, legacyV1: false),
                        Self.preChangeCanonicalV3)
@@ -101,7 +97,6 @@ final class ProcessingV4Tests: XCTestCase {
         XCTAssertEqual(settings.exposure, 0)
         XCTAssertFalse(settings.neutralSettings.rawDetail)
         XCTAssertFalse(settings.neutralGeometrySettings.rawDetail)
-        // RAW 细节是处理身份，不算“已编辑”。
         XCTAssertTrue(settings.isDefault)
     }
 

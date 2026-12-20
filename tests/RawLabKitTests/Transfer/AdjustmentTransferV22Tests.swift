@@ -56,7 +56,6 @@ final class AdjustmentTransferV22Tests: XCTestCase {
         let snapshot = PhotoEditState(settings: sourceSettings)
         let ctx = AdjustmentTransferContext(identifier: "src.ARW", isRaw: true)
 
-        // Masks-only custom copy (empty values dictionary) must NOT throw EmptyScope
         let masksOnly = try AdjustmentTransfer.capture(
             scope: .custom([], includeMasks: true, includeHeal: false),
             snapshot: snapshot,
@@ -76,7 +75,6 @@ final class AdjustmentTransferV22Tests: XCTestCase {
         XCTAssertNil(summary.spotHealItemCount)
         XCTAssertEqual(summary.localMasksText, "1 layer")
 
-        // Modified scope with default masks/heal omits them -> EmptyScope if nothing else modified
         let emptySnapshot = PhotoEditState(settings: Adjustments())
         XCTAssertThrowsError(try AdjustmentTransfer.capture(
             scope: .modified(includeMasks: true, includeHeal: true),
@@ -86,7 +84,6 @@ final class AdjustmentTransferV22Tests: XCTestCase {
             XCTAssertEqual(error as? AdjustmentTransferError, .emptyScope)
         }
 
-        // All scope with includeHeal explicitly checked on empty photo includes empty spot_heal
         let allWithEmptyHeal = try AdjustmentTransfer.capture(
             scope: .all(includeMasks: false, includeHeal: true),
             snapshot: emptySnapshot,
@@ -164,19 +161,16 @@ final class AdjustmentTransferV22Tests: XCTestCase {
         let outcomes = session.apply(prepared)
         XCTAssertEqual(outcomes.first?.status, SharedAdjustmentTransferStatus.applied)
 
-        // Local masks overwritten, spot heal left untouched because spot_heal was absent
         let afterPaste = try store.readState(for: targetID, isX3f: false)
         XCTAssertEqual(afterPaste.state?.settings.localMaskSettings, pastedMasks)
         XCTAssertEqual(afterPaste.state?.settings.spotHealSettings, initialHeal)
 
-        // Undo restores initial masks cleanly
         let undoOutcomes = session.undoPhoto(targetID)
         XCTAssertEqual(undoOutcomes.first?.status, SharedAdjustmentTransferStatus.applied)
         let afterUndo = try store.readState(for: targetID, isX3f: false)
         XCTAssertEqual(afterUndo.state?.settings.localMaskSettings, initialMasks)
         XCTAssertEqual(afterUndo.state?.settings.spotHealSettings, initialHeal)
 
-        // Redo reapplies pasted masks cleanly
         let redoOutcomes = session.redoPhoto(targetID)
         XCTAssertEqual(redoOutcomes.first?.status, SharedAdjustmentTransferStatus.applied)
         let afterRedo = try store.readState(for: targetID, isX3f: false)

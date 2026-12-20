@@ -1,5 +1,4 @@
 #!/bin/bash
-# Used by the native Apple harnesses that compile the product rendering adapters.
 HDR_SWIFT_SOURCES=(
     "$ROOT/Shared/RawLabAppleUI/HDRSource.swift"
     "$ROOT/Shared/RawLabAppleUI/HDRSourceCache.swift"

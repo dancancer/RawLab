@@ -35,9 +35,6 @@ def _run_apple_script_cached(
             os.environ["RAWLAB_SWIFTPM_CACHE"] = prev
 
 
-# ============================================================================
-# F18: Zero-Copy Display Pass-Through & Viewport/Crop Fixes (T1-F18-01 .. T1-F18-05)
-# ============================================================================
 
 
 @pytest.mark.tier1
@@ -231,9 +228,6 @@ def test_t1_f18_05(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> N
     assert vp.ok, f"viewport-preview.sh failed:\n{vp.stderr[-1500:]}"
 
 
-# ============================================================================
-# F19: 4-Platform 3-Stage Batch Export Pipeline (T1-F19-01 .. T1-F19-05)
-# ============================================================================
 
 
 @pytest.mark.tier1
@@ -309,13 +303,11 @@ def test_t1_f19_03(e2e_config, mac_probe, e2e_tmp, phase) -> None:
         shutil.copy2(src, pi)
         input_args.extend(["--input", str(pi)])
 
-    # True in-process serial baseline (1 warmup + 6 sequential 1-photo BatchExportModel runs)
     args_serial = ["--serial", "--warmup", "--out-dir", str(e2e_tmp / "out_serial"), "--work-dir", str(e2e_tmp / "w_serial"), "--format", "jpeg", *input_args]
     r_serial, d_serial = mac_probe.run("batch-export", args_serial, timeout=300.0)
     assert r_serial.ok and d_serial.get("ok"), d_serial
     assert d_serial.get("batch_succeeded_count") == 6
 
-    # Pipelined 6-photo BatchExportModel run (with matching 1-photo warmup)
     args6 = ["--warmup", "--out-dir", str(e2e_tmp / "out_6"), "--work-dir", str(e2e_tmp / "w_6"), "--format", "jpeg", *input_args]
     r6, d6 = mac_probe.run("batch-export", args6, timeout=300.0)
     assert r6.ok and d6.get("ok"), d6
@@ -381,7 +373,6 @@ def test_t1_f19_05(e2e_config, mac_probe, e2e_tmp, phase) -> None:
 
     p1 = in_1 / "single.arw"
     shutil.copy2(src, p1)
-    # Warmup run to exclude one-time process/filesystem cold-start noise from single-photo RSS baseline
     r1_warm, d1_warm = mac_probe.run(
         "batch-export",
         ["--input", str(p1), "--out-dir", str(e2e_tmp / "rss_out1_warm"), "--work-dir", str(e2e_tmp / "rss_w1_warm"), "--format", "jpeg"],
@@ -439,9 +430,6 @@ def test_t1_f19_05(e2e_config, mac_probe, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# F20: Client UI State Decomposition (WPF & Apple @Observable) (T1-F20-01 .. T1-F20-05)
-# ============================================================================
 
 
 @pytest.mark.tier1

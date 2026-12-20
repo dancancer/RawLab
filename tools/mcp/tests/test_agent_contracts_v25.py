@@ -106,7 +106,6 @@ class AgentContractsV25Tests(unittest.TestCase):
                     for fid in changes:
                         self.assertIn(fid, params)
 
-                    # Evaluate large-jump confirmation threshold
                     delta_ev = (
                         abs(float(changes["light.exposure"]))
                         if turn["mode"] == "diff" and "light.exposure" in changes
@@ -158,7 +157,6 @@ class AgentContractsV25Tests(unittest.TestCase):
                 if "clamped_or_scrubbed_fields" in exp:
                     self.assertEqual(sorted(set(clamped_fields)), sorted(exp["clamped_or_scrubbed_fields"]))
                 if "zero_write_preview_notify_delta" in exp:
-                    # Only apply_edits bumped notify_bumps; render_preview caused 0 bumps.
                     self.assertEqual(notify_bumps, 1)
 
     def test_agent_policy_single_source_freshness_and_no_drift(self) -> None:
@@ -186,8 +184,6 @@ class AgentContractsV25Tests(unittest.TestCase):
         self.assertEqual(darkroom_agent.CONVERGENCE_HIGHLIGHT_CLIP_PCT_GT, triggers["highlight_clip_pct_gt"])
         self.assertEqual(darkroom_agent.CONVERGENCE_OVERSAT_PCT_GT, triggers["oversat_pct_gt"])
 
-        # Prove darkroom_agent reads thresholds from bundled agent_policy.json rather than hardcoded literals.
-        # Execute into an isolated module so shared sys.modules["rawlab_mcp.darkroom_agent"] classes stay intact.
         with tempfile.TemporaryDirectory(prefix="rawlab-agent-policy-") as tmp:
             mutated = json.loads(json.dumps(policy))
             mutated["convergence_policy"]["triggers"]["highlight_clip_pct_gt"] = 3.25

@@ -20,7 +20,6 @@ final class AdjustmentFieldsSpecTests: XCTestCase {
         XCTAssertEqual(transferFields.count, 117)
         XCTAssertEqual(localFields.count, 3)
 
-        // Canonical order & complete AdjustmentTransferField coverage
         XCTAssertEqual(
             AdjustmentTransferField.allCases.map(\.rawValue),
             transferFields.compactMap { $0["field_id"] as? String }
@@ -75,7 +74,6 @@ final class AdjustmentFieldsSpecTests: XCTestCase {
             return try XCTUnwrap(m[platform] as? [String: Any])
         }
 
-        // macOS Adjustments runtime object assertions
         let mac = Adjustments()
         XCTAssertEqual(mac.strength, try XCTUnwrap((try model("looks.strength", platform: "macos")["default"] as? NSNumber)?.doubleValue))
         XCTAssertEqual(mac.exposure, try XCTUnwrap((try model("light.exposure", platform: "macos")["default"] as? NSNumber)?.doubleValue))
@@ -102,7 +100,6 @@ final class AdjustmentFieldsSpecTests: XCTestCase {
         XCTAssertEqual(mac.gradingSettings.blending, try XCTUnwrap((try model("color.grading.blending", platform: "macos")["default"] as? NSNumber)?.doubleValue))
         XCTAssertEqual(mac.gradingSettings.balance, try XCTUnwrap((try model("color.grading.balance", platform: "macos")["default"] as? NSNumber)?.doubleValue))
 
-        // iOS RawSettings runtime object assertions
         let ios = RawSettings.default
         XCTAssertEqual(ios.lutStrength, try XCTUnwrap((try model("looks.strength", platform: "ios")["default"] as? NSNumber)?.doubleValue))
         XCTAssertEqual(ios.exposure, try XCTUnwrap((try model("light.exposure", platform: "ios")["default"] as? NSNumber)?.doubleValue))
@@ -119,7 +116,6 @@ final class AdjustmentFieldsSpecTests: XCTestCase {
         XCTAssertEqual(try model("detail.denoise.raw_level", platform: "ios")["supported"] as? Bool, false)
         XCTAssertEqual(ios.displayChromaDenoise, try XCTUnwrap((try model("detail.denoise.chroma_mode", platform: "ios")["default"] as? NSNumber)?.intValue))
 
-        // Shared PhotoEffectsSettings runtime defaults & clamping against spec.model.macos / ios
         let effects = PhotoEffectsSettings()
         let effectBindings: [(PhotoEffectParameter, String)] = [
             (.vignetteAmount, "effects.vignette.amount"),
@@ -147,7 +143,6 @@ final class AdjustmentFieldsSpecTests: XCTestCase {
             XCTAssertEqual(probe.editingEffectValue(param), param.range.upperBound)
         }
 
-        // ToneControlsSettings & AtmosphereSettings runtime defaults & validation
         let tone = ToneControlsSettings()
         XCTAssertEqual(tone.blackPoint, try XCTUnwrap((try model("tone.black_point", platform: "macos")["default"] as? NSNumber)?.doubleValue))
         XCTAssertEqual(tone.whitePoint, try XCTUnwrap((try model("tone.white_point", platform: "macos")["default"] as? NSNumber)?.doubleValue))
@@ -183,7 +178,6 @@ final class AdjustmentFieldsSpecTests: XCTestCase {
         XCTAssertTrue(LensCorrectionSettings().isValid)
         XCTAssertFalse(LensCorrectionSettings(defringePurpleAmount: 21).isValid)
 
-        // GeometrySettings runtime defaults & validation
         let geometry = GeometrySettings()
         XCTAssertEqual(geometry.cropX, try XCTUnwrap((try model("geometry.crop.x", platform: "macos")["default"] as? NSNumber)?.doubleValue))
         XCTAssertEqual(geometry.cropY, try XCTUnwrap((try model("geometry.crop.y", platform: "macos")["default"] as? NSNumber)?.doubleValue))
@@ -199,7 +193,6 @@ final class AdjustmentFieldsSpecTests: XCTestCase {
         XCTAssertFalse(GeometrySettings(cropWidth: 0).isValid)
         XCTAssertFalse(GeometrySettings(quarterTurns: 4).isValid)
 
-        // ColorGradingSettings, ToneCurveSettings, RawDenoiseSettings, HDRSettings runtime checks
         let grading = ColorGradingSettings()
         XCTAssertTrue(grading.isValid)
         XCTAssertFalse(ColorGradingWheel(hue: 360, saturation: 0).isValid)
@@ -424,27 +417,22 @@ final class AdjustmentFieldsSpecTests: XCTestCase {
         let ctx = AdjustmentTransferContext(identifier: "analog-src.ARW", isRaw: true).withMacCapabilities()
         let srcState = PhotoEditState(settings: sourceSettings, filmID: "")
 
-        // Modified scope captures both Analog fields and omits untouched fields
         let payload = try AdjustmentTransfer.capture(scope: .modified, snapshot: srcState, context: ctx)
         XCTAssertEqual(payload.fields, [.opticalDiffusion, .filmEmulsion])
 
-        // JSON wire round-trip
         let data = try payload.encodeTransferJSONData()
         let decoded = try AdjustmentTransferPayload.decodeTransferJSON(data)
         XCTAssertEqual(decoded, payload)
 
-        // Paste onto neutral target transfers both objects identically
         let neutralTarget = PhotoEditState(settings: Adjustments(), filmID: "")
         let applied = try AdjustmentTransfer.prepare(payload: decoded, target: neutralTarget, context: ctx)
         XCTAssertEqual(applied.settings.opticalDiffusion, sourceSettings.opticalDiffusion)
         XCTAssertEqual(applied.settings.filmEmulsion, sourceSettings.filmEmulsion)
 
-        // Summary renders human-readable strings without raw JSON braces
         let summary = AdjustmentTransferSummary(payload: decoded, locale: Locale(identifier: "zh-Hans"), text: { $0 })
         XCTAssertEqual(summary.valueText(for: .opticalDiffusion, lookName: { _, _ in nil }), "Black Pro-Mist · Quarter · 125%")
         XCTAssertEqual(summary.valueText(for: .filmEmulsion, lookName: { _, _ in nil }), "Portra 400 · 35mm · 85%")
 
-        // Pasting explicit null clears Analog fields back to nil
         let clearPayload = try AdjustmentTransferPayload(
             source: AdjustmentTransferSource(identifier: "clear.ARW", isRaw: true, processingVersion: 3, recipe: nil),
             values: [AdjustmentTransferField.opticalDiffusion.rawValue: .null, AdjustmentTransferField.filmEmulsion.rawValue: .null]
@@ -453,7 +441,6 @@ final class AdjustmentFieldsSpecTests: XCTestCase {
         XCTAssertNil(cleared.settings.opticalDiffusion)
         XCTAssertNil(cleared.settings.filmEmulsion)
 
-        // Invalid Analog payloads are rejected
         let probeSource = AdjustmentTransferSource(identifier: "bad.ARW", isRaw: true, processingVersion: 3, recipe: nil)
         XCTAssertThrowsError(try AdjustmentTransferPayload(source: probeSource, values: ["looks.optical_diffusion": .object(["enabled": .boolean(true), "intensity": .number(4.0)])]))
         XCTAssertThrowsError(try AdjustmentTransferPayload(source: probeSource, values: ["looks.optical_diffusion": .object(["enabled": .boolean(true), "bogus": .number(1)])]))

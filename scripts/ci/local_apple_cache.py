@@ -232,7 +232,6 @@ def _try_warm_restore(
         _clear_warm_dirs(workspace, warm_dirs)
         return False
 
-    # Remove stamp before building so an interrupted or failed build is never reused as warm.
     _base._rmtree_force(stamp_path)
 
     if sub_clear_patterns and record.get("sub_key", "") != sub_key:

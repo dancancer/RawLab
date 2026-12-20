@@ -8,8 +8,6 @@ ROOT = Path(__file__).resolve().parents[2]
 LIST = ROOT / "Shared/tests/mac-native-sources.sh"
 COMPILE_LIB = ROOT / "RawLabMac/tests/lib/compile.sh"
 
-# Every full-source Mac harness (including the 4 harnesses previously bypassing
-# mac-native-sources.sh) must route through RawLabMac/tests/lib/compile.sh.
 HARNESSES = (
     "ai/ai-batch-native",
     "ai/ai-denoise",
@@ -27,7 +25,6 @@ HARNESSES = (
     "rendering/viewport-preview",
     "rendering/x3f-workflow",
 )
-# The shared native sources the breaking commits added (HDRDisplay moved into RawLabKit).
 DRIFT_SOURCES = (
     "Shared/RawLabAppleUI/HDRPresentation.swift",
     "Shared/RawLabAppleUI/HDRImage.swift",

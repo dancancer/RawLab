@@ -52,7 +52,6 @@ from film_data.standards import WL_GRID, StandardTables
 def make_synthetic_tables() -> StandardTables:
     """Build deterministic in-memory CIE/Status standard tables for cache-free CI tests."""
     wl = WL_GRID.copy()
-    # Smooth Gaussian approximation of CIE 1931 2-deg CMFs normalized to D65 Y=100
     xbar = 1.05 * np.exp(-0.5 * ((wl - 595.0) / 38.0) ** 2) + 0.35 * np.exp(-0.5 * ((wl - 445.0) / 22.0) ** 2)
     ybar = 1.00 * np.exp(-0.5 * ((wl - 555.0) / 42.0) ** 2)
     zbar = 1.75 * np.exp(-0.5 * ((wl - 445.0) / 24.0) ** 2)
@@ -60,7 +59,6 @@ def make_synthetic_tables() -> StandardTables:
 
     d65 = 100.0 + 18.0 * np.exp(-0.5 * ((wl - 460.0) / 70.0) ** 2)
     d65 *= 100.0 / np.sum(d65 * ybar)
-    # Match CIE D65 chromaticity (0.3127, 0.3290) -> XYZ ratio [0.95045593, 1.0, 1.08905775]
     xbar *= 0.95045593 * 100.0 / np.sum(d65 * xbar)
     zbar *= 1.08905775 * 100.0 / np.sum(d65 * zbar)
     cmf = np.stack([xbar, ybar, zbar], axis=-1)
@@ -183,7 +181,6 @@ class BakeV4Tests(unittest.TestCase):
         )
         self.assertIn("crystal_archive_characteristic_inferred_from_endura_premier", ca.inferred_rules)
 
-        # D1 800T unbacked halation + D2 ColorPlus Option A softer contrast check
         cfg_gold = StockBakeConfig(
             stock_id="Gold 200",
             display_name="Gold 200",
@@ -232,12 +229,10 @@ class BakeV4Tests(unittest.TestCase):
         )
         self.assertIn("d2_option_a_derived_from_kodak_gold_200", meta_cp["inferred_rules"])
         self.assertIn("d1_derived_from_vision3_500t_5219_remjet_removed", meta_800t["inferred_rules"])
-        # Softer ColorPlus gamma compresses highlight-to-shadow slope relative to Gold 200
         gold_span = float(np.mean(lut_gold[7, 7, 7] - lut_gold[1, 1, 1]))
         cp_span = float(np.mean(lut_cp[7, 7, 7] - lut_cp[1, 1, 1]))
         self.assertLess(cp_span, gold_span)
 
-        # Print LUT & B&W & Reversal synthetic round-trip
         plut, _ = bake_color_print_lut("photocolor_std", endura, self.tables, v5207, lut_size=9)
         self.assertEqual(plut.shape, (9, 9, 9, 3))
 
@@ -285,13 +280,11 @@ class BakeV4Tests(unittest.TestCase):
         )
         bw_lut, _ = bake_bw_stock_lut(cfg_bw, trix, self.tables, self.prior, lut_size=9)
         bw_print, _ = bake_bw_print_lut("photobw_std", mg, lut_size=9)
-        # B&W LUTs must remain strictly achromatic
         self.assertTrue(np.allclose(bw_lut[..., 0], bw_lut[..., 1]))
         self.assertTrue(np.allclose(bw_lut[..., 1], bw_lut[..., 2]))
         self.assertTrue(np.allclose(bw_print[..., 0], bw_print[..., 1]))
         self.assertGreater(D_PRINT_MID / D_PRINT_SPAN, 0.3)
 
-        # Binary v4 pack round-trip
         entries = [
             BakedStockEntry(
                 stock_id="Portra 160",
@@ -427,7 +420,6 @@ class BakeV4Tests(unittest.TestCase):
             "p_sh", endura, self.tables, v5207,
             contrast_scale=0.68, flare=0.018, highlight_shoulder=1.0, crosstalk_blend=0.22, lut_size=9,
         )
-        # Highlight shoulder retains continuous gradation between grid nodes 6 and 8 (upper highlight density)
         hi_diff = float(np.mean(plut_sh[8, 8, 8] - plut_sh[6, 6, 6]))
         self.assertGreater(hi_diff, 0.02)
 
@@ -584,14 +576,12 @@ class BakeV4Tests(unittest.TestCase):
         g_bw = compute_grain_ext_from_material(cfg_bw, trix)
         s_bw = compute_scan_ext_from_material(trix, meta_bw, baked_lut=lut_bw, base_ev=0.0)
 
-        # Asymmetric print_balance_rgb must be captured in scan_gray_norm_d (Root Cause A regression anchor)
         self.assertGreater(s_250d["scan_gray_norm_d"][0], s_250d["scan_gray_norm_d"][1] + 0.04)
         self.assertEqual(len(s_250d["d_min_41"]), 41)
         self.assertEqual(len(s_250d["dye_c_41"]), 41)
         self.assertTrue(all(0.25 <= v <= 2.20 for v in s_250d["scan_gamma_sh_rgb"]))
         self.assertTrue(all(0.25 <= v <= 2.20 for v in s_250d["scan_gamma_rgb"]))
         self.assertTrue(all(s_250d["scan_black_norm_d"][k] < s_250d["scan_gray_norm_d"][k] for k in range(3)))
-        # B&W stock must stay strictly achromatic across all scan parameters
         self.assertAlmostEqual(s_bw["scan_gray_norm_d"][0], s_bw["scan_gray_norm_d"][1], places=6)
         self.assertAlmostEqual(s_bw["scan_gray_norm_d"][1], s_bw["scan_gray_norm_d"][2], places=6)
         self.assertAlmostEqual(s_bw["scan_gamma_sh_rgb"][0], s_bw["scan_gamma_sh_rgb"][2], places=6)
@@ -624,7 +614,6 @@ class BakeV4Tests(unittest.TestCase):
             )
             loaded = read_film_pack_v4(p)
             ec, ebw = loaded["stock_exts"]
-            # A4 grain preserved untouched alongside A3 f[77..255]
             self.assertAlmostEqual(ec["grain_rms_48um"], g_250d["grain_rms_48um"], places=4)
             for k in range(3):
                 self.assertAlmostEqual(ec["scan_gray_norm_d"][k], s_250d["scan_gray_norm_d"][k], places=5)
@@ -673,30 +662,24 @@ class BakeV4Tests(unittest.TestCase):
         self.assertTrue(np.all(np.isfinite(uv_p400)))
         self.assertGreaterEqual(float(np.min(uv_p400)), 0.0)
         self.assertLessEqual(float(np.max(uv_p400)), UV_TABLE_SCALE_MAX)
-        # Physical film-vs-camera metamerism slope: G anchored at 0, tungsten warms R relative to B (no magenta cast)
         self.assertAlmostEqual(float(slope_p400[1]), 0.0, places=6)
         self.assertGreater(float(slope_p400[0]), 0.05)
         self.assertGreater(float(slope_p400[0]), float(slope_p400[2]) + 0.05)
-        # B&W slope strictly zero and table strictly achromatic
         self.assertEqual(slope_bw.tolist(), [0.0, 0.0, 0.0])
         self.assertTrue(np.allclose(uv_bw[..., 0], uv_bw[..., 1]))
         self.assertTrue(np.allclose(uv_bw[..., 1], uv_bw[..., 2]))
 
         mtf_p400 = compute_mtf_and_dir_from_material(cfg_p400, portra400)
         mtf_bw = compute_mtf_and_dir_from_material(cfg_bw, trix)
-        # Color bottom-to-top scatter ordering R >= G >= B
         self.assertGreaterEqual(mtf_p400["mtf_sigma_mm"][0], mtf_p400["mtf_sigma_mm"][1])
         self.assertGreaterEqual(mtf_p400["mtf_sigma_mm"][1], mtf_p400["mtf_sigma_mm"][2])
-        # B&W MTF must be strictly symmetric across RGB (no asymmetric clamp distortion)
         self.assertEqual(mtf_bw["mtf_sigma_mm"][0], mtf_bw["mtf_sigma_mm"][1])
         self.assertEqual(mtf_bw["mtf_sigma_mm"][1], mtf_bw["mtf_sigma_mm"][2])
         self.assertEqual(mtf_bw["dir_interlayer"], [1.0, 0.0, 0.0])
 
-        # Verify A2 external u'v' LUT + A3 scan sync + 65^3 print LUT round-trip
         lut_p400, meta_p400 = bake_color_negative_stock_lut(
             cfg_p400, portra400, self.tables, self.prior, endura, lut_size=9, use_external_uv_exposure=True
         )
-        # Regression: dark ACEScct toe nodes (0..2) with non-diagonal log_h_matrix must NEVER explode into bright speckles
         cfg_shadow_guard = StockBakeConfig(
             stock_id="ShadowGuard200T",
             display_name="ShadowGuard200T",
@@ -725,12 +708,10 @@ class BakeV4Tests(unittest.TestCase):
         hal_p400 = compute_layer_h_halation_ext(cfg_p400, False, uv_p400)
         hal_bw = compute_layer_h_halation_ext(cfg_bw, True, uv_bw)
         self.assertEqual(hal_p400["hal_sigma_mm"], list(HAL_SIGMA_MM_35MM))
-        # W1-3 linear-sRGB -> Rec.2020 red halation energy (~0.71 for amb=0.26)
         self.assertAlmostEqual(sum(hal_p400["hal_weights_r"]), 0.6274039 + 0.3292830 * 0.26 + 0.0433131 * (0.26 * 0.06), places=4)
         self.assertGreaterEqual(sum(hal_p400["hal_weights_g"]) / sum(hal_p400["hal_weights_r"]), 0.12)
         self.assertLessEqual(sum(hal_p400["hal_weights_g"]) / sum(hal_p400["hal_weights_r"]), 0.72)
         self.assertGreaterEqual(hal_p400["hal_blue_leak"], 0.06)
-        # Broadband R->G emulsion coupling must strictly raise baked layer-H halation green weights
         cfg_p400_broad = StockBakeConfig(
             stock_id="Portra 400 Broad",
             display_name="Portra 400 Broad",

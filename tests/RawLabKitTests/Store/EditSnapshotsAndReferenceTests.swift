@@ -263,7 +263,6 @@ final class EditSnapshotsAndReferenceTests: XCTestCase {
         XCTAssertEqual(EditSnapshotRendition.sdr.badgeTitle, "SDR")
         XCTAssertEqual(EditSnapshotRendition.hdr.badgeTitle, "HDR")
 
-        // SDR canonical payload strips dormant HDR block and resets updatedAt
         let stateWithDormantHDR = makePhotoState(exposure: 0.75, contrast: 1.2, hdrExposure: -0.5, hdrMode: .sdr)
         let sdrData = try EditSnapshotEntry.encodeCanonicalPayload(stateWithDormantHDR, rendition: .sdr)
         let sdrRawObj = try XCTUnwrap(JSONSerialization.jsonObject(with: sdrData) as? [String: Any])
@@ -285,7 +284,6 @@ final class EditSnapshotsAndReferenceTests: XCTestCase {
         XCTAssertEqual(decodedSDR.settings.exposure, 0.75, accuracy: 1e-6)
         XCTAssertNil(decodedSDR.settings.hdr)
 
-        // HDR canonical payload retains HDR block
         let hdrState = makePhotoState(exposure: 0.25, hdrExposure: 0.875, hdrMode: .hdr)
         let hdrData = try EditSnapshotEntry.encodeCanonicalPayload(hdrState, rendition: .hdr)
         let coreHDR = CoreEditSnapshotRecord(
@@ -303,7 +301,6 @@ final class EditSnapshotsAndReferenceTests: XCTestCase {
         XCTAssertEqual(decodedHDR.settings.hdr?.mode, .hdr)
         XCTAssertEqual(decodedHDR.settings.hdr?.exposure ?? 0, 0.875, accuracy: 1e-6)
 
-        // Unknown rendition yields nil
         let invalidCore = CoreEditSnapshotRecord(
             snapshotID: "33333333-3333-4333-8333-333333333333",
             photoKey: "/tmp/a.dng",
@@ -400,36 +397,30 @@ final class EditSnapshotsAndReferenceTests: XCTestCase {
         let sdrPayload = try EditSnapshotEntry.encodeCanonicalPayload(makePhotoState(exposure: 0.4), rendition: .sdr)
         let hdrPayload = try EditSnapshotEntry.encodeCanonicalPayload(makePhotoState(exposure: 0.1, hdrExposure: 0.9), rendition: .hdr)
 
-        // Create SDR & HDR snapshots with same name independently
         let sdr = try persistence.createSnapshot(for: photoKey, rendition: .sdr, name: "Look A", payloadData: sdrPayload)
         let hdr = try persistence.createSnapshot(for: photoKey, rendition: .hdr, name: "Look A", payloadData: hdrPayload)
         XCTAssertNotEqual(sdr.snapshotID, hdr.snapshotID)
         XCTAssertTrue(persistence.isSelfWrite(changedPath: notifyPath), "createSnapshot records self-write fingerprint")
 
-        // Duplicate name in same rendition maps to EditSnapshotError.duplicateName
         XCTAssertThrowsError(
             try persistence.createSnapshot(for: photoKey, rendition: .sdr, name: "Look A", payloadData: sdrPayload)
         ) { error in
             XCTAssertEqual(error as? EditSnapshotError, .duplicateName)
         }
 
-        // Empty name throws .emptyName
         XCTAssertThrowsError(try persistence.renameSnapshot(id: sdr.snapshotID, newName: "   ")) { error in
             XCTAssertEqual(error as? EditSnapshotError, .emptyName)
         }
 
-        // Rename & Get
         let renamed = try persistence.renameSnapshot(id: sdr.snapshotID, newName: "Look A Warm")
         XCTAssertEqual(renamed.name, "Look A Warm")
         XCTAssertEqual(try persistence.getSnapshot(id: sdr.snapshotID)?.name, "Look A Warm")
 
-        // Simulate external store bump -> isSelfWrite must become false
         mock.notifySeq &+= 1
         XCTAssertFalse(persistence.isSelfWrite(changedPath: notifyPath), "External notifySequence bump invalidates self-write")
 
-        // Lazy quarantine during listSnapshots bumps notifySequence -> recordCoreWriteFingerprint must run!
         let corruptCandidate = try persistence.createSnapshot(for: photoKey, rendition: .sdr, name: "Soon Corrupt", payloadData: sdrPayload)
-        mock.notifySeq &+= 1 // external bump clears self-write before lazy quarantine test
+        mock.notifySeq &+= 1
         XCTAssertFalse(persistence.isSelfWrite(changedPath: notifyPath))
 
         mock.lazyQuarantineOnListID = corruptCandidate.snapshotID
@@ -441,7 +432,6 @@ final class EditSnapshotsAndReferenceTests: XCTestCase {
             "listSnapshots lazy quarantine bump must invoke recordCoreWriteFingerprint so watcher treats it as self-write"
         )
 
-        // Lazy quarantine during getSnapshot (throws .quarantined AND bumps notifySequence) -> recordCoreWriteFingerprint must run!
         let secondCorrupt = try persistence.createSnapshot(for: photoKey, rendition: .sdr, name: "Corrupt On Get", payloadData: sdrPayload)
         mock.notifySeq &+= 1
         XCTAssertFalse(persistence.isSelfWrite(changedPath: notifyPath))
@@ -455,7 +445,6 @@ final class EditSnapshotsAndReferenceTests: XCTestCase {
             "getSnapshot lazy quarantine bump must invoke recordCoreWriteFingerprint even on error path"
         )
 
-        // Delete healthy & quarantined snapshots
         XCTAssertTrue(try persistence.deleteSnapshot(id: corruptCandidate.snapshotID))
         XCTAssertTrue(try persistence.deleteSnapshot(id: secondCorrupt.snapshotID))
         XCTAssertTrue(try persistence.deleteSnapshot(id: hdr.snapshotID))
@@ -477,12 +466,10 @@ final class EditSnapshotsAndReferenceTests: XCTestCase {
         )
         let payload = try EditSnapshotEntry.encodeCanonicalPayload(makePhotoState(exposure: 0.55), rendition: .sdr)
 
-        // Seed snapshot under fallback identity.key to verify fallback lookup in listSnapshots(for: PhotoIdentity)
         let fallbackCreated = try persistence.createSnapshot(for: identity.key, rendition: .sdr, name: "Fallback Key Snap", payloadData: payload)
         let listed = try persistence.listSnapshots(for: identity, rendition: .sdr)
         XCTAssertEqual(listed.snapshots.map(\.snapshotID), [fallbackCreated.snapshotID])
 
-        // Creating via PhotoIdentity writes under resolvedKey (identity.editKey)
         let createdForIdentity = try persistence.createSnapshot(for: identity, rendition: .sdr, name: "Identity Key Snap", payloadData: payload)
         XCTAssertEqual(createdForIdentity.photoKey, identity.editKey)
 
@@ -525,7 +512,6 @@ final class EditSnapshotsAndReferenceTests: XCTestCase {
             )
             XCTAssertTrue(session.canUndoPhoto(photoURL), "Cycle \(cycle): can undo immediately after snapshot apply")
 
-            // Single-step Undo reverts entire snapshot application
             let undoOutcomes = session.undoPhoto(photoURL)
             XCTAssertEqual(undoOutcomes.count, 1, "Cycle \(cycle): single-step undo produces 1 outcome")
             XCTAssertEqual(undoOutcomes.first?.status, .applied)
@@ -543,7 +529,6 @@ final class EditSnapshotsAndReferenceTests: XCTestCase {
             )
             XCTAssertTrue(session.canRedoPhoto(photoURL), "Cycle \(cycle): can redo after undo")
 
-            // Single-step Redo reapplies snapshot cleanly
             let redoOutcomes = session.redoPhoto(photoURL)
             XCTAssertEqual(redoOutcomes.count, 1, "Cycle \(cycle): single-step redo produces 1 outcome")
             XCTAssertEqual(redoOutcomes.first?.status, .applied)
@@ -575,7 +560,6 @@ final class EditSnapshotsAndReferenceTests: XCTestCase {
         let identity = try OriginalFileIdentity(photoURL)
         let persistence = try MacEditPersistence(directory: dir)
 
-        // 1. User seed edit
         _ = try persistence.saveState(
             identity: identity,
             state: makePhotoState(exposure: 0.35),
@@ -584,7 +568,6 @@ final class EditSnapshotsAndReferenceTests: XCTestCase {
         XCTAssertEqual(try persistence.provenance(for: photoURL)?.sourceKind, .user)
         XCTAssertEqual(try persistence.listSnapshots(for: identity.path, rendition: .sdr).snapshots.count, 0)
 
-        // 2. Window takeover session creates exactly 1 baseline snapshot across multiple saves
         for step in 1...3 {
             let note512 = String(repeating: "测", count: 512)
             _ = try persistence.saveState(
@@ -605,7 +588,6 @@ final class EditSnapshotsAndReferenceTests: XCTestCase {
         XCTAssertEqual(try persistence.provenance(for: photoURL)?.sourceKind, .agentAssistant)
         XCTAssertEqual(try persistence.provenance(for: photoURL)?.sourceNote, "Refined step 3")
 
-        // 3. Standalone apply without sessionID creates a 2nd pre-apply snapshot
         _ = try persistence.saveState(
             identity: identity,
             state: makePhotoState(exposure: 1.25),
@@ -617,7 +599,6 @@ final class EditSnapshotsAndReferenceTests: XCTestCase {
         XCTAssertEqual(allSnaps.last?.name, "Before agent edit (2)")
         XCTAssertEqual(try allSnaps.last?.decodeState().settings.exposure ?? -99, 0.95, accuracy: 1e-6)
 
-        // 4. Reject oversized (>512 scalars), NUL byte, or negative timestamp
         XCTAssertThrowsError(
             try EditProvenance.validated(
                 sourceKind: .agentCLI,

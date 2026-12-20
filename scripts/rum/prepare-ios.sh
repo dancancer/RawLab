@@ -1,10 +1,4 @@
 #!/bin/bash
-# ============================================================================
-#  准备 iOS 版阿里云 RUM SDK 2.4.2：官方 buildpack（固定 SHA-256）→ 编出封装层 xcframework，
-#  并带上供应商预编译的核心 xcframework
-#  用法：bash scripts/rum/prepare-ios.sh [输出目录]
-#    不给目录时输出到共享缓存，并把 RawLab/Vendor/AlibabaCloudRUM 链到那里（Release 构建从这里链接）
-# ============================================================================
 set -euo pipefail
 source "$(dirname "$0")/shared-cache.sh"
 VERSION="2.4.2"
@@ -12,7 +6,6 @@ CACHE="$RUM_CACHE_ROOT/ios/$VERSION"
 SOURCE="$CACHE/source"
 OUT="${1:-$CACHE/build/release}"
 LINK_VENDOR=$([[ $# -eq 0 ]] && echo 1 || echo 0)
-# 默认输出时，让 Xcode 的 Release 构建从 RawLab/Vendor/AlibabaCloudRUM 找到 SDK
 link_vendor() {
     [[ "$LINK_VENDOR" == 1 ]] || return 0
     mkdir -p "$RUM_REPO/RawLab/Vendor"

@@ -1,4 +1,3 @@
-"""Unit and contract tests for scripts/ci/ai-inputs.py and CI replay tensor archive."""
 from __future__ import annotations
 
 import contextlib
@@ -252,7 +251,6 @@ class CheckedInReplayContractTests(unittest.TestCase):
         self.assertEqual(mac_paths & replay_paths, set())
         self.assertEqual(win_paths & replay_paths, set())
 
-        # Replay tensors must not enter Shared/assets-manifest.json or Shared/ai-models/catalog.json.
         assets_manifest = json.loads((ROOT / "Shared/assets-manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(set(assets_manifest["groups"]), {"luts", "raw"})
         self.assertNotIn("replay-tensors", catalog.get("platforms", {}))
@@ -287,7 +285,6 @@ class CheckedInReplayContractTests(unittest.TestCase):
                     0,
                 )
 
-            # Removing one replay tensor must fail build-replay.
             (source / "raw-b.f32").unlink()
             stderr = io.StringIO()
             with contextlib.redirect_stderr(stderr):
@@ -392,14 +389,12 @@ class AIInputsRestoreTests(unittest.TestCase):
         self.assertEqual(values["RAWLAB_DUALDN_MANIFEST_SHA256"], self.manifest_sha)
         self.assertEqual(list(complete.parent.glob(".stage-*")), [])
 
-        # Every file in the assembled tree matches the source complete tree.
         expected_files, _ = PACKAGE._walk_model_tree(self.source)
         actual_files, _ = PACKAGE._walk_model_tree(complete)
         self.assertEqual(set(actual_files), set(expected_files))
         for rel in expected_files:
             self.assertEqual((complete / rel).read_bytes(), (self.source / rel).read_bytes(), rel)
 
-        # macOS arm64 assembles the same single-manifest complete directory (with pre-cached synthetic ORT).
         mac_cache = self.root / "cache-mac"
         ort_root = mac_cache / "onnxruntime/1.23.2"
         ort_name = "onnxruntime-osx-arm64-1.23.2"
@@ -530,7 +525,7 @@ class AIInputsRestoreTests(unittest.TestCase):
         for name in sorted(PACKAGE.SOURCE_ONLY_TEST_TENSORS):
             data = (self.source / name).read_bytes()
             if name == "raw-b.f32":
-                data = b"XXXX"  # same 4-byte size, different content
+                data = b"XXXX"
             specs.append({"name": name, "kind": "file", "data": data})
         crafted_bytes = _write_crafted_tar_gz(specs)
         crafted_sha = hashlib.sha256(crafted_bytes).hexdigest()
@@ -865,7 +860,6 @@ class AIInputsRestoreTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        # Windows v2 restore: ONNX files + 3 licenses, no CoreML bundles.
         win_cache = self.root / "v2-cache-win"
         win_out = self._run_ai_inputs(
             ["--platform", "windows", "--arch", "x86_64"],
@@ -885,7 +879,6 @@ class AIInputsRestoreTests(unittest.TestCase):
         for bundle in PACKAGE.V2_COREML_BUNDLES:
             self.assertFalse((win_complete / bundle).exists(), f"unexpected {bundle} in windows v2 restore")
 
-        # macOS v2 restore: CoreML bundles + 3 licenses, no ONNX files.
         mac_cache = self.root / "v2-cache-mac"
         ort_lib = mac_cache / "onnxruntime" / AI_INPUTS.ORT_VERSION / f"onnxruntime-osx-arm64-{AI_INPUTS.ORT_VERSION}" / f"lib/libonnxruntime.{AI_INPUTS.ORT_VERSION}.dylib"
         ort_lib.parent.mkdir(parents=True)
@@ -912,7 +905,6 @@ class AIInputsRestoreTests(unittest.TestCase):
         for onnx in PACKAGE.V2_ONNX_FILES:
             self.assertFalse((mac_complete / onnx).exists(), f"unexpected {onnx} in macos v2 restore")
 
-        # Tamper rejection: corrupt Windows archive bytes and verify restore fails cleanly.
         tampered_cache = self.root / "v2-cache-tampered"
         orig_bytes = win_archive.read_bytes()
         win_archive.write_bytes(orig_bytes[:-1] + bytes([orig_bytes[-1] ^ 0xFF]))
@@ -982,7 +974,7 @@ class AIInputsRestoreTests(unittest.TestCase):
 
         old_dir = models / old_manifest
         (old_dir / "complete").mkdir(parents=True)
-        (old_dir / ".lock").write_bytes(b"")  # unlocked leftover lock file must not block pruning
+        (old_dir / ".lock").write_bytes(b"")
         recent_old_dir = models / recent_old_manifest
         (recent_old_dir / "complete").mkdir(parents=True)
         recent_old_stale_stage = recent_old_dir / ".stage-stale"
@@ -995,7 +987,6 @@ class AIInputsRestoreTests(unittest.TestCase):
         live_stage_in_old = live_stage_old_dir / ".stage-live"
         live_stage_in_old.mkdir()
 
-        # ORT versions and runtimes.
         ort_active = cache / "onnxruntime" / AI_INPUTS.ORT_VERSION
         keep_rt = ort_active / f"onnxruntime-osx-arm64-{AI_INPUTS.ORT_VERSION}"
         old_arch_rt = ort_active / f"onnxruntime-osx-x86_64-{AI_INPUTS.ORT_VERSION}"
@@ -1004,7 +995,6 @@ class AIInputsRestoreTests(unittest.TestCase):
         for path in (keep_rt, old_arch_rt, ort_stale_stage, ort_old_ver):
             path.mkdir(parents=True)
 
-        # Backdate directories so only explicit recency protections keep recent ones.
         for path in (
             active_dir,
             stale_active_stage,
@@ -1023,7 +1013,6 @@ class AIInputsRestoreTests(unittest.TestCase):
             ort_old_ver,
         ):
             self._set_tree_mtime(path, old_ver_time if path in (old_dir, locked_old_dir, live_stage_old_dir, old_arch_rt, ort_old_ver, active_dir, keep_rt, ort_active) else stale_stage_time)
-        # Keep the directory timestamp old while its nested file is fresh.
         self._set_tree_mtime(recent_active_stage, stale_stage_time)
         os.utime(recent_active_stage / "nested" / "part.bin", (recent_stage_time, recent_stage_time))
         self._set_tree_mtime(recent_old_dir, recent_ver_time)
@@ -1087,7 +1076,6 @@ class AIInputsRestoreTests(unittest.TestCase):
         self._set_tree_mtime(locked_dir, old_time)
         self._set_tree_mtime(ort_old, old_time)
 
-        # Windows (keep_ort_version=None) skips ORT even without ort_lock held.
         m_fd = os.open(models_lock, os.O_RDWR)
         try:
             AI_INPUTS.fcntl.flock(m_fd, AI_INPUTS.fcntl.LOCK_SH)
@@ -1105,7 +1093,6 @@ class AIInputsRestoreTests(unittest.TestCase):
         self.assertTrue((locked_dir / "complete").is_dir())
         self.assertTrue(ort_old.is_dir())
 
-        # Held ort_root/.lock blocks ORT pruning on macOS.
         o_fd = os.open(ort_lock, os.O_RDWR)
         try:
             AI_INPUTS.fcntl.flock(o_fd, AI_INPUTS.fcntl.LOCK_SH)
@@ -1127,8 +1114,6 @@ class AIInputsRestoreTests(unittest.TestCase):
             self.skipTest("flock not available on Windows")
         other_manifest = "0" * 64
 
-        # Race 1: no pre-existing .lock; restore holds LOCK_SH on models_root/.lock while staging,
-        # so prune with max_age=0 cannot delete model_dir.parent or its active .stage-* directory.
         cache1 = self.root / "race-absent-lock"
         model_dir1 = cache1 / "ai-models" / self.manifest_sha / "complete"
         entered = threading.Event()
@@ -1150,7 +1135,7 @@ class AIInputsRestoreTests(unittest.TestCase):
                      mock.patch.object(AI_INPUTS._PREPARE.time, "sleep", lambda _s: None), \
                      mock.patch.object(AI_INPUTS._PREPARE, "download_with_retry", paused_download):
                     AI_INPUTS.restore_model_package(model_dir1, platform="windows")
-            except BaseException as exc:  # pragma: no cover - surfaced by assertion below
+            except BaseException as exc:
                 errors.append(exc)
 
         thread = threading.Thread(target=run_restore)
@@ -1173,8 +1158,6 @@ class AIInputsRestoreTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertTrue((model_dir1 / "manifest.json").is_file())
 
-        # Race 2: prune holds LOCK_EX on models_root/.lock and removes old entry while restore waits;
-        # lock inode stays intact and restore recreates model_dir.parent after waking.
         cache2 = self.root / "race-unlinked-lock"
         models_root2 = cache2 / "ai-models"
         model_dir2 = models_root2 / self.manifest_sha / "complete"
@@ -1202,7 +1185,7 @@ class AIInputsRestoreTests(unittest.TestCase):
                      mock.patch.object(AI_INPUTS._PREPARE.time, "sleep", lambda _s: None), \
                      mock.patch.object(AI_INPUTS.fcntl, "flock", tracked_flock):
                     AI_INPUTS.restore_model_package(model_dir2, platform="windows")
-            except BaseException as exc:  # pragma: no cover - surfaced by assertion below
+            except BaseException as exc:
                 errors2.append(exc)
 
         fd = os.open(models_lock2, os.O_RDWR)
@@ -1223,7 +1206,6 @@ class AIInputsRestoreTests(unittest.TestCase):
         self.assertEqual(errors2, [])
         self.assertTrue((model_dir2 / "manifest.json").is_file())
 
-        # Race 3: same absent-lock protection for restore_ort_runtime vs prune_ai_cache.
         package_spec, lib_pins = self._serve_synthetic_ort_nupkg("ort-race.nupkg")
         cache3 = self.root / "race-ort-absent-lock"
         runtime3 = cache3 / "onnxruntime" / AI_INPUTS.ORT_VERSION / f"onnxruntime-osx-arm64-{AI_INPUTS.ORT_VERSION}"
@@ -1244,7 +1226,7 @@ class AIInputsRestoreTests(unittest.TestCase):
                      mock.patch.object(AI_INPUTS._PREPARE.time, "sleep", lambda _s: None), \
                      mock.patch.object(AI_INPUTS._PREPARE, "download_with_retry", paused_ort_download):
                     AI_INPUTS.restore_ort_runtime(runtime3, "arm64")
-            except BaseException as exc:  # pragma: no cover - surfaced by assertion below
+            except BaseException as exc:
                 ort_errors.append(exc)
 
         ort_thread = threading.Thread(target=run_ort_restore)
@@ -1292,7 +1274,6 @@ class AIInputsRestoreTests(unittest.TestCase):
         ort_stale_stage.mkdir()
         self._set_tree_mtime(ort_stale_stage, stale_time)
 
-        # Without RAWLAB_LOCAL_CACHE, nothing is pruned.
         self._run_ai_inputs(
             ["--platform", "macos", "--arch", "arm64"],
             env={"RAWLAB_AI_SHARED_CACHE": str(cache)},
@@ -1301,7 +1282,6 @@ class AIInputsRestoreTests(unittest.TestCase):
         self.assertTrue(old_dir.is_dir())
         self.assertTrue(ort_stale_stage.is_dir())
 
-        # With RAWLAB_LOCAL_CACHE matching cache == $RAWLAB_LOCAL_CACHE/ai, old version and stale stage are pruned.
         self._run_ai_inputs(
             ["--platform", "macos", "--arch", "arm64"],
             env={

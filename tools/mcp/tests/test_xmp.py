@@ -164,7 +164,6 @@ class XmpRealCliTests(unittest.IsolatedAsyncioTestCase):
 
             os.chmod(read_dir, 0o555)
             try:
-                # Read-only server: inspect_xmp works for parametric & enhanced profiles; import_xmp_preset is gated.
                 ro_params = StdioServerParameters(
                     command=sys.executable,
                     args=["-m", "rawlab_mcp", "--cli", CLI,
@@ -208,7 +207,6 @@ class XmpRealCliTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(out_cube.is_file())
                     self.assertIn("#RawLabCompatibility:", out_cube.read_text(encoding="utf-8"))
 
-                    # Canonical CLI error envelope propagation through MCP adapter
                     bad_look = await client.call_tool("inspect_xmp", {
                         "xmp_path": str(param_xmp),
                         "output_look_path": str(write_dir / "bad.cube"),
@@ -222,7 +220,6 @@ class XmpRealCliTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(bad_xml.structured_content["error"]["code"], "invalid_argument")
                     self.assertIn("[unterminated_tag]", bad_xml.structured_content["error"]["message"])
 
-                # GUI-sync enabled server: import_xmp_preset persists via gui_sync.save_preset_async
                 rw_params = StdioServerParameters(
                     command=sys.executable,
                     args=["-m", "rawlab_mcp", "--cli", CLI,
@@ -248,7 +245,6 @@ class XmpRealCliTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(len(presets_doc["presets"]), 1)
                     self.assertAlmostEqual(presets_doc["presets"][0]["payload"]["values"]["light.highlights"], 0.4, places=6)
 
-                    # Duplicate without overwrite fails; overwrite=True updates
                     dup = await client.call_tool("import_xmp_preset", {"xmp_path": str(param_xmp)})
                     self.assertTrue(dup.is_error)
                     self.assertEqual(dup.structured_content["error"]["code"], "invalid_argument")
@@ -260,19 +256,16 @@ class XmpRealCliTests(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(upd.is_error, str(upd))
                     self.assertEqual(upd.structured_content["result"]["preset"]["action"], "updated")
 
-                    # Enhanced-profile-only XMP with no parametric sliders cannot be imported as a preset
                     bad_imp = await client.call_tool("import_xmp_preset", {"xmp_path": str(enhanced_xmp)})
                     self.assertTrue(bad_imp.is_error)
                     self.assertEqual(bad_imp.structured_content["error"]["code"], "invalid_argument")
 
-                    # WhiteBalance="As Shot" XMP preset must import cleanly for raster targets (is_raw=False)
                     asshot_imp = await client.call_tool("import_xmp_preset", {
                         "xmp_path": str(asshot_xmp),
                         "is_raw": False,
                     })
                     self.assertFalse(asshot_imp.is_error, f"As Shot preset failed raster import: {asshot_imp}")
 
-                # Zero-sidecar verification in read_dir (chmod 0555)
                 self.assertEqual(hashlib.sha256(param_xmp.read_bytes()).hexdigest(), param_sha)
                 self.assertEqual(hashlib.sha256(enhanced_xmp.read_bytes()).hexdigest(), enhanced_sha)
                 self.assertEqual(hashlib.sha256(asshot_xmp.read_bytes()).hexdigest(), asshot_sha)

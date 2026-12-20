@@ -86,7 +86,6 @@ class DigitizeChartTests(unittest.TestCase):
             self.assertEqual(curve.x_start, 401.0)
             xs = curve.x_start + np.arange(len(curve.values))
             self.assertEqual(xs[-1], 699.0)
-            # 64 段折线逼近三次曲线的误差远小于 0.001
             np.testing.assert_allclose(curve.values, curve_y(quads, xs), atol=1e-3)
         self.assertEqual(by_label["high"].check["bezier_segments"], 2)
 
@@ -150,7 +149,6 @@ class DigitizeChartTests(unittest.TestCase):
         np.testing.assert_allclose(high.values, curve_y(HIGH, xs), atol=1e-3)
 
     def test_vertical_riser_fails(self):
-        # 竖直的一段：同一 x 上有两个 y；只留一个点会在 x=550 取到 1.4，而图上是 1.65
         chart = Chart(curves=[Curve(polyline=[(420.0, 1.0), (500.0, 1.1), (500.0, 1.6), (600.0, 1.7)])])
         with self.assertRaisesRegex(DigitizeError, "jumps by 0.5"):
             digitize_chart(chart.spec(labels=("a",)), page_paths(chart), "doc-1")
@@ -200,7 +198,6 @@ class DigitizeChartTests(unittest.TestCase):
             digitize_chart(spec, page_paths(chart), "doc-1")
 
     def test_exception_cannot_cover_a_dip_before_the_maximum(self):
-        # 趾部下凹 0.04：x_from 写在曲线之前或最大值之前都不能放行
         pts = [(-3.0, 0.2), (-2.5, 1.0), (-2.0, 0.96), (-1.0, 2.0), (0.0, 2.5)]
         chart = Chart(x_range=(-4.0, 1.0), x_step=1.0, y_range=(0.0, 3.0), y_step=1.0, curves=[Curve(polyline=pts)])
         spec = chart.spec(labels=("red",), kind="characteristic_curve")
@@ -401,7 +398,6 @@ class NonPdfDocumentTests(unittest.TestCase):
 
 class AdvancedVectorFeaturesTests(unittest.TestCase):
     def test_mtf_log_log_resamples_and_renders_overlay(self):
-        # Log-x 1..100, log-y 1..100 chart rendered manually in PDF points
         x0, y0, x1, y1 = 100.0, 200.0, 300.0, 360.0
         px = lambda v: x0 + (math.log10(v) / 2.0) * (x1 - x0)
         py = lambda v: y0 + (math.log10(v) / 2.0) * (y1 - y0)
@@ -440,7 +436,6 @@ class AdvancedVectorFeaturesTests(unittest.TestCase):
         self.assertIn("<circle", svg)
 
     def test_split_subpaths_stitch_fragments_and_ignore_curves(self):
-        # Single vector path containing two subpaths + a split fragment + secondary UV lobe
         chart = Chart(x_range=(300.0, 700.0), x_step=100.0, y_range=(0.0, 3.0), y_step=1.0)
         p400, p500, p600, p320, p360 = (
             chart.pt(400, 0.5),

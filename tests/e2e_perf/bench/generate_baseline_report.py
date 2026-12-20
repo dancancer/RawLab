@@ -31,7 +31,6 @@ def sanitize_text(text: str, repo_root: Path) -> str:
     for src, dst in replacements:
         if src:
             out = out.replace(src, dst)
-    # Scrub any residual Unix/Windows user-home prefixes and host user dirs
     out = re.sub(rf"(?<![A-Za-z0-9._-])(?:{_UNIX_USERS}|{_UNIX_HOME})/[A-Za-z0-9._-]+", "<user_home>", out)
     out = re.sub(rf"{_WIN_USERS}[A-Za-z0-9._-]+", r"<win_user_home>", out)
     return out
@@ -97,7 +96,6 @@ def build_markdown(combined: dict) -> str:
     a("```")
     a("")
 
-    # macOS Summary
     a("## 1. macOS Apple M3 Max (Metal + CoreML DualDn)")
     a("")
     mac_host = mac.get("host", {})
@@ -198,7 +196,6 @@ def build_markdown(combined: dict) -> str:
     a(f"- `denoise_cache_benchmark` (RSS `{micro['denoise_cache_benchmark']['max_rss_mib']:.1f} MiB`): cold 1600 denoise `67.88 ms`, exposure-hit `8.00-9.61 ms`, resize-1200-cold `650.92 ms`, strength-analysis-hit `10.89 ms`.")
     a("")
 
-    # Windows
     a("## 2. Windows x64 Remote Profiles (`207` WARP & `125` RTX 4090 D + DirectML)")
     a("")
     for pname in ("207", "125"):
@@ -233,7 +230,6 @@ def build_markdown(combined: dict) -> str:
             a(f"| `{bname}` | {fmt_stats(bval)} | {bval.get('peak_working_set_mib', 0):.2f} | `{hi[:110]}` |")
         a("")
 
-    # Mobile
     a("## 3. Android (AVD SwiftShader GLES) & iOS Simulator")
     a("")
     a("### Android (`rawlab-api35-arm64`, `ADB_SERVER_PORT=5039`)")
@@ -340,7 +336,6 @@ def main() -> int:
         }
         json_text = json.dumps(combined, indent=2, sort_keys=True) + "\n"
 
-    # Normalize dictionary key ordering to match sort_keys=True JSON so Markdown generation is byte-deterministic.
     md_text = build_markdown(json.loads(json_text))
 
     for label, text in (("json", json_text), ("md", md_text)):

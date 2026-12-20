@@ -28,9 +28,6 @@ def _sdr_recipe(
     }
 
 
-# ---------------------------------------------------------------------------
-# F10: GPU Guidance Fields, chromaDenoise & Unified ComputeContext
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2
@@ -179,9 +176,6 @@ def test_t2_f10_05(cabi_driver, e2e_config, phase):
     phase.record_metrics(backends=[s["backend"] for s in steps], max_rss_mib=res.data["max_rss_mib"])
 
 
-# ---------------------------------------------------------------------------
-# F11: Metal Zero-Copy rawCache_ & Precompiled Shader Caches
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2
@@ -345,9 +339,6 @@ def test_t2_f11_05(cabi_driver, e2e_config, e2e_tmp, phase):
     assert max_rss_delta <= 128.0, f"Metal session destroy RSS grew {max_rss_delta:.1f} MiB across 3x 100MB DNG cycles"
 
 
-# ---------------------------------------------------------------------------
-# F12: End-of-Pipeline GPU Geometry / Crop / Sharpen / Dither
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2
@@ -487,9 +478,6 @@ def test_t2_f12_05(cabi_driver, e2e_config, e2e_tmp, phase):
     phase.record_metrics(width=res.data["width"], height=res.data["height"])
 
 
-# ---------------------------------------------------------------------------
-# F13: Full HDR GPU Pipeline & C5 Compute Shaders
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2
@@ -504,7 +492,7 @@ def test_t2_f13_01(cabi_driver, cli_driver, e2e_config, e2e_tmp, phase):
     res = cabi_driver.run("hdr-probe", ["--input", str(sdr_jpg)])
     assert res.returncode == 0 and not res.ok
     assert res.data["status"] == 2
-    assert res.data["reason"] == 16  # SONY2FUJI_HDR_REASON_NOT_HDR
+    assert res.data["reason"] == 16
     phase.record_metrics(status=res.data["status"], reason=res.data["reason"])
 
 
@@ -629,9 +617,6 @@ def test_t2_f13_05(cabi_driver, e2e_config, phase):
     phase.strict_gate("T2-F13-05", _check, "C5 wavelet compute shader under GpuMode::Force required on NPOT dimensions")
 
 
-# ---------------------------------------------------------------------------
-# F14: AI DualDn Heterogeneous Double-Buffered Pipeline (Boundary & Negative)
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2

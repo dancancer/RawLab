@@ -90,43 +90,34 @@ class CompareBenchTests(unittest.TestCase):
         )
 
     def test_latency_exact_threshold_boundaries(self) -> None:
-        # +4.9% / +10 ms -> PASS (base=204.0816, delta=10.0 => +4.9%)
         base_1 = [204.0816] * 5
         head_1 = [214.0816] * 5
         res_1 = cb.evaluate_latency_metric("lat_4_9pct_10ms", base_1, head_1)
         self.assertTrue(res_1["passed"], res_1)
 
-        # +6.0% / +1.9 ms -> PASS (base=31.6667, delta=1.9 => +6.0%)
         base_2 = [31.6667] * 5
         head_2 = [33.5667] * 5
         res_2 = cb.evaluate_latency_metric("lat_6pct_1_9ms", base_2, head_2)
         self.assertTrue(res_2["passed"], res_2)
 
-        # +5.1% / +2.1 ms -> FAIL (base=41.1765, delta=2.1 => +5.1%)
         base_3 = [41.1765] * 5
         head_3 = [43.2765] * 5
         res_3 = cb.evaluate_latency_metric("lat_5_1pct_2_1ms", base_3, head_3)
         self.assertFalse(res_3["passed"], res_3)
 
-        # Exact boundary +5.0% / +10 ms -> PASS (strict >)
         self.assertTrue(cb.evaluate_latency_metric("lat_exact_5pct", [200.0] * 5, [210.0] * 5)["passed"])
-        # Exact boundary +10% / +2.0 ms -> PASS (strict >)
         self.assertTrue(cb.evaluate_latency_metric("lat_exact_2ms", [20.0] * 5, [22.0] * 5)["passed"])
 
     def test_rss_exact_threshold_boundaries(self) -> None:
-        # +4.9% / +50 MiB -> PASS (base=1020.4082, delta=50.0 => +4.9%)
         res_1 = cb.evaluate_rss_metric("rss_4_9pct_50mib", [1020.4082] * 5, [1070.4082] * 5)
         self.assertTrue(res_1["passed"], res_1)
 
-        # +6.0% / +31.9 MiB -> PASS (base=531.6667, delta=31.9 => +6.0%)
         res_2 = cb.evaluate_rss_metric("rss_6pct_31_9mib", [531.6667] * 5, [563.5667] * 5)
         self.assertTrue(res_2["passed"], res_2)
 
-        # +5.1% / +32.1 MiB -> FAIL (base=629.4118, delta=32.1 => +5.1%)
         res_3 = cb.evaluate_rss_metric("rss_5_1pct_32_1mib", [629.4118] * 5, [661.5118] * 5)
         self.assertFalse(res_3["passed"], res_3)
 
-        # Exact boundary checks (strict >)
         self.assertTrue(cb.evaluate_rss_metric("rss_exact_5pct", [1000.0] * 5, [1050.0] * 5)["passed"])
         self.assertTrue(cb.evaluate_rss_metric("rss_exact_32mib", [200.0] * 5, [232.0] * 5)["passed"])
 
@@ -134,7 +125,6 @@ class CompareBenchTests(unittest.TestCase):
         self.assertTrue(cb.evaluate_micro_metric("m_7_9", [100.0] * 5, [107.9] * 5)["passed"])
         self.assertTrue(cb.evaluate_micro_metric("m_8_0", [100.0] * 5, [108.0] * 5)["passed"])
         self.assertFalse(cb.evaluate_micro_metric("m_8_1", [100.0] * 5, [108.1] * 5)["passed"])
-        # Sub-millisecond clock-jitter floor (min_delta_ms = 0.5)
         self.assertTrue(cb.evaluate_micro_metric("m_subms_load", [0.10] * 5, [0.12] * 5)["passed"])
         self.assertTrue(cb.evaluate_micro_metric("m_subms_crop", [0.25] * 5, [0.29] * 5)["passed"])
         self.assertTrue(cb.evaluate_micro_metric("m_subms_edge", [1.00] * 5, [1.50] * 5)["passed"])
@@ -152,7 +142,7 @@ class CompareBenchTests(unittest.TestCase):
             td_path = Path(td)
             rgb_a = bytes((i * 7) & 0xFF for i in range(4 * 4 * 3))
             rgb_b_diff = bytearray(rgb_a)
-            rgb_b_diff[5] ^= 0x01  # 1-channel, 1-pixel diff
+            rgb_b_diff[5] ^= 0x01
 
             p_a = td_path / "a.png"
             p_b_same = td_path / "b_same.png"
@@ -163,11 +153,9 @@ class CompareBenchTests(unittest.TestCase):
             cb.encode_png_rgb8_stdlib(p_b_diff, 4, 4, bytes(rgb_b_diff))
             cb.encode_png_rgb8_stdlib(p_b_dim, 2, 8, rgb_a)
 
-            # 8-bit RGBA & 16-bit RGB PNGs + scanline filters 1..4
             p_rgba8 = td_path / "rgba8_paeth.png"
             rgba_row0 = bytes([10, 20, 30, 255, 40, 50, 60, 128])
             rgba_row1 = bytes([70, 80, 90, 255, 100, 110, 120, 64])
-            # Filter 0 on row0, Filter 2 (Up) on row1: raw = (row1 - row0) & 0xFF
             up_row1 = bytes((b - a) & 0xFF for a, b in zip(rgba_row0, rgba_row1))
             _write_custom_png(p_rgba8, 2, 2, 8, 6, [(0, rgba_row0), (2, up_row1)])
 
@@ -238,7 +226,6 @@ class CompareBenchTests(unittest.TestCase):
             base_json.write_text(json.dumps(base_rep), encoding="utf-8")
             head_json.write_text(json.dumps(head_rep), encoding="utf-8")
 
-            # Passing comparison via `python3 -m tests.e2e_perf bench --compare`
             out_json = td_path / "out_pass.json"
             proc_ok = subprocess.run(
                 [
@@ -254,7 +241,6 @@ class CompareBenchTests(unittest.TestCase):
             self.assertEqual(payload_ok["failures"], [])
             self.assertEqual(len(payload_ok["schedule"]), 5)
 
-            # Injected regression for all 4 categories -> exit 1 with exact failure listed
             expected_metric = {
                 "latency": "b1_cold_bayer_dng",
                 "rss": "b1_cold_bayer_dng",

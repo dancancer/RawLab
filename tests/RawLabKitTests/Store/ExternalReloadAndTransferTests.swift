@@ -88,7 +88,6 @@ final class ExternalReloadAndTransferTests: XCTestCase {
         XCTAssertEqual(unchangedOutcome.status, .unchanged)
         XCTAssertTrue(session.transactions.isEmpty)
 
-        // External writer updates edits.json
         let externalStore = try MacEditPersistence(directory: editsDir)
         var reloadedAdj = Adjustments()
         reloadedAdj.exposure = 1.15
@@ -133,7 +132,6 @@ final class ExternalReloadAndTransferTests: XCTestCase {
         try Data("{\"records\":{},\"version\":1}".utf8).write(to: editsURL, options: .atomic)
         wait(for: [firstExp], timeout: 3.0)
 
-        // Ensure mtime/size/inode advance across atomic swap
         Thread.sleep(forTimeInterval: 0.05)
         try Data("{\"records\":{\"k\":{}},\"version\":1}".utf8).write(to: editsURL, options: .atomic)
         wait(for: [secondExp], timeout: 3.0)

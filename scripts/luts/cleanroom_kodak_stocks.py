@@ -2,12 +2,7 @@
 
 from cleanroom_kodak_model import HueBand, KodakStockSpec
 
-# =============================================================================
-# 23 Clean-Room Kodak Sensitometric Stock Specifications
-# Ordered identically to Shared/BundledLooks/catalog.json for diff stability.
-# =============================================================================
 KODAK_STOCKS: tuple[KodakStockSpec, ...] = (
-    # --- 1 & 2: Motion-Picture Vision Color Print Stocks ---
     KodakStockSpec(
         id="RawLab_look_2383_sRGB_v1",
         name="Kodak 2383 RGB",
@@ -72,7 +67,6 @@ KODAK_STOCKS: tuple[KodakStockSpec, ...] = (
             HueBand(253.0, 34.0, chroma_delta=-0.12, hue_shift_deg=-23.5, lightness_delta=-0.052),
         ),
     ),
-    # --- 3: C-41 Chromogenic Black & White ---
     KodakStockSpec(
         id="RawLab_look_bw_400_cn_sRGB_v1",
         name="Kodak BW 400 CN",
@@ -89,7 +83,6 @@ KODAK_STOCKS: tuple[KodakStockSpec, ...] = (
         spectral_weights=(0.29, 0.59, 0.12),
         mono_tone_ab=(0.0013, 0.0054),
     ),
-    # --- 4 & 5: Ektachrome Professional E-6 Reversal ---
     KodakStockSpec(
         id="RawLab_look_e100_gx_sRGB_v1",
         name="Kodak E100 GX",
@@ -154,7 +147,6 @@ KODAK_STOCKS: tuple[KodakStockSpec, ...] = (
             HueBand(253.0, 34.0, chroma_delta=-0.04, hue_shift_deg=3.8, lightness_delta=-0.028),
         ),
     ),
-    # --- 6: Kodak Ektar 100 (rawlab-analog Ektar 100 + 120 subtle shadow-blue calibrated) ---
     KodakStockSpec(
         id="RawLab_look_ektar_100_sRGB_v1",
         name="Kodak Ektar 100",
@@ -187,7 +179,6 @@ KODAK_STOCKS: tuple[KodakStockSpec, ...] = (
             HueBand(253.0, 34.0, chroma_delta=-0.08, hue_shift_deg=-22.0, lightness_delta=-0.006),
         ),
     ),
-    # --- 7..12: Kodak Elite Chrome / Elite Color / Cross-Process ---
     KodakStockSpec(
         id="RawLab_look_elite_100_xpro_sRGB_v1",
         name="Kodak Elite 100 XPRO",
@@ -378,7 +369,6 @@ KODAK_STOCKS: tuple[KodakStockSpec, ...] = (
             HueBand(253.0, 34.0, chroma_delta=-0.03, hue_shift_deg=3.8, lightness_delta=-0.026),
         ),
     ),
-    # --- 13: Kodak High Speed Infrared HIE ---
     KodakStockSpec(
         id="RawLab_look_hie_sRGB_v1",
         name="Kodak HIE Infrared",
@@ -395,7 +385,6 @@ KODAK_STOCKS: tuple[KodakStockSpec, ...] = (
         spectral_weights=(0.56, 0.41, 0.03),
         ir_wood_gain=0.98,
     ),
-    # --- 14..16: Kodachrome K-14 Reversal Family (200, 25, 64) ---
     KodakStockSpec(
         id="RawLab_look_kodachrome_200_sRGB_v1",
         name="Kodak Kodachrome 200",
@@ -486,7 +475,6 @@ KODAK_STOCKS: tuple[KodakStockSpec, ...] = (
             HueBand(250.0, 35.0, chroma_delta=-0.02, hue_shift_deg=-11.0, lightness_delta=-0.032),
         ),
     ),
-    # --- 17..19: Kodak Portra Professional C-41 Family (160, 400, 800) ---
     KodakStockSpec(
         id="RawLab_look_portra_160_sRGB_v1",
         name="Kodak Portra 160",
@@ -583,7 +571,6 @@ KODAK_STOCKS: tuple[KodakStockSpec, ...] = (
             HueBand(253.0, 34.0, chroma_delta=-0.11, hue_shift_deg=-18.5, lightness_delta=-0.026),
         ),
     ),
-    # --- 20..23: Kodak T-MAX & TRI-X Silver-Halide Panchromatic Family ---
     KodakStockSpec(
         id="RawLab_look_tmax_100_sRGB_v1",
         name="Kodak T-MAX 100",

@@ -5,7 +5,6 @@ import XCTest
 
 final class MacAdjustmentTransferTests: XCTestCase {
     private var legacyRecipe: MasterRecipe {
-        // 固定测试旧版本的独立控制语义，不随 bundled catalog 的版本升级。
         let data = try! JSONEncoder().encode(MasterRecipe.recipe(for: "hamada_daylight_v2")!)
         var row = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
         for key in ["settingsVersion", "tone", "atmosphere", "grading", "curve"] { row.removeValue(forKey: key) }
@@ -427,7 +426,6 @@ final class MacAdjustmentTransferTests: XCTestCase {
         }
     }
 
-    // 处理身份（版本与 RAW 细节优化）不随复制粘贴改变：v4 + 关闭的来源贴到 v3 目标，目标仍是 v3、开启。
     func testCopyFromV4DetailOffKeepsTargetProcessingIdentity() throws {
         var source = Adjustments()
         source.rawDetail = false
@@ -450,7 +448,6 @@ final class MacAdjustmentTransferTests: XCTestCase {
         XCTAssertFalse(kept.settings.rawDetail, "the target keeps its own RAW detail choice")
     }
 
-    // Q3/Q4：本平台未建模的键收到非 0 值时忽略并提示；处理版本沿用目标，不拒绝粘贴。
     func testIgnoreNoticesAndVersion() throws {
         var notices = [AdjustmentTransferNotice]()
         var context = raw
@@ -1126,7 +1123,6 @@ final class MacAdjustmentTransferTests: XCTestCase {
             let availableLooks = Set(targetSpec["available_looks"] as! [String])
 
             var initialSettings = kind == "sdr_raster" ? Adjustments().resolvedForRaster : Adjustments()
-            // 共享场景按 v3 目标编写（与 Windows/Android 默认一致）；新建编辑改为 v4 后在此固定目标版本。
             initialSettings.processing = .v3
             if kind == "hdr" { initialSettings.hdr = HDRSettings() }
             if kind == "sdr_raw" {
@@ -1152,7 +1148,6 @@ final class MacAdjustmentTransferTests: XCTestCase {
             if targetSpec["ai_denoise_enabled"] as? Bool == true { targetState.settings.aiDenoiseEnabled = true }
 
             let payload = try JSONDecoder().decode(AdjustmentTransferPayload.self, from: JSONSerialization.data(withJSONObject: scenario["payload"]!))
-            // S3：场景提示断言——收集 prepare 期间的忽略/版本提示，与 fixture 声明按集合比较。
             var scenarioNotices = [AdjustmentTransferNotice]()
             var noticeContext = context
             noticeContext.transferNotices = { scenarioNotices.append($0) }

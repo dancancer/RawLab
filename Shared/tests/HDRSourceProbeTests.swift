@@ -98,7 +98,6 @@ enum HDRSourceProbeTests {
         }
     }
 
-    // HDR 相机显影已接入 v4：v4 照片的相机 RAW 探测必须原样透传 v4，不得再降级为 v3。
     private static func cameraProbePassesV4Through() throws {
         guard #available(macOS 15, iOS 18, *) else { print("SKIP: camera RAW probe needs macOS 15"); return }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("probe-\(UUID().uuidString).ARW")
@@ -133,7 +132,6 @@ enum HDRSourceProbeTests {
             CGImageDestinationAddImage(destination, image, nil)
             try require(CGImageDestinationFinalize(destination), "gain-map declaration fixture is generated")
             var data = try Data(contentsOf: url)
-            // 模拟旧系统已识别声明但不提供辅助字典的边界，保留可读取的 SDR 基图。
             data.append(Data(declaration.utf8))
             try data.write(to: url)
             var notices = 0

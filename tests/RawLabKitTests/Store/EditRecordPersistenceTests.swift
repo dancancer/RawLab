@@ -204,7 +204,6 @@ final class EditRecordPersistenceTests: XCTestCase {
         let legacyScenario = try XCTUnwrap(compat.first { ($0["id"] as? String) == "compat-legacy-omitted-extensions" })
         let samples = try XCTUnwrap(legacyScenario["legacy_wire_samples"] as? [String: Any])
 
-        // iOS legacy wire sample
         let iosSample = try XCTUnwrap(samples["ios_json"] as? [String: Any])
         let iosBytesText = try XCTUnwrap(iosSample["photo_bytes_utf8"] as? String)
         let iosPhotoURL = try makeTempFile(named: "legacy-ios.JPG", contents: Data(iosBytesText.utf8))
@@ -223,7 +222,6 @@ final class EditRecordPersistenceTests: XCTestCase {
         XCTAssertEqual(iosLoaded.settings.temperature, 5800.0, accuracy: 1e-9)
         XCTAssertEqual(iosLoaded.settings.tint, 4.5, accuracy: 1e-9)
 
-        // macOS legacy wire sample
         let macSample = try XCTUnwrap(samples["macos_json"] as? [String: Any])
         let macPhotoName = try XCTUnwrap(macSample["photo_name"] as? String)
         let macPhotoURL = try makeTempFile(named: macPhotoName)
@@ -252,7 +250,6 @@ final class EditRecordPersistenceTests: XCTestCase {
     }
 
     func testUnknownFieldTier1ToleranceAndTier2IsolationWithSiblingPreservation() throws {
-        // Tier 1: extra field in settings root & photoEffects tolerated on iOS and Mac
         let iosDir = temporaryRoot.appendingPathComponent("x1-ios", isDirectory: true)
         let macDir = temporaryRoot.appendingPathComponent("x1-mac", isDirectory: true)
         try FileManager.default.createDirectory(at: macDir, withIntermediateDirectories: true)
@@ -264,7 +261,6 @@ final class EditRecordPersistenceTests: XCTestCase {
         try iosStore.save(idHealthy, state: state)
         try iosStore.save(idTarget, state: state)
 
-        // Mutate target record on disk: Tier 1 extra field inside photoEffects + settings root
         let iosFileURL = iosDir.appendingPathComponent("edits.json")
         var storeObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: iosFileURL)) as? [String: Any])
         var records = try XCTUnwrap(storeObj["records"] as? [String: Any])
@@ -283,7 +279,6 @@ final class EditRecordPersistenceTests: XCTestCase {
 
         XCTAssertEqual(try EditPersistence(directory: iosDir).readState(for: idTarget, isX3f: false).state, state)
 
-        // Tier 2: unknown field inside processing OR hdr.tone must isolate target & preserve raw entry across sibling saves
         var tier2Rec = targetRec
         var tier2Settings = targetSettings
         var processing = try XCTUnwrap(tier2Settings["processing"] as? [String: Any])
@@ -301,7 +296,6 @@ final class EditRecordPersistenceTests: XCTestCase {
         XCTAssertThrowsError(try iosAfterTier2.readState(for: idTarget, isX3f: false)) { error in
             XCTAssertTrue(error is UnusableEditRecordError)
         }
-        // Sibling remains readable and writable without clobbering unreadable entry!
         var updatedSibling = state
         var s2 = updatedSibling.settings
         s2.exposure = 1.25
@@ -313,7 +307,6 @@ final class EditRecordPersistenceTests: XCTestCase {
         let postSaveTargetEntry = try XCTUnwrap((postSaveDoc["records"] as? [String: Any])?[idTarget.editKey] as? [String: Any])
         XCTAssertEqual(NSDictionary(dictionary: postSaveTargetEntry), NSDictionary(dictionary: preSaveTargetEntry))
 
-        // Mac: future processing version=99 & corrupt entry isolation + raw entry preservation
         let macHealthyURL = try makeTempFile(named: "mac-healthy.DNG")
         let macBadURL = try makeTempFile(named: "mac-future.DNG")
         let macCorruptURL = try makeTempFile(named: "mac-corrupt.DNG")
@@ -361,7 +354,6 @@ final class EditRecordPersistenceTests: XCTestCase {
     }
 
     func testBoundaryRejectionsAndNegativeZeroCanonicalization() throws {
-        // Test boundary rejections for BOTH EditPersistence (iOS) and MacEditPersistence (Mac)
         let iosDir = temporaryRoot.appendingPathComponent("bounds-ios", isDirectory: true)
         let macDir = temporaryRoot.appendingPathComponent("bounds-mac", isDirectory: true)
         try FileManager.default.createDirectory(at: macDir, withIntermediateDirectories: true)
@@ -454,7 +446,6 @@ final class EditRecordPersistenceTests: XCTestCase {
             }
         }
 
-        // Negative zero canonical equivalence
         let negZeroMacJSON = """
         {"records":{"\(macKey)":{"identity":{"fileNumber":\(try OriginalFileIdentity(macURL).fileNumber),"modified":\(try OriginalFileIdentity(macURL).modified.timeIntervalSinceReferenceDate),"path":"\(macKey)","size":\(try OriginalFileIdentity(macURL).size)},"state":{"filmID":"","settings":{"exposure":-0.0,"highlights":-0.0,"shadows":-0.0}}}},"version":1}
         """
@@ -495,7 +486,6 @@ final class EditRecordPersistenceTests: XCTestCase {
     }
 
     func testIOSAndMacRootCorruptionQuarantinesAndRecoversWithoutAffectingFutureVersionsOrIOErrors() throws {
-        // 1) iOS EditPersistence root corruption variants
         let iosCorruptPayloads: [(String, Data)] = [
             ("truncated", Data("{\"version\":1,\"records\":{".utf8)),
             ("empty", Data()),
@@ -543,7 +533,6 @@ final class EditRecordPersistenceTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: archived), payload, "Post-recovery save preserves quarantined archive")
         }
 
-        // Collision suffix (-1, -2) when multiple corruptions occur in the same second, plus lastReadableStore reset
         do {
             let dir = temporaryRoot.appendingPathComponent("ios-collision", isDirectory: true)
             let store = try EditPersistence(directory: dir)
@@ -568,7 +557,6 @@ final class EditRecordPersistenceTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: secondArchive), corruptB)
         }
 
-        // Concurrent readers/writers on a corrupt iOS store serialize cleanly and quarantine once
         do {
             let dir = temporaryRoot.appendingPathComponent("ios-concurrent-corrupt", isDirectory: true)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -604,7 +592,6 @@ final class EditRecordPersistenceTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent(archives[0])), payload)
         }
 
-        // Future version (> 1), EISDIR, chmod 0o000, and read-only directory (0o555) MUST stay fail-closed
         do {
             for futureJSON in ["{\"version\":2,\"records\":{}}", "{\"version\":99,\"records\":[]}"] {
                 let dir = temporaryRoot.appendingPathComponent("ios-future-\(UUID().uuidString)", isDirectory: true)
@@ -618,14 +605,12 @@ final class EditRecordPersistenceTests: XCTestCase {
                 XCTAssertTrue(archives.isEmpty, "Future version must never be quarantined: \(futureJSON)")
             }
 
-            // EISDIR: directory at edits.json path
             let eisdirDir = temporaryRoot.appendingPathComponent("ios-eisdir", isDirectory: true)
             try FileManager.default.createDirectory(at: eisdirDir.appendingPathComponent("edits.json"), withIntermediateDirectories: true)
             XCTAssertThrowsError(try EditPersistence(directory: eisdirDir))
             XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: eisdirDir.path).filter { $0.contains(".corrupt-") }.isEmpty)
 
             if geteuid() != 0 {
-                // chmod 0o000 unreadable file
                 let permDir = temporaryRoot.appendingPathComponent("ios-perm", isDirectory: true)
                 try FileManager.default.createDirectory(at: permDir, withIntermediateDirectories: true)
                 let permFile = permDir.appendingPathComponent("edits.json")
@@ -636,7 +621,6 @@ final class EditRecordPersistenceTests: XCTestCase {
                 XCTAssertThrowsError(try EditPersistence(directory: permDir))
                 XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: permDir.path).filter { $0.contains(".corrupt-") }.isEmpty)
 
-                // Read-only directory (0o555): quarantine rename fails -> must throw, not return empty
                 let roDir = temporaryRoot.appendingPathComponent("ios-ro-dir", isDirectory: true)
                 try FileManager.default.createDirectory(at: roDir, withIntermediateDirectories: true)
                 let roFile = roDir.appendingPathComponent("edits.json")
@@ -649,7 +633,6 @@ final class EditRecordPersistenceTests: XCTestCase {
             }
         }
 
-        // 2) MacEditPersistence root corruption variants, future version, I/O errors, and concurrency
         let macCorruptPayloads: [(String, Data)] = [
             ("truncated", Data("{\"version\":1,\"records\":{".utf8)),
             ("empty", Data()),
@@ -694,7 +677,6 @@ final class EditRecordPersistenceTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: archived), payload)
         }
 
-        // Mac concurrent readers & future version / EISDIR / 0o000 / 0o555 exclusions
         do {
             let dir = temporaryRoot.appendingPathComponent("mac-concurrent-corrupt", isDirectory: true)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -837,7 +819,6 @@ final class EditRecordPersistenceTests: XCTestCase {
         let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
         let validRootBytes = Array("{\"version\":1,\"records\":{}}".utf8)
 
-        // 1) Direct EditStoreJSONCodec.scanJSONObjectSlices coverage (including non-zero Data startIndex)
         let directBOM = Data(bom + validRootBytes)
         let directSlices = try EditStoreJSONCodec.scanJSONObjectSlices(directBOM, error: EditPersistenceError.corruptStore)
         XCTAssertEqual(EditStoreJSONCodec.parseIntegerVersion(try XCTUnwrap(directSlices["version"])), 1)
@@ -859,12 +840,10 @@ final class EditRecordPersistenceTests: XCTestCase {
             XCTAssertThrowsError(try EditStoreJSONCodec.scanJSONObjectSlices(badDirect, error: EditPersistenceError.corruptStore))
         }
 
-        // 2) Valid v1 store with leading BOM (and BOM + whitespace) on iOS EditPersistence and MacEditPersistence
         for (suffixLabel, prefixBytes) in [
             ("bom-only-prefix", bom),
             ("bom-whitespace-prefix", bom + Array("  \n\t".utf8))
         ] {
-            // iOS EditPersistence
             do {
                 let dir = temporaryRoot.appendingPathComponent("ios-valid-\(suffixLabel)", isDirectory: true)
                 let writer = try EditPersistence(directory: dir)
@@ -890,7 +869,6 @@ final class EditRecordPersistenceTests: XCTestCase {
                 XCTAssertEqual(try reopened.readState(for: id, isX3f: false).state?.settings.exposure, 0.75)
             }
 
-            // MacEditPersistence
             do {
                 let dir = temporaryRoot.appendingPathComponent("mac-valid-\(suffixLabel)", isDirectory: true)
                 let photo = try makeTempFile(named: "mac-valid-\(suffixLabel).ARW")
@@ -919,7 +897,6 @@ final class EditRecordPersistenceTests: XCTestCase {
             }
         }
 
-        // 3) Future version with leading UTF-8 BOM stays fail-closed (no quarantine) on both iOS and Mac
         let bomFutureBytes = Data(bom + Array("{\"version\":2,\"records\":{}}".utf8))
         do {
             let iosFutureDir = temporaryRoot.appendingPathComponent("ios-bom-future", isDirectory: true)
@@ -952,7 +929,6 @@ final class EditRecordPersistenceTests: XCTestCase {
             XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: macFutureDir.path).filter { $0.contains(".corrupt-") }.isEmpty)
         }
 
-        // 4) Corrupt / edge BOM payloads quarantine cleanly and preserve exact bytes on both iOS and Mac
         let edgePayloads: [(String, Data)] = [
             ("bom-corrupt", Data(bom + Array("{broken".utf8))),
             ("bom-duplicate-key", Data(bom + Array("{\"version\":1,\"version\":1,\"records\":{}}".utf8))),
@@ -963,7 +939,6 @@ final class EditRecordPersistenceTests: XCTestCase {
             ("whitespace-before-bom", Data(Array(" ".utf8) + bom + validRootBytes))
         ]
         for (label, payload) in edgePayloads {
-            // iOS
             do {
                 let dir = temporaryRoot.appendingPathComponent("ios-bom-edge-\(label)", isDirectory: true)
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -990,7 +965,6 @@ final class EditRecordPersistenceTests: XCTestCase {
                 XCTAssertEqual(try Data(contentsOf: archived), payload)
             }
 
-            // Mac
             do {
                 let dir = temporaryRoot.appendingPathComponent("mac-bom-edge-\(label)", isDirectory: true)
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1043,7 +1017,6 @@ final class EditRecordPersistenceTests: XCTestCase {
                         "RAW .sensor state differs from default .preview")
     }
 
-    // 存储层广播的已编辑版本表要跟随 App 启动时写入的 Analog 开关：没有引擎时只含 Analog 的记录不算已编辑。
     func testEditedRevisionBroadcastFollowsAnalogAvailability() throws {
         let original = MacEditPersistence.analogAvailable
         defer { MacEditPersistence.analogAvailable = original }
@@ -1100,7 +1073,6 @@ final class EditRecordPersistenceTests: XCTestCase {
         try store.save(siblingURL, state: siblingState)
         try store.save([corruptURL, futureURL], state: MacPhotoEditState(settings: Adjustments(), filmID: "custom-look-1"))
 
-        // Inject corrupt entry and future processing version into edits.json on disk.
         let editsURL = dir.appendingPathComponent("edits.json")
         var doc = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: editsURL)) as? [String: Any])
         var records = try XCTUnwrap(doc["records"] as? [String: Any])
@@ -1131,13 +1103,11 @@ final class EditRecordPersistenceTests: XCTestCase {
         XCTAssertEqual(capturedLogs.count, 2)
         XCTAssertNotNil(try diagnostics.reportData(), "ErrorDiagnostics must record corrupt record failures")
 
-        // Verify corrupt and future records remain preserved in edits.json (never deleted).
         let postDoc = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: editsURL)) as? [String: Any])
         let postRecords = try XCTUnwrap(postDoc["records"] as? [String: Any])
         XCTAssertNotNil(postRecords[corruptPath])
         XCTAssertNotNil(postRecords[futurePath])
 
-        // Unreadable / future-version registry must report registryUnreadable + diagnostics without deleting edits.json.
         let futureBytes = Data("{\"version\":2,\"records\":{}}".utf8)
         try futureBytes.write(to: editsURL, options: .atomic)
         let rootScan = store.scanPathsReferencingFilms(["custom-look-1"])
@@ -1230,7 +1200,6 @@ final class EditRecordPersistenceTests: XCTestCase {
         let targetPhoto = try makeTempFile(named: "target-bench.ARW")
         let targetIdentity = try OriginalFileIdentity(targetPhoto)
 
-        // Seed edits.json with 10,000 valid records directly so setup is fast.
         var recordsJSON: [String: Any] = [:]
         var baseSettings = Adjustments()
         baseSettings.exposure = 0.1
@@ -1351,22 +1320,15 @@ final class EditRecordPersistenceTests: XCTestCase {
         }
         XCTAssertEqual(commit1Entered.wait(timeout: .now() + 5), .success)
 
-        // Commit 2 is pending when Commit 1 fails.
         try store.enqueueSaveState(identity: identity, state: MacPhotoEditState(settings: s2, filmID: "")) { res in
             outcomes[2] = res
         }
 
-        // Release Commit 1 to fail; wait until Commit 1's failure is processed on ioQueue?
-        // Actually queue a barrier after Commit 2? No: queue Commit 3 from a background thread right after
-        // releasing Commit 1, AND also test sync saveState clearing failedPathsInQueue while Commit 3 is queued.
         commit1Release.signal()
         XCTAssertFalse(store.flushPendingCommits(), "Commit 1 and chained Commit 2 fail")
         if case .failure = outcomes[1] {} else { XCTFail("Commit 1 must fail") }
         if case .failure = outcomes[2] {} else { XCTFail("Commit 2 must chain-fail with Commit 1") }
 
-        // Now test interleaved Commit 1 fail while Commit 2 is pending, then Commit 3 queued before Commit 1+2 deliver:
-        // Commit 1 fails on write #2; Commit 2 is in pendingCommits when Commit 1 fails;
-        // Before flush/delivery completes, Commit 3 is queued after Commit 1 fails (e.g. from Commit 1's completion or concurrent enqueue).
         lock.lock()
         writeAttempts = 0
         failWriteIndex = 1
@@ -1397,21 +1359,13 @@ final class EditRecordPersistenceTests: XCTestCase {
 
         try store2.enqueueSaveState(identity: identity2, state: MacPhotoEditState(settings: s1, filmID: "")) { res in
             interleavedOutcomes[1] = res
-            // Enqueue Commit 3 inside Commit 1's delivery callback while Commit 2 is still ahead/pending or right after Commit 1 fails!
         }
         XCTAssertEqual(c1Started.wait(timeout: .now() + 5), .success)
         try store2.enqueueSaveState(identity: identity2, state: MacPhotoEditState(settings: s2, filmID: "")) { res in
             interleavedOutcomes[2] = res
         }
         c1Gate.signal()
-        // Wait for Commit 1's ioQueue block to finish, or enqueue Commit 3 immediately on a concurrent thread,
-        // and verify sync saveState (or Commit 2 finishing) leaves Commit 3 clean.
-        // Specifically: enqueue Commit 3 before deliverCompletedCommits drains, and check Commit 3 succeeds!
-        // Wait: deliverCompletedCommits hasn't run on RunLoop.main yet, so enqueueing Commit 3 right after ioQueue
-        // finishes Commit 1 & 2 (before RunLoop.main drains) triggers the exact deliverCompletedCommits bug!
         store2.waitForPendingIO()
-        // At this exact moment, Commit 1 & 2 are completed on ioQueue, NOT YET delivered on main!
-        // Enqueue Commit 3 NOW (while Commit 1 & 2 are still in pendingCommits awaiting delivery).
         try store2.enqueueSaveState(identity: identity2, state: MacPhotoEditState(settings: s3, filmID: "")) { res in
             interleavedOutcomes[3] = res
         }
@@ -1425,7 +1379,6 @@ final class EditRecordPersistenceTests: XCTestCase {
         }
         XCTAssertEqual(try MacEditPersistence(directory: dir2).readState(for: photo2).state?.settings.exposure, 2.5)
 
-        // Also test: Commit 1 fails while Commit 2 (sync saveState) runs and Commit 3 is queued -> Commit 3 succeeds!
         let dir3 = temporaryRoot.appendingPathComponent("interleaved-3", isDirectory: true)
         try FileManager.default.createDirectory(at: dir3, withIntermediateDirectories: true)
         let photo3 = try makeTempFile(named: "interleaved3.ARW")
@@ -1450,7 +1403,6 @@ final class EditRecordPersistenceTests: XCTestCase {
         XCTAssertEqual(c3Started.wait(timeout: .now() + 5), .success)
         try store3.enqueueSaveState(identity: identity3, state: MacPhotoEditState(settings: s2, filmID: "")) { outcomes3[2] = $0 }
         c3Gate.signal()
-        // Sync saveState runs after Commit 1 & Commit 2, clears any stale failure, and Commit 3 is queued before delivery.
         _ = try store3.saveState(identity: identity3, state: MacPhotoEditState(settings: s2, filmID: ""))
         try store3.enqueueSaveState(identity: identity3, state: MacPhotoEditState(settings: s3, filmID: "")) { outcomes3[3] = $0 }
         XCTAssertFalse(store3.flushPendingCommits(), "Flush reports false for earlier Commit 1/2 failure while delivering Commit 3")
@@ -1460,7 +1412,6 @@ final class EditRecordPersistenceTests: XCTestCase {
             XCTFail("Commit 3 after sync saveState recovery must succeed")
         }
 
-        // Concurrent multi-thread enqueueSaveState must match completion callback order and final disk state.
         let concDir = temporaryRoot.appendingPathComponent("concurrent-enqueue-order", isDirectory: true)
         try FileManager.default.createDirectory(at: concDir, withIntermediateDirectories: true)
         let concPhoto = try makeTempFile(named: "concurrent.ARW")
@@ -1544,7 +1495,6 @@ final class EditRecordPersistenceTests: XCTestCase {
         })
         XCTAssertEqual(a1Entered.wait(timeout: .now() + 5), .success)
 
-        // Queue A2 (will fail), B1 (will pause ioQueue), and A3 (must chain-fail) behind A1.
         session.commitEditAsync(expected: initialA, state: MacPhotoEditState(settings: sA2, filmID: ""), completion: { outcome, _ in
             outcomes["A2"] = outcome.status
         })
@@ -1555,12 +1505,9 @@ final class EditRecordPersistenceTests: XCTestCase {
             outcomes["A3"] = outcome.status
         })
 
-        // Release A1 so A1 succeeds and A2 fails, then pause B1 on ioQueue before A3 executes.
         a1Release.signal()
         XCTAssertEqual(b1Entered.wait(timeout: .now() + 5), .success)
 
-        // Drain RunLoop.main so deliverCompletedCommits() processes [A1(.success), A2(.failure)]
-        // while B1 is still holding ioQueue and before A3 checks failedPathsInQueue.
         let deadline = Date().addingTimeInterval(5)
         while outcomes["A2"] == nil && Date() < deadline {
             RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005))
@@ -1569,7 +1516,6 @@ final class EditRecordPersistenceTests: XCTestCase {
         XCTAssertEqual(outcomes["A2"], .failed)
         XCTAssertEqual(session.knownRecord(forPath: identityA.path)?.state?.settings.exposure, 1.0)
 
-        // Release B1 and flush remaining commits (B1, A3). A3 must chain-fail instead of writing 3.0.
         b1Release.signal()
         let flushed = session.flushPendingCommits()
 
@@ -1617,10 +1563,8 @@ final class EditRecordPersistenceTests: XCTestCase {
         let out1 = session.commitEditAsync(expected: initialA, state: MacPhotoEditState(settings: s1, filmID: ""), completion: { outcome, record in
             outcomes.append(("A1", outcome.status, record?.state?.settings.exposure))
         })
-        // Let A1 fail on ioQueue WITHOUT pumping RunLoop.main (1B-i window).
         store.waitForPendingIO()
 
-        // Enqueue A2 on main before RunLoop.main drains A1.
         _ = session.commitEditAsync(expected: out1.saved!, state: MacPhotoEditState(settings: s2, filmID: ""), completion: { outcome, record in
             outcomes.append(("A2", outcome.status, record?.state?.settings.exposure))
         })
@@ -1692,11 +1636,9 @@ final class EditRecordPersistenceTests: XCTestCase {
             outcomes["B1"] = outcome.status
         })
 
-        // A1 fails -> A2 chain-fails (clearing failedPathsInQueue[A]) -> B1 pauses ioQueue.
         a1Release.signal()
         XCTAssertEqual(b1Entered.wait(timeout: .now() + 5), .success)
 
-        // Enqueue A3 BEFORE RunLoop.main drains A1/A2 while B1 still holds ioQueue (1B-ii window).
         _ = session.commitEditAsync(expected: out2.saved!, state: MacPhotoEditState(settings: sA3, filmID: ""), completion: { outcome, _ in
             outcomes["A3"] = outcome.status
         })
@@ -1742,12 +1684,9 @@ final class EditRecordPersistenceTests: XCTestCase {
         var s2 = Adjustments(); s2.exposure = 2.0
         var results: [Int: Result<MacPhotoEditRecord, Error>] = [:]
 
-        // Simulate A1 failing on ioQueue in the narrow TOCTOU window after deliverReadyCompletedCommits()
-        // and before enqueueSaveState acquires pendingLock:
         try store.enqueueSaveState(identity: identityA, state: MacPhotoEditState(settings: s1, filmID: "")) { results[1] = $0 }
         store.waitForPendingIO()
 
-        // Session mode (chainIfUndeliveredFailure: true) must chain-fail A2 before touching disk.
         try store.enqueueSaveState(identity: identityA, state: MacPhotoEditState(settings: s2, filmID: ""), chainIfUndeliveredFailure: true) {
             results[2] = $0
         }
@@ -1791,7 +1730,6 @@ final class EditRecordPersistenceTests: XCTestCase {
         var out1: AdjustmentTransferOutcome!
         out1 = session.commitEditAsync(expected: initialA, state: MacPhotoEditState(settings: s1, filmID: ""), completion: { outcome, _ in
             XCTAssertEqual(outcome.status, .applied)
-            // Re-entrantly enqueue A3 while A2(.failure) is already ioCompleted behind A1.
             _ = session.commitEditAsync(expected: out1.saved!, state: MacPhotoEditState(settings: s3, filmID: ""), completion: { a3Outcome, _ in
                 a3Status = a3Outcome.status
             })
@@ -1800,9 +1738,7 @@ final class EditRecordPersistenceTests: XCTestCase {
             a2Status = outcome.status
         })
 
-        // Both A1(.success) and A2(.failure) finish on ioQueue before main drains.
         store.waitForPendingIO()
-        // Outer flushPendingCommits() must still return false because A2 failed (even though re-entrant A3 delivered A2).
         XCTAssertFalse(session.flushPendingCommits())
         XCTAssertEqual(a2Status, .failed)
         XCTAssertEqual(a3Status, .applied)
@@ -1883,7 +1819,6 @@ final class EditRecordPersistenceTests: XCTestCase {
         XCTAssertEqual(state.settings.shadows, -0.15 + recipe.migrationDefaults.shadowsDelta / 100.0, accuracy: 1e-9)
         XCTAssertEqual(state.settings.saturation, 0.88 + recipe.migrationDefaults.saturationDelta / 100.0, accuracy: 1e-9)
 
-        // Also cover remaining Mac v1 Chinese enum spellings
         let otherEnums = try JSONSerialization.data(withJSONObject: [
             "exposureMode": "传感器基准",
             "whiteBalanceMode": "拍摄时设置",
@@ -1925,7 +1860,6 @@ final class EditRecordPersistenceTests: XCTestCase {
         XCTAssertTrue(state.settings.waveletNoiseReduction.enabled)
         XCTAssertEqual(state.settings.waveletNoiseReduction.preset, .custom)
 
-        // Minimal ios_json disambiguated via legacyFormatHintKey / updatedAt
         let minimalIOSData = try JSONSerialization.data(withJSONObject: [
             "updatedAt": 750_000_000.0,
             "settings": ["contrast": 1.4, "highlights": -0.5]
@@ -1934,7 +1868,6 @@ final class EditRecordPersistenceTests: XCTestCase {
         XCTAssertEqual(minimal.settings.contrast, 1.4, accuracy: 1e-9)
         XCTAssertEqual(minimal.settings.highlights, -0.5, accuracy: 1e-9)
 
-        // Reject invalid legacy iOS enums/bounds via EditPersistence and Adjustments decoder
         let invalidExposure = try JSONSerialization.data(withJSONObject: ["exposureMode": 999])
         XCTAssertThrowsError(try decoder.decode(Adjustments.self, from: invalidExposure))
         let invalidWB = try JSONSerialization.data(withJSONObject: ["whiteBalanceMode": "invalid-wb"])

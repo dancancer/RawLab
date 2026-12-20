@@ -31,13 +31,11 @@ final class FileDigestCacheTests: XCTestCase {
         XCTAssertEqual(d1, d2)
         XCTAssertEqual(cache.digestComputeCount, 1)
 
-        // Overwrite with modified content -> stat changes -> recomputes
         try Data("alpha-updated-longer-bytes".utf8).write(to: fileA)
         let d3 = try cache.digest(for: fileA)
         XCTAssertNotEqual(d1, d3)
         XCTAssertEqual(cache.digestComputeCount, 2)
 
-        // Bounded eviction
         let fileC = temporaryRoot.appendingPathComponent("c.bin")
         try Data("gamma-content".utf8).write(to: fileC)
         _ = try cache.digest(for: fileB)

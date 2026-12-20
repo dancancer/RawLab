@@ -52,7 +52,6 @@ final class RUMConfigurationTests: XCTestCase {
     }
 
     func testProductionConfigurationRestrictions() throws {
-        // 正式配置：上报目标写死，环境变量只能打开合成验证探针
         let production = try RUMConfiguration.production(environment: [:])
         XCTAssertEqual(production.environment, .production, "release builds report to the production environment")
         XCTAssertEqual(production.serviceID, "chrtja4hrt@fbde0daa498a0e32c909f", "release builds use the iOS app")

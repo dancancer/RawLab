@@ -521,8 +521,6 @@ final class IOSAdjustmentTransferSessionTests: XCTestCase {
         )
     }
 
-    // Q3/S1 seam：粘贴提示只随实际应用或确认无关改动的目标呈现（修前提示走根 statusMessage，
-    // 被粘贴 Sheet 的模态层级吞掉，快捷预设路径又弹成阻塞 Alert）。
     func testEffectiveNoticesFilter() throws {
         let payload = try AdjustmentTransferPayload(
             source: .init(identifier: "src", isRaw: true, processingVersion: 2, recipe: nil, hdrProcessingVersion: nil),
@@ -551,8 +549,6 @@ final class IOSAdjustmentTransferSessionTests: XCTestCase {
         XCTAssertTrue(prepared.effectiveNotices([]).isEmpty, "Prepared notices stay hidden until apply outcomes exist")
     }
 
-    // V-UIIOS #301 seam：Sheet 内提示行只随当前粘贴批次的结果展示。提示属性留在共享
-    // ViewModel 上，重开面板或重新检查后 pasteResults 已清空，旧提示不得抢先显示。
     func testSheetNoticeDisplay() {
         XCTAssertFalse(
             IOSAdjustmentPasteNoticeDisplay.showsInSheet(notices: ["降噪已忽略"], hasPasteResults: false),

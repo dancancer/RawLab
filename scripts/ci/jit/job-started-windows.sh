@@ -1,15 +1,4 @@
 #!/bin/bash
-# Job-started hook of RawLab's local JIT runners on Windows (docs/process/ci.md, "Local runner
-# pools"). Installed admin-owned next to runner_job_guard.py and its interpreter
-# (install-jit-launcher.ps1); the launcher puts C:\Program Files\Git\bin first on every runner's
-# PATH and points ACTIONS_RUNNER_HOOK_JOB_STARTED here and RAWLAB_JIT_EXPECTATION at this runner's
-# expectation. Unlike a .ps1 hook (where runner v2.339.1 invokes `pwsh -command` without
-# `-NoProfile`, loading CI-writable PowerShell profiles), non-interactive Git bash reads no startup
-# files when BASH_ENV/ENV are unset (stripped by the launcher).
-# The guard runs with a cleared environment and stops the runner itself when it refuses the job;
-# if it cannot run or returns without stopping the runner, this script stops it, because a failed
-# hook alone does not stop later `if: always()` steps or action `pre:` scripts.
-# Must stay pure ASCII with LF line endings.
 set +e
 expectation="${RAWLAB_JIT_EXPECTATION-}"
 script_path="${0//\\//}"
@@ -55,10 +44,6 @@ fi
 
 echo "::error::Local runner guard did not accept this job (exit $status); stopping this runner."
 
-# Same targets and order as runner_job_guard.py: Runner.Worker first (it runs the job's steps),
-# then the chain from the launcher's process (pid file) down to this script's parent. One process
-# per taskkill and no /T: every target is an ancestor of this script, so a tree kill would end
-# this script (and taskkill) before the list is done.
 export MSYS_NO_PATHCONV=1
 export MSYS2_ARG_CONV_EXCL='*'
 

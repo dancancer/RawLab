@@ -28,7 +28,6 @@ class Manifest(unittest.TestCase):
         self.assertEqual(len(files), len(set(files)))
         for sample in manifest["samples"]:
             self.assertRegex(sample["sha256"], r"^[0-9a-f]{64}$")
-            # file 会原样进入设备端 shell（am instrument -e、rm -f），只允许不需要转义的字符。
             self.assertIsNotNone(re.fullmatch(r"[A-Za-z0-9._-]+", sample["file"]), sample["file"])
             self.assertTrue(sample["url"].startswith(f"https://raw.pixls.us/getfile.php/{sample['id']}/"), sample)
             self.assertGreater(sample["bytes"], 0)
@@ -125,7 +124,6 @@ class Reporting(unittest.TestCase):
         device = gate.Device("SERIAL-PLACEHOLDER")
         self.assertEqual(["-s", "SERIAL-PLACEHOLDER"], device.adb[1:])
         source = (ROOT / "scripts/release/raw_gate.py").read_text(encoding="utf-8")
-        # 覆盖 "pm clear"、'pm uninstall'、("pm", "clear")、cmd package uninstall 等写法。
         self.assertNotRegex(source, re.compile(r"\b(?:pm|package)\W{0,6}(?:clear|uninstall)\b"))
         literals = re.findall(r"""["']uninstall["']""", source)
         self.assertEqual(1, len(literals), "uninstall only through uninstall_isolated")
@@ -144,8 +142,6 @@ def words(calls: list[tuple]) -> set[str]:
     return {word.strip("'\"") for call in calls for word in " ".join(call).split()}
 
 
-# 用户包名不论单独出现，还是嵌在组件名、路径里，或者后面紧跟标点，都算碰到；
-# 隔离包 rawgate / rawgate.test、引擎测试类名和插桩入口都不算。
 USER_PACKAGE = re.compile(r"(?<![\w.])com\.rawlab\.android(?:\.test)?(?![\w.])")
 
 
@@ -190,7 +186,7 @@ class IsolatedPackages(unittest.TestCase):
             gate.uninstall_isolated(device, package)
         self.assertEqual(self.UNINSTALLS[::-1], device.calls)
 
-    def run_android(self, failures: dict[str, BaseException] | None = None, sample_path: str | None = None) -> FakeDevice:
+    def run_android(self, failures: dict[str, Exception] | None = None, sample_path: str | None = None) -> FakeDevice:
         """Run the Android gate on a fake device; returns it even when run_android raises."""
         sample = {"id": 1, "file": "good.raw", "bytes": 3, "sha256": "0" * 64, "megapixels": 1.0}
         with tempfile.TemporaryDirectory() as directory:
@@ -200,11 +196,11 @@ class IsolatedPackages(unittest.TestCase):
             try:
                 gate.run_android(device, root / "app.apk", root / "test.apk", [sample],
                                  {1: sample_path or root / "good.raw"}, ["auto", "force"], root)
-            except BaseException as error:  # noqa: BLE001 - the caller asserts which error escaped
+            except Exception as error:
                 device.escaped = error
         return device
 
-    def assert_cleaned_up(self, device: FakeDevice, original: BaseException | None) -> None:
+    def assert_cleaned_up(self, device: FakeDevice, original: Exception | None) -> None:
         self.assertIs(original, device.escaped, "the original error must not be masked by cleanup")
         self.assertEqual(self.UNINSTALLS, device.calls[-2:], "both isolated packages must be uninstalled")
         self.assertEqual([], touches_user_package(device.calls), "the user's RawLab must never be touched")
@@ -238,7 +234,6 @@ class IsolatedPackages(unittest.TestCase):
                 timeout = subprocess.TimeoutExpired(f"adb shell {step}", 600)
                 self.assert_cleaned_up(self.run_android({"push": original, step: timeout}), original)
         with self.subTest(step="force-stop after a run without errors"):
-            # 样片缺失时不进循环，finally 的 force-stop 是第一次 force-stop：清理失败本身不应让运行抛错。
             device = self.run_android({"force-stop": subprocess.TimeoutExpired("adb", 600)}, "sample missing")
             self.assert_cleaned_up(device, None)
 
@@ -250,7 +245,7 @@ class IsolatedPackages(unittest.TestCase):
 class CleanupHint(unittest.TestCase):
     """Cleanup problems are repeated after the verdict line, where the reader looks, and never change the verdict."""
 
-    def run_main(self, failures: dict[str, BaseException] | None = None,
+    def run_main(self, failures: dict[str, Exception] | None = None,
                  uninstall_reply: str = "Success\n") -> tuple[int, list[str]]:
         manifest = write_manifest(Path("."), b"raw")
         manifest["samples"] = manifest["samples"][:1]
@@ -301,7 +296,6 @@ class Verdict(unittest.TestCase):
             def fake_run(cmd, **kwargs):
                 stdout = ""
                 if cmd[0] == "ctest":
-                    # ctest 一律报通过：缺样片或校验不符的失败只能来自脚本自己的核对。
                     stdout = "\n".join(
                         f"RAW_GATE id={s['id']} preview_backend=metal export_backend=metal preview_ms=1 export_ms=2 "
                         f"result=PASS\n{n}/9 Test #{n}: raw_gate_{s['id']} ......   Passed    0.10 sec"

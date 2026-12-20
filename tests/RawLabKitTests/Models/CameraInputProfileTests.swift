@@ -6,7 +6,6 @@ final class CameraInputProfileTests: XCTestCase {
     private static let sampleSHA = String(repeating: "a", count: 64)
     private static let sampleSHAB = String(repeating: "b", count: 64)
 
-    // Minimal RFB1 TLV parser for asserting exact wire tags in tests.
     private func parseRFB1Tags(_ frame: Data) -> [UInt16: (type: UInt8, flags: UInt8, payload: Data)] {
         var result: [UInt16: (UInt8, UInt8, Data)] = [:]
         guard frame.count >= 16 else { return result }
@@ -67,14 +66,12 @@ final class CameraInputProfileTests: XCTestCase {
         )
         adj.inputProfile = profile
 
-        // neutralSettings and resetAll preserve inputProfile (processing identity)
         XCTAssertEqual(adj.neutralSettings.inputProfile, profile)
         var resetCopy = adj
         resetCopy.exposure = 1.5
         resetCopy.resetAll()
         XCTAssertEqual(resetCopy.inputProfile, profile)
 
-        // EditorAdjustmentRules.prepareReset(.all) with requireCameraWhiteBalanceForColorReset == true (macOS Reset All) preserves inputProfile
         var macEdited = adj
         macEdited.exposure = 1.25
         let macCtx = EditorAdjustmentContext(
@@ -93,15 +90,12 @@ final class CameraInputProfileTests: XCTestCase {
             XCTFail("Expected .candidate for Mac Reset All")
         }
 
-        // resolvedForRaster clears inputProfile
         XCTAssertNil(adj.resolvedForRaster.inputProfile)
 
-        // Leaving v4 clears inputProfile in the same mutation
         var leaving = adj
         leaving.processing = .v3
         XCTAssertNil(leaving.inputProfile)
 
-        // JSON persistence round-trip and clear without unknown-field resurrection
         let stateWithProfile = PhotoEditState(settings: adj, filmID: "")
         let encodedWith = try JSONEncoder().encode(stateWithProfile)
         let decodedWith = try JSONDecoder().decode(PhotoEditState.self, from: encodedWith)
@@ -118,7 +112,7 @@ final class CameraInputProfileTests: XCTestCase {
     func testCanonicalEditRecipeV25AndX3fNormalization() throws {
         var adj = Adjustments()
         adj.processing = .v4
-        adj.x3fMode = .normal // Default for all RAWs in Swift
+        adj.x3fMode = .normal
         adj.inputProfile = CameraInputProfileSettings(
             source: .dcpFile,
             sha256: Self.sampleSHA,
@@ -144,7 +138,6 @@ final class CameraInputProfileTests: XCTestCase {
         XCTAssertEqual(ip["sha256"] as? String, Self.sampleSHA)
         XCTAssertNil(ip["dng_profile_index"])
 
-        // When includeInputProfile is false (missing-profile preview fallback), omits input_profile and downgrades schema
         let fallbackStr = try adj.sdrSessionStateJSON(
             isRaster: false,
             inputProfilePath: nil,
@@ -179,7 +172,6 @@ final class CameraInputProfileTests: XCTestCase {
         XCTAssertEqual(u32(fullTags[0x000E]), 1)
         XCTAssertEqual(u32(fullTags[0x0014]), 3)
 
-        // Toggle toneCurve on -> incremental patch emits only InputProfileFlags
         adj.inputProfile?.toneCurve = true
         let snapTone = try RFB1Snapshot.sdr(adj, isRaster: false, inputProfilePath: "/tmp/a.dcp")
         let tonePatch = try XCTUnwrap(RFB1ParamEncoder.encodePatch(from: snapA, to: snapTone))
@@ -187,7 +179,6 @@ final class CameraInputProfileTests: XCTestCase {
         XCTAssertEqual(u32(toneTags[0x0014]), 7)
         XCTAssertNil(toneTags[0x000E])
 
-        // Switch from dcp_file -> dng_embedded -> sends source=2, dng_index=1, and NULL path (type 0)
         adj.inputProfile = CameraInputProfileSettings(
             source: .dngEmbedded,
             sha256: Self.sampleSHAB,
@@ -201,7 +192,6 @@ final class CameraInputProfileTests: XCTestCase {
         XCTAssertEqual(dngTags[0x000F]?.flags, 1, "switching dcp_file -> dng_embedded must send NULL path (isNull flag)")
         XCTAssertEqual(u32(dngTags[0x0013]), 1)
 
-        // Clear to Embedded Matrix -> sends InputProfileSource = 0
         adj.inputProfile = nil
         let snapClear = try RFB1Snapshot.sdr(adj, isRaster: false, inputProfilePath: nil)
         let clearPatch = try XCTUnwrap(RFB1ParamEncoder.encodePatch(from: snapDng, to: snapClear))

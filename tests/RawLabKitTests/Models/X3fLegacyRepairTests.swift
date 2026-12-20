@@ -51,7 +51,6 @@ final class X3fLegacyRepairTests: XCTestCase {
             try seedStore.save(x3fURL, state: PhotoEditState(settings: settings, filmID: "builtin:provia.cube"))
         }
 
-        // Null lens block with AI denoise enabled must stay nil after clearing AI denoise.
         let nilLensURL = root.appendingPathComponent("sigma-nil-lens.X3F")
         try Data("x3f-nil-lens".utf8).write(to: nilLensURL)
         var nilLensSettings = Adjustments()
@@ -60,7 +59,6 @@ final class X3fLegacyRepairTests: XCTestCase {
         nilLensSettings.lensCorrection = nil
         try seedStore.save(nilLensURL, state: PhotoEditState(settings: nilLensSettings, filmID: ""))
 
-        // Legacy-mode X3F must remain untouched.
         let legacyX3fURL = root.appendingPathComponent("legacy.X3F")
         try Data("FOVb-legacy".utf8).write(to: legacyX3fURL)
         var legacySettings = Adjustments()
@@ -71,7 +69,6 @@ final class X3fLegacyRepairTests: XCTestCase {
         )
         try seedStore.save(legacyX3fURL, state: PhotoEditState(settings: legacySettings, filmID: ""))
 
-        // Non-X3F file with x3fMode == .normal must remain untouched.
         let arwURL = root.appendingPathComponent("sony.ARW")
         try Data("II*\0raw-arw".utf8).write(to: arwURL)
         var arwSettings = Adjustments()
@@ -119,7 +116,6 @@ final class X3fLegacyRepairTests: XCTestCase {
         XCTAssertEqual(arwRecord.state?.settings, arwSettings,
                        "Non-X3F record with normal x3fMode must remain untouched")
 
-        // Flags-only broken normal X3F must not produce an edited revision.
         var flagsOnly = Adjustments()
         flagsOnly.x3fMode = .normal
         flagsOnly.aiDenoiseEnabled = true
@@ -172,7 +168,6 @@ final class X3fLegacyRepairTests: XCTestCase {
         })
         let session = MacAdjustmentTransferSession(store: store)
 
-        // First open repairs disk record once without adding undo history.
         let repairedFlagsResult = try store.repairLegacyNormalX3fOnOpen(for: flagsOnlyURL)
         let repairedFlags = repairedFlagsResult.record
         XCTAssertTrue(repairedFlagsResult.repaired)
@@ -183,14 +178,12 @@ final class X3fLegacyRepairTests: XCTestCase {
         XCTAssertNil(MacEditPersistence.editedRevision(for: repairedFlags.state, atPath: flagsOnlyURL.path, analogAvailable: true))
         XCTAssertTrue(session.transactions.isEmpty)
 
-        // Second open writes 0 times because edits.json is already repaired on disk.
         let reopenedFlagsResult = try store.repairLegacyNormalX3fOnOpen(for: flagsOnlyURL)
         XCTAssertFalse(reopenedFlagsResult.repaired)
         XCTAssertNil(reopenedFlagsResult.writeError)
         XCTAssertEqual(writes, 1)
         XCTAssertEqual(reopenedFlagsResult.record, repairedFlags)
 
-        // Legacy X3F and non-X3F normal do 0 writes on open.
         let openedLegacy = try store.repairLegacyNormalX3fOnOpen(for: legacyURL)
         let openedArw = try store.repairLegacyNormalX3fOnOpen(for: arwURL)
         XCTAssertEqual(writes, 1)
@@ -199,7 +192,6 @@ final class X3fLegacyRepairTests: XCTestCase {
         XCTAssertEqual(openedLegacy.record.state?.settings, legacy)
         XCTAssertEqual(openedArw.record.state?.settings, flagsOnly)
 
-        // v2 X3F record repaired on open commits processing migration cleanly and rollback restores repaired baseline.
         let repairedMigrateResult = try store.repairLegacyNormalX3fOnOpen(for: migrateURL)
         let repairedMigrate = repairedMigrateResult.record
         XCTAssertTrue(repairedMigrateResult.repaired)
@@ -339,7 +331,6 @@ final class X3fLegacyRepairTests: XCTestCase {
             try data.write(to: destination, options: .atomic)
         })
 
-        // 1) Read-only readState(..., isX3f: true) repairs in memory without disk writes.
         let readX3f = try store.readState(for: x3fID, isX3f: true)
         XCTAssertEqual(readX3f.state?.settings.aiDenoiseEnabled, false)
         XCTAssertEqual(readX3f.state?.settings.lensSettings.isEnabled, false)
@@ -359,7 +350,6 @@ final class X3fLegacyRepairTests: XCTestCase {
         XCTAssertEqual(writes, 0)
         XCTAssertEqual(try Data(contentsOf: editsJSON), rawBefore)
 
-        // 2) Paste onto unopened iOS normal X3F target: prepare is read-only, apply passes CAS, undo restores repaired baseline.
         let session = IOSAdjustmentTransferSession(store: store)
         var sourceSettings = Adjustments()
         sourceSettings.exposure = 0.9
@@ -397,7 +387,6 @@ final class X3fLegacyRepairTests: XCTestCase {
         XCTAssertEqual(undone.first?.saved?.state?.settings.lensSettings.isEnabled, false)
         XCTAssertEqual(undone.first?.saved?.state?.settings.exposure, 0.35)
 
-        // 3) CAS on saveTransferredState still rejects concurrent modifications on disk.
         let casID = PhotoIdentity(resourceIdentifier: "x3f-cas", contentIdentifier: "sha-cas")
         try seedStore.save(casID, state: PhotoEditState(settings: broken))
         let expectedCas = try store.readState(for: casID, isX3f: true)
@@ -410,7 +399,6 @@ final class X3fLegacyRepairTests: XCTestCase {
             XCTAssertEqual(error as? AdjustmentCommitError, .expired)
         }
 
-        // 4) Open writes repaired record once; reopen / legacy / non-X3F do 0 writes.
         let writesBeforeOpen = writes
         let openedX3f = try store.repairLegacyNormalX3fOnOpen(for: x3fID, isX3f: true)
         XCTAssertTrue(openedX3f.repaired)
@@ -419,7 +407,6 @@ final class X3fLegacyRepairTests: XCTestCase {
         XCTAssertEqual(openedX3f.record.state?.settings.aiDenoiseEnabled, false)
         XCTAssertEqual(openedX3f.record.state?.settings.lensSettings.isEnabled, false)
 
-        // Reopen does 0 extra writes; non-X3F / legacy X3F do 0 writes.
         XCTAssertFalse(try store.repairLegacyNormalX3fOnOpen(for: x3fID, isX3f: true).repaired)
         XCTAssertFalse(try store.repairLegacyNormalX3fOnOpen(for: legacyID, isX3f: true).repaired)
         XCTAssertFalse(try store.repairLegacyNormalX3fOnOpen(for: arwID, isX3f: false).repaired)
@@ -427,7 +414,6 @@ final class X3fLegacyRepairTests: XCTestCase {
     }
 
     func testRollbackPreExistingMigrationRepairsLegacyNormalX3fOnDiskAndInMemory() throws {
-        // Pre-existing v2->v3 receipt whose original still carries stale normal-X3F switches.
         var staleV2 = Adjustments()
         staleV2.processing = .c5
         staleV2.exposure = 0.5
@@ -442,7 +428,6 @@ final class X3fLegacyRepairTests: XCTestCase {
 
         let quality = ProcessingMigrationQuality(rgbRMSE: 0.002, p99Error: 0.01, worstTileRMSE: 0.004, detailRMSE: 0.003, evaluations: 8)
 
-        // Mac: seed a pre-existing migrated receipt whose original still carries stale normal-X3F switches.
         let macDir = root.appendingPathComponent("mac-rollback-edits")
         let macX3f = root.appendingPathComponent("rollback.X3F")
         let macArw = root.appendingPathComponent("rollback.ARW")
@@ -457,7 +442,6 @@ final class X3fLegacyRepairTests: XCTestCase {
         try macSeedStore.save(macArw, state: PhotoEditState(settings: staleV2, filmID: ""))
         _ = try macSeedStore.commitProcessingMigration(expected: try macSeedStore.readState(for: macX3f), candidate: PhotoEditState(settings: migratedV3, filmID: ""), quality: quality)
         _ = try macSeedStore.commitProcessingMigration(expected: try macSeedStore.readState(for: macArw), candidate: PhotoEditState(settings: migratedV3, filmID: ""), quality: quality)
-        // Patch the stored v2->v3 receipt's original for X3F to simulate a receipt created before PR #209.
         let macEditsJSON = macDir.appendingPathComponent("edits.json")
         var macRootObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: macEditsJSON)) as? [String: Any])
         var macMigrations = try XCTUnwrap(macRootObj["processingMigrations"] as? [String: Any])
@@ -488,7 +472,6 @@ final class X3fLegacyRepairTests: XCTestCase {
         XCTAssertEqual(macRolledArw.state?.settings.aiDenoiseEnabled, true)
         XCTAssertEqual(macRolledArw.state?.settings.lensSettings.isEnabled, true)
 
-        // Verify raw disk JSON for Mac X3F is ALSO repaired (not just read-side masked).
         let rawMacObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: macEditsJSON)) as? [String: Any])
         let rawMacRecords = try XCTUnwrap(rawMacObj["records"] as? [String: Any])
         let rawMacX3fRec = try XCTUnwrap(rawMacRecords[x3fIdentity.path] as? [String: Any])
@@ -502,7 +485,6 @@ final class X3fLegacyRepairTests: XCTestCase {
         XCTAssertEqual(rawMacX3fLens["profileID"] as? String, "sigma-50")
         _ = arwIdentity
 
-        // iOS: seed a pre-existing migrated receipt with unrepaired original, then roll back.
         let iosDir = root.appendingPathComponent("ios-rollback-edits")
         let iosStore = try EditPersistence(directory: iosDir)
         let iosX3fID = PhotoIdentity(resourceIdentifier: "ios-rollback-x3f", contentIdentifier: "sha-rx3f")
@@ -533,7 +515,6 @@ final class X3fLegacyRepairTests: XCTestCase {
         broken.aiDenoiseEnabled = true
         broken.lensCorrection = LensCorrectionSettings(distortion: true, tca: true, profileID: "sigma-40", vignetting: true)
 
-        // iOS store with failing writeData.
         let iosDir = root.appendingPathComponent("ios-readonly-edits")
         let iosID = PhotoIdentity(resourceIdentifier: "ios-ro-x3f", contentIdentifier: "sha-ro")
         try EditPersistence(directory: iosDir).save(iosID, state: PhotoEditState(settings: broken))
@@ -550,7 +531,6 @@ final class X3fLegacyRepairTests: XCTestCase {
         XCTAssertEqual(try iosStore.readState(for: iosID, isX3f: false).state?.settings.aiDenoiseEnabled, true,
                        "Disk remains unrepaired while writes fail")
 
-        // Later user edit once writes succeed saves and persists the repaired state.
         failWrites = false
         let iosSession = IOSAdjustmentTransferSession(store: iosStore)
         var iosEdited = try XCTUnwrap(iosRepair.record.state)
@@ -561,7 +541,6 @@ final class X3fLegacyRepairTests: XCTestCase {
         XCTAssertEqual(try iosStore.readState(for: iosID, isX3f: false).state?.settings.aiDenoiseEnabled, false)
         XCTAssertEqual(try iosStore.readState(for: iosID, isX3f: false).state?.settings.lensSettings.isEnabled, false)
 
-        // Mac store with failing writeData.
         let macDir = root.appendingPathComponent("mac-readonly-edits")
         let macX3f = root.appendingPathComponent("ro.X3F")
         try Data("x3f-ro".utf8).write(to: macX3f)
@@ -599,8 +578,6 @@ final class X3fLegacyRepairTests: XCTestCase {
         externalBroken.aiDenoiseEnabled = true
         externalBroken.lensCorrection = LensCorrectionSettings(distortion: true, tca: true, vignetting: true)
 
-        // Mac ledger sync: previously edited 0.5 -> externally replaced with legacy broken 1.0 -> open repair + rememberExternalSave
-        // -> editing back to 0.5 via commitEditAsync must actually save 0.5 instead of falsely returning .unchanged.
         let macDir = root.appendingPathComponent("mac-ledger-edits")
         let macX3f = root.appendingPathComponent("ledger.X3F")
         try Data("x3f-ledger".utf8).write(to: macX3f)
@@ -622,8 +599,6 @@ final class X3fLegacyRepairTests: XCTestCase {
         _ = macStore.flushPendingCommits()
         XCTAssertEqual(try macStore.readState(for: macX3f).state?.settings.exposure, 0.5)
 
-        // iOS ledger sync: previously edited 0.5 -> externally replaced with legacy broken 1.0 -> open repair + refreshSource/rememberExternalSave
-        // -> editing back to 0.5 must advance generation and persist 0.5.
         let iosDir = root.appendingPathComponent("ios-ledger-edits")
         let iosID = PhotoIdentity(resourceIdentifier: "ios-ledger-x3f", contentIdentifier: "sha-ledger")
         let iosStore = try EditPersistence(directory: iosDir)

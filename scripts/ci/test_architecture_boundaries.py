@@ -1,5 +1,3 @@
-"""R-ROT-2 contract tests enforcing 8-layer DAG, experiments/ isolation, and single source of math."""
-
 from __future__ import annotations
 
 import importlib.util
@@ -231,7 +229,6 @@ def count_pixel_double_loops_in_text(rel_path: str, text: str) -> int:
 
 
 def count_color_matrix_lines_in_text(rel_path: str, text: str) -> int:
-    # Do NOT strip string literals so embedded Metal/GLSL shaders in host files are guarded.
     cleaned = _strip_comments_only(rel_path, text)
     lines = cleaned.splitlines()
     hits = 0

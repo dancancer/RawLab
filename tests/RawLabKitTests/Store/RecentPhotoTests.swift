@@ -48,7 +48,6 @@ final class RecentPhotoTests: XCTestCase {
         let key = PhotoPreviewCacheKey(identity: Data([1]), adjustments: Data([2]), edge: 256)
         try reopened.savePreview(Data([9, 8]), key: key, for: first.identity)
         XCTAssertEqual(try reopened.lastPreview(for: first), Data([9, 8]), "Last preview persists independently of the original")
-        // Same-size overwrite must invalidate cached digest immediately and reject the tampered retained original.
         try Data([9, 9, 9]).write(to: retained)
         assertRejects { _ = try reopened.sourceURL(for: first) }
         XCTAssertTrue((try reopened.records()).contains { $0.id == first.id }, "Same-size tampered original is rejected without deleting metadata")
@@ -94,7 +93,6 @@ final class RecentPhotoTests: XCTestCase {
             try editStore.save(id, state: PhotoEditState(settings: s))
         }
 
-        // Warm commit + fresh reopen + 100-item batch read must stay <= 2 whole-file reads.
         let readsBeforeCommit = EditPersistence.registryDiskReadCount(forDirectory: editsDir)
         var modified = RawSettings.default; modified.exposure = 1.75
         try editStore.save(identities[0], state: PhotoEditState(settings: modified))
@@ -108,14 +106,12 @@ final class RecentPhotoTests: XCTestCase {
         } else {
             XCTFail("P2-04: expected healthy first record")
         }
-        // Repeated readStates across another EditPersistence instance hits RegistryCache with 0 reads.
         let secondReadsBefore = EditPersistence.registryDiskReadCount(forDirectory: editsDir)
         let cachedStore = try EditPersistence(directory: editsDir)
         let secondBatch = try cachedStore.readStates(for: identities)
         let secondReadsDelta = EditPersistence.registryDiskReadCount(forDirectory: editsDir) - secondReadsBefore
         XCTAssertTrue(secondReadsDelta == 0 && secondBatch.count == 100, "P2-04: subsequent batch reopen hits RegistryCache with 0 disk reads")
 
-        // Partial corrupt entry isolation + legacy unverified asset edit handling inside readStates.
         let partialDir = root.appendingPathComponent("partial-corrupt")
         let partialStore = try EditPersistence(directory: partialDir)
         let healthyID = PhotoIdentity(resourceIdentifier: "healthy-res", contentIdentifier: String(repeating: "a", count: 64))
@@ -140,7 +136,6 @@ final class RecentPhotoTests: XCTestCase {
         let partialResult = try reopenedPartial.readStates(for: [healthyID, corruptID, legacyResWithBytes], requiringLegacyDecision: true)
         let rBatchDelta = EditPersistence.registryDiskReadCount(forDirectory: partialDir) - rBeforeBatch
         XCTAssertEqual(rBatchDelta, 0, "P2-04: single-read readStates after reopen performs 0 extra disk reads")
-        // Verify a cold batch read on an already-open EditPersistence reads edits.json only once for all 3 entries.
         var times = [timespec(tv_sec: 1_700_000_050, tv_nsec: 0), timespec(tv_sec: 1_700_000_051, tv_nsec: 0)]
         _ = editsFile.path.withCString { utimensat(AT_FDCWD, $0, &times, 0) }
         let rBeforeColdBatch = EditPersistence.registryDiskReadCount(forDirectory: partialDir)
@@ -162,14 +157,12 @@ final class RecentPhotoTests: XCTestCase {
         }
         if case .failure(let err) = partialResult[legacyResWithBytes],
            case .legacyAssetEditNeedsDecision? = err as? EditPersistenceError {
-            // Expected legacyAssetEditNeedsDecision without aborting batch.
         } else {
             XCTFail("P2-04: expected legacyAssetEditNeedsDecision in batch readStates")
         }
     }
 
     func testRegistryCacheInvalidationSymlinkAndLRU() throws {
-        // Symlink directory switching (dirA <-> dirB) must never alias across targets.
         let dirA = root.appendingPathComponent("dirA")
         let dirB = root.appendingPathComponent("dirB")
         let linkDir = root.appendingPathComponent("link-dir")
@@ -190,7 +183,6 @@ final class RecentPhotoTests: XCTestCase {
             "RegistryCache symlink switch dirA -> dirB never leaks dirA cache"
         )
 
-        // External future-version / transient unavailability fallback, plus root corruption self-healing.
         let invDir = root.appendingPathComponent("invalidation")
         let invStore = try EditPersistence(directory: invDir)
         try invStore.save(idA, state: PhotoEditState(settings: sA))
@@ -216,7 +208,6 @@ final class RecentPhotoTests: XCTestCase {
             "Quarantined corrupt store records archive URL"
         )
 
-        // Bounded LRU capacity (32): creating 33 directories must evict the oldest directory cleanly.
         var lruDirs = [URL]()
         for i in 0..<33 {
             let d = root.appendingPathComponent("lru-\(i)")
@@ -254,29 +245,24 @@ final class RecentPhotoTests: XCTestCase {
         }
         XCTAssertEqual(cache.digestComputeCount(for: file), 1, "Repeated warm lookups perform 0 hashes")
 
-        // Mtime touch invalidates even with unchanged bytes.
         var times = [timespec(tv_sec: 1_700_000_000, tv_nsec: 111), timespec(tv_sec: 1_700_000_001, tv_nsec: 222)]
         _ = file.path.withCString { utimensat(AT_FDCWD, $0, &times, 0) }
         _ = try cache.digest(for: file)
         XCTAssertEqual(cache.digestComputeCount(for: file), 2, "mtime update invalidates FileDigestCache")
 
-        // Size change invalidates.
         try Data("abcd12345".utf8).write(to: file)
         _ = try cache.digest(for: file)
         XCTAssertEqual(cache.digestComputeCount(for: file), 3, "Size change invalidates FileDigestCache")
 
-        // Same-size overwrite invalidates.
         try Data("wxyz98765".utf8).write(to: file)
         _ = try cache.digest(for: file)
         XCTAssertEqual(cache.digestComputeCount(for: file), 4, "Same-size rewrite invalidates FileDigestCache")
 
-        // chmod 000 invalidates via mode/ctime check instead of serving stale digest.
         _ = file.path.withCString { chmod($0, 0o000) }
         defer { _ = file.path.withCString { chmod($0, 0o644) } }
         assertRejects { _ = try cache.digest(for: file) }
         _ = file.path.withCString { chmod($0, 0o644) }
 
-        // Symlink swap fileA <-> fileB.
         let targetA = root.appendingPathComponent("a.bin")
         let targetB = root.appendingPathComponent("b.bin")
         let sym = root.appendingPathComponent("link.bin")
@@ -289,11 +275,9 @@ final class RecentPhotoTests: XCTestCase {
         let dB = try cache.digest(for: sym)
         XCTAssertNotEqual(dA, dB, "FileDigestCache symlink swap computes distinct digests for A and B")
 
-        // Deletion fails closed.
         try FileManager.default.removeItem(at: targetB)
         assertRejects { _ = try cache.digest(for: sym) }
 
-        // Empty and >maximumBytes files are rejected without polluting cache.
         let emptyFile = root.appendingPathComponent("empty.cube")
         try Data().write(to: emptyFile)
         assertRejects { _ = try cache.digest(for: emptyFile, maximumBytes: 1024) }
@@ -301,7 +285,6 @@ final class RecentPhotoTests: XCTestCase {
         try Data(repeating: 7, count: 16).write(to: overFile)
         assertRejects { _ = try cache.digest(for: overFile, maximumBytes: 8) }
 
-        // Mid-read mutation stability guard without sleep: stabilizes on attempt 1 -> succeeds; mutates all attempts -> fails closed.
         let raceFile = root.appendingPathComponent("race.bin")
         try Data("v0".utf8).write(to: raceFile)
         var recoveredOnce = false
@@ -323,7 +306,6 @@ final class RecentPhotoTests: XCTestCase {
         assertRejects { _ = try alwaysMutatingCache.digest(for: raceFile) }
         XCTAssertEqual(alwaysMutatingCache.entryCount, 0, "Continuously mutating file fails closed without caching torn bytes")
 
-        // Bounded LRU eviction (maximumEntries = 2).
         let smallCache = FileDigestCache(maximumEntries: 2)
         let f1 = root.appendingPathComponent("f1.bin")
         let f2 = root.appendingPathComponent("f2.bin")

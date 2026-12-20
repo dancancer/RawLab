@@ -80,7 +80,7 @@ param(
     [Parameter(Mandatory)][string[]]$Raw,
     [Parameter(Mandatory)][string]$OutDir,
     [string]$ModelDir = '',
-    [string[]]$Flows = @('photo', 'hdr', 'ai-fast', 'ai-quality'),  # also: photo-auto, mask, heal, mask-auto, heal-auto
+    [string[]]$Flows = @('photo', 'hdr', 'ai-fast', 'ai-quality'),
     [string[]]$ExpectedTiers = @('T0', 'T1', 'T2'),
     [uint64]$SimulatedVramBytes = 8589934592,
     [uint64]$CeilingBytes = 0,
@@ -97,7 +97,6 @@ function Split-List([string[]]$values) {
 }
 
 function Get-LocalStateSnapshot {
-    # Same fingerprint as smoke-windows-gpu.ps1: directories by presence, files by size and write time.
     $state = Join-Path $env:LOCALAPPDATA 'RawLab'
     if (-not (Test-Path -LiteralPath $state)) { return @('<absent>') }
     $lines = @(Get-ChildItem -LiteralPath $state -Recurse -Force -ErrorAction Stop | Sort-Object FullName | ForEach-Object {
@@ -252,19 +251,13 @@ public static class RawLabImageCompare {
 
 function ConvertTo-JsonPath([string]$path) { return $path.Replace('\', '/') }
 
-# Edit states exactly as RawLab for Windows commits them for an export (CanonicalEditRecipe.EncodeState,
-# RawLabWindows/Core/CanonicalEditRecipe.cs) of a RAW with one edit: a linear-gradient local mask
-# (top 60 %, -0.4 EV, dehaze 0.2) or one auto-source heal spot. Regenerate them from the app encoder
-# when the edit-state schema changes.
 $script:editStates = @{
     mask = '{"schema_version":22,"x3f_mode":"normal-v1","processing":{"family":"rawlab","version":4,"quality":"standard"},"input":{"type":"raw"},"edits":{"exposure":{"mode":"preview","ev":0,"brightness":1},"white_balance":{"mode":"camera"},"look":{"path":null,"strength":1},"geometry":{"crop":{"x":0,"y":0,"width":1,"height":1},"quarter_turns":0,"flip_horizontal":false,"flip_vertical":false,"straighten_degrees":0,"perspective":{"horizontal":0,"vertical":0}},"tone":{"contrast":1,"saturation":1,"highlights":0,"shadows":0,"s_curve":0,"black_point":0,"white_point":0,"curve":{"mode":"legacy","points":[]}},"color":{"vibrance":0},"color_grading":{"shadows":{"hue":0,"saturation":0},"midtones":{"hue":0,"saturation":0},"highlights":{"hue":0,"saturation":0}},"detail":{"sharpening":0},"hsl":{"hue":[0,0,0,0,0,0,0,0],"saturation":[0,0,0,0,0,0,0,0],"lightness":[0,0,0,0,0,0,0,0]},"effects":{"vignette_amount":0,"vignette_midpoint":50,"vignette_roundness":0,"vignette_feather":50,"vignette_highlights":0,"grain_amount":0,"grain_size":25,"grain_roughness":50,"clarity":0,"dehaze":0},"denoise":{"raw_level":0,"chroma_mode":0,"wavelet":{"enabled":false,"luma":0,"chroma":46,"coarse":50}},"lens_correction":{"distortion":false,"tca":false,"vignetting":false,"auto_crop":true},"ai_denoise_blend":1,"local_masks":{"layers":[{"id":"gate-sky","name":"Sky","enabled":true,"inverted":false,"amount":100,"components":[{"id":"gate-linear","kind":"linear_gradient","op":"add","enabled":true,"inverted":false,"opacity":100,"linear":{"start":{"x":0.5,"y":0},"end":{"x":0.5,"y":0.6},"feather":80}}],"adjustments":{"exposure_ev":-0.4,"contrast":0,"highlights":0,"shadows":0,"black_point":0,"white_point":0,"temperature":0,"tint":0,"saturation":0,"hue_shift":0,"texture":0,"clarity":0,"dehaze":0.2,"sharpening":0,"denoise":0,"tone_curve":{"mode":"legacy","points":[]}}}]}}}'
     heal = '{"schema_version":22,"x3f_mode":"normal-v1","processing":{"family":"rawlab","version":4,"quality":"standard"},"input":{"type":"raw"},"edits":{"exposure":{"mode":"preview","ev":0,"brightness":1},"white_balance":{"mode":"camera"},"look":{"path":null,"strength":1},"geometry":{"crop":{"x":0,"y":0,"width":1,"height":1},"quarter_turns":0,"flip_horizontal":false,"flip_vertical":false,"straighten_degrees":0,"perspective":{"horizontal":0,"vertical":0}},"tone":{"contrast":1,"saturation":1,"highlights":0,"shadows":0,"s_curve":0,"black_point":0,"white_point":0,"curve":{"mode":"legacy","points":[]}},"color":{"vibrance":0},"color_grading":{"shadows":{"hue":0,"saturation":0},"midtones":{"hue":0,"saturation":0},"highlights":{"hue":0,"saturation":0}},"detail":{"sharpening":0},"hsl":{"hue":[0,0,0,0,0,0,0,0],"saturation":[0,0,0,0,0,0,0,0],"lightness":[0,0,0,0,0,0,0,0]},"effects":{"vignette_amount":0,"vignette_midpoint":50,"vignette_roundness":0,"vignette_feather":50,"vignette_highlights":0,"grain_amount":0,"grain_size":25,"grain_roughness":50,"clarity":0,"dehaze":0},"denoise":{"raw_level":0,"chroma_mode":0,"wavelet":{"enabled":false,"luma":0,"chroma":46,"coarse":50}},"lens_correction":{"distortion":false,"tca":false,"vignetting":false,"auto_crop":true},"ai_denoise_blend":1,"spot_heal":{"items":[{"id":"gate-spot","mode":"heal","shape":"circle","source_mode":"auto","enabled":true,"radius":0.03,"feather":50,"opacity":100,"target":{"x":0.7,"y":0.5}}]}}}'
 }
-# Auto reference comparison limits (CPU fallback vs D3D11 reference Q=90 JPEG).
 $script:autoMaxMeanAbsDiff = 0.5
 $script:autoMaxPixelsOver4Fraction = 0.001
 
-# Display-only labels for failures that match an open issue; they never change a verdict.
 $script:knownIssues = @(
     @{
         flows = @('mask', 'heal')
@@ -275,7 +268,6 @@ $script:knownIssues = @(
 )
 
 function Get-SimulatedResidentBudget([uint64]$simulatedVramBytes) {
-    # Matches lutools d3d11ResidentBudget / legacyResidentBufferBytes: clamp(vram / 16, 16 MiB, 1 GiB).
     $floor = [uint64]16MB
     $cap = [uint64]1GB
     $share = [uint64](([decimal]$simulatedVramBytes - ([decimal]$simulatedVramBytes % 16)) / 16)
@@ -401,7 +393,6 @@ function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [st
         elseif ($script:editStates.ContainsKey($flow)) { 'photo' } else { $flow }
     $arguments = '{0} "{1}" "{2}" "{3}"' -f $hostFlow, $recipePath, $rawPath, $output
     if ($hostFlow -eq 'ai') { $arguments += (' "{0}" "{1}"' -f $script:model, (Join-Path $runDir 'ai-cache')) }
-    # The run index keeps CSV and log names apart when two inputs share a file name.
     $name = '{0:D2}-{1}-{2}-{3}' -f $index, $flow, [IO.Path]::GetFileNameWithoutExtension($rawPath), $label
     $psi = New-Object Diagnostics.ProcessStartInfo
     $psi.FileName = $script:hostExe
@@ -424,7 +415,6 @@ function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [st
         $stderr = $stderrTask.Result
         $exitCode = $process.ExitCode
     } finally {
-        # If sampling throws, do not leave the host running on the GPU.
         if (-not $process.HasExited) { try { $process.Kill(); $process.WaitForExit() } catch { } }
         $process.Dispose()
     }
@@ -445,7 +435,6 @@ function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [st
     elseif (-not $isAuto -and [uint64]$watch[0] -eq 0) {
         $problems += 'the GPU executed but no valid dedicated-memory sample was read'
     }
-    # A crash while releasing resources after the result line still fails the run.
     if ($result -and $result.ok -and $exitCode -ne 0) { $problems += "host exited with $exitCode after reporting success" }
     $execTier = Get-HostString $result 'execution_tier'
     $plannedTier = Get-HostString $result 'planned_tier'
@@ -473,8 +462,6 @@ function Invoke-GateRun([string]$flow, [string]$rawPath, [uint64]$simulated, [st
             $problems += ('peak dedicated {0:N2} GiB above ceiling {1:N2} GiB' -f ($watch[0] / 1GB), ($CeilingBytes / 1GB))
         }
     }
-    # Simulated runs are gated: Force rows gate GPU execution + tier + VRAM ceiling; Auto rows gate
-    # execution success (exit 0), execution tier (no silent T3 CPU fallback), and reference output match.
     $gated = $simulated -gt 0
     $outputPath = $(if ($result -and $result.ok -and $exitCode -eq 0 -and (Test-Path -LiteralPath $output -PathType Leaf)) { $output } else { '' })
     $row = [ordered]@{
@@ -550,7 +537,6 @@ try {
         $package = $dll.DirectoryName
     } else {
         if (-not (Test-Path -LiteralPath (Join-Path $PackageDir 'sony2fuji.dll'))) { throw "sony2fuji.dll not found in $PackageDir" }
-        # Native DLLs only; the managed app is not needed and the source directory stays untouched.
         Get-ChildItem -LiteralPath $PackageDir -Filter '*.dll' -File | Copy-Item -Destination $package
     }
     # Beside the packaged DLLs: Windows searches the system directory before PATH.
@@ -571,7 +557,6 @@ try {
             if ($flow -like '*-auto') {
                 $pairId++
                 $plan += ,@($flow, $fullRawPath, $SimulatedVramBytes, 'sim', $pairId)
-                # Auto flows also run without the switch, as the reference the 8 GB output is compared to.
                 $plan += ,@($flow, $fullRawPath, [uint64]0, 'ref', $pairId)
             } else {
                 $plan += ,@($flow, $fullRawPath, $SimulatedVramBytes, 'sim', 0)
@@ -593,7 +578,6 @@ try {
             $(if ($row.execution_tier) { $row.execution_tier } else { 'none' }), $row.wall_seconds,
             ($row.peak_dedicated_bytes / 1GB), ($row.peak_shared_bytes / 1GB), $row.samples, $note)
     }
-    # Resolve known-issue labels for failed Force runs whose frame dimensions came from a later run of the same input.
     foreach ($row in $results) {
         if (-not $row.gated -or $row.pass -or $row.known_issue) { continue }
         $pixels = Get-RowPixels $row
@@ -608,7 +592,6 @@ try {
                 $row.flow, $row.raw, $row.label, $known, ($pixels / 1e6), (([decimal]$pixels * 12) / 1MB), $budgetMiB)
         }
     }
-    # The 8 GB Auto export must match what a large card produces; only the backend and the time may differ.
     foreach ($row in @($results | Where-Object { $_.label -eq 'sim' -and $_.flow -like '*-auto' })) {
         $reference = Find-AutoReference $row $results
         $row.compare = [ordered]@{
@@ -626,7 +609,6 @@ try {
         } else {
             try {
                 $diff = [RawLabImageCompare]::Compare($row.output_path, $reference.output_path)
-                # Four places keep a CPU-vs-D3D11 difference (about 0.0003) from printing as 0.
                 $row.compare.mean_abs_diff = [math]::Round($diff[0], 4)
                 $row.compare.pixels_over_4_fraction = [math]::Round($diff[1], 5)
                 $row.compare.size = '{0}x{1} vs {2}x{3}' -f $diff[2], $diff[3], $diff[4], $diff[5]

@@ -1,41 +1,3 @@
-"""Central JIT dispatcher for RawLab's local runner pools (docs/process/ci.md, "Local runner pools").
-
-The dispatcher runs on a machine that never executes CI jobs (phase 1: the Proxmox container
-rawlab-jit, as the system account rawlab-jit under scripts/ci/jit/rawlab-jit-dispatcher.service)
-and holds the only copy of the fine-grained PAT. It reads GitHub's server-side metadata only --
-run repository, workflow path, event, head repository, job labels and status -- never workflow
-content, because a fork pull request ships its own workflow YAML.
-
-A queued job may start a local runner only when its labels are exactly [rawlab-<pool>-<run id>]
-and run <run id> is a trusted run of .github/workflows/ci.yml in this repository (a push, a
-same-repository pull request, a manual or scheduled run). For each such job the dispatcher asks
-generate-jitconfig for a single-use runner registered with that one label and hands only the
-encoded JIT config, the run id, the slot and its persistent work folder to the pool host's
-low-privilege launcher (scripts/ci/jit_launcher.py) over ssh, where the delivery key is forced to
-`jit_launcher.py receive`. Nothing is read back from a launcher.
-
-Pools, hosts and slots are configuration (scripts/ci/jit/dispatcher.example.json): a pool gains a
-host or slots, or moves to another machine, without a code change. Pool names are label names the
-selector (affected_platforms.py) emits, so adding a pool name is a selector change too.
-
-Queue-wide pre-scan: an open job of any other kind that names a pool label blocks that label, and
-one that asks only for generic labels a JIT runner may carry (self-hosted, OS, architecture), or
-an untrusted one whose labels are not known (`runs-on: {group: ...}`), pauses the pool, until it
-leaves the queue. Such runs are logged, not cancelled, so the token needs no Actions write
-permission. A registration that is not running a job lives only while its own trusted job still
-waits for it: it is deleted at once when its label is blocked or the pool pauses, and after
-UNCLAIMED_GRACE when no claimable job is left for its label (a cancelled run), so an idle runner
-is never left for a foreign job to take. The job-started guard on the runner is the second gate
-for the moments in between (runner_job_guard.py).
-
-Live contract (REST API 2022-11-28; request schema pinned by the 2026-11-14 probe): the POST needs
-name, runner_group_id (Default group: 1) and labels, accepts work_folder (documented as relative
-to the runner directory; the runner joins it with Path.Combine, so an absolute path is used as
-is, which the probe confirmed), creates the registration at once and answers
-{"runner": {...}, "encoded_jit_config": "..."}. A failed hand-off deletes that registration.
-Fine-grained PAT for this repository only: Administration read/write (generate-jitconfig, list
-and delete runners) plus Actions read (queue polling).
-"""
 import argparse
 import base64
 import binascii
@@ -49,7 +11,7 @@ import posixpath
 import re
 try:
     import pwd
-except ImportError:  # Windows: the dispatcher runs on macOS or Linux, tests may not
+except ImportError:
     pwd = None
 import secrets
 import stat
@@ -67,13 +29,9 @@ WORKFLOW_PATH = ".github/workflows/ci.yml"
 TRUSTED_EVENTS = ("push", "pull_request", "workflow_dispatch", "schedule")
 POOL_OS = {"apple": "macos", "windows": "windows", "linux": "linux"}
 DEFAULT_RUNNER_GROUP_ID = 1
-# Runs that can hold open jobs, so every open request is pre-scanned.
 RUN_STATUSES = ("queued", "in_progress", "waiting", "pending", "requested")
-# Jobs still waiting for a runner. A `waiting` job sits behind an environment gate: not yet
-# claimable, but pre-scanned as an open request.
 CLAIMABLE_JOB_STATUSES = ("queued", "pending", "requested")
 OPEN_JOB_STATUSES = CLAIMABLE_JOB_STATUSES + ("waiting",)
-# Labels a JIT runner carries besides its custom label (GitHub adds self-hosted, OS, architecture).
 OS_LABELS = frozenset({"macos", "linux", "windows"})
 GENERIC_LABELS = OS_LABELS | {"self-hosted", "x64", "x86", "arm64", "arm"}
 LOCAL_LABEL = re.compile(r"^rawlab-(apple|windows|linux)-([1-9][0-9]{0,19})$")
@@ -84,15 +42,9 @@ RUNNER_NAME = re.compile(
 JOB_DOCUMENT_VERSION = 1
 MAX_SLOTS = 16
 DEFAULT_INTERVAL = 30
-# A registration that has not taken a job by then is deleted even though its job still waits:
-# its launcher refused or never started it. A JIT runner deregisters itself after its one job.
 DEFAULT_IDLE_TIMEOUT = 900
-# How long a registration may wait without a claimable job for its label (the runner picking up
-# its job, the job list catching up) before it is deleted.
 UNCLAIMED_GRACE = 60
-# A registration just made may be missing from GitHub's runner list for a moment; count it anyway.
 PENDING_GRACE = 120
-# A host whose delivery failed gets no new runner for this long, doubling up to the maximum.
 HOST_BACKOFF = 60
 HOST_BACKOFF_MAX = 900
 NOTE_REPEAT = 600
@@ -101,8 +53,6 @@ MAX_PAGES = 10
 STRIPPED_ENV_VARS = ("RAWLAB_JIT_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")
 PERMISSIONS_HINT = ("fine-grained PAT for this repository only: Administration read/write plus "
                     "Actions read")
-# --probe-jit-config registers a runner with a random label of this form: no workflow asks for it,
-# and its name is not a pool runner name, so queue passes neither serve nor delete it.
 PROBE_LABEL_PREFIX = "rawlab-probe-"
 PROBE_SETTINGS = ("GitHubUrl", "AgentName", "WorkFolder")
 
@@ -139,7 +89,6 @@ def run_trust(run, repo=DEFAULT_REPO):
         return Decision(False, f"event {event or 'none'}")
     head = (run.get("head_repository") or {}).get("full_name") or ""
     if _fold(head) != own:
-        # Fork pull requests (and deleted forks, whose head repository is null) end here.
         return Decision(False, f"head repository {head or 'none'}")
     # GitHub lists only same-repository pull requests here (empty for forks); anything else is odd.
     for pull in run.get("pull_requests") or []:
@@ -186,7 +135,6 @@ def prescan(pool, runs, jobs_by_run, trust):
             elif pause is not None:
                 continue
             elif not labels and not trust[run_id].ok:
-                # A runner-group request lists no labels, so nothing says which runners it could take.
                 pause = f"run {run_id} job {job.get('id')} ({trust[run_id].reason}) lists no labels"
             elif labels and set(labels) <= GENERIC_LABELS and set(labels) & OS_LABELS <= {POOL_OS[pool]}:
                 pause = (f"run {run_id} job {job.get('id')} ({trust[run_id].reason}) asks only for generic "
@@ -242,7 +190,6 @@ def plan_pool(pool, pool_config, runs, jobs_by_run, trust, runners, now, first_s
             wanted[label] += sum(1 for job in jobs_by_run.get(run["id"], []) if claimable(job, label))
     working = {job.get("runner_name") for jobs in jobs_by_run.values() for job in jobs
                if job.get("status") == "in_progress" and job.get("runner_name")}
-    # `runs` is every run in RUN_STATUSES; a label whose run is not among them has no job to come.
     active = {pool_label(pool, run.get("id")) for run in runs}
     delete, idle, used = [], Counter(), set()
     waiting = []
@@ -266,12 +213,9 @@ def plan_pool(pool, pool_config, runs, jobs_by_run, trust, runners, now, first_s
         elif label in blocked:
             reason = f"{label} blocked by a foreign request"
         elif label not in active:
-            # Missing from the run lists alone is not enough: they can lag behind a run that just
-            # started this runner's job. Kept, with its slot, until GitHub reports the run completed.
             if int(label.rsplit("-", 1)[1]) in finished:
                 reason = f"run {label.rsplit('-', 1)[1]} is no longer queued or running"
         elif idle[label] >= wanted[label]:
-            # Older registrations serve the waiting jobs first; this one has nothing left to take.
             since = unclaimed.setdefault(name, now)
             if now - since >= UNCLAIMED_GRACE:
                 reason = f"no queued job left for {label}"
@@ -321,7 +265,6 @@ class DeliveryError(RuntimeError):
 
 
 def _escape(text):
-    """One log line per event: remote output must not start lines of its own."""
     return "".join(char if char.isprintable() else repr(char)[1:-1] for char in text)
 
 
@@ -365,17 +308,16 @@ class ActionsAPI:
         self.repo = repo
         self.root = root or "https://api.github.com"
         self._request = request or self._urllib
-        self.last_status = None  # HTTP status of the last request (--probe-jit-config prints it)
+        self.last_status = None
 
     def __repr__(self):
-        return f"ActionsAPI(repo={self.repo!r})"  # never the token
+        return f"ActionsAPI(repo={self.repo!r})"
 
     def _urllib(self, method, path, payload):
         data = json.dumps(payload).encode() if payload is not None else None
         request = urllib.request.Request(self.root + path, data=data, method=method, headers={
             "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": API_VERSION,
             "User-Agent": "rawlab-jit-dispatcher"})
-        # Never forwarded to a redirect target.
         request.add_unredirected_header("Authorization", f"Bearer {self._token}")
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
@@ -387,7 +329,6 @@ class ActionsAPI:
             raise
 
     def _get_paginated(self, path, params, key):
-        """Fetch every page up to MAX_PAGES; fail closed rather than judging a truncated queue."""
         items = []
         for page in range(1, MAX_PAGES + 1):
             query = dict(params, per_page=DEFAULT_PAGE_SIZE)
@@ -470,8 +411,6 @@ def dispatch_one(api, delivery, repo, pool, host_config, item, now, log, token=N
 
 
 def _launcher_module():
-    """jit_launcher.py from this file's directory, where both are installed (python -I leaves that
-    directory off sys.path). The probe checks a real runner config with the launcher's own code."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "jit_launcher.py")
     spec = importlib.util.spec_from_file_location("rawlab_jit_launcher", path)
     module = importlib.util.module_from_spec(spec)
@@ -514,7 +453,7 @@ def probe_jit_config(api, config, pool, write=print, launcher=None, suffix=None)
     """Register one throwaway JIT runner for `pool`'s first host and slot 1, report what GitHub sent,
     check it as that host's launcher would, and delete the registration. True when the launcher
     would accept the config and the registration is gone again."""
-    launcher = launcher or _launcher_module()  # before registering: a missing launcher spends nothing
+    launcher = launcher or _launcher_module()
     host = config["pools"][pool]["hosts"][0]
     work_folder = slot_work_folder(pool, host, 1)
     suffix = suffix or secrets.token_hex(4)
@@ -595,7 +534,6 @@ def _host_config(pool, entry, seen_targets):
         raise ValueError(f"pool {pool} host {name}: work_root must be an absolute path on that host")
     delivery = dict(entry.get("delivery") or {})
     if delivery.get("type") != "ssh":
-        # Spool delivery needed the dispatcher, and so the token, on the pool host; it was removed.
         raise ValueError(f"pool {pool} host {name}: delivery type must be ssh")
     for key in ("host", "user", "identity_file", "known_hosts"):
         if not delivery.get(key):
@@ -638,7 +576,6 @@ def make_delivery(host_config):
         if not os.path.isfile(path):
             raise RuntimeError(f"{path} is missing")
     if os.name == "posix":
-        # The delivery key stays private; the pinned host keys must not be replaceable by others.
         for path, mask in ((ssh.identity_file, 0o077), (ssh.known_hosts, 0o022)):
             info = os.stat(path)
             if stat.S_IMODE(info.st_mode) & mask or info.st_uid != os.getuid():
@@ -665,7 +602,7 @@ def finished_runs(api, runs, runners, pools, log):
         try:
             status = api.run_status(run_id)
         except urllib.error.HTTPError as error:
-            if error.code != 404:  # a deleted run has no job left
+            if error.code != 404:
                 log(f"ERROR could not read run {run_id}: HTTP {error.code}")
                 continue
             status = "completed"
@@ -777,7 +714,7 @@ def main(argv=None):
         print("refusing to run inside a CI job: the dispatcher token must stay out of job accounts", file=sys.stderr)
         return 2
     for name in STRIPPED_ENV_VARS:
-        os.environ.pop(name, None)  # the token comes from the file only; children never see one
+        os.environ.pop(name, None)
     try:
         config = load_config(args.config)
         token = load_token(config["token_file"])
@@ -819,7 +756,6 @@ def main(argv=None):
                 return 1
         if args.once:
             return 0
-        # Back off on repeated failures (rate limits, network) up to five minutes.
         time.sleep(min(config["interval"] * 2 ** min(failures, 4), 300))
 
 

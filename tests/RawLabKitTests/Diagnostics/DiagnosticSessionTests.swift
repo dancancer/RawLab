@@ -50,7 +50,6 @@ final class DiagnosticSessionTests: XCTestCase {
         let clock = Clock()
         let env = makeEnvironment()
 
-        // Session 1: User enables recording; repeated resumeOnLaunch() in same process must NOT consume launch budget
         do {
             let errors = ErrorDiagnostics(directory: tempDir, environment: env)
             let store = DiagnosticSessionStore(
@@ -68,7 +67,6 @@ final class DiagnosticSessionTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(store.stateSnapshot().breadcrumbCount, 2)
         }
 
-        // Session 2 (true relaunch #1 within 30m): Recording stays active even if UI re-calls resumeOnLaunch multiple times
         clock.now.addTimeInterval(60)
         do {
             let errors = ErrorDiagnostics(directory: tempDir, environment: env)
@@ -86,7 +84,6 @@ final class DiagnosticSessionTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(store.stateSnapshot().breadcrumbCount, 4)
         }
 
-        // Session 3 (true relaunch #2): remainingLaunches is now 0, so recording auto-disables while preserving logs
         clock.now.addTimeInterval(60)
         do {
             let errors = ErrorDiagnostics(directory: tempDir, environment: env)
@@ -102,7 +99,6 @@ final class DiagnosticSessionTests: XCTestCase {
             XCTAssertTrue(secondRelaunch.hasExportableLogs)
         }
 
-        // Time-based expiration after 30 minutes
         do {
             let errors = ErrorDiagnostics(directory: tempDir, environment: env)
             let store = DiagnosticSessionStore(
@@ -262,7 +258,6 @@ final class DiagnosticSessionTests: XCTestCase {
         let center = DiagnosticCenter(store: store, uploadTransport: mock)
 
         center.setRecordingEnabled(true)
-        // Repeated beginSession() calls (e.g. macOS window reopen) must keep recording active
         center.beginSession()
         center.beginSession()
         XCTAssertTrue(center.isRecording)
@@ -280,7 +275,6 @@ final class DiagnosticSessionTests: XCTestCase {
         let firstUploadedID = try XCTUnwrap(rawFirstID)
         XCTAssertEqual(firstUploadedID, center.lastUploadedReportID)
 
-        // A later error followed by a second upload must mint a fresh reportID rather than overwriting the old one
         errors.record(NSError(domain: "RawLab.Export", code: 9), operation: .photoExport, stage: "write")
         _ = try errors.reportData()
         let rawSecondID = await center.uploadLogs(userNote: "Second upload after new error")

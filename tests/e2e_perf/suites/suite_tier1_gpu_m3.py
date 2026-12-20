@@ -10,8 +10,6 @@ from typing import Any
 
 import pytest
 
-# Cache expensive single-shot AI DualDn prepare_ai probe within a single pytest process
-# so T1-F14-01, T1-F14-02, and T1-F14-04 do not pay ~180s CoreML compile/prepare 3x.
 _AI_PROBE_CACHE: dict[str, Any] = {}
 
 
@@ -42,9 +40,6 @@ def _get_or_run_ai_probe(e2e_config, cabi_driver) -> Any:
     return res
 
 
-# ============================================================================
-# F10: GPU Guidance Fields, chromaDenoise & Unified ComputeContext (T1-F10-01 .. T1-F10-05)
-# ============================================================================
 
 
 def _f10_recipe(input_path: Path, out_path: Path) -> dict[str, Any]:
@@ -303,9 +298,6 @@ def test_t1_f10_05(e2e_config, cabi_driver, client_runners, e2e_tmp, phase) -> N
     )
 
 
-# ============================================================================
-# F11: Metal Zero-Copy rawCache_ & Precompiled Shader Caches (T1-F11-01 .. T1-F11-05)
-# ============================================================================
 
 
 @pytest.mark.tier1
@@ -477,9 +469,6 @@ def test_t1_f11_05(e2e_config, client_runners, phase) -> None:
             assert wres.ok, f"Windows profile {prof} d3d11_shader_cache failed:\n{wres.stdout[-1500:]}"
 
 
-# ============================================================================
-# F12: End-of-Pipeline GPU Geometry / Crop / Sharpen / Dither (T1-F12-01 .. T1-F12-05)
-# ============================================================================
 
 
 def _f12_geo_recipe(input_path: Path, out_path: Path, *, sharpen: str = "standard") -> dict[str, Any]:
@@ -685,9 +674,6 @@ def test_t1_f12_05(e2e_config, cabi_driver, e2e_tmp, phase) -> None:
     )
 
 
-# ============================================================================
-# F13: Full HDR GPU Pipeline & C5 Compute Shaders (T1-F13-01 .. T1-F13-05)
-# ============================================================================
 
 
 @pytest.mark.tier1
@@ -846,9 +832,6 @@ def test_t1_f13_05(e2e_config, cli_driver, oracle, e2e_tmp, phase) -> None:
     assert gainmap is True
 
 
-# ============================================================================
-# F14: AI DualDn Heterogeneous Double-Buffered Pipeline (T1-F14-01 .. T1-F14-05)
-# ============================================================================
 
 
 @pytest.mark.tier1
@@ -980,7 +963,6 @@ def test_t1_f14_04(e2e_config, cabi_driver, phase) -> None:
         blend_raw_decode_delta=blend_decode_delta,
         blend_max_diff=blend_max_diff,
     )
-    # Blending from cached DualDn output skips AI inference & prepare_ai and produces distinct blended pixels.
     assert blend_max_diff > 0 and hash_1_0 != hash_0_5, (
         f"ai_denoise_blend(0.5) did not change pixels vs blend=1.0 (max_diff={blend_max_diff})"
     )

@@ -37,7 +37,6 @@ PRINTF = re.compile(r"%(?:\d+\$)?[-+0 #]*(?:\d+)?(?:\.\d+)?(?:[hlLzjt]+)?[@diufe
 APPLE_PRINTF = re.compile(r"%(?:(\d+)\$)?([-+0 #]*(?:\d+)?(?:\.\d+)?(?:[hlLzjt]+)?[@diufegsc])", re.I)
 APPLE_CLIENTS = {"RawLabMac": "RawLabMac/Sources", "RawLab/RawLab": "RawLab/RawLab"}
 CJK = re.compile(r"[一-鿿]")
-# 字符串字面量或行注释，谁先出现取谁：注释里的引号不算字面量
 TOKEN = re.compile(r'"(?:[^"\\\n]|\\.)*"|//.*')
 
 
@@ -88,7 +87,7 @@ def windows_catalog(language):
 def decode(literal):
     try:
         return json.loads(literal)
-    except ValueError:  # Swift 插值等非 JSON 转义，原样比较
+    except ValueError:
         return literal[1:-1]
 
 
@@ -109,7 +108,6 @@ def untranslated(files, catalog, call, internal=lambda path, line, text: False):
 
 
 def windows_internal_group(path, line, text):
-    # 输入是持久的分组标识；可见标题改用“输入调整”，不改 Tag/Group 的契约。
     return text == "输入" and (
         path.name == "Adjustments.cs" and ("new(Parameter." in line or 'if (group ==' in line)
         or path.name == "MainWindow.Commands.cs" and "ResetGroups=" in line)
@@ -326,7 +324,6 @@ class LocalizationTests(unittest.TestCase):
             self.assertTrue(keys <= catalog.keys(), (language, keys - catalog.keys()))
 
     def test_recipe_names_are_localized(self):
-        # 配方名是数据：汉字写的人名也要按语言显示（拉丁字母语言用罗马字，日文用日文汉字）
         recipes = json.loads((ROOT / "Shared/master-recipes.json").read_text())
         names = {recipe["name"] for recipe in recipes if CJK.search(recipe["name"])}
         self.assertTrue(names)
@@ -338,9 +335,7 @@ class LocalizationTests(unittest.TestCase):
                 self.assertTrue(names <= catalog.keys(), (client, language, names - catalog.keys()))
                 if language in ("en", "de", "fr", "es"):
                     self.assertEqual([catalog[n] for n in names if CJK.search(catalog[n])], [], (client, language))
-        # 界面只经由翻译显示配方名：用翻译后的 title，或直接包在翻译调用里
         raw = re.compile(r"(?<!L10n\.text\()(?<!Loc\.Text\()\b\w*[Rr]ecipe\??\.(?:name|Name)\b")
-        # 对配方做 map 时闭包里的 $0 也是配方
         mapped = re.compile(r"[Rr]ecipe\w*\??\.map\b.*\$0\.name\b")
         sources = [*(ROOT / "RawLabMac/Sources").rglob("*.swift"), *(ROOT / "RawLab/RawLab/UI").rglob("*.swift"),
                    *windows_sources()]
@@ -392,7 +387,6 @@ class LocalizationTests(unittest.TestCase):
             self.assertIn("recipe_subtitle_" + recipe["id"], catalogs["en"])
 
     def test_android_recipe_names_are_localized(self):
-        # 汉字写的人名配方按语言显示：资源名 recipe_name_<id>；拉丁字母语言不得出现汉字
         catalogs = android_catalogs()
         recipes = json.loads((ROOT / "Shared/master-recipes.json").read_text())
         keys = {"recipe_name_" + recipe["id"] for recipe in recipes if CJK.search(recipe["name"])}
@@ -401,7 +395,6 @@ class LocalizationTests(unittest.TestCase):
             self.assertTrue(keys <= catalog.keys(), (language, keys - catalog.keys()))
             if language in ("en", "de", "fr", "es"):
                 self.assertEqual([key for key in keys if CJK.search(catalog[key])], [], language)
-        # 界面只经由 AppStrings.recipeName 显示配方名，不直接取原始 name
         raw = re.compile(r"\b(?:recipe|masterRecipe)\??\.name\b|recipes\.\w+\s*\{[^}]*\}\??\.name\b")
         sources = [path for path in (ROOT / "RawLabAndroid/app/src/main/java").rglob("*.kt") if path.name != "AppStrings.kt"]
         hits = [f"{p.relative_to(ROOT)}:{n}" for p in sources for n, line in enumerate(p.read_text().splitlines(), 1)
@@ -424,20 +417,16 @@ class LocalizationTests(unittest.TestCase):
             language: apple_catalog(ROOT / f"RawLab/RawLab/Resources/{language}.lproj/Localizable.strings")
             for language in ("en", "de", "fr", "es", "ja")
         }
-        # 白平衡的"色调"（tint）和 HSL 的"色相"（hue）同屏出现，不能译成同一个词
-        # 法语沿用 Lightroom 的惯例两处都叫 Teinte，此处不查
         for language in ("en", "de", "es", "ja"):
             self.assertNotEqual(
                 catalog[language]["色调"],
                 catalog[language]["色相"],
                 f"{language}: tint {catalog[language]['色调']!r} matches hue {catalog[language]['色相']!r}",
             )
-        # 进行中的状态（正在…）不能和动作按钮同文；德语统一用"wird / werden"被动进行式
         for key, value in catalog["de"].items():
             if key.startswith("正在"):
                 lowered = value.lower()
                 self.assertTrue(" wird " in f" {lowered} " or "werden" in lowered, f"de: progress {key} -> {value!r}")
-        # "重置某项"与通用的"重置%@"套出来的说法一致（英文大小写、日文语序）
         for language in ("en", "ja"):
             expected = catalog[language]["重置%@"].replace("%@", catalog[language]["降噪"])
             self.assertEqual(catalog[language]["重置降噪"], expected, language)

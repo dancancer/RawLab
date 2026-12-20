@@ -1,21 +1,3 @@
-"""Job-started guard for RawLab's local JIT runners (docs/process/ci.md, "Local runner pools").
-
-The launcher sets ACTIONS_RUNNER_HOOK_JOB_STARTED (runner .env) to the wrapper installed next to
-this file (scripts/ci/jit/job-started.sh, or job-started-windows.sh on Windows) and RAWLAB_JIT_EXPECTATION
-to the expectation it wrote for this one runner: repository and run id. The wrapper runs this file
-with a cleared environment and a root-owned interpreter.
-
-A failing job-started hook only marks the job failed. The runner (v2.339.1: JobExtension.cs runs
-the hook as a pre-step, StepsRunner.cs keeps evaluating later steps) still runs `if: always()`
-steps and action `pre:` scripts, whose `pre-if` defaults to always(). So a refusal stops the
-runner itself before returning: it kills the processes between this hook and the process tree the
-launcher started (its pid file sits next to the expectation), or failing that the nearest
-Runner.Worker above this hook and the Runner.Listener that started it, never a runner further up.
-Every path that does not accept the job, including
-a missing or broken expectation and an unexpected exception, ends in that termination; the
-wrapper stops the runner again if this interpreter cannot run or returns without doing so.
-Stays compatible with Python 3.9 and the standard library only.
-"""
 import json
 import os
 import signal
@@ -25,12 +7,13 @@ import sys
 
 TRUSTED_EVENTS = ("push", "pull_request", "workflow_dispatch", "schedule")
 WORKFLOW_PATH = ".github/workflows/ci.yml"
-# Variables the wrapper passes through; everything else is dropped before this interpreter starts.
 PASSED_VARIABLES = ("GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH",
                     "GITHUB_WORKFLOW_REF")
 WORKER_PROCESSES = frozenset({"runner.worker", "runner.worker.exe"})
 LISTENER_PROCESSES = frozenset({"runner.listener", "runner.listener.exe"})
 MAX_ANCESTORS = 64
+WINDOWS_TH32CS_SNAPPROCESS = 0x00000002
+WINDOWS_PROCESS_TERMINATE = 0x0001
 
 
 def _fold(value):
@@ -136,7 +119,7 @@ def _windows_processes():
     kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
     kernel32.Process32FirstW.argtypes = (wintypes.HANDLE, ctypes.POINTER(Entry))
     kernel32.Process32NextW.argtypes = (wintypes.HANDLE, ctypes.POINTER(Entry))
-    snapshot = kernel32.CreateToolhelp32Snapshot(0x00000002, 0)  # TH32CS_SNAPPROCESS
+    snapshot = kernel32.CreateToolhelp32Snapshot(WINDOWS_TH32CS_SNAPPROCESS, 0)
     if not snapshot or snapshot == ctypes.c_void_p(-1).value:
         return {}
     table = {}
@@ -204,9 +187,6 @@ def runner_targets(table, own_pid, runner_pid):
 
 
 def _windows_terminate_pids(pids):
-    """Terminate each PID in exact order via Win32 TerminateProcess after opening all handles
-    first, so Runner.Listener / cmd.exe cannot wake up between kills. Returns PIDs that could not
-    be terminated directly."""
     import ctypes
     from ctypes import wintypes
 
@@ -220,7 +200,7 @@ def _windows_terminate_pids(pids):
     handles = []
     remaining = []
     for pid in pids:
-        handle = kernel32.OpenProcess(0x0001, False, int(pid))  # PROCESS_TERMINATE
+        handle = kernel32.OpenProcess(WINDOWS_PROCESS_TERMINATE, False, int(pid))
         if handle:
             handles.append((pid, handle))
         else:
@@ -261,8 +241,6 @@ def kill_processes(targets, runner_pid):
             pass
     if runner_pid is not None:
         try:
-            # The launcher starts each runner as a session leader, so this reaches every process
-            # the runner started, this guard included; hence last.
             os.killpg(runner_pid, signal.SIGKILL)
         except OSError:
             pass
@@ -273,7 +251,7 @@ def terminate_runner(expectation, table=None, kill=kill_processes):
     if table is None:
         try:
             table = _windows_processes() if os.name == "nt" else _posix_processes()
-        except Exception:  # without a process table the pid file still names the runner
+        except Exception:
             table = {}
     targets = runner_targets(table, os.getpid(), runner_pid)
     kill(targets, runner_pid)
@@ -283,7 +261,7 @@ def terminate_runner(expectation, table=None, kill=kill_processes):
 def _say(message):
     try:
         print(message, flush=True)
-    except Exception:  # a closed stdout must not skip the termination
+    except Exception:
         pass
 
 
@@ -301,7 +279,7 @@ def main(argv=None, terminate=terminate_runner):
             return 0
         for error in errors:
             _say(f"::error::Local runner guard refused this job: {error}")
-    except BaseException as error:  # nothing may skip the termination below
+    except BaseException as error:
         _say(f"::error::Local runner guard failed: {error!r}")
     finally:
         if not accepted:
@@ -309,7 +287,7 @@ def main(argv=None, terminate=terminate_runner):
             try:
                 terminate(expectation)
             except BaseException:
-                pass  # the wrapper stops the runner again when this exits non-zero
+                pass
     return 1
 
 

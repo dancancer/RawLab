@@ -9,7 +9,6 @@ final class AnalogSettingsTests: XCTestCase {
         XCTAssertTrue(settings.isAnalogDefault)
         XCTAssertFalse(settings.isAnalogActive)
 
-        // Inactive Analog keeps canonical schema_version unchanged (<= 20).
         let defaultJSON = try settings.sdrSessionStateJSON(isRaster: false)
         let defaultObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(defaultJSON.utf8)) as? [String: Any])
         XCTAssertEqual(defaultObj["schema_version"] as? Int, 17)
@@ -17,7 +16,6 @@ final class AnalogSettingsTests: XCTestCase {
         XCTAssertNil(defaultEdits["optical_diffusion"])
         XCTAssertNil(defaultEdits["film_emulsion"])
 
-        // Enable both Optical Diffusion and Film Emulsion (Scheme A).
         var diff = OpticalDiffusionSettings()
         diff.enabled = true
         diff.family = "Black Pro-Mist"
@@ -47,14 +45,12 @@ final class AnalogSettingsTests: XCTestCase {
         XCTAssertTrue(settings.isAnalogActive)
         XCTAssertTrue(settings.filmEmulsionSettings.usesProAdvanced)
 
-        // Adjustments Codable round-trip preserves every field identically.
         let encoded = try JSONEncoder().encode(settings)
         let decoded = try JSONDecoder().decode(Adjustments.self, from: encoded)
         XCTAssertEqual(decoded.opticalDiffusionSettings, diff)
         XCTAssertEqual(decoded.filmEmulsionSettings, film)
         XCTAssertEqual(decoded, settings)
 
-        // CanonicalEditRecipe emits schema_version 21 with snake_case optical_diffusion & film_emulsion.
         let sessionJSON = try decoded.sdrSessionStateJSON(isRaster: false)
         let sessionObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(sessionJSON.utf8)) as? [String: Any])
         XCTAssertEqual(sessionObj["schema_version"] as? Int, 21)
@@ -72,7 +68,6 @@ final class AnalogSettingsTests: XCTestCase {
         let grainObj = try XCTUnwrap(filmObj["grain"] as? [String: Any])
         XCTAssertEqual(grainObj["iso"] as? Double, 800.0)
 
-        // EditorAdjustmentRules recognizes Analog modifications for Reset All and .group(.looks).
         let snap = PhotoEditState(settings: settings, filmID: nil)
         let ctx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "", analogAvailable: true)
         XCTAssertTrue(EditorAdjustmentRules.isModified(.all, snapshot: snap, context: ctx))
@@ -134,11 +129,9 @@ final class AnalogSettingsTests: XCTestCase {
     }
 
     func testGrainDefaultFalseOmittedGrainTransferAndDisabledNormalization() throws {
-        // Engine contract: AnalogGrainSettings.enabled defaults to false across all clients.
         XCTAssertFalse(AnalogGrainSettings().enabled)
         XCTAssertFalse(FilmEmulsionSettings().grain.enabled)
 
-        // Omitting `grain` in a film_emulsion payload must decode & transfer with grain.enabled == false.
         let omittedGrainJSON = """
         { "enabled": true, "stock": "Portra 400", "format": "35mm", "strength": 0.85 }
         """
@@ -160,8 +153,6 @@ final class AnalogSettingsTests: XCTestCase {
         XCTAssertEqual(applied.settings.filmEmulsion?.stock, "Portra 400")
         XCTAssertEqual(applied.settings.filmEmulsion?.grain.enabled, false)
 
-        // Applying disabled default objects (including Android/Windows-serialized iso: 0.0) must normalize to nil
-        // and leave Modified capture empty rather than flagging default Analog fields as modified.
         let disabledPayload = try AdjustmentTransferPayload(source: source, values: [
             AdjustmentTransferField.opticalDiffusion.rawValue: .object(["enabled": .boolean(false)]),
             AdjustmentTransferField.filmEmulsion.rawValue: .object([
@@ -216,11 +207,9 @@ final class AnalogSettingsTests: XCTestCase {
             XCTAssertEqual(AnalogNegativeScanPreset.matching(preset.settings), preset)
             XCTAssertEqual(AnalogNegativeScanPreset.selectionID(for: preset.settings), preset.id)
         }
-        // Within 1e-4 tolerance matches preset
         var within = AnalogNegativeScanPreset.exposurePlus07.settings
         within.exposureEV += 5e-5
         XCTAssertEqual(AnalogNegativeScanPreset.matching(within), .exposurePlus07)
-        // Beyond 1e-4 falls back to Custom
         var custom = AnalogNegativeScanPreset.exposurePlus07.settings
         custom.exposureEV += 2e-4
         XCTAssertNil(AnalogNegativeScanPreset.matching(custom))

@@ -341,7 +341,6 @@ final class AdjustmentPresetStoreTests: XCTestCase {
         let store = AdjustmentPresetStore(directory: presetsDir, clock: { 1000 })
         XCTAssertTrue(store.isReadable)
 
-        // chmod 000 on parent directory before presets.json exists -> must return false and never cache true.
         XCTAssertEqual(chmod(presetsDir.path, 0o000), 0)
         if geteuid() != 0 {
             XCTAssertFalse(store.isReadable, "chmod 000 on Presets directory must report isReadable == false")
@@ -352,7 +351,6 @@ final class AdjustmentPresetStoreTests: XCTestCase {
         XCTAssertEqual(chmod(presetsDir.path, 0o755), 0)
         XCTAssertTrue(store.isReadable, "Restoring directory permissions restores isReadable == true")
 
-        // Create presets.json, then chmod 000 on parent directory -> must also return false.
         _ = try store.create(name: "Existing", payload: payload())
         XCTAssertTrue(store.isReadable)
         XCTAssertEqual(chmod(presetsDir.path, 0o000), 0)

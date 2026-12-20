@@ -395,7 +395,6 @@ final class RulesAndTransferTests: XCTestCase {
         XCTAssertEqual(resetDenoise.settings.aiDenoiseEnabled, false)
         XCTAssertEqual(resetDenoise.settings.aiDenoiseStrength, 100)
 
-        // Raster relative WB: dirty detection, reset, raster->raster transfer, and recipe detach parity with v2 grading
         var rasterSrc = Adjustments()
         rasterSrc.temperature = 5200
         rasterSrc.tint = -12
@@ -418,7 +417,6 @@ final class RulesAndTransferTests: XCTestCase {
         XCTAssertEqual(applied.settings.temperature, 5200)
         XCTAssertEqual(applied.settings.tint, -12)
 
-        // iOS raster->raster transfer + rules
         var iosSrc = RawSettings.default
         iosSrc.temperature = 4900
         iosSrc.tint = 18
@@ -439,7 +437,6 @@ final class RulesAndTransferTests: XCTestCase {
         XCTAssertEqual(iosApplied.settings.temperature, 4900)
         XCTAssertEqual(iosApplied.settings.tint, 18)
 
-        // Mac recipe detach parity preserves v2 grading (luminance/global/blending/balance)
         var v2GradingSettings = Adjustments()
         if let firstRecipe = MasterRecipe.allRecipes.first {
             v2GradingSettings.applyMasterRecipe(firstRecipe)
@@ -457,7 +454,6 @@ final class RulesAndTransferTests: XCTestCase {
             XCTAssertEqual(detached.settings.gradingSettings.balance, -30)
         }
 
-        // Color Grading v2 Global tab reset (.gradingGlobal) on Mac & iOS (SDR + HDR)
         var macGrading = Adjustments()
         macGrading.gradingSettings.shadows = ColorGradingWheel(hue: 210, saturation: 40, luminance: -20)
         macGrading.gradingSettings.global = ColorGradingWheel(hue: 35, saturation: 25, luminance: 10)
@@ -503,7 +499,6 @@ final class RulesAndTransferTests: XCTestCase {
         macNav.gradingGlobalSelected = false
         XCTAssertEqual(macNav.currentGradingResetScope, .gradingZone(.shadows))
 
-        // Mac Adjustments.set(.temperature/.tint) on raster keeps .asShot mode so resolvedForRaster retains relative WB
         var macRasterWb = Adjustments()
         macRasterWb.set(.temperature, to: 5200)
         macRasterWb.set(.tint, to: 14)

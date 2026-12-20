@@ -41,9 +41,6 @@ def _sdr_recipe(
     }
 
 
-# ---------------------------------------------------------------------------
-# F01: basicToneFieldCache_ Decoupling (Boundary & Negative)
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2
@@ -212,9 +209,6 @@ def test_t2_f01_05(cabi_driver, e2e_tmp, phase):
     phase.record_metrics(**results)
 
 
-# ---------------------------------------------------------------------------
-# F02: Android HDR Direct Native Output (Boundary & Negative)
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2
@@ -222,7 +216,6 @@ def test_t2_f01_05(cabi_driver, e2e_tmp, phase):
 @pytest.mark.parity_always
 def test_t2_f02_01(cabi_driver, e2e_tmp, phase):
     """T2-F02-01: sony2fuji_hdr_display_into with NaN/Inf in HDR float plane returns INVALID_ARGUMENT without crash."""
-    # 1e39 overflows IEEE-754 float32 to +Inf in nlohmann::json float conversion
     payload = {
         "width": 2,
         "height": 2,
@@ -335,9 +328,6 @@ def test_t2_f02_05(client_runners, e2e_config, phase):
     phase.strict_gate("T2-F02-05", _check, "Direct Android HDR HardwareBuffer/Bitmap native path required")
 
 
-# ---------------------------------------------------------------------------
-# F03: Mac Conditional Clipping Mask (Boundary & Negative)
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2
@@ -444,9 +434,6 @@ def test_t2_f03_05(cabi_driver, phase):
     phase.record_metrics(bins_sum_r=res.data["bins_sum_r"], mask_stride=res.data["mask_stride_bytes"])
 
 
-# ---------------------------------------------------------------------------
-# F04: Desktop/CLI GpuMode::Auto & MCP Session Reuse (Boundary & Negative)
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.tier2
@@ -615,10 +602,8 @@ def test_t2_f04_04(mcp_driver_factory, e2e_config, e2e_tmp, phase):
             cancel_after_s=0.02,
         )
         assert cancelled_cleanly
-        # Wait briefly and check worker recovers with a valid info call
         info_res = mcp.call_tool("image_info", {"image_path": str(arw)})
         assert not info_res.is_error, f"Worker failed to recover after cancel: {info_res.text}"
-        # Even if the fast call finished before cancel hit, either no file or valid complete PNG (never half-written .tmp)
         tmp_files = list(write_dir.glob("*.tmp*"))
         assert tmp_files == []
     phase.record_metrics(cancelled_cleanly=cancelled_cleanly, output_exists=cancel_out.is_file())

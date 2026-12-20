@@ -21,7 +21,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         }
     }
 
-    // MARK: - Catalog Tests
 
     func testShippedCatalogLoadsAndValidatesBothPlatforms() throws {
         let catalogURL = RawLabKitTestSupport.repoRoot.appendingPathComponent("Shared/ai-models/catalog.json")
@@ -64,7 +63,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         }
     }
 
-    // MARK: - Download, Install, Restart, Replace, Remove, Stale Cleanup
 
     func testDownloadInstallRestartAndRemove() async throws {
         let fixture = try makeSyntheticArchive(label: "valid-v1")
@@ -103,7 +101,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         XCTAssertEqual(store.installedPackageURL()?.standardizedFileURL, installed.standardizedFileURL)
         try assertNoStrayTempFiles(in: storage)
 
-        // Permissions normalized to app-owned 0o644 (files) / 0o755 (directories)
         var fileStat = stat()
         XCTAssertEqual(Darwin.lstat(installed.appendingPathComponent("manifest.json").path, &fileStat), 0)
         XCTAssertEqual(fileStat.st_mode & 0o777, 0o644)
@@ -111,7 +108,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         XCTAssertEqual(Darwin.lstat(installed.appendingPathComponent("raw.mlmodelc").path, &dirStat), 0)
         XCTAssertEqual(dirStat.st_mode & 0o777, 0o755)
 
-        // App restart: fresh store instance finds existing install without network
         let restartedStore = AIModelPackageStore(
             storageRoot: storage,
             descriptor: desc,
@@ -119,7 +115,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         )
         XCTAssertEqual(restartedStore.installedPackageURL()?.standardizedFileURL, installed.standardizedFileURL)
 
-        // Remove installed package
         try restartedStore.removeInstalledPackages()
         XCTAssertNil(restartedStore.installedPackageURL())
         XCTAssertFalse(FileManager.default.fileExists(atPath: installed.path))
@@ -168,7 +163,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         let dir1 = try await store1.downloadAndInstall()
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir1.path))
 
-        // Different digest in catalog counts as not installed
         let server2 = try LoopbackHTTPServer(mode: .file(second.archiveURL))
         defer { server2.stop() }
         let store2 = AIModelPackageStore(
@@ -179,7 +173,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         )
         XCTAssertNil(store2.installedPackageURL())
 
-        // Installing the new digest removes the older digest directory
         let dir2 = try await store2.downloadAndInstall()
         XCTAssertEqual(store2.installedPackageURL()?.standardizedFileURL, dir2.standardizedFileURL)
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir2.path))
@@ -206,22 +199,18 @@ final class AIModelPackageStoreTests: XCTestCase {
             diskSpaceMarginBytes: 1024
         )
 
-        // Before download: override > bundled > nil
         XCTAssertEqual(store.resolveModelDirectory(override: overrideDir, bundled: bundledDir), .override(overrideDir))
         XCTAssertEqual(store.resolveModelDirectory(override: nil, bundled: bundledDir), .bundled(bundledDir))
         XCTAssertNil(store.resolveModelDirectory(override: nil, bundled: nil))
 
-        // After download: override > downloaded > bundled
         let downloadedDir = try await store.downloadAndInstall()
         XCTAssertEqual(store.resolveModelDirectory(override: overrideDir, bundled: bundledDir), .override(overrideDir))
         XCTAssertEqual(store.resolveModelDirectory(override: nil, bundled: bundledDir), .downloaded(downloadedDir))
 
-        // After remove: falls back to bundled
         try store.removeInstalledPackages()
         XCTAssertEqual(store.resolveModelDirectory(override: nil, bundled: bundledDir), .bundled(bundledDir))
     }
 
-    // MARK: - Archive Size & Digest Rejection (Before Any Decompression/Parsing)
 
     func testWrongArchiveSizeRejectedWithoutParsing() async throws {
         let fixture = try makeSyntheticArchive(label: "wrong-size")
@@ -247,7 +236,6 @@ final class AIModelPackageStoreTests: XCTestCase {
             XCTFail("Expected archiveSizeMismatch")
         } catch let error as AIModelPackageError {
             if case .archiveSizeMismatch = error {
-                // expected
             } else {
                 XCTFail("Unexpected error: \(error)")
             }
@@ -261,7 +249,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         let original = try Data(contentsOf: fixture.archiveURL)
         let shortBody = original.prefix(max(1, original.count / 2))
 
-        // Declares Content-Length == described archiveBytes, but sends fewer bytes and closes
         let server = try LoopbackHTTPServer(mode: .customResponse(
             declaredLength: Int(fixture.archiveBytes),
             body: Data(shortBody)
@@ -282,7 +269,6 @@ final class AIModelPackageStoreTests: XCTestCase {
             _ = try await store.downloadAndInstall()
             XCTFail("Expected failure when body is shorter than declared Content-Length")
         } catch is AIModelPackageError {
-            // expected (.archiveSizeMismatch or .networkUnavailable when socket closes early)
         }
         XCTAssertFalse(unpackCalled, "Must not unpack a short body")
         try assertNothingInstalledOrLeftOver(store: store, in: storage)
@@ -294,7 +280,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         var longerBody = original
         longerBody.append(Data(repeating: 0xEE, count: 256))
 
-        // Omits Content-Length so URLSession streams the full oversized body past expectedBytes
         let server = try LoopbackHTTPServer(mode: .customResponse(
             declaredLength: nil,
             body: longerBody
@@ -316,7 +301,6 @@ final class AIModelPackageStoreTests: XCTestCase {
             XCTFail("Expected archiveSizeMismatch when streamed body exceeds described size")
         } catch let error as AIModelPackageError {
             if case .archiveSizeMismatch = error {
-                // expected
             } else {
                 XCTFail("Unexpected error: \(error)")
             }
@@ -348,7 +332,6 @@ final class AIModelPackageStoreTests: XCTestCase {
             XCTFail("Expected archiveDigestMismatch")
         } catch let error as AIModelPackageError {
             if case .archiveDigestMismatch = error {
-                // expected
             } else {
                 XCTFail("Unexpected error: \(error)")
             }
@@ -357,7 +340,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         try assertNothingInstalledOrLeftOver(store: store, in: storage)
     }
 
-    // MARK: - Hostile Archives (Catalog Digest Matches the Hostile Archive)
 
     func testHostileArchivePathTraversalBlocked() async throws {
         let storageParent = tempRoot.appendingPathComponent("traversal-parent", isDirectory: true)
@@ -396,8 +378,6 @@ final class AIModelPackageStoreTests: XCTestCase {
 
     func testHostileArchiveHardLinkAtDescribedPathBlocked() async throws {
         let storage = tempRoot.appendingPathComponent("store-hardlink", isDirectory: true)
-        // Hard-linked member sits at "DualDn-LICENSE.txt" which IS in the description
-        // with the exact same bytes/SHA-256 as "manifest.json", so only st_nlink != 1 rejects it.
         let hostile = try makeHostileArchive(kind: .hardLinkAtDescribedPath)
         let error = try await assertHostileArchiveRejected(hostile, storage: storage)
         if case .memberVerificationFailed(let detail) = error {
@@ -460,7 +440,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         XCTAssertThrowsError(try store.verifyAndNormalizeStagingTree(at: tampered, descriptor: desc, cancellation: AIModelInstallCancellation()))
     }
 
-    // MARK: - Cancel, Disk Space, HTTP 404, Redirect Downgrade, State Machine
 
     func testCancelMidDownloadLeavesNoPartialOrTempFiles() async throws {
         let fixture = try makeSyntheticArchive(label: "cancel")
@@ -502,7 +481,6 @@ final class AIModelPackageStoreTests: XCTestCase {
             }
         }
 
-        // Wait until the client has actually written non-zero bytes to .part before cancelling
         XCTAssertEqual(signal.semaphore.wait(timeout: .now() + 5), .success, "Client should write non-zero bytes before cancel")
         XCTAssertGreaterThan(signal.maxWritten, 0)
         cancellation.cancel()
@@ -535,7 +513,6 @@ final class AIModelPackageStoreTests: XCTestCase {
             allowLoopbackHTTP: true,
             diskSpaceMarginBytes: 1024,
             onBeforeCommit: {
-                // Simulate user pressing Cancel right as the atomic rename is about to execute
                 DispatchQueue.main.sync {
                     box.manager?.cancelDownload()
                 }
@@ -584,7 +561,6 @@ final class AIModelPackageStoreTests: XCTestCase {
             XCTFail("Expected insufficientDiskSpace")
         } catch let error as AIModelPackageError {
             if case .insufficientDiskSpace = error {
-                // expected
             } else {
                 XCTFail("Unexpected error: \(error)")
             }
@@ -634,7 +610,6 @@ final class AIModelPackageStoreTests: XCTestCase {
 
     func testManagerStateMachineDoesNotAutoDownloadAndSupportsRetryAndRemove() throws {
         let fixture = try makeSyntheticArchive(label: "manager")
-        // 第一次请求由服务器返回 503，之后才提供文件：重试必须真的从失败态走到已安装。
         let server = try LoopbackHTTPServer(mode: .status(503))
         defer { server.stop() }
 
@@ -674,7 +649,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         XCTAssertEqual(changeCallbacks, 0, "A failed download must not report an install change")
         try assertNoStrayTempFiles(in: storage)
 
-        // “重试”按钮调用的就是同一个入口。
         server.setMode(.file(fixture.archiveURL))
         manager.startDownload()
         wait(for: [installedExp], timeout: 5)
@@ -687,7 +661,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         XCTAssertEqual(manager.state, .notInstalled(downloadBytes: desc.archiveBytes, unpackedBytes: desc.unpackedBytes))
         XCTAssertEqual(changeCallbacks, 2)
 
-        // Unsupported runtime (Intel / non-AI build) stays .unavailable
         let unsupported = AIModelPackageManager(store: store, isRuntimeSupported: { false })
         XCTAssertEqual(unsupported.state, .unavailable)
     }
@@ -707,7 +680,6 @@ final class AIModelPackageStoreTests: XCTestCase {
             diskSpaceMarginBytes: 1024
         )
 
-        // 无硬件运行时且未安装 -> .unavailable，startDownload 拒绝且不发起任何网络请求
         let noHardware = AIModelPackageManager(
             store: store,
             isRuntimeSupported: { true },
@@ -718,7 +690,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         XCTAssertEqual(noHardware.state, .unavailable)
         XCTAssertEqual(server.requestCount, 0)
 
-        // 先正常安装模型包，再模拟环境无硬件运行时 -> 保持 .installed 以便用户删除，且 startDownload 仍拒绝
         let installed = try await store.downloadAndInstall()
         XCTAssertEqual(server.requestCount, 1)
 
@@ -735,12 +706,10 @@ final class AIModelPackageStoreTests: XCTestCase {
         installedNoHardware.startDownload()
         XCTAssertEqual(server.requestCount, 1, "startDownload must refuse when already installed")
 
-        // 删除后退回 .unavailable（而非 .notInstalled）
         installedNoHardware.removeDownloadedModel()
         XCTAssertEqual(installedNoHardware.state, .unavailable)
         XCTAssertNil(store.installedPackageURL())
 
-        // 硬件变为可用后 refresh() 显示 .notInstalled
         hardwareAvailable = true
         installedNoHardware.refresh()
         XCTAssertEqual(
@@ -765,7 +734,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         let installed = try await installStore.downloadAndInstall()
         XCTAssertTrue(FileManager.default.fileExists(atPath: installed.path))
 
-        // 在 storageRoot 放入指向外部目录的符号链接，确保删除时只移除链接本身、不跟随删穿目标。
         let externalTarget = tempRoot.appendingPathComponent("symlink-target", isDirectory: true)
         try FileManager.default.createDirectory(at: externalTarget, withIntermediateDirectories: true)
         let sentinelFile = externalTarget.appendingPathComponent("keep.txt")
@@ -782,7 +750,6 @@ final class AIModelPackageStoreTests: XCTestCase {
             removeItemHandler: { url in
                 removedPaths.append(url)
                 if url.lastPathComponent.hasPrefix(".removing-") {
-                    // 改名必须先于实际删除完成：此时正式安装目录已不可见。
                     XCTAssertFalse(FileManager.default.fileExists(atPath: installed.path))
                     throw NSError(domain: NSPOSIXErrorDomain, code: Int(EBUSY), userInfo: [NSLocalizedDescriptionKey: "Simulated busy"])
                 }
@@ -803,7 +770,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: sentinelFile.path),
                       "Symlink removal must never delete through to external target")
 
-        // 下次清理（或重新安装）会清扫遗留的 .removing-* 目录
         let leftoverBefore = try FileManager.default.contentsOfDirectory(at: storage, includingPropertiesForKeys: nil)
         XCTAssertTrue(leftoverBefore.contains { $0.lastPathComponent.hasPrefix(".removing-") })
         installStore.cleanupStaleTempItems()
@@ -836,7 +802,6 @@ final class AIModelPackageStoreTests: XCTestCase {
             .installed(.downloaded(installed), unpackedBytes: desc.unpackedBytes, removeError: nil)
         )
 
-        // 把 storageRoot 设为只读，使 Darwin.rename 失败且已安装包保持完好
         XCTAssertEqual(Darwin.chmod(storage.path, 0o555), 0)
         defer { _ = Darwin.chmod(storage.path, 0o755) }
 
@@ -847,18 +812,15 @@ final class AIModelPackageStoreTests: XCTestCase {
         XCTAssertEqual(stillInstalled.standardizedFileURL, installed.standardizedFileURL)
         XCTAssertEqual(bytes, desc.unpackedBytes)
         if case .removeFailed = removeError {
-            // expected
         } else {
             XCTFail("Expected .removeFailed error on installed state, got \(String(describing: removeError))")
         }
         XCTAssertEqual(changeCallbacks, 0, "Failed removal with package still on disk must not notify install change")
         XCTAssertEqual(store.installedPackageURL()?.standardizedFileURL, installed.standardizedFileURL)
 
-        // 已安装状态下调用 startDownload 必须被拒绝，不发起任何网络请求
         manager.startDownload()
         XCTAssertEqual(server.requestCount, 1, "startDownload must not download when package is still installed")
 
-        // 恢复目录权限后再次删除应当成功并通知监听方
         XCTAssertEqual(Darwin.chmod(storage.path, 0o755), 0)
         manager.removeDownloadedModel()
         XCTAssertEqual(manager.state, .notInstalled(downloadBytes: desc.archiveBytes, unpackedBytes: desc.unpackedBytes))
@@ -883,7 +845,7 @@ final class AIModelPackageStoreTests: XCTestCase {
         XCTAssertEqual(notifications, 1, "Only 0->1 and 1->0 transitions need to notify UI")
 
         first.end()
-        first.end() // idempotent
+        first.end()
         XCTAssertTrue(tracker.hasActiveReaders)
         XCTAssertEqual(tracker.activeReaderCount, 1)
         XCTAssertEqual(notifications, 1)
@@ -903,7 +865,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         process.arguments = ["10"]
         try process.run()
         let started = Date()
-        // 模拟 runTar 窗口：取消发生在 process.run() 之前，attach 在 process.run() 之后调用。
         cancellation.attach(process: process)
         defer { cancellation.attach(process: nil) }
         process.waitUntilExit()
@@ -913,7 +874,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         XCTAssertNotEqual(process.terminationStatus, 0)
     }
 
-    // MARK: - Helpers
 
     @discardableResult
     private func assertHostileArchiveRejected(
@@ -1024,8 +984,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         let manifestData = Data("{\"version\":1,\"hostile\":true}\n".utf8)
         let dualDnLicenseData: Data
         if case .hardLinkAtDescribedPath = kind {
-            // Exact same content as manifest.json so size and SHA-256 match the description;
-            // only st_nlink != 1 rejects the hard-linked DualDn-LICENSE.txt.
             dualDnLicenseData = manifestData
         } else {
             dualDnLicenseData = Data("CC BY-NC 4.0 license text\n".utf8)
@@ -1043,7 +1001,6 @@ final class AIModelPackageStoreTests: XCTestCase {
         let entries = buildEntries(files: files, dirs: dirs)
         try writeTarGz(to: archiveURL, files: files, dirs: dirs, hostile: kind)
         let archiveData = try Data(contentsOf: archiveURL)
-        // Test catalog intentionally pins the hostile archive's exact size & SHA-256
         return SyntheticArchive(
             archiveURL: archiveURL,
             archiveName: archiveName,
@@ -1178,7 +1135,6 @@ final class AIModelPackageStoreTests: XCTestCase {
     }
 }
 
-// MARK: - Minimal POSIX Loopback HTTP Server for Tests
 
 private final class LoopbackHTTPServer: @unchecked Sendable {
     enum Mode {

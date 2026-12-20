@@ -1,5 +1,3 @@
-"""Enforce public C ABI header freeze and AI-denoise hardware-GPU-only rejection."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -12,8 +10,6 @@ INCLUDE_DIR = ROOT / "lutools/include"
 FFI_DIR = INCLUDE_DIR / "sony2fuji/ffi"
 PIPELINE_AI_CPP = ROOT / "lutools/src/pipeline/sdr/pipeline_ai.cpp"
 
-# Legacy sticky setters + runtime setters currently declared in lutools/include/sony2fuji/ffi/.
-# Adding new edit-state sticky setters is forbidden: route new render parameters through CanonicalEditRecipe JSON.
 FROZEN_SESSION_SETTERS = frozenset({
     "sony2fuji_session_set_ai_denoise",
     "sony2fuji_session_set_ai_denoise_blend",
@@ -120,7 +116,6 @@ class AbiHeaderFreezeTests(unittest.TestCase):
         self.assertEqual(len(new_setter), 1)
         self.assertIn("sony2fuji_session_set_new_magic", new_setter[0])
 
-        # Comments mentioning hypothetical v10 stay ignored.
         comment_only = find_header_freeze_violations("c.h", "// Do not add sony2fuji_hdr_request_v10\n")
         self.assertEqual(comment_only, [])
 

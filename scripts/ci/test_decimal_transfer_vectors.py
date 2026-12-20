@@ -24,8 +24,6 @@ D05_EFFECT_FIELDS = {
     "effects.grain.size",
     "effects.grain.roughness",
 }
-# 小数夹具的读取、场景执行与拒绝用例解码必须都在 testDecimalFixtures 的方法体内
-# （以 4 空格缩进的右花括号为方法结尾），搬进没人调用的辅助函数不算数。
 _SWIFT_METHOD_BODY = r"(?:(?!\n    \}}\n).)*?"
 APPLE_DECIMAL_BODY = (
     r"func\s+testDecimalFixtures\s*\(\s*\)\s*throws\s*\{{"
@@ -143,31 +141,30 @@ class DecimalTransferVectorContracts(unittest.TestCase):
 
     @staticmethod
     def _strip_comments(source: str) -> str:
-        # Remove // line comments and /* ... */ block comments without touching string literals.
         pattern = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', re.S)
         return pattern.sub(lambda m: m.group(0) if m.group(0).startswith('"') else "", source)
 
     def test_all_four_platforms_consume_decimal_fixture(self):
         fixture_name = "adjustment-transfer-decimals-v1.json"
         active_checks = {
-            PLATFORM_CONSUMERS[0]: [  # iOS
+            PLATFORM_CONSUMERS[0]: [
                 r"final\s+class\s+IOSAdjustmentTransferTests\s*:\s*XCTestCase\b.*?func\s+testDecimalFixtures\s*\(\s*\)\s*throws\b",
                 APPLE_DECIMAL_BODY.format(call="scenarioFixtures"),
                 r"try\s+scenarioFixtures\s*\(\s*at:\s*path\s*\)",
                 r'root\["rejected_payloads"\].*?JSONDecoder\(\)\.decode\(\s*AdjustmentTransferPayload\.self',
             ],
-            PLATFORM_CONSUMERS[1]: [  # macOS
+            PLATFORM_CONSUMERS[1]: [
                 r"final\s+class\s+MacAdjustmentTransferTests\s*:\s*XCTestCase\b.*?func\s+testDecimalFixtures\s*\(\s*\)\s*throws\b",
                 APPLE_DECIMAL_BODY.format(call="sharedScenarioFixtures"),
                 r"try\s+sharedScenarioFixtures\s*\(\s*at:\s*path\s*\)",
                 r'root\["rejected_payloads"\].*?JSONDecoder\(\)\.decode\(\s*AdjustmentTransferPayload\.self',
             ],
-            PLATFORM_CONSUMERS[2]: [  # Android
+            PLATFORM_CONSUMERS[2]: [
                 r"@Test\s+fun\s+decimalVectorFixtures\s*\(\)",
                 r'runScenarioFixture\(\s*"adjustment-transfer-decimals-v1\.json"',
                 r'root\.getJSONArray\(\s*"rejected_payloads"\s*\).*?AdjustmentPayload\.decode\(',
             ],
-            PLATFORM_CONSUMERS[3]: [  # Windows
+            PLATFORM_CONSUMERS[3]: [
                 r"\bDecimalVectors\(\)\s*;",
                 r"private\s+static\s+void\s+DecimalVectors\s*\(\).*?adjustment-transfer-decimals-v1\.json",
                 r"\bScenarios\(\s*path\b",

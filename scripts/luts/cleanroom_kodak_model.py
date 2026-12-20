@@ -51,42 +51,34 @@ class KodakStockSpec:
     family: str
     datasheet_ref: str
     summary: str
-    # Logistic H&D S-curve parameters in perceptual density domain [0..1]:
-    # s_contrast=0.0, mid_power=1.0, dmax_floor=0.0, dmin_ceil=1.0 is exact identity!
     s_contrast: float = 0.0
     s_pivot: float = 0.47
     mid_power: float = 1.00
     dmax_floor: float = 0.0
     dmin_ceil: float = 1.0
-    # Optional physical log2-exposure Richards Hurter-Driffield parameters (hd_gamma > 0 activates log-H curve)
     hd_gamma: float = 0.0
     hd_ev0: float = 0.20
     hd_nu: float = 0.45
     hd_toe: float = 0.016
-    # Optional per-channel overrides for cross-process / print dye density asymmetry
     channel_s_mul: tuple[float, float, float] = (1.0, 1.0, 1.0)
     channel_floor_add: tuple[float, float, float] = (0.0, 0.0, 0.0)
     channel_ceil_mul: tuple[float, float, float] = (1.0, 1.0, 1.0)
     layer_mix: float = 0.65
-    # Off-diagonal interlayer coupler matrix entries: ((rg, rb), (gr, gb), (br, bg)); rows auto-normalize to 1.0
     coupler_offdiag: tuple[tuple[float, float], tuple[float, float], tuple[float, float]] = (
         (0.0, 0.0),
         (0.0, 0.0),
         (0.0, 0.0),
     )
-    # Oklab global chroma multiplier and shadow/midtone/highlight dye casts (a, b)
     overall_chroma: float = 1.0
     shadow_ab: tuple[float, float] = (0.0, 0.0)
     midtone_ab: tuple[float, float] = (0.0, 0.0)
     highlight_ab: tuple[float, float] = (0.0, 0.0)
     paper_white_ab: tuple[float, float] = (0.0, 0.0)
     bands: tuple[HueBand, ...] = field(default_factory=tuple)
-    # Monochrome parameters
     is_monochrome: bool = False
     spectral_weights: tuple[float, float, float] = (0.2126, 0.7152, 0.0722)
     ir_wood_gain: float = 0.0
     mono_tone_ab: tuple[float, float] = (0.0, 0.0)
-    # Optional exact log-logistic middle-gray-invariant contrast mode (used by 120-scan-aligned Kodak Ektar 100)
     log_logistic_contrast: float = 0.0
     scene_soft_radius: float = 0.0
     midtone_sin2_envelope: bool = False

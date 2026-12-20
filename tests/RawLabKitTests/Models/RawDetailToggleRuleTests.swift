@@ -1,7 +1,6 @@
 import XCTest
 @testable import RawLabKit
 
-// RAW 细节优化开关的显示与可用规则，Mac 与 iOS 共用同一个纯函数。
 final class RawDetailToggleRuleTests: XCTestCase {
     private func shows(raw: Bool = true, x3f: Bool = false, supported: Bool = true, cameraRawHDR: Bool = false, _ settings: Adjustments) -> Bool {
         EditorAdjustmentRules.showsRawDetailToggle(

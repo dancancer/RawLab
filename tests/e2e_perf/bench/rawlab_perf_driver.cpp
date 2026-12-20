@@ -443,7 +443,7 @@ Json runB2Drag(const Args& args) {
                 0.10f, 6200.0f,
                 -0.20f, 0.20f, 0.0f, 0.0f, 0, true, curve
             );
-        } else { // b2_roi_pan
+        } else {
             roi.norm_x0 = 0.10 + 0.45 * static_cast<double>(frac);
             roi.norm_y0 = 0.10 + 0.35 * static_cast<double>(frac);
             roi.norm_x1 = roi.norm_x0 + 0.25;
@@ -671,7 +671,6 @@ Json runB6HdrProraw(const Args& args) {
         sony2fuji_hdr_release_pair(&editedPair);
         sony2fuji_hdr_release_pair(&sourcePair);
 
-        // Also benchmark streaming ProRAW export
         auto streamCfg = initHdrStruct<sony2fuji_hdr_export_config_v1>();
         streamCfg.jpeg_quality = 93;
         streamCfg.base_color = SONY2FUJI_HDR_COLOR_DISPLAY_P3;
@@ -1054,7 +1053,7 @@ Json runB7AiDualDn(const Args& args) {
     };
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     try {

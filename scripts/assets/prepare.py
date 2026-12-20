@@ -22,7 +22,7 @@ DEFAULT_MANIFEST = REPO_ROOT / "Shared" / "assets-manifest.json"
 DOWNLOAD_ATTEMPTS = 4
 DOWNLOAD_TIMEOUT_SECONDS = 120
 # ZIP/DOS timestamps start at 1980-01-01 local time; 1980-01-02 UTC stays valid in every timezone.
-MIN_PORTABLE_MTIME = 315619200  # 1980-01-02T00:00:00Z
+MIN_PORTABLE_MTIME = 315619200
 
 
 def sha256_file(path: Path) -> tuple[str, int]:
@@ -169,7 +169,6 @@ def _safe_extract_tar_gz(archive: Path, target_dir: Path) -> None:
 
 
 def _clamp_mtime(path: Path) -> None:
-    """Bump pre-1980 archive timestamps so ZIP/Compress-Archive never reject materialized assets."""
     st = path.stat()
     if st.st_mtime < MIN_PORTABLE_MTIME:
         os.utime(path, (max(st.st_atime, MIN_PORTABLE_MTIME), MIN_PORTABLE_MTIME))

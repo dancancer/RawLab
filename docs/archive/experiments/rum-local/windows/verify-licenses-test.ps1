@@ -1,9 +1,3 @@
-# ---------------------------------------------------------------------------
-# Fixture test for verify-licenses.ps1. The default release package must carry
-# exactly the pinned SDK DLL; an offline package (build.ps1 -NoRumSdk) must not.
-# -SdkZip is the vendor AlibabaCloud_RUM_Windows_0.4.4.zip (the shared-cache
-# sdk.zip); the real DLL is needed because only its bytes match the pin.
-# ---------------------------------------------------------------------------
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$SdkZip,

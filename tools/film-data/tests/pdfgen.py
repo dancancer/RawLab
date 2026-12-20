@@ -65,7 +65,7 @@ class Curve:
 
     beziers: list[list[tuple[float, float]]] = field(default_factory=list)
     polyline: list[tuple[float, float]] = field(default_factory=list)
-    pieces: list[list[tuple[float, float]]] = field(default_factory=list)  # 一条路径里的几个折线子路径
+    pieces: list[list[tuple[float, float]]] = field(default_factory=list)
     rgb: tuple[float, float, float] = (0.0, 0.0, 0.0)
     width: float = 0.96
     dash: str = "[] 0"
@@ -74,17 +74,17 @@ class Curve:
 
 @dataclass
 class Chart:
-    frame: tuple[float, float, float, float] = (100.0, 400.0, 400.0, 600.0)  # x0, y0, x1, y1（PDF 点）
+    frame: tuple[float, float, float, float] = (100.0, 400.0, 400.0, 600.0)
     x_range: tuple[float, float] = (400.0, 700.0)
     x_step: float = 50.0
     y_range: tuple[float, float] = (0.0, 2.5)
     y_step: float = 0.5
     grid: bool = False
-    x_shift: dict = field(default_factory=dict)  # 刻度序号 → 平移（点）
+    x_shift: dict = field(default_factory=dict)
     y_shift: dict = field(default_factory=dict)
     curves: list[Curve] = field(default_factory=list)
-    labels: bool = True  # 在框边和每个刻度旁印出数值（Helvetica 文字）
-    label_offset: tuple[float, float] = (0.0, 0.0)  # 印出的 x、y 数值整体加上这个量，模拟标注错位
+    labels: bool = True
+    label_offset: tuple[float, float] = (0.0, 0.0)
 
     def pt(self, x: float, y: float) -> tuple[float, float]:
         fx0, fy0, fx1, fy1 = self.frame

@@ -325,8 +325,6 @@ class DependencyArchiveKeyTests(unittest.TestCase):
 
     def test_key_covers_every_configured_archive_pin(self):
         pairs = self.cache.dependency_archives(ROOT)
-        # 4 个 cmake pin（dng/tiff/opencv/opencv_contrib）+ 5 个 hdr manifest pin；
-        # 新增或漏抓都会改变数量，强制有意识地更新归档缓存合同。
         self.assertEqual(len(pairs), 9)
         urls = {url for url, _ in pairs}
         for fragment in ("dng_sdk_1_7_1_2724_20260908.zip", "tiff-4.7.1.tar.gz",

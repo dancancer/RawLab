@@ -28,7 +28,6 @@ final class ViewportTileCacheTests: XCTestCase {
 
     func testByteBudgetAndMaxCountLRUEviction() {
         let frameID = UUID()
-        // 10x10 RGBA = 400 bytes per tile; budget 1000 fits 2 tiles, maxCount 5.
         let byteCache = ViewportTileCache(byteBudget: 1000, maxCount: 5)
         let k0 = PhotoDetailTileKey(level: 0, col: 0, row: 0)
         let k1 = PhotoDetailTileKey(level: 0, col: 1, row: 0)
@@ -45,7 +44,6 @@ final class ViewportTileCacheTests: XCTestCase {
         XCTAssertNotNil(byteCache.tiles[k2])
         XCTAssertEqual(byteCache.totalBytes, 800)
 
-        // maxCount eviction when byte budget has plenty of headroom
         let countCache = ViewportTileCache(byteBudget: 1_000_000, maxCount: 2)
         countCache.store(makeTile(frameID: frameID, col: 0, row: 0))
         countCache.store(makeTile(frameID: frameID, col: 1, row: 0))
@@ -63,13 +61,12 @@ final class ViewportTileCacheTests: XCTestCase {
 
         cache.store(makeTile(frameID: frameID, col: 0, row: 0))
         cache.store(makeTile(frameID: frameID, col: 1, row: 0))
-        cache.touch([k0]) // k1 is now the LRU victim
+        cache.touch([k0])
 
         let evictedAfterTouch = cache.store(makeTile(frameID: frameID, col: 2, row: 0))
         XCTAssertEqual(evictedAfterTouch, [k1])
         XCTAssertNotNil(cache.tiles[k0])
 
-        // Protect k0 via keepKeys even though k0 is now older than k2
         let k3 = PhotoDetailTileKey(level: 0, col: 3, row: 0)
         let evictedProtected = cache.store(makeTile(frameID: frameID, col: 3, row: 0), keepKeys: [k0])
         XCTAssertEqual(evictedProtected, [k2])
@@ -87,7 +84,6 @@ final class ViewportTileCacheTests: XCTestCase {
         XCTAssertEqual(cache.frameID, frameA)
         XCTAssertEqual(cache.totalBytes, 400)
 
-        // Storing a tile for a new frame invalidates previous frame's tiles automatically
         let k1 = PhotoDetailTileKey(level: 0, col: 1, row: 0)
         cache.store(makeTile(frameID: frameB, col: 1, row: 0))
         XCTAssertEqual(cache.frameID, frameB)
@@ -140,7 +136,6 @@ final class ViewportTileCacheTests: XCTestCase {
 
     func testMakeCompactTileImageReleasesParentBufferImmediately() throws {
         final class ReleaseTracker {
-            var released = false
             let storage: UnsafeMutableRawPointer
             let byteCount: Int
             init(byteCount: Int) {
@@ -155,22 +150,21 @@ final class ViewportTileCacheTests: XCTestCase {
         let width = 128
         let height = 128
         let byteCount = width * height * 4
-        let tracker = ReleaseTracker(byteCount: byteCount)
-        let bytes = tracker.storage.assumingMemoryBound(to: UInt8.self)
-        for y in 0..<height {
-            for x in 0..<width {
-                let offset = (y * width + x) * 4
-                bytes[offset + 0] = UInt8((x * 2) & 0xFF)
-                bytes[offset + 1] = UInt8((y * 2) & 0xFF)
-                bytes[offset + 2] = UInt8(((x + y) * 3) & 0xFF)
-                bytes[offset + 3] = 255
-            }
-        }
-
         weak var weakTracker: ReleaseTracker?
         var cachedTileCG: CGImage?
 
         autoreleasepool {
+            let tracker = ReleaseTracker(byteCount: byteCount)
+            let bytes = tracker.storage.assumingMemoryBound(to: UInt8.self)
+            for y in 0..<height {
+                for x in 0..<width {
+                    let offset = (y * width + x) * 4
+                    bytes[offset + 0] = UInt8((x * 2) & 0xFF)
+                    bytes[offset + 1] = UInt8((y * 2) & 0xFF)
+                    bytes[offset + 2] = UInt8(((x + y) * 3) & 0xFF)
+                    bytes[offset + 3] = 255
+                }
+            }
             weakTracker = tracker
             let info = Unmanaged.passRetained(tracker).toOpaque()
             guard let provider = CGDataProvider(
@@ -179,8 +173,7 @@ final class ViewportTileCacheTests: XCTestCase {
                 size: byteCount,
                 releaseData: { info, _, _ in
                     guard let info else { return }
-                    let obj = Unmanaged<ReleaseTracker>.fromOpaque(info).takeRetainedValue()
-                    obj.released = true
+                    _ = Unmanaged<ReleaseTracker>.fromOpaque(info).takeRetainedValue()
                 }
             ),
             let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -209,9 +202,7 @@ final class ViewportTileCacheTests: XCTestCase {
             cachedTileCG = tileCG
         }
 
-        // Wait — tracker local variable is still in scope in this function;
-        // verify CGDataProvider release callback via a separate helper scope.
-        _ = weakTracker
+        XCTAssertNil(weakTracker)
         XCTAssertNotNil(cachedTileCG)
         XCTAssertEqual(cachedTileCG?.width, 32)
         XCTAssertEqual(cachedTileCG?.height, 32)
@@ -219,7 +210,6 @@ final class ViewportTileCacheTests: XCTestCase {
 
         let tileData = try XCTUnwrap(cachedTileCG?.dataProvider?.data as Data?)
         XCTAssertEqual(tileData.count, 32 * 32 * 4)
-        // Pixel (64, 64) in parent -> (0, 0) in tile
         XCTAssertEqual(tileData[0], UInt8((64 * 2) & 0xFF))
         XCTAssertEqual(tileData[1], UInt8((64 * 2) & 0xFF))
         XCTAssertEqual(tileData[2], UInt8(((64 + 64) * 3) & 0xFF))

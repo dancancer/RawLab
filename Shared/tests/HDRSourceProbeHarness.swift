@@ -1,6 +1,5 @@
 import Foundation
 
-// 此 harness 只运行探测决策；RAW 解码和原生探测由其他原生测试覆盖。
 @_cdecl("sony2fuji_hdr_probe_apple_proraw")
 func unusedAppleProRAWProbe(_ path: UnsafePointer<CChar>?, _ info: UnsafeMutablePointer<sony2fuji_hdr_source_info_v1>?,
                             _ diagnostic: UnsafeMutablePointer<sony2fuji_hdr_diagnostic_v1>?) -> sony2fuji_status {

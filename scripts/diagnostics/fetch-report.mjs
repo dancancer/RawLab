@@ -5,12 +5,6 @@ import {execFileSync} from 'node:child_process';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-// ============================================================================
-//  RawLab 诊断报告只读拉取工具（按用户提供的诊断码 RL-YYYYMMDD-XXXXXXXX 拉取）
-//  - RAM 只读凭证仅从主工作区根目录已忽略的 .env 读取，禁止经命令行参数传入
-//  - 自动合并多片 breadcrumbs_jsonl，剔除服务端注入的客户端 IP 等网络字段
-//  - 落盘目录结构与客户端「保存到设备」导出的 .zip 解压内容完全同构
-// ============================================================================
 
 const REPORT_ID_PATTERN = /^RL-(\d{4})(\d{2})(\d{2})-([0-9A-F]{8})$/i;
 const SAFE_LOGSTORE_PATTERN = /^[a-z0-9][a-z0-9_-]{1,62}$/;

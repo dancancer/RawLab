@@ -143,7 +143,6 @@ final class LocalMasksModelTests: XCTestCase {
         let brush129 = LocalMaskBrush(strokes: Array(repeating: LocalMaskBrushStroke(points: [.init(x: 0.5, y: 0.5)]), count: 129))
         XCTAssertFalse(brush129.isValid)
 
-        // 32768 total brush points across 2 layers (16384 each = 32 strokes * 512 pts)
         let halfBudgetBrush = LocalMaskBrush(strokes: Array(repeating: stroke512, count: 32))
         let atBudget = LocalMaskStackSettings(layers: [
             LocalMaskLayer(id: "a", components: [.init(payload: .brush(halfBudgetBrush))]),
@@ -168,13 +167,13 @@ final class LocalMasksModelTests: XCTestCase {
         XCTAssertFalse(LocalMaskLayer(id: id65).isValid)
         XCTAssertFalse(LocalMaskLayer(id: "bad\u{0007}id").isValid)
         XCTAssertFalse(LocalMaskLayer(name: "bad\u{007F}name").isValid)
-        XCTAssertFalse(LocalMaskLayer(name: String(repeating: "测", count: 43)).isValid) // 129 UTF-8 bytes
-        XCTAssertTrue(LocalMaskLayer(name: String(repeating: "测", count: 42)).isValid)  // 126 UTF-8 bytes
+        XCTAssertFalse(LocalMaskLayer(name: String(repeating: "测", count: 43)).isValid)
+        XCTAssertTrue(LocalMaskLayer(name: String(repeating: "测", count: 42)).isValid)
     }
 
     func testStage4NeutralSettingsPreservesStage4OperatorsAndStripsStage5Plus() {
         var settings = Adjustments()
-        settings.processing = .current // BasicV3: highlights/shadows run in Stage 4 before LocalMasks
+        settings.processing = .current
         settings.exposure = 0.75
         settings.highlights = -0.35
         settings.shadows = 0.45
@@ -183,7 +182,6 @@ final class LocalMasksModelTests: XCTestCase {
         settings.lensCorrection = LensCorrectionSettings(distortion: true, tca: true, autoCrop: true, defringePurpleAmount: 4.0)
         settings.geometry = GeometrySettings(cropX: 0.1, cropY: 0.1, cropWidth: 0.8, cropHeight: 0.8)
 
-        // Stage 5+ operators to strip
         settings.lutID = "classic-chrome"
         settings.masterRecipeID = "recipe-1"
         settings.strength = 0.65
@@ -217,7 +215,6 @@ final class LocalMasksModelTests: XCTestCase {
         XCTAssertNil(stage4.bwMixer)
         XCTAssertTrue(stage4.localMaskSettings.isEmpty)
 
-        // Legacy / C5 processing versions run highlights/shadows in Stage 5+, not Stage 4 BasicToneV3
         var c5Settings = settings
         c5Settings.processing = .c5
         let c5Stage4 = c5Settings.stage4NeutralSettings()
@@ -231,14 +228,12 @@ final class LocalMasksModelTests: XCTestCase {
         v5.applyMasterRecipe(hamada)
         v5.cameraCalibration = CameraCalibrationSettings(shadowTint: 10, redHue: -12, greenHue: 12, blueHue: -16, blueSaturation: 20)
 
-        // strength = 0.0 -> calibration clears to nil
         v5.strength = 0.0
         let zeroStage4 = v5.stage4NeutralSettings()
         XCTAssertNil(zeroStage4.cameraCalibration)
         XCTAssertNil(zeroStage4.masterRecipeID)
         XCTAssertEqual(zeroStage4.strength, 1.0)
 
-        // strength = 0.5 -> calibration scales to 50%
         v5.strength = 0.5
         let halfStage4 = v5.stage4NeutralSettings()
         XCTAssertEqual(halfStage4.calibrationSettings, v5.renderCalibrationSettings)
@@ -246,14 +241,12 @@ final class LocalMasksModelTests: XCTestCase {
         XCTAssertEqual(halfStage4.calibrationSettings.greenHue, 6.0, accuracy: 1e-6)
         XCTAssertEqual(halfStage4.exposure, v5.exposure * 0.5, accuracy: 1e-6)
 
-        // strength = 1.5 -> calibration scales to 150%
         v5.strength = 1.5
         let boostedStage4 = v5.stage4NeutralSettings()
         XCTAssertEqual(boostedStage4.calibrationSettings, v5.renderCalibrationSettings)
         XCTAssertEqual(boostedStage4.calibrationSettings.blueHue, -24.0, accuracy: 1e-6)
         XCTAssertEqual(boostedStage4.calibrationSettings.greenHue, 18.0, accuracy: 1e-6)
 
-        // v4 recipe at strength = 0.5 must NOT scale calibration (v5RefinementScale == 1.0)
         v5.masterRecipeSettingsVersion = 4
         v5.strength = 0.5
         let v4Stage4 = v5.stage4NeutralSettings()

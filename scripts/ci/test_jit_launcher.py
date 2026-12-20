@@ -204,8 +204,6 @@ class DocumentTests(unittest.TestCase):
                     self.assertTrue(launcher.validate_document(document, host.config), reason)
 
     def test_the_runner_config_itself_must_be_this_documents_runner(self):
-        # Review T-8: the document's fields are only the dispatcher's word; the config decides which
-        # repository the runner joins, its name and its work folder.
         with tempfile.TemporaryDirectory() as directory:
             host = Host(directory)
             runner, folder = name(), str(host.root / "work" / "slot1")
@@ -252,8 +250,6 @@ class DocumentTests(unittest.TestCase):
             with self.subTest(pool=pool):
                 config = launcher.load_config(str(ROOT / f"scripts/ci/jit/launcher-{pool}.example.json"))
                 self.assertEqual(config["pool"], pool)
-        # Review M1: on a local runner, setup-python is skipped and runner_path becomes the runner's
-        # PATH, so the Windows runner path brings Python 3.12 (with pip's Scripts) and rustup itself.
         windows = launcher.load_config(str(ROOT / "scripts/ci/jit/launcher-windows.example.json"))
         path = [entry.lower() for entry in windows["runner_path"]]
         for entry in ("c:\\rawlabci\\python312", "c:\\rawlabci\\python312\\scripts",
@@ -277,7 +273,6 @@ class DocumentTests(unittest.TestCase):
                                                          "BASHOPTS": "x", "BASH_FUNC_echo%%": "() { :; }",
                                                          "DYLD_LIBRARY_PATH": "/x", "LD_PRELOAD": "/x"}),
                              {"HOME": "/h"})
-            # A config built without load_config cannot put them into the runner's .env either.
             host = Host(tempfile.mkdtemp(dir=directory))
             for key in ("BASH_ENV", "SHELLOPTS", "DYLD_INSERT_LIBRARIES", "PATH"):
                 with self.subTest(env_file=key), self.assertRaisesRegex(ValueError, key):
@@ -311,7 +306,6 @@ class DocumentTests(unittest.TestCase):
             Host(directory, runners_root=f"{directory}/runners' -c 'x")
 
     def test_the_hook_is_not_configurable(self):
-        # A config the CI account can edit must not be able to point the hook somewhere else.
         for key in ("hook_python", "guard_script"):
             with tempfile.TemporaryDirectory() as directory, self.subTest(key=key):
                 with self.assertRaisesRegex(ValueError, "no longer configurable"):
@@ -340,9 +334,6 @@ class LauncherTests(unittest.TestCase):
             self.assertIn("jit=yes", report)
             self.assertIn("token=no", report)
             self.assertIn(f"TMPDIR={host.root / 'tmp' / 'slot1'}", report)
-            # Review M-1: run.sh and the listener never read a .path file. Review L-1 (round 3): run.sh
-            # starts with the hook shell folder and system folders only; the jobs' PATH is the one
-            # PATH line of .env, which the listener loads.
             self.assertIn(f"path={host.shell}:/usr/bin:/bin:/usr/sbin:/sbin\n", report)
             self.assertIn(f"listener_path={host.shell}:{host.root / 'tools' / 'slot1'}:/usr/bin:/bin\n", report)
             env_file = report.split("shellvars=", 1)[1]
@@ -355,7 +346,7 @@ class LauncherTests(unittest.TestCase):
             self.assertIn(f"RAWLAB_JIT_EXPECTATION={expectation}\n", report)
             expected = json.loads(report.split("expectation=", 1)[1].splitlines()[0])
             self.assertEqual((expected["repository"], expected["run_id"]), (REPO, RUN))
-            self.assertIn("pid=root", report)  # the guard finds the runner's process tree through it
+            self.assertIn("pid=root", report)
             self.assertNotIn(1, host.launcher.running)
             self.assertEqual(sorted(path.name for path in (host.root / "runners").iterdir()), ["logs"])
             self.assertTrue((host.root / "work" / "slot1").is_dir(), "the slot's work folder persists")
@@ -384,7 +375,7 @@ class LauncherTests(unittest.TestCase):
             host.launcher.step()
             first = host.launcher.running[1]["name"]
             self.assertEqual(len(host.launcher.held[1]), 1)
-            host.launcher.step()  # the first runner is still running: the second keeps waiting
+            host.launcher.step()
             self.assertEqual((host.launcher.running[1]["name"], len(host.launcher.held[1])), (first, 1))
             host.wait()
             host.launcher.step()
@@ -428,8 +419,6 @@ class LauncherTests(unittest.TestCase):
             host.drop(host.document())
             host.launcher.step()
             process = host.launcher.running[1]["process"]
-            # Leftovers of slot 2 in both layouts: named after the registration (before stable slot
-            # folders) and the slot folder itself.
             stale = [Path(host.config["runners_root"], name(2, "fedcba")), Path(host.config["runners_root"], "slot2"),
                      Path(host.config["runners_root"], "slot2.hook")]
             for path in stale:
@@ -539,17 +528,15 @@ class SlotDirectoryTests(unittest.TestCase):
                 host.wait()
                 self.assertNotIn(1, host.launcher.running)
                 report = (host.reports / "slot1.report").read_text()
-                self.assertIn("previous=none\n", report)  # a fresh copy, nothing of the previous runner
+                self.assertIn("previous=none\n", report)
                 self.assertIn(f"RAWLAB_JIT_EXPECTATION={host.root / 'runners' / 'slot1.hook' / 'expected.json'}\n",
                               report)
                 for pid in self.stray_pids(host):
                     self.assert_gone(pid)
             self.assertEqual(folders, [str(host.root / "runners" / "slot1")] * 2)
-            # Each run keeps its own log, named after its registration.
             self.assertEqual(sorted(path.name for path in (host.root / "runners" / "logs").iterdir()),
                              sorted(f"{name(suffix=suffix)}.log" for suffix in ("abcdef", "123456")))
             self.assertEqual(sorted(path.name for path in (host.root / "runners").iterdir()), ["logs"])
-            # Another slot has its own directory.
             host.launcher.environ.pop("FAKE_STRAY")
             host.drop(host.document(slot=2, runner_name=name(2), work_folder=str(host.root / "work" / "slot2")))
             host.launcher.step()
@@ -563,7 +550,6 @@ class SlotDirectoryTests(unittest.TestCase):
             slot_dir = host.root / "runners" / "slot1"
             (slot_dir / "bin").mkdir(parents=True)
             (slot_dir / "previous-run").write_text("left behind")
-            # A launcher restart in between: nothing in memory knows about this process.
             stray = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)",
                                       str(slot_dir / "bin" / "Runner.Listener")], start_new_session=True)
             neighbour = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)",
@@ -611,7 +597,7 @@ class HookShellTests(unittest.TestCase):
             empty, first, second = (Path(directory, name) for name in ("empty", "first", "second"))
             for folder in (empty, first, second):
                 folder.mkdir()
-            (empty / "bash").mkdir()  # a directory named bash is not a match
+            (empty / "bash").mkdir()
             for folder in (first, second):
                 (folder / "bash").write_text("")
             self.assertEqual(launcher.hook_shell(f"{empty}::{first}:{second}", False), str(first / "bash"))
@@ -624,7 +610,6 @@ class HookShellTests(unittest.TestCase):
         def shell(path, present=files):
             return launcher.hook_shell(path, True, exists=lambda candidate: candidate in present, isdir=lambda _: False)
 
-        # bash anywhere on PATH wins over sh earlier on PATH; PATHEXT order inside a folder.
         self.assertEqual(shell(f"{wsl};C:\\ci;{git_bin}"), f"{wsl}\\bash.exe")
         self.assertEqual(shell(f"C:\\ci;{git_bin}"), "C:\\ci\\bash.exe")
         self.assertEqual(shell(f"{git_bin};C:\\ci"), f"{git_bin}\\bash.exe")
@@ -646,7 +631,6 @@ class HookShellTests(unittest.TestCase):
                      None):
             with self.subTest(path=path):
                 self.assertTrue(launcher.shell_problems(path, True, git_bin, acl_check=lambda _p: []))
-        # Even the right path is rejected if the shell directory isn't Git\bin or ACL check fails.
         self.assertTrue(launcher.shell_problems(f"{git_bin}\\bash.exe", True, "C:\\RawLabCI\\shell",
                                                 acl_check=lambda _p: []))
         self.assertTrue(launcher.shell_problems(
@@ -656,7 +640,6 @@ class HookShellTests(unittest.TestCase):
     @unittest.skipIf(NO_POSIX_PERMISSIONS, "POSIX permissions of a non-root account")
     def test_a_posix_hook_shell_must_be_the_root_owned_one_first_on_path(self):
         self.assertEqual(launcher.shell_problems("/bin/bash", False, "/bin"), [])
-        # Root-owned and safe, but not the shell folder's own: something earlier on PATH could win.
         self.assertTrue(launcher.shell_problems("/bin/bash", False, "/usr/bin"))
         self.assertTrue(launcher.shell_problems(None, False, "/bin"))
         self.assertEqual(launcher.shell_problems("/usr/bin/tar", False, "/usr/bin", tool="tar"), [])
@@ -666,7 +649,7 @@ class HookShellTests(unittest.TestCase):
             planted.chmod(0o755)
             self.assertTrue(launcher.shell_problems(str(planted), False, directory))
             planted.unlink()
-            planted.symlink_to("/bin/bash")  # a link to the real shell, but in a folder this account owns
+            planted.symlink_to("/bin/bash")
             self.assertTrue(any("owned or writable" in problem
                                 for problem in launcher.shell_problems(str(planted), False, directory)))
 
@@ -675,7 +658,7 @@ class HookShellTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             planted = Path(directory, "cargo-bin")
             planted.mkdir()
-            (planted / "bash").write_text("#!/bin/sh\nexit 0\n")  # a poisoned build.rs drops this
+            (planted / "bash").write_text("#!/bin/sh\nexit 0\n")
             (planted / "bash").chmod(0o755)
             shim = Path(directory, "shim")
             shim.mkdir()
@@ -689,7 +672,6 @@ class HookShellTests(unittest.TestCase):
                     host.launcher.step()
                     self.assertEqual(host.launcher.running, {})
                     self.assertTrue(any("refusing to start" in line for line in host.logs), host.logs)
-            # With the root-owned shell folder first, the planted bash further down PATH is never used.
             host = Host(tempfile.mkdtemp(dir=directory), runner_path=path)
             host.drop(host.document())
             host.launcher.step()
@@ -700,9 +682,6 @@ class HookShellTests(unittest.TestCase):
 
     @unittest.skipIf(NO_POSIX_PERMISSIONS, "POSIX permissions of a non-root account")
     def test_the_runner_unpacks_actions_only_with_the_tar_in_the_shell_folder(self):
-        # Round-4 low-1: the worker runs `tar` from the jobs' PATH to unpack the job's actions during
-        # "Set up job", before the job-started hook. A tar planted in cargo/bin by an earlier job must
-        # never be the one it finds, so the shell folder must hold the root-owned tar link too.
         with tempfile.TemporaryDirectory() as directory:
             planted = Path(directory, "cargo-bin")
             planted.mkdir()
@@ -712,7 +691,6 @@ class HookShellTests(unittest.TestCase):
             host = Host(tempfile.mkdtemp(dir=directory), runner_path=path)
             self.assertEqual(launcher.hook_shell(host.launcher.job_path(host.document()), False, tool="tar"),
                              str(host.shell / "tar"))
-            # A shell folder without the tar link: the planted one would be used, so nothing starts.
             host = Host(tempfile.mkdtemp(dir=directory), runner_path=path,
                         shell_directory=str(shell_folder(["bash"])), uid=os.getuid() + 1)
             host.drop(host.document())
@@ -730,9 +708,6 @@ class HookShellTests(unittest.TestCase):
                 host.launcher.serve()
 
     def test_tools_planted_in_the_jobs_path_never_run_while_the_runner_starts(self):
-        # Review L-1 (round 3): a job can drop `cp` or `dirname` into cargo/bin or the venv; run.sh
-        # and run-helper.sh call both by name before the listener reads .env, so such a `cp` could
-        # strip the job-started hook from it.
         with tempfile.TemporaryDirectory() as directory:
             planted = Path(directory, "cargo-bin")
             planted.mkdir()
@@ -748,7 +723,6 @@ class HookShellTests(unittest.TestCase):
             report = (host.reports / "slot1.report").read_text()
             self.assertFalse(marker.exists(), marker.read_text() if marker.exists() else "")
             self.assertIn(f"ACTIONS_RUNNER_HOOK_JOB_STARTED={host.hook_wrapper}\n", report)
-            # The jobs still get the configured folders, behind the hook shell folder.
             self.assertIn(f"listener_path={host.shell}:{planted}:/usr/bin:/bin\n", report)
 
     def test_serve_refuses_without_the_hook_shell(self):
@@ -758,7 +732,6 @@ class HookShellTests(unittest.TestCase):
             class Served(Exception):
                 pass
 
-            # A serve loop that got past its checks ends at its first sleep instead of hanging the test.
             with mock.patch.object(launcher, "check_installed", return_value=[]), \
                     mock.patch.object(launcher.time, "sleep", side_effect=Served), \
                     self.assertRaisesRegex(RuntimeError, "hook shell"):
@@ -804,15 +777,15 @@ class InstallTests(unittest.TestCase):
             for path in files:
                 path.write_text("x")
             paths = [str(path) for path in files]
-            self.assertTrue(launcher.check_installed(paths))  # owned and writable by this account
+            self.assertTrue(launcher.check_installed(paths))
             other = os.getuid() + 1
-            self.assertTrue(launcher.check_installed(paths, uid=other))  # still writable
+            self.assertTrue(launcher.check_installed(paths, uid=other))
             for path in files:
                 path.chmod(0o444)
             libexec.chmod(0o555)
             try:
                 self.assertEqual(launcher.check_installed(paths, uid=other), [])
-                self.assertTrue(launcher.check_installed(paths))  # owned by this account
+                self.assertTrue(launcher.check_installed(paths))
                 self.assertTrue(launcher.check_installed(paths + [str(libexec / "missing")], uid=other))
             finally:
                 libexec.chmod(0o755)
@@ -822,7 +795,6 @@ class InstallTests(unittest.TestCase):
         import getpass
 
         def launch(log, account):
-            # A subprocess: the launcher points its own stdout and stderr at the log.
             return subprocess.run([sys.executable, "-I", launcher.__file__, "serve", "--config", "/nonexistent",
                                    "--account", account, "--log", str(log)], capture_output=True, text=True,
                                   timeout=60)
@@ -847,8 +819,6 @@ class InstallTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 2)
                     self.assertIn("cannot open the log", result.stderr)
             self.assertEqual(victim.read_text(), "keep\n")
-            # Round-3 review hint 7: a missing log directory is created 0700 (only in the CI account's
-            # session); a log directory that is a symbolic link is refused.
             fresh = Path(directory, "logs", "launcher.log")
             self.assertEqual(launch(fresh, "no-such-account").returncode, 0)
             self.assertFalse(fresh.parent.exists())
@@ -1050,7 +1020,6 @@ class WindowsHookLauncherTests(unittest.TestCase):
 
     def test_windows_serve_and_job_path_reject_non_admin_hook_shell_or_install(self):
         git_bin = launcher.WINDOWS_SHELL_DIRECTORY
-        # Every Git Bash parent/helper path must be checked by shell_problems().
         for target in ("c:\\program files\\git", "c:\\program files\\git\\bin",
                        "c:\\program files\\git\\usr", "c:\\program files\\git\\usr\\bin",
                        "c:\\program files\\git\\bin\\bash.exe", "c:\\program files\\git\\usr\\bin\\bash.exe",
@@ -1065,7 +1034,6 @@ class WindowsHookLauncherTests(unittest.TestCase):
                         win.job_path(self.WIN_DOC)
                     with self.assertRaisesRegex(RuntimeError, "non-admin SID"):
                         win.serve()
-        # serve() must also check python\python.exe, python\ directory, and reparse points.
         for bad_path, msg in (
                 ("c:\\rawlabjit\\job-started-windows.sh", "not owned by an administrator"),
                 ("c:\\rawlabjit\\python\\python.exe", "not owned by an administrator"),
@@ -1084,7 +1052,6 @@ class WindowsHookLauncherTests(unittest.TestCase):
         start_entries = [entry.lower() for entry in win.runner_environment(self.WIN_DOC)["PATH"].split(";")]
         self.assertEqual(start_entries[0], launcher.WINDOWS_SHELL_DIRECTORY.lower())
         self.assertIn("c:\\windows\\system32\\windowspowershell\\v1.0", start_entries)
-        # No CI-owned runner_path folder may leak into the runner startup PATH.
         self.assertFalse(any("rawlabci" in entry for entry in start_entries), start_entries)
 
     def test_windows_open_log_rebinds_python_std_streams_after_dup2(self):
@@ -1147,7 +1114,6 @@ class WindowsRealAclTests(unittest.TestCase):
             self.assertTrue(any("S-1-5-32-545" in problem for problem in bash_problems), bash_problems)
             self.assertTrue(launcher.check_installed([str(planted_hook)]))
             self.assertTrue(launcher.shell_problems(str(planted_bash), True, directory))
-            # Directory junction (reparse point) must be rejected even if its target exists.
             real_dir = Path(directory, "real-python")
             real_dir.mkdir()
             (real_dir / "python.exe").write_bytes(b"")

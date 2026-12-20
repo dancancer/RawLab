@@ -1,6 +1,4 @@
 #!/bin/bash
-# Local runners: the CI user does not own Homebrew, so the owner preinstalls the tools a job needs.
-# Fail at once with the exact list rather than with a configure error halfway through a build.
 set -euo pipefail
 missing=()
 for tool in "$@"; do
