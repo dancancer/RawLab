@@ -14,6 +14,87 @@ rawlab_mac_cleanup_temp_dirs() {
     done
 }
 
+_rawlab_mac_needs_keychain_search_list() {
+    if [ "${RAWLAB_FORCE_KEYCHAIN_SEARCH_LIST:-0}" = 1 ]; then
+        return 0
+    fi
+    local major
+    major="$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)"
+    case "$major" in
+        ''|*[!0-9]*) return 0 ;;
+    esac
+    [ "$major" -lt 27 ]
+}
+
+_rawlab_mac_keychain_lock() {
+    local lock_dir
+    lock_dir="$(getconf DARWIN_USER_TEMP_DIR)rawlab-ephemeral-keychain.lock"
+    local attempts=0 holder_pid
+    while ! mkdir "$lock_dir" 2>/dev/null; do
+        holder_pid="$(cat "$lock_dir/pid" 2>/dev/null || true)"
+        if [ -n "$holder_pid" ] && ! kill -0 "$holder_pid" 2>/dev/null; then
+            rm -rf "$lock_dir" 2>/dev/null || true
+            continue
+        fi
+        attempts=$((attempts + 1))
+        if [ "$attempts" -ge 100 ]; then
+            echo "error: timed out waiting for keychain search list lock: $lock_dir" >&2
+            return 1
+        fi
+        sleep 0.05
+    done
+    printf '%s\n' "$$" > "$lock_dir/pid"
+    printf '%s' "$lock_dir"
+}
+
+rawlab_mac_register_ephemeral_keychain() {
+    local keychain="${1:?Pass keychain path}"
+    _rawlab_mac_needs_keychain_search_list || return 0
+    local lock_dir line found=0
+    local current=()
+    lock_dir="$(_rawlab_mac_keychain_lock)"
+    while IFS= read -r line; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        line="${line#\"}"
+        line="${line%\"}"
+        [ -n "$line" ] || continue
+        if [ "$line" = "$keychain" ]; then found=1; fi
+        current+=("$line")
+    done < <(security list-keychains -d user)
+    if [ "$found" -eq 0 ]; then
+        security list-keychains -d user -s "$keychain" ${current[@]+"${current[@]}"}
+    fi
+    rm -rf "$lock_dir"
+}
+
+rawlab_mac_unregister_ephemeral_keychain() {
+    local keychain="${1:?Pass keychain path}"
+    if _rawlab_mac_needs_keychain_search_list; then
+        local lock_dir line
+        local updated=()
+        if lock_dir="$(_rawlab_mac_keychain_lock)"; then
+            while IFS= read -r line; do
+                line="${line#"${line%%[![:space:]]*}"}"
+                line="${line%"${line##*[![:space:]]}"}"
+                line="${line#\"}"
+                line="${line%\"}"
+                [ -n "$line" ] || continue
+                if [ "$line" != "$keychain" ]; then
+                    updated+=("$line")
+                fi
+            done < <(security list-keychains -d user)
+            if [ "${#updated[@]}" -gt 0 ]; then
+                security list-keychains -d user -s "${updated[@]}" >/dev/null 2>&1 || true
+            else
+                security list-keychains -d user -s >/dev/null 2>&1 || true
+            fi
+            rm -rf "$lock_dir"
+        fi
+    fi
+    security delete-keychain "$keychain" >/dev/null 2>&1 || true
+}
+
 _rawlab_mac_validate_ident() {
     case "${1:-}" in
         ''|[0-9]*|*[!A-Za-z0-9_]*)

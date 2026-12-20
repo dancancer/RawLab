@@ -746,6 +746,7 @@ void testResolveRecipeWbMonochrome(const TempDir& dir) {
             "monochrome Custom WB must match Camera WB byte-for-byte");
     require(renderWithMode(renderFirst.get(), SONY2FUJI_WB_TEMPERATURE, 4200.0f, 25.0f) == camPixels,
             "monochrome Temperature WB must match Camera WB byte-for-byte");
+    renderFirst.reset();
 
     const fs::path colorReplacement = dir.path / "mono_to_color.DNG";
     writeSyntheticCalibratedDng(colorReplacement, {{{1, 2}, {1, 1}, {2, 3}}});

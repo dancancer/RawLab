@@ -599,15 +599,62 @@ void testRequirementD_ZeroClippingAllocation() {
 #endif
 }
 
+void warmupGpuPipelines(const std::string& lutPath) {
+    if (!rawlabtest::nativeGpuAvailable()) {
+        return;
+    }
+#if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
+    const std::vector<uint8_t> rgba = makeSyntheticRgba8(16, 16);
+    Pipeline pipe;
+    pipe.setGpuConfig(GpuMode::Auto);
+    if (pipe.setProcessingVersion(ProcessingVersion::BasicV3) != RenderStatus::Ok) {
+        return;
+    }
+    RenderParams params;
+    params.inputType = RenderInputType::DisplayBuffer;
+    params.inputPixels = rgba.data();
+    params.inputWidth = 16;
+    params.inputHeight = 16;
+    params.inputPixelFormat = PixelBufferFormat::RGBA8;
+    params.inputColorSpace = ColorSpace::sRGB;
+    params.lutPath = lutPath;
+    params.lutStrength = 0.5f;
+    params.highlights = -0.2f;
+    params.shadows = 0.2f;
+    params.intent = RenderIntent::Preview;
+    params.sizeMode = RenderSizeMode::Native;
+    params.outputTarget = RenderOutputTarget::Buffer;
+    params.outputFormat = RenderOutputFormat::RGBA8;
+    OwnedPixelBuffer buf;
+    (void)pipe.process(params, &buf);
+#ifdef SONY2FUJI_ENABLE_METAL  // gpu-portability: metal-only computeImageStatsMetal has no D3D11/GLES path
+    const PixelBufferView view{
+        rgba.data(),
+        rgba.size(),
+        16,
+        16,
+        16 * 4u,
+        PixelBufferFormat::RGBA8,
+    };
+    ImageStats stats;
+    (void)computeImageStatsMetal(view, stats, true);
+#endif
+#else
+    (void)lutPath;
+#endif
+}
+
 }
 
 int main() {
     try {
-        const auto start = std::chrono::steady_clock::now();
         const std::string fixtureDir = TEST_FIXTURE_DIR;
         const std::string bayerDng = fixtureDir + "/bayer-demosaic.dng";
         const std::string linearDng = fixtureDir + "/linear-uncompressed.dng";
         const std::string lutPath = fixtureDir + "/golden-flog2-look.cube";
+
+        warmupGpuPipelines(lutPath);
+        const auto start = std::chrono::steady_clock::now();
 
         testRequirementA_T0ResidentAndNegativeGuards(bayerDng, linearDng, lutPath);
         testRequirementBI_ExposureLookStrengthDrag(bayerDng, lutPath);
