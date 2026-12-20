@@ -1,8 +1,5 @@
 #pragma once
 
-// Minimal host-JNI test stub for <libraw/libraw_types.h> so compileHostCameraJni
-// can compile lutools/src/codecs/raw/white_balance.cpp and camera_input_profile.cpp
-// without requiring system libraw-dev headers on CI hosts.
 struct libraw_iparams_t {
     int colors;
     unsigned dng_version;

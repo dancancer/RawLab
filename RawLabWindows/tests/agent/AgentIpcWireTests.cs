@@ -40,7 +40,6 @@ public sealed class AgentIpcWireTests
         var discRequired = ipcDoc.RootElement.GetProperty("discovery_schema").GetProperty("required_keys")
             .EnumerateArray().Select(e => e.GetString()!).ToList();
 
-        // 1. Discovery schema matches ipc_client.py REQUIRED_DISCOVERY_KEYS even when active_photo_path is null
         var rec = new AgentDiscoveryRecord
         {
             Version = 1,
@@ -56,7 +55,6 @@ public sealed class AgentIpcWireTests
             Assert.True(parsedDisc.TryGetProperty(k, out _), $"Discovery JSON missing required key '{k}'");
         Assert.Equal(JsonValueKind.Null, parsedDisc.GetProperty("active_photo_path").ValueKind);
 
-        // 2. Error codes and reason strings match agent-ipc-v1.json & ipc_client.py JSONRPC_ERROR_MAP
         var errMap = ipcDoc.RootElement.GetProperty("authorization").GetProperty("error_codes");
         Assert.Equal((int)AgentIpcErrorCode.UserRevoked, errMap.GetProperty("user_revoked").GetInt32());
         Assert.Equal((int)AgentIpcErrorCode.PermissionDenied, errMap.GetProperty("permission_denied").GetInt32());
@@ -72,7 +70,6 @@ public sealed class AgentIpcWireTests
         Assert.Equal("user_declined_jump", AgentIpcErrorCode.UserDeclinedJump.ToReason());
         Assert.Equal("busy", AgentIpcErrorCode.Busy.ToReason());
 
-        // 3. Scopes dictionary matches replay fixture / Mac field names (luma_mean, shadow_clip_pct, skin_anchor.hue_deg)
         var scopes = new AgentScopesMetrics(
             640, 480, 0.51, 0.1, 0.5, 0.9, 0.8, 0.4, 0.3, 0.3, 0.6, 28, 46, 1.02, 0.98, "balanced",
             [10, 20, 40], new AgentSkinAnchorMetrics(true, 34.0, 58.0, true, "skin", HueDeg: 22.5, Luma: 0.58),
@@ -89,7 +86,6 @@ public sealed class AgentIpcWireTests
         Assert.Equal(22.5, Convert.ToDouble(skinDict["hue_deg"]), 1);
         Assert.Equal(0.58, Convert.ToDouble(skinDict["luma"]), 2);
 
-        // 4. SnapshotState emits processing_version, schema_version, state_protocol, provenance, active_session_id, baseline_snapshot_id
         var adj = new Adjustments();
         var radial = new LocalMaskRadialParams(new LocalMaskPoint(0.37, 0.41), 0.19, 0.24, 15.0, 62.0, 50.0);
         adj.LocalMasks = new LocalMaskStackSettings([
@@ -108,7 +104,6 @@ public sealed class AgentIpcWireTests
         Assert.Equal("snap-1", state["baseline_snapshot_id"]);
         Assert.NotNull(state["provenance"]);
 
-        // 5. LocalMasks serialization preserves full geometry across round-trip (no stripped radial coordinates!)
         var uiState = Assert.IsType<Dictionary<string, object?>>(state["state_ui"]);
         var roundTripped = new Adjustments();
         string? film = null;
@@ -150,7 +145,6 @@ public sealed class AgentIpcWireTests
                 PumpUntil(() => window.EditStoreInstance != null && window.DocumentReadyForTests && window.HasPreviewResultForTests,
                     TimeSpan.FromSeconds(25));
 
-                // Inject a radial mask with explicit coordinates before assistant zero-write run
                 var maskAdj = window.CurrentSettingsForTests.Capture().Restore();
                 maskAdj.LocalMasks = new LocalMaskStackSettings([
                     new LocalMaskLayer("mask-geom-1", "Face", true, false, 100.0,
@@ -162,7 +156,6 @@ public sealed class AgentIpcWireTests
                     new Dictionary<string, object?> { ["local.masks"] = AgentV25ParameterMapper.SnapshotUIState(maskAdj, null)["local.masks"] },
                     "diff", "ui", true, AgentSessionSourceKind.Assistant, "Seed radial mask");
 
-                // Zero-write Darkroom Assistant run + ApplyZeroWriteProposal must preserve exact mask geometry!
                 var vlm = new MockScriptedVlmClient(
                 [
                     new AgentVlmPlannerResponse("Brighten", new Dictionary<string, object?> { ["light.exposure"] = 0.4 }, "diff", Done: true)
@@ -181,7 +174,6 @@ public sealed class AgentIpcWireTests
                 Assert.Equal(0.16, afterRadial.RadiusX, 4);
                 Assert.Equal(0.21, afterRadial.RadiusY, 4);
 
-                // Live Named Pipe JSON-RPC wire parity: discovery -> auth.authenticate -> capabilities -> get_state -> render_preview (nested override) -> apply_edits (nested provenance) -> get_scopes
                 window.AgentController.AutoTakeoverDecisionForTesting = true;
                 var server = window.AgentIpcServerInstance!;
                 var disc = JsonDocument.Parse(File.ReadAllText(server.DiscoveryFilePath)).RootElement;
@@ -303,7 +295,6 @@ public sealed class AgentIpcWireTests
                 PumpUntil(() => window.EditStoreInstance != null && window.DocumentReadyForTests && window.HasPreviewResultForTests,
                     TimeSpan.FromSeconds(25));
 
-                // 1. Default settings & SettingsWindow Category 5 DPAPI controls
                 Assert.True(window.AgentSettingsStore.IpcTakeoverEnabled);
                 var settingsDlg = window.CreateSettingsWindow();
                 settingsDlg.SelectCategoryForTests(4);
@@ -312,7 +303,6 @@ public sealed class AgentIpcWireTests
                 Assert.True(ipcCheck.IsChecked == true);
                 settingsDlg.Close();
 
-                // 2. B->S->H Scopes + Zero-write preview works without mutating committed DB
                 var (previewBytes, pw, ph, scopes) = window.RenderZeroWritePreviewAndScopes(
                     window.CurrentSettingsForTests,
                     window.CurrentLutForTests,
@@ -323,7 +313,6 @@ public sealed class AgentIpcWireTests
                 Assert.True(pw > 0 && ph > 0);
                 Assert.True(scopes.SkinAnchor.Detected);
 
-                // 3. Apply Agent Mutation records provenance + creates "Before agent edit" baseline snapshot
                 var mut = window.ApplyAgentMutation(
                     "sess-wpf-01",
                     new Dictionary<string, object?> { ["light.exposure"] = 0.6 },
@@ -340,7 +329,6 @@ public sealed class AgentIpcWireTests
                 Assert.Contains(snaps.Snapshots, s => s.Name.Contains("Before agent edit", StringComparison.Ordinal) ||
                                                         s.Name.Contains("接管前基准", StringComparison.Ordinal));
 
-                // 4. Takeover Lock locks editing sliders/Reset/Open/Export while keeping Scopes & Stop responsive
                 window.AgentController.AutoTakeoverDecisionForTesting = true;
                 AwaitWithPump(window.AgentController.RequestTakeoverApprovalIfNeededAsync(
                     "sess-lock", AgentSessionSourceKind.Mcp, "Lock test"), TimeSpan.FromSeconds(10));
@@ -365,7 +353,6 @@ public sealed class AgentIpcWireTests
                 Assert.True(window.ValueSlider.IsEnabled);
                 Assert.True(window.AgentController.IsSessionRevoked("sess-lock"));
 
-                // 5. Restore pre-agent baseline cleanly
                 window.RestoreBeforeAgentEdit();
                 PumpUntil(() => Math.Abs(window.CurrentSettingsForTests[Parameter.Exposure]) < 0.05, TimeSpan.FromSeconds(5));
             }

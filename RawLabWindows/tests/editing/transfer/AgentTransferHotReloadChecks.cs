@@ -189,8 +189,6 @@ public sealed class AgentTransferHotReloadChecks
         var accepted = nextExternal.NextState.AcceptReload();
         Check(!accepted.Visible && accepted.PendingRecord == null, "AcceptReload clears banner");
 
-        // In-flight async save guard: Evaluate must never AutoReload while async save is in flight,
-        // and TryAcceptReload must block ReloadExternalUpdate until async save completes.
         var asyncBlocked = state.Evaluate(committed, committed.Edit, disk, stamp2,
             hasUnsavedManualDraft: false, hasPendingAsyncSave: true);
         Check(asyncBlocked.Decision == ExternalReloadDecision.None && !asyncBlocked.NextState.Visible,
@@ -203,9 +201,6 @@ public sealed class AgentTransferHotReloadChecks
               readyDisk != null && readyDisk.SameAs(disk),
             "TryAcceptReload yields pending record once in-flight async save drains");
 
-        // Cancelling an un-dirtied tool draft (e.g., crop -> Keep Manual Draft -> Esc) or pending text input
-        // transitions HasUnsavedManualDraft from true -> false; re-evaluating external disk state must AutoReload
-        // even though the same stamp was previously dismissed while the draft was active.
         var undirtiedDraftEval = state.Evaluate(committed, committed.Edit, disk, stamp1, hasUnsavedManualDraft: true);
         Check(undirtiedDraftEval.Decision == ExternalReloadDecision.ShowBanner,
             "Un-dirtied active tool or pending parameter input shows external reload banner");
@@ -258,8 +253,6 @@ public sealed class AgentTransferHotReloadChecks
 
             var editsDir = Path.Combine(root, "Edits");
             Directory.CreateDirectory(editsDir);
-            // Match exact sony2fuji Windows codec output (OrdinalIgnoreCase key, SettingsVersion=2, Values[10],
-            // PascalCase Denoise/Effects/Hsl/Lens/Geometry/ToneControls/Atmosphere/ColorGrading, lowercase Curve/Processing).
             var hslValues = string.Join(",", Enumerable.Range(0, 24).Select(i => i == 0 ? "12" : i == 8 ? "-5" : "0"));
             var escapedLowerPath = System.Text.Json.JsonSerializer.Serialize(lowerPath);
             var escapedFileId = System.Text.Json.JsonSerializer.Serialize(identity.FileID);
@@ -419,7 +412,6 @@ public sealed class AgentTransferHotReloadChecks
             using var recoveredSignal = new ManualResetEventSlim(false);
             using var watcher = new ExternalStoreWatcher([editsFile], _ => recoveredSignal.Set(), debounceMs: 25);
 
-            // Simulate FileSystemWatcher.Error -> must recreate watcher and trigger ScheduleCheck(null)
             watcher.SimulateErrorForTests();
             Check(recoveredSignal.Wait(TimeSpan.FromSeconds(4)), "ExternalStoreWatcher recovers and emits check after Error event");
 
@@ -440,7 +432,6 @@ public sealed class AgentTransferHotReloadChecks
         var identity = new OriginalIdentity("C:\\photos\\IMG_0200.ARW", 100, 200, 300);
         var calibration = (Temperature: 5200.0, Tint: 8.0);
 
-        // 1. CLI-synced RAW record (AsShotTemperature=null, AsShotTint=null, CameraWhiteBalance=true)
         var cliAdj = new Adjustments { ExposureMode = 0 };
         var diskSnap = cliAdj.Capture();
         Check(diskSnap.CameraWhiteBalance && diskSnap.AsShotTemperature == null && diskSnap.AsShotTint == null,
@@ -452,11 +443,9 @@ public sealed class AgentTransferHotReloadChecks
         var hydratedSnap = hydratedAdj.Capture();
         var hydratedUi = new SavedEdit(identity, hydratedSnap, null);
 
-        // CacheCurrentPhotoPreview check: normalized disk snapshot matches hydrated hslAcceptedSettings
         Check(diskSnap.WithAsShotCalibration(calibration).SameAs(hydratedSnap),
             "WithAsShotCalibration normalizes null-AsShot CLI snapshot to match hydrated render snapshot");
 
-        // Evaluate check: unrelated edits.json change must yield None (no spurious AutoReload)
         var state = ExternalReloadBannerState.Empty;
         var unchangedEval = state.Evaluate(
             diskRecord,
@@ -468,7 +457,6 @@ public sealed class AgentTransferHotReloadChecks
         Check(unchangedEval.Decision == ExternalReloadDecision.None && !unchangedEval.NextState.Visible,
             "AsShot-only hydration mismatch does not trigger spurious AutoReload");
 
-        // 2. Real external edit on CLI-synced RAW record (still null AsShot) must still AutoReload / ShowBanner
         var updatedCliAdj = new Adjustments { ExposureMode = 0 };
         updatedCliAdj.Set(Parameter.Exposure, 0.45);
         updatedCliAdj.Set(Parameter.Temperature, 5800);

@@ -45,7 +45,6 @@ class ExportMetadataInstrumentedTest {
         source.setAltitude(12.5)
         source.saveAttributes()
         // androidx.exifinterface 1.4.2 omits tag 0xA435 from IFD_EXIF_TAGS and drops it on saveAttributes();
-        // write a real EXIF 0xA435 entry directly into the JPEG source fixture so the test verifies actual round-trip.
         injectJpegExifLensSerial(input, "LENS-SN-456")
         assertEquals("LENS-SN-456", readRawExifLensSerial(input))
         val original = input.readBytes()
@@ -79,7 +78,6 @@ class ExportMetadataInstrumentedTest {
                     if (pngData != null) assertArrayEquals(pngData, pngImageData(output))
                     assertArrayEquals(original, input.readBytes())
                 } finally { output.delete() }
-                // Verify default privacy mode strips a pre-existing stale 0xA435 from the output file too.
                 if (extension == "jpg") {
                     val stale = File(directory, "metadata-stale.$extension")
                     try {
@@ -154,8 +152,6 @@ class ExportMetadataInstrumentedTest {
     }
 
     @Test fun sourceWhoseMetadataLiesBeyondTheJavaHeapStillExports() {
-        // 像 IQ4 IIQ 那样第一个 IFD 在文件末尾。旧实现让 ExifInterface 把 IFD 之前的整个文件缓存进
-        // Java 堆而 OutOfMemoryError，渲染好的导出随之失败。稀疏文件把 IFD 放到堆上限之外，不占真实磁盘空间。
         val directory = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val input = File(directory, "metadata-tail-ifd.iiq")
         val output = File(directory, "metadata-tail-ifd.jpg")
@@ -178,8 +174,6 @@ class ExportMetadataInstrumentedTest {
     }
 
     @Test fun sourceWithCaptureTagsBeyondTheJavaHeapPreservesFullCaptureTagsPrivacyAndLensSerial() {
-        // 真实 IFD0 + ExifIFD + GPS IFD 放在 Java 堆上限之外的稀疏文件。
-        // 导出 JPEG/PNG 须经原生寻址保留完整拍摄标签，并严格遵守位置与序列号隐私开关（含 0xA435）。
         val directory = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val input = File(directory, "metadata-tail-full.iiq")
         val ifdOffset = Runtime.getRuntime().maxMemory() + (16L shl 20)
@@ -404,7 +398,6 @@ class ExportMetadataInstrumentedTest {
         return result.toByteArray()
     }
 
-    /** Independent raw EXIF 0xA435 (LensSerialNumber) reader for JPEG APP1 / PNG eXIf test verification. */
     private fun readRawExifLensSerial(file: File): String? {
         val bytes = file.readBytes()
         val tiff = extractExifTiffBytes(bytes) ?: return null
@@ -495,7 +488,6 @@ class ExportMetadataInstrumentedTest {
         return null
     }
 
-    /** Independent fixture injector: appends tag 0xA435 to the JPEG source's Exif IFD. */
     private fun injectJpegExifLensSerial(jpegFile: File, serial: String) {
         val bytes = jpegFile.readBytes()
         var pos = 2

@@ -160,7 +160,6 @@ class ProcessingMigrationTest {
                 store.rollbackProcessingMigration(store.readState(identity, isX3f = false), isX3f = false)
             }
 
-            // Also verify KEPT and ROLLED_BACK receipts are cleared by explicit reset intent.
             val keptIdentity = PhotoIdentity("content://test/kept-photo")
             store.save(keptIdentity, before)
             val keptFit = ProcessingMigrationOutcome.fromNative(before, result(2))

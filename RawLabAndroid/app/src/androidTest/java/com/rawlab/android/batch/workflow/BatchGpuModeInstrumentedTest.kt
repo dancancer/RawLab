@@ -100,7 +100,6 @@ class BatchGpuModeInstrumentedTest {
             denoise = DenoiseSettings(true, 10f, 72f, 100f))
         withBatch(gpuEnabled = false, settings = settings, resumed = true, format = ExportFormat.JPEG) { batch ->
             if (InstrumentationRegistry.getArguments().getString("batchAbortProbe") == "true") {
-                // resumed 冻结态是 CANCELLED+PENDING 行（failedCount=0），retryFailed 会因 canStart(retry=true) 空转。
                 compose.runOnUiThread { batch.continueUnfinished() }
                 compose.waitUntil(60_000) {
                     Thread.getAllStackTraces().values.any { stack -> stack.any {
@@ -116,7 +115,6 @@ class BatchGpuModeInstrumentedTest {
     }
 
     @Test fun enabledNewAndResumedBatchesUseGlesInsteadOfBeingPinnedToCpu() {
-        // 使用饱和度保持 GLES 后端 2 且 CPU/GLES 像素可区分。
         val settings = EditSettings(customWb = true, exposure = .5f, saturation = 1.2f)
         for (resumed in listOf(true, false)) {
             withBatch(gpuEnabled = true, settings = settings, resumed = resumed, longEdge = 300) { batch ->
@@ -127,7 +125,6 @@ class BatchGpuModeInstrumentedTest {
     }
 
     @Test fun enabledNewAndResumedBatchesExportOriginalSizeCleanWithAuto() {
-        // AUTO 原始尺寸 clean 导出须报告 GLES 后端。
         val settings = EditSettings(customWb = true, exposure = .5f, saturation = 1.2f,
             denoise = DenoiseSettings(true, 10f, 72f, 100f))
         for (resumed in listOf(true, false)) {
@@ -139,9 +136,6 @@ class BatchGpuModeInstrumentedTest {
         }
     }
 
-    // Keep exact method name referenced by RawLabAndroid/tests/batch-gpu.sh.
-    // DCP .rlook is admitted on GLES; combine with a steep custom curve (3 * dy / dx = 30 > 16)
-    // to retain Auto CPU fallback and Force export rejection coverage alongside .rlook staging.
     @Test fun enabledNewAndResumedBatchesFallBackForCpuOnlyRlookWhileForceExportFails() {
         val settings = EditSettings(
             film = "synthetic-fallback",
@@ -195,9 +189,6 @@ class BatchGpuModeInstrumentedTest {
         val before = digest(source)
         val look = if (rlook) File(inputs, "batch-gpu-$id.rlook").apply { writeBytes(syntheticRlook()) } else null
         val journal = BatchJournal(journalRoot)
-        // 每次 withBatch 自建独立 EditorViewModel：共享 compose.activity.model 会把上一迭代已删 fixture 的
-        // photo 残留进下一迭代，setGpuEnabled 见 photo!=null 自动 edit（置 committingAdjustments 单槽门）后
-        // importPhoto 被静默吞掉、persist 对已删源图落 FAILED 而死等 canExport。
         val store = ViewModelStore()
         lateinit var model: EditorViewModel
         compose.runOnUiThread {
@@ -294,7 +285,6 @@ class BatchGpuModeInstrumentedTest {
         val started = SystemClock.elapsedRealtime()
         status("$label exportStarted format=$format longEdge=$longEdge")
         compose.runOnUiThread {
-            // 续跑恢复的 CANCELLED 作业带 PENDING 行：UI 唯一可用动作是继续未完成（canStart(retry) 要求 failedCount>0）。
             when (batch.state.value.phase) {
                 BatchPhase.SELECTING -> batch.start(format, null, longEdge)
                 BatchPhase.CANCELLED -> batch.continueUnfinished()
@@ -336,7 +326,6 @@ class BatchGpuModeInstrumentedTest {
             val actualBackend = it.export(target, job.source.lookFile, job.source.settings, file, job.outputFormat, job.outputLongEdge)
             val allowed = when {
                 mode == NativeProcessor.CPU || job.source.settings.curve == STEEP_UNSUPPORTED_CURVE -> listOf(0)
-                // Active geometry runs on GLES (2) within the 64 MiB resident SSBO limit (~5.59 MP) and falls back to CPU (0) above it.
                 !job.source.settings.geometry.isIdentity -> listOf(0, 2)
                 else -> listOf(2)
             }

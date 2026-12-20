@@ -74,7 +74,6 @@ def target(entry):
 
 
 def unsafe_math_options(tokens):
-    # Reject unsafe options even if a later flag might partially override them.
     return {token for token in tokens if token in UNSAFE_MATH or
             (token.partition("=")[0] in SAFE_FP_VALUES and
              token.partition("=")[2] not in SAFE_FP_VALUES[token.partition("=")[0]])}

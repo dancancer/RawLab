@@ -10,7 +10,6 @@ import org.junit.Test
 import com.rawlab.android.analytics.rum.RumConfiguration
 import com.rawlab.android.analytics.rum.RumRemoteCollectorPolicy
 
-// 与真实存储一致：没有存过选择即为开启
 private class TestConsent(var enabled: Boolean = true) : UsageConsentStore {
     var failLoad = false
     var failSave = false

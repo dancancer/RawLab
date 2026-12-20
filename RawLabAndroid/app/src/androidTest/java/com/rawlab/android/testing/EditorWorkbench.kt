@@ -5,7 +5,6 @@ import androidx.compose.ui.test.junit4.ComposeTestRule
 import android.view.KeyEvent
 import androidx.test.platform.app.InstrumentationRegistry
 
-/** 返回宫格时保留产品的离开确认；有未提交修改的调用方须先明确应用或取消。 */
 fun ComposeTestRule.returnToWorkbench() {
     if (onAllNodesWithTag("workspace-more").fetchSemanticsNodes().isNotEmpty()) {
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
@@ -28,7 +27,6 @@ fun ComposeTestRule.selectWorkbenchGroup(group: String) {
     onNodeWithTag("editor-group-$group").performClick().assertIsSelected()
 }
 
-/** 宫格和参数页分开定位，避免把已移除的横向工具条当成可达性证据。 */
 fun ComposeTestRule.workbenchTool(tool: Int): SemanticsNodeInteraction {
     val group = when (tool) {
         0, 15 -> "looks"

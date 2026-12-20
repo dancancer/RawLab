@@ -22,7 +22,7 @@ class MasterRecipeNativeTest {
         val asShotNeutral = (0 until tags.getShort(ifd).toInt())
             .map { ifd + 2 + it * 12 }
             .first { (tags.getShort(it).toInt() and 0xffff) == 50728 }
-        assertEquals(5, tags.getShort(asShotNeutral + 2).toInt()) // TIFF RATIONAL
+        assertEquals(5, tags.getShort(asShotNeutral + 2).toInt())
         assertEquals(3, tags.getInt(asShotNeutral + 4))
         tags.position(tags.getInt(asShotNeutral + 8))
         for (value in intArrayOf(1, 1, 1, 100, 1, 1)) tags.putInt(value)

@@ -107,12 +107,10 @@ internal static class FeatureRegressionChecks
                 job.Items = [BatchItem.Create(amplifySource) with { Selected = true, Status = status }];
                 return job;
             }
-            // 稳态写入：每任务至多首写整读一次，之后靠本进程 USN/stat 快照（Usn>0 才可信）跳过重读（撤跳过逻辑必红）。
             amplifyJournal.Save(AmplifyJob("A", BatchStatus.Waiting));
             amplifyJournal.Save(AmplifyJob("B", BatchStatus.Waiting));
             amplifyJournal.Save(AmplifyJob("C", BatchStatus.Waiting));
             check(amplifyJournal.DiskReloads == 1, "steady-state journal saves reload the disk file once, not once per write");
-            // 外部改动检测：未来版本文件必须被重读并 fail-closed，而不是被静默覆盖（去掉重读必红）。
             var journalPath = Path.Combine(amplifyDirectory, "job.json");
             var futureJson = new System.Text.RegularExpressions.Regex("\"[Vv]ersion\":\\s*\\d+")
                 .Replace(File.ReadAllText(journalPath), "\"Version\": 999", 1);
@@ -121,7 +119,6 @@ internal static class FeatureRegressionChecks
             try { amplifyJournal.Save(AmplifyJob("D", BatchStatus.Waiting)); } catch (Exception) { amplifyRejected = true; }
             check(amplifyRejected && File.ReadAllText(journalPath).Contains("999", StringComparison.Ordinal) && amplifyJournal.DiskReloads == 2,
                 "an externally replaced future-version journal triggers exactly one reload and fails closed");
-            // 外部损坏：下一次 Save 重读并隔离，然后正常写出（跳过逻辑不得吞掉外部损坏），且 LastQuarantinedPath 指向 job.json.corrupt-*。
             File.WriteAllText(journalPath, "{corrupt-amplify");
             amplifyJournal.Save(AmplifyJob("E", BatchStatus.Waiting));
             var multiQuarantined = amplifyJournal.LastQuarantinedPath;
@@ -131,7 +128,6 @@ internal static class FeatureRegressionChecks
                   amplifyJournal.DiskReloads == 3 &&
                   amplifyJournal.Load()?.LookName == "E",
                 "an externally corrupted journal is quarantined as job.json.corrupt-* on the next Save instead of being skipped");
-            // 单文件损坏（无先前 native <guid>.json）：同样必须回填 job.json.corrupt-*，不能因 pending_json 静默隔离返回 null。
             var soloDirectory = Path.Combine(amplifyDirectory, "solo-corrupt");
             Directory.CreateDirectory(soloDirectory);
             File.WriteAllText(Path.Combine(soloDirectory, "job.json"), "{corrupt-solo");
@@ -141,9 +137,6 @@ internal static class FeatureRegressionChecks
                   Path.GetFileName(soloQuarantined).StartsWith("job.json.corrupt-", StringComparison.OrdinalIgnoreCase) &&
                   File.Exists(soloQuarantined),
                 "a standalone corrupt job.json without prior native journals still reports job.json.corrupt-*");
-            // 等长覆写红锚：NTFS 内核时钟以 ~15.6ms tick 印刻时戳，
-            // 同 tick 原地覆写只改版本号末位 → (Length, mtime) 逐位相同。紧跟一次成功 Save 重建可信指纹、
-            // 中途无 Load，跳过判定只能靠 USN/stat 快照识破：回退成 (size,mtime) 二维或去掉 USN 时本断言必红。
             amplifyJournal.Save(AmplifyJob("E", BatchStatus.Waiting));
             var sameLength = File.ReadAllText(journalPath);
             var equalFuture = new System.Text.RegularExpressions.Regex("\"[Vv]ersion\":\\s*\\d+")
@@ -157,7 +150,6 @@ internal static class FeatureRegressionChecks
                 "an equal-length future-version overwrite is caught by the USN stat fingerprint and fails closed without rewriting");
             File.WriteAllText(journalPath, sameLength);
             amplifyJournal.Save(AmplifyJob("G", BatchStatus.Waiting));
-            // 回归：写入中途被杀留下完整旧文件与游离 tmp → 启动 Load 仍恢复 Running→Waiting 且不误判损坏。
             amplifyJournal.Save(AmplifyJob("F", BatchStatus.Running));
             File.WriteAllText(Path.Combine(amplifyDirectory, "job.json.tmp-stray"), "stray");
             var reopened = new BatchJournal(amplifyDirectory);

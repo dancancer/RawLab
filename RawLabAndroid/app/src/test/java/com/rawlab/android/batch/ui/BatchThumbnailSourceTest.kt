@@ -21,7 +21,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class BatchThumbnailSourceTest {
-    // JVM 上造不出 Bitmap，这里用读到的相机品牌代替缩略图，验证大 RAW 能读、转换在读取入口里执行。
     @Test fun largeRawWhoseLaterIfdLiesBeyondTheHeapIsStillReadForItsThumbnail() = runBlocking {
         val file = File.createTempFile("rawlab-batch-thumbnail", ".pef")
         try {
@@ -76,7 +75,6 @@ class BatchThumbnailSourceTest {
             }
             assertEquals("expected queued thumbnail IO thread to wait on permit", Thread.State.WAITING, ioThread.get()?.state)
 
-            // 模拟列表项划出屏幕：取消排队中的协程后，应立即退出且不执行 convert。
             queuedJob.cancel()
             withTimeout(5_000) { queuedJob.join() }
             assertTrue(queuedJob.isCancelled)

@@ -21,13 +21,6 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.net.SocketFactory
 import kotlin.concurrent.thread
 
-/**
- * A small Sony PTP/IP responder for the incremental import UI test.
- *
- * The responder serves one RAW and one JPEG from the same card/capture.  The
- * first JPEG download closes the command channel; a later session can then
- * continue the same card using newly assigned content and file handles.
- */
 internal class CameraIncrementalSessionFixture(
     cacheDirectory: File,
     jpegSource: ByteArray? = null,
@@ -110,9 +103,6 @@ internal class CameraIncrementalSessionFixture(
                 val connection = connectionCount.incrementAndGet()
                 var event: Socket? = null
                 try {
-                    // SonyMobileSession waits for the command acknowledgement
-                    // before opening its event socket; accepting both sockets
-                    // before replying deadlocks the fixture at construction.
                     handshakeCommand(command)
                     val eventSocket = server.accept()
                     event = eventSocket
@@ -120,7 +110,6 @@ internal class CameraIncrementalSessionFixture(
                     handshakeEvent(eventSocket)
                     serveCommands(command, eventSocket, connection)
                 } catch (_: IOException) {
-                    // EOF/socket close is expected when the queue disconnects after a fault or cleanup.
                 } finally {
                     closeQuietly(command)
                     event?.let(::closeQuietly)
@@ -219,15 +208,15 @@ internal class CameraIncrementalSessionFixture(
         val content = contentFor(connection)
         val output = ByteArrayOutputStream()
         output.write(ByteArray(144))
-        output.write(SonyMobileSession.u32(1)) // one content record
-        output.write(SonyMobileSession.u32(1)) // record type, ignored by the client
+        output.write(SonyMobileSession.u32(1))
+        output.write(SonyMobileSession.u32(1))
         output.write(SonyMobileSession.u32(content))
         output.write(ByteArray(20))
         output.write(SonyMobileSession.u32(created.toInt()))
         output.write(SonyMobileSession.u32((created ushr 32).toInt()))
         output.write(ByteArray(36))
-        output.write(SonyMobileSession.u32(0)) // shot marks
-        output.write(SonyMobileSession.u32(2)) // RAW and JPEG share this capture
+        output.write(SonyMobileSession.u32(0))
+        output.write(SonyMobileSession.u32(2))
         appendFile(output, fileFor(connection, RAW_FILE), rawName, rawBytes.size.toLong())
         appendFile(output, fileFor(connection, JPEG_FILE), jpegName, jpegBytes.size.toLong())
         return output.toByteArray()

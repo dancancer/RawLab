@@ -109,7 +109,6 @@ class HDRMonitoringUiTest {
             assertEquals(HDRPreviewMode.SDR, preview!!.parameters.mode)
             assertTrue(preview!!.parameters.falseColor)
         }
-        // 面板展开只是查看状态；重新展开后勾选仍是用户刚才的选择。
         compose.onNodeWithTag("hdr-monitoring").performClick()
         compose.onNodeWithTag("hdr-false-color").assertIsOn()
     }

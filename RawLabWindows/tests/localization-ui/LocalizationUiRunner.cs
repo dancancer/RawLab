@@ -41,7 +41,6 @@ internal static class LocalizationUiRunner
                 Loc.Initialize(null, preferencePath);
                 Loc.NotifyChangedForTests();
                 Loc.Changed += LanguageChanged;
-                // 启动先在后台准备更新适配器，之后才创建编辑器窗口；等窗口加载完成再检查。
                 var deadline = DateTime.UtcNow.AddSeconds(60);
                 var timer = new DispatcherTimer(DispatcherPriority.ApplicationIdle, app.Dispatcher) { Interval = TimeSpan.FromMilliseconds(100) };
                 timer.Tick += (_, _) =>

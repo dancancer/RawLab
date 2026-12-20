@@ -201,18 +201,15 @@ public sealed class DxgiDisplayTests
         Assert.False(p1.IsDisposed);
         Assert.False(p2.IsDisposed);
 
-        // Exceeding maxEntries (2) must evict and deterministically dispose p1.
         coordinator.Set("photo1-c", MakeFrame(p3, 16, 16));
         Assert.True(p1.IsDisposed);
         Assert.False(p2.IsDisposed);
         Assert.False(p3.IsDisposed);
 
-        // Photo switch / resize clears GPU-backed cached previews.
         coordinator.EvictGpuCaches(clearAll: true);
         Assert.True(p2.IsDisposed);
         Assert.True(p3.IsDisposed);
 
-        // Interactive frames are released immediately when superseded.
         var pInt1 = new DisposableProbe();
         var pInt2 = new DisposableProbe();
         var rInt1 = new DxgiDisplayResource(pInt1, 8, 8, () => IntPtr.Zero, () => false, () => CreateSolidBitmap(8, 8));
@@ -223,7 +220,6 @@ public sealed class DxgiDisplayTests
         Assert.True(pInt1.IsDisposed);
         Assert.False(pInt2.IsDisposed);
 
-        // Dispose force-clears all remaining tracked resources.
         var pFinal = new DisposableProbe();
         coordinator.Set("photo2-a", MakeFrame(pFinal, 16, 16));
         coordinator.Dispose();

@@ -67,7 +67,6 @@ class EditorViewModelRaceInstrumentedTest {
                 model.updatePreviewSize(1216)
                 model.edit(model.state.value.edits.copy(exposure = .75f), interactive = true)
             }
-            // 交互帧封顶 1000px（min(1216,1000)）；视口 1216 由下一次非交互渲染兑现。
             awaitState(model) { !it.rendering && maxOf(it.preview!!.result.width, it.preview.result.height) == 1000 }
             assertFalse(model.state.value.exact)
             assertNull(model.state.value.preview!!.resultHistogram)
@@ -75,9 +74,6 @@ class EditorViewModelRaceInstrumentedTest {
             instrumentation.runOnMainSync { model.edit(model.state.value.edits) }
             awaitState(model) { it.canExport }
             instrumentation.runOnMainSync { model.beginExport { assertTrue(it) } }
-            // beginExport 改为异步提交：persist 落位前 operation 仍为 NONE，cancelExport 空转会把 PICK 留成悬挂态。
-            // 等选择器真正打开再取消。PICK_EXPORT 期 updatePreviewSize 只记 requestedPreviewLongEdge（controlsEnabled=false 早退），
-            // 真正发起 896 渲染靠 cancelExport 末尾 updatePreviewSize(requestedPreviewLongEdge) 兑现——撤掉该行本用例必红。
             awaitState(model) { it.operation == Operation.PICK_EXPORT }
             instrumentation.runOnMainSync {
                 model.updatePreviewSize(896)
@@ -109,7 +105,6 @@ class EditorViewModelRaceInstrumentedTest {
             awaitState(model) { it.canExport }
             val old = requireNotNull(model.state.value.preview!!.resultHistogram)
             instrumentation.runOnMainSync {
-                // 保持交互预览进行中；非交互 edit 会先进入保存门控并拒绝同一帧换图。
                 model.edit(model.state.value.edits.copy(exposure = 1f), true)
                 assertTrue(model.state.value.rendering)
                 assertFalse(model.state.value.committingAdjustments)
@@ -172,8 +167,6 @@ class EditorViewModelRaceInstrumentedTest {
                 model.edit(model.state.value.edits.copy(exposure = .5f))
                 assertTrue(model.state.value.rendering)
             }
-            // edit 提交期 committingAdjustments 单槽会吞 deleteLook；等提交释放后再删。
-            // 精确渲染先于提交落位完成，UI 可达窗口内 rendering 已复位，故不再断言删除瞬间仍在渲染。
             awaitState(model) { !it.committingAdjustments }
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 model.deleteLook(importedId)
@@ -339,13 +332,11 @@ class EditorViewModelRaceInstrumentedTest {
             awaitState(model) { it.canExport }
             instrumentation.runOnMainSync { model.importLook(Uri.fromFile(cube)) }
             awaitState(model) { it.canExport && it.edits.film != "neutral" }
-            // 单独完成相机 metadata 归一化；零写窗口使用明确的自定义 WB，不混入首次补元数据。
             instrumentation.runOnMainSync { model.edit(model.state.value.edits.copy(customWb = true, temperature = 4000f, tint = 5f, exposure = .5f)) }
             awaitState(model) { it.canExport }
             assertTrue(record.renameTo(recordBackup)); assertTrue(record.mkdir())
             File(record, "occupied").writeText("keep")
             instrumentation.runOnMainSync { model.edit(model.state.value.edits.copy(exposure = 1f)) }
-            // saveState 由提交发布落定；等单槽释放再断言，避免渲染完成先于 FAILED 发布读到旧 SAVED。
             awaitState(model) { it.exact && !it.rendering && !it.committingAdjustments }
             assertEquals(EditSaveState.FAILED, model.state.value.saveState)
             assertTrue(record.deleteRecursively()); assertTrue(recordBackup.renameTo(record))
@@ -404,7 +395,6 @@ class EditorViewModelRaceInstrumentedTest {
             assertTrue(record.renameTo(backup)); assertTrue(record.mkdir())
             File(record, "occupied").writeText("keep")
             instrumentation.runOnMainSync { model.edit(model.state.value.edits.copy(exposure = 1f)) }
-            // 同上：FAILED 发布须先于断言（viewportDemand 主跑 2/3 竞态红位）。
             awaitState(model) { it.exact && !it.rendering && !it.committingAdjustments }
             assertEquals(EditSaveState.FAILED, model.state.value.saveState)
             assertTrue(record.deleteRecursively()); assertTrue(backup.renameTo(record))
@@ -528,7 +518,6 @@ class EditorViewModelRaceInstrumentedTest {
                 assertSame(preview, model.state.value.preview)
             }
             settle(1)
-            // 普通动作提交一次；迟到的 native metadata 回调不再追加保存或历史。
             instrumentation.runOnMainSync { model.edit(model.state.value.edits.copy(exposure = .75f)) }
             awaitState(model) { it.canExport }
             settle(2)
@@ -547,7 +536,6 @@ class EditorViewModelRaceInstrumentedTest {
             assertArrayEquals(record, File(directory, "edits.properties").readBytes())
             assertEquals(.75f, model.state.value.edits.exposure, 0f)
             settle(4)
-            // 切换相机 WB 保存逻辑请求，native 校准只更新预览元数据。
             writes.set(0)
             instrumentation.runOnMainSync {
                 model.edit(model.state.value.edits.copy(customWb = false, temperature = 6500f, tint = 0f))
@@ -564,14 +552,12 @@ class EditorViewModelRaceInstrumentedTest {
             instrumentation.runOnMainSync {
                 model.beginDraft(AdjustmentGroup.LENS)
                 assertTrue(model.state.value.draftReady)
-                // 未变更草稿按成功静默丢弃（completed(true)）；零写由下方 revision/记录断言承担。
                 model.applyDraft { assertTrue(it) }
             }
             assertEquals(unchangedRequest, revision.getLong(model))
             assertArrayEquals(unchangedRecord, File(directory, "edits.properties").readBytes())
             settle(1)
             instrumentation.runOnMainSync {
-                // applyDraft 对未变更草稿按成功关闭（draft=null），后续改草稿须重新 beginDraft。
                 model.beginDraft(AdjustmentGroup.LENS)
                 model.changeDraft(model.state.value.visibleEdits.copy(lens = LensSettings(autoCrop = false)))
             }

@@ -8,7 +8,6 @@ import android.os.Bundle;
 import java.util.ArrayList;
 import java.util.Arrays;
 
-/** 从测试 APK 的独立 UID 发起分享，只给第一张照片临时读取授权。 */
 public class SystemPhotoShareActivity extends Activity {
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);

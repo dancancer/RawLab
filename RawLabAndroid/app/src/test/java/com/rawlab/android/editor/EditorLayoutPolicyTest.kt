@@ -83,13 +83,11 @@ class EditorLayoutPolicyTest {
             assertEquals(172f, editorAdaptiveGridHeight(count, 1.3f), 0f)
             assertEquals(220f, editorAdaptiveHomeDockHeight(count, 1.3f), 0f)
         }
-        // Accessibility (> 1.3f) keeps 3-column 1..2 visible row heights
         assertEquals(76f, editorAdaptiveGridHeight(3, 1.35f), 0f)
         assertEquals(124f, editorAdaptiveHomeDockHeight(3, 1.35f), 0f)
         assertEquals(148f, editorAdaptiveGridHeight(9, 1.35f), 0f)
         assertEquals(196f, editorAdaptiveHomeDockHeight(9, 1.35f), 0f)
 
-        // Portrait keeps full 3-row dock; short landscape caps safely to preserve comfortable canvas space
         assertEquals(220f, editorAdaptiveHomeDockHeight(9, 1f, availableHeight = 715f), 0f)
         val cappedLandscape = editorAdaptiveHomeDockHeight(9, 1f, availableHeight = 300f)
         assertTrue(cappedLandscape < 220f)

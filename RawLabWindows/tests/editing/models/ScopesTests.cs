@@ -138,7 +138,6 @@ public sealed class ScopesTests
                 var off = y * stride + x * 4;
                 if (x < w / 2)
                 {
-                    // Dark cool blue on left half: R=30, G=50, B=110
                     pixels[off] = 110;
                     pixels[off + 1] = 50;
                     pixels[off + 2] = 30;
@@ -146,7 +145,6 @@ public sealed class ScopesTests
                 }
                 else
                 {
-                    // Warm skin-ish patch on right half: R=214, G=158, B=122
                     pixels[off] = 122;
                     pixels[off + 1] = 158;
                     pixels[off + 2] = 214;
@@ -200,7 +198,6 @@ public sealed class ScopesTests
 
         Assert.Equal(6, snapshot.VectorscopeTargets.Length);
         Assert.Equal(["R", "Yl", "G", "Cy", "B", "Mg"], snapshot.VectorscopeTargets.Select(t => t.Label).ToArray());
-        // Rec.709 123 deg skin-tone line projects from center into upper-left (+Cr, -Cb) quadrant.
         Assert.True(snapshot.SkinLine.End.X < snapshot.SkinLine.Start.X);
         Assert.True(snapshot.SkinLine.End.Y < snapshot.SkinLine.Start.Y);
 
@@ -209,7 +206,6 @@ public sealed class ScopesTests
         var skinAnchor = snapshot.Anchors[1]!;
         Assert.InRange(coolAnchor.R, 30f / 255f - 0.02f, 30f / 255f + 0.02f);
         Assert.InRange(skinAnchor.R, 214f / 255f - 0.02f, 214f / 255f + 0.02f);
-        // ToneCurve in IsOutput mode maps output Y back to smaller input X under a lifted curve.
         var skinMasterPoint = skinAnchor.ToneCurvePointFor(ToneCurveChannel.Rgb);
         Assert.InRange(skinMasterPoint.Y, skinAnchor.Luma - 0.02f, skinAnchor.Luma + 0.02f);
         Assert.True(skinMasterPoint.X < skinMasterPoint.Y);
@@ -269,7 +265,6 @@ public sealed class ScopesTests
         Assert.Equal(expectedVec, actualVec);
         Assert.Contains(actualVec, b => b > 0);
 
-        // Verify straight RGBA8 -> premultiplied PBGRA8 parity directly through lutools core.
         var vecRgba = ScopesNative.RenderTrace(
             Native.ScopeTraceKind.Vectorscope,
             Native.ScopeTracePixelFormat.Rgba8,
@@ -373,7 +368,6 @@ public sealed class ScopesTests
             WpfTestHost.PumpUntil(() => delivered.Count >= 1);
             PumpFor(TimeSpan.FromMilliseconds(120));
 
-            // Stale gen-1 & coalesced gen-2 must never overwrite gen-3.
             Assert.Equal([3], delivered);
             Assert.InRange(coordinator.CachedImageCountForTests, 1, ScopesCoordinator.MaxCachedImages);
 
@@ -464,7 +458,6 @@ public sealed class ScopesTests
                 window.OpenFile(photoA);
                 WpfTestHost.PumpUntil(() => window.ExportPng.IsEnabled);
 
-                // 1. Expand Scopes panel and apply a custom Tone Curve so After vs Before differs noticeably.
                 window.SelectGroupForTests(EditorAdjustmentGroup.Light);
                 window.SelectToolForTests(EditorAdjustmentTool.ToneCurve);
                 var liftedCurve = new ToneCurveSettings(
@@ -478,7 +471,6 @@ public sealed class ScopesTests
                 window.SetScopesPanelExpandedForTests(true);
                 Assert.True(window.ScopesPreferencesForTests.IsPanelExpanded);
 
-                // 2. Pin 5 anchors -> cap enforces max 4.
                 window.PinInspectionAnchorForTests(0.18, 0.35);
                 window.PinInspectionAnchorForTests(0.42, 0.30);
                 window.PinInspectionAnchorForTests(0.68, 0.62);
@@ -486,13 +478,11 @@ public sealed class ScopesTests
                 window.PinInspectionAnchorForTests(0.50, 0.50);
                 Assert.Equal(4, window.InspectionState.Anchors.Count);
 
-                // Also test live hover probe + tap selection on canvas marker.
                 window.UpdateInspectionHoverForTests(new Point(0.55, 0.50));
                 WpfTestHost.PumpUntil(() => window.ScopesSnapshotForTests is { LiveProbe: not null } &&
                                             window.ScopesSnapshotForTests.Anchors.Count == 4 &&
                                             window.ToneCurveScopeLociForTests.Count == 5);
 
-                // Select anchor #2 via canvas tap.
                 window.HandleInspectionAnchorCanvasTapForTests(2, altPressed: false);
                 var selectedLocus = window.ToneCurveScopeLociForTests.Single(l => l.AnchorNumber == 2);
                 Assert.True(selectedLocus.IsSelected);
@@ -508,7 +498,6 @@ public sealed class ScopesTests
                 SaveElementScreenshot(window.ScopesPanelForTests, "scopes-panel-after.png", output);
                 SaveElementScreenshot(window.CurveEditor, "tone-curve-synced.png", output);
 
-                // 3. Toggle to Before without mutating edits or main canvas comparison mode.
                 var editRecipeBeforeToggle = CanonicalEditRecipe.Encode(window.Settings, isRaster: true);
                 Assert.False(window.ViewState.Enabled);
                 window.SetScopesComparisonSideForTests(ScopeComparisonSide.Before);
@@ -520,7 +509,6 @@ public sealed class ScopesTests
                 Assert.Equal(editRecipeBeforeToggle, CanonicalEditRecipe.Encode(window.Settings, isRaster: true));
                 Assert.False(window.ViewState.Enabled);
 
-                // 4. Reorder & collapse cards and verify persistence across store reload.
                 window.MoveScopeCardForTests(ScopeCardKind.Vectorscope, -2);
                 window.ToggleScopeCardCollapsedForTests(ScopeCardKind.LumaWaveform);
                 Assert.Equal(
@@ -541,26 +529,22 @@ public sealed class ScopesTests
                 SaveScreenshot(window, "scopes-before-reordered-collapsed.png", output);
                 SaveElementScreenshot(window.ScopesPanelForTests, "scopes-panel-before-reordered.png", output);
 
-                // 5. Collapse Scopes while Tone Curve remains expanded -> loci-only computation still runs & clears hover cleanly!
                 window.SetScopesComparisonSideForTests(ScopeComparisonSide.After);
                 WpfTestHost.PumpUntil(() => window.ScopesSnapshotForTests != null);
                 window.SetScopesPanelExpandedForTests(false);
                 WpfTestHost.PumpUntil(() => window.ScopesSnapshotForTests is { WaveformCols: 0, ParadeCols: 0, VectorscopeSize: 0 } &&
                                             window.ToneCurveScopeLociForTests.Count == 5);
 
-                // Pointer leaving canvas immediately clears live probe.
                 window.UpdateInspectionHoverForTests(null);
                 Assert.DoesNotContain(window.ToneCurveScopeLociForTests, l => l.IsLive);
                 Assert.DoesNotContain(window.CurveEditor.ScopeLociForTests, l => l.IsLive);
                 Assert.Equal(4, window.ToneCurveScopeLociForTests.Count);
 
-                // Collapsing Tone Curve while Scopes is collapsed drops loci & snapshot immediately.
                 window.SelectToolForTests(EditorAdjustmentTool.Exposure);
                 Assert.Empty(window.ToneCurveScopeLociForTests);
                 Assert.Empty(window.CurveEditor.ScopeLociForTests);
                 Assert.Null(window.ScopesSnapshotForTests);
 
-                // 6. Re-open Scopes, test Alt-click removal & ReclaimPreviewCaches / OpenFile purge.
                 window.SetScopesPanelExpandedForTests(true);
                 WpfTestHost.PumpUntil(() => window.ScopesSnapshotForTests != null && window.ScopesCachedImageCountForTests > 0);
                 window.HandleInspectionAnchorCanvasTapForTests(1, altPressed: true);
@@ -597,27 +581,23 @@ public sealed class ScopesTests
                 double r, g, b;
                 if (u < 0.25)
                 {
-                    // Sky / cool gradient
                     r = 45 + 90 * (1 - v);
                     g = 95 + 100 * (1 - v);
                     b = 175 + 75 * (1 - v);
                 }
                 else if (u < 0.50)
                 {
-                    // Neutral luma ramp
                     var l = 25 + 210 * (1 - v);
                     r = g = b = l;
                 }
                 else if (u < 0.75)
                 {
-                    // Skin-tone portrait band (approx 123 deg in YCbCr)
                     r = 212 - 48 * v;
                     g = 158 - 42 * v;
                     b = 124 - 36 * v;
                 }
                 else
                 {
-                    // Saturated chroma blocks
                     if (v < 0.33) { r = 215; g = 65; b = 62; }
                     else if (v < 0.66) { r = 72; g = 198; b = 96; }
                     else { r = 196; g = 172; b = 58; }
@@ -671,7 +651,6 @@ public sealed class ScopesTests
             window.UpdateLayout();
             host.UpdateLayout();
 
-            // Verify all 3 scope plots are completely unclipped and visible in DiagnosticsScroller when expanded.
             if (window.ScopesPreferencesForTests.IsPanelExpanded && window.ScopesPreferencesForTests.CollapsedCards.Count == 0)
             {
                 var scroller = window.DiagnosticsScrollerForTests;

@@ -115,7 +115,6 @@ public sealed class SnapshotAndReferenceChecks
             var photo = WriteSolidPng(Path.Combine(root, "photo.png"), 16, 16, 120, 140, 160);
             var identity = OriginalIdentity.Read(photo);
 
-            // 1. Canonical V2 payload decoding preserves processing.version 1..4, RawDetail, Look, and Geometry
             var canonicalPayload = JsonSerializer.Serialize(new
             {
                 filmID = "builtin:Provia.cube",
@@ -160,7 +159,6 @@ public sealed class SnapshotAndReferenceChecks
             Check(restored.Geometry.QuarterTurns == 1 && Math.Abs(restored.Geometry.CropX - 0.1) < 1e-6,
                 "DecodeSavedEdit restores geometry");
 
-            // 2. AdjustmentTransferSession.ApplySnapshotOperation: single-step Undo/Redo + dormant HDR preservation
             var storeDir = Path.Combine(root, "edits-managed");
             Directory.CreateDirectory(storeDir);
             using var store = new EditStore(storeDir);
@@ -204,7 +202,6 @@ public sealed class SnapshotAndReferenceChecks
             Check(Math.Abs(redone[0].Saved!.Edit!.Settings.Restore()[Parameter.Exposure] - 0.9) < 1e-6,
                 "Single-step RedoPhoto restores snapshot exposure");
 
-            // 3. EditorViewState & PreviewRenderCoordinator Reference View lifecycle & display resolution
             using var preview = new PreviewRenderCoordinator();
             var activeFrame = MakeRenderedFrame(200, 120, 80);
             var neutralFrame = MakeRenderedFrame(100, 100, 100);
@@ -266,7 +263,6 @@ public sealed class SnapshotAndReferenceChecks
                 var dngFixture = TestInputs.AiWindowRaw();
                 Check(File.Exists(dngFixture), "Expected bayer-demosaic.dng fixture at " + dngFixture);
 
-                // 1. Native SQLite Snapshot CRUD + SDR/HDR independence + lazy quarantine + G2 self-write fence
                 var nativeEditsDir = Path.Combine(root, "native-store", "Edits");
                 Directory.CreateDirectory(nativeEditsDir);
                 var dbPath = Path.Combine(nativeEditsDir, "edits.db");
@@ -315,7 +311,6 @@ public sealed class SnapshotAndReferenceChecks
                           !decoded.Settings.EffectiveRawDetail,
                         "GetSnapshot decodes canonical V2 payload with RawDetail=false intact");
 
-                    // Inject a corrupt snapshot row directly in SQLite to test lazy quarantine + G2 self-write fence
                     const string corruptId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
                     var lookupKey = nativePhoto.ToLowerInvariant().Replace("'", "''");
                     var photoSql = nativePhoto.Replace("'", "''");
@@ -341,8 +336,6 @@ public sealed class SnapshotAndReferenceChecks
                     Check(store.DeleteSnapshot(createdHdr.SnapshotId), "DeleteSnapshot removes HDR row");
                 }
 
-                // 2. Full MainWindow WPF workflow: dormant HDR preservation, 20-cycle single-step Undo/Redo,
-                //    Reference View read-only, dual histograms, cross-image RGB+HSB probes, cache release
                 var folder = Path.Combine(root, "folder");
                 var externalDir = Path.Combine(root, "external");
                 var winOut = Path.Combine(root, "win-ui");
@@ -356,10 +349,9 @@ public sealed class SnapshotAndReferenceChecks
                 var externalPhoto = WriteSolidPng(Path.Combine(externalDir, "external_blue.png"), 40, 20, 35, 115, 235);
 
                 window = TestWindowState.CreateIsolatedWindow(winOut, width: 1360, height: 860);
-                window.GpuMode.SelectedIndex = 1; // CPU for deterministic headless test execution
+                window.GpuMode.SelectedIndex = 1;
                 window.Show();
 
-                // Seed a legacy v2 (C5) edit record on peerPhoto to verify Reference View never triggers migration/writes
                 var peerIdentity = OriginalIdentity.Read(peerPhoto);
                 var peerV2 = new Adjustments { Processing = ProcessingIdentity.C5 };
                 peerV2.Set(Parameter.Exposure, 0.35);
@@ -368,7 +360,6 @@ public sealed class SnapshotAndReferenceChecks
                 window.OpenFile(activePhoto);
                 WpfTestHost.PumpUntil(() => !window.SchedulerBusy && window.CurrentResult != null && !window.RenderFailed);
 
-                // Seed dormant HDR exposure = 1.25 then return to SDR
                 window.HDREditMenu.IsChecked = true;
                 window.HDREditMenu.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
                 WpfTestHost.PumpUntil(() => window.HDREditMenu.IsEnabled && window.Settings.IsHDREditing && window.CurrentResult?.HDR != null && !window.SchedulerBusy);
@@ -383,7 +374,6 @@ public sealed class SnapshotAndReferenceChecks
                 WpfTestHost.PumpUntil(() => window.HDREditMenu.IsEnabled && !window.Settings.IsHDREditing && window.CurrentResult != null && window.CurrentResult.HDR == null && !window.SchedulerBusy);
                 Check(window.EditSnapshotsForTests.Count == 0, "SDR snapshot list excludes HDR snapshots");
 
-                // Create 20 SDR snapshots and run 20 apply + single-step Undo + Redo cycles
                 var created = new List<EditSnapshotEntry>();
                 for (var idx = 1; idx <= 20; idx++)
                 {
@@ -423,7 +413,6 @@ public sealed class SnapshotAndReferenceChecks
                     WpfTestHost.PumpUntil(() => !window.SchedulerBusy && Math.Abs(window.Settings[Parameter.Exposure] - targetExp) < 1e-6);
                 }
 
-                // Pin folder peer photo in Reference View -> read-only, dual histograms
                 window.PinFolderReferencePhoto(peerPhoto, edge: 256);
                 WpfTestHost.PumpUntil(() => !window.ReferenceLoadingForTests && window.ReferenceFrameForTests != null);
                 Check(window.IsReferenceViewActive, "Reference View active for folder peer photo");
@@ -435,7 +424,6 @@ public sealed class SnapshotAndReferenceChecks
                 Check(peerAfter.SameAs(peerSeeded) && window.EditStoreInstance.ReadProcessingMigration(peerPhoto) == null,
                     "Folder peer reference photo remains strictly read-only with v2 record untouched");
 
-                // Pin external read-only image -> zero DB writes + cross-image RGB+HSB probes
                 window.PinExternalReferenceImage(externalPhoto, edge: 256);
                 WpfTestHost.PumpUntil(() => !window.ReferenceLoadingForTests && window.ReferenceFrameForTests != null);
                 Check(window.EditStoreInstance.ReadState(externalPhoto).Edit == null &&
@@ -456,7 +444,6 @@ public sealed class SnapshotAndReferenceChecks
                 Check(window.ReferenceHistogram.LuminanceCursor != null && window.Histogram.LuminanceCursor != null,
                     "Dual histogram luminance cursors active in Reference View");
 
-                // Snapshot reference with geometry vs cropped active photo
                 window.Settings.Geometry = new GeometrySettings();
                 window.Settings.Set(Parameter.Exposure, -0.4);
                 window.MarkEditedForTests();
@@ -479,7 +466,6 @@ public sealed class SnapshotAndReferenceChecks
                 Check(snapAnchorPt is { } sp && Math.Abs(sp.X - 0.05) < 1e-2 && Math.Abs(sp.Y - 0.05) < 1e-2,
                     "Snapshot reference projects anchor through snapshot geometry even when cropped out on active");
 
-                // Live hover on active pane (crop 0.4..0.6) projects through snapshot geometry to uncropped snapshot crosshair (0.42, 0.42)
                 window.UpdateInspectionHoverForTests(new Point(0.1, 0.1));
                 var liveRefOut = window.InspectionReferenceLiveOutputPointForTests();
                 Check(liveRefOut is { } lr && Math.Abs(lr.X - 0.42) < 1e-2 && Math.Abs(lr.Y - 0.42) < 1e-2,
@@ -488,7 +474,6 @@ public sealed class SnapshotAndReferenceChecks
                       Math.Abs(ncPt.X - 0.42) < 1e-2 && Math.Abs(ncPt.Y - 0.42) < 1e-2,
                     "NeutralCanvas companion crosshair renders at projected snapshot output coordinate");
 
-                // Reference-pane hover on snapshot maps snapshot output -> source -> active output
                 window.UpdateReferenceInspectionHoverForTests(new Point(0.5, 0.5));
                 Check(window.InspectionState.LiveOutputPoint is { } actHover &&
                       Math.Abs(actHover.X - 0.5) < 1e-2 && Math.Abs(actHover.Y - 0.5) < 1e-2,
@@ -499,7 +484,6 @@ public sealed class SnapshotAndReferenceChecks
                       Math.Abs(ncCropped.X - 0.05) < 1e-2 && Math.Abs(ncCropped.Y - 0.05) < 1e-2,
                     "Reference-pane hover outside active crop clears active LiveOutputPoint while keeping reference crosshair");
 
-                // Serialized Reference Worker + ClearReferenceView disposal safety under rapid Pin* / Dispose churn
                 for (var cycle = 0; cycle < 8; cycle++)
                 {
                     window.PinExternalReferenceImage(externalPhoto, edge: 256);
@@ -518,7 +502,6 @@ public sealed class SnapshotAndReferenceChecks
                 Check(window.ReferenceErrorForTests == null && window.ReferenceFrameForTests != null,
                     "PinSnapshotReference succeeds cleanly after engine eviction churn");
 
-                // Cache release checks: ReclaimPreviewCaches, SetComparisonMode(false), HDR toggle, OpenFile
                 window.ReclaimPreviewCaches();
                 Check(!window.IsReferenceViewActive && window.ReferenceFrameForTests == null && window.ReferenceSourceForTests == null &&
                       window.ReferenceHistogramContainer.Visibility == Visibility.Collapsed,

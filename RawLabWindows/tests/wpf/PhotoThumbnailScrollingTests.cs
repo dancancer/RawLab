@@ -38,18 +38,15 @@ public sealed class PhotoThumbnailCacheAndQueueTests
         var owner3 = new TrackingOwner();
         var owner4 = new TrackingOwner();
 
-        // Pin p1 as active; p2 and p3 become inactive.
         cache.StoreUnedited(id1.Path, id1, "thumb-1", owner1, active: true);
         cache.StoreUnedited(id2.Path, id2, "thumb-2", owner2, active: false);
         cache.StoreUnedited(id3.Path, id3, "thumb-3", owner3, active: false);
         Assert.Equal(3, cache.Count);
 
-        // Touch p2 so p3 becomes the oldest inactive entry.
         Assert.True(cache.TryGetUnedited(id2.Path, id2, out var hit2));
         Assert.Equal("thumb-2", hit2);
         Assert.Equal(1, cache.HitCount);
 
-        // Storing p4 exceeds maxEntries=3: pinned p1 and touched p2 stay; p3 is evicted.
         cache.StoreUnedited(id4.Path, id4, "thumb-4", owner4, active: false);
         Assert.Equal(3, cache.Count);
         Assert.Equal(0, owner1.EvictionCount);
@@ -58,7 +55,6 @@ public sealed class PhotoThumbnailCacheAndQueueTests
         Assert.False(cache.TryGetUnedited(id3.Path, id3, out _));
         Assert.True(cache.TryGetUnedited(id1.Path, id1, out _));
 
-        // Adjusted cache entry is invalidated without dropping unedited base entry.
         cache.StoreAdjusted(id1.Path, id1, "rev-a", "adj-1a", owner1, active: true);
         Assert.True(cache.TryGetAdjusted(id1.Path, id1, "rev-a", out var adjHit));
         Assert.Equal("adj-1a", adjHit);
@@ -66,19 +62,16 @@ public sealed class PhotoThumbnailCacheAndQueueTests
         Assert.False(cache.TryGetAdjusted(id1.Path, id1, "rev-a", out _));
         Assert.True(cache.TryGetUnedited(id1.Path, id1, out _));
 
-        // File replacement (OriginalIdentity mismatch) evicts stale cached thumbnail.
         var id2Replaced = new OriginalIdentity(@"C:\Photos\p2.arw", 250, 2, 1);
         Assert.False(cache.TryGetUnedited(id2Replaced.Path, id2Replaced, out _));
         Assert.Equal(1, owner2.EvictionCount);
 
-        // Memory pressure when deactivating trims all inactive items while preserving active p1.
         pressure = true;
         cache.SetOwnerActive(id4.Path, owner4, active: false);
         Assert.Equal(1, cache.Count);
         Assert.Equal(1, owner4.EvictionCount);
         Assert.True(cache.TryGetUnedited(id1.Path, id1, out _));
 
-        // Directory invalidation clears remaining matching entries.
         cache.SetOwnerActive(id1.Path, owner1, active: false);
         cache.InvalidateDirectory(@"C:\Photos");
         Assert.Equal(0, cache.Count);
@@ -93,7 +86,6 @@ public sealed class PhotoThumbnailCacheAndQueueTests
         using var releaseBlocker = new ManualResetEventSlim(false);
         var executionOrder = new ConcurrentQueue<string>();
 
-        // Occupy the single worker so queued items accumulate deterministically.
         var blocker = queue.EnqueueAsync(
             _ =>
             {
@@ -182,7 +174,6 @@ public sealed class PhotoThumbnailCacheAndQueueTests
             CancellationToken.None,
             out _);
 
-        // Cancel scrolled-past item and promote prefetch item into latest generation 3.
         cancelledCts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => oldCancelled);
         promoteHandle.Promote(ThumbnailPriority.Visible, generation: 3, orderInBatch: 0);
@@ -227,7 +218,6 @@ public sealed class PhotoThumbnailCacheAndQueueTests
         }
         await Task.WhenAll(tasks);
 
-        // Also stress concurrent enqueue + cancel races with short-lived tokens.
         var raceTasks = new Task[256];
         for (var i = 0; i < raceTasks.Length; i++)
         {
@@ -257,8 +247,6 @@ public sealed class PhotoThumbnailCacheAndQueueTests
         }
         await Task.WhenAll(raceTasks);
 
-        // Drop Task references while liveCts remains alive & uncancelled:
-        // any leaked CancellationTokenRegistration on liveCts would root its work closure sentinel.
         Array.Clear(tasks);
         for (var attempt = 0; attempt < 3; attempt++)
         {
@@ -289,16 +277,13 @@ public sealed class PhotoThumbnailCacheAndQueueTests
         var activeBothOwner = new TrackingOwner();
         var inactiveBothOwner = new TrackingOwner();
 
-        // Untracked path returns false from SetOwnerActive(..., false) and IsOwnerRetained.
         Assert.False(cache.SetOwnerActive(@"C:\Photos\missing.arw", untrackedOwner, active: false));
         Assert.False(cache.IsOwnerRetained(@"C:\Photos\missing.arw", untrackedOwner));
 
-        // Node with only AdjustedImage (UneditedImage == null): InvalidateAdjusted removes 0-byte node and evicts inactive owner.
         cache.StoreAdjusted(idAdjustedOnly.Path, idAdjustedOnly, "rev-1", "adj-img", inactiveAdjOnlyOwner, active: false);
         Assert.True(cache.IsOwnerRetained(idAdjustedOnly.Path, inactiveAdjOnlyOwner));
         Assert.Equal(1, cache.Count);
 
-        // Node with both UneditedImage and AdjustedImage: InvalidateAdjusted keeps UneditedImage & active owner, but evicts inactive owner.
         cache.StoreUnedited(idBoth.Path, idBoth, "base-img", activeBothOwner, active: true);
         cache.StoreAdjusted(idBoth.Path, idBoth, "rev-1", "adj-both", inactiveBothOwner, active: false);
         Assert.True(cache.IsOwnerRetained(idBoth.Path, activeBothOwner));
@@ -315,7 +300,6 @@ public sealed class PhotoThumbnailCacheAndQueueTests
         Assert.Equal(1, inactiveBothOwner.EvictionCount);
         Assert.False(cache.IsOwnerRetained(idBoth.Path, inactiveBothOwner));
 
-        // Deactivating under memory pressure trims node and returns false so caller drops untracked bitmap immediately.
         pressure = true;
         Assert.False(cache.SetOwnerActive(idBoth.Path, activeBothOwner, active: false));
         Assert.Equal(0, cache.Count);
@@ -385,7 +369,6 @@ public sealed class SidebarThumbnailScrollingTests
             Parallel.For(0, photos.Length, i => states1[i] = store.ReadState(photos[i]));
             var firstBatchOpens = store.NativeStoreOpenCount - opensBefore;
 
-            // Index lookup + single edited entry read must not open SQLite once per unedited file.
             Assert.True(firstBatchOpens <= 2, $"Expected <= 2 native store opens for 48 concurrent reads, actual={firstBatchOpens}");
             Assert.True(EditedPhotoPreviewKey.IsEdited(states1[3]));
             Assert.All(Enumerable.Range(0, photos.Length).Where(i => i != 3), i => Assert.False(EditedPhotoPreviewKey.IsEdited(states1[i])));
@@ -394,7 +377,6 @@ public sealed class SidebarThumbnailScrollingTests
             Parallel.For(0, photos.Length, i => _ = store.ReadState(photos[i]));
             Assert.Equal(0, store.NativeStoreOpenCount - opensBeforeSecond);
 
-            // External process / second EditStore mutation immediately invalidates cached index.
             using (var externalStore = new EditStore(editsDir))
             {
                 var extAdj = new Adjustments();
@@ -439,7 +421,6 @@ public sealed class SidebarThumbnailScrollingTests
                 var initialVisible = window.VisibleThumbnails.ToArray();
                 Assert.True(initialVisible.Length >= 8);
 
-                // Wait for overscan prefetch beyond the visible viewport to complete as well.
                 WpfTestHost.PumpUntil(() =>
                     folder.Photos.Count(p => p.Thumbnail != null) > initialVisible.Length &&
                     LibraryEntry.ThumbnailQueueForTests.PendingCount == 0 &&
@@ -449,7 +430,6 @@ public sealed class SidebarThumbnailScrollingTests
                 var scroll = WpfTestHost.Descendants<ScrollViewer>(gallery).First();
                 Assert.True(scroll.ScrollableHeight > 800);
 
-                // Simulate pulling the scrollbar down and back up multiple times.
                 double[] offsets = [400, 900, 1500, 2200, scroll.ScrollableHeight, 1400, 600, 0];
                 foreach (var offset in offsets)
                 {
@@ -458,7 +438,6 @@ public sealed class SidebarThumbnailScrollingTests
                     window.RefreshVisibleThumbnails();
                 }
 
-                // Returning to Offset=0 must retain all previously loaded top-of-folder thumbnails immediately.
                 Assert.All(initialVisible, entry => Assert.NotNull(entry.Thumbnail));
 
                 window.Close();
@@ -530,22 +509,18 @@ public sealed class SidebarThumbnailScrollingTests
                 var gallery = (ListBox)window.FindName("SidebarGallery")!;
                 var scroll = WpfTestHost.Descendants<ScrollViewer>(gallery).First();
 
-                // 1) Render initial bright adjusted thumbnail (revA: Exposure +2.0) while P1 is visible at Offset=0.
                 var revA = new Adjustments();
                 revA.Set(Parameter.Exposure, 2.0);
                 store.Save(p1Path, revA.Capture(), null);
                 WpfTestHost.PumpUntil(() => p1.IsEdited && p1.PreviewNotice == null && p1.Thumbnail != null && AverageLuminance(p1.Thumbnail) > 170);
                 var revALuma = AverageLuminance(p1.Thumbnail!);
 
-                // 2) Scroll down a couple of rows so P1 leaves VisibleThumbnails but stays active in overscan behind-rows.
                 scroll.ScrollToVerticalOffset(260);
                 window.UpdateLayout();
                 window.RefreshVisibleThumbnails();
                 Assert.DoesNotContain(p1, window.VisibleThumbnails);
                 Assert.NotNull(p1.Thumbnail);
 
-                // 3) Edit P1 while in overscan (revB: Exposure -2.5), refresh at Prefetch priority ("预览待更新"),
-                //    then scroll back into Visible viewport (Offset=0) and verify upgrade to dark revB.
                 var revB = new Adjustments();
                 revB.Set(Parameter.Exposure, -2.5);
                 store.Save(p1Path, revB.Capture(), null);
@@ -564,8 +539,6 @@ public sealed class SidebarThumbnailScrollingTests
                     p1.PreviewNotice == null && p1.Thumbnail != null &&
                     AverageLuminance(p1.Thumbnail) < revALuma - 80);
 
-                // 4) Switch to FolderB, edit P2 in FolderA while FolderA is not browsed, then switch back to FolderA
-                //    and verify cross-folder dirty tracking refreshes P2 to IsEdited=true and dark revB.
                 _ = window.BrowseFolderForTests(folderBEntry);
                 WpfTestHost.PumpUntil(() =>
                     ReferenceEquals(window.BrowsedFolder, folderBEntry) && !window.ReadingFolder &&
@@ -582,7 +555,6 @@ public sealed class SidebarThumbnailScrollingTests
                     p2.IsEdited && p2.PreviewNotice == null && p2.Thumbnail != null &&
                     AverageLuminance(p2.Thumbnail) < 80);
 
-                // 5) Clearing cache while P1 is active and then deactivating drops untracked Thumbnail immediately.
                 LibraryEntry.SharedThumbnailCache.Clear();
                 p1.DeactivateThumbnail();
                 Assert.Null(p1.Thumbnail);

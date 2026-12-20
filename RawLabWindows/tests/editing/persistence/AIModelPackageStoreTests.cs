@@ -55,7 +55,6 @@ public sealed class AIModelPackageStoreTests : IDisposable
         Assert.Equal(135_375_107UL, mac.UnpackedBytes);
         Assert.Equal(39, mac.Entries.Count);
 
-        // Bundled copy next to the built app/test output also loads and validates cleanly
         var bundled = AIModelCatalog.BundledDescriptor(AIModelCatalog.WindowsX64Platform);
         Assert.NotNull(bundled);
         Assert.Equal(win.ArchiveSha256, bundled!.ArchiveSha256);
@@ -109,11 +108,9 @@ public sealed class AIModelPackageStoreTests : IDisposable
         Assert.Equal(Path.GetFullPath(installed), Path.GetFullPath(store.InstalledPackageDirectory()!));
         AssertNoStrayTempFiles(storage);
 
-        // Fresh store instance simulates restart and finds installed package without network
         var restarted = new AIModelPackageStore(storage, desc, allowLoopbackHttp: false);
         Assert.Equal(Path.GetFullPath(installed), Path.GetFullPath(restarted.InstalledPackageDirectory()!));
 
-        // Remove installed package
         restarted.RemoveInstalledPackages();
         Assert.Null(restarted.InstalledPackageDirectory());
         Assert.False(Directory.Exists(installed));
@@ -217,12 +214,10 @@ public sealed class AIModelPackageStoreTests : IDisposable
         Assert.Equal(new AIModelDirectorySource(AIModelDirectoryKind.Downloaded, Path.GetFullPath(downloadedDir)),
             store.ResolveModelDirectory(null, bundledDir));
 
-        // EditedPhotoPreviewKey uses the resolved AI model directory for manifest fingerprinting
         var aiSettings = new Adjustments { AIDenoiseEnabled = true }.Capture();
         var paths = EditedPhotoPreviewKey.ResourcePaths(aiSettings, null, aiModelDirectory: downloadedDir).ToArray();
         Assert.Contains(Path.Combine(downloadedDir, "manifest.json"), paths);
 
-        // Removing downloaded model falls back to bundled and causes reads on vanished dir to fail cleanly
         store.RemoveInstalledPackages();
         Assert.Equal(new AIModelDirectorySource(AIModelDirectoryKind.Bundled, Path.GetFullPath(bundledDir)),
             store.ResolveModelDirectory(null, bundledDir));
@@ -447,7 +442,6 @@ public sealed class AIModelPackageStoreTests : IDisposable
             }
             catch (UnauthorizedAccessException)
             {
-                // Without Developer Mode/admin, use a directory junction at a described directory path
                 var weightsDir = Path.Combine(reparse, "weights");
                 Directory.Delete(weightsDir, recursive: true);
                 var targetDir = Path.Combine(tempRoot, "junction-target-" + Guid.NewGuid().ToString("N"));
@@ -620,7 +614,6 @@ public sealed class AIModelPackageStoreTests : IDisposable
             else if (state.IsDownloadedInstalled) installedTcs.TrySetResult(state);
         };
 
-        // First attempt returns 503 -> Failed
         manager.StartDownload();
         var failedState = await failedTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await manager.ActiveCompletion.WaitAsync(TimeSpan.FromSeconds(10));
@@ -631,7 +624,6 @@ public sealed class AIModelPackageStoreTests : IDisposable
         Assert.Equal(0, Volatile.Read(ref changeCallbacks));
         AssertNoStrayTempFiles(storage);
 
-        // Retry after server recovers -> Installed
         server.SetMode(ServerMode.File(fixture.ArchivePath));
         manager.StartDownload();
         var installedState = await installedTcs.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -640,12 +632,10 @@ public sealed class AIModelPackageStoreTests : IDisposable
         Assert.Equal(2, server.RequestCount);
         Assert.Equal(1, Volatile.Read(ref changeCallbacks));
 
-        // Remove -> NotInstalled
         manager.RemoveDownloadedModel();
         Assert.Equal(AIModelPackageState.NotInstalled(desc.ArchiveBytes, desc.UnpackedBytes), manager.State);
         Assert.Equal(2, Volatile.Read(ref changeCallbacks));
 
-        // Non-AI runtime stays Unavailable
         var unsupported = new AIModelPackageManager(store, isRuntimeSupported: () => false);
         Assert.Equal(AIModelPackageStatus.Unavailable, unsupported.State.Status);
     }
@@ -664,7 +654,6 @@ public sealed class AIModelPackageStoreTests : IDisposable
             allowLoopbackHttp: true,
             diskSpaceMarginBytes: 1024);
 
-        // 1. Hardware unavailable from launch: manager reports Unavailable (download hidden) and direct StartDownload sends 0 requests.
         var hardwareAvailable = false;
         var manager = new AIModelPackageManager(
             store,
@@ -676,7 +665,6 @@ public sealed class AIModelPackageStoreTests : IDisposable
         Assert.Equal(AIModelPackageStatus.Unavailable, manager.State.Status);
         Assert.Equal(0, server.RequestCount);
 
-        // 2. Hardware flips from available (NotInstalled) to unavailable before click: direct StartDownload refuses with 0 requests and transitions to Unavailable.
         hardwareAvailable = true;
         manager.Refresh();
         Assert.Equal(AIModelPackageStatus.NotInstalled, manager.State.Status);
@@ -686,7 +674,6 @@ public sealed class AIModelPackageStoreTests : IDisposable
         Assert.Equal(AIModelPackageStatus.Unavailable, manager.State.Status);
         Assert.Equal(0, server.RequestCount);
 
-        // 3. Install while hardware is available, then lose GPU: installed models remain visible/removable; once removed, state returns to Unavailable and StartDownload still refuses.
         hardwareAvailable = true;
         manager.Refresh();
         var installedTcs = new TaskCompletionSource<AIModelPackageState>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -749,20 +736,16 @@ public sealed class AIModelPackageStoreTests : IDisposable
         var lockedFile = Path.Combine(installedDir!, lockedEntry.Path.Replace('/', Path.DirectorySeparatorChar));
         Assert.True(File.Exists(lockedFile));
 
-        // Hold one model file open without FileShare.Delete (matching a native reader such as std::ifstream).
         using (var readerHandle = new FileStream(lockedFile, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            // Direct store removal must fail without deleting any file in the package.
             var ex = Assert.Throws<AIModelPackageException>(() => store.RemoveInstalledPackages());
             Assert.Equal(AIModelPackageErrorCode.RemoveFailed, ex.Code);
 
-            // Manager removal must also leave the package intact and installed with the failure reported, never a download-retry state.
             manager.RemoveDownloadedModel();
             Assert.Equal(AIModelPackageStatus.Installed, manager.State.Status);
             Assert.True(manager.State.IsDownloadedInstalled);
             Assert.Equal(AIModelPackageErrorCode.RemoveFailed, manager.State.Error?.Code);
 
-            // Resolver still returns the intact installed directory and every catalog file still matches its hash.
             Assert.Equal(
                 new AIModelDirectorySource(AIModelDirectoryKind.Downloaded, installedDir!),
                 store.ResolveModelDirectory());
@@ -773,14 +756,12 @@ public sealed class AIModelPackageStoreTests : IDisposable
                 Assert.Equal(entry.Sha256, AIModelPackageStore.ComputeSha256Hex(path, CancellationToken.None));
             }
 
-            // Calling StartDownload in this state must not issue any download request.
             manager.StartDownload();
             await manager.ActiveCompletion.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.Equal(1, server.RequestCount);
             GC.KeepAlive(readerHandle);
         }
 
-        // Once the handle is released, removal succeeds completely with no leftovers.
         manager.RemoveDownloadedModel();
         Assert.Null(store.InstalledPackageDirectory());
         Assert.Equal(AIModelPackageState.NotInstalled(desc.ArchiveBytes, desc.UnpackedBytes), manager.State);
@@ -819,8 +800,6 @@ public sealed class AIModelPackageStoreTests : IDisposable
         var installedDir = store.InstalledPackageDirectory();
         Assert.NotNull(installedDir);
 
-        // Edited-photo thumbnails with AI denoise keep a watcher on the installed package directory for the whole session
-        // (PhotoPreviewResourceWatch). Removal renames that directory first, so the watcher must not make it fail.
         using var watch = new PhotoPreviewResourceWatch(() => { });
         watch.Watch(new[] { Path.Combine(installedDir!, "manifest.json") });
         Assert.True(watch.IsWatchingDirectory(Path.Combine(installedDir!, "manifest.json")));
@@ -1196,7 +1175,6 @@ public sealed class AIModelPackageStoreTests : IDisposable
                             var firstChunk = Math.Min(4096, Math.Max(1, body.Length / 4));
                             await stream.WriteAsync(body.AsMemory(0, firstChunk), shutdown.Token).ConfigureAwait(false);
                             await stream.FlushAsync(shutdown.Token).ConfigureAwait(false);
-                            // Wait without polling/sleep until client disconnects or server stops
                             var drain = new byte[1];
                             try { _ = await stream.ReadAsync(drain, shutdown.Token).ConfigureAwait(false); }
                             catch (Exception) { }

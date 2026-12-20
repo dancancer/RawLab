@@ -133,7 +133,6 @@ class BatchPipelineTest {
                 },
                 renderPrepared = { target, _, _ ->
                     if (target.id == "row-1") {
-                        // Flip cancel right as row-1 hits its Stage 2 Q12 commit point
                         cancelFlag.set(true)
                     }
                     "rend-${target.id}"

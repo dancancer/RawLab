@@ -51,7 +51,6 @@ internal static class ToneCurveChecks
             hdrV2Json["edits"]!["tone"]!["curve"]!["parametric"]!["highlights"]!.GetValue<double>() == 15 &&
             hdrV2Json["edits"]!["color_grading"]!["blending"]!.GetValue<double>() == 75,
             "HDR v9 curve v2 canonical JSON");
-        // 已发布的 v9 只放开端点 y；端点 x 内移升到处理版本 10 / 文档 schema 19。
         var hdrFreeX = new HDRSettings().WithTone(new HDRToneSettings {
             Curve = new ToneCurveSettings(channels: new ToneCurveChannels(new(), new(ToneCurveMode.Custom, [new(0.1, 0), new(0.9, 1)]), new()))
         });
@@ -136,7 +135,6 @@ internal static class ToneCurveChecks
         Check(hdrPayload.Source.HdrProcessingVersion == 8 &&
             AdjustmentTransfer.Prepare(AdjustmentPayload.Parse(hdrPayload.ToJson()), Edit(hdrTarget), context).Settings.HDR!.ToneSettings.Curve == channels,
             "HDR v8 channel transfer preserves independent curves");
-        // v10 只放开曲线端点 x；各作用域的捕获、解析与应用都必须接受它，不能因版本映射缺项抛异常。
         foreach (var scope in new[] { AdjustmentScope.All, AdjustmentScope.Modified, AdjustmentScope.Custom([F.Curve]) }) {
             var freeXPayload = AdjustmentTransfer.Capture(scope, Edit(new Adjustments { HDR = hdrFreeX }), context);
             Check(freeXPayload.Source.HdrProcessingVersion == 10 &&
@@ -233,7 +231,6 @@ internal static class ToneCurveChecks
                 {
                     if (!captured) return;
                     captured = false;
-                    // Reproduce WPF's synchronous LostMouseCaptureEvent dispatch inside ReleaseMouseCapture().
                     lostCaptureEvents++;
                     canvas.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0)
                     {
@@ -253,14 +250,12 @@ internal static class ToneCurveChecks
                 {
                     current = next;
                     if (!interactive) commits++;
-                    // Mirror ToneCurvePanel.Change -> Refresh re-entering canvas.Refresh on every update.
                     canvas.Refresh(current, "photo-1", selected, ToneCurveChannel.Rgb, nextShowSplitMarkers: false);
                 };
 
                 static Point Pt(double nx, double ny) => new(12 + nx * 200.0, 12 + (1.0 - ny) * 140.0);
                 canvas.Refresh(current, "photo-1", 0, ToneCurveChannel.Rgb, nextShowSplitMarkers: false);
 
-                // 1. Accidental double-click on empty curve space inserts on Click 1 and must NOT delete on Click 2.
                 Check(canvas.HandleLeftButtonDown(Pt(0.5, 0.55), clickCount: 1, nowMsOverride: 1000), "Click 1 on empty curve space starts insertion");
                 Check(canvas.HandleLeftButtonUp(Pt(0.5, 0.55)), "Click 1 release succeeds");
                 Check(current.Points.Count == 3 && commits == 1 && lostCaptureEvents == 1, "Click 1 inserts one interior point and fires LostMouseCapture");
@@ -268,7 +263,6 @@ internal static class ToneCurveChecks
                 Check(canvas.HandleLeftButtonUp(Pt(0.5, 0.55)), "Click 2 release succeeds");
                 Check(current.Points.Count == 3, "Newly inserted point survives accidental double-click on empty curve space");
 
-                // 2. Double-clicking an existing interior point deletes it even after ReleaseMouseCapture raises LostMouseCapture.
                 var lostBefore = lostCaptureEvents;
                 Check(canvas.HandleLeftButtonDown(Pt(0.5, 0.55), clickCount: 1, nowMsOverride: 2000), "Click 1 on existing interior point starts selection");
                 Check(canvas.HandleLeftButtonUp(Pt(0.5, 0.55)), "Click 1 release on existing interior point succeeds");
@@ -276,7 +270,6 @@ internal static class ToneCurveChecks
                 Check(canvas.HandleLeftButtonDown(Pt(0.5, 0.55), clickCount: 2, nowMsOverride: 2120), "Click 2 within double-click window deletes interior point");
                 Check(current.Points.Count == 2 && commits == 2, "Windows double-click deletes existing interior point cleanly");
 
-                // 3. Slight sub-threshold jitter during Click 1 (which triggers Changed + Refresh on release) still arms double-click delete.
                 current = ToneCurveSettings.Identity.Inserting(0.5, 0.55);
                 canvas.Refresh(current, "photo-1", 1, ToneCurveChannel.Rgb, nextShowSplitMarkers: false);
                 Check(canvas.HandleLeftButtonDown(Pt(0.5, 0.55), clickCount: 1, nowMsOverride: 3000), "Jitter Click 1 down");
@@ -286,7 +279,6 @@ internal static class ToneCurveChecks
                 Check(canvas.HandleLeftButtonDown(Pt(0.505, 0.555), clickCount: 2, nowMsOverride: 3150), "Jitter Click 2 deletes nudged interior point");
                 Check(current.Points.Count == 2 && commits == 4, "Double-click delete survives sub-threshold jitter and Refresh");
 
-                // 4. Significant drag (> 0.02) disarms quick-reclick deletion; involuntary mid-drag LostMouseCapture cancels and rolls back.
                 current = ToneCurveSettings.Identity.Inserting(0.4, 0.4);
                 canvas.Refresh(current, "photo-1", 1, ToneCurveChannel.Rgb, nextShowSplitMarkers: false);
                 Check(canvas.HandleLeftButtonDown(Pt(0.4, 0.4), clickCount: 1, nowMsOverride: 4000), "Drag Click 1 down");
@@ -309,7 +301,6 @@ internal static class ToneCurveChecks
                 Check(gestureCancelledCount == 1 && current.Points.Count == 3 && Math.Abs(current.Points[1].Y - 0.65) < 1e-12,
                     "Involuntary mid-drag LostMouseCapture cancels gesture and restores pre-drag curve");
 
-                // 5. Drag-out-of-bounds previews removal, dragging back inside restores, releasing outside commits removal.
                 Check(canvas.HandleLeftButtonDown(Pt(0.4, 0.65), clickCount: 1, nowMsOverride: 6000), "Drag-out down");
                 Check(canvas.HandlePointerMove(Pt(0.4, -0.20)), "Drag outside bottom margin");
                 Check(current.Points.Count == 2, "Dragging interior point outside bounds previews removal");
@@ -320,7 +311,6 @@ internal static class ToneCurveChecks
                 Check(canvas.HandleLeftButtonUp(Pt(1.20, 0.60)), "Release outside bounds");
                 Check(current.Points.Count == 2, "Releasing outside bounds commits interior point deletion");
 
-                // 6. Right-click deletes interior points; endpoints and Parametric view ignore point deletion/editing.
                 current = ToneCurveSettings.Identity.Inserting(0.3, 0.35);
                 canvas.Refresh(current, "photo-1", 1, ToneCurveChannel.Rgb, nextShowSplitMarkers: false);
                 Check(canvas.HandleRightButtonDown(Pt(0.3, 0.35)) && current.Points.Count == 2, "Right-clicking interior point deletes it immediately");

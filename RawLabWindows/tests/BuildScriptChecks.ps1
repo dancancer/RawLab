@@ -60,14 +60,12 @@ $buildCommands=@($ast.FindAll({param($node)
 if($buildCommands.Count -ne 1){throw "Expected one executable managed-test build command; parsed $($buildCommands.Count) with code page $([Text.Encoding]::Default.CodePage)."}
 if(@([IO.File]::ReadAllBytes($BuildScript) | Where-Object {$_ -gt 127}).Count -gt 0){throw 'Keep build.ps1 ASCII-safe for Windows PowerShell 5.1 ANSI decoding.'}
 Write-Output 'PASS Windows PowerShell parses the managed-test build before output discovery.'
-# The 8 GB GPU memory gate (#909) runs under Windows PowerShell 5.1 on the release test host, like the smoke script.
 $gateTokens=$null; $gateErrors=$null
 $gateAst=[Management.Automation.Language.Parser]::ParseFile($GateScript,[ref]$gateTokens,[ref]$gateErrors)
 if($gateErrors.Count -gt 0){throw "gate-windows-vram.ps1 parsing failed: $gateErrors"}
 Assert-WindowsPowerShell51Parse $GateScript 'gate-windows-vram.ps1'
 if(@([IO.File]::ReadAllBytes($GateScript) | Where-Object {$_ -gt 127}).Count -gt 0){throw 'Keep gate-windows-vram.ps1 ASCII-safe for Windows PowerShell 5.1.'}
 Write-Output 'PASS gate-windows-vram.ps1 parses under Windows PowerShell 5.1 and stays ASCII-safe.'
-# Parse smoke-windows-gpu.ps1 and BuildScriptChecks.ps1 under Windows PowerShell 5.1 as well (#937).
 $smokeTokens=$null; $smokeErrors=$null
 $smokeAst=[Management.Automation.Language.Parser]::ParseFile($SmokeScript,[ref]$smokeTokens,[ref]$smokeErrors)
 if($smokeErrors.Count -gt 0){throw "smoke-windows-gpu.ps1 parsing failed: $smokeErrors"}
@@ -123,7 +121,6 @@ try {
     Remove-Item -LiteralPath $etProbeDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 Write-Output 'PASS smoke-windows-gpu.ps1, BuildScriptChecks.ps1, and build-exiftool.ps1 parse under Windows PowerShell 5.1 and stay ASCII-safe.'
-# The release package carries the pinned RUM SDK: build.ps1 and the project must pin the same archive.
 $pins=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$rumSdkSha256'},$true))
 $projectPin=([xml](Get-Content -LiteralPath $RumTargets -Raw)).Project.PropertyGroup.RawLabRumSdkZipSha256 | Where-Object { $_ } | Select-Object -First 1
 if($pins.Count -ne 1 -or $pins[0].Right.Extent.Text.Trim("'") -ne $projectPin){throw "build.ps1 and RumSdk.targets must pin the same RUM SDK archive SHA-256."}
@@ -131,7 +128,6 @@ $publish=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.
 if($publish.Count -ne 1 -or !$publish[0].Right.Extent.Text.Contains('$rumProperty')){throw 'The release publish must pass the RUM SDK property.'}
 Write-Output 'PASS build.ps1 publishes with the RUM SDK archive pinned by RumSdk.targets.'
 
-# Verify AI runtime decoupling and unbundled release checks in build.ps1 and smoke-windows-gpu.ps1.
 $params=@($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
 if('AIDenoise' -notin $params){throw 'build.ps1 must expose -AIDenoise to compile the AI runtime without a model directory.'}
 $buildText=Get-Content -LiteralPath $BuildScript -Raw
@@ -149,7 +145,6 @@ if($vpkCall.Count -ne 1 -or $assertCall[0].Extent.StartOffset -ge $vpkCall[0].Ex
 if($analogAssertCall[0].Extent.StartOffset -ge $vpkCall[0].Extent.StartOffset){throw 'Assert-ReleaseAnalogOutput must run before vpk.exe packs the release output.'}
 Write-Output 'PASS build.ps1 checks the Analog release output before packing.'
 
-# Execute the actual Assert-ReleaseAIOutput and Analog implementations against temporary directories.
 . ([scriptblock]::Create($assertFn[0].Extent.Text))
 . ([scriptblock]::Create($analogAssertFn[0].Extent.Text))
 function Assert-Throws([scriptblock]$Action, [string]$Expected, [string]$Failure) {
@@ -203,7 +198,6 @@ try {
     Assert-Throws { Assert-ReleaseAnalogOutput $engineDir } 'rawlab_analog.dll' 'Assert-ReleaseAnalogOutput failed to reject rawlab_analog.dll in a release directory.'
     Write-Output 'PASS build.ps1 enforces A6 AnalogAssets v4/v3 and rejects film_pack_v3.rfilm and rawlab_analog.dll in release output.'
 
-    # Verify smoke-windows-gpu.ps1 (external -ModelDir, rejects bundled AI\DualDn).
     $smokeParams=@($smokeAst.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
     if('ModelDir' -notin $smokeParams){throw 'smoke-windows-gpu.ps1 must accept an external -ModelDir parameter.'}
     $smokeText=Get-Content -LiteralPath $SmokeScript -Raw
@@ -227,7 +221,6 @@ try {
     }
 
     $smokeWork=Join-Path $tempRoot 'smoke-work-1'
-    # Pass trailing backslash on -ModelDir to exercise Tab-completed directory paths.
     $r1=Invoke-SmokeProbe @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$SmokeScript,
         '-PackageZip',$badZip,'-DualDnProbe',$stubFile,'-ModelDir',($extModel + '\'),'-ProbeRaw',$stubFile,'-CliRaw',$stubFile,'-WorkRoot',$smokeWork)
     $flat1=$r1.Output -replace '\r?\n',''
@@ -253,7 +246,6 @@ try {
     if(Test-Path -LiteralPath $smokeWork2){throw "smoke-windows-gpu.ps1 leaked WorkRoot: $smokeWork2"}
     Write-Output 'PASS smoke-windows-gpu.ps1 rejects bundled AI\DualDn and missing ai-model-catalog.json.'
 
-    # Verify default RAWLAB_APPDATA_ROOT isolation, shader-cache cleanup, caller override, and env restoration.
     $validPkgDir=Join-Path $tempRoot 'pkg-valid-layout'
     New-Item -ItemType Directory -Force (Join-Path $validPkgDir 'ExifTool') | Out-Null
     foreach($f in @('RawLab.exe','sony2fuji.dll','sony2fuji.exe','onnxruntime.dll','DirectML.dll','ai-model-catalog.json','ExifTool/ExifTool.exe')) {
@@ -358,7 +350,6 @@ $afterTag=$(if($null -eq $after){'<null>'}else{'[' + $after + ']'})
     if(Test-Path -LiteralPath $smokeWork5){throw "smoke-windows-gpu.ps1 leaked WorkRoot (explicit env): $smokeWork5"}
     Write-Output 'PASS smoke-windows-gpu.ps1 isolates unset/blank RAWLAB_APPDATA_ROOT, restores env in finally, and preserves explicit overrides.'
 
-    # Verify PS 5.1 parse check rejects PS 7-only syntax (? :, ??, &&) even when hosted CI runs under pwsh 7 (#937).
     $ps7Probes = @(
         @{ name = 'ternary'; code = '$v = $true ? 1 : 2' }
         @{ name = 'null-coalesce'; code = '$v = $null ?? 3' }
@@ -378,7 +369,6 @@ $afterTag=$(if($null -eq $after){'<null>'}else{'[' + $after + ']'})
     }
     Write-Output 'PASS Windows PowerShell 5.1 parser check rejects PS 7-only syntax (? :, ??, &&).'
 
-    # Verify gate-windows-vram.ps1 header .DESCRIPTION pass criteria (#937 item 5).
     $gateText = Get-Content -LiteralPath $GateScript -Raw
     $descMatch = [regex]::Match($gateText, '(?s)\.DESCRIPTION\b(.*?)#>')
     if(!$descMatch.Success){throw 'gate-windows-vram.ps1 is missing a .DESCRIPTION comment block.'}
@@ -395,7 +385,6 @@ $afterTag=$(if($null -eq $after){'<null>'}else{'[' + $after + ']'})
     }
     Write-Output 'PASS gate-windows-vram.ps1 .DESCRIPTION documents exit code 0, peak VRAM > 0, Auto gating, and #928 budget rules.'
 
-    # Unit-test gate-windows-vram.ps1 resident-budget and #928 known-issue helpers directly (#937 item 2).
     $knownAssign = @($gateAst.FindAll({param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$script:knownIssues'}, $true))
     if($knownAssign.Count -ne 1){throw 'gate-windows-vram.ps1 must define $script:knownIssues once.'}
     . ([scriptblock]::Create($knownAssign[0].Extent.Text))
@@ -426,7 +415,6 @@ $afterTag=$(if($null -eq $after){'<null>'}else{'[' + $after + ']'})
     if($null -eq $refB -or $refB.run_index -ne 3 -or $refB.raw_path -ne 'C:\b\same.raw'){throw 'Find-AutoReference must pair duplicate-basename inputs by pair_id and full path.'}
     Write-Output 'PASS gate-windows-vram.ps1 known-issue and pairing helpers enforce budget and full-path rules.'
 
-    # End-to-end Windows PowerShell 5.1 tests of gate-windows-vram.ps1 (#937 items 2, 3, 4).
     $gateStubSrc = Join-Path $tempRoot 'GateHostStub.cs'
     $gateStubExe = Join-Path $tempRoot 'GateHostStub.exe'
     [IO.File]::WriteAllText($gateStubSrc, @'
@@ -624,7 +612,6 @@ Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition ([IO.File]::ReadAl
         [pscustomobject]@{ Code = $res.Code; Output = $res.Output; Json = $parsed }
     }
 
-    # Item 2: K-1 regression is NOT labelled #928; G9M2 > 512 MiB IS labelled #928; unknown pixels fail closed.
     $sKnown = Invoke-GateScenario 'known' 'known-issue' "$k1Raw;$g9m2Raw" 'mask;mask-auto'
     if($sKnown.Code -eq 0 -or $null -eq $sKnown.Json){throw "known-issue scenario must fail with results.json (exit=$($sKnown.Code)): $($sKnown.Output)"}
     $k1Mask = @($sKnown.Json.runs | Where-Object { $_.flow -eq 'mask' -and $_.raw -eq 'k1.raw' })
@@ -646,7 +633,6 @@ Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition ([IO.File]::ReadAl
     $aloneMask = @($sKnownAlone.Json.runs)
     if($aloneMask.Count -ne 1 -or $aloneMask[0].known_issue -ne ''){throw "Mask failure without known frame dimensions must not be labelled #928 (got: '$($aloneMask[0].known_issue)')."}
 
-    # Item 3 + G5: Auto rows pass on T0/T1/T2 when exit=0 and output matches reference; fail on silent T3 CPU fallback, not_planned, non-zero exit, ok=false, pixel mismatch, size mismatch, or ref failure.
     $sAutoPass = Invoke-GateScenario 'auto-pass' 'auto-pass' $k1Raw 'mask-auto;heal-auto;photo-auto'
     if($sAutoPass.Code -ne 0 -or $null -eq $sAutoPass.Json){throw "auto-pass scenario must pass on T2 GPU tier (exit=$($sAutoPass.Code)): $($sAutoPass.Output)"}
     $autoSims = @($sAutoPass.Json.runs | Where-Object { $_.label -eq 'sim' })
@@ -673,7 +659,6 @@ Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition ([IO.File]::ReadAl
         }
     }
 
-    # Narrowed -ExpectedTiers applies only to simulated runs so un-switched T0 ref runs still pass.
     $sNarrowPass = Invoke-GateScenario 'auto-narrow-t2' 'auto-pass' $k1Raw 'mask-auto;photo-auto' 'T2'
     if($sNarrowPass.Code -ne 0 -or $null -eq $sNarrowPass.Json){
         throw "Narrowed -ExpectedTiers T2 on *-auto must pass when sim=T2 and ref=T0 (exit=$($sNarrowPass.Code)): $($sNarrowPass.Output)"
@@ -688,7 +673,6 @@ Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition ([IO.File]::ReadAl
         throw "Narrowed -ExpectedTiers T1 must fail sim (T2) without failing ref (T0)."
     }
 
-    # Item 4: Two inputs sharing a basename pair against their own full-path reference, not each other.
     $sPairOk = Invoke-GateScenario 'pair-ok' 'pair-same-name-match' "$sameA;$sameB" 'mask-auto'
     if($sPairOk.Code -ne 0 -or $null -eq $sPairOk.Json){throw "pair-same-name-match must pass when each input matches its own reference (exit=$($sPairOk.Code)): $($sPairOk.Output)"}
     $pairSims = @($sPairOk.Json.runs | Where-Object { $_.label -eq 'sim' })

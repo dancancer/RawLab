@@ -18,7 +18,6 @@ internal static class AboutChecks
 
     internal static void Run(Action<bool, string> check)
     {
-        // Startup can recover an existing batch and clean its temporary exports. Use a clean test account.
         if (File.Exists(Path.Combine(BatchJournal.DefaultDirectory, "job.json")))
             throw new InvalidOperationException("Run --about with no saved batch job; existing batch data must remain untouched.");
 
@@ -75,8 +74,6 @@ internal static class AboutChecks
                 CheckAbout(about, version, language, label, check);
             }
 
-            // Verify "打开设置…" closes slim AboutWindow and opens categorized SettingsWindow,
-            // then verify SettingsWindow across all 6 languages including RUM privacy paragraphs.
             var openedSettingsAndVerified = false;
             Exception? modalError = null;
             Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>

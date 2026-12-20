@@ -68,7 +68,6 @@ class EditorAdjustmentHistoryTest {
                 val switching = writer.submit { history.acceptSource(photoB, recordB) }
                 assertTrue(enteredValidatorB.await(5, TimeUnit.SECONDS))
 
-                // Single snapshot read while photoB's validator is still being constructed must see photoA intact.
                 val midSwitch = history.snapshot()
                 assertEquals(recordA, midSwitch.loaded)
                 assertTrue(midSwitch.interacting)
@@ -111,8 +110,6 @@ class EditorAdjustmentHistoryTest {
                 return@EditorAdjustmentHistory { observedStamp.set(captured) }
             }
 
-            // 1. A snapshot read once keeps loaded, interacting, and committedValidation consistent even after
-            // the live history advances to new settings and enters an active slider interaction on the same photo.
             history.acceptSource(photo, PhotoEditState(photo.identity, step1))
             val snap1 = history.snapshot()
             assertEquals(step1, requireNotNull(snap1.loaded).settings)
@@ -127,8 +124,6 @@ class EditorAdjustmentHistoryTest {
             snap1.committedValidation(photo, step1).invoke()
             assertEquals("v1", observedStamp.get())
 
-            // 2. Deterministic cross-thread handoff: reader captures snapshot once, writer replaces same photo
-            // with step3, and reader validates its captured snapshot without throwing or observing v3's validator.
             assertTrue(history.finish(photo, revision = 2L))
             val readerCaptured = CountDownLatch(1)
             val writerUpdated = CountDownLatch(1)
@@ -140,7 +135,6 @@ class EditorAdjustmentHistoryTest {
                     check(writerUpdated.await(5, TimeUnit.SECONDS))
                     val settings = requireNotNull(snap2.loaded?.settings)
                     val localObserved = AtomicReference<String?>()
-                    // Synchronize observedStamp read around invocation on this thread.
                     observedStamp.set(null)
                     snap2.committedValidation(photo, settings).invoke()
                     localObserved.set(observedStamp.get())
@@ -205,7 +199,6 @@ class EditorAdjustmentHistoryTest {
                 { lastValidatedIdentity.set(photo.identity) }
             }
 
-            // 1. Switching from photoA to photoB while photoA's commit is finishing on the background queue.
             val recordA = PhotoEditState(photoA.identity, null)
             val recordB = PhotoEditState(photoBOld.identity, initialB)
             assertEquals(EditSaveState.SAVED, store.save(photoBOld.identity, initialB).state)
@@ -230,8 +223,6 @@ class EditorAdjustmentHistoryTest {
                 assertEquals(PhotoEditState(photoBOld.identity, updatedB), history.snapshot().loaded)
                 assertEquals(1, history.session!!.transactions.size)
 
-                // 2. Same-photo ABA re-import while staleCommitB (1.25f) is finishing:
-                // staleCommitB must neither overwrite Snapshot nor pollute AdjustmentTransferSession.
                 enteredWrite.set(CountDownLatch(1))
                 releaseWrite.set(CountDownLatch(1))
                 val staleTargetSettings = EditSettings(exposure = 1.25f)
@@ -261,7 +252,6 @@ class EditorAdjustmentHistoryTest {
                 assertEquals(1, session.transactions.size)
                 history.snapshot().validateCommitted(photoBReimported, reimportedSettings)
 
-                // Subsequent commit of 1.25f on the re-imported snapshot must NOT be skipped as UNCHANGED.
                 assertEquals(reimportedRecord, EditStore(File(root, "edits")).save(photoBReimported.identity, reimportedSettings))
                 val writesBeforeFreshCommit = writeCount.get()
                 assertEquals(EditSaveState.SAVED, history.commit(photoBReimported, staleTargetSettings).state)
@@ -269,7 +259,6 @@ class EditorAdjustmentHistoryTest {
                 assertEquals(staleTargetSettings, store.load(photoBReimported.identity))
                 assertEquals(2, session.transactions.size)
 
-                // Undo uses the re-imported source validator rather than staleCommitB's invalidated validator.
                 val undoOutcome = session.undoPhoto(photoBReimported.identity).single()
                 assertEquals(AdjustmentStatus.APPLIED, undoOutcome.status)
                 assertEquals(reimportedSettings, store.load(photoBReimported.identity))
@@ -309,7 +298,6 @@ class EditorAdjustmentHistoryTest {
             val draggedB = EditSettings(exposure = -.1f)
             val worker = Executors.newSingleThreadExecutor()
             try {
-                // 1. Same photo: concurrent slider begin on photoA is preserved while loaded advances.
                 pauseWrite.set(true)
                 val firstSave = worker.submit(Callable { history.commit(photoA, committedA1) })
                 assertTrue(enteredWrite.get().await(5, TimeUnit.SECONDS))
@@ -326,8 +314,6 @@ class EditorAdjustmentHistoryTest {
                 assertEquals(committedA1, history.cancel(photoA, revision = 3L))
                 assertFalse(history.snapshot().interacting)
 
-                // 2. Switched photo: photoA's late commit finishing during photoB's active drag must not tear
-                // photoB's loaded identity away from photoB's interaction and break photoB's release commit.
                 val recordB = PhotoEditState(photoB.identity, initialB)
                 assertEquals(EditSaveState.SAVED, store.save(photoB.identity, initialB).state)
 
@@ -406,7 +392,6 @@ class EditorAdjustmentHistoryTest {
                 val stalled = worker.submit { history.acceptSource(stalePhotoCopy, staleRecord) }
                 assertTrue(enteredStaleValidate.await(5, TimeUnit.SECONDS))
 
-                // Newer acceptSource starts and finishes while the earlier call is still inside validateSource.
                 history.acceptSource(freshPhotoCopy, freshRecord)
                 releaseStaleValidate.countDown()
                 stalled.get(5, TimeUnit.SECONDS)
@@ -416,7 +401,6 @@ class EditorAdjustmentHistoryTest {
                 snap.validateCommitted(freshPhotoCopy, committed)
                 assertEquals(1, freshEditorChecks.get())
 
-                // Session's sourceValidators must also retain freshPhotoCopy rather than stalePhotoCopy.
                 val undone = history.session!!.undoPhoto(freshPhotoCopy.identity).single()
                 assertEquals(AdjustmentStatus.APPLIED, undone.status)
                 assertTrue(freshHistoryChecks.get() > 0)
@@ -490,7 +474,6 @@ class EditorAdjustmentHistoryTest {
             val lastValidated = AtomicReference<PhotoIdentity?>()
             val history = EditorAdjustmentHistory(store) { photo -> { lastValidated.set(photo.identity) } }
 
-            // 1. Uninitialized snapshot and null-loaded baseline must reject acceptSaved so validator is never null.
             val preSaved = PhotoEditState(photoA.identity, firstA)
             history.session!!.adoptProcessingMigration(preSaved)
             assertTrue(history.session!!.isCurrentSave(preSaved))
@@ -503,7 +486,6 @@ class EditorAdjustmentHistoryTest {
             assertFalse(history.acceptSaved(photoA, preSaved, unloadedToken))
             assertNull(history.snapshot().loaded)
 
-            // 2. Superseded session save and active slider interaction must reject acceptSaved.
             history.acceptSource(photoA, PhotoEditState(photoA.identity, null))
             val tokenA1 = history.snapshot().sourceToken
             assertEquals(EditSaveState.SAVED, history.commit(photoA, firstA).state)
@@ -517,8 +499,6 @@ class EditorAdjustmentHistoryTest {
             assertTrue(history.finish(photoA, revision = 1L))
             assertTrue(history.acceptSaved(photoA, PhotoEditState(photoA.identity, secondA), tokenA1))
 
-            // 3. Same-photo ABA re-open: even when session.isCurrentSave(migratedA) is true, a late acceptSaved
-            // carrying the pre-reopen tokenA1 must not overwrite the newly accepted tokenA2 snapshot.
             val reimportedA = PhotoEditState(photoA.identity, null)
             history.acceptSource(photoA, reimportedA)
             val tokenA2 = history.snapshot().sourceToken
@@ -532,7 +512,6 @@ class EditorAdjustmentHistoryTest {
             assertTrue(history.acceptSaved(photoA, migratedA, tokenA2))
             assertEquals(migratedA, history.snapshot().loaded)
 
-            // 4. After switching to photoB, a delayed acceptSaved for photoA must not clobber photoB.
             val recordB = PhotoEditState(photoB.identity, settingsB)
             history.acceptSource(photoB, recordB)
             assertFalse(history.acceptSaved(photoA, migratedA, tokenA2))
@@ -560,17 +539,14 @@ class EditorAdjustmentHistoryTest {
             assertEquals(EditSaveState.SAVED, history.begin(photoA, settingsA, revision = 1L).state)
             assertTrue(history.snapshot().interacting)
 
-            // Continuing active drag on the exact same photo/path/revision keeps SAVED and original 'before' settings.
             val continued = history.begin(photoA, settingsA.copy(exposure = .6f), revision = 1L)
             assertEquals(EditSaveState.SAVED, continued.state)
             assertEquals(settingsA, history.snapshot().interaction?.before)
 
-            // Switching to photoB before acceptSource completes must NOT return fake SAVED.
             val switchedResult = history.begin(photoB, settingsB, revision = 2L)
             assertEquals(EditSaveState.FAILED, switchedResult.state)
             assertTrue(switchedResult.error is PhotoChangedException)
 
-            // Different file path or different source revision for the same identity must also fail instead of returning SAVED.
             val movedPathResult = history.begin(photoACopy, settingsA, revision = 1L)
             assertEquals(EditSaveState.FAILED, movedPathResult.state)
             assertTrue(movedPathResult.error is PhotoChangedException)
@@ -579,7 +555,6 @@ class EditorAdjustmentHistoryTest {
             assertEquals(EditSaveState.FAILED, newRevisionResult.state)
             assertTrue(newRevisionResult.error is PhotoChangedException)
 
-            // Original interaction on photoA remains intact until explicitly finished or replaced by acceptSource.
             assertEquals(photoA.identity, history.snapshot().interaction?.identity)
             assertTrue(history.finish(photoA, revision = 1L))
             assertFalse(history.snapshot().interacting)

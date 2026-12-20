@@ -55,10 +55,7 @@ fun ComposeContentTestRule.setChineseContent(content: @Composable () -> Unit) {
     }
 }
 
-// 语言门统一语义（TB320FC/SDK35 实测）：系统对 LocaleManager 写入的重建时机随 OEM 而异，
-// 身份比较又接不住 ComposeTimeoutException；唯一稳定的可观察量是当前 Activity 的
-// resources locale 跟随所选语言（重建与否由 helper 兜底）。
-// 等待超时后强制重建再等一次；仍不跟随则抛错并带上 actual/sdk 便于定性。
+// 语言门统一语义（TB320FC/SDK35 实测）：系统对 LocaleManager 写入的重建时机随 OEM 而异。
 fun AndroidComposeTestRule<out TestRule, out ComponentActivity>.waitForActivityLocale(language: String, timeoutMs: Long = 15_000) {
     val wanted = Locale.forLanguageTag(language).language
     fun follows(): Boolean = runCatching {

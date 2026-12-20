@@ -57,7 +57,6 @@ internal static class FirstPreviewChecks
                     var actual=Means(preview.Image!);
                     var error=expected.Zip(actual,(a,b)=>Math.Abs(a-b)).Max();
                     Console.WriteLine($"First preview color error {error:F4}: {Path.GetFileName(path)} @{edge}");
-                    // Fant 缩放有舍入误差，但不能改变整幅照片的通道颜色。
                     check(error<=1.5,"Thumbnail/first-frame colors match the full render: "+Path.GetFileName(path)+" @"+edge);
                 }
             }

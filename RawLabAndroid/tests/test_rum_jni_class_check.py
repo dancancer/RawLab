@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Exercise the release DEX JNI verifier for both RawLab and Aliyun RUM classes."""
 
 from __future__ import annotations
 

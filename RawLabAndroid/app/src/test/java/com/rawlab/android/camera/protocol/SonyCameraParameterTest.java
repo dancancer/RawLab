@@ -107,8 +107,7 @@ public class SonyCameraParameterTest {
         }
     }
 
-    @Test public void remoteTouchFocusRoutesPrimaryCancelRetryAndSpotFallback() throws Exception {
-        // 1. Primary 0xD2E4 + real a7C II S1 (0xD2C1) confirmation when 0xD284 == 1
+    @Test public void remoteTouchFocusLocksWithHalfPressAndReleasesShutter() throws Exception {
         try(FocusResponder responder=new FocusResponder(
                 new int[]{0xd2c1,0xd2c2,0xd2e4,0xd2e5,0xd2dc},
                 Arrays.asList(
@@ -133,8 +132,9 @@ public class SonyCameraParameterTest {
             assertTrue(session.canCancelTouchFocus(result.properties));
             session.close();responder.check();
         }
+    }
 
-        // 1b. Low-contrast failure (0xD213=3) releases S1 cleanly and returns focusLocked=false
+    @Test public void remoteTouchFocusReturnsUnlockedWhenHalfPressFailsToLock() throws Exception {
         try(FocusResponder responder=new FocusResponder(
                 new int[]{0xd2c1,0xd2c2,0xd2e4,0xd2e5},
                 Arrays.asList(
@@ -154,8 +154,9 @@ public class SonyCameraParameterTest {
             assertArrayEquals(new long[]{0xd2c1L,1L},responder.recorded9207.get(2));
             session.close();responder.check();
         }
+    }
 
-        // 1c. Aligned 0x2019 rejection on follow-up 0xD2C1 keeps session open with focusLocked=false
+    @Test public void remoteTouchFocusReturnsUnlockedAndPreservesSessionWhenHalfPressRejected() throws Exception {
         try(FocusResponder responder=new FocusResponder(
                 new int[]{0xd2c1,0xd2c2,0xd2e4},
                 Arrays.asList(
@@ -172,8 +173,9 @@ public class SonyCameraParameterTest {
             assertTrue(session.isOpen());
             session.close();responder.check();
         }
+    }
 
-        // 2. Cancel-then-retry when 0xD284 == 0 and 0xD285 == 1
+    @Test public void remoteTouchFocusCancelsActiveTouchFocusBeforeSendingNewPoint() throws Exception {
         try(FocusResponder responder=new FocusResponder(
                 new int[]{0xd2c1,0xd2c2,0xd2e4,0xd2e5},
                 Arrays.asList(
@@ -197,8 +199,9 @@ public class SonyCameraParameterTest {
             assertArrayEquals(new long[]{0xd2c1L,1L},responder.recorded9207.get(4));
             session.close();responder.check();
         }
+    }
 
-        // 3. Fallback 0xD2DC in Spot M (0x0102)
+    @Test public void remoteTouchFocusFallsBackToSpotCoordinatesWhenPrimaryControlAbsent() throws Exception {
         try(FocusResponder responder=new FocusResponder(
                 new int[]{0xd2c1,0xd2c2,0xd2dc},
                 Arrays.asList(
@@ -215,8 +218,7 @@ public class SonyCameraParameterTest {
         }
     }
 
-    @Test public void focusRejectionPreconditionsImportIsolationAndAlignedErrorsPreserveSession() throws Exception {
-        // 1. Fixed focus areas reject with FOCUS_AREA_FIXED and 0 writes
+    @Test public void fixedFocusAreaRejectsTouchFocusBeforeSendingCommands() throws Exception {
         for(long fixed : new long[]{0x0001L,0x0003L,0x0201L,0x0203L}) {
             try(FocusResponder responder=new FocusResponder(
                     new int[]{0xd2c1,0xd2c2,0xd2dc},
@@ -232,8 +234,9 @@ public class SonyCameraParameterTest {
                 session.close();responder.check();
             }
         }
+    }
 
-        // 2. Manual focus (0x500A == 1) rejects with MANUAL_FOCUS and 0 writes
+    @Test public void manualFocusModeRejectsTouchFocusBeforeSendingCommands() throws Exception {
         try(FocusResponder responder=new FocusResponder(
                 new int[]{0xd2c1,0xd2c2,0xd2dc},
                 Arrays.asList(
@@ -247,8 +250,9 @@ public class SonyCameraParameterTest {
             assertTrue(responder.recorded9207.isEmpty());
             session.close();responder.check();
         }
+    }
 
-        // 3. Unsupported controls reject with UNSUPPORTED and 0 writes
+    @Test public void missingFocusControlsReportsUnsupportedBeforeSendingCommands() throws Exception {
         try(FocusResponder responder=new FocusResponder(
                 new int[]{0xd2c1,0xd2c2},
                 Collections.singletonList(FocusProp.u16(0x500a,true,1,2,2L)));
@@ -260,8 +264,9 @@ public class SonyCameraParameterTest {
             assertTrue(responder.recorded9207.isEmpty());
             session.close();responder.check();
         }
+    }
 
-        // 4. Import purpose forbids tap-to-focus and 0xD22C writes with 0 writes
+    @Test public void importPurposeRejectsTouchFocusAndFocusAreaWrites() throws Exception {
         try(FocusResponder responder=new FocusResponder(
                 new int[]{0xd2c1,0xd2c2,0xd2e4,0xd2dc},
                 Arrays.asList(
@@ -275,8 +280,9 @@ public class SonyCameraParameterTest {
             assertTrue(responder.recorded9205.isEmpty());
             session.close();responder.check();
         }
+    }
 
-        // 5. Aligned 0x9207 rejection keeps session open; failed cancelTouchFocus press still sends release=1
+    @Test public void rejectedTouchFocusAndCancelPreserveOpenSessionAndProperties() throws Exception {
         try(FocusResponder responder=new FocusResponder(
                 new int[]{0xd2c1,0xd2c2,0xd2e4,0xd2e5},
                 Arrays.asList(

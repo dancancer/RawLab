@@ -178,7 +178,6 @@ internal static class RenderedDngChecks
                 { noAdapterRejected = true; Console.WriteLine("FORCE no-adapter rejection=" + error.Message); }
                 Check(noAdapterRejected && !File.Exists(forced), "Force rejects without a hardware Direct3D 11 adapter");
             }
-            // Steep custom curve (3 * dy / dx = 30 > 16) exceeds the GPU Bezier derivative bound on all hosts.
             var unsupportedSettings = settings.Clone();
             unsupportedSettings.Curve = ToneCurveSettings.Identity.Inserting(0.05, 0.5);
             var rejected = false; var forceRejected = Path.Combine(output, "force-rejected.dng");

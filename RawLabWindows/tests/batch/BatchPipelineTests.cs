@@ -75,7 +75,6 @@ public sealed class BatchPipelineTests
                     if (callIdx == 1)
                     {
                         stage2Item0Entered.Set();
-                        // Wait briefly for Stage 1 to prefetch the second item concurrently while Stage 2 runs item 0.
                         stage1OverlappedWithStage2 = stage1Item1Prefetched.Wait(TimeSpan.FromSeconds(5));
                         releaseStage2Item0.Wait(TimeSpan.FromSeconds(5));
                     }
@@ -474,12 +473,11 @@ public sealed class BatchJournalNativeTests
 
             var out0 = Path.Combine(outputDir, "photo_0-Neutral.jpg");
             var out1 = Path.Combine(outputDir, "photo_1-Neutral.jpg");
-            var out2 = Path.Combine(outputDir, "photo_2-Neutral.jpg"); // deliberately absent on disk
+            var out2 = Path.Combine(outputDir, "photo_2-Neutral.jpg");
             File.WriteAllText(out0, "published-0");
             File.WriteAllText(out1, "published-1");
             var id0 = OriginalIdentity.Read(out0);
             var id1 = OriginalIdentity.Read(out1);
-            // CompletedIdentity is stored in native source.items_extra during Save before row transitions.
             job.Items[1] = job.Items[1] with { CompletedIdentity = id1 };
 
             var journal = new BatchJournal(journalDir);
@@ -501,7 +499,6 @@ public sealed class BatchJournalNativeTests
             var len0 = new FileInfo(nativeRowsPath).Length;
             Assert.True(len0 >= 4);
 
-            // Row 0 -> Succeeded; Row 1 -> Publishing (file already moved); Row 2 -> Publishing (file missing)
             job.Items[0] = job.Items[0] with { Status = BatchStatus.Succeeded, Output = out0, CompletedIdentity = id0 };
             journal.RecordRow(job, 0);
             var len1 = new FileInfo(nativeRowsPath).Length;
@@ -520,7 +517,6 @@ public sealed class BatchJournalNativeTests
             Assert.True(len3 > len2, "RecordRow(2) must append an RBJ3 frame instead of resetting.");
             Assert.Equal(initialGeneration, ReadNativeGeneration());
 
-            // Native snapshot JSON must still retain its original pending rows because updates live in RBJ3 .rows frames.
             using (var snapDoc = JsonDocument.Parse(File.ReadAllText(nativeSnapPath)))
             {
                 var statuses = snapDoc.RootElement.GetProperty("rows").EnumerateArray()
@@ -528,8 +524,6 @@ public sealed class BatchJournalNativeTests
                 Assert.Equal(new[] { "pending", "pending", "pending" }, statuses);
             }
 
-            // Simulate job.json having stale Running status on rows 1 & 2 (rank 1 < Publishing rank 2)
-            // so MergeNativeRowUpdates must map native "needs_confirmation" -> Publishing.
             var staleJob = job.Copy();
             staleJob.Items[0] = staleJob.Items[0] with { Status = BatchStatus.Running, Output = null, CompletedIdentity = null };
             staleJob.Items[1] = staleJob.Items[1] with { Status = BatchStatus.Running, Output = null, CompletedIdentity = null };
@@ -543,7 +537,6 @@ public sealed class BatchJournalNativeTests
             Assert.Equal(BatchStatus.Succeeded, recovered.Items[1].Status);
             Assert.Equal(BatchStatus.Waiting, recovered.Items[2].Status);
 
-            // Also verify ReadNativePendingJobFallback -> ParseNativeJobJson when job.json is absent.
             File.Delete(Path.Combine(journalDir, "job.json"));
             var fallback = new BatchJournal(journalDir).Load();
             Assert.NotNull(fallback);
@@ -591,7 +584,6 @@ public sealed class BatchJournalNativeTests
             Assert.True(File.Exists(Path.Combine(journalDir, $"{second.Id:D}.json")));
             Assert.Empty(Directory.GetFiles(journalDir, "job.json.corrupt-*"));
 
-            // Failed job.json write must not create the new native snapshot or discard the existing one.
             var jobJsonPath = Path.Combine(journalDir, "job.json");
             var third = BatchJob.Create(input, new Adjustments().Capture(), null, "Third");
             third.OutputDirectory = outputDir;

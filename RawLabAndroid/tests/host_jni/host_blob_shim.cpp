@@ -63,7 +63,7 @@ std::shared_ptr<const HDRLook> loadLookResource(const char*, std::string_view) {
     throw std::logic_error("HDR look loader is not linked into host JVM JNI library");
 }
 
-} // namespace hdr
+}
 
 namespace simd_hwy {
 
@@ -123,9 +123,9 @@ void sobelMagnitudeRow(const float* r0, const float* r1, const float* r2, float*
     }
 }
 
-} // namespace simd_hwy
+}
 
-} // namespace sony2fuji
+}
 
 extern "C" sony2fuji_status sony2fuji_point_color_preview_swatch(
     float,
@@ -192,7 +192,7 @@ OutputBitmapLock::OutputBitmapLock(JNIEnv* e, jobject bmp, AndroidBitmapInfo&, u
     throw std::runtime_error("OutputBitmapLock is not supported in host JVM test shim");
 }
 
-} // namespace rawlab::jni
+}
 
 namespace {
 
@@ -268,7 +268,7 @@ uint32_t hostProfileFlags(const sony2fuji::CameraInputProfile& p) {
     return flags;
 }
 
-} // namespace
+}
 
 extern "C" sony2fuji_status sony2fuji_probe_camera_input_profile(
     const char* dcp_path,

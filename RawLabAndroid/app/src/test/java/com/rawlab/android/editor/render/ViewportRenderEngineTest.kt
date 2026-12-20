@@ -61,15 +61,12 @@ class ViewportRenderEngineTest {
         val k11 = DetailTileKey(0, 1, 1)
         val k20 = DetailTileKey(0, 2, 0)
 
-        // Each 1024x1024 RGBA8 tile is 4 MiB; budget is 12 MiB (max 3 tiles).
         cache.store(tileOverlay(k00), setOf(k00), setOf(k00))
         cache.store(tileOverlay(k10), setOf(k10), setOf(k10))
         cache.store(tileOverlay(k01), setOf(k01), setOf(k01))
         assertEquals(3, cache.count)
         assertEquals(12L * 1024L * 1024L, cache.totalBytes)
 
-        // Touch in reverse priority so k00 (center visible) stays protected, k01 is oldest unprotected,
-        // and storing k11 with desired={k00, k11} evicts k01/k10 without evicting k00.
         val spec00 = DetailTileSpec(k00, NormalizedRect(0f, 0f, 0.2f, 0.2f), 1024)
         val spec10 = DetailTileSpec(k10, NormalizedRect(0.2f, 0f, 0.4f, 0.2f), 1024)
         val spec01 = DetailTileSpec(k01, NormalizedRect(0f, 0.2f, 0.2f, 0.4f), 1024)
@@ -81,7 +78,6 @@ class ViewportRenderEngineTest {
         assertNotNull(cache.peek(k00))
         assertNotNull(cache.peek(k11))
 
-        // Compare mode doubles tile bytes (8 MiB); storing k20 protects visibleKeys={k00, k20} against overscan k10.
         val evictedCompare = cache.store(
             tileOverlay(k20, includeNeutral = true),
             visibleKeys = setOf(k00, k20),
@@ -91,7 +87,6 @@ class ViewportRenderEngineTest {
         assertNotNull(cache.peek(k00))
         assertNotNull(cache.peek(k20))
 
-        // Coarse fallback: level 1 cached tile covers uncached level 0 visible spec.
         val coarseCache = ViewportTileCache()
         val coarseKey = DetailTileKey(1, 0, 0)
         val fineKey = DetailTileKey(0, 0, 0)
@@ -104,7 +99,6 @@ class ViewportRenderEngineTest {
         val activeWithFallback = coarseCache.activeTiles(allSpecs = listOf(fineSpec), visibleSpecs = listOf(fineSpec))
         assertEquals(listOf(coarseKey), activeWithFallback.map { it.tileKey })
 
-        // Once fine tile is cached, coarse tile is no longer needed for that visible rect.
         coarseCache.store(
             tileOverlay(fineKey, width = 512, height = 512, rect = NormalizedRect(0f, 0f, 0.2f, 0.2f)),
             visibleKeys = setOf(fineKey),
@@ -113,7 +107,6 @@ class ViewportRenderEngineTest {
         val activeFineOnly = coarseCache.activeTiles(allSpecs = listOf(fineSpec), visibleSpecs = listOf(fineSpec))
         assertEquals(listOf(fineKey), activeFineOnly.map { it.tileKey })
 
-        // Revision change & reclaimMemory clear all cached tiles.
         assertTrue(coarseCache.syncRevision(2L, 1L))
         assertEquals(0, coarseCache.count)
         assertEquals(0L, coarseCache.totalBytes)
@@ -165,17 +158,14 @@ class ViewportRenderEngineTest {
                     maxOutputLongEdge = 2048,
                 )
 
-                // Below 1.05 * baseScale while inactive -> remains inactive.
                 engine.updateViewport(hysteresisReq)
                 assertFalse(engine.detailActive)
                 assertNull(engine.lastDetailRequest)
 
-                // Activate above 1.05 * baseScale.
                 engine.updateViewport(hysteresisReq.copy(zoomScale = 1.0f))
                 assertTrue(engine.detailActive)
                 assertNotNull(engine.lastDetailRequest)
 
-                // Store a cached tile and verify hysteresis keeps detailActive true at 0.92 * baseScale.
                 val k00 = DetailTileKey(0, 2, 1)
                 engine.tileCache.store(
                     tileOverlay(k00, sourceRev = session.sourceRevision, editRev = session.editRevision),
@@ -185,14 +175,12 @@ class ViewportRenderEngineTest {
                 engine.updateViewport(hysteresisReq)
                 assertTrue(engine.detailActive)
 
-                // Dropping to 0.80 * baseScale deactivates detailActive and clears overlays.
                 engine.updateViewport(hysteresisReq.copy(zoomScale = baseScale * 0.80f))
                 assertFalse(engine.detailActive)
                 assertNull(engine.lastDetailRequest)
                 assertNull(session.mutable.value.detail)
                 assertTrue(session.mutable.value.detailTiles.isEmpty())
 
-                // Re-activate and test TRIM_MEMORY_RUNNING_LOW vs TRIM_MEMORY_UI_HIDDEN.
                 engine.updateViewport(hysteresisReq.copy(zoomScale = 1.0f))
                 assertTrue(engine.detailActive)
                 engine.tileCache.store(
@@ -210,19 +198,16 @@ class ViewportRenderEngineTest {
                 assertNotNull(engine.lastDetailRequest)
                 assertEquals(0, releaseRasterCalls.get())
 
-                // TRIM_MEMORY_UI_HIDDEN while rendering == true must NOT release decoded raster.
                 session.mutable.value = session.mutable.value.copy(rendering = true)
                 engine.reclaimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN, keepLastRequest = true)
                 Thread.sleep(50)
                 assertEquals(0, releaseRasterCalls.get())
 
-                // TRIM_MEMORY_UI_HIDDEN while idle releases decoded raster via renderQueue.
                 session.mutable.value = session.mutable.value.copy(rendering = false)
                 engine.reclaimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN, keepLastRequest = true)
                 assertTrue(releasedLatch.await(3, TimeUnit.SECONDS))
                 assertEquals(1, releaseRasterCalls.get())
 
-                // reclaimMemory with keepLastRequest = false resets detailActive & lastDetailRequest.
                 engine.reclaimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW, keepLastRequest = false)
                 assertFalse(engine.detailActive)
                 assertNull(engine.lastDetailRequest)

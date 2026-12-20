@@ -192,7 +192,6 @@ internal static class MasterRecipeRefinementChecks
                 "V5 ClearMasterRecipe materializes every v5 scaled control losslessly at strength " + strength);
         }
 
-        // Clamping bounds at 150%
         var clamped = state.Clone();
         clamped.Atmosphere = new(80, -80, 80);
         clamped.Calibration = new(80, -80, 80, -80, 80, -80, 80);
@@ -207,7 +206,6 @@ internal static class MasterRecipeRefinementChecks
             clamped.RenderEffects.GrainAmount == 100,
             "V5 render scaling clamps signed fields to [-100,100] and unsigned amounts to [0,100]");
 
-        // EditorAdjustmentRules detach reports v5 materialized fields and passes SameEffective
         state.ResolveWhiteBalance((5300, 8));
         state.Set(Parameter.Strength, 0.5);
         var detached = EditorAdjustmentRules.PrepareReset(new(EditorResetKind.Group, EditorAdjustmentGroup.Looks),
@@ -223,7 +221,6 @@ internal static class MasterRecipeRefinementChecks
             materialized.Contains("颗粒"),
             "V5 look reset reports all materialized v5 fields");
 
-        // CanonicalEditRecipe and ParamsBinaryTlv emit scaled v5 values and null LUT path
         var encoded = JsonNode.Parse(CanonicalEditRecipe.EncodeState(state, isRaster: false, lutPath: v5.LutPathForVersion(5)))!.AsObject();
         var encodedEdits = encoded["edits"]!.AsObject();
         Check(encoded["schema_version"]!.GetValue<int>() == 20 &&
@@ -300,7 +297,6 @@ internal static class MasterRecipeRefinementChecks
                 "Full v5 transfer retains version 5 and logical controls at strength " + strength);
         }
 
-        // Partial v5 look downgrades to neutral (unlike v4 which downgrades to recipe-lut:<id>)
         source.Set(Parameter.Strength, 0.5);
         var incompleteV5 = AdjustmentTransfer.Capture(AdjustmentScope.Custom(AdjustmentFields.DependenciesForRecipe(4)),
             Edit(source, "recipe:" + v5.Id), context);
@@ -308,7 +304,6 @@ internal static class MasterRecipeRefinementChecks
         Check(downgradedV5.Settings.MasterRecipeID == null && downgradedV5.Look == null,
             "Incomplete v5 recipe downgrades to neutral instead of recipe-lut");
 
-        // Strength-only transfer onto v5 target preserves unselected effective v5 controls
         var target = source.Clone(); target.Set(Parameter.Tint, 0); source.Set(Parameter.Strength, 1.0);
         var strengthOnly = AdjustmentTransfer.Capture(AdjustmentScope.Custom([F.Strength]), Edit(source, "recipe:" + v5.Id), context);
         var adjusted = AdjustmentTransfer.Prepare(strengthOnly, Edit(target, "recipe:" + v5.Id), context).Settings.Restore();
@@ -320,7 +315,6 @@ internal static class MasterRecipeRefinementChecks
             adjusted.RenderEffects == target.RenderEffects,
             "Strength-only transfer preserves unselected effective v5 controls");
 
-        // Inversion onto v5 strength=0.5 target and rejection at strength=0
         var halfV5 = new Adjustments(); halfV5.ApplyMasterRecipe(v5); halfV5.ResolveWhiteBalance((5200, 10)); halfV5.Set(Parameter.Strength, 0.5);
         var plainSrc = new Adjustments {
             Atmosphere = new(Texture: 14),
@@ -341,7 +335,6 @@ internal static class MasterRecipeRefinementChecks
             inverted.RenderSelectiveColor == plainSrc.SelectiveColor,
             "Transfer onto v5 strength=0.5 target inverts logical values cleanly");
 
-        // Zero-strength v5 target rejects non-zero selective_color and v5 scalars
         var zeroV5 = new Adjustments(); zeroV5.ApplyMasterRecipe(v5); zeroV5.ResolveWhiteBalance((5200, 10)); zeroV5.Set(Parameter.Strength, 0.0);
         foreach (var field in new[] { F.SelectiveColor, F.Texture, F.CalibrationShadowTint, F.HalationAmount, F.BloomAmount, F.GrainAmount }) {
             var single = AdjustmentTransfer.Capture(AdjustmentScope.Custom([field]), Edit(plainSrc), context);
@@ -353,7 +346,6 @@ internal static class MasterRecipeRefinementChecks
                     $"Zero-strength v5 target must reject {field.ID()} as Unrepresentable (got {ex.Failure}:{ex.Detail})");
             }
         }
-        // Zero-band selectiveColor (even with Method=Absolute) IS representable at v5 strength=0
         var zeroBandSc = new Adjustments { SelectiveColor = new(SelectiveColorMethod.Absolute, new SelectiveColorBands()) };
         var zeroScPayload = AdjustmentTransfer.Capture(AdjustmentScope.Custom([F.SelectiveColor]), Edit(zeroBandSc), context);
         var zeroScApplied = AdjustmentTransfer.Prepare(zeroScPayload, Edit(zeroV5, "recipe:" + v5.Id), context).Settings.Restore();

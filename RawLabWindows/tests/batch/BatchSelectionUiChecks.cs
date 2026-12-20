@@ -77,7 +77,6 @@ internal static class BatchSelectionUiChecks
             check(window.ResolveCollectionDraft(targetID,false),"Explicit discard resolves the active draft");Ready(window);
             var review=window.PrepareCollectionExport([],ExportFormat.Png,256,root);check(review.Ready,"Both committed target snapshots are shown after draft resolution");
             var failureJournal=new BatchJournal(Path.Combine(root,"init-failure"));
-            // 审查结果记录了本会话的编辑代次，冻结时必须用同一会话的代次核对。
             var failureJob=new BatchSelectionExport(store,failureJournal,_=>null,null,window.AdjustmentSessionInstance!.EditGeneration)
                 .Freeze(window.Collection,review,_=>null);
             var failedWindow=new BatchExportWindow(failureJob,failureJournal,_=>throw new IOException("Injected engine initialization failure")){Owner=window};
@@ -89,7 +88,6 @@ internal static class BatchSelectionUiChecks
             var duplicateBounds=duplicate.TransformToAncestor(failedWindow).TransformBounds(new Rect(duplicate.RenderSize));
             var sequenceBounds=sequence.TransformToAncestor(failedWindow).TransformBounds(new Rect(sequence.RenderSize));
             Console.WriteLine($"Batch filename layout: label={duplicateBounds}, detail={sequenceBounds}, actual={sequence.ActualHeight}, desired={sequence.DesiredSize.Height}");
-            // 独立截图移出 Window 后，透明内容仍使用原窗口背景。
             if(batchSurface is Panel background && background.Background==null)background.Background=failedWindow.Background;
             WpfTestHost.CaptureLayout(failedWindow,batchSurface,Path.Combine(root,"batch-english-config.png"));
             check(!duplicateBounds.IntersectsWith(sequenceBounds) && sequenceBounds.Top+.5>=duplicateBounds.Bottom && sequence.ActualHeight+sequence.Margin.Top+sequence.Margin.Bottom+.5>=sequence.DesiredSize.Height,
@@ -112,8 +110,6 @@ internal static class BatchSelectionUiChecks
             var cancelled=window.PrepareCollectionExportAsync([],ExportFormat.Png,256,root);window.CancelCollectionOperation();
             WpfTestHost.PumpUntil(()=>cancelled.IsCompleted);
             check(cancelled.Result==null && !window.CollectionHasExport,"Cancelled preflight cannot hand off a task");
-            // 冻结期取消锚点：生产入口 FreezeCollectionExportAsync 派发后台后、续体运行前取消 → 任务拒绝，
-            // journal 从未落盘、look 副本清空、任务窗口未弹出。撤修复（冻结同步落盘不让出 UI 线程）时任务已完成 → IsFaulted 必红。
             var cancelJournal=window.BatchJournalInstance;
             var cancelReview=window.PrepareCollectionExport([],ExportFormat.Png,256,root);
             var freezingCancel=window.FreezeCollectionExportAsync(cancelReview,autoStart:true);window.CancelCollectionOperation();
@@ -122,9 +118,6 @@ internal static class BatchSelectionUiChecks
             check(cancelRejected && cancelJournal.Load()==null && !app.Windows.OfType<BatchExportWindow>().Any()
                     && (!Directory.Exists(cancelJournal.DirectoryPath) || !Directory.GetFiles(cancelJournal.DirectoryPath).Any(f=>!string.Equals(Path.GetFileName(f),".batch.lock",StringComparison.OrdinalIgnoreCase))),
                 "A freeze cancelled during the wait never saves the journal or leaves look copies behind");
-            // 对话框冻结期取消锚点：「取消」在冻结真正飞行中（copy 阶段挂起等待）时点击——checking 贯穿冻结期时
-            // CancelCheck 生效：窗口无结果关闭（ShowDialog!=true）、journal 不落盘、任务窗口不弹。撤修复（Confirm 提前
-            // checking=false）时取消空返，冻结照常落盘启动 → 排空后断言必红。
             var cancelDialog=new CollectionExportDialog(collection,window);cancelDialog.DirectoryPath=root;
             cancelDialog.EdgeBox.Text="256";cancelDialog.FormatsBox.SelectedItem=ExportFormat.Png;
             using var inCopy=new ManualResetEventSlim(false);using var resume=new ManualResetEventSlim(false);
@@ -132,15 +125,12 @@ internal static class BatchSelectionUiChecks
             var dialogStart=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(50)};var confirmRaised=false;Task? confirmTask=null;
             dialogStart.Tick+=(_,_)=>{
                 if(!confirmRaised){dialogStart.Stop();cancelDialog.UpdateLayout();
-                    // 等价句柄：按钮处理器是 async void 拿不到在途任务，这里直接取回生产方法 Confirm() 返回的 Task 供排空（不改生产代码）。
                     confirmTask=cancelDialog.ConfirmAsync();
                     confirmRaised=true;dialogStart.Interval=TimeSpan.FromMilliseconds(20);dialogStart.Start();return;}
                 if(inCopy.IsSet){dialogStart.Stop();Find<Button>(cancelDialog,"collection.export-cancel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));resume.Set();}
             };
             dialogStart.Start();
             var cancelledShown=cancelDialog.ShowDialog();
-            // 模态循环退出≠在途 Confirm 完成：照锚点②做法 PumpUntil 排空后台冻结与 UI 续体（拒绝或落盘）后再断言，
-            // 否则撤 B2 时 Save/ShowBatch 续体尚未执行、断言恒真假绿，还会拖入下一用例竞跑。
             WpfTestHost.PumpUntil(()=>confirmTask!.IsCompleted);
             check(cancelledShown!=true && cancelJournal.Load()==null && !app.Windows.OfType<BatchExportWindow>().Any()
                     && (!Directory.Exists(cancelJournal.DirectoryPath) || !Directory.GetFiles(cancelJournal.DirectoryPath).Any(f=>!string.Equals(Path.GetFileName(f),".batch.lock",StringComparison.OrdinalIgnoreCase))),
@@ -148,8 +138,6 @@ internal static class BatchSelectionUiChecks
             var dialog=new CollectionExportDialog(collection,window);dialog.DirectoryPath=root;
             dialog.EdgeBox.Text="256";
             dialog.FormatsBox.SelectedItem=ExportFormat.Png;
-            // 生产入口线程锚点：对话框 Confirm 驱动的冻结（前后双遍重验 + copy）必须整体在池线程执行；
-            // 撤修复（Freeze 在 UI 线程内联）时 IsThreadPoolThread 记 false，必红；RequestedAIBackend 漏快照也在此以跨线程异常暴露。
             var freezeStages=new System.Collections.Concurrent.ConcurrentQueue<(string,bool)>();
             dialog.freezeStage=stage=>freezeStages.Enqueue((stage,Thread.CurrentThread.IsThreadPoolThread));
             var start=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(50)};

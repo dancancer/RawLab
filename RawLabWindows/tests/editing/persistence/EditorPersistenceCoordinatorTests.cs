@@ -112,7 +112,6 @@ public sealed class EditorPersistenceCoordinatorTests
                 var t1 = coordinator.EnqueueSaveAsync(() => (MakeEdit(identity, 0.5), null));
                 Assert.True(firstWriteEntered.Wait(TimeSpan.FromSeconds(5)));
 
-                // Rapid edits while Save #1 is in flight coalesce unstarted tail saves and OR ClearReceipt.
                 coordinator.MarkEdited(canPersist: true, clearMigrationReceipt: true);
                 var t2 = coordinator.EnqueueSaveAsync(() => (MakeEdit(identity, 1.0), null), clearMigrationReceipt: true);
                 coordinator.MarkEdited(canPersist: true);
@@ -178,8 +177,6 @@ public sealed class EditorPersistenceCoordinatorTests
                 var saveTask = coordinator.EnqueueSaveAsync(() => (MakeEdit(identity, currentExposure), null));
                 Assert.True(firstWriteEntered.Wait(TimeSpan.FromSeconds(5)));
 
-                // External change arrives while Save #1 is blocked in EditStore.
-                // Coordinator must defer without reading/overwriting active UI state.
                 var readAttemptedWhileInFlight = false;
                 var deferredResult = coordinator.HandleExternalEditsChange(
                     () => (MakeEdit(identity, currentExposure), coordinator.EditDirty, null),
@@ -193,14 +190,12 @@ public sealed class EditorPersistenceCoordinatorTests
                 allowFirstWrite.Set();
                 Assert.True(await saveTask);
 
-                // After Save #1 drains, self-write stamp matches LastWriteStamp -> no spurious AutoReload.
                 var drainedSelfWrite = coordinator.FlushDeferredExternalReload(
                     () => (MakeEdit(identity, currentExposure), coordinator.EditDirty, null));
                 Assert.Equal(ExternalReloadAction.None, drainedSelfWrite.Action);
                 Assert.False(coordinator.HasDeferredExternalCheck);
                 Assert.Equal(0.8, coordinator.CurrentRecord!.Edit!.Settings.Restore()[Parameter.Exposure]);
 
-                // Verify a genuine external update while another save is queued wakes up via BecameIdle / FlushDeferred.
                 externalStore.SaveState(identity, MakeEdit(identity, 1.4));
                 var reloaded = coordinator.HandleExternalEditsChange(
                     () => (MakeEdit(identity, currentExposure), coordinator.EditDirty, null));
@@ -244,7 +239,6 @@ public sealed class EditorPersistenceCoordinatorTests
                 var baseline = externalStore.SaveState(identity, MakeEdit(identity, 0.1));
                 coordinator.BeginOpen(photo, baseline);
 
-                // External change while user has a dirty manual draft shows banner.
                 var extDisk = externalStore.SaveState(identity, MakeEdit(identity, 1.35));
                 var stamp = PathStatStamp.Capture(store.RegistryPath);
                 coordinator.MarkEdited(canPersist: true);
@@ -257,7 +251,6 @@ public sealed class EditorPersistenceCoordinatorTests
                 Assert.Equal(ExternalReloadAction.BannerUpdated, bannerEval.Action);
                 Assert.True(coordinator.ExternalReloadBanner.Visible);
 
-                // Start an async save, then user clicks Reload while save is in flight.
                 var saveTask = coordinator.EnqueueSaveAsync(() => (MakeEdit(identity, -0.4), null));
                 Assert.True(writeEntered.Wait(TimeSpan.FromSeconds(5)));
 
@@ -331,31 +324,26 @@ public sealed class EditorPersistenceCoordinatorTests
                 var appliedNotices = new List<EditSaveSuccess>();
                 coordinator.BeginOpen(photoA, new PhotoEditState(idA, null));
 
-                // Save #1 enters EditStore and blocks.
                 coordinator.MarkEdited(canPersist: true);
                 var t1 = coordinator.EnqueueSaveAsync(
                     () => (MakeEdit(idA, 0.5), null),
                     onApplied: s => appliedNotices.Add(s));
                 Assert.True(write1Entered.Wait(TimeSpan.FromSeconds(5)));
 
-                // Save #2 is queued behind Save #1.
                 coordinator.MarkEdited(canPersist: true);
                 var t2 = coordinator.EnqueueSaveAsync(
                     () => (MakeEdit(idA, 1.25), null),
                     onApplied: s => appliedNotices.Add(s));
 
-                // Switching photo (BeginOpen) bumps OpenRevision & PersistenceEpoch!
                 var recordB = new PhotoEditState(idB, MakeEdit(idB, -0.75));
                 coordinator.BeginOpen(photoB, recordB);
-                coordinator.MarkEdited(canPersist: true); // Dirty in new epoch must NOT be cleared by stale Save #1!
+                coordinator.MarkEdited(canPersist: true);
 
                 allowWrite1.Set();
                 Assert.True(await t1);
                 Assert.True(await t2);
 
-                // Save #2 must have been superseded BEFORE touching EditStore (writeCount stays 1).
                 Assert.Equal(1, writeCount);
-                // Late Save #1 completion must NOT clobber photoB's record, EditDirty, or emit onApplied.
                 Assert.Empty(appliedNotices);
                 Assert.True(coordinator.EditDirty);
                 Assert.Same(recordB, coordinator.CurrentRecord);
@@ -412,7 +400,6 @@ public sealed class EditorPersistenceCoordinatorTests
 
                 Assert.True(migrationEntered.Wait(TimeSpan.FromSeconds(5)));
 
-                // External check while migration is running in saveQueue must defer!
                 var deferred = coordinator.HandleExternalEditsChange(
                     () => (migratedEdit, coordinator.EditDirty, null));
                 Assert.Equal(ExternalReloadAction.Deferred, deferred.Action);
@@ -476,7 +463,6 @@ public sealed class EditorPersistenceCoordinatorTests
                 writeCount = 0;
                 Volatile.Write(ref armed, true);
 
-                // Queue Save #1 (in flight) and Save #2 (queued).
                 coordinator.MarkEdited(canPersist: true);
                 var t1 = coordinator.EnqueueSaveAsync(() => (MakeEdit(identity, 0.5), null));
                 Assert.True(write1Entered.Wait(TimeSpan.FromSeconds(5)));
@@ -484,14 +470,12 @@ public sealed class EditorPersistenceCoordinatorTests
                 coordinator.MarkEdited(canPersist: true);
                 var t2 = coordinator.EnqueueSaveAsync(() => (MakeEdit(identity, 1.1), null));
 
-                // Deferred external reload check latched while queue busy.
                 Assert.Equal(
                     ExternalReloadAction.Deferred,
                     coordinator.HandleExternalEditsChange(() => (MakeEdit(identity, 1.1), coordinator.EditDirty, null)).Action);
 
                 allowWrite1.Set();
                 var deferredNotified = false;
-                // CommitSynchronously with clearMigrationReceipt:true must drain t1 + t2 in FIFO order BEFORE committing reset.
                 var resetOutcome = coordinator.CommitSynchronously(
                     MakeEdit(identity, 0.0),
                     defaultEdit: null,
@@ -528,7 +512,6 @@ public sealed class EditorPersistenceCoordinatorTests
             var identity = OriginalIdentity.Read(photo);
             var editsDir = Path.Combine(root, "edits");
 
-            // Race1B: headless context (SynchronizationContext.Current == null) and onDeferredReloadReady == null.
             for (var i = 0; i < 20; i++)
             {
                 var iterEditsDir = Path.Combine(root, $"edits-1b-{i}");
@@ -562,7 +545,6 @@ public sealed class EditorPersistenceCoordinatorTests
                 Assert.False(coordinator.HasDeferredExternalCheck);
             }
 
-            // Race1C: scheduleUi outraces CompleteQueuedSaveAsync's continuation before commitQueue drains.
             for (var i = 0; i < 20; i++)
             {
                 var race1cEditsDir = Path.Combine(root, $"edits-1c-{i}");
@@ -649,21 +631,17 @@ public sealed class EditorPersistenceCoordinatorTests
                 var initialOpenRev = coordinator.OpenRevision;
                 Volatile.Write(ref armed, true);
 
-                // Save #1 blocks in worker.
                 coordinator.MarkEdited(canPersist: true);
                 var t1 = coordinator.EnqueueSaveAsync(() => (MakeEdit(identity, 0.5), null));
                 Assert.True(firstWriteEntered.Wait(TimeSpan.FromSeconds(5)));
 
-                // Save #2 queued at tail in Epoch E with clearMigrationReceipt: true.
                 coordinator.MarkEdited(canPersist: true, clearMigrationReceipt: true);
                 var t2 = coordinator.EnqueueSaveAsync(() => (MakeEdit(identity, 0.8), null), clearMigrationReceipt: true);
 
-                // Bump PersistenceEpoch without bumping OpenRevision (e.g., ApplyRestoredOpenState / CompleteTransformCommit).
                 coordinator.ApplyRestoredOpenState(photo, migratedState);
                 Assert.Equal(initialOpenRev, coordinator.OpenRevision);
                 Assert.False(coordinator.PendingMigrationReceiptClear);
 
-                // Save #3 in Epoch E+1 with clearMigrationReceipt: false must NOT coalesce into Save #2.
                 coordinator.MarkEdited(canPersist: true, clearMigrationReceipt: false);
                 var t3 = coordinator.EnqueueSaveAsync(() => (MakeEdit(identity, 1.2), null), clearMigrationReceipt: false);
 
@@ -676,7 +654,6 @@ public sealed class EditorPersistenceCoordinatorTests
                 Assert.NotNull(store.ReadProcessingMigration(photo));
                 Assert.Equal(1.2, store.ReadState(photo).Edit!.Settings.Restore()[Parameter.Exposure]);
 
-                // Also verify CompleteTransformCommit epoch bump without OpenRevision bump stops coalescing.
                 var armed2 = false;
                 var writeCount2 = 0;
                 using var write4Entered = new ManualResetEventSlim(false);
@@ -732,7 +709,6 @@ public sealed class EditorPersistenceCoordinatorTests
             var idA = OriginalIdentity.Read(photoA);
             var idB = OriginalIdentity.Read(photoB);
 
-            // Race2E: Photo A save throws IOException after BeginOpen(photoB).
             using var aEntered = new ManualResetEventSlim(false);
             using var allowAFail = new ManualResetEventSlim(false);
             var storeA = new EditStore(Path.Combine(root, "editsA"), (path, payload) =>
@@ -769,7 +745,6 @@ public sealed class EditorPersistenceCoordinatorTests
                 Assert.Equal(1.1, storeA.ReadState(photoB).Edit!.Settings.Restore()[Parameter.Exposure]);
             });
 
-            // Race2F: Broken store save throws IOException after RebindStore(healthyStore), followed by SaveSync.
             using var brokenEntered = new ManualResetEventSlim(false);
             using var allowBrokenFail = new ManualResetEventSlim(false);
             var brokenStore = new EditStore(Path.Combine(root, "editsBroken"), (path, payload) =>

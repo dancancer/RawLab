@@ -103,7 +103,6 @@ public sealed class EditWorkflowTests
         Directory.CreateDirectory(root);
         try
         {
-            // Extensionless DNG with IFD0 past 64 KiB on a non-ASCII Unicode path.
             var extlessDng = Path.Combine(root, "用户样片_10009876");
             const int ifdOffset = 100_000;
             var dngBytes = new byte[ifdOffset + 18];
@@ -119,29 +118,25 @@ public sealed class EditWorkflowTests
                   LibraryEntry.IsImage(extlessDng) && LibraryEntry.IsDirectoryImageCandidate(extlessDng),
                 "Extensionless EOF-IFD0 DNG on Unicode path classifies as RAW and is admitted by LibraryEntry");
 
-            // JPEG named .DNG on a non-ASCII Unicode path.
             var jpegNamedDng = Path.Combine(root, "照片_transcoded.DNG");
             File.WriteAllBytes(jpegNamedDng, [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, (byte)'J', (byte)'F', (byte)'I', (byte)'F', 0x00, 0x01]);
             Check(PhotoInput.IsRaster(jpegNamedDng) && !PhotoInput.IsRaw(jpegNamedDng) && PhotoInput.IsHDRContainer(jpegNamedDng),
                 "JPEG named .DNG classifies as raster JPEG and HDR container candidate");
 
-            // Extensionless plain text rejected.
             var textFile = Path.Combine(root, "README");
             File.WriteAllText(textFile, "not a photo");
             Check(!LibraryEntry.IsImage(textFile) && !LibraryEntry.IsDirectoryImageCandidate(textFile) &&
                   !PhotoInput.IsRaw(textFile) && !PhotoInput.IsRaster(textFile),
                 "Extensionless plain text is rejected");
 
-            // Non-image extension (.txt) skipped by directory candidate without file I/O even if JPEG bytes inside.
             var jpegInTxt = Path.Combine(root, "hidden.txt");
             File.WriteAllBytes(jpegInTxt, [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, (byte)'J', (byte)'F', (byte)'I', (byte)'F', 0x00, 0x01]);
             Check(!LibraryEntry.IsDirectoryImageCandidate(jpegInTxt) && LibraryEntry.IsImage(jpegInTxt),
                 "Directory scan skips non-image extensions without I/O while explicit open sniffs content");
 
-            // Raster TIFF with .tif extension.
             var tiffFile = Path.Combine(root, "scan.tif");
             var tiffBytes = (byte[])dngBytes.Clone();
-            tiffBytes[ifdOffset + 2] = 0x00; tiffBytes[ifdOffset + 3] = 0x01; // ImageWidth instead of DNGVersion
+            tiffBytes[ifdOffset + 2] = 0x00; tiffBytes[ifdOffset + 3] = 0x01;
             File.WriteAllBytes(tiffFile, tiffBytes);
             Check(PhotoInput.IsRaster(tiffFile) && !PhotoInput.IsRaw(tiffFile) && !PhotoInput.IsHDRContainer(tiffFile),
                 "Plain TIFF classifies as raster TIFF and not HDR gain-map container");

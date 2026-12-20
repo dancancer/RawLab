@@ -168,7 +168,6 @@ static class BatchSelectionCoordinatorChecks
             selectionUpdates = 0;
             failureUpdates = 0;
 
-            // Simulate 10 window focus activations on 300-photo collection.
             for (var focus = 0; focus < 10; focus++)
                 await coordinator.RefreshAndWaitForIdleAsync(session, ui.Drain);
 
@@ -183,7 +182,6 @@ static class BatchSelectionCoordinatorChecks
             Check(uiThreadValidations == 0,
                 "UI thread performed zero per-row file identity checks across focus switches");
 
-            // Selection toggles update only changed rows and trigger zero decodes.
             session.Select(session.Photos[0].ID, false);
             await coordinator.RefreshAndWaitForIdleAsync(session, ui.Drain);
             Check(selectionUpdates == 1 && !container[0].Selected && decodeCalls == 300 && rowsCreated == 300,
@@ -195,7 +193,6 @@ static class BatchSelectionCoordinatorChecks
             Check(selectionUpdates == 299 && container.All(r => !r.Selected) && decodeCalls == 300 && rowsCreated == 300,
                 $"SelectAll(false) updated only the 299 changed rows with zero decodes (selectionUpdates={selectionUpdates})");
 
-            // Add 3 new photos and remove 2 existing photos.
             var removedIdA = session.Photos[10].ID;
             var removedIdB = session.Photos[200].ID;
             session.Remove(removedIdA);
@@ -222,7 +219,6 @@ static class BatchSelectionCoordinatorChecks
                     $"Surviving row {kept.Id} kept identical reference across add/remove");
             }
 
-            // Background validation discovers 1 failed photo and updates ONLY that row.
             failureUpdates = 0;
             simulatePhoto42Failure = true;
             await coordinator.RefreshAndWaitForIdleAsync(session, ui.Drain);
@@ -304,12 +300,10 @@ static class BatchSelectionCoordinatorChecks
                 maxThumbnailConcurrency: 2);
 
             coordinator.Refresh(session);
-            // Wait deterministically for exactly 2 concurrent decodes to enter DecodeThumbnailAsync.
             await Task.WhenAll(started[paths[0]].Task, started[paths[1]].Task).WaitAsync(TimeSpan.FromSeconds(5));
             Check(maxInFlight <= 2 && decodeInvocations.Count == 2,
                 $"Semaphore bounds active thumbnail decodes to 2 (active={maxInFlight}, started={decodeInvocations.Count})");
 
-            // Remove in-flight photo[0] and queued photo[2] on refresh -> both must cancel.
             session.Remove(session.Photos[2].ID);
             session.Remove(session.Photos[0].ID);
             coordinator.Refresh(session);
@@ -317,7 +311,6 @@ static class BatchSelectionCoordinatorChecks
             Check(tokens[paths[0]].IsCancellationRequested,
                 "Removing an in-flight photo immediately cancels its thumbnail decode token");
 
-            // Complete photo[1] and wait for queued photo[3] to start (while cancelled photo[2] must be skipped!).
             gates[paths[1]].TrySetResult("thumb-1");
             await started[paths[3]].Task.WaitAsync(TimeSpan.FromSeconds(5));
             gates[paths[3]].TrySetResult("thumb-3");
@@ -329,7 +322,6 @@ static class BatchSelectionCoordinatorChecks
                   rows[session.Photos[1].ID].Thumbnail == "thumb-3",
                 "Surviving photos received their decoded thumbnails cleanly");
 
-            // Closing/disposing cancels pending validation/decode without touching rows afterward.
             coordinator.Dispose();
         }
         finally
@@ -374,7 +366,6 @@ static class BatchSelectionCoordinatorChecks
             await coordinator.RefreshAndWaitForIdleAsync(session, ui.Drain);
             Check(decodes == 1, $"Null fallback thumbnail result is cached per identity without re-decoding (decodes={decodes})");
 
-            // Simulate modified file identity on a removed+readded entry with same ID: must decode once more.
             var modifiedIdentity = session.Photos[0].Identity with { Length = session.Photos[0].Identity.Length + 10 };
             var replacedPhoto = session.Photos[0] with { Identity = modifiedIdentity };
             var fakeSessionPhotos = new[] { replacedPhoto };
@@ -388,7 +379,6 @@ static class BatchSelectionCoordinatorChecks
         }
     }
 
-    // REPRO-A: Decode finishes on background thread and queues UI callback; row becomes Failure before Drain.
     private static async Task RunEnqueuedDecodeAfterFailureDoesNotPublishTest()
     {
         var root = Path.Combine(Path.GetTempPath(), "rawlab-repro-a-" + Guid.NewGuid().ToString("N"));
@@ -431,7 +421,6 @@ static class BatchSelectionCoordinatorChecks
 
             coordinator.Refresh(session);
             await decodeDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            // Wait until background finally completes WITHOUT draining the queued UI callback.
             await coordinator.WaitForPendingAsync(() => 0).WaitAsync(TimeSpan.FromSeconds(5));
 
             coordinator.SyncSnapshot(
@@ -452,7 +441,6 @@ static class BatchSelectionCoordinatorChecks
         }
     }
 
-    // Healthy row with decode callback queued before CancelPending() (e.g. Closing) must not publish after Drain.
     private static async Task RunEnqueuedHealthyCancelDoesNotPublishTest()
     {
         var root = Path.Combine(Path.GetTempPath(), "rawlab-repro-healthy-cancel-" + Guid.NewGuid().ToString("N"));
@@ -507,7 +495,6 @@ static class BatchSelectionCoordinatorChecks
         }
     }
 
-    // Identity flip A -> B -> A while first A decode callback is queued must not clobber second A's live CTS or publish A1.
     private static async Task RunIdentityFlipABAStaleCallbackTest()
     {
         var root = Path.Combine(Path.GetTempPath(), "rawlab-aba-" + Guid.NewGuid().ToString("N"));
@@ -546,7 +533,6 @@ static class BatchSelectionCoordinatorChecks
                         if (current == 1) return "thumb-A1";
                         if (current == 2)
                         {
-                            // Wait for B cancellation if reached.
                             var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
                             using var reg = ct.Register(() => tcs.TrySetCanceled(ct));
                             return await tcs.Task.ConfigureAwait(false);
@@ -558,21 +544,17 @@ static class BatchSelectionCoordinatorChecks
                     ValidatePhoto: _ => null,
                     PostToUi: ui.Post));
 
-            // Start A (#1) and let it finish background decode without draining UI.
             coordinator.SyncSnapshot([photoA], session.Selected, session.Failures);
             await coordinator.WaitForPendingAsync(() => 0).WaitAsync(TimeSpan.FromSeconds(5));
 
-            // Flip A -> B -> A before draining queued A (#1) callback.
             coordinator.SyncSnapshot([photoB], session.Selected, session.Failures);
             coordinator.SyncSnapshot([photoA], session.Selected, session.Failures);
             await secondDecodeStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-            // Drain stale A1 callback while A (#3) is still in-flight: must NOT publish thumb-A1 or clear live CTS!
             ui.Drain();
             Check(rows.Single().Thumbnail == null,
                 $"Stale A1 callback must not publish after A->B->A flip (thumb={rows.Single().Thumbnail})");
 
-            // Prove A (#3)'s CTS was NOT cleared by stale A1 callback by marking Failure and cancelling A (#3).
             coordinator.SyncSnapshot([photoA], session.Selected, new Dictionary<string, string> { [photoA.ID] = "Late error" });
             Check(secondDecodeToken.IsCancellationRequested,
                 "Second A decode token remains linked and cancellable after stale A1 callback drained");
@@ -586,7 +568,6 @@ static class BatchSelectionCoordinatorChecks
         }
     }
 
-    // REPRO-B: Validation completes and enqueues UI callback; CancelPending() called before Drain must block session write-through.
     private static async Task RunEnqueuedValidationAfterCancelPendingDoesNotMutateSessionTest()
     {
         var root = Path.Combine(Path.GetTempPath(), "rawlab-repro-b-" + Guid.NewGuid().ToString("N"));
@@ -618,7 +599,6 @@ static class BatchSelectionCoordinatorChecks
                     OnFailuresChanged: () => failuresChanged++));
 
             coordinator.Refresh(session);
-            // Wait for background validation & decode to enqueue UI callbacks and exit finally WITHOUT draining UI.
             await coordinator.WaitForPendingAsync(() => 0).WaitAsync(TimeSpan.FromSeconds(5));
 
             coordinator.CancelPending();

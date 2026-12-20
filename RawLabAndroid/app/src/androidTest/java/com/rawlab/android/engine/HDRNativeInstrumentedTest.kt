@@ -29,7 +29,6 @@ class HDRNativeInstrumentedTest {
         assumeTrue("Supply -PrawlabTestHDRJPEG/HEIC", instrumentation.context.assets.list("")!!.contains(name))
         val root = File(instrumentation.targetContext.cacheDir, "hdr-native-${UUID.randomUUID()}").apply { mkdirs() }
         try {
-            // 应用的 WorkingCopy 使用不透明文件名，不能依赖扩展名选择 HDR 解码器。
             val source = File(root, "working-copy.RAW")
             instrumentation.context.assets.open(name).use { input -> source.outputStream().use { input.copyTo(it) } }
             action(source, root)
@@ -158,7 +157,6 @@ class HDRNativeInstrumentedTest {
         }
     }
 
-    /** 33 MP 相机 JPEG 缩到 4096 需约 176 MB 像素内存，超过 Java 堆增长上限的一半，但 Bitmap 像素在 native 堆。 */
     @Test fun cameraJpegAdjustmentResizes33MegapixelSourceTo4096() {
         val root = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "camera-jpeg-${UUID.randomUUID()}")
         try {

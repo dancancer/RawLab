@@ -150,8 +150,6 @@ class ExportMetadataTest {
     @Test fun oversizedSourceKeepsCaptureTagsThatPrecedeTheReadLimit() {
         val dir = java.nio.file.Files.createTempDirectory("rawlab-bounded-meta").toFile()
         try {
-            // 读取上限是 16 MiB。下一个 IFD（预览图链）在 64 MiB 处，
-            // ExifInterface 读完所有标签后才跳过去，拍摄标签都在文件开头。
             val small = java.io.File(dir, "small.tif").also { SparseTiff.write(it, length = 4096, ifd0Offset = 8, nextIfdOffset = 0) }
             val large = java.io.File(dir, "large.tif").also { SparseTiff.write(it, length = 80L shl 20, ifd0Offset = 8, nextIfdOffset = 64L shl 20) }
             val expected = ExifInterface(small)
@@ -172,8 +170,6 @@ class ExportMetadataTest {
     @Test fun pointerBeyondTheLimitBeforeTheExifIfdRecoversAllCaptureTagsNatively() {
         val dir = java.nio.file.Files.createTempDirectory("rawlab-bounded-meta").toFile()
         try {
-            // K-1 像素位移 PEF 的布局：IFD0 里 SubIFD 指针（第二帧，远在上限之后）排在 Exif IFD 指针前面。
-            // 截断读取在 SubIFD 处中止，但原生核心按随机寻址补齐 Exif 段全部拍摄标签。
             val file = java.io.File(dir, "subifd.tif").also {
                 SparseTiff.write(it, length = 80L shl 20, ifd0Offset = 8, nextIfdOffset = 0, subIfdOffset = 64L shl 20)
             }
@@ -195,8 +191,6 @@ class ExportMetadataTest {
     @Test fun sourceWhoseMetadataLiesBeyondTheReadLimitRecoversAllCaptureTagsNatively() {
         val dir = java.nio.file.Files.createTempDirectory("rawlab-bounded-meta").toFile()
         try {
-            // 像 IIQ 那样第一个 IFD 在文件末尾：ExifInterface 截断读取拿不到标签，
-            // 原生核心按随机寻址无整文件缓冲地补齐全部拍摄标签。
             val file = java.io.File(dir, "tail.tif").also {
                 SparseTiff.write(it, length = 80L shl 20, ifd0Offset = 64L shl 20, nextIfdOffset = 0)
             }
@@ -240,11 +234,9 @@ class ExportMetadataTest {
             assertEquals(0.008, merged.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, Double.NaN), 1e-9)
             assertEquals("TAIL-LENS-925", merged.getAttribute(ExifInterface.TAG_LENS_SERIAL_NUMBER))
 
-            // Native fallback errors degrade cleanly instead of failing export.
             val oomDegraded = SourceExif.readTags(tail, "export") { throw OutOfMemoryError("native oom") }
             assertNull(oomDegraded.getAttribute(ExifInterface.TAG_MAKE))
 
-            // Ordinary <=16 MiB files never invoke native fallback and keep byte-identical tags.
             val small = java.io.File(dir, "small.tif").also {
                 SparseTiff.write(it, length = 4096, ifd0Offset = 8, nextIfdOffset = 0)
             }
@@ -255,7 +247,6 @@ class ExportMetadataTest {
                 assertEquals(tag, expected.getAttribute(tag), ordinary.getAttribute(tag))
             }
 
-            // JSON parser handles escaped NUL bytes (GPSVersionID) and malformed input safely.
             val parsed = com.rawlab.android.engine.NativeProcessor.parseCaptureMetadataJson(
                 """{"Make":"Phase One","GPSVersionID":"\u0002\u0003\u0000\u0000","Bad":123}"""
             )
@@ -311,7 +302,6 @@ class ExportMetadataTest {
                 assertEquals(name, expectedSerial, source.getAttribute(ExifInterface.TAG_LENS_SERIAL_NUMBER))
             }
 
-            // Oversized >16 MiB sparse TIFF with lens serial in early Exif IFD stays within heap budget.
             val oversized = java.io.File(dir, "oversized.arw").apply {
                 java.io.RandomAccessFile(this, "rw").use { raf ->
                     raf.setLength(20L shl 20)
@@ -344,7 +334,6 @@ class ExportMetadataTest {
                         "LENS-SN-456",
                         checkNotNull(ExportMetadata.readSource(outFile)).getAttribute(ExifInterface.TAG_LENS_SERIAL_NUMBER),
                     )
-                    // Existing EXIF tags must remain intact and readable by androidx ExifInterface.
                     val exif = ExifInterface(outFile)
                     assertEquals("SONY", exif.getAttribute(ExifInterface.TAG_MAKE))
                     assertEquals("BODY-SN-123", exif.getAttribute(ExifInterface.TAG_BODY_SERIAL_NUMBER))
@@ -352,17 +341,14 @@ class ExportMetadataTest {
                     val actualPayload = if (ext == "jpg") jpegScanBytes(outFile.readBytes()) else pngImageChunks(outFile.readBytes())
                     assertArrayEquals("$ext le=$littleEndian image payload untouched", expectedPayload, actualPayload)
 
-                    // Second write with same serial is an idempotent no-op.
                     val snapshot = outFile.readBytes()
                     assertTrue(ExifLensSerial.write(outFile, "LENS-SN-456"))
                     assertArrayEquals("$ext le=$littleEndian idempotent rewrite", snapshot, outFile.readBytes())
 
-                    // Replacing with a short <=3-char inline ASCII serial works cleanly.
                     assertTrue(ExifLensSerial.write(outFile, "S12"))
                     assertEquals("$ext le=$littleEndian short inline serial", "S12", readIndependentLensSerial(outFile))
                     assertEquals("BODY-SN-123", ExifInterface(outFile).getAttribute(ExifInterface.TAG_BODY_SERIAL_NUMBER))
 
-                    // TIFF whose IFD0 initially lacks an Exif IFD pointer (0x8769) also receives 0xA435 cleanly.
                     val noExifIfd = java.io.File(dir, "ifd0-only-$littleEndian.$ext").apply { writeBytes(wrap(ifd0OnlyTiff)) }
                     assertTrue(ExifLensSerial.write(noExifIfd, "LENS-SN-456"))
                     assertEquals("LENS-SN-456", readIndependentLensSerial(noExifIfd))
@@ -425,9 +411,9 @@ class ExportMetadataTest {
         val body = "BODY-SN-123\u0000".toByteArray(Charsets.US_ASCII)
         val lens = "$serial\u0000".toByteArray(Charsets.US_ASCII)
         val ifd0Offset = 8
-        val ifd0Count = 2 // Make + ExifIFD
+        val ifd0Count = 2
         val exifIfdOffset = ifd0Offset + 2 + ifd0Count * 12 + 4
-        val exifCount = 3 // CameraOwnerName + BodySerialNumber + LensSerialNumber
+        val exifCount = 3
         val dataStart = exifIfdOffset + 2 + exifCount * 12 + 4
         val makeAt = dataStart
         val ownerAt = makeAt + make.size
@@ -493,7 +479,6 @@ class ExportMetadataTest {
     }
 
     private fun buildMinimalJpeg(exifTiff: ByteArray?, includeLeadingXmp: Boolean = false): ByteArray {
-        // Minimal valid 1x1 baseline grayscale JPEG (SOF0 + DQT + DHT + SOS + 1x1 scan + EOI).
         val body = byteArrayOf(
             0xFF.toByte(), 0xDB.toByte(), 0x00, 0x43, 0x00,
             *ByteArray(64) { 1 },
@@ -545,7 +530,7 @@ class ExportMetadataTest {
     }
 
     private fun buildMinimalWebP(exifTiff: ByteArray): ByteArray {
-        val vp8x = ByteArray(10).apply { this[0] = 0x08 } // EXIF flag
+        val vp8x = ByteArray(10).apply { this[0] = 0x08 }
         val exifChunkSize = 8 + exifTiff.size + (exifTiff.size and 1)
         val riffSize = 4 + (8 + vp8x.size) + exifChunkSize
         val buf = java.nio.ByteBuffer.allocate(8 + riffSize).order(java.nio.ByteOrder.LITTLE_ENDIAN)
@@ -575,16 +560,15 @@ class ExportMetadataTest {
         val infe = box("infe", byteArrayOf(2, 0, 0, 0, 0, 1, 0, 0) + "Exif\u0000".toByteArray(Charsets.US_ASCII))
         val iinf = box("iinf", byteArrayOf(0, 0, 0, 0, 0, 1) + infe)
         val exifPayload = byteArrayOf(0, 0, 0, 0) + exifTiff
-        // Build placeholder iloc to measure exact meta box size, then patch absolute offset of mdat payload.
         fun makeMeta(exifOffset: Int): ByteArray {
             val ilocPayload = java.nio.ByteBuffer.allocate(4 + 2 + 2 + 2 + 2 + 2 + 8).order(java.nio.ByteOrder.BIG_ENDIAN)
-                .putInt(0) // version=0 flags=0
-                .put(0x44) // offSize=4, lenSize=4
-                .put(0x00) // baseOffSize=0
-                .putShort(1) // itemCount=1
-                .putShort(1) // itemId=1
-                .putShort(0) // dataRef=0
-                .putShort(1) // extentCount=1
+                .putInt(0)
+                .put(0x44)
+                .put(0x00)
+                .putShort(1)
+                .putShort(1)
+                .putShort(0)
+                .putShort(1)
                 .putInt(exifOffset)
                 .putInt(exifPayload.size)
                 .array()

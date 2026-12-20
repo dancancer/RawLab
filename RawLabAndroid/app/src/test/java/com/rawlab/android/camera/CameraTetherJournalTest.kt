@@ -132,28 +132,23 @@ class CameraTetherJournalTest {
         val run = journal.create("camera", "sony-test", listOf(old, tail), CameraImportDestination())
 
         val mode = CameraTetherObservationMode.Incremental(afterCursor = 1_999L)
-        // Older photo before cursor is omitted; tail anchor is present -> idle incremental poll succeeds with null batch.
         assertNull(journal.reserve(run, listOf(tail), mode).second)
 
-        // Missing tail anchor inside queried cursor window -> rejected as source change.
         val added = mobilePhoto(3, created = 3_000L)
         assertThrows(CameraTetherSourceException::class.java) {
             journal.reserve(run, listOf(added), mode)
         }
 
-        // Reusing an older photo's camera object slot (mobile:1:1) with changed metadata -> rejected even when before cursor.
         val reusedSlot = mobilePhoto(1, created = 3_000L, size = 200)
         assertThrows(CameraTetherSourceException::class.java) {
             journal.reserve(run, listOf(tail, reusedSlot), mode)
         }
 
-        // Valid new photo + same-timestamp photo are reserved cleanly without re-sending old baseline.
         val sameTime = mobilePhoto(4, created = 2_000L)
         val (updated, batch) = journal.reserve(run, listOf(tail, sameTime, added), mode)
         assertEquals(listOf(sameTime, added), batch!!.photos)
         assertEquals(4, updated.observedPhotos.size)
 
-        // Incremental addition pushing total session photos past 10,000 throws PhotoLimitExceededException.
         val nearLimitRun = journal.create("camera", "sony-test", (1..9_995).map { mobilePhoto(it, created = it * 1_000L) }, CameraImportDestination())
         val delta = listOf(mobilePhoto(9_995, created = 9_995_000L)) + (9_996..10_002).map { mobilePhoto(it, created = it * 1_000L) }
         assertThrows(com.rawlab.android.camera.protocol.CameraMediaSession.PhotoLimitExceededException::class.java) {
@@ -166,36 +161,27 @@ class CameraTetherJournalTest {
         val baseline = (1..10_000).map(::card)
         val run = journal.create("camera", "sony-test", baseline, CameraImportDestination(), truncatedListing = true)
         assertTrue(run.truncatedListing)
-        // 满窗口列表且最旧一批滑出窗口：截断 run 按最近窗口语义继续，并为新增照片预留批次。
         val added = (10_001..10_006).map(::card)
         val slid = baseline.drop(6) + added
         val (grown, batch) = journal.reserve(run, slid)
         assertEquals(added, batch!!.photos)
         assertEquals(baseline.size + added.size, grown.observedPhotos.size)
-        // 列表未满（窗口未成形）：即便 run 标记截断，旧对象缺席仍是来源变化。
         assertThrows(CameraTetherSourceException::class.java) { journal.reserve(run, baseline.drop(3)) }
-        // 增量越过 10000：截断 run 继续预留批次，而不是抛上限把连接断掉。
         val (crossed, crossing) = journal.reserve(run, baseline.drop(7) + (10_001..10_007).map(::card),
             CameraTetherObservationMode.Incremental())
         assertEquals(7, crossing!!.photos.size)
         assertEquals(10_007, crossed.observedPhotos.size)
-        // rebase 按满窗口下界放行缺席旧对象，窗口标记随新快照刷新。
         val rebased = journal.rebase(run.copy(shutterRequestedAt = 5L), baseline.drop(5) + (10_001..10_005).map(::card))
         assertEquals(10_000, rebased.baseline.size)
         assertNull(rebased.shutterRequestedAt)
         assertTrue(rebased.truncatedListing)
-        // 换成一张全新小卡（窗口未成形、零重叠）：rebase 拒绝而不是整卡静默折入。
         assertThrows(CameraTetherSourceException::class.java) { journal.rebase(run, listOf(card(10_001))) }
-        // 已登记批次的原件缺席：即便窗口满且它不是最旧，也必须判来源变化。
         val withBatch = journal.reserve(run, baseline.drop(1) + listOf(card(10_001))).first
         assertThrows(CameraTetherSourceException::class.java) { journal.rebase(withBatch, baseline) }
-        // 同名同尺寸同拍摄时间的歧义候选（两条元数据相同的对象）不允许被窗口吞掉，判来源变化。
         assertThrows(CameraTetherSourceException::class.java) {
             journal.rebase(run, baseline.drop(2) + listOf(card(1), CameraPhoto("key-1-alt", "DSC00001.ARW", 100L, 1L)))
         }
-        // 持久化保留截断标记。
         assertTrue(CameraTetherJournal(root).load().single().truncatedListing)
-        // 对照：非截断 run 同一轮询仍抛上限。
         val normal = journal.create("camera", "sony-test", baseline, CameraImportDestination())
         assertThrows(com.rawlab.android.camera.protocol.CameraMediaSession.PhotoLimitExceededException::class.java) {
             journal.reserve(normal, slid, CameraTetherObservationMode.Incremental())
@@ -235,7 +221,6 @@ class CameraTetherJournalTest {
         )
         assertEquals(listOf(slot2Second), batch!!.photos)
 
-        // Reusing slot-2's object handle (s2:10:1) with changed metadata must still fail as source changed.
         val overwrittenSlot2 = slot2First.copy(key = "s2:10:1:DSC00099.ARW:400:9", name = "DSC00099.ARW", size = 400L, created = 9L)
         assertThrows(CameraTetherSourceException::class.java) {
             journal.reserve(reserved, listOf(overwrittenSlot2), CameraTetherObservationMode.Incremental(afterCursor = 3L))

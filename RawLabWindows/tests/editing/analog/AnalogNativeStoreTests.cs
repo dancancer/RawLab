@@ -5,7 +5,6 @@ using Xunit;
 
 namespace RawLab.Windows.Tests;
 
-// 走真正的原生 SQLite 存储（Edits 目录 + sony2fuji.dll）。原生库不可用时直接失败，不静默跳过。
 [Trait("Category", "Native")]
 [Trait("Suite", "default")]
 public sealed class AnalogNativeStoreTests
@@ -55,7 +54,6 @@ public sealed class AnalogNativeStoreTests
     {
         var (root, editsDir, photo, identity) = Setup();
         try {
-            // 与 EditStore 一致：Windows 记录（PascalCase）经原生 upsert 写入，再由原生行重建读回。
             var seeded = new SavedEdit(identity, new Adjustments().Capture() with { OpticalDiffusion = Diffusion, FilmEmulsion = Emulsion }, null);
             NativeUpsert(root, identity.Path, JsonSerializer.Serialize(seeded));
             AssertNoAnalogInUnknownSlices(NativeRow(root, identity.Path));
@@ -92,7 +90,6 @@ public sealed class AnalogNativeStoreTests
             store.Save(photo, new Adjustments().Capture() with { OpticalDiffusion = Diffusion, FilmEmulsion = Emulsion }, null);
             Assert.Contains("opticalDiffusion", NativeRow(root, identity.Path).ToJsonString());
 
-            // 关闭：块置空保存。
             store.Save(photo, new Adjustments().Capture() with { OpticalDiffusion = null, FilmEmulsion = null }, null);
             var cleared = NativeRow(root, identity.Path);
             foreach (var name in new[] { "OpticalDiffusion", "FilmEmulsion", "opticalDiffusion", "filmEmulsion" })
@@ -105,8 +102,6 @@ public sealed class AnalogNativeStoreTests
         } finally { Directory.Delete(root, true); }
     }
 
-    // 重置：走界面“全部重置”的同一入口 EditorAdjustmentRules.PrepareReset(All)，再把候选记录存进原生库。
-    // 有 Analog 引擎时两块随其他调整一起清掉且不能复活；没有引擎时两块对用户不可见，重置必须原样保留。
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

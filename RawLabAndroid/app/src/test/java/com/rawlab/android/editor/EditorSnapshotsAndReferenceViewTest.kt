@@ -58,7 +58,6 @@ class EditorSnapshotsAndReferenceViewTest {
             editStore: EditorEditStore,
         ): ReferenceRenderOutput {
             if (shouldFail()) error("Simulated reference failure")
-            // Read-only lookup ONLY.
             editStore.load(identity)
             albumEditStoreReads.incrementAndGet()
             return ReferenceRenderOutput(
@@ -162,7 +161,6 @@ class EditorSnapshotsAndReferenceViewTest {
         harness.onMain { model.edit(modified) }
         harness.awaitState(model) { it.edits.exposure == 1.25f && !it.rendering && !it.committingAdjustments }
 
-        // Apply the saved snapshot and verify dormant HDR is preserved and single-step undo works.
         val applyLatch = CountDownLatch(1)
         var appliedOk = false
         harness.onMain {
@@ -183,13 +181,11 @@ class EditorSnapshotsAndReferenceViewTest {
         assertTrue(model.canUndoAdjustment)
         assertEquals(AdjustmentHistoryTransaction.Action.SNAPSHOT, model.adjustmentTransactions.last().action)
 
-        // Single-step Undo restores pre-snapshot edits AND dormant HDR.
         val undoLatch = CountDownLatch(1)
         harness.onMain { model.undoAdjustment { undoLatch.countDown() } }
         assertTrue(undoLatch.await(5, TimeUnit.SECONDS))
         harness.awaitState(model) { it.edits.exposure == 1.25f && it.edits.hdr?.exposure == 1.6f }
 
-        // Single-step Redo reapplies snapshot.
         val redoLatch = CountDownLatch(1)
         harness.onMain { model.redoAdjustment { redoLatch.countDown() } }
         assertTrue(redoLatch.await(5, TimeUnit.SECONDS))
@@ -262,7 +258,6 @@ class EditorSnapshotsAndReferenceViewTest {
         val store = EditStore(File(harness.app.filesDirectory, "edits"))
         val notifyBefore = store.currentNotifySequence()
 
-        // 1) Load AlbumPhotoRef -> verify read-only (zero store writes / notify seq bump / migrations).
         harness.onMain { model.selectReferenceAlbumPhoto(albumCandidate) }
         awaitCondition { model.referenceView.value.frame != null && !model.referenceView.value.loading }
         assertNotNull(model.referenceView.value.frame?.histogram)
@@ -271,7 +266,6 @@ class EditorSnapshotsAndReferenceViewTest {
         assertNull(store.load(PhotoIdentity(albumRefUri.toString())))
         assertNull(store.processingMigration(PhotoIdentity(albumRefUri.toString())))
 
-        // 2) Load ExternalImageRef -> verify strict read-only (zero editStore reads or writes).
         harness.onMain { model.selectReferenceExternalUri(externalRefUri) }
         awaitCondition {
             model.referenceView.value.source is ReferenceSource.ExternalImageRef &&
@@ -281,14 +275,12 @@ class EditorSnapshotsAndReferenceViewTest {
         assertEquals(notifyBefore, store.currentNotifySequence())
         assertNull(store.load(PhotoIdentity(externalRefUri.toString())))
 
-        // 3) RawLabApplication.onTrimMemory releases reference bitmap, histogram & native caches immediately.
         RawLabApplication().onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
         awaitCondition { model.referenceView.value.frame == null }
         assertNull(model.referenceView.value.frame?.bitmap)
         assertNull(model.referenceView.value.frame?.histogram)
         assertTrue(referenceGateway.releaseCount.get() >= 1)
 
-        // 4) Reload SavedSnapshotRef, then toggle SDR->HDR -> referenceView cleared & snapshot list switches rendition.
         val snapLatch = CountDownLatch(1)
         harness.onMain { model.createSnapshot("Base SDR") { snapLatch.countDown() } }
         assertTrue(snapLatch.await(5, TimeUnit.SECONDS))
@@ -306,7 +298,6 @@ class EditorSnapshotsAndReferenceViewTest {
         harness.awaitState(model) { !it.edits.isHDREditing && !it.rendering && !it.committingAdjustments }
         awaitCondition { model.snapshotLibrary.value.rendition == EditSnapshotRendition.SDR }
 
-        // Toggle back to HDR, re-open Reference View, then switch to photo B -> reference cleared immediately.
         harness.onMain { model.setHDRMode(true) }
         harness.awaitState(model) { it.edits.isHDREditing && !it.rendering && !it.committingAdjustments }
         awaitCondition { model.snapshotLibrary.value.rendition == EditSnapshotRendition.HDR }
@@ -318,7 +309,6 @@ class EditorSnapshotsAndReferenceViewTest {
         awaitCondition { !model.referenceView.value.isActive && model.referenceView.value.frame == null }
         assertTrue(referenceGateway.releaseCount.get() > releasesBeforeSwitch)
 
-        // Wait for photo B import to settle, load reference again, then trigger onCleared via ViewModelStore clear.
         harness.awaitState(model) { it.photo?.name == "next_photo.dng" && !it.rendering }
         harness.onMain { model.selectReferenceExternalUri(externalRefUri) }
         awaitCondition { model.referenceView.value.frame != null }

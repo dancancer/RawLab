@@ -69,7 +69,6 @@ public sealed class AgentScreenshotTests
         Assert.True(File.Exists(outputPath));
         Assert.True(new FileInfo(outputPath).Length > 4096, $"Rendered PNG too small: {outputPath}");
 
-        // Ensure the image is not blank/uniform
         var stride = bmp.PixelWidth * 4;
         var pixels = new byte[stride * bmp.PixelHeight];
         bmp.CopyPixels(pixels, stride, 0);
@@ -139,7 +138,6 @@ public sealed class AgentScreenshotTests
             {
                 Loc.SetPreference("zh-Hans", null);
 
-                // 1. First-takeover confirmation modal
                 var confirmWin = new AgentTakeoverConfirmationWindow(new PendingTakeoverConfirmation(
                     "mcp-session-01",
                     AgentSessionSourceKind.Mcp,
@@ -150,7 +148,6 @@ public sealed class AgentScreenshotTests
                 SaveAndVerifyPng(RenderVisualToBitmap(confirmWin), Path.Combine(outDir, "01-first-takeover-modal.png"));
                 confirmWin.Close();
 
-                // 2 & 3. MainWindow with real DNG loaded: Takeover banner + locked controls & Darkroom Assistant sidebar
                 var photoCopy = Path.Combine(root, "portrait-sample.dng");
                 File.Copy(dngFixture, photoCopy);
 
@@ -161,7 +158,6 @@ public sealed class AgentScreenshotTests
                 PumpUntil(() => mainWin.HasPreviewResultForTests, TimeSpan.FromSeconds(25));
                 PumpUi(6);
 
-                // 2) Active Takeover Banner + Locked Controls
                 mainWin.AgentController.AutoTakeoverDecisionForTesting = true;
                 AwaitWithPump(mainWin.AgentController.RequestTakeoverApprovalIfNeededAsync(
                     "mcp-session-live",
@@ -176,7 +172,6 @@ public sealed class AgentScreenshotTests
                 mainWin.AgentController.StopActiveTakeover();
                 PumpUntil(() => !mainWin.IsAgentTakeoverLocked, TimeSpan.FromSeconds(5));
 
-                // 3) Darkroom Assistant Sidebar (steps, zero-write preview proposal, pinned anchor, undo/apply controls)
                 mainWin.AgentSettingsStore.ZeroWritePreviewDefault = true;
                 mainWin.PinInspectionAnchorForTests(0.45, 0.42);
                 mainWin.SetAssistantSidebarVisible(true);
@@ -203,7 +198,6 @@ public sealed class AgentScreenshotTests
                 SaveAndVerifyPng(RenderVisualToBitmap(mainWin), Path.Combine(outDir, "03-darkroom-assistant-sidebar.png"));
                 mainWin.Close();
 
-                // 4. SettingsWindow Category 5 (External IPC default ON + BYOK DPAPI / Cloud Consent)
                 var settingsStore = new DarkroomAgentSettingsStore(Path.Combine(root, "settings-agent"), new InMemoryAgentSecretStore());
                 settingsStore.VlmConfig = settingsStore.VlmConfig with
                 {
@@ -230,7 +224,6 @@ public sealed class AgentScreenshotTests
                 SaveAndVerifyPng(RenderVisualToBitmap(settingsWin), Path.Combine(outDir, "04-settings-smart-assistant.png"));
                 settingsWin.Close();
 
-                // 5. EN vs ZH-Hans localization legibility comparison (side-by-side rendered PNG)
                 Loc.SetPreference("en", null);
                 var enModal = new AgentTakeoverConfirmationWindow(new PendingTakeoverConfirmation(
                     "en-check", AgentSessionSourceKind.Mcp, "MCP Client · Exposure & WB", "win-en"));

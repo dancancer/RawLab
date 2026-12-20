@@ -56,11 +56,9 @@ class CameraTetherStateTest {
         val identity = CameraHardwareIdentity("ILCE-7CM2", "1234567")
         val paused = CameraTetherRun("run", "camera", "profile", 0, emptyList(), CameraImportDestination(),
             status = CameraTetherStatus.PAUSED, shutterRequestedAt = 1L, hardwareIdentity = identity)
-        // 首拍还没登记成批次就断线：没有已预留原件可重验，续接只允许 rebase。
         assertEquals(emptyList<CameraImportJob>(), paused.recoveryJobs(emptyList()))
         val withBaseline = paused.copy(baseline = listOf(photo("baseline")))
         assertEquals(emptyList<CameraImportJob>(), withBaseline.recoveryJobs(emptyList()))
-        // 已结束或缺机身序列号的 run 仍然不可续接。
         assertNull(paused.copy(status = CameraTetherStatus.ENDED).recoveryJobs(emptyList()))
         assertNull(paused.copy(hardwareIdentity = null).recoveryJobs(emptyList()))
     }
@@ -77,7 +75,6 @@ class CameraTetherStateTest {
         assertFalse(stuckState.copy(failure = CameraTetherFailure.SOURCE).canConfirmAndContinue)
         assertFalse(stuckState.copy(phase = CameraTetherPhase.RECEIVING).canConfirmAndContinue)
         assertFalse(CameraTetherState(phase = CameraTetherPhase.PAUSED, failure = CameraTetherFailure.UNKNOWN_SHOT).canConfirmAndContinue)
-        // 能续接时继续走重连入口；确认按钮只给无法续接的卡死 run。
         val resumable = CameraTetherState(phase = CameraTetherPhase.PAUSED,
             run = stuck.copy(batches = emptyList()), failure = CameraTetherFailure.UNKNOWN_SHOT)
         assertTrue(resumable.canResume)
@@ -90,12 +87,10 @@ class CameraTetherStateTest {
         val shot = photo("shot")
         val run = CameraTetherRun("run", "camera", "profile", 0, listOf(baseline), CameraImportDestination(),
             batches = listOf(CameraTetherBatch("job", listOf(shot))), status = CameraTetherStatus.PAUSED, hardwareIdentity = identity)
-        // 基线从未下载没有摘要；拍成第一张后（批次已登记）续接不能因此退回 null。
         val job = CameraImportJob("job", "camera", 0, listOf(
             CameraImportItem(shot, saved = MediaPhoto("content://media/job", shot.name, "Pictures/", false), digest = "x")),
             CameraJobStatus.COMPLETE)
         assertEquals(listOf(job), run.recoveryJobs(listOf(job)))
-        // 已登记批次缺失时仍然拒绝续接，由「确认结果后继续」兜底。
         assertNull(run.recoveryJobs(emptyList()))
     }
 

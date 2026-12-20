@@ -29,7 +29,7 @@ internal static class ControllerChecks
         public void Install(UpdateDescriptor release, bool restart)
         {
             if (PreDispatchInstallError != null) throw PreDispatchInstallError;
-            if (LaunchError != null) throw LaunchError; // Update.exe 进程在拉起前抛异常，不计数为已调度。
+            if (LaunchError != null) throw LaunchError;
             Installs++;
             if (RejectInstall) throw new IOException("Injected dispatch failure");
         }
@@ -579,7 +579,6 @@ internal static class ControllerChecks
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
-    // Update.exe 进程拉起前抛异常必须回退为普通 Failed，不进入 RequiresRecovery。
     private static async Task UpdateExeLaunchFailureStaysRetryable(Action<bool, string> check)
     {
         var cases = new (string Name, Func<Exception> Error)[]
@@ -691,8 +690,6 @@ internal static class ControllerChecks
 
     private static async Task FutureEnumStateStaysEditable(Action<bool, string> check)
     {
-        // Q13 回滚兼容：旧版读到新版写入的未知枚举值（无安装证据）时降级为 Idle，编辑区保持可用；
-        // 已知 Installing/PendingRestart 的锁定语义由 WP-09 用例继续把守。
         var root = Path.Combine(Path.GetTempPath(), "rawlab-future-enum-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -705,7 +702,6 @@ internal static class ControllerChecks
                 var download = saved.PendingUpdate.BeginDownload()!.Value;
                 saved.PendingUpdate.Preparing(download); saved.PendingUpdate.Verified(download);
                 saved.PendingUpdate.Choose(UpdateInstallChoice.AfterTasks);
-                // 失败阶段槽位用 Failed 基底；Phase/Choice 槽位保持 PackageReady 待装基底（贴合真实待装选择回滚）。
                 if (slot == "FailureStage") saved.PendingUpdate.Fail("network", "dropped", download);
                 var document = JsonNode.Parse(JsonSerializer.Serialize(saved))!.AsObject();
                 var pending = document["PendingUpdate"]!.AsObject();
@@ -733,8 +729,6 @@ internal static class ControllerChecks
 
     private static async Task EvidenceComboKeepsInstallGate(Action<bool, string> check)
     {
-        // 未知枚举与安装证据并存时不得进入「删备份」的降级分支——
-        // 保持启动存储门禁、不触发 DiscardUnreferencedBackups、磁盘 BackupPath 保持被引用。
         var root = Path.Combine(Path.GetTempPath(), "rawlab-evidence-combo-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -778,8 +772,6 @@ internal static class ControllerChecks
 
     private static async Task DiskBackupWithUnknownEnumIsNotDiscarded(Action<bool, string> check)
     {
-        // state.json 无 JSON BackupPath/Previous*，但磁盘存在 Backups/Recoveries/recovery-in-progress.json
-        // 且 PendingUpdate 含未知枚举时，controller 启动不得降级为 Idle 并在启动清理中静默删除备份。
         var root = Path.Combine(Path.GetTempPath(), "rawlab-disk-backup-gate-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -837,7 +829,6 @@ internal static class ControllerChecks
                     "Unknown enum with recovery-in-progress journal keeps storage gate");
             }
             {
-                // 已完成恢复的历史用户在非安装未知枚举下不得被永久锁死，过期 .staging-* 应按生命周期被回收。
                 var histRoot = Path.Combine(root, "HistoricalRecovery");
                 var directory = Path.Combine(histRoot, "Updates");
                 var edits = Path.Combine(histRoot, "Edits"); Directory.CreateDirectory(edits);
@@ -1209,7 +1200,6 @@ internal static class ControllerChecks
             var adapter = new Adapter();
             var controller = new DesktopUpdateController(adapter, new(), store, "0.8.2", "14", automaticCheck: true);
 
-            // (a1) Toggling AutomaticCheck while CheckAsync is blocked saving Available preserves both
             var availableSaveBlocked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Volatile.Write(ref saveBlocked, availableSaveBlocked);
             allowSaveFinish.Reset();
@@ -1228,7 +1218,6 @@ internal static class ControllerChecks
                 !persistedAfterCheck.AutomaticCheck && persistedAfterCheck.PendingUpdate.Phase == UpdatePhase.Available,
                 "Concurrent SetAutomaticCheckAsync(false) during Available save preserves both AutomaticCheck=false and Available");
 
-            // (a2) Toggling AutomaticCheck while DownloadAsync is blocked saving PackageReady preserves both
             await controller.SetAutomaticCheckAsync(true);
             var packageReadySaveBlocked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Volatile.Write(ref saveBlocked, packageReadySaveBlocked);
@@ -1248,7 +1237,6 @@ internal static class ControllerChecks
                 !persistedAfterDownload.AutomaticCheck && persistedAfterDownload.PendingUpdate.Phase == UpdatePhase.PackageReady,
                 "Concurrent SetAutomaticCheckAsync(false) during PackageReady save preserves both AutomaticCheck=false and PackageReady");
 
-            // (a3) Reverse order: CheckAsync starting while SetAutomaticCheckAsync(false) is blocked in store.Save
             files.Clear();
             var controller2 = new DesktopUpdateController(new Adapter(), new(), store, "0.8.2", "14", automaticCheck: true);
             var toggleSaveBlocked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1307,7 +1295,6 @@ internal static class ControllerChecks
             var adapter = new Adapter();
             var controller = new DesktopUpdateController(adapter, new(), store, "0.8.2", "14");
 
-            // (b1) CancelAsync during CheckAsync's Available SaveAsync must not clobber Available back to Idle
             allowSaveFinish.Reset();
             phaseToBlock = UpdatePhase.Available;
             var checkTask = controller.CheckAsync(true);
@@ -1322,7 +1309,6 @@ internal static class ControllerChecks
                 persisted.PendingUpdate.Phase == UpdatePhase.Available && persisted.PendingUpdate.Release != null,
                 "CancelAsync called while Available save is in flight does not clobber Available back to Idle");
 
-            // (b2) CancelAsync during adapter.CheckAsync does not get clobbered if adapter completes concurrently
             files.Clear();
             var raceAdapter = new Adapter { PendingCheck = new(TaskCreationOptions.RunContinuationsAsynchronously) };
             var raceController = new DesktopUpdateController(raceAdapter, new(), store, "0.8.2", "14");

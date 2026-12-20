@@ -117,7 +117,6 @@ class CameraTetherLivenessTest {
             )
         }
 
-        /** Advances virtual time from a parked state; returns true if parked again, false if controller exited loop. */
         suspend fun stepParkedTick(controller: CameraTetherController, deltaMillis: Long = 250L): Boolean {
             markActivity()
             currentMillis.addAndGet(deltaMillis)
@@ -616,7 +615,6 @@ class CameraTetherLivenessTest {
     fun initialBusyAndTransientReadResponsesKeepTheSameSession() = withWorkspace { _, store, journal, lock ->
         val shot = FakeCardEntry(1, 1, "DSC00001.ARW", 1_730_000_001_000L, rawPayload(1))
         FakeTetherCameraServer().use { camera ->
-            // Initial observation used to bypass the main-loop retry and tear down the session.
             camera.rejectNext(0x923c, 0x2019, 0x2005)
             val clock = VirtualLoopClock(camera)
             val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -628,7 +626,6 @@ class CameraTetherLivenessTest {
                 assertEquals(CameraTetherPhase.READY, controller.state.value.phase)
                 assertEquals(2, camera.deliveredRejections.get())
                 assertEquals(1, camera.sessionOpenCalls.get())
-                // A busy download is a complete response too: retry only that read, without reopening PTP.
                 camera.rejectNext(0x923d, 0x2019)
                 camera.onShutterTriggered = { camera.addEntry(shot) }
                 controller.capture()
@@ -754,7 +751,6 @@ class CameraTetherLivenessTest {
                 assertTrue(resumed.state.value.saved.any { it.uri == savedUri })
                 assertEquals(jobId, resumed.state.value.jobs.single().id)
                 assertEquals(CameraJobStatus.COMPLETE, resumed.state.value.jobs.single().status)
-                // One source revalidation for the saved item, then exactly the unfinished item.
                 assertEquals(2, camera.downloadCalls.get())
                 assertNull(resumed.state.value.failure)
             } finally {
@@ -823,7 +819,6 @@ class CameraTetherLivenessTest {
             val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val controller = CameraTetherController(controllerScope, store, journal, lock, {}, clock::now, clock::pause)
             try {
-                // 1) Initial session: shoot photo #1 and receive it so the run has a registered batch and canResume == true.
                 camera.onShutterTriggered = { camera.addEntry(firstShot) }
                 controller.start(camera.socketFactory(), InetAddress.getLoopbackAddress(), clientId,
                     SonyCameraModel.A7CII, "BLE:sony", destination, resume = false, cardSavingConfirmed = false)
@@ -832,13 +827,11 @@ class CameraTetherLivenessTest {
                 assertNull(controller.state.value.failure)
 
                 controller.capture()
-                // Tick 1..12 (3,000 ms): processes shutter request and reconciles card to download firstShot.
                 repeat(12) { assertTrue(clock.stepParkedTick(controller)) }
                 assertEquals(CameraTetherPhase.READY, controller.state.value.phase)
                 assertEquals(1, controller.state.value.saved.size)
                 assertNull(controller.state.value.run?.shutterRequestedAt)
 
-                // 2) Press shutter for shot #2, then simulate backgrounding/disconnect before photo arrives.
                 camera.onShutterTriggered = null
                 controller.capture()
                 assertTrue(clock.stepParkedTick(controller))
@@ -852,10 +845,8 @@ class CameraTetherLivenessTest {
                 assertTrue(controller.state.value.canResume)
                 assertNotNull(journal.load().single().shutterRequestedAt)
 
-                // Simulate camera having written offlineUnknownShot while disconnected.
                 camera.addEntry(offlineUnknownShot)
 
-                // 3) Resume session with pending shutterRequestedAt marker.
                 val resumeClock = VirtualLoopClock(camera, initialMillis = 100_000L)
                 val resumedController = CameraTetherController(controllerScope, store, journal, lock, {}, resumeClock::now, resumeClock::pause)
                 resumedController.restore(journal.load(), store.load())
@@ -869,7 +860,6 @@ class CameraTetherLivenessTest {
                 val initialResumedPhase = resumedController.state.value.phase
                 val markerAfterResume = resumedController.state.value.run?.shutterRequestedAt
 
-                // Advance 45 seconds (180 ticks * 250ms = 45,000ms > 35,000ms): must NOT fail or loop!
                 var survivedTicks = 0
                 for (tick in 1..180) {
                     if (!resumeClock.stepParkedTick(resumedController)) break
@@ -887,10 +877,8 @@ class CameraTetherLivenessTest {
                 assertEquals(CameraTetherFailure.UNKNOWN_SHOT, resumedController.state.value.failure)
                 assertNull(markerAfterResume)
                 assertNull(journal.load().single().shutterRequestedAt)
-                // Offline unknown shot was folded into baseline, not auto-imported.
                 assertEquals(1, resumedController.state.value.saved.size)
 
-                // 4) Control check: normal in-session shutter confirmation still works and clears the notice!
                 val confirmedShot = FakeCardEntry(3, 1, "DSC00003.ARW", 1_730_000_003_000L, rawPayload(3))
                 camera.onShutterTriggered = { camera.addEntry(confirmedShot) }
                 resumedController.capture()
@@ -900,7 +888,6 @@ class CameraTetherLivenessTest {
                 assertNull(resumedController.state.value.run?.shutterRequestedAt)
                 assertEquals(2, resumedController.state.value.saved.size)
 
-                // 5) Control check: an in-session unconfirmed shot STILL times out after 35s with UNKNOWN_SHOT!
                 camera.onShutterTriggered = null
                 resumedController.capture()
                 var exited = false
@@ -942,7 +929,6 @@ class CameraTetherLivenessTest {
                     clock.awaitParked(controller)
                     assertEquals(CameraTetherPhase.READY, controller.state.value.phase)
                     camera.resetCounters()
-                    // 60 seconds idle = 240 ticks * 250ms (40 reconciliations at 1,500ms interval).
                     repeat(240) { assertTrue(clock.stepParkedTick(controller)) }
                     smallIdle923c = camera.list923cCalls.get()
                     controller.stop(ended = true)
@@ -969,17 +955,14 @@ class CameraTetherLivenessTest {
                     clock.awaitParked(controller)
                     assertEquals(CameraTetherPhase.READY, controller.state.value.phase)
                     camera.resetCounters()
-                    // 60 seconds idle = 240 ticks * 250ms.
                     repeat(240) { assertTrue(clock.stepParkedTick(controller)) }
                     largeIdle923c = camera.list923cCalls.get()
 
-                    // New photo #1 sharing exact tail timestamp with entry #2500 (1_730_002_500_000L).
                     camera.resetCounters()
                     camera.addEntry(FakeCardEntry(2_501, 1, "DSC02501.ARW", 1_730_002_500_000L, rawPayload(21)))
                     repeat(6) { assertTrue(clock.stepParkedTick(controller)) }
                     sameTimestamp923c = camera.list923cCalls.get()
 
-                    // New photo #2 with advancing timestamp (1_730_002_501_000L).
                     camera.resetCounters()
                     camera.addEntry(FakeCardEntry(2_502, 1, "DSC02502.ARW", 1_730_002_501_000L, rawPayload(22)))
                     repeat(6) { assertTrue(clock.stepParkedTick(controller)) }
@@ -1027,7 +1010,6 @@ class CameraTetherLivenessTest {
                     clock.awaitParked(controller)
                     assertEquals(CameraTetherPhase.READY, controller.state.value.phase)
                     camera.resetCounters()
-                    // Advance first 60s idle (4 * 15s) -> 0 card reconciliations; next 60s (total 120s) -> 1 full legacy idle reconciliation.
                     repeat(4) { assertTrue(clock.stepParkedTick(controller, deltaMillis = 15_000L)) }
                     smallIdle60sOps = camera.storage1004Calls.get() + camera.handles1007Calls.get() + camera.objectInfo1008Calls.get()
                     repeat(4) { assertTrue(clock.stepParkedTick(controller, deltaMillis = 15_000L)) }
@@ -1064,7 +1046,6 @@ class CameraTetherLivenessTest {
                     largeReconcile1008 = camera.objectInfo1008Calls.get()
                     largeReconcileOps = camera.storage1004Calls.get() + camera.handles1007Calls.get() + largeReconcile1008
 
-                    // Add a new photo (#1001) and advance one full 120s reconciliation period.
                     camera.resetCounters()
                     camera.addEntry(FakeCardEntry(1_001, 1, "DSC01001.ARW", 1_730_001_001_000L, rawPayload(31)))
                     assertTrue(clock.stepParkedTick(controller, deltaMillis = 120_000L))
@@ -1108,7 +1089,6 @@ class CameraTetherLivenessTest {
                 clock.awaitParked(controller)
                 assertEquals(CameraTetherPhase.READY, controller.state.value.phase)
 
-                // 按下快门后照片落到卡上，但这次联机还没把它登记成批次就断了连接。
                 camera.onShutterTriggered = { camera.addEntry(offlineShot) }
                 controller.capture()
                 assertTrue(clock.stepParkedTick(controller))
@@ -1122,7 +1102,6 @@ class CameraTetherLivenessTest {
                 assertEquals(CameraTetherStatus.PAUSED, paused.status)
                 assertTrue(paused.batches.isEmpty())
                 assertNotNull(paused.shutterRequestedAt)
-                // 首拍未登记也必须可以续接，而不是再拒一次逼用户手动导入。
                 assertTrue("unregistered first shot must stay resumable", controller.state.value.canResume)
 
                 val resumeClock = VirtualLoopClock(camera, initialMillis = 100_000L)
@@ -1136,7 +1115,6 @@ class CameraTetherLivenessTest {
                     CameraTetherPhase.READY, resumed.state.value.phase)
                 assertEquals(CameraTetherFailure.UNKNOWN_SHOT, resumed.state.value.failure)
                 assertNull(resumed.state.value.run?.shutterRequestedAt)
-                // 断线期间的照片折叠进新基线，不自动补传，等待机身核对。
                 assertEquals(emptyList<String>(), resumed.state.value.saved.map { it.photo.name })
                 assertEquals(1, resumed.state.value.run?.baseline?.size)
                 assertEquals(CameraTetherStatus.ACTIVE, resumed.state.value.run?.status)
@@ -1155,7 +1133,6 @@ class CameraTetherLivenessTest {
         val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val controller = CameraTetherController(controllerScope, store, journal, lock, {})
         try {
-            // 批次没登记进 Store 的暂停 run：无法续接，只能确认结果后结束。
             val created = journal.create("BLE:sony", "sony", emptyList(), CameraImportDestination())
             val stuck = journal.reserve(created, listOf(shot)).first
                 .copy(status = CameraTetherStatus.PAUSED, shutterRequestedAt = 5L)
@@ -1173,7 +1150,6 @@ class CameraTetherLivenessTest {
             val ended = journal.load().single()
             assertEquals(CameraTetherStatus.ENDED, ended.status)
             assertNull(ended.shutterRequestedAt)
-            // 已结束的 run 不再参与续接或确认入口。
             controller.restore(journal.load(), store.load())
             assertFalse(controller.state.value.canConfirmAndContinue)
         } finally {
@@ -1196,7 +1172,6 @@ class CameraTetherLivenessTest {
                 controller.start(camera.socketFactory(), InetAddress.getLoopbackAddress(), UUID.randomUUID(),
                     SonyCameraModel.A7CII, "BLE:sony-oversized", CameraImportDestination(), resume = false, cardSavingConfirmed = false)
                 clock.awaitParked(controller)
-                // 超限只提示并只列出最近窗口，连接必须保持而不是断开回选片。
                 assertEquals(CameraTetherPhase.READY, controller.state.value.phase)
                 assertEquals(CameraTetherFailure.PHOTO_LIMIT, controller.state.value.failure)
                 assertTrue("initial listing must have paged 101 0x923c requests", camera.list923cCalls.get() >= 101)
@@ -1204,7 +1179,6 @@ class CameraTetherLivenessTest {
                 assertTrue(controller.state.value.run?.truncatedListing == true)
                 assertEquals(10_000, controller.state.value.run?.baseline?.size)
 
-                // 窗口语义下新拍一张仍能正常接收。
                 camera.onShutterTriggered = { camera.addEntry(captureShot) }
                 controller.capture()
                 var ticks = 0
@@ -1239,12 +1213,10 @@ class CameraTetherLivenessTest {
                 controller.start(camera.socketFactory(), InetAddress.getLoopbackAddress(), clientId,
                     SonyCameraModel.A7CII, "BLE:sony-crossing", destination, resume = false, cardSavingConfirmed = false)
                 clock.awaitParked(controller)
-                // 恰好 10000 张不越线：首次会话是普通非截断 run。
                 assertEquals(CameraTetherPhase.READY, controller.state.value.phase)
                 assertNull(controller.state.value.failure)
                 assertEquals(false, controller.state.value.run?.truncatedListing)
 
-                // 拍第 10001 张：增量观测越线，以超限提示暂停，但 run 仍可续接。
                 camera.onShutterTriggered = { camera.addEntry(crossingShot) }
                 controller.capture()
                 var guard = 0
@@ -1255,7 +1227,6 @@ class CameraTetherLivenessTest {
                 assertTrue(controller.state.value.canResume)
                 assertTrue(controller.state.value.run?.batches?.isEmpty() == true)
 
-                // 「重新连接」不得落入 SOURCE 死胡同：rebase 折叠最近窗口并把 run 升级为截断窗口。
                 val resumeClock = VirtualLoopClock(camera, initialMillis = 100_000L)
                 val resumed = CameraTetherController(controllerScope, store, journal, lock, {}, resumeClock::now, resumeClock::pause)
                 resumed.restore(journal.load(), store.load())
@@ -1267,17 +1238,14 @@ class CameraTetherLivenessTest {
                     CameraTetherPhase.READY, resumed.state.value.phase)
                 assertTrue(resumed.state.value.run?.truncatedListing == true)
                 assertEquals(10_000, resumed.state.value.run?.baseline?.size)
-                // 越线那张没登记成批次：折叠进新基线等待机身核对，快门提示优先于超限提示。
                 assertEquals(CameraTetherFailure.UNKNOWN_SHOT, resumed.state.value.failure)
 
-                // 窗口升级后继续拍摄按窗口预算正常接收，不再抛上限。
                 camera.onShutterTriggered = { camera.addEntry(lateShot) }
                 resumed.capture()
                 var ticks = 0
                 while (ticks < 24 && resumed.state.value.saved.isEmpty() && resumeClock.stepParkedTick(resumed)) ticks++
                 assertEquals(listOf("DSC10002.ARW"), resumed.state.value.saved.map { it.photo.name })
                 assertEquals(CameraTetherPhase.READY, resumed.state.value.phase)
-                // 新拍接收后快门告警已被快门动作清除，超限提示按持续语义回到 PHOTO_LIMIT。
                 assertEquals(CameraTetherFailure.PHOTO_LIMIT, resumed.state.value.failure)
                 resumeClock.close()
             } finally {
@@ -1300,13 +1268,11 @@ class CameraTetherLivenessTest {
             try {
                 controller.start(camera.socketFactory(), InetAddress.getLoopbackAddress(), UUID.randomUUID(),
                     SonyCameraModel.A7CII, "BLE:sony-100k", CameraImportDestination(), resume = false, cardSavingConfirmed = false)
-                // 有界等待：若上限被吞、循环停在 READY，这里以红而不是挂死暴露回归。
                 var waited = 0
                 while (waited < 1200 && controller.state.value.phase != CameraTetherPhase.PAUSED) {
                     delay(100)
                     waited++
                 }
-                // 1000 页扫描耗尽（游标停在卡中段）：按上限拒绝回到暂停，而不是把中段游标当增量起点。
                 assertEquals(CameraTetherPhase.PAUSED, controller.state.value.phase)
                 assertEquals(CameraTetherFailure.PHOTO_LIMIT, controller.state.value.failure)
                 assertNull(controller.state.value.run)
@@ -1336,7 +1302,6 @@ class CameraTetherLivenessTest {
                     SonyCameraModel.A7CII, "BLE:sony-limit", destination, resume = false, cardSavingConfirmed = false)
                 clock.awaitParked(controller)
                 assertEquals(CameraTetherFailure.PHOTO_LIMIT, controller.state.value.failure)
-                // 按下快门但未接收就断线：暂停后带着待确认快门。
                 controller.capture()
                 var guard = 0
                 while (guard < 24 && controller.state.value.phase != CameraTetherPhase.WAITING &&
@@ -1348,7 +1313,6 @@ class CameraTetherLivenessTest {
                 assertEquals(CameraTetherPhase.PAUSED, controller.state.value.phase)
                 assertEquals(CameraTetherFailure.UNKNOWN_SHOT, controller.state.value.failure)
 
-                // 续接成功后的持续超限提示不得冲掉「拍摄结果未确认」告警。
                 val resumeClock = VirtualLoopClock(camera, initialMillis = 100_000L)
                 val resumed = CameraTetherController(controllerScope, store, journal, lock, {}, resumeClock::now, resumeClock::pause)
                 resumed.restore(journal.load(), store.load())
@@ -1384,7 +1348,6 @@ class CameraTetherLivenessTest {
             camera.on9207 = { control, value ->
                 if (control == 0xd2e4) {
                     camera.setExtraProp(0xd285, 1, enabled = 1)
-                    // Simulate real a7C II: 0xD2E4 leaves 0xD213=1 until S1 half-press (0xD2C1).
                     camera.setExtraProp(0xd213, 1, enabled = 1)
                 } else if (control == 0xd2c1 && value == 2L) {
                     camera.setExtraProp(0xd213, nextS1Indication, enabled = 1)
@@ -1409,7 +1372,6 @@ class CameraTetherLivenessTest {
                 assertFalse(controller.state.value.parameters.focusLocked)
                 assertFalse(controller.state.value.isFocusLocked)
 
-                // 1. Primary 0xD2E4 + S1 half-press latches isFocusLocked even after S1 release resets 0xD213=1
                 controller.setFocusPoint(160, 120)
                 assertTrue(controller.state.value.focusBusy)
                 assertTrue(clock.stepParkedTick(controller))
@@ -1424,7 +1386,6 @@ class CameraTetherLivenessTest {
                     camera.recorded9207.toList(),
                 )
 
-                // 2. Cancel touch focus sends 0xD2E5 press+release and clears canCancelTouchFocus + isFocusLocked
                 controller.cancelTouchFocus()
                 assertTrue(controller.state.value.focusBusy)
                 assertTrue(clock.stepParkedTick(controller))
@@ -1435,7 +1396,6 @@ class CameraTetherLivenessTest {
                 assertFalse(controller.state.value.isFocusLocked)
                 assertEquals(listOf(0xd2e5 to 2L, 0xd2e5 to 1L), camera.recorded9207.takeLast(2))
 
-                // 2b. Low-contrast failure (0xD213=3) keeps isFocusLocked=false
                 nextS1Indication = 3L
                 controller.setFocusPoint(256, 192)
                 assertTrue(clock.stepParkedTick(controller))
@@ -1445,7 +1405,6 @@ class CameraTetherLivenessTest {
                 assertFalse(controller.state.value.isFocusLocked)
                 nextS1Indication = 6L
 
-                // 3. Aligned 0x9207 rejection keeps session READY with REJECTED focusFailure
                 camera.rejectNext(0x9207, 0x2019)
                 controller.setFocusPoint(320, 240)
                 assertTrue(clock.stepParkedTick(controller))
@@ -1454,7 +1413,6 @@ class CameraTetherLivenessTest {
                 assertEquals(CameraFocusFailure.REJECTED, controller.state.value.focusFailure)
                 assertEquals(1, camera.sessionOpenCalls.get())
 
-                // 4. Cancel-then-retry onto MF (0x500A == 1, 0xD284 == 0, 0xD285 == 1) cancels active touch, refreshes parameters, and surfaces MANUAL_FOCUS
                 camera.setExtraProp(0xd284, 0, enabled = 0)
                 camera.setExtraProp(0xd285, 1, enabled = 1)
                 camera.setExtraProp(0x500a, 1, enabled = 1)
@@ -1468,7 +1426,6 @@ class CameraTetherLivenessTest {
                 assertEquals(CameraFocusFailure.MANUAL_FOCUS, controller.state.value.focusFailure)
                 assertFalse(controller.state.value.parameters.canCancelTouchFocus)
 
-                // 5. Fixed Focus Area (Wide 0x0001 with 0xD284 == 0, 0xD285 == 0) fails with FOCUS_AREA_FIXED and 0 writes
                 val writesBeforeFixed = camera.recorded9207.size
                 camera.setExtraProp(0x500a, 2, enabled = 1)
                 controller.setFocusPoint(320, 240)
@@ -1539,7 +1496,6 @@ class CameraTetherLivenessTest {
                 )
                 clock.awaitParked(controller)
 
-                // Start tap focus -> focusBusy=true, reticle visible, no expiry timer armed yet.
                 controller.setFocusTap(CameraFocusTap(0.25f, 0.5f, 160, 240))
                 assertTrue(controller.state.value.focusBusy)
                 assertEquals(0.25f, controller.state.value.focusTapU!!, 1e-6f)
@@ -1547,18 +1503,15 @@ class CameraTetherLivenessTest {
                 advanceVirtualFocusBy(2_500L)
                 assertEquals(0.25f, controller.state.value.focusTapU!!, 1e-6f)
 
-                // Complete camera roundtrip -> arms 1800ms timer.
                 assertTrue(clock.stepParkedTick(controller))
                 assertFalse(controller.state.value.focusBusy)
                 assertTrue(controller.state.value.isFocusLocked)
                 assertEquals(0.25f, controller.state.value.focusTapU!!, 1e-6f)
 
-                // 1799ms: still visible.
                 advanceVirtualFocusBy(1_799L)
                 assertEquals(0.25f, controller.state.value.focusTapU!!, 1e-6f)
                 assertEquals(0.5f, controller.state.value.focusTapV!!, 1e-6f)
 
-                // +1ms (= 1800ms): reticle clears while focus lock persists.
                 advanceVirtualFocusBy(1L)
                 assertNull(controller.state.value.focusTapU)
                 assertNull(controller.state.value.focusTapV)
@@ -1591,7 +1544,6 @@ class CameraTetherLivenessTest {
                 camera.resetCounters()
 
                 controller.capture()
-                // One tick processes capture + immediate 0xD215 host hint -> switches straight to card without draining 0xffffc001.
                 assertTrue(clock.stepParkedTick(controller))
                 assertEquals(listOf("DSC00101.ARW"), controller.state.value.saved.map { it.photo.name })
                 assertEquals(CameraTetherPhase.READY, controller.state.value.phase)
@@ -1619,17 +1571,14 @@ class CameraTetherLivenessTest {
                 camera.resetCounters()
 
                 controller.capture()
-                // Capture runs on first tick; no host hint yet, so no premature card check before 6s.
                 assertTrue(clock.stepParkedTick(controller))
                 assertEquals(CameraTetherPhase.WAITING, controller.state.value.phase)
                 assertEquals(0, camera.handles1007Calls.get())
 
-                // At +6s, first fallback reconciliation runs and finds nothing yet.
                 assertTrue(clock.stepParkedTick(controller, deltaMillis = 6_000L))
                 assertEquals(1, camera.handles1007Calls.get())
                 assertEquals(CameraTetherPhase.WAITING, controller.state.value.phase)
 
-                // Photo finishes writing to card after the first check; +8s retry must discover and download it.
                 camera.addEntry(delayedShot)
                 assertTrue(clock.stepParkedTick(controller, deltaMillis = 8_000L))
                 assertEquals(2, camera.handles1007Calls.get())
@@ -1660,21 +1609,17 @@ class CameraTetherLivenessTest {
                 assertEquals(CameraTetherPhase.READY, controller.state.value.phase)
                 camera.resetCounters()
 
-                // Shot 1 via camera-body shutter reports 0xD215 = 0x8001.
                 camera.addEntry(shot1)
                 camera.setExtraProp(0xd215, 0x8001L, enabled = 1)
                 assertTrue(clock.stepParkedTick(controller))
                 assertEquals(listOf("DSC00201.ARW"), controller.state.value.saved.map { it.photo.name })
                 assertEquals(1, camera.handles1007Calls.get())
 
-                // Shot 2 arrives while 0xD215 still reports the exact same 0x8001 without returning to 0 first.
                 camera.addEntry(shot2)
                 assertTrue(clock.stepParkedTick(controller))
                 assertEquals(listOf("DSC00202.ARW", "DSC00201.ARW"), controller.state.value.saved.map { it.photo.name })
                 assertEquals(2, camera.handles1007Calls.get())
 
-                // If 0xD215 remains non-zero with no new original on card, one reconciliation runs and then
-                // subsequent polls must not re-reconcile in a loop before the 120s idle check.
                 assertTrue(clock.stepParkedTick(controller))
                 assertEquals(3, camera.handles1007Calls.get())
                 assertTrue(clock.stepParkedTick(controller, deltaMillis = 250L))
@@ -1716,8 +1661,6 @@ class CameraTetherLivenessTest {
             ) {}.use { session ->
                 session.connectRemote()
 
-                // 4 consecutive 0x2019 responses exhaust properties()'s 3-attempt retry; AF wait
-                // must keep polling, observe lock, and send S2 without failing capture.
                 session.capture()
                 assertTrue(session.isOpen)
                 assertEquals(1, camera.shutterCaptures.get())
@@ -1726,7 +1669,6 @@ class CameraTetherLivenessTest {
                     camera.recorded9207.toList(),
                 )
 
-                // Prolonged 0x2019 past the AF wait deadline still proceeds to S2 instead of throwing.
                 camera.recorded9207.clear()
                 busyCountForNextS1 = 20
                 session.capture()

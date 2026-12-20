@@ -94,7 +94,6 @@ public sealed class InspectorExpansionPolicyTests
         Assert.False(state.IsToolExpanded(EditorAdjustmentTool.Exposure, null, EditorAdjustmentTool.Exposure));
         Assert.False(state.IsToolExpanded(EditorAdjustmentTool.WhiteBalance, EditorAdjustmentGroup.Light, EditorAdjustmentTool.WhiteBalance));
 
-        // Toggles and suspend are no-ops while Exclusive.
         var (expanded, _, _) = state.ToggleGroup(EditorAdjustmentGroup.Color, isHdrEditing: false);
         Assert.False(expanded);
         Assert.False(state.ToggleTool(EditorAdjustmentTool.Hsl, isHdrEditing: false));
@@ -118,7 +117,6 @@ public sealed class InspectorExpansionPolicyTests
         Assert.True(state.IsGroupExpanded(EditorAdjustmentGroup.Light, null));
         Assert.True(state.IsToolExpanded(EditorAdjustmentTool.Exposure, null, EditorAdjustmentTool.Film));
 
-        // Expand Looks, Color, Effects, Detail simultaneously.
         Assert.True(state.ToggleGroup(EditorAdjustmentGroup.Looks, isHdrEditing: false).Expanded);
         Assert.True(state.ToggleGroup(EditorAdjustmentGroup.Color, isHdrEditing: false).Expanded);
         Assert.True(state.ToggleGroup(EditorAdjustmentGroup.Effects, isHdrEditing: false).Expanded);
@@ -135,49 +133,41 @@ public sealed class InspectorExpansionPolicyTests
             },
             state.ExpandedGroups.OrderBy(g => (int)g).ToArray());
 
-        // Geometry is modal-exclusive and cannot co-expand.
         Assert.False(state.ToggleGroup(EditorAdjustmentGroup.Geometry, isHdrEditing: false).Expanded);
         Assert.False(state.ToggleTool(EditorAdjustmentTool.Geometry, isHdrEditing: false));
         Assert.False(state.ToggleTool(EditorAdjustmentTool.Lens, isHdrEditing: false));
         Assert.False(state.ExpandedGroups.Contains(EditorAdjustmentGroup.Geometry));
 
-        // Strength is never expanded as an inline tool.
         Assert.False(state.ToggleTool(EditorAdjustmentTool.Strength, isHdrEditing: false));
         Assert.False(state.EnsureToolExpanded(EditorAdjustmentTool.Strength, isHdrEditing: false));
         Assert.False(state.ExpandedTools.Contains(EditorAdjustmentTool.Strength));
 
-        // Co-expand multiple tools inside Light (Exposure + Contrast + ToneCurve).
         Assert.True(state.ToggleTool(EditorAdjustmentTool.Contrast, isHdrEditing: false));
         Assert.True(state.ToggleTool(EditorAdjustmentTool.ToneCurve, isHdrEditing: false));
         Assert.True(state.IsToolExpanded(EditorAdjustmentTool.Exposure, null, EditorAdjustmentTool.ToneCurve));
         Assert.True(state.IsToolExpanded(EditorAdjustmentTool.Contrast, null, EditorAdjustmentTool.ToneCurve));
         Assert.True(state.IsToolExpanded(EditorAdjustmentTool.ToneCurve, null, EditorAdjustmentTool.ToneCurve));
 
-        // Co-expand multiple tools inside Color (WhiteBalance + Hsl + ColorGrading).
         Assert.True(state.ToggleTool(EditorAdjustmentTool.Hsl, isHdrEditing: false));
         Assert.True(state.ToggleTool(EditorAdjustmentTool.ColorGrading, isHdrEditing: false));
         Assert.True(state.ExpandedTools.Contains(EditorAdjustmentTool.WhiteBalance));
         Assert.True(state.ExpandedTools.Contains(EditorAdjustmentTool.Hsl));
         Assert.True(state.ExpandedTools.Contains(EditorAdjustmentTool.ColorGrading));
 
-        // Co-expand Vignette + Grain simultaneously inside Effects.
         Assert.True(state.ToggleTool(EditorAdjustmentTool.Vignette, isHdrEditing: false));
         Assert.True(state.ToggleTool(EditorAdjustmentTool.Grain, isHdrEditing: false));
         Assert.True(state.ExpandedTools.Contains(EditorAdjustmentTool.Vignette));
         Assert.True(state.ExpandedTools.Contains(EditorAdjustmentTool.Grain));
 
-        // EnsureToolExpanded adds without toggling off an already expanded tool.
         Assert.True(state.EnsureToolExpanded(EditorAdjustmentTool.Grain, isHdrEditing: false));
         Assert.True(state.ExpandedTools.Contains(EditorAdjustmentTool.Grain));
 
-        // Collapsing a single tool keeps sibling tools and groups intact.
         Assert.False(state.ToggleTool(EditorAdjustmentTool.Contrast, isHdrEditing: false));
         Assert.False(state.ExpandedTools.Contains(EditorAdjustmentTool.Contrast));
         Assert.True(state.ExpandedTools.Contains(EditorAdjustmentTool.Exposure));
         Assert.True(state.ExpandedTools.Contains(EditorAdjustmentTool.ToneCurve));
         Assert.True(state.ExpandedTools.Contains(EditorAdjustmentTool.Hsl));
 
-        // Collapsing a group removes only that group and its tools, keeping others intact.
         var collapseColor = state.ToggleGroup(EditorAdjustmentGroup.Color, isHdrEditing: false);
         Assert.False(collapseColor.Expanded);
         Assert.Equal(EditorAdjustmentGroup.Looks, collapseColor.PrimaryGroup);
@@ -201,13 +191,11 @@ public sealed class InspectorExpansionPolicyTests
         state.ToggleGroup(EditorAdjustmentGroup.Color, isHdrEditing: false);
         state.ToggleTool(EditorAdjustmentTool.Hsl, isHdrEditing: false);
 
-        // Enter LocalMasks -> captures snapshot.
         state.SuspendForModal(EditorAdjustmentGroup.Color, EditorAdjustmentTool.Hsl);
         Assert.Empty(state.ExpandedGroups);
         Assert.Empty(state.ExpandedTools);
         Assert.NotNull(state.SuspendedSnapshot);
 
-        // Chain into SpotHeal -> then QuickPresets -> then Geometry without overwriting original snapshot.
         state.SuspendForModal(null, EditorAdjustmentTool.Exposure);
         state.SuspendForModal(EditorAdjustmentGroup.Looks, EditorAdjustmentTool.Film);
         state.SuspendForModal(EditorAdjustmentGroup.Geometry, EditorAdjustmentTool.Geometry);
@@ -230,7 +218,6 @@ public sealed class InspectorExpansionPolicyTests
             },
             state.ExpandedTools.OrderBy(t => (int)t).ToArray());
 
-        // RestoreFromModalAndEnsureGroup restores original groups and ensures clicked group is open.
         state.SuspendForModal(EditorAdjustmentGroup.Light, EditorAdjustmentTool.Exposure);
         var ensured = state.RestoreFromModalAndEnsureGroup(EditorAdjustmentGroup.Effects, isHdrEditing: false);
         Assert.Null(state.SuspendedSnapshot);
@@ -243,7 +230,6 @@ public sealed class InspectorExpansionPolicyTests
         Assert.True(state.ExpandedTools.Contains(EditorAdjustmentTool.Hsl));
         Assert.True(state.ExpandedTools.Contains(EditorAdjustmentTool.Clarity));
 
-        // Exiting modal by clicking a group already inside snapshot keeps its existing expanded tool without collapsing it.
         state.ToggleTool(EditorAdjustmentTool.WhiteBalance, isHdrEditing: false);
         state.SuspendForModal(EditorAdjustmentGroup.Effects, EditorAdjustmentTool.Clarity);
         var ensuredExisting = state.RestoreFromModalAndEnsureGroup(EditorAdjustmentGroup.Color, isHdrEditing: false);
@@ -252,7 +238,6 @@ public sealed class InspectorExpansionPolicyTests
         Assert.False(state.ExpandedTools.Contains(EditorAdjustmentTool.WhiteBalance));
         Assert.True(state.ExpandedTools.Contains(EditorAdjustmentTool.Hsl));
 
-        // All-collapsed state stays all-collapsed after modal exit.
         var emptyState = new InspectorExpansionState();
         emptyState.SetMode(InspectorExpansionMode.MultiByType, null, EditorAdjustmentTool.Exposure, inModalMode: false);
         emptyState.SuspendForModal(null, EditorAdjustmentTool.Exposure);
@@ -297,14 +282,12 @@ public sealed class InspectorExpansionPolicyTests
         Assert.True(state.ExpandedGroups.Contains(EditorAdjustmentGroup.HdrRendition));
         Assert.True(state.ExpandedTools.Contains(EditorAdjustmentTool.HdrPeakLimit));
 
-        // Prune HdrRendition from live state when returning to SDR.
         state.Normalize(isHdrEditing: false);
         Assert.False(state.ExpandedGroups.Contains(EditorAdjustmentGroup.HdrRendition));
         Assert.False(state.ExpandedTools.Contains(EditorAdjustmentTool.HdrPeakLimit));
         Assert.False(state.ExpandedTools.Contains(EditorAdjustmentTool.HdrSdrExposure));
         Assert.True(state.ExpandedGroups.Contains(EditorAdjustmentGroup.Light));
 
-        // Prune HdrRendition from SuspendedSnapshot when returning to SDR while inside a modal.
         state.ToggleTool(EditorAdjustmentTool.HdrPeakLimit, isHdrEditing: true);
         state.SuspendForModal(EditorAdjustmentGroup.HdrRendition, EditorAdjustmentTool.HdrPeakLimit);
         Assert.True(state.SuspendedSnapshot!.Groups.Contains(EditorAdjustmentGroup.HdrRendition));
@@ -318,7 +301,6 @@ public sealed class InspectorExpansionPolicyTests
         Assert.NotNull(restoredSdr);
         Assert.False(state.ExpandedGroups.Contains(EditorAdjustmentGroup.HdrRendition));
 
-        // Prune SDR-only tools when entering HDR (both live and suspended).
         state.ToggleTool(EditorAdjustmentTool.Film, isHdrEditing: false);
         state.ToggleTool(EditorAdjustmentTool.MasterRecipe, isHdrEditing: false);
         state.ToggleTool(EditorAdjustmentTool.WhiteBalance, isHdrEditing: false);
@@ -341,12 +323,10 @@ public sealed class InspectorExpansionPolicyTests
         Assert.True(state.ExpandedTools.Contains(EditorAdjustmentTool.WhiteBalance));
         Assert.True(state.ExpandedTools.Contains(EditorAdjustmentTool.Clarity));
 
-        // Disallow expanding SDR-only tools directly in HDR.
         Assert.False(state.ToggleTool(EditorAdjustmentTool.PointColor, isHdrEditing: true));
         Assert.False(state.EnsureToolExpanded(EditorAdjustmentTool.Texture, isHdrEditing: true));
         Assert.False(state.ToggleTool(EditorAdjustmentTool.HdrPeakLimit, isHdrEditing: false));
 
-        // HdrRendition-only live state falls back to Light + Exposure when leaving HDR.
         var hdrOnlyLive = new InspectorExpansionState();
         hdrOnlyLive.SetMode(InspectorExpansionMode.MultiByType, EditorAdjustmentGroup.HdrRendition, EditorAdjustmentTool.HdrPeakLimit, inModalMode: false);
         hdrOnlyLive.Normalize(isHdrEditing: false);
@@ -354,7 +334,6 @@ public sealed class InspectorExpansionPolicyTests
         Assert.Equal([EditorAdjustmentTool.Exposure], hdrOnlyLive.ExpandedTools);
         Assert.Equal(EditorAdjustmentGroup.Light, hdrOnlyLive.PrimaryGroup);
 
-        // HdrRendition-only suspended snapshot also falls back to Light + Exposure when leaving HDR.
         var hdrOnlySuspended = new InspectorExpansionState();
         hdrOnlySuspended.SetMode(InspectorExpansionMode.MultiByType, EditorAdjustmentGroup.HdrRendition, EditorAdjustmentTool.HdrPeakLimit, inModalMode: false);
         hdrOnlySuspended.SuspendForModal(EditorAdjustmentGroup.HdrRendition, EditorAdjustmentTool.HdrPeakLimit);
@@ -365,7 +344,6 @@ public sealed class InspectorExpansionPolicyTests
         Assert.Equal(EditorAdjustmentGroup.Light, hdrOnlySuspended.SuspendedSnapshot!.PrimaryGroup);
         Assert.Equal(EditorAdjustmentTool.Exposure, hdrOnlySuspended.SuspendedSnapshot!.PrimaryTool);
 
-        // SDR -> HDR snapshot normalization does not silently select a collapsed sibling tool.
         var sdrOnlyToolSnap = new InspectorExpansionState();
         sdrOnlyToolSnap.SetMode(InspectorExpansionMode.MultiByType, EditorAdjustmentGroup.Light, EditorAdjustmentTool.Exposure, inModalMode: false);
         sdrOnlyToolSnap.ToggleTool(EditorAdjustmentTool.PointColor, isHdrEditing: false);
@@ -376,7 +354,6 @@ public sealed class InspectorExpansionPolicyTests
         Assert.Equal(EditorAdjustmentGroup.Light, sdrOnlyToolSnap.SuspendedSnapshot!.PrimaryGroup);
         Assert.Equal(EditorAdjustmentTool.Exposure, sdrOnlyToolSnap.SuspendedSnapshot!.PrimaryTool);
 
-        // Controller exiting LocalMasks/SpotHeal automatically on entering HDR restores suspended snapshot.
         var root = CreateTempDirectory();
         try
         {
@@ -401,7 +378,6 @@ public sealed class InspectorExpansionPolicyTests
     [Fact]
     public void SwitchingMultiByTypeBackToExclusiveCollapsesToPrimaryGroupAndTool()
     {
-        // Prefers currentGroup and currentTool when still expanded.
         var state = new InspectorExpansionState();
         state.SetMode(InspectorExpansionMode.MultiByType, EditorAdjustmentGroup.Light, EditorAdjustmentTool.Exposure, inModalMode: false);
         state.ToggleGroup(EditorAdjustmentGroup.Color, isHdrEditing: false);
@@ -418,7 +394,6 @@ public sealed class InspectorExpansionPolicyTests
         Assert.Empty(state.ExpandedTools);
         Assert.Null(state.SuspendedSnapshot);
 
-        // Falls back to first canonical group and first canonical expanded tool in that group.
         state.SetMode(InspectorExpansionMode.MultiByType, EditorAdjustmentGroup.Light, EditorAdjustmentTool.Contrast, inModalMode: false);
         state.ToggleGroup(EditorAdjustmentGroup.Detail, isHdrEditing: false);
         (primaryGroup, primaryTool) = state.SetMode(
@@ -429,7 +404,6 @@ public sealed class InspectorExpansionPolicyTests
         Assert.Equal(EditorAdjustmentGroup.Light, primaryGroup);
         Assert.Equal(EditorAdjustmentTool.Contrast, primaryTool);
 
-        // Falls back to DefaultTool when primary group has zero expanded tools.
         state.SetMode(InspectorExpansionMode.MultiByType, EditorAdjustmentGroup.Color, EditorAdjustmentTool.Hsl, inModalMode: false);
         state.ToggleTool(EditorAdjustmentTool.Hsl, isHdrEditing: false);
         (primaryGroup, primaryTool) = state.SetMode(
@@ -440,7 +414,6 @@ public sealed class InspectorExpansionPolicyTests
         Assert.Equal(EditorAdjustmentGroup.Color, primaryGroup);
         Assert.Equal(EditorAdjustmentTool.WhiteBalance, primaryTool);
 
-        // Preserves all-collapsed state when no groups were expanded.
         state.SetMode(InspectorExpansionMode.MultiByType, null, EditorAdjustmentTool.Exposure, inModalMode: false);
         (primaryGroup, primaryTool) = state.SetMode(
             InspectorExpansionMode.Exclusive,
@@ -450,7 +423,6 @@ public sealed class InspectorExpansionPolicyTests
         Assert.Null(primaryGroup);
         Assert.Equal(EditorAdjustmentTool.Exposure, primaryTool);
 
-        // Keeps active modal selection intact when switching back to Exclusive while inside a modal.
         state.SetMode(InspectorExpansionMode.MultiByType, EditorAdjustmentGroup.Light, EditorAdjustmentTool.Exposure, inModalMode: false);
         state.SuspendForModal(EditorAdjustmentGroup.Light, EditorAdjustmentTool.Exposure);
         (primaryGroup, primaryTool) = state.SetMode(
@@ -472,45 +444,36 @@ public sealed class InspectorExpansionPolicyTests
             var path = Path.Combine(root, "inspector-preferences.json");
             var store = new InspectorPreferenceStore(path);
 
-            // Missing file defaults to Exclusive.
             Assert.Equal("exclusive", store.Read().ExpansionMode);
             Assert.Equal(InspectorExpansionMode.Exclusive, store.ReadMode());
 
-            // Round-trip MultiByType.
             store.SaveMode(InspectorExpansionMode.MultiByType);
             Assert.True(File.Exists(path));
             Assert.Equal("multiByType", store.Read().ExpansionMode);
             Assert.Equal(InspectorExpansionMode.MultiByType, store.ReadMode());
             Assert.Contains("\"expansionMode\":\"multiByType\"", File.ReadAllText(path), StringComparison.Ordinal);
 
-            // Round-trip Exclusive.
             store.Save(new InspectorPreference("exclusive"));
             Assert.Equal(InspectorExpansionMode.Exclusive, store.ReadMode());
 
-            // Case-insensitive property & value accepted.
             File.WriteAllText(path, "{\"ExpansionMode\":\"MULTIBYTYPE\"}", Encoding.UTF8);
             Assert.Equal(InspectorExpansionMode.MultiByType, store.ReadMode());
 
-            // Unknown value falls back to Exclusive.
             File.WriteAllText(path, "{\"expansionMode\":\"mosaic\"}", Encoding.UTF8);
             Assert.Equal(InspectorExpansionMode.Exclusive, store.ReadMode());
 
-            // Null literal / null property fall back to Exclusive.
             File.WriteAllText(path, "null", Encoding.UTF8);
             Assert.Equal(InspectorExpansionMode.Exclusive, store.ReadMode());
             File.WriteAllText(path, "{\"expansionMode\":null}", Encoding.UTF8);
             Assert.Equal(InspectorExpansionMode.Exclusive, store.ReadMode());
 
-            // Corrupt JSON falls back to Exclusive.
             File.WriteAllText(path, "{not valid json", Encoding.UTF8);
             Assert.Equal(InspectorExpansionMode.Exclusive, store.ReadMode());
 
-            // Oversized (> 16384 bytes) file falls back to Exclusive.
             var oversized = "{\"expansionMode\":\"multiByType\",\"pad\":\"" + new string('a', 17000) + "\"}";
             File.WriteAllText(path, oversized, Encoding.UTF8);
             Assert.Equal(InspectorExpansionMode.Exclusive, store.ReadMode());
 
-            // AppPaths exposes expected filename under isolated root.
             var isolatedPaths = AppPaths.CreateIsolated(root);
             Assert.Equal(Path.Combine(isolatedPaths.Root, "inspector-preferences.json"), isolatedPaths.InspectorPreferencesPath);
         }
@@ -530,14 +493,12 @@ public sealed class InspectorExpansionPolicyTests
                 new AdjustmentPresetStore(Path.Combine(root, "presets")),
                 Path.Combine(root, "recent-looks.json"));
 
-            // Exclusive defaults.
             Assert.Equal(InspectorExpansionMode.Exclusive, inspector.ExpansionMode);
             Assert.False(inspector.IsMultiExpandActive);
             Assert.True(inspector.IsGroupExpanded(EditorAdjustmentGroup.Light));
             Assert.True(inspector.IsToolExpanded(EditorAdjustmentTool.Exposure));
             Assert.False(inspector.IsToolExpanded(EditorAdjustmentTool.Contrast));
 
-            // Switch to MultiByType and expand Color (WhiteBalance + Hsl) alongside Light (Exposure + ToneCurve).
             inspector.SetExpansionMode(InspectorExpansionMode.MultiByType, isHdrEditing: false);
             Assert.True(inspector.IsMultiExpandActive);
             inspector.ToggleToolMulti(EditorAdjustmentTool.ToneCurve, isHdrEditing: false);
@@ -551,7 +512,6 @@ public sealed class InspectorExpansionPolicyTests
             Assert.True(inspector.IsToolExpanded(EditorAdjustmentTool.WhiteBalance));
             Assert.True(inspector.IsToolExpanded(EditorAdjustmentTool.Hsl));
 
-            // Enter LocalMasks -> suppresses co-expandable groups/tools and preserves snapshot through SpotHeal & Geometry.
             inspector.SuspendForModal();
             inspector.ExpandedGroup = null;
             inspector.ToolMode = EditorToolMode.LocalMasks;
@@ -569,7 +529,6 @@ public sealed class InspectorExpansionPolicyTests
             Assert.True(inspector.IsToolExpanded(EditorAdjustmentTool.Geometry));
             Assert.False(inspector.IsToolExpanded(EditorAdjustmentTool.Hsl));
 
-            // EndTransformToolState restores original pre-modal co-expanded snapshot.
             inspector.EndTransformToolState(isHdrEditing: false);
             Assert.True(inspector.IsMultiExpandActive);
             Assert.True(inspector.IsGroupExpanded(EditorAdjustmentGroup.Light));
@@ -580,7 +539,6 @@ public sealed class InspectorExpansionPolicyTests
             Assert.True(inspector.IsToolExpanded(EditorAdjustmentTool.Hsl));
             Assert.Equal(EditorAdjustmentTool.Hsl, inspector.CurrentTool);
 
-            // EndTransformToolState honors QuickPresetsVisible without dropping suspended snapshot.
             inspector.SuspendForModal();
             inspector.QuickPresetsVisible = true;
             inspector.ToolMode = EditorToolMode.Geometry;
@@ -594,7 +552,6 @@ public sealed class InspectorExpansionPolicyTests
             Assert.True(inspector.IsToolExpanded(EditorAdjustmentTool.ToneCurve));
             Assert.True(inspector.IsToolExpanded(EditorAdjustmentTool.Hsl));
 
-            // HDR normalization via controller drops SDR-only tools and HdrRendition on return to SDR.
             inspector.ToggleToolMulti(EditorAdjustmentTool.PointColor, isHdrEditing: false);
             Assert.True(inspector.IsToolExpanded(EditorAdjustmentTool.PointColor));
             inspector.NormalizeExpansion(isHdrEditing: true);
@@ -605,7 +562,6 @@ public sealed class InspectorExpansionPolicyTests
             Assert.False(inspector.IsGroupExpanded(EditorAdjustmentGroup.HdrRendition));
             Assert.NotEqual(EditorAdjustmentGroup.HdrRendition, inspector.ExpandedGroup);
 
-            // Collapsing back to Exclusive keeps single primary group/tool.
             inspector.SetExpansionMode(InspectorExpansionMode.Exclusive, isHdrEditing: false);
             Assert.Equal(InspectorExpansionMode.Exclusive, inspector.ExpansionMode);
             Assert.False(inspector.IsMultiExpandActive);
@@ -633,14 +589,12 @@ public sealed class InspectorExpansionPolicyTests
         Assert.Equal(EditorAdjustmentTool.Exposure, seededTool);
         Assert.Equal(new[] { EditorAdjustmentGroup.Light }, state.ExpandedGroups.ToArray());
 
-        // Co-expand Contrast and ToneCurve inside Light while Light remains the sole expanded group.
         Assert.True(state.ToggleTool(EditorAdjustmentTool.Contrast, isHdrEditing: false));
         Assert.True(state.ToggleTool(EditorAdjustmentTool.ToneCurve, isHdrEditing: false));
         Assert.True(state.IsToolExpanded(EditorAdjustmentTool.Exposure, EditorAdjustmentGroup.Light, EditorAdjustmentTool.ToneCurve));
         Assert.True(state.IsToolExpanded(EditorAdjustmentTool.Contrast, EditorAdjustmentGroup.Light, EditorAdjustmentTool.ToneCurve));
         Assert.True(state.IsToolExpanded(EditorAdjustmentTool.ToneCurve, EditorAdjustmentGroup.Light, EditorAdjustmentTool.ToneCurve));
 
-        // Switching to Color collapses Light as the active major group while co-expanding WhiteBalance + Hsl inside Color.
         var switchColor = state.ToggleGroup(EditorAdjustmentGroup.Color, isHdrEditing: false);
         Assert.True(switchColor.Expanded);
         Assert.Equal(new[] { EditorAdjustmentGroup.Color }, state.ExpandedGroups.ToArray());
@@ -650,7 +604,6 @@ public sealed class InspectorExpansionPolicyTests
         Assert.True(state.IsToolExpanded(EditorAdjustmentTool.WhiteBalance, EditorAdjustmentGroup.Color, EditorAdjustmentTool.Hsl));
         Assert.True(state.IsToolExpanded(EditorAdjustmentTool.Hsl, EditorAdjustmentGroup.Color, EditorAdjustmentTool.Hsl));
 
-        // Returning to Light restores Light's previously co-expanded sub-tools (Exposure + Contrast + ToneCurve).
         var returnLight = state.ToggleGroup(EditorAdjustmentGroup.Light, isHdrEditing: false);
         Assert.True(returnLight.Expanded);
         Assert.NotNull(returnLight.PrimaryTool);
@@ -674,7 +627,6 @@ public sealed class InspectorExpansionPolicyTests
         state.ToggleTool(EditorAdjustmentTool.Hsl, EditorAdjustmentTool.WhiteBalance, isHdrEditing: false);
         Assert.Equal(EditorAdjustmentGroup.Color, state.PrimaryGroup);
 
-        // Collapsing a non-active tool in another group keeps active PrimaryGroup and ActiveTool unchanged.
         state.ToggleGroup(EditorAdjustmentGroup.Effects, isHdrEditing: false);
         state.ToggleTool(EditorAdjustmentTool.Vignette, EditorAdjustmentTool.Clarity, isHdrEditing: false);
         var collapseInactive = state.ToggleTool(EditorAdjustmentTool.Hsl, EditorAdjustmentTool.Vignette, isHdrEditing: false);
@@ -682,7 +634,6 @@ public sealed class InspectorExpansionPolicyTests
         Assert.Equal(EditorAdjustmentGroup.Effects, collapseInactive.PrimaryGroup);
         Assert.Equal(EditorAdjustmentTool.Vignette, collapseInactive.ActiveTool);
 
-        // Re-activate Color with WhiteBalance + Hsl open; collapsing Hsl falls back to sibling WhiteBalance first.
         var reopenHsl = state.ToggleTool(EditorAdjustmentTool.Hsl, collapseInactive.ActiveTool, isHdrEditing: false);
         Assert.True(reopenHsl.Expanded);
         Assert.Equal(EditorAdjustmentGroup.Color, reopenHsl.PrimaryGroup);
@@ -693,7 +644,6 @@ public sealed class InspectorExpansionPolicyTests
         Assert.Equal(EditorAdjustmentGroup.Color, collapseToSibling.PrimaryGroup);
         Assert.Equal(EditorAdjustmentTool.WhiteBalance, collapseToSibling.ActiveTool);
 
-        // Collapsing the LAST open tool in Color keeps Color group expanded while falling back ActiveTool & PrimaryGroup to Light's ToneCurve.
         var collapseLastInColor = state.ToggleTool(EditorAdjustmentTool.WhiteBalance, collapseToSibling.ActiveTool, isHdrEditing: false);
         Assert.False(collapseLastInColor.Expanded);
         Assert.True(state.ExpandedGroups.Contains(EditorAdjustmentGroup.Color));
@@ -701,7 +651,6 @@ public sealed class InspectorExpansionPolicyTests
         Assert.Equal(EditorAdjustmentGroup.Light, state.PrimaryGroup);
         Assert.Equal(EditorAdjustmentTool.ToneCurve, collapseLastInColor.ActiveTool);
 
-        // Controller integration: ToggleToolMulti updates CurrentTool and ExpandedGroup identically.
         var root = CreateTempDirectory();
         try
         {
@@ -710,7 +659,7 @@ public sealed class InspectorExpansionPolicyTests
                 Path.Combine(root, "recent.json"));
             controller.SetExpansionMode(InspectorExpansionMode.MultiByType, isHdrEditing: false);
             controller.ToggleToolMulti(EditorAdjustmentTool.ToneCurve, isHdrEditing: false);
-            controller.ToggleToolMulti(EditorAdjustmentTool.Exposure, isHdrEditing: false); // collapse default Exposure so ToneCurve is sole open tool in Light
+            controller.ToggleToolMulti(EditorAdjustmentTool.Exposure, isHdrEditing: false);
             controller.ToggleGroupMulti(EditorAdjustmentGroup.Color, isHdrEditing: false);
             Assert.Equal(EditorAdjustmentGroup.Color, controller.ExpandedGroup);
             Assert.Equal(EditorAdjustmentTool.WhiteBalance, controller.CurrentTool);
@@ -721,7 +670,6 @@ public sealed class InspectorExpansionPolicyTests
             Assert.Equal(EditorAdjustmentGroup.Light, controller.Expansion.PrimaryGroup);
             Assert.Equal(EditorAdjustmentTool.ToneCurve, controller.CurrentTool);
 
-            // GroupExclusive must NOT jump to a remembered tool in an inactive group when collapsing the last open tool.
             controller.SetExpansionMode(InspectorExpansionMode.GroupExclusive, isHdrEditing: false);
             controller.ToggleGroupMulti(EditorAdjustmentGroup.Color, isHdrEditing: false);
             Assert.Equal(EditorAdjustmentGroup.Color, controller.ExpandedGroup);

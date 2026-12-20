@@ -51,7 +51,6 @@ internal static class HotPathIoAndRefreshChecks
             modifiedB.Set(Parameter.Contrast, 1.22);
             storeA.SaveState(initialB.Identity, new SavedEdit(initialB.Identity, modifiedB.Capture(), null));
 
-            // Hot ReadState hits in-process RegistryCache without re-reading edits.json.
             var readsBefore = storeA.DiskReadCount;
             for (var i = 0; i < 25; i++)
             {
@@ -63,7 +62,6 @@ internal static class HotPathIoAndRefreshChecks
             Check(readsAfter <= 1,
                 $"Unchanged edits.json must not re-read on every ReadState (expected <= 1 disk read, observed {readsAfter})");
 
-            // Batch ReadStates reads all entries in at most one disk pass.
             var batchBefore = storeA.DiskReadCount;
             var batch = storeA.ReadStates([photoA, photoB]);
             var batchReads = storeA.DiskReadCount - batchBefore;
@@ -74,7 +72,6 @@ internal static class HotPathIoAndRefreshChecks
                 batch[1].Edit?.Settings.Values[(int)Parameter.Contrast] == 1.22,
                 "Batch ReadStates returns accurate states for every requested photo");
 
-            // Cross-instance SaveState invalidates sibling EditStore cache via shared path epoch.
             var primeB = storeB.ReadState(photoA);
             Check(primeB.Edit?.Settings.Values[(int)Parameter.Exposure] == 0.75,
                 "Sibling EditStore observes prior commit");
@@ -85,7 +82,6 @@ internal static class HotPathIoAndRefreshChecks
             Check(observedByB.Edit?.Settings.Values[(int)Parameter.Exposure] == -1.25,
                 "Cross-instance SaveState invalidates sibling EditStore cache");
 
-            // External file modification on disk invalidates RegistryCache.
             var registryPath = Path.Combine(editsDir, "edits.json");
             var rawJson = File.ReadAllText(registryPath);
             var previousStamp = PathStatStamp.Capture(registryPath);
@@ -96,13 +92,11 @@ internal static class HotPathIoAndRefreshChecks
             Check(afterExternal.Edit?.Settings.Values[(int)Parameter.Exposure] == 1.5,
                 "External modification of edits.json invalidates cached registry");
 
-            // External deletion invalidates RegistryCache cleanly.
             File.Delete(registryPath);
             var afterDelete = storeB.ReadState(photoA);
             Check(afterDelete.Edit == null,
                 "Deleting edits.json invalidates cached registry and returns unmodified state");
 
-            // External same-length rename-onto with spoofed identical timestamps invalidates RegistryCache on Windows (FileID/USN).
             var modifiedAgain = new Adjustments();
             modifiedAgain.Set(Parameter.Exposure, 0.5);
             storeA.SaveState(initialA.Identity, new SavedEdit(initialA.Identity, modifiedAgain.Capture(), null));
@@ -124,7 +118,6 @@ internal static class HotPathIoAndRefreshChecks
             Check(storeB.ReadState(photoA).Edit?.Settings.Values[(int)Parameter.Exposure] == 0.6,
                 "Same-length rename-onto invalidates RegistryCache");
 
-            // NTFS 15s tunneling / FileID change with identical timestamps & length must invalidate RegistryCache.
             var tunneledDir = Path.Combine(root, "tunneled-edits");
             var tunneledPhoto = Path.Combine(root, "photo-tunneled.arw");
             File.WriteAllBytes(tunneledPhoto, [11, 22, 33, 44]);
@@ -154,7 +147,6 @@ internal static class HotPathIoAndRefreshChecks
             Check(idStore.ReadState(tunneledPhoto).Edit?.Settings.Values[(int)Parameter.Exposure] == 0.75,
                 "WindowsFileId change with identical length/timestamps invalidates EditStore.RegistryCache");
 
-            // Transient stat probe failure must never spoof Exists=false (must not return null ReadState or wipe edits.json on Save).
             var transientDir = Path.Combine(root, "transient-edits");
             var tPhotoA = Path.Combine(root, "transient-a.arw");
             var tPhotoB = Path.Combine(root, "transient-b.arw");
@@ -188,38 +180,33 @@ internal static class HotPathIoAndRefreshChecks
                   persistedB.Edit?.Settings.Values[(int)Parameter.Contrast] == 1.15,
                 "Transient stat probe error during SaveState must never wipe existing photo records in edits.json");
 
-            // Explicit StatReliable=false (e.g. Windows GetFileInformationByHandle returning false on sharing violation)
-            // must read from disk without writing cachedRegistry and must preserve existing edits on SaveState.
-            var unreliableMode = 0; // 0=reliable, 1=(Exists=false,StatReliable=false), 2=(Exists=true,StatReliable=false)
-            PathStatStamp CaptureWithUnreliableMode(string p) => unreliableMode switch
-            {
-                1 => new(false, p, p, null, -1, 0, 0, StatReliable: false),
-                2 => new(true, p, p, null, new FileInfo(p).Length, 1000, 1000, StatReliable: false),
-                _ => PathStatStamp.Capture(p)
-            };
+            (bool Exists, bool StatReliable)? unreliableStamp = null;
+            PathStatStamp CaptureWithUnreliableMode(string p) => unreliableStamp is { } spec
+                ? new(spec.Exists, p, p, null, spec.Exists ? new FileInfo(p).Length : -1,
+                      spec.Exists ? 1000 : 0, spec.Exists ? 1000 : 0, StatReliable: spec.StatReliable)
+                : PathStatStamp.Capture(p);
             var reliableDir = Path.Combine(root, "unreliable-stat-edits");
             var reliableStore = new EditStore(reliableDir, null, null, CaptureWithUnreliableMode);
             var uIdA = reliableStore.ReadState(tPhotoA).Identity;
             var uIdB = reliableStore.ReadState(tPhotoB).Identity;
             reliableStore.SaveState(uIdA, new SavedEdit(uIdA, settingsA.Capture(), null));
-            // Populate reliable cache first.
             _ = reliableStore.ReadState(tPhotoA);
 
-            foreach (var mode in new[] { 1, 2 })
+            foreach (var spec in new[] { (Exists: false, StatReliable: false), (Exists: true, StatReliable: false) })
             {
-                unreliableMode = mode;
+                unreliableStamp = spec;
                 var diskBefore = reliableStore.DiskReadCount;
                 var firstRead = reliableStore.ReadState(tPhotoA);
                 var secondRead = reliableStore.ReadState(tPhotoA);
                 Check(firstRead.Edit?.Settings.Values[(int)Parameter.Exposure] == 1.25 &&
                       secondRead.Edit?.Settings.Values[(int)Parameter.Exposure] == 1.25 &&
                       reliableStore.DiskReadCount == diskBefore + 2,
-                    $"Unreliable stat mode {mode} reads edits.json from disk without serving/populating cachedRegistry");
+                    $"Unreliable stat mode {spec} reads edits.json from disk without serving/populating cachedRegistry");
             }
 
-            unreliableMode = 1;
+            unreliableStamp = (Exists: false, StatReliable: false);
             reliableStore.SaveState(uIdB, new SavedEdit(uIdB, settingsB.Capture(), null));
-            unreliableMode = 0;
+            unreliableStamp = null;
             Check(reliableStore.ReadState(tPhotoA).Edit?.Settings.Values[(int)Parameter.Exposure] == 1.25 &&
                   reliableStore.ReadState(tPhotoB).Edit?.Settings.Values[(int)Parameter.Contrast] == 1.15,
                 "SaveState while StatReliable=false preserves all existing photo records");
@@ -261,7 +248,6 @@ internal static class HotPathIoAndRefreshChecks
             Check(hashes <= 1,
                 $"Unchanged large LUT resource file must be hashed at most once (expected <= 1, observed {hashes})");
 
-            // Dedicated cache verifies content changes, CreationTime-only replacement, symlinks, rename-onto, and HDR look sharing.
             var digestCache = new FileDigestCache(capacity: 32);
             var hdrDir = Path.Combine(root, "hdr-looks");
             Directory.CreateDirectory(hdrDir);
@@ -278,7 +264,6 @@ internal static class HotPathIoAndRefreshChecks
             Check(digestCache.HitCount == 7,
                 $"HDRLookSettings.AssetIsAvailable must record 7 cache hits (observed {digestCache.HitCount})");
 
-            // CreationTime-only change with identical Length + LastWriteTimeUtc must invalidate digest cache.
             var stampBefore = PathStatStamp.Capture(cubePath);
             var tampered = Encoding.UTF8.GetBytes(BuildLargeCube("9.9 9.9 9.9"));
             Check(tampered.Length == cubeBytes.Length, "Fixture byte length matches");
@@ -288,7 +273,6 @@ internal static class HotPathIoAndRefreshChecks
             Check(!hdrLook.AssetIsAvailable(hdrDir, digestCache),
                 "CreationTime-only replacement with tampered bytes invalidates FileDigestCache");
 
-            // Symlink target swap must invalidate FileDigestCache.
             var targetA = Path.Combine(root, "target-a.cube");
             var targetB = Path.Combine(root, "target-b.cube");
             File.WriteAllBytes(targetA, Encoding.UTF8.GetBytes(BuildLargeCube("0 0 0")));
@@ -305,8 +289,6 @@ internal static class HotPathIoAndRefreshChecks
             Check(fpB.Sha256Hex != fpA.Sha256Hex,
                 "Retargeting a symlink invalidates FileDigestCache");
 
-            // Small-file same-length in-place overwrite with identical Length/LastWrite/Creation ticks
-            // (reproducing NTFS same-tick overwrite in EditedPhotoPreviewChecks.cs:41) must never stale-hit.
             var smallLut = Path.Combine(root, "small-overwrite.cube");
             File.WriteAllText(smallLut, "first");
             var firstStamp = PathStatStamp.Capture(smallLut);
@@ -318,7 +300,6 @@ internal static class HotPathIoAndRefreshChecks
             Check(secondSmallDigest.Sha256Hex != firstSmallDigest.Sha256Hex,
                 "Small-file same-length same-tick overwrite invalidates FileDigestCache");
 
-            // Large-file rename-onto and WindowsFileId change with spoofed timestamps invalidate FileDigestCache.
             var fileIdForLarge = "large-id-1";
             OriginalIdentity ReadLargeId(string p)
             {
@@ -343,7 +324,6 @@ internal static class HotPathIoAndRefreshChecks
             Check(largeDigest2.Sha256Hex != largeDigest1.Sha256Hex,
                 "WindowsFileId / rename-onto invalidates large FileDigestCache even with identical timestamps");
 
-            // Transient stat probe error on MatchesSha256 must fall back conservatively instead of returning fake false.
             var remainingStatFaults = 0;
             OriginalIdentity ReadMatchId(string p)
             {
@@ -363,14 +343,11 @@ internal static class HotPathIoAndRefreshChecks
             Check(matchDigestCache.MatchesSha256(matchTarget, expectedMatchHex, 256 * 1024),
                 "Transient stat probe error in MatchesSha256 must not spoof false negative");
 
-            // Persistent StatReliable=false must hash directly (no fake FileNotFoundException, no stale cache, respects maximumBytes).
-            var unreliableDigestMode = 0; // 0=reliable, 1=(Exists=false,StatReliable=false), 2=(Exists=true,StatReliable=false)
-            PathStatStamp CaptureDigestUnreliable(string p) => unreliableDigestMode switch
-            {
-                1 => new(false, p, p, null, -1, 0, 0, StatReliable: false),
-                2 => new(true, p, p, null, new FileInfo(p).Length, 1000, 1000, StatReliable: false),
-                _ => PathStatStamp.Capture(p)
-            };
+            (bool Exists, bool StatReliable)? unreliableDigestStamp = null;
+            PathStatStamp CaptureDigestUnreliable(string p) => unreliableDigestStamp is { } spec
+                ? new(spec.Exists, p, p, null, spec.Exists ? new FileInfo(p).Length : -1,
+                      spec.Exists ? 1000 : 0, spec.Exists ? 1000 : 0, StatReliable: spec.StatReliable)
+                : PathStatStamp.Capture(p);
             var uDigestCache = new FileDigestCache(capacity: 32, captureStamp: CaptureDigestUnreliable);
             var uLarge = Path.Combine(root, "unreliable-large.cube");
             File.WriteAllText(uLarge, BuildLargeCube("0.1 0.1 0.1"));
@@ -378,7 +355,7 @@ internal static class HotPathIoAndRefreshChecks
             _ = uDigestCache.GetDigest(uLarge);
             Check(uDigestCache.HitCount == 1, "Baseline reliable digest cache hits");
 
-            unreliableDigestMode = 1;
+            unreliableDigestStamp = (Exists: false, StatReliable: false);
             var computesBeforeUnreliable = uDigestCache.ComputeCount;
             var hitsBeforeUnreliable = uDigestCache.HitCount;
             var uDigest1 = uDigestCache.GetDigest(uLarge);
@@ -391,8 +368,7 @@ internal static class HotPathIoAndRefreshChecks
             Check(!uDigestCache.MatchesSha256(uLarge, reliableDigest.Sha256Hex, 64),
                 "StatReliable=false MatchesSha256 still enforces real identity.Length <= maximumBytes");
 
-            // Same-length in-place overwrite while StatReliable=false must compute new hash (not serve stale cache).
-            unreliableDigestMode = 2;
+            unreliableDigestStamp = (Exists: true, StatReliable: false);
             File.WriteAllText(uLarge, BuildLargeCube("0.9 0.9 0.9"));
             var uDigest2 = uDigestCache.GetDigest(uLarge);
             Check(uDigest2.Sha256Hex != reliableDigest.Sha256Hex,
@@ -401,8 +377,7 @@ internal static class HotPathIoAndRefreshChecks
                   uDigestCache.MatchesSha256(uLarge, uDigest2.Sha256Hex, 256 * 1024),
                 "StatReliable=false MatchesSha256 tracks updated file digest conservatively");
 
-            // Confirmed missing file (StatReliable=true, Exists=false) still throws FileNotFoundException & returns false.
-            unreliableDigestMode = 0;
+            unreliableDigestStamp = null;
             var missingDigestPath = Path.Combine(root, "definitely-missing.cube");
             var missingThrew = false;
             try { _ = uDigestCache.GetDigest(missingDigestPath); }
@@ -410,7 +385,6 @@ internal static class HotPathIoAndRefreshChecks
             Check(missingThrew && !uDigestCache.MatchesSha256(missingDigestPath, reliableDigest.Sha256Hex, 256 * 1024),
                 "Confirmed missing file still throws FileNotFoundException and returns false");
 
-            // BatchFrozenSettings.Checksum wires to FileDigestCache.Shared, returning lowercase hex, hitting on repeat, and detecting overwrites.
             var batchCube = Path.Combine(root, "batch-shared.cube");
             File.WriteAllText(batchCube, BuildLargeCube("0.25 0.5 0.75"));
             FileDigestCache.Shared.Invalidate(batchCube);
@@ -461,7 +435,6 @@ internal static class HotPathIoAndRefreshChecks
 
                 PathStatStamp Capture(string p)
                 {
-                    // 只替换卷提供的变化标记；文件身份和摘要仍读取真实文件。
                     var reliable = WindowsFileIdentity.TryReadStat(p, out var stat,
                         _ => (marker.ChangeTicks, marker.Usn));
                     return new(true, p, p, null, stat.Length, stat.ModifiedTicks, stat.CreatedTicks,
@@ -531,18 +504,15 @@ internal static class HotPathIoAndRefreshChecks
             Check(invoked == 1 && probeCache.MissCount == 1 && probeCache.HitCount == 9,
                 $"Unchanged RAW probe must execute once across Open/Render passes (invoked={invoked}, hits={probeCache.HitCount})");
 
-            // Processing version change misses cleanly into separate key.
             var pv2 = probeCache.GetOrProbe(rawPath, cameraRaw: true, processingVersion: 2, FakeProbe, out var infoV2);
             Check(pv2 == HDRProbeState.Supported && infoV2?.CameraProcessingVersion == 2 && invoked == 2,
                 "Different processing version probes separately");
 
-            // CreationTime-only replacement invalidates probe cache.
             var stamp = PathStatStamp.Capture(rawPath);
             File.SetCreationTimeUtc(rawPath, new DateTime(stamp.CreatedTicks, DateTimeKind.Utc).AddSeconds(4));
             probeCache.GetOrProbe(rawPath, cameraRaw: true, processingVersion: 3, FakeProbe, out _);
             Check(invoked == 3, "CreationTime change invalidates PhotoProbeCache");
 
-            // Delete + recreate invalidates PhotoProbeCache; FileID mismatch (NTFS tunneling) invalidates even with identical timestamps.
             File.Delete(rawPath);
             File.WriteAllBytes(rawPath, new byte[64]);
             File.SetLastWriteTimeUtc(rawPath, new DateTime(stamp.ModifiedTicks, DateTimeKind.Utc).AddSeconds(7));
@@ -574,7 +544,6 @@ internal static class HotPathIoAndRefreshChecks
                 "WindowsFileId / rename-onto change with identical timestamps invalidates PhotoProbeCache");
             var baseInvokesAfterTunneling = invoked;
 
-            // Symlink target swap invalidates probe cache.
             var rawAlt = Path.Combine(root, "sample-alt.arw");
             File.WriteAllBytes(rawAlt, new byte[128]);
             var linkRaw = Path.Combine(root, "active.arw");
@@ -587,7 +556,6 @@ internal static class HotPathIoAndRefreshChecks
             Check(invoked == invokesAtLinkA + 1 && invokesAtLinkA > baseInvokesAfterTunneling,
                 "Symlink retarget invalidates PhotoProbeCache");
 
-            // Probe exception must never be cached.
             var badPath = Path.Combine(root, "corrupt.jpg");
             File.WriteAllBytes(badPath, [0xFF, 0xD8, 0x00]);
             var failCount = 0;
@@ -608,7 +576,6 @@ internal static class HotPathIoAndRefreshChecks
             }
             Check(failCount == 2, "Failed probes are never cached");
 
-            // Unreliable stat skips cache lookup and cache store in PhotoProbeCache.
             var probeUnreliable = new PhotoProbeCache(
                 capacity: 32,
                 captureStamp: p => new(false, p, p, null, -1, 0, 0, StatReliable: false));
@@ -649,11 +616,9 @@ internal static class HotPathIoAndRefreshChecks
             Check(state.Current(Path.Combine(root, "other.arw"), revision: 7) == null,
                 "Different file path returns null");
 
-            // Stale worker probe from an older openRevision must be ignored.
             Check(state.ApplyProbeResult(photoA, revision: 6, idA) == ViewSourceProbeOutcome.Stale,
                 "Older revision probe outcome is ignored");
 
-            // MarkDirty triggers background probe flag; external vanish reports BecameUnavailable.
             state.MarkDirty(photoA, revision: 7);
             Check(state.NeedsBackgroundProbe(photoA, revision: 7),
                 "External watch invalidation marks background probe needed");
@@ -662,7 +627,6 @@ internal static class HotPathIoAndRefreshChecks
             Check(state.Current(photoA, revision: 7) == null,
                 "Current becomes null after BecameUnavailable");
 
-            // Recovery after vanish -> Initialized, then replacement -> Replaced.
             Check(state.ApplyProbeResult(photoA, revision: 7, idA) == ViewSourceProbeOutcome.Initialized,
                 "Restoring file transitions to Initialized");
             File.WriteAllBytes(photoA, [99, 98, 97, 96, 95, 94]);
@@ -672,17 +636,13 @@ internal static class HotPathIoAndRefreshChecks
             Check(state.Current(photoA, revision: 7)?.SameFile(idReplaced) == true,
                 "Replaced source updates cached CurrentViewSource");
 
-            // Missing file in TryReadIdentity returns null without throwing.
             Check(ViewSourceState.TryReadIdentity(Path.Combine(root, "missing.arw")) == null,
                 "TryReadIdentity swallows file identity failures gracefully");
 
-            // Queued source replacement (V1 -> V2) must fail ResolveWorkerFrameSource (DegradeSourceUnavailable).
             Check(ViewSourceState.ResolveWorkerFrameSource(idA, idReplaced, idReplaced, idReplaced, sameOpenFile: true) == null,
                 "Queued file replacement (work.Source != afterRender) must not publish V2 under V1");
-            // Recovery after vanish (work.Source == null) publishes consistent restored source.
             Check(ViewSourceState.ResolveWorkerFrameSource(null, idReplaced, idReplaced, idReplaced, sameOpenFile: true)?.SameFile(idReplaced) == true,
                 "Retry after vanish (work.Source == null) publishes restored source");
-            // Out-of-order watcher probes and stale worker snapshots cannot overwrite newer generation.
             state.SetOpenPhoto(photoA, revision: 9, idA);
             var workerGen = state.Generation;
             var watchSeq1 = state.BeginWatcherProbe(photoA, revision: 9);
@@ -698,7 +658,6 @@ internal static class HotPathIoAndRefreshChecks
             Check(state.Current(photoA, revision: 9)?.SameFile(idReplaced) == true && !state.NeedsBackgroundProbe(photoA, revision: 9),
                 "ViewSourceState preserves newest identity and clean probe state");
 
-            // UnchangedUnavailable must not increment generation so a concurrent Retry worker is not marked Stale.
             state.SetOpenPhoto(photoA, revision: 10, null);
             var genBeforeUnavailable = state.Generation;
             Check(state.ApplyProbeResult(photoA, revision: 10, null, genBeforeUnavailable) == ViewSourceProbeOutcome.UnchangedUnavailable,
@@ -710,7 +669,6 @@ internal static class HotPathIoAndRefreshChecks
             Check(ViewSourceState.ResolveWorkerFrameSource(idA, state.Current(photoA, 10), state.Current(photoA, 10), idA, sameOpenFile: true)?.SameFile(idA) == true,
                 "Recovered ViewSourceState publishes worker frame cleanly without false Stale degrade");
 
-            // Overlapping renders capturing the same generation must not stale-out each other on Unchanged.
             state.SetOpenPhoto(photoA, revision: 11, idA);
             var sharedGen = state.Generation;
             Check(state.ApplyProbeResult(photoA, revision: 11, idA, sharedGen) == ViewSourceProbeOutcome.Unchanged,
@@ -736,18 +694,15 @@ internal static class HotPathIoAndRefreshChecks
             return p.EndsWith("present.cube", StringComparison.OrdinalIgnoreCase);
         }
 
-        // HDR editing never probes SDR look paths.
         Check(tracker.IsAvailable(isHdrEditing: true, "/tmp/present.cube", Probe) && probeCalls == 0,
             "HDR editing skips SDR look File.Exists probe");
 
-        // SDR look probes once for 100 hot ticks.
         for (var i = 0; i < 100; i++)
             Check(tracker.IsAvailable(isHdrEditing: false, "/tmp/present.cube", Probe),
                 "Cached LookAvailable returns true");
         Check(probeCalls == 1 && tracker.ProbeCount == 1,
             $"LookAvailabilityTracker probes unchanged look once (observed {probeCalls})");
 
-        // Invalidate causes single re-probe; ApplyWorkerCheck refreshes without UI probe.
         tracker.Invalidate("/tmp/present.cube");
         Check(tracker.IsAvailable(isHdrEditing: false, "/tmp/present.cube", Probe) && probeCalls == 2,
             "Invalidate refreshes on next read");
@@ -755,7 +710,6 @@ internal static class HotPathIoAndRefreshChecks
         Check(!tracker.IsAvailable(isHdrEditing: false, "/tmp/missing.cube", Probe) && probeCalls == 2,
             "ApplyWorkerCheck updates availability with zero UI probe");
 
-        // Pre-render LookGeneration cannot overwrite an Invalidate that fired mid-render.
         tracker.Invalidate();
         Check(tracker.IsAvailable(isHdrEditing: false, "/tmp/present.cube", Probe) && probeCalls == 3,
             "Re-arm cached look before render-race check");
@@ -766,7 +720,6 @@ internal static class HotPathIoAndRefreshChecks
         Check(tracker.IsAvailable(isHdrEditing: false, "/tmp/present.cube", Probe) && probeCalls == 4,
             "Next read re-probes because watcher Invalidate was preserved");
 
-        // RetryButton parent-dir watch recovery: missing directory -> not watching -> created -> Watch attaches.
         var missingWatchRoot = Path.Combine(Path.GetTempPath(), "rawlab-look-watch-" + Guid.NewGuid());
         try
         {
@@ -785,7 +738,6 @@ internal static class HotPathIoAndRefreshChecks
             if (Directory.Exists(missingWatchRoot)) Directory.Delete(missingWatchRoot, true);
         }
 
-        // HDRPresentationCoordinator skips idle SDR LayoutUpdated floods.
         var coordinator = new HDRPresentationCoordinator();
         for (var i = 0; i < 200; i++)
         {
@@ -799,12 +751,10 @@ internal static class HotPathIoAndRefreshChecks
         Check(coordinator.PresentationExecutedCount == 0 && coordinator.LayoutSkippedCount == 200,
             $"Inactive HDR must skip all 200 idle LayoutUpdated ticks (skipped={coordinator.LayoutSkippedCount}, executed={coordinator.PresentationExecutedCount})");
 
-        // Entering active HDR runs presentation and keeps sync active while active.
         Check(coordinator.ShouldRunOnLayoutUpdated(true, true, true, false, true, false, false, false),
             "Active HDR layout tick executes presentation");
         coordinator.RecordPresentation(true, true, true, false, true, false, false, false, true);
 
-        // Exiting HDR runs one hide sync tick, then subsequent 100 SDR layout ticks skip cleanly.
         Check(coordinator.ShouldRunOnLayoutUpdated(true, false, false, false, true, false, false, false),
             "Transitioning out of HDR executes one hide sync pass");
         coordinator.RecordPresentation(true, false, false, false, true, false, false, false, false);
@@ -849,21 +799,18 @@ internal static class HotPathIoAndRefreshChecks
         var settings = new Adjustments();
         var initialEdit = new SavedEdit(identity, settings.Capture(), null);
 
-        // First Full pass populates all groups & tools.
         var scope1 = cache.Update(initialEdit, isHdrEditing: false, interacting: false,
             EditorAdjustmentGroup.Light, EditorAdjustmentTool.Exposure, out _, out _, Evaluate);
         var fullEvalCount = evalCalls;
         Check(scope1 == InspectorRefreshScope.Full && cache.FullComputeCount == 1 && fullEvalCount > 10,
             "Initial Full refresh evaluates all groups and tools");
 
-        // Second unmodified Full pass hits cache with 0 evaluator calls.
         evalCalls = 0;
         var scopeIdle = cache.Update(initialEdit, isHdrEditing: false, interacting: false,
             EditorAdjustmentGroup.Light, EditorAdjustmentTool.Exposure, out _, out _, Evaluate);
         Check(scopeIdle == InspectorRefreshScope.Full && cache.CacheHitCount == 1 && evalCalls == 0,
             $"Unmodified Full refresh hits cache with 0 evaluator calls (observed {evalCalls})");
 
-        // 50 slider drag ticks evaluate only activeGroup + activeTool (<= 2 per tick).
         evalCalls = 0;
         IReadOnlyDictionary<EditorAdjustmentGroup, bool> groups = null!;
         IReadOnlyDictionary<EditorAdjustmentTool, bool> tools = null!;
@@ -880,7 +827,6 @@ internal static class HotPathIoAndRefreshChecks
         Check(groups[EditorAdjustmentGroup.Light] && tools[EditorAdjustmentTool.Exposure],
             "DragFastPath keeps active group and tool modified indicators accurate");
 
-        // Drag release reconciles Full once, then next unmodified Full hits cache again.
         evalCalls = 0;
         var releasedEdit = new SavedEdit(identity, settings.Capture(), null);
         var releaseScope = cache.Update(releasedEdit, isHdrEditing: false, interacting: false,
@@ -894,7 +840,6 @@ internal static class HotPathIoAndRefreshChecks
         Check(evalCalls == 0 && cache.CacheHitCount == 2,
             "Post-release unmodified Full refresh hits cache cleanly");
 
-        // Sub-editor visibility gating.
         Check(!InspectorModificationCache.ShouldRefreshSubEditor(panelVisible: false) &&
               InspectorModificationCache.ShouldRefreshSubEditor(panelVisible: true),
             "Collapsed sub-editors must skip per-tick Refresh calls");
@@ -913,7 +858,6 @@ internal static class HotPathIoAndRefreshChecks
         Check(layoutCache.NeedsLayoutMeasure(baseSig) && layoutCache.NeedsMetadataRefresh(baseMeta),
             "Initial ParameterRow bind requires measure and metadata refresh");
 
-        // 100 simulated slider drag ticks with unchanged geometry/language/range.
         var remeasuresDuringDrag = 0;
         var metaRefreshesDuringDrag = 0;
         for (var i = 0; i < 100; i++)
@@ -925,7 +869,6 @@ internal static class HotPathIoAndRefreshChecks
               layoutCache.MeasureCount == 1 && layoutCache.MeasureSkippedCount == 100,
             $"Unchanged ParameterRow drag ticks must perform 0 layout remeasures (measured={remeasuresDuringDrag}, skipped={layoutCache.MeasureSkippedCount})");
 
-        // Width, font size, Number.FontSize, full NumericRange fields, language, compact changes trigger remeasure/refresh.
         Check(layoutCache.NeedsLayoutMeasure(baseSig with { ActualWidth = 280.0 }), "Width change remeasures");
         Check(layoutCache.NeedsLayoutMeasure(baseSig with { ActualWidth = 280.0, FontSize = 20.0 }), "FontSize change remeasures");
         Check(layoutCache.NeedsLayoutMeasure(baseSig with { ActualWidth = 280.0, FontSize = 20.0, NumberFontSize = 15.0 }), "Number.FontSize change remeasures");

@@ -53,7 +53,6 @@ class Png16NativeInstrumentedTest {
             val frame = processor.preview(input, null, EditSettings(exposure = 1f), 1600, false, PhotoInputKind.RASTER)
             val bitmap = frame.bitmap()
             try {
-                // Track D applies ±0.5 LSB TPDF 8-bit dithering on preview buffers; 16-bit distinction is verified below on PNG16 export.
                 val r0 = Color.red(bitmap.getPixel(0, 0))
                 val r1 = Color.red(bitmap.getPixel(1, 0))
                 assertTrue("Expected +1 EV preview channel in 57..58, got $r0", r0 in 57..58)

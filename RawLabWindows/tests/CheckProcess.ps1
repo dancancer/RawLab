@@ -1,4 +1,4 @@
-﻿# 每个检查独占一个进程；UI Dispatcher 卡住也不能阻塞外部截止时间。
+﻿
 function Invoke-CheckProcess {
     param([string]$Name,[string]$Executable,[string[]]$Arguments,[string]$Directory,
           [string]$Log,[ValidateRange(1,86400)][int]$TimeoutSeconds,[switch]$CaptureOutput)
@@ -32,7 +32,6 @@ function Invoke-CheckProcess {
         $pending=@($readers[0].ReadLineAsync(),$readers[1].ReadLineAsync())
         $exitedAt=$null
         while($true) {
-            # 每轮限量读，持续输出的子进程也不能饿死超时检查。
             for($i=0;$i -lt 2;$i++) {
                 for($lineCount=0;$lineCount -lt 100 -and $null -ne $pending[$i] -and $pending[$i].IsCompleted;$lineCount++) {
                     $line=$pending[$i].GetAwaiter().GetResult()

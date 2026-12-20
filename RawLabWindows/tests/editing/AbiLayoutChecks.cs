@@ -12,8 +12,6 @@ internal static class AbiLayoutChecks
         string? ElementCStruct = null,
         int ElementBytes = 0);
 
-    // Explicit registration for any C# instance field not directly mapped to a C ABI field
-    // (e.g., manual reserved/padding fields or flattened extension tails), with exact [StartOffset..EndOffset) byte span.
     private sealed record ReservedFieldSpec(
         string ClrField,
         int StartOffset,
@@ -28,15 +26,11 @@ internal static class AbiLayoutChecks
         IReadOnlyList<ReservedFieldSpec>? ReservedFields = null,
         string? FlattenedBaseCStruct = null);
 
-    // C ABI structs defined in the shared headers that intentionally have no mirror inside Native.*:
-    // - sony2fuji_curve_point: flattened into double[66] Points inside Native.ToneCurveConfig.
-    // - sony2fuji_lens_metadata / sony2fuji_lens_profile_v2: corresponding C entrypoints are not bound on Windows.
     private static readonly HashSet<string> UnmappedInNative = new(StringComparer.Ordinal)
     {
         "sony2fuji_curve_point",
         "sony2fuji_detail_coverage_query_v1",
         "sony2fuji_fast_gpu_query_v1",
-        // GPU execution-tier diagnostics (#933 G5): read by tests/native/vram_gate_host.cpp, no UI.
         "sony2fuji_gpu_execution_report_v1",
         "sony2fuji_hdr_request_v1",
         "sony2fuji_hdr_request_v2",
@@ -52,7 +46,6 @@ internal static class AbiLayoutChecks
         "sony2fuji_hdr_roi_v1",
         "sony2fuji_lens_metadata",
         "sony2fuji_lens_profile_v2",
-        // "sony2fuji_mask_overlay_options_v1" mapped below
         "sony2fuji_pyramid_config_v1",
         "sony2fuji_pyramid_tile_v1",
         "sony2fuji_sony_focus_overlay_box",
@@ -72,7 +65,6 @@ internal static class AbiLayoutChecks
         "sony2fuji_viewport_roi_result",
     };
 
-    // Shared C ABI functions declared in sony2fuji_c.h / sony2fuji_hdr.h that Windows intentionally does not bind.
     private static readonly HashSet<string> UnboundAbiFunctions = new(StringComparer.Ordinal)
     {
         "sony2fuji_ai_hardware_available",
@@ -103,9 +95,7 @@ internal static class AbiLayoutChecks
         "sony2fuji_hdr_export_stream_json",
         "sony2fuji_hdr_export_tiled",
         "sony2fuji_hdr_export_tiled_json",
-        // "sony2fuji_hdr_format_memory_pair" bound in Native.cs
         "sony2fuji_hdr_geometry_size",
-        // "sony2fuji_hdr_get_last_memory_shortfall" bound in Native.cs
         "sony2fuji_hdr_heif_export_available",
         "sony2fuji_hdr_probe_apple_proraw",
         "sony2fuji_hdr_probe_camera_raw",
@@ -139,8 +129,6 @@ internal static class AbiLayoutChecks
         "sony2fuji_session_inspect_lens_v2",
         "sony2fuji_session_migrate_processing",
         "sony2fuji_session_prepare_ai",
-        // "sony2fuji_session_project_focus_point" bound in Native.cs
-        // "sony2fuji_session_render_mask_overlay" bound in Native.cs
         "sony2fuji_session_render_rgba16",
         "sony2fuji_session_render_rgba16_with_options",
         "sony2fuji_session_sample_wb_probe",
@@ -264,18 +252,12 @@ internal static class AbiLayoutChecks
         "sony2fuji_status_message",
     };
 
-    // Windows-local exports compiled into sony2fuji.dll (thumbnail.cpp)
-    // rather than declared in the shared C ABI headers.
     private static readonly HashSet<string> LocalNativeEntryPoints = new(StringComparer.Ordinal)
     {
         "rawlab_preview",
         "rawlab_thumbnail",
     };
 
-    // 整套镜像某个 C ABI 枚举的 C# 枚举：按名称双向核对 fixture 的 enums 段。
-    // C 取值名去掉 CPrefix 后转 PascalCase 即 C# 成员名（Renamed 记录例外）；
-    // fixture 新增取值而 C# 未跟上、C# 多出成员、取值不同都会报错。
-    // ClientOnly 是不来自核心的客户端成员。
     private sealed record EnumTypeMirror(
         string CEnum,
         Type ClrType,
@@ -283,7 +265,6 @@ internal static class AbiLayoutChecks
         IReadOnlyDictionary<string, string>? Renamed = null,
         IReadOnlyCollection<string>? ClientOnly = null);
 
-    // 只镜像部分取值的命名常量或映射：逐个核对 C 取值名存在于 fixture 且数值相同。
     private sealed record ConstantMirror(string CName, long Value, string Source);
 
     private static ConstantMirror Mirror(string cName, long value, [CallerArgumentExpression("value")] string source = "")
@@ -833,7 +814,6 @@ internal static class AbiLayoutChecks
                 ["reason"] = nameof(Native.HDRDiagnostic.Reason),
                 ["field"] = nameof(Native.HDRDiagnostic.Field),
             }),
-        // Native.HDRSourceInfo flattens sony2fuji_hdr_source_info_v1 (72B prefix) + capabilities tail (76B).
         ["sony2fuji_hdr_source_info_v1"] = new(
             typeof(Native.HDRSourceInfo),
             new Dictionary<string, string>(StringComparer.Ordinal)

@@ -15,8 +15,6 @@ internal static class UnhandledExceptionChecks
 
         try
         {
-            // 1. UI unhandled exception when editor is interactive: recorded, redacted, exportable,
-            //    prompts user with canContinue=true, and Continue neither throws nor exits.
             var uiStore = new AIDiagnosticStore(Path.Combine(root, "ui-continue"));
             var prompts = 0;
             var shutdownCodes = new List<int>();
@@ -60,8 +58,6 @@ internal static class UnhandledExceptionChecks
                     "Unhandled exception report cannot be exported through AIDiagnosticStore.Export");
             }
 
-            // 2. UI unhandled exception choosing Exit + post-shutdown suppression:
-            //    exits once with code 1; late exceptions during shutdown are still recorded without re-prompting.
             var exitStore = new AIDiagnosticStore(Path.Combine(root, "ui-exit"));
             var exitPrompts = 0;
             var exitCodes = new List<int>();
@@ -77,9 +73,6 @@ internal static class UnhandledExceptionChecks
             Check(Directory.GetFiles(exitStore.DirectoryPath, "*.json").Length == 2,
                 "Late exception during shutdown was lost instead of recorded");
 
-            // 3. Non-interactive UI states (startup incomplete, shutdown started/finished, recovery/closing window,
-            //    or throwing state reader): classify operation, disable Continue, defer shutdown until prompt closes,
-            //    and force exit code 1 even if prompt returns Continue.
             (string CaseName, Func<UnhandledUiState> StateReader, string ExpectedOperation)[] nonContinuableCases =
             [
                 ("startup-incomplete", () => new(StartupCompleted: false, HasShutdownStarted: false, HasShutdownFinished: false, HasInteractiveEditor: true), "unhandled.startup"),
@@ -113,8 +106,6 @@ internal static class UnhandledExceptionChecks
                     $"Non-continuable UI state '{caseName}' recorded wrong operation tag");
             }
 
-            // 4. Re-entrant UI exception while modal prompt is open + prompt throwing itself:
-            //    records cascading exception, suppresses nested dialogs, and forces Exit.
             var reentrantStore = new AIDiagnosticStore(Path.Combine(root, "reentrant"));
             var reentrantPrompts = 0;
             var reentrantCodes = new List<int>();
@@ -146,7 +137,6 @@ internal static class UnhandledExceptionChecks
                   Directory.GetFiles(brokenPromptStore.DirectoryPath, "*.json").Length == 2,
                 "Throwing prompt masked original crash or failed to exit");
 
-            // 5. Unhandled OperationCanceledException capture vs ordinary AI cancellation:
             var cancelStore = new AIDiagnosticStore(Path.Combine(root, "cancellation"));
             var cancelCoordinator = new UnhandledExceptionCoordinator(
                 cancelStore,
@@ -161,8 +151,6 @@ internal static class UnhandledExceptionChecks
             Check(cancelStore.Capture(new OperationCanceledException(), new("prepare", "", 2)) == null,
                 "Ordinary AI task cancellation should still be ignored by AIDiagnosticStore");
 
-            // 6. Background TaskScheduler.UnobservedTaskException:
-            //    marks Observed, unwraps single inner exception, records without prompting or exiting.
             var bgStore = new AIDiagnosticStore(Path.Combine(root, "bg-task"));
             var bgCoordinator = new UnhandledExceptionCoordinator(
                 bgStore,
@@ -187,7 +175,6 @@ internal static class UnhandledExceptionChecks
                   File.ReadAllText(multiReport).Contains("io-1") && File.ReadAllText(multiReport).Contains("data-2"),
                 "Multi-fault UnobservedTaskException lost one of its inner exceptions");
 
-            // 7. AppDomain.UnhandledException & diagnostic I/O failure resilience:
             var domainStore = new AIDiagnosticStore(Path.Combine(root, "appdomain"));
             var domainCoordinator = new UnhandledExceptionCoordinator(
                 domainStore,

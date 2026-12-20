@@ -196,21 +196,18 @@ class HdrRasterStreamFallbackTest {
     @Test
     fun status5TriggersStreamingFallbackWhileStatus4ProcessingErrorRethrows() {
         AppStrings.withResolverForTests(text = { "msg-$it" }, format = { id, args -> "fmt-$id-${args.joinToString()}" }) {
-            // Status 5 (SONY2FUJI_STATUS_OUT_OF_MEMORY) must clear cache and fall back to exportRasterStream.
             val oom5 = runRasterHdrExport(HDRProcessingException(5, 0, 0))
             assertTrue(oom5.error is StreamFallbackInvoked)
             assertEquals(1, oom5.cacheClears)
             assertEquals(1, oom5.streamCalls)
             assertEquals(true, oom5.keptHdr)
 
-            // Reason 10 (SONY2FUJI_HDR_REASON_OUT_OF_MEMORY) must also trigger streaming fallback.
             val oom10 = runRasterHdrExport(HDRProcessingException(4, 10, 0))
             assertTrue(oom10.error is StreamFallbackInvoked)
             assertEquals(1, oom10.cacheClears)
             assertEquals(1, oom10.streamCalls)
             assertEquals(true, oom10.keptHdr)
 
-            // Status 4 (SONY2FUJI_STATUS_PROCESSING_ERROR) with non-OOM reason must rethrow without streaming or clearing cache.
             val proc4 = runRasterHdrExport(HDRProcessingException(4, 5, 0))
             val procError = proc4.error as? HDRProcessingException
                 ?: throw AssertionError("Expected HDRProcessingException, got ${proc4.error}")
@@ -219,7 +216,6 @@ class HdrRasterStreamFallbackTest {
             assertEquals(0, proc4.cacheClears)
             assertEquals(0, proc4.streamCalls)
 
-            // When streaming itself fails with OOM, propagate the H2 OOM exception with shortfall intact.
             val exhausted = runRasterHdrExport(
                 decodeFailure = HDRProcessingException(5, 10, 0),
                 streamFailure = HDRProcessingException(

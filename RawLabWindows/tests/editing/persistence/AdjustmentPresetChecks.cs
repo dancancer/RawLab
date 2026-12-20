@@ -94,7 +94,6 @@ internal static class AdjustmentPresetChecks
         Check(File.ReadAllText(path) == "{broken", "malformed bytes preserved");
     }
 
-    // 新版本写入的预设（未知字段、未来版本）只让这一条不可用，其余照常列出、应用和修改。
     private static void UnreadableEntry(string directory)
     {
         var store = new AdjustmentPresetStore(directory); var valid = store.Create("Valid", Payload());
@@ -127,7 +126,6 @@ internal static class AdjustmentPresetChecks
             "corrupt preset can be removed and clears from dialog data source and disk");
     }
 
-    // 红锚点：坏预设与有效预设共用身份、或多条坏预设共用非法 id 时的删除语义。
     private static void UnreadableIdentityOverlaps(string directory)
     {
         var store = new AdjustmentPresetStore(directory);
@@ -139,7 +137,6 @@ internal static class AdjustmentPresetChecks
         File.WriteAllText(path, File.ReadAllText(path).Replace("\"presets\":[", "\"presets\":[" + twin + "," + alpha + "," + beta + ","));
         Check(store.List().Single().SameAs(valid) && store.ListUnreadable().Count == 3, "twin ID and duplicate illegal IDs load side by side");
 
-        // 删除与有效预设同 id 的坏预设：id 未真正退场，不得写进 retired_ids 把整库判死。
         var twinEntry = store.ListUnreadable().Single(item => item.Json == twin);
         store.Delete(twinEntry);
         Check(store.List().Single().SameAs(valid) && store.ListUnreadable().Select(item => item.Json).SequenceEqual([alpha, beta]),
@@ -148,7 +145,6 @@ internal static class AdjustmentPresetChecks
             Check(!after.RootElement.GetProperty("retired_ids").EnumerateArray().Any(item => item.GetString() == valid.ID),
                 "same-ID corrupt preset does not retire the live identity");
 
-        // 两条非法 id 相同的坏预设：删除第二条必须精确命中自身，不得误删同 id 的第一条。
         var betaEntry = store.ListUnreadable().Single(item => item.Json == beta);
         store.Delete(betaEntry);
         Check(store.ListUnreadable().Single().Json == alpha && File.ReadAllText(path).Contains(alpha) && !File.ReadAllText(path).Contains(beta),
@@ -189,7 +185,6 @@ internal static class AdjustmentPresetChecks
             store.ReadState(target).SameAs(prior), "missing preset look blocks before any write");
     }
 
-    // 注册表本身无法解读的向量仍让整个库失败；其余无效向量只是单条预设读不懂。
     private static readonly HashSet<string> RegistryFailures = [
         "future-registry", "unknown-registry-field", "duplicate-id", "duplicate-name", "invalid-retired-id", "overlapping-retired-id",
         "duplicate-retired-id", "registry-decimal", "registry-exponent", "registry-rounded-fraction", "registry-boolean", "registry-string",

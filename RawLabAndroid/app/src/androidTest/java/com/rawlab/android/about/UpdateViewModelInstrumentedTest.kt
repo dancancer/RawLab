@@ -57,7 +57,6 @@ class UpdateViewModelInstrumentedTest {
             awaitState(model, UpdateStatus.FAILED)
             assertEquals(2, calls.get())
             assertNotNull(model.state.value.available)
-            // 通过公开行为验证，避免仪器测试依赖 Debug/Release 不同的 internal 符号。
             fail.set(false)
             response.set("not JSON")
             instrumentation.runOnMainSync { model.check(true) }

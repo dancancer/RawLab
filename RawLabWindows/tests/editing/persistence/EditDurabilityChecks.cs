@@ -46,7 +46,6 @@ internal static class EditDurabilityChecks
             settingsNode["ProRAWDecodeVersion"] = 99;
             File.WriteAllText(editsPath, registryNode.ToJsonString());
 
-            // new EditStore 不抛；SDR 可读可写；未知 ProRAWDecodeVersion 原样保留。
             var reopened = new EditStore(storeDirectory);
             var state = reopened.ReadState(photo);
             Check(state.Edit != null && state.Edit.Settings.ProRAWDecodeVersion == 99,
@@ -66,7 +65,6 @@ internal static class EditDurabilityChecks
                   afterWrite.Edit.Settings.Restore()[Parameter.Exposure] == 1.25,
                 "Saving SDR edits preserves unknown ProRAWDecodeVersion verbatim");
 
-            // 局部与全部 SDR 重置都保留休眠 ProRAWDecodeVersion 与 HDR 快照（对齐 Mac/iOS/Android 的新规则）。
             var toolReset = EditorAdjustmentRules.PrepareReset(
                 new EditorResetScope(EditorResetKind.Tool, Tool: EditorAdjustmentTool.Exposure), afterWrite.Edit!);
             Check(toolReset.Status == EditorResetStatus.Ready &&
@@ -81,12 +79,10 @@ internal static class EditDurabilityChecks
                   fullSdrReset.Candidate.Settings.HDR?.Mode == HDRMode.Sdr,
                 "Real SDR all-reset transaction preserves dormant ProRAWDecodeVersion and HDR snapshot");
 
-            // SDR 导出校验放行休眠字段。
             var sdrBatch = BatchJob.Create(photo, afterWrite.Edit!.Settings, null, "SDR");
             sdrBatch.SourceIsProRAW = true;
             sdrBatch.Validate();
 
-            // 进入或使用 ProRAW HDR 的入口仍拒绝。
             try
             {
                 var candidate = afterWrite.Edit.Settings.Restore();
@@ -192,7 +188,6 @@ internal static class EditDurabilityChecks
             var untouchedRecordBefore = beforeDoc.RootElement.GetProperty("Records").GetProperty(Path.GetFullPath(untouchedPhoto)).GetRawText();
             var untouchedReceiptBefore = beforeDoc.RootElement.GetProperty("MigrationReceipts").GetProperty(Path.GetFullPath(untouchedPhoto)).GetRawText();
 
-            // 构造不抛；其它照片可读写；坏条目原样保留。
             var reopened = new EditStore(storeDirectory);
             var session = new AdjustmentTransferSession(reopened);
             var goodState = reopened.ReadState(goodPhoto);
@@ -213,7 +208,6 @@ internal static class EditDurabilityChecks
                     "Saving another photo preserves bad and untouched entries verbatim on disk");
             }
 
-            // 打开坏记录照片报错。
             foreach (var broken in new[] { badPhoto, badJsonPhoto })
             {
                 try
@@ -227,7 +221,6 @@ internal static class EditDurabilityChecks
                 }
             }
 
-            // 「重置为未修改」只删该照片的编辑记录与迁移回执，恢复后可正常打开，其它照片逐字未变。
             var cleared = session.ResetToUnmodified(badPhoto);
             Check(cleared.Edit == null && reopened.ReadState(badPhoto).Edit == null &&
                   reopened.ReadProcessingMigration(badPhoto) == null,
@@ -249,7 +242,6 @@ internal static class EditDurabilityChecks
                     "ResetToUnmodified leaves all other photos' records and receipts verbatim unchanged");
             }
 
-            // 未来版本保持整库拒绝；根级损坏隔离到 .corrupt-* 并自愈为空库。
             var brokenEnvelope = Path.Combine(root, "broken-envelope");
             Directory.CreateDirectory(brokenEnvelope);
             var envelopePath = Path.Combine(brokenEnvelope, "edits.json");
@@ -363,18 +355,14 @@ internal static class EditDurabilityChecks
             var editsPath = Path.Combine(storeDirectory, "edits.json");
             var registryNode = JsonNode.Parse(File.ReadAllText(editsPath))!;
             var recordsNode = registryNode["Records"]!.AsObject();
-            // 1) 越界子设置：反序列化通过，Restore() 内 AtmosphereSettings.NativeConfig() 抛 ArgumentOutOfRangeException。
             recordsNode[Path.GetFullPath(outOfRangePhoto)]!["Settings"]!["Atmosphere"] =
                 JsonNode.Parse("{\"Clarity\":500,\"Dehaze\":0}");
-            // 2) 子设置空数组：Deserialize<SavedEdit>() 调用 [JsonConstructor] HslSettings(double[]) 直接抛 ArgumentException。
             recordsNode[Path.GetFullPath(emptyHslPhoto)]!["Settings"]!["Hsl"] =
                 JsonNode.Parse("{\"Values\":[]}");
-            // 3) 主参数空数组与空引用：Restore() 分别抛 InvalidDataException 与 NullReferenceException。
             recordsNode[Path.GetFullPath(emptyValuesPhoto)]!["Settings"]!["Values"] = new JsonArray();
             recordsNode[Path.GetFullPath(nullValuesPhoto)]!["Settings"]!["Values"] = null;
             File.WriteAllText(editsPath, registryNode.ToJsonString());
 
-            // 整库打开不因单条越界子设置或空数组崩掉；正常条目仍可读写。
             var reopened = new EditStore(storeDirectory);
             var session = new AdjustmentTransferSession(reopened);
             var healthyState = reopened.ReadState(healthyPhoto);
@@ -386,7 +374,6 @@ internal static class EditDurabilityChecks
                   reopened.Find(healthyPhoto)?.Settings.Restore()[Parameter.Exposure] == 1.5,
                 "Healthy sibling remains writable when other entries have out-of-range sub-settings or empty arrays");
 
-            // 每条坏记录统一转成 UnusableEditRecordException（使 RestoreEdits 能走 D3 手动重置弹窗），且普通覆盖被拒、手动 ResetToUnmodified 可恢复。
             foreach (var (brokenPath, expectedInner) in new (string Path, Type Inner)[] {
                 (outOfRangePhoto, typeof(ArgumentOutOfRangeException)),
                 (emptyHslPhoto, typeof(ArgumentException)),
@@ -427,7 +414,6 @@ internal static class EditDurabilityChecks
                     "ResetToUnmodified recovers malformed entry and removes its receipt: " + Path.GetFileName(brokenPath));
             }
 
-            // TryParseReceipt 同样兜住越界子设置与空数组，按无回执处理且不牵连邻近照片。
             foreach (var mutateReceiptSettings in new Action<JsonObject>[] {
                 s => s["Atmosphere"] = JsonNode.Parse("{\"Clarity\":500,\"Dehaze\":0}"),
                 s => s["Hsl"] = JsonNode.Parse("{\"Values\":[]}"),
@@ -453,7 +439,6 @@ internal static class EditDurabilityChecks
                     "Healthy sibling receipt remains readable alongside malformed receipt");
             }
 
-            // 未来版本保持整库拒绝（不隔离、不改字节）；根级结构损坏（含大小写不同的重复键与畸形根 JSON）由 ReadRegistry 隔离并自愈为空库，绝不被单条 catch 吸收。
             var brokenTableDir = Path.Combine(root, "broken-table");
             Directory.CreateDirectory(brokenTableDir);
             var brokenTablePath = Path.Combine(brokenTableDir, "edits.json");
@@ -614,11 +599,9 @@ internal static class EditDurabilityChecks
                 session.AdoptExternalProcessingMigration(committed);
                 Check(store.ReadProcessingMigration(photo)?.Status == initialStatus, "Precondition receipt status matches " + initialStatus);
 
-                // 局部工具重置不应清除迁移回执。
                 var toolScope = new EditorResetScope(EditorResetKind.Tool, Tool: EditorAdjustmentTool.Exposure);
                 Check(!EditorAdjustmentRules.ClearsMigrationReceipt(toolScope), "Partial tool reset does not flag receipt clearing");
 
-                // 会话层重置事务提交路径（真实 MainWindow 入口链路由 EditDurabilityWindowChecks 覆盖）。
                 var allScope = new EditorResetScope(EditorResetKind.All);
                 Check(EditorAdjustmentRules.ClearsMigrationReceipt(allScope), "All-reset explicitly flags receipt clearing");
                 var context = new EditorResetContext(committed.Edit!.Look, TransformGeneration: 0);
@@ -637,7 +620,6 @@ internal static class EditDurabilityChecks
                 Check(ran && resetOutcome is { Status: AdjustmentStatus.Applied, Saved: { Edit: not null } },
                     "Reset commit writes the neutral SavedEdit");
 
-                // 迁移回执已清除（内存与重启后均不存在），回滚抛 AdjustmentOperationExpiredException。
                 Check(store.ReadProcessingMigration(photo) == null &&
                       new EditStore(storeDirectory).ReadProcessingMigration(photo) == null,
                     "Reset clears migration receipt for status " + initialStatus);
@@ -651,7 +633,6 @@ internal static class EditDurabilityChecks
                 }
                 catch (AdjustmentOperationExpiredException) { }
 
-                // 既定语义（方案 b）：reset 是带确认的破坏性操作，undo 只恢复调整数值，不恢复迁移回执。
                 var undone = session.UndoPhoto(photo).Single();
                 Check(undone.Status == AdjustmentStatus.Applied &&
                       undone.Saved?.Edit != null &&
@@ -682,7 +663,6 @@ internal static class EditDurabilityChecks
 
     private static void LegacySettingsVersion0MigrationAndFutureGuard()
     {
-        // Legacy v0 JSON omitting SettingsVersion uses old % units and reversed Highlights sign.
         const string legacyJson = """
         {
           "Values": [90, 0.35, 5800, 4.5, 12.5, -18, 22, -10, 8.5, 25],

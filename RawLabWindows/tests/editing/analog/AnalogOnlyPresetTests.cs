@@ -7,7 +7,6 @@ using Xunit;
 
 namespace RawLab.Windows.Tests;
 
-// 只含 Analog 字段的预设在没有引擎的构建里必须能列出、能摘要，不能抛 EmptyScope；项数与摘要一致。
 [Trait("Category", "Model")]
 public sealed class AnalogOnlyPresetSummaryTests
 {

@@ -50,7 +50,6 @@ public sealed class MasterRecipePreviewPlannerTests
         Assert.Null(MasterRecipePreviewPlanner.MakeKey("photo.HEIC", hdr.Capture(), isRaw: false));
         Assert.Null(MasterRecipePreviewPlanner.MakeKey("photo.HEIC", hdr, isRaw: false));
 
-        // Dormant HDR record in SDR mode remains eligible for live master recipe thumbnails.
         var dormantHdr = new Adjustments { HDR = new HDRSettings { Mode = HDRMode.Sdr } };
         Assert.NotNull(MasterRecipePreviewPlanner.MakeKey("photo.HEIC", dormantHdr.Capture(), isRaw: false));
         Assert.NotNull(MasterRecipePreviewPlanner.MakeKey("photo.HEIC", dormantHdr, isRaw: false));
@@ -115,37 +114,30 @@ public sealed class MasterRecipePreviewPlannerTests
         baseSettings.ResolveWhiteBalance((5200, 4));
         var baseKey = MasterRecipePreviewPlanner.MakeKey("photoA.ARW", baseSettings.Capture(), isRaw: true)!;
 
-        // Source switch
         Assert.NotEqual(baseKey, MasterRecipePreviewPlanner.MakeKey("photoB.ARW", baseSettings.Capture(), isRaw: true));
 
-        // Custom temperature
         var customTemp = baseSettings.Clone();
         customTemp.Set(Parameter.Temperature, 7100);
         var tempKey = MasterRecipePreviewPlanner.MakeKey("photoA.ARW", customTemp.Capture(), isRaw: true)!;
         Assert.NotEqual(baseKey, tempKey);
         Assert.Equal(7100.0, tempKey.CustomTemperature);
 
-        // Geometry
         var cropped = baseSettings.Clone();
         cropped.Geometry = new GeometrySettings(CropX: 0.1, CropY: 0.05, CropWidth: 0.8, CropHeight: 0.85, QuarterTurns: 1);
         Assert.NotEqual(baseKey, MasterRecipePreviewPlanner.MakeKey("photoA.ARW", cropped.Capture(), isRaw: true));
 
-        // Lens
         var lensed = baseSettings.Clone();
         lensed.Lens = new LensSettings(Distortion: true, Tca: true, Vignetting: true);
         Assert.NotEqual(baseKey, MasterRecipePreviewPlanner.MakeKey("photoA.ARW", lensed.Capture(), isRaw: true));
 
-        // ExposureMode
         var expMode = baseSettings.Clone();
         expMode.ExposureMode = 2;
         Assert.NotEqual(baseKey, MasterRecipePreviewPlanner.MakeKey("photoA.ARW", expMode.Capture(), isRaw: true));
 
-        // ProcessingIdentity
         var legacyProc = baseSettings.Clone();
         legacyProc.Processing = ProcessingIdentity.C5;
         Assert.NotEqual(baseKey, MasterRecipePreviewPlanner.MakeKey("photoA.ARW", legacyProc.Capture(), isRaw: true));
 
-        // X3fMode
         var x3fLegacy = baseSettings.Clone();
         x3fLegacy.X3fMode = X3fMode.Legacy;
         Assert.NotEqual(baseKey, MasterRecipePreviewPlanner.MakeKey("photoA.ARW", x3fLegacy.Capture(), isRaw: true));
@@ -172,14 +164,12 @@ public sealed class MasterRecipePreviewPlannerTests
         Assert.Equal(raster.Geometry, defaultTempKey.Geometry);
         Assert.Equal(ProcessingIdentity.C5, defaultTempKey.Processing);
 
-        // Changing RAW-only fields on raster does not invalidate raster preview key.
         var rasterRawFieldChanged = raster.Clone();
         rasterRawFieldChanged.ExposureMode = 1;
         rasterRawFieldChanged.X3fMode = X3fMode.Legacy;
         rasterRawFieldChanged.Lens = new LensSettings();
         Assert.Equal(defaultTempKey, MasterRecipePreviewPlanner.MakeKey("photo.JPG", rasterRawFieldChanged.Capture(), isRaw: false));
 
-        // Custom raster temperature updates key.
         var warmed = raster.Clone();
         warmed.SetRasterWhiteBalance(Parameter.Temperature, 5400);
         var warmedKey = MasterRecipePreviewPlanner.MakeKey("photo.JPG", warmed.Capture(), isRaw: false)!;
@@ -226,10 +216,8 @@ public sealed class MasterRecipePreviewPlannerTests
         var recipe = MasterRecipe.All[0];
         var preview = MasterRecipePreviewPlanner.BuildPreviewSettings(baseline, recipe);
 
-        // Input settings must not be mutated.
         Assert.True(baseline.Capture().SameAs(beforeSnapshot));
 
-        // Heavy/unrelated stages stripped.
         Assert.Null(preview.HDR);
         Assert.False(preview.HDRCameraAIEnabled);
         Assert.Null(preview.ProRAWDecodeVersion);
@@ -245,7 +233,6 @@ public sealed class MasterRecipePreviewPlannerTests
         Assert.Null(preview.OpticalDiffusionJson);
         Assert.Null(preview.FilmEmulsionJson);
 
-        // Baseline decode/geometry/lens/custom WB preserved.
         Assert.False(preview.CameraWhiteBalance);
         Assert.Equal(6900.0, preview[Parameter.Temperature]);
         Assert.Equal(0, preview.ExposureMode);
@@ -254,7 +241,6 @@ public sealed class MasterRecipePreviewPlannerTests
         Assert.Equal(baseline.Geometry, preview.Geometry);
         Assert.Equal(baseline.Lens, preview.Lens);
 
-        // Recipe applied cleanly at full strength.
         Assert.Equal(recipe.Id, preview.MasterRecipeID);
         Assert.Equal(recipe.SettingsVersion, preview.MasterRecipeSettingsVersion);
         Assert.Equal(1.0, preview[Parameter.Strength]);
@@ -296,12 +282,10 @@ public sealed class MasterRecipePreviewPlannerTests
         Assert.True(cache.Accept("img-1", MasterRecipe.All[1].Id, gen1, keyA));
         Assert.Equal(2, cache.Count);
 
-        // CancelInFlight invalidates gen1 while retaining already-accepted thumbnails.
         cache.CancelInFlight();
         Assert.False(cache.Accept("stale-2", MasterRecipe.All[2].Id, gen1, keyA));
         Assert.Equal(2, cache.Count);
 
-        // Next prepare for same key returns only the 12 uncached recipes.
         var resumed = cache.Prepare(keyA);
         Assert.NotNull(resumed);
         Assert.Equal(12, resumed!.Value.Pending.Count);
@@ -312,17 +296,14 @@ public sealed class MasterRecipePreviewPlannerTests
         Assert.True(cache.IsComplete(MasterRecipe.All));
         Assert.Null(cache.Prepare(keyA));
 
-        // Switching key clears old images and requests UI reset.
         var switched = cache.Prepare(keyB);
         Assert.NotNull(switched);
         Assert.True(switched!.Value.ResetPrevious);
         Assert.Equal(0, cache.Count);
         Assert.Equal(14, switched.Value.Pending.Count);
 
-        // Stale keyA acceptance is rejected.
         Assert.False(cache.Accept("late-a", MasterRecipe.All[0].Id, resumed.Value.Generation, keyA));
 
-        // Clear wipes everything and bumps generation.
         Assert.True(cache.Clear());
         Assert.Null(cache.Key);
         Assert.Equal(0, cache.Count);
@@ -355,13 +336,11 @@ public sealed class MasterRecipePreviewPlannerTests
         var settings = new Adjustments();
         var key = MasterRecipePreviewPlanner.MakeKey("photoA.ARW", settings, isRaw: true)!;
 
-        // Must not render while Master Recipe panel is hidden.
         coordinator.Sync(key, settings, panelVisible: false, yieldForPriorityWork: false);
         await coordinator.CurrentRunTask;
         Assert.Equal(0, Volatile.Read(ref renderCalls));
         Assert.Equal(0, coordinator.CachedCount);
 
-        // Panel visible -> renders all 14 recipes asynchronously.
         coordinator.Sync(key, settings, panelVisible: true, yieldForPriorityWork: false);
         await coordinator.CurrentRunTask;
 
@@ -372,7 +351,6 @@ public sealed class MasterRecipePreviewPlannerTests
         foreach (var recipe in MasterRecipe.All)
             Assert.Equal($"photoA.ARW:{recipe.Id}", delivered[recipe.Id]);
 
-        // Switching recipes / tweaking non-baseline sliders leaves key unchanged and performs zero extra renders.
         var edited = settings.Clone();
         edited.ApplyMasterRecipe(MasterRecipe.All[3]);
         edited.Set(Parameter.Strength, 0.5);
@@ -404,7 +382,6 @@ public sealed class MasterRecipePreviewPlannerTests
                     enteredRecipe2.Set();
                     releaseStaleRecipe2.Wait(TimeSpan.FromSeconds(5));
                     sawCancellation = token.IsCancellationRequested;
-                    // Intentionally ignore cancellation and return a stale image to verify generation/key gating.
                     return "STALE-PHOTO-A";
                 }
                 return $"{key.SourceId}:{recipe.Id}";
@@ -422,24 +399,20 @@ public sealed class MasterRecipePreviewPlannerTests
         var taskA = coordinator.CurrentRunTask;
         Assert.True(enteredRecipe2.Wait(TimeSpan.FromSeconds(5)));
 
-        // Switch photos while Photo A is mid-render: cache clears immediately and cancels Photo A.
         coordinator.Clear();
         Assert.Equal(0, coordinator.CachedCount);
         Assert.Null(coordinator.Key);
 
-        // Drain queued UI callbacks: Photo A's already-queued recipe #1 UI update must be DROPPED because cache was cleared!
         while (deferredUiQueue.TryDequeue(out var uiAction)) uiAction();
         Assert.Empty(delivered);
         Assert.True(Volatile.Read(ref resets) >= 1);
 
-        // Release Photo A worker and let it finish; its late return must be rejected.
         releaseStaleRecipe2.Set();
         await taskA;
         Assert.True(sawCancellation);
         while (deferredUiQueue.TryDequeue(out var uiAction)) uiAction();
         Assert.Empty(delivered);
 
-        // Now render Photo B cleanly.
         coordinator.Sync(keyB, settings, panelVisible: true, yieldForPriorityWork: false);
         await coordinator.CurrentRunTask;
         while (deferredUiQueue.TryDequeue(out var uiAction)) uiAction();
@@ -481,7 +454,6 @@ public sealed class MasterRecipePreviewPlannerTests
         var firstRun = coordinator.CurrentRunTask;
         Assert.True(enteredRecipe4.Wait(TimeSpan.FromSeconds(5)));
 
-        // Main-canvas preview starts -> coordinator yields immediately without dropping cached recipes 0..2.
         coordinator.Sync(key, settings, panelVisible: true, yieldForPriorityWork: true);
         allowRecipe4Continue.Set();
         await firstRun;
@@ -489,7 +461,6 @@ public sealed class MasterRecipePreviewPlannerTests
         Assert.Equal(3, coordinator.CachedCount);
         Assert.Equal(3, delivered.Count);
 
-        // Main-canvas preview settles -> resumes and renders only the 11 remaining recipes.
         coordinator.Sync(key, settings, panelVisible: true, yieldForPriorityWork: false);
         await coordinator.CurrentRunTask;
 
@@ -524,7 +495,6 @@ public sealed class MasterRecipePreviewPlannerTests
         await coordinator.CurrentRunTask;
         Assert.Equal(14, coordinator.CachedCount);
 
-        // Entering HDR mode produces null key -> immediately clears cache and resets tiles.
         var hdr = new Adjustments { HDR = new HDRSettings { Mode = HDRMode.Hdr } };
         var hdrKey = MasterRecipePreviewPlanner.MakeKey("photoA.ARW", hdr, isRaw: true);
         Assert.Null(hdrKey);
@@ -533,7 +503,6 @@ public sealed class MasterRecipePreviewPlannerTests
         Assert.Null(coordinator.Key);
         Assert.Equal(1, Volatile.Read(ref resets));
 
-        // Re-populate in SDR mode, then trigger memory pressure.
         coordinator.Sync(sdrKey, sdr, panelVisible: true, yieldForPriorityWork: false);
         await coordinator.CurrentRunTask;
         Assert.Equal(14, coordinator.CachedCount);
@@ -547,7 +516,6 @@ public sealed class MasterRecipePreviewPlannerTests
         Assert.Equal(beforeCalls, Volatile.Read(ref renderCalls));
         Assert.Equal(2, Volatile.Read(ref resets));
 
-        // Mid-batch memory pressure aborts rendering and clears partial results.
         Volatile.Write(ref underPressure, false);
         var midBatchResets = 0;
         var midBatchCalls = 0;
@@ -653,22 +621,18 @@ public sealed class MasterRecipePreviewPlannerTests
             Assert.Equal(14, coordinator.CachedCount);
             Assert.Equal(0, Volatile.Read(ref evictions));
 
-            // Collapsing the panel releases pooled native RenderEngine while retaining the 14 small bitmaps.
             coordinator.Sync(key, settings, panelVisible: false, yieldForPriorityWork: false);
             Assert.Equal(14, coordinator.CachedCount);
             Assert.Equal(1, Volatile.Read(ref evictions));
 
-            // System memory pressure during Sync clears cache and synchronously evicts pooled native RenderEngine.
             Volatile.Write(ref underPressure, true);
             coordinator.Sync(key, settings, panelVisible: true, yieldForPriorityWork: false);
             Assert.Equal(0, coordinator.CachedCount);
             Assert.Equal(2, Volatile.Read(ref evictions));
         }
 
-        // Dispose also evicts resources.
         Assert.Equal(3, Volatile.Read(ref evictions));
 
-        // Mid-batch memory pressure inside RunBatchAsync synchronously triggers onEvictResources before session ends.
         Volatile.Write(ref underPressure, false);
         var renderedCount = 0;
         using var midBatchCoordinator = new MasterRecipePreviewCoordinator<string>(
@@ -702,7 +666,6 @@ public sealed class MasterRecipePreviewPlannerTests
 
         builder.BuildMasterRecipes(strip, _ => quietStyle, _ => { });
 
-        // Neutral + 14 Master Recipes = 15 tiles with unchanged AutomationIds and Names.
         Assert.Equal(15, strip.Children.Count);
         Assert.Equal(15, builder.RecipeButtons.Count);
         var neutralButton = builder.RecipeButtons[""];
@@ -732,7 +695,6 @@ public sealed class MasterRecipePreviewPlannerTests
             }
         }
 
-        // Applying a frozen live preview switches to Stretch.UniformToFill.
         var live1 = CreateSolidBitmap(220, 120, 60, width: 192, height: 128);
         var live2 = CreateSolidBitmap(40, 140, 210, width: 128, height: 192);
         var fallback1 = builder.TryGetMasterRecipeFallbackArtwork(firstRecipe.Id);
@@ -749,20 +711,17 @@ public sealed class MasterRecipePreviewPlannerTests
         Assert.Same(live2, img2.Source);
         Assert.Equal(Stretch.UniformToFill, img2.Stretch);
 
-        // Passing null restores the Direction 1 static icon with Stretch.Uniform.
         Assert.True(builder.SetMasterRecipePreview(firstRecipe.Id, null));
         Assert.Same(fallback1, img1.Source);
         Assert.Equal(Stretch.Uniform, img1.Stretch);
         Assert.Same(live2, img2.Source);
 
-        // ResetMasterRecipePreviews restores all remaining live previews back to Direction 1 static icons.
         builder.ResetMasterRecipePreviews();
         Assert.Same(fallback1, img1.Source);
         Assert.Equal(Stretch.Uniform, img1.Stretch);
         Assert.Same(fallback2, img2.Source);
         Assert.Equal(Stretch.Uniform, img2.Stretch);
 
-        // Neutral tile remains completely untouched.
         Assert.Equal("recipe.neutral", AutomationProperties.GetAutomationId(neutralButton));
         Assert.Single(neutralArtworkGrid.Children);
         Assert.IsType<EditorIcon>(neutralArtworkGrid.Children[0]);

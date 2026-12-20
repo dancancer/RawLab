@@ -123,7 +123,6 @@ class SettingsCacheCleanerTest {
                 ),
             )
 
-            // Unreadable batch snapshot forces conservative bail-out (0 bytes deleted)
             val badSnapshot = File(jobs, "corrupt.properties").apply { writeText("corrupt") }
             assertEquals(
                 0L,
@@ -227,7 +226,6 @@ class SettingsCacheCleanerTest {
 
     @Test
     fun inFlightSystemPhotoImportRecoveryTransferAndPreviewCopiesStayProtected() {
-        // 1. EditedPhotoPreviews active background working directory protection
         val previewCacheRoot = Files.createTempDirectory("rawlab-active-preview-dir").toFile()
         try {
             val previewWorkingDir = File(previewCacheRoot, "rawlab-${UUID.randomUUID()}").apply { mkdirs() }
@@ -247,7 +245,6 @@ class SettingsCacheCleanerTest {
             previewCacheRoot.deleteRecursively()
         }
 
-        // 2. In-flight system-photo-imports streaming before mutableRequests enqueue completes
         val enteredRetain = CountDownLatch(1)
         val releaseRetain = CountDownLatch(1)
         val multiIoPool = Executors.newFixedThreadPool(2)
@@ -283,7 +280,6 @@ class SettingsCacheCleanerTest {
             multiIoPool.shutdownNow()
         }
 
-        // 3. X3F Legacy retry recovery, unusable-record recovery, and adjustmentOwnedFiles staging copies
         EditorViewModelTestHarness().use { harness ->
             val workingDir = File(harness.app.cacheDirectory, "rawlab-${UUID.randomUUID()}").apply { mkdirs() }
             val x3fRecoveryFile = File(workingDir, "raw-x3f-retry.x3f").apply { writeBytes(ByteArray(1_100)) }
@@ -320,18 +316,15 @@ class SettingsCacheCleanerTest {
                 },
             )
 
-            // X3F failure holds x3fRecoveryFile while operation returns to NONE
             harness.onMain { model.importPhoto(x3fUri) }
             harness.awaitState(model) { it.retryLegacyX3f }
             assertEquals(1_200L + 1_300L + 800L + 900L, runBlocking { model.inspectLocalImportedCopiesBytes() })
             assertTrue(x3fRecoveryFile in model.protectedWorkingCopyFiles())
 
-            // Unusable record failure replaces recovery with unusableRecoveryFile
             harness.onMain { model.importPhoto(unusableUri) }
             harness.awaitState(model) { it.recoverUnusableRecord }
             assertTrue(unusableRecoveryFile in model.protectedWorkingCopyFiles())
 
-            // Open valid photo and prepare paste holding transferStagingFile in adjustmentOwnedFiles
             harness.onMain { model.importPhoto(openUri) }
             harness.awaitState(model) { it.photo?.file == openFile && it.exact }
             harness.onMain { model.edit(model.state.value.edits.copy(exposure = 0.5f)) }
@@ -359,7 +352,6 @@ class SettingsCacheCleanerTest {
             }
             assertTrue(transferStagingFile in model.protectedWorkingCopyFiles())
 
-            // Cleaning now deletes ONLY orphans (not openFile and not transferStagingFile)
             runBlocking { model.clearLocalImportedCopiesCache() }
             assertTrue(openFile.isFile)
             assertTrue(transferStagingFile.isFile)
@@ -391,7 +383,6 @@ class SettingsCacheCleanerTest {
             val candidateA = File(workingDirA, "raw-race-a.input").apply { writeBytes(ByteArray(1_024)) }
             val candidateB = File(workingDirB, "raw-race-b.input").apply { writeBytes(ByteArray(2_048)) }
 
-            // 1. Directory becomes active AFTER listFiles() completes (snapshot-after-listFiles protection).
             var tokenAfterScanA: java.nio.file.Path? = null
             var tokenAfterScanB: java.nio.file.Path? = null
             try {
@@ -408,7 +399,6 @@ class SettingsCacheCleanerTest {
                 EditedPhotoPreviews.endActiveWorkingDirectory(tokenAfterScanB)
             }
 
-            // 2. Directory B becomes active right BEFORE candidateB.delete() (pre-delete double-check protection, independent of listFiles() order).
             var tokenBeforeDelete: java.nio.file.Path? = null
             try {
                 val freed = SettingsCacheCleaner.clearLocalImportedCopiesInternal(
@@ -426,7 +416,6 @@ class SettingsCacheCleanerTest {
                 EditedPhotoPreviews.endActiveWorkingDirectory(tokenBeforeDelete)
             }
 
-            // 3. WorkingCopy.importAndPrepare holds activeCopyPaths protection across post-copy probe phase.
             var probedFile: File? = null
             val prepared = WorkingCopy.importAndPrepare(
                 directory = workingDirB,
@@ -440,7 +429,6 @@ class SettingsCacheCleanerTest {
                         workingDirB.canonicalFile.toPath(),
                     ),
                 )
-                // Only stale candidateB (2048 bytes) may be cleaned; importedFile (512 bytes) in probe phase MUST survive!
                 val freedDuringProbe = SettingsCacheCleaner.clearLocalImportedCopies(cache)
                 assertEquals(2_048L, freedDuringProbe)
                 assertTrue(importedFile.isFile)
@@ -473,7 +461,6 @@ class SettingsCacheCleanerTest {
 
         val root = Files.createTempDirectory("rawlab-stream-close").toFile()
         try {
-            // WorkingCopy.copyTo failing maxBytes precheck closes InputStream
             val copyTooLargeStream = TrackingInputStream(ByteArray(16))
             val copyDest = File(root, "thumb.x3f")
             var threwCopyTooLarge = false
@@ -492,7 +479,6 @@ class SettingsCacheCleanerTest {
             assertTrue(copyTooLargeStream.closed)
             assertFalse(copyDest.exists())
 
-            // WorkingCopy.copyTo failing usableSpace precheck closes InputStream
             val copyStorageFullStream = TrackingInputStream(ByteArray(16))
             var threwCopyFull = false
             try {
@@ -509,7 +495,6 @@ class SettingsCacheCleanerTest {
             assertTrue(threwCopyFull)
             assertTrue(copyStorageFullStream.closed)
 
-            // WorkingCopy.import failing maxBytes precheck closes InputStream
             val importTooLargeStream = TrackingInputStream(ByteArray(16))
             var threwImportTooLarge = false
             try {
@@ -526,7 +511,6 @@ class SettingsCacheCleanerTest {
             assertTrue(threwImportTooLarge)
             assertTrue(importTooLargeStream.closed)
 
-            // WorkingCopy.import failing usableSpace precheck closes InputStream
             val importFullStream = TrackingInputStream(ByteArray(16))
             var threwImportFull = false
             try {

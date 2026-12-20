@@ -18,7 +18,6 @@ import com.rawlab.android.batch.journal.BatchJournal
 import com.rawlab.android.looks.LookLibrary
 import com.rawlab.android.photo.WorkingCopyCleanup
 
-/** 只清理本测试记录的资源；active native 必须先随进程退出，不能靠 cancel 假装已停止。 */
 @Suppress("DEPRECATION")
 internal class BatchTestCleanup(private val context: Context) : ExternalResource() {
     private val manifest = File(context.filesDir, "batch-gpu-test-cleanup.properties")
@@ -94,7 +93,6 @@ internal class BatchTestCleanup(private val context: Context) : ExternalResource
         val job = owned.getProperty("job").also { UUID.fromString(it) }
         val journal = BatchJournal(journalRoot)
         val resolver = context.contentResolver
-        // 先回读最终 checkpoint；唯一名字还覆盖 insert 已成功但 checkpoint 尚未写入的窗口。
         val outputs = journal.load(job)?.rows.orEmpty().mapNotNull { it.outputUri }
             .map { ContentUris.parseId(Uri.parse(it)) }.toMutableSet()
         val images = MediaStore.setIncludePending(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
@@ -120,7 +118,6 @@ internal class BatchTestCleanup(private val context: Context) : ExternalResource
             owned.getProperty("lookId")?.let { id ->
                 UUID.fromString(id)
                 if (imports.any { it.id == id }) library.remove(id)
-                // 清理进程也可能死在 remove 已写索引、尚未删文件的窗口；只补删已登记的 exact ID。
                 for (extension in listOf("cube", "rlook")) {
                     val file = File(context.filesDir, "looks/$id.$extension")
                     if (file.exists()) check(file.delete())

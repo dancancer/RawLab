@@ -72,7 +72,6 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 window.GpuMode.SelectedIndex = 1;
                 window.Show();
 
-                // Seed photo with missing external LUT + non-default secondary PointColor, SharpenV2, Grain, Halation & Bloom
                 var store = new EditStore(window.Paths.EditsDirectory);
                 var identity = OriginalIdentity.Read(photo);
                 var seeded = new Adjustments
@@ -96,7 +95,6 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 seeded.Set(Parameter.Sharpening, ParameterSpec.All[(int)Parameter.Sharpening].ToCanonical(45));
                 store.SaveState(identity, new SavedEdit(identity, seeded.Capture(), missingLutPath));
 
-                // 1. Open photo with missing SDR LUT -> delivers Neutral-fallback preview without blanking/failing
                 window.OpenFile(photo);
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy, TimeSpan.FromSeconds(30));
 
@@ -116,7 +114,6 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                     Assert.Empty(Directory.GetFiles(cacheDir, "*", SearchOption.AllDirectories));
                 }
 
-                // 2. Single-parameter items render inline without collapsible headers, while multi-parameter tools show collapsed summaries
                 void EnsureGroupOpen(EditorAdjustmentGroup g)
                 {
                     if (window.ExpandedGroup != g)
@@ -146,8 +143,6 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 Assert.Equal("+35", window.GetToolSummaryText(EditorAdjustmentTool.Grain));
                 Assert.Equal("", window.GetToolSummaryText(EditorAdjustmentTool.Halation));
 
-                // 3. Secondary "精细调整" progressive disclosures auto-expand when secondary params are non-default,
-                //    and manually collapsing them stays collapsed when dragging/adjusting primary sliders.
                 static void DragPrimarySlider(ParameterRow row, double normalizedPosition)
                 {
                     row.Slider.RaiseEvent(new DragStartedEventArgs(0, 0));
@@ -173,8 +168,6 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 DragPrimarySlider(window.PhotoEffectsEditor.Rows[PhotoEffectParameter.GrainAmount], 0.50);
                 Assert.False(window.PhotoEffectsEditor.GrainDetails.IsExpanded);
 
-                // 4. Top-bar InspectorExpansionModeButton opens 3-mode menu (Exclusive / GroupExclusive / MultiByType),
-                //    and unified Local category button ("editor.group.local") groups LocalMaskToolButton + SpotHealToolButton
                 Assert.Equal(InspectorExpansionMode.Exclusive, window.InspectorExpansionMode);
                 window.InspectorExpansionModeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Assert.NotNull(window.InspectorExpansionModeButton.ContextMenu);
@@ -182,7 +175,6 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 Assert.Equal(3, modeMenuItems.Length);
                 window.InspectorExpansionModeButton.ContextMenu.IsOpen = false;
 
-                // Mode B: GroupExclusive keeps single major category open while co-expanding multiple sub-tools
                 modeMenuItems[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 Assert.Equal(InspectorExpansionMode.GroupExclusive, window.InspectorExpansionMode);
                 window.SelectToolForTests(EditorAdjustmentTool.Halation);
@@ -193,7 +185,6 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 window.SelectGroupForTests(EditorAdjustmentGroup.Color);
                 Assert.DoesNotContain(EditorAdjustmentTool.Grain, window.ExpandedToolsForTests);
 
-                // Unified Local category button reveals LocalMaskToolButton & SpotHealToolButton inside Tools
                 var localGroupBtn = window.Groups.Children.OfType<Button>()
                     .Single(b => System.Windows.Automation.AutomationProperties.GetAutomationId(b) == "editor.group.local");
                 localGroupBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -202,14 +193,12 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 localGroupBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Assert.Equal(Visibility.Collapsed, window.LocalMaskToolButton.Visibility);
 
-                // Mode C: MultiByType co-expands multiple major categories simultaneously
                 modeMenuItems[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 Assert.Equal(InspectorExpansionMode.MultiByType, window.InspectorExpansionMode);
                 window.SelectGroupForTests(EditorAdjustmentGroup.Effects);
                 Assert.Contains(EditorAdjustmentTool.WhiteBalance, window.ExpandedToolsForTests);
                 Assert.Contains(EditorAdjustmentTool.Clarity, window.ExpandedToolsForTests);
 
-                // 5. Live adjustment while look is degraded renders via real UI commit and preserves missing look identity
                 window.SetInspectorExpansionModeForTests(InspectorExpansionMode.Exclusive);
                 EnsureGroupOpen(EditorAdjustmentGroup.Light);
                 var exposureRow = window.GetParameterRowForTests(EditorAdjustmentTool.Exposure);
@@ -221,7 +210,6 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 Assert.Equal(Visibility.Visible, window.LookDegradedBanner.Visibility);
                 Assert.False(window.ExportJpeg.IsEnabled);
 
-                // 6. 1-click "改用中性外观" switches look to Neutral, clears banner, preserves edits, and unlocks Export
                 window.SwitchToNeutralLookButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy && window.CurrentLut == null, TimeSpan.FromSeconds(30));
                 Assert.Null(window.CurrentLut);
@@ -229,7 +217,6 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 Assert.Equal(Visibility.Collapsed, window.LookDegradedBanner.Visibility);
                 Assert.True(window.ExportJpeg.IsEnabled);
 
-                // 7. Lightroom zoom floor, Tab dual-panel collapse, K/M/Shift+M/Q tool shortcuts, and canvas right-click menu
                 var vp = new Viewport();
                 vp.SetSourceSize(4000, 3000);
                 _ = vp.Project(new Size(800, 600), new Size(4000, 3000), new DpiScale(1, 1), 0);
@@ -324,7 +311,6 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 window.OpenFile(photo);
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy, TimeSpan.FromSeconds(30));
 
-                // Missing look disables preset save/create UI and guards CapturePresetAdjustments / PreviewAdjustmentPayload.
                 Assert.False(window.CanCaptureCurrentLook);
                 Assert.False(window.CanCapturePresetPhoto);
 
@@ -361,7 +347,6 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 libraryDialog.Close();
                 libraryDialog = null;
 
-                // Switching to Neutral look re-enables quick-preset create button and allows CapturePresetAdjustments.
                 window.SwitchToNeutralLookButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy && window.CurrentLut == null, TimeSpan.FromSeconds(30));
                 Assert.True(window.SaveEditsForTests());
@@ -372,13 +357,11 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 Assert.Contains(AdjustmentField.Exposure, captured.Fields);
                 window.CloseQuickPresets();
 
-                // PhotoCanvas cursor restoration and LocalMasks / SpotHeal suppressing zoom click & Before hold timer.
                 var canvas = window.ResultCanvas;
                 WpfTestHost.ArrangeLayout(window, new Size(1200, 800));
                 canvas.Viewport!.Fit();
                 Assert.False(canvas.Viewport.IsZoomed);
 
-                // Eyedropper / InspectionPinMode off restores Fit Arrow cursor (not hardcoded Hand).
                 canvas.InspectionPinMode = true;
                 Assert.Equal(System.Windows.Input.Cursors.Cross, canvas.Cursor);
                 canvas.InspectionPinMode = false;
@@ -389,29 +372,15 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 canvas.WbProbeEnabled = false;
                 Assert.Equal(System.Windows.Input.Cursors.Arrow, canvas.Cursor);
 
-                // Activate RadialGradient local mask and click inside ImageBounds outside the 14-DIP handles.
                 window.ActivateLocalMaskShortcut(LocalMaskComponentKind.RadialGradient);
                 Assert.Equal(EditorToolMode.LocalMasks, window.ToolMode);
                 Assert.Equal(System.Windows.Input.Cursors.Cross, canvas.Cursor);
 
-                // Toggling InspectionPinMode on and off while in LocalMasks preserves Cross cursor.
                 canvas.InspectionPinMode = true;
                 canvas.InspectionPinMode = false;
                 Assert.Equal(System.Windows.Input.Cursors.Cross, canvas.Cursor);
 
-                var bounds = canvas.ImageBounds;
-                Assert.False(bounds.IsEmpty);
-                var outsideHandleClick = new Point(bounds.Left + 6, bounds.Top + 6);
-
-                var downArgs = new System.Windows.Input.MouseButtonEventArgs(
-                    System.Windows.Input.Mouse.PrimaryDevice,
-                    Environment.TickCount,
-                    System.Windows.Input.MouseButton.Left)
-                {
-                    RoutedEvent = UIElement.MouseLeftButtonDownEvent,
-                    Source = canvas
-                };
-                // Position MouseLeftButtonDown via SetLocalOverlayState test on standalone PhotoCanvas for exact coordinate control:
+                Assert.False(canvas.ImageBounds.IsEmpty);
                 var standaloneVp = new Viewport();
                 standaloneVp.SetSourceSize(400, 300);
                 var standaloneCanvas = new PhotoCanvas { Viewport = standaloneVp, Width = 400, Height = 300 };
@@ -463,7 +432,6 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                     spotOpacity: 100);
                 Assert.Equal(System.Windows.Input.Cursors.Cross, standaloneCanvas.Cursor);
 
-                // Mouse origin (0,0) in 400x300 canvas with 400x300 image is inside ImageBounds (0,0,400,300) and far from radial center (200,150).
                 standaloneCanvas.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
                     System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, System.Windows.Input.MouseButton.Left)
                 { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
@@ -473,10 +441,7 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
                 Assert.False(standaloneVp.ActualPixels);
                 Assert.False(standaloneVp.IsZoomed);
-                _ = downArgs;
-                _ = outsideHandleClick;
 
-                // Returning to LocalCanvasEditMode.None restores Fit Arrow cursor and re-enables click-to-zoom & HoldTimer arming.
                 standaloneCanvas.SetLocalOverlayState(
                     LocalCanvasEditMode.None,
                     overlayVisible: false,

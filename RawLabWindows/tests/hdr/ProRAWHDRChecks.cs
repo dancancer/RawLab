@@ -32,10 +32,6 @@ internal static class ProRAWHDRChecks
         check(settings.IsHDREditing && settings.ProRAWDecodeVersion == 2,
             "Enabling ProRAW HDR persists decoder revision 2");
 
-        // 改为对齐 Mac/iOS/Android 三端的新契约（WP-2 D1）：
-        // 旧断言锁定了 FromSnapshot 在反序列化阶段直接拒绝未知 ProRAWDecodeVersion 的错误实现，
-        // 导致带休眠未来版本字段的记录连 SDR 打开、编辑、保存都被阻断。新契约允许反序列化与 SDR 读写
-        // 原样保留休眠字段，仅在进入或实际使用 ProRAW HDR（开启 HDR / 渲染 / 导出 / 同步）时拒绝。
         var json = JsonNode.Parse(JsonSerializer.Serialize(settings.Capture()))!.AsObject();
         json["ProRAWDecodeVersion"] = 99;
         var unknown = JsonSerializer.Deserialize<AdjustmentSnapshot>(json.ToJsonString())!;
@@ -89,7 +85,6 @@ internal static class ProRAWHDRChecks
                 hdrAllReset.Candidate!.Settings.ProRAWDecodeVersion == 99,
                 "Active HDR all-reset preserves ProRAWDecodeVersion");
 
-            // SDR 模式下「重置全部调整」只重置激活的 SDR 快照，保留休眠的 ProRAWDecodeVersion 与 HDR 快照。
             var sdrAllReset = EditorAdjustmentRules.PrepareReset(new EditorResetScope(EditorResetKind.All), editedSaved);
             check(sdrAllReset.Status == EditorResetStatus.Ready &&
                 sdrAllReset.Candidate!.Settings.ProRAWDecodeVersion == 99 &&
@@ -206,7 +201,7 @@ internal static class ProRAWHDRChecks
         }
 
         var job = BatchJob.Create("photo.dng", settings.Capture(), null, "HDR");
-        job.SourceIsProRAW = true; // Persisted capability comes from the strict source probe at creation.
+        job.SourceIsProRAW = true;
         try
         {
             job.Validate();

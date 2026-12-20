@@ -21,6 +21,12 @@ import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 
 class SonyPtpipSessionDriverTest {
+    private enum class ConcurrentCloseStage {
+        DURING_INIT,
+        DURING_DEVICE_INFO,
+        DURING_REMOTE_SETUP,
+    }
+
     @Test
     fun handshakeListAssetsKeepAlivePreviewDownloadAndFinishOverLoopbackSockets() {
         val sampleJpeg = ByteArray(192) { 0xAB.toByte() }.apply {
@@ -163,7 +169,7 @@ class SonyPtpipSessionDriverTest {
         try {
             val iterations = 40
             for (iter in 0 until iterations) {
-                val mode = iter % 3 // 0: stall at InitCmd, 1: stall at 0x1001, 2: stall in ACTION_SLEEP_MS
+                val stage = ConcurrentCloseStage.entries[iter % ConcurrentCloseStage.entries.size]
                 val inFlightLatch = CountDownLatch(1)
                 val releaseServerLatch = CountDownLatch(1)
                 val serverDone = CountDownLatch(1)
@@ -179,7 +185,7 @@ class SonyPtpipSessionDriverTest {
 
                                 val initPkt = readPtpipPacket(cmdIn)
                                 assertEquals(1, readU32LE(initPkt, 4))
-                                if (mode == 0) {
+                                if (stage == ConcurrentCloseStage.DURING_INIT) {
                                     inFlightLatch.countDown()
                                     releaseServerLatch.await(5, TimeUnit.SECONDS)
                                     return@use
@@ -206,7 +212,7 @@ class SonyPtpipSessionDriverTest {
                                         }
                                         val opCode = readU16LE(pkt, 12)
                                         val tid = readU32LE(pkt, 14)
-                                        if (mode == 1 && opCode == 0x1001) {
+                                        if (stage == ConcurrentCloseStage.DURING_DEVICE_INFO && opCode == 0x1001) {
                                             inFlightLatch.countDown()
                                             releaseServerLatch.await(5, TimeUnit.SECONDS)
                                             break
@@ -215,7 +221,6 @@ class SonyPtpipSessionDriverTest {
                                             0x1001 -> cmdOut.write(makeDataResponse(tid, buildMobileDeviceInfo()))
                                             0x1002, 0x9201 -> cmdOut.write(makeDataResponse(tid, ByteArray(0)))
                                             0x9202 -> {
-                                                // Empty payload forces PtpipSessionMachine into SleepRemoteRetry (ACTION_SLEEP_MS).
                                                 cmdOut.write(makeDataResponse(tid, ByteArray(0)))
                                                 cmdOut.flush()
                                                 inFlightLatch.countDown()
@@ -238,7 +243,11 @@ class SonyPtpipSessionDriverTest {
                         start()
                     }
 
-                    val purpose = if (mode == 2) SonySessionNative.PURPOSE_TETHERING else SonySessionNative.PURPOSE_IMPORTING
+                    val purpose = if (stage == ConcurrentCloseStage.DURING_REMOTE_SETUP) {
+                        SonySessionNative.PURPOSE_TETHERING
+                    } else {
+                        SonySessionNative.PURPOSE_IMPORTING
+                    }
                     val driver = SonyPtpipSessionDriver(
                         purpose = purpose,
                         guid = UUID.randomUUID(),
@@ -269,7 +278,6 @@ class SonyPtpipSessionDriverTest {
                         }
                         assertTrue("Expected IOException from closed drive() on iter=$iter, got $thrown", thrown is IOException)
 
-                        // Post-close calls must safely fail with IOException (or no-op for finish/close) without UAF.
                         val postCloseErr = try {
                             driver.keepAlive()
                             null

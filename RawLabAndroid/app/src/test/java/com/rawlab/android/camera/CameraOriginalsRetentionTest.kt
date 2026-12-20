@@ -8,11 +8,6 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
-// Q6：相机原件不自动删，只提供手动清理入口。Android 的私有目录只存导入任务记录，
-// 清理删除「已导出」（COMPLETE 且 committed，字节已发布进相册）的记录。保护规则按
-// 运行时真实读取方建模（B2 评审）：最新锚点、按格式的增量检查点（与
-// committedIncrementalCheckpoints 同构）、联机运行引用的批文件；listingOwner 每次
-// 连接都是新 UUID，不再作为保护依据。
 class CameraOriginalsRetentionTest {
     private val now = 1_763_000_000_000L
     private val day = 24L * 60 * 60 * 1_000
@@ -27,8 +22,6 @@ class CameraOriginalsRetentionTest {
         if (listingOwner != null) json.put("listingOwner", listingOwner)
         if (hardware != null) json.put("hardwareIdentity", JSONObject().put("model", hardware.first).put("serial", hardware.second))
         if (sessionOwner != null || checkpoints.isNotEmpty() || legacyBoundary) {
-            // 真实 CameraIncrementalPlan.json() 字段名是 sessionOwner；检查点在 checkpoints 对象里，
-            // 未迁移的旧任务带单个 boundary 对象。
             val plan = JSONObject()
             if (sessionOwner != null) plan.put("sessionOwner", sessionOwner)
             if (legacyBoundary) plan.put("boundary", JSONObject().put("captureMillis", now - ageMillis))
@@ -57,8 +50,8 @@ class CameraOriginalsRetentionTest {
         val dir = Files.createTempDirectory("rawlab-originals-inspect").toFile()
         try {
             val first = job(dir, day); val second = job(dir, 2 * day)
-            File(dir, "notes.json").writeText("[]")  // 非 UUID 记录名不计入
-            File(dir, "sub").mkdirs()                // 目录不计入
+            File(dir, "notes.json").writeText("[]")
+            File(dir, "sub").mkdirs()
             val summary = CameraOriginalsRetention.inspect(dir)
             assertEquals(2, summary.fileCount)
             assertEquals(first.length() + second.length(), summary.totalBytes)
@@ -81,13 +74,11 @@ class CameraOriginalsRetentionTest {
             assertEquals(freed, pruned.totalBytes)
             assertFalse(exportedOld.exists())
             assertTrue(paused.exists() && notCommitted.exists() && newest.exists())
-            assertEquals(0, CameraOriginalsRetention.pruneExported(dir, runs).fileCount)  // 幂等
+            assertEquals(0, CameraOriginalsRetention.pruneExported(dir, runs).fileCount)
         } finally { dir.deleteRecursively(); runs.deleteRecursively() }
     }
 
     @Test fun perConnectionListingOwnersDoNotIdleSpinThePrune() {
-        // B2.1：生产里 listingOwner 每次连接都是新 UUID。按 owner 保留最新会导致
-        // 每次清理释放 0（空转）；按格式建模后跨会话的已导出记录能真正清掉。
         val dir = Files.createTempDirectory("rawlab-originals-owners").toFile()
         val runs = runDirWith(emptyList())
         try {
@@ -102,8 +93,6 @@ class CameraOriginalsRetentionTest {
     }
 
     @Test fun manualJobDoesNotStealProtectionFromTheCheckpointAnchor() {
-        // B2.1 同会话场景：增量任务（RAW 检查点）之后又手动导入一条 COMPLETE+committed。
-        // 手动记录可以被清，但增量检查点锚点必须因 checkpoints 而保留，不能靠 owner 猜测。
         val dir = Files.createTempDirectory("rawlab-originals-steal").toFile()
         val runs = runDirWith(emptyList())
         try {
@@ -126,7 +115,6 @@ class CameraOriginalsRetentionTest {
             val jpeg = job(dir, 20 * day, sessionOwner = UUID.randomUUID().toString(), checkpoints = setOf("JPEG"))
             val newest = job(dir, day)
             assertEquals(0, CameraOriginalsRetention.pruneExported(dir, runs).fileCount)
-            // 新 RAW 增量覆盖检查点后，旧 RAW 锚点解锁；JPEG 锚点没有后继，继续保留。
             val cover = job(dir, 2 * day, sessionOwner = UUID.randomUUID().toString(), checkpoints = setOf("RAW"))
             val pruned = CameraOriginalsRetention.pruneExported(dir, runs)
             assertEquals(1, pruned.fileCount)
@@ -136,8 +124,6 @@ class CameraOriginalsRetentionTest {
     }
 
     @Test fun checkpointsAreBucketedPerCameraNotGlobally() {
-        // B2(a)：两台未报备序列号的机身（hardwareIdentity 缺席，按 cameraId 隔离）。
-        // 机身 B 的新检查点不得抢走机身 A 的锚点（红：全局 seenKinds 时 A 被删）。
         val dir = Files.createTempDirectory("rawlab-originals-buckets").toFile()
         val runs = runDirWith(emptyList())
         try {
@@ -150,7 +136,6 @@ class CameraOriginalsRetentionTest {
     }
 
     @Test fun hardwareIdentityBucketsByBodyAndStillUnlocksCoveredHistory() {
-        // 同一报备机身内新检查点可解锁旧记录；另一报备机身的记录互不影响。
         val dir = Files.createTempDirectory("rawlab-originals-hw").toFile()
         val runs = runDirWith(emptyList())
         try {
@@ -167,9 +152,6 @@ class CameraOriginalsRetentionTest {
     }
 
     @Test fun unmigratedLegacyBoundaryRecordIsAnchored() {
-        // B2(b)：未迁移的 incremental.boundary（migrateLegacyBoundary 语义）要出保护。
-        // 放在比它新的 checkpoints{JPEG} 之后：桶内最新增量已被占，旧 checkpoint 任务
-        // 也不会给它保底，只有 boundary 回落规则能保住它（红：旧实现直接删除）。
         val dir = Files.createTempDirectory("rawlab-originals-legacy").toFile()
         val runs = runDirWith(emptyList())
         try {
@@ -182,9 +164,6 @@ class CameraOriginalsRetentionTest {
     }
 
     @Test fun newerUnmigratedBoundaryDoesNotShadowOlderRawCheckpoint() {
-        // r4-B2：较新的未迁移 boundary（单格式/非法日期，清理侧无从复核其格式集）
-        // 不得把双格式塞进 seen 遮蔽更早的真实 RAW 检查点；非法日期的旧记录仍保护自身
-        //（红：LEGACY_KINDS 并入 seen 的版本会删掉 rawOlder）。
         val dir = Files.createTempDirectory("rawlab-originals-shadow").toFile()
         val runs = runDirWith(emptyList())
         try {
@@ -197,7 +176,6 @@ class CameraOriginalsRetentionTest {
     }
 
     @Test fun runDirectoryThatIsAFileFailsClosed() {
-        // B4：runs「目录」不可枚举（这里是一个文件）→ 引用集未知 → 一条不删。
         val dir = Files.createTempDirectory("rawlab-originals-runsfile").toFile()
         val runs = File(dir.parentFile, "${dir.name}-runs").apply { writeText("not a directory") }
         try {
@@ -210,7 +188,6 @@ class CameraOriginalsRetentionTest {
     }
 
     @Test fun malformedBatchesStructureFailsClosed() {
-        // B4：batches 不是数组、或元素缺 id → 半截运行文件 → 一条不删。
         val dir = Files.createTempDirectory("rawlab-originals-batches").toFile()
         try {
             val exportedOld = job(dir, 30 * day)
@@ -227,7 +204,6 @@ class CameraOriginalsRetentionTest {
     }
 
     @Test fun tetherBatchReferencesProtectJobRecordsUntilTheRunFileGoes() {
-        // B2.3：CameraTetherQueue.load 恢复会话时按 batches[].id 回读批文件。
         val dir = Files.createTempDirectory("rawlab-originals-tether").toFile()
         val exportedOld = java.util.UUID.randomUUID()
         File(dir, "$exportedOld.json").writeText(JSONObject().put("version", 2).put("camera", "c")
@@ -238,14 +214,13 @@ class CameraOriginalsRetentionTest {
             job(dir, day)
             assertEquals(0, CameraOriginalsRetention.pruneExported(dir, runs).fileCount)
             assertTrue(File(dir, "$exportedOld.json").exists())
-            runs.listFiles()!!.first().delete()  // 运行记录已过 90 天窗口被回收
+            runs.listFiles()!!.first().delete()
             assertEquals(1, CameraOriginalsRetention.pruneExported(dir, runs).fileCount)
             assertFalse(File(dir, "$exportedOld.json").exists())
         } finally { dir.deleteRecursively(); runs.deleteRecursively() }
     }
 
     @Test fun unparseableRunFileMakesThePruneConservativelySkip() {
-        // 引用集未知（半截运行文件）时宁漏删：一个都不删。
         val dir = Files.createTempDirectory("rawlab-originals-brokenrun").toFile()
         val runs = Files.createTempDirectory("rawlab-originals-brokenrun-runs").toFile()
         try {
@@ -258,7 +233,6 @@ class CameraOriginalsRetentionTest {
     }
 
     @Test fun legacyRecordsWithoutCommittedFieldCountAsExported() {
-        // 与 CameraImportStore 解析一致：旧 COMPLETE 记录缺 committed 字段视为已发布。
         val dir = Files.createTempDirectory("rawlab-originals-legacy").toFile()
         val runs = runDirWith(emptyList())
         try {
@@ -270,7 +244,6 @@ class CameraOriginalsRetentionTest {
     }
 
     @Test fun pendingExportedCountsTheDeletableSetWithoutDeleting() {
-        // Should 5：确认框按「将要删除」条目计数，预演与实际清理口径一致。
         val dir = Files.createTempDirectory("rawlab-originals-pending").toFile()
         val runs = runDirWith(emptyList())
         try {

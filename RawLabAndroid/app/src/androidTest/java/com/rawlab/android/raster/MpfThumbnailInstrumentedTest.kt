@@ -73,7 +73,6 @@ class MpfThumbnailInstrumentedTest {
                     try {
                         assertEquals(48, exported.width)
                         assertEquals(32, exported.height)
-                        // Compare via NativeFrame.pixels (handles HARDWARE bitmaps without recycling backingBitmap).
                         assertFrameMatchesBitmap(reference, exported, if (reference.backend == 2 || exportBackend == 2) 1 else 0)
                     }
                     finally { exported.recycle() }
@@ -100,7 +99,7 @@ class MpfThumbnailInstrumentedTest {
                     "Raster import must decode the MPF primary image")
             }
 
-            index.putInt(84, -1) // Thumbnail offset beyond the file.
+            index.putInt(84, -1)
             val malformed = File(root, "bad-index.jpg").apply { writeBytes(cameraMpf + trailer) }
             assertThrows(IOException::class.java) {
                 RasterImageDecoder.decode(malformed).close()
@@ -115,8 +114,6 @@ class MpfThumbnailInstrumentedTest {
             val primary = jpeg(48, 32, 0xff336699.toInt())
             val oemMpf = withThumbnail(primary, jpeg(12, 8, 0xffcc3300.toInt()))
             val index = ByteBuffer.wrap(oemMpf).order(ByteOrder.LITTLE_ENDIAN)
-            // Patch next-IFD pointer (MP Attribute IFD), clear primary parent/representative bits,
-            // and mark auxiliary as OEM undefined type 0x000000 without child flag.
             index.putInt(56, 50)
             index.putInt(60, 0x00030000)
             index.putInt(76, 0x00000000)
@@ -143,7 +140,6 @@ class MpfThumbnailInstrumentedTest {
                 .getInt(64 + bigExif.size) + bigExif.size
             ByteBuffer.wrap(withBigExif).order(ByteOrder.LITTLE_ENDIAN)
                 .putInt(64 + bigExif.size, originalPrimarySize)
-            // 模拟微信等 EXIF 脱敏工具裁剪 APP1 但未更新 APP2(MPF) 主图长度，导致声明终点覆盖附带图起点。
             val stripped = withBigExif.copyOfRange(0, 2) + smallExif +
                 withBigExif.copyOfRange(2 + bigExif.size, withBigExif.size)
             val source = File(root, "exif-stripped-mpf.jpg").apply { writeBytes(stripped) }

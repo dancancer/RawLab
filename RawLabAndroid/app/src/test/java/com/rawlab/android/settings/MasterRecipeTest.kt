@@ -187,7 +187,6 @@ class MasterRecipeTest {
         assertTrue(EditSettings(film = "velvia").requiresLutFile)
         assertFalse(EditSettings().requiresLutFile)
 
-        // All v5 groups written; vignette & independent controls preserved untouched.
         assertEquals(recipe.texture, applied.texture)
         assertEquals(recipe.calibration, applied.calibration)
         assertEquals(recipe.selectiveColor, applied.selectiveColor)
@@ -215,10 +214,8 @@ class MasterRecipeTest {
         assertEquals(existingPointColor, applied.pointColor)
         assertEquals(existingBw, applied.bwMixer)
 
-        // Persistence round-trip preserves v5 version and every field.
         assertEquals(applied, SettingsCodec.decode(SettingsCodec.encode(applied)))
 
-        // Scaling at 0%, 50%, 100%, 150%, 200% and lossless detach via selectFilm.
         for (strength in listOf(0f, 0.5f, 1f, 1.5f, 2f)) {
             val state = applied.copy(strength = strength)
             assertEquals((6f * strength).canonicalZero(), state.renderTexture)
@@ -266,7 +263,6 @@ class MasterRecipeTest {
             assertEquals(-40f, detached.effects.vignetteAmount)
         }
 
-        // v4 must NOT scale texture or v5 controls.
         val v4State = applied.copy(masterRecipeSettingsVersion = 4, strength = 0.5f)
         assertEquals(6f, v4State.renderTexture)
         assertEquals(applied.calibration, v4State.renderCalibration)

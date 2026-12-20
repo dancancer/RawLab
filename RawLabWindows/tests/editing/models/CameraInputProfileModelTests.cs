@@ -71,13 +71,11 @@ public sealed class CameraInputProfileModelTests
         var settings = new Adjustments { Processing = ProcessingIdentity.V4, InputProfile = dcp };
         Assert.Equal(dcp, settings.InputProfile);
 
-        // Staying on v4 preserves InputProfile; leaving v4 clears it.
         settings.Processing = ProcessingIdentity.V4;
         Assert.Equal(dcp, settings.InputProfile);
         settings.Processing = ProcessingIdentity.V3;
         Assert.Null(settings.InputProfile);
 
-        // Snapshot JSON round-trip with camelCase inner fields and PascalCase outer InputProfile key.
         var v4 = new Adjustments { Processing = ProcessingIdentity.V4, InputProfile = dcp };
         var snap = v4.Capture();
         var json = JsonSerializer.Serialize(snap);
@@ -93,13 +91,11 @@ public sealed class CameraInputProfileModelTests
         Assert.True(snap.SameAs(restored.Capture()));
         Assert.False(snap.SameAs((v4.Clone().Capture()) with { InputProfile = null }));
 
-        // Non-v4 snapshot silently drops InputProfile; invalid InputProfile throws InvalidDataException.
         var v3Snap = snap with { Processing = ProcessingIdentity.V3 };
         Assert.Null(v3Snap.Restore().InputProfile);
         var badSnap = snap with { InputProfile = new CameraInputProfileSettings { Source = CameraInputProfileSources.DcpFile, Sha256 = "bad" } };
         Assert.Throws<InvalidDataException>(() => badSnap.Restore());
 
-        // Raster & X3F stripping
         Assert.Null(PhotoInput.PrepareInputSettings("photo.jpg", v4).InputProfile);
         Assert.Equal(dcp, PhotoInput.PrepareInputSettings("photo.dng", v4).InputProfile);
         Assert.Null(PhotoInput.PrepareBatchSettings("src.dng", "dst.jpg", v4).InputProfile);
@@ -109,7 +105,6 @@ public sealed class CameraInputProfileModelTests
         x3fClone.SelectX3fMode(X3fMode.Normal);
         Assert.Null(x3fClone.InputProfile);
 
-        // EditorAdjustmentRules gating
         Assert.True(EditorAdjustmentRules.ShowsCameraInputProfileSection(isRawSource: true, isX3fSource: false, v4));
         Assert.True(EditorAdjustmentRules.CanEditCameraInputProfile(isRawSource: true, isX3fSource: false, v4, locked: false));
         Assert.False(EditorAdjustmentRules.CanEditCameraInputProfile(isRawSource: true, isX3fSource: false, v4, locked: true));
@@ -117,13 +112,11 @@ public sealed class CameraInputProfileModelTests
         Assert.False(EditorAdjustmentRules.ShowsCameraInputProfileSection(isRawSource: true, isX3fSource: true, v4));
         Assert.False(EditorAdjustmentRules.ShowsCameraInputProfileSection(isRawSource: true, isX3fSource: false, new Adjustments { Processing = ProcessingIdentity.V3 }));
 
-        // Reset All preserves InputProfile on RAW
         var edit = new SavedEdit(new OriginalIdentity("photo.dng", 10, 100, 0), snap with { Values = [1, 1.5, 6500, 0, 1, 0, 0, 0, 1, 0] }, null);
         var resetPlan = EditorAdjustmentRules.PrepareReset(new(EditorResetKind.All), edit);
         Assert.Equal(EditorResetStatus.Ready, resetPlan.Status);
         Assert.Equal(dcp, resetPlan.Candidate!.Settings.InputProfile);
 
-        // MasterRecipePreviewKey includes InputProfile
         var kNone = MasterRecipePreviewPlanner.MakeKey("src", new Adjustments { Processing = ProcessingIdentity.V4 }, isRaw: true);
         var kDcp = MasterRecipePreviewPlanner.MakeKey("src", v4, isRaw: true);
         Assert.NotEqual(kNone, kDcp);
@@ -175,14 +168,12 @@ public sealed class CameraInputProfileModelTests
             Assert.Single(listed);
             Assert.Equal(sha, listed[0].Sha256);
 
-            // Non-.dcp extension rejected
             var badExt = Path.Combine(root, "look.cube");
             File.WriteAllBytes(badExt, payload);
             var extErr = Assert.Throws<CameraInputProfileStoreException>(() =>
                 CameraInputProfileStore.InstallFromFile(badExt, "photo.dng", storeDir, okGateway));
             Assert.Equal(CameraInputProfileStoreErrorKind.NotDcpFile, extErr.Kind);
 
-            // Mismatched camera model rejected
             var mismatchGateway = new FakeGateway((_, _) => new CameraInputProfileProbeResult(
                 Status: Native.StatusOk,
                 ErrorCode: (uint)Native.CameraInputProfileError.Ok,
@@ -202,14 +193,12 @@ public sealed class CameraInputProfileModelTests
             Assert.Equal(CameraInputProfileStoreErrorKind.Incompatible, mismatchErr.Kind);
             Assert.Equal((uint)Native.CameraInputProfileError.CameraModelMismatch, mismatchErr.NativeErrorCode);
 
-            // Tampered DCP triggers HashMismatch and ResolvePathIfValid returns null
             using (var fs = new FileStream(installed.FilePath, FileMode.Append, FileAccess.Write)) fs.WriteByte(0x55);
             var tamperErr = Assert.Throws<CameraInputProfileStoreException>(() =>
                 CameraInputProfileStore.VerifiedPath(installed.Settings, storeDir));
             Assert.Equal(CameraInputProfileStoreErrorKind.HashMismatch, tamperErr.Kind);
             Assert.Null(CameraInputProfileStore.ResolvePathIfValid(installed.Settings, storeDir));
 
-            // Deleted DCP triggers MissingProfile
             File.Delete(installed.FilePath);
             var missingErr = Assert.Throws<CameraInputProfileStoreException>(() =>
                 CameraInputProfileStore.VerifiedPath(installed.Settings, storeDir));
@@ -253,23 +242,19 @@ public sealed class CameraInputProfileModelTests
             var exporter = new BatchSelectionExport(store, journal, _ => null, cameraInputProfileDirectory: profileDir);
             var photo = CollectionPhoto.Read(rawPath);
 
-            // Missing DCP blocks Prepare
             var missingReview = exporter.Prepare([photo], [], ExportFormat.Jpeg, null, outDir, _ => null);
             Assert.False(missingReview.Ready);
             Assert.Equal(CameraInputProfileStoreException.MissingProfile().Message, missingReview.Rows[0].Error);
 
-            // Valid DCP passes Prepare
             File.WriteAllBytes(dcpPath, payload);
             var validReview = exporter.Prepare([photo], [], ExportFormat.Jpeg, null, outDir, _ => null);
             Assert.True(validReview.Ready);
 
-            // Tampering between Prepare and FreezeCore fails TOCTOU
             using (var fs = new FileStream(dcpPath, FileMode.Append, FileAccess.Write)) fs.WriteByte(0x01);
             var toctouErr = Assert.Throws<CameraInputProfileStoreException>(() =>
                 exporter.FreezeCore(validReview, [photo.ID], _ => null));
             Assert.Equal(CameraInputProfileStoreErrorKind.HashMismatch, toctouErr.Kind);
 
-            // DNG embedded profile passes without external file
             var dngProfile = SampleDng(index: 0);
             store.Save(rawPath, new Adjustments { Processing = ProcessingIdentity.V4, InputProfile = dngProfile }.Capture(), null);
             var dngReview = exporter.Prepare([photo], [], ExportFormat.Jpeg, null, outDir, _ => null);

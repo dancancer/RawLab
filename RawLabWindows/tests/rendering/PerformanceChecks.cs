@@ -5,7 +5,6 @@ using RawLab.Windows;
 
 internal static class PerformanceChecks
 {
-    // A new session, with normal filesystem caching. Pixel hashing is outside timings.
     internal static void Run(string repo,string raw,bool ui=false)
     {
         var film=Path.Combine(repo,"lutools/flog-2-new/FLog2_to_PROVIA_65grid_V.1.00.cube");

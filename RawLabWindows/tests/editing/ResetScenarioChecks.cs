@@ -1,10 +1,6 @@
 using RawLab.Windows;
 using System.Text.Json;
 
-// V-RESET：Windows 消费共享重置场景向量 `reset-scenarios-v1.json`。
-// 种子经 `AdjustmentTransfer.Prepare` 写入，重置走生产入口 `EditorAdjustmentRules.PrepareReset`，
-// 观察通道复用 `AdjustmentTransfer.Capture` 的 `ToJson()` wire JSON 序列化值；不再本地解析 `@spec_default`，
-// 真实序列化分歧显式登记进 KnownResetDivergences。
 internal static class ResetScenarioChecks
 {
     private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
@@ -14,8 +10,6 @@ internal static class ResetScenarioChecks
         internal IReadOnlySet<string> ExpectedKeys => FieldReasons.Keys.ToHashSet(StringComparer.Ordinal);
     }
 
-    // 棘轮上限按 `(scenario, field)` 计数，只减不增；新增任何分歧、空理由、未对齐条目的留档或突破上限均必红。
-    // Windows 基线为 0（0 scenario / 0 field divergences），严禁上调；Mac 基线保持 0。
     private const int MaxKnownFieldDivergences = 0;
 
     private static readonly IReadOnlyDictionary<string, ResetDivergence> KnownResetDivergences =
@@ -126,8 +120,8 @@ internal static class ResetScenarioChecks
         {
             EditorResetStatus.Ready => "changed",
             EditorResetStatus.NoChange => "unchanged",
-            // Windows 把 Invalid 与 Blocked 都归为「未完成重置」；本向量无 blocked 场景，合并观察。
-            _ => "blocked"
+            EditorResetStatus.Invalid or EditorResetStatus.Blocked => "blocked",
+            _ => throw new ArgumentOutOfRangeException(nameof(result.Status), result.Status, "Unsupported reset status")
         };
         var expectedStatus = expect.GetProperty("status").GetString()!;
         if (status != expectedStatus) diffs.Add(new("status", $"status expected={expectedStatus}, actual={status}"));

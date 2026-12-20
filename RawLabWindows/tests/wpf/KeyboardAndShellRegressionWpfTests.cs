@@ -105,7 +105,6 @@ public sealed class KeyboardAndShellRegressionWpfTests
 
                 var src = EnsureSource(window, ref fallbackSource);
 
-                // 1. IsInteractivePopupOrTextFocus classification + expanded ComboBox / ComboBoxItem / MenuItem / open Popup blocking
                 Assert.True(MainWindow.IsInteractivePopupOrTextFocus(new TextBox()));
                 Assert.True(MainWindow.IsInteractivePopupOrTextFocus(new PasswordBox()));
                 Assert.True(MainWindow.IsInteractivePopupOrTextFocus(new ComboBoxItem()));
@@ -167,7 +166,6 @@ public sealed class KeyboardAndShellRegressionWpfTests
                     window.GpuMode.IsDropDownOpen = false;
                 }
 
-                // 2. Space on CheckBox / Button / Slider does NOT enter space-pan or trigger tap-zoom; Space on PhotoCanvas DOES.
                 window.SelectToolForTests(EditorAdjustmentTool.Sharpening);
                 window.UpdateLayout();
                 Assert.True(window.SharpenLuminanceV2Check.IsVisible);
@@ -195,8 +193,6 @@ public sealed class KeyboardAndShellRegressionWpfTests
                 window.FitClickedForTests(window, new RoutedEventArgs());
                 Assert.False(window.ResultCanvas.Viewport.ActualPixels);
 
-                // 3. PhotoCanvas IsTabStop == false (no WCAG 2.1.2 Tab trap), Tab on interactive controls preserves sidebars,
-                //    plain Tab on PhotoCanvas toggles sidebars, and Shift+Tab on PhotoCanvas does not trap focus.
                 Assert.True(window.ResultCanvas.Focusable);
                 Assert.True(window.NeutralCanvas.Focusable);
                 Assert.False(KeyboardNavigation.GetIsTabStop(window.ResultCanvas));
@@ -255,7 +251,6 @@ public sealed class KeyboardAndShellRegressionWpfTests
                 Assert.Equal(Visibility.Visible, window.AdjustmentPanel.Visibility);
                 Assert.Equal(Visibility.Visible, window.LibraryPanel.Visibility);
 
-                // 4. Left / Right inside Files TreeView / SidebarGallery ListBox / ListBoxItem / Slider does NOT step photos; Left / Right on PhotoCanvas DOES step photos.
                 Assert.True(MainWindow.ConsumesHorizontalArrowKey(window.SidebarGallery));
                 Assert.True(MainWindow.ConsumesHorizontalArrowKey(new ListBoxItem()));
                 Assert.True(MainWindow.ConsumesHorizontalArrowKey(new Expander()));
@@ -287,7 +282,6 @@ public sealed class KeyboardAndShellRegressionWpfTests
                 PumpUntil(() => window.ExactReady && !window.SchedulerBusy && string.Equals(window.CurrentFile, photoB, StringComparison.OrdinalIgnoreCase), TimeSpan.FromSeconds(30));
                 Assert.Equal(photoB, window.CurrentFile);
 
-                // 5. OpenSettings() BOTH cancels active held-before / Space-pan state AND preserves uncommitted ParameterRow.Number drafts & UpdateStatus().Draft.
                 window.SelectToolForTests(EditorAdjustmentTool.Exposure);
                 window.UpdateLayout();
                 var exposureRow = window.GetParameterRowForTests(EditorAdjustmentTool.Exposure);

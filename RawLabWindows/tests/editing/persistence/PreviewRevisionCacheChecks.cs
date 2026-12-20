@@ -56,7 +56,6 @@ internal static class PreviewRevisionCacheChecks
             var recipeA = new Adjustments();
             var recipeB = new Adjustments();
 
-            // 1. 同一张图、同一 revision 重复请求命中缓存；切去另一张图再切回原图仍命中（不被清空）。
             var firstA = RenderOrReuse(photoA, lutPath, recipeA, 2000);
             var secondA = RenderOrReuse(photoA, lutPath, recipeA, 2000);
             Check(ReferenceEquals(firstA, secondA) && renders == 1,
@@ -69,7 +68,6 @@ internal static class PreviewRevisionCacheChecks
             Check(ReferenceEquals(firstA, backToA) && renders == 2,
                 "Switching back to photoA with unchanged revision must reuse cached preview");
 
-            // 2. 失效路径一（编辑提交）：修改 recipe 参数后必须失效重渲；撤销回原参数可再次命中。
             recipeA.Set(Parameter.Exposure, 0.5);
             var editedA = RenderOrReuse(photoA, lutPath, recipeA, 2000);
             Check(!ReferenceEquals(firstA, editedA) && renders == 3,
@@ -80,13 +78,11 @@ internal static class PreviewRevisionCacheChecks
             Check(ReferenceEquals(firstA, revertedA) && renders == 3,
                 "Reverting recipe back to cached revision hits existing entry");
 
-            // 3. 失效路径二（文件外部改动）：外部修改源文件内容/长度/时间戳后必须失效重渲。
             File.WriteAllBytes(photoA, new byte[128]);
             var modifiedFileA = RenderOrReuse(photoA, lutPath, recipeA, 2000);
             Check(!ReferenceEquals(firstA, modifiedFileA) && renders == 4,
                 "External file modification must invalidate preview cache via stat identity");
 
-            // 4. LRU 字节预算淘汰：第 5 条插入超预算，必须淘汰最久未用的 photoB，刚命中的 photoA 保留。
             var recipeC = new Adjustments();
             _ = RenderOrReuse(photoC, lutPath, recipeC, 2000);
             Check(renders == 5 && cache.TotalBytes <= 256 && cache.Count == 4,

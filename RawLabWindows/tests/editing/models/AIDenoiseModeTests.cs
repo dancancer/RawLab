@@ -48,7 +48,6 @@ public sealed class AIDenoiseModeTests : IDisposable
         store.Save(photoPath, initial.Capture(), null);
         Assert.Equal("fast", store.Find(photoPath)?.Settings.Restore().AIDenoiseMode);
 
-        // Standalone mode toggle without changing any other adjustment must persist.
         var toggled = new Adjustments { AIDenoiseEnabled = true, AIDenoiseMode = "quality" };
         store.Save(photoPath, toggled.Capture(), null);
         Assert.Equal("quality", store.Find(photoPath)?.Settings.Restore().AIDenoiseMode);
@@ -62,7 +61,6 @@ public sealed class AIDenoiseModeTests : IDisposable
         var detailGroupScope = new EditorResetScope(EditorResetKind.Group, Group: EditorAdjustmentGroup.Detail);
         var allScope = new EditorResetScope(EditorResetKind.All);
 
-        // SDR: standalone mode change marks Denoise/Detail/All modified and resets back to fast.
         var sdr = new SavedEdit(identity, new Adjustments { AIDenoiseMode = "quality" }.Capture(), null);
         Assert.True(EditorAdjustmentRules.IsModified(denoiseToolScope, sdr));
         Assert.True(EditorAdjustmentRules.IsModified(detailGroupScope, sdr));
@@ -76,7 +74,6 @@ public sealed class AIDenoiseModeTests : IDisposable
         Assert.Equal(EditorResetStatus.Ready, sdrGroupReset.Status);
         Assert.Equal("fast", sdrGroupReset.Candidate!.Settings.Restore().AIDenoiseMode);
 
-        // HDR: Denoise / Detail / All reset clears HDRCameraAIEnabled and AIDenoiseMode.
         var hdrAdj = new Adjustments
         {
             HDR = new HDRSettings { Mode = HDRMode.Hdr },

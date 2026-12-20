@@ -164,7 +164,7 @@ internal static class HDRChecks
     private static void ResetOnlyTouchesHDRRecord()
     {
         var state = new Adjustments { HDR = new HDRSettings { Mode = HDRMode.Hdr, Exposure = 1, Contrast = 20, Saturation = 30 } };
-        state.Set(Parameter.Exposure, 0.25); // active HDR value
+        state.Set(Parameter.Exposure, 0.25);
         var identity = new OriginalIdentity("hdr.jpg", 1, 2, 3);
         var edit = new SavedEdit(identity, state.Capture(), null);
         var candidate = EditorAdjustmentRules.PrepareReset(new(EditorResetKind.Group, EditorAdjustmentGroup.Light), edit);
@@ -249,7 +249,6 @@ internal static class HDRChecks
         var dormantSdr = new Adjustments { Denoise = DenoiseSettings.Clean, AIDenoiseEnabled = true };
         dormantSdr.ResolveWhiteBalance((5200, 8));
         dormantSdr.Set(Parameter.Exposure, .75);
-        // AdjustmentSnapshot is the persisted record, so an unknown recipe id is expressed there.
         var dormantSdrSnapshot = dormantSdr.Capture() with { MasterRecipeID = "unknown-dormant-recipe" };
         CheckHdrIsolation(dormantSdrSnapshot, proRawVersion: 1, hdrCameraAI: false);
         CheckHdrIsolation(dormantSdrSnapshot, proRawVersion: null, hdrCameraAI: true);

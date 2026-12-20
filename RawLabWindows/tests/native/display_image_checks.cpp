@@ -48,7 +48,6 @@ void write(const fs::path& path, const std::vector<uint8_t>& bytes) {
 }
 void addExifColorSpace(const fs::path& source, const fs::path& target,
                        unsigned colorSpace, unsigned orientation = 1) {
-    // 独立构造 EXIF，保留原 JPEG 压缩像素和 ICC；与相机/编辑器的双重色彩标记一致。
     std::vector<uint8_t> exif = {
         'E','x','i','f',0,0,'I','I',42,0,8,0,0,0,
         2,0, 0x12,0x01,3,0,1,0,0,0,static_cast<uint8_t>(orientation),0,0,0,
@@ -106,8 +105,6 @@ void addMpfThumbnail(const fs::path& source, const fs::path& target,
     write(target, primary);
 }
 void encodeFloatTiff(const fs::path& path) {
-    // A separate encoder supplies real IEEE-float data, not a silently
-    // converted WIC fixture or an optional test skip.
     std::unique_ptr<TIFF, decltype(&TIFFClose)> file(TIFFOpenW(path.c_str(), "w"), TIFFClose);
     if (!file) throw std::runtime_error("Cannot create float TIFF fixture");
     const uint16_t alpha = EXTRASAMPLE_UNASSALPHA;
@@ -212,7 +209,6 @@ void encodeLargeQuadrantJpeg(IWICImagingFactory* factory, const fs::path& path,
         for (unsigned x = 0; x < width; ++x) {
             const bool right = x >= width / 2;
             const size_t offset = static_cast<size_t>(y) * stride + static_cast<size_t>(x) * 3;
-            // BGR quadrants: TL=deep red, TR=green, BL=blue, BR=gold
             if (!bottom && !right) { pixels[offset] = 36; pixels[offset + 1] = 44; pixels[offset + 2] = 214; }
             else if (!bottom && right) { pixels[offset] = 48; pixels[offset + 1] = 196; pixels[offset + 2] = 52; }
             else if (bottom && !right) { pixels[offset] = 210; pixels[offset + 1] = 64; pixels[offset + 2] = 40; }
@@ -423,7 +419,6 @@ void checkPreview(const fs::path& path, uint32_t edge, unsigned sourceWidth, uns
             for (size_t channel = 0; channel < 3; ++channel) fullSum[channel] += full[pixel + channel];
         for (size_t pixel = 0; pixel < buffer.size_bytes; pixel += 4)
             for (size_t channel = 0; channel < 3; ++channel) previewSum[channel] += preview[pixel + channel];
-        // 面积缩放应保持每个颜色通道的均值；独立于插值实现，允许量化误差。
         bool colorsMatch = true;
         for (size_t channel = 0; channel < 3; ++channel)
             colorsMatch &= std::abs(double(fullSum[channel]) / (sourceWidth * sourceHeight) -
@@ -542,8 +537,6 @@ void append32(std::vector<uint8_t>& bytes, uint32_t value) {
     for (int shift : {24, 16, 8, 0}) bytes.push_back(static_cast<uint8_t>(value >> shift));
 }
 void writeReferenceProfile(const fs::path& path) {
-    // Self-owned ICC v2 matrix/shaper data makes the default CTest ICC gate
-    // independent of optional system profiles or downloaded binary fixtures.
     using Bytes=std::vector<uint8_t>;
     auto signature=[](Bytes& value,size_t offset,const char* text) {
         std::copy_n(text,4,value.begin()+offset);
@@ -700,7 +693,7 @@ int main(int argc, char** argv) {
         check(decode(root / "camera-mpf-vga.jpg", 12, 8) == upright,
             "An MPF VGA thumbnail also leaves the primary JPEG unchanged");
         auto cameraVariant = read(root / "camera-mpf.jpg");
-        cameraVariant[63] = 0x80; // LE primary attributes without the representative flag.
+        cameraVariant[63] = 0x80;
         cameraVariant.insert(cameraVariant.end(), {0xdc, 0xff, 0x00, 0x36});
         const auto variantPath = root / "mpf-camera-trailer.jpg";
         write(variantPath, cameraVariant);
@@ -729,7 +722,6 @@ int main(int argc, char** argv) {
         reject(root / "mpf-gain-map.jpg", SONY2FUJI_STATUS_UNSUPPORTED,
             "MPF gain maps remain unsupported instead of losing HDR interpretation");
         {
-            // Apple legacy HDR / UltraHDR v1: type-0 auxiliary with XMP HDRGainMap and no XMP in primary.
             const std::string xmpPrefix = std::string("http://ns.adobe.com/xap/1.0/") + '\0';
             const std::string xmp = xmpPrefix + "<rdf:Description xmlns:HDRGainMap=\"http://ns.apple.com/HDRGainMap/1.0/\"/>";
             auto auxBytes = read(thumbnail);
@@ -910,7 +902,6 @@ int main(int argc, char** argv) {
         UINT reducedFrames = 0;
         ok(reducedDecoder->GetFrameCount(&reducedFrames));
         std::cout << "WIC TIFF8 NewSubfileType=1 top-level IFD frame count: " << reducedFrames << '\n';
-        // 旧版普通 TIFF 只以 WIC 帧数决定是否拒绝；在 Windows 原生运行时核对这项兼容性。
         if (reducedFrames == 1) decode(reduced8, 300, 200);
         else reject(reduced8, SONY2FUJI_STATUS_UNSUPPORTED,
             "Reduced TIFF8 IFD retains the previous WIC multi-frame rejection");
@@ -944,11 +935,8 @@ int main(int argc, char** argv) {
         encode(factory.Get(), unicode, GUID_ContainerFormatPng, GUID_WICPixelFormat24bppBGR, 24);
         check(decode(unicode, 12, 8) == expected, "UTF-8 Unicode image paths round-trip through WIC");
 
-        // acTL is a refusal marker, not a complete APNG decode fixture.
         chunk(png, root / "animated.png", {'a','c','T','L'}, {0,0,0,2,0,0,0,0});
         reject(root / "animated.png", SONY2FUJI_STATUS_UNSUPPORTED);
-        // cICP {9,16,0,1} is a valid BT.2020/PQ/full-range marker. This is a
-        // conservative HDR refusal marker, not a complete HDR decode fixture.
         chunk(png, root / "sdr-cicp.png", {'c','I','C','P'}, {1,13,0,1});
         check(decode(root / "sdr-cicp.png",12,8)==expected,"Valid SDR cICP uses the RGB identity matrix");
         chunk(png, root / "hdr.png", {'c','I','C','P'}, {9,16,0,1});
@@ -958,10 +946,8 @@ int main(int argc, char** argv) {
         chunk(png, root / "malformed-icc.png", {'i','C','C','P'}, {'b','a','d',0,0});
         rejectEither(root / "malformed-icc.png", SONY2FUJI_STATUS_UNSUPPORTED,
             SONY2FUJI_STATUS_PROCESSING_ERROR, "Malformed ICC metadata is never accepted");
-        // A bare MPF marker without its required index remains invalid.
         auto gain = read(jpeg); gain.insert(gain.begin() + 2, {255,226,0,6,'M','P','F',0});
         write(root / "gain-map.jpg", gain); reject(root / "gain-map.jpg", SONY2FUJI_STATUS_UNSUPPORTED);
-        // APP1 段长 6/7 时内容只有 "Exif"/"Exif\0"，不足 6 字节标识，不能按 EXIF 解析或越界读。
         for (const uint8_t length : {uint8_t{6}, uint8_t{7}}) {
             std::vector<uint8_t> segment = {255, 225, 0, length, 'E', 'x', 'i', 'f'};
             segment.resize(2u + length, 0);
@@ -979,7 +965,6 @@ int main(int argc, char** argv) {
                     "A truncated Exif APP1 segment is rejected cleanly");
         }
 
-        // 像素上限 2 亿（#933）：只有文件头的 PNG 过了上限后才会因为缺像素数据失败，超过一个像素则在解码前拒绝。
         struct HeaderCase { const char* name; uint32_t width, height; };
         for (const auto& header : {HeaderCase{"over-128m.png", 16001, 8000}, HeaderCase{"exactly-200m.png", 20000, 10000}}) {
             writePngHeader(root / header.name, header.width, header.height);
@@ -1078,9 +1063,6 @@ int main(int argc, char** argv) {
             check(decode(root / "uncalibrated-no-icc.jpg", 12, 8) == upright,
                 "EXIF ColorSpace 65535 (Uncalibrated) without ICC falls back to untagged sRGB");
 
-            // >= 512px Display P3 + EXIF Orientation 6 JPEG exercises the pre-rotation
-            // IWICBitmapScaler-on-FrameDecode + IWICColorTransform + FlipRotator fast path
-            // and verifies the 64-bit previewEdge * 2 overflow guard.
             const auto largeP3Rotated = root / "large-p3-oriented-6.jpg";
             encodeLargeQuadrantJpeg(factory.Get(), largeP3Rotated, 768, 512, 6, profile);
             checkPreview(largeP3Rotated, 180, 512, 768, 120, 180);

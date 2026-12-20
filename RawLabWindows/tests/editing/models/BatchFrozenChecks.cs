@@ -276,17 +276,14 @@ static class BatchFrozenChecks
             var journal = new BatchJournal(root);
             var journalPath = Path.Combine(root, "job.json");
 
-            // Write 1 truncated/garbled job file
             File.WriteAllText(journalPath, "{\"Id\": \"corrupt\", \"Version\": 3, \"Items\": [truncated...");
 
-            // Load() isolates the corrupt file and allows recovery to proceed (returns null)
             var loaded = journal.Load();
             Check(loaded == null, "Corrupt job.json returns null on load without throwing");
             Check(!File.Exists(journalPath), "Corrupt job.json is moved from active path");
             var quarantined = Directory.GetFiles(root, "job.json.corrupt-*");
             Check(quarantined.Length == 1, "Corrupt job.json is quarantined with timestamp");
 
-            // Subsequent Save() succeeds and is not blocked
             var input = Path.Combine(root, "test.raw");
             File.WriteAllText(input, "raw");
             var validJob = BatchJob.Create(input, new Adjustments().Capture(), null, "Neutral");
@@ -296,7 +293,6 @@ static class BatchFrozenChecks
             var reloaded = journal.Load();
             Check(reloaded != null && reloaded.Id == validJob.Id, "Reloading returns valid job");
 
-            // Direct Save() when job.json is corrupt also isolates and succeeds
             File.WriteAllText(journalPath, "not valid json {");
             var anotherJob = BatchJob.Create(input, new Adjustments().Capture(), null, "Another");
             journal.Save(anotherJob);
@@ -310,7 +306,6 @@ static class BatchFrozenChecks
             Check(journal.Load() != null && journal.LastQuarantinedPath == null,
                 "A clean load clears LastQuarantinedPath so stale quarantine notices do not surface");
 
-            // 「读不了」不是「坏了」: a sharing violation must surface as I/O and must not isolate a good journal.
             var corruptCountBefore = Directory.GetFiles(root, "job.json.corrupt-*").Length;
             var healthyBefore = File.ReadAllText(journalPath);
             using (new FileStream(journalPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
@@ -340,7 +335,6 @@ static class BatchFrozenChecks
         {
             var input = Path.Combine(root, "future.raw");
             File.WriteAllText(input, "raw");
-            // Fabricate a GOOD record whose only anomaly is a future version field.
             var snapshot = new Adjustments().Capture() with { HDR = new HDRSettings { Mode = HDRMode.Hdr }, ProRAWDecodeVersion = HDRNative.ProRAWDecodeVersion };
             void Refusal(string caseName, string pattern, string replacement)
             {

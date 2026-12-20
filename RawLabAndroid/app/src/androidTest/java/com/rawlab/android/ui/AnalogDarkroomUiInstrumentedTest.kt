@@ -88,14 +88,12 @@ class AnalogDarkroomUiInstrumentedTest {
                 compose.onAllNodes(hasTestTag("analog.film.stock")).fetchSemanticsNodes().isNotEmpty()
             }
 
-            // Pick 800T Halation-Free from display_name dropdown
             compose.onNodeWithTag("analog.film.stock").performScrollTo().performClick()
             compose.onNodeWithText("800T Halation-Free").performScrollTo().performClick()
             assertEquals("CineStill 800T", model.state.value.visibleEdits.let {
                 FilmEmulsionSettings.fromJson(it.filmEmulsionJson).stock
             })
 
-            // Switch output_mode -> Negative Scan and select preset Cyan +0.50 (Auto WB On)
             compose.onNodeWithTag("analog.film.outputMode").performScrollTo().performClick()
             compose.onNodeWithText(compose.activity.getString(R.string.analog_output_mode_negative_scan)).performClick()
             compose.onNodeWithTag("analog.film.scanPreset").performScrollTo().performClick()
@@ -105,12 +103,10 @@ class AnalogDarkroomUiInstrumentedTest {
             compose.waitForIdle()
             saveScreenshot("android-analog-presets.png")
 
-            // Verify Custom fallback when exposure moves beyond 1e-4
             val currentFilm = FilmEmulsionSettings.fromJson(model.state.value.visibleEdits.filmEmulsionJson)
             val customScan = currentScanWithExposure(currentFilm, 0.35)
             assertEquals(AnalogNegativeScanPreset.CUSTOM_ID, AnalogNegativeScanPreset.selectionId(customScan.negativeScan))
 
-            // Open Third-Party Notices dialog
             compose.onNodeWithTag("draft.cancel").performClick()
             compose.waitUntil(10_000) { model.state.value.draft == null }
             compose.openEditorMenu()
