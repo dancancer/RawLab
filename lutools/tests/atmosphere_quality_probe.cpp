@@ -6,7 +6,6 @@
 #include <string>
 #include <vector>
 
-// 外部许可样片由 runner 校验；raster 输入是已定向/转换 sRGB 的紧密 RGB8。
 int main(int argc,char** argv) {
     if(argc!=9) {std::cerr<<"raw|rgb input width height clarity dehaze output.png long-edge\n";return 2;}
     sony2fuji_session* session=nullptr;

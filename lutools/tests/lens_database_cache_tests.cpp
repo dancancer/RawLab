@@ -132,7 +132,6 @@ void testConcurrentColdStartAndQueries(const std::filesystem::path& xmlPath, con
             "concurrently loaded DB instances were not shared from process cache");
     }
 
-    // Exercise concurrent queries and LensCorrectionTransform construction on the shared DB instance.
     sony2fuji::LensMetadata metadata;
     metadata.cameraMake = "RawLab";
     metadata.cameraModel = "Test Camera";
@@ -166,7 +165,6 @@ void testConcurrentColdStartAndQueries(const std::filesystem::path& xmlPath, con
         require(queryOk[i], "concurrent read query on shared LensCorrectionDatabase failed");
     }
 
-    // Also test concurrent C ABI sessions loading the same directory database simultaneously.
     StartGate dirGate(kThreads);
     const uint64_t beforeDir = sony2fuji::LensCorrectionDatabase::parseCount();
     std::vector<sony2fuji_status> dirStatuses(kThreads, SONY2FUJI_STATUS_PROCESSING_ERROR);
@@ -201,7 +199,6 @@ void testInvalidationAndNonPoisoning(const std::filesystem::path& tempRoot) {
     const auto xmlFile = tempRoot / "dynamic-lenses.xml";
     const auto fixtureXml = readFile(std::filesystem::u8path(TEST_FIXTURE_DIR) / "lenses.xml");
 
-    // Non-existent file must fail without poisoning the cache when the file appears later.
     require(sony2fuji::LensCorrectionDatabase::load(xmlFile.u8string()) == nullptr,
         "missing file unexpectedly succeeded");
 
@@ -218,7 +215,6 @@ void testInvalidationAndNonPoisoning(const std::filesystem::path& tempRoot) {
     require(sony2fuji::LensCorrectionDatabase::parseCount() - b2 == 0,
         "second load of unmodified file must hit cache (0 parses)");
 
-    // a) Equal mtime, changed size: append trailing XML comment and explicitly restore original mtime.
     const auto originalMtime = std::filesystem::last_write_time(xmlFile);
     const auto originalSize = std::filesystem::file_size(xmlFile);
     const std::string sizeEdited = fixtureXml + "\n<!-- size-only -->\n";
@@ -243,7 +239,6 @@ void testInvalidationAndNonPoisoning(const std::filesystem::path& tempRoot) {
     require(sony2fuji::LensCorrectionDatabase::parseCount() - b4 == 0,
         "subsequent load after size-only change must hit updated cache (0 parses)");
 
-    // b) Equal size, changed mtime: equal-length coefficient replacement + advance mtime.
     std::string mtimeEdited = sizeEdited;
     const auto pos = mtimeEdited.find("-0.12");
     require(pos != std::string::npos, "fixture coefficient marker missing");
@@ -274,7 +269,7 @@ void testInvalidationAndNonPoisoning(const std::filesystem::path& tempRoot) {
         "third load after modification must hit updated cache (0 parses)");
 }
 
-} // namespace
+}
 
 int main() {
     const auto nonce = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());

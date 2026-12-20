@@ -59,7 +59,6 @@ void validReader(Reader& reader, bool little) {
 
 void boundaries(bool little) {
     auto bytes = fixture(little);
-    // 保留完整 backing，缩短可见范围；撤掉界检查时断言变红而无需触发测试自身的越界读。
     Reader truncated(bytes.data(), 21);
     uint32_t first = 0;
     RAWLAB_REQUIRE(truncated.header(first), "truncated entry retains a valid header");
@@ -137,7 +136,6 @@ void streamErrors() {
         }
     }
 
-    // Read past physical EOF (with stream size claim larger than actual bytes), then recover via clear() on valid bytes.
     const auto bytes = fixture(true);
     const std::string data(bytes.begin(), bytes.end());
     for (bool exceptions : {false, true}) {
@@ -154,7 +152,6 @@ void streamErrors() {
 }
 
 Bytes bigTiffFixture(bool little) {
-    // Header (16) + IFD0 (8 + 3*20 + 8 = 76 -> ends at 92) + IFD1 (8 + 1*20 + 8 = 36 -> ends at 128) + ext (16 -> ends at 144)
     Bytes bytes(144, 0);
     bytes[0] = bytes[1] = little ? 'I' : 'M';
     put(bytes, 2, 43, 2, little);
@@ -162,36 +159,28 @@ Bytes bigTiffFixture(bool little) {
     put(bytes, 6, 0, 2, little);
     put(bytes, 8, 16, 8, little);
 
-    // IFD0 at 16: 3 entries
     put(bytes, 16, 3, 8, little);
-    // Entry 0 at 24: tag 0x0100, LONG8 (16), count 1, inline value 50000
     put(bytes, 24, 0x0100, 2, little);
     put(bytes, 26, 16, 2, little);
     put(bytes, 28, 1, 8, little);
     put(bytes, 36, 50000, 8, little);
-    // Entry 1 at 44: tag 0x014a (SubIFDs), IFD8 (18), count 1, inline value 92 (IFD1)
     put(bytes, 44, 0x014a, 2, little);
     put(bytes, 46, 18, 2, little);
     put(bytes, 48, 1, 8, little);
     put(bytes, 56, 92, 8, little);
-    // Entry 2 at 64: tag 0x1234, LONG8 (16), count 2, external offset 128
     put(bytes, 64, 0x1234, 2, little);
     put(bytes, 66, 16, 2, little);
     put(bytes, 68, 2, 8, little);
     put(bytes, 76, 128, 8, little);
-    // IFD0 next at 84 -> 92 (IFD1)
     put(bytes, 84, 92, 8, little);
 
-    // IFD1 at 92: 1 entry
     put(bytes, 92, 1, 8, little);
     put(bytes, 100, 0x0101, 2, little);
     put(bytes, 102, 16, 2, little);
     put(bytes, 104, 1, 8, little);
     put(bytes, 112, 40000, 8, little);
-    // IFD1 next at 120 -> 0
     put(bytes, 120, 0, 8, little);
 
-    // External LONG8 array at 128
     put(bytes, 128, 0x0123456789abcdefULL, 8, little);
     put(bytes, 136, 0xfedcba9876543210ULL, 8, little);
     return bytes;
@@ -200,7 +189,6 @@ Bytes bigTiffFixture(bool little) {
 void bigTiffTests(bool little) {
     auto bytes = bigTiffFixture(little);
 
-    // Classic uint32 header rejects BigTIFF while exposing magic() == 43
     {
         Reader classic(bytes.data(), bytes.size());
         uint32_t classicFirst = 0;
@@ -208,7 +196,6 @@ void bigTiffTests(bool little) {
             "classic header rejects BigTIFF and reports magic 43");
     }
 
-    // Valid BigTIFF memory & stream reader
     for (bool useStream : {false, true}) {
         std::istringstream stream(std::string(bytes.begin(), bytes.end()));
         Reader reader = useStream ? Reader(stream, bytes.size()) : Reader(bytes.data(), bytes.size());
@@ -248,7 +235,6 @@ void bigTiffTests(bool little) {
         RAWLAB_CHECK(ifd1.count == 1 && ifd1.nextOffset == 0 && subOffset == 92, "BigTIFF IFD1 valid");
     }
 
-    // Truncated BigTIFF header (15 bytes) and invalid bytesize / reserved fields
     {
         Reader shortBig(bytes.data(), 15);
         uint64_t first = 0;
@@ -265,7 +251,6 @@ void bigTiffTests(bool little) {
         RAWLAB_CHECK(!rReserved.header(first), "reject BigTIFF reserved != 0");
     }
 
-    // Truncated BigTIFF directory (missing trailing 8-byte nextOffset)
     {
         Reader truncDir(bytes.data(), 91);
         uint64_t first = 0;
@@ -274,7 +259,6 @@ void bigTiffTests(bool little) {
         RAWLAB_CHECK(!truncDir.directory(first, dir), "reject BigTIFF directory with truncated nextOffset");
     }
 
-    // BigTIFF 64-bit count*width overflow and OOB external offset
     {
         auto overflowBytes = bytes;
         put(overflowBytes, 68, 0x2000000000000001ULL, 8, little);
@@ -312,7 +296,6 @@ void bigTiffTests(bool little) {
 }
 
 void traversalLimits() {
-    // Chain of 64 classic empty IFDs (each 6 bytes: count=0 + next=offset+6, last next=0)
     constexpr size_t kMainCount = 64;
     Bytes chain(8 + kMainCount * 6, 0);
     chain[0] = chain[1] = 'I';
@@ -350,14 +333,11 @@ void traversalLimits() {
 }
 
 void malformedEdgeCases(bool little) {
-    // 1. SubIFD (0x014A) & ExifIFD (0x8769) shared-cycle, null, and header-overlap attacks.
     {
-        // Classic TIFF: IFD0 at 8 (2 entries: 0x014A -> 38, 0x8769 -> 38), IFD1/SubIFD at 38 (1 entry: 0x014A -> 8)
         Bytes bytes(64, 0);
         bytes[0] = bytes[1] = little ? 'I' : 'M';
         put(bytes, 2, 42, 2, little);
         put(bytes, 4, 8, 4, little);
-        // IFD0 at 8: count = 2
         put(bytes, 8, 2, 2, little);
         put(bytes, 10, 0x014a, 2, little);
         put(bytes, 12, 4, 2, little);
@@ -368,7 +348,6 @@ void malformedEdgeCases(bool little) {
         put(bytes, 26, 1, 4, little);
         put(bytes, 30, 38, 4, little);
         put(bytes, 34, 0, 4, little);
-        // SubIFD at 38: count = 1, points back to IFD0 (8)
         put(bytes, 38, 1, 2, little);
         put(bytes, 40, 0x014a, 2, little);
         put(bytes, 42, 4, 2, little);
@@ -393,7 +372,6 @@ void malformedEdgeCases(bool little) {
         }), "read SubIFD and ExifIFD offsets");
         Directory subIfd;
         RAWLAB_REQUIRE(traversal.open(reader, subOffset, 1, subIfd), "open first SubIFD");
-        // ExifIFD pointing to the same already-visited offset must be rejected by shared visited_ tracking.
         Directory dupIfd;
         RAWLAB_CHECK(!traversal.open(reader, exifOffset, 1, dupIfd),
             "shared Traversal rejects duplicate SubIFD/ExifIFD target");
@@ -407,14 +385,13 @@ void malformedEdgeCases(bool little) {
             "SubIFD pointing back to IFD0 is rejected");
     }
 
-    // 2. IFD offset overlapping TIFF header (offset 0, 2, 4) rejected even on large buffers where bytes[2..3] == 42 <= 4096.
     {
         Bytes bytes(1024, 0);
         bytes[0] = bytes[1] = little ? 'I' : 'M';
         put(bytes, 2, 42, 2, little);
         put(bytes, 4, 8, 4, little);
         put(bytes, 8, 0, 2, little);
-        put(bytes, 10, 2, 4, little); // nextOffset = 2 (inside header!)
+        put(bytes, 10, 2, 4, little);
         Reader reader(bytes.data(), bytes.size());
         uint32_t first = 0;
         RAWLAB_REQUIRE(reader.header(first), "header valid for header-overlap test");
@@ -428,7 +405,6 @@ void malformedEdgeCases(bool little) {
             "Traversal rejects nextOffset overlapping TIFF header");
     }
 
-    // 3. Unsupported / gap / zero TIFF types rejected while count == 0 with valid type is accepted.
     {
         auto bytes = fixture(little);
         Reader reader(bytes.data(), bytes.size());
@@ -456,10 +432,8 @@ void malformedEdgeCases(bool little) {
             "accept valid type with zero count");
     }
 
-    // 4. 64-bit integer overflow & wrap-around in payload() / contains() and BigTIFF count64 > UINT32_MAX.
     {
         auto big = bigTiffFixture(little);
-        // Entry with count64 == 0x100000000ULL (low 32 bits == 0!) must NOT be treated as count == 0.
         put(big, 68, 0x100000000ULL, 8, little);
         Reader bigReader(big.data(), big.size());
         uint64_t first = 0;
@@ -477,25 +451,22 @@ void malformedEdgeCases(bool little) {
             return true;
         }) && checkedHighCount, "checked BigTIFF count64 > UINT32_MAX");
 
-        // BigTIFF header rejected when allowBigTiff == false, and IFD overlapping 16-byte BigTIFF header rejected.
         Reader disallowReader(big.data(), big.size());
         uint64_t disallowedFirst = 0;
         RAWLAB_CHECK(!disallowReader.header(disallowedFirst, false), "reject BigTIFF when allowBigTiff=false");
         RAWLAB_CHECK(!bigReader.directory(8, dir), "reject BigTIFF IFD overlapping 16-byte header");
 
-        // BigTIFF directory count > 4096 rejected.
         auto tooManyBig = big;
         put(tooManyBig, 16, 4097, 8, little);
         Reader tooManyReader(tooManyBig.data(), tooManyBig.size());
         RAWLAB_REQUIRE(tooManyReader.header(first), "open BigTIFF header for count > 4096");
         RAWLAB_CHECK(!tooManyReader.directory(first, dir), "reject BigTIFF directory count > 4096");
 
-        // Wrap-around offset near UINT64_MAX/SIZE_MAX in contains() via payload() (external payload > 8 bytes).
         Entry wrapEntry{};
         wrapEntry.tag = 0x1234;
-        wrapEntry.type = 4; // LONG (width 4)
+        wrapEntry.type = 4;
         wrapEntry.count = 3;
-        wrapEntry.count64 = 3; // length = 12 (> BigTIFF 8-byte inline limit)
+        wrapEntry.count64 = 3;
         wrapEntry.value64 = std::numeric_limits<uint64_t>::max() - 4;
         wrapEntry.value = std::numeric_limits<uint32_t>::max() - 4;
         Payload wrapPayload;

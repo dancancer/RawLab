@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Regression tests for incremental LibRaw patch-stamp invalidation in libraw.cmake."""
 
 from __future__ import annotations
 
@@ -156,7 +155,6 @@ class LibRawPatchStampTests(unittest.TestCase):
             cmake_dir, project_dir, build_dir, archive = self._setup_workspace(root)
             patch_file = cmake_dir / "libraw-sample.cmake"
 
-            # Configure 1: apply v1 patch (replaces original anchor return 0 -> return 1).
             patch_file.write_text(
                 'replace_libraw(src/decoders/sample.cpp\n'
                 '    "int decode_sample() { return 0; }"\n'
@@ -170,14 +168,12 @@ class LibRawPatchStampTests(unittest.TestCase):
             self.assertIn("return 1;", sample_cpp.read_text(encoding="utf-8"))
             self.assertTrue(stamp_file.is_file())
 
-            # Configure 2: unchanged patch must keep the existing extracted source tree intact.
             marker = build_dir / "_deps/libraw-src/.keep-incremental-marker"
             marker.write_text("keep\n", encoding="utf-8")
             res2 = self._configure(project_dir, build_dir)
             self.assertEqual(res2.returncode, 0, self._output(res2))
             self.assertTrue(marker.is_file(), "Unchanged configure should not wipe libraw-src")
 
-            # Configure 3: update patch to v2 (matches only pristine `return 0;`, incompatible with v1).
             patch_file.write_text(
                 'replace_libraw(src/decoders/sample.cpp\n'
                 '    "int decode_sample() { return 0; }"\n'
@@ -189,9 +185,6 @@ class LibRawPatchStampTests(unittest.TestCase):
             self.assertIn("return 2;", sample_cpp.read_text(encoding="utf-8"))
             self.assertFalse(marker.exists(), "Patch change should re-extract a clean source tree")
 
-            # Configure 4: simulate legacy pre-stamp incremental directory (v1 patched, stamp absent)
-            # with a previously downloaded remote archive in libraw-subbuild/libraw-populate-prefix/src/,
-            # plus a corrupt pre-existing cached archive that must be replaced.
             manifest_path = cmake_dir / "libraw/manifest.json"
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             manifest["libraw"]["url"] = "https://example.invalid/unreachable/LibRaw-9.99.2.tar.gz"
@@ -210,7 +203,6 @@ class LibRawPatchStampTests(unittest.TestCase):
             self.assertIn("return 2;", sample_cpp.read_text(encoding="utf-8"))
             self.assertTrue(stamp_file.is_file())
 
-            # Configure 5: second consecutive offline patch edit (v2 -> v3) reuses cached archive.
             patch_file.write_text(
                 'replace_libraw(src/decoders/sample.cpp\n'
                 '    "int decode_sample() { return 0; }"\n'
@@ -221,8 +213,6 @@ class LibRawPatchStampTests(unittest.TestCase):
             self.assertEqual(res5.returncode, 0, self._output(res5))
             self.assertIn("return 3;", sample_cpp.read_text(encoding="utf-8"))
 
-            # Configure 6: unchanged offline reconfigure after cached re-extraction must NOT revert
-            # URL to the unreachable remote address or wipe libraw-src.
             marker.write_text("keep-offline\n", encoding="utf-8")
             res6 = self._configure(project_dir, build_dir)
             self.assertEqual(res6.returncode, 0, self._output(res6))
@@ -247,7 +237,6 @@ class LibRawPatchStampTests(unittest.TestCase):
             stamp_file = build_dir / "rel_deps/libraw-src/.rawlab-libraw-patch-stamp"
             self.assertIn("return 1;", sample_cpp.read_text(encoding="utf-8"))
 
-            # Relative FETCHCONTENT_BASE_DIR must still invalidate on v1 -> v2 patch edit.
             patch_file.write_text(
                 'replace_libraw(src/decoders/sample.cpp\n'
                 '    "int decode_sample() { return 0; }"\n'
@@ -258,7 +247,6 @@ class LibRawPatchStampTests(unittest.TestCase):
             self.assertEqual(res2.returncode, 0, self._output(res2))
             self.assertIn("return 2;", sample_cpp.read_text(encoding="utf-8"))
 
-            # FETCHCONTENT_FULLY_DISCONNECTED=ON must not wipe pre-existing source dir or write stamp.
             stamp_file.unlink()
             res3 = self._configure(
                 project_dir, build_dir, extra_args=["-DFETCHCONTENT_FULLY_DISCONNECTED=ON"]

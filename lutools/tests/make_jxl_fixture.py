@@ -1,4 +1,3 @@
-"""Regenerate synthetic 16-bit LinearRaw DNG fixtures; requires cjxl only."""
 import struct
 import subprocess
 import sys

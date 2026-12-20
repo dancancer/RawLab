@@ -1,34 +1,44 @@
 #pragma once
 
+#include <atomic>
 #include <iostream>
 #include <stdexcept>
 #include <string>
 
 namespace rawlab::test {
 
-// Single-threaded assertion counters: failureCount(), checkCount(), check(),
-// require(), and resetFailures() mutate non-atomic static ints and must only
-// be called from one thread.
-inline int& failureCount() {
-    static int count = 0;
+namespace detail {
+
+inline std::atomic<int>& failureCounter() noexcept {
+    static std::atomic<int> count{0};
     return count;
 }
 
-inline int& checkCount() {
-    static int count = 0;
+inline std::atomic<int>& checkCounter() noexcept {
+    static std::atomic<int> count{0};
     return count;
 }
 
-inline void resetFailures() {
-    failureCount() = 0;
-    checkCount() = 0;
+}
+
+inline int failureCount() noexcept {
+    return detail::failureCounter().load(std::memory_order_relaxed);
+}
+
+inline int checkCount() noexcept {
+    return detail::checkCounter().load(std::memory_order_relaxed);
+}
+
+inline void resetFailures() noexcept {
+    detail::failureCounter().store(0, std::memory_order_relaxed);
+    detail::checkCounter().store(0, std::memory_order_relaxed);
 }
 
 inline bool check(bool condition, const std::string& message,
                   const char* file = nullptr, int line = 0) {
-    ++checkCount();
+    detail::checkCounter().fetch_add(1, std::memory_order_relaxed);
     if (!condition) {
-        ++failureCount();
+        detail::failureCounter().fetch_add(1, std::memory_order_relaxed);
         if (file != nullptr && line > 0) {
             std::cerr << file << ':' << line << ": FAIL " << message << '\n';
         } else {
@@ -48,7 +58,7 @@ inline bool checkPass(bool condition, const std::string& message,
 
 inline void require(bool condition, const std::string& message,
                     const char* file = nullptr, int line = 0) {
-    ++checkCount();
+    detail::checkCounter().fetch_add(1, std::memory_order_relaxed);
     if (!condition) {
         if (file != nullptr && line > 0) {
             throw std::runtime_error(std::string(file) + ':' + std::to_string(line) + ": " + message);
@@ -67,7 +77,7 @@ inline int exitCode() {
     return failureCount() == 0 ? 0 : 1;
 }
 
-} // namespace rawlab::test
+}
 
 #define RAWLAB_CHECK(condition, message) \
     ::rawlab::test::check((condition), (message), __FILE__, __LINE__)

@@ -47,7 +47,6 @@ int main(int argc, char** argv) {
         require(sha256File(sample.u8string()) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "abc SHA-256");
         { std::ofstream out(sample); for (int i = 0; i < 1000000; ++i) out << 'a'; }
         require(sha256File(sample.u8string()) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0", "streaming SHA-256");
-        // 独立 hashlib 生成的向量，覆盖压缩块和文件读取块两侧的非整倍数长度。
         const std::pair<int, const char*> boundaries[] = {
             {65, "fc518669b6eb4b4dd91827ecacef86689c725bd5bab888fd3b26dbb196eec954"},
             {65535, "11cad04d25d7e2ae2bde1131397c1ee623dcf0731e3e123f278fa192a9d72976"},
@@ -156,9 +155,9 @@ int main(int argc, char** argv) {
         manifest.erase("coreml"); write();
         { std::ofstream out(root / "raw.onnx", std::ios::app); out << "corrupt"; }
         rejects();
-        { // 进程级缓存：第二次加载零全量重哈希（等价再建一个 session）；目录改动必须失效重验（撤缓存必红）。
-            { std::ofstream out(root / "raw.onnx"); out << "test package integrity"; } // 复原上一例弄坏的内容
-            write(); // manifest 更新即新指纹：确立一次全量校验基线
+        {
+            { std::ofstream out(root / "raw.onnx"); out << "test package integrity"; }
+            write();
             const auto first = loadModelPackage(root.u8string());
             const auto validations = modelPackageValidationCount();
             const auto second = loadModelPackage(root.u8string());
@@ -166,21 +165,19 @@ int main(int argc, char** argv) {
             require(second.digest == first.digest && second.paths == first.paths &&
                     second.blindRGBPath == first.blindRGBPath && second.blindRGBCoreMLPath == first.blindRGBCoreMLPath,
                     "cached package must equal the validated package");
-            { std::ofstream out(root / "raw.onnx", std::ios::app); out << 'x'; } // size 变化＝指纹变化：必须重验，此处 SHA 随即不符
+            { std::ofstream out(root / "raw.onnx", std::ios::app); out << 'x'; }
             bool failed = false;
             try { loadModelPackage(root.u8string()); } catch (const std::exception&) { failed = true; }
             require(failed, "tampered model package served from stale cache");
             require(modelPackageValidationCount() == validations + 1, "changed package directory did not trigger revalidation");
-            { std::ofstream out(root / "raw.onnx"); out << "test package integrity"; } // 复原：再走一轮全量校验并通过
+            { std::ofstream out(root / "raw.onnx"); out << "test package integrity"; }
             require(loadModelPackage(root.u8string()).digest == first.digest, "restored package rejected after revalidation");
             require(modelPackageValidationCount() == validations + 2, "restored package did not run exactly one fresh validation");
-            { // 同长度保 mtime 覆写：(size,mtime) 弱指纹在此逐位相同（Windows ~15.6ms tick 同款雷），
-              // sourceMetadataKey 的 ctime/ino 契约（AISession::packageStamp 同源）必须触发重验。
+            {
               const auto file = root / "raw.onnx";
               const auto saved = std::filesystem::last_write_time(file);
               { std::ofstream out(file); out << "TEST PACKAGE INTEGRITY"; }
               std::filesystem::last_write_time(file, saved);
-              // 弱指纹在此会安静命中陈旧缓存返回旧包；正确实现必须重验并在 SHA 不符处抛错。
               bool failed = false;
               try { loadModelPackage(root.u8string()); } catch (const std::exception&) { failed = true; }
               require(failed, "same-size same-mtime overwrite served from stale cache");
@@ -190,7 +187,7 @@ int main(int argc, char** argv) {
               require(loadModelPackage(root.u8string()).digest == first.digest, "restored package rejected after same-mtime overwrite");
             }
         }
-        { // Unified v2 manifest validation (valid v2 package + tampered file rejection).
+        {
             const auto v2Root = root / "v2-pkg";
             std::filesystem::create_directories(v2Root);
             auto writeDummy = [&](const std::string& name, const std::string& content) {

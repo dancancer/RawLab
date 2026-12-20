@@ -98,7 +98,6 @@ void checkTemperatureDoesNotReopen(const std::string& filepath) {
     std::filesystem::rename(temporary, temporary.string() + ".moved", error);
 #ifdef _WIN32
     // Windows fopen denies rename while the decoder owns the file handle.
-    // Still compare reused WB; the source-removal proof runs on POSIX.
     const bool secondOk = firstOk &&
         processor.process(options8500, second) == ErrorCode::Success;
     checkPass(secondOk && equalPixels(renderFresh(filepath, options8500), second, "Windows WB reuse"),
@@ -164,7 +163,7 @@ void checkInvalidLoadClearsState(const std::string& filepath) {
     std::filesystem::remove(temporary);
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     std::cout << std::unitbuf;

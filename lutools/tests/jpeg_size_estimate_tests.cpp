@@ -171,7 +171,6 @@ void testValidationMatrix() {
                 "invalid codec rejected");
     }
 
-    // Preview buffer validation
     std::vector<uint8_t> pixels(64 * 48 * 4, 128);
     sony2fuji_buffer buf{};
     buf.data = pixels.data();
@@ -216,7 +215,6 @@ void testValidationMatrix() {
 
 void testLimitLongEdgeNoUpscaleParity() {
     auto res = makeResult();
-    // No upscale when long_edge >= max(native_width, native_height)
     {
         auto cfg = makeConfig(1200, 800, 2048);
         require(sony2fuji_estimate_jpeg_file_size(nullptr, &cfg, &res) == SONY2FUJI_STATUS_OK,
@@ -224,7 +222,6 @@ void testLimitLongEdgeNoUpscaleParity() {
         require(res.output_width == 1200 && res.output_height == 800,
                 "long_edge >= native keeps native dimensions");
     }
-    // Exact half-up rounding parity with render_params.cpp
     {
         auto cfg = makeConfig(6000, 4000, 2048);
         require(sony2fuji_estimate_jpeg_file_size(nullptr, &cfg, &res) == SONY2FUJI_STATUS_OK,
@@ -236,7 +233,6 @@ void testLimitLongEdgeNoUpscaleParity() {
         auto cfg = makeConfig(1000, 999, 500);
         require(sony2fuji_estimate_jpeg_file_size(nullptr, &cfg, &res) == SONY2FUJI_STATUS_OK,
                 "odd ratio half-up succeeds");
-        // 999 * 500 / 1000 = 499.5 -> half-up = (499500 + 500) / 1000 = 500
         require(res.output_width == 500 && res.output_height == 500,
                 "half-up rounding matches render_params.cpp");
     }
@@ -265,8 +261,7 @@ void testPixelFormatParityAndAspectFallback() {
     require(rRgb.min_bytes == rBgra.min_bytes && rRgb.max_bytes == rBgra.max_bytes,
             "RGB8/BGRA8 produce identical min/max bounds");
 
-    // Transient crop/rotation aspect mismatch (> 5%) must fall back cleanly to used_image_sample == 0
-    auto cropCfg = makeConfig(4000, 2000, 0, 95); // 2.0 aspect vs 1.333 preview aspect
+    auto cropCfg = makeConfig(4000, 2000, 0, 95);
     auto rFallback = makeResult();
     require(sony2fuji_estimate_jpeg_file_size(&bgraBuf, &cropCfg, &rFallback) == SONY2FUJI_STATUS_OK,
             "aspect mismatch falls back with OK");
@@ -284,7 +279,6 @@ void testMonotonicityAndSubsamplingThreshold() {
     SampleRgb sample = makePhotographicPattern(320, 240);
     sony2fuji_buffer buf{sample.rgb.data(), sample.rgb.size(), 320, 240, 320 * 3u, SONY2FUJI_PIXEL_RGB8};
 
-    // Sampled monotonicity across quality 80 -> 90 -> 91 -> 95 -> 100 (and null fallback)
     for (bool useBuf : {false, true}) {
         const sony2fuji_buffer* b = useBuf ? &buf : nullptr;
         uint64_t prev = 0;
@@ -301,11 +295,9 @@ void testMonotonicityAndSubsamplingThreshold() {
             if (q == 90u) q90Bytes = res.estimated_bytes;
             if (q == 91u) q91Bytes = res.estimated_bytes;
         }
-        // q > 90 switches 4:2:0 -> 4:4:4, producing a clear step over q <= 90
         require(q91Bytes > static_cast<uint64_t>(double(q90Bytes) * 1.10),
                 "q=91 (4:4:4) noticeably larger than q=90 (4:2:0)");
 
-        // Dimension monotonicity
         uint64_t prevDim = 0;
         for (uint32_t edge : {1024u, 2048u, 3000u, 4096u, 0u}) {
             auto cfg = makeConfig(6000, 4500, edge, 95);
@@ -315,7 +307,6 @@ void testMonotonicityAndSubsamplingThreshold() {
             prevDim = res.estimated_bytes;
         }
 
-        // HDR JPEG > SDR JPEG for same dimensions and quality
         auto sdrCfg = makeConfig(4000, 3000, 0, 95, SONY2FUJI_EXPORT_COLOR_SRGB, SONY2FUJI_ESTIMATE_SDR_JPEG);
         auto hdrCfg = makeConfig(4000, 3000, 0, 95, SONY2FUJI_EXPORT_COLOR_SRGB, SONY2FUJI_ESTIMATE_HDR_JPEG);
         auto sdrRes = makeResult();
@@ -373,7 +364,7 @@ void testCalibrationAgainstRealEncodedJpeg() {
     std::cout << "  [OK] calibration tolerance against real encoded JPEG\n";
 }
 
-} // namespace
+}
 
 int main() {
     testValidationMatrix();

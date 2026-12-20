@@ -253,8 +253,6 @@ void writePaddedPngHeader(const std::filesystem::path& path, uint32_t width, uin
     output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
 }
 
-// #933：Mac 显示图上限 2 亿像素的运行时边界。走有界缩略图解码，内存只有几十 MB；
-// 上限内的尺寸会调用一次 ImageIO，超过上限在调用 ImageIO 之前拒绝。
 // ImageIO 自己读不出百万级高度的 PNG，所以超上限不用 3x66666667，改用最接近上限的 14041x14244（多 4 个像素）。
 void checkPixelCapHeaders(const std::filesystem::path& root) {
     struct HeaderCase { const char* name; uint32_t width, height; bool withinCap; };
@@ -474,7 +472,6 @@ std::vector<uint8_t> unnamedHDRProfile(CFStringRef name) {
         const size_t offset = read32(at + 4);
         if (std::memcmp(bytes.data() + at, "desc", 4) != 0 ||
             std::memcmp(bytes.data() + offset, "mluc", 4) != 0) continue;
-        // 隐去 ICC 描述中的 PQ/HLG 名字，保留原始传递函数。
         const size_t length = read32(offset + 20), text = offset + read32(offset + 24);
         for (size_t j = 0; j < length; j += 2) { bytes.at(text + j) = 0; bytes.at(text + j + 1) = 'x'; }
     }
@@ -537,7 +534,6 @@ enum class TIFFPageMarker : uint16_t { NewSubfileType = 254, OldSubfileType = 25
 bool writeTIFFWithMarkedSecondPage(const std::filesystem::path& source,
                                   const std::filesystem::path& destination, TIFFPageMarker marker,
                                   uint32_t newSubfileType = 2) {
-    // Append a copy of ImageIO's second IFD with a page tag. All other offsets stay valid.
     std::ifstream input(source, std::ios::binary);
     const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(input)),
         std::istreambuf_iterator<char>());
@@ -576,24 +572,24 @@ bool writeTIFFWithMarkedSecondPage(const std::filesystem::path& source,
     output.write(reinterpret_cast<const char*>(bytes.data() + entries), insert - entries);
     put(tag, 2);
     if (marker == TIFFPageMarker::NewSubfileType) {
-        put(4, 2); // LONG
+        put(4, 2);
         put(1, 4);
         put(newSubfileType, 4);
     } else {
-        put(3, 2); // SHORT
+        put(3, 2);
         if (marker == TIFFPageMarker::OldSubfileType) {
             put(1, 4);
-            put(3, 2); // Page enumeration value
-            put(0, 2); // Padding
+            put(3, 2);
+            put(0, 2);
         } else {
             put(2, 4);
-            put(1, 2); // Second page, using a zero-based index
-            put(2, 2); // Two pages
+            put(1, 2);
+            put(2, 2);
         }
     }
     const size_t remaining = insert + (replaceTag ? 12 : 0);
     output.write(reinterpret_cast<const char*>(bytes.data() + remaining), end - remaining);
-    put(0, 4); // No next IFD
+    put(0, 4);
     output.seekp(nextOffset);
     put(markedIFD, 4);
     return output.good();
@@ -1070,7 +1066,6 @@ void runAppleTests() {
         expectUnsupported(gainMap, "External verified HDR gain-map JPEG", true);
 
     {
-        // 单流 SDR JPEG 残留孤立 hdrgm / GContainer GainMap XMP（如微信压缩去掉了副图 GainMap）应按普通 SDR 正常解码。
         const auto plainSdr = root / "plain-for-orphan-xmp.jpg";
         checkPass(fixture.image && writeImage(plainSdr, CFSTR("public.jpeg"), fixture.image),
                   "Generate baseline SDR JPEG for orphan XMP check");
@@ -1159,11 +1154,9 @@ void runAppleTests() {
 
 #endif
 
-} // namespace
+}
 
 int main() {
-    // #933：iOS 显示图解码前没有内存准入，暂时保持移动端 128 MP；Mac 跟随 200 MP 源图上限。
-    // 两个分支都在这里核对，Mac 构建也能发现 iOS 分支被改掉。
     checkPass(sony2fuji::displayImagePixelLimit(true) == 128'000'000ull,
               "iOS display decode keeps the 128 MP mobile raster cap");
     checkPass(sony2fuji::displayImagePixelLimit(false) == 200'000'000ull,

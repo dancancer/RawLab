@@ -215,7 +215,6 @@ void testSdrBufferRoiParity(uint32_t width, uint32_t height, int quarterTurns, i
     require(maxDiff <= maxAllowedChannelDiff,
         "SDR ROI interior pixels diverged from full-frame render: maxDiff=" + std::to_string(maxDiff));
 
-    // FINAL intent must ignore viewport ROI and clear viewport_roi_result.
     BufferGuard finalAgain;
     require(sony2fuji_process(session.get(), &finalReq, &finalAgain.buf) == SONY2FUJI_STATUS_OK,
         "FINAL render with ROI armed failed");
@@ -302,8 +301,6 @@ void testSdrGpuPolicyAndValidation() {
     require(sony2fuji_process(session.get(), &req, &out.buf) == SONY2FUJI_STATUS_OK,
         "GPU Auto with active ROI must succeed cleanly");
     if (rawlabtest::nativeGpuAvailable()) {
-        // Geometry was enabled above (straighten_degrees = 4.0f): trailing CPU applyGeometryROI
-        // must report SONY2FUJI_BACKEND_CPU, matching Pipeline::finishOutput contract.
         require(sony2fuji_session_get_last_backend(session.get()) == SONY2FUJI_BACKEND_CPU,
             "GPU Auto with active ROI + geometry must report CPU backend");
 
@@ -388,7 +385,6 @@ void testHdrRoiParityHeadroomAndSubRect() {
             const float fx = float(x) / float(w - 1);
             const float fy = float(y) / float(h - 1);
             const float wave = 0.12f * std::sin(float(x) * 0.4f) * std::cos(float(y) * 0.3f);
-            // Put a bright HDR highlight only in top-left corner outside center ROI.
             const float peakBoost = (x < 24 && y < 24) ? 5.5f : 1.0f;
             const size_t idx = (size_t(y) * w + x) * 3;
             hdrPixels[idx + 0] = std::max(0.02f, (0.25f + 0.6f * fx + wave) * peakBoost);
@@ -515,7 +511,6 @@ void testHdrRoiParityHeadroomAndSubRect() {
     }
     require(maxDiff < 0.01f, "HDR ROI interior pixels diverged from full render: " + std::to_string(maxDiff));
 
-    // Pre-cropped sub-rect workflow (Apple ProRAW tile simulation)
     sony2fuji_hdr_roi_source_bounds_v1 bounds{};
     bounds.version = SONY2FUJI_HDR_VERSION;
     bounds.struct_size = sizeof(bounds);
@@ -557,7 +552,6 @@ void testHdrRoiParityHeadroomAndSubRect() {
 
     sony2fuji_hdr_clear_session_cache(session.get());
 
-    // ForceGpu must reject HDR ROI with UNSUPPORTED
     sony2fuji_gpu_config forceGpu{};
     forceGpu.version = SONY2FUJI_GPU_CONFIG_VERSION;
     forceGpu.struct_size = sizeof(forceGpu);
@@ -605,7 +599,6 @@ void testHdrRoiParityHeadroomAndSubRect() {
 #endif
 }
 
-// 色相扫描 + 带彩边的亮度阶梯：每个色彩算子都有可作用的像素，去紫/绿边也有边缘可处理。
 std::vector<uint8_t> makeStageOrderPattern(uint32_t width, uint32_t height) {
     std::vector<uint8_t> pixels(size_t(width) * height * 3);
     for (uint32_t y = 0; y < height; ++y) {
@@ -649,15 +642,11 @@ sony2fuji_tone_curve_config customCurve(std::initializer_list<std::pair<double, 
 struct StageCase {
     const char* name;
     std::function<void(sony2fuji::EditRecipe&)> apply;
-    // 逐像素算子只容许 ROI 重采样的 ±1 DN 级舍入；空间算子另有引导图分析场的近似。
     int maxDiff;
     double meanDiff;
-    // 旧版 sony2fuji_process 入口：参数来自请求，会话状态由 sony2fuji_apply_params 写入。
     bool legacyEntry = false;
 };
 
-// 1:1 视口 ROI 与导出整图必须走同一条阶段链：任一算子在某条路径缺失或顺序错位，
-// 同一区域的像素就会明显偏离。逐个算子单独开启，再把全部逐像素算子叠在一起锁定顺序。
 void testStageOrderRoiMatchesFullRender() {
     constexpr uint32_t width = 360;
     constexpr uint32_t height = 240;
@@ -748,7 +737,6 @@ void testStageOrderRoiMatchesFullRender() {
         {"film_optics", [](sony2fuji::EditRecipe& r) { r.filmOptics = {45, 65, 40, 10, 35, 60, 45}; }, 4, 0.5},
         {"effects", [](sony2fuji::EditRecipe& r) {
             r.effects.vignette_amount = -45; r.effects.grain_amount = 30; r.effects.grain_size = 30; }, 2, 0.35},
-        // Basic v3 黑白点把数值推出 [0,1] 后再经几何重采样：ROI 不得比导出多截断一次。
         {"bw_mixer_black_white_points_perspective", [=](sony2fuji::EditRecipe& r) {
             bwMixer(r); bwPoints(r);
             r.perspective.horizontal = 0.15f; r.perspective.vertical = -0.10f; r.geometry.quarter_turns = 2; }, 2, 0.35},
@@ -756,7 +744,6 @@ void testStageOrderRoiMatchesFullRender() {
             bwMixer(r); bwPoints(r);
             r.geometry.crop_x = 0.06f; r.geometry.crop_y = 0.08f; r.geometry.crop_width = 0.86f; r.geometry.crop_height = 0.82f;
             r.geometry.quarter_turns = 1; r.geometry.flip_horizontal = 1; r.geometry.straighten_degrees = 3.5f; }, 2, 0.35},
-        // 引导图的分析场必须与瓦片用同一套会话曲线，旧版入口也一样。
         {"film_optics_luminosity_curve", [=](sony2fuji::EditRecipe& r) {
             curves(r); r.curveApplyToLuminosity = true; r.filmOptics = {45, 65, 40, 10, 35, 60, 45}; }, 4, 0.5, true},
         {"clarity_curves", [=](sony2fuji::EditRecipe& r) {
@@ -872,8 +859,6 @@ void testStageOrderRoiMatchesFullRender() {
     }
 }
 
-// #697：RAW 无几何导出复用预建的 Basic v3 分析场（校准前像素）；几何导出和 1:1 ROI 引导图
-// 在阶段链内建场，必须取同一位置的像素，否则相机校准会让高光/阴影落点在三条路径间漂移。
 void testBasicToneFieldBeforeCalibrationAcrossPaths() {
     const auto dng = std::string(TEST_FIXTURE_DIR) + "/bayer-demosaic.dng";
     auto session = createSession();
@@ -906,7 +891,6 @@ void testBasicToneFieldBeforeCalibrationAcrossPaths() {
     require(sony2fuji_session_render(session.get(), &options, json.c_str(), &exportOut.buf, nullptr) ==
         SONY2FUJI_STATUS_OK, "RAW export failed");
 
-    // 180° 旋转是逐像素重排，几何本身不重采样，差异只能来自分析场。
     auto rotated = recipe;
     rotated.geometry.quarter_turns = 2;
     const std::string rotatedJson = sony2fuji::serializeEditRecipe(rotated);
@@ -935,7 +919,6 @@ void testBasicToneFieldBeforeCalibrationAcrossPaths() {
             meta.full_native_width == full.width && meta.full_native_height == full.height,
         "RAW ROI must be a 1:1 tile of the export");
 
-    // 与逐像素阶段同一上限（见 testStageOrderRoiMatchesFullRender）。
     const auto compare = [&](const sony2fuji_buffer& other, uint32_t x0, uint32_t y0, bool rotate180,
                              const std::string& label) {
         const auto* a = static_cast<const uint8_t*>(full.data);
@@ -1037,7 +1020,6 @@ void testSdrGpuDisplayAndRoiFullStackParity() {
         return r;
     };
 
-    // 1. DisplayBuffer (JPEG/PNG/HEIC/TIFF) full-frame Force GPU vs CPU parity across No-Look, sRGB LUT, FLog2 LUT, DCP.
     struct LookCase {
         const char* name;
         std::string path;
@@ -1079,7 +1061,6 @@ void testSdrGpuDisplayAndRoiFullStackParity() {
             std::string(lc.name) + " must execute on native GPU backend");
         compareBuffers(cpuOut.buf, gpuOut.buf, 2, lc.name);
 
-        // Also verify ViewportROI under Force GPU vs CPU ROI tile AND vs full-frame CPU!
         sony2fuji_viewport_roi roi{sizeof(roi), 1, 0.28, 0.22, 0.74, 0.78, 0};
         opts.intent = SONY2FUJI_INTENT_PREVIEW;
         opts.size_mode = SONY2FUJI_SIZE_FIT_LONG_EDGE;
@@ -1098,7 +1079,6 @@ void testSdrGpuDisplayAndRoiFullStackParity() {
         compareBuffers(cpuRoi.buf, gpuRoi.buf, 2, std::string(lc.name) + " ROI GPU vs CPU");
     }
 
-    // 2. LinearBuffer ROI with ChromaDenoise + full spatial stack under Force GPU vs CPU ROI.
     {
         const std::string json = sony2fuji::serializeEditRecipe(makeFullRecipe(srgbLut, 0.8f, false, 1));
         sony2fuji_viewport_roi roi{sizeof(roi), 1, 0.25, 0.25, 0.75, 0.75, 0};
@@ -1135,7 +1115,6 @@ void testSdrGpuDisplayAndRoiFullStackParity() {
         compareBuffers(cpuRoi.buf, gpuRoi.buf, 2, "LinearBuffer chroma+fullStack ROI GPU vs CPU");
     }
 
-    // 3. RAW (bayer-demosaic.dng) ROI under Force GPU vs CPU ROI.
     {
         auto rawRecipe = makeFullRecipe(dcpLook, 0.75f, false, 0);
         rawRecipe.inputPath = dngPath;
@@ -1181,10 +1160,6 @@ void testWaveletInhomogeneousRoiMatchesFullRender() {
         return;
     }
 
-    // Inhomogeneous scene: top half is smooth sky with low sensor noise; bottom-right quadrant is
-    // dense 3x3 canopy micro-texture with zero macro-gradient (high high-pass MAD, small blurred
-    // gradient). Per-tile noise/guide estimation on the bottom-right ROI alone would mistake canopy
-    // clumps for flat noise and smear them into blotchy flat patches.
     const uint32_t width = 1024;
     const uint32_t height = 768;
     auto hashFloat = [](uint32_t x, uint32_t y, uint32_t ch) -> float {
@@ -1204,12 +1179,10 @@ void testWaveletInhomogeneousRoiMatchesFullRender() {
                 rgb[1] = 0.56f + 0.05f * fx - 0.03f * fy;
                 rgb[2] = 0.80f + 0.04f * fx - 0.05f * fy;
             } else if (x < 384) {
-                // Dark cliff shadow on bottom-left
                 rgb[0] = 0.10f + 0.02f * fy;
                 rgb[1] = 0.11f + 0.02f * fx;
                 rgb[2] = 0.09f + 0.01f * fy;
             } else {
-                // Dense sunlit foliage canopy micro-clumps (3x3 non-periodic leaves)
                 const float clump = 0.16f * hashFloat(x / 3u, y / 3u, 7u);
                 const float tint = 0.05f * hashFloat(x / 5u, y / 5u, 11u);
                 rgb[0] = 0.26f + 0.75f * clump + tint;
@@ -1277,7 +1250,6 @@ void testWaveletInhomogeneousRoiMatchesFullRender() {
                 label + " full Force GPU must execute on native backend");
         }
 
-        // ROI covers purely the foliage canopy quadrant (zero flat sky patches inside ROI).
         sony2fuji_viewport_roi roi{sizeof(roi), 1, 0.48, 0.52, 0.96, 0.96, 1024};
         auto roiOpts = fullOpts;
         roiOpts.intent = SONY2FUJI_INTENT_PREVIEW;
@@ -1297,7 +1269,6 @@ void testWaveletInhomogeneousRoiMatchesFullRender() {
                 roiDenoised.buf.height == meta.native_y1 - meta.native_y0,
             label + " ROI dimensions must match native sub-rect");
 
-        // Second adjacent tile on the same roiSession exercises cached global wavelet analysis reuse.
         sony2fuji_viewport_roi roiSky{sizeof(roiSky), 1, 0.04, 0.04, 0.52, 0.48, 1024};
         roiOpts.viewport_roi = &roiSky;
         sony2fuji_viewport_roi_result metaSky{sizeof(metaSky)};
@@ -1350,9 +1321,6 @@ void testWaveletInhomogeneousRoiMatchesFullRender() {
         verifyCase(SONY2FUJI_PROCESSING_BASIC_V3, SONY2FUJI_GPU_FORCE, "Wavelet BasicV3 Force GPU");
     }
 
-    // Large (>6 MP) downsampled ROI (tileWorkScale < 0.999) with cross-tile SpotHeal + Wavelet:
-    // verifies inflated native waveletHalo prevents working-grid edge bleed AND SpotHeal aux patch
-    // shares the same downsampled wavelet workScale without double analysis or scale mismatch.
     {
         const uint32_t bigW = 3200;
         const uint32_t bigH = 2600;
@@ -1372,7 +1340,6 @@ void testWaveletInhomogeneousRoiMatchesFullRender() {
                     rgb[1] = 0.44f + 1.05f * clump;
                     rgb[2] = 0.18f + 0.50f * clump;
                 }
-                // Distinct bright blemish near center of downsampled ROI (x=1800, y=1700)
                 if ((int(x) - 1800) * (int(x) - 1800) + (int(y) - 1700) * (int(y) - 1700) <= 32 * 32) {
                     rgb[0] = 0.92f; rgb[1] = 0.15f; rgb[2] = 0.15f;
                 }
@@ -1406,7 +1373,6 @@ void testWaveletInhomogeneousRoiMatchesFullRender() {
         healItem.feather = 50.0f;
         healItem.opacity = 100.0f;
         healItem.sourceMode = sony2fuji::EditSpotHealSourceMode::Manual;
-        // Source lies way up in the sky outside the bottom-right ROI (>512px away so it uses auxPatch!)
         healItem.source = {400.0f / bigW, 300.0f / bigH};
         bigRecipe.spotHeal.items.push_back(healItem);
         const std::string bigJson = sony2fuji::serializeEditRecipe(bigRecipe);
@@ -1415,8 +1381,6 @@ void testWaveletInhomogeneousRoiMatchesFullRender() {
         sony2fuji_gpu_config cpuGpu{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(cpuGpu), SONY2FUJI_GPU_OFF};
         require(sony2fuji_session_set_gpu_config(roiS.get(), &cpuGpu) == SONY2FUJI_STATUS_OK, "big roi set cpu");
 
-        // Sub-rect (0.12..0.96 x 0.12..0.96 on 3200x2600 => ~2688x2184 + halo > 6,000,000 pixels!)
-        // with max_output_long_edge = 640 => uniformOutScale ~ 0.24 < 0.999 => tileWorkScale = 0.274.
         sony2fuji_viewport_roi bigRoi{sizeof(bigRoi), 1, 0.12, 0.12, 0.96, 0.96, 640};
         sony2fuji_render_options_v1 bigOpts{};
         bigOpts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
@@ -1440,7 +1404,6 @@ void testWaveletInhomogeneousRoiMatchesFullRender() {
             SONY2FUJI_STATUS_OK, "downsampled >6MP ROI with wavelet + cross-tile spotHeal failed");
         require(bigMeta.active == 1 && std::max(bigOut.buf.width, bigOut.buf.height) == 640u,
             "downsampled >6MP ROI output dimensions bounded to 640");
-        // Verify the red blemish at (1800, 1700) inside the ROI was healed cleanly without red spike
         const double uInRoi = (1800.0 - bigMeta.native_x0) / double(bigMeta.native_x1 - bigMeta.native_x0);
         const double vInRoi = (1700.0 - bigMeta.native_y0) / double(bigMeta.native_y1 - bigMeta.native_y0);
         const uint32_t hx = std::min(bigOut.buf.width - 1, static_cast<uint32_t>(std::lround(uInRoi * bigOut.buf.width)));
@@ -1451,7 +1414,7 @@ void testWaveletInhomogeneousRoiMatchesFullRender() {
     }
 }
 
-} // namespace
+}
 
 RAWLAB_TEST_MAIN(
     testStageOrderRoiMatchesFullRender();

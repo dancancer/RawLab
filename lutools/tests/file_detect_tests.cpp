@@ -129,7 +129,7 @@ void expectBytes(
     }
 }
 
-} // namespace
+}
 
 int main() {
     const fs::path root = fs::temp_directory_path() / "rawlab_file_detect_tests";
@@ -138,7 +138,6 @@ int main() {
     fs::create_directories(root, ec);
     check(!ec, "create temp test directory");
 
-    // 1. Invalid argument and missing/directory I/O errors.
     {
         sony2fuji_file_kind kind = SONY2FUJI_FILE_KIND_RAW;
         sony2fuji_file_container container = SONY2FUJI_FILE_CONTAINER_DNG;
@@ -162,11 +161,10 @@ int main() {
               "null data with non-zero size returns INVALID_ARGUMENT");
     }
 
-    // 2. Extensionless DNG & DNG disguised as .tif (classic + BigTIFF, LE + BE, IFD0 near EOF > 64 KiB).
     for (bool bigTiff : {false, true}) {
         for (bool littleEndian : {true, false}) {
             const std::string tag = std::string(bigTiff ? "big" : "classic") + "_" + (littleEndian ? "le" : "be");
-            const auto dngBytes = makeSparseTiff(140000u, bigTiff, littleEndian, /*includeDngTag=*/true);
+            const auto dngBytes = makeSparseTiff(140000u, bigTiff, littleEndian, true);
             const fs::path noExtDng = root / ("10009876_" + tag);
             writeBytes(noExtDng, dngBytes);
             expectFile(noExtDng, nullptr, nullptr, SONY2FUJI_FILE_KIND_RAW, SONY2FUJI_FILE_CONTAINER_DNG,
@@ -175,13 +173,11 @@ int main() {
                        "DNG disguised as .tif with EOF IFD0");
             check(sony2fuji::hasDngVersionTag(noExtDng.u8string()), "hasDngVersionTag true for EOF IFD0 DNG");
 
-            // Streaming 64-byte prefix must NOT misclassify EOF-IFD0 DNG disguised as .tif as RASTER.
             std::vector<uint8_t> prefix(dngBytes.begin(), dngBytes.begin() + 64);
             expectBytes(prefix, "disguised.tif", "image/tiff", SONY2FUJI_FILE_KIND_UNKNOWN, SONY2FUJI_FILE_CONTAINER_TIFF,
                         "truncated 64-byte TIFF prefix defers raster decision");
 
-            // Plain raster TIFF with IFD0 near EOF.
-            const auto tiffBytes = makeSparseTiff(140000u, bigTiff, littleEndian, /*includeDngTag=*/false);
+            const auto tiffBytes = makeSparseTiff(140000u, bigTiff, littleEndian, false);
             const fs::path rasterTiff = root / ("scan_" + tag + ".tif");
             writeBytes(rasterTiff, tiffBytes);
             expectFile(rasterTiff, nullptr, nullptr, SONY2FUJI_FILE_KIND_RASTER, SONY2FUJI_FILE_CONTAINER_TIFF,
@@ -198,7 +194,6 @@ int main() {
         }
     }
 
-    // 3. JPEG named .DNG and extensionless JPEG.
     {
         const std::vector<uint8_t> jpegBytes = {0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00, 0x01};
         const fs::path misnamedJpeg = root / "IMGP0236.DNG";
@@ -213,7 +208,6 @@ int main() {
                    "extensionless JPEG classifies as RASTER/JPEG");
     }
 
-    // 4. PNG, HEIF/HIF (heic, heix, hevc, hevx, mif1, msf1, compatible brands).
     {
         const std::vector<uint8_t> pngBytes = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13};
         const fs::path pngAsArw = root / "png_as_arw.ARW";
@@ -231,7 +225,6 @@ int main() {
             expectFile(noExtHeif, nullptr, nullptr, SONY2FUJI_FILE_KIND_RASTER, SONY2FUJI_FILE_CONTAINER_HEIF,
                        "extensionless HEIF brand");
         }
-        // Compatible brand at offset 16 (major brand iso8, compatible brand heic).
         std::vector<uint8_t> compatHeif(24, 0);
         compatHeif[3] = 24;
         std::memcpy(compatHeif.data() + 4, "ftyp", 4);
@@ -242,7 +235,6 @@ int main() {
                     "HEIF compatible brand at offset 16");
     }
 
-    // 5. Camera RAW non-TIFF formats: X3F, RAF, CR3, CRW, CR2, ORF (IIRO/IIRS), RW2 (IIU\0), MRW (\0MRM).
     {
         const fs::path noExtX3f = root / "sigma_no_ext";
         writeBytes(noExtX3f, {'F', 'O', 'V', 'b', 0, 0, 4, 0});
@@ -287,7 +279,6 @@ int main() {
         }
     }
 
-    // 6. Unknown / corrupt files and hint fallback behavior.
     {
         const fs::path plainText = root / "notes.txt";
         writeBytes(plainText, {'h', 'e', 'l', 'l', 'o', ' ', 'w', 'o', 'r', 'l', 'd'});
@@ -299,17 +290,14 @@ int main() {
         expectFile(corruptJpg, nullptr, nullptr, SONY2FUJI_FILE_KIND_RASTER, SONY2FUJI_FILE_CONTAINER_UNKNOWN,
                    "corrupt .jpg falls back to RASTER with UNKNOWN container");
 
-        // Broken 2-byte SOI without 0xFF marker named .NEF must stay RAW (not misread as JPEG).
         const fs::path brokenNef = root / "broken.NEF";
         writeBytes(brokenNef, {0xff, 0xd8, 'h', 't', 't', 'p', ':', '/'});
         expectFile(brokenNef, nullptr, nullptr, SONY2FUJI_FILE_KIND_RAW, SONY2FUJI_FILE_CONTAINER_UNKNOWN,
                    "non-JPEG bytes in .NEF stay RAW");
 
-        // Conflicting extension + MIME with non-image bytes returns UNKNOWN.
         expectFile(plainText, "photo.dng", "image/jpeg", SONY2FUJI_FILE_KIND_UNKNOWN, SONY2FUJI_FILE_CONTAINER_UNKNOWN,
                    "conflicting RAW extension + JPEG MIME on non-image bytes returns UNKNOWN");
 
-        // 0-byte empty files (extensionless and extension-hinted) + empty byte buffer.
         const fs::path emptyNoExt = root / "empty_file";
         writeBytes(emptyNoExt, {});
         expectFile(emptyNoExt, nullptr, nullptr, SONY2FUJI_FILE_KIND_UNKNOWN, SONY2FUJI_FILE_CONTAINER_UNKNOWN,
@@ -321,16 +309,14 @@ int main() {
         expectBytes({}, nullptr, nullptr, SONY2FUJI_FILE_KIND_UNKNOWN, SONY2FUJI_FILE_CONTAINER_UNKNOWN,
                     "0-byte buffer without hints returns UNKNOWN");
 
-        // Non-ASCII UTF-8 path (validates std::filesystem::u8path on Windows MSVC & POSIX).
         const fs::path utf8Dir = root / fs::u8path("\xe6\xa0\xb7\xe7\x89\x87_caf\xc3\xa9");
         fs::create_directories(utf8Dir, ec);
         check(!ec, "create non-ASCII UTF-8 directory");
         const fs::path utf8Dng = utf8Dir / fs::u8path("\xe7\x85\xa7\xe7\x89\x87_10009876");
-        writeBytes(utf8Dng, makeSparseTiff(8192u, /*bigTiff=*/false, /*littleEndian=*/true, /*includeDngTag=*/true));
+        writeBytes(utf8Dng, makeSparseTiff(8192u, false, true, true));
         expectFile(utf8Dng, nullptr, nullptr, SONY2FUJI_FILE_KIND_RAW, SONY2FUJI_FILE_CONTAINER_DNG,
                    "non-ASCII UTF-8 path extensionless DNG detects as RAW/DNG");
 
-        // out_container == nullptr allowed for both C API entry points.
         {
             sony2fuji_file_kind kind = SONY2FUJI_FILE_KIND_UNKNOWN;
             check(sony2fuji_detect_file_kind(utf8Dng.u8string().c_str(), nullptr, nullptr, &kind, nullptr) ==
@@ -343,12 +329,11 @@ int main() {
                   "detect_bytes_kind succeeds with out_container == nullptr");
         }
 
-        // Truncated-prefix IFD0 count boundary: availableSize - countBytes < ifd0Offset < availableSize.
         {
             std::vector<uint8_t> classicBoundary(64, 0);
             classicBoundary[0] = 'I'; classicBoundary[1] = 'I';
             putU16(classicBoundary, 2, 42, true);
-            putU32(classicBoundary, 4, 63, true); // 1 byte left < 2-byte count
+            putU32(classicBoundary, 4, 63, true);
             expectBytes(classicBoundary, "disguised.tif", "image/tiff",
                         SONY2FUJI_FILE_KIND_UNKNOWN, SONY2FUJI_FILE_CONTAINER_TIFF,
                         "classic TIFF prefix with ifd0Offset at availableSize-1 defers as Truncated");
@@ -358,12 +343,11 @@ int main() {
             putU16(bigBoundary, 2, 43, true);
             putU16(bigBoundary, 4, 8, true);
             putU16(bigBoundary, 6, 0, true);
-            putU64(bigBoundary, 8, 60, true); // 4 bytes left < 8-byte BigTIFF count
+            putU64(bigBoundary, 8, 60, true);
             expectBytes(bigBoundary, "disguised.tif", "image/tiff",
                         SONY2FUJI_FILE_KIND_UNKNOWN, SONY2FUJI_FILE_CONTAINER_TIFF,
                         "BigTIFF prefix with ifd0Offset at availableSize-4 defers as Truncated");
 
-            // Malformed ifd0Offset overlapping TIFF header (< minOffset) is Absent, not Truncated.
             std::vector<uint8_t> badOffset(64, 0);
             badOffset[0] = 'I'; badOffset[1] = 'I';
             putU16(badOffset, 2, 42, true);
@@ -373,9 +357,8 @@ int main() {
                         "malformed ifd0Offset < minOffset resolves via TIFF hint instead of deferring");
         }
 
-        // detectStreamKind directly (mirrors Android fd-backed stream detection).
         {
-            const auto dngBytes = makeSparseTiff(100000u, /*bigTiff=*/false, /*littleEndian=*/true, /*includeDngTag=*/true);
+            const auto dngBytes = makeSparseTiff(100000u, false, true, true);
             std::string buf(reinterpret_cast<const char*>(dngBytes.data()), dngBytes.size());
             std::istringstream stream(buf, std::ios::binary);
             const auto res = sony2fuji::detectStreamKind(stream, dngBytes.size(), "disguised.tif", "image/tiff");
@@ -386,7 +369,6 @@ int main() {
         }
 
 #if !defined(_WIN32)
-        // Unreadable file returns IO_ERROR (skip only when running as root).
         if (::geteuid() != 0) {
             const fs::path unreadable = root / "unreadable.dng";
             writeBytes(unreadable, {0xff, 0xd8, 0xff, 0xe0});
@@ -404,7 +386,6 @@ int main() {
 #endif
     }
 
-    // 7. Real repository DNG fixture (extensionless copy) if available.
 #ifdef TEST_FIXTURE_DIR
     {
         const fs::path realDng = fs::path(TEST_FIXTURE_DIR) / "linear-uncompressed.dng";

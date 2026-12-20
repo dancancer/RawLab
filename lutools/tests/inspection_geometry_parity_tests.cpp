@@ -39,7 +39,7 @@ void toCConfigs(
     };
 }
 
-} // namespace
+}
 
 int main() {
     const int srcW = 240;
@@ -151,7 +151,6 @@ int main() {
     require(geometrySourceNormToOutputNorm(srcW, srcH, cropped, 0.5, 0.5, outX, outY),
         "source anchor inside crop remains valid");
 
-    // Validation errors on C ABI
     uint32_t w = 0, h = 0;
     sony2fuji_geometry_config badGeom = croppedGeom;
     badGeom.version = 99;

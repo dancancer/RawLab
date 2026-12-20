@@ -188,4 +188,4 @@ inline Json exportBuffers(const std::filesystem::path& directory, const ImageDat
 #endif
     return result;
 }
-} // namespace denoise_experiment
+}

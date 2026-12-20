@@ -170,7 +170,6 @@ std::string makeBaseEditStateJson(const Json& colorObj, const Json& colorGrading
 }
 
 void testCalibrationNeutralInvariant() {
-    // 256-step linear ramp covering full grayscale range.
     std::vector<sony2fuji::RGB> ramp(256);
     for (int i = 0; i < 256; ++i) {
         const float v = static_cast<float>(i) / 255.0f;
@@ -220,12 +219,11 @@ void testCalibrationNeutralInvariant() {
         checkPass(maxByteCast == 0, "256-step pipeline calibration RGB8 grayscale invariant #" + std::to_string(idx));
     }
 
-    // Shadow tint shifts shadow grays without casting highlights.
     sony2fuji::ImageData tintImg(2, 1);
     tintImg.pixels[0] = {0.03f, 0.03f, 0.03f};
     tintImg.pixels[1] = {0.75f, 0.75f, 0.75f};
     sony2fuji::CameraCalibrationOptions tintOpts;
-    tintOpts.shadowTint = 80.0f; // magenta in shadows
+    tintOpts.shadowTint = 80.0f;
     sony2fuji::applyCameraCalibration(tintImg, tintOpts);
     checkPass(tintImg.pixels[0].r > tintImg.pixels[0].g && tintImg.pixels[0].b > tintImg.pixels[0].g,
         "positive shadowTint adds magenta tint to shadows");
@@ -234,7 +232,6 @@ void testCalibrationNeutralInvariant() {
 }
 
 void testPointColorVarianceAndPreview() {
-    // 16x16 mottled skin patch surrounded by non-skin blue/green border.
     constexpr int W = 16;
     constexpr int H = 16;
     sony2fuji::ImageData baseImg(W, H);
@@ -248,14 +245,13 @@ void testPointColorVarianceAndPreview() {
         for (int x = 0; x < W; ++x) {
             const size_t idx = size_t(y) * W + x;
             if (x >= 2 && x <= 13 && y >= 2 && y <= 13) {
-                const float hJitter = float((x * 7 + y * 5) % 19) - 9.0f; // +/- 9 deg around anchor
+                const float hJitter = float((x * 7 + y * 5) % 19) - 9.0f;
                 const float sJitter = (float((x * 3 + y * 11) % 11) - 5.0f) * 0.015f;
                 const float lJitter = (float((x * 5 + y * 3) % 11) - 5.0f) * 0.018f;
                 float rgb[3]{};
                 sony2fuji::pointColorHsbToRgb(anchorH + hJitter, anchorS + sJitter, anchorL + lJitter, rgb);
                 baseImg.pixels[idx] = {rgb[0], rgb[1], rgb[2]};
             } else {
-                // Distinct cool blue-cyan background far from skin anchor.
                 baseImg.pixels[idx] = {0.10f, 0.45f, 0.85f};
             }
         }
@@ -272,7 +268,6 @@ void testPointColorVarianceAndPreview() {
         opts.swatches[0].range = 60.0f;
         sony2fuji::applyPointColor(work, opts);
 
-        // Background pixels outside mask must stay bit-exact untouched.
         checkPass(work.pixels[0].r == baseImg.pixels[0].r &&
                   work.pixels[0].g == baseImg.pixels[0].g &&
                   work.pixels[0].b == baseImg.pixels[0].b,
@@ -301,11 +296,10 @@ void testPointColorVarianceAndPreview() {
     checkPass(hStd60 < hStd30 && hStd30 < hStd0, "Point Color negative variance monotonically reduces Hue std-dev");
     checkPass(lStd60 < lStd30 && lStd30 < lStd0, "Point Color negative variance monotonically reduces Luminance std-dev");
 
-    // Smooth boundary ramp with no hard step tears.
     sony2fuji::ImageData ramp(64, 1);
     for (int i = 0; i < 64; ++i) {
         float rgb[3]{};
-        const float h = 350.0f + float(i) * 1.5f; // crosses 0 -> 86 deg smoothly
+        const float h = 350.0f + float(i) * 1.5f;
         sony2fuji::pointColorHsbToRgb(std::fmod(h, 360.0f), anchorS, anchorL, rgb);
         ramp.pixels[i] = {rgb[0], rgb[1], rgb[2]};
     }
@@ -325,7 +319,6 @@ void testPointColorVarianceAndPreview() {
     }
     checkPass(maxAdjStep < 0.05f, "Point Color variance & shift boundary transition is smooth without hard tears");
 
-    // C ABI swatch preview matches exact core HSB transform.
     float srcRgb[3]{}, shiftedRgb[3]{};
     const auto previewSt = sony2fuji_point_color_preview_swatch(
         anchorH, anchorS, anchorL, 25.0f, -20.0f, 15.0f, srcRgb, shiftedRgb);
@@ -336,15 +329,15 @@ void testPointColorVarianceAndPreview() {
 
 void testSelectiveColor9Bands() {
     const std::array<sony2fuji::RGB, 9> samples = {{
-        {1.0f, 0.0f, 0.0f}, // 0 reds
-        {1.0f, 1.0f, 0.0f}, // 1 yellows
-        {0.0f, 1.0f, 0.0f}, // 2 greens
-        {0.0f, 1.0f, 1.0f}, // 3 cyans
-        {0.0f, 0.0f, 1.0f}, // 4 blues
-        {1.0f, 0.0f, 1.0f}, // 5 magentas
-        {1.0f, 1.0f, 1.0f}, // 6 whites
-        {0.5f, 0.5f, 0.5f}, // 7 neutrals
-        {0.0f, 0.0f, 0.0f}, // 8 blacks
+        {1.0f, 0.0f, 0.0f},
+        {1.0f, 1.0f, 0.0f},
+        {0.0f, 1.0f, 0.0f},
+        {0.0f, 1.0f, 1.0f},
+        {0.0f, 0.0f, 1.0f},
+        {1.0f, 0.0f, 1.0f},
+        {1.0f, 1.0f, 1.0f},
+        {0.5f, 0.5f, 0.5f},
+        {0.0f, 0.0f, 0.0f},
     }};
 
     for (size_t targetBand = 0; targetBand < 9; ++targetBand) {
@@ -353,7 +346,6 @@ void testSelectiveColor9Bands() {
         sony2fuji::SelectiveColorOptions opts;
         opts.method = sony2fuji::SelectiveColorMethod::Absolute;
         if (targetBand == 8) {
-            // Pure black (0,0,0) shifts upward when removing ink in Absolute mode.
             opts.bands[targetBand].cyan = -30.0f;
             opts.bands[targetBand].black = -20.0f;
         } else {
@@ -375,8 +367,6 @@ void testSelectiveColor9Bands() {
         }
     }
 
-    // Relative vs Absolute behavior: pure white untouched by Relative Whites, shifted by Absolute Whites;
-    // midgray shifts stronger under Absolute than Relative.
     sony2fuji::ImageData relImg(2, 1), absImg(2, 1);
     relImg.pixels[0] = {1.0f, 1.0f, 1.0f};
     relImg.pixels[1] = {0.5f, 0.5f, 0.5f};
@@ -384,8 +374,8 @@ void testSelectiveColor9Bands() {
 
     sony2fuji::SelectiveColorOptions scRel;
     scRel.method = sony2fuji::SelectiveColorMethod::Relative;
-    scRel.bands[6].cyan = 60.0f; // whites
-    scRel.bands[7].cyan = 60.0f; // neutrals
+    scRel.bands[6].cyan = 60.0f;
+    scRel.bands[7].cyan = 60.0f;
 
     sony2fuji::SelectiveColorOptions scAbs = scRel;
     scAbs.method = sony2fuji::SelectiveColorMethod::Absolute;
@@ -401,13 +391,12 @@ void testSelectiveColor9Bands() {
 
 void testBwMixerAndSplitToneOrder() {
     const std::vector<sony2fuji::RGB> colors = {
-        {0.35f, 0.03f, 0.02f}, // Red patch
-        {0.02f, 0.03f, 0.40f}, // Blue patch
-        {0.02f, 0.02f, 0.02f}, // Shadow gray
-        {0.65f, 0.65f, 0.65f}, // Highlight gray
+        {0.35f, 0.03f, 0.02f},
+        {0.02f, 0.03f, 0.40f},
+        {0.02f, 0.02f, 0.02f},
+        {0.65f, 0.65f, 0.65f},
     };
 
-    // Default weights (0) B&W produces neutral monochrome image.
     const Json bwNeutral = {
         {"bw", {{"enabled", true}, {"mixer", Json::object()}}}
     };
@@ -417,7 +406,6 @@ void testBwMixerAndSplitToneOrder() {
             "B&W neutral mixer renders exact R==G==B #" + std::to_string(i));
     }
 
-    // Channel mixer separates Red (+80) from Blue (-80).
     const Json bwFiltered = {
         {"bw", {{"enabled", true}, {"mixer", {{"red", 80.0}, {"blue", -80.0}}}}}
     };
@@ -425,7 +413,6 @@ void testBwMixerAndSplitToneOrder() {
     checkPass(filteredOut.rgb8[0] > monoOut.rgb8[0], "B&W mixer red=+80 brightens red patch");
     checkPass(filteredOut.rgb8[3] < monoOut.rgb8[3], "B&W mixer blue=-80 darkens blue patch");
 
-    // B&W before Color Grading v2 allows split-toning B&W images cleanly.
     const Json bwSplit = {
         {"bw", {{"enabled", true}, {"mixer", Json::object()}}}
     };
@@ -436,10 +423,8 @@ void testBwMixerAndSplitToneOrder() {
         {"balance", 0.0}
     };
     const auto splitOut = renderWithEditJson(colors, 4, 1, makeBaseEditStateJson(bwSplit, bwSplitGrading), SONY2FUJI_GPU_OFF);
-    // Pixel 2 is shadow gray -> cool blue shadow tint (B > R).
     checkPass(splitOut.rgb8[2 * 3 + 2] > splitOut.rgb8[2 * 3 + 0],
         "B&W + Color Grading v2 cool shadow split-tones shadow pixel blue");
-    // Pixel 3 is highlight gray -> warm orange highlight tint (R > B).
     checkPass(splitOut.rgb8[3 * 3 + 0] > splitOut.rgb8[3 * 3 + 2],
         "B&W + Color Grading v2 warm highlight split-tones highlight pixel warm");
 }
@@ -464,7 +449,6 @@ void testZeroValueExactBypass() {
 void testNativeGpuForceGpuAndParity(bool requireMetal) {
     const auto grid = makeColorfulGrid(32, 24);
 
-    // Build combined Track A color science state exercising all 4 features together.
     const Json combined = {
         {"calibration", {
             {"shadow_tint", -25.0}, {"red_hue", 35.0}, {"red_saturation", 25.0},
@@ -552,7 +536,7 @@ void testNativeGpuForceGpuAndParity(bool requireMetal) {
     verifyCase("B&W + selective_color + grading", cpuBw, gpuBw);
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     try {

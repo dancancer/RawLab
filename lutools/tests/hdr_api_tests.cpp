@@ -368,7 +368,6 @@ void gradingV2V9(sony2fuji_session* session) {
     require(sony2fuji_hdr_render(session, &source.pair, &base, &result, &diagnostic) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
         "HDR v9 accepted invalid grading_v2 blending");
 
-    // v10 沿用 v9 请求布局，只额外放开曲线端点 x；v9 必须继续拒绝端点 x 内移。
     v9.grading_v2 = {};
     v9.grading_v2.version = SONY2FUJI_COLOR_GRADING_V2_CONFIG_VERSION;
     v9.grading_v2.struct_size = sizeof(v9.grading_v2);
@@ -418,7 +417,6 @@ int main(int argc, char** argv) {
             nativeWidth==3000 && nativeHeight==8000,"invalid geometry query changed output bounds");
         require(sony2fuji_hdr_geometry_size(0,6000,&settings,&nativeWidth,&nativeHeight,&diagnostic)==SONY2FUJI_STATUS_INVALID_ARGUMENT,
             "native geometry query accepted zero dimensions");
-        // 像素上限边界（#933）：恰好 2 亿像素可用，多一个像素（3x66666667）即拒绝，且不改输出。
         require(sony2fuji_hdr_geometry_size(20000,10000,&settings,&nativeWidth,&nativeHeight,&diagnostic)==SONY2FUJI_STATUS_OK &&
             nativeWidth==20000 && nativeHeight==10000,"geometry query rejected a canvas of exactly 200,000,000 pixels");
         require(sony2fuji_hdr_geometry_size(3,66666667,&settings,&nativeWidth,&nativeHeight,&diagnostic)==SONY2FUJI_STATUS_INVALID_ARGUMENT &&
@@ -529,7 +527,6 @@ int main(int argc, char** argv) {
         require(sony2fuji_hdr_render(session,&resized,&settings,&output,&diagnostic)==SONY2FUJI_STATUS_INVALID_ARGUMENT &&
             diagnostic.reason==SONY2FUJI_HDR_REASON_PREVIEW_SOURCE,"reduced result became a complete FINAL source");
         sony2fuji_hdr_release_pair(&resized);
-        // Padding is legal; size_bytes only needs to reach the final row's pixels.
         std::vector<float> padded{-.1f,.18f,1,100,100,100,2,4,8};
         source.pair.hdr.width = source.pair.sdr.width = 1;
         source.pair.hdr.height = source.pair.sdr.height = 2;
@@ -541,9 +538,6 @@ int main(int argc, char** argv) {
         require(static_cast<float*>(output.hdr.data)[3] == 2, "row padding was read as pixels");
         sony2fuji_hdr_release_pair(&output);
 
-        // A pair borrowed from an external caller is copied once by readPair,
-        // then may be moved through the internal renderer. Neither success nor
-        // validation failure may mutate the caller-owned pixels.
         Source borrowed;
         const auto borrowedHdr = borrowed.hdr;
         const auto borrowedSdr = borrowed.sdr;
@@ -561,8 +555,6 @@ int main(int argc, char** argv) {
         require(borrowed.hdr == borrowedHdr && borrowed.sdr == borrowedSdr,
             "borrowed HDR pair was damaged by a failed render");
 
-        // Regression test 1: sony2fuji_hdr_render must honour cancellation even when
-        // photo effects, detail, and look are all inactive (exposure/tone-only render).
         {
             struct CancelState { int calls = 0; bool cancel = false; } cancelState{};
             auto bigSettings = request();
@@ -611,7 +603,6 @@ int main(int argc, char** argv) {
                 "exposure-only sony2fuji_hdr_render ignored cancellation");
             require(!cancelOut.owner_token && !cancelOut.hdr.data, "cancelled render leaked output pair");
 
-            // Uncancelled render + export_jpeg_with_session + decode_with_session + export_sdr_with_session progress checks.
             progressLog = {};
             require(sony2fuji_hdr_render(session, &bigPair, &bigSettings, &cancelOut, &diagnostic) == SONY2FUJI_STATUS_OK,
                 "uncancelled HDR render failed");
@@ -646,7 +637,6 @@ int main(int argc, char** argv) {
                 "export_jpeg_with_session failed");
             checkMonotonic("export_jpeg_with_session");
 
-            // Pre-publish cancel from inside progress callback leaves no output or staging file.
             const auto cancelledJpegOut = tmpDir / "cancelled.jpg";
             progressLog = {};
             progressLog.cancelOnFirst = true;

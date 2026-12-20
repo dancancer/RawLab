@@ -36,7 +36,6 @@ int main(int argc, char** argv) {
         require((sony2fuji_ai_hardware_available() != 0) == hardware, "public GPU probe does not match hardware adapter availability");
         std::cout << "PASS public AI hardware probe=" << hardware << '\n';
         gpuAvailable = hardware;
-        // Windows 先绑定实际适配器身份，缺少硬件时不会进入缓存或 RAW 解码。
         runtimeIdentityAvailable = hardware;
 #elif defined(__APPLE__) && defined(RAWLAB_TEST_AI)
         gpuAvailable = sony2fuji::ai::CoreMLGraph::available();
@@ -96,9 +95,6 @@ int main(int argc, char** argv) {
                     "model preparation neither cancelled nor rejected missing GPU hardware");
             if (!gpuAvailable) std::cout << "PASS unavailable GPU rejected; hardware inference NOT REACHED\n";
             require(!std::filesystem::exists(argv[3]), "cancelled inference wrote a partial cache");
-            // r3/①：保存期取消——progress 只在 Saving 的 1/1（Phase 枚举 Saving=4）返回 0，
-            // 等价 camera_raw_hdr_tests 的 `phase != 4 || done == 0` 提交点回归：最终
-            // .scenecache/.rgbcache 必须尚未 rename 发布（Bayer 第一阶段 .rawcache 可保留）。
             auto cancelOnSaved = [](void*,int32_t phase,uint64_t completed,uint64_t) -> int32_t {
                 return !(phase == 4 && completed >= 1);
             };
@@ -160,7 +156,6 @@ int main(int argc, char** argv) {
             require(invalidStatus == (runtimeIdentityAvailable ? SONY2FUJI_STATUS_UNSUPPORTED : SONY2FUJI_STATUS_PROCESSING_ERROR),
                     "invalid RAW preparation lost decode or unavailable-GPU failure classification");
 #ifdef RAWLAB_TEST_AI
-            // 恒等 RGB 缓存验证 ABI 的实际颜色/曝光路径，模型本身另做 GPU 数值回归。
             using namespace sony2fuji;
             using namespace sony2fuji::ai;
             RAWProcessor decoder; ImageData source; RAWProcessOptions options;
@@ -169,9 +164,6 @@ int main(int argc, char** argv) {
             const auto package = loadModelPackage(argv[2]);
             const auto runtimeIdentity = package.digest + ":" + NetworkGraph::runtimeVersion(static_cast<Backend>(config.backend));
             const auto identity = sha256Bytes(runtimeIdentity.data(), runtimeIdentity.size());
-            // 手工缓存必须复刻会话的解码语义：默认 processing_version=Legacy（sony2fuji_c.cpp）
-            // 走 legacy Sony crop，raw key 契约包含该维度；漏掉它会算出另一张照片的 key，
-            // 渲染按契约拒绝越权缓存（AI_NOT_READY）而非消费 fixture。
             const auto rawKey = rawCacheKey(argv[1], identity, static_cast<int>(config.backend),
                 sony2fuji::usesLegacySonyCrop(sony2fuji::ProcessingVersion::Legacy),
                 package.isV2() ? "scene" : "");
@@ -196,8 +188,6 @@ int main(int argc, char** argv) {
                     "white balance reused an incompatible generic cache");
             sony2fuji_release_buffer(&buffer);
 
-            // DualDn blend strength (0-100%): verify validation + 0% untouched + intermediate blending
-            // across 1.0 -> 0.5 -> 0.25 -> 0.0 -> 0.75 without re-running inference (disk cache stays intact)
             request.wb_mode = SONY2FUJI_WB_CAMERA; request.temperature = 6500;
             require(sony2fuji_session_set_ai_denoise_blend(session, -0.1f) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
                     "negative AI blend accepted");

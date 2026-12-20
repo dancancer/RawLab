@@ -4,7 +4,6 @@
 #include <cmath>
 #include <new>
 
-/* a883b91 的实现原样保留在独立测试命名空间；不随优化更新。 */
 namespace sony2fuji {
 namespace geometry_oracle {
 namespace {
@@ -38,7 +37,6 @@ Canvas canvasFor(int width, int height, const GeometryOptions& options) {
     canvas.height = std::max(1, static_cast<int>(std::floor(h * scale)));
     canvas.left = static_cast<int>(std::floor(double(options.crop_x) * canvas.width));
     canvas.top = static_cast<int>(std::floor(double(options.crop_y) * canvas.height));
-    // Clamp the small normalized-edge tolerance accepted at Float UI boundaries.
     canvas.right = std::min(canvas.width, std::max(canvas.left + 1,
         static_cast<int>(std::ceil(std::min(1.0,
             double(options.crop_x) + options.crop_width) * canvas.width))));
@@ -67,8 +65,6 @@ RGB interpolate(const RGB& first, const RGB& second, float fraction) {
 }
 
 RGB sampleBilinear(const ImageData& image, Point point) {
-    // Pixels cover half a pixel past their centers. Extend those edge pixels
-    // when the inscribed canvas samples that support; never introduce black.
     const double x = std::clamp(point.x, 0.0, double(image.width - 1));
     const double y = std::clamp(point.y, 0.0, double(image.height - 1));
     const int left = static_cast<int>(std::floor(x)), top = static_cast<int>(std::floor(y));
@@ -90,7 +86,7 @@ Point transformedPoint(int x, int y, const Canvas& canvas, const GeometryOptions
         (canvas.rotated_height - 1) * .5 + rotated_y / denominator};
 }
 
-} // namespace
+}
 
 ErrorCode applyGeometry(ImageData& image, const GeometryOptions& options) {
     if (!options.valid() || image.width <= 0 || image.height <= 0 ||
@@ -122,5 +118,5 @@ ErrorCode applyGeometry(ImageData& image, const GeometryOptions& options) {
     }
 }
 
-} // namespace geometry_oracle
-} // namespace sony2fuji
+}
+}

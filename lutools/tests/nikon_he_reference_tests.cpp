@@ -73,7 +73,6 @@ int main(int argc, char **argv) {
             throw std::runtime_error("Unknown HE transfer must remain unsupported");
         if (invalid->open_file(argv[1]) != LIBRAW_SUCCESS)
             throw std::runtime_error("Cannot reopen memory-budget fixture");
-        // 足够 LibRaw 分配原始像素，但不足以分配 HE 重建平面。
         invalid->imgdata.rawparams.max_raw_memory_mb =
             static_cast<unsigned>(width * height * 4 / (1024 * 1024) + 1);
         if (invalid->unpack() != LIBRAW_UNSUFFICIENT_MEMORY)

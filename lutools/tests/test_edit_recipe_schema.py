@@ -1,4 +1,3 @@
-"""Recipe v4/v5 schema and CLI normalization contract tests."""
 import argparse
 import copy
 import json
@@ -808,7 +807,6 @@ class EditRecipeSchema(unittest.TestCase):
                 validator.validate(doc)
                 validator.validate(norm)
 
-        # Legacy v5 and v15 reject v17/v16 extensions
         bad15 = copy.deepcopy(hdr16)
         bad15["schema_version"] = 15
         bad15["processing"]["version"] = 8
@@ -932,7 +930,6 @@ class EditRecipeSchema(unittest.TestCase):
             validator.validate(doc)
             validator.validate(normalized)
 
-        # The CLI accepts processing version 4 independently of schema_version, so v21 must too.
         v4 = copy.deepcopy(doc)
         v4["processing"]["version"] = 4
         normalized_v4 = self.normalize(v4)
@@ -947,28 +944,24 @@ class EditRecipeSchema(unittest.TestCase):
         if validator is not None:
             self.assertFalse(validator.is_valid(v5))
 
-        # Missing required "enabled" must be rejected by both CLI and JSON schema.
         missing_enabled = copy.deepcopy(doc)
         del missing_enabled["edits"]["optical_diffusion"]["enabled"]
         self.reject(missing_enabled, "enabled")
         if validator is not None:
             self.assertFalse(validator.is_valid(missing_enabled))
 
-        # Unknown property must be rejected by both CLI and JSON schema.
         unknown_key = copy.deepcopy(doc)
         unknown_key["edits"]["film_emulsion"]["grain"]["unexpected"] = 1
         self.reject(unknown_key, "unexpected")
         if validator is not None:
             self.assertFalse(validator.is_valid(unknown_key))
 
-        # Out-of-range / invalid format must be rejected.
         bad_format = copy.deepcopy(doc)
         bad_format["edits"]["film_emulsion"]["format"] = "imax"
         self.reject(bad_format, "format")
         if validator is not None:
             self.assertFalse(validator.is_valid(bad_format))
 
-        # Analog fields must be rejected under schema_version 20.
         bad20_film = copy.deepcopy(doc)
         bad20_film["schema_version"] = 20
         self.reject(bad20_film, "film_emulsion")
@@ -1014,7 +1007,6 @@ class EditRecipeSchema(unittest.TestCase):
         on = copy.deepcopy(doc)
         on["raw_detail"] = "on"
         normalized_on = self.normalize(on)
-        # 缺省即开：不写出字段，按最低兼容 schema 写出。
         self.assertNotIn("raw_detail", normalized_on)
         self.assertLessEqual(normalized_on["schema_version"], 18)
         validator = None
@@ -1146,8 +1138,6 @@ class EditRecipeSchema(unittest.TestCase):
             with self.assertRaises(jsonschema.ValidationError):
                 validator.validate(bad_circle_pts)
 
-        # Exact schema minimum radius bounds (0.0001 radial, 0.0005 brush/spot_heal) must be accepted,
-        # while values just below (including 0.0001f float promotion 0.000099999998) must be rejected.
         exact_min = copy.deepcopy(doc)
         exact_min["edits"]["local_masks"]["layers"][0]["components"][2]["brush"]["strokes"][0]["radius"] = 0.0005
         exact_min["edits"]["local_masks"]["layers"][0]["components"][3]["radial"]["radius_x"] = 0.0001
@@ -1204,7 +1194,6 @@ class EditRecipeSchema(unittest.TestCase):
                 if validator is not None:
                     self.assertFalse(validator.is_valid(bad_min))
 
-        # localToneCurve enforces legacy maxItems:0 and custom minItems:2.
         for bad_curve in (
             {"mode": "legacy", "points": [[0, 0], [1, 1]]},
             {"mode": "custom", "points": [[0, 0]]},
@@ -1216,17 +1205,14 @@ class EditRecipeSchema(unittest.TestCase):
                 if validator is not None:
                     self.assertFalse(validator.is_valid(bad_tc))
 
-        # Schema 21 rejects v22 local_masks / spot_heal.
         bad21 = copy.deepcopy(doc)
         bad21["schema_version"] = 21
         self.reject(bad21, "local_masks")
 
-        # Schema 20 rejects v22 local_masks / spot_heal.
         bad20 = copy.deepcopy(doc)
         bad20["schema_version"] = 20
         self.reject(bad20, "local_masks")
 
-        # Schema 22 accepts Analog + v22 features together and preserves schema_version 22.
         combined22 = copy.deepcopy(doc)
         combined22["edits"]["optical_diffusion"] = {"enabled": True, "family": "Black Pro-Mist", "preset": "Quarter", "intensity": 1.0}
         norm_combined = self.normalize(combined22)
@@ -1236,7 +1222,6 @@ class EditRecipeSchema(unittest.TestCase):
             validator.validate(combined22)
             validator.validate(norm_combined)
 
-        # Default v22 downgrades to <= 18 (20 when v0.14 active, 21 when only Analog active).
         default22 = copy.deepcopy(self.base())
         default22["schema_version"] = 22
         default22["processing"] = {"family": "rawlab", "version": 3, "quality": "standard"}
@@ -1260,6 +1245,5 @@ if __name__ == "__main__":
     if not result.wasSuccessful():
         raise SystemExit(1)
     if jsonschema is None:
-        # 可选依赖只降级 schema-validate 分支（ctest SKIP_RETURN_CODE 77），CLI 规范化测试照常执行完毕。
         print("SKIP: python jsonschema is not installed; the schema contract branches did not run")
         raise SystemExit(77)

@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""
-Static syntax & portability regression test for RawLab Analog GPU compute shaders:
-  1. Validates every GLSL ES 3.10 compute kernel in src/analog/gpu/gles_analog_shaders.h
-     via glslangValidator.
-  2. Enforces MSVC's 16,380-byte single string literal limit (C2026) on every raw
-     HLSL chunk in src/analog/gpu/d3d11_analog_shaders.h and validates every cs_5_0
-     compute kernel via glslangValidator -D (HLSL frontend).
-"""
 from __future__ import annotations
 
 import argparse

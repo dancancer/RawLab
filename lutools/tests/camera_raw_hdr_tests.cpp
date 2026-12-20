@@ -69,7 +69,6 @@ void unavailableTemperatureWB(const std::string& fixture) {
         if (integer(entry, 2) != 50728) continue;
         require(integer(entry + 2, 2) == 5 && integer(entry + 4, 4) == 3, "Unexpected AsShotNeutral layout");
         const size_t offset = integer(entry + 8, 4);
-        // 保留可显影的正增益，但让拍摄中性色落到相机色温模型之外。
         for (int c = 0; c < 3; ++c) for (int part = 0; part < 2; ++part) {
             const uint32_t value = c == 0 && part == 0 ? 1000 : 1;
             for (int byte = 0; byte < 4; ++byte) bytes.at(offset + c * 8 + part * 4 + byte) = uint8_t(value >> (byte * 8));
@@ -130,8 +129,6 @@ void unavailableTemperatureWB(const std::string& fixture) {
         &calibrated.value, &diagnostic) == SONY2FUJI_STATUS_OK && calibrated.value.owner_token && calibrated.value.hdr.data,
         "A supplied D65 profile was blocked by the source's unavailable camera white balance");
 
-    // v4 + D65 camera profile runs capture sharpening using balancedToSrgb (raw_detail on != off),
-    // while v3 keeps Legacy AHD without sharpening.
     auto fullOpts = init<sony2fuji_hdr_decode_options_v1>();
     fullOpts.intent = SONY2FUJI_INTENT_FINAL;
     auto jsonEscape = [](const std::string& value) {
@@ -197,8 +194,6 @@ void verifyHEIFRenditions(const sony2fuji_hdr_image_pair_v1& expected,
     }
     const double p95 = percentile(ev,.95), mae = std::accumulate(base.begin(),base.end(),0.0)/base.size(), p99 = percentile(base,.99);
     std::cout << "HEIF HDR P95 EV " << p95 << ", SDR MAE " << mae << ", SDR P99 " << p99 << ", peak " << peak << '\n';
-    // 这张去马赛克夹具处处是纹理，没有 A08 要求的平坦色块；整图 SDR P99 反映的是系统 HEVC 编码器在纹理上的损失
-    // （arm64 约 7.8、x86_64 约 8.2），只记录不设门槛。A08 的 P99 由 numeric_acceptance.h 的色块样本检查 HEIF。
     require(p95 <= .10 && mae <= 2,"HEIF readback exceeded HDR/SDR numeric tolerances");
     if (expected.hdr.content_headroom > 1.05f) require(peak > 1.05,"HEIF readback lost its super-white luminance");
 }
@@ -496,7 +491,6 @@ static std::vector<uint16_t> writeSyntheticBayerDng(const std::filesystem::path&
         }
     }
     if (withHighlightSpot) {
-        // Localized highlight patch in [300..396, 180..276] peaking near saturation (16383).
         for (int y = 180; y < 276; ++y) {
             for (int x = 300; x < 396; ++x) {
                 const int dy = std::abs(y - 228);
@@ -509,14 +503,13 @@ static std::vector<uint16_t> writeSyntheticBayerDng(const std::filesystem::path&
     }
 
     std::vector<uint8_t> cmBytes;
-    // Identity-like XYZ->camera 3x3 matrix * 10000 as SRATIONAL
     const int32_t cm[9] = {10000, 0, 0, 0, 10000, 0, 0, 0, 10000};
     for (int i = 0; i < 9; ++i) {
         appendI32(cmBytes, cm[i]);
         appendI32(cmBytes, 10000);
     }
     std::vector<uint8_t> wbBytes;
-    const uint32_t wbRat[6] = {500, 1000, 1000, 1000, 700, 1000}; // AsShotNeutral -> WB ~ {2.0, 1.0, 1.43}
+    const uint32_t wbRat[6] = {500, 1000, 1000, 1000, 700, 1000};
     for (uint32_t v : wbRat) appendU32(wbBytes, v);
 
     std::vector<IfdEntry> entries{
@@ -528,7 +521,7 @@ static std::vector<uint16_t> writeSyntheticBayerDng(const std::filesystem::path&
         {262, 3, 1, 32803, {}},
         {271, 2, 5, 0, makeAscii("Test")},
         {272, 2, 10, 0, makeAscii("TestBayer")},
-        {273, 4, 1, 0, {}}, // StripOffsets patched below
+        {273, 4, 1, 0, {}},
         {277, 3, 1, 1, {}},
         {278, 4, 1, uint32_t(height), {}},
         {279, 4, 1, stripBytes, {}},
@@ -605,7 +598,6 @@ static void singleDemosaicHighlightRoiRegression() {
                     const float norm = std::max((float(pixels[size_t(y) * src.width + x]) - black) /
                                                     (src.white - black),
                                                 1e-8f);
-                    // Mild synthetic denoising: perturb dark/mid values slightly so override measurably modifies non-highlights.
                     ov.normalizedMosaic[size_t(y) * src.width + x] = norm * 0.92f;
                 }
             }
@@ -613,7 +605,6 @@ static void singleDemosaicHighlightRoiRegression() {
         };
     };
 
-    // 1. All-dark frame: conservative raw upper bound is below 0.5f, so reference demosaic MUST be skipped entirely.
     {
         sony2fuji::hdr::CameraRawDevelopmentSpec aiSpec;
         aiSpec.useAi = true;
@@ -627,7 +618,6 @@ static void singleDemosaicHighlightRoiRegression() {
                 "dark frame unexpectedly ran a reference demosaic");
     }
 
-    // 2. Localized highlight frame: ROI reference demosaic runs on sub-frame highlight block ONLY and yields exact parity.
     {
         sony2fuji::hdr::CameraRawDevelopmentSpec ordSpec;
         const auto ordinary = sony2fuji::hdr::decodeCameraRaw(highlightPath.u8string().c_str(), ordSpec);
@@ -643,8 +633,6 @@ static void singleDemosaicHighlightRoiRegression() {
         require(stats.roiPixels > 0 && stats.roiPixels < uint64_t(kWidth) * kHeight,
                 "localized highlight ROI demosaiced the full frame");
 
-        // Under HDR v4 + useAi, capture sharpening is skipped (rawDetail on == off bit-for-bit)
-        // and highlight-protection ROI succeeds cleanly.
         {
             sony2fuji::hdr::CameraRawDevelopmentSpec v4AiOn = aiSpec;
             v4AiOn.processingVersion = sony2fuji::ProcessingVersion::FrontEndV4;
@@ -747,7 +735,6 @@ static void lazySdrAndSinglePlaneExportTests(const char* input) {
     auto decodeOpts = init<sony2fuji_hdr_decode_options_v1>();
     decodeOpts.intent = SONY2FUJI_INTENT_FINAL;
 
-    // (a) Lazy camera RAW decode defers SDR allocation while matching eager HDR byte-for-byte.
     Pair eager, lazy;
     require(sony2fuji_hdr_decode_camera_raw_json(session.value, input, &decodeOpts, nullptr, &eager.value, &diagnostic)
                 == SONY2FUJI_STATUS_OK, "eager camera RAW decode failed");
@@ -766,7 +753,6 @@ static void lazySdrAndSinglePlaneExportTests(const char* input) {
                 "lazy camera RAW decode eagerly allocated SDR pixels in OwnedPairRecord");
     }
 
-    // Operations that do not need SDR leave lazy's materializedSdr empty.
     float autoEvEager = 0.0f, autoEvLazy = 0.0f;
     require(sony2fuji_hdr_estimate_auto_exposure(&eager.value, 6500.0f, 0.0f, &autoEvEager, &diagnostic) == SONY2FUJI_STATUS_OK &&
             sony2fuji_hdr_estimate_auto_exposure(&lazy.value, 6500.0f, 0.0f, &autoEvLazy, &diagnostic) == SONY2FUJI_STATUS_OK &&
@@ -787,7 +773,6 @@ static void lazySdrAndSinglePlaneExportTests(const char* input) {
     auto renderOpts = init<sony2fuji_hdr_render_options_v1>();
     renderOpts.intent = SONY2FUJI_INTENT_FINAL;
 
-    // Parity on render_json (CPU & Auto/GPU).
     auto gpuCfg = init<sony2fuji_gpu_config>();
     for (sony2fuji_gpu_mode mode : {SONY2FUJI_GPU_OFF, SONY2FUJI_GPU_AUTO}) {
         gpuCfg.mode = mode;
@@ -814,7 +799,6 @@ static void lazySdrAndSinglePlaneExportTests(const char* input) {
         }
     }
 
-    // (b) Direct encodeJPEGPlanes test proving HDR plane is freed before SDR plane is produced.
     {
         auto ownedEager = sony2fuji::hdr::acquirePairRecord(toSnapshot(eager.value));
         const auto expectedJpeg = sony2fuji::hdr::encodeJPEG(ownedEager->pixels, 92, SONY2FUJI_HDR_COLOR_DISPLAY_P3);
@@ -846,7 +830,6 @@ static void lazySdrAndSinglePlaneExportTests(const char* input) {
         require(planeJpeg == expectedJpeg, "encodeJPEGPlanes bytes differed from encodeJPEG");
     }
 
-    // (b) + (c) Single-plane render-and-export JPEG / SDR / HEIF telemetry + byte-for-byte parity.
     auto hdrExportCfg = init<sony2fuji_hdr_export_config_v1>();
     hdrExportCfg.jpeg_quality = 92;
     hdrExportCfg.base_color = SONY2FUJI_HDR_COLOR_DISPLAY_P3;
@@ -922,7 +905,6 @@ static void lazySdrAndSinglePlaneExportTests(const char* input) {
         }
     }
 
-    // Identity exports directly from lazy source also match eager identity byte-for-byte.
     {
         const auto idRefHdr = dir.path / "id-ref.jpg";
         const auto idLazyHdr = dir.path / "id-lazy.jpg";
@@ -944,14 +926,12 @@ static void lazySdrAndSinglePlaneExportTests(const char* input) {
         }
     }
 
-    // Confirm none of the non-SDR operations above silently materialized SDR on lazy.
     {
         auto owned = sony2fuji::hdr::acquirePairRecord(toSnapshot(lazy.value));
         require(owned->materializedSdr.pixels.empty(),
                 "render/probe/auto-exposure/export unexpectedly materialized lazy SDR");
     }
 
-    // Mid-export cancellation leaves no output file.
     {
         std::atomic<int> cancelFlag{0};
         sony2fuji_session_set_cancellation_callback(session.value,
@@ -969,7 +949,6 @@ static void lazySdrAndSinglePlaneExportTests(const char* input) {
                 "cancelled render_export_jpeg_json did not abort cleanly without output");
     }
 
-    // Concurrent ensure_sdr returns one immutable buffer matching eager SDR byte-for-byte.
     {
         std::array<sony2fuji_hdr_buffer_v1, 4> buffers{};
         std::array<sony2fuji_status, 4> statuses{};
@@ -1015,14 +994,6 @@ void pairStreamingFallbackTests() {
         return std::vector<uint8_t>(std::istreambuf_iterator<char>(f), {});
     };
 
-    // 4000x2500 = 10 MP:
-    //   in-memory admitMemory(10M * 64) = 610.35 MiB
-    //   streaming admitStreamingMemory(10M * 42 + 128 MiB) = 528.54 MiB
-    // With available = 860 MiB:
-    //   admitMemory budget (65%) = 559.0 MiB -> REJECTS in-memory!
-    //   admitStreamingMemory budget = 604 MiB (Apple) / 559.0 MiB (Portable) -> SUCCEEDS via streaming!
-    // With available = 400 MiB:
-    //   admitStreamingMemory budget = 144 MiB (Apple) / 260 MiB (Portable) -> H2 OOM!
     constexpr int kW = 4000, kH = 2500;
     HDRImagePair src;
     src.hdr = ImageData(kW, kH);
@@ -1055,7 +1026,6 @@ void pairStreamingFallbackTests() {
     editOpts.exposureEV = 0.25f;
     editOpts.contrast = 10.0f;
 
-    // 1. Reference in-memory renderAndExportJPEG (no memory pressure)
     const auto refRender = dir.path / "ref-render.jpg";
     float refHeadroom = 0.0f;
     hdr::resetExportPlaneTelemetry();
@@ -1066,7 +1036,6 @@ void pairStreamingFallbackTests() {
     require(hdr::exportPlaneTelemetry().streamedFallbackCount == 0,
             "unconstrained renderAndExportJPEG unexpectedly took streaming fallback");
 
-    // 2. Tight memory (860 MiB): in-memory rejected, streaming fallback succeeds byte-for-byte!
     const auto streamedRender = dir.path / "streamed-render.jpg";
     float streamedHeadroom = 0.0f;
     hdr::resetExportPlaneTelemetry();
@@ -1082,7 +1051,6 @@ void pairStreamingFallbackTests() {
     require(readBytes(streamedRender) == readBytes(refRender),
             "streamed renderAndExportJPEG output differed from in-memory reference");
 
-    // 3. GPU Force must NEVER silently fall back to CPU streaming
     const auto forceOut = dir.path / "force-gpu.jpg";
     hdr::resetExportPlaneTelemetry();
     bool forceRejected = false;
@@ -1098,7 +1066,6 @@ void pairStreamingFallbackTests() {
     require(forceRejected && hdr::exportPlaneTelemetry().streamedFallbackCount == 0 && !std::filesystem::exists(forceOut),
             "GPU Force mode silently fell back to CPU streaming");
 
-    // 4. Exhausted memory (400 MiB): even streaming exceeds budget -> H2 OOM returned!
     const auto oomRender = dir.path / "oom-render.jpg";
     bool gotRenderOom = false;
     {
@@ -1119,7 +1086,6 @@ void pairStreamingFallbackTests() {
     require(gotRenderOom && !std::filesystem::exists(oomRender),
             "exhausted streaming fallback did not return H2 OOM error or wrote partial output");
 
-    // 5. exportImagePairJPEG fallback + byte-for-byte parity + exhausted OOM
     const auto refPair = dir.path / "ref-pair.jpg";
     const auto streamedPair = dir.path / "streamed-pair.jpg";
     const auto oomPair = dir.path / "oom-pair.jpg";

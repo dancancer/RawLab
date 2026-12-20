@@ -60,7 +60,6 @@ int main(int argc, char** argv) {
     request.lut_path = argv[1]; request.lut_strength = .83f;
     request.input_width = 2; request.input_height = 1;
     sony2fuji_buffer output{};
-    // 预热只读 LUT 缓存；计量的是每次渲染的工作内存，而非共享素材。
     if (sony2fuji_process(session, &request, &output) != SONY2FUJI_STATUS_OK) return 1;
     sony2fuji_release_buffer(&output);
     request.input_width = width; request.input_height = height;
@@ -74,7 +73,6 @@ int main(int argc, char** argv) {
         measuring = false;
         const size_t maximum = peak.load();
         const size_t imageBytes = size_t(width) * height * 3 * sizeof(float);
-        // 允许一张工作图与有界小块；不能再增加一张完整 base/blurred 图。
         const size_t budget = imageBytes + imageBytes / 4 + 2 * 1024 * 1024;
         const bool valid = result == SONY2FUJI_STATUS_OK && output.width == width && output.height == height &&
             output.size_bytes == size_t(width) * height * 4 && maximum <= budget;
@@ -83,8 +81,6 @@ int main(int argc, char** argv) {
         passed &= valid;
         sony2fuji_release_buffer(&output);
     }
-    // Scenario 4: full spatial CPU stack (SharpenV2 + masking + Texture + Defringe) must stay
-    // strip-bounded instead of allocating 9+ full-frame scratch float planes.
     {
         const char* spatialJson = R"({
           "schema_version": 20,
@@ -119,8 +115,6 @@ int main(int argc, char** argv) {
         measuring = false;
         const size_t maximum = peak.load();
         const size_t imageBytes = size_t(width) * height * 3 * sizeof(float);
-        // Baseline full-frame SharpenV2+mask alone exceeded 4.0x imageBytes (~101 MiB);
-        // strip-mined ring buffers stay well under 1.75x imageBytes regardless of CPU core count.
         const size_t spatialBudget = imageBytes + (imageBytes * 3) / 4;
         const bool valid = result == SONY2FUJI_STATUS_OK && output.width == width && output.height == height &&
             output.size_bytes == size_t(width) * height * 4 && maximum <= spatialBudget;

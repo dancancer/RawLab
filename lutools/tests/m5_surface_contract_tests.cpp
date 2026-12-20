@@ -242,7 +242,6 @@ void testMetalIOSurfaceRenderAndStats() {
     sony2fuji_render_options_v1 surfOpts = bufOpts;
     surfOpts.output_target = SONY2FUJI_TARGET_GPU_SURFACE;
 
-    // 1) Histogram only (clipping skipped -> F3 invariant)
     sony2fuji_image_stats_result_v1 histOnly{};
     histOnly.version = SONY2FUJI_IMAGE_STATS_RESULT_V1_VERSION;
     histOnly.struct_size = sizeof(histOnly);
@@ -253,7 +252,6 @@ void testMetalIOSurfaceRenderAndStats() {
               histOnly.clipping_mask.size_bytes == 0u,
               "F3: histogram-only stats omits clipping mask allocation");
 
-    // Lock IOSurface and check pixel parity vs reference RGBA8 buffer
     IOSurfaceLock(bgraSurf.ref, kIOSurfaceLockReadOnly, nullptr);
     const auto* surfBytes = static_cast<const uint8_t*>(IOSurfaceGetBaseAddress(bgraSurf.ref));
     const size_t surfStride = IOSurfaceGetBytesPerRow(bgraSurf.ref);
@@ -263,7 +261,6 @@ void testMetalIOSurfaceRenderAndStats() {
         for (uint32_t x = 0; x < w; ++x) {
             const size_t sOff = static_cast<size_t>(y) * surfStride + static_cast<size_t>(x) * 4u;
             const size_t rOff = static_cast<size_t>(y) * refBuf.stride_bytes + static_cast<size_t>(x) * 4u;
-            // BGRA vs RGBA
             if (surfBytes[sOff + 2] != refBytes[rOff + 0] ||
                 surfBytes[sOff + 1] != refBytes[rOff + 1] ||
                 surfBytes[sOff + 0] != refBytes[rOff + 2] ||
@@ -276,7 +273,6 @@ void testMetalIOSurfaceRenderAndStats() {
     IOSurfaceUnlock(bgraSurf.ref, kIOSurfaceLockReadOnly, nullptr);
     checkPass(pixelsMatch, "Metal IOSurface BGRA8 pixels match reference RGBA8 buffer");
 
-    // Compare histOnly against CPU stats on reference buffer
     std::array<uint32_t, 768> cpuBins{};
     uint32_t cpuShadows = 0, cpuHighlights = 0;
     sony2fuji_buffer cpuClip{};
@@ -286,7 +282,6 @@ void testMetalIOSurfaceRenderAndStats() {
     checkPass(binsMatch && histOnly.shadows == cpuShadows && histOnly.highlights == cpuHighlights,
               "GPU-resident IOSurface histogram-only matches CPU stats");
 
-    // 2) Histogram + Clipping on committed state via RGBA8 IOSurface
     IOSurfaceHolder rgbaSurf;
     rgbaSurf.ref = createTestIOSurface(w, h, 4, 'RGBA');
     checkPass(rgbaSurf.ref != nullptr, "create RGBA IOSurface");
@@ -309,7 +304,6 @@ void testMetalIOSurfaceRenderAndStats() {
     checkPass(std::memcmp(withClip.clipping_mask.data, cpuClip.data, cpuClip.size_bytes) == 0,
               "GPU-resident clipping_mask matches CPU clipping_mask byte-for-byte");
 
-    // 3) Unsupported surface kind under AUTO returns UNSUPPORTED (does not fake success)
     sony2fuji_session* autoSession = createSessionWithGpu(SONY2FUJI_GPU_AUTO);
     sony2fuji_gpu_surface_desc_v1 d3dDesc = surfDesc;
     d3dDesc.surface_kind = SONY2FUJI_GPU_SURFACE_D3D11_SHARED_HANDLE;
@@ -354,7 +348,6 @@ void testMetalHdrDisplaySurface() {
     sony2fuji_hdr_buffer_v1 sdrPlane = hdrPlane;
     sdrPlane.data = sdrData.data();
 
-    // 1) Half-float RGBA16F IOSurface path
     std::vector<uint8_t> refF16(static_cast<size_t>(w) * h * 8u, 0);
     checkPass(sony2fuji_hdr_display_into(&hdrPlane, &sdrPlane, 4.0f, 4.0f, 0u,
                                          refF16.data(), refF16.size(), w * 8u) == SONY2FUJI_STATUS_OK,
@@ -399,7 +392,6 @@ void testMetalHdrDisplaySurface() {
     IOSurfaceUnlock(f16Surf.ref, kIOSurfaceLockReadOnly, nullptr);
     checkPass(f16Match, "hdr_display_surface RGBA16F IOSurface matches hdr_display_into half-floats");
 
-    // 2) BGRA8 sRGB IOSurface path
     const uint32_t bgraFlags = SONY2FUJI_HDR_DISPLAY_SDR | SONY2FUJI_HDR_DISPLAY_BGRA8_SRGB;
     std::vector<uint8_t> refBgra(static_cast<size_t>(w) * h * 4u, 0);
     checkPass(sony2fuji_hdr_display_into(&hdrPlane, &sdrPlane, 1.0f, 4.0f, bgraFlags,
@@ -432,7 +424,6 @@ void testMetalHdrDisplaySurface() {
     IOSurfaceUnlock(bgraSurf.ref, kIOSurfaceLockReadOnly, nullptr);
     checkPass(bgraMatch, "hdr_display_surface BGRA8 IOSurface matches hdr_display_into bytes");
 
-    // 3) Format mismatch & GPU_OFF check
     checkPass(sony2fuji_hdr_display_surface(&hdrPlane, &sdrPlane, 4.0f, 4.0f, 0u, &bgraDesc) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
               "hdr_display_surface rejects BGRA8 surface when RGBA16F flags requested");
     {
@@ -535,7 +526,7 @@ void testMetalSurfacesRespectTextureSizeLimit() {
 }
 #endif
 
-} // namespace
+}
 
 int main() {
     rawlab::test::resetFailures();

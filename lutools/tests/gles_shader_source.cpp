@@ -1,8 +1,3 @@
-// Writes the GLES compute program sources that are assembled in headers into <dir>/<name>.comp for
-// check_gles_shader.py, plus <dir>/filter_body.glsl: the filter body that gles_photo.cpp and
-// gles_denoise.cpp wrap with a prefix and main() kept in those .cpp files. <dir>/programs.tsv lists
-// each program as `name<TAB>C++ source expression`; the checker matches those expressions against the
-// makeProgram/compileProgram/... call sites in lutools/src.
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -25,8 +20,6 @@ struct Program {
     std::string source;
 };
 
-// `expression` is the C++ text the product passes as the program source (for analog kernels, the kernel
-// body that compileComputeProgram() appends to kGlesAnalogCommonPrefix).
 #define GLES_PROGRAM(name, expr) Program{name, #expr, expr}
 #define GLES_ANALOG_PROGRAM(name, kernel) Program{name, #kernel, std::string(kGlesAnalogCommonPrefix) + kernel}
 
@@ -46,7 +39,6 @@ std::vector<Program> programs() {
     for (uint32_t stage = 0; stage < kPhotoChromaStageCount; ++stage) {
         out.push_back(GLES_PROGRAM(kPhotoChromaStageNames[stage], photoChromaStageShader(stage)));
     }
-    // Same labels and order as kProgramNames in gles_denoise.cpp.
     static const char* kEawNames[] = {
         "eaw_normalize", "eaw_filter_scale", "eaw_energy_reduce1", "eaw_energy_reduce2", "eaw_extract_patch",
         "eaw_inv_opp_diff", "eaw_gauss_h", "eaw_gauss_v", "eaw_restore_center",
@@ -97,7 +89,7 @@ bool writeFile(const std::filesystem::path& path, const std::string& text) {
     return static_cast<bool>(out);
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     if (argc != 2) {

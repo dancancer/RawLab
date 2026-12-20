@@ -49,7 +49,7 @@ int64_t currentTargetId() {
     return HWY_TARGET;
 }
 
-} // namespace sony2fuji::test::HWY_NAMESPACE
+}
 HWY_AFTER_NAMESPACE();
 
 #if HWY_ONCE
@@ -92,7 +92,6 @@ void runHighwaySmokeTest() {
 void testWave2BSdrHighwayKernels() {
     using rawlab::test::checkPass;
 
-    // 1. simd_hwy via simd_float.h (blur121RowHorizontal & sum3RowPackedRgb)
     for (int width : {1, 2, 3, 7, 17, 131}) {
         std::vector<RGB> src(static_cast<size_t>(width));
         std::vector<float> srow(static_cast<size_t>(width));
@@ -121,7 +120,6 @@ void testWave2BSdrHighwayKernels() {
                   "simd_hwy blur121RowHorizontal/sum3RowPackedRgb exact for width=" + std::to_string(width));
     }
 
-    // 2. lut_hwy trilinear & tetrahedral interpolation + non-finite safety
     {
         constexpr int N = 5;
         std::vector<RGB> table(static_cast<size_t>(N * N * N));
@@ -169,7 +167,6 @@ void testWave2BSdrHighwayKernels() {
                       std::string("lut_hwy parity tet=") + (tet ? "1" : "0"));
         }
 
-        // Chunk-size bit-identity (131-px row chunks vs 4096/419-px flat chunks) for trilinear/tetrahedral & VLT/non-VLT
         constexpr size_t kTotal = 131u * 97u;
         std::vector<RGB> chunkSrc(kTotal);
         for (size_t i = 0; i < kTotal; ++i) {
@@ -218,7 +215,6 @@ void testWave2BSdrHighwayKernels() {
         }
     }
 
-    // 3. photo_color_hwy chunk-length invariance + parity vs scalar formulas
     {
         std::vector<RGB> src(131);
         for (size_t i = 0; i < src.size(); ++i) {
@@ -226,7 +222,6 @@ void testWave2BSdrHighwayKernels() {
         }
         std::vector<RGB> fullDisp(src.size()), rowDisp(src.size());
         sony2fuji::photo_color_hwy::applyNeutralDisplay(src.data(), fullDisp.data(), src.size());
-        // Calling on 17-pixel chunks must match calling on 131 pixels bit-identically
         for (size_t off = 0; off < src.size(); off += 17) {
             const size_t n = std::min<size_t>(17, src.size() - off);
             sony2fuji::photo_color_hwy::applyNeutralDisplay(src.data() + off, rowDisp.data() + off, n);
@@ -266,7 +261,6 @@ void testWave2BSdrHighwayKernels() {
         }
         checkPass(allFlogFinite, "photo_color_hwy F-Log2 encode/decode finite");
 
-        // Unaligned lengths (7, 17, 1023) NaN / +/-Inf propagation regression checks
         const float qnan = std::numeric_limits<float>::quiet_NaN();
         const float inf = std::numeric_limits<float>::infinity();
         const float nonZeroMat[9] = {1.f, 0.05f, 0.05f, 0.05f, 1.f, 0.05f, 0.05f, 0.05f, 1.f};
@@ -287,7 +281,6 @@ void testWave2BSdrHighwayKernels() {
                 std::isnan(nfDst[len - 1].r) && nearOne(nfDst[len - 1].g) && nfDst[len - 1].b == 0.0f;
             checkPass(ndOk, "photo_color_hwy::applyNeutralDisplay NaN/+Inf/-Inf on len=" + std::to_string(len));
 
-            // Use non-zero matrix entries so 0 * Inf cross-terms do not turn uniform +/-Inf into NaN.
             std::vector<RGB> logSrc(len, RGB(0.1845f, 0.5f, 0.9f));
             logSrc[0] = RGB(qnan, 0.25f, 0.5f);
             logSrc[1] = RGB(inf, inf, inf);
@@ -320,7 +313,6 @@ void testWave2BSdrHighwayKernels() {
         }
     }
 
-    // 4. eaw_hwy direct smoke test (filterScaleRow, accumulateThresholded, sumEnergy)
     {
         constexpr int W = 33, H = 9, step = 1;
         std::vector<float> plane(static_cast<size_t>(W * H * 3));
@@ -351,7 +343,6 @@ void testWave2BHdrHighwayKernels() {
     const float qnan = std::numeric_limits<float>::quiet_NaN();
     const float inf = std::numeric_limits<float>::infinity();
 
-    // 1. allFiniteRgb, validateAndMaxLuma, maxRgbChannel across non-aligned counts
     for (size_t n : {size_t(1), size_t(3), size_t(7), size_t(17), size_t(131)}) {
         std::vector<RGB> px(n);
         float expectedLumaMax = 0.0f;
@@ -379,7 +370,6 @@ void testWave2BHdrHighwayKernels() {
                   "hdr_hwy finite checks reject tail NaN for count=" + std::to_string(n));
     }
 
-    // 2. applyExposureWb, applyToneHdr, applyHdrGrade, applyLimitHdrLuminance, computeStopsRow
     {
         constexpr size_t n = 131;
         std::vector<RGB> src(n), dst(n);
@@ -427,7 +417,6 @@ void testWave2BHdrHighwayKernels() {
                   "hdr_hwy::computeStopsRow matches log2(max(y, 1/65536))");
     }
 
-    // 3. packJpegHdrHalf, packJpegSdrRgba8, encodeSdrRowRgb8
     {
         constexpr size_t n = 35;
         std::vector<RGB> hdrPx(n), sdrPx(n);
@@ -462,7 +451,7 @@ void testWave2BHdrHighwayKernels() {
                   "hdr_hwy::packJpegSdrRgba8 rejects +Inf");
     }
 }
-} // namespace sony2fuji::test
+}
 
 int main() {
     rawlab::test::resetFailures();

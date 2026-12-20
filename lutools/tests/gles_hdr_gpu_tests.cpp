@@ -213,7 +213,6 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
     const int wInt = src.hdr.width;
     const int hInt = src.hdr.height;
 
-    // 1. Direct detail pass
     HDRDetailOptions detailOpts;
     detailOpts.sharpening = 1.1f;
     detailOpts.clarity = 0.45f;
@@ -230,7 +229,6 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
     const float detailErr = maxRelDiff(gpuDetail, cpuDetail);
     require(detailErr <= 1e-6f, "GLES detail parity <= 1e-6f, got " + std::to_string(detailErr));
 
-    // 2. Direct output sharpening
     ImageData cpuOutSharp(wInt, hInt);
     ImageData gpuOutSharp(wInt, hInt);
     renderHDROutputSharpening(OutputSharpening::High, wInt, hInt, 4.0,
@@ -242,7 +240,6 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
     const float sharpErr = maxRelDiff(gpuOutSharp, cpuOutSharp);
     require(sharpErr <= 1e-6f, "GLES output sharpen parity <= 1e-6f, got " + std::to_string(sharpErr));
 
-    // 3. Analyze luminance
     LuminanceStatistics cpuStats{};
     LuminanceStatistics gpuStats{};
     require(analyzeLuminance(
@@ -260,7 +257,6 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
         require(gpuStats.bins[i] == cpuStats.bins[i], "bin " + std::to_string(i) + " matches CPU");
     }
 
-    // 4. Display mapping: RGBA16F HDR, RGBA16F ClampSdr, BGRA8 sRGB, FalseColor, unaligned stride, NonFinite, Unrepresentable
     const uint32_t w = static_cast<uint32_t>(wInt);
     const uint32_t h = static_cast<uint32_t>(hInt);
     for (uint32_t flags : {
@@ -304,7 +300,6 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
         }
     }
 
-    // Unaligned stride rejected cleanly with supported=false
     {
         std::vector<uint8_t> oddBuf(static_cast<size_t>(w * 8u + 2u) * h, 0u);
         DisplayResult oddRes = DisplayResult::Ok;
@@ -314,7 +309,6 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
         require(!ok && !oddOutcome.supported, "unaligned stride rejected cleanly");
     }
 
-    // NonFinite & Unrepresentable checks
     {
         HDRImagePair bad = makePatternPair(8, 8);
         bad.hdr.pixels[5].r = std::numeric_limits<float>::quiet_NaN();
@@ -345,7 +339,6 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
             "GLES display preserves earlier NonFinite over later Unrepresentable");
     }
 
-    // Banded streaming under tight SSBO limit (12288 B < 48384 B full plane) + single-row overflow rejection (512 B < 864 B)
     {
         rawlabtest::glesVmConfig().maxSsboBytes = 12288;
         const uint64_t beforeBands = detail::glesHdrBandedDispatchCount();
@@ -419,7 +412,6 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
         const uint64_t afterBands = detail::glesHdrBandedDispatchCount();
         require(afterBands > beforeBands + 10u, "GLES banded path exercised multiple dispatches");
 
-        // Single-row overflow (< 864 B row) must still cleanly reject as unsupported
         rawlabtest::glesVmConfig().maxSsboBytes = 512;
         HDRImagePair rejected;
         HdrGpuOutcome rejOut;
@@ -438,8 +430,6 @@ void testDetailOutputSharpenAnalyzeAndDisplay() {
               << "), gles_analyze, gles_display, ssbo_limit\n";
 }
 
-// 取消只能以 ProcessingCancelled 向上抛出、由调用方丢弃结果，不能记成 GPU 失败。
-// 回调从第 2 次轮询起返回取消，即首个条带完成之后的执行中途。
 struct CancelOnPoll {
     int cancelAt = 2;
     std::atomic<int> polls{0};
@@ -471,7 +461,6 @@ void expectCancelled(std::vector<std::string>& failures, const std::string& labe
         " (cancellation polls=" + std::to_string(probe.polls.load()) + ")");
 }
 
-// 表面入口只在 Android 上有实现（AHardwareBuffer），SPIR-V 虚拟机覆盖不到，由真机验证。
 void testCancellationPropagates() {
     rawlabtest::glesVmConfig().maxSsboBytes = 12288;
     const HDRImagePair src = makePatternPair(72, 56);
@@ -529,7 +518,6 @@ void testCancellationPropagates() {
     });
 
     {
-        // 取消不是设备故障，之后同一后端必须照常可用。
         LuminanceStatistics stats;
         HdrGpuOutcome outcome;
         const bool ok = detail::glesHdrAnalyzeLuminance(
@@ -569,9 +557,6 @@ struct ScopedGlesEnvVar {
 };
 
 void testGlesBandDispatchCounts() {
-    // 1. Exact 102 MP clarity halo-to-budget ratio on GLES backend:
-    //    200 x 150, clarity halo = 2 (2*halo = 4 rows = 9600 B), budget = 10000 B (4 rows):
-    //    Old GLES halving collapsed to rows=1 (300 dispatches); unified planner uses rows=4 -> 38 bands = 76 dispatches.
     {
         rawlabtest::glesVmConfig().maxSsboBytes = 0;
         ScopedGlesEnvVar budget("SONY2FUJI_GLES_HDR_BUDGET_BYTES", "10000");
@@ -595,8 +580,6 @@ void testGlesBandDispatchCounts() {
         require(err <= 1e-6f, "GLES scaled clarity parity <= 1e-6f, got " + std::to_string(err));
     }
 
-    // 2. OutputSharpen (halo = 1) on 200 x 150 with budget = 12000 B (5 rows):
-    //    Old GLES halved 5 -> 2 (75 dispatches); unified planner uses fitRows = 5 - 2 = 3 -> 50 dispatches.
     {
         rawlabtest::glesVmConfig().maxSsboBytes = 0;
         ScopedGlesEnvVar budget("SONY2FUJI_GLES_HDR_BUDGET_BYTES", "12000");
@@ -617,8 +600,6 @@ void testGlesBandDispatchCounts() {
         require(err <= 1e-6f, "GLES scaled output sharpen parity <= 1e-6f, got " + std::to_string(err));
     }
 
-    // 3. Forced-banding Dehaze-only Detail (halo == 0) GPU-vs-CPU parity:
-    //    exercises planHdrHaloBands(..., halo=0) srcPixelOffset on bands after band 0.
     {
         rawlabtest::glesVmConfig().maxSsboBytes = 0;
         ScopedGlesEnvVar budget("SONY2FUJI_GLES_HDR_BUDGET_BYTES", "8192");
@@ -644,7 +625,7 @@ void testGlesBandDispatchCounts() {
     std::cout << "  PASS gles band dispatch counts (clarity=76, output_sharpen=50, dehaze_only_halo0)\n";
 }
 
-} // namespace
+}
 
 int main() {
     std::cout << "Running GLES HDR SPIR-V VM tests...\n";

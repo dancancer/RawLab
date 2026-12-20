@@ -148,8 +148,6 @@ void abiTests() {
     require(offsetof(Config, straighten_degrees) == 36, "geometry straighten offset");
 }
 
-// Independent forward permutations, operating on the already rendered neutral
-// bytes. These do not call the geometry implementation or duplicate its inverse map.
 Pixels integerReference(Pixels source, const sony2fuji_geometry_config& config) {
     for (int turn = 0; turn < config.quarter_turns; ++turn) {
         Pixels rotated{source.height, source.width, std::vector<unsigned char>(source.bytes.size())};
@@ -216,8 +214,6 @@ void resizedFromNative(const Pixels& actual, const Pixels& native, const std::st
             const float top = sample(x0, y0) * (1 - tx) + sample(x1, y0) * tx;
             const float bottom = sample(x0, y1) * (1 - tx) + sample(x1, y1) * tx;
             const float expected = top * (1 - ty) + bottom * ty;
-            // Native RGB8 and resized preview each carry deterministic +-0.5 LSB TPDF dithering (< 1 DN error each),
-            // so their quantized difference can reach up to ~2 codes.
             require(std::abs(actual.bytes[(size_t(y) * actual.width + x) * 3 + c] - expected) <= 2.01f,
                 name + " align-corners bilinear byte " + std::to_string((size_t(y) * actual.width + x) * 3 + c));
         }
@@ -670,7 +666,7 @@ void rawTests(const char* path) {
     std::cout << "PASS optional RAW geometry/cache/orientation: " << path << '\n';
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     if (argc > 2) {

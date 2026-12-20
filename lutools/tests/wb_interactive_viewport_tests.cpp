@@ -145,32 +145,26 @@ void verifyWbSequence(const std::string& rawPath, uint32_t longEdge, bool withAt
         (void)stepIdx;
     };
 
-    // 2. Camera -> Temperature 4100K/+25
     rp.wbMode = RenderWhiteBalanceMode::Temperature;
     rp.temperature = 4100.0f;
     rp.tint = 25.0f;
     OwnedPixelBuffer cpu2, auto2;
     verifyStep("cam_to_temp4100", rp, cpu1, auto1, cpu2, auto2, 2);
 
-    // 3. Temperature 4100K/+25 -> Temperature 7800K/-20
     rp.temperature = 7800.0f;
     rp.tint = -20.0f;
     OwnedPixelBuffer cpu3, auto3;
     verifyStep("temp4100_to_temp7800", rp, cpu2, auto2, cpu3, auto3, 3);
 
-    // 4. Temperature -> Custom {2.0, 1.0, 1.4}
     rp.wbMode = RenderWhiteBalanceMode::Custom;
     rp.wbMul = {2.0f, 1.0f, 1.4f};
     OwnedPixelBuffer cpu4, auto4;
     verifyStep("temp7800_to_custom1", rp, cpu3, auto3, cpu4, auto4, 4);
 
-    // 5. Custom {2.0, 1.0, 1.4} -> Custom {1.2, 1.0, 2.5}
     rp.wbMul = {1.2f, 1.0f, 2.5f};
     OwnedPixelBuffer cpu5, auto5;
     verifyStep("custom1_to_custom2", rp, cpu4, auto4, cpu5, auto5, 5);
 
-    // 6. Settle (interactivePreview = false): must perform exact WB-before-demosaic decode & re-upload,
-    //    matching fresh cold pipelines with maxDiff <= 1 (0 on CPU/Metal).
     const uint64_t vpBeforeSettle = autoPipe.viewportResizeBuilds();
     cpuPipe.setInteractivePreview(false);
     autoPipe.setInteractivePreview(false);
@@ -221,8 +215,6 @@ void verifyWbSequence(const std::string& rawPath, uint32_t longEdge, bool withAt
 }
 
 void verifyHalfSizeToAtmosphereTransition(const std::string& rawPath) {
-    // When BasicToneV3 starts with a half-size proxy (longEdge=48, 64x48) and Atmosphere turns on
-    // simultaneously with a WB change, wbMatrixShortcutUsed must NOT feed a half-size proxy to Atmosphere.
     Pipeline cpuPipe, autoPipe;
     cpuPipe.setGpuConfig(GpuMode::Off);
     autoPipe.setGpuConfig(GpuMode::Auto);
@@ -267,7 +259,7 @@ void verifyHalfSizeToAtmosphereTransition(const std::string& rawPath) {
     require(maxByteDiff(a2, c2) <= 2, "half->atm Auto vs CPU parity");
 }
 
-} // namespace
+}
 
 int main() {
     try {

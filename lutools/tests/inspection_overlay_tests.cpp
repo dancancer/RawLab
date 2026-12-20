@@ -52,7 +52,6 @@ void testColorFromRgb() {
 }
 
 void testPatchSamplingAndFormats() {
-    // 4x4 patch with padded stride (stride = 20 instead of 16)
     const uint32_t w = 4;
     const uint32_t h = 4;
     const uint32_t rgbaStride = 20;
@@ -91,7 +90,6 @@ void testPatchSamplingAndFormats() {
     require(sony2fuji_inspection_sample_patch(&rgbaBuf, 0.0, 0.0, 0, &corner) == SONY2FUJI_STATUS_OK, "corner sample succeeds");
     require(corner.r == 100 && corner.g == 100 && corner.b == 100, "corner sample matches (100,100,100)");
 
-    // Straddle (1/3, 0.5): cx=1, cy=2 => x in 0..2 => avg R = (100*6 + 200*3)/9 = 133 (half-away-from-zero parity)
     auto sRgba = initSample();
     auto sBgra = initSample();
     auto sRgb = initSample();
@@ -101,14 +99,12 @@ void testPatchSamplingAndFormats() {
     require(sRgba.r == 133 && sBgra.r == 133 && sRgb.r == 133, "straddle R == 133 across RGBA8/BGRA8/RGB8");
     require(sRgba.g == sBgra.g && sRgba.b == sBgra.b && sRgba.b == sRgb.b, "RGBA8/BGRA8/RGB8 patch parity");
 
-    // 1x1 edge case + huge radius
     const uint8_t singlePx[4] = {42, 84, 126, 255};
     const sony2fuji_buffer singleBuf{const_cast<uint8_t*>(singlePx), sizeof(singlePx), 1, 1, 4, SONY2FUJI_PIXEL_RGBA8};
     auto single = initSample();
     require(sony2fuji_inspection_sample_patch(&singleBuf, 0.5, 0.5, 1000000u, &single) == SONY2FUJI_STATUS_OK, "1x1 huge radius safe");
     require(single.r == 42 && single.g == 84 && single.b == 126, "1x1 sample exact");
 
-    // True .5 midpoint tie-breaking (half-away-from-zero std::llround vs round-half-to-even & truncation)
     const uint8_t horizTiePx[3 * 4] = {
         10, 0, 0, 255,
         11, 0, 0, 255,
@@ -145,20 +141,17 @@ void testPatchSamplingAndFormats() {
 void testAllFiveObservationOverlaysAndBufferRender() {
     uint8_t r = 0, g = 0, b = 0;
 
-    // 1. Sketch Luminance
     uint8_t dr = 0, dg = 0, db = 0, br = 0, bg = 0, bb = 0;
     require(sony2fuji_inspection_overlay_pixel(80, 80, 80, SONY2FUJI_INSPECTION_OVERLAY_SKETCH_LUMINANCE, &dr, &dg, &db) == SONY2FUJI_STATUS_OK, "sketch dark");
     require(sony2fuji_inspection_overlay_pixel(180, 180, 180, SONY2FUJI_INSPECTION_OVERLAY_SKETCH_LUMINANCE, &br, &bg, &bb) == SONY2FUJI_STATUS_OK, "sketch bright");
     require(dr == dg && dg == db && dr < 80, "sketch dark neutral and darker");
     require(br == bg && bg == bb && br > 180, "sketch bright neutral and brighter");
 
-    // 2. Warm/Cool BW
     uint8_t wr = 0, wg = 0, wb = 0, cr = 0, cg = 0, cb = 0;
     require(sony2fuji_inspection_overlay_pixel(180, 140, 60, SONY2FUJI_INSPECTION_OVERLAY_WARM_COOL_BW, &wr, &wg, &wb) == SONY2FUJI_STATUS_OK, "warm bw");
     require(sony2fuji_inspection_overlay_pixel(60, 140, 220, SONY2FUJI_INSPECTION_OVERLAY_WARM_COOL_BW, &cr, &cg, &cb) == SONY2FUJI_STATUS_OK, "cool bw");
     require(wr == wg && wg == wb && cr == cg && cg == cb && wr > cr, "warm lifts above cool");
 
-    // 3. Oversaturation Heatmap
     require(sony2fuji_inspection_overlay_pixel(128, 128, 128, SONY2FUJI_INSPECTION_OVERLAY_OVERSATURATION_HEATMAP, &r, &g, &b) == SONY2FUJI_STATUS_OK, "heat neutral");
     require(r == g && g == b && r < 50, "neutral heatmap muted");
     require(sony2fuji_inspection_overlay_pixel(255, 100, 100, SONY2FUJI_INSPECTION_OVERLAY_OVERSATURATION_HEATMAP, &r, &g, &b) == SONY2FUJI_STATUS_OK, "heat single clip");
@@ -166,7 +159,6 @@ void testAllFiveObservationOverlaysAndBufferRender() {
     require(sony2fuji_inspection_overlay_pixel(230, 20, 10, SONY2FUJI_INSPECTION_OVERLAY_OVERSATURATION_HEATMAP, &r, &g, &b) == SONY2FUJI_STATUS_OK, "heat melt");
     require(r == 255 && b < 50, "melting saturation highlight");
 
-    // 4. Skin Hue Amplification
     uint8_t sr = 0, sg = 0, sb = 0, yr = 0, yg = 0, yb = 0;
     require(sony2fuji_inspection_overlay_pixel(210, 130, 120, SONY2FUJI_INSPECTION_OVERLAY_SKIN_HUE_AMPLIFICATION, &sr, &sg, &sb) == SONY2FUJI_STATUS_OK, "red skin");
     require(sony2fuji_inspection_overlay_pixel(210, 195, 120, SONY2FUJI_INSPECTION_OVERLAY_SKIN_HUE_AMPLIFICATION, &yr, &yg, &yb) == SONY2FUJI_STATUS_OK, "yellow skin");
@@ -174,11 +166,9 @@ void testAllFiveObservationOverlaysAndBufferRender() {
     require(sony2fuji_inspection_overlay_pixel(80, 120, 200, SONY2FUJI_INSPECTION_OVERLAY_SKIN_HUE_AMPLIFICATION, &r, &g, &b) == SONY2FUJI_STATUS_OK, "non-skin muted");
     require(r == g && g == b, "non-skin muted to gray");
 
-    // 5. Neutral Gray 50
     require(sony2fuji_inspection_overlay_pixel(20, 200, 250, SONY2FUJI_INSPECTION_OVERLAY_NEUTRAL_GRAY_50, &r, &g, &b) == SONY2FUJI_STATUS_OK, "gray50");
     require(r == 128 && g == 128 && b == 128, "gray50 exact (128,128,128)");
 
-    // Buffer render parity across RGBA8 and BGRA8 (large enough to exercise parallelRowRanges path)
     const uint32_t w = 320;
     const uint32_t h = 256;
     const uint32_t srcStride = w * 4 + 16;
@@ -275,7 +265,6 @@ void testValidationErrors() {
             SONY2FUJI_STATUS_INVALID_ARGUMENT,
         "rejects invalid overlay mode enum");
 
-    // Aliasing, overlap, and INT_MAX dimension bounds regression tests
     std::vector<uint8_t> aliasArena(32, 0x33);
     for (size_t i = 0; i < aliasArena.size(); ++i) {
         aliasArena[i] = static_cast<uint8_t>(10 + i);
@@ -322,7 +311,7 @@ void testValidationErrors() {
         "rejects height > INT_MAX in render_overlay");
 }
 
-} // namespace
+}
 
 int main() {
     testColorFromRgb();

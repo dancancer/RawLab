@@ -34,7 +34,6 @@
 using namespace sony2fuji;
 using namespace rawlab::quality;
 using rawlab::test::requirePass;
-// Ordered so the report lists scenes in generation order.
 using Json = nlohmann::ordered_json;
 
 namespace {
@@ -44,9 +43,6 @@ struct FrontEnd {
     void (*configure)(RAWProcessOptions&);
 };
 
-// v1/v3 are the shipped processing versions; dht is informational and anchors
-// the ordering check. v4 is unreleased and takes its demosaic from the same
-// mapping the production decode uses.
 const FrontEnd kFrontEnds[] = {
     {"v1", [](RAWProcessOptions& options) { options.bayerDemosaic = BayerDemosaicMethod::Legacy; }},
     {"v3", [](RAWProcessOptions& options) { options.bayerDemosaic = BayerDemosaicMethod::VNG; }},
@@ -54,7 +50,6 @@ const FrontEnd kFrontEnds[] = {
     {"v4", [](RAWProcessOptions& options) {
          options.bayerDemosaic = bayerDemosaicFor(ProcessingVersion::FrontEndV4);
      }},
-    // v4 with WP2 capture sharpening (raw_detail on, the v4 default once clients adopt it).
     {"v4_detail", [](RAWProcessOptions& options) {
          options.bayerDemosaic = bayerDemosaicFor(ProcessingVersion::FrontEndV4);
          options.captureSharpening = true;
@@ -84,8 +79,6 @@ RAWProcessOptions decodeOptions(const FrontEnd& front) {
     return options;
 }
 
-// One directory per process so parallel ctest runs never share files; the
-// destructor also runs while a failing check unwinds to main().
 class TempDir {
 public:
     TempDir() {
@@ -125,8 +118,6 @@ public:
         if (processor_.loadFile(path) != ErrorCode::Success) throw std::runtime_error("load failed: " + path);
         if (processor_.process(decodeOptions(front), image) != ErrorCode::Success)
             throw std::runtime_error("process failed: " + path + " " + processor_.getLastError());
-        // Never crop to fit: a size mismatch means orientation or margins differ
-        // between the CFA and LinearRaw paths, which would invalidate every metric.
         if (image.width != width || image.height != height ||
             image.pixels.size() != size_t(width) * size_t(height))
             throw std::runtime_error("decoded size " + std::to_string(image.width) + "x" +
@@ -193,9 +184,6 @@ std::vector<char> readBytes(const std::filesystem::path& file) {
     return bytes;
 }
 
-// LibRaw's post-demosaic 16-bit camera image with the explicit parameters of
-// raw_demosaic_tests' reference(); only quality and highlight mode vary.
-// Decoding from memory avoids narrow-path issues on Windows.
 std::vector<uint16_t> libRawImage(const std::vector<char>& bytes, int quality, int highlight) {
     auto raw = std::make_unique<LibRaw>();
     auto& params = raw->imgdata.params;
@@ -282,7 +270,6 @@ void selfCheck() {
         std::cout << ref.id << " push " << highlight.pushEv << " EV clips " << fraction * 100 << "% of CFA samples\n";
         requirePass(fraction >= 0.15 && fraction <= 0.30, ref.id + " clips 15-30% of CFA samples");
         decodeBoth(ref, "");
-        // The highlight metrics use this CFA decode as the unclipped reference, so it must not blend either.
         requireNoHighlightBlend(dir.path() / (ref.id + "_cfa.dng"), ref.id);
         requirePass(allFinite(decoder.decode(writeCfa(dir, pushed, "_clip"), v3, ref.width, ref.height)),
                     ref.id + " clipped CFA decodes");
@@ -333,7 +320,6 @@ ImageData texturedImage(int width, int height, uint64_t seed) {
     DetRng rng(seed);
     ImageData image(width, height);
     for (auto& pixel : image.pixels) {
-        // Separate statements: argument evaluation order is unspecified.
         const double r = rng.uniform(), g = rng.uniform(), b = rng.uniform();
         pixel = RGB(float(0.05 + 0.5 * r), float(0.05 + 0.5 * g), float(0.05 + 0.5 * b));
     }
@@ -369,8 +355,6 @@ void metricSelfCheck() {
     requirePass(same.lumaRmse == 0 && same.chromaRmse == 0 && same.blotchRmse == 0,
                 "identical noise inputs score zero");
 
-    // The sRGB toe is exactly linear (12.92x below 0.0031308), so this linear
-    // step is +0.01 in every encoded channel: luma RMS is 0.01, i.e. 1.0 x 100.
     const float base = 0.002f;
     const float lifted = base + float(0.01 / 12.92);
     const auto offset = noiseScore(uniformImage(size, size, {lifted, lifted, lifted}),
@@ -386,15 +370,13 @@ void metricSelfCheck() {
     requirePass(chroma.lumaRmse < 1e-6 && chroma.chromaRmse > 0.1 && chroma.blotchRmse > 0.1,
                 "chroma-only shift leaves luma error at zero");
 
-    // A saturated reference already above 1.0 inside the clipped area, against a
-    // 4x blow-up of it: a clamped encoding scores this as perfect.
     std::vector<uint8_t> blockMask(size_t(size) * size, 0);
     for (int y = 24; y < 40; ++y)
         for (int x = 24; x < 40; ++x) blockMask[size_t(y) * size + size_t(x)] = 1;
     auto superWhite = image;
     auto blownUp = image;
     DetRng highlightRng(14);
-    for (int y = 20; y < 44; ++y)  // the mask after the metric's 9x9 dilation
+    for (int y = 20; y < 44; ++y)
         for (int x = 20; x < 44; ++x) {
             const double t = highlightRng.uniform();
             const RGB truth(float(1.6 + 0.4 * t), float(1.0 + 0.2 * t), float(1.0 + 0.1 * t));
@@ -472,8 +454,6 @@ struct GeneratedScenes {
     DecodeCase flatNoise;
 };
 
-// Capture-sharpening scenes: optical sigma 0.5 px (the bar) and 0.35 px (sharp lens, no AA filter),
-// clean and with ISO 6400 CFA noise, plus three flat ISO 6400 bands.
 const std::array<std::pair<const char*, double>, 2> kEdgeSigmas{{{"edge_050", .5}, {"edge_035", .35}}};
 
 GeneratedScenes generateScenes(const TempDir& dir) {
@@ -500,7 +480,6 @@ GeneratedScenes generateScenes(const TempDir& dir) {
         HighlightCase item{ref.id, ref.width, ref.height, highlight.pushEv, writeCfa(dir, ref, ""),
                            dir.path() / (ref.id + "_clip_cfa.dng"), std::vector<uint8_t>(clippedCfa.size())};
         writeCfaDng(item.clip, clippedCfa, ref.width, ref.height);
-        // CFA sites and output pixels are 1:1 here (no binning, no crop).
         for (size_t i = 0; i < clippedCfa.size(); ++i) item.clipMask[i] = clippedCfa[i] == 65535 ? 1 : 0;
         generated.highlight.push_back(std::move(item));
     }
@@ -525,8 +504,6 @@ ImageData scaledImage(ImageData image, double gain) {
     return image;
 }
 
-// LinearRaw truth and bilinear decodes skip demosaicing, so the front-end
-// choice cannot change them; decode once with the v3 options and reuse.
 struct SharedDecodes {
     std::vector<ImageData> truth, bilinear;
     ImageData noiseTruth;
@@ -606,19 +583,16 @@ Json measureFrontEnd(const FrontEnd& front, const GeneratedScenes& generated, co
     }
     const auto& flat = generated.flatNoise;
     const auto flatImage = decoder.decode(flat.file, front, flat.width, flat.height);
-    // Band interiors, 16 px from the band edges and 32 px from the top and bottom.
     sharpness["flat_iso6400"] = {{"luma_std_005", lumaStd(flatImage, 16, 32, 96, 320)},
                                  {"luma_std_018", lumaStd(flatImage, 144, 32, 96, 320)},
                                  {"luma_std_050", lumaStd(flatImage, 272, 32, 96, 320)}};
     result["sharpness"] = std::move(sharpness);
-    // The same band interiors: axis-aligned chroma worms (the AAHD maze texture) in flat high-ISO areas.
     result["maze"] = {{"axis_005", chromaAxisAnisotropy(flatImage, 16, 32, 96, 320)},
                       {"axis_018", chromaAxisAnisotropy(flatImage, 144, 32, 96, 320)},
                       {"axis_050", chromaAxisAnisotropy(flatImage, 272, 32, 96, 320)}};
     return result;
 }
 
-// v4 against the shipped v3 (VNG): mean over the three flat bands of the maze-metric ratio.
 Json mazeVsV3(const Json& v4, const Json& v3) {
     double sum = 0;
     for (const char* level : {"axis_005", "axis_018", "axis_050"})
@@ -626,7 +600,6 @@ Json mazeVsV3(const Json& v4, const Json& v3) {
     return {{"maze", {{"axis_ratio", sum / 3}}}};
 }
 
-// Capture sharpening is judged against the same front end without it: MTF50 gain and flat-noise growth.
 Json sharpeningVsBase(const Json& detail, const Json& base) {
     Json result = Json::object();
     for (const auto& [id, value] : detail.at("sharpness").items()) {
@@ -658,8 +631,6 @@ Json measureReport() {
     return report;
 }
 
-// NaN or infinity anywhere in the report (an empty region, a zero baseline)
-// must fail the run instead of being serialised as null.
 void collectNonFinite(const Json& node, const std::string& path, std::vector<std::string>& bad) {
     if (node.is_object()) {
         for (const auto& [key, value] : node.items()) collectNonFinite(value, path.empty() ? key : path + "." + key, bad);
@@ -691,8 +662,6 @@ bool knownFrontEnd(const std::string& name) {
                        [&](const FrontEnd& front) { return name == front.name; });
 }
 
-// Validates the manifest strictly before using it: a typo in a key or an empty
-// map must fail, never silently skip the bounds it was meant to hold.
 int checkManifest(const Json& report, const Json& manifest, std::ostream& out, std::ostream& err) {
     int failures = 0;
     auto fail = [&](const std::string& message) {
@@ -792,7 +761,6 @@ int checkManifest(const Json& report, const Json& manifest, std::ostream& out, s
         fail("manifest orderings must be an array");
         return failures;
     }
-    // Orderings compare two front ends on one metric; lower is better.
     for (const auto& ordering : orderings) {
         const bool wellFormed = ordering.is_object() && ordering.size() == 3 && ordering.contains("metric") &&
             ordering.contains("better") && ordering.contains("worse") && ordering.at("metric").is_string() &&
@@ -819,7 +787,6 @@ int checkManifest(const Json& report, const Json& manifest, std::ostream& out, s
     return failures;
 }
 
-// Feeds malformed manifests to the checker in memory; each must fail.
 void manifestSelfCheck() {
     const Json report = Json::parse(R"({"version":1,"front_ends":{
         "v1":{"demosaic":{"geomean":{"rel_mse":0.5}}},
@@ -900,7 +867,7 @@ int runGate(bool measureOnly, const std::string& reportPath) {
     return failures == 0 ? 0 : 1;
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
     try {
@@ -928,8 +895,6 @@ int main(int argc, char** argv) {
             }
         }
         if (!measureOnly) {
-            // The cheap self-checks guard the generator and metric invariants the
-            // gate relies on, so CI runs them on every gate run.
             metricSelfCheck();
             manifestSelfCheck();
             selfCheck();

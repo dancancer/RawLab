@@ -71,30 +71,27 @@ bool plansIdentical(const HdrBandPlan& a, const HdrBandPlan& b) {
 }
 
 void test102MpClarityAndHaloOps() {
-    // 102 MP GFX 100 II frame (11648 x 8735): clarity halo = (11648 + 100) / 200 = 58 rows.
     constexpr uint32_t kW = 11648u;
     constexpr uint32_t kH = 8735u;
-    const uint64_t rowBytes = static_cast<uint64_t>(kW) * sizeof(RGB); // 139,776 B
+    const uint64_t rowBytes = static_cast<uint64_t>(kW) * sizeof(RGB);
 
     HDRDetailOptions clarityOpts;
     clarityOpts.clarity = 0.45f;
     const uint32_t clarityHalo = hdrDetailHaloRows(clarityOpts, static_cast<int>(kW), static_cast<int>(kH));
     require(clarityHalo == 58u, "102 MP clarity halo must be 58, got " + std::to_string(clarityHalo));
 
-    // Realistic hardware budgets across D3D11 (8 GB, 48 GB, WARP), Metal (Mac, iOS), and GLES (Android).
     const HdrBandBudget budgets[] = {
-        makeHdrBandBudget(512u * kMiB, 2048u * kMiB), // D3D11 8 GB simulated VRAM
-        makeHdrBandBudget(1u * kGiB, 2048u * kMiB),   // D3D11 48 GB discrete GPU
-        makeHdrBandBudget(kHdrBandBytes, 128u * kMiB), // D3D11 WARP testing
-        makeHdrBandBudget(256u * kMiB, 1u * kGiB),    // Metal macOS
-        makeHdrBandBudget(48u * kMiB, 256u * kMiB),   // Metal iOS
-        makeHdrBandBudget(64u * kMiB, 128u * kMiB),   // GLES Android
+        makeHdrBandBudget(512u * kMiB, 2048u * kMiB),
+        makeHdrBandBudget(1u * kGiB, 2048u * kMiB),
+        makeHdrBandBudget(kHdrBandBytes, 128u * kMiB),
+        makeHdrBandBudget(256u * kMiB, 1u * kGiB),
+        makeHdrBandBudget(48u * kMiB, 256u * kMiB),
+        makeHdrBandBudget(64u * kMiB, 128u * kMiB),
     };
 
     const HdrBandPlan reference = planHdrHaloBands(kW, kH, clarityHalo, budgets[0]);
     verifyContiguousCoverage("102mp_clarity", reference, kW, kH, clarityHalo);
 
-    // Must not collapse to ~3 rows (~2912 bands / ~5824 dispatches); minimum rows = 2 * halo = 116 -> 76 bands.
     require(reference.slices.size() == 76u,
         "102 MP clarity expected 76 bands (152 dispatches), got " + std::to_string(reference.slices.size()));
     require(reference.slices.size() * 2u <= 200u, "102 MP clarity dispatch count must stay bounded");
@@ -115,8 +112,6 @@ void test102MpClarityAndHaloOps() {
             "102 MP clarity peak src buffer must respect backend maxBufferBytes");
     }
 
-    // 102 MP OutputSharpen (halo = 1) and sharpen/denoise Detail (halo = 1):
-    // Fits strictly inside 16 MiB without halving waste (rows = 120 - 2 = 118 -> 75 bands, src <= 16 MiB).
     HDRDetailOptions sharpenOpts;
     sharpenOpts.sharpening = 1.0f;
     require(hdrDetailHaloRows(sharpenOpts, static_cast<int>(kW), static_cast<int>(kH)) == 1u, "sharpen halo == 1");
@@ -127,9 +122,6 @@ void test102MpClarityAndHaloOps() {
     require(sharpPlan.peakSrcBufferBytes <= kHdrBandBytes,
         "102 MP halo=1 src band must stay within 16 MiB budget (catches non-shrinking D3D11 regression)");
 
-    // 102 MP Dehaze-only Detail (halo = 0) & linear stages (Edit/Effects/Analyze):
-    // planHdrHaloBands(..., halo=0) must STILL compute per-band srcPixelOffset = srcY0 * width
-    // so detailApply's HDR_LOAD_RGB(y * width + x - srcPixelOffset) stays in-bounds on bands after band 0.
     HDRDetailOptions dehazeOpts;
     dehazeOpts.dehaze = 0.35f;
     require(hdrDetailHaloRows(dehazeOpts, static_cast<int>(kW), static_cast<int>(kH)) == 0u, "dehaze halo == 0");
@@ -145,7 +137,6 @@ void test102MpClarityAndHaloOps() {
         "102 MP linear expected 73 bands, got " + std::to_string(linearPlan.slices.size()));
     require(linearPlan.peakSrcBufferBytes <= kHdrBandBytes, "102 MP linear src band must fit 16 MiB");
 
-    // 24 MP (6000 x 4000) Clarity (halo = 30): 16 MiB holds 233 rows; 233 - 60 = 173 rows -> 24 bands <= 16 MiB.
     const uint32_t halo24 = hdrDetailHaloRows(clarityOpts, 6000, 4000);
     require(halo24 == 30u, "24 MP clarity halo must be 30");
     const HdrBandPlan plan24 = planHdrHaloBands(6000u, 4000u, halo24, budgets[0]);
@@ -155,14 +146,13 @@ void test102MpClarityAndHaloOps() {
     require(plan24.peakSrcBufferBytes <= kHdrBandBytes,
         "24 MP clarity src band must fit strictly within 16 MiB (catches non-shrinking D3D11 regression)");
 
-    // 102 MP Non-integer Geometry (straighten 1.0 deg & 3.5 deg): must not collapse to 8735 single-row bands.
     for (float deg : {1.0f, 3.5f}) {
         GeometryOptions geom;
         geom.straighten_degrees = deg;
         const auto outSize = geometryOutputSize(static_cast<int>(kW), static_cast<int>(kH), geom);
         const HdrGeomGpuParams gp = buildHdrGeomGpuParams(
             static_cast<int>(kW), static_cast<int>(kH), geom, outSize.first, outSize.second);
-        const HdrBandPlan geomPlan = planHdrGeomBands(gp, budgets[3]); // Metal Mac 256 MiB / 1 GiB maxBuf
+        const HdrBandPlan geomPlan = planHdrGeomBands(gp, budgets[3]);
         require(geomPlan.valid, "102 MP straighten geometry plan valid");
         require(geomPlan.slices.size() <= 100u,
             "102 MP straighten " + std::to_string(deg) + " deg must not explode bands, got " +
@@ -177,7 +167,6 @@ void test102MpClarityAndHaloOps() {
         require(covered == static_cast<uint32_t>(outSize.second), "102 MP geom covers full output height");
     }
 
-    // 102 MP ResampleV (after ResampleH down to 2048 wide, 8735 -> 1536):
     const HdrBandPlan rvPlan = planHdrResampleVBands(2048u, kH, 1536u, budgets[0]);
     require(rvPlan.valid, "102 MP resampleV plan valid");
     require(rvPlan.slices.size() <= 20u,
@@ -190,9 +179,6 @@ void test102MpClarityAndHaloOps() {
 }
 
 void testUnifiedAdmissionRule() {
-    // 24 MP (6000 x 4000) with Detail on an 8 GB GPU (512 MiB resident budget):
-    // src (288 MB) + 2*work (576 MB) + stops (96 MB) = 960 MB > 512 MiB -> MUST band.
-    // (Old D3D11 checked only single-buffer 288 MB <= 512 MiB and wrongly went resident.)
     HDRRenderOptions opts;
     opts.processingVersion = kHdrProcessingDetailVersion;
     opts.detail.clarity = 0.4f;
@@ -211,7 +197,6 @@ void testUnifiedAdmissionRule() {
     require(!hdrShouldBandAnalyze(6000u, 4000u, 256u, budget8Gb),
         "24 MP Analyze single RGB buffer (288 MB) fits 512 MiB resident budget");
 
-    // Same 24 MP + Detail on 1 GiB resident budget fits (960 MB <= 1024 MiB) unless maxBufferBytes caps it.
     const HdrBandBudget budget1Gb = makeHdrBandBudget(1u * kGiB, 2048u * kMiB);
     require(!hdrShouldBandPlanePipeline(plan24, 256u, budget1Gb),
         "24 MP + Detail fits 1 GiB resident budget");
@@ -219,7 +204,6 @@ void testUnifiedAdmissionRule() {
     require(hdrShouldBandPlanePipeline(plan24, 256u, budgetSmallMaxBuf),
         "Single-buffer maxBufferBytes limit must force banding even when residentBudgetBytes is large");
 
-    // Small 96 x 80 stays resident under 16 MiB, bands under forced 8192 B budget.
     const HdrGpuRenderPlan planSmall = buildHdrGpuRenderPlan(96, 80, opts, true);
     require(!hdrShouldBandPlanePipeline(planSmall, 256u, makeHdrBandBudget(kHdrBandBytes, 128u * kMiB)),
         "96x80 stays resident under 16 MiB");
@@ -230,30 +214,26 @@ void testUnifiedAdmissionRule() {
 }
 
 void testHardLimitsAndOverflowGuards() {
-    // 1. Tight GLES SSBO (72 x 56, maxSsbo = 12288, halo = 2): 12288 / 864 = 14 rows -> rows = 10, srcRows = 14.
     const HdrBandBudget tight12k = makeHdrBandBudget(12288u, 12288u);
     const HdrBandPlan tightPlan = planHdrHaloBands(72u, 56u, 2u, tight12k);
     verifyContiguousCoverage("tight_12k", tightPlan, 72u, 56u, 2u);
     require(tightPlan.slices.size() == 6u, "72x56 tight 12k expected 6 bands, got " + std::to_string(tightPlan.slices.size()));
     require(tightPlan.peakSrcBufferBytes <= 12288u, "tight 12k must never exceed maxBufferBytes");
 
-    // 2. Ultra-tight maxBufferBytes (6000 B -> 6 rows max) with halo = 2: clamps rows below 2*halo to 2 rows so it still succeeds.
     const HdrBandBudget tight6k = makeHdrBandBudget(6000u, 6000u);
     const HdrBandPlan clampedPlan = planHdrHaloBands(72u, 56u, 2u, tight6k);
     verifyContiguousCoverage("tight_6k", clampedPlan, 72u, 56u, 2u);
     require(clampedPlan.peakSrcBufferBytes <= 6000u, "ultra-tight 6k must clamp to maxBufferBytes");
 
-    // 3. Impossible maxBufferBytes (512 B < 864 B row; 3456 B = 4 rows <= 2*halo = 4 for interior band): cleanly invalid.
     const HdrBandBudget tiny512 = makeHdrBandBudget(512u, 512u);
     require(!planHdrLinearBands(72u, 72u, 56u, tiny512).valid, "single-row overflow must mark linear plan invalid");
     require(!planHdrHaloBands(72u, 56u, 2u, tiny512).valid, "single-row overflow must mark halo plan invalid");
     require(!planHdrDisplayBands(72u, 56u, 72u * 8u, 72u * 8u, tiny512).valid,
         "single-row overflow must mark display plan invalid");
-    const HdrBandBudget tooSmallForHalo = makeHdrBandBudget(3456u, 3456u); // 4 rows max, halo=2 needs >= 5 rows interior
+    const HdrBandBudget tooSmallForHalo = makeHdrBandBudget(3456u, 3456u);
     require(!planHdrHaloBands(72u, 56u, 2u, tooSmallForHalo).valid,
         "maxBufferBytes smaller than 1 + 2*halo rows must fail cleanly");
 
-    // 4. 32-bit srcPixelOffset overflow guard (100000 * 50000 = 5e9 > UINT32_MAX) for both halo > 0 and halo == 0:
     const HdrBandBudget hugeBuf = makeHdrBandBudget(kHdrBandBytes, 1u * kGiB);
     const HdrBandPlan overflowPlan = planHdrHaloBands(100000u, 50000u, 1u, hugeBuf);
     require(!overflowPlan.valid, "srcPixelOffset > UINT32_MAX (halo=1) must mark plan invalid");
@@ -298,7 +278,6 @@ void testSharedDriverCancellation() {
     std::cout << "  PASS shared stage driver cancellation\n";
 }
 
-// ---- #933 G6: D3D11 HDR admission by total footprint through planGpuFootprint ----
 
 D3D11AdapterMemory hdrAdapter(uint64_t dedicated, uint64_t localBudget, uint64_t otherUsage = 0) {
     D3D11AdapterMemory a;
@@ -310,8 +289,6 @@ D3D11AdapterMemory hdrAdapter(uint64_t dedicated, uint64_t localBudget, uint64_t
     return a;
 }
 
-// The D3D11 HDR context's planner budget for a legacy (resident-total, single-buffer) pair with a
-// device budget that has plenty of room: the shape every pre-G6 HDR rule assumed.
 GpuMemoryBudget roomyBudget(size_t legacy, size_t maxBuffer) {
     GpuMemoryBudget b;
     b.source = GpuBudgetSource::DxgiBudget;
@@ -336,16 +313,14 @@ void requireLegacyChoice(const std::string& label, const GpuFootprintTotals& fp,
         std::to_string(legacyBands) + ")");
 }
 
-// With room in the device budget, the planner picks exactly what hdrShouldBand* picked before G6 for every
-// D3D11 HDR entry point, so resident/banded paths (and pixels) do not change.
 void testPlannerKeepsLegacyChoiceWithRoom() {
     struct Size { uint32_t w, h; };
     const Size sizes[] = {{96, 80}, {1600, 1200}, {6000, 4000}, {9504, 6336}, {11648, 8735}};
     const std::pair<size_t, size_t> legacies[] = {
-        {kHdrBandBytes, 128u * kMiB},      // WARP testing build / unknown adapter
-        {512u * kMiB, 2048u * kMiB},       // 8 GB (simulated) card
-        {1u * kGiB, 2048u * kMiB},         // 48 GB card
-        {8192u, 128u * kMiB},              // SONY2FUJI_D3D11_HDR_BUDGET_BYTES=8192 forced banding
+        {kHdrBandBytes, 128u * kMiB},
+        {512u * kMiB, 2048u * kMiB},
+        {1u * kGiB, 2048u * kMiB},
+        {8192u, 128u * kMiB},
     };
     HDRRenderOptions editOnly;
     editOnly.processingVersion = kHdrProcessingDetailVersion;
@@ -389,8 +364,6 @@ void testPlannerKeepsLegacyChoiceWithRoom() {
     std::cout << "  PASS planner keeps the pre-G6 resident/banded choice with budget room (" << checked << " cases)\n";
 }
 
-// Resident admission now counts the live DXGI budget: an image the legacy cap admits goes banded when the
-// 80% of what is left after other in-process usage cannot hold its whole-frame total.
 void testTightBudgetBandsByTotalFootprint() {
     HDRRenderOptions opts;
     opts.processingVersion = kHdrProcessingDetailVersion;
@@ -398,14 +371,12 @@ void testTightBudgetBandsByTotalFootprint() {
     const HdrGpuRenderPlan plan24 = buildHdrGpuRenderPlan(6000, 4000, opts, true);
     const uint32_t halo = hdrDetailHaloRows(opts.detail, 6000, 4000);
 
-    // 48 GB card, 46 GiB DXGI budget, nothing else resident: legacy cap 1 GiB holds 960 MB -> T0.
     const GpuMemoryBudget idle = d3d11MemoryBudget(hdrAdapter(48ull * kGiB, 46ull * kGiB), 0, kHdrBandBytes);
     const GpuFootprintTotals fp = hdrPlanePipelineFootprint(plan24, 256u, halo, hdrBandBudgetFor(idle));
     require(fp.legacyResidentBytes == 960000000ull, "24 MP + Detail legacy total is 960 MB");
     require(fp.residentDeviceBytes > fp.legacyResidentBytes, "resident total adds peak partials and fixed tables");
     require(planTier(fp, idle) == GpuExecutionTier::Resident, "48 GB idle: 24 MP + Detail stays resident");
 
-    // Same card after the photo renderer / DirectML took 45 GiB: 80% of the remaining 1 GiB < 960 MB -> T2.
     const GpuMemoryBudget busy = d3d11MemoryBudget(hdrAdapter(48ull * kGiB, 46ull * kGiB, 45ull * kGiB), 0,
         kHdrBandBytes);
     require(!hdrShouldBandPlanePipeline(plan24, 256u, hdrBandBudgetFor(busy)),
@@ -416,7 +387,6 @@ void testTightBudgetBandsByTotalFootprint() {
     require(busyPlan.plannedPeakBytes == fp.bandedDeviceBytes && busyPlan.plannedPeakBytes < 128u * kMiB,
         "banded planned peak stays below 128 MiB");
 
-    // The 8 GB simulation switch caps the DXGI budget first, then other usage comes off (#909 gate shape).
     const GpuMemoryBudget sim8 = d3d11MemoryBudget(hdrAdapter(48ull * kGiB, 46ull * kGiB, 7680u * kMiB),
         8ull * kGiB, kHdrBandBytes);
     require(sim8.legacyResidentBufferBytes == 512u * kMiB && sim8.residentBudgetBytes < 1u * kGiB,
@@ -429,7 +399,6 @@ void testTightBudgetBandsByTotalFootprint() {
             planTier(smallFp, sim8) == GpuExecutionTier::Banded,
         "8 GiB switch with 7.5 GiB in use: 12 MP + Detail fits the legacy cap but bands by total");
 
-    // Detail / output sharpen / analyze / display entry points follow the same rule.
     const GpuMemoryBudget tiny = d3d11MemoryBudget(hdrAdapter(48ull * kGiB, 46ull * kGiB, 46ull * kGiB - 400u * kMiB),
         0, kHdrBandBytes);
     const HdrBandBudget tinyBands = hdrBandBudgetFor(tiny);
@@ -444,7 +413,6 @@ void testTightBudgetBandsByTotalFootprint() {
     std::cout << "  PASS tight DXGI budgets band by total footprint\n";
 }
 
-// No GPU tier fits -> Unsupported (D3D11 reports a capability limit: Auto falls back to CPU, Force fails).
 void testNoTierFitsIsUnsupported() {
     HDRRenderOptions opts;
     opts.processingVersion = kHdrProcessingDetailVersion;
@@ -452,7 +420,6 @@ void testNoTierFitsIsUnsupported() {
     const HdrGpuRenderPlan plan = buildHdrGpuRenderPlan(6000, 4000, opts, true);
     const uint32_t halo = hdrDetailHaloRows(opts.detail, 6000, 4000);
 
-    // Other usage above the DXGI budget: a known budget of 0 admits nothing.
     const GpuMemoryBudget full = d3d11MemoryBudget(hdrAdapter(8ull * kGiB, 7ull * kGiB, 8ull * kGiB), 0, kHdrBandBytes);
     require(full.source == GpuBudgetSource::DxgiBudget && full.residentBudgetBytes == 0, "exhausted DXGI budget");
     const GpuFootprintTotals fp = hdrPlanePipelineFootprint(plan, 256u, halo, hdrBandBudgetFor(full));
@@ -460,7 +427,6 @@ void testNoTierFitsIsUnsupported() {
     require(p.tier == GpuExecutionTier::Unsupported && p.limit == GpuPlanLimit::ResidentTotal,
         "exhausted budget: plane pipeline has no GPU tier");
 
-    // Exactly at the banded peak the band tier fits; one byte less it does not.
     GpuMemoryBudget edge = d3d11MemoryBudget(hdrAdapter(8ull * kGiB, 7ull * kGiB), 0, kHdrBandBytes);
     const GpuFootprintTotals edgeFp = hdrPlanePipelineFootprint(plan, 256u, halo, hdrBandBudgetFor(edge));
     edge.residentBudgetBytes = edgeFp.bandedDeviceBytes;
@@ -468,7 +434,6 @@ void testNoTierFitsIsUnsupported() {
     edge.residentBudgetBytes = edgeFp.bandedDeviceBytes - 1u;
     require(planTier(edgeFp, edge) == GpuExecutionTier::Unsupported, "banded peak > budget -> T3");
 
-    // A band row wider than the single-buffer limit has no banded tier either.
     GpuMemoryBudget narrow = roomyBudget(8192u, 64u * 1024u);
     const GpuFootprintTotals wide = hdrDetailFootprint(100000u, 64u, 2u, hdrBandBudgetFor(narrow));
     const GpuExecutionPlan wp = planGpuFootprint(wide, narrow);
@@ -478,8 +443,6 @@ void testNoTierFitsIsUnsupported() {
     std::cout << "  PASS no fitting tier is reported as unsupported\n";
 }
 
-// The shared-surface display has no banded path: admitted by its total against the budget (pre-G6 it was
-// never checked), refused when the budget or the single-buffer limit cannot hold it.
 void testDisplaySurfaceAdmission() {
     const GpuMemoryBudget idle8 = d3d11MemoryBudget(hdrAdapter(8ull * kGiB, 7680u * kMiB), 0, kHdrBandBytes);
     const GpuFootprintTotals s24 = hdrDisplaySurfaceFootprint(6000u, 4000u, 0u);
@@ -501,7 +464,6 @@ void testDisplaySurfaceAdmission() {
     require(huge.tier == GpuExecutionTier::Unsupported && huge.limit == GpuPlanLimit::BufferSize,
         "201 MP surface: one RGB upload exceeds the 2 GiB single-resource limit");
 
-    // Unknown adapter memory: only the legacy cap (16 MiB) can admit it.
     const GpuMemoryBudget unknown = d3d11MemoryBudget(D3D11AdapterMemory{}, 0, kHdrBandBytes);
     require(unknown.source == GpuBudgetSource::Unknown, "unknown adapter budget");
     require(planTier(hdrDisplaySurfaceFootprint(640u, 480u, 0u), unknown) == GpuExecutionTier::Resident &&
@@ -510,7 +472,6 @@ void testDisplaySurfaceAdmission() {
     std::cout << "  PASS shared-surface display admission by total footprint\n";
 }
 
-// Unknown adapter memory (no DXGI budget): the total rule is off and the planner is the pre-G6 rule.
 void testUnknownBudgetKeepsLegacyRule() {
     const GpuMemoryBudget unknown = d3d11MemoryBudget(D3D11AdapterMemory{}, 0, kHdrBandBytes);
     require(unknown.residentBudgetBytes == 0 && unknown.legacyResidentBufferBytes == kHdrBandBytes &&
@@ -520,12 +481,9 @@ void testUnknownBudgetKeepsLegacyRule() {
         "unknown budget: small frame resident");
     require(planTier(hdrOutputSharpenFootprint(6000u, 4000u, bands), unknown) == GpuExecutionTier::Banded,
         "unknown budget: 24 MP frame banded, never refused");
-    // Unknown adapter memory (no DXGI budget): the total rule is off and the planner is the pre-G6 rule.
     std::cout << "  PASS unknown budget keeps the legacy HDR rule\n";
 }
 
-// Geometry band footprint must match planHdrGeomBands exactly across straighten angles and perspective,
-// so tight VRAM budgets never under-plan a banded geometry frame.
 void testGeomBandFootprintMatchesPlanner() {
     struct Case {
         const char* label;
@@ -566,7 +524,6 @@ void testGeomBandFootprintMatchesPlanner() {
             std::string(c.label) + ": pipeline bandedDeviceBytes must cover geometry peak + fixed tables");
     }
 
-    // Revert-to-red: 6000x4000 straighten 2.2 deg allocates ~48.8 MiB banded; a 40 MiB DXGI budget must reject it.
     HDRRenderOptions opts22;
     opts22.processingVersion = kHdrProcessingDetailVersion;
     opts22.geometry.straighten_degrees = 2.2f;
@@ -579,7 +536,6 @@ void testGeomBandFootprintMatchesPlanner() {
     require(p22.tier == GpuExecutionTier::Unsupported && p22.limit == GpuPlanLimit::ResidentTotal,
         "40 MiB budget must reject 6000x4000 straighten 2.2 deg banded frame");
 
-    // Single-buffer cap smaller than resident largest buffer while legacy cap holds -> Banded with limit BufferSize.
     GpuMemoryBudget smallMaxBuf = roomyBudget(1u * kGiB, 128u * kMiB);
     const GpuFootprintTotals fpSharpen = hdrOutputSharpenFootprint(6000u, 4000u, hdrBandBudgetFor(smallMaxBuf));
     const GpuExecutionPlan pBuf = planGpuFootprint(fpSharpen, smallMaxBuf);
@@ -589,7 +545,7 @@ void testGeomBandFootprintMatchesPlanner() {
     std::cout << "  PASS geometry band footprint matches planHdrGeomBands exactly\n";
 }
 
-} // namespace
+}
 
 int main() {
     try {

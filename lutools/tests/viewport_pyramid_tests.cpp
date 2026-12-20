@@ -138,13 +138,11 @@ void testPyramidMathAndCoverage() {
     requirePass(sony2fuji_pyramid_level(0.0, baseScale, &level) == SONY2FUJI_STATUS_OK && level == -1,
                 "non-positive zoom returns -1");
 
-    // Invalid args for pyramid_level
     requirePass(sony2fuji_pyramid_level(1.0, baseScale, nullptr) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
                 "null out_level rejected");
     requirePass(sony2fuji_pyramid_level(std::numeric_limits<double>::quiet_NaN(), baseScale, &level) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
                 "NaN zoom_scale rejected");
 
-    // 2-call query + center distance ordering
     sony2fuji_pyramid_config_v1 cfg{};
     cfg.version = SONY2FUJI_PYRAMID_CONFIG_V1_VERSION;
     cfg.struct_size = sizeof(cfg);
@@ -182,7 +180,6 @@ void testPyramidMathAndCoverage() {
     };
     checkPass(dist(visibleOnly.front()) <= dist(visibleOnly.back()) + 1e-6, "tiles sorted by distance from visible center");
 
-    // Trailing edge tile uses actual native edge (4000 - 3072 = 928)
     cfg.visible_x0 = 0.90;
     cfg.visible_y0 = 0.85;
     cfg.visible_x1 = 1.00;
@@ -195,7 +192,6 @@ void testPyramidMathAndCoverage() {
     checkPass(edgeTile.level == 0 && edgeTile.col == 5 && edgeTile.row == 3 && edgeTile.max_output_long_edge == 928,
               "trailing edge tile is (0, 5, 3) with max_output_long_edge == 928");
 
-    // Overscan ring appends unique surrounding tiles strictly after visible tiles
     cfg.visible_x0 = 0.40;
     cfg.visible_y0 = 0.35;
     cfg.visible_x1 = 0.60;
@@ -218,7 +214,6 @@ void testPyramidMathAndCoverage() {
     }
     checkPass(keys.size() == withRing.size(), "overscan ring tiles are unique");
 
-    // Level0 grid covers 6000x4000 in 6x4 = 24 tiles
     uint32_t gridCount = 0;
     requirePass(sony2fuji_pyramid_level0_grid(6000, 4000, 1024, nullptr, 0, &gridCount) == SONY2FUJI_STATUS_OK &&
                 gridCount == 24,
@@ -230,7 +225,6 @@ void testPyramidMathAndCoverage() {
         checkPass(t.level == 0, "level0_grid level == 0");
     }
 
-    // detail_overlay_covers: capped at 1280px, tolerance 0.0005, 0.9 density
     sony2fuji_detail_coverage_query_v1 cov{};
     cov.version = SONY2FUJI_DETAIL_COVERAGE_QUERY_V1_VERSION;
     cov.struct_size = sizeof(cov);
@@ -253,21 +247,19 @@ void testPyramidMathAndCoverage() {
     requirePass(sony2fuji_detail_overlay_covers(&cov, &covers) == SONY2FUJI_STATUS_OK && covers == 1,
                 "capped 1280px HDR overlay reports covered");
 
-    cov.visible_norm_x0 = 0.1996; // within 0.0005 tolerance
+    cov.visible_norm_x0 = 0.1996;
     requirePass(sony2fuji_detail_overlay_covers(&cov, &covers) == SONY2FUJI_STATUS_OK && covers == 1,
                 "coverage within 0.0005 tolerance");
-    cov.visible_norm_x0 = 0.1990; // outside 0.0005 tolerance
+    cov.visible_norm_x0 = 0.1990;
     requirePass(sony2fuji_detail_overlay_covers(&cov, &covers) == SONY2FUJI_STATUS_OK && covers == 0,
                 "coverage outside 0.0005 tolerance rejected");
 
-    // Uncapped low-density tile fails 0.9 density check
     cov.visible_norm_x0 = 0.25;
     cov.max_output_long_edge = 0;
-    cov.tile_pixel_width = 1000; // 1000 / 2400 = 0.416 < 0.9 * 1.0
+    cov.tile_pixel_width = 1000;
     requirePass(sony2fuji_detail_overlay_covers(&cov, &covers) == SONY2FUJI_STATUS_OK && covers == 0,
                 "low density overlay fails 0.9 check");
 
-    // Invalid args
     cov.reserved = 1;
     requirePass(sony2fuji_detail_overlay_covers(&cov, &covers) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
                 "nonzero reserved rejected");
@@ -306,7 +298,6 @@ void testFastFullResGpuAndParity() {
     const std::string baseJson = baseSdrStateJson().dump();
     const bool hasGpu = rawlabtest::nativeGpuAvailable();
 
-    // Baseline session
     {
         auto session = makeSession(SONY2FUJI_GPU_AUTO);
         const int32_t preSupported = queryFastGpu(session.get(), q, &baseJson);
@@ -331,10 +322,8 @@ void testFastFullResGpuAndParity() {
 #endif
     }
 
-    // Non-mutation invariant: passing edit_state_json must NOT mutate committed session state
     {
         auto session = makeSession(SONY2FUJI_GPU_AUTO);
-        // Commit baseline state via render first so lazy GPU backend state is settled
         const auto initialBackend = renderAndGetBackend(session.get(), rawPath, &baseJson);
         const int32_t baselineSupported = queryFastGpu(session.get(), q, &baseJson);
         checkPass(queryFastGpu(session.get(), q, nullptr) == baselineSupported,
@@ -349,7 +338,6 @@ void testFastFullResGpuAndParity() {
         checkPass(queryFastGpu(session.get(), q, &steepCurveStr) == 0,
                   "steep custom curve rejects fast full-res GPU");
 
-        // Now pass edit_state_json = nullptr -> MUST still equal baselineSupported and render on same backend!
         checkPass(queryFastGpu(session.get(), q, nullptr) == baselineSupported,
                   "supports_fast_full_res_gpu did not mutate committed session state");
         const auto afterBackend = renderAndGetBackend(session.get(), rawPath, nullptr);
@@ -357,7 +345,6 @@ void testFastFullResGpuAndParity() {
                   "post-query render backend unchanged");
     }
 
-    // Positive parity checks: features falsely blocked by Swift's old heuristic
     {
         auto checkPositiveParity = [&](const std::string& label, const Json& doc) {
             auto session = makeSession(SONY2FUJI_GPU_AUTO);
@@ -382,7 +369,6 @@ void testFastFullResGpuAndParity() {
 #endif
         };
 
-        // 1. curveApplyToLuminosity == true
         {
             Json j = baseSdrStateJson();
             j["edits"]["tone"]["curve"] = {
@@ -393,7 +379,6 @@ void testFastFullResGpuAndParity() {
             checkPositiveParity("curveApplyToLuminosity", j);
         }
 
-        // 2. channelCurves (gpuSupported)
         {
             Json j = baseSdrStateJson();
             j["edits"]["tone"]["curve"] = {
@@ -406,7 +391,6 @@ void testFastFullResGpuAndParity() {
             checkPositiveParity("channelCurves", j);
         }
 
-        // 3. parametricCurve
         {
             Json j = baseSdrStateJson();
             j["edits"]["tone"]["curve"] = {
@@ -417,22 +401,19 @@ void testFastFullResGpuAndParity() {
             checkPositiveParity("parametricCurve", j);
         }
 
-        // 4. basicTone (BasicV3 highlights/shadows)
         {
-            Json j = baseSdrStateJson(/*processingVersion=*/3);
+            Json j = baseSdrStateJson(3);
             j["edits"]["tone"]["highlights"] = 0.35;
             j["edits"]["tone"]["shadows"] = 0.40;
             checkPositiveParity("basicV3 basicTone", j);
         }
 
-        // 5. F-Log2 .cube LUT
         {
             Json j = baseSdrStateJson();
             j["edits"]["look"] = {{"path", flog2LutPath}, {"strength", 1.0}};
             checkPositiveParity("FLog2 cube LUT", j);
         }
 
-        // 6. schema_version 18 free-endpoint X tone curves (PR #647 parity)
         {
             Json j = baseSdrStateJson();
             j["schema_version"] = 18;
@@ -445,7 +426,6 @@ void testFastFullResGpuAndParity() {
             };
             checkPositiveParity("schema18 free endpoint X curve", j);
         }
-        // 7. Atmosphere clarity & dehaze & texture + luminance sharpenV2 + defringe
         {
             Json j = baseSdrStateJson();
             j["schema_version"] = 20;
@@ -460,7 +440,6 @@ void testFastFullResGpuAndParity() {
             j["edits"]["lens_correction"] = {{"defringe_purple_amount", 6.0}, {"defringe_purple_hue", 50.0}};
             checkPositiveParity("sharpenV2 and defringe", j);
         }
-        // 8. M3 GPU-supported geometry (straighten & crop)
         {
             Json j = baseSdrStateJson();
             j["edits"]["geometry"] = {{"straighten_degrees", 3.0}};
@@ -471,7 +450,6 @@ void testFastFullResGpuAndParity() {
             j["edits"]["geometry"] = {{"crop", {{"x", 0.1}, {"y", 0.1}, {"width", 0.8}, {"height", 0.8}}}};
             checkPositiveParity("M3 geometry crop", j);
         }
-        // 9. M3 GPU-supported chroma denoise (when compiled in)
         {
             auto probeSession = makeSession(SONY2FUJI_GPU_AUTO);
             if (sony2fuji_session_set_chroma_denoise(probeSession.get(), 1) == SONY2FUJI_STATUS_OK) {
@@ -480,7 +458,6 @@ void testFastFullResGpuAndParity() {
                 checkPositiveParity("M3 chroma denoise", j);
             }
         }
-        // 10. M3 GPU-supported C5 wavelet denoise (pv >= 2, when compiled in)
         {
             auto probeSession = makeSession(SONY2FUJI_GPU_AUTO);
             sony2fuji_wavelet_denoise_config wcfg{};
@@ -500,7 +477,6 @@ void testFastFullResGpuAndParity() {
         }
     }
 
-    // DCP .rlook parity: must match actual GPU backend execution
     {
         auto session = makeSession(SONY2FUJI_GPU_AUTO);
         Json j = baseSdrStateJson();
@@ -527,7 +503,6 @@ void testFastFullResGpuAndParity() {
 #endif
     }
 
-    // Negative gate checks (all must return *out_supported == 0)
     {
         auto offSession = makeSession(SONY2FUJI_GPU_OFF);
         checkPass(queryFastGpu(offSession.get(), q, &baseJson) == 0, "GPU_OFF -> 0");
@@ -540,14 +515,12 @@ void testFastFullResGpuAndParity() {
         checkPass(queryFastGpu(session.get(), makeFastQuery(rawPath, SONY2FUJI_INPUT_RAW, 7000, 5000, 28000000), &baseJson) == 0,
                   "exceeds max_pixels -> 0");
 
-        // Legacy V1 wavelet (processingVersion == 1) still rejects fast full-res GPU
         {
-            Json j = baseSdrStateJson(/*processingVersion=*/1);
+            Json j = baseSdrStateJson(1);
             j["edits"]["denoise"] = {{"wavelet", {{"enabled", true}, {"luma", 40.0}}}};
             const std::string s = j.dump();
             checkPass(queryFastGpu(session.get(), q, &s) == 0, "legacy V1 wavelet.enabled -> 0");
         }
-        // non-GPU-supported steep custom curve (3 * dy / dx > 16)
         {
             Json j = baseSdrStateJson();
             j["edits"]["tone"]["curve"] = {
@@ -557,7 +530,6 @@ void testFastFullResGpuAndParity() {
             const std::string s = j.dump();
             checkPass(queryFastGpu(session.get(), q, &s) == 0, "steep customCurve (!gpuSupported) -> 0");
         }
-        // non-GPU-supported steep channel curve
         {
             Json j = baseSdrStateJson();
             j["edits"]["tone"]["curve"] = {
@@ -570,7 +542,6 @@ void testFastFullResGpuAndParity() {
             const std::string s = j.dump();
             checkPass(queryFastGpu(session.get(), q, &s) == 0, "steep channelCurve (!gpuSupported) -> 0");
         }
-        // HDR state JSON -> OK, 0
         {
             Json j = {
                 {"schema_version", 16},
@@ -580,7 +551,6 @@ void testFastFullResGpuAndParity() {
             const std::string s = j.dump();
             checkPass(queryFastGpu(session.get(), q, &s) == 0, "HDR edit_state_json -> OK & 0");
         }
-        // CPU-only LUT (.vlt requiresCPU()) and non-photo LUT
         {
             Json j = baseSdrStateJson();
             j["edits"]["look"] = {{"path", tempVltPath.u8string()}, {"strength", 1.0}};
@@ -594,7 +564,6 @@ void testFastFullResGpuAndParity() {
             checkPass(queryFastGpu(session.get(), q, &s) == 0, "non-photo HDR linear LUT -> 0");
         }
 
-        // steep free-endpoint X curve on schema 18 falls back to CPU
         {
             Json j = baseSdrStateJson();
             j["schema_version"] = 18;
@@ -608,7 +577,6 @@ void testFastFullResGpuAndParity() {
                       "steep schema18 free X curve falls back to CPU");
         }
 
-        // Invalid argument checks
         int32_t out = 0;
         {
             Json j = baseSdrStateJson();
@@ -639,7 +607,7 @@ void testFastFullResGpuAndParity() {
     }
 }
 
-} // namespace
+}
 
 TEST_MAIN(
     testPyramidMathAndCoverage();

@@ -63,7 +63,6 @@ void compare(int width, int height, const GeometryOptions& options) {
         } else {
             const auto actual = geometryOutputSize(source.first, source.second, options);
             require(actual.first >= target.first && actual.second >= target.second, "final resize would enlarge");
-            /* 独立检查缩放区间的交集，也覆盖同一长边内短边先跳变的情况。 */
             for (int w = 1; w <= source.first; ++w) for (int h = 1; h <= source.second; ++h) {
                 if (w == source.first && h == source.second) continue;
                 const double lower = std::max(double(w - 1) / width, double(h - 1) / height);
@@ -77,7 +76,7 @@ void compare(int width, int height, const GeometryOptions& options) {
     }
 }
 
-} // namespace
+}
 
 int main() {
     try {

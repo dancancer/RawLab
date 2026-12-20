@@ -58,7 +58,7 @@ static void checkVersion(sony2fuji_processing_version version) {
     const auto fast=render();
     assert(fast!=exact);
     request.intent=SONY2FUJI_INTENT_FINAL;
-    assert(render()==exact); // An interactive flag must never downgrade final output.
+    assert(render()==exact);
     assert(sony2fuji_session_set_interactive_preview(session,0)==SONY2FUJI_STATUS_OK);
     gpu.mode=SONY2FUJI_GPU_AUTO;
     assert(sony2fuji_session_set_gpu_config(session,&gpu)==SONY2FUJI_STATUS_OK);
@@ -152,7 +152,6 @@ static void viewportNoiseChecks() {
         options.enabled=1;
         assert(render()!=off && "resizing must not turn source noise into a silent C5 bypass");
 
-        // 小于视口的源图继续走原生路径，低噪声输入仍须精确旁路。
         request.input_width=256; request.input_height=192; request.preview_long_edge=1600;
         const auto native=render();
         assert(native.size()==256*192*3);

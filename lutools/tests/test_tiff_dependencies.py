@@ -1,4 +1,3 @@
-"""Exercise the real CMake archive downloader against a local HTTP server."""
 from contextlib import contextmanager
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = ROOT / "lutools/cmake/download-archive.cmake"
-DOWNLOAD_ATTEMPTS = 6  # keep in sync with lutools/cmake/download-archive.cmake
+DOWNLOAD_ATTEMPTS = 6
 PAYLOAD = b"checksum-verified source archive\n"
 DIGEST = hashlib.sha256(PAYLOAD).hexdigest()
 

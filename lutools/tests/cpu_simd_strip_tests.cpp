@@ -81,8 +81,8 @@ ImageData makeRichTestImage(int w, int h, bool injectSpecial = false) {
             float r = std::clamp(0.12f + 0.55f * fx + step + fine, 0.0f, 1.0f);
             float g = std::clamp(0.10f + 0.52f * fy + 0.5f * step - 0.5f * fine, 0.0f, 1.0f);
             float b = std::clamp(0.16f + 0.48f * (1.0f - fx * fy) + 0.8f * step, 0.0f, 1.0f);
-            if ((x % 17) == 3) { r = 0.84f; g = 0.11f; b = 0.88f; } // purple fringe
-            if ((x % 17) == 4) { r = 0.11f; g = 0.86f; b = 0.14f; } // green fringe
+            if ((x % 17) == 3) { r = 0.84f; g = 0.11f; b = 0.88f; }
+            if ((x % 17) == 4) { r = 0.11f; g = 0.86f; b = 0.14f; }
             img.pixels[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)] = RGB(r, g, b);
         }
     }
@@ -458,7 +458,6 @@ void testSimdMicroKernels() {
               lut.encode(-0.1f) == refEncodeSrgb(-0.1f),
               "SrgbTransferLut matches exact extended transfer outside [0, 1]");
     {
-        // Pass through volatile so the compiler cannot constant-fold away runtime LUT indexing on NaN/Inf.
         const volatile float posNan = std::numeric_limits<float>::quiet_NaN();
         const volatile float negNan = -std::numeric_limits<float>::quiet_NaN();
         const volatile float posInf = std::numeric_limits<float>::infinity();
@@ -545,7 +544,6 @@ void testOracleParityAcrossSizes() {
         const std::string dim = std::to_string(w) + "x" + std::to_string(h);
         const ImageData base = makeRichTestImage(w, h, true);
 
-        // 1. SharpenV2 + computeSharpenEdgeMask (masking=0 and masking=65, multiple radii)
         for (float radius : {0.5f, 1.5f, 3.0f}) {
             for (float masking : {0.0f, 65.0f}) {
                 sony2fuji::SharpenV2Options opts;
@@ -580,7 +578,6 @@ void testOracleParityAcrossSizes() {
                       "computeSharpenEdgeMask oracle parity " + dim + " (diff=" + std::to_string(maxMaskDiff) + ")");
         }
 
-        // 2. applyTexture (+ and - amounts, including large-diagonal sourceWidth/Height for radius=12)
         for (float amt : {0.75f, -0.65f}) {
             ImageData actual = base, expected = base;
             sony2fuji::applyTexture(actual, amt, 6000, 4000);
@@ -592,7 +589,6 @@ void testOracleParityAcrossSizes() {
                       " (diff=" + std::to_string(diff) + ")");
         }
 
-        // 3. applyDefringe
         {
             sony2fuji::DefringeOptions opts;
             opts.purpleAmount = 14.0f;
@@ -608,7 +604,6 @@ void testOracleParityAcrossSizes() {
                       "applyDefringe oracle parity " + dim + " (diff=" + std::to_string(diff) + ")");
         }
 
-        // 4. Legacy NR + Sharpening (applyBlurredDetail) on finite image
         {
             const ImageData finiteImg = makeRichTestImage(w, h, false);
             ImageData actual = finiteImg, expected = finiteImg;
@@ -619,7 +614,6 @@ void testOracleParityAcrossSizes() {
                       "applyBlurredDetail(NR+Sharpen) bit-exact oracle parity " + dim);
         }
 
-        // 5. applyOutputSharpening
         {
             const ImageData finiteImg = makeRichTestImage(w, h, false);
             ImageData actual = finiteImg, expected = finiteImg;
@@ -630,7 +624,6 @@ void testOracleParityAcrossSizes() {
                       "applyOutputSharpening oracle parity " + dim + " (diff=" + std::to_string(diff) + ")");
         }
 
-        // 6. resizeBilinear
         {
             const ImageData finiteImg = makeRichTestImage(w, h, false);
             const uint32_t tw = static_cast<uint32_t>(std::max(1, (w * 3) / 4 + 1));
@@ -646,7 +639,6 @@ void testOracleParityAcrossSizes() {
                       "resizeBilinear bit-exact oracle parity " + dim);
         }
 
-        // 7. applyPhotoEffects & applyPhotoEffectsROI
         {
             const ImageData finiteImg = makeRichTestImage(w, h, false);
             sony2fuji::PhotoEffectsOptions fx;
@@ -723,7 +715,6 @@ void testPreLookFusionParity() {
     checkPass(sony2fuji::runCpuStageChain(fused, paramsCopy, pass) == sony2fuji::RenderStatus::Ok,
               "runCpuStageChain fused pre-look succeeds");
 
-    // Independent sequential reference
     ImageData ref = base;
     const auto field = sony2fuji::buildBasicToneV3Field(ref, pass.toSrgb, pass.exposureWB, w, h);
     for (auto& p : ref.pixels) {
@@ -808,8 +799,6 @@ void testMultiThreadDeterminism() {
 }
 
 void testOverWhiteAndNonFiniteSafety() {
-    // 1. Finite over-white pixels whose sRGB decode overflows pow(x, 2.4) to +Inf must not crash
-    // (x86_64 SSE2 SrgbTransferLut OOB) or poison the 25x25 Gaussian neighborhood in applyTexture.
     for (const auto& [w, h] : std::vector<std::pair<int, int>>{{64, 64}, {300, 260}}) {
         const auto plan = sony2fuji::simd::RowPartitionPlan::build(w, h, 12);
         const int boundaryY = plan.numPartitions > 1 ? plan.starts[1] : h / 3;
@@ -869,7 +858,6 @@ void testOverWhiteAndNonFiniteSafety() {
         }
     }
 
-    // 2. computeSharpenEdgeMask sanitizes non-finite luma entries to 0.0f consistently across ISAs.
     {
         const int w = 65, h = 65;
         std::vector<float> cleanLuma(size_t(w) * h, 0.0f);
@@ -1062,7 +1050,6 @@ void testFusedPipelineAndLookParity() {
 
         sony2fuji::DehazeAnalysis prebuiltDehaze;
         if (tc.prebuiltDehaze) {
-            // Prebuild dehaze analysis after look on a copy so both prebuilt and fused paths share exact field
             ImageData probe = base;
             const auto bf = sony2fuji::buildBasicToneV3Field(probe, pass.toSrgb, pass.exposureWB, w, h);
             for (auto& p : probe.pixels) {
@@ -1111,7 +1098,6 @@ void testNonFiniteAndLutChunkInvariance() {
     const auto vltLut = makeTestLut3D(true);
     const auto srgbLut = makeTestLut3D(false);
 
-    // 1. applyNeutralDisplay and applyPhotoLook preserve NaN and map +Inf -> 1.0f, -Inf -> 0.0f on unaligned lengths
     auto nearOne = [](float v) { return std::isfinite(v) && std::abs(v - 1.0f) <= 1e-6f; };
     for (int len : {7, 17, 1023}) {
         ImageData src(len, 1);
@@ -1174,7 +1160,6 @@ void testNonFiniteAndLutChunkInvariance() {
         }
     }
 
-    // 2. lut_hwy::applyLutBuffer produces bit-identical output across 131-px vs 4096/419-px chunks
     constexpr int N = 5;
     std::vector<RGB> table(static_cast<size_t>(N * N * N));
     for (int b = 0; b < N; ++b) {
@@ -1224,7 +1209,7 @@ void testNonFiniteAndLutChunkInvariance() {
     }
 }
 
-} // namespace
+}
 
 int main() {
     testSimdMicroKernels();

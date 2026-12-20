@@ -112,7 +112,6 @@ void verifyCase(const char* name, const HDRImagePair& src, const HDRRenderOption
 void testAllPipelineStagesParity() {
     const HDRImagePair src = makeTestHdrPair(96, 80);
 
-    // 1. Identity & WB/exposure
     {
         HDRRenderOptions o;
         o.processingVersion = kHdrProcessingVersion;
@@ -122,7 +121,6 @@ void testAllPipelineStagesParity() {
         verifyCase("wb_exposure", src, o);
     }
 
-    // 2. V1 HDR + SDR tone/saturation (chained log2/exp2/pow across D3D11 cs_5_0 hits ~1.17e-6)
     {
         HDRRenderOptions o;
         o.processingVersion = kHdrProcessingVersion;
@@ -133,7 +131,6 @@ void testAllPipelineStagesParity() {
         verifyCase("v1_tone_sat", src, o, 2e-6f);
     }
 
-    // 3. V2+ black/white points, custom PCHIP curve, V9 parametric, V8 channel curves
     {
         HDRRenderOptions o;
         o.processingVersion = kHdrProcessingFreeCurveXVersion;
@@ -155,11 +152,9 @@ void testAllPipelineStagesParity() {
         o.tone.channels[0].points[0] = {0.0, 0.0};
         o.tone.channels[0].points[1] = {0.5, 0.54};
         o.tone.channels[0].points[2] = {1.0, 1.0};
-        // Cascaded parametric + master PCHIP + R channel curve across [-8,+8] EV (11.1x exp2 derivative; ~3.39e-6 on D3D11 GPUs).
         verifyCase("v10_tone_curves", src, o, 4e-6f);
     }
 
-    // 4. V3 vibrance, HSL, V9 color grading v2 (individual + combined)
     {
         HDRRenderOptions ov;
         ov.processingVersion = kHdrProcessingV2GradingCurveVersion;
@@ -171,7 +166,6 @@ void testAllPipelineStagesParity() {
         oh.color.hsl.hue = {6.0f, -8.0f, 4.0f, 10.0f, -12.0f, 5.0f, 0.0f, -6.0f};
         oh.color.hsl.saturation = {12.0f, 8.0f, -10.0f, 15.0f, 10.0f, -5.0f, 8.0f, 6.0f};
         oh.color.hsl.lightness = {5.0f, -4.0f, 6.0f, -8.0f, 4.0f, 10.0f, -6.0f, 3.0f};
-        // Float32 GPU hue-rotation + D3D11 cs_5_0 exp2 vs double scaleChroma on CPU (~3.02e-6 on RTX 4090 D).
         verifyCase("v3_hsl", src, oh, 4e-6f);
 
         HDRRenderOptions og;
@@ -199,7 +193,6 @@ void testAllPipelineStagesParity() {
         verifyCase("v9_color_hsl_grading", src, o, 4e-6f);
     }
 
-    // 5. V4 rendition (HDR peak limit + SDR base trims)
     {
         HDRRenderOptions o;
         o.processingVersion = kHdrProcessingRenditionVersion;
@@ -210,7 +203,6 @@ void testAllPipelineStagesParity() {
         verifyCase("v4_rendition", src, o);
     }
 
-    // 6. V5 extended linear effects (vignette + grain)
     {
         HDRRenderOptions o;
         o.processingVersion = kHdrProcessingEffectsVersion;
@@ -225,7 +217,6 @@ void testAllPipelineStagesParity() {
         verifyCase("v5_effects", src, o);
     }
 
-    // 7. V6 detail (sharpening + clarity + dehaze + denoise)
     {
         HDRRenderOptions o;
         o.processingVersion = kHdrProcessingDetailVersion;
@@ -236,7 +227,6 @@ void testAllPipelineStagesParity() {
         verifyCase("v6_detail", src, o);
     }
 
-    // 8. V7 HDR Look + V9 output sharpening + integer & non-integer geometry + resize
     {
         HDRRenderOptions o;
         o.processingVersion = kHdrProcessingFreeCurveXVersion;
@@ -261,7 +251,6 @@ void testAllPipelineStagesParity() {
 void testDisplayMappingAndAnalysisParity() {
     const HDRImagePair pair = makeTestHdrPair(96, 80);
 
-    // Luminance analysis parity
     LuminanceStatistics cpuStats{};
     LuminanceStatistics gpuStats{};
     require(analyzeLuminance(reinterpret_cast<const float*>(pair.hdr.pixels.data()),
@@ -276,7 +265,6 @@ void testDisplayMappingAndAnalysisParity() {
     require(cpuStats.aboveWhite == gpuStats.aboveWhite, "aboveWhite mismatch");
     require(std::abs(cpuStats.peak - gpuStats.peak) <= 1e-6f * std::max(1.0f, cpuStats.peak), "peak mismatch");
 
-    // Display mapping RGBA16F parity
     const uint32_t w = static_cast<uint32_t>(pair.hdr.width);
     const uint32_t h = static_cast<uint32_t>(pair.hdr.height);
     for (uint32_t flags : {
@@ -307,7 +295,6 @@ void testDisplayMappingAndAnalysisParity() {
         require(maxHalfUlp <= 2, "RGBA16F half-bit drift exceeded 2 ULP");
     }
 
-    // BGRA8 sRGB parity
     {
         const uint32_t flags = kDisplaySdr | kDisplayClampSdr | kDisplayBgra8Srgb;
         const size_t stride = size_t(w) * 4u;
@@ -327,7 +314,6 @@ void testDisplayMappingAndAnalysisParity() {
         require(maxDn <= 1, "BGRA8 display parity failed");
     }
 
-    // Mixed error row precedence (earlier pixel/row wins)
     {
         HDRImagePair mixedA = pair;
         mixedA.hdr.at(5, 10) = {70000.0f, 1.0f, 1.0f};
@@ -351,7 +337,6 @@ void testDisplayMappingAndAnalysisParity() {
 }
 
 void testModesMoveReuseAndFallback() {
-    // 1. Move reuse preserves HDR storage pointer on GPU
     HDRImagePair src = makeTestHdrPair(80, 64);
     const RGB* originalPtr = src.hdr.pixels.data();
     HDRRenderOptions o;
@@ -361,7 +346,6 @@ void testModesMoveReuseAndFallback() {
     HDRImagePair moved = renderHDRPair(std::move(src), o, GpuMode::Force);
     require(moved.hdr.pixels.data() == originalPtr, "GPU move_reuse must preserve HDR pixel storage");
 
-    // 2. Auto fallback cleanly runs CPU below threshold and GPU above threshold
     HDRImagePair smallSrc = makeTestHdrPair(8, 8);
     HDRRenderOptions smallOpts;
     smallOpts.processingVersion = kHdrProcessingEffectsVersion;
@@ -370,7 +354,6 @@ void testModesMoveReuseAndFallback() {
     HDRImagePair autoSmall = renderHDRPair(smallSrc, smallOpts, GpuMode::Auto);
     checkPlaneParity("auto_below_threshold_cpu", autoSmall.hdr, cpuSmall.hdr, 0.0f);
 
-    // 3. Force succeeds on 1x1 and matches CPU
     HDRImagePair tiny = makeTestHdrPair(1, 1);
     HDRImagePair tinyCpu = renderHDRPair(tiny, smallOpts, GpuMode::Off);
     HDRImagePair tinyForce = renderHDRPair(tiny, smallOpts, GpuMode::Force);
@@ -397,7 +380,6 @@ void testOutputSharpeningAllVersionsParity() {
             label + " Auto parity failed (hdr=" + std::to_string(autoHdrRel) + ", sdr=" + std::to_string(autoSdrRel) + ")");
     }
 
-    // Verify no jump across the Auto GPU 4096-pixel threshold (63x63 vs 64x64) for processingVersion < 9.
     for (int edge : {63, 64}) {
         HDRImagePair edgeSrc = makeTestHdrPair(edge, edge);
         edgeSrc.hdr.at(32, 32) = {6.25f, 1.5f, 0.25f};
@@ -444,9 +426,6 @@ struct ScopedEnvVar {
     }
 };
 
-// 取消只能以 ProcessingCancelled 向上抛出、由调用方丢弃结果；若被记成 GPU 失败，
-// Force 会报成普通错误，Auto 会回退 CPU 重算。回调从第 cancelAt 次轮询起返回取消，
-// cancelAt >= 2 时取消落在首个条带完成之后，即执行中途。
 struct CancelOnPoll {
     int cancelAt = 1;
     std::atomic<int> polls{0};
@@ -461,7 +440,6 @@ std::string describeGpuReturn(bool ok, const HdrGpuOutcome& outcome) {
         " supported=" + std::to_string(outcome.supported) + " message=\"" + outcome.message + "\"";
 }
 
-// 失败先收集再统一报告，回退验证时能一次看到所有没有传出取消的入口。
 void expectCancelled(std::vector<std::string>& failures, const std::string& label, int cancelAt,
                      const std::function<std::string()>& run) {
     CancelOnPoll probe;
@@ -483,7 +461,6 @@ void expectCancelled(std::vector<std::string>& failures, const std::string& labe
 constexpr uint32_t kCancelTestWidth = 96u;
 constexpr uint32_t kCancelTestHeight = 80u;
 
-// 调用方须已强制条带模式，让各入口在多个条带之间轮询取消。
 void testCancellationPropagates(const GpuSurfaceDesc& surface, int surfaceCancelAt) {
     const HDRImagePair src = makeTestHdrPair(static_cast<int>(kCancelTestWidth), static_cast<int>(kCancelTestHeight));
     const int wInt = src.hdr.width;
@@ -532,7 +509,6 @@ void testCancellationPropagates(const GpuSurfaceDesc& surface, int surfaceCancel
         const bool ok = hdrGpuAnalyzeLuminance(hdrRgb, w, h, size_t(w) * 3u, stats, GpuMode::Force, &outcome);
         return describeGpuReturn(ok, outcome);
     });
-    // Auto 下取消也不能变成一份正常返回的结果。
     expectCancelled(failures, "analyze_luminance_auto", 2, [&] {
         LuminanceStatistics stats;
         const bool ok = analyzeLuminance(hdrRgb, w, h, size_t(w) * 3u, stats, GpuMode::Auto);
@@ -556,7 +532,6 @@ void testCancellationPropagates(const GpuSurfaceDesc& surface, int surfaceCancel
     surfacePlanes.dst = nullptr;
     surfacePlanes.dstStride = 0;
     {
-        // 先确认无取消时表面可写，排除"表面不可用而提前返回"冒充通过。
         DisplayResult result = DisplayResult::Ok;
         HdrGpuOutcome outcome;
         const bool ok = hdrGpuMapDisplaySurface(
@@ -573,7 +548,6 @@ void testCancellationPropagates(const GpuSurfaceDesc& surface, int surfaceCancel
     });
 
     {
-        // 取消不是设备故障，之后同一后端必须照常可用。
         LuminanceStatistics stats;
         HdrGpuOutcome outcome;
         const bool ok = hdrGpuAnalyzeLuminance(hdrRgb, w, h, size_t(w) * 3u, stats, GpuMode::Force, &outcome);
@@ -594,7 +568,6 @@ void testCancellationPropagates(const GpuSurfaceDesc& surface, int surfaceCancel
 }
 
 void testHdrBandDispatchCounts(const char* budgetEnvName, uint64_t (*dispatchCounter)() noexcept) {
-    // 1. Exact resident-vs-banded parity (max abs diff == 0.0f for Detail & OutputSharpen).
     {
         const HDRImagePair src = makeTestHdrPair(96, 80);
         HDRDetailOptions dOpts;
@@ -639,8 +612,6 @@ void testHdrBandDispatchCounts(const char* budgetEnvName, uint64_t (*dispatchCou
         require(maxSharpDiff == 0.0f,
             "OutputSharpen resident-vs-banded must be bit-identical, got maxDiff=" + std::to_string(maxSharpDiff));
 
-        // Dehaze-only Detail (halo == 0) forced-banding GPU-vs-CPU parity:
-        // exercises planHdrHaloBands(..., halo=0) srcPixelOffset on bands after band 0.
         HDRDetailOptions dehazeOnly;
         dehazeOnly.dehaze = 0.45f;
         const HDRDetailPlan dehazePlan = planHDRDetail(96, 80, dehazeOnly, 4.0,
@@ -658,9 +629,6 @@ void testHdrBandDispatchCounts(const char* budgetEnvName, uint64_t (*dispatchCou
             "Forced-banding dehaze-only (halo==0) GPU-vs-CPU parity failed: " + std::to_string(dehazeRel));
     }
 
-    // 2. Scaled 102 MP halo-to-budget ratio dispatch count:
-    //    800 x 600 clarity (halo = 4, 2*halo = 8 rows = 76800 B) under 80000 B budget (8 rows):
-    //    Old Metal/GLES halving collapsed to rows=1 (1200 dispatches); unified planner uses rows=8 (75 bands = 150 dispatches).
     {
         ScopedEnvVar budget(budgetEnvName, "80000");
         constexpr int w = 800, h = 600;
@@ -681,9 +649,6 @@ void testHdrBandDispatchCounts(const char* budgetEnvName, uint64_t (*dispatchCou
             "Scaled clarity dispatch count mismatch: expected 150, got " + std::to_string(dispatches));
     }
 
-    // 3. Scaled halo=1 OutputSharpen (400 x 300, rowBytes = 4800 B, budget = 24000 B -> 5 rows):
-    //    Old D3D11 did 60 dispatches (exceeding budget); old Metal/GLES halved to 150 dispatches;
-    //    unified planner uses fitRows = 5 - 2 = 3 -> exactly 100 dispatches strictly within budget.
     {
         ScopedEnvVar budget(budgetEnvName, "24000");
         constexpr int w = 400, h = 300;
@@ -699,10 +664,6 @@ void testHdrBandDispatchCounts(const char* budgetEnvName, uint64_t (*dispatchCou
             "Scaled output sharpen dispatch count mismatch: expected 100, got " + std::to_string(dispatches));
     }
 
-    // 4. Real 102 MP (11648 x 8735) clarity (halo = 58) and OutputSharpen (halo = 1) under default 16 MiB band budget:
-    //    Old Metal collapsed clarity to ~5824 dispatches and output sharpen to ~146 dispatches;
-    //    old D3D11 ignored budget (146 clarity / 73 output sharpen).
-    //    Unified planner produces exactly 152 clarity dispatches (76 bands) and 75 output sharpen dispatches (75 bands).
     {
         constexpr int kW = 11648;
         constexpr int kH = 8735;
@@ -762,7 +723,6 @@ void testD3D11Cancellation() {
     using Microsoft::WRL::ComPtr;
     ScopedEnvVar forceBanded("SONY2FUJI_D3D11_HDR_BUDGET_BYTES", "8192");
 
-    // 与 HDR 上下文相同的选卡规则（硬件适配器中专用显存最大者），共享句柄才能被它打开。
     ComPtr<IDXGIFactory1> factory;
     require(SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()))) && factory,
         "CreateDXGIFactory1 for cancellation surface");
@@ -811,15 +771,10 @@ void testD3D11Cancellation() {
     surface.nativeHandle = shared;
     surface.adapterLuidLow = static_cast<uint32_t>(bestDesc.AdapterLuid.LowPart);
     surface.adapterLuidHigh = static_cast<int32_t>(bestDesc.AdapterLuid.HighPart);
-    // D3D11 表面入口不分条带，提交前只有一个确定的轮询点（围栏等待在 GPU 已完成时不轮询），
-    // 所以首次轮询就返回取消。
     testCancellationPropagates(surface, 1);
 }
 
-// ---- #933 G6: D3D11 HDR admission by total footprint through the shared planner (hardware) ----
 
-// Another in-process D3D11 device holding VRAM, the way the photo renderer or DirectML would: the HDR
-// context must count it as other usage when it re-reads the DXGI budget before each entry point.
 struct VramHog {
     Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
     Microsoft::WRL::ComPtr<ID3D11Device> device;
@@ -852,8 +807,6 @@ struct VramHog {
         return sony2fuji::queryD3D11AdapterMemory(adapter.Get()).localCurrentUsage;
     }
 
-    // Allocates committed UAV buffers until DXGI localCurrentUsage reaches targetUsage, using
-    // large chunks while far away and 32 MiB chunks near the target so WDDM overhead cannot overshoot.
     void growUntilUsage(uint64_t targetUsage) {
         constexpr uint64_t kLargeChunk = uint64_t(256u) << 20;
         constexpr uint64_t kSmallChunk = uint64_t(32u) << 20;
@@ -938,8 +891,6 @@ void testD3D11PlannerAdmission() {
     o.exposureEV = 0.2f;
     o.detail.clarity = 0.4f;
 
-    // 1. Legacy cap still decides when the budget has room: 3000x2000 + Detail (240 MB) stays resident on
-    //    any card >= 4 GB; 6000x4000 (960 MB) is resident under 1 GiB and banded under the 8 GiB switch.
     const HDRImagePair mid = makeTestHdrPair(3000, 2000);
     PlaneRun midResident;
     {
@@ -970,8 +921,6 @@ void testD3D11PlannerAdmission() {
         require(diff == 0.0f, "banded and resident HDR planes must be bit-identical");
     }
 
-    // 2. Other in-process usage shrinks the total budget: under a 4 GiB switch (legacy 256 MiB still holds
-    //    240 MB) a hog device leaves room only for the banded peak -> T2 by total; then for nothing -> T3.
     sony2fuji::hdr::detail::d3d11HdrTrimMemory();
     ScopedEnvVar sim4("SONY2FUJI_SIMULATED_VRAM_BYTES", "4294967296");
     const PlaneRun probe = renderPlaneForce(mid, o, "sim4 probe");
@@ -1071,12 +1020,11 @@ void testMetalCancellation() {
     surface.height = kCancelTestHeight;
     surface.strideBytes = static_cast<uint32_t>(IOSurfaceGetBytesPerRow(ioSurface));
     surface.nativeHandle = ioSurface;
-    // 强制条带后 Metal 表面入口逐条带轮询，第二次轮询取消即落在执行中途。
     testCancellationPropagates(surface, 2);
 }
 #endif
 
-} // namespace
+}
 
 int main() {
     try {
@@ -1114,7 +1062,6 @@ int main() {
         }
 #endif
         if (!hdrGpuAvailable()) {
-            // Without a hardware adapter, Auto must still succeed via CPU and Force must reject strictly.
             HDRImagePair src = makeTestHdrPair(32, 24);
             HDRRenderOptions o;
             o.processingVersion = kHdrProcessingEffectsVersion;

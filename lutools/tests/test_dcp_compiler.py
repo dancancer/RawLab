@@ -1,5 +1,3 @@
-"""Differential checks against the existing preparation tool; never shipped in the app."""
-
 import os
 from pathlib import Path
 import struct

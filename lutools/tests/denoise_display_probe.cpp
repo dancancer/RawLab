@@ -75,7 +75,7 @@ Json renderScenario(const ImageData& input, const Json& scenario, const std::fil
     }
     return result;
 }
-} // namespace
+}
 
 int main(int argc, char** argv) {
     try {

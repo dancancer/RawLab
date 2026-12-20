@@ -133,7 +133,7 @@ void invalidGeometry() {
     reject(document(2, R"({"straighten_degrees":1e999})"), "non-finite numeric JSON");
 }
 
-} // namespace
+}
 
 int main() {
     try {

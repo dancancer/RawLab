@@ -106,7 +106,6 @@ void assertNotPlanned(const sony2fuji_gpu_execution_report_v1& report) {
 }
 
 #if defined(SONY2FUJI_ENABLE_D3D11)
-// #933 G5 regression switch: D3D11 photo allocations at the listed tiers fail with E_OUTOFMEMORY.
 void setDeviceOomTiers(const char* value) {
 #if defined(_WIN32)
     _putenv_s("SONY2FUJI_SIMULATED_DEVICE_OOM_TIERS", value);
@@ -124,8 +123,6 @@ sony2fuji_status processWithMode(sony2fuji_session* session, const sony2fuji_req
     return status;
 }
 
-// Runtime device OOM steps down T0 -> T1 -> T2; with every GPU tier exhausted Auto renders on the CPU
-// and Force fails, both reporting fallback reason 15 (VRAM budget) and T3 with two retries.
 void deviceOomStepDown(sony2fuji_session* session, const sony2fuji_request& req) {
     setDeviceOomTiers("0");
     assert(processWithMode(session, req, SONY2FUJI_GPU_FORCE) == SONY2FUJI_STATUS_OK);
@@ -157,7 +154,6 @@ void deviceOomStepDown(sony2fuji_session* session, const sony2fuji_request& req)
     report = executionReport(session);
     assert(report.tier == SONY2FUJI_GPU_TIER_CPU && report.retries == 2);
 
-    // The device stays healthy: with the switch off the next render is T0 on D3D11 again.
     setDeviceOomTiers("");
     assert(processWithMode(session, req, SONY2FUJI_GPU_FORCE) == SONY2FUJI_STATUS_OK);
     assert(sony2fuji_session_get_last_backend(session) == SONY2FUJI_BACKEND_D3D11);
@@ -166,7 +162,7 @@ void deviceOomStepDown(sony2fuji_session* session, const sony2fuji_request& req)
 }
 #endif
 
-} // namespace
+}
 
 int main() {
     assert(sony2fuji_session_get_gpu_fallback_reason(nullptr) == SONY2FUJI_GPU_FALLBACK_NONE);
@@ -185,7 +181,6 @@ int main() {
     const auto bufferReq = makeBufferRequest(pixels, 16, 16, SONY2FUJI_INPUT_BUFFER);
     const auto displayReq = makeBufferRequest(pixels, 16, 16, SONY2FUJI_INPUT_DISPLAY_BUFFER);
 
-    // 1. Display buffer (JPEG/PNG/HEIC/TIFF) runs on GPU when a native backend is available.
 #if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_GLES) || defined(SONY2FUJI_ENABLE_D3D11)
     {
         setGpuMode(session, SONY2FUJI_GPU_AUTO);
@@ -214,7 +209,6 @@ int main() {
                    "display_input_no_backend");
 #endif
 
-    // 2. BasicV3 tone controls run on GPU when a native backend is available.
     resetAllSessionControls(session);
     {
         sony2fuji_tone_controls_config tc{SONY2FUJI_TONE_CONTROLS_CONFIG_VERSION, sizeof(tc), 0.4f, 0.f, 0.f};
@@ -239,7 +233,6 @@ int main() {
                    reason == SONY2FUJI_GPU_FALLBACK_COOLDOWN);
         }
 #else
-        // 无 GPU 后端时 BasicV3 控件把整条链留在 CPU，回退原因报告具体算子而不是 GPU_DISABLED。
         expectFallback(session, bufferReq,
                        SONY2FUJI_GPU_FALLBACK_BASIC_V3_CONTROLS,
                        SONY2FUJI_GPU_FALLBACK_BASIC_V3_CONTROLS,
@@ -247,7 +240,6 @@ int main() {
 #endif
     }
 
-    // 3. Atmosphere (clarity/dehaze) runs on GPU when a native backend is available.
     resetAllSessionControls(session);
     {
         sony2fuji_atmosphere_config atmo{SONY2FUJI_ATMOSPHERE_CONFIG_VERSION, sizeof(atmo), 0.4f, 0.f};
@@ -279,7 +271,6 @@ int main() {
 #endif
     }
 
-    // 4. GPU-supported channel curves run on native GPU; precision-limited channel curve falls back with CURVES.
     resetAllSessionControls(session);
     {
         sony2fuji_tone_curve_set_config curves{};
@@ -317,7 +308,6 @@ int main() {
                        "curves");
     }
 
-    // 5. C5 wavelet denoise: runs on GPU when native GPU is available; no-GPU build rejects Force with C5_WAVELET.
     resetAllSessionControls(session);
     {
         sony2fuji_wavelet_denoise_config wavelet{};
@@ -363,7 +353,6 @@ int main() {
 #endif
     }
 
-    // 6. Active geometry: Metal/D3D11/GLES support non-ROI geometry on Force GPU; no-GPU rejects with GEOMETRY.
     resetAllSessionControls(session);
     {
         sony2fuji_geometry_config geom{};
@@ -399,7 +388,6 @@ int main() {
 #endif
     }
 
-    // 7. Resetting back to GPU-capable controls clears Force GPU / fallback state.
     resetAllSessionControls(session);
     setGpuMode(session, SONY2FUJI_GPU_AUTO);
     {
@@ -420,7 +408,6 @@ int main() {
         }
     }
 
-    // 8. Non-GPU control diagnostics survive an HSL probe without clearing or leaking errors.
     resetAllSessionControls(session);
     {
         sony2fuji_tone_curve_set_config curves{};
@@ -451,7 +438,6 @@ int main() {
         assert(sony2fuji_session_get_unsupported_reason(session) == SONY2FUJI_UNSUPPORTED_NONE);
     }
 
-    // 9. GPU execution-tier report (#933 G5). A render that never reached the planner reports NOT_PLANNED.
     {
         static_assert(SONY2FUJI_GPU_FALLBACK_VRAM_BUDGET == 15, "fallback reason 15 is VRAM budget");
         sony2fuji_gpu_execution_report_v1 report{};
@@ -465,7 +451,6 @@ int main() {
         report.version = SONY2FUJI_GPU_EXECUTION_REPORT_V1_VERSION + 1u;
         assert(sony2fuji_session_get_gpu_execution_report(session, &report) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
 
-        // Section 8 left the curves fallback in place: the chain ran on the CPU without a plan.
         assertNotPlanned(executionReport(session));
         resetAllSessionControls(session);
         setGpuMode(session, SONY2FUJI_GPU_OFF);
@@ -483,7 +468,6 @@ int main() {
             assert(planned.retries == 0 && planned.band_height == 0 && planned.halo_rows == 0);
             assert(planned.work_width == 16u && planned.work_height == 16u);
             assert(planned.planned_peak_bytes > 0 && planned.budget_bytes > 0);
-            // HSL probe must preserve the preceding render's execution report instead of wiping it to NOT_PLANNED.
             sony2fuji_hsl_probe* probe = nullptr;
             assert(sony2fuji_session_create_hsl_probe(session, &bufferReq, 1, 1, &probe) == SONY2FUJI_STATUS_OK);
             sony2fuji_hsl_probe_destroy(probe);

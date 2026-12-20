@@ -121,7 +121,7 @@ void concurrentMetal() {
     go.store(true, std::memory_order_release);
     for (auto& thread : threads) thread.join();
 }
-} // namespace
+}
 
 int main(int argc, char**) {
     validation(); bypass();

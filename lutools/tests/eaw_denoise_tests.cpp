@@ -74,7 +74,6 @@ static void viewportSourceChecks() {
             "source patches use the same linear sRGB noise regardless of input gamut");
     require(difference(source,before)==0,"source noise estimation must not modify immutable RAW pixels");
 
-    // 原生平坦区域足以拟合噪声，但缩小后只能容纳少量完整的 64x64 校准块。
     for (int y=0;y<source.height;++y) for (int x=0;x<source.width;++x) {
         const float base=x<250 && y<250 ? .18f : .05f+.004f*x+.003f*y;
         source.at(x,y)={base+.0052f*noise(random),base+.002f*noise(random),base+.002f*noise(random)};
@@ -121,7 +120,6 @@ static void tiledChecks() {
         require(diagnostics.applied && diagnostics.gpuUsed == gpuAvailable,
                 "Auto C5 uses GPU when available and CPU otherwise");
         const double cachedDiff = difference(cached, expected);
-        // 779x539 fixture normalizes base=1.2 to o.x~78 (1 ULP=7.63e-6) with energy~sigma^2 at scale 2.
         const double gpuTol = gpuAvailable ? 2.5e-5 : 2e-6;
         require(cachedDiff < gpuTol, "odd dimensions and corners match full-frame C5");
         auto fresh=source;
@@ -206,7 +204,6 @@ static void retainedPyramidAndCancellationChecks() {
         require(pyramidDiff == 0.0, "single-pass RetainedPyramid must match two-pass EAW bit-identically");
     }
 
-    // Verify ProcessingCancellation propagates cleanly out of parallel outer tiles
     std::atomic<bool> cancelFlag{true};
     std::atomic<bool> cancelLatch{false};
     struct CancelGuard {

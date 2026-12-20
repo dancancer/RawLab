@@ -227,12 +227,12 @@ void writeSyntheticMonochromeDng(const fs::path& path) {
         entryU32(257, {static_cast<uint32_t>(rawH)}),
         entryU16(258, {16}),
         entryU16(259, {1}),
-        entryU16(262, {34892}), // Photometric = LinearRaw
+        entryU16(262, {34892}),
         entryAscii(271, "RawLab"),
         entryAscii(272, "MonoCam"),
         entryU32(273, {0}),
         entryU16(274, {1}),
-        entryU16(277, {1}),     // SamplesPerPixel = 1 (monochrome)
+        entryU16(277, {1}),
         entryU32(278, {static_cast<uint32_t>(rawH)}),
         entryU32(279, {static_cast<uint32_t>(rawBytes.size())}),
         entryU16(284, {1}),
@@ -404,7 +404,6 @@ void testEffectiveRawWhiteBalance(const fs::path& dngPath) {
                 SONY2FUJI_STATUS_INVALID_ARGUMENT,
             "unrendered session returns INVALID_ARGUMENT");
 
-    // Display buffer render must yield UNSUPPORTED for effective RAW WB.
     std::vector<uint8_t> rgbPixels(4 * 4 * 3, 128);
     sony2fuji_request bufReq{};
     bufReq.version = SONY2FUJI_REQUEST_VERSION;
@@ -432,7 +431,6 @@ void testEffectiveRawWhiteBalance(const fs::path& dngPath) {
                 SONY2FUJI_STATUS_UNSUPPORTED,
             "display buffer render yields UNSUPPORTED");
 
-    // Calibrated RAW render returns rounded as-shot WB matching get_raw_white_balance.
     const std::string dngStr = dngPath.string();
     sony2fuji_request rawReq{};
     rawReq.version = SONY2FUJI_REQUEST_VERSION;
@@ -464,7 +462,6 @@ void testEffectiveRawWhiteBalance(const fs::path& dngPath) {
     require(temp == std::round(rawTemp) && tint == std::round(rawTint),
             "effective WB must match half-away-from-zero rounded raw WB");
 
-    // Subsequent display buffer render must NOT leak previous RAW WB.
     require(sony2fuji_process(session.get(), &bufReq, &out) == SONY2FUJI_STATUS_OK,
             "second display buffer render failed");
     sony2fuji_release_buffer(&out);
@@ -476,7 +473,6 @@ void testEffectiveRawWhiteBalance(const fs::path& dngPath) {
 void testResolveRecipeWb(const TempDir& dir, const fs::path& dngPath) {
     auto session = createSession(SONY2FUJI_GPU_AUTO);
 
-    // Invalid argument checks
     const std::string dngPathStr = dngPath.string();
     sony2fuji_recipe_wb_result res{};
     auto badReq = makeRecipeWbRequest("");
@@ -491,7 +487,6 @@ void testResolveRecipeWb(const TempDir& dir, const fs::path& dngPath) {
     require(sony2fuji_session_resolve_recipe_wb(session.get(), &badReq, &res) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
             "NaN tint returns INVALID_ARGUMENT");
 
-    // 1. Recipe inactive -> 0 decodes, preserves camera WB
     auto req = makeRecipeWbRequest(dngPathStr.c_str());
     req.recipe_active = 0;
     req.tint = 25.0f;
@@ -502,7 +497,6 @@ void testResolveRecipeWb(const TempDir& dir, const fs::path& dngPath) {
     require(sony2fuji_session_get_raw_decode_count(session.get()) == 0,
             "inactive recipe must perform 0 decodes");
 
-    // 2. Zero effective recipe tint + camera WB -> 0 decodes
     req.recipe_active = 1;
     req.custom_wb = 0;
     req.tint = 20.0f;
@@ -514,7 +508,6 @@ void testResolveRecipeWb(const TempDir& dir, const fs::path& dngPath) {
     require(sony2fuji_session_get_raw_decode_count(session.get()) == 0,
             "zero effective tint must perform 0 decodes");
 
-    // 3. Normal X3F (FOVb header + NORMAL mode) -> 6500/0 with 0 decodes
     const fs::path x3fMagic = dir.path / "normal.x3f";
     writeBytes(x3fMagic, {'F', 'O', 'V', 'b', 0, 0, 0, 0});
     const std::string x3fMagicStr = x3fMagic.string();
@@ -530,12 +523,10 @@ void testResolveRecipeWb(const TempDir& dir, const fs::path& dngPath) {
     require(sony2fuji_session_get_raw_decode_count(session.get()) == 0,
             "normal x3f must not trigger LibRaw decode");
 
-    // 4. Calibrated DNG probe + caching + stage preservation
     const fs::path tempDng = dir.path / "probe.DNG";
     fs::copy_file(dngPath, tempDng, fs::copy_options::overwrite_existing);
     const std::string tempDngPathStr = tempDng.string();
 
-    // Configure non-default session state BEFORE probing to confirm ProbeGuard restores it.
     require(sony2fuji_session_set_processing_version(session.get(), SONY2FUJI_PROCESSING_LEGACY) == SONY2FUJI_STATUS_OK,
             "set legacy processing");
     require(sony2fuji_session_set_interactive_preview(session.get(), 1) == SONY2FUJI_STATUS_OK,
@@ -558,7 +549,6 @@ void testResolveRecipeWb(const TempDir& dir, const fs::path& dngPath) {
     const float firstCamTemp = res.camera_temperature;
     const float firstCamTint = res.camera_tint;
 
-    // Cache hit for same identity + modes
     req.custom_wb = 1;
     req.temperature = 5200.0f;
     req.tint = 30.0f;
@@ -571,7 +561,6 @@ void testResolveRecipeWb(const TempDir& dir, const fs::path& dngPath) {
     require(sony2fuji_session_get_raw_decode_count(session.get()) == 0,
             "cached resolve must still have 0 pixel decodes");
 
-    // Invalidate on exposure_mode change
     req.exposure_mode = SONY2FUJI_EXPOSURE_SCENE;
     require(sony2fuji_session_resolve_recipe_wb(session.get(), &req, &res) == SONY2FUJI_STATUS_OK,
             "exposure mode change resolve failed");
@@ -580,7 +569,6 @@ void testResolveRecipeWb(const TempDir& dir, const fs::path& dngPath) {
     require(res.camera_temperature == firstCamTemp && res.camera_tint == firstCamTint,
             "exposure mode change preserves calibrated camera WB");
 
-    // Invalidate on same-path file replacement (inode/mtime change): verify updated WB and corrupt rejection.
     const fs::path tempDngWarm = dir.path / "probe_warm.DNG";
     writeSyntheticCalibratedDng(tempDngWarm, {{{1, 2}, {1, 1}, {2, 3}}});
     fs::rename(tempDngWarm, tempDng);
@@ -605,12 +593,10 @@ void testResolveRecipeWb(const TempDir& dir, const fs::path& dngPath) {
     require(sony2fuji_session_resolve_recipe_wb(session.get(), &req, &res) != SONY2FUJI_STATUS_OK,
             "corrupt replacement invalidates recipe WB cache instead of returning stale OK");
 
-    // Restore calibrated DNG at tempDng for remaining tests
     const fs::path tempDng2 = dir.path / "probe_new.DNG";
     fs::copy_file(dngPath, tempDng2, fs::copy_options::overwrite_existing);
     fs::rename(tempDng2, tempDng);
 
-    // Cancellation during probe returns CANCELLED and does not poison cache
     auto cancelSession = createSession();
     require(sony2fuji_session_set_cancellation_callback(cancelSession.get(), cancelImmediately, nullptr) ==
                 SONY2FUJI_STATUS_OK,
@@ -623,7 +609,6 @@ void testResolveRecipeWb(const TempDir& dir, const fs::path& dngPath) {
     require(sony2fuji_session_resolve_recipe_wb(cancelSession.get(), &req, &res) == SONY2FUJI_STATUS_OK,
             "non-cancelled retry succeeds after previous cancel");
 
-    // Error returns IO_ERROR and missing file is never cached
     const fs::path missing = dir.path / "missing.DNG";
     const std::string missingStr = missing.string();
     auto missingReq = makeRecipeWbRequest(missingStr.c_str());
@@ -632,7 +617,6 @@ void testResolveRecipeWb(const TempDir& dir, const fs::path& dngPath) {
                 SONY2FUJI_STATUS_IO_ERROR,
             "missing file returns IO_ERROR");
 
-    // Render-first populates recipeWbCache_ so subsequent resolve_recipe_wb does 0 extra decodes
     auto renderFirst = createSession();
     sony2fuji_request rawReq{};
     rawReq.version = SONY2FUJI_REQUEST_VERSION;
@@ -672,8 +656,6 @@ void testResolveRecipeWbMonochrome(const TempDir& dir) {
     writeSyntheticMonochromeDng(monoDng);
     const std::string monoStr = monoDng.string();
 
-    // 1. Cold metadata probe (0 pixel decodes): monochrome RAW with recipe tint & custom temp/tint
-    //    must resolve to neutral Camera WB (6500K / 0 tint, camera_calibrated=0) rather than UNSUPPORTED.
     auto session = createSession(SONY2FUJI_GPU_OFF);
     sony2fuji_recipe_wb_result res{};
     auto req = makeRecipeWbRequest(monoStr.c_str());
@@ -690,7 +672,6 @@ void testResolveRecipeWbMonochrome(const TempDir& dir) {
     require(sony2fuji_session_get_raw_decode_count(session.get()) == 0,
             "monochrome metadata probe must perform 0 pixel decodes");
 
-    // Cache hit with custom WB temperature + tint shift
     req.custom_wb = 1;
     req.temperature = 4800.0f;
     req.tint = 25.0f;
@@ -703,7 +684,6 @@ void testResolveRecipeWbMonochrome(const TempDir& dir) {
     require(sony2fuji_session_get_raw_decode_count(session.get()) == 0,
             "cached monochrome resolve must perform 0 pixel decodes");
 
-    // 2. Render-first populates recipeWbCache_ with monochrome=true so subsequent resolve succeeds with 0 extra decodes.
     auto renderFirst = createSession(SONY2FUJI_GPU_OFF);
     require(sony2fuji_session_set_processing_version(renderFirst.get(), SONY2FUJI_PROCESSING_BASIC_V3) == SONY2FUJI_STATUS_OK,
             "set v3 on monochrome renderFirst");
@@ -756,12 +736,10 @@ void testResolveRecipeWbMonochrome(const TempDir& dir) {
     require(sony2fuji_session_get_raw_decode_count(renderFirst.get()) == 1,
             "monochrome resolve_recipe_wb after render-first must perform 0 extra decodes");
 
-    // Forwarding resolved WB directly into sony2fuji_process must match Camera WB byte-for-byte (no color cast).
     const auto resolvedPixels = renderWithMode(renderFirst.get(), res.wb_mode, res.temperature, res.tint);
     require(resolvedPixels == camPixels,
             "monochrome render using resolved recipe WB must match Camera WB byte-for-byte");
 
-    // Auto, Custom, and explicit Temperature WB modes must all succeed and match Camera WB byte-for-byte.
     require(renderWithMode(renderFirst.get(), SONY2FUJI_WB_AUTO, 6500.0f, 0.0f) == camPixels,
             "monochrome Auto WB must match Camera WB byte-for-byte");
     require(renderWithMode(renderFirst.get(), SONY2FUJI_WB_CUSTOM, 6500.0f, 0.0f) == camPixels,
@@ -769,7 +747,6 @@ void testResolveRecipeWbMonochrome(const TempDir& dir) {
     require(renderWithMode(renderFirst.get(), SONY2FUJI_WB_TEMPERATURE, 4200.0f, 25.0f) == camPixels,
             "monochrome Temperature WB must match Camera WB byte-for-byte");
 
-    // 3. Same-path file replacement: monochrome -> calibrated color DNG invalidates cache and restores calibration.
     const fs::path colorReplacement = dir.path / "mono_to_color.DNG";
     writeSyntheticCalibratedDng(colorReplacement, {{{1, 2}, {1, 1}, {2, 3}}});
     fs::rename(colorReplacement, monoDng);
@@ -904,7 +881,6 @@ void testFinalPreviewExposureHalfFullParity(const fs::path& dngPath) {
         return pixels;
     };
 
-    // Session A mirrors GUI recipe-0 (Camera WB, FINAL) -> recipe-50 (Temperature WB, FINAL).
     auto sessionA = configureSession();
     (void)renderBuffer(sessionA.get(), makeFinalRequest(SONY2FUJI_WB_CAMERA));
     const auto pixelsA = renderBuffer(sessionA.get(), makeFinalRequest(SONY2FUJI_WB_TEMPERATURE));
@@ -912,7 +888,6 @@ void testFinalPreviewExposureHalfFullParity(const fs::path& dngPath) {
     require(sony2fuji_session_get_raw_exposure(sessionA.get(), &evA, &metaA) == SONY2FUJI_STATUS_OK,
             "get sessionA raw exposure");
 
-    // Session B mirrors a fresh CLI process rendering Temperature WB in FINAL directly.
     auto sessionB = configureSession();
     const auto pixelsB = renderBuffer(sessionB.get(), makeFinalRequest(SONY2FUJI_WB_TEMPERATURE));
     float evB = 0.0f, metaB = 0.0f;
@@ -925,7 +900,7 @@ void testFinalPreviewExposureHalfFullParity(const fs::path& dngPath) {
             "FINAL Temperature WB after Camera WB must match fresh session pixels byte-for-byte");
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     try {

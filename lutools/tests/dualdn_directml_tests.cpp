@@ -56,7 +56,6 @@ int main(int argc, char** argv) {
                           << " actual0=" << actual[0] << " expected0=" << expected[0] << '\n';
                 require(maximum <= 3e-4 && sum / actual.size() <= 2e-5, "DirectML parity exceeded fixed gate");
 
-                // Persistent Ort::IoBinding ring-slot check across all 4 ring slots.
                 for (int slot = 0; slot < NetworkGraph::kRingSlots; ++slot) {
                     for (size_t idx = 0; idx < inputs.size(); ++idx) {
                         float* dst = force.inputSlotData(slot, idx);

@@ -70,14 +70,12 @@ sony2fuji::RenderStatus renderPipeline(const std::vector<uint8_t>& rgb, int w, i
     return pipeline.renderWithOptions(opts, state.c_str(), &out);
 }
 
-} // namespace
+}
 
 int main() {
-    // 1. Default OSS state: all majors are unlocked.
     check(rawlab::analog::maxUnlockedMajor() == rawlab::analog::kAllMajorsUnlocked,
           "default maxUnlockedMajor is kAllMajorsUnlocked");
 
-    // 2. Unit tests for export gate logic.
     rawlab::analog::DiffusionRecord freeDiff{};
     freeDiff.isFree = true;
     freeDiff.sinceMajor = 1;
@@ -127,7 +125,6 @@ int main() {
     check(rawlab::analog::checkFilmExport(RAWLAB_ANALOG_PURPOSE_EXPORT, proStock2, false) == RAWLAB_ANALOG_LICENSE_REQUIRED,
           "major 1 still blocks sinceMajor=2 stock");
 
-    // 3. End-to-end Pipeline integration via ABI v2 set_max_unlocked_major.
     sony2fuji::test_analog::ScopedSyntheticAnalogAssets synthAssets;
     check(synthAssets.filesWritten(), "synthetic assets written");
 
@@ -163,7 +160,6 @@ int main() {
               sony2fuji::RenderStatus::Ok,
           "Export of sinceMajor=2 stock succeeds at major 2");
 
-    // Restore open-source default.
     provider.set_max_unlocked_major(provider.context, rawlab::analog::kAllMajorsUnlocked);
     check(rawlab::analog::maxUnlockedMajor() == rawlab::analog::kAllMajorsUnlocked,
           "restored maxUnlockedMajor to kAllMajorsUnlocked");

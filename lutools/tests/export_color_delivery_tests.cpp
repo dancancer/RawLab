@@ -49,7 +49,7 @@ std::vector<uint8_t> extractSingleSrgbIccProfile(const std::vector<uint8_t>& jpe
         while (pos < jpeg.size() && jpeg[pos] == 0xFF) ++pos;
         if (pos >= jpeg.size()) break;
         const uint8_t marker = jpeg[pos++];
-        if (marker == 0xD9 || marker == 0xDA) break; // EOI or SOS
+        if (marker == 0xD9 || marker == 0xDA) break;
         if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8)) continue;
         assert(pos + 2 <= jpeg.size());
         const uint16_t segLen = readBE16(&jpeg[pos]);
@@ -179,7 +179,6 @@ void testJpegApp2IccProfile(const std::filesystem::path& dir) {
     const auto directIcc = extractSingleSrgbIccProfile(directBytes);
     assert(directIcc.size() >= 132);
 
-    // Also verify sony2fuji_process JPEG export embeds valid APP2 ICC_PROFILE
     std::vector<uint8_t> input(64 * 64 * 3, 128);
     sony2fuji_session* session = nullptr;
     assert(sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK);
@@ -208,11 +207,9 @@ void testJpegApp2IccProfile(const std::filesystem::path& dir) {
     const auto apiIcc = extractSingleSrgbIccProfile(readBytes(apiPath));
     assert(apiIcc == directIcc);
 
-    // Verify invalid path leaves no .tmp leak and preserves existing target
     const auto missingParent = dir / "does_not_exist" / "fail.jpg";
     assert(sony2fuji::ImageEncoder::saveJPEG(image, missingParent.u8string(), 90) == sony2fuji::ErrorCode::IOError);
 
-    // Verify HDR SDR JPEG export embeds APP2 ICC_PROFILE too
     sony2fuji::HDRImagePair pair;
     pair.hdr = sony2fuji::ImageData(32, 32);
     pair.sdr = sony2fuji::ImageData(32, 32);
@@ -242,7 +239,6 @@ void testJpegApp2IccProfile(const std::filesystem::path& dir) {
 }
 
 void testDeterministic8BitDithering(const std::filesystem::path& dir) {
-    // 1. Exact 0.0f and 1.0f boundaries must produce zero noise across all (x, y)
     for (uint32_t y = 0; y < 32; ++y) {
         for (uint32_t x = 0; x < 64; ++x) {
             assert(sony2fuji::quantizeFloatToUint8Dithered(0.0f, x, y) == 0);
@@ -252,7 +248,6 @@ void testDeterministic8BitDithering(const std::filesystem::path& dir) {
         }
     }
 
-    // 2. Smooth 16-bit sky gradient in buffer output: anti-banding dithered transitions + exact endpoints + repeatability
     const int width = 512, height = 32;
     std::vector<uint8_t> rgba16(size_t(width) * height * 8);
     for (int y = 0; y < height; ++y) {
@@ -261,7 +256,6 @@ void testDeterministic8BitDithering(const std::filesystem::path& dir) {
             if (x == 0) v = 0;
             else if (x == width - 1) v = 65535;
             else {
-                // Smooth ramp across ~130..145 in sRGB uint8
                 const double t = double(x - 1) / double(width - 3);
                 const double srgb = 0.50 + 0.06 * t;
                 v = static_cast<uint16_t>(std::lround(srgb * 65535.0));
@@ -308,7 +302,6 @@ void testDeterministic8BitDithering(const std::filesystem::path& dir) {
     const auto buf2 = runBuffer();
     assert(buf1 == buf2);
 
-    // Check endpoints have zero noise across all rows and monochrome R==G==B
     int verticalDiffs = 0;
     for (int y = 0; y < height; ++y) {
         const size_t left = (size_t(y) * width + 0) * 3;
@@ -317,17 +310,15 @@ void testDeterministic8BitDithering(const std::filesystem::path& dir) {
         assert(buf1[right] == 255 && buf1[right + 1] == 255 && buf1[right + 2] == 255);
         for (int x = 1; x + 1 < width; ++x) {
             const size_t idx = (size_t(y) * width + x) * 3;
-            assert(buf1[idx] == buf1[idx + 1] && buf1[idx] == buf1[idx + 2]); // monochrome dither
+            assert(buf1[idx] == buf1[idx + 1] && buf1[idx] == buf1[idx + 2]);
             if (y > 0) {
                 const size_t prev = (size_t(y - 1) * width + x) * 3;
                 if (buf1[idx] != buf1[prev]) ++verticalDiffs;
             }
         }
     }
-    // Without dithering, identical rows have 0 vertical variation; with (x, y) dithering, rows vary across plateaus.
     assert(verticalDiffs > 100);
 
-    // 3. saveJPEG must also use coordinate-hashed dithering on boundary-free smooth gradient + pure black/white borders
     sony2fuji::ImageData jpegGrad(128, 32);
     for (int y = 0; y < 32; ++y) {
         for (int x = 0; x < 128; ++x) {
@@ -411,7 +402,6 @@ void testPostResizeOutputSharpening() {
         return bytes;
     };
 
-    // 1. Off must be bit-identical to baseline (without apply_params)
     sony2fuji_session* baseSession = nullptr;
     assert(sony2fuji_session_create(&baseSession) == SONY2FUJI_STATUS_OK);
     sony2fuji_request baseReq{};
@@ -450,7 +440,6 @@ void testPostResizeOutputSharpening() {
     const double cHigh = edgeContrastMetric(highBytes.data(), 64, 64, 3);
     assert(cOff < cLow && cLow < cStd && cStd < cHigh);
 
-    // 2. GPU Auto (and Force if Metal/GPU available) also receives post-resize output sharpening
     const auto gpuOff = renderWith("off", 64, SONY2FUJI_GPU_AUTO);
     const auto gpuHigh = renderWith("high", 64, SONY2FUJI_GPU_AUTO);
     assert(edgeContrastMetric(gpuOff.data(), 64, 64, 3) < edgeContrastMetric(gpuHigh.data(), 64, 64, 3));
@@ -460,7 +449,6 @@ void testPostResizeOutputSharpening() {
         assert(edgeContrastMetric(gpuForceOff.data(), 64, 64, 3) < edgeContrastMetric(gpuForceHigh.data(), 64, 64, 3));
     }
 
-    // 3. HDR v9 output sharpening (both renderHDRPairOwned and streamed RenderedRows)
     sony2fuji::HDRImagePair src;
     src.hdr = sony2fuji::ImageData(srcW, srcH);
     src.sdr = sony2fuji::ImageData(srcW, srcH);
@@ -496,7 +484,6 @@ void testPostResizeOutputSharpening() {
     assert(hOff < hLow && hLow < hStd && hStd < hHigh);
     assert(hdrEdgeContrastMetric(hdrOff.hdr) < hdrEdgeContrastMetric(hdrHigh.hdr));
 
-    // Verify HDR C API v9 request routes output_sharpening cleanly
     sony2fuji_session* hdrSession = nullptr;
     assert(sony2fuji_session_create(&hdrSession) == SONY2FUJI_STATUS_OK);
     auto fillV9 = [&](uint32_t sharpLevel) {
@@ -586,7 +573,6 @@ void testPostResizeOutputSharpening() {
     sony2fuji_hdr_release_pair(&cOutHigh);
     sony2fuji_session_destroy(hdrSession);
 
-    // Verify hdr::encodeStream applies output sharpening cleanly and embeds ICC_PROFILE
     auto makeStreamSrc = [&]() {
         sony2fuji::HDRRowSource rowSrc;
         rowSrc.width = srcW;
@@ -614,7 +600,7 @@ void testPostResizeOutputSharpening() {
     std::cout << "PASS testPostResizeOutputSharpening\n";
 }
 
-} // namespace
+}
 
 int main() {
     const auto tempDir = std::filesystem::temp_directory_path() /

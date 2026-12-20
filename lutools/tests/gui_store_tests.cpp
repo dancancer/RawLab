@@ -61,9 +61,8 @@ void testPresetLifecycleAndUnreadablePreservation() {
         return std::string(buf);
     };
 
-    // 1. Create with NFD + preset whitespace name -> NFC + trimmed
-    const std::string decomposedE = "e\xCC\x81"; // e + combining acute
-    const std::string nfcE = "\xC3\xA9";        // é
+    const std::string decomposedE = "e\xCC\x81";
+    const std::string nfcE = "\xC3\xA9";
     const Json createReq = {
         {"data_dir", pathToUtf8(dataDir)},
         {"name", "\u3000  Caf" + decomposedE + " Look \u00A0"},
@@ -85,12 +84,10 @@ void testPresetLifecycleAndUnreadablePreservation() {
     assert(j1.at("id") == "00000000-0000-4000-8000-000000000001");
     assert(j1.at("name") == ("Caf" + nfcE + " Look"));
 
-    // 2. Duplicate without overwrite fails
     const auto rDup = savePresetFromRequestJson(createReq.dump(), opts);
     assert(!rDup.ok);
     assert(rDup.status == GuiStoreStatus::InvalidArgument);
 
-    // 3. Inject an unreadable future entry + retired_id + single leading UTF-8 BOM
     const std::string unreadableRaw = R"({"id":"99999999-9999-4999-8999-999999999999","name":"FuturePreset","future_only":{"nested":[1,2,3],"emoji":"🎨"}})";
     const std::string retiredUuid = "11111111-1111-4111-8111-111111111111";
     const Json currentStore = Json::parse(readRaw(presetsFile));
@@ -100,7 +97,6 @@ void testPresetLifecycleAndUnreadablePreservation() {
         "],\"registry_version\":1,\"retired_ids\":[\"" + retiredUuid + "\"]}";
     writeRaw(presetsFile, withBomAndFuture);
 
-    // 4. Reject collision with unreadable future entry name
     Json futureNameCollision = createReq;
     futureNameCollision["name"] = "FuturePreset";
     futureNameCollision["overwrite"] = true;
@@ -108,7 +104,6 @@ void testPresetLifecycleAndUnreadablePreservation() {
     assert(!rColl.ok);
     assert(rColl.status == GuiStoreStatus::InvalidArgument);
 
-    // 5. Overwrite existing preset with clock rollback -> monotonic updated_at + unreadable verbatim at end
     fakeClock = 1600000000000LL;
     Json updateReq = createReq;
     updateReq["name"] = "Caf" + nfcE + " Look";
@@ -129,7 +124,6 @@ void testPresetLifecycleAndUnreadablePreservation() {
     assert(finalStore.at("retired_ids").size() == 1);
     assert(finalStore.at("retired_ids")[0] == retiredUuid);
 
-    // 6. Reject BOM-only, double-BOM, duplicate keys, float timestamps
     writeRaw(presetsFile, "\xEF\xBB\xBF");
     assert(!savePresetFromRequestJson(createReq.dump(), opts).ok);
 
@@ -147,7 +141,6 @@ void testHdrVersionsAndValidation() {
     TempDirGuard guard("rawlab-gui-store-hdr");
     const auto dataDir = guard.dir / "data";
 
-    // HDR v1 rejects v2 fields (light.curve)
     const Json hdrV1Bad = {
         {"data_dir", pathToUtf8(dataDir)},
         {"name", "HDR v1 bad"},
@@ -160,7 +153,6 @@ void testHdrVersionsAndValidation() {
     };
     assert(!savePresetFromRequestJson(hdrV1Bad.dump()).ok);
 
-    // HDR v8 rejects v9 extensions (luminance in wheel, free endpoints, parametric)
     const Json hdrV8Bad = {
         {"data_dir", pathToUtf8(dataDir)},
         {"name", "HDR v8 bad"},
@@ -172,7 +164,6 @@ void testHdrVersionsAndValidation() {
     };
     assert(!savePresetFromRequestJson(hdrV8Bad.dump()).ok);
 
-    // HDR v9 accepts full extensions + camera_development + hdr.look
     const Json hdrV9Ok = {
         {"data_dir", pathToUtf8(dataDir)},
         {"name", "HDR v9 ok"},
@@ -204,7 +195,6 @@ void testHdrVersionsAndValidation() {
     const auto res = savePresetFromRequestJson(hdrV9Ok.dump());
     assert(res.ok);
 
-    // 端点 x 内移：v9 必须拒绝（已发布客户端读不懂），v10 接受；主曲线与分通道同规则。
     auto freeXMaster = hdrV9Ok;
     freeXMaster["name"] = "HDR free X master";
     freeXMaster["values"]["light.curve"]["points"] = Json::array({{0.15, 0.0}, {0.5, 0.52}, {0.85, 1.0}});
@@ -222,7 +212,6 @@ void testHdrVersionsAndValidation() {
     hdrV11["hdr_processing_version"] = 11;
     assert(!savePresetFromRequestJson(hdrV11.dump()).ok);
 
-    // SDR 预设没有处理版本门槛，端点 x 内移直接接受；越界仍拒绝。
     const Json sdrFreeX = {
         {"data_dir", pathToUtf8(dataDir)},
         {"name", "SDR free X"},
@@ -235,7 +224,6 @@ void testHdrVersionsAndValidation() {
     sdrOutOfRange["values"]["light.curve"]["points"] = Json::array({{-0.05, 0.0}, {1.0, 1.0}});
     assert(!savePresetFromRequestJson(sdrOutOfRange.dump()).ok);
 
-    // recipe_context mismatch rejected
     const Json recipeBad = {
         {"data_dir", pathToUtf8(dataDir)},
         {"name", "Recipe mismatch"},
@@ -271,7 +259,6 @@ void testMacEditSyncCanonicalV2MergeAndMigrations() {
     const std::string photoPathStr = pathToUtf8(photo);
     const std::string siblingPathStr = pathToUtf8(sibling);
 
-    // Pre-populate edits.json with CanonicalV2 record + unknown Tier-1 key + unformatted sibling slice + processingMigrations
     const std::string siblingSlice = std::string(R"({  "state": { "customSiblingKey" : 42, "filmID":"builtin:velvia", "settings":{"exposure":0.200} }, "identity":{"fileNumber":99,"modified":1,"path":)") + Json(siblingPathStr).dump() + R"(,"size":7} })";
     const Json photoInitialRec = {
         {"identity", {{"fileNumber", 123456}, {"modified", 750000000.25}, {"path", photoPathStr}, {"size", 7}}},
@@ -307,7 +294,6 @@ void testMacEditSyncCanonicalV2MergeAndMigrations() {
         Json(siblingPathStr).dump() + ":{\"receipt\":\"sibling-mig\"}}}";
     writeRaw(dataDir / "Edits" / "edits.json", initialRaw);
 
-    // Merge update with same processing_version=2 -> preserves migration, converts CanonicalV2 -> MacLegacyV1
     const Json reqSameVer = {
         {"data_dir", pathToUtf8(dataDir)},
         {"photo_path", photoPathStr},
@@ -344,7 +330,6 @@ void testMacEditSyncCanonicalV2MergeAndMigrations() {
     assert(st1.at("unknownSetting") == "preserve-setting");
     assert(after1.at("records").at(photoPathStr).at("customRecordTag") == "preserve-me");
 
-    // Now bump processing_version to 3 -> clears photo's processingMigrations, keeps sibling's
     const Json reqBump = {
         {"data_dir", pathToUtf8(dataDir)},
         {"photo_path", photoPathStr},
@@ -377,7 +362,6 @@ void testWindowsEditSyncSchemaMergeAndOrdinalIgnoreCase() {
         return id;
     };
 
-    // Sibling slice + existing old-case record + MigrationReceipts + unknown Tier-1 key
     const std::string siblingSlice = R"({"Identity":{"Created":1,"FileID":"1-2-3","Length":10,"Modified":2,"Path":"C:\\Photos\\Sibling.JPG"},"Look":null,"Settings":{"SettingsVersion":2,"Values":[1,0,6500,0,1,0,0,0,1,0]}})";
     const std::string initialEdits =
         "{\"Version\":1,\"CustomRoot\":\"keep\",\"Records\":{\"" +
@@ -430,7 +414,7 @@ void testWindowsEditSyncSchemaMergeAndOrdinalIgnoreCase() {
     assert(root.at("Version") == 1);
     assert(root.at("CustomRoot") == "keep");
     assert(!root.contains("MigrationReceipts"));
-    assert(root.at("Records").size() == 2); // OrdinalIgnoreCase merged, no duplicate!
+    assert(root.at("Records").size() == 2);
     assert(root.at("Records").contains(winSibling));
 
     const Json& rec = root.at("Records").at(winPhotoLower);
@@ -444,22 +428,21 @@ void testWindowsEditSyncSchemaMergeAndOrdinalIgnoreCase() {
     assert(st.at("CameraWhiteBalance") == true);
     assert(st.at("Processing").at("version") == 3);
     assert(st.at("CustomSetting") == "keep-setting");
-    // Values[10] upgraded from SettingsVersion 1 & merged:
-    assert(std::abs(st.at("Values")[0].get<double>() - 1.0) < 1e-6);  // Strength 100 -> 1.0
-    assert(std::abs(st.at("Values")[1].get<double>() - 0.75) < 1e-6); // Exposure updated
-    assert(std::abs(st.at("Values")[4].get<double>() - 1.2) < 1e-6);  // Contrast 20 -> 1.2
-    assert(std::abs(st.at("Values")[5].get<double>() - 0.3) < 1e-6);  // Highlights -30 -> +0.3
-    assert(std::abs(st.at("Values")[6].get<double>() - 0.4) < 1e-6);  // Shadows 40 -> 0.4
-    assert(std::abs(st.at("Values")[7].get<double>() - 0.0) < 1e-6);  // ToneCurve zeroed by custom Curve
-    assert(std::abs(st.at("Values")[8].get<double>() - 1.15) < 1e-6); // Saturation 15 -> 1.15
-    assert(std::abs(st.at("Values")[9].get<double>() - 0.5) < 1e-6);  // Sharpening 50 -> 0.5
+    assert(std::abs(st.at("Values")[0].get<double>() - 1.0) < 1e-6);
+    assert(std::abs(st.at("Values")[1].get<double>() - 0.75) < 1e-6);
+    assert(std::abs(st.at("Values")[4].get<double>() - 1.2) < 1e-6);
+    assert(std::abs(st.at("Values")[5].get<double>() - 0.3) < 1e-6);
+    assert(std::abs(st.at("Values")[6].get<double>() - 0.4) < 1e-6);
+    assert(std::abs(st.at("Values")[7].get<double>() - 0.0) < 1e-6);
+    assert(std::abs(st.at("Values")[8].get<double>() - 1.15) < 1e-6);
+    assert(std::abs(st.at("Values")[9].get<double>() - 0.5) < 1e-6);
 
     assert(st.at("ToneControls").at("BlackPoint") == -12.0);
     assert(st.at("Atmosphere").at("Clarity") == 20.0);
     assert(st.at("Curve").at("mode") == "custom");
     assert(st.at("Curve").at("apply_to_luminosity") == true);
     assert(st.at("ColorGrading").at("Shadows").at("Hue") == 210.0);
-    assert(!st.at("ColorGrading").at("Shadows").contains("Luminance")); // 0 omitted
+    assert(!st.at("ColorGrading").at("Shadows").contains("Luminance"));
     assert(st.at("ColorGrading").at("Highlights").at("Luminance") == 4.0);
     assert(st.at("ColorGrading").at("Blending") == 70.0);
     assert(st.at("Hsl").at("Values").size() == 24);
@@ -480,7 +463,6 @@ void testSymlinkRejections() {
     std::filesystem::create_directories(outside);
     writeRaw(outside / "evil.json", "{}");
 
-    // 1. Symlink presets.json rejected
     std::filesystem::create_symlink(outside / "evil.json", dataDir / "Presets" / "presets.json");
     const Json req = {
         {"data_dir", pathToUtf8(dataDir)},
@@ -491,7 +473,6 @@ void testSymlinkRejections() {
     assert(!r1.ok);
     assert(r1.status == GuiStoreStatus::InvalidArgument);
 
-    // 2. Symlink lock file rejected
     std::filesystem::remove(dataDir / "Presets" / "presets.json");
     std::filesystem::create_symlink(outside / "evil.json", dataDir / "Presets" / ".presets.lock");
     const auto r2 = savePresetFromRequestJson(req.dump());
@@ -537,7 +518,6 @@ void testMacPartialMergeAndZeroResets() {
         "{\"version\":1,\"records\":{" + Json(photoPathStr).dump() + ":" + initialRec.dump() + "}}";
     writeRaw(dataDir / "Edits" / "edits.json", initialRaw);
 
-    // 1. Single-subfield partial merge preserves untouched subfields & chromaNoiseReduction
     const Json partialReq = {
         {"data_dir", pathToUtf8(dataDir)},
         {"photo_path", photoPathStr},
@@ -555,7 +535,6 @@ void testMacPartialMergeAndZeroResets() {
     assert(st1.at("atmosphere").at("clarity") == 12.0);
     assert(st1.at("atmosphere").at("dehaze") == -10.0);
 
-    // 2. Explicit zero resets erase chromaNoiseReduction and zero targeted subfields only
     const Json zeroPartialReq = {
         {"data_dir", pathToUtf8(dataDir)},
         {"photo_path", photoPathStr},
@@ -573,7 +552,6 @@ void testMacPartialMergeAndZeroResets() {
     assert(st2.at("atmosphere").at("clarity") == 0.0);
     assert(st2.at("atmosphere").at("dehaze") == -10.0);
 
-    // 3. Zeroing remaining subfields erases toneControls and atmosphere objects entirely
     const Json zeroAllReq = {
         {"data_dir", pathToUtf8(dataDir)},
         {"photo_path", photoPathStr},
@@ -594,7 +572,6 @@ void testOverflowVersionAndNormalizedUnreadablePresetCollision() {
     const auto photo = guard.dir / "IMG_0004.ARW";
     writeRaw(photo, "RAWDATA");
 
-    // 1. Overflowing registry_version returns OutputIoError (6), not InvalidArgument (2)
     writeRaw(dataDir / "Presets" / "presets.json",
         R"({"registry_version":999999999999999999999999999,"presets":[]})");
     const Json presetReq = {
@@ -606,7 +583,6 @@ void testOverflowVersionAndNormalizedUnreadablePresetCollision() {
     assert(!pr.ok);
     assert(pr.status == GuiStoreStatus::OutputIoError);
 
-    // 2. Overflowing Mac & Windows edits.json version returns OutputIoError (6)
     GuiStoreOptions macOpts;
     macOpts.targetPlatform = GuiStorePlatform::MacOS;
     macOpts.readIdentity = [&](const std::string& path, GuiStorePlatform) {
@@ -636,7 +612,6 @@ void testOverflowVersionAndNormalizedUnreadablePresetCollision() {
     assert(!wr.ok);
     assert(wr.status == GuiStoreStatus::OutputIoError);
 
-    // 3. Unreadable preset name collision normalizes NFD/NFC & whitespace
     writeRaw(dataDir / "Presets" / "presets.json",
         "{\"registry_version\":1,\"presets\":[{\"name\":\"Cafe\\u0301\",\"future\":true},{\"name\":\"  SpacedName  \",\"future\":true}]}");
     const Json nfcReq = {
@@ -714,7 +689,6 @@ void testV014MacAndWindowsRoundTripExplicitResetsAndOrthogonalPreservation() {
         }},
     };
 
-    // 1. Validate unknown-key rejection inside v0.14.0 adjustment sub-objects
     GuiStoreOptions macOpts;
     macOpts.targetPlatform = GuiStorePlatform::MacOS;
     macOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
@@ -734,7 +708,6 @@ void testV014MacAndWindowsRoundTripExplicitResetsAndOrthogonalPreservation() {
     const auto badSwatchRes = syncPhotoEditFromRequestJson(badSwatchKeyReq.dump(), macOpts);
     assert(!badSwatchRes.ok && badSwatchRes.status == GuiStoreStatus::InvalidArgument);
 
-    // 2. Mac create -> orthogonal + future + sibling injection -> partial texture reset -> null/default erasures
     const Json macCreateReq = {
         {"data_dir", pathToUtf8(macDir)},
         {"photo_path", photoPathStr},
@@ -762,7 +735,6 @@ void testV014MacAndWindowsRoundTripExplicitResetsAndOrthogonalPreservation() {
     assert(mSt.at("aiDenoiseEnabled") == true);
     assert(mSt.at("aiDenoiseBlend") == 65.0);
 
-    // Inject orthogonal fields & future unknown keys (non-settingsVersion-2 modern record preserves lutID too)
     mSt["hdr"] = {{"mode", "hdr"}, {"peakLimit", 3.0}};
     mSt["hdrCameraAI"] = false;
     mSt["proRAWDecodeVersion"] = 2;
@@ -773,7 +745,6 @@ void testV014MacAndWindowsRoundTripExplicitResetsAndOrthogonalPreservation() {
         macDoc.at("records").at(photoPathStr).dump() + ",\"/Sibling.ARW\":" + macSiblingSlice + "}}";
     writeRaw(macDir / "Edits" / "edits.json", macSeeded);
 
-    // Partial update modifies texture while keeping clarity=15, then resets texture & v0.14.0 blocks via null/defaults
     const Json macTextureOnly = {
         {"data_dir", pathToUtf8(macDir)},
         {"photo_path", photoPathStr},
@@ -818,7 +789,6 @@ void testV014MacAndWindowsRoundTripExplicitResetsAndOrthogonalPreservation() {
     assert(mStEnd.at("proRAWDecodeVersion") == 2);
     assert(mStEnd.at("futureExtension").at("k") == "keep");
 
-    // 3. Windows NEW record creation includes GrainToneCurve, GrainFormatPreset, Defringe*, and resets erase cleanly
     GuiStoreOptions winOpts;
     winOpts.targetPlatform = GuiStorePlatform::Windows;
     winOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
@@ -929,10 +899,8 @@ void testAnalogPresetValidationAndDesktopEditSync() {
         {"acutance", {{"enabled", true}, {"amount", 0.4}, {"radius", 1.5}, {"ringing", 0.2}}},
     };
 
-    // 1. Preset save accepts valid active Analog objects and explicit nulls
     GuiStoreOptions macOpts;
     macOpts.targetPlatform = GuiStorePlatform::MacOS;
-    // Windows 宿主上没有 macOS 文件身份，同块里其他用例都注入了读取函数。
     macOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
         GuiStoreFileIdentity id;
         id.path = p;
@@ -955,7 +923,6 @@ void testAnalogPresetValidationAndDesktopEditSync() {
     };
     assert(savePresetFromRequestJson(nullPreset.dump(), macOpts).ok);
 
-    // 2. Preset save rejects invalid Analog payloads (out-of-range, unknown key, bad enum, bad seed)
     auto expectPresetReject = [&](const Json& values) {
         const Json req = {{"data_dir", pathToUtf8(macDir)}, {"name", "Bad"}, {"values", values}};
         const auto res = savePresetFromRequestJson(req.dump(), macOpts);
@@ -968,7 +935,6 @@ void testAnalogPresetValidationAndDesktopEditSync() {
     expectPresetReject({{"looks.film_emulsion", {{"enabled", true}, {"grain", {{"seed", -1}}}}}});
     expectPresetReject({{"looks.film_emulsion", {{"enabled", true}, {"lab", {{"vibrance", 2.0}}}}}});
 
-    // 3. Desktop macOS & Windows sync_photo_edit round-trip + explicit null reset
     const auto photo = guard.dir / "analog_sample.ARW";
     writeRaw(photo, "rawbytes");
     const Json macSync = {
@@ -983,7 +949,6 @@ void testAnalogPresetValidationAndDesktopEditSync() {
     assert(macRec.at("opticalDiffusion").at("preset") == "Quarter");
     assert(macRec.at("filmEmulsion").at("stock") == "Portra 400");
 
-    // Partial update without touching Analog preserves both blocks
     const Json macTouchExp = {
         {"data_dir", pathToUtf8(macDir)},
         {"photo_path", pathToUtf8(photo)},
@@ -995,7 +960,6 @@ void testAnalogPresetValidationAndDesktopEditSync() {
     assert(macDoc.at("records").begin().value().at("state").at("settings").contains("opticalDiffusion"));
     assert(macDoc.at("records").begin().value().at("state").at("settings").contains("filmEmulsion"));
 
-    // Explicit null clears both blocks
     const Json macClear = {
         {"data_dir", pathToUtf8(macDir)},
         {"photo_path", pathToUtf8(photo)},
@@ -1007,7 +971,6 @@ void testAnalogPresetValidationAndDesktopEditSync() {
     assert(!macDoc.at("records").begin().value().at("state").at("settings").contains("opticalDiffusion"));
     assert(!macDoc.at("records").begin().value().at("state").at("settings").contains("filmEmulsion"));
 
-    // Windows sync round-trip + explicit null clear
     GuiStoreOptions winOpts;
     winOpts.targetPlatform = GuiStorePlatform::Windows;
     winOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
@@ -1063,7 +1026,6 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
         return id;
     };
 
-    // 1. macOS: New v5 master recipe defaults to settingsVersion 5 when omitted
     const Json macCreate = {
         {"data_dir", pathToUtf8(macDir)},
         {"photo_path", photoPathStr},
@@ -1076,7 +1038,6 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
     assert(macDoc.at("records").at(photoPathStr).at("state").at("masterRecipeID") == "hamada_daylight_v2");
     assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 5);
 
-    // 2. macOS: Incremental tweak on same v5 recipe without explicit version preserves 5
     const Json macTweakV5 = {
         {"data_dir", pathToUtf8(macDir)},
         {"photo_path", photoPathStr},
@@ -1089,7 +1050,6 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
     assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 5);
     assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("exposure") == 0.35);
 
-    // 3. macOS: Explicit v4 write succeeds, and same-recipe incremental tweak without explicit version preserves 4
     const Json macExplicitV4 = {
         {"data_dir", pathToUtf8(macDir)},
         {"photo_path", photoPathStr},
@@ -1112,7 +1072,6 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
     macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
     assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 4);
 
-    // 4. macOS: Switching to a different master recipe without explicit version defaults to 5
     const Json macSwitchRecipe = {
         {"data_dir", pathToUtf8(macDir)},
         {"photo_path", photoPathStr},
@@ -1125,7 +1084,6 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
     assert(macDoc.at("records").at(photoPathStr).at("state").at("masterRecipeID") == "cinestill_800t");
     assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 5);
 
-    // 5. Windows: Same defaults, preservation, explicit override, and recipe-switch upgrade
     GuiStoreOptions winOpts;
     winOpts.targetPlatform = GuiStorePlatform::Windows;
     winOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
@@ -1193,9 +1151,8 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
     assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeSettingsVersion") == 5);
 }
 
-} // namespace
+}
 
-// 处理 v4 与 raw_detail：Mac 与 Windows 均支持 v4，关闭时稀疏写入 rawDetail/RawDetail:false，且只对 v4 有效。
 void testProcessingV4AndRawDetailSync() {
     TempDirGuard guard("rawlab-gui-store-v4");
     const auto dataDir = guard.dir / "data";
@@ -1225,7 +1182,6 @@ void testProcessingV4AndRawDetailSync() {
         return Json::parse(readRaw(dataDir / "Edits" / "edits.json")).at("records").at(photoPath).at("state").at("settings");
     };
 
-    // 新记录默认仍是 v3，raw_detail off 需要显式 v4。
     auto r = sync({{"raw_detail", "off"}});
     assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
     assert(!std::filesystem::exists(dataDir / "Edits" / "edits.json"));
@@ -1244,7 +1200,6 @@ void testProcessingV4AndRawDetailSync() {
     assert(st.at("processing").at("version") == 4);
     assert(st.at("rawDetail") == false);
 
-    // 已有 v4 记录：不带版本的增量更新保留 v4 与关闭状态。
     r = sync({{"exposure", 0.3}});
     assert(r.ok);
     st = settings();
@@ -1261,7 +1216,6 @@ void testProcessingV4AndRawDetailSync() {
     assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
     assert(settings().at("rawDetail") == false);
 
-    // 版本切离 v4 时同步恢复默认开启，否则核心会拒绝 v3 + off。
     r = sync({{"processing_version", 3}});
     assert(r.ok);
     st = settings();
@@ -1291,15 +1245,12 @@ void testProcessingV4AndRawDetailSync() {
     assert(r.ok);
     Json wst = winSettings();
     assert(wst.at("Processing").at("version") == 4 && wst.at("RawDetail") == false);
-    // Incremental edit preserves RawDetail:false on v4.
     r = winSync({{"exposure", 0.5}});
     assert(r.ok);
     wst = winSettings();
     assert(wst.at("Processing").at("version") == 4 && wst.at("RawDetail") == false);
-    // Turning raw_detail on erases RawDetail.
     r = winSync({{"raw_detail", "on"}});
     assert(r.ok && !winSettings().contains("RawDetail"));
-    // Turning raw_detail off again, then switching to v3 clears RawDetail; raw_detail:off on v3 is rejected.
     r = winSync({{"raw_detail", "off"}});
     assert(r.ok && winSettings().at("RawDetail") == false);
     r = winSync({{"processing_version", 3}});
@@ -1311,7 +1262,6 @@ void testProcessingV4AndRawDetailSync() {
     r = winSync({{"processing_version", 4}, {"raw_detail", "off"}}, true);
     assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
 
-    // 遗留非 v4 记录里若带有脏 rawDetail/RawDetail:false，升级到 v4 且未显式传 raw_detail 时不得复活为关闭。
     {
         const auto macStaleDir = guard.dir / "mac-stale-v3";
         const auto winStaleDir = guard.dir / "win-stale-v3";
@@ -1437,7 +1387,6 @@ void testWp4InputProfileV4Hygiene() {
         return id;
     };
 
-    // 1. macOS: v4 orthogonal tweak preserves inputProfile; v4 -> v3 clears it.
     {
         const auto macDir = guard.dir / "mac-v4";
         const Json macSeed = {
@@ -1483,7 +1432,6 @@ void testWp4InputProfileV4Hygiene() {
         assert(!st.contains("inputProfile"));
     }
 
-    // 2. macOS: stale dirty inputProfile on v3 record must NOT resurrect on upgrade to v4.
     {
         const auto macStaleDir = guard.dir / "mac-stale-v3";
         const Json macSeed = {
@@ -1515,7 +1463,6 @@ void testWp4InputProfileV4Hygiene() {
         assert(!st.contains("inputProfile"));
     }
 
-    // 3. Windows: v4 orthogonal tweak preserves InputProfile; v4 -> v3 clears it.
     {
         const auto winDir = guard.dir / "win-v4";
         const Json winSeed = {
@@ -1558,7 +1505,6 @@ void testWp4InputProfileV4Hygiene() {
         assert(!st.contains("InputProfile"));
     }
 
-    // 4. Windows: stale dirty InputProfile on v3 record must NOT resurrect on upgrade to v4.
     {
         const auto winStaleDir = guard.dir / "win-stale-v3";
         const Json winSeed = {
@@ -1605,7 +1551,6 @@ void testAgentProvenanceAndPreApplyAutoSnapshot() {
         return id;
     };
 
-    // 1. User seed edit (source_kind='user' -> auto_snapshot default false)
     const Json userReq = {
         {"data_dir", pathToUtf8(macDir)},
         {"photo_path", photoPath},
@@ -1621,7 +1566,6 @@ void testAgentProvenanceAndPreApplyAutoSnapshot() {
     assert(jUser.at("source_kind") == "user");
     assert(jUser.at("auto_snapshot_id").is_null());
 
-    // 2. Window-takeover session: 2 consecutive edits reuse 1 baseline snapshot capturing user exposure 0.3
     std::string firstSnapId;
     for (int i = 1; i <= 2; ++i) {
         const Json agentReq = {
@@ -1643,7 +1587,6 @@ void testAgentProvenanceAndPreApplyAutoSnapshot() {
         else assert(jAgent.at("auto_snapshot_id").get<std::string>() == firstSnapId);
     }
 
-    // 3. Standalone apply (default source_kind='agent_mcp', auto_snapshot=true) adds a 2nd snapshot
     const Json mcpReq = {
         {"data_dir", pathToUtf8(macDir)},
         {"photo_path", photoPath},
@@ -1657,7 +1600,6 @@ void testAgentProvenanceAndPreApplyAutoSnapshot() {
     assert(jMcp.at("auto_snapshot_id").is_string());
     assert(jMcp.at("auto_snapshot_id").get<std::string>() != firstSnapId);
 
-    // 4. Reject invalid source_kind
     const Json badReq = {
         {"data_dir", pathToUtf8(macDir)},
         {"photo_path", photoPath},

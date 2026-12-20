@@ -89,7 +89,6 @@ void sdrNclxColors() {
         cmsDeleteTransform(transform);cmsCloseProfile(profile);cmsCloseProfile(srgb);
     }
 }
-// 主目录、Exif、GPS 各 4096 条；前 whole 个普通条目都声明“值就是整个 EXIF 块”。
 std::vector<uint8_t> amplifiedExif(size_t whole) {
     const size_t directory=2+4096*12+4, size=8+3*directory;
     std::vector<uint8_t> tiff(size,0);
@@ -115,8 +114,6 @@ void pngExport(const std::filesystem::path& root, const sony2fuji::HDRImagePair&
     sony2fuji::HDRSdrExportConfig config; config.outputFormat=sony2fuji::kHdrSdrOutputPng;
     const auto target=root/"metadata-16bit.png";
 #ifndef _WIN32
-    // Newly staged outputs can be write-only under the caller's umask. Encoding
-    // metadata must not depend on reopening the completed PNG for input.
     const mode_t previousMask=::umask(0444);
     try { sony2fuji::hdr::exportSDR(image,config,target.u8string().c_str()); }
     catch (...) { ::umask(previousMask); throw; }
@@ -181,7 +178,6 @@ void metadataCompatibility(const std::filesystem::path& root) {
         put(12, 1, 2); put(18, 0, 4); bytes[18] = 8;
         require(sony2fuji::hdr::exifOrientation(bytes.data(), bytes.size()) == 8, "EXIF BYTE orientation must be honored");
 
-        // 无关缩略图链（ifd.next）、损坏子目录、重复标签与私有标签不得拦截主图。
         put(12, 3, 2); put(18, 0, 4); put(18, 3, 2);
         put(22, 8, 4);
         require(sony2fuji::hdr::exifOrientation(bytes.data(), bytes.size()) == 3, "cyclic next IFD must be ignored without rejecting primary orientation");
@@ -246,10 +242,10 @@ void portableRasterStreamChecks(const std::filesystem::path& root, const char* r
     auto makeExifWithOrientation = [](uint16_t ori) {
         std::vector<uint8_t> tiff(26, 0);
         tiff[0] = 'I'; tiff[1] = 'I'; tiff[2] = 42; tiff[4] = 8;
-        tiff[8] = 1; // 1 entry
-        tiff[10] = 0x12; tiff[11] = 0x01; // Orientation tag 0x0112
-        tiff[12] = 3; // SHORT
-        tiff[14] = 1; // count 1
+        tiff[8] = 1;
+        tiff[10] = 0x12; tiff[11] = 0x01;
+        tiff[12] = 3;
+        tiff[14] = 1;
         tiff[18] = uint8_t(ori & 0xFF); tiff[19] = uint8_t(ori >> 8);
         return tiff;
     };
@@ -278,7 +274,6 @@ void portableRasterStreamChecks(const std::filesystem::path& root, const char* r
                 std::string(label) + ": streamed pixels exceeded tolerance");
     };
 
-    // 1. Asymmetric canvas across ALL 8 EXIF orientations (1..8) + edits + P3/sRGB
     sony2fuji::HDRImagePair base;
     base.hdr = sony2fuji::ImageData(96, 64);
     base.sdr = sony2fuji::ImageData(96, 64);
@@ -369,7 +364,6 @@ void portableRasterStreamChecks(const std::filesystem::path& root, const char* r
         compareOutputs(streamOut, refOut, ("JPEG ori=" + std::to_string(ori)).c_str(), 0, 0.0);
 
         if (ori == 1) {
-            // Contract guards on portable raster stream: SHA mismatch, same-file, Force GPU, cancellation
             auto badCfg = cfg;
             badCfg.source_sha256[0] ^= 0xff;
             const auto guardOut = root / "ori-1-guard.jpg";
@@ -404,7 +398,6 @@ void portableRasterStreamChecks(const std::filesystem::path& root, const char* r
         }
     }
 
-    // 1b. Apple legacy logarithmic HDR JPEG fixture (cross-platform, runs on both macOS and Windows)
     {
         const auto legacyPath = (fs::path(TEST_FIXTURE_DIR) / "hdr/apple-legacy-macos26.jpg").u8string();
         auto lInfo = init<sony2fuji_hdr_source_info_v1>();
@@ -437,7 +430,6 @@ void portableRasterStreamChecks(const std::filesystem::path& root, const char* r
         compareOutputs(streamOut, refOut, "Apple legacy JPEG", 0, 0.0);
     }
 
-    // 2. Real fixture + Apple authored ISO HEIF & Apple JPEG (when available)
     if (realFixture && *realFixture) {
         auto rInfo = init<sony2fuji_hdr_source_info_v1>();
         if (sony2fuji_hdr_probe(realFixture, &rInfo, &diag) == SONY2FUJI_STATUS_OK) {
@@ -525,12 +517,6 @@ void portableRasterStreamChecks(const std::filesystem::path& root, const char* r
     }
 #endif
 
-    // 3. Large 12 MP (4000x3000) portable JPEG:
-    //    Under 960 MiB (admitMemory budget = 624 MiB):
-    //      decodeFile -> decodeJPEG needs 72 B/px = 824 MiB -> REJECTS with OOM!
-    //      export_raster_stream_json needs 42 B/px + 128 MiB = 608.6 MiB -> SUCCEEDS!
-    //    Under 400 MiB (budget = 260 MiB):
-    //      export_raster_stream_json -> H2 OOM with shortfall!
     sony2fuji::HDRImagePair big;
     big.hdr = sony2fuji::ImageData(4000, 3000);
     big.sdr = sony2fuji::ImageData(4000, 3000);
@@ -603,7 +589,6 @@ int main(int argc, const char* argv[]) {
         metadataCompatibility(root);
         sdrNclxColors();
         {
-            // 一条值覆盖整块（例如计数偏大的 MakerNote）仍在预算余量内；恶意放大块保持有界跳过，不爆内存。
             const auto single=amplifiedExif(1);
             require(sony2fuji::hdr::exifOrientation(single.data(),single.size())==1,"a single whole-block EXIF value stays within the budget");
             const auto amplified=amplifiedExif(3*4096);
@@ -622,7 +607,6 @@ int main(int argc, const char* argv[]) {
             synthetic.hdr.at(x,y)={.18f*gain,.4f*gain,.6f*gain};
         }
         pngExport(root,synthetic);
-        // JPEG 的线性化路径仅支持 sRGB TRC；HEIF 的 LCMS 路径仍可处理线性 profile。
         for (const bool linear : {false,true}) {
             auto profile=cmsCreate_sRGBProfile();require(profile!=nullptr,"cannot create ICC fixture");
             if (linear) {
@@ -686,9 +670,6 @@ int main(int argc, const char* argv[]) {
         }
         sony2fuji_hdr_release_pair(&pair);
         {
-            // 真实手机/微信回归锚点：三通道彩色高光（ISO 3 通道 vs XMP 单标量）、EXIF Orientation=0 (LONG)、
-            // ExifVersion(0x9000) 标为无 '\0' 的 ASCII、OffsetTime(0x9010) 缺 '\0'、ExifIFD 重复 0xa001、
-            // 损坏缩略图链 next=1 与双 APP1 Exif 段，导入、解码与保留元数据导出均须通过。
             sony2fuji::HDRImagePair colored;
             colored.hdr=sony2fuji::ImageData(64,32); colored.sdr=sony2fuji::ImageData(64,32);
             for (int y=0;y<32;++y) for (int x=0;x<64;++x) {
@@ -704,18 +685,18 @@ int main(int argc, const char* argv[]) {
             };
             quirkyTiff[0]=quirkyTiff[1]='M'; putBE16(2,42); putBE32(4,8);
             putBE16(8,4);
-            putBE16(10,0x010f); putBE16(12,2); putBE32(14,7); putBE32(18,130); // Make = "Xiaomi\0" at 130
-            putBE16(22,0x0112); putBE16(24,4); putBE32(26,1); putBE32(30,0);   // LONG Orientation = 0
-            putBE16(34,0x8769); putBE16(36,4); putBE32(38,1); putBE32(42,64);  // ExifIFD at 64
-            putBE16(46,0x9999); putBE16(48,0); putBE32(50,0xffffffffu); putBE32(54,0xffffffffu); // private junk
-            putBE32(58,1); // dangling IFD1 next
+            putBE16(10,0x010f); putBE16(12,2); putBE32(14,7); putBE32(18,130);
+            putBE16(22,0x0112); putBE16(24,4); putBE32(26,1); putBE32(30,0);
+            putBE16(34,0x8769); putBE16(36,4); putBE32(38,1); putBE32(42,64);
+            putBE16(46,0x9999); putBE16(48,0); putBE32(50,0xffffffffu); putBE32(54,0xffffffffu);
+            putBE32(58,1);
             putBE16(64,4);
             putBE16(66,0x9000); putBE16(68,2); putBE32(70,4);
-            quirkyTiff[74]='0'; quirkyTiff[75]='2'; quirkyTiff[76]='3'; quirkyTiff[77]='0'; // ASCII "0230" without NUL
-            putBE16(78,0x9010); putBE16(80,2); putBE32(82,6); putBE32(86,140); // ASCII "+08:00" without NUL at 140
+            quirkyTiff[74]='0'; quirkyTiff[75]='2'; quirkyTiff[76]='3'; quirkyTiff[77]='0';
+            putBE16(78,0x9010); putBE16(80,2); putBE32(82,6); putBE32(86,140);
             putBE16(90,0xa001); putBE16(92,3); putBE32(94,1); putBE16(98,65535);
-            putBE16(102,0xa001); putBE16(104,3); putBE32(106,1); putBE16(110,65535); // duplicate 0xa001
-            putBE32(114,1); // dangling ExifIFD next
+            putBE16(102,0xa001); putBE16(104,3); putBE32(106,1); putBE16(110,65535);
+            putBE32(114,1);
             std::memcpy(quirkyTiff.data()+130,"Xiaomi",7);
             std::memcpy(quirkyTiff.data()+140,"+08:00",6);
 
@@ -765,8 +746,6 @@ int main(int argc, const char* argv[]) {
                 "quirky phone SDR export with metadata failed");
             sony2fuji_hdr_release_pair(&phonePair);
 
-            // Privacy regression: HDR JPEG & SDR v2 config strip GPS + serial/owner by default,
-            // and retain independently when SONY2FUJI_HDR_METADATA_INCLUDE_LOCATION / INCLUDE_SERIAL_NUMBERS are set.
             std::vector<uint8_t> privTiff(260, 0);
             privTiff[0]=privTiff[1]='M';
             auto pBE16=[&](size_t at,uint16_t v){ privTiff[at]=uint8_t(v>>8); privTiff[at+1]=uint8_t(v); };
@@ -775,17 +754,17 @@ int main(int argc, const char* argv[]) {
                 privTiff[at+2]=uint8_t(v>>8); privTiff[at+3]=uint8_t(v);
             };
             pBE16(2,42); pBE32(4,8);
-            pBE16(8,3); // Make, ExifIFD, GPSIFD
+            pBE16(8,3);
             pBE16(10,0x010f); pBE16(12,2); pBE32(14,5); pBE32(18,190);
             pBE16(22,0x8769); pBE16(24,4); pBE32(26,1); pBE32(30,60);
             pBE16(34,0x8825); pBE16(36,4); pBE32(38,1); pBE32(42,130);
             pBE32(46,0);
-            pBE16(60,3); // ExifIFD: Owner, BodySN, LensSN
+            pBE16(60,3);
             pBE16(62,0xa430); pBE16(64,2); pBE32(66,10); pBE32(70,196);
             pBE16(74,0xa431); pBE16(76,2); pBE32(78,10); pBE32(82,208);
             pBE16(86,0xa435); pBE16(88,2); pBE32(90,10); pBE32(94,220);
             pBE32(98,0);
-            pBE16(130,2); // GPSIFD: GPSLatitudeRef='N', GPSLatitude=12/1
+            pBE16(130,2);
             pBE16(132,0x0001); pBE16(134,2); pBE32(136,2); privTiff[140]='N'; privTiff[141]=0;
             pBE16(144,0x0002); pBE16(146,5); pBE32(148,3); pBE32(152,232);
             pBE32(156,0);
@@ -811,7 +790,6 @@ int main(int argc, const char* argv[]) {
                 return std::search(hay.begin(), hay.end(), needle.begin(), needle.end()) != hay.end();
             };
             const auto hasGpsMarker = [](const std::vector<uint8_t>& exif) {
-                // GPSIFD pointer tag 0x8825 in BE/LE within sanitized TIFF EXIF
                 for (size_t i = 0; i + 1 < exif.size(); ++i) {
                     if ((exif[i] == 0x88 && exif[i + 1] == 0x25) || (exif[i] == 0x25 && exif[i + 1] == 0x88)) return true;
                 }
@@ -917,7 +895,6 @@ int main(int argc, const char* argv[]) {
         require(sony2fuji::inspectSdrJpegMpf(strippedBase)==0,
             "single-stream JPEG with stripped MPF tail must be accepted by SDR MPF validator");
         {
-            // 微信等应用重编码压缩后只剩单流主图，但主图 APP1 XMP 仍保留 hdrgm:Version 与 GContainer GainMap 目录。
             auto plainBytes=sony2fuji::hdr::encodeSDRJPEG(synthetic.sdr,95);
             const std::string wechatXmp=std::string("http://ns.adobe.com/xap/1.0/\0",29)+
                 "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
@@ -937,7 +914,6 @@ int main(int argc, const char* argv[]) {
                 diagnostic.reason==SONY2FUJI_HDR_REASON_NOT_HDR,
                 "WeChat-compressed single-stream JPEG with orphan hdrgm XMP must classify as NOT_HDR");
 
-            // 若主图 EOI 后确实紧跟被截断的副图 JPEG 码流（0xFF 0xD8...），仍须报告辅助图损坏而非静默降级。
             auto truncatedAux=plainBytes;
             const uint8_t partialSecondJpeg[]={0xff,0xd8,0xff,0xe0,0x00,0x10,'J','F','I','F',0x00};
             truncatedAux.insert(truncatedAux.end(),std::begin(partialSecondJpeg),std::end(partialSecondJpeg));
@@ -981,7 +957,6 @@ int main(int argc, const char* argv[]) {
                     lastNeeded == 0 && lastAvailable == 0,
                 "portable memory shortfall getter returns 0 when no shortfall was recorded");
 
-            // Direct C FFI boundary() shortfall recording and reset verification on portable adapter.
             sony2fuji_session* boundarySession = nullptr;
             require(sony2fuji_session_create(&boundarySession) == SONY2FUJI_STATUS_OK,
                 "portable boundary shortfall test session creation failed");
@@ -1074,12 +1049,11 @@ int main(int argc, const char* argv[]) {
                     lastNeeded == 0 && lastAvailable == 0,
                 "portable FFI boundary must reset shortfall on subsequent non-OOM call");
 
-            // #933 G7: portable admitMemory honors explicit Android memory hints (lowMemory, tight headroom, clear).
             struct HintReset { ~HintReset() { sony2fuji::clearAndroidMemoryHint(); } } hintReset;
             sony2fuji::AndroidMemoryHint tightHint;
             tightHint.valid = true;
             tightHint.availMemBytes = 220ull << 20;
-            tightHint.thresholdBytes = 200ull << 20; // 20 MiB headroom -> *0.65 = 13 MiB budget
+            tightHint.thresholdBytes = 200ull << 20;
             tightHint.totalMemBytes = 4ull << 30;
             tightHint.lowMemory = false;
             tightHint.trimLevel = 0;
@@ -1103,8 +1077,7 @@ int main(int argc, const char* argv[]) {
             require(lowRejected, "portable admitMemory must reject with 0 available when Android lowMemory=true");
             sony2fuji::clearAndroidMemoryHint();
 
-            // Pending trim level before any full hint must also tighten portable admitMemory.
-            sony2fuji::setAndroidMemoryTrimLevel(80); // TRIM_MEMORY_COMPLETE -> 0 headroom
+            sony2fuji::setAndroidMemoryTrimLevel(80);
             bool pendingTrimRejected = false;
             try {
                 sony2fuji::hdr::admitMemory(1ull << 20);

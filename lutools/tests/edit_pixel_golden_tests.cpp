@@ -160,7 +160,6 @@ sony2fuji::EditRecipe parseAndResolveRecipe(
     requirePass(sony2fuji::parseEditRecipe(doc, recipe, error),
         caseEntry.at("name").get<std::string>() + " parseEditRecipe (" + error + ")");
 
-    // Verify serialization round-trip preserves recipe semantics.
     const std::string normalized = sony2fuji::serializeEditRecipe(recipe);
     sony2fuji::EditRecipe roundTripped;
     std::string rtError;
@@ -409,8 +408,6 @@ int runCpuTests(const std::filesystem::path& fixtureDir) {
         checkPass(m1.fnv1a64 == m2.fnv1a64 && run1.rgb == run2.rgb,
             name + " CPU run-to-run bit-exact reproducibility (" + m1.fnv1a64 + ")");
 
-        // Keep one-for-one parity between production sony2fuji_apply_params and frozen legacy setters
-        // so both the canonical JSON apply path and the W2-2 compatibility wrappers stay guarded.
         RenderedImage legacyRun;
         requirePass(executeRecipeRenderLegacySetters(recipe, lensDb, SONY2FUJI_GPU_OFF, legacyRun) == SONY2FUJI_STATUS_OK,
             name + " CPU legacy setter parity render succeeds");
@@ -425,9 +422,6 @@ int runCpuTests(const std::filesystem::path& fixtureDir) {
                 name + " applied matched Lensfun profile");
         }
 
-        // On CPU-only recipes, verify GPU_AUTO falls back to identical CPU pixels
-        // and GPU_FORCE explicitly rejects instead of silently succeeding on CPU.
-        // Metal Wave 3A, D3D11 Wave 3B, and GLES Wave 3C support non-ROI geometry on GPU.
         if (!hasBackend(entry.at("backends"), "metal")) {
 #if defined(SONY2FUJI_ENABLE_METAL) || defined(SONY2FUJI_ENABLE_D3D11) || defined(SONY2FUJI_ENABLE_GLES)
             const auto& g = recipe.geometry;
@@ -562,7 +556,6 @@ int runMetalTests(const std::filesystem::path& fixtureDir) {
 
         verifyAgainstGolden(name + " [Metal]", m1, entry.at("metal"), 0.05, 0.35, 2);
 
-        // Also verify full-image per-pixel parity against live CPU render within color-contract <= 2 DN.
         requirePass(executeRecipeRender(recipe, lensDb, SONY2FUJI_GPU_OFF, cpuRef) == SONY2FUJI_STATUS_OK,
             name + " [Metal->CPU parity] CPU reference succeeds");
         requirePass(cpuRef.rgb.size() == metal1.rgb.size(), name + " [Metal->CPU parity] buffer size matches");
@@ -579,7 +572,7 @@ int runMetalTests(const std::filesystem::path& fixtureDir) {
 #endif
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     try {

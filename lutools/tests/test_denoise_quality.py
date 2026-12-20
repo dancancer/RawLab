@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Behavior checks for the external-asset denoise quality runner."""
 
 import argparse
 import hashlib
@@ -694,7 +693,6 @@ class NativeRunnerTests(unittest.TestCase):
                     path = root / f"{key}.dng"
                     fixture.write_dng(path, data(shift), 1)
                     case[key].update(path=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
-                # The fixture's TIFF orientation 6 rotates raw rows into displayed columns.
                 case["reference"]["registration"].update(
                     input_to_reference_affine=[[1, 0, offset], [0, 1, 0]], reference_to_input_gain=1)
                 if full_region:

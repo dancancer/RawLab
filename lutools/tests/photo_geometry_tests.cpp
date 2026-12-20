@@ -142,8 +142,6 @@ void angleTests() {
             "Straighten must produce a smaller valid canvas");
         const double radians = double(angle) * 3.14159265358979323846 / 180;
         const double cosine = std::cos(radians), sine = std::sin(radians);
-        // G/B store affine x/y coordinates; bilinear interpolation must retain
-        // the inverse-rotated coordinate exactly within float rounding.
         for (int y = 0; y < image.height; ++y) for (int x = 0; x < image.width; ++x) {
             const double dx = x - (image.width - 1) * .5;
             const double dy = y - (image.height - 1) * .5;
@@ -176,8 +174,6 @@ void angleTests() {
         oriented = flip(oriented, horizontal, vertical);
         require(applyGeometry(combined, options) == ErrorCode::Success, "Combined geometry must succeed");
         options.quarter_turns = 0; options.flip_horizontal = options.flip_vertical = false;
-        // Reversing the interpolation direction changes float rounding, but
-        // must not change the mapped coordinates or resample the image twice.
         require(applyGeometry(oriented, options) == ErrorCode::Success && near(combined, oriented),
             "Composed inverse must match lossless orientation followed by a single straighten");
     }
@@ -233,18 +229,15 @@ void invalidTests() {
 }
 
 void largeParallelAndRoiTests() {
-    // >= 65536 pixels exercises parallelRowRanges in copyInteger, resample, applyGeometryTo, and applyGeometryROI.
     constexpr int W = 320, H = 256;
     const auto source = grid(W, H);
 
-    // 1. Identity copy via applyGeometryTo
     {
         ImageData dst;
         require(applyGeometryTo(source, dst, GeometryOptions{}) == ErrorCode::Success && same(dst, source),
             "applyGeometryTo identity must copy exact pixels");
     }
 
-    // 2. All 4 quarter turns x flips x crop on >65536 image via applyGeometryTo vs applyGeometry
     for (int turns : {0, 1, 2, 3}) {
         for (bool fh : {false, true}) {
             GeometryOptions opts;
@@ -266,7 +259,6 @@ void largeParallelAndRoiTests() {
         }
     }
 
-    // 3. Large straighten + perspective (resample parallelRowRanges)
     {
         GeometryOptions opts;
         opts.quarter_turns = 1;
@@ -281,7 +273,6 @@ void largeParallelAndRoiTests() {
             "Large parallel resample must succeed and match between applyGeometryTo and applyGeometry");
     }
 
-    // 4. applyGeometryROI at >65536 pixels (inactive 1:1, inactive scaled, active 1:1, active scaled)
     {
         const RoiSubRect fullRect{0, 0, W, H};
         OutputRoiPlan plan1to1{W, H, 0, 0, W, H, W, H};
@@ -313,7 +304,7 @@ void largeParallelAndRoiTests() {
     }
 }
 
-} // namespace
+}
 
 int main() {
     try {

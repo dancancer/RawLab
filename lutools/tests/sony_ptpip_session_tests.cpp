@@ -97,7 +97,7 @@ std::vector<uint8_t> makeDataResponse(uint32_t tid, const std::vector<uint8_t>& 
 std::vector<uint8_t> buildMobileDeviceInfo() {
     std::vector<uint8_t> d;
     appendU16(d, 100);
-    appendU32(d, 17); // Sony
+    appendU32(d, 17);
     appendU16(d, 100);
     appendPtpString(d, "Sony");
     appendU16(d, 0);
@@ -128,29 +128,28 @@ std::vector<uint8_t> buildRemoteDescriptorPayload() {
 
 std::vector<uint8_t> buildMobilePagePayload(uint32_t contentId, const std::string& filename, uint64_t fileSize, uint64_t createdMs) {
     std::vector<uint8_t> d(144, 0);
-    appendU32(d, 1u); // entry_count = 1 (<100 => single page)
-    appendU32(d, 0u); // ignored
+    appendU32(d, 1u);
+    appendU32(d, 0u);
     appendU32(d, contentId);
     for (int i = 0; i < 20; ++i) d.push_back(0);
     appendU64(d, createdMs);
     for (int i = 0; i < 36; ++i) d.push_back(0);
-    appendU32(d, 0u); // marks
-    appendU32(d, 1u); // files = 1
-    appendU32(d, 1u); // file id
+    appendU32(d, 0u);
+    appendU32(d, 1u);
+    appendU32(d, 1u);
     std::string fullPath = "100MSDCF/" + filename;
     appendU32(d, static_cast<uint32_t>(fullPath.size() + 1u));
     d.insert(d.end(), fullPath.begin(), fullPath.end());
     d.push_back(0);
-    appendU32(d, 0u); // ignored
+    appendU32(d, 0u);
     appendU64(d, fileSize);
     for (int i = 0; i < 32; ++i) d.push_back(0);
-    appendU32(d, 0u); // extra = 0
-    appendU32(d, 0u); // video = 0
-    appendU32(d, 0u); // audio = 0
+    appendU32(d, 0u);
+    appendU32(d, 0u);
+    appendU32(d, 0u);
     return d;
 }
 
-// In-memory mock camera PTP/IP channel pair (cmd + evt)
 struct MockCameraState {
     uint32_t connectionNumber = 77;
     bool slot1FirstProbeFails = true;
@@ -159,7 +158,6 @@ struct MockCameraState {
 
     MockCameraState() {
         sampleFileBytes.resize(256, 0xAB);
-        // Valid JPEG SOI header
         sampleFileBytes[0] = 0xFF;
         sampleFileBytes[1] = 0xD8;
         sampleFileBytes[2] = 0xFF;
@@ -168,18 +166,18 @@ struct MockCameraState {
     std::vector<uint8_t> respondCmdPacket(const std::vector<uint8_t>& pkt) {
         assert(pkt.size() >= 8);
         uint32_t type = readU32(pkt.data() + 4);
-        if (type == 1u) { // InitCmd -> InitCmdAck
+        if (type == 1u) {
             std::vector<uint8_t> ack;
             appendU32(ack, connectionNumber);
             for (int i = 0; i < 16; ++i) ack.push_back(static_cast<uint8_t>(i));
-            appendU16(ack, 0); // empty name NUL
+            appendU16(ack, 0);
             appendU32(ack, 0x10000u);
             return makePtpipPacket(2u, ack);
         }
-        if (type == 13u) { // ProbeReq -> ProbeResp
+        if (type == 13u) {
             return makePtpipPacket(14u, {});
         }
-        assert(type == 6u); // OperationRequest
+        assert(type == 6u);
         uint16_t opCode = readU16(pkt.data() + 12);
         uint32_t tid = readU32(pkt.data() + 14);
         uint32_t param0 = pkt.size() >= 22 ? readU32(pkt.data() + 18) : 0;
@@ -203,14 +201,12 @@ struct MockCameraState {
             if (param0 == 1u) {
                 ++slot1ProbeCount;
                 if (slot1FirstProbeFails && slot1ProbeCount == 1) {
-                    // Force remote-init retry on 0x2005
                     return makeDataResponse(tid, {}, 0x2005u);
                 }
                 std::vector<uint8_t> cnt;
                 appendU32(cnt, 1u);
                 return makeDataResponse(tid, cnt);
             }
-            // Slot 2 empty
             return makeDataResponse(tid, {}, 0x201du);
         }
         if (opCode == 0x923cu) {
@@ -276,7 +272,7 @@ public:
             uint32_t totalLen = readU32(inBuf_.data());
             if (inBuf_.size() >= totalLen) {
                 inBuf_.erase(inBuf_.begin(), inBuf_.begin() + totalLen);
-                auto ack = makePtpipPacket(4u, {}); // InitEvtAck
+                auto ack = makePtpipPacket(4u, {});
                 for (uint8_t b : ack) outQueue_.push_back(b);
             }
         }
@@ -371,9 +367,8 @@ void testCppSessionAndMockChannel() {
     assert(runPtpipWorkflow(machine, cmdCh, &evtCh, openEvt, clockFn, sleepFn));
     assert(machine.contentsFamily() == ContentsFamily::Mobile);
     assert(machine.deviceInfo().model == "ILCE-7M5");
-    assert(machine.transactionId() == 0); // reset on 0x1002
+    assert(machine.transactionId() == 0);
 
-    // List assets triggers 0x2005 remote-init retry on first 0x923b probe, then succeeds
     assert(machine.beginListAssets());
     if (!runPtpipWorkflow(machine, cmdCh, &evtCh, openEvt, clockFn, sleepFn)) {
         std::cerr << "beginListAssets failed: " << machine.lastError()
@@ -385,13 +380,11 @@ void testCppSessionAndMockChannel() {
     assert(machine.listedAssets().size() == 1);
     assert(machine.listedAssets()[0].snapshot.name == "DSC00001.JPG");
 
-    // Download original
     const auto& asset = machine.listedAssets()[0].snapshot;
     assert(machine.beginDownload(asset.content, asset.file, asset.slot, asset.size));
     assert(runPtpipWorkflow(machine, cmdCh, &evtCh, openEvt, clockFn, sleepFn));
     assert(machine.resultData() == state.sampleFileBytes);
 
-    // KeepAlive + Finish
     assert(machine.beginKeepAlive());
     assert(runPtpipWorkflow(machine, cmdCh, &evtCh, openEvt, clockFn, sleepFn));
     assert(machine.beginFinish());
@@ -445,7 +438,6 @@ void testSansIoCAbiWorkflow() {
 void testSshAndIncrementalImport() {
     using namespace sony2fuji::sony;
 
-    // 1. OpenSSH public key SHA-256 fingerprint + normalize + constant-time verify
     const char* pubKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl camera@sony";
     sony2fuji_blob fpJson{};
     assert(sony2fuji_sony_ssh_parse_public_key_fingerprint(pubKey, &fpJson) == SONY2FUJI_STATUS_OK);
@@ -464,7 +456,6 @@ void testSshAndIncrementalImport() {
     sony2fuji_release_blob(&fpJson);
     sony2fuji_release_blob(&normBlob);
 
-    // 2. IPv4 allowlist
     assert(sony2fuji_sony_ssh_is_permitted_host_ipv4("10.0.0.5", 0) == 1);
     assert(sony2fuji_sony_ssh_is_permitted_host_ipv4("172.16.4.1", 0) == 1);
     assert(sony2fuji_sony_ssh_is_permitted_host_ipv4("172.32.0.1", 0) == 0);
@@ -474,7 +465,6 @@ void testSshAndIncrementalImport() {
     assert(sony2fuji_sony_ssh_is_permitted_host_ipv4("127.0.0.1", 1) == 1);
     assert(sony2fuji_sony_ssh_is_permitted_host_ipv4("8.8.8.8", 1) == 0);
 
-    // 3. Capture date parsing (mobile ms vs PTP legacy UTC) + 3x64KiB sample offsets
     int64_t ms = 0;
     int32_t valid = 0;
     assert(sony2fuji_sony_import_parse_capture_date_ms(0, 0, "1700000000000", &ms, &valid) == SONY2FUJI_STATUS_OK);
@@ -489,7 +479,6 @@ void testSshAndIncrementalImport() {
     assert(sony2fuji_sony_import_sample_offsets(1000000ULL, offsets, &eligible) == SONY2FUJI_STATUS_OK);
     assert(eligible == 1 && offsets[0] == 0 && offsets[1] == (1000000ULL - kSampleSegmentBytes) / 2 && offsets[2] == 1000000ULL - kSampleSegmentBytes);
 
-    // 4. Incremental scan + cross-session bindTransferJobToListing via C ABI
     Json scanReq = {
         {"assets", {
             {{"owner", "cam-1"}, {"snapshot", {
@@ -512,7 +501,6 @@ void testSshAndIncrementalImport() {
     assert(scanRes.at("assets").size() == 1);
     assert(scanRes.at("assets")[0].at("snapshot").at("name") == "DSC00002.ARW");
 
-    // Cross-owner rebind with sourceDigest succeeds via withoutLocator()
     Json bindReq = {
         {"original_listing_owner", "cam-old"},
         {"items", {{
@@ -560,7 +548,7 @@ std::vector<uint8_t> makeZeroByteDataResponse(uint32_t tid, uint16_t respCode = 
 std::vector<uint8_t> buildLegacyDeviceInfo() {
     std::vector<uint8_t> d;
     appendU16(d, 100);
-    appendU32(d, 17); // Sony
+    appendU32(d, 17);
     appendU16(d, 100);
     appendPtpString(d, "Sony");
     appendU16(d, 0);
@@ -584,26 +572,26 @@ std::vector<uint8_t> buildFullMobilePageWithRepeatedAsset(
     uint64_t fileSize,
     uint64_t createdMs) {
     std::vector<uint8_t> d(144, 0);
-    appendU32(d, 100u); // entry_count == 100 => triggers pagination
+    appendU32(d, 100u);
     std::string fullPath = "100MSDCF/" + filename;
     for (uint32_t i = 0; i < 100u; ++i) {
-        appendU32(d, 0u); // ignored
+        appendU32(d, 0u);
         appendU32(d, contentId);
         for (int k = 0; k < 20; ++k) d.push_back(0);
         appendU64(d, createdMs);
         for (int k = 0; k < 36; ++k) d.push_back(0);
-        appendU32(d, 0u); // marks
-        appendU32(d, 1u); // files = 1 (all identical => deduplicated to 1 unique asset)
-        appendU32(d, 1u); // file id
+        appendU32(d, 0u);
+        appendU32(d, 1u);
+        appendU32(d, 1u);
         appendU32(d, static_cast<uint32_t>(fullPath.size() + 1u));
         d.insert(d.end(), fullPath.begin(), fullPath.end());
         d.push_back(0);
-        appendU32(d, 0u); // ignored
+        appendU32(d, 0u);
         appendU64(d, fileSize);
         for (int k = 0; k < 32; ++k) d.push_back(0);
-        appendU32(d, 0u); // extra = 0
-        appendU32(d, 0u); // video = 0
-        appendU32(d, 0u); // audio = 0
+        appendU32(d, 0u);
+        appendU32(d, 0u);
+        appendU32(d, 0u);
     }
     return d;
 }
@@ -611,7 +599,6 @@ std::vector<uint8_t> buildFullMobilePageWithRepeatedAsset(
 void testDownloadSizeValidationAndPageLimit() {
     using namespace sony2fuji::sony;
 
-    // 1. Mobile 0x923d: 0-byte chunk response -> immediate Phase::Error (no infinite loop)
     {
         struct ZeroChunkMock final : public IByteChannel {
             MockCameraState base;
@@ -669,7 +656,6 @@ void testDownloadSizeValidationAndPageLimit() {
         assert(!machine.lastError().empty());
     }
 
-    // 2. Mobile 0x923d: short chunk response (100 of 256 bytes) -> immediate Phase::Error (no loop)
     {
         struct ShortChunkMock final : public IByteChannel {
             MockCameraState base;
@@ -727,7 +713,6 @@ void testDownloadSizeValidationAndPageLimit() {
         assert(!machine.lastError().empty());
     }
 
-    // 3. Legacy 0x1009: truncated response (128 of 256 bytes) & 0-byte response -> immediate Phase::Error
     for (size_t legacyRespLen : {size_t(128), size_t(0)}) {
         struct LegacyTruncMock final : public IByteChannel {
             size_t respLen;
@@ -804,7 +789,6 @@ void testDownloadSizeValidationAndPageLimit() {
         assert(machine.lastError() == "Original size mismatch");
     }
 
-    // 4. kMaximumMobilePages (>1000 pages) isolated from kMaximumListedAssets (10000)
     {
         struct PagingCapMock final : public IByteChannel {
             MockCameraState base;
@@ -868,7 +852,7 @@ void testDownloadSizeValidationAndPageLimit() {
     std::cout << "  [OK] 0x923d / 0x1009 download size validation & kMaximumMobilePages cap\n";
 }
 
-} // namespace
+}
 
 int main() {
     std::cout << "[Sony PTP/IP Session & Import Tests]\n";

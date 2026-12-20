@@ -378,7 +378,6 @@ std::vector<uint8_t> buildSyntheticDng(uint16_t width, uint16_t height, uint16_t
     const bool hasColorTags = samplesPerPixel == 3u;
     const bool hasSampleFormat = sampleFormat != 1u;
 
-    // Reserve entries to compute exact IFD size
     std::vector<IfdEntry> entries;
     entries.reserve(24);
     const uint32_t ifdOffset = 8u;
@@ -419,7 +418,6 @@ std::vector<uint8_t> buildSyntheticDng(uint16_t width, uint16_t height, uint16_t
     uint32_t asShotNeutralOffset = 0u;
     if (hasColorTags) {
         colorMatrixOffset = pushExtraAlign4();
-        // Identity XYZ->Cam 3x3 (SRATIONAL pairs: num, den)
         const int32_t cm[9] = {10000, 0, 0, 0, 10000, 0, 0, 0, 10000};
         for (int32_t v : cm) {
             appendU32LE(extra, static_cast<uint32_t>(v));
@@ -438,46 +436,45 @@ std::vector<uint8_t> buildSyntheticDng(uint16_t width, uint16_t height, uint16_t
     appendU32LE(extra, width);
     const uint32_t stripOffset = pushExtraAlign4();
 
-    // Entries MUST be in ascending tag order
-    entries.push_back({254u, 4u, 1u, 0u});                                         // NewSubfileType = 0
-    entries.push_back({256u, 4u, 1u, width});                                      // ImageWidth
-    entries.push_back({257u, 4u, 1u, height});                                     // ImageLength
+    entries.push_back({254u, 4u, 1u, 0u});
+    entries.push_back({256u, 4u, 1u, width});
+    entries.push_back({257u, 4u, 1u, height});
     if (samplesPerPixel == 1u) {
-        entries.push_back({258u, 3u, 1u, bitsPerSample});                          // BitsPerSample
+        entries.push_back({258u, 3u, 1u, bitsPerSample});
     } else {
-        entries.push_back({258u, 3u, samplesPerPixel, bpsOffset});                 // BitsPerSample
+        entries.push_back({258u, 3u, samplesPerPixel, bpsOffset});
     }
-    entries.push_back({259u, 3u, 1u, compression});                                // Compression (1=None, 8=Deflate)
-    entries.push_back({262u, 3u, 1u, 34892u});                                     // Photometric = LinearRaw
+    entries.push_back({259u, 3u, 1u, compression});
+    entries.push_back({262u, 3u, 1u, 34892u});
     entries.push_back({271u, 2u, static_cast<uint32_t>(makeStr.size() + 1u), makeOffset});
     entries.push_back({272u, 2u, static_cast<uint32_t>(modelStr.size() + 1u), modelOffset});
-    entries.push_back({273u, 4u, 1u, stripOffset});                                // StripOffsets
-    entries.push_back({274u, 3u, 1u, 1u});                                         // Orientation = 1
-    entries.push_back({277u, 3u, 1u, samplesPerPixel});                            // SamplesPerPixel
-    entries.push_back({278u, 4u, 1u, height});                                     // RowsPerStrip
-    entries.push_back({279u, 4u, 1u, static_cast<uint32_t>(payload.size())});      // StripByteCounts
-    entries.push_back({284u, 3u, 1u, 1u});                                         // PlanarConfiguration = 1
+    entries.push_back({273u, 4u, 1u, stripOffset});
+    entries.push_back({274u, 3u, 1u, 1u});
+    entries.push_back({277u, 3u, 1u, samplesPerPixel});
+    entries.push_back({278u, 4u, 1u, height});
+    entries.push_back({279u, 4u, 1u, static_cast<uint32_t>(payload.size())});
+    entries.push_back({284u, 3u, 1u, 1u});
     if (hasSampleFormat) {
         if (samplesPerPixel == 1u) {
-            entries.push_back({339u, 3u, 1u, sampleFormat});                       // SampleFormat
+            entries.push_back({339u, 3u, 1u, sampleFormat});
         } else {
-            entries.push_back({339u, 3u, samplesPerPixel, sfOffset});              // SampleFormat
+            entries.push_back({339u, 3u, samplesPerPixel, sfOffset});
         }
     }
-    entries.push_back({50706u, 1u, 4u, 0x00000401u});                              // DNGVersion = 1.4.0.0
-    entries.push_back({50707u, 1u, 4u, 0x00000401u});                              // DNGBackwardVersion = 1.4.0.0
+    entries.push_back({50706u, 1u, 4u, 0x00000401u});
+    entries.push_back({50707u, 1u, 4u, 0x00000401u});
     entries.push_back({50708u, 2u, static_cast<uint32_t>(uniqueModelStr.size() + 1u), uniqueModelOffset});
     if (samplesPerPixel == 1u) {
-        entries.push_back({50717u, 4u, 1u, whiteVal});                             // WhiteLevel
+        entries.push_back({50717u, 4u, 1u, whiteVal});
     } else {
-        entries.push_back({50717u, 4u, samplesPerPixel, whiteLevelOffset});        // WhiteLevel
+        entries.push_back({50717u, 4u, samplesPerPixel, whiteLevelOffset});
     }
     if (hasColorTags) {
-        entries.push_back({50721u, 10u, 9u, colorMatrixOffset});                   // ColorMatrix1
-        entries.push_back({50728u, 5u, 3u, asShotNeutralOffset});                  // AsShotNeutral
-        entries.push_back({50778u, 3u, 1u, 21u});                                  // CalibrationIlluminant1 = D65
+        entries.push_back({50721u, 10u, 9u, colorMatrixOffset});
+        entries.push_back({50728u, 5u, 3u, asShotNeutralOffset});
+        entries.push_back({50778u, 3u, 1u, 21u});
     }
-    entries.push_back({50829u, 4u, 4u, activeAreaOffset});                         // ActiveArea
+    entries.push_back({50829u, 4u, 4u, activeAreaOffset});
 
     std::vector<uint8_t> out;
     out.push_back('I'); out.push_back('I');
@@ -490,13 +487,13 @@ std::vector<uint8_t> buildSyntheticDng(uint16_t width, uint16_t height, uint16_t
         appendU32LE(out, e.count);
         appendU32LE(out, e.valueOrOffset);
     }
-    appendU32LE(out, 0u); // next IFD
+    appendU32LE(out, 0u);
     out.insert(out.end(), extra.begin(), extra.end());
     out.insert(out.end(), payload.begin(), payload.end());
     return out;
 }
 
-} // namespace
+}
 
 bool checkMonochromeDng() {
     const uint16_t w = 32u, h = 24u;
@@ -558,8 +555,6 @@ bool checkMonochromeDng() {
 #ifdef SONY2FUJI_ENABLE_DNGSDK
 bool checkNonJxlDngSdkFallback() {
     const uint16_t w = 32u, h = 24u;
-    // 32-bit IEEE floating-point (SampleFormat=3, BitsPerSample=32) 3-channel LinearRaw DNG;
-    // LibRaw without dngHost_ cannot decode floating-point DNGs natively and must fall back to Adobe DNG SDK.
     std::vector<uint8_t> rawPixels;
     rawPixels.reserve(size_t(w) * h * 12u);
     auto appendF32 = [&](float v) {

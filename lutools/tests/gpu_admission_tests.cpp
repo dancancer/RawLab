@@ -14,7 +14,6 @@ GpuAdmissionFacts facts(GpuMode mode, bool backend) {
     return f;
 }
 
-// 与 processImpl 相同的两段调用：第一阶段拒绝时不进入查找表阶段。
 GpuAdmission admit(const GpuAdmissionFacts& f, GpuLookTraits look = {}) {
     const auto before = admitGpuBeforeLook(f);
     if (before.unsupported) return before;
@@ -228,7 +227,6 @@ void backendRules() {
         "with a GPU backend a DCP look stays on the GPU pipeline");
 }
 
-// 无 GPU 后端时，任一逐阶段算子都必须把整条链留在 CPU；漏接一个算子会让 Force 静默放行。
 void everyStagedOperatorForcesCpuWithoutBackend() {
     bool ActiveFeatures::* const staged[] = {
         &ActiveFeatures::wavelet, &ActiveFeatures::chromaDenoise, &ActiveFeatures::effects,
@@ -250,7 +248,7 @@ void everyStagedOperatorForcesCpuWithoutBackend() {
     RAWLAB_CHECK(!admitGpuBeforeLook(f).cpuOnlyStages, "no backend: no staged operator -> not cpuOnlyStages");
 }
 
-} // namespace
+}
 
 TEST_MAIN({
     forceGeometryIsUnsupported();

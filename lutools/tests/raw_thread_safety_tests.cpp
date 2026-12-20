@@ -117,9 +117,9 @@ void writePacked12BitBayerDng(const std::filesystem::path& filepath,
     tag(279, 4, 1, stripBytes);
     tag(284, 3, 1, 1);
     tag(33421, 3, 2, 0x00020002u);
-    tag(33422, 1, 4, 0x02010100u); // RGGB
-    tag(50706, 1, 4, 0x00000401u); // DNG 1.4.0.0
-    tag(50707, 1, 4, 0x00000101u); // DNG backward 1.1.0.0
+    tag(33422, 1, 4, 0x02010100u);
+    tag(50706, 1, 4, 0x00000401u);
+    tag(50707, 1, 4, 0x00000101u);
     tag(50708, 2, modelLen, 528);
     tag(50714, 3, 1, 64);
     tag(50717, 3, 1, 4095);
@@ -346,7 +346,7 @@ void verifyConcurrentDecode(const std::string& label,
     }
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     std::cout << std::unitbuf;

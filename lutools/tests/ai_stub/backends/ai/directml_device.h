@@ -18,4 +18,4 @@ inline std::string directMLDevicesJSON() {
     return "{\"version\":1,\"devices\":[],\"recommended_id\":\"\"}";
 }
 
-} // namespace sony2fuji::ai
+}

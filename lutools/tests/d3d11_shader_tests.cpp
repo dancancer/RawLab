@@ -23,15 +23,14 @@ using Microsoft::WRL::ComPtr;
 using namespace sony2fuji;
 
 constexpr size_t KiB = 1024;
-// 与生产代码每个 D3DCompile 调用点一致的编译标志。
 constexpr UINT kProductionFlags = D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_IEEE_STRICTNESS;
 
 struct ShaderCeiling {
-    const char* name;           // 生产代码传给 D3DCompile 的源名
+    const char* name;
     const std::string* source;
     const char* entry;
     const char* target;
-    const char* kernelMacro;    // Analog 用宏选择内核（同 d3d11_analog.cpp），其余为 nullptr
+    const char* kernelMacro;
     size_t maxDxbcBytes;
     long long maxCompileMs;
 };
@@ -54,8 +53,6 @@ std::string shaderKey(const ShaderCeiling& shader) {
     return key;
 }
 
-// 直接调用 D3DCompile，不走 compileD3D11Shader()：RawLab 着色器缓存会把慢编译变成读盘，
-// 而上限要约束的是用户首次启动时遇到的冷编译。
 bool compileCold(const ShaderCeiling& shader, CompiledShader& out) {
     const D3D_SHADER_MACRO macros[] = {{shader.kernelMacro, "1"}, {nullptr, nullptr}};
     ComPtr<ID3DBlob> errors;
@@ -79,8 +76,6 @@ std::string hresultText(HRESULT status) {
     return text;
 }
 
-// 反射失败要说明是哪一步：D3DReflect 本身失败，还是着色器里找不到这个 cbuffer
-// （GetConstantBufferByName 找不到时返回占位对象，要到 GetDesc 才报错）。
 ID3D11ShaderReflectionConstantBuffer* reflectCbuffer(ID3DBlob* code, const std::string& label, const char* cbName,
                                                      ComPtr<ID3D11ShaderReflection>& reflection,
                                                      D3D11_SHADER_BUFFER_DESC& desc) {
@@ -148,7 +143,7 @@ bool photoParamsLayoutMatches(ID3DBlob* code) {
         variableAt(buffer, "band", 4576, 16) && variableAt(buffer, "basicV3", 4592, 16) &&
         variableAt(buffer, "basicTone", 4608, 16);
 }
-} // namespace
+}
 
 int main() {
     const std::string filterTail = std::string(kFilmOpticsSharedShaderBody) + filterShaderBody() +
@@ -162,15 +157,6 @@ int main() {
     const std::string& hdrSurface = hdr::d3d11HdrDisplaySurfaceShaderSource();
     const std::string analog = rawlab::analog::buildD3D11AnalogShaderSource();
 
-    // 上限表：lutools 生产代码运行时编译的全部入口（目前 91 个，来自 d3d11_photo.cpp、d3d11_denoise.cpp、
-    // d3d11_hdr.cpp、d3d11_analog.cpp）。新增入口必须在这里加一行，scripts/ci/test_d3d11_shader_ceilings.py
-    // 会逐项比对两边的（源名, 入口）集合。RawLabWindows/Rendering/HDR/Native.cpp 运行时另编译 2 个小入口
-    // （HDR 呈现的 vs/ps），不收录：收录会让 lutools 的测试依赖 RawLabWindows 的源码，
-    // 而它们已由 hdr_display_shader_warp 覆盖。按最慢的托管 windows-2022 校准，实测数据见引入本表的提交说明：
-    // - DXBC 尺寸只取决于编译器版本，不随机器抖动：取当前尺寸的 2 倍并向上取整到 4 KiB，最低 8 KiB。
-    //   FXC 内联失控会让尺寸成倍膨胀；照片着色器沿用 0.17.1 的 256 KiB（当前 136.5 KiB）。
-    // - 冷编译耗时会受 ctest 并行干扰：不低于托管估计值（RTX 4090 PC 实测 × 2.2）的 3 倍，最低 10 s；
-    //   照片着色器沿用 60 s（托管实测 12.4–18.7 s）。卡死的编译由 ctest TIMEOUT 120 s 兜底。
     constexpr size_t kFloorBytes = 8 * KiB;
     constexpr long long kFloorMs = 10000;
     const std::vector<ShaderCeiling> shaders = {
@@ -284,8 +270,6 @@ int main() {
     int failures = 0;
     long long totalMs = 0;
     for (const auto& shader : shaders) {
-        // 编译前先单独打印一整行入口名：ctest 超时杀进程时会丢掉没有换行的半行输出，
-        // 这样被 TIMEOUT 打断时输出的最后一行就是卡住的那一项。
         std::cout << shaderKey(shader) << std::endl;
         CompiledShader result;
         if (!compileCold(shader, result)) {

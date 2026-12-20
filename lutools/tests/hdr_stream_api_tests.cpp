@@ -47,8 +47,6 @@ struct Context {
 };
 }
 
-// B1 红锚辅助：元数据源首块读完后把路径 rename 换成同内容不同 inode 的替补文件，
-// 模拟「读后、快照夹逼前」的原子替换（fn-ptr 注入，不能捕获，故用文件级状态）。
 fs::path swapFrom, swapTo;
 bool swapFired = false;
 std::error_code swapError;
@@ -65,8 +63,6 @@ int main(int argc, char* argv[]) {
     try {
         fs::create_directory(directory); fs::create_directory(directory / "scratch");
 #if defined(__APPLE__) && defined(RAWLAB_HDR_PORTABLE_ADAPTER)
-        // Every Apple-only entry point must stay owned by the portable adapter,
-        // reject explicitly, and leave the caller's source state untouched.
         {
             hdr::StreamSourcePin pin;
             uint64_t revision = 7;
@@ -141,7 +137,6 @@ int main(int argc, char* argv[]) {
             return sony2fuji_hdr_export_stream(session, &source, override ? override : &settings, &config,
                 hdr, scratch.c_str(), target.u8string().c_str(), &result, &diagnostic);
         };
-        // C-08 红锚：一次导出只读/哈希整文件一次（validate 冻结，publish 改名前核对快照）。
         hdr::resetSourceHashPassCount();
         require(run(output) == SONY2FUJI_STATUS_OK && result.width == 48 && result.height == 32 && result.decode_revision == 7,
             "Complete stream API export failed or lost provenance");
@@ -173,8 +168,6 @@ int main(int argc, char* argv[]) {
         }
 #endif
         {
-            // B1 红锚：读中途替换源。修复版把「数据 ↔ 快照」绑定同一 fd，发布前按路径核对必判
-            // SOURCE_CHANGED 且不发布；按路径 stat 的旧版会把快照记成替补文件、误判一致照常发布。
             const auto staged = directory / "staged-source.jpg";
             const auto swapBytes = read(original);
             write(staged, swapBytes);
@@ -187,7 +180,7 @@ int main(int argc, char* argv[]) {
             require(swapStatus == SONY2FUJI_STATUS_INVALID_ARGUMENT && diagnostic.reason == SONY2FUJI_HDR_REASON_SOURCE_CHANGED,
                 "Metadata source replaced during read went undetected");
             require(!fs::exists(swapOutput), "Swapped metadata source published output anyway");
-            write(original, swapBytes); // 复原内容（路径现为替补 inode，摘要与字节不变）
+            write(original, swapBytes);
         }
         require(hdr::probeFile(output.u8string().c_str()).width == 48, "Stream output does not contain a valid gain map");
         const auto existing = read(output);
@@ -372,7 +365,6 @@ int main(int argc, char* argv[]) {
             diagnostic.reason == SONY2FUJI_HDR_REASON_LOOK_RESOURCE && context.reads == beforeLookReads && read(output) == afterLook,
             "Changing a look in place passed a cached fingerprint or replaced output");
         require(read(original) == originalBytes, "Original source changed after successful retry");
-        // 仅使用显式提供、专属于测试的小卷，不对日常磁盘制造空间压力。
         if (const char* volume = std::getenv("RAWLAB_TEST_LOW_SPACE")) {
             const fs::path limited(volume);
             require(fs::is_empty(limited) && fs::space(limited).capacity < (256ull << 20),

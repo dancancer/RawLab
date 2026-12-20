@@ -79,7 +79,7 @@ sony2fuji::ImageData runCpu(const sony2fuji::ImageData& src, sony2fuji::RenderPa
     return out;
 }
 
-} // namespace
+}
 
 int main() {
     sony2fuji::test_analog::ScopedSyntheticAnalogAssets synthAssets;
@@ -107,7 +107,6 @@ int main() {
     }
 
     if (hasHardwareD3d11) {
-    // 1. Diffusion-only CPU vs D3D11 parity + flat-gray energy conservation.
     {
         sony2fuji::RenderParams params{};
         params.intent = sony2fuji::RenderIntent::Preview;
@@ -143,7 +142,6 @@ int main() {
         check(drift < 0.002, "Flat-gray D3D11 diffusion energy drift < 0.002");
     }
 
-    // 2. Full Analog (Diffusion + Film + Halation + 3-way PCG3D Grain + Lab + Acutance + Print) CPU vs D3D11 parity!
     {
         sony2fuji::RenderParams params{};
         params.intent = sony2fuji::RenderIntent::Preview;
@@ -165,7 +163,6 @@ int main() {
         std::cout << "Full Analog (Diff+Hal+Grain+Lab+Acutance+Print) CPU vs D3D11 MAE = " << mae << "\n";
         check(mae < 0.004, "Full Analog CPU vs D3D11 MAE < 0.004");
 
-        // trim_memory followed by re-render must stay identical.
         sony2fuji_analog_trim_memory();
         sony2fuji::ImageData outGpuAfterTrim;
         const auto outcome2 = renderer.renderWithOutcome(
@@ -175,7 +172,6 @@ int main() {
         check(computeMae(outGpu, outGpuAfterTrim) < 1e-5, "D3D11 output after trim_memory is deterministic");
     }
 
-    // 3. Export gate on D3D11 GPU must return GpuFailureKind::LicenseRequired.
     {
         if (provider.set_max_unlocked_major) {
             provider.set_max_unlocked_major(provider.context, 1);
@@ -200,7 +196,6 @@ int main() {
         std::cout << "INFO: No hardware D3D11 GPU adapter; verifying HLSL cs_5_0 compute parity via D3D_DRIVER_TYPE_WARP\n";
     }
 
-    // 4. Direct D3D11 guards & compute parity (Hardware if present, else D3D_DRIVER_TYPE_WARP).
     {
         using Microsoft::WRL::ComPtr;
         ComPtr<ID3D11Device> dev;
@@ -282,7 +277,6 @@ int main() {
             check(rawlab::analog::runFilmD3d11Impl(&view, &filmEx) == RAWLAB_ANALOG_UNAVAILABLE,
                   "D3D11 film returns UNAVAILABLE when width > 16384");
 
-            // Disabled film writes exact neutral display over poisoned output buffer
             view.width = w;
             view.height = h;
             for (uint32_t isDisp : {0u, 1u}) {
@@ -320,7 +314,6 @@ int main() {
                 check(maxDiff < 1e-4, "D3D11 film enabled=false matches CPU neutral display (maxDiff=" + std::to_string(maxDiff) + ")");
             }
 
-            // Per-device release before destroying device
             check(provider.release_gpu_device != nullptr, "provider has release_gpu_device");
             check(rawlab::analog::d3d11AnalogCachedDevice() == dev.Get(), "D3D11 cache is bound to the direct device");
             if (provider.release_gpu_device) {
@@ -336,7 +329,6 @@ int main() {
                   "D3D11 film succeeds after release_gpu_device");
             check(rawlab::analog::d3d11AnalogCachedDevice() == dev.Get(), "D3D11 cache is rebuilt after release");
 
-            // A4 Full Analog + Grain Curve Parity + A3 Physical Negative Scan Parity via direct D3D11 compute
             auto runDirectParityImg = [&](const char* label, const sony2fuji::ImageData& img, const char* filmJson,
                                           bool verifyAchromatic, std::vector<float>* outGpuRgb = nullptr) {
                 const int pw = img.width, ph = img.height;
@@ -451,7 +443,6 @@ int main() {
                 R"({"enabled":true,"stock":"Synthetic Slide 100","format":"35mm","strength":1.0,"grain":{"enabled":true,"amount":1.0,"exposure_coupling":1.0,"seed":2026}})",
                 false);
 
-            // A3 Negative Scan direct D3D11 vs CPU parity: RealDye 400 neutral ramp, meadow/night Auto-WB, controls, fallback & B&W
             {
                 auto meanRgbBox = [](const std::vector<float>& buf, int w, int x0, int x1, int y0, int y1) {
                     double sr = 0.0, sg = 0.0, sb = 0.0;
@@ -528,7 +519,6 @@ int main() {
                     false);
             }
 
-            // A2 Spatial Effects + <=3 full-res RGBA32F pool + <=2048px unified canvas + odd-dim + RAW WB + BASE_SIZE ABI
             {
                 const auto oddScene = makeHighDrScene(257, 193);
                 runDirectParityImg("Direct D3D11 A2 Full Spatial Odd-Dim 257x193", oddScene,
@@ -545,7 +535,6 @@ int main() {
                 check(canvasMax == 1050 && canvasMax <= rawlab::analog::kUnifiedSpatialCanvasPx,
                       "D3D11 A2 2100x128 halation canvas max dim == 1050 <= 2048");
 
-                // RAW WB gating & opt-in as_shot parity on D3D11
                 {
                     auto runD3d11Wb = [&](const char* filmJson, uint32_t hasWb, float tempK, float tint,
                                           std::vector<float>& outGpu, std::vector<float>& outCpu) {
@@ -596,7 +585,6 @@ int main() {
                     check(rgTung > rgDay + 0.002f, "D3D11 as_shot 2800K shifts warmer than 5500K");
                 }
 
-                // Legacy BASE_SIZE ABI check on D3D11
                 rawlab_analog_film_exec_v1 legEx{};
                 legEx.struct_size = RAWLAB_ANALOG_FILM_EXEC_V1_BASE_SIZE;
                 legEx.purpose = RAWLAB_ANALOG_PURPOSE_PREVIEW;

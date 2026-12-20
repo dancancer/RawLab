@@ -55,7 +55,6 @@ nlohmann::json measure(const char* path, int quality, bool halfSize) {
     params.gamm[0] = params.gamm[1] = 1;
     params.bright = 1;
     params.exp_correc = 0;
-    // post_interpolate_cb replaces the median branch; production also uses zero passes.
     params.med_passes = 0;
     require(raw->dcraw_process() == LIBRAW_SUCCESS, "dcraw_process failed");
     const auto processed = Clock::now();

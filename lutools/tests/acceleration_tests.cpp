@@ -147,7 +147,6 @@ try {
     sony2fuji_session_set_interactive_preview(gpu.value, 1);
     compare(final, render(gpu, request), 0, "FINAL ignores interactive flag");
 
-    // Even callers that accidentally retain PREVIEW intent must never export a proxy.
     request.intent = SONY2FUJI_INTENT_PREVIEW;
     request.output_target = SONY2FUJI_TARGET_FILE; request.output_format = SONY2FUJI_OUTPUT_PNG;
     auto path = std::filesystem::temp_directory_path() /

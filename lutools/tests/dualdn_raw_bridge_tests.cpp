@@ -51,7 +51,6 @@ int main(int argc, char** argv) {
             changed |= a.r != original.pixels[i].r || a.g != original.pixels[i].g || a.b != original.pixels[i].b;
         }
         require(changed, "RGB correction was not applied");
-        // Verify RAWBayerOverride::blend interpolation: 0%=untouched, 50%=midpoint, 100%=identical to full override
         options.exposure = 0;
         replacement.blend = 0.0f;
         ImageData zeroBlend, halfBlend;

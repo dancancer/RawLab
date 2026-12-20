@@ -10,8 +10,6 @@
 #include <fstream>
 #include <vector>
 
-// #936：Metal/D3D11 融合色度降噪的 guided 分条在宽图上越过暂存缓冲末尾。分条规划是纯 CPU 计算，
-// 在没有 GPU 的 CI 上也逐条核对：每条（含上下 halo）都装得进暂存，且输出行恰好覆盖整图一次。
 void checkGuidedStripPlans() {
     namespace cg = sony2fuji::chroma_gpu;
     const uint32_t widths[] = {1, 2, 3, 15, 16, 17, 64, 1000, 3855, 3856, 6048, 7476, 7477, 7728, 8192, 9504, 11648, 16384, 24000};
@@ -170,8 +168,6 @@ int main(int argc, char** argv) {
         assert(sony2fuji_session_get_last_backend(session) == rawlabtest::nativeBackend);
         sony2fuji_release_buffer(&rejected);
     } else {
-        // Without a hardware GPU adapter (or on a CPU-only build), Force GPU reports UNSUPPORTED
-        // rather than masking WARP or reporting a runtime device fault.
         assert(sony2fuji_process(session,&request,&rejected) == SONY2FUJI_STATUS_UNSUPPORTED);
         assert(!rejected.data && rejected.size_bytes == 0);
     }

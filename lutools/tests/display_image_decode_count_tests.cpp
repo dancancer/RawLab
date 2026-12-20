@@ -179,7 +179,7 @@ void verifySingleDecodeLoad(const std::filesystem::path& path,
 
 #endif
 
-} // namespace
+}
 
 int main() {
 #if defined(__APPLE__)
@@ -193,11 +193,6 @@ int main() {
     auto* cmyk = CGColorSpaceCreateDeviceCMYK();
     checkPass(sRGB && p3 && cmyk, "create CoreGraphics color spaces");
 
-    // 2x3 image with distinct corners for orientation=6 (90 CW -> 3x2)
-    // Raw (row-major):
-    // row 0: (255,0,0),   (0,255,0)
-    // row 1: (0,0,255),   (255,255,0)
-    // row 2: (0,255,255), (255,0,255)
     const std::vector<uint8_t> pixels2x3 = {
         255, 0, 0,     0, 255, 0,
         0, 0, 255,     255, 255, 0,
@@ -219,7 +214,6 @@ int main() {
     verifySingleDecodeLoad(pngOri6, 3, 2, SONY2FUJI_PIXEL_RGBA8, "8-bit PNG orientation=6");
     verifySingleDecodeLoad(tifOri6, 3, 2, SONY2FUJI_PIXEL_RGBA8, "8-bit TIFF orientation=6");
 
-    // Verify exact oriented pixel layout for 8-bit PNG ori=6 (90 CW: bottom-left raw (0,255,255) -> top-left output)
     {
         sony2fuji::resetDisplayImageDecodeCount();
         sony2fuji::OwnedPixelBuffer owned;
@@ -228,10 +222,8 @@ int main() {
                   owned.width == 3 && owned.height == 2,
                   "loadDisplayImage C++ single decode for PNG ori=6");
         const auto* px = static_cast<const uint8_t*>(owned.data);
-        // Top-left pixel (x=0, y=0) after 90 CW is raw row 2 col 0 = (0, 255, 255, 255)
         checkPass(px[0] == 0 && px[1] == 255 && px[2] == 255 && px[3] == 255,
                   "8-bit PNG orientation=6 top-left pixel rotated accurately");
-        // Top-right pixel (x=2, y=0) after 90 CW is raw row 0 col 0 = (255, 0, 0, 255)
         checkPass(px[8] == 255 && px[9] == 0 && px[10] == 0 && px[11] == 255,
                   "8-bit PNG orientation=6 top-right pixel rotated accurately");
     }
@@ -240,7 +232,6 @@ int main() {
         verifySingleDecodeLoad(heicOri6, 3, 2, SONY2FUJI_PIXEL_RGBA8, "8-bit HEIC orientation=6");
     }
 
-    // Untagged 8-bit PNG
     const std::vector<uint8_t> pixels2x2 = {
         12, 34, 56,   78, 90, 123,
         45, 67, 89,   200, 150, 100,
@@ -251,19 +242,16 @@ int main() {
               "write untagged 8-bit PNG");
     verifySingleDecodeLoad(untaggedPng, 2, 2, SONY2FUJI_PIXEL_RGBA8, "8-bit untagged PNG");
 
-    // Display P3 8-bit PNG
     const auto imgP3 = makeRgb8Image(1, 1, p3, {255, 0, 0});
     const auto p3Png = dir / "p3.png";
     checkPass(writeImage(p3Png, CFSTR("public.png"), imgP3.image), "write 8-bit Display P3 PNG");
     verifySingleDecodeLoad(p3Png, 1, 1, SONY2FUJI_PIXEL_RGBA8, "8-bit Display P3 PNG");
 
-    // 16-bit PNG
     const auto img16 = makeRgb16Image(2, 1, sRGB);
     const auto png16 = dir / "rgb16.png";
     checkPass(writeImage(png16, CFSTR("public.png"), img16.image), "write 16-bit PNG");
     verifySingleDecodeLoad(png16, 2, 1, SONY2FUJI_PIXEL_RGBA16, "16-bit PNG");
 
-    // loadDisplayPreview on 8-bit 16x12 JPEG orientation=6 -> oriented source 12x16, edge=8 -> 6x8
     {
         std::vector<uint8_t> bytes16x12(16 * 12 * 3, 128);
         const auto img16x12 = makeRgb8Image(16, 12, sRGB, bytes16x12);
@@ -281,7 +269,6 @@ int main() {
                   count == 1,
                   "loadDisplayPreview 8-bit JPEG ori=6 single bounded decode");
 
-        // C ABI sony2fuji_load_display_preview parity + opaque alpha + error/stale-buffer checks
         sony2fuji::resetDisplayImageDecodeCount();
         sony2fuji_buffer cPreview{};
         uint32_t cW = 0, cH = 0;
@@ -315,7 +302,6 @@ int main() {
                   SONY2FUJI_STATUS_INVALID_ARGUMENT,
                   "C ABI sony2fuji_load_display_preview rejects nullptr out_buffer");
 
-        // Transparent alpha PNG rejection via C ABI
         CGColorSpaceRef rgbaSpace = sRGB;
         CGContextRef alphaCtx = CGBitmapContextCreate(
             nullptr, 4, 4, 8, 16, rgbaSpace,
@@ -340,7 +326,6 @@ int main() {
         }
     }
 
-    // loadDisplayPreview on 16-bit PNG -> always RGBA8, single decode
     {
         sony2fuji::resetDisplayImageDecodeCount();
         sony2fuji::OwnedPixelBuffer preview16;
@@ -366,7 +351,6 @@ int main() {
         sony2fuji_release_buffer(&cPrev16);
     }
 
-    // CMYK TIFF rejection in both loadDisplayImage and loadDisplayPreview
     {
         const auto imgCmyk = makeCmykImage(cmyk);
         const auto cmykTiff = dir / "cmyk.tif";

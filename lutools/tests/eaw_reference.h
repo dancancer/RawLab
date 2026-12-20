@@ -1,9 +1,5 @@
 #pragma once
 
-// Independent full-frame reference from the approved C5 experiment (2026-10-21).
-// Original SHA-256: 9c5afe765fb5a778d47fe2538d590174dbd1ae219383df2893eb954c0691831d.
-// Include after wavelet_denoise.cpp for the shared input model and inverse transform.
-// Keep this separate from the production tiled implementation.
 namespace c5_reference {
 constexpr int depth = 6;
 using BandStatistics = std::array<std::array<std::array<double, 3>, depth>, 3>;
@@ -65,7 +61,6 @@ enum class EawShrinkage { Soft, ChromaFirm, Firm };
 inline float shrinkEawCoefficient(float value, float threshold, int channel, int level, EawShrinkage shrinkage,
                                   float gain = 1) {
     const float magnitude = std::abs(value);
-    // 增益乘法留在减法表达式内，保留冻结 C0 的浮点运算顺序。
     const float soft = std::max(0.f,magnitude-threshold*gain);
     const bool firm = level >= 2 && level <= 4 &&
         (shrinkage == EawShrinkage::Firm || (shrinkage == EawShrinkage::ChromaFirm && channel > 0));
@@ -136,4 +131,4 @@ inline std::vector<cv::Mat> filterEawGlobal(const cv::Mat& input, const std::vec
     for (size_t k = 0; k < gains.size(); ++k) if (gains[k] != 0) output[k] += coarse;
     return output;
 }
-} // namespace c5_reference
+}

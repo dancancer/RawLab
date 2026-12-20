@@ -43,7 +43,7 @@ void testGaussianSmooth5x5() {
 void testBinMosaicAndSigma() {
     RAWBayerSource bayer;
     bayer.cfaPeriod = 2;
-    bayer.pattern = {0, 1, 3, 2}; // RGGB
+    bayer.pattern = {0, 1, 3, 2};
     constexpr int kTile = 16, kBin = 4;
     std::vector<float> mosaic(kTile * kTile);
     std::vector<float> sigma(kTile * kTile, 0.04f);
@@ -61,7 +61,6 @@ void testBinMosaicAndSigma() {
         require(std::abs(coarse[0 * plane + i] - 0.2f) < 1e-5f, "Bayer coarse R mismatch");
         require(std::abs(coarse[1 * plane + i] - 0.5f) < 1e-5f, "Bayer coarse G mismatch");
         require(std::abs(coarse[2 * plane + i] - 0.8f) < 1e-5f, "Bayer coarse B mismatch");
-        // In 4x4 bin: 4 R pixels -> sigma_eff = 0.04 / sqrt(4) = 0.02; 8 G pixels -> 0.04 / sqrt(8)
         require(std::abs(coarse[3 * plane + i] - 0.02f) < 1e-5f, "Bayer coarse R sigma mismatch");
         require(std::abs(coarse[4 * plane + i] - (0.04f / std::sqrt(8.0f))) < 1e-5f, "Bayer coarse G sigma mismatch");
         require(std::abs(coarse[5 * plane + i] - 0.02f) < 1e-5f, "Bayer coarse B sigma mismatch");
@@ -76,7 +75,6 @@ void testOverlapGridAndWeights1D() {
     for (int x = 0; x < 4672; ++x) {
         require(weightSum[x] > 0.5f, "1D overlap weight sum vanished");
     }
-    // Verify exact partition of unity when summing window1d / weightSum over all tiles.
     std::vector<double> accum(4672, 0.0);
     for (int s : starts) {
         for (int i = 0; i < 480; ++i) {
@@ -131,7 +129,6 @@ void testXTransNoiseEstimate() {
     const double trueB = 0.00008;
     const double scale = double(xtrans.white) - 512.0;
     for (int y = 0; y < xtrans.height; ++y) {
-        // Horizontal ramp in 6 discrete bands to provide wide signal span across flat blocks.
         const double mu = 0.08 + 0.60 * double(y / 60) / 5.0;
         const double sigma = std::sqrt(trueK * mu + trueB);
         for (int x = 0; x < xtrans.width; ++x) {
@@ -157,7 +154,7 @@ void testV2CacheKeyIsolation() {
             "v2 cache keys collided across modes or with v1");
 }
 
-} // namespace
+}
 
 int main() {
     try {

@@ -35,14 +35,11 @@ namespace {
 constexpr uint64_t kMiB = uint64_t(1) << 20;
 constexpr uint64_t kGiB = uint64_t(1) << 30;
 
-// 门禁样张的整幅尺寸（scripts/release/gate-windows-vram.ps1）。
-constexpr GpuPlanSize kA7RM5 = GpuPlanSize::uniform(9504, 6336);    // 60.2 MP
-constexpr GpuPlanSize kG9M2 = GpuPlanSize::uniform(11552, 8672);    // 100.2 MP
-constexpr GpuPlanSize kK1 = GpuPlanSize::uniform(7392, 4950);       // 36.6 MP
-constexpr GpuPlanSize kIQ4 = GpuPlanSize::uniform(14204, 10652);    // 151.3 MP
+constexpr GpuPlanSize kA7RM5 = GpuPlanSize::uniform(9504, 6336);
+constexpr GpuPlanSize kG9M2 = GpuPlanSize::uniform(11552, 8672);
+constexpr GpuPlanSize kK1 = GpuPlanSize::uniform(7392, 4950);
+constexpr GpuPlanSize kIQ4 = GpuPlanSize::uniform(14204, 10652);
 
-// otherUsage：本进程在本地段上不属于照片渲染器账本的占用（HDR/AI 设备、交换链、驱动开销）；
-// ledger：账本上照片渲染器自己的缓冲。两者之和是 DXGI 报告的 CurrentUsage。
 D3D11AdapterMemory adapter(uint64_t dedicated, uint64_t shared, uint64_t localBudget, uint64_t otherUsage = 0,
     uint64_t ledger = 0) {
     D3D11AdapterMemory a;
@@ -55,34 +52,26 @@ D3D11AdapterMemory adapter(uint64_t dedicated, uint64_t shared, uint64_t localBu
     return a;
 }
 
-// 125 的 48 GB 卡：DXGI 本地段额度按 46 GiB 计。
 const D3D11AdapterMemory k48G = adapter(48 * kGiB, 64 * kGiB, 46 * kGiB);
 const GpuMemoryBudget kSim8 = d3d11MemoryBudget(k48G, 8 * kGiB, 16 * kMiB);
 const GpuMemoryBudget kReal48 = d3d11MemoryBudget(k48G, 0, 16 * kMiB);
 const GpuMemoryBudget kCard4 = d3d11MemoryBudget(adapter(4 * kGiB, 16 * kGiB, 3584 * kMiB), 0, 16 * kMiB);
 const GpuMemoryBudget kIgpu = d3d11MemoryBudget(adapter(128 * kMiB, 16 * kGiB, 8 * kGiB), 0, 16 * kMiB);
-// 8 GB 卡但被其他程序占去大半：DXGI 只给 2 GiB。
 const GpuMemoryBudget kBusy8 = d3d11MemoryBudget(adapter(8 * kGiB, 16 * kGiB, 2 * kGiB), 0, 16 * kMiB);
-// 8 GB 卡（DXGI 额度 7.5 GiB）建设备之后，同进程的 HDR、DirectML 等又占去 2.5 GiB：
-// 可用 5 GiB，常驻上限 4 GiB。账本上照片渲染器自己的缓冲不算其他占用。
 const GpuMemoryBudget kIdle8 = d3d11MemoryBudget(adapter(8 * kGiB, 16 * kGiB, 7680 * kMiB), 0, 16 * kMiB);
 const GpuMemoryBudget kUsed8 = d3d11MemoryBudget(
     adapter(8 * kGiB, 16 * kGiB, 7680 * kMiB, 2560 * kMiB, 512 * kMiB), 0, 16 * kMiB);
 const GpuMemoryBudget kOwnLive8 = d3d11MemoryBudget(
     adapter(8 * kGiB, 16 * kGiB, 7680 * kMiB, 0, 4200 * kMiB), 0, 16 * kMiB);
-// 模拟开关先截断额度再扣占用：48 GB 卡模拟成 8 GiB，同进程其他占用 4 GiB，常驻上限 3.2 GiB。
 const GpuMemoryBudget kSim8Used = d3d11MemoryBudget(adapter(48 * kGiB, 64 * kGiB, 46 * kGiB, 4 * kGiB), 8 * kGiB,
     16 * kMiB);
-// 适配器报告显存为 0，也拿不到 QueryVideoMemoryInfo：只剩旧规则（单缓冲 <= 一个分带）。
 const GpuMemoryBudget kUnknown = d3d11MemoryBudget(adapter(0, 0, 0), 0, 16 * kMiB);
 const GpuMemoryBudget kDefault = defaultD3D11MemoryBudget(16 * kMiB);
 
 using S = GpuStage;
 const GpuStageSet kPhoto = GpuStageSet::core();
-// 门禁 photo 重配方：色度降噪模式 1、去雾/清晰度、纹理、暗角/颗粒、经典锐化。
 const GpuStageSet kHeavy = kPhoto.with(S::ChromaDenoise).with(S::Atmosphere).with(S::Texture)
     .with(S::Effects).with(S::Detail);
-// 门禁 mask 配方：线性渐变 + 局部去雾（空间操作）。
 const GpuStageSet kMask = kPhoto.with(S::LocalMasks).with(S::LocalMaskSpatial);
 const GpuStageSet kHeal = kPhoto.with(S::SpotHeal);
 
@@ -98,7 +87,6 @@ RenderParams baseParams() {
     return params;
 }
 
-// 与 scripts/release/gate-windows-vram.ps1 的配方对应。
 void applyHeavy(RenderParams& p) {
     p.chromaDenoise = 1;
     p.atmosphere.clarity = 0.3f;
@@ -174,7 +162,6 @@ void budgetAdapter() {
     RAWLAB_CHECK(kDefault.residentBudgetBytes == 1 * kGiB && kDefault.maxBufferBytes == 16 * kMiB &&
         kDefault.legacyResidentBufferBytes == 16 * kMiB && kDefault.source == GpuBudgetSource::Fixed,
         "default budget keeps the 16 MiB per-buffer rule");
-    // 旧常驻规则 clamp(显存 / 16, 16 MiB, 1 GiB)，模拟开关同样生效。
     RAWLAB_CHECK(kSim8.legacyResidentBufferBytes == 512 * kMiB, "8 GiB switch: legacy per-buffer rule is 512 MiB");
     RAWLAB_CHECK(kReal48.legacyResidentBufferBytes == 1 * kGiB, "48 GB: legacy per-buffer rule is capped at 1 GiB");
     RAWLAB_CHECK(kCard4.legacyResidentBufferBytes == 256 * kMiB, "4 GB card: legacy per-buffer rule is 256 MiB");
@@ -192,14 +179,10 @@ struct Row {
 
 void tierTable() {
     const Row rows[] = {
-        // #933 G4：局部蒙版与污点修复支持 T2 分带。超过旧单缓冲上限时直接走 T2（峰值 << 1 GiB），
-        // 避免在 8 GB 卡上常驻 4-6.7 GiB 或在 151 MP 上退 CPU。
         {"A7RM5 mask, 8 GiB", kMask, kA7RM5, &kSim8, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
         {"A7RM5 heal, 8 GiB", kHeal, kA7RM5, &kSim8, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
-        // 能分带的配方保持改动前的选择：单个 RGB 缓冲 722 MB > 512 MiB，仍走分带（总量虽然放得下）。
         {"A7RM5 heavy photo, 8 GiB", kHeavy, kA7RM5, &kSim8, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
         {"A7RM5 photo, 8 GiB", kPhoto, kA7RM5, &kSim8, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
-        // G9M2 的蒙版 / 蒙版+重配方 / 污点修复 / IQ4 蒙版在 8 GB（模拟及真实空闲）与 4 GB 下均走 T2 分带（<= 0.45 GiB）。
         {"G9M2 mask, 8 GiB", kMask, kG9M2, &kSim8, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
         {"G9M2 mask + heavy, 8 GiB", kMask.with(kHeavy), kG9M2, &kSim8, GpuExecutionTier::Banded,
             GpuPlanLimit::LegacyBuffer},
@@ -215,17 +198,12 @@ void tierTable() {
         {"G9M2 heavy photo, 8 GiB", kHeavy, kG9M2, &kSim8, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
         {"K-1 heavy photo, 8 GiB", kHeavy, kK1, &kSim8, GpuExecutionTier::Resident, GpuPlanLimit::None},
         {"K-1 mask, 8 GiB", kMask, kK1, &kSim8, GpuExecutionTier::Resident, GpuPlanLimit::None},
-        // 48 GB 卡不设开关：单缓冲超过 1 GiB 的大图（G9M2/IQ4）走 T2 分带。
         {"A7RM5 heavy photo, 48 GB", kHeavy, kA7RM5, &kReal48, GpuExecutionTier::Resident, GpuPlanLimit::None},
         {"G9M2 heavy photo, 48 GB", kHeavy, kG9M2, &kReal48, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
         {"IQ4 heavy photo, 48 GB", kHeavy, kIQ4, &kReal48, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
         {"G9M2 mask, 48 GB", kMask, kG9M2, &kReal48, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
-        // 旧规则下本来就常驻的仍常驻（不比改动前更严）：DXGI 只给 2 GiB 时 K-1 蒙版总量 2.5 GiB 超出，
-        // 但每个缓冲 416 MiB <= 512 MiB。
         {"K-1 mask, 8 GB card with 2 GiB DXGI budget", kMask, kK1, &kBusy8, GpuExecutionTier::Resident,
             GpuPlanLimit::None},
-        // 卡已被同进程其他设备占去一部分：A7RM5 蒙版 4.05 GiB 在空闲 8 GB 卡上（上限 6 GiB）走 T2；
-        // 账本上自己上一次留下的 4.1 GiB 缓冲不挡下一次渲染。
         {"A7RM5 mask, idle 8 GB card", kMask, kA7RM5, &kIdle8, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
         {"A7RM5 mask, 8 GB card partly used", kMask, kA7RM5, &kUsed8, GpuExecutionTier::Banded,
             GpuPlanLimit::LegacyBuffer},
@@ -235,16 +213,12 @@ void tierTable() {
             GpuPlanLimit::LegacyBuffer},
         {"A7RM5 heal, 8 GiB switch partly used", kHeal, kA7RM5, &kSim8Used, GpuExecutionTier::Banded,
             GpuPlanLimit::LegacyBuffer},
-        // 4 GB 卡：A7RM5 蒙版和污点修复 + 重配方均走 T2 分带（< 0.35 GiB）。
         {"A7RM5 mask, 4 GB", kMask, kA7RM5, &kCard4, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
         {"A7RM5 heal + heavy, 4 GB", kHeal.with(kHeavy), kA7RM5, &kCard4, GpuExecutionTier::Banded,
             GpuPlanLimit::LegacyBuffer},
         {"A7RM5 photo, 4 GB", kPhoto, kA7RM5, &kCard4, GpuExecutionTier::Banded, GpuPlanLimit::LegacyBuffer},
-        // 共享纹理输出绝不进 T1/T2：8000x6000 + 重配方超过 4 GB 预算时保持 Unsupported。
         {"8000x6000 surface + heavy, 4 GB", kHeavy.with(S::SurfaceOutput), GpuPlanSize::uniform(8000, 6000), &kCard4,
             GpuExecutionTier::Unsupported, GpuPlanLimit::ResidentTotal},
-        // 核显：单资源 128 MiB、旧常驻上限 16 MiB；12 MP / 6 MP 污点修复均走 T2 分带。
-        // 超宽 65535x1000 空间蒙版单带 272 MiB > 128 MiB，仍被单资源上限拒绝。
         {"12 MP photo, iGPU", kPhoto, GpuPlanSize::uniform(4000, 3000), &kIgpu, GpuExecutionTier::Banded,
             GpuPlanLimit::LegacyBuffer},
         {"12 MP heal, iGPU", kHeal, GpuPlanSize::uniform(4000, 3000), &kIgpu, GpuExecutionTier::Banded,
@@ -253,7 +227,6 @@ void tierTable() {
             GpuPlanLimit::LegacyBuffer},
         {"65535x1000 mask, iGPU", kMask, GpuPlanSize::uniform(65535, 1000), &kIgpu, GpuExecutionTier::Unsupported,
             GpuPlanLimit::BufferSize},
-        // 默认预算（设备未建 / WARP 测试构建）保持“单缓冲超过 16 MiB 就分带”。
         {"1024x768 heal, default", kHeal, GpuPlanSize::uniform(1024, 768), &kDefault, GpuExecutionTier::Resident,
             GpuPlanLimit::None},
         {"16384^2 heal, default", kHeal, GpuPlanSize::uniform(16384, 16384), &kDefault,
@@ -262,8 +235,6 @@ void tierTable() {
             GpuPlanLimit::LegacyBuffer},
         {"96x64 heavy, default", kHeavy, GpuPlanSize::uniform(96, 64), &kDefault, GpuExecutionTier::Resident,
             GpuPlanLimit::None},
-        // 上游 #936 宽图色度降噪测试的尺寸：guided 条带 64 行 x 8192 宽 = 35.7 MB，超过 16 MiB，
-        // 但旧规则从不比较它，其余缓冲都在 16 MiB 内，所以和改动前一样整幅常驻。
         {"8192x160 chroma, default", kPhoto.with(S::ChromaDenoise), GpuPlanSize::uniform(8192, 160), &kDefault,
             GpuExecutionTier::Resident, GpuPlanLimit::None},
         {"8192x160 chroma, iGPU", kPhoto.with(S::ChromaDenoise), GpuPlanSize::uniform(8192, 160), &kIgpu,
@@ -274,7 +245,6 @@ void tierTable() {
             GpuExecutionTier::Unsupported, GpuPlanLimit::ResidentTotal},
         {"2000x1500 surface, default", kPhoto.with(S::SurfaceOutput), GpuPlanSize::uniform(2000, 1500), &kDefault,
             GpuExecutionTier::Unsupported, GpuPlanLimit::BufferSize},
-        // 预算未知：只按旧规则放行；T2 可分带配方保持分带，非分带且无总量预算则不支持。
         {"1024x768 heal, unknown budget", kHeal, GpuPlanSize::uniform(1024, 768), &kUnknown,
             GpuExecutionTier::Resident, GpuPlanLimit::None},
         {"6 MP heal, unknown budget", kHeal, GpuPlanSize::uniform(3000, 2000), &kUnknown,
@@ -292,7 +262,6 @@ void tierTable() {
             gib(row.budget->residentBudgetBytes));
     }
 
-    // 记账核对用的数值：门禁在 125 上测得 A7RM5 蒙版 4.05 GiB、污点修复 2.03 GiB、重配方 5.96 GiB（不设开关）。
     const auto mask = planGpuExecution(kMask, kA7RM5, kSim8);
     const auto heal = planGpuExecution(kHeal, kA7RM5, kSim8);
     const auto heavy = planGpuExecution(kHeavy, kA7RM5, kReal48);
@@ -311,7 +280,6 @@ void tierTable() {
         "banded plan peak is the band working set plus fixed fields");
     RAWLAB_CHECK(banded.haloRows == 32 && banded.globalPrecompute, "halo and global precompute follow the stages");
 
-    // G3/G4 数值核对：T1 中转指标仍正确计算，T2 分带让 G9M2/IQ4 蒙版与污点修复远低于 1 GiB。
     const auto t1A7 = planGpuExecution(kMask.with(kHeavy), kA7RM5, kSim8);
     RAWLAB_CHECK(t1A7.tier == GpuExecutionTier::Banded &&
         t1A7.plannedPeakBytes == t1A7.bandedDeviceBytes &&
@@ -334,7 +302,6 @@ void tierTable() {
     RAWLAB_CHECK(t2Iq4Mask.tier == GpuExecutionTier::Banded && t2Iq4Mask.plannedPeakBytes < 512 * kMiB,
         "IQ4 151 MP mask runs T2 under 512 MiB: " + gib(t2Iq4Mask.plannedPeakBytes));
 
-    // 预算为 0 表示未知：T0 总量规则不放行，可分带（含蒙版/污点修复）保持分带，非分带共享表面不支持。
     const GpuMemoryBudget unknown{};
     RAWLAB_CHECK(planGpuExecution(kMask, kK1, unknown).tier == GpuExecutionTier::Banded,
         "an unknown budget bands mask recipes");
@@ -344,7 +311,6 @@ void tierTable() {
         "an unknown budget keeps bandable recipes banded");
     RAWLAB_CHECK(planGpuExecution(GpuStageSet{}, kK1, kSim8).residentDeviceBytes ==
         planGpuExecution(kPhoto, kK1, kSim8).residentDeviceBytes, "the core stage is always planned");
-    // 紧缩预算低于分带本身所需时，明确拒绝而不是越界分带。
     GpuMemoryBudget tinyBandBudget = kSim8;
     tinyBandBudget.residentBudgetBytes = 64 * kMiB;
     tinyBandBudget.legacyResidentBufferBytes = 16 * kMiB;
@@ -357,7 +323,6 @@ void groupBytes() {
     const auto chroma = gpuBufferGroupBytes(GpuBufferGroup::ChromaWork, GpuPlanSize::uniform(1000, 1000));
     RAWLAB_CHECK(chroma.totalBytes == 56u * 1000000u && chroma.largestBytes == 12u * 1000000u,
         "chroma work is 56 B/px with 12 B/px buffers");
-    // 9504 宽的一行 646,272 B，16 MiB 只装 25 行，不够细尺度 4 x 8 + 32 = 64 行的最小条带。
     const auto guided = gpuBufferGroupBytes(GpuBufferGroup::ChromaGuided, kA7RM5);
     RAWLAB_CHECK(guided.largestBytes == 64u * 9504u * 68u && guided.totalBytes == 2 * guided.largestBytes,
         "wide guided strips keep 64 rows per buffer: " + std::to_string(guided.largestBytes));
@@ -376,8 +341,6 @@ void groupBytes() {
     preview.analysisHeight = 6336;
     RAWLAB_CHECK(gpuBufferGroupBytes(GpuBufferGroup::AtmosphereFields, preview).totalBytes == analysis.totalBytes,
         "preview analysis follows the full source size");
-    // Analog A2 allocates full-size RGBA32F textures (16 B/px): admission must reject non-bandable
-    // Analog recipes when 12 B/px fits maxBufferBytes but 16 B/px exceeds it.
     const auto analogFp = gpuBufferFootprint(GpuBufferGroup::AnalogEngine);
     RAWLAB_CHECK(analogFp.largestBytesPerPixel == 16u,
         "AnalogEngine single-texture footprint matches RGBA32F (16 B/px)");
@@ -408,7 +371,6 @@ void groupBytes() {
 }
 
 void registryComplete() {
-    // 每个阶段的组都在登记表里，每个组都有尺度和名字；能放进 64 位掩码。
     for (size_t i = 0; i < kGpuStageCount; ++i) {
         const auto& stage = kGpuStageFootprints[i];
         RAWLAB_CHECK(stage.name != nullptr, "stage " + std::to_string(i) + " has a name");
@@ -422,7 +384,6 @@ void registryComplete() {
             std::string(group.name) + ": largest buffer is part of the group");
     }
 
-    // G4：污点修复、非空间蒙版、空间蒙版均支持 T2 分带；共享纹理输出保持 T0 专属。
     RAWLAB_CHECK(gpuStageFootprint(S::SpotHeal).bandable && gpuStageFootprint(S::SpotHeal).haloRows == 68 &&
         gpuStageFootprint(S::LocalMasks).bandable && gpuStageFootprint(S::LocalMasks).haloRows == 0 &&
         gpuStageFootprint(S::LocalMaskSpatial).bandable && gpuStageFootprint(S::LocalMaskSpatial).haloRows == 155 &&
@@ -435,7 +396,6 @@ void registryComplete() {
         "pre-look stages retain T1 partial residency flag while GPU surfaces stay T0-only");
 }
 
-// 每个占显存的渲染参数各自带出它的阶段（photoGpuStages 是渲染器和查询共用的唯一推导）。
 void photoStages() {
     struct Knob {
         const char* name;
@@ -474,9 +434,6 @@ void photoStages() {
     RAWLAB_CHECK(photoGpuStages(plain, true).has(S::Resize), "resize adds the resize buffer");
 }
 
-// “能否走 GPU”查询与渲染器对同一组编辑得出同一计划。60 MP、模拟 8 GiB、蒙版 + 重配方：
-// T0 需约 8.0 GiB > 6.4 GiB，G3 降为 T1（约 3.4 GiB <= 6.4 GiB），查询与渲染器同步放行；
-// 151 MP 空间蒙版 + 重配方 T1 约 8.5 GiB > 6.4 GiB，两者同步拒绝。
 void queryMatchesRender() {
     RenderParams render = baseParams();
     applyHeavy(render);
@@ -523,7 +480,6 @@ void queryMatchesRender() {
         iq4QueryPlan.tier == iq4RenderPlan.tier,
         "151 MP spatial mask + heavy runs T2 banded in both render and query plans");
 
-    // Wavelet filter pool (64 MiB) is counted identically in query and render plans across T0/T1/T2.
     RenderParams maskOnly = baseParams();
     applyMask(maskOnly);
     RenderParams maskWavelet = maskOnly;
@@ -625,9 +581,7 @@ void ledger() {
 #endif
 }
 
-// ---- #933 G5：运行期设备显存不足的降级重试 ----
 
-// 计划器的 minTier：T0 起点与 G2/G3/G4 完全一致（tierTable 已覆盖），抬高起点后只在更低的层级里选。
 void stepDownPlanner() {
     const GpuPlanSize tinySize = GpuPlanSize::uniform(64, 48);
     const auto t0 = planGpuExecution(kPhoto, tinySize, kDefault);
@@ -645,7 +599,6 @@ void stepDownPlanner() {
     RAWLAB_CHECK(t3.tier == GpuExecutionTier::Unsupported && t3.limit == GpuPlanLimit::DeviceOutOfMemory,
         "a T3 floor never yields a GPU tier");
 
-    // 能分带的大图从 T0 起本来就选 T2：抬高到 T1 时若 T1 放得下先用 T1，否则仍是 T2。
     const auto g9MaskT1 = planGpuExecution(kMask, kG9M2, kReal48, GpuExecutionTier::PartialResident);
     RAWLAB_CHECK(g9MaskT1.tier == GpuExecutionTier::PartialResident,
         "100 MP mask on a 48 GB budget takes T1 from the T1 floor");
@@ -654,7 +607,6 @@ void stepDownPlanner() {
         "151 MP mask under 8 GiB: T1 does not fit, the T1 floor falls through to T2 (" +
         gib(iq4MaskT1.partialResidentDeviceBytes) + ")");
 
-    // 共享纹理输出只有 T0：T0 显存不足后没有可降的层级。
     const auto surface = kPhoto.with(S::SurfaceOutput);
     RAWLAB_CHECK(planGpuExecution(surface, GpuPlanSize::uniform(8000, 6000), kSim8).tier == GpuExecutionTier::Resident,
         "surface output plans T0 on 8 GiB");
@@ -662,7 +614,6 @@ void stepDownPlanner() {
             GpuExecutionTier::PartialResident).tier == GpuExecutionTier::Unsupported,
         "surface output has no tier below T0");
 
-    // 诊断里的带高：分带预算 / 工作图每行字节（1024 宽 x 12 B），不超过图高。
     const auto banded = planGpuExecution(kPhoto, GpuPlanSize::uniform(1024, 1367), kDefault);
     RAWLAB_CHECK(banded.tier == GpuExecutionTier::Banded && banded.bandRows == (16u << 20) / (1024u * 12u) &&
             banded.workWidth == 1024u && banded.workHeight == 1367u,
@@ -677,10 +628,8 @@ void stepDownPlanner() {
     RAWLAB_CHECK(kMaxGpuTierRetries == 2u, "at most two step-down retries (#933 owner decision)");
 }
 
-// 降级重试驱动：用假的尝试函数覆盖 T0 -> T1 -> T2 -> T3、重试上限与 NoTier。
 void stepDownDriver() {
     using T = GpuExecutionTier;
-    // 真实计划器 + 在给定层级上报显存不足的尝试函数。
     auto run = [](uint32_t oomTiers, std::vector<T>* floors = nullptr) {
         return runWithGpuTierStepDown([&](T minTier, GpuExecutionPlan& plan) {
             if (floors) floors->push_back(minTier);
@@ -708,7 +657,6 @@ void stepDownDriver() {
     RAWLAB_CHECK(none.exhausted && none.retries == 2 && none.plan.tier == T::Banded && floors.size() == 3u,
         "OOM on T0, T1 and T2: exhausted after two retries (Auto -> CPU, Force fails with VRAM budget)");
 
-    // 计划器给出的层级不随起点降低（不应发生）时，次数上限仍然终止循环。
     int attempts = 0;
     const auto capped = runWithGpuTierStepDown([&](T, GpuExecutionPlan& plan) {
         ++attempts;
@@ -718,7 +666,6 @@ void stepDownDriver() {
     RAWLAB_CHECK(capped.exhausted && capped.retries == kMaxGpuTierRetries && attempts == 3,
         "a planner stuck on T0 is cut off after two retries, attempts=" + std::to_string(attempts));
 
-    // 降级后没有放得下的层级：不执行，直接用尽。
     attempts = 0;
     const auto noTier = runWithGpuTierStepDown([&](T minTier, GpuExecutionPlan& plan) {
         ++attempts;
@@ -728,7 +675,6 @@ void stepDownDriver() {
     RAWLAB_CHECK(noTier.exhausted && noTier.retries == 1 && attempts == 2 && noTier.plan.tier == T::Unsupported,
         "surface-like recipe: T0 OOM, nothing below fits, exhausted after one retry");
 
-    // 一开始就在 T2（大图分带）上显存不足：没有更低的 GPU 层级，不重试。
     const auto bandedOom = runWithGpuTierStepDown([&](T, GpuExecutionPlan& plan) {
         plan.tier = T::Banded;
         return GpuTierAttempt::DeviceOutOfMemory;
@@ -766,8 +712,6 @@ void executionReport() {
         "a bandable recipe that ran banded on an Unsupported plan reports T2");
     RAWLAB_CHECK(!GpuExecutionReport{}.planned, "the default report is not planned");
 
-    // 回退原因 15：VRAM budget 故障映射到对外的回退原因；小波等外部滤镜把 {OutOfMemory, VramBudget} 映成 Unsupported，
-    // 这样 Auto 回退 CPU、Force 报 UnsupportedReason::ForceGpu + 原因 15，而真正的宿主机 OutOfMemory 仍保持 OutOfMemory。
     RAWLAB_CHECK(fallbackReasonFromFault(GpuBackendFault::VramBudget) == GpuFallbackReason::VramBudget &&
             static_cast<int>(GpuFallbackReason::VramBudget) == 15,
         "VRAM budget fault maps to fallback reason 15");
@@ -783,7 +727,6 @@ void executionReport() {
             ErrorCode::ProcessingError,
         "existing Unsupported and ProcessingError filter failure mappings stay intact");
 
-    // Pipeline::didRenderBackend / didRenderCpu（HDR 路径调用）必须清空上一帧 SDR 留下的执行层级诊断。
     {
         Pipeline pipe;
         pipe.didRenderBackend(RenderBackend::D3d11);
@@ -794,7 +737,6 @@ void executionReport() {
 }
 
 #if defined(_WIN32) && defined(SONY2FUJI_ENABLE_D3D11)
-// ---- 硬件记账（125）：实际分配峰值不超过计划 x 1.1，且账本确实看到了整幅缓冲。 ----
 
 ImageData syntheticInput(int w, int h) {
     ImageData img(w, h);
@@ -816,8 +758,6 @@ struct HwRecipe {
     void (*apply)(RenderParams&);
 };
 
-// 只在这里决定跳过：没有硬件适配器（或 D3D11 被环境变量关闭）返回 77。之后每个配方都必须在硬件上
-// 成功，设备丢失、被移除等失败一律算失败，不能被当成“没有适配器”跳过。
 int probeHardwareAdapter() {
     D3D11PhotoRenderer renderer;
     const ImageData input = syntheticInput(64, 48);
@@ -830,7 +770,6 @@ int probeHardwareAdapter() {
     }
     RAWLAB_REQUIRE(outcome.succeeded(), "probe render on the hardware adapter: " + outcome.message);
     RAWLAB_REQUIRE(renderer.lastExecutionPlan().residentDeviceBytes > 0, "the probe render records its plan");
-    // 计划之前就返回的渲染（这里是缺少共享纹理描述）不能留下上一次的计划。
     RenderParams early = baseParams();
     early.outputTarget = RenderOutputTarget::GpuSurface;
     const auto rejected = renderer.renderWithOutcome(input, ColorSpace::sRGB, early, 64, 48, 2, out);
@@ -935,16 +874,10 @@ private:
     std::string prev_;
 };
 
-// G4 硬件回归（--d3d11 0）：
-// 1. T2（含 SpotHeal/LocalMasks 分带）与 T0 逐像素一致（max <= 2 DN, mean <= 0.35）且峰值显存下降 >70%；
-// 2. SpotHeal + BasicToneV3 在 T0/T2/CPU 均于污点修复之后建基础色调场；
-// 3. DisplayBuffer + Calibration + BasicToneV3 在 T2、T0 与 CPU 均于校准之后建场；
-// 4. 中途取消不泄漏带缓冲（liveDeviceBytes 回到基线）且后续渲染正常。
 void testT2ParityPeakAndUnifiedBasicToneOrder() {
     constexpr int w = 6000;
     constexpr int h = 4000;
     ImageData input = syntheticInput(w, h);
-    // 在中心放置一块高亮红斑，用来验证 SpotHeal 之后才建 BasicToneV3Field（避免斑点残留暗圈）。
     for (int y = h / 2 - 60; y < h / 2 + 60; ++y) {
         for (int x = w / 2 - 60; x < w / 2 + 60; ++x) {
             input.at(x, y) = RGB(0.95f, 0.08f, 0.08f);
@@ -988,7 +921,6 @@ void testT2ParityPeakAndUnifiedBasicToneOrder() {
                   << " MiB ledgerPeak=" << (peakT0 >> 20) << " MiB other=" << (otherUsage >> 20) << " MiB" << std::endl;
     }
 
-    // simBytes 让 legacyResidentBufferBytes < 288 MiB，从而在 6000x4000 上强制走 T2 分带。
     const uint64_t simBytes = std::clamp<uint64_t>(2800u * kMiB + otherUsage, 2800u * kMiB, 4200u * kMiB);
     {
         ScopedSimVramEnv simGuard(simBytes);
@@ -1013,7 +945,6 @@ void testT2ParityPeakAndUnifiedBasicToneOrder() {
             "T2 vs T0 full-chain parity within viewport ROI tolerance (max<=2, mean<=0.35)");
     }
 
-    // 统一基础色调场建场顺序（DisplayBuffer + 强校准 + BasicToneV3）：
     RenderParams calParams = baseParams();
     calParams.inputType = RenderInputType::DisplayBuffer;
     calParams.displayInput = true;
@@ -1069,7 +1000,6 @@ void testT2ParityPeakAndUnifiedBasicToneOrder() {
         RAWLAB_REQUIRE(d2Cpu.maxDn <= 2 && d2Cpu.meanDn <= 0.35 && d2T0.maxDn <= 2 && d2T0.meanDn <= 0.35,
             "D3D11 Banded DisplayBuffer+Calibration+BasicToneV3 matches CPU and T0 post-calibration field order");
 
-        // 复用同一 D3D11PhotoRenderer：T2 -> T2 切换 SpotHeal+LocalMasks+BasicToneV3（检查缓冲/缓存键一致性）。
         RenderParams healToneParams = baseParams();
         healToneParams.inputType = RenderInputType::Buffer;
         healToneParams.displayInput = false;
@@ -1105,7 +1035,6 @@ void testT2ParityPeakAndUnifiedBasicToneOrder() {
             "Reused D3D11 renderer T2->T2 SpotHeal+Mask+BasicToneV3 matches fresh T2 renderer");
     }
 
-    // 与 CPU 参考链对比（SpotHeal -> BasicToneV3Field -> LocalMasks，验证 T2 与 CPU 前段顺序一致）及取消清理。
     {
         RenderParams spotToneOnly = baseParams();
         spotToneOnly.inputType = RenderInputType::Buffer;
@@ -1150,8 +1079,6 @@ void testT2ParityPeakAndUnifiedBasicToneOrder() {
         RAWLAB_REQUIRE(dSpotCpu.maxDn <= 2 && dSpotCpu.meanDn <= 0.35,
             "D3D11 T2 SpotHeal+BasicToneV3+LocalMasks matches CPU post-SpotHeal field order");
 
-        // 预计算 BasicToneV3Field（computeBasicToneFieldOnGpu = false）在 T2 必须保留 p.basicV3[1]，
-        // 避免误清零导致高光/阴影静默失效。
         {
             RenderParams preParams = baseParams();
             preParams.intent = RenderIntent::Final;
@@ -1197,7 +1124,6 @@ void testT2ParityPeakAndUnifiedBasicToneOrder() {
                 "D3D11 T2 preserves precomputed BasicToneV3Field matching T0 and CPU");
         }
 
-        // 中途取消清理：取消回调在第 8 次轮询触发，验证 BandGuard 释放全部带缓冲且输出未发布。
         spotT2.releaseSourceCache();
         spotT2.releaseWorkspace();
         const uint64_t liveBefore = spotT2.deviceMemoryLiveBytes();
@@ -1225,8 +1151,6 @@ void testT2ParityPeakAndUnifiedBasicToneOrder() {
     }
 }
 
-// 建设备之后才出现的同进程占用也要算进预算：A 先建好设备，B（另一台设备，账本各自独立）随后把
-// 60 MP 重配方整幅常驻占去约 6 GiB；A 再查询/渲染非分带共享表面配方时必须如实扣减 B 的占用。
 void laterUsageShrinksTheBudget() {
     D3D11PhotoRenderer a;
     ImageData out;
@@ -1238,7 +1162,6 @@ void laterUsageShrinksTheBudget() {
     const ImageData input = syntheticInput(9504, 6336);
     D3D11PhotoRenderer b;
     {
-        // 不设模拟开关时 B 在 48 GB 卡上把 60 MP 重配方整幅常驻（~6 GiB）。
         ScopedSimVramEnv realGuard(0u);
         const auto held = b.renderWithOutcome(input, ColorSpace::sRGB, heavyParams, 9504, 6336, 1, out);
         RAWLAB_REQUIRE(held.succeeded() && b.lastRenderResident(),
@@ -1256,8 +1179,6 @@ void laterUsageShrinksTheBudget() {
         "A rejects non-bandable 60 MP surface+heavy once B holds ~6 GiB of the 8 GiB budget");
 }
 
-// G5 硬件回归（--d3d11 0）：真实硬件适配器上的运行期设备 OOM 降级（T0 -> T1 -> T2 -> T3），
-// 核对重试次数上限、像素一致性、回退故障 VramBudget 与设备恢复。
 void testDeviceOomStepDownHardware() {
     struct ScopedOomTiers {
         explicit ScopedOomTiers(const char* v) { _putenv_s(kSimulatedDeviceOomTiersEnv, v); }
@@ -1337,7 +1258,6 @@ int testD3d11(uint64_t cap) {
                   << std::endl;
     }
     if (cap == 8 * kGiB) {
-        // G4：模拟 8 GiB 下 60 MP / 100 MP / 151 MP 的蒙版与污点修复全部走 T2 分带且 <= 1 GiB。
         auto applyMaskHeavy = [](RenderParams& p) { applyHeavy(p); applyMask(p); };
         auto applyHealHeavy = [](RenderParams& p) { applyHeavy(p); applyHeal(p); };
         renderAndAccount(HwRecipe{"mask", applyMask}, 9504, 6336, GpuExecutionTier::Banded);
@@ -1357,7 +1277,7 @@ int testD3d11(uint64_t cap) {
 }
 #endif
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     try {

@@ -35,7 +35,6 @@ using rawlab::test::checkPass;
 
 namespace {
 
-// Minimal synthetic TIFF/DCP binary builder for deterministic in-memory test cases.
 struct TiffEntrySpec {
     uint16_t tag = 0;
     uint16_t type = 0;
@@ -107,7 +106,7 @@ std::vector<uint8_t> buildSingleIfdContainer(uint16_t magic, std::vector<TiffEnt
     out.push_back('I');
     out.push_back('I');
     appendU16(out, magic);
-    appendU32(out, 8u); // first IFD at offset 8
+    appendU32(out, 8u);
     appendU16(out, static_cast<uint16_t>(entries.size()));
     const size_t dataStart = 8 + 2 + entries.size() * 12 + 4;
     std::vector<uint8_t> payload;
@@ -130,7 +129,6 @@ std::vector<uint8_t> buildSingleIfdContainer(uint16_t magic, std::vector<TiffEnt
     return out;
 }
 
-// Well-conditioned realistic dual-illuminant matrices (StdA 2856K & D65 6504K).
 const std::vector<double> kCmStdA = {
     0.9200, -0.2500, -0.0600,
     -0.4100, 1.2400, 0.2100,
@@ -140,7 +138,6 @@ const std::vector<double> kCmD65 = {
     -0.4600, 1.2600, 0.2300,
     -0.0800, 0.1900, 0.6900};
 
-// Row sums match DNG D50 XYZ (0.964295676, 1.0, 0.825104603).
 const std::vector<double> kFmStdA = {
     0.6643, 0.2100, 0.0900,
     0.2700, 0.6800, 0.0500,
@@ -179,8 +176,8 @@ std::vector<uint8_t> buildTestDualDcp(const std::string& model,
     std::vector<TiffEntrySpec> e;
     e.push_back(makeAscii(50708, model));
     e.push_back(makeAscii(50936, "Synthetic Dual Standard"));
-    e.push_back(makeShort(50778, 17)); // StdA
-    e.push_back(makeShort(50779, 21)); // D65
+    e.push_back(makeShort(50778, 17));
+    e.push_back(makeShort(50779, 21));
     e.push_back(makeSRationals(50721, kCmStdA));
     e.push_back(makeSRationals(50722, kCmD65));
     if (withForwardMatrix) {
@@ -201,12 +198,11 @@ std::vector<uint8_t> buildTestDualDcp(const std::string& model,
     if (withTone) {
         e.push_back(makeFloats(50940, {0.0f, 0.0f, 0.25f, 0.20f, 0.50f, 0.52f, 0.75f, 0.82f, 1.0f, 1.0f}));
     }
-    e.push_back(makeSRationals(51109, {0.45})); // BaselineExposureOffset (recorded only, D6)
-    e.push_back(makeLongs(51110, {1}));         // DefaultBlackRender
+    e.push_back(makeSRationals(51109, {0.45}));
+    e.push_back(makeLongs(51110, {1}));
     return buildSingleIfdContainer(0x4352, std::move(e));
 }
 
-// Builds a synthetic DNG with IFD0 profile + 1 ExtraCameraProfiles IFD (tag 50933).
 std::vector<uint8_t> buildSyntheticDngWithExtraProfiles() {
     std::vector<TiffEntrySpec> extraEntries;
     extraEntries.push_back(makeAscii(50936, "Extra Vivid Profile"));
@@ -218,7 +214,7 @@ std::vector<uint8_t> buildSyntheticDngWithExtraProfiles() {
     });
 
     std::vector<TiffEntrySpec> ifd0Entries;
-    ifd0Entries.push_back(makeBytes(50706, {1, 4, 0, 0})); // DNGVersion 1.4.0.0
+    ifd0Entries.push_back(makeBytes(50706, {1, 4, 0, 0}));
     ifd0Entries.push_back(makeAscii(50708, "RawLab Test Camera"));
     ifd0Entries.push_back(makeAscii(50936, "Embedded Primary"));
     ifd0Entries.push_back(makeShort(50778, 17));
@@ -227,7 +223,6 @@ std::vector<uint8_t> buildSyntheticDngWithExtraProfiles() {
     ifd0Entries.push_back(makeSRationals(50722, kCmD65));
     ifd0Entries.push_back(makeSRationals(50964, kFmStdA));
     ifd0Entries.push_back(makeSRationals(50965, kFmD65));
-    // Placeholder offset for ExtraCameraProfiles (patched below).
     ifd0Entries.push_back(makeLongs(50933, {0u}));
     std::sort(ifd0Entries.begin(), ifd0Entries.end(), [](const TiffEntrySpec& a, const TiffEntrySpec& b) {
         return a.tag < b.tag;
@@ -262,7 +257,6 @@ std::vector<uint8_t> buildSyntheticDngWithExtraProfiles() {
     while (out.size() & 3u) out.push_back(0);
 
     const uint32_t extraIfdOffset = static_cast<uint32_t>(out.size());
-    // Patch tag 50933 inline value (count=1 LONG fits in 4 bytes).
     for (int i = 0; i < 4; ++i) {
         out[extraOffsetFieldPos + i] = static_cast<uint8_t>((extraIfdOffset >> (8 * i)) & 0xffu);
     }
@@ -287,7 +281,6 @@ std::vector<uint8_t> buildSyntheticDngWithExtraProfiles() {
     return out;
 }
 
-// CIE Lab D65 + CIEDE2000 for half-size vs full-size flat patch verification.
 std::array<double, 3> linearSrgbToLabD65(const RGB& rgb) {
     const double x = (0.4124564 * rgb.r + 0.3575761 * rgb.g + 0.1804375 * rgb.b) / 0.95047;
     const double y = (0.2126729 * rgb.r + 0.7151522 * rgb.g + 0.0721750 * rgb.b) / 1.00000;
@@ -377,7 +370,6 @@ void testParsingAndRejections() {
         checkPass(nonZeroSha, "computes non-zero SHA-256 over DCP bytes");
     }
 
-    // DNG embedded IFD0 + ExtraCameraProfiles (tag 50933).
     const auto dngBytes = buildSyntheticDngWithExtraProfiles();
     const auto embedded = readDngEmbeddedProfiles(dngBytes.data(), dngBytes.size());
     checkPass(embedded.size() == 2, "readDngEmbeddedProfiles reads IFD0 + ExtraCameraProfiles");
@@ -391,7 +383,6 @@ void testParsingAndRejections() {
                   "embedded profiles receive distinct deterministic SHA-256 digests");
     }
 
-    // Typed rejections.
     {
         const auto badMagic = buildSingleIfdContainer(42, {makeAscii(50708, "X")});
         checkPass(!parseCameraInputProfile(badMagic.data(), badMagic.size(), err).has_value() &&
@@ -415,7 +406,7 @@ void testParsingAndRejections() {
             makeAscii(50708, "Cam"),
             makeShort(50778, 17),
             makeSRationals(50721, kCmStdA),
-            makeShort(52529, 21), // CalibrationIlluminant3
+            makeShort(52529, 21),
         });
         checkPass(!parseCameraInputProfile(triple.data(), triple.size(), err).has_value() &&
                       err == CameraInputProfileError::TripleIlluminant,
@@ -424,7 +415,7 @@ void testParsingAndRejections() {
     {
         const auto customIllum = buildSingleIfdContainer(0x4352, {
             makeAscii(50708, "Cam"),
-            makeShort(50778, 255), // custom
+            makeShort(50778, 255),
             makeSRationals(50721, kCmStdA),
         });
         checkPass(!parseCameraInputProfile(customIllum.data(), customIllum.size(), err).has_value() &&
@@ -436,7 +427,7 @@ void testParsingAndRejections() {
             makeAscii(50708, "Cam"),
             makeShort(50778, 21),
             makeSRationals(50721, kCmD65),
-            makeBytes(52525, {1, 2, 3, 4}), // ProfileGainTableMap
+            makeBytes(52525, {1, 2, 3, 4}),
         });
         checkPass(!parseCameraInputProfile(pgtm.data(), pgtm.size(), err).has_value() &&
                       err == CameraInputProfileError::UnsupportedStages,
@@ -459,7 +450,7 @@ void testParsingAndRejections() {
             makeShort(50778, 21),
             makeSRationals(50721, kCmD65),
             makeLongs(50937, {4, 3, 1}),
-            makeLongs(51107, {1}), // encoding=1 forbidden when values==1
+            makeLongs(51107, {1}),
             makeFloats(50938, makeHueSatData(4, 3, 1, 0.0f, 1.0f, 1.0f)),
         });
         checkPass(!parseCameraInputProfile(badTable.data(), badTable.size(), err).has_value() &&
@@ -486,10 +477,8 @@ void testUnboundedHsvAndOverrangeTone() {
     checkPass(profile.has_value(), "builds test profile for unbounded HSV checks");
     if (!profile) return;
 
-    // 1. Overrange V > 1.0 preserved without clipping under both linear HSM and sRGB LookTable.
     {
         CameraInputProfile identity = *profile;
-        // Set all table entries to identity (dH=0, dS=1, dV=1).
         for (auto& cal : identity.calibrations) {
             for (auto& e : cal.hueSatMap.entries) e = RGB(0.0f, 1.0f, 1.0f);
         }
@@ -507,7 +496,6 @@ void testUnboundedHsvAndOverrangeTone() {
                       "unbounded linear HSM + sRGB LookTable preserves V=4.5 neutral exactly (err=" +
                           std::to_string(errNeutral) + ")");
 
-            // Wide-gamut boost pushing S > 1.0 yields negative opponent channel (not clamped to [0,1]).
             CameraInputProfile satBoost = identity;
             for (auto& cal : satBoost.calibrations) {
                 for (auto& e : cal.hueSatMap.entries) e = RGB(0.0f, 1.35f, 1.0f);
@@ -517,7 +505,6 @@ void testUnboundedHsvAndOverrangeTone() {
             checkPass(boosted.r > 2.0f && (boosted.g < 0.0f || boosted.b < 0.0f),
                       "unbounded HueSatMap preserves V>1 and negative wide-gamut channels");
 
-            // Pre-existing out-of-ProPhoto negative pixel passes through and increments counter.
             uint64_t negCount = 0;
             const RGB negOut = resolved->applyPixel(RGB(-0.5f, 0.2f, 0.2f), &negCount);
             checkPass(negCount >= 1 && std::isfinite(negOut.r) && negOut.r < 0.0f,
@@ -525,7 +512,6 @@ void testUnboundedHsvAndOverrangeTone() {
         }
     }
 
-    // 2. Overrange ToneCurve extends smoothly above 1.0 (not clamped to 1.0).
     {
         const auto resolvedTone = resolveInputTransform(*profile, {0.5, 1.0, 0.6}, InputProfileOptions{false, false, true});
         checkPass(resolvedTone.has_value() && resolvedTone->applyToneCurve, "resolves optional ToneCurve");
@@ -537,7 +523,6 @@ void testUnboundedHsvAndOverrangeTone() {
         }
     }
 
-    // 3. Dual-illuminant endpoints match single-illuminant profiles and transition monotonically.
     {
         const auto resolvedA = resolveInputTransform(*profile, {0.82, 1.0, 0.34}, InputProfileOptions{true, false, false});
         const auto resolvedMid = resolveInputTransform(*profile, {0.60, 1.0, 0.55}, InputProfileOptions{true, false, false});
@@ -580,7 +565,6 @@ void testDngSdkColorSpecCrossCheck() {
         }
         dng_color_spec spec(*negative, &sdkProfile);
 
-        // Feed the exact normalized matrices held by sdkProfile into the DCP buffer.
         std::vector<TiffEntrySpec> entries;
         entries.push_back(makeAscii(50708, "DNGSDK CrossCheck Cam"));
         entries.push_back(makeShort(50778, 17));
@@ -615,11 +599,9 @@ void testDngSdkColorSpecCrossCheck() {
                 const dng_xy_coord sdkXY = spec.NeutralToXY(sdkNeutral);
                 spec.SetWhiteXY(sdkXY);
 
-                // SDK maps raw camera -> PCS; for white-balanced camera (cam_raw = diag(camWhite) * cam_bal):
                 const dng_vector sdkCamWhite = spec.CameraWhite();
                 dng_matrix_3by3 diagWhite(sdkCamWhite[0], 0, 0, 0, sdkCamWhite[1], 0, 0, 0, sdkCamWhite[2]);
                 dng_matrix_3by3 sdkCamBalToPcs = spec.CameraToPCS() * diagWhite;
-                // Normalize SDK matrix rows to exact PCStoXYZ (matches ForwardMatrix row normalization).
                 const dng_vector_3 sdkW = sdkCamBalToPcs * dng_vector_3(1.0, 1.0, 1.0);
                 const dng_vector_3 d50 = PCStoXYZ();
                 dng_matrix_3by3 sdkNorm(d50[0] / sdkW[0], 0, 0, 0, d50[1] / sdkW[1], 0, 0, 0, d50[2] / sdkW[2]);
@@ -655,9 +637,7 @@ void testRawProcessorEndToEndAndStacking() {
 
     RAWProcessor processor;
     checkPass(processor.loadFile(bayerPath) == ErrorCode::Success, "loads synthetic Bayer DNG fixture");
-    // bayer-demosaic.dng declares UniqueCameraModel (tag 50708) = "RawLab synthetic Bayer".
     const std::string fixtureModel = "RawLab synthetic Bayer";
-    // Build a synthetic dual-illuminant DCP matching the fixture's UniqueCameraModel.
     CameraInputProfileError parseErr = CameraInputProfileError::None;
     const auto dcpBytes = buildTestDualDcp(fixtureModel, true, true, true, true, false, 1);
     const auto profile = parseCameraInputProfile(dcpBytes.data(), dcpBytes.size(), parseErr);
@@ -670,14 +650,12 @@ void testRawProcessorEndToEndAndStacking() {
                   compatErr == CameraInputProfileError::None,
               "RAWProcessor::supportsCameraInputProfile accepts matching Bayer DNG");
 
-    // Wrong model rejected.
     CameraInputProfile wrongModel = *profile;
     wrongModel.uniqueCameraModel = "Other Camera 9000";
     checkPass(!processor.supportsCameraInputProfile(wrongModel, &compatErr) &&
                   compatErr == CameraInputProfileError::CameraModelMismatch,
               "rejects mismatched camera model with CameraModelMismatch");
 
-    // v1-v3 rejected, v4 accepted.
     RAWProcessOptions opts;
     opts.applyBaselineExposure = false;
     opts.bayerDemosaic = BayerDemosaicMethod::DualAAHDVNG;
@@ -697,7 +675,6 @@ void testRawProcessorEndToEndAndStacking() {
                   report.appliedLookTable && !report.appliedToneCurve,
               "RAWInputProfileReport records exact active stages");
 
-    // Baseline (inputProfile == nullptr) differs from DCP input.
     RAWProcessOptions baseOpts = opts;
     baseOpts.inputProfile = nullptr;
     ImageData baseImg;
@@ -712,9 +689,6 @@ void testRawProcessorEndToEndAndStacking() {
     checkPass(maxDiffBase > 0.01f, "DCP input meaningfully alters pixels vs embedded matrix (diff=" +
                                        std::to_string(maxDiffBase) + ")");
 
-    // Half-size interactive preview vs full-size flat interior patch ΔE2000 <= 0.5.
-    // Also verify estimatePreviewExposure -> half-size -> full-size reuse on the SAME RAWProcessor
-    // (LibRaw dcraw_process with half_size mutates idata.filters to 0; compatibility must stay valid).
     float estEV = 0.0f;
     RAWProcessOptions halfOpts = opts;
     halfOpts.halfSize = true;
@@ -746,7 +720,6 @@ void testRawProcessorEndToEndAndStacking() {
               "half-size preview vs full-size render matches within dE2000 <= 0.5 (dE=" +
                   std::to_string(halfFullDe) + ")");
 
-    // Stacking existing .rlook on top of DCP input (strength 0 == DCP-input-only; strength 1 renders cleanly).
     const auto dcpLook = DcpLook::loadCached(rlookPath);
     checkPass(dcpLook != nullptr, "loads golden-dcp-look.rlook for stacking test");
     if (dcpLook) {
@@ -828,7 +801,6 @@ void testRawProcessorEndToEndAndStacking() {
 #endif
     }
 
-    // LinearRaw DNG rejected cleanly.
     RAWProcessor linearProc;
     checkPass(linearProc.loadFile(linearPath) == ErrorCode::Success, "loads LinearRaw DNG fixture");
     CameraInputProfile linearProfile = *profile;
@@ -838,7 +810,7 @@ void testRawProcessorEndToEndAndStacking() {
               "LinearRaw DNG rejected with UnsupportedSource");
 }
 
-} // namespace
+}
 
 int main() {
     rawlab::test::resetFailures();

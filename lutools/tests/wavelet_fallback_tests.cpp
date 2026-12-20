@@ -18,7 +18,6 @@ static std::atomic<int> failures{0};
 static std::atomic<int> standaloneFilterReleases{0};
 static std::atomic<int> standaloneEawReleases{0};
 
-// 仅此测试替换静态库的 GPU 滤波实现，不在生产接口加入故障开关。
 namespace sony2fuji {
 bool gpuWaveletFilter(const float*, int, int, const WaveletFilterSettings&, float*) {
     ++failures;
@@ -45,8 +44,6 @@ void releaseIdleFilterBuffersAfterStage() noexcept {}
 void releaseIdleEawBuffersAfterStage() noexcept {}
 }
 
-// 渲染结束收回进程级设备的接线：每次渲染恰好一次；有另一个渲染在进行时不收回，
-// 由最后结束的那个收回。
 static int releaseWiring() {
     std::vector<uint8_t> rgb8(64 * 48 * 3);
     for (size_t i = 0; i < rgb8.size(); ++i) rgb8[i] = static_cast<uint8_t>((i * 37) & 0xff);
@@ -81,7 +78,6 @@ static int releaseWiring() {
     render();
     expectReleases(2, "second render");
 
-    // 另一个线程上的渲染（如后台导出）还没结束：前台渲染结束不能收回它在用的进程级设备。
     std::mutex mutex;
     std::condition_variable changed;
     bool started=false, finish=false;

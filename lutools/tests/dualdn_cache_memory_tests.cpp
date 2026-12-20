@@ -55,8 +55,6 @@ uint64_t appleHeapInUseBytes() {
 }
 #endif
 
-// Stream-writes a 4096x4096 CacheKind::RGB fixture directly in CHW order so the writer
-// itself does not raise process peak RSS before the verify/loadRGBCorrection gates run.
 std::string writeStreamedRgbCache(const std::filesystem::path& cacheDir,
                                   const std::string& key,
                                   int width,
@@ -115,7 +113,7 @@ std::string writeStreamedRgbCache(const std::filesystem::path& cacheDir,
     return payloadDigest;
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     namespace fs = std::filesystem;
@@ -131,7 +129,7 @@ int main(int argc, char** argv) {
         constexpr int kWidth = 4096;
         constexpr int kHeight = 4096;
         constexpr size_t kPixels = static_cast<size_t>(kWidth) * static_cast<size_t>(kHeight);
-        constexpr uint64_t kRgbBytes = kPixels * sizeof(sony2fuji::RGB); // 192 MiB
+        constexpr uint64_t kRgbBytes = kPixels * sizeof(sony2fuji::RGB);
         constexpr uint64_t kMiB = 1024ULL * 1024ULL;
 
         const std::string depDigest = std::string(64, '1');
@@ -140,7 +138,6 @@ int main(int argc, char** argv) {
 
         sony2fuji::ai::DenoiseCache cache(root.u8string());
 
-        // Gate 1: streaming verify() must allocate zero full-image tensors (peak RSS delta < 32 MiB).
         const uint64_t baselineRss = peakRssBytes();
 #if defined(__APPLE__)
         const uint64_t baselineHeap = appleHeapInUseBytes();
@@ -166,7 +163,6 @@ int main(int argc, char** argv) {
                 "DenoiseCache::verify leaked or allocated large heap buffers");
 #endif
 
-        // Gate 2: loadRGBCorrection() must allocate only 1x 192 MiB vector<RGB> (not 2x = 384 MiB).
         const uint64_t preLoadRss = peakRssBytes();
         {
             std::string loadProducer, loadDigest;

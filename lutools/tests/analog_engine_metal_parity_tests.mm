@@ -72,7 +72,7 @@ sony2fuji::ImageData runCpu(const sony2fuji::ImageData& src, sony2fuji::RenderPa
     return out;
 }
 
-} // namespace
+}
 
 int main() {
     sony2fuji::test_analog::ScopedSyntheticAnalogAssets synthAssets;
@@ -87,7 +87,6 @@ int main() {
 
     const auto scene = makeHighDrScene(256, 192);
 
-    // 1. Diffusion-only CPU vs Metal parity + flat-gray energy conservation.
     {
         sony2fuji::RenderParams params{};
         params.intent = sony2fuji::RenderIntent::Preview;
@@ -106,7 +105,6 @@ int main() {
         std::cout << "Diffusion CPU vs Metal MAE = " << mae << "\n";
         check(mae < 0.004, "Diffusion CPU vs Metal MAE < 0.004");
 
-        // Flat gray energy conservation (< 0.002 drift).
         sony2fuji::ImageData flat(128, 128);
         for (auto& px : flat.pixels) px = {0.18f, 0.18f, 0.18f};
         sony2fuji::RenderParams baseP{}, diffP{};
@@ -124,7 +122,6 @@ int main() {
         check(drift < 0.002, "Flat-gray Metal diffusion energy drift < 0.002");
     }
 
-    // 2. Full Stage Parity (Diffusion + Film + Halation + 3-way PCG3D Grain + Lab + Acutance + Print).
     {
         sony2fuji::RenderParams params{};
         params.intent = sony2fuji::RenderIntent::Preview;
@@ -146,7 +143,6 @@ int main() {
         std::cout << "Full Analog (Diff+Hal+Grain+Lab+Acutance+Print) CPU vs Metal MAE = " << mae << "\n";
         check(mae < 0.004, "Full Analog CPU vs Metal MAE < 0.004");
 
-        // trim_memory followed by re-render must stay identical.
         sony2fuji_analog_trim_memory();
         sony2fuji::ImageData outGpuAfterTrim;
         const auto outcome2 = sony2fuji::renderPhotoMetalWithOutcome(
@@ -155,7 +151,6 @@ int main() {
         check(outcome2.succeeded(), "Metal render after trim_memory ok");
         check(computeMae(outGpu, outGpuAfterTrim) < 1e-5, "Metal output after trim_memory is deterministic");
 
-        // Negative Lab ops + useCctToCineon=true analytic parity check (Synthetic Neg 160).
         sony2fuji::RenderParams negLabP{};
         negLabP.intent = sony2fuji::RenderIntent::Preview;
         negLabP.analog.filmPresent = true;
@@ -171,7 +166,6 @@ int main() {
         std::cout << "Negative Lab + useCctToCineon CPU vs Metal MAE = " << negMae << "\n";
         check(negMae < 0.004, "Negative Lab + useCctToCineon CPU vs Metal MAE < 0.004");
 
-        // 2B. A4 EXT1 Grain Curve Parity (Color Neg 35mm/120/4x5 + B&W Achromatic isMono + Reversal)
         for (const char* grainJson : {
             R"({"enabled":true,"stock":"Synthetic Neg 400","format":"35mm","strength":1.0,"grain":{"enabled":true,"amount":1.0,"exposure_coupling":1.0,"seed":2026}})",
             R"({"enabled":true,"stock":"Synthetic Neg 400","format":"120","strength":1.0,"grain":{"enabled":true,"amount":1.0,"exposure_coupling":1.0,"seed":2026}})",
@@ -192,7 +186,6 @@ int main() {
             check(gMae < 0.004, "A4 Grain CPU vs Metal MAE < 0.004");
         }
 
-        // B&W isMono achromatic grain proof on Metal & CPU (R == G == B)
         {
             sony2fuji::RenderParams bwP{};
             bwP.intent = sony2fuji::RenderIntent::Preview;
@@ -213,7 +206,6 @@ int main() {
         }
     }
 
-    // 3. Export gate on Metal GPU must return GpuFailureKind::LicenseRequired (NO silent CPU fallback!).
     {
         if (provider.set_max_unlocked_major) {
             provider.set_max_unlocked_major(provider.context, 1);
@@ -235,8 +227,6 @@ int main() {
         }
     }
 
-    // 4. Direct Metal ABI guards: struct_size, MTLBuffer.length lower bound, >16384 dimension cap (no ObjC crash),
-    //    and out-of-place runFilmMetalImpl with {"enabled":false} writing exact neutral display output.
     @autoreleasepool {
         id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
         id<MTLCommandQueue> queue = [dev newCommandQueue];
@@ -278,7 +268,6 @@ int main() {
             filmEx.purpose = RAWLAB_ANALOG_PURPOSE_PREVIEW;
             filmEx.params_json = R"({"enabled":true,"stock":"Synthetic Neg 160","strength":1.0})";
 
-            // struct_size checks
             auto badView = view;
             badView.struct_size = 4;
             check(rawlab::analog::runDiffusionMetalImpl(&badView, &diffEx) == RAWLAB_ANALOG_INVALID_ARGUMENT,
@@ -294,7 +283,6 @@ int main() {
             check(rawlab::analog::runFilmMetalImpl(&view, &badFilmEx) == RAWLAB_ANALOG_INVALID_ARGUMENT,
                   "Metal film rejects invalid exec struct_size");
 
-            // Undersized buffer length check
             auto smallView = view;
             smallView.linear_in_buffer = (__bridge void*)tinyBuf;
             check(rawlab::analog::runDiffusionMetalImpl(&smallView, &diffEx) == RAWLAB_ANALOG_INVALID_ARGUMENT,
@@ -306,7 +294,6 @@ int main() {
             check(rawlab::analog::runFilmMetalImpl(&smallOutView, &filmEx) == RAWLAB_ANALOG_INVALID_ARGUMENT,
                   "Metal film rejects undersized output_buffer");
 
-            // Oversized single dimension (> 16384) returns UNAVAILABLE instead of throwing ObjC exception
             auto panoView = view;
             panoView.width = 20000;
             panoView.height = 4;
@@ -315,7 +302,6 @@ int main() {
             check(rawlab::analog::runFilmMetalImpl(&panoView, &filmEx) == RAWLAB_ANALOG_UNAVAILABLE,
                   "Metal film returns UNAVAILABLE when width > 16384");
 
-            // Disabled film must populate outBuf matching CPU neutral mapping
             for (uint32_t isDisp : {0u, 1u}) {
                 std::fill_n(outPtr, n * 3u, -99.0f);
                 rawlab_analog_film_exec_v1 disEx{};
@@ -346,9 +332,6 @@ int main() {
         }
     }
 
-    // 5. A3 Physical Negative Scan: non-diagonal RealDye 400 neutrality & black-floor,
-    //    Auto-WB non-inversion (meadow/conifer/night/cast), controls sweep, Auto-WB decoupling,
-    //    !hasExtScan fallback, adversarial dye matrix hardening, and B&W/Reversal parity.
     {
         auto renderScanPair = [&](const sony2fuji::ImageData& img, const std::string& filmJson,
                                   const char* label, sony2fuji::ImageData& outCpu, sony2fuji::ImageData& outGpu) {
@@ -381,7 +364,6 @@ int main() {
             return std::array<double, 3>{sr * inv, sg * inv, sb * inv};
         };
 
-        // 5A. Neutral ramp on realistic asymmetric-D_min off-diagonal RealDye 400
         {
             const float rampVals[8] = {0.0f, 0.004f, 0.02f, 0.04f, 0.09f, 0.18f, 0.55f, 0.90f};
             sony2fuji::ImageData ramp(256, 128);
@@ -425,9 +407,7 @@ int main() {
             check(prevY > 0.75, "A3 RealDye 400 0.90 highlight retains bright headroom");
         }
 
-        // 5B. Auto-WB non-inversion on sunlit meadow (p12), dark conifer (p06), night neon (p13), and genuine cast
         {
-            // Sunlit yellow-green meadow (80% grass + 20% bright sky)
             sony2fuji::ImageData meadow(128, 128);
             for (int y = 0; y < 128; ++y) {
                 for (int x = 0; x < 128; ++x) {
@@ -455,7 +435,6 @@ int main() {
             check((grassAwb[1] - grassAwb[0]) >= (grassOff[1] - grassOff[0]) - 0.035,
                   "A3 Sunlit Meadow Auto-WB does not crush green-red separation");
 
-            // Dark conifer forest (85% deep green + 15% shaded bark)
             sony2fuji::ImageData conifer(128, 128);
             for (int y = 0; y < 128; ++y) {
                 for (int x = 0; x < 128; ++x) {
@@ -475,7 +454,6 @@ int main() {
             check(cMean[1] > cMean[0] && cMean[1] > cMean[2],
                   "A3 Dark Conifer Auto-WB preserves deep green without magenta shift");
 
-            // Night neon (88% dark 0.0025 sky + 12% bright neon)
             sony2fuji::ImageData night(128, 128);
             for (int y = 0; y < 128; ++y) {
                 for (int x = 0; x < 128; ++x) {
@@ -502,7 +480,6 @@ int main() {
             check(computeMae(nOffGpu, nAwbGpu) < 0.003,
                   "A3 Night Neon luma gate keeps Auto-WB neutral (no neon cast shift)");
 
-            // Genuine mild fluorescent green cast on a neutral room scene (G/R = 1.11 < 1.14)
             sony2fuji::ImageData castScene(128, 128);
             for (int y = 0; y < 128; ++y) {
                 for (int x = 0; x < 128; ++x) {
@@ -527,7 +504,6 @@ int main() {
                   "A3 Auto-WB reduces genuine mild green cast on neutral scene (off=" + std::to_string(spOff) + ", awb=" + std::to_string(spAwb) + ")");
         }
 
-        // 5C. Scan controls sweep + CMY/Exposure Auto-WB decoupling + !hasExtScan fallback + B&W/Reversal parity
         {
             sony2fuji::ImageData ctrlImg(128, 128);
             for (int y = 0; y < 128; ++y) {
@@ -554,7 +530,6 @@ int main() {
             const auto lcHi = meanRegion(loConG, 100, 124, 16, 112);
             check(hcHi[1] > lcHi[1] + 0.04, "A3 scan contrast increases highlight-to-mid separation");
 
-            // Wavelength + narrow/broad FWHM parity & neutrality
             for (const char* wlJson : {
                 R"({"enabled":true,"stock":"Synthetic RealDye 400","strength":1.0,"output_mode":"negative_scan","negative_scan":{"red_nm":670,"bandwidth_nm":40}})",
                 R"({"enabled":true,"stock":"Synthetic RealDye 400","strength":1.0,"output_mode":"negative_scan","negative_scan":{"bandwidth_nm":15}})",
@@ -569,7 +544,6 @@ int main() {
                       "A3 wavelength/FWHM stays well-balanced on mid-gray");
             }
 
-            // CMY + Auto-WB decoupling (end-to-end Metal & CPU): cyan=+0.50 MUST NOT be fought by Auto-WB!
             sony2fuji::ImageData awbZeroC, awbZeroG, awbCyanC, awbCyanG, offCyanC, offCyanG;
             renderScanPair(
                 ctrlImg,
@@ -591,7 +565,6 @@ int main() {
             check(std::abs(cMid[0] - oMid[0]) < 0.005 && std::abs(cMid[1] - oMid[1]) < 0.005 && std::abs(cMid[2] - oMid[2]) < 0.005,
                   "A3 Auto-WB does not fight user cyan=+0.5 trim (matches auto_wb=off on neutral gray)");
 
-            // Direct unit checks on buildNegativeScanKernelParams & solveSmallerCastAutoWbFromSamples
             const auto* store = rawlab::analog::loadAssetStore();
             check(store != nullptr, "loadAssetStore non-null for A3 kernel unit tests");
             if (store) {
@@ -629,7 +602,6 @@ int main() {
                     check(std::abs(gBase.r - gTrim.r) < 1e-6f && std::abs(gBase.g - gTrim.g) < 1e-6f && std::abs(gBase.b - gTrim.b) < 1e-6f,
                           "solveSmallerCastAutoWbFromSamples returns identical gains regardless of user CMY/exposure_ev");
 
-                    // !hasExtScan fallback (A4-only pack) with nullptr stockLut AND with real stockLut + useCctToCineon=true + baseEv!=0
                     rawlab::analog::StockExtData zeroExt{};
                     zeroExt.valid = true;
                     const auto kNullLut = rawlab::analog::buildNegativeScanKernelParams(*rdStock, &zeroExt, nullptr, nullptr, pBase);
@@ -647,7 +619,6 @@ int main() {
                     check(std::abs(rs0 - 1.0f) < 1e-4f && std::abs(rs1 - 1.0f) < 1e-4f && std::abs(rs2 - 1.0f) < 1e-4f,
                           "!hasExtScan + useCctToCineon + baseEv!=0 produces unit row-sum matrix");
 
-                    // Adversarial malformed dye matrix (negative/zero dyes) -> safe identity row-sum fallback
                     rawlab::analog::StockExtData badExt = *rdExt;
                     badExt.dyeC41.fill(0.0f);
                     badExt.dyeM41.fill(-2.0f);
@@ -664,7 +635,6 @@ int main() {
                           std::isfinite(brs2) && std::abs(brs2 - 1.0f) < 1e-4f,
                           "Adversarial malformed dye spectra falls back to finite unit row-sum matrix");
 
-                    // Non-monotonic red toe bump (800T unbacked pattern: c(0.003) > c(0.0))
                     rawlab::analog::StockExtData bumpExt = *rdExt;
                     bumpExt.scanBlackNormD = {0.145f, 0.095f, 0.110f};
                     bumpExt.scanGrayNormD = {0.480f, 0.440f, 0.460f};
@@ -675,7 +645,6 @@ int main() {
                 }
             }
 
-            // End-to-end A4-only !hasExtScan (Synthetic Neg 160, useC2C=true), B&W achromatic, and Reversal Negative Scan parity
             sony2fuji::ImageData c2cC, c2cG, bwScanC, bwScanG, slideScanC, slideScanG;
             renderScanPair(
                 scene,
@@ -697,11 +666,7 @@ int main() {
         }
     }
 
-    // 6. A2 Layer-by-Layer Spatial Effects + <=3 Full-Res Texture Pool + <=2048px Unified Spatial Canvas
-    //    + Odd-Dimension Parity + RAW Shooting WB Pass-Through + Legacy BASE_SIZE ABI Gating.
     {
-        // 6A. Full A2 spatial stack (u'v' + MTF + Halation + Grain + DIR + Half-res Acutance Ringing)
-        //     on odd dimensions 257x193 + fullResTexCount <= 3 verification.
         {
             const auto oddScene = makeHighDrScene(257, 193);
             sony2fuji::RenderParams p{};
@@ -721,7 +686,6 @@ int main() {
             check(fullResTex >= 2 && fullResTex <= 3, "A2 Metal full-res RGBA32F pool strictly <= 3 (got " + std::to_string(fullResTex) + ")");
         }
 
-        // 6B. Real <=2048px unified spatial canvas (div > 1) on wide 2100x128 parity + 2560x1700 Metal canvas check.
         {
             const auto wideStrip = makeHighDrScene(2100, 128);
             sony2fuji::RenderParams p{};
@@ -747,7 +711,6 @@ int main() {
                   "A2 Metal halation canvas max dim == 1050 (div=2 on 2100px)");
             check(fullResTex <= 3, "A2 Metal full-res RGBA32F pool <= 3 on 2100x128");
 
-            // Also verify 2560x1700 on Metal GPU directly (div=2 -> maxDim=1280 <= 2048, fullResTex <= 3)
             const auto hiRes = makeHighDrScene(2560, 1700);
             sony2fuji::ImageData hiOut;
             const auto hiResStatus = sony2fuji::renderPhotoMetalWithOutcome(
@@ -761,8 +724,6 @@ int main() {
             check(hiFullTex <= 3, "A2 2560x1700 Metal full-res RGBA32F pool <= 3");
         }
 
-        // 6C. RAW Shooting WB pass-through: default white_balanced zero-shift, opt-in as_shot miredSlope parity
-        //     with zero synthetic tint shift, B&W invariance, and legacy BASE_SIZE ABI gating.
         {
             sony2fuji::ImageData midPatch(64, 64);
             for (auto& px : midPatch.pixels) px = {0.22f, 0.22f, 0.22f};
@@ -785,7 +746,6 @@ int main() {
                 check(computeMae(outCpu, outGpu) < 0.004, std::string("RAW WB CPU vs Metal MAE < 0.004 for ") + stockName);
             };
 
-            // (a) Default white_balanced mode: has_raw_shooting_wb=1 at 2850K tint=+25 produces EXACT zero shift vs has_raw_shooting_wb=0
             sony2fuji::ImageData defNoWbC, defNoWbG, defWithWbC, defWithWbG, expWbC, expWbG;
             runWithWb("Synthetic Neg 400", "", false, 5500.0f, 0.0f, defNoWbC, defNoWbG);
             runWithWb("Synthetic Neg 400", "", true, 2850.0f, 25.0f, defWithWbC, defWithWbG);
@@ -794,7 +754,6 @@ int main() {
             check(computeMae(defNoWbG, defWithWbG) < 1e-6, "A2 default camera-WB Metal produces exact zero shift at 2850K/+25 tint");
             check(computeMae(defNoWbG, expWbG) < 1e-6, "A2 explicit white_balanced Metal produces exact zero shift at 2850K/+25 tint");
 
-            // (b) Explicit scene_illuminant="as_shot" exercises physical miredSlope identically across CPU & Metal with zero tint shift
             sony2fuji::ImageData cDayC, cDayG, cTungC, cTungG, cTungTintC, cTungTintG, cCoolC, cCoolG;
             runWithWb("Synthetic Neg 400", R"(,"scene_illuminant":"as_shot")", true, 5500.0f, 0.0f, cDayC, cDayG);
             runWithWb("Synthetic Neg 400", R"(,"scene_illuminant":"as_shot")", true, 2800.0f, 0.0f, cTungC, cTungG);
@@ -820,7 +779,6 @@ int main() {
             check(std::max({std::abs(bwPx.r - bwPx.g), std::abs(bwPx.g - bwPx.b)}) < 1e-4f,
                   "A2 B&W with RAW WB stays strictly achromatic");
 
-            // Legacy ABI struct_size == RAWLAB_ANALOG_FILM_EXEC_V1_BASE_SIZE must succeed and ignore RAW WB tail even with as_shot
             @autoreleasepool {
                 id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
                 id<MTLCommandQueue> queue = [dev newCommandQueue];

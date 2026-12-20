@@ -1,8 +1,3 @@
-// SONY2FUJI_SIMULATED_VRAM_BYTES (#909): the 8 GB release-gate switch.
-// Default run: parsing and the sizes derived from it, with the switch unset and set (any platform).
-// --d3d11 [cap]: on a hardware D3D11 adapter, the photo renderer, the HDR context and the DirectML
-// inventory must size from min(real, cap); ctest runs it once unset and once capped, because the HDR
-// context is a process singleton that reads the switch only when it creates its device.
 #include "base/simulated_vram.h"
 #include "backends/gpu/common/photo_bands.h"
 #include "backends/gpu/common/hdr_gpu_bands.h"
@@ -53,7 +48,6 @@ void testParsing() {
     require(parseSimulatedVramBytes("-1") == 0, "negative values are rejected");
     require(parseSimulatedVramBytes(" 1") == 0, "whitespace is rejected");
     require(parseSimulatedVramBytes("18446744073709551615") == UINT64_MAX, "largest value parses");
-    // Without the overflow guard these wrap to 1 and 7766279631452241919, never to 0.
     require(parseSimulatedVramBytes("18446744073709551617") == 0, "overflow by one is rejected");
     require(parseSimulatedVramBytes("99999999999999999999") == 0, "a long overflow is rejected");
     require(capVramBytes(48 * kGiB, 0) == 48 * kGiB, "off keeps the real value");
@@ -61,7 +55,6 @@ void testParsing() {
     require(capVramBytes(6 * kGiB, 8 * kGiB) == 6 * kGiB, "a smaller card is not raised");
     require(capVramBytes(0, 8 * kGiB) == 0, "an unknown budget stays unknown");
 
-    // SONY2FUJI_SIMULATED_DEVICE_OOM_TIERS (#933 G5): bit n = allocations at Tn fail.
     require(parseSimulatedDeviceOomTiers(nullptr) == 0u, "OOM switch: null is off");
     require(parseSimulatedDeviceOomTiers("") == 0u, "OOM switch: empty is off");
     require(parseSimulatedDeviceOomTiers("0") == 0b001u, "OOM switch: T0 only");
@@ -72,7 +65,6 @@ void testParsing() {
     require(parseSimulatedDeviceOomTiers("T0") == 0u, "OOM switch: names are rejected");
 }
 
-// A 61 MP frame (9504 x 6336, float RGB) is 722 MB: resident on a 48 GB card, banded on an 8 GB one.
 bool photoFrameResident(size_t budget) {
     return uint64_t(9504) * 6336 * sizeof(RGB) <= budget;
 }
@@ -93,7 +85,6 @@ void testDerivedSizes() {
     require(photo == 512 * kMiB, "8 GiB switch: photo budget is 512 MiB, got " + std::to_string(photo));
     require(hdrBudget == 512 * kMiB, "8 GiB switch: HDR budget is 512 MiB, got " + std::to_string(hdrBudget));
     require(!photoFrameResident(photo), "8 GiB switch: 61 MP frame goes banded");
-    // HDR bands (16-byte rows per pixel at 16352 px wide) halve with the budget.
     const size_t rowBytes = size_t(16352) * 16u;
     require(hdr::detail::bandRowsForBudget(rowBytes, hdrBudget, 10880) * 2u ==
             hdr::detail::bandRowsForBudget(rowBytes, 1 * kGiB, 10880), "8 GiB switch: HDR bands halve");
@@ -144,8 +135,6 @@ int testHardware(uint64_t cap) {
     require(adapterMemory(low, high, dedicated, shared), "renderer adapter is enumerable");
     const uint64_t sizedFrom = capVramBytes(dedicated > 0 ? dedicated : shared, cap);
     const size_t expectedHdr = std::clamp<size_t>(size_t(sizedFrom / 16u), hdr::detail::kHdrBandBytes, size_t(kGiB));
-    // 照片渲染器（#933 G2）：常驻总量为 DXGI 额度（套用开关后）的 80%，单资源上限按显存 / 4；
-    // 能分带的配方沿用旧规则，单缓冲上限与 HDR 同为 clamp(显存 / 16, 一个分带, 1 GiB)。
     const size_t expectedLegacy = std::clamp<size_t>(size_t(sizedFrom / 16u), kPhotoTileBytes, size_t(kGiB));
     const GpuMemoryBudget photoBudget = renderer.memoryBudget();
     const size_t photo = renderer.residentBudgetBytes();
@@ -156,14 +145,12 @@ int testHardware(uint64_t cap) {
               << " MiB, photo resident=" << (photo >> 20) << " MiB, max buffer=" << (photoBudget.maxBufferBytes >> 20)
               << " MiB, legacy per-buffer=" << (photoBudget.legacyResidentBufferBytes >> 20)
               << " MiB, HDR budget=" << (hdrBudget >> 20) << " MiB" << std::endl;
-    // Every call site is checked before failing, so one red run names each one that ignores the switch.
     std::string failures;
     auto check = [&failures](bool condition, const std::string& message) {
         if (!condition) failures += (failures.empty() ? "" : "; ") + message;
     };
     check(cap == 0 || (photoBudget.deviceBudgetBytes > 0 && photoBudget.deviceBudgetBytes <= cap),
         "photo renderer device budget ignores the switch: " + std::to_string(photoBudget.deviceBudgetBytes));
-    // 常驻上限 = (额度 - 本进程账本之外的占用) 的 80%，每次渲染前重读。
     const uint64_t available = photoBudget.deviceBudgetBytes > photoBudget.otherUsageBytes
         ? photoBudget.deviceBudgetBytes - photoBudget.otherUsageBytes : 0u;
     check(photo == photoBudget.residentBudgetBytes &&
@@ -192,7 +179,6 @@ int testHardware(uint64_t cap) {
         std::cout << "DirectML " << device.value("name", std::string()) << ": dedicated=" << (dedicatedAI >> 20)
                   << " MiB, budget=" << (budget >> 20) << " MiB" << std::endl;
         check(cap == 0 || budget <= cap, "DirectML budget ignores the switch: " + std::to_string(budget));
-        // Selection ranks adapters by real dedicated memory; the switch must not reorder them.
         if (device.value("luid", std::string()) == rendererLuid)
             check(dedicatedAI == dedicated, "DirectML dedicated memory used for selection was capped");
     }
@@ -202,7 +188,7 @@ int testHardware(uint64_t cap) {
 }
 #endif
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     try {

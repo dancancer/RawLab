@@ -135,7 +135,6 @@ void testProgramBinaryDiskCache() {
     }
     require(binCount >= 3, "disk cache holds at least 3 .bin entries");
 
-    // Warm run on brand new renderer instance must hit glProgramBinary without invoking glslang!
     rawlabtest::glesVmStats().resetCounters();
     sony2fuji::ImageData warmOut;
     {
@@ -151,7 +150,6 @@ void testProgramBinaryDiskCache() {
         require(maxRgbDiff(coldOut, warmOut) == 0.0f, "warm binary produces identical output");
     }
 
-    // Corrupt one binary file -> must detect corruption, fall back cleanly to compile+link, and heal disk cache.
     {
         std::fstream f(firstBin, std::ios::in | std::ios::out | std::ios::binary);
         require(static_cast<bool>(f), "open cached binary for corruption test");
@@ -173,7 +171,6 @@ void testProgramBinaryDiskCache() {
         require(maxRgbDiff(coldOut, healedOut) == 0.0f, "healed fallback output matches cold");
     }
 
-    // Simulated driver rejection inside glProgramBinary (even with intact SHA-256) must also fall back cleanly.
     rawlabtest::glesVmStats().resetCounters();
     rawlabtest::glesVmConfig().failNextProgramBinary = true;
     sony2fuji::ImageData driverFallbackOut;
@@ -187,7 +184,6 @@ void testProgramBinaryDiskCache() {
         require(maxRgbDiff(coldOut, driverFallbackOut) == 0.0f, "driver fallback output matches cold");
     }
 
-    // Unsupported GL_NUM_PROGRAM_BINARY_FORMATS == 0 cleanly compiles without touching disk cache.
     rawlabtest::glesVmConfig().numProgramBinaryFormats = 0;
     rawlabtest::glesVmStats().resetCounters();
     sony2fuji::ImageData noFmtOut;
@@ -236,7 +232,6 @@ void testUnifiedEglContextAndLutConcurrency() {
             "ScopedFilterContext reuses renderer EGLContext with zero extra context creation");
     }
 
-    // Verify renderer EGLContext remains healthy after ScopedFilterContext teardown!
     sony2fuji::ImageData outAfter;
     const auto outcomeAfter = renderer.renderWithOutcome(
         sony2fuji::GpuSourceSpan::fromImageData(src), sony2fuji::ColorSpace::sRGB,
@@ -244,7 +239,6 @@ void testUnifiedEglContextAndLutConcurrency() {
     require(outcomeAfter.succeeded(), "renderer remains healthy after FilterExecutionContext destruction");
     require(rawlabtest::glesVmStats().createContextCalls == 1, "still only 1 EGLContext created");
 
-    // Verify sourceCacheBytes / workspaceBytes and release APIs
     params.exposureEV = 0.2f;
     params.basicV3 = true;
     params.basicTone = {0.4f, -0.3f};
@@ -261,7 +255,6 @@ void testUnifiedEglContextAndLutConcurrency() {
     renderer.releaseSourceCache();
     require(renderer.sourceCacheBytes() == 0, "releaseSourceCache zeroes sourceCacheBytes");
 
-    // Per-thread thread-local GLES LUT contexts (no global static context or gles_mutex, clean RAII destruction on thread exit)
     {
         sony2fuji::LUT3D identityLut;
         require(identityLut.loadFromData(
@@ -307,7 +300,6 @@ void testGpuGuidanceFieldsAndExposureCache() {
     const auto src = makePatternImage(96, 72);
     sony2fuji::GlesPhotoRenderer renderer;
 
-    // 1. BasicToneV3Field GPU build + exposure-invariant cache + parity vs CPU
     uint64_t buildCount = 0;
     sony2fuji::RenderParams gpuParams{};
     gpuParams.basicV3 = true;
@@ -326,7 +318,6 @@ void testGpuGuidanceFieldsAndExposureCache() {
     require(buildCount == 1, "BasicToneV3 GPU build incremented counter once");
     require(renderer.readbackCount() == 1, "BasicToneV3 render performed only 1 readback");
 
-    // CPU reference
     const auto toSrgb = sony2fuji::ColorConverter::getConversionMatrix(
         sony2fuji::ColorSpace::sRGB, sony2fuji::ColorSpace::sRGB);
     const sony2fuji::RGB expWB(
@@ -345,7 +336,6 @@ void testGpuGuidanceFieldsAndExposureCache() {
     const float basicDiff = maxRgbDiff(gpuOut1, cpuFieldOut);
     require(basicDiff <= 5e-4f, "GPU BasicToneV3 field matches CPU field within 5e-4");
 
-    // Changing only exposureEV reuses exposure-invariant base field cache (buildCount stays 1!)
     gpuParams.exposureEV = 1.25f;
     gpuParams.basicToneGpuScalarExposure = std::exp2(1.25f);
     sony2fuji::ImageData gpuOut2;
@@ -369,7 +359,6 @@ void testGpuGuidanceFieldsAndExposureCache() {
         cpuFieldParams2, 96, 72, 501, cpuFieldOut2).succeeded(), "CPU-field render 2 succeeded");
     require(maxRgbDiff(gpuOut2, cpuFieldOut2) <= 5e-4f, "Exposure-derived GPU field matches CPU rebuild");
 
-    // 2. Dehaze + Clarity GPU generation parity vs CPU precomputed fields, zero mid-pipeline readback on Preview
     sony2fuji::RenderParams atmoGpu{};
     atmoGpu.basicV3 = true;
     atmoGpu.processingVersion = sony2fuji::ProcessingVersion::BasicV3;
@@ -385,7 +374,6 @@ void testGpuGuidanceFieldsAndExposureCache() {
         atmoGpu, 96, 72, 601, atmoGpuOut).succeeded(), "GPU dehaze+clarity preview succeeded");
     require(renderer.readbackCount() - rbBefore == 1, "GPU dehaze+clarity preview performs ZERO mid-pipeline readbacks");
 
-    // CPU reference via precomputed fields built on the exact pre-dehaze working stage output
     sony2fuji::RenderParams atmoBase = atmoGpu;
     atmoBase.atmosphere = {};
     sony2fuji::ImageData preIn;
@@ -419,7 +407,6 @@ void testFusedChromaDenoiseZeroReadback() {
     ScopedTempDir cacheDir("wave3c_chroma_cache_tmp");
     ScopedEnvVar envGuard("RAWLAB_GLES_SHADER_CACHE_DIR", cacheDir.dir.string().c_str());
 
-    // Flat image guarantees confidence == 0 bypass with zero mid-pipeline readback; patterned image with zero noise also bypasses cleanly.
     const auto src = makePatternImage(96, 72);
     sony2fuji::GlesPhotoRenderer renderer;
     sony2fuji::RenderParams p0{};
@@ -440,7 +427,6 @@ void testFusedChromaDenoiseZeroReadback() {
     require(renderer.readbackCount() == 2, "chromaDenoise=1 keeps 1 readback per render");
     require(maxRgbDiff(baseOut, out1) <= 2e-4f, "clean image chromaDenoise=1 preserves input within 2e-4");
 
-    // Mode 2 on noisy synthetic 128x256 image (8 tiles >= 8 required) -> compare against CPU OpenCV reference, and confirm 0 mid-pipeline readbacks!
     sony2fuji::ImageData noisy(128, 256);
     uint32_t rng = 1234567u;
     for (int y = 0; y < 256; ++y) {
@@ -473,7 +459,6 @@ void testFusedChromaDenoiseZeroReadback() {
         p2, 128, 256, 702, out2).succeeded(), "GLES chromaDenoise=2 succeeded");
     require(renderer.readbackCount() - rbBefore == 1, "chromaDenoise=2 keeps readbackCount == 1");
 
-    // Verify noise energy in chroma channels actually dropped significantly!
     auto chromaVar = [](const sony2fuji::ImageData& img) {
         double acc = 0.0;
         for (const auto& px : img.pixels) {
@@ -505,7 +490,6 @@ void testGeometryOutputSharpenAndTpdfReadback() {
     ScopedTempDir cacheDir("wave3c_geom_cache_tmp");
     ScopedEnvVar envGuard("RAWLAB_GLES_SHADER_CACHE_DIR", cacheDir.dir.string().c_str());
 
-    // 1. Float geometry parity vs photo_geometry.cpp (<= 4e-5f)
     const auto src = makePatternImage(95, 73);
     sony2fuji::GeometryOptions geom{};
     geom.quarter_turns = 1;
@@ -540,7 +524,6 @@ void testGeometryOutputSharpenAndTpdfReadback() {
     const float geomDiff = maxRgbDiff(gpuGeom, cpuGeom);
     require(geomDiff <= 4e-5f, ("GLES geometry matches CPU within 4e-5f (got " + std::to_string(geomDiff) + ")").c_str());
 
-    // 2. Output sharpening + TPDF RGB8 & RGBA8 readback parity (including odd byte-unaligned RGB8 dimensions!)
     const auto oddSrc = makePatternImage(67, 43);
     sony2fuji::ImageData oddBase;
     require(renderer.renderWithOutcome(
@@ -607,7 +590,6 @@ void testGeometryOutputSharpenAndTpdfReadback() {
         require(maxDn <= 1, ("GPU outputSharpen + TPDF uint8 matches CPU within 1 DN (got " + std::to_string(maxDn) + ")").c_str());
     }
 
-    // 3. Force-mode admission / non-resident geometry limit check
     rawlabtest::glesVmConfig().maxSsboBytes = 4096;
     sony2fuji::GlesPhotoRenderer tinyLimitRenderer;
     sony2fuji::ImageData rejected;
@@ -647,7 +629,6 @@ void testGlesC5EawWavelet() {
     const float guideSigma[3]{0.025f, 0.018f, 0.018f};
     const sony2fuji::EawGpuPatch patches[2]{{8, 8}, {24, 12}};
 
-    // CPU reference for 6-level C5 EAW (matches eaw_denoise_impl.h + wavelet_denoise.cpp)
     auto normalizeRgb = [&](const sony2fuji::RGB& p) -> sony2fuji::RGB {
         auto normCh = [&](float v, int c) {
             return v >= 0.0f ? 2.0f * v / (std::sqrt(model.a[c] * v + model.b[c]) + model.r[c]) : v / model.r[c];
@@ -736,7 +717,6 @@ void testGlesC5EawWavelet() {
         patchMeanAbs(pBuf.data(), 2, refSigma[s]);
     }
 
-    // Bind ScopedFilterContext to GlesPhotoRenderer's shared EGLContext
     sony2fuji::GlesPhotoRenderer renderer;
     sony2fuji::ImageData warmupOut;
     sony2fuji::RenderParams warmParams{};
@@ -862,11 +842,8 @@ void testGlesC5EawWavelet() {
     std::cout << "PASS testGlesC5EawWavelet (energyErr=" << maxEnergyErr << ", eawDiff=" << eawDiff << ")\n";
 }
 
-} // namespace
+}
 
-// #936：去噪优先的粗尺度 guided 把每像素 8 个系数写进 BandA，而 BandA 只按细尺度分块（含 halo）分配。
-// 16x3200 的 1/4 粗网格是 4x800=3200 像素，大于分块 16x192=3072 像素。VM 越界读回 0、越界写丢弃，
-// 表现为图底部粗尺度修正偏离 CPU（真机上是未定义行为）。底色不能是中性灰：读回 0 的系数把色度清零，灰底上看不出偏差。
 void testFusedChromaCoarseGridFitsBandScratch() {
     rawlabtest::resetGlesVmState();
     ScopedTempDir cacheDir("wave3c_chroma_coarse_cache_tmp");
@@ -907,7 +884,6 @@ void testFusedChromaCoarseGridFitsBandScratch() {
         sony2fuji::ErrorCode::Success && diagnostics.applied, "CPU chroma reference applied on the tall image");
     const float chDiff = maxRgbDiff(out, cpuRef);
     std::cout << "testFusedChromaCoarseGridFitsBandScratch cpuDiff=" << chDiff << '\n';
-    // 整幅一致时与 CPU 的差约 1.7e-3；BandA 越界时约 2.1e-2（同一图实测）。
     require(chDiff <= 3e-3f, ("GPU chromaDenoise=2 tracks CPU on a coarse grid larger than one band (got " +
         std::to_string(chDiff) + ")").c_str());
     std::cout << "PASS testFusedChromaCoarseGridFitsBandScratch\n";

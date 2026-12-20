@@ -104,7 +104,6 @@ int main() {
     assert(sony2fuji_session_set_display_lens_metadata(session.value, &metadata) == SONY2FUJI_STATUS_OK);
     auto invalidVignette = vignette; invalidVignette.vignetting = 2;
     assert(sony2fuji_session_set_lens_correction_v2(session.value, &invalidVignette) == SONY2FUJI_STATUS_INVALID_ARGUMENT);
-    // A v1 caller resets the extension rather than inheriting a previous image's color correction.
     assert(sony2fuji_session_set_lens_correction(session.value, &config) == SONY2FUJI_STATUS_OK);
     assert(render(session.value, request) == baseline);
     config.distortion = config.tca = 1;
@@ -120,7 +119,6 @@ int main() {
     assert(render(session.value, request) == corrected);
     request.intent = SONY2FUJI_INTENT_FINAL;
 
-    // The adapters already orient pixels; correction must commute with that orientation.
     for (int orientation = 1; orientation <= 8; ++orientation) {
         metadata.source_orientation = orientation;
         assert(sony2fuji_session_set_display_lens_metadata(session.value, &metadata) == SONY2FUJI_STATUS_OK);

@@ -87,7 +87,6 @@ void checkInversePhases() {
     double* bands=swt2(transform,input.data());
     for (int block=0;block<13;++block) for (int i=0;i<count;++i) bands[block*count+i]*=(block+1)/13.;
     iswt2(transform,bands,output.data());
-    // PyWavelets 1.8.0 SWT2/db2 golden values after independent band scaling.
     const struct { int y,x; double value; } expected[] = {
         {0,0,-.2738124900474262},{0,1,-.017185133942234438},{1,0,-.3584904456310259},
         {1,1,-.0998608450955982},{7,19,-.00019012365457268078},{12,31,.17842123406497076},
@@ -96,7 +95,6 @@ void checkInversePhases() {
     for (const auto& p:expected) assert(std::abs(output[p.y*columns+p.x]-p.value)<1e-11);
     free(bands); wt2_free(transform); wave_free(wave);
 
-    // Independent arbitrary coefficients, not just forward-consistent bands.
     constexpr int tall=256,wide=192,pixels=tall*wide,depth=6;
     wave=wave_init("db2");
     transform=wt2_init(wave,"swt",tall,wide,depth);
@@ -360,8 +358,6 @@ void checkImmutableSourceReload(ProcessingVersion version) {
         ColorSpace::AdobeRGB)==ErrorCode::InvalidFormat);
     assert(std::memcmp(image.pixels.data(),converted.pixels.data(),converted.pixels.size()*sizeof(RGB))==0);
 #if defined(TEST_WAVELET_GPU_DISABLED)
-    // 无 GPU 构建可确定触发 Force 失败，覆盖 Auto 重新载入工作图的重试路径。
-    // 没有编译后端属于能力缺失：Force 返回 Unsupported 并记录 GpuDisabled，而不是处理错误。
     const WaveletDenoiseOptions legacy{true,10,72,100,ProcessingVersion::Legacy};
     WaveletDenoiseAnalysisCache retryCache;
     WaveletDenoiseDiagnostics info;

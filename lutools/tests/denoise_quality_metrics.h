@@ -109,7 +109,6 @@ inline Metrics measure(const sony2fuji::ImageData& image, const sony2fuji::Image
                 }
             const double count = double(roi.width-2) * (roi.height-2);
             error.referenceLaplacianRms = std::sqrt(targetSquared / count);
-            // 参考能量同时输出，避免把平坦区或参考噪声中的不稳定投影当作细节质量。
             if (*error.referenceLaplacianRms > 1e-10)
                 error.lumaLaplacianGain = product / targetSquared;
         }
@@ -118,4 +117,4 @@ inline Metrics measure(const sony2fuji::ImageData& image, const sony2fuji::Image
     return result;
 }
 
-} // namespace denoise_quality
+}

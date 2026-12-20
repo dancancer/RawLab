@@ -10,7 +10,6 @@
 
 using namespace sony2fuji;
 
-// 测试可重复触发失败，不依赖本机 GPU 是否可用，也不改变正式后端。
 bool sony2fuji::gpuWaveletFilter(const float*, int, int, const WaveletFilterSettings&, float*) { return false; }
 bool sony2fuji::eawGpuAvailable() { return false; }
 bool sony2fuji::gpuEawAnalyze(const float*, int, int, const EawGpuModel&, const EawGpuPatch*, int,
