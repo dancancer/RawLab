@@ -43,7 +43,6 @@ public enum BatchArtifactRetention {
                                maxAge: TimeInterval = RetentionPolicy.batchArtifactMaxAge,
                                maxCount: Int = RetentionPolicy.batchArtifactMaxCount,
                                willReclaimGroup: ((UUID) -> Void)? = nil) -> Int {
-        // 以任务 id 归组：一个条目的产物目录与 journal 记录（含输入副本目录）同进同退。
         var groups: [String: (id: UUID, key: String, date: Date, parts: [(url: URL, companion: URL?, modificationDate: Date)])] = [:]
         func add(_ id: UUID, _ date: Date, url: URL, companion: URL?, modificationDate: Date) {
             let key = id.uuidString
@@ -70,12 +69,10 @@ public enum BatchArtifactRetention {
             add(id, date, url: url, companion: journalRoot.appendingPathComponent(id.uuidString, isDirectory: true),
                 modificationDate: date)
         }
-        // 同日期时按 id 倒序，保证 100 条边界上的清退选取可复现。
         var reclaimed = 0
         for (index, group) in groups.values.sorted(by: { $0.date != $1.date ? $0.date > $1.date : $0.key > $1.key }).enumerated() {
             if now.timeIntervalSince(group.date) <= maxAge && index < maxCount { continue }
             willReclaimGroup?(group.id)
-            // 后台清扫期间首屏恢复或新写入可能复用同 id：删除前复核活跃保护与磁盘最新时间，避免误删已恢复任务。
             if isJobProtected(group.id) || hasNewerActivityOnDisk(parts: group.parts) {
                 continue
             }

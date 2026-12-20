@@ -103,7 +103,6 @@ extension EditorModel {
         queue.async { [weak self] in
             self?.invalidateManagedEngine()
         }
-        // 通知缩略图协调器重刷可见瓦片，确保下载/替换/移除模型后侧栏与网格即时更新。
         NotificationCenter.default.post(name: RenderEngine.aiModelAvailabilityDidChangeNotification, object: nil)
         if installed {
             if settings.activeAIDenoise && file != nil && (aiRequiresExplicitRetry || aiState != .ready) && !aiState.isRunning {
@@ -114,7 +113,6 @@ extension EditorModel {
             let hadActiveAI = settings.activeAIDenoise || aiManuallyRequested || aiState != .idle || aiIdentity != nil
             resetAITask()
             if hadActiveAI && settings.activeAIDenoise {
-                // 保留已保存的 AI 开关，但移除模型后失效旧的就绪状态与导出可用态，防止假就绪和重装后漏校验。
                 previewOutdated = true
                 invalidateScheduledRenders()
                 refreshBusy()
@@ -137,7 +135,6 @@ extension EditorModel {
     }
 
     func aiResultUnavailable() {
-        // 已发布结果被删掉或淘汰后需重新准备；失败/取消则等待用户明确重试。
         if aiState == .ready { aiIdentity = nil; aiState = .idle }
         synchronizeAI()
     }
@@ -176,13 +173,11 @@ extension EditorModel {
         aiDebounce?.cancel(); aiDebounce = nil
         aiPreparation?.cancel(); aiPreparation = nil
         aiManuallyRequested = false; aiState = .cancelled
-        // 已保存的 AI 外观不静默关闭；取消重建后，导出继续报告结果未就绪。
         resumeOrdinaryPreviewAfterAI()
     }
 
     private func resumeOrdinaryPreviewAfterAI() {
         guard !settings.activeAIDenoise else { return }
-        // 首次准备尚未改变外观；重绘当前普通参数，同时保留失败或取消提示。
         aiIdentity = nil
         schedule()
     }
@@ -191,7 +186,6 @@ extension EditorModel {
         aiManuallyRequested = !settings.activeAIDenoise
         aiRequiresExplicitRetry = false
         aiIdentity = nil
-        // 旧预览不能在重试或取消后覆盖新的 AI 状态。
         invalidateScheduledRenders()
         previewOutdated = true
         refreshBusy()

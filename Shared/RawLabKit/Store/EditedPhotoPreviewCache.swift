@@ -11,7 +11,6 @@ public struct PhotoPreviewCacheKey: Hashable, Sendable {
     }
     public init(identity: Data, adjustments: Data, resources: Data = Data(), edge: Int, rendererVersion: String = Self.rendererVersion) {
         var hash = SHA256()
-        // 长度前缀避免不同字段在拼接边界上生成相同输入。
         for component in [Data("edited-photo-preview-v1".utf8), Data(rendererVersion.utf8), identity, adjustments, resources, Data(String(edge).utf8)] {
             var length = UInt64(component.count).bigEndian
             withUnsafeBytes(of: &length) { hash.update(data: Data($0)) }
@@ -33,10 +32,6 @@ public final class EditedPhotoPreviewCache: @unchecked Sendable {
     private let maximumEntries: Int
     private let maximumBytes: Int
     private let lock = NSLock()
-    // 进程内 LRU 索引（digest→字节数，order 由旧到新）：淘汰只查索引，不再每写一次
-    // 全目录枚举 + stat（256 张约 3.3 万次）。仅首次访问加载一次；索引命中即视为
-    // 文件存在，外部删除（系统缓存清理）在读取失败时剔除并按 miss 重渲染自愈。
-    // 跨进程共享目录时每实例各自加载一次，并发双开时配额为软上限。
     private var order: [String]?
     private var sizes: [String: Int] = [:]
     private var indexedBytes = 0
@@ -66,13 +61,11 @@ public final class EditedPhotoPreviewCache: @unchecked Sendable {
             touch(key.digest)
             return data
         } catch {
-            // 文件已被外部删除：索引条目剔除，本张按 miss 重渲染并回写。
             removeIndexed(key.digest)
             return nil
         }
     }
 
-    /// 容器首尾帧界完整性：PNG 须签名齐 + 以 IEND 块结尾，JPEG 须 SOI 开 EOI 闭；其余容器一律不完整。
     private static func isCompleteContainer(_ data: Data) -> Bool {
         if data.count >= 57, data.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
             return data.suffix(12).elementsEqual([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82])
@@ -145,8 +138,6 @@ public final class EditedPhotoPreviewCache: @unchecked Sendable {
         directory.appendingPathComponent(digest).appendingPathExtension("preview")
     }
 
-    // 首次访问加载磁盘现状：一次枚举按 mtime 排出淘汰次序（与旧的每次全扫排序等价），
-    // 目录缺失或不可读按空索引处理（读取 miss、写入前 createDirectory 负责真实报错）。
     private func ensureLoaded() {
         guard order == nil else { return }
         observeFileOperation?(.scan)
@@ -190,7 +181,6 @@ public final class EditedPhotoPreviewCache: @unchecked Sendable {
         if let position = order?.firstIndex(of: digest) { order?.remove(at: position) }
     }
 
-    // 外部已删除的文件也必须从索引剔除，保证清退循环必定收敛。
     private func evict(_ digest: String, manager: FileManager) {
         try? manager.removeItem(at: location(digest))
         removeIndexed(digest)

@@ -91,7 +91,6 @@ struct IOSLocalMasksWorkspaceView: View {
         }
     }
 
-    // MARK: - Layer Strip
 
     private var layerStripSection: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -253,7 +252,6 @@ struct IOSLocalMasksWorkspaceView: View {
         }
     }
 
-    // MARK: - Component Strip & Parameters
 
     private func componentStripSection(_ layer: LocalMaskLayer) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -766,7 +764,6 @@ struct IOSLocalMasksWorkspaceView: View {
         .padding(.horizontal, 12)
     }
 
-    // MARK: - 16 Local Adjustments
 
     private func localAdjustmentsSection(_ layer: LocalMaskLayer) -> some View {
         VStack(spacing: 8) {
@@ -998,7 +995,6 @@ struct IOSLocalMasksWorkspaceView: View {
         .padding(.vertical, 12)
     }
 
-    // MARK: - Bindings & Helpers
 
     private func layerBinding<T>(_ layerID: String, keyPath: WritableKeyPath<LocalMaskLayer, T>) -> Binding<T> {
         Binding(

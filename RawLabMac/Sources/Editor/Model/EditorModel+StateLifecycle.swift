@@ -65,7 +65,6 @@ extension EditorModel {
     func selectX3fMode(_ mode: X3fMode) {
         guard RenderEngine.isX3fInput(file), settings.x3fMode != mode else { return }
         var next = settings
-        // 一次提交显影身份和兼容设置，保存与预览始终使用同一候选状态。
         next.selectX3fMode(mode)
         settings = next
     }
@@ -81,7 +80,6 @@ extension EditorModel {
         return rawSourceSupportsDetail ?? false
     }
 
-    // 显示与可用规则与 iOS 共用 EditorAdjustmentRules，Mac 只补充自己的来源判断和几何草稿锁。
     var showsRawDetailToggle: Bool {
         EditorAdjustmentRules.showsRawDetailToggle(isRawSource: file != nil && !RenderEngine.isRasterInput(file),
             isX3fSource: RenderEngine.isX3fInput(file), settings: settings,
@@ -96,7 +94,6 @@ extension EditorModel {
     }
     func setRawDetail(_ on: Bool) {
         guard canToggleRawDetail, settings.rawDetail != on else { return }
-        // 与 X3F 显影一样整体提交，撤销历史与保存走同一条设置路径。
         var next = settings
         next.rawDetail = on
         settings = next
@@ -395,7 +392,6 @@ extension EditorModel {
         get { statusStateSlice.saveStatusKey }
         set { statusStateSlice.saveStatusKey = newValue }
     }
-    // Q3/Q4：粘贴面板内嵌的一次性提示（按实际应用结果过滤），不随状态条 3 秒超时消失。
     var adjustmentPasteNotices: [AdjustmentTransferNotice] {
         get { statusStateSlice.adjustmentPasteNotices }
         set { statusStateSlice.adjustmentPasteNotices = newValue }

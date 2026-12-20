@@ -75,8 +75,6 @@ extension EditorModel {
         }
     }
 
-    /// 仅在 `queue` 上调用：获取当前渲染引擎；由编辑器自行创建的默认引擎会在模型目录变化或原片同路径替换时重建，
-    /// 外部或测试显式注入的自定义配置引擎则保留原配置（同路径替换时仅重置其底层会话）。
     func ensureEngine(forceRecreate: Bool = false) throws -> RenderEngine {
         let desiredMode = desiredEngineGPUMode
         if let existing = engine {

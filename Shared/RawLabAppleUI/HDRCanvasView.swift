@@ -111,7 +111,6 @@ struct HDRMetalCanvas: UIViewRepresentable {
 }
 #endif
 
-// MARK: - Zero-Copy SDR IOSurface + CAMetalLayer / MTKView Display
 
 final class SDRSurfaceMetalRenderer: NSObject, MTKViewDelegate {
     var surface: IOSurfaceFrame? {

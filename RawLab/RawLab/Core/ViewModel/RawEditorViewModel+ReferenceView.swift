@@ -447,8 +447,6 @@ extension RawEditorViewModel {
                     let resolvedIsRaw = isRaw ?? Self.isLikelyRawURL(scopedURL)
                     let resolvedIdentity = readSavedEdits ? (identity ?? (try? PhotoIdentity.fallback(for: scopedURL))) : nil
                     let isX3f = resolvedIsRaw && scopedURL.pathExtension.lowercased() == "x3f"
-                    // Strictly read-only: NEVER call saveState, upsert, repairLegacyNormalX3fOnOpen,
-                    // or commitProcessingMigration for any reference image.
                     let savedState = resolvedIdentity.flatMap { try? store?.readState(for: $0, isX3f: isX3f).state }
                     var refSettings = try savedState?.settings ?? refProc.defaultSettings(for: scopedURL, isRaw: resolvedIsRaw)
                     refSettings.aiDenoiseEnabled = false
@@ -573,7 +571,6 @@ extension RawEditorViewModel {
         }
     }
 
-    // Only called on `referenceQueue`.
     private func ensureReferenceProcessor() -> Sony2FujiProcessor {
         if let existing = referenceProcessor {
             return existing

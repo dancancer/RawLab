@@ -126,7 +126,6 @@ extension RawEditorViewModel {
         }
         let context = adjustmentContext(identifier: source.identity.key, isRaw: sourceKind == .raw, whiteBalance: rawWhiteBalance)
         try adjustmentSourceValidator?()
-        // 保存预设复用纯 capture，不能改变当前复制内容或照片历史。
         return try IOSAdjustmentTransfer.capture(scope: scope, snapshot: snapshot, context: context)
     }
 

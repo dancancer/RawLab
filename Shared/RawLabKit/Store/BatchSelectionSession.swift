@@ -1,6 +1,5 @@
 import Foundation
 
-// 集合只管理导航和选择；草稿决定、冻结 payload 与导出快照由每次操作持有。
 public struct BatchSelectionSession<Identity: Hashable> {
     public private(set) var ordered: [Identity] = []
     public private(set) var selected: Set<Identity> = []

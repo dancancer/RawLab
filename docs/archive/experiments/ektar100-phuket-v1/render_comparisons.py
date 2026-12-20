@@ -1,5 +1,3 @@
-"""Render comparison images through RawLab's generic C++ LUT applicator."""
-
 import argparse
 import json
 from pathlib import Path
@@ -123,7 +121,6 @@ def main():
     log = color.scene_to_log(gray)
     gray_out = color.apply_cube(tables["EKTAR-v1"], log)
     delta = np.diff(gray_out, axis=0)
-    # Sub-micro code-value deviations near black are below 1/3000 of an 8-bit step.
     if delta.min() < -1e-6:
         raise ValueError("Baked LUT gray ramp exceeds monotonicity tolerance")
     rng = np.random.default_rng(100)

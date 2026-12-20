@@ -103,7 +103,6 @@ final class HDRPresentation: HDRDisplayImage, HDRLinearDisplayImage, HDRSurfaceD
         }
     }
 
-    /// Metal 不可用时的 CPU 显示映射，与 HDRCanvas 内核同为扩展线性 Display P3、SDR 夹取到 [0, 1]。
     static func rgba16F(hdr: sony2fuji_hdr_buffer_v1, sdr: sony2fuji_hdr_buffer_v1, contentHeadroom: Float,
                         parameters: HDRDisplayParameters) throws -> Data {
         var hdr = hdr, sdr = sdr

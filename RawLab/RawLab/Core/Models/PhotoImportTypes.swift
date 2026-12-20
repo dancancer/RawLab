@@ -60,7 +60,6 @@ struct ImagePhotoFile: Transferable {
 struct PhotoImportFile: Transferable {
     let source: PhotoImportSource
 
-    // 系统拖放统一走一个 FileRepresentation，避免同一画布注册两个 dropDestination 后互相覆盖。
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(importedContentType: .data) { file in
             PhotoImportFile(source: try retainSource(file.file))
@@ -68,7 +67,6 @@ struct PhotoImportFile: Transferable {
     }
 
     static var directory: URL { FileManager.default.temporaryDirectory.appendingPathComponent("RawLabImports", isDirectory: true) }
-    // Files may advertise an arbitrary type for a renamed photo.
     static let photoPickerContentTypes: [UTType] = [.data]
     static let supportedLookContentTypes: [UTType] =
         ["cube", "vlt", "rlook", "dcp"].compactMap { UTType(filenameExtension: $0) } +
@@ -101,7 +99,6 @@ struct PhotoImportFile: Transferable {
         let originalName = source.lastPathComponent
         let identified = try identifyRetainedSource(retained, originalName: originalName)
         if isApplicationInboxFile(source, documentsDirectory: documentsDirectory) {
-            // iOS 在 LSSupportsOpeningDocumentsInPlace=false 时把原文件放进应用 Inbox；确认副本可读后再清理它。
             try? FileManager.default.removeItem(at: source)
         }
         return identified
@@ -116,7 +113,6 @@ struct PhotoImportFile: Transferable {
         return candidate.path.hasPrefix(inbox.path + "/")
     }
 
-    // Transferable 已完成私有副本；队列接管同一临时目录，只改文件名，不再复制整张 RAW。
     static func renameRetainedSource(_ source: URL, filename: String) throws -> URL {
         let folder = source.deletingLastPathComponent()
         guard folder.deletingLastPathComponent().standardizedFileURL == directory.standardizedFileURL,
@@ -149,7 +145,6 @@ struct PhotoImportFile: Transferable {
             let format = try detectFormat(at: url, originalName: originalName)
             var suffix = format.suffix
             if suffix == "raw" {
-                // Keep an ImageIO decoder hint for RAW formats whose container alone is ambiguous.
                 let hint = (originalName as NSString).pathExtension.lowercased()
                 if !["arw", "dng", "x3f"].contains(hint),
                    UTType(filenameExtension: hint)?.conforms(to: .rawImage) == true {
@@ -201,7 +196,6 @@ struct PhotoImportFile: Transferable {
             }
         }
 
-        // The retained input has no extension while ImageIO inspects the container.
         let type = CGImageSourceCreateWithURL(url as CFURL, nil)
             .flatMap { CGImageSourceGetType($0) as String? }
             .flatMap { UTType($0) }
@@ -247,7 +241,6 @@ struct PhotoImportFile: Transferable {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    // 导入副本只活在单次作用域内；须在应用启动、尚无导入时调用，清掉崩溃或强杀遗留的副本。
     static func removeStaleImports(in root: URL = directory) {
         let entries = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         for entry in entries { try? FileManager.default.removeItem(at: entry) }

@@ -145,8 +145,6 @@ extension EditorModel {
             self.error=error.localizedDescription; return
         }
         if sdrFallback { candidate.hdr?.mode = .sdr }
-        // SDR RAW 打开时不在主线程同步做 LibRaw open_file / CIRAWFilter 探测，改在首帧后台渲染并行完成；
-        // 仅已保存 HDR 编辑态时同步探测以校验 ProRAW 解码版本与进入 HDR 打开分支。
         var cameraHDR = (info == nil && candidate.isHDREditing) ? try? probeCameraRAWSource(url, candidate.processing.core) : nil
         guard !candidate.isHDREditing || info != nil || cameraHDR != nil else {
             clearReferenceView(evictCache: true)

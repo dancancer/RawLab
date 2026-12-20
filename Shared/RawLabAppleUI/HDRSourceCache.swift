@@ -7,7 +7,6 @@ import ImageIO
 import IOSurface
 #endif
 
-// 只缓存不可变的解码来源；结果属于当前画布或短期任务，不复制进此缓存。
 final class HDRSourceCache {
     static let shared=HDRSourceCache()
     private struct Key: Hashable {
@@ -31,7 +30,6 @@ final class HDRSourceCache {
     init(limit: Int = 128*1024*1024) { self.limit=max(0,limit) }
 
     func didMaterializeSDR(of image: HDRImage) {
-        // Lock ordering: HDRSourceCache.lock -> HDRImage.lifetimeLock.
         lock.lock(); defer { lock.unlock() }
         guard let key = entries.first(where: { $0.value.image === image })?.key,
               var entry = entries[key] else { return }

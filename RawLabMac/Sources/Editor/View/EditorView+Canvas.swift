@@ -141,7 +141,6 @@ extension EditorView {
                 if urls.count == 1, let url = urls.first?.standardizedFileURL.resolvingSymlinksInPath(),
                    url.isFileURL, !directoriesAdded,
                    (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
-                    // 单文件沿用显影入口，让不支持或损坏的文件显示原有错误。
                     openWorkspacePhoto(url)
                     return true
                 }

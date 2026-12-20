@@ -5,7 +5,6 @@ import RawLabKit
 import RawLabNative
 
 extension EditorModel {
-    // MARK: - Point Decimation & Interactive Brush Strokes
 
     static func decimateMaskPoints(_ points: [LocalMaskPoint], maxCount: Int = LocalMaskLimits.maxPointsPerStroke) -> [LocalMaskPoint] {
         guard maxCount >= 2, points.count > maxCount else { return points }
@@ -158,7 +157,6 @@ extension EditorModel {
             return
         }
         live.points.append(clampedPoint)
-        // Keep bounded raw point buffer during drag; final decimation runs at commit.
         if live.points.count > LocalMaskLimits.maxPointsPerStroke * 4 {
             live.points = Self.decimateMaskPoints(live.points, maxCount: LocalMaskLimits.maxPointsPerStroke * 2)
         }
@@ -303,7 +301,6 @@ extension EditorModel {
         }
     }
 
-    // MARK: - Spot Heal / Clone Operations
 
     static func defaultManualSource(near target: SpotHealPoint, radius: Double) -> SpotHealPoint {
         let offset = max(0.04, radius * 2.5)
@@ -410,7 +407,6 @@ extension EditorModel {
         reconcileLocalEditSelections()
     }
 
-    // MARK: - Stage-4 Aligned Range Eyedropper
 
     func cancelMaskRangeEyedropper() {
         maskRangeEyedropperEnabled = false
@@ -494,7 +490,6 @@ extension EditorModel {
         }
     }
 
-    // MARK: - Magenta Mask Overlay Lifecycle
 
     func clearMaskOverlayCache() {
         maskOverlayRequestEpoch &+= 1
@@ -568,7 +563,6 @@ extension EditorModel {
         }
     }
 
-    // MARK: - Keyboard Shortcuts ([ / ], Shift+[ / Shift+], O)
 
     func handleLocalEditKeyDown(charactersIgnoringModifiers: String?, modifiers: NSEvent.ModifierFlags) -> Bool {
         guard !settings.isHDREditing,

@@ -3,6 +3,10 @@ import Foundation
 import CryptoKit
 import Darwin
 
+private enum PTPResponseCode {
+    static let invalidObjectHandle: UInt16 = 0x2009
+}
+
 enum CameraTransferPhase: String, Codable { case queued, downloading, prepared, saved, interrupted, failed }
 enum CameraTransferFailureKind: String, Codable {
     case transient
@@ -92,7 +96,6 @@ struct CameraTransferJob: Codable, Identifiable {
             if let kind = item.failureKind {
                 return kind.requiresNewImport
             }
-            // Legacy persisted-manifest fallback when failureKind is absent on pre-I-N5 jobs.
             return item.failure == CameraProtocolError.jpegProcessing.errorDescription ||
                 item.failure == CameraProtocolError.jpegGainMapAdjustment.errorDescription ||
                 item.failure == CameraProtocolError.importRecoveryRequired.errorDescription
@@ -117,7 +120,6 @@ struct CameraTetherRecord: Codable, Identifiable {
     let camera: CameraDeviceIdentity
     let connectionKey: String
     var baseline: Set<String>
-    // 重连后的句柄可能变化，保留其与旧任务条目的对应关系。没有摘要的离线文件不记录对应项。
     var reboundItems: [String: UUID]?
     var jobIDs: [UUID] = []
     var shutterRequestedAt: Date?
@@ -143,7 +145,6 @@ struct CameraOriginalManifest: Codable {
         skippedAssets?[Self.cameraBucket(device: device, connectionKey: connectionKey)] ?? []
     }
 
-    // 首页和恢复使用同一份本地证据。卡内清单及原件字节仍须重连后核对。
     fileprivate var tetherRecoveryInputs: (record: CameraTetherRecord, jobs: [CameraTransferJob], digests: [UUID: String])? {
         guard let tether, tether.camera.supportsMobileContents || tether.camera.supportsLegacyContents,
               !tether.camera.serial.isEmpty || tether.connectionKey.hasPrefix("BLE:") || tether.connectionKey.hasPrefix("SSID:"),
@@ -170,7 +171,6 @@ struct CameraOriginalManifest: Codable {
 
         var digests: [UUID: String] = [:]
         for item in items {
-            // 旧联机任务保存的是原件，其已保存摘要也可用于校验源字节。
             guard let digest = item.sourceDigest ?? (item.phase == .saved ? item.digest : nil),
                   CameraOriginalStore.validDigest(digest), digests.updateValue(digest, forKey: item.id) == nil
             else { return nil }
@@ -212,7 +212,6 @@ struct CameraOriginalManifest: Codable {
                     result[kind] = boundary
                 }
             } else if let legacy = plan.boundary {
-                // 旧起点可能来自未导入的格式，只用实际保存的条目重建。
                 let saved = job.items.filter { $0.phase == .saved && $0.sourceID != nil }.map(\.asset)
                 for (kind, assets) in Dictionary(grouping: saved, by: \.kind) where result[kind] == nil {
                     result[kind] = CameraImportBoundary.latest(from: assets, storage: legacy.storage, owner: legacy.owner)
@@ -224,7 +223,6 @@ struct CameraOriginalManifest: Codable {
     }
 }
 
-/// 唯一持久原件 owner。下载临时文件与最终原件在同一文件系统，编辑器只取得再次校验后的 URL。
 final class CameraOriginalStore {
     let directory: URL
     private let originalsDirectory: URL, partialDirectory: URL, manifestURL: URL
@@ -258,10 +256,9 @@ final class CameraOriginalStore {
     static func clearIdleStagingCache() {
         guard let root = try? applicationDirectory(),
               FileManager.default.fileExists(atPath: root.path) else { return }
-        // Acquires non-blocking flock only when camera transfer is idle; init's recover() cleans partial files safely.
-        _ = try? CameraOriginalStore(directory: root)
+        try? CameraOriginalStore(directory: root, recoverOnOpen: false).recover()
     }
-    init(directory: URL, onManifestWrite: (() -> Void)? = nil) throws {
+    init(directory: URL, recoverOnOpen: Bool = true, onManifestWrite: (() -> Void)? = nil) throws {
         self.directory = directory
         self.onManifestWrite = onManifestWrite
         originalsDirectory = directory.appendingPathComponent("originals", isDirectory: true)
@@ -293,7 +290,9 @@ final class CameraOriginalStore {
             }
         } else { state = CameraOriginalManifest() }
         rebuildIndices()
-        try recover()
+        if recoverOnOpen {
+            try recover()
+        }
     }
     deinit { _ = flock(directoryLock.fileDescriptor, LOCK_UN); try? directoryLock.close() }
 
@@ -303,7 +302,6 @@ final class CameraOriginalStore {
     fileprivate static func validDigest(_ digest: String) -> Bool {
         digest.count == 64 && digest.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
-    /// Coalesces multiple manifest state transitions in an import/tether batch into one durable write at exit.
     func performBatch<T>(_ body: () throws -> T) throws -> T {
         try locked {
             let outermost = batchDepth == 0
@@ -431,8 +429,6 @@ final class CameraOriginalStore {
         guard status == SONY2FUJI_STATUS_OK, eligible != 0 else { return nil }
         return offsets
     }
-    /// 整文件哈希账目挂在真实入口（直连 `Self.hash` 与恢复/复用等所有调用方都计数）；
-    /// 与 FileDigestCache.digestComputeCount 一起构成「完整原片算了几次」的可观察账。
     static var fullFileHashCount = 0
     static func hash(_ url: URL) throws -> (size: UInt64, digest: String) {
         let handle = try FileHandle(forReadingFrom: url)
@@ -455,9 +451,6 @@ final class CameraOriginalStore {
               st.st_size >= 0,
               UInt64(st.st_size) == source.size else { return .changed }
         do {
-            // #341 摘要缓存复用（同一 FileDigestCache.shared 权威）：stat 指纹（inode+size+ctime+mtime）
-            // 未变时直接复用摘要，验证只余 stat 复查；采样→复用二次校验、重复打开不再整读整算，
-            // 内容真实变化（指纹任一字段变化）自动重算，语义与整文件重算一致。
             return try FileDigestCache.shared.digest(for: url) == source.digest ? .available : .changed
         } catch {
             let code = (error as NSError).code
@@ -474,7 +467,6 @@ final class CameraOriginalStore {
             return originalURL(state.originals[index])
         }
     }
-    /// Read-only thumbnail path lookup using POSIX lstat (no full-file SHA-256 or manifest mutation).
     func thumbnailURL(_ sourceID: UUID) throws -> URL {
         let (expectedSize, url) = try locked { () -> (UInt64, URL) in
             guard let index = originalIndexByID[sourceID] else { throw CameraProtocolError.invalid("Original is not published") }
@@ -520,7 +512,6 @@ final class CameraOriginalStore {
                 for item in failed where seen.insert(item.asset.withoutLocator).inserted {
                     list.append(item.asset)
                 }
-                // Evict oldest skipped entries (FIFO) rather than rejecting new skips so the per-bucket cap in init() never trips.
                 if list.count > CameraIncrementalScan.maximumAssets {
                     list.removeFirst(list.count - CameraIncrementalScan.maximumAssets)
                 }
@@ -531,24 +522,12 @@ final class CameraOriginalStore {
             state.jobs[index].dismissed = true
         }
     }
-    // Q6：相机原件不自动删，这里是唯一的手动清理入口。「已导出」以真实外部出口在场为准：
-    // exportedContentIdentifiers 传入 ExportEvidenceStore 账本内容（保存图库 / Files 另存 /
-    // 渲染 DNG / 批量导出成功后登记的源内容标识；「在编辑器打开过」不算证据——RecentPhotoStore
-    // 是有界 LRU，副本随时可能被淘汰或移除）。没有登记证据的完整任务宁漏删不误删。
-    // 其余保护（全部与运行时读取方逐行同构）：最新任务保留；联机记录（tether.jobIDs /
-    // shutterJobs）引用的任务保留；每个匹配分组内保留——①每台相机每个增量格式首次供给
-    // 检查点的任务（incrementalBoundaries 逆序扫描）、②分组内最近的增量任务（读取方
-    // savedIncrementalKeys 在当前活跃会话仍会查询它，空 boundaries 也不例外）。
-    // 原件文件仅在其余任务不再以 sourceID 引用时删除（跨任务共享的原件保留）；
-    // 最近打开的照片由 RecentPhotoStore 另存副本，清理不影响其继续打开。
     func pruneExportedOriginals(exportedContentIdentifiers: Set<String> = []) throws
         -> (originals: Int, freedBytes: UInt64) {
         try change {
             let newestJob = state.jobs.max(by: { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) })?.id
             var tetherReferenced = Set(state.tether?.jobIDs ?? [])
             tetherReferenced.formUnion(state.tether?.shutterJobs ?? [])
-            // 与 incrementalBoundaries 同构的逆序扫描。分组键复刻 matches(camera:connectionKey:)：
-            // 有效序列号时跨连接匹配（stableKey），无有效序列号时按 connectionKey 隔离。
             var anchorIDs = Set<UUID>()
             var coveredKinds: [String: Set<String>] = [:]
             var seenBuckets = Set<String>()
@@ -559,8 +538,6 @@ final class CameraOriginalStore {
                 if let boundaries = plan.boundaries {
                     kinds = Set(boundaries.keys)
                 } else if plan.boundary != nil {
-                    // 旧版读取方 CameraImportBoundary.latest 对无 captureDate 的条目返回 nil 并继续向
-                    // 旧任务回溯；清理方不得提前遮蔽，只把带拍摄日期的已保存条目算作供给格式。
                     kinds = Set(job.items.filter { $0.phase == .saved && $0.sourceID != nil && $0.asset.captureDate != nil }
                         .map(\.asset.kind))
                 } else { kinds = [] }
@@ -574,7 +551,7 @@ final class CameraOriginalStore {
             func fullyExported(_ job: CameraTransferJob) -> Bool {
                 job.items.allSatisfy { item in
                     guard let source = item.sourceID else { return true }
-                    guard let digest = digestByID[source] else { return false }  // 原件条目缺失：拿不准→不删
+                    guard let digest = digestByID[source] else { return false }
                     return exportedContentIdentifiers.contains(digest)
                 }
             }
@@ -666,7 +643,6 @@ final class CameraOriginalStore {
             if let expected = transfer.sourceDigest {
                 guard expected == digest else { throw CameraProtocolError.importRecoveryRequired }
             } else {
-                // 保存相机源字节的摘要，JPEG 调整或落盘失败后仍可核对重传来源。
                 try change { state.jobs[j].items[i].sourceDigest = digest }
             }
             let jpegSource = state.jobs[j].jpegOptions(for: transfer.asset).map {
@@ -745,9 +721,6 @@ final class CameraOriginalStore {
             return state.originals[index]
         }
     }
-    /// Wireless transfer skip heuristic: reuses an existing verified local original when `(kind, name, size, captureDate)`
-    /// and 3x64KiB head/mid/tail reads (`sampleOffsets`) match. Not an archival hash substitute — distinct files sharing
-    /// metadata and differing strictly outside those three 64KiB windows can collide; see `docs/design/camera-transfer/`.
     func samplingCandidate(job: UUID, item: UUID) -> (source: CameraStoredOriginal, url: URL)? {
         locked {
             guard let (j, i) = try? indices(job: job, item: item) else { return nil }
@@ -836,7 +809,6 @@ final class CameraOriginalStore {
             includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
         ).filter { $0.lastPathComponent != ".DS_Store" }
         if children.isEmpty { return .empty }
-        // 最终目录只应有同卷原子移动的一个完整文件；非空异常目录可能包含唯一原件，不能当垃圾。
         guard children.count == 1, let file = children.first else { return .preserve }
         let name = file.lastPathComponent
         guard CameraWire.validName(name), CameraWire.photoName(name) else { return .preserve }
@@ -893,14 +865,12 @@ final class CameraOriginalStore {
                     rebuildIndices()
                 }
             }
-            // 仅清理该 Store 命名的未发布文件；最终原件及未知文件不属于垃圾。
             for file in try FileManager.default.contentsOfDirectory(at: partialDirectory, includingPropertiesForKeys: nil) {
                 if ["partial", "jpeg-partial"].contains(file.pathExtension),
                    UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil {
                     try FileManager.default.removeItem(at: file)
                 }
             }
-            // 在 .prepared 恢复之后接管完整孤儿；仅删空目录，其余非空条目及读取失败均保留。
             var referencedIDs = Set(state.originals.map(\.id))
             var reAdopted: [CameraStoredOriginal] = []
             var removedOrphans = false
@@ -926,7 +896,6 @@ final class CameraOriginalStore {
                         continue
                     }
                 } catch {
-                    // 单目录的元数据、读取、哈希或删除失败不阻断启动，保留原件下次重试。
                     continue
                 }
             }
@@ -962,7 +931,6 @@ final class CameraOriginalStore {
             try tetherRecoveryPlan(device: device, connectionKey: connectionKey, assets: assets)
         }
         do {
-            // 核对已保存的原件后才开始发布待传项，避免混入换卡后的内容。
             for job in jobs {
                 for item in job.items where item.phase == .saved {
                     try checkCurrent()
@@ -976,11 +944,9 @@ final class CameraOriginalStore {
                     guard let match = matches[$0.id] else { throw CameraProtocolError.tetherRecoveryRequired }
                     return ($0, match.asset)
                 }
-                // 正常落盘流程比对待传项记录的源摘要。
                 try receivePending(job.id, pending)
             }
-        } catch CameraProtocolError.response(_, 0x2009) {
-            // PTP InvalidObjectHandle：清单里的原件已不可读取，须由用户重新选片。
+        } catch CameraProtocolError.response(_, PTPResponseCode.invalidObjectHandle) {
             throw CameraProtocolError.tetherRecoveryRequired
         }
         try checkCurrent()
@@ -989,7 +955,6 @@ final class CameraOriginalStore {
                   state.tether?.jobIDs == previous.jobIDs,
                   state.jobs.filter({ previous.jobIDs.contains($0.id) && $0.complete }).count == jobs.count
             else { throw CameraProtocolError.tetherRecoveryRequired }
-            // 无可靠卡片 UUID 时，离线新增对象不能自动归因；只恢复已登记任务。
             state.tether?.baseline = Set(assets.map { $0.snapshot.key })
             state.tether?.reboundItems = Dictionary(uniqueKeysWithValues: matches.map { ($0.value.asset.snapshot.key, $0.key) })
         }

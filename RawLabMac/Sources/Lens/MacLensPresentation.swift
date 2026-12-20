@@ -1,8 +1,6 @@
 import RawLabKit
 import Foundation
 
-/// Catalog identity and calibration capability are separate from the last
-/// render's applied corrections. A stale report must never confirm a draft.
 struct MacLensPresentation {
     let settings: LensCorrectionSettings
     let info: LensInfo?
@@ -49,8 +47,6 @@ struct MacLensPresentation {
         correctionStatusKey.isEmpty ? (info?.message ?? "") : L10n.text(correctionStatusKey)
     }
 
-    /// These report states describe the input, rather than a particular
-    /// calibration toggle. Only the report for this draft is authoritative.
     var inputAllowsCorrection: Bool {
         guard previewIsCurrent, let info else { return true }
         switch info.state {
@@ -63,8 +59,6 @@ struct MacLensPresentation {
     }
 
     func canChangeCorrection(tca: Bool) -> Bool {
-        // A retained enabled option can always be switched off, including when
-        // its calibration disappears or the current input is unsupported.
         if tca ? settings.tca : settings.distortion { return true }
         let calibrated = tca ? candidate?.hasTCA : candidate?.hasDistortion
         return calibrated == true && inputAllowsCorrection
@@ -102,8 +96,6 @@ struct MacLensPresentation {
     }
 }
 
-/// The chooser owns a local selection. Browsing, searching, or dismissing it
-/// cannot modify the editor's draft; only an explicit use action produces one.
 struct MacLensChooserState {
     var query = ""
     private(set) var selectedID: String?
@@ -128,8 +120,6 @@ struct MacLensChooserState {
     }
 
     func usableCandidate(in candidates: [LensCandidate]) -> LensCandidate? {
-        // Search may temporarily hide the selection. Do not let Return silently
-        // choose an invisible row or a profile removed from the catalog.
         filtered(candidates).first { $0.id == selectedID }
     }
 

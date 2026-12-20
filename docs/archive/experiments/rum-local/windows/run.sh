@@ -1,12 +1,4 @@
 #!/bin/bash
-# ============================================================================
-#  Windows 实网验证探针：在 macOS 上编译检查，或打出 win-x64 独立运行包
-#  用法：run.sh --build             只编译，不调用 SDK、不联网发事件
-#        run.sh --publish [目录]     独立运行包（目标机器不需要 .NET），
-#                                     默认放在主工作区 .cache/tmp/rum-probe-windows
-#  发送只在 Windows 上通过包内的 validate.ps1 进行。
-#  SDK 归档放主工作区共享缓存，缺失时从供应商固定地址下载，SHA-256 不符即停止。
-# ============================================================================
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -33,7 +25,6 @@ fi
 actual_sha256="$(shasum -a 256 "$SDK_ZIP" | awk '{print $1}')"
 [[ "$actual_sha256" == "$SDK_SHA256" ]] || { echo "unexpected Windows RUM SDK SHA-256: $actual_sha256" >&2; exit 2; }
 
-# 中间产物放临时目录，源码目录保持干净
 BUILD_PATHS=(-p:BaseIntermediateOutputPath="$WORK/obj/" -p:BaseOutputPath="$WORK/bin/" -p:RawLabRumSdkZip="$SDK_ZIP")
 if [[ "$1" == "--build" ]]; then
     "$DOTNET" build "$PROJECT" -c Release "${BUILD_PATHS[@]}" --nologo

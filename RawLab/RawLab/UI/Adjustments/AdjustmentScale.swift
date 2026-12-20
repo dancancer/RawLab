@@ -1,6 +1,5 @@
 import Foundation
 
-// MARK: - Legal values and tape positions
 
 struct AdjustmentScale: Equatable {
     let range: ClosedRange<Double>
@@ -35,10 +34,8 @@ struct AdjustmentScale: Equatable {
         parser.numberStyle = .decimal
         if let displayed = parser.number(from: ordinary.hasPrefix("+") ? String(ordinary.dropFirst()) : ordinary)?.doubleValue {
             let logical = displayed / displayScale
-            // 同一既有网格点保留正常格式，避免二进制长尾；旧非网格值仍须精确相等。
             if logical == value || (contains(logical) && rounded(logical) == value) { return ordinary }
         }
-        // 标签最多显示两位；候选 Double 仍保留原始值，不从标签反解析。
         parser.minimumFractionDigits = 0
         parser.maximumFractionDigits = 2
         parser.usesGroupingSeparator = false
@@ -87,7 +84,6 @@ struct AdjustmentScale: Equatable {
             let factor = pow(10, Double(compactDecimals))
             var labels = Set<Double>()
             var values = [Double]()
-            // 原值优先，不能让同一显示值的网格点或默认值替换它。
             for value in extras.filter(contains) {
                 if labels.insert((value * factor).rounded()).inserted { values.append(value) }
             }
@@ -165,7 +161,6 @@ struct AdjustmentTick {
     let major: Bool
 }
 
-// MARK: - Per-tick residuals
 
 struct AdjustmentTickMotion {
     private struct Pulse { let amount: Double; let time: Double }

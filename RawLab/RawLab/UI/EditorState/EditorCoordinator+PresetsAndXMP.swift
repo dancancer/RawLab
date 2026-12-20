@@ -9,7 +9,6 @@ extension EditorCoordinator {
         }
     }
 
-    // MARK: - Adjustment transfer, quick presets & history modals
 
     func showQuickPresets() {
         guard !editorBusy, backend?.hasImage == true else { return }
@@ -94,7 +93,6 @@ extension EditorCoordinator {
         }
     }
 
-    // 处理版本选择器与 RAW 细节优化（与 Mac 共用 EditorAdjustmentRules 规则）
     var showsProcessingVersionPicker: Bool {
         backend?.isRawSource == true && (!settings.isHDREditing || backend?.isCameraRawHDR == true)
     }

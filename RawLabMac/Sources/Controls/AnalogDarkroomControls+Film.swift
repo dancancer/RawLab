@@ -3,7 +3,6 @@ import RawLabNative
 import SwiftUI
 
 extension MacAnalogDarkroomControls {
-    // MARK: - Stage 2: Film Emulsion (Photochemical Negative/Reversal + 3-Way Grain + Print)
 
     func filmCard(showAdvanced: Binding<Bool>) -> some View {
         let stocks = catalog?.stocks ?? []

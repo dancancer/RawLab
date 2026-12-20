@@ -240,7 +240,6 @@ extension EditorView {
                 .accessibilityIdentifier("toolbar.agent.assistant")
                 .disabled(model.file == nil || model.geometryDraft != nil || !showsPhotoWorkspace || model.isExternalTakeoverActive)
             Menu {
-                // 与批量导出的格式选择同名：JPEG、16 位 PNG、DNG · 渲染型
                 ForEach(ExportFormat.available(isHDR:model.settings.isHDREditing)) { format in
                     Button(format.title + "…") { model.export(format: format) }
                         .disabled(!model.canExport)

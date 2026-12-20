@@ -1,11 +1,8 @@
-"""Independent scan-inspired look. No Fujifilm table values are baked into it."""
-
 from pathlib import Path
 
 import numpy as np
 
 
-# Match the existing RawLab working-space matrices, not F-Gamut C.
 SRGB_TO_XYZ = np.array([[.4124564, .3575761, .1804375],
                         [.2126729, .7151522, .0721750],
                         [.0193339, .1191920, .9503041]])
@@ -77,7 +74,6 @@ def oklab_to_linear(lab):
 
 
 def hue_weight(hue, center, width):
-    # Periodic, smooth weighting avoids discontinuities at the hue wrap.
     return np.exp((np.cos(hue - np.deg2rad(center)) - 1) / np.deg2rad(width) ** 2)
 
 
@@ -94,7 +90,6 @@ def compress_gamut(lab):
         fits = np.all((candidate >= 0) & (candidate <= 1), axis=-1)
         low = np.where(fits, amount, low)
         high = np.where(fits, high, amount)
-    # Roll chroma off before the boundary; a hard boundary creates visible LUT interpolation errors.
     ratio = chroma / np.maximum(low, 1e-15)
     compressed = np.where(ratio <= .75, ratio,
                           .75 + .25 * (1 - np.exp(-np.maximum(ratio - .75, 0) / .25)))
@@ -110,7 +105,6 @@ def neutral(log_rgb):
 def ektar(log_rgb, parameters=None):
     parameters = PARAMETERS if parameters is None else parameters
     scene = flog2_decode(log_rgb) @ FGAMUT_TO_SRGB.T
-    # Smooth negative-channel handling in wide-gamut colors, with gray kept invariant.
     radius = parameters["scene_gamut_softness"]
     luma = np.maximum(scene @ np.array([.2126, .7152, .0722]), 0)[..., None]
     scene = (scene + np.sqrt(scene ** 2 + (radius * luma) ** 2)) / (1 + np.sqrt(1 + radius ** 2))

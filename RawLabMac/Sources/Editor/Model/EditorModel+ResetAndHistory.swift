@@ -63,7 +63,6 @@ extension EditorModel {
             if [.all, .group(.detail), .tool(.denoise)].contains(prepared.scope) { resetAITask() }
             updatingMetadata = true
             settings = prepared.candidate.settings
-            // 普通组保留 UI selection；存储 ID 可能是 builtin:<filename>。
             if prepared.candidate.filmID != prepared.original.filmID { selectedFilmID = "" }
             updatingMetadata = false
             edited()
@@ -219,7 +218,6 @@ extension EditorModel {
         saveWork?.cancel()
         saveWork = nil
         if !scheduler.interacting {
-            // 同一个原生事件的联动 setter 合为一次；拖动由 begin/end 明确提交。
             let work = DispatchWorkItem { [weak self] in
                 self?.saveWork = nil
                 _ = self?.saveEditsAsync()

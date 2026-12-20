@@ -300,7 +300,6 @@ extension Sony2FujiProcessor {
 
     private func hdrPreviewSource(_ url: URL, info: HDRSourceInfo, settings: HDRSettings, edge: Int,
                                   session: OpaquePointer, rawDetail: Bool = true, cancelled: () -> Bool = { false }) throws -> HDRImage {
-        // 几何编辑沿用固定的 ProRAW 来源尺寸，避免预览随裁剪反复缩小。
         let sourceEdge = !info.isProRAW ? edge : settings.geometry.isIdentity ? max(1280, edge) : HDRSourceInfo.proRAWPreviewLimit
         return try hdrSources.preview(url, info: info, longEdge: sourceEdge,
             session: info.isCameraRAW ? session : nil, camera: settings.cameraDevelopmentSettings,
@@ -361,7 +360,6 @@ extension Sony2FujiProcessor {
         guard ExportSize.isValid(exportLongEdge) else {
             throw ProcessorError.invalidExportSize
         }
-        // DNG 导出尺寸由 sony2fuji_process 单次解包直接计算，不再预读取 rawlab_get_raw_dimensions。
         _ = try url.checkResourceIsReachable()
         try withRawSession(reuse: false) { session in
             try configureGPU(session)

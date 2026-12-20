@@ -1,10 +1,3 @@
-# ---------------------------------------------------------------------------
-# Windows live RUM validation with the production configuration (env=PROD).
-# Run it from the folder made by `run.sh --publish`; the PC needs no .NET SDK.
-# The probe sends five synthetic events tagged validation_run=<ValidationRun>,
-# keeps consent and the install ID in a private temp folder, and never reads
-# the user's RawLab settings. Ingestion is confirmed separately by readback.
-# ---------------------------------------------------------------------------
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][Guid]$ValidationRun,
@@ -40,7 +33,6 @@ try {
     if ($proxy.Bypass -ne [IntPtr]::Zero) { [RawLabRumProxyCheck]::GlobalFree($proxy.Bypass) | Out-Null }
 }
 
-# The published folder must hold the self-contained probe and the pinned SDK DLL.
 $exe = Join-Path $Probe 'WindowsRumLocalProbe.exe'
 $dll = Join-Path $Probe 'alibabacloud_rum.dll'
 if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or !(Test-Path -LiteralPath $dll -PathType Leaf)) {
@@ -49,7 +41,6 @@ if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or !(Test-Path -LiteralPath $
 if ((Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash -ne '33CEC949309F8025BE35FF19D7AE7F7BFC0F59A9FF0BEF3E05C40460F0BF6E8D') {
     throw 'Unexpected Windows RUM 0.4.4 DLL.'
 }
-# alibabacloud_rum.dll links the Visual C++ runtime; RawLab packages ship it app-locally.
 foreach ($runtime in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
     if (!(Test-Path -LiteralPath (Join-Path $Probe $runtime)) -and
         !(Test-Path -LiteralPath (Join-Path "$env:SystemRoot\System32" $runtime))) {
@@ -63,7 +54,6 @@ New-Item -ItemType Directory $processTemp | Out-Null
 $previous = @{ TEMP = $env:TEMP; TMP = $env:TMP; Run = $env:RAWLAB_RUM_VALIDATION_RUN }
 $passed = $false
 try {
-    # The SDK cache and the probe's private consent/install-ID folder both live here.
     $env:TEMP = $processTemp
     $env:TMP = $processTemp
     $env:RAWLAB_RUM_VALIDATION_RUN = $ValidationRun.ToString()

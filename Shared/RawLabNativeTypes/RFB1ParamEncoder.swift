@@ -2,8 +2,6 @@ import CSony2Fuji
 import Foundation
 import RawLabKit
 
-// MARK: - RFB1 Binary Parameter TLV Wire Encoder
-
 public enum RFB1ParamEncoderError: Error, Equatable {
     case invalidSnapshot(CanonicalEditRecipeError)
     case invalidWhiteBalance
@@ -19,6 +17,12 @@ public enum RFB1Mode: UInt16, Equatable {
 public enum RFB1Op: UInt16 {
     case fullSnapshot = 0
     case incrementalPatch = 1
+}
+
+private enum RFB1WhiteBalanceMode: UInt32 {
+    case camera = 0
+    case temperature = 3
+    case relative = 4
 }
 
 private enum RFB1ValueType: UInt8 {
@@ -531,7 +535,7 @@ public struct RFB1Snapshot: Equatable {
         let hasMaster = !isRaster && settings.masterRecipe != nil
 
         let expModeCode: UInt32 = isRaster ? 2 : (settings.exposureMode == .scene ? 0 : settings.exposureMode == .preview ? 1 : 2)
-        let wbModeCode: UInt32
+        let wbMode: RFB1WhiteBalanceMode
         var wbTemp: Float = 6500
         var wbTint: Float = 0
         if isRaster {
@@ -541,18 +545,18 @@ public struct RFB1Snapshot: Equatable {
                       state.relativeTint.isFinite, (-150...150).contains(state.relativeTint) else {
                     throw RFB1ParamEncoderError.invalidWhiteBalance
                 }
-                wbModeCode = 4 // Relative
+                wbMode = .relative
                 wbTemp = normalize0(Float(state.relativeTemperature))
                 wbTint = normalize0(Float(state.relativeTint))
             } else {
-                wbModeCode = 0
+                wbMode = .camera
             }
         } else if hasMaster {
             guard effectiveMasterTemp.isFinite, (2000...50000).contains(effectiveMasterTemp),
                   effectiveMasterTint.isFinite, (-150...150).contains(effectiveMasterTint) else {
                 throw RFB1ParamEncoderError.invalidWhiteBalance
             }
-            wbModeCode = customWB ? 3 : 0
+            wbMode = customWB ? .temperature : .camera
             wbTemp = customWB ? normalize0(Float(effectiveMasterTemp)) : 6500
             wbTint = customWB ? normalize0(Float(effectiveMasterTint)) : 0
         } else if resolved.usesTemperatureWB {
@@ -560,11 +564,11 @@ public struct RFB1Snapshot: Equatable {
                   resolved.tint.isFinite, (-150...150).contains(Double(resolved.tint)) else {
                 throw RFB1ParamEncoderError.invalidWhiteBalance
             }
-            wbModeCode = 3 // Temperature
+            wbMode = .temperature
             wbTemp = normalize0(resolved.temperature)
             wbTint = normalize0(resolved.tint)
         } else {
-            wbModeCode = 0 // Camera
+            wbMode = .camera
         }
 
         let effectiveBlend: Double?
@@ -657,7 +661,7 @@ public struct RFB1Snapshot: Equatable {
             toneBlackPoint: normalize0(Float(state.toneControls.blackPoint / 100.0)),
             toneWhitePoint: normalize0(Float(state.toneControls.whitePoint / 100.0)),
             colorVibrance: normalize0(Float(state.toneControls.vibrance / 100.0)),
-            wbMode: wbModeCode,
+            wbMode: wbMode.rawValue,
             wbTempKelvin: wbTemp,
             wbTint: wbTint,
             saturation: normalize0(min(2, max(0, resolved.saturation))),
@@ -938,7 +942,6 @@ public enum RFB1ParamEncoder {
         if s.mode == .sdr {
             b.addU32(.processingVersion, s.processingVersion)
             b.addU32(.x3fMode, s.x3fMode)
-            // 与核心 encodeFullSnapshot 一致：开是默认值，完整快照只在关闭时写。
             if s.rawDetail == 0 { b.addU32(.rawDetail, 0) }
             if s.inputProfileSource != 0 {
                 b.addU32(.inputProfileSource, s.inputProfileSource)
@@ -1123,10 +1126,8 @@ public enum RFB1ParamEncoder {
         if next.mode == .sdr {
             if prev.processingVersion != next.processingVersion { b.addU32(.processingVersion, next.processingVersion) }
             if prev.x3fMode != next.x3fMode { b.addU32(.x3fMode, next.x3fMode) }
-            // 补丁从已提交状态出发：重新开启（含 v4 关 → v3）必须显式发送 1。
             if prev.rawDetail != next.rawDetail { b.addU32(.rawDetail, next.rawDetail) }
             if prev.inputProfileSource != 0 && next.inputProfileSource == 0 {
-                // 核心收到 InputProfileSource = 0 会清空整个 inputProfile 结构体。
                 b.addU32(.inputProfileSource, 0)
             } else if next.inputProfileSource != 0 {
                 if prev.inputProfileSource != next.inputProfileSource {
@@ -1426,8 +1427,6 @@ public final class RFB1SessionChannelState: @unchecked Sendable {
     }
 }
 
-// MARK: - Private Wire Writer
-
 private func normalize0(_ v: Float) -> Float { v == 0 ? 0 : v }
 private func normalize0(_ v: Double) -> Double { v == 0 ? 0 : v }
 
@@ -1592,7 +1591,7 @@ private struct FrameWriter {
 
     mutating func addLocalMasks(_ localMasks: LocalMaskStackSettings) {
         var buf = Data()
-        appendU32(&buf, 1) // kLocalMasksBlobVersion
+        appendU32(&buf, 1)
         appendU32(&buf, UInt32(localMasks.layers.count))
         for layer in localMasks.layers {
             appendLabel(&buf, layer.id)
@@ -1703,7 +1702,7 @@ private struct FrameWriter {
 
     mutating func addSpotHeal(_ spotHeal: SpotHealSettings) {
         var buf = Data()
-        appendU32(&buf, 1) // kSpotHealBlobVersion
+        appendU32(&buf, 1)
         appendU32(&buf, UInt32(spotHeal.items.count))
         for item in spotHeal.items {
             appendLabel(&buf, item.id)
@@ -1739,8 +1738,8 @@ private struct FrameWriter {
     func build() -> Data {
         var out = Data()
         out.reserveCapacity(16 + payload.count)
-        out.append(contentsOf: [0x52, 0x46, 0x42, 0x31]) // "RFB1"
-        appendU16(&out, 1) // wire version
+        out.append(contentsOf: [0x52, 0x46, 0x42, 0x31])
+        appendU16(&out, 1)
         let modeFlags = op.rawValue | (mode == .hdr ? 0x0004 : 0)
         appendU16(&out, modeFlags)
         appendU32(&out, recordCount)

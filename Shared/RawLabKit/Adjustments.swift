@@ -136,7 +136,6 @@ public struct Adjustments: Equatable, Codable {
     }
 
     public var processing = ProcessingIdentity.current {
-        // 核心只接受 v4 的 raw_detail off 与 input_profile：版本切离 v4（选择器、迁移、回退）时在同一次修改里恢复默认。
         didSet {
             if processing.version != 4 {
                 rawDetail = true
@@ -199,7 +198,6 @@ public struct Adjustments: Equatable, Codable {
         }
         return lutID != nil
     }
-    // 配方缩放按 Double 计算、到渲染请求才转 Float，与 Windows 一致；先收窄成 Float 再乘，请求值会差一档。
     public var recipeScale: Double { masterRecipeID == nil ? 1 : min(max(strength, Self.lutStrengthRange.lowerBound), Self.lutStrengthRange.upperBound) }
     public var usesCustomWhiteBalance: Bool { whiteBalanceMode == .custom }
 
@@ -360,7 +358,6 @@ public struct Adjustments: Equatable, Codable {
         stage4.bwMixer = nil
         stage4.photoEffects = nil
         stage4.filmOptics = nil
-        // film_emulsion 在 Stage 4 之后的 Hook 2 才生效，探针必须剥离；optical_diffusion 在 Hook 1（Stage 4 之前），保留。
         stage4.filmEmulsion = nil
         stage4.sharpening = 0.0
         stage4.sharpenV2 = nil
@@ -553,7 +550,6 @@ public struct Adjustments: Equatable, Codable {
 
     @discardableResult public mutating func clearMasterRecipe(isRaw: Bool = true) -> Bool {
         guard masterRecipeID != nil else { return true }
-        // 只拆开配方，不涉及 Analog 字段，可用性不影响结果。
         let ctx = EditorAdjustmentContext(isRaw: isRaw, defaultExposureMode: exposureMode, neutralFilmID: "", analogAvailable: true)
         guard var independent = try? detachingRecipeForReset(context: ctx) else { return false }
         independent.strength = strength; self = independent; return true
@@ -833,7 +829,6 @@ public struct Adjustments: Equatable, Codable {
         }
         processing = v.contains(.processing) ? try v.decode(ProcessingIdentity.self, forKey: .processing) : .legacy
         x3fMode = v.contains(.x3fMode) ? try v.decode(X3fMode.self, forKey: .x3fMode) : .legacy
-        // 缺省即开；false 只对 v4 有效，其他版本按开启修复读取，不让整条记录失效。
         let storedRawDetail = try v.decodeIfPresent(Bool.self, forKey: .rawDetail)
         rawDetail = processing.version != 4 || storedRawDetail != false
         if processing.version == 4, let decodedIP = try? v.decodeIfPresent(CameraInputProfileSettings.self, forKey: .inputProfile), decodedIP.isValid {

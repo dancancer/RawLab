@@ -111,7 +111,6 @@ struct ZoomablePhoto: UIViewRepresentable {
         self.onReferenceInspectionPointChange = onReferenceInspectionPointChange
     }
 
-    // 批量结果查看沿用只读缩放接口，不启用编辑器的查看会话动作。
     init(image: UIImage, referenceImage: UIImage, label: String, onPreviewSizeChange: ((Int) -> Void)? = nil,
          hdr: HDRDisplayImage? = nil, referenceHDR: HDRDisplayImage? = nil, hdrDisplay: HDRDisplayState? = nil) {
         self.init(image: image, referenceImage: referenceImage, label: label,

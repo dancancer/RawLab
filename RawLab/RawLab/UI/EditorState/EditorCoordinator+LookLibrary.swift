@@ -4,7 +4,6 @@ import RawLabKit
 import SwiftUI
 
 extension EditorCoordinator {
-    // MARK: - Collection / batch / export / recent / import modal navigation
 
     func openBatchSelection() {
         guard closeEditorDraftCleanly() else { return }

@@ -1,7 +1,6 @@
 import CoreGraphics
 import Foundation
 
-// MARK: - Transient Inspection State (Never persisted to EditState or CanonicalEditRecipe)
 
 public enum InspectionOverlayMode: String, CaseIterable, Identifiable, Sendable {
     case none
@@ -182,7 +181,6 @@ public struct InspectionSessionState: Equatable, Sendable {
     }
 }
 
-// MARK: - Transient RAW Focus Point Types (Read-only view overlay; never persisted)
 
 public enum FocusPointStatus: String, CaseIterable, Equatable, Sendable {
     case unavailable

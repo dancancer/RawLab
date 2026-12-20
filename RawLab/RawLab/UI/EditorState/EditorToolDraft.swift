@@ -182,7 +182,6 @@ public extension EditorToolSelection {
         case .film, .recipe:
             result.lutID = value.lutID; result.masterRecipeID = value.masterRecipeID
             result.lutStrength = value.lutStrength; result.masterRecipeSettingsVersion = value.masterRecipeSettingsVersion
-            // 配方独立化会换算这些依赖；没有变化的字段仍属于其他工具。
             func copyChanged<T: Equatable>(_ key: WritableKeyPath<RawSettings, T>) {
                 if original[keyPath: key] != value[keyPath: key] { result[keyPath: key] = value[keyPath: key] }
             }

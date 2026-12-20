@@ -1,31 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Deterministic regeneration of Shared/fixtures/abi-layout-v1.json from the C ABI headers,
-# gated by a Clang JSON AST check so non-portable types (`long`, `unsigned long`, `wchar_t`),
-# fields added inside alignment padding, struct/enum/function/callback drift, or missing
-# `extern "C"` linkage fail immediately before updating the fixture.
-#
-# Compatibility policy:
-#   - `version` stays `1` for backward compatibility with v1 consumers (e.g. Windows
-#     `AbiLayoutChecks.cs`) that read `version`, `source`, and `structs` and ignore unknown
-#     top-level sections.
-#   - `fixture_version` increments (`3`) for additive top-level sections (`functions`, `enums`,
-#     `callbacks`).
-#
-# Dependencies:
-#   - clang++: required for `-Xclang -ast-dump=json` (on Linux/Ubuntu `c++` defaults to GCC/g++,
-#     so this script defaults to `clang++`; override with `CXX=/path/to/clang++` if needed).
-#   - python3: standard library only.
-#
-# Ordering rules (enforced in generate_abi_layout.cpp and verified against AST):
-#   1. Complete structs, exported functions, named `sony2fuji_*` enums, and callback typedefs
-#      from lutools/include/sony2fuji/ffi/sony2fuji_c.h in declaration order.
-#   2. Complete structs, exported functions, named `sony2fuji_*` enums, and callback typedefs
-#      from lutools/include/sony2fuji/ffi/sony2fuji_hdr.h in declaration order.
-#   3. Fields within each struct, parameters within each function, enumerators within
-#      each enum, and parameters within each callback in C declaration order.
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SRC="$REPO_ROOT/lutools/tools/abi-layout/generate_abi_layout.cpp"
@@ -147,9 +122,6 @@ ALLOWED_TYPE_KINDS = {
     "TypedefType",
 }
 
-# Matches an inline function-pointer declarator inside a qualType string, e.g.
-# `int32_t (*)(void *)` or `int32_t (*[2])(void)`. Typedef'd types render by name
-# (no parens) and pointer-to-array types like `int (*)[4]` do not match.
 INLINE_FUNCTION_POINTER_RE = re.compile(r"\([^()]*\*[^()]*\)\s*\(")
 
 
@@ -274,7 +246,6 @@ def extract_return_type(fn_qual):
         return fn_qual.strip()
     if first_close == len(fn_qual) - 1:
         return fn_qual[:first_open].strip()
-    # Function returning a pointer to function/array: e.g. `int32_t (*(int32_t))(void *)`
     inner = fn_qual[first_open + 1 : first_close]
     sub_depth = 0
     param_open = None
@@ -315,8 +286,6 @@ def normalize_c_type(qual_type):
             tokens.append(tok)
             i += 1
 
-    # Canonicalize base-specifier const/volatile (east-const -> west-const) before '*',
-    # while strictly preserving pointer-level qualifier order after '*'.
     norm = []
     i = 0
     at_type_start = True
@@ -690,8 +659,6 @@ if errors:
     sys.stderr.write("ABI layout AST check FAILED:\n" + "\n".join(errors) + "\n")
     sys.exit(1)
 
-# Compile a C++17 probe to evaluate exact enum sizes and constant values via the compiler,
-# and verify every extracted function symbol is addressable in C++.
 probe_cpp = os.path.join(tmp_dir, "abi_enum_fn_probe.cpp")
 probe_bin = os.path.join(tmp_dir, "abi_enum_fn_probe")
 
@@ -748,7 +715,6 @@ subprocess.run(
 probe_out = subprocess.check_output([probe_bin], text=True)
 enums_evaluated = json.loads(probe_out)
 
-# Preserve the exact structs block emitted by generate_abi_layout.cpp and append functions + enums + callbacks.
 closing_suffix = "\n  ]\n}\n"
 if not structs_text.endswith(closing_suffix):
     sys.stderr.write("Unexpected generate_abi_layout output tail\n")

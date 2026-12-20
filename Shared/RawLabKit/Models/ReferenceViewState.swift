@@ -1,10 +1,9 @@
 import Foundation
 
-// Transient workspace-only state; never persisted into edit_records, PhotoEditState, or CanonicalEditRecipe.
 public enum ReferenceSourceKind: Equatable, Sendable {
-    case folderPhoto(URL)                   // Pinned photo from active folder
-    case externalImage(URL)                 // External read-only image (outside/inside folder, never persisted)
-    case snapshot(id: String, name: String) // Saved snapshot of current photo
+    case folderPhoto(URL)
+    case externalImage(URL)
+    case snapshot(id: String, name: String)
 }
 
 public enum ReferenceLayoutMode: String, CaseIterable, Equatable, Sendable {

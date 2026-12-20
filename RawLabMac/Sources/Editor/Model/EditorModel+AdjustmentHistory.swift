@@ -23,7 +23,6 @@ extension EditorModel {
         return file.map { adjustmentSession?.canRedoPhoto($0) == true } == true && !exporting && !scheduler.interacting && !aiState.isRunning && !isAgentTakeoverLocked && geometryDraft == nil && adjustmentSheet == nil
     }
 
-    // 一个正式提交入口；失败保留当前 UI / 草稿，成功回执成为下一次保存的前态。
     @discardableResult func commitAdjustment(_ candidate: MacPhotoEditState,
                                              clearsProcessingMigration: Bool = false) -> Bool {
         guard let file else { return false }
@@ -33,7 +32,6 @@ extension EditorModel {
                 committedEdit = try editStore!.readState(for: file)
             }
             var persisted = candidate
-            // 降级会话只编辑 SDR 层，不能覆盖新系统保存的 HDR 模式和参数。
             if sourceUsesSDRFallback { persisted.settings.hdr = committedEdit?.state?.settings.hdr }
             let outcome = session.commitEdit(expected: committedEdit!, state: persisted,
                                              clearsProcessingMigration: clearsProcessingMigration)

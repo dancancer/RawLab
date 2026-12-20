@@ -113,7 +113,6 @@ final class RoundParameterSliderCell: NSSliderCell {
     }
 }
 
-/// A shared row using display units for both precise input and slider changes.
 struct ParameterRow: View {
     let title: String
     @Binding var value: Double
@@ -168,7 +167,6 @@ struct ParameterRow: View {
 
     private var valueWidth: CGFloat {
         let font = NSFont.monospacedDigitSystemFont(ofSize: textSize, weight: .regular)
-        // 按范围和最多两位小数预留槽位，包含历史非网格值；拖动时不随当前文字重排轨道。
         let widths = [range.lowerBound, range.upperBound].map { bound in
             let sign = range.lowerBound < 0 && bound > 0 ? "+" : ""
             let text = sign + String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), bound)
@@ -184,7 +182,6 @@ struct ParameterRow: View {
     }
     private func reset() {
         ParameterValueField.cancelPendingInputs()
-        // Camera-derived defaults deliberately bypass the editing grid.
         if value != defaultValue { value = defaultValue }
         resetRevision += 1
     }
@@ -259,7 +256,6 @@ struct ParameterRow: View {
     }
 }
 
-/// VoiceOver exposes the semantic action instead of competing with its activation gesture.
 struct ParameterResetGesture: ViewModifier {
     let action: () -> Void
     @ViewBuilder func body(content: Content) -> some View {

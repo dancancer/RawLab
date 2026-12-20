@@ -42,7 +42,6 @@ public struct HSLSettings: Codable, Equatable, Hashable {
         }
     }
 
-    // 数据迁移/选择性应用保留已有小数，不经过面向手势的整数步进。
     @discardableResult public mutating func setExact(_ axis: HSLAxis, channel: Int, value: Double) -> Bool {
         guard (0..<8).contains(channel), value.isFinite, (-100...100).contains(value) else { return false }
         switch axis {

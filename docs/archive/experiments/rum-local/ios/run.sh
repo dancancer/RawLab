@@ -95,7 +95,6 @@ xcodebuild \
 
 APP="$DERIVED_DATA/Build/Products/Debug-iphonesimulator/RawLabRumLocal.app"
 [[ -d "$APP" ]] || { echo "local iOS app was not built: $APP" >&2; exit 1; }
-# 核心动态库由工程的 Embed RUM SDK 阶段嵌入；这里只做未签名构建的临时签名
 [[ -d "$APP/Frameworks/AlibabaCloudRUMSDK.framework" ]] || { echo "RUM core framework was not embedded" >&2; exit 1; }
 codesign --force --sign - --timestamp=none "$APP/Frameworks/AlibabaCloudRUMSDK.framework"
 codesign --force --sign - --timestamp=none "$APP"

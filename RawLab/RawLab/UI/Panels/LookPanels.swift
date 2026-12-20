@@ -3,7 +3,6 @@ import RawLabNative
 import SwiftUI
 import UIKit
 
-// 界面显示用的名称：汉字写的人名按当前语言显示（翻译目录以原名为键）
 extension MasterRecipe {
     var title: String { L10n.text(name) }
 }
@@ -131,7 +130,6 @@ extension ContentView {
         let recipes = MasterRecipe.allRecipes
         let tileWidth = max(120, filmSize + 40)
         return VStack(alignment: .leading, spacing: 8) {
-            // 当前配方名已在面板标题行显示，这里只补一句说明
             if workingSettings.masterRecipe != nil {
                 Text(L10n.text("配方会调整多个参数。"))
                     .font(.caption)
@@ -183,7 +181,6 @@ extension ContentView {
             applySettingsChange(updated)
         } label: {
             VStack(spacing: 6) {
-                // 图片区固定一格：有插图显示插图，没有插图（含"无配方"）才用图标代替
                 Group {
                     if let recipe,
                        let live = viewModel.liveMasterRecipePreview(for: recipe.id, settings: workingSettings) {

@@ -467,7 +467,6 @@ struct ContentView: View {
             if active {
                 coordinator.photoViewing.sourceChanged()
                 photoComparisonControlBounds = .zero
-                // 裁切 controller 使用 fit 画布，进入时显式收敛唯一视口。
                 coordinator.photoViewport = PhotoViewport()
             }
             if coordinator.isAdjustingSlider { setSliderEditing(false) }
@@ -528,8 +527,6 @@ struct ContentView: View {
     private func applyEditorSheets<Content: View>(to content: Content) -> some View {
         content
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            // Q3/Q4：快捷预设（无粘贴 Sheet）用非阻塞横幅展示提示，数秒后自动消失；
-            // Sheet 打开时不显示横幅，提示保留在属性里，由 Sheet 内嵌提示行呈现。
             if viewModel.transferResultNotices.isEmpty || adjustmentSheet != nil {
                 Color.clear.frame(height: 0)
             } else {
@@ -640,7 +637,6 @@ struct ContentView: View {
                 coordinator.fileExportRequest = nil
                 if exported && request.recordsPhotoExport {
                     UsageAnalytics.shared.record(.exportCompleted)
-                    // Q6（B1）：Files 另存成功 = 真实外部出口，登记源照片内容标识。
                     ExportEvidenceStore.shared.record(contentIdentifiers: request.evidenceIdentifiers)
                 }
                 if request.removeAfterExport {

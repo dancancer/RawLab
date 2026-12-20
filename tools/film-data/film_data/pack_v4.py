@@ -53,7 +53,6 @@ EXT1_VERSION = 1
 LUT_SIZE = 33
 PRINT_LUT_SIZE = 65
 
-# Baseline v3 pack size (8.2 MB); A2 adds 65^3 print LUTs (~16.5 MB) and 192x192 u'v' tables (~4.0 MB).
 PREVIOUS_V3_PACK_BYTES = 8_196_912
 MAX_V4_PACK_BYTES = 26_000_000
 
@@ -106,7 +105,6 @@ def write_film_pack_v4(
     uv_scale_max: float = UV_TABLE_SCALE_MAX,
 ) -> Path:
     assert_zero_trademarks([s.display_name for s in stocks])
-    # Display names must also never expose raw trademarked cine-still names.
     for s in stocks:
         if "cinestill" in s.display_name.lower():
             raise ValueError(f"Stock display_name must not expose trademark: {s.display_name!r}")
@@ -354,7 +352,6 @@ def read_film_pack_v4(path: Path) -> dict[str, Any]:
     }
 
 
-# Approved W1-3 1080p/24mm reference halation radii converted to 35mm physical mm (45 px/mm = 1080 / 24).
 HAL_SIGMA_MM_35MM: tuple[float, float, float] = (
     round(2.4 / 45.0, 6),
     round(6.8 / 45.0, 6),
@@ -363,7 +360,6 @@ HAL_SIGMA_MM_35MM: tuple[float, float, float] = (
 
 
 def _sample_uv_table_rec2020(uv_tbl: np.ndarray, rgb2020: np.ndarray) -> np.ndarray:
-    """Evaluate Rec.2020 linear RGB -> layer exposure [H_R, H_G, H_B] through a baked (N, N, 3) u'v' table."""
     xyz = np.asarray(rgb2020, dtype=np.float64) @ M_REC2020_TO_XYZ.T
     y = max(float(xyz[1]), 0.0)
     u, v = xyz_to_uv(xyz)
@@ -383,7 +379,6 @@ def _sample_uv_table_rec2020(uv_tbl: np.ndarray, rgb2020: np.ndarray) -> np.ndar
     return y * q
 
 
-# IEC 61966-2-1 linear sRGB -> ITU-R BT.2020 matrix matching runtime linearSrgbToRec2020().
 M_SRGB_TO_REC2020 = np.array(
     [
         [0.6274039, 0.3292830, 0.0433131],
@@ -415,7 +410,6 @@ def compute_layer_h_halation_ext(
     amb = float(cfg.hal_default_amber)
     delta_2020 = M_SRGB_TO_REC2020 @ np.array([1.0, amb, amb * 0.06], dtype=np.float64)
     h_hal = np.maximum(_sample_uv_table_rec2020(uv_f64, delta_2020), 0.0)
-    # Preserve W1-3 broadband Rec.2020 red energy (~0.71) while matching each stock's spectral green/blue co-exposure.
     r_w = float(np.clip(delta_2020[0], 0.45, 1.0))
     g_w = float(np.clip(float(h_hal[1]) * np.sqrt(r_w / max(float(h_hal[0]), 1e-6)), 0.12 * r_w, 0.72 * r_w))
     b_over_g = float(np.clip(float(h_hal[2]) / max(float(h_hal[1]), 1e-6), 0.06, 0.45))
@@ -445,7 +439,6 @@ def bake_film_pack(
     tables = load_standard_tables(cache_dir=cache_dir)
     prior = ReflectancePriorTable(tables)
 
-    # Canonical templates and printing papers
     v5207 = load_color_material("kodak-vision3-250d-5207", tables, data_dir=data_dir)
     v5219 = load_color_material("kodak-vision3-500t-5219", tables, data_dir=data_dir)
     v5203 = load_color_material("kodak-vision3-50d-5203", tables, data_dir=data_dir)
@@ -563,18 +556,14 @@ def bake_film_pack(
         meta["scan_gamma_sh_rgb"] = scan["scan_gamma_sh_rgb"]
         meta["scan_gamma_rgb"] = scan["scan_gamma_rgb"]
 
-    # All 20 v21 stock IDs organized cleanly across PhotoColor, Vision3, PhotoReversal, PhotoBW
     cneg_defs = [
         ("Portra 160", "Portra 160", "PhotoColor", "photocolor_std", portra_160, endura, 160.0, 0.87, True, False, 0.60, 0.26, ()),
         ("Portra 400", "Portra 400", "PhotoColor", "photocolor_std", portra_400, endura, 400.0, 0.90, False, False, 0.65, 0.26, ()),
         ("Portra 800", "Portra 800", "PhotoColor", "photocolor_std", portra_800, endura, 800.0, 1.03, False, False, 0.68, 0.26, ()),
         ("Gold 200", "Gold 200", "PhotoColor", "photocolor_std", gold_200, endura, 200.0, 1.04, False, False, 0.65, 0.26, ()),
         ("Ektar 100", "Ektar 100", "PhotoColor", "photocolor_std", ektar_100, endura, 100.0, 0.76, False, False, 0.62, 0.26, ()),
-        # D2 Option A: ColorPlus 200 derived from digitized Gold 200 (E-7022) with independent
-        # parametric tone/color calibration.
         ("ColorPlus 200", "ColorPlus 200", "PhotoColor", "photocolor_std", gold_200, endura, 200.0, 1.11, False, False, 0.65, 0.26,
          ("d2_option_a_derived_from_kodak_gold_200", "colorplus_calibrated_interlayer_and_warm_highlight_print_balance")),
-        # D1: Halation-free stocks derived from Vision3 500T / 250D with enhanced unbacked halation defaults
         ("CineStill 800T", "800T Halation-Free", "PhotoColor", "photocolor_std", v5219, endura, 800.0, 1.06, False, True, 1.35, 0.22,
          ("d1_derived_from_vision3_500t_5219_remjet_removed", "d5_preserve_v21_stock_id_descriptive_display_name", "unbacked_emulsion_enhanced_halation_default_1_35")),
         ("CineStill 400D", "400D Halation-Free", "PhotoColor", "photocolor_std", v5207, endura, 400.0, 0.97, False, True, 1.30, 0.24,
@@ -644,7 +633,6 @@ def bake_film_pack(
             )
         )
 
-    # Reversal Slide line (calibrated spectral overlap, interlayer matrices, and D50 lightbox gray point)
     reversal_defs = [
         ("Velvia 50", velvia_50, "reversal_velvia50", 50.0, 1.16),
         ("Velvia 100", velvia_100, "reversal_velvia100", 100.0, 1.01),
@@ -707,7 +695,6 @@ def bake_film_pack(
             )
         )
 
-    # B&W Negative line (calibrated per-stock characteristic speed, contrast gamma, and latitude)
     bw_defs = [
         ("Delta 400", delta_400, 400.0, 1.30, False),
         ("Tri-X 400", trix_400, 400.0, 1.78, True),
@@ -765,7 +752,6 @@ def bake_film_pack(
             )
         )
 
-    # Bake 10 Prints at 65^3 (calibrated contrast_scale, optical flare, highlight shoulder, and filter balance)
     prints_list: list[tuple[str, np.ndarray]] = []
     print_meta: list[dict[str, Any]] = []
 

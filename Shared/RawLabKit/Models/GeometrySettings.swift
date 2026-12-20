@@ -1,7 +1,6 @@
 import Foundation
 import CoreGraphics
 
-// Normalized crop after rotation, flips, perspective and centered straightening.
 public struct GeometrySettings: Codable, Equatable {
     public var cropX: Double = 0
     public var cropY: Double = 0
@@ -54,7 +53,6 @@ public struct GeometrySettings: Codable, Equatable {
     }
 }
 
-// UI-only helpers. The renderer still receives the same normalized crop fields.
 public enum CropAspectPreset: String, CaseIterable {
     case free, original, square, threeTwo, fourThree, sixteenNine
 
@@ -100,8 +98,6 @@ public enum CropInteraction {
         return result
     }
 
-    // Fit around a stable center against the full canvas, so cycling ratios does
-    // not successively shrink an already cropped rectangle.
     public static func fitting(ratio: Double?, in canvasSize: CGSize, around rect: CGRect) -> CGRect {
         guard let ratio, ratio.isFinite, ratio > 0,
               canvasSize.width > 0, canvasSize.height > 0 else { return rect }

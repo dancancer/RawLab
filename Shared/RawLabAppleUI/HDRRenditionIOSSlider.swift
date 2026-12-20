@@ -167,9 +167,6 @@ private final class HDRRenditionDoubleTapDelegate: NSObject, UIGestureRecognizer
     }
 }
 
-/// `UITapGestureRecognizer` subclass whose second tap enforces the same movement tolerance (~10pt) as
-/// `HDRRenditionUIKitSlider`'s drag threshold. Tap 1 still allows stationary / micro-slide tap detection,
-/// while tap 2 fails immediately once finger displacement reaches `secondTapMovementTolerance`.
 private final class HDRRenditionDoubleTapGestureRecognizer: UITapGestureRecognizer {
     var secondTapMovementTolerance: CGFloat = 10
     private var completedTapCount = 0
@@ -221,7 +218,6 @@ private final class HDRRenditionDoubleTapGestureRecognizer: UITapGestureRecogniz
     }
 }
 
-/// Custom `UISlider` subclass that prioritizes double-tap reset, suppresses stationary/micro-wobble tap-1 jitter, and closes non-touch `.valueChanged` / VoiceOver `.adjustable` edits cleanly.
 final class HDRRenditionUIKitSlider: UISlider {
     private static let dragThreshold: CGFloat = 10
     static let inertiaWindow: TimeInterval = 0.25
@@ -418,7 +414,6 @@ final class HDRRenditionUIKitSlider: UISlider {
         if finishedDrag {
             lastDragEndUptime = ProcessInfo.processInfo.systemUptime
             if allowsDoubleTap {
-                // 拖拽结束即清除点击配对，下一次完整双击从新的第一击开始。
                 doubleTapRecognizer.isEnabled = false
                 syncGestureConfiguration()
             }

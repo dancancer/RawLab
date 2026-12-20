@@ -465,11 +465,6 @@ final class PhotoThumbnails: @unchecked Sendable {
         insertLocked(image, for: key, cost: cost)
     }
 
-    /// Drops every cached key for `path` that cannot belong to `identity`: edited keys are
-    /// always stale once a new revision is tracked, and unedited keys decoded from a previous
-    /// file identity were rendered from different bytes. Leaving those behind makes the next
-    /// `invalidateStaleEntries` sweep report a file change for a path that already moved on,
-    /// which discards the fresh identity's active preview and counts a second invalidation.
     private func removeKeysLocked(atPath path: String, keeping identity: FileIdentity) -> Bool {
         guard var keys = keysByPath[path] else { return false }
         let removed = keys.filter { $0.appliesAdjustments || $0.fileIdentity != identity }
@@ -730,7 +725,6 @@ final class PhotoThumbnails: @unchecked Sendable {
                     _decodeCount += 1
                     if let entry = inFlight[flightKey], entry.operation === operation {
                         inFlight.removeValue(forKey: flightKey)
-                        // 编辑通知或首次渲染可能先于目录监听追踪新身份，只丢弃旧身份的解码。
                         let trackedIdentity = trackedEditStates[key.path]?.identity
                         let identityMatches = trackedIdentity == nil || trackedIdentity == key.fileIdentity
                         delivered = fileGenerations[key.path, default: 0] == fileGen && identityMatches ? result : nil

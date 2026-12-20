@@ -194,14 +194,21 @@ func u32s(b []byte, max int) ([]uint32, error) {
 	return v, r.err
 }
 
-func decodeContents(b []byte, slot uint32) ([]Asset, error) {
+type contentsPage struct {
+	assets        []Asset
+	itemCount     uint32
+	nextCursor    uint64
+	hasNextCursor bool
+}
+
+func decodeContents(b []byte, slot uint32) (contentsPage, error) {
 	r := reader{data: b}
 	r.take(144)
 	count := r.u32()
 	if count > 100 {
-		return nil, errors.New("Sony contents page exceeds 100 items")
+		return contentsPage{}, errors.New("Sony contents page exceeds 100 items")
 	}
-	var assets []Asset
+	page := contentsPage{itemCount: count}
 	for i := uint32(0); i < count && r.err == nil; i++ {
 		r.u32()
 		id := r.u32()
@@ -211,34 +218,34 @@ func decodeContents(b []byte, slot uint32) ([]Asset, error) {
 		r.take(12)
 		marks := r.u32()
 		if marks > 1<<20 {
-			return nil, errors.New("excessive shot marks")
+			return contentsPage{}, errors.New("excessive shot marks")
 		}
 		r.take(int(marks))
 		files := r.u32()
 		if files > 32 {
-			return nil, errors.New("excessive files per Sony content")
+			return contentsPage{}, errors.New("excessive files per Sony content")
 		}
 		for f := uint32(0); f < files && r.err == nil; f++ {
 			fileID := r.u32()
 			if fileID > math.MaxUint16 {
-				return nil, errors.New("invalid Sony file id")
+				return contentsPage{}, errors.New("invalid Sony file id")
 			}
 			length := r.u32()
 			if length == 0 || length > 4096 {
-				return nil, errors.New("invalid Sony content path length")
+				return contentsPage{}, errors.New("invalid Sony content path length")
 			}
 			name := r.take(int(length))
 			if name == nil {
 				break
 			}
 			if name[len(name)-1] != 0 || !utf8.Valid(name[:len(name)-1]) {
-				return nil, errors.New("invalid Sony content path")
+				return contentsPage{}, errors.New("invalid Sony content path")
 			}
 			r.u32()
 			size := r.u64()
 			r.take(32)
 			if size > math.MaxInt64 {
-				return nil, errors.New("Sony file too large")
+				return contentsPage{}, errors.New("Sony file too large")
 			}
 			if r.u32() != 0 {
 				r.take(8)
@@ -255,15 +262,13 @@ func decodeContents(b []byte, slot uint32) ([]Asset, error) {
 			if !video && !audio {
 				a.Kind = kind(a.Name)
 			}
-			assets = append(assets, a)
+			page.assets = append(page.assets, a)
 		}
-		// Preserve a pagination cursor even for content without downloadable stills.
-		if files == 0 {
-			assets = append(assets, Asset{content: id, createdMS: created})
-		}
+		page.nextCursor = created
+		page.hasNextCursor = true
 	}
 	if r.err != nil {
-		return nil, fmt.Errorf("invalid Sony content data: %w", r.err)
+		return contentsPage{}, fmt.Errorf("invalid Sony content data: %w", r.err)
 	}
-	return assets, nil
+	return page, nil
 }

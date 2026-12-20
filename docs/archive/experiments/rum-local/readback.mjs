@@ -6,12 +6,6 @@ import {execFileSync} from 'node:child_process';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-// 两种用法：
-//   <验证 UUID> <平台> [local|prod]   五条合成事件逐项核对（默认 local）
-//   --launches <平台> <分钟>           正式环境里该平台最近的真实启动：只输出设备标识的短哈希，核对标识跨启动不变
-
-// RAM 凭证只留在操作者进程；输出严格投影，避免打印 IP、设备名或原始日志。
-// 凭证与接口库都在主工作区（worktree 里经 git 找到它）
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const main = dirname(execFileSync('git', ['-C', repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
     {encoding: 'utf8'}).trim());

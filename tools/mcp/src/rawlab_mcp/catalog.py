@@ -12,7 +12,6 @@ def _discover_repo_shared() -> Path | None:
     candidates: list[Path] = []
     if env_repo:
         candidates.append(Path(env_repo))
-    # tools/mcp/src/rawlab_mcp/catalog.py -> repo root is 4 parents up.
     here = Path(__file__).resolve()
     if len(here.parents) >= 5:
         candidates.append(here.parents[4])

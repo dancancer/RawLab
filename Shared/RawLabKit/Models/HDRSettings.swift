@@ -549,7 +549,6 @@ public struct HDRSettings: Equatable, Codable {
         var neutral = self
         neutral.reset()
         neutral.geometry = geometry
-        // 对比颜色时沿用同一镜头画框，避免畸变和自动裁切造成错位。
         neutral.cameraDevelopmentSettings.lensDistortion = cameraDevelopmentSettings.lensDistortion
         neutral.cameraDevelopmentSettings.lensTCA = cameraDevelopmentSettings.lensTCA
         neutral.cameraDevelopmentSettings.lensVignetting = cameraDevelopmentSettings.lensVignetting

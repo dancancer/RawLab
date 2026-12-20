@@ -136,7 +136,6 @@ final class IOSCameraRun {
     private var frameTime: Date?
     private var liveToken = UUID()
     private var liveBeganAt: Date?
-    // 下列调度状态只在 CameraWorkspaceBackend.queue 上访问。
     var knownAssets: [CameraRemoteAsset] = []
     var listingGeneration = 0
     var completedLegacyListingSessionID: UUID?
@@ -321,7 +320,6 @@ final class CameraWorkspaceBackend {
             })
         }
     }
-    // Q6：手动清理已导出的相机原件（无自动回收）；回传清理结果与最新快照。
     func pruneExportedOriginals(exportedContentIdentifiers: @escaping () -> Set<String>,
                                 _ result: @escaping (Result<(originals: Int, freedBytes: UInt64, manifest: CameraOriginalManifest), Error>) -> Void) {
         queue.async {
@@ -850,7 +848,6 @@ final class CameraWorkspaceBackend {
                     }
                 }
             } catch {
-                // 主命令队列决定是否仍为当前取景；切换 legacy 卡模式的主动关闭不算连接失败。
                 self.queue.async {
                     guard self.owns(run), run.isLiveCurrent(token) else { return }
                     self.failure(error, run: run)
@@ -861,7 +858,6 @@ final class CameraWorkspaceBackend {
     }
 
     /// 联机拍摄靠 1.5 s 轮询保活；导入挑片时会话完全空闲，相机会按空闲断开，用户一停下来就得重连。
-    /// 心跳排在同一串行 owner 队列上，天然与导入、缩略图读取互斥；完整错误响应仍说明会话在线。
     private func scheduleImportHeartbeat(_ run: IOSCameraRun) {
         queue.asyncAfter(deadline: .now() + importHeartbeatInterval) { [weak self] in
             guard let self, self.owns(run) else { return }
@@ -876,7 +872,6 @@ final class CameraWorkspaceBackend {
             guard let self, self.owns(run) else { return }
             do { try self.poll(run); self.schedulePoll(run) }
             catch CameraProtocolError.response(let op, let code) where [UInt16(0x923b), 0x923c].contains(op) && code == 0x2005 {
-                // 完整远端忙响应已对齐；只重读卡，不重发快门。
                 self.schedulePoll(run)
             } catch { self.failure(error, run: run) }
         }
@@ -970,8 +965,6 @@ final class CameraWorkspaceBackend {
                     publishProperties(run, values: properties, session: sessionNow)
                     run.emit(.phase(store.snapshot.tether?.shutterRequestedAt == nil ? .ready : .waiting))
                 }
-                // Only retry every 8s for this run's own shutter request; an orphaned
-                // timestamp from an earlier resumed run never times out on this run.
                 let stillWaiting = store.snapshot.tether.map { $0.shutterOwner == run.id && $0.shutterRequestedAt != nil } ?? false
                 run.nextCardCheck = Date().addingTimeInterval(wasLegacy ? (hasOverflow ? 1.5 : (stillWaiting ? 8 : 120)) : 1.5)
             } catch CameraProtocolError.photoLimitExceeded {
@@ -1257,7 +1250,6 @@ final class CameraWorkspaceBackend {
         var shouldSchedule = false
         previewLock.lock()
         if large {
-            // 快速切图（A -> B -> C）时直接顶掉同会话旧的待拉大图，只保留最新请求，避免 LIFO 倒序覆盖界面。
             pendingLargePreviews.removeAll { $0.run === run }
             pendingLargePreviews.append((asset: asset, run: run, requestID: requestID))
         } else {

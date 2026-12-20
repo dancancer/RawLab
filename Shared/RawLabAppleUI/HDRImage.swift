@@ -110,7 +110,6 @@ extension HDRSettings {
     func previewSettings(lookDirectory: URL = HDRLookSettings.directory,
                          profileDirectory: URL = HDRCameraProfileAssetStore.directory) -> HDRSettings {
         var preview = self
-        // 只剥离预览副本；编辑记录保留引用，正式导出仍严格校验资源。
         if let asset = lookSettings.asset(in: lookDirectory), !FileManager.default.isReadableFile(atPath: asset.path) {
             preview.lookSettings = HDRLookSettings()
         }
@@ -259,7 +258,6 @@ final class HDRImage {
     }
 
     func withPair<T>(_ body: (UnsafePointer<sony2fuji_hdr_image_pair_v1>) throws -> T) rethrows -> T {
-        // 结构副本只是借用视图；其全部 buffer 由本对象统一持有和释放。
         var view=storage
         return try withExtendedLifetime(self) { try withUnsafePointer(to:&view,body) }
     }

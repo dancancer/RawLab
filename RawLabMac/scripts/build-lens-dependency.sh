@@ -52,7 +52,6 @@ check_binary() {
         echo "Host package-manager dependency leaked into $binary" >&2
         exit 1
     fi
-    # 消费完整输出，避免 awk 提前退出让 otool 因管道关闭失败。
     minimum="$(otool -l "$binary" | awk '
         $1 == "cmd" { command = $2 }
         !minimum && command == "LC_BUILD_VERSION" && $1 == "minos" { minimum = $2 }

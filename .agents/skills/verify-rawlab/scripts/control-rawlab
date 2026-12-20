@@ -657,7 +657,6 @@ def cmd_mac_ui(args: argparse.Namespace) -> None:
             exit_code=1,
         )
 
-    # Reuse SwiftPM/module-cache across runs while MacUISmokeRunner isolates per-invocation state via UUID dir.
     ui_build_cache = repo_root / ".cache" / "tmp" / "verify-rawlab" / "mac-ui-build-cache"
     ui_build_cache.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()

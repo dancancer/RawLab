@@ -1,5 +1,3 @@
-"""Compare both LUTs on identical frozen RAW decodes, not on already graded JPEGs."""
-
 import json
 import sys
 from pathlib import Path

@@ -29,8 +29,8 @@ class DigitizeError(RuntimeError):
 
 @dataclass
 class Segment:
-    kind: str  # "l" 直线 或 "c" 三次贝塞尔
-    points: np.ndarray  # 直线 2 个点，贝塞尔 4 个点（起点、两个控制点、终点）
+    kind: str
+    points: np.ndarray
 
     def is_axis_aligned(self, tol: float = 1e-3) -> bool:
         if self.kind != "l":
@@ -55,7 +55,7 @@ class VectorPath:
     line_width: float
     dash: tuple[tuple[float, ...], float]
     subpaths: list[list[Segment]] = field(default_factory=list)
-    order: int = 0  # 在页面内容流中的绘制顺序
+    order: int = 0
 
     @property
     def segments(self) -> list[Segment]:
@@ -87,12 +87,10 @@ def _color(value) -> tuple[float, ...] | None:
     try:
         return tuple(round(float(v), 4) for v in value)
     except (TypeError, ValueError):
-        # 图案（Pattern）等非数值颜色不参与曲线识别
         return None
 
 
 def _dash(value, scale: float) -> tuple[tuple[float, ...], float]:
-    """虚线数组和相位按用户空间记录，这里按描边时的 CTM 换算到页面空间。"""
     if not value:
         return (), 0.0
     array, phase = value
@@ -104,7 +102,6 @@ def _dash(value, scale: float) -> tuple[tuple[float, ...], float]:
 
 
 def _ctm_scale(ctm) -> float:
-    # 线宽、虚线是用户空间长度；非等比缩放时没有唯一的页面线宽，取面积缩放的平方根
     a, b, c, d = ctm[:4]
     return math.sqrt(abs(a * d - b * c))
 
@@ -166,7 +163,6 @@ class _Interpreter(PDFPageInterpreter):
         resources = dict_value(self.resources) if self.resources else {}
         states = dict_value(resolve1(resources.get("ExtGState"))) if "ExtGState" in resources else {}
         params = dict_value(resolve1(states.get(literal_name(name))))
-        # 只取会影响曲线识别（match 规则）的线宽和虚线；其余参数与取点无关
         if "LW" in params:
             value = safe_float(resolve1(params["LW"]))
             if value is not None:
@@ -178,8 +174,6 @@ class _Interpreter(PDFPageInterpreter):
 
 
 class _PathRecorder(PDFPageAggregator):
-    """Records painted paths itself and leaves text to pdfminer's layout analysis."""
-
     def __init__(self, rsrcmgr: PDFResourceManager) -> None:
         # all_texts：Form XObject 里的文字也要组成文本行
         super().__init__(rsrcmgr, laparams=LAParams(all_texts=True))
@@ -213,12 +207,10 @@ class _PathRecorder(PDFPageAggregator):
                 current.append(Segment("c", np.stack([point, p1, p2, p3])))
                 point = p3
             elif kind == "v":
-                # v：第一个控制点与当前点重合
                 p2, p3 = tr(op[1], op[2]), tr(op[3], op[4])
                 current.append(Segment("c", np.stack([point, point, p2, p3])))
                 point = p3
             elif kind == "y":
-                # y：第二个控制点与终点重合
                 p1, p3 = tr(op[1], op[2]), tr(op[3], op[4])
                 current.append(Segment("c", np.stack([point, p1, p3, p3])))
                 point = p3
@@ -245,7 +237,6 @@ class _PathRecorder(PDFPageAggregator):
 
 
 def _text_tokens(layout) -> list[TextToken]:
-    """Split every text line at spaces; a token's box is the union of its glyph boxes."""
     tokens: list[TextToken] = []
 
     def flush(chars: list[LTChar]) -> None:
@@ -264,7 +255,6 @@ def _text_tokens(layout) -> list[TextToken]:
         if isinstance(item, LTTextLine):
             chars: list[LTChar] = []
             for child in item:
-                # 版面分析插入的空格（LTAnno）和真正的空格字符都算分隔
                 if isinstance(child, LTChar) and child.get_text().strip():
                     chars.append(child)
                 else:

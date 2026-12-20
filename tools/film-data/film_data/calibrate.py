@@ -19,20 +19,15 @@ import numpy as np
 
 from .pdfvec import TextToken, VectorPath
 
-# 容差写死在代码里，图表定义不能放宽
 WAVELENGTH_TOLERANCE = 0.5
 DEFAULT_TOLERANCE = 0.005
 AXIS_ALIGNED_EPS = 1e-3
 TOUCH_PT = 1.0
 FRAME_SNAP_PT = 3.0
 FRAME_EDGE_SPREAD_PT = 0.5
-# 刻度文字：x 轴的数字整个在框下方、y 轴的数字整个在框左侧，离框边不超过这个距离（点）
 LABEL_GAP_PT = 15.0
 LABEL_EDGE_PT = 1.0
-# 文字中心离观测位置不超过相邻观测最小间距的这个比例，才算这个刻度的标注；
-# 只标了隔一个刻度的图，没标的刻度离最近的文字一整个间距，不会被算上
 LABEL_NEAR_FRACTION = 0.35
-# 至少两个观测的文字对上，轴的平移和缩放才都被印出的数字确认
 LABEL_MIN_MATCHED = 2
 NUMBER_RE = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)")
 PIECEWISE_AFFINE_CAP_FACTOR = 3.0
@@ -67,21 +62,18 @@ AXIS_KEYS = {
 class AxisSpec:
     quantity: str
     unit: str
-    scale: str  # "linear" 或 "log"
-    range: tuple[float, float]  # 坐标框两端（左、右或下、上）的标注值
+    scale: str
+    range: tuple[float, float]
     tick_step: float | None = None
     ticks: list[float] | None = None
-    # 不为 None 时不核对刻度文字，值是原因（例如手册把文字转成了轮廓，没有文本层）
     label_check_off_reason: str | None = None
-    # 已知的出版物印刷错字（例如把 2.0 印成 20），只放行指定刻度与指定印字，其余刻度照常严格检查
     label_check_ignore: list[dict] = field(default_factory=list)
     edge_ticks: tuple[bool, bool] = (True, True)
     piecewise: bool = False
-    tick_side: str = "both"  # "both", "lo", "hi"
+    tick_side: str = "both"
 
     @classmethod
     def from_json(cls, data: dict) -> "AxisSpec":
-        # 未知键一律拒绝：写了 "tolerance" 之类以为能生效的键，其实会被悄悄忽略
         unknown = set(data) - AXIS_KEYS
         if unknown:
             raise ValueError(f"unknown keys {sorted(unknown)}; allowed: {sorted(AXIS_KEYS)}")
@@ -192,7 +184,6 @@ class AxisMap:
     residuals: list[float]
     tolerance: float
     scale: str
-    # 刻度文字核对的结果：{"matched": n, "observations": m} 或 {"skipped": 原因}
     label_check: dict = field(default_factory=dict)
     knots_pos: list[float] | None = None
     knots_val: list[float] | None = None
@@ -282,7 +273,6 @@ def find_frame(segments, approx_frame, snap: float = FRAME_SNAP_PT) -> Frame:
     def overlap(a0, a1, b0, b1):
         return min(max(a0, a1), b1) - max(min(a0, a1), b0)
 
-    # 边线必须覆盖近似框的大部分，否则同一水平线上的相邻图表会被误认成这张图的边
     vertical = [
         s for s in segments if abs(s[0] - s[2]) < AXIS_ALIGNED_EPS and overlap(s[1], s[3], ay0, ay1) > 0.6 * height
     ]
@@ -296,7 +286,6 @@ def find_frame(segments, approx_frame, snap: float = FRAME_SNAP_PT) -> Frame:
         if not close:
             raise CalibrationError(f"no frame edge '{name}' within {snap} pt of {target}")
         spread[name] = float(max(close) - min(close))
-        # 同一条边被画了几次时取中位数；几次之间差得太多说明找错了线
         if spread[name] > FRAME_EDGE_SPREAD_PT:
             raise CalibrationError(f"frame edge '{name}' is ambiguous: candidates {sorted(close)}")
         return float(np.median(close))
@@ -342,7 +331,6 @@ def find_ticks(segments, frame: Frame, x_side: str = "both", y_side: str = "both
         if abs(y0 - y1) < AXIS_ALIGNED_EPS and frame.y0 + TOUCH_PT < y0 < frame.y1 - TOUCH_PT:
             if _touches_side((x0, x1), frame.x0, frame.x1, y_side):
                 ys.append(round((y0 + y1) / 2, 4))
-    # 同一位置画了两次（可能差 0.001–0.05 pt）只算一个观测
     return _dedup_ticks(xs), _dedup_ticks(ys)
 
 
@@ -367,7 +355,6 @@ def fit_axis(axis: AxisSpec, edge_lo: float, edge_hi: float, tick_positions: lis
         labels = [float(v) for v in labels_available]
     else:
         lo_val, hi_val = axis.to_fit_space(axis.range[0]), axis.to_fit_space(axis.range[1])
-        # 先用坐标框两端粗略换算，再把每个刻度归到最近的标注值
         rough_slope = (hi_val - lo_val) / (edge_hi - edge_lo)
         positions = []
         labels = []

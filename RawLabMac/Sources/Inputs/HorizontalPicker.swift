@@ -29,10 +29,7 @@ struct HorizontalPickerScrollRequest: Equatable {
     let animated: Bool
 }
 
-// MARK: - Native scroll bridge
 
-/// A zero-size AppKit view that remains inside the SwiftUI scroll document.
-/// Its superview chain is the reliable way to find the native scroll view.
 final class HorizontalPickerScrollBridgeView: NSView {
     weak var coordinator: HorizontalPickerScrollBridgeCoordinator?
 
@@ -306,7 +303,6 @@ private struct HorizontalPickerScrollBridge: NSViewRepresentable {
     }
 }
 
-// MARK: - Picker view
 
 struct HorizontalPicker<Content: View>: View {
     @Environment(\.locale) private var localizationLocale
@@ -328,7 +324,6 @@ struct HorizontalPicker<Content: View>: View {
 
     var body: some View {
         GeometryReader { geometry in
-            // Use the full width before reserving arrow lanes so shrinking content can hide them.
             let showsControls = scrollState.needsControls(availableWidth: geometry.size.width)
             let viewportWidth = max(0, geometry.size.width - (showsControls ? 64 : 0))
             HStack(spacing: 0) {

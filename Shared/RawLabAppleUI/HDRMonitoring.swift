@@ -155,7 +155,6 @@ struct HDRRenditionControls: View {
             HStack {
                 Text(L10n.text("HDR 输出与 SDR 底图")).accessibilityIdentifier("hdr.rendition")
                 Spacer()
-                // 与滑杆共用同一绑定，一次写回四个显示映射参数，进入同一撤销记录。
                 HDRRenditionResetControl(presentation: resetPresentation, onReset: reset)
             }
         }

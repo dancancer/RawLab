@@ -4,7 +4,6 @@ import RawLabKit
 import SwiftUI
 
 extension EditorCoordinator {
-    // MARK: - Derived state
 
     var showingBefore: Bool {
         get { photoViewing.holdingBefore }
@@ -200,7 +199,6 @@ extension EditorCoordinator {
         }
     }
 
-    // MARK: - Settings, previews & slider interaction
 
     func handleSettingsChange(_ newValue: RawSettings) {
         normalizeHDRNavigation(isHDREditing: newValue.isHDREditing)

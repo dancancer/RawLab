@@ -45,7 +45,6 @@ struct UpdateStore {
         guard value.channel == "stable", value.pendingUpdate.format == 1 else {
             throw UpdateAdapterError(code: "storage", detail: "Unsupported update state")
         }
-        // 失败阶段决定启动恢复门禁，缺失信息不能被当作普通失败。
         if value.pendingUpdate.phase == .failed {
             guard let failure = value.pendingUpdate.failure,
                   ![.idle, .available, .complete, .failed].contains(failure.stage), !failure.code.isEmpty else {
@@ -141,7 +140,6 @@ struct UpdateStore {
         try FileManager.default.createDirectory(at: archive.deletingLastPathComponent(), withIntermediateDirectories: true)
         try requireOrdinary(archive.deletingLastPathComponent().deletingLastPathComponent())
         try requireOrdinary(archive.deletingLastPathComponent())
-        // 先持久保存原始字节，再原子替换；中断不会留下缺失状态而绕过启动门禁。
         try expected.write(to: archive, options: .atomic)
         let file = try FileHandle(forWritingTo: archive); try file.synchronize(); try file.close()
         guard try repairableState() == expected else { throw UpdateAdapterError(code: "storage", detail: "Update state changed") }
@@ -149,7 +147,6 @@ struct UpdateStore {
         if let object = try? JSONSerialization.jsonObject(with: expected) as? [String: Any] {
             next.recoveryReceipt = object["recoveryReceipt"] as? String
         }
-        // 修复只重建设置；备份和恢复前数据留到健康启动再分别回收或归档。
         try save(next)
         return next
     }
@@ -268,7 +265,6 @@ struct UpdateDataBackup {
                 let name = entry.lastPathComponent
                 if name.hasPrefix(".staging-"), UUID(uuidString: String(name.dropFirst(9))) != nil {
                     guard (try? requireOrdinary(entry)) != nil else { continue }
-                    // 留出一天避免干扰另一个仍在复制备份的进程；未发布的 staging 不可能被安装状态引用。
                     if let modified = try? entry.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
                        Date().timeIntervalSince(modified) >= 86400 { try? FileManager.default.removeItem(at: entry) }
                 } else if UUID(uuidString: name) != nil {
@@ -282,7 +278,6 @@ struct UpdateDataBackup {
             try requireOrdinary(recoveries)
             for entry in try FileManager.default.contentsOfDirectory(at: recoveries, includingPropertiesForKeys: nil)
                 where entry.standardizedFileURL != retainedRecovery && UUID(uuidString: entry.lastPathComponent) != nil {
-                // original/discarded 可能是唯一的新编辑副本，归档而不是作为缓存删除。
                 try? archive(entry, under: "RecoveryArchives")
             }
         }
@@ -318,7 +313,6 @@ struct UpdateDataBackup {
     private var recoveryJournal: URL { updateRoot.appendingPathComponent("recovery-in-progress.json") }
     var hasPendingRecovery: Bool { FileManager.default.fileExists(atPath: recoveryJournal.path) }
 
-    // 日志先于任何目录移动落盘；编辑入口必须在日志清除前保持关闭。
     func restore(_ directory: URL, afterMove: (String) throws -> Void = { _ in }) throws -> URL {
         let manifest = try verify(directory)
         try requireOrdinary(dataRoot); try requireOrdinary(updateRoot)
@@ -335,7 +329,6 @@ struct UpdateDataBackup {
             try FileManager.default.createDirectory(at: staged.appendingPathComponent(name), withIntermediateDirectories: true)
             if recovery.originals.contains(name) { try requireOrdinary(dataRoot.appendingPathComponent(name)) }
         }
-        // 只复制清单内且重新校验过的文件；备份中额外的文件不会进入用户数据。
         for (name, hash) in manifest.files {
             let target = staged.appendingPathComponent(name)
             try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -358,7 +351,6 @@ struct UpdateDataBackup {
             try writeRecovery(completed, to: recoveryJournal)
             return root
         } catch {
-            // 回滚本身失败时保留日志与所有目录，下次明确重试继续回滚。
             try rollback(recovery)
             throw error
         }

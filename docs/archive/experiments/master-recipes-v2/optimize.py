@@ -73,8 +73,6 @@ def repair_table(table):
     index = torch.arange(table.shape[0], device=table.device)
     gray_y = y[index, index, index, 0]
     gray_delta = torch.cummax(gray_y, dim=0).values - gray_y
-    # 单独增加一种原色也会改变色相，不能把其亮度下降一概当成影调反转。
-    # 只修复灰轴影调，并将同一微量修正平滑应用到相邻颜色。
     position = luminance(identity) * (table.shape[0] - 1)
     lower = position.floor().long().clamp(0, table.shape[0] - 2)
     correction = gray_delta[lower] * (1 - position + lower) + gray_delta[lower + 1] * (position - lower)

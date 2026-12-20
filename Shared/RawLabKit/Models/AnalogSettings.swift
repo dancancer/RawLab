@@ -554,7 +554,6 @@ public struct FilmEmulsionSettings: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-// MARK: - Catalog Models
 
 public enum AnalogTier: String, Codable, Equatable, Hashable, Sendable {
     case free

@@ -184,7 +184,6 @@ func (s *Store) Receive(ctx context.Context, source Source, download func(io.Wri
 	if err != nil {
 		return Receipt{}, err
 	}
-	// Removing only our partial is safe even if publication/manifest completion fails.
 	defer func() { f.Close(); os.Remove(partial) }()
 	h := sha256.New()
 	w := &boundedWriter{ctx: ctx, w: io.MultiWriter(f, h), limit: source.Size}

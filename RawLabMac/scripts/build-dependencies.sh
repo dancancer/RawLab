@@ -31,7 +31,6 @@ fetch "$RAWLAB_LIBRAW_ARCHIVE" "$RAWLAB_LIBRAW_SHA256" \
 fetch "$RAWLAB_LIBRAW_CMAKE_ARCHIVE" "$RAWLAB_LIBRAW_CMAKE_SHA256" \
     "$RAWLAB_LIBRAW_CMAKE_URL" "$RAWLAB_LIBRAW_CMAKE_DIRECTORY"
 if [ ! -e "$SOURCES/cmake" ]; then ln -s cmake-21.1.8.src "$SOURCES/cmake"; fi
-# 重新生成可重建的工作副本，避免旧补丁或已删除的 codec 文件留在源码缓存。
 rm -r "$SOURCES/$RAWLAB_LIBRAW_DIRECTORY"
 tar -xf "$SOURCES/$RAWLAB_LIBRAW_ARCHIVE" -C "$SOURCES"
 cmake -DLIBRAW_SOURCE_DIR="$SOURCES/$RAWLAB_LIBRAW_DIRECTORY" -P "$ROOT/lutools/cmake/patch-libraw.cmake"
@@ -43,7 +42,6 @@ COMMON=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="$ARCH"
     -DCMAKE_INSTALL_NAME_DIR="$PREFIX/lib" -DCMAKE_INSTALL_RPATH="$PREFIX/lib"
     -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON)
 
-# NASM is optional for Intel JPEG acceleration; decoding remains available without it.
 cmake -S "$SOURCES/libjpeg-turbo-3.1.3" -B "$BUILD/jpeg" "${COMMON[@]}" \
     -DENABLE_STATIC=OFF -DWITH_TURBOJPEG=OFF -DWITH_JPEG8=ON
 cmake --build "$BUILD/jpeg" -j "$JOBS"
@@ -78,7 +76,6 @@ cmake -S "$ROOT/lutools/cmake/libraw" \
     -DOpenMP_CXX_FLAGS="-Xpreprocessor -fopenmp" -DOpenMP_CXX_LIB_NAMES=omp \
     -DOpenMP_omp_LIBRARY="$PREFIX/lib/libomp.dylib" \
     -DZLIB_LIBRARY="$SDK/usr/lib/libz.tbd" -DZLIB_INCLUDE_DIR="$SDK/usr/include"
-# LibRaw 0.22 removed the legacy RedCine decoder.
 for feature in LCMS DNGDEFLATECODEC DNGLOSSYCODEC OPENMP; do
     grep -q "^#define LIBRAW_USE_$feature 1" "$BUILD/libraw-dng-cmake/libraw/libraw_config.h" || {
         echo "Missing LibRaw feature: $feature" >&2; exit 1;

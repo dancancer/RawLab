@@ -1,5 +1,3 @@
-"""A stronger default EKTAR-inspired look, retaining the v1 working-space contract."""
-
 import argparse
 import importlib.util
 from pathlib import Path

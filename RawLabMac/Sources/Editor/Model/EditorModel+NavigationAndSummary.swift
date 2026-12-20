@@ -3,9 +3,7 @@ import RawLabNative
 import Foundation
 
 extension EditorModel {
-    /// 开源构建没有 Analog 引擎，前台不暴露物理柔光镜/胶片显影（数据保持原样）。
     var adjustmentAnalogAvailable: Bool { Self.analogAvailabilityOverride ?? AnalogBridge.isAvailable }
-    /// 仅测试用：模拟“已注册 Analog 引擎”的宿主。
     static var analogAvailabilityOverride: Bool?
 
     var adjustmentContext: MacEditorAdjustmentContext {

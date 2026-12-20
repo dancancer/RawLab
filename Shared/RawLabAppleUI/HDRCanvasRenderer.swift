@@ -183,7 +183,6 @@ extension HDRCanvasRenderer {
         prepareQueue.async { [weak self, weak view, device, queue, computePipeline] in
             guard let self else { return }
             do {
-                // 三条分支都按原尺寸建纹理，超限时直接失败，界面提示"HDR 显示不可用，当前显示 SDR。"
                 try Self.requireTextureFits(width: targetPresentation.width, height: targetPresentation.height, device: device)
                 let preparedTexture: MTLTexture
                 let sourceForCache: LinearSourceBuffers?
@@ -378,7 +377,7 @@ extension HDRCanvasRenderer {
             kIOSurfaceBytesPerElement: 8,
             kIOSurfaceBytesPerRow: bytesPerRow,
             kIOSurfaceAllocSize: allocSize,
-            kIOSurfacePixelFormat: Int(0x52476841) // 'RGhA'
+            kIOSurfacePixelFormat: Int(IOSurfaceDisplaySupport.rgba16FPixelFormatCode)
         ]
         return IOSurfaceCreate(props as CFDictionary)
     }

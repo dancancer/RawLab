@@ -24,8 +24,6 @@ private func domainError(status: sony2fuji_status, errorBlob: inout sony2fuji_bl
     )
 }
 
-// MARK: - F16 Transfer Backend
-
 final class CoreTransferBackendImpl: CoreTransferBackend {
     func validatePayloadJSON(_ json: String) throws -> String {
         var outBlob = sony2fuji_blob()
@@ -136,8 +134,6 @@ final class CoreTransferBackendImpl: CoreTransferBackend {
     }
 }
 
-// MARK: - F16 CanonicalEditRecipe Backend
-
 final class CoreEditRecipeBackendImpl: CoreEditRecipeBackend {
     func validateJSON(_ json: String) throws {
         var errBlob = sony2fuji_blob()
@@ -170,8 +166,6 @@ final class CoreEditRecipeBackendImpl: CoreEditRecipeBackend {
         return takeString(&outBlob)
     }
 }
-
-// MARK: - F16 BatchJournal Backend
 
 private final class NativeBatchJournalInstance: CoreBatchJournalInstance {
     private let handle: OpaquePointer
@@ -271,8 +265,6 @@ final class CoreBatchJournalBackendImpl: CoreBatchJournalBackend {
         }
     }
 }
-
-// MARK: - F16 Diagnostics Backend
 
 private final class NativeDiagnosticsStoreInstance: CoreDiagnosticsStoreInstance {
     private let store: OpaquePointer
@@ -464,8 +456,6 @@ final class CoreDiagnosticsBackendImpl: CoreDiagnosticsBackend {
         )
     }
 }
-
-// MARK: - F16 AIModelPackage Backend
 
 final class CoreAIModelPackageBackendImpl: CoreAIModelPackageBackend {
     func validateCatalogJSON(_ json: String, platform: String?, allowLoopback: Bool) throws -> String {

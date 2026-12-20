@@ -37,8 +37,6 @@ public enum RecentPhotoError: LocalizedError, Sendable {
     }
 }
 
-// 最近记录保存私有原片副本，避免 PhotosPicker / Files 临时文件在退出后失效。
-// 保留最近 100 张及约 2 GiB；单张超限仍保留最新一张，不改写外部原片或编辑记录。
 public final class RecentPhotoStore: @unchecked Sendable {
     private struct Index: Codable { var version = 1; var photos: [RecentPhoto] = [] }
     public let directory: URL

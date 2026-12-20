@@ -74,8 +74,6 @@ import Sparkle
         }
         self.token = token; packageVerified = false
         let trust = self.trust
-        // 在 Sparkle 启动安装器之前验证，避免进程意外退出时绕过代码证书门禁。
-        // 两次下载以同一个已签名 appcast 的 EdDSA 签名绑定，不能仅凭相同 URL 信任包内容。
         packageValidation = Task { [weak self] in
             do {
                 let (archive, response) = try await URLSession.shared.download(from: url)
@@ -136,7 +134,6 @@ import Sparkle
     func showUpdateFound(with item: SUAppcastItem, state: SPUUserUpdateState, reply: @escaping (SPUUserUpdateChoice) -> Void) {
         cancellation = nil
         guard !cancelled else { reply(.skip); return }
-        // 恢复的 installer 不能继承上一进程的安装许可。
         guard state.stage == .notDownloaded else { reply(.skip); send(.failed("interrupted", "")); return }
         guard item.signingValidationStatus == .succeeded, !item.isInformationOnlyUpdate, !item.isDeltaUpdate,
               let url = item.fileURL, url.scheme == "https", url.host == trust.feed.host,
@@ -184,7 +181,6 @@ import Sparkle
         if installAuthorized { send(.pendingRestart) }
     }
     func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
-        // 当前进程无法证明新版已健康启动。
         send(.pendingRestart); acknowledgement()
     }
     func dismissUpdateInstallation() {

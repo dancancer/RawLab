@@ -15,25 +15,24 @@ from . import PDF_CACHE_DIR, REPO_ROOT, SOURCES_FILE
 from .fetch import verify_cached
 from .registry import load_registry
 
-# Working spectral grid: 380–780 nm at 5 nm step (81 bands).
 WL_MIN = 380.0
 WL_MAX = 780.0
 WL_STEP = 5.0
-WL_GRID = np.arange(WL_MIN, WL_MAX + 0.1, WL_STEP, dtype=np.float64)  # shape (81,)
+WL_GRID = np.arange(WL_MIN, WL_MAX + 0.1, WL_STEP, dtype=np.float64)
 
-STATUS_WL_10NM = np.arange(400.0, 771.0, 10.0, dtype=np.float64)  # 38 points
+STATUS_WL_10NM = np.arange(400.0, 771.0, 10.0, dtype=np.float64)
 
 
 @dataclass(frozen=True)
 class StandardTables:
-    wl: np.ndarray              # (81,) 380..780 nm
-    cmf_xyz: np.ndarray         # (81, 3) CIE 1931 2-deg xbar, ybar, zbar
-    illum_d65: np.ndarray       # (81,) normalized so sum(D65 * ybar) * dlam = 100
-    illum_a: np.ndarray         # (81,) normalized so sum(A * ybar) * dlam = 100
-    daylight_s: np.ndarray      # (81, 3) S0, S1, S2
-    status_a: np.ndarray        # (81, 3) R, G, B weights summing to 1 per channel
-    status_m: np.ndarray        # (81, 3) R, G, B weights summing to 1 per channel
-    training_spectra: np.ndarray  # (N, 81) measured reflectance spectra in [0, 1]
+    wl: np.ndarray
+    cmf_xyz: np.ndarray
+    illum_d65: np.ndarray
+    illum_a: np.ndarray
+    daylight_s: np.ndarray
+    status_a: np.ndarray
+    status_m: np.ndarray
+    training_spectra: np.ndarray
 
 
 def resolve_cache_dir(cache_dir: Path | None = None) -> Path:
@@ -41,7 +40,6 @@ def resolve_cache_dir(cache_dir: Path | None = None) -> Path:
         return Path(cache_dir)
     if PDF_CACHE_DIR.is_dir():
         return PDF_CACHE_DIR
-    # In a git worktree, fall back to the shared primary checkout cache if present.
     git_file = REPO_ROOT / ".git"
     if git_file.is_file():
         text = git_file.read_text(encoding="utf-8", errors="ignore").strip()
@@ -49,7 +47,6 @@ def resolve_cache_dir(cache_dir: Path | None = None) -> Path:
             gitdir = Path(text.split(":", 1)[1].strip())
             if not gitdir.is_absolute():
                 gitdir = (REPO_ROOT / gitdir).resolve()
-            # gitdir is <main_repo>/.git/worktrees/<name>
             main_root = gitdir.parent.parent.parent
             candidate = main_root / ".cache" / "shared" / "film-data" / "pdfs"
             if candidate.is_dir():
@@ -93,7 +90,6 @@ def _parse_lucb_array(text: str, name: str) -> np.ndarray:
 
 
 def _status_table_from_lucb(text: str, prefix: str, dst_wl: np.ndarray = WL_GRID) -> np.ndarray:
-    """Reconstruct normalized Status A or M spectral products from ISO 5-3 log10 tables + tail slopes."""
     tails = _parse_lucb_array(text, "tails")
     if len(tails) != 12:
         raise ValueError(f"Expected 12 tail slopes in densitometry.lucb, got {len(tails)}")
@@ -147,7 +143,7 @@ def daylight_illuminant(tables: StandardTables, cct_kelvin: float) -> np.ndarray
 def planckian_illuminant(tables: StandardTables, cct_kelvin: float) -> np.ndarray:
     """Normalized Planckian blackbody radiator SPD on tables.wl."""
     lam_m = tables.wl * 1e-9
-    c2 = 1.438776877e-2  # m*K (CODATA)
+    c2 = 1.438776877e-2
     t = float(max(cct_kelvin, 1000.0))
     spd = (1.0 / (lam_m**5)) / np.expm1(c2 / (lam_m * t))
     y_norm = float(np.sum(spd * tables.cmf_xyz[:, 1]))
@@ -189,7 +185,7 @@ def load_standard_tables(
     rta_json = json.loads(rta_path.read_text(encoding="utf-8"))
     data_map = rta_json["spectral_data"]["data"]["main"]
     rta_wls = np.asarray(sorted(float(k) for k in data_map.keys()), dtype=np.float64)
-    rows = np.asarray([data_map[str(int(w))] for w in rta_wls], dtype=np.float64).T  # (190, 81)
+    rows = np.asarray([data_map[str(int(w))] for w in rta_wls], dtype=np.float64).T
     if np.allclose(rta_wls, WL_GRID):
         training_spectra = np.clip(rows, 0.0, 1.0)
     else:

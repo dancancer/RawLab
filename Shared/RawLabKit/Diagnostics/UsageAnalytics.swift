@@ -42,10 +42,6 @@ public protocol UsageConsentStore {
     func save(_ enabled: Bool) throws
 }
 
-//  同意与安装标识存在同一个目录
-//  - 从未选择过 → 开启；明确关闭 → 关闭；文件损坏 → 读取失败，由模型保守关闭
-//  - 安装标识是应用自己生成的随机 UUID，只用来统计活跃设备数，不读取任何硬件编号
-//  - 标识只在同意开启时存在：保存"关闭"即删除，重新开启后首次启动统计时生成新的
 public struct FileUsageConsentStore: UsageConsentStore {
     private struct Consent: Codable { let version: Int; let enabled: Bool }
     public let url: URL
@@ -79,7 +75,6 @@ public struct FileUsageConsentStore: UsageConsentStore {
             try FileManager.default.removeItem(at: installIDURL)
         }
     }
-    // 由 SDK 适配器在启动统计时调用
     public func installID() throws -> String {
         let saved = try? String(contentsOf: installIDURL, encoding: .utf8)
         if let saved, let id = UUID(uuidString: saved.trimmingCharacters(in: .whitespacesAndNewlines)) {
@@ -116,7 +111,6 @@ public final class UnavailableUsageTransport: UsageAnalyticsTransport {
     public func stop() { }
 }
 
-// 业务调用在主线程，适配器负责将网络和 SDK 关闭工作移出主线程。
 public final class UsageAnalytics: ObservableObject {
     public static let shared = UsageAnalytics(store: FileUsageConsentStore.standard, transport: UnavailableUsageTransport())
     @Published public private(set) var isEnabled = false
@@ -127,7 +121,6 @@ public final class UsageAnalytics: ObservableObject {
     private var active = false
     private var countedLaunch = false
     public var isAvailable: Bool { transport.isAvailable }
-    // 返回翻译键，由界面层按当前语言翻译；模型本身不依赖本地化模块
     public var statusKey: String {
         if let issue { return issue }
         if !isAvailable {

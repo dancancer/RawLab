@@ -1,4 +1,3 @@
-// Design metadata is maintained here; the viewer reads this file without a build step.
 window.RawLabDesignManifest = {
   schemaVersion: 1,
   id: "rawlab-editor-workspace",
@@ -8,7 +7,6 @@ window.RawLabDesignManifest = {
   updatedAt: "2026-11-10",
   approval: null,
   implementation: "not_started",
-  // 顶层状态对应历史四端 r9 设计板；已批准的移动端实施单独记录在下方。
   proposals: {
     mobileReview: {
       status: "approved",

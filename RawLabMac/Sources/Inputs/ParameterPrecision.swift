@@ -32,7 +32,6 @@ public enum ParameterPrecision: Sendable {
     }
 
     public func stepped(_ value: Double, direction: Int, fine: Bool, in range: ClosedRange<Double>) -> Double {
-        // Add integer grid ticks to avoid accumulating binary floating-point error.
         let ticks = (clamped(value, in: range) * scale).rounded()
         let increment = ((fine ? fineStep : normalStep) * scale).rounded()
         return clamped((ticks + Double(direction) * increment) / scale, in: range)
@@ -47,7 +46,6 @@ public enum ParameterPrecision: Sendable {
         case .standard: decimals = abs(clean - clean.rounded()) < 0.0000001 ? 0 : 1
         }
         let ordinary = String(format: "%.*f", locale: Locale(identifier: "en_US_POSIX"), decimals, clean)
-        // 显示精度独立于保存和输入精度，历史值最多显示两位小数。
         var result = Double(ordinary) == clean ? ordinary : String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), clean)
         if self == .cropPercent {
             result = result.replacingOccurrences(of: #"\.?0+$"#, with: "", options: .regularExpression)
@@ -106,7 +104,6 @@ public enum ParameterSliderMapping: Sendable {
     }
 }
 
-/// Per-field wheel state. No delayed work or residual steps are scheduled.
 public struct ParameterWheelAccumulator: Sendable {
     public enum Result: Equatable, Sendable { case pass, consume, step(Int) }
     private var remainder = 0.0
@@ -140,7 +137,6 @@ public struct ParameterWheelAccumulator: Sendable {
             lastAccepted = nil
             return .step(newDirection)
         }
-        // Cap spikes so a large mouse event cannot leave queued steps behind.
         remainder += min(80, abs(verticalPixels)) * Double(newDirection)
         guard abs(remainder) >= 80 else { return .consume }
         remainder = 0

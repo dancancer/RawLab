@@ -77,7 +77,6 @@ def _build_preset(
                 round(frac * rgb_tint[2], 6),
             )
         )
-    # Strict energy conservation invariant enforced in diffusion_cpu/gpu (<= 0.90 per channel).
     for c in range(3):
         ch_sum = sum(weights[k][c] for k in range(4))
         if ch_sum > 0.88:
@@ -95,8 +94,6 @@ def build_clean_diffusion_presets() -> list[DiffusionPresetSpec]:
     """Construct 22 physically parameterized optical diffusion presets across 5 families."""
     presets: list[DiffusionPresetSpec] = []
 
-    # 1. Shadow-Retaining Mist: low-scatter highlight bloom preserving deep shadow contrast
-    # and clean neutral highlight color without tinting overall scene balance.
     sr_sigmas = (6.80, 11.80, 23.50, 51.00)
     sr_shape = (0.14, 0.47, 0.21, 0.18)
     sr_tint = (1.00, 1.00, 1.00)
@@ -111,7 +108,6 @@ def build_clean_diffusion_presets() -> list[DiffusionPresetSpec]:
             _build_preset("Shadow-Retaining Mist", label, sr_sigmas, sr_shape, eta, sr_tint, is_free=free)
         )
 
-    # 2. Pure Veil Mist: compact optical mist core with gentle mid-to-outer lift.
     pv_sigmas = (3.70, 9.60, 15.00, 37.00)
     pv_shape = (0.44, 0.25, 0.17, 0.14)
     pv_tint = (1.00, 1.00, 1.00)
@@ -124,7 +120,6 @@ def build_clean_diffusion_presets() -> list[DiffusionPresetSpec]:
     ):
         presets.append(_build_preset("Pure Veil Mist", label, pv_sigmas, pv_shape, eta, pv_tint))
 
-    # 3. Sparkle Highlight Veil: crisp specular shimmer with restrained wide skirt.
     sp_sigmas = (3.60, 8.30, 23.50, 85.00)
     sp_shape = (0.30, 0.34, 0.16, 0.20)
     sp_tint = (1.00, 1.00, 1.00)
@@ -136,7 +131,6 @@ def build_clean_diffusion_presets() -> list[DiffusionPresetSpec]:
     ):
         presets.append(_build_preset("Sparkle Highlight Veil", label, sp_sigmas, sp_shape, eta, sp_tint))
 
-    # 4. Classic Soft Focus: tight optical lenslet micro-bloom smoothing portrait skin & highlights.
     sf_sigmas = (1.25, 3.90, 8.00, 30.00)
     sf_shape = (0.83, 0.14, 0.02, 0.01)
     sf_tint = (1.00, 1.00, 1.00)
@@ -148,7 +142,6 @@ def build_clean_diffusion_presets() -> list[DiffusionPresetSpec]:
     ):
         presets.append(_build_preset("Classic Soft Focus", label, sf_sigmas, sf_shape, eta, sf_tint))
 
-    # 5. Warm Edge Soft: luminous specular bloom with controlled inner/outer halo skirt.
     we_sigmas = (4.00, 11.50, 18.50, 42.00)
     we_shape = (0.50, 0.27, 0.09, 0.14)
     we_tint = (1.00, 1.00, 1.00)
@@ -199,11 +192,13 @@ def read_roptics(path: Path) -> tuple[int, list[DiffusionPresetSpec]]:
     for _ in range(count):
         fam_raw, pre_raw, scale_count, packed_flags = struct.unpack_from("<48s32sII", data, offset)
         offset += 88
-        sigmas = struct.unpack_from("<4f", data, offset)
+        s0, s1, s2, s3 = struct.unpack_from("<4f", data, offset)
+        sigmas: tuple[float, float, float, float] = (float(s0), float(s1), float(s2), float(s3))
         offset += 16
         w_list: list[tuple[float, float, float]] = []
         for _k in range(4):
-            w_list.append(struct.unpack_from("<3f", data, offset))
+            w0, w1, w2 = struct.unpack_from("<3f", data, offset)
+            w_list.append((float(w0), float(w1), float(w2)))
             offset += 12
         is_free = version >= 2 and bool(packed_flags & (1 << 31))
         since_major = (packed_flags >> 24) & 0x7F
@@ -213,7 +208,7 @@ def read_roptics(path: Path) -> tuple[int, list[DiffusionPresetSpec]]:
             DiffusionPresetSpec(
                 family=fam_raw.split(b"\x00", 1)[0].decode("utf-8"),
                 preset=pre_raw.split(b"\x00", 1)[0].decode("utf-8"),
-                sigmas=sigmas,  # type: ignore[arg-type]
+                sigmas=sigmas,
                 weights=(w_list[0], w_list[1], w_list[2], w_list[3]),
                 is_free=is_free,
                 since_major=since_major,

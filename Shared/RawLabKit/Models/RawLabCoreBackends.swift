@@ -12,7 +12,6 @@ public struct CoreBackendError: Error, Sendable {
     }
 }
 
-// MARK: - F15 Store Backends
 
 public enum EditSourceKind: String, Codable, Equatable, Sendable, CaseIterable {
     case user
@@ -240,7 +239,6 @@ public protocol CorePresetStoreFactory: AnyObject {
     func open(directory: URL) throws -> CorePresetStoreInstance?
 }
 
-// MARK: - F16 Domain Backends
 
 public protocol CoreTransferBackend: AnyObject {
     func validatePayloadJSON(_ json: String) throws -> String
@@ -342,7 +340,6 @@ public protocol CoreXmpImportBackend: AnyObject {
     func convertEnhancedProfileBytes(_ data: Data, sourceName: String) throws -> XmpEnhancedProfileConversion
 }
 
-// MARK: - Global Backend Registry
 
 public enum RawLabCoreBackends {
     private static let lock = NSLock()

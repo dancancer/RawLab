@@ -1,7 +1,5 @@
 import Foundation
 
-//  批量任务的调整摘要：只读的"名称 · 数值"行
-//  名称沿用编辑器里的工具与参数名，每个参数只列一次，数值格式与编辑器相同
 public struct BatchSettingRow: Equatable, Sendable {
     public let title: String
     public let value: String
@@ -13,7 +11,6 @@ public struct BatchSettingRow: Equatable, Sendable {
 }
 
 public enum BatchSettingsSummary {
-    // 常驻四行：曝光、曝光基准、HSL、白平衡
     public static func headline(_ settings: RawSettings) -> [BatchSettingRow] {
         if settings.isHDREditing {
             return [row("HDR 编辑", L10n.text("开启")),
@@ -29,7 +26,6 @@ public enum BatchSettingsSummary {
         ]
     }
 
-    // "全部调整"展开后：常驻行之外的工具，加上降噪、暗角、颗粒、镜头的各项参数
     public static func details(_ settings: RawSettings) -> [BatchSettingRow] {
         if settings.isHDREditing {
             return [AdjustmentKind.highlights, .shadows, .contrast, .saturation, .temperature, .tint].map {
@@ -71,7 +67,6 @@ public enum BatchSettingsSummary {
          row("垂直透视", String(format: "%+.2f", locale: L10n.locale, value.perspectiveVertical))]
     }
 
-    // 拍摄时白平衡按每张照片各自取值；配方的色调偏移是固定值，不随照片变化
     private static func whiteBalance(_ settings: RawSettings) -> [BatchSettingRow] {
         let perPhoto = settings.whiteBalanceMode == .camera
         let recipe = settings.masterRecipeID != nil
@@ -97,7 +92,6 @@ public enum BatchSettingsSummary {
         ("颗粒强度", .grainAmount), ("颗粒大小", .grainSize), ("颗粒粗糙度", .grainRoughness)
     ]
 
-    // 与编辑器的效果参数同一规则：可正可负的参数非零时带正负号
     private static func effectValue(_ effects: PhotoEffectsSettings, _ parameter: PhotoEffectParameter) -> String {
         let value = effects[keyPath: parameter.keyPath]
         let signed = value != 0 && parameter.range.lowerBound < 0
@@ -120,6 +114,5 @@ public enum BatchSettingsSummary {
 
     private static func integer(_ value: Double) -> String { String(format: "%.0f", locale: L10n.locale, value) }
 
-    // 目录里"关闭"是关闭按钮（Close），关着的开关用"停用"（Off）
     private static func onOff(_ on: Bool) -> String { L10n.text(on ? "开启" : "停用") }
 }

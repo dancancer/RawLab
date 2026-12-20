@@ -17,7 +17,7 @@ from .errors import AdapterError
 
 IPC_PROTOCOL_VERSION = 1
 RECIPE_SCHEMA_VERSION = 25
-MAX_FRAME_BYTES = 16 * 1024 * 1024  # 16777216 bytes
+MAX_FRAME_BYTES = 16 * 1024 * 1024
 MIN_TOKEN_LENGTH = 32
 REQUIRED_DISCOVERY_KEYS = (
     "version",
@@ -331,7 +331,6 @@ def discover_window_session(
         clean_id = _validate_window_id(window_id)
         candidate = base_dir / f"window-{clean_id}.json"
         if not candidate.exists() and not candidate.is_symlink():
-            # Fallback check across ipc-sessions/*.json if present
             for fallback in _iter_discovery_files(base_dir):
                 disc = _parse_discovery_file(fallback)
                 if disc is not None and disc.window_id == clean_id:
@@ -355,7 +354,6 @@ def discover_window_session(
             )
         return disc
 
-    # Check active.json / ipc-active.json when window_id is omitted
     for active_name in ("active.json", "ipc-active.json"):
         active_path = base_dir / active_name
         if active_path.exists() or active_path.is_symlink():

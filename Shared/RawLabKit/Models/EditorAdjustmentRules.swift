@@ -363,7 +363,6 @@ public enum EditorAdjustmentRules {
         let defaults = defaults(context, recipe: settings.masterRecipeID != nil)
         switch scope {
         case .all:
-            // 没有 Analog 引擎时，复位不得清掉已保存的 Analog 数据。
             let keptDiffusion = settings.opticalDiffusion, keptEmulsion = settings.filmEmulsion
             func keepingAnalog(_ value: Adjustments) -> Adjustments {
                 guard !context.analogAvailable else { return value }

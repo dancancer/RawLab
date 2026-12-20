@@ -72,7 +72,6 @@ extension RenderEngine {
         options.output_target = SONY2FUJI_TARGET_BUFFER
         options.output_format = SONY2FUJI_OUTPUT_RGBA8
         options.size_mode = SONY2FUJI_SIZE_NATIVE
-        // 栅格测光仅采样有限像素，HDR 双图解码前也需限制尺寸。
         if isRaster {
             options.intent = SONY2FUJI_INTENT_PREVIEW
             options.preview_long_edge = 1280
@@ -183,8 +182,6 @@ extension RenderEngine {
         let validPixelCount: Int
     }
 
-    /// `probeEdge` 是整张图此刻的显示长边：核心按它把 3x3 吸管窗口换算成屏幕上同样大小的一块。
-    /// 渲染计划和栅格解码仍按 `edge` 复用当前预览，只在交给核心前改写取样尺寸；栅格因此仍在已解码的预览图上取样。
     func sampleWBProbe(_ url: URL, settings: Adjustments, lut: URL?, edge: Int?, probeEdge: Int? = nil,
                        interactive: Bool, point: CGPoint) throws -> WBProbeSample {
         let plan = try photoRenderPlan(url, settings: settings, lut: lut, edge: edge, output: nil,
@@ -250,8 +247,6 @@ extension RenderEngine {
         var options = plan.options
         let isRaster = Self.isRasterInput(url)
         let aiBlend = plan.settings.aiDenoiseEnabled ? (plan.settings.aiDenoiseStrength / 100.0) : 1.0
-        // RFB1 不携带 Analog 字段，完整快照提交会清空会话里的柔光/胶片状态；
-        // 与预览路径一致，启用 Analog 时改走 JSON 通道，叠层才能看到 Hook 1 之后的像素。
         let hasAnalog = plan.settings.opticalDiffusionSettings.enabled || plan.settings.filmEmulsionSettings.enabled
         let snapshot: RFB1Snapshot? = hasAnalog ? nil : try encodeSessionSnapshot(
             plan.settings,
@@ -452,8 +447,6 @@ extension RenderEngine {
             native = cached
         } else if (edge != nil || referenceLongEdge != nil),
                   let probed = probeHeaderNativeSize(for: url, settings: settings) {
-            // 首帧预览用轻量头信息预测尺寸以直接走零拷贝 Metal IOSurface + GPU 直方图；
-            // 若与 LibRaw 实际裁剪尺寸有偏差，core 会返回 UNSUPPORTED 并保留 rawCache 无痛回退 CPU 路径。
             native = probed
         } else {
             return nil

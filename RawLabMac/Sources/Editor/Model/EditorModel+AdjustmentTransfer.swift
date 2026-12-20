@@ -176,7 +176,6 @@ extension EditorModel {
         return payload
     }
 
-    // 主线程模型/测试入口；界面的大批量预检使用独立队列执行只读 prepare。
     func prepareAdjustmentPaste(payload: AdjustmentTransferPayload, targets: [URL], excludingSource: String? = nil,
                                 action: AdjustmentHistoryTransaction.Action = .paste) throws -> PreparedAdjustmentTransfer {
         _ = editStore?.flushPendingCommits()
@@ -203,7 +202,6 @@ extension EditorModel {
         let looks = availableAdjustmentLooks, photos = batchSelectionPhotos
         let store = editStore, probeHDRSource = probeHDRSource, tracker = aiModelAccessTracker
         let gpuMode = desiredEngineGPUMode, analogAvailable = adjustmentAnalogAvailable
-        // 主线程只冻结模型状态；逐张 RAW 探测随 prepare 在后台执行。
         return { [weak self] shouldCancel in
             var targets = [AdjustmentTransferTarget]()
             for url in urls {
@@ -230,7 +228,6 @@ extension EditorModel {
                         }
                     }
                 }
-                // 校验实际 native 请求；自动匹配结果只用于目标预检，不进入 payload。
                 context.validateLensRequest = { lens in
                     guard lens.distortion || lens.tca || lens.vignetting else { return }
                     var request = try store?.state(for: url)?.settings ?? RenderEngine.defaultSettings(for: url, sourceIsHDR: sourceIsHDR.get())
@@ -290,12 +287,9 @@ extension EditorModel {
         showAdjustmentTransferNotices(operation, results)
     }
 
-    // Q3/Q4：忽略键与处理版本沿用作为一次性状态提示，不阻塞后续操作，也不进入历史。
-    // Q3/S1：提示按实际应用结果过滤；同时保留在 adjustmentPasteNotices 供粘贴面板在 3 秒状态条超时后继续可见。
     private func showAdjustmentTransferNotices(_ operation: PreparedAdjustmentTransfer, _ outcomes: [AdjustmentTransferOutcome]) {
         let notices = operation.effectiveNotices(outcomes)
         adjustmentPasteNotices = notices
-        // N1：saveStatusKey 存文案键，视图读取时统一 L10n，避免二次翻译。
         let key = notices.map(\.promptKey).joined(separator: "；")
         guard !key.isEmpty else { return }
         saveStatusKey = key

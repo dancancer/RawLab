@@ -49,7 +49,6 @@ public struct HSLTargetDrag {
     }
 }
 
-// 取色在串行渲染队列中完成；等待期间保留最后位移，迟到结果不能恢复已取消的输入。
 public struct HSLTargetInteraction {
     private struct Pending {
         let token: UInt64

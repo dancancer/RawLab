@@ -55,7 +55,6 @@ func Dial(ctx context.Context, address string, opts Options) (client *Client, er
 		return nil, fmt.Errorf("connect camera: %w", err)
 	}
 	c := &Client{command: command, timeout: opts.Timeout, done: make(chan struct{})}
-	// During handshake only the command channel exists; cancellation still closes it.
 	stop := context.AfterFunc(ctx, func() { command.Close() })
 	defer stop()
 	defer func() {
@@ -241,7 +240,6 @@ func (c *Client) do(ctx context.Context, op uint16, params []uint32, dst io.Writ
 			if n > limit-received || (expected != math.MaxUint64 && uint64(received+n) > expected) {
 				return received, errors.New("PTP data exceeds declared length or byte limit")
 			}
-			// Copy in bounded chunks, independently of the camera's packet/file size.
 			var copied int64
 			copied, err = io.CopyBuffer(dst, io.LimitReader(c.command, n), make([]byte, 64<<10))
 			received += copied
