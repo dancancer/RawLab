@@ -27,6 +27,13 @@ public enum AgentV25AdvancedMapper {
         "selective_color": "color.selective_color",
         "local_masks": "local.masks",
         "masks": "local.masks",
+        "straighten": "geometry.straighten_degrees",
+        "crop_x": "geometry.crop.x",
+        "crop_y": "geometry.crop.y",
+        "crop_width": "geometry.crop.width",
+        "crop_height": "geometry.crop.height",
+        "perspective_horizontal": "geometry.perspective.horizontal",
+        "perspective_vertical": "geometry.perspective.vertical",
     ]
 
     public static func resolveCanonicalFieldID(_ rawKey: String) -> String {
@@ -101,6 +108,18 @@ public enum AgentV25AdvancedMapper {
         params["geometry.lens.defringe_purple_hue"] = .number(lens.defringePurpleHue)
         params["geometry.lens.defringe_green_amount"] = .number(lens.defringeGreenAmount)
         params["geometry.lens.defringe_green_hue"] = .number(lens.defringeGreenHue)
+
+        let geom = settings.geometrySettings
+        params["geometry.crop.x"] = .number(geom.cropX * 100.0)
+        params["geometry.crop.y"] = .number(geom.cropY * 100.0)
+        params["geometry.crop.width"] = .number(geom.cropWidth * 100.0)
+        params["geometry.crop.height"] = .number(geom.cropHeight * 100.0)
+        params["geometry.quarter_turns"] = .number(Double(geom.quarterTurns))
+        params["geometry.flip_horizontal"] = .bool(geom.flipHorizontal)
+        params["geometry.flip_vertical"] = .bool(geom.flipVertical)
+        params["geometry.straighten_degrees"] = .number(geom.straightenDegrees)
+        params["geometry.perspective.horizontal"] = .number(geom.perspectiveHorizontal * 100.0)
+        params["geometry.perspective.vertical"] = .number(geom.perspectiveVertical * 100.0)
     }
 
     public static func sanitizeAdvancedObjectField(
@@ -132,10 +151,65 @@ public enum AgentV25AdvancedMapper {
         }
     }
 
+    private static let geometryFieldIDs: Set<String> = [
+        "geometry.crop.x", "geometry.crop.y", "geometry.crop.width", "geometry.crop.height",
+        "geometry.quarter_turns", "geometry.flip_horizontal", "geometry.flip_vertical",
+        "geometry.straighten_degrees", "geometry.perspective.horizontal", "geometry.perspective.vertical",
+    ]
+
     public static func applyAdvancedField(_ fieldID: String, value: Any, to settings: inout Adjustments) -> Bool {
+        if geometryFieldIDs.contains(fieldID) { return true }
         if applyGradingOrCurveField(fieldID, value: value, to: &settings) { return true }
         if applyColorOrMixerField(fieldID, value: value, to: &settings) { return true }
         return applyOpticsGrainOrDefringeField(fieldID, value: value, to: &settings)
+    }
+
+    public static func applyGeometryBatch(from normalizedChanges: [String: Any], to settings: inout Adjustments) {
+        guard normalizedChanges.keys.contains(where: { geometryFieldIDs.contains($0) }) else { return }
+        var g = settings.geometrySettings
+        if let raw = normalizedChanges["geometry.straighten_degrees"], let v = AgentV25ParameterMapper.numericValue(raw) {
+            g.straightenDegrees = clamp(v, -45.0, 45.0)
+        }
+        if let raw = normalizedChanges["geometry.perspective.horizontal"], let v = AgentV25ParameterMapper.numericValue(raw) {
+            g.perspectiveHorizontal = clamp(v / 100.0, -1.0, 1.0)
+        }
+        if let raw = normalizedChanges["geometry.perspective.vertical"], let v = AgentV25ParameterMapper.numericValue(raw) {
+            g.perspectiveVertical = clamp(v / 100.0, -1.0, 1.0)
+        }
+        if let raw = normalizedChanges["geometry.quarter_turns"], let v = AgentV25ParameterMapper.numericValue(raw) {
+            g.quarterTurns = ((Int(v.rounded()) % 4) + 4) % 4
+        }
+        if let raw = normalizedChanges["geometry.flip_horizontal"], let b = AgentV25ParameterMapper.boolValue(raw) {
+            g.flipHorizontal = b
+        }
+        if let raw = normalizedChanges["geometry.flip_vertical"], let b = AgentV25ParameterMapper.boolValue(raw) {
+            g.flipVertical = b
+        }
+        var cx = g.cropX
+        var cy = g.cropY
+        var cw = g.cropWidth
+        var ch = g.cropHeight
+        if let raw = normalizedChanges["geometry.crop.x"], let v = AgentV25ParameterMapper.numericValue(raw) {
+            cx = clamp(v / 100.0, 0.0, 0.999)
+        }
+        if let raw = normalizedChanges["geometry.crop.y"], let v = AgentV25ParameterMapper.numericValue(raw) {
+            cy = clamp(v / 100.0, 0.0, 0.999)
+        }
+        if let raw = normalizedChanges["geometry.crop.width"], let v = AgentV25ParameterMapper.numericValue(raw) {
+            cw = clamp(v / 100.0, 0.001, 1.0)
+        }
+        if let raw = normalizedChanges["geometry.crop.height"], let v = AgentV25ParameterMapper.numericValue(raw) {
+            ch = clamp(v / 100.0, 0.001, 1.0)
+        }
+        cw = min(cw, max(0.001, 1.0 - cx))
+        ch = min(ch, max(0.001, 1.0 - cy))
+        if cx + cw > 1.0 { cx = max(0.0, 1.0 - cw) }
+        if cy + ch > 1.0 { cy = max(0.0, 1.0 - ch) }
+        g.cropX = cx
+        g.cropY = cy
+        g.cropWidth = cw
+        g.cropHeight = ch
+        settings.setGeometrySettings(g)
     }
 
     private static func applyGradingOrCurveField(_ fieldID: String, value: Any, to settings: inout Adjustments) -> Bool {

@@ -12,7 +12,14 @@ public static partial class AgentV25ParameterMapper
         ["selective_color"] = "color.selective_color",
         ["masks"] = "local.masks",
         ["temperature_kelvin"] = "color.white_balance.temperature_kelvin",
-        ["wb_mode"] = "color.white_balance.mode"
+        ["wb_mode"] = "color.white_balance.mode",
+        ["straighten"] = "geometry.straighten_degrees",
+        ["crop_x"] = "geometry.crop.x",
+        ["crop_y"] = "geometry.crop.y",
+        ["crop_width"] = "geometry.crop.width",
+        ["crop_height"] = "geometry.crop.height",
+        ["perspective_horizontal"] = "geometry.perspective.horizontal",
+        ["perspective_vertical"] = "geometry.perspective.vertical"
     };
 
     private static string ResolveAdvancedAlias(string key) =>
@@ -68,6 +75,18 @@ public static partial class AgentV25ParameterMapper
         ui["geometry.lens.defringe_purple_hue"] = Math.Round(s.Lens.DefringePurpleHue, 2);
         ui["geometry.lens.defringe_green_amount"] = Math.Round(s.Lens.DefringeGreenAmount, 2);
         ui["geometry.lens.defringe_green_hue"] = Math.Round(s.Lens.DefringeGreenHue, 2);
+
+        var g = s.Geometry;
+        ui["geometry.crop.x"] = Math.Round(g.CropX * 100.0, 3);
+        ui["geometry.crop.y"] = Math.Round(g.CropY * 100.0, 3);
+        ui["geometry.crop.width"] = Math.Round(g.CropWidth * 100.0, 3);
+        ui["geometry.crop.height"] = Math.Round(g.CropHeight * 100.0, 3);
+        ui["geometry.quarter_turns"] = g.QuarterTurns;
+        ui["geometry.flip_horizontal"] = g.FlipHorizontal;
+        ui["geometry.flip_vertical"] = g.FlipVertical;
+        ui["geometry.straighten_degrees"] = Math.Round(g.StraightenDegrees, 3);
+        ui["geometry.perspective.horizontal"] = Math.Round(g.PerspectiveHorizontal * 100.0, 3);
+        ui["geometry.perspective.vertical"] = Math.Round(g.PerspectiveVertical * 100.0, 3);
     }
 
     private static bool IsAdvancedFieldWhitelisted(string key, out double? uiMin, out double? uiMax, out bool hdrSupported)
@@ -116,7 +135,98 @@ public static partial class AgentV25ParameterMapper
     }
 
     private static bool IsAdvancedBooleanField(string key) =>
-        key is "light.curve.apply_to_luminosity" or "color.bw.enabled";
+        key is "light.curve.apply_to_luminosity" or "color.bw.enabled"
+            or "geometry.flip_horizontal" or "geometry.flip_vertical";
+
+    private static bool IsGeometryField(string key) =>
+        key is "geometry.crop.x" or "geometry.crop.y" or "geometry.crop.width" or "geometry.crop.height"
+            or "geometry.quarter_turns" or "geometry.flip_horizontal" or "geometry.flip_vertical"
+            or "geometry.straighten_degrees" or "geometry.perspective.horizontal" or "geometry.perspective.vertical";
+
+    private static void ApplyGeometryBatch(
+        IReadOnlyDictionary<string, object?> sanitizedChanges,
+        bool isDiff,
+        bool isProtocol,
+        Adjustments settings,
+        List<string> applied)
+    {
+        var hasGeometry = false;
+        foreach (var k in sanitizedChanges.Keys)
+        {
+            if (IsGeometryField(k)) { hasGeometry = true; break; }
+        }
+        if (!hasGeometry) return;
+
+        var g = settings.Geometry;
+        var scale = isProtocol ? 1.0 : 0.01;
+        double cx = g.CropX, cy = g.CropY, cw = g.CropWidth, ch = g.CropHeight;
+        double straighten = g.StraightenDegrees, perspH = g.PerspectiveHorizontal, perspV = g.PerspectiveVertical;
+        int turns = g.QuarterTurns;
+        bool flipH = g.FlipHorizontal, flipV = g.FlipVertical;
+
+        if (sanitizedChanges.TryGetValue("geometry.straighten_degrees", out var sRaw) && TryGetFiniteDouble(sRaw, out var sVal))
+        {
+            straighten = Math.Clamp((isDiff ? straighten : 0.0) + sVal, -45.0, 45.0);
+            applied.Add("geometry.straighten_degrees");
+        }
+        if (sanitizedChanges.TryGetValue("geometry.perspective.horizontal", out var phRaw) && TryGetFiniteDouble(phRaw, out var phVal))
+        {
+            perspH = Math.Clamp((isDiff ? perspH : 0.0) + phVal * scale, -1.0, 1.0);
+            applied.Add("geometry.perspective.horizontal");
+        }
+        if (sanitizedChanges.TryGetValue("geometry.perspective.vertical", out var pvRaw) && TryGetFiniteDouble(pvRaw, out var pvVal))
+        {
+            perspV = Math.Clamp((isDiff ? perspV : 0.0) + pvVal * scale, -1.0, 1.0);
+            applied.Add("geometry.perspective.vertical");
+        }
+        if (sanitizedChanges.TryGetValue("geometry.quarter_turns", out var qtRaw) && TryGetFiniteDouble(qtRaw, out var qtVal))
+        {
+            var rawTurns = (int)Math.Round((isDiff ? turns : 0.0) + qtVal);
+            turns = ((rawTurns % 4) + 4) % 4;
+            applied.Add("geometry.quarter_turns");
+        }
+        if (sanitizedChanges.TryGetValue("geometry.flip_horizontal", out var fhRaw) && TryGetBool(fhRaw, out var fhVal))
+        {
+            flipH = fhVal;
+            applied.Add("geometry.flip_horizontal");
+        }
+        if (sanitizedChanges.TryGetValue("geometry.flip_vertical", out var fvRaw) && TryGetBool(fvRaw, out var fvVal))
+        {
+            flipV = fvVal;
+            applied.Add("geometry.flip_vertical");
+        }
+        if (sanitizedChanges.TryGetValue("geometry.crop.x", out var cxRaw) && TryGetFiniteDouble(cxRaw, out var cxVal))
+        {
+            cx = Math.Clamp((isDiff ? cx : 0.0) + cxVal * scale, 0.0, 0.999);
+            applied.Add("geometry.crop.x");
+        }
+        if (sanitizedChanges.TryGetValue("geometry.crop.y", out var cyRaw) && TryGetFiniteDouble(cyRaw, out var cyVal))
+        {
+            cy = Math.Clamp((isDiff ? cy : 0.0) + cyVal * scale, 0.0, 0.999);
+            applied.Add("geometry.crop.y");
+        }
+        if (sanitizedChanges.TryGetValue("geometry.crop.width", out var cwRaw) && TryGetFiniteDouble(cwRaw, out var cwVal))
+        {
+            cw = Math.Clamp((isDiff ? cw : 0.0) + cwVal * scale, 0.001, 1.0);
+            applied.Add("geometry.crop.width");
+        }
+        if (sanitizedChanges.TryGetValue("geometry.crop.height", out var chRaw) && TryGetFiniteDouble(chRaw, out var chVal))
+        {
+            ch = Math.Clamp((isDiff ? ch : 0.0) + chVal * scale, 0.001, 1.0);
+            applied.Add("geometry.crop.height");
+        }
+        cw = Math.Min(cw, Math.Max(0.001, 1.0 - cx));
+        ch = Math.Min(ch, Math.Max(0.001, 1.0 - cy));
+        if (cx + cw > 1.0) cx = Math.Max(0.0, 1.0 - cw);
+        if (cy + ch > 1.0) cy = Math.Max(0.0, 1.0 - ch);
+
+        settings.Geometry = g with
+        {
+            CropX = cx, CropY = cy, CropWidth = cw, CropHeight = ch,
+            QuarterTurns = turns, FlipHorizontal = flipH, FlipVertical = flipV,
+            StraightenDegrees = straighten, PerspectiveHorizontal = perspH, PerspectiveVertical = perspV
+        };
+    }
 
     private static bool IsAdvancedEnumOrObjectField(string key) =>
         key is "effects.grain.tone_curve" or "effects.grain.format_preset"

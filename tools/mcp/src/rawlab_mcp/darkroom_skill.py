@@ -32,7 +32,8 @@ _CORE_RULES = (
     "5. Weber-Fechner grayness paradox: lifting shadows blindly without a true dark toe anchor creates washed-out haze. For midtone-clumped flat histograms, apply a 4-corner stretch (black_point + white_point) before gentle dehaze.\n"
     "6. Skin anchor window (when skin is present): target H 16-38 deg, S 18-48%, B 42-78% (East Asian natural: H 20-30, S 22-36, B 58-72; Cold-White airy: H 18-26, S 14-26, B 68-80). Prefer point_color variance (+15..+35) over blurring.\n"
     "7. Hard anti-patterns: NEVER subtract yellow from selective_color blacks (turns deep shadows blue-purple); keep selective_color whites tweaks gentle (<=+-6, relative mode); avoid heavy negative clarity (< -20) for softness (use subtle bloom instead); protect smooth skin/sky with detail.sharpening.luminance_v2=true and masking 60-85; avoid slamming blue HSL luminance to prevent edge halos; never rely on extreme negative color_grading.shadows.luminance (keep within -8..+8); keep custom curves mutually exclusive with s_curve.\n"
-    "8. Use UI units strictly (negative highlights RECOVER highlights; positive shadows LIFT shadows). In mode='diff', every numeric value is a signed DELTA added to current_ui_state: pass small Kelvin offsets (e.g. -350..+350, NEVER a full Kelvin value like 5600) for color.white_balance.temperature_kelvin, and omit non-zero-default thresholds (halation.threshold default 75, bloom.threshold default 70) unless shifting by a small delta (-5..+5) — or use mode='absolute' for exact targets. Prefer 3-6 targeted levers per pass and stop when converged."
+    "8. Use UI units strictly (negative highlights RECOVER highlights; positive shadows LIFT shadows). In mode='diff', every numeric value is a signed DELTA added to current_ui_state: for color.white_balance.temperature_kelvin pass either a signed delta in -1800..+1800 (gentle -350..+350 for intentional twilight/sunset mood; decisive shift plus color.white_balance.tint -25..+35 for severe unwanted casts) OR an exact target Kelvin >= 2000 (e.g. 3500 or 8800), and omit non-zero-default thresholds (halation.threshold default 75, bloom.threshold default 70) unless shifting by a small delta (-5..+5). On step >= 2 in mode='diff', inspect current_ui_state first and omit (or pass 0) levers already adjusted on earlier steps so you never double-apply deltas. Prefer 3-6 targeted levers per pass and stop when converged.\n"
+    "9. Composition & Geometry rescue: when the preview image shows a visibly crooked horizon, leaning architectural verticals, or distracting edge obstructions/clutter (or when the user asks to fix composition), apply geometry.straighten_degrees (-45..+45 deg: POSITIVE +deg rotates CLOCKWISE, lowering the right side to level a horizon sloping UP toward the right; NEGATIVE -deg rotates COUNTER-CLOCKWISE, raising the right side to level a horizon sloping DOWN toward the right), geometry.perspective.vertical (-100..+100: NEGATIVE -10..-45 widens upward-converging building tops; POSITIVE +10..+45 widens downward-converging bottoms), geometry.perspective.horizontal (-100..+100), and/or geometry.crop.{x,y,width,height} (UI % 0..100, top-left origin, x+width<=100, y+height<=100; in mode='diff' width/height start at 100 so pass negative deltas like -28 or use mode='absolute'). When making major >5 deg rotation or >15% crop, set done=false so you can inspect the next preview step and verify level alignment and clean subject framing."
 )
 
 _PROFILE_PLAYBOOKS: dict[str, str] = {
@@ -87,7 +88,7 @@ _V25_OUTPUT_CONTRACT = (
     "tone.{black_point,white_point}, color.{white_balance.*,vibrance,saturation,hsl.*,calibration.*,grading.{shadows,midtones,highlights,global,blending,balance},point_color,selective_color,bw.enabled,bw.mixer}, "
     "effects.{clarity,dehaze,texture,vignette.*,grain.*,halation.*,bloom.*}, "
     "detail.{sharpening,sharpening.luminance_v2,sharpening.radius,sharpening.detail,sharpening.masking,denoise.*}, "
-    "geometry.{...,lens.defringe_*}. "
+    "geometry.{straighten_degrees,crop.x,crop.y,crop.width,crop.height,perspective.horizontal,perspective.vertical,quarter_turns,flip_horizontal,flip_vertical,lens.defringe_*}. "
     "Do not emit raw prose outside JSON."
 )
 
@@ -147,7 +148,7 @@ def compute_scope_cues(scopes: dict[str, Any] | None) -> list[str]:
         cues.append("Flat low-contrast haze (Weber-Fechner grayness): anchor blacks & whites before creative color.")
     cast = scopes.get("cast_hint")
     if isinstance(cast, str) and cast not in ("", "balanced", "insufficient_neutrals"):
-        cues.append(f"Color balance reading: {cast}. Only neutralize unwanted casts on neutral/skin surfaces with small WB offsets (<= +-400K); preserve intentional scene mood such as blue-hour twilight sky, golden sunset, or neon night.")
+        cues.append(f"Color balance reading: {cast}. For intentional twilight/sunset/neon scenes keep WB shifts gentle (<= +-400K) to preserve mood; if white/neutral surfaces show a clear unwanted indoor tungsten-yellow, fluorescent-green, or heavy blue cast, neutralize decisively (-1800..+1800K delta + tint, or exact Kelvin in mode='absolute').")
     skin = scopes.get("skin_anchor")
     if isinstance(skin, dict) and (skin.get("in_window") is False or (skin.get("detected") is True and skin.get("in_target_window") is False)):
         cues.append("Warm/skin probe outside portrait HSB window (H:16-38, S:18-48%, B:42-78%): ONLY recover into portrait cheek brightness if a real human face/skin is visible in the preview image; for non-portrait scenes (streetlights, architecture, sunset), ignore portrait cheek brightness targets.")
@@ -281,6 +282,12 @@ _THRESHOLD_MASK_TARGET_FIELDS = frozenset({
 })
 
 
+_CROP_EXTENT_TARGET_FIELDS = frozenset({
+    "geometry.crop.width",
+    "geometry.crop.height",
+})
+
+
 def resolve_diff_numeric_target(field_id: str, current_val: float, input_val: float) -> float:
     """Resolve target numeric value in diff mode, disambiguating unambiguous absolute targets from LLMs."""
     if field_id == "color.white_balance.temperature_kelvin":
@@ -288,5 +295,8 @@ def resolve_diff_numeric_target(field_id: str, current_val: float, input_val: fl
             return input_val
     elif field_id in _THRESHOLD_MASK_TARGET_FIELDS:
         if current_val >= 50.0 and 40.0 <= input_val <= 98.0 and (current_val + input_val) > 99.0:
+            return input_val
+    elif field_id in _CROP_EXTENT_TARGET_FIELDS:
+        if current_val >= 50.0 and 10.0 <= input_val <= 99.5 and (current_val + input_val) > 100.5:
             return input_val
     return current_val + input_val

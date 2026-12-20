@@ -958,6 +958,113 @@ public sealed class AgentTests
         Assert.Equal(700.0, Convert.ToDouble(deltaReport.SanitizedChanges["color.white_balance.temperature_kelvin"]), 4);
         Assert.Equal(-8.0, Convert.ToDouble(deltaReport.SanitizedChanges["effects.halation.threshold"]), 4);
         Assert.Contains("effects.bloom.threshold", deltaReport.ClampedFields);
+
+        // Large positive Kelvin warming (> +2000K) must not be double-disambiguated when applying already-sanitized deltas.
+        var wbSettings = new Adjustments();
+        wbSettings.Set(Parameter.Temperature, 5332.0);
+        string? wbFilm = null;
+        var warmReport = AgentV25ParameterMapper.SanitizeAndClampChangesWithReport(
+            new Dictionary<string, object?> { ["color.white_balance.temperature_kelvin"] = 9750.0 },
+            mode: "diff",
+            currentUiState: new Dictionary<string, object?> { ["color.white_balance.temperature_kelvin"] = 5332.0 },
+            isHdrEditing: false);
+        Assert.Equal(4418.0, Convert.ToDouble(warmReport.SanitizedChanges["color.white_balance.temperature_kelvin"]), 4);
+        AgentV25ParameterMapper.ApplyChanges(
+            warmReport.SanitizedChanges,
+            wbSettings,
+            ref wbFilm,
+            mode: "diff",
+            units: "ui",
+            disambiguateDiffTargets: false);
+        Assert.Equal(9750.0, wbSettings[Parameter.Temperature], 2);
+    }
+
+    [Fact]
+    [Trait("Category", "Model")]
+    public void GeometryV25MapperAndCropDiffDisambiguationWork()
+    {
+        var settings = new Adjustments();
+        string? filmId = null;
+
+        var applied = AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?>
+            {
+                ["geometry.straighten_degrees"] = 24.5,
+                ["geometry.perspective.horizontal"] = 15.0,
+                ["geometry.perspective.vertical"] = -25.0,
+                ["geometry.crop.x"] = 28.0,
+                ["geometry.crop.y"] = 5.0,
+                ["geometry.crop.width"] = 72.0,
+                ["geometry.crop.height"] = -10.0,
+                ["geometry.flip_horizontal"] = true
+            },
+            settings,
+            ref filmId,
+            mode: "diff",
+            units: "ui");
+
+        Assert.Contains("geometry.straighten_degrees", applied);
+        Assert.Contains("geometry.crop.width", applied);
+        Assert.Equal(24.5, settings.Geometry.StraightenDegrees, 3);
+        Assert.Equal(0.15, settings.Geometry.PerspectiveHorizontal, 4);
+        Assert.Equal(-0.25, settings.Geometry.PerspectiveVertical, 4);
+        Assert.Equal(0.28, settings.Geometry.CropX, 4);
+        Assert.Equal(0.05, settings.Geometry.CropY, 4);
+        Assert.Equal(0.72, settings.Geometry.CropWidth, 4);
+        Assert.Equal(0.90, settings.Geometry.CropHeight, 4);
+        Assert.True(settings.Geometry.FlipHorizontal);
+        _ = settings.Geometry.NativeConfig();
+
+        var snap = AgentV25ParameterMapper.SnapshotUIState(settings, filmId);
+        Assert.Equal(24.5, Convert.ToDouble(snap["geometry.straighten_degrees"]), 3);
+        Assert.Equal(72.0, Convert.ToDouble(snap["geometry.crop.width"]), 3);
+        Assert.Equal(-25.0, Convert.ToDouble(snap["geometry.perspective.vertical"]), 3);
+
+        // Reset full-frame crop in absolute mode without stale CropX clamping.
+        AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?>
+            {
+                ["geometry.crop.x"] = 0.0,
+                ["geometry.crop.y"] = 0.0,
+                ["geometry.crop.width"] = 100.0,
+                ["geometry.crop.height"] = 100.0
+            },
+            settings,
+            ref filmId,
+            mode: "absolute",
+            units: "ui");
+        Assert.Equal(0.0, settings.Geometry.CropX, 4);
+        Assert.Equal(1.0, settings.Geometry.CropWidth, 4);
+
+        // Mode replace resets geometry cleanly.
+        AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?> { ["light.exposure"] = 0.25 },
+            settings,
+            ref filmId,
+            mode: "replace",
+            units: "ui");
+        Assert.True(settings.Geometry.IsIdentity);
+
+        // Protocol units round-trip.
+        AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?>
+            {
+                ["geometry.crop.x"] = 0.10,
+                ["geometry.crop.width"] = 0.85,
+                ["geometry.perspective.vertical"] = -0.30
+            },
+            settings,
+            ref filmId,
+            mode: "absolute",
+            units: "protocol");
+        Assert.Equal(0.10, settings.Geometry.CropX, 4);
+        Assert.Equal(0.85, settings.Geometry.CropWidth, 4);
+        Assert.Equal(-0.30, settings.Geometry.PerspectiveVertical, 4);
+        _ = settings.Geometry.NativeConfig();
+
+        var prompt = DarkroomSkillGuide.BuildSystemPrompt(DarkroomSkillProfile.Auto, "level horizon and crop clutter");
+        Assert.Contains("geometry.straighten_degrees", prompt);
+        Assert.Contains("POSITIVE +deg rotates CLOCKWISE", prompt);
     }
 
     private static Dictionary<string, object?> ParseObjectToDict(JsonElement obj)

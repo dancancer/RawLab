@@ -159,7 +159,7 @@ extension EditorModel: AgentWindowRpcHandler {
         mode: String = "diff",
         units: String = "ui",
         maxEdge: Int = 1024,
-        format: String = "jpeg"
+        format: String = "jpeg", disambiguateDiffTargets: Bool = true
     ) async throws -> (settings: Adjustments, filmID: String, scopes: AgentScopesMetrics, width: Int, height: Int, mimeType: String, format: String, encodedBase64: String) {
         guard let file else {
             throw AgentRpcError(code: .invalidParams, message: "No photo is currently open")
@@ -176,7 +176,7 @@ extension EditorModel: AgentWindowRpcHandler {
             films: currentFilms,
             mode: mode,
             units: units,
-            asShotWB: asShot
+            asShotWB: asShot, disambiguateDiffTargets: disambiguateDiffTargets
         )
 
         let lutURL: URL? = candidateSettings.masterRecipe?.lutURL(forSettingsVersion: candidateSettings.recipeSettingsVersion)
@@ -282,7 +282,7 @@ extension EditorModel: AgentWindowRpcHandler {
         sourceKind: AgentSessionSourceKind,
         sourceNote: String,
         sourceTimestampMs: Int64? = nil,
-        undoGroupLabel: String? = nil
+        undoGroupLabel: String? = nil, disambiguateDiffTargets: Bool = true
     ) throws -> (baselineSnapshot: EditSnapshotEntry, appliedFields: [String], clampedFields: [String]) {
         guard let file else {
             throw AgentRpcError(code: .invalidParams, message: "No photo is currently open")
@@ -310,7 +310,7 @@ extension EditorModel: AgentWindowRpcHandler {
             mode: mode,
             currentUIState: currentUI,
             isHDREditing: settings.isHDREditing,
-            allowLocalMasks: true
+            allowLocalMasks: true, disambiguateDiffTargets: disambiguateDiffTargets
         )
 
         if units != "protocol" {
@@ -356,7 +356,7 @@ extension EditorModel: AgentWindowRpcHandler {
             films: films,
             mode: mode,
             units: units,
-            asShotWB: settings.asShotWhiteBalance
+            asShotWB: settings.asShotWhiteBalance, disambiguateDiffTargets: disambiguateDiffTargets
         )
         if sourceUsesSDRFallback {
             nextSettings.hdr = expected.state?.settings.hdr
@@ -525,7 +525,7 @@ extension EditorModel: AgentWindowRpcHandler {
                     changes: rawDict,
                     mode: "diff",
                     units: "ui",
-                    maxEdge: 768
+                    maxEdge: 768, disambiguateDiffTargets: false
                 )
                 return (scopes: preview.scopes, jpegBase64: preview.encodedBase64)
             },
@@ -561,7 +561,7 @@ extension EditorModel: AgentWindowRpcHandler {
             films: films,
             mode: "diff",
             units: "ui",
-            asShotWB: settings.asShotWhiteBalance
+            asShotWB: settings.asShotWhiteBalance, disambiguateDiffTargets: false
         )
 
         agentController.setPreviewOverride(settings: targetSettings, filmID: targetFilmID)
@@ -605,7 +605,7 @@ extension EditorModel: AgentWindowRpcHandler {
             confirmLargeJump: confirmLargeJump || proposal.jumpConfirmed,
             sourceKind: .agentAssistant,
             sourceNote: note,
-            undoGroupLabel: "Assistant: \(note)"
+            undoGroupLabel: "Assistant: \(note)", disambiguateDiffTargets: false
         )
         agentController.showRecentEditBanner(
             baselineSnapshot: res.baselineSnapshot,

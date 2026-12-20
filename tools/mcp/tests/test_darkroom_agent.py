@@ -647,6 +647,35 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(delta_next["effects.bloom.threshold"], 100.0, places=4)
         self.assertEqual(delta_clamped, ["effects.bloom.threshold"])
 
+    def test_geometry_crop_diff_disambiguation_and_prompt_rules(self) -> None:
+        from rawlab_mcp.darkroom_skill import build_darkroom_system_prompt
+
+        # Both target percentage (width=72 when current=100) and negative delta (height=-12) resolve cleanly.
+        san, nxt, clamped = sanitize_and_clamp_changes(
+            changes={
+                "geometry.straighten_degrees": 18.5,
+                "geometry.perspective.vertical": -22.0,
+                "geometry.crop.x": 28.0,
+                "geometry.crop.width": 72.0,
+                "geometry.crop.height": -12.0,
+            },
+            mode="diff",
+            current_ui_state={},
+        )
+        self.assertEqual(clamped, [])
+        self.assertAlmostEqual(nxt["geometry.straighten_degrees"], 18.5, places=4)
+        self.assertAlmostEqual(nxt["geometry.perspective.vertical"], -22.0, places=4)
+        self.assertAlmostEqual(nxt["geometry.crop.x"], 28.0, places=4)
+        self.assertAlmostEqual(nxt["geometry.crop.width"], 72.0, places=4)
+        self.assertAlmostEqual(san["geometry.crop.width"], -28.0, places=4)
+        self.assertAlmostEqual(nxt["geometry.crop.height"], 88.0, places=4)
+        self.assertAlmostEqual(san["geometry.crop.height"], -12.0, places=4)
+
+        prompt = build_darkroom_system_prompt(requested_profile="auto", intent="fix crooked horizon and crop scaffolding")
+        self.assertIn("geometry.straighten_degrees", prompt)
+        self.assertIn("POSITIVE +deg rotates CLOCKWISE", prompt)
+        self.assertIn("geometry.crop.{x,y,width,height}", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

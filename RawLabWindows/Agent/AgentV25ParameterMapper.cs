@@ -232,6 +232,11 @@ public static partial class AgentV25ParameterMapper
             if (current >= 50.0 && input >= 40.0 && input <= 98.0 && (current + input) > 99.0)
                 return input;
         }
+        else if (fieldId is "geometry.crop.width" or "geometry.crop.height")
+        {
+            if (current >= 50.0 && input >= 10.0 && input <= 99.5 && (current + input) > 100.5)
+                return input;
+        }
         return current + input;
     }
 
@@ -240,7 +245,7 @@ public static partial class AgentV25ParameterMapper
         string mode,
         IReadOnlyDictionary<string, object?> currentUiState,
         bool isHdrEditing,
-        bool allowLocalMasks = true)
+        bool allowLocalMasks = true, bool disambiguateDiffTargets = true)
     {
         var sanitized = new Dictionary<string, object?>(StringComparer.Ordinal);
         var clamped = new List<string>();
@@ -334,7 +339,7 @@ public static partial class AgentV25ParameterMapper
                 currentUiState.TryGetValue(key, out var currObj) &&
                 TryGetFiniteDouble(currObj, out var currVal))
             {
-                targetVal = ResolveDiffNumericTarget(key, currVal, numericVal);
+                targetVal = disambiguateDiffTargets ? ResolveDiffNumericTarget(key, currVal, numericVal) : (currVal + numericVal);
             }
 
             if (uiMin.HasValue && uiMax.HasValue)
@@ -405,7 +410,7 @@ public static partial class AgentV25ParameterMapper
         IReadOnlyList<FilmEntry>? films = null,
         string mode = "diff",
         string units = "ui",
-        bool preserveLocalMasksOnReplace = true)
+        bool preserveLocalMasksOnReplace = true, bool disambiguateDiffTargets = true)
     {
         var currentUi = SnapshotUIState(settings, filmId);
         var report = SanitizeAndClampChangesWithReport(
@@ -413,7 +418,7 @@ public static partial class AgentV25ParameterMapper
             mode,
             currentUi,
             settings.IsHDREditing,
-            allowLocalMasks: true);
+            allowLocalMasks: true, disambiguateDiffTargets: disambiguateDiffTargets);
 
         if (string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase))
         {
@@ -435,6 +440,9 @@ public static partial class AgentV25ParameterMapper
 
         foreach (var (key, value) in report.SanitizedChanges)
         {
+            if (IsGeometryField(key))
+                continue;
+
             if (key == "local.masks" && report.ParsedLocalMasks != null)
             {
                 settings.LocalMasks = report.ParsedLocalMasks.Copy();
@@ -491,6 +499,7 @@ public static partial class AgentV25ParameterMapper
                 applied.Add(key);
         }
 
+        ApplyGeometryBatch(report.SanitizedChanges, isDiff, isProtocol, settings, applied);
         return applied;
     }
 

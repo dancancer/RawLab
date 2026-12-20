@@ -171,7 +171,7 @@ public sealed class DarkroomAgentOrchestrator
                         films: null,
                         mode: plan.Mode,
                         units: "ui",
-                        preserveLocalMasksOnReplace: true);
+                        preserveLocalMasksOnReplace: true, disambiguateDiffTargets: false);
                 }
 
                 if (hadMasksBefore && !workingSettings.LocalMasks.IsDefault && !report.HasLocalMaskOverride)

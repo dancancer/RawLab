@@ -446,7 +446,7 @@ def sanitize_and_clamp_changes(
                 raise AdapterError(f"Field '{fid}' must be numeric", "invalid_argument")
             val = float(raw_val)
             lo, hi = _ui_bounds(desc, rendition=rendition, platform=platform)
-            cur_raw = next_state.get(fid)
+            cur_raw = next_state.get(fid, ((desc.get("ui") or {}).get(platform or ("windows" if os.name == "nt" else "macos")) or {}).get("default", 0.0))
             cur = float(cur_raw) if isinstance(cur_raw, (int, float)) and not isinstance(cur_raw, bool) else 0.0
             target = resolve_diff_numeric_target(fid, cur, val) if mode == "diff" else val
             was_clamped = False

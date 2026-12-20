@@ -136,6 +136,7 @@ struct MacAgentTests {
     static func runAllTests() async throws {
         testV25MapperAndGuardrails()
         try testDarkroomSkillAndV25AdvancedMapper()
+        try testGeometryV25MapperAndCropDiffDisambiguation()
         testKeychainRedactionAndVlmPreconditions()
         try testSharedScopeMetricsFixture()
         try testScopeAnchorIndexSurvivesFailedProbe()
@@ -1151,5 +1152,96 @@ struct MacAgentTests {
 
         check(model.restoreBeforeAgentEdit(), "Restore before agent edit succeeds")
         check(abs(model.settings.exposure - 0.0) < 1e-6, "Restore before agent edit restores baseline exposure")
+    }
+
+    static func testGeometryV25MapperAndCropDiffDisambiguation() throws {
+        var settings = Adjustments()
+        var filmID = ""
+
+        // Diff mode: LLM passes target width=72% alongside negative height=-10% and straighten/perspective.
+        _ = try AgentV25ParameterMapper.applyChanges(
+            [
+                "geometry.straighten_degrees": 24.5,
+                "geometry.perspective.horizontal": 15.0,
+                "geometry.perspective.vertical": -25.0,
+                "geometry.crop.x": 28.0,
+                "geometry.crop.y": 5.0,
+                "geometry.crop.width": 72.0,
+                "geometry.crop.height": -10.0,
+                "geometry.flip_horizontal": true,
+            ],
+            to: &settings,
+            filmID: &filmID,
+            films: [],
+            mode: "diff",
+            units: "ui"
+        )
+        check(settings.geometrySettings.isValid, "geometrySettings valid after diff crop+straighten+perspective")
+        check(abs(settings.geometrySettings.straightenDegrees - 24.5) < 1e-4, "straightenDegrees applied")
+        check(abs(settings.geometrySettings.perspectiveHorizontal - 0.15) < 1e-4, "perspectiveHorizontal scaled /100")
+        check(abs(settings.geometrySettings.perspectiveVertical - (-0.25)) < 1e-4, "perspectiveVertical scaled /100")
+        check(abs(settings.geometrySettings.cropX - 0.28) < 1e-4, "cropX scaled /100")
+        check(abs(settings.geometrySettings.cropY - 0.05) < 1e-4, "cropY scaled /100")
+        check(abs(settings.geometrySettings.cropWidth - 0.72) < 1e-4, "cropWidth target disambiguated in diff mode")
+        check(abs(settings.geometrySettings.cropHeight - 0.90) < 1e-4, "cropHeight negative delta applied in diff mode")
+        check(settings.geometrySettings.flipHorizontal, "flipHorizontal applied")
+
+        let snap = AgentV25ParameterMapper.snapshotUIState(from: settings, filmID: nil, activePhotoPath: nil, windowID: "w1", isRaw: true)["state_ui"]?.objectValue ?? [:]
+        check(abs((snap["geometry.straighten_degrees"]?.numberValue ?? 0) - 24.5) < 1e-3, "snapshot exposes geometry.straighten_degrees")
+        check(abs((snap["geometry.crop.width"]?.numberValue ?? 0) - 72.0) < 1e-3, "snapshot exposes geometry.crop.width in %")
+        check(abs((snap["geometry.perspective.vertical"]?.numberValue ?? 0) - (-25.0)) < 1e-3, "snapshot exposes geometry.perspective.vertical in UI units")
+
+        // Reset crop back to full frame in absolute mode (must not be clamped by stale cropX=0.28).
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["geometry.crop.x": 0.0, "geometry.crop.y": 0.0, "geometry.crop.width": 100.0, "geometry.crop.height": 100.0],
+            to: &settings,
+            filmID: &filmID,
+            films: [],
+            mode: "absolute",
+            units: "ui"
+        )
+        check(settings.geometrySettings.isValid && abs(settings.geometrySettings.cropX) < 1e-6 && abs(settings.geometrySettings.cropWidth - 1.0) < 1e-6,
+              "absolute full-frame crop reset ignores stale cropX")
+
+        // Protocol units round-trip.
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["geometry.crop.x": 0.10, "geometry.crop.width": 0.85, "geometry.perspective.vertical": -0.30],
+            to: &settings,
+            filmID: &filmID,
+            films: [],
+            mode: "absolute",
+            units: "protocol"
+        )
+        check(settings.geometrySettings.isValid && abs(settings.geometrySettings.cropX - 0.10) < 1e-4 && abs(settings.geometrySettings.cropWidth - 0.85) < 1e-4 && abs(settings.geometrySettings.perspectiveVertical - (-0.30)) < 1e-4,
+              "protocol units geometry applied cleanly")
+
+        let prompt = DarkroomSkillGuide.buildSystemPrompt(requestedProfile: .auto, intent: "level horizon and crop clutter")
+        check(prompt.contains("geometry.straighten_degrees") && prompt.contains("POSITIVE +deg rotates CLOCKWISE"),
+              "DarkroomSkillGuide includes composition/geometry rules")
+
+        // Large positive Kelvin warming (> +2000K) must not be double-disambiguated when applying already-sanitized netDiff.
+        var wbSettings = Adjustments()
+        wbSettings.temperature = 5332.0
+        wbSettings.whiteBalanceMode = .custom
+        let firstPass = AgentV25ParameterMapper.sanitizeAndClampChangesWithReport(
+            ["color.white_balance.temperature_kelvin": 9750.0],
+            mode: "diff",
+            currentUIState: ["color.white_balance.temperature_kelvin": .number(5332.0)],
+            isHDREditing: false
+        )
+        check(abs((firstPass.sanitizedChanges["color.white_balance.temperature_kelvin"]?.numberValue ?? 0) - 4418.0) < 1e-4,
+              "first pass converts 9750K target to +4418K delta")
+        var wbFilm = ""
+        _ = try AgentV25ParameterMapper.applyChanges(
+            firstPass.sanitizedChanges.mapValues(\.foundationObject),
+            to: &wbSettings,
+            filmID: &wbFilm,
+            films: [],
+            mode: "diff",
+            units: "ui",
+            disambiguateDiffTargets: false
+        )
+        check(abs(wbSettings.temperature - 9750.0) < 1e-3,
+              "applying sanitized +4418K delta with disambiguateDiffTargets=false warms 5332K -> 9750K (not 4418K)")
     }
 }

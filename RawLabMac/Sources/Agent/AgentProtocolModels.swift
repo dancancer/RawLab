@@ -294,6 +294,10 @@ public enum AgentV25ParameterMapper {
             if current >= 50.0 && input >= 40.0 && input <= 98.0 && (current + input) > 99.0 {
                 return input
             }
+        } else if fieldID == "geometry.crop.width" || fieldID == "geometry.crop.height" {
+            if current >= 50.0 && input >= 10.0 && input <= 99.5 && (current + input) > 100.5 {
+                return input
+            }
         }
         return current + input
     }
@@ -303,7 +307,7 @@ public enum AgentV25ParameterMapper {
         mode: String = "diff",
         currentUIState: [String: JSONValue],
         isHDREditing: Bool,
-        allowLocalMasks: Bool = true
+        allowLocalMasks: Bool = true, disambiguateDiffTargets: Bool = true
     ) -> ClampReport {
         var sanitized: [String: JSONValue] = [:]
         var nextState = currentUIState
@@ -351,7 +355,7 @@ public enum AgentV25ParameterMapper {
                     range = desc.macosUI.closedRange ?? desc.macosModel.closedRange ?? desc.protocolSpec.closedRange
                 }
                 let cur = nextState[fieldID]?.numberValue ?? desc.macosUI.defaultValue.numberValue ?? 0.0
-                var target = (mode == "diff") ? resolveDiffNumericTarget(fieldID: fieldID, current: cur, input: num) : num
+                var target = (mode == "diff") ? (disambiguateDiffTargets ? resolveDiffNumericTarget(fieldID: fieldID, current: cur, input: num) : (cur + num)) : num
                 var wasClamped = false
                 if let range {
                     if target < range.lowerBound {
@@ -614,7 +618,7 @@ public enum AgentV25ParameterMapper {
         films: [Film],
         mode: String = "diff",
         units: String = "ui",
-        asShotWB: WhiteBalance? = nil
+        asShotWB: WhiteBalance? = nil, disambiguateDiffTargets: Bool = true
     ) throws -> [String] {
         if mode != "diff" && mode != "replace" && mode != "absolute" {
             throw AgentRpcError(code: .invalidParams, message: "Unsupported edit mode: \(mode)")
@@ -659,7 +663,7 @@ public enum AgentV25ParameterMapper {
             mode: mode,
             currentUIState: currentUI,
             isHDREditing: settings.isHDREditing,
-            allowLocalMasks: true
+            allowLocalMasks: true, disambiguateDiffTargets: disambiguateDiffTargets
         )
 
         var normalizedChanges: [String: Any] = [:]
@@ -868,6 +872,7 @@ public enum AgentV25ParameterMapper {
                 }
             }
         }
+        AgentV25AdvancedMapper.applyGeometryBatch(from: normalizedChanges, to: &settings)
         return clampReport.clampedOrScrubbedFields
     }
 

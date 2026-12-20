@@ -363,6 +363,8 @@ public static partial class AgentV25ParameterMapper
         target.FilmOptics = source.FilmOptics;
         target.Effects = source.Effects;
         target.Denoise = source.Denoise;
+        target.Geometry = source.Geometry;
+        target.Lens = source.Lens;
         target.LocalMasks = source.LocalMasks.Copy();
         target.ClearMasterRecipeReferenceOnly();
     }
