@@ -1,8 +1,6 @@
 import RawLabKit
 import Foundation
 
-/// P2-01 (S1): iOS 消费共享持久化编辑记录 fixture `Shared/fixtures/edit-records-v1.json`。
-/// 先以空差异台账跑出真行为红锚；不静默修改实现或压低 fixture 期望以迎合现实现状。
 struct EditRecordDivergence {
     let ledgerId: String
     let reason: String
@@ -40,7 +38,6 @@ private func approx(_ a: Double, _ b: Double, tol: Double = 1e-4) -> Bool {
     abs(a - b) <= tol
 }
 
-// Divergence ledger (populated ONLY from observed red anchors)
 private let maxKnownEditRecordDivergences = 0
 
 private let knownEditRecordDivergences: [String: EditRecordDivergence] = [:]
@@ -949,7 +946,6 @@ struct Harness {
             }
         }
 
-        // 1. Roundtrip records
         for rec in roundtrip {
             let id = rec["id"] as! String
             let scenarioID = "roundtrip:\(id)"
@@ -979,7 +975,6 @@ struct Harness {
             }
         }
 
-        // 2. X1 Unknown field scenarios (Two-Tier)
         let unknownList = fixture["unknown_field_scenarios"] as! [[String: Any]]
         for sc in unknownList {
             let id = sc["id"] as! String
@@ -1048,7 +1043,6 @@ struct Harness {
             }
         }
 
-        // 3. Compatibility scenarios
         let compatList = fixture["compatibility_scenarios"] as! [[String: Any]]
         for sc in compatList {
             let id = sc["id"] as! String
@@ -1220,7 +1214,6 @@ struct Harness {
             }
         }
 
-        // 4. Boundary rejection scenarios
         let boundaryList = fixture["boundary_scenarios"] as! [[String: Any]]
         for sc in boundaryList {
             let id = sc["id"] as! String

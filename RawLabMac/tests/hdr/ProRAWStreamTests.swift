@@ -17,7 +17,6 @@ import ImageIO
         var session: OpaquePointer?
         require(sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK, "Cannot create session")
         defer { sony2fuji_session_destroy(session) }
-        // exportProRAWStream encodes on the CPU streaming path; pin whole-frame reference to CPU for exact byte parity.
         var gpuConfig = sony2fuji_gpu_config()
         gpuConfig.version = SONY2FUJI_GPU_CONFIG_VERSION
         gpuConfig.struct_size = UInt32(MemoryLayout<sony2fuji_gpu_config>.size)

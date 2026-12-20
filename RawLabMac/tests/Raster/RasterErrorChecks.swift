@@ -46,8 +46,6 @@ func assertMacFailureSemantics(_ context: RasterContext, raster: URL, engine: Re
     _ = try engine.render(raster, settings: geomSettings, lut: nil, edge: nil, output: cpuGeomOut)
     try comparePNGClose(cpuGeomOut, forceGeomOut, "raster + geometry CPU/Force Metal")
 
-    // Steep custom tone curve (3 * dy / dx = 30 > 16) exceeds GPU Bezier derivative bound and
-    // must remain strictly rejected under Force GPU with the dedicated localized prompt.
     var steepCurveSettings = Adjustments()
     steepCurveSettings.curveSettings = ToneCurveSettings(
         mode: .custom,

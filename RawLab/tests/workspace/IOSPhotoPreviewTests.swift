@@ -148,7 +148,6 @@ struct Sony2FujiProcessor {
         try check(countSnapshot == 100 && errorSnapshot == nil, "P2-04 reload populated all 100 recent photos with nil error")
         try check(editedSnapshot[firstPhoto.id] == true, "P2-04 edited photo flagged true after commit+reload")
 
-        // Corrupt a single photo's record inside edits.json without breaking JSON container.
         let editsFile = editsDir.appendingPathComponent("edits.json")
         var json = try JSONSerialization.jsonObject(with: Data(contentsOf: editsFile)) as! [String: Any]
         var records = json["records"] as! [String: Any]
@@ -214,7 +213,6 @@ struct Sony2FujiProcessor {
         let retainedSource = try recentStore.sourceURL(for: recent)
         let previewSource = IOSPhotoPreviewSource(identity: rawID, file: .externallyManaged(retainedSource), displayName: recent.displayName, isRaw: true)
 
-        // Cold render with 4 distinct uncached files: each file must be hashed at most once (total = 4).
         let hBeforeCold = digestCache.digestComputeCount
         let rBeforeCold = EditPersistence.registryDiskReadCount(forDirectory: editsDir)
         let coldImage = try await library.image(previewSource, record: hdrRecord, look: lutURL, editDirectory: editsDir)
@@ -228,14 +226,12 @@ struct Sony2FujiProcessor {
                   "P2-05 cold HDR+LUT+profile thumbnail hashes each file once (total \(coldHashes) == 4)")
         try check(coldReads <= 1, "P2-05 cold thumbnail render reads edits.json <= 1 time (actual \(coldReads))")
 
-        // Warm render must perform 0 hashes and 0 reads.
         let hBeforeWarm = digestCache.digestComputeCount
         let rBeforeWarm = EditPersistence.registryDiskReadCount(forDirectory: editsDir)
         _ = try await library.image(previewSource, record: hdrRecord, look: lutURL, editDirectory: editsDir)
         try check(digestCache.digestComputeCount - hBeforeWarm == 0, "P2-05 warm thumbnail render performs 0 hashes")
         try check(EditPersistence.registryDiskReadCount(forDirectory: editsDir) - rBeforeWarm == 0, "P2-05 warm thumbnail render performs 0 edits.json reads")
 
-        // Full tile load cycle (record + sourceURL + image) must perform 0 redundant hashes on warm cache (at most 1 initial source hash on shared cache).
         FileDigestCache.shared.invalidateAll()
         let sharedBeforeInitialTile = FileDigestCache.shared.digestComputeCount(for: retainedSource)
         let sharedWarmRec = try await library.record(for: rawID, isX3f: recent.isX3f, editDirectory: editsDir)
@@ -249,12 +245,10 @@ struct Sony2FujiProcessor {
                   digestCache.digestComputeCount == coldHashes,
                   "P2-05 subsequent tile load performs 0 extra hashes")
 
-        // accept() uses plan + two isCurrent() checks with 0 hashes.
         let hBeforeAccept = digestCache.digestComputeCount
         await library.accept(previewSource, record: hdrRecord, image: coldImage, look: lutURL, editDirectory: editsDir)
         try check(digestCache.digestComputeCount - hBeforeAccept == 0, "P2-05 library.accept performs 0 redundant hashes")
 
-        // Cache invalidation on modified LUT / HDR look / source / adjustments.
         try Data("LUT_3D_SIZE 2\n1 1 1\n".utf8).write(to: lutURL)
         let plan = try IOSPhotoPreviewPlan(source: previewSource, record: hdrRecord, look: lutURL, digestCache: digestCache)
         try check(try plan.isCurrent(in: editStore, digestCache: digestCache), "Fresh plan is current")
@@ -265,7 +259,6 @@ struct Sony2FujiProcessor {
         try editStore.save(rawID, state: PhotoEditState(settings: editedAfter))
         try check(try plan.isCurrent(in: editStore, digestCache: digestCache) == false, "P2-04 adjustment commit marks plan non-current")
 
-        // Tampered HDR look file must fail closed (CocoaError.fileNoSuchFile).
         try editStore.save(rawID, state: hdrRecord.state!)
         try Data("tampered-hdr-cube".utf8).write(to: hdrLookURL)
         do {
@@ -275,7 +268,6 @@ struct Sony2FujiProcessor {
             print("PASS: P2-05 tampered HDR look .cube invalidates cache and fails closed")
         }
 
-        // Remove temporary profile & source tampering check via isCurrent.
         try Data("tampered-raw".utf8).write(to: retainedSource)
         do {
             _ = try plan.isCurrent(in: editStore, digestCache: digestCache)
@@ -451,7 +443,6 @@ struct Sony2FujiProcessor {
             IOSPhotoPreviewLibrary(recentStore: recentStore, cacheDirectory: cacheDir)
         }
 
-        // 1. Batch reuse across consecutive concurrent thumbnails + queue-drain idle release.
         let (s1, r1) = try makePhoto("batch-1.dng")
         let (s2, r2) = try makePhoto("batch-2.dng")
         gate.arm(fileName: "batch-1.dng")
@@ -473,7 +464,6 @@ struct Sony2FujiProcessor {
         try check(await library.hasCachedProcessor() == false && Sony2FujiProcessor.SessionToken.liveCount == 0,
                   "IOSPhotoPreviewWorker releases cachedProcessor and deallocates its session when the queue drains")
 
-        // Wave 2 after queue drained builds a fresh processor and releases again when drained.
         let (s3, r3) = try makePhoto("wave2-1.dng")
         _ = try await library.image(s3, record: r3, look: nil, editDirectory: editsDir)
         try check(await library.processorBuildCount() == 2,
@@ -481,7 +471,6 @@ struct Sony2FujiProcessor {
         try check(await library.hasCachedProcessor() == false && Sony2FujiProcessor.SessionToken.liveCount == 0,
                   "Wave 2 releases cachedProcessor on queue drain")
 
-        // 2. Immediate processor release when isEditorBusy transitions to true mid-batch.
         let (s4, r4) = try makePhoto("busy-1.dng")
         let (s5, r5) = try makePhoto("busy-2.dng")
         let buildsBeforeBusy = await library.processorBuildCount()
@@ -506,7 +495,6 @@ struct Sony2FujiProcessor {
         try check(await library.hasCachedProcessor() == false && Sony2FujiProcessor.SessionToken.liveCount == 0,
                   "No processor session remains cached after editor-busy batch completes")
 
-        // 3. Memory warning notification releases cachedProcessor mid-batch.
         let (s6, r6) = try makePhoto("memwarn-1.dng")
         let (s7, r7) = try makePhoto("memwarn-2.dng")
         let buildsBeforeWarn = await library.processorBuildCount()
@@ -528,7 +516,6 @@ struct Sony2FujiProcessor {
         try check(await library.hasCachedProcessor() == false && Sony2FujiProcessor.SessionToken.liveCount == 0,
                   "No processor session remains cached after memory-warning batch completes")
 
-        // 4. Explicit reclaimProcessor() reclaims cachedProcessor mid-batch.
         let (s8, r8) = try makePhoto("reclaim-1.dng")
         let (s9, r9) = try makePhoto("reclaim-2.dng")
         let buildsBeforeReclaim = await library.processorBuildCount()
@@ -573,13 +560,11 @@ struct Sony2FujiProcessor {
         try editStore.save(rawID, state: PhotoEditState(settings: settings))
         let record = try editStore.readState(for: rawID, isX3f: false)
 
-        // 1. Missing DCP produces a degraded cache key distinct from present DCP
         let missingPlan = try IOSPhotoPreviewPlan(
             source: source, record: record, look: nil,
             inputProfileDirectory: profileDir, digestCache: digestCache
         )
 
-        // 2. Present DCP hashes the profile asset into resources
         let dcpURL = CameraInputProfileLibrary.assetURL(forSHA256: sha, in: profileDir)
         try dcpBytes.write(to: dcpURL)
         let presentPlan = try IOSPhotoPreviewPlan(
@@ -591,7 +576,6 @@ struct Sony2FujiProcessor {
         try check(try presentPlan.isCurrent(in: editStore, digestCache: digestCache),
                   "Present DCP preview plan is current while file is intact")
 
-        // 3. Modifying or removing the DCP file invalidates isCurrent
         try Data("tampered-dcp-bytes".utf8).write(to: dcpURL)
         try check(try presentPlan.isCurrent(in: editStore, digestCache: digestCache) == false,
                   "Tampering with DCP file marks IOSPhotoPreviewPlan non-current")

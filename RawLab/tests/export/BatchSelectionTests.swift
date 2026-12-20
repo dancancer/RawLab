@@ -186,7 +186,6 @@ private func checkCollectionHDRJPEG(_ root: URL) throws {
                                 job.targets[0].frozen?.settings.isHDREditing == true,
                                 "Skipping SDR photos freezes HDR JPEG without downgrading the saved HDR mode")
 
-    // Verify batch digest cache reuse across shared look + repeated validation, and invalidation on replacement.
     let cacheRoot = root.appendingPathComponent("digest-cache-batch")
     try FileManager.default.createDirectory(at: cacheRoot, withIntermediateDirectories: true)
     let sharedCube = cacheRoot.appendingPathComponent("shared.cube")
@@ -229,7 +228,6 @@ private func checkCollectionHDRJPEG(_ root: URL) throws {
 }
 
 private func checkCollectionLookDedupe(_ root: URL) throws {
-    // C-03/B2：同一 look 的两个目标在任务目录里只存一份内容寻址副本（撤去复用/命名本用例必红）。
     let store = try EditPersistence(directory: root.appendingPathComponent("look-dedupe-edits"))
     let journal = try BatchJournalStore(directory: root.appendingPathComponent("look-dedupe-jobs"))
     let collection = IOSBatchSelection()
@@ -413,7 +411,6 @@ private func checkCameraInputProfileBatchValidation(_ root: URL) throws {
         "Tampered DCP row reports exact hash-mismatch error"
     )
 
-    // TOCTOU: review passes with valid DCP, then file is tampered before freeze() -> AdjustmentCommitError.expired
     let readyCollection = IOSBatchSelection()
     readyCollection.append(IOSAdjustmentPhoto(identity: idValid, displayName: "valid-dcp.ARW", file: .externallyManaged(rawValid), isRaw: true))
     let readyReview = readyCollection.prepareExport(
@@ -450,7 +447,6 @@ private func checkCollectionTiffAndWideGamut(_ root: URL) throws {
         try store.save(identity, state: .init(settings: settings))
     }
 
-    // Collection preflight must reject HDR + 16-bit TIFF explicitly with the dedicated message.
     let mixedTiffReview = collection.prepareExport(
         store: store, skipping: [], format: .tiff, longEdge: 1024,
         outputSharpening: .low, tiffCompression: .lzw, exportColorSpace: .displayP3,
@@ -465,7 +461,6 @@ private func checkCollectionTiffAndWideGamut(_ root: URL) throws {
         "Collection preflight rejects HDR + 16-bit TIFF with explicit error while passing SDR photo"
     )
 
-    // Skipping the HDR row freezes 16-bit TIFF + LZW + Display P3 cleanly.
     let sdrOnlyReview = collection.exportInput.prepareExport(
         store: store, skipping: ["photo:tiff-hdr"], format: .tiff, longEdge: 1024,
         outputSharpening: .low, tiffCompression: .lzw, exportColorSpace: .displayP3,
@@ -490,7 +485,6 @@ private func checkCollectionTiffAndWideGamut(_ root: URL) throws {
         "Collection freeze persists 16-bit TIFF (.tif) + LZW + Display P3 into BatchExportJob and target snapshot"
     )
 
-    // Rendered DNG clears wide-gamut color space and TIFF compression on freeze.
     let dngReview = collection.exportInput.prepareExport(
         store: store, skipping: ["photo:tiff-hdr"], format: .renderedDNG, longEdge: nil,
         outputSharpening: .high, tiffCompression: .lzw, exportColorSpace: .proPhotoRGB,

@@ -2,8 +2,6 @@ import RawLabKit
 import AppKit
 import SwiftUI
 
-/// Renders only views owned by this process. No screen capture, input synthesis,
-/// activation, or interaction with another application is used.
 @main
 struct CompactControlsPresentationTests {
     private struct FieldEvidence: Codable {
@@ -57,7 +55,6 @@ struct CompactControlsPresentationTests {
     }
 
     @MainActor private static func waitForRender(_ model: EditorModel) async throws {
-        // Allow the model's debounce to enqueue the requested render.
         try await Task.sleep(for: .milliseconds(350))
         for _ in 0..<1200 {
             if let error = model.error { throw RenderError.failed(error) }
@@ -85,8 +82,6 @@ struct CompactControlsPresentationTests {
             .preferredColorScheme(.dark))
         host.appearance = NSAppearance(named: .darkAqua)
         host.frame = NSRect(origin: .zero, size: size)
-        // An unshown test-owned window supplies native control context. It is never
-        // ordered front, activated, or read from the screen.
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
@@ -134,9 +129,6 @@ struct CompactControlsPresentationTests {
         for field in nativeFields {
             let initialBounds = field.convert(field.bounds, to: host)
             let initiallyFullyVisible = host.bounds.contains(initialBounds) && field.visibleRect.contains(field.bounds)
-            // The redesigned inspector scrolls its tools (DESIGN.md, a74a6baf: "six adjustment
-            // groups sit above independently scrolling tools"), so a below-fold row is legal at
-            // every text size; it must still become fully visible through scrolling.
             if !initiallyFullyVisible {
                 field.scrollToVisible(field.bounds)
                 host.layoutSubtreeIfNeeded()
@@ -247,8 +239,6 @@ struct CompactControlsPresentationTests {
         if ProcessInfo.processInfo.environment["RAWLAB_PARAMETER_MATRIX"] == "1" || atmosphereOnly {
             if atmosphereOnly { model.settings.clarity = 37.251234; model.settings.dehaze = -42.5 }
             let controls: [(EditorAdjustmentTool, Int)] = atmosphereOnly ? [(.clarity, 3), (.dehaze, 3)] :
-                // In default .exclusive mode, selecting .exposure opens only the 曝光 section (exposure, contrast),
-                // while Color always renders Saturation + Vibrance inline alongside the active collapsible tool.
                 [(.exposure, 2), (.hsl, 5), (.whiteBalance, 4), (.geometry, 1)]
             var snapshots: [SnapshotEvidence] = []
             for language in languages {
@@ -285,9 +275,6 @@ struct CompactControlsPresentationTests {
             guard grainTitle != missing, L10n.text("颗粒强度") == grainTitle else {
                 throw RenderError.failed("Missing localization for \(language.rawValue)")
             }
-            // In .groupExclusive mode, the Light group keeps 曝光 (exposure, contrast) and
-            // 明暗 (highlights, shadows, whitePoint, blackPoint) co-expanded simultaneously,
-            // while default .exclusive mode keeps only 曝光 open (2 rows).
             let exclusiveLightFields: Set<String> = ["value.exposure", "value.contrast"]
             snapshots.append(try await snapshot(EditorView(model: model), name: "editor-exclusive-minimum", language: language,
                 size: NSSize(width: 950, height: 620), expectedFields: 2, output: output, renderModel: model,
@@ -367,10 +354,6 @@ struct CompactControlsPresentationTests {
                 expectedFields: 5, output: output))
             for (name, size) in [("geometry-editor-minimum", NSSize(width: 950, height: 620)),
                                  ("geometry-editor-wide", NSSize(width: 1440, height: 900))] {
-                // An active geometry draft replaces the tool sections with
-                // MacGeometryWorkspace on the crop tab: the only numeric row is
-                // straighten (GeometryControls.cropControls; the precise-crop grid
-                // stays collapsed).
                 snapshots.append(try await snapshot(EditorView(model: model), name: name, language: language,
                     size: size, expectedFields: 1, output: output, renderModel: model,
                     expectedIdentifiers: ["geometry.value.straightenDegrees"]))

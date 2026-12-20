@@ -1,6 +1,4 @@
 #!/bin/bash
-# 核心静态库的链接参数。发布包和完整 CI 在 Apple 芯片上以 AI 降噪构建核心，C ABI 会引用
-# DualDn 静态库、ONNX Runtime 与 Core ML；按构建配置一起链接，不另建无 AI 的核心。
 CORE_BUILD="${RAWLAB_BUILD_DIR:-$ROOT/lutools/build-macos}"
 CORE_LINK=("$CORE_BUILD/libsony2fuji_core.a" "$CORE_BUILD/librawlab_cpu_executor.a" "$CORE_BUILD/highway/libhwy.a")
 if grep -qs '^SONY2FUJI_ENABLE_X3F:BOOL=ON$' "$CORE_BUILD/CMakeCache.txt"; then

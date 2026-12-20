@@ -256,9 +256,6 @@ import Darwin
                   "Reassigned handle with verified bytes completes the original job")
     }
 
-    // Q6：相机原件不自动删，手动清理只删「已导出且不再被引用」的任务与原件。
-    // Q6：相机原件不自动删，只提供手动清理。「已导出」必须有真实外部出口证据
-    // （最近打开的私有副本内容标识）；覆盖评审给出的三条失效序列。
     private static func manualOriginalsCleanup() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-prune-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -276,7 +273,6 @@ import Darwin
         func saved(_ job: CameraTransferJob, _ payload: Data) throws -> CameraStoredOriginal {
             try write(payload, item: job.items[0], job: job, store: store!)
         }
-        // 序列 1（评审主案）：导入 2 张未打开、未导出 → 再来一个新任务 → 点清理必须释放 0。
         let jobOld = try store!.enqueue(device: device, connectionKey: "prune", assets: [snapshot(11, "JPG"), snapshot(12, "JPG")])
         let oldOne = try saved(jobOld, jpegA)
         let oldTwo = try write(jpegB, item: jobOld.items[1], job: jobOld, store: store!)
@@ -295,7 +291,6 @@ import Darwin
                   "The exported job's records and files leave storage while the newest anchor stays")
         pruned = try store!.pruneExportedOriginals()
         try check(pruned.originals == 0 && store!.snapshot.jobs.count == 1, "Repeated cleanup is idempotent and never deletes the newest job")
-        // 共享原件：后任务复用同一内容，删旧任务不删共享文件。
         let jobShared = try store!.enqueue(device: device, connectionKey: "prune", assets: [snapshot(14, "JPG")])
         let sharedOriginal = try saved(jobShared, jpegC)
         try check(sharedOriginal.id == recentOriginal.id, "The re-imported original reuses the saved source identity")
@@ -303,7 +298,6 @@ import Darwin
         try check(pruned.originals == 0 && store!.snapshot.jobs.map(\.id) == [jobShared.id] &&
                       FileManager.default.fileExists(atPath: store!.originalURL(recentOriginal).path),
                   "An original shared with the newest job survives cleanup of its earlier job")
-        // 联机任务保护：tether 引用优先于任何清理。
         let tethered = CameraRemoteAsset(owner: UUID(), snapshot: snapshot(15, "JPG"))
         try store!.beginTether(device: device, connectionKey: "prune", baseline: [tethered])
         let jobTether = try store!.registerTetherAssets([tethered.snapshot], listingOwner: UUID())
@@ -314,7 +308,6 @@ import Darwin
         try check(store!.snapshot.jobs.map(\.id) == [jobTether.id, jobLatest.id] &&
                       FileManager.default.fileExists(atPath: store!.originalURL(tetherOriginal).path),
                   "A tether-referenced saved job is never removed even with export evidence")
-        // 序列 2+3：跨连接与同连接的增量检查点锚点——每台相机每个格式保留最近一条完整增量任务。
         let owner1 = UUID()
         let boundary = CameraImportBoundary(date: Date(timeIntervalSince1970: 1_699_999_000), storage: [], keys: [], anchors: [], owner: owner1)
         let jobInc1 = try store!.enqueue(device: device, connectionKey: "k1", assets: [snapshot(17, "ARW")],
@@ -343,8 +336,6 @@ import Darwin
                   "A newer complete job covering every format unlocks the cross-connection history")
         try check(store!.snapshot.savedIncrementalKeys(owner: owner1, jpeg: CameraJPEGOptions()).contains(jobInc3.items[0].asset.key),
                   "Dedup keys survive through the retained covering job")
-        // 序列 4（B3a）：全零序列号机身按 connectionKey 隔离——连接 B 的新任务
-        // 不得抢走连接 A 的检查点锚点（红：按 stableKey 粗归组会删掉 A 锚点）。
         let tiff3 = Data([0x49, 0x49, 0x2a, 0, 1, 1, 1]), tiff4 = Data([0x49, 0x49, 0x2a, 0, 1, 1, 2])
         let tiff5 = Data([0x49, 0x49, 0x2a, 0, 1, 1, 3]), tiff6 = Data([0x49, 0x49, 0x2a, 0, 1, 1, 4])
         let jpegF = Data([0xff, 0xd8, 0xff, 3, 3, 3, 3]), jpegG = Data([0xff, 0xd8, 0xff, 4, 4, 4, 4])
@@ -362,8 +353,6 @@ import Darwin
         try check(store!.snapshot.jobs.contains { $0.id == jobTwinA.id } && store!.snapshot.jobs.contains { $0.id == jobTwinB.id } &&
                       store!.snapshot.jobs.contains { $0.id == jobInc3.id },
                   "An unverified-serial camera isolates checkpoints per connection: a new connection never unlocks the other anchor")
-        // 序列 5（B3b）：旧 plan.boundary 的无拍摄日期条目不得遮蔽更早的检查点——
-        // 读取方 CameraImportBoundary.latest 返回 nil 并继续回溯（红：无日期新任务遮蔽并删旧任务）。
         let legacyDevice = CameraDeviceIdentity(manufacturer: "Sony", model: "Legacy", firmware: "1.0", serial: "legacy1", operations: [])
         let legacyOwner = UUID()
         let legacyStart = CameraImportBoundary(date: Date(timeIntervalSince1970: 1_700_000_000), storage: [], keys: [], anchors: [], owner: legacyOwner)
@@ -382,8 +371,6 @@ import Darwin
         try check(store!.snapshot.jobs.contains { $0.id == jobLegacyDated.id } && store!.snapshot.jobs.contains { $0.id == jobLegacyUndated.id } &&
                       store!.snapshot.jobs.contains { $0.id == jobTwinA.id } && store!.snapshot.jobs.contains { $0.id == jobTwinB.id },
                   "A legacy boundary without capture dates does not shadow the dated checkpoint below it")
-        // 序列 6（B3c）：boundaries 空字典的增量任务也要保护——当前会话活跃时
-        // savedIncrementalKeys 仍会查询它（红：Set([]) 不入锚点，去重键丢失）。
         let emptyDevice = CameraDeviceIdentity(manufacturer: "Sony", model: "EmptyB", firmware: "1.0", serial: "empty1", operations: [])
         let jobEmptyPlan = try store!.enqueue(device: emptyDevice, connectionKey: "ek", assets: [snapshot(27, "JPG")],
             incremental: CameraIncrementalPlan(format: .jpeg, jpeg: CameraJPEGOptions(), boundary: nil, owner: legacyOwner, boundaries: [:]))
@@ -835,9 +822,6 @@ import Darwin
         let preparedValid = try write(bytes2, item: job.items[1], job: job, store: store!)
         let preparedMissing = try write(bytes3, item: job.items[2], job: job, store: store!)
 
-        // Simulate crash mid-publish for items 2 (file exists) and 3 (file missing, empty dir remains),
-        // plus a complete orphan UUID directory (re-adopted), empty orphan UUID dirs (deleted) and nonempty residues (preserved),
-        // a UUID symlink (preserved), and a non-UUID metadata file in originals/.
         var manifest = store!.snapshot
         manifest.jobs[0].items[1].phase = .prepared
         manifest.originals[1].availability = .prepared
@@ -923,8 +907,6 @@ import Darwin
                   "pruneExportedOriginals() reclaims exported re-adopted original and removes its directory")
     }
 
-    /// 统一整摘要账目：直连 `Self.hash`（含 recover/jpeg 重编码）+ FileDigestCache 计算入口。
-    /// 断言读它，任何绕过缓存的直连整算都无法假绿。
     private static func totalDigestWork() -> Int {
         CameraOriginalStore.fullFileHashCount + FileDigestCache.shared.digestComputeCount
     }
@@ -1053,12 +1035,10 @@ import Darwin
         try check(manifestWrites == beforeWrites,
                   "thumbnailURL is read-only and performs 0 manifest writes (actual: \(manifestWrites - beforeWrites))")
 
-        // Rejects unknown ID & .prepared
         var threwUnknown = false
         do { _ = try store.thumbnailURL(UUID()) } catch { threwUnknown = true }
         try check(threwUnknown, "thumbnailURL rejects unknown sourceID")
 
-        // Rejects truncated size mismatch without mutating manifest
         let originalData = try Data(contentsOf: thumbURL)
         try Data(originalData.dropLast()).write(to: thumbURL)
         var threwTruncated = false
@@ -1066,7 +1046,6 @@ import Darwin
         try check(threwTruncated && manifestWrites == beforeWrites,
                   "thumbnailURL rejects size mismatch without writing manifest")
 
-        // Rejects symlink at original path
         try FileManager.default.removeItem(at: thumbURL)
         let externalFile = root.appendingPathComponent("external-target.arw")
         try originalData.write(to: externalFile)
@@ -1076,7 +1055,6 @@ import Darwin
         try check(threwSymlink && manifestWrites == beforeWrites,
                   "thumbnailURL rejects symlinks via lstat without writing manifest")
 
-        // Rejects missing file without mutating manifest, then verifiedURL marks .changed/.missing and thumbnailURL still rejects
         try FileManager.default.removeItem(at: thumbURL)
         var threwMissing = false
         do { _ = try store.thumbnailURL(saved.id) } catch { threwMissing = true }
@@ -1094,8 +1072,6 @@ import Darwin
         let missSnapshot = CameraAssetSnapshot(content: 2, file: 1, storage: 0x10001, format: 0x3801,
                                                name: "DSC_MISS.ARW", size: UInt64(rawBytes.count), created: "20231114T221320", modified: "")
 
-        // 10,000 条历史（200 个任务 × 50 条）与 50 条历史（1 个任务）各建一个仓库，同一组 500 次查找
-        // 在两者上交替计时：索引查找应与历史规模无关，退回线性扫描时耗时随历史规模（200 倍）线性放大。
         struct HistoryFixture {
             let root: URL
             let store: CameraOriginalStore
@@ -1106,7 +1082,6 @@ import Darwin
         }
         func seedHistory(jobCount: Int) throws -> HistoryFixture {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-sampling-\(jobCount * 50)-\(UUID().uuidString)")
-            // 1 条真实已保存原件 + jobCount × 50 条指向占位原件的历史条目
             var store: CameraOriginalStore? = try CameraOriginalStore(directory: root)
             let seedJob = try store!.enqueue(device: identity, connectionKey: "fixture", assets: [hitSnapshot])
             let savedHit = try write(rawBytes, item: seedJob.items[0], job: seedJob, store: store!)
@@ -1146,13 +1121,11 @@ import Darwin
         let large = try seedHistory(jobCount: 200)
         defer { try? FileManager.default.removeItem(at: large.root) }
 
-        // 预热 FileDigestCache，使计时只覆盖索引查找与 stat 复查
         for (fixture, label) in [(small, "50"), (large, "10,000")] {
             let warm = fixture.store.samplingCandidate(job: fixture.jobID, item: fixture.hitItemID)
             try check(warm?.source.id == fixture.savedHitID, "samplingCandidate finds hit original across \(label)-item history")
         }
 
-        // 计时用本线程 CPU 时间而非墙钟：并行套件抢占、调度等待不计入，避免高负载下的假红。
         func lookups(_ fixture: HistoryFixture, rounds: Range<Int>) throws -> UInt64 {
             let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
             for round in rounds {
@@ -1170,7 +1143,6 @@ import Darwin
             }
             return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start
         }
-        // 分 5 段交替测量两个仓库，让 CPU 降频、能效核切换等系统波动对两侧影响一致
         var smallNs: UInt64 = 0, largeNs: UInt64 = 0
         for chunk in 0..<5 {
             let rounds = (chunk * 100)..<((chunk + 1) * 100)
@@ -1178,14 +1150,11 @@ import Darwin
             largeNs += try lookups(large, rounds: rounds)
         }
         let smallMs = Double(smallNs) / 1_000_000.0, largeMs = Double(largeNs) / 1_000_000.0
-        // 倍率闸：历史规模放大 200 倍，O(1) 查找的 CPU 耗时应基本持平；线性扫描会放大两个数量级。
-        // 加 5ms 底数，避免小样本耗时极短时比值被计时粒度放大。
         try check(largeMs < smallMs * 4.0 + 5.0,
                   String(format: "500 samplingCandidate lookups scale O(1) with history: 10,000 items %.2f ms vs 50 items %.2f ms thread CPU (limit 4x + 5ms)", largeMs, smallMs))
         try check(largeMs < 150.0,
                   String(format: "500 samplingCandidate lookups over 10,000 legacy items use < 150ms thread CPU (actual: %.2f ms)", largeMs))
 
-        // Index synchronization across reuseSampledOriginal, prune (shared & last), rollback, and recover()
         let syncRoot = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-sampling-sync-\(UUID().uuidString)")
         defer {
             try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: syncRoot.path)
@@ -1200,13 +1169,11 @@ import Darwin
         }
         _ = try syncStore!.reuseSampledOriginal(job: jobB.id, item: jobB.items[0].id, sourceID: candB.source.id)
 
-        // Add newer anchor job so jobA becomes prunable while jobB still shares origA
         let otherSnapshot = CameraAssetSnapshot(content: 9, file: 1, storage: 0, format: 0,
                                                 name: "DSC_ANCHOR.ARW", size: 8, created: "1700000200000", modified: "")
         let anchorJob = try syncStore!.enqueue(device: identity, connectionKey: "sync", assets: [otherSnapshot])
         _ = try write(Data([0x49, 0x49, 0x2a, 0x00, 1, 2, 3, 4]), item: anchorJob.items[0], job: anchorJob, store: syncStore!)
 
-        // Persist-failure rollback must roll back samplingCandidate index
         let rollbackSnap = CameraAssetSnapshot(content: 77, file: 1, storage: 0, format: 0,
                                                name: "DSC_ROLLBACK.ARW", size: UInt64(rawBytes.count), created: "1700000300000", modified: "")
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: syncRoot.path)
@@ -1224,7 +1191,6 @@ import Darwin
         try check(rollbackThrew && syncStore!.samplingCandidate(job: probeAfterRollback.id, item: probeAfterRollback.items[0].id) == nil,
                   "performBatch persist failure rolls back samplingCandidate indices")
 
-        // Make jobB an incremental anchor so jobA is pruned while jobB survives.
         let incAnchor = try syncStore!.enqueue(
             device: identity, connectionKey: "sync", assets: [hitSnapshot],
             incremental: CameraIncrementalPlan(format: .raw, jpeg: CameraJPEGOptions(), boundary: nil, owner: UUID(),
@@ -1241,7 +1207,6 @@ import Darwin
         try check(syncStore!.samplingCandidate(job: probeAfterPartialPrune.id, item: probeAfterPartialPrune.items[0].id)?.source.id == origA.id,
                   "Pruning one sharing job keeps samplingCandidate refcount alive via surviving job")
 
-        // Cover RAW boundary with a newer incremental job so incAnchor becomes prunable, then prune last sharing job
         let coverSnap = CameraAssetSnapshot(content: 88, file: 1, storage: 0, format: 0,
                                             name: "DSC_COVER.ARW", size: 8, created: "1700000400000", modified: "")
         let coverJob = try syncStore!.enqueue(
@@ -1255,7 +1220,6 @@ import Darwin
         try check(syncStore!.samplingCandidate(job: probeAfterFullPrune.id, item: probeAfterFullPrune.items[0].id) == nil,
                   "Pruning last sharing job removes samplingCandidate from index")
 
-        // recover() promotion & discard sync
         let recJob = try syncStore!.enqueue(device: identity, connectionKey: "sync", assets: [hitSnapshot])
         let recOrig = try write(rawBytes, item: recJob.items[0], job: recJob, store: syncStore!)
         var recManifest = syncStore!.snapshot
@@ -1270,7 +1234,6 @@ import Darwin
         try check(syncStore!.samplingCandidate(job: probeAfterPromote.id, item: probeAfterPromote.items[0].id)?.source.id == recOrig.id,
                   "recover() promoting .prepared -> .saved updates samplingCandidate index")
 
-        // Missing .prepared file discarded by recover() must NOT remain in samplingCandidate index
         try FileManager.default.removeItem(at: syncStore!.originalURL(recOrig))
         var discManifest = syncStore!.snapshot
         let drIdx = discManifest.jobs.firstIndex { $0.id == recJob.id }!
@@ -1286,7 +1249,6 @@ import Darwin
     }
 
     private static func dualSlotSnapshotParityAndLegacyDecode() throws {
-        // Legacy manifest JSON without "slot" decodes with slot == 1 (effectiveSlot == 1) and equals explicit slot=1
         let legacyJSON = """
         {"content":10,"file":1,"storage":0,"format":0,"name":"DSC00001.ARW","size":128,"created":"1700000000000","modified":""}
         """.data(using: .utf8)!

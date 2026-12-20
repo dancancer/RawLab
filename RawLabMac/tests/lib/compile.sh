@@ -1,7 +1,4 @@
 #!/bin/bash
-# Shared compilation, SDK/target resolution, and temp-dir lifecycle helpers for Mac tests.
-# Pure definitions at source time so cross-platform contract tests can resolve source lists
-# without Xcode/xcrun.
 
 _RAWLAB_MAC_LIB_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 if [ -z "${ROOT:-}" ]; then
@@ -26,7 +23,6 @@ _rawlab_mac_validate_ident() {
     esac
 }
 
-# Usage: rawlab_mac_make_temp_dir VAR_NAME [prefix] [base_dir]
 rawlab_mac_make_temp_dir() {
     local var_name="${1:?Pass output variable name}"
     local prefix="${2:-rawlab-mac-test}"
@@ -231,7 +227,6 @@ rawlab_mac_clangxx() {
     xcrun clang++ -isysroot "$RAWLAB_MAC_SDK" -target "$RAWLAB_MAC_TARGET" "$@"
 }
 
-# Usage: rawlab_mac_compile_native <full-app|editor-model|render-engine|adjustment-native> <scratch_dir> <output_bin> [--] <extra_args...>
 rawlab_mac_compile_native() {
     local profile="${1:?Pass compile profile}"
     local scratch_dir="${2:?Pass SwiftPM scratch directory}"

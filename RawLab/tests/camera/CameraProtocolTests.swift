@@ -171,8 +171,8 @@ import Foundation
             data.append(Data(repeating: 0, count: 20))
             data.appendLE(entry.created)
             data.append(Data(repeating: 0, count: 36))
-            data.appendLE(UInt32(0)) // shot marks
-            data.appendLE(UInt32(1)) // file count
+            data.appendLE(UInt32(0))
+            data.appendLE(UInt32(1))
             let pathBytes = Array(("/DCIM/100MSDCF/" + entry.name).utf8) + [0]
             data.appendLE(entry.file)
             data.appendLE(UInt32(pathBytes.count))
@@ -180,9 +180,9 @@ import Foundation
             data.appendLE(UInt32(0))
             data.appendLE(entry.size)
             data.append(Data(repeating: 0, count: 32))
-            data.appendLE(UInt32(0)) // extra
-            data.appendLE(UInt32(0)) // video
-            data.appendLE(UInt32(0)) // audio
+            data.appendLE(UInt32(0))
+            data.appendLE(UInt32(0))
+            data.appendLE(UInt32(0))
         }
         return data
     }
@@ -208,7 +208,6 @@ import Foundation
         try check(listProbes.count == 3 && listProbes[0].cursor == 0,
                   "#552 setup: full listAssets traverses 3 pages starting from cursor 0")
 
-        // 1. Download/verify asset #240 (on page 3): must issue exactly 1 0x923c probe at created - 1
         channel.resetListProbeLog()
         let target = listed[240]
         let expectedCursor = UInt64(target.snapshot.created)! - 1
@@ -218,7 +217,6 @@ import Foundation
         try check(verifyProbes.count == 1 && verifyProbes[0].cursor == expectedCursor,
                   "#552 readOriginal verifies asset via 1 incremental 0x923c probe at created-1 (actual count=\(verifyProbes.count), cursors=\(verifyProbes.map(\.cursor)))")
 
-        // 1b. P0: Mobile RAW+JPEG pairs share previewGroupKey while distinct shots/slots/legacy do not
         let pairOwner = UUID()
         let pairRaw = CameraRemoteAsset(owner: pairOwner, snapshot: CameraAssetSnapshot(
             content: 42, file: 1, storage: 0, format: 0, name: "DSC04165.ARW", size: 44_000_000,
@@ -237,7 +235,6 @@ import Foundation
         try check(pairRaw.thumbnailCacheKey != pairSlot2.thumbnailCacheKey && pairRaw.thumbnailCacheKey != legacyObj.thumbnailCacheKey,
                   "P0: Distinct slot and legacy assets do not collide on thumbnailCacheKey")
 
-        // 1c. P1: 0x923d streams in bounded 64 KiB slices across 16 MiB chunks with throttled progress
         let multiChunkSize: UInt64 = SonyCameraSession.mobileDownloadChunkSize + 128
         let streamEntries: [(content: UInt32, file: UInt32, name: String, size: UInt64, created: UInt64)] = [
             (content: 7777, file: 1, name: "DSC07777.ARW", size: multiChunkSize, created: 1_700_000_999_000)
@@ -256,7 +253,6 @@ import Foundation
                   progressUpdates > 4 && progressUpdates <= 40,
                   "P1: 0x923d streams 16 MiB chunks with 512 KiB throttled progress (updates=\(progressUpdates), chunks=\(streamChannel.downloadLengths))")
 
-        // 1d. P1: 16 MiB -> 4 MiB fallback triggers only on parameter rejection (0x201d), NOT on 0x2009/0x2004
         let fallbackTestSize = Int(SonyCameraSession.fallbackMobileDownloadChunkSize) + 4096
         let fallbackEntries: [(content: UInt32, file: UInt32, name: String, size: UInt64, created: UInt64)] = [
             (content: 7781, file: 1, name: "DSC07781.ARW", size: UInt64(fallbackTestSize), created: 1_700_001_001_000),
@@ -275,7 +271,6 @@ import Foundation
                   rejectChannel.downloadLengths == [fallbackTestSize, fallbackChunk, 4096, fallbackChunk, 4096],
                   "P1: 0x923d falls back to 4 MiB on 0x201d and persists 4 MiB after retry succeeds (lengths=\(rejectChannel.downloadLengths))")
 
-        // 1e. P1: 0x2009 InvalidObjectHandle does NOT trigger 4 MiB retry or downgrade subsequent assets
         let noFallbackChannel = MockMobileCameraChannel(entries: fallbackEntries, deviceInfo: mobileDeviceInfo())
         noFallbackChannel.downloadResponseOverride = { content, _ in content == 7781 ? 0x2009 : nil }
         let noFallbackSession = try SonyCameraSession(client: CameraPTPClient(command: noFallbackChannel, event: nil), purpose: .importing)
@@ -290,7 +285,6 @@ import Foundation
         try check(got2009 && secondDigest.count == 64 && noFallbackChannel.downloadLengths == [fallbackTestSize, fallbackTestSize],
                   "P1: 0x2009 skips 4 MiB retry and preserves 16 MiB chunk size (lengths=\(noFallbackChannel.downloadLengths))")
 
-        // 2. Removed/mutated asset on card with >100 newer assets after it: stops early in 1 probe (page.cursor > targetCreated)
         let missingTarget = listed[120]
         let missingExpectedCursor = UInt64(missingTarget.snapshot.created)! - 1
         channel.listedEntries.removeAll { $0.content == missingTarget.snapshot.content }
@@ -305,7 +299,6 @@ import Foundation
         try check(threwRemoved && removedProbes.count == 1 && removedProbes[0].cursor == missingExpectedCursor && !channel.closed,
                   "#552 missing asset stops early in 1 incremental probe with transientTransfer and keeps session open")
 
-        // 3. Edge case: created == 0 must not underflow UInt64
         let zeroEntry: (content: UInt32, file: UInt32, name: String, size: UInt64, created: UInt64) = (
             content: 9999, file: 1, name: "DSC09999.ARW", size: 1024, created: 0
         )
@@ -318,7 +311,6 @@ import Foundation
         try check(zeroProbes.count == 1 && zeroProbes[0].cursor == 0,
                   "#552 created == 0 seeks safely with cursor 0 without UInt64 underflow")
 
-        // 4. DeviceBusy (0x2019) on 0x923c keeps channel open and propagates CameraProtocolError.response
         zeroChannel.overrideListStatusCode = 0x2019
         var gotBusy = false
         do {
@@ -335,7 +327,6 @@ import Foundation
         try check(quarter?.x == 160 && quarter?.y == 120 && quarter?.packed == ((160 << 16) | 120),
                   "Quarter tap maps to (160, 120) on 640x480 Sony grid")
 
-        // 640x480 image AspectFit inside 640x640 container -> letterbox top 80..560
         try check(CameraWire.focusPoint(tapX: 320, tapY: 40, containerWidth: 640, containerHeight: 640, imageWidth: 640, imageHeight: 480) == nil,
                   "Tap in top letterbox bar is ignored")
         try check(CameraWire.focusPoint(tapX: 320, tapY: 600, containerWidth: 640, containerHeight: 640, imageWidth: 640, imageHeight: 480) == nil,
@@ -345,7 +336,6 @@ import Foundation
         try check(topLeft?.x == 0 && topLeft?.y == 0 && bottomRight?.x == 639 && bottomRight?.y == 479,
                   "Fitted rect corners map and clamp to 0..639 x 0..479")
 
-        // Pillarbox 640x480 in 800x480 -> fitted left 80..720
         try check(CameraWire.focusPoint(tapX: 40, tapY: 240, containerWidth: 800, containerHeight: 480, imageWidth: 640, imageHeight: 480) == nil &&
                   CameraWire.focusPoint(tapX: 760, tapY: 240, containerWidth: 800, containerHeight: 480, imageWidth: 640, imageHeight: 480) == nil &&
                   CameraWire.focusPoint(tapX: 0, tapY: 0, containerWidth: 0, containerHeight: 480, imageWidth: 640, imageHeight: 480) == nil,
@@ -401,7 +391,7 @@ import Foundation
         }
 
         let v68 = synthMeta(version: 0x68)
-        let slicedV68 = (Data([0xaa, 0xbb]) + v68).dropFirst(2) // non-zero startIndex slice
+        let slicedV68 = (Data([0xaa, 0xbb]) + v68).dropFirst(2)
         let parsed68 = CameraWire.liveViewFrames(slicedV68)
         try check(parsed68 == [
             CameraLiveViewFrame(kind: .focus, cx: 0.1, cy: 0.4, width: 0.06, height: 0.08, focused: true),
@@ -435,7 +425,6 @@ import Foundation
     }
 
     static func testSonySessionTouchFocusAndFocusArea() throws {
-        // 1. Primary 0xD2E4 + real a7C II S1 (0xD2C1) confirmation when 0xD284 == 1
         let touchChannel = MockFocusCameraChannel(
             controls: [0xd2c1, 0xd2c2, 0xd2e4, 0xd2e5, 0xd2dc],
             props: [
@@ -464,7 +453,6 @@ import Foundation
                   touchResult.focusLocked,
                   "0xD2E4 triggers S1 half-press confirmation and latches focusLocked=true even after S1 release resets 0xD213=1")
 
-        // 1b. Low-contrast AF failure (0xD213 == 3) releases S1 cleanly and reports focusLocked=false
         let lowContrastChannel = MockFocusCameraChannel(
             controls: [0xd2c1, 0xd2c2, 0xd2e4, 0xd2e5],
             props: [
@@ -488,7 +476,6 @@ import Foundation
                   !lowContrastResult.focusLocked,
                   "Low-contrast 0xD213=3 releases 0xD2C1 and reports focusLocked=false")
 
-        // 1c. Aligned 0x2019 rejection on follow-up 0xD2C1 does not fail an accepted 0xD2E4 tap
         let s1RejectedChannel = MockFocusCameraChannel(
             controls: [0xd2c1, 0xd2c2, 0xd2e4],
             props: [
@@ -505,7 +492,6 @@ import Foundation
         try check(!s1RejectedResult.focusLocked && !s1RejectedChannel.closed && !s1RejectedSession.stopped,
                   "Non-fatal 0xD2C1 rejection leaves session open and degrades focusLocked cleanly")
 
-        // 2. Cancel active touch first when 0xD284 == 0 and 0xD285 == 1, then retry 0xD2E4
         let cancelFirstChannel = MockFocusCameraChannel(
             controls: [0xd2c1, 0xd2c2, 0xd2e4, 0xd2e5],
             props: [
@@ -526,7 +512,6 @@ import Foundation
                   cancelFirstChannel.recorded9207.map(\.1) == [2, 1, UInt32((320 << 16) | 240), 2, 1],
                   "Tap cancels active touch (0xD2E5 2->1) and re-evaluates 0xD284 before 0xD2E4 and S1")
 
-        // 3. Fallback 0xD2DC when Spot M (0x0102)
         let spotChannel = MockFocusCameraChannel(
             controls: [0xd2c1, 0xd2c2, 0xd2dc],
             props: [
@@ -540,7 +525,6 @@ import Foundation
                   spotChannel.recorded9207.map(\.1) == [UInt32((400 << 16) | 100), 2, 1],
                   "0xD2DC fallback moves AF area in Spot M and triggers S1")
 
-        // 4. Fixed area rejection (0 writes)
         for fixed: Int64 in [0x0001, 0x0003, 0x0201, 0x0203] {
             let fixedChannel = MockFocusCameraChannel(
                 controls: [0xd2c1, 0xd2c2, 0xd2dc],
@@ -554,7 +538,6 @@ import Foundation
                       "Fixed focus area \(String(format: "0x%04X", fixed)) rejects with 0 writes")
         }
 
-        // 5. Manual focus (0x500A == 1) and unsupported controls reject with 0 writes
         let mfChannel = MockFocusCameraChannel(
             controls: [0xd2c1, 0xd2c2, 0xd2dc],
             props: [(0x500a, 4, true, 1, 1, [1, 2]), (0xd22c, 4, true, 1, 0x0102, [0x0102])]
@@ -572,7 +555,6 @@ import Foundation
         catch CameraProtocolError.focusUnavailable(.unsupported) { gotUnsupported = true }
         try check(gotUnsupported && unsupportedChannel.recorded9207.isEmpty, "Unsupported controls reject with 0 writes")
 
-        // 6. Import purpose never writes focus or 0xD22C
         let importChannel = MockFocusCameraChannel(
             controls: [0xd2c1, 0xd2c2, 0xd2e4, 0xd2dc],
             props: [(0xd284, 2, false, 1, 1, []), (0xd22c, 4, true, 1, 0x0001, [0x0001, 0x0102])]
@@ -582,7 +564,6 @@ import Foundation
         try rejects("Import purpose forbids 0xD22C parameter write") { _ = try importSession.setParameter(0xd22c, value: 0x0102) }
         try check(importChannel.recorded9207.isEmpty && importChannel.recorded9205.isEmpty, "Import purpose executes 0 writes")
 
-        // 7. Aligned PTP rejection keeps channel open; cancelTouchFocus releases on press failure
         touchChannel.next9207Status = 0x2019
         var gotRejected = false
         do { _ = try touchSession.setFocusPoint(x: 100, y: 100) }
@@ -604,7 +585,6 @@ import Foundation
                   cancelErrChannel.recorded9207.map(\.1) == [2, 1],
                   "Failed cancelTouchFocus press still sends 0xD2E5 release=1 and keeps session open")
 
-        // 8. 0xD22C Focus Area setParameter write & confirmation; 0xD213 focus lock indication
         let updated = try spotSession.setParameter(0xd22c, value: 0x0002)
         try check(updated.confirmed && updated.values[0xd22c]?.number == 0x0002 &&
                   spotChannel.recorded9205.count == 1 &&
@@ -626,7 +606,6 @@ import Foundation
                       "0xD213=\(rawVal.map(String.init) ?? "nil") reports focusLocked=\(locked) focusFailed=\(failed)")
         }
 
-        // 8b. Overlay normalization & tap reticle consistency (a7C II 3:2 projection)
         let trackingFrame = CameraLiveViewFrame(kind: .tracking, cx: 0.5, cy: 0.5, width: 0.10, height: 0.127, focused: false)
         let normalizedTracking = CameraWire.focusOverlayBox(frame: trackingFrame, left: 0, top: 0, fittedWidth: 430, fittedHeight: 286)
         let ratio = CameraWire.normalizedFocusSquareRatio(frame: trackingFrame, imageWidth: 430, imageHeight: 286)
@@ -646,7 +625,6 @@ import Foundation
                   CameraWire.normalizedFocusSquareRatio(frame: zoneFrame, imageWidth: 430, imageHeight: 286) == nil,
                   "Face and wide Zone frames preserve their true rectangular dimensions")
 
-        // 9. properties() retries transient 0x2019 DeviceBusy up to 3 attempts without closing channel
         touchChannel.queued9209Statuses = [0x2019, 0x2019]
         let recoveredProps = try touchSession.properties()
         try check(!recoveredProps.isEmpty && !touchChannel.closed && touchChannel.queued9209Statuses.isEmpty,
@@ -661,7 +639,6 @@ import Foundation
     }
 
     static func testShutterAutofocusWaitToleratesDeviceBusy() throws {
-        // 1. Prolonged 0x2019 during S1 AF wait (past properties()'s 3-attempt retry) recovers and sends S2.
         let channel = MockFocusCameraChannel(
             controls: [0xd2c1, 0xd2c2],
             props: [
@@ -688,7 +665,6 @@ import Foundation
                   channel.recorded9207.map(\.1) == [2, 2, 1, 1],
                   "waitForShutterAutofocus tolerates 0x2019 past properties() retry and completes S2 capture")
 
-        // 2. Continuous 0x2019 past the AF wait deadline still proceeds to S2 instead of throwing captureUnknown.
         busyCount = 20
         try session.capture(cardConfirmed: false) { beforeSendCalls += 1 }
         try check(beforeSendCalls == 2 && !channel.closed &&
@@ -698,7 +674,6 @@ import Foundation
     }
 
     static func testDualSlot0x923bAndForwardCompatible0x9202() throws {
-        // 1. Forward-compatible 0x9202 descriptor v0x190 (a7M5) with trailing bytes
         var dev = Data()
         dev.appendLE(UInt16(100)); dev.appendLE(UInt32(17)); dev.appendLE(UInt16(100))
         dev.append(0); dev.appendLE(UInt16(0))
@@ -711,7 +686,7 @@ import Foundation
         ext190.appendLE(UInt16(0x190))
         ext190.appendLE(UInt32(1)); ext190.appendLE(UInt16(0x5013))
         ext190.appendLE(UInt32(0))
-        ext190.appendLE(UInt16(0x1234)) // trailing future descriptor bytes
+        ext190.appendLE(UInt16(0x1234))
 
         final class DualSlotChannel: CameraByteChannel {
             let dev: Data
@@ -771,7 +746,6 @@ import Foundation
             func close() { closed = true }
         }
 
-        // Large 0x923b payload (> 1024 bytes, within 256 KiB) with count = 0 on slot 1, slot 2 has 1 photo
         var largeEmptyDates = Data(); largeEmptyDates.appendLE(UInt32(0)); largeEmptyDates.append(Data(repeating: 0, count: 2048))
         let arwBytes = Data([0x49, 0x49, 0x2a, 0x00, 1, 2, 3, 4])
         let slot2Page = mobilePagePayload([(content: 10, file: 7, name: "DSC00007.ARW", size: UInt64(arwBytes.count), created: 2_000)])
@@ -902,7 +876,6 @@ final class MockFocusCameraChannel: CameraByteChannel {
 
 extension CameraProtocolTests {
     static func testSequentialPTPIPInitializationAndNetworkErrors() throws {
-        // 1. Sequential handshake: openEvent is called strictly after Init_Command_Request/Ack.
         var ackPayload = Data()
         let expectedConnectionNumber: UInt32 = 0x11223344
         ackPayload.appendLE(expectedConnectionNumber)
@@ -964,7 +937,6 @@ extension CameraProtocolTests {
         try check(client.isClosed && command.closed && event.isClosed,
                   "Closing CameraPTPClient closes both command and lazily opened event channel")
 
-        // 2. Command init rejection never calls openEvent.
         let rejectedCommand = ScriptedCameraChannel(CameraWire.packet(5, Data()))
         var rejectedOpenCalls = 0
         let rejectedClient = CameraPTPClient(command: rejectedCommand, event: nil)
@@ -976,7 +948,6 @@ extension CameraProtocolTests {
         }
         try check(rejectedOpenCalls == 0, "openEvent is skipped when Init_Command_Ack is rejected")
 
-        // 3. Closing client during openEvent closes the newly opened event channel.
         let cancelCommand = ScriptedCameraChannel(CameraWire.packet(2, ackPayload))
         let cancelEvent = SynchronizedEventChannel(CameraWire.packet(4, Data()))
         let cancelClient = CameraPTPClient(command: cancelCommand, event: nil)
@@ -992,13 +963,11 @@ extension CameraProtocolTests {
         try check(gotCancelled && cancelEvent.isClosed && cancelCommand.closed,
                   "Cancelling client while opening event channel closes newly opened channel")
 
-        // 4. CameraTCPChannel.localIPv4 rejects scoped IPv4 addresses and non-private hosts.
         try check(CameraTCPChannel.localIPv4("192.168.122.1")
                   && !CameraTCPChannel.localIPv4("192.168.122.1%en0")
                   && !CameraTCPChannel.localIPv4("8.8.8.8"),
                   "CameraTCPChannel.localIPv4 accepts pure private IPv4 and rejects %en0 scope suffix or public IP")
 
-        // 5. Distinct non-empty descriptions for localNetworkDenied and connectionRefused.
         let timeoutDesc = CameraProtocolError.timeout.errorDescription ?? ""
         let localDeniedDesc = CameraProtocolError.localNetworkDenied.errorDescription ?? ""
         let refusedDesc = CameraProtocolError.connectionRefused.errorDescription ?? ""
@@ -1369,7 +1338,6 @@ extension CameraProtocolTests {
         let probe = CameraSSHHostProbe(host: "192.168.122.1", port: 22, fingerprint: validFP, keyType: "ecdsa-sha2-nistp256")
         let emptyStore = TestAuthStore()
 
-        // 1. Direct success skips SSH probe.
         var probeCalls = 0
         let directRes = resolveCameraAccessAuth(
             host: "192.168.122.1",
@@ -1384,7 +1352,6 @@ extension CameraProtocolTests {
             throw CameraProtocolError.invalid("Expected directSuccess without probing SSH")
         }
 
-        // 2. Direct refuses + SSH probes -> promptAuth (no saved creds).
         let promptRes = resolveCameraAccessAuth(
             host: "192.168.122.1",
             cameraID: "SSID:FAKE-SSH",
@@ -1399,7 +1366,6 @@ extension CameraProtocolTests {
             throw CameraProtocolError.invalid("Expected unauthenticated SSH prompt")
         }
 
-        // 3. Direct times out + SSH probe fails -> preserves .timeout instead of connectionRefused.
         let timeoutRes = resolveCameraAccessAuth(
             host: "192.168.122.1",
             cameraID: "SSID:FAKE-SSH",
@@ -1413,7 +1379,6 @@ extension CameraProtocolTests {
             throw CameraProtocolError.invalid("Expected direct .timeout error to be preserved when SSH probe fails")
         }
 
-        // 4. Local network denied does not fall back to SSH probe.
         var localDeniedProbes = 0
         let deniedRes = resolveCameraAccessAuth(
             host: "192.168.122.1",
@@ -1428,7 +1393,6 @@ extension CameraProtocolTests {
             throw CameraProtocolError.invalid("Expected .localNetworkDenied to stop before probing SSH")
         }
 
-        // 5. Saved credentials + matching fingerprint -> .sshConnected.
         let savedStore = TestAuthStore()
         _ = savedStore.save(cameraID: "SSID:FAKE-SSH", record: CameraAccessAuthRecord(user: "camuser", password: "campass", fingerprint: validFP))
         let tunnel = DummyTunnel(probe: probe)
@@ -1448,7 +1412,6 @@ extension CameraProtocolTests {
             throw CameraProtocolError.invalid("Expected auto SSH connection for matching saved credentials")
         }
 
-        // 6. Saved credentials + changed fingerprint -> promptAuth(fingerprintChanged: true) with 0 connect attempts.
         let rotatedProbe = CameraSSHHostProbe(host: "192.168.122.1", port: 22, fingerprint: otherFP, keyType: "ecdsa-sha2-nistp256")
         var connectCallsOnMismatch = 0
         let mismatchRes = resolveCameraAccessAuth(
@@ -1465,7 +1428,6 @@ extension CameraProtocolTests {
             throw CameraProtocolError.invalid("Expected fingerprintChanged prompt with zero SSH login attempts")
         }
 
-        // 7. Saved credentials rejected -> promptAuth with initialUser & sshAuthenticationFailed.
         let badPassRes = resolveCameraAccessAuth(
             host: "192.168.122.1",
             cameraID: "SSID:FAKE-SSH",
@@ -1547,7 +1509,7 @@ extension CameraProtocolTests {
                     return
                 }
                 guard type == 6 else { return }
-                _ = try r.u32() // phase
+                _ = try r.u32()
                 let op = try r.u16()
                 let tid = try r.u32()
                 var params: [UInt32] = []
@@ -1671,7 +1633,6 @@ extension CameraProtocolTests {
             "SonyPtpipSessionDriver completes keepAlive, preview (with ProbeResponse), download, and finish"
         )
 
-        // Protocol error paths: PTP 0x2005 error, invalid 0-byte download, and disconnected handshake.
         let errEvt = MockPtpipEvtChannel()
         let errCmd = MockPtpipCmdChannel(sampleJpeg: sampleJpeg, deviceInfo: device, remoteDescriptor: ext)
         errCmd.forcedResponses[0x923e] = 0x2005
@@ -1733,10 +1694,10 @@ final class MockMobileCameraChannel: CameraByteChannel {
 
     func write(_ data: Data) throws {
         var reader = CameraDataReader(data)
-        _ = try reader.u32() // packet length
+        _ = try reader.u32()
         let type = try reader.u32()
         guard type == 6 else { return }
-        _ = try reader.u32() // phase
+        _ = try reader.u32()
         let op = try reader.u16()
         let tid = try reader.u32()
         var params: [UInt32] = []

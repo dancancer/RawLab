@@ -42,7 +42,6 @@ struct PhotoZoomTests {
         precondition(abs(detail.visibleRect.minX - 0.2) < 0.0001 && abs(detail.visibleRect.width - 0.2) < 0.0001)
         precondition(detail.overscanRect.minX < detail.visibleRect.minX && detail.overscanRect.maxX > detail.visibleRect.maxX)
         precondition(detail.overscanRect.minX >= 0 && detail.overscanRect.maxX <= 1)
-        // 白平衡吸管按屏幕显示长边取样：适配时 400pt@3x 显示 1200 像素，1:1 时等于原图长边。
         precondition(PhotoZoomGeometry.displayedLongEdge(shown: CGSize(width: 400, height: 800.0 / 3), displayScale: 3) == 1200)
         precondition(PhotoZoomGeometry.displayedLongEdge(shown: raw6k.imageSize, displayScale: 3) == 6000)
         precondition(PhotoZoomGeometry.displayedLongEdge(shown: CGSize(width: 1e6, height: 1), displayScale: 3) == 65535)

@@ -114,7 +114,6 @@ private struct TestFailure: Error, CustomStringConvertible {
         window.contentView = host
         window.makeKeyAndOrderFront(nil)
         defer { window.orderOut(nil) }
-        // 挂载后加载目录，同时验证异步目录更新会传到列表。
         for root in library.roots {
             root.toggle()
             try await waitForFolder(root)
@@ -156,14 +155,12 @@ private struct TestFailure: Error, CustomStringConvertible {
             let offset = (scroll.documentView!.frame.height - scroll.contentView.bounds.height) * fraction
             scroll.contentView.scroll(to: NSPoint(x: 0, y: offset))
             scroll.reflectScrolledClipView(scroll.contentView)
-            // 慢速运行时先等布局稳定，再记录选中前的位置；不放宽选中后的断言。
             try await waitForScrollLayout(scroll)
             let before = scroll.contentView.bounds.origin.y
             let height = scroll.documentView!.frame.height
             let scrollPosition = before / (height - scroll.contentView.bounds.height)
             let previous = selection.url
             var clickedPoint = NSPoint.zero
-            // 避开行间空隙；仍通过真实按钮事件选中照片，不直接赋值选择状态。
             for y in stride(from: 250.0, through: 350.0, by: 20) {
                 clickedPoint = scroll.convert(NSPoint(x: 60, y: y), to: nil)
                 click(clickedPoint, in: window)

@@ -170,7 +170,6 @@ import ImageIO
                 require(pair.pointee.sdr.data == nil && pair.pointee.sdr.size_bytes == 0,
                         "camera RAW preview pair exposed an eagerly allocated SDR buffer")
             }
-            // Materializing SDR on a cached lazy preview updates byteCount, liveAllocations, and cache LRU eviction.
             let cacheBytesBeforeMaterialize = cache.bytes
             let liveBeforeMaterialize = HDRImage.liveAllocations.bytes
             _ = try cameraPreview.ensureSDRBuffer()
@@ -208,7 +207,6 @@ import ImageIO
             require(cameraLazy.byteCount == cameraLazyHdrBytes * 2 &&
                     HDRImage.liveAllocations.bytes == liveBeforeLazyPres + cameraLazyHdrBytes,
                     "concurrent ensureSDRBuffer double-counted SDR bytes")
-            // LRU eviction after materializing one entry within a two-entry budget.
             let budgetCache = HDRSourceCache(limit: cameraHdrBytes * 2 + 1024)
             let p1 = try budgetCache.preview(camera, info: cameraInfo, longEdge: 32)
             let p2 = try budgetCache.preview(camera, info: cameraInfo, longEdge: 30)
@@ -273,7 +271,6 @@ import ImageIO
             require(maxAbsHDRDiff(cameraV4On, cameraFinal) > 1e-4,
                     "Camera RAW HDR v4 FINAL must differ from v3 FINAL")
 
-            // Real-core RFB1 wire verification for HDR camera_development v4+off and atomic v4+off -> v3 patch
             let rfbChannel = RFB1SessionChannelState()
             let camDev = HDRCameraDevelopmentSettings()
             let snapV4Off = try RFB1Snapshot.hdr(HDRSettings(), inputType: "raw", camera: camDev,

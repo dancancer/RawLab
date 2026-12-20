@@ -8,7 +8,6 @@ private func check(_ value: Bool, _ message: String) throws {
     print("PASS: \(message)")
 }
 
-// RenderError.processing 对 Force GPU UNSUPPORTED 的固定文案（RenderError.swift）。
 private let forceGpuUnsupportedMessage = "当前照片、外观或处理方式不支持强制 GPU，可切换为自动（Auto）回退。"
 
 private func pixels(_ frame: RenderedImage) -> Data {
@@ -115,7 +114,6 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
                 var state = Adjustments(); state.applyMasterRecipe(recipe)
                 state.resolveWhiteBalance(camera); state.strength = strength
                 if recipe.id == MasterRecipe.allRecipes[0].id { state.clarity = 12; state.dehaze = -6 }
-                // 单独检查调整贡献；去掉 LUT 本身当然会改变外观。
                 let expected = try engine.render(input, settings: state, lut: nil, edge: 128)!
                 if recipe.id == MasterRecipe.allRecipes[0].id && strength == 0.5 {
                     let automatic = try RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO)
@@ -159,8 +157,6 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
             return
         }
         let metal = try RenderEngine(gpuMode: SONY2FUJI_GPU_FORCE)
-        // 基本影调（shadows/highlights/contrast/black/white/vibrance）与 atmosphere（清晰度、去朦胧）
-        // 在 Metal 上走 GPU；不支持的陡峭曲线回退 CPU。
         let automatic = try RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-recipe-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -256,7 +252,6 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
             let combinedActual = try combinedColdEngine.render(input, settings: combined, lut: combinedLUT, edge: 128)!
             try check(pixels(combinedActual) == pixels(combinedReference),
                       "\(input.lastPathComponent): recipe WB primer preserves the current HSL controls")
-            // 配方 v4 的基本影调/曲线/分级（目录内 atmosphere 均为 0）在 Metal 上直接执行，验证 Auto 与 Force Metal parity。
             let combinedAuto = try automatic.render(input, settings: combined, lut: combinedLUT, edge: 128)!
             let combinedAutoDiff = zip(pixels(combinedAuto), pixels(combinedReference)).map { abs(Int($0.0) - Int($0.1)) }.max() ?? 0
             try check(pixels(combinedAuto).count == pixels(combinedReference).count && combinedAutoDiff <= 2 &&
@@ -302,7 +297,6 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
                         recipeOutputs.insert(pixels(actual))
                         try check(pixels(actual) != pixels(reference), "\(label): recipe has a visible non-neutral result")
                     }
-                    // 14 配方均为 v4 且曲线满足 GPU 准入条件，因此 Auto 与 Force 都走 Metal GPU 路径。
                     let fallback = try automatic.render(input, settings: saved, lut: lut, edge: 128)!
                     let fallbackPixels = pixels(fallback), expectedPixels = pixels(actual)
                     let fallbackDifference = zip(fallbackPixels, expectedPixels).map { abs(Int($0.0) - Int($0.1)) }.max() ?? 0
@@ -315,7 +309,6 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
                     try check(a.count == b.count && maxDifference <= 2 && metal.lastBackend == SONY2FUJI_BACKEND_METAL,
                               "\(label) \(Int(strength * 100))%: forced Metal parity max \(maxDifference) DN")
                     if strength == 0 {
-                        // 保留对 14 个兼容旧版记录的 legacy .cube 3D-LUT 在 Metal 管线上的 forced-Metal parity 验证。
                         let neutralSettings = Adjustments()
                         let neutralReference = try cpu.render(input, settings: neutralSettings, lut: legacyLut, edge: 128)!
                         let neutralForced = try metal.render(input, settings: neutralSettings, lut: legacyLut, edge: 128)!

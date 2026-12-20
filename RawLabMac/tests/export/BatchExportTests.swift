@@ -133,7 +133,6 @@ private func perTargetSnapshots(root: URL, inputs: [URL], output: URL) throws {
 }
 
 private func lookDeduplication(root: URL, inputs: [URL]) throws {
-    // C-03/B1：任务内一份内容寻址副本；跨任务由 jobID 前缀隔离，释放旧任务不得误删在用副本。
     let journal = MacBatchJournal(directory: root.appendingPathComponent("look-dedupe"))
     let original = root.appendingPathComponent("shared-look.cube")
     let lookBytes = Data("LUT 3 1 2\n0 0 0\n1 1 1\n".utf8)
@@ -149,7 +148,6 @@ private func lookDeduplication(root: URL, inputs: [URL]) throws {
     let cubes = { try FileManager.default.contentsOfDirectory(at: journal.directory, includingPropertiesForKeys: nil)
         .filter { $0.pathExtension == "cube" } }
     try check(cubes().count == 1, "one look file per task directory")
-    // B1 回归：任务 A 仍 attach 时冻结同 look 的任务 B；A 释放（releaseResources(prior)）后 B 必须仍读得到。
     var taskB = MacBatchExportJob(source: inputs[0], settings: Adjustments(), look: nil, lookName: "Shared")
     taskB.version = 3; taskB.settingsMode = .perTargetFrozen
     taskB.items = [try MacBatchExportItem(url: inputs[1])]
@@ -237,7 +235,6 @@ private func journalIsolation(root: URL, inputs: [URL], output: URL) throws {
               "discard preserves damaged job.json bytes on disk while clearing active journal state")
     try check(corruptJournal.consumeQuarantinedError() != nil, "discard records quarantined error for caller consumption")
 
-    // Unconsumed quarantinedError must be cleared on entry to the next read/save/discard rather than leaking.
     let unconsumedBytes = Data("{unconsumed-quarantine".utf8)
     try unconsumedBytes.write(to: corruptURL)
     try corruptJournal.discard(replacementJob)
@@ -249,7 +246,6 @@ private func journalIsolation(root: URL, inputs: [URL], output: URL) throws {
     try check(corruptJournal.consumeQuarantinedError() == nil,
               "next healthy save clears any unconsumed quarantinedError")
 
-    // Runner checkpoint saves forward mid-session quarantine error once without leaving stale state.
     let runnerCorruptBytes = Data("{corrupt-before-runner".utf8)
     try runnerCorruptBytes.write(to: corruptURL)
     var runnerJob = recoveredJob
@@ -262,7 +258,6 @@ private func journalIsolation(root: URL, inputs: [URL], output: URL) throws {
               (try Data(contentsOf: corruptJournal.lastQuarantinedURL!)) == runnerCorruptBytes,
               "runner forwards quarantine notice once across checkpoint saves and leaves no residual error")
 
-    // Semantic validation coverage: uniform longEdge, scalars, photoEffects, denoise, and unknown masterRecipeID.
     let baseUniformObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(recoveredJob)) as! [String: Any]
     let baseSettingsObject = baseUniformObject["settings"] as! [String: Any]
     let semanticCases: [(String, (inout [String: Any], inout [String: Any]) -> Void)] = [
@@ -298,7 +293,6 @@ private func journalIsolation(root: URL, inputs: [URL], output: URL) throws {
         jobObj["settings"] = settingsObj
         let badData = try JSONSerialization.data(withJSONObject: jobObj)
         if label == "out-of-range photoEffects" || label == "out-of-range chromaNoiseReduction" || label == "out-of-range waveletNoiseReduction" {
-            // PhotoEffectsSettings.init(from:) and Adjustments.init(from:) chromaNoiseReduction enforce fail-closed decoding.
             var decodeRejected = false
             do { _ = try JSONDecoder().decode(MacBatchExportJob.self, from: badData) }
             catch is DecodingError { decodeRejected = true }
@@ -318,7 +312,6 @@ private func journalIsolation(root: URL, inputs: [URL], output: URL) throws {
                   "\(label): uniform job load preserves archived bytes")
     }
 
-    // Also verify semanticJournal.save / Adjustments.validateResetValues() rejects invalid in-memory photoEffects.
     var nanEffectsSettings = Adjustments()
     nanEffectsSettings.photoEffects = PhotoEffectsSettings(vignetteAmount: .nan)
     var nanUniformJob = MacBatchExportJob(source: inputs[0], settings: nanEffectsSettings, look: nil, lookName: "NaN")
@@ -329,7 +322,6 @@ private func journalIsolation(root: URL, inputs: [URL], output: URL) throws {
     do { try semanticJournal.save(nanUniformJob) } catch { nanUniformSaveRejected = true }
     try check(nanUniformSaveRejected, "non-finite photoEffects: uniform job save rejects invalid photoEffects")
 
-    // Per-target frozen settings also enforce Adjustments.validateResetValues() (scalars, effects, denoise, unknown recipe).
     let dummyLook = isolationRoot.appendingPathComponent("dummy.cube")
     try Data("LUT_3D_SIZE 2\n".utf8).write(to: dummyLook)
     let dummyChecksum = try MacBatchFrozenSettings.checksum(dummyLook)
@@ -445,14 +437,12 @@ private func journalWriteAmplification(root: URL, inputs: [URL], output: URL) th
         return value
     }
 
-    // 稳态写入：每任务至多首写整读一次，之后靠本进程 (size,mtime) 指纹跳过重读（撤跳过逻辑必红）。
     try journal.save(job("A"))
     try journal.save(job("B"))
     try journal.save(job("C"))
     try check(journal.diskReloads == 1, "steady-state saves reload the journal once, not once per write")
     try check(try journal.load()?.lookName == "C", "skipped re-reads still persist the newest job")
 
-    // 外部改动检测：未来版本文件必须被重读并 fail-closed，而不是被静默覆盖（去掉重读必红）。
     var futureObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(job("D"))) as! [String: Any]
     futureObject["version"] = 999
     let futureBytes = try JSONSerialization.data(withJSONObject: futureObject)
@@ -462,13 +452,11 @@ private func journalWriteAmplification(root: URL, inputs: [URL], output: URL) th
     try check(rejected && (try Data(contentsOf: url)) == futureBytes && journal.diskReloads == 2,
               "an externally replaced future-version journal triggers exactly one reload and fails closed")
 
-    // 外部损坏（截断写入被杀留下的旧坏文件）：下一次 save 重读并隔离，然后正常写出。
     try Data("{corrupt-amplify".utf8).write(to: url)
     try journal.save(job("F"))
     try check(journal.lastQuarantinedURL != nil && journal.diskReloads == 3 && (try journal.load()?.lookName) == "F",
               "an externally corrupted journal is quarantined on the next save instead of being skipped")
 
-    // 回归：写入中途被杀留下完整旧文件与游离 tmp → 启动 load 仍恢复 running→waiting 且不误判损坏。
     var crashed = try job("G")
     crashed.started = true
     crashed.items[0].status = .running
@@ -785,7 +773,6 @@ private func journalWriteAmplification(root: URL, inputs: [URL], output: URL) th
                       "BatchJournalVersionKey.\(key.rawValue) maxSupportedVersion (\(key.maxSupportedVersion)) matches model (\(expectedMax(key)))")
         }
 
-        // Every version key above its manifest limit must fail-closed without quarantining job.json.
         let encoded = try JSONEncoder().encode(sampleJob)
         for key in BatchJournalVersionKey.allCases {
             var obj = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
@@ -856,7 +843,6 @@ private func journalWriteAmplification(root: URL, inputs: [URL], output: URL) th
                   !FileManager.default.fileExists(atPath: v9URL.path),
                   "corrupted v9/v10 HDR job is quarantined rather than misclassified as future journal")
 
-        // TIFF compression & wide-gamut color_space round-trip + mismatch check
         var tiffJob = MacBatchExportJob(source: sampleInput, settings: Adjustments(), look: nil, lookName: "TiffWide")
         tiffJob.outputDirectory = sampleJob.outputDirectory
         tiffJob.outputFormat = .tiff
@@ -904,7 +890,6 @@ private func journalWriteAmplification(root: URL, inputs: [URL], output: URL) th
         try check(BatchPipelineBudget.recommendedMacPoolSize(
             eligibleCount: 8, coreStage1Concurrency: 4, maxPixelCount: UInt64.max / 2, physicalMemoryBytes: 36 * gb) == 1,
                   "overflowing pixel count falls back conservatively to pool size 1")
-        // 16 GB Mac (budget = 8 GiB * 0.65 = 5.2 GiB)
         try check(BatchPipelineBudget.recommendedMacPoolSize(
             eligibleCount: 8, coreStage1Concurrency: 4, maxPixelCount: 24_000_000, physicalMemoryBytes: 16 * gb) == 2,
                   "16 GB Mac with 24 MP fits 2 concurrent engines")
@@ -917,7 +902,6 @@ private func journalWriteAmplification(root: URL, inputs: [URL], output: URL) th
         try check(BatchPipelineBudget.recommendedMacPoolSize(
             eligibleCount: 8, coreStage1Concurrency: 4, maxPixelCount: 101_760_000, physicalMemoryBytes: 16 * gb) == 1,
                   "16 GB Mac with 102 MP serializes to 1 engine")
-        // 36 GB Mac (budget = 18 GiB * 0.65 = 11.7 GiB)
         try check(BatchPipelineBudget.recommendedMacPoolSize(
             eligibleCount: 8, coreStage1Concurrency: 4, maxPixelCount: 24_000_000, physicalMemoryBytes: 36 * gb) == 3,
                   "36 GB Mac with 24 MP fits full 3-engine pool")

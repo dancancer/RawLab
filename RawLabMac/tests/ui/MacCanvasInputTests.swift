@@ -16,8 +16,6 @@ import SwiftUI
         let window = NSWindow(contentRect: NSRect(x: -1000, y: -1000, width: 400, height: 240), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = input; window.orderFront(nil)
         defer { window.contentView = nil; window.close() }
-        // Seed the owner callback exactly as an in-progress native pan does.
-        // Real recognizer delivery is separately verified through the visible App/CUA fixture.
         input.owner?.onPan(CGSize(width: 50, height: 0))
         MacCanvasInput.dismantleNSView(input, coordinator: ())
         guard origin == nil && ended > 0 else { print("FAIL: native teardown ends the photo pan session before another gesture"); exit(1) }
@@ -39,7 +37,6 @@ import SwiftUI
         var samples: [CGPoint] = [], changes: [Double] = [], targetEnds = 0, targetCancels = 0, targetExits = 0, keys: [Double] = []
         let target = HSLTargetCanvasInput(scope: "photo-a:hue", begin: { point in
             samples.append(point)
-            // 数值输入预检会结束字段焦点，画布须在预检后才接管本次拖动。
             window.makeFirstResponder(nil)
         }, change: { changes.append($0) },
             end: { targetEnds += 1 }, cancel: { targetCancels += 1 }, key: { keys.append($0); window.makeFirstResponder(nil) }, reject: {}, exit: { targetExits += 1 })
@@ -94,7 +91,6 @@ import SwiftUI
             fatalError("Command+= zoom-in shortcut matching failed")
         }
 
-        // Lightroom single-click zoom toggle vs drag, Spacebar Hand pan override (even with target active), and right-click menu
         var singleClicks: [CGPoint?] = []
         var spacePans: [CGSize] = []
         var spaceActivities = 0
@@ -123,14 +119,12 @@ import SwiftUI
         guard singleClicks.count == 1 && singleClicks[0] == CGPoint(x: 0.25, y: 0.25) else {
             fatalError("Single click on canvas did not fire Lightroom zoom toggle at clicked image point")
         }
-        // Dragging >= 4pt must NOT trigger single-click zoom toggle
         input.mouseDown(with: barePointer(.leftMouseDown, CGPoint(x: 100, y: 60)))
         input.mouseDragged(with: barePointer(.leftMouseDragged, CGPoint(x: 120, y: 60)))
         input.mouseUp(with: barePointer(.leftMouseUp, CGPoint(x: 120, y: 60)))
         guard singleClicks.count == 1 else {
             fatalError("Drag on canvas spuriously triggered single-click zoom toggle")
         }
-        // Holding Spacebar overrides target/probe and pans instead of sampling target
         let targetSamplesBeforeSpace = samples.count
         input.configure(MacCanvasInput(
             imageRect: CGRect(x: 0, y: 0, width: 400, height: 240),
@@ -151,7 +145,6 @@ import SwiftUI
         guard samples.count == targetSamplesBeforeSpace && spaceActivities > 0 && spacePans.last == CGSize(width: 30, height: 15) else {
             fatalError("Spacebar Hand pan did not override active canvas probe or deliver pan delta")
         }
-        // Right-click menu provider receives normalized point
         input.configure(MacCanvasInput(
             imageRect: CGRect(x: 0, y: 0, width: 400, height: 240),
             canHold: false,
@@ -172,8 +165,6 @@ import SwiftUI
             fatalError("Right-click context menu provider did not build menu at normalized image point")
         }
 
-        // Double-click (clickCount == 2) when onSingleClickPoint != nil must NOT fire a second zoom toggle back to Fit,
-        // and Wipe narrow divider exclusion [splitX - 14 .. splitX + 14] still allows left-half click & context menu!
         singleClicks.removeAll()
         menuPoints.removeAll()
         let splitX: CGFloat = 200
@@ -194,7 +185,6 @@ import SwiftUI
             NSEvent.mouseEvent(with: type, location: input.convert(point, to: nil), modifierFlags: [],
                 timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 4, clickCount: count, pressure: 1)!
         }
-        // Left-half ("Before" side of Wipe, x = 80 < 186) supports single-click zoom AND ignores clickCount == 2!
         input.mouseDown(with: clickPointer(.leftMouseDown, CGPoint(x: 80, y: 120), count: 1))
         input.mouseUp(with: clickPointer(.leftMouseUp, CGPoint(x: 80, y: 120), count: 1))
         input.mouseDown(with: clickPointer(.leftMouseDown, CGPoint(x: 80, y: 120), count: 2))
@@ -202,7 +192,6 @@ import SwiftUI
         guard singleClicks.count == 1 && singleClicks[0] == CGPoint(x: 0.2, y: 0.5) else {
             fatalError("Double-click on left side of Wipe either suppressed click 1 or fired a second toggle on clickCount == 2")
         }
-        // Clicking inside the 28pt divider handle [186 .. 214] is excluded from click-to-zoom
         input.mouseDown(with: clickPointer(.leftMouseDown, CGPoint(x: 195, y: 120), count: 1))
         input.mouseUp(with: clickPointer(.leftMouseUp, CGPoint(x: 195, y: 120), count: 1))
         guard singleClicks.count == 1 else {
@@ -214,7 +203,6 @@ import SwiftUI
             fatalError("Right-click on Wipe Before left half did not receive anchored normalized image point")
         }
 
-        // H2: MacViewingKeyboard responder & modal/popover/text-editing guards
         final class CustomFocusableSplitStub: NSView {
             override var acceptsFirstResponder: Bool { true }
         }
@@ -260,7 +248,6 @@ import SwiftUI
                              charactersIgnoringModifiers: chars, isARepeat: false, keyCode: keyCode)!
         }
 
-        // 1. Canvas input responder allows Cmd+=, Space pan, and ←/→ photo stepping
         _ = window.makeFirstResponder(input)
         let cmdEq = keyEvent(keyCode: 24, chars: "=", mods: .command)
         guard kbView.routeKeyEvent(cmdEq, in: window, isAppActive: true, isTargetKeyWindow: true, modalWindow: nil, keyWindow: window) == nil && zoomInCount == 1 else {
@@ -278,7 +265,6 @@ import SwiftUI
             fatalError("Spacebar should activate Space-pan when canvas is first responder")
         }
 
-        // 2. Cmd+= blocked during text editing, non-key / secondary window, or active panel/popover
         _ = window.makeFirstResponder(textField)
         guard kbView.routeKeyEvent(cmdEq, in: window, isAppActive: true, isTargetKeyWindow: true, modalWindow: nil, keyWindow: window) != nil && zoomInCount == 1 else {
             fatalError("Cmd+= must not fire while editing text")
@@ -300,7 +286,6 @@ import SwiftUI
         window.removeChildWindow(childPanel)
         childPanel.close()
 
-        // 3. Interactive controls (slider, subview inside slider, outline/table, button, popup, segmented, focusable wipe split) must NOT have ←/→ or Space hijacked!
         let sliderChild = NSView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
         slider.addSubview(sliderChild)
         for control: NSView in [slider, sliderChild, outline, table, button, popup, segmented, splitHandle] {
@@ -322,7 +307,6 @@ import SwiftUI
                 fatalError("MacViewingKeyboard hijacked Spacebar from focused \(type(of: control))")
             }
         }
-        // Window itself (nil responder) still allows ←/→ and Space
         _ = window.makeFirstResponder(nil)
         guard !MacViewingKeyboard.isInteractiveControlResponder(window.firstResponder) &&
               kbView.routeKeyEvent(leftKey, in: window, isAppActive: true, isTargetKeyWindow: true, modalWindow: nil, keyWindow: window) == nil &&

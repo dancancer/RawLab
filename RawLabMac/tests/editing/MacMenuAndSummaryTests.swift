@@ -26,7 +26,6 @@ struct MacMenuAndSummaryTests {
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
-        // 1. FileMenuCommands reactivity & primary export format on HDR switches
         let model = EditorModel(
             lookDirectory: root.appendingPathComponent("looks"),
             editDirectory: root.appendingPathComponent("edits"),
@@ -59,7 +58,6 @@ struct MacMenuAndSummaryTests {
         check(changeNotifications > countAfterEnable && FileMenuCommands.primaryExportFormat(isHDREditing: model.settings.isHDREditing) == .jpeg,
               "Disabling HDR notifies FileMenuCommands observer to restore SDR export menu items")
 
-        // 2. ViewCommands & AdjustmentCommands scoping strictly to the active editor window without attached sheets
         let viewState = MacViewCommandState()
         _ = ViewCommands(model: model, commands: viewState).body
         let adjustmentCommands = AdjustmentCommands(model: model, commands: viewState)
@@ -136,7 +134,6 @@ struct MacMenuAndSummaryTests {
         MacGeometryWindowGuard.dismantleNSView(guardView, coordinator: ())
         check(trackedWindow == nil, "Window guard clears tracked window on dismantle")
 
-        // 3. BatchExportView SDR summary deduplication
         var sdr = Adjustments()
         sdr.exposure = 1.25
         sdr.temperature = 6100
@@ -166,7 +163,6 @@ struct MacMenuAndSummaryTests {
               MacBatchSettingsSummaryView.summaryParameters(for: hdr, omitTopSummaryFields: true).contains(.exposure),
               "HDR summary retains HDR exposure parameter regardless of omitTopSummaryFields")
 
-        // 4. Local Mask / Spot Heal Transfer defaults & summary
         var localSource = Adjustments()
         localSource.exposure = 0.5
         localSource.localMaskSettings = LocalMaskStackSettings(layers: [
@@ -199,7 +195,6 @@ struct MacMenuAndSummaryTests {
         check(explicitSummary.includesLocalMasks && explicitSummary.includesSpotHeal && explicitSummary.count == 3,
               "Explicit includeMasks/includeHeal updates AdjustmentTransferSummary counts and descriptions")
 
-        // 5. MaskCanvasGeometry delegates projection through GeometryCoordinateMapper (crop + rotation round-trip)
         let geom = GeometrySettings(cropX: 0.1, cropY: 0.1, cropWidth: 0.75, cropHeight: 0.8, straightenDegrees: 7.5)
         let srcSize = CGSize(width: 4000, height: 3000)
         let imageRect = CGRect(x: 50, y: 40, width: 750, height: 600)
@@ -229,7 +224,6 @@ struct MacMenuAndSummaryTests {
         check(radialProj.center != nil && radialProj.positiveX != nil && radialProj.outerContour.count == 64 && !radialProj.midpointContour.isEmpty,
               "MaskCanvasGeometry projectRadialToView projects handles and contours")
 
-        // 6. LocalMaskInspector / SpotHealInspector / AdjustmentScopeEditor instantiate cleanly
         var scopeStr = "custom"
         var fields = AdjustmentTransferField.common
         var incM = false
@@ -248,7 +242,6 @@ struct MacMenuAndSummaryTests {
         _ = LocalMaskInspector(model: model, resetVersion: 0).body
         _ = SpotHealInspector(model: model, resetVersion: 0).body
 
-        // 7. ExportFormat.available, TiffCompressionPicker, ExportColorSpacePicker, BatchExportModel setters
         check(ExportFormat.available(isHDR: false).contains(.tiff),
               "SDR export menu/picker includes 16-bit TIFF")
         check(!ExportFormat.available(isHDR: true).contains(.tiff),

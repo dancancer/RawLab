@@ -201,7 +201,6 @@ struct ViewingCanvasTests {
               "wipe comparison displays before detail tiles")
         let initialLayerA = canvas.result.detailTileLayer(for: keyA)
         let offsetBeforeTileAppend = canvas.result.contentOffset
-        // Appending/updating detail tiles with unchanged viewport must keep scroll position and reuse existing CALayers.
         canvas.configure(image: base1280, reference: base1280, label: "After", state: wipeState,
                          viewport: steadyViewport, displayScale: 3, isDraft: false, interactionEnabled: true,
                          nativePixelSize: CGSize(width: 6000, height: 4000),
@@ -344,7 +343,6 @@ struct ViewingCanvasTests {
         probeCanvas.layoutIfNeeded()
         check(crosshair.isHidden, "inspection crosshair hides when probe disabled")
 
-        // Focus Point AF Overlay: rendering, distinct emerald green color, and hiding rules
         let focusCanvas = PhotoCanvasView(frame: CGRect(x: 0, y: 0, width: 600, height: 400))
         let boxProjection = FocusPointProjection(
             visible: true,

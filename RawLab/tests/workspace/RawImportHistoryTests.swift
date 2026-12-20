@@ -34,7 +34,6 @@ private final class CancelTriggerBox {
 
 private enum Failure: Error { case message(String) }
 
-// Hold actual completed work; the main thread controls only its publication.
 private final class Deliveries {
     private let condition = NSCondition()
     private var values: [() -> Void] = []
@@ -96,7 +95,6 @@ struct RawImportHistoryTests {
 
     private static func render(_ model: RawEditorViewModel, settings: RawSettings,
                                deliveries: Deliveries) throws -> [() -> Void] {
-        // 与 ContentView 的已提交参数观察器同步，草稿参考不走这个入口。
         model.committedPreviewSettings = settings
         model.updatePreview(settings: settings, includeHistogram: true, quality: .final, histogramDelay: 0)
         model.renderQueue.sync {}
@@ -213,7 +211,6 @@ struct RawImportHistoryTests {
                                                              orientation: reference.orientation ?? restored.sourceOrientation)
         try check(referenceImage?.pngData() == restored.previewImage?.pngData() && reference.buffer.nativeSize == restored.nativeImageSize,
                   "restored RAW preview matches independent fresh processing of the saved settings")
-        // Imported metadata is part of the record even when settings carry a LUT identity.
         let metadataID = PhotoIdentity(resourceIdentifier: "raw-history-metadata")
         var metadataSettings = RawSettings.default
         metadataSettings.lutID = "missing-look-for-metadata-test"
@@ -379,7 +376,6 @@ struct RawImportHistoryTests {
             }
         }
 
-        // (a) Default settings -> 1 processRaw call, 1 core RAW decode.
         let defaultID = PhotoIdentity(resourceIdentifier: "decode-default-\(UUID().uuidString)")
         rawlabImportCounterReset()
         model.importImage(from: .raw(raw), identity: defaultID)
@@ -388,7 +384,6 @@ struct RawImportHistoryTests {
         try check(model.hasImage && rawlabImportCounterProcessCalls() == 1 && rawlabImportCounterCoreDecode() == 1,
                   "default RAW import runs 1 processRaw and 1 core RAW decode (calls=\(rawlabImportCounterProcessCalls()) decode=\(rawlabImportCounterCoreDecode()))")
 
-        // (b) Geometry + lens correction enabled -> 1 processRaw call, 1 core RAW decode.
         let geomLensID = PhotoIdentity(resourceIdentifier: "decode-geom-lens-\(UUID().uuidString)")
         var geomLens = RawSettings.default
         geomLens.geometrySettings.cropWidth = 0.75
@@ -402,7 +397,6 @@ struct RawImportHistoryTests {
         try check(model.hasImage && rawlabImportCounterProcessCalls() == 1 && rawlabImportCounterCoreDecode() == 1,
                   "geometry+lens RAW import runs 1 processRaw and 1 core RAW decode (calls=\(rawlabImportCounterProcessCalls()) decode=\(rawlabImportCounterCoreDecode()))")
 
-        // (c) Custom WB + geometry -> <=2 core RAW decodes (neutral base + custom WB).
         let customWBID = PhotoIdentity(resourceIdentifier: "decode-custom-wb-\(UUID().uuidString)")
         var customWB = RawSettings.default
         customWB.whiteBalanceMode = .custom
@@ -417,7 +411,6 @@ struct RawImportHistoryTests {
         try check(model.hasImage && rawlabImportCounterProcessCalls() == 2 && rawlabImportCounterCoreDecode() <= 2,
                   "custom WB RAW import runs 2 processRaw and <=2 core RAW decodes (calls=\(rawlabImportCounterProcessCalls()) decode=\(rawlabImportCounterCoreDecode()))")
 
-        // (d) Cooperative cancellation stops < 1.0s via SONY2FUJI_STATUS_CANCELLED without error leak, and subsequent import succeeds.
         let cancelID = PhotoIdentity(resourceIdentifier: "decode-cancel-\(UUID().uuidString)")
         rawlabImportCounterReset()
         CancelTriggerBox.lock.lock()

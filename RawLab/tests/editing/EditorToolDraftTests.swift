@@ -42,8 +42,6 @@ import SwiftUI
         try check(try store.load(identity: identity, committed: committed) == nil, "Changed committed settings invalidate recovery")
         try store.clear(identity: identity)
         try check(try store.load(identity: identity, committed: original) == nil, "Cancel removes the matching draft")
-        // V-UIIOS #291 seam：换图（sourceRevision 变化）必须清掉上一张照片留下的子工具状态，
-        // 否则收起面板再展开会被旧照片的镜头/配方子工具劫持（ContentView :380-405/:428）。
         let staleLens = EditorToolSourceState(collapsedEditorTool: .lens)
         try check(staleLens.afterSourceChange.collapsedEditorTool == nil,
             "A new photo never inherits the collapsed editor tool of the old one")
@@ -53,8 +51,6 @@ import SwiftUI
         try check(EditorToolSourceState().afterSourceChange == EditorToolSourceState(),
             "The overview tool state survives a source change unchanged")
 
-        // D-05 UI draft layer regression: editing one vignette/grain slider or saving/reloading a draft
-        // must preserve exact decimals on untouched sibling parameters in both SDR and HDR modes.
         let sdrFx = PhotoEffectsSettings(vignetteAmount: -12.5, vignetteMidpoint: 62.5,
             vignetteRoundness: -12.5, vignetteFeather: 50.5, vignetteHighlights: 12.5,
             grainAmount: 12.25, grainSize: 37.75, grainRoughness: 50.5)
@@ -221,7 +217,6 @@ import SwiftUI
             && projectedBloom.effectSettings.vignetteAmount == -25,
             "Bloom draft projection updates only bloom parameters without disturbing halation, grain, or vignette")
 
-        // M4: Local Masks & Spot Heal drafts
         var localBase = RawSettings.default
         localBase.exposure = 0.5
         var maskDraft = EditorToolDraft.localMasks(original: localBase)

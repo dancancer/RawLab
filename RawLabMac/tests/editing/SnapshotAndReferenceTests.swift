@@ -110,12 +110,10 @@ struct SnapshotAndReferenceTests {
         let hdrState = MacPhotoEditState(settings: hdrSettings, filmID: "")
         let hdrPayload = try EditSnapshotEntry.encodeCanonicalPayload(hdrState, rendition: .hdr)
 
-        // Create SDR and HDR snapshots with same name
         let createdSDR = try persistence.createSnapshot(for: photoKey, rendition: .sdr, name: "Warm Look", payloadData: sdrPayload)
         let createdHDR = try persistence.createSnapshot(for: photoKey, rendition: .hdr, name: "Warm Look", payloadData: hdrPayload)
         try check(createdSDR.snapshotID != createdHDR.snapshotID, "Native SQLite allows same snapshot name across SDR and HDR")
 
-        // List & Get
         let listedSDR = try persistence.listSnapshots(for: photoKey, rendition: .sdr)
         let listedHDR = try persistence.listSnapshots(for: photoKey, rendition: .hdr)
         try check(listedSDR.snapshots.map(\.snapshotID) == [createdSDR.snapshotID], "listSnapshots(sdr) returns SDR only")
@@ -125,11 +123,9 @@ struct SnapshotAndReferenceTests {
         try check(fetched?.name == "Warm Look" && fetched?.decodeState(flavor: .mac).settings.exposure == 0.85,
                   "getSnapshot returns exact canonical payload")
 
-        // Rename
         let renamed = try persistence.renameSnapshot(id: createdSDR.snapshotID, newName: "Warm Look v2")
         try check(renamed.name == "Warm Look v2", "renameSnapshot updates name")
 
-        // Inject corrupt row directly into edit_snapshots to test lazy quarantine isolation
         let corruptID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
         let lookupKey = photoKey
         _ = try runSQLite(
@@ -167,7 +163,6 @@ struct SnapshotAndReferenceTests {
             }
         }
 
-        // Delete quarantined & healthy snapshots
         try check(try persistence.deleteSnapshot(id: corruptID), "deleteSnapshot cleans up quarantined row")
         try check(try persistence.deleteSnapshot(id: createdSDR.snapshotID), "deleteSnapshot removes healthy SDR row")
         try check(try persistence.deleteSnapshot(id: createdHDR.snapshotID), "deleteSnapshot removes healthy HDR row")
@@ -191,7 +186,6 @@ struct SnapshotAndReferenceTests {
         model.open(photoURL)
         try waitUntil("EditorModel opens Bayer DNG") { !model.busy && model.result != nil && model.error == nil }
 
-        // 1. Seed dormant HDR settings, switch back to SDR, and verify SDR snapshot apply preserves dormant HDR!
         model.setHDREditing(true)
         try waitUntil("Enter HDR mode") { !model.importing && !model.busy && model.canExport && model.settings.isHDREditing && model.result != nil }
         model.settings.set(.exposure, to: 1.375)
@@ -204,7 +198,6 @@ struct SnapshotAndReferenceTests {
         try waitUntil("Return to SDR mode") { !model.importing && !model.busy && model.canExport && !model.settings.isHDREditing && model.result != nil }
         try check(model.editSnapshots.isEmpty, "SDR snapshot list excludes HDR snapshot 'HDR Bright'")
 
-        // Create baseline SDR snapshot, mutate SDR exposure, create second SDR snapshot, then apply first SDR snapshot
         model.settings.exposure = 0.25
         try waitUntil("SDR baseline exposure settles") { !model.busy && model.canExport }
         try check(model.saveEdits(), "Save SDR baseline")
@@ -223,7 +216,6 @@ struct SnapshotAndReferenceTests {
         )
         try check(savedRecordAfterSDRApply?.state?.settings.hdr?.mode == .sdr, "Dormant HDR stays in .sdr mode while editing SDR")
 
-        // Rename & delete in SDR does not touch HDR snapshot
         let renamedB = model.renameEditSnapshot(sdrSnapB, to: "SDR Warm Renamed")
         try check(renamedB?.name == "SDR Warm Renamed", "Rename SDR snapshot succeeds")
         try check(model.deleteEditSnapshot(sdrSnapB), "Delete SDR snapshot succeeds")
@@ -233,7 +225,6 @@ struct SnapshotAndReferenceTests {
         try check(model.editSnapshots.map(\.name) == ["HDR Bright"], "HDR snapshot list remained untouched across SDR CRUD/apply")
         try check(abs((model.settings.hdr?.exposure ?? -99) - 1.375) < 1e-6, "Dormant HDR exposure survived SDR snapshot apply intact")
 
-        // Return to SDR for 20 consecutive create/apply/undo/redo cycles
         model.setHDREditing(false)
         try waitUntil("Back to SDR for 20 cycles") { !model.importing && !model.busy && model.canExport && !model.settings.isHDREditing && model.result != nil }
 
@@ -251,7 +242,7 @@ struct SnapshotAndReferenceTests {
         for idx in 1...20 {
             let previousExposure = model.settings.exposure
             let previousContrast = model.settings.contrast
-            let target = expectedSnapshots[idx - 1] // Cycle-1..20, starting from Cycle-20 so every apply mutates state
+            let target = expectedSnapshots[idx - 1]
             let targetExposure = Double(idx) * 0.05
             let priorHistoryCount = model.adjustmentSession?.transactions.count ?? 0
 
@@ -294,8 +285,6 @@ struct SnapshotAndReferenceTests {
         let folderPeerPhoto = folder.appendingPathComponent("peer_green.png")
         try makeSolidPNG(url: folderPeerPhoto, width: 32, height: 24, rgb: (40, 210, 80))
 
-        // Seed a v2 (c5) edit record for folderPeerPhoto to prove Reference View reads it read-only
-        // without triggering commitProcessingMigration or mutating edit_records.
         RawLabNativeBootstrap.registerAll()
         let seedStore = try MacEditPersistence(directory: editDir)
         var peerV2Settings = Adjustments()
@@ -333,7 +322,6 @@ struct SnapshotAndReferenceTests {
             return (edits, migs, snaps)
         }
 
-        // 1. Pin folder peer photo -> renders referenceFrame, dual histograms, zero DB writes
         var viewing = MacViewingState()
         let beforePinCounts = try dbCounts()
         model.pinFolderReferencePhoto(folderPeerPhoto, edge: 256)
@@ -353,7 +341,6 @@ struct SnapshotAndReferenceTests {
             "Dual histograms populated for referenceFrame and active result"
         )
 
-        // 2. Pin external read-only image -> renders referenceFrame, zero DB writes, cross-image RGB+HSB probes
         model.pinExternalReferenceImage(externalPhoto, edge: 256)
         viewing.selectReference(.externalImage(externalPhoto), mode: .wipe)
         try waitUntil("External reference image renders") { !model.referenceLoading && model.referenceFrame != nil && model.referenceError == nil }
@@ -363,7 +350,6 @@ struct SnapshotAndReferenceTests {
             "Opening external read-only reference image writes zero rows to edit_records/processing_migrations/edit_snapshots"
         )
 
-        // Cross-photo RGB + HSB probe readouts via InspectionSamplerCache / lutools
         model.inspection.monitorEnabled = true
         model.updateInspectionHover(CGPoint(x: 0.5, y: 0.5))
         let refLive = try XCTUnwrapLocal(model.inspectionReferenceLiveSample(), "Cross-photo live reference sample available")
@@ -374,7 +360,6 @@ struct SnapshotAndReferenceTests {
                   "Dual histogram luminance cursors active in Reference View")
         _ = actLive
 
-        // Cross-photo anchor mapping uses output-normalized [0, 1]^2 (and returns nil when active anchor is cropped out)
         model.inspection.clearAnchors()
         var cropSettings = model.settings
         cropSettings.setGeometrySettings(GeometrySettings(cropX: 0.5, cropY: 0.5, cropWidth: 0.5, cropHeight: 0.5))
@@ -387,7 +372,6 @@ struct SnapshotAndReferenceTests {
             "Cross-photo reference anchor maps directly in output [0, 1]^2"
         )
 
-        // Reset geometry & pin a second anchor near corner, then crop it out -> cross-photo ref point becomes nil
         var uncropped = model.settings
         uncropped.setGeometrySettings(GeometrySettings())
         model.settings = uncropped
@@ -401,7 +385,6 @@ struct SnapshotAndReferenceTests {
         try check(model.inspectionReferenceDisplayPoint(for: cornerAnchor) == nil,
                   "Cross-photo reference returns nil when active anchor is outside [0, 1]^2")
 
-        // 3. Saved snapshot reference uses snapshot's own geometrySettings for anchor projection!
         uncropped = model.settings
         uncropped.setGeometrySettings(GeometrySettings())
         uncropped.exposure = -0.5
@@ -409,7 +392,6 @@ struct SnapshotAndReferenceTests {
         try waitUntil("Reset to uncropped for snapshot reference") { !model.busy && model.result != nil }
         let snapRef = try XCTUnwrapLocal(model.createEditSnapshot(name: "Uncropped Reference"), "Create uncropped snapshot")
 
-        // Now crop active photo tightly, pin the uncropped snapshot as reference -> cornerAnchor IS visible on snapshot reference!
         model.settings = tightCrop
         try waitUntil("Tight crop active settles") { !model.busy && model.result != nil }
         model.pinSnapshotReference(snapRef, edge: 256)
@@ -421,13 +403,10 @@ struct SnapshotAndReferenceTests {
             "Same-photo snapshot reference projects anchor through snapshot's own geometrySettings even when cropped out of active photo"
         )
 
-        // 4. Cache release invariants:
-        // (a) reclaimPreviewCaches() immediately releases referenceFrame & referenceSource
         model.reclaimPreviewCaches()
         try check(model.referenceFrame == nil && model.referenceSource == nil && !model.referenceLoading,
                   "reclaimPreviewCaches() immediately releases referenceFrame and referenceSource")
 
-        // (b) SDR->HDR and HDR->SDR mode toggles release referenceFrame & referenceSource
         model.pinExternalReferenceImage(externalPhoto, edge: 256)
         try waitUntil("Re-pin external reference before SDR->HDR toggle") { !model.referenceLoading && model.referenceFrame != nil && !model.busy && model.canExport }
         model.setHDREditing(true)

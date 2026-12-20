@@ -81,7 +81,6 @@ import RawLabKit
         try check(!library.addDirectories([]) && library.roots.map(\.url) == before,
                   "Rejected and empty drops leave existing roots unchanged")
 
-        // Content-based classification for extensionless DNG and JPEG named .DNG.
         let contentDir = temporary.appendingPathComponent("content-detect", isDirectory: true)
         try fm.createDirectory(at: contentDir, withIntermediateDirectories: true)
         let extensionlessDng = contentDir.appendingPathComponent("10009876")

@@ -61,7 +61,7 @@ final class FakeSonyCameraChannel: CameraByteChannel {
     private(set) var closed = false
     let mode: Mode
     let supportsTethering: Bool
-    var entries: [FakeSonyCameraEntry] {
+    private(set) var entries: [FakeSonyCameraEntry] {
         didSet { mobileEntriesSortedByCreatedMillis = nil }
     }
     private var mobileEntriesSortedByCreatedMillis: Bool?
@@ -505,7 +505,6 @@ struct CameraSkipAndLimitTests {
         }
         let base = encoded as Data
         guard base.count < targetSize else { return base }
-        // Insert valid JPEG COM (0xFFFE) segments immediately after SOI (0xFFD8) to reach exact targetSize.
         var out = Data(capacity: targetSize)
         out.append(base.prefix(2))
         var remaining = targetSize - base.count
@@ -533,7 +532,6 @@ struct CameraSkipAndLimitTests {
     }
 
     static func invalidRAWBytes() -> Data {
-        // PNG signature inside an .ARW file: PTP packet size matches, header validation fails.
         Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
     }
 
@@ -646,7 +644,6 @@ struct CameraSkipAndLimitTests {
         let session = try openedSession ?? { throw CameraProtocolError.invalid("Missing session") }()
         let job = try store.snapshot.jobs.first ?? { throw CameraProtocolError.invalid("Missing incremental job") }()
 
-        // I13 assertions: k=2 failed header check, k+1..N (3, 4) still saved, 1 failed, connection alive.
         try check(job.savedCount == 3 && Set(store.snapshot.originals.map(\.name)) == ["DSC00001.ARW", "DSC00003.ARW", "DSC00004.ARW"],
                   "I13: Subsequent files after the bad 2nd file are persisted and verified")
         try check(job.failedItems.count == 1 && job.pendingItems.isEmpty && !job.complete,
@@ -659,7 +656,6 @@ struct CameraSkipAndLimitTests {
         try check(controller.notice == "保存 DSC00002.ARW 失败。",
                   "I13: Notice identifies the failed file instead of claiming disconnection")
 
-        // Calling resume again must NOT re-download the failed 2nd file or loop.
         let attemptsBeforeResume = channel.downloadAttempts["DSC00002.ARW"] ?? 0
         try check(attemptsBeforeResume == 1, "I13: Bad file was attempted once during initial import")
         controller.resumeImport(job)
@@ -667,14 +663,14 @@ struct CameraSkipAndLimitTests {
         try check((channel.downloadAttempts["DSC00002.ARW"] ?? 0) == 1 && controller.connected,
                   "I13: Resuming again does not retry the failed file or disconnect")
 
-        // Skip the failed file and verify checkpoint never crosses over item 2.
         controller.skipFailedIncrementalItems(job)
         try await waitUntil { !controller.scanning && controller.displayedIncrementalJob == nil }
         let scanAfterSkip = controller.incrementalScan(customCutoff: nil, includeUndated: false)
         try check(scanAfterSkip.assets.isEmpty, "I13: Skipping bad file excludes it while retaining saved items")
 
-        // Add a newer 5th photo and import it; checkpoint must stay at item 1 (before skipped item 2).
-        channel.entries.append(FakeSonyCameraEntry(content: 5, name: "DSC00005.ARW", createdMillis: baseMillis + 5_000, bytes: validRAWBytes(5)))
+        channel.updateEntries {
+            $0.append(FakeSonyCameraEntry(content: 5, name: "DSC00005.ARW", createdMillis: baseMillis + 5_000, bytes: validRAWBytes(5)))
+        }
         controller.refreshImport()
         try await waitUntil { !controller.scanning && controller.assets.count == 5 }
         let scanNew = controller.incrementalScan(customCutoff: nil, includeUndated: false)
@@ -690,7 +686,6 @@ struct CameraSkipAndLimitTests {
     }
 
     @MainActor static func testI13PerObjectPTPErrorContinuesWhileConnectionErrorsAbort() async throws {
-        // 1) Per-object PTP error (0x2009 on item 2) continues to item 3 and stays connected.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-i13-ptp-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -717,7 +712,6 @@ struct CameraSkipAndLimitTests {
             controller.stop()
         }
 
-        // 2) Connection-level error (TCP disconnect on item 2) MUST abort immediately and disconnect.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-i13-drop-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -752,7 +746,6 @@ struct CameraSkipAndLimitTests {
             controller.stop()
         }
 
-        // 3) Session-gone PTP error (0x2003 SessionNotOpen) MUST also abort and disconnect.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-i13-sess-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -804,7 +797,6 @@ struct CameraSkipAndLimitTests {
     }
 
     @MainActor static func testI15PhotoLimitExceededOnMobileAndLegacyKeepsConnectionUsable() async throws {
-        // 1) Mobile protocol (0x923c) with 12,000 items: dedicated prompt, NOT "校验未通过", connection stays usable.
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-i15-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try CameraOriginalStore(directory: root)
@@ -836,7 +828,6 @@ struct CameraSkipAndLimitTests {
         try check(controller.listingLimitExceeded,
                   "I15 (mobile): Controller marks listingLimitExceeded when card exceeds 10,000 photos")
 
-        // Verify English localization as well.
         UserDefaults.standard.set("en", forKey: L10n.preferenceKey)
         controller.refreshImport()
         try await waitUntil { !controller.scanning && controller.notice != nil }
@@ -844,8 +835,7 @@ struct CameraSkipAndLimitTests {
                   "I15 (mobile): English localization resolves dedicated limit prompt and keeps session alive")
         UserDefaults.standard.set("zh-Hans", forKey: L10n.preferenceKey)
 
-        // Prove the existing connection is genuinely usable without reconnecting: trim card to 3 items and refresh.
-        mobileChannel.entries = Array(twelveThousand.prefix(3))
+        mobileChannel.updateEntries { $0 = Array(twelveThousand.prefix(3)) }
         controller.refreshImport()
         try await waitUntil { !controller.scanning && controller.assets.count == 3 }
         try check(!controller.listingLimitExceeded && controller.connected && controller.assets.count == 3,
@@ -857,7 +847,6 @@ struct CameraSkipAndLimitTests {
                   "I15 (mobile): Same open connection imports original after 12,000-item limit recovery")
         controller.stop()
 
-        // 2) Legacy protocol (0x1007) with 12,000 handles: does not break 40,004-byte PTP packet budget or close client.
         let legacyEntries = Array(twelveThousand.prefix(2))
         let legacyChannel = FakeSonyCameraChannel(mode: .legacy, entries: legacyEntries)
         legacyChannel.legacyHandleCountOverride = 12_000
@@ -884,9 +873,8 @@ struct CameraSkipAndLimitTests {
 
         let midnight = Calendar.current.startOfDay(for: Date())
         let morningMillis = UInt64((midnight.timeIntervalSince1970 + 10 * 3600 + 15 * 60 + 0.125) * 1000)
-        // 14:37:48.678 local time — non-midnight with sub-second (.678s) precision.
         let boundaryMillis = UInt64((midnight.timeIntervalSince1970 + 14 * 3600 + 37 * 60 + 48.678) * 1000)
-        let afterBoundaryMillis = boundaryMillis + 250 // +250 ms in the exact same second!
+        let afterBoundaryMillis = boundaryMillis + 250
         let exactBoundaryDate = Date(timeIntervalSince1970: Double(boundaryMillis) / 1000)
 
         let raw50MB_A = makeLargeRAW(size: 50_000_000, seed: 0x11)
@@ -896,7 +884,6 @@ struct CameraSkipAndLimitTests {
         let fullDigestB = sha256Hex(raw50MB_B)
         let fullDigestNew = sha256Hex(rawNew1MB)
 
-        // Session 1: import two 50 MB RAWs up to 14:37:48.678.
         var activeChannel = FakeSonyCameraChannel(mode: .mobile, entries: [
             FakeSonyCameraEntry(content: 1, name: "DSC01001.ARW", createdMillis: morningMillis, bytes: raw50MB_A),
             FakeSonyCameraEntry(content: 2, name: "DSC01002.ARW", createdMillis: boundaryMillis, bytes: raw50MB_B)
@@ -919,7 +906,6 @@ struct CameraSkipAndLimitTests {
                   "I14: Session 1 performs full 50,000,000-byte download (\(expectedChunks) x \(SonyCameraSession.mobileDownloadChunkSize >> 20) MiB chunks)")
         controller.stop()
 
-        // Session 2: Disconnect & reconnect (new SonyCameraSession UUID + reassigned PTP content handles + new +250ms shot).
         activeChannel = FakeSonyCameraChannel(mode: .mobile, entries: [
             FakeSonyCameraEntry(content: 101, name: "DSC01001.ARW", createdMillis: morningMillis, bytes: raw50MB_A),
             FakeSonyCameraEntry(content: 102, name: "DSC01002.ARW", createdMillis: boundaryMillis, bytes: raw50MB_B),
@@ -928,14 +914,12 @@ struct CameraSkipAndLimitTests {
         controller.connect(endpoint: endpoint, mode: .importing, cardConfirmed: false, resume: false)
         try await waitUntil { controller.phase == .browsing && controller.assets.count == 3 }
 
-        // Requirement 1: Default cutoff after reconnect equals exact previous boundary timestamp (NOT midnight) and still requires confirmation.
         let unconfirmedScan = controller.incrementalScan(customCutoff: controller.customCutoff, includeUndated: controller.includeUndated)
         try check(unconfirmedScan.needsCutoffConfirmation && unconfirmedScan.assets.isEmpty,
                   "I14 (1): Reconnect preserves security gate requiring user confirmation before queuing files")
         try check(unconfirmedScan.start == exactBoundaryDate && unconfirmedScan.start != midnight,
                   "I14 (1): Reconnect default start equals exact previous boundary timestamp (including .678 ms), not midnight")
 
-        // Requirement 2: One-tap confirmSuggestedCutoff() preserves millisecond precision and 3-segment samples already-saved 50 MB RAW.
         controller.confirmSuggestedCutoff()
         try check(controller.customCutoff == exactBoundaryDate,
                   "I14 (2): One-tap confirmSuggestedCutoff() applies exact millisecond boundary Date")
@@ -974,7 +958,6 @@ struct CameraSkipAndLimitTests {
                   "I14 (2): Controller resets customCutoff after incremental job completes")
         controller.stop()
 
-        // Also verify manual earlier cutoff selection (e.g. midnight) still works and 3-segment samples all 3 existing RAWs.
         activeChannel = FakeSonyCameraChannel(mode: .mobile, entries: [
             FakeSonyCameraEntry(content: 201, name: "DSC01001.ARW", createdMillis: morningMillis, bytes: raw50MB_A),
             FakeSonyCameraEntry(content: 202, name: "DSC01002.ARW", createdMillis: boundaryMillis, bytes: raw50MB_B),
@@ -998,7 +981,7 @@ struct CameraSkipAndLimitTests {
 
     @MainActor static func testI14SamplingNegativeSafetyMiddleAndTailSingleByteTamperFallsBack() async throws {
         defer { UserDefaults.standard.removeObject(forKey: fakeCameraPrefsKey) }
-        let size = 1_048_576 // 1 MiB (>= 3 * 64 KiB)
+        let size = 1_048_576
         let middleOffset = (size - 65_536) / 2 + 1_234
         let tailOffset = size - 1
 
@@ -1031,7 +1014,6 @@ struct CameraSkipAndLimitTests {
             try await waitUntil { controller.phase == .browsing && store.snapshot.originals.count == 1 }
             controller.stop()
 
-            // Reconnect with same (kind, name, size, captureDate), but 1 byte tampered in middle or tail!
             activeChannel = FakeSonyCameraChannel(mode: .mobile, entries: [
                 FakeSonyCameraEntry(content: 9, name: "DSC02001.ARW", createdMillis: captureMillis, bytes: tamperedBytes)
             ])
@@ -1063,7 +1045,6 @@ struct CameraSkipAndLimitTests {
         let rawBytes = makeLargeRAW(size: 524_288, seed: 0x55)
         let captureMillis = UInt64(Date().timeIntervalSince1970 * 1000) - 120_000
 
-        // 4a) Local original missing on disk -> falls back to full download.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-i14-missing-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -1099,7 +1080,6 @@ struct CameraSkipAndLimitTests {
             controller.stop()
         }
 
-        // 4b) Local original corrupted/unavailable on disk (outside the 3 sample windows!) -> falls back to full download.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-i14-changed-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -1118,7 +1098,7 @@ struct CameraSkipAndLimitTests {
             try await waitUntil { controller.phase == .browsing && store.snapshot.originals.count == 1 }
             let savedURL = try store.verifiedURL(store.snapshot.originals[0].id)
             var corruptedLocal = try Data(contentsOf: savedURL)
-            corruptedLocal[100_000] ^= 0xff // Outside [0..<65536], [229376..<294912], [458752..<524288]!
+            corruptedLocal[100_000] ^= 0xff
             try corruptedLocal.write(to: savedURL)
             controller.stop()
 
@@ -1138,7 +1118,6 @@ struct CameraSkipAndLimitTests {
             controller.stop()
         }
 
-        // 4c) Re-encoded JPEG (jpegSource != nil) -> falls back to full download both with adjust=true and adjust=false.
         do {
             defer { UserDefaults.standard.removeObject(forKey: fakeCameraPrefsKey) }
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-i14-jpeg-\(UUID().uuidString)")
@@ -1162,7 +1141,6 @@ struct CameraSkipAndLimitTests {
                       "I14 (4c): Initial adjusted JPEG import stores re-encoded copy with jpegSource != nil")
             controller.stop()
 
-            // Reconnect with adjust == true: must NOT sample re-encoded JPEG bytes; must download full 300,000 B.
             activeChannel = FakeSonyCameraChannel(mode: .mobile, entries: [
                 FakeSonyCameraEntry(content: 2, name: "DSC03003.JPG", createdMillis: captureMillis, bytes: jpegBytes)
             ])
@@ -1176,7 +1154,6 @@ struct CameraSkipAndLimitTests {
                       "I14 (4c): Adjusted JPEG (adjust=true, jpegSource != nil) falls back to full download")
             controller.stop()
 
-            // Reconnect and switch adjust = false while local copy has jpegSource != nil: must ALSO download full 300,000 B.
             activeChannel = FakeSonyCameraChannel(mode: .mobile, entries: [
                 FakeSonyCameraEntry(content: 3, name: "DSC03003.JPG", createdMillis: captureMillis, bytes: jpegBytes)
             ])
@@ -1192,7 +1169,6 @@ struct CameraSkipAndLimitTests {
             controller.stop()
         }
 
-        // 4d) .legacy session (0x1009 stream only) -> default cutoff uses exact timestamp, download uses full 0x1009 stream (0 sampling).
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-i14-legacy-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -1271,14 +1247,15 @@ struct CameraSkipAndLimitTests {
         controller.startIncremental(scan1)
         try await waitUntil { controller.phase == .browsing && store.snapshot.originals.count == 2 }
 
-        // Shoot 2 more RAW+JPEG pairs in the SAME session (one at exact boundary timestamp +2000ms, one at +3000ms).
         channel.resetTransferStats()
-        channel.entries.append(contentsOf: [
-            FakeSonyCameraEntry(content: 3, file: 1, name: "DSC04003.ARW", createdMillis: baseMillis + 2_000, bytes: raw3),
-            FakeSonyCameraEntry(content: 3, file: 2, name: "DSC04003.JPG", createdMillis: baseMillis + 2_000, bytes: jpgDummy),
-            FakeSonyCameraEntry(content: 4, file: 1, name: "DSC04004.ARW", createdMillis: baseMillis + 3_000, bytes: raw4),
-            FakeSonyCameraEntry(content: 4, file: 2, name: "DSC04004.JPG", createdMillis: baseMillis + 3_000, bytes: jpgDummy)
-        ])
+        channel.updateEntries {
+            $0.append(contentsOf: [
+                FakeSonyCameraEntry(content: 3, file: 1, name: "DSC04003.ARW", createdMillis: baseMillis + 2_000, bytes: raw3),
+                FakeSonyCameraEntry(content: 3, file: 2, name: "DSC04003.JPG", createdMillis: baseMillis + 2_000, bytes: jpgDummy),
+                FakeSonyCameraEntry(content: 4, file: 1, name: "DSC04004.ARW", createdMillis: baseMillis + 3_000, bytes: raw4),
+                FakeSonyCameraEntry(content: 4, file: 2, name: "DSC04004.JPG", createdMillis: baseMillis + 3_000, bytes: jpgDummy)
+            ])
+        }
         controller.refreshImport()
         try await waitUntil { !controller.scanning && controller.assets.count == 8 }
 
@@ -1300,16 +1277,11 @@ struct CameraSkipAndLimitTests {
     }
 
     @MainActor static func drainBackend(_ backend: CameraWorkspaceBackend) async {
-        // Barrier on the serial owner queue without enqueuing a `loadHistory` closure that
-        // strongly captures `backend` and resumes before libdispatch runs Block_release.
         backend.queue.sync {}
     }
 
     @MainActor static func withReleasedBackend(_ body: @MainActor () async throws -> DispatchQueue) async throws {
         let queue = try await body()
-        // Drain after `body` drops all strong references to controller/backend/store so any
-        // in-flight queue block or asyncAfter timer that promoted `[weak self]` finishes and
-        // runs `CameraOriginalStore.deinit` (releasing flock) before reopening the directory.
         queue.sync {}
     }
 
@@ -1323,9 +1295,6 @@ struct CameraSkipAndLimitTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-restart-lock-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
 
-        // 1) While a `loadHistory` closure on `backend.queue` has already resumed its caller but
-        //    has not yet exited and released `self` (Block_release), reopening `CameraOriginalStore`
-        //    on the same directory deterministically throws "Camera storage is already in use".
         let releaseHold = DispatchSemaphore(value: 0)
         weak var heldBackend: CameraWorkspaceBackend?
         weak var heldStore: CameraOriginalStore?
@@ -1358,8 +1327,6 @@ struct CameraSkipAndLimitTests {
         try check(heldBackend == nil && heldStore == nil,
                   "Restart lock: draining queue after releasing hold deallocates backend and store")
 
-        // 2) withReleasedBackend must wait until a loadHistory block that resumed before Block_release
-        //    has finished and released its strong capture of backend/store before returning.
         let allowExit = DispatchSemaphore(value: 0)
         let flagLock = NSLock()
         var blockCompleted = false
@@ -1424,8 +1391,6 @@ struct CameraSkipAndLimitTests {
             return backend.queue
         }
 
-        // Simulate app restart with fresh CameraOriginalStore + CameraWorkspaceBackend + IOSCameraController
-        // and reassigned PTP handles (content 101..104) plus a newly shot 4th file.
         let restartedStore = try CameraOriginalStore(directory: root)
         let restartedChannel = FakeSonyCameraChannel(entries: [
             FakeSonyCameraEntry(content: 101, name: "DSC00001.ARW", createdMillis: baseMillis + 1_000, bytes: validRAWBytes(1)),
@@ -1470,7 +1435,6 @@ struct CameraSkipAndLimitTests {
         let endpoint = IOSCameraEndpoint(host: "192.168.122.1", connectionKey: "SSID:I-N5", label: "Fake")
         let now = UInt64(Date().timeIntervalSince1970 * 1000) + 1_000
 
-        // 1) Transient short chunk ("Original chunk size changed") -> must NOT mark item .failed; item stays .interrupted and retries.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-in5-chunk-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -1499,7 +1463,6 @@ struct CameraSkipAndLimitTests {
                       !job.requiresNewImport(connected: true, assets: controller.assets),
                       "I-N5: Transient 'Original chunk size changed' marks item interrupted (not failed) and leaves remaining items retryable")
 
-            // Resume on the same open session: item 2 now transfers cleanly with full bytes.
             controller.resumeImport(job)
             try await waitUntil { controller.phase == .browsing && store.snapshot.originals.count == 3 }
             try check(store.snapshot.jobs[0].complete && store.snapshot.originals.count == 3,
@@ -1510,7 +1473,6 @@ struct CameraSkipAndLimitTests {
             await drainBackend(backend)
         }
 
-        // 2) Per-object PTP DeviceBusy (0x2019) -> transient, must NOT mark item .failed!
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-in5-busy-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -1545,7 +1507,6 @@ struct CameraSkipAndLimitTests {
             try check(store.snapshot.jobs[0].complete && store.snapshot.originals.count == 3,
                       "I-N5: Resuming after DeviceBusy (0x2019) completes the queue on the same connection")
 
-            // 3) Typed failureKind drives requiresNewImport without relying on English errorDescription strings.
             let owner = controller.assets.first?.owner ?? UUID()
             let device = CameraDeviceIdentity(manufacturer: "Sony", model: "ILCE-6700", firmware: "2.00", serial: "FAKE-SERIAL-01", operations: [])
             let typedNonResumable = CameraTransferJob(
@@ -1580,7 +1541,6 @@ struct CameraSkipAndLimitTests {
                                 createdMillis: baseMillis + UInt64(index), bytes: sampleBytes)
         }
 
-        // 1) Mid-session tethering crossing > 10,000 card items during poll: keeps session & controller alive, then recovers!
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-in6-mid-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -1607,7 +1567,6 @@ struct CameraSkipAndLimitTests {
                       controller.notice == "照片 · 已到上限",
                       "I-N6 (mid-tether): 12,000 items keeps tether session open, blocks shutter, and surfaces photo-limit notice")
 
-            // Drop back <= 10,000 with 1 newly shot photo on the SAME open connection -> auto-recovers and imports new shot.
             let newShot = FakeSonyCameraEntry(content: 20_001, name: "DSC20001.ARW",
                                               createdMillis: baseMillis + 50_000, bytes: validRAWBytes(88))
             channel.updateEntries { $0 = [twelveThousand[0], newShot] }
@@ -1626,7 +1585,6 @@ struct CameraSkipAndLimitTests {
             await drainBackend(backend)
         }
 
-        // 2) Connecting in .tethering when card ALREADY exceeds 10,000 photos: stays connected & establishes baseline once trimmed.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-in6-init-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -1649,7 +1607,6 @@ struct CameraSkipAndLimitTests {
                       controller.notice == "照片 · 已到上限",
                       "I-N6 (initial-tether): Connecting with 12,000 card items stays connected in tether ready state with limit notice")
 
-            // Trim back to baseline [DSC00001.ARW]: must establish baseline without downloading DSC00001.ARW.
             channel.updateEntries { $0 = [twelveThousand[0]] }
             try await waitUntil(timeout: 6) { !controller.listingLimitExceeded && controller.shutterReady }
             try check(store.snapshot.originals.isEmpty && (channel.downloadAttempts["DSC00001.ARW"] ?? 0) == 0,
@@ -1673,7 +1630,6 @@ struct CameraSkipAndLimitTests {
         let endpoint = IOSCameraEndpoint(host: "192.168.122.1", connectionKey: "SSID:P2-22", label: "Fake")
         let baseMillis = UInt64(Date().timeIntervalSince1970 * 1000) + 10_000
 
-        // 1) Importing N = 5 new photos writes 1 (enqueue) + N (1 coalesced write per photo) = N + 1 = 6 times.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-p222-ok-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -1715,7 +1671,6 @@ struct CameraSkipAndLimitTests {
             await drainBackend(backend)
         }
 
-        // 2) Mixed failure batch (N = 4 photos, item 2 bad header -> failed, items 1/3/4 saved) writes 1 (enqueue) + 4 = 5 times.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-p222-mixed-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -1755,7 +1710,6 @@ struct CameraSkipAndLimitTests {
                 return backend.queue
             }
 
-            // Reopen from disk to prove per-photo manifests durably saved all state and published files.
             let reopened = try CameraOriginalStore(directory: root)
             try check(reopened.snapshot.originals.count == 3 &&
                       reopened.snapshot.originals.allSatisfy { $0.availability == .available } &&
@@ -1767,8 +1721,6 @@ struct CameraSkipAndLimitTests {
             }
         }
 
-        // 3) Transient interruption mid-batch (N = 3 photos, item 2 shortChunkCount: 1) writes 1 (enqueue) + 2 processed = 3,
-        // and resumeImport for the remaining 2 items writes 2 times (1 per resumed photo).
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-p222-int-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -1820,7 +1772,6 @@ struct CameraSkipAndLimitTests {
             await drainBackend(backend)
         }
 
-        // 4) Mobile sampling reuse (N = 2 large RAWs) writes 1 (enqueue) + 2 (1 per reused photo) = 3.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-p222-reuse-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -1874,7 +1825,6 @@ struct CameraSkipAndLimitTests {
             await drainBackend(backend2)
         }
 
-        // 5) Tether poll writes 0 times when idle, and N+1 times when N=2 new shots arrive.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-p222-tether-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -1924,10 +1874,6 @@ struct CameraSkipAndLimitTests {
         let device = CameraDeviceIdentity(manufacturer: "Sony", model: "ILCE-6700", firmware: "2.00", serial: "FAKE-SERIAL-01", operations: [])
         let baseMillis = UInt64(Date().timeIntervalSince1970 * 1000) + 10_000
 
-        // 1) Cross-version upgrade migration (#339 whole-batch crash before manifest write -> upgraded recover()):
-        // Complete original on disk + empty manifest -> re-adopted as .available (never deleted), counted in UI & bytes,
-        // idempotent on subsequent restarts (0 extra writes), and reclaimable via pruneExportedOriginals once exported.
-        // Only empty orphan directories are deleted; nonempty residues are preserved without indexing.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-p222-upgrade-adopt-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -1978,14 +1924,12 @@ struct CameraSkipAndLimitTests {
                 return backend.queue
             }
 
-            // Idempotency: reopening after re-adoption performs 0 manifest writes and preserves the entry.
             var secondRecoverWrites = 0
             let reopenedStore = try CameraOriginalStore(directory: root) { secondRecoverWrites += 1 }
             try check(secondRecoverWrites == 0 &&
                       reopenedStore.snapshot.originals.map(\.id) == [upgradeID],
                       "P2-22 cross-version migration: Second recover() is idempotent with 0 manifest writes")
 
-            // Prune protection & reclaimability: unexported kept; exported reclaimed cleanly.
             let unexportedPrune = try reopenedStore.pruneExportedOriginals()
             let exportedPrune = try reopenedStore.pruneExportedOriginals(exportedContentIdentifiers: [sha256Hex(upgradeBytes)])
             let postPruneDirs = try FileManager.default.contentsOfDirectory(atPath: originalsRoot.path)
@@ -1997,8 +1941,6 @@ struct CameraSkipAndLimitTests {
                       "P2-22 cross-version migration: Re-adopted original resists auto-delete before export and prunes once exported while residues remain")
         }
 
-        // 2) Mixed recovery: coalesces .prepared promotion/discard and complete orphan re-adoption into 1 manifest write,
-        // keeps .available, promoted .prepared, re-adopted complete orphan, and non-UUID marker; preserves nonempty residues and sweeps empty/missing .prepared dirs.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-p222-orphan-mix-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -2074,7 +2016,6 @@ struct CameraSkipAndLimitTests {
             await drainBackend(backend)
         }
 
-        // 3) Empty UUID directories (ignoring .DS_Store) are removed with 0 manifest writes and 0 UI ghosts.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-p222-junk-zero-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -2198,10 +2139,6 @@ struct CameraSkipAndLimitTests {
         let endpoint = IOSCameraEndpoint(host: "192.168.122.1", connectionKey: "SSID:P2-22-EXIT", label: "Fake")
         let baseMillis: UInt64 = 1_700_000_000_000
 
-        // Part A: Real import child process saves photo 1, starts photo 2 chunk 2 -> Darwin._exit(42).
-        // Parent restarts store + backend + controller and verifies:
-        // (1) Photo 1 is durably persisted in manifest & originals/, counted in storedOriginalsBytes, and not re-downloaded on resume.
-        // (2) Photo 2 partial file is cleaned, originals/ has 0 unreferenced directories, and remaining items 2+3 resume cleanly.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-p222-exit-a-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -2245,7 +2182,6 @@ struct CameraSkipAndLimitTests {
             try check(restartedStore.snapshot.jobs[0].requiresNewImport(connected: true, assets: controller.assets),
                       "P2-22 _exit(42) Part A: Reconnect across process restart routes unhashed pending items to fresh selection")
 
-            // Fresh incremental scan over all 3 assets reuses persisted photo 1 via 3-segment sampling (no full re-download, no duplicate file).
             controller.customCutoff = Date(timeIntervalSince1970: Double(baseMillis) / 1000)
             let reconnectScan = controller.incrementalScan(customCutoff: controller.customCutoff, includeUndated: false)
             controller.startIncremental(reconnectScan)
@@ -2270,9 +2206,6 @@ struct CameraSkipAndLimitTests {
             await drainBackend(backend)
         }
 
-        // Part B: Hard-exit child leaves unreferenced originals/<uuid>/ dirs: 1 complete photo (cross-version #339 crash)
-        // plus a nonempty residue dir and an empty dir. Parent restarts store + backend + controller:
-        // complete original is re-adopted and prunable after export; empty dir is deleted; nonempty residue is preserved.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-p222-exit-b-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -2331,7 +2264,6 @@ struct CameraSkipAndLimitTests {
 
         try await withReleasedBackend {
             let store = try CameraOriginalStore(directory: root)
-            // Save 1 valid historical original to verify all originals survive restart after >10,000 skips.
             let channel = FakeSonyCameraChannel(entries: [
                 FakeSonyCameraEntry(content: 90_001, name: "DSC90001.ARW", createdMillis: baseMillis, bytes: validRAWBytes(71))
             ])
@@ -2348,7 +2280,6 @@ struct CameraSkipAndLimitTests {
             }
             await drainBackend(backend)
 
-            // Skip 6,000 items then 4,001 items (cumulative 10,001 > maximumAssets 10,000).
             let batch1 = (1...6_000).map(snapshot)
             let job1 = try store.enqueue(device: device, connectionKey: endpoint.connectionKey,
                                          assets: batch1, listingOwner: UUID(),
@@ -2373,7 +2304,6 @@ struct CameraSkipAndLimitTests {
             return backend.queue
         }
 
-        // Reopen store from disk: must not throw "Invalid camera storage manifest" and must preserve originals + newest 10,000 skipped items.
         let reopened = try CameraOriginalStore(directory: root)
         let skipped = reopened.snapshot.skippedAssets(for: device, connectionKey: endpoint.connectionKey)
         try check(reopened.snapshot.originals.count == 1,
@@ -2403,7 +2333,6 @@ struct CameraSkipAndLimitTests {
                                 createdMillis: baseMillis + UInt64(index), bytes: sampleBytes)
         }
 
-        // Part A: 10,000 -> legal shutter -> 10,001 -> .ready + listingLimitExceeded keep-alive past shutterTimeout -> backend.capture guard -> language switch cleanup -> recovery.
         do {
             UserDefaults.standard.set("zh-Hans", forKey: L10n.preferenceKey)
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-in6-10000-\(UUID().uuidString)")
@@ -2413,8 +2342,7 @@ struct CameraSkipAndLimitTests {
             let shot10001 = FakeSonyCameraEntry(content: 10_001, name: "DSC10001.ARW",
                                                 createdMillis: baseMillis + 50_000, bytes: validRAWBytes(92))
             channel.onShutter = { [weak channel] in
-                // Caller already holds channel lock during write().
-                channel?.entries.append(shot10001)
+                channel?.updateEntries { $0.append(shot10001) }
             }
             var openedSession: SonyCameraSession?
             var capturedRun: IOSCameraRun?
@@ -2438,20 +2366,17 @@ struct CameraSkipAndLimitTests {
                       openedSession?.stopped == false && !channel.closed,
                       "I-N6 boundary: 10,000 -> legal shutter -> 10,001 settles to .ready + listingLimitExceeded instead of .waiting or .paused")
 
-            // Wait past shutterTimeout (3.5s) across at least one more poll: captureUnknown 35s timeout must be exempted under limit.
             try await Task.sleep(nanoseconds: 2_000_000_000)
             try check(controller.connected && controller.phase == .ready && controller.listingLimitExceeded &&
                       openedSession?.stopped == false && !channel.closed && controller.hasUnknownShot,
                       "I-N6 boundary: Poll elapsed past shutterTimeout exempts captureUnknown disconnect while listingLimitExceeded holds")
 
-            // Direct backend.capture guard during async window / listingLimitExceeded must not fire shutter.
             let shuttersBefore = channel.shutterCommands
             if let run = capturedRun { backend.capture(run) }
             try await Task.sleep(nanoseconds: 200_000_000)
             try check(channel.shutterCommands == shuttersBefore && controller.phase == .ready,
                       "I-N6 guard: backend.capture drops shutter while listingLimitExceeded is active and stays .ready")
 
-            // Switching UI language while over limit must still clear the limit notice upon recovery.
             UserDefaults.standard.set("en", forKey: L10n.preferenceKey)
             channel.updateEntries { $0 = [exact10000[0], exact10000[1], shot10001] }
             try await waitUntil(timeout: 6) {
@@ -2469,7 +2394,6 @@ struct CameraSkipAndLimitTests {
             await drainBackend(backend)
         }
 
-        // Part B: resume: true when card exceeds 10,000 keeps tether alive, blocks backend.capture, and triggers finishTetherResume upon recovery.
         do {
             UserDefaults.standard.set("zh-Hans", forKey: L10n.preferenceKey)
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-in6-resume-\(UUID().uuidString)")
@@ -2553,7 +2477,6 @@ struct CameraSkipAndLimitTests {
             try check(store.snapshot.jobs.count == 1, "P2-22 persist failure: Seed job written")
             resetWrites()
 
-            // 1) Normal batch exit where persist() fails: must throw, roll back memory to 1 seed job, and keep batchDepth == 0 so next batch still coalesces.
             try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
             var normalExitThrew = false
             do {
@@ -2578,7 +2501,6 @@ struct CameraSkipAndLimitTests {
             try check(writesAfterNormalRecovery == 1 && store.snapshot.jobs.count == 4,
                       "P2-22 persist failure recovery: Next performBatch with 3 changes still coalesces to 1 write (actual: \(writesAfterNormalRecovery))")
 
-            // 2) Exception batch exit where persist() also fails: must surface persist failure (not swallow), roll back, and recover batchDepth.
             resetWrites()
             try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
             var exceptionExitError: Error?
@@ -2712,7 +2634,6 @@ struct CameraSkipAndLimitTests {
         try await waitUntil { controller.phase == .ready && controller.shutterReady }
         try check(!controller.cameraFocusLocked, "Initial 0xD213=1 is not focus-locked")
 
-        // 1. Tap-to-focus via 0xD2E4 + S1 half-press latches cameraFocusLocked=true even after S1 release resets 0xD213=1
         controller.setFocusPoint(u: 0.25, v: 0.25, x: 160, y: 120)
         try check(controller.focusBusy && controller.tapFocusPoint != nil && controller.liveViewFrames.isEmpty,
                   "setFocusPoint enters focusBusy with tap reticle and clears stale overlays")
@@ -2723,7 +2644,6 @@ struct CameraSkipAndLimitTests {
                   channel.recorded9207.map(\.1) == [UInt32((160 << 16) | 120), 2, 1],
                   "Tether tap-to-focus runs 0xD2E4 then S1 press+release and latches focus lock")
 
-        // 1b. Low-contrast failure (0xD213=3) clears previous lock and keeps cameraFocusLocked=false
         nextS1Indication = 3
         controller.setFocusPoint(u: 0.4, v: 0.4, x: 256, y: 192)
         try await waitUntil(timeout: 3.0) { !controller.focusBusy }
@@ -2731,7 +2651,6 @@ struct CameraSkipAndLimitTests {
                   "Low-contrast 0xD213=3 leaves cameraFocusLocked false")
         nextS1Indication = 6
 
-        // 2. Cancel touch focus via 0xD2E5 clears cancel pill and resets 0xD285=0
         controller.cancelTouchFocus()
         try await waitUntil(timeout: 3.0) { !controller.focusBusy }
         try check(controller.phase == .ready && !controller.canCancelTouchFocus && !controller.cameraFocusLocked && controller.notice == nil &&
@@ -2739,7 +2658,6 @@ struct CameraSkipAndLimitTests {
                   channel.recorded9207.suffix(2).map(\.1) == [2, 1],
                   "cancelTouchFocus sends 0xD2E5 press+release, clears focus lock, and hides cancel pill")
 
-        // 3. Non-fatal PTP rejection keeps tether session .ready with notice
         channel.next9207Status = 0x2019
         controller.setFocusPoint(u: 0.5, v: 0.5, x: 320, y: 240)
         try await waitUntil(timeout: 3.0) { !controller.focusBusy && controller.notice != nil }
@@ -2747,7 +2665,6 @@ struct CameraSkipAndLimitTests {
                   controller.tapFocusPoint == nil && controller.notice == "当前状态下相机未接受对焦点设置。",
                   "Aligned 0x9207 rejection keeps tether session ready with focus notice")
 
-        // 4. Manual focus (0x500A == 1, 0xD284 == 0) surfaces MF notice with 0 extra 0x9207 writes
         channel.setExtraProperty(0xd284, value: 0, enabled: 0)
         channel.setExtraProperty(0x500a, value: 1, enabled: 1)
         let writeCountBeforeMF = channel.recorded9207.count
@@ -2763,8 +2680,6 @@ struct CameraSkipAndLimitTests {
     }
 
     @MainActor static func testManualBrowseOrderNewestFirst() async throws {
-        // 1) Mobile protocol end-to-end via controller: newest capture first, equal timestamps reversed, undated last,
-        //    while controller.assets retains protocol listing order.
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-manual-order-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try CameraOriginalStore(directory: root)
@@ -2795,7 +2710,6 @@ struct CameraSkipAndLimitTests {
         ], "Manual browse order shows newest mobile capture first, reverses equal-timestamp ties, and puts undated last")
         controller.stop()
 
-        // 2) Legacy protocol snapshots (yyyyMMdd'T'HHmmss): newest first, same-second burst reversed, undated last.
         let owner = UUID()
         func legacy(_ content: UInt32, _ name: String, _ created: String) -> CameraRemoteAsset {
             CameraRemoteAsset(owner: owner, snapshot: CameraAssetSnapshot(
@@ -2848,8 +2762,6 @@ struct CameraSkipAndLimitTests {
             }
         }
 
-        // Subtest A: Normal import (ARW + JPG) saves to Photos via fileURL, avoids duplicates on re-import,
-        // and re-saves if deleted from Photos when verifiable.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-photos-a-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -2894,14 +2806,12 @@ struct CameraSkipAndLimitTests {
             try check(diskRawID == "ph-asset-1" && diskJpgID == "ph-asset-2",
                       "Photos Subtest A: photoLibraryAssetID persists to manifest.json on disk")
 
-            // Re-import in addOnly mode (assetExists returns nil): must NOT duplicate in Photos.
             controller.selection = Set(controller.assets.map(\.id))
             controller.importSelected()
             try await waitUntil { controller.phase == .browsing && controller.lastSavedToPhotoLibraryCount == 2 }
             try check(saver.savedFiles.count == 2,
                       "Photos Subtest A: Re-import in addOnly mode does not duplicate already-saved Photos assets")
 
-            // Simulate user deleting DSC09001.ARW from Photos while DSC09002.JPG remains.
             saver.existingAssetIDs = [jpgOrig.photoLibraryAssetID!]
             controller.selection = Set(controller.assets.map(\.id))
             controller.importSelected()
@@ -2912,8 +2822,6 @@ struct CameraSkipAndLimitTests {
             controller.stop()
         }
 
-        // Subtest B: Permission denied keeps local originals in CameraOriginalStore, keeps session connected,
-        // and subsequent re-import after permission grant saves the sampled reuse to Photos.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-photos-b-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -2944,7 +2852,6 @@ struct CameraSkipAndLimitTests {
                       && controller.notice == "照片已保存在 RawLab 内，但未保存到手机相册。请在系统设置中允许 RawLab 添加照片。",
                       "Photos Subtest B: Denied Photos permission keeps camera connected and surfaces actionable guidance")
 
-            // Grant permission and re-import (triggers 3x64KiB sampling reuse and completes Photos save).
             channel.resetTransferStats()
             saver.authorized = true
             controller.selection = [controller.assets[0].id]
@@ -2958,7 +2865,6 @@ struct CameraSkipAndLimitTests {
             controller.stop()
         }
 
-        // Subtest C: Photos write error preserves local original and keeps camera connected.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-photos-c-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -3033,11 +2939,12 @@ struct CameraSkipAndLimitTests {
         try check(saver.requestAuthCalls >= 1 && saver.savedFiles.isEmpty,
                   "Tether Photos: Pre-authorizes photo library on connect without saving baseline card photos")
 
-        // Shot 1: Software shutter appends DSC09101.ARW -> auto-downloaded & saved to Photos.
         channel.onShutter = { [weak channel] in
-            channel?.entries.append(
-                FakeSonyCameraEntry(content: 2, name: "DSC09101.ARW", createdMillis: baseMillis + 2_000, bytes: validRAWBytes(91))
-            )
+            channel?.updateEntries {
+                $0.append(
+                    FakeSonyCameraEntry(content: 2, name: "DSC09101.ARW", createdMillis: baseMillis + 2_000, bytes: validRAWBytes(91))
+                )
+            }
         }
         controller.capture()
         try await waitUntil(timeout: 8) { controller.phase == .ready && controller.recentTetherOriginals.count == 1 }
@@ -3045,7 +2952,6 @@ struct CameraSkipAndLimitTests {
                   && controller.recentTetherOriginals[0].photoLibraryAssetID == "ph-tether-1" && controller.notice == nil,
                   "Tether Photos (Shot 1): Software shutter auto-saves new ARW to photo library with assetID")
 
-        // Shot 2: Camera-side shutter appends DSC09102.JPG -> polled & saved to Photos without duplicating Shot 1.
         let jpegBytes = try makeLargeJPEG(targetSize: 16_384, seed: 92)
         channel.updateEntries {
             $0.append(FakeSonyCameraEntry(content: 3, name: "DSC09102.JPG", createdMillis: baseMillis + 3_000, bytes: jpegBytes))
@@ -3055,7 +2961,6 @@ struct CameraSkipAndLimitTests {
                   && controller.recentTetherOriginals.allSatisfy { $0.photoLibraryAssetID != nil },
                   "Tether Photos (Shot 2): Camera-side shutter auto-saves new JPG to photo library without duplicating Shot 1")
 
-        // Shot 3: Photos permission denied mid-session -> preserves local original in store and keeps tether ready.
         saver.authorized = false
         channel.updateEntries {
             $0.append(FakeSonyCameraEntry(content: 4, name: "DSC09103.ARW", createdMillis: baseMillis + 4_000, bytes: validRAWBytes(93)))
@@ -3131,27 +3036,23 @@ struct CameraSkipAndLimitTests {
         try await waitUntil(timeout: 20) { controller.phase == .ready }
         let baselineLists = currentCardListCount()
 
-        // Shot 1 via camera-body shutter reports 0xD215 = 0x8001.
         appendEntry(FakeSonyCameraEntry(content: 201, name: "DSC00201.ARW", createdMillis: 1_730_000_001_000, bytes: validRAWBytes(61)))
         setHostHint(0x8001)
         try await waitUntil(timeout: 20) { controller.phase == .ready && controller.recentTetherOriginals.count == 1 }
         try check(controller.recentTetherOriginals.first?.name == "DSC00201.ARW",
                   "Legacy host hint receives shot 1 without waiting for 120s idle check")
 
-        // Shot 2 arrives while 0xD215 stays 0x8001 (never observed as 0 between shots).
         appendEntry(FakeSonyCameraEntry(content: 202, name: "DSC00202.ARW", createdMillis: 1_730_000_002_000, bytes: validRAWBytes(62)))
         try await waitUntil(timeout: 20) { controller.phase == .ready && controller.recentTetherOriginals.count == 2 }
         try check(Set(controller.recentTetherOriginals.map(\.name)) == ["DSC00201.ARW", "DSC00202.ARW"],
                   "Legacy same host-hint value receives shot 2 without waiting for 120s idle check")
 
-        // Sticky 0xD215 with no new original triggers one empty reconciliation and then stays quiet.
         let listsBeforeSticky = currentCardListCount()
         try await waitUntil(timeout: 20) { currentCardListCount() == listsBeforeSticky + 1 && controller.phase == .ready }
         try await Task.sleep(nanoseconds: 3_500_000_000)
         try check(currentCardListCount() == listsBeforeSticky + 1 && currentCardListCount() == baselineLists + 3,
                   "Sticky non-zero 0xD215 after an empty reconciliation does not trigger a second reconciliation")
 
-        // App shutter forgets the remembered sticky hint so the next poll reconciles before the 6s fallback.
         let listsBeforeCapture = currentCardListCount()
         var shutterFiredAt: Date?
         stateLock.withLock {
@@ -3165,7 +3066,6 @@ struct CameraSkipAndLimitTests {
         let capturedAt = stateLock.withLock { shutterFiredAt }
         let reconcileTriggeredDelay = Date().timeIntervalSince(capturedAt ?? .distantPast)
         try await waitUntil(timeout: 20) { controller.phase == .ready && controller.recentTetherOriginals.count == 3 }
-        // Post-S2 pause (1.035s) + enterContents (3.5s): immediate poll hits ~4.5-6.0s vs ~10.5-12.0s on the 6s fallback.
         try check(capturedAt != nil && reconcileTriggeredDelay < 8.5,
                   "Legacy capture() forgets lastHostHint so same 0xD215 triggers immediate poll instead of 6s fallback (elapsed=\(String(format: "%.2f", reconcileTriggeredDelay))s)")
 
@@ -3196,7 +3096,6 @@ struct CameraSkipAndLimitTests {
         try target.handle.write(contentsOf: shot1Bytes)
         try target.handle.close()
         _ = try store.complete(job: job.id, item: job.items[0].id, digest: sha256Hex(shot1Bytes))
-        // Leave an unconfirmed shutter owned by an earlier run.
         try store.markShutterRequested(owner: UUID())
         try check(store.snapshot.canResumeTether, "Seeded legacy tether record is resumable")
 
@@ -3227,7 +3126,6 @@ struct CameraSkipAndLimitTests {
         }
         let listsAfterResume = stateLock.withLock { cardListCount }
 
-        // Trigger one empty reconciliation via host hint and verify nextCardCheck stays on the 120s idle schedule.
         let ch = stateLock.withLock {
             sharedHostHint = 0x8001
             return activeChannel
@@ -3327,7 +3225,6 @@ struct CameraSkipAndLimitTests {
         controller.connect(endpoint: endpoint, mode: .importing, cardConfirmed: false, resume: false)
         try await waitUntil { controller.phase == .browsing && controller.assets.count == 2 }
 
-        // 1) Manual mode with adjust=true shrinks JPEG to 40x20, keeps ARW untouched, and sends shrunk JPEG to Photos.
         controller.setIncrementalMode(false)
         controller.setJPEGOptions(CameraJPEGOptions(adjust: true, longEdge: 40, quality: 72))
         controller.selection = Set(controller.assets.map(\.id))
@@ -3347,7 +3244,6 @@ struct CameraSkipAndLimitTests {
         try check(storedRaw.jpegSource == nil && storedRawBytes == rawBytes,
                   "Manual import with JPEG resize leaves paired ARW untouched")
 
-        // 2) Switch to adjust=false and manually import the JPEG: keeps full 128x64 resolution without reusing resized copy.
         controller.setJPEGOptions(CameraJPEGOptions(adjust: false))
         let jpgAsset = try controller.assets.first { $0.snapshot.name == "DSC09201.JPG" }
             ?? { throw CameraProtocolError.invalid("Missing JPG remote asset") }()
@@ -3361,7 +3257,6 @@ struct CameraSkipAndLimitTests {
                   && unadjustedOrig?.size == UInt64(jpegBytes.count),
                   "Manual import with adjust=false stores full 128x64 JPEG original")
 
-        // 3) Re-enable adjust=true when an unadjusted local copy exists: must NOT bypass resizing via 3x64KiB sampling!
         channel.resetTransferStats()
         controller.setJPEGOptions(CameraJPEGOptions(adjust: true, longEdge: 40, quality: 72))
         controller.selection = [jpgAsset.id]
@@ -3548,7 +3443,6 @@ struct CameraSkipAndLimitTests {
             }
         }
 
-        // Also assert slot1 vs slot2 withoutLocator remains distinct.
         let s1 = CameraAssetSnapshot(content: 10, file: 1, storage: 0, format: 0, name: "DSC00010.ARW", size: 1024, created: "100", modified: "", slot: 1)
         let s2 = CameraAssetSnapshot(content: 10, file: 1, storage: 0, format: 0, name: "DSC00010.ARW", size: 1024, created: "100", modified: "", slot: 2)
         try check(s1.withoutLocator != s2.withoutLocator && s2.withoutLocator.slot == 2,
@@ -3603,19 +3497,16 @@ struct CameraSkipAndLimitTests {
         let controller = IOSCameraController(backend: backend)
         let endpoint = IOSCameraEndpoint(host: "192.168.122.1", connectionKey: "SSID:FAKE-SSH", label: "Fake")
 
-        // 1. Direct refused -> SSH probed -> prompts Access Auth.
         controller.connect(endpoint: endpoint, mode: .importing, cardConfirmed: false, resume: false)
         try await waitUntil { controller.accessAuthPrompt != nil && controller.phase == .paused }
         try check(controller.accessAuthPrompt?.fingerprint == validFP && controller.accessAuthPrompt?.hasSavedCredentials == false,
                   "Direct connection refusal with reachable SSH surfaces IOSCameraAccessAuthPrompt")
 
-        // 2. Submitting valid SSH credentials when PTP/IP over tunnel fails must NOT save credentials and must clear auth card to show error.
         controller.submitAccessAuth(user: "camuser", password: "campass")
         try await waitUntil { controller.phase == .paused && controller.accessAuthPrompt == nil && controller.notice != nil }
         try check(authStore.load(cameraID: endpoint.connectionKey) == nil,
                   "Credentials are NOT persisted when PTP/IP session fails inside SSH tunnel")
 
-        // 3. Reconnect, submit credentials with healthy PTP/IP -> browses assets and saves credentials.
         failPTPOverTunnel = false
         ptpConnectionCount = 0
         controller.connect(endpoint: endpoint, mode: .importing, cardConfirmed: false, resume: false)
@@ -3629,7 +3520,6 @@ struct CameraSkipAndLimitTests {
             controller.stop { continuation.resume() }
         }
 
-        // 4. Subsequent connect auto-authenticates over SSH without showing prompt, and forgetSavedAccessAuth deletes stored record.
         activePTPChannel = FakeSonyCameraChannel(mode: .mobile, supportsTethering: true, entries: [
             FakeSonyCameraEntry(content: 2, name: "DSC00101.ARW", createdMillis: baseMillis + 2_000, bytes: validRAWBytes(2))
         ])
@@ -3648,7 +3538,6 @@ struct CameraSkipAndLimitTests {
         try check(authStore.load(cameraID: endpoint.connectionKey) == nil,
                   "forgetAccessAuth clears stored SSH credentials")
 
-        // 5. Tethering mode over SSH tunnel opens Live View through run.channelOpener on port 60152 with Host: localhost:60152.
         activePTPChannel = FakeSonyCameraChannel(mode: .mobile, supportsTethering: true, entries: [])
         activePTPChannel.liveViewURLString = "http://192.168.122.1:60152/liveviewstream?k=ssh"
         ptpConnectionCount = 0
@@ -3720,7 +3609,6 @@ struct CameraSkipAndLimitTests {
         let store = try CameraOriginalStore(directory: root)
         let rawBytes = validRAWBytes(88)
 
-        // 1) Legacy import with 90 handles enters .browsing immediately and streams newest handles first.
         let importEntries = (1...90).map { index in
             FakeSonyCameraEntry(
                 content: UInt32(index),
@@ -3775,7 +3663,6 @@ struct CameraSkipAndLimitTests {
         }
         await drainBackend(importBackend)
 
-        // 2) Legacy fresh tether on 500-handle card bounds initial 0x1008 queries and reconciles new shot with 1 discovery 0x1008.
         var sharedEntries = (1...500).map { index in
             FakeSonyCameraEntry(
                 content: UInt32(index),
@@ -3827,9 +3714,6 @@ struct CameraSkipAndLimitTests {
     }
 
     @MainActor static func testLegacyReconnectResumeAndTetherBurstAndFallbackSafety() async throws {
-        // 1) Legacy reconnect resume: while streaming card listing, requiresNewImport stays false,
-        //    dismissIncrementalJob is gated, completed listing is reused on resume without re-scanning all handles,
-        //    and direct resumeImport while listing is in progress completes instead of silently no-oping.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-legacy-resume-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -3910,7 +3794,6 @@ struct CameraSkipAndLimitTests {
 
             controller.connect(endpoint: endpoint, mode: .importing, cardConfirmed: false, resume: false)
             try await waitUntil { controller.phase == .browsing }
-            // Simulate partial newest-first listing before handle 1 (oldest) has arrived.
             let partialAssets = Array(controller.assets.filter { $0.snapshot.name != "DSC00001.ARW" })
             try check(!pendingJob.requiresNewImport(connected: true, listingComplete: false, assets: partialAssets),
                       "While legacy card listing is still in progress, incomplete assets must not misclassify job as requiresNewImport")
@@ -3935,7 +3818,6 @@ struct CameraSkipAndLimitTests {
             }
             await drainBackend(backend)
 
-            // Direct resumeImport called while isListingCard == true must also complete (never silently drop).
             let root2 = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-legacy-resume-early-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root2) }
             try FileManager.default.createDirectory(at: root2, withIntermediateDirectories: true)
@@ -3960,9 +3842,6 @@ struct CameraSkipAndLimitTests {
             await drainBackend(backend2)
         }
 
-        // 2) Legacy tether burst > 64 files (66 shots) and full-scan fallback after initialBaselineOnly:
-        //    - All 66 burst shots are transferred across 2 polls (64 + 2) without dropping handles 65..66.
-        //    - Full-scan fallback (after photoLimitExceeded + cleared legacyInspectedHandles) never imports the 200 historical baseline files.
         do {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-legacy-burst-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: root) }
@@ -4003,7 +3882,6 @@ struct CameraSkipAndLimitTests {
             try await waitUntil(timeout: 20) { controller.phase == .ready }
             try check(store.snapshot.originals.isEmpty, "Initial tether baseline does not import historical files")
 
-            // Shoot 66 new files in one burst (> CameraTetherRecord.maximumFilesPerTransfer = 64).
             let burstEntries: [FakeSonyCameraEntry] = (201...266).map { (index: Int) -> FakeSonyCameraEntry in
                 let millis: UInt64 = 1_730_201_000_000 + UInt64(index) * 1_000
                 let seed = UInt8(10 + (index % 200))
@@ -4028,8 +3906,6 @@ struct CameraSkipAndLimitTests {
             try check(savedBurstNames == expectedBurstNames,
                       "All 66 burst shots (> 64 per-job cap) are saved without dropping overflow handles or importing baseline files")
 
-            // Trigger photoLimitExceeded mid-session, force legacyInspectedHandles = nil (full-scan fallback),
-            // and add 1 new shot (267): must import ONLY DSC00267.ARW and 0 of the 200 historical files!
             let activeRemote2 = stateLock.withLock { () -> FakeSonyCameraChannel? in
                 overrideHandleCount = 12_000
                 sharedHint = 0x8002
@@ -4158,7 +4034,6 @@ struct CameraSkipAndLimitTests {
                 let slice = cursor == 0 ? entries : []
                 var data = Data(repeating: 0, count: 144)
                 data.appendLE(UInt32(slice.count))
-                // Group entries by (content, created) so RAW+JPEG share one mobile content entry.
                 var grouped: [(content: UInt32, created: UInt64, files: [(file: UInt32, name: String, size: UInt64)])] = []
                 for e in slice {
                     if let idx = grouped.firstIndex(where: { $0.content == e.content }) {
@@ -4283,7 +4158,6 @@ struct CameraSkipAndLimitTests {
         let assetB = controller.assets.first { $0.snapshot.name == "DSC00030.JPG" }!
         let assetC = controller.assets.first { $0.snapshot.name == "DSC00040.JPG" }!
 
-        // 1. Pair negative cache isolation: RAW 0x923e failure must NOT block sibling JPG sharing thumbnailCacheKey.
         controller.thumbnail(pairRaw)
         try await waitUntil { channel.smallPreviewCalls.count == 1 }
         try await Task.sleep(nanoseconds: 50_000_000)
@@ -4292,7 +4166,6 @@ struct CameraSkipAndLimitTests {
         try check(channel.smallPreviewCalls.count == 2 && controller.thumbnailImage(for: pairRaw)?.cgImage?.width == 32,
                   "High #2/Nit: Failed RAW thumbnail does not poison sibling JPG sharing thumbnailCacheKey")
 
-        // 2. Rapid paging A -> B -> C while A is in flight: B is dropped (superseded), stale A never overwrites C!
         controller.showPreview(assetA)
         try await waitUntil(timeout: 5) { channel.enteredFirstLarge }
         controller.showPreview(assetB)
@@ -4301,7 +4174,6 @@ struct CameraSkipAndLimitTests {
         try await waitUntil(timeout: 5) {
             !controller.previewLoading && controller.preview?.cgImage?.width == 48
         }
-        // Let any stray async decode settle to prove stale A never overwrites C.
         try await Task.sleep(nanoseconds: 100_000_000)
         try check(channel.largePreviewOrder == [20, 40] && controller.preview?.cgImage?.width == 48 && !controller.previewLoading,
                   "High #2: Rapid paging A->B->C drops superseded B and displays C without stale A overwrite (order=\(channel.largePreviewOrder), width=\(controller.preview?.cgImage?.width ?? 0))")

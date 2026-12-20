@@ -142,25 +142,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         let model = EditorModel(lookDirectory: looksDir, editDirectory: editsDir, batchDirectory: batchDir)
         model.open(target); try rendered(model)
 
-        let gate = DispatchSemaphore(value: 0)
-        let release = DispatchSemaphore(value: 0)
-        let lock = NSLock()
-        var shouldFail = false
-        let controlledStore = try MacEditPersistence(directory: editsDir, writeData: { data, url in
-            lock.lock()
-            let fail = shouldFail
-            lock.unlock()
-            if gate.wait(timeout: .now()) == .success {
-                // no-op; use separate block flag below
-            }
-            if fail {
-                throw CocoaError(.fileWriteOutOfSpace)
-            }
-            try data.write(to: url, options: .atomic)
-        })
-        _ = controlledStore
-
-        // Verify interaction end enqueues async commit and saveEdits() acts as flush barrier.
         model.setInteracting(true)
         model.settings.exposure = 1.75
         model.setInteracting(false)
@@ -171,16 +152,15 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   (try MacEditPersistence(directory: editsDir).state(for: target)?.settings.exposure == 1.75),
                   "saveEdits() flush barrier durably persists async edit to disk")
 
-        // Verify async failure rolls back committed state and marks dirty + saveError.
+        let lock = NSLock()
+        var shouldFail = false
         let failStore = try MacEditPersistence(directory: editsDir, writeData: { data, url in
-            if gate.wait(timeout: .now()) == .success { /* unused */ }
             lock.lock()
             let fail = shouldFail
             lock.unlock()
             if fail { throw CocoaError(.fileWriteOutOfSpace) }
             try data.write(to: url, options: .atomic)
         })
-        _ = release
         let priorCommitted = model.committedEdit
         model.editStore = failStore
         model.committedEdit = priorCommitted
@@ -194,8 +174,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   model.committedEdit?.state?.settings.exposure == 1.75,
                   "Failed async edit commit rolls back history transaction, preserves committedEdit, restores dirty=true, and surfaces saveError on flush")
 
-        // Reopen a photo with pre-existing persisted exposure=1.25 in a fresh EditorModel (knownRecords[path] == nil):
-        // failing the first async edit must preserve committedEdit.state?.settings.exposure == 1.25 and undo baseline.
         let reopenPhoto = dir.appendingPathComponent("reopen-preexisting.png")
         try FileManager.default.copyItem(at: photo, to: reopenPhoto)
         let reopenEditsDir = dir.appendingPathComponent("reopen-edits")
@@ -239,7 +217,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(reopenModel.settings.exposure == 1.25 && reopenModel.committedEdit?.state?.settings.exposure == 1.25,
                   "Second undo after post-failure edit restores pre-existing 1.25, not nil")
 
-        // Verify pendingAllResetRevision and processingMigrationReceipt are restored if async reset-all fails.
         let migPhoto = dir.appendingPathComponent("migration-reset-fail.png")
         try FileManager.default.copyItem(at: photo, to: migPhoto)
         let migEditsDir = dir.appendingPathComponent("mig-edits")
@@ -272,7 +249,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   migModel.committedEdit?.state?.settings.exposure == 0.9,
                   "Failed async reset-all restores processingMigrationReceipt, pendingAllResetRevision, and committedEdit")
 
-        // PROBE_498_RUNLOOP: A1 fails on ioQueue before RunLoop.main drains -> A2 enqueued on main -> no split-brain.
         let runloopDir = dir.appendingPathComponent("runloop-split-brain")
         let runloopEditsDir = runloopDir.appendingPathComponent("edits")
         try FileManager.default.createDirectory(at: runloopDir, withIntermediateDirectories: true)
@@ -291,7 +267,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         runloopModel.edited()
         try check(runloopModel.saveEditsAsync(), "First async edit enqueues optimistically")
         runloopModel.editStore?.waitForPendingIO()
-        // Before RunLoop.main drains A1's failure, enqueue A2 via saveEditsAsync().
         runloopModel.settings.exposure = 2.0
         runloopModel.edited()
         try check(runloopModel.saveEditsAsync(), "Second async edit enqueues before RunLoop.main drains A1")
@@ -307,7 +282,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   runloopModel.adjustmentSession?.transactions.count == 1,
                   "EditorModel RunLoop pre-drain async failure never split-brains committedEdit vs disk")
 
-        // Verify saveEdits() never masks flushedOK == false when an undrained async commit fails transiently.
         let maskDir = dir.appendingPathComponent("save-edits-mask")
         let maskEditsDir = maskDir.appendingPathComponent("edits")
         try FileManager.default.createDirectory(at: maskDir, withIntermediateDirectories: true)
@@ -334,7 +308,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   (try MacEditPersistence(directory: maskEditsDir).state(for: maskPhoto)?.settings.exposure == 1.2),
                   "Subsequent explicit saveEdits() retry after flush failure succeeds cleanly")
 
-        // Verify stale rolled-back A2 completion does not clobber newer A3 saveError/committedEdit.
         let staleDir = dir.appendingPathComponent("stale-a2-clobber")
         let staleEditsDir = staleDir.appendingPathComponent("edits")
         try FileManager.default.createDirectory(at: staleDir, withIntermediateDirectories: true)
@@ -375,14 +348,12 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         a1Release.signal()
         try check(b1Entered.wait(timeout: .now() + 5) == .success, "Stale-clobber B1 pauses ioQueue")
 
-        // Drain A1 while B1 holds ioQueue; A1 rolls back [A1, A2].
         let staleDeadline = Date().addingTimeInterval(5)
         while staleModel.saveError == nil && Date() < staleDeadline {
             RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005))
         }
         try check(staleModel.saveError != nil && staleModel.committedEdit?.state == nil, "A1 failure drains cleanly")
 
-        // Enqueue A3 while B1 still holds ioQueue (ahead of A2's failure delivery).
         staleModel.settings.exposure = 3.0; staleModel.edited()
         try check(staleModel.saveEditsAsync(), "Stale-clobber A3 enqueues after A1 rollback")
         b1Release.signal()
@@ -396,9 +367,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   (try MacEditPersistence(directory: staleEditsDir).state(for: stalePhoto)?.settings.exposure == 3.0),
                   "Stale rolled-back A2 completion does not clobber newer A3 saveError or committedEdit")
 
-        // INV-5 revert-to-red: prior async commit C1 fails into pre-delivery window, then C2 enqueues
-        // via commitAdjustmentAsync and also fails I/O. C2 must still roll back committedEdit, set dirty,
-        // surface saveError, and drain unsettledAsyncCommitTokens cleanly.
         let inv5Dir = dir.appendingPathComponent("inv5-predrain-double-fail")
         let inv5EditsDir = inv5Dir.appendingPathComponent("edits")
         try FileManager.default.createDirectory(at: inv5Dir, withIntermediateDirectories: true)
@@ -421,7 +389,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(inv5Model.saveEditsAsync(), "INV-5 C1 enqueues optimistically")
         inv5Model.editStore?.waitForPendingIO()
 
-        // C1 has now failed on ioQueue but has not been delivered on RunLoop.main yet.
         inv5Model.settings.exposure = 2.0; inv5Model.edited()
         try check(inv5Model.saveEditsAsync(), "INV-5 C2 enqueues while C1 failure awaits delivery")
         try check(!inv5Model.saveEdits(), "INV-5 flush reports failure across C1 and C2")
@@ -574,7 +541,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
             editDirectory: root.appendingPathComponent("recipe-edits"), batchDirectory: root.appendingPathComponent("recipe-batch"))
         model.open(first); try rendered(model)
         model.selectMasterRecipe(.hamadaDaylightV2); try rendered(model)
-        // v5 white-box recipe has no standalone LUT, so partial [.look] copy downgrades to neutral.
         let v5Payload = try model.copyAdjustments(scope: .custom([.look]))
         model.open(second); try rendered(model)
         let beforeV5 = model.settings
@@ -585,7 +551,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(model.settings.exposure == beforeV5.exposure && model.settings.hsl == beforeV5.hsl,
             "partial v5 look downgrade does not reapply recipe parameter deltas")
 
-        // Legacy v4 recipe partial [.look] copy still resolves the bundled legacy CUBE as recipe-lut:<id>.
         model.open(first); try rendered(model)
         model.settings.setTransferRecipe("hamada_daylight_v2", settingsVersion: 4)
         try check(model.saveEdits(), "legacy v4 recipe fixture saves")
@@ -613,7 +578,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
 
     static func historyErrorChecks(root: URL, first: URL) throws {
         let directory = root.appendingPathComponent("history-errors")
-        // 历史操作不再比较磁盘上的调整记录，改用原图身份变化触发失败；只改这张专用副本，不影响后续用例。
         let photo = root.appendingPathComponent("history-error-source").appendingPathExtension(first.pathExtension)
         try? FileManager.default.removeItem(at: photo)
         try FileManager.default.copyItem(at: first, to: photo)
@@ -661,7 +625,7 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   "Create linear and radial mask layers")
 
         if let lid = l1?.id {
-            let longName = String(repeating: "蒙", count: 60) // 180 UTF-8 bytes > 128
+            let longName = String(repeating: "蒙", count: 60)
             model.renameMaskLayer(id: lid, name: longName)
             let renamed = model.settings.localMaskSettings.layers.first { $0.id == lid }?.name ?? ""
             try check(!renamed.isEmpty && renamed.utf8.count <= LocalMaskLimits.maxNameBytes,
@@ -680,7 +644,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                       "Reorder moves layer back up")
         }
 
-        // Test all 6 component kinds and boolean ops (+, -, intersect)
         if let lid = l1?.id {
             _ = model.addMaskComponent(kind: .brush, op: .add, toLayerID: lid)
             _ = model.addMaskComponent(kind: .luminanceRange, op: .subtract, toLayerID: lid)
@@ -692,7 +655,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         }
         try rendered(model)
 
-        // Brush stroke decimation (>512 -> <=512) and single Undo entry
         if let lid = l1?.id,
            let brushComp = model.settings.localMaskSettings.layers.first(where: { $0.id == lid })?.components.first(where: { $0.kind == .brush }) {
             model.selectedMaskLayerID = lid
@@ -727,7 +689,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
             try check(afterRedoStrokes == 1, "Cmd+Shift+Z redo restores the brush stroke")
         }
 
-        // Stage-4 range eyedropper sampling
         if let lid = l1?.id,
            let lumComp = model.settings.localMaskSettings.layers.first(where: { $0.id == lid })?.components.first(where: { $0.kind == .luminanceRange }) {
             model.selectedMaskLayerID = lid
@@ -743,7 +704,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                       "Stage-4 luminance range eyedropper completes and disarms")
         }
 
-        // Magenta mask overlay async render & lifecycle cleanup
         model.maskOverlayEnabled = true
         let overlayDeadline = Date().addingTimeInterval(15)
         while model.maskOverlayImage == nil && Date() < overlayDeadline {
@@ -751,7 +711,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         }
         try check(model.maskOverlayImage != nil, "Magenta mask overlay renders asynchronously")
 
-        // Keyboard shortcuts: [, ], Shift+[, Shift+], O vs Cmd+O
         let radiusBefore = model.maskBrushRadius
         let featherBefore = model.maskBrushFeather
         try check(model.handleLocalEditKeyDown(charactersIgnoringModifiers: "]", modifiers: []),
@@ -769,7 +728,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(!model.maskOverlayEnabled && model.maskOverlayImage == nil,
                   "Toggling overlay off clears cached maskOverlayImage")
 
-        // Spot Heal / Clone stroke + manual source + Undo
         model.selectLocalEditMode(.spotHeal)
         model.spotHealToolMode = .clone
         model.spotHealToolSourceMode = .manual
@@ -796,7 +754,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                       "Manual source position updates spot heal item")
         }
 
-        // Photo switch clears mask overlay & HDR blocks local edits
         model.selectLocalEditMode(.localMasks)
         model.maskOverlayEnabled = true
         let overlayDeadline2 = Date().addingTimeInterval(15)
@@ -813,8 +770,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(model.localEditMode == .none && model.createMaskLayer(kind: .brush) == nil,
                   "HDR mode rejects/disables local mask edits")
 
-        // Desktop inspector expansion mode: default exclusive, optional type-aware multi-expand,
-        // modal suspend/restore, and single-active canvas probes while probe panels co-expand.
         model.open(photoA)
         try rendered(model)
         let savedPref = UserDefaults.standard.string(forKey: InspectorExpansionMode.preferenceKey)
@@ -852,7 +807,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   model.isAdjustmentToolExpanded(.bloom),
                   "Multi-expand keeps nested tools and promoted halation/bloom tools open simultaneously")
 
-        // Single-active canvas probe invariant across co-expanded panels
         model.hslTargetEnabled = true
         try check(model.hslTargetEnabled && model.hslTargetActive, "HSL target probe activates while co-expanded")
         model.curveTargetEnabled = true
@@ -866,7 +820,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   model.isAdjustmentToolExpanded(.hsl) && model.isAdjustmentToolExpanded(.toneCurve),
                   "Collapsing owning panel disables its probe without collapsing sibling tools")
 
-        // Chained modal transitions preserve and restore original co-expanded set
         model.selectLocalEditMode(.localMasks)
         try check(!model.isAdjustmentGroupExpanded(.color) && !model.isAdjustmentGroupExpanded(.light),
                   "Local Masks modal suspends global panels")
@@ -881,7 +834,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   model.isAdjustmentToolExpanded(.bloom),
                   "Exiting chained LocalMasks -> SpotHeal modal restores original co-expanded set")
 
-        // Quick presets modal suspends and restores
         model.showQuickPresets()
         try check(model.quickPresetsVisible && !model.isAdjustmentGroupExpanded(.color),
                   "Quick Presets remains modal-exclusive")
@@ -889,7 +841,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(!model.quickPresetsVisible && model.isAdjustmentGroupExpanded(.color) && model.isAdjustmentGroupExpanded(.light),
                   "Closing Quick Presets restores co-expanded groups")
 
-        // Geometry draft modal suspends and restores
         try check(model.beginGeometryDraft(tab: .crop), "Geometry draft starts cleanly from multi-expand")
         try check(model.isAdjustmentGroupExpanded(.geometry) && !model.isAdjustmentGroupExpanded(.color),
                   "Geometry draft is modal-exclusive")
@@ -901,7 +852,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   model.isAdjustmentToolExpanded(.toneCurve),
                   "Cancelling geometry draft restores co-expanded groups and tools")
 
-        // Switching to geometry tab from Quick Presets closes Quick Presets and preserves/restores snapshot
         model.showQuickPresets()
         model.selectAdjustmentGeometryTab(.crop)
         try check(!model.quickPresetsVisible && model.geometryDraft != nil &&
@@ -912,7 +862,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   model.isAdjustmentGroupExpanded(.color) && model.isAdjustmentGroupExpanded(.light),
                   "Cancelling geometry draft entered from Quick Presets restores co-expanded snapshot")
 
-        // Aborted geometry tab transition from Quick Presets restores snapshot instead of orphaning it
         model.showQuickPresets()
         let savedResult = model.result
         model.result = nil
@@ -923,7 +872,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   model.isAdjustmentGroupExpanded(.color) && model.isAdjustmentGroupExpanded(.light),
                   "Aborted geometry tab transition restores suspended snapshot instead of orphaning it")
 
-        // Entering HDR via normalizeAdjustmentNavigation while in localMasks restores snapshot without orphaning it
         model.selectLocalEditMode(.localMasks)
         try check(model.inspectorExpansion.suspendedSnapshot != nil, "Local Masks suspends snapshot before HDR normalization")
         model.updatingMetadata = true
@@ -938,15 +886,13 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         model.updatingMetadata = false
         model.normalizeAdjustmentNavigation()
 
-        // Promoting active tool tracks edits inside another co-expanded group
         model.promoteActiveAdjustmentTool(.hsl)
         try check(model.adjustmentNavigation.expandedGroup == .color && model.adjustmentNavigation.tool == .hsl,
                   "promoteActiveAdjustmentTool updates active tool for reset menu without collapsing sibling groups")
 
-        // Switching back to exclusive collapses down cleanly and clears inactive probes
         model.hslTargetEnabled = true
         model.toggleAdjustmentTool(.toneCurve)
-        model.toggleAdjustmentTool(.toneCurve) // reopen to make toneCurve primary tool
+        model.toggleAdjustmentTool(.toneCurve)
         model.setInspectorExpansionMode(.exclusive, persist: false)
         try check(model.inspectorExpansionMode == .exclusive &&
                   model.adjustmentNavigation.expandedGroup == .light &&
@@ -965,7 +911,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         )
         model.file = first
 
-        // 1. activeLookName in SDR & HDR
         let lookFile = dir.appendingPathComponent("film.cube")
         try Data("LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n".utf8).write(to: lookFile)
         let customFilm = Film(name: "WaveA Film", url: lookFile, managedID: "wavea-film")
@@ -1025,7 +970,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(model.activeLookName == "HDR LUT",
                   "HDR mode falls back to HDR LUT when active look has no display name")
 
-        // 2. revealLooksGroup() click-to-navigate from collapsed, modal, and multi-expand states
         model.updatingMetadata = true
         model.settings = Adjustments()
         model.selectedFilmID = ""
@@ -1051,7 +995,7 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   "revealLooksGroup exits Quick Presets modal and reveals looks group")
 
         model.setInspectorExpansionMode(.multiByType, persist: false)
-        model.selectAdjustmentGroup(.looks) // collapse looks in multi
+        model.selectAdjustmentGroup(.looks)
         model.selectAdjustmentGroup(.light)
         try check(!model.isAdjustmentGroupExpanded(.looks) && model.isAdjustmentGroupExpanded(.light),
                   "Precondition: multi-expand has light open and looks closed")
@@ -1062,7 +1006,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         model.setInspectorExpansionMode(.exclusive, persist: false)
         model.file = nil
 
-        // 3. openingPreview 0ms synchronous seed, async embedded upgrade, result gating, and 0ms immediate open render
         func writeJPEG(_ url: URL, width: Int, height: Int, luma: UInt8) throws -> CGImage {
             let pixels = [UInt8](repeating: luma, count: width * height * 3)
             let cg = CGImage(
@@ -1141,7 +1084,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(model.result != nil && model.openingPreview == nil,
                   "Finishing exact render clears openingPreview")
 
-        // Non-identity geometry skips uncropped openingPreview so canvas never flashes uncropped orientation
         var rotated = Adjustments()
         var rotatedGeometry = GeometrySettings()
         rotatedGeometry.straightenDegrees = 5
@@ -1168,7 +1110,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(model.result != nil && model.openingPreview == nil,
                   "Non-identity geometry completes full render cleanly")
 
-        // H6: Visually edited photo seeds ONLY an edited thumbnail and NEVER overwrites it with the unedited 320px/1600px JPEG
         let switchEdited = dir.appendingPathComponent("switch-edited.jpg")
         _ = try writeJPEG(switchEdited, width: 320, height: 240, luma: 150)
         defer { PhotoThumbnails.shared.invalidate(for: switchEdited) }
@@ -1177,7 +1118,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         bwEdited.bwMixerSettings.enabled = true
         try model.editStore?.save(switchEdited, state: MacPhotoEditState(settings: bwEdited, filmID: ""))
 
-        // (a) Only unedited 120px thumbnail in cache -> must NOT flash unedited 120px thumb or async 320px unedited JPEG
         let uneditedThumbKey = PhotoThumbnailCacheKey(uneditedFileAt: switchEdited)!
         PhotoThumbnails.shared.store(NSImage(cgImage: smallCG, size: NSSize(width: 120, height: 90)), for: uneditedThumbKey)
         let holdEditedUnseeded = DispatchSemaphore(value: 0)
@@ -1196,7 +1136,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         holdEditedUnseeded.signal()
         try rendered(model)
 
-        // (b) Edited 120px thumbnail IS cached -> switching to switchEdited seeds 120px edited thumbnail and NEVER overwrites with 320px unedited JPEG
         model.open(switchA)
         try rendered(model)
         let editedThumbKey = PhotoThumbnailCacheKey(
@@ -1242,7 +1181,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         model.open(photo)
         try rendered(model)
 
-        // 1. Promoted .halation & .bloom independent dirty state, reset, and collapsedToolSummary
         try check(model.collapsedToolSummary(.exposure) == nil &&
                   model.collapsedToolSummary(.halation) == nil &&
                   model.collapsedToolSummary(.bloom) == nil,
@@ -1277,7 +1215,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   model.settings.filmOpticsSettings.bloomAmount == 20,
                   "Resetting .halation leaves .bloom intact")
 
-        // Reset back to clean neutral baseline for pixel comparison
         guard case .prepared(let resetAll) = model.prepareReset(scope: .all), model.commitReset(resetAll) else {
             throw NSError(domain: "Expected .prepared resetAll", code: 1)
         }
@@ -1285,7 +1222,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try rendered(model)
         let neutralBaselinePixels = model.result!.image.dataProvider!.data! as Data
 
-        // 2. SDR missing external LUT graceful degradation: live neutral fallback preview, locked export, 1-click neutral recovery
         model.settings.exposure = 1.1
         _ = model.saveEdits()
         try rendered(model)
@@ -1364,7 +1300,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(degradedFallbackPixels == neutralWithExposurePixels && degradedFallbackPixels != withLookPixels,
                   "Degraded canvas renders live Neutral-look preview preserving Exposure +1.1")
 
-        // Editing another slider while look is missing still updates live neutral fallback preview!
         model.settings.exposure = 1.8
         _ = model.saveEdits()
         let editDegradedDeadline = Date().addingTimeInterval(10)
@@ -1375,7 +1310,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(updatedDegradedPixels != degradedFallbackPixels && model.previewOutdated && !model.canExport,
                   "Adjusting sliders during missing-look degradation live-updates Neutral preview while keeping export locked")
 
-        // 1-click switchToNeutralLook() recovers full export & undoable history while preserving Exposure +1.8
         model.switchToNeutralLook()
         _ = model.saveEdits()
         try rendered(model)
@@ -1405,7 +1339,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         let cacheDir = dir.appendingPathComponent("edited-preview-cache", isDirectory: true)
         try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
 
-        // 1. MacGPUModePreference parsing, defaults, and UserDefaults round-trip
         try check(MacGPUModePreference.parse(nil) == .auto &&
                   MacGPUModePreference.parse("") == .auto &&
                   MacGPUModePreference.parse("unknown") == .auto &&
@@ -1424,7 +1357,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(MacGPUModePreference.current(defaults: suiteDefaults) == .auto,
                   "MacGPUModePreference.current defaults to .auto when unset")
 
-        // 2. EditorModel GPU mode switching recreates RenderEngine and re-schedules open preview
         let model = EditorModel(
             lookDirectory: dir.appendingPathComponent("looks"),
             editDirectory: dir.appendingPathComponent("edits"),
@@ -1453,7 +1385,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(model.prepareBatch() && model.batch?.currentGPUMode == SONY2FUJI_GPU_OFF,
                   "BatchExportModel inherits EditorModel's SONY2FUJI_GPU_OFF GPU mode")
 
-        // Force GPU on SDR runs on Metal when hardware is present (never falling back to CPU), and rejects CPU-only HDR honestly
         model.setGPUModePreference(.forceGPU, persist: true, defaults: suiteDefaults)
         let forceSDRDeadline = Date().addingTimeInterval(15)
         while model.busy && Date() < forceSDRDeadline {
@@ -1485,7 +1416,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   !model.previewOutdated && model.error == nil && model.result != nil,
                   "Switching GPU mode back to .auto restores SONY2FUJI_GPU_AUTO preview cleanly")
 
-        // 3. Edited thumbnail cache live byte measurement and disk + memory clear
         model.settings.exposure = 0.85
         try check(model.saveEdits(), "Save edited photo before testing edited thumbnail cache clear")
         try rendered(model)
@@ -1551,7 +1481,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         model.open(photo)
         try rendered(model)
 
-        // 1. Three expansion modes: Exclusive vs GroupExclusive vs MultiByType
         model.setInspectorExpansionMode(.groupExclusive, persist: false)
         model.selectAdjustmentGroup(.light)
         try check(model.isAdjustmentGroupExpanded(.light) &&
@@ -1579,7 +1508,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   model.isAdjustmentToolExpanded(.toneCurve),
                   "Returning to Light in GroupExclusive remembers previously co-expanded sub-items")
 
-        // 2. Unified Local major category (局部) containing 局部蒙版 & 污点修复 sub-items
         model.selectLocalCategory()
         try check(model.localGroupExpanded &&
                   model.localEditMode == .localMasks &&
@@ -1597,7 +1525,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   model.isAdjustmentToolExpanded(.toneCurve),
                   "Toggling Local category closed restores suspended GroupExclusive state")
 
-        // 3. Decoupled live brush stroke preview avoids mutating model.settings mid-drag and commits cleanly on end
         model.selectLocalEditMode(.localMasks)
         guard let brushLayer = model.createMaskLayer(kind: .brush),
               let brushComp = brushLayer.components.first(where: { $0.kind == .brush }) else {
@@ -1620,7 +1547,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(strokesAfterEnd == 1 && model.activeBrushPreview.stroke == nil,
                   "Ending brush stroke commits decimated stroke once and clears activeBrushPreview")
 
-        // 4. resetAllLocalAdjustments clears both Local Masks and Spot Heal in one transaction
         model.selectLocalEditMode(.spotHeal)
         try check(model.beginSpotHealGesture(at: SpotHealPoint(x: 0.3, y: 0.3)), "Begin spot heal item")
         model.endSpotHealGesture()
@@ -1632,7 +1558,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(model.settings.localMaskSettings.isEmpty && model.settings.spotHealSettings.isEmpty,
                   "resetAllLocalAdjustments resets both Local Masks and Spot Heal together")
 
-        // 5. Single-parameter items (Saturation, Vibrance, Clarity, Dehaze, Texture, HDR Rendition) stay inline without expand/collapse
         let expectedInline: Set<EditorAdjustmentTool> = [
             .saturation, .vibrance,
             .clarity, .dehaze, .texture,
@@ -1656,7 +1581,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   model.isAdjustmentToolExpanded(.hsl),
                   "Switching to HSL in Exclusive mode collapses WhiteBalance while keeping Saturation and Vibrance inline")
 
-        // 6. @Observable invalidation of canUndoAdjustment / canRedoAdjustment on async commit, undo, and redo (Cmd+Z fix)
         final class ObservationFlag: @unchecked Sendable { var fired = false }
         let photoUndo = root.appendingPathComponent("undo-obs.png")
         try FileManager.default.copyItem(at: first, to: photoUndo)
@@ -1693,7 +1617,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   abs(model.settings.exposure - 0.75) < 1e-6,
                   "redoAdjustment restores committed exposure")
 
-        // 7. Lightroom local mask shortcuts (K = brush, M = linearGradient, Shift+M = radialGradient)
         model.activateLocalMaskTool(kind: .brush)
         try check(model.localEditMode == .localMasks && model.selectedMaskComponent?.kind == .brush,
                   "K shortcut enters Local Masks and auto-creates/selects a Brush component")
@@ -1707,7 +1630,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(model.localEditMode == .none,
                   "Pressing active mask shortcut again exits Local Masks back to global editing")
 
-        // 8. H4 & Mask Brush fixes: single atomic Undo for auto-created first layer + >0.4s stroke, Esc rollback, stale preview clear, and boolean preview truth table
         let photoMaskAtomic = root.appendingPathComponent("mask-atomic-undo.png")
         try FileManager.default.copyItem(at: first, to: photoMaskAtomic)
         model.open(photoMaskAtomic)
@@ -1716,7 +1638,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(model.settings.localMaskSettings.isEmpty && !model.canUndoAdjustment,
                   "Fresh photo starts with empty localMaskSettings and no undo history")
 
-        // (a) Esc (cancelMaskBrushStroke) rolls back auto-created first layer without pushing any history entry
         try check(model.beginMaskBrushStroke(at: LocalMaskPoint(x: 0.25, y: 0.25)),
                   "beginMaskBrushStroke auto-creates layer 1 on empty stack")
         try check(model.settings.localMaskSettings.layers.count == 1 && model.isMaskBrushStrokeActive,
@@ -1732,7 +1653,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   !model.canUndoAdjustment,
                   "cancelMaskBrushStroke rolls back auto-created layer 1, clears live preview, and records zero Undo entries")
 
-        // (b) Long brush stroke (>0.4s across RunLoop turns) with auto-created first layer records ONE atomic Undo step
         try check(model.beginMaskBrushStroke(at: LocalMaskPoint(x: 0.2, y: 0.3)),
                   "beginMaskBrushStroke starts long auto-created layer stroke")
         RunLoop.main.run(until: Date().addingTimeInterval(0.45))
@@ -1754,7 +1674,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   model.settings.localMaskSettings.layers[0].components.first?.brush.strokes.count == 1,
                   "Single Redo restores both auto-created mask layer and committed brush stroke")
 
-        // (c) Esc on an existing committed layer preserves the existing layer without committing the aborted stroke
         try check(model.beginMaskBrushStroke(at: LocalMaskPoint(x: 0.1, y: 0.1)),
                   "beginMaskBrushStroke on existing brush layer")
         model.appendMaskBrushPoint(LocalMaskPoint(x: 0.8, y: 0.8))
@@ -1765,7 +1684,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   model.activeBrushPreview.stroke == nil,
                   "cancelMaskBrushStroke on existing layer preserves prior strokes and discards aborted stroke")
 
-        // (d) resetAllLocalMasks clears activeBrushPreview, and endMaskBrushStroke without an active overlay request never resurrects stroke
         model.activeBrushPreview.stroke = .init(
             layerID: model.settings.localMaskSettings.layers[0].id,
             componentID: model.settings.localMaskSettings.layers[0].components[0].id,
@@ -1776,7 +1694,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(model.activeBrushPreview.stroke == nil && model.settings.localMaskSettings.isEmpty,
                   "resetAllLocalMasks clears stale activeBrushPreview stroke")
 
-        // Simulate file == nil when refreshMaskOverlayIfNeeded hits clearMaskOverlayCache() synchronously inside endMaskBrushStroke
         let detachedModel = EditorModel(
             lookDirectory: dir.appendingPathComponent("detached-looks"),
             editDirectory: dir.appendingPathComponent("detached-edits"),
@@ -1796,7 +1713,6 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         try check(detachedModel.activeBrushPreview.stroke == nil && !detachedModel.maskOverlayLoading,
                   "endMaskBrushStroke never resurrects activeBrushPreview.stroke when refreshMaskOverlayIfNeeded cleared cache synchronously")
 
-        // (e) Boolean subtract / invert live preview truth table
         let addNormal = EditorModel.brushStrokePreviewBehavior(erase: false, op: .add, componentInverted: false, layerInverted: false, isFirstEnabledComponent: true)
         let addErase = EditorModel.brushStrokePreviewBehavior(erase: true, op: .add, componentInverted: false, layerInverted: false, isFirstEnabledComponent: true)
         let subSecond = EditorModel.brushStrokePreviewBehavior(erase: false, op: .subtract, componentInverted: false, layerInverted: false, isFirstEnabledComponent: false)

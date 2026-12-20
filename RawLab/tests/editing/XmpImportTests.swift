@@ -43,7 +43,6 @@ struct XmpImportTests {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    // MARK: - Synthetic XMP & BigTable Builders
 
     static func encodeAdobeZ85(_ bytes: [UInt8]) -> String {
         let alphabet = Array("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?`'|()[]{}@%$#")
@@ -119,9 +118,9 @@ struct XmpImportTests {
 
     static func buildRgbTable(divisions: UInt32 = 2, rBias: Float = 0.05, gBias: Float = 0.0, bBias: Float = -0.05) -> [UInt8] {
         var raw = [UInt8]()
-        pushU32(&raw, 1) // btt_RGBTable
-        pushU32(&raw, 1) // version 1
-        pushU32(&raw, 3) // 3D
+        pushU32(&raw, 1)
+        pushU32(&raw, 1)
+        pushU32(&raw, 3)
         pushU32(&raw, divisions)
         var nop = [UInt16](repeating: 0, count: Int(divisions))
         for i in 0..<Int(divisions) {
@@ -143,9 +142,9 @@ struct XmpImportTests {
                 }
             }
         }
-        pushU32(&raw, 0) // primaries_sRGB
-        pushU32(&raw, 1) // gamma_sRGB
-        pushU32(&raw, 0) // gamut_Clip
+        pushU32(&raw, 0)
+        pushU32(&raw, 1)
+        pushU32(&raw, 0)
         pushF64(&raw, 0.0)
         pushF64(&raw, 2.0)
         pushU32(&raw, 0)
@@ -154,8 +153,8 @@ struct XmpImportTests {
 
     static func buildLookTable(hueShift: Float = 8.0, satScale: Float = 1.15, valScale: Float = 0.95) -> [UInt8] {
         var raw = [UInt8]()
-        pushU32(&raw, 0) // btt_LookTable
-        pushU32(&raw, 2) // version 2
+        pushU32(&raw, 0)
+        pushU32(&raw, 2)
         pushU32(&raw, 6)
         pushU32(&raw, 4)
         pushU32(&raw, 2)
@@ -164,7 +163,7 @@ struct XmpImportTests {
             pushF32(&raw, satScale)
             pushF32(&raw, valScale)
         }
-        pushU32(&raw, 1) // encoding_sRGB
+        pushU32(&raw, 1)
         pushF64(&raw, 0.0)
         pushF64(&raw, 2.0)
         pushU32(&raw, 0)
@@ -191,7 +190,6 @@ struct XmpImportTests {
         try fm.createDirectory(at: xmpSourceDir, withIntermediateDirectories: true)
         try fm.createDirectory(at: photoDir, withIntermediateDirectories: true)
 
-        // 1. Build deterministic synthetic XMP fixtures
         let parametricMixed = xmpSourceDir.appendingPathComponent("WarmFilm.xmp")
         let parametricMixedXML = """
         <x:xmpmeta xmlns:x="adobe:ns:meta/">
@@ -355,12 +353,10 @@ struct XmpImportTests {
         let photoFilesBefore = try fm.contentsOfDirectory(atPath: photoDir.path).sorted()
         let photoHashBefore = sha256(try Data(contentsOf: photoURL))
 
-        // 2. Supported look UTType check
         let xmpType = UTType(filenameExtension: "xmp") ?? .xml
         check(PhotoImportFile.supportedLookContentTypes.contains(xmpType),
               "iOS supportedLookContentTypes includes .xmp alongside .cube/.vlt/.rlook/.dcp")
 
-        // 3. XXE DTD rejection & Native XMP inspection checks
         do {
             _ = try XmpImportNative.inspect(fileAt: xxeFile)
             check(false, "XXE DTD input must be rejected")
@@ -409,7 +405,6 @@ struct XmpImportTests {
         let emptyInspection = try XmpImportNative.inspect(fileAt: emptyNoOp)
         check(emptyInspection.report.presetPayload == nil, "zero-mappable XMP yields nil presetPayload")
 
-        // 4. Parametric preset SQLite presets.db persistence + duplicate overwrite
         let presetStore = AdjustmentPresetStore(directory: presetDir)
         let payload = mixedInspection.report.presetPayload!
         let savedPreset = try presetStore.create(name: mixedInspection.displayName, payload: payload)
@@ -432,7 +427,6 @@ struct XmpImportTests {
         check(reloadedPresets.count == 1 && reloadedPresets[0].id == savedPreset.id && reloadedPresets[0].payload[.highlights] == .number(-0.6),
               "Imported XMP preset survives AdjustmentPresetStore restart (presets.db)")
 
-        // 5. Enhanced Profile .cube conversion + approximate-base persistence + guard preservation
         let lookLib = try LookLibrary(directory: lookDir)
         let compatConversion = try XmpImportNative.convertEnhancedProfile(fileAt: enhancedRgb)
         check(compatConversion.report.kind == .enhancedProfile, "RGBTable XMP converts as enhancedProfile")
@@ -480,7 +474,6 @@ struct XmpImportTests {
         check(reloadedLib.looks.count == 2 && reloadedLib.looks.allSatisfy { $0.colorState == "approximate-base" },
               "approximate-base Enhanced Profiles survive LookLibrary restart")
 
-        // 6. iOS LookImportCoordinator: confirmation, cancel, parametric routing, and error mapping
         let coordinator = LookImportCoordinator(directory: lookDir, delivery: { $0() })
 
         var sawEnhancedPrompt = false
@@ -554,7 +547,6 @@ struct XmpImportTests {
         check((try AdjustmentPresetStore(directory: presetDir).list()).contains { $0.id == routedPreset.id },
               "Routed parametric draft saves into SQLite presets.db")
 
-        // LookImportCoordinator error mapping checks
         let unroutedParametric = try awaitResult { completion in
             coordinator.importLooks(from: [parametricMixed], completion: completion)
         }
@@ -601,7 +593,6 @@ struct XmpImportTests {
         check(snapshot.looks.count == 4 && snapshot.looks.allSatisfy { $0.record.colorState == "approximate-base" },
               "LookImportCoordinator snapshot preserves all imported approximate-base looks")
 
-        // 7. Zero-sidecar & source file immutability assertions
         let sourceFilesAfter = try fm.contentsOfDirectory(atPath: xmpSourceDir.path).sorted()
         check(sourceFilesAfter == sourceFilesBefore, "Zero new files written in source XMP directory")
         for file in sourceFilesAfter {

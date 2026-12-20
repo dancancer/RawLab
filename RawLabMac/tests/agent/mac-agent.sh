@@ -12,7 +12,6 @@ rawlab_mac_compile_native full-app "$OUT/swiftpm" "$OUT/test" -- \
 
 (cd "$ROOT" && "$OUT/test")
 
-# Real cross-language Python (ipc_client.py) <-> Mac (AgentIpcServer) UDS JSON-RPC 2.0 round-trip
 IPC_DIR="/tmp/rl-e2e-$$"
 mkdir -m 0700 -p "$IPC_DIR"
 E2E_LOG="$OUT/e2e-server.log"
@@ -81,7 +80,6 @@ scopes = client.get_scopes()
 assert "highlight_clip_pct" in scopes and "luma_mean" in scopes, scopes
 assert "skin_anchor" in scopes and "saturation_pct" in scopes["skin_anchor"] and "lightness_pct" in scopes["skin_anchor"], scopes
 
-# Apply edits with omitted session_id (diff mode + top-level mask_stack)
 applied_no_sid = client.apply_edits(
     mode="diff",
     changes={"light.exposure": 0.4, "light.shadows": 10.0},
@@ -95,7 +93,6 @@ assert applied_no_sid["applied"] is True and applied_no_sid.get("session_id"), a
 auto_sid = applied_no_sid["session_id"]
 assert abs(applied_no_sid["state"]["state_ui"]["light.exposure"] - 0.4) < 1e-4, applied_no_sid
 
-# Second diff turn adds on top of 0.4 -> 0.65
 applied = client.apply_edits(
     session_id=auto_sid,
     mode="diff",

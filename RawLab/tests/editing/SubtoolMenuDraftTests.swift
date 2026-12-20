@@ -141,7 +141,6 @@ enum SubtoolDraftProbe {
             await yieldFrames(6)
         }
 
-        // 1. Unchanged non-Exposure sub-tools must allow Copy, Paste, History, and Preset apply cleanly.
         for (label, tool) in subtools {
             for actionName in ["copy", "paste", "history", "presetApply"] {
                 await resetToCleanEditor()
@@ -212,7 +211,6 @@ enum SubtoolDraftProbe {
             }
         }
 
-        // 2. Modified sub-tool draft MUST still prompt draftExitPresented and resolve after confirmation.
         await resetToCleanEditor()
         view.selectEditorTool(.adjustment(.contrast))
         await yieldFrames(6)
@@ -242,8 +240,6 @@ enum SubtoolDraftProbe {
         check(view.draftExitPresented && view.adjustmentSheet == nil,
               "Modified geometry draft triggers draftExitPresented before copy sheet")
 
-        // 3. Batch-sync resolveCollectionDraft must close workspaceDraft/toolWorkspaceOpen so
-        //    the async editorDraftSnapshot observer does not re-enable hasAdjustmentDraft.
         guard let sourceKey = view.viewModel.sourceIdentity?.key else {
             fail("Missing sourceIdentity key for resolveCollectionDraft test")
         }
@@ -285,7 +281,6 @@ enum SubtoolDraftProbe {
         check(view.viewModel.adjustmentTargetIsCurrent(sourceKey),
               "resolveCollectionDraft(apply: true) on modified geometry draft leaves batch sync target check button enabled")
 
-        // 4. showQuickPresets must cleanly commit/close an active draft before opening quick presets.
         await resetToCleanEditor()
         view.selectEditorTool(.adjustment(.contrast))
         await yieldFrames(6)
@@ -307,7 +302,6 @@ enum SubtoolDraftProbe {
         check(abs(view.settings.contrast - targetContrast) < 0.001,
               "showQuickPresets preserves committed contrast value")
 
-        // 5. Export menu actions must cleanly commit/close an active draft before exporting.
         await resetToCleanEditor()
         view.selectEditorTool(.adjustment(.contrast))
         await yieldFrames(6)
@@ -338,8 +332,6 @@ enum SubtoolDraftProbe {
         view.coordinator.showingBatchExport = false
         _ = await waitUntil(5) { noPresentedSheet() }
 
-        // 6. Collection navigation and openBatchSelection must close active draft cleanly so
-        //    onChange(of: editorDraftSnapshot) does not re-enable hasAdjustmentDraft.
         await resetToCleanEditor()
         view.selectEditorTool(.adjustment(.contrast))
         await yieldFrames(6)

@@ -293,7 +293,6 @@ private final class TestLinearHDRImage: HDRLinearDisplayImage {
         }
         self.hdrPixels = hdr
         self.sdrPixels = sdr
-        // 统计由共享核心计算，这里只需要 Metal 内核读取的内容峰值。
         self.statistics = HDRStatistics(bins: [Double](repeating: 0, count: 256), aboveWhite: 0,
                                         headroom: contentHeadroom, pixels: width * height)
         let rgba = [UInt8](repeating: 255, count: width * height * 4)
@@ -394,8 +393,6 @@ private final class SlowRGBA16FSpy: HDRDisplayImage {
     private(set) var calls: [HDRPreviewMode] = []
     let sdrEntered = DispatchSemaphore(value: 0)
     let releaseSDR = DispatchSemaphore(value: 0)
-    // Signalled when the blocked .sdr call has really returned, so tests wait on the event
-    // instead of guessing how long the released worker takes to resume.
     let sdrExited = DispatchSemaphore(value: 0)
 
     init() {
@@ -491,8 +488,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
         }
     }
 
-    // The first visible frame can be followed by layout-driven frames; idle checks must start
-    // from a quiet canvas. A canvas that never goes quiet still fails the following idle check.
     @MainActor static func drainPendingDraws(_ mtk: HDRMTKView, quiet: TimeInterval = 0.2, attempts: Int = 15) {
         for _ in 0..<attempts {
             mtk.resetDrawCallCount()
@@ -530,13 +525,11 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
             HDRCanvasTesting.onDraw = nil
         }
 
-        // 1. Quantized headroom rounding
         try check(HDRDisplayState.quantizedHeadroom(1.0) == 1.0, "quantizedHeadroom preserves 1.0")
         try check(HDRDisplayState.quantizedHeadroom(1.002) == 1.0, "quantizedHeadroom rounds 1.002 down to 1.0")
         try check(HDRDisplayState.quantizedHeadroom(1.003) == 1.005, "quantizedHeadroom rounds 1.003 up to 1.005")
         try check(HDRDisplayState.quantizedHeadroom(.nan) == 1.0, "quantizedHeadroom clamps NaN to 1.0")
 
-        // 2. Idle draw count == 0, paused MTKView, off-main-thread HDRLinearDisplayImage prep, and redraw triggers
         var simulatedHeadroom = 2.0
         HDRCanvasTesting.isActiveOverride = { true }
         HDRCanvasTesting.headroomOverride = { simulatedHeadroom }
@@ -565,7 +558,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
         pumpMain(seconds: 0.4)
         try check(mtk.drawCallCount == 0, "Idle HDRCanvas produces 0 draw calls over 0.4s (actual: \(mtk.drawCallCount))")
 
-        // Mode change trigger
         mtk.resetDrawCallCount()
         state.mode = .sdr
         try check(waitUntil { mtk.drawCallCount >= 1 }, "Changing state.mode triggers a redraw")
@@ -573,7 +565,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
         pumpMain(seconds: 0.2)
         try check(mtk.drawCallCount == 0, "Canvas returns to 0 idle draws after mode change")
 
-        // False color change trigger
         mtk.resetDrawCallCount()
         state.falseColor = true
         try check(waitUntil { mtk.drawCallCount >= 1 }, "Changing state.falseColor triggers a redraw")
@@ -581,14 +572,12 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
         pumpMain(seconds: 0.2)
         try check(mtk.drawCallCount == 0, "Canvas returns to 0 idle draws after falseColor change")
 
-        // Resize / drawableSizeWillChange trigger does not re-upload linear planes
         let uploadsBeforeResize = linear.planeAccessCount
         mtk.resetDrawCallCount()
         mtk.delegate?.mtkView(mtk, drawableSizeWillChange: CGSize(width: 400, height: 300))
         try check(waitUntil { mtk.drawCallCount >= 1 }, "drawableSizeWillChange triggers a redraw")
         try check(linear.planeAccessCount == uploadsBeforeResize, "Resize redraw reuses cached linear source buffers")
 
-        // 3. Fallback spy HDRDisplayImage: off-main-thread rgba16F + quantized headroom + failure recovery
         let spy = SpyFallbackHDRImage()
         state.mode = .automatic
         state.falseColor = false
@@ -600,7 +589,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
         try check(spy.callSnapshot.allSatisfy { !$0.isMainThread },
                   "Fallback HDRDisplayImage.rgba16F runs strictly off the main thread")
 
-        // Sub-0.005 headroom jitter must NOT trigger re-tone-mapping
         let callsBeforeJitter = spy.callSnapshot.count
         simulatedHeadroom = 2.002
         NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
@@ -608,7 +596,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
         try check(spy.callSnapshot.count == callsBeforeJitter,
                   "Sub-0.005 headroom noise (2.0 -> 2.002) is quantized and does not re-run tone mapping")
 
-        // Real headroom jump DOES trigger re-tone-mapping
         simulatedHeadroom = 4.0
         mtk.resetDrawCallCount()
         NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: NSApp)
@@ -617,7 +604,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
         try check(spy.callSnapshot.last?.parameters.headroom == 4.0,
                   "Updated headroom (4.0) reaches HDRDisplayParameters")
 
-        // Failure sets displayFailed and hides view; replacing with valid presentation recovers cleanly
         let failingSpy = SpyFallbackHDRImage()
         failingSpy.shouldThrow = true
         host.rootView = HDRCanvas(presentation: failingSpy, state: state)
@@ -643,8 +629,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
         try check(waitUntil { !state.displayFailed && !mtk.isHidden && mtk.drawCallCount >= 1 },
                   "A normal presentation recovers after an over-limit one")
 
-        // 4. Metal compute shader vs shared-core golden pixel parity. Pixels and goldens come from
-        // Shared/fixtures/hdr-display-goldens-v1.json, which the core test checks bit-exact.
         let device = MTLCreateSystemDefaultDevice()!
         let goldens = try HDRDisplayGoldenSet.load("mac")
         let parityImage = try TestLinearHDRImage(width: goldens.pixelCount, height: 1, hdrValues: goldens.hdr,
@@ -672,7 +656,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
             }
         }
 
-        // Unrepresentable FP16 overflow check
         let overflowImage = try TestLinearHDRImage(
             width: 1, height: 1,
             hdrValues: [100_000, 0, 0],
@@ -690,7 +673,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
         }
         try check(threwOverflow, "Metal compute rejects FP16 overflow values with HDRDisplayFailure.unrepresentable")
 
-        // 计算分支直接调用：恰好等于纹理上限可以建纹理，多一个像素就在建纹理前报错。
         let atLimit = try TestLinearHDRImage(width: 16384, height: 1)
         let atLimitData = try HDRCanvasRenderer.metalRGBA16F(
             linear: atLimit, parameters: HDRDisplayParameters(headroom: 2), device: device)
@@ -705,7 +687,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
         }
         try check(threwOverLimit, "Metal compute rejects a 16385-wide texture before Metal asserts")
 
-        // 5. #506 Stale-generation concurrency race (.automatic -> .sdr [blocked] -> .automatic)
         simulatedHeadroom = 2.0
         let raceState = HDRDisplayState()
         let slowSpy = SlowRGBA16FSpy()
@@ -737,7 +718,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
         slowSpy.releaseSDR.signal()
         try check(waitUntil { slowSpy.sdrExited.wait(timeout: .now()) == .success },
                   "Released stale rgba16F(.sdr) returns")
-        // The stale result now hops back to the main queue; give it the same window as before.
         pumpMain(seconds: 0.3)
         let callsAfter = slowSpy.callSnapshot.count
         let drawsAfter = raceMTK.drawCallCount
@@ -746,8 +726,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
         try check(HDRCanvasRenderer.compiledPipelineBuildCount == 1,
                   "HDRCanvasRenderer caches compiled Metal pipelines across canvas instances on the same device (builds=\(HDRCanvasRenderer.compiledPipelineBuildCount))")
 
-        // 6. Metal architecture guard prevents Swift nil-bridge traps and skips precompiled
-        //    metallib + binary archive on nil / empty / Unknown / nil targetDeviceArchitecture devices.
         try check(!HDRCanvasRenderer.deviceArchitectureAllowsPrecompiledAndArchive(FakeArchOnlyDevice(architecture: nil)),
                   "nil MTLDevice.architecture is rejected without trapping")
         try check(!HDRCanvasRenderer.deviceArchitectureAllowsPrecompiledAndArchive(FakeArchOnlyDevice(architecture: FakeMetalArch(nil))),
@@ -773,7 +751,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
             FakeScalarTargetArchDevice(architecture: FakeMetalArch("applegpu_g15s"))),
                   "non-object targetDeviceArchitecture return type is ignored safely")
 
-        // End-to-end pipeline load guard verification via forwarding MTLDevice spies.
         registerMTLDeviceProtocolOnce()
         let prevArchiveDir = ProcessInfo.processInfo.environment["RAWLAB_METAL_ARCHIVE_DIR"]
         let tmpArchiveDir = FileManager.default.temporaryDirectory
@@ -848,9 +825,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
             try check(!reloadGuardedSpy.calledNewLibraryWithURL && reloadGuardedSpy.binaryArchiveDescriptorHasURL.isEmpty,
                       "Unknown architecture skips disk makeBinaryArchive(url!=nil) and create even when archive file exists on disk")
 
-            // 7. Archive-key origin wiring in HDRCanvasRenderer.pipelines(for:):
-            //    Verify that HDRCanvas.metallib bytes are actually passed into archiveURL(for:precompiledLibrary:)
-            //    when makeLibrary(URL:) succeeds, and omitted when falling back to source compilation.
             guard let realHDRLibrary = validSpy.capturedSourceLibrary else {
                 throw Failure.assertion("expected validSpy to capture compiled HDRCanvas MTLLibrary")
             }
@@ -902,11 +876,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
             try check(originFallbackSpy.binaryArchiveDescriptorURLs == [expectedOriginSourceURL, nil],
                       "HDRCanvasRenderer uses source-origin archive URL when makeLibrary(URL:) falls back to source")
 
-            // 8. Archive-directory safety check (regular file, symlink to file, dangling symlink,
-            //    TOCTOU directory-replaced-with-file before serialize, and symlink to directory).
-            //    Deterministic mock-archive checks run unconditionally on every host (bare-metal Apple
-            //    Silicon, hosted paravirtual arm64, and Intel VMs); real-MTLBinaryArchive assertions
-            //    stay strict on non-virtual GPUs and degrade cleanly on virtualized GPUs.
             HDRCanvasTesting.precompiledLibraryURLOverride = nil
             let hostAllowsArchive = HDRCanvasRenderer.allowsPrecompiledAndArchive(for: device)
             let virtualDevice = isVirtualizedMetalDevice(device)
@@ -937,8 +906,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
                           "HDRCanvasRenderer skips binary archive without aborting when archive directory is a \(label)")
             }
 
-            // 8a. Unconditional mock-archive pre-serialize TOCTOU guard (triggers right before serialize(to:),
-            //     even after addComputePipelineFunctions succeeds, on every architecture/VM).
             let mockToctouDir = tmpArchiveDir.appendingPathComponent("mock-toctou-dir")
             try FileManager.default.createDirectory(at: mockToctouDir, withIntermediateDirectories: true)
             setenv("RAWLAB_METAL_ARCHIVE_DIR", mockToctouDir.path, 1)
@@ -957,7 +924,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
                       FileManager.default.fileExists(atPath: mockToctouDir.path, isDirectory: &mockToctouIsDir) && !mockToctouIsDir.boolValue,
                       "mock HDRCanvasRenderer pre-serialize guard skips serialize(to:) when directory turns into a file after add")
 
-            // 8b. Unconditional mock-archive symlink-to-directory serialization.
             let mockRealTargetDir = tmpArchiveDir.appendingPathComponent("mock-real-target-dir", isDirectory: true)
             try FileManager.default.createDirectory(at: mockRealTargetDir, withIntermediateDirectories: true)
             let mockSymlinkToDir = tmpArchiveDir.appendingPathComponent("mock-symlink-to-dir")
@@ -976,8 +942,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
             try check(mockSymArchive.serializeCalled && FileManager.default.fileExists(atPath: mockSymTargetPath),
                       "mock HDRCanvasRenderer serializes archive through a symlinked archive directory")
 
-            // 9a. Unconditional mock-archive stale pruning (failed serialize, regular-file-only pruning,
-            //     symlink survival, sibling survival, and source -> precompiled upgrade pruning).
             let mockPruneDir = tmpArchiveDir.appendingPathComponent("mock-prune-hdr-canvas", isDirectory: true)
             try FileManager.default.createDirectory(at: mockPruneDir, withIntermediateDirectories: true)
             setenv("RAWLAB_METAL_ARCHIVE_DIR", mockPruneDir.path, 1)
@@ -1056,11 +1020,7 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
                       "mock HDRCanvasRenderer upgrade pruning replaces prior hdr_canvas archive and preserves symlinks/siblings")
             HDRCanvasTesting.precompiledLibraryURLOverride = nil
 
-            // 9b. Real MTLBinaryArchive hardware checks (strict on bare-metal GPUs; clean degradation
-            //     on virtualized GPUs where real MTLBinaryArchive intermittently fails).
             if hostAllowsArchive {
-                // Real pre-serialize guard (TOCTOU): archive directory exists when archiveURL(for:) runs,
-                // then becomes a regular file before archive.serialize(to:) is reached.
                 let toctouDir = tmpArchiveDir.appendingPathComponent("toctou-dir")
                 try FileManager.default.createDirectory(at: toctouDir, withIntermediateDirectories: true)
                 setenv("RAWLAB_METAL_ARCHIVE_DIR", toctouDir.path, 1)
@@ -1077,7 +1037,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
                 try check(FileManager.default.fileExists(atPath: toctouDir.path, isDirectory: &isDir) && !isDir.boolValue,
                           "HDRCanvasRenderer pre-serialize directory guard avoids abort when archive directory turns into a file")
 
-                // Real symlink to a valid directory.
                 let realTargetDir = tmpArchiveDir.appendingPathComponent("real-target-dir", isDirectory: true)
                 try FileManager.default.createDirectory(at: realTargetDir, withIntermediateDirectories: true)
                 let symlinkToDir = tmpArchiveDir.appendingPathComponent("symlink-to-dir")
@@ -1101,7 +1060,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
                     print("PASS: virtual GPU HDRCanvasRenderer serialized archive through symlinked directory")
                 }
 
-                // Real stale hdr_canvas_*.metallibarchive pruning after successful save.
                 let pruneDir = tmpArchiveDir.appendingPathComponent("prune-hdr-canvas", isDirectory: true)
                 try FileManager.default.createDirectory(at: pruneDir, withIntermediateDirectories: true)
                 setenv("RAWLAB_METAL_ARCHIVE_DIR", pruneDir.path, 1)
@@ -1127,7 +1085,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
                     throw Failure.assertion("archiveURL returned nil in pruneDir")
                 }
 
-                // Failed serialize must NOT prune stale archives even in a writable directory.
                 var failArchiveSpy: FailingSerializeArchiveSpy?
                 let pruneFailSpy = TargetArchForwardingMTLDeviceSpy(
                     real: device, registryID: 0xDEAD_001A,
@@ -1147,7 +1104,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
                           FileManager.default.fileExists(atPath: staleHex16.path),
                           "HDRCanvasRenderer does not prune stale archives when serialize(to:) fails")
 
-                // First save (source origin) prunes stale hdr_canvas_* regular files and leaves symlinks/siblings intact.
                 let pruneSourceSpy = TargetArchForwardingMTLDeviceSpy(
                     real: device, registryID: 0xDEAD_0018,
                     architecture: FakeMetalArch("applegpu_g15s"), target: FakeMetalArch("applegpu_g15s"))
@@ -1170,7 +1126,6 @@ private func halfBitsToFloat(_ bits: UInt16) -> Float {
                               FileManager.default.fileExists(atPath: realSymlinkTarget.path),
                               "HDRCanvasRenderer pruning preserves symlinks, prefix-collision libraries, other libraries, non-archives, and directories")
 
-                    // Second save (precompiled A origin) writes a new archive and prunes the previous source-origin archive.
                     HDRCanvasTesting.precompiledLibraryURLOverride = metallibAURL
                     let prunePreASpy = TargetArchForwardingMTLDeviceSpy(
                         real: device, registryID: 0xDEAD_0019,

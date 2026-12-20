@@ -1,11 +1,6 @@
 import RawLabKit
 import Foundation
 
-/// V-RESET：iOS 消费共享重置场景向量 `reset-scenarios-v1.json`。
-/// 种子经 `IOSAdjustmentTransfer.prepare` 写入，重置走生产入口
-/// `EditorAdjustmentRules.prepareReset`，观察通道复用 `IOSAdjustmentTransfer.capture` 的
-/// wire JSON 序列化值；不再本地解析 `@spec_default`，真实序列化分歧显式登记进
-/// `knownResetDivergences`。
 @main
 struct IOSResetScenarioTests {
     struct ResetDiff {
@@ -28,11 +23,8 @@ struct IOSResetScenarioTests {
         .init(settings: settings, updatedAt: Date(timeIntervalSince1970: 100))
     }
 
-    /// 棘轮上限按 `(scenario, field)` 计数，只减不增；iOS 基线为 0（0 scenario / 0 field divergences），严禁上调。
-    /// 收口口径（P2-23 / S1）：仅 Mac 存在 4 条 SDR `detail.denoise` null 序列化分歧，iOS 已与规范字面量对齐。
     static let maxKnownFieldDivergences = 0
 
-    /// 显式例外清单（逐条精确到 `(scenario, field)`）：未登记的分歧或清单外字段差异必红；已修复仍留档也必红。
     static let knownResetDivergences: [String: ResetDivergence] = [:]
 
     static func main() throws {

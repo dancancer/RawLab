@@ -142,7 +142,6 @@ enum BatchCancellationTests {
         while (model.running || model.previewing) && Date() < deadline {
             RunLoop.main.run(mode: .default, before: deadline)
         }
-        // close() clears visible state immediately; a subsequent preview is an event barrier for its worker.
         if action == "close" || action == "cancel" { model.inspect(job.items[0]); try finished(model) }
         lock.lock(); let observed = events, returned = reports; lock.unlock()
         try check(cancelled, "\(action): cancellation reaches the active AIPreparation")

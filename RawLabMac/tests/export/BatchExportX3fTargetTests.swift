@@ -40,7 +40,6 @@ enum BatchExportX3fTargetTests {
         let rasterItem = try MacBatchExportItem(url: rasterTargetURL)
         let brokenItem = try MacBatchExportItem(url: brokenTargetURL)
 
-        // (a) 源为 legacy、resolver 对目标返回 normal → 模式为 .normal，三个镜头标志与 AI 降噪全 false。
         var legacySource = Adjustments()
         legacySource.x3fMode = .legacy
         legacySource.exposure = 0.6
@@ -72,7 +71,6 @@ enum BatchExportX3fTargetTests {
                   legacyJob.settings == legacySource,
                   "normal X3F target preserves other adjustments and leaves job source snapshot immutable")
 
-        // 非 X3F RAW 源（默认 x3fMode == .normal，但开启了镜头校正与 AI 降噪）导出到小写 .x3f normal 目标，同样执行 normal 契约。
         var rawSource = legacySource
         rawSource.x3fMode = .normal
         let rawToNormalJob = MacBatchExportJob(source: rawSourceURL, settings: rawSource, look: nil, lookName: "Neutral")
@@ -84,7 +82,6 @@ enum BatchExportX3fTargetTests {
                   !rawToNormal.settings.aiDenoiseEnabled,
                   "normal contract applies whenever X3F target resolves to .normal regardless of source format")
 
-        // (b) 源为 normal 且带镜头标志、resolver 对目标返回 legacy → 模式为 .legacy，镜头标志保持源值。
         var normalWithLens = Adjustments()
         normalWithLens.x3fMode = .normal
         normalWithLens.exposure = -0.35
@@ -103,12 +100,10 @@ enum BatchExportX3fTargetTests {
                   resolvedLegacy.settings.exposure == -0.35,
                   "legacy X3F target preserves source lens flags and adjustments")
 
-        // 非 X3F RAW 目标不调用 X3F resolver，按现状返回。
         let nonX3fTarget = try legacyJob.snapshot(for: rawItem, resolveX3fMode: { _ in throw ProbeFailure.unexpectedProbe })
         try check(nonX3fTarget.settings == legacySource,
                   "non-X3F RAW target does not invoke X3F resolver and keeps existing behavior")
 
-        // raster 源 → X3F 目标：先走既有 raster→RAW 清理分支，再解析目标 X3F 模式。
         var dormantRasterSource = Adjustments()
         dormantRasterSource.x3fMode = .normal
         dormantRasterSource.exposureMode = .sensor
@@ -134,7 +129,6 @@ enum BatchExportX3fTargetTests {
                   !rasterToNormalX3f.settings.aiDenoiseEnabled,
                   "raster source to normal X3F applies raster cleanup and normal contract")
 
-        // (c) raster 目标：resolvedForRaster 既有行为不变，且不触发 X3F resolver。
         var rawWithCameraControls = legacySource
         rawWithCameraControls.exposureMode = .preview
         rawWithCameraControls.whiteBalanceMode = .custom
@@ -153,7 +147,6 @@ enum BatchExportX3fTargetTests {
                   resolvedRaster.settings.lensCorrection == nil,
                   "raster target keeps resolvedForRaster behavior without probing X3F mode")
 
-        // (d) resolver 抛错 → snapshot(for:) 抛错，不得吞掉错误返回源模式。
         var threwExpected = false
         do {
             _ = try legacyJob.snapshot(for: brokenItem, resolveX3fMode: { _ in throw ProbeFailure.corruptHeader })
@@ -162,8 +155,6 @@ enum BatchExportX3fTargetTests {
         }
         try check(threwExpected, "X3F resolver failure propagates out of snapshot(for:) instead of falling back to source mode")
 
-        // (e) BatchExportRunner.run 错误隔离与身份校验顺序：
-        // 1) 未被替换但 FOVb 头损坏的 .X3F 目标在 snapshot(for:) 探测时抛错，只将该项标为 .failed，不中断整批，后续目标继续导出。
         let runnerOutput = directory.appendingPathComponent("runner-output")
         try FileManager.default.createDirectory(at: runnerOutput, withIntermediateDirectories: true)
         let runnerJournal = MacBatchJournal(directory: directory.appendingPathComponent("runner-journal"))
@@ -187,7 +178,6 @@ enum BatchExportX3fTargetTests {
                   isolatedJob.items[1].status == .succeeded,
                   "single X3F probe failure marks only that item .failed without interrupting subsequent targets")
 
-        // 2) 导出前被替换为损坏 FOVb 头的 .X3F 目标先命中 OriginalFileIdentity 校验，报 changedInput 而非 X3F 探测错误，且不影响后续目标。
         let replacedURL = directory.appendingPathComponent("target-replaced.X3F")
         try Data("initial".utf8).write(to: replacedURL)
         var replacedItem = try MacBatchExportItem(url: replacedURL)
@@ -208,7 +198,6 @@ enum BatchExportX3fTargetTests {
                   replacedJob.items[1].status == .succeeded,
                   "replaced X3F target reports changedInput before X3F probing and keeps remaining batch running")
 
-        // (f) 生产默认 resolver 优先级：先读目标已保存记录的 x3fMode，缺失或文件身份变化时才回退默认探测。
         let editStore = try MacEditPersistence(directory: directory.appendingPathComponent("saved-edits"))
         let dp2MerrillURL = directory.appendingPathComponent("dp2-merrill-edited-legacy.X3F")
         try Data("FOVb-dp2-merrill".utf8).write(to: dp2MerrillURL)
@@ -258,7 +247,6 @@ enum BatchExportX3fTargetTests {
         try check(fallbackProbes == [rewrittenDp2Item.input] && rewrittenSnapshot.settings.x3fMode == .normal,
                   "stale edit record with mismatched file identity falls back to default mode probe")
 
-        // (g) 消除重复探测：journal 清理直接复用 job.format.suffix，导出回调直接复用已冻结的 snapshot。
         let cleanupJournal = MacBatchJournal(directory: directory.appendingPathComponent("cleanup-journal"))
         var cleanupJob = MacBatchExportJob(source: rawSourceURL, settings: legacySource, look: nil, lookName: "Neutral")
         cleanupJob.outputDirectory = runnerOutput
@@ -310,7 +298,6 @@ enum BatchExportX3fTargetTests {
                   capturedSnapshot?.outputFormat == .png,
                   "BatchExportRunner.runSnapshots resolves X3F mode once and forwards longEdge + outputFormat in snapshot")
 
-        // (h) 跨模式白平衡预期钉死：legacy 为绝对色温/色调，normal 为相对 6500/0 的偏移；asShot 保持各自相机/保存基准。
         var legacyAsShot = Adjustments()
         legacyAsShot.x3fMode = .legacy
         legacyAsShot.resolveWhiteBalance(WhiteBalance(temperature: 5100, tint: 16))

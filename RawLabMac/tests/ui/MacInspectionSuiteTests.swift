@@ -63,7 +63,6 @@ struct MacInspectionSuiteTests {
     }
 
     static func main() throws {
-        // 1. Sampling Before/After + HSB + Luminance Cursor
         let beforeImg = makeTestImage(width: 16, height: 16) { _, _ in (120, 120, 120) }
         let afterImg = makeTestImage(width: 16, height: 16) { x, _ in x < 8 ? (220, 135, 110) : (60, 140, 220) }
 
@@ -75,7 +74,6 @@ struct MacInspectionSuiteTests {
         check((afterCool?.hueDeg ?? 0) > 190 && (afterCool?.hueDeg ?? 0) < 230, "After cool sample reports blue hue")
         check((afterWarm?.luminance ?? 0) > (afterCool?.luminance ?? 1), "Rec.709 luminance ranks warm sample brighter than cool sample")
 
-        // 1b. Native RGB->HSB, Rec.709 luminance & (1/3, 0.5) straddle patch rounding parity
         let red = InspectionColorSample(r: 255, g: 0, b: 0)
         check(abs(red.hueDeg - 0) < 0.01 && abs(red.saturationPct - 100) < 0.01 && abs(red.luminance - 0.2126) < 1e-4,
               "Red sample HSB and Rec.709 luminance match core contract")
@@ -87,7 +85,6 @@ struct MacInspectionSuiteTests {
         let straddle = InspectionSamplerCache.shared.sample(straddleImg, atNormalized: CGPoint(x: 1.0 / 3.0, y: 0.5), radiusPixels: 1)
         check(straddle?.r == 133, "3x3 straddle patch rounding matches core (R=133)")
 
-        // 1c. Native applyOverlayPixel across all 5 observation layers
         let darkSketch = InspectionOverlayRenderer.applyOverlayPixel(r: 80, g: 80, b: 80, mode: .sketchLuminance)
         let brightSketch = InspectionOverlayRenderer.applyOverlayPixel(r: 180, g: 180, b: 180, mode: .sketchLuminance)
         check(darkSketch.0 == darkSketch.1 && darkSketch.1 == darkSketch.2 && darkSketch.0 < 80, "Sketch dark contrast")
@@ -103,7 +100,6 @@ struct MacInspectionSuiteTests {
         let gray50Px = InspectionOverlayRenderer.applyOverlayPixel(r: 20, g: 200, b: 250, mode: .neutralGray50)
         check(gray50Px == (128, 128, 128), "50% neutral gray exact (128,128,128)")
 
-        // 2. 4-Anchor Cap + Source-Normalized Geometry Remapping + Cropped-out nil
         var session = InspectionSessionState()
         let srcSize = CGSize(width: 2400, height: 1600)
         let geom = GeometrySettings(
@@ -138,7 +134,6 @@ struct MacInspectionSuiteTests {
               "Out-of-crop anchor returns nil while retained in session")
         check(session.anchors.count == 4, "Cropped-out anchor remains retained in session state")
 
-        // 3. View-end-stage 5 Overlays + Transient Gray Toggle + Escape
         for mode in InspectionOverlayMode.allCases where mode != .none {
             let overlayImg = InspectionOverlayRenderer.shared.render(afterImg, mode: mode)
             check(overlayImg != nil && overlayImg?.width == 16 && overlayImg?.height == 16,
@@ -150,7 +145,6 @@ struct MacInspectionSuiteTests {
         check(session.handleEscape() && session.overlay == .skinHueAmplification, "Escape exits 50% gray back to prior overlay")
         check(session.handleEscape() && session.overlay == .none, "Second Escape clears overlay")
 
-        // 4. Zero Adjustments / PhotoEditState / Export Byte-Identity across all 5 Overlays
         var adjustments = Adjustments()
         adjustments.exposure = 0.5
         adjustments.contrast = 1.15
@@ -165,7 +159,6 @@ struct MacInspectionSuiteTests {
         for mode in InspectionOverlayMode.allCases {
             session.selectOverlay(mode)
             _ = InspectionOverlayRenderer.shared.render(afterImg, mode: mode)
-            // Unmasked source image & edit state remain untouched regardless of active view overlay
             let currentStateBytes = try encoder.encode(MacPhotoEditState(settings: adjustments, filmID: "CLASSIC_CHROME"))
             let currentJpeg = encodeImage(afterImg, type: .jpeg)
             let currentPng = encodeImage(afterImg, type: .png)
@@ -174,7 +167,6 @@ struct MacInspectionSuiteTests {
             check(currentPng == baselinePng, "Export PNG byte-identical with overlay \(mode.rawValue)")
         }
 
-        // 5. MacViewingState & HistogramPresentation integration check
         #if !RAWLAB_NATIVE_EDITOR_MODEL
         let viewing = MacViewingState()
         check(!viewing.enabled, "MacViewingState defaults clean")
@@ -182,7 +174,6 @@ struct MacInspectionSuiteTests {
         let hist = HistogramPresentation(bins: [[0, 10, 50], [0, 20, 40], [0, 5, 10]])
         check(hist.peak == 50, "HistogramPresentation computes shared peak")
 
-        // 6. HDR Reopen + Asymmetric Geometry + Exposure Edit Coordinate Invariance (Model)
         let asymmetricGeom = GeometrySettings(
             cropX: 0.1,
             cropY: 0.05,
@@ -234,7 +225,6 @@ struct MacInspectionSuiteTests {
         }
         check(preExposurePts.count == 4, "All 4 HDR anchors visible before exposure edit")
 
-        // Negative control: overwriting sourceNativeSize with post-crop outputSize drops/corrupts anchors
         let corruptedPts = hdrSession.anchors.compactMap {
             GeometryCoordinateMapper.sourceNormToOutputNorm(
                 $0.sourcePoint,
@@ -262,9 +252,6 @@ struct MacInspectionSuiteTests {
             check(drift < 1e-3, "HDR anchor #\(idx + 1) drift < 1e-3 after exposure edit (drift=\(drift))")
         }
 
-        // Combined Cross-Feature Parity: Inspection overlays (sketchLuminance .. neutralGray50) +
-        // pinned anchors never pollute CanonicalEditRecipe JSON or export params even when Curve v2 +
-        // Color Grading v2 + Output Sharpening are all active.
         var graded = Adjustments()
         var curve = ToneCurveSettings(
             mode: .custom,
@@ -297,7 +284,6 @@ struct MacInspectionSuiteTests {
                   "Recipe JSON excludes inspection state for \(overlay.rawValue)")
         }
 
-        // 6b. Transient focus point state & honest unavailable keys (LibRaw-free)
         var fpSession = InspectionSessionState()
         check(!fpSession.focusPointOverlayEnabled, "focusPointOverlayEnabled defaults false")
         fpSession.focusPointOverlayEnabled = true
@@ -354,7 +340,6 @@ struct MacInspectionSuiteTests {
             perspectiveVertical: -0.35
         )
 
-        // 1. Open in EditorModel, enable HDR + asymmetric geometry, and save edits.
         do {
             let editor = EditorModel(lookDirectory: lookDir, editDirectory: editDir, batchDirectory: batchDir)
             editor.films = []
@@ -374,7 +359,6 @@ struct MacInspectionSuiteTests {
             check(editor.saveEdits(), "Saved HDR asymmetric geometry edits")
         }
 
-        // 2. Reopen in a fresh EditorModel, pin 4 anchors, adjust exposure 0 -> 0.5, and verify anchor stability.
         let reopened = EditorModel(lookDirectory: lookDir, editDirectory: editDir, batchDirectory: batchDir)
         reopened.films = []
         reopened.updatePreviewLongEdge(1024)
@@ -411,7 +395,6 @@ struct MacInspectionSuiteTests {
             check(shift < 1e-3, "Native HDR marker #\(pre.index) shift < 1e-3 after exposure edit (shift=\(shift))")
         }
 
-        // 7. Photo switch clears shared sampler & overlay caches
         let cacheProbeImg = makeTestImage(width: 8, height: 8) { _, _ in (120, 140, 160) }
         _ = InspectionSamplerCache.shared.sample(cacheProbeImg, atNormalized: CGPoint(x: 0.5, y: 0.5))
         _ = InspectionOverlayRenderer.shared.render(cacheProbeImg, mode: .warmCoolBW)
@@ -523,28 +506,7 @@ struct MacInspectionSuiteTests {
         if sonyManualFocusWithLocation {
             let mnStart = UInt32(buf.count)
             let header: [UInt8] = Array("SONY DSC ".utf8) + [0, 0, 0]
-            buf.append(contentsOf: header)
-            let locOff = UInt32(buf.count)
-            buf.append(contentsOf: u16Bytes([UInt16(width), UInt16(height), UInt16(width / 2), UInt16(height / 2)]))
-            let mnIfdOff = UInt32(buf.count)
-            appendU16(&buf, 2)
-            // 0x201b FocusMode = 0 (MF)
-            appendU16(&buf, 0x201b)
-            appendU16(&buf, 1)
-            appendU32(&buf, 1)
-            appendU32(&buf, 0)
-            // 0x2027 FocusLocation[4]
-            appendU16(&buf, 0x2027)
-            appendU16(&buf, 3)
-            appendU32(&buf, 4)
-            appendU32(&buf, locOff)
-            appendU32(&buf, 0)
-            // Suppress unused warning while keeping header structure explicit
-            _ = mnIfdOff
-            let mnLen = UInt32(buf.count) - mnStart
-            buf.append(Data(repeating: 0, count: 64))
             // LibRaw parses Sony MakerNote IFD starting right after 12-byte "SONY DSC \0\0\0"
-            // Re-build at mnStart + 12 cleanly by patching IFD right after header:
             var mnBlob = Data(header)
             let locRelOff = mnStart + UInt32(header.count) + 2 + 2 * 12 + 4
             appendU16(&mnBlob, 2)
@@ -558,7 +520,8 @@ struct MacInspectionSuiteTests {
             appendU32(&mnBlob, locRelOff)
             appendU32(&mnBlob, 0)
             mnBlob.append(contentsOf: u16Bytes([UInt16(width), UInt16(height), UInt16(width / 2), UInt16(height / 2)]))
-            buf.replaceSubrange(Int(mnStart)..<Int(mnStart + mnLen), with: mnBlob)
+            buf.append(mnBlob)
+            buf.append(Data(repeating: 0, count: 64))
             exifEntries.append(SynthIFDEntry(
                 tag: 0x927c,
                 type: 7,
@@ -602,7 +565,6 @@ struct MacInspectionSuiteTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
-        // 1. Native extraction: SubjectArea AF DNG, Sony MF DNG, non-RAW PNG
         let afDngURL = root.appendingPathComponent("af_subject_area.dng")
         try makeSyntheticDNG(
             make: "Apple",
@@ -638,7 +600,6 @@ struct MacInspectionSuiteTests {
         check(!pngInfo.available && pngInfo.status == .notRaw,
               "Non-RAW PNG reports honest not_raw status")
 
-        // 2. Geometry projection parity (identity, 90deg rotate + crop, and outside crop)
         let idProj = FocusPointNative.project(info: afInfo, geometry: GeometrySettings())
         check(idProj?.visible == true && abs((idProj?.normX ?? 0) - afInfo.normX) < 1e-6 && abs((idProj?.normY ?? 0) - afInfo.normY) < 1e-6,
               "Identity focus point projection preserves source coords")
@@ -659,7 +620,6 @@ struct MacInspectionSuiteTests {
         let outsideProj = FocusPointNative.project(info: afInfo, geometry: tightOutsideCrop)
         check(outsideProj?.visible == false, "Focus point outside tight crop sets visible=false")
 
-        // 3. EditorModel async inspection, unavailable badge state, sourceRevision & memory-pressure clearing
         let editor = EditorModel(
             lookDirectory: root.appendingPathComponent("looks"),
             editDirectory: root.appendingPathComponent("edits"),
@@ -708,7 +668,6 @@ struct MacInspectionSuiteTests {
         check(editor.cachedFocusPointInfo == nil && editor.cachedFocusPointSourceRevision == nil,
               "reclaimPreviewCaches (memoryPressureSource) clears cached focus point info")
 
-        // 4. Concurrent RenderEngine.recreateSession() + projectFocusPoint() stress check
         let stressEngine = try RenderEngine()
         let group = DispatchGroup()
         let errorLock = NSLock()

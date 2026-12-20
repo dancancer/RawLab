@@ -4,7 +4,6 @@ import Foundation
 @main
 struct PhotoViewingTests {
     static func main() {
-        // 留白关闭不能裁照片；启用留白时必须真正减去可用 fit 区，而非只画背景。
         let geometry = PhotoZoomGeometry(pixels: CGSize(width: 2400, height: 1600),
                                          viewport: CGSize(width: 400, height: 600), displayScale: 3, margin: 16)
         guard abs(geometry.fitScale - 0.46) < 0.000001 else {

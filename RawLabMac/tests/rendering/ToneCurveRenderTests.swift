@@ -69,7 +69,6 @@ import ImageIO
         require(try bytes(settings) == legacy, "returning to legacy clears custom session state")
         require(try bytes(Adjustments()) == baseline, "reset clears the complete curve state")
 
-        // Track A Tone Curve v2: unpinned endpoints, parametric, applyToLuminosity, channel sampling & v17 Agent parity.
         var v2 = Adjustments()
         v2.curveSettings = ToneCurveSettings(
             mode: .custom,

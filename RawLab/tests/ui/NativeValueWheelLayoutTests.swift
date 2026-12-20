@@ -2,8 +2,6 @@ import RawLabKit
 import SwiftUI
 import UIKit
 
-// MARK: - Rendered layer & UIKit frame inspection inside a hosted NativeValueWheel
-
 private struct LayoutSnapshot {
     let hostView: UIView
     let size: CGSize
@@ -79,8 +77,6 @@ private enum WheelLayoutInspector {
         return results
     }
 }
-
-// MARK: - Verification Suite
 
 private final class WheelLayoutProbe {
     private var checks = 0
@@ -222,7 +218,6 @@ private final class WheelLayoutProbe {
 
     @MainActor
     func run(window: UIWindow) async {
-        // 1. Wide iPhone portrait sheet (430x850, .large Dynamic Type)
         if let s = await layoutCase(name: "iphone-430x850", window: window, size: CGSize(width: 430, height: 850),
                                     contentSizeCategory: .large, compactWindowClass: true) {
             let hostMidX = s.size.width / 2
@@ -259,7 +254,6 @@ private final class WheelLayoutProbe {
             }
         }
 
-        // 2. Wide-short landscape sheet (720x300, .large)
         if let s = await layoutCase(name: "landscape-720x300-large", window: window, size: CGSize(width: 720, height: 300),
                                     contentSizeCategory: .large, compactWindowClass: true) {
             let contentWidth = s.size.width - 32
@@ -292,7 +286,6 @@ private final class WheelLayoutProbe {
             }
         }
 
-        // 3. Wide-short landscape sheet at extreme AX5 (720x300, .accessibilityExtraExtraExtraLarge)
         if let s = await layoutCase(name: "landscape-720x300-ax5", window: window, size: CGSize(width: 720, height: 300),
                                     contentSizeCategory: .accessibilityExtraExtraExtraLarge,
                                     compactWindowClass: true) {
@@ -314,7 +307,6 @@ private final class WheelLayoutProbe {
             }
         }
 
-        // 4. iPad popover sizes (360x440 .large, 440x600 .accessibilityExtraLarge)
         for (name, size, category) in [
             ("popover-360x440-large", CGSize(width: 360, height: 440), UIContentSizeCategory.large),
             ("popover-440x600-ax3", CGSize(width: 440, height: 600), UIContentSizeCategory.accessibilityExtraLarge)
@@ -342,7 +334,6 @@ private final class WheelLayoutProbe {
             }
         }
 
-        // 5. Unitless parameter (empty unit & empty help): centered without trailing-space bias
         if let s = await layoutCase(name: "unitless-430x850", window: window, size: CGSize(width: 430, height: 850),
                                     contentSizeCategory: .large, compactWindowClass: true,
                                     unit: "", help: "") {
@@ -383,8 +374,6 @@ private final class WheelLayoutProbe {
         }
     }
 }
-
-// MARK: - Standalone UIKit lifecycle (plus optional screenshot showcase mode)
 
 private struct ScreenshotSheetHost: View {
     @State private var presented = true

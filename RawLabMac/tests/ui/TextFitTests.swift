@@ -1,8 +1,6 @@
 import AppKit
 import SwiftUI
 
-// 界面文字在各语言下放得下：用 SwiftUI 实际排版量尺寸，不靠估算
-// 用法：text-fit <仓库根目录>
 @main
 struct TextFitTests {
     static let languages = ["zh-Hans", "en", "de", "fr", "ja", "es"]
@@ -40,7 +38,6 @@ struct TextFitTests {
         return view.fittingSize.height
     }
 
-    // 配方卡片在最窄调整栏三列网格下自然换行完整排版，不被固定高度截成省略号
     @MainActor static func recipeSubtitles(_ root: URL, _ catalogs: [String: [String: String]]) -> [String] {
         struct Recipe: Decodable { let name: String; let subtitle: String }
         let data = (try? Data(contentsOf: root.appendingPathComponent("Shared/master-recipes.json"))) ?? Data()
@@ -49,7 +46,6 @@ struct TextFitTests {
         let subtitles = ["中性直出"] + recipes.map(\.subtitle)
         let card = AdjustmentPanelLayout.RecipeCard.self
         let textWidth = card.textWidth(inspectorWidth: MacWorkspaceLayout.inspectorRange.lowerBound)
-        // 280 pt 最窄调整栏（列文本宽 ~75.33 pt）下已接受德文长复合词字符级硬拆（最多 5 行）
         let acceptedSubtitleWrapWords: Set<String> = [
             "Abenddämmerung", "Minimalistisches", "Kameraausgabe", "Streetfotografie"
         ]
@@ -98,7 +94,6 @@ struct TextFitTests {
         return failures
     }
 
-    // AI 模型按需下载区在最窄调整栏（280 pt - 20 pt 内边距 = 260 pt）下 6 语言完整排版
     @MainActor static func aiModelDownloadSection(_ catalogs: [String: [String: String]]) -> [String] {
         let panelWidth = MacWorkspaceLayout.inspectorRange.lowerBound - 20
         let sampleTexts: [(key: String, args: [String])] = [
@@ -142,7 +137,6 @@ struct TextFitTests {
                     failures.append("\(language): button '\(title)' width \(width) exceeds narrow panel width \(panelWidth)")
                 }
             }
-            // 验证“下载模型 + 查看许可”通过 ViewThatFits 在 260 pt 下不溢出
             let downloadTitle = strings["下载模型"] ?? "下载模型"
             let licenseTitle = strings["查看许可"] ?? "查看许可"
             let adaptiveRow = ViewThatFits(in: .horizontal) {
@@ -177,6 +171,4 @@ struct TextFitTests {
         }
         return result
     }
-
-    // 横排工具名按自然宽度滚动；真实多语言可达性由 HorizontalPickerNativeTests 验证。
 }

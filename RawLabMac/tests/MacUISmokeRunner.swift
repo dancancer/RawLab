@@ -154,7 +154,6 @@ struct MacUISmokeRunner {
             throw RenderError.failed("Timed out waiting for scopes snapshot in scopes-review")
         }
 
-        // 1 & 2: English screenshots at 1380x920
         do {
             UserDefaults.standard.setVolatileDomain([L10n.preferenceKey: "en", "photoFolders": [String]()], forName: UserDefaults.argumentDomain)
             let suiteName = "rawlab.ui.review.en.\(UUID().uuidString)"
@@ -198,7 +197,6 @@ struct MacUISmokeRunner {
             try shot1.write(to: output.appendingPathComponent("01-scopes-expanded-en.png"))
             print("SAVED: 01-scopes-expanded-en.png (\(shot1.count) bytes)")
 
-            // Shot 2: Reorder Vectorscope first, collapse RGB Parade, expand Tone Curve with plotted anchors
             model.moveScopeCard(.vectorscope, before: .lumaWaveform)
             model.toggleScopeCardCollapsed(.rgbParade)
             model.selectAdjustmentTool(.toneCurve)
@@ -210,7 +208,6 @@ struct MacUISmokeRunner {
             print("SAVED: 02-scopes-reordered-tonecurve-en.png (\(shot2.count) bytes)")
         }
 
-        // 3 & 4: Chinese (zh-Hans) screenshots (A/B Before + 950x620 minimum layout)
         do {
             UserDefaults.standard.setVolatileDomain([L10n.preferenceKey: "zh-Hans", "photoFolders": [String]()], forName: UserDefaults.argumentDomain)
             let suiteName = "rawlab.ui.review.zh.\(UUID().uuidString)"
@@ -242,7 +239,6 @@ struct MacUISmokeRunner {
             try shot3.write(to: output.appendingPathComponent("03-scopes-before-zh.png"))
             print("SAVED: 03-scopes-before-zh.png (\(shot3.count) bytes)")
 
-            // Shot 4: Minimum window size 950x620 with Chinese UI and Scopes expanded
             let minRect = NSRect(x: 0, y: 0, width: 950, height: 620)
             win.setFrame(win.frameRect(forContentRect: minRect), display: true)
             host.frame = minRect
@@ -275,7 +271,6 @@ struct MacUISmokeRunner {
             model.setGPUModePreference(.cpuOnly, persist: false)
             model.configureScopesPreferencesDefaults(isolatedDefaults)
 
-            // 1. Settings Panel: Smart Assistant Tab (Agent Takeover ON + BYOK Keychain masked)
             do {
                 let runtime = MacUpdateRuntime()
                 let viewCommands = MacViewCommandState()
@@ -299,7 +294,6 @@ struct MacUISmokeRunner {
                 model.agentController.settingsStore.switchProvider(.localVLM)
             }
 
-            // 2. First-Takeover Confirmation Modal
             do {
                 let modal = AgentTakeoverConfirmationSheet(
                     prompt: PendingTakeoverConfirmation(
@@ -323,7 +317,6 @@ struct MacUISmokeRunner {
                 print("SAVED: 02-takeover-modal-\(suffix).png (\(data.count) bytes)")
             }
 
-            // Open rich scene & pin 3 color probes for Views 3, 4, 5
             model.open(photo)
             try await MacUITestRobot.settle(model)
             model.setScopesPanelExpanded(true)
@@ -390,7 +383,6 @@ struct MacUISmokeRunner {
             defer { win.contentView = nil; win.close() }
             try await Task.sleep(for: .milliseconds(120))
 
-            // 3. Active window_takeover state (locked sliders, retained pan/zoom/Scopes, live step bar + Stop)
             model.agentController.assistantSidebarOpen = false
             model.agentController.beginOrContinueTakeover(
                 sessionID: "takeover-win-01-a1",
@@ -414,7 +406,6 @@ struct MacUISmokeRunner {
             try shot3.write(to: output.appendingPathComponent("03-active-takeover-scopes-\(suffix).png"))
             print("SAVED: 03-active-takeover-scopes-\(suffix).png (\(shot3.count) bytes)")
 
-            // 4. Recent Agent Edit Banner ("Restore before agent edit")
             model.agentController.stopActiveTakeover()
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
             let dummySnap = EditSnapshotEntry(
@@ -438,7 +429,6 @@ struct MacUISmokeRunner {
             try shot4.write(to: output.appendingPathComponent("04-recent-banner-\(suffix).png"))
             print("SAVED: 04-recent-banner-\(suffix).png (\(shot4.count) bytes)")
 
-            // 5. Darkroom Assistant Sidebar (with 3-4 anchor chips, zero-write preview, Apply, Save Preset, Undo)
             model.agentController.dismissRecentEditBanner()
             model.agentController.assistantSidebarOpen = true
             model.agentController.steps = [
@@ -541,7 +531,6 @@ struct MacUISmokeRunner {
                 var g: Double
                 var b: Double
                 if ny < 0.42 {
-                    // Golden-hour to deep-blue sky gradient + sun glow
                     let t = ny / 0.42
                     let sunDist = hypot(nx - 0.72, ny - 0.16)
                     let glow = max(0.0, 1.0 - sunDist / 0.25)
@@ -549,25 +538,21 @@ struct MacUISmokeRunner {
                     g = 95 + 85 * t + 45 * glow * glow
                     b = 205 - 75 * t + 20 * glow
                 } else if nx < 0.34 {
-                    // Warm terracotta / crimson architectural wall
                     let shade = 0.7 + 0.3 * sin(nx * 24) * 0.15 + (1 - ny) * 0.25
                     r = 198 * shade
                     g = 78 * shade
                     b = 62 * shade
                 } else if nx < 0.58 {
-                    // Portrait skin-tone ramp (~123 deg vectorscope locus)
                     let luma = 0.45 + 0.42 * (1 - (ny - 0.42) / 0.58)
                     r = 232 * luma
                     g = 170 * luma
                     b = 136 * luma
                 } else if nx < 0.80 {
-                    // Foliage green & sunlit highlights
                     let wave = 0.75 + 0.25 * sin(nx * 35 + ny * 22)
                     r = 68 * wave
                     g = 172 * wave
                     b = 82 * wave
                 } else {
-                    // Neutral slate steps + cyan/magenta accents
                     let step = floor((ny - 0.42) / 0.58 * 5.0) / 4.0
                     let base = 28 + step * 195
                     r = base + (ny > 0.72 ? 45 : 0)

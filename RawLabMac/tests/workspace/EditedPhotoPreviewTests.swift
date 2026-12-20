@@ -35,7 +35,6 @@ import Observation
         try store.save(photo, state: .init(settings: settings, filmID: ""))
         let edited = try store.readState(for: photo)
         check(MacPhotoPreviewPlan.isEdited(edited))
-        // 只含 Analog 数据：没有引擎时角标为未编辑，有引擎时为已编辑。
         var analogOnly = Adjustments(); analogOnly.exposureMode = .sensor
         var diffusion = OpticalDiffusionSettings(); diffusion.enabled = true; diffusion.intensity = 1.25
         analogOnly.opticalDiffusionSettings = diffusion
@@ -79,7 +78,6 @@ import Observation
         let before = try MacPhotoPreviewPlan(record: lookRecord, films: [film])
         try Data("second".utf8).write(to: lut)
         check(try MacPhotoPreviewPlan(record: lookRecord, films: [film]).key != before.key)
-        // Legacy normal X3F thumbnail read-only path: flags-only is unedited, AI/lens cleared in memory, edits.json untouched.
         let x3fEditsDir = root.appendingPathComponent("x3f-preview-edits")
         let x3fStore = try MacEditPersistence(directory: x3fEditsDir)
         let x3fFlagsURL = root.appendingPathComponent("flags-only.X3F")
@@ -280,7 +278,6 @@ import Observation
             onBeforeRender: { gate.onBeforeRender($0) }
         )
 
-        // 1. Batch reuse across consecutive concurrent thumbnails + queue-drain idle release.
         let p1 = try makePhoto("batch-1.png")
         let p2 = try makePhoto("batch-2.png")
         let r1 = try await previews.record(for: p1)
@@ -305,7 +302,6 @@ import Observation
         check(await previews.hasCachedEngine() == false,
               "MacPhotoPreviewWorker releases cached RenderEngine automatically when the queue drains")
 
-        // Wave 2 after queue drained must build a fresh engine and release again on drain.
         let p3 = try makePhoto("wave2-1.png")
         let r3 = try await previews.record(for: p3)
         _ = try await previews.image(for: r3)
@@ -314,7 +310,6 @@ import Observation
         check(await previews.hasCachedEngine() == false,
               "Wave 2 releases cached RenderEngine on drain")
 
-        // 2. isEditorBusy transition to true mid-batch releases engine immediately after active render.
         let p4 = try makePhoto("busy-1.png")
         let p5 = try makePhoto("busy-2.png")
         let r4 = try await previews.record(for: p4)
@@ -339,7 +334,6 @@ import Observation
         check(await previews.hasCachedEngine() == false,
               "Cached RenderEngine stays released after editor-busy batch completes")
 
-        // 3. Explicit reclaimEngine() mid-batch releases engine before the queued sibling runs.
         let p6 = try makePhoto("reclaim-1.png")
         let p7 = try makePhoto("reclaim-2.png")
         let r6 = try await previews.record(for: p6)
@@ -363,7 +357,6 @@ import Observation
         check(await previews.hasCachedEngine() == false,
               "Cached RenderEngine is nil after reclaim batch drains")
 
-        // 4. Custom aiModelDirectory pass-through avoids spurious RenderEngine rebuilds when differing from default.
         let customModelDir = dir.appendingPathComponent("custom-ai-model", isDirectory: true)
         try FileManager.default.createDirectory(at: customModelDir, withIntermediateDirectories: true)
         check(RenderEngine.resolvedAIModelDirectory != customModelDir,
@@ -503,7 +496,6 @@ import Observation
         check(probe.hasEnteredFirst, "First AI thumbnail entered prepareAI")
         let task2 = Task { try await previews.image(for: rec2) }
 
-        // Wait briefly for initial MainActor progress emission while task1 is paused in prepareAI and task2 is queued.
         for _ in 0..<50 where previews.aiPreparationProgress?.path != rec1.identity.path {
             try await Task.sleep(nanoseconds: 5_000_000)
         }
@@ -525,7 +517,6 @@ import Observation
         check(observedProgress.compactMap { $0 }.contains { $0.path == rec2.identity.path },
               "Second queued AI tile also emitted progress once active")
 
-        // Verify cancellation clears aiPreparationProgress via defer.
         let recCancel = try await previews.record(for: cancelPhoto)
         let cancelTask = Task { try await previews.image(for: recCancel) }
         for _ in 0..<200 where !probe.hasEnteredCancel {
@@ -561,7 +552,6 @@ import Observation
         let previews = MacEditedPhotoPreviews(editDirectory: editsDir, cacheDirectory: previewCacheDir, thumbnails: thumbnails)
         let model = EditorModel(lookDirectory: looksDir, editDirectory: editsDir, batchDirectory: batchDir)
 
-        // Mirror EditorView's bindings between EditorModel and MacEditedPhotoPreviews.
         var observing = true
         previews.films = model.films
         var lastCompletedID: ObjectIdentifier?
@@ -590,7 +580,6 @@ import Observation
         observeModel()
         defer { observing = false }
 
-        // 1. Open photo in EditorModel and prime unedited tile.
         model.open(photo)
         await waitEditorIdle(model)
         check(model.error == nil && model.result != nil, "EditorModel opened photo")
@@ -601,14 +590,12 @@ import Observation
         check(uneditedImg != nil && !tile.edited && !tile.adjustedThumbnail, "Initial tile shows unedited thumbnail")
         check(thumbnails.decodeCount == 1, "Initial unedited decode count == 1")
 
-        // 2. Edit exposure via EditorModel and saveEdits() (commitAdjustment) -> automatic invalidation.
         model.settings.exposure = 1.2
         model.edited()
         check(model.saveEdits(), "EditorModel saveEdits succeeded")
         check(previews.cachedThumbnail(for: photo) == nil,
               "EditorModel.saveEdits automatically invalidated stale unedited presentation")
         await waitEditorIdle(model)
-        // Allow completedEditPreview -> previews.accept detached task to finish storing.
         for _ in 0..<100 where previews.cachedThumbnail(for: photo) == nil {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
@@ -617,7 +604,6 @@ import Observation
         check(editedExposureImg != nil && editedExposureImg !== uneditedImg && tile.edited && tile.adjustedThumbnail,
               "Tile updated to edited thumbnail after EditorModel save")
 
-        // 3. Reset All in EditorModel -> tile refreshes unedited -> wait for debounced .exact frame.
         let thumbInvBeforeReset = thumbnails.editedInvalidationCount
         let previewInvBeforeReset = previews.editedInvalidationCount
         guard case .prepared(let resetAll) = model.prepareReset(scope: .all) else {
@@ -628,14 +614,12 @@ import Observation
         check(thumbnails.editedInvalidationCount == thumbInvBeforeReset + 1 && previews.editedInvalidationCount == previewInvBeforeReset + 1,
               "Reset All invalidates edited cache exactly once on commit")
 
-        // Tile refreshes immediately (before debounced .exact frame finishes) and registers unedited activeKeys.
         await tile.refresh(url: photo, previews: previews)
         check(!tile.edited && !tile.adjustedThumbnail && tile.thumbnail === uneditedImg,
               "Tile displays cached unedited thumbnail right after Reset All")
         check(previews.cachedThumbnail(for: photo)?.image === uneditedImg && previews.cachedThumbnail(for: photo)?.isEdited == false,
               "Unedited cachedThumbnail active before exact frame completion")
 
-        // Let debounced .exact render finish completely in EditorModel+Rendering.swift.
         await waitEditorIdle(model)
         try await Task.sleep(nanoseconds: 50_000_000)
 
@@ -646,7 +630,6 @@ import Observation
         check(rebuiltAfterReset.thumbnail === uneditedImg && !rebuiltAfterReset.edited && !rebuiltAfterReset.adjustedThumbnail,
               "Rebuilt tile after Reset All exact render synchronously hits unedited thumbnail without miss/flash")
 
-        // 4. Undo (back to +1.2) and Undo again (back to unmodified) via EditorModel.undoAdjustment().
         model.undoAdjustment()
         await waitEditorIdle(model)
         for _ in 0..<100 where previews.cachedThumbnail(for: photo)?.isEdited != true {
@@ -670,7 +653,6 @@ import Observation
         check(rebuiltAfterUndo.thumbnail === uneditedImg && !rebuiltAfterUndo.edited,
               "Rebuilt tile after Undo to unmodified synchronously hits unedited thumbnail")
 
-        // 5. Import custom look via EditorModel, apply & save, render tile, then removeLook(id:).
         let lutSource = workDir.appendingPathComponent("TestLook.cube")
         let lutText = "#Gamma:F-Log2 to Model Test\n#Gamut:F-Gamut to ITU-R BT.709\nLUT_3D_SIZE 2\n" +
             Array(repeating: "0.8 0.2 0.1\n", count: 8).joined()
@@ -694,7 +676,6 @@ import Observation
         check(oldLookImg != nil && oldLookImg !== uneditedImg && mountedLookTile.adjustedThumbnail && mountedLookTile.notice == nil,
               "Mounted tile shows custom look edited thumbnail")
 
-        // Remove the active look through EditorModel.removeLook(id:).
         model.removeLook(id: lookID)
         await waitEditorIdle(model)
         check(model.missingFilm && model.previewOutdated, "EditorModel marks removed look missing and preview outdated")
@@ -712,7 +693,6 @@ import Observation
         check(rebuiltLookTile.thumbnail !== oldLookImg && rebuiltLookTile.thumbnail === uneditedImg && !rebuiltLookTile.adjustedThumbnail && rebuiltLookTile.notice == "预览未更新",
               "Rebuilt tile after EditorModel.removeLook shows original fallback instead of stale look thumbnail")
 
-        // M-N3: EditPersistence.editedRevision and MacPhotoPreviewPlan.isEditedState share raster classification.
         var sensorNeutral = Adjustments()
         sensorNeutral.exposureMode = .sensor
         let sensorState = MacPhotoEditState(settings: sensorNeutral, filmID: "")
@@ -795,7 +775,6 @@ import Observation
         try editStore.save(photo, state: MacPhotoEditState(settings: aiSettings, filmID: ""))
 
         let model = EditorModel(lookDirectory: looksDir, editDirectory: editsDir, batchDirectory: batchDir, aiModelManager: manager)
-        // Production wiring: no injected aiModelDirectory.
         let previews = MacEditedPhotoPreviews(
             editDirectory: editsDir,
             cacheDirectory: cacheDir,
@@ -804,14 +783,11 @@ import Observation
             renderThumbnail: { _, _, _ in sampleImage }
         )
 
-        // 1. Without bundled or downloaded model, plan throws and tile reports "预览未更新".
         var tile = WorkspacePhotoTileState()
         await tile.refresh(url: photo, previews: previews)
         check(!tile.adjustedThumbnail && tile.notice == "预览未更新",
               "Without downloaded model, AI-edited tile falls back with '预览未更新'")
 
-        // 2. Install model into storageRoot and refresh manager -> EditorModel transitions to .installed
-        //    and triggers previews.refresh() via production notification.
         let installedDir = isolatedStore.installedDirectoryURL!
         try FileManager.default.createDirectory(at: installedDir, withIntermediateDirectories: true)
         try manifestBytes.write(to: installedDir.appendingPathComponent("manifest.json"))
@@ -835,7 +811,6 @@ import Observation
         check(tile.adjustedThumbnail && tile.notice == nil && tile.thumbnail != nil,
               "AI-edited tile renders edited thumbnail using downloaded model")
 
-        // 3. Removing the downloaded model through EditorModel triggers another refresh and invalidates AI plan.
         let revisionBeforeRemove = previews.revision
         check(model.canRemoveDownloadedAIModel, "Idle EditorModel allows removing downloaded model")
         model.removeDownloadedAIModel()

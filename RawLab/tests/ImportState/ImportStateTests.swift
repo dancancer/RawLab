@@ -75,11 +75,13 @@ struct ImportStateTests {
             try check(count == UInt64(image.width * image.height), "\(label): channel \(channel) counts every displayed pixel")
         }
     }
+    private static func flushQueuedRenderAndHistogram(_ model: RawEditorViewModel) {
+        model.renderQueue.sync {}
+        model.renderQueue.sync {}
+    }
     private static func renderHeld(_ f: Fixture, settings: RawSettings) throws -> [() -> Void] {
         f.model.updatePreview(settings: settings, includeHistogram: true, quality: .final, histogramDelay: 0)
-        // Render work can enqueue its histogram behind the first barrier.
-        f.model.renderQueue.sync {}
-        f.model.renderQueue.sync {}
+        flushQueuedRenderAndHistogram(f.model)
         return try f.collector.take()
     }
     private static func normalFlow(_ f: Fixture) throws {
@@ -89,7 +91,6 @@ struct ImportStateTests {
         let original = PublishedContent(f.model)
         var changed = f.aSettings
         changed.exposure = 0.7; changed.geometrySettings.cropX = 0.2; changed.geometrySettings.cropWidth = 0.6
-        // 直接调用 VM 的已提交编辑，补齐 ContentView settings observer 的接线。
         f.model.committedPreviewSettings = changed
         let results = try renderHeld(f, settings: changed)
         try check(f.model.previewRendering, "Normal preview stays pending until publication")
@@ -179,9 +180,8 @@ struct ImportStateTests {
         f.model.updatePreviewSize(640, settings: changed)
         changed.lutID = "missing-import-state-test-look"
         f.model.updatePreview(settings: changed, histogramDelay: 0)
-        // A wrongly scheduled zero-delay main work item gets a chance to run.
         RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-        f.model.renderQueue.sync {}; f.model.renderQueue.sync {}
+        flushQueuedRenderAndHistogram(f.model)
         try check(f.model.isBusy && !f.model.previewRendering && !f.model.previewResizePending && f.collector.count == 0,
                   "Import lock rejects immediate, scheduled and unavailable-look preview requests")
         try check(PublishedContent(f.model) == pending && f.model.statusMessage == nil,
@@ -196,8 +196,6 @@ struct ImportStateTests {
         var aEdit = f.aSettings
         aEdit.exposure = 1.25; aEdit.geometrySettings.cropWidth = 0.5
         if fails {
-            // Negative IO fixture: exercise the real RAW error path without a
-            // private RAW. This is publication testing, not RAW correctness.
             f.model.sourceKind = .raw
             f.model.sourceFile = .externallyManaged(f.missingURL.deletingPathExtension().appendingPathExtension("raw"))
         }
@@ -347,8 +345,6 @@ struct ImportStateTests {
         try check(f.model.isBusy && exportResult == nil,
                   "DNG \(succeeds ? "success" : "failure"): actual export starts while resize is pending")
         let heldExport = try f.collector.take()
-        // The real 0.2-second resize timer expires while the completed export
-        // result is held. Do not directly perform or recreate its work item.
         RunLoop.main.run(until: Date().addingTimeInterval(0.25))
         f.model.renderQueue.sync {}
         try check(f.model.isBusy && exportResult == nil && !f.model.previewResizePending &&
@@ -359,8 +355,6 @@ struct ImportStateTests {
         try check(f.model.previewImage?.pngData() == original.preview && f.model.histogram == original.histogram,
                   "DNG \(succeeds ? "success" : "failure"): pending export preserves the loaded preview and histogram")
 
-        // The expired resize no longer owns a work item, so a same-edge
-        // notification can retain the latest settings during the busy export.
         var latest = settings
         latest.exposure = 0.9
         f.model.updatePreviewSize(640, settings: latest)
@@ -389,8 +383,6 @@ struct ImportStateTests {
                   f.model.previewLongEdge == originalEdge && f.model.requestedPreviewLongEdge == 640,
                   "DNG \(succeeds ? "success" : "failure"): completion requeues the outstanding resize after clearing busy")
 
-        // This drains only newly collected publications. It lets the real
-        // resize and histogram deadlines run and waits for observable output.
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline &&
             (f.model.lastPreviewRequest?.longEdge != 640 || f.model.previewRendering ||

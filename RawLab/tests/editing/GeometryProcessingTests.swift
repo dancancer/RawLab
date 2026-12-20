@@ -75,9 +75,6 @@ struct GeometryProcessingTests {
             first.nativeSize == second.nativeSize && first.data == second.data
     }
 
-    // =========================================================================
-    // Independent C setter reference catches omitted, swapped or signed axes.
-    // =========================================================================
     static func perspectiveReference(_ source: Sony2FujiProcessor.Buffer, settings: RawSettings,
                                      mode: sony2fuji_gpu_mode) throws -> Sony2FujiProcessor.Buffer {
         let processor = Sony2FujiProcessor(gpuMode: mode)

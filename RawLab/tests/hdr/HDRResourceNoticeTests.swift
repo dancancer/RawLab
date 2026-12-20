@@ -1,6 +1,5 @@
 import Foundation
 
-/// 按 `RawEditorViewModel.updateHDRResourceNotice` 的方式逐帧交付 HDR 预览，并统计状态消息写入次数。
 final class StatusProbe {
     var notice = HDRResourceNotice()
     var writes = 0
@@ -54,7 +53,6 @@ final class StatusProbe {
         recovered.deliverFrame(missingResource: nil)
         check(recovered.status == nil, "Recovered HDR resources withdraw the still-visible warning")
 
-        // 交付时状态转换收口在生产 HDRResourceNotice.delivered（导入三个交付站点共用）。
         let deliveredHDR = HDRResourceNotice.delivered(isHDREditing: true, missingMessage: look)
         check(deliveredHDR.message == look, "HDR import delivery records the warning it already showed")
         check(HDRResourceNotice.delivered(isHDREditing: true, missingMessage: nil).message == nil,
@@ -74,8 +72,6 @@ final class StatusProbe {
         check(reEnabled.status == look && reEnabled.writes == 1,
               "Switching the same photo back to HDR editing after an SDR delivery shows the missing-resource warning again")
 
-        // V-UIIOS P1-05 seam：SDR 照片在出帧前因缺外观或解码错误早退时，重置只挂在成功
-        // 交付站点就够不到该路径；源切换边界必须退役旧照片的警告缓存，否则相同警告被 .keep 压制。
         let staleHDR = HDRResourceNotice.delivered(isHDREditing: true, missingMessage: profile)
         let afterFailedSwitch = staleHDR.afterUndeliveredFrame
         check(afterFailedSwitch.message == nil,
@@ -92,9 +88,6 @@ final class StatusProbe {
         sameSource.deliverFrame(missingResource: profile)
         check(sameSource.writes == 1, "Frames of the same source still dedup the warning")
 
-        // V-UIIOS P1-05 碳审补充：同图 HDR→SDR 不经 importImage，updatePreview 出帧前
-        // 缺外观早退（Rendering.swift :117-124）或解码/渲染报错同样必须退役警告缓存，
-        // 否则切回 HDR 时相同警告被 change() 的 `.keep` 吞掉（docs/archive/architecture/remediation-plan-2026-11-13/b-task-table.md:17 台账场景）。
         let aborted = HDRResourceNotice.delivered(isHDREditing: true, missingMessage: profile)
         let afterAbort = aborted.afterUndeliveredFrame
         check(afterAbort.message == nil,

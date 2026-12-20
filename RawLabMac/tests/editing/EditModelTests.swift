@@ -179,7 +179,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         print("PASS: Real RAW unversioned restore, explicit conversion, original-cache isolation and legacy save/reopen")
     }
 
-    // RAW 细节优化开关的显示条件、AI 降噪时禁用，以及中性参考帧缓存键随 rawDetail 变化。
     static func rawDetailToggleChecks(root: URL) throws {
         let editor = EditorModel(lookDirectory: root.appendingPathComponent("detail-looks"),
                                  editDirectory: root.appendingPathComponent("detail-edits"),
@@ -257,7 +256,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         print("PASS: RAW detail toggle visibility, AI-denoise disable and neutral cache key")
     }
 
-    // 真实 RAW：未编辑照片按 v4 打开；关闭细节后切到 v3 仍能渲染与导出；保存的 v3 记录保持 v3。
     static func rawDetailRealRAWChecks(root: URL, input: URL) throws {
         let directory = root.appendingPathComponent("detail-real-edits")
         func makeEditor() -> EditorModel {
@@ -371,7 +369,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         return status == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : -1
     }
 
-    /// Samples the process footprint from a helper thread while body runs, and returns the observed peak.
     private static func peakFootprintMB(during body: () throws -> Void) rethrows -> Double {
         let peak = Locked(value: memoryFootprintMB())
         let stop = DispatchSemaphore(value: 0)
@@ -406,8 +403,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         var value: Double { lock.lock(); defer { lock.unlock() }; return stored }
     }
 
-    // Q8 (M3/D-04): the SDR neutral reference frame caps its long edge and its
-    // capped size is charged into the exact-preview memory budget.
     static func referenceFrameCapChecks(root: URL) throws {
         let fixtureRoot = root.appendingPathComponent("reference-frame-cap")
         try FileManager.default.createDirectory(at: fixtureRoot, withIntermediateDirectories: true)
@@ -419,7 +414,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             return editor
         }
 
-        // Over-cap input: 6144×1536 exceeds the 4096 long-edge cap on both anchors' scale.
         let aboveCap = fixtureRoot.appendingPathComponent("above-cap.png")
         try writeFlatPNG(width: 6144, height: 1536, to: aboveCap)
         let footprintBeforeOpen = memoryFootprintMB()
@@ -438,13 +432,10 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(!neutralOver.isFullResolution, "a capped reference no longer claims a native frame")
         try check(over.result!.pixelWidth == over.renderPreviewLongEdge && over.result!.nativeWidth == 6144 && over.result!.nativeHeight == 1536,
                   "full-resolution mode keeps the base preview bounded beside a capped reference")
-        // Budget accounting must observe the capped reference size.
         let expectedCharge = MacExactPreviewCache.bytes(over.result!) + MacExactPreviewCache.bytes(neutralOver)
         try check(over.exactPreviewCache.totalBytes == expectedCharge,
                   "the exact-preview budget charges the reference frame at its capped size")
 
-        // Should#3：切换面板尺寸档位产生第二条缓存条目时，同一张共享基准帧只计费一次，
-        // 两条条目并存（去重后预算更小、不再互相挤掉）。
         over.fullResolution = false
         over.updatePreviewLongEdge(1280)
         try waitForRender(over, "above-cap pane-edge pass")
@@ -455,7 +446,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                       == expectedCharge + MacExactPreviewCache.bytes(paneResult),
                   "the shared reference frame is charged once while both pane entries stay cached")
 
-        // D-04 evidence: a 63MP-class open must cap the reference and lower the measured peak.
         let giant = fixtureRoot.appendingPathComponent("giant-63mp.png")
         try writeFlatPNG(width: 8192, height: 7680, to: giant)
         let giantModel = model()
@@ -469,7 +459,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(giantNeutral.image.width == 4096 && giantNeutral.image.height == 3840,
                   "a 63MP-class neutral reference is capped to the long edge")
 
-        // Boundary: at exactly the cap the baseline stays native and is never enlarged…
         let atCap = fixtureRoot.appendingPathComponent("at-cap.png")
         try writeFlatPNG(width: 4096, height: 1024, to: atCap)
         let at = model()
@@ -477,7 +466,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try waitForRender(at, "at-cap reference open")
         try check(at.neutral!.image.width == 4096 && at.neutral!.image.height == 1024 && at.neutral!.isFullResolution,
                   "a reference at exactly the long-edge cap stays native and is never enlarged")
-        // …while one pixel above the cap downsamples to exactly the cap.
         let capPlusOne = fixtureRoot.appendingPathComponent("cap-plus-one.png")
         try writeFlatPNG(width: 4097, height: 2048, to: capPlusOne)
         let edge = model()
@@ -595,8 +583,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(model.saveEdits(), "memory-pressure edits save to history")
         try waitForRender(model, "memory-pressure edited exact render")
 
-        // Populate every rebuildable cache: exactPreviewCache, inspection sampler/overlay,
-        // sharpen mask, completedEditPreview, originalCache, geometryReferenceCache, engine.displayCache.
         let sample = model.sampleInspectionAfter(atOutputPoint: CGPoint(x: 0.5, y: 0.5))
         try check(sample != nil, "inspection sampler produces a color sample before reclaim")
         let overlay = InspectionOverlayRenderer.shared.render(model.result!.image, mode: .sketchLuminance)
@@ -631,7 +617,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(model.masterRecipePreviews[MasterRecipe.hamadaDaylightV2.id] === cachedHamadaPreview,
                   "warm live master recipe preview cache is reused without re-rendering when baseline is unchanged")
 
-        // RenderEngine.releaseSurfaceCaches() must clear thumbnailDisplayCache as well as displayCache.
         let rasterBytesBeforeRelease = model.queue.sync { model.engine?.cachedRasterBytes ?? 0 }
         try check(rasterBytesBeforeRelease > 0, "raster display + thumbnail caches are populated before releaseSurfaceCaches")
         let rasterBytesAfterRelease = model.queue.sync { () -> Int in
@@ -640,19 +625,15 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         }
         try check(rasterBytesAfterRelease == 0,
                   "releaseSurfaceCaches() must clear both displayCache and thumbnailDisplayCache (got \(rasterBytesAfterRelease) bytes)")
-        // Re-populate raster display cache before testing full memory-pressure reclaim below.
         model.schedule(forceExact: true)
         try waitForRender(model, "re-populate raster cache after releaseSurfaceCaches check")
 
-        // Closing the panel and changing a baseline parameter clears stale cached thumbnails immediately
-        // before the panel is reopened, preventing a 1-frame flash of stale thumbnails.
         model.setMasterRecipePreviewPanelVisible(false)
         model.settings.rotateGeometry(clockwise: true)
         model.schedule(forceExact: true)
         try check(model.masterRecipePreviews.isEmpty,
                   "changing baseline while panel is closed must clear stale master recipe previews immediately")
         try waitForRender(model, "rotated render while panel closed")
-        // Restore panel & thumbnails before testing memory-pressure reclaim below.
         model.setMasterRecipePreviewPanelVisible(true)
         let rebuildDeadline = Date().addingTimeInterval(30)
         while model.masterRecipePreviews.count < MasterRecipe.allRecipes.count && Date() < rebuildDeadline {
@@ -734,8 +715,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                   model.result!.histogram == beforeHistogram,
                   "following exact render matches pre-reclaim pixels and histogram")
 
-        // In-flight safety: reclaim queued while a render is actively running on the serial render queue
-        // must not crash, publish a blank/stale frame, or leave caches populated after the queue drains.
         model.settings.exposure = 0.65
         model.launchNextRender()
         try check(model.workerActive, "in-flight safety check starts a real render on the render queue")
@@ -756,7 +735,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         print("PASS: Memory-pressure reclaim clears rebuildable caches, preserves displayed/edit state and reproduces exact pixels")
     }
 
-    /// 复位走宿主入口（EditorModel.prepareReset），没有 Analog 引擎时已保存的 Analog 数据必须原样保留。
     static func analogResetHostChecks(root: URL, source: URL) throws {
         defer { EditorModel.analogAvailabilityOverride = nil }
         for available in [false, true] {
@@ -800,7 +778,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                                 editDirectory: root.appendingPathComponent("reset-edits"),
                                 batchDirectory: root.appendingPathComponent("reset-batch"))
         model.file = source
-        // 禁用定时启动，检查真实 scheduler 入队和同步保存，不让占位 RAW 的解码干扰事务。
         model.debounceTimer?.cancel(); model.debounceTimer = nil
         func prepared(_ scope: EditorResetScope) throws -> EditorModel.PreparedReset {
             guard case .prepared(let value) = model.prepareReset(scope: scope) else {
@@ -928,7 +905,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         let oldSaveWork = model.saveWork
         let directory = root.appendingPathComponent("reset-edits")
         let backup = root.appendingPathComponent("reset-edits-backup")
-        // 模拟暂时不可写，恢复时保留原 revision；删除整个 registry 属于外部修改冲突。
         try FileManager.default.moveItem(at: directory, to: backup)
         try Data().write(to: directory)
         try check(model.commitReset(failed) && !model.saveEdits() && model.dirty && model.saveError != nil &&
@@ -943,7 +919,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                   MacEditPersistence(directory: directory).state(for: source)?.settings.exposure == 0,
                   "failed reset save can retry the candidate")
 
-        // Full reset (.all) clears processing migration receipt both on disk and in EditorModel memory; partial reset keeps it.
         let migrationStore = try MacEditPersistence(directory: directory)
         var legacySettings = Adjustments(); legacySettings.processing = .c5; legacySettings.exposure = 0.7; legacySettings.saturation = 1.12
         let legacyState = MacPhotoEditState(settings: legacySettings, filmID: "")
@@ -994,7 +969,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
     }
 
     private static func x3fOpenRepairFailureAndLedgerChecks(root: URL) throws {
-        // Point 1: read-only edits dir must not abort opening a legacy normal-X3F photo.
         let roDir = root.appendingPathComponent("x3f-ro-edits")
         let roX3f = root.appendingPathComponent("readonly-open.X3F")
         try Data("x3f-ro-open".utf8).write(to: roX3f)
@@ -1023,7 +997,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(roModel.saveError == nil && !roModel.dirty,
                   "EditorModel.open does not surface a save-error banner or dirty state when open-repair cannot write")
 
-        // Restoring write permissions lets a later user edit save and persist the repaired record.
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: roDir.path)
         roModel.settings.exposure = 1.25
         try check(roModel.saveEdits() && roModel.saveError == nil && !roModel.dirty,
@@ -1038,7 +1011,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                   persistedRead.state?.settings.lensCorrection?.profileID == "sigma-45",
                   "Persisted record retains the user edit and non-flag lens preferences")
 
-        // Point 5: open-repair syncs adjustmentSession ledger so editing back to previously known exposure saves.
         let ledgerDir = root.appendingPathComponent("x3f-ledger-edits")
         let ledgerX3f = root.appendingPathComponent("ledger-sync.X3F")
         let otherArw = root.appendingPathComponent("ledger-other.ARW")
@@ -1054,7 +1026,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(ledgerModel.saveEdits(), "initial edit to 0.5 saves and populates ledger")
         ledgerModel.open(otherArw)
 
-        // Externally write a legacy normal-X3F record with exposure 1.0 + lens/AI on.
         var externalBroken = broken
         externalBroken.exposure = 1.0
         try MacEditPersistence(directory: ledgerDir).save(ledgerX3f, state: MacPhotoEditState(settings: externalBroken, filmID: ""))
@@ -1066,7 +1037,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(ledgerModel.settings.exposure == 1.0 && !ledgerModel.settings.aiDenoiseEnabled && !ledgerModel.settings.lensSettings.isEnabled,
                   "EditorModel.open restores repaired external record")
 
-        // Now edit exposure back to the previously known 0.5 and save asynchronously; must actually write 0.5 to disk.
         ledgerModel.settings.exposure = 0.5
         _ = ledgerModel.saveEditsAsync()
         try check(ledgerModel.saveEdits(), "saving back to previously known 0.5 after open-repair must succeed")
@@ -1075,8 +1045,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                   "editing back to previously known exposure after open-repair persists to disk instead of returning unchanged")
         print("PASS: EditorModel open-repair write failure recovery and ledger sync")
     }
-    // Minimal 16-bit RGGB Bayer CFA DNG exceeding WaveletRenderCache::defaultPreviewBudget (128 MiB / 12 B/px = 10.67 MP)
-    // so CI and local runs always exercise >10.67 MP RAW cache retention regardless of external RAW fixture size.
     private static func writeSyntheticBayerDNG(width: Int, height: Int, signal: UInt16, to url: URL) throws {
         let stripBytes = UInt32(width * height * 2)
         func putU16(_ dst: inout [UInt8], _ off: Int, _ v: UInt16) {
@@ -1203,8 +1171,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(probeLock.withLock { asyncBackgroundProbeCalls == 1 } && uneditedModel.sourceSupportsCameraHDR,
                   "SDR RAW open() probes camera HDR asynchronously on a background thread and publishes sourceSupportsCameraHDR")
 
-        // On CPU fallback (or when wavelet denoise runs), RenderIntent::Final on referenceLongEdge wipes
-        // rawCache (>128 MiB) after the 4096px original, forcing a second/third RAW decode on neutral/result.
         let geomDir = root.appendingPathComponent("open-perf-geom-edits")
         let geomStore = try MacEditPersistence(directory: geomDir)
         var geomSettings = Adjustments()
@@ -1512,9 +1478,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                       "1:1 tile exact pixels remain identical after current-version save/reopen")
             try check(try OriginalFileIdentity(raw) == identity, "save/reopen leaves original RAW identity unchanged")
             print("PASS: Real RAW current-version save/reopen, exact proxy and native-size pixel parity")
-            // Live master-recipe thumbnail previews (Direction 3): render all 14 off-UI-thread,
-            // reuse the warm RAW cache with zero extra RAW decodes (both identity and rotated geometry),
-            // keep warm cache across recipe selection/strength changes, and clear on memory pressure & photo switch.
             let decodesBeforeThumbnails = live.queue.sync { live.engine?.rawDecodeCount ?? 0 }
             live.setMasterRecipePreviewPanelVisible(true)
             let previewDeadline = Date().addingTimeInterval(30)
@@ -1532,7 +1495,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             live.scheduleMasterRecipePreviews(immediate: true)
             try check(live.masterRecipePreviews[MasterRecipe.hamadaDaylightV2.id] === cachedHamada,
                       "switching recipe and strength keeps warm live recipe preview cache")
-            // Non-identity geometry (90° rotation) must also reuse the warm full-res RAW cache with 0 extra RAW decodes.
             live.settings.rotateGeometry(clockwise: true)
             live.schedule(forceExact: true)
             try Self.waitForRender(live, "rotated exact preview before live recipe thumbnails")
@@ -1582,7 +1544,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             print("SKIP: Real RAW save/reopen, denoise and native-size parity require a RAW fixture argument")
         }
 
-        // WP4 Phase 3A: CameraInputProfileBridge, CameraInputProfileStore & RenderEngine parity/fallback
         do {
             func makeSyntheticDcp(cameraModel: String, profileName: String, cm1: [Double]) -> Data {
                 var cm1Bytes = Data()
@@ -1660,7 +1621,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             let listed = CameraInputProfileStore.listImportedProfiles(matchingCameraModel: camModel, in: storeDir)
             try check(listed.contains { $0.sha256 == installed.settings.sha256 }, "listImportedProfiles returns installed DCP")
 
-            // Mismatched camera model is rejected with typed cameraModelMismatch error
             let wrongDcp = tmpProfileDir.appendingPathComponent("wrong.dcp")
             try makeSyntheticDcp(cameraModel: "Other Camera Model", profileName: "Wrong",
                                  cm1: [1, 0, 0, 0, 1, 0, 0, 0, 1]).write(to: wrongDcp)
@@ -1672,7 +1632,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             }
             try check(mismatchRejected, "mismatched camera model DCP rejected with typed cameraModelMismatch")
 
-            // Active DCP vs embedded matrix end-to-end render pixel diff through RenderEngine
             let engine = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
             engine.inputProfileDirectory = storeDir
             func rgbaBytes(_ cgImage: CGImage) -> Data {
@@ -1701,7 +1660,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
                 try check(rgbaBytes(bImg) != rgbaBytes(dImg), "active non-identity DCP alters rendered pixels vs embedded matrix")
             }
 
-            // SHA-256 tamper detection
             let storedURL = try CameraInputProfileStore.verifiedURL(for: installed.settings, in: storeDir)
             try Data("tampered-bytes".utf8).write(to: storedURL, options: .atomic)
             var tamperDetected = false
@@ -1712,7 +1670,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             }
             try check(tamperDetected, "tampered DCP at stored path is rejected with hashMismatch")
 
-            // Missing DCP: Engine preview degrades cleanly to embedded matrix, while export hard-fails
             var missingSettings = Adjustments()
             missingSettings.processing = .v4
             missingSettings.inputProfile = CameraInputProfileSettings(
@@ -1734,7 +1691,6 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             print("PASS: WP4 CameraInputProfileBridge, CameraInputProfileStore, tamper protection, and Engine preview/export fallback")
         }
 
-        // Preflight: HDR photo + 16-bit TIFF format in MacCollectionExportPreparation must report an error row
         do {
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-782-preflight-\(UUID().uuidString)", isDirectory: true)
             let outputDir = dir.appendingPathComponent("output")

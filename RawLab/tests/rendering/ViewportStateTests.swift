@@ -19,7 +19,6 @@ struct ViewportStateTests {
         let model = RawEditorViewModel(editPersistence: try EditPersistence(directory: directory.appendingPathComponent(UUID().uuidString)))
         model.hasImage = true
         model.sourceKind = .raster
-        // Export reopens the source; the cached preview can still resize if that file is missing.
         model.sourceFile = .externallyManaged(succeeds ? imageURL : directory.appendingPathComponent("missing-source.jpg"))
         let buffer = try model.processor.loadRasterBuffer(url: imageURL).buffer
         model.draftBuffer = succeeds ? buffer : nil
@@ -66,8 +65,6 @@ struct ViewportStateTests {
         model.draftBuffer = buffer
         model.draftPreviewBuffer = buffer
 
-        // @Observable tracking: Initial SwiftUI evaluation (before .onAppear sets cache.key)
-        // must still subscribe to `masterRecipePreviews`, and opening panel while isBusy == true must resume when isBusy clears.
         final class ObservationFlag: @unchecked Sendable { var fired = false }
         let livePreviewObservation = ObservationFlag()
         let initialObservedPreview = withObservationTracking {
@@ -100,7 +97,6 @@ struct ViewportStateTests {
             return false
         }
 
-        // Stale key guard hides mismatched preview immediately, and closed-panel baseline update clears cache.
         var rotated = RawSettings.default
         var geo = rotated.geometrySettings
         geo.quarterTurns = 1

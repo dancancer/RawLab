@@ -74,7 +74,6 @@ final class HdrAndX3fSmokeTests: XCTestCase {
         toggleSwitch(hdrSwitch, on: editor, expectedValue: "1", timeout: 20)
         editor.closeProcessingSettings()
 
-        // activateHDRMode opens the exposure draft tool directly
         let adjustmentValue = editor.app.buttons["adjustment.value"]
         XCTAssertTrue(adjustmentValue.waitForExistence(timeout: 15), editor.app.debugDescription)
         let hdrBefore = adjustmentValue.value as? String

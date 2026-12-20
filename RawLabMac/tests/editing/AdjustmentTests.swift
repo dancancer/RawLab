@@ -86,7 +86,6 @@ struct AdjustmentTests {
             var changed=Adjustments()
             changed[keyPath: parameter.spec.keyPath]=parameter.spec.modelValue(parameter == .sharpening ? 100 : 60)
             let rendered=try engine.render(raw,settings: changed,lut: lut,edge: 400)!
-            // Core tests separately isolate sharpening from preview resizing effects.
             check((rendered.image.dataProvider!.data! as Data) != (original.image.dataProvider!.data! as Data),"\(parameter) changes a real RAW render")
             check(rendered.baselineEV == original.baselineEV,"\(parameter) preserves the RAW exposure baseline")
             if parameter == .highlights || parameter == .shadows {
@@ -98,8 +97,6 @@ struct AdjustmentTests {
         let restored=try engine.render(raw,settings: Adjustments(),lut: lut,edge: 400)!
         check((restored.image.dataProvider!.data! as Data) == (original.image.dataProvider!.data! as Data),"Reset restores the original image")
 
-        // Export the adjusted image from the same engine and verify encoded pixels against
-        // the full-resolution display buffer, not just the existence of an output file.
         settings.contrast=1.12; settings.highlights=0.25; settings.shadows=0.15
         settings.toneCurve=0.1; settings.saturation=1.08; settings.sharpening=0.4
         settings.setEffect(.vignetteAmount, to: -40)

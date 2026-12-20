@@ -1,5 +1,4 @@
 #!/bin/bash
-# 各语言界面文字放得下：配方卡片说明、工具名等，按 SwiftUI 实际排版测量
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 source "$ROOT/RawLabMac/tests/lib/compile.sh"

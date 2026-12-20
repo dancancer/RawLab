@@ -521,7 +521,6 @@ struct ProcessorExportTests {
             check(false, "iOS RAW PNG export produces readable PNG images")
         }
 
-        // Wide-gamut 16-bit TIFF, JPEG, and PNG checks already ran above via checkTiffAndWideGamutExport.
     }
 
     static func checkTiffAndWideGamutExport(
@@ -533,8 +532,6 @@ struct ProcessorExportTests {
         rasterBuffer: Sony2FujiProcessor.Buffer,
         output: URL
     ) throws {
-        // 1. 16-bit TIFF export (Deflate + LZW) across RAW + Raster + wide-gamut color spaces
-        //    skips Swift ExportMetadata.preserve and embeds EXIF/ICC directly in lutools.
         let splicesBefore = ExportMetadata.pngExifSpliceCount
         let reencodesBefore = ExportMetadata.pngPixelReencodeCount
 
@@ -581,7 +578,6 @@ struct ProcessorExportTests {
             }
         }
 
-        // Raster 16-bit TIFF export must pass sourceURL.path and honor privacy toggles via lutools.
         let rasterTifURL = output.appendingPathComponent("ios-raster-lzw-p3.tif")
         try processor.exportTIFF(
             buffer: rasterBuffer, settings: .default, lutURL: nil,
@@ -615,7 +611,6 @@ struct ProcessorExportTests {
               ExportMetadata.pngPixelReencodeCount == reencodesBefore,
               "16-bit TIFF export does not touch Swift ExportMetadata PNG/JPEG pathways")
 
-        // Overwrite protection for raster TIFF
         var rasterAliasRejected = false
         do {
             try processor.exportTIFF(
@@ -627,7 +622,6 @@ struct ProcessorExportTests {
         }
         check(rasterAliasRejected, "iOS raster exportTIFF rejects overwriting source file")
 
-        // 2. Wide-gamut JPEG and PNG export preserve exact ICC profile, do not mislabel EXIF ColorSpace as sRGB(1), and retain EXIF
         for (space, expectedName, tag) in [
             (ExportColorSpace.displayP3, CGColorSpace.displayP3, "p3"),
             (ExportColorSpace.adobeRGB, CGColorSpace.adobeRGB1998, "adobe"),
@@ -667,7 +661,6 @@ struct ProcessorExportTests {
                   "iOS wide-gamut 16-bit PNG (\(tag)) embeds exact \(expectedName) ICC, does not mislabel ColorSpace=1, and retains EXIF")
         }
 
-        // 3. HDR + 16-bit TIFF explicit rejection at processor layer
         var hdrRejectionCaught = false
         do {
             try processor.exportHDR(

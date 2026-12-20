@@ -35,7 +35,6 @@ clang -O2 \
     -I "$ROOT/lutools/third_party/sqlite3" \
     -c "$ROOT/lutools/third_party/sqlite3/sqlite3.c" -o "$OUT/sqlite3.o"
 
-# Provide minimal sony2fuji_status_message without pulling LibRaw/OpenCV into the standalone harness.
 cat > "$OUT/status_msg_stub.cpp" <<'CPP'
 #include <cstdlib>
 #include "sony2fuji/ffi/sony2fuji_c.h"

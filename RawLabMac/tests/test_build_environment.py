@@ -1,4 +1,3 @@
-"""Deployment targets must not reuse higher-minimum dependency binaries."""
 import base64
 import os
 from pathlib import Path
@@ -12,8 +11,6 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# build.sh 用 lutools/cmake/generate_metal_libraries.py 把 HDRCanvas 的 metalSource 预编译进包。
-# 假 xcrun：FAKE_METAL_MISSING=1 时表现为没有 Metal Toolchain；否则把源码原样包进 "metallib"，便于检查取到的内容。
 FAKE_METAL_XCRUN = r'''
 import os, sys
 from pathlib import Path
@@ -97,7 +94,6 @@ class BuildEnvironmentTests(unittest.TestCase):
                     self.assertNotIn("BrokenPipeError", result.stdout + result.stderr)
 
     def test_core_only_build_refuses_release_before_any_work(self):
-        # A release build must produce the app; the CI core-only switch can never silently drop it.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             tools, calls = root / "tools", root / "calls"
@@ -403,7 +399,6 @@ class BuildEnvironmentTests(unittest.TestCase):
             tools = base / "tools"
             self._make_sparkle_tools(tools, expected_sha)
 
-            # 1) Standalone .git-less tarball checkout, unset RAWLAB_SPARKLE_CACHE
             root = base / "tarball-checkout"
             (root / "RawLabMac/scripts").mkdir(parents=True)
             shutil.copy2(ROOT / "RawLabMac/scripts/prepare-sparkle.sh", root / "RawLabMac/scripts/prepare-sparkle.sh")
@@ -423,7 +418,6 @@ class BuildEnvironmentTests(unittest.TestCase):
                 (root / ".cache/shared/sparkle/2.10.0/unpacked/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework").resolve(),
             )
 
-            # 2) Custom RAWLAB_SPARKLE_CACHE without .git
             custom_cache = base / "custom-sparkle"
             custom_cache.mkdir()
             (custom_cache / "Sparkle-for-Swift-Package-Manager.zip").write_text("fake-zip")
@@ -438,7 +432,6 @@ class BuildEnvironmentTests(unittest.TestCase):
                 (custom_cache / "unpacked/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework").resolve(),
             )
 
-            # 3) .git-less checkout nested inside an unrelated outer git repository
             if shutil.which("git"):
                 outer = base / "outer-repo"
                 outer.mkdir()
@@ -652,7 +645,6 @@ class BuildEnvironmentTests(unittest.TestCase):
             self.assertTrue((app / "Contents/Resources/ai-model-catalog.json").is_file())
             self.assertTrue((app / "Contents/Frameworks/Sparkle.framework").is_dir())
 
-            # Release build must still refuse pre-existing release output
             release_app = root / "release-existing.app"
             release_app.mkdir(parents=True)
             res_rel = subprocess.run(
@@ -663,7 +655,6 @@ class BuildEnvironmentTests(unittest.TestCase):
             self.assertEqual(res_rel.returncode, 2, res_rel.stdout + res_rel.stderr)
 
     def _prepare_fake_mac_build_workspace(self, root: Path):
-        """Construct a minimal fake RawLabMac workspace for exercising build.sh with stubs."""
         scripts = root / "RawLabMac"
         scripts.mkdir(parents=True)
         (root / "scripts/ci").mkdir(parents=True)
@@ -833,7 +824,6 @@ class BuildEnvironmentTests(unittest.TestCase):
 
     @unittest.skipUnless(Path("/usr/libexec/PlistBuddy").exists(), "macOS plist tooling is required")
     def test_private_analog_environment_never_reaches_cmake_or_the_bundle(self):
-        """O1 起引擎随仓库构建：环境里残留的私仓目录和根公钥既不传给 CMake，也不把资源或引擎库带进包。"""
         for release in (False, True):
             with self.subTest(release=release), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -843,7 +833,6 @@ class BuildEnvironmentTests(unittest.TestCase):
                     'mkdir -p "$(dirname "$out")"\ntouch "$out"\nchmod +x "$out"\n')
                 (root / "tools/install_name_tool").write_text("#!/bin/sh\nexit 0\n")
                 (root / "tools/install_name_tool").chmod(0o755)
-                # 旧的私有构建可能在构建目录里留下引擎库，打包时不得拾取。
                 stale_engine = root / "lutools/build-macos/rawlab_analog/librawlab_analog.dylib"
                 stale_engine.parent.mkdir(parents=True)
                 stale_engine.write_text("stale-engine\n")
@@ -881,7 +870,6 @@ class BuildEnvironmentTests(unittest.TestCase):
             root = Path(directory)
             scripts, ort_root, model_dir, cmake_log, probe_log, base_env = self._prepare_fake_mac_build_workspace(root)
 
-            # 1) RAWLAB_DUALDN=1 without RAWLAB_DUALDN_MODEL_DIR compiles runtime and ships no model files.
             app_no_model = root / "out/no-model.app"
             res = subprocess.run(
                 ["bash", str(scripts / "build.sh")], cwd=root,
@@ -901,7 +889,6 @@ class BuildEnvironmentTests(unittest.TestCase):
             self.assertFalse((app_no_model / "Contents/Resources/Licenses/DualDn/LICENSE").exists())
             self.assertFalse((app_no_model / "Contents/Resources/Licenses/DualDn/Restormer-LICENSE.txt").exists())
 
-            # 2) Non-release build given RAWLAB_DUALDN_MODEL_DIR still bundles the model and its licences.
             app_bundled = root / "out/bundled.app"
             res_bundled = subprocess.run(
                 ["bash", str(scripts / "build.sh")], cwd=root,
@@ -921,12 +908,10 @@ class BuildEnvironmentTests(unittest.TestCase):
 
     @unittest.skipUnless(Path("/usr/libexec/PlistBuddy").exists(), "macOS plist tooling is required")
     def test_only_release_builds_require_embedded_metal_libraries(self):
-        """#903：RAWLAB_RELEASE=1 时 CMake 在缺少预编译 Metal 库时让构建失败，开发构建只警告。"""
         for release, expected in ((False, "OFF"), (True, "ON")):
             with self.subTest(release=release), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 scripts, ort_root, _model, cmake_log, _probe, env = self._prepare_fake_mac_build_workspace(root)
-                # 只检查配置参数：第一次 cmake --build 就停下，不走后面的应用打包。
                 (root / "tools/cmake").write_text(
                     f'#!/bin/bash\nprintf "%s\\n" "$*" >> "{cmake_log}"\n[ "$1" != --build ] || exit 42\n')
                 env = {**env, "RAWLAB_APP_PATH": str(root / "out/RawLab Mac.app")}
@@ -946,7 +931,6 @@ class BuildEnvironmentTests(unittest.TestCase):
 
     @unittest.skipUnless(Path("/usr/libexec/PlistBuddy").exists(), "macOS plist tooling is required")
     def test_hdr_canvas_metallib_is_required_for_release_and_warned_for_dev(self):
-        """#903：HDRCanvas.metallib 编不出来时正式构建失败并提示安装命令，开发构建打印警告后跳过。"""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             scripts, ort_root, _model, _cmake_log, _probe, base_env = self._prepare_fake_mac_build_workspace(root)
@@ -987,7 +971,6 @@ class BuildEnvironmentTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertIn("Compiled HDRCanvas.metallib", res.stdout)
             self.assertTrue(archive.is_file())
-            # 编进包的是 HDRCanvas.swift 里 metalSource 字面量的内容。
             self.assertIn(b"kernel void hdr_tonemap() {}", metallib.read_bytes())
 
     @unittest.skipUnless(Path("/usr/libexec/PlistBuddy").exists(), "macOS plist tooling is required")
@@ -1004,7 +987,6 @@ class BuildEnvironmentTests(unittest.TestCase):
                 "RAWLAB_ONNXRUNTIME_ROOT": str(ort_root),
             }
 
-            # 1) Release arm64 succeeds without RAWLAB_DUALDN_MODEL_DIR.
             app_no_model = root / "release-no-model/RawLab Mac.app"
             zip_no_model = root / "release-no-model/out.zip"
             res = subprocess.run(
@@ -1020,7 +1002,6 @@ class BuildEnvironmentTests(unittest.TestCase):
             self.assertTrue((app_no_model / "Contents/Resources/Licenses/DualDn/ONNX-Runtime-LICENSE").is_file())
             self.assertFalse((app_no_model / "Contents/Resources/Licenses/DualDn/LICENSE").exists())
 
-            # 2) Release arm64 with RAWLAB_DUALDN_MODEL_DIR validates source only and copies nothing into the app.
             app_with_input = root / "release-with-model-env/RawLab Mac.app"
             zip_with_input = root / "release-with-model-env/out.zip"
             res_with_input = subprocess.run(
@@ -1037,7 +1018,6 @@ class BuildEnvironmentTests(unittest.TestCase):
             self.assertFalse((app_with_input / "Contents/Resources/Licenses/DualDn/Restormer-LICENSE.txt").exists())
             self.assertTrue((app_with_input / "Contents/Resources/Licenses/DualDn/ONNX-Runtime-LICENSE").is_file())
 
-            # 3) Hard check rejects a release app that somehow contains Contents/Resources/AI/DualDn.
             (scripts / "scripts/sign-bundle.sh").write_text(
                 '#!/bin/bash\nmkdir -p "$1/Contents/Resources/AI/DualDn"\ntouch "$1/Contents/Resources/AI/DualDn/manifest.json"\n'
             )
@@ -1052,7 +1032,6 @@ class BuildEnvironmentTests(unittest.TestCase):
             self.assertIn("must not contain bundled AI models", res_poisoned.stderr)
             self.assertFalse(zip_poisoned.exists(), "refused release build must not produce a zip")
 
-            # 4) Hard check rejects a release app missing ai-model-catalog.json.
             (scripts / "scripts/sign-bundle.sh").write_text(
                 '#!/bin/bash\nrm -f "$1/Contents/Resources/ai-model-catalog.json"\n'
             )
@@ -1067,7 +1046,6 @@ class BuildEnvironmentTests(unittest.TestCase):
             self.assertIn("ai-model-catalog.json", res_no_catalog.stderr)
             self.assertFalse(zip_no_catalog.exists())
 
-            # 5) bundle.sh with RAWLAB_RELEASE=1 directly rejects an app containing Contents/Resources/AI/DualDn.
             shutil.copy2(ROOT / "RawLabMac/tests/updates/bundle.sh", scripts / "tests/updates/bundle.sh")
             (app_no_model / "Contents/Resources/AI/DualDn").mkdir(parents=True)
             res_bundle = subprocess.run(

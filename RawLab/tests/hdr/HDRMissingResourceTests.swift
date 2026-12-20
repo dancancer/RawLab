@@ -44,7 +44,6 @@ import UIKit
                   model.hdrResourceNotice.message == saved.hdr?.missingResourceMessage,
                   "HDR import delivery records the warning it already showed")
             if profile {
-                // 同照片 HDR → SDR → HDR 交付转换（缺 cameraProfile 不触发 look 门禁）。
                 var sdr = saved
                 sdr.hdr?.mode = .sdr
                 model.updatePreview(settings: sdr)
@@ -96,14 +95,12 @@ import UIKit
         check(rasterModel.hdrResourceNotice.message == rasterSettings.hdr?.missingResourceMessage &&
               rasterModel.statusMessage == rasterSettings.hdr?.missingResourceMessage,
               "Re-enabling HDR editing on the raster photo shows the missing-profile warning again")
-        // 预存 SDR 模式记录，让重导入真实走 raster SDR 交付分支（rasterHDR && state == nil 才默认进 HDR）。
         try store.save(PhotoIdentity(resourceIdentifier: "sdr-reset-raster"), state: PhotoEditState(settings: rasterSDR))
         rasterModel.importImage(from: .raster(input), identity: PhotoIdentity(resourceIdentifier: "sdr-reset-raster"))
         wait { !rasterModel.isBusy }
         check(rasterModel.hdrResourceNotice.message == nil && !rasterModel.currentPreviewSettings.isHDREditing,
               "Raster SDR import delivery resets the HDR resource notice cache")
 
-        // Wave B: SDR missing external LUT renders live neutral fallback preview without previewFailed, keeps export locked, and preserves persisted settings.
         let sdrMissingIdentity = PhotoIdentity(resourceIdentifier: "sdr-missing-lut")
         var sdrMissing = RawSettings.default
         sdrMissing.lutID = "deleted-external-lut-id"

@@ -319,7 +319,6 @@ private func testCoordinatorReferenceViewLifecycle() {
     coordinator.showingSnapshots = true
     coordinator.showingReferenceRecentPicker = true
 
-    // Exiting comparison mode clears reference view state immediately.
     coordinator.photoViewing.toggleComparison()
     if !coordinator.photoViewing.enabled {
         coordinator.referenceView.close()
@@ -373,7 +372,6 @@ private func testCrossImageSamplingAndSnapshotGeometryProjection() {
     let projectedSample = InspectionSamplerCache.shared.sample(twoTone, atNormalized: refOut!, radiusPixels: 1)
     check(projectedSample?.b == 230, "Projected snapshot point should sample bottom blue region")
 
-    // Reverse projection (reference pane drag -> source -> active output) for cropped active + uncropped snapshot.
     if let backSource = GeometryCoordinateMapper.outputNormToSourceNorm(
         refOut!,
         sourceSize: CGSize(width: 100, height: 100),

@@ -89,7 +89,6 @@ struct EditMemoryTests {
         check(x3fSource.isRaw && x3fSource.url.pathExtension == "x3f" && x3fSource.displayName == "sigma.jpeg",
               "The Sigma signature selects X3F and preserves the selected filename")
         let mislabeledDNG = root.appendingPathComponent("digital-negative.jpeg")
-        // Little-endian TIFF with the DNGVersion entry in IFD0.
         let dngHeader: [UInt8] = [
             0x49, 0x49, 42, 0, 8, 0, 0, 0, 1, 0,
             0x12, 0xc6, 1, 0, 4, 0, 0, 0, 1, 4, 0, 0, 0, 0, 0, 0,

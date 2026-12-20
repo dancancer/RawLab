@@ -156,8 +156,6 @@ import Observation
                   "lens-only before and after reference use matching committed canvas and demand")
         try check(model.neutral!.image.dataProvider!.data! as Data == expected.image.dataProvider!.data! as Data,
                   "lens-only neutral pixels match default-color committed-lens rendering")
-        // Blocking#2 回归：面板尺寸需求变化不得再让封顶基准重渲染——缓存必须命中
-        // 同一帧（对象身份），且尺寸保持封顶值。
         let lensReference = model.neutral!.image
         model.fullResolution = true
         try wait("full-resolution pass keeps the capped reference cached") { !model.busy && model.error == nil }
@@ -168,7 +166,6 @@ import Observation
                   "pane-demand changes reuse the cached capped reference frame without re-rendering")
         let accepted = model.result!.image
         let unavailable = file.appendingPathExtension("unavailable")
-        // 临时不可用后恢复同一文件；原文件被替换时条件保存应报告身份冲突。
         try FileManager.default.moveItem(at: file, to: unavailable)
         model.settings.exposure = 0.7
         try wait("real missing-file render fails") { !model.busy && model.error != nil }
@@ -257,14 +254,12 @@ import Observation
             } onChange: {
                 canvasInvalidated.value += 1
             }
-            // Mutate unrelated slices (statusStateSlice, toolState) -> must NOT invalidate settings or canvas.
             scoped.busy = true
             scoped.error = "transient"
             scoped.inspection.pinModeEnabled = true
             scoped.wbProbeSampling = true
             try check(settingsInvalidated.value == 0, "unrelated slice mutations do not invalidate EditorModel.settingsState")
             try check(canvasInvalidated.value == 0, "unrelated slice mutations do not invalidate EditorModel.canvasState")
-            // Mutate settings -> invalidates settingsState ONLY, not canvasState.
             scoped.settings.exposure = 0.4
             try check(settingsInvalidated.value == 1, "settingsState mutation notifies settingsState tracker")
             try check(canvasInvalidated.value == 0, "settingsState mutation does not spuriously invalidate canvasState")

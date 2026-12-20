@@ -28,7 +28,6 @@ enum IOSQuickPresetModelChecks {
         let identity = PhotoIdentity(resourceIdentifier: "quick-preset-source")
         model.sourceFile = .externallyManaged(file); model.sourceIdentity = identity
         model.sourceKind = .raster; model.hasImage = true
-        // 与真实导入一致使用来源默认值，避免把 raster 的 sensor 曝光误当作未保存输入。
         let defaults = try model.sourceDefaultSettings
         model.acceptImportedEditRecord(try store.readState(for: identity, isX3f: false), settings: defaults)
         let payload = try AdjustmentTransferPayload(source: .init(identifier: "fixture", isRaw: false,

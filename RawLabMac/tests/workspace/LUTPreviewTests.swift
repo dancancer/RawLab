@@ -38,7 +38,6 @@ struct LUTPreviewTests {
         catch { }
         worker = nil
         precondition(!FileManager.default.fileExists(atPath: owned.path))
-        // 本地常规文件：向导打开后原片未被复制——直接引用原路径，临时目录只含 look 副本。
         let localSource = LUTPreviewSource(name: source.lastPathComponent, localURL: source) {
             destination in try FileManager.default.copyItem(at: source, to: destination)
         }
@@ -107,7 +106,6 @@ struct LUTPreviewTests {
     private static func sdrReference(_ source: URL) throws -> (width: Int, height: Int, pixels: Data) {
         guard let info = try HDRSourceInfo.probe(source) else { fatalError("Fixture is not an HDR original") }
         let pair = try HDRImage.decode(source, info: info, intent: SONY2FUJI_INTENT_PREVIEW, longEdge: 512)
-        // 独立按线性 SDR 合同量化，不调用向导或产品的 CGImage 映射函数。
         let pixels = pair.withPair { view -> Data in
             let buffer = view.pointee.sdr, values = buffer.data!.assumingMemoryBound(to: Float.self)
             var result = Data(count: pair.width * pair.height * 4)

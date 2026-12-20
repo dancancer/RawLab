@@ -24,16 +24,12 @@ struct MacScopesTests {
                     let g: UInt8
                     let b: UInt8
                     if x < width / 4 {
-                        // Saturated red-ish patch
                         r = 225; g = 55; b = 45
                     } else if x < width / 2 {
-                        // Warm skin-tone patch (~123 deg Cb/Cr quadrant)
                         r = 212; g = 152; b = 122
                     } else if x < (width * 3) / 4 {
-                        // Green foliage patch
                         r = 65; g = 195; b = 85
                     } else {
-                        // Cool blue sky gradient
                         r = 55; g = 135; b = UInt8(160 + (y * 85) / max(1, height))
                     }
                     ptr[off] = r
@@ -95,7 +91,6 @@ struct MacScopesTests {
     }
 
     static func main() async throws {
-        // 1. Direct ScopesBridge.computeScopes & Tone Curve projection
         let img = makeGradientAndPatchImage(width: 128, height: 96)
         let customCurve = ToneCurveSettings(
             mode: .custom,
@@ -144,7 +139,6 @@ struct MacScopesTests {
         check(snap.anchors.count == 4 && snap.anchors.allSatisfy(\.valid), "All 4 pinned anchors sampled cleanly")
         check(snap.liveProbe?.valid == true, "Live probe sampled cleanly")
 
-        // Verify Tone Curve locus inversion: lifted curve has input < output for midtones
         let skinAnchor = snap.anchors[1]
         if let masterPt = skinAnchor.toneCurvePoint(for: .rgb) {
             check(masterPt.x < masterPt.y && abs(masterPt.y - Double(skinAnchor.luma)) < 1e-3,
@@ -153,14 +147,12 @@ struct MacScopesTests {
             fatalError("FAIL: Missing master tone curve locus")
         }
 
-        // Verify projectRGB matches direct RGB projection
         let projected = ScopesBridge.projectRGB(
             r: 0.5, g: 0.5, b: 0.5, normX: 0.5, toneCurve: customCurve, sampleMode: .sampleIsInput
         )
         check(projected != nil && (projected!.toneCurvePoint(for: .rgb)?.y ?? 0) > 0.5,
               "ScopesBridge.projectRGB evaluates custom+parametric tone curve")
 
-        // Verify core trace colorization produces CGImages whose RGBA bytes match lutools directly
         let renderedTraces = ScopesBridge.renderTraceImages(snapshot: snap)
         let wfRgba = ScopesBridge.renderLumaWaveformRGBA(
             lumaWaveform: snap.lumaWaveform,
@@ -191,7 +183,6 @@ struct MacScopesTests {
               vecRgba?.contains(where: { $0 > 0 }) == true,
               "Vectorscope CGImage matches lutools core RGBA8 output byte-for-byte")
 
-        // 2. Background coordinator coalescing, off-main-thread trace rendering, generation cancellation & cache purge
         final class LockedBox<T>: @unchecked Sendable {
             private let lock = NSLock()
             var value: T
@@ -257,7 +248,6 @@ struct MacScopesTests {
               "Pre-rendered core trace CGImages arrive on main thread with expected dimensions")
         check(coordinator.cachedBufferCount > 0, "Coordinator caches pixel buffer for fast hover updates")
 
-        // Rapid cancelAll discards any in-flight work & clears pixel cache
         let cancelledReq = ScopesComputeCoordinator.Request(
             image: img,
             options: ScopesComputeOptions(),
@@ -275,7 +265,6 @@ struct MacScopesTests {
         check(!stalePublished && coordinator.cachedBufferCount == 0,
               "cancelAll(purgeCaches: true) suppresses stale delivery and purges pixel buffer cache")
 
-        // 3. Full EditorModel integration: 4 anchors, canvas tap, A/B side switch, Tone Curve loci, photo switch & memory pressure
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-mac-scopes-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -307,14 +296,12 @@ struct MacScopesTests {
         await MainActor.run { model.open(photo1) }
         try await settle(model)
 
-        // Expand scopes, apply exposure boost to separate Before vs After
         await MainActor.run {
             model.settings.exposure = 1.2
             model.setScopesPanelExpanded(true)
         }
         try await settle(model)
 
-        // Pin 4 anchors and test 5th cap + canvas tap select/remove
         await MainActor.run {
             _ = model.pinInspectionAnchor(atOutputPoint: CGPoint(x: 0.125, y: 0.5))
             _ = model.pinInspectionAnchor(atOutputPoint: CGPoint(x: 0.375, y: 0.5))
@@ -350,7 +337,6 @@ struct MacScopesTests {
         check(afterLociCount == 5, "Tone curve scope loci carries 4 pinned anchors + 1 live probe")
         check(hasAllTraceImages, "EditorModel publishes pre-rendered waveform/parade/vectorscope trace CGImages")
 
-        // Switch A/B side to Before without mutating viewing/settings
         let viewingBeforeSwitch = await MainActor.run { model.canComparePreview }
         await MainActor.run { model.setScopesComparisonSide(.before) }
         let beforeSnap = try await waitForScopes(model) { snap in
@@ -363,7 +349,6 @@ struct MacScopesTests {
                   "Scopes A/B toggle does not mutate render settings or viewing state")
         }
 
-        // Card reorder + collapse persistence
         await MainActor.run {
             model.moveScopeCard(.vectorscope, before: .lumaWaveform)
             model.toggleScopeCardCollapsed(.rgbParade)
@@ -375,7 +360,6 @@ struct MacScopesTests {
         check(persistedPrefs.order == [.vectorscope, .lumaWaveform, .rgbParade] && persistedPrefs.isCollapsed(.rgbParade),
               "Scope order and collapse state persisted to UserDefaults")
 
-        // Memory pressure purge
         await MainActor.run {
             model.reclaimPreviewCaches()
             check(model.scopesSnapshot == nil && model.scopesTraceImages == nil &&
@@ -383,7 +367,6 @@ struct MacScopesTests {
                   "reclaimPreviewCaches purges scopes snapshot, trace images, and coordinator pixel buffers")
         }
 
-        // Collapsed-Scopes + Tone Curve hover & collapsedExclusiveTool regression
         await MainActor.run {
             model.setScopesPanelExpanded(false)
             model.selectAdjustmentTool(.toneCurve)
@@ -425,7 +408,6 @@ struct MacScopesTests {
                   "updateInspectionHover(nil) clears live Tone Curve locus and snapshot when Scopes is collapsed")
         }
 
-        // Photo switch purge
         await MainActor.run {
             model.setScopesPanelExpanded(true)
             model.setScopesComparisonSide(.after)
